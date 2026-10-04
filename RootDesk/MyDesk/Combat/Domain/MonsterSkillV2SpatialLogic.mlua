@@ -4,7 +4,11 @@ script MonsterSkillV2SpatialLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean Occupied(table units, integer cell, string exceptId)
 		-- Dead actors and expired obstacles release occupancy immediately.
-		for _,unit in ipairs(units) do if unit.alive and unit.hp>0 and unit.id ~= exceptId and unit.cell == cell then return true end end
+		local mover=_CombatUnitLookupLogic:GetUnitById(units,exceptId)
+		for _,unit in ipairs(units) do
+			if unit.alive and unit.hp>0 and unit.id ~= exceptId and unit.cell == cell
+				and (mover == nil or _SharedBossCombatPolicyLogic == nil or _SharedBossCombatPolicyLogic:BlocksCell(mover,unit)) then return true end
+		end
 		return false
 	end
 

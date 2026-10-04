@@ -39,7 +39,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local duration = _DungeonExplorationRulesLogic:GetTraceDurationForTheme(party.snapshots or {}, action,
 			(party.supply or 0) <= 0, run.dungeonTheme or "")
 		table.insert(run.traces[nodeId], { partyId = party.partyId, fromNodeId = fromNodeId,
-			toNodeId = toNodeId, createdTurn = run.turn, expiresTurn = run.turn + duration,
+			toNodeId = toNodeId, createdTick = run.elapsedTicks or 0, expiresTick = (run.elapsedTicks or 0) + duration,
 			hiderSense = _ExplorationRunQueryLogic:GetBestSense(party), action = action,
 			condition = _ExplorationJournalDomainLogic:CaptureCondition(party) })
 	end
@@ -71,13 +71,14 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EraseOwnTraces(table run, table party)
-		-- Tactical trace removal erases this squad's route without touching any rival's evidence.
+		-- Remove our current node's incident passages at both endpoints, keeping distant routes and rivals.
 		for nodeId, traces in pairs(run.traces or {}) do
 			if type(traces) == "table" then
 				local kept = {}
 				for _, trace in ipairs(traces) do
-					if trace.partyId == party.partyId then
-						_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, nodeId, run.turn or 0)
+					if trace.partyId == party.partyId and (nodeId == party.nodeId
+						or trace.fromNodeId == party.nodeId or trace.toNodeId == party.nodeId) then
+						_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, nodeId, run.elapsedTicks or 0)
 					else table.insert(kept, trace) end
 				end
 				run.traces[nodeId] = kept
@@ -86,20 +87,21 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ReduceOwnTrace(table run, table party, integer turns)
+	method void ReduceOwnTrace(table run, table party, integer ticks)
 		-- Ordinary cleanup affects only this squad's traces at its current node.
 		local nodeTraces = run.traces ~= nil and run.traces[party.nodeId or ""] or nil
 		if type(nodeTraces) ~= "table" then return end
 		local surviving = {}
-		local curTurn = run.turn or 0
+		local curTick = run.elapsedTicks or 0
 		for _, trace in ipairs(nodeTraces) do
 			if trace.partyId == party.partyId then
-				trace.expiresTurn = (trace.expiresTurn or curTurn) - math.max(0, turns)
-				if trace.expiresTurn > curTurn then
+				_ExplorationJournalDomainLogic:EnsureTraceClock(run, trace)
+				trace.expiresTick -= math.max(0, ticks)
+				if trace.expiresTick > curTick then
 					table.insert(surviving, trace)
-					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, trace.expiresTurn)
+					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, trace.expiresTick)
 				else
-					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, curTurn)
+					_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, party.nodeId, curTick)
 				end
 			else
 				table.insert(surviving, trace)
@@ -241,7 +243,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local discoveryKind = ""
 
 		for _, trace in ipairs(traces) do
-			if trace.partyId ~= moverParty.partyId and (trace.expiresTurn or 0) > (run.turn or 0) then
+			_ExplorationJournalDomainLogic:EnsureTraceClock(run, trace)
+			if trace.partyId ~= moverParty.partyId and trace.expiresTick > (run.elapsedTicks or 0) then
 				local tier = _DungeonExplorationRulesLogic:GetTraceIntelTierForParty(moverParty.snapshots or {},
 					_ExplorationRunQueryLogic:GetBestSense(moverParty), trace.hiderSense or 0)
 				local roll = _DungeonExplorationRulesLogic:HashDeterministic((run.seed or 0) + (run.turn or 0)
@@ -284,8 +287,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 						nodeId = targetNodeId,
 						fromNodeId = exposedFrom,
 						toNodeId = exposedTo,
-						traceCreatedTurn = trace.createdTurn or (run.turn or 0),
-						expiresTurn = trace.expiresTurn or (run.turn or 0),
+						traceCreatedTick = trace.createdTick,
+						expiresTick = trace.expiresTick,
 						observedTurn = run.turn or 0,
 						observedTick = run.elapsedTicks or 0
 					}
@@ -296,7 +299,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 						tier = tier,
 						fromNodeId = exposedFrom,
 						toNodeId = exposedTo,
-						age = (run.turn or 0) - (trace.createdTurn or (run.turn or 0)),
+						age = math.max(0,(run.elapsedTicks or 0)-trace.createdTick), ageTicks=math.max(0,(run.elapsedTicks or 0)-trace.createdTick),
 						personalityBonusBp = personalityBonusBp,
 						personalityBoosted = personalityBoosted
 					}
@@ -453,17 +456,26 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ExpireRivalIntel(table run)
+		-- Ages and expires decision intel by the authoritative shared tick; observations remain historical.
 		if run == nil or run.parties == nil or run.partyOrder == nil then return end
-		local currentTurn = run.turn or 0
+		local currentTick = run.elapsedTicks or 0
+		local live = _ExplorationJournalDomainLogic:BuildLiveTraceIndex(run)
 		for _, partyId in ipairs(run.partyOrder) do
 			local party = run.parties[partyId]
 			if party ~= nil and party.rivalIntelByPartyId ~= nil then
 				for targetId, intel in pairs(party.rivalIntelByPartyId) do
 					if targetId ~= "schemaVersion" and type(intel) == "table" then
 						if intel.trace ~= nil then
-							local expiresTurn = intel.trace.expiresTurn or 0
-							if expiresTurn <= currentTurn then
+							local source = live[intel.trace.sourceTraceKey or ""]
+							if source == nil then
 								intel.trace = nil
+								if party.lastTraceIntel ~= nil and party.lastTraceIntel.partyId == targetId then party.lastTraceIntel=nil end
+							elseif party.lastTraceIntel ~= nil and party.lastTraceIntel.sourceTraceKey ~= nil
+								and party.lastTraceIntel.sourceTraceKey == intel.trace.sourceTraceKey
+								and type(source.createdTick) == "number" then
+								intel.trace.traceCreatedTick, intel.trace.expiresTick = source.createdTick, source.expiresTick
+								party.lastTraceIntel.age = math.max(0, currentTick - source.createdTick)
+								party.lastTraceIntel.ageTicks = party.lastTraceIntel.age
 							end
 						end
 					end

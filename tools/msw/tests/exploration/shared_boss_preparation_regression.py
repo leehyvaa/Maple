@@ -1,0 +1,243 @@
+"""Boss entry waits for formation; late joins preserve the running fight and RAM skill queues."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+from shared_boss_runtime_persistence_regression import boot
+
+
+class SharedBossPreparation(unittest.TestCase):
+    def test_late_live_replay_clock_starts_at_captured_tick(self):
+        h = create_harness()
+        h.load_class('CombatReplayDirectorLogic',{'StartReplay','BeginReplayAfterIntro'})
+        h.lua.execute('''
+            local d=_CombatReplayDirectorLogic
+            d.StopReplay=function() end;d.ScheduleTick=function() end
+            _HttpService.JSONDecode=function() return {replay={streamMode='LIVE',currentTick=900,
+                stepSeconds=.05,cues={{type='SPAWN',tick=900}},cueLimit=1}} end
+            _ExpeditionPresentationRuleCatalogLogic={GetNumber=function() return 1 end,
+                IsReplaySpeedSupported=function() return true end}
+            _GameAudioPresentationLogic={}
+            _UIPresentationEventBusLogic={Replay=function() end}
+            d:StartReplay('fixture')
+            assert(d.CursorTick==900)
+            d.CueIndex=2;d.IntroActive=true
+            d:BeginReplayAfterIntro()
+            assert(d.CursorTick==900 and d.CombatStarted,'quiet late join rewound to zero')
+        ''')
+
+    def test_produced_live_roster_enters_current_replay_instead_of_legacy_result_only(self):
+        h = boot()
+        h.load_class('ExpeditionCombatSessionOrchestratorLogic',{'BeginCombatReplay'})
+        h.lua.execute('''
+            local started,began=false,false
+            local enc={bossInstanceId='boss',combatSerial=1,hp=600,maxHp=600,
+                runtime={currentTick=37,terminal=false,units={{id='boss',team='MONSTER',boss=true,hp=600,maxHp=600}}}}
+            _HeadlessCombatLogic.EmitBattleSpawnCues=function(self,units,cues)
+                table.insert(cues,{type='SPAWN',unitId='boss',team='MONSTER',boss=true,tick=0})
+            end
+            local replay=_SharedBossEncounterDomainLogic:BuildRosterReplay(enc,'P01',false)
+            assert(replay.simRuleVersion=='placement-hex-56-rival-loadout-v13')
+            assert(_SharedBossEncounterDomainLogic:BuildRosterReplay(enc,'P01',true).streamMode==nil)
+            local orchestrator=_ExpeditionCombatSessionOrchestratorLogic
+            orchestrator.ClearPostCombatTransitionTimer=function() end
+            orchestrator.GetContext=function() return {
+                SetCombatPresentationKind=function() end,GetCombatPresentationKind=function() return 'BOSS' end,
+                GetBattlePanel=function() return {Enable=true} end,GetReplayOwner=function() return 'MANUAL' end
+            } end
+            _PlacementCombatPresenterLogic={Preparing=true,PreparedSessionKey='default',
+                BeginWithCompletion=function() began=true end,ApplyCue=function() error('premature END') end}
+            _PartyStatusHudSinkLogic={EnterManualReplay=function() end}
+            _CombatReplayDirectorLogic={StopReplay=function() error('current live roster rejected as legacy') end,
+                ContinueStartupAfterReady=function() started=true end}
+            orchestrator:BeginCombatReplay('default',replay)
+            assert(began and started)
+        ''')
+
+    def test_shared_drag_keeps_false_reservation_and_live_rpc_filters_identity(self):
+        h = create_harness()
+        h.load_class('PlacementCombatDragLogic',{'IsReservedCell'})
+        h.load_class('PlayerRunStateComponent',{'ReceiveSharedBossReplay'})
+        h.lua.execute('''
+            local drag=_PlacementCombatDragLogic
+            drag.GetContext=function() return {IsReservedCell=function(cell) return cell==29 end} end
+            _PlacementCombatGridLogic={IsReserved=function() return true end}
+            assert(not drag:IsReservedCell(37) and drag:IsReservedCell(29),'false fell back to ordinary enemy half')
+            local deliveries=0
+            _UIPresentationEventBusLogic={Replay=function(self,action,json) assert(action=='CHUNK');deliveries=deliveries+1 end}
+            _CombatReplayDirectorLogic={ReplayData={streamMode='LIVE',runId='run',bossInstanceId='boss'}}
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss'} end
+            local receiver=_PlayerRunStateComponent
+            receiver:ReceiveSharedBossReplay('other-run','chunk')
+            assert(deliveries==0)
+            _HttpService.JSONDecode=function() return {bossInstanceId='other-boss'} end
+            receiver:ReceiveSharedBossReplay('run','chunk')
+            assert(deliveries==0)
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss'} end
+            receiver:ReceiveSharedBossReplay('run','chunk')
+            assert(deliveries==1)
+            _CombatReplayDirectorLogic.ReplayData.streamMode=nil
+            receiver:ReceiveSharedBossReplay('run','chunk')
+            assert(deliveries==1,'preparation accepted a live fight update')
+        ''')
+
+    def test_start_command_accepts_right_slot_and_rejects_boss_cell(self):
+        h = boot()
+        h.load_class('CoreSchemaLogic')
+        h.load_class('PlayerRunStateSupportLogic',{'SupportStartPreparedCombat'})
+        h.lua.execute('''
+            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end}
+            local d=_SharedBossEncounterDomainLogic
+            local r=makeRun();local p=r.parties.P01
+            p.snapshots={p.snapshots[1],{characterId='c2',maxHp=100,hp=100},{characterId='c3',maxHp=100,hp=100}}
+            d:TryJoinFromLegacy(r,p,'MAIN',{})
+            local pending=p.pendingSharedBoss
+            d:TryJoin(r,'P02',pending.bossInstanceId,{manageNode=false})
+            r.preparedCombat={sharedBoss=pending,applied={stopReason='REPLAY'}}
+            local data={version=1,run={runId='r',dungeonId='d',manual=r}}
+            local runHandle={BuildCurrentBattleSnapshots=function() return {ok=true,snapshots=p.snapshots} end,
+                Failure=function(self,code) return {ok=false,code=code} end}
+            local support=_PlayerRunStateSupportLogic
+            support.SupportBuildManualCommandResult=function(self,current,handle,applied,replay,command)
+                assert(command=='START_COMBAT' and applied.stopReason=='BOSS_SESSION_WAITING')
+                return {ok=true,replay=replay}
+            end
+            _HeadlessCombatLogic.EmitBattleSpawnCues=function(self,units,cues)
+                for _,u in ipairs(units) do table.insert(cues,{type='SPAWN',unitId=u.id,team=u.team,
+                    partyId=u.partyId,cell=u.cell,boss=u.boss,currentHp=u.hp}) end
+            end
+            local bossCell=_SharedBossCombatPolicyLogic:BossAnchorCell()
+            _HttpService.JSONDecode=function() return {bossCell,2,3} end
+            local rejected=support:SupportStartPreparedCombat(data,nil,runHandle,'','bad')
+            assert(not rejected.ok and rejected.code=='PLACEMENT_INVALID' and not p.bossEngaged)
+            local cells={}
+            for i=1,56 do
+                if _PlacementCombatGridLogic:IsReserved(i) and i~=bossCell and #cells<3 then table.insert(cells,i) end
+            end
+            _HttpService.JSONDecode=function() return cells end
+            local result=support:SupportStartPreparedCombat(data,nil,runHandle,'','start')
+            assert(result.ok and result.replay.streamMode=='LIVE' and result.replay.runId=='r')
+            assert(p.bossEngaged and r.preparedCombat==nil and p.pendingSharedBoss==nil)
+            local index=0
+            for _,u in ipairs(d:GetEncounter(r,pending.bossInstanceId).runtime.units) do
+                if u.partyId=='P01' then index=index+1;assert(u.cell==cells[index]) end
+            end
+            assert(index==3 and p.sharedBossReplayReady==false)
+        ''')
+
+    def test_first_entry_and_late_entry_wait_without_authority_mutation(self):
+        h = boot()
+        h.lua.execute('''
+            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end}
+            _HeadlessCombatLogic.EmitBattleSpawnCues=function(self,units,cues)
+                for _,u in ipairs(units) do table.insert(cues,{type='SPAWN',unitId=u.id,
+                    partyId=u.partyId,team=u.team,cell=u.cell,boss=u.boss,currentHp=u.hp}) end
+            end
+            local d=_SharedBossEncounterDomainLogic
+            local r=makeRun()
+            local p=r.parties.P01
+            local entry=d:TryJoinFromLegacy(r,p,'MAIN',{})
+            assert(entry.code=='BOSS_PREPARATION_REQUIRED' and not p.bossEngaged)
+            local enc=d:GetEncounter(r,p.pendingSharedBoss.bossInstanceId)
+            assert(enc.runtime==nil and d:CountActive(enc)==0)
+            local preview=d:BuildPreparationReplay(r,p,p.snapshots)
+            assert(preview.ok and preview.replay.preparation and #preview.replay.cues==2)
+            assert(enc.runtime==nil and not p.bossEngaged,'preview joined authority')
+            local npc=d:TryJoin(r,'P02',enc.bossInstanceId,{manageNode=false})
+            assert(npc.joined)
+            enc.runtime.currentTick=37
+            enc.runtime.rng.drawIndex=19
+            enc.bossUnit.hp=321;enc.hp=321
+            local oldUnit=enc.runtime.units[2]
+            oldUnit.cell=27;oldUnit.hp=63
+            local late=d:BuildPreparationReplay(r,p,p.snapshots)
+            assert(late.ok and late.replay.bossHp==321 and late.replay.currentTick==37)
+            local mine,existing=0,0
+            for _,cue in ipairs(late.replay.cues) do
+                assert(cue.tick==0 and cue.type=='SPAWN','historical fight replayed in preview')
+                if cue.isLocalParty then mine=mine+1 end
+                if cue.partyId=='P02' then existing=existing+1;assert(cue.cell==27 and cue.currentHp==63) end
+            end
+            assert(mine==1 and existing==1 and not p.bossEngaged)
+            assert(enc.runtime.currentTick==37 and enc.runtime.rng.drawIndex==19 and #enc.runtime.units==2)
+            local joined=d:TryJoinFromLegacy(r,p,'MAIN',{confirmPreparation=true})
+            assert(joined.joined and joined.slotId==2 and p.bossEngaged)
+            d:ApplyParticipantFormation(enc,'P01',{35})
+            local live=d:BuildRosterReplay(enc,'P01',false)
+            assert(live.streamMode=='LIVE' and live.currentTick==37)
+            assert(enc.runtime.units[2]==oldUnit and oldUnit.cell==27 and oldUnit.hp==63)
+            assert(enc.runtime.units[3].cell==35 and enc.hp==321 and enc.runtime.rng.drawIndex==19)
+            local retry=d:TryJoinFromLegacy(r,p,'MAIN',{confirmPreparation=true})
+            assert(retry.joined and #enc.runtime.units==3,'duplicate start added another cohort')
+        ''')
+
+    def test_live_chunks_wait_for_ready_deduplicate_cursor_and_finish(self):
+        h = boot()
+        h.lua.execute('''
+            local d=_SharedBossEncounterDomainLogic
+            local r=makeRun()
+            d:TryJoin(r,'P01','boss',{bossKind='MAIN'})
+            local p=r.parties.P01;local enc=d:GetEncounter(r,'boss')
+            p.sharedBossReplayInstanceId='boss';p.sharedBossReplayCombatId=enc.combatSerial
+            p.sharedBossReplayCursor=#enc.runtime.cues
+            local cursor=p.sharedBossReplayCursor
+            table.insert(enc.runtime.cues,{type='DAMAGE',tick=40,amount=9})
+            assert(d:TakeReplayChunk(r,p)==nil and p.sharedBossReplayCursor==cursor)
+            p.sharedBossReplayReady=true
+            local chunk=d:TakeReplayChunk(r,p)
+            assert(#chunk.cues==1 and chunk.cues[1].sequence==cursor+1 and not chunk.terminal)
+            assert(d:TakeReplayChunk(r,p)==nil,'resent old cues')
+            p.bossEngaged=false
+            local last=d:TakeReplayChunk(r,p)
+            assert(last.terminal and last.cues[1].type=='END' and p.sharedBossReplayInstanceId==nil)
+            assert(d:TakeReplayChunk(r,p)==nil)
+        ''')
+
+    def test_legacy_empty_owned_state_recovers_without_erasing_effects(self):
+        h = create_harness()
+        for name in ('UniqueSkillEffectPolicyLogic','UniqueSkillTimelineEffectLogic'):
+            h.load_class(name)
+        h.lua.execute('''
+            _UniqueSkillEvolutionRuntimeDomainLogic={BehaviorKey=function() return '' end}
+            local state={rule={parameters={}},combo=7,cooldown=91}
+            local unit={id='u',evolutions={state},evolution={combo=-1}}
+            local target={id='t',hp=10,alive=true}
+            _UniqueSkillEffectPolicyLogic:States(unit)
+            assert(unit.evolution==state and type(state.owned)=='table' and type(state.events)=='table')
+            _UniqueSkillTimelineEffectLogic:TickOwned({},{source=unit,state=state,units={target}})
+            state.owned.t={pressure=3};state.events[1]={tick=100}
+            _UniqueSkillEffectPolicyLogic:States(unit)
+            assert(state.combo==7 and state.cooldown==91 and state.owned.t.pressure==3 and #state.events==1)
+            target.alive=false
+            _UniqueSkillTimelineEffectLogic:TickOwned({},{source=unit,state=state,units={target}})
+            assert(state.owned.t==nil)
+        ''')
+
+    def test_command_publishes_ram_draft_instead_of_json_projection(self):
+        h = create_harness()
+        h.load_class('PlayerRunStateComponent',{'ApplyManualCommand'})
+        h.lua.execute('''
+            local component=_PlayerRunStateComponent
+            local draft={run={runId='r',owned={},events={}},version=1}
+            component.CreateWorkingCopy=function() return {run={runId='r'}} end
+            component.IsEphemeralHeader=function() return true end
+            component.CreateEphemeralRuntimeWorkingCopy=function() return draft end
+            component.BuildSupportHandle=function() return {} end
+            local published=nil
+            component.ReplaceEphemeralRuntimeData=function(self,id,data) published=data;return true end
+            _PlayerRunStateSupportLogic={SupportApplyManualCommand=function(self,data)
+                data.version=2
+                return {ok=true,mutated=true,payloadJson='transport-lacks-empty-maps'}
+            end}
+            _HttpService.JSONDecode=function() error('transport must not restore RAM state') end
+            local result=component:ApplyManualCommand('owner','r','MOVE_PARTY','N2',1,'action',{})
+            assert(result.ok and result.ephemeral and result.payloadJson==nil and published==draft)
+            assert(published.version==2 and type(published.run.owned)=='table' and type(published.run.events)=='table')
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

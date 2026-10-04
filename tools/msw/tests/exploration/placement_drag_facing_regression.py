@@ -45,6 +45,7 @@ class PlacementDragFacingRegression(unittest.TestCase):
             Vector2=function(x,y) return {x=x,y=y} end
             Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             MapleAvatarBodyActionState={Stand='Stand'}
+            PreserveSpriteType={AspectOnly='AspectOnly'}
             SpriteGUIAnimPlayerEndEvent='SpriteGUIAnimPlayerEndEvent'
             local function actor(flip)
                 local e={Enable=false,Id=tostring(math.random()),UITransformComponent={},

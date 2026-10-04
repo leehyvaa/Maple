@@ -160,7 +160,10 @@ script SettlementRewardSupportLogic extends Logic
 					local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
 					if injured then
 						if severity == "LIGHT" then
-							severity = "HEAVY"
+							-- These exits cannot worsen a light injury; resolved combat heavies remain intact.
+							if cause ~= "EMERGENCY_ESCAPE" and cause ~= "SUPPLY_EXHAUSTION" then
+								severity = "HEAVY"
+							end
 						elseif severity ~= "HEAVY" then
 							local severeSalt = _DeterministicRandomLogic:LegacySettlementSevereSaltV1(rollSalt)
 							local severityRoll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0,

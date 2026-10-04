@@ -98,6 +98,7 @@ script PartyStatusHudUILogic extends Logic
 		-- Release lifetime sink closures before the world session tears down so the
 		-- presentation port cannot retain this ending UI facade.
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
+		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:ReleaseBindings()
@@ -121,6 +122,9 @@ script PartyStatusHudUILogic extends Logic
 		-- Combat replay owns the strip; map SupportRender must not reclaim Owner mid-battle or HP cues stop.
 		if self.Owner == "MANUAL_REPLAY" then
 			return
+		end
+		if self.Owner ~= "MANUAL_MAP" or self._T.ObserverPartyId ~= (party.partyId or "") then
+			_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		end
 		self.Owner = "MANUAL_MAP"
 		self._T.ObserverPartyId = party.partyId or ""
@@ -192,6 +196,7 @@ script PartyStatusHudUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void EnterManualReplay(string contextHint, string presentationKind)
 		-- Keeps the player strip owned by MANUAL_REPLAY and clears combat status slots.
+		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=false end
 		self.Owner = "MANUAL_REPLAY"
 		self._T.ReplayUnitSlots = {}
@@ -303,7 +308,10 @@ script PartyStatusHudUILogic extends Logic
 				if isvalid(hp) then
 					table.insert(layouts, {entity = hp:GetChildByName("Fill"), x = 4, y = -4, w = 154, h = 22})
 					table.insert(layouts, {entity = hp:GetChildByName("Text"), x = 0, y = 0, w = 162, h = 30})
+					table.insert(layouts, {entity = hp:GetChildByName("Img_BackValue"), x = 4, y = -4, w = 154, h = 22})
 					hp:GetChildByName("Fill").SpriteGUIRendererComponent.Type = exploration and ImageType.Sliced or ImageType.Filled
+					local trail = hp:GetChildByName("Img_BackValue")
+					if isvalid(trail) then trail.SpriteGUIRendererComponent.Type = exploration and ImageType.Sliced or ImageType.Filled end
 				end
 				table.insert(layouts, {entity = card:GetChildByName("StatusStrip"), x = 132, y = -50, w = 162, h = 34})
 			end
@@ -514,6 +522,7 @@ script PartyStatusHudUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession(string reason)
 		-- Releases ownership and hides every party-status root.
+		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		-- Session reset only (Architecture_Guide.md 9.3): this clears transient state - ownership,
 		-- status slots, appearance signatures, hover key, async epoch - and the per-slot tooltip
 		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in

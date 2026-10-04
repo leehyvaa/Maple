@@ -47,7 +47,7 @@ script PlacementCombatDragLogic extends Logic
 		self.Cells = {}
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local cell = _CombatGridGeometryLogic:Cell(index)
-			cell.reserved = _PlacementCombatGridLogic:IsReserved(index)
+			cell.reserved = self:IsReservedCell(index)
 			self.Cells[index] = cell
 		end
 		log("DE-PLACEMENT DRAG_BOUND mode=SCREEN_TOUCH cells=" .. tostring(#self.Cells))
@@ -259,11 +259,19 @@ script PlacementCombatDragLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsReservedCell(integer cell)
+		-- Shared preparation uses its boss cell; ordinary fights retain the enemy-half restriction.
+		local presenter = self:GetContext("default")
+		if presenter ~= nil and presenter.IsReservedCell ~= nil then return presenter.IsReservedCell(cell) end
+		return _PlacementCombatGridLogic:IsReserved(cell)
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean PlaceUnit(integer index, integer cell)
 		-- Swap both local cells atomically; START_COMBAT remains the only server submission.
 		if not self:CanInteract() or self.Drag ~= nil then return false end
 		if index < 1 or index > 3 or cell < 1 or cell > _PlacementCombatGridLogic.CellCount
-			or _PlacementCombatGridLogic:IsReserved(cell) then return false end
+			or self:IsReservedCell(cell) then return false end
 			local facade = self:GetFacade()
 			if facade == nil then return false end
 		local origin = facade.GetPlacementCell(index)

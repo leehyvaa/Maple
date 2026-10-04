@@ -29,6 +29,11 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 		-- Records the final clamped amount supplied by the owning gameplay rule.
 		local before = math.floor(party.supply or 0)
 		party.supply = math.max(0, math.floor(value))
+		if before == 0 and party.supply > 0 then
+			party.exhaustionCount = 0
+			party.exhaustionPenalty = _DungeonExplorationRulesLogic:GetExhaustionPenalty(0)
+			party.exhaustionInjuryPending = false
+		end
 		self:Record(party, "SUPPLY", before, party.supply)
 	end
 
@@ -60,10 +65,27 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveRunMobility(table run, table party)
+		-- Keeps the frozen mutation rival bonus through event grants, expiry, and schema backfills.
+		local config = (run.environment or {}).mutationDifficulty
+		local playerPartyId = run.playerPartyId or (run.partyOrder or {})[1]
+		local mutationBonus = 0
+		if config ~= nil and config.rivalBuff == true and playerPartyId ~= nil
+			and playerPartyId ~= "" and party.partyId ~= playerPartyId then
+			mutationBonus = _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_MOBILITY_FLAT")
+		end
+		return _ExplorationModifierPolicyLogic:ClampInteger(
+			_ExplorationMobilityPolicyLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme or "")
+			+ self:GetMobilityBonus(party) + mutationBonus,
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RefreshMobility(table run, table party)
 		-- Recomputes from snapshots rather than subtracting a clamped grant at expiration.
 		local before = math.floor(party.mobility or 0)
-		party.mobility = self:ResolveMobility(party, run.dungeonTheme or "")
+		party.mobility = self:ResolveRunMobility(run, party)
 		self:Record(party, "MOBILITY", before, party.mobility)
 	end
 

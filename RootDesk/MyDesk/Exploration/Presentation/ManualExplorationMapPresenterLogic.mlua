@@ -473,7 +473,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if not isvalid(bossMarker) then
 			return
 		end
-		bossMarker.Enable = dto.bossVisible == true
+		bossMarker.Enable = dto.bossVisible == true and dto.bossDefeated ~= true
 		local combatBadge = bossMarker:GetChildByName("CombatBadge")
 		if isvalid(combatBadge) then
 			combatBadge.Enable = dto.bossVisible == true and dto.bossEngaged == true and dto.bossDefeated ~= true
@@ -482,7 +482,11 @@ script ManualExplorationMapPresenterLogic extends Logic
 					and _PresentationCopyCatalogLogic:Text("ui.manual.boss.engaged") or ""
 			end
 		end
-		if dto.bossVisible ~= true then
+		if dto.bossVisible ~= true or dto.bossDefeated == true then
+			local portrait = bossMarker:GetChildByName("Portrait")
+			local hpBar = bossMarker:GetChildByName("HpBar")
+			if isvalid(portrait) then portrait.Enable = false end
+			if isvalid(hpBar) then hpBar.Enable = false end
 			return
 		end
 		local portrait = bossMarker:GetChildByName("Portrait")
@@ -503,8 +507,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if not isvalid(hpBar) then
 			return
 		end
-		-- A defeated boss keeps the marker visible (the node is now the central escape gate) but
-		-- hides the bar, so an empty bar is never confused with a full one.
+		-- Only living, currently disclosed bosses have a portrait and health bar.
 		hpBar.Enable = dto.bossDefeated ~= true
 		local percent = math.max(0, math.min(100, dto.bossHpPercent or 0))
 		local hpFill = hpBar:GetChildByName("HpFill")
@@ -611,12 +614,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 			return
 		end
 		if isvalid(firstButton) and isvalid(firstButton.Entity) then
-			firstButton.Entity.Enable = true
+			firstButton.Entity.Enable = dto.hideCombatActions ~= true
 				firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false
 					and _PresentationCopyCatalogLogic:Text("ui.manual.node_function_none") or (dto.first or "")
 			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true and dto.firstVisible ~= false end
 		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then
+			secondButton.Entity.Enable = dto.secondVisible ~= false
 			secondButton.Entity.TextGUIRendererComponent.Text = dto.second
 			if dto.secondEnabled ~= nil then secondButton.Enable = dto.secondEnabled == true end
 			self:ApplySpriteStyleColor(secondButton.Entity.SpriteGUIRendererComponent, "ACTION_SECOND_CARD")

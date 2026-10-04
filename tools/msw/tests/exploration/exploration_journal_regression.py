@@ -78,7 +78,7 @@ def footprint_harness():
         _DungeonExplorationRulesLogic.GetPartyExplorationModifier=function() return 0 end
         _DungeonExplorationRulesLogic.HashDeterministic=function() return 5000 end
         _DungeonExplorationRulesLogic.GetPortSenseRadius=function() return 1 end
-        _DungeonExplorationRulesLogic.GetTraceDurationForTheme=function() return 5 end
+        _DungeonExplorationRulesLogic.GetTraceDurationForTheme=function() return 50 end
         _DungeonExplorationRulesLogic.GetMoveSupplyCost=function() return 1 end
         _DungeonExplorationRulesLogic.GetRetreatSupplyCost=function() return 1 end
         _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(self,party,value) party.supply=value end}
@@ -88,6 +88,7 @@ def footprint_harness():
             return {nodeId='N2',blocked=run.retreatBlocked==true} end}
         _ManualExplorationEnvironmentDomainLogic.ResolveMoveDestination=function(self,run,party,id) return id end
         _ExplorationRunQueryLogic={
+            IsSharedBossNode=function() return false end, -- This fixture only authors EMPTY nodes.
             GetBestSense=function(self,party) return party.sense end,
             GetNodeForRun=function(self,run,id) return {nodeId=id,nodeType='EMPTY'} end,
             GetRunNeighbors=function(self,run,id) return {} end,
@@ -113,7 +114,7 @@ def footprint_harness():
             local viewer=squad('P01','N1',25)
             local mover=squad('P02','N1',10,3000)
             mover.snapshots[1].injurySeverity='LIGHT'
-            local run={playerPartyId='P01',turn=8,elapsedTicks=20,seed=7,environment={},
+            local run={playerPartyId='P01',turn=8,elapsedTicks=80,seed=7,environment={},
                 parties={P01=viewer,P02=mover},partyOrder={'P01','P02'},
                 graph={nodeLayout={N1={x=0,y=0},N2={x=240,y=0},N3={x=480,y=0},N9={x=720,y=0}},
                     edgeOrder={{fromNodeId='N1',toNodeId='N2'},{fromNodeId='N2',toNodeId='N3'}},
@@ -121,7 +122,7 @@ def footprint_harness():
             return run,viewer,mover
         end
         function rawTrace(id,created,expires,from,to,hider)
-            return {partyId=id,createdTurn=created,expiresTurn=expires,fromNodeId=from,toNodeId=to,
+            return {partyId=id,createdTick=created*10,expiresTick=expires*10,fromNodeId=from,toNodeId=to,
                 hiderSense=hider or 10,condition={health='EXHAUSTED',injuryEvidence=true}}
         end
         function scan(run,viewer,node)
@@ -132,7 +133,7 @@ def footprint_harness():
         -- Native UI test ports: not the Maker renderer, font rasterizer, raycaster, or layout engine.
         function uiEntity(name)
             local e={Name=name,Enable=true,callbacks={},children={},
-                UITransformComponent={RectSize=Vector2(100,32),anchoredPosition=Vector2(0,0)},
+                UITransformComponent={RectSize=Vector2(100,32),anchoredPosition=Vector2(0,0),UIScale=Vector3(1,1,1)},
                 SpriteGUIRendererComponent={},CanvasGroupComponent={GroupAlpha=0}}
             e.UITransformComponent.Entity=e
             function e:GetChildByName(key) return self.children[key] end
@@ -172,6 +173,7 @@ def footprint_harness():
             local layer=uiEntity('FootprintLayer'); local template=uiEntity('Template')
             layer.children.Template=template
             function template:Clone(name)
+                assert(string.match(name,'^[A-Za-z0-9_]+$'),'invalid entity clone name: '..name)
                 local e=uiEntity(name); e.Parent=layer
                 e.children.Glow=uiEntity('Glow'); e.children.Glow.Enable=false
                 e.children.BloodDrop=uiEntity('BloodDrop'); e.children.BloodDrop.Enable=false
@@ -201,6 +203,11 @@ def footprint_harness():
             _UILogic={ScreenToLocalUIPosition=function(self,pos,transform) return pos end}
             _ManualExplorationMapViewPolicyLogic={GetNodePosition=function(self,manual,id)
                 local pos=manual.graph.nodeLayout[id]; return Vector2(pos.x,pos.y) end}
+            _ManualExplorationMapPresenterLogic=_ManualExplorationMapPresenterLogic or {}
+            _ManualExplorationMapPresenterLogic.NodeByKey={}
+            local nodeTemplate=uiEntity('NodePrefab')
+            nodeTemplate.UITransformComponent.RectSize=Vector2(92,88)
+            _ManualExplorationMapPresenterLogic.NodeTemplate=nodeTemplate
             if not deferBind then assert(p:Bind()) end
             return p,paths
         end
@@ -238,7 +245,12 @@ def resume_harness():
         _LiveAutoExplorationHandoffLogic={HandleResult=function() return false end}
         _LiveAutoExplorationUILogic={JobId='',HandleResult=function() return false end,Poll=function() return false end}
         _ManualRewardSummaryHandoffLogic={Reset=function() end}
-        _UIPresentationEventBusLogic={DecodeObject=function(self,json) return _HttpService:JSONDecode(json) end}
+        _UIPresentationEventBusLogic={
+            DecodeObject=function(self,json) return _HttpService:JSONDecode(json) end,
+            Publish=function(self,screen,event,payload)
+                assert(screen=='MANUAL_MAP' and event=='NODE_RENDERED' and type(payload)=='string')
+            end}
+        _GameAudioPresentationLogic={ObserveManual=function() end}
         _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end}
         _ManualExplorationPresentationCatalogLogic={GetInteger=function(self,key)
             assert(key=='MANUAL_PARTY_COUNT_MIN' or key=='MANUAL_PARTY_COUNT_MAX')
@@ -337,6 +349,7 @@ def resume_harness():
             ctx.ActivityRoot=v.ActivityRoot; ctx.EventRoot=v.EventRoot
             ctx.InventoryButton=v.InventoryButton
             ctx.GetInventoryOpen=function() return v.InventoryOpen end
+            ctx.GetPlayerParty=function() return v:GetPlayerParty() end
             ctx.GetNodeFunctionChoiceOpen=function() return v.NodeFunctionChoiceOpen end
             ctx.GetAbandonConfirmOpen=function() return v.AbandonConfirmOpen end
             ctx.Render=function() v:Render() end
@@ -374,6 +387,30 @@ def resume_harness():
 
 
 class JournalResumeRegression(unittest.TestCase):
+    def test_encounter_and_live_auto_locks_do_not_trigger_repeated_recovery(self):
+        h = resume_harness()
+        h.lua.execute('''
+            deliverResume()
+            local view=resumeView
+            local party=view:GetPlayerParty()
+            view.Manual.currentNodeType='PORT'
+            party.pendingEncounter={kind='SQUAD'}
+            view:SetRunInteractionEnabled(true)
+            assert(not view.InventoryButton.Enable)
+            for i=1,5 do _ManualExplorationRequestPollSupportLogic:SupportPoll('default') end
+            assert(#observed.warnings==0 and not view.InventoryButton.Enable)
+            party.pendingEncounter=nil
+            _LiveAutoExplorationUILogic.JobId='auto-job'
+            for i=1,5 do _ManualExplorationRequestPollSupportLogic:SupportPoll('default') end
+            assert(#observed.warnings==0 and not view.InventoryButton.Enable)
+            _LiveAutoExplorationUILogic.JobId=''
+            _ManualExplorationRequestPollSupportLogic:SupportPoll('default')
+            assert(view.InventoryButton.Enable and #observed.warnings==1,
+                'a genuinely stale lock must still recover once')
+            _ManualExplorationRequestPollSupportLogic:SupportPoll('default')
+            assert(#observed.warnings==1)
+        ''')
+
     def test_continue_finishes_map_cargo_hud_and_loading(self):
         h = resume_harness()
         h.lua.execute('''
@@ -539,7 +576,7 @@ class ExplorationJournalRegression(unittest.TestCase):
                         values[key]=value
                     end})
                 return {UITransformComponent=transform, SpriteGUIRendererComponent={},
-                    GetChildByName=function() return {Enable=false} end,
+                    GetChildByName=function() return {Enable=false,UITransformComponent={}} end,
                     ConnectEvent=function(self,event,callback) return callback end}
             end}
             local trace={noticeId=1, freshness='RECENT'}
@@ -652,6 +689,28 @@ class ExplorationJournalRegression(unittest.TestCase):
 
 
 class FootprintContractRegression(unittest.TestCase):
+    def test_reported_edge_keys_use_safe_unique_names_and_reuse_by_route(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter()
+            local names={}
+            local traces={{tier='EXACT_AGE_AND_DIRECTION',freshness='RECENT',isOwn=true}}
+            for _,key in ipairs({'EDGE_N27:N28_1','EDGE_N28:N29_1','EDGE_N14:N29_1',
+                'EDGE_N28:N27_1','EDGE_N27_N28_1'}) do
+                local first=p:Marker(key,traces,Vector2(0,0),0,false)
+                assert(string.match(first.Name,'^Footprint_%d+$') and not names[first.Name])
+                names[first.Name]=true
+                assert(p:Marker(key,traces,Vector2(1,2),90,false)==first,'route key owns reuse')
+                assert(first.UITransformComponent.anchoredPosition.x==1 and first.UITransformComponent.UIRotation.z==90)
+                first.callbacks.enter({TouchPoint=Vector2(0,0)})
+                assert(p.Hovered==key,'hover retains the original directed key')
+            end
+            local previous=p.MarkerSerial
+            p:ResetSession()
+            local nextMarker=p:Marker('EDGE_N27:N28_1',traces,Vector2(0,0),0,false)
+            assert(p.MarkerSerial==previous+1 and not names[nextMarker.Name],'reset never reuses a pending-destroy name')
+        ''')
+
     def test_own_trail_masks_rival_art_but_keeps_both_descriptions_and_erases(self):
         h = footprint_harness()
         h.lua.execute('''
@@ -667,7 +726,9 @@ class FootprintContractRegression(unittest.TestCase):
             assert(edge~=nil and #edge.traces==2)
             assert(edge.entity.SpriteGUIRendererComponent.Color.r==0.65)
             local text=p:TraceGroupText(edge.traces)
-            assert(string.find(text,'trace.own',1,true) and string.find(text,'trace.rival',1,true))
+            assert(string.find(text,'trace.own',1,true) and string.find(text,'trace.recent',1,true))
+            assert(edge.entity.UITransformComponent.UIRotation.z==-90,
+                'grey trail must follow our direction, not the first rival observation')
             _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
             assert(#_ExplorationJournalDomainLogic:ProjectOwnFootprints(run,viewer)==0)
             assert(#run.traces.N1==1 and run.traces.N1[1].partyId=='P02')
@@ -757,15 +818,51 @@ class FootprintContractRegression(unittest.TestCase):
                 N9={rawTrace('P02',7,12,'N8','N9')}}
             scan(run,viewer,'N1'); scan(run,viewer,'N9')
             local history=_HttpService:JSONEncode(viewer.explorationJournal)
-            _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run,mover,3)
-            assert(run.traces.N1[1].expiresTurn==9)
-            assert(run.traces.N1[2].expiresTurn==12 and run.traces.N9[1].expiresTurn==12)
+            _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run,mover,30)
+            assert(run.traces.N1[1].expiresTick==90)
+            assert(run.traces.N1[2].expiresTick==120 and run.traces.N9[1].expiresTick==120)
             local key=_ExplorationJournalDomainLogic:GetTraceKey(run.traces.N1[1],'N1')
-            assert(viewer.knownFootprints[key].expiresTurn==9)
+            assert(viewer.knownFootprints[key].expiresTick==90)
             assert(#projected(run,viewer)==3)
-            run.turn=9; _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+            run.elapsedTicks=90; _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
             assert(#projected(run,viewer)==2)
             assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
+        ''')
+
+    def test_natural_expiry_clears_hunt_tiebreak_summary_and_preserves_live_knowledge(self):
+        # Actual scan, expiry, lifetime sync and hunt selection; route cost is an explicit port.
+        h = footprint_harness()
+        h.load_class("RivalEncounterPolicyLogic", {"MatchesAnyPartyToken", "MatchesPartyToken"})
+        h.load_class("AutoExplorationDecisionLogic", {"BtFindListedRival"})
+        h.lua.execute('''
+            local run,viewer,mover=scenario()
+            run.parties.P03=squad('P03','N3',10)
+            run.partyOrder={'P01','P02','P03'}
+            run.traces={N1={rawTrace('P02',7,12,'N1','N2'),rawTrace('P03',7,10,'N1','N3')}}
+            scan(run,viewer,'N1')
+            assert(viewer.lastTraceIntel.partyId=='P03')
+            viewer.rivalIntelByPartyId.P02.proximity={nodeId='N2'}
+            viewer.rivalIntelByPartyId.P02.event={nodeId='N2',expiresTick=100}
+            viewer.rivalIntelByPartyId.P03.event={nodeId='N3',expiresTick=100}
+            run.cachedOwnRoutes={distance={N2=1,N3=1}}
+            _AutoExplorationPathfindingLogic.ReadRouteMetricsFromTable=function()
+                return {ok=true,cost=1}
+            end
+            local history=_HttpService:JSONEncode(viewer.explorationJournal)
+            local decision=_AutoExplorationDecisionLogic
+            assert(decision:BtFindListedRival(run,viewer,{'P02','P03'}).partyId=='P03')
+            run.elapsedTicks=100
+            _ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
+            _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+            assert(viewer.lastTraceIntel==nil and viewer.rivalIntelByPartyId.P03.trace==nil)
+            assert(#run.traces.N1==1 and run.traces.N1[1].partyId=='P02')
+            assert(viewer.rivalIntelByPartyId.P02.trace~=nil and #projected(run,viewer)==1)
+            assert(viewer.rivalIntelByPartyId.P02.proximity.nodeId=='N2')
+            assert(viewer.rivalIntelByPartyId.P03.event.nodeId=='N3')
+            assert(decision:BtFindListedRival(run,viewer,{'P02','P03'}).partyId=='P02')
+            assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
+            _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+            assert(#run.traces.N1==1 and _HttpService:JSONEncode(viewer.explorationJournal)==history)
         ''')
 
     def test_immediate_cleanup_clears_derived_rival_trace_but_keeps_proximity(self):
@@ -774,7 +871,7 @@ class FootprintContractRegression(unittest.TestCase):
             local run,viewer,mover=scenario()
             run.traces={N1={rawTrace('P02',7,10,'N1','N2')}}; scan(run,viewer,'N1')
             viewer.rivalIntelByPartyId.P02.proximity={nodeId='N2'}
-            _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run,mover,3)
+            _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run,mover,30)
             assert(#projected(run,viewer)==0)
             assert(viewer.rivalIntelByPartyId.P02.trace==nil and viewer.lastTraceIntel==nil)
             assert(viewer.rivalIntelByPartyId.P02.proximity.nodeId=='N2')
@@ -848,7 +945,7 @@ class FootprintContractRegression(unittest.TestCase):
             run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N1','N2')}}
             run.traces.N1[2].condition={health='HEALTHY',injuryEvidence=false}
             scan(run,viewer,'N1'); renderProjected(run,viewer)
-            assert(enabledMarkerCount(p)==6,'one node badge plus five shared edge steps')
+            assert(enabledMarkerCount(p)==3,'one injury badge plus two trimmed edge steps')
             local node=p.Markers.NODE_N1
             assert(#node.traces==2 and node.entity.children.BloodDrop.Enable)
             assert(not p.Markers['EDGE_N1:N2_1'].entity.children.BloodDrop.Enable)
@@ -863,7 +960,7 @@ class FootprintContractRegression(unittest.TestCase):
             local entity=node.entity
             _UtilLogic.ElapsedSeconds=2; p:OnUpdate(1)
             assert(entity.Enable and not entity.children.Glow.Enable)
-            run.traces.N1[1].expiresTurn=8; renderProjected(run,viewer)
+            run.traces.N1[1].expiresTick=80; renderProjected(run,viewer)
             assert(p.Markers.NODE_N1.entity==entity and #p.Markers.NODE_N1.traces==1)
             assert(not entity.children.BloodDrop.Enable and next(p.Flashes)==nil)
             assert(not string.find(p.TooltipText.Text,'multiple_parties',1,true))
@@ -875,7 +972,7 @@ class FootprintContractRegression(unittest.TestCase):
             local p=setupPresenter(); local run,viewer=scenario()
             run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N2','N1')}}
             scan(run,viewer,'N1'); renderProjected(run,viewer)
-            assert(enabledMarkerCount(p)==11)
+            assert(enabledMarkerCount(p)==5)
             assert(p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.UIRotation.z==-90)
             assert(p.Markers['EDGE_N2:N1_1'].entity.UITransformComponent.UIRotation.z==90)
             run.graph.edgeOrder={}
@@ -883,6 +980,53 @@ class FootprintContractRegression(unittest.TestCase):
             assert(enabledMarkerCount(p)==1)
             p:ApplyCamera(Vector2(-240,-10))
             assert(p.Layer.UITransformComponent.anchoredPosition.x==-240)
+        ''')
+
+    def test_rival_badge_uses_latest_disclosed_direction_and_long_edges_keep_twelve_cap(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            run.graph.nodeLayout.N2={x=960,y=960}
+            local older=rawTrace('P02',6,20,'N1','N2')
+            local latest=rawTrace('P03',8,20,'N2','N1')
+            run.traces={N1={older,latest}}
+            scan(run,viewer,'N1'); renderProjected(run,viewer)
+            assert(math.abs(p.Markers.NODE_N1.entity.UITransformComponent.UIRotation.z+225)<0.001)
+            local count=0
+            for key,e in pairs(p.Markers) do
+                if e.entity.Enable and string.find(key,'EDGE_N1:N2_',1,true)==1 then
+                    count=count+1
+                    assert(math.abs(e.entity.UITransformComponent.UIRotation.z+45)<0.001)
+                end
+            end
+            assert(count==12)
+            local first=p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.anchoredPosition
+            local nextStep=p.Markers['EDGE_N1:N2_2'].entity.UITransformComponent.anchoredPosition
+            local delta=nextStep-first
+            assert(math.sqrt(delta.x*delta.x+delta.y*delta.y)>=64)
+            assert(first.x>46+math.sqrt(0.5)*32 and first.y>44+math.sqrt(0.5)*32)
+            run.graph.edgeOrder={}
+            renderProjected(run,viewer)
+            assert(enabledMarkerCount(p)==1 and p.Markers.NODE_N1.entity.UITransformComponent.UIRotation.z==0,
+                'undisclosed edges do not create a claimed direction')
+        ''')
+
+    def test_trace_opening_copy_is_concise_and_age_disclosure_is_respected(self):
+        h = footprint_harness()
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv').open(
+                encoding='utf-8-sig', newline='') as f:
+            texts = {row['Key']: row['ko'] for row in csv.DictReader(f)}
+        h.lua.globals().copyTexts = h.lua.table_from(texts)
+        h.lua.execute('''
+            _PresentationCopyCatalogLogic.Text=function(self,key) return copyTexts[key] or key end
+            local p=setupPresenter()
+            assert(p:TraceText({isOwn=true,freshness='RECENT'})=='내 탐험대의 흔적입니다.')
+            assert(p:TraceText({isOwn=true,freshness='OLD'})=='내 탐험대의 흔적입니다.')
+            local unknown='\\n이동 방향은 알 수 없습니다.'
+            assert(p:TraceText({freshness='RECENT'})=='다른 탐험대가 지나간 선명한 흔적입니다.'..unknown)
+            assert(p:TraceText({freshness='OLD'})=='다른 탐험대가 지나간 흐릿한 흔적입니다.'..unknown)
+            assert(p:TraceText({freshness='UNKNOWN'})=='다른 탐험대가 지나간 흔적입니다.'..unknown)
+            assert(p:TraceText({})=='다른 탐험대가 지나간 흔적입니다.'..unknown)
         ''')
 
     def test_long_tooltip_can_be_entered_scrolled_and_closed(self):

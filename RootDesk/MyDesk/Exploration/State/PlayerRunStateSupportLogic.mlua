@@ -714,6 +714,20 @@ script PlayerRunStateSupportLogic extends Logic
 	method table SupportHandleManualCombatReplay(table dataIn, table runStateHandle, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind, table placementCells)
 		local data, applied, playerParty = dataIn, appliedIn, playerPartyIn
 		local replay = nil
+		if playerParty.pendingSharedBoss ~= nil then
+			local snapshots = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
+			if not snapshots.ok then return snapshots end
+			local preview = _SharedBossEncounterDomainLogic:BuildPreparationReplay(data.run.manual, playerParty, snapshots.snapshots)
+			if not preview.ok then return preview end
+			preview.replay.dungeonId = data.run.dungeonId or ""
+			local savedApplied = {}
+			for key,value in pairs(applied) do if key ~= "run" then savedApplied[key] = _AsyncSnapshotLogic:CopyValue(value) end end
+			data.run.manual.preparedCombat = {applied=savedApplied,preview=preview.replay,
+				sharedBoss=_MasterDataValueLogic:CopyValue(playerParty.pendingSharedBoss)}
+			data.run.combat = {status="PREPARING",winner=""}
+			log("DE-PLACEMENT BOSS_PREPARED simulationStarted=false joined=false")
+			return {ok=true,replay=preview.replay,applied=applied}
+		end
 		if applied.stopReason == "BOSS_SESSION_WAITING" then
 			local encounter = nil
 			if _SharedBossEncounterDomainLogic ~= nil and data.run ~= nil and data.run.manual ~= nil then
@@ -910,14 +924,43 @@ script PlayerRunStateSupportLogic extends Logic
 		if not decoded or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(cells, 3)
 			or #cells ~= 3 then return runStateHandle:Failure("PLACEMENT_INVALID", data.version) end
 		local seen = {}
+		local prepared = data.run ~= nil and data.run.manual ~= nil and data.run.manual.preparedCombat or nil
+		local sharedPreparation = prepared ~= nil and prepared.sharedBoss ~= nil
 		for _, cell in ipairs(cells) do
 			if type(cell) ~= "number" or cell ~= math.floor(cell) or cell < 1
-				or cell > _PlacementCombatGridLogic.CellCount or _PlacementCombatGridLogic:IsReserved(cell) or seen[cell] then
+				or cell > _PlacementCombatGridLogic.CellCount
+				or (not sharedPreparation and _PlacementCombatGridLogic:IsReserved(cell)) or seen[cell] then
 				return runStateHandle:Failure("PLACEMENT_INVALID", data.version)
 			end
 			seen[cell] = true
 		end
-		local prepared = data.run.manual.preparedCombat
+		if prepared == nil then return runStateHandle:Failure("COMBAT_NOT_PREPARED",data.version) end
+		if prepared.sharedBoss ~= nil then
+			local manual = data.run.manual
+			local party = manual.parties[manual.playerPartyId]
+			local snapshots = runStateHandle:BuildCurrentBattleSnapshots(party, nil, cells)
+			if not snapshots.ok then return snapshots end
+			if seen[_SharedBossCombatPolicyLogic:BossAnchorCell()] then return runStateHandle:Failure("PLACEMENT_INVALID",data.version) end
+			party.snapshots = snapshots.snapshots
+			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(manual,party,prepared.sharedBoss.bossKind,
+				{confirmPreparation=true,requestId=clientActionId})
+			if joined.ok ~= true or joined.joined ~= true then return runStateHandle:Failure(joined.code or "BOSS_JOIN_FAILED",data.version) end
+			local encounter = _SharedBossEncounterDomainLogic:GetEncounter(manual,joined.bossInstanceId)
+			_SharedBossEncounterDomainLogic:ApplyParticipantFormation(encounter,party.partyId,cells)
+			local replay = _SharedBossEncounterDomainLogic:BuildRosterReplay(encounter,party.partyId,false)
+			replay.runId = data.run.runId
+			replay.dungeonId = data.run.dungeonId or ""
+			party.sharedBossReplayCursor = #(encounter.runtime.cues or {})
+			party.sharedBossReplayReady = false
+			party.sharedBossReplayCombatId = encounter.combatSerial
+			party.sharedBossReplayInstanceId = encounter.bossInstanceId
+			party.pendingSharedBoss = nil
+			prepared.applied.stopReason,manual.stopReason = "BOSS_SESSION_WAITING","BOSS_SESSION_WAITING"
+			data.run.combat = {status="RUNNING",winner=""}
+			manual.preparedCombat = nil
+			log("DE-PLACEMENT BOSS_SERVER_START slot=" .. tostring(joined.slotId) .. " tick=" .. tostring(replay.currentTick))
+			return self:SupportBuildManualCommandResult(data,runStateHandle,prepared.applied,replay,"START_COMBAT",clientActionId)
+		end
 		prepared.confirmed, prepared.cells = true, cells
 		local party = data.run.manual.parties[data.run.manual.playerPartyId]
 		local node = _ManualExplorationLogic:GetNodeForRun(data.run.manual, party.nodeId)

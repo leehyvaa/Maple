@@ -515,10 +515,14 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.elapsedTicks = 0
 		end
 		run.elapsedTicks += 1
+		_ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
 		local clockResult = _ManualExplorationEnvironmentDomainLogic:UpdateDungeonGlobalClocks(run)
 		if run.state == "TIMEOUT" or (clockResult ~= nil and clockResult.timeout == true) then
 			return { ok = true, timeout = true }
 		end
+
+		_ManualExplorationEnvironmentDomainLogic:UpdateEarthquake(run)
 
 		local summon = _HiddenBossAltarDomainLogic:AdvanceSummon(run)
 		if not summon.ok then return { ok = false, code = summon.code, timeout = false } end
@@ -869,7 +873,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			_ManualExplorationActivityDomainLogic:EnsureActivityToken(party.pendingActivity)
 			if party.pendingEncounter == nil then party.pendingEncounter = { kind = "NONE" } end
 			party.lastNodeId = party.lastNodeId or party.nodeId
-			party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme)
+			party.mobility = _ExplorationResourceDeltaDomainLogic:ResolveRunMobility(run, party)
 			party.actionGauge = party.actionGauge or gaugeReadyDefault
 			-- Node-function action delay: dungeon-global elapsed tick until this party may charge again.
 			-- Saved runs from before the delay existed backfill to 0 (not frozen), which is correct.

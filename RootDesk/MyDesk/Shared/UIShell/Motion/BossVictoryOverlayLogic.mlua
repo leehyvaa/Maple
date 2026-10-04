@@ -1,0 +1,214 @@
+@Logic
+script BossVictoryOverlayLogic extends Logic
+	-- Shared-boss victory recap over the exploration screen: fanfare, every party's contribution bar, then this
+	-- party's committed boss rewards. The server attaches the recap to the terminal replay chunk; the combat
+	-- session stages it and presents it after the battle hands control back. This overlay owns staging, input
+	-- and lifetime while BossVictoryPresenterLogic builds and draws it. Display only; it never grants.
+	property Entity ScreenRoot = "622f9ed7-3e52-4381-b07d-f76a7dd9b97b"
+	property Entity Dim = "3f96beb5-40f9-4de2-82d2-bff7216b011c"
+	property Entity ScreenFlash = "bfe456ea-c46a-404b-8679-868ea63de427"
+	property Entity Stage = "074c5a1e-8fd9-4990-97c0-e70b09366ff4"
+	property Entity Burst = "f20a8efc-a591-4c8e-9775-8eb3e9783789"
+	property Entity Band = "56d79672-350b-4963-9de8-fbc89bb3fb63"
+	property Entity Flash = "6ba560f1-0862-47ff-a1d5-9342361230fc"
+	property Entity Particle = "dcd22e54-5b0a-4baf-aa9d-ebe9595b1f70"
+	property Entity Ribbon = "a849519b-8a20-4e65-8038-0b18442835f3"
+	property TextGUIRendererComponent TitleText = "1ea4ad75-3528-46b8-bf43-91017db8994d"
+	property Entity SubtitleGroup = "109f0fc4-626a-4cd3-ab8b-0c9db9263f34"
+	property TextGUIRendererComponent BossNameText = "917a1ae8-be35-4de6-9d04-5065c950cfa1"
+	property Entity Board = "8fbb35f9-3ae5-4600-86e2-0a0e92fb978a"
+	property TextGUIRendererComponent BoardTitleText = "b755b4f3-ded6-4545-89da-643e17c70fed"
+	property Entity Rows = "b495ef58-3a03-4420-91a2-677872b9da67"
+	property Entity RowTemplate = "c9ab0b58-36fd-48e0-976e-d123b93d0fef"
+	property Entity BreakdownGroup = "de9c2b43-e342-4844-aca8-e3a97291636e"
+	property TextGUIRendererComponent BreakdownText = "8b0d3efb-38cc-4457-aac9-24cd33ea976a"
+	property Entity RewardsGroup = "ad4a9d77-5e8c-4a71-b75d-b974843152a8"
+	property TextGUIRendererComponent RewardsTitleText = "bbca53e8-553b-41bd-a009-d4c7d0346a07"
+	property Entity Rewards = "f8458e6c-9a00-438e-b0b3-24a8df646726"
+	property Entity RewardTemplate = "e33f0b15-ec03-426e-8f3b-6a37db0037a7"
+	property TextGUIRendererComponent EmptyRewardText = "bb36b7d9-7a23-40aa-8444-cbb2f8f2bd21"
+	property Entity HintGroup = "a1dcd886-a85c-4796-8c21-a52e2ddf0327"
+	property TextGUIRendererComponent HintText = "59a85976-d875-4b3c-af08-2217bc0590ae"
+
+	property table Staged = nil
+	property table Pending = nil
+	property table Active = nil
+	property table Connections = nil
+	-- Bound recap entities handed to BossVictoryPresenterLogic, which builds rows/chips and draws each frame.
+	property table View = nil
+	property integer Serial = 0
+	property number CloseSeconds = 0.25
+	property number StaleSeconds = 180
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts hidden; the dim layer is the single tap target that skips or closes the recap.
+		self.Connections = {}
+		self.View = { screenRoot = self.ScreenRoot, dim = self.Dim, screenFlash = self.ScreenFlash, burst = self.Burst,
+			band = self.Band, flash = self.Flash, ribbon = self.Ribbon, subtitle = self.SubtitleGroup, board = self.Board,
+			rows = self.Rows, rowTemplate = self.RowTemplate, breakdown = self.BreakdownGroup, rewardsGroup = self.RewardsGroup,
+			rewards = self.Rewards, rewardTemplate = self.RewardTemplate, hint = self.HintGroup, titleText = self.TitleText,
+			bossNameText = self.BossNameText, boardTitleText = self.BoardTitleText, breakdownText = self.BreakdownText,
+			rewardsTitleText = self.RewardsTitleText, emptyRewardText = self.EmptyRewardText, hintText = self.HintText }
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		if isvalid(self.RowTemplate) then self.RowTemplate.Enable = false end
+		if isvalid(self.RewardTemplate) then self.RewardTemplate.Enable = false end
+		if isvalid(self.Dim) then
+			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function() self:OnDimClicked() end)
+			table.insert(self.Connections, { entity = self.Dim, connection = connection })
+		end
+		log("DE-BOSS-VICTORY READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.RowTemplate)
+			and isvalid(self.RewardTemplate)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageVictory(table victory)
+		-- Holds the server recap until the battle outro hands control back to the exploration screen.
+		if type(victory) ~= "table" or type(victory.rows) ~= "table" then return end
+		self.Staged = { victory = victory, at = _UtilLogic.ElapsedSeconds }
+		if not Environment:IsPublishedPlay() then
+			log("DE-BOSS-VICTORY STAGED boss=" .. tostring(victory.bossInstanceId) .. " rows=" .. tostring(#victory.rows)
+				.. " rewards=" .. tostring(#(victory.rewardRows or {})) .. " eligible=" .. tostring(victory.myEligible == true))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasStaged()
+		-- Lets the battle outro leave the fanfare to the recap.
+		return self.Staged ~= nil and _UtilLogic.ElapsedSeconds - self.Staged.at <= self.StaleSeconds
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentStaged()
+		-- Arms the staged recap once; it opens after the screen transition settles. A stale stage is dropped.
+		local staged = self.Staged
+		self.Staged = nil
+		if staged == nil then return false end
+		if _UtilLogic.ElapsedSeconds - staged.at > self.StaleSeconds then
+			log("DE-BOSS-VICTORY STALE_DROPPED boss=" .. tostring(staged.victory.bossInstanceId))
+			return false
+		end
+		self.Pending = staged.victory
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while the recap is on screen or about to open.
+		return self.Active ~= nil or self.Pending ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleBack()
+		-- Escape behaves like a tap on the dim layer while the recap owns the screen.
+		if self.Active == nil then return false end
+		self:OnDimClicked()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Opens the pending recap after screen transitions settle, then advances one analytic frame.
+		if self.Active == nil then
+			if self.Pending == nil or not _UITransitionStatusLogic:IsIdle() then return end
+			local victory = self.Pending
+			self.Pending = nil
+			self:Begin(victory)
+			return
+		end
+		local active = self.Active
+		local step = math.max(0, math.min(delta, 0.1))
+		if active.closing then
+			active.closeT += step
+			local p = math.min(1, active.closeT / self.CloseSeconds)
+			self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1 - p
+			local s = 1 - 0.05 * _UIMotionRunnerSupportLogic:Ease("IN_QUAD", p)
+			self.Stage.UITransformComponent.UIScale = Vector3(s, s, 1)
+			if p >= 1 then self:Finish() end
+			return
+		end
+		active.t += step
+		_BossVictoryPresenterLogic:ApplyFrame(self.View, active, active.t)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table victory)
+		-- Builds the contribution rows and reward chips, then arms the entrance timeline with the fanfare.
+		if not isvalid(self.ScreenRoot) or not isvalid(self.RowTemplate) or not isvalid(self.RewardTemplate) then
+			log_warning("DE-BOSS-VICTORY BINDING_MISSING")
+			return
+		end
+		local presenter = _BossVictoryPresenterLogic
+		presenter:ClearClones(self.View)
+		self:RaiseToFront()
+		local entries = _RewardRowPresenterLogic:SummaryRowEntries(victory.rewardRows or {})
+		local marks = presenter:Prepare(self.View, victory, entries)
+		self.Serial += 1
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		self.Active = { t = reduced and marks.interactiveAt or 0, rows = marks.rows, rewards = marks.rewards,
+			rewardAt = marks.rewardAt, interactiveAt = marks.interactiveAt, closing = false, closeT = 0, revealed = false,
+			fadeIn = 0, reduced = reduced, serial = self.Serial }
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
+		self.Stage.UITransformComponent.UIScale = Vector3.one
+		self.ScreenRoot.Enable = true
+		presenter:ApplyFrame(self.View, self.Active, self.Active.t)
+		_AudioCueLogic:Play("UI_REWARD_FANFARE")
+		if isvalid(self.Particle) and self.Particle.UIBasicParticleComponent ~= nil and not reduced then
+			self.Particle.UIBasicParticleComponent:Play()
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-BOSS-VICTORY OPEN serial=" .. tostring(self.Serial) .. " boss=" .. tostring(victory.bossInstanceId)
+				.. " kind=" .. tostring(victory.bossKind) .. " rows=" .. tostring(#marks.rows) .. " rewards="
+				.. tostring(#marks.rewards) .. " interactiveAt=" .. tostring(marks.interactiveAt) .. " reduced=" .. tostring(reduced))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnDimClicked()
+		-- First tap during the entrance jumps to the settled frame; a later tap closes.
+		local active = self.Active
+		if active == nil or active.closing then return end
+		if active.t < active.interactiveAt then
+			active.t = active.interactiveAt
+			_BossVictoryPresenterLogic:ApplyFrame(self.View, active, active.t)
+			log("DE-BOSS-VICTORY SKIP serial=" .. tostring(active.serial))
+			return
+		end
+		active.closing = true
+		active.closeT = 0
+		log("DE-BOSS-VICTORY CLOSE serial=" .. tostring(active.serial))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		-- Releases the clones and hides the recap.
+		local serial = self.Active ~= nil and self.Active.serial or 0
+		_BossVictoryPresenterLogic:ClearClones(self.View)
+		self.Active = nil
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		if not Environment:IsPublishedPlay() then log("DE-BOSS-VICTORY CLOSED serial=" .. tostring(serial)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseToFront()
+		-- Sit above every screen but keep shared notices and toasts on top of the recap.
+		local root = self.ScreenRoot ~= nil and self.ScreenRoot.Parent or nil
+		if not isvalid(root) or not isvalid(root.Parent) then return end
+		local last = #root.Parent.Children:ToTable()
+		_UILogic:SetSiblingIndex(root.UITransformComponent, last)
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the dim connection and any live clones.
+		for _, entry in ipairs(self.Connections or {}) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+		end
+		self.Connections = {}
+		_BossVictoryPresenterLogic:ClearClones(self.View)
+		self.Active = nil
+		self.Pending = nil
+		self.Staged = nil
+	end
+end

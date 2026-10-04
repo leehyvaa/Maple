@@ -94,6 +94,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local hiddenHealth = environment ~= nil and environment.hiddenBossHealth or nil
 		local parts = { tostring(graph ~= nil and (graph.graphId or "") or ""),
 			tostring(playerParty ~= nil and (playerParty.nodeId or "") or ""),
+			tostring(manual ~= nil and (manual.presentationObservationNodeId or "") or ""),
 			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true),
 			-- Boss HP is drawn on the node marker, so a HP change must dirty the graph render.
 			tostring(bossHealth ~= nil and (bossHealth.hpPercent or 0) or -1),
@@ -610,6 +611,16 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local fromPosition = view.GetNodePosition(fromNodeId)
 		local toPosition = view.GetNodePosition(toNodeId)
 		view.ApplyMapCamera(fromPosition)
+		-- A received destination is not an arrived scouting position during the walk animation.
+		local manual = view.GetManual ~= nil and view.GetManual() or nil
+		if manual ~= nil then
+			manual.presentationObservationNodeId = fromNodeId
+			local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+			if party ~= nil then
+				_ManualExplorationMapPresenterLogic:RenderNodes(_ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(manual,party,{}))
+			end
+			if view.SetMapGraphRenderSignature ~= nil then view.SetMapGraphRenderSignature("") end
+		end
 		view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Walk, true,
 			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
 		local startedAt = _UtilLogic.ElapsedSeconds
@@ -624,6 +635,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
 			view.ApplyMapCamera(focusPosition)
 			if progress >= 1 then
+				if manual ~= nil then manual.presentationObservationNodeId = nil end
 				_TimerService:ClearTimer(view.GetMarkerTimerId())
 				view.SetMarkerTimerId( 0)
 				view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Stand, false,

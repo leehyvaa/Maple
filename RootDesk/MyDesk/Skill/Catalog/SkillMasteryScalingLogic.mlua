@@ -154,6 +154,20 @@ script SkillMasteryScalingLogic extends Logic
 			_FixedPointMathLogic:RoundHalfUp(floored * _FixedPointMathLogic:BasisPointsFull() / sensitiveBp))
 	end
 
+	method void ScaleMonsterV2Operations(table operations, integer powerBp)
+		-- Grow only confirmed output coefficients on the detached V2 operation tree.
+		local outputFields = { SHIELD = { "hpBp" }, HEAL_ALLIES = { "hpBp" }, DIRECT_DAMAGE = { "bp" } }
+		for _, operation in ipairs(operations or {}) do
+			self:ApplyFields(operation, outputFields[operation.op], powerBp)
+			if operation.op == "DIRECT_DAMAGE" and type(operation.bp) == "number" then
+				operation.bp = _FixedPointMathLogic:RoundHalfUp(operation.bp)
+			end
+			if type(operation.actions) == "table" then
+				self:ScaleMonsterV2Operations(operation.actions, powerBp)
+			end
+		end
+	end
+
 	method table ScaleNode(table node, integer powerBp, integer sensitiveBp)
 		-- Depth-first rewrite of one headless effect node. Every level returns a fresh table
 		-- so a mastery lookup can never mutate the catalog's own effect definition. Fields
@@ -169,8 +183,9 @@ script SkillMasteryScalingLogic extends Logic
 			self:ApplyFields(scaled.parameters,{"coefficientBp","dotBp","healBp","shieldBp"},powerBp)
 			self:ApplyFields(scaled.parameters,{"valueBp","statusBp","hitBonusBp","ignorePhysicalReductionBp"},sensitiveBp)
 			if scaled.parameters.v2 ~= nil then
-				-- V2 keeps authored caps, hit counts and control durations; grow the direct coefficient.
+				-- V2 keeps authored caps, hit counts and control durations; grow confirmed output only.
 				scaled.parameters.v2.coefficientBp=scaled.parameters.coefficientBp
+				self:ScaleMonsterV2Operations(scaled.parameters.v2.ops, powerBp)
 			end
 		end
 		self:ApplyFields(scaled, self:PowerFields()[kind], powerBp)

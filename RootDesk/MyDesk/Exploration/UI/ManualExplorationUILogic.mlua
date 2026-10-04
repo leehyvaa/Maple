@@ -24,6 +24,8 @@ script ManualExplorationUILogic extends Logic
 	property ButtonComponent Action1Button = "96dd5557-9a5f-416d-85a5-9097c9a114d3"
 	property TextGUIRendererComponent Action1CooldownText = "bda33573-1c37-4ec0-b3e0-2cdfd8d6c345"
 	property boolean Action1ContextVisible = true
+
+	property boolean HideCombatContextActions = false
 	property boolean Action1ContextEnabled = true
 	property ButtonComponent Action2Button = "dbe1172e-d871-4bab-811d-513c8b58031c"
 	property TextGUIRendererComponent Action2CooldownText = "d2be82b4-b699-47a8-b441-42b2f0418fbb"
@@ -1096,6 +1098,7 @@ script ManualExplorationUILogic extends Logic
 		-- Updates client presentation state for render context actions.
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildContextActions(self.Manual, nodeType)
 		self.Action1ContextVisible = dto.firstVisible ~= false
+		self.HideCombatContextActions = dto.hideCombatActions == true
 		self.Action1ContextEnabled = dto.firstEnabled ~= false and dto.firstVisible ~= false
 		self.Action2ContextEnabled = dto.secondEnabled ~= false
 		self.EscapeContextVisible = dto.portEscapeVisible == true
@@ -1370,10 +1373,11 @@ script ManualExplorationUILogic extends Logic
 		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen and not encounterPending
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		if isvalid(self.Action1Button) and isvalid(self.Action1Button.Entity) then
-			self.Action1Button.Entity.Enable = true
+			self.Action1Button.Entity.Enable = not self.HideCombatContextActions
 			self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled and self.Action1ContextVisible ~= false
 		end
 		if isvalid(self.Action2Button) and isvalid(self.Action2Button.Entity) then
+			self.Action2Button.Entity.Enable = not self.HideCombatContextActions
 			self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
 		end
 		if isvalid(self.AbandonButton) and isvalid(self.AbandonButton.Entity) then

@@ -179,9 +179,11 @@ altar=_HiddenBossAltarDomainLogic
 _ExplorationRuleCatalogLogic={GetInteger=function(self,key) return authoredExplorationRules[key] or 100 end}
 _ExplorationRunQueryLogic={GetNodeForRun=function(self,r,id) return r.frozenNodeLayout[id] end}
 _DungeonContentRepositoryLogic={GetDungeonHiddenBossPool=function() return {{monsterId='ancient-fixture',weight=1,mobility=5}} end}
-_ManualExplorationEnvironmentDomainLogic={UpdateDungeonGlobalClocks=function() return {timeout=false} end}
+-- Altar-clock isolation: these runs have no earthquake or timed event effects.
+_ManualExplorationEnvironmentDomainLogic={UpdateDungeonGlobalClocks=function() return {timeout=false} end,
+ UpdateEarthquake=function() end}
 _ManualExplorationPartyDomainLogic={IsGaugeFrozen=function() return false end}
-_ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,ExpireMobility=function() end,SetSupply=function(self,p,n)p.supply=n end}
+_ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,ExpireMobility=function() end,ExpireEventEffects=function() end,SetSupply=function(self,p,n)p.supply=n end}
 _DimensionalInvasionDomainLogic={Advance=function() return {ok=true} end}
 _ManualExplorationActivitySupportLogic={ValidateRivalPlunderTransfer=function()return {ok=true,orderedIds={},treasureKey=false}end}
 _ManualRewardSummaryDomainLogic={GetOrderedResourceIds=function()return {}end}

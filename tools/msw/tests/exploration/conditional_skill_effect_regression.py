@@ -53,6 +53,54 @@ class ConditionalSkillEffects(unittest.TestCase):
             assert(_CombatDamageCalculationLogic:ResolveDamageEffectFor(a,skill,a).damageType=='PHYSICAL')
         ''')
 
+    def test_weapon_basis_reaches_actual_hit_defensive_hooks(self):
+        authored = slot_effects("skill_hunters_mark")[0]
+        self.h.lua.globals().hunter_source = self.h.lua.table_from(authored)
+        self.h.lua.execute('''
+            function hunterHit(damageType, physicalArmor, magicArmor, guard, firstPhysical, derived)
+                fresh()
+                local effect=_CombatSkillCatalogLogic:BuildHeadlessEffect(hunter_source)
+                a.attack=200;a.magic=200;a.criticalBp=0
+                a.basicSkill={id='BASIC',effect={damageType=damageType}}
+                a.resolvingSkill={id='skill_hunters_mark',grade='EPIC'}
+                b.physicalReductionBp=physicalArmor;b.magicReductionBp=magicArmor
+                b.physicalDamageReductionBp=guard
+                local state={used=false,p={v2={passive='FIRST_PHYSICAL',reductionBp=5000}}}
+                if firstPhysical then b.monsterPassives={state} end
+                if derived then
+                    effect.monsterDerived=true
+                    _HeadlessCombatHitPipelineLogic:ApplyDerivedDamage(a,b,effect,units,{},cues,1,rng,10000)
+                else
+                    _HeadlessCombatHitPipelineLogic:ApplyDirectHit(a,b,effect,units,{},cues,1,rng,10000)
+                end
+                assert(effect.damageType=='PHYSICAL','authored effect must remain unchanged')
+                return 1000-b.hp,state.used
+            end
+            assert(hunterHit('MAGICAL',5000,0,0,false,false)==80)
+            assert(hunterHit('MAGICAL',5000,5000,0,false,false)==40)
+            assert(hunterHit('PHYSICAL',0,5000,0,false,false)==80)
+            assert(hunterHit('PHYSICAL',5000,5000,0,false,false)==40)
+            assert(hunterHit('MAGICAL',5000,0,5000,false,false)==80)
+            assert(hunterHit('PHYSICAL',5000,0,5000,false,false)==20)
+            local magical,magicUsed=hunterHit('MAGICAL',0,0,0,true,false)
+            local physical,physicalUsed=hunterHit('PHYSICAL',0,0,0,true,false)
+            assert(magical==80 and not magicUsed)
+            assert(physical==40 and physicalUsed)
+            assert(hunterHit('MAGICAL',5000,0,5000,false,true)==80)
+            assert(hunterHit('PHYSICAL',5000,0,5000,false,true)==20)
+
+            fresh()
+            local effect=_CombatSkillCatalogLogic:BuildHeadlessEffect(hunter_source)
+            a.attack=200;a.magic=200;a.criticalBp=0
+            a.basicSkill={id='BASIC',effect={damageType='MAGICAL'}}
+            a.resolvingSkill={id='skill_hunters_mark',grade='EPIC'}
+            a.modifiers.firstStrikeDamageBp=1000
+            _HeadlessCombatHitPipelineLogic:ApplyDirectHit(a,b,effect,units,{},cues,1,rng,10000)
+            assert(b.hp==912 and a.firstStrikeConsumed==true)
+            _HeadlessCombatHitPipelineLogic:ApplyDirectHit(a,b,effect,units,{},cues,2,rng,10000)
+            assert(b.hp==832 and effect.coefficientBp==4000 and effect.damageType=='PHYSICAL')
+        ''')
+
     def test_shadow_final_rate_includes_flat_stats_defense_and_critical(self):
         authored = slot_effects("skill_shadow_attack")[0]
         self.assertEqual(authored["conditional_final_rate"],

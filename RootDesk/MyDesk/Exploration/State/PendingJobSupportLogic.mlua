@@ -856,10 +856,9 @@ script PendingJobSupportLogic extends Logic
 		if spent.mutated ~= true then
 			return { ok = false, code = "OPERATION_ID_REUSED", mutated = false, job = job }
 		end
-		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - acceleration.reductionMs)
-		if job.completeAtUtcMs <= nowUtcMs then
-			job.state = "READY"
-		end
+		-- One Time Accelerator completes the job, regardless of its remaining duration.
+		job.completeAtUtcMs = nowUtcMs
+		job.state = "READY"
 		job.promotionAcceleratorUses = (job.promotionAcceleratorUses or 0) + 1
 		job.promotionAcceleratorCostSnapshot = cost.costs
 		lifecycle.appliedOps[operationKey] = jobId

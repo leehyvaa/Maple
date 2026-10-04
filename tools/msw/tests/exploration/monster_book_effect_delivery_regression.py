@@ -1,7 +1,8 @@
 """Every monster bookSkillId (plus hidden/dimensional tier skills) reach HeadlessCombatEffectLogic as the shared skillbook definition.
 
 Every current MonsterFullData row also runs once at seed 12345 with the same synthetic party:
-patternsJson without bookSkillId, then that monster's bookSkillId, both through RunBattleTickLoop.
+patternsJson without bookSkillId, then its representative book or authored boss tier loadout,
+both through RunBattleTickLoop.
 Thirteen passives do not cast. Their installed passive effects are counted instead.
 Native data access is a host port. This is not a Maker build or play result.
 """
@@ -197,21 +198,34 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             "LoadCombatSkills", "LoadCombatEncounters", "LoadCombatEffectNodes",
             "BuildCombatEffectNode"})
         self.h.load_class("DungeonCombatCatalogLogic")
+        self.h.load_class("BossSkillLoadoutPolicyLogic", only={"ResolveTierSkills"})
         catalog = ROOT / "RootDesk/MyDesk/Data/Catalogs"
         with (catalog / "MonsterSkillData.csv").open(encoding="utf-8-sig", newline="") as stream:
             # Representative book only: hidden/dimensional bosses also own graded tier rows.
-            skills = {row["monsterId"]: row for row in csv.DictReader(stream)
+            skill_rows = list(csv.DictReader(stream))
+            skills = {row["monsterId"]: row for row in skill_rows
                       if row["skillId"] == "skill_monster_" + row["monsterId"]}
+            skills_by_id = {row["skillId"]: row for row in skill_rows}
         with (catalog / "MonsterFullData.csv").open(encoding="utf-8-sig", newline="") as stream:
             full_rows = list(csv.DictReader(stream))
         monsters = {}
         for row in full_rows:
             monster_id = row["monsterId"]
-            skill = skills[monster_id]
+            skill = skills.get(monster_id)
+            tier_skill_ids = []
+            if skill is None:
+                policy = self.h.lua.globals()._BossSkillLoadoutPolicyLogic
+                tiers = policy.ResolveTierSkills(policy, monster_id, 4)
+                tier_skill_ids = [tiers[index]["skillId"] for index in range(1, len(tiers) + 1)]
+                self.assertTrue(tier_skill_ids, monster_id)
+                skill = skills_by_id[tier_skill_ids[0]]
+                self.assertEqual(skill["kind"], "ACTIVE", monster_id)
             monsters[monster_id] = {
                 "monsterId": monster_id,
                 "kind": skill["kind"],
-                "bookSkillId": skill["skillId"],
+                "bookSkillId": "skill_monster_" + monster_id,
+                "bossSkillIds": tier_skill_ids,
+                "expectedSkillId": skill["skillId"],
                 "hp": int(row["hp"]),
                 "attack": int(row["attack"]),
                 "damageType": row["damageType"],
@@ -260,9 +274,11 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                     magic=row.attack, positionMilli=2000, rangeMilli=5000, rangeCells=3,
                     skill=legacySkill, skills=legacySkill and {legacySkill} or {}})
                 local shared = fight({id='M01', monsterId=monsterId, bookSkillId=row.bookSkillId,
+                    bossSkillIds=#row.bossSkillIds > 0 and row.bossSkillIds or nil,
                     maxHp=row.hp, attack=row.attack, magic=row.attack, positionMilli=2000,
                     rangeMilli=5000, rangeCells=3})
-                table.insert(rows, {monsterId=monsterId, kind=row.kind, legacy=legacy, shared=shared})
+                table.insert(rows, {monsterId=monsterId, kind=row.kind, expectedSkillId=row.expectedSkillId,
+                    legacy=legacy, shared=shared})
             end
             return rows
         end""")()
@@ -285,9 +301,9 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                     passive_effects += 1
             else:
                 active += 1
-                self.assertEqual(shared["skillId"], "skill_monster_" + row["monsterId"])
+                self.assertEqual(shared["skillId"], row["expectedSkillId"])
         self.assertEqual(passive, COUNTS["rep_passive"])
-        self.assertEqual(active, COUNTS["rep_active"])
+        self.assertEqual(active, COUNTS["monsters"] - COUNTS["rep_passive"])
         fields = ("winner", "hits", "hp", "mp", "rng", "uses", "skillId", "passiveCount")
         table = []
         for row in sorted(rows, key=lambda item: item["monsterId"]):

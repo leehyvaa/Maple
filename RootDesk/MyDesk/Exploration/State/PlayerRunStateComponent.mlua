@@ -939,8 +939,9 @@ script PlayerRunStateComponent extends Component
 			placementCells)
 		if result.mutated == true and result.payloadJson ~= nil then
 			if ephemeral then
-				local decoded = _HttpService:JSONDecode(result.payloadJson)
-				if not self:ReplaceEphemeralRuntimeData(runId, decoded) then return self:Failure("EPHEMERAL_RUNTIME_INVALID", expectedVersion) end
+				-- JSON is a transport projection: it omits empty skill queues/owned maps.
+				-- Publish the command's detached RAM draft, never decode transport back into combat authority.
+				if not self:ReplaceEphemeralRuntimeData(runId, data) then return self:Failure("EPHEMERAL_RUNTIME_INVALID", expectedVersion) end
 				result.payloadJson = nil
 			else
 				self:RestorePayload(result.payloadJson)
@@ -1173,12 +1174,17 @@ script PlayerRunStateComponent extends Component
 			and persisted.run.runId or ""
 		local data = ephemeralRunId ~= "" and self:GetEphemeralRuntimeData(ephemeralRunId) or persisted
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
-		if manual == nil or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then return end
+		if manual == nil then return end
+		if not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
+			self:PublishSharedBossReplay(data)
+			return
+		end
 		local stepMs = math.floor((delta or 0) * 1000)
 		if stepMs <= 0 then return end
 		local before = manual.elapsedTicks or 0
 		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
 		if advanced ~= nil and advanced.ok ~= false then
+			self:PublishSharedBossReplay(data)
 			local tickChanged = (advanced.dungeonTicks or 0) > 0 or manual.elapsedTicks ~= before
 			local combatProgressed = (advanced.advancedCombatTicks or 0) > 0 or tickChanged
 			if combatProgressed or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
@@ -1191,6 +1197,40 @@ script PlayerRunStateComponent extends Component
 					.. " subMs=" .. tostring(advanced.subTickMs or 0))
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PublishSharedBossReplay(table data)
+		-- A quiet/finished boss can still have its final chunk waiting for client readiness.
+		local manual = data.run.manual
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		local chunk = _SharedBossEncounterDomainLogic:TakeReplayChunk(manual,party)
+		if chunk == nil then return end
+		local safe = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(chunk)
+		self:ReceiveSharedBossReplay(data.run.runId,_HttpService:JSONEncode(safe),self.Entity.PlayerComponent.UserId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSharedBossReplayReady(string runId, string bossInstanceId, integer combatId)
+		-- Readiness releases transport only; it never joins, advances or changes a fight.
+		if senderUserId ~= self.Entity.PlayerComponent.UserId then return end
+		local data = self:GetEphemeralRuntimeData(runId)
+		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
+		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.sharedBossReplayInstanceId ~= bossInstanceId or party.sharedBossReplayCombatId ~= combatId then return end
+		party.sharedBossReplayReady = true
+		log("DE-BOSS REPLAY_TRANSPORT_READY run=" .. runId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveSharedBossReplay(string runId, string replayJson)
+		-- Deliver only to the local player's matching live fight; a placement preview has no replay clock.
+		local director = _CombatReplayDirectorLogic
+		local replay = director ~= nil and director.ReplayData or nil
+		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= runId then return end
+		local chunk = _HttpService:JSONDecode(replayJson)
+		if chunk.bossInstanceId ~= replay.bossInstanceId then return end
+		_UIPresentationEventBusLogic:Replay("CHUNK",replayJson)
 	end
 
 	@ExecSpace("ServerOnly")

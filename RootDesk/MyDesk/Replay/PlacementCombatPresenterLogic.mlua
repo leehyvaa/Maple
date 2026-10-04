@@ -4,6 +4,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property any CompletionCallback = nil
 	property boolean Active = false
 	property boolean Preparing = false
+	property string PreparedSessionKey = ""
 	property boolean StartPending = false
 	property boolean IntroVisible = false
 	property boolean OutroStarted = false
@@ -95,6 +96,7 @@ script PlacementCombatPresenterLogic extends Logic
 		p.GetOutroStarted = function() return presenter.OutroStarted end
 		p.GetPreparing = function() return presenter.Preparing end
 		p.GetStartPending = function() return presenter.StartPending end
+		p.IsReservedCell = function(cell) return presenter:IsReservedCell(cell) end
 		p.GetActive = function() return presenter.Active end
 		p.GetDropTemplate = function() return presenter.DropTemplate end
 		p.GetCasterEffectHeightRatio = function() return presenter.CasterEffectHeightRatio end
@@ -128,6 +130,8 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsReservedCell(integer cellIndex)
+		-- Shared cohorts can enter from either side; only the boss's actual cell is unavailable.
+		if self._T.sharedBossBoard == true then return cellIndex == self._T.sharedBossAnchorCell end
 		return _PlacementCombatGridLogic:IsReserved(cellIndex)
 	end
 
@@ -165,12 +169,12 @@ script PlacementCombatPresenterLogic extends Logic
 			cellTemplate.Enable = false
 		end
 		for _, definition in ipairs({
-			{ template = "PartyHPTemplate", prefix = "PartyHP", first = 1, last = 5 },
+			{ template = "PartyHPTemplate", prefix = "PartyHP", first = 1, last = 9 },
 			{ template = "MonsterHPTemplate", prefix = "MonsterHP", first = 1, last = 5 },
-			{ template = "PartyCueTemplate", prefix = "PartyCue", first = 1, last = 5 },
+			{ template = "PartyCueTemplate", prefix = "PartyCue", first = 1, last = 9 },
 			{ template = "MonsterCueTemplate", prefix = "MonsterCue", first = 1, last = 5 },
 			{ template = "PartyAvatarTemplate", prefix = "PartyAvatar", first = 4, last = 5 },
-			{ template = "RivalAvatarTemplate", prefix = "RivalAvatar", first = 1, last = 5 },
+			{ template = "RivalAvatarTemplate", prefix = "RivalAvatar", first = 1, last = 6 },
 			{ template = "EnemySlimeTemplate", prefix = "EnemySlime", first = 1, last = 5 }
 		}) do
 			local template = surface:GetChildByName(definition.template, false)
@@ -205,7 +209,7 @@ script PlacementCombatPresenterLogic extends Logic
 			end
 			local overlay = self:Find("/GridSurface/Cell" .. tostring(index) .. "/PlacementHighlight")
 			if isvalid(overlay) then
-				overlay.Enable = show and not _PlacementCombatGridLogic:IsReserved(index)
+				overlay.Enable = show and not self:IsReservedCell(index)
 				if overlay.Enable then
 					local occupant = ctx.GetPlacementCellOccupant(index)
 					local lifted = selected >= 1 and selected <= 3 and occupant == selected
@@ -328,13 +332,13 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		for _, name in ipairs({"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
 			"EnemySlime1", "EnemySlime2", "EnemySlime3", "EnemySlime4", "EnemySlime5",
-			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5"}) do
+			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5", "RivalAvatar6"}) do
 			local actor = self:Find("/GridSurface/" .. name)
 			if isvalid(actor) then _UILogic:SetSiblingIndex(actor.UITransformComponent, 1000000) end
 		end
 		if isvalid(self.DropRoot) then _UILogic:SetSiblingIndex(self.DropRoot.UITransformComponent, 1000000) end
 		for _, prefix in ipairs({"PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
-			for index = 1, 5 do
+			for index = 1, 9 do
 				local label = self:Find("/GridSurface/" .. prefix .. tostring(index))
 				if isvalid(label) then _UILogic:SetSiblingIndex(label.UITransformComponent, 1000000) end
 			end
@@ -345,9 +349,16 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Stop()
+		-- Releases the whole stage when leaving combat or replacing an unrelated replay.
+		self:ResetReplayState(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetReplayState(boolean keepPreparedScene)
+		-- Clear replay-owned jobs while retaining the prepared board during its battle handoff.
 		_GameAudioPresentationLogic:EndCombat()
 		-- Theme ownership follows the combat stage lifetime.
-		_DungeonThemePresentationLogic:Reset()
+		if not keepPreparedScene then _DungeonThemePresentationLogic:Reset() end
 		-- Clear emphasis before an actor is reused by another replay.
 		_CombatInspectionPresenterLogic:Stop()
 		_PlacementCombatDragLogic:Reset()
@@ -380,6 +391,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if record.isSkillObstacle and isvalid(record.entity) then _EntityService:Destroy(record.entity) end
 		end
 		self.Preparing, self.StartPending = false, false
+		self.PreparedSessionKey = ""
 		self:RefreshPlacementHighlights()
 		local startButton = self:Find("/StartBattleButton")
 		if isvalid(startButton) then startButton.Enable = false end
@@ -403,24 +415,39 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginWithCompletion(string sessionKey, table replay, any onCompleted)
-		-- Resets the board and party actors for a fresh replay through the installed facade context.
+		-- Prepared combat retains its board and background; unrelated replays rebuild the stage.
 		local ctx = self:GetContext(sessionKey)
 		if ctx == nil then return end
-		self:Stop()
+		local keepPreparedScene = self.Preparing and self.PreparedSessionKey == sessionKey
+			and replay.preparation ~= true
+		self:ResetReplayState(keepPreparedScene)
 		self.Active = true
 		_CombatInspectionPresenterLogic:Begin(replay)
 		self.CompletionCallback = onCompleted
 		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
+		self._T.sharedBossBoard,self._T.sharedBossAnchorCell = false,0
+		if replay.boss == true then
+			self._T.sharedBossBoard = true
+			for _,cue in ipairs(replay.cues or {}) do
+				if cue.type == "SPAWN" and cue.boss == true then self._T.sharedBossAnchorCell = cue.cell or 0 break end
+			end
+		end
+		self._T.sharedBossVisualParties = {}
+		self._T.sharedBossRightCount,self._T.sharedBossBottomCount = 0,0
 		ctx.SetReplayComplete(false)
-		self:PrepareBoardGraphics()
-		ctx.BindPlacementBoard()
+		if not keepPreparedScene then
+			self:PrepareBoardGraphics()
+			ctx.BindPlacementBoard()
+		else
+			log("DE-PLACEMENT PREPARED_SCENE_REUSED session=" .. sessionKey)
+		end
 		_DungeonThemePresentationLogic:ApplyCombat(replay)
 		_GameAudioPresentationLogic:BeginCombat(replay)
 		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
 		if isvalid(selector) then selector.Enable = false end
-		for index = 1, 5 do
+		for index = 1, 9 do
 			local party = index <= 3 and ctx.GetPlacementAvatar(index) or self:Find("/GridSurface/PartyAvatar" .. tostring(index))
 			if isvalid(party) then party.Enable = false end
 			for _, name in ipairs({"EnemySlime", "RivalAvatar", "PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
@@ -530,10 +557,11 @@ script PlacementCombatPresenterLogic extends Logic
 		for _, cue in ipairs(preview.cues or {}) do
 			if cue.type == "SPAWN" then
 				self:Spawn(sessionKey, cue)
-				if cue.team == "PARTY" then ctx.SetPlacementCell(self.PartyCount, cue.cell) end
+				if cue.team == "PARTY" and cue.isLocalParty ~= false then ctx.SetPlacementCell(self.PartyCount, cue.cell) end
 			end
 		end
 		self.Active, self.Preparing = false, true
+		self.PreparedSessionKey = sessionKey
 		ctx.SetSelectedPlacementUnit(0)
 		self:RefreshStartButton()
 		local guide = self:Find("/Guide")
@@ -773,11 +801,25 @@ script PlacementCombatPresenterLogic extends Logic
 		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
 		local party = cue.team == "PARTY"
 		if slotId > 0 then party = true end
+		-- The local cohort always owns the three draggable actors, regardless of its entrance slot.
+		-- Other cohorts use separate pools and cannot overwrite placement cells or local HP bars.
+		local visualSlot = slotId
+		if cue.isLocalParty == true then visualSlot = 1
+		elseif party and cue.isLocalParty == false then
+			local pools = self._T.sharedBossVisualParties
+			local key = cue.partyId or ""
+			if pools[key] == nil then
+				local count = 0
+				for _,_ in pairs(pools) do count += 1 end
+				pools[key] = count == 0 and 2 or 3
+			end
+			visualSlot = pools[key]
+		end
 		local index = 0
-		if slotId == 2 then
+		if visualSlot == 2 then
 			self._T.sharedBossRightCount = (self._T.sharedBossRightCount or 0) + 1
 			index = self._T.sharedBossRightCount
-		elseif slotId == 3 then
+		elseif visualSlot == 3 then
 			self._T.sharedBossBottomCount = (self._T.sharedBossBottomCount or 0) + 1
 			index = self._T.sharedBossBottomCount
 		elseif party then
@@ -789,10 +831,10 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		local avatar = party or cue.appearance ~= nil
 		local entity = nil
-		if slotId == 2 then
+		if visualSlot == 2 then
 			entity = self:Find("/GridSurface/RivalAvatar" .. tostring(index))
-		elseif slotId == 3 then
-			entity = self:Find("/GridSurface/PartyAvatar" .. tostring(3 + index))
+		elseif visualSlot == 3 then
+			entity = self:Find("/GridSurface/RivalAvatar" .. tostring(3 + index))
 		elseif party then
 			entity = index <= 3 and ctx.GetPlacementAvatar(index) or self:Find("/GridSurface/PartyAvatar" .. tostring(index))
 		else
@@ -800,14 +842,17 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
+		local barIndex = index
+		if visualSlot == 2 then barIndex = 3 + index end
+		if visualSlot == 3 then barIndex = 6 + index end
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
 				displayName = cue.displayName or cue.unitId or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback"),
 			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false, boss = cue.boss == true,
-			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(index)),
-			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(index))}
+			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
+			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
 		self.Units[cue.unitId] = record
 		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
 		record.chargeEffect = entity:GetChildByName("PowerStrikeChargeEffect")
@@ -1020,6 +1065,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self.ImpactEffects = {}
 		if generation ~= self.Generation or not self.Active then return end
+		_ManualCombatOutcomePresenterLogic:ResolveReplayOutcome(cue)
 		local won = cue.winner == "PARTY"
 		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
 			local title = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory" or "ui.combat.placement.victory")
@@ -1046,6 +1092,8 @@ script PlacementCombatPresenterLogic extends Logic
 		self.OutroArmed = true
 		log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=" .. tostring(boss) .. " detail=" .. detail)
 		if cue.suppressAudio == true then self:FinishOutro() return end
+		-- A staged boss recap opens right after this outro and owns the fanfare.
+		if won and boss and _BossVictoryOverlayLogic:HasStaged() then return end
 		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "DEFEAT")
 	end
 
@@ -1080,8 +1128,14 @@ script PlacementCombatPresenterLogic extends Logic
 		self:ShowDeathDrops(unitId, record, skipped)
 		if generation ~= self.Generation or not record.deathPending then return end
 		if skipped or not isvalid(record.entity) then self:FinishDeath(unitId, record) return end
-		record.deathHold = record.avatar and 1 or (record.boss and 0.35 or 0.18)
-		record.deathFade = record.avatar and 0.35 or (record.boss and 0.25 or 0.17)
+		local bossCollapse = record.boss == true and not record.avatar
+		if bossCollapse then
+			record.deathHold = _UIPresentationRuleCatalogLogic:GetNumber("BOSS_DEATH_HOLD_SECONDS")
+			record.deathFade = _UIPresentationRuleCatalogLogic:GetNumber("BOSS_DEATH_FADE_SECONDS")
+		else
+			record.deathHold = record.avatar and 1 or 0.18
+			record.deathFade = record.avatar and 0.35 or 0.17
+		end
 		if record.avatar then
 			-- Native Dead owns the Maple ghost/gravestone sequence on this display avatar.
 			_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Dead, true, 1)
@@ -1091,6 +1145,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		-- Arm the clock last: native resource/action setup can yield between assignments.
 		if generation ~= self.Generation or not record.deathPending then return end
+		if bossCollapse then _PlacementBossDeathPresenterLogic:Begin(record, self:Find("/GridSurface")) end
 		record.deathElapsed = 0
 		log("DE-DEATH BEGIN unit=" .. unitId .. " avatar=" .. tostring(record.avatar)
 			.. " hold=" .. tostring(record.deathHold) .. " fade=" .. tostring(record.deathFade))
@@ -1105,7 +1160,9 @@ script PlacementCombatPresenterLogic extends Logic
 			return
 		end
 		local alpha = 1 - math.max(0, record.deathElapsed - record.deathHold) / record.deathFade
-		if record.avatar then record.entity.AvatarGUIRendererComponent.Color = Color(1, 1, 1, alpha)
+		if record.bossDeath ~= nil then
+			_PlacementBossDeathPresenterLogic:Update(record, alpha)
+		elseif record.avatar then record.entity.AvatarGUIRendererComponent.Color = Color(1, 1, 1, alpha)
 		else record.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, alpha) end
 	end
 
@@ -1113,6 +1170,7 @@ script PlacementCombatPresenterLogic extends Logic
 	method void FinishDeath(string unitId, table record)
 		record.deathPending = false
 		record.deathElapsed = nil
+		_PlacementBossDeathPresenterLogic:Finish(record)
 		record.visualGone = true
 		if isvalid(record.hpText) then record.hpText.Enable = false end
 		if isvalid(record.entity) then record.entity.Enable = false end

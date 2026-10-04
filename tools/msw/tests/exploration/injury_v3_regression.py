@@ -20,8 +20,11 @@ class InjuryV3Regression(unittest.TestCase):
         g.injuryRows=self.lua.table_from({r['cause']:{'injuryRiskBp':int(r['injuryRiskBp']), 'severeChanceBp':int(r['severeChanceBp'])}
                                         for r in rows('InjuryOutcomeData.csv')},recursive=True)
         g.rules=self.lua.table_from({r['ruleId']:float(r['value']) for r in rows('ExplorationNumericRuleData.csv') if r['value']})
+        lifecycle = rows('CharacterLifecycleRuleData.csv')[0]
+        g.lifecycleRule = self.lua.table_from({key:int(lifecycle[key])
+            for key in ('exhaustionTriggerCount', 'exhaustionBonusBp')})
         self.lua.execute("""
-            _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {} end,
+            _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return lifecycleRule end,
                 GetInjuryOutcome=function(self,cause) return injuryRows[cause] end}
             _ExplorationRuleCatalogLogic={GetInteger=function(self,key) return rules[key] end}
             _FixedPointMathLogic={BasisPointsFull=function() return 10000 end}
@@ -81,6 +84,66 @@ class InjuryV3Regression(unittest.TestCase):
             end
             fixture('NONE');forcedRoll=0
             assert(lose('first').ok and party.snapshots[1].injurySeverity=='HEAVY' and party.state~='ROUTED')
+        """)
+
+    def test_exhaustion_risk_uses_frozen_inputs_before_resistance_for_both_sides(self):
+        self.lua.execute("""
+            for _,player in ipairs({true,false}) do
+                fixture('NONE',player)
+                local policy=run.combatDefeatPolicy
+                assert(policy.exhaustionTriggerCount==2 and policy.exhaustionBonusBp==1000)
+                party.exhaustionCount=1;forcedRoll=5500
+                local healthy=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},policy)
+                assert(healthy.ok and healthy.plan.riskRows[1].finalRiskBp==5000)
+                assert(#healthy.plan.newLightCharacterIds==0 and #healthy.plan.newHeavyCharacterIds==0)
+                party.exhaustionCount=2
+                local exhausted=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},policy)
+                assert(exhausted.ok and exhausted.plan.riskRows[1].finalRiskBp==6000)
+                assert(#exhausted.plan.newLightCharacterIds==1 and #exhausted.plan.newHeavyCharacterIds==0)
+                party.snapshots[1].injuryResistBp=2000
+                local resisted=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},policy)
+                assert(resisted.ok and resisted.plan.riskRows[1].finalRiskBp==4800)
+                assert(policy.baseRiskBp.MONSTER_DEFEAT==5000)
+                party.snapshots[1].injuryResistBp=0
+                local serialized=copy(policy)
+                lifecycleRule.exhaustionBonusBp=3000
+                local frozen=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},serialized)
+                assert(frozen.ok and frozen.plan.riskRows[1].finalRiskBp==6000)
+                lifecycleRule.exhaustionBonusBp=1000
+                for kind,cause in pairs({RIVAL='RIVAL_DEFEAT',MONSTER='MONSTER_DEFEAT',BOSS='BOSS_FAILURE',
+                    HIDDEN_BOSS='HIDDEN_BOSS_FAILURE',DIMENSIONAL_BOSS='DIMENSIONAL_BOSS_FAILURE'}) do
+                    local all=domain:BuildRegularCombatInjuryPlan(run,party,'one',kind,cause,{},policy)
+                    assert(all.ok and all.plan.riskRows[1].finalRiskBp==6000)
+                end
+                policy.baseRiskBp.MONSTER_DEFEAT=9500
+                local capped=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},policy)
+                assert(capped.ok and capped.plan.riskRows[1].finalRiskBp==10000)
+                policy.baseRiskBp.MONSTER_DEFEAT=5000
+                assert(lose('exhausted').ok)
+                local retry=lose('exhausted')
+                assert(retry.ok and retry.duplicate)
+            end
+        """)
+
+    def test_existing_frozen_policies_keep_risks_and_partial_exhaustion_inputs_fail_closed(self):
+        self.lua.execute("""
+            fixture('NONE');party.exhaustionCount=2;forcedRoll=5500
+            local policy=run.combatDefeatPolicy
+            policy.exhaustionTriggerCount=nil;policy.exhaustionBonusBp=nil
+            assert(domain:ValidateCombatDefeatPolicy(policy).ok)
+            local old=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},policy)
+            assert(old.ok and old.plan.riskRows[1].finalRiskBp==5000)
+            policy.exhaustionTriggerCount=2
+            assert(not domain:ValidateCombatDefeatPolicy(policy).ok)
+            policy.exhaustionBonusBp=10001
+            assert(not domain:ValidateCombatDefeatPolicy(policy).ok)
+            policy.exhaustionBonusBp=1000;policy.exhaustionTriggerCount=math.huge
+            assert(not domain:ValidateCombatDefeatPolicy(policy).ok)
+            policy.exhaustionTriggerCount=2
+            policy.schemaVersion=2;policy.algorithm='player-combat-injury-v2';policy.severeChanceBp=nil
+            assert(domain:ValidateCombatDefeatPolicy(policy).ok)
+            local v2=domain:BuildRegularCombatInjuryPlan(run,party,'one','MONSTER','MONSTER_DEFEAT',{},policy)
+            assert(v2.ok and v2.plan.riskRows[1].finalRiskBp==5000)
         """)
 
     def test_v2_frozen_rules_and_future_rejection(self):

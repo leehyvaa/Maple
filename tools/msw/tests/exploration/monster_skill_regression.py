@@ -246,6 +246,74 @@ class MonsterSkills(unittest.TestCase):
             assert(b.hp==800 and b.shieldStacks[1].amount==60,b.hp)
         ''')
 
+    def install_elite_entry_encounter(self):
+        self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonCombatEncounter'})
+        self.runlua('''
+            local catalog=_DungeonCombatCatalogLogic
+            _CombatRuntimeCatalogLogic.EnsureLoaded=function() return true end
+            _CombatDefinitionRepositoryLogic={EnsureLoaded=function() return true end}
+            _DungeonContentRepositoryLogic={EnsureLoaded=function() return true end,
+                NormalizeContentTheme=function(_,theme) return theme end,
+                GetContentTheme=function() return {combatElement='',monsterDodgeBonusBp=0} end,
+                GetDungeonMonsterPool=function() return {{},{},{}} end,
+                GetDungeonHiddenBossPool=function() return {{},{},{}} end,
+                GetDungeonDimensionalBossPool=function() return {{},{},{}} end}
+            _DimensionalInvasionCatalogSupportLogic={GetMonsterPool=function() return {{},{},{}} end,
+                IsInvadingMonster=function() return invading==true end}
+            catalog.SelectDungeonEncounterMonsters=function(_,dungeon,kind,seed,role)
+                return {{monsterId='MAIN',monsterRole=role},
+                    {monsterId='MINION',monsterRole='NORMAL'}}
+            end
+            catalog.MonsterDefinition=function() return {} end
+            -- Explicit construction/scaling ports isolate the production encounter entry boundary.
+            catalog.BuildDungeonMonsterFromDefinition=function(_,definition,selection)
+                return {attack=101,magic=81,maxHp=333,defense=13,resist=15,
+                    physicalReductionBp=physical or 2701,magicReductionBp=magical or 2303,
+                    elite=true,speedPerTick=99,statusReductionBp=3000}
+            end
+            catalog.ApplyEliteDebuff=function() end
+            catalog.ScaleMonsterByBp=function() end
+            catalog.GetDungeonBp=function() return 10000 end
+            catalog.ApplyDungeonRoleStats=function() end
+            catalog.BuildThemeElementDefense=function() return {} end
+        ''')
+
+    def test_elite_entry_halves_both_defenses_only_for_elite_role(self):
+        self.install_elite_entry_encounter()
+        self.runlua('''
+            assert(_CombatRuntimeCatalogLogic:GetInteger('DUNGEON_ELITE_ENTRY_ATTACK_BP')==5000)
+            assert(_CombatRuntimeCatalogLogic:GetInteger('DUNGEON_ELITE_ENTRY_DEFENSE_BP')==5000)
+            for _,invader in ipairs({false,true}) do
+                invading=invader
+                local result=_DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+                    'DUN_LOW_FOREST','ELITE',42,1,'FOREST','',invader)
+                local elite,normal=result.monsters[1],result.monsters[2]
+                assert(elite.attack==50 and elite.magic==40)
+                assert(elite.physicalReductionBp==1350 and elite.magicReductionBp==1151)
+                assert(elite.defense==6 and elite.resist==7)
+                assert(elite.maxHp==333 and elite.speedPerTick==99 and elite.statusReductionBp==3000)
+                assert(normal.attack==101 and normal.magic==81)
+                assert(normal.physicalReductionBp==2701 and normal.magicReductionBp==2303)
+                assert(normal.defense==13 and normal.resist==15)
+            end
+            for _,role in ipairs({'MONSTER','BOSS','HIDDEN_BOSS','DIMENSIONAL_BOSS'}) do
+                local result=_DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+                    'DUN_LOW_FOREST',role,42,1,'FOREST','',false)
+                assert(result.monsters[1].physicalReductionBp==2701)
+                assert(result.monsters[1].magicReductionBp==2303)
+                assert(result.monsters[1].attack==101)
+            end
+        ''')
+
+    def test_elite_entry_preserves_zero_defense(self):
+        self.install_elite_entry_encounter()
+        self.runlua('''
+            physical=0;magical=0
+            local result=_DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+                'DUN_LOW_FOREST','ELITE',42,1,'FOREST','',false)
+            assert(result.monsters[1].physicalReductionBp==0 and result.monsters[1].magicReductionBp==0)
+        ''')
+
     def test_mon06_real_monster_assembly_replaces_legacy_patterns(self):
         self.h.classes.pop('HeadlessCombatUnitTargetLogic')
         self.h.load_class('HeadlessCombatUnitTargetLogic',
@@ -855,6 +923,138 @@ class StatusTickOrderRegression(unittest.TestCase):
                          [('BLEED', 7), ('POISON', 0), ('BLEED', 0), ('POISON', 0)])
         self.assertEqual([row['statusId'] for row in forward if row['type'] == 'STATUS_EXPIRE'],
                          ['STUN', 'VULNERABLE', 'BLEED', 'POISON'])
+
+
+class MonsterV2Mastery(unittest.TestCase):
+    """Current CSV -> real headless construction/loadout scaling -> V2 consumers.
+
+    Damage/heal/shield delivery and deferred metadata are explicit observation ports;
+    this does not run the native battle, persistence, or Maker.
+    """
+
+    def setUp(self):
+        self.h = h = create_harness()
+        rows = {row['skillId']: row for row in catalog_rows()}
+        ids = ['skill_monster_boss_hidden_stumpy__sap_barrier',
+               'skill_monster_boss_dimensional_forest',
+               'skill_monster_boss_dimensional_ruins__death_pulse']
+        parameters = {}
+        for skill_id in ids:
+            self.assertEqual(rows[skill_id]['acquisitionEnabled'], 'true')
+            self.assertEqual(rows[skill_id]['kind'], 'ACTIVE')
+            parameters[skill_id] = json.loads(rows[skill_id]['parametersJson'])
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SkillMasteryRuleData.csv').open(
+                encoding='utf-8-sig', newline='') as stream:
+            curves = {int(row['masteryLevel']): {'powerBp': int(row['powerBp']),
+                      'sensitiveBp': int(row['sensitiveBp'])} for row in csv.DictReader(stream)}
+        h.lua.globals().mastery_parameters_json = json.dumps(parameters)
+        h.lua.globals().mastery_curves_json = json.dumps(curves)
+        for name, methods in [
+                ('SkillMasteryScalingLogic', None), ('FixedPointMathLogic', None),
+                ('CombatSkillCatalogLogic', {'BuildHeadlessEffect'}),
+                ('HeadlessCombatLoadoutCatalogLogic', {'ApplyMasteryToResolution'}),
+                ('CombatSkillPrimitiveLogic', {'Schedule'}),
+                ('MonsterSkillV2EffectLogic', {'ApplyShield', 'ApplyAllies', 'ApplyPulse',
+                                             'ApplyPulseTick', 'ApplyDirectDamage'})]:
+            h.load_class(name, only=methods)
+        h.lua.execute('''
+            masteryParameters=_HttpService:JSONDecode(mastery_parameters_json)
+            masteryCurves=_HttpService:JSONDecode(mastery_curves_json)
+            _SkillGrowthRuleCatalogLogic={GetMasteryLevel=function(self,level)
+                return masteryCurves[tostring(level)] end}
+            _CombatRuntimeCatalogLogic={GetInteger=function(self,key)
+                assert(key=='BASIS_POINTS');return 10000 end}
+            _CombatManaStateLogic={SecondsToTicks=function(self,seconds)
+                return math.max(1,math.floor(seconds*10+.5)) end}
+            _CombatDamageCalculationLogic.CaptureDeferredMetadata=function(self,ctx,unused,job)
+                return job end
+            function masterySkill(id,level)
+                local p=masteryParameters[id]
+                local effect=_CombatSkillCatalogLogic:BuildHeadlessEffect(
+                    {op='MONSTER_STRIKE',skillId=id,parameters=p})
+                local skill={id=id,effect=effect,cooldownTicks=math.floor(p.cooldownSec*10)}
+                return _HeadlessCombatLoadoutCatalogLogic:ApplyMasteryToResolution(
+                    {skillSlots={slot1=id},skillMastery={slot1=level}},
+                    {skill=skill,source='SLOT'}).skill
+            end
+            delivered={}
+            _MonsterSkillV2PassiveLogic={Shield=function(self,ctx,target,amount,seconds)
+                delivered.shield=amount;delivered.shieldSec=seconds end}
+            _CombatSkillPrimitiveLogic.Targets=function() return {ally} end
+            _CombatSkillPrimitiveLogic.Heal=function(self,ctx,target,amount) delivered.heal=amount end
+            _CombatSkillPrimitiveLogic.Damage=function(self,ctx,target,bp)
+                table.insert(delivered.damage,bp);return true end
+            _MonsterSkillV2EffectLogic.Apply=function(self,ctx,target,op)
+                assert(op.op=='DIRECT_DAMAGE');self:ApplyDirectDamage(ctx,target,op) end
+            source={id='caster',hp=10000,maxHp=10000}
+            ally={id='ally',hp=5000,maxHp=10000}
+            victim={id='victim',hp=10000,maxHp=10000}
+            ctx={source=source,units={source,ally,victim},cues={},tick=10,id='pulse',root='cast'}
+        ''')
+
+    def test_current_v2_outputs_reach_consumers_and_reserved_pulses(self):
+        self.h.lua.execute('''
+            local before=_HttpService:JSONEncode(masteryParameters)
+            local power=masteryCurves['10'].powerBp
+            local function expected(value) return math.floor(value*power/10000+.5) end
+            local shieldId='skill_monster_boss_hidden_stumpy__sap_barrier'
+            local healId='skill_monster_boss_dimensional_forest'
+            local pulseId='skill_monster_boss_dimensional_ruins__death_pulse'
+            local shield=masterySkill(shieldId,10).effect.parameters.v2.ops[1]
+            local heal=masterySkill(healId,10).effect.parameters.v2.ops[1]
+            local pulseSkill=masterySkill(pulseId,10)
+            local pulse=pulseSkill.effect.parameters.v2.ops[1]
+            assert(shield.hpBp==expected(masteryParameters[shieldId].v2.ops[1].hpBp))
+            assert(heal.hpBp==expected(masteryParameters[healId].v2.ops[1].hpBp))
+            assert(pulse.actions[1].bp==expected(masteryParameters[pulseId].v2.ops[1].actions[1].bp))
+            _MonsterSkillV2EffectLogic:ApplyShield(ctx,source,shield)
+            _MonsterSkillV2EffectLogic:ApplyAllies(ctx,victim,heal)
+            assert(delivered.shield==shield.hpBp and delivered.shieldSec==shield.sec)
+            assert(delivered.heal==heal.hpBp)
+            ctx.rule=pulseSkill.effect.parameters.v2
+            delivered.damage={}
+            _MonsterSkillV2EffectLogic:ApplyPulse(ctx,victim,pulse)
+            assert(#source.v2Jobs==pulse.count)
+            for i,job in ipairs(source.v2Jobs) do
+                assert(job.tick==10+i*10*pulse.interval)
+                assert(job.op.actions[1].bp==pulse.actions[1].bp)
+                assert(job.op.actions~=pulse.actions and job.rule~=ctx.rule)
+                _MonsterSkillV2EffectLogic:ApplyPulseTick(ctx,victim,job.op)
+                assert(delivered.damage[i]==pulse.actions[1].bp)
+            end
+            assert(pulse.count==masteryParameters[pulseId].v2.ops[1].count)
+            assert(pulse.interval==masteryParameters[pulseId].v2.ops[1].interval)
+            assert(_HttpService:JSONEncode(masteryParameters)==before)
+            assert(masterySkill(pulseId,10).effect.parameters.v2.ops[1].actions[1].bp==pulse.actions[1].bp)
+        ''')
+
+    def test_level_one_fixed_fields_and_unrelated_operations_stay_authored(self):
+        self.h.lua.execute('''
+            local node={kind='MONSTER_STRIKE',parameters={coefficientBp=1000,v2={coefficientBp=1000,
+                hits=3,targets=2,secondaryBp=5000,ops={
+                    {op='SHIELD',hpBp=1000,sec=4,capAttackBp=2000},
+                    {op='EXECUTE',hpBp=200,bp=500,elite=true},
+                    {op='CONTROL',bp=1000,sec=2,chanceBp=5000},
+                    {op='PULSE',count=3,interval=1,maxStacks=4,actions={
+                        {op='DIRECT_DAMAGE',bp=4000,element='FIRE'},
+                        {op='HEAL_ALLIES',hpBp=1000,targets=2,radius=3},
+                        {op='STAT',field='physicalReductionBp',bp=500,sec=4}}}}}}}
+            local before=_HttpService:JSONEncode(node)
+            assert(_SkillMasteryScalingLogic:ScaleHeadlessEffect(node,1)==node)
+            local grown=_SkillMasteryScalingLogic:ScaleHeadlessEffect(node,10)
+            assert(grown.parameters.coefficientBp==1360 and grown.parameters.v2.coefficientBp==1360)
+            local ops=grown.parameters.v2.ops
+            assert(ops[1].hpBp==1360 and ops[1].sec==4 and ops[1].capAttackBp==2000)
+            assert(_HttpService:JSONEncode(ops[2])==_HttpService:JSONEncode(node.parameters.v2.ops[2]))
+            assert(_HttpService:JSONEncode(ops[3])==_HttpService:JSONEncode(node.parameters.v2.ops[3]))
+            assert(ops[4].count==3 and ops[4].interval==1 and ops[4].maxStacks==4)
+            assert(ops[4].actions[1].bp==5440 and ops[4].actions[1].element=='FIRE')
+            assert(ops[4].actions[2].hpBp==1360 and ops[4].actions[2].targets==2 and ops[4].actions[2].radius==3)
+            assert(ops[4].actions[3].bp==500 and ops[4].actions[3].sec==4)
+            assert(grown.parameters.v2.hits==3 and grown.parameters.v2.targets==2
+                and grown.parameters.v2.secondaryBp==5000)
+            assert(_HttpService:JSONEncode(node)==before)
+        ''')
 
 
 if __name__=='__main__': unittest.main(verbosity=2)

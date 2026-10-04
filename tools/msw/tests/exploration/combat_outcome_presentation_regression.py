@@ -164,6 +164,68 @@ class CombatOutcomeRegression(unittest.TestCase):
             assert(f:InjuryText({injuryResolved=false}):find('정산',1,true))
         ''')
 
+    def stage_boss_replay(self, replay):
+        self.run_lua('''
+            view.Manual={combatDefeat={latest={kind='RIVAL',injuryResolved=true,
+                members={{displayName='Old',severity='LIGHT',newInjury=true}}}}}
+            view.PlayerParty={journalSequence=7}
+            plan={action='REPLAY',ownedClientActionId='BOSS-ACTION',payloadJson='{}'}
+        ''' + "replay=" + replay + '''
+            f:StageCommand('default',plan,{replay=replay})
+        ''')
+
+    def test_boss_preparation_does_not_schedule_defeat_notice(self):
+        self.stage_boss_replay("{preparation=true,presentationKind='BOSS'}")
+        self.run_lua('assert(f.Pending==nil)')
+
+    def test_unknown_finite_result_is_not_defeat(self):
+        self.stage_boss_replay("{presentationKind='MONSTER'}")
+        self.run_lua('assert(f.Pending==nil)')
+
+    def test_live_boss_victory_cancels_notice_after_real_outro(self):
+        self.stage_boss_replay("{streamMode='LIVE',presentationKind='BOSS'}")
+        self.run_lua('''
+            assert(f.Pending~=nil and not f.Pending.ready and f.Pending.defeat==nil)
+            f:ArmReturn(); assert(not f.Pending.ready)
+            p.Units.boss={boss=true}
+            p:BeginOutro({winner='PARTY'})
+            f:ArmReturn()
+            p.Active=false; f.Notice.Enable=false
+            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            f:OnUpdate(0.1)
+            assert(f.Pending==nil and not f.Notice.Enable and f.NoticeRemaining==0)
+        ''')
+
+    def test_live_defeat_uses_new_map_projection_not_previous_defeat(self):
+        self.stage_boss_replay("{streamMode='LIVE',presentationKind='BOSS'}")
+        self.run_lua('''
+            p:BeginOutro({winner='MONSTER'})
+            f:ArmReturn()
+            assert(f.Pending.ready and f.Pending.defeat==nil)
+            view.Manual.combatDefeat.latest={kind='BOSS',injuryResolved=true,routed=true,
+                members={{displayName='New',severity='HEAVY',newInjury=true}}}
+            p.Active=false; _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            f:OnUpdate(0.1)
+            local text=f.Notice:GetChildByName('Text').TextGUIRendererComponent.Text
+            assert(f.Notice.Enable and text:find('New',1,true))
+            assert(not text:find('Old',1,true))
+            assert(text:find('전투 패배',1,true))
+            assert(not text:find('부상 결과는 탐험 정산',1,true))
+            f.Notice.Enable=false; f.NoticeRemaining=0
+            f:ArmReturn(); f:OnUpdate(0.1); assert(not f.Notice.Enable)
+        ''')
+
+    def test_finite_defeat_keeps_committed_projection(self):
+        self.run_lua('''
+            view.Manual={combatDefeat={latest={kind='RIVAL',injuryResolved=true,members={}}}}
+            view.PlayerParty={journalSequence=8}
+            local replay={winner='RIVAL'}
+            f:StageCommand('default',{action='REPLAY',ownedClientActionId='FINITE',payloadJson='{}'},
+                {replay=replay})
+            assert(f.Pending.confirmed and f.Pending.defeat==view.Manual.combatDefeat.latest)
+            f:ArmReturn(); assert(f.Pending.ready)
+        ''')
+
     def test_losses_wait_for_map_then_preserve_partial_stack_and_dedupe(self):
         self.run_lua('''
             summary={runId='RUN',sourceActionId='ACT',rows={{kind='RESOURCE_ITEM',resourceId='low_ore',quantity=-5},

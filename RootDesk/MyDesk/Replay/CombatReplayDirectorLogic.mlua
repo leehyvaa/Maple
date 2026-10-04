@@ -58,7 +58,8 @@ script CombatReplayDirectorLogic extends Logic
 		self.ReplayData = replay
 		self.ReplayStepSeconds = stepSeconds
 		self.CueIndex = 1
-		self.CursorTick = 0
+		-- A late boss entrance begins at the captured shared tick, never at the fight's old origin.
+		self.CursorTick = replay.streamMode == "LIVE" and math.max(0,replay.currentTick or 0) or 0
 		-- Keep a rate chosen during preparation (or the previous battle) for this client session.
 		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(self.Speed) then
 			self.Speed = normalSpeed
@@ -66,6 +67,11 @@ script CombatReplayDirectorLogic extends Logic
 		self.IsPaused = false
 		_GameAudioPresentationLogic.CombatPaused = false
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
+		if replay.streamMode == "LIVE" and (replay.runId or "") ~= "" then
+			local player = _UserService.LocalPlayer
+			local runState = isvalid(player) and player:GetComponent("script.PlayerRunStateComponent") or nil
+			if runState ~= nil then runState:RequestSharedBossReplayReady(replay.runId,replay.bossInstanceId or "",replay.combatId or 0) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

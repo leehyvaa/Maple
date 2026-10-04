@@ -87,10 +87,10 @@ class BossNodeMarkerRegression(unittest.TestCase):
         local dto=bossDto(r,p,{})
         assert(dto.bossVisible and dto.bossEngaged and not dto.canMove)
         p.nodeId='B';assert(bossDto(r,p,{}).bossVisible)
-        p.nodeId='C';assert(bossDto(r,p,{}).bossVisible and bossDto(r,p,{}).bossEngaged)
+        p.nodeId='C';assert(not bossDto(r,p,{}).bossVisible and not bossDto(r,p,{}).bossEngaged)
         p.nodeId='A';r.environment.bossHealth.defeated=true
         dto=bossDto(r,p,{B=true})
-        assert(dto.bossVisible and not dto.bossEngaged and dto.bossDefeated)
+        assert(not dto.bossVisible and not dto.bossEngaged and dto.bossDefeated)
         assert(not _ManualExplorationMapViewPolicyLogic:BuildBossNodeHealth(r,p,'H','BOSS').visible)
         """)
 
@@ -101,6 +101,54 @@ class BossNodeMarkerRegression(unittest.TestCase):
         r.environment.bossHealth.engaged=false
         assert(before~=presenter:BuildGraphRenderSignature(r,p,{B=true}))
         """)
+
+    def test_remembered_discovery_and_walking_destination_do_not_reveal_boss(self):
+        self.h.lua.execute('''
+            local r,p=markerRun()
+            p.nodeId='C';p.visited.B=true;p.discoveredNodeTypes.B='BOSS'
+            assert(not bossDto(r,p,{}).bossVisible,'visited/discovered boss leaked at a remote node')
+            p.nodeId='A';r.presentationObservationNodeId='C'
+            assert(not bossDto(r,p,{}).bossVisible,'destination leaked before arrival')
+            local before=_ManualExplorationMapGraphPresenterLogic:BuildGraphRenderSignature(r,p,{})
+            r.presentationObservationNodeId=nil
+            assert(bossDto(r,p,{}).bossVisible,'adjacent arrival did not disclose boss')
+            assert(before~=_ManualExplorationMapGraphPresenterLogic:BuildGraphRenderSignature(r,p,{}))
+            p.nodeId='C'
+            assert(not bossDto(r,p,{}).bossVisible,'leaving adjacency retained boss icon')
+        ''')
+
+    def test_walk_hides_destination_boss_until_arrival_and_clears_observation(self):
+        self.h.load_class('ManualExplorationMapGraphPresenterLogic',{'SupportAnimatePartyMarker'})
+        self.h.lua.execute('''
+            local r,p=markerRun();r.playerPartyId='P';r.parties={P=p};p.nodeId='A'
+            local frame=nil;local presented=false;local rendered=nil
+            _UtilLogic.ElapsedSeconds=100
+            _TimerService={SetTimerRepeat=function(self,callback) frame=callback;return 1 end,ClearTimer=function() end}
+            MapleAvatarBodyActionState={Walk='Walk',Stand='Stand'}
+            _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end}
+            _ManualExplorationPresentationCatalogLogic.GetNumber=function() return 1 end
+            _ManualExplorationPresentationCatalogLogic.GetSharedWalkReturnSeconds=function() return 1 end
+            _ManualExplorationPresentationCatalogLogic.GetSharedMotionTickSeconds=function() return .016 end
+            _ManualExplorationPresentationCatalogLogic.GetSharedIdlePlayRate=function() return 1 end
+            _ManualExplorationMapPresenterLogic.RenderNodes=function(self,rows)
+                for _,row in ipairs(rows) do if row.nodeId=='B' then rendered=row.bossVisible end end
+            end
+            local view={GetMarkerTimerId=function() return 0 end,SetMarkerTimerId=function() end,
+                GetNodePosition=function() return Vector2(0,0) end,ApplyMapCamera=function() end,
+                GetManual=function() return r end,SetMapGraphRenderSignature=function() end,
+                PlayAvatarBodyState=function() end,GetPartyMarkerAvatar=function() return {} end,
+                GetAutoReplayActive=function() return false end,GetPendingCommandResult=function() return {} end,
+                SetPendingCommandResult=function() end,PresentCommandResult=function()
+                    assert(r.presentationObservationNodeId==nil)
+                    assert(bossDto(r,p,{}).bossVisible);presented=true
+                end}
+            local presenter=_ManualExplorationMapGraphPresenterLogic
+            presenter.GetContext=function() return view end
+            presenter:SupportAnimatePartyMarker('default','C','A')
+            assert(r.presentationObservationNodeId=='C' and rendered==false and not presented)
+            _UtilLogic.ElapsedSeconds=101;frame()
+            assert(presented and r.presentationObservationNodeId==nil)
+        ''')
 
     def test_pooled_badge_resets_on_idle_hidden_and_defeated_states(self):
         self.h.lua.execute("""
@@ -122,7 +170,7 @@ class BossNodeMarkerRegression(unittest.TestCase):
         dto.bossEngaged=false;presenter:ApplyBossNodeMarker(node,dto)
         assert(not badge.Enable and badge.TextGUIRendererComponent.Text=='')
         dto.bossEngaged=true;dto.bossDefeated=true;presenter:ApplyBossNodeMarker(node,dto)
-        assert(not badge.Enable and not bar.Enable)
+        assert(not marker.Enable and not portrait.Enable and not badge.Enable and not bar.Enable)
         dto.bossVisible=false;presenter:ApplyBossNodeMarker(node,dto)
         assert(not marker.Enable and not badge.Enable)
         """)
