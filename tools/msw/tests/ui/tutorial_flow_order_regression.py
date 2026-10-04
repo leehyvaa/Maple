@@ -48,6 +48,7 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             _QuestAchievementUILogic = { IsObjectiveClaimed = function() return false end }
             cardBlocking = false
             _OnboardingPresentationGateLogic = { IsScreenSettled = function() return true end,
+                IsIntroBlocking = function() return cardBlocking end, HelpOpen = false,
                 LocalizedOrRaw = function(_, v) return v end }
             _FeatureIntroCardLogic = { IsBlockingTutorial = function() return cardBlocking end }
             _HelpOverlayLogic = { IsOpen = function() return false end }
@@ -80,6 +81,43 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             for _, step in ipairs(steps) do
                 assert(step.requiredScreen ~= "SCOUT" or step.stepId == "VISIT_SCOUT", "scout step before the end")
             end
+        """)
+
+    def test_member_cards_only_select_and_onboarding_moves_to_the_quick_detail_button(self):
+        h = create_harness()
+        h.load_class("MaintenanceDetailLayoutLogic", {"SelectCard", "NavigateDetail"})
+        h.load_class("TutorialFlowLogic", {"ResolveTarget"})
+        h.load_class("UIPresentationFeatureCatalogLogic", {"IsAllowedTutorialTarget"})
+        h.lua.execute("""
+            local layout, flow = _MaintenanceDetailLayoutLogic, _TutorialFlowLogic
+            local selected, selections = 'other', 0
+            local card, detail = {}, {}
+            local routes = {}
+            layout.Members = {{characterId='char-mage'}, {characterId='other'}}
+            layout.InstalledContexts = {maintenance={
+                GetSelectedCharacterId=function() return selected end,
+                SelectCharacter=function(id) selected=id; selections=selections+1 end}}
+            layout.SelectedCharacter=function() return {characterId=selected} end
+            layout.FindCardEntity=function(_, id) assert(id=='char-mage'); return card end
+            _EntityService={GetEntityByPath=function(_, path)
+                assert(path=='/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Quick/Detail')
+                return detail end}
+            _UIScreenStateLogic={Navigate=function(_, action, payload)
+                table.insert(routes,{action=action,payload=payload}) end}
+            flow.Targets={}
+            assert(_UIPresentationFeatureCatalogLogic:IsAllowedTutorialTarget('MANAGEMENT.DETAIL:char-mage'))
+            assert(not _UIPresentationFeatureCatalogLogic:IsAllowedTutorialTarget('MANAGEMENT.DETAIL:'))
+            assert(flow:ResolveTarget('MANAGEMENT.DETAIL:char-mage')==card)
+            layout:SelectCard(1)
+            assert(selected=='char-mage' and selections==1 and #routes==0)
+            assert(flow:ResolveTarget('MANAGEMENT.DETAIL:char-mage')==detail)
+            layout:SelectCard(1); layout:SelectCard(1); layout:SelectCard(99)
+            assert(selections==1 and #routes==0, 'reselecting cards must never open details')
+            -- The quick panel's actual button callback calls NavigateDetail, which retains its route.
+            layout:NavigateDetail('OVERVIEW')
+            assert(#routes==1 and routes[1].action=='OPEN_MEMBER_DETAIL')
+            local payload=_HttpService:JSONDecode(routes[1].payload)
+            assert(payload.characterId=='char-mage' and payload.tab=='OVERVIEW')
         """)
 
     def test_old_scout_saves_resume_at_first_expedition(self):

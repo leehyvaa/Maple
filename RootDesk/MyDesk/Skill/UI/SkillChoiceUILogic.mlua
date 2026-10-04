@@ -646,7 +646,7 @@ script SkillChoiceUILogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
 			self:RenderSkillIcon(entity:GetChildByName("SkillIcon", false), unlocked and self:SlotSkillId(i) or "")
 			local dim = not unlocked or (choosing and not eligible[i])
-			if not _HubThemeLogic.DungeonContext then
+			if not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI") then
 				entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, dim and 0.45 or 1)
 			end
 			entity.TextGUIRendererComponent.FontColor = Color(1, 1, 1, dim and 0.6 or 1)
@@ -995,7 +995,7 @@ script SkillChoiceUILogic extends Logic
 		-- Shows every unlocked/equipped candidate, with fifth-grade skills disabled.
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.title")
 		self:RetirementEntity("Guide").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.guide")
-		local hub = not _HubThemeLogic.DungeonContext
+		local hub = not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI")
 		local navy = Color(0.12, 0.2, 0.35, 1)
 		for index = 1, 10 do
 			local candidate = self.RetirementCandidates[index]
@@ -1047,7 +1047,7 @@ script SkillChoiceUILogic extends Logic
 		if isvalid(retirement) then retirement.Enable = self.Mode == "RETIREMENT" end
 		self:DispatchModeAction("render", nil)
 		self:RenderNewSkillCard()
-		if not _HubThemeLogic.DungeonContext then
+		if not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI") then
 			-- The primary decision (예 / 계속 / 다시 시도) is the yellow call to action in the hub;
 			-- dungeon routes restore the authored skin from HubThemeCatalogLogic.
 			self.GeneralButton.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.ACCENT"))

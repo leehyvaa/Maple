@@ -91,6 +91,13 @@ script NoticePopupLogic extends Logic
 				self._T.receiptConnection = button:ConnectEvent(ButtonClickEvent, self.HandleConfirm)
 			end
 		end
+		if self._T.levelUpConnection == nil then
+			local claim = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/LevelUpCard/Claim")
+			if isvalid(claim) then
+				self._T.levelUpButton = claim
+				self._T.levelUpConnection = claim:ConnectEvent(ButtonClickEvent, self.HandleConfirm)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -226,10 +233,14 @@ script NoticePopupLogic extends Logic
 		local base = "/ui/PopupGroup/PopupBack/"
 		local card = _EntityService:GetEntityByPath(base .. "ReceiptCard")
 		local regular = _EntityService:GetEntityByPath(base .. "PopupPanel")
-		local receipt = string.sub(notice.reason or "", 1, 17) == "SUPPORT_RECEIVED_" and (notice.title or "") ~= ""
+		local levelUpCard = _EntityService:GetEntityByPath(base .. "LevelUpCard")
+		local levelUp = notice.levelUp ~= nil and isvalid(levelUpCard)
+		local receipt = not levelUp and string.sub(notice.reason or "", 1, 17) == "SUPPORT_RECEIVED_" and (notice.title or "") ~= ""
+		if isvalid(levelUpCard) then levelUpCard.Enable = levelUp end
+		if isvalid(regular) then regular.Enable = not receipt and not levelUp end
+		if levelUp then self:RenderLevelUp(levelUpCard, card, notice) end
 		if not isvalid(card) then return end
 		card.Enable = receipt
-		if isvalid(regular) then regular.Enable = not receipt end
 		if not receipt then return end
 		local title = _EntityService:GetEntityByPath(base .. "ReceiptCard/Title")
 		local message = _EntityService:GetEntityByPath(base .. "ReceiptCard/Message")
@@ -246,6 +257,76 @@ script NoticePopupLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderLevelUp(Entity card, Entity themeSource, table notice)
+		-- Level header plus a mailbox-style row of up to three reward slots; the claim button confirms the notice.
+		local info = notice.levelUp
+		local function child(path) return _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/LevelUpCard/" .. path) end
+		local function setText(path, text)
+			local entity = child(path)
+			if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = text end
+		end
+		-- Follow the receipt card's live theme so both shared cards share one paper skin.
+		if isvalid(themeSource) and themeSource.SpriteGUIRendererComponent ~= nil and card.SpriteGUIRendererComponent ~= nil then
+			card.SpriteGUIRendererComponent.ImageRUID = themeSource.SpriteGUIRendererComponent.ImageRUID
+			card.SpriteGUIRendererComponent.Color = themeSource.SpriteGUIRendererComponent.Color
+		end
+		setText("Title", tostring(notice.message or ""))
+		setText("Level", _PresentationCopyCatalogLogic:Text("ui.expeditionheader.006") .. " " .. tostring(info.level or 1))
+		setText("RewardLabel", _PresentationCopyCatalogLogic:Text("ui.expeditionheader.003"))
+		local rewards = info.rewards or {}
+		local well = child("RewardWell")
+		local slots = {}
+		while isvalid(well) and isvalid(well:GetChildByName("Slot" .. tostring(#slots + 1), false)) do
+			table.insert(slots, well:GetChildByName("Slot" .. tostring(#slots + 1), false))
+		end
+		local shown = math.min(#slots, #rewards)
+		-- Visible slots share the well evenly and stay centred when fewer rewards are authored.
+		local pitch = #slots > 0 and well.UITransformComponent.RectSize.x / #slots or 0
+		local summary = {}
+		for index, slot in ipairs(slots) do
+			local reward = index <= shown and rewards[index] or nil
+			if isvalid(slot) then
+				slot.Enable = reward ~= nil
+				if reward ~= nil then
+					slot.UITransformComponent.anchoredPosition = Vector2((index - (shown + 1) / 2) * pitch, 0)
+					local icon = slot:GetChildByName("Icon", false)
+					if isvalid(icon) then
+						local renderer = icon.SpriteGUIRendererComponent
+						renderer.ImageRUID = DataRef((reward.iconRuid or "") ~= "" and reward.iconRuid
+							or _RewardIconStripPresenterLogic:IconRuid(reward.itemId or ""))
+						renderer.Color = Color.white
+						renderer.Type = ImageType.Simple
+						renderer.PreserveSprite = PreserveSpriteType.None
+					end
+					local quantity = slot:GetChildByName("Quantity", false)
+					if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(math.floor(reward.amount or 0)) end
+				end
+			end
+			if reward ~= nil then
+				table.insert(summary, tostring(reward.name or "") .. " " .. tostring(math.floor(reward.amount or 0)))
+			end
+		end
+		setText("Caption", table.concat(summary, "  ·  "))
+		local claim = child("Claim")
+		if isvalid(claim) then
+			if claim.SpriteGUIRendererComponent ~= nil then
+				claim.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.ACCENT"))
+				claim.SpriteGUIRendererComponent.Type = ImageType.Sliced
+			end
+			setText("Claim", _PresentationCopyCatalogLogic:Text("ui.expeditionheader.004"))
+			-- The hub theme paints button labels white for its blue parts; on the yellow CTA the label
+			-- takes the card title's themed ink instead.
+			local title = child("Title")
+			if isvalid(title) and title.TextGUIRendererComponent ~= nil and claim.TextGUIRendererComponent ~= nil then
+				claim.TextGUIRendererComponent.FontColor = title.TextGUIRendererComponent.FontColor
+			end
+			if claim.ButtonComponent ~= nil then claim.ButtonComponent.Enable = true end
+		end
+		log("DE-UI LEVELUP_CARD_RENDER level=" .. tostring(info.level) .. " rewards=" .. tostring(#rewards)
+			.. " summary=" .. table.concat(summary, ","))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HandleCancel()
 		self:CompleteCurrent("CANCEL")
 	end
@@ -257,6 +338,7 @@ script NoticePopupLogic extends Logic
 		self.IsTransitioning = true
 		if isvalid(self.OkEntity) and self.OkEntity.ButtonComponent ~= nil then self.OkEntity.ButtonComponent.Enable = false end
 		if isvalid(self.CancelEntity) and self.CancelEntity.ButtonComponent ~= nil then self.CancelEntity.ButtonComponent.Enable = false end
+		if isvalid(self._T.levelUpButton) and self._T.levelUpButton.ButtonComponent ~= nil then self._T.levelUpButton.ButtonComponent.Enable = false end
 		if isvalid(self.PopupRoot) and self.PopupRoot.CanvasGroupComponent ~= nil then
 			_UIMotionLogic:PlayTuned(self.PopupRoot, "FADE_OUT",
 				{ durationSeconds = self.TransitionGapSeconds })
@@ -378,6 +460,10 @@ script NoticePopupLogic extends Logic
 			self._T.receiptButton:DisconnectEvent(ButtonClickEvent, self._T.receiptConnection)
 		end
 		self._T.receiptButton = nil self._T.receiptConnection = nil
+		if isvalid(self._T.levelUpButton) and self._T.levelUpConnection ~= nil then
+			self._T.levelUpButton:DisconnectEvent(ButtonClickEvent, self._T.levelUpConnection)
+		end
+		self._T.levelUpButton = nil self._T.levelUpConnection = nil
 		if self.TransitionTimerId > 0 then
 			_TimerService:ClearTimer(self.TransitionTimerId)
 			self.TransitionTimerId = 0

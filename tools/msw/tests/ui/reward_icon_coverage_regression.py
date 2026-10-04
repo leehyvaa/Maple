@@ -15,7 +15,8 @@ def rows(name):
 class RewardIcons(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('RewardSummaryUILogic', only={'BindResourceIcon', 'LabelText', 'UpdateRewardCell'})
+        self.h.load_class('RewardSummaryUILogic', only={'BindResourceIcon', 'UpdateRewardCell'})
+        self.h.load_class('RewardRowPresenterLogic', only={'LabelText', 'ResolveIconRuid'})
         self.h.load_class('ManualExplorationPresentationCatalogLogic', only={'GetRecoveredResourcePresentation'})
         self.h.load_class('GrowthItemCatalogLogic', only={'Resolve', 'ItemIconRuid', 'GetSkillStoneVisual', 'ItemName'})
         self.h.load_class('SkillStoneIconPresentationLogic', only={'Clear', 'Apply'})
@@ -45,6 +46,8 @@ class RewardIcons(unittest.TestCase):
             cell=entity({Icon=icon,Label=entity(),Quantity=entity()})
             _GrowthItemCatalogLogic.GetSnapshot=function() return catalog end
             _PlayerInventorySupportLogic={CanonicalEngravingScrollId=function(_,id) return id end}
+            _InventoryOperationCatalogLogic={CanonicalEngravingScrollId=function(_,id) return id end,
+                CanonicalTimeAcceleratorId=function(_,id) return id or '' end}
             _MonsterSkillCatalogLogic={Get=function(_,id) return skills[id] end}
             _PresentationAssetCatalogLogic={GetRuid=function(_,key) return assets[key] or '' end,
                 GetEquipmentVisual=function(_,id) return equipment[id] end}

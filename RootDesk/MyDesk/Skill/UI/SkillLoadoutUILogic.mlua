@@ -337,7 +337,12 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
 				detail ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.hq_only")
 		end
-		if self.Confirming and self.SelectedSlot ~= 6 then detail = self:MasteryRefundConfirmation() end
+		if self.Confirming and self.SelectedSlot ~= 6 then
+			detail = self:MasteryRefundConfirmation()
+			if _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId,1) == nil then
+				detail = _PresentationCopyCatalogLogic:Text("ui.skillstone.use_notice") .. "\n" .. detail
+			end
+		end
 		self:Find("Detail").TextGUIRendererComponent.Text = detail
 		for index = 1, 4 do
 			local candidate = self.Candidates[(self.Page - 1) * 4 + index]

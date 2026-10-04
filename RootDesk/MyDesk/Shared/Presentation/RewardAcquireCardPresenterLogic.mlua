@@ -8,11 +8,15 @@ script RewardAcquireCardPresenterLogic extends Logic
 	property number RevealAt = 0.42
 	property number PopSeconds = 0.42
 	property number InteractiveAt = 1.05
-	property integer MaxCards = 14
-	property integer CardsPerRow = 7
+	-- Up to FullSizeMaxCards stay at full size in one row; more cards shrink to CompactScale and wrap every
+	-- CompactPerRow cards, at most MaxRows rows. CompactTopY keeps the top row's glow under the title ribbon.
+	property integer FullSizeMaxCards = 7
+	property integer CompactPerRow = 10
+	property integer MaxRows = 3
+	property number CompactScale = 0.75
+	property number CompactTopY = 114
 	property number CardPitchX = 232
 	property number RowPitchY = 262
-	property number TwoRowLift = 40
 
 	@ExecSpace("ClientOnly")
 	method table BuildCards(table entries)
@@ -51,6 +55,13 @@ script RewardAcquireCardPresenterLogic extends Logic
 				end
 			end
 		end
+		-- Strongest tier first so a folded "+N" card only ever hides the weakest rewards; ties keep caller order.
+		for index, card in ipairs(cards) do card.order = index end
+		table.sort(cards, function(a, b)
+			local ra, rb = self:TierRank(a.tier), self:TierRank(b.tier)
+			if ra ~= rb then return ra > rb end
+			return a.order < b.order
+		end)
 		return cards
 	end
 
@@ -64,25 +75,32 @@ script RewardAcquireCardPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table Layout(table view, table cards)
 		-- Lays the cards out in centred rows; returns the spawned card views and the strongest tier.
-		if #cards > self.MaxCards then
-			-- The last visible card summarises the rest so the row never overflows the screen.
-			local rest = #cards - (self.MaxCards - 1)
+		local maxCards = self.CompactPerRow * self.MaxRows
+		if #cards > maxCards then
+			-- The last visible card summarises the rest so the rows never overflow the screen.
+			local rest = #cards - (maxCards - 1)
 			local trimmed = {}
-			for index = 1, self.MaxCards - 1 do table.insert(trimmed, cards[index]) end
+			for index = 1, maxCards - 1 do table.insert(trimmed, cards[index]) end
 			table.insert(trimmed, { itemId = "", kind = "", icon = _RewardIconStripPresenterLogic.FallbackIconRuid,
 				name = "", tier = "COMMON", label = "+" .. tostring(rest) })
 			cards = trimmed
 		end
-		local rows = math.ceil(#cards / self.CardsPerRow)
+		local compact = #cards > self.FullSizeMaxCards
+		local scale = compact and self.CompactScale or 1
+		local perRow = compact and self.CompactPerRow or self.FullSizeMaxCards
+		local pitchX, pitchY = self.CardPitchX * scale, self.RowPitchY * scale
+		local rows = math.ceil(#cards / perRow)
+		-- Rows centre on the stage, shifted down only when the top row would reach the title ribbon.
+		local topY = (rows - 1) * pitchY / 2
+		topY = math.min(topY, self.CompactTopY)
 		local views, best = {}, "COMMON"
 		for index, card in ipairs(cards) do
-			local row = math.floor((index - 1) / self.CardsPerRow)
-			local inRow = math.min(self.CardsPerRow, #cards - row * self.CardsPerRow)
-			local column = (index - 1) % self.CardsPerRow
-			local x = (column - (inRow - 1) / 2) * self.CardPitchX
-			-- A second row grows downward so the top row never climbs into the title ribbon.
-			local y = (rows > 1 and self.TwoRowLift or 0) - row * self.RowPitchY
-			local spawned = self:SpawnCard(view, card, index, Vector2(x, y))
+			local row = math.floor((index - 1) / perRow)
+			local inRow = math.min(perRow, #cards - row * perRow)
+			local column = (index - 1) % perRow
+			local x = (column - (inRow - 1) / 2) * pitchX
+			local y = topY - row * pitchY
+			local spawned = self:SpawnCard(view, card, index, Vector2(x, y), scale)
 			if spawned ~= nil then table.insert(views, spawned) end
 			if self:TierRank(card.tier) > self:TierRank(best) then best = card.tier end
 		end
@@ -90,11 +108,13 @@ script RewardAcquireCardPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table SpawnCard(table view, table card, integer index, Vector2 position)
+	method table SpawnCard(table view, table card, integer index, Vector2 position, number scale)
 		-- Clones the authored card and binds icon, count, name and the tier-tinted glow.
 		local clone = _SpawnService:SpawnByEntity(view.template, "Card" .. tostring(index), Vector3.zero, view.items)
 		if not isvalid(clone) then return nil end
 		clone.UITransformComponent.anchoredPosition = position
+		-- The root is never animated (only its children are), so a dense layout scales the whole card here.
+		clone.UITransformComponent.UIScale = Vector3(scale, scale, 1)
 		clone.Enable = true
 		local body = clone:GetChildByName("Body", false)
 		local glow = clone:GetChildByName("Glow", false)

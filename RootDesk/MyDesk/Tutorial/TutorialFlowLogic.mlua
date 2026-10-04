@@ -144,6 +144,14 @@ script TutorialFlowLogic extends Logic
 		if parameter ~= "" then return _QuestAchievementUILogic:FindClaimButton(parameter) end
 		parameter = self:TargetParameter(targetKey, "MANAGEMENT.CARD:")
 		if parameter ~= "" then return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter) end
+		parameter = self:TargetParameter(targetKey, "MANAGEMENT.DETAIL:")
+		if parameter ~= "" then
+			local selected = _MaintenanceDetailLayoutLogic:SelectedCharacter()
+			if selected == nil or selected.characterId ~= parameter then
+				return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter)
+			end
+			return _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Quick/Detail")
+		end
 		parameter = self:TargetParameter(targetKey, "LOADOUT.STONE:")
 		if parameter ~= "" then return _SkillLoadoutUILogic:FindStoneButton(parameter) end
 		parameter = self:TargetParameter(targetKey, "DISPATCH.DUNGEON:")
@@ -373,6 +381,7 @@ script TutorialFlowLogic extends Logic
 				self:Hide()
 				return
 			end
+			if (self.TargetEntities or {})[step.targetKey] ~= target then self:BindTarget(step.targetKey, target) end
 			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PlaceGuidance(step, target) then
 				self:Hide()
 				self:ScheduleTargetRetry()

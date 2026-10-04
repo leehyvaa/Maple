@@ -439,6 +439,89 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(repeated.skillSlotMetadata.slot1==metadata and metadata.masteryLevel==7)
         ''')
 
+    def test_owned_unique_candidate_offer_and_rejection_use_recorded_stage(self):
+        # Actual CSV/catalog/candidate/offer/rejection methods; probability and normalization
+        # are ports. This does not execute retirement Claim, Application UoW, RPC, or storage.
+        self.h.load_class('SkillInheritanceCatalogLogic')
+        self.h.load_class('SkillInheritancePolicyLogic')
+        self.runlua('''
+            assert(_SkillEconomyCatalogLogic:EnsureLoaded())
+            assert(_SkillInheritanceCatalogLogic:EnsureLoaded())
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,ch) return ch end}
+            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
+            _GrowthLogic.InheritedSkillChance=function() return 10000 end
+            _GrowthLogic.Roll=function() return 0 end
+            local catalog=_UniqueSkillEvolutionCatalogLogic
+            local function owner(family,stage)
+                local ch=character(stage-1)
+                ch.characterId='donor' ch.uniqueSkillLevel=stage ch.uniqueSkillsByStage={}
+                for prior=1,stage do
+                    ch.uniqueSkillsByStage['stage'..prior]=catalog:Get(family,prior).stageSkillId
+                end
+                ch.uniqueSkillId=ch.uniqueSkillsByStage.stage1
+                ch.equippedUniqueSkillId=ch.uniqueSkillsByStage['stage'..stage]
+                assert(catalog:ValidateOwnership(ch)=='OK')
+                return ch
+            end
+            local function recipient()
+                local ch=owner('unique_v2_vitality',5)
+                ch.characterId='recipient' ch.instructorId='teacher'
+                ch.stats={str=10,agi=10,int=10,vit=10,sense=10,luck=10}
+                for index=1,5 do
+                    local slot='slot'..index
+                    for _,id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
+                        local rule=_MonsterSkillCatalogLogic:Get(id)
+                        if rule.grade=='COMMON' and _SkillLoadoutPolicyLogic:CanPlaceSkill(ch,id,slot,nil).ok then
+                            ch.skillSlots[slot]=id break
+                        end
+                    end
+                    assert(ch.skillSlots[slot]~='', 'no legal common filler for '..slot)
+                end
+                assert(_SkillLoadoutPolicyLogic:ValidateLoadout(ch,nil).ok)
+                return ch
+            end
+            local checked,modes=0,{}
+            for _,id in ipairs(catalog:GetSkillIds()) do
+                local rule=catalog:Get(id,1)
+                if rule.stage<=4 then
+                    local candidate=_SkillInheritancePolicyLogic:SelectCandidate(owner(rule.id,rule.stage),id)
+                    assert(candidate.ok and candidate.source=='UNIQUE' and candidate.skillId==id)
+                    assert(candidate.legacyLevel==rule.stage)
+                    modes[rule.activationMode]=true
+                    -- Exact ids are the current producer; family+level is an existing-save variant.
+                    for _,storedId in ipairs({candidate.skillId,rule.id}) do
+                        local ch=recipient()
+                        local result={}
+                        local teacher={inheritedSkillId=storedId,inheritedSkillLevel=candidate.legacyLevel,
+                            instructorId='teacher',grade='LEGENDARY'}
+                        _GrowthLogic:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(ch,
+                            {instructors={teacher=teacher}},{level=41},result,'BALANCED',123,0)
+                        assert(result.inheritedSkillId==storedId and result.inheritedSkillLevel==rule.stage)
+                        assert(result.inheritedOriginInstructorId=='teacher')
+                        assert(catalog:Get(result.inheritedSkillId,result.inheritedSkillLevel).stageSkillId==id)
+                        ch.pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result=result}}}
+                        local before=_HttpService:JSONEncode(ch)
+                        assert(_GrowthChoiceLogic:RejectSkillChoice(ch,'o','not-a-candidate').code=='SKILL_CANDIDATE_INVALID')
+                        assert(_HttpService:JSONEncode(ch)==before)
+                        local expectedGrade=rule.stage<=2 and 'COMMON' or rule.stage==3 and 'EPIC' or 'LEGENDARY'
+                        local expected=_SkillEconomyCatalogLogic:GetGradeEconomyRule(expectedGrade)
+                        local rejected=_GrowthChoiceLogic:RejectSkillChoice(ch,'o',storedId)
+                        assert(rejected.ok and not rejected.duplicate and rejected.rewardItemId=='mastery_stone')
+                        assert(rejected.masteryStoneAmount==expected.dismantleYield)
+                        assert(rejected.offer.result.fragmentGrade==expectedGrade and ch.pendingLevelUps.count==0)
+                        assert(result.inheritedSkillId==storedId and result.inheritedSkillLevel==candidate.legacyLevel)
+                        local settled=_HttpService:JSONEncode(ch)
+                        local retry=_GrowthChoiceLogic:RejectSkillChoice(ch,'o',storedId)
+                        assert(retry.ok and retry.duplicate and retry.masteryStoneAmount==nil)
+                        assert(_HttpService:JSONEncode(ch)==settled)
+                        checked=checked+1
+                    end
+                else
+                    assert(_SkillInheritancePolicyLogic:SelectCandidate(owner(rule.id,5),id).code=='LEGACY_TOP_GRADE_FORBIDDEN')
+                end
+            end
+            assert(checked==80 and modes.ACTIVE and modes.PASSIVE and modes.MIXED)
+        ''')
     def test_choice_refund_confirmation_uses_recorded_stage_identity(self):
         self.h.load_class('SkillProjectionDomainLogic', {'ProjectedSkillId','SameProjectedSkillAtLevels',
             'PreviewMasteryRefundStones','MasteryRefundAmountText','MasteryRefundPolicyText'})
