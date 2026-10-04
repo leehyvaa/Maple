@@ -19,8 +19,8 @@ local success, failure = pcall(function()
     assert(products.CASH_SCOUT_TICKET.price == 1 and not products.CASH_SCOUT_TICKET.purchaseAvailable)
     assert(products.CASH_SCOUT_TICKET.policyBlockCode == "PAID_RANDOM_RESTRICTED")
     assert(products.SUPPLY_SCOUT_TICKET.grantItemId == "scout_ticket_free" and products.SUPPLY_SCOUT_TICKET.purchaseAvailable)
-    assert(products.CASH_SCOUT_INSTANT.purchaseAvailable and products.SUPPLY_SCOUT_INSTANT.purchaseAvailable)
-    assert(products.SUPPLY_SCOUT_INSTANT.grantItemId == 'scout_instant_ticket_free')
+    assert(products.CASH_SCOUT_INSTANT.purchaseAvailable and products.SUPPLY_PROMOTION_SPEED.purchaseAvailable)
+    assert(products.SUPPLY_PROMOTION_SPEED.grantItemId == 'promotion_speed_ticket_free')
     local freeJob = {kind="SCOUT",state="RUNNING",costSnapshot={scout_ticket_free=1}}
     local paidJob = {kind="SCOUT",state="READY",costSnapshot={scout_ticket=1}}
     assert(_PaidRandomPolicyLogic:CheckScoutJob(owner,freeJob,false)=="OK")

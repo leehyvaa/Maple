@@ -292,19 +292,52 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
-		-- Commits removal of a viewed terminal auto-job without touching its archived result.
+		-- Settle a matching league entry before committing removal of its terminal evidence.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		if pending == nil then
 			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
 		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local participants = {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
-		})
+		}
+		if league ~= nil then
+			table.insert(participants, { target = league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
 		local before = pending:GetAutoJobFromData(pending:GetData(), squadId)
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
+		-- Completed ACK receipts take precedence, including when a new job occupies this slot.
+		if result.ok and result.mutated and league ~= nil then
+			local leagueData = league:GetData()
+			local entry = leagueData ~= nil and leagueData.pendingMatch or nil
+			if leagueData == nil then
+				result.ok, result.code, result.mutated = false, "LEAGUE_PAYLOAD_INVALID", false
+			elseif entry ~= nil and entry.active == true and entry.progressMode == "AUTO"
+				and tostring(entry.squadId or "") == squadId then
+				local settled = _LeagueApplicationSupportLogic:SettleAutoMatch(owner, jobId, before, clientActionId)
+				local identity = type(before.snapshot) == "table" and before.snapshot or nil
+				local identityMissing = identity == nil or tostring(identity.squadId or "") == ""
+					or type(identity.memberIds) ~= "table" or #identity.memberIds == 0
+				local unidentifiedEntry = identityMissing
+					and tostring(before.dungeonId or "") == tostring(entry.dungeonId or "")
+				-- Expired detail can erase identity; missing proof is not an unrelated completion.
+				if not settled.ok and (settled.code ~= "LEAGUE_MATCH_JOB_MISMATCH" or unidentifiedEntry) then
+					result.ok, result.code, result.mutated = false, settled.code, false
+				end
+			elseif (entry == nil or entry.active ~= true)
+				and tostring(leagueData.lastSettledRunId or "") == jobId
+				and league:HasPendingSettlement(leagueData) then
+				-- A prior hook may have only marked League dirty; flush that exact settlement with this ACK.
+				league:Store(leagueData)
+			end
+			if not result.ok then
+				result.job = pending:ProjectAutoJobForClient(before)
+			end
+		end
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
@@ -568,7 +601,7 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AcceleratePromotionJob(Entity owner, string jobId, string clientActionId)
-		-- Spends one promotion instant-complete ticket; the authored reduction (12h) finishes any promotion.
+		-- Spends one shared Time Accelerator to finish a running promotion.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {

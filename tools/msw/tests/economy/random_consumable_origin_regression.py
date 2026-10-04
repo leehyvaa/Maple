@@ -138,7 +138,12 @@ class RandomConsumableOriginRegression(unittest.TestCase):
 
     def test_all_pairs_and_authored_grant_sources(self):
         pairs = dict(self.lua.globals()._PaidRandomConsumablePolicyLogic.FreeIds.items())
-        self.assertEqual(len(pairs), 6)
+        self.assertEqual(len(pairs), 5)
+        policy = self.lua.globals()._PaidRandomConsumablePolicyLogic
+        self.assertEqual(policy.StorageId(policy, 'scout_instant_ticket'), 'promotion_speed_ticket')
+        self.assertEqual(policy.StorageId(policy, 'scout_instant_ticket_free'), 'promotion_speed_ticket_free')
+        self.assertTrue(policy.IsPaid(policy, 'scout_instant_ticket'))
+        self.assertTrue(policy.IsFree(policy, 'scout_instant_ticket_free'))
         self.lua.execute('''
             for base,free in pairs(_PaidRandomConsumablePolicyLogic.FreeIds) do
                 local p=_PaidRandomConsumablePolicyLogic

@@ -99,7 +99,7 @@ class RandomPolicyNotice(unittest.TestCase):
                 assert(#messages==0)
             end
             fixture('READY',false,0)
-            for _,base in ipairs({'scout_instant_ticket','promotion_speed_ticket'}) do
+            for _,base in ipairs({'promotion_speed_ticket','promotion_speed_ticket'}) do
                 assert(not _RandomConsumablePresentationLogic:NotifyBlocked(snapshot,base))
                 assert(_PaidRandomConsumablePolicyLogic:Available(snapshot,base)==3)
             end
@@ -145,8 +145,10 @@ class RandomPolicyNotice(unittest.TestCase):
             _EntityService={GetEntityByPath=function(_,path) return nodes[path] end}
             _UILogic={SetSiblingIndex=function() end}
             _PresentationCopyCatalogLogic.Text=function(_,key)
-                if key=='ui.crystal.tooltip_paid' then return 'Paid {n}' end
-                if key=='ui.crystal.tooltip_free' then return 'Free {n}' end
+                if key=='ui.crystal.tooltip_paid' then return 'Paid crystals {n}' end
+                if key=='ui.crystal.tooltip_free' then return 'Free crystals {n}' end
+                if key=='ui.random.tooltip_paid' then return 'Paid {n}' end
+                if key=='ui.random.tooltip_free' then return 'Free {n}' end
                 return key
             end
             local p=_DimensionCrystalTooltipPresenterLogic
@@ -162,13 +164,13 @@ class RandomPolicyNotice(unittest.TestCase):
             end
             p:EnsureBound()
             p:Remember({total=10,paid=4,free=6})
-            p:RememberScoutWallet({scout_ticket=3,scout_ticket_free=2,scout_instant_ticket=7,scout_instant_ticket_free=1},{state='READY',paidAllowed=false})
+            p:RememberScoutWallet({scout_ticket=3,scout_ticket_free=2,promotion_speed_ticket=7,promotion_speed_ticket_free=1},{state='READY',paidAllowed=false})
             for _,a in ipairs(p.Anchors) do
                 local h,t=nodes[a.hover],nodes[a.tooltip]
                 assert(not t.Enable)
                 h.events.enter();assert(t.Enable)
                 local expected=a.itemId=='scout_ticket' and 'Paid 3\\nFree 2'
-                    or (a.itemId=='scout_instant_ticket' and 'Paid 7\\nFree 1' or 'Paid 4\\nFree 6')
+                    or (a.itemId=='promotion_speed_ticket' and 'Paid 7\\nFree 1' or 'Paid crystals 4\\nFree crystals 6')
                 assert(t:GetChildByName('Body').TextGUIRendererComponent.Text==expected)
                 h.events.exit();assert(not t.Enable)
                 h.events.click();assert(t.Enable)

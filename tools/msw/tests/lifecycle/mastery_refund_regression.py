@@ -82,7 +82,8 @@ class MasteryRefundRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
         self.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+                GetEquipped=function() return nil end}
             local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function(_,id)
                 if id=='unique' then return '' end return id=='alias' and 'monster' or id end,

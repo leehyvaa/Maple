@@ -26,7 +26,9 @@ script TransferMarketApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Result(boolean ok, string code, table payload)
 		-- Executes result and returns a stable operation result.
-		return { ok = ok, code = code, payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or "", version = 0 }
+		-- Empty optional DTO collections cannot be encoded by the native JSON converter.
+		local safePayload = payload ~= nil and _MasterDataValueLogic:CopyJsonSafe(payload) or nil
+		return { ok = ok, code = code, payloadJson = safePayload ~= nil and _HttpService:JSONEncode(safePayload) or "", version = 0 }
 	end
 
 	@ExecSpace("ServerOnly")

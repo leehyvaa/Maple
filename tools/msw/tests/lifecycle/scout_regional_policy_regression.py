@@ -47,7 +47,7 @@ function resetScout(free, paid)
     state.facilities.scout = 4
     pending:Hydrate(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,jobs={schemaVersion=1},lifecycle=state}))
     resources:Hydrate(_HttpService:JSONEncode({schemaVersion=4,dataVersion=1,gold=0,
-        wallet={schemaVersion=1,scout_ticket_free=free,scout_ticket=paid,scout_instant_ticket=1},
+        wallet={schemaVersion=1,scout_ticket_free=free,scout_ticket=paid,promotion_speed_ticket=1},
         appliedOps={schemaVersion=1}}))
     inventory:Hydrate(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,items={}}))
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion=2,dataVersion=1,characters={}}))
@@ -69,15 +69,17 @@ class ScoutRegionalPolicyRegression(unittest.TestCase):
     def test_countdown_tick_preserves_refund_label_and_acceleration_gate(self):
         lua.execute('''
         _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+        DataRef=function(value)return value end
+        _PresentationAssetCatalogLogic={GetRuid=function(_,key)return key end}
         Vector2=function(x,y)return {x=x,y=y}end
         local function node()
-            return {Enable=true,ButtonComponent={Enable=true},TextGUIRendererComponent={Text=""},
+            return {Enable=true,ButtonComponent={Enable=true},TextGUIRendererComponent={Text=""},SpriteGUIRendererComponent={},
                 Parent={GetChildByName=function()return nil end},
                 UITransformComponent={anchoredPosition={x=0,y=0},RectSize={x=300,y=88}}}
         end
         local action,instant,status=node(),node(),node()
         local job={kind="SCOUT",state="READY",completeAtUtcMs=0,costSnapshot={scout_ticket=1}}
-        local snapshot={wallet={scout_ticket=4,scout_instant_ticket=3},
+        local snapshot={wallet={scout_ticket=4,promotion_speed_ticket=3},
             facilityRules={profile={slots=1},paidRandomPolicy={state="READY",paidAllowed=false}}}
         local context={GetScoutJobsBySlot=function()return {[1]=job}end,GetSnapshot=function()return snapshot end,
             ScoutSlotActionEntities={action},ScoutSlotInstantEntities={instant},ScoutSlotStatusEntities={status},
@@ -250,7 +252,7 @@ class ScoutRegionalPolicyRegression(unittest.TestCase):
         assert(_MonetizationCatalogLogic:FindShopProduct("CASH_SCOUT_TICKET").price==1)
         for _,paid in ipairs({0,2,10}) do
             local data={schemaVersion=4,dataVersion=1,wallet={dimension_crystal=10,
-                scout_ticket=0,scout_ticket_free=0,expedition_token=2400},paidDimensionCrystal=paid}
+                scout_ticket=0,scout_ticket_free=0,expedition_token=2000},paidDimensionCrystal=paid}
             local result=buy(data,"CASH_SCOUT_TICKET",3,"shop-v1:paid")
             assert(result.ok,result.code)
             assert(data.wallet.dimension_crystal==7 and data.wallet.scout_ticket==3 and data.wallet.scout_ticket_free==0)

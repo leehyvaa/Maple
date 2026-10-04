@@ -72,6 +72,109 @@ class CharacterMetaWalletReceiptRegression(unittest.TestCase):
             assert(request('Customize','projection-failed',1).ok)
             assert(resources:GetData().wallet.appearance_token==99)
         ''')
+    def test_wing_preview_and_confirm_use_current_account_ownership(self):
+        for ownership in ("ABSENT", "FALSE", "OWNED"):
+            with self.subTest(ownership=ownership):
+                self.setUp()
+                self.lua.globals().wing_ownership = ownership
+                self.lua.execute(r"""
+local selection='1|1|1|0|1|0|1|1|1|0|COAT_PANTS'
+local data=resources:CreateWorkingCopy()
+if wing_ownership~='ABSENT' then
+ data.convenience={cosmetics={[wing_id]=wing_ownership=='OWNED'}}
+end
+resources:ReplaceData(data)
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local preview=appearance_parts_request('Preview','wing-preview',selection,wing_id)
+local payload=_HttpService:JSONDecode(preview.payload)
+assert(payload.requestId=='wing-preview')
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+if wing_ownership~='OWNED' then
+ assert(not preview.ok and preview.code=='COSMETIC_NOT_OWNED')
+ local rejected=appearance_parts_request('Customize','wing-confirm',selection,wing_id)
+ assert(not rejected.ok and rejected.code=='COSMETIC_NOT_OWNED')
+ assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+ assert(resources:GetData().wallet.appearance_token==100)
+ assert(resources:GetData().appliedOps['appearance:wing-confirm']==nil)
+ return
+end
+assert(preview.ok and payload.appearance.wingCosmeticId==wing_id)
+assert(payload.appearance.capeRuid==wing_ruid)
+-- An earlier preview never grants ownership to the subsequent paid mutation.
+local revoked=resources:CreateWorkingCopy();revoked.convenience.cosmetics[wing_id]=false
+resources:ReplaceData(revoked)
+beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local rejected=appearance_parts_request('Customize','wing-confirm',selection,wing_id)
+assert(not rejected.ok and rejected.code=='COSMETIC_NOT_OWNED')
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+assert(resources:GetData().wallet.appearance_token==100)
+local owned=resources:CreateWorkingCopy();owned.convenience.cosmetics[wing_id]=true
+resources:ReplaceData(owned)
+local applied=appearance_parts_request('Customize','wing-confirm',selection,wing_id)
+assert(applied.ok and _HttpService:JSONDecode(applied.payload).requestId=='wing-confirm')
+local appearance=characters:GetData().characters[1].appearance
+assert(appearance.wingCosmeticId==wing_id and appearance.capeRuid==wing_ruid)
+assert(resources:GetData().wallet.appearance_token==99 and writes==count+1)
+assert(resources:GetData().appliedOps['appearance:wing-confirm']==true)
+assert(characters:GetData().characterMeta.appliedOps['wing-confirm']==true)
+beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+assert(appearance_parts_request('Customize','wing-confirm',selection,wing_id).ok)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+""")
+
+    def test_preset_preview_revision_is_rechecked_before_paid_confirmation(self):
+        self.lua.execute(r"""
+local presets=_AppearancePresetDomainLogic
+local first=appearance_parts_request('Preview','preset-source-1',
+ '1|1|1|0|1|0|1|1|1|0|COAT_PANTS','NONE')
+assert(first.ok)
+local data=resources:CreateWorkingCopy()
+assert(presets:Store(data,1,0,_HttpService:JSONDecode(first.payload).appearance).mutated)
+resources:ReplaceData(data)
+local entry=resources:GetData().appearancePresets['1']
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local preview=appearance_parts_request('Preview','preset-preview-1',entry.selectionCode..'|1|1','NONE')
+assert(preview.ok)
+local payload=_HttpService:JSONDecode(preview.payload)
+assert(payload.requestId=='preset-preview-1' and payload.selection.presetSlot==1)
+assert(payload.selection.presetRevision==1 and payload.appearance.hairIndex==1)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+-- Serialize the returned selection and revision, as the confirm RPC requires.
+local confirmCode=presets:SelectionCode(payload.selection)..'|'
+ ..tostring(payload.selection.presetSlot)..'|'..tostring(payload.selection.presetRevision)
+local second=appearance_parts_request('Preview','preset-source-2',
+ '2|1|1|0|1|0|1|1|1|0|COAT_PANTS','NONE')
+assert(second.ok)
+data=resources:CreateWorkingCopy()
+assert(presets:Store(data,1,1,_HttpService:JSONDecode(second.payload).appearance).mutated)
+resources:ReplaceData(data)
+assert(resources:GetData().appearancePresets['1'].revision==2)
+beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local stale=appearance_parts_request('Customize','preset-confirm',confirmCode,'NONE')
+assert(not stale.ok and stale.code=='PRESET_CHANGED')
+assert(_HttpService:JSONDecode(stale.payload).requestId=='preset-confirm')
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+assert(resources:GetData().wallet.appearance_token==100)
+assert(resources:GetData().appliedOps['appearance:preset-confirm']==nil)
+entry=resources:GetData().appearancePresets['1']
+local fresh=appearance_parts_request('Preview','preset-preview-2',entry.selectionCode..'|1|2','NONE')
+assert(fresh.ok)
+payload=_HttpService:JSONDecode(fresh.payload)
+assert(payload.selection.presetSlot==1 and payload.selection.presetRevision==2)
+assert(payload.appearance.hairIndex==2)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+confirmCode=presets:SelectionCode(payload.selection)..'|'
+ ..tostring(payload.selection.presetSlot)..'|'..tostring(payload.selection.presetRevision)
+assert(appearance_parts_request('Customize','preset-confirm',confirmCode,'NONE').ok)
+assert(characters:GetData().characters[1].appearance.hairIndex==2)
+assert(resources:GetData().wallet.appearance_token==99 and writes==count+1)
+assert(resources:GetData().appliedOps['appearance:preset-confirm']==true)
+assert(characters:GetData().characterMeta.appliedOps['preset-confirm']==true)
+beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+assert(appearance_parts_request('Customize','preset-confirm',confirmCode,'NONE').ok)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+""")
+
     @classmethod
     def setUpClass(cls):
         FIXTURE.LoginHookFailureRegression.setUpClass()
@@ -87,6 +190,12 @@ class CharacterMetaWalletReceiptRegression(unittest.TestCase):
             "AppearanceCodeLogic", "AppearancePresetDomainLogic",
         ):
             cls.h.load_class(name)
+        for name in ("CommerceEntitlementLogic", "CommerceEntitlementDomainLogic"):
+            cls.h.load_class(name, {"GetWingCosmeticRuid"})
+        # Asset lookup is the harness's checked-out CSV port; ownership stays in the application.
+        wing = next(r for r in rows("PresentationAssetData.csv")
+            if r["assetKey"].startswith("COSMETIC.") and r["slot"] == "CAPE")
+        g.wing_id, g.wing_ruid = wing["ownerId"], wing["ruid"]
         cls.h.load_class("CharacterDataComponent", {"GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"})
         for name in ("FacilityLogic", "FacilityTrainingDomainLogic", "FacilityTrainingPolicyLogic"):
             cls.h.load_class(name, {"ResolvePersonalityChoice"})
@@ -369,6 +478,19 @@ function request(kind,action,value,expectOK)
  end
  assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
  return result
+end
+function appearance_parts_request(kind,action,selectionCode,wingId)
+ requestedKind='Customize'
+ local before=#responses
+ if kind=='Preview' then
+  _GameRequestBridgeCharacterLogic:RequestCharacterAppearancePartsPreview(bridge,'C001',selectionCode,wingId,action)
+ else
+  assert(kind=='Customize')
+  _GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,'C001',selectionCode,wingId,action)
+ end
+ assert(#responses==before+1,'missing or duplicate appearance result')
+ assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
+ return responses[#responses]
 end
 function fresh_load()
  characters:RestorePayload(durable.Characters);resources:RestorePayload(durable.Resources)

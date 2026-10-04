@@ -146,6 +146,6 @@ class RetiredRemedyRegression(unittest.TestCase):
         self.assertTrue(g.grantOk)
         self.assertEqual(g.grantCode, "OK")
         self.assertEqual(g.grantOperationId, "tutorial-starter-grant:1")
-        self.assertEqual(g.grantText, "scout_instant_ticket=1,scout_ticket=1")
+        self.assertEqual(g.grantText, "promotion_speed_ticket=1,scout_ticket=1")
 
 if __name__=='__main__': unittest.main(verbosity=2)

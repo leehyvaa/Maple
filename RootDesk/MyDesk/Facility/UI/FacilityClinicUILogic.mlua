@@ -58,10 +58,11 @@ script FacilityClinicUILogic extends Logic
 		_UIScreenStateLogic:BindClick(handlers, self:Node("Clinic/SelectPatients"), function() self:OpenPicker() end)
 		_UIScreenStateLogic:BindClick(handlers, self:Node("ScoutFocusPanel/Upgrade"), function() self:OpenUpgrade("scout") end)
 		_UIScreenStateLogic:BindClick(handlers, self:Node("ScoutFocusPanel/Preference"), self.Context.CycleScoutPreference)
-		for _, path in ipairs({ "Dim", "Panel/Close", "Panel/Cancel" }) do
+		for _, path in ipairs({ "Dim", "Panel/Close", "Panel/Cancel", "ScoutPanel/Close", "ScoutPanel/Cancel" }) do
 			_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/" .. path), function() self:CloseDialog() end)
 		end
 		_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/Panel/Confirm"), function() self:Confirm() end)
+		_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/ScoutPanel/Confirm"), function() self:Confirm() end)
 		self.CellBindings = {}
 		local grid = self:Node("FacilityDialog/Panel/RosterGrid").GridViewComponent
 		grid.ItemEntity = self:Node("FacilityDialog/Panel/RosterGrid/Template")
@@ -360,7 +361,7 @@ script FacilityClinicUILogic extends Logic
 		local picker = self:Node("Clinic/SelectPatients")
 		if isvalid(picker) then picker.ButtonComponent.Enable = free > 0 and not self.Busy end
 		if self.DialogMode == "SELECT" and self._T.pickerSnapshot ~= snapshot then self:RenderDialog() end
-		if self.DialogMode == "INSTANT" and not self.Busy then self:RenderDialog() end
+		if (self.DialogMode == "INSTANT" or self.DialogMode == "SCOUT_CONFIRM") and not self.Busy then self:RenderDialog() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -527,8 +528,42 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenScoutConfirmation(string action, integer slot, string jobId)
+		-- Reuse the facility dialog's cancel/escape ownership with a compact scout-only panel.
+		if self.Busy then return end
+		self:CloseDialog()
+		self._T.scoutConfirmation = {action=action,slot=slot,jobId=jobId}
+		self.DialogMode = "SCOUT_CONFIRM"
+		self:Show("FacilityDialog", true)
+		self:RenderDialog()
+		log("DE-SCOUT CONFIRM_OPEN action=" .. action .. " slot=" .. tostring(slot) .. " job=" .. jobId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderScoutConfirmation()
+		-- Display the exact one-ticket cost while keeping eligibility live until Yes is pressed.
+		local pending = self._T.scoutConfirmation
+		if pending == nil then self:CloseDialog(); return end
+		local instant = pending.action == "INSTANT"
+		local p = "FacilityDialog/ScoutPanel/"
+		self:Text(p .. "Title", _PresentationCopyCatalogLogic:Text(instant and "ui.scout.confirm.instant" or "ui.scout.confirm.start"))
+		self:Text(p .. "Cost/Name", _PresentationCopyCatalogLogic:Text(instant and "ui.scout.confirm.instant_ticket" or "ui.scout.confirm.ticket"))
+		self:Text(p .. "Cost/Amount", _PresentationCopyCatalogLogic:Text(instant and "ui.scout.confirm.instant_cost" or "ui.scout.confirm.cost"))
+		self:Node(p .. "Cost/Icon").SpriteGUIRendererComponent.ImageRUID = self:Node(instant and "ScoutInstantChip/ThemeIcon" or "ScoutTicketChip/ThemeIcon").SpriteGUIRendererComponent.ImageRUID
+		self:Node(p .. "Cost/Icon").SpriteGUIRendererComponent.Color = Color.white
+		self:Node(p .. "Cost/Icon").SpriteGUIRendererComponent.Type = ImageType.Simple
+		self:Text(p .. "Cancel", _PresentationCopyCatalogLogic:Text("ui.scout.confirm.no"))
+		self:Text(p .. "Confirm", _PresentationCopyCatalogLogic:Text("ui.scout.confirm.yes"))
+		self:Node(p .. "Confirm").ButtonComponent.Enable = self.Context.CanConfirmScoutAction(pending.action, pending.slot, pending.jobId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderDialog()
 		-- Draws the current selection, upgrade quote, or cancellation confirmation.
+		local scout = self.DialogMode == "SCOUT_CONFIRM"
+		self:Show("FacilityDialog/ScoutPanel", scout)
+		self:Show("FacilityDialog/Panel", not scout)
+		if scout then self:RenderScoutConfirmation(); return end
 		local snapshot = self.Context.GetSnapshot() or {}
 		local select = self.DialogMode == "SELECT"
 		local d = "FacilityDialog/Panel/"
@@ -587,6 +622,12 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- Sends the exact selected treatment or upgrade through the existing authorized bridge.
+		if self.DialogMode == "SCOUT_CONFIRM" then
+			local pending = self._T.scoutConfirmation
+			if pending ~= nil and self.Context.ConfirmScoutAction(pending.action, pending.slot, pending.jobId) then self:CloseDialog()
+			else self:RenderDialog() end
+			return
+		end
 		if self._T.recoveryRetryReady == true then self:RetryRecoveryRequest(); return end
 		if self.Busy then return end
 		local bridge = self.Context.GetBridge()
@@ -653,6 +694,7 @@ script FacilityClinicUILogic extends Logic
 		if not hadDialog then return false end
 		self._T.batch = nil
 		self.DialogMode = ""
+		self._T.scoutConfirmation = nil
 		self:Show("FacilityDialog", false)
 		return true
 	end
@@ -662,6 +704,7 @@ script FacilityClinicUILogic extends Logic
 		-- Clears visit-owned clinic request/selection state while preserving the parent's fixed click bindings.
 		self:ClearRequestOwnership()
 		self.DialogMode = ""
+		self._T.scoutConfirmation = nil
 		self.SelectedSlot = 0
 		self.SelectedCharacter = ""
 		self.SelectedCharacters = {}

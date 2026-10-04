@@ -3,15 +3,22 @@ script PaidRandomConsumablePolicyLogic extends Logic
 	-- Persisted identity pairs, not tunable rewards. The existing ID remains paid/unknown.
 	property table FreeIds = {
 		scout_ticket = "scout_ticket_free",
-		scout_instant_ticket = "scout_instant_ticket_free",
 		promotion_speed_ticket = "promotion_speed_ticket_free",
 		inheritance_booster = "inheritance_booster_free",
 		engraving_scroll_chaos = "engraving_scroll_chaos_free",
 		engraving_refine_stone = "engraving_refine_stone_free"
 	}
 
+	method string StorageId(string itemId)
+		-- Time Accelerator retains the promotion storage identity; legacy scout grants keep their origin.
+		if itemId == "scout_instant_ticket" then return "promotion_speed_ticket" end
+		if itemId == "scout_instant_ticket_free" then return "promotion_speed_ticket_free" end
+		return itemId or ""
+	end
+
 	method string BaseId(string itemId)
 		-- Preserve every unrelated item identity; only the explicit pairs are interchangeable in presentation.
+		itemId = self:StorageId(itemId)
 		for paidId, freeId in pairs(self.FreeIds) do
 			if itemId == freeId then return paidId end
 		end
@@ -25,12 +32,13 @@ script PaidRandomConsumablePolicyLogic extends Logic
 
 	method boolean IsFree(string itemId)
 		-- Unknown IDs never acquire a free classification.
-		return itemId ~= nil and itemId ~= "" and self:FreeId(itemId) == itemId
+		local stored = self:StorageId(itemId)
+		return stored ~= "" and self:FreeId(stored) == stored
 	end
 
 	method boolean IsPaid(string itemId)
 		-- Existing tracked IDs include all old balances whose origin cannot be established.
-		return self.FreeIds[itemId or ""] ~= nil
+		return self.FreeIds[self:StorageId(itemId)] ~= nil
 	end
 
 	method boolean RequiresPaidRandomPolicy(string itemId)

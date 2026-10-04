@@ -395,6 +395,53 @@ class CampaignRevokeRegression(unittest.TestCase):
             assert(balance() == 25)
         """)
 
+    def advance_clock_during_claim_registry_read(self, after_deadline_ms):
+        self.lua.globals().afterDeadlineMs = after_deadline_ms
+        self.lua.execute("""
+            local data = mail:CreateWorkingCopy()
+            claimDeadline = now + 2
+            data.mails["mail:campaign:first"].expiresAtUtcMs = claimDeadline
+            mail:Store(data)
+            beforeClaimMail, beforeClaimResources = mail.PayloadJson, resources.PayloadJson
+            local nativeRead = globalStore.GetAndWait
+            globalStore.GetAndWait = function(storage, key)
+                local code, raw = nativeRead(storage, key)
+                now = claimDeadline + afterDeadlineMs
+                DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+                return code, raw
+            end
+        """)
+
+    def test_campaign_single_claim_rechecks_expiry_after_registry_read(self):
+        self.advance_clock_during_claim_registry_read(0)
+        self.lua.execute("""
+            local result = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "at-deadline")
+            assert(not result.ok and result.code == "MAIL_NOT_FOUND")
+            assert(globalReads == 1 and accountWrites == 0 and balance() == 0)
+            assert(mail.PayloadJson == beforeClaimMail and resources.PayloadJson == beforeClaimResources)
+            assert(not mail:GetData().mails["mail:campaign:first"].claimed)
+        """)
+
+    def test_campaign_single_claim_rejects_after_deadline_and_bulk_skips_expired(self):
+        self.advance_clock_during_claim_registry_read(1)
+        self.lua.execute("""
+            local result = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "after-deadline")
+            assert(not result.ok and result.code == "MAIL_NOT_FOUND")
+            assert(globalReads == 1 and accountWrites == 0 and balance() == 0)
+            local bulk = _GeneralMailLogic:ClaimAll(owner, "expired-bulk")
+            assert(bulk.ok and bulk.claimedCount == 0 and balance() == 0)
+            assert(not mail:GetData().mails["mail:campaign:first"].claimed)
+        """)
+
+    def test_campaign_single_claim_before_deadline_still_pays_exactly_once(self):
+        self.advance_clock_during_claim_registry_read(-1)
+        self.lua.execute("""
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "before-deadline").ok)
+            assert(globalReads == 1 and accountWrites == 1 and balance() == 25)
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "same-mail-retry").code == "ALREADY_CLAIMED")
+            assert(accountWrites == 1 and balance() == 25)
+        """)
+
     def test_missed_revision_hint_reconciles_once_per_instance_interval(self):
         self.lua.execute("""
             local registry = _HttpService:JSONDecode(globalRaw)

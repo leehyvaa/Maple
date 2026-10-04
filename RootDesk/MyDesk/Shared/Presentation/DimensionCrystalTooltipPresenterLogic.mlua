@@ -33,7 +33,7 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 				tooltip = "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalTooltip" },
 			{ key = "SCOUT_TICKET", itemId = "scout_ticket", hover = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutTicketChip/HoverArea",
 				tooltip = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutTicketChip/BalanceTooltip" },
-			{ key = "SCOUT_INSTANT", itemId = "scout_instant_ticket", hover = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutInstantChip/HoverArea",
+			{ key = "SCOUT_INSTANT", itemId = "promotion_speed_ticket", hover = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutInstantChip/HoverArea",
 				tooltip = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutInstantChip/BalanceTooltip" }
 		}
 		self.Handlers = {}
@@ -91,8 +91,8 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 		self.ScoutRestricted = _RandomConsumablePresentationLogic:IsRestricted({paidRandomPolicy=policy})
 		self.ScoutWallet = {scout_ticket=(wallet or {}).scout_ticket or 0,
 			scout_ticket_free=(wallet or {}).scout_ticket_free or 0,
-			scout_instant_ticket=(wallet or {}).scout_instant_ticket or 0,
-			scout_instant_ticket_free=(wallet or {}).scout_instant_ticket_free or 0}
+			promotion_speed_ticket=(wallet or {}).promotion_speed_ticket or 0,
+			promotion_speed_ticket_free=(wallet or {}).promotion_speed_ticket_free or 0}
 		self:EnsureBound()
 		for _, anchor in ipairs(self.Anchors or {}) do
 			local hover = anchor.itemId ~= nil and _EntityService:GetEntityByPath(anchor.hover) or nil
@@ -115,10 +115,10 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildTicketText(string itemId)
-		-- Match the crystal tooltip's paid/free rows without conflating the stored balances.
+		-- Reuse the crystal layout with item-neutral labels and retain each ticket's saved balances.
 		local counts = _PaidRandomConsumablePolicyLogic:Counts(self.ScoutWallet, itemId)
-		local paid = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_paid"), "{n}", tostring(counts.paid)))
-		local free = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_free"), "{n}", tostring(counts.free)))
+		local paid = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.random.tooltip_paid"), "{n}", tostring(counts.paid)))
+		local free = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.random.tooltip_free"), "{n}", tostring(counts.free)))
 		return paid .. "\n" .. free
 	end
 

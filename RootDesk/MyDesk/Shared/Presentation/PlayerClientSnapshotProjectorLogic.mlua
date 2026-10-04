@@ -67,6 +67,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local profile = _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
 		profile.emblemRuid = _LeagueEmblemCatalogLogic:GetEmblemRuid(profile.emblemId or "")
 		profile.progression = core:GetExpeditionProgression()
+		-- The level-up card lists the same per-level grant the settlement applies.
+		profile.progression.levelReward = _ExpeditionProgressionDomainLogic:LevelRewardPerLevel()
 		return profile
 	end
 
@@ -185,6 +187,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 					or self:CopyValue(pending.lastEphemeralClosure),
 				pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
 			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot(),
+			monsterSkillMasteryPreviews = _MonsterSkillCatalogLogic:GetMasteryReferenceDescriptions(),
 			mutationConfigs = self:CopyValue((owner:GetComponent("script.PlayerResourceComponent") ~= nil and owner:GetComponent("script.PlayerResourceComponent"):GetData() ~= nil) and owner:GetComponent("script.PlayerResourceComponent"):GetData().mutationConfigs or { schemaVersion = 1 }) }
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
 		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
@@ -277,11 +280,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			expeditionLevel = progression ~= nil and (progression.level or 1) or 1,
 			wallet = { scout_ticket = wallet.scout_ticket or 0,
 				scout_ticket_free = wallet.scout_ticket_free or 0,
-				scout_instant_ticket_free = wallet.scout_instant_ticket_free or 0,
+				promotion_speed_ticket_free = wallet.promotion_speed_ticket_free or 0,
 				expedition_token = wallet.expedition_token or 0,
 				low_ore = wallet.low_ore or 0, high_ore = wallet.high_ore or 0,
 				rare_resource = wallet.rare_resource or 0,
-				scout_instant_ticket = wallet.scout_instant_ticket or 0 } }
+				promotion_speed_ticket = wallet.promotion_speed_ticket or 0 } }
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
 		log("DE-SCOUT SNAPSHOT bytes=" .. tostring(#json))
 		return json
@@ -536,6 +539,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			local component = owner:GetComponent(componentName)
 			local data = component ~= nil and component:GetData() or nil
 			if data == nil then
+				return ""
+			end
+			-- Ephemeral summary reads RAM, including clock progress without an aggregate/version change.
+			-- An empty signature bypasses both normal and bootstrap JSON caches.
+			if componentName == "script.PlayerRunStateComponent" and component:IsEphemeralHeader(data) then
 				return ""
 			end
 			table.insert(parts, tostring(data.dataVersion or data.version or 0))

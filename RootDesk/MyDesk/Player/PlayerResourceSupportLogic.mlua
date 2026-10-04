@@ -636,10 +636,11 @@ script PlayerResourceSupportLogic extends Logic
 				if not self:SupportIsWalletKey(key) then
 					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
 				end
-				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
+				local walletKey = _PaidRandomConsumablePolicyLogic:StorageId(key)
+				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[walletKey] or 0, 0, 9007199254740991 - amount) then
 					return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 				end
-				data.wallet[key] = (data.wallet[key] or 0) + amount
+				data.wallet[walletKey] = (data.wallet[walletKey] or 0) + amount
 			end
 		end
 		self:SupportIndexAppliedOperation(data, operationId, true, nil)

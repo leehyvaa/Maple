@@ -319,6 +319,7 @@ script GeneralMailLogic extends Logic
 			local campaigns = _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
 			if not campaigns.ok then return campaigns end
 			if campaigns.active[mailId] ~= true then return { ok = false, code = "MAIL_NOT_FOUND" } end
+			if target.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs() then return { ok = false, code = "MAIL_NOT_FOUND" } end
 		end
 		local participants = {
 			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey },

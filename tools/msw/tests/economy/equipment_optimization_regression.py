@@ -185,6 +185,8 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             d.equippedByCharacter.hero={weapon='',armor='',accessory='ring'}
             local equipment=_PlayerInventorySupportLogic:BuildEquippedCombatBonuses(d,'hero')
             assert(equipment.maxHp==100 and equipment.optimizationMaxHpBp==1000)
+            _CombatDefinitionRepositoryLogic={GetCombatInteger=function(_,key)
+                return _CombatRuntimeCatalogLogic:GetInteger(key) end}
             _CombatFormulaLogic={ComputeMaxHp=function() return 100 end,
                 ComputeAttack=function() return 50 end,ComputeMagic=function() return 60 end}
             _PersonalityPolicyLogic={GetDefinition=function() return {} end,
@@ -193,13 +195,58 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             _CombatSkillCatalogLogic={ApplyEquippedPassives=function(_,s)
                 s.maxHp=math.floor(s.maxHp*1.2); return s end}
             for i=1,2 do
-                local s=_CharacterDataSupportLogic:FinalizeCombatantCombatStats(hero,{stats={}},equipment,{},100,10000,10000)
+                local s=_CharacterDataSupportLogic:FinalizeCombatantCombatStats(hero,{stats={sense=0}},equipment,{},100,10000,10000)
                 assert(s.maxHp==264 and s.attack==50 and s.magic==60)
             end
             ring.boundCharacterId=''
             d.equippedByCharacter.hero.accessory=''
             equipment=_PlayerInventorySupportLogic:BuildEquippedCombatBonuses(d,'hero')
             assert((equipment.optimizationMaxHpBp or 0)==0)
+        ''')
+
+    def test_noble_aura_updates_published_status_reduction_once(self):
+        self.h.load_class('CharacterDataSupportLogic', {'FinalizeCombatantCombatStats'})
+        self.h.load_class('PersonalityPolicyLogic', {'BuildPartyAdjustedSnapshots'})
+        self.h.load_class('HeadlessCombatUnitTargetLogic', {'BuildPartyUnitDerivedCombatStats'})
+        self.lua.execute('''
+            _CombatDefinitionRepositoryLogic={GetCombatInteger=function(_,key)
+                return _CombatRuntimeCatalogLogic:GetInteger(key) end}
+            _CharacterLifecycleCatalogLogic={GetPracticalStatCap=function() return 35 end}
+            local personality=_PersonalityPolicyLogic
+            personality.IsReady=true
+            personality.GetDefinition=function() return {tag=''} end
+            _CombatFormulaLogic={ComputeMaxHp=function() return 100 end,
+                ComputeAttack=function() return 50 end,ComputeMagic=function() return 60 end}
+            _CombatSkillCatalogLogic={ApplyEquippedPassives=function(_,s)
+                s.statusReductionBp=100;return s end}
+            local equipment={statusReductionBp=587}
+            local native=_CharacterDataSupportLogic:FinalizeCombatantCombatStats(hero,
+                {characterId='hero',stats={str=10,agi=10,int=10,vit=10,sense=10,luck=10},
+                    equipmentBonuses=equipment},equipment,{},100,10000,10000)
+            assert(native.statusReductionBp==987 and native.stats.sense==10)
+            local leader=copy(native);leader.characterId='leader';leader.personalityTag='NOBLE'
+            local roster=personality:BuildPartyAdjustedSnapshots({native,leader})
+            local adjusted=roster[1]
+            assert(adjusted.stats.sense==11 and adjusted.statusReductionBp==1017)
+            assert(roster[2].statusReductionBp==987 and roster[2].stats.sense==10)
+            assert(native.stats.sense==10 and native.statusReductionBp==987)
+            local consumer=_HeadlessCombatUnitTargetLogic
+            local function derived(s)
+                return consumer:BuildPartyUnitDerivedCombatStats(s,s.stats,s.equipmentBonuses,
+                    {},1,10000,1,0,0,5000,30,15000).statusReductionBp
+            end
+            assert(derived(adjusted)==1017,'consumer must not add equipment twice')
+            assert(personality:BuildPartyAdjustedSnapshots(roster)[1].statusReductionBp==1017)
+            local leader2=copy(leader);leader2.characterId='leader2'
+            assert(personality:BuildPartyAdjustedSnapshots({native,leader,leader2})[1].statusReductionBp==1017)
+            local capped=copy(native);capped.statusReductionBp=7990
+            assert(personality:BuildPartyAdjustedSnapshots({capped,leader})[1].statusReductionBp==8000)
+            capped.stats.sense=35
+            assert(personality:BuildPartyAdjustedSnapshots({capped,leader})[1].statusReductionBp==7990)
+            local legacy=copy(native);legacy.statusReductionBp=nil
+            local legacyAdjusted=personality:BuildPartyAdjustedSnapshots({legacy,leader})[1]
+            assert(legacyAdjusted.statusReductionBp==nil and derived(legacyAdjusted)==917)
+            assert(personality:BuildPartyAdjustedSnapshots({native})[1].statusReductionBp==987)
         ''')
 
     def test_cancel_preserves_other_dialogs_pending_item_kind(self):

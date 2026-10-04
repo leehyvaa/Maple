@@ -9,8 +9,8 @@ local success, failure = pcall(function()
     snapshot.lifecycle.jobs = {}
     snapshot.facilityRules.profile.slots = 3
     snapshot.facilityRules.paidRandomPolicy = {state="READY",paidAllowed=false}
-    snapshot.wallet.scout_ticket_free, snapshot.wallet.scout_ticket, snapshot.wallet.scout_instant_ticket = 1,4,2
-    snapshot.wallet.scout_instant_ticket_free = 0
+    snapshot.wallet.scout_ticket_free, snapshot.wallet.scout_ticket, snapshot.wallet.promotion_speed_ticket = 1,4,2
+    snapshot.wallet.promotion_speed_ticket_free = 0
     view:RenderScoutSlots()
     assert(view.ScoutSlotActionEntities[1].ButtonComponent.Enable, "restricted free start disabled")
     snapshot.wallet.scout_ticket_free = 0
@@ -25,11 +25,11 @@ local success, failure = pcall(function()
         "refund label=" .. tostring(view.ScoutSlotActionEntities[1].TextGUIRendererComponent.Text)
         .. " expected=" .. tostring(_PresentationCopyCatalogLogic:Text("ui.scout.cancel_refund")))
     assert(view.ScoutSlotInstantEntities[2].ButtonComponent.Enable, "acceleration policy explanation missing")
-    snapshot.wallet.scout_instant_ticket_free = 1
+    snapshot.wallet.promotion_speed_ticket_free = 1
     view:RenderScoutSlots()
     _FacilityManagementLifecycleSupportLogic:SupportRefreshScoutCountdowns("default")
     assert(view.ScoutSlotInstantEntities[2].ButtonComponent.Enable, "free accelerator disabled")
-    snapshot.wallet.scout_instant_ticket_free = 0
+    snapshot.wallet.promotion_speed_ticket_free = 0
     local text = view.ScoutMessageTextEntity.TextGUIRendererComponent
     local width = view.ScoutMessageTextEntity.UITransformComponent.RectSize.x
     local height = view.ScoutMessageTextEntity.UITransformComponent.RectSize.y

@@ -398,8 +398,8 @@ script CharacterMetaApplicationLogic extends Logic
 				},
 				wingCosmetics = cosmetics.wingCosmeticOptions
 			},
-			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0,
-			scoutInstantFreeTickets = refreshed.resourceData.wallet.scout_instant_ticket_free or 0,
+			scoutInstantTickets = refreshed.resourceData.wallet.promotion_speed_ticket or 0,
+			scoutInstantFreeTickets = refreshed.resourceData.wallet.promotion_speed_ticket_free or 0,
 			personalityDefinitions = _PersonalityPolicyLogic:GetClientProjectionMap() }
 	end
 
@@ -863,7 +863,7 @@ script CharacterMetaApplicationLogic extends Logic
 						-- A queued request may arrive after the wait ends but before READY is refreshed.
 						if job.state == "RUNNING" and nowUtcMs < job.completeAtUtcMs then
 							local cost = _PaidRandomConsumablePolicyLogic:SelectCost(resources:GetData().wallet,
-								"scout_instant_ticket", 1, true)
+								"promotion_speed_ticket", 1, true)
 							local spent = cost
 							if cost.ok then spent = resources:SpendWalletOnce("scout-instant:" .. operationId, cost.costs) end
 							if not spent.ok then

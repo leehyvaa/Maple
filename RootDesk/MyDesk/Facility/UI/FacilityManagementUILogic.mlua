@@ -111,16 +111,16 @@ script FacilityManagementUILogic extends Logic
 				self.Handlers["scoutAction" .. tostring(slotIndex)] = _UIScreenStateLogic:BindClick(self.Handlers,
 					action,
 					function()
-						-- Invokes HandleScoutSlotAction with the value captured for this button.
-						self:HandleScoutSlotAction(slotIndex)
+						-- Opens the start confirmation or claims the completed slot captured for this button.
+						self:OpenScoutSlotAction(slotIndex)
 					end)
 			end
 			if isvalid(instant) then
 				self.Handlers["scoutInstant" .. tostring(slotIndex)] = _UIScreenStateLogic:BindClick(self.Handlers,
 					instant,
 					function()
-						-- Invokes HandleScoutSlotInstant with the value captured for this button.
-						self:HandleScoutSlotInstant(slotIndex)
+						-- Opens the instant-completion confirmation for the slot captured for this button.
+						self:OpenScoutSlotInstant(slotIndex)
 					end)
 			end
 		end
@@ -192,6 +192,55 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenScoutSlotAction(integer slotIndex)
+		-- Empty slots ask before spending; completed jobs retain their normal claim/refund path.
+		local job = (self.ScoutJobsBySlot or {})[slotIndex]
+		if job ~= nil then self:HandleScoutSlotAction(slotIndex); return end
+		if _RandomConsumablePresentationLogic:NotifyBlocked(self.Snapshot, "scout_ticket") then return end
+		if not self:CanConfirmScoutAction("START", slotIndex, "") then return end
+		_FacilityClinicUILogic:OpenScoutConfirmation("START", slotIndex, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenScoutSlotInstant(integer slotIndex)
+		-- Capture the exact running job before showing the one-ticket confirmation.
+		local job = (self.ScoutJobsBySlot or {})[slotIndex]
+		if job == nil then return end
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then
+			_RandomConsumablePresentationLogic:NotifyPolicy(self.Snapshot); return
+		end
+		if not self:CanConfirmScoutAction("INSTANT", slotIndex, job.jobId or "") then return end
+		_FacilityClinicUILogic:OpenScoutConfirmation("INSTANT", slotIndex, job.jobId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanConfirmScoutAction(string action, integer slotIndex, string jobId)
+		-- Revalidate the visit, current slot identity, deadline and usable ticket origin at confirmation.
+		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" or self.Snapshot == nil then return false end
+		local rules = self.Snapshot.facilityRules or {}
+		if slotIndex < 1 or slotIndex > ((rules.profile or {}).slots or 0) then return false end
+		local job = (self.ScoutJobsBySlot or {})[slotIndex]
+		if action == "START" then
+			local pending = (self._T.scoutStarts or {})[slotIndex]
+			return job == nil and (pending == nil or pending.retryReady == true)
+				and _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "scout_ticket") > 0
+		end
+		if action ~= "INSTANT" or job == nil or job.jobId ~= jobId or job.state ~= "RUNNING"
+			or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) or self.PendingInstantScoutJobId ~= "" then return false end
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then return false end
+		return _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "promotion_speed_ticket") > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmScoutAction(string action, integer slotIndex, string jobId)
+		-- Only an accepted confirmation reaches the existing ticket-spending request methods.
+		if not self:CanConfirmScoutAction(action, slotIndex, jobId) or self:GetBridge() == nil then return false end
+		if action == "START" then self:StartJob("SCOUT", tostring(slotIndex))
+		else self:HandleScoutSlotInstant(slotIndex) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HandleScoutSlotAction(integer slotIndex)
 		-- Starts/claims the exact slot; blocked paid jobs expose an explicit refund action.
 		local job = self.ScoutJobsBySlot ~= nil and self.ScoutJobsBySlot[slotIndex] or nil
@@ -235,7 +284,7 @@ script FacilityManagementUILogic extends Logic
 			_RandomConsumablePresentationLogic:NotifyPolicy(self.Snapshot)
 			return
 		end
-		if _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "scout_instant_ticket") <= 0 then
+		if _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "promotion_speed_ticket") <= 0 then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.006")
 			return
 		end
@@ -330,6 +379,8 @@ script FacilityManagementUILogic extends Logic
 		context.GetOpenMode = function() return view.OpenMode end
 		context.GetHandlers = function() return view.Handlers end
 		context.GetBridge = function() return view:GetBridge() end
+		context.CanConfirmScoutAction = function(action, slot, jobId) return view:CanConfirmScoutAction(action, slot, jobId) end
+		context.ConfirmScoutAction = function(action, slot, jobId) return view:ConfirmScoutAction(action, slot, jobId) end
 		context.TrackRequest = function(operation, requestId)
 			view:TrackFacilityRequest(operation, requestId)
 			local owner = (view._T.facilityRequests or {})[operation]
@@ -636,9 +687,6 @@ script FacilityManagementUILogic extends Logic
 		if self.ActivePromotionJobId ~= "" and _PaidRandomConsumablePolicyLogic:Available(self.Snapshot,
 			acceleration.itemId or "") >= (acceleration.itemAmount or 1) then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.037")
-				.. self:FormatReduction(acceleration.reductionMs
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.038")
 			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, self.ActivePromotionJobId,
 				self:NewFacilityRequest("AcceleratePromotion", "promotion-speed-"))
 			return
@@ -693,10 +741,10 @@ script FacilityManagementUILogic extends Logic
 			if self.Snapshot ~= nil then
 				self.Snapshot.characters = instantSnapshot.characters or self.Snapshot.characters
 				self.Snapshot.wallet = self.Snapshot.wallet or {}
-				self.Snapshot.wallet.scout_instant_ticket = instantSnapshot.scoutInstantTickets
-					or self.Snapshot.wallet.scout_instant_ticket
-				self.Snapshot.wallet.scout_instant_ticket_free = instantSnapshot.scoutInstantFreeTickets
-					or self.Snapshot.wallet.scout_instant_ticket_free
+				self.Snapshot.wallet.promotion_speed_ticket = instantSnapshot.scoutInstantTickets
+					or self.Snapshot.wallet.promotion_speed_ticket
+				self.Snapshot.wallet.promotion_speed_ticket_free = instantSnapshot.scoutInstantFreeTickets
+					or self.Snapshot.wallet.promotion_speed_ticket_free
 			end
 			self:RebuildCharacterIds()
 			self:Render()
@@ -944,6 +992,7 @@ script FacilityManagementUILogic extends Logic
 		self._T.scoutStarts = {}
 		self.PendingScoutClaimJobId = ""
 		self._T.facilityRequests = {}
+		self.PendingInstantScoutJobId = ""
 		self._T.facilityEpoch = (self._T.facilityEpoch or 0) + 1
 		_FacilityClinicUILogic:ResetSession()
 		self.PendingUpgradeId = "" self.PendingUpgradeFacility = "" self.PendingUpgradeSnapshot = nil

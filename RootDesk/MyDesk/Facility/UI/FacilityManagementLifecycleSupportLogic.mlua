@@ -187,7 +187,7 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			if isvalid(node) then node.Enable = scoutOpen end
 		end
 		setText("ScoutTicketChip/ValueText", tostring((wallet.scout_ticket_free or 0) + (wallet.scout_ticket or 0)))
-		setText("ScoutInstantChip/ValueText", tostring(_PaidRandomConsumablePolicyLogic:Counts(wallet, "scout_instant_ticket").total))
+		setText("ScoutInstantChip/ValueText", tostring(_PaidRandomConsumablePolicyLogic:Counts(wallet, "promotion_speed_ticket").total))
 		setText("ScoutFocusPanel/Title/LevelBadge/Value", "Lv." .. tostring(scoutLevel))
 		local policy = _FacilityManagementPresentationPolicyLogic
 		local units = scoutRules.displayUnits
@@ -237,7 +237,8 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			local status = statusEntities[slot]
 			local slotIcon = isvalid(action) and action.Parent:GetChildByName("ThemeSlotIcon") or nil
 			if isvalid(slotIcon) then
-					slotIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				slotIcon.Enable = not unlocked or job ~= nil
+				slotIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 						unlocked and "UI.FACILITY_SLOT.UNLOCKED" or "UI.FACILITY_SLOT.LOCKED"))
 			end
 			local state = "EMPTY"
@@ -258,7 +259,7 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.077")
 				else
 					state = "RUNNING"
-					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. formatRemaining(remain)
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. "\n" .. formatRemaining(remain)
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.079")
 				end
 			end
@@ -273,22 +274,24 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			end
 			if isvalid(status) then
 				status.TextGUIRendererComponent.Text = statusText
+				local position = status.UITransformComponent.anchoredPosition
+				status.UITransformComponent.anchoredPosition = Vector2(position.x, state == "EMPTY" and -12 or -36)
 			end
 			if isvalid(action) then
 				action.TextGUIRendererComponent.Text = actionText
 				action.ButtonComponent.Enable = (state == "EMPTY" and (available > 0
 					or _RandomConsumablePresentationLogic:CanExplainRestriction(snapshot, "scout_ticket"))) or state == "READY" or paidJobBlocked
 				-- A locked slot shows only its unlock requirement, never a dead button.
-				action.Enable = state ~= "LOCKED"
+				action.Enable = state ~= "LOCKED" and (state ~= "RUNNING" or paidJobBlocked)
 			end
 			if isvalid(instant) then
-				instant.Enable = state == "RUNNING"
-				local instantCounts = _PaidRandomConsumablePolicyLogic:Counts(wallet, "scout_instant_ticket")
+				instant.Enable = state == "RUNNING" and not paidJobBlocked
+				local instantCounts = _PaidRandomConsumablePolicyLogic:Counts(wallet, "promotion_speed_ticket")
 				local usableInstant = instantCounts.total
-				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.080")
-					.. tostring(usableInstant)
+				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.scout.instant_action")
+				instant.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.DANGER"))
 				instant.ButtonComponent.Enable = state == "RUNNING" and (paidJobBlocked or usableInstant > 0
-					or _RandomConsumablePresentationLogic:CanExplainRestriction(snapshot, "scout_instant_ticket"))
+					or _RandomConsumablePresentationLogic:CanExplainRestriction(snapshot, "promotion_speed_ticket"))
 			end
 			self:SupportArrangeScoutButtons(action, instant)
 		end
@@ -296,13 +299,13 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportArrangeScoutButtons(Entity action, Entity instant)
-		-- One button sits centred; while running, the countdown and instant buttons share the row.
+		-- The running slot replaces Send Scout with one centred red instant-completion button.
 		if not isvalid(action) or not isvalid(instant) then return end
-		local paired = instant.Enable
 		local at = action.UITransformComponent
-		at.anchoredPosition = Vector2(paired and -103 or 0, at.anchoredPosition.y)
-		at.RectSize = Vector2(paired and 190 or 300, at.RectSize.y)
-		instant.UITransformComponent.anchoredPosition = Vector2(103, instant.UITransformComponent.anchoredPosition.y)
+		at.anchoredPosition = Vector2(0, at.anchoredPosition.y)
+		at.RectSize = Vector2(300, at.RectSize.y)
+		instant.UITransformComponent.anchoredPosition = Vector2(0, instant.UITransformComponent.anchoredPosition.y)
+		instant.UITransformComponent.RectSize = Vector2(300, instant.UITransformComponent.RectSize.y)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -167,6 +167,12 @@ script CharacterDataSupportLogic extends Logic
 		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(effective) + (equipment.magic or 0))
 			* injuryPowerBp / probabilityScale))
 		snapshot = _PersonalityPolicyLogic:ApplyToCombatSnapshot(character, snapshot)
+		-- Publish the finalized total once; combat preserves explicit snapshot overrides.
+		snapshot.statusReductionBp = math.min(
+			_CombatDefinitionRepositoryLogic:GetCombatInteger("STATUS_REDUCTION_CAP_BP"),
+			(snapshot.statusReductionBp or 0)
+				+ snapshot.stats.sense * _CombatRuntimeCatalogLogic:GetInteger("SENSE_STATUS_MULTIPLIER")
+				+ (equipment.statusReductionBp or 0))
 		if (equipment.optimizationMaxHpBp or 0) ~= 0 then
 			snapshot.maxHp = _EquipmentOptimizationPolicyLogic:ApplyMaxHp(snapshot.maxHp, equipment)
 		end

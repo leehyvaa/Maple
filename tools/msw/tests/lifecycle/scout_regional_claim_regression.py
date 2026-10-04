@@ -52,14 +52,14 @@ class ScoutRegionalClaimRegression(unittest.TestCase):
     def test_true_free_acceleration_preserves_paid_stock_and_retries_once(self):
         self.lua.execute('''
         fixture(1000,"RUNNING",3);sourceJob(true)
-        local d=resources:CreateWorkingCopy();d.wallet.scout_instant_ticket_free=1
+        local d=resources:CreateWorkingCopy();d.wallet.promotion_speed_ticket_free=1
         resources:ReplaceData(d);initial,saved=payloads(),payloads()
         saveFails=true
         assert(instant().code=='SAVE_FAILED');assertUnchanged(initial)
         saveFails=false
         assert(instant().ok);assertClaimed(3)
-        assert(resources:GetData().wallet.scout_instant_ticket_free==0)
-        assert(pending:GetData().lifecycle.jobs.JOB_1.instantCostSnapshot.scout_instant_ticket_free==1)
+        assert(resources:GetData().wallet.promotion_speed_ticket_free==0)
+        assert(pending:GetData().lifecycle.jobs.JOB_1.instantCostSnapshot.promotion_speed_ticket_free==1)
         local after=payloads();assert(instant().ok);assertUnchanged(after)
         assert(saveAttempts==2)
         security_error_logs={}
@@ -68,7 +68,7 @@ class ScoutRegionalClaimRegression(unittest.TestCase):
     def test_free_accelerator_does_not_allow_paid_job(self):
         self.lua.execute('''
         fixture(1000,"RUNNING",3);sourceJob(false)
-        local d=resources:CreateWorkingCopy();d.wallet.scout_instant_ticket_free=1
+        local d=resources:CreateWorkingCopy();d.wallet.promotion_speed_ticket_free=1
         resources:ReplaceData(d)
         local before=payloads()
         assert(instant().code=='PAID_RANDOM_RESTRICTED')
