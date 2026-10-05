@@ -1,5 +1,42 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 미커밋 변경 검토와 보상 셀 재사용 회귀 (2026-10-05)
+
+확정한 결함 2건을 수정했다. `RewardSummaryUILogic.UpdateRewardCell`은 가상화 셀 재사용 시 이전 인덱스·리소스 매핑을 소유권 확인 후 해제하며, 기존 항목을 떠난 셀의 툴팁도 숨긴다. `HideTooltip`은 지연 숨김 콜백을 무효화한다. `build_maker_system_overlay_ui.cjs`는 Git에서 제외되는 SourceAssets의 manifest 대신 `Docs/Assets/MakerSystemOverlayAssets.json`을 읽는다. SourceAssets가 없는 별도 임시 작업공간에서 실제 UIBuilder 생성 회귀를 통과했다. 그룹 D3vBO와 기존 RUID는 유지한다.
+
+선별한 호스트 회귀 307건을 실행했다. 최초 실패 4건은 보스 아웃트로 1.4초·속도 상한 1.5, 획득 중단 스킬의 드롭 0, Lua 테이블 키 순서에 독립적인 비교로 테스트 기대를 정정하고 재검사했다. 검토 중 추가된 정예 진입 피해 배율은 최신 테스트로 재검사했다. 결과는 전체 작업공간을 고정한 단일 실행이 아니라 최초 변경과 후속 변경의 검사 합계다. UIBuilder 비교·검증 및 lint는 변경 UI 49개에서 오류가 없었고, 데이터 생성기 동기화와 등록 데이터셋 202개의 행 수 계약도 통과했다.
+
+직접 호출한 Maker 검사와 이후 normal 로그에서 다음 실행 증거를 확인했다. 보상 검사는 실제 템플릿 복제 및 원상복구를 사용하며 화면 전체의 실제 hover/click 검증과는 구분한다.
+
+- 20:58:33 client: `REVIEW_REWARD_GRID_NATIVE_PASS oldIndexReleased=true oldResourceReleased=true oldTooltipHidden=true emptyCellReleased=true restored=true`.
+- 21:02:34 server_main: `ROSTER79_RUNTIME_PASS ordinary=50 normalBosses=20 tierBosses=9 poolRows=100 bossLoadouts=20 monsterUltimates=9 previews=189 uniqueCapstones=10`.
+- 21:14:49 server_main: `REVIEW_ENTRY_DAMAGE_NATIVE_PASS doneBp=5000 takenBp=15000 fullStatsMatchNextNormal=true flatDamage=75 periodicSnapshot=true`.
+
+Maker build 로그의 Error는 0이었다. UI 49개의 전체 실제 조작, 출시 모바일 표시, 변경된 몬스터로 90일 성장 목표를 다시 측정한 결과는 이 검증 범위에 포함하지 않는다. 중간 로그·비교본·파일별 목록은 시스템 임시 폴더에 보관하며 이번 검토로 커밋하거나 스테이징하지 않았다. 재검사는 보상 재사용·빌더 생성 회귀와 테스트 카탈로그를 사용한다.
+
+
+## Maker 전용 시스템 UI 모형 (2026-10-05)
+
+`MakerSystemOverlayUI`의 친구·더보기 장식 이미지를 D3vBO 그룹에 등록했다. Maker Refresh/Play의 build Error 0. `OPEN_PRODUCT_HOME` 전환 완료 뒤 18:07:09 `MAKER_SYSTEM_OVERLAY_NATIVE_PASS ... size=(160,80) pos=(0,-30) order=50 total=50 assetLoaded=true input=false`를 확인했다. `OPEN_MANAGEMENT`의 MODAL/MANAGEMENT 전환 완료 뒤 18:08:40 `MAKER_SYSTEM_OVERLAY_ROUTE_PASS ... enabled=true topmost=true input=false`를 확인했다. 원본 PNG 확인과 네이티브 에셋 로드·계층·배치·입력 설정 검사이며 출시 화면과의 픽셀 단위 비교나 여러 기기 해상도 실측은 아니다.
+
+작성된 초기화·표시 순서 메서드의 호스트 검사 `GlobalOverlayOrderRegression`은 출시 숨김, Maker 최상단, 화면 상태·기존 팝업 입력 보존을 통과했다. 전체 loading_resolution 검사에는 기존 토스트 포맷 helper 추출 실패와 safe-content fixture 실패가 있었다. 토스트 포맷은 이 순서 검사의 기존 네이티브 포트를 helper 확장 전에 설치해 관련 검사를 재통과했으며, 별도 safe-content 실패는 이번 변경 범위에서 해결하지 않았다. 첫 네이티브 probe의 `EnableInHierarchy` 오타에 따른 assertion 실패는 성공 근거에서 제외했다. 실제 Entity 속성은 `EnabledInHierarchy`다.
+
+## 최근 커밋 리뷰: 공유 보스 지연 청크의 승리 예약 (2026-10-05)
+
+리뷰 범위는 `e55e3d32` 이후 정리한 7개 커밋과 후속 UI 수정이 병합된 `6d07e817`이다. `HandleReplayPresentationEvent`는 청크의 전투 ID 검증 전에 승리 요약을 예약했고, `ReceiveSharedBossReplay`도 Run·보스 ID만 확인해 이전 전투 청크를 이벤트 버스에 전달했다. 수신 단계에 전투 ID 검사를 추가하고 `AppendReplayCues`의 수용 결과가 참일 때만 승리 요약을 예약한다. 호스트 검사 두 경로에서 수정 전 실패를 재현했으며, 현재 전투 청크의 정상 수용도 함께 검사한다.
+
+Maker07:41:09 `REVIEW_BOSS_CHUNK_ID_PASS oldVictoryDropped=true oldRpcDropped=true currentAccepted=true`를 확인했다. 검사는 분리된 LIVE 상태와 실제 이벤트·수신·청크 처리 메서드를 사용하고 원래 리플레이·승리 예약 상태를 복원했다. 화면을 열거나 계정 전투·보상을 변경하지 않은 수신 경계 검사이며, 출시 서버의 지연 패킷 재현은 아니다.
+
+전투·탐험 선택 검사63건과 재화·시간가속기·성장 선택 검사51건(추가 subtest22건)이 통과했다. 네 검사 실패는 최근 추가된 흔적 만료 호출과 보스 승리 예약 조회가 고립된 픽스처에 연결되지 않은 원인이었으며, 픽스처 연결을 보완하고 관련4건 및 새 보스 팬파레 소유권1건을 재검사했다. Maker 빌드 Error0과 `git diff --check` 통과를 확인했다.
+
+UI 검사 실패의 세 원인(정비 필터와 카드 그리드 간격8px, MutationDifficultyEditUI의88px 닫기 버튼과72px 헤더, SkillMasteryUI ExpBarBg의 기존 RUID)은 Git 기준 버전과 현재 버전을 UIBuilder로 읽어 관련 치수·에셋이 동일함을 확인했다. 최근 커밋이 만든 회귀로 분류하지 않았으며 이 검사의 실패를 통과로 보고하지 않는다.
+
+## 출시 클라이언트 발자국 렌더의 숫자 노드 오류 (2026-10-05)
+
+사용자 export `consolelogs_261005071702989.txt`에서07:17:19·33·35·38의 `GetAuthoredNodePosition ... attempt to index a number value (local 'node')`를 확인했다. 첫 오류 직전에는 N27 이동·상호 소대 조우·RETREAT·서버 성공 응답이 있었다. `BuildClientGraphProjection`의 `nodeLayout={schemaVersion=1,...}`는 정상 공개 형식인데 `FootprintPositions`가 모든 키를 충돌 노드로 순회해 숫자 버전에 좌표 접근을 시도했다. 발자국 후보 충돌 검사는 `schemaVersion`과 테이블이 아닌 항목을 제외하며, 저장/공개 버전 필드는 보존한다.
+
+실제 공개 그래프 생산자→JSON 왕복→실제 좌표 조회→발자국 위치/표식 렌더 경로로 수정 전 동일 오류를 재현했고, 공통 픽스처에도 버전 필드를 넣은 발자국 계약23건이 통과했다. Maker07:23:12 `JOURNAL_LAYOUT_METADATA_PASS schemaVersion=1 positions=4 coordinatesPreserved=true crossingNodeExcluded=true`와 빌드 오류0을 확인했다. 네이티브 검사는 분리된 공개 형식 그래프와 빈 표식 캐시를 사용했고 원래 캐시를 복원했다. 출시 서버의 실제 소대 조우 왕복 재현이나 새 비공개 버전 배포는 수행하지 않았다.
+
 ## 정예 등장 방어·마법저항 50% 약화 (2026-10-05)
 
 정예 생성 경로의 기존 공격력50% 약화에 `DUNGEON_ELITE_ENTRY_DEFENSE_BP=5000`을 추가했다. 실제 피해 계산에 쓰이는 물리 방어율·마법 저항률과 구형 방어/저항 메타데이터를 절반으로 낮추며, 0은 유지하고 정수 내림한다. 역할이 ELITE인 적에게만 한 번 적용하며 침략 정예도 같은 경로를 사용한다. 런타임 규칙의 필수 키·bp 범위 및 manifest140행을 함께 갱신했다.
@@ -603,3 +640,15 @@ createdTick/expiresTick과 ageTicks로 공용 elapsedTicks를 사용한다. 기�
 ### 발자국 노드 겹침 방지 검증 (2026-10-05)
 
 호스트 탐험일지 회귀 40건과 틱·발자국 기하 회귀 9건을 통과했다. Maker Refresh 후 Build Error 0. 실제 네이티브 NodePrefab(92×88)과 Vector2를 사용하는 FootprintPositions를 가로·세로·사분면 대각선·장거리·짧은 간선·중간 노드 9개 조건으로 실행했으며 FOOTPRINT_EDGE_ONLY NATIVE_DONE cases=9 markers=24 nodeSize=92x88 overlap=0 shortAndCrossing=omitted, RESTORED ok=true error=nil 로그를 확인했다. 장거리 12개 제한과 노드 여백을 확인한 기하 검증이며 실제 화면/포인터 검증과 구분한다. OPEN_MANUAL 화면 전환 시도는 외부 Play 종료로 완료 로그를 확인하지 못했고 화면 검증 결과로 인정하지 않았다.
+
+### 지도 미니 아바타 좌우 방향 검증 (2026-10-05)
+
+SupportAnimatePartyMarker의 실제 이동 시작·타이머 완료 경로와 네이티브 PartyMarker/Avatar의 AvatarGUIRendererComponent.FlipX를 임시 프레젠테이션 컨텍스트로 검사했다. 오른쪽 이동은 Walk 호출 전에 true, 왼쪽 자동 관전 이동은 false, 수직 이동은 직전 좌우 상태 유지, 타이머 종료 후 Stand에도 방향 유지. MARKER_FACING_NATIVE DONE walkCalls=4 arrivalPreservesRight=true와 RESTORED ok=true error=nil 로그를 확인하고 타이머·컨텍스트·반전값을 복원했다. 화면 진입/픽셀 검증은 아니며 계정·던전 명령을 실행하지 않았다. 관련 보스/노드 회귀 7건 통과, Maker Build Error 0.
+
+### 탐험 선택 화면 종료 시 등급 버튼 글꼴 변경 방지 (2026-10-05)
+
+실제 Navigate(OPEN_DUNGEON_EXPEDITION) 전환 완료 후, 버튼 핸들러와 같은 Back 경로를 실행했다. 수정 전에는 이전 화면이 아직 활성인 BACK_RETURN에서 5개 등급 버튼의 FontSize 49.63636→28, UIScale 0.56410→1, 내부 높이 156→88 변경을 확인했다. 계산상 표시 글자 크기는 28로 같지만 네이티브 텍스트와 사각형 보정 재설정이 화면 종료 중 수행됐으며 픽셀 축소 자체는 영상으로 계측하지 않았다. 수정 후 RESTORE_L_HISTORY→PRODUCT_HOME 전환에서 DISPATCH_FONT_VERIFY BACK_DONE buttons=5 visibleSamples=24 ... fontChanges=0 height=156 ... screen=PRODUCT_HOME를 확인했다. 재진입 전환 완료 후에도 5개 버튼 모두 내부 높이 156·계산 표시 글자 크기 28을 유지했고 REENTRY_DONE을 확인했다. IsTransitionRetained는 outgoing 화면의 9분할 보정 상태를 보존하며 완료·취소 후 일반 복원을 허용한다. 9분할 회귀 8건, 본부 배치 회귀 4건 통과; Maker Build Error 0. 본부 배치 fixture에는 기존 Cancel API의 비활성 동작 테스트 포트를 추가했고 실제 눌림 취소는 9분할 회귀에서 별도로 검사한다. 계정/저장 명령은 실행하지 않았다.
+
+### PC 전체 화면 / 모바일 안전 영역 배치 분리 (2026-10-05)
+
+UIViewportLayoutLogic.GetSafeSize는 PC의 물리 화면 모서리를 공통 UI 기준으로 변환한 전체 영역을 반환하고 모바일에서만 UIGroup 안전 영역을 사용한다. FitHome 및 공통 L 화면·본문·로딩 하단도 이 기준을 사용한다. 회귀 37건은 케이스별로 통과했다(전체 실행 36건 통과; 기존 SCOUT을 M 복원으로 기대하던 낡은 fixture를 현재 L 클리닉 계약에 맞춘 뒤 해당 1건 재실행 통과). 추가 입력은 1280×720/1920×1080/3840×2160 물리 해상도에서 PC 전체 UI 1920×1080·본부 배율 1, 모바일 안전 영역 1860×1040 및 배율 1040/1080, 플랫폼별 FixedMetrics 보존을 검사한다. Maker 네이티브 검사 로그는 PC_FULL_VIEWPORT NATIVE physical=1920x1080 canvas=(1920,1080) full=(1920,1080), HOME scale=1.0 expected=1, FROZEN ... ok=true, RESTORED ok=true error=nil이다. 실제 비공개 출시·모바일 기기 화면 검증은 아니며 해당 축소 증상의 해소를 출시 환경에서 확정한 것으로 주장하지 않는다. Build Error 0, 계정/저장 명령 없이 측정 상태를 복원했다.

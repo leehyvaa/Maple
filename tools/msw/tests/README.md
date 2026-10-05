@@ -1,5 +1,9 @@
 # MSW 회귀 테스트
 
+`ui/reward_grid_state_regression.py`는 보상 그리드의 실제 갱신·호버 메서드로 재사용 슬롯의 이전 행·자원 연결 해제, 이전 설명창 종료, 빈 행 및 지연 숨김 콜백 격리를 검사한다. `exploration/monster_roster_79_regression.py`는 5개 테마의 정예→다음 등급 일반 사슬과 79종 로스터·등급·호환·보스 스킬 선택 경로를 검사한다. 두 검사는 네이티브 UI·카탈로그 포트를 사용하는 호스트 회귀이며 Maker 검증과 구분한다.
+
+`exploration/combat_entry_damage_regression.py`는 실제 피해 공식과 공격 스냅샷·방어 투영에서 정예 완성 피해 배율의 물리·마법·고정·치명타·주기 피해 보존을 검사한다. `tooling/maker_system_overlay_builder.test.cjs`는 원본 `SourceAssets`가 없는 분리된 임시 작업 공간에서 실제 UIBuilder로 재생성하고 출시 숨김·입력 통과·D3vBO 리소스를 검사한다.
+
 `ui/scout_confirmation_regression.py`는 실제 시설 UI 메서드와 네이티브 UI·RPC 포트로 확인 전/취소 시 요청 없음, 예 이후 기존 요청 1회, 작업 교체·자연 완료·권 잔액·지역 정책 재검사, 빈 슬롯과 단일 빨간 즉시완료 버튼을 검사한다. 2026-10-04 호스트 4건 통과. 기존 지역 정책 회귀의 countdown 사례 1건과 `tooling/facility_action_touch.test.cjs`의 중앙 대체 버튼·간격·터치·UUID·치료소 가상 목록 보존 사례 1건도 통과했다. Maker에서는 실제 버튼 콜백의 팝업·취소와 격리한 클라이언트 작업의 탐색 표시를 확인했고 실제 계정 권 소비·저장은 실행하지 않았다.
 
 `storage/ephemeral_snapshot_cache_regression.py`는 실제 서버 전체·부트스트랩 JSON 캐시와 RAM 탐험 요약을 연결해 노드·보급·전투 변경, 버전 증가 없는 tick 진행, RAM 제거, 영속 캐시 재사용·무효화와 Ephemeral 진입을 검사한다. native JSON/엔티티 및 비탐험 투영·정적 콘텐츠는 명시적 호스트 포트이며 Python 실행은 NOT_RUN이다. Maker·RPC 전달·저장·재접속 검증을 대신하지 않는다.
