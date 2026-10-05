@@ -132,6 +132,15 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
 
+## Maker Background Showcase
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| PRODUCT_HOME | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
+| BACKGROUND_SHOWCASE | 배경 5종 또는 광맥·이벤트 선택 | 공용 배경·발판 구성 적용, 광맥 3개 또는 이벤트 예시 표시 | BACKGROUND_SHOWCASE |
+| BACKGROUND_SHOWCASE | 홈 또는 화면 이탈 | ResetSession으로 미리보기 숨김, 저장·보상 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
+| 배포 플레이 | OPEN_BACKGROUND_SHOWCASE | 진입 거부, 홈 버튼 숨김 | 현재 화면 유지 |
+
 ## Maker UI Tour
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |

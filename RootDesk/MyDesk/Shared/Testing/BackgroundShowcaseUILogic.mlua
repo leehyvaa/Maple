@@ -1,0 +1,112 @@
+@Logic
+script BackgroundShowcaseUILogic extends Logic
+    property boolean IsOpen = false
+    property string Variant = "FOREST"
+    property string Mode = "ORE"
+    property table Handlers = {}
+    property table Variants = {"FOREST", "LAVA", "CANYON", "SNOW_FOREST", "RUINS"}
+
+    @ExecSpace("ClientOnly")
+    method Entity Find(string suffix)
+        -- Resolves only the isolated preview tree, never a live expedition view.
+        return _EntityService:GetEntityByPath("/ui/BackgroundShowcaseUI/ScreenRoot" .. suffix)
+    end
+
+    @ExecSpace("ClientOnly")
+    method void OnBeginPlay()
+        -- Wires the Maker-only preview once per play session.
+        local root = self:Find("")
+        if not isvalid(root) then return end
+        root.Enable = false
+        if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+        self.Handlers = {}
+        _UIScreenStateLogic:BindClick(self.Handlers, self:Find("/Close"), function()
+            _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+        end)
+        for _, variant in ipairs(self.Variants) do
+            local key = variant
+            _UIScreenStateLogic:BindClick(self.Handlers, self:Find("/Tab" .. key), function() self:Select(key) end)
+        end
+        for _, mode in ipairs({"ORE", "EVENT"}) do
+            local key = mode
+            _UIScreenStateLogic:BindClick(self.Handlers, self:Find("/Mode" .. key), function() self:SetMode(key) end)
+        end
+        log("DE-BACKGROUND-SHOWCASE READY controls=8 makerOnly=true")
+    end
+
+    @ExecSpace("ClientOnly")
+    method void Open()
+        -- Invoked by the registered navigation route; starts in the forest ore preview.
+        if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+        local root = self:Find("")
+        if not isvalid(root) then return end
+        self.IsOpen = true
+        self.Variant = "FOREST"
+        self.Mode = "ORE"
+        root.Enable = true
+        self:Render()
+        log("DE-BACKGROUND-SHOWCASE OPEN")
+    end
+
+    @ExecSpace("ClientOnly")
+    method void Select(string variant)
+        -- Accepts only an authored variant while this screen owns the preview.
+        if not self.IsOpen then return end
+        for _, key in ipairs(self.Variants) do
+            if key == variant then self.Variant = key self:Render() return end
+        end
+    end
+
+    @ExecSpace("ClientOnly")
+    method void SetMode(string mode)
+        -- Switches the preview composition without issuing exploration commands.
+        if not self.IsOpen or (mode ~= "ORE" and mode ~= "EVENT") then return end
+        self.Mode = mode
+        self:Render()
+    end
+
+    @ExecSpace("ClientOnly")
+    method void Render()
+        -- Shares the live scene renderer and CSV asset keys, with private UI state.
+        local eventMode = self.Mode == "EVENT"
+        local activity = self:Find("/ActivityPreview")
+        local event = self:Find("/EventPreview")
+        activity.Enable = not eventMode
+        event.Enable = eventMode
+        local scene = (eventMode and event or activity):GetChildByName("Forest")
+        _ManualExplorationMapPresenterLogic:ApplyActivityLandscape(scene, self.Variant, eventMode)
+        for _, variant in ipairs(self.Variants) do
+            local button = self:Find("/Tab" .. variant)
+            button.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.background_showcase." .. variant)
+            button.SpriteGUIRendererComponent.Color = variant == self.Variant and Color(0.18,0.55,0.68,1) or Color(0.16,0.29,0.39,1)
+        end
+        for _, mode in ipairs({"ORE", "EVENT"}) do
+            local button = self:Find("/Mode" .. mode)
+            button.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.background_showcase." .. mode)
+            button.SpriteGUIRendererComponent.Color = mode == self.Mode and Color(0.18,0.55,0.68,1) or Color(0.16,0.29,0.39,1)
+        end
+        self:Find("/Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.background_showcase.title")
+        self:Find("/Close").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.asset.native.ffe893bace2a")
+        self:Find("/Selection").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.background_showcase." .. self.Variant)
+            .. " · " .. _PresentationCopyCatalogLogic:Text("ui.background_showcase." .. self.Mode)
+            .. "  |  " .. _PresentationCopyCatalogLogic:Text("ui.background_showcase.hint")
+        log("DE-BACKGROUND-SHOWCASE SELECT variant=" .. self.Variant .. " mode=" .. self.Mode)
+    end
+
+    @ExecSpace("ClientOnly")
+    method void ResetSession()
+        -- Clears screen ownership on home/back/external navigation.
+        self.IsOpen = false
+        local root = self:Find("")
+        if isvalid(root) then root.Enable = false end
+        log("DE-BACKGROUND-SHOWCASE CLOSED")
+    end
+
+    @ExecSpace("ClientOnly")
+    method void OnEndPlay()
+        -- Releases the same bound click connections on every play-session end.
+        self:ResetSession()
+        _UIScreenStateLogic:UnbindAll(self.Handlers)
+        self.Handlers = {}
+    end
+end

@@ -245,19 +245,69 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if isvalid(badgeText) then
 			badgeText.Text = theme.label
 		end
-		for _, scene in pairs({activityScene, eventScene}) do
-			if isvalid(scene) and isvalid(scene.SpriteGUIRendererComponent) then
-				if (theme.backdropRuid or "") ~= "" then
-					scene.SpriteGUIRendererComponent.ImageRUID = DataRef(theme.backdropRuid)
-					scene.SpriteGUIRendererComponent.Type = ImageType.Simple
-					scene.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
-				else
-					scene.SpriteGUIRendererComponent.ImageRUID = DataRef("2860136c06ab075439721c027de365af")
-					scene.SpriteGUIRendererComponent.Type = ImageType.Sliced
-					scene.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+		self:ApplyActivityLandscape(activityScene, theme.dungeonId or "", false)
+		self:ApplyActivityLandscape(eventScene, theme.dungeonId or "", true)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ApplyActivityLandscape(Entity scene, string dungeonId, boolean eventScene)
+		-- Selects one authored landscape; map backgrounds and encounter art have separate asset keys.
+		if not isvalid(scene) then return end
+		local key = string.match(string.upper(dungeonId or ""), "^DUN_[A-Z]+_(.+)$") or string.upper(dungeonId or "")
+		if key == "UNDERWATER" then key = "CANYON" end
+		if key == "VOLCANO" then key = "LAVA" end
+		if key == "GLACIER" then key = "SNOW" end
+		if key == "SNOW" then key = "SNOW_FOREST" end
+		local selected = scene:GetChildByName(key)
+		if not isvalid(selected) then key = "FOREST" selected = scene:GetChildByName(key) end
+		for _, variant in ipairs(scene.Children:ToTable()) do
+			variant.Enable = variant.Name == key
+		end
+		if not isvalid(selected) then
+			log_error("DE-MANUAL LANDSCAPE_MISSING variant=" .. key)
+			return
+		end
+		for _, layer in ipairs(selected.Children:ToTable()) do
+			if layer.Name == "Ground" then
+				for _, tile in ipairs(layer.Children:ToTable()) do
+					local slot = string.match(tile.Name, "^([A-Z]+)_") or "FLOOR"
+					self:ApplyLandscapeSprite(tile, key, slot)
 				end
-				scene.SpriteGUIRendererComponent.Color = theme.sceneColor
+			else
+				local slot = string.match(layer.Name, "^([A-Z]+)_")
+				if slot ~= nil then self:ApplyLandscapeSprite(layer, key, slot) end
 			end
+		end
+		log("DE-MANUAL LANDSCAPE_BOUND dungeon=" .. dungeonId .. " variant=" .. key .. " event=" .. tostring(eventScene))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLandscapeSprite(Entity layer, string variant, string slot)
+		-- Resolves PC/mobile variants on the client without retaining a previous scene's sprite.
+		if not isvalid(layer) then return end
+		local artwork = layer:GetChildByName("Artwork")
+		if isvalid(artwork) then layer = artwork end
+		if not isvalid(layer) or not isvalid(layer.SpriteGUIRendererComponent) then return end
+		local ruid = _PresentationAssetCatalogLogic:GetRuid("UI.SCENE_" .. variant .. "." .. slot)
+		layer.Enable = ruid ~= nil and ruid ~= ""
+		if layer.Enable then
+			layer.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			layer.SpriteGUIRendererComponent.Type = ImageType.Simple
+			layer.SpriteGUIRendererComponent.Color = variant == "LAVA" and slot == "FLOOR"
+				and Color(0.72, 0.43, 0.27, 1) or Color.white
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AlignActivityGround(Entity activityRoot, number baseline)
+		-- Moves only the platform row to the active ore or squad feet; decorations stay fixed.
+		if not isvalid(activityRoot) then return end
+		local scene = activityRoot:GetChildByName("Forest")
+		if not isvalid(scene) then return end
+		for _, variant in ipairs(scene.Children:ToTable()) do
+			local ground = variant:GetChildByName("Ground")
+			if isvalid(ground) then ground.UITransformComponent.anchoredPosition = Vector2(0, baseline) end
 		end
 	end
 

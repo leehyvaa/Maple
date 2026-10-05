@@ -4,6 +4,11 @@ script UIScreenRouteLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
 		-- Register user-facing screens and Maker-only inspection tools.
+		handlers.OPEN_BACKGROUND_SHOWCASE = function(payloadJson)
+			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			_UIScreenStateLogic:OpenExclusive("BACKGROUND_SHOWCASE")
+			_BackgroundShowcaseUILogic:Open()
+		end
 		handlers.OPEN_SOUND_SHOWCASE = function(payloadJson)
 			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 			_UIScreenStateLogic:OpenExclusive("SOUND_SHOWCASE")

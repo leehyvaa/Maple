@@ -56,6 +56,14 @@
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
 | 화면 테마 파츠(Blue Soft Volume) 교체 | `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 등록 RUID와 해당 화면 빌더(`patch_home_blue_soft_volume.cjs`, `patch_remaining_blue_soft_volume.cjs`, `patch_member_detail_blue_soft_volume.cjs`, `patch_warehouse_blue_soft_volume.cjs`, `patch_maintenance_blue_soft_volume.cjs`)를 수정하고 UIBuilder로 `.ui`를 갱신. 선택 상태는 색 틴트가 아니라 전용 파츠 RUID로 표현하고, 원본 SVG/PNG는 `SourceAssets/redesign/ui-parts-v1/`에 보존하며 생성 스크립트는 `create_home_reference_surfaces.cjs`다 |
 
+## 광맥·일반 이벤트 장면 배경 (2026-10-05)
+
+Maker Play 홈의 **배경 시연**에서 6변형×광맥/이벤트 구성을 비교한다. `tools/msw/builders/build_background_showcase.cjs`는 홈 진입 버튼과 독립 시연 UI를 생성하고 공용 `addLandscapeStages`를 사용한다. RUID 교체 뒤 실제 탐험 UI와 시연 UI를 각각 재생성한다. 화면 문구는 `LocaleOperationsData.csv`의 `ui.background_showcase.*`와 `LocalizedUIBindingData.csv`에서 관리한다.
+
+`PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.SCENE_<variant>.<slot>` 35키를 함께 수정한다. variant는 FOREST/LAVA/CANYON/SNOW_FOREST/RUINS의 5개이며 PC/mobile은 같은 sprite를 쓴다. SNOW/GLACIER는 광맥·소대·이벤트 모두 SNOW_FOREST를 사용하고 UNDERWATER는 CANYON으로 표시한다. 설원 B는 제거했다. 지도·배치 전투의 MAP_BACKDROP와 독립이다.
+
+배치는 `tools/msw/builders/patch_manual_activity_landscapes.cjs`가 소유한다. 숲·용암·설원 A의 기존 이미지·좌표·크기를 유지하고 설원 B를 시연 탭·실제 장면·카탈로그에서 제거했다. SNOW/GLACIER는 광맥·소대 접근·일반 이벤트 모두 SNOW_FOREST를 선택한다. 협곡은 양쪽 황갈색 암벽 사이의 하늘 공간과 오른쪽 목재 계단·밧줄·해골로 구성한다. 유적은 중앙 회녹색 성채의 전면·탑·층별 돌 띠, 양옆 바위 돌출부, 왼쪽 돌계단·목재 지지대, 오른쪽 아치로 구성한다. 협곡·유적의 8열×4줄 돌무더기 바닥을 제거하고 평평한 윗면 SURFACE 12개와 연속 암반 FLOOR 11개로 교체했다. 암반의 투명 측면은 개별 마스크로 잘라 접합부의 빈틈을 없애고 반전 경계를 맞춘다. 실제 원본 sprite는 투명 마스크 아래 Artwork이며 ApplyLandscapeSprite가 Ground 자식 이름의 슬롯을 읽어 FLOOR/SURFACE를 각각 조회한다. 지면은 장식보다 앞에서 그리며 광맥 y=-310·소대 y=-120과 이벤트/제단 숨김·복원 규칙을 유지한다. 발판은 UI 장식이며 물리 Foothold가 아니다. 이벤트 일러스트는 742×495 영역 안에 400×250으로 표시한다. RUID별 출처·현재 검증 범위는 `Docs/plan/Battle_Mining_Background_RUID_Catalog_20261005.md`를 따른다.
+
 ## 수동 탐험 반복 배경 (2026-10-01)
 
 숲 `10_soft_patchwork`, 설원 `03_rock_pockets`, 유적 `05_marble_cells`, 협곡 `10_soft_terraces`, 화산 `06_solid_vents`를 각 테마의 LOW/MID/UP/TOP 던전에 적용한다. 협곡은 저장 호환 ID `UNDERWATER`, 화산은 `LAVA`를 사용하며 전체 20개 던전의 두 배경 슬롯과 PC·Mobile variant가 같은 선택본을 조회한다. 파일·RUID·D3vBO 그룹 등록 내역은 `SourceAssets/MapBackdropTopDownAB_20260929/GameSelectedTerrain_20261001/manifest.json`에 보존한다. `SELECT_BACKGROUND`는 별도 선택 화면 자산이다. `MAP_REPEAT_BACKDROP`가 없는 던전은 고정 배경을 유지한다. 9개 지형 sprite는 `patch_manual_terrain_backdrop.cjs`가 기존 `GraphClip` 아래 생성하며 전체 탐험 UI 빌더에서도 호출한다. 그림을 교체할 때 CSV 두 슬롯과 variant를 함께 바꾼다.

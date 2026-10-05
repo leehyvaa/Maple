@@ -147,6 +147,7 @@ BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
 | 던전 선택 화면의 UI 패널 배경 RUID | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
 | 수동 탐험 지도 화면의 던전별 배경 RUID | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP` |
+| 광맥·소대 조우·일반 이벤트의 테마 배경/장식/발판 | 두 프레젠테이션 CSV의 UI.SCENE_<variant>.<slot> 35키. FOREST/LAVA/CANYON/SNOW_FOREST/RUINS의 5변형. 설원 B 제거, 설원 이벤트도 A 사용. 숲·용암·설원 A를 보존하고 협곡·유적을 재구성했다. 연속 암반 11개+평평한 윗면 12개로 돌무더기 바닥을 교체했다. 지도 MAP_BACKDROP와 별도이며 배치는 ASSET_EDIT_HERE.md 참조 |
 | 수동 탐험 행동·테마·난이도·런타임·결과 보고서 | `Exploration*Data.csv` 계열 (`ExplorationNumericRuleData.csv`의 `MANUAL_*`, `REPORT_*` 규칙 포함) |
 | 자동 탐험 점수·지시·임계 구간·결정 튜닝 | `AutoDirectiveData.csv`(지시 ID·점수 프로필·목표·노드 점수), `AutoExplorationScalarRuleData.csv`(야영 회복 `CAMP_START_HP_PERCENT`/`_BOLD`·`CAMP_TARGET_HP_PERCENT`·`CAMP_CLOSURE_MARGIN_TICKS`, 막힌 첫 칸 회피 `BLOCKED_HOP_AVOID_TURNS` 포함), `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv`(조우 상황 보정 `ENCOUNTER_CONTEXT`, 생존 포트 점유 `SHELTER_HELD` 포함) |
 
