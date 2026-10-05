@@ -6,10 +6,10 @@ for index, data in ipairs(view.CurrentSummary.rows or {}) do
     local row = (view.RowEntityByIndex or {})[index]
     if isvalid(row) then
         local icon = row:GetChildByName("Icon", false)
-        local label = row:GetChildByName("Label", false)
+        -- Grid slots carry no label; the name lives in the hover card (RewardRowPresenterLogic.DetailCard).
         local ok = isvalid(icon) and icon.Enable and icon.SpriteGUIRendererComponent.Color.a == 1
             and icon.SpriteGUIRendererComponent.ImageRUID.DataId ~= ""
-            and isvalid(label) and label.TextGUIRendererComponent.Text ~= ""
+            and _RewardRowPresenterLogic:DetailCard(data).title ~= ""
         if data.kind == "SUPPLY" then
             ok = ok and icon.SpriteGUIRendererComponent.ImageRUID.DataId == "8f60ea094565421192284c7b364382d5"
         end
@@ -25,7 +25,7 @@ for _, data in ipairs(view.CurrentSummary.rows or {}) do
     view:BindResourceIcon(row, data)
     local icon = row:GetChildByName("Icon", false)
     local ok = icon.Enable and icon.SpriteGUIRendererComponent.ImageRUID.DataId ~= ""
-        and view:LabelText(data) ~= ""
+        and _RewardRowPresenterLogic:LabelText(data) ~= ""
     if not ok then failures = failures + 1 end
     log("REWARD_ICON_CASE kind=" .. data.kind .. " id=" .. tostring(data.resourceId or data.templateId or "supply")
         .. " ok=" .. tostring(ok))

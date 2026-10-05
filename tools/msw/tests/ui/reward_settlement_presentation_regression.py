@@ -60,6 +60,7 @@ class RewardSettlementRegression(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key) return localized[key] or key end}
             _PresentationAssetCatalogLogic={GetRuid=function(_,key) return assetRuids[key] end}
             _ManaStoneSettlementPolicyLogic={IsManaStone=function(_,id) return id:find('mana_stone',1,true)~=nil end}
+            _MonsterInfoTooltipPresenterLogic={Hide=function() end}
             _UIScreenStateLogic={Navigate=function(_,action) navigation=navigation+1; lastAction=action end}
             _ManualExplorationPresentationCatalogLogic={GetRecoveredResourcePresentation=function(_,id) return {label=id,assetKey=''} end}
             _GrowthItemCatalogLogic={GetSnapshot=function() return nil end}

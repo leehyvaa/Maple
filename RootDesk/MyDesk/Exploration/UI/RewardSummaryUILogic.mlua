@@ -46,6 +46,8 @@ script RewardSummaryUILogic extends Logic
 		if bindings.SettlementBreakdown ~= nil then self.SettlementBreakdown = bindings.SettlementBreakdown end
 		-- UI-BINDING-APPLY:END
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
+			-- Six icon slots per row (patch_reward_summary_grid.cjs); the builder cannot author this Vector2 field.
+			self.RewardRecyclerEntity.RecycleScrollView.Spacing = Vector2(self.GridGap, self.GridGap)
 			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
 				self:UpdateRewardCell(index, entity)
 			end
@@ -220,6 +222,12 @@ script RewardSummaryUILogic extends Logic
 	property number ConfirmDebounceRemaining = 0
 	property table SettlementRowOrigins = {}
 	property TextGUIRendererComponent SettlementBreakdown = "cb18fc09-832a-47c0-a1fc-ec498d2fdb0c"
+	property number GridGap = 8
+	property table CellRowIndex = {}
+	property table CellResourceIds = {}
+	property table CellHoverHandlers = {}
+	property integer HoveredRowIndex = 0
+	property integer TooltipHideSerial = 0
 
 	@ExecSpace("ClientOnly")
 	method void UpdateRewardCell(integer index, Entity row)
@@ -230,21 +238,95 @@ script RewardSummaryUILogic extends Logic
 		end
 		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
 		local data = rows[index]
+		local previousIndex = self.CellRowIndex[row]
+		local previousResource = self.CellResourceIds[row]
+		if previousIndex ~= nil and (self.RowEntityByIndex or {})[previousIndex] == row then
+			self.RowEntityByIndex[previousIndex] = nil
+		end
+		if previousResource ~= nil and (self.RowEntityByResourceId or {})[previousResource] == row then
+			self.RowEntityByResourceId[previousResource] = nil
+		end
+		if previousIndex ~= nil and self.HoveredRowIndex == previousIndex
+			and (previousIndex ~= index or data == nil) then self:HideTooltip() end
 		row.Enable = data ~= nil
+		self.CellRowIndex[row] = data ~= nil and index or 0
+		self.CellResourceIds[row] = nil
 		if data == nil then return end
 		if data.resourceId ~= nil and data.resourceId ~= "" then
 			self.RowEntityByResourceId = self.RowEntityByResourceId or {}
 			self.RowEntityByResourceId[data.resourceId] = row
+			self.CellResourceIds[row] = data.resourceId
 		end
 		self.RowEntityByIndex = self.RowEntityByIndex or {}
 		self.RowEntityByIndex[index] = row
-		local label = row:GetChildByName("Label", false)
 		local quantity = row:GetChildByName("Quantity", false)
-		if not isvalid(label) or not isvalid(quantity) then return end
+		if not isvalid(quantity) then return end
 		self:BindResourceIcon(row, data)
-		label.TextGUIRendererComponent.Text = _RewardRowPresenterLogic:LabelText(data)
+		_ItemGradePresentationLogic:ApplyItemStripe(row, data.kind == "SUPPLY" and "" or tostring(data.resourceId or data.templateId or ""),
+			data.kind or "", data.itemLevel or data.equipmentLevel or 0)
 		local signed = data.quantity or 0
 		quantity.TextGUIRendererComponent.Text = signed > 0 and ("+" .. tostring(signed)) or tostring(signed)
+		self:BindCellHover(row)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ItemTooltip()
+		-- Shared monster-info card authored under the window (patch_reward_summary_grid.cjs).
+		return isvalid(self.RewardWindow) and self.RewardWindow:GetChildByName("ItemTooltip", false) or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindCellHover(Entity cell)
+		-- Once per recycled slot: the handlers read the slot's current row, so reuse never rebinds.
+		-- The slot is a Button (not a touch receiver), so the recycler keeps the drag; touch devices tap.
+		if self.CellHoverHandlers[cell] ~= nil then return end
+		local show = function() self:ShowCellTooltip(cell) end
+		local hide = function() self:ScheduleTooltipHide() end
+		local handlers = {
+			{ eventType = ButtonStateChangeEvent, callback = cell:ConnectEvent(ButtonStateChangeEvent, function(event)
+				if event.state == ButtonState.Hover then show() elseif event.state == ButtonState.Normal then hide() end
+			end) },
+			{ eventType = UITouchEnterEvent, callback = cell:ConnectEvent(UITouchEnterEvent, show) },
+			{ eventType = UITouchExitEvent, callback = cell:ConnectEvent(UITouchExitEvent, hide) },
+			{ eventType = ButtonClickEvent, callback = cell:ConnectEvent(ButtonClickEvent, show) },
+		}
+		self.CellHoverHandlers[cell] = handlers
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowCellTooltip(Entity cell)
+		-- Name, grade, kind and description of the hovered slot in the shared item card.
+		local index = self.CellRowIndex[cell] or 0
+		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
+		local data = rows[index]
+		local tooltip = self:ItemTooltip()
+		if data == nil or not isvalid(tooltip) or not cell.EnabledInHierarchy then return end
+		self.TooltipHideSerial += 1
+		if self.HoveredRowIndex == index and tooltip.Enable then return end
+		self.HoveredRowIndex = index
+		local card = _RewardRowPresenterLogic:DetailCard(data)
+		_MonsterInfoTooltipPresenterLogic:Apply(tooltip, card.iconRuid, card.title, card.grade, card.kind, card.body)
+		_SkillStoneIconPresentationLogic:Apply(tooltip:GetChildByName("Icon"), data.templateId or "")
+		_MonsterInfoTooltipPresenterLogic:Show(tooltip)
+		log("DE-REWARD TOOLTIP_SHOW index=" .. tostring(index) .. " id=" .. tostring(data.resourceId or data.templateId or data.kind))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleTooltipHide()
+		-- Moving between adjacent slots fires exit before enter; a short grace keeps the card from blinking.
+		self.TooltipHideSerial += 1
+		local serial = self.TooltipHideSerial
+		_TimerService:SetTimerOnce(function()
+			if serial == self.TooltipHideSerial then self:HideTooltip() end
+		end, 0.12)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTooltip()
+		-- Drops hover ownership; callers changing the list or closing the screen use this directly.
+		self.TooltipHideSerial += 1
+		self.HoveredRowIndex = 0
+		_MonsterInfoTooltipPresenterLogic:Hide(self:ItemTooltip())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -278,6 +360,7 @@ script RewardSummaryUILogic extends Logic
 		end
 		local rows = self.CurrentSummary.rows or {}
 		self.EmptyText.Entity.Enable = #rows == 0
+		self:HideTooltip()
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
 	end
 
@@ -339,6 +422,7 @@ script RewardSummaryUILogic extends Logic
 				kind = item.kind or "ITEM",
 				templateId = item.templateId,
 				displayName = item.displayName,
+				itemLevel = item.itemLevel or item.equipmentLevel or 0,
 				quantity = item.quantity or 1,
 				isManaStone = false,
 				consumed = false
@@ -438,9 +522,12 @@ script RewardSummaryUILogic extends Logic
 		end
 		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
 			self.AccumulatedConvertedMeso, 0.24, { groupDigits = true })
+		-- Grid slots have no row below to lift; the other mana slots leave with the first, then the grid rebuilds.
 		for index = firstIndex + 1, #rows do
-			local below = (self.RowEntityByIndex or {})[index]
-			if isvalid(below) then _UISequentialItemConsumerLogic:SlideUp(below, 76, 0.24, nil) end
+			local other = (self.RowEntityByIndex or {})[index]
+			if rows[index].isManaStone == true and isvalid(other) then
+				_UISequentialItemConsumerLogic:SlideOut(other, 750, 0.28, nil)
+			end
 		end
 		if not self:IsCurrentSettlement(generation) then return end
 		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
@@ -464,6 +551,7 @@ script RewardSummaryUILogic extends Logic
 		end
 		if self.CurrentSummary ~= nil then self.CurrentSummary.rows = remaining end
 		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
+		self:HideTooltip()
 		self.EmptyText.Entity.Enable = #remaining == 0
 		local converted = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso or 0
 			self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(converted > 0
@@ -584,6 +672,7 @@ script RewardSummaryUILogic extends Logic
 		self.SettlementSequenceRunning = false
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
+		self:HideTooltip()
 		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
@@ -669,6 +758,14 @@ script RewardSummaryUILogic extends Logic
 			self.CombatReportButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.combatReport)
 		end
 		self.Handlers = {}
+		for cell, handlers in pairs(self.CellHoverHandlers) do
+			for _, connection in ipairs(handlers) do
+				if isvalid(cell) then cell:DisconnectEvent(connection.eventType, connection.callback) end
+			end
+		end
+		self.CellHoverHandlers = {}
+		self.CellRowIndex = {}
+		self.CellResourceIds = {}
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = nil
 		end
