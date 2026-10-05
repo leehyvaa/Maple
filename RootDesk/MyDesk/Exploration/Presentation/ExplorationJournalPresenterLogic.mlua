@@ -424,11 +424,14 @@ script ExplorationJournalPresenterLogic extends Logic
 			local distance = steps == 1 and (start + finish) / 2 or start + span * (i - 1) / (steps - 1)
 			local position = from + direction * distance
 			local overlaps = false
-			for nodeId, _ in pairs(manual.graph.nodeLayout) do
-				local center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
-				local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(3,3)
-				if math.abs(position.x - center.x) < half.x and math.abs(position.y - center.y) < half.y then
-					overlaps = true break
+			for nodeId, node in pairs(manual.graph.nodeLayout) do
+				-- The public layout includes schemaVersion metadata, not just coordinate records.
+				if nodeId ~= "schemaVersion" and type(node) == "table" then
+					local center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
+					local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(3,3)
+					if math.abs(position.x - center.x) < half.x and math.abs(position.y - center.y) < half.y then
+						overlaps = true break
+					end
 				end
 			end
 			if not overlaps then table.insert(positions, position) end

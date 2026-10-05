@@ -195,14 +195,14 @@ script CombatReplayDirectorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AppendReplayCues(string payloadJson)
-		-- Appends a live boss chunk without replaying the intro or ending a quiet gap.
+	method boolean AppendReplayCues(string payloadJson)
+		-- Returns whether the current replay accepted the chunk, so rejected data cannot stage its victory recap.
 		local payload = _HttpService:JSONDecode(payloadJson)
 		local incoming = payload.cues or {}
-		if self.ReplayData == nil or self.ReplayData.cues == nil then return end
+		if self.ReplayData == nil or self.ReplayData.cues == nil then return false end
 		if payload.combatId ~= nil and self.ReplayData.combatId ~= nil and payload.combatId ~= self.ReplayData.combatId then
 			log_warning("DE-PRESENTATION COMBAT_ID_MISMATCH incoming=" .. tostring(payload.combatId) .. " current=" .. tostring(self.ReplayData.combatId))
-			return
+			return false
 		end
 		local seen = {}
 		local maxSeq = 0
@@ -231,6 +231,7 @@ script CombatReplayDirectorLogic extends Logic
 		self.WaitingForChunk = false
 		log("DE-PRESENTATION CHUNK_APPEND cues=" .. tostring(#self.ReplayData.cues))
 		if self.CombatStarted == true then self:ScheduleTick() end
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

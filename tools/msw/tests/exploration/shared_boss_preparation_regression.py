@@ -68,20 +68,48 @@ class SharedBossPreparation(unittest.TestCase):
             assert(not drag:IsReservedCell(37) and drag:IsReservedCell(29),'false fell back to ordinary enemy half')
             local deliveries=0
             _UIPresentationEventBusLogic={Replay=function(self,action,json) assert(action=='CHUNK');deliveries=deliveries+1 end}
-            _CombatReplayDirectorLogic={ReplayData={streamMode='LIVE',runId='run',bossInstanceId='boss'}}
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss'} end
+            _CombatReplayDirectorLogic={ReplayData={streamMode='LIVE',runId='run',bossInstanceId='boss',combatId=2}}
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=2} end
             local receiver=_PlayerRunStateComponent
             receiver:ReceiveSharedBossReplay('other-run','chunk')
             assert(deliveries==0)
-            _HttpService.JSONDecode=function() return {bossInstanceId='other-boss'} end
+            _HttpService.JSONDecode=function() return {bossInstanceId='other-boss',combatId=2} end
             receiver:ReceiveSharedBossReplay('run','chunk')
             assert(deliveries==0)
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss'} end
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=1} end
+            receiver:ReceiveSharedBossReplay('run','chunk')
+            assert(deliveries==0,'prior combat round reached the current replay event bus')
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=2} end
             receiver:ReceiveSharedBossReplay('run','chunk')
             assert(deliveries==1)
             _CombatReplayDirectorLogic.ReplayData.streamMode=nil
             receiver:ReceiveSharedBossReplay('run','chunk')
             assert(deliveries==1,'preparation accepted a live fight update')
+        ''')
+
+    def test_stale_terminal_chunk_cannot_stage_victory_before_replay_rejects_it(self):
+        h = create_harness()
+        h.load_class('ExpeditionCombatSessionOrchestratorLogic',{'HandleReplayPresentationEvent'})
+        h.load_class('CombatReplayDirectorLogic',{'AppendReplayCues'})
+        h.lua.execute('''
+            local staged=0
+            local payload={combatId=1,terminal=true,cues={{type='END',sequence=1,winner='PARTY'}},victory={rows={{}}}}
+            local director=_CombatReplayDirectorLogic
+            director.ReplayData={combatId=2,cues={}}
+            director.CombatStarted=false
+            local orchestrator=_ExpeditionCombatSessionOrchestratorLogic
+            orchestrator.GetContext=function() return {} end
+            _HttpService.JSONDecode=function() return payload end
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return payload end}
+            _BossVictoryOverlayLogic={StageVictory=function() staged=staged+1 end}
+            local event={Topic='REPLAY',Action='CHUNK',PayloadJson='fixture'}
+            orchestrator:HandleReplayPresentationEvent('default',event)
+            assert(staged==0,'rejected old combat still staged a victory overlay')
+            assert(#director.ReplayData.cues==0 and director.ReplayData.terminal~=true)
+            payload.combatId=2
+            orchestrator:HandleReplayPresentationEvent('default',event)
+            assert(staged==1 and #director.ReplayData.cues==1 and director.ReplayData.terminal==true,
+                'matching terminal chunk lost its replay or victory recap')
         ''')
 
     def test_start_command_accepts_right_slot_and_rejects_boss_cell(self):

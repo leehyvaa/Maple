@@ -116,7 +116,7 @@ def footprint_harness():
             mover.snapshots[1].injurySeverity='LIGHT'
             local run={playerPartyId='P01',turn=8,elapsedTicks=80,seed=7,environment={},
                 parties={P01=viewer,P02=mover},partyOrder={'P01','P02'},
-                graph={nodeLayout={N1={x=0,y=0},N2={x=240,y=0},N3={x=480,y=0},N9={x=720,y=0}},
+                graph={nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=240,y=0},N3={x=480,y=0},N9={x=720,y=0}},
                     edgeOrder={{fromNodeId='N1',toNodeId='N2'},{fromNodeId='N2',toNodeId='N3'}},
                     adjacency={N1={'N2'},N2={'N1','N3'},N3={'N2'}}}}
             return run,viewer,mover
@@ -689,6 +689,36 @@ class ExplorationJournalRegression(unittest.TestCase):
 
 
 class FootprintContractRegression(unittest.TestCase):
+    def test_client_graph_metadata_is_not_a_footprint_collision_node(self):
+        h = footprint_harness()
+        h.load_class('PlayerRunStateClientProjectionSupportLogic', {'BuildClientGraphProjection'})
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            run.graph.nodeOrder={'N1','N2','N3','N9'}
+            run.graph.presentationNodes={{nodeId='N1'},{nodeId='N2'},{nodeId='N3'}}
+            for index,edge in ipairs(run.graph.edgeOrder) do edge.edgeId='E'..index end
+            local projection=_PlayerRunStateClientProjectionSupportLogic
+            projection.BuildClientVisitedNodeSet=function() return {N1=true,N2=true} end
+            projection.BuildClientVisibleNodeSet=function() return {N1=true,N2=true,N3=true} end
+            _ExplorationRunQueryLogic.GetNodeForRun=function(_,manual,id) return manual.graph.nodeLayout[id] end
+            local graph=projection:BuildClientGraphProjection(run,viewer).graph
+            run.graph=_HttpService:JSONDecode(_HttpService:JSONEncode(graph))
+            assert(run.graph.nodeLayout.schemaVersion==1 and #run.graph.nodeOrder==3)
+            publishedManual,publishedViewer=run,viewer
+        ''')
+        # Execute the actual coordinate reader as well as the public projection and footprint path.
+        h.load_class('ManualExplorationMapViewPolicyLogic', {'GetNodePosition', 'GetAuthoredNodePosition'})
+        h.lua.execute('''
+            local p=_ExplorationJournalPresenterLogic
+            local run,viewer=publishedManual,publishedViewer
+            local positions=p:FootprintPositions(run,'N1','N2')
+            assert(#positions>0 and run.graph.nodeLayout.schemaVersion==1)
+            for _,pos in ipairs(positions) do assert(pos.x>0 and pos.x<240 and pos.y==0) end
+            p:RenderFootprints(run,viewer,{{nodeId='N1',fromNodeId='N1',toNodeId='N2',
+                tier='EXACT_AGE_AND_DIRECTION',freshness='RECENT',noticeId='published',isOwn=false}})
+            assert(p.Markers['EDGE_N1:N2_1']~=nil)
+        ''')
+
     def test_reported_edge_keys_use_safe_unique_names_and_reuse_by_route(self):
         h = footprint_harness()
         h.lua.execute('''

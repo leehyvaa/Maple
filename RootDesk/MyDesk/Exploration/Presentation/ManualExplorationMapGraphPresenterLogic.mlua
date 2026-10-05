@@ -610,6 +610,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- empty space instead of the node the party is leaving.
 		local fromPosition = view.GetNodePosition(fromNodeId)
 		local toPosition = view.GetNodePosition(toNodeId)
+		-- UI avatars face left by default; flip only the avatar so labels stay readable.
+		-- A vertical passage keeps the last horizontal facing, including after arrival.
+		local markerAvatar = view.GetPartyMarkerAvatar()
+		local horizontalDelta = toPosition.x - fromPosition.x
+		if isvalid(markerAvatar) and isvalid(markerAvatar.AvatarGUIRendererComponent)
+			and math.abs(horizontalDelta) > 0.000001 then
+			markerAvatar.AvatarGUIRendererComponent.FlipX = horizontalDelta > 0
+		end
 		view.ApplyMapCamera(fromPosition)
 		-- A received destination is not an arrived scouting position during the walk animation.
 		local manual = view.GetManual ~= nil and view.GetManual() or nil

@@ -1023,7 +1023,32 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		return {schemaVersion=1,bossInstanceId=encounter.bossInstanceId,bossKind=encounter.bossKind or "",
 			tier=encounter.tier or "",monsterId=encounter.monsterId or "",rows=rows,rewardRows=rewards,
-			myEligible=mine ~= nil and mine.eligible == true}
+			dropRows=self:BuildVictoryDropRows(receipt),myEligible=mine ~= nil and mine.eligible == true}
+	end
+
+	method table BuildVictoryDropRows(table receipt)
+		-- Everything the kill handed out to every party, merged per item: the loot the boss visibly drops
+		-- before the recap shows each party's share. Only display fields leave the server.
+		local merged, byKey = {}, {}
+		for _, ledgerRow in ipairs(receipt.rows or {}) do
+			for _, row in ipairs((receipt.rewardRows or {})[ledgerRow.partyId] or {}) do
+				local quantity = math.floor(row.quantity or 0)
+				if quantity > 0 then
+					local id = tostring(row.resourceId or row.templateId or "")
+					local key = row.kind == "EQUIPMENT" and "" or (tostring(row.kind or "") .. ":" .. id)
+					local existing = key ~= "" and byKey[key] or nil
+					if existing ~= nil then
+						existing.quantity += quantity
+					else
+						local copy = {kind=row.kind or "",resourceId=row.resourceId,templateId=row.templateId,quantity=quantity,
+							itemLevel=row.itemLevel or row.equipmentLevel}
+						table.insert(merged, copy)
+						if key ~= "" then byKey[key] = copy end
+					end
+				end
+			end
+		end
+		return merged
 	end
 
 	method void ApplyParticipantFormation(table encounter, string partyId, table cells)

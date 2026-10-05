@@ -122,6 +122,9 @@ class BossNodeMarkerRegression(unittest.TestCase):
         self.h.lua.execute('''
             local r,p=markerRun();r.playerPartyId='P';r.parties={P=p};p.nodeId='A'
             local frame=nil;local presented=false;local rendered=nil
+            local avatar={AvatarGUIRendererComponent={FlipX=false}}
+            local positions={C=Vector2(0,0),A=Vector2(100,50)}
+            local replay=false
             _UtilLogic.ElapsedSeconds=100
             _TimerService={SetTimerRepeat=function(self,callback) frame=callback;return 1 end,ClearTimer=function() end}
             MapleAvatarBodyActionState={Walk='Walk',Stand='Stand'}
@@ -134,10 +137,13 @@ class BossNodeMarkerRegression(unittest.TestCase):
                 for _,row in ipairs(rows) do if row.nodeId=='B' then rendered=row.bossVisible end end
             end
             local view={GetMarkerTimerId=function() return 0 end,SetMarkerTimerId=function() end,
-                GetNodePosition=function() return Vector2(0,0) end,ApplyMapCamera=function() end,
+                GetNodePosition=function(id) return positions[id] end,ApplyMapCamera=function() end,
                 GetManual=function() return r end,SetMapGraphRenderSignature=function() end,
-                PlayAvatarBodyState=function() end,GetPartyMarkerAvatar=function() return {} end,
-                GetAutoReplayActive=function() return false end,GetPendingCommandResult=function() return {} end,
+                PlayAvatarBodyState=function(actor,state)
+                    if state=='Walk' then assert(actor.AvatarGUIRendererComponent.FlipX) end
+                end,GetPartyMarkerAvatar=function() return avatar end,
+                GetAutoReplayActive=function() return replay end,GetAutoReplaySpeed=function() return 3 end,
+                GetPendingCommandResult=function() return {} end,
                 SetPendingCommandResult=function() end,PresentCommandResult=function()
                     assert(r.presentationObservationNodeId==nil)
                     assert(bossDto(r,p,{}).bossVisible);presented=true
@@ -146,8 +152,24 @@ class BossNodeMarkerRegression(unittest.TestCase):
             presenter.GetContext=function() return view end
             presenter:SupportAnimatePartyMarker('default','C','A')
             assert(r.presentationObservationNodeId=='C' and rendered==false and not presented)
+            assert(avatar.AvatarGUIRendererComponent.FlipX,'rightward facing must change before walking')
             _UtilLogic.ElapsedSeconds=101;frame()
             assert(presented and r.presentationObservationNodeId==nil)
+            assert(avatar.AvatarGUIRendererComponent.FlipX,'arrival must retain facing')
+            view.PlayAvatarBodyState=function() end
+            replay=true
+            presenter:SupportAnimatePartyMarker('default','A','C')
+            assert(not avatar.AvatarGUIRendererComponent.FlipX,'leftward replay must face left')
+            _UtilLogic.ElapsedSeconds=102;frame()
+            assert(not avatar.AvatarGUIRendererComponent.FlipX)
+            positions.A=Vector2(0,50)
+            presenter:SupportAnimatePartyMarker('default','C','A')
+            assert(not avatar.AvatarGUIRendererComponent.FlipX,'vertical move preserves left')
+            avatar.AvatarGUIRendererComponent.FlipX=true
+            presenter:SupportAnimatePartyMarker('default','A','C')
+            assert(avatar.AvatarGUIRendererComponent.FlipX,'vertical move preserves right')
+            avatar=nil
+            presenter:SupportAnimatePartyMarker('default','A','C')
         ''')
 
     def test_pooled_badge_resets_on_idle_hidden_and_defeated_states(self):

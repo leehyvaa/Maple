@@ -1088,7 +1088,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self.OutcomePanel.Enable = true
 			_UILogic:SetSiblingIndex(self.OutcomePanel.UITransformComponent, 1000000)
 		end
-		self.OutroRemaining = won and (boss and 0.6 or 0.4) or 1.1
+		self.OutroRemaining = won and (boss and _UIPresentationRuleCatalogLogic:GetNumber("BOSS_VICTORY_OUTRO_SECONDS") or 0.4) or 1.1
 		self.OutroArmed = true
 		log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=" .. tostring(boss) .. " detail=" .. detail)
 		if cue.suppressAudio == true then self:FinishOutro() return end
@@ -1145,7 +1145,11 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		-- Arm the clock last: native resource/action setup can yield between assignments.
 		if generation ~= self.Generation or not record.deathPending then return end
-		if bossCollapse then _PlacementBossDeathPresenterLogic:Begin(record, self:Find("/GridSurface")) end
+		if bossCollapse then
+			local point = record.deathPosition or _CombatGridGeometryLogic:Cell(record.cell)
+			_PlacementBossDeathPresenterLogic:Begin(record, self:Find("/GridSurface"), self.DropRoot, self.DropTemplate,
+				Vector2(point.x, point.y))
+		end
 		record.deathElapsed = 0
 		log("DE-DEATH BEGIN unit=" .. unitId .. " avatar=" .. tostring(record.avatar)
 			.. " hold=" .. tostring(record.deathHold) .. " fade=" .. tostring(record.deathFade))

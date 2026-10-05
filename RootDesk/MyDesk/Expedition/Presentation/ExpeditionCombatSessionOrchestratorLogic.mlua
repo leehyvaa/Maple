@@ -207,9 +207,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if event.Action == "BEGIN" then
 			ctx.BeginCombatReplay(payload)
 		elseif event.Action == "CHUNK" or event.Action == "APPEND_CUES" then
-			-- A settled shared-boss kill carries its recap on the terminal chunk; it opens after the outro.
-			if event.Action == "CHUNK" and type(payload.victory) == "table" then _BossVictoryOverlayLogic:StageVictory(payload.victory) end
-			_CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
+			-- Only a chunk accepted by the current replay may stage a recap for its outro.
+			local accepted = _CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
+			if accepted and event.Action == "CHUNK" and type(payload.victory) == "table" then _BossVictoryOverlayLogic:StageVictory(payload.victory) end
 		elseif event.Action == "INTRO" then
 			_PlacementCombatPresenterLogic:BeginIntro(payload)
 		elseif event.Action == "INTRO_END" then

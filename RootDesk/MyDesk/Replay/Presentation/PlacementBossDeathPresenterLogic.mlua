@@ -1,15 +1,23 @@
 @Logic
 script PlacementBossDeathPresenterLogic extends Logic
 	-- Boss collapse on the placement board: chained blasts over the body on a fixed beat, a hot flicker that
-	-- speeds up, a slight swell and one board-wide final shake before the fade. PlacementCombatPresenterLogic
-	-- owns the death clock (hold/fade from UIPresentationRuleData) and calls in here every frame.
+	-- speeds up, a slight swell and one board-wide final shake before the fade. On the final blast the whole
+	-- kill's loot (every party's share, from the staged victory recap) bursts out like a monster drop; the recap
+	-- that follows shows which part is this party's. PlacementCombatPresenterLogic owns the death clock
+	-- (hold/fade from UIPresentationRuleData) and calls in here every frame.
+
+	property integer DropsPerRow = 12
+	property number DropPitchX = 34
+	property number DropRowPitchY = 30
+	property integer DropsPerWave = 6
 
 	@ExecSpace("ClientOnly")
-	method void Begin(table record, Entity board)
+	method void Begin(table record, Entity board, Entity dropRoot, Entity dropTemplate, Vector2 point)
 		-- Arms the collapse state on the dying boss record.
 		if record == nil or not isvalid(record.entity) then return end
 		local rules = _UIPresentationRuleCatalogLogic
-		record.bossDeath = {fired = 0, finalFired = false, board = board, baseScale = record.entity.UITransformComponent.UIScale,
+		record.bossDeath = {fired = 0, finalFired = false, board = board, dropRoot = dropRoot, dropTemplate = dropTemplate,
+			point = point, drops = nil, launched = 0, baseScale = record.entity.UITransformComponent.UIScale,
 			interval = math.max(0.05, rules:GetNumber("BOSS_DEATH_BLAST_INTERVAL_SECONDS")),
 			blastScale = rules:GetNumber("BOSS_DEATH_BLAST_SCALE"), reduced = _ClientDisplaySettingsLogic:IsReducedMotion()}
 		if not Environment:IsPublishedPlay() then
@@ -33,6 +41,7 @@ script PlacementBossDeathPresenterLogic extends Logic
 			state.finalFired = true
 			self:Blast(record, state, state.blastScale * 1.6, true)
 		end
+		if state.finalFired then self:LaunchDrops(state, self.DropsPerWave) end
 		local progress = hold > 0 and math.min(1, elapsed / hold) or 1
 		local tint = Color(1, 0.95, 0.88, alpha)
 		if state.reduced then
@@ -74,11 +83,68 @@ script PlacementBossDeathPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void LaunchDrops(table state, integer count)
+		-- Expands the staged loot once (round-robin so every kind shows), then launches the next wave of icons.
+		if state.drops == nil then
+			local rows = _BossVictoryOverlayLogic:StagedDropRows()
+			if #rows == 0 then return end
+			state.drops = self:ExpandDrops(rows, math.floor(_UIPresentationRuleCatalogLogic:GetNumber("BOSS_DROP_MAX_ICONS")))
+			_AudioCueLogic:Play("REWARD_ITEM_POP")
+			if not Environment:IsPublishedPlay() then
+				log("DE-DEATH BOSS_DROPS kinds=" .. tostring(#rows) .. " icons=" .. tostring(#state.drops))
+			end
+		end
+		if not isvalid(state.dropRoot) or not isvalid(state.dropTemplate) or state.point == nil then return end
+		local total = #state.drops
+		local last = math.min(total, state.launched + count)
+		for index = state.launched + 1, last do
+			local drop = state.drops[index]
+			local row = math.floor((index - 1) / self.DropsPerRow)
+			local inRow = math.min(self.DropsPerRow, total - row * self.DropsPerRow)
+			local column = (index - 1) % self.DropsPerRow
+			local landing = Vector2(state.point.x + (column - (inRow - 1) / 2) * self.DropPitchX,
+				state.point.y + 16 - row * self.DropRowPitchY)
+			local origin = Vector2(state.point.x, state.point.y + 60)
+			local sequenceId = _UIFloatingIconFxLogic:PlayDrop(state.dropRoot, state.dropRoot, state.dropTemplate, drop.ruid,
+				origin, landing, 3 + index % 2)
+			_UIFloatingIconFxLogic:ApplyDropItemIcon(state.dropRoot, sequenceId, drop.itemId)
+		end
+		state.launched = last
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ExpandDrops(table rows, integer maxIcons)
+		-- One icon per dropped unit, taken a unit per kind per pass so a big stack cannot crowd out rare items.
+		local pools = {}
+		for _, row in ipairs(rows) do
+			local ruid = _RewardRowPresenterLogic:ResolveIconRuid(row)
+			if ruid ~= "" and (row.quantity or 0) > 0 then
+				table.insert(pools, {ruid = ruid, itemId = tostring(row.resourceId or row.templateId or ""), left = row.quantity})
+			end
+		end
+		local drops = {}
+		local remaining = #pools > 0
+		while remaining and #drops < maxIcons do
+			remaining = false
+			for _, pool in ipairs(pools) do
+				if pool.left > 0 and #drops < maxIcons then
+					table.insert(drops, {ruid = pool.ruid, itemId = pool.itemId})
+					pool.left -= 1
+					remaining = remaining or pool.left > 0
+				end
+			end
+		end
+		return drops
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Finish(table record)
-		-- Restores the authored scale on the hidden boss so a reused board starts clean.
+		-- Restores the authored scale on the hidden boss so a reused board starts clean; unlaunched loot lands now.
 		local state = record.bossDeath
 		record.bossDeath = nil
-		if state == nil or not isvalid(record.entity) then return end
+		if state == nil then return end
+		if state.finalFired then self:LaunchDrops(state, 1000) end
+		if not isvalid(record.entity) then return end
 		record.entity.UITransformComponent.UIScale = state.baseScale
 		record.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 0)
 	end
