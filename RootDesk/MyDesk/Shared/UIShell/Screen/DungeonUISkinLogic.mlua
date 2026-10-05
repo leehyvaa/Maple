@@ -92,6 +92,36 @@ script DungeonUISkinLogic extends Logic
 			end
 		end
 		log("DE-UI DUNGEON_SKIN theme=" .. themeId .. " active=" .. self:ActiveTheme() .. " applied=" .. tostring(applied) .. " missing=" .. tostring(missing))
+		self:ApplyNoticePopup()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNoticePopup()
+		-- The shared notice popup (supply exhausted, closure, invasion...) is not a dungeon-only entity: inside
+		-- a dungeon HubThemeLogic leaves it on the retired wood rows, so it is re-dressed here with this theme's
+		-- panel, well and buttons. Its labels are legacy TextComponents; the next hub route restores the hub rows.
+		local panel = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel")
+		if not isvalid(panel) or self:Ruid("PANEL") == "" then return end
+		self:ApplySpriteRole(panel, "PANEL")
+		local parts = {
+			{ "PopupMessage", "WELL", "text", "outline" },
+			{ "PopupBtnOK", "BTN_PRIMARY", "white", "primaryInk" },
+			{ "PopupBtnCancel", "BTN_SECONDARY", "text", "secondaryInk" },
+		}
+		for _, part in ipairs(parts) do
+			local entity = panel:GetChildByName(part[1])
+			if isvalid(entity) then
+				self:ApplySpriteRole(entity, part[2])
+				local label = entity.TextComponent
+				if label ~= nil then
+					label.Font = FontType.Maple
+					label.FontColor = self:PaletteColor(part[3])
+					label.OutlineColor = self:PaletteColor(part[4])
+					label.UseOutLine = true
+				end
+			end
+		end
+		if not Environment:IsPublishedPlay() then log("DE-UI DUNGEON_SKIN_NOTICE theme=" .. self:ActiveTheme()) end
 	end
 
 	@ExecSpace("ClientOnly")

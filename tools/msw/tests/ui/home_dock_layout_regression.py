@@ -18,6 +18,8 @@ class HomeDockLayoutRegression(unittest.TestCase):
           ImageType={Simple=0,Sliced=1,Tiled=2,Filled=3}
           _PresentationAssetCatalogLogic={GetRuid=function(_,key)return key=='UI.NAV_BUTTON.SELECTED' and 'nav' or ('x'..key)end}
           _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+          -- Geometry fixture has no active press animation; cancellation is covered by sliced-button tests.
+          _UIMotionLogic={Cancel=function()end}
           _UIViewportLayoutLogic={LayoutFrozen=false,GetSafeSize=function()return Vector2(1920,1080)end}
           local function node(name,size)
             local e={Id=name,Name=name,EnabledInHierarchy=true,childList={},

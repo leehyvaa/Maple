@@ -18,6 +18,7 @@
 
 | 작업 | 수정 파일 |
 |---|---|
+| Maker 전용 친구·더보기 시스템 아이콘 모형 | 원본은 `SourceAssets/UI/MakerSystemOverlay/system-overlay.svg`·`.png`, 재생성용 D3vBO 그룹 RUID·배치값은 Git 보관되는 `Docs/Assets/MakerSystemOverlayAssets.json`. `node tools/msw/builders/build_maker_system_overlay_ui.cjs`로 `MakerSystemOverlayUI` 재생성 후 Maker Refresh. 우상단 160×80, 위치 (0,-30), Maker Play에서만 표시하며 클릭을 받지 않음 |
 | 화면 전환 중에도 유지되는 공통 배경 | `ui/CommonBackgroundUI.ui`의 `Background`를 UIBuilder로 수정. 본부 `HeadquartersUI/ScreenRoot/Window`의 패널 이미지 `0f4b90db8a87477e9c7a962b045f90eb`와 흰색 tint를 공유한다. 독립 그룹 order 0·상시 표시·입력 통과를 유지 |
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
 | UI·전투 리포트·규칙 도감·조언 SFX 교체 | `AudioCueData.csv`의 해당 `cueKey.ruid`; `UI_CLICK_DYNAMIC`은 `UICompoundButton.SoundRUID`를 정책에 주입하므로 빈 RUID를 유지하고 cue key와 concurrency/cooldown/occupancy 정책은 유지 |
@@ -51,6 +52,7 @@
 
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 전투 배경·테마 조명 | 던전별 `COMBAT_BACKDROP` 사용. 숲은 `A_claude/02_forest.png`(`cd4c79afc9174f04bd8c54215ce5ccc6`), 협곡은 `A_claude/01_canyon.png`(`f6cc23f540b04d9c94944b942805f784`), 용암은 사용자 지정 B_codex/02_forest.png(6b9700273e284db8ae6896caf2490288), 모두 D3vBO 그룹 등록. 정확한 행이 없으면 같은 테마 DUN_LOW 행을 쓰고 COMBAT_BACKDROP가 없으면 기존 MAP_BACKDROP로 대체. 노드 탐험 배경은 별도 유지. 색은 `ManualThemeColorData.csv`, 조명 UI는 `patch_dungeon_theme.cjs`로 수정 |
+| 던전 저체력 붉은 화면 | 가운데가 투명한 흰색 비네트 480×270 PNG, 그룹 `D3vBO` RUID `cee34171458d430ab7b3da27189d5c78`(Bilinear·Clamp). 원본과 생성 스크립트는 `SourceAssets/UI/LowHealthVignette/`(`make_vignette.cjs`의 INNER·OUTER·POWER로 가장자리 폭 조절). 색·투명도는 그림이 아니라 `UIPresentationRuleData`의 `LOW_HP_VIGNETTE_*`로 바꾸며, RUID는 `tools/msw/builders/lib/low_health_vignette_ui.cjs`에서 `PartyStatusHudUI`에 저작한다 |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 플레이어·커서·예고선·바늘 끝·범례는 게임 정보이므로 엔티티 수를 줄이기 위해 삭제하지 않는다. `patch_manual_exploration_entity_budget.cjs`는 시각 요소를 보존하고 안내 16개의 로케일 연결만 적용한다. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
@@ -229,7 +231,7 @@
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 일반 고유스킬 1~5차/50종와 `MonsterSkillData` 151종이다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 일반 고유스킬 1~5차/50종와 `MonsterSkillData` 189종이다.
 - 에너지 볼트 원본 ID `2001004`는 공식 리소스 검색에 패키지가 없어 기존 이름 대응 후보 `skill/200.img/skill/2001008`을 유지한다. `ball`(`d393500fd23f4537a2dd1f65089fc4a1`) → `hit/0` 순서로 재생하며 현대 리소스를 구버전 원본과 동일하다고 표시하지 않는다. 럭키 세븐 `effect`(`0ae88fa494e743158da6ddb81c0c55f2`)의 프레임 피벗 X가 약 104~111px인 점을 공식 리소스 상세로 확인했고, 재생 코드에서 원점을 보정한다. 원본 카탈로그·리소스 자체는 수정하지 않는다.
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 이미 획득한 스킬 목록으로 이관하고 이후 승급은 차수별 독립 추첨한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
@@ -287,7 +289,7 @@ UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱�
 
 # 몬스터 기본 스킬 연출 추가 (2026-09-18)
 
-`MonsterSkillData`의 시전·타격은 `master/monster_skills.json`에서 수정 후 `node tools/msw/builders/generate_monster_skills.cjs --publish`로 반영한다. 현행 151종은 메이플 원본 animationclip 151개(MAPLE_ANIMATION)를 사용하며 아이콘 RUID와 분리한다. 애니메이션 출처·프레임 검증 자료는 `master/monster_skill_animations.json`이다. 시전·타격의 정지 sprite 및 스킬 간 동일 RUID·프레임 집합 중복을 금지한다. `iconRuid`는 이펙트와 분리한 정적 sprite이며, 고유 50단계까지 포함한 201개 전체에서 RUID·PNG 해시가 중복되지 않아야 한다. 아이콘 교체 시 `master/skill_icons.json`과 해당 정본의 `iconRuid`를 함께 변경한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다.
+`MonsterSkillData`의 시전·타격은 `master/monster_skills.json`에서 수정 후 `node tools/msw/builders/generate_monster_skills.cjs --publish`로 반영한다. 현행 189종은 메이플 원본 animationclip 189개(MAPLE_ANIMATION)를 사용하며 아이콘 RUID와 분리한다. 애니메이션 출처·프레임 검증 자료는 `master/monster_skill_animations.json`이다. 시전·타격의 정지 sprite 및 스킬 간 동일 RUID·프레임 집합 중복을 금지한다. `iconRuid`는 이펙트와 분리한 정적 sprite이며, 고유 50단계까지 포함한 239개 전체에서 RUID·PNG 해시가 중복되지 않아야 한다. 아이콘 교체 시 `master/skill_icons.json`과 해당 정본의 `iconRuid`를 함께 변경한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다.
 
 수정된 목표는 몬스터가 쓰던 같은 스킬을 스킬북으로 습득하는 구조다. 최종 연출 검증은 같은 skillId의 몬스터 사용/플레이어 사용을 비교해 핵심 효과·주요 VFX를 연결하고 체형별 앵커/크기만 조정한다. 대체 클립 목록만 존재하는 상태를 동일 스킬의 양방향 시연 완료로 취급하지 않는다. 스킬 간 연계의 선행 상태와 후속 발동도 구분해 표현한다.
 
@@ -297,7 +299,7 @@ UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱�
 
 ## 스킬 아이콘 검토
 
-현행 고유 50단계와 몬스터 스킬 151종은 서로 다른 32×32 정적 sprite 201개를 사용한다. 정상 공식 아이콘 151개는 유지하고 애니메이션 미리보기 50개는 `Assets/UI/SkillIcons/manifest.json`의 전용 생성 PNG·그룹 D3vBO RUID로 교체했다. 전용 생성 50종과 공용 18종은 큰 단일 사물/흰 인물·굵은 외곽선·2~3단계 명암·최소 장식으로 다시 제작하며 실제 32px 검수를 거친다. 전체 스킬별 판정은 `Assets/UI/SkillIcons/audit.json`이다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
+현행 고유 50단계와 몬스터 스킬 189종은 서로 다른 32×32 정적 sprite 239개를 사용한다. 정상 공식 아이콘 151개는 유지하고 애니메이션 미리보기 50개는 `Assets/UI/SkillIcons/manifest.json`의 전용 생성 PNG·그룹 D3vBO RUID로 교체했다. 전용 생성 50종과 공용 18종은 큰 단일 사물/흰 인물·굵은 외곽선·2~3단계 명암·최소 장식으로 다시 제작하며 실제 32px 검수를 거친다. 전체 스킬별 판정은 `Assets/UI/SkillIcons/audit.json`이다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
 
 ## 정비 스킬 슬롯과 툴팁
 
@@ -328,11 +330,11 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 연결한 공식 팩은 스우 mob/8240099.img, 데미안 mob/8880120.img, 루시드 mob/8880150.img, 윌 mob/8880300.img다. MonsterVisualData는 팩의 실제 몸체 클립을 사용하고 상세는 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`의 dimensionalBosses에 기록한다. 데미안 팩은 die1이 없어 hit1 후 기존 사망 제거 경로를 사용한다. 차원 VFX 20개는 전기·마검·나비·거미줄/거울 테마로 재선정했고 히든 25개와 함께 runtime/출처 manifest를 동기화했다. 몸체를 스킬 VFX로 쓰지 않는다. API·대표 프레임만 확인했으며 전체 애니메이션·앵커·타격 시점은 Maker에서 검증해야 한다.
 
-아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 고유스킬 화풍의 D3vBO 전용 정적 sprite로 교체했으며 `skill_icons.cjs`는 애니메이션 아이콘·잘못된 크기·PNG 해시 및 RUID 중복을 거부한다. 옛 75종의 실행 정의와 연출 매핑은 제거했다. 생성기는 현행 151종과 `parameters.replacesSkillIds` 교체표를 유지하며 옛 정의를 다시 추가하지 않는다. 현행 스킬 간 시전 RUID·프레임 중복은 허용하지 않는다.
+아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 고유스킬 화풍의 D3vBO 전용 정적 sprite로 교체했으며 `skill_icons.cjs`는 애니메이션 아이콘·잘못된 크기·PNG 해시 및 RUID 중복을 거부한다. 옛 75종의 실행 정의와 연출 매핑은 제거했다. 생성기는 현행 189종과 기존 `parameters.replacesSkillIds` 교체표를 유지한다. 복원한 출현 종은 충돌 없는 새 ID로 연결하며, 기존 소유분의 정의·효과는 별도로 유지한다. 현행 스킬 간 시전 RUID·프레임 중복은 허용하지 않는다.
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+2026-10-05 확정 로스터: 일반·정예 공용 50종·던전별 일반 보스 20종·테마 히든 5종·등급 차원 4종, 정식 79종입니다. 일반 출현 풀은 100행이며 정예와 다음 등급 일반이 같은 ID·스킬·기본 능력치를 공유합니다. 공용 스킬은 다음 등급 일반 항목을 기준으로 통일합니다. 일반 스킬은 하급 일반·중급 희귀·상급 영웅·최상급 전설이고 최상급 정예도 전설입니다. 침략 전용 일반·정예의 스킬 등급도 이 등급/역할 규칙을 따릅니다. 최상급 일반 보스는 자기 전설과 다른 무작위 전설 하나를 보유하며 추가 스킬은 HP 50% 이하부터 사용합니다. 히든·차원 보스는 일반~궁극 각 1개, 총 5개를 소유하고 난이도별로 3/4/4/5개를 사용합니다. 몬스터 궁극은 히든 5개·차원 4개만이며 캐릭터의 4차 승급 후 5단계 고유스킬 10종이 궁극입니다. 정예는 다음 등급 일반의 최종 스펙을 공유하고 주는 피해 50% 감소·받는 피해 50% 증가를 적용합니다. 기본 공격력·방어력 감소와 별도 정예 HP 약화는 폐기합니다. 전체 정의·외형 149행에는 침략 12종·저장 호환 58행이 포함되며, 스킬 189행(대표 144·전용 45) 중 호환 대표 62행은 획득 비활성입니다. 신규 38개 정의는 기존에 검증한 효과·아이콘·모션을 새 ID로 연결하고 기존 75개 교체 별칭과 이미 소유한 정예 전용 효과를 보존합니다. MonsterDropData는 678행이며 비활성 스킬의 드롭 확률은 0입니다.
 
 ### 던전 이벤트 창 스킨 (2026-09-29)
 

@@ -10,6 +10,10 @@ script UILargeScreenLayoutLogic extends Logic
 	property integer ContentLayoutPasses = 0
 	property table Ports = nil
 	property boolean FreezeInProgress = false
+	property number SystemMenuReserve = 224
+	property number SystemMenuTopReserve = 130
+	property number ModalBottomMargin = 28
+	property table ModalRest = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterLayoutPort(string key, any callback)
@@ -167,6 +171,7 @@ script UILargeScreenLayoutLogic extends Logic
 		-- Bind header widths and navigation to safe edges, independently of body padding.
 		local screen = self:GetLayoutScreen()
 		self:PrepareReferenceChrome(screen)
+		self:PrepareModalReserve(_UIScreenStateLogic.CurrentScreen)
 		-- Operations owns a compact header and a sidebar back action.
 		if screen == "OPERATIONS_ADMIN" then return end
 		local safe = _UIViewportLayoutLogic:GetSafeSize()
@@ -226,6 +231,56 @@ script UILargeScreenLayoutLogic extends Logic
 			self:PrepareScreenTitle(owner,screen)
 			return
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareModalReserve(string screen)
+		-- M windows are authored almost full-height, which puts their top-right close button under the
+		-- published client's friends/menu buttons. Keep such windows below that band instead.
+		for _, entry in ipairs(_UIScreenDismissCatalogLogic:GetEntries()) do
+			if entry.size == "M" and entry.screen ~= "*" and entry.screen ~= "CHARACTER_META" then
+				for name in string.gmatch(entry.screen, "[^|]+") do
+					if name == screen then self:FitModalBelowSystemMenu(entry.owner) end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitModalBelowSystemMenu(string path)
+		-- Works on the authored (resting) transform so repeated layout passes never compound.
+		local owner = _EntityService:GetEntityByPath(path)
+		if not isvalid(owner) or not isvalid(owner.Parent) then return end
+		-- A content node that exactly fills its window (settings) moves the window itself.
+		local size = owner.UITransformComponent.RectSize
+		local parentSize = owner.Parent.UITransformComponent.RectSize
+		if math.abs(size.x - parentSize.x) < 1 and math.abs(size.y - parentSize.y) < 1 and isvalid(owner.Parent.Parent) then
+			owner = owner.Parent
+		end
+		local t = owner.UITransformComponent
+		if self.ModalRest == nil then self.ModalRest = {} end
+		local key = tostring(owner.Id)
+		local rest = self.ModalRest[key]
+		if rest == nil then
+			rest = {scale = Vector3(t.UIScale.x, t.UIScale.y, t.UIScale.z), position = Vector2(t.anchoredPosition.x, t.anchoredPosition.y)}
+			self.ModalRest[key] = rest
+		end
+		local area = owner.Parent.UITransformComponent.RectSize
+		local width = t.RectSize.x * rest.scale.x
+		local height = t.RectSize.y * rest.scale.y
+		local limit = area.y / 2 - self.SystemMenuTopReserve
+		local bottom = -area.y / 2 + self.ModalBottomMargin
+		if area.y <= 0 or rest.position.x + width / 2 <= area.x / 2 - self.SystemMenuReserve
+			or rest.position.y + height / 2 <= limit then
+			t.UIScale = rest.scale
+			t.anchoredPosition = rest.position
+			return
+		end
+		local k = math.min(1, (limit - bottom) / height)
+		t.UIScale = Vector3(rest.scale.x * k, rest.scale.y * k, rest.scale.z)
+		t.anchoredPosition = Vector2(rest.position.x, limit - height * k / 2)
+		log("DE-UI MODAL_SYSTEM_RESERVE owner=" .. path .. " scale=" .. string.format("%.3f", k)
+			.. " top=" .. tostring(math.floor(area.y / 2 - limit)))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -294,18 +349,21 @@ script UILargeScreenLayoutLogic extends Logic
 			end
 		end
 		self:StyleTitle(owner,title,0,y,f)
+		-- Right-hand header content ends left of the published client's friends/menu buttons.
+		local right=safe.x/2-self.SystemMenuReserve
 		if screen=="MANAGEMENT" then
 			local count=_EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Count")
-			_UIViewportLayoutLogic:PlaceChrome(owner,count,safe.x/2-24-120*f,y,240,64,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,count,right-120*f,y,240,64,f)
 		end
 		-- Header metadata occupies a separate right-hand column.
 		for _,name in ipairs({"StepText","StateText","TierRoundText","TierSeasonText","CapacityText","BalanceText"}) do
-			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName(name),safe.x/2-24-250*f,y,500,56,f)
+			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName(name),right-210*f,y,420,56,f)
 		end
+		if screen=="SCOUT" or screen=="LIFECYCLE" then self:PlaceFacilityHeaderChips(owner,screen,right,y,f) end
 		if screen=="SHOP" then
 			local header=owner:GetChildByName("HeaderBar")
 			for i,prefix in ipairs({"Token","Crystal"}) do
-				local right=safe.x/2-24-(2-i)*272*f
+				local right=safe.x/2-self.SystemMenuReserve-(2-i)*272*f
 				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(prefix.."Chip"),right-124*f,y,248,72,f)
 				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(i==1 and "TokenIcon" or "DimensionCrystalIcon"),right-208*f,y,40,40,f)
 				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(i==1 and "BalanceText" or "DimensionCrystalHudText"),right-98*f,y,156,48,f)
@@ -317,10 +375,47 @@ script UILargeScreenLayoutLogic extends Logic
 		end
 		if screen=="TRANSFER_MARKET" then
 			local header=owner:GetChildByName("HeaderBar")
-			local right=safe.x/2-24
 			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("MesoChip"),right-168*f,y,336,72,f)
 			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("MesoIcon"),right-296*f,y,40,40,f)
 			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("BalanceText"),right-142*f,y,244,48,f)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceFacilityHeaderChips(Entity owner, string screen, number right, number y, number f)
+		-- Clinic/scout currencies are shop-style navy capsules laid right-to-left from `right` at a 12 gap.
+		-- PlaceChrome undoes the non-uniform L-window scale, so the capsules keep their proportions.
+		-- Only the clinic has room for the facility-point label; the scout header shows icon and value.
+		local labelled = screen == "LIFECYCLE"
+		local x = right
+		for _, name in ipairs({"FacilityPointChip", "ScoutInstantChip", "ScoutTicketChip"}) do
+			local chip = owner:GetChildByName(name)
+			if not isvalid(chip) or (name ~= "FacilityPointChip" and screen ~= "SCOUT") then continue end
+			local withLabel = labelled and name == "FacilityPointChip"
+			local width = withLabel and 288 or 168
+			_UIViewportLayoutLogic:PlaceChrome(owner, chip, x - width / 2 * f, y, width, 72, f)
+			x -= (width + 12) * f
+			-- Item icons carry transparent padding, so the icon box is 52 inside the 72-high capsule.
+			local icon = chip:GetChildByName("ThemeIcon")
+			if isvalid(icon) then
+				icon.UITransformComponent.RectSize = Vector2(52, 52)
+				icon.UITransformComponent.anchoredPosition = Vector2(-width / 2 + 38, 0)
+			end
+			local value = chip:GetChildByName("ValueText")
+			local valueWidth = withLabel and 84 or 80
+			if isvalid(value) then
+				value.UITransformComponent.RectSize = Vector2(valueWidth, 48)
+				value.UITransformComponent.anchoredPosition = Vector2(width / 2 - 16 - valueWidth / 2, 0)
+			end
+			local label = chip:GetChildByName("Label")
+			if isvalid(label) then
+				local labelWidth = width - 72 - 16 - valueWidth - 8
+				label.Enable = withLabel
+				label.UITransformComponent.RectSize = Vector2(labelWidth, 40)
+				label.UITransformComponent.anchoredPosition = Vector2(-width / 2 + 72 + labelWidth / 2, 0)
+			end
+			local hover = chip:GetChildByName("HoverArea")
+			if isvalid(hover) then hover.UITransformComponent.RectSize = Vector2(width, 72) end
 		end
 	end
 
@@ -345,10 +440,13 @@ script UILargeScreenLayoutLogic extends Logic
 		local left=-safe.x/2
 		local f=owner.UITransformComponent.UIScale.y
 		local right=safe.x/2
-		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),right-68,y,88,88,1)
-		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),right-324,y,104,104,1)
+		-- The published client draws its friends/menu buttons in the top-right ~220px; no API moves or hides them,
+		-- so the utility icons keep their 128 pitch to the left of that reserve.
+		local utilityRight=right-self.SystemMenuReserve
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("SettingsButton"),utilityRight-44,y,88,88,1)
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("LiveOpsButton"),utilityRight-300,y,104,104,1)
 		local mail=_EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/MailboxButton")
-		_UIViewportLayoutLogic:PlaceChrome(owner,mail,right-196,y,88,88,1)
+		_UIViewportLayoutLogic:PlaceChrome(owner,mail,utilityRight-172,y,88,88,1)
 		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("ExpeditionHeader"),left+24+225*f,y,450,88,f)
 		-- Identity at the safe left edge, resources centered, utility buttons at the right.
 		local resourceOrigin=-44*f
@@ -367,7 +465,10 @@ script UILargeScreenLayoutLogic extends Logic
 		end
 		-- Paid/free tooltip hangs just under the crystal counter.
 		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("CrystalTooltip"),resourceOrigin+300*f,y-106*f,300,124,f)
-		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("StateText"),right-470,y,156,40,1)
+		-- Maker-only state label (hidden in published play), right-aligned just left of the resource chip.
+		local stateText=owner:GetChildByName("StateText")
+		_UIViewportLayoutLogic:PlaceChrome(owner,stateText,resourceOrigin+(44-360-12-75)*f,y,150,40,f)
+		if isvalid(stateText) then stateText.TextGUIRendererComponent.HorizontalAlignment=TextHorizontalAlignmentOption.Right end
 		local home = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME")
 		if isvalid(home) then
 			for _,name in ipairs({"ManagementButton","ManualButton","WarehouseButton","ShopButton","ScoutButton"}) do

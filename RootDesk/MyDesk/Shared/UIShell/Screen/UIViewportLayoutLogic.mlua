@@ -131,9 +131,14 @@ script UIViewportLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 GetSafeSize()
-		-- Return the same safe-area dimensions throughout the running session.
+		-- Mobile uses the safe area; PC uses the entire viewport in UI units, never physical pixels.
+		-- All screen/body/chrome owners share this basis, including the startup freeze.
 		if self.LayoutFrozen then return Vector2(self.FixedMetrics.safeWidth, self.FixedMetrics.safeHeight) end
-		return self.Background.Parent.UITransformComponent.RectSize
+		local basis = self.Background.Parent.UITransformComponent
+		if Environment:IsMobilePlatform() then return basis.RectSize end
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)
+		return Vector2(math.max(1,upper.x-lower.x), math.max(1,upper.y-lower.y))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -156,15 +161,15 @@ script UIViewportLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FitHome()
-		-- Body and header controls share the safe-area center, including asymmetric insets.
+		-- PC body uses the full viewport; mobile body remains centered within its safe area.
 		-- Only the decorative header follows the physical screen bounds.
 		if self.LayoutFrozen then return end
 		local parent = self.Background.Parent.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
 		local centerX = (lower.x + upper.x) / 2
-		local availableWidth = parent.RectSize.x
-		local scale = math.max(0.01, math.min(1, availableWidth / 1920, parent.RectSize.y / 1080))
+		local available = self:GetSafeSize()
+		local scale = math.max(0.01, math.min(1, available.x / 1920, available.y / 1080))
 		local transform = self.HomeWindow.UITransformComponent
 		transform.AlignmentOption = AlignmentType.Center
 		transform.AnchorsMin = Vector2(0.5, 0.5)

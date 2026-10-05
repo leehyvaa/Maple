@@ -7,6 +7,33 @@ sys.path.insert(0,str(ROOT/'tools/msw'))
 from mlua_test_harness import create_harness
 
 class SlicedButtonPresentationRegression(unittest.TestCase):
+    def test_outgoing_fade_keeps_font_and_geometry_until_retention_is_released(self):
+        self.h.lua.execute('''
+          local root={Id='dispatch'}
+          local outgoing=makeButton();outgoing.Id='outgoing';outgoing.Parent=root
+          local incoming=makeButton();incoming.Id='incoming'
+          policy:NormalizeEntity(outgoing);policy:NormalizeEntity(incoming)
+          local height=outgoing.UITransformComponent.RectSize.y
+          local scale=outgoing.UITransformComponent.UIScale.y
+          local font=outgoing.TextGUIRendererComponent.FontSize
+          _UIScreenStateLogic={TransitionRetainedRoot=root}
+          for i=1,10 do
+            policy:RestoreAll();policy:RestoreEntity(outgoing);policy:NormalizeEntity(outgoing)
+            assert(outgoing.UITransformComponent.RectSize.y==height)
+            assert(outgoing.UITransformComponent.UIScale.y==scale)
+            assert(outgoing.TextGUIRendererComponent.FontSize==font)
+            assert(policy.States.outgoing~=nil)
+          end
+          assert(incoming.UITransformComponent.RectSize.y==88 and incoming.TextGUIRendererComponent.FontSize==26)
+          assert(policy.States.incoming==nil,'incoming theme/layout must still restore normally')
+          _UIScreenStateLogic.TransitionRetainedRoot=nil
+          policy:RestoreAll()
+          assert(outgoing.UITransformComponent.RectSize.y==88 and outgoing.TextGUIRendererComponent.FontSize==26)
+          assert(next(policy.States)==nil,'completed or canceled transition must release ownership')
+          policy:NormalizeEntity(outgoing)
+          assert(outgoing.UITransformComponent.RectSize.y==height and outgoing.TextGUIRendererComponent.FontSize==font)
+        ''')
+
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('SlicedButtonPresentationLogic')

@@ -36,6 +36,7 @@ script OperatorWorkspaceUILogic extends Logic
 	property integer VisibleRows = 5
 	property table ForwardPages = {}
 	property string AuditSearchText = ""
+	property table CodeFieldHandlers = {}
 	property any AdminContext = nil
 
 	@ExecSpace("ClientOnly")
@@ -80,7 +81,12 @@ script OperatorWorkspaceUILogic extends Logic
 		self:Wire("Content/Editor/TemplatePicker", "MAIL_TEMPLATE_PICK")
 		self:Wire("PageHost/ActionPage/TemplatePicker", "MAIL_TEMPLATE_PICK")
 		for index = 0, 9 do self:Wire("PageHost/GridPage/Section" .. tostring(index), "SECTION" .. tostring(index)) end
-		for index = 1, self.VisibleRows do self:Wire("PageHost/GridPage/Row" .. tostring(index), "ROW" .. tostring(index)) end
+		for index = 1, self.VisibleRows do
+			self:Wire("PageHost/GridPage/Row" .. tostring(index), "ROW" .. tostring(index))
+			-- The chip is a child button, so its click selects the code without opening the account.
+			self:Wire("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy", "CODE_COPY" .. tostring(index))
+			self:WireCodeField(index)
+		end
 		self:Wire("PageHost/ActionPage/CrystalGrade/Paid", "CRYSTAL_PAID")
 		self:Wire("PageHost/ActionPage/CrystalGrade/Free", "CRYSTAL_FREE")
 		log("DE-OPS WORKSPACE_WIRED")
@@ -115,7 +121,50 @@ script OperatorWorkspaceUILogic extends Logic
 			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end
 		self.Handlers = {}
+		for _, binding in pairs(self.CodeFieldHandlers) do
+			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(TextInputEndEditEvent, binding.connection) end
+		end
+		self.CodeFieldHandlers = {}
 		self.Wired = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireCodeField(integer index)
+		-- Closes a row's copy field when focus leaves it; the field never writes back to the account.
+		local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy/Field")
+		if not isvalid(field) then return end
+		local captured = index
+		self.CodeFieldHandlers[index] = { entity = field, connection = field:ConnectEvent(TextInputEndEditEvent, function()
+			self:HideCodeField(captured)
+		end) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideCodeField(integer index)
+		-- Hides one row's copy field. The engine may keep its text while focus ends; SelectAccountCode rewrites it on open.
+		local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy/Field")
+		if not isvalid(field) then return end
+		field.TextGUIRendererInputComponent.Text = ""
+		field.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectAccountCode(integer index)
+		-- MSW has no clipboard API: show the row's ProfileCode in a focused input so the operator copies it with Ctrl+C.
+		if self.PageId ~= "ACCOUNTS" and self.PageId ~= "ACCOUNT_OVERVIEW" then return end
+		local row = self.Rows[index + self.RowOffset]
+		local code = row ~= nil and tostring(row.profileCode or "") or ""
+		if code == "" or code == "nil" then return end
+		for other = 1, self.VisibleRows do
+			if other ~= index then self:HideCodeField(other) end
+		end
+		local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy/Field")
+		if not isvalid(field) then return end
+		field.Enable = true
+		field.TextGUIRendererInputComponent.Text = code
+		field.TextGUIRendererInputComponent:ActivateInputField()
+		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", string.format(_OperatorWorkspaceViewSupportLogic:W("code_copy_hint"), code))
+		log("DE-OPS ACCOUNT_CODE_COPY_READY row=" .. tostring(index) .. " page=" .. self.PageId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -407,6 +456,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void OnAction(string action)
 		if action == "CRYSTAL_PAID" or action == "CRYSTAL_FREE" then self:ChooseCrystalGrade(action == "CRYSTAL_PAID" and "PAID" or "FREE") return end
 		if string.sub(action, 1, 8) == "CATEGORY" then self:CategoryAction(tonumber(string.sub(action, 9)) or 0) return end
+		if string.sub(action, 1, 9) == "CODE_COPY" then self:SelectAccountCode(tonumber(string.sub(action, 10)) or 0) return end
 		if action == "PageHost/GridPage/FilterEditor/Clear" then self:ClearFilters() return end
 		if action == "PageHost/GridPage/FilterEditor/ChooseField" then self:ChooseFilterField() return end
 		if action == "PageHost/ActionPage/ReadRestriction" then self:ReadRestriction() return end
@@ -754,8 +804,22 @@ script OperatorWorkspaceUILogic extends Logic
 				for fieldIndex, field in ipairs(fields) do
 					_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/" .. names[fieldIndex], _OperatorAccountPresenterLogic:AccountCell(row, field))
 				end
+				self:BindCodeCopy(index, row)
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindCodeCopy(integer index, table row)
+		-- Account rows repeat the code on an opaque copy chip drawn over the Code cell; other grids hide the chip.
+		local prefix = "PageHost/GridPage/Row" .. tostring(index)
+		self:HideCodeField(index)
+		local code = row ~= nil and tostring(row.profileCode or "") or ""
+		local show = code ~= "" and code ~= "nil" and (self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled(prefix .. "/CodeCopy", show)
+		if not show then return end
+		_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/CodeCopy/Label", _OperatorAccountPresenterLogic:AccountCell(row, "profileCode"))
+		_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/CodeCopy/Badge", _OperatorWorkspaceViewSupportLogic:W("code_copy_badge"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -863,6 +927,7 @@ script OperatorWorkspaceUILogic extends Logic
 			local row = rows[index + self.RowOffset]
 			local prefix = "PageHost/GridPage/Row" .. tostring(index)
 			_OperatorWorkspaceViewSupportLogic:SetEnabled(prefix, row ~= nil)
+			self:BindCodeCopy(index, nil)
 			for _, name in ipairs(names) do _OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/" .. name, "") end
 			if row ~= nil then
 				local cells = _OperatorWorkspaceViewSupportLogic:DetailCells(self.PageId, row)

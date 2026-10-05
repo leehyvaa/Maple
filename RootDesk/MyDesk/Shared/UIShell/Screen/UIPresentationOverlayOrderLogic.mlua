@@ -12,6 +12,15 @@ script UIPresentationOverlayOrderLogic extends Logic
 			return false
 		end
 		local last = #popup.Parent.Children:ToTable()
+		local maker = _EntityService:GetEntityByPath("/ui/MakerSystemOverlayUI")
+		if Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
+			and isvalid(maker) and maker.Enable and maker.Parent == popup.Parent then
+			-- Keep the inert platform-chrome reference above every game overlay in Maker.
+			if _UILogic:GetSiblingIndex(maker.UITransformComponent) ~= last then
+				_UILogic:SetSiblingIndex(maker.UITransformComponent, last)
+			end
+			last -= 1
+		end
 		local maintenance = _EntityService:GetEntityByPath("/ui/AccountResetOverlayUI")
 		local blocked = _UIScreenStateLogic.AccountMaintenanceBlocked and isvalid(maintenance)
 			and maintenance.Parent == popup.Parent

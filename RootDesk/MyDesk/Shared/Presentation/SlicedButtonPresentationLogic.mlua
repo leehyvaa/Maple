@@ -50,9 +50,22 @@ script SlicedButtonPresentationLogic extends Logic
     end
 
     @ExecSpace("ClientOnly")
+    method boolean IsTransitionRetained(Entity entity)
+        -- A fading outgoing tree keeps its text/rectangle compensation until it is hidden.
+        local root = _UIScreenStateLogic ~= nil and _UIScreenStateLogic.TransitionRetainedRoot or nil
+        if not isvalid(root) then return false end
+        local cursor = entity
+        while isvalid(cursor) do
+            if cursor == root then return true end
+            cursor = cursor.Parent
+        end
+        return false
+    end
+
+    @ExecSpace("ClientOnly")
     method void RestoreEntity(Entity entity)
         -- Restore only fields still owned by the presentation adjustment, preserving later view writes.
-        if self.States == nil or not isvalid(entity) then return end
+        if self.States == nil or not isvalid(entity) or self:IsTransitionRetained(entity) then return end
         local key = tostring(entity.Id)
         if (self.FrozenEntities or {})[key] then return end
         local state = self.States[key]
@@ -96,18 +109,21 @@ script SlicedButtonPresentationLogic extends Logic
 
     @ExecSpace("ClientOnly")
     method void RestoreAll()
-        -- Layout and theme code always receive their authored coordinate system.
+        -- Incoming layout uses authored coordinates; the outgoing fade keeps its settled values.
         if self.States == nil then return end
-        local entities = {}
-        for _, state in pairs(self.States) do table.insert(entities, state.entity) end
+        local entities, retained = {}, {}
+        for key, state in pairs(self.States) do
+            if self:IsTransitionRetained(state.entity) then retained[key] = state
+            else table.insert(entities, state.entity) end
+        end
         for _, entity in ipairs(entities) do self:RestoreEntity(entity) end
-        self.States = {}
+        self.States = retained
     end
 
     @ExecSpace("ClientOnly")
     method void NormalizeEntity(Entity entity)
         -- Keep visible size, text, child icons and hit bounds while giving the sliced center native height.
-        if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil then return end
+        if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil or self:IsTransitionRetained(entity) then return end
         -- Short labels and chips drawn with the safe button parts smear the same way, so they qualify
         -- without a ButtonComponent; the 156px originals stay limited to real buttons.
         if entity.ButtonComponent == nil and not self:IsSafeButton(entity.SpriteGUIRendererComponent.ImageRUID.DataId) then return end

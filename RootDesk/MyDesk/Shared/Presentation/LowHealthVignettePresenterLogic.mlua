@@ -1,0 +1,109 @@
+@Logic
+script LowHealthVignettePresenterLogic extends Logic
+
+	-- Blood-red screen-edge vignette while the dungeon party is hurt. The party HUD reports each
+	-- member's HP (map rail and combat replay cues); the average picks a tier, and the overlay eases
+	-- toward that tier's alpha. It lives under the HUD ScreenRoot, so it shows and hides with the HUD.
+	property SpriteGUIRendererComponent Vignette = "238a5348-c345-4cce-9c6c-66b34f93907d"
+	property table MemberHpBp = {}
+	property string Tier = "NONE"
+	property number TargetAlpha = 0
+	property number CurrentAlpha = 0
+	property number AppliedAlpha = 0
+	property number PulseClock = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts with no reported HP, so the overlay stays hidden until a dungeon HUD feeds it.
+		self:Clear("BEGIN_PLAY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReportMemberHp(integer index, integer hpBp)
+		-- One player-party member's HP was presented; dead members count as 0 in the average.
+		if index < 1 then return end
+		self.MemberHpBp[index] = math.max(0, math.min(10000, math.floor(hpBp or 0)))
+		self:Evaluate()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Clear(string reason)
+		-- The HUD session ended (left the dungeon or a new party); drop the HP and hide at once.
+		self.MemberHpBp = {}
+		self.Tier = "NONE"
+		self.TargetAlpha = 0
+		self.CurrentAlpha = 0
+		self.PulseClock = 0
+		self:Apply(0)
+		if not Environment:IsPublishedPlay() then log("DE-VIGNETTE CLEAR reason=" .. tostring(reason)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Evaluate()
+		-- Average reported HP below the warn line tints the edges; below the critical line it deepens.
+		local total, count = 0, 0
+		for _, bp in pairs(self.MemberHpBp) do
+			total += bp
+			count += 1
+		end
+		local rules = _UIPresentationRuleCatalogLogic
+		local average = count > 0 and total / count or 10000
+		local tier = "NONE"
+		if average < rules:GetInteger("LOW_HP_VIGNETTE_CRITICAL_BP") then
+			tier = "CRITICAL"
+		elseif average < rules:GetInteger("LOW_HP_VIGNETTE_WARN_BP") then
+			tier = "WARN"
+		end
+		self.TargetAlpha = tier == "CRITICAL" and rules:GetNumber("LOW_HP_VIGNETTE_CRITICAL_ALPHA")
+			or tier == "WARN" and rules:GetNumber("LOW_HP_VIGNETTE_WARN_ALPHA") or 0
+		if tier ~= self.Tier then
+			self.Tier = tier
+			self.PulseClock = 0
+			if not Environment:IsPublishedPlay() then
+				log("DE-VIGNETTE TIER tier=" .. tier .. " averageBp=" .. tostring(math.floor(average))
+					.. " members=" .. tostring(count) .. " targetAlpha=" .. tostring(self.TargetAlpha))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Eases toward the tier alpha; the critical tier breathes slowly unless motion is reduced.
+		local pulsing = self.Tier == "CRITICAL" and not _ClientDisplaySettingsLogic:IsReducedMotion()
+		if not pulsing and self.CurrentAlpha == self.TargetAlpha and self.AppliedAlpha == self.CurrentAlpha then return end
+		local rules = _UIPresentationRuleCatalogLogic
+		local fade = rules:GetNumber("LOW_HP_VIGNETTE_FADE_SECONDS")
+		local step = fade > 0 and delta / fade or 1
+		local diff = self.TargetAlpha - self.CurrentAlpha
+		if math.abs(diff) <= step then
+			self.CurrentAlpha = self.TargetAlpha
+		else
+			self.CurrentAlpha += diff > 0 and step or -step
+		end
+		local alpha = self.CurrentAlpha
+		if pulsing then
+			local period = rules:GetNumber("LOW_HP_VIGNETTE_PULSE_SECONDS")
+			self.PulseClock = period > 0 and (self.PulseClock + delta) % period or 0
+			local wave = period > 0 and (1 - math.cos(self.PulseClock / period * math.pi * 2)) * 0.5 or 0
+			alpha += wave * rules:GetNumber("LOW_HP_VIGNETTE_PULSE_ALPHA")
+		end
+		self:Apply(alpha)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(number alpha)
+		-- Tints the white vignette sprite; it sits behind the HUD cards and never takes input.
+		self.AppliedAlpha = alpha
+		local renderer = self.Vignette
+		if renderer == nil or not isvalid(renderer.Entity) then return end
+		local visible = alpha > 0
+		if visible and not renderer.Entity.Enable then
+			_UILogic:SetSiblingIndex(renderer.Entity.UITransformComponent, 0)
+		end
+		renderer.Entity.Enable = visible
+		local rules = _UIPresentationRuleCatalogLogic
+		renderer.Color = Color(rules:GetNumber("LOW_HP_VIGNETTE_COLOR_R"), rules:GetNumber("LOW_HP_VIGNETTE_COLOR_G"),
+			rules:GetNumber("LOW_HP_VIGNETTE_COLOR_B"), math.min(1, alpha))
+	end
+
+end

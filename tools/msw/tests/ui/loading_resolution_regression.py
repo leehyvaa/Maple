@@ -22,11 +22,16 @@ class GlobalOverlayOrderRegression(unittest.TestCase):
             function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
         ''')
         h.load_class('UIPresentationOverlayOrderLogic')
+        h.load_class('MakerSystemOverlayLogic')
         h.load_class('UIScreenStateLogic', {'PublishStateChanged'})
         h.load_class('NoticePopupLogic', {'PresentNotice'})
+        # Formatting is a native test port below; install it before self-helper expansion.
+        h.load_class('MaplestoryToast', set())
+        h.lua.execute('_MaplestoryToast.MergeSentenceWithArgs=function()return "toast" end')
         h.load_class('MaplestoryToast', {'Show','ChangeArgs','Hide','ClearPreviousTimer'})
         h.lua.execute('''
             -- Explicit native hierarchy/timer/motion/text ports; authored display methods execute.
+            Environment={IsMakerPlay=function()return false end,IsPublishedPlay=function()return true end}
             local children={};local parent={Children={ToTable=function()return children end}}
             local function entity(name)
                 local e={Name=name,Parent=parent,Enable=false,CanvasGroupComponent={
@@ -84,6 +89,24 @@ class GlobalOverlayOrderRegression(unittest.TestCase):
             assert(not _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() and moves==before)
             registry['/ui/ToastGroup']=toast;toast.Parent={}
             assert(not _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() and moves==before)
+            -- Release remains hidden; Maker keeps the inert chrome above notices and toasts.
+            toast.Parent=parent
+            local maker=entity('MakerSystemOverlayUI')
+            registry['/ui/MakerSystemOverlayUI']=maker
+            _MakerSystemOverlayLogic:OnBeginPlay()
+            assert(not maker.Enable)
+            Environment={IsMakerPlay=function()return true end,IsPublishedPlay=function()return false end}
+            _MakerSystemOverlayLogic:OnBeginPlay()
+            assert(maker.Enable and children[#children]==maker)
+            _UILogic:SetSiblingIndex(later.UITransformComponent,#children)
+            assert(_UIPresentationOverlayOrderLogic:EnsureGlobalOrder())
+            assert(children[#children]==maker and children[#children-1]==toast
+                and children[#children-2]==popup)
+            assert(not maker.CanvasGroupComponent.BlocksRaycasts and not maker.CanvasGroupComponent.Interactable)
+            assert(_UIScreenStateLogic.CurrentScreen=='SHOP' and popup.Enable)
+            Environment={IsMakerPlay=function()return true end,IsPublishedPlay=function()return true end}
+            _MakerSystemOverlayLogic:OnBeginPlay()
+            assert(not maker.Enable)
         ''')
 
 
@@ -564,6 +587,8 @@ class LayoutOwnershipRegression(unittest.TestCase):
         self.lua.execute('''
             function Vector2(x,y) return {x=x,y=y} end
             function Vector3(x,y,z) return {x=x,y=y,z=z} end
+            -- Existing geometry fixtures model the mobile safe-area coordinate basis.
+            Environment={IsMobilePlatform=function()return true end}
             AlignmentType={Center=0}
             function near(actual,expected) assert(math.abs(actual-expected)<0.000001,
                 tostring(actual)..' ~= '..tostring(expected)) end
@@ -572,6 +597,39 @@ class LayoutOwnershipRegression(unittest.TestCase):
                     RectSize=Vector2(w,h),UIScale=Vector3(sx,sy,1),Pivot=Vector2(px,py),
                     AnchorsMin=Vector2(ax,ay),AnchorsMax=Vector2(ax,ay)}}
             end
+        ''')
+
+    def test_pc_uses_full_ui_viewport_at_multiple_physical_resolutions_while_mobile_keeps_insets(self):
+        self.lua.execute('''
+            local viewport=_UIViewportLayoutLogic
+            local parent=entity(nil,0,0,1860,1040,1,1,.5,.5,.5,.5)
+            viewport.Background=entity(parent,0,0,1920,1080,1,1,.5,.5,.5,.5)
+            viewport.HomeWindow=entity(parent,0,0,1920,1080,1,1,.5,.5,.5,.5)
+            viewport.HomeHeader=nil
+            local mobile=false
+            Environment={IsMobilePlatform=function()return mobile end}
+            _UILogic={ScreenWidth=1920,ScreenHeight=1080,ScreenToLocalUIPosition=function(self,p,basis)
+                return Vector2((p.x/self.ScreenWidth-.5)*1920,(p.y/self.ScreenHeight-.5)*1080) end}
+            for _,physical in ipairs({{1920,1080},{1280,720},{3840,2160}}) do
+                _UILogic.ScreenWidth=physical[1];_UILogic.ScreenHeight=physical[2]
+                local size=viewport:GetSafeSize()
+                near(size.x,1920);near(size.y,1080)
+                viewport:FitHome()
+                near(viewport.HomeWindow.UITransformComponent.UIScale.x,1)
+                near(viewport.HomeWindow.UITransformComponent.UIScale.y,1)
+            end
+            viewport:FreezeLayout()
+            near(viewport.FixedMetrics.safeWidth,1920);near(viewport.FixedMetrics.safeHeight,1080)
+            parent.UITransformComponent.RectSize=Vector2(900,500)
+            near(viewport:GetSafeSize().x,1920)
+            viewport.LayoutFrozen=false;mobile=true
+            parent.UITransformComponent.RectSize=Vector2(1860,1040)
+            near(viewport:GetSafeSize().x,1860);near(viewport:GetSafeSize().y,1040)
+            viewport:FitHome()
+            near(viewport.HomeWindow.UITransformComponent.UIScale.x,1040/1080)
+            near(viewport.HomeWindow.UITransformComponent.UIScale.y,1040/1080)
+            viewport:FreezeLayout()
+            near(viewport.FixedMetrics.safeWidth,1860);near(viewport.FixedMetrics.safeHeight,1040)
         ''')
 
     def test_home_icon_measures_resolved_native_label(self):
@@ -757,7 +815,8 @@ class LayoutOwnershipRegression(unittest.TestCase):
             safe:PrepareCurrent(screen)
             assert(#calls==1 and calls[1].screen=='MANAGEMENT' and not calls[1].restore)
             calls={};safe:PrepareCurrent('SCOUT')
-            assert(#calls==1 and calls[1].screen=='LIFECYCLE' and calls[1].restore)
+            assert(#calls==1 and calls[1].screen=='LIFECYCLE' and not calls[1].restore,
+                'scout shares the full-screen clinic layout rather than restoring a popup')
             calls={};safe:PrepareCurrent('CHARACTER_META')
             assert(#calls==1 and calls[1].screen=='APPEARANCE' and calls[1].restore)
             calls={};safe:PrepareCurrent('AUTO_REPLAY')
