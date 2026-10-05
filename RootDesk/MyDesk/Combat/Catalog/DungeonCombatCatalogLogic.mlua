@@ -87,13 +87,6 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyEliteDebuff(table monster, string dungeonId)
-		-- Elite entry debuff per dungeon (never a buff): DUNGEON_ELITE_DEBUFF_BP_JSON.
-		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-		self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_ELITE_DEBUFF_BP_JSON", dungeonId, basisPoints))
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ApplyTierBossDungeonScale(table encounter, string encounterKind)
 		-- Hidden and dimensional boss species are shared across dungeons; this per-dungeon factor
 		-- (HIDDEN/DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON) tunes each dungeon after the shared tier rules.
@@ -538,9 +531,11 @@ script DungeonCombatCatalogLogic extends Logic
 		-- Invasion-only elites keep their own authored grade.
 		local statGradeOrder = (selection.monsterRole == "ELITE"
 			and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(contentId)) and gradeOrder + 1 or gradeOrder
+		-- The last pair is already authored one step beyond TOP; only its flat guard uses grade five.
+		local scaleGradeOrder = math.min(4, statGradeOrder)
 		local scaleBp = math.max(_CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_MIN_BP"),
 			math.min(_CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_MAX_BP"),
-				basisPoints + (statGradeOrder - definition.sourceGradeOrder)
+				basisPoints + (scaleGradeOrder - definition.sourceGradeOrder)
 					* _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_STEP_BP")))
 		local hp = math.max(1, math.floor(definition.hp * scaleBp / basisPoints))
 		local attack = math.max(1, math.floor(definition.attack * scaleBp / basisPoints))
@@ -583,7 +578,7 @@ script DungeonCombatCatalogLogic extends Logic
 				or (definition.monsterKind == "BOSS"
 					and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_BOSS_STATUS_REDUCTION_BP") or 0),
 			boss = definition.monsterKind == "BOSS",
-			elite = definition.monsterKind == "ELITE",
+			elite = selection.monsterRole == "ELITE",
 			element = themeElement,
 			attackElement = selection.monsterRole == "DIMENSIONAL_BOSS" and "" or themeElement,
 			elementShareBp = selection.monsterRole ~= "DIMENSIONAL_BOSS" and themeElement ~= ""
@@ -695,8 +690,8 @@ script DungeonCombatCatalogLogic extends Logic
 			local themeDefense = self:BuildThemeElementDefense(themeId, encounterKind)
 			local damageDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("DAMAGE_DODGE_CAP_BP")
 			local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-			local eliteAttackBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_ATTACK_BP")
-			local eliteDefenseBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DEFENSE_BP")
+			local eliteDamageDoneBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP")
+			local eliteDamageTakenBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP")
 			for index, selection in ipairs(selections) do
 			local definition = self:MonsterDefinition(selection.monsterId)
 			if definition == nil then
@@ -705,23 +700,20 @@ script DungeonCombatCatalogLogic extends Logic
 			local encounterSelection = _MasterDataValueLogic:CopyValue(selection)
 			if role == "DIMENSIONAL_BOSS" then encounterSelection.monsterRole = role end
 			local monster = self:BuildDungeonMonsterFromDefinition(definition, encounterSelection, index, gradeOrder, themeElement)
-			if encounterSelection.monsterRole == "ELITE" and eroded ~= true
-				and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(selection.monsterId) then
-				self:ApplyEliteDebuff(monster, dungeonId)
+			-- Shared elites use the next grade NORMAL's complete stat profile before their two damage debuffs.
+			local statDungeonId, statRole = dungeonId, encounterSelection.monsterRole or role
+			if statRole == "ELITE" and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(selection.monsterId) then
+				local nextGrade = ({"LOW", "MID", "UP", "TOP"})[math.min(4, gradeOrder + 1)]
+				statDungeonId = "DUN_" .. nextGrade .. "_" .. string.match(dungeonId, "^DUN_[^_]+_(.+)$")
+				statRole = "NORMAL"
 			end
-			-- Apply dungeon entry difficulty once to every role, before shared boss tier modifiers.
-			self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON", dungeonId,
+			self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON", statDungeonId,
 				basisPoints))
-			self:ApplyDungeonRoleStats(monster, dungeonId, encounterSelection.monsterRole or role)
-			-- Only the ELITE encounter role receives the permanent entry debuffs, including invasions.
+			self:ApplyDungeonRoleStats(monster, statDungeonId, statRole)
+			-- Damage multipliers preserve HP, attack, defense and skill coefficients, including invasions.
 			if encounterSelection.monsterRole == "ELITE" then
-				local attackBp = eliteAttackBp
-				monster.attack = math.max(1, math.floor(monster.attack * attackBp / basisPoints))
-				monster.magic = math.max(1, math.floor(monster.magic * attackBp / basisPoints))
-				monster.physicalReductionBp = math.max(0, math.floor((monster.physicalReductionBp or 0) * eliteDefenseBp / basisPoints))
-				monster.magicReductionBp = math.max(0, math.floor((monster.magicReductionBp or 0) * eliteDefenseBp / basisPoints))
-				monster.defense = math.max(0, math.floor((monster.defense or 0) * eliteDefenseBp / basisPoints))
-				monster.resist = math.max(0, math.floor((monster.resist or 0) * eliteDefenseBp / basisPoints))
+				monster.entryDamageDoneBp = eliteDamageDoneBp
+				monster.entryDamageTakenBp = eliteDamageTakenBp
 			end
 			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
 				monster.elementResistBp = {}

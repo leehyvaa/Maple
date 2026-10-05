@@ -69,6 +69,7 @@ function buildMonsterSkillRows(root) {
   const dir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
   const monsters = readCsv(path.join(dir, "MonsterFullData.csv")).rows;
   validateMonsterSkillIdentity(monsters, rows);
+  require("./lib/dungeon_monster_roster.cjs").validateDungeonMonsterRoster(root,data);
   const visualOwners = new Map();
   const visualOwner = row => row.skillId;
   for (const row of rows) {

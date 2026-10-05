@@ -413,9 +413,11 @@
 | `DUNGEON_ELITE_MINION_COUNT_MAX` | 0 | 평상시 정예 노드 최대 일반 부하 수 |
 | `DUNGEON_ELITE_COUNT_MIN` | 2 | 정예 노드 최소 정예 수 (2026-09-28 정예 2마리 고정) |
 | `DUNGEON_ELITE_COUNT_MAX` | 2 | 정예 노드 최대 정예 수 |
-| `DUNGEON_ELITE_DEBUFF_BP_JSON` | 던전별 JSON | 정예 역할 개체 HP·공격·마법 약화 bp(1~10000, 미기재 10000). 권장 전투력 파티가 정예 2마리를 풀피로 상대해 약 60% 이기도록 던전별로 맞춘 값. 침식 노드와 침략 몬스터에는 적용하지 않음. 정예 강화는 하지 않으므로 약화가 없는 던전은 60%보다 쉬울 수 있음 |
-| `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 히든 보스 HP·공격·마법 던전별 배율 bp(1~50000). 공용 히든 규칙(아래 `HIDDEN_BOSS_*`, 등급 약화 단계) 뒤에 곱함. 최종 HP·공격 기하평균이 같은 던전 일반 보스의 1.5배가 되도록 맞춘 값 |
-| `DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 차원 보스 던전별 배율 bp(1~50000). 공용 차원 규칙 뒤에 곱함. 같은 던전 일반 보스의 2배 기준 |
+| `DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP` | 5000 | 정예의 최종 주는 피해 ×0.5. 공용 정예는 다음 등급 NORMAL과 동일한 스펙을 사용하며 침략 정예에도 피해 배율 적용 |
+| `DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP` | 15000 | 정예의 최종 받는 피해 ×1.5. 방어율 자체를 절반으로 낮추지 않음 |
+| `DUNGEON_ELITE_DEBUFF_BP_JSON` | `{}` | 이전 HP·공격·마법 약화 키는 호환용 빈 행만 유지하며 생성 경로에서 사용하지 않음 |
+| `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 히든 보스 HP·공격·마법 던전별 배율 bp(1~50000). 공용 히든 등급 약화 뒤에 곱함. 실제 스킬을 포함해 HP·공격·마법 ×1.5인 일반 보스와 비교한 남은 HP 비율 차이를 0에 가깝게 맞춤 |
+| `DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 차원 보스 던전별 배율 bp(1~50000). 공용 차원 규칙 뒤에 곱함. HP·공격·마법 ×2인 일반 보스와 같은 방식으로 비교 |
 | `BOSS_PHASE_TWO_HP_BP` | 5000 | 일반 보스 2페이즈 시작 HP 비율. 런 추가 스킬은 이 이하에서만 사용 |
 | `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 침략자 HP 배율 (250%) |
 | `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 침략자 물리 공격력 배율 (160%) |

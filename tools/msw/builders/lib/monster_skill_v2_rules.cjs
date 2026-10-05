@@ -157,7 +157,11 @@ function buildRows(base, plan) {
   const additions = require('../../../../master/boss_skills.json');
   if(!Array.isArray(additions)) throw Error('Boss skill catalog must be an array');
   for(const row of additions) validateExecutionRule(row.parameters.v2,row.skillId,contract);
-  const active = representatives.concat(structuredClone(additions));
+  const ordinaryAdditions = base.filter(row=>row.skillId==='skill_monster_'+row.monsterId
+    && !entries.has(row.monsterId));
+  if(ordinaryAdditions.some(row=>!row.parameters?.rosterOrdinarySkill))
+    throw Error('Additional representative requires an authored ordinary roster skill');
+  const active = representatives.concat(structuredClone(ordinaryAdditions),structuredClone(additions));
   for(const row of active){
     const type=row.parameters.skillType;
     if((type==='PASSIVE')!==(row.kind==='PASSIVE') || row.kind==='ACTIVE' && (type==='ULTIMATE')!==(row.grade==='ULTIMATE'))

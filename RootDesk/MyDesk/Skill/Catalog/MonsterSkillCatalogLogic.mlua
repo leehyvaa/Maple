@@ -152,6 +152,12 @@ script MonsterSkillCatalogLogic extends Logic
 			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=kind reason=KIND_INVALID") return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
 				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=grade reason=GRADE_INVALID") return false end
+			-- Ordinary/reserve representatives never create another ultimate identity; boss slot N owns grade N.
+			if grade == "ULTIMATE" and p.bossSkillOrder ~= 5
+				or p.bossSkillOrder ~= nil and p.bossSkillOrder ~= _SkillInheritanceCatalogLogic:GetGradeLevel(grade) then
+				log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row)
+					.. " column=grade reason=BOSS_GRADE_SOURCE_INVALID") return false
+			end
 			for _, key in ipairs({"coefficientBp","hits","targets","cooldownSec","durationSec","valueBp","intervalSec","healBp","shieldBp","thresholdBp","statusBp","statusSec"}) do
 				local value = p[key]
 				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=NUMBER_INVALID") return false end

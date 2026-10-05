@@ -37,8 +37,11 @@ class MonsterSkills(unittest.TestCase):
                 if name == 'MonsterSkillData':
                     frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
                     for row in self.rows[name]:
+                        current_grade = row['grade']
                         compatibility_owner = json.loads(row['parametersJson']).get('compatibilityVisualOf')
                         row.update(frozen.get(row['skillId'], {}))
+                        # Freeze the legacy effect, not a retired ordinary ULTIMATE classification.
+                        row['grade'] = current_grade
                         if compatibility_owner:
                             parameters = json.loads(row['parametersJson'])
                             parameters['compatibilityVisualOf'] = compatibility_owner
@@ -147,11 +150,12 @@ class MonsterSkills(unittest.TestCase):
                 ui.Filtered[1]={monster=true,sourceSkillKey=id}
                 ui:RenderMonsterDetails()
                 assert(string.find(labels['/Details'],'Lv1',1,true))
-                assert(string.find(labels['/Status'],'%',1,true) or string.find(labels['/Status'],'신규 드롭 없음',1,true))
+                assert(string.find(labels['/Status'],'%',1,true) or string.find(labels['/Status'],'신규 드롭 없음',1,true)
+                    or string.find(labels['/Status'],'획득 불가',1,true))
             end
             -- Normal boss: its own BASE row. Hidden/dimensional boss skills (2026-09-29, five per boss):
             -- the per-dungeon-grade BOSS_TIER_SKILL_STONE_CHANCE_BP column for that skill's grade.
-            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mix_golem'}
+            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_normal_mano'}
             ui.ShowDropInfo=true;ui:RenderMonsterDetails()
             assert(string.find(labels['/Details'],'기본 8% · 1권',1,true))
             -- 2026-10-03 regrade: root_crush is the hidden boss's EPIC (grade 3) skill, rift_slam the
@@ -271,30 +275,31 @@ class MonsterSkills(unittest.TestCase):
                     physicalReductionBp=physical or 2701,magicReductionBp=magical or 2303,
                     elite=true,speedPerTick=99,statusReductionBp=3000}
             end
-            catalog.ApplyEliteDebuff=function() end
             catalog.ScaleMonsterByBp=function() end
             catalog.GetDungeonBp=function() return 10000 end
             catalog.ApplyDungeonRoleStats=function() end
             catalog.BuildThemeElementDefense=function() return {} end
         ''')
 
-    def test_elite_entry_halves_both_defenses_only_for_elite_role(self):
+    def test_elite_entry_damage_multipliers_preserve_stats_only_for_elite_role(self):
         self.install_elite_entry_encounter()
         self.runlua('''
-            assert(_CombatRuntimeCatalogLogic:GetInteger('DUNGEON_ELITE_ENTRY_ATTACK_BP')==5000)
-            assert(_CombatRuntimeCatalogLogic:GetInteger('DUNGEON_ELITE_ENTRY_DEFENSE_BP')==5000)
+            assert(_CombatRuntimeCatalogLogic:GetInteger('DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP')==5000)
+            assert(_CombatRuntimeCatalogLogic:GetInteger('DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP')==15000)
             for _,invader in ipairs({false,true}) do
                 invading=invader
                 local result=_DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
                     'DUN_LOW_FOREST','ELITE',42,1,'FOREST','',invader)
                 local elite,normal=result.monsters[1],result.monsters[2]
-                assert(elite.attack==50 and elite.magic==40)
-                assert(elite.physicalReductionBp==1350 and elite.magicReductionBp==1151)
-                assert(elite.defense==6 and elite.resist==7)
+                assert(elite.attack==101 and elite.magic==81)
+                assert(elite.physicalReductionBp==2701 and elite.magicReductionBp==2303)
+                assert(elite.defense==13 and elite.resist==15)
+                assert(elite.entryDamageDoneBp==5000 and elite.entryDamageTakenBp==15000)
                 assert(elite.maxHp==333 and elite.speedPerTick==99 and elite.statusReductionBp==3000)
                 assert(normal.attack==101 and normal.magic==81)
                 assert(normal.physicalReductionBp==2701 and normal.magicReductionBp==2303)
                 assert(normal.defense==13 and normal.resist==15)
+                assert(normal.entryDamageDoneBp==nil and normal.entryDamageTakenBp==nil)
             end
             for _,role in ipairs({'MONSTER','BOSS','HIDDEN_BOSS','DIMENSIONAL_BOSS'}) do
                 local result=_DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
@@ -560,6 +565,7 @@ class MonsterSkills(unittest.TestCase):
         self.load_drop_catalog()
         rates = {'NORMAL': 200, 'ELITE': 200, 'BOSS': 800}
         monsters = {r['monsterId']:r for r in self.rows['MonsterFullData']}
+        skills = {r['skillId']:r for r in SKILL_ROWS}
         books = [r for r in self.rows['MonsterDropData'] if r['itemKind']=='SKILL_STONE']
         base = [r for r in books if r['dropContext']=='BASE']
         named_bosses = {r['monsterId'] for r in SKILL_ROWS
@@ -574,7 +580,9 @@ class MonsterSkills(unittest.TestCase):
             self.assertEqual(row['itemTemplateId'], 'skill_stone.skill_monster_'+row['monsterId'])
             if row['dropContext']=='BASE':
                 monster = monsters[row['monsterId']]
-                self.assertEqual(int(row['chanceBp']), rates[monster['monsterKind']], row['monsterId'])
+                skill = skills[row['itemTemplateId'][len('skill_stone.'):]]
+                rate = 0 if skill['acquisitionEnabled'] == 'false' else rates[monster['monsterKind']]
+                self.assertEqual(int(row['chanceBp']), rate, row['monsterId'])
                 self.assertEqual((row['minQuantity'],row['maxQuantity'],row['minGradeOrder']), ('1','1','1'))
 
     def test_drop_catalog_rejects_wrong_monsters_book(self):
@@ -940,7 +948,8 @@ class MonsterV2Mastery(unittest.TestCase):
                'skill_monster_boss_dimensional_ruins__death_pulse']
         parameters = {}
         for skill_id in ids:
-            self.assertEqual(rows[skill_id]['acquisitionEnabled'], 'true')
+            # A reserve representative is still executable/scalable by its existing owner.
+            self.assertEqual(rows[skill_id]['acquisitionEnabled'], 'false' if skill_id == 'skill_monster_boss_dimensional_forest' else 'true')
             self.assertEqual(rows[skill_id]['kind'], 'ACTIVE')
             parameters[skill_id] = json.loads(rows[skill_id]['parametersJson'])
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SkillMasteryRuleData.csv').open(
@@ -1030,6 +1039,13 @@ class MonsterV2Mastery(unittest.TestCase):
 
     def test_level_one_fixed_fields_and_unrelated_operations_stay_authored(self):
         self.h.lua.execute('''
+            local function same(a,b)
+                if type(a)~=type(b) then return false end
+                if type(a)~='table' then return a==b end
+                for key,value in pairs(a) do if not same(value,b[key]) then return false end end
+                for key,_ in pairs(b) do if a[key]==nil then return false end end
+                return true
+            end
             local node={kind='MONSTER_STRIKE',parameters={coefficientBp=1000,v2={coefficientBp=1000,
                 hits=3,targets=2,secondaryBp=5000,ops={
                     {op='SHIELD',hpBp=1000,sec=4,capAttackBp=2000},
@@ -1045,8 +1061,8 @@ class MonsterV2Mastery(unittest.TestCase):
             assert(grown.parameters.coefficientBp==1360 and grown.parameters.v2.coefficientBp==1360)
             local ops=grown.parameters.v2.ops
             assert(ops[1].hpBp==1360 and ops[1].sec==4 and ops[1].capAttackBp==2000)
-            assert(_HttpService:JSONEncode(ops[2])==_HttpService:JSONEncode(node.parameters.v2.ops[2]))
-            assert(_HttpService:JSONEncode(ops[3])==_HttpService:JSONEncode(node.parameters.v2.ops[3]))
+            assert(same(ops[2],node.parameters.v2.ops[2]))
+            assert(same(ops[3],node.parameters.v2.ops[3]))
             assert(ops[4].count==3 and ops[4].interval==1 and ops[4].maxStacks==4)
             assert(ops[4].actions[1].bp==5440 and ops[4].actions[1].element=='FIRE')
             assert(ops[4].actions[2].hpBp==1360 and ops[4].actions[2].targets==2 and ops[4].actions[2].radius==3)

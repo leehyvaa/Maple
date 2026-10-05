@@ -87,6 +87,9 @@ script CombatFormulaLogic extends Logic
 			amount = self:MulBp(amount,
 				effect.forcedCriticalBp or attacker.criticalDamageBp or _CombatDefinitionRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
 		end
+		-- Permanent encounter damage debuffs multiply the complete hit, including flat and periodic damage.
+		amount = self:MulBp(amount, attacker.entryDamageDoneBp or basisPoints)
+		amount = self:MulBp(amount, defender.entryDamageTakenBp or basisPoints)
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
 	end
 
