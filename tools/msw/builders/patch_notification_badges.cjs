@@ -22,11 +22,12 @@ const DOTS = {
 const builder = UIBuilder.read(FILE);
 
 for (const target of Object.values(DOTS)) {
+  const headerBadge = target === DOTS.MailBadgeRoot || target === DOTS.EventBadgeRoot;
   if (builder.hasComponent(target, 'MOD.Core.SpriteGUIRendererComponent')) {
     builder.removeComponent(target, 'MOD.Core.SpriteGUIRendererComponent');
   }
   builder.polygon(target, {
-    anchor: 'top-right', pivot: [0.5, 0.5], pos: [-8, -8], rect_size: [DOT_SIZE, DOT_SIZE],
+    anchor: 'top-right', pivot: [0.5, 0.5], pos: headerBadge ? [-14, -30] : [-8, -8], rect_size: [DOT_SIZE, DOT_SIZE],
     points: DOT_POINTS, color: DOT_COLOR, enable: false,
   });
   if (builder.hasComponent(target, 'MOD.Core.TextGUIRendererComponent')) {

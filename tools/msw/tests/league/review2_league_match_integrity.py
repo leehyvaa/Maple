@@ -40,10 +40,13 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 "SettleMatch",
                 "ApplyMatchSettlement",
                 "ResolveProfile",
+                "PreserveClaimedRunBeforeDispatch",
             },
         )
         cls.harness.load_class("PlayerLeagueComponent")
-        cls.harness.load_class("LeagueRewardChestDomainLogic", {"HasUnopenedChest"})
+        cls.harness.load_class("LeagueRewardChestDomainLogic",
+                               {"FailLoad", "EnsureLoaded", "GetSlotCount", "Roll", "HasUnopenedChest"})
+        cls.lua.execute("productionChestRoll = _LeagueRewardChestDomainLogic.Roll")
         cls.harness.load_class("DiamondLeagueRegistrationLogic", {"FlushPublication"})
         cls.harness.load_class("PendingJobComponent", {"ProjectAutoJobForClient"})
         cls.harness.load_class("PlayerRunStateComponent", {"CommitRunClaim", "RestorePayload"})
@@ -94,8 +97,10 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             }
             _LeaguePromotionDomainLogic = { ResolveCompletionIfDue = function() return {ok=true, code='IN_PROGRESS'} end }
 
-            -- This suite isolates legacy settlement/ACK persistence, without chest or season grants.
-            _LeagueRewardChestDomainLogic.Roll = function() return nil end
+            -- Existing ACK tests use an already-picked chest; they isolate settlement persistence.
+            _LeagueRewardChestDomainLogic.Roll = function() return {grantOperationId='league-chest:test',
+                pickedSlot=1, slots={{slot=1,itemId='gold',amount=1},
+                    {slot=2,itemId='gold',amount=2}, {slot=3,itemId='gold',amount=3}}} end
             _LeagueApplicationSupportLogic.Deliver=function() return {} end
             resources = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
             inventory = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
@@ -149,6 +154,115 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             -- SettleMatch/ApplyMatchSettlement now live in the support logic; stub its profile
             -- resolution (domains are wired per-test alongside the app-logic override).
             _LeagueApplicationSupportLogic.ResolveProfile = function() return {} end
+            """
+        )
+
+    def test_chest_roll_failure_keeps_played_match_retryable(self):
+        self.lua.execute(
+            """
+            hydrateLeague({pendingMatch={active=true, progressMode='AUTO', phase='REGULAR',
+                roundIndex=1, clientActionId='entry-1'}})
+            local domains = {league=league, resources=resources, inventory=inventory}
+            local beforeLeague, beforeResources = league.PayloadJson, resources.PayloadJson
+            _GameDataRepositoryLogic = {GetTable=function() return nil end}
+            _LeagueRewardChestDomainLogic.IsReady = false
+            _LeagueRewardChestDomainLogic.Roll = productionChestRoll
+            local failed = _LeagueApplicationSupportLogic:ApplyMatchSettlement(domains, league:GetData(),
+                'job-1', {}, 'settle-1')
+            local unchanged = league:GetData()
+            assert(not failed.ok and failed.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
+            assert(_LeagueRewardChestDomainLogic.LastErrorCode == 'LEAGUE_REWARD_CHEST_DATASET_MISSING')
+            assert(league.PayloadJson == beforeLeague and resources.PayloadJson == beforeResources
+                and #writes == 0, 'failed chest roll changed a saved domain')
+            assert(unchanged.pendingMatch.active and not unchanged.pendingSettlement.active
+                and unchanged.season.currentRound == 1 and unchanged.lastSettledRunId == nil,
+                'failed chest roll consumed the entry, scored a round, or wrote a receipt')
+
+            -- A declared but invalid zero-slot rule is also an error, not an authored no-reward match.
+            _LeagueRewardChestDomainLogic.IsReady = true
+            _LeagueRewardChestDomainLogic.CachedRewards = {{rewardId='GOLD_1',itemId='gold',amount=1,weight=1}}
+            _LeagueRewardChestDomainLogic.CachedTotalWeight = 1
+            _LeagueCatalogLogic.GetRuleInteger = function(self, key)
+                if key == 'REWARD_CHEST_COUNT' then return 0 end
+                return 1
+            end
+            local invalidCount = _LeagueApplicationSupportLogic:ApplyMatchSettlement(domains,
+                league:GetData(), 'job-1', {}, 'settle-1')
+            assert(not invalidCount.ok and league.PayloadJson == beforeLeague
+                and league:GetData().pendingMatch.active and #writes == 0)
+
+            local rollCount = 0
+            _LeagueRewardChestDomainLogic.Roll = function()
+                rollCount = rollCount + 1
+                return {grantOperationId='league-chest:retry', pickedSlot=0, slots={
+                    {slot=1,itemId='gold',amount=1}, {slot=2,itemId='gold',amount=2},
+                    {slot=3,itemId='gold',amount=3}}}
+            end
+            local retried = _LeagueApplicationSupportLogic:ApplyMatchSettlement(domains, league:GetData(),
+                'job-1', {}, 'settle-1')
+            local saved = league:GetData()
+            assert(retried.ok and rollCount == 1 and saved.season.currentRound == 2)
+            assert(not saved.pendingMatch.active and saved.pendingSettlement.active
+                and #saved.pendingSettlement.rewardChest.slots == 3
+                and _LeagueRewardChestDomainLogic:HasUnopenedChest(saved.pendingSettlement),
+                'retry did not freeze one playable chest before ACK')
+            assert(resources.PayloadJson == beforeResources and #writes == 0,
+                'league settlement unexpectedly changed the wallet or committed an ACK')
+            """
+        )
+
+    def test_explicit_forfeit_still_settles_without_rolling_a_chest(self):
+        self.lua.execute(
+            """
+            hydrateLeague({pendingMatch={active=true, progressMode='MANUAL', phase='REGULAR',
+                roundIndex=1, clientActionId='entry-forfeit'}})
+            _LeagueSeasonDomainLogic.ApplyForfeitRegularRound = _LeagueSeasonDomainLogic.ApplyRegularRound
+            _LeagueRewardChestDomainLogic.Roll = function() error('forfeit must not roll') end
+            local settled = _LeagueApplicationSupportLogic:ApplyMatchSettlement({league=league},
+                league:GetData(), 'forfeit:entry-forfeit', {forfeited=true}, 'forfeit:entry-forfeit')
+            local data = league:GetData()
+            assert(settled.ok and data.season.currentRound == 2 and data.pendingSettlement.active)
+            assert(data.pendingSettlement.rewardChest == nil
+                and not _LeagueRewardChestDomainLogic:HasUnopenedChest(data.pendingSettlement))
+            """
+        )
+
+    def test_claimed_dispatch_keeps_retryable_chest_failure_out_of_forfeit(self):
+        self.lua.execute(
+            """
+            hydrateLeague({pendingMatch={active=true, progressMode='MANUAL',
+                clientActionId='entry-1'}})
+            local claimed = {state='CLAIMED', lastActionId='claim-1',
+                run={runId='run-1', startActionId='entry-1-run'}}
+            local runState = {GetData=function() return claimed end}
+            local preserveOwner = {GetComponent=function(self, name)
+                return ({['script.PlayerRunStateComponent']=runState,
+                    ['script.PlayerLeagueComponent']=league})[name]
+            end}
+            local before = league.PayloadJson
+            local settleOriginal = _LeagueApplicationSupportLogic.SettleMatch
+            local forfeitOriginal = _LeagueApplicationSupportLogic.ForfeitMatch
+            local forfeits = 0
+            _LeagueApplicationSupportLogic.SettleMatch = function()
+                return {ok=false, code='LEAGUE_REWARD_CHEST_UNAVAILABLE'}
+            end
+            _LeagueApplicationSupportLogic.ForfeitMatch = function()
+                forfeits = forfeits + 1
+                return {ok=true}
+            end
+            local retryable = _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(preserveOwner)
+            assert(not retryable.ok and retryable.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
+            assert(forfeits == 0 and league.PayloadJson == before
+                and league:GetData().pendingMatch.active,
+                'retryable catalog failure was changed into a scoreless forfeit')
+
+            _LeagueApplicationSupportLogic.SettleMatch = function()
+                return {ok=false, code='LEAGUE_MATCH_RUN_MISMATCH'}
+            end
+            local lost = _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(preserveOwner)
+            assert(lost.ok and forfeits == 1, 'unrecoverable runtime no longer takes the prior forfeit path')
+            _LeagueApplicationSupportLogic.SettleMatch = settleOriginal
+            _LeagueApplicationSupportLogic.ForfeitMatch = forfeitOriginal
             """
         )
 
@@ -340,7 +454,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             -- ResumeAll completes this same persisted settlement before CommitRunClaim runs.
             local settlement = {state='COMPLETE', cargo={gold=0}, reportFacts={}}
             local claimedRun = {state='FINISHED_UNCLAIMED', runId='run-league', dungeonId='D-LEAGUE', squadId='squad-league',
-                startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}
+                startActionId='league-entry-run', memberIds={'C1','C2','C3'}, rewardMode='STANDARD', settlement=settlement}
             local claimOwner = setmetatable({
                 EncodeData=function(self, data) return _HttpService:JSONEncode(data) end,
                 Success=function() return {ok=true} end
@@ -391,7 +505,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             local settlement = {state='COMPLETE', cargo={gold=0}, reportFacts={}}
             claimOwner:CommitRunClaim({state='FINISHED_UNCLAIMED', version=1, run={
                 state='FINISHED_UNCLAIMED', runId='run-league', dungeonId='D-LEAGUE',
-                squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}},
+                squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}, rewardMode='STANDARD', settlement=settlement}},
                 'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
             local domains = {league=league, resources=resources, inventory=inventory, runState={GetData=function() return claimedState end,

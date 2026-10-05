@@ -29,8 +29,12 @@ def boot():
     harness.load_class("HiddenBossAltarDomainLogic", {"AdvanceSummon"})
     harness.lua.execute("""
         -- This fixture supplies routes explicitly; the separately tested NPC AI has no work by default.
-        _ManualExplorationSimulationDomainLogic = { SupportAdvanceNpcPartyStep = function()
-            return { ok = false, code = 'NO_TEST_ROUTE' }
+        -- The clock now propagates NPC step failures (acc09be9), so the default stands in for the
+        -- real AI's minimal successful command: an in-place WAIT that spends one ready gauge.
+        _ManualExplorationSimulationDomainLogic = { SupportAdvanceNpcPartyStep = function(self, runIn, npc)
+            local ready = _ExplorationRuleCatalogLogic:GetInteger('MANUAL_ACTION_GAUGE_READY')
+            npc.actionGauge = math.max(0, (npc.actionGauge or 0) - ready)
+            return { ok = true, code = 'NO_TEST_ROUTE' }
         end }
         function party(id, nodeId)
             return { partyId = id, nodeId = nodeId or 'N1', state = 'ACTIVE', bossEngaged = false,
@@ -236,9 +240,13 @@ class SharedBossClockAndRewardRegression(unittest.TestCase):
                 if key == "MANUAL_ACTION_GAUGE_READY" then return 100 end
                 return authoredExplorationRules[key]
             end }
-            _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function() return {} end }
+            -- Movement-gauge isolation: quake expiry is covered by the dedicated clock fixture.
+            _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function() return {} end,
+                UpdateEarthquake = function() end }
             _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
-            _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,  ExpireMobility = function() end }
+            -- These runs have no event effects; keep the tick interface explicit.
+            _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,
+                ExpireMobility = function() end, ExpireEventEffects = function() end }
             _DimensionalInvasionDomainLogic = { Advance = function() return { ok = true } end }
             run = makeRun()
             run.partyOrder = {}
@@ -450,6 +458,7 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
     def test_auto_boss_uses_the_shared_clock_and_keeps_combat_identity(self):
         self.harness.load_class("AutoExplorationCombatLogic", {"ResolveSharedAutoBoss"})
         self.lua.execute("""
+            _ExplorationRunQueryLogic={GetBossNodeId=function() return '' end}
             run = makeRun()
             run.parties.P01.snapshots = {}
             _HeadlessCombatLogic = { AdvanceBattleTo = function(self, state, target)
@@ -590,9 +599,13 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
             _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function()
                 clocks = (clocks or 0) + 1
                 return {}
-            end }
+            end,
+                -- Movement-gauge isolation; this fixture does not exercise earthquake expiry.
+                UpdateEarthquake = function() end }
             _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
-            _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,  ExpireMobility = function() end }
+            -- These runs have no event effects; keep the tick interface explicit.
+            _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,
+                ExpireMobility = function() end, ExpireEventEffects = function() end }
             _DimensionalInvasionDomainLogic = { Advance = function() return { ok = true } end }
             run = makeRun()
             run.partyOrder = {}

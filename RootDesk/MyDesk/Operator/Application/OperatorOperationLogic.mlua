@@ -122,8 +122,13 @@ script OperatorOperationLogic extends Logic
 	method table Resume(string userId, string operationId)
 		-- Resume an approved job; uncertain effects are reconciled from receipts only.
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
+		if not access.ok then
+			return { ok = false, code = access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
+		end
 		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not job.ok then return job end
+		if not job.missing and job.data.action == "RESET_ACCOUNT" then return _OperatorAccountResetLogic:Status(userId, operationId) end
 		if job.missing then
 			local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 			if not actor.ok then return { ok = false, code = "AUDIT_RESULT_PENDING", operationId = operationId } end
@@ -166,13 +171,6 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Commit(string userId, table request)
-		local preview = self.Previews[request.previewId or ""]
-		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
-			local stored = 0
-			for key, entry in pairs(self.Previews or {}) do if key ~= nil and entry ~= nil then stored = stored + 1 end end
-			log("DE-OPS PREVIEW_MISS id=" .. tostring(request.previewId) .. " stored=" .. tostring(stored))
-			return { ok = false, code = "PREVIEW_STALE" }
-		end
 		local clientActionId = request.clientActionId or ""
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
@@ -182,8 +180,24 @@ script OperatorOperationLogic extends Logic
 		if not bound.ok then return bound end
 		if not bound.missing and (bound.value or "") ~= "" then
 			local success, data = pcall(function() return _HttpService:JSONDecode(bound.value) end)
-			if success and type(data) == "table" and data.operationId ~= nil then return self:Resume(userId, data.operationId) end
+			if success and type(data) == "table" and data.phase == "BIND" and data.clientActionId == clientActionId
+				and _OperatorAccountFieldCatalogLogic:IsOperationId(data.operationId or "") then
+				local replayPreview = self.Previews[request.previewId or ""]
+				if (data.previewId ~= nil and data.previewId ~= request.previewId)
+					or (replayPreview ~= nil and (replayPreview.actorUserId ~= userId or replayPreview.plan == nil
+						or replayPreview.plan.operationId ~= data.operationId)) then
+					return { ok = false, code = "PREVIEW_STALE" }
+				end
+				return self:Resume(userId, data.operationId)
+			end
 			log("DE-OPS PREVIEW_BIND_REJECT id=" .. tostring(request.previewId))
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local preview = self.Previews[request.previewId or ""]
+		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			local stored = 0
+			for key, entry in pairs(self.Previews or {}) do if key ~= nil and entry ~= nil then stored = stored + 1 end end
+			log("DE-OPS PREVIEW_MISS id=" .. tostring(request.previewId) .. " stored=" .. tostring(stored))
 			return { ok = false, code = "PREVIEW_STALE" }
 		end
 		local plan = preview.plan
@@ -198,7 +212,8 @@ script OperatorOperationLogic extends Logic
 		local intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", "")
 		local savedIntent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, intentKey, intent)
 		if not savedIntent.ok then return { ok = false, code = savedIntent.code or "AUDIT_UNAVAILABLE", auditState = "FAILED", nativeCode = savedIntent.nativeCode } end
-		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId, clientActionId = clientActionId })
+		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId,
+			clientActionId = clientActionId, previewId = request.previewId })
 		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
 		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
 			actorUserId = userId, actorProfileCode = actor.profileCode, targetProfileCode = plan.targetProfileCode, plan = plan,
@@ -396,9 +411,13 @@ script OperatorOperationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetOperation(string userId, string operationId)
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local allRead = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ")
+		if not allRead and not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_SELF_READ") then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
 		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not job.ok or job.missing then return { ok = false, code = job.missing and "TARGET_NOT_VERIFIED" or job.code } end
-		if job.data.actorUserId ~= userId and not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ") then
+		if job.data.actorUserId ~= userId and not allRead then
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
 		end
 		return { ok = true, code = "OK", operation = { id = job.data.id, state = job.data.state, auditState = job.data.auditState,
@@ -407,9 +426,20 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Cancel(string userId, string operationId, string reason)
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not loaded.ok or loaded.missing then return { ok = false, code = loaded.missing and "TARGET_NOT_VERIFIED" or loaded.code } end
+		if loaded.data.action == "RESET_ACCOUNT" then return _OperatorAccountResetLogic:Cancel(userId, operationId, reason) end
 		if loaded.data.actorUserId ~= userId then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local assets = loaded.data.plan and loaded.data.plan.assets
+		if type(assets) ~= "table" or #assets == 0 then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		for _, asset in ipairs(assets) do
+			if type(asset) ~= "table" then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(tostring(asset.kind or ""), tostring(asset.id or ""))
+			if not policy.reclaimAllowed or not _OperatorAuthorizationLogic:HasCapability(userId, policy.requiredCapability) then
+				return { ok = false, code = "OPERATOR_FORBIDDEN" }
+			end
+		end
 		if loaded.data.state ~= "READY" and loaded.data.state ~= "WAITING_TARGET" then
 			return { ok = true, code = loaded.data.state == "COMPLETED" and "OPERATION_ALREADY_APPLIED" or "OPERATION_OUTCOME_UNKNOWN",
 				effectState = loaded.data.state }
@@ -524,17 +554,20 @@ script OperatorOperationLogic extends Logic
 			-- Storage waits cannot retain a revoked authorization.
 			gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
 			if not gate.ok then return gate end
-			return self:ApplyRestore(owner, operationId, actor.profileCode, sourceReceipt.data.changes)
+			return self:ApplyRestore(owner, operationId, actor.profileCode, sourceReceipt.data.changes, userId)
 		end)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyRestore(Entity owner, string operationId, string actorProfileCode, table changes)
+	method table ApplyRestore(Entity owner, string operationId, string actorProfileCode, table changes, string userId)
 		-- Reinserts the audited snapshot. An instance that is already present stops the whole correction.
 		-- Recheck inside account serialization: another queued retry may have committed while this one waited.
 		local existing = self:ReadEffectReceipt(owner.PlayerComponent.ProfileCode, operationId, "RESTORE", actorProfileCode)
 		if not existing.ok then return existing end
 		if not existing.missing then return self:FinishRestore(actorProfileCode, operationId, true) end
+		-- The final receipt read may yield after the caller authorization check.
+		local gate = self:RequireReclaim(userId, changes)
+		if not gate.ok then return gate end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if resources == nil or inventory == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
@@ -546,6 +579,9 @@ script OperatorOperationLogic extends Logic
 			if change.kind == "EQUIPMENT" then
 				if type(change.snapshot) ~= "table" or type(inventoryData.items) ~= "table" or inventoryData.items[change.id] ~= nil then
 					return { ok = false, code = "ASSET_NOT_FOUND" }
+				end
+				if inventory:EquipmentItemCount(inventoryData) >= (tonumber(inventoryData.capacity) or 0) then
+					return { ok = false, code = "INVENTORY_FULL" }
 				end
 				local safe = _MasterDataValueLogic:CopyJsonSafe(change.snapshot)
 				local copied, copy = pcall(function() return _HttpService:JSONDecode(_HttpService:JSONEncode(safe)) end)
@@ -563,7 +599,8 @@ script OperatorOperationLogic extends Logic
 					local credited = _DimensionCrystalSplitLogic:CreditGraded(resourceData, change.id, change.quantity or 0)
 					if not credited.ok then return { ok = false, code = credited.code } end
 				else
-					resourceData.wallet[change.id] = (resourceData.wallet[change.id] or 0) + (change.quantity or 0)
+					local walletId = _PaidRandomConsumablePolicyLogic:StorageId(change.id)
+					resourceData.wallet[walletId] = (resourceData.wallet[walletId] or 0) + (change.quantity or 0)
 				end
 				touchedResources = true
 			elseif change.kind == "STACKABLE" then
@@ -684,7 +721,17 @@ script OperatorOperationLogic extends Logic
 		if not own and not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
-		return _OperatorAccountAuditStorageLogic:ReadOperation(actor.profileCode, operationId)
+		local result = _OperatorAccountAuditStorageLogic:ReadOperation(actor.profileCode, operationId)
+		-- Phase reads may yield while the actor loses authority to inspect this ledger.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
+		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
+			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
+		local capabilities = access.entry.capabilities
+		if capabilities.ALL ~= true and capabilities.OPERATOR_AUDIT_SELF_READ ~= true
+			and capabilities.OPERATOR_AUDIT_ALL_READ ~= true then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -701,7 +748,17 @@ script OperatorOperationLogic extends Logic
 			if not _OperatorInspectionPolicyLogic:IsProfileCode(request.actorProfileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 			profileCode = request.actorProfileCode
 		end
-		return _OperatorAccountAuditStorageLogic:List(profileCode, request)
+		local result = _OperatorAccountAuditStorageLogic:List(profileCode, request)
+		-- Native page reads may yield while this actor loses self or all-audit authority.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
+		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
+			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
+		local capabilities = access.entry.capabilities
+		if capabilities.ALL ~= true and capabilities.OPERATOR_AUDIT_ALL_READ ~= true
+			and (profileCode ~= actor.profileCode or capabilities.OPERATOR_AUDIT_SELF_READ ~= true) then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

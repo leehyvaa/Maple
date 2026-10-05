@@ -1,0 +1,70 @@
+@Logic
+script ExplorationEquipmentReservationDomainLogic extends Logic
+	property table Views = {}
+	@ExecSpace("ServerOnly")
+	method void Attach(string entityId, string kind, table records)
+		-- Observe the existing game-run table by engine entity identity; retain its original mutable ownership.
+		if entityId == nil or entityId == "" then return end
+		self.Views[entityId] = self.Views[entityId] or {}
+		self.Views[entityId][kind] = records
+	end
+	@ExecSpace("ServerOnly")
+	method void Detach(string entityId, string kind)
+		-- Entity teardown releases this read-only observation without touching a platform session or game run.
+		local view = self.Views[entityId or ""]
+		if view == nil then return end
+		view[kind] = nil
+		if next(view) == nil then self.Views[entityId] = nil end
+	end
+	@ExecSpace("ServerOnly")
+	method table GetViews(string entityId)
+		-- A manual run owner must have hydrated before dispatch equipment may be admitted.
+		local view = self.Views[entityId or ""]
+		return view ~= nil and type(view.MANUAL) == "table" and view or nil
+	end
+	@ExecSpace("ServerOnly")
+	method boolean Blocks(table reservation, string itemInstanceId, string targetCharacterId)
+		-- The same member may retain its loadout; a different member cannot take another active run's item.
+		if type(reservation) ~= "table" or type(reservation.memberIds) ~= "table"
+			or type(reservation.itemIdsByMember) ~= "table" then return false end
+		for _, memberId in ipairs(reservation.memberIds) do
+			if memberId == targetCharacterId then return false end
+		end
+		for _, memberId in ipairs(reservation.memberIds) do
+			for _, reservedId in ipairs(reservation.itemIdsByMember[memberId] or {}) do
+				if reservedId == itemInstanceId then return true end
+			end
+		end
+		return false
+	end
+	@ExecSpace("ServerOnly")
+	method table Check(string entityId, string itemInstanceId, string targetCharacterId)
+		-- Account serialization remains at ingress; this query only reads the original manual/auto tables.
+		if type(itemInstanceId) ~= "string" or itemInstanceId == ""
+			or type(targetCharacterId) ~= "string" or targetCharacterId == "" then
+			return { ok = false, code = "RESERVATION_QUERY_INVALID" }
+		end
+		local view = self:GetViews(entityId)
+		if view == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		for _, record in pairs(view.MANUAL) do
+			local data = record.data
+			local active = type(data) == "table" and (data.state == "ACTIVE"
+				or data.state == "ACTIVE_WAITING_INPUT" or data.state == "FINISHED_UNCLAIMED")
+			if active and self:Blocks(record.equipmentReservation, itemInstanceId, targetCharacterId) then
+				return { ok = false, code = "EQUIPMENT_RESERVED_FOR_EXPLORATION" }
+			end
+		end
+		for _, record in pairs(view.AUTO or {}) do
+			if type(record.job) == "table" and (record.job.state == "RUNNING" or record.job.state == "CLAIMABLE")
+				and self:Blocks(record.equipmentReservation, itemInstanceId, targetCharacterId) then
+				return { ok = false, code = "EQUIPMENT_RESERVED_FOR_EXPLORATION" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Observations cannot survive a world teardown.
+		self.Views = {}
+	end
+end

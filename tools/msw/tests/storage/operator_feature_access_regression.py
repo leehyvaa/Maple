@@ -32,6 +32,8 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             Environment.IsPublishedPlay=function()return published end
             Environment.IsMakerPlay=function()return maker end
             _OperationalFlagLogic.IsFeatureEnabled=function(_,id)return flags[id]==true end
+            flagVerified=true; rosterUnavailable=false; rosterReads=0
+            _OperationalFlagLogic.IsSnapshotVerified=function()return flagVerified end
             _DataService={GetTable=function(_,name)
                 assert(name=='CommandDefinitionData')
                 return {GetRowCount=function()return #CommandDefinitionData end,
@@ -48,6 +50,12 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             end,Load=function(_,user,profile)
                 local entry=entries[profile]
                 return entry and entry.enabled==true and entry or nil
+            end,Resolve=function(_,user,profile)
+                rosterReads=rosterReads+1
+                if rosterUnavailable then return {ok=false,code='OPERATOR_AUTH_UNAVAILABLE'} end
+                local entry=entries[profile]
+                if not entry or entry.enabled~=true then return {ok=false,code='FORBIDDEN'} end
+                return {ok=true,code='OK',entry=entry}
             end}
             _OperatorAuditStorageLogic={Record=function(_,user,action)
                 table.insert(audits,action); return {ok=true,recordId='audit'}
@@ -66,6 +74,24 @@ class OperatorFeatureAccessTests(unittest.TestCase):
                 intervalSeconds=tonumber(row.intervalSeconds),showSeconds=tonumber(row.showSeconds)} end
             _LiveOpsRuntimeCatalogSupportLogic={EnsureLoaded=function()return true end,Revision=1,Messages=messages}
             function notice(user)return command:ExecuteStructured(user,{actionId='notice',fields={message='Operator notice'}})end
+        ''')
+
+    def test_bootstrap_read_is_reused_only_within_one_authorization(self):
+        self.lua.globals()['_OperatorRosterStorageLogic'] = self.h.load_class('OperatorRosterStorageLogic', only={'ResolveDocument','IsActiveEntry'})
+        self.lua.execute('''
+            local reads=0
+            local profile=_OperatorAuthorizationLogic.BootstrapOwnerProfileCode
+            local doc={ok=true,missing=false,data={entries={}}}
+            doc.data.entries[profile]={enabled=true,roles={SECURITY_ADMIN=true}}
+            _OperatorRosterStorageLogic.EnsureBootstrap=function()
+                reads=reads+1; return {ok=true,document=doc}
+            end
+            _OperatorRosterStorageLogic.Resolve=function()error('duplicate native roster read')end
+            assert(_OperatorAuthorizationLogic:ResolveCapability('creator','ACCOUNT_RESET').ok)
+            assert(reads==1)
+            doc.data.entries[profile].enabled=false
+            assert(_OperatorAuthorizationLogic:ResolveCapability('creator','ACCOUNT_RESET').code=='FORBIDDEN')
+            assert(reads==2,'the next request must read fresh authority')
         ''')
 
     def test_workspace_on_console_off_is_operator_only(self):
@@ -123,6 +149,46 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             assert(notice('operator').code=='FEATURE_DISABLED'); assert(#notices==0)
         ''')
 
+    def test_attempt_audit_authority_downgrade_prevents_privileged_handlers(self):
+        self.lua.execute('''
+            local effects=0
+            _OperationalFlagLogic.SetValue=function()effects=effects+1;return true end
+            _GlobalMailCampaignLogic={
+                Register=function()effects=effects+1;return {ok=true,code='OK'}end,
+                Revoke=function()effects=effects+1;return {ok=true,code='OK'}end}
+            _OperatorAuditStorageLogic.Record=function(_,user,action)
+                assert(user=='operator');table.insert(audits,action)
+                if action=='COMMAND_ATTEMPT' then entries['operator-profile'].roles={READ=true} end
+                return {ok=true,recordId='audit'}
+            end
+            for _,tokens in ipairs({{'notice','notice'}, {'flag','GENERAL_MAIL_ENABLED','false'},
+                {'mailglobal','template','campaign'}, {'mailrevoke','campaign'}}) do
+                entries['operator-profile'].roles={OPERATIONS=true};audits={}
+                local result=command:ExecuteAuthorizedTokens('operator',tokens,false)
+                assert(not result.ok and result.code=='CAPABILITY_FORBIDDEN' and result.auditState=='COMMITTED')
+                assert(#audits==2 and audits[1]=='COMMAND_ATTEMPT' and audits[2]=='COMMAND_RESULT')
+                assert(effects==0 and #notices==0,tokens[1])
+                assert(command:CanOpenAdmin('operator'),'ordinary read authority must survive the downgrade')
+            end
+            _OperatorAuditStorageLogic.Record=function(_,user,action)
+                table.insert(audits,action);return {ok=true,recordId='audit'}
+            end
+            entries['operator-profile'].roles={OPERATIONS=true}
+            assert(notice('operator').ok and #notices==1)
+        ''')
+
+    def test_attempt_audit_actor_departure_prevents_notice(self):
+        self.lua.execute('''
+            _OperatorAuditStorageLogic.Record=function(_,user,action)
+                table.insert(audits,action)
+                if action=='COMMAND_ATTEMPT' then players.operator=nil end
+                return {ok=true,recordId='audit'}
+            end
+            local result=notice('operator')
+            assert(not result.ok and result.code=='CAPABILITY_FORBIDDEN' and #notices==0)
+            assert(#audits==2 and audits[2]=='COMMAND_RESULT')
+        ''')
+
     def test_client_operator_access_is_separate_from_public_flags(self):
         self.lua.execute('''
             local client=_FeatureClientLogic
@@ -162,7 +228,8 @@ class OperatorFeatureAccessTests(unittest.TestCase):
     def test_server_feature_response_contains_only_this_accounts_access(self):
         self.h.load_class('GameRequestBridgeLiveOpsLogic', {'GetPriority2Features', 'EncodeObject'})
         self.lua.execute('''
-            _OperationalFlagBridgeValidatorLogic={BuildClientSnapshot=function()return {GENERAL_MAIL_ENABLED=true}end}
+            _OperationalFlagBridgeValidatorLogic={BuildClientSnapshot=function()return {GENERAL_MAIL_ENABLED=true}end,
+                IsSnapshotVerified=function()return flagVerified end}
             _GameRequestBridgeSupportLogic.DispatchRead=function(_,bridge,kind,user,id,invoke)
                 wire=_HttpService:JSONDecode(invoke().payloadJson)
             end
@@ -184,6 +251,45 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             now=2000; scheduler:OnUpdate(1)
             assert(#notices==1 and notices[1].id=='registered' and notices[1].seconds==8)
             now=5000; scheduler:OnUpdate(1); assert(#notices==1)
+        ''')
+
+    def test_transient_reads_preserve_menu_but_revocation_hides_it(self):
+        self.lua.execute('''
+            local c=_FeatureClientLogic
+            c:ApplyAccessSnapshot({verified=true,operatorAccessVerified=true,adminAuthorized=true})
+            rosterUnavailable=true
+            local access=command:GetAccessSnapshot('operator')
+            assert(not access.verified)
+            c:ApplyAccessSnapshot({verified=true,operatorAccessVerified=access.verified,adminAuthorized=access.adminAuthorized})
+            assert(c.AdminAuthorized, 'transient read hid an established menu')
+            assert(command:GetAuthorizedCandidates('operator','').code=='OPERATOR_AUTH_UNAVAILABLE')
+            rosterUnavailable=false; entries['operator-profile'].enabled=false
+            access=command:GetAccessSnapshot('operator')
+            assert(access.verified and not access.adminAuthorized)
+            c:ApplyAccessSnapshot({verified=true,operatorAccessVerified=true,adminAuthorized=false})
+            assert(not c.AdminAuthorized)
+            flagVerified=false
+            assert(not command:GetAccessSnapshot('operator').verified)
+            assert(command:GetAuthorizedCandidates('operator','').code=='OPERATOR_AUTH_UNAVAILABLE')
+        ''')
+
+    def test_own_roles_come_from_roster_and_catalog_reads_are_bounded(self):
+        self.h.load_class('GameRequestBridgeOperatorLogic', {'EncodePayload','EncodeOwnRole','EncodeCandidates','EncodeCandidate','EncodeAdminArray'})
+        self.h.load_class('GameRequestBridgeSupportLogic', {'JsonNumber','JsonString','JsonBoolean','JsonStringArray'})
+        self.lua.execute('''
+            entries['operator-profile'].roles={SECURITY_ADMIN=true,OPERATIONS=true}
+            rosterReads=0
+            local result=command:GetAuthorizedCandidates('operator','')
+            assert(result.ok and result.admin.ownRole.verified)
+            assert(result.admin.ownRole.roles[1]=='SECURITY_ADMIN' and result.admin.ownRole.roles[2]=='OPERATIONS')
+            local wire=_HttpService:JSONDecode(_GameRequestBridgeOperatorLogic:EncodePayload(result))
+            assert(wire.admin.ownRole.verified and wire.admin.ownRole.roles[1]=='SECURITY_ADMIN', 'wire encoder dropped own roles')
+            assert(result.admin.ownRole.entries==nil and result.admin.ownRole.capabilities==nil)
+            assert(rosterReads==2, 'command rows caused repeated roster reads')
+            entries['operator-profile'].roles={READ=true}
+            result=command:GetAuthorizedCandidates('operator','')
+            assert(result.admin.ownRole.roles[1]=='READ' and #result.admin.ownRole.roles==1)
+            assert(not _OperatorAuthorizationLogic:HasCapability('operator','SECURITY_ADMIN'))
         ''')
 
     def prepare_console(self):
@@ -303,30 +409,33 @@ class OperatorFeatureAccessTests(unittest.TestCase):
     def test_operator_workspace_authorization_timeout_allows_fresh_entry(self):
         sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
         from operator_player_read_contract_regression import bind_handlers
-        self.h.load_class('OperationsAdminUILogic', {'Open', 'Close', 'RefreshSnapshot', 'OnUpdate', 'GetPolicy'})
+        self.h.load_class('OperationsAdminUILogic', {'Open', 'Close', 'RefreshSnapshot', 'OnUpdate', 'GetPolicy', 'AuthorizationUnavailable'})
         bind_handlers(self.h, 'OperationsAdminUILogic')
         self.lua.execute('''
             admin=_OperationsAdminUILogic; admin.ScreenRoot={Enable=false}; admin.ConfirmPopup={Enable=false}
             admin.StatusText={Text=''}; admin.GetBridge=function()return {}end; admin.Copy=function(_,key)return key end
             home=0; adminQueries=0
+            _OperatorWorkspaceViewSupportLogic={SetOwnRoleState=function()end,SetText=function()end}
+            _OperatorWorkspaceUILogic={Enter=function()end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _GameRequestBridgeFeatureLogic={RequestGetOperatorCommands=function()adminQueries=adminQueries+1 end}
-            _UIScreenStateLogic={Navigate=function(_,action)assert(action=='OPEN_PRODUCT_HOME'); home=home+1 end}
+            _UIScreenStateLogic={Navigate=function(_,action)assert(action=='OPEN_PRODUCT_HOME'); home=home+1; admin.ScreenRoot.Enable=false end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return _HttpService:JSONDecode(raw)end}
             admin:Open(); local old=admin.AuthorizationRequestId
             admin:OnUpdate(admin:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS+1)
-            assert(admin.AuthorizationRequestId=='' and home==1, 'workspace authorization stayed pending forever')
+            assert(admin.AuthorizationRequestId=='' and home==0 and admin.ScreenRoot.Enable, 'timeout closed the workspace')
             admin:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({
                 clientActionId=old,ok=true,payloadJson='{}'})})
-            assert(not admin.ScreenRoot.Enable)
+            assert(admin.ScreenRoot.Enable, 'late authorization changed the retained page')
             admin:Open(); local fresh=admin.AuthorizationRequestId
             assert(fresh~='' and fresh~=old and adminQueries==2)
             admin.AuthorizationRequestId=''; admin:RefreshSnapshot()
             admin:OnUpdate(admin:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS+1)
-            assert(admin.AuthorizationRequestId=='' and home==2 and not admin.SnapshotRefresh)
+            assert(admin.AuthorizationRequestId=='' and home==0 and not admin.SnapshotRefresh)
             admin:Open(); old=admin.AuthorizationRequestId; admin:Close()
             admin:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({
                 clientActionId=old,ok=true,payloadJson='{}'})})
-            assert(admin.AuthorizationRequestId=='' and home==3 and not admin.ScreenRoot.Enable)
+            assert(admin.AuthorizationRequestId=='' and home==1 and not admin.ScreenRoot.Enable)
         ''')
 
     def test_banner_hides_after_notice_duration(self):

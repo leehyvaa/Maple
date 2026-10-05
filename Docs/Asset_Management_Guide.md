@@ -114,7 +114,7 @@ UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상
 
 RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 수 있습니다. Maker의 아바타 아이템 정보에서 카테고리를 확인한 후 슬롯을 입력합니다. 한손·양손 무기, 상의+하의·한벌옷은 동시에 표시할 수 없습니다.
 
-무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `AvatarMotionPresenterLogic:PlayBasicAttack` → `PlayBodyActionState` → `BodyActionStateChangeEvent`(아바타 루트) 경로로 `MapleAvatarBodyActionState.Attack`을 재생하고, **장착된 avataritem에 맞는 스윙·사격·시전 동작은 MSW가 결정합니다.** 프로젝트 데이터는 무기→액션 매핑을 다시 들지 않습니다 — `attackMotionProfile` 열과 `AvatarAttackActionResolverLogic`은 제거됐고 회귀 검사가 재도입을 막습니다. 스프라이트 액션 ID를 직접 지정하는 경로는 `PlayCustomAction` → `ActionStateChangedEvent`(바디)이며 전용 스킬 연출(`SkillVisualData.coreActionCandidate`)에만 씁니다. 역할 기반(`SCOUT→shoot1` 등) fallback도 쓰지 않습니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
+무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. MSW의 `MapleAvatarBodyActionState.Attack` 프리셋은 무기와 관계없이 `alert` 루프만 재생합니다(2026-10-03 Maker 실측: 맨손·한손검·완드·양손검·창·활 모두 `alert`, 무기를 반영하는 것은 Stand/Walk의 stand1·2/walk1·2뿐). 그래서 UI 아바타 기본 공격 `AvatarMotionPresenterLogic:PlayBasicAttack`은 장착 무기 코스튬을 `ResolveEquippedWeaponType`(무기 RUID → 템플릿 → `CombatSpatialCatalogLogic:ResolveWeaponType`)으로 분류하고 `GetWeaponAttackActions`의 스프라이트 액션을 `PlayCustomAction` → `ActionStateChangedEvent`(바디) Onetime으로 재생합니다. 무기→액션 표는 이 메서드 한 곳에만 있고 CSV에 별도 열을 두지 않습니다. `attackMotionProfile` 열과 `AvatarAttackActionResolverLogic`은 계속 쓰지 않습니다. 무기 스킬은 `PlaySkillAction`으로 같은 무기 동작을, 시전형(`heal`)은 카탈로그 자세를 씁니다. 역할 기반(`SCOUT→shoot1` 등) fallback도 쓰지 않습니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
 
 ### 원본 무기·스킬 수집 자료의 사용 경계
 
@@ -390,5 +390,5 @@ node tools/msw/audit_release.cjs
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |
 | 자동 탐험 판단·경로·보상·위험 점수 | `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |
 | 부상 원인별 확률·저항·기록 제한 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv` |
-| 승급 XP 배수 | `PromotionProgressionData.csv` |
+| 승급 차수별 레벨 상한 | `PromotionProgressionData.csv` |
 | 은퇴 성장 점수·시설 포인트 | `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |

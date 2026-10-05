@@ -164,6 +164,68 @@ class OperatorExportAuthorizationTests(unittest.TestCase):
             assert(accountReads==1)
         ''')
 
+    def test_console_result_audit_wait_rechecks_account_read(self):
+        self.h.load_class('OperatorCommandLogic', {'BuildAuditTarget', 'Finish'})
+        self.lua.execute('''
+            local command={handlerId='ACCOUNT_DIRECTORY',keyword='accounts'}
+            local explorer=_OperatorDataExplorerLogic
+            explorer.Sessions.delegated={exportId='old',parts={'private-bytes'},exportExpires=1000}
+            _OperatorAuditStorageLogic={Record=function()
+                roster.entries.delegated.enabled=false
+                return {ok=true,recordId='audit-1'}
+            end}
+            local result=_OperatorCommandLogic:Finish('delegated',command,{'accounts','export','target'},
+                {ok=true,code='OK',report={data='private-bytes'}})
+            assert(not result.ok and result.code=='CAPABILITY_FORBIDDEN' and result.report==nil)
+            assert(result.auditId=='audit-1' and explorer.Sessions.delegated==nil)
+            roster.entries.delegated.enabled=true
+            assert(explorer:ExportPart('delegated','old',1).code=='EXPORT_EXPIRED')
+            _OperatorAuditStorageLogic.Record=function()
+                return {ok=true,recordId='audit-2'}
+            end
+            result=_OperatorCommandLogic:Finish('delegated',command,{'accounts','help'},
+                {ok=true,code='OK',report={data='authorized'}})
+            assert(result.ok and result.report.data=='authorized' and result.auditId=='audit-2')
+        ''')
+
+    def test_archive_revoke_during_journal_wait_prevents_document_send(self):
+        self.lua.execute('''
+            local explorer=_OperatorDataExplorerLogic
+            local session={scan={id='scan-1',offset=1,limit=1,exported=0,failed=0,
+                pages={GetCurrentPageDatas=function() return {{UserId='synthetic-other-account'}} end}},
+                pendingArchiveProfile='synthetic-other-account',exportRaw='{"kind":"synthetic-export"}'}
+            explorer.Sessions.delegated=session
+            local sends=0
+            _LiveOpsTransportStorageLogic={
+                Request=function() return {ok=true,present=false,count=0,failed=0} end,
+                Send=function() sends=sends+1 return true end}
+            _LiveOpsJournalStorageLogic={ArchivePage=function(_,profile,kind)
+                assert(profile=='synthetic-other-account')
+                if kind=='opsactivity' then roster.entries.delegated.enabled=false end
+                return {ok=true,complete=true}
+            end}
+            explorer:ArchiveAccount('delegated',session)
+            assert(sends==0 and explorer.Sessions.delegated==nil)
+        ''')
+
+    def test_archive_revoke_during_account_read_prevents_failure_send(self):
+        self.lua.execute('''
+            local explorer=_OperatorDataExplorerLogic
+            local session={scan={id='scan-2',offset=1,limit=1,exported=0,failed=0,
+                pages={GetCurrentPageDatas=function() return {{UserId='synthetic-other-account'}} end}}}
+            explorer.Sessions.delegated=session
+            local sends=0
+            _LiveOpsTransportStorageLogic={
+                Request=function() return {ok=true,present=false,count=0,failed=0} end,
+                Send=function() sends=sends+1 return true end}
+            explorer.ExportAccount=function()
+                roster.entries.delegated.enabled=false
+                return {ok=false,code='CAPABILITY_FORBIDDEN'}
+            end
+            explorer:ArchiveAccount('delegated',session)
+            assert(sends==0 and explorer.Sessions.delegated==nil)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()

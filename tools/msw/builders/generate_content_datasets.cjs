@@ -67,7 +67,7 @@ function queueMeta(name, serveronly = true) {
     Content: "",
     Usage: 0,
     UsePublish: 1,
-    UseService: 1,
+    UseService: serveronly ? 1 : 0,
     CoreVersion: expectedCoreVersion,
     StudioVersion: "0.1.0.0",
     DynamicLoading: 0,

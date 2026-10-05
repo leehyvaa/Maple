@@ -20,6 +20,8 @@ selections = {
     "MasterDataValueLogic": {"CopyValue", "Count"},
     "UniqueSkillEvolutionCatalogLogic": None,
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
+    "SkillInheritancePolicyLogic": {"BuildCandidates", "SelectCandidate"},
+    "SkillDefinitionCatalogLogic": {"GetUniqueSkill", "CanonicalUniqueSkillId"},
     "FacilityJobApplicationLogic": {"StartLifecycleJob", "StartRetirement", "StartRetirementMode", "StartRetirementWithReward", "ClaimLifecycleJob", "ClaimLifecycleJobMode", "CancelLifecycleJob", "AssignInstructor", "UnassignInstructor",
         "FinalizeUnitOfWork", "SnapshotResult", "Result"},
     "PendingJobComponent": crud | {"EnsureLifecycle", "StartLifecycleJob",
@@ -33,23 +35,24 @@ selections = {
     "CharacterMetaDomainSupportLogic": {"ClearRetiredLoyalty"},
     "GameplayFactOutboxLogic": {"StageLifecycle"},
     "FacilityLogic": {"CreateState", "NormalizeState", "StartJob", "GetJobRuleForState",
-        "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "ClaimJob", "CancelJob"},
+        "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "ClaimJob", "CancelJob", "BuildRetirementCandidate"},
     "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
     "FacilityStatePolicyLogic": None,
     "FacilityJobDomainLogic": {"GetMinimumActiveRoster", "GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
         "StartJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements", "RefreshJob", "CancelJob", "ClaimJob", "ClaimJob_HandleRetire", "CountActiveMembers"},
-    "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind"},
-    "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "BuildRetirementReward"},
+    "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "BuildRetirementCandidate"},
+    "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "BuildRetirementReward", "BuildRetirementCandidate"},
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
         "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
-        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount",
+        "ConvertLegacyLevel"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "NormalizeRetirementRewardKind", "GetRetirementGrowthRule", "GetRetirementRewardRule", "CopyValue", "ParseInteger", "LoadRetirementGrowthRule", "LoadRetirementRewardRules", "ParseEnabledRetirementRewardRow"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "NormalizeRetirementRewardKind", "GetRetirementGrowthRule", "GetRetirementRewardRule", "CopyValue", "ParseInteger", "LoadRetirementGrowthRule", "LoadRetirementRewardRules", "ParseEnabledRetirementRewardRow", "GetPromotionRule", "GetLevelCap"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
     "ResourceLedgerSupportLogic": {"Spend", "Grant", "CanAfford", "BuildOperationId", "FailWithMutated"},
@@ -89,11 +92,15 @@ power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv")
 assert power and power.powerScores is not None
 skill.PowerScores = power.powerScores
 skill.IsReady = True
-starter = rows("StarterRosterData.csv")[0]
-starter["uniqueSkillId"] = "unique_v2_vitality"
+starter = {"characterId": "char-guardian", "templateId": "starter_guardian",
+           "uniqueSkillId": "unique_v2_vitality"}
 g.starter = lua.table_from(starter)
 unique_data = dataset("UniqueSkillEvolutionData.csv")
-g._DataService = lua.table_from({"GetTable": lambda _, name: unique_data})
+catalog_data = {"UniqueSkillEvolutionData": unique_data,
+    "PromotionProgressionData": dataset("PromotionProgressionData.csv")}
+g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+manifest_minimums = {r["dataSetName"]: int(r["minRows"]) for r in rows("DataSetManifestData.csv")}
+g._DataSetManifestCatalogLogic = lua.table_from({"GetDeclaredMinimum": lambda _, name: manifest_minimums.get(name, 0)})
 g._MonsterSkillCatalogLogic = lua.table_from({"Get": lambda _, skill_id: None})
 assert g._UniqueSkillEvolutionCatalogLogic.EnsureLoaded(g._UniqueSkillEvolutionCatalogLogic)
 
@@ -106,8 +113,11 @@ assert growth.ok and rewards.ok
 life.RetirementGrowthRule = growth.retirementGrowthRule
 life.RetirementRewardRules = rewards.retirementRewardRules
 life.DefaultRetirementRewardKind = "INSTRUCTOR"
-for field in ("InjuryOutcomes", "LifecycleRule", "Promotions"):
+for field in ("InjuryOutcomes", "LifecycleRule"):
     life[field] = lua.table()
+# Retirement requires the current promotion tier's level cap on the continuous 1~50 scale.
+life.Promotions = lua.table_from({int(r["promotion"]): {"promotion": int(r["promotion"]), "levelCap": int(r["levelCap"])}
+    for r in rows("PromotionProgressionData.csv") if r["enabled"] == "true"}, recursive=True)
 life.IsReady = True
 
 lua.execute("""
@@ -128,6 +138,7 @@ components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceC
     ["script.PlayerQuestProgressComponent"] = quests, ["script.PlayerAchievementProgressComponent"] = achievements,
     ["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator}
 owner = {PlayerComponent = {ProfileCode = "fixture-owner"}, GetComponent = function(self, name) return components[name] end}
+realRetirementCandidate = _FacilityLogic.BuildRetirementCandidate
 function _FacilityLogic:BuildRetirementCandidate(character, skillId)
     if skillId == nil or skillId == "" then return {ok = false, code = "LEGACY_SKILL_REQUIRED"} end
     if skillId == "ULTIMATE" then return {ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN"} end
@@ -192,7 +203,7 @@ function manager:SaveDomainsAtomicAndWait(keys, reason)
     for _, key in ipairs(keys) do saved[key] = payloads()[key] end
     return true
 end
-function fixture()
+function fixture(skipStart)
     DateTime.UtcNow.Elapsed = 100000
     pending:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1,
         jobs = {schemaVersion = 1}, lifecycle = _FacilityStatePolicyLogic:CreateState()}))
@@ -206,7 +217,7 @@ function fixture()
         squads = {{squadId = "squad-01", memberIds = {starter.characterId, "other-member"}, version = 1}}}))
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
         {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
-            level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
+            level = _CharacterLifecycleCatalogLogic:GetLevelCap(0), levelVersion = 2, pendingLevelUps = {count = 0},
             potential = 0, promotion = 0, ability = 0, runLockId = "", instructorId = "", retired = false},
         {characterId="reserve-1",retired=false}, {characterId="reserve-2",retired=false}, {characterId="reserve-3",retired=false}
     }}))
@@ -214,10 +225,12 @@ function fixture()
     quests:RestorePayload('{"schemaVersion":1,"applied":0}')
     achievements:RestorePayload('{"schemaVersion":1,"applied":0}')
     saved, attempts, saveFails, stageFails, drainCalls, prepareDrainCalls = payloads(), 0, false, false, 0, 0
-    assert(app:StartRetirementMode(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", "start-retire").ok)
-    local started = pending:GetData().lifecycle.jobs.JOB_1
-    assert(started.state == "READY" and started.retirementRewardKind == "INSTRUCTOR")
-    assert(started.legacySkillId == "legacy-skill" and started.legacySkillLevel == 2)
+    if not skipStart then
+        assert(app:StartRetirementMode(owner, starter.characterId, "legacy-skill", "INSTRUCTOR", "start-retire").ok)
+        local started = pending:GetData().lifecycle.jobs.JOB_1
+        assert(started.state == "READY" and started.retirementRewardKind == "INSTRUCTOR")
+        assert(started.legacySkillId == "legacy-skill" and started.legacySkillLevel == 2)
+    end
 end
 function claim(action) return app:ClaimLifecycleJob(owner, "JOB_1", action or "claim-original") end
 function assertClaimedOnce()
@@ -263,6 +276,93 @@ end
 import unittest
 
 class RetirementClaimRetryRegression(unittest.TestCase):
+    def test_real_owned_unique_candidate_start(self):
+        # Keep the historical claim-retry ports intact; this case calls the real candidate policy.
+        lua.execute("""
+            savedStarter, savedCandidate = starter, _FacilityLogic.BuildRetirementCandidate
+            savedAllowed, savedSlots = _SkillInheritanceCatalogLogic.AllowedLevels,
+                _SkillInheritanceCatalogLogic.SlotRules
+            savedDefinitionReady, savedUniqueSkills, savedUniqueAliases =
+                _SkillDefinitionCatalogLogic.IsReady, _SkillDefinitionCatalogLogic.UniqueSkills,
+                _SkillDefinitionCatalogLogic.UniqueAliasToSkillId
+            _SkillDefinitionCatalogLogic.IsReady = true
+            _SkillDefinitionCatalogLogic.UniqueSkills = {}
+            _SkillDefinitionCatalogLogic.UniqueAliasToSkillId = {}
+            _FacilityLogic.BuildRetirementCandidate = realRetirementCandidate
+            starter = {characterId = "retirement-focus", templateId = "starter_guardian",
+                uniqueSkillId = "unique_v2_vitality_s1"}
+        """)
+        try:
+            lua.execute("""
+                assert(_UniqueSkillEvolutionCatalogLogic:Get(starter.uniqueSkillId, 1) ~= nil)
+                assert(_UniqueSkillEvolutionCatalogLogic:Get("unique_v2_vitality_s2", 1) ~= nil)
+                fixture(true)
+                local roster = characters:CreateWorkingCopy()
+                roster.characters[1].uniqueSkillsByStage = {stage1 = starter.uniqueSkillId}
+                roster.characters[1].uniqueSkillLevel = 1
+                roster.characters[1].equippedUniqueSkillId = starter.uniqueSkillId
+                roster.characters[1].potential = 70
+                roster.characters[1].stats = {str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1}
+                roster.characters[1].ability = 6
+                roster.dataVersion = roster.dataVersion + 1
+                characters:ReplaceData(roster)
+                saved = payloads()
+                local owned = characters:FindCharacter(starter.characterId)
+                assert(owned.uniqueSkillsByStage.stage1 == starter.uniqueSkillId)
+                local candidates = _SkillInheritancePolicyLogic:BuildCandidates(owned)
+                assert(#candidates == 1 and candidates[1].skillId == starter.uniqueSkillId)
+                local candidate = _FacilityLogic:BuildRetirementCandidate(owned, starter.uniqueSkillId)
+                assert(candidate.ok and candidate.skillId == starter.uniqueSkillId
+                    and candidate.source == "UNIQUE" and candidate.legacyLevel == 1)
+                local before = payloads()
+                local absent = app:StartRetirementMode(owner, starter.characterId,
+                    "unique_v2_vitality_s2", "INSTRUCTOR", "focus-missing")
+                assert(not absent.ok and absent.code == "LEGACY_SKILL_NOT_OWNED")
+                assertUnchanged(before)
+                _SkillInheritanceCatalogLogic.AllowedLevels = nil
+                _SkillInheritanceCatalogLogic.SlotRules = nil
+                local unavailable = app:StartRetirementMode(owner, starter.characterId,
+                    starter.uniqueSkillId, "INSTRUCTOR", "focus-unavailable")
+                assert(not unavailable.ok and unavailable.code == "CATALOG_NOT_READY")
+                assertUnchanged(before)
+                _SkillInheritanceCatalogLogic.AllowedLevels = savedAllowed
+                _SkillInheritanceCatalogLogic.SlotRules = savedSlots
+                local occupied = pending:CreateWorkingCopy()
+                occupied.jobs["AUTO:focus"] = {jobId = "auto-focus", jobType = "AUTO_EXPLORATION",
+                    state = "CLAIMABLE", snapshot = {squadId = "focus",
+                    memberIds = {starter.characterId}}, result = {status = "PENDING"}}
+                pending:ReplaceData(occupied)
+                before = payloads()
+                local busy = app:StartRetirementMode(owner, starter.characterId,
+                    starter.uniqueSkillId, "INSTRUCTOR", "focus-busy")
+                assert(not busy.ok and busy.code == "CHARACTER_BUSY")
+                assertUnchanged(before)
+                assert(attempts == 0)
+                occupied = pending:CreateWorkingCopy()
+                occupied.jobs["AUTO:focus"] = nil
+                pending:ReplaceData(occupied)
+                saved = payloads()
+                local accepted = app:StartRetirementMode(owner, starter.characterId,
+                    starter.uniqueSkillId, "INSTRUCTOR", "focus-valid")
+                assert(accepted.ok and attempts == 1)
+                local job = pending:GetData().lifecycle.jobs.JOB_1
+                assert(job.state == "READY" and job.legacySkillId == starter.uniqueSkillId
+                    and job.legacySkillLevel == 1 and job.legacySource == "UNIQUE")
+                assert(characters:FindCharacter(starter.characterId).retired == false)
+                assert(app:StartRetirementMode(owner, starter.characterId,
+                    starter.uniqueSkillId, "INSTRUCTOR", "focus-valid").ok)
+                assert(attempts == 1)
+            """)
+        finally:
+            lua.execute("""
+                starter, _FacilityLogic.BuildRetirementCandidate = savedStarter, savedCandidate
+                _SkillInheritanceCatalogLogic.AllowedLevels = savedAllowed
+                _SkillInheritanceCatalogLogic.SlotRules = savedSlots
+                _SkillDefinitionCatalogLogic.IsReady = savedDefinitionReady
+                _SkillDefinitionCatalogLogic.UniqueSkills = savedUniqueSkills
+                _SkillDefinitionCatalogLogic.UniqueAliasToSkillId = savedUniqueAliases
+            """)
+
     def tearDown(self):
         errors = list(g.security_error_logs.values())
         self.assertTrue(all(e == "DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs" for e in errors), errors)

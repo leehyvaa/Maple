@@ -1,0 +1,709 @@
+@Logic
+script RecruitRevealUILogic extends Logic
+	-- New-member reveal over every screen. Tearing open an enlistment envelope lets out white light that turns
+	-- into the recruit's band colour the wider it opens; light bursts out, then a signed contract and the member
+	-- profile land. Effects grow with the band (RecruitRevealIntroPresenterLogic.BandStyle).
+	-- Display only: callers own the recruit and get context.onClosed once the player dismisses it.
+	property Entity ScreenRoot = "8c0aedcd-39ed-4614-9b53-4f824595fdb5"
+	property Entity Dim = "77681702-da72-4a76-ad53-c5233181fc51"
+	property Entity Intro = "f194c871-3575-44d3-b4ca-f4aea679ae72"
+	property Entity Envelope = "81cffac1-88e4-4a75-9fd6-fd2b991079f8"
+	property Entity EnvelopeTrail = "78fb38be-9b90-4b52-961e-92b3cbfb25b7"
+	property Entity EnvelopeRays = "a67a0209-6431-482c-9ce8-69a9a251063b"
+	property Entity EnvelopeLeak = "6532e924-2d4b-468c-a82b-d0f53cceb738"
+	property Entity EnvelopeTorn = "63af8043-31de-4041-a320-f839f3d212e9"
+	property Entity EnvelopeStrip = "37899970-6c41-4d2f-b105-03107201a355"
+	property Entity EnvelopeCurl = "7be4f6ec-01be-451f-a12e-f540dd96ba07"
+	property Entity EnvelopeSeal = "a703bb55-6dcc-4386-b89a-490c6cb25e88"
+	property Entity EnvelopeScraps = "2d07883e-b7c7-47c6-afb9-c96e16d17985"
+	property Entity TearTouch = "5286ca2a-fdec-4fbc-9851-a3c535c56f2f"
+	property Entity EnvelopeHand = "a542dd5e-c9be-47e6-9c17-302c0a9b4398"
+	property Entity HeadlineGroup = "b3ad0a99-71f3-4277-934b-5bc3ba7ffbd2"
+	property TextGUIRendererComponent HeadlineText = "f2eafbce-086c-4b4d-85d6-895294024c93"
+	property Entity PromptGroup = "0e528864-d3a4-4a8f-a52e-0603420793c1"
+	property TextGUIRendererComponent PromptText = "b25709a1-da1b-4b9e-a10b-747607be1f7f"
+	property Entity Reveal = "4442c955-8ab6-49aa-9efb-d7c4611b5848"
+	property Entity Burst = "0ffa4b3e-ef39-4cb3-b87d-2a6e33c4c866"
+	property Entity Contract = "1fba2f31-78f3-4755-afb8-f9154b011dd5"
+	property Entity Avatar = "b5656fd9-f0ee-4e8f-ae1f-a2eea7513ad5"
+	property Entity Ribbon = "3a539c33-2da1-4d13-8669-74568ead8a66"
+	property Entity Lines = "2cb3b219-eb68-4586-ab0a-1164ed9dc19d"
+	property Entity Signature = "d197eb45-e0af-423e-bdbe-0af77e0b3e14"
+	property Entity Stamp = "d74d794e-9686-4728-a2a0-b44ab69f22e2"
+	property Entity Info = "6841c3ba-ab83-4c69-8d5d-0f450f61c00e"
+	property Entity Rating = "f1fe923d-164e-4ee1-a0b6-8d4ff30e9ebd"
+	property Entity Radar = "1eb3e6b5-482f-4dcc-95c7-19678c9287ff"
+	property Entity Confirm = "3d4b58ca-262f-490a-9ee4-f8fadd092c84"
+	property Entity HintGroup = "441db168-31a1-454f-b4f9-1a2eaafa4414"
+	property TextGUIRendererComponent HintText = "e773e9ee-56fd-41dc-9099-b97bc59bf10d"
+	property Entity Particle = "1a5ea5f9-2b2c-4cdd-98bc-c7f31b1d85e3"
+	property Entity Skip = "51c8f839-0225-4105-ae77-1bc3749a5f9d"
+	property Entity ScreenFlash = "1d0af19e-7675-457c-9bf8-e4a41ef12281"
+
+	property table Queue = nil
+	property table Active = nil
+	property table Connections = nil
+	property table LastBands = nil
+	-- Bound intro entities handed to RecruitRevealIntroPresenterLogic each frame.
+	property table IntroView = nil
+	property integer Serial = 0
+	property number DeferredLogAt = 0
+	property number SettleAt = 2.25
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts hidden and wires the dim, the buttons and the tear surface once.
+		self:ResetSession()
+		self.Connections = {}
+		self.IntroView = { envelope = self.Envelope, trail = self.EnvelopeTrail, rays = self.EnvelopeRays,
+			leak = self.EnvelopeLeak, torn = self.EnvelopeTorn, strip = self.EnvelopeStrip, curl = self.EnvelopeCurl,
+			seal = self.EnvelopeSeal, scraps = self.EnvelopeScraps, envelopeHand = self.EnvelopeHand,
+			screen = self.ScreenRoot, flash = self.ScreenFlash }
+		local bindings = {
+			{ self.Dim, ButtonClickEvent, function() self:Advance() end },
+			{ self.Confirm, ButtonClickEvent, function() self:Advance() end },
+			{ self.Skip, ButtonClickEvent, function() self:OnSkipClicked() end },
+			{ self.TearTouch, UITouchDownEvent, function(event) self:OnGrab(event.TouchPoint) end },
+			{ self.TearTouch, UITouchDragEvent, function(event) self:OnDrag(event.TouchPoint) end },
+			{ self.TearTouch, UITouchUpEvent, function(event) self:OnRelease() end },
+			{ self.TearTouch, UITouchEndDragEvent, function(event) self:OnRelease() end } }
+		for _, binding in ipairs(bindings) do
+			if isvalid(binding[1]) then
+				local connection = binding[1]:ConnectEvent(binding[2], binding[3])
+				table.insert(self.Connections, { entity = binding[1], kind = binding[2], connection = connection })
+			end
+		end
+		self:Trace("READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.Contract)
+			and isvalid(self.Info) and isvalid(self.TearTouch)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- A new login drops queued arrivals and any open reveal without running the old screen's callbacks.
+		self.Queue = {}
+		self.Active = nil
+		self.LastBands = nil
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		_RecruitArrivalPresentationLogic:ResetSession()
+		_RecruitRevealContentPresenterLogic:ResetSession()
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Enqueue(table reveal, table context)
+		-- Queues one arrival. context = {source = SCOUT|MARKET, bands?, personalityDefinitions?, onClosed?}.
+		if reveal == nil then return false end
+		if self.Queue == nil then self.Queue = {} end
+		local options = context or {}
+		if options.bands ~= nil and #options.bands > 0 then self.LastBands = options.bands end
+		table.insert(self.Queue, { reveal = reveal, source = options.source or "SCOUT", bands = options.bands or self.LastBands,
+			definitions = options.personalityDefinitions, onClosed = options.onClosed })
+		self:Trace("QUEUED source=" .. tostring(options.source or "SCOUT") .. " character="
+			.. tostring(reveal.characterId or "") .. " queued=" .. tostring(#self.Queue))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while a reveal is on screen or waiting in the queue.
+		return self.Active ~= nil or #(self.Queue or {}) > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleBack()
+		-- Back skips the intro, then settles the contract, then closes, like the on-screen controls.
+		local active = self.Active
+		if active == nil then return false end
+		if self:IsIntro(active) then self:OnSkipClicked() else self:Advance() end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Opens the next arrival once the screen is free, then advances the active phase by one frame.
+		local active = self.Active
+		if active == nil then
+			self:CollectArrivals()
+			if #(self.Queue or {}) == 0 or not self:CanBegin() then return end
+			self:Begin(table.remove(self.Queue, 1))
+			return
+		end
+		local step = math.max(0, math.min(delta, 0.1))
+		active.t += step
+		active.clock += step
+		if active.clock < 0.3 then self:SetSpriteAlpha(self.Dim, 0.82 * math.min(1, active.clock / 0.25)) end
+		self:TickAvatar(active)
+		local phase = active.phase
+		if phase == "ENTER" or phase == "WAIT" then self:TickIntro(active)
+		elseif phase == "AUTO" then self:TickAuto(active)
+		elseif phase == "OPENED" then self:TickOpened(active)
+		elseif phase == "CLOSING" then self:TickClosing(active)
+		else self:TickReveal(active) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CollectArrivals()
+		-- Members imported from the transfer market join the same queue as scout results.
+		for _, reveal in ipairs(_RecruitArrivalPresentationLogic:TakeArrivals() or {}) do
+			self:Enqueue(reveal, { source = "MARKET" })
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanBegin()
+		-- Waits for transitions, loading art, the item overlay and every dungeon or combat screen, and,
+		-- like tutorial guidance, for a first-entry card or the help overlay that owns the screen.
+		local screen = tostring(_UIScreenStateLogic.CurrentScreen or "")
+		local dungeon = screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" or screen == "NODE"
+			or screen == "COMBAT" or screen == "RESULT"
+		local gate = _OnboardingPresentationGateLogic
+		if screen ~= "" and not dungeon and _UITransitionStatusLogic:IsIdle() and gate:IsScreenUncovered()
+			and not gate:IsIntroBlocking(screen) and not gate.HelpOpen and not _RewardAcquireOverlayLogic:IsOpen() then
+			return true
+		end
+		if _UtilLogic.ElapsedSeconds >= self.DeferredLogAt then
+			self.DeferredLogAt = _UtilLogic.ElapsedSeconds + 5
+			self:Trace("DEFERRED screen=" .. screen .. " queued=" .. tostring(#self.Queue))
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table item)
+		-- Resolves band colour and content once, then plays the envelope intro (or the settled card when reduced).
+		if not isvalid(self.ScreenRoot) or not isvalid(self.Contract) or not isvalid(self.Info) then
+			log_warning("DE-RECRUIT-FX BINDING_MISSING")
+			self:RunClosed(item)
+			return
+		end
+		local presenter = _RecruitRevealContentPresenterLogic
+		local reveal = item.reveal
+		local band = presenter:BandIndex(reveal, item.bands)
+		local color = presenter:BandColor(band)
+		self.Serial += 1
+		local active = { item = item, serial = self.Serial, phase = "ENTER", t = 0, clock = 0,
+			progress = 0, ticks = 0, band = band, color = color, glow = presenter:GlowColor(color), cues = {},
+			style = _RecruitRevealIntroPresenterLogic:BandStyle(band),
+			reduced = _ClientDisplaySettingsLogic:IsReducedMotion(), avatar = "LOADING", values = reveal.stats or {},
+			ability = tonumber(reveal.ability) or 0, potential = tonumber(reveal.potential) or 0 }
+		active.radarMax = presenter:RadarMaximum(active.values)
+		self.Active = active
+		presenter:Fill({ contract = self.Contract, info = self.Info, radar = self.Radar }, self:BuildModel(item, band, color))
+		self:ApplyLabels(item)
+		self:RaiseToFront()
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
+		self.ScreenRoot.Enable = true
+		self:SetSpriteAlpha(self.Dim, 0)
+		self:PrepareAvatar(active)
+		if active.reduced then self:StartBurst(active, true) else self:StartIntro(active) end
+		self:Trace("OPEN serial=" .. tostring(active.serial) .. " source=" .. tostring(item.source)
+			.. " character=" .. tostring(reveal.characterId or "") .. " band=" .. tostring(band)
+			.. " reduced=" .. tostring(active.reduced))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildModel(table item, integer band, Color color)
+		-- Name and personality lines go through the shared character display support in client language.
+		local reveal = item.reveal
+		local display = _CharacterPersonalityDisplaySupportLogic
+		local definitions = { personalityDefinitions = item.definitions }
+		local tag = tostring(reveal.personalityTag or "")
+		local baseName = tostring(reveal.baseName or reveal.displayName or "")
+		local name = display:FormatDisplayName(definitions, baseName, tag, tostring(reveal.nameSource or "GENERATED"))
+		return { source = item.source, character = reveal, name = name ~= "" and name or baseName,
+			expeditionName = tostring(_ExpeditionHeaderUILogic.ExpeditionName or ""),
+			personalityName = display:PersonalityNameFromSnapshot(definitions, tag),
+			personalityDesc = display:PersonalityDescriptionFromSnapshot(definitions, tag),
+			bandId = _RecruitRevealContentPresenterLogic:BandId(reveal, item.bands, band), color = color,
+			values = reveal.stats or {} }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLabels(table item)
+		-- Button and banner copy is re-read per reveal so a language switch applies to the next one.
+		local copy = _PresentationCopyCatalogLogic
+		self.HeadlineText.Text = copy:Text(item.source == "MARKET" and "ui.recruit.prompt.arrival_transfer" or "ui.recruit.prompt.arrival")
+		self.PromptText.Text = ""
+		self.HintText.Text = copy:Text("ui.recruit.hint_close")
+		self.Confirm.TextGUIRendererComponent.Text = copy:Text("ui.recruit.confirm")
+		self.Skip.TextGUIRendererComponent.Text = copy:Text("ui.recruit.skip")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Appearance(table reveal)
+		-- Equipped render appearance when the source has one, otherwise the base costume.
+		return reveal.renderAppearance or reveal.appearance
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareAvatar(table active)
+		-- Preloads the costume during the intro; a late or failed load never blocks the reveal.
+		self.Avatar.Enable = false
+		local appearance = self:Appearance(active.item.reveal)
+		if appearance == nil then
+			active.avatar = "FAILED"
+			return
+		end
+		local serial = active.serial
+		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			local current = self.Active
+			if current == nil or current.serial ~= serial then return end
+			if not loaded then
+				current.avatar = "FAILED"
+				log_warning("DE-RECRUIT-FX AVATAR_PRELOAD_FAILED serial=" .. tostring(serial))
+				return
+			end
+			_AvatarAppearanceUILogic:Apply(self.Avatar, appearance)
+			local settle = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
+			current.avatarReadyAt = _UtilLogic.ElapsedSeconds + math.max(0.01, settle)
+			current.avatar = "APPLIED"
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickAvatar(table active)
+		-- Shows the costume only after it is applied and settled, popping it in once the portrait is up.
+		if active.avatar == "APPLIED" and _UtilLogic.ElapsedSeconds >= active.avatarReadyAt then
+			local applied = _AvatarAppearanceUILogic:IsApplied(self.Avatar, self:Appearance(active.item.reveal))
+			active.avatar = applied and "READY" or "FAILED"
+			self:Trace("AVATAR serial=" .. tostring(active.serial) .. " state=" .. active.avatar)
+		end
+		local portraitUp = (active.phase == "REVEAL" and active.t >= 0.45) or active.phase == "SETTLED"
+		if active.avatar == "READY" and portraitUp and active.avatarShownAt == nil then
+			active.avatarShownAt = active.clock
+			self.Avatar.Enable = true
+		end
+		if active.avatarShownAt ~= nil then
+			local pop = math.min(1, (active.clock - active.avatarShownAt) / 0.32)
+			self:SetScale(self.Avatar, 0.55 + 0.45 * _UIMotionRunnerSupportLogic:Ease("OUT_BACK", pop))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsIntro(table active)
+		-- Phases before the light burst, while the gesture is still pending.
+		local phase = active.phase
+		return phase == "ENTER" or phase == "WAIT" or phase == "AUTO" or phase == "OPENED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Once(table active, string key)
+		-- True the first time a one-shot cue is reached in this reveal.
+		if active.cues[key] then return false end
+		active.cues[key] = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Trace(string message)
+		-- Maker-verification trace of the reveal; published play stays quiet.
+		if not Environment:IsPublishedPlay() then log("DE-RECRUIT-FX " .. message) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPhase(table active, string phase)
+		-- Phase clock restarts; the tear instruction appears once the envelope waits for the player.
+		active.phase = phase
+		active.t = 0
+		if phase == "WAIT" then self.PromptText.Text = _PresentationCopyCatalogLogic:Text("ui.recruit.prompt.envelope") end
+		self:Trace("PHASE serial=" .. tostring(active.serial) .. " phase=" .. phase)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartIntro(table active)
+		-- Puts the sealed envelope off screen and arms its entrance.
+		self.Intro.Enable = true
+		self:SetGroupAlpha(self.Intro, 1)
+		self:SetScale(self.Intro, 1)
+		self.Intro.UITransformComponent.anchoredPosition = Vector2.zero
+		self.Reveal.Enable = false
+		_RecruitRevealIntroPresenterLogic:ResetEnvelope(self.IntroView, active)
+		self:SetGroupAlpha(self.HeadlineGroup, 0)
+		self:SetGroupAlpha(self.PromptGroup, 0)
+		-- A purple or hero opening tints the flash; every reveal starts from a clear white one.
+		_RecruitRevealContentPresenterLogic:Tint(self.ScreenFlash, Color.white, 0)
+		self.Skip.Enable = true
+		self:SetPhase(active, "ENTER")
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		_AudioCueLogic:Play("RECRUIT_WHOOSH")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickIntro(table active)
+		-- One envelope frame, plus the banner, the instruction line and the landing jolt.
+		local intro = _RecruitRevealIntroPresenterLogic
+		local nextPhase = ""
+		if active.phase == "ENTER" then nextPhase = intro:EnvelopeEnter(self.IntroView, active, active.t)
+		else intro:EnvelopeIdle(self.IntroView, active) end
+		local prompt = 0
+		if active.phase == "WAIT" then
+			prompt = math.min(1, active.t / 0.25) * (0.8 + 0.2 * math.sin(active.clock * 3))
+		end
+		self:SetGroupAlpha(self.PromptGroup, prompt)
+		self:SetGroupAlpha(self.HeadlineGroup, math.min(1, active.clock / 0.35))
+		local shake = active.shakeAt ~= nil and active.clock - active.shakeAt or 1
+		local offset = 12 * math.sin(shake * 60) * math.max(0, 1 - shake / 0.3)
+		self.Intro.UITransformComponent.anchoredPosition = Vector2(0, offset)
+		if nextPhase ~= "" then self:SetPhase(active, nextPhase) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number LocalX(Vector2 point)
+		-- Gesture distance in the intro's own units, so every screen size tears at the same speed.
+		return _UILogic:ScreenToLocalUIPosition(point, self.TearTouch.UITransformComponent).x
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnGrab(Vector2 point)
+		-- A tear starts only while the envelope waits; a partial tear carries on from where it stopped.
+		local active = self.Active
+		if active == nil or active.phase ~= "WAIT" then return end
+		active.dragging = true
+		active.lastX = self:LocalX(point)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnDrag(Vector2 point)
+		-- Dragging right tears the strip open and dragging back pulls it shut again (the light follows);
+		-- 760 units span the whole strip.
+		local active = self.Active
+		if active == nil or not active.dragging or active.phase ~= "WAIT" then return end
+		local x = self:LocalX(point)
+		local dx = x - active.lastX
+		active.lastX = x
+		self:SetProgress(active, active.progress + dx / 760)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetProgress(table active, number value)
+		-- Paper ticks whenever the tear crosses a few-percent notch either way; a full tear finishes the gesture.
+		active.progress = math.max(0, math.min(1, value))
+		local notch = math.floor(active.progress / 0.08)
+		if notch ~= active.ticks then
+			active.ticks = notch
+			_AudioCueLogic:Play(notch % 2 == 0 and "RECRUIT_PAPER_TICK_A" or "RECRUIT_PAPER_TICK_B")
+		end
+		if active.progress >= 1 then self:CompleteGesture(active) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnRelease()
+		-- Past the commit point the tear finishes by itself; a shorter tear stays where it stopped.
+		local active = self.Active
+		if active == nil or not active.dragging then return end
+		active.dragging = false
+		if active.phase ~= "WAIT" then return end
+		if active.progress >= 0.65 then self:StartAuto(active) end
+		self:Trace("RELEASE serial=" .. tostring(active.serial) .. " progress=" .. string.format("%.2f", active.progress))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartAuto(table active)
+		-- Animates the rest of the tear from where the player let go.
+		active.autoFrom = active.progress
+		active.phase = "AUTO"
+		active.t = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickAuto(table active)
+		-- The rest of the strip rips off quickly, then the gesture completes.
+		local p = math.min(1, active.t / 0.2)
+		active.progress = active.autoFrom + (1 - active.autoFrom) * _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", p)
+		_RecruitRevealIntroPresenterLogic:EnvelopeProgress(self.IntroView, active)
+		if p >= 1 then self:CompleteGesture(active) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteGesture(table active)
+		-- The tear is done: the intro presenter plays the opening flourish while the burst is armed.
+		active.progress = 1
+		active.dragging = false
+		self:SetPhase(active, "OPENED")
+		_RecruitRevealIntroPresenterLogic:Open(self.IntroView, active)
+		self:Trace("GESTURE_DONE serial=" .. tostring(active.serial) .. " band=" .. tostring(active.band)
+			.. " shake=" .. tostring(active.style.shake))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickOpened(table active)
+		-- A short beat of escaping light (and flying paper) before the burst; the hero band holds it longer.
+		_RecruitRevealIntroPresenterLogic:Opened(self.IntroView, active, active.t)
+		if active.t >= active.style.hold then self:StartBurst(active, false) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartBurst(table active, boolean skipped)
+		-- Light floods the screen and the contract starts to unfold; skipping lands on the finished card.
+		self:SetPhase(active, "BURST")
+		active.fxStart = active.clock
+		self.Reveal.Enable = true
+		self:SetGroupAlpha(self.Reveal, 1)
+		self.Skip.Enable = false
+		self.Stamp.UITransformComponent.ZRotation = -12
+		self:ApplyReveal(active, 0)
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		_AudioCueLogic:Play("RECRUIT_BURST")
+		if active.style.shimmer then _AudioCueLogic:Play("RECRUIT_SHIMMER") end
+		-- The hero band's screen jolts a second time as the light bursts out of a torn envelope.
+		if active.style.aftershock and not skipped then
+			_ScreenShakePresenterLogic:PlayLocalGated(self.ScreenRoot, active.style.shake)
+		end
+		local particle = isvalid(self.Particle) and self.Particle.UIBasicParticleComponent or nil
+		if particle ~= nil and not active.reduced then
+			particle.Color = active.glow
+			particle.ParticleCount = active.style.sparkle
+			particle:Play()
+		end
+		self:Trace("BURST serial=" .. tostring(active.serial) .. " band=" .. tostring(active.band)
+			.. " skipped=" .. tostring(skipped))
+		if skipped then self:JumpToSettled(active) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickReveal(table active)
+		-- Burst light keeps turning behind the contract; the timeline runs until the card settles.
+		self:ApplyBurstFx(active)
+		if active.phase == "BURST" then
+			if active.t >= 0.12 then self:SetPhase(active, "REVEAL") end
+			return
+		end
+		if active.phase == "REVEAL" then
+			self:ApplyReveal(active, active.t)
+			if active.t >= self.SettleAt then self:Settle(active) end
+			return
+		end
+		self:SetGroupAlpha(self.HintGroup, 0.7 + 0.3 * math.sin(active.clock * 3))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBurstFx(table active)
+		-- Screen flash, intro fade-out and the rotating band-coloured ray fans.
+		local fx = active.clock - (active.fxStart or active.clock)
+		local flash = fx < 0.06 and fx / 0.06 * 0.95 or math.max(0, 0.95 * (1 - (fx - 0.06) / 0.45))
+		self:SetSpriteAlpha(self.ScreenFlash, active.reduced and 0 or flash)
+		if self.Intro.Enable then
+			local fade = math.min(1, fx / 0.2)
+			self:SetGroupAlpha(self.Intro, 1 - fade)
+			self:SetScale(self.Intro, 1 + 0.15 * fade)
+			if fade >= 1 then self.Intro.Enable = false end
+		end
+		local grow = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", math.min(1, fx / 0.6))
+		self:SetScale(self.Burst, 0.3 + 0.9 * grow)
+		_RecruitRevealContentPresenterLogic:TintChildren(self.Burst, active.glow, (0.95 - 0.45 * grow) * (active.reduced and 0.6 or 1))
+		self.Burst.UITransformComponent.ZRotation = active.reduced and 0 or -fx * 9
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReveal(table active, number t)
+		-- One analytic frame of the contract timeline, so a skip can jump to any time.
+		self:ApplyRevealContract(active, t)
+		self:ApplyRevealInfo(active, t)
+		self:ApplyRevealMarks(active, t)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRevealContract(table active, number t)
+		-- The contract unfolds out of the light toward the left, then its lines and band ribbon appear.
+		local ease = _UIMotionRunnerSupportLogic
+		local move = ease:Ease("OUT_CUBIC", math.min(1, t / 0.42))
+		local unfold = ease:Ease("OUT_BACK", math.min(1, t / 0.36))
+		local since = active.stampAt ~= nil and active.clock - active.stampAt or 1
+		local jolt = 8 * math.sin(since * 70) * math.max(0, 1 - since / 0.25)
+		local transform = self.Contract.UITransformComponent
+		transform.anchoredPosition = Vector2(-120 - 330 * move + jolt, -40 + 50 * move)
+		transform.UIScale = Vector3(0.55 + 0.37 * move, 0.06 + 0.86 * unfold, 1)
+		self:SetGroupAlpha(self.Contract, math.min(1, t / 0.12))
+		if self:Once(active, "unfold") then _AudioCueLogic:Play("RECRUIT_PAPER_UNFOLD") end
+		self:SetGroupAlpha(self.Lines, math.max(0, math.min(1, (t - 0.42) / 0.25)))
+		local ribbon = math.max(0, math.min(1, (t - 0.5) / 0.3))
+		self:SetScale(self.Ribbon, 1.5 - 0.5 * ease:Ease("OUT_BACK", ribbon))
+		self:SetGroupAlpha(self.Ribbon, math.min(1, ribbon * 2.5))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRevealInfo(table active, number t)
+		-- The profile slides in, the stars fill (growth room first, then current ability) and the radar grows.
+		local presenter = _RecruitRevealContentPresenterLogic
+		local ease = _UIMotionRunnerSupportLogic
+		local slide = ease:Ease("OUT_CUBIC", math.max(0, math.min(1, (t - 0.3) / 0.4)))
+		self.Info.UITransformComponent.anchoredPosition = Vector2(470 + 260 * (1 - slide), 4)
+		self:SetGroupAlpha(self.Info, slide)
+		local room = ease:Ease("OUT_QUAD", math.max(0, math.min(1, (t - 0.8) / 0.6)))
+		local filled = ease:Ease("OUT_QUAD", math.max(0, math.min(1, (t - 1.2) / 0.8)))
+		local key = string.format("%.3f:%.3f", room, filled)
+		if key ~= active.ratingKey then
+			active.ratingKey = key
+			local full = presenter:RenderRating(self.Rating, active.ability * filled, active.potential * room, filled >= 1)
+			if full > (active.starsShown or 0) then
+				active.starsShown = full
+				_AudioCueLogic:Play("RECRUIT_STAR_POP")
+			end
+		end
+		local grow = math.max(0, math.min(1, (t - 0.9) / 0.7))
+		if grow ~= active.radarGrow then
+			active.radarGrow = grow
+			presenter:RenderRadar(self.Radar, active.values, active.radarMax, ease:Ease("OUT_BACK", grow), active.color)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRevealMarks(table active, number t)
+		-- The signature writes itself, the stamp slams down, and the controls arrive last.
+		local ease = _UIMotionRunnerSupportLogic
+		local sign = math.max(0, math.min(1, (t - 0.7) / 0.6))
+		self:SetFill(self.Signature, ease:Ease("IN_OUT_CUBIC", sign))
+		if sign > 0 and self:Once(active, "sign") then _AudioCueLogic:Play("RECRUIT_SIGN") end
+		if sign >= 1 and self:Once(active, "signEnd") then _AudioCueLogic:StopGroups({ RECRUIT_SIGN = true }) end
+		local slam = math.max(0, math.min(1, (t - 1.4) / 0.15))
+		self:SetScale(self.Stamp, 2.6 - 1.6 * ease:Ease("IN_QUAD", slam))
+		self:SetGroupAlpha(self.Stamp, slam)
+		if slam >= 1 and self:Once(active, "stamp") then
+			_AudioCueLogic:Play("RECRUIT_STAMP")
+			active.stampAt = active.clock
+		end
+		if t >= 1.85 and active.style.fanfare and self:Once(active, "fanfare") then _AudioCueLogic:Play("UI_REWARD_FANFARE") end
+		local ready = math.max(0, math.min(1, (t - 2.05) / 0.2))
+		self.Confirm.Enable = ready > 0
+		self:SetGroupAlpha(self.Confirm, ready)
+		self:SetScale(self.Confirm, 0.8 + 0.2 * ease:Ease("OUT_BACK", ready))
+		self:SetGroupAlpha(self.HintGroup, ready * 0.85)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void JumpToSettled(table active)
+		-- Lands on the finished contract without replaying any of its one-shot sounds.
+		-- A tap or Back that already settled (or closed) the contract mid-skip wins; never rewind it.
+		if active.phase == "SETTLED" or active.phase == "CLOSING" then return end
+		for _, key in ipairs({ "unfold", "sign", "signEnd", "stamp", "fanfare" }) do active.cues[key] = true end
+		active.starsShown = 5
+		_AudioCueLogic:StopGroups({ RECRUIT_SIGN = true })
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		self.Intro.Enable = false
+		active.fxStart = math.min(active.fxStart or active.clock, active.clock - 0.6)
+		active.phase = "REVEAL"
+		active.t = self.SettleAt
+		self:ApplyBurstFx(active)
+		self:ApplyReveal(active, self.SettleAt)
+		self:Settle(active)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Settle(table active)
+		-- The contract is complete and the reveal now waits for the player.
+		-- A frame that lands mid-skip may settle first; the skip must not settle (and trace) twice.
+		if active.phase == "SETTLED" then return end
+		active.phase = "SETTLED"
+		active.t = 0
+		self:Trace("SETTLED serial=" .. tostring(active.serial) .. " avatar=" .. tostring(active.avatar)
+			.. " band=" .. tostring(active.band))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance()
+		-- Dim tap, Confirm or Back: finish the contract first, close once it has settled.
+		local active = self.Active
+		if active == nil then return end
+		if active.phase == "SETTLED" then
+			active.phase = "CLOSING"
+			active.t = 0
+			self.Confirm.Enable = false
+			self:Trace("CLOSE serial=" .. tostring(active.serial))
+		elseif active.phase == "BURST" or active.phase == "REVEAL" then
+			self:JumpToSettled(active)
+			self:Trace("SETTLE_SKIP serial=" .. tostring(active.serial))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSkipClicked()
+		-- Skips the gesture: the burst plays once and the finished contract appears.
+		local active = self.Active
+		if active == nil or not self:IsIntro(active) then return end
+		self:Trace("SKIP serial=" .. tostring(active.serial) .. " phase=" .. active.phase)
+		self:StartBurst(active, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickClosing(table active)
+		-- Fades the whole reveal out, then hands control back to the caller.
+		local p = math.min(1, active.t / 0.22)
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1 - p
+		self:SetScale(self.Reveal, 1 - 0.03 * _UIMotionRunnerSupportLogic:Ease("IN_QUAD", p))
+		self:ApplyBurstFx(active)
+		if p >= 1 then self:Finish() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		-- Hides the overlay and runs the caller's reconcile; the next queued arrival opens on a later frame.
+		local active = self.Active
+		self.Active = nil
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		_AudioCueLogic:StopGroups({ RECRUIT_SIGN = true })
+		if isvalid(self.Avatar) then self.Avatar.Enable = false end
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		self:SetScale(self.Reveal, 1)
+		self:Trace("CLOSED serial=" .. tostring(active ~= nil and active.serial or 0)
+			.. " queued=" .. tostring(#(self.Queue or {})))
+		if active ~= nil then self:RunClosed(active.item) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunClosed(table item)
+		-- The caller's callback must never break the overlay or the queue.
+		if item == nil or item.onClosed == nil then return end
+		local executed = pcall(item.onClosed)
+		if not executed then log_error("DE-RECRUIT-FX CLOSE_CALLBACK_FAILED source=" .. tostring(item.source)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseToFront()
+		-- Sit above every screen but keep shared notices and toasts on top of the reveal.
+		local root = isvalid(self.ScreenRoot) and self.ScreenRoot.Parent or nil
+		if not isvalid(root) or not isvalid(root.Parent) then return end
+		_UILogic:SetSiblingIndex(root.UITransformComponent, #root.Parent.Children:ToTable())
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpriteAlpha(Entity target, number alpha)
+		-- Alpha-only write that keeps the authored or band tint.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		local c = target.SpriteGUIRendererComponent.Color
+		target.SpriteGUIRendererComponent.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetGroupAlpha(Entity target, number alpha)
+		-- Group fade so text outlines fade with their fill.
+		if not isvalid(target) or target.CanvasGroupComponent == nil then return end
+		target.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, alpha))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetFill(Entity target, number amount)
+		-- Filled-sprite reveal used by the strip, the torn edge, the light leak and the signature.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		target.SpriteGUIRendererComponent.FillAmount = math.max(0, math.min(1, amount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScale(Entity target, number value)
+		-- Uniform UI scale around the entity pivot.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(value, value, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every connection this overlay made.
+		for _, binding in ipairs(self.Connections or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(binding.kind, binding.connection) end
+		end
+		self.Connections = {}
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		self.Active = nil
+		self.Queue = {}
+	end
+end

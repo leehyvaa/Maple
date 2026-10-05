@@ -102,7 +102,9 @@ class Archive:
         kind = doc.get('kind')
         id_key = {'DE_ACCOUNT_EXPORT': 'exportId', 'DE_LIVEOPS_HEALTH': 'sampleId',
                   'DE_ACCOUNT_JOURNAL': 'eventId', 'DE_ACCOUNT_ACTIVITY': 'eventId',
-                  'DE_ACCOUNT_EXPORT_FAILURE': 'eventId'}.get(kind)
+                  'DE_ACCOUNT_EXPORT_FAILURE': 'eventId',
+                  # Operator account reset: pre-reset payloads and the shared rows it removes.
+                  'DE_ACCOUNT_RESET_BACKUP': 'backupId'}.get(kind)
         if not id_key or not all(isinstance(doc.get(k), str) and 0 < len(doc[k]) <= 128
                                   for k in (id_key, 'worldId', 'environment')):
             raise ValueError('Invalid identity')

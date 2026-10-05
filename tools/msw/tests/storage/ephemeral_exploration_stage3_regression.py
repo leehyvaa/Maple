@@ -9,6 +9,7 @@ from mlua_test_harness import create_harness as _create_harness
 
 EPHEMERAL_PENDING_SUPPORT_METHODS = {
     "SupportNormalizeAppliedOperations", "SupportNormalizePersistedSquadIds",
+    "SupportCaptureEquipmentReservation", "SupportCopyEquipmentReservation",
     "SupportEnsureEphemeralAutoRuntimeState", "SupportIsEphemeralAutoHeader",
     "SupportValidateEphemeralAutoHeader", "SupportBuildEphemeralAutoHeader",
     "SupportPrepareEphemeralAutoRuntime", "SupportPublishEphemeralAutoRuntime",
@@ -22,6 +23,14 @@ def create_harness():
     """Adapt legacy regression calls to the current PendingJobSupportLogic ownership."""
     h = _create_harness()
     original_load = h.load_class
+
+    def empty_equipment_reservation(job):
+        snapshot = job["snapshot"]
+        members = [snapshot["memberIds"][i] for i in range(1, len(snapshot["memberIds"]) + 1)]
+        return h.lua.table_from({
+            "squadId": snapshot["squadId"], "memberIds": members,
+            "itemIdsByMember": {member: [] for member in members},
+        }, recursive=True)
 
     def load_class(name, methods=None):
         requested = None if methods is None else set(methods)
@@ -55,6 +64,14 @@ def create_harness():
         }
         for legacy_name, (support_name, takes_pending) in proxies.items():
             support_method = support[support_name]
+            if legacy_name == "PrepareEphemeralAutoRuntime":
+                obj[legacy_name] = (
+                    lambda pending_jobs, job, session, frozen, reservation=None,
+                    _method=support_method, _support=support:
+                        _method(_support, pending_jobs, job, session, frozen,
+                                reservation if reservation is not None else empty_equipment_reservation(job))
+                )
+                continue
             if takes_pending:
                 obj[legacy_name] = (
                     lambda pending_jobs, *args, _method=support_method, _support=support:
@@ -75,8 +92,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self._entity_serial = 0
         self.master = self.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
         self.h.load_class("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
+        self.h.load_class("InventoryEquipmentBindingPolicyLogic", {"IsValidEquippedItem"})
         # League scoring is exercised by tools/msw/tests/league; these cases only need a no-pending-match port.
         self.lua.execute(r'''
         stage3_league_settle_calls = {}
@@ -89,14 +108,31 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         ''')
 
     def _run_state(self):
-        return self.h.load_class("PlayerRunStateComponent", {
+        run_state = self.h.load_class("PlayerRunStateComponent", {
             "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
             "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "DiscardEphemeralRuntimeDraft",
+            "AttachEphemeralEquipmentReservation", "CheckExplorationEquipmentReservation",
             "GetEphemeralRuntimeData", "CreateEphemeralRuntimeWorkingCopy", "ReplaceEphemeralRuntimeData",
             "PrepareEphemeralDisconnectAbandon", "PrepareEphemeralTerminalFenceForLeave",
             "RestorePayload", "CreateWorkingCopy", "GetData", "Success", "BuildClientRun",
             "ProjectClientManual", "PrepareRunClaim", "Failure",
         })
+        inventory = self.lua.table()
+        inventory_data = self.lua.table_from({"items": {}, "equippedByCharacter": {}}, recursive=True)
+        inventory["GetData"] = lambda _: inventory_data
+        pending = self.lua.table()
+        components = self.lua.table_from({
+            "script.PlayerInventoryComponent": inventory,
+            "script.PendingJobComponent": pending,
+            "script.PlayerRunStateComponent": run_state,
+        })
+        entity = self.lua.table()
+        self._entity_serial += 1
+        entity["Id"] = "stage3-player-" + str(self._entity_serial)
+        entity["GetComponent"] = lambda _, name: components[name]
+        run_state["Entity"] = entity
+        run_state.EnsureEphemeralRuntimeState(run_state)
+        return run_state
 
     def _manual_full_data(self, state="ACTIVE_WAITING_INPUT", version=4):
         return self.lua.table_from({
@@ -463,7 +499,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             support, self.lua.globals().stage3_dispatch_owner, pending, data, frozen,
             "auto:dispatch", "auto-dispatch:auto:dispatch", "dispatch-action", "auto-energy:dispatch-action",
             1000, "squad-1", active, dungeon, "BOSS", "STANDARD", 77, matched, 3,
-            self.lua.globals().stage3_dispatch_resources)
+            self.lua.globals().stage3_dispatch_resources,
+            self.lua.table_from({"squadId": "squad-1", "memberIds": ["c1", "c2", "c3"],
+                                 "itemIdsByMember": {"c1": [], "c2": [], "c3": []}}, recursive=True))
         self.assertTrue(result["ok"], str(result["code"]))
         self.assertEqual(result["storageModel"], "EPHEMERAL_RUN_V1")
         self.assertEqual(self.lua.globals().stage3_dispatch_archive_calls, 0)
@@ -513,7 +551,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             support, lua.globals().stage3_league_owner, pending, data, frozen,
             "auto:league", "auto-dispatch:auto:league", "dispatch-action", "auto-energy:dispatch-action",
             1000, "squad-league", active, dungeon, "BOSS", "STANDARD", 77, matched, 3,
-            lua.globals().stage3_league_resources)
+            lua.globals().stage3_league_resources,
+            lua.table_from({"squadId": "squad-league", "memberIds": ["c1", "c2", "c3"],
+                            "itemIdsByMember": {"c1": [], "c2": [], "c3": []}}, recursive=True))
         self.assertTrue(result["ok"], str(result["code"]))
         self.assertEqual(result["storageModel"], "EPHEMERAL_RUN_V1")
         header = result["data"]["jobs"]["AUTO:squad-league"]
@@ -652,6 +692,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }, recursive=True)
         session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "autoBattleReplays": [1]}}, recursive=True)
         runtime = self.lua.table_from({"job": job, "session": session}, recursive=True)
+        runtime["equipmentReservation"] = self.lua.table_from({
+            "squadId": "squad-1", "memberIds": ["c1", "c2", "c3"],
+            "itemIdsByMember": {"c1": ["snapshot-item-X"], "c2": [], "c3": []},
+        }, recursive=True)
         data = self.lua.table_from({"dataVersion": 4, "jobs": {"AUTO:squad-1": {"jobId": "auto:1"}}}, recursive=True)
         self.lua.globals().stage3_run_state_real = run_state
         self.lua.globals().stage3_job = job
@@ -708,9 +752,12 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(persisted["run"]["storageModel"], "EPHEMERAL_RUN_V1")
         self.assertIsNone(persisted["run"]["manual"])
         self.assertIsNone(persisted["run"]["seed"])
+        self.assertIsNone(persisted["run"]["equipmentReservation"])
         runtime_manual = run_state.GetEphemeralRuntimeData(run_state, "auto:1")
         self.assertEqual(runtime_manual["run"]["manual"]["bagMarker"], "preserve-me")
         self.assertEqual(runtime_manual["run"]["currentMode"], "MANUAL")
+        manual_sidecar = run_state["_T"]["ephemeralRuns"]["auto:1"]["equipmentReservation"]
+        self.assertEqual(manual_sidecar["itemIdsByMember"]["c1"][1], "snapshot-item-X")
 
     def test_terminal_fences_store_exact_draft_but_only_small_owner_header(self):
         run_state = self._run_state()
@@ -901,7 +948,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         ''')
 
         pending.EnsureEphemeralAutoRuntimeState(pending)
-        prep = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
+        reserved = self.lua.table_from({
+            "squadId": "squad-1", "memberIds": ["c1", "c2", "c3"],
+            "itemIdsByMember": {"c1": ["gear:fail-commit"], "c2": [], "c3": []},
+        }, recursive=True)
+        prep = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen, reserved)
         self.assertTrue(prep["ok"])
         pending.PublishEphemeralAutoRuntime(pending, "auto:fail-commit", prep["token"])
         runtime = pending.GetEphemeralAutoRuntime(pending, "auto:fail-commit")
@@ -971,7 +1022,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(result["code"], "SAVE_FAILED")
 
         # Verify full restoration: pending still has job, run_state is still NONE, runtime preserved
-        self.assertIsNotNone(pending.GetEphemeralAutoRuntime(pending, "auto:fail-commit"))
+        retained = pending.GetEphemeralAutoRuntime(pending, "auto:fail-commit")
+        self.assertIsNotNone(retained)
+        self.assertEqual(retained["equipmentReservation"]["itemIdsByMember"]["c1"][1], "gear:fail-commit")
+        self.assertIsNone(run_state["_T"]["ephemeralDrafts"]["auto:fail-commit"])
+        self.assertIsNone(run_state["_T"]["ephemeralRuns"]["auto:fail-commit"])
         self.assertEqual(run_state.GetData(run_state)["state"], "NONE")
         self.assertIn("auto:fail-commit", pending.PayloadJson)
 
@@ -1034,7 +1089,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         ''')
 
         pending.EnsureEphemeralAutoRuntimeState(pending)
-        prep = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
+        reserved = self.lua.table_from({
+            "squadId": "squad-1", "memberIds": ["c1", "c2", "c3"],
+            "itemIdsByMember": {"c1": ["gear:db-err"], "c2": [], "c3": []},
+        }, recursive=True)
+        prep = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen, reserved)
         self.assertTrue(prep["ok"])
         pending.PublishEphemeralAutoRuntime(pending, "auto:db-err", prep["token"])
         runtime = pending.GetEphemeralAutoRuntime(pending, "auto:db-err")
@@ -1149,7 +1208,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertFalse(self.lua.globals().stage3_tf2_manager.RequestReady)
 
         # Verify full restoration: pending still has runtime, run_state is still NONE
-        self.assertIsNotNone(pending.GetEphemeralAutoRuntime(pending, "auto:db-err"))
+        retained = pending.GetEphemeralAutoRuntime(pending, "auto:db-err")
+        self.assertIsNotNone(retained)
+        self.assertEqual(retained["equipmentReservation"]["itemIdsByMember"]["c1"][1], "gear:db-err")
+        self.assertIsNone(run_state["_T"]["ephemeralDrafts"]["auto:db-err"])
+        self.assertIsNone(run_state["_T"]["ephemeralRuns"]["auto:db-err"])
         self.assertEqual(run_state.GetData(run_state)["state"], "NONE")
 
     def test_takeover_response_lost_causes_coordinator_uncertainty_lockout(self):
@@ -1527,6 +1590,134 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             active_data = json.loads(str(decoded_active["logicalJson"]))
             self.assertEqual(active_data.get("run", {}).get("storageModel"), "EPHEMERAL_RUN_V1")
             self.assertIsNone(active_data.get("run", {}).get("manual"))
+
+
+
+class EphemeralAutoFinalizationIdentityRegression(unittest.TestCase):
+    """Real finalization/header/UOW bodies; account save, facts and draft IO are ports.
+
+    These cases start at a valid persisted CLAIMABLE header on a fresh owner,
+    after exact draft simulation/settlement supplied its result. They do not
+    execute rewards, Bootstrap recovery, native storage or replay simulation.
+    """
+
+    def setUp(self):
+        self.h = _create_harness()
+        self.lua = self.h.lua
+        for name, methods in (
+            ("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"}),
+            ("PendingJobSupportLogic", {"SupportIsEphemeralAutoHeader",
+                "SupportValidateEphemeralAutoHeader", "SupportBuildEphemeralAutoHeader"}),
+            ("PendingJobComponent", {"AutoJobKey", "ProjectAutoJobForClient",
+                "RestorePayload", "ReplaceData", "CreateWorkingCopy"}),
+            ("PersistenceUnitOfWorkLogic", {"ChangedEntries", "Rollback", "Commit", "CanBufferExploration"}),
+            ("ExplorationSettlementServiceLogic", {"ClaimAutoFinalizeResponse", "AutoEnvelope"}),
+        ):
+            self.h.load_class(name, methods)
+        self.lua.execute(r'''
+            saveCalls=0; dirtyCalls=0; deleteCalls=0; rollbackCalls=0; runtimeRemovals=0
+            saveSucceeds=true; deleteSucceeds=true; persistedRaw=nil
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                assert(key=='MANUAL_RUN_SQUAD_MEMBER_COUNT'); return 3 end}
+            _LiveOpsObservationLogic={ObserveCommit=function()end}
+            _LiveOpsAnalyticsLogic={ObserveCommit=function()end}
+            _GameplayFactOutboxLogic={Stage=function()return true end,Drain=function()end}
+            _AutoSnapshotRetentionLogic={LoadArchive=function()return nil end}
+            _SharedEndgameStorageLogic={DeleteUserJson=function(_,entity,key)
+                assert(key=='auto-settlement-draft:cold-job'); deleteCalls=deleteCalls+1
+                assert(saveCalls==1 and persistedRaw~=nil,'draft removed before confirmed account save')
+                return {ok=deleteSucceeds} end}
+            local master=_MasterDataValueLogic
+            support=_PendingJobSupportLogic; pending=_PendingJobComponent
+            owner={PlayerComponent={ProfileCode='profile'},Id='fresh-cold-owner'}
+            pending.Entity=owner; pending._T={}
+            support.SupportRemoveEphemeralAutoRuntime=function(_,handle,id)
+                assert(id=='cold-job'); runtimeRemovals=runtimeRemovals+1 end
+            local rawJob={schemaVersion=1,jobId='cold-job',jobType='AUTO_EXPLORATION',liveAuto=true,
+                storageModel='EPHEMERAL_RUN_V1',state='CLAIMABLE',version=3,
+                dungeonId='DUN_LOW_FOREST',squadId='squad-1',startedAtUtcMs=25,
+                snapshot={schemaVersion=1,squadId='squad-1',memberIds={'c1','c2','c3'}},
+                result={status='PENDING'},settlementDraftStorageKey='auto-settlement-draft:cold-job'}
+            local header=support:SupportBuildEphemeralAutoHeader(rawJob)
+            assert(support:SupportValidateEphemeralAutoHeader(header))
+            assert(header.memberIds==nil,'cold header must not gain top-level members')
+            priorData={schemaVersion=1,dataVersion=2,jobs={['AUTO:squad-1']=header}}
+            priorRaw=_HttpService:JSONEncode(priorData); pending:RestorePayload(priorRaw)
+            data=master:CopyValue(priorData); job=data.jobs['AUTO:squad-1']
+            assert(job.memberIds==nil and next(pending._T)==nil,'fixture must start without RAM runtime')
+            sourceSnapshot=job.snapshot
+            job.state='SETTLEMENT'; job.snapshotStorageKey='auto-snapshot:cold-job'
+            job.settlementDraftStorageKey=nil
+            job.result={status='COMPLETE',settlement={settlementAtUtcMs=50},
+                replay={schemaVersion=1,memberIds={'c1','c2','c3'},detailMarker='exact-draft-result'}}
+            manager={Entity=owner,MarkDomainsDirty=function(_,keys)
+                assert(#keys==1 and keys[1]=='PendingJobs'); dirtyCalls=dirtyCalls+1 end,
+                SaveDomainsAtomicAndWait=function(_,keys,reason)
+                    saveCalls=saveCalls+1; assert(reason=='AUTO_SETTLEMENT')
+                    assert(#keys==1 and keys[1]=='PendingJobs')
+                    if saveSucceeds then persistedRaw=pending.PayloadJson end
+                    return saveSucceeds end}
+            unit={ok=true,owner=owner,manager=manager,entries={{target=pending,domainKey='PendingJobs',payloadJson=priorRaw}}}
+            local originalRollback=_PersistenceUnitOfWorkLogic.Rollback
+            _PersistenceUnitOfWorkLogic.Rollback=function(self,work)
+                rollbackCalls=rollbackCalls+1; return originalRollback(self,work) end
+            result={ok=true,code='OK',mutated=true,job=job,
+                settlementDraftStorageKey='auto-settlement-draft:cold-job'}
+            function finish()
+                return _ExplorationSettlementServiceLogic:ClaimAutoFinalizeResponse(owner,unit,
+                    {pending=pending},data,result,{mutated=false},'cold-job')
+            end
+            function assertCompleted(response)
+                assert(response.ok and response.code=='OK')
+                local stored=pending:CreateWorkingCopy().jobs['AUTO:squad-1']
+                assert(support:SupportValidateEphemeralAutoHeader(stored))
+                assert(stored.state=='SETTLEMENT' and stored.result.status=='COMPLETE')
+                assert(stored.memberIds==nil and stored.result.replay==nil)
+                assert(table.concat(stored.snapshot.memberIds,',')=='c1,c2,c3')
+                assert(stored.snapshotStorageKey=='auto-snapshot:cold-job')
+                local delivered=_HttpService:JSONDecode(response.payloadJson).job
+                assert(table.concat(delivered.snapshot.memberIds,',')=='c1,c2,c3')
+                assert(delivered.result.replay.detailMarker=='exact-draft-result')
+                assert(saveCalls==1 and dirtyCalls==1 and deleteCalls==1 and rollbackCalls==0)
+                assert(runtimeRemovals==1 and sourceSnapshot.memberIds[1]=='c1')
+                sourceSnapshot.memberIds[1]='changed-after-finalization'
+                assert(pending:CreateWorkingCopy().jobs['AUTO:squad-1'].snapshot.memberIds[1]=='c1')
+            end
+        ''')
+
+    def test_cold_header_finalizes_and_deletes_draft_after_one_account_save(self):
+        self.lua.execute("assertCompleted(finish())")
+
+    def test_account_save_failure_rolls_back_without_draft_delete_or_success_payload(self):
+        self.lua.execute(r'''
+            saveSucceeds=false
+            local response=finish()
+            assert(not response.ok and response.code=='SAVE_FAILED' and response.payloadJson=='')
+            assert(saveCalls==1 and deleteCalls==0 and rollbackCalls==1 and runtimeRemovals==0)
+            assert(pending.PayloadJson==priorRaw and persistedRaw==nil)
+            assert(pending:CreateWorkingCopy().jobs['AUTO:squad-1'].state=='CLAIMABLE')
+        ''')
+
+    def test_draft_delete_failure_keeps_completed_account_header(self):
+        self.lua.execute("deleteSucceeds=false;assertCompleted(finish())")
+
+    def test_missing_original_members_are_not_invented(self):
+        self.lua.execute(r'''
+            job.snapshot.memberIds=nil
+            local response=finish()
+            assert(not response.ok and response.code=='EPHEMERAL_AUTO_HEADER_INVALID')
+            assert(saveCalls==0 and deleteCalls==0 and rollbackCalls==1 and runtimeRemovals==0)
+            assert(pending.PayloadJson==priorRaw)
+        ''')
+
+    def test_warm_job_members_do_not_override_frozen_snapshot_members(self):
+        self.lua.execute(r'''
+            job.memberIds={'current1','current2','current3'}
+            job.seed=123; job.liveCheckpoint={volatileMarker='must-not-persist'}
+            assertCompleted(finish())
+            local stored=pending:CreateWorkingCopy().jobs['AUTO:squad-1']
+            assert(stored.memberIds==nil and stored.seed==nil and stored.liveCheckpoint==nil)
+        ''')
 
 
 if __name__ == "__main__":

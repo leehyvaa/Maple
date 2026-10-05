@@ -162,7 +162,7 @@ HTML에는 원본 JSON 전체, 문의/클라이언트/서버 자료와 분석 �
 3. `tools/msw/liveops/StartSupportExports.cmd` 또는 호환 진입점 `tools/msw/liveops/StartSupportExports.cmd`를 실행한다. 인증된 목록에서 새 export만 받고, 파일 길이·SHA-256·JSON 스키마를 검증한 뒤 원본 JSON과 오프라인 HTML을 원자 저장한다.
 4. 커서는 `SupportExports/.oracle-fetch.json`에 저장하며 토큰은 포함하지 않는다. 파일 저장이 끝나기 전에는 커서를 전진시키지 않으므로 같은 명령으로 안전하게 재시도할 수 있다.
 
-게임 전송 계약은 `DE_SUPPORT_CASE_EXPORT` 한 건이며 최대 1,200,000바이트다. 서버는 운영 권한·감사 후 최대 4건을 메모리에 보관하고, 같은 운영자의 진행 중 작업을 중복 생성하지 않는다. 한 번의 HTTPS 요청이 실패하면 최대 6회 지연 재시도한다. Oracle은 export ID·범위·본문 해시가 같은 재시도를 멱등 처리하고 충돌을 거절한다. 지원 자료는 분석 `documents` 테이블과 분석 ZIP에 들어가지 않는다. 기존 Discord 수신기와 `DE_SUPPORT_EXPORT_V1` 조각 계약은 과거 메시지 복구용으로만 남는다.
+게임 전송 계약은 `DE_SUPPORT_CASE_EXPORT` 한 건이며 최대 1,200,000바이트다. 서버가 작업의 만료 시각을 `expiresAtUtcMs`로 CASE 문서와 링크 요청에 전달하며, 설정 재조회·JSON 조립 뒤 실제 POST 직전에 서버가 작업의 운영자 ID를 전달한 `caseActorUserId`로 SUPPORT_READ·ACCOUNT_READ 권한을 다시 확인하고, 그 조회가 끝난 현재 UTC 시각으로 만료를 거절한다. 이 내부 actor 필드는 HTTP 본문에서 제거하며 CASE 문서와 링크 요청에만 적용한다. 저장·권한 조회 대기 후 첫 페이지와 전송 큐의 만료를 다시 확인하고, 링크 응답 뒤 마지막 권한 조회가 끝난 시각으로 공개 여부를 판정한다. 서버는 운영 권한·감사 후 최대 4건을 메모리에 보관하고, 같은 운영자의 진행 중 작업을 중복 생성하지 않는다. 한 번의 HTTPS 요청이 실패하면 최대 6회 지연 재시도한다. Oracle은 export ID·범위·본문 해시가 같은 재시도를 멱등 처리하고 충돌을 거절한다. 지원 자료는 분석 `documents` 테이블과 분석 ZIP에 들어가지 않는다. 기존 Discord 수신기와 `DE_SUPPORT_EXPORT_V1` 조각 계약은 과거 메시지 복구용으로만 남는다.
 
 ### 포함되는 근거와 판단 계약
 

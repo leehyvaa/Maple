@@ -8,7 +8,7 @@
 
 2026-10-01 효과음 변경: COMBAT_REPORT_READY(전투 보고서 준비), ADVICE_SHOW(안내 표시), UI_BACK(뒤로가기), UI_NOTICE_BANNER(알림), LOOT_PICKUP(전리품 획득)을 각각 짧은 차임·기본 클릭·기본 클릭·디지털 알림·아이템 획득으로 교체했다. 공식 상세의 길이에 맞춰 occupancyMs를 올림 보정했으며 기존 음량과 중복 재생 정책을 유지한다.
 
-`BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5, THEME_RUINS=10이며 나머지는 0이다. `BGMStateLogic`은 0초 곡을 SoundService.PlayBGM으로 재생하고 SetBGMVolume으로 음량을 조절한다. 오프셋 곡은 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)를 사용한다. 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·상점·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
+`BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5이며 나머지는 0이다. 2026-10-04부터 THEME_FOREST/SNOW/LAVA/RUINS/CANYON 5행은 기존 협곡 음원(7586bf26fa90474fa04bf5d4204c30ce)을 0초부터 공유한다. trackId와 stateKey는 테마별로 유지하며 향후 각 행의 ruid·시작 위치를 개별 교체할 수 있다. `BGMStateLogic`은 0초 곡을 SoundService.PlayBGM으로 재생하고 SetBGMVolume으로 음량을 조절한다. 오프셋 곡은 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)를 사용한다. 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·상점·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
 
 ## 추천 구성
 
@@ -175,3 +175,6 @@
 - [ ] 실제 루프 경계와 클리핑 검사 후 음량·점유 시간 최종 확정.
 
 2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
+
+
+2026-10-04 호버 효과음 제거: `AudioCueData.UI_HOVER.enabled=false`로 버튼·슬라이더·터치 영역의 마우스 올림과 같은 cue를 쓰던 휠 피드백 소리를 비활성화한다. UITouchEnter/Exit 구독은 툴팁·포인터 상태 추적에 계속 사용하고 클릭·드래그·확정 효과음은 유지한다. 사운드 시연 목록도 기존 enabled 필터로 이 항목을 제외한다.

@@ -146,7 +146,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			entity.UITransformComponent.AnchorsMin = Vector2(0.5,0.5)
 			entity.UITransformComponent.AnchorsMax = Vector2(0.5,0.5)
 			entity.UITransformComponent.Pivot = Vector2(0.5,0.5)
-			entity.UITransformComponent.RectSize = Vector2(80,80)
+			entity.UITransformComponent.RectSize = Vector2(88,88)
 			entity.UITransformComponent.UIScale = Vector3(1,1,1)
 			entity.Enable = true
 			entity.ButtonComponent.Enable = true
@@ -161,6 +161,15 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 					function() context.ShowSkillTooltip(boxIndex) end)
 				handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
 					function() if context.GetActiveSkillTooltipIndex() == boxIndex then context.HideSkillTooltip() end end)
+				-- The transparent 88px TouchArea child is the topmost raycast graphic over the 80px box and can take
+				-- the pointer before the box; it carries the same hover (2026-10-03: hovering showed no tooltip).
+				local touch = button.Entity:GetChildByName("TouchArea")
+				if isvalid(touch) and touch.UITouchReceiveComponent ~= nil then
+					handlers[key .. "TouchEnter"] = touch:ConnectEvent(UITouchEnterEvent,
+						function() context.ShowSkillTooltip(boxIndex) end)
+					handlers[key .. "TouchExit"] = touch:ConnectEvent(UITouchExitEvent,
+						function() if context.GetActiveSkillTooltipIndex() == boxIndex then context.HideSkillTooltip() end end)
+				end
 				handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
 					function()
 						-- Desktop tooltips are hover-only; touch devices keep tap-to-inspect.
@@ -343,6 +352,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if context == nil then return true end
 		local temp = context.GetTemp()
 		if envelope.ok ~= true then
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, context.GetSnapshot()) then
+				context.StatusText.Text = ""
+				return true
+			end
 			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
 				context.ReleaseConfirmButton.Entity.Enable = true
 			end
@@ -750,10 +763,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			if matchedIndex > 0 then
 				context.SetSelectedGrowthSlotIndex(matchedIndex)
 			else
-				context.SetSelectedGrowthSlotIndex(math.max(1, math.min(context.GetSelectedGrowthSlotIndex(), #dto.slots)))
+				context.SetSelectedGrowthSlotIndex(0)
 			end
 		else
-			context.SetSelectedGrowthSlotIndex(1)
+			context.SetSelectedGrowthSlotIndex(0)
 		end
 		dto.selectedSlotIndex = context.GetSelectedGrowthSlotIndex()
 		context.SetGrowthSlotDtos(dto)

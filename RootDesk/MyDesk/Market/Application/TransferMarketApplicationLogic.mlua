@@ -26,14 +26,15 @@ script TransferMarketApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Result(boolean ok, string code, table payload)
 		-- Executes result and returns a stable operation result.
-		return { ok = ok, code = code, payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or "", version = 0 }
+		-- Empty optional DTO collections cannot be encoded by the native JSON converter.
+		local safePayload = payload ~= nil and _MasterDataValueLogic:CopyJsonSafe(payload) or nil
+		return { ok = ok, code = code, payloadJson = safePayload ~= nil and _HttpService:JSONEncode(safePayload) or "", version = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteMarketCommand(string action, table args)
 		-- Application owns domain mutation and retries it against each freshly loaded
 		-- aggregate. The lower storage port only supplies state and an opaque CAS token.
-		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local maxAttempts = _TransferMarketStorageLogic:GetMaxCasRetries()
 		for attempt = 1, maxAttempts do
 			local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
@@ -61,6 +62,8 @@ script TransferMarketApplicationLogic extends Logic
 			end
 			-- Archive only terminal facts already committed in the loaded CAS version.
 			local retired = _TransferMarketLogic:PlanRetiredListings(state)
+			-- A yielding storage read must not reopen an auction that closed while it was in flight.
+			local nowUtcMs = DateTime.UtcNow.Elapsed
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true
@@ -382,7 +385,7 @@ script TransferMarketApplicationLogic extends Logic
 	method table SyncEntitlements(Entity owner, table query)
 		-- Apply account rights and their pins atomically; never ACK a rolled-back grant.
 		local entitlements = query.entitlements or { refunds = {}, acquisitions = {} }
-		local ids, mutated = {}, false
+		local ids, mutated, arrived = {}, false, {}
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -422,6 +425,7 @@ script TransferMarketApplicationLogic extends Logic
 				end
 				ids[acquisition.entitlementId] = true
 				mutated = result.mutated or slots.mutated or mutated
+				if result.mutated and result.duplicate ~= true then table.insert(arrived, result.characterId) end
 			else
 				log_warning("DE-MARKET ACQUISITION_HELD listing=" .. acquisition.listingId .. " code=" .. capacity.code)
 			end
@@ -432,6 +436,13 @@ script TransferMarketApplicationLogic extends Logic
 		if not committed.ok then return { ok = false, code = committed.code, mutated = false, claimedIds = {} } end
 		local ack = self:AcknowledgeEntitlements(owner, ids)
 		log("DE-MARKET ENTITLEMENTS_COMMITTED ack=" .. tostring(ack.ok))
+		-- Newly imported members get the new-member reveal on their owner's client once the import is durable.
+		local arrivals = {}
+		for _, characterId in ipairs(arrived) do
+			local character = characters:FindCharacter(characterId)
+			if character ~= nil then table.insert(arrivals, character) end
+		end
+		_RecruitArrivalPresentationLogic:PushArrivals(owner, arrivals)
 		return { ok = true, code = ack.ok and "OK" or "MARKET_ACK_PENDING", mutated = mutated,
 			claimedIds = ids, ackPending = not ack.ok }
 	end

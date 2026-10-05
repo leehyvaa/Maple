@@ -16,7 +16,7 @@ class LeagueTokenRewards(unittest.TestCase):
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
             cls.harness.load_class(name)
         cls.harness.load_class("LeagueApplicationSupportLogic", {"Deliver"})
-        cls.harness.load_class("LeagueApplicationLogic", {"Failure", "RechargeTicket", "PickRewardChest"})
+        cls.harness.load_class("LeagueApplicationLogic", {"Failure", "RechargeTicket", "PickRewardChest", "EnsureSeason"})
 
     def setUp(self):
         existing.LeagueTransactionReview.setUp(self)
@@ -35,6 +35,7 @@ class LeagueTokenRewards(unittest.TestCase):
             _GameDataRepositoryLogic = {GetTable=function(_,name) return _DataService:GetTable(name) end}
             local originalRule = _LeagueCatalogLogic.GetRuleInteger
             _LeagueCatalogLogic.GetRuleInteger=function(self,key)
+                if key=='TEAM_COUNT' then return 12 end
                 if key=='REWARD_CHEST_MAX_TOKEN_REWARD' then
                     for _,row in ipairs(catalogs.LeagueRuleData) do
                         if row.ruleKey==key then return tonumber(row.value) end
@@ -45,6 +46,9 @@ class LeagueTokenRewards(unittest.TestCase):
             end
             _DataSetManifestCatalogLogic={HasDeclaredRows=function() return true end}
             _LeagueCatalogLogic.GetTier=function(self,id) return {tierId=id} end
+            _LeagueCatalogLogic.GetTiers=function() return {
+                {tierId='BRONZE'}, {tierId='SILVER'}, {tierId='GOLD'},
+                {tierId='PLATINUM'}, {tierId='DIAMOND'}} end
             _ResourceLedgerCatalogLogic.GetStore=function(self,id)
                 if id=='gold' then return 'GOLD' end
                 if string.find(id,'engraving_') then return 'STACKABLE' end
@@ -88,6 +92,59 @@ class LeagueTokenRewards(unittest.TestCase):
                     assert(items.expedition_token==amounts[i] and items.gold==nil)
                 end
             end
+        ''')
+
+    def test_missing_rank_band_fails_closed_before_rollover(self):
+        self.lua.execute('''
+            local original=catalogs.LeagueSeasonRewardData
+            local remaining={}
+            for _,row in ipairs(catalogs.LeagueSeasonRewardData) do
+                if not (row.tierId=='BRONZE' and row.minRank=='10' and row.maxRank=='12') then
+                    table.insert(remaining,row)
+                end
+            end
+            catalogs.LeagueSeasonRewardData=remaining
+            _LeagueSeasonRewardDomainLogic.IsReady=false
+            assert(not _LeagueSeasonRewardDomainLogic:EnsureLoaded())
+            assert(_LeagueSeasonRewardDomainLogic.LastErrorCode=='LEAGUE_SEASON_REWARD_RANK_GAP')
+            catalogs.LeagueSeasonRewardData=original
+            assert(_LeagueSeasonRewardDomainLogic:EnsureLoaded())
+        ''')
+
+    def test_season_rollover_waits_until_rank_reward_is_reserved(self):
+        self.lua.execute('''
+            local reward = _LeagueSeasonRewardDomainLogic
+            local original = catalogs.LeagueSeasonRewardData
+            _LeagueRivalRosterLogic = {NeedsRosterMigration=function() return false end}
+            _LeaguePromotionDomainLogic = {ResolveCompletionIfDue=function() return {ok=true,code='IN_PROGRESS'} end}
+            _LeagueTeamDomainLogic = {ReconcileEmblems=function() return false end}
+            local histories, nextSeasons = 0, 0
+            local domains = {league={PushSeasonHistory=function() histories=histories+1 end}}
+            _LeagueApplicationLogic.CreateNextSeason=function()
+                nextSeasons=nextSeasons+1
+                return {ok=true,code='OK',mutated=true}
+            end
+            local completed={hasSeason=true,season={phase='COMPLETE',seasonIndex=1,seasonSeed=42,
+                tierId='BRONZE',finalRank=4,outcome={rank=4,nextTierId='BRONZE'}}}
+            catalogs.LeagueSeasonRewardData={}
+            reward.IsReady=false
+            local blocked=_LeagueApplicationLogic:EnsureSeason(owner,domains,completed,now)
+            assert(not blocked.ok and blocked.code=='LEAGUE_SEASON_REWARD_PENDING')
+            assert(histories==0 and nextSeasons==0)
+            catalogs.LeagueSeasonRewardData=original
+            local resumed=_LeagueApplicationLogic:EnsureSeason(owner,domains,completed,now)
+            assert(resumed.ok and histories==1 and nextSeasons==1)
+            assert(completed.seasonRewards.outbox['S1:SEASON']~=nil)
+
+            local playoff={hasSeason=true,season={phase='PLAYOFF',seasonIndex=2,seasonSeed=43,
+                tierId='BRONZE',finalRank=4}}
+            catalogs.LeagueSeasonRewardData={}
+            reward.IsReady=false
+            local playoffBlocked=_LeagueApplicationLogic:EnsureSeason(owner,domains,playoff,now)
+            assert(not playoffBlocked.ok and playoffBlocked.code=='LEAGUE_SEASON_REWARD_PENDING')
+            catalogs.LeagueSeasonRewardData=original
+            local playoffResumed=_LeagueApplicationLogic:EnsureSeason(owner,domains,playoff,now)
+            assert(playoffResumed.ok and playoff.seasonRewards.outbox['S2:SEASON']~=nil)
         ''')
 
     def test_one_selected_chest_survives_reload_without_duplicate_grant(self):

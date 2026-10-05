@@ -68,14 +68,18 @@ script HeadquartersExplorationEntryLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OfferSettlementRecovery(table snapshot)
-		-- Initial login routes completed durable settlement drafts through the existing HOME cleanup owner.
+		-- Initial login recovers settlement drafts first, then resumes saved unresolved growth.
 		if not self:IsHome() or self.Phase ~= "IDLE" then return end
 		local active = snapshot ~= nil and snapshot.activeRun or nil
 		local pending = active ~= nil and active.run ~= nil and active.run.settlementRecoveryState ~= nil
 		for _, job in pairs(snapshot ~= nil and snapshot.pendingJobs or {}) do
 			if type(job) == "table" and job.settlementRecoveryState ~= nil then pending = true end
 		end
-		if pending then self:BeginEntry() end
+		if pending then self:BeginEntry(); return end
+		if not _PostSettlementGrowthQueueLogic.Active
+			and _PostSettlementGrowthQueueLogic:CountPendingOffers(snapshot) > 0 then
+			_PostSettlementGrowthQueueLogic:BeginWithSnapshot(snapshot, "OPEN_PRODUCT_HOME")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

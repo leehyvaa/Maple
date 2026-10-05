@@ -165,8 +165,10 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		end
 		if kind == "SKILL" then self:PlayManaSkill(unitId, record, targetId)
 		elseif record.avatar then
-			-- Physical ranged basics use the bow shot; other weapons keep the native Attack preset.
-			_AvatarMotionPresenterLogic:PlayBasicAttack(record.entity, impact ~= nil and impact.projectileKind or "", 0, 1)
+			-- The equipped weapon picks the action; only real projectile shots forward their kind,
+			-- because melee physical basics also carry projectileKind=ARROW from the server skill.
+			local shotKind = impact ~= nil and impact.authoritative == true and (impact.projectileKind or "") or ""
+			_AvatarMotionPresenterLogic:PlayBasicAttack(record.entity, shotKind, 0, 1)
 		else
 			self:MonsterState(record, "attack")
 			record.motionOneShot = true
@@ -276,9 +278,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		record.pendingSkillVisual = { unitId = unitId, targetId = targetId, visual = visual }
 		local played = false
 		if record.avatar then
-			-- Explicit one-shots also work when the avatar's weapon preset would loop in alert.
-			played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
-				visual.coreAction, visual.coreAction, SpriteAnimClipPlayType.Onetime, 1)
+			-- Weapon skills swing/stab/shoot with the equipped weapon; casts keep their authored pose.
+			played = _AvatarMotionPresenterLogic:PlaySkillAction(record.entity, visual.coreAction, 1)
 		else
 			-- Sprite monsters have no avatar start event; start their shared skill effect with the attack.
 			self:MonsterState(record, "attack")
@@ -847,7 +848,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		-- Official animationclip RUIDs: Energy Bolt ball/hit and Power Strike effect/hit.
 		-- Only basic attacks use these profiles; skill catalogs retain their own effects.
 		if projectile and projectileKind == "ARROW" then
-			return {projectileRuid = "81c583edfd514e0d9aa255b20c429097", hitRuid = "dad03b3a528348bf98295b01edd621a4", arrow = true}
+			return {projectileRuid = _PresentationAssetCatalogLogic:GetRuid("PROJECTILE.ARROW.DEFAULT"), hitRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_MELEE.HIT"), arrow = true}
 		end
 		if projectile then
 			return {projectileRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_PROJECTILE.FLIGHT"), hitRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_PROJECTILE.HIT")}

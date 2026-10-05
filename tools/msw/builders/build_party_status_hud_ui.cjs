@@ -329,6 +329,7 @@ for (let i = 1; i <= 3; i += 1) {
 }
 
 require("./patch_exploration_status_strip.cjs").applyExplorationStatusStrip(b);
+require("./lib/party_map_hp_feedback.cjs").applyPartyMapHpFeedback(b);
 b.write(OUTPUT, {
   lint: true,
   strict: true,

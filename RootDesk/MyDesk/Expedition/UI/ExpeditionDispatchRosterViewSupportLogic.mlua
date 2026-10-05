@@ -55,16 +55,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			local key = index == 0 and "Boss" or ("Monster" .. tostring(index))
 			local cell = _EntityService:GetEntityByPath(base .. "DungeonStep/DungeonInfo/" .. key)
 			if isvalid(cell) then
-				local enter = cell:ConnectEvent(UITouchEnterEvent, function() self:ShowMonsterDrops(sessionKey, key, false) end)
-				local exit = cell:ConnectEvent(UITouchExitEvent, function()
-					-- Leave a short crossing interval so the popup itself can receive wheel/touch input.
-					self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
-					local serial = self._T.dropExitSerial
-					_TimerService:SetTimerOnce(function()
-						if serial == self._T.dropExitSerial and not self._T.dropPinned then self:HideMonsterDrops() end
-					end, 0.2)
-				end)
-				table.insert(self._T.previewBindings, { entity = cell, enter = enter, exit = exit })
+				-- Monster inspection opens only on click; its inner skills and items still use hover.
 				_UIScreenStateLogic:BindClick(handlers, cell, function() self:ShowMonsterDrops(sessionKey, key, true) end)
 			end
 		end
@@ -80,15 +71,36 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 				self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
 				local serial = self._T.dropExitSerial
 				_TimerService:SetTimerOnce(function()
-					if serial == self._T.dropExitSerial and not self._T.dropPinned then self:HideMonsterDrops() end
+					if serial == self._T.dropExitSerial and not self._T.dropPinned and not self:IsPointerOverPreview() then self:HideMonsterDrops() end
 				end, 0.2)
 			end)
 			table.insert(self._T.previewBindings, { entity = popup, enter = enter, exit = exit })
 			_UIScreenStateLogic:BindClick(handlers, popup:GetChildByName("Close"), function() self:HideMonsterDrops() end)
+			local info = self:InfoTooltip()
+			if isvalid(info) then
+				local enterInfo = info:ConnectEvent(UITouchEnterEvent, function()
+					self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+					self._T.infoExitSerial = (self._T.infoExitSerial or 0) + 1
+				end)
+				local exitInfo = info:ConnectEvent(UITouchExitEvent, function()
+					self:ScheduleInfoTooltipHide()
+					self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+					local serial = self._T.dropExitSerial
+					_TimerService:SetTimerOnce(function()
+						if serial == self._T.dropExitSerial and not self._T.dropPinned and not self:IsPointerOverPreview() then self:HideMonsterDrops() end
+					end,0.2)
+				end)
+				table.insert(self._T.previewBindings,{entity=info,eventType=UITouchEnterEvent,callback=enterInfo})
+				table.insert(self._T.previewBindings,{entity=info,eventType=UITouchExitEvent,callback=exitInfo})
+			end
 			for index = 1, 6 do
 				local slotIndex = index
 				local slot = popup:GetChildByName("Skills") ~= nil and popup:GetChildByName("Skills"):GetChildByName("Slot" .. tostring(index)) or nil
-				if isvalid(slot) then self:BindInfoHover(handlers, slot, "SKILL", slotIndex) end
+				if isvalid(slot) then
+					self:BindInfoHover(handlers, slot, "SKILL", slotIndex)
+					local touch = slot:GetChildByName("TouchArea")
+					if isvalid(touch) then self:BindInfoHover(handlers,touch,"SKILL",slotIndex) end
+				end
 			end
 		end
 		_UIScreenStateLogic:BindClick(handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/RecommendButton"), function()
@@ -257,15 +269,53 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local entityKey = tostring(entity.Id)
 		local show = function()
 			self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+			self._T.infoExitSerial = (self._T.infoExitSerial or 0) + 1
+			local index = kind == "SKILL" and slotIndex or ((self._T.dropRowIndex or {})[entityKey] or 0)
+			local target = kind .. ":" .. (kind == "SKILL" and tostring(index) or entityKey .. ":" .. tostring(index))
+			local tooltip = self:InfoTooltip()
+			if self._T.infoHoverKey == target and isvalid(tooltip) and tooltip.Enable then return end
+			self._T.infoHoverKey = target
 			if kind == "SKILL" then self:ShowPreviewSkill(slotIndex)
 			else self:ShowPreviewItem((self._T.dropRowIndex or {})[entityKey] or 0) end
 		end
 		local change = entity:ConnectEvent(ButtonStateChangeEvent, function(event)
 			if event.state == ButtonState.Hover then show()
-			elseif event.state == ButtonState.Normal then self:HideInfoTooltip() end
+			elseif event.state == ButtonState.Normal then self:ScheduleInfoTooltipHide() end
 		end)
 		table.insert(self._T.previewBindings, { entity = entity, eventType = ButtonStateChangeEvent, callback = change })
 		_UIScreenStateLogic:BindClick(handlers, entity, show)
+		local enter = entity:ConnectEvent(UITouchEnterEvent, show)
+		local exit = entity:ConnectEvent(UITouchExitEvent, function() self:ScheduleInfoTooltipHide() end)
+		table.insert(self._T.previewBindings,{entity=entity,eventType=UITouchEnterEvent,callback=enter})
+		table.insert(self._T.previewBindings,{entity=entity,eventType=UITouchExitEvent,callback=exit})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPointerInside(Entity entity)
+		-- Check the complete card rectangle so child enter/exit ordering cannot close a hovered card.
+		if not isvalid(entity) or not entity.Enable then return false end
+		local transform = entity.UITransformComponent
+		local point = _UILogic:ScreenToLocalUIPosition(_InputService:GetCursorPosition(),transform)
+		local size, pivot = transform.RectSize, transform.Pivot
+		return point.x >= -size.x*pivot.x and point.x <= size.x*(1-pivot.x)
+			and point.y >= -size.y*pivot.y and point.y <= size.y*(1-pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPointerOverPreview()
+		-- Both tooltip levels belong to the same hover interaction.
+		local popup = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
+		return self:IsPointerInside(popup) or self:IsPointerInside(self:InfoTooltip())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleInfoTooltipHide()
+		-- The pointer may cross from a recycled row to its item card before the next frame.
+		self._T.infoExitSerial = (self._T.infoExitSerial or 0) + 1
+		local serial = self._T.infoExitSerial
+		_TimerService:SetTimerOnce(function()
+			if serial == self._T.infoExitSerial and not self:IsPointerInside(self:InfoTooltip()) then self:HideInfoTooltip() end
+		end, 0.2)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -277,6 +327,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideInfoTooltip()
 		-- Hides the preview info card.
+		self._T.infoHoverKey = nil
 		_MonsterInfoTooltipPresenterLogic:Hide(self:InfoTooltip())
 	end
 
@@ -315,6 +366,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		-- Paints the dungeon preview: boss/monster cells, title, description, and mutation summary.
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
+		local snapshot = context.GetSnapshot()
+		_MonsterInfoTooltipPresenterLogic.SkillReferenceDescriptions = snapshot ~= nil
+			and snapshot.monsterSkillMasteryPreviews or {}
 		self:HideMonsterDrops()
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DungeonInfo")
 		if not isvalid(root) then return end
@@ -323,8 +377,12 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local cells = self._T.previewMonsters
 		local count = 0
 		for _, monster in ipairs(dungeon ~= nil and dungeon.encounters or {}) do
-			if monster.role == "BOSS" and cells.Boss == nil then cells.Boss = monster
-			else count += 1 cells["Monster" .. tostring(count)] = monster end
+			if monster.role == "BOSS" and cells.Boss == nil then
+				cells.Boss = monster
+			else
+				count += 1
+				cells["Monster" .. tostring(count)] = monster
+			end
 		end
 		for index = 0, 12 do
 			local key = index == 0 and "Boss" or ("Monster" .. tostring(index))
@@ -335,6 +393,8 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 				local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monster.monsterId)
 				local ruid = visual ~= nil and visual.stand or ""
 					local renderer = entity.SpriteGUIRendererComponent
+					renderer.Type = ImageType.Simple
+					renderer.PreserveSprite = PreserveSpriteType.AspectOnly
 					renderer.Enable = ruid ~= ""
 					if ruid ~= "" then renderer.ImageRUID = DataRef("thumbnail://" .. ruid) end
 			end
@@ -402,8 +462,14 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local monster = self._T.previewMonsters ~= nil and self._T.previewMonsters[key] or nil
 		if monster == nil then return end
 		self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
-		self._T.dropPinned = pinned
+		self._T.dropPinned = pinned == true
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
+		if root.Enable and self._T.dropMonster == monster then return end
+		local cursor = _UILogic:ScreenToLocalUIPosition(_InputService:GetCursorPosition(), root.Parent.UITransformComponent)
+		local size, bounds = root.UITransformComponent.RectSize, root.Parent.UITransformComponent.RectSize
+		root.UITransformComponent.anchoredPosition = Vector2(
+			math.max(-(bounds.x-size.x)/2,math.min((bounds.x-size.x)/2,cursor.x-size.x/2+24)),
+			math.max(-(bounds.y-size.y)/2,math.min((bounds.y-size.y)/2,cursor.y-size.y/2+24)))
 		root.Enable = true
 		self._T.dropMonster = monster
 		self:HideInfoTooltip()
@@ -414,6 +480,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			local list = root:GetChildByName("List")
 			local recycler = isvalid(list) and list.RecycleScrollView or nil
 			if recycler == nil then return end
+			recycler.Spacing = Vector2(0,4)
 			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 			self._T.dropRows = monster.drops or {}
 			self._T.dropRowIndex = self._T.dropRowIndex or {}

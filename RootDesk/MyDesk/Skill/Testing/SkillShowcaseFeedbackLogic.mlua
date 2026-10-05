@@ -1,5 +1,6 @@
 @Logic
 script SkillShowcaseFeedbackLogic extends Logic
+	property Entity Root = nil
 	property table Tracks = {}
 	property table Rows = {}
 	property table Jobs = {}
@@ -20,7 +21,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 		self.CooldownDuration = rule ~= nil and (rule.parameters or {}).cooldownSec or 0
 		if entry.monster and rule ~= nil and rule.kind ~= "ACTIVE" then self.CooldownDuration = 0 end
 		self.Profile = _SkillShowcaseStatusLogic:Describe(entry)
-		_SkillShowcaseUILogic:Label("/Stage/EnemyLabel", self.Profile.allyTarget and _PresentationCopyCatalogLogic:Text("ui.asset.native.8c667c9e401e") or _PresentationCopyCatalogLogic:Text("ui.asset.native.c87b14618e2a"))
+		self:Label("/Stage/EnemyLabel", self.Profile.allyTarget and _PresentationCopyCatalogLogic:Text("ui.asset.native.8c667c9e401e") or _PresentationCopyCatalogLogic:Text("ui.asset.native.c87b14618e2a"))
 		self.LoadingAge = 0
 		for _,phase in ipairs({"CAST","HIT"}) do
 			local key = "SKILL_" .. phase .. ":" .. self.SkillId
@@ -29,7 +30,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 				key = self.Profile.selfTarget and "BUFF_APPLY" or (phase=="CAST" and "MAGIC_RELEASE" or "BASIC_HIT")
 				cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key)
 			end
-			local entity = _SkillShowcaseUILogic:Find("/Audio/" .. phase)
+			local entity = self:Find("/Audio/" .. phase)
 			if cue ~= nil and cue.enabled and string.len(cue.ruid or "")==32 and isvalid(entity) then
 				local speaker = entity.SoundComponent
 				if speaker ~= nil then
@@ -80,7 +81,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 		-- The motion/effect pipeline has actually started, so admit cast and then contact feedback.
 		self:Sound("CAST")
 		self.CooldownUntil = self.Clock + self.CooldownDuration
-		_MonsterInfoTooltipPresenterLogic:PaintCooldown(_SkillShowcaseUILogic:Find("/SkillIcon"),self.CooldownDuration,self.CooldownDuration)
+		_MonsterInfoTooltipPresenterLogic:PaintCooldown(self:Find("/SkillIcon"),self.CooldownDuration,self.CooldownDuration)
 		self.AwaitingImpact = true
 		self:ObserveImpact(actor)
 	end
@@ -122,7 +123,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 	method void Render()
 		-- Attach compact icons four pixels above the visible avatar head, with readable stack counts.
 		for _,side in ipairs({"Caster","Target"}) do
-			local actor = _SkillShowcaseUILogic:Find("/Stage/" .. side)
+			local actor = self:Find("/Stage/" .. side)
 			local strip = isvalid(actor) and actor:GetChildByName("PreviewStatus") or nil
 			if isvalid(strip) then
 				local rows = {}
@@ -158,7 +159,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 	method void Update(number delta, table actor)
 		-- Expire statuses and run authored pulse intervals even after the one-shot visual finishes.
 		self.Clock += delta
-		_MonsterInfoTooltipPresenterLogic:PaintCooldown(_SkillShowcaseUILogic:Find("/SkillIcon"),math.max(0,self.CooldownUntil-self.Clock),self.CooldownDuration)
+		_MonsterInfoTooltipPresenterLogic:PaintCooldown(self:Find("/SkillIcon"),math.max(0,self.CooldownUntil-self.Clock),self.CooldownDuration)
 		self.LoadingAge += delta
 		for _,track in pairs(self.Tracks) do
 			track.speaker.Volume = _AudioCueLogic.SettingsReady and _AudioCueLogic:OutputVolume(track.volume) or 0
@@ -198,7 +199,29 @@ script SkillShowcaseFeedbackLogic extends Logic
 		self.Rows, self.Jobs, self.Profile = {}, {}, {}
 		self.SkillId, self.Clock, self.LoadingAge = "", 0, 0
 		self.CooldownUntil, self.CooldownDuration = 0, 0
-		_MonsterInfoTooltipPresenterLogic:PaintCooldown(_SkillShowcaseUILogic:Find("/SkillIcon"),0,0)
+		_MonsterInfoTooltipPresenterLogic:PaintCooldown(self:Find("/SkillIcon"),0,0)
 		self:Render()
+	end
+	@ExecSpace("ClientOnly")
+	method void Install(Entity root)
+		-- The Maker showcase owns the root lifetime and supplies it before feedback starts.
+		self.Root = root
+	end
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- Resolve only descendants of the supplied preview root.
+		if not isvalid(self.Root) then return nil end
+		local entity = self.Root
+		for name in string.gmatch(suffix or "", "[^/]+") do
+			entity = entity:GetChildByName(name, false)
+			if not isvalid(entity) then return nil end
+		end
+		return entity
+	end
+	@ExecSpace("ClientOnly")
+	method void Label(string suffix, string value)
+		-- Apply a label inside the supplied isolated showcase root.
+		local entity = self:Find(suffix)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = value end
 	end
 end

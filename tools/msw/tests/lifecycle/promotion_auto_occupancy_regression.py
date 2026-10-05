@@ -32,7 +32,8 @@ selections = {
     "FacilityPromotionCatalogLogic": {"GetPromotionRule"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
         "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
-        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount",
+        "ConvertLegacyLevel"},
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel",
         "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
@@ -48,7 +49,7 @@ selections = {
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetMaxPromotion"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetMaxPromotion", "GetPromotionRule", "GetLevelCap", "CopyValue"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
     "ResourceLedgerSupportLogic": {"Spend", "CanAfford", "BuildOperationId", "FailWithMutated"},
@@ -101,8 +102,11 @@ catalog_data = {
     "SkillAliasData": dataset("SkillAliasData.csv"),
     "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
     "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+    "PromotionProgressionData": dataset("PromotionProgressionData.csv"),
 }
 g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+manifest_minimums = {r["dataSetName"]: int(r["minRows"]) for r in rows("DataSetManifestData.csv")}
+g._DataSetManifestCatalogLogic = lua.table_from({"GetDeclaredMinimum": lambda _, name: manifest_minimums.get(name, 0)})
 unique = g._UniqueSkillEvolutionCatalogLogic
 assert unique.EnsureLoaded(unique)
 monster = g._MonsterSkillCatalogLogic
@@ -116,7 +120,11 @@ g.starter = lua.table_from(rows("StarterRosterData.csv")[0])
 life = g._CharacterLifecycleCatalogLogic
 for field in ("InjuryOutcomes", "LifecycleRule", "Promotions", "RetirementGrowthRule", "RetirementRewardRules"):
     life[field] = lua.table()
-life.MaxPromotion = max(int(row["promotion"]) for row in rows("PromotionProgressionData.csv") if row["enabled"] == "true")
+promotion_rows = [row for row in rows("PromotionProgressionData.csv") if row["enabled"] == "true"]
+life.MaxPromotion = max(int(row["promotion"]) for row in promotion_rows)
+# Each promotion tier unlocks its own level cap on the continuous 1~50 scale.
+life.Promotions = lua.table_from({int(row["promotion"]): {"promotion": int(row["promotion"]),
+    "levelCap": int(row["levelCap"])} for row in promotion_rows}, recursive=True)
 life.IsReady = True
 
 lua.execute("""
@@ -169,7 +177,7 @@ function fixture(autoState, autoMember)
             uniqueSkillId = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1], uniqueSkillLevel = 1,
             uniqueSkillsByStage = {stage1 = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1]},
             equippedUniqueSkillId = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1],
-            level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
+            level = _CharacterLifecycleCatalogLogic:GetLevelCap(0), levelVersion = 2, pendingLevelUps = {count = 0},
             potential = 80, promotion = 0, runLockId = "", instructorId = "", retired = false}
     }}))
     saved, attempts, saveFails = payloads(), 0, false
@@ -242,7 +250,7 @@ class PromotionAutoOccupancyRegression(unittest.TestCase):
             ('character.runLockId = "manual-run"', "RUN_LOCKED"),
             ('character.pendingLevelUps = {count = 1, offersById = {offer1 = {state = "PENDING"}}}',
                 "CHARACTER_LEVELUP_PENDING"),
-            ('character.level = _CharacterProgressionRepositoryLogic:GetMaxLevel() - 1', "LEVEL_REQUIRED"),
+            ('character.level = _CharacterLifecycleCatalogLogic:GetLevelCap(character.promotion) - 1', "LEVEL_REQUIRED"),
             ('character.promotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()', "JOB_KIND_INVALID"),
         ]
         for mutation, code in cases:

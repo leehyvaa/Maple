@@ -33,10 +33,18 @@ script GameRequestBridgeOperatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string EncodeOwnRole(table summary)
+		local role = summary or {}
+		return "{\"verified\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(role.verified == true)
+			.. ",\"roles\":" .. _GameRequestBridgeSupportLogic:JsonStringArray(role.roles) .. "}"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string EncodePayload(table resolved)
 		local admin = resolved.admin
 		local adminJson = "null"
 		if admin ~= nil then adminJson = "{\"eventRevision\":" .. _GameRequestBridgeSupportLogic:JsonNumber(admin.eventRevision)
+			.. ",\"ownRole\":" .. self:EncodeOwnRole(admin.ownRole)
 			.. ",\"announcementRevision\":" .. _GameRequestBridgeSupportLogic:JsonNumber(admin.announcementRevision)
 			.. ",\"events\":" .. self:EncodeAdminArray("events", admin.events)
 			.. ",\"flags\":" .. self:EncodeAdminArray("flags", admin.flags)
@@ -123,6 +131,28 @@ script GameRequestBridgeOperatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void PreviewAccountReset(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("PreviewOperatorAccountReset", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("PreviewOperatorAccountReset", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorAccountResetLogic:Preview(userId, request)
+		bridge:SendTrackedResult("PreviewOperatorAccountReset", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitAccountReset(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("CommitOperatorAccountReset", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("CommitOperatorAccountReset", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		request.clientActionId = clientActionId
+		local result = _OperatorAccountResetLogic:Commit(userId, request)
+		if not isvalid(bridge) or not isvalid(bridge.Entity) then return end
+		bridge:SendTrackedResult("CommitOperatorAccountReset", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void GetOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
@@ -144,6 +174,7 @@ script GameRequestBridgeOperatorLogic extends Logic
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, requestId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("ResumeOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
 		local result = _OperatorOperationLogic:Resume(userId, operationId)
+		if not isvalid(bridge) or not isvalid(bridge.Entity) then return end
 		bridge:SendTrackedResult("ResumeOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
 	end
 

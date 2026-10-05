@@ -89,7 +89,9 @@ script SkillSelectionPolicyLogic extends Logic
 			and _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId) ~= nil then return skillId end
 		local resolved = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(skillId, {})
 		local skill = _MonsterSkillCatalogLogic:Get(resolved)
-		return skill ~= nil and skill.grade ~= "ULTIMATE" and _SkillPlacementPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE" and resolved or ""
+		-- Reserve skills (acquisitionEnabled=false) are not taught to new students.
+		return skill ~= nil and skill.grade ~= "ULTIMATE" and _SkillPlacementPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
+			and skill.acquisitionEnabled ~= false and resolved or ""
 	end
 
 	@ExecSpace("ServerOnly")

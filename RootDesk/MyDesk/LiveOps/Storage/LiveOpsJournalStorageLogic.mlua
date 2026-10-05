@@ -163,6 +163,14 @@ script LiveOpsJournalStorageLogic extends Logic
 			if not valid then return {ok=false} end
 			if tag=="opsjournal" and (data.kind~="DE_ACCOUNT_JOURNAL" or item.KeyInfo.Key~="opsjournal:"..tostring(data.eventId)) then return {ok=false} end
 			if tag=="opsactivity" and (data.kind~="DE_ACCOUNT_ACTIVITY" or item.KeyInfo.Key~="opsactivity:"..tostring(data.dayUtc)) then return {ok=false} end
+			if tag=="opsactivity" then
+				-- A recreated account can have a different creation timestamp on the same UTC day.
+				-- Scope the immutable transport identity to that generation; retries stay identical.
+				-- Keep the stored marker/key intact. Analytics still deduplicates activity by profile/day.
+				local created=tonumber(data.createdAtUtcMs)
+				if created==nil or created<0 or created~=math.floor(created) then return {ok=false} end
+				data.eventId="activity:v2:"..profile..":"..tostring(data.dayUtc)..":"..string.format("%.0f",created)
+			end
 			if #documents>=self:GetPolicy().JOURNAL_ARCHIVE_BATCH_MAX or bytes+#item.Value>1800000 then allIncluded=false break end
 			bytes=bytes+#item.Value
 			table.insert(documents,data)

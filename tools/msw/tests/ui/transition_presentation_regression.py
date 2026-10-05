@@ -143,7 +143,7 @@ class TransitionRegression(unittest.TestCase):
             settled('DUNGEON_EXPEDITION'); assert(calls.OPEN_DUNGEON_EXPEDITION==1)
         ''')
 
-    def test_admin_transition_timeout_never_reveals_pending_authorization(self):
+    def test_admin_timeout_falls_back_home_if_neutral_shell_is_unavailable(self):
         self.lua.execute('''
             _OperationsAdminUILogic.AuthorizationRequestId='pending'
             view:Request('OPEN_OPERATIONS_ADMIN',''); advance(0.3)
@@ -166,6 +166,20 @@ class TransitionRegression(unittest.TestCase):
             assert(roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha==0)
             advance(6); advance(0.3)
             settled('PRODUCT_HOME'); assert(not roots.OPERATIONS_ADMIN.Enable)
+        ''')
+
+    def test_admin_timeout_keeps_neutral_shell_and_original_request(self):
+        self.lua.execute('''
+            local shells=0
+            _OperationsAdminUILogic.ShowAuthorizationPending=function()
+                shells=shells+1
+                roots.OPERATIONS_ADMIN.Enable=true
+            end
+            _OperationsAdminUILogic.AuthorizationRequestId='pending'
+            view:Request('OPEN_OPERATIONS_ADMIN',''); advance(0.3); advance(6)
+            settled('OPERATIONS_ADMIN')
+            assert(shells==1 and _OperationsAdminUILogic.AuthorizationRequestId=='pending')
+            assert(calls.OPEN_PRODUCT_HOME==nil, 'slow authorization returned the operator to home')
         ''')
 
 

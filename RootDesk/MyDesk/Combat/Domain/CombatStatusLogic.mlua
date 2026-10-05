@@ -255,7 +255,7 @@ script CombatStatusLogic extends Logic
 		for key,row in pairs(self:Bucket(unit,"BONUS")) do
 			local id=string.match(key,"^(skill_monster_[^:]+)") or key
 			local rule=_MonsterSkillCatalogLogic:Get(id)
-			if (rule == nil or rule.skillType ~= "ULTIMATE") and not row.protected and (row.expireTick or 0)>tick
+			if _SkillPlacementPolicyLogic:PlacementGrade(rule) ~= "ULTIMATE" and not row.protected and (row.expireTick or 0)>tick
 				and _CombatStatusSemanticsLogic:BeneficialBonus(row,defenseOnly) then table.insert(keys,key) end
 		end
 		table.sort(keys)

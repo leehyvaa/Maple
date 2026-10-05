@@ -159,6 +159,15 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReskinInventory(string sessionKey)
+		-- Forces the recycled bag cells to re-render so they pick up a newly applied dungeon skin.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.GetTemp().InventoryCargoSignature = nil
+		self:RefreshInventory(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SelectInventoryResource(string sessionKey, string resourceId)
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
@@ -266,8 +275,10 @@ script ManualExplorationBagUILogic extends Logic
 			_SkillStoneIconPresentationLogic:Apply(icon, drag.row.templateId or "")
 		end
 		local trash = c.InventoryRoot:GetChildByName("Trash", false)
-		if isvalid(trash) then trash.SpriteGUIRendererComponent.Color = self:Contains(trash, point)
-			and Color.FromHexCode("#B64335") or Color.FromHexCode("#664E42") end
+		if isvalid(trash) and not _DungeonUISkinLogic:ApplyTrashHover(trash, self:Contains(trash, point)) then
+			trash.SpriteGUIRendererComponent.Color = self:Contains(trash, point)
+				and Color.FromHexCode("#B64335") or Color.FromHexCode("#664E42")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -280,7 +291,9 @@ script ManualExplorationBagUILogic extends Logic
 		local ghost = isvalid(c.ScreenRoot) and c.ScreenRoot:GetChildByName("BagDragGhost", false) or nil
 		if isvalid(ghost) then ghost.Enable = false end
 		local trash = isvalid(c.InventoryRoot) and c.InventoryRoot:GetChildByName("Trash", false) or nil
-		if isvalid(trash) then trash.SpriteGUIRendererComponent.Color = Color.FromHexCode("#664E42") end
+		if isvalid(trash) and not _DungeonUISkinLogic:ApplyTrashHover(trash, false) then
+			trash.SpriteGUIRendererComponent.Color = Color.FromHexCode("#664E42")
+		end
 		c.SetRunInteractionEnabled(c.GetSessionActive() and c.GetRequestPhase() == "IDLE")
 	end
 

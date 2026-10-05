@@ -68,20 +68,20 @@ for (const [index, monster] of ordinaryMonsters.entries()) {
   generatedDrops.push({
     ...common,
     entryId: "engraving_targeted",
-    itemTemplateId: "engraving_scroll_chaos",
+    itemTemplateId: "engraving_scroll_chaos_free",
     chanceBp: String(chance.targeted),
   });
   generatedDrops.push({
     ...common,
     entryId: "engraving_chaos",
-    itemTemplateId: "engraving_scroll_chaos",
+    itemTemplateId: "engraving_scroll_chaos_free",
     chanceBp: String(chance.chaos),
   });
   if (chance.refine > 0) {
     generatedDrops.push({
       ...common,
       entryId: "engraving_refine",
-      itemTemplateId: "engraving_refine_stone",
+      itemTemplateId: "engraving_refine_stone_free",
       chanceBp: String(chance.refine),
     });
   }
@@ -95,7 +95,7 @@ for (const row of nextDrops) {
   invariant(!dropKeys.has(key), `duplicate monster drop key ${key}`);
   dropKeys.add(key);
 }
-invariant(generatedDrops.filter(row => row.entryId !== "engraving_refine").every(row => row.itemTemplateId === "engraving_scroll_chaos"), "all scroll drops must be chaos");
+invariant(generatedDrops.filter(row => row.entryId !== "engraving_refine").every(row => row.itemTemplateId === "engraving_scroll_chaos_free"), "all gameplay scroll drops must be free chaos");
 
 const productIds = new Set(["CASH_ENGRAVING_CHAOS", "CASH_ENGRAVING_REFINE"]);
 const nextShop = [...shop.rows];

@@ -66,6 +66,8 @@ script MailboxUILogic extends Logic
 		self.Handlers.claimAll = self.ClaimAllButton.Entity:ConnectEvent(ButtonClickEvent, self.ClaimAllAttachments)
 		self.AttachmentItemTemplate.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.mail.attachment")
 		if isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.RecycleScrollView ~= nil then
+			-- Mail cards breathe 12px apart; the .ui validator cannot author this Vector2 field.
+			self.MailRecyclerEntity.RecycleScrollView.Spacing = Vector2(0, 12)
 			self.MailRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
 				self:UpdateMailRecycleCell(index, entity)
 			end
@@ -90,7 +92,15 @@ script MailboxUILogic extends Logic
 		-- Only recognized item attachments receive a grade; currency/unknown IDs remain undecorated.
 		if not isvalid(entity) then return end
 		entity.Enable = row ~= nil
-		if entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = row ~= nil and row.label or "" end
+		local icon = entity:GetChildByName("Icon", false)
+		-- `Quantity` is one of the badges the grade stripe keeps above itself.
+		local count = entity:GetChildByName("Quantity", false)
+		-- Slots with their own icon show artwork and a count; the text label is the legacy fallback.
+		if entity.TextGUIRendererComponent ~= nil then
+			entity.TextGUIRendererComponent.Text = (row ~= nil and not isvalid(icon)) and row.label or ""
+		end
+		if isvalid(icon) then self:ApplyAttachmentIcon(icon, row) end
+		if isvalid(count) then count.TextGUIRendererComponent.Text = row ~= nil and self:FormatAmount(row.amount or 1) or "" end
 		local itemId = row ~= nil and (row.itemId or "") or ""
 		local known = itemId ~= "" and (_PresentationAssetCatalogLogic:GetEquipmentVisual(itemId) ~= nil
 			or itemId == "low_mana_stone" or itemId == "mid_mana_stone" or itemId == "high_mana_stone"
@@ -100,7 +110,124 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyAttachmentIcon(Entity icon, table row)
+		-- Skill stones compose their own grade stone; everything else shows the catalog icon.
+		local renderer = icon.SpriteGUIRendererComponent
+		if renderer == nil then return end
+		local visual = self:ResolveAttachmentVisual(row)
+		icon.Enable = visual ~= nil and visual.icon ~= ""
+		if not icon.Enable then return end
+		if row.kind ~= "EQUIPMENT" and _SkillStoneIconPresentationLogic:Apply(icon, row.iconItemId or row.itemId or "") then return end
+		renderer.ImageRUID = DataRef(visual.icon)
+		renderer.Color = Color.white
+		renderer.Type = ImageType.Simple
+		renderer.PreserveSprite = PreserveSpriteType.AspectOnly
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveAttachmentVisual(table row)
+		-- Icon RUID and player-facing name for one attachment row; nil when nothing can be shown.
+		if row == nil then return nil end
+		if row.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(row.itemId or "")
+			return { icon = visual ~= nil and (visual.iconImageRuid or "") or "",
+				name = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(row.equipment or { templateId = row.itemId }) }
+		end
+		local id = row.iconItemId or row.itemId or ""
+		if id == "" then return { icon = "", name = row.label or "" } end
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		return { icon = _GrowthItemCatalogLogic:ItemIconRuid(snapshot, id), name = _GrowthItemCatalogLogic:ItemName(snapshot, id) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAmount(number amount)
+		-- Whole counts with thousands separators ("12,500"); a single item shows no count.
+		local value = math.max(0, math.floor(amount or 0))
+		if value <= 1 then return "" end
+		local text = tostring(value)
+		local reversed, _ = string.gsub(string.reverse(text), "(%d%d%d)", "%1,")
+		local grouped = string.reverse(reversed)
+		if string.sub(grouped, 1, 1) == "," then grouped = string.sub(grouped, 2) end
+		return grouped
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AttachmentSummary(table rows)
+		-- "Gold 1,000 · Mastery Stone 2" so the slots' meaning never depends on recognising icons.
+		local parts = {}
+		for _, row in ipairs(rows or {}) do
+			local visual = self:ResolveAttachmentVisual(row)
+			local name = visual ~= nil and visual.name or ""
+			if name == "" then name = row.label or "" end
+			local amount = self:FormatAmount(row.amount or 1)
+			table.insert(parts, amount ~= "" and (name .. " " .. amount) or name)
+		end
+		return table.concat(parts, "  ·  ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRemaining(number expiresAtUtcMs)
+		-- "6일 남음" for a day or more, "5시간 남음" below that; empty when the mail never expires.
+		if (expiresAtUtcMs or 0) <= 0 then return "" end
+		local hours = math.max(0, math.ceil((expiresAtUtcMs - _UtcSchedulePolicyLogic:NowUtcMs()) / 3600000))
+		if hours >= 24 then
+			return tostring(math.floor(hours / 24)) .. _PresentationCopyCatalogLogic:Text("ui.mailbox.022")
+		end
+		return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.mailbox.023")
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity DetailPart(string name)
+		-- Decorative detail-panel parts are siblings of DetailText; absent parts are simply skipped.
+		local text = self.DetailText
+		local owner = text ~= nil and text.Entity ~= nil and text.Entity.Parent or nil
+		if not isvalid(owner) then return nil end
+		return owner:GetChildByName(name, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyButtonSkin(Entity entity, string key, boolean darkText)
+		-- Selected tabs/cards use the yellow safe button with navy text, others the navy one.
+		if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil then return end
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE." .. key))
+		entity.SpriteGUIRendererComponent.Type = ImageType.Sliced
+		if entity.TextGUIRendererComponent ~= nil then
+			entity.TextGUIRendererComponent.FontColor = darkText and Color(0.12, 0.2, 0.35, 1) or Color.white
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildAttachmentRows(table mail)
+		-- The attachment grid shows at most six rows of one mail.
+		local rows = self:BuildAllAttachmentRows(mail)
+		while #rows > 6 do table.remove(rows) end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CollectClaimedAttachments(table before, table after)
+		-- A claim result carries only the new mailbox, so the grant is every attachment whose mail was
+		-- unclaimed before and is claimed (or gone) now.
+		local afterById = {}
+		for _, mail in ipairs(after or {}) do afterById[mail.mailId or ""] = mail end
+		local entries = {}
+		for _, mail in ipairs(before or {}) do
+			local now = afterById[mail.mailId or ""]
+			if not mail.claimed and (now == nil or now.claimed == true) then
+				for _, row in ipairs(self:BuildAllAttachmentRows(mail)) do
+					local equipment = row.equipment or {}
+					local name = (equipment.localeKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(equipment.localeKey)
+						or tostring(equipment.displayName or "")
+					table.insert(entries, { itemId = row.itemId or row.iconItemId or "", amount = row.amount,
+						kind = row.kind or "", equipmentLevel = row.equipmentLevel or 0, name = name })
+				end
+			end
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildAllAttachmentRows(table mail)
 		-- Read the validated mailbox DTO; keep nil and legacy attachment compatibility.
 		local rows = {}
 		if mail == nil or mail.attachmentJson == nil or mail.attachmentJson == "" then return rows end
@@ -113,36 +240,42 @@ script MailboxUILogic extends Logic
 		-- It gets its own store-blind prefix rather than reusing the currency or item one. Those two
 		-- assert a store, and asserting the wrong one is how the welcome mail's gold would read back
 		-- as "Item: gold x1000" on a screen that has no way to know better.
+		-- `amount` and `iconItemId` drive the slot artwork; currencies keep no `itemId`, so they
+		-- never receive an item grade stripe.
 		for itemId, amount in pairs(attachment.items or {}) do
 			if itemId ~= "schemaVersion" then
-				table.insert(rows, { itemId = tostring(itemId), label = _PresentationCopyCatalogLogic:Text("ui.mailbox.020")
+				table.insert(rows, { itemId = tostring(itemId), amount = math.floor(amount or 0),
+					label = _PresentationCopyCatalogLogic:Text("ui.mailbox.020")
 					.. tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) })
 			end
 		end
 		if attachment.wallet ~= nil then
 			for currencyId, amount in pairs(attachment.wallet) do
-				table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
+				table.insert(rows, { iconItemId = tostring(currencyId), amount = math.floor(amount or 0),
+					label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
 					.. tostring(currencyId) .. " x" .. tostring(math.floor(amount or 0)) })
 			end
 		end
 		if attachment.stackables ~= nil then
 			for itemId, amount in pairs(attachment.stackables) do
-				table.insert(rows, { itemId = tostring(itemId), label = _PresentationCopyCatalogLogic:Text("ui.mailbox.018")
+				table.insert(rows, { itemId = tostring(itemId), amount = math.floor(amount or 0),
+					label = _PresentationCopyCatalogLogic:Text("ui.mailbox.018")
 					.. tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) })
 			end
 		end
 		for _, equipment in ipairs(attachment.equipment or {}) do
 			table.insert(rows, { itemId = equipment.templateId or "", kind = "EQUIPMENT", equipmentLevel = equipment.equipmentLevel or 0,
+				amount = 1, equipment = { templateId = equipment.templateId, localeKey = equipment.localeKey, displayName = equipment.displayName },
 				label = _PresentationCopyCatalogLogic:Text("ui.mailbox.019")
 				.. tostring(equipment.templateId or "") })
 		end
 		local crystal = math.floor(tonumber(attachment.paidDimensionCrystal) or 0)
 		if crystal > 0 then
 			local paid = mail.payloadKind == "FROZEN" and type(mail.operatorOperationId) == "string" and mail.operatorOperationId ~= ""
-			table.insert(rows, 1, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
+			table.insert(rows, 1, { iconItemId = "dimension_crystal", amount = crystal,
+				label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
 				.. (paid and "paid:dimension_crystal" or "dimension_crystal") .. " x" .. tostring(crystal) })
 		end
-		while #rows > 6 do table.remove(rows) end
 		return rows
 	end
 
@@ -221,11 +354,22 @@ script MailboxUILogic extends Logic
 		-- Updates client presentation state for render.
 		_SupportDiagnosticLogic:ObserveTab("MAILBOX",self.CurrentSource)
 		local actionReady = self:CanSendMailboxAction()
-		local hasClaimable = false
+		local claimableCount = 0
 		for _, candidate in ipairs(self.Mails) do
-			if candidate.state ~= "EXPIRED" and candidate.state ~= "REVOKED" and not candidate.claimed then hasClaimable = true break end
+			if candidate.state ~= "EXPIRED" and candidate.state ~= "REVOKED" and not candidate.claimed then claimableCount += 1 end
 		end
+		local hasClaimable = claimableCount > 0
 		self.ClaimAllButton.Entity.Enable = self.CurrentSource == "GENERAL" and hasClaimable
+		local claimAllLabel = self.ClaimAllButton.Entity.TextGUIRendererComponent
+		if claimAllLabel ~= nil then
+			claimAllLabel.Text = _PresentationCopyCatalogLogic:Text("ui.p2.mail.claim_all") .. "  (" .. tostring(claimableCount) .. ")"
+		end
+		if self.GeneralTab ~= nil and self.MarketTab ~= nil then
+			self:ApplyButtonSkin(self.GeneralTab.Entity, self.CurrentSource == "GENERAL" and "ACCENT" or "SECONDARY", self.CurrentSource == "GENERAL")
+			self:ApplyButtonSkin(self.MarketTab.Entity, self.CurrentSource == "MARKET" and "ACCENT" or "SECONDARY", self.CurrentSource == "MARKET")
+		end
+		local listEmpty = isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.Parent:GetChildByName("ListEmpty", false) or nil
+		if isvalid(listEmpty) then listEmpty.Enable = self._T.mailListReady == true and #self.Mails == 0 end
 		self.ClaimAllButton.Enable = actionReady
 		self.ReadButton.Enable = actionReady
 		self.ClaimButton.Enable = actionReady
@@ -233,9 +377,24 @@ script MailboxUILogic extends Logic
 			self.MailRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Mails, false)
 		end
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
+		-- The detail panel either shows a centred "select a mail" hint or the full letter.
+		local selectedParts = { "Header", "MetaBar", "AttachLabel", "AttachWell", "AttachmentCaption" }
+		for _, name in ipairs(selectedParts) do
+			local part = self:DetailPart(name)
+			if isvalid(part) then part.Enable = mail ~= nil end
+		end
+		local emptyHint = self:DetailPart("EmptyHint")
+		if isvalid(emptyHint) then
+			emptyHint.Enable = mail == nil
+			-- The hint label is a native locale key: "select a mail", or what arrives here when the box is empty.
+			local hint = emptyHint:GetChildByName("Text", false)
+			if isvalid(hint) and hint.TextGUIRendererComponent ~= nil then
+				hint.TextGUIRendererComponent.Text = (self._T.mailListReady == true and #self.Mails == 0) and "ui.mailbox.026" or "ui.p2.mail.select"
+			end
+		end
 		if mail == nil then
 			self.MetaText.Text = ""
-			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.005")
+			self.DetailText.Text = isvalid(emptyHint) and "" or _PresentationCopyCatalogLogic:Text("ui.mailbox.005")
 			self.AttachmentRows = {}
 			self.ReadButton.Entity.Enable = false
 			self.ClaimButton.Entity.Enable = false
@@ -246,17 +405,25 @@ script MailboxUILogic extends Logic
 				and _PresentationCopyCatalogLogic:Text("ui.mailbox.015")
 				or (isRead and _PresentationCopyCatalogLogic:Text("ui.mailbox.014")
 					or _PresentationCopyCatalogLogic:Text("ui.mailbox.013")))
-			local remainingHours = 0
-			if (mail.expiresAtUtcMs or 0) > 0 then
-				remainingHours = math.max(0, math.ceil((mail.expiresAtUtcMs - _UtcSchedulePolicyLogic:NowUtcMs()) / 3600000))
-			end
+			local remaining = self:FormatRemaining(mail.expiresAtUtcMs or 0)
 			self.MetaText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.011") .. tostring(mail.sender or "")
-				.. "  |  " .. stateText
-				.. ((mail.expiresAtUtcMs or 0) > 0 and ("  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.012")
-					.. tostring(remainingHours) .. "h") or "")
-			self.DetailText.Text = tostring(mail.title or "") .. "\n\n" .. tostring(mail.message or "")
+				.. "   ·   " .. stateText .. (remaining ~= "" and ("   ·   " .. remaining) or "")
+			local header = self:DetailPart("Header")
+			if isvalid(header) and header.TextGUIRendererComponent ~= nil then
+				header.TextGUIRendererComponent.Text = tostring(mail.title or "")
+				self.DetailText.Text = tostring(mail.message or "")
+			else
+				self.DetailText.Text = tostring(mail.title or "") .. "\n\n" .. tostring(mail.message or "")
+			end
 			self.AttachmentRows = self:BuildAttachmentRows(mail)
-			if #self.AttachmentRows == 0 then self.MetaText.Text = self.MetaText.Text .. "  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.016") end
+			local caption = self:DetailPart("AttachmentCaption")
+			if isvalid(caption) and caption.TextGUIRendererComponent ~= nil then
+				caption.TextGUIRendererComponent.Text = #self.AttachmentRows == 0 and _PresentationCopyCatalogLogic:Text("ui.mailbox.016")
+					or ((mail.claimed == true and (_PresentationCopyCatalogLogic:Text("ui.mailbox.015") .. "  ·  ") or "")
+						.. self:AttachmentSummary(self.AttachmentRows))
+			elseif #self.AttachmentRows == 0 then
+				self.MetaText.Text = self.MetaText.Text .. "  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.016")
+			end
 			self.ReadButton.Entity.Enable = not terminal and not isRead
 			self.ClaimButton.Entity.Enable = self.CurrentSource == "GENERAL" and not terminal and not mail.claimed and #self.AttachmentRows > 0
 		end
@@ -280,12 +447,61 @@ script MailboxUILogic extends Logic
 		end
 		local mail = self.Mails[index]
 		entity.Enable = mail ~= nil
-		if mail ~= nil then
-			local isRead = mail.isRead == true or mail.read == true
+		if mail == nil then return end
+		local isRead = mail.isRead == true or mail.read == true
+		local title = entity:GetChildByName("Title", false)
+		if not isvalid(title) then
 			entity.TextGUIRendererComponent.Text = (isRead
 				and _PresentationCopyCatalogLogic:Text("ui.mailbox.003")
 				or _PresentationCopyCatalogLogic:Text("ui.mailbox.004"))
 				.. mail.title .. "\n" .. mail.sender
+			return
+		end
+		-- Card: yellow when selected, navy otherwise; unread mail keeps a red dot and bright title.
+		local selected = index == self.SelectedIndex
+		local terminal = mail.state == "EXPIRED" or mail.state == "REVOKED"
+		if entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = "" end
+		self:ApplyButtonSkin(entity, selected and "ACCENT" or "SECONDARY", false)
+		title.TextGUIRendererComponent.Text = tostring(mail.title or "")
+		title.TextGUIRendererComponent.FontColor = selected and Color(0.12, 0.2, 0.35, 1)
+			or (isRead and Color(0.8, 0.86, 0.96, 1) or Color.white)
+		local sub = entity:GetChildByName("Sub", false)
+		if isvalid(sub) then
+			local remaining = self:FormatRemaining(mail.expiresAtUtcMs or 0)
+			sub.TextGUIRendererComponent.Text = tostring(mail.sender or "") .. (remaining ~= "" and ("  ·  " .. remaining) or "")
+			sub.TextGUIRendererComponent.FontColor = selected and Color(0.29, 0.35, 0.47, 1) or Color(0.76, 0.84, 0.98, 1)
+		end
+		local dot = entity:GetChildByName("NewDot", false)
+		if isvalid(dot) then dot.Enable = not isRead and not terminal end
+		local rows = self:BuildAttachmentRows(mail)
+		local showPreview = mail.claimed ~= true and not terminal
+		local shown = math.min(#rows, 3)
+		for slotIndex = 1, 3 do
+			local slot = entity:GetChildByName("Preview" .. tostring(slotIndex), false)
+			if isvalid(slot) then
+				local row = rows[slotIndex]
+				slot.Enable = showPreview and row ~= nil
+				if slot.Enable then
+					-- Right-align the visible previews against the card edge.
+					slot.UITransformComponent.anchoredPosition = Vector2(234 - (shown - slotIndex) * 54, 0)
+					local icon = slot:GetChildByName("Icon", false)
+					if isvalid(icon) then self:ApplyAttachmentIcon(icon, row) end
+					local count = slot:GetChildByName("Count", false)
+					if isvalid(count) then
+						count.TextGUIRendererComponent.Text = (slotIndex == 3 and #rows > 3) and ("+" .. tostring(#rows - 2))
+							or self:FormatAmount(row.amount or 1)
+					end
+				end
+			end
+		end
+		local tag = entity:GetChildByName("ClaimedTag", false)
+		if isvalid(tag) then
+			tag.Enable = not showPreview
+			local label = tag:GetChildByName("Label", false)
+			if isvalid(label) then
+				local key = mail.state == "REVOKED" and "ui.mailbox.025" or (mail.state == "EXPIRED" and "ui.mailbox.024" or "ui.mailbox.015")
+				label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(key)
+			end
 		end
 	end
 
@@ -423,6 +639,8 @@ script MailboxUILogic extends Logic
 		end
 		local selected = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local selectedId = selected ~= nil and selected.mailId or ""
+		local granted = (operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail")
+			and self:CollectClaimedAttachments(self.Mails, payload.mails or {}) or {}
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail"
 			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" then
 			self.Mails = payload.mails or {}
@@ -432,12 +650,15 @@ script MailboxUILogic extends Logic
 		self._T.mailListReady = true
 		self.SelectedIndex = 0
 		for index, mail in ipairs(self.Mails) do if mail.mailId == selectedId then self.SelectedIndex = index; break end end
+		-- An empty list already shows its own centred notice, so the status line stays quiet.
+		local listEmpty = isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.Parent:GetChildByName("ListEmpty", false) or nil
 		self.StatusText.Text = #self.Mails > 0
 			and (_PresentationCopyCatalogLogic:Text("ui.mailbox.008")
 			.. tostring(#self.Mails)
 			.. _PresentationCopyCatalogLogic:Text("ui.mailbox.009"))
-			or _PresentationCopyCatalogLogic:Text("ui.mailbox.010")
+			or (isvalid(listEmpty) and "" or _PresentationCopyCatalogLogic:Text("ui.mailbox.010"))
 		self:Render()
+		if #granted > 0 then _RewardAcquireOverlayLogic:Show(granted, operation) end
 	end
 
 

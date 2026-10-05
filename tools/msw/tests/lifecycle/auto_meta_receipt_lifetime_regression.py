@@ -285,5 +285,261 @@ class AutoMetaReceiptLifetimeRegression(unittest.TestCase):
         """)
 
 
+class AutoLeagueAckRecoveryRegression(unittest.TestCase):
+    """Actual ACK, identity/scoring/settlement and UoW; terminal inputs/storage are ports.
+
+    This does not execute claim producers, native storage or cold reconnect.
+    Season placement, chest/catalog availability and client view are explicit ports.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from mlua_test_harness import create_harness
+        cls.harness = create_harness()
+        cls.lua = cls.harness.lua
+        selections = {
+            "FacilityJobApplicationLogic": {"AcknowledgeAutoExploration"},
+            "PendingJobComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData",
+                "CreateWorkingCopy", "AcknowledgeAutoExploration", "GetAutoJobFromData",
+                "ProjectAutoJobForClient"},
+            "PendingJobSupportLogic": {"SupportNormalizeAppliedOperations"},
+            "PlayerLeagueComponent": {"Hydrate", "GetData", "RestorePayload", "Store",
+                "SetPendingMatch", "SetPendingSettlement", "HasPendingSettlement"},
+            "LeagueApplicationSupportLogic": {"SettleAutoMatch"},
+            "LeagueProjectionSupportLogic": {"BuildAutoRunSummary"},
+            "LeagueMatchDomainLogic": {"BuildPerformanceScoreBreakdown"},
+            "AutoSnapshotRetentionLogic": {"RetainAcknowledgedDetail", "Cleanup"},
+        }
+        for name, methods in selections.items():
+            cls.harness.load_class(name, methods)
+        values = {r["ruleKey"]: int(r["value"]) for r in base.base.rows("LeagueRuleData.csv")
+            if r["enabled"] == "true"}
+        cls.lua.globals()._LeagueCatalogLogic = cls.lua.table_from({
+            "GetRuleInteger": lambda _, key: values[key]})
+        policies = {r["policyKey"]: int(r["numberValue"]) for r in
+            base.base.rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"}
+        cls.lua.globals()._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
+        cls.lua.execute('''
+            _PersistenceDomainRegistryLogic.LeagueKey = "League"
+            _PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function()
+                return {present=true,writeInProgress=false} end)
+            _PersistenceHooksLogic:RegisterDomainDirtyPort(function() end)
+            _LeagueTicketPolicyLogic = {NormalizeTicketState=function(_, ticket) return ticket end}
+            _ExpeditionProfileDomainLogic = {ResolveDisplay=function() return {} end}
+            _UtcSchedulePolicyLogic.NowUtcMs = function() return 1000 end
+            _LeagueProjectionSupportLogic.BuildLeagueView = function(_, data)
+                return _MasterDataValueLogic:CopyValue(data) end
+            _LeagueRewardChestDomainLogic = {Roll=function()
+                chestCalls = chestCalls + 1
+                if chestFails then return nil end
+                return {slots={{slot=1,itemId="gold",amount=5}},pickedSlot=0}
+            end}
+            _LeagueSeasonDomainLogic = {ApplyRegularRound=function(_, season, score)
+                season.currentRound = season.currentRound + 1
+                season.lastScore = score
+                return {ok=true,roundIndex=season.currentRound-1}
+            end}
+            _LeaguePromotionDomainLogic = {ResolveCompletionIfDue=function()
+                return {ok=not completionFails,code="COMPLETION_UNAVAILABLE"} end}
+            _AutoSnapshotRetentionLogic.LoadArchive = function() return nil end
+            pending, league = _PendingJobComponent, _PlayerLeagueComponent
+            resources, inventory = {PayloadJson="wallet-before"}, {PayloadJson="inventory-before"}
+            characters = {PayloadJson="characters-before"}
+            components = {
+                ["script.PendingJobComponent"]=pending, ["script.PlayerLeagueComponent"]=league,
+                ["script.PlayerCoreDataComponent"]={GetExpeditionProfile=function() return {} end},
+                ["script.CharacterDataComponent"]=characters, ["script.SquadDataComponent"]={},
+                ["script.PlayerInventoryComponent"]=inventory, ["script.PlayerRunStateComponent"]={},
+                ["script.PlayerResourceComponent"]=resources,
+            }
+            manager = {LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end}
+            components["script.PlayerDBManagerComponent"] = manager
+            owner = {GetComponent=function(_, name) return components[name] end}
+            pending.Entity, league.Entity = owner, owner
+            function manager:SaveDomainsAtomicAndWait(keys, reason)
+                assert(reason == "AUTO_SETTLEMENT_ACK")
+                writes = writes + 1
+                local selected = {}
+                for _, key in ipairs(keys) do selected[key] = true end
+                assert(selected.PendingJobs, "ACK omitted PendingJobs")
+                if league.PayloadJson ~= savedLeague then
+                    assert(selected.League, "league settlement omitted from ACK transaction")
+                end
+                if league:GetData().lastSettledRunId == "auto:finished" then
+                    assert(selected.League, "already-dirty matching settlement omitted from ACK")
+                end
+                if saveFails then return false end
+                savedPending, savedLeague = pending.PayloadJson, league.PayloadJson
+                return true
+            end
+            function ackFixture()
+                chestCalls,writes,chestFails,saveFails,completionFails = 0,0,false,false,false
+                pending:Hydrate(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,
+                    appliedOps={schemaVersion=1,entries={schemaVersion=1}},
+                    appliedOpOrder={"__ORDER_SENTINEL__"},jobs={schemaVersion=1,["AUTO:B"]={
+                        storageModel="EPHEMERAL_RUN_V1",jobId="auto:finished",jobType="AUTO_EXPLORATION",
+                        state="SETTLEMENT",dungeonId="D1",startedAtUtcMs=20,
+                        snapshot={squadId="B",memberIds={"c1","c2","c3"}},
+                        result={status="COMPLETE",report={summary={outcomeCode="SUCCESS",
+                            exitCode="CENTRAL_GATE",bossDefeated=true,rivalDefeatCount=1}},
+                            settlement={cargo={explorationScore=2}}}}}}))
+                league:Hydrate(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,hasSeason=true,
+                    season={seasonIndex=1,tierId="BRONZE",phase="REGULAR",currentRound=1},
+                    ticket={balance=3},pendingSettlement={active=false},pendingMatch={active=true,
+                        progressMode="AUTO",squadId="B",memberIds={"c1","c2","c3"},dungeonId="D1",
+                        startedAtUtcMs=10,phase="REGULAR",roundIndex=1,clientActionId="entry"}}))
+                savedPending,savedLeague = pending.PayloadJson,league.PayloadJson
+            end
+            function ack() return _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+                owner,"B","auto:finished","ack-finished") end
+            function assertPreserved()
+                assert(pending.PayloadJson == savedPending and league.PayloadJson == savedLeague)
+                assert(not pending:HasAppliedOperation(pending:GetData(),"ack-finished"))
+                assert(pending:GetData().jobs["AUTO:B"] ~= nil)
+                assert(resources.PayloadJson == "wallet-before" and inventory.PayloadJson == "inventory-before"
+                    and characters.PayloadJson == "characters-before", "ACK granted exploration rewards")
+            end
+            function assertSettled()
+                local data = league:GetData()
+                assert(data.lastSettledRunId == "auto:finished" and data.season.currentRound == 2)
+                assert(not data.pendingMatch.active and data.pendingSettlement.active)
+                local score = data.pendingSettlement.playerScoreBreakdown
+                assert(score.base == 8000 and score.resource == 240 and score.rivalDefeat == 300
+                    and score.bossBonus == 6000 and score.total == 14540)
+                assert(data.ticket.balance == 3 and #data.pendingSettlement.rewardChest.slots == 1)
+                assert(pending:GetData().jobs["AUTO:B"] == nil)
+                assert(pending:HasAppliedOperation(pending:GetData(),"ack-finished"))
+                assert(pending.PayloadJson == savedPending and league.PayloadJson == savedLeague)
+                assert(resources.PayloadJson == "wallet-before" and inventory.PayloadJson == "inventory-before")
+            end
+        ''')
+
+    def setUp(self):
+        self.lua.execute("ackFixture()")
+
+    def test_chest_failure_preserves_job_and_receipt_then_retry_commits_both(self):
+        self.lua.execute('''
+            chestFails=true
+            local failed=ack()
+            assert(not failed.ok and failed.code == "LEAGUE_REWARD_CHEST_UNAVAILABLE")
+            assert(_HttpService:JSONDecode(failed.payloadJson).job.jobId == "auto:finished")
+            assertPreserved(); assert(writes == 0)
+            chestFails=false
+            assert(ack().ok); assertSettled(); assert(writes == 1)
+            local count=chestCalls
+            assert(ack().ok and writes == 1 and chestCalls == count)
+        ''')
+
+    def test_atomic_save_failure_restores_league_job_and_retention_reference(self):
+        self.lua.execute('''
+            local data=pending:CreateWorkingCopy()
+            local job=data.jobs["AUTO:B"]
+            job.snapshotRetained=true; job.snapshotStorageKey="auto-snapshot:auto:finished"
+            job.snapshotPurgeAtUtcMs=100000
+            pending:ReplaceData(data); savedPending=pending.PayloadJson
+            saveFails=true
+            local failed=ack()
+            assert(not failed.ok and failed.code == "SAVE_FAILED")
+            assertPreserved(); assert(writes == 1)
+            saveFails=false
+            assert(ack().ok); assertSettled(); assert(writes == 2)
+            assert(pending:GetData().autoSnapshotArchive["auto:finished"].purgeAtUtcMs == 100000)
+            local count=chestCalls
+            assert(ack().ok and writes == 2 and chestCalls == count)
+        ''')
+
+    def test_post_round_failure_rolls_back_before_retry(self):
+        self.lua.execute('''
+            completionFails=true
+            local failed=ack()
+            assert(not failed.ok and failed.code == "COMPLETION_UNAVAILABLE")
+            assertPreserved(); assert(writes == 0 and league:GetData().season.currentRound == 1)
+            completionFails=false
+            assert(ack().ok); assertSettled(); assert(writes == 1)
+        ''')
+
+    def test_manual_no_entry_and_unrelated_auto_keep_ordinary_ack(self):
+        for change in ('data.pendingMatch.active=false', 'data.pendingMatch.progressMode="MANUAL"',
+                       'data.pendingMatch.squadId="A"', 'data.pendingMatch.dungeonId="other"',
+                       'data.pendingMatch.memberIds={"c3","c2","c1"}', 'data.pendingMatch.startedAtUtcMs=21'):
+            with self.subTest(change=change):
+                self.lua.execute('ackFixture(); local data=league:GetData(); ' + change + '''
+                    league:Store(data); savedLeague=league.PayloadJson
+                    assert(ack().ok and chestCalls == 0 and writes == 1)
+                    assert(league.PayloadJson == savedLeague and league:GetData().season.currentRound == 1)
+                    assert(pending:GetData().jobs["AUTO:B"] == nil)
+                ''')
+
+    def test_wrong_job_rejected_and_completed_receipt_wins_over_new_job(self):
+        self.lua.execute('''
+            local rejected=_FacilityJobApplicationLogic:AcknowledgeAutoExploration(owner,"B","wrong","bad-ack")
+            assert(not rejected.ok and rejected.code == "AUTO_JOB_CHANGED")
+            assertPreserved(); assert(writes == 0 and chestCalls == 0)
+            local data=pending:CreateWorkingCopy()
+            data.jobs["AUTO:B"].jobId="auto:new"
+            data.jobs["AUTO:B"].state="RUNNING"
+            pending:MarkAppliedOperation(data,"ack-finished")
+            pending:ReplaceData(data); savedPending=pending.PayloadJson
+            assert(ack().ok and writes == 0 and chestCalls == 0)
+            assert(pending.PayloadJson == savedPending and league.PayloadJson == savedLeague)
+        ''')
+
+    def test_already_settled_entry_ack_does_not_score_again(self):
+        self.lua.execute('''
+            assert(_LeagueApplicationSupportLogic:SettleAutoMatch(owner,"auto:finished",
+                pending:GetData().jobs["AUTO:B"],"claim-finished").ok)
+            -- Keep savedLeague at its old bytes: this hook has only marked RAM dirty.
+            local settledVersion=league:GetData().dataVersion
+            saveFails=true
+            local failed=ack()
+            assert(not failed.ok and failed.code == "SAVE_FAILED")
+            assert(pending.PayloadJson == savedPending and league:GetData().dataVersion == settledVersion)
+            assert(league:GetData().pendingSettlement.active and league:GetData().season.currentRound == 2)
+            saveFails=false
+            local count=chestCalls
+            assert(ack().ok); assertSettled()
+            assert(chestCalls == count and writes == 2)
+        ''')
+
+    def test_matching_entry_domain_failure_keeps_ack_retryable(self):
+        self.lua.execute('''
+            local core=components["script.PlayerCoreDataComponent"]
+            components["script.PlayerCoreDataComponent"]=nil
+            local failed=ack()
+            assert(not failed.ok and failed.code == "LEAGUE_DOMAIN_MISSING")
+            assertPreserved(); assert(writes == 0 and chestCalls == 0)
+            components["script.PlayerCoreDataComponent"]=core
+            assert(ack().ok); assertSettled()
+        ''')
+
+    def test_expired_cleanup_cannot_turn_missing_identity_into_deletable_job(self):
+        self.lua.execute('''
+            local draft=pending:CreateWorkingCopy()
+            local job=draft.jobs["AUTO:B"]
+            job.snapshotRetained=true; job.snapshotStorageKey="auto-snapshot:auto:finished"
+            job.snapshotPurgeAtUtcMs=1000
+            -- SupportStartAutoExploration runs this same cleanup before starting another squad.
+            -- Native archive deletion is a port; Cleanup and subsequent ACK are actual methods.
+            local deletes=0
+            _AutoSnapshotRetentionLogic.DeleteArchive=function(_, _, key)
+                assert(key == "auto-snapshot:auto:finished")
+                deletes=deletes+1
+                return {ok=true,code="OK"}
+            end
+            local cleaned=_AutoSnapshotRetentionLogic:Cleanup(owner,draft,1000)
+            assert(cleaned.changed and deletes == 1 and not job.snapshotRetained)
+            assert(job.snapshot.purged and job.snapshot.squadId == nil and job.snapshot.memberIds == nil)
+            pending:ReplaceData(draft); savedPending=pending.PayloadJson
+            local failed=ack()
+            assert(not failed.ok and failed.code == "LEAGUE_MATCH_JOB_MISMATCH")
+            assertPreserved(); assert(writes == 0 and chestCalls == 0)
+            local retried=ack()
+            assert(not retried.ok and retried.code == "LEAGUE_MATCH_JOB_MISMATCH")
+            assertPreserved(); assert(writes == 0 and deletes == 1)
+            -- Neither deleted member IDs nor a new score are fabricated from the current entry.
+            assert(pending:GetData().jobs["AUTO:B"].snapshot.memberIds == nil)
+            assert(league:GetData().pendingMatch.active and not league:GetData().pendingSettlement.active)
+        ''')
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

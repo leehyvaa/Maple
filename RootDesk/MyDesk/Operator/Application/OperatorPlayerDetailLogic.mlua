@@ -39,8 +39,8 @@ script OperatorPlayerDetailLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Get(string userId, table request)
 		-- Section pages share one persisted read. A newer selection cannot reuse another account's snapshot.
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		local accessCode = _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
+		if accessCode ~= "OK" then return { ok = false, code = accessCode } end
 		local profileCode = request.targetProfileCode or ""
 		local section = request.section or "summary"
 		if section == "diagnostic" and not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RAW_READ") then
@@ -65,13 +65,21 @@ script OperatorPlayerDetailLogic extends Logic
 			local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
 			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			if not read.ok then self:ReleaseUser(userId) return { ok = false, code = read.code } end
-			if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then
-				self:ReleaseUser(userId) return { ok = false, code = "OPERATOR_FORBIDDEN" }
+			accessCode = _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
+			if accessCode ~= "OK" then
+				self:ReleaseUser(userId) return { ok = false, code = accessCode }
 			end
 			bucket.read = read
 		end
 		if bucket.read == nil then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 		if section == "diagnostic" then
+			-- Account reads may yield while raw-read authority is removed or becomes unverifiable.
+			local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_RAW_READ")
+			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			if not access.ok then
+				self:ReleaseUser(userId)
+				return { ok = false, code = access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
+			end
 			local versions = {}
 			for key, domain in pairs(bucket.read.domains) do
 				versions[key] = { status = domain.status, schemaVersion = domain.schemaVersion, dataVersion = domain.dataVersion,
@@ -104,4 +112,3 @@ script OperatorPlayerDetailLogic extends Logic
 
 
 end
-

@@ -44,12 +44,23 @@ function fail(message) {
   failures.push(message);
 }
 
+// Maker measurement (2026-10-03): MapleAvatarBodyActionState.Attack resolves to a looping `alert`
+// for every weapon (none/1H sword/wand/greatsword/spear/bow); only Stand/Walk are weapon-aware.
+// Attacks therefore play the equipped weapon's sprite action as an explicit one-shot.
 function playBasicContractOk(body) {
   return body != null
-    && /PlayBodyActionState\s*\(\s*avatarEntity\s*,[\s\S]*MapleAvatarBodyActionState\.Attack/.test(body)
-    && /projectileKind\s*===?\s*"ARROW"/.test(body)
-    && /PlayCustomAction\s*\(\s*avatarEntity\s*,\s*"shoot1"\s*,\s*"shoot1"\s*,\s*SpriteAnimClipPlayType\.Onetime/.test(body)
-    && !/ActionStateChangedEvent|attackMotionProfile|attackOrdinal|swingO|swingT|stabO|stabT/.test(body);
+    && /ResolveAttackAction\s*\(\s*avatarEntity\s*,\s*projectileKind\s*\)/.test(body)
+    && /PlayCustomAction\s*\([^)]*SpriteAnimClipPlayType\.Onetime/.test(body)
+    && !/MapleAvatarBodyActionState\.Attack|attackMotionProfile/.test(body);
+}
+
+function weaponActionTableOk(body) {
+  return body != null
+    && ["shoot1", "swingO1", "swingT1", "stabO1", "stabT1"].every((action) => body.includes(`"${action}"`))
+    && /weaponType\s*==\s*"BOW"/.test(body)
+    && /weaponType\s*==\s*"SPEAR"/.test(body)
+    && /weaponType\s*==\s*"DAGGER"/.test(body)
+    && /weaponType\s*==\s*"GREATSWORD"/.test(body);
 }
 
 function auditMotionPresenter() {
@@ -84,9 +95,26 @@ function auditMotionPresenter() {
   if (!playBasic) {
     fail("PlayBasicAttack missing");
   } else if (!playBasicContractOk(playBasic)) {
-    fail("PlayBasicAttack must use shoot1 for ARROW and native Attack for other weapons");
-  } else if (playBasicContractOk(playBasic.replace("MapleAvatarBodyActionState.Attack", "MapleAvatarBodyActionState.Alert"))) {
-    fail("audit mutation sentinel failed: native Attack state bypass");
+    fail("PlayBasicAttack must play the equipped weapon's one-shot action, not the alert-looping Attack preset");
+  } else if (playBasicContractOk(playBasic + "\nPlayBodyActionState(avatarEntity, MapleAvatarBodyActionState.Attack, true, playRate)")) {
+    fail("audit mutation sentinel failed: native Attack preset reintroduction");
+  }
+  const weaponTable = methodBody(text, "GetWeaponAttackActions");
+  if (!weaponActionTableOk(weaponTable)) {
+    fail("GetWeaponAttackActions must map bow/dagger/spear/greatsword/one-hand weapons to their sprite actions");
+  } else if (weaponActionTableOk(weaponTable.replace(/"stabT1"/g, '"swingO1"'))) {
+    fail("audit mutation sentinel failed: spear action removal");
+  }
+  const resolveWeapon = methodBody(stripped, "ResolveEquippedWeaponType");
+  if (!resolveWeapon || !/GetWeaponTemplateIdByAvatarRuid/.test(resolveWeapon)
+    || !/_CombatSpatialCatalogLogic:ResolveWeaponType/.test(resolveWeapon)
+    || !/CustomTwoHandedWeaponEquip/.test(resolveWeapon) || !/CustomOneHandedWeaponEquip/.test(resolveWeapon)) {
+    fail("weapon motion must classify the rendered weapon costume with the shared combat weapon-type rule");
+  }
+  const playSkill = methodBody(text, "PlaySkillAction");
+  if (!playSkill || !/"heal"/.test(playSkill) || !/ResolveAttackAction/.test(playSkill)
+    || !/SpriteAnimClipPlayType\.Onetime/.test(playSkill)) {
+    fail("PlaySkillAction must keep cast poses and resolve weapon skills through the equipped weapon");
   }
 }
 
@@ -114,7 +142,16 @@ function auditCueSupport() {
   if (!requestMotion || !/kind\s*==\s*"SKILL"[\s\S]*PlayManaSkill/.test(requestMotion)
     || !/elseif\s+record\.avatar[\s\S]*PlayBasicAttack/.test(requestMotion)
     || /record\.basicMotion[\s\S]*PlayCustomAction|PlayCustomAction[\s\S]*record\.basicMotion/.test(requestMotion)) {
-    fail("placement replay basic attacks must use native PlayBasicAttack while skills keep their custom action path");
+    fail("placement replay basic attacks must use PlayBasicAttack while skills keep their skill action path");
+  }
+  // Melee physical basics carry projectileKind=ARROW from the server skill; only real projectile
+  // shots (authoritative jobs) may forward it, or swords would play the bow shot.
+  if (!requestMotion || !/impact\.authoritative\s*==\s*true[\s\S]*projectileKind/.test(requestMotion)) {
+    fail("placement replay must forward projectileKind only for authoritative projectile shots");
+  }
+  const playManaSkill = methodBody(effectsText, "PlayManaSkill");
+  if (!playManaSkill || !/PlaySkillAction\s*\(\s*record\.entity/.test(playManaSkill)) {
+    fail("placement replay avatar skills must resolve their action through PlaySkillAction");
   }
   if (!updateMotion || !/RestoreLocomotion/.test(updateMotion)) {
     fail("placement replay must restore stand/walk locomotion after an attack action finishes");
@@ -168,7 +205,7 @@ function auditLegacyFacades() {
 function auditResolverRemoved() {
   const filePath = path.join(ROOT, "RootDesk/MyDesk/Shared/Presentation/AvatarAttackActionResolverLogic.mlua");
   if (fs.existsSync(filePath)) {
-    fail("AvatarAttackActionResolverLogic must stay removed; MSW owns weapon-to-basic-attack mapping");
+    fail("AvatarAttackActionResolverLogic must stay removed; weapon attack actions live in AvatarMotionPresenterLogic");
   }
 }
 

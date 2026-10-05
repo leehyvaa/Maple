@@ -37,13 +37,15 @@ selections = {
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
         "BackfillCharacterSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
-        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount",
+        "ConvertLegacyLevel"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "GetPromotionRule", "GetLevelCap",
+        "CopyValue"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
     "ResourceLedgerSupportLogic": {"Spend", "CanAfford", "BuildOperationId", "FailWithMutated"},
@@ -91,8 +93,11 @@ repo.MaxLevel = max(int(row["level"]) for row in rows("LevelGrowthData.csv"))
 life = g._CharacterLifecycleCatalogLogic
 life.RetirementRewardRules = lua.table_from({row["rewardKind"]: row for row in rows("RetirementRewardRuleData.csv")
     if row["enabled"] == "true"}, recursive=True)
-for field in ("InjuryOutcomes", "LifecycleRule", "Promotions", "RetirementGrowthRule"):
+for field in ("InjuryOutcomes", "LifecycleRule", "RetirementGrowthRule"):
     life[field] = lua.table()
+# Retirement requires the current promotion tier's level cap on the continuous 1~50 scale.
+life.Promotions = lua.table_from({int(r["promotion"]): {"promotion": int(r["promotion"]), "levelCap": int(r["levelCap"])}
+    for r in rows("PromotionProgressionData.csv") if r["enabled"] == "true"}, recursive=True)
 life.IsReady = True
 lua.execute("""
 app, pending, resources, inventory, characters = _FacilityJobApplicationLogic, _PendingJobComponent,
@@ -138,7 +143,7 @@ function fixture(autoState, autoMember)
     inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, items = {}}))
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
         {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
-            level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
+            level = _CharacterLifecycleCatalogLogic:GetLevelCap(0), levelVersion = 2, pendingLevelUps = {count = 0},
             potential = 0, promotion = 0, runLockId = "", instructorId = "", retired = false},
         {characterId="reserve-1",retired=false}, {characterId="reserve-2",retired=false}, {characterId="reserve-3",retired=false}
     }}))
@@ -233,7 +238,7 @@ class RetirementAutoOccupancyRegression(unittest.TestCase):
         lua.execute("""
             fixture("")
             local data = characters:CreateWorkingCopy()
-            data.characters[1].level = _CharacterProgressionRepositoryLogic:GetMaxLevel() - 1
+            data.characters[1].level = _CharacterLifecycleCatalogLogic:GetLevelCap(data.characters[1].promotion) - 1
             characters:ReplaceData(data)
             saved = payloads()
             local result = retire()

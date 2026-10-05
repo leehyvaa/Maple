@@ -23,6 +23,8 @@ function patchAltarUi() {
     b.sprite(`${node}/BossMarker/HpBar/HpFill`, { anchor: "middle-left", pos: [0, 0], rect_size: [92, 20], image_ruid: "9bb8e4d004fb46bb9c1b528b3c1ebf9f", color: "#BC78E6", alpha: 1 });
     b.text(`${node}/BossMarker/HpBar/HpText`, "", { rect_size: [92, 20], size: 18, color: "#FFFFFF" });
   }
+  b.patch(`${node}/BossMarker/Portrait`, { enable: false });
+  b.patchComponent(`${node}/BossMarker/Portrait`, "MOD.Core.SpriteGUIRendererComponent", { ImageRUID: { DataId: "" } });
   require("./patch_boss_node_combat_badge.cjs").addBossCombatBadge(b);
   b.write(file, { bind: { mlua: path.join(root, "RootDesk/MyDesk/Exploration/Presentation/HiddenBossAltarPresenterLogic.mlua"), props: {
     AltarRoot: panel, AltarBody: `${panel}/Body`, FlowerButton: `${panel}/Flower`, CrystalButton: `${panel}/Crystals`, SkipButton: `${panel}/Skip`,

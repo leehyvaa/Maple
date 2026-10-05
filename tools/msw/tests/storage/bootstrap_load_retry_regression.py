@@ -168,6 +168,30 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                 self.assertEqual(self.terminal_logs(lua),
                                  ["DE-PH3 LOAD_TERMINAL reason=CATALOG_NOT_READY"])
 
+    def test_catalog_readiness_exception_keeps_retry_and_log_private(self):
+        for error_kind in ("string", "object"):
+            with self.subTest(error_kind=error_kind):
+                lua = self.make_case()
+                lua.globals().test_error_kind = error_kind
+                lua.execute("""
+                    local failure = 'private catalog payload'
+                    if test_error_kind == 'object' then
+                        failure = setmetatable({}, { __tostring = function()
+                            error('error formatting must not run')
+                        end })
+                    end
+                    _ProjectReadinessLogic.EnsureReady = function() error(failure) end
+                    test_manager:LoadAndBootstrap()
+                    assert(not test_manager.IsLoading and not test_manager.RequestReady)
+                    assert(#test_timers == 1 and #test_reads == 0)
+                """)
+                self.assert_failed_state(lua)
+                logs = list(lua.globals().security_error_logs.values())
+                error_type = "table" if error_kind == "object" else "string"
+                self.assertTrue(any("CATALOG_READINESS_EXCEPTION errorType=" + error_type
+                                    in entry for entry in logs))
+                self.assertFalse(any("private catalog payload" in entry for entry in logs))
+
 
 class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
     """Actual login/codec/commit gates; native IO and unrelated schemas are ports."""
@@ -612,6 +636,31 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
             for persisted in (False, True):
                 with self.subTest(mode=mode, persisted=persisted):
                     self.assert_failed_legacy_copy_recovers(mode=mode, persisted=persisted)
+
+    def test_bootstrap_exception_keeps_blocked_state_and_log_private(self):
+        for error_kind in ("string", "object"):
+            with self.subTest(error_kind=error_kind):
+                lua = self.make_case(backfill_owner=True, legacy_owner=True)
+                lua.globals().test_error_kind = error_kind
+                lua.execute("""
+                    local failure = 'private bootstrap payload'
+                    if test_error_kind == 'object' then
+                        failure = setmetatable({}, { __tostring = function()
+                            error('error formatting must not run')
+                        end })
+                    end
+                    rewrite_storages['rewrite-profile'].TransactSetAndWait = function()
+                        error(failure)
+                    end
+                    rewrite_manager:LoadAndBootstrap()
+                    rewrite_assert_blocked()
+                    assert(rewrite_manager.UnsafeSession and rewrite_kicks == 1)
+                """)
+                logs = list(lua.globals().rewrite_logs.values())
+                error_type = "table" if error_kind == "object" else "string"
+                self.assertTrue(any("BOOTSTRAP_EXCEPTION errorType=" + error_type
+                                    in entry for entry in logs))
+                self.assertFalse(any("private bootstrap payload" in entry for entry in logs))
 
     def test_legacy_copy_requires_ack_for_rewritten_and_unchanged_keys(self):
         for ack in ("MISSING_HISTORY", "MISSING_RESOURCES"):

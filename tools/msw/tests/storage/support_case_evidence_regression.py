@@ -94,6 +94,49 @@ class SupportCaseTests(unittest.TestCase):
             assert(case:Read(owner,session,{ticketId=ticket.ticketId,token=out.casePage.token,page=1}).code=='CASE_EXPIRED')
         ''')
 
+    def test_ticket_expiry_during_storage_and_authorization_waits_hides_first_page(self):
+        self.lua.execute('''
+            local originalAudit = _OperatorAuditStorageLogic.Record
+            local originalAccountRead = _SharedStorageLogic.ReadAccountInspectionKeys
+            for _, stage in ipairs({'audit', 'ticket', 'read_authorization', 'build', 'build_authorization'}) do
+                now=1000000; allowed=true; session={}; ticket.expiresAtUtcMs=now+1
+                local accessCalls=0
+                _OperatorAuthorizationLogic.CanReadSupportCase=function()
+                    accessCalls=accessCalls+1
+                    if (stage=='read_authorization' and accessCalls==2)
+                        or (stage=='build_authorization' and accessCalls==3) then now=ticket.expiresAtUtcMs end
+                    return allowed
+                end
+                _OperatorAuditStorageLogic.Record=function(...)
+                    if stage=='audit' then now=ticket.expiresAtUtcMs end
+                    return originalAudit(...)
+                end
+                _SupportInquiryStorageLogic.Read=function()
+                    if stage=='ticket' then now=ticket.expiresAtUtcMs end
+                    return {ok=true,ticket=ticket}
+                end
+                _SharedStorageLogic.ReadAccountInspectionKeys=function(...)
+                    if stage=='build' then now=ticket.expiresAtUtcMs end
+                    return originalAccountRead(...)
+                end
+                local result=case:Read(owner,session,{ticketId=ticket.ticketId})
+                assert(not result.ok and result.code=='NOT_FOUND',stage)
+                assert(result.casePage==nil and session.supportCase==nil,stage)
+            end
+        ''')
+
+    def test_first_page_cannot_publish_a_cache_expired_during_assembly(self):
+        self.lua.execute('''
+            local accountRead=_SharedStorageLogic.ReadAccountInspectionKeys
+            _SharedStorageLogic.ReadAccountInspectionKeys=function(...)
+                now=now+case:GetPolicy().EVIDENCE_TTL_MS
+                return accountRead(...)
+            end
+            local result=case:Read(owner,session,{ticketId=ticket.ticketId})
+            assert(not result.ok and result.code=='CASE_EXPIRED')
+            assert(result.casePage==nil and session.supportCase==nil)
+        ''')
+
     def test_capture_without_references_skips_account_decoding(self):
         self.lua.execute('''timeline={}; local out=_OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket)
             assert(out.status=='NO_REFERENCES' and reads==0)''')

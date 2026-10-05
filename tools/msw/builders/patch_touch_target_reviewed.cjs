@@ -40,7 +40,7 @@ const TARGETS = {
     ...[1, 2, 3, 4, 5, 6].map((i) => [`ScreenRoot/SafeArea/Window/Tab${i}`, 248, 88]),
     ["ScreenRoot/SafeArea/Window/Content/Editor/TemplatePicker", 678, 88],
     ["ScreenRoot/SafeArea/Window/New", 302, 88],
-    ...[1, 2, 3, 4, 5].map((i) => [`ScreenRoot/SafeArea/Window/CategoryBar/Item${i}`, 274, 88]),
+    // CategoryBar items are 64-tall tabs with a TouchArea, owned by patch_operations_admin_category_band.cjs.
     ["ScreenRoot/SafeArea/Window/PageHost/ResultPage/CancelPending", 348, 88],
   ],
   ExpeditionMaintenanceUI: [

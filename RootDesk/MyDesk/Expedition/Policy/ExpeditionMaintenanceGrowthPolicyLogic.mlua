@@ -198,13 +198,13 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 			}
 		end
 		local boosterCount = snapshot ~= nil and snapshot.wallet ~= nil
-			and (snapshot.wallet.inheritance_booster or 0) or 0
+			and _PaidRandomConsumablePolicyLogic:Available(snapshot, "inheritance_booster") or 0
 		dto.boosterText = useInheritanceBooster
 			and (_PresentationCopyCatalogLogic:Text("ui.maintenance.112") .. tostring(boosterCount)
 				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.113"))
 			or (_PresentationCopyCatalogLogic:Text("ui.maintenance.114") .. tostring(boosterCount)
 				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.113"))
-		dto.boosterEnabled = boosterCount > 0
+		dto.boosterEnabled = boosterCount > 0 or _RandomConsumablePresentationLogic:CanExplainRestriction(snapshot, "inheritance_booster")
 		dto.probabilityText = self:BuildProbabilityText(snapshot, character, customGroups)
 		return dto
 	end
@@ -213,7 +213,7 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 	method table ToggleInheritanceBooster(table snapshot, boolean currentValue)
 		-- Evaluates toggle inheritance booster without presentation side effects.
 		local count = snapshot ~= nil and snapshot.wallet ~= nil
-			and (snapshot.wallet.inheritance_booster or 0) or 0
+			and _PaidRandomConsumablePolicyLogic:Available(snapshot, "inheritance_booster") or 0
 		if count <= 0 then
 			return { ok = false, value = currentValue, status = _PresentationCopyCatalogLogic:Text("ui.maintenance.115") }
 		end

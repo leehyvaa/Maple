@@ -102,7 +102,7 @@ script MonsterSkillV2EffectLogic extends Logic
 		if op.kind == "DEFENSE" then
 			_CombatSkillPrimitiveLogic:Stat(ctx,target,"physicalReductionBp",op.bp*stack.count,op.sec,"")
 		elseif stack.count>=op.count and (op.interval == nil or self:Lock(target,ctx.id..":STACK",ctx.tick,op.interval)) then
-			_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,ctx.id,stack.count)
+			_HeadlessCombatResultLogic:EmitInspectionProc(ctx.cues,ctx.tick,ctx.source,target,ctx.id,stack.count)
 			stack.count=0
 			if op.kind == "DECAY" then
 				_CombatSkillPrimitiveLogic:Heal(ctx,ctx.source,ctx.source.maxHp*op.healHpBp/10000)
@@ -440,7 +440,7 @@ script MonsterSkillV2EffectLogic extends Logic
 	method void ApplyExecute(table ctx, table target, table op)
 		-- Execute EXECUTE through the shared operation contract.
 		local combat=_CombatSkillPrimitiveLogic
-		if target.team == "MONSTER" and not target.boss and (op.elite or not target.elite)
+		if target.team == "MONSTER" and target.isRivalCharacter ~= true and not target.boss and (op.elite or not target.elite)
 			and target.hp>0 and target.hp<=target.maxHp*op.hpBp/10000 then
 			combat:Damage(ctx,target,0,{flatDamage=target.hp,damageType="TRUE",v2Execution=true,v2ShieldBypassBp=10000})
 		end
@@ -450,7 +450,7 @@ script MonsterSkillV2EffectLogic extends Logic
 	method void ApplyInterrupt(table ctx, table target, table op)
 		-- Execute INTERRUPT through the shared operation contract.
 		local combat=_CombatSkillPrimitiveLogic
-		if target.team == "MONSTER" and not target.boss and not target.elite and target.state == "WINDUP"
+		if target.team == "MONSTER" and target.isRivalCharacter ~= true and not target.boss and not target.elite and target.state == "WINDUP"
 			and _SkillPlacementPolicyLogic:PlacementGrade(target.pendingSkill) ~= "ULTIMATE"
 			and _HeadlessCombatResultLogic:NextRandom(ctx.rng)%10000<op.chanceBp then
 			target.pendingSkill=nil target.pendingTargetId="" target.state="IDLE" target.stateUntil=ctx.tick

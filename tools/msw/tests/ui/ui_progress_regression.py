@@ -26,11 +26,13 @@ class ProgressRegression(unittest.TestCase):
 
     def test_common_widget_percent_zero_max_and_reenable(self):
         self.h.load_class('UIProgressBar', {'GetPercentValue','RoundValue','UpdateText','SetValue'})
-        self.h.load_class('UIFilledProgressBar', {'UpdateImage','TweenValueFunc','TweenBackValueFunc'})
+        self.h.load_class('UIFilledProgressBar', {'UpdateImage','TweenValueFunc','TweenBackValueFunc','WriteImageRatio','StopAnimation'})
         self.h.lua.execute('''
             v=_UIProgressBar;f=entity(100,10);v.Img_Value=f.SpriteGUIRendererComponent
             v.Text={};v.RenderTextType=0;v.RenderPrecision=0;v.MaxValue=100;v.UseAnimation=false
             v.UpdateImage=_UIFilledProgressBar.UpdateImage
+            v.WriteImageRatio=_UIFilledProgressBar.WriteImageRatio
+            v.StopAnimation=_UIFilledProgressBar.StopAnimation
             for _,entry in ipairs({{0,'0%'},{1,'1%'},{50,'50%'},{100,'100%'},{150,'100%'},{-10,'0%'}}) do
                 v:SetValue(entry[1]);assert(v.Text.Text==entry[2]);assert(f.Enable==(entry[1]>0))
             end
@@ -72,10 +74,16 @@ class ProgressRegression(unittest.TestCase):
             local chip=entity(1,1);chip.children.Track=t
             local label=entity(1,1);label.Parent=chip;v.HeaderSupplyText=label.TextGUIRendererComponent
             v.HeaderSupplyText.Entity=label
+            -- The fill keeps its solid strip sprite; the dungeon skin no longer swaps it, only the tint changes.
+            orders={}
+            _UILogic={SetSiblingIndex=function(_,transform,index) orders[#orders+1]={transform,index} end}
             for _,s in ipairs({100,0,1,50,120,-1}) do
                 v:UpdateExplorationHudLayout({supply=s,maxSupply=100})
                 local r=math.clamp(s/100,0,1)
                 assert(f.UITransformComponent.RectSize.x==564*r and f.Enable==(r>0))
+                assert(f.SpriteGUIRendererComponent.Color.g==(r<=0.35 and 0.41 or 0.67))
+                -- The count label is pinned above the gauge on every refresh.
+                assert(orders[#orders][1]==label.UITransformComponent and orders[#orders][2]==1000000)
             end
             t.UITransformComponent.RectSize=Vector2(328,40)
             v:UpdateExplorationHudLayout({supply=50,maxSupply=100})
@@ -85,7 +93,7 @@ class ProgressRegression(unittest.TestCase):
     def test_manual_party_zero_then_replay_positive_recovers(self):
         self.h.load_class('PartyStatusHudPresenterLogic', {'ApplyHp'})
         self.h.load_class('UIProgressBar', {'GetPercentValue','SetValue'})
-        self.h.load_class('UIFilledProgressBar', {'UpdateImage'})
+        self.h.load_class('UIFilledProgressBar', {'UpdateImage','WriteImageRatio','StopAnimation'})
         self.h.lua.execute('''
             local v=_PartyStatusHudPresenterLogic
             t=entity(164,34);f=entity(156,26);txt=entity(164,34)
@@ -97,6 +105,9 @@ class ProgressRegression(unittest.TestCase):
             local widget={Img_Value=f.SpriteGUIRendererComponent,MaxValue=10000,UseAnimation=false,
                 GetPercentValue=_UIProgressBar.GetPercentValue,SetValue=_UIProgressBar.SetValue,
                 UpdateImage=_UIFilledProgressBar.UpdateImage,UpdateText=function()end}
+            widget.WriteImageRatio=_UIFilledProgressBar.WriteImageRatio
+            widget.StopAnimation=_UIFilledProgressBar.StopAnimation
+            function t:GetComponent() return widget end
             t.UIFilledProgressBar=widget
             v:ApplyHp('player',1,5000);assert(f.UITransformComponent.RectSize.x==78 and f.Enable)
             v:ApplyHp('player',1,0);assert(not f.Enable and f.UITransformComponent.RectSize.x==0)

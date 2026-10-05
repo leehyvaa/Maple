@@ -20,6 +20,9 @@ script QuestAchievementUILogic extends Logic
 	property string Kind = "QUEST"
 	property string PendingRequestId = ""
 	property string PendingClaimId = ""
+	property string PendingClaimObjectiveId = ""
+	property table PendingClaimRewards = nil
+	property table PendingRewardDiff = nil
 	property table RequestSession = nil
 	property number RequestElapsed = 0
 	property number RefreshElapsed = 0
@@ -136,7 +139,10 @@ script QuestAchievementUILogic extends Logic
 		local score, claimed, total, claimable = 0, 0, 0, 0
 		for _, row in ipairs(self.Rows) do
 			if row.kind == "QUEST" and (row.activityPoints or 0) > 0 and row.value >= row.targetValue then score += row.activityPoints end
-			if row.kind == "ACHIEVEMENT" then total += 1 if row.state == "CLAIMED" then claimed += 1 end end
+			if row.kind == "ACHIEVEMENT" then
+				total += 1
+				if row.state == "CLAIMED" then claimed += 1 end
+			end
 			if row.kind == self.Kind then
 				if row.factType == "DAILY_POINTS" then table.insert(self.Milestones, row) else table.insert(self.VisibleRows, row) end
 				if row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 and #(row.rewardChoices or {}) == 0 then claimable += 1 end
@@ -156,12 +162,16 @@ script QuestAchievementUILogic extends Logic
 		end
 		self.DailyPanel.Enable = self.Kind == "QUEST"
 		self.AchievementSummary.Enable = self.Kind == "ACHIEVEMENT"
-		self.QuestTab.Entity:GetChildByName("Selected").Enable = self.Kind == "QUEST"
-		self.AchievementTab.Entity:GetChildByName("Selected").Enable = self.Kind == "ACHIEVEMENT"
+		-- The yellow part marks the open tab; the old divider underline read as a grey line across the button.
+		self.QuestTab.Entity:GetChildByName("Selected").Enable = false
+		self.AchievementTab.Entity:GetChildByName("Selected").Enable = false
+		self:ApplyTabLook(self.QuestTab.Entity, self.Kind == "QUEST")
+		self:ApplyTabLook(self.AchievementTab.Entity, self.Kind == "ACHIEVEMENT")
 		self.ScoreText.Text = tostring(score) .. " / 100"
-		self.SummaryText.Text = self:Copy("achievements_summary") .. "\n" .. tostring(claimed) .. " / " .. tostring(total) .. "\n\n" .. self:Copy("sort_hint")
+		self:RenderAchievementSummary(claimed, total)
 		self.ClaimAllButton.Enable = claimable > 0 and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
 		self.ClaimAllButton.Entity.TextGUIRendererComponent.Text = self:Copy("claim_all") .. " (" .. tostring(claimable) .. ")"
+		self:ApplyActionLook(self.ClaimAllButton.Entity, self.ClaimAllButton.Enable)
 		for index = 1, 4 do
 			local card = self.DailyPanel:GetChildByName("Milestone" .. tostring(index))
 			local row = self.Milestones[index]
@@ -218,6 +228,68 @@ script QuestAchievementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table RewardEntries(table row)
+		-- Icon rows for a reward: the chosen skill stone/item for choice rewards, else the granted bundle.
+		local selected = self:CurrentChoice(row)
+		if selected ~= nil then
+			local choice = selected.choice
+			local itemId = choice.itemId or ""
+			local entry = { itemId = itemId, amount = choice.amount or 1 }
+			if itemId == "" then entry.iconRuid = _SkillLoadoutUILogic:SkillIconRuid(choice.choiceId or "") end
+			if selected.count > 1 then entry.amountText = tostring(selected.index) .. "/" .. tostring(selected.count) end
+			return { entry }
+		end
+		return _RewardIconStripPresenterLogic:EntriesFromRewardJson(row.rewardJson or "{}", "OBJECTIVE_REWARD")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table AcquiredEntries(table row)
+		-- The overlay shows what a claim grants: the row bundle, or the selected choice with its skill name.
+		local entries = {}
+		for _, entry in ipairs(self:RewardEntries(row)) do
+			local copy = { itemId = entry.itemId, amount = entry.amount, iconRuid = entry.iconRuid }
+			local selected = self:CurrentChoice(row)
+			if selected ~= nil then copy.name = _PresentationAssetCatalogLogic:GetSkillDisplayName(selected.choice.choiceId or "") end
+			table.insert(entries, copy)
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowAcquired(table staged, table onlyIds)
+		-- Flattens staged per-objective grants; onlyIds limits a partial claim-all to rows that changed.
+		local entries = {}
+		for objectiveId, rows in pairs(staged or {}) do
+			if onlyIds == nil or onlyIds[objectiveId] then
+				for _, entry in ipairs(rows) do table.insert(entries, entry) end
+			end
+		end
+		if #entries > 0 then _RewardAcquireOverlayLogic:Show(entries, "OBJECTIVE_" .. string.upper(self.Kind or "")) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderAchievementSummary(integer claimed, integer total)
+		-- Trophy card: caption, claimed / total, a progress bar and the one-line ordering hint.
+		local card = self.AchievementSummary
+		local ratio = total > 0 and claimed / total or 0
+		local caption, count = card:GetChildByName("Caption"), card:GetChildByName("Count")
+		local percent, bar = card:GetChildByName("Percent"), card:GetChildByName("Bar")
+		if isvalid(caption) then caption.TextGUIRendererComponent.Text = self:Copy("achievements_summary") end
+		if isvalid(count) then count.TextGUIRendererComponent.Text = tostring(claimed) .. " / " .. tostring(total) end
+		if isvalid(percent) then percent.TextGUIRendererComponent.Text = tostring(math.floor(ratio * 100 + 0.5)) .. "%" end
+		local fill = isvalid(bar) and bar:GetChildByName("Fill") or nil
+		if isvalid(fill) then
+			local size = bar.UITransformComponent.RectSize
+			fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 6) * ratio, fill.UITransformComponent.RectSize.y)
+			fill.Enable = ratio > 0
+		end
+		-- The hint keeps only its first sentence; the category list read as a wall of text.
+		local hint = self:Copy("sort_hint")
+		local firstLine = string.match(hint, "^[^\n]+") or hint
+		self.SummaryText.Text = firstLine
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Preview(table row)
 		-- Choice rewards reuse the row Reward button as an inline selector; ordinary rewards open preview copy.
 		local selected = self:CurrentChoice(row)
@@ -235,11 +307,18 @@ script QuestAchievementUILogic extends Logic
 	method void RenderMilestone(Entity card, table row)
 		-- Each activity milestone has an independent preview and claim state.
 		local preview, claim = card:GetChildByName("Reward"), card:GetChildByName("Claim")
-		preview.TextGUIRendererComponent.Text = tostring(row.targetValue) .. self:Copy("points") .. "\n" .. self:RewardText(row)
+		preview.TextGUIRendererComponent.Text = ""
+		local points = preview:GetChildByName("Points")
+		if isvalid(points) then points.TextGUIRendererComponent.Text = tostring(row.targetValue) .. self:Copy("points") end
+		-- Points label sits on the left of the chip; reward icons fill its right half.
+		_RewardIconStripPresenterLogic:RenderAt(preview, self:RewardEntries(row),
+			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_MILESTONE_ICON_SPACING"),
+			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_MILESTONE_ICON_ORIGIN_X"))
 		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
 		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
 		claim.TextGUIRendererComponent.Text = self:Copy(row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and "claim_short" or "locked"))
 		claim.ButtonComponent.Enable = row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
+		self:ApplyActionLook(claim, claim.ButtonComponent.Enable)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -274,7 +353,10 @@ script QuestAchievementUILogic extends Logic
 		self:UpdateProgressBar(entity:GetChildByName("Gauge", false), row.value or 0, row.targetValue or 0)
 		local preview, claim = entity:GetChildByName("Reward"), entity:GetChildByName("Claim")
 		local daily = (row.activityPoints or 0) > 0
-		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or self:RewardText(row)
+		-- Mission points stay a "+10점" chip; item grants show icon x amount instead of names.
+		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or ""
+		_RewardIconStripPresenterLogic:Render(preview, daily and {} or self:RewardEntries(row),
+			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_REWARD_ICON_SPACING"))
 		preview.ButtonComponent.Enable = not daily and (#(row.rewardChoices or {}) == 0
 			or (self.PendingClaimId == "" and self.PendingRequestId == ""
 				and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)))
@@ -283,7 +365,27 @@ script QuestAchievementUILogic extends Logic
 		local copyKey = row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and (daily and "completed" or "claim_short") or "in_progress")
 		claim.TextGUIRendererComponent.Text = self:Copy(copyKey)
 		claim.ButtonComponent.Enable = not daily and row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
+		self:ApplyActionLook(claim, claim.ButtonComponent.Enable)
 		entity.SpriteGUIRendererComponent.Color = row.state == "CLAIMED" and Color(0.75, 0.78, 0.8, 1) or Color.white
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyActionLook(Entity button, boolean actionable)
+		-- Playtest: auto-credited "완료", "진행 중" and "모두 받기 (0)" kept the pressable navy look and read as
+		-- broken buttons. Only a claim the player can press keeps it; the rest fade to a flat status chip.
+		if not isvalid(button) then return end
+		button.SpriteGUIRendererComponent.Color = actionable and Color.white or Color(0.78, 0.83, 0.9, 0.55)
+		button.TextGUIRendererComponent.FontColor = actionable and Color.white or Color(0.29, 0.35, 0.47, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTabLook(Entity tab, boolean picked)
+		-- The open tab takes the yellow part with navy text; other tabs keep the secondary part.
+		if not isvalid(tab) then return end
+		tab.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+			picked and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+		tab.SpriteGUIRendererComponent.Color = Color.white
+		tab.TextGUIRendererComponent.FontColor = picked and Color(0.12, 0.2, 0.35, 1) or Color.white
 	end
 
 	@ExecSpace("ClientOnly")
@@ -294,6 +396,8 @@ script QuestAchievementUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingClaimId = "objective:" .. _UtilLogic:NewGuid()
+		self.PendingClaimObjectiveId = row.objectiveId or ""
+		self.PendingClaimRewards = { [row.objectiveId or ""] = self:AcquiredEntries(row) }
 		local selected = self:CurrentChoice(row)
 		local action = selected ~= nil and "ClaimObjectiveChoice" or "ClaimObjective"
 		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, action, self.PendingClaimId) then self.PendingClaimId = "" return end
@@ -314,6 +418,15 @@ script QuestAchievementUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingClaimId = "objective-all:" .. _UtilLogic:NewGuid()
+		self.PendingClaimObjectiveId = ""
+		-- Mirrors the server's claim-all filter: this tab, completable, no mission points, no choice.
+		self.PendingClaimRewards = {}
+		for _, row in ipairs(self.Rows or {}) do
+			if row.kind == self.Kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0
+				and #(row.rewardChoices or {}) == 0 then
+				self.PendingClaimRewards[row.objectiveId or ""] = self:AcquiredEntries(row)
+			end
+		end
 		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimAllObjectives", self.PendingClaimId) then self.PendingClaimId = "" return end
 		self.RequestElapsed = 0
 		self:FilterRows(false)
@@ -326,6 +439,8 @@ script QuestAchievementUILogic extends Logic
 		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		self.ScreenRoot.Enable = false
 		self.PendingRequestId, self.PendingClaimId = "", ""
+		self.PendingClaimObjectiveId = ""
+		self.PendingClaimRewards, self.PendingRewardDiff = nil, nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -364,6 +479,16 @@ script QuestAchievementUILogic extends Logic
 		if event.Action == "GetObjectives" then
 			self.PendingRequestId = ""
 			if envelope.ok and payload ~= nil and payload.objectives ~= nil then
+				local diff = self.PendingRewardDiff
+				self.PendingRewardDiff = nil
+				if diff ~= nil then
+					-- Partial claim-all: only objectives that left COMPLETABLE were actually granted.
+					local changed = {}
+					for _, row in ipairs(payload.objectives) do
+						if diff[row.objectiveId or ""] ~= nil and row.state ~= "COMPLETABLE" then changed[row.objectiveId] = true end
+					end
+					self:ShowAcquired(diff, changed)
+				end
 				self.Rows = payload.objectives
 				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self.StatusText.Text = self:Copy("reset_hint")
@@ -371,8 +496,44 @@ script QuestAchievementUILogic extends Logic
 			self:FilterRows(false)
 		else
 			self.PendingClaimId = ""
+			local claimedObjectiveId = self.PendingClaimObjectiveId
+			self.PendingClaimObjectiveId = ""
+			local staged = self.PendingClaimRewards
+			self.PendingClaimRewards = nil
+			if envelope.ok then
+				self:ShowAcquired(staged, nil)
+			elseif event.Action == "ClaimAllObjectives" and payload ~= nil and (tonumber(payload.claimed) or 0) > 0 then
+				-- The refresh below tells which rows of a partial claim-all really changed.
+				self.PendingRewardDiff = staged
+			end
 			self.StatusText.Text = self:Copy(envelope.ok and "claim_success" or "retry")
+			if envelope.ok and claimedObjectiveId ~= "" then
+				-- Onboarding steps that wait on a specific reward advance on this success signal.
+				_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "OBJECTIVE_CLAIMED:" .. claimedObjectiveId)
+			end
 			self:Refresh()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsObjectiveClaimed(string objectiveId)
+		-- Lets onboarding skip a claim step when the reward was already taken (e.g. through Claim All).
+		for _, row in ipairs(self.Rows or {}) do
+			if row.objectiveId == objectiveId then return row.state == "CLAIMED" end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindClaimButton(string objectiveId)
+		-- Resolves the visible recycled row's claim button for one objective, or nil while it is off screen.
+		for _, binding in pairs(self.Bindings) do
+			local entity = binding.entity
+			if isvalid(entity) and entity.Name == "Claim" and entity.EnabledInHierarchy then
+				local row = self.CellRows[entity.Id]
+				if row ~= nil and row.objectiveId == objectiveId then return entity end
+			end
+		end
+		return nil
 	end
 end

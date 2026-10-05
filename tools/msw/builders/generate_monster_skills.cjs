@@ -116,7 +116,8 @@ function buildMonsterSkillRows(root) {
   const tierRates = JSON.parse(settlementRules.find((rule) => rule.ruleId === "BOSS_TIER_SKILL_STONE_CHANCE_BP").jsonValue);
   const gradeLabels = ["", "하급", "중급", "상급", "최상급"];
   for (const row of rows) {
-    if (row.acquisitionEnabled === "false") { row.dropSummary = "기존 보유 호환용 · 신규 획득 없음"; continue; }
+    // Reserve skills: defined for saved ownership only; no drop, pool, level-up or transfer offers them.
+    if (row.acquisitionEnabled === "false") { row.dropSummary = "예비 스킬 · 현재 획득 불가 (기존 보유분 유지)"; continue; }
     const tierRole = tierRoles.get(row.monsterId);
     if (tierRole) {
       // Tier bosses drop every carried skill from the per-grade table; the authored rows do not roll.

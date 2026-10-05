@@ -126,6 +126,150 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             recursive=True,
         )
 
+    def test_login_growth_resume_keeps_draft_priority_and_single_queue(self):
+        self.h.load_class("HeadquartersExplorationEntryLogic", {
+            "GetContext", "IsHome", "OfferSettlementRecovery"})
+        self.h.load_class("PostSettlementGrowthQueueLogic", {"BeginWithSnapshot"})
+        self.h.load_class("ExpeditionPresentationSupportLogic", {"SupportApplyExpeditionRequestEnvelope"})
+        self.h.load_class("UITransitionLogic", {
+            "Request", "RequestPopup", "DispatchPendingRoute", "DispatchRoute", "HasRoute"})
+        self.h.load_class("UIScreenCoordinatorLogic", {"SupportRegisterHubScreenHandlers"})
+        self.h.load_class("HeadquartersUILogic", {"Open"})
+        self.h.load_class("UIScreenStateLogic", {
+            "Navigate", "OpenExclusive", "ResolveModalUnderlayPath", "IsMediumScreen", "IsPopupRoot",
+            "HideModalRootsExcept", "ReleaseModalUnderlay", "RaiseModalAbove"})
+        self.lua.execute("authoredStateNavigate=_UIScreenStateLogic.Navigate; authoredOpenExclusive=_UIScreenStateLogic.OpenExclusive")
+        self.lua.execute(
+            """
+            -- Native navigation/JSON and the skill-plan catalog are explicit ports.
+            -- HOME recovery and queue ownership execute their authored method bodies.
+            local entry = _HeadquartersExplorationEntryLogic
+            local q = _PostSettlementGrowthQueueLogic
+            local routes, draftReads = {}, 0
+            _UIScreenStateLogic.CurrentScreen = 'PRODUCT_HOME'
+            _UIScreenStateLogic.Navigate = function(_, action, payload)
+                table.insert(routes, {action=action,payload=payload})
+            end
+            _HttpService.JSONEncode = function(_, value) return value end
+            entry.RegisteredContexts = {default={ScreenRoot={Enable=true},
+                GetCurrentScreen=function() return 'HOME' end}}
+            entry.BeginEntry = function() draftReads = draftReads + 1 end
+            _ExpeditionMaintenanceGrowthPolicyLogic.BuildPendingGrowthPlan = function(_, snapshot, character)
+                return {kind='SKILL_CHOICE', payload={characterId=character.characterId,offerId='offer-1'}}
+            end
+            local snapshot = {characters={{characterId='C1', pendingLevelUps={count=1}}},
+                activeRun={state='CLAIMED',run={state='CLAIMED'}},pendingJobs={}}
+            _UIScreenStateLogic.CurrentScreen = 'MANAGEMENT'
+            entry:OfferSettlementRecovery(snapshot)
+            assert(#routes==0 and not q.Active)
+            _UIScreenStateLogic.CurrentScreen = 'PRODUCT_HOME'
+            entry.Phase='READ'; entry:OfferSettlementRecovery(snapshot)
+            assert(#routes==0 and not q.Active)
+            entry.Phase='IDLE'
+            snapshot.activeRun.run.settlementRecoveryState='BLOCKED_USER_CHOICE'
+            entry:OfferSettlementRecovery(snapshot)
+            assert(draftReads==1 and #routes==0 and not q.Active)
+            snapshot.activeRun.run.settlementRecoveryState=nil
+            entry:OfferSettlementRecovery(snapshot)
+            assert(q.Active and q.ReturnAction=='OPEN_PRODUCT_HOME' and #routes==1)
+            assert(routes[1].action=='OPEN_SKILL_CHOICE' and routes[1].payload.characterId=='C1')
+            assert(routes[1].payload.returnMode=='POST_SETTLEMENT')
+            entry:OfferSettlementRecovery(snapshot)
+            assert(#routes==1 and draftReads==1)
+            q:ClearActiveWithoutNavigate()
+            snapshot.characters[1].pendingLevelUps.count=0
+            entry:OfferSettlementRecovery(snapshot)
+            assert(#routes==1 and not q.Active)
+
+            -- Initial Load runs the real registered HOME route before its async fade.
+            -- Engine entities, event delivery, animation and ancillary HQ reads are ports.
+            local transition = _UITransitionLogic
+            local hq = _HeadquartersUILogic
+            local home = {Enable=false,Id='home',CanvasGroupComponent={Interactable=true}}
+            local skill = {Enable=false,Id='skill'}
+            -- SKILL_CHOICE is an M window, so opening it from HOME keeps HOME under its dim.
+            _UIScreenDismissCatalogLogic={GetEntries=function() return {
+                {screen='SKILL_CHOICE|RETIREMENT',owner='SKILL_CHOICE/Window',size='M'}} end}
+            hq.ScreenRoot=home
+            hq.EnsureInitialized=function() end
+            hq.Navigate=function(_,section) hq.CurrentScreen=section end
+            hq.GetBridge=function() return nil end
+            hq.RefreshResourceHud=function() end
+            hq.RefreshLeague=function() end
+            _HeadquartersEnergyPurchaseUILogic={Close=function() end}
+            _HeadquartersLifecycleSupportLogic={ScheduleEntryWarmup=function() end}
+            _UIScreenStateLogic.RestoreProductHomeUnderlay=function() return false end
+            _UIScreenStateLogic.OpenExclusive=authoredOpenExclusive
+            _UIScreenStateLogic.CurrentLayer='MODAL'
+            _UIScreenStateLogic.ProductHomeUnderlay=false
+            _UIScreenRegistryLogic={ResolvePresentationRootPath=function(_,layer,screen) return screen end,
+                ResolveModalRootPath=function(_,screen) return screen end}
+            _EntityService={GetEntityByPath=function(_,path)
+                if path=='PRODUCT_HOME' then return home elseif path=='SKILL_CHOICE' then return skill end
+            end}
+            _UIScreenStateLogic.Find=function(_,path) return _EntityService:GetEntityByPath(path) end
+            _UIScreenStateLogic.HideModalRoots=function() home.Enable=false; skill.Enable=false end
+            _UIScreenStateLogic.GetModalRootPaths=function() return {'PRODUCT_HOME','SKILL_CHOICE'} end
+            _UIScreenStateLogic.HideLegacyControls=function() end
+            _UIScreenStateLogic.SetEnabled=function(_,path,value)
+                local root=_EntityService:GetEntityByPath(path); if root~=nil then root.Enable=value end
+            end
+            _UIScreenStateLogic.LogOwnershipInvariant=function() end
+            _UIScreenStateLogic.PublishStateChanged=function() end
+            _UIPresentationMotionLogic={PrepareScreenEnter=function() end}
+            _UIScreenFocusPresenterLogic={ApplyOwner=function() end}
+            _UIScreenHistoryLogic={}
+            _UITransitionStatusLogic={SetBusy=function() end}
+            _UILargeScreenLayoutLogic={PrepareCurrentLayout=function() end}
+            _UIMotionPresetCatalogLogic={Resolve=function() return nil end}
+            _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
+            local fadeTimers=0
+            _TimerService={SetTimerRepeat=function() fadeTimers=fadeTimers+1; return fadeTimers end}
+            transition.CaptureFadeRoot=function() return nil end
+            transition.AbortInFlight=function(self) self.State='IDLE' end
+            transition.Finish=function(self) self.State='IDLE' end
+            transition.Routes={OPEN_PRODUCT_HOME={enabled=true},OPEN_SKILL_CHOICE={enabled=true}}
+            local handlers={}
+            _UIScreenCoordinatorLogic:SupportRegisterHubScreenHandlers(handlers)
+            handlers.OPEN_SKILL_CHOICE=function(payload)
+                _UIScreenStateLogic:OpenExclusive('SKILL_CHOICE'); skill.Enable=true
+                table.insert(routes,{action='OPEN_SKILL_CHOICE',payload=payload})
+            end
+            transition.Ports={dispatch=function(action,payload) handlers[action](payload) end,
+                known=function(action) return handlers[action]~=nil end}
+            _UIScreenStateLogic.Navigate=authoredStateNavigate
+            _UIPresentationEventBusLogic.Navigate=function(_,action,payload) transition:Request(action,payload) end
+            entry.RegisteredContexts.default.ScreenRoot=home
+            entry.RegisteredContexts.default.GetCurrentScreen=function() return hq.CurrentScreen end
+            _UIScreenStateLogic.CurrentScreen='STARTUP'
+            hq.CurrentScreen=''
+            local initialOpened=false
+            local snapshotValue=nil
+            _UIPresentationEventBusLogic.DecodeObject=function(_,value) return value end
+            _DimensionCrystalTooltipPresenterLogic={Remember=function() end}
+            _ExpeditionPresentationViewRegistryLogic={GetContext=function() return {
+                SetUiState=function() end,SetSnapshotJson=function(value) snapshotValue=value end,
+                GetSnapshotJson=function() return snapshotValue end,ApplyResourceHud=function() end,
+                GetHomeStartButton=function() return {Entity={TextGUIRendererComponent={}}} end,
+                GetInitialMenuOpened=function() return initialOpened end,
+                SetInitialMenuOpened=function(value) initialOpened=value end,
+                OfferSettlementRecovery=function(value)
+                    assert(home.Enable and hq.CurrentScreen=='HOME')
+                    assert(_UIScreenStateLogic.CurrentScreen=='PRODUCT_HOME')
+                    entry:OfferSettlementRecovery(value)
+                end
+            } end}
+            snapshot.characters[1].pendingLevelUps.count=1
+            _ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope('default','Load',
+                {ok=true,payloadJson=snapshot})
+            assert(initialOpened and fadeTimers>0)
+            assert(q.Active and #routes==2 and routes[2].action=='OPEN_SKILL_CHOICE')
+            assert(_UIScreenStateLogic.CurrentScreen=='SKILL_CHOICE')
+            assert(home.Enable and skill.Enable and _UIScreenStateLogic.ProductHomeUnderlay)
+            assert(home.CanvasGroupComponent.Interactable==false)
+            """
+        )
+
     def test_wrong_resolve_response_cannot_consume_wait(self):
         self.lua.execute(
             """

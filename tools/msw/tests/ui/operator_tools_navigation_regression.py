@@ -37,8 +37,18 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             end
 
             workspace:NavigatePage("TOOLS")
+            for i=1,5 do assert(not controls["CategoryBar/Item"..tostring(i)].Enable,
+                "Tools home must not duplicate its primary buttons in the category bar") end
+            assert(controls["CategoryBar/OwnRole"].Enable)
             workspace:OnAction("PageHost/ToolsPage/Events")
             assert(workspace.PageId == "FLAGS", "feature-settings button opened the wrong page")
+            assert(controls["CategoryBar/Item1"].Enable, "subpages must retain their navigation")
+            _OperatorWorkspaceViewSupportLogic:ApplyHeaders("AUDIT")
+            assert(not controls["PageHost/GridPage/HeadGold"].Enable)
+            _OperatorWorkspaceViewSupportLogic:ApplyHeaders("CASE_LIST")
+            assert(not controls["PageHost/GridPage/HeadState"].Enable, "empty case column must not look like an unlabeled button")
+            _OperatorWorkspaceViewSupportLogic:ApplyHeaders("ACCOUNTS")
+            assert(controls["PageHost/GridPage/HeadGold"].Enable and controls["PageHost/GridPage/HeadState"].Enable)
 
             workspace:NavigatePage("TOOLS")
             workspace:OnAction("PageHost/ToolsPage/Notices")
@@ -69,6 +79,21 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             workspace:NavigatePage("ACCOUNTS")
             workspace:OnAction("NavMail")
             assert(workspace.PageId == "GLOBAL_MAIL", "mail navigation changed while fixing Tools routing")
+            _OperatorConnectionUILogic.Request=function() end
+            workspace:NavigatePage("TOOLS")
+            workspace:OnAction("PageHost/ToolsPage/Console")
+            assert(workspace.PageId == "OPS_CONNECTION", "connection setting opened the advanced console")
+            assert(controls["PageHost/ConnectionPage"].Enable)
+            local tokenControl=controls["PageHost/ConnectionPage/Token"]
+            assert(tokenControl.Enable and tokenControl.TextGUIRendererInputComponent.Enable==false,
+                "denied credential input must remain visible but non-editable")
+            _OperatorConnectionUILogic.Authorized=true
+            _OperatorConnectionUILogic:RenderButtons()
+            assert(tokenControl.Enable and tokenControl.TextGUIRendererInputComponent.Enable,
+                "authorized operator cannot enter a token")
+            controls["PageHost/ConnectionPage/Token"].TextGUIRendererInputComponent.Text='private-test-value'
+            workspace:NavigatePage("TOOLS")
+            assert(controls["PageHost/ConnectionPage/Token"].TextGUIRendererInputComponent.Text=='')
         ''')
 
     def test_live_hides_maker_tools_but_retains_operating_settings(self):
@@ -81,6 +106,7 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             assert(not controls["PageHost/ToolsPage/NoticeNow"].Enable, "Maker tools button leaked into live")
             assert(not controls["CategoryBar/Item3"].Enable, "Maker tools category leaked into live")
             assert(not controls["CategoryBar/Item4"].Enable)
+            assert(controls["PageHost/ToolsPage/Console"].Enable, "connection settings depend on advanced console flag")
             workspace:OnAction("PageHost/ToolsPage/NoticeNow")
             assert(workspace.PageId=="TOOLS", "live entered Maker tools via its button handler")
             workspace:OnAction("CATEGORY3")

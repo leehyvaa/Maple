@@ -33,6 +33,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			luckPointResistBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_INJURY_LUCK_POINT_RESIST_BP"),
 			luckResistCapBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_INJURY_LUCK_RESIST_CAP_BP"),
 			totalResistCapBp = lifecycle.totalResistanceCapBp or 6000,
+			exhaustionTriggerCount = lifecycle.exhaustionTriggerCount or 2,
+			exhaustionBonusBp = lifecycle.exhaustionBonusBp or 1000,
 			baseRiskBp = { RIVAL_DEFEAT = rival.injuryRiskBp or 5000,
 				MONSTER_DEFEAT = monster.injuryRiskBp or 5000,
 				BOSS_FAILURE = boss.injuryRiskBp or 5000,
@@ -96,6 +98,14 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
 		end
 		if v3 then
+			-- Older frozen v3 policies omit both inputs and keep their original risk calculation.
+			if policy.exhaustionTriggerCount ~= nil or policy.exhaustionBonusBp ~= nil then
+				local trigger, bonus = policy.exhaustionTriggerCount, policy.exhaustionBonusBp
+				if type(trigger) ~= "number" or trigger < 0 or trigger == math.huge or trigger ~= math.floor(trigger)
+					or type(bonus) ~= "number" or bonus < 0 or bonus > fixedBpFull or bonus ~= math.floor(bonus) then
+					return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+				end
+			end
 			if type(policy.severeChanceBp) ~= "table" then return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" } end
 			for _, cause in ipairs({ "RIVAL_DEFEAT", "MONSTER_DEFEAT", "BOSS_FAILURE", "HIDDEN_BOSS_FAILURE", "DIMENSIONAL_BOSS_FAILURE" }) do
 				local risk, severe = policy.baseRiskBp[cause], policy.severeChanceBp[cause]
@@ -171,6 +181,10 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				end
 				if run.combatDefeatPolicy.baseRiskBp.HIDDEN_BOSS_FAILURE == nil then
 					run.combatDefeatPolicy.baseRiskBp.HIDDEN_BOSS_FAILURE = 5000
+					changed = true
+				end
+				if validated.version == 2 and run.combatDefeatPolicy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE == nil then
+					run.combatDefeatPolicy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE = 5000
 					changed = true
 				end
 				if run.combatDefeatPolicy.causeSchemaVersion == nil or run.combatDefeatPolicy.causeSchemaVersion < 2 then
@@ -290,6 +304,10 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local riskRows = {}
 		local baseRiskBp = policy.baseRiskBp[injuryCause]
 		if type(baseRiskBp) ~= "number" then return { ok = false, code = "COMBAT_INJURY_CAUSE_INVALID" } end
+		if v3 and policy.exhaustionTriggerCount ~= nil
+			and (party.exhaustionCount or 0) >= policy.exhaustionTriggerCount then
+			baseRiskBp = math.min(policy.bpFull, baseRiskBp + policy.exhaustionBonusBp)
+		end
 		for _, snapshot in ipairs(party.snapshots or {}) do
 			local severity = string.upper(snapshot.injurySeverity or "NONE")
 			if severity == "HEAVY" or (severity == "LIGHT" and not v3) then

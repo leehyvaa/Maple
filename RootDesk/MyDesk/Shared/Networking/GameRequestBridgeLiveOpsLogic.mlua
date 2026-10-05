@@ -24,11 +24,13 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 	method void GetPriority2Features(GameRequestBridgeComponent bridge, string userId, string requestId)
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetPriority2Features", userId, requestId, function()
 			local flags = _OperationalFlagBridgeValidatorLogic:BuildClientSnapshot()
-			local adminAuthorized = _OperatorCommandLogic:CanOpenAdmin(userId)
-			local consoleAuthorized = _OperatorCommandLogic:CanOpenConsole(userId)
+			local access = _OperatorCommandLogic:GetAccessSnapshot(userId)
+			local verified = _OperationalFlagBridgeValidatorLogic:IsSnapshotVerified()
 			return { ok = true, code = "OK", payloadJson = "{\"flags\":" .. self:EncodeObject(flags)
-				.. ",\"adminAuthorized\":" .. tostring(adminAuthorized == true)
-				.. ",\"consoleAuthorized\":" .. tostring(consoleAuthorized == true) .. "}", version = 2 }
+				.. ",\"verified\":" .. tostring(verified == true)
+				.. ",\"operatorAccessVerified\":" .. tostring(access.verified == true)
+				.. ",\"adminAuthorized\":" .. tostring(access.adminAuthorized == true)
+				.. ",\"consoleAuthorized\":" .. tostring(access.consoleAuthorized == true) .. "}", version = 2 }
 		end)
 	end
 

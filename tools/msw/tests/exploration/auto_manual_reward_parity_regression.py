@@ -140,6 +140,82 @@ class AutoManualRewardParityRegression(unittest.TestCase):
             assert(cargo.expPerCharacter==68)
         """)
 
+    def test_auto_emergency_is_not_a_clear_but_keeps_its_bag_and_experience(self):
+        self.h.load_class("AutoExplorationSimulationLogic", {"BuildFrozenSimulationResult"})
+        self.h.load_class("DungeonResultReportLogic", {"Build", "ResolveExitCode"})
+        self.h.load_class("ManualProgressionCargoSupportLogic", {
+            "BuildEmergencyBagSelection", "FilterEmergencyBag"})
+        self.lua.execute("""
+            _AsyncSnapshotLogic={CopyValue=function(_,value) return copy(value) end}
+            _InventoryOperationCatalogLogic={
+                CanonicalEngravingScrollId=function(_,id) return id end,
+                IsRetiredUnusedMaterial=function() return false end}
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                assert(key=='EMERGENCY_BAG_TYPE_LIMIT',key)
+                return 10
+            end}
+            _ManualProgressionCargoSupportLogic.MaterializeAllAutomaticRewards=function()
+                return {ok=true,code='OK',added=0}
+            end
+            _ManualProgressionCargoSupportLogic.BuildSettlementItems=function() return {} end
+            _ManualExplorationRunDomainLogic={BuildSignature=function() return 'terminal-signature' end}
+            _ManualExplorationProjectionPolicyLogic={ProjectClientCombatDefeat=function()
+                return {count=0,limit=0}
+            end}
+            _DungeonResultReportLogic.BuildTraceStats=function() return {} end
+            _DungeonResultReportLogic.BuildTimeline=function() return {} end
+            _DungeonResultReportLogic.BuildHints=function() return {} end
+            _PersonalityPolicyLogic.GetDungeonPartyModifiers=function(_,snapshots)
+                return {goldBonusBp=snapshots[1].personalityTag=='THRIFTY' and 800 or 0}
+            end
+
+            local function terminal(state, cause, bossDefeated)
+                local resources={schemaVersion=2,low_mana_stone=8,mid_mana_stone=3,
+                    high_mana_stone=1,low_ore=10,high_ore=4,rare_resource=2,
+                    dimension_crystal_fragment=5,dimension_crystal=1}
+                local party={partyId='P',state=state,exitCause=cause,injuryCause=cause,
+                    retainedRewardBp=10000,resourceScore=30,
+                    snapshots={{personalityTag='THRIFTY'}},recoveredResources=resources,
+                    recoveredItems={schemaVersion=1,appliedDropKeys={schemaVersion=1},rows={
+                        {kind='MATERIAL',templateId='mat1',quantity=1},
+                        {kind='MATERIAL',templateId='mat2',quantity=1},
+                        {kind='MATERIAL',templateId='mat3',quantity=1}}},
+                    dungeonExperience={schemaVersion=1,total=137,mining=80,monster=57,boss=0,
+                        appliedKeys={}}}
+                local run={playerPartyId='P',parties={P=party},partyOrder={'P'},
+                    environment={bossDefeated=bossDefeated},state='SETTLEMENT',turn=1,
+                    elapsedTicks=10,decisionTrace={},dungeonGrade='LOWER',
+                    matchSummary={userRivalCount=0,generatedRivalCount=0}}
+                local simulated=_AutoExplorationSimulationLogic:BuildFrozenSimulationResult(
+                    run,{},'SURVIVAL',{})
+                assert(simulated.ok and simulated.report==run.resultReport)
+                local envelope={runId='terminal-'..state,seed=1,winner=simulated.winner,
+                    rewardMode='STANDARD',dungeonGrade='LOWER',memberIds={'C1'},
+                    autoSimulation=simulated}
+                return simulated,_SettlementLogic:BuildRewardCargo(envelope),party
+            end
+
+            local emergency,cargo,original=terminal('FINISHED_ESCAPE','EMERGENCY_ESCAPE',false)
+            assert(emergency.winner=='MONSTER' and emergency.summary.winner=='MONSTER')
+            assert(emergency.report.summary.exitCode=='EMERGENCY_ESCAPE')
+            assert(emergency.report.summary.outcomeCode=='SUCCESS')
+            assert(cargo.retainedBp==10000 and cargo.expPerCharacter==137)
+            assert(cargo.emergencyBag.typeLimit==10 and cargo.emergencyBag.keptTypeCount==10)
+            assert(cargo.emergencyBag.discardedTypeCount==1)
+            assert(original.recoveredItems.rows[3].templateId=='mat3')
+
+            local port,portCargo=terminal('FINISHED_PORT',nil,false)
+            local boss,bossCargo=terminal('FINISHED_BOSS',nil,true)
+            local gate=terminal('FINISHED_CENTRAL_GATE',nil,true)
+            assert(port.winner=='PARTY' and port.report.summary.exitCode=='FORMAL_PORT')
+            assert(boss.winner=='PARTY' and boss.report.summary.exitCode=='BOSS_DIRECT_EXIT')
+            assert(gate.winner=='PARTY' and gate.report.summary.exitCode=='CENTRAL_GATE')
+            assert(portCargo.retainedBp==10000 and bossCargo.retainedBp==10000)
+            assert(portCargo.expPerCharacter==137 and bossCargo.expPerCharacter==137)
+            assert(portCargo.gold-cargo.gold==10, 'THRIFTY must apply only to a clear')
+            assert(bossCargo.gold==portCargo.gold)
+        """)
+
     def test_legacy_recovered_map_keeps_the_score_fallback_for_both_envelopes(self):
         self.lua.execute("""
             -- A schema-v1 recovered map has no explicit ore, so the resource-score fallback owns it.

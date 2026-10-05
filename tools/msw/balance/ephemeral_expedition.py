@@ -22,8 +22,10 @@ _LUA_DRIVER = r'''
 balanceEphTerminalSession=nil
 balanceEphAfterClaimPending=nil
 if balanceEphClaimObserved~=true then
-    local priorClaimAuto=_ExplorationSettlementApplicationLogic.ClaimAuto
-    _ExplorationSettlementApplicationLogic.ClaimAuto=function(self,ownerArg,squadIdArg,jobIdArg,actionArg)
+    local claimOwner=_ExplorationSettlementServiceLogic
+    if claimOwner==nil or claimOwner.ClaimAuto==nil then claimOwner=_ExplorationSettlementApplicationLogic end
+    local priorClaimAuto=claimOwner.ClaimAuto
+    claimOwner.ClaimAuto=function(self,ownerArg,squadIdArg,jobIdArg,actionArg)
         local runtime=_PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending,jobIdArg)
         if runtime~=nil then balanceEphTerminalSession=_HttpService:JSONEncode(runtime.session) end
         local result=priorClaimAuto(self,ownerArg,squadIdArg,jobIdArg,actionArg)

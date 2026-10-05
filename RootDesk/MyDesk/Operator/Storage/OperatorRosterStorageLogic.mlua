@@ -110,7 +110,7 @@ script OperatorRosterStorageLogic extends Logic
 		if profileCode == nil or profileCode == "" then return { ok = false, code = "BOOTSTRAP_IDENTITY_INVALID" } end
 		local loaded = self:LoadDocument()
 		if not loaded.ok then return loaded end
-		if not loaded.missing then return { ok = true, code = "OK", created = false } end
+		if not loaded.missing then return { ok = true, code = "OK", created = false, document = loaded } end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local raw = self:EncodeDocument(self:BuildBootstrapDocument(profileCode, nowUtcMs))
 		local saved = _SharedStorageLogic:InitializeOperatorRoster(self.StorageName, self.RosterKey, raw)
@@ -159,27 +159,55 @@ script OperatorRosterStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Load(string userId, string profileCode)
+		local resolved = self:Resolve(userId, profileCode)
+		return resolved.ok and resolved.entry or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(string userId, string profileCode)
 		-- Once v2 exists, authority must come from a confirmed canonical row, never a failed legacy import.
-		if profileCode == nil or profileCode == "" then return nil end
+		if profileCode == nil or profileCode == "" then return { ok = false, code = "FORBIDDEN" } end
 		local loaded = self:LoadDocument()
-		if not loaded.ok then return nil end
-		if loaded.missing then return self:LoadLegacy(userId) end
-		local entry = loaded.data.entries[profileCode]
+		return self:ResolveDocument(userId, profileCode, loaded)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDocument(string userId, string profileCode, table loaded)
+		-- Reuse a confirmed read from this call only; never retain an authorization cache across requests.
+		if profileCode == nil or profileCode == "" then return { ok = false, code = "FORBIDDEN" } end
+		if not loaded.ok then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+		local entry = not loaded.missing and loaded.data.entries[profileCode] or nil
 		if entry ~= nil then
-			return self:IsActiveEntry(entry, _UtcSchedulePolicyLogic:NowUtcMs()) and entry or nil
+			if not self:IsActiveEntry(entry, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "FORBIDDEN" } end
+			return { ok = true, code = "OK", entry = entry }
 		end
-		local legacy = self:LoadLegacy(userId)
-		if legacy == nil then return nil end
-		return self:ImportLegacy(profileCode, legacy)
+		if userId == nil or userId == "" then return { ok = false, code = "FORBIDDEN" } end
+		local legacyRead = _SharedStorageLogic:Get(self.StorageName, "operator:" .. userId)
+		if not legacyRead.ok or legacyRead.stale == true then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+		if legacyRead.value == "" then return { ok = false, code = "FORBIDDEN" } end
+		local decoded, legacy = pcall(function() return _HttpService:JSONDecode(legacyRead.value) end)
+		if not decoded or type(legacy) ~= "table" or legacy.schemaVersion ~= 1 or type(legacy.capabilities) ~= "table" then
+			return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" }
+		end
+		if legacy.enabled ~= true then return { ok = false, code = "FORBIDDEN" } end
+		if loaded.missing then return { ok = true, code = "OK", entry = legacy } end
+		local imported = self:ImportLegacy(profileCode, legacy)
+		if imported == nil then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+		return { ok = true, code = "OK", entry = imported }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ExpirePendingAdminGrants(table data, integer nowUtcMs)
+		-- Withdrawn first votes must not become valid again when their requester is reappointed.
 		for subject, request in pairs(data.pendingAdminGrants) do
-			if (request.expiresAtUtcMs or 0) <= nowUtcMs then data.pendingAdminGrants[subject] = nil end
+			local requester = data.entries[request.requestedByProfileCode or ""]
+			if (request.expiresAtUtcMs or 0) <= nowUtcMs or not self:IsActiveEntry(requester, nowUtcMs)
+				or requester.roles.SECURITY_ADMIN ~= true then data.pendingAdminGrants[subject] = nil end
 		end
 		for subject, request in pairs(data.pendingAdminRevokes) do
-			if (request.expiresAtUtcMs or 0) <= nowUtcMs then data.pendingAdminRevokes[subject] = nil end
+			local requester = data.entries[request.requestedByProfileCode or ""]
+			if (request.expiresAtUtcMs or 0) <= nowUtcMs or not self:IsActiveEntry(requester, nowUtcMs)
+				or requester.roles.SECURITY_ADMIN ~= true then data.pendingAdminRevokes[subject] = nil end
 		end
 	end
 
@@ -340,6 +368,7 @@ script OperatorRosterStorageLogic extends Logic
 					currentActive, reason, nowUtcMs, adminCount)
 			end
 			if not outcome.ok or outcome.save ~= true then outcome.save = nil return outcome end
+			self:ExpirePendingAdminGrants(data, nowUtcMs)
 			data.revision = math.floor(data.revision or 0) + 1
 			local raw = self:EncodeDocument(data)
 			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.RosterKey, loaded.raw, raw)

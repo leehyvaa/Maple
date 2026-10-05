@@ -67,8 +67,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 				local entry = { ruleSetId = ruleSetId }
 				for _, field in ipairs({ "probabilityScale", "exhaustionTriggerCount", "exhaustionBonusBp",
 					"vitBaseline", "vitPointResistanceBp", "vitResistanceCapBp", "totalResistanceCapBp",
-					"historyMaxEntries", "promotionMultiplierScaleBp", "promotionRequiredExpRoundUnit",
-					"promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp",
+					"historyMaxEntries", "promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp",
 					"clinicInstantBaseGold", "clinicInstantMaxGold", "clinicInstantStepGold", "clinicInstantMinGold", "clinicOpenSlots" }) do
 					entry[field] = self:ParseInteger(lifecycleData, row, field)
 					if entry[field] == nil then
@@ -81,7 +80,6 @@ script CharacterLifecycleCatalogLogic extends Logic
 					or entry.vitResistanceCapBp < 0 or entry.vitResistanceCapBp > entry.probabilityScale
 					or entry.totalResistanceCapBp < entry.vitResistanceCapBp
 					or entry.totalResistanceCapBp > entry.probabilityScale or entry.historyMaxEntries < 1
-					or entry.promotionMultiplierScaleBp < 1 or entry.promotionRequiredExpRoundUnit < 1
 					or entry.promotionPotentialCap < 1 or entry.practicalStatCap < 1
 					or entry.lightInjuryPowerBp < 0 or entry.lightInjuryPowerBp > entry.probabilityScale
 					or entry.heavyInjuryPowerBp < 0
@@ -155,11 +153,11 @@ script CharacterLifecycleCatalogLogic extends Logic
 				return { ok = false }
 			end
 			if enabled == "true" then
-				local multiplier = self:ParseInteger(promotionData, row, "requiredExpMultiplierBp")
-				if multiplier == nil or multiplier < 1 then
+				local levelCap = self:ParseInteger(promotionData, row, "levelCap")
+				if levelCap == nil or levelCap < 1 then
 					return { ok = false }
 				end
-				promotions[promotion] = { promotion = promotion, requiredExpMultiplierBp = multiplier }
+				promotions[promotion] = { promotion = promotion, levelCap = levelCap }
 				maxPromotion = math.max(maxPromotion, promotion)
 			else
 				promotions[promotion] = false
@@ -170,6 +168,10 @@ script CharacterLifecycleCatalogLogic extends Logic
 		end
 		for promotion = 0, maxPromotion do
 			if type(promotions[promotion]) ~= "table" then
+				return { ok = false }
+			end
+			-- Each promotion must open a higher level band than the tier below it.
+			if promotion > 0 and promotions[promotion].levelCap <= promotions[promotion - 1].levelCap then
 				return { ok = false }
 			end
 		end
@@ -482,18 +484,10 @@ script CharacterLifecycleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ComputeRequiredExp(integer baseRequiredExp, integer promotion)
-		-- Performs compute required exp within the script's declared authority.
-		if not self:EnsureLoaded() or baseRequiredExp == nil or baseRequiredExp < 0 then
-			return 0
-		end
+	method integer GetLevelCap(integer promotion)
+		-- Highest level reachable at this promotion; EXP stops here until the next promotion.
 		local rule = self:GetPromotionRule(promotion)
-		if rule == nil then
-			return 0
-		end
-		local scaled = baseRequiredExp * rule.requiredExpMultiplierBp / self.LifecycleRule.promotionMultiplierScaleBp
-		local roundUnit = self.LifecycleRule.promotionRequiredExpRoundUnit
-		return math.ceil(scaled / roundUnit) * roundUnit
+		return rule ~= nil and rule.levelCap or 0
 	end
 
 	@ExecSpace("ServerOnly")

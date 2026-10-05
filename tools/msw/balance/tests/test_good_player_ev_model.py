@@ -10,6 +10,7 @@ from tools.msw.balance.good_player_model import (
     _choose_dungeon_by_clear,
     _daily_timeline,
     _dungeon_clear_rate,
+    _boss_kill_rate,
     _expected_drop_engraving_power,
     _expected_refine_gold_cost,
     _expedition_required_xp,
@@ -18,8 +19,11 @@ from tools.msw.balance.good_player_model import (
     _plateaus,
     _purchasable_energy_bundles,
     _run_minutes,
+    _reference_samples,
+    _boss_failure_recovery_minutes,
+    _consume_boss_recovery_hazard,
 )
-from tools.msw.balance.scenario_schema import _validate_ev_root
+from tools.msw.balance.scenario_schema import _validate_ev_root, _validate_ev_profile
 
 RULES = {"mode": "BASE_PLUS_STEP_SOFT_CAP", "base": 80, "step": 15, "soft_cap": 100,
          "multiplier_bp": 40000, "basis_points": 10000}
@@ -28,6 +32,28 @@ DUNGEONS = [
     {"dungeon_id": "A", "grade": "LOWER", "grade_order": 1, "theme": "FOREST", "recommended_power": 1000},
     {"dungeon_id": "B", "grade": "INTERMEDIATE", "grade_order": 2, "theme": "FOREST", "recommended_power": 2000},
 ]
+
+
+class ReferenceSelectionTests(unittest.TestCase):
+    def test_failure_control_does_not_dilute_hunting_activity(self) -> None:
+        rows = [{"profile_id": "hunt", "outcome_code": "SUCCESS", "monster_kills": 12},
+                {"profile_id": "control", "outcome_code": "FAILED", "monster_kills": 0},
+                {"profile_id": "control", "outcome_code": "SUCCESS", "monster_kills": 5}]
+        _, hunting = _reference_samples(rows, "hunt")
+        _, failures = _reference_samples(rows, ["control"], failed_only=True)
+        self.assertEqual([row["monster_kills"] for row in hunting], [12])
+        self.assertEqual([row["monster_kills"] for row in failures], [0])
+        with self.assertRaises(InputError):
+            _reference_samples(rows, "hunt", failed_only=True)
+        with self.assertRaises(InputError):
+            _reference_samples(rows, "missing", failed_only=True)
+
+    def test_failure_reference_requires_explicit_valid_ids(self) -> None:
+        _validate_ev_profile({"reference_profile_id": "hunt",
+                              "failure_reference_profile_id": ["control"]}, "test")
+        for value in ([], ["control", "control"], [False], ""):
+            with self.assertRaises(InputError):
+                _validate_ev_profile({"failure_reference_profile_id": value}, "test")
 
 
 class ExpeditionLevelTests(unittest.TestCase):
@@ -71,6 +97,25 @@ class ClearCurveTests(unittest.TestCase):
         ev = {"clear_curve": {"default": [[0, 0], [2, 1]], "by_grade": {"LOW": [[0, 1], [2, 1]]}}}
         self.assertEqual(_dungeon_clear_rate(ev, DUNGEONS[0], 100), 1)
         self.assertAlmostEqual(_dungeon_clear_rate(ev, DUNGEONS[1], 2000), 0.5)
+
+    def test_dungeon_curves_keep_distinct_theme_gate_and_validate_ids(self) -> None:
+        curve={'default': [[0,0.1],[2,0.1]], 'by_grade': {'LOW': [[0,0.4],[2,0.4]]},
+               'by_dungeon': {'A': [[0,0.8],[2,0.8]]}}
+        ev={'evidence':'current theme bench','clear_curve':curve,
+            'boss_attempt':{'evidence':'current boss retry bench','kill_curve':curve}}
+        self.assertEqual(_dungeon_clear_rate(ev,DUNGEONS[0],1000),0.8)
+        self.assertEqual(_boss_kill_rate(ev,DUNGEONS[0],1000),0.8)
+        self.assertEqual(_dungeon_clear_rate(ev,DUNGEONS[1],2000),0.1)
+        _validate_ev_root(ev,{'A','B'})
+        with self.assertRaises(InputError): _validate_ev_root(ev,{'B'})
+        escape={'loss_failure_share':1,'battles_per_run':{'normal':1},'win_curves':{'normal':curve}}
+        self.assertAlmostEqual(_dungeon_clear_rate({'escape_model':escape},DUNGEONS[0],1000),0.8)
+
+    def test_unmeasured_weak_party_cannot_inherit_entry_party_win_rate(self) -> None:
+        curve={'default':[[0,1],[2,1]],'by_dungeon':{'B':[[.9,.75],[1.2,1]]}}
+        self.assertEqual(_dungeon_clear_rate({'clear_curve':curve},DUNGEONS[1],1000),0)
+        self.assertEqual(_boss_kill_rate({'boss_attempt':{'kill_curve':curve}},DUNGEONS[1],1000),0)
+        self.assertEqual(_dungeon_clear_rate({'clear_curve':curve},DUNGEONS[1],1800),.75)
 
     def test_choice_requires_clear_rate_not_recommended_power(self) -> None:
         # Power 2100 meets B's recommendation, but its 1.05 ratio clears only ~50%.
@@ -149,6 +194,32 @@ class ReserveSquadSchemaTests(unittest.TestCase):
 
 
 class TimeAndPlateauTests(unittest.TestCase):
+    def test_recovery_hazard_closes_one_session_per_expected_failure(self) -> None:
+        ev = {"boss_attempt": {"failure_recovery_minutes": 120}}
+        pending = 0
+        waits = []
+        for _ in range(4):
+            pending, wait = _consume_boss_recovery_hazard(pending, ev, .75)
+            waits.append(wait)
+        self.assertEqual(waits, [0, 0, 0, 120])
+        self.assertEqual(pending, 0)
+        self.assertEqual(_consume_boss_recovery_hazard(60, ev, None), (60, 0))
+
+    def test_failed_boss_recovery_uses_calendar_wait_and_preserves_legacy_default(self) -> None:
+        ev = {"boss_attempt": {"failure_recovery_minutes": 120}}
+        self.assertEqual(_boss_failure_recovery_minutes(ev, 0), 120)
+        self.assertEqual(_boss_failure_recovery_minutes(ev, 1), 0)
+        self.assertEqual(_boss_failure_recovery_minutes(ev, .25), 90)
+        self.assertEqual(_boss_failure_recovery_minutes(ev, None), 0)
+        self.assertEqual(_boss_failure_recovery_minutes({}, 0), 0)
+        valid = {"evidence": "actual heal DB", "boss_attempt": {
+            "evidence": "actual boss retry bench", "kill_curve": {"default": [[0, 0], [2, 1]]},
+            "failure_recovery_minutes": 120}}
+        _validate_ev_root(valid)
+        valid["boss_attempt"]["failure_recovery_minutes"] = -1
+        with self.assertRaises(InputError):
+            _validate_ev_root(valid)
+
     def test_run_minutes_weight_escape_and_failure(self) -> None:
         ev = {"run_minutes_by_grade": {"LOW": {"escape": 4.0, "fail": 2.0}, "DEFAULT": 3.0}}
         scenario = {"timing": {"assumed_run_minutes": 5}}

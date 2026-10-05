@@ -48,6 +48,7 @@ class AbandonRunExperienceTests(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         self.h.load_class("DungeonExperienceLogic")
+        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "GetBossNodeId"})
         self.h.load_class("ManualProgressionCargoSupportLogic")
         self.h.load_class("ManualRewardSummaryDomainLogic", {"GetOrderedResourceIds"})
         self.h.load_class("TreasureChestDomainLogic", {"HasKey"})
@@ -98,9 +99,6 @@ class AbandonRunExperienceTests(unittest.TestCase):
                 GetPortClockState=function() return {opened=true} end}
             _ManualExplorationEncounterDomainLogic={UpdateAlliances=function() end}
             _DungeonExplorationRulesLogic={ApplyThemeAction=function() return {ok=true} end}
-            _ExplorationRunQueryLogic={
-                GetNodeForRun=function() return {nodeType='PORT'} end,
-                GetBossNodeId=function() return 'N' end}
             _AutoExplorationPartyIdentityLogic={
                 TreatAsPlayerParty=function(self, run, party) return party.partyId==run.playerPartyId end}
             local actualForfeit=_BossContributionDomainLogic.ForfeitBossContributionOnExit
@@ -109,7 +107,8 @@ class AbandonRunExperienceTests(unittest.TestCase):
                 return lastForfeit
             end
 
-            function makeExitCase(kind, command, eroded)
+            function makeExitCase(kind, command, eroded, nodeType)
+                nodeType=nodeType or ((command=='ROUT' or command=='USE_CENTRAL_GATE') and 'BOSS' or 'PORT')
                 local sharedBoss=kind=='STANDARD' or kind=='HIDDEN'
                 local party={partyId='P', state='ACTIVE', nodeId='N', retainedRewardBp=10000,
                     bossContributionBp=sharedBoss and 10000 or 0,
@@ -125,7 +124,9 @@ class AbandonRunExperienceTests(unittest.TestCase):
                     env.dimensionalBoss={defeated=true, defeatedByPartyId='P'}
                 end
                 local manual={playerPartyId='P', parties={P=party}, environment=env,
-                    state='ACTIVE', turn=1, elapsedTicks=10, decisionTrace={}, dungeonGrade='LOWER'}
+                    state='ACTIVE', turn=1, elapsedTicks=10, decisionTrace={}, dungeonGrade='LOWER',
+                    graph={bossNodeId=(nodeType=='BOSS' or nodeType=='BOSS_GATE') and 'N' or 'B'},
+                    frozenNodeLayout={N={nodeId='N',nodeType=nodeType},B={nodeId='B',nodeType='BOSS'}}}
                 local bossXp=kind=='DIMENSIONAL' and fixtureGrade.bossExpDimensional
                     or (kind=='HIDDEN' and fixtureGrade.bossExpHidden
                     or (kind=='STANDARD' and fixtureGrade.bossExpStandard or 0))
@@ -186,15 +187,12 @@ class AbandonRunExperienceTests(unittest.TestCase):
         self.lua.globals().verifyAbandon("NONE", False)
 
     def test_other_exits_retain_accumulated_activity_experience_once(self):
-        for command in ("USE_CENTRAL_GATE", "EMERGENCY_ESCAPE", "ROUT"):
+        for command in ("USE_CENTRAL_GATE", "EMERGENCY_ESCAPE"):
             with self.subTest(command=command):
                 self.lua.globals().exitCommand = command
                 self.lua.execute("""
-                    local eroded=exitCommand=='ROUT'
-                    local kind=eroded and 'DIMENSIONAL' or 'STANDARD'
-                    local result=makeExitCase(kind, exitCommand, eroded)
-                    local expectedBoss=eroded and fixtureGrade.bossExpDimensional
-                        or fixtureGrade.bossExpStandard
+                    local result=makeExitCase('STANDARD', exitCommand, false)
+                    local expectedBoss=fixtureGrade.bossExpStandard
                     local retainedOre=exitCommand=='USE_CENTRAL_GATE' and 10
                         or (exitCommand=='EMERGENCY_ESCAPE' and 10 or 0)
                     assert(result.cargo.walletRewards.low_ore==retainedOre)
@@ -202,12 +200,62 @@ class AbandonRunExperienceTests(unittest.TestCase):
                     assert(result.cargo.expPerCharacter==expected,
                         exitCommand..' changed existing XP: '..tostring(result.cargo.expPerCharacter)
                             ..' expected '..tostring(expected))
-                    if eroded then
-                        assert(result.party.state=='ROUTED' and result.party.invasionCargoLost==true)
-                        assert(result.cargo.retainedBp==0 and result.cargo.gold==0)
-                        assert(result.party.exitCause~='ABANDON_RUN')
-                    end
                 """)
+
+    def test_manual_rout_location_gate_preserves_run_on_rejection(self):
+        for node_type in ("PORT", "EVENT"):
+            with self.subTest(node=node_type):
+                self.lua.globals().fixtureNodeType = node_type
+                self.lua.execute("""
+                    local party={partyId='P',state='ACTIVE',nodeId='N',commandIndex=0}
+                    local run={playerPartyId='P',parties={P=party},
+                        frozenNodeLayout={N={nodeId='N',nodeType=fixtureNodeType},B={nodeId='B',nodeType='BOSS'}},
+                        graph={bossNodeId='B'},
+                        environment={},turn=1,decisionTrace={},state='ACTIVE'}
+                    local result=_ManualExplorationCommandDomainLogic:ApplyCommand(
+                        run,'P','ROUT','',3,'rules','rules')
+                    assert(not result.ok and result.code=='COMMAND_NOT_ALLOWED')
+                    assert(run.parties.P.state=='ACTIVE' and run.parties.P.commandIndex==0)
+                    assert(run.turn==1 and #run.decisionTrace==0)
+                """)
+        for node_type in ("BOSS", "BOSS_GATE"):
+            with self.subTest(node=node_type):
+                self.lua.globals().fixtureNodeType = node_type
+                self.lua.execute("""
+                    local result=makeExitCase('STANDARD','ROUT',false,fixtureNodeType)
+                    assert(result.party.state=='ROUTED')
+                """)
+        self.lua.execute("""
+            local player={partyId='P',state='ACTIVE',nodeId='N'}
+            local npc={partyId='R',state='ACTIVE',nodeId='N'}
+            local run={playerPartyId='P',parties={P=player,R=npc},
+                frozenNodeLayout={N={nodeId='N',nodeType='EVENT'},B={nodeId='B',nodeType='BOSS'}},
+                graph={bossNodeId='B'},
+                environment={},state='ACTIVE'}
+            local command=_ManualExplorationCommandDomainLogic
+            assert(command:ValidateApplyCommandPreconditions(
+                run,'R','ROUT','',3,'rules','rules').ok)
+            run.autoMode=true
+            assert(command:ValidateApplyCommandPreconditions(
+                run,'P','ROUT','',3,'rules','rules').ok)
+        """)
+
+    def test_eroded_boss_node_rejects_rout_and_failure_policy_loses_cargo(self):
+        self.lua.execute("""
+            local party={partyId='P',state='ACTIVE',nodeId='N',commandIndex=0}
+            local run={playerPartyId='P',parties={P=party},
+                frozenNodeLayout={N={nodeId='N',nodeType='BOSS'}},graph={bossNodeId='N'},
+                environment={erodedNodes={N=1}},turn=1,decisionTrace={},state='ACTIVE'}
+            assert(_ExplorationRunQueryLogic:GetNodeForRun(run,'N').nodeType=='MONSTER')
+            local denied=_ManualExplorationCommandDomainLogic:ApplyCommand(
+                run,'P','ROUT','',3,'rules','rules')
+            assert(not denied.ok and denied.code=='COMMAND_NOT_ALLOWED')
+            assert(run.parties.P.state=='ACTIVE' and run.turn==1)
+            -- Separate terminal-loss policy unit case: a routed party at an eroded node retains nothing.
+            local routed={partyId='P',state='ROUTED',nodeId='N',retainedRewardBp=2500}
+            _DimensionalInvasionDomainLogic:ApplyFailureLoss(run,routed)
+            assert(routed.invasionCargoLost==true and routed.retainedRewardBp==0)
+        """)
 
     def test_existing_settlement_cargo_is_not_rebuilt_after_exit_fact_changes(self):
         self.lua.execute("""

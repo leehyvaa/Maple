@@ -4,6 +4,18 @@ script ExplorationJournalDomainLogic extends Logic
 	property table Tuning = nil
 
 	@ExecSpace("ServerOnly")
+	method void EnsureTraceClock(table run, table trace)
+		-- Preserve legacy keys/fields while converting a legacy live trace once to bounded tick time.
+		if type(trace.createdTick) == "number" and type(trace.expiresTick) == "number" then return end
+		local now = math.max(0, math.floor(run.elapsedTicks or 0))
+		local scale = _ExplorationRuleCatalogLogic:GetInteger("TRACE_LEGACY_TURN_TICKS")
+		trace.legacyKeyBirth = tostring(trace.createdTurn or 0)
+		trace.createdTick = math.max(0, now - math.max(0, (run.turn or 0) - (trace.createdTurn or 0)) * scale)
+		trace.expiresTick = now + math.max(0, (trace.expiresTurn or 0) - (run.turn or 0)) * scale
+		trace.legacyTickEstimate = true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetTuning()
 		-- Cache validated exploration policy values for subsequent run decisions.
 		if self.Tuning ~= nil then return self.Tuning end
@@ -90,7 +102,8 @@ script ExplorationJournalDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string GetTraceKey(table trace, string nodeId)
 		-- Keeps the persisted observation-key contract, including pre-existing saved runs.
-		return tostring(trace.partyId) .. ":" .. nodeId .. ":" .. tostring(trace.createdTurn or 0)
+		local birth = trace.legacyKeyBirth or (trace.createdTick ~= nil and ("T" .. tostring(trace.createdTick)) or tostring(trace.createdTurn or 0))
+		return tostring(trace.partyId) .. ":" .. nodeId .. ":" .. birth
 			.. ":" .. tostring(trace.fromNodeId or "") .. ":" .. tostring(trace.toNodeId or "")
 	end
 
@@ -98,6 +111,7 @@ script ExplorationJournalDomainLogic extends Logic
 	method string RememberTrace(table run, table party, table trace, string tier, string nodeId)
 		-- Remembers each discovered footprint independently, never reconstructing unseen rival routes.
 		if party.partyId ~= run.playerPartyId or tier == "NOT_FOUND" then return "" end
+		self:EnsureTraceClock(run, trace)
 		party.knownFootprints = party.knownFootprints or {}
 		local key = self:GetTraceKey(trace, nodeId)
 		local previous = party.knownFootprints[key]
@@ -105,12 +119,16 @@ script ExplorationJournalDomainLogic extends Logic
 		if previous ~= nil and rank <= (previous.rank or 0) then return "" end
 		local direction = tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
 		local ageKnown = direction or tier == "APPROXIMATE_AGE"
-		local age = math.max(0, (run.turn or 0) - (trace.createdTurn or 0))
+		local age = math.max(0, (run.elapsedTicks or 0) - trace.createdTick)
+		local a,b = trace.fromNodeId or "", trace.toNodeId or ""
+		local segmentFrom,segmentTo = a < b and a or b, a < b and b or a
 		local observed = { nodeId = nodeId, tier = tier, rank = rank, observedTurn = run.turn or 0,
 			health = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil and trace.condition.health or nil,
 			injuryEvidence = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil and trace.condition.injuryEvidence == true or nil,
-			createdTurn = ageKnown and trace.createdTurn or nil, expiresTurn = trace.expiresTurn,
-			age = ageKnown and age or nil, freshness = ageKnown and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
+			createdTick = ageKnown and trace.createdTick or nil, expiresTick = trace.expiresTick,
+			age = ageKnown and age or nil, ageTicks = ageKnown and age or nil,
+			freshness = ageKnown and (age <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS") and "RECENT" or "OLD") or "UNKNOWN",
+			segmentFromNodeId=segmentFrom, segmentToNodeId=segmentTo, directionKnown=direction,
 			fromNodeId = direction and (trace.fromNodeId or "") or "",
 			toNodeId = direction and (trace.toNodeId or "") or "" }
 		if previous == nil then
@@ -140,9 +158,10 @@ script ExplorationJournalDomainLogic extends Logic
 		for nodeId, traces in pairs(run.traces or {}) do
 			if type(traces) == "table" then
 				for _, trace in ipairs(traces) do
-					if (trace.expiresTurn or 0) > (run.turn or 0) then
+					self:EnsureTraceClock(run, trace)
+					if trace.expiresTick > (run.elapsedTicks or 0) then
 						local key = self:GetTraceKey(trace, nodeId)
-						if live[key] == nil or trace.expiresTurn > live[key].expiresTurn then live[key] = trace end
+						if live[key] == nil or trace.expiresTick > live[key].expiresTick then live[key] = trace end
 					end
 				end
 			end
@@ -151,25 +170,26 @@ script ExplorationJournalDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SyncTraceLifetime(table run, table source, string nodeId, integer expiresTurn)
+	method void SyncTraceLifetime(table run, table source, string nodeId, integer expiresTick)
 		-- Invalidates only existing observations/intel; never creates knowledge or rewrites history.
 		local key = self:GetTraceKey(source, nodeId)
 		for _, observer in pairs(run.parties or {}) do
 			if type(observer) == "table" then
 				local known = observer.knownFootprints ~= nil and observer.knownFootprints[key] or nil
-				if known ~= nil then known.expiresTurn = expiresTurn end
+				if known ~= nil then known.expiresTick = expiresTick end
 				local intel = observer.rivalIntelByPartyId ~= nil and observer.rivalIntelByPartyId[source.partyId] or nil
 				local trace = intel ~= nil and intel.trace or nil
 				local matches = trace ~= nil and (trace.sourceTraceKey == key or (trace.sourceTraceKey == nil
-					and trace.nodeId == nodeId and trace.traceCreatedTurn == source.createdTurn
+					and trace.nodeId == nodeId and ((type(trace.traceCreatedTick)=="number" and trace.traceCreatedTick==source.createdTick)
+						or (type(trace.traceCreatedTurn)=="number" and trace.traceCreatedTurn==source.createdTurn))
 					and ((trace.toNodeId or "") == "" or ((trace.toNodeId or "") == (source.toNodeId or "")
 						and (trace.fromNodeId or "") == (source.fromNodeId or "")))))
 				if matches then
-					trace.expiresTurn = expiresTurn
-					if expiresTurn <= (run.turn or 0) then intel.trace = nil end
+					trace.expiresTick = expiresTick
+					if expiresTick <= (run.elapsedTicks or 0) then intel.trace = nil end
 				end
 				local last = observer.lastTraceIntel
-				if expiresTurn <= (run.turn or 0) and last ~= nil and (last.sourceTraceKey == key
+				if expiresTick <= (run.elapsedTicks or 0) and last ~= nil and (last.sourceTraceKey == key
 					or (matches and last.sourceTraceKey == nil and last.partyId == source.partyId)) then
 					observer.lastTraceIntel = nil
 				end
@@ -191,17 +211,50 @@ script ExplorationJournalDomainLogic extends Logic
 				if first ~= nil and first ~= source.partyId then multipleByNode[trace.nodeId] = true end
 				firstPartyByNode[trace.nodeId] = source.partyId
 				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
-				local age = trace.createdTurn ~= nil and math.max(0, (run.turn or 0) - trace.createdTurn) or nil
+				local ageKnown = direction or trace.tier == "APPROXIMATE_AGE"
+				local age = ageKnown and math.max(0, (run.elapsedTicks or 0) - source.createdTick) or nil
+				local a,b = source.fromNodeId or "", source.toNodeId or ""
 				table.insert(result, { noticeId = trace.noticeId, nodeId = trace.nodeId, tier = trace.tier,
 					health = trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.health or nil,
 					injuryEvidence = trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true or nil,
-					freshness = age ~= nil and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
-					age = direction and age or nil, fromNodeId = direction and trace.fromNodeId or "",
+					freshness = age ~= nil and (age <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS") and "RECENT" or "OLD") or "UNKNOWN",
+					age = direction and age or nil, ageTicks = direction and age or nil,
+					segmentFromNodeId=a < b and a or b, segmentToNodeId=a < b and b or a, directionKnown=direction,
+					fromNodeId = direction and trace.fromNodeId or "",
 					toNodeId = direction and trace.toNodeId or "" })
 			end
 		end
 		for _, trace in ipairs(result) do trace.multipleParties = multipleByNode[trace.nodeId] == true or nil end
 		table.sort(result, function(a, b) return a.noticeId < b.noticeId end)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectOwnFootprints(table run, table party)
+		-- Project only this squad's live movement evidence; clearing the source removes its visible marks.
+		local result = {}
+		if run == nil or party == nil then return result end
+		for nodeId, traces in pairs(run.traces or {}) do
+			if type(traces) == "table" then
+				for _, trace in ipairs(traces) do
+					self:EnsureTraceClock(run, trace)
+					if trace.partyId == party.partyId and trace.action == "MOVE"
+						and trace.fromNodeId == nodeId and trace.fromNodeId ~= trace.toNodeId
+						and trace.expiresTick > (run.elapsedTicks or 0) then
+						table.insert(result, {isOwn=true, noticeId=0, nodeId=nodeId,
+							fromNodeId=trace.fromNodeId, toNodeId=trace.toNodeId,
+							tier="EXACT_AGE_AND_DIRECTION", directionKnown=true,
+							age=math.max(0,(run.elapsedTicks or 0)-trace.createdTick), ageTicks=math.max(0,(run.elapsedTicks or 0)-trace.createdTick),
+							freshness=(run.elapsedTicks or 0)-trace.createdTick <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS") and "RECENT" or "OLD"})
+					end
+				end
+			end
+		end
+		table.sort(result, function(a,b)
+			local ak = a.nodeId .. ":" .. (a.toNodeId or "") .. ":" .. tostring(a.age)
+			local bk = b.nodeId .. ":" .. (b.toNodeId or "") .. ":" .. tostring(b.age)
+			return ak < bk
+		end)
 		return result
 	end
 end

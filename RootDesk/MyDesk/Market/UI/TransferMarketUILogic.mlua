@@ -306,9 +306,6 @@ script TransferMarketUILogic extends Logic
 				.. self:FormatRemaining(listing.remainingMs)
 				.. "\nLv."
 				.. tostring(c.level)
-				.. _PresentationCopyCatalogLogic:Text("ui.market.014")
-				.. tostring(c.promotion
-				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.market.015")
 				.. tostring(c.potential
 				or 0)
@@ -362,6 +359,23 @@ script TransferMarketUILogic extends Logic
 		self.DetailText.Entity.UITransformComponent.RectSize = Vector2(416, height)
 		local scroll = self.DetailText.Entity.Parent.ScrollLayoutGroupComponent
 		if isvalid(scroll) then scroll:ResetScrollPosition(UITransformAxis.Vertical) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleDetailMouseScroll(MouseScrollEvent event)
+		-- Playtest: the character info only scrolled by drag. The market's one scrollable panel follows the wheel,
+		-- about one text block (96 units) per notch; 0 is the top after ResetScrollPosition.
+		if _UIScreenStateLogic.CurrentScreen ~= "TRANSFER_MARKET" or event.ScrollDelta == 0 then return end
+		if self.DetailText == nil or not isvalid(self.DetailText.Entity) or not self.DetailText.Entity.EnabledInHierarchy then return end
+		local viewport = self.DetailText.Entity.Parent
+		local scroll = isvalid(viewport) and viewport.ScrollLayoutGroupComponent or nil
+		if not isvalid(scroll) then return end
+		local overflow = self.DetailText.Entity.UITransformComponent.RectSize.y - viewport.UITransformComponent.RectSize.y
+		if overflow <= 0 then return end
+		local current = scroll:GetScrollNormalizedPosition(UITransformAxis.Vertical)
+		local nextValue = math.max(0, math.min(1, current - event.ScrollDelta * 96 / overflow))
+		scroll:SetScrollNormalizedPosition(UITransformAxis.Vertical, nextValue)
 	end
 
 	@ExecSpace("ClientOnly")

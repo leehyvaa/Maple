@@ -1,0 +1,65 @@
+@Logic
+script OnboardingPresentationGateLogic extends Logic
+	property boolean HelpOpen = false
+	property Entity TutorialRoot = nil
+	property Entity DialogRoot = nil
+	property boolean DialogPending = false
+	property string DialogId = ""
+	property table IntroState = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenSettled()
+		-- True when no screen transition, loading illustration or first-login intro covers the current screen.
+		-- The forced tutorial, first-entry cards and the help overlay draw above most screens, so all three
+		-- wait on this gate instead of each guessing which covering layer is active.
+		if not _UITransitionStatusLogic:IsIdle() then return false end
+		return self:IsScreenUncovered()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenUncovered()
+		-- True when no loading illustration, startup blackout or first-login intro covers the screen; a running
+		-- menu swap does not count, so chrome that arrives with the screen (the help "?") can fade in with it.
+		if self.DialogPending or (self.DialogId == "INTRO" and isvalid(self.DialogRoot) and self.DialogRoot.Enable) then return false end
+		local loading = _IllustratedLoadingLogic.Root
+		if isvalid(loading) and loading.Enable then return false end
+		local blackout = _IllustratedLoadingLogic.StartupBlackout
+		if isvalid(blackout) and blackout.Enable then return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string LocalizedOrRaw(string value)
+		-- Data rows may carry a locale key or literal author text; keys are resolved on the client.
+		if string.sub(value or "", 1, 3) == "ui." then return _PresentationCopyCatalogLogic:Text(value) end
+		return value or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsIntroOpen()
+		-- Read the card owner's explicitly published state, including a card during its entry animation.
+		return self.IntroState ~= nil and self.IntroState.openKey ~= ""
+	end
+	@ExecSpace("ClientOnly")
+	method boolean IsIntroBlocking(string screen)
+		-- Preserve unknown-snapshot and pending-trigger gates without a peer-UI dependency.
+		local state = self.IntroState
+		if state == nil then return false end
+		if state.openKey ~= "" then return true end
+		local catalog = state.catalog
+		if catalog == nil then return false end
+		if not state.ready then return catalog.cardKeyByScreen[screen or ""] ~= nil end
+		local showable = function(key)
+			local card = key ~= nil and catalog.cardsByKey[key] or nil
+			return card ~= nil and state.seen[key] ~= true and #card.pages > 0 and card.hostScreen == screen
+		end
+		if showable(catalog.cardKeyByScreen[screen or ""]) then return true end
+		for _, key in ipairs(state.triggers or {}) do if showable(key) then return true end end
+		return false
+	end
+	@ExecSpace("ClientOnly")
+	method boolean IsTutorialVisible()
+		-- The tutorial owner supplies its root entity; only its current visibility is observed.
+		return isvalid(self.TutorialRoot) and self.TutorialRoot.Enable
+	end
+end

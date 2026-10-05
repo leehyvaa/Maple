@@ -5,6 +5,7 @@ script ExplorationJournalPresenterLogic extends Logic
 	property integer Sequence = -1
 	property table Rows = {}
 	property table Markers = {}
+	property integer MarkerSerial = 0
 	property table Seen = {}
 	property string SeenRunId = ""
 	property table Handlers = {}
@@ -105,10 +106,14 @@ script ExplorationJournalPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string TraceText(table trace)
 		-- Condition describes the time of passage; strength and exact HP remain undisclosed.
-		local text = self:Copy("trace." .. string.lower(trace.freshness or "UNKNOWN"))
-		if trace.age ~= nil then text = text .. " · " .. tostring(trace.age) .. self:Copy("turnsAgo") end
+		local freshness = trace.freshness == "RECENT" and "recent" or (trace.freshness == "OLD" and "old" or "unknown")
+		local text = self:Copy(trace.isOwn == true and "trace.own" or ("trace." .. freshness))
+		local age = trace.ageTicks ~= nil and trace.ageTicks or trace.age
+		if age ~= nil then text = text .. " · " .. tostring(age) .. self:Copy(trace.ageTicks ~= nil and "ticksAgo" or "turnsAgo") end
 		if trace.fromNodeId ~= nil and trace.fromNodeId ~= "" and trace.toNodeId ~= nil and trace.toNodeId ~= "" then
 			text = text .. "\n" .. trace.fromNodeId .. " → " .. trace.toNodeId
+		elseif trace.isOwn ~= true then
+			text = text .. "\n" .. self:Copy("trace.direction_unknown")
 		end
 		if trace.tier == "DIRECTION_AGE_AND_INJURY" then
 			if trace.health ~= nil and trace.health ~= "UNKNOWN" then text = text .. "\n" .. self:Copy("health." .. string.lower(trace.health)) end
@@ -282,7 +287,7 @@ script ExplorationJournalPresenterLogic extends Logic
 		local parts = { #traces > 0 and _HttpService:JSONEncode(traces) or "[]", tostring(party.nodeId) }
 		local graph = manual.graph or {}
 		for _, trace in ipairs(traces) do
-			for _, nodeId in ipairs({ trace.nodeId or "", trace.fromNodeId or "", trace.toNodeId or "" }) do
+			for _, nodeId in ipairs({ trace.nodeId or "", trace.fromNodeId or "", trace.toNodeId or "", trace.segmentFromNodeId or "", trace.segmentToNodeId or "" }) do
 				local position = (graph.nodeLayout or {})[nodeId]
 				table.insert(parts, nodeId .. ":" .. (position ~= nil
 					and tostring(position.x) .. "," .. tostring(position.y) or "HIDDEN"))
@@ -348,25 +353,87 @@ script ExplorationJournalPresenterLogic extends Logic
 		-- One pooled image per node/directed segment, with all contributing observations on hover.
 		local entry = self.Markers[key]
 		if entry == nil then
-			local entity = self.Template:Clone("Footprint_" .. key)
+			-- Route keys contain ':'; native entity names use an independent safe pool sequence.
+			-- Keep increasing across ResetSession so a deferred destroy cannot reuse a sibling name.
+			self.MarkerSerial += 1
+			local entity = self.Template:Clone("Footprint_" .. tostring(self.MarkerSerial))
 			entry = { entity = entity, traces = traces }
 			self.Markers[key] = entry
 			entry.enter = entity:ConnectEvent(UITouchEnterEvent, function(event) self:ShowTooltip(key, event.TouchPoint) end)
 			entry.exit = entity:ConnectEvent(UITouchExitEvent, function(event) if self.Hovered == key then self:ScheduleTooltipHide() end end)
 		end
 		entry.traces = traces
-		entry.entity.Enable = true
+		entry.entity.Enable = false
 		entry.entity.UITransformComponent.anchoredPosition = position
 		entry.entity.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
+		entry.entity.UITransformComponent.RectSize = Vector2(24, 40)
+		entry.entity.SpriteGUIRendererComponent.Enable = true
 		local blood = entry.entity:GetChildByName("BloodDrop")
-		local injured, allOld = false, true
+		local injured, allOld, own = false, true, false
 		for _, trace in ipairs(traces) do
+			if trace.isOwn == true then own = true end
 			if trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true then injured = true end
 			if trace.freshness ~= "OLD" then allOld = false end
 		end
-		if isvalid(blood) then blood.Enable = nodeBadge and injured end
-		entry.entity.SpriteGUIRendererComponent.Color = allOld and Color(0.65,0.59,0.47,0.65) or Color(1,0.88,0.62,0.95)
+		if isvalid(blood) then
+			blood.Enable = nodeBadge and injured
+			-- Direction rotates the footprint, while the injury symbol stays upright.
+			blood.UITransformComponent.UIRotation = Vector3(0, 0, -rotation)
+		end
+		entry.entity.SpriteGUIRendererComponent.Color = own and Color(0.65,0.65,0.65,1)
+			or Color(1,0.2,0.2,allOld and 0.65 or 0.95)
+		entry.entity.Enable = true
 		return entry.entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 FootprintNodeHalfSize(string nodeId)
+		-- Node roots cover the icon and labels; use their actual local size before placing art.
+		local mapPresenter = _ManualExplorationMapPresenterLogic
+		local node = mapPresenter.NodeByKey[nodeId]
+		if not isvalid(node) then node = mapPresenter.NodeTemplate end
+		if not isvalid(node) or not isvalid(node.UITransformComponent) then return Vector2(46,44) end
+		local transform = node.UITransformComponent
+		return Vector2(math.abs(transform.RectSize.x * transform.UIScale.x) / 2,
+			math.abs(transform.RectSize.y * transform.UIScale.y) / 2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FootprintPositions(table manual, string fromId, string toId)
+		-- Keep the entire rotated footprint outside every public node, including crossing nodes.
+		local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
+		local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
+		local delta = to - from
+		local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
+		if length <= 0 then return {} end
+		local direction = delta * (1 / length)
+		local footprintHalf = Vector2(math.abs(direction.x) * 20 + math.abs(direction.y) * 12,
+			math.abs(direction.y) * 20 + math.abs(direction.x) * 12)
+		local clearance = function(nodeId)
+			local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(4,4)
+			return math.min(math.abs(direction.x) > 0.000001 and half.x / math.abs(direction.x) or math.huge,
+				math.abs(direction.y) > 0.000001 and half.y / math.abs(direction.y) or math.huge)
+		end
+		local start = clearance(fromId)
+		local finish = length - clearance(toId)
+		if finish < start then return {} end
+		local span = finish - start
+		local steps = math.min(12, math.floor(span / 64) + 1)
+		local positions = {}
+		for i = 1, steps do
+			local distance = steps == 1 and (start + finish) / 2 or start + span * (i - 1) / (steps - 1)
+			local position = from + direction * distance
+			local overlaps = false
+			for nodeId, _ in pairs(manual.graph.nodeLayout) do
+				local center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
+				local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(3,3)
+				if math.abs(position.x - center.x) < half.x and math.abs(position.y - center.y) < half.y then
+					overlaps = true break
+				end
+			end
+			if not overlaps then table.insert(positions, position) end
+		end
+		return positions
 	end
 
 	@ExecSpace("ClientOnly")
@@ -374,18 +441,32 @@ script ExplorationJournalPresenterLogic extends Logic
 		-- Groups images without merging descriptions or reconstructing hidden movement paths.
 		local layout = manual.graph ~= nil and manual.graph.nodeLayout or {}
 		local nodes, nodeOrder, edges, edgeOrder, knownEdges, used = {}, {}, {}, {}, {}, {}
+		local ownEdges, flashNotices = {}, {}
+		for _, trace in ipairs(traces) do
+			if trace.isOwn == true then
+				local a,b = trace.fromNodeId or "", trace.toNodeId or ""
+				ownEdges[a < b and (a .. ":" .. b) or (b .. ":" .. a)] = true
+			end
+		end
 		for _, edge in ipairs(manual.graph ~= nil and (manual.graph.edgeOrder or {}) or {}) do
 			knownEdges[edge.fromNodeId .. ":" .. edge.toNodeId] = true
 			knownEdges[edge.toNodeId .. ":" .. edge.fromNodeId] = true
 		end
 		for _, trace in ipairs(traces) do
 			if layout[trace.nodeId or ""] ~= nil then
-				if nodes[trace.nodeId] == nil then nodes[trace.nodeId] = {} table.insert(nodeOrder, trace.nodeId) end
-				table.insert(nodes[trace.nodeId], trace)
-				local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
-				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
+				if trace.isOwn ~= true then
+					if nodes[trace.nodeId] == nil then nodes[trace.nodeId] = {} table.insert(nodeOrder, trace.nodeId) end
+					table.insert(nodes[trace.nodeId], trace)
+				end
+				-- A canonical undirected segment is authorized for every discovered trace.
+				-- Ordered from/to stays empty until the sensing tier actually knows travel direction.
+				local fromId = trace.fromNodeId ~= nil and trace.fromNodeId ~= "" and trace.fromNodeId or (trace.segmentFromNodeId or "")
+				local toId = trace.toNodeId ~= nil and trace.toNodeId ~= "" and trace.toNodeId or (trace.segmentToNodeId or "")
 				local edgeKey = fromId .. ":" .. toId
-				if direction and fromId ~= toId and layout[fromId] ~= nil and layout[toId] ~= nil and knownEdges[edgeKey] then
+				local knownEdge = knownEdges[edgeKey]
+				local canonical = fromId < toId and edgeKey or (toId .. ":" .. fromId)
+				if ownEdges[canonical] then edgeKey = canonical end
+				if fromId ~= toId and layout[fromId] ~= nil and layout[toId] ~= nil and knownEdge then
 					if edges[edgeKey] == nil then edges[edgeKey] = {} table.insert(edgeOrder, edgeKey) end
 					table.insert(edges[edgeKey], trace)
 				end
@@ -394,33 +475,66 @@ script ExplorationJournalPresenterLogic extends Logic
 		for _, nodeId in ipairs(nodeOrder) do
 			local key, group = "NODE_" .. nodeId, nodes[nodeId]
 			local position = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
-			local marker = self:Marker(key, group, position + Vector2(54,20), 0, true)
+			-- A node badge summarizes discoveries; align it with the latest disclosed passage.
+			-- No direction is inferred when its tier or public graph does not expose the segment.
+			local rotation = 0
+			for i = #group, 1, -1 do
+				local trace = group[i]
+				local a, b = trace.fromNodeId or "", trace.toNodeId or ""
+				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
+				if direction and a ~= b and layout[a] ~= nil and layout[b] ~= nil and knownEdges[a .. ":" .. b] then
+					local delta = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, b)
+						- _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, a)
+					rotation = math.deg(math.atan(delta.y,delta.x)) - 90
+					break
+				end
+			end
+			local marker = self:Marker(key, group, position + Vector2(54,20), rotation, true)
+			-- The node badge keeps injury information only; footprint art is exclusively on edges.
+			marker.SpriteGUIRendererComponent.Enable = false
 			used[key] = true
-			local flashNeeded = false
 			for _, trace in ipairs(group) do
 				local notice = tostring(trace.noticeId or 0)
-				if party.nodeId == nodeId and not self.Seen[notice] then self.Seen[notice] = true flashNeeded = true end
+				if party.nodeId == nodeId and not self.Seen[notice] then
+					self.Seen[notice] = true flashNotices[notice] = true
+				end
 			end
-			if flashNeeded then
-				local glow = marker:GetChildByName("Glow")
-				glow.Enable = true glow.CanvasGroupComponent.GroupAlpha = 0
-				self.Flashes[key] = { entity = glow, started = _UtilLogic.ElapsedSeconds }
-				log("DE-JOURNAL TRACE_FLASH_START node=" .. nodeId)
-			end
+			marker:GetChildByName("Glow").Enable = false
 		end
 		for _, edgeKey in ipairs(edgeOrder) do
 			local group = edges[edgeKey]
-			local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, group[1].fromNodeId)
-			local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, group[1].toNodeId)
+			-- Grey art follows our latest passage even when a rival's reverse trace was inserted first.
+			local representative = group[1]
+			for _, trace in ipairs(group) do
+				if trace.isOwn == true and (representative.isOwn ~= true or (trace.age or 0) < (representative.age or 0)) then
+					representative = trace
+				end
+			end
+			local fromId = representative.fromNodeId ~= nil and representative.fromNodeId ~= "" and representative.fromNodeId or (representative.segmentFromNodeId or "")
+			local toId = representative.toNodeId ~= nil and representative.toNodeId ~= "" and representative.toNodeId or (representative.segmentToNodeId or "")
+			local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
+			local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
 			local delta = to - from
-			local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
-			local steps = math.min(12, math.max(1, math.floor(length / 48)))
-			local offset = Vector2(-delta.y, delta.x) * (18 / math.max(1,length))
+			-- Trim both node ends and omit art where no whole footprint fits.
+			local positions = self:FootprintPositions(manual, fromId, toId)
 			local rotation = math.deg(math.atan(delta.y,delta.x)) - 90
-			for i = 1, steps do
+			for i, position in ipairs(positions) do
 				local key = "EDGE_" .. edgeKey .. "_" .. tostring(i)
-				self:Marker(key, group, from + delta * (i / (steps + 1)) + offset, rotation, false)
+				local marker = self:Marker(key, group, position, rotation, false)
 				used[key] = true
+				if i == 1 then
+					local flashNeeded = false
+					for _, trace in ipairs(group) do
+						if flashNotices[tostring(trace.noticeId or 0)] then flashNeeded = true end
+					end
+					if flashNeeded then
+						local glow = marker:GetChildByName("Glow")
+						glow.UITransformComponent.RectSize = Vector2(24,40)
+						glow.Enable = true glow.CanvasGroupComponent.GroupAlpha = 0
+						self.Flashes[key] = { entity = glow, started = _UtilLogic.ElapsedSeconds }
+						log("DE-JOURNAL TRACE_FLASH_START edge=" .. edgeKey)
+					end
+				end
 			end
 		end
 		for key, entry in pairs(self.Markers) do

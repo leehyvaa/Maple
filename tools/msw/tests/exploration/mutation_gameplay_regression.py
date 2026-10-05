@@ -414,6 +414,77 @@ class MutationGameplayRegression(unittest.TestCase):
             self.assertEqual(auto.snapshots[1].stats[stat], resumed.snapshots[1].stats[stat])
         self.assertEqual((manual.mobility, auto.mobility, resumed.mobility), (4, 4, 4))
 
+    def test_frozen_rival_mobility_survives_schema_grants_and_expiry(self):
+        self.h.load_class("ExplorationModifierPolicyLogic", {"ClampInteger"})
+        self.h.load_class("ManualExplorationRunDomainLogic", {"EnsureRunPartySchema"})
+        self.lua.execute("""
+            local previousRules=_ExplorationRuleCatalogLogic.GetInteger
+            _ExplorationRuleCatalogLogic.GetInteger=function(self,key)
+                local values={MOBILITY_FINAL_MIN=1,MOBILITY_FINAL_MAX=35,RESOURCE_DELTA_RETAINED=128,
+                    MANUAL_ACTION_GAUGE_READY=100,MANUAL_PARTY_PERCENT_CAP=100}
+                if values[key]~=nil then return values[key] end
+                return previousRules(self,key)
+            end
+            _ExplorationMobilityPolicyLogic={GetPartyMobility=function()return 3 end}
+            -- Unrelated migration ports are isolated; the actual schema mobility call executes.
+            _ManualExplorationPartyDomainLogic={
+                EnsureWaitRecoveryPolicy=function()return {ok=true} end,
+                GetPartySchemaMobility=function(_,party,theme)
+                    return _ExplorationResourceDeltaDomainLogic:ResolveMobility(party,theme)
+                end,
+                GetPartySchemaExhaustionPenalty=function()return 0 end,
+                GetPartyVisionRadius=function()return 1 end,
+                EnsureDiscoveredNodeTypes=function(_,party)party.discoveredNodeTypes={} end}
+            _ExplorationCombatDefeatDomainLogic={EnsureCombatDefeatPolicy=function()
+                return {ok=true,policy={algorithm='player-combat-defeat-v1'}} end}
+            _ManualExplorationActivityDomainLogic.EnsureActivityToken=function()end
+            _TreasureChestDomainLogic={EnsureKeyState=function()end}
+            _ExplorationPartyHpDomainLogic={EnsurePartyHp=function()return {ok=true} end}
+            mobilityCases={}
+            for _,mode in ipairs({'MANUAL','AUTO'}) do
+                local run={dungeonTheme='FOREST',elapsedTicks=10,partyOrder={'P','R'},
+                    playerPartyId=mode=='AUTO' and 'P' or nil,
+                    environment={mutationDifficulty={rivalBuff=true}},
+                    parties={P={partyId='P',mobility=3,snapshots={}},
+                        R={partyId='R',mobility=4,snapshots={}}}}
+                local row={}
+                row.schemaOk=_ManualExplorationRunDomainLogic:EnsureRunPartySchema(run).ok
+                row.initial={run.parties.P.mobility,run.parties.R.mobility}
+                for _,id in ipairs(run.partyOrder) do
+                    _ExplorationResourceDeltaDomainLogic:GrantMobility(run,run.parties[id],2,5)
+                end
+                row.granted={run.parties.P.mobility,run.parties.R.mobility}
+                row.repeatOk=_ManualExplorationRunDomainLogic:EnsureRunPartySchema(run).ok
+                row.repeated={run.parties.P.mobility,run.parties.R.mobility}
+                run.elapsedTicks=15
+                for _,id in ipairs(run.partyOrder) do
+                    _ExplorationResourceDeltaDomainLogic:ExpireMobility(run,run.parties[id])
+                end
+                row.expired={run.parties.P.mobility,run.parties.R.mobility}
+                local capped=copy(run)
+                _ExplorationResourceDeltaDomainLogic:GrantMobility(capped,capped.parties.R,100,1)
+                row.capped=capped.parties.R.mobility
+                local reduced=copy(run)
+                _ExplorationResourceDeltaDomainLogic:GrantMobility(reduced,reduced.parties.R,-100,1)
+                row.minimum=reduced.parties.R.mobility
+                local disabled=copy(run);disabled.environment.mutationDifficulty.rivalBuff=false
+                _ExplorationResourceDeltaDomainLogic:RefreshMobility(disabled,disabled.parties.R)
+                row.disabled=disabled.parties.R.mobility
+                local ordinary=copy(run);ordinary.environment.mutationDifficulty=nil
+                _ExplorationResourceDeltaDomainLogic:RefreshMobility(ordinary,ordinary.parties.R)
+                row.ordinary=ordinary.parties.R.mobility
+                mobilityCases[mode]=row
+            end
+        """)
+        for mode in ("MANUAL", "AUTO"):
+            case = self.lua.globals().mobilityCases[mode]
+            self.assertTrue(case.schemaOk)
+            self.assertTrue(case.repeatOk)
+            for stage, expected in (("initial", (3, 4)), ("granted", (5, 6)),
+                                    ("repeated", (5, 6)), ("expired", (3, 4))):
+                self.assertEqual((case[stage][1], case[stage][2]), expected)
+            self.assertEqual((case.capped, case.minimum, case.disabled, case.ordinary), (35, 1, 3, 3))
+
     def test_settlement_applies_exp_meso_once_and_freezes_retry(self):
         self.lua.execute("""
             _CharacterProgressionRepositoryLogic={GetSettlementReward=function()return {

@@ -168,6 +168,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 						changed = true
 					end
 					row.hpBp = hpBp
+					if type(row.maxHp) == "number" then
+						row.currentHp = math.floor(row.maxHp * hpBp / bpFull)
+					end
 					row.hpPercent = hpPercent
 					totalHpPercent += hpPercent
 					memberCount += 1
@@ -590,6 +593,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		self:SupportClearPresentationTimers(sessionKey)
+		local manual = c.GetManual ~= nil and c.GetManual() or nil
+		if manual ~= nil then manual.presentationObservationNodeId = nil end
 		_ManualExplorationBagUILogic:CancelDrag("default")
 		c.GetTemp().BagDiscard = nil
 		if isvalid(c.AbandonConfirmRoot) then c.AbandonConfirmRoot.Enable = false end
@@ -808,9 +813,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			-- Any future ordering slip between phase release and the lock re-apply would strand the
 			-- player on a dead map screen, so recover it here instead of requiring a restart.
 			local manual = c.GetManual()
+			local party = c.GetPlayerParty()
+			local encounterPending = party ~= nil and party.pendingEncounter ~= nil
+				and party.pendingEncounter.kind == "SQUAD"
 			if c.GetRequestPhase() == "IDLE" and not c.GetInventoryOpen()
 				and not c.GetNodeFunctionChoiceOpen()
 				and not c.GetAbandonConfirmOpen()
+				and not encounterPending and _LiveAutoExplorationUILogic.JobId == ""
 				and c.GetRun() ~= nil and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable
 				and isvalid(c.InventoryButton) and not c.InventoryButton.Enable then
 				c.SetRunInteractionEnabled(true)

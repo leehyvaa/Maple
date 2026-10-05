@@ -474,11 +474,13 @@ script ObjectiveProgressLogic extends Logic
 				if objective.eligibilityKey == "FIRST_NORMAL_ESCAPE" then
 					resourceData.rewardClaims = resourceData.rewardClaims or { schemaVersion = 1 }
 					resourceData.rewardClaims.FIRST_NORMAL_ESCAPE = true
-					resourceData.rewardClaims.firstNormalEscapeSkillId = selectedChoice ~= nil and selectedChoice.choiceId or ""
+					local grantedSkillId = selectedChoice ~= nil and selectedChoice.choiceId
+						or self:FirstGrantedSkillStoneId(rewardItems)
+					resourceData.rewardClaims.firstNormalEscapeSkillId = grantedSkillId
 					local legacy = resourceData.pendingRewards ~= nil and resourceData.pendingRewards.firstNormalEscape or nil
 					if legacy ~= nil then
 						legacy.state = "CLAIMED"
-						legacy.selectedSkillId = selectedChoice ~= nil and selectedChoice.choiceId or ""
+						legacy.selectedSkillId = grantedSkillId
 						legacy.claimedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 					end
 				end
@@ -503,6 +505,16 @@ script ObjectiveProgressLogic extends Logic
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM"})
 		-- The client refreshes via GetObjectives, whose encoder handles engine-backed tables.
 		return committed.ok and { ok = true, code = "OK", payloadJson = "{}" } or committed
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FirstGrantedSkillStoneId(table rewardItems)
+		-- Records which skill a fixed (non-choice) skill-stone reward granted, for the claim audit trail.
+		for itemId, _ in pairs(rewardItems or {}) do
+			local skillId = _ResourceLedgerCatalogLogic:DynamicStackableSkillId(tostring(itemId))
+			if skillId ~= "" then return skillId end
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")

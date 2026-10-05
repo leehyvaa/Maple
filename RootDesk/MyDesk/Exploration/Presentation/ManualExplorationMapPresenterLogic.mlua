@@ -223,6 +223,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if theme == nil then
 			return
 		end
+		local fallbackRuid = _PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.COMMON")
 		if isvalid(backdrop) and backdrop.SpriteGUIRendererComponent ~= nil then
 			local backdropRuid = theme.backdropRuid or ""
 			if backdropRuid ~= "" then
@@ -232,7 +233,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 				backdrop.SpriteGUIRendererComponent.Color = Color.white
 			else
 				-- An unknown theme must not reuse the previously selected dungeon image.
-				backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef("2860136c06ab075439721c027de365af")
+				backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef(fallbackRuid)
 				backdrop.SpriteGUIRendererComponent.Type = ImageType.Sliced
 				backdrop.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
 				backdrop.SpriteGUIRendererComponent.Color = theme.mapColor
@@ -453,7 +454,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		for _, dto in ipairs(nodeDTOs or {}) do
 			local node = self:AcquireNode(tostring(dto.key or ""))
 			if isvalid(node) then
-				node.Enable = dto.active
+				node.Enable = false
 				if dto.active then
 					node.UITransformComponent.anchoredPosition = dto.position
 				end
@@ -486,6 +487,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
 				end
+				_DungeonUISkinLogic:ApplyNodeStates(node, dto.bossVisible == true and dto.bossTier ~= "DIMENSIONAL" and dto.bossDefeated ~= true)
 				-- Tint every state sprite so selection and movement readiness preserve erosion.
 				for _, stateSprite in ipairs({ visual, visited, ready, current }) do
 					if isvalid(stateSprite) and isvalid(stateSprite.SpriteGUIRendererComponent) then
@@ -502,6 +504,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 					log("DE-ALTAR FLASH node=" .. tostring(dto.nodeId) .. " tick=" .. tostring(flashTick))
 				end
 				self:ApplyBossNodeMarker(node, dto)
+				node.Enable = dto.active
 			end
 		end
 	end
@@ -520,7 +523,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if not isvalid(bossMarker) then
 			return
 		end
-		bossMarker.Enable = dto.bossVisible == true
+		bossMarker.Enable = dto.bossVisible == true and dto.bossDefeated ~= true
 		local combatBadge = bossMarker:GetChildByName("CombatBadge")
 		if isvalid(combatBadge) then
 			combatBadge.Enable = dto.bossVisible == true and dto.bossEngaged == true and dto.bossDefeated ~= true
@@ -529,7 +532,11 @@ script ManualExplorationMapPresenterLogic extends Logic
 					and _PresentationCopyCatalogLogic:Text("ui.manual.boss.engaged") or ""
 			end
 		end
-		if dto.bossVisible ~= true then
+		if dto.bossVisible ~= true or dto.bossDefeated == true then
+			local portrait = bossMarker:GetChildByName("Portrait")
+			local hpBar = bossMarker:GetChildByName("HpBar")
+			if isvalid(portrait) then portrait.Enable = false end
+			if isvalid(hpBar) then hpBar.Enable = false end
 			return
 		end
 		local portrait = bossMarker:GetChildByName("Portrait")
@@ -550,8 +557,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if not isvalid(hpBar) then
 			return
 		end
-		-- A defeated boss keeps the marker visible (the node is now the central escape gate) but
-		-- hides the bar, so an empty bar is never confused with a full one.
+		-- Only living, currently disclosed bosses have a portrait and health bar.
 		hpBar.Enable = dto.bossDefeated ~= true
 		local percent = math.max(0, math.min(100, dto.bossHpPercent or 0))
 		local hpFill = hpBar:GetChildByName("HpFill")
@@ -658,12 +664,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 			return
 		end
 		if isvalid(firstButton) and isvalid(firstButton.Entity) then
-			firstButton.Entity.Enable = true
+			firstButton.Entity.Enable = dto.hideCombatActions ~= true
 				firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false
 					and _PresentationCopyCatalogLogic:Text("ui.manual.node_function_none") or (dto.first or "")
 			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true and dto.firstVisible ~= false end
 		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then
+			secondButton.Entity.Enable = dto.secondVisible ~= false
 			secondButton.Entity.TextGUIRendererComponent.Text = dto.second
 			if dto.secondEnabled ~= nil then secondButton.Enable = dto.secondEnabled == true end
 			self:ApplySpriteStyleColor(secondButton.Entity.SpriteGUIRendererComponent, "ACTION_SECOND_CARD")

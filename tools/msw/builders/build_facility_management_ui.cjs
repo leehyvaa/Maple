@@ -285,9 +285,15 @@ b.panel("ScreenRoot/Window/ScoutRevealOverlay", {
 });
 b.patch("ScreenRoot/Window/ScoutRevealOverlay", { display_order: 60, enable: false });
 b.setComponentEnabled("ScreenRoot/Window/ScoutRevealOverlay", "MOD.Core.UITransformComponent", true);
+// The reveal card is a window surface: a later reskin had left the 156px glossy button skin stretched to 1350x820.
+b.patchComponent("ScreenRoot/Window/ScoutRevealOverlay", "MOD.Core.SpriteGUIRendererComponent", {
+  ImageRUID: { DataId: require("../../../Docs/Assets/HomeBlueSoftVolumeAssets.json").assets.find(a => a.id === "panel-window").ruid },
+  Type: 1, Color: { r: 1, g: 1, b: 1, a: 1 },
+});
 b.sprite("ScreenRoot/Window/ScoutRevealOverlay/Glow", {
   pos: [0, 0],
-  rect_size: [1480, 740],
+  // Stay inside the 1350-wide card instead of spilling past its rounded border.
+  rect_size: [1270, 700],
   image_ruid: R.inner,
   color: "#FFF8E8",
   alpha: 0.35,

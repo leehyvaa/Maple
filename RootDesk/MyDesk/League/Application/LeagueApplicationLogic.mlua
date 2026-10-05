@@ -113,6 +113,11 @@ script LeagueApplicationLogic extends Logic
 			end
 			-- The rank reward is queued in this same League write; delivery pays it later.
 			_LeagueSeasonRewardDomainLogic:EnqueueForCompletedSeason(data, season)
+			local rewardState = data.seasonRewards
+			if type(rewardState) ~= "table" or math.floor(tonumber(rewardState.lastEnqueuedSeasonIndex) or 0)
+				< math.floor(tonumber(season.seasonIndex) or 1) then
+				return { ok = false, code = "LEAGUE_SEASON_REWARD_PENDING", mutated = false }
+			end
 			domains.league:PushSeasonHistory(data, season)
 			local nextTierId = season.outcome ~= nil and season.outcome.nextTierId or season.tierId
 			if nextTierId == "" then
@@ -131,6 +136,13 @@ script LeagueApplicationLogic extends Logic
 		-- reward; the guard inside makes this a no-op (and no save) once it is queued.
 		local regularRewardQueued = season.phase == "PLAYOFF"
 			and _LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data, season) > 0
+		if season.phase == "PLAYOFF" then
+			local rewardState = data.seasonRewards
+			if type(rewardState) ~= "table" or math.floor(tonumber(rewardState.lastEnqueuedSeasonIndex) or 0)
+				< math.floor(tonumber(season.seasonIndex) or 1) then
+				return { ok = false, code = "LEAGUE_SEASON_REWARD_PENDING", mutated = false }
+			end
+		end
 		return { ok = true, code = "OK", season = season,
 			mutated = policyChanged or emblemReconciled or regularRewardQueued or completion.code ~= "IN_PROGRESS" }
 	end
@@ -311,6 +323,10 @@ script LeagueApplicationLogic extends Logic
 		end
 		if not _CoreSchemaLogic:IsFiniteInteger(request.expectedEntryVersion, 1, 2147483647)
 			or request.expectedEntryVersion ~= data.dataVersion then return self:Failure("LEAGUE_ENTRY_VERSION_MISMATCH") end
+		if request.entryIntent == "MATCH" and (not _LeagueRewardChestDomainLogic:EnsureLoaded()
+			or _LeagueRewardChestDomainLogic:GetSlotCount() < 1) then
+			return self:Failure("LEAGUE_REWARD_CHEST_UNAVAILABLE")
+		end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
 		if not ensured.ok then

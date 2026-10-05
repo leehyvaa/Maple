@@ -52,6 +52,8 @@ script SupportCaseDiscordStorageLogic extends Logic
 		local cfg=_LiveOpsTransportStorageLogic:Configuration()
 		if not _OperatorAuthorizationLogic:CanReadSupportCase(userId) then return {ok=false,code="FORBIDDEN"} end
 		if cfg.enabled~=true then return {ok=false,code="ARCHIVE_NOT_CONFIGURED"} end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if now>=expiresAt then return {ok=false,code="CASE_EXPIRED"} end
 		self._T.jobs=self._T.jobs or {}
 		local count=0
 		for _,job in pairs(self._T.jobs) do
@@ -64,7 +66,6 @@ script SupportCaseDiscordStorageLogic extends Logic
 			end
 		end
 		if count>=4 then return {ok=false,code="EXPORT_BUSY"} end
-		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local id=_UtilLogic:NewGuid()
 		local job={id=id,userId=userId,ticketId=ticketId,raw=raw,bytes=#raw,checksum=self:Checksum(raw),
 			state="QUEUED",attempts=0,nextAt=0,expires=math.min(now+self:GetPolicy().CASE_QUEUE_TTL_MS,expiresAt),created=now}
@@ -86,7 +87,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 	method table Document(table job)
 		return {schemaVersion=1,kind="DE_SUPPORT_CASE_EXPORT",exportId=job.id,ticketId=job.ticketId,
 			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
-			bytes=job.bytes,checksum=job.checksum,bodyBase64=self:Base64(job.raw)}
+			caseActorUserId=job.userId,expiresAtUtcMs=job.expires,bytes=job.bytes,checksum=job.checksum,bodyBase64=self:Base64(job.raw)}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -100,6 +101,9 @@ script SupportCaseDiscordStorageLogic extends Logic
 		if cfg.enabled~=true or not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) then
 			job.state="FAILED" job.code="ARCHIVE_NOT_CONFIGURED" job.raw=nil return
 		end
+		if _UtcSchedulePolicyLogic:NowUtcMs()>=job.expires then
+			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
+		end
 		job.state="SENDING"
 		if not job.archived then job.archived=_LiveOpsTransportStorageLogic:Send(self:Document(job)) end
 		if not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) or _UtcSchedulePolicyLogic:NowUtcMs()>=job.expires then
@@ -107,11 +111,12 @@ script SupportCaseDiscordStorageLogic extends Logic
 		end
 		local result={}
 		if job.archived then
-			result=_LiveOpsTransportStorageLogic:Request("support/exports/link",{exportId=job.id,ticketId=job.ticketId,
+			result=_LiveOpsTransportStorageLogic:Request("support/exports/link",{exportId=job.id,ticketId=job.ticketId,caseActorUserId=job.userId,expiresAtUtcMs=job.expires,
 				worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"})
 		end
+		local allowed=_OperatorAuthorizationLogic:CanReadSupportCase(job.userId)
 		now=_UtcSchedulePolicyLogic:NowUtcMs()
-		if not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) or now>=job.expires then
+		if not allowed or now>=job.expires then
 			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
 		end
 		local token=result.downloadToken

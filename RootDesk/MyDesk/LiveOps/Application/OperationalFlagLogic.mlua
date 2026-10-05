@@ -113,6 +113,12 @@ script OperationalFlagLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsSnapshotVerified()
+		return self.LastVerifiedAt > 0
+			and DateTime.UtcNow.Elapsed - self.LastVerifiedAt <= self:GetPolicy().FLAG_MAX_VERIFIED_AGE_SECONDS * 1000
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsFeatureEnabled(string flagId)
 		-- Every environment obeys the operational switch; operator identity is checked separately.
 		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsMakerPlay() then return false end

@@ -39,17 +39,19 @@ script DungeonDialogUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void QueueFirstLoginIntro(boolean pending)
-		-- Queues the new-account introduction once after an authoritative player load.
-		if not pending or self.IntroAttempted then return end
-		self.IntroPending = true
-		_UIPresentationEventBusLogic:Publish("DIALOG", "INTRO_QUEUED", "")
-		log("DE-INTRO QUEUED source=FIRST_LOGIN")
+		-- First login proceeds directly to the tutorial; legacy introPending saves do not open a dialog.
+		if self.IntroReplay then return end
+		self.IntroPending = false
+		self.IntroAttempted = true
+		self:PublishIntroGate()
+		if pending then log("DE-INTRO AUTO_DISABLED source=FIRST_LOGIN") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReceiveIntroReplay()
 		-- Replays the introduction for the authorized operator without resetting tutorial progress.
 		self.IntroPending = true
+		self:PublishIntroGate()
 		self.IntroReplay = true
 		_UIPresentationEventBusLogic:Publish("DIALOG", "INTRO_QUEUED", "")
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -78,11 +80,27 @@ script DungeonDialogUILogic extends Logic
 		if _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
 			or _HeadquartersUILogic.CurrentScreen ~= "HOME" then return end
 		if not _FeatureClientLogic:IsEnabled("DIALOG_ENABLED") then
+			if not _FeatureClientLogic.Verified then
+				-- A snapshot from before the server's boot flag read reads every switch off; a brand-new
+				-- account used to lose its intro (and the tutorial behind it) this way (2026-10-03).
+				-- Keep the intro queued and re-read the switches on the grant retry cadence.
+				self._T.introFeatureWait = (self._T.introFeatureWait or 0) + delta
+				local retry = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS")
+				if self._T.introFeatureWait >= retry then
+					self._T.introFeatureWait = 0
+					log("DE-INTRO WAIT_FEATURES reason=UNVERIFIED")
+					_HeadquartersUILogic:RefreshFeatures()
+				end
+				return
+			end
 			self.IntroPending = false
+			self:PublishIntroGate()
 			log("DE-INTRO DEFERRED reason=FEATURE_DISABLED")
 			return
 		end
+		self._T.introFeatureWait = 0
 		self.IntroPending = false
+		self:PublishIntroGate()
 		self.IntroAttempted = true
 		log("DE-INTRO START source=" .. (self.IntroReplay and "COMMAND" or "FIRST_LOGIN"))
 		self.IntroReplay = false
@@ -121,6 +139,7 @@ script DungeonDialogUILogic extends Logic
 		self.CurrentScriptId = ""
 		self.CurrentNode = {}
 		self.PendingDialogId = dialogId
+		self:PublishIntroGate()
 		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
@@ -366,6 +385,7 @@ script DungeonDialogUILogic extends Logic
 		self:StopTypewriter()
 		self.CurrentScriptId = ""
 		self.PendingDialogId = ""
+		self:PublishIntroGate()
 		self.PendingRequestId = ""
 		_UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "")
 	end
@@ -377,6 +397,7 @@ script DungeonDialogUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		self.CurrentScriptId = ""
 		self.PendingDialogId = ""
+		self:PublishIntroGate()
 		self.PendingRequestId = ""
 		self:StopTypewriter()
 		self.Choices = {}
@@ -418,4 +439,11 @@ script DungeonDialogUILogic extends Logic
 		end
 	end
 
+	@ExecSpace("ClientOnly")
+	method void PublishIntroGate()
+		-- Publish pending and visible intro ownership whenever this dialog changes it.
+		_OnboardingPresentationGateLogic.DialogPending = self.IntroPending
+		_OnboardingPresentationGateLogic.DialogId = self.PendingDialogId
+		_OnboardingPresentationGateLogic.DialogRoot = self.ScreenRoot
+	end
 end

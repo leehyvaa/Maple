@@ -27,6 +27,8 @@ if(b.find(M+'/Header/ThemeRect'))b.remove(M+'/Header/ThemeRect');
 b.patchComponent(M+'/Header',S,{ImageRUID:{DataId:r['header-window-soft-blue']},Type:0,PreserveSprite:0,FillAmount:1,Color:white,Outline:false,DropShadow:false});
 b.patch(M+'/Header',{pos:[0,388],rect_size:[1696,104]});
 txt(M+'/Header/Title',32,white);
+b.patch(M+'/Header/Title',{pos:[-402,0],rect_size:[676,56]});
+b.patchComponent(M+'/Header/Title',T,{HorizontalAlignment:2,VerticalAlignment:512,Padding:{left:0,right:0,top:0,bottom:0}});
 for(const name of ['Previous','Next','Close']){
  const p=M+'/Header/'+name;button(p,'button-square');
  b.patchComponent(p,T,{Enable:false});icon(p+'/ThemeIcon',name==='Close'?'icon-close':'icon-back',0,0,48);
@@ -121,5 +123,6 @@ b.patch(R+'/Personality/RenameTitle',{pos:[32,-104],rect_size:[700,36]});
 icon(R+'/Activity/ThemeStatusIcon','icon-info',-352,-268,30);
 b.patch(R+'/Activity/Status',{pos:[24,-268],rect_size:[680,44]});
 require('./patch_maintenance_skill_icons.cjs').applyMaintenanceSkillIcons(b);
+require('./patch_member_detail_stat_grid.cjs').applyMemberDetailStatGrid(b);
 b.write(path.join(root,'ui/ExpeditionMaintenanceUI.ui'));
 console.log('Member detail blue theme authored; shared envelope 1720 x 900.');

@@ -23,6 +23,10 @@ for (const entry of entries) {
   target.patch(name, { enable: entry.enable, localize: false, display_order: original.displayOrder });
 }
 target.patch(to, { enable: false, display_order: 1000 });
+// The root is a dim film, never a button surface: a full-screen glossy button skin read as a giant blue card.
+target.patchComponent(to, 'MOD.Core.SpriteGUIRendererComponent', {
+  ImageRUID: { DataId: '2860136c06ab075439721c027de365af' }, Color: { r: 0.09019608, g: 0.07058824, b: 0.0509803928, a: 0.84 }, Type: 1,
+});
 // Personality descriptions include prose and several modifiers; give both cards more vertical room.
 target.patch(to + '/Window', { rect_size: [960, 740] });
 for (const card of ['PreviousCard', 'CandidateCard']) {

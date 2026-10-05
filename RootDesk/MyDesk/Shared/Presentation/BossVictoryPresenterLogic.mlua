@@ -1,0 +1,242 @@
+@Logic
+script BossVictoryPresenterLogic extends Logic
+	-- Builds the shared-boss victory recap and draws one analytic frame of it: fanfare open, every party's
+	-- contribution bar growing in turn with a counting percent, then this party's reward chips popping together.
+	-- BossVictoryOverlayLogic owns staging, input and close and passes its bound entities as `view`.
+	-- Display only; it never grants anything.
+
+	-- Timeline (seconds from open) and layout; presentation-only values matching build_boss_victory_ui.cjs.
+	property number BoardAt = 0.7
+	property number FirstRowAt = 0.9
+	property number RowStagger = 0.14
+	property number BarSeconds = 0.65
+	property number RewardPopSeconds = 0.4
+	property number BarWidth = 460
+	property number RowPitchY = 62
+	property number RowTopY = 132
+	property integer MaxRows = 6
+	property integer MaxRewards = 10
+	property number RewardPitchX = 140
+
+	@ExecSpace("ClientOnly")
+	method table Prepare(table view, table victory, table entries)
+		-- Writes the copy, clones rows and chips, and returns the timeline marks for this recap.
+		local copy = _PresentationCopyCatalogLogic
+		local titleKey = victory.bossKind == "HIDDEN" and "ui.boss_victory.title_hidden"
+			or (victory.bossKind == "DIMENSIONAL" and "ui.boss_victory.title_dimensional" or "ui.boss_victory.title")
+		view.titleText.Text = copy:Text(titleKey)
+		local localeKey = (victory.monsterId or "") ~= "" and _PresentationAssetCatalogLogic:GetMonsterLocaleKey(victory.monsterId) or ""
+		local bossName = localeKey ~= "" and copy:Text(localeKey) or ""
+		view.bossNameText.Text = bossName ~= localeKey and bossName or ""
+		view.boardTitleText.Text = copy:Text("ui.boss_victory.contribution")
+		view.rewardsTitleText.Text = copy:Text("ui.boss_victory.rewards")
+		view.hintText.Text = copy:Text("ui.reward_summary.acquire.hint")
+		local spawned = self:SpawnRows(view, victory.rows or {})
+		local mine = spawned.mine
+		view.breakdownText.Text = mine ~= nil and copy:FormatLegacy(copy:Text("ui.boss_victory.breakdown"),
+			{ self:Percent(mine.damageBp), self:Percent(mine.tankingBp), self:Percent(mine.healingBp) }) or ""
+		local rewards = self:SpawnRewards(view, entries)
+		view.emptyRewardText.Text = #rewards > 0 and ""
+			or copy:Text(victory.myEligible == true and "ui.boss_victory.no_reward" or "ui.boss_victory.no_reward_low")
+		local rewardAt = self.FirstRowAt + math.max(0, #spawned.views - 1) * self.RowStagger + self.BarSeconds + 0.1
+		local interactiveAt = math.max(_UIPresentationRuleCatalogLogic:GetNumber("BOSS_VICTORY_INTERACTIVE_SECONDS"),
+			rewardAt + self.RewardPopSeconds)
+		return { rows = spawned.views, rewards = rewards, rewardAt = rewardAt, interactiveAt = interactiveAt }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SpawnRows(table view, table source)
+		-- One row per contributing party, strongest first; the local party is highlighted in gold.
+		local views, mine = {}, nil
+		for index, row in ipairs(source) do
+			if index > self.MaxRows then break end
+			local clone = _SpawnService:SpawnByEntity(view.rowTemplate, "Row" .. tostring(index), Vector3.zero, view.rows)
+			if isvalid(clone) then
+				clone.UITransformComponent.anchoredPosition = Vector2(0, self.RowTopY - (index - 1) * self.RowPitchY)
+				clone.Enable = true
+				local bar = clone:GetChildByName("BarBg", false)
+				local fill = isvalid(bar) and bar:GetChildByName("Fill", false) or nil
+				local name = clone:GetChildByName("Name", false)
+				local tag = clone:GetChildByName("Tag", false)
+				local highlight = clone:GetChildByName("Highlight", false)
+				local isMine = row.isMine == true
+				if isvalid(name) then
+					name.TextGUIRendererComponent.Text = tostring(row.label or "")
+					name.TextGUIRendererComponent.FontColor = isMine and Color(1, 0.86, 0.4, 1) or Color.white
+				end
+				if isvalid(tag) then
+					tag.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(row.eligible == true
+						and "ui.boss_victory.eligible" or "ui.boss_victory.ineligible")
+					tag.TextGUIRendererComponent.FontColor = row.eligible == true and Color(0.62, 0.95, 0.62, 1) or Color(0.75, 0.78, 0.85, 1)
+				end
+				if isvalid(highlight) then highlight.Enable = isMine end
+				if isvalid(fill) then fill.SpriteGUIRendererComponent.Color = isMine and Color(1, 0.8, 0.3, 1) or Color(0.45, 0.72, 1, 1) end
+				table.insert(views, { entity = clone, fill = fill, percent = clone:GetChildByName("Percent", false),
+					bp = math.max(0, math.min(10000, row.displayBp or 0)), at = self.FirstRowAt + (index - 1) * self.RowStagger })
+				if isMine then mine = row end
+			end
+		end
+		return { views = views, mine = mine }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SpawnRewards(table view, table entries)
+		-- The party's committed boss cargo in one centred chip row, strongest tier first; overflow folds into "+N".
+		local cards = _RewardAcquireCardPresenterLogic:BuildCards(entries)
+		if #cards > self.MaxRewards then
+			local rest = #cards - (self.MaxRewards - 1)
+			local trimmed = {}
+			for index = 1, self.MaxRewards - 1 do table.insert(trimmed, cards[index]) end
+			table.insert(trimmed, { itemId = "", icon = _RewardIconStripPresenterLogic.FallbackIconRuid, tier = "COMMON",
+				label = "+" .. tostring(rest) })
+			cards = trimmed
+		end
+		local views = {}
+		for index, card in ipairs(cards) do
+			local clone = _SpawnService:SpawnByEntity(view.rewardTemplate, "Reward" .. tostring(index), Vector3.zero, view.rewards)
+			if isvalid(clone) then
+				clone.UITransformComponent.anchoredPosition = Vector2((index - (#cards + 1) / 2) * self.RewardPitchX, 0)
+				clone.Enable = true
+				local body = clone:GetChildByName("Body", false)
+				local glow = clone:GetChildByName("Glow", false)
+				local icon = isvalid(body) and body:GetChildByName("Icon", false) or nil
+				local count = isvalid(body) and body:GetChildByName("Count", false) or nil
+				if isvalid(icon) then
+					_SkillStoneIconPresentationLogic:Clear(icon)
+					icon.SpriteGUIRendererComponent.ImageRUID = DataRef(card.icon or "")
+					icon.SpriteGUIRendererComponent.Color = Color.white
+					-- AspectOnly re-positions by the sprite's own pivot, which throws Maple item art off the chip.
+					icon.SpriteGUIRendererComponent.Type = ImageType.Simple
+					icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+					icon.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
+					icon.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+					if (card.itemId or "") ~= "" then _SkillStoneIconPresentationLogic:Apply(icon, card.itemId) end
+				end
+				if isvalid(count) then count.TextGUIRendererComponent.Text = card.label or "" end
+				if isvalid(glow) then
+					local tint = Color.FromHexCode(_ItemGradePresentationLogic:GradeColorHex(card.tier))
+					glow.SpriteGUIRendererComponent.Color = Color(0.55 + tint.r * 0.45, 0.55 + tint.g * 0.45, 0.5 + tint.b * 0.5, 0)
+				end
+				table.insert(views, { entity = clone, body = body, glow = glow, phase = (index - 1) * 0.37 })
+			end
+		end
+		return views
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFrame(table view, table active, number t)
+		-- Fanfare open: dim, warm flash, light band, burst and the title ribbon slamming in.
+		local ease = _UIMotionRunnerSupportLogic
+		if active.reduced then
+			active.fadeIn = math.min(1, active.fadeIn + 0.08)
+			view.screenRoot.CanvasGroupComponent.GroupAlpha = active.fadeIn
+		end
+		self:SetSpriteAlpha(view.dim, 0.8 * ease:Ease("OUT_QUAD", math.min(1, t / 0.18)))
+		local flashA = t < 0.07 and (t / 0.07) * 0.8 or math.max(0, 0.8 * (1 - (t - 0.07) / 0.35))
+		self:SetSpriteAlpha(view.screenFlash, active.reduced and 0 or flashA)
+		local fp = math.min(1, t / 0.55)
+		self:SetScale(view.flash, 0.3 + 2.4 * ease:Ease("OUT_QUAD", fp))
+		self:SetSpriteAlpha(view.flash, active.reduced and 0 or (1 - fp))
+		local bp = self:Window(t, 0.08, 0.32)
+		self:SetScaleXY(view.band, 0.6 + 0.4 * ease:Ease("OUT_QUAD", bp), ease:Ease("OUT_BACK", bp))
+		self:SetSpriteAlpha(view.band, math.min(1, bp * 2) * (0.9 + 0.1 * math.sin(t * 2.4)))
+		local up = self:Window(t, 0.1, 0.5)
+		self:SetSpriteAlpha(view.burst, 0.6 * ease:Ease("OUT_QUAD", up))
+		self:SetScale(view.burst, 0.5 + 0.6 * ease:Ease("OUT_QUAD", up))
+		if isvalid(view.burst) and not active.reduced then view.burst.UITransformComponent.UIRotation = Vector3(0, 0, -t * 14) end
+		local rp = self:Window(t, 0.05, 0.4)
+		self:SetScale(view.ribbon, 1.9 - 0.9 * ease:Ease("OUT_BACK", rp))
+		self:SetGroupAlpha(view.ribbon, math.min(1, rp * 2.5))
+		self:SetGroupAlpha(view.subtitle, self:Window(t, 0.45, 0.3))
+		self:ApplyContent(view, active, t)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyContent(table view, table active, number t)
+		-- Board, bars with a counting percent, my breakdown, then the reward chips and the close hint.
+		local ease = _UIMotionRunnerSupportLogic
+		local board = self:Window(t, self.BoardAt, 0.3)
+		self:SetGroupAlpha(view.board, board)
+		self:SetScale(view.board, 0.94 + 0.06 * ease:Ease("OUT_BACK", board))
+		for _, row in ipairs(active.rows) do
+			self:SetGroupAlpha(row.entity, self:Window(t, row.at - 0.1, 0.2))
+			local shown = math.floor(row.bp * ease:Ease("OUT_QUAD", self:Window(t, row.at, self.BarSeconds)) + 0.5)
+			if isvalid(row.fill) then
+				local size = row.fill.UITransformComponent.RectSize
+				row.fill.UITransformComponent.RectSize = Vector2(self.BarWidth * shown / 10000, size.y)
+			end
+			if isvalid(row.percent) then row.percent.TextGUIRendererComponent.Text = self:Percent(shown) end
+		end
+		self:SetGroupAlpha(view.breakdown, self:Window(t, active.rewardAt - 0.3, 0.3))
+		self:SetGroupAlpha(view.rewardsGroup, self:Window(t, active.rewardAt - 0.15, 0.2))
+		local cp = self:Window(t, active.rewardAt, self.RewardPopSeconds)
+		if cp > 0 and not active.revealed then
+			active.revealed = true
+			if #active.rewards > 0 then _AudioCueLogic:Play("REWARD_ITEM_POP") end
+		end
+		local settled = t - (active.rewardAt + self.RewardPopSeconds)
+		for _, chip in ipairs(active.rewards) do
+			self:SetGroupAlpha(chip.entity, math.min(1, cp / 0.35))
+			self:SetScale(chip.body, 0.15 + 0.85 * ease:Ease("OUT_BACK", cp))
+			self:SetSpriteAlpha(chip.glow, settled < 0 and 0.9 * cp or (0.6 + 0.25 * math.sin(settled * 3.2 + chip.phase)))
+		end
+		local hint = t < active.interactiveAt and 0 or (0.6 + 0.4 * (0.5 + 0.5 * math.sin((t - active.interactiveAt) * 3)))
+		self:SetGroupAlpha(view.hint, hint)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Window(number t, number startAt, number seconds)
+		-- Normalised 0..1 progress of one timeline segment.
+		if seconds <= 0 then return t >= startAt and 1 or 0 end
+		return math.max(0, math.min(1, (t - startAt) / seconds))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Percent(integer bp)
+		-- Basis points to a one-decimal percentage.
+		return string.format("%.1f%%", (bp or 0) / 100)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearClones(table view)
+		-- Destroys spawned rows and chips, keeping the disabled templates.
+		if view == nil then return end
+		for _, pair in ipairs({ { view.rows, view.rowTemplate }, { view.rewards, view.rewardTemplate } }) do
+			local container, template = pair[1], pair[2]
+			if isvalid(container) then
+				for _, child in ipairs(container.Children:ToTable()) do
+					if isvalid(child) and child ~= template then _EntityService:Destroy(child) end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpriteAlpha(Entity target, number alpha)
+		-- Alpha-only write that keeps the authored tint.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		local c = target.SpriteGUIRendererComponent.Color
+		target.SpriteGUIRendererComponent.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetGroupAlpha(Entity target, number alpha)
+		-- Fades a whole block, outlines included.
+		if not isvalid(target) or target.CanvasGroupComponent == nil then return end
+		target.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, alpha))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScale(Entity target, number value)
+		-- Uniform UI scale around the entity pivot.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(value, value, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScaleXY(Entity target, number x, number y)
+		-- Non-uniform scale used by the light band's vertical opening.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(x, y, 1)
+	end
+end

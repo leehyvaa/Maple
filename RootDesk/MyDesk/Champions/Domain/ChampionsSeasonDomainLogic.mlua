@@ -393,10 +393,12 @@ script ChampionsSeasonDomainLogic extends Logic
 	method table BuildClientView(table season, string ownerToken)
 		-- Projects the complete privacy-safe client view for all configured leagues.
 		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local conditions = _AsyncSnapshotLogic:CopyValue(season.conditions)
+		if type(conditions) == "table" then conditions.periodSeed = nil end
 		local view = { schemaVersion = 6, seasonId = season.seasonId, state = season.state,
 			calendar = _ChampionsLeaguePolicyLogic:BuildEvent(nowUtcMs),
 			schedule = _AsyncSnapshotLogic:CopyValue(season.schedule),
-			conditions = _AsyncSnapshotLogic:CopyValue(season.conditions),
+			conditions = conditions,
 			leagues = { schemaVersion = 6 }, playerRegistration = { registered = false, league = "", rosterSize = 0, rosterMemberIds = {} } }
 		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
 		local roundCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_COUNT")

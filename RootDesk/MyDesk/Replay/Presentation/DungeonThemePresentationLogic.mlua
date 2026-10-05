@@ -1,7 +1,9 @@
 @Logic
 script DungeonThemePresentationLogic extends Logic
 
+	property table Context = nil
 	property table OriginalSprites = {}
+	property string ActiveThemeKey = ""
 	@ExecSpace("ClientOnly")
 	method void Paint(Entity entity, string ruid, Color tint)
 		-- Capture each authored renderer once so another replay cannot inherit this encounter's art.
@@ -30,7 +32,8 @@ script DungeonThemePresentationLogic extends Logic
 			end
 		end
 		self.OriginalSprites = {}
-		local lighting = _PlacementCombatPresenterLogic:Find("/GridSurface/ArenaViewport/ThemeLighting")
+		self.ActiveThemeKey = ""
+		local lighting = self:Find("/GridSurface/ArenaViewport/ThemeLighting")
 		if isvalid(lighting) then lighting.Enable = false end
 	end
 
@@ -44,23 +47,19 @@ script DungeonThemePresentationLogic extends Logic
 			or themeId == "CANYON" or themeId == "UNDERWATER" or themeId == "VOLCANO" or themeId == "GLACIER" then
 			return "DUN_LOW_" .. themeId
 		end
-		if replay.preparation == true or _ExpeditionPresentationUILogic.ReplayOwner == "MANUAL" then
-			local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
-			if view ~= nil and view.GetRun() ~= nil then return view.GetRun().dungeonId or "" end
-		end
+		if self.Context ~= nil then return self.Context.GetFallbackDungeonId() end
 		return ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyCombat(table replay)
-		-- Map artwork stays theme-specific; only an authoritative boss spawn can select boss lighting.
-		self:Reset()
+		-- Preparation and combat share their dungeon's floor; missing combat art keeps map artwork.
 		local dungeonId = self:ResolveDungeonId(replay)
-		if dungeonId == "" then return end
+		if dungeonId == "" then self:Reset(); return end
 		local theme = _ManualExplorationMapViewPolicyLogic:BuildTheme(dungeonId)
-		if theme == nil then return end
+		if theme == nil then self:Reset(); return end
 		local palette = _ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(dungeonId)
-		if palette == nil then return end
+		if palette == nil then self:Reset(); return end
 		local bossId = ""
 		for _, cue in ipairs(replay.cues or {}) do
 			if cue.type == "SPAWN" and cue.boss == true and cue.team == "MONSTER"
@@ -73,8 +72,17 @@ script DungeonThemePresentationLogic extends Logic
 				break
 			end
 		end
-		local find = function(suffix) return _PlacementCombatPresenterLogic:Find(suffix) end
-		self:Paint(find("/GridSurface/ArenaViewport/Background"), theme.backdropRuid or "", Color.white)
+		local backdropRuid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "COMBAT_BACKDROP")
+		if backdropRuid == "" then backdropRuid = theme.backdropRuid or "" end
+		local themeKey = dungeonId .. ":" .. backdropRuid .. ":" .. bossId
+		if self.ActiveThemeKey == themeKey then
+			log("DE-THEME COMBAT_RETAINED dungeon=" .. dungeonId .. " boss=" .. bossId)
+			return
+		end
+		self:Reset()
+		self.ActiveThemeKey = themeKey
+		local find = function(suffix) return self:Find(suffix) end
+		self:Paint(find("/GridSurface/ArenaViewport/Background"), backdropRuid, Color.white)
 		local p = palette.map
 		-- Existing inspection labels are dark: preserve a light, nearly opaque reading surface.
 		local panelColor = Color(0.84 + p.r * 0.16, 0.84 + p.g * 0.16, 0.84 + p.b * 0.16, 0.98)
@@ -88,12 +96,22 @@ script DungeonThemePresentationLogic extends Logic
 			self:Paint(lighting, "", Color(scene.r, scene.g, scene.b, bossId ~= "" and 0.22 or 0.10))
 		end
 		log("DE-THEME COMBAT_APPLIED dungeon=" .. dungeonId .. " palette=" .. tostring(palette.themeId)
-			.. " boss=" .. bossId .. " art=" .. tostring(theme.backdropRuid))
+			.. " boss=" .. bossId .. " art=" .. backdropRuid)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- No visual reference survives a new play session.
 		self:Reset()
+	end
+	@ExecSpace("ClientOnly")
+	method void Install(table context)
+		-- The board supplies only entity lookup and the accepted replay owner's fallback dungeon id.
+		self.Context = context
+	end
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- A missing context during world teardown leaves no visual to restore.
+		return self.Context ~= nil and self.Context.Find(suffix) or nil
 	end
 end

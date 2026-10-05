@@ -169,9 +169,36 @@ class TuningPolicyBoundaryRegression(unittest.TestCase):
             local added=_ExpeditionProgressionDomainLogic:ApplyLevelEnergy(resources,{changed=true,level=3,fromLevel=1},0)
             assert(added==50 and resources.energy.current==1000)
         """)
-        for key in ("ENERGY_PER_LEVEL","ENERGY_PURCHASE_MAX_BUNDLES"):
+        for key in ("ENERGY_PER_LEVEL","ENERGY_PURCHASE_MAX_BUNDLES","SCOUT_TICKET_FREE_PER_LEVEL","DIMENSION_CRYSTAL_FREE_PER_LEVEL"):
             bad=self.dataset("PlayerResourceRuleData",lambda rows:[r for r in rows if r["ruleId"]!=key])
             self.assertFalse(c.SupportLoadPlayerResourceRules(c,bad).ok)
+
+    def test_level_up_grants_free_scout_ticket_and_free_crystal_per_level(self):
+        self.h.load_class("ResourceEconomyCatalogSupportLogic", {"SupportLoadPlayerResourceRules", "IsNonNegativeInteger"})
+        c=self.lua.globals()._ResourceEconomyCatalogSupportLogic
+        result=c.SupportLoadPlayerResourceRules(c,self.dataset("PlayerResourceRuleData"))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.numberRules.SCOUT_TICKET_FREE_PER_LEVEL,1)
+        self.assertEqual(result.numberRules.DIMENSION_CRYSTAL_FREE_PER_LEVEL,1)
+        self.lua.globals()._ResourceEconomyCatalogLogic=self.lua.table_from({
+            "GetNumber":lambda _,key:result.numberRules[key]})
+        self.h.classes.pop("ExpeditionProgressionDomainLogic", None)
+        self.h.load_class("ExpeditionProgressionDomainLogic", {"LevelRewardPerLevel","ApplyLevelItems"})
+        self.lua.execute("""
+            local p=_ExpeditionProgressionDomainLogic
+            local reward=p:LevelRewardPerLevel()
+            assert(reward.energy==100 and reward.scout_ticket_free==1 and reward.dimension_crystal==1)
+            local resources={dataVersion=1,wallet={scout_ticket=4,scout_ticket_free=2,dimension_crystal=10},paidDimensionCrystal=6}
+            local granted=p:ApplyLevelItems(resources,{changed=true,level=4,fromLevel=2})
+            assert(granted.scout_ticket_free==2 and granted.dimension_crystal==2)
+            -- Free identities only: paid scout tickets and the paid crystal share stay untouched.
+            assert(resources.wallet.scout_ticket_free==4 and resources.wallet.scout_ticket==4)
+            assert(resources.wallet.dimension_crystal==12 and resources.paidDimensionCrystal==6)
+            assert(resources.dataVersion==2)
+            assert(next(p:ApplyLevelItems(resources,{changed=false,level=4,fromLevel=4}))==nil)
+            assert(next(p:ApplyLevelItems(resources,{changed=true,level=4,fromLevel=4}))==nil)
+            assert(resources.wallet.scout_ticket_free==4 and resources.dataVersion==2)
+        """)
 
     def test_unique_stage_feature_flags_preserve_previous_activation_stages(self):
         import json

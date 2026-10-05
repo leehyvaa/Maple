@@ -18,14 +18,23 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	property table Handlers = nil
 
+	property table ScoutWallet = {}
+	property boolean ScoutRestricted = false
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Declares the two hover anchors and wires them once their UI entities exist.
+		-- Declares crystal and scout ticket hover anchors once their UI entities exist.
+		self.ScoutWallet = {}
+		self.ScoutRestricted = false
 		self.Anchors = {
 			{ key = "HQ", hover = "/ui/HeadquartersUI/ScreenRoot/Window/CrystalHoverArea",
 				tooltip = "/ui/HeadquartersUI/ScreenRoot/Window/CrystalTooltip" },
 			{ key = "SHOP", hover = "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalChip/HoverArea",
-				tooltip = "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalTooltip" }
+				tooltip = "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalTooltip" },
+			{ key = "SCOUT_TICKET", itemId = "scout_ticket", hover = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutTicketChip/HoverArea",
+				tooltip = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutTicketChip/BalanceTooltip" },
+			{ key = "SCOUT_INSTANT", itemId = "promotion_speed_ticket", hover = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutInstantChip/HoverArea",
+				tooltip = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutInstantChip/BalanceTooltip" }
 		}
 		self.Handlers = {}
 		self:EnsureBound()
@@ -77,6 +86,43 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RememberScoutWallet(table wallet, table policy)
+		-- Keep the server-projected ticket split fresh even while a header tooltip is open.
+		self.ScoutRestricted = _RandomConsumablePresentationLogic:IsRestricted({paidRandomPolicy=policy})
+		self.ScoutWallet = {scout_ticket=(wallet or {}).scout_ticket or 0,
+			scout_ticket_free=(wallet or {}).scout_ticket_free or 0,
+			promotion_speed_ticket=(wallet or {}).promotion_speed_ticket or 0,
+			promotion_speed_ticket_free=(wallet or {}).promotion_speed_ticket_free or 0}
+		self:EnsureBound()
+		for _, anchor in ipairs(self.Anchors or {}) do
+			local hover = anchor.itemId ~= nil and _EntityService:GetEntityByPath(anchor.hover) or nil
+			if isvalid(hover) then hover.Enable = self.ScoutRestricted end
+			local tooltip = anchor.itemId ~= nil and _EntityService:GetEntityByPath(anchor.tooltip) or nil
+			if isvalid(tooltip) then
+				if not self.ScoutRestricted then tooltip.Enable = false
+				elseif tooltip.Enable then self:Show(anchor.tooltip) end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideScoutTooltips()
+		-- Closing or changing the facility page must not leave a tooltip visible on the next visit.
+		for _, anchor in ipairs(self.Anchors or {}) do
+			if anchor.itemId ~= nil then self:Hide(anchor.tooltip) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildTicketText(string itemId)
+		-- Reuse the crystal layout with item-neutral labels and retain each ticket's saved balances.
+		local counts = _PaidRandomConsumablePolicyLogic:Counts(self.ScoutWallet, itemId)
+		local paid = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.random.tooltip_paid"), "{n}", tostring(counts.paid)))
+		local free = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.random.tooltip_free"), "{n}", tostring(counts.free)))
+		return paid .. "\n" .. free
+	end
+
+	@ExecSpace("ClientOnly")
 	method string BuildText()
 		-- "Paid N / Free M" lines plus the spending-order hint.
 		local paid = math.min(self.PaidAmount, self.TotalAmount)
@@ -94,13 +140,22 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 			return
 		end
 		local body = tooltip:GetChildByName("Body")
+		local itemId = ""
+		for _, anchor in ipairs(self.Anchors or {}) do
+			if anchor.tooltip == tooltipPath then itemId = anchor.itemId or "" break end
+		end
+		if itemId ~= "" and not self.ScoutRestricted then
+			tooltip.Enable = false
+			return
+		end
 		if isvalid(body) and body.TextGUIRendererComponent ~= nil then
-			body.TextGUIRendererComponent.Text = self:BuildText()
+			body.TextGUIRendererComponent.Text = itemId ~= "" and self:BuildTicketText(itemId) or self:BuildText()
 		end
 		local hint = tooltip:GetChildByName("Hint")
 		if isvalid(hint) and hint.TextGUIRendererComponent ~= nil then
-			hint.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_hint")
+			hint.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(itemId ~= "" and "ui.scout.free_first" or "ui.crystal.tooltip_hint")
 		end
+		if itemId ~= "" then _UILogic:SetSiblingIndex(tooltip.Parent.UITransformComponent, 10000) end
 		tooltip.Enable = true
 		log("DE-UI CRYSTAL_TOOLTIP_SHOW paid=" .. tostring(math.min(self.PaidAmount, self.TotalAmount))
 			.. " total=" .. tostring(self.TotalAmount))

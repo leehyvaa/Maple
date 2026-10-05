@@ -12,8 +12,8 @@
 | `BASE_STAT_MIN` | 1 | 기본 스탯 최소값 |
 | `BASE_STAT_MAX` | 25 | 기본 스탯 최종 상한 |
 | `GENERATED_SINGLE_STAT_MAX` | 13 | 캐릭터 생성 시 단일 기본 스탯 상한 |
-| `LEVEL_MAX` | 10 | 캐릭터 최대 레벨 |
-| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차). 승급 1회당 스킬 슬롯 +1 |
+| `LEVEL_MAX` | 50 | 캐릭터 최대 레벨 (`LevelGrowthData` 최고 행). 승급 차수별 상한은 `PromotionProgressionData.levelCap` 10/20/30/40/50 |
+| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차). 승급 1회당 레벨 상한 +10, 스킬 슬롯 +1 |
 | `MAX_SKILL_SLOTS` | 5 | 최대 스킬 슬롯 수 (0차 1칸 → 4차 5칸) |
 | `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
 | `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
@@ -35,7 +35,7 @@
 | 1 | 2 | false | false | 패시브 전용 |
 | 2 | 3 | true | false | 액티브/패시브 겸용 |
 | 3 | 4 | false | false | 패시브 전용 |
-| 4 | 5 | true | true | 궁극 슬롯 (액티브/패시브 무관) |
+| 4 | 5 | true | true | 공용 슬롯: 궁극(`ULTIMATE` 등급, 액티브/패시브 무관)은 여기만 허용, 추가 보유 고유·전승·일반~전설 액티브/패시브도 장착 |
 
 ## 두 번째 스탯 가중치
 
@@ -77,14 +77,14 @@
 | `SCOUT_PREFERENCE_UNLOCK_LEVEL` | 7 |
 | `SCOUT_PREFERENCE_WEIGHT_LV7_9` | +20% 상대 가중치 |
 | `SCOUT_PREFERENCE_WEIGHT_LV10` | +35% 상대 가중치 |
-| `SCOUT_ABILITY_MIN` | 30 |
+| `SCOUT_ABILITY_MIN` | 34 |
 
-| 건물 레벨 | 60~69 | 70~79 | 80~84 | 85~89 | 90 |
-|-----------|------:|------:|------:|------:|---:|
-| Lv1~3 | 55% | 37% | 5.5% | 2.3% | 0.2% |
-| Lv4~6 | 48% | 42% | 7.0% | 2.7% | 0.3% |
-| Lv7~9 | 42% | 45% | 9.0% | 3.5% | 0.5% |
-| Lv10 | 38% | 47% | 10.5% | 4.0% | 0.5% |
+| 건물 레벨 | 60~69 | 70~79 | 80~84 | 85~90 |
+|-----------|------:|------:|------:|------:|
+| Lv1~3 | 55% | 37% | 5.5% | 2.5% |
+| Lv4~6 | 48% | 42% | 7.0% | 3.0% |
+| Lv7~9 | 42% | 45% | 9.0% | 4.0% |
+| Lv10 | 38% | 47% | 10.5% | 4.5% |
 ## 스킬/장비
 
 | 키 | 값 |
@@ -159,7 +159,12 @@
 | `FOREST_AMBUSH_BONUS` | +30% |
 | `TACTICAL_AMBUSH_HP_HEAL_BP` | 500 bp (5%) |
 | `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
-| `TACTICAL_REMOVE_TRACE_TURNS` | 3턴 (현재 노드) |
+| `REMOVE_TRACE` | 현재 노드에 연결된 자기 흔적 즉시 삭제 (양 끝 보관 기록, 먼 구간 보존) |
+| `TRACE_BASE_TICKS` | 30틱 |
+| `TRACE_MIN_TICKS` | 20틱 (테마 보정 전) |
+| `EXHAUSTED_TRACE_BONUS_TICKS` | +10틱 |
+| `TRACE_RECENT_TICKS` | 20틱 이하 선명, 21틱 이상 흐릿 |
+| `TRACE_LEGACY_TURN_TICKS` | 기존 행동·테마·스킬 선언 1단위 = 10틱 |
 | `WATCH_MAGIC_DAMAGE_REDUCTION` | 5% |
 | `STATUS_EFFECT_TYPES` | 기절/마나봉인/약화/취약/둔화 |
 | `STATUS_DEFENSE_MODE` | 지속시간 감소 |
@@ -421,7 +426,7 @@
 | `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 침략자 마법 피해감소 추가 (+12%p) |
 | `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 침략자 물리 관통 (+10%p) |
 | `DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP` | 1000 | 차원 침략자 마법 관통 (+10%p) |
-| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 1000 | 차원 침략자 최대 회피 상한 (10%p) |
+| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 3500 | 차원 침략자 최대 회피 상한 (35%) |
 | `DIMENSIONAL_BOSS_DODGE_BONUS_BP` | 500 | 차원 침략자 회피 보너스 (+5%p) |
 | `DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP` | 8000 | 차원 침략자 패턴 쿨다운 배율 (80%) |
 
@@ -429,7 +434,7 @@
 
 | 키 | 값 |
 |----|----|
-| `FOREST_TRACE_DURATION_BONUS` | +1턴 |
+| `FOREST_TRACE_DURATION_BONUS` | +10틱 |
 | `VOLCANO_HP_DAMAGE_PER_ACTION` | 최대 HP 3% |
 | `VOLCANO_REST_RECOVERY_RATE` | 25% |
 | `RUINS_MECHANIC_DIFFICULTY_MOD` | +15% |

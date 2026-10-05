@@ -181,6 +181,74 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             end
         ''')
 
+    def test_empty_published_read_is_missing_without_writing(self):
+        self.lua.execute(r'''
+            for _, variant in ipairs({'empty', 'nil', 'notfound'}) do
+                globalRaw = variant == 'nil' and nil or ''
+                if variant == 'nil' then globalRaw = nil end
+                globalReadCode = variant == 'notfound' and 1000002 or 0
+                local result = storage:LoadState(nil)
+                assert(not result.ok and result.code == 'MARKET_STORAGE_MISSING', variant)
+            end
+            assert(globalUpdates == 0 and archiveWrites == 0)
+        ''')
+
+    def test_empty_initialization_keeps_conditional_write_and_winner(self):
+        self.lua.execute(r'''
+            globalRaw = ''
+            local initial = market:CreateState()
+            local result = storage:LoadState(initial)
+            assert(result.ok and globalUpdates == 1 and result.token == globalRaw)
+            globalRaw = ''
+            local winner = market:CreateState(); winner.version = 27
+            globalStorage.UpdateAndWait = function(_, key, expected, replacement)
+                assert(expected == '')
+                globalRaw = _HttpService:JSONEncode(winner)
+                return 2000000, globalRaw
+            end
+            result = storage:LoadState(initial)
+            assert(result.ok and result.state.version == 27, 'must reload the competing writer')
+        ''')
+
+    def test_read_failures_and_nonempty_corruption_do_not_become_missing(self):
+        self.lua.execute(r'''
+            for _, code in ipairs({1000004, 1000005, 1000006}) do
+                globalReadCode = code; globalRaw = ''
+                assert(storage:LoadState(market:CreateState()).code == 'MARKET_STORAGE_LOAD_'..code)
+            end
+            globalReadCode = 0; globalRaw = '{broken-json'
+            assert(storage:LoadState(market:CreateState()).code == 'MARKET_STORAGE_INVALID')
+            assert(globalUpdates == 0, 'failed reads and corrupt data must not be overwritten')
+        ''')
+
+    def test_reset_backup_archives_empty_market_and_requires_matching_ack(self):
+        self.h.load_class('OperatorAccountResetLogic', {'Backup', 'BackupMode', 'MarketBackupRows'})
+        self.h.load_class('OperatorAccountResetScopeLogic', {'ScopeSet'})
+        self.lua.execute(r'''
+            globalRaw = ''
+            local sent, ackMatches = nil, true
+            _PersistenceDomainRegistryLogic = {GetDescriptors=function() return {} end}
+            _UtcSchedulePolicyLogic = {NowUtcMs=function() return 1000 end}
+            _LiveOpsTransportStorageLogic = {
+                Configuration=function() return {enabled=true} end,
+                Request=function(_, route, doc)
+                    assert(route == 'ingest'); sent = doc
+                    return {ok=true, ackId=ackMatches and doc.backupId or 'wrong-copy'}
+                end,
+            }
+            local job = {id='empty-market-reset', actorProfileCode='operator', shared={},
+                plan={scopes={'MARKET'}, resetEpoch=1}}
+            local result = _OperatorAccountResetLogic:Backup(owner, job)
+            assert(result.ok and sent.shared.marketMissing == true and sent.shared.market == nil)
+            assert(sent.kind == 'DE_ACCOUNT_RESET_BACKUP' and sent.environment == 'PUBLISHED')
+            assert(globalUpdates == 0, 'backup must not create or overwrite market data')
+            ackMatches = false
+            assert(_OperatorAccountResetLogic:Backup(owner, job).code == 'BACKUP_DEFERRED')
+            sent = nil; globalReadCode = 1000005
+            assert(_OperatorAccountResetLogic:Backup(owner, job).code == 'MARKET_STORAGE_LOAD_1000005')
+            assert(sent == nil, 'failed market read must stop before upload')
+        ''')
+
     def test_outbox_enqueue_and_ack_are_targeted_and_idempotent(self):
         self.lua.execute(r'''
             local first = enqueue('listing:a', 'enqueue:a')
@@ -355,6 +423,27 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             local state=globalState()
             assert(state.listings['listing:deadline'].currentBid==0)
             assert(state.bidOperations['bid-op-deadline'].code=='AUCTION_CLOSED')
+        ''')
+
+    def test_storage_read_crossing_deadline_cannot_accept_late_bid(self):
+        self.seed_bid_listing()
+        self.lua.execute(r'''
+            local originalGet = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function(self, key)
+                local code, raw = originalGet(self, key)
+                if key == storage.StateKey then DateTime.UtcNow.Elapsed = bidDeadline end
+                return code, raw
+            end
+            DateTime.UtcNow.Elapsed = bidDeadline - 1
+            local fingerprint = _HttpService:JSONEncode({'bidder', 'listing:deadline', 10})
+            local result = app:ExecuteMarketCommand('BID', {listingId='listing:deadline',
+                bidderProfileCode='bidder', bidderExpeditionName='Bidder', amount=10,
+                expectedDebit=10, operationId='bid-op-read-delay', fingerprint=fingerprint,
+                expectedMarketVersion=1})
+            assert(not result.ok and result.code == 'AUCTION_CLOSED' and result.bidRecorded)
+            local state = globalState()
+            assert(state.listings['listing:deadline'].currentBid == 0)
+            assert(state.bidOperations['bid-op-read-delay'].code == 'AUCTION_CLOSED')
         ''')
 
 

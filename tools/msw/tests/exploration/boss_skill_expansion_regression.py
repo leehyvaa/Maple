@@ -47,15 +47,15 @@ class BossEffects(unittest.TestCase):
 
     def test_hidden_healing_mana_and_debuff_values(self):
         self.h.lua.execute('''
-            fresh();a.hp=500;cast('boss_hidden_stumpy__sap_barrier');assert(a.hp==500);assert(a.shieldStacks[1].amount==80 and a.shieldStacks[1].expireTick==41)
-            fresh();cast('boss_hidden_faust__seal_bolt');assert(b.naturalManaRateBp==-1500)
+            fresh();a.hp=500;cast('boss_hidden_stumpy__sap_barrier');assert(a.hp==500);assert(a.shieldStacks[1].amount==43 and a.shieldStacks[1].expireTick==41) -- hpBp 439 of 1000
+            fresh();cast('boss_hidden_faust__seal_bolt');assert(b.naturalManaRateBp==-1508)
             advance(31);assert(b.naturalManaRateBp==0)
             fresh();cast('boss_hidden_faust__curse_mark');local hp=b.hp
             _MonsterSkillV2CombatLogic:Heal({source=b,units=units,cues=cues,tick=2},b,50)
-            assert(b.hp-hp==40,'20% healing reduction')
+            assert(b.hp-hp==35,'29.76% healing reduction')
             advance(41);assert(b.v2HealingReductionBp==0)
             fresh();cast('boss_dimensional_snow__war_roar')
-            assert(a.attack==130 and a.naturalManaRateBp==3000)
+            assert(math.abs(a.attack-135.15)<1e-9 and a.naturalManaRateBp==3515)
             advance(41);assert(a.attack==100 and a.naturalManaRateBp==0)
         ''')
 
@@ -84,28 +84,32 @@ class BossEffects(unittest.TestCase):
     def test_top_boss_pulse_damage_timing_and_source_death(self):
         self.h.lua.execute('''
             fresh();b.hp=5000;b.maxHp=5000;cast('boss_dimensional_ruins__death_pulse')
-            assert(b.hp==4880);advance(10);assert(b.hp==4880)
-            advance(11);assert(b.hp==4760);advance(21);assert(b.hp==4640)
-            advance(31);assert(b.hp==4520 and #a.v2Jobs==0)
+            assert(b.hp==4995);advance(10);assert(b.hp==4995)
+            advance(11);assert(b.hp==4955);advance(21);assert(b.hp==4915)
+            advance(31);assert(b.hp==4875 and #a.v2Jobs==0)
             fresh();b.hp=5000;b.maxHp=5000;cast('boss_dimensional_ruins__death_pulse')
             a.hp=0;a.alive=false;advance(11);advance(21);advance(31)
-            assert(b.hp==4880 and #a.v2Jobs==0)
+            assert(b.hp==4995 and #a.v2Jobs==0)
         ''')
 
     def test_top_boss_bomb_and_defense_penetration(self):
         self.h.lua.execute('''
             fresh();b.hp=5000;b.maxHp=5000;cast('boss_dimensional_ruins__world_sunder')
-            assert(b.hp==4750);advance(25);assert(b.hp==4750)
-            advance(26);assert(b.hp==4500 and #a.v2Jobs==0)
+            assert(b.hp==4965);advance(25);assert(b.hp==4965)
+            advance(26);assert(b.hp==4897 and #a.v2Jobs==0)
             fresh();b.physicalReductionBp=5000;cast('boss_dimensional_ruins__zero_cut')
-            assert(b.hp==706,b.hp)
+            assert(b.hp==895,b.hp)
         ''')
 
     def test_catalog_ownership_and_group_completeness(self):
         self.h.lua.execute('''
             local ids=_MonsterSkillCatalogLogic:GetMonsterIds('boss_dimensional_ruins')
-            assert(#ids==5 and ids[1]=='skill_monster_boss_dimensional_ruins__dimension_extinction')
-            for i=1,5 do assert(_MonsterSkillCatalogLogic:Get(ids[i]).parameters.bossSkillOrder==i) end
+            assert(#ids==5 and ids[1]=='skill_monster_boss_dimensional_ruins__death_pulse')
+            local grades={'COMMON','RARE','EPIC','LEGENDARY','ULTIMATE'}
+            for i=1,5 do
+                local rule=_MonsterSkillCatalogLogic:Get(ids[i])
+                assert(rule.parameters.bossSkillOrder==i and rule.grade==grades[i],ids[i])
+            end
             assert(_MonsterSkillCatalogLogic:BelongsToMonster(ids[2],'boss_dimensional_ruins'))
             assert(not _MonsterSkillCatalogLogic:BelongsToMonster(ids[2],'boss_mix_golem'))
             assert(not _MonsterSkillCatalogLogic:BelongsToMonster(ids[2]..'_forged','boss_dimensional_ruins'))
@@ -160,13 +164,10 @@ class BossDataContracts(unittest.TestCase):
             self.assertEqual(len(rows),5)
             self.assertIn(monster,monsters)
             self.assertIn(monster,visuals)
-            grades=[r['grade'] for r in rows]
-            if monster.startswith('boss_hidden_'):
-                self.assertEqual((grades.count('RARE'),grades.count('EPIC')),(3,2))
-            elif monster in ['boss_dimensional_lava','boss_dimensional_ruins']:
-                self.assertEqual(grades,['LEGENDARY']*5)
-            else:
-                self.assertEqual((grades.count('EPIC'),grades.count('LEGENDARY')),(3,2))
+            # 2026-10-03: every hidden/dimensional boss owns exactly one skill per grade, slot N = grade N.
+            by_slot=sorted(rows,key=lambda r:r['parameters']['bossSkillOrder'])
+            self.assertEqual([r['parameters']['bossSkillOrder'] for r in by_slot],[1,2,3,4,5])
+            self.assertEqual([r['grade'] for r in by_slot],['COMMON','RARE','EPIC','LEGENDARY','ULTIMATE'])
         for suffix,name in zip(['forest','snow','lava','ruins'],['스우','데미안','루시드','윌']):
             self.assertEqual({r['monsterName'] for r in ADDITIONS if r['monsterId']=='boss_dimensional_'+suffix},{name})
         self.assertEqual(json.loads(monsters['boss_hidden_griffey']['basicAttackJson'])['element'],'wind')
@@ -221,6 +222,35 @@ class BossBattleLoop(unittest.TestCase):
                 return _HttpService:JSONEncode({hp=first.hp,targetHp=second.hp,cursor=first.bossSkillCursor,
                     rng=rng.drawIndex,cues=cues})
             end
+        ''')
+
+    def test_hidden_boss_tier_loadout_does_not_require_representative_skill(self):
+        self.h.lua.execute('''
+            for _, monster in ipairs({'boss_hidden_stumpy', 'boss_hidden_faust',
+                'boss_hidden_snow_witch', 'boss_hidden_manon', 'boss_hidden_griffey'}) do
+                local ids = _MonsterSkillCatalogLogic:GetMonsterIds(monster)
+                assert(#ids == 5 and _MonsterSkillCatalogLogic:Get('skill_monster_' .. monster) == nil)
+                local loadout = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                    monsterId=monster, bookSkillId='skill_monster_' .. monster,
+                    bossSkillIds=ids, modifiers={}})
+                assert(loadout ~= nil and #loadout.skills == 5 and loadout.skill.id == ids[1], monster)
+            end
+            local normal = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='boss_mix_golem', bookSkillId='skill_monster_boss_mix_golem', modifiers={}})
+            assert(normal ~= nil and #normal.skills == 1)
+            local dimensionalId = 'boss_dimensional_forest'
+            local dimensional = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId=dimensionalId, bookSkillId='skill_monster_' .. dimensionalId,
+                bossSkillIds=_MonsterSkillCatalogLogic:GetMonsterIds(dimensionalId), modifiers={}})
+            assert(dimensional ~= nil and #dimensional.skills == 5)
+            local forged = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='boss_hidden_stumpy', bookSkillId='skill_monster_boss_hidden_faust',
+                bossSkillIds=_MonsterSkillCatalogLogic:GetMonsterIds('boss_hidden_stumpy')})
+            assert(forged == nil)
+            local foreignTier = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='boss_hidden_stumpy', bookSkillId='skill_monster_boss_hidden_stumpy',
+                bossSkillIds=_MonsterSkillCatalogLogic:GetMonsterIds('boss_hidden_faust')})
+            assert(foreignTier == nil)
         ''')
 
     def test_all_nine_bosses_cast_all_five_additions_deterministically(self):

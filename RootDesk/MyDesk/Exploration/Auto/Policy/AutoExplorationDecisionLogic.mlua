@@ -94,7 +94,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- party cannot win back, so the rival met here would keep the party away until exhaustion.
 		local previousObserver = run.legalPathParty
 		run.legalPathParty = party
-		local forced = self:GetForcedSurvivalTarget(run, party)
+		local forced = self:GetForcedShelterTarget(run, party)
 		run.legalPathParty = previousObserver
 		local shelterHeld = forced.forced == true and forced.target ~= nil and forced.target.nodeId == party.nodeId
 		return { schemaVersion = 1,
@@ -579,6 +579,16 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetForcedSurvivalTarget(table run, table party)
 		-- Applies validated forced-survival thresholds before any utility score is considered.
+		local urgent = self:GetForcedSurvivalPrelude(run, party)
+		if urgent ~= nil then return urgent end
+		local recovery = party.lastCombatDefeat ~= nil and self:BtDefeatRecovery(run, party) or nil
+		if recovery ~= nil then return { forced = false, reason = recovery.reason, recoveryChoice = recovery } end
+		return self:GetForcedShelterTarget(run, party)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetForcedSurvivalPrelude(table run, table party)
+		-- Resolves urgent escape conditions without evaluating rival encounter choices.
 		local nearestExit = self:FindShelterRoute(run, party, false)
 		if _AutoExplorationPathfindingLogic:HasHeavyInjury(party) and nearestExit.ok and nearestExit.usable then
 			return { forced = true, reason = "HEAVY_INJURY_ESCAPE", target = nearestExit }
@@ -598,8 +608,14 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 			return { forced = true, reason = "NO_SURVIVAL_ROUTE", rout = true }
 		end
-		local recovery = party.lastCombatDefeat ~= nil and self:BtDefeatRecovery(run, party) or nil
-		if recovery ~= nil then return { forced = false, reason = recovery.reason, recoveryChoice = recovery } end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetForcedShelterTarget(table run, table party)
+		-- Observes shelter/camp needs without re-entering defeat encounter decisions.
+		local urgent = self:GetForcedSurvivalPrelude(run, party)
+		if urgent ~= nil then return urgent end
 		local camp = self:GetCampRecoveryDecision(run, party)
 		if camp ~= nil then
 			return camp

@@ -6,6 +6,99 @@ script MonsterSkillCatalogLogic extends Logic
 	-- monsterId -> ordered tier skill ids (skill_monster_<monsterId>_g<grade>) for hidden/dimensional bosses.
 	property table TierSkills = nil
 	property table LegacyIds = nil
+	property table MasteryReferenceDescriptions = nil
+
+	@ExecSpace("ServerOnly")
+	method string PreviewNumber(number value)
+		-- Match basis-point precision while keeping player-facing decimal text compact.
+		local rounded = _FixedPointMathLogic:RoundHalfUp(value*100)/100
+		local text = string.format("%.2f",rounded)
+		local trimmed = string.gsub(text,"0+$","")
+		local compact = string.gsub(trimmed,"%.$","")
+		return compact
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CollectPreviewPercentChanges(table original, table scaled, integer coefficientDivisor, table changes)
+		-- Compare the combat result, rather than applying a blanket multiplier to prose or fixed timings.
+		for key,value in pairs(original) do
+			local nextValue = scaled[key]
+			if type(value) == "table" and type(nextValue) == "table" then
+				self:CollectPreviewPercentChanges(value,nextValue,coefficientDivisor,changes)
+			elseif type(value) == "number" and type(nextValue) == "number" and value ~= nextValue then
+				local field = tostring(key)
+				if field == "bp" or string.sub(field,-2) == "Bp" then
+					local divisor = field == "coefficientBp" and coefficientDivisor or 1
+					table.insert(changes,{before=math.abs(value)/100/divisor,after=math.abs(nextValue)/100/divisor})
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMasteryPreview(table rule, integer level)
+		-- Detached preview uses exactly the active/passive scaler and cooldown rounding used in combat.
+		local original = rule.parameters
+		local scaled = nil
+		if rule.kind == "PASSIVE" then
+			scaled = _SkillMasteryScalingLogic:ScaleMonsterPassive({op="MONSTER_PASSIVE",parameters=original},level).parameters
+		else
+			scaled = _SkillMasteryScalingLogic:ScaleNode({kind="MONSTER_STRIKE",parameters=original},
+				_SkillMasteryScalingLogic:GetPowerBp(level),_SkillMasteryScalingLogic:GetSensitiveBp(level)).parameters
+		end
+		-- These seven authored descriptions give each hit's share, rather than the total coefficient.
+		local perHit = {skill_monster_invader_g1_raider=true,skill_monster_boss_crimson_balrog=true,
+			skill_monster_mon_drake=true,skill_monster_mon_lupin=true,skill_monster_mon_ruins_samiho_elite=true,
+			skill_monster_mon_yeti_pepe=true,skill_monster_mon_jr_yeti=true}
+		local changes = {}
+		self:CollectPreviewPercentChanges(original.v2 or original,scaled.v2 or scaled,
+			perHit[rule.id or rule.skillId] and math.max(1,original.hits or 1) or 1,changes)
+		local text = string.gsub(rule.description or "","(%d+%.?%d*)%%",function(numberText)
+			local value = tonumber(numberText)
+			local replacement = nil
+			for _,change in ipairs(changes) do
+				-- Source prose rounds/truncates to two decimals; exact output remains combat-owned.
+				if math.abs(value-change.before) < 0.011 then
+					if replacement ~= nil and math.abs(replacement-change.after) > 0.011 then
+						error("Ambiguous mastery description percentage: " .. tostring(rule.id))
+					end
+					replacement = change.after
+				end
+			end
+			return (replacement ~= nil and self:PreviewNumber(replacement) or numberText) .. "%"
+		end)
+		local cooldown = 0
+		if level > 1 then
+			-- Authored balancing notes are not an executable stat and would contradict the grown coefficient.
+			text = string.gsub(text,"최종 기본 계수 %d+%.?%d*%%%.?%s*","")
+		end
+		if rule.kind == "ACTIVE" then
+			local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+			local secondMs = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
+			local ticks = math.max(1,math.ceil((rule.cooldown_sec or original.cooldownSec or 0)*secondMs/stepMs))
+			cooldown = _SkillMasteryScalingLogic:ScaleCooldownTicks(ticks,_SkillMasteryScalingLogic:GetSensitiveBp(level))*stepMs/secondMs
+		end
+		local mentions = 0
+		text,mentions = string.gsub(text,"재사용 (%d+%.?%d*)초",function()
+			return "재사용 " .. self:PreviewNumber(cooldown) .. "초"
+		end)
+		return {description=text,level=level,cooldownSec=cooldown,cooldownInDescription=mentions>0}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMasteryReferenceDescriptions()
+		-- Cache the immutable public Lv10 preview once; no per-hover RPC or private dataset read on clients.
+		if self.MasteryReferenceDescriptions ~= nil then return self.MasteryReferenceDescriptions end
+		if not self:EnsureLoaded() then return {} end
+		local descriptions = {}
+		for _,id in ipairs(self.Order or {}) do
+			local rule = self:Get(id)
+			if rule ~= nil then descriptions[rule.id] = self:BuildMasteryPreview(rule,10) end
+		end
+		self.MasteryReferenceDescriptions = descriptions
+		log("DE-MONSTER-SKILL MASTERY_PREVIEW_READY level=10 count=" .. tostring(#(self.Order or {})))
+		return descriptions
+	end
 
 	method boolean ValidateV2(table rule)
 		-- Compatibility entry point for the shared generated field contract.
@@ -54,6 +147,8 @@ script MonsterSkillCatalogLogic extends Logic
 			local skillType = p.skillType or (kind == "PASSIVE" and "PASSIVE" or grade == "ULTIMATE" and "ULTIMATE" or "ACTIVE")
 			if skillType ~= "ACTIVE" and skillType ~= "PASSIVE" and skillType ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 			if (skillType == "PASSIVE") ~= (kind == "PASSIVE") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
+			-- Ultimate is grade-owned: an active skill is ULTIMATE type exactly when its grade is ULTIMATE.
+			if kind == "ACTIVE" and (skillType == "ULTIMATE") ~= (grade == "ULTIMATE") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=kind reason=KIND_INVALID") return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
 				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=grade reason=GRADE_INVALID") return false end

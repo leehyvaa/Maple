@@ -61,6 +61,11 @@ class OperatorFormPayloadTests(unittest.TestCase):
                     assert(user == "operator")
                     return allowed and not deniedCapabilities[cap]
                 end,
+                ResolveCapability = function(_, user, cap)
+                    local capabilities={}
+                    for _, row in ipairs(commandRows) do capabilities[row.requiredCapability]=not deniedCapabilities[row.requiredCapability] end
+                    return {ok=allowed and not deniedCapabilities[cap],code='FORBIDDEN',entry={capabilities=capabilities}}
+                end,
             }
             _OperatorAuditStorageLogic = { Record = function(_, user, action, target)
                 table.insert(auditEvents, { action = action, target = target })

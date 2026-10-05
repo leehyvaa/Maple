@@ -370,6 +370,65 @@ class CrossInstanceChampions(unittest.TestCase):
             assert(_SharedEndgameStorageLogic:LoadSeasonRecord('TEST').ok)
         ''')
 
+    def test_client_conditions_hide_seed_without_changing_authoritative_season(self):
+        h = world(self.db, 1)
+        h.lua.execute(r'''
+            local season=_ChampionsLeagueLogic:CreateSeasonState('TEST')
+            local seed=season.conditions.periodSeed
+            assert(type(seed)=='number' and seed>0)
+            local view=_ChampionsLeagueLogic:BuildClientView(season,'U1')
+            assert(view.conditions.periodSeed==nil)
+            assert(view.conditions.mutationId==season.conditions.mutationId)
+            assert(view.conditions.terrainId==season.conditions.terrainId)
+            assert(season.conditions.periodSeed==seed)
+            assert(_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',season).ok)
+            local response=_EndgameApplicationLogic:GetSeason(owner)
+            assert(response.ok and response.season.conditions.periodSeed==nil)
+            local saved=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST')
+            assert(saved.ok and saved.season.conditions.periodSeed==seed)
+        ''')
+
+    def test_mutation_responses_hide_rival_plans_without_erasing_committed_match(self):
+        worlds = [world(self.db, i) for i in range(1, 7)]
+        for h in worlds:
+            h.lua.execute("local r=_EndgameApplicationLogic:PersistSeasonRegistration('TEST',registration(actorId),'register-'..actorId,1000);assert(r.ok,r.code)")
+        for h in worlds:
+            h.lua.execute("DateTime.UtcNow.Elapsed=3000;local r=_EndgameApplicationLogic:JoinChampionsQueue(owner,'join-'..actorId);assert(r.ok,r.code);assert(r.match==nil and r.pendingRound==nil)")
+        for h in worlds:
+            h.lua.execute("local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');match=_ChampionsMatchDomainLogic:FindActiveMatch(loaded.season,actorId);assert(match)")
+        worlds[5].lua.execute("local r=_EndgameApplicationLogic:JoinChampionsQueue(owner,'join-U6');assert(r.ok and r.duplicate and r.match==nil and r.pendingRound==nil)")
+        # U2 commits first; U1 rejoining before submission must not see U2's frozen plan.
+        worlds[1].lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'plan-U2');assert(r.ok and r.season.playerMatch.submitted and r.match==nil and r.pendingRound==nil)")
+        worlds[0].lua.execute(r'''
+            local r=_EndgameApplicationLogic:JoinChampionsQueue(owner,'rejoin-U1')
+            assert(r.ok and r.duplicate and r.season.playerMatch.active and not r.season.playerMatch.submitted)
+            assert(r.match==nil and r.pendingRound==nil and r.season.playerMatch.plans==nil)
+            local saved=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST')
+            local authoritative=_ChampionsMatchDomainLogic:FindActiveMatch(saved.season,actorId)
+            assert(authoritative.plans.U2 and authoritative.plans.U2.strategyId=='BOSS')
+            assert(authoritative.plans.U1==nil)
+            local bad=_EndgameApplicationLogic:SubmitChampionsRound(owner,'{}','bad-U1')
+            assert(not bad.ok and bad.match==nil and bad.pendingRound==nil)
+            local submitted=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'plan-U1')
+            assert(submitted.ok and submitted.season.playerMatch.submitted)
+            assert(submitted.match==nil and submitted.pendingRound==nil)
+            local duplicate=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'plan-U1')
+            assert(duplicate.ok and duplicate.duplicate and duplicate.alreadySubmitted)
+            assert(duplicate.match==nil and duplicate.pendingRound==nil)
+        ''')
+        for h in worlds[2:]:
+            h.lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'plan-'..actorId);assert(r.ok,r.code);assert(r.match==nil and r.pendingRound==nil)")
+        restarted = world(self.db, 1)
+        restarted.lua.execute(r'''
+            local view=_EndgameApplicationLogic:GetSeason(owner)
+            assert(view.ok and view.match==nil and view.season.playerMatch.plans==nil)
+            assert(view.season.conditions.periodSeed==nil)
+            assert(view.championshipJob and view.championshipJob.result and view.championshipJob.result.replay)
+            local saved=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST')
+            local authoritative=_ChampionsMatchDomainLogic:FindActiveMatch(saved.season,actorId)
+            assert(authoritative.roundIndex==2 and authoritative.plans.U1==nil)
+        ''')
+
     def test_six_worlds_match_submit_and_reload_results_with_cas_conflict(self):
         worlds = [world(self.db, i) for i in range(1, 7)]
         for h in worlds:

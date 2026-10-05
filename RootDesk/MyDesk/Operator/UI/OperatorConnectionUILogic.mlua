@@ -1,0 +1,143 @@
+@Logic
+script OperatorConnectionUILogic extends Logic
+	property string Root = "PageHost/ConnectionPage/"
+	property boolean Visible = false
+	property boolean Authorized = false
+	property string RequestId = ""
+	property number RequestAge = 0
+	property table Handlers = {}
+
+	@ExecSpace("ClientOnly")
+	method string C(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.connection." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetVisible(boolean visible)
+		self.Visible = visible
+		if not visible then
+			_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
+			self.RequestId = "" self.RequestAge = 0 self.Authorized = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		self:SetVisible(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Enter()
+		if next(self.Handlers) == nil then
+			for _, verb in ipairs({ "SAVE", "CHECK", "STATUS" }) do
+				local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. verb)
+				local captured = verb
+				self.Handlers[verb] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:Request(captured) end) }
+			end
+		end
+		self.Visible = true self.Authorized = false self.RequestId = ""
+		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageTitle", self:C("title"))
+		_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", self:C("breadcrumb"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", self:C("page_hint"))
+		for name, key in pairs({ Purpose = "purpose", TokenLabel = "token_label", Hint = "hint", SAVE = "save", CHECK = "check", STATUS = "status" }) do
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. name, self:C(key))
+		end
+		self:RenderButtons()
+		self:Request("STATUS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderButtons()
+		for _, verb in ipairs({ "SAVE", "CHECK", "STATUS" }) do
+			local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. verb)
+			if isvalid(entity) then entity.ButtonComponent.Enable = self.RequestId == "" and (verb == "STATUS" or self.Authorized) end
+		end
+		local token = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. "Token")
+		if isvalid(token) then
+			-- Keep the input's border visible while authorization is pending or denied.
+			token.Enable = true
+			token.TextGUIRendererInputComponent.Enable = self.Authorized and self.RequestId == ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Request(string verb)
+		if not self.Visible or self.RequestId ~= "" or (verb ~= "STATUS" and not self.Authorized) then return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		local token = verb == "SAVE" and _OperatorWorkspaceViewSupportLogic:Input(self.Root .. "Token") or ""
+		-- Clear immediately; neither navigation history nor retry state retains credentials.
+		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
+		self.RequestId = "connection-" .. _UtilLogic:NewGuid()
+		self.RequestAge = 0
+		self:RenderButtons()
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:C("checking"))
+		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge,
+			_HttpService:JSONEncode({ actionId = "opsconnection", fields = { verb = verb, token = token } }), self.RequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Message(string code)
+		local messages = {
+			CONNECTION_CONFIGURED = self:C("CONNECTION_CONFIGURED"),
+			CONNECTION_NOT_CONFIGURED = self:C("CONNECTION_NOT_CONFIGURED"),
+			CONNECTION_SAVED = self:C("CONNECTION_SAVED"),
+			CONNECTION_VERIFIED = self:C("CONNECTION_VERIFIED"),
+			CONNECTION_TOKEN_REQUIRED = self:C("CONNECTION_TOKEN_REQUIRED"),
+			CONNECTION_CHECK_FAILED = self:C("CONNECTION_CHECK_FAILED"),
+			CONNECTION_STORAGE_READ_FAILED = self:C("CONNECTION_STORAGE_READ_FAILED"),
+			CONNECTION_AUDIT_FAILED = self:C("CONNECTION_AUDIT_FAILED"),
+			CONNECTION_SAVE_UNCONFIRMED = self:C("CONNECTION_SAVE_UNCONFIRMED"),
+			OPERATOR_FORBIDDEN = self:C("OPERATOR_FORBIDDEN"),
+			OPERATOR_AUTH_UNAVAILABLE = self:C("OPERATOR_AUTH_UNAVAILABLE"),
+			FEATURE_DISABLED = self:C("FEATURE_DISABLED"),
+			RATE_LIMITED = self:C("RATE_LIMITED"), CONNECTION_BUSY = self:C("CONNECTION_BUSY") }
+		return messages[code] or self:C("unknown")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnConnectionResult(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ExecuteOperatorForm" or self.RequestId == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
+		self.RequestId = "" self.RequestAge = 0
+		if not self.Visible then return end
+		if envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" or envelope.code == "OPERATOR_AUTH_UNAVAILABLE" then self.Authorized = false end
+		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if payload ~= nil then
+				if envelope.ok then self.Authorized = true end
+				if payload.environment == "PUBLISHED" or payload.environment == "MAKER" then
+					local label = payload.environment == "PUBLISHED" and self:C("published") or self:C("maker")
+					_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Environment", self:C("environment") .. label)
+				end
+				if type(payload.origin) == "string" then
+					_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Origin", self:C("origin") .. payload.origin)
+				end
+			end
+		end
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:Message(envelope.code))
+		self:RenderButtons()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.RequestId == "" then return end
+		self.RequestAge += math.max(0, delta)
+		if self.RequestAge < 60 then return end
+		self.RequestId = ""
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:C("timeout"))
+		self:RenderButtons()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:ResetSession()
+		for _, binding in pairs(self.Handlers) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Handlers = {}
+	end
+end

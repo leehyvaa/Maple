@@ -210,6 +210,9 @@ class PowerHost:
             local rightUnits = _HeadlessCombatUnitTargetLogic:BuildUnits(rightSquad, encounter)
             for i, unit in ipairs(rightUnits) do
                 unit.id, unit.team, unit.stableIndex = "R0" .. tostring(i), "MONSTER", powerTeamSize+i
+                -- These are character opponents, matching authored rival units.
+                -- Monster-only EXECUTE/INTERRUPT must not treat them as mobs.
+                unit.isRivalCharacter = true
                 table.insert(state.units, unit)
             end
             _PlacementCombatGridLogic:InitializeUnits(state.units, leftSquad)

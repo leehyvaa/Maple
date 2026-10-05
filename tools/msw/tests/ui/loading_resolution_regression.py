@@ -61,8 +61,9 @@ class GlobalOverlayOrderRegression(unittest.TestCase):
             notice.PopupRoot=popup;notice.MessageEntity={TextGUIRendererComponent={Text=''}}
             notice.OkEntity={ButtonComponent={},UITransformComponent={}}
             notice.CancelEntity={ButtonComponent={},UITransformComponent={}}
-            notice.OkAuthoredPosition=Vector2(20,-20);notice.CancelAuthoredPosition=Vector2(-20,-20)
             notice.NoticeQueue={};notice.RenderReceipt=function()end
+            -- Text measurement is a native port; overlay ordering is what this test owns.
+            notice.ApplyLayout=function()end
             _UIMotionLogic={Show=function(_,target) ordered();target.Enable=true end}
             _UILogic:SetSiblingIndex(later.UITransformComponent,#children)
             notice:PresentNotice({message='notice'})
@@ -278,6 +279,7 @@ class LoadingResolutionRegression(unittest.TestCase):
             'AdvanceInitialLoadingLayout', 'StopLoadingLayout'})
         self.lua = self.h.lua
         self.lua.execute('''
+            _BGMStateLogic={SetLoadingMode=function()end}
             function DataRef(id) return {DataId=id} end
             function Vector2(x,y) return {x=x,y=y} end
             PreloadResultStatus={Success=1,Failure=2}
@@ -326,6 +328,69 @@ class LoadingResolutionRegression(unittest.TestCase):
                 _UILogic.ScreenWidth=width;_UILogic.ScreenHeight=height
                 a:TickArtworkResolution(delta or 0.2,width,height)
             end
+        ''')
+
+    def test_new_loading_ticket_resets_previous_progress(self):
+        self.lua.execute('''
+            begin(960,540)
+            a:SetProgress(1)
+            a:Cancel('DONE')
+            a:Begin('MANUAL','FOREST','next-ticket')
+            assert(a.Progress==0 and a.Percent.Text=='0%' and not a.Bar.Entity.Enable)
+            a:SetProgress(0.4);a:SetProgress(0.2)
+            assert(a.Progress==0.4,'one ticket still cannot move backwards')
+            a:Begin('AUTO','FOREST','superseding-ticket')
+            assert(a.Progress==0 and a.Percent.Text=='0%' and not a.Bar.Entity.Enable)
+            assert(a.VisibleElapsed==0 and a.Elapsed==0)
+        ''')
+
+    def test_progress_does_not_rebound_after_a_later_lower_update(self):
+        self.lua.execute('''
+            a.Mode='STARTUP';a.Progress=0
+            a:SetProgress(0.99);a:SetProgress(0.96)
+            assert(a.Progress==0.99 and a.Percent.Text=='99%')
+            a:SetProgress(1);a:SetProgress(0.98)
+            assert(a.Progress==1 and a.Percent.Text=='100%')
+        ''')
+
+    def test_loading_artwork_fill_never_publishes_uncorrected_intermediate_value(self):
+        self.lua.execute('''
+            a.Mode='STARTUP';a.Progress=0
+            local writes,lookups={},{}
+            local fill=0
+            a.Bar=setmetatable({ImageRUID=DataRef('chrome'),Entity={Enable=true}}, {
+                __index=function(_,key) if key=='FillAmount' then return fill end end,
+                __newindex=function(_,key,value)
+                    assert(key=='FillAmount');fill=value;table.insert(writes,value)
+                end})
+            _PresentationAssetCatalogLogic.GetRuid=function(_,key)
+                assert(key=='UI.LOADING.CHROME');table.insert(lookups,fill);return 'chrome'
+            end
+            for _,ratio in ipairs({0.95,0.99,1}) do
+                writes={};a:SetProgress(ratio)
+                assert(#writes==1,'renderer saw '..#writes..' fills for one update')
+                assert(math.abs(fill-(100+1972*ratio)/2172)<1e-12)
+                assert(math.abs((fill*2172-100)/1972-ratio)<1e-12)
+            end
+            assert(lookups[1]==0,'asset lookup exposed a near-complete intermediate bar')
+            writes={};a:SetProgress(0.95)
+            assert(#writes==1 and a.Progress==1 and a.Percent.Text=='100%')
+            a.Bar.ImageRUID=DataRef('other');writes={};a:SetProgress(1)
+            assert(#writes==1 and fill==1,'other artwork retains its normal fill')
+        ''')
+
+    def test_startup_stays_at_99_until_final_layout_is_ready(self):
+        self.lua.execute('''
+            a.Mode='STARTUP';a.Elapsed=3.99;a.VisibleElapsed=3.99;a.Progress=0.95
+            a.AssetsReady=true;a.ContentReady=true;a.UIWarmReady=true
+            a.TickStartupWarmup=function()end;a.TickArtworkResolution=function()end
+            local ready=false
+            _UILargeScreenLayoutLogic={FreezeSessionLayout=function()return ready end}
+            _UIViewportLayoutLogic.InitialLayoutPending=false
+            a:OnUpdate(0.02)
+            assert(a.Progress==0.99 and not a.Revealing)
+            ready=true;a:OnUpdate(0.02)
+            assert(a.Progress==1 and a.Revealing)
         ''')
 
     def test_lower_resolution_preference_hysteresis_and_minimized_window(self):
@@ -813,17 +878,25 @@ class DispatchBackgroundOwnershipRegression(unittest.TestCase):
             function DataRef(value) return {DataId=value} end
             warnings={}
             function log_warning(value) table.insert(warnings,value) end
+            ImageType={Simple=0,Sliced=1};PreserveSpriteType={AspectOnly=1}
+            Color={white={r=1,g=1,b=1,a=1}}
             Environment={IsPublishedPlay=function() return false end}
             _PresentationAssetCatalogLogic={GetRuid=function() return 'default' end,
-                FindRuid=function(_,kind,id,role) return id=='known' and 'preview' or '' end}
+                FindRuid=function(_,kind,id,role) assert(role=='MAP_BACKDROP');return id=='known' and 'preview' or '' end}
             local bg=_ExpeditionDispatchBackgroundSupportLogic
             local content={SpriteGUIRendererComponent={ImageRUID=DataRef('old')}}
+            local artwork={SpriteGUIRendererComponent={ImageRUID=DataRef('empty')}}
+            local clip={Enable=false,GetChildByName=function(_,name)assert(name=='Artwork');return artwork end}
+            clip.UITransformComponent={}
+            _UILogic={SetSiblingIndex=function(_,target,index)assert(target==clip.UITransformComponent and index==1)end}
+            _EntityService={GetEntityByPath=function(_,path)assert(string.find(path,'BackgroundClip',1,true));return clip end}
             bg.ContentEntity=content
             bg:ApplyDungeonSelectionBackground('known')
-            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='preview')
+            assert(artwork.SpriteGUIRendererComponent.ImageRUID.DataId=='preview' and clip.Enable)
+            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='old')
             assert(bg.DispatchBackgroundCaptured and bg.OriginalContentImageRuid=='default')
             bg:RestoreDefaultBackground()
-            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='default' and not bg.DispatchBackgroundCaptured)
+            assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='default' and not bg.DispatchBackgroundCaptured and not clip.Enable)
             bg:ApplyDungeonSelectionBackground('missing')
             assert(content.SpriteGUIRendererComponent.ImageRUID.DataId=='default' and #warnings==1)
             bg:ApplyDungeonSelectionBackground('')

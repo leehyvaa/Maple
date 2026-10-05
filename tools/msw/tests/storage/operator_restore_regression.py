@@ -25,11 +25,15 @@ class RestoreTests(unittest.TestCase):
             _UtilLogic={NewGuid=function()sequence=sequence+1;return 'operation-'..sequence end}
             _UserService={UserEntities={Values={}}};isvalid=function(v)return v~=nil end
             resourceData={gold=100,energy=7,wallet={token=2},dataVersion=1}
-            inventoryData={items={},stackables={potion=1},dataVersion=1}
+            inventoryData={items={},stackables={potion=1},capacity=60,dataVersion=1}
             local resource={CreateWorkingCopy=function()return copy(resourceData)end,
                 RestorePayload=function(_,raw)resourceData=_HttpService:JSONDecode(raw)end}
             local inventory={CreateWorkingCopy=function()return copy(inventoryData)end,
-                RestorePayload=function(_,raw)inventoryData=_HttpService:JSONDecode(raw)end}
+                RestorePayload=function(_,raw)inventoryData=_HttpService:JSONDecode(raw)end,
+                EquipmentItemCount=function(_,data)
+                    local count=0;for id,_ in pairs(data.items)do if id~='schemaVersion' then count=count+1 end end
+                    return count
+                end}
             local save={RunAccountOperation=function(_,operation,write,fn)
                 if lockHook then lockHook()end
                 return fn()
@@ -159,6 +163,20 @@ class RestoreTests(unittest.TestCase):
                 {kind='EQUIPMENT',id='gear-1',quantity=1,snapshot={id='gear-1'}}}
             intent.changes=copy(receipt.changes);inventoryData.items['gear-1']={id='gear-1'}
             assert(not restore().ok and resourceData.gold==100 and commits==0)
+        ''')
+
+    def test_full_inventory_defers_entire_restore_until_space_is_available(self):
+        self.lua.execute('''receipt.changes={{kind='GOLD',id='gold',quantity=20},
+                {kind='EQUIPMENT',id='gear-1',quantity=1,snapshot={id='gear-1'}}}
+            intent.changes=copy(receipt.changes)
+            inventoryData.capacity=1;inventoryData.items['filler']={id='filler'}
+            local first=restore()
+            assert(first.code=='INVENTORY_FULL' and resourceData.gold==100 and commits==0)
+            assert(inventoryData.items['gear-1']==nil and inventoryData.items['filler']~=nil)
+            inventoryData.items['filler']=nil
+            local second=restore()
+            assert(second.ok and resourceData.gold==120 and commits==1)
+            assert(inventoryData.items['gear-1']~=nil)
         ''')
 
     def test_expired_or_foreign_preview_cannot_commit(self):

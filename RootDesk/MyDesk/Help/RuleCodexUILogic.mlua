@@ -12,10 +12,12 @@ script RuleCodexUILogic extends Logic
 	property table CellBindings = {}
 	property table CellIndexes = {}
 	property table Handlers = {}
-	property integer SelectedIndex = 0
+	property string SelectedKey = ""
+	property string ExpandedCategory = "RULE"
 	property string ReturnAction = "OPEN_PRODUCT_HOME"
 	property table ContextPanels = {}
 	property string OpenContextKey = ""
+	property string SettingsEntryPath = "/ui/HeadquartersUI/SettingsRoot/Window/Content/RuleCodexButton"
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -25,6 +27,10 @@ script RuleCodexUILogic extends Logic
 		self.Handlers.related = self.RelatedButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenRelated)
 		if self.TopicRecyclerEntity.RecycleScrollView ~= nil then
 			self.TopicRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateTopicCell(index, entity) end
+		end
+		local settingsEntry = _EntityService:GetEntityByPath(self.SettingsEntryPath)
+		if isvalid(settingsEntry) then
+			self.Handlers.settings = settingsEntry:ConnectEvent(ButtonClickEvent, function() self:OpenFromSettings() end)
 		end
 		log("DE-CODEX UI_READY")
 		self:BindContextPanels()
@@ -48,7 +54,8 @@ script RuleCodexUILogic extends Logic
 			local back = window:GetChildByName("CloseButton", false)
 			local home = window:GetChildByName("DismissHomeButton", false)
 			if isvalid(home) and home.Enable then neighbor = home
-			elseif isvalid(back) and back.Enable and back.UITransformComponent.AnchorsMin.x == 0 then
+			-- L chrome centres the anchors of its back button; only a right-anchored M close X is excluded.
+			elseif isvalid(back) and back.Enable and back.UITransformComponent.AnchorsMin.x < 1 then
 				neighbor = isvalid(home) and home or back
 			end
 		end
@@ -62,9 +69,10 @@ script RuleCodexUILogic extends Logic
 			x = x + (1 - source.Pivot.x) * width + 60 / sx
 			transform.anchoredPosition = Vector2(x, source.anchoredPosition.y + (0.5 - source.Pivot.y) * height)
 		else
+			-- Windows without a back button (auto exploration) seat it in the 72-unit header strip's corner.
 			transform.AnchorsMin = Vector2(0, 1)
 			transform.AnchorsMax = Vector2(0, 1)
-			transform.anchoredPosition = Vector2(64 / sx, -64 / sy)
+			transform.anchoredPosition = Vector2(48 / sx, -36 / sy)
 		end
 	end
 
@@ -90,7 +98,10 @@ script RuleCodexUILogic extends Logic
 			local dismiss = panel:GetChildByName("DismissButton", true)
 			dismiss.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.help.screen.context.close")
 			self.Handlers["helpdismiss:" .. key] = dismiss:ConnectEvent(ButtonClickEvent, function() self:CloseContext() end)
-			self.Handlers["help:" .. key] = button:ConnectEvent(ButtonClickEvent, function() self:ToggleContext(key) end)
+			self.Handlers["help:" .. key] = button:ConnectEvent(ButtonClickEvent, function()
+				-- A screen with stepped help data uses this button for that overlay instead of the inline card.
+				if _HelpOverlayLogic:HasScreen(key) then _HelpOverlayLogic:Toggle() else self:ToggleContext(key) end
+			end)
 			self.Handlers["helpclose:" .. key] = close:ConnectEvent(ButtonClickEvent, function() self:CloseContext() end)
 		end
 	end
@@ -133,7 +144,11 @@ script RuleCodexUILogic extends Logic
 		if self.OpenContextKey ~= "" and (not _UITransitionStatusLogic:IsIdle()
 			or _UIScreenStateLogic.CurrentScreen ~= self.OpenContextKey) then self:CloseContext() end
 		for key, entry in pairs(self.ContextPanels) do
-			entry.button.Enable = _UIScreenStateLogic.CurrentScreen == key
+			-- Screens covered by the help overlay use its shared button instead of the inline guide, unless the
+			-- overlay names this very button as the screen's own help button.
+			local overlay = _HelpOverlayLogic:HasScreen(key)
+			local native = overlay and _HelpOverlayLogic:NativeButtonPath(key) == entry.button.Path
+			entry.button.Enable = _UIScreenStateLogic.CurrentScreen == key and (not overlay or native)
 			if entry.button.Enable then self:PositionHelpButton(entry.button, false) end
 		end
 	end
@@ -142,17 +157,21 @@ script RuleCodexUILogic extends Logic
 	method boolean Open(string payloadJson)
 		-- Opens a requested topic or context while retaining safe fallback selection.
 		self.ReturnAction = "OPEN_PRODUCT_HOME"
-		local catalog = _AutoBattlerAdoptionCatalogLogic:GetHelpTopics()
-		if catalog == nil or #catalog.ordered == 0 then return false end
-		self.Topics = catalog.ordered
+		local sections = _RuleCodexCatalogLogic:GetSections()
+		if sections == nil or #sections[1].entries == 0 then return false end
 		local requested = ""
 		local requestedContext = ""
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson) end)
 			if ok and type(payload) == "table" then
 				requestedContext = payload.contextKey or ""
-				requested = payload.topicKey or _AutoBattlerAdoptionCatalogLogic:ResolveTopicKey(requestedContext)
-				if payload.returnAction == "OPEN_COMBAT_REPORT" or payload.returnAction == "RESUME_MANUAL" then
+				requested = payload.topicKey or ""
+				-- The settings entry carries no context; resolving "" only logs CONTEXT_UNKNOWN.
+				if requested == "" and requestedContext ~= "" then
+					requested = _AutoBattlerAdoptionCatalogLogic:ResolveTopicKey(requestedContext)
+				end
+				if payload.returnAction == "OPEN_COMBAT_REPORT" or payload.returnAction == "RESUME_MANUAL"
+					or payload.returnAction == "OPEN_SETTINGS" then
 					self.ReturnAction = payload.returnAction
 				end
 			end
@@ -161,21 +180,50 @@ script RuleCodexUILogic extends Logic
 			log_warning("DE-CODEX OPEN_REJECTED context=" .. requestedContext)
 			return false
 		end
-		self.SelectedIndex = 1
-		for index, topic in ipairs(self.Topics) do if topic.topicKey == requested then self.SelectedIndex = index end end
+		-- Rule topics open expanded; a requested topic is selected, otherwise the first rule.
+		self.ExpandedCategory = "RULE"
+		self.SelectedKey = sections[1].entries[1].key
+		for _, entry in ipairs(sections[1].entries) do if entry.key == requested then self.SelectedKey = requested end end
+		self:RebuildRows()
 		self.ScreenRoot.Enable = true
+		-- Monster/skill entries run to a dozen lines; shrink to fit instead of clipping (theme sets the bounds).
+		self.BodyText.BestFit = true
 		-- Theme/layout preparation can resize this viewport after its initialization.
 		if not _HubThemeLogic.DungeonContext then self.TopicRecyclerEntity.RecycleScrollView:SetViewportBounds() end
 		self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, true)
-		self:Select(self.SelectedIndex)
+		self:Select(self:IndexOfKey(self.SelectedKey))
 		_AudioCueLogic:Play("UI_CODEX_OPEN")
-		if not Environment:IsPublishedPlay() then log("DE-CODEX OPEN topic=" .. tostring(self.Topics[self.SelectedIndex].topicKey)) end
+		if not Environment:IsPublishedPlay() then log("DE-CODEX OPEN topic=" .. tostring(self.SelectedKey) .. " rows=" .. tostring(#self.Topics)) end
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RebuildRows()
+		-- One header row per category (rules first, then game data); only the expanded category lists its entries.
+		local rows = {}
+		for _, section in ipairs(_RuleCodexCatalogLogic:GetSections() or {}) do
+			if #section.entries > 0 then
+				table.insert(rows, { header = true, section = section })
+				if section.category == self.ExpandedCategory then
+					for _, entry in ipairs(section.entries) do table.insert(rows, { header = false, entry = entry, section = section }) end
+				end
+			end
+		end
+		self.Topics = rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer IndexOfKey(string entryKey)
+		-- Row index of an entry in the current (expanded) list, 0 when it is folded away.
+		for index, row in ipairs(self.Topics) do
+			if not row.header and row.entry.key == entryKey then return index end
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void UpdateTopicCell(integer index, Entity entity)
-		-- Renders one topic title and owns one recycled-cell click connection.
+		-- Renders one header or entry row and owns one recycled-cell click connection.
 		if not isvalid(entity) then return end
 		local key = tostring(entity.Id)
 		self.CellIndexes[key] = index
@@ -183,36 +231,101 @@ script RuleCodexUILogic extends Logic
 			self.CellBindings[key] = { entity = entity,
 				connection = entity:ConnectEvent(ButtonClickEvent, function() self:Select(self.CellIndexes[key]) end) }
 		end
-		local topic = self.Topics[index]
-		entity.Enable = topic ~= nil
-		if topic ~= nil then
-			entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(topic.titleKey)
-			self:SetTopicVisual(entity, index == self.SelectedIndex)
+		local row = self.Topics[index]
+		entity.Enable = row ~= nil
+		if row ~= nil then
+			if row.header then
+				entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self:CategoryKey(row.section.category))
+					.. "  (" .. tostring(#row.section.entries) .. ")"
+			else
+				entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(row.entry.titleKey)
+			end
+			self:SetTopicVisual(entity, not row.header and row.entry.key == self.SelectedKey, row.header)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method string CategoryKey(string category)
+		-- Section label for the list headers and the detail's category line.
+		return "ui.autobattler.codex.category." .. string.lower(category)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Select(integer index)
-		-- Renders the selected localized topic without changing game state.
-		local topic = self.Topics[index]
-		if topic == nil then return end
-		self.SelectedIndex = index
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(topic.titleKey)
-		self.BodyText.Text = _PresentationCopyCatalogLogic:Text(topic.bodyKey)
-		local categoryKey = "ui.autobattler.category." .. string.lower(topic.category or "combat")
-		self.CategoryText.Text = _PresentationCopyCatalogLogic:Text(categoryKey)
-		self.RelatedButton.Entity.Enable = topic.relatedTopicKey ~= ""
+		-- A header row folds or unfolds its category; an entry row renders its localized detail.
+		local row = self.Topics[index]
+		if row == nil then return end
+		if row.header then
+			self.ExpandedCategory = self.ExpandedCategory == row.section.category and "" or row.section.category
+			self:RebuildRows()
+			self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, false)
+			self:RefreshCellVisuals()
+			log("DE-CODEX SECTION category=" .. row.section.category .. " expanded=" .. tostring(self.ExpandedCategory ~= ""))
+			return
+		end
+		local entry = row.entry
+		self.SelectedKey = entry.key
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(entry.titleKey)
+		if entry.kind == "RULE" then
+			self.BodyText.Text = _PresentationCopyCatalogLogic:Text(entry.bodyKey)
+			self.CategoryText.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.category." .. string.lower(entry.topic.category or "combat"))
+			self.RelatedButton.Entity.Enable = entry.topic.relatedTopicKey ~= ""
+		else
+			self.BodyText.Text = self:ComposeDataBody(entry)
+			self.CategoryText.Text = _PresentationCopyCatalogLogic:Text(self:CategoryKey(entry.category))
+			self.RelatedButton.Entity.Enable = false
+		end
+		self:RefreshCellVisuals()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshCellVisuals()
+		-- Re-skins every live recycled cell after a selection or fold change.
 		for key, binding in pairs(self.CellBindings) do
-			if isvalid(binding.entity) then
-				local selected = self.CellIndexes[key] == index
-				self:SetTopicVisual(binding.entity, selected)
+			local row = self.Topics[self.CellIndexes[key] or 0]
+			if isvalid(binding.entity) and row ~= nil then
+				self:SetTopicVisual(binding.entity, not row.header and row.entry.key == self.SelectedKey, row.header)
 			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetTopicVisual(Entity entity, boolean selected)
-		-- Keeps selection visible after hover, press and recycled-cell reuse.
+	method string ComposeDataBody(table entry)
+		-- Description, then one "label : value" line per fact, then skill/equipment effects in game wording;
+		-- blocks are separated by one blank line and empty blocks are skipped.
+		local copy = _PresentationCopyCatalogLogic
+		local blocks = {}
+		if entry.bodyKey ~= "" then table.insert(blocks, copy:Text(entry.bodyKey)) end
+		local facts = {}
+		for _, fact in ipairs(_RuleCodexCatalogLogic:DecodeJson(entry.factsJson) or {}) do
+			local value = fact.v or ""
+			if fact.k ~= nil then value = copy:Text(fact.k) end
+			if fact.ks ~= nil then
+				local parts = {}
+				for _, valueKey in ipairs(fact.ks) do table.insert(parts, copy:Text(valueKey)) end
+				value = table.concat(parts, "·")
+			end
+			table.insert(facts, copy:Text(fact.l) .. " : " .. value)
+		end
+		if #facts > 0 then table.insert(blocks, table.concat(facts, "\n")) end
+		local effects = _RuleCodexCatalogLogic:DecodeJson(entry.effectsJson)
+		if effects ~= nil and effects.rule ~= nil then
+			local rule = effects.rule
+			table.insert(blocks, _SkillDescriptionPresenterLogic:BuildDescription(rule, string.upper(rule.kind or "") == "UNIQUE" and 1 or 0))
+		elseif effects ~= nil and effects.effects ~= nil then
+			local described = { copy:Text("ui.autobattler.codex.fact.options") }
+			for _, effect in ipairs(effects.effects) do
+				local text = _SkillDescriptionPresenterLogic:DescribeEffect(effect, 0)
+				if text ~= "" then table.insert(described, "· " .. text) end
+			end
+			if #described > 1 then table.insert(blocks, table.concat(described, "\n")) end
+		end
+		return table.concat(blocks, "\n\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetTopicVisual(Entity entity, boolean selected, boolean header)
+		-- Keeps selection visible after hover, press and recycled-cell reuse; category headers use the primary part.
 		local template = self.TopicRecyclerEntity:GetChildByName("ItemTemplate", true)
 		if isvalid(template) then
 			-- Recycled cells can survive a hub/dungeon switch; use this visit's authored template.
@@ -221,6 +334,16 @@ script RuleCodexUILogic extends Logic
 			entity.TextGUIRendererComponent.FontColor = template.TextGUIRendererComponent.FontColor
 		end
 		local color = selected and Color(1, 0.82, 0.4, 1) or Color(1, 1, 1, 1)
+		if header then color = Color(0.82, 0.88, 1, 1) end
+		if not _HubThemeLogic.DungeonContext and (selected or header) then
+			-- Outside dungeons the navy topic turns into the yellow selected part instead of an olive tint,
+			-- and category headers take the bright primary part so the folds read as sections.
+			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.PRIMARY"))
+			entity.SpriteGUIRendererComponent.Type = ImageType.Sliced
+			entity.TextGUIRendererComponent.FontColor = selected and Color(0.12, 0.2, 0.35, 1) or Color(1, 1, 1, 1)
+			color = Color(1, 1, 1, 1)
+		end
 		local colors = entity.ButtonComponent.Colors
 		colors.NormalColor = color
 		colors.HighlightedColor = color
@@ -234,11 +357,18 @@ script RuleCodexUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenRelated()
 		-- Selects the stable related-topic link within the same modal.
-		local topic = self.Topics[self.SelectedIndex]
-		if topic == nil or topic.relatedTopicKey == "" then return end
-		for index, candidate in ipairs(self.Topics) do
-			if candidate.topicKey == topic.relatedTopicKey then self:Select(index) return end
-		end
+		local row = self.Topics[self:IndexOfKey(self.SelectedKey)]
+		if row == nil or row.entry.kind ~= "RULE" or row.entry.topic.relatedTopicKey == "" then return end
+		self.ExpandedCategory = "RULE"
+		self:RebuildRows()
+		self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, false)
+		self:Select(self:IndexOfKey(row.entry.topic.relatedTopicKey))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenFromSettings()
+		-- Settings is the codex's general entry point; closing the codex returns to settings.
+		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({ returnAction = "OPEN_SETTINGS" }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -260,7 +390,8 @@ script RuleCodexUILogic extends Logic
 		if contextKey ~= "" then self:CloseContext() self:ToggleContext(contextKey) end
 		if self.ScreenRoot.Enable then
 			self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, true)
-			self:Select(self.SelectedIndex)
+			local index = self:IndexOfKey(self.SelectedKey)
+			if index > 0 then self:Select(index) end
 		end
 	end
 
@@ -285,6 +416,10 @@ script RuleCodexUILogic extends Logic
 		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RelatedButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.related)
+		local settingsEntry = _EntityService:GetEntityByPath(self.SettingsEntryPath)
+		if isvalid(settingsEntry) and self.Handlers.settings ~= nil then
+			settingsEntry:DisconnectEvent(ButtonClickEvent, self.Handlers.settings)
+		end
 		for _, binding in pairs(self.CellBindings) do
 			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end

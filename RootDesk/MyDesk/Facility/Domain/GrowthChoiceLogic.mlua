@@ -99,6 +99,10 @@ script GrowthChoiceLogic extends Logic
 				return { ok = false, code = placement.code }
 			end
 		else
+			local equippedUnique = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
+			if equippedUnique ~= nil and equippedUnique.stageSkillId == uniqueCanonical then
+				return { ok = false, code = "SKILL_DUPLICATE" }
+			end
 			local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.promotion or 0)
 			if _SkillLoadoutPolicyLogic:SlotIndex(replaceSlot) > unlocked then
 				return { ok = false, code = "SKILL_SLOT_LOCKED" }

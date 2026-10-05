@@ -1,8 +1,10 @@
-"""Scout instant completion at the authoritative deadline.
+"""Scout deadline, full-roster retry and two-item grant admission.
 
 Authored application, wallet, claim/refresh, payload components and UoW execute
-in Lua 5.4. Recruit generation and weapon creation are deterministic downstream
-ports; their probabilities/items are not under test. Entity, clock, CSV hydration,
+in Lua 5.4. The two-item case uses authored inventory capacity/binding/receipt
+methods; recruit generation and item construction remain deterministic ports.
+Other cases retain the downstream weapon-grant port; probabilities and catalog
+validation are not under test. Entity, clock, CSV hydration,
 response projection and atomic storage are local ports, not Maker/native services.
 """
 from pathlib import Path
@@ -146,7 +148,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
             end
             function manager:SaveDomainsAtomicAndWait(keys, reason)
                 saveAttempts = saveAttempts + 1
-                assert(reason == "SCOUT_INSTANT_COMPLETE_AND_CLAIM")
+                assert(reason == "SCOUT_INSTANT_COMPLETE_AND_CLAIM" or reason == "LIFECYCLE_CLAIM")
                 local selected = {}
                 for _, key in ipairs(keys) do selected[key] = true end
                 assert(selected.PendingJobs and selected.Characters and selected.Inventory and selected.GameplayFactOutbox)
@@ -166,7 +168,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
                 pending:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 7,
                     jobs = {schemaVersion = 1}, lifecycle = lifecycle}))
                 resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 2,
-                    gold = 0, wallet = {schemaVersion = 1, scout_instant_ticket = tickets or 3},
+                    gold = 0, wallet = {schemaVersion = 1, promotion_speed_ticket = tickets or 3},
                     appliedOps = {schemaVersion = 1}}))
                 characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 3, characters = {}}))
                 squads:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 4, squads = {}}))
@@ -183,7 +185,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
             function assertClaimed(tickets)
                 local job = pending:GetData().lifecycle.jobs.JOB_1
                 assert(job.state == "CLAIMED")
-                assert(resources:GetData().wallet.scout_instant_ticket == tickets, "elapsed scout consumed ticket")
+                assert(resources:GetData().wallet.promotion_speed_ticket == tickets, "elapsed scout consumed ticket")
                 assert(#characters:GetData().characters == 1 and #inventory:GetData().items == 1)
 				assert(outbox:GetData().pending["lifecycle:JOB_1"] == nil)
 				assert(outbox:GetData().receipts["lifecycle:JOB_1"] ~= nil)
@@ -253,12 +255,116 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
                     end
                     local result = instant()
                     local expected = {{weapon = "INVENTORY_FULL", capacity = "ROSTER_CAPACITY_FULL",
-                        balance = "RESOURCE_LOW_scout_instant_ticket"}}
+                        balance = "RESOURCE_LOW_promotion_speed_ticket"}}
                     assert(not result.ok, "{failure} unexpectedly succeeded")
                     assert(result.code == expected["{failure}"], tostring(result.code))
                     assertUnchanged(initial)
                     assert(saveAttempts == 0)
                 """)
+
+
+    def test_full_roster_preserves_claim_then_free_slot_completes_once(self):
+        self.h.load_class("FacilityJobApplicationLogic", {"ClaimLifecycleJob"})
+        self.h.load_class("CharacterMetaDomainLogic", {"PrepareRetirementSnapshot"})
+        for mode in ("natural", "instant"):
+            with self.subTest(mode=mode):
+                self.lua.globals().claimMode = mode
+                self.lua.execute("""
+                    fixture(claimMode == 'natural' and 0 or 1, 'RUNNING', 3)
+                    owner.PlayerComponent.ProfileCode = 'fixture'
+                    manager.BuildClientSnapshotJson = function() return '{}' end
+                    local capacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+                    local data = characters:CreateWorkingCopy()
+                    for i=1,capacity do
+                        data.characters[i] = {characterId='owned-'..i, retired=false}
+                    end
+                    characters:ReplaceData(data)
+                    data = pending:CreateWorkingCopy()
+                    data.lifecycle.nextSequence = 1
+                    data.lifecycle.jobs.JOB_1.scoutSlotIndex = 1
+                    data.lifecycle.jobs.JOB_1.costSnapshot = {scout_ticket=1}
+                    pending:ReplaceData(data)
+                    data = resources:CreateWorkingCopy()
+                    data.wallet.scout_ticket = 2
+                    data.appliedOps['lifecycle-job-cost:JOB_1'] = true
+                    resources:ReplaceData(data)
+                    initial,saved = payloads(),payloads()
+                    local function claim()
+                        if claimMode == 'instant' then return instant('capacity-retry') end
+                        return _FacilityJobApplicationLogic:ClaimLifecycleJob(owner,'JOB_1','capacity-retry')
+                    end
+                    local result = claim()
+                    assert(not result.ok and result.code=='ROSTER_CAPACITY_FULL', result.code)
+                    assertUnchanged(initial)
+                    assert(generated==0 and saveAttempts==0 and prepareDrainCalls==0)
+                    assert(pending:GetData().lifecycle.jobs.JOB_1.scoutSlotIndex==1)
+                    -- Input after a successful release; its separate market transaction is not simulated.
+                    data = characters:CreateWorkingCopy()
+                    table.remove(data.characters,capacity)
+                    characters:ReplaceData(data)
+                    initial,saved = payloads(),payloads()
+                    result = claim(); assert(result.ok,result.code)
+                    assert(#characters:GetData().characters==capacity)
+                    local members={}
+                    for _,member in ipairs(characters:GetData().characters) do members[member.characterId]=true end
+                    for i=1,capacity-1 do assert(members['owned-'..i]) end
+                    assert(members.SCOUT_JOB_1 and not members['owned-'..capacity])
+                    assert(pending:GetData().lifecycle.jobs.JOB_1.state=='CLAIMED')
+                    assert(pending:GetData().lifecycle.jobs.JOB_1.costSnapshot.scout_ticket==1)
+                    assert(resources:GetData().wallet.scout_ticket==2)
+                    assert(resources:GetData().wallet.promotion_speed_ticket==(claimMode=='instant' and 2 or 3))
+                    assert(generated==1 and saveAttempts==1 and prepareDrainCalls==1)
+                    for key,value in pairs(payloads()) do assert(saved[key]==value,key..' not saved') end
+                    local after=payloads()
+                    assert(claim().ok); assertUnchanged(after)
+                    assert(generated==1 and saveAttempts==1 and prepareDrainCalls==1)
+                """)
+
+    def test_two_item_admission_failure_restores_instant_then_retry_grants_once(self):
+        # Replace only this fixture's grant stub with the authored component/support.
+        self.lua.globals()._PlayerInventoryComponent.GrantRecruitWeapon = None
+        self.h.load_class("PlayerInventoryComponent", {"GrantRecruitWeapon"})
+        self.h.load_class("PlayerInventorySupportLogic", {"BuildRecruitWeaponGrant"})
+        self.h.load_class("InventoryCreationEquipmentPolicyLogic", {"ResolveCreationEquipment"})
+        self.lua.execute("""
+            -- Template construction remains a downstream port; capacity, bindings and receipts do not.
+            _EquipmentCatalogLogic = {BuildInventoryItem=function(_,id,template)
+                return {itemInstanceId=id,templateId=template,kind='EQUIPMENT',equipmentLevel=1,
+                    slot=template=='ar_recruit_mail' and 'ARMOR' or 'WEAPON',
+                    bonuses={weaponType=template=='recruit_ranged' and 'RANGED' or 'MELEE'}}
+            end}
+            fixture(1,'RUNNING',3)
+            local data=inventory:CreateWorkingCopy()
+            data.capacity=60;data.items={schemaVersion=1}
+            data.equippedByCharacter={schemaVersion=1};data.appliedOps={schemaVersion=1}
+            data.stackables={schemaVersion=1,mastery_stone=7}
+            for i=1,59 do data.items['held-'..i]={kind='EQUIPMENT',slot='ARMOR'} end
+            inventory:ReplaceData(data);initial,saved=payloads(),payloads()
+            local result=instant('gear-capacity-retry')
+            assert(not result.ok and result.code=='INVENTORY_FULL',result.code)
+            assertUnchanged(initial);assert(generated==1 and saveAttempts==0 and prepareDrainCalls==0)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state=='RUNNING')
+            -- Input after freeing one warehouse item: exactly two slots are now available.
+            data=inventory:CreateWorkingCopy();data.items['held-59']=nil;inventory:ReplaceData(data)
+            initial,saved=payloads(),payloads()
+            assert(instant('gear-capacity-retry').ok)
+            data=inventory:GetData()
+            local id='SCOUT_JOB_1'
+            assert(data.items['recruit-'..id..'-weapon'].boundCharacterId==id)
+            assert(data.items['recruit-'..id..'-armor'].boundCharacterId==id)
+            assert(data.equippedByCharacter[id].weapon=='recruit-'..id..'-weapon')
+            assert(data.equippedByCharacter[id].armor=='recruit-'..id..'-armor')
+            assert(data.appliedOps['recruit-weapon:'..id]==true and data.stackables.mastery_stone==7)
+            local count=0;for key in pairs(data.items) do if key~='schemaVersion' then count=count+1 end end
+            assert(count==60 and #characters:GetData().characters==1)
+            assert(resources:GetData().wallet.promotion_speed_ticket==2)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state=='CLAIMED')
+            assert(saveAttempts==1 and prepareDrainCalls==1)
+            for key,value in pairs(payloads()) do assert(saved[key]==value,key..' not saved') end
+            local after=payloads();local rolls=generated
+            assert(instant('gear-capacity-retry').ok);assertUnchanged(after)
+            assert(generated==rolls and saveAttempts==1 and prepareDrainCalls==1)
+        """)
 
 
 if __name__ == "__main__":

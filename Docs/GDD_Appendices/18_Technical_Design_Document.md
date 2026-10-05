@@ -576,7 +576,7 @@ decode raw
 
 raw가 손상되면 저장을 중지하고 오류를 기록한다.
 
-`PersistenceDomainData.lifecyclePolicy`는 `PRESERVE`·`SELECTIVE`·`RESET`·`DRAIN`·`REVIEW` 중 하나를 필수로 선언한다. 이 분류 자체는 데이터를 초기화하지 않는다. `PlayerCore.resetEpoch`와 결제 원장의 `benefitEpoch`는 현재 0에서 시작하며 이를 올리는 리셋 기능은 미구현이다. `PendingJobs.lifecycle.instructors`는 보존 대상이 섞인 하위 데이터이므로 PendingJobs 전체 초기화로 처리할 수 없다. 향후 작업 계약은 [저장 확장 계약](02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장)에 있다.
+`PersistenceDomainData.lifecyclePolicy`는 `PRESERVE`·`SELECTIVE`·`RESET`·`DRAIN`·`REVIEW` 중 하나를 필수로 선언한다. 이 분류 자체는 데이터를 초기화하지 않는다. `PlayerCore.resetEpoch`와 결제 원장의 `benefitEpoch`는 0에서 시작하며, 이를 올리는 경로는 운영자 계정 초기화(`OperatorAccountResetLogic`)뿐이다. 이 초기화도 lifecyclePolicy를 쓰지 않고 영역별 고정 규칙으로 덮어쓴다. 시즌 단위 일괄 리셋은 미구현이다. `PendingJobs.lifecycle.instructors`는 보존 대상이 섞인 하위 데이터이므로 PendingJobs 전체 초기화로 처리할 수 없다. 향후 작업 계약은 [저장 확장 계약](02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장)에 있다.
 
 ### 8.5 동시성과 CAS
 
@@ -619,6 +619,7 @@ Settlement:<runId> load
 인벤토리 용량 부족은 정산 전체를 망가뜨리지 않는다. 지급 전 simulation으로 용량을 검증하고 BLOCKED_INVENTORY로 대기시키거나 공식 Mail package를 검토한다.
 
 ## 10. 장기 작업
+- 은퇴 시작 재확인은 작업에 저장된 `retirementStartOperationId`·`retirementStartSkillId`와 캐릭터 ID가 모두 원 요청과 같은 경우만 재생한다. 시작 영수증이 정리되어도 작업 기록의 결속을 사용하며, 기존 영수증에 작업 결속이 없으면 성공으로 간주하지 않는다. 새 은퇴 요청은 스킬 카탈로그 검증을 통과해야 한다.
 
 스카우트·치료·승급 대기에 영구 worker를 사용하지 않는다. 자동 탐험은 예약 완료 시각 없이 RUNNING으로 생성하고 인증된 요청마다 한 행동을 확정하므로 아래 장기 대기 흐름에 포함하지 않는다. 미확인 전투 및 접속 종료 시 저장 지점에서 대기한다.
 
@@ -660,10 +661,10 @@ login/query/claim
 핵심 규칙:
 
 - 6개 능력치
-- 레벨 1~10
-- 승급 최대 4회 (1차~4차 승급, 승급 조건 사전 확인 팝업 지원)
+- 레벨 1~50 연속 (승급 차수별 상한 `PromotionProgressionData.levelCap` 10/20/30/40/50, 상한에서 얻은 경험치는 버림)
+- 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·레벨 유지, 승급 조건 사전 확인 팝업 지원)
 - 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
-- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극 유형 허용 여부다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다
+- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극(`ULTIMATE` 등급, 액티브·패시브 무관) 허용 여부다. 패시브는 모든 슬롯에 들어간다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다. 5번은 궁극·추가 보유 고유·전승·일반~전설 액티브/패시브를 모두 받는 공용 슬롯이며, 로더는 `topAllowed` 슬롯이 `activeAllowed`가 아니면 거부한다
 - 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
 - 스킬 장착/교체: 기장착 슬롯 선택 시 교체 확인 팝업 모달, 슬롯 성격 위반 시 장착 제한 알림 모달
 - 잠재력 cap과 성장 정책
@@ -704,7 +705,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 ### 11.6 차원 결정 상점·원정대 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
+- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·시간가속기·전승 보조제·외형 변경권을 제공한다. 스카우트권은 결정 1개당 유료권 `scout_ticket` 1개, 토큰 1,000개당 무료권 `scout_ticket_free` 1개로 분리한다. `PaidRandomPolicyLogic`이 서버 API를 조회하고 `ArePaidRandomItemsRestricted == true` 확인 시에만 유료 확률 소모품 구매·사용을 제한한다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않는다. 스카우트권·시간가속기·전승 보조제·혼돈 주문서·정제석은 기존 ID와 무료 `_free` ID를 나누고 무료분을 먼저 사용한다. 정책 제한은 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목에만 적용한다. 시간 단축용 즉시완료권은 유·무료 모두 허용하며, true 유저의 기존 유료 스카우트 작업 수령·가속은 원래 뽑기 출처로 차단한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
 - `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치의 결정 총량은 1개이고, 자격 파티의 기여도 최대잔여법으로 한 파티가 받는다. 창고에서는 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
@@ -871,8 +872,10 @@ return delta + version
 
 elapsedTicks + 1
 → UpdateDungeonGlobalClocks (폐쇄·보스 세션 시계, TIMEOUT이면 즉시 반환)
+→ UpdateEarthquake (지진 임시 폐쇄 만료)
+→ HiddenBossAltarDomainLogic.AdvanceSummon (실패 시 즉시 반환)
 → 활동 가능 소대 게이지 충전
-→ 소대 기동력 효과 만료
+→ 소대 기동력·이벤트 효과 만료
 → 교전 중이 아닌 히든/차원 침략자 보스 게이지 충전
 → DimensionalInvasionDomainLogic.Advance
 ~~~
@@ -1243,7 +1246,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
 | 정산·자동 결과 | 확정 결과 수령, 미확인 전투 우선 재생·재접속 복구와 탐험 지도 복귀. 신규 live 작업은 수동 전환, 기존 비-live 작업만 취소 호환 |
 | 전투 리포트 | 서버 확정 자기 소대 통계, 공개된 보스 기여도, 결과 기반 상황 조언 |
-| 규칙 도감 | 수동 탐험 맵 헤더 던전명 배지 오른쪽 [도움말] 진입, 데이터 기반 주제 목록·상세·관련 주제와 원래 화면 복귀 |
+| 규칙 도감 | 설정 창 [도감 열기]·전투 리포트 상황 조언 [자세히] 진입, 규칙 주제와 게임 데이터(테마·던전·몬스터·장비·스킬·아이템·상태 효과·사건) 분류 접기/펴기 목록·상세·관련 주제와 원래 화면 복귀. 수동 탐험 [도움말]은 단계형 도움말 오버레이 |
 
 캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Cap, Coat/Pants 또는 Longcoat, Glove, Shoes, Cape(일반 망토 또는 날개), 1H/2H Weapon avatar item RUID를 17슬롯 계약에 맞춰 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
 
@@ -1276,10 +1279,10 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 이벤트·공지 알림은 LiveOpsEventLogic.BuildBoardPayload의 검증된 runtime 캐시를 기존 이벤트 시계에서 변경 시에만 push한다. NotificationBadgeProjectionLogic.ReadBoardSnapshot은 UTC 시각을 한 번 읽으며 LiveOpsBoardProjectionLogic은 이벤트·공지의 모든 행을 그 시각으로 계산한다. 이벤트 상태 계산에는 UtcSchedulePolicyLogic.ResolveStatusAt을 사용해 행마다 현재 시각을 다시 읽지 않는다. 운영 데이터는 기존 300초 reconcile/revision 갱신으로 읽으며 배지 전용 DB 조회·저장을 추가하지 않는다. 일반 우편은 기존 배송·수령·철회 저장 성공 뒤 수신자에게 cached count만 보내고, ACK 실패 뒤에도 확정된 우편의 배지를 유지한다. 클라이언트는 우편·게시판 revision을 비교하여 늦은 응답을 거절한다. 게시판에서 성공적으로 표시한 이벤트·공지 fingerprint만 접속 중 메모리에서 확인 처리한다. 재접속 후에는 다시 확인하며, 열린 게시판의 push 갱신은 추가 GetLiveOps 요청을 하지 않는다.
 
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
-- BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
-- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 자동 선택된 출정 소대에서 던전·대원 3명 선택 후 수동 탐험 진입까지 10단계로 안내한다. 클릭 자체가 아니라 스카우트·탐험 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+- BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다. 재생 시 MANAGEMENT·DIALOG·SOCIAL은 HOME 곡을 끊지 않고 이어 가며, SHOP은 전용 트랙(`MAPLE_SHOP`, 재즈풍 피아노)을 재생한다.
+- 첫 온보딩은 시작 즉시 하급 숲 던전·대원 3명 선택 후 수동 탐험, 노드 이동 안내(메시지만, 첫 이동으로 완료), 첫 탐험 종료 대기, 임무 업적에서 첫 탐험 스킬석 수령, 정비에서 마법사에게 장착, 자동 본부 복귀, 스카우트 탭 진입까지 19단계로 안내한다. 탐험 화면 설명은 노드 종류별 첫 도착 카드(`ManualNodeGuideLogic` → `FeatureIntroCardLogic.RaiseTrigger`)로 나눠 보여 주고, 첫 안내 탐험은 서버가 휴식 노드를 시작 2칸 이내로 옮긴다. 초기 저장 단계는 `ENTER_EXPEDITION`이며 과거 저장 단계 `OPEN_SCOUT`·`RETURN_HOME`·폐지된 스카우트 단계는 `ENTER_EXPEDITION`으로 재개한다. 클릭 자체가 아니라 출정·업적 수령·스킬석 장착 UI의 성공 신호가 단계 완료를 확정한다. 기능별 설명은 `FeatureIntroCardLogic`(첫 진입 카드, `seenCards`)과 `HelpOverlayLogic`(? 도움말 오버레이)이 맡고 강제 튜토리얼은 두 레이어와 로딩·전환이 화면을 덮는 동안 숨는다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. 온보딩 시작 확인(`GrantStarter`)은 더 이상 아이템을 지급하지 않으며, 시작 메소 20,000은 계정 생성(`AccountInitializationLogic`, `STARTING_GOLD`)에서 한 번 준다. 첫 진입 카드 확인은 `RequestMarkIntroCardSeen` → `TutorialProgressSupportLogic.MarkIntroCardSeen`이 같은 `tutorialState.seenCards`에 멱등 저장한다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태(확인한 카드 포함)와 지급 세대만 초기화한다.
 
-신규 계정은 최초 bootstrap에서 `Resources.introPending=true`로 시작한다. 성공한 `Load` 이후 메인 HOME 전환이 끝나면 `DungeonDialogUILogic`이 `OPEN_DIALOG/INTRO`를 한 번 요청한다. 인트로 시작 응답을 보내기 전에 서버 `DialogFlowLogic`이 같은 Resources 저장 경로로 플래그를 false로 저장하며, 저장 실패 시 표시를 진행하지 않고 다음 접속에서 재시도한다. 필드가 없는 기존 계정은 자동 재생하지 않는다. 인트로 대기·표시 동안 튜토리얼 강조를 숨기고 닫기·건너뛰기·대화 완료 후 기존 진행을 이어간다. 메인 `GuideButton`은 제거한다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 메인으로 돌아와 같은 인트로를 다시 열며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
+신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
 
 - `UITransitionRouteData.loadingMode`는 `NONE`/`DATA`/`SCENE`의 호환 필드입니다. 현재 등록 route는 로컬 페이드가 우선하므로 이 필드로 일러스트를 켜거나 팁을 회전시키지 않습니다. `IllustratedLoadingLogic`은 최초 실행 시 5개 테마 중 무작위로, 확정된 수동·자동 탐험 출발 시 선택 테마로 시작합니다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. `LoadingScreenData`의 이미지와 `LoadingTipData`의 COMMON/테마 풀을 읽고 풀부터 50:50으로 선택한 뒤 내부에서 균등하게 한 팁을 고릅니다. 탐험은 이미지 준비 이후 최소 4초와 콘텐츠 완료를 모두 기다리고, 최초 실행에는 인위적 4초 대기가 없습니다. 진행 바는 시간·준비 상태 기반의 연출 진행률이며 실제 다운로드/RPC 완료율이 아닙니다. 준비 전에는 100%를 표시하지 않고 목적지 전환 후 공개하며 실패/30초 timeout에는 오버레이를 해제합니다. 일반 화면의 데이터 로딩은 각 화면 내부의 LoadingOverlay가 맡습니다.
 - `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
@@ -2088,7 +2091,7 @@ SpawnByModelId parent는 nil이 아니다.
 - 런타임 교체 자산은 `PresentationAssetData`의 안정 `assetKey`로 논리/default 계약을 조회하고, `PresentationAssetVariantData`가 같은 logical key의 `pcRuid`/`mobileRuid`를 최종 해석한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 키는 바꾸지 않는다.
 - 캐릭터 조립 파츠, 장비 착용 RUID/아이콘, 몬스터 동작 세트는 각각 전용 시각 데이터셋에서 관리한다.
 - UI 아이콘의 `avataritem`·`skeleton`·`animationclip`은 `thumbnail://<RUID>`, Costume 장착과 월드 렌더러는 plain RUID를 사용한다.
-- `background` 타입은 `SpriteGUIRendererComponent.ImageRUID`가 아니라 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달하며, 던전 선택 배경은 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` asset key로 조회한다. 현재 배경 타입은 적용 게이트가 아니며, 적용 전 타입별 원본 값을 캡처해 화면 이탈 시 대응 API로 복구한다.
+- `background` 타입은 `SpriteGUIRendererComponent.ImageRUID`가 아니라 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달하며, 던전 선택 배경은 `DUNGEON.<dungeonId>.MAP_BACKDROP` asset key로 조회한다. 현재 배경 타입은 적용 게이트가 아니며, 적용 전 타입별 원본 값을 캡처해 화면 이탈 시 대응 API로 복구한다.
 - 같은 몬스터의 stand/move/hit/die는 가능하면 같은 resource pack에서 선택하고, 스킬 효과와 projectile은 `skillId`·`projectileKind`로 연결한다.
 
 ### 37.2 교체 절차

@@ -11,24 +11,13 @@ script GlobalMailCampaignLogic extends Logic
 
 	property string StorageName = "DE_GLOBAL_MAIL_V1"
 	property string StorageKey = "campaigns"
+	property integer LastObservedRevision = 0
+	property number RevisionPollDelta = 0
 
 	@ExecSpace("ServerOnly")
 	method table LoadCampaignState()
-		-- Loads the bounded global-mail campaign registry through the project storage adapter.
-		local loaded = _SharedStorageLogic:Get(self.StorageName, self.StorageKey)
-		if not loaded.ok then return { ok = false, code = loaded.code, raw = "", data = nil,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
-		if loaded.value == "" then return { ok = true, code = "OK", raw = "", stale = loaded.stale == true,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable,
-			data = { schemaVersion = 1, revision = 0, campaigns = {} } } end
-		local ok, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not ok or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.campaigns) ~= "table" then
-			_SharedStorageLogic:RecordCorrupt(self.StorageName, self.StorageKey, loaded.value, "MAIL_CAMPAIGN_SCHEMA_INVALID")
-			return { ok = false, code = "MAIL_CAMPAIGN_SCHEMA_INVALID", raw = loaded.value, data = nil }
-		end
-		decoded.revision = decoded.revision or 0
-		return { ok = true, code = "OK", raw = loaded.value, stale = loaded.stale == true, data = decoded,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable }
+		-- Delivery orchestration and claim validation share the same fail-closed storage reader.
+		return _GlobalMailCampaignStateStorageLogic:LoadCampaignState()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -38,17 +27,46 @@ script GlobalMailCampaignLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table LoadClaimableCampaigns()
+		-- Keep the public compatibility method while mailbox claims use the lower reader directly.
+		return _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReconcileOnlineRevision()
+		-- One instance-level read recovers a lost world hint; campaign claims check separately.
+		local state = self:LoadCampaignState()
+		if not state.ok or state.stale or state.data.revision <= self.LastObservedRevision then return end
+		self.LastObservedRevision = state.data.revision
+		for _, owner in ipairs(_UserService.UserEntities.Values) do self:TryReconcileOnline(owner) end
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RefreshPendingWithinOperation(Entity owner)
 		-- Caller already owns the target's account operation (or this method's nonwaiting adapter does).
 		local coordinator = isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
 		if coordinator == nil or coordinator._T.globalMailReconcilePending ~= true then return {ok=true,code="OK"} end
 		if not coordinator.OperationInProgress then return {ok=false,code="ACCOUNT_BUSY"} end
+		local elapsed = _UtilLogic.ElapsedSeconds
 		local generation = coordinator._T.globalMailReconcileGeneration or 0
 		local state = self:LoadCampaignState()
 		if not state.ok or state.stale then return {ok=false,code=state.stale and "MAIL_CAMPAIGN_STALE" or state.code} end
-		self:ReconcileCampaigns(owner, state.data)
-		if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_RECONCILE", state.data.revision) then return {ok=false,code="STORAGE_WRITE_FAILED"} end
-		coordinator._T.globalMailReconcilePending = generation ~= (coordinator._T.globalMailReconcileGeneration or 0)
+		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		local beforePayload = component ~= nil and component.PayloadJson or ""
+		local delivery = self:ReconcileCampaigns(owner, state.data)
+		if (component ~= nil and component.PayloadJson ~= beforePayload)
+			or coordinator._T.globalMailSavePending == true then
+			if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_RECONCILE", state.data.revision) then
+				coordinator._T.globalMailSavePending = true
+				return {ok=false,code="STORAGE_WRITE_FAILED"}
+			end
+			coordinator._T.globalMailSavePending = false
+		end
+		local changedDuringSave = generation ~= (coordinator._T.globalMailReconcileGeneration or 0)
+		coordinator._T.globalMailReconcilePending = not delivery.complete or changedDuringSave
+		coordinator._T.globalMailWaitCatalogRevision = not changedDuringSave and delivery.waitCatalogRevision or nil
+		coordinator._T.globalMailRetryAtElapsedSeconds = not delivery.complete and not changedDuringSave
+			and elapsed + self:GetOperationsPolicy().MAIL_RECONCILE_SECONDS or 0
 		return {ok=true,code="OK"}
 	end
 
@@ -58,6 +76,8 @@ script GlobalMailCampaignLogic extends Logic
 		if coordinator == nil then return false end
 		coordinator._T.globalMailReconcilePending = true
 		coordinator._T.globalMailReconcileGeneration = (coordinator._T.globalMailReconcileGeneration or 0) + 1
+		coordinator._T.globalMailRetryAtElapsedSeconds = 0
+		coordinator._T.globalMailWaitCatalogRevision = nil
 		-- Never wait while an operator may hold its own account; same-target and reciprocal commands cannot deadlock.
 		local result = coordinator:RunAccountOperation("GLOBAL_MAIL_RECONCILE", false, function()
 			return self:RefreshPendingWithinOperation(owner)
@@ -75,13 +95,21 @@ script GlobalMailCampaignLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ReconcileCampaigns(Entity owner, table data)
+	method table ReconcileCampaigns(Entity owner, table data)
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
-		if component == nil then return end
+		if component == nil then return { complete = false } end
 		local revokedMailIds = {}
+		local complete, catalogOnly = true, true
 		for _, campaign in ipairs(data.campaigns or {}) do
 			if campaign.revoked then revokedMailIds["mail:campaign:" .. campaign.campaignId] = true
-			else _GeneralMailLogic:DeliverTemplate(owner, campaign.templateId, "campaign:" .. campaign.campaignId) end
+			else
+				local delivery = _GeneralMailLogic:TryDeliverTemplate(owner, campaign.templateId, "campaign:" .. campaign.campaignId)
+				if not delivery.ok then
+					complete = false
+					if delivery.code ~= "MAIL_TEMPLATE_DISABLED" and delivery.code ~= "MAIL_TEMPLATE_MISSING"
+						and delivery.code ~= "MAIL_CATALOG_UNAVAILABLE" then catalogOnly = false end
+				end
+			end
 		end
 		local mailbox = component:GetData()
 		local changed = false
@@ -94,6 +122,8 @@ script GlobalMailCampaignLogic extends Logic
 			end
 		end
 		if changed then component:Store(mailbox) end
+		return { complete = complete,
+			waitCatalogRevision = not complete and catalogOnly and _MailCatalogLogic.Revision or nil }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -119,11 +149,13 @@ script GlobalMailCampaignLogic extends Logic
 			if state.raw == "" then committed = _SharedStorageLogic:InitializeMailDocument(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
 			else committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data)) end
 			if committed.ok then
+				self.LastObservedRevision = data.revision
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					if not self:TryReconcileOnline(owner) then
 						log_error("DE-P2 GLOBAL_MAIL_ONLINE_SAVE_FAILED revision=" .. tostring(data.revision))
 					end
 				end
+				if Environment:IsPublishedPlay() then _LiveOpsOverrideSupportLogic:NotifyRevision("GLOBAL_MAIL_CAMPAIGNS", data.revision) end
 				return { ok = true, code = "OK", revision = data.revision }
 			end
 			if committed.retryable == false then return { ok = false, code = committed.code,
@@ -152,11 +184,13 @@ script GlobalMailCampaignLogic extends Logic
 			data.revision += 1
 			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
 			if committed.ok then
+				self.LastObservedRevision = data.revision
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					if not self:TryReconcileOnline(owner) then
 						log_error("DE-P2 GLOBAL_MAIL_REVOKE_SAVE_FAILED revision=" .. tostring(data.revision))
 					end
 				end
+				if Environment:IsPublishedPlay() then _LiveOpsOverrideSupportLogic:NotifyRevision("GLOBAL_MAIL_CAMPAIGNS", data.revision) end
 				return { ok = true, code = "OK", revision = data.revision }
 			end
 			if committed.retryable == false then return { ok = false, code = committed.code,
@@ -177,13 +211,43 @@ script GlobalMailCampaignLogic extends Logic
 			-- RunLogin catches hook errors and keeps request readiness closed.
 			error(code)
 		end
-		self:ReconcileCampaigns(owner, state.data)
+		local delivery = self:ReconcileCampaigns(owner, state.data)
+		if not delivery.complete then
+			local coordinator = isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+			if coordinator ~= nil then
+				coordinator._T.globalMailReconcilePending = true
+				coordinator._T.globalMailWaitCatalogRevision = delivery.waitCatalogRevision
+				coordinator._T.globalMailRetryAtElapsedSeconds = _UtilLogic.ElapsedSeconds
+					+ self:GetOperationsPolicy().MAIL_RECONCILE_SECONDS
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Registers this application's login responsibility through the ordered lifecycle port.
 		_AccountLoginHookRegistryLogic:RegisterOrdered("GLOBAL_MAIL", 300, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnCampaignRevisionChanged(LiveOpsRevisionChangedEvent event)
+		self:HandleCampaignRevision(event.PolicyKey, event.Revision)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HandleCampaignRevision(string policyKey, integer revision)
+		if policyKey ~= "GLOBAL_MAIL_CAMPAIGNS" or revision < 1 then return end
+		-- The event is an invalidation hint, never authority for a grant or revocation.
+		if revision > self.LastObservedRevision then self:ReconcileOnlineRevision() end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		self.RevisionPollDelta += delta
+		if self.RevisionPollDelta < self:GetOperationsPolicy().CATALOG_RECONCILE_SECONDS then return end
+		self.RevisionPollDelta = 0
+		if _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then self:ReconcileOnlineRevision() end
 	end
 
 	@ExecSpace("ServerOnly")

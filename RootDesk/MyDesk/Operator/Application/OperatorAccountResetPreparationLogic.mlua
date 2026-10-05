@@ -1,0 +1,219 @@
+@Logic
+script OperatorAccountResetPreparationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Notify(table job, string stage, string code)
+		-- Send only progress labels to the operator and the affected player, never backup contents.
+		local reset = _OperatorAccountResetLogic
+		local actor = _UserService:GetUserEntityByUserId(job.actorUserId or "")
+		if isvalid(actor) then
+			_OperatorAccountResetUILogic:ReceiveProgress(job.id, job.targetProfileCode, stage, code, job.actorUserId)
+		else
+			pcall(function()
+				local event = LiveOpsRevisionChangedEvent()
+				event.PolicyKey, event.TargetUserId = "OPERATOR_RESET_PROGRESS", job.actorUserId
+				event.OperationId, event.ProgressStage, event.ProgressCode = job.id, stage, code
+				_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(result, sentEvent)
+					if result ~= SendEventRequestResultCode.OK then log_warning("DE-OPS RESET_PROGRESS_HINT_FAILED") end
+				end)
+			end)
+		end
+		local target = reset:FindOwner(job.targetProfileCode)
+		if isvalid(target) and target.PlayerComponent.UserId ~= job.actorUserId then
+			_OperatorAccountResetUILogic:ReceiveProgress(job.id, job.targetProfileCode, stage, code, target.PlayerComponent.UserId)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReceiveHint(LiveOpsRevisionChangedEvent event)
+		-- A progress hint cannot execute/reset/kick; only the stored job's operator receives its message.
+		local actor = _UserService:GetUserEntityByUserId(event.TargetUserId)
+		if not isvalid(actor) or not _OperatorAccountFieldCatalogLogic:IsOperationId(event.OperationId) then return end
+		local storage = _OperatorOperationStorageLogic
+		local loaded = storage:Read(storage:JobKey(event.OperationId))
+		if not loaded.ok or loaded.missing or loaded.data.action ~= "RESET_ACCOUNT"
+			or loaded.data.actorUserId ~= event.TargetUserId then return end
+		local state = loaded.data.state
+		-- Display only a stage consistent with durable state; delayed failure cannot overwrite success.
+		local stage = event.ProgressStage
+		local pending = state == "BACKUP_PENDING" or state == "READY"
+		local prepared = state == "WAITING_TARGET" and type(loaded.data.preDisconnectBackup) == "table"
+		local allowed = (stage == "BACKUP_IN_PROGRESS" and pending)
+			or ((stage == "BACKUP_READY" or stage == "BACKUP_READY_MAKER") and prepared)
+			or (stage == "BACKUP_FAILED" and state == "BACKUP_FAILED")
+			or (stage == "PREPARATION_UNKNOWN" and (pending or prepared))
+			or ((stage == "RESET_FINISHED" or stage == "RESET_FINISHED_MAKER") and
+				(state == "COMPLETED" or state == "SHARED_CLEANUP_PENDING" or state == "EFFECT_COMMITTED_AUDIT_PENDING"))
+		if not allowed then return end
+		_OperatorAccountResetUILogic:ReceiveProgress(event.OperationId, loaded.data.targetProfileCode,
+			stage, stage == "BACKUP_FAILED" and (loaded.data.lastError or "") or event.ProgressCode, event.TargetUserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Start(table job)
+		-- The target's own instance serializes the backup with gameplay and outstanding writes.
+		local owner = _OperatorAccountResetLogic:FindOwner(job.targetProfileCode)
+		if not isvalid(owner) then
+			return self:ResumeOffline(job)
+		end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if not isvalid(save) then return { ok = false, code = "PROFILE_NOT_LOADED", operationId = job.id } end
+		local entered = false
+		local preparation = {}
+		local result = save:RunAccountOperation("OPERATOR_RESET_BACKUP", true, function()
+			entered = true
+			save._T.resetBackupPreparing = preparation
+			pcall(function() self:Notify(job, "BACKUP_IN_PROGRESS", "") end)
+			-- Catch transport/read failures here: no account mutation has happened except a normal confirmed flush.
+			local completed, prepared = pcall(function() return self:PrepareOnline(owner, job.id) end)
+			if not completed then prepared = { ok = false, code = "BACKUP_DEFERRED", operationId = job.id } end
+			if not prepared.ok and not prepared.accountApplied then
+				-- Stop only while this invocation owns the account operation. A rejected waiter owns nothing.
+				local checked, stopped = pcall(function() return self:StopFailedPreparation(job.id, prepared.code or "BACKUP_DEFERRED") end)
+				if not checked or not stopped then prepared.code = "OPERATION_OUTCOME_UNKNOWN" end
+				prepared.progressStage = checked and stopped and "BACKUP_FAILED" or "PREPARATION_UNKNOWN"
+			end
+			return prepared
+		end)
+		if not entered then
+			return { ok = false, code = result.code, operationId = job.id }
+		end
+		-- No yield between releasing the account operation and the native disconnect. UserLeaveEvent
+		-- can now flush without waiting on the operation that requested the disconnect.
+		if result.delivery == "BACKUP_READY" then
+			local kicked, delivery = pcall(function() return _OperatorAccountResetLogic:KickForReset(owner) end)
+			result.delivery = kicked and delivery or "NEXT_LOGIN"
+			if not kicked then result.ok, result.code = false, "RESET_DISCONNECT_FAILED" end
+		end
+		if isvalid(save) and save._T.resetBackupPreparing == preparation
+			and result.progressStage ~= "PREPARATION_UNKNOWN" then
+			save._T.resetBackupReady, save._T.resetBackupPreparing = nil, nil
+		end
+		if not result.ok and not result.accountApplied then
+			pcall(function() self:Notify(job, result.progressStage or "PREPARATION_UNKNOWN", result.code or "BACKUP_DEFERRED") end)
+		end
+		result.progressStage = nil
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeOffline(table requested)
+		-- Only an explicit operator retry re-arms a failed job before its target's next login/hint.
+		local storage = _OperatorOperationStorageLogic
+		local loaded = storage:Read(storage:JobKey(requested.id))
+		if not loaded.ok or loaded.missing then return { ok = false, code = "STORAGE_READ_FAILED", operationId = requested.id } end
+		local job = loaded.data
+		if job.action ~= "RESET_ACCOUNT" or job.targetProfileCode ~= requested.targetProfileCode then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local gate = self:RequireStoredActor(job)
+		if not gate.ok then return { ok = false, code = gate.code, operationId = job.id } end
+		if job.state == "BACKUP_FAILED" then
+			job.state, job.lastError = "BACKUP_PENDING", ""
+			job.revision = (job.revision or 1) + 1
+			local resumed = storage:Transition(storage:JobKey(job.id), loaded.raw, job)
+			if not resumed.ok then return { ok = false, code = resumed.code, operationId = job.id } end
+		elseif job.state ~= "BACKUP_PENDING" and job.state ~= "READY" and job.state ~= "WAITING_TARGET" then
+			return { ok = false, code = job.state, operationId = job.id, effectState = job.state }
+		end
+		_OperatorAccountResetLogic:NotifyOtherInstances(job.targetProfileCode, job.id)
+		return { ok = true, code = "BACKUP_PENDING", operationId = job.id, effectState = job.state,
+			delivery = "NEXT_LOGIN", scopes = job.plan.scopes }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequireStoredActor(table job)
+		-- Identity comes from the server-written job; the actor need not have an entity on the target instance.
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if type(job.actorUserId) ~= "string" or job.actorUserId == ""
+			or type(job.actorProfileCode) ~= "string" or job.actorProfileCode == "" then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local resolved = _OperatorRosterStorageLogic:Resolve(job.actorUserId, job.actorProfileCode)
+		if not resolved.ok then
+			return { ok = false, code = resolved.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
+		end
+		local capabilities = _OperatorAuthorizationLogic:CapabilitiesForEntry(resolved.entry)
+		if capabilities == nil or (capabilities.ACCOUNT_RESET ~= true and capabilities.ALL ~= true) then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StopFailedPreparation(string operationId, string code)
+		-- A failed online preparation must not silently become an automatic reset on a later login.
+		local storage = _OperatorOperationStorageLogic
+		local loaded = storage:Read(storage:JobKey(operationId))
+		if not loaded.ok or loaded.missing then return false end
+		local job = loaded.data
+		if job.state == "BACKUP_FAILED" or job.state == "CANCELED" or job.state == "REVIEW_REQUIRED" then return true end
+		if job.state ~= "BACKUP_PENDING" and job.state ~= "READY" and job.state ~= "WAITING_TARGET" then return false end
+		job.state, job.lastError = "BACKUP_FAILED", code
+		job.revision = (job.revision or 1) + 1
+		return storage:Transition(storage:JobKey(job.id), loaded.raw, job).ok == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareOnline(Entity owner, string operationId)
+		-- Keep the existing account operation held until the backup ACK and the disconnect request.
+		local reset, storage = _OperatorAccountResetLogic, _OperatorOperationStorageLogic
+		local loaded = storage:Read(storage:JobKey(operationId))
+		if not loaded.ok or loaded.missing then return { ok = false, code = "STORAGE_READ_FAILED", operationId = operationId } end
+		local job = loaded.data
+		if job.action ~= "RESET_ACCOUNT" or job.targetProfileCode ~= owner.PlayerComponent.ProfileCode then
+			return { ok = false, code = "ARGUMENT_INVALID", operationId = operationId }
+		end
+		if job.state ~= "BACKUP_PENDING" and job.state ~= "BACKUP_FAILED" and job.state ~= "READY" and job.state ~= "WAITING_TARGET" then
+			return { ok = false, code = job.state, operationId = operationId, effectState = job.state }
+		end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local gate = self:RequireStoredActor(job)
+		if not gate.ok then return { ok = false, code = gate.code or "OPERATOR_FORBIDDEN", operationId = job.id } end
+		if not isvalid(owner) or save.Closing then return { ok = false, code = "TARGET_ABSENT", operationId = job.id } end
+		local core = owner:GetComponent("script.PlayerCoreDataComponent"):GetData()
+		if core.resetEpoch ~= job.plan.resetEpoch then return reset:Park(job, loaded.raw, "REVIEW_REQUIRED", "TARGET_RESET_EPOCH_CHANGED") end
+		if not save:SaveAtomicAndWait("OPERATOR_RESET_PRE_BACKUP") then
+			return reset:Park(job, loaded.raw, "BACKUP_FAILED", "RESET_FLUSH_FAILED")
+		end
+		if not isvalid(owner) or save.Closing then return { ok = false, code = "TARGET_ABSENT", operationId = job.id } end
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local leagueData = league ~= nil and league:GetData() or nil
+		local marker = type(leagueData) == "table" and leagueData.diamondRoster or nil
+		job.shared = job.shared or {}
+		job.shared.userId = owner.PlayerComponent.UserId
+		job.shared.publicOwnerId = tostring(core.publicOwnerId or "")
+		job.shared.diamondVersion = type(marker) == "table" and math.floor(tonumber(marker.version) or 1) or 0
+		local backup = reset:Backup(owner, job)
+		if not backup.ok then return reset:Park(job, loaded.raw, "BACKUP_FAILED", backup.code) end
+		if not isvalid(owner) or save.Closing then return { ok = false, code = "TARGET_ABSENT", operationId = job.id } end
+		job.preDisconnectBackup = { id = backup.backupId, mode = backup.mode }
+		job.state, job.lastError = "WAITING_TARGET", ""
+		job.revision = (job.revision or 1) + 1
+		local saved = storage:Transition(storage:JobKey(job.id), loaded.raw, job)
+		if not saved.ok then return { ok = false, code = saved.code, operationId = job.id } end
+		local published = Environment:IsPublishedPlay()
+		pcall(function() self:Notify(job, published and "BACKUP_READY" or "BACKUP_READY_MAKER", "") end)
+		-- Keep gameplay serialized while the player reads the success message.
+		if published then wait(reset:GetPolicy().OPS_RESET_KICK_DELAY_SECONDS) end
+		if not isvalid(owner) or save.Closing then return { ok = true, code = "WAITING_TARGET", operationId = job.id, delivery = "NEXT_LOGIN" } end
+		local final = storage:Read(storage:JobKey(job.id))
+		if not isvalid(owner) or not isvalid(save) or save.Closing then
+			return { ok = true, code = "WAITING_TARGET", operationId = job.id, delivery = "NEXT_LOGIN" }
+		end
+		if not final.ok or final.missing or final.data.state ~= "WAITING_TARGET"
+			or type(final.data.preDisconnectBackup) ~= "table" or final.data.preDisconnectBackup.id ~= backup.backupId then
+			return { ok = false, code = final.ok and not final.missing and final.data.state or "STORAGE_READ_FAILED", operationId = job.id }
+		end
+		-- Apply while the same account operation still blocks gameplay, then disconnect.
+		-- Execute retains its own final backup and atomic reset receipt for crash recovery.
+		local applied = reset:Execute(owner, final.data, final.raw)
+		if not applied.accountApplied then return applied end
+		if not isvalid(owner) or not isvalid(save) or save.Closing then applied.delivery = "NEXT_LOGIN" return applied end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if published and isvalid(manager) then manager._T.accountResetDisconnectPending = true manager.RequestReady = false end
+		pcall(function() self:Notify(job, published and "RESET_FINISHED" or "RESET_FINISHED_MAKER", "") end)
+		save._T.resetBackupReady = true
+		log("DE-OPS RESET_PRE_DISCONNECT_BACKUP_OK operation=" .. job.id)
+		applied.delivery = "BACKUP_READY"
+		applied.scopes = job.plan.scopes
+		applied.backup = applied.backup or job.preDisconnectBackup
+		return applied
+	end
+end

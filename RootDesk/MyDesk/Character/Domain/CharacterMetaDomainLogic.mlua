@@ -115,7 +115,16 @@ script CharacterMetaDomainLogic extends Logic
 			return false
 		end
 		table.sort(starters, function(a, b) return a.characterId < b.characterId end)
-		local selected = (self:StableHash((ownerProfileCode or "") .. ":starter-potential") % #starters) + 1
+		-- Fixed starter specs: the high-potential slot follows the same roster entry as account creation.
+		local highIndex = _CharacterDataSupportLogic:ResolveStarterHighPotentialIndex(ownerProfileCode or "")
+		local highCharacterId = highIndex > 0 and starterRoster[highIndex] ~= nil and starterRoster[highIndex].characterId or ""
+		local selected = 0
+		for index, character in ipairs(starters) do
+			if character.characterId == highCharacterId then selected = index end
+		end
+		if selected == 0 then
+			return false
+		end
 		local changed = false
 		for index, character in ipairs(starters) do
 			local potential = index == selected and highPotential or standardPotential
@@ -434,6 +443,12 @@ script CharacterMetaDomainLogic extends Logic
 			meta.hallOfFame = nil
 			changed = true
 		end
+		-- Retired records keep their final level, so legacy per-promotion levels move to the continuous scale once.
+		for id, entry in pairs(meta.retiredCareers.entries or {}) do
+			if id ~= "schemaVersion" and type(entry) == "table" and _CharacterDomainLogic:ConvertLegacyLevel(entry) then
+				changed = true
+			end
+		end
 		return changed
 	end
 
@@ -457,11 +472,13 @@ script CharacterMetaDomainLogic extends Logic
 			displayName = character.displayName or character.baseName or id,
 			baseName = character.baseName or character.displayName or id, nameSource = character.nameSource or "CUSTOM",
 			templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
+			levelVersion = character.levelVersion,
 			personalityTag = character.personalityTag or "", appearance = character.appearance,
 			career = character.career, retiredAtUtcMs = retiredAtUtcMs }
 		meta.retiredCareers.entries[id] = _HttpService:JSONDecode(_HttpService:JSONEncode(entry))
 		local saved = meta.retiredCareers.entries[id]
 		if saved.career ~= nil then saved.career.relationshipCarryMilli = nil end
+		_CharacterDomainLogic:ConvertLegacyLevel(saved)
 		if existing == nil then table.insert(meta.retiredCareers.order, id) end
 		return true
 	end

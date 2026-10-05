@@ -33,6 +33,15 @@ script SoundShowcaseUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SkinChoice(Entity control, boolean picked)
+		-- Marks the current tab/filter/row with the yellow selected part; the rest keep the glossy blue button.
+		control.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+			picked and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+		control.SpriteGUIRendererComponent.Color = Color.white
+		control.TextGUIRendererComponent.FontColor = picked and Color(0.12, 0.2, 0.35, 1) or Color.white
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Binds Maker-only listening controls and virtualized rows.
 		local root = self:Find("")
@@ -111,7 +120,7 @@ script SoundShowcaseUILogic extends Logic
 			control.Enable=option~=nil
 			if option~=nil then
 				self:Label("/Sub"..tostring(index),option.label)
-				control.SpriteGUIRendererComponent.Color=option.key==self.Subcategory and Color(0.18,0.48,0.65,1) or Color(0.2,0.27,0.38,1)
+				self:SkinChoice(control,option.key==self.Subcategory)
 			end
 		end
 		local query=string.lower(self.Query)
@@ -127,7 +136,7 @@ script SoundShowcaseUILogic extends Logic
 		grid:Refresh(true,true)
 		self:Label("/Count",_PresentationCopyCatalogLogic:Format("ui.asset.native.9b499481917e", {#self.Filtered}))
 		for _,key in ipairs({"COMMON","SKILL","MONSTER","BGM"}) do
-			self:Find("/Tab"..key).SpriteGUIRendererComponent.Color=key==self.Category and Color(0.18,0.48,0.65,1) or Color(0.2,0.27,0.38,1)
+			self:SkinChoice(self:Find("/Tab"..key),key==self.Category)
 		end
 		if #self.Filtered>0 then self:Select(1)
 		else self:Label("/Name",_PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase.no_results")) self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.c3c3a094799d")) end
@@ -146,7 +155,7 @@ script SoundShowcaseUILogic extends Logic
 		end
 		if entry==nil then return end
 		row.TextGUIRendererComponent.Text=(index==self.Selected and "▶ " or "")..entry.name
-		row.SpriteGUIRendererComponent.Color=index==self.Selected and Color(0.18,0.48,0.65,1) or Color(0.15,0.22,0.32,1)
+		self:SkinChoice(row,index==self.Selected)
 	end
 
 	@ExecSpace("ClientOnly")

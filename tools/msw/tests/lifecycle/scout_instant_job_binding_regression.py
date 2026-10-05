@@ -57,13 +57,14 @@ class ScoutInstantJobBindingRegression(unittest.TestCase):
     def test_retained_receipt_rejects_other_waiting_job(self):
         for tickets in (1, 3):
             with self.subTest(tickets=tickets):
+                expected_code = 'RESOURCE_LOW_promotion_speed_ticket' if tickets == 1 else 'OPERATION_ID_REUSED'
                 self.lua.execute(f"""
                     bindingFixture({tickets})
                     assert(claimJob("JOB_1", "shared-action").ok)
-                    assert(resources:GetData().wallet.scout_instant_ticket == {tickets} - 1)
+                    assert(resources:GetData().wallet.promotion_speed_ticket == {tickets} - 1)
                     local afterFirst = payloads()
                     local second = claimJob("JOB_2", "shared-action")
-                    assert(not second.ok and second.code == "OPERATION_ID_REUSED",
+                    assert(not second.ok and second.code == "{expected_code}",
                         "reused ticket receipt completed a second job: " .. tostring(second.code))
                     assertUnchanged(afterFirst)
                     assertRecruitCount(1)
@@ -79,7 +80,7 @@ class ScoutInstantJobBindingRegression(unittest.TestCase):
             bindingFixture(2)
             assert(claimJob("JOB_1", "first-action").ok)
             assert(claimJob("JOB_2", "second-action").ok)
-            assert(resources:GetData().wallet.scout_instant_ticket == 0)
+            assert(resources:GetData().wallet.promotion_speed_ticket == 0)
             assertRecruitCount(2)
             assert(saveAttempts == 2 and generated == 2)
             assert(saves[1].Resources and saves[2].Resources)
@@ -102,7 +103,7 @@ class ScoutInstantJobBindingRegression(unittest.TestCase):
             assert(saveAttempts == 1)
             weaponFails = false
             assert(claimJob("JOB_2", "second-action").ok)
-            assert(resources:GetData().wallet.scout_instant_ticket == 0)
+            assert(resources:GetData().wallet.promotion_speed_ticket == 0)
             assertRecruitCount(2)
             assert(saveAttempts == 2)
         """)

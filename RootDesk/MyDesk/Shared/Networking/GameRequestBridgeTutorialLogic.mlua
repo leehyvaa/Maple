@@ -34,4 +34,18 @@ script GameRequestBridgeTutorialLogic extends Logic
 				end)
 		end)
 	end
+	@ExecSpace("Server")
+	method void RequestMarkIntroCardSeen(GameRequestBridgeComponent bridge, string cardKey, string requestId)
+		-- Verify caller ownership before reading the supplied component.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ cardKey, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestMarkIntroCardSeen", function()
+			-- Authorizes one tracked first-entry card acknowledgement.
+			_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialIntroCard", callerUserId,
+				requestId, function()
+					return _TutorialProgressSupportLogic:MarkIntroCardSeen(bridge.Entity, cardKey)
+				end)
+		end)
+	end
 end

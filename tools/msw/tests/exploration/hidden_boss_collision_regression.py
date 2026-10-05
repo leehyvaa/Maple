@@ -24,7 +24,7 @@ class HiddenBossCollisionRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         for name, methods in {
             "ManualExplorationHiddenBossDomainLogic": None,
-            "ManualExplorationNodeDomainLogic": {"SupportHandleHiddenBossNode", "ResolveNodeBattle"},
+            "ManualExplorationNodeDomainLogic": {"HandleNode", "SupportHandleHiddenBossNode", "ResolveNodeBattle"},
             "ManualExplorationSimulationDomainLogic": {"SupportAdvanceHiddenBossStep", "SupportResolveNpcStopReason"},
             "AutoExplorationCombatLogic": {"ResolveAutoMonsterBattle", "BuildContinuousCombatSnapshots",
                 "ApplyContinuousBattleResult", "SupportResolveAutoMonsterOutcome"},
@@ -79,6 +79,111 @@ class HiddenBossCollisionRegression(unittest.TestCase):
             assert(collide()=='REPLAY' and run.stopReason=='REPLAY')
             assert(#battleCalls==0 and player.pendingNodeBattle.encounterKind=='HIDDEN_BOSS')
             assert(hidden.encounterState=='ENGAGED' and hidden.engagedPartyId=='P01')
+        """)
+
+    def test_shared_boss_join_pauses_hidden_boss_simulation(self):
+        self.lua.execute("""
+            player.nodeId='N1';npc.nodeId='N2';run.partyOrder={'P01','P02'}
+            local nodeLogic=_ManualExplorationNodeDomainLogic
+            local original=nodeLogic.SupportHandleHiddenBossNode
+            nodeLogic.SupportHandleHiddenBossNode=function(self,r,p,node)
+                p.bossEngaged=true
+                return 'BOSS_SESSION_WAITING'
+            end
+            local result=_ManualExplorationSimulationDomainLogic:SupportAdvanceHiddenBossStep(
+                run,'P01',8,'fixture','fixture')
+            nodeLogic.SupportHandleHiddenBossNode=original
+            assert(result.ok==true and run.stopReason=='BOSS_SESSION_WAITING')
+            assert(player.bossEngaged==true and #battleCalls==0)
+        """)
+
+    def test_failed_shared_join_is_not_reported_as_an_empty_node(self):
+        self.lua.execute("""
+            run.rules={bossCombatMode='SHARED_INCREMENTAL_V1'}
+            _SharedBossEncounterDomainLogic={TryJoinFromLegacy=function()
+                return {ok=false,code='JOIN_COMMIT_FAILED',joined=false}
+            end}
+            assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                run,npc,{nodeId='N0'})=='FAILURE:JOIN_COMMIT_FAILED')
+            assert(collide()=='JOIN_COMMIT_FAILED')
+            assert(#battleCalls==0 and npc.bossEngaged~=true)
+        """)
+
+    def test_normal_shared_join_rejections_keep_existing_battle_or_consumed_node(self):
+        self.lua.execute("""
+            run.rules={bossCombatMode='SHARED_INCREMENTAL_V1'}
+            _SharedBossEncounterDomainLogic={TryJoinFromLegacy=function()
+                return {ok=true,code=joinCode,joined=false}
+            end}
+            joinCode='OTHER_BATTLE_ACTIVE'
+            assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                run,npc,{nodeId='N0'})=='REPLAY')
+            joinCode='BOSS_NOT_JOINABLE'
+            assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                run,npc,{nodeId='N0'})=='NODE_CONSUMED')
+            assert(collide()=='NONE' and #battleCalls==0)
+        """)
+
+    def test_defeated_hidden_boss_no_longer_owns_its_last_node(self):
+        # Actual helper in both contracts; no combat, rewards or underlying-node ports run.
+        self.lua.execute("""
+            hidden.defeated=true;hidden.active=false;hidden.hp=0
+            local originalShared=_SharedBossEncounterDomainLogic
+            local before=_HttpService:JSONEncode(hidden)
+            for _,shared in ipairs({false,true}) do
+                run.rules=shared and {bossCombatMode='SHARED_INCREMENTAL_V1'} or nil
+                _SharedBossEncounterDomainLogic=shared and {TryJoinFromLegacy=function()
+                    error('defeated hidden boss must never be joined again')
+                end} or nil
+                assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                    run,player,{nodeId='N0'})=='')
+                assert(_HttpService:JSONEncode(hidden)==before)
+                assert(player.pendingNodeBattle==nil and #battleCalls==0)
+            end
+            _SharedBossEncounterDomainLogic=originalShared
+        """)
+
+    def test_main_boss_node_dispatch_survives_hidden_boss_defeat_there(self):
+        # Actual HandleNode -> base BOSS dispatch; only catalog/obstacle/join/scalar ports.
+        # Shared combat initialization, full movement, rewards and storage are not executed.
+        self.lua.execute("""
+            hidden.nodeId='N21';hidden.defeated=true;hidden.active=false;hidden.hp=0
+            player.nodeId='N21';player.trace=0;player.maxSupply=100
+            run.rules={bossCombatMode='SHARED_INCREMENTAL_V1'}
+            local savedNode=_ExplorationRunQueryLogic.GetNodeForRun
+            local savedEncounter=_ExplorationRunQueryLogic.GetEncounterForRun
+            local savedLedger=_ManualExplorationNodeFunctionLedgerSupportLogic
+            local savedActivity=_ManualExplorationActivityDomainLogic
+            local savedDelta=_ExplorationResourceDeltaDomainLogic
+            local savedShared=_SharedBossEncounterDomainLogic
+            local hiddenBefore=_HttpService:JSONEncode(hidden)
+            local mainJoins=0
+            _ExplorationRunQueryLogic.GetNodeForRun=function(self,r,id)
+                return {nodeId=id,nodeType='BOSS',encounterId='main-fixture'}
+            end
+            _ExplorationRunQueryLogic.GetEncounterForRun=function()
+                return {handlerKind='BOSS',supplyDelta=0,traceDelta=0}
+            end
+            _ManualExplorationNodeFunctionLedgerSupportLogic={
+                SupportEnsureNodeState=function() return {} end,
+                GetNodeFunctionStatus=function() return {applicable=false,available=true} end}
+            _ManualExplorationActivityDomainLogic={ResolveObstacleGate=function()
+                return {ok=true,stop=''} end}
+            _ExplorationResourceDeltaDomainLogic={SetSupply=function(self,p,value) p.supply=value end}
+            _SharedBossEncounterDomainLogic={TryJoinFromLegacy=function(self,r,p,kind)
+                assert(kind=='MAIN','defeated hidden boss intercepted the main boss')
+                mainJoins=mainJoins+1;p.bossEngaged=true
+                return {ok=true,joined=true,code='JOINED'}
+            end}
+            assert(_ManualExplorationNodeDomainLogic:HandleNode(run,player)=='BOSS_SESSION_WAITING')
+            assert(mainJoins==1 and player.bossEngaged==true and player.pendingNodeBattle==nil)
+            assert(_HttpService:JSONEncode(hidden)==hiddenBefore and #battleCalls==0)
+            _ExplorationRunQueryLogic.GetNodeForRun=savedNode
+            _ExplorationRunQueryLogic.GetEncounterForRun=savedEncounter
+            _ManualExplorationNodeFunctionLedgerSupportLogic=savedLedger
+            _ManualExplorationActivityDomainLogic=savedActivity
+            _ExplorationResourceDeltaDomainLogic=savedDelta
+            _SharedBossEncounterDomainLogic=savedShared
         """)
 
     def test_collision_and_node_entry_create_the_same_battle_identity(self):

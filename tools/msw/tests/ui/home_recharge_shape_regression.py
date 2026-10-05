@@ -17,6 +17,7 @@ class RechargeShapeRegression(unittest.TestCase):
             function Vector2(x,y) return {x=x,y=y} end
             ImageType={Simple=0,Sliced=1}
             PreserveSpriteType={AspectOnly=1}
+            _SlicedButtonPresentationLogic={FrozenEntities={}}
             function button(name,width,height)
                 return {Id=name,Name=name,Parent={Name='HOME'},ButtonComponent={},
                     TextGUIRendererComponent={Enable=false,Text=''},

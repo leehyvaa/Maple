@@ -193,23 +193,26 @@ script DungeonExplorationRulesLogic extends Logic
 		local highestSense = self:GetPartyHighestStat(snapshots, "sense")
 		local concealment = _ExplorationRuleCatalogLogic:ResolveStatBand("TRACE_CONCEALMENT", highestSense)
 		local normalizedAction = string.upper(action or "")
-		local actionBonus = _ExplorationRuleCatalogLogic:GetAction(normalizedAction).traceBonusTurns
+		-- Existing action/theme/skill declarations use 1/2 legacy units; each now contributes 10 ticks.
+		local scale = _ExplorationRuleCatalogLogic:GetInteger("TRACE_LEGACY_TURN_TICKS")
+		local actionBonus = _ExplorationRuleCatalogLogic:GetAction(normalizedAction).traceBonusTurns * scale
 		if exhausted then
-			actionBonus += _ExplorationRuleCatalogLogic:GetInteger("EXHAUSTED_TRACE_BONUS_TURNS")
+			actionBonus += _ExplorationRuleCatalogLogic:GetInteger("EXHAUSTED_TRACE_BONUS_TICKS")
 		end
 		local equipmentFlat = self:GetPartyExplorationModifier(snapshots,
 			"TRACE_DURATION_FLAT",
 			"",
 			string.upper(action or ""))
-		return math.max(_ExplorationRuleCatalogLogic:GetInteger("TRACE_MIN_TURNS"),
-			_ExplorationRuleCatalogLogic:GetInteger("TRACE_BASE_TURNS")
-				+ actionBonus - concealment + math.floor(equipmentFlat))
+		return math.max(_ExplorationRuleCatalogLogic:GetInteger("TRACE_MIN_TICKS"),
+			_ExplorationRuleCatalogLogic:GetInteger("TRACE_BASE_TICKS")
+				+ actionBonus - concealment * scale + math.floor(equipmentFlat * scale))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetTraceDurationForTheme(table snapshots, string action, boolean exhausted, string themeId)
 		-- Returns trace duration for theme for the current caller.
 		return self:GetTraceDuration(snapshots, action, exhausted) + self:GetThemeRules(themeId).traceBonusTurns
+			* _ExplorationRuleCatalogLogic:GetInteger("TRACE_LEGACY_TURN_TICKS")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -341,6 +344,11 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSessionNodeLayout(integer seed, string identity, string dungeonId, table graph)
 		return _DungeonExplorationRulesSupportLogic:BuildSessionNodeLayout(seed, identity, dungeonId, graph)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PlaceRestNearStart(table generated, integer maxHops)
+		return _DungeonExplorationRulesSupportLogic:PlaceRestNearStart(generated, maxHops)
 	end
 
 	@ExecSpace("ServerOnly")

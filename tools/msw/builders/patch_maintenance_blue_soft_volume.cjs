@@ -265,5 +265,6 @@ require('./patch_filter_and_grade_alignment.cjs').applyInstructorFilters(b);
 require('./patch_retired_maintenance_cards.cjs').removeRetiredCards(b);
 require('./patch_retired_maintenance_cards.cjs').removeRetiredInstructorCards(b);
 require('./patch_gallery_filter_touch.cjs').applyGalleryFilterTouch(b);
+require('./patch_maintenance_gallery_profile.cjs').applyMaintenanceGalleryProfile(b);
 b.write(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
 console.log('ExpeditionMaintenanceUI blue soft volume refined with exact back icon and extended Quick panel.');

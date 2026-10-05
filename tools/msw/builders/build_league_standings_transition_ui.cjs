@@ -202,15 +202,16 @@ for (let i = 1; i <= 12; i++) {
     image_ruid: R.inner,
   });
 
-  // Zone indicator stripe on left edge (6px wide, full height)
-  panel(`${rowPath}/ZoneIndicator`, {
+  // Zone indicator: a solid strip inside the rounded row. A 6px Sliced frame squeezed its
+  // 28px borders into a grey bar outside the row, so the strip is Simple and the stay zone hides it.
+  sprite(`${rowPath}/ZoneIndicator`, {
     anchor: "middle-left",
     pivot: [0, 0.5],
-    pos: [0, 0],
-    rect_size: [6, 48],
-    image_ruid: R.inner,
-    color: "#666666",
-    alpha: 0.6,
+    pos: [12, 0],
+    rect_size: [8, 30],
+    image_ruid: "ccf4747dc29848fbb8fe21e2fc32e965",
+    sprite_type: 0,
+    alpha: 0,
   });
 
   // Player Highlight Border

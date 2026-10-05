@@ -85,6 +85,124 @@ class IntroRegression(unittest.TestCase):
         ''')
 
 class ReplayVersionRegression(unittest.TestCase):
+    def test_owned_command_response_keeps_prepared_stage_until_replay_starts(self):
+        h = create_harness()
+        h.load_class('ManualExplorationMapGraphRequestPresenterLogic', {
+            'Install', 'GetContext', 'SupportPresentCommandResult', 'SupportStageRewardSummary',
+            'SupportReleasePendingCommand', 'SupportPresentCommandBranch'})
+        h.load_class('ManualExplorationRequestViewPolicyLogic', {'PlanCommandPresentation', 'GetPendingCommand'})
+        h.load_class('ExpeditionPresentationSinkLogic', {'RegisterHandlers', 'ReleaseCombatPresentation'})
+        h.lua.execute('''
+            local p=_ManualExplorationMapGraphRequestPresenterLogic
+            local phase='COMMAND:START_COMBAT'
+            local releaseCalls,mapResets,navigations,invalidations=0,0,0,0
+            local stage={enabled=true,preparing=true,background='forest',generation=12}
+            _HttpService={JSONEncode=function(_,v) return v end}
+            _ManualCombatOutcomePresenterLogic={StageCommand=function() end}
+            _ManualRewardSummaryHandoffLogic={StageForReplay=function() end}
+            _ExpeditionPresentationSinkLogic:RegisterHandlers({releaseCombatPresentation=function()
+                releaseCalls=releaseCalls+1
+                stage.enabled=false;stage.preparing=false;stage.background='blue'
+                stage.generation=stage.generation+1
+            end})
+            local c={GetRequestPhase=function() return phase end,GetActiveActivity=function() return nil end,
+                GetPlayerParty=function() return {} end,ResetTransientPresentation=function() mapResets=mapResets+1 end,
+                ScreenRoot={Enable=false},SetPendingRivalOrigins=function() end,
+                SetRequestPhase=function(v) phase=v end,SetPendingRequestId=function() end,
+                SetRequestDeadline=function() end,GetBridge=function() return {InvalidateSnapshotCache=function()
+                    invalidations=invalidations+1 end} end}
+            p:Install('default',c)
+            local incoming={replay={preparation=false,cues={{type='DAMAGE'}}},rewardSummary={}}
+            _UIScreenStateLogic={Navigate=function(_,action,payload)
+                navigations=navigations+1
+                assert(action=='START_MANUAL_REPLAY' and payload==incoming)
+                assert(stage.enabled and stage.preparing and stage.background=='forest',
+                    'owned START_COMBAT response tore down the prepared screen before Navigate')
+                assert(phase=='IDLE','request ownership must be released before replay')
+            end}
+            p:SupportPresentCommandResult('default',incoming,incoming)
+            assert(releaseCalls==0 and navigations==1 and mapResets==1 and invalidations==1)
+            assert(stage.generation==12,'no preparation teardown/rebuild before replay')
+            -- Real exits still clear combat; a later settlement must not inherit this board.
+            _ManualExplorationRequestViewPolicyLogic.PlanCommandPresentation=function()
+                return {action='SETTLEMENT',clearPendingCommand=true} end
+            function p:SupportPresentCommandBranch() return true end
+            p:SupportPresentCommandResult('default',{},'{}')
+            assert(releaseCalls==1 and not stage.enabled and not stage.preparing)
+        ''')
+
+    def test_prepared_presenter_releases_jobs_without_rebuilding_board(self):
+        h = create_harness()
+        h.load_class('PlacementCombatPresenterLogic', {'Stop', 'ResetReplayState', 'BeginWithCompletion'})
+        h.lua.execute('''
+            local p=_PlacementCombatPresenterLogic
+            p.OutcomePanel=nil
+            local themeResets,boardBuilds,bindings,cleared=0,0,0,0
+            function p:Find() return nil end
+            function p:EndIntro() end
+            function p:RefreshPlacementHighlights() end
+            function p:PrepareBoardGraphics() boardBuilds=boardBuilds+1 end
+            function p:PrepareDrops() end
+            function p:GetContext() return {SetReplayComplete=function() end,
+                BindPlacementBoard=function() bindings=bindings+1 end,GetPlacementAvatar=function() return nil end} end
+            _GameAudioPresentationLogic={EndCombat=function() end,BeginCombat=function() end}
+            _DungeonThemePresentationLogic={Reset=function() themeResets=themeResets+1 end,ApplyCombat=function() end}
+            _CombatInspectionPresenterLogic={Stop=function() end,Begin=function() end}
+            _PlacementCombatDragLogic={Reset=function() end}
+            _UIPresentationWidgetMotionLogic={Cancel=function() end}
+            _DamageNumberPresenterLogic={CancelParent=function() end}
+            _UIFloatingIconFxLogic={CancelOwner=function() end}
+            _TimerService={ClearTimer=function() cleared=cleared+1 end}
+            p.Preparing=true;p.PreparedSessionKey='default';p.Timers={7};p.Units={}
+            local generation=p.Generation
+            p:BeginWithCompletion('default',{},function() end)
+            assert(themeResets==0 and boardBuilds==0 and bindings==0,'prepared board must stay installed')
+            assert(cleared==1 and p.Generation==generation+1 and p.Active and not p.Preparing)
+            assert(p.CompletionCallback~=nil and next(p.Timers)==nil,'old callbacks cleared; new completion retained')
+            p:Stop();assert(themeResets==1 and not p.Active,'leaving combat still restores theme')
+            p.Preparing=true;p.PreparedSessionKey='other'
+            p:BeginWithCompletion('default',{},nil)
+            assert(themeResets==2 and boardBuilds==1 and bindings==1,'another session rebuilds the stage')
+        ''')
+
+    def test_preparation_handoff_does_not_reopen_base_or_combat_background(self):
+        h = create_harness()
+        h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers'})
+        h.load_class('ExpeditionCombatSessionOrchestratorLogic', {'Install', 'GetContext', 'BeginCombatReplay'})
+        h.lua.execute('''
+            local routes={};local baseCalls,screenCalls,combatCalls,starts=0,0,0,0
+            local panel={Enable=true}
+            _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE',ForceBase=function()
+                baseCalls=baseCalls+1
+            end}
+            _ExpeditionPresentationUILogic={PrepareReplayOwner=function() end}
+            _UIPresentationEventBusLogic={DecodeObject=function() return {replay={}} end}
+            _PartyStatusHudUILogic={EnterManualReplay=function() end}
+            _PartyStatusHudSinkLogic={EnterManualReplay=function() end}
+            _PlacementCombatPresenterLogic={Preparing=true,PreparedSessionKey='default',
+                BeginWithCompletion=function() starts=starts+1 end}
+            _CombatReplayDirectorLogic={StartReplay=function() end,ContinueStartupAfterReady=function() end}
+            _UIScreenCoordinatorLogic:SupportRegisterReplayActionHandlers(_UIScreenCoordinatorLogic,routes)
+            routes.START_MANUAL_REPLAY('{}')
+            assert(baseCalls==0,'same NODE must not ForceBase and reveal the common backdrop')
+            local o=_ExpeditionCombatSessionOrchestratorLogic
+            function o:ClearPostCombatTransitionTimer() end
+            o:Install('default',{SetCombatPresentationKind=function() end,
+                SetScreen=function() screenCalls=screenCalls+1 end,
+                SetCombatPresentation=function() combatCalls=combatCalls+1 end,
+                GetBattlePanel=function() return panel end,GetReplayOwner=function() return 'MANUAL' end,
+                GetCombatPresentationKind=function() return 'MONSTER' end})
+            local replay={simRuleVersion='placement-hex-56-rival-loadout-v13'}
+            o:BeginCombatReplay('default',replay)
+            assert(starts==1 and screenCalls==0 and combatCalls==0 and panel.Enable)
+            _PlacementCombatPresenterLogic.Preparing=false
+            o:BeginCombatReplay('default',replay)
+            assert(starts==2 and screenCalls==1 and combatCalls==1,'fresh replay must still initialize its screen')
+            _UIScreenStateLogic.CurrentLayer='MODAL'
+            routes.START_MANUAL_REPLAY('{}')
+            assert(baseCalls==1,'entry from the map still takes BASE ownership')
+        ''')
+
     def test_current_server_version_and_v11_reach_intro_while_legacy_keeps_result_only(self):
         h = create_harness()
         h.load_class('HeadlessCombatLogic', {'InitializeBattleState'})

@@ -72,6 +72,7 @@ script UIScreenCoordinatorLogic extends Logic
 		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
 		handlers.OPEN_MANAGEMENT = function(payloadJson)
+			_ExpeditionMaintenanceUILogic:ClearBrowseSelection()
 			_MaintenanceDetailLayoutLogic.Mode = "GALLERY"
 			_ExpeditionMaintenanceUILogic._T.maintenanceLoading = true
 			_MaintenanceDetailLayoutLogic:PrepareShell(false)
@@ -84,7 +85,7 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.OPEN_APPEARANCE = function(payloadJson) _MaintenanceAppearanceLayoutLogic:Open(payloadJson) end
 		-- Every entry hides the last visit's cards first; a repeat visit keeps its tab and category, so
 		-- nothing else would re-arm the reveal and the old cards would show until the reload.
-		handlers.OPEN_WAREHOUSE = function(payloadJson) _ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal(); _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open(); _ExpeditionMaintenanceUILogic:TryApplyCachedPreview() end
+		handlers.OPEN_WAREHOUSE = function(payloadJson) _ExpeditionMaintenanceUILogic:ClearBrowseSelection(); _ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal(); _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open(); _ExpeditionMaintenanceUILogic:TryApplyCachedPreview() end
 		handlers.OPEN_CHARACTER_META = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=payloadJson,tab="RECORD"})) end
 		handlers.SHOW_EXPEDITION_LEVEL_UP = function(payloadJson) _PostSettlementGrowthQueueLogic:ShowLevelUp(payloadJson) end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
@@ -194,16 +195,22 @@ script UIScreenCoordinatorLogic extends Logic
 		end
 		handlers.START_MANUAL_REPLAY = function(payloadJson)
 			_ExpeditionPresentationUILogic:PrepareReplayOwner("MANUAL")
-			_UIScreenStateLogic:ForceBase("NODE")
+			-- Preparation already owns NODE: do not re-enable its common backdrop during startup.
+			if _UIScreenStateLogic.CurrentLayer ~= "BASE" or _UIScreenStateLogic.CurrentScreen ~= "NODE" then
+				_UIScreenStateLogic:ForceBase("NODE")
+			end
 			-- Claim MANUAL_REPLAY HUD ownership before StartReplay emits BEGIN + spawn HP cues.
 			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", "START_MANUAL_REPLAY")
 			local replay = payload ~= nil and payload.replay or nil
+			local presentationKind = replay ~= nil and (replay.presentationKind or "MONSTER") or "MONSTER"
 			if replay ~= nil and replay.preparation == true then
+				-- The placement board is combat presentation too: without this the map rail stays over the
+				-- board's skill panel (playtest 2026-10-02 "좌상단 UI 사라짐").
+				_PartyStatusHudUILogic:EnterManualReplay("PLACEMENT", presentationKind)
 				_CombatReplayDirectorLogic:StopReplay()
 				_PlacementCombatPresenterLogic:PreparePlacement("default", replay)
 				return
 			end
-			local presentationKind = replay ~= nil and (replay.presentationKind or "MONSTER") or "MONSTER"
 			_PartyStatusHudUILogic:EnterManualReplay("PREPARE", presentationKind)
 			_CombatReplayDirectorLogic:StartReplay(payloadJson)
 		end

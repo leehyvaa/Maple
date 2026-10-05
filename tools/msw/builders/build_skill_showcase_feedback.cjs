@@ -34,7 +34,7 @@ for (const side of ['Caster', 'Target']) {
 b.text('ScreenRoot/Stage/FeedbackHint', '파랑: 버프 · 빨강: 디버프 | 숫자: 중첩 / 잔여 횟수 | 재사용으로 중첩 표시 시연', {
   anchor: 'bottom-center', pivot: [.5, 0], pos: [0, 8], rect_size: [1080, 25], size: 18, color: '#BCD5E8',
 });
-b.sprite('ScreenRoot/SkillIcon',{pos:[-208,340],rect_size:[82,82],image_ruid:'c26a3cc43a2347979a54ad4d35292271',sprite_type:0,color:'#B2AC99',raycast:false});
+b.sprite('ScreenRoot/SkillIcon',{pos:[-208,340],rect_size:[82,82],image_ruid:'2ce211aa6d6f45898306a6e4e93cb491',sprite_type:0,color:'#FFFFFF',raycast:false});
 b.sprite('ScreenRoot/SkillIcon/Icon',{rect_size:[72,72],image_ruid:icon,sprite_type:0,color:'#FFFFFF',raycast:false});
 b.patchComponent('ScreenRoot/SkillIcon/Icon','MOD.Core.SpriteGUIRendererComponent',{PreserveSprite:0,LocalPosition:{x:0,y:0}});
 cooldown(b,'ScreenRoot/SkillIcon',74);

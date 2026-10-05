@@ -215,14 +215,18 @@ script MutationDifficultyEditUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetButtonState(ButtonComponent btn, boolean active)
+		-- Hub selection skin: the chosen option is the yellow accent part with navy text, the rest the glossy
+		-- secondary part. Tinting the glossy art dark/blue left near-black unselected buttons.
 		if btn == nil or not isvalid(btn.Entity) then return end
 		local spr = btn.Entity.SpriteGUIRendererComponent
 		local txt = btn.Entity.TextGUIRendererComponent
 		if spr ~= nil then
-			spr.Color = active and Color(0.25, 0.55, 0.95, 1) or Color(0.18, 0.20, 0.26, 1)
+			spr.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(active and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+			spr.Type = ImageType.Sliced
+			spr.Color = Color(1, 1, 1, 1)
 		end
 		if txt ~= nil then
-			txt.FontColor = active and Color(1.0, 0.95, 0.45, 1) or Color(0.85, 0.85, 0.88, 1)
+			txt.FontColor = active and Color(0.12, 0.2, 0.35, 1) or Color(1, 1, 1, 1)
 		end
 	end
 

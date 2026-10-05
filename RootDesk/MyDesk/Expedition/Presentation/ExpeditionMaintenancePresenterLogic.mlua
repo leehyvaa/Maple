@@ -86,6 +86,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 			fill.Enable=fill:IsDrawable()
 			outline.Enable=fill.Enable
+			self:RenderRadarStrips(radar,points)
 			return
 		end
 		-- Legacy fallback for screens that still use scan-row sprites.
@@ -120,6 +121,71 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			edge.RectSize=Vector2(math.max(0.01,math.sqrt(dx*dx+dy*dy)),2)
 			edge.ZRotation=math.deg(math.atan(dy,dx))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRadarStrips(Entity radar, table points)
+		-- Native Line/PolygonGUI renderers draw nothing here (Maker probe 2026-10-02: a red test polygon never showed
+		-- beside a visible test sprite), so the scale grid and value outline are tinted solid strips. The grid is
+		-- spawned once; only the six value strips move when another member is shown.
+		local layer=radar:GetChildByName("StripLayer",false)
+		if not isvalid(layer) then
+			layer=self:SpawnRadarStrip(radar,"StripLayer")
+			layer.SpriteGUIRendererComponent.Enable=false
+			-- The level-up summary radar (SkillChoiceUI) authors its own Grid strips and has no Ring4; it only needs values.
+			local ring4=radar:GetChildByName("Ring4",false)
+			local radius=isvalid(ring4) and ring4.UITransformComponent.RectSize.y/2 or 0
+			local rings=isvalid(ring4) and 4 or 0
+			for ring=1,rings do
+				local corners=self:RadarCorners(radius*ring/rings)
+				local color=ring==rings and Color(0.55,0.65,0.78,1) or Color(0.72,0.79,0.88,1)
+				for i=1,6 do
+					self:PlaceRadarStrip(self:SpawnRadarStrip(layer,"Grid"..tostring(ring).."_"..tostring(i)),corners[i],corners[i%6+1],2,color)
+				end
+			end
+			local rim=self:RadarCorners(radius)
+			for i=1,(rings>0 and 6 or 0) do
+				self:PlaceRadarStrip(self:SpawnRadarStrip(layer,"Spoke"..tostring(i)),Vector2.zero,rim[i],1,Color(0.72,0.79,0.88,1))
+			end
+			for i=1,6 do self:SpawnRadarStrip(layer,"Value"..tostring(i)) end
+		end
+		for i=1,6 do
+			self:PlaceRadarStrip(layer:GetChildByName("Value"..tostring(i),false),points[i],points[i%6+1],2,Color(0.17,0.51,0.48,1))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RadarCorners(number radius)
+		-- Hexagon corners in the same axis order as the stat labels (str at the top, then counter-clockwise).
+		local corners={}
+		for i=1,6 do
+			local angle=math.pi/2+(i-1)*math.pi/3
+			corners[i]=Vector2(math.cos(angle)*radius,math.sin(angle)*radius)
+		end
+		return corners
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity SpawnRadarStrip(Entity parent, string name)
+		-- One untouchable solid strip centred on its parent.
+		local strip=_SpawnService:SpawnByModelId("model://uisprite",name,Vector3.zero,parent)
+		local sprite=strip.SpriteGUIRendererComponent
+		sprite.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.SOLID_STRIP.RECT"))
+		sprite.RaycastTarget=false
+		strip.UITransformComponent.anchoredPosition=Vector2.zero
+		return strip
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceRadarStrip(Entity strip, Vector2 from, Vector2 to, number width, Color color)
+		-- Stretches and rotates one strip so it joins two radar points.
+		if not isvalid(strip) then return end
+		local dx,dy=to.x-from.x,to.y-from.y
+		local transform=strip.UITransformComponent
+		transform.anchoredPosition=Vector2((from.x+to.x)/2,(from.y+to.y)/2)
+		transform.RectSize=Vector2(math.max(0.01,math.sqrt(dx*dx+dy*dy)),width)
+		transform.ZRotation=math.deg(math.atan(dy,dx))
+		strip.SpriteGUIRendererComponent.Color=color
 	end
 
 	@ExecSpace("ClientOnly")
@@ -338,8 +404,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if isvalid(view.useActionButton) then
 			_SlicedButtonPresentationLogic:NormalizeEntity(view.useActionButton.Entity)
 		end
-		view.tooltipRoot.Enable = slot ~= nil
+		view.tooltipRoot.Enable = true
+		if isvalid(view.tooltipNameText) then view.tooltipNameText.Enable = slot ~= nil end
+		for _, name in ipairs({"IconBox", "DescText", "UseActionButton"}) do
+			local child = view.tooltipRoot:GetChildByName(name, false)
+			if isvalid(child) then child.Enable = slot ~= nil end
+		end
 		if slot == nil then
+			if isvalid(view.tooltipNameText) then view.tooltipNameText.Text = "" end
+			if isvalid(view.useDetailText) then view.useDetailText.Text = "" end
+			if isvalid(view.tooltipIcon) then view.tooltipIcon.Entity.Enable = false end
+			if isvalid(view.useActionButton) then view.useActionButton.Entity.Enable = false; view.useActionButton.Enable = false end
 			return
 		end
 		if isvalid(view.tooltipNameText) then
@@ -371,6 +446,9 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				if isvalid(label) then
 					label.Text = _PresentationCopyCatalogLogic:Text(slot.kind == "DIMENSION_FRAGMENT"
 						and "ui.maintenance.dimension_exchange" or "ui.maintenance.use_item")
+					if slot.kind == "DIMENSION_FRAGMENT" and type(slot.exchangeCost) == "number" then
+						label.Text = label.Text .. " (" .. tostring(slot.exchangeCost) .. " : 1)"
+					end
 				end
 			end
 		end
@@ -410,12 +488,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 		end
 		if not hasItems then
-			if isvalid(view.tooltipRoot) then
-				view.tooltipRoot.Enable = false
-			end
+			self:ApplyGrowthItemDetailCard(view, nil)
 			return
 		end
-		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 1
+		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 0
 		self:ApplyGrowthItemDetailCard(view, dto.slots[selectedIndex])
 	end
 
@@ -706,8 +782,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if view.isEquipmentTab ~= true then self:ApplyCharacterProfile(dto) end
 		self:ApplyCharacterSkillBoxes(dto.skillEntries, view.skillButtons, view.lockedSkillLabel or "")
 		if view.characterPromotionText ~= nil and isvalid(view.characterPromotionText) then
-			view.characterPromotionText.Text = dto.characterPromotion or ""
-			log("DE-MAINT PROMOTION_LABEL text=" .. tostring(view.characterPromotionText.Text))
+			-- The continuous level already implies the promotion tier, so the corner label stays hidden.
+			view.characterPromotionText.Entity.Enable = false
 		end
 		view.characterStatusText.Text = dto.characterStatus
 		if view.isEquipmentTab == true and view.equipmentTitleText ~= nil
@@ -809,7 +885,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				view.levelNameText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.168")
 			end
 			if isvalid(view.levelAmountText) then
-				view.levelAmountText.Text = string.format("%d / %d", plan.currentLevel or 1, plan.requiredLevel or 10)
+				view.levelAmountText.Text = string.format("%d / %d", plan.currentLevel or 1, plan.requiredLevel or 0)
 				if plan.isLevelSufficient == false then
 					view.levelAmountText.FontColor = insufficientColor
 				else

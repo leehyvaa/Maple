@@ -31,7 +31,7 @@ const CONTRACT = Object.freeze({
       target: "LocaleAdventureData",
       prefixes: Object.freeze([
         "ui.manual.", "ui.minigame.", "ui.auto.", "ui.autobattler.", "ui.expedition.", "ui.dispatch.", "ui.loading.",
-        "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.runhistory.", "ui.warehouse.",
+        "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.boss_victory.", "ui.runhistory.", "ui.warehouse.",
         "ui.partyhud.", "ui.combat.", "ui.equipment.", "ui.monster_info.",
         "dungeon.", "monster.", "trap.", "modifier.", "event.", "report.",
         "exploration.", "expedition.", "combat.", "replay.", "settlement.",
@@ -58,7 +58,7 @@ const CONTRACT = Object.freeze({
       owner: "Character",
       target: "LocaleCharacterData",
       prefixes: Object.freeze([
-        "ui.character.", "ui.skillchoice.", "ui.skillmastery.", "ui.growthitem.",
+        "ui.character.", "ui.recruit.", "ui.skillchoice.", "ui.skillmastery.", "ui.growthitem.",
         "skill.", "equipment.", "status.", "role.",
         "character.", "inventory.", "growth.", "personality.",
       ]),
@@ -68,7 +68,7 @@ const CONTRACT = Object.freeze({
       owner: "Economy",
       target: "LocaleEconomyData",
       prefixes: Object.freeze([
-        "ui.shop.", "ui.market.", "ui.mailbox.", "ui.p2.mail.", "ui.crystal.",
+        "ui.shop.", "ui.market.", "ui.mailbox.", "ui.p2.mail.", "ui.crystal.", "ui.scout.", "ui.random.",
         "shop.", "entitlement.", "market.", "mail.", "currency.",
       ]),
     }),

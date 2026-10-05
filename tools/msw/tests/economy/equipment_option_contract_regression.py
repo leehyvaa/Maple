@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mlua_test_harness import create_harness
+from native_localization_test_support import install_native_localization
 
 
 class EquipmentOptionContract(unittest.TestCase):
@@ -31,6 +33,27 @@ class EquipmentOptionContract(unittest.TestCase):
                       for row in csv.DictReader(stream) if row["enabled"] == "true"}
         self.h.lua.globals()._SkillGrowthRuleCatalogLogic.PowerScores = self.h.lua.table_from(scores)
         self.h.lua.execute("_SkillGrowthRuleCatalogLogic.EnsureLoaded = function() return true end")
+
+    def _install_presentation_copy(self, labels_global):
+        """Serve current ko copy through the authored normalizer and legacy formatter.
+
+        Presenters now format through PresentationCopyCatalogLogic:FormatLegacy and the
+        Locale CSVs carry real multi-line cells with CSV transport quotes, so a raw
+        lookup table no longer matches what players see. Missing keys still fail loudly.
+        """
+        install_native_localization(self.h)
+        self.h.lua.execute("""
+            local real = _PresentationCopyCatalogLogic
+            _PresentationCopyCatalogLogic = {
+                Text=function(self, key)
+                    local text = """ + labels_global + """[key]
+                    assert(text, key)
+                    return real.NormalizeText(self, text)
+                end,
+                NormalizeText=real.NormalizeText, FormatText=real.FormatText, FormatLegacy=real.FormatLegacy,
+                CurrentLocaleId=function() return "ko" end
+            }
+        """)
 
     def test_current_stat_flat_passes_and_unknown_op_fails(self):
         result = self.h.lua.eval("""function()
@@ -728,6 +751,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     if "Key" in row and "ko" in row:
                         translations[row["Key"]] = row["ko"]
         self.h.lua.globals().equipmentPresentationStrings = self.h.lua.table_from(translations)
+        self._install_presentation_copy("equipmentPresentationStrings")
         self.h.load_class("DungeonExplorationRulesSupportLogic", only={
             "BuildApplyThemeAction", "BuildPartyExplorationModifier", "ExplorationEffectMatches"})
         self.h.lua.globals().isolatedTemplate = self.h.lua.table_from(isolated, recursive=True)
@@ -760,10 +784,6 @@ class EquipmentOptionContract(unittest.TestCase):
                     return nil
                 end,
                 GetSettlementJson=function() return nil end
-            }
-            _PresentationCopyCatalogLogic = {
-                Text=function(_, key) return assert(equipmentPresentationStrings[key], key) end,
-                CurrentLocaleId=function() return "ko" end
             }
             _ExplorationRuleCatalogLogic = {
                 GetThemeRules=function(_, theme)
@@ -1049,11 +1069,14 @@ class EquipmentOptionContract(unittest.TestCase):
                     if "Key" in row and "ko" in row:
                         translations[row["Key"]] = row["ko"]
         self.h.lua.globals().weaponLabels = self.h.lua.table_from(translations)
+        self._install_presentation_copy("weaponLabels")
         result = self.h.lua.eval(r'''function()
-            _PresentationCopyCatalogLogic = {Text=function(_, key) return assert(weaponLabels[key], key) end}
             local catalog = _EquipmentCatalogLogic
             assert(catalog:EnsureLoaded())
             local count = 0
+            -- The authored header copy (ui.maintenance.083 starts with a blank line) owns its own breaks.
+            local copy = _PresentationCopyCatalogLogic
+            local _, headerBreaks = string.gsub(copy:Text("ui.maintenance.083") .. copy:Text("ui.maintenance.084"), "\n", "")
             for _, id in ipairs(catalog.BySlot.WEAPON) do
                 local item = catalog:BuildInventoryItem("test", id, false)
                 -- Old hidden effects must never leak into the presentation whitelist.
@@ -1063,8 +1086,9 @@ class EquipmentOptionContract(unittest.TestCase):
                 local expected = item.bonuses.attackElement == "NONE" and 7 or 8
                 assert(#lines == expected + 2, id)
                 local _, breaks = string.gsub(spec, "\n", "")
-                assert(breaks == expected, "picker must fit header plus core stats: " .. id)
-                for i=1,expected do assert(string.find(spec, lines[i], 1, true), id) end
+                assert(breaks == headerBreaks + expected, "picker must fit header plus core stats: " .. id)
+                local core = "\n" .. table.concat(lines, "\n", 1, expected)
+                assert(string.sub(spec, -#core) == core, "picker must end with exactly the core stats: " .. id)
                 local text = table.concat(lines, "\n")
                 assert(string.find(text, "사거리  " .. tostring(1 + item.bonuses.rangeBonusCells) .. " 칸", 1, true), id)
                 assert(not string.find(text, "추가 사거리", 1, true), id)
@@ -1094,7 +1118,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     if "Key" in row and "ko" in row:
                         translations[row["Key"]] = row["ko"]
         self.h.lua.globals().equipmentLabels = self.h.lua.table_from(translations)
-        self.h.lua.execute("_PresentationCopyCatalogLogic = {Text=function(_, key) local text = equipmentLabels[key]; assert(text, key); return text end, CurrentLocaleId=function() return \"ko\" end}")
+        self._install_presentation_copy("equipmentLabels")
 
     def test_armor_and_accessory_details_show_real_effects_without_weapon_fields(self):
         self._load_authored_equipment_catalog()
@@ -1134,8 +1158,9 @@ class EquipmentOptionContract(unittest.TestCase):
                 ar_ember_vest={"화산 · 환경 피해 -5%"},
                 ar_tideweave_coat={"협곡 · 전투 후 보급품 비용 -1"},
                 ar_glacier_mantle={"빙하 · 기동력 페널티 완화 +10%p"},
-                ac_ration_pouch={"시작/최대 보급품 +3 (파티 합산 최대 +10)"},
-                ac_miner_charm={"채광 보너스 +1.54%"},
+                -- bc7c76ae rebalance (mirrored in GDD appendix 13): ration +3 -> +4, mining 1.54% -> 4%.
+                ac_ration_pouch={"시작/최대 보급품 +4 (파티 합산 최대 +10)"},
+                ac_miner_charm={"채광 보너스 +4%"},
                 ac_runic_decoder={"유적/마법 기믹 판정 +6%p"},
                 ac_swift_anklet={"파티 기동력 +1 (동일 효과 최고값만)"},
                 ac_path_compass={"발견한 노드의 인접 링크 위험도 공개"},
@@ -1196,7 +1221,9 @@ class EquipmentOptionContract(unittest.TestCase):
                 return list(csv.DictReader(stream))
         catalog = {r["templateId"]: r for r in rows("EquipmentCatalogData") if r["slot"] == "ACCESSORY"}
         visuals = {r["templateId"]: r for r in rows("EquipmentVisualData")}
-        locales = {r["Source"]: r for r in rows("LocaleCharacterData")}
+        # Since 7cbe359c the Locale "Source" column holds source-language copy, not the legacy
+        # alias; accessory copy is keyed equipment.accessory.NN after the EQ_X_NN alias.
+        locales = {r["Key"]: r for r in rows("LocaleCharacterData")}
         sources = json.loads((root / "Docs/Assets/AccessorySources.json").read_text(encoding="utf-8"))["rows"]
         self.assertEqual(set(catalog), {r["templateId"] for r in sources})
         self.assertEqual(len({r["avatarItemRuid"] for r in sources}), 17)
@@ -1205,7 +1232,8 @@ class EquipmentOptionContract(unittest.TestCase):
                 item, visual = catalog[source["templateId"]], visuals[source["templateId"]]
                 self.assertEqual(item["displayName"], source["verifiedResourceName"])
                 self.assertEqual(item["sourceItemId"], source["sourceItemId"])
-                self.assertEqual(locales[item["legacyAlias"]]["ko"], item["displayName"])
+                locale_key = "equipment.accessory." + item["legacyAlias"].rsplit("_", 1)[1]
+                self.assertEqual(locales[locale_key]["ko"], item["displayName"])
                 self.assertEqual(visual["avatarSlot"], "EAR_ACCESSORY")
                 self.assertEqual(visual["rendererContract"], "ICON_ONLY")
                 self.assertEqual(visual["avatarItemRuid"], source["avatarItemRuid"])

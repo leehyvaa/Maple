@@ -43,10 +43,10 @@ if(process.argv.includes('--contrast-only')){
     const file='ui/'+name+'.ui';const b=UIBuilder.read(file);applyContrast(b);b.write(file);
   }
 }else{
-function roster(b,parent,y){
+function roster(b,parent,y,place){
   // Legacy promotion stars retain their entity IDs but stay hidden; promotion is explicit text.
   for(let i=1;i<=5;i++) b.patch(parent+'/Star'+i,{enable:false});
-  rating(b,parent+'/AbilityRating',{anchor:'bottom-center',pos:[0,y],size:20,gap:4});
+  rating(b,parent+'/AbilityRating',place||{anchor:'bottom-center',pos:[0,y],size:20,gap:4});
   b.text(parent+'/PromotionLabel','',{anchor:'top-left',pos:[8,-8],rect_size:[64,24],size:15,color:'#C7D2EC'});
 }
 {
@@ -67,7 +67,8 @@ function roster(b,parent,y){
 }
 {
   const file='ui/ExpeditionDispatchUI.ui',b=UIBuilder.read(file),root='ScreenRoot/Window/Content/MembersStep';
-  roster(b,root+'/MemberScroll/ItemTemplate',6);
+  // Horizontal card: stars sit under the name column, not across the avatar (patch_dispatch_member_card_stars.cjs).
+  roster(b,root+'/MemberScroll/ItemTemplate',6,{anchor:'middle-center',pos:[64,-36],size:20,gap:4});
   const detail=root+'/SelectedDetailPanel';
   rating(b,detail+'/AbilityRating',{pos:[0,-96],size:24,gap:3,details:true});
   b.write(file);

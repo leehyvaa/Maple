@@ -215,6 +215,10 @@ script SkillDescriptionPresenterLogic extends Logic
 		-- inferred: a `_PP` op or a `values_pp_by_level` row is points, a magnitude below 1 is a
 		-- rate, and anything left is already a flat count.
 		local amount = self:LevelValue(effect, level)
+		if op == "TRACE_DURATION_FLAT" then
+			return self:Signed(amount * _ExpeditionPresentationRuleCatalogLogic:GetNumber("TRACE_LEGACY_UNIT_TICKS"))
+				.. self:Copy("skill.desc.unit.ticks")
+		end
 		if effect.values_pp_by_level ~= nil or effect.value_pp ~= nil
 			or string.sub(op, -3) == "_PP" then
 			return self:Signed(amount) .. "%p"

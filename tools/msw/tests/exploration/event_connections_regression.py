@@ -25,6 +25,7 @@ class EventConnections(unittest.TestCase):
   cls.lua.execute('''
    _AsyncSnapshotLogic={CopyValue=function(_,v) return _HttpService:JSONDecode(_HttpService:JSONEncode(v)) end}
    _DungeonExplorationRulesLogic={HashDeterministic=function() return 0 end,GetThemeAmbushBonusBp=function() return 2000 end}
+   _ExplorationRuleCatalogLogic.GetThemeRules=function() return {ambushBonusBp=2000} end
    _ResourceEconomyCatalogLogic={GetSettlementNumber=function() return 10000 end}
    _ManualProgressionCargoSupportLogic.ResolveRunThemeId=function() return "FOREST" end
    _ExplorationJournalDomainLogic={SyncTraceLifetime=function() end}

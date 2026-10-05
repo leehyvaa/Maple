@@ -724,10 +724,10 @@ script AutoExplorationSimulationLogic extends Logic
 			return { ok = false, code = "AUTO_CARGO_" .. tostring(carried.code) .. "_FAILED", run = run }
 		end
 		local player = run.parties[run.playerPartyId]
-		local finishedStatePrefix = "FINISHED"
-		local winner = player ~= nil and string.sub(player.state or "", 1,
-			string.len(finishedStatePrefix)) == finishedStatePrefix
-			and "PARTY" or "MONSTER"
+		local playerState = player ~= nil and (player.state or "") or ""
+		local successfulExit = playerState == "FINISHED_PORT" or playerState == "FINISHED_CENTRAL_GATE"
+			or playerState == "FINISHED_BOSS"
+		local winner = successfulExit and "PARTY" or "MONSTER"
 		summary.playerState = player ~= nil and player.state or "MISSING"
 		summary.winner = winner
 		summary.invasionTriggered = run.environment.invasionActive == true

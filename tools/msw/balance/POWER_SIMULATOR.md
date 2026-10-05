@@ -46,7 +46,7 @@ python -B -X utf8 -m tools.msw.balance.power_simulator --out "$env:TEMP/power-qu
 `HeadlessCombatLogic.InitializeBattleState/RunBattleTickLoop`를 실행한다.
 CSV 접근·JSON·서버 실행공간 조회·로그만 호스트 포트이며 전투 승패를 점수로 합성하지 않는다.
 
-양 진영을 모두 캐릭터 생성 경로로 만든 후 오른쪽의 진영·ID·배치를 바꾼다.
+양 진영을 모두 캐릭터 생성 경로로 만든 후 오른쪽의 진영·ID·배치를 바꾸고 `isRivalCharacter=true`를 유지한다. 일반 몬스터 전용 `EXECUTE`·`INTERRUPT`가 캐릭터 상대에 적용되지 않도록 실제 라이벌 분류를 전달한다. 2026-10-03 이전에 이 분류가 없던 측정은 해당 효과의 현행 검증으로 재사용하지 않는다.
 원본의 PARTY 전용 캐릭터 능력 조건 7곳(MP 초기화/획득/시전, 진화 고유 스킬, 원거리 후퇴/타깃 유지)을
 **분석 메모리에서만** 양쪽에 허용한다. 구체 스크립트·메서드·교체 수는 `report.json.host_adaptations`에 기록한다.
 원본 mLua·CSV는 수정하지 않는다. 이 대전은 제품의 기존 라이벌→몬스터 변환 경로와 같다고 주장하지 않으며,

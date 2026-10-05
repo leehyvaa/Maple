@@ -210,7 +210,7 @@ script PlayerDBManagerComponent extends Component
 		-- Catalog checks precede all storage access: exceptions use the existing bounded readiness retry.
 		local readinessOk, ready = pcall(function() return _ProjectReadinessLogic:EnsureReady() end)
 		if not readinessOk then
-			log_error("DE-PERSIST CATALOG_READINESS_EXCEPTION detail=" .. tostring(ready))
+			log_error("DE-PERSIST CATALOG_READINESS_EXCEPTION errorType=" .. type(ready))
 		end
 		if not readinessOk or not ready then
 			self:FailLoad("CATALOG_NOT_READY")
@@ -254,7 +254,7 @@ script PlayerDBManagerComponent extends Component
 		local prepared, staged = pcall(function() return self:RunBootstrapMigrationStages(storageContext, payloads, keys) end)
 		if not prepared then
 			self:FailLoad("BOOTSTRAP_EXCEPTION")
-			log_error("DE-PERSIST BOOTSTRAP_EXCEPTION detail=" .. tostring(staged))
+			log_error("DE-PERSIST BOOTSTRAP_EXCEPTION errorType=" .. type(staged))
 			return
 		end
 		if not staged.ok then
@@ -363,6 +363,7 @@ script PlayerDBManagerComponent extends Component
 		local owner = self.Entity
 		local canContinue = function()
 			return isvalid(self) and isvalid(owner) and self.LoadComplete and self.LoadSucceeded
+				and self._T.accountResetDisconnectPending ~= true
 		end
 		local hookObservation = nil
 		pcall(function() hookObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_HOOKS", "Activity", nil, 0, "", 1) end)
@@ -371,6 +372,7 @@ script PlayerDBManagerComponent extends Component
 		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
 		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
 		if not isvalid(self) or not isvalid(owner) or not self.LoadComplete or not self.LoadSucceeded then return end
+		if self._T.accountResetDisconnectPending then return end
 		if not hooksSucceeded then
 			self:FailLoad("LOGIN_HOOK_FAILED")
 			return

@@ -1,6 +1,10 @@
 @Logic
 script BGMStateLogic extends Logic
 
+	property string NavigationScreen = ""
+	property string SceneCombatMusic = ""
+	property string SceneNodeMusic = "THEME_FOREST"
+	property string LoadingMode = ""
 	property table TracksByState = nil
 
 	property table CursorByState = nil
@@ -69,14 +73,15 @@ script BGMStateLogic extends Logic
 			NODE = "COMBAT", RESULT = "RESULT", REWARD_SUMMARY = "RESULT", COMBAT_REPORT = "RESULT",
 			LEAGUE_MATCH_SETTLEMENT = "RESULT", LEAGUE_STANDINGS_TRANSITION = "RESULT",
 			MANAGEMENT = "MANAGEMENT", LIFECYCLE = "MANAGEMENT", SCOUT = "MANAGEMENT",
-			CHARACTER_META = "MANAGEMENT", MAGIC_ENGRAVING = "MANAGEMENT",
+			CHARACTER_META = "MANAGEMENT", MEMBER_DETAIL = "MANAGEMENT", MAGIC_ENGRAVING = "MANAGEMENT",
+			APPEARANCE = "APPEARANCE",
 			DUNGEON_EXPEDITION = "EXPLORATION", MANUAL_DUNGEON = "EXPLORATION",
 			AUTO_EXPLORATION = "EXPLORATION", AUTO_REPLAY = "EXPLORATION",
 			SQUAD = "EXPLORATION", LEAGUE_ENTRY = "EXPLORATION",
 			MAILBOX = "SOCIAL", TRANSFER_MARKET = "SOCIAL", OBJECTIVES = "SOCIAL", LIVEOPS = "SOCIAL",
 			DIALOG = "DIALOG", SHOP = "SHOP", CONVENIENCE = "SHOP",
 			HOME = "HOME", PRODUCT_HOME = "HOME", OPERATIONS_ADMIN = "HOME", OPERATOR_COMMAND = "HOME",
-			EXPEDITION_PROFILE = "HOME" }
+			EXPEDITION_PROFILE = "HOME", SKILL_CHOICE = "RESULT", RETIREMENT = "MANAGEMENT" }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -107,11 +112,12 @@ script BGMStateLogic extends Logic
 	method string ResolveState(string action, string screen)
 		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
 		if self.StateByScreen == nil then self:BuildRouteStateMaps() end
-		if screen == "RULE_CODEX" or screen == "SETTINGS" or screen == "MEMBER_DETAIL" or screen == "APPEARANCE" then return self.CurrentState end
+		if screen == "RULE_CODEX" or screen == "SETTINGS"
+			or screen == "SUPPORT" or screen == "SUPPORT_INBOX" then return self.CurrentState end
 		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
-		if actionState ~= nil then return _GameAudioPresentationLogic:ResolveMusic(actionState,screen) end
+		if actionState ~= nil then return self:ResolveMusic(actionState,screen) end
 		local screenState = self.StateByScreen ~= nil and self.StateByScreen[screen] or nil
-		if screenState ~= nil then return _GameAudioPresentationLogic:ResolveMusic(screenState,screen) end
+		if screenState ~= nil then return self:ResolveMusic(screenState,screen) end
 		log_warning("DE-AUDIO BGM_ROUTE_UNKNOWN action=" .. tostring(action) .. " screen=" .. tostring(screen))
 		return ""
 	end
@@ -140,6 +146,8 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyNavigation(string action, string screen)
 		-- Queues navigation music until persisted settings have been accepted.
+		self.NavigationScreen = screen
+		_AudioCueLogic:SetNavigationScreen(screen)
 		local stateKey = self:ResolveState(action, screen)
 		if not self.SettingsReady or not self.Ready then
 			self.PendingState = stateKey
@@ -151,7 +159,8 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyState(string stateKey)
 		-- Cross-fades to one catalog track while preserving live bus-volume changes.
-		if stateKey == "MANAGEMENT" or stateKey == "DIALOG" or stateKey == "SHOP" or stateKey == "SOCIAL" then stateKey = "HOME" end
+		-- Hub screens keep the home track running; the shop owns its own track (playtest: shop music should differ).
+		if stateKey == "MANAGEMENT" or stateKey == "DIALOG" or stateKey == "SOCIAL" then stateKey = "HOME" end
 		if self.AuditionActive then return end
 		if not self.Ready or stateKey == "" then return end
 		if stateKey == self.CurrentState and (self.PlaybackRuid ~= "" or self.TimerId > 0) then return end
@@ -406,4 +415,24 @@ script BGMStateLogic extends Logic
 		self.Speaker.Volume = self.PlaybackVolume
 	end
 
+	@ExecSpace("ClientOnly")
+	method string ResolveMusic(string base, string screen)
+		-- Resolve supplied scene state without naming the owning scene, loading view or navigation controller.
+		if self.LoadingMode == "MANUAL" or self.LoadingMode == "AUTO" then return "EXPLORATION" end
+		if screen == "NODE" or base == "COMBAT" then return self.SceneCombatMusic ~= "" and self.SceneCombatMusic or base end
+		if screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" then return self.SceneNodeMusic end
+		return base
+	end
+	@ExecSpace("ClientOnly")
+	method void SetSceneMusic(string combat, string node)
+		-- The scene supplies its music snapshot; the BGM owner retains the last routed screen.
+		self.SceneCombatMusic, self.SceneNodeMusic = combat, node
+		if self.NavigationScreen ~= "" then self:ApplyNavigation("", self.NavigationScreen) end
+	end
+	@ExecSpace("ClientOnly")
+	method void SetLoadingMode(string mode)
+		-- Loading owns its projection and explicitly releases it on hide and world teardown.
+		self.LoadingMode = mode
+		if self.NavigationScreen ~= "" then self:ApplyNavigation("", self.NavigationScreen) end
+	end
 end

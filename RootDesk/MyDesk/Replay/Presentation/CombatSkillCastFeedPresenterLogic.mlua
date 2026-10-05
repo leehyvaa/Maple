@@ -1,0 +1,168 @@
+@Logic
+script CombatSkillCastFeedPresenterLogic extends Logic
+
+	-- Side cast feed of the placement combat board (Inspection/CastFeedParty|CastFeedEnemy, five pooled cards
+	-- per side, build_combat_skill_cast_hud.cjs). A committed active cast slides a card in from its own screen
+	-- edge, then the card drifts up and fades out; a newer card enters below and pushes the older ones up.
+	-- Leaf presenter: CombatInspectionPresenterLogic resolves identity/visuals, paints the caster portrait and
+	-- passes the reduced-motion flag, so this class depends on no other project Logic (no dependency cycle).
+	property table Cards = {}
+	property table Feeds = {}
+	property table Seen = {}
+	property boolean Active = false
+	property number EnterSeconds = 0.22
+	property number LifeSeconds = 2.2
+	property number StepPixels = 92
+	property number RisePixels = 56
+	property number SlidePixels = 424
+	property number CoveredOffset = 492
+	property integer CardCount = 5
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Session teardown releases the pooled cards like a battle stop.
+		self:Stop()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(Entity overlay)
+		-- A new replay generation starts with empty feeds; missing UI only disables the feature.
+		self:Stop()
+		if not isvalid(overlay) then return end
+		for _,side in ipairs({"Party","Enemy"}) do
+			local feed=overlay:GetChildByName("CastFeed"..side)
+			if isvalid(feed) then
+				feed.Enable=true
+				self.Feeds[side]={entity=feed,home=feed.UITransformComponent.anchoredPosition}
+				for index=1,self.CardCount do
+					local card=feed:GetChildByName("Card"..tostring(index))
+					if isvalid(card) then card.Enable=false end
+				end
+			end
+		end
+		self.Active=self.Feeds.Party~=nil or self.Feeds.Enemy~=nil
+		if not self.Active then log_warning("DE-CAST-FEED UI_MISSING refreshRequired=true") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stop()
+		-- Battle stop / screen exit: hide every card and restore the authored feed positions.
+		self:Clear("STOP")
+		for _,feed in pairs(self.Feeds) do
+			if isvalid(feed.entity) then feed.entity.UITransformComponent.anchoredPosition=feed.home end
+		end
+		self.Feeds={}
+		self.Active=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Clear(string reason)
+		-- Skip publishes terminal cues only, so queued cast cards from the skipped span are dropped at once.
+		for _,card in ipairs(self.Cards) do
+			if isvalid(card.entity) then card.entity.Enable=false end
+		end
+		if #self.Cards>0 then log("DE-CAST-FEED CLEAR reason="..tostring(reason).." count="..tostring(#self.Cards)) end
+		self.Cards={}
+		self.Seen={}
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity TakeCard(string side)
+		-- Free pooled card first; a full side recycles its oldest card so the newest cast is always shown.
+		local feed=self.Feeds[side]
+		if feed==nil or not isvalid(feed.entity) then return nil end
+		local used={}
+		local oldest=nil
+		for position,card in ipairs(self.Cards) do
+			if card.side==side then
+				used[card.entity.Id]=true
+				if oldest==nil or card.age>self.Cards[oldest].age then oldest=position end
+			end
+		end
+		for index=1,self.CardCount do
+			local card=feed.entity:GetChildByName("Card"..tostring(index))
+			if isvalid(card) and not used[card.Id] then return card end
+		end
+		if oldest==nil then return nil end
+		local recycled=self.Cards[oldest].entity
+		table.remove(self.Cards,oldest)
+		return recycled
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Paint(Entity card, table view)
+		-- Icon and copy are painted once per cast (the caller paints the portrait); animation only moves/fades.
+		local iconFrame=card:GetChildByName("IconFrame")
+		local icon=isvalid(iconFrame) and iconFrame:GetChildByName("Icon") or nil
+		if isvalid(icon) then
+			icon.Enable=(view.iconRuid or "")~=""
+			icon.SpriteGUIRendererComponent.ImageRUID=DataRef(view.iconRuid or "")
+		end
+		local caster=card:GetChildByName("Caster")
+		if isvalid(caster) then caster.TextGUIRendererComponent.Text=view.caster or "" end
+		local name=card:GetChildByName("SkillName")
+		if isvalid(name) then name.TextGUIRendererComponent.Text=view.skillName or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Push(table view, boolean reduced)
+		-- One card per committed cast key; replayed duplicates of the same cast are ignored. Returns the card
+		-- so the caller can paint the caster portrait (avatar/monster art stays with the inspection owner).
+		if not self.Active or view==nil or (view.key or "")=="" or self.Seen[view.key] then return nil end
+		local side=view.side=="Enemy" and "Enemy" or "Party"
+		local entity=self:TakeCard(side)
+		if not isvalid(entity) then return nil end
+		self.Seen[view.key]=true
+		for _,card in ipairs(self.Cards) do
+			if card.side==side then card.rank=card.rank+1 end
+		end
+		self:Paint(entity,view)
+		local card={entity=entity,side=side,age=0,rank=0,shift=0}
+		table.insert(self.Cards,card)
+		_UILogic:SetSiblingIndex(entity.UITransformComponent,1000000)
+		entity.Enable=true
+		self:Pose(card,reduced)
+		log("DE-CAST-FEED PUSH side="..side.." unit="..tostring(view.unitId).." skill="..tostring(view.skillId))
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Pose(table card, boolean reduced)
+		-- Slide in from the owning edge (ease-out), then rise while fading (quadratic, readable early).
+		local enter=math.min(1,card.age/self.EnterSeconds)
+		local slide=1-(1-enter)*(1-enter)*(1-enter)
+		local progress=math.max(0,math.min(1,(card.age-self.EnterSeconds)/(self.LifeSeconds-self.EnterSeconds)))
+		local direction=card.side=="Enemy" and 1 or -1
+		local x=reduced and 0 or direction*self.SlidePixels*(1-slide)
+		local y=card.shift+(reduced and 0 or self.RisePixels*progress)
+		card.entity.UITransformComponent.anchoredPosition=Vector2(x,y)
+		local group=card.entity.CanvasGroupComponent
+		if group~=nil then group.GroupAlpha=enter*(1-progress*progress) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update(number delta, number rate, boolean rightCovered, boolean reduced)
+		-- Real frame time keeps the ~2s read time at every replay speed; a paused replay freezes the feed.
+		if not self.Active then return end
+		local enemy=self.Feeds.Enemy
+		if enemy~=nil and isvalid(enemy.entity) then
+			-- The boss/selected detail panel owns the right edge; the enemy feed sits just left of it.
+			local target=Vector2(enemy.home.x-(rightCovered and self.CoveredOffset or 0),enemy.home.y)
+			local transform=enemy.entity.UITransformComponent
+			if transform.anchoredPosition.x~=target.x then transform.anchoredPosition=target end
+		end
+		if #self.Cards==0 or rate<=0 then return end
+		local follow=reduced and 1 or (1-math.exp(-14*delta))
+		for index=#self.Cards,1,-1 do
+			local card=self.Cards[index]
+			card.age=card.age+delta
+			if not isvalid(card.entity) or card.age>=self.LifeSeconds then
+				if isvalid(card.entity) then card.entity.Enable=false end
+				table.remove(self.Cards,index)
+			else
+				card.shift=card.shift+(card.rank*self.StepPixels-card.shift)*follow
+				self:Pose(card,reduced)
+			end
+		end
+	end
+end

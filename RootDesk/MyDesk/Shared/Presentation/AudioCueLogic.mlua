@@ -1,5 +1,6 @@
 @Logic
 script AudioCueLogic extends Logic
+	property string NavigationScreen = ""
 	property boolean AuditionActive = false
 
 	property table LastPlayedAtMsByCue = nil
@@ -53,7 +54,7 @@ script AudioCueLogic extends Logic
 		-- The isolated audition component owns sound while its screen is open, including UI samples.
 		if self.AuditionActive then return false end
 		-- Combat-node input stays silent, including widget overrides and a click queued before navigation.
-		if _UIScreenStateLogic.CurrentScreen == "NODE"
+		if self.NavigationScreen == "NODE"
 			and (cueKey == "UI_CLICK_PRIMARY" or cueKey == "UI_CLICK"
 				or cueKey == "UI_CLICK_DYNAMIC" or cueKey == "UI_HOVER") then return false end
 		if not self.SettingsReady then return false end
@@ -310,4 +311,9 @@ script AudioCueLogic extends Logic
 		for _, ownerKey in ipairs(owners) do self:StopLoop(ownerKey) end
 	end
 
+	@ExecSpace("ClientOnly")
+	method void SetNavigationScreen(string screen)
+		-- Navigation supplies this snapshot so low-level sound admission never queries the UI controller.
+		self.NavigationScreen = screen
+	end
 end

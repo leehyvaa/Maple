@@ -356,13 +356,18 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 	end
 
 	method string ValidateDedicatedSelection(table character, string skillId, boolean hasActiveJob)
-		-- The dedicated slot cannot duplicate slot five, including a legacy inherited family at its stored stage.
+		-- The dedicated slot cannot duplicate any general slot at the same exact stage.
 		local code = self:ValidateSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return code end
-		local raw = (character.skillSlots or {}).slot5 or ""
-		local metadata = (character.skillSlotMetadata or {}).slot5 or {}
-		local fifth = self:Get(raw, metadata.inheritedLevel or 1)
-		if raw == skillId or (fifth ~= nil and fifth.stageSkillId == skillId) then return "SKILL_DUPLICATE" end
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			local raw = (character.skillSlots or {})[slot] or ""
+			local metadata = (character.skillSlotMetadata or {})[slot] or {}
+			local slotted = self:Get(raw, metadata.inheritedLevel or 1)
+			if raw == skillId or (slotted ~= nil and slotted.stageSkillId == skillId) then
+				return "SKILL_DUPLICATE"
+			end
+		end
 		return "OK"
 	end
 

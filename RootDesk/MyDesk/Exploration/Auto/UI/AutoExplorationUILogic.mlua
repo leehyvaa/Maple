@@ -188,8 +188,9 @@ script AutoExplorationUILogic extends Logic
 		if bindings.CompleteText ~= nil then self.CompleteText = bindings.CompleteText end
 		if bindings.ReplayText ~= nil then self.ReplayText = bindings.ReplayText end
 		-- UI-BINDING-APPLY:END
-			self.SelectedStrategyRuid = _PresentationAssetCatalogLogic:GetRuid("UI.AUTO_STRATEGY.SELECTED")
-			self.UnselectedStrategyRuid = _PresentationAssetCatalogLogic:GetRuid("UI.AUTO_STRATEGY.AVAILABLE")
+			-- Blue-sky glossy buttons; UI.AUTO_STRATEGY.* stays the dungeon skin restored on shared popups.
+			self.SelectedStrategyRuid = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.ACCENT")
+			self.UnselectedStrategyRuid = _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.SECONDARY")
 			-- Initializes auto exploration ui logic and its owned runtime resources.
 		self:InitializePresentationCache()
 		self.Handlers = {}
@@ -577,10 +578,14 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyStrategySelectionStyle(ButtonComponent button, boolean selected)
-		-- Moves the authored dark selected skin to exactly the strategy held by the draft.
+		-- Moves the yellow selected skin (navy label) to exactly the strategy held by the draft.
 		if not isvalid(button) then return end
 		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			selected and self.SelectedStrategyRuid or self.UnselectedStrategyRuid)
+		local label = button.Entity.TextGUIRendererComponent
+		if label ~= nil then
+			label.FontColor = selected and Color(0.12, 0.2, 0.35, 1) or Color.white
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -598,9 +603,8 @@ script AutoExplorationUILogic extends Logic
 	method void RefreshStrategySummary()
 		-- Keeps the dispatch summary synchronized with the shared strategy draft.
 		self:ApplyStrategyButtonCaptions()
-		self.DirectiveText.Text = self.SelectedSquadId
-			.. " · "
-			.. self.SelectedDungeonName
+		-- The internal squad ID ("squad-01") is not player copy; the screen already belongs to that squad.
+		self.DirectiveText.Text = self.SelectedDungeonName
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.047")
 			.. _StrategyPlanSelectionLogic:FormatSummary(self:EnsureStrategySelection())
 	end

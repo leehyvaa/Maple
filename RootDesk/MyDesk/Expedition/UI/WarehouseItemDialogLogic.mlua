@@ -297,6 +297,18 @@ script WarehouseItemDialogLogic extends Logic
 			local slot = self:ResolveUseSlot()
 			if slot == nil or slot.usable ~= true then self:Select(self.SelectedIndex); return end
 				message = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("use_question"), { _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId), slot.name or self.PendingItemId })
+			if slot.kind == "SKILL_STONE" then
+				message = message .. "\n\n" .. _PresentationCopyCatalogLogic:Text("ui.skillstone.use_notice")
+			elseif slot.kind == "AWAKENING" then
+				local snapshot = context.GetSnapshot()
+				for _,rule in ipairs(snapshot.skillRules ~= nil and snapshot.skillRules.awakeningRules or {}) do
+					if rule.stoneId == slot.itemId then
+						message = message .. "\n\n" .. _PresentationCopyCatalogLogic:FormatText(
+							_PresentationCopyCatalogLogic:Text("ui.warehouse.dialog.awakening_limit"),{tostring(rule.potentialCap)})
+						break
+					end
+				end
+			end
 		else
 			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(context.GetSnapshot(),self.PendingItemId)
 			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
@@ -305,7 +317,13 @@ script WarehouseItemDialogLogic extends Logic
 		self.Stage = "CONFIRM"
 		self:Control("Picker").Enable = false
 		self:Control("Confirm").Enable = true
-		self:Control("Confirm/Window/Message").TextGUIRendererComponent.Text = message
+		local label = self:Control("Confirm/Window/Message")
+		label.TextGUIRendererComponent.Text = message
+		local height = math.max(140,label.TextGUIRendererComponent:GetPreferredHeight(message,680)+12)
+		label.UITransformComponent.RectSize = Vector2(680,height)
+		self:Control("Confirm/Window").UITransformComponent.RectSize = Vector2(760,height+190)
+		self:Control("Confirm/Window/Cancel").UITransformComponent.anchoredPosition = Vector2(-150,-height/2-28)
+		self:Control("Confirm/Window/Confirm").UITransformComponent.anchoredPosition = Vector2(150,-height/2-28)
 		log("DE-WAREHOUSE CONFIRM_READY mode=" .. self.Mode .. " target=" .. self.TargetCharacterId .. " item=" .. self.PendingItemId)
 	end
 

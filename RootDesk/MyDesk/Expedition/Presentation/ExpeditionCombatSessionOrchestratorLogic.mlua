@@ -69,9 +69,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if ctx == nil then return end
 		self:ClearPostCombatTransitionTimer(sessionKey)
 		ctx.SetCombatPresentationKind(string.upper(replay.presentationKind or "MONSTER"))
-		ctx.SetScreen("NODE")
-		ctx.SetCombatPresentation(true)
-		ctx.GetBattlePanel().Enable = true
+		local prepared = _PlacementCombatPresenterLogic.Preparing
+			and _PlacementCombatPresenterLogic.PreparedSessionKey == sessionKey
+			and ctx.GetBattlePanel().Enable
+		if not prepared then
+			ctx.SetScreen("NODE")
+			ctx.SetCombatPresentation(true)
+			ctx.GetBattlePanel().Enable = true
+		end
 		if ctx.GetReplayOwner() == "MANUAL" then
 			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", ctx.GetCombatPresentationKind())
 		end
@@ -110,6 +115,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 		end
+		-- The boss recap waits for this transition to settle, then covers the exploration screen.
+		_BossVictoryOverlayLogic:PresentStaged()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -200,6 +207,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if event.Action == "BEGIN" then
 			ctx.BeginCombatReplay(payload)
 		elseif event.Action == "CHUNK" or event.Action == "APPEND_CUES" then
+			-- A settled shared-boss kill carries its recap on the terminal chunk; it opens after the outro.
+			if event.Action == "CHUNK" and type(payload.victory) == "table" then _BossVictoryOverlayLogic:StageVictory(payload.victory) end
 			_CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
 		elseif event.Action == "INTRO" then
 			_PlacementCombatPresenterLogic:BeginIntro(payload)

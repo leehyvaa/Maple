@@ -1,4 +1,4 @@
-"""Promotion claims consume real Lv10 overflow without granting mastery twice.
+"""Promotion claims at a tier level cap keep the level and never bank discarded EXP.
 
 Reuses the promotion-start fixture ports; adds actual XP/mastery, claim, fact
 routing and six-domain UoW methods. CSV hydration, JSON/Entity/clock, personality
@@ -49,13 +49,13 @@ selections = {
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState", "CanonicalSkillId", "ResolveRetiredSlotSkill"},
     "CharacterProgressionRepositoryLogic": {"GetLevelGrowth", "ResolvePotentialGain"},
-    "CharacterLifecycleCatalogLogic": {"GetLifecycleRule", "GetPromotionRule", "ComputeRequiredExp", "CopyValue"},
+    "CharacterLifecycleCatalogLogic": {"GetLifecycleRule", "GetPromotionRule", "GetLevelCap", "CopyValue"},
     "SkillGrowthRuleCatalogLogic": {"GetMaximumPowerScoreLevel", "GetSystemNumber", "GetMasteryLevel"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell", "CopyValue"},
     "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1", "GetLegacyCharacterGenerationVersion",
         "GetLegacyCharacterGenerationPolicyFingerprintV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
     "FacilityScoutPolicyLogic": {"RollPersonalityTag"},
-    "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForPromotion"},
+    "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForLevel"},
     "FixedPointMathLogic": {"BasisPointsFull"},
     "SkillMasteryProgressPolicyLogic": {"GetRunSlotExp", "GrantRunMasteryExp", "CollectTrainableSlots",
         "ApplySlotMastery", "AdvanceMastery"},
@@ -84,6 +84,7 @@ catalog_data = {
     "SkillAliasData": dataset("SkillAliasData.csv"),
     "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
     "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+    "PromotionProgressionData": dataset("PromotionProgressionData.csv"),
     "CharacterNamePoolData": dataset("CharacterNamePoolData.csv"),
     "AvatarPartPoolData": dataset("AvatarPartPoolData.csv"),
     "AvatarPartCategoryData": dataset("AvatarPartCategoryData.csv"),
@@ -165,7 +166,10 @@ function overflowFixture(rank, amountKind, oldResolved)
     character.skillSlots.slot1 = slotSkillId
     character.skillSlotMetadata = {schemaVersion = 1, slot1 = {
         skillId = slotSkillId, masteryLevel = 1, masteryExp = 0}}
-    threshold = _SettlementRewardPolicyLogic:RequiredExpForPromotion(1, rank + 1)
+    -- Promotion is only available at the current tier cap (Lv10/20/30/40) of the continuous level.
+    character.level = _CharacterLifecycleCatalogLogic:GetLevelCap(rank)
+    assert(character.level >= 10)
+    threshold = _SettlementRewardPolicyLogic:RequiredExpForLevel(character.level)
     assert(threshold > 0)
     local amounts = {ZERO = 0, PARTIAL = threshold - 1, EXACT = threshold, EXCESS = threshold + 1000}
     sourceExp = amounts[amountKind]
@@ -187,8 +191,7 @@ function overflowFixture(rank, amountKind, oldResolved)
     local granted = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, sourceExp, "settlement:run-current:experience")
     assert(granted.gainedLevels == 0 and character.exp == 0)
     assert(character.skillSlotMetadata.slot1.masteryExp == masteryBefore, "XP converter granted mastery")
-    expectedCarry = math.min(sourceExp, threshold)
-    assert(character.overflowExp == expectedCarry, "real producer did not bound overflow")
+    assert(character.overflowExp == 0, "capped EXP was banked instead of discarded")
     if sourceExp > 0 then
         local mastery = character.skillSlotMetadata.slot1
         assert(mastery.masteryLevel > 1 or mastery.masteryExp > 0, "mastery producer was not exercised")
@@ -218,23 +221,12 @@ function assertPromoted()
 	    assert(character.uniqueSkillsByStage[key] == id, "promotion rewrote an earned general unique skill")
 	end
     assert(character.overflowExp == 0)
-    if expectedCarry < threshold then
-        assert(character.level == 1 and character.exp == expectedCarry,
-            "partial overflow lost: expected " .. expectedCarry .. " got " .. character.exp)
-        assert(character.pendingLevelUps.count == 0)
-    else
-        assert(character.level == 2 and character.exp == 0,
-            "capped overflow did not create Lv2: got " .. character.level)
-        assert(character.pendingLevelUps.count == 1)
-        local found = 0
-        for id, offer in pairs(character.pendingLevelUps.offersById) do
-            if type(offer) == "table" and offer.state == "PENDING" then
-                assert(offer.offerId == id and offer.level == 2)
-                assert(table.concat(offer.choices, ",") == "BALANCED,OFFENSE,DEFENSE")
-                found = found + 1
-            end
-        end
-        assert(found == 1)
+    -- The continuous level is kept; the next tier starts earning EXP from zero.
+    assert(character.level == beforeCharacter.level and character.exp == 0,
+        "promotion changed level: " .. tostring(character.level))
+    assert(character.pendingLevelUps.count == 0)
+    for _, offer in pairs(character.pendingLevelUps.offersById or {}) do
+        assert(type(offer) ~= "table" or offer.state ~= "PENDING", "promotion created a level-up offer")
     end
     local beforeMastery, afterMastery = beforeCharacter.skillSlotMetadata.slot1, character.skillSlotMetadata.slot1
     assert(afterMastery.masteryLevel == beforeMastery.masteryLevel
@@ -262,11 +254,37 @@ class PromotionOverflowClaimRegression(unittest.TestCase):
         self.assertTrue(all(e == "DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs" for e in errors), errors)
         g.security_error_logs = lua.table()
 
-    def test_real_overflow_zero_partial_exact_and_excess_at_each_promotion(self):
+    def test_capped_exp_is_discarded_and_claim_keeps_level_at_each_promotion(self):
         for rank in range(int(life.GetMaxPromotion(life))):
             for amount in ("ZERO", "PARTIAL", "EXACT", "EXCESS"):
                 with self.subTest(rank=rank, amount=amount):
                     lua.execute(f'overflowFixture({rank}, "{amount}"); assert(claim().ok); assertPromoted()')
+
+    def test_exp_levels_continuously_until_the_tier_cap_then_stops(self):
+        lua.execute("""
+            local character = {characterId = "cap-char", level = 15, promotion = 1, exp = 0}
+            local granted = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 10000000, "cap-op")
+            assert(granted.gainedLevels == 5 and character.level == 20, tostring(character.level))
+            assert(character.exp == 0 and character.overflowExp == 0)
+            assert(character.pendingLevelUps.count == 5)
+            granted = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 5000, "cap-op-2")
+            assert(granted.gainedLevels == 0 and character.level == 20 and character.exp == 0)
+            character.promotion = 2
+            granted = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character,
+                _SettlementRewardPolicyLogic:RequiredExpForLevel(20), "cap-op-3")
+            assert(granted.gainedLevels == 1 and character.level == 21 and character.exp == 0)
+        """)
+
+    def test_legacy_per_promotion_level_converts_once(self):
+        lua.execute("""
+            local legacy = {level = 3, promotion = 2, overflowExp = 700, career = {maxLevel = 10},
+                pendingLevelUps = {count = 1, offersById = {schemaVersion = 1, a = {level = 3, state = "PENDING"}}}}
+            assert(_CharacterDomainLogic:ConvertLegacyLevel(legacy))
+            assert(legacy.level == 23 and legacy.overflowExp == 0 and legacy.career.maxLevel == 23)
+            assert(legacy.pendingLevelUps.offersById.a.level == 23)
+            assert(legacy.levelVersion == _CharacterDomainLogic.ContinuousLevelVersion)
+            assert(not _CharacterDomainLogic:ConvertLegacyLevel(legacy) and legacy.level == 23)
+        """)
 
     def test_same_or_fresh_claim_action_does_not_repeat_growth(self):
         for action in ("claim-original", "claim-fresh"):
@@ -308,7 +326,7 @@ class PromotionOverflowClaimRegression(unittest.TestCase):
             assert(claim().ok); assertPromoted()
         """)
 
-    def test_not_ready_does_not_consume_overflow(self):
+    def test_not_ready_claim_leaves_character_unchanged(self):
         lua.execute("""
             overflowFixture(1, "EXACT")
             DateTime.UtcNow.Elapsed = DateTime.UtcNow.Elapsed - 1

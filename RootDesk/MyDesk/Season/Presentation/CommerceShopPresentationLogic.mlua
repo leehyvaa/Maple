@@ -1,6 +1,25 @@
 @Logic
 script CommerceShopPresentationLogic extends Logic
 
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Connect policy completion to targeted client refreshes through an explicit callback port.
+		_PaidRandomPolicyLogic:RegisterChangedPort({ changed = function(userId) self:NotifyPolicyChanged(userId) end })
+	end
+
+	@ExecSpace("Client")
+	method void NotifyPolicyChanged()
+		-- The views own their correlated reads and refresh when the server policy result arrives.
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge ~= nil then
+			bridge:InvalidateSnapshotCache("PAID_RANDOM_POLICY_CHANGED")
+			bridge:RequestLoadCached("random-policy-" .. _UtilLogic:NewGuid(), true)
+		end
+		_UIPresentationEventBusLogic:Publish("COMMERCE", "SHOP_CHANGED", "")
+		_UIPresentationEventBusLogic:Publish("COMMERCE", "POLICY_CHANGED", "")
+	end
+
 	@ExecSpace("Client")
 	method void RefreshAfterMonthlyDaily()
 		-- Monthly-daily grants only need a fresh cached snapshot on the client; no Application owns client Bridge access.
@@ -11,7 +30,8 @@ script CommerceShopPresentationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientShopSnapshot(table snapshot)
+	method table BuildClientShopSnapshot(table snapshot, Entity owner)
+		-- Normalize data and attach server policy to detached rows without changing the shared catalog.
 		local rows = {}
 		for _, product in ipairs(snapshot.products or {}) do
 			table.insert(rows, { productId = tostring(product.productId or ""),
@@ -45,7 +65,7 @@ script CommerceShopPresentationLogic extends Logic
 		end
 		clientWallet["dimension_crystal"] = tonumber(tostring(
 			(snapshot.wallet or {}).dimension_crystal or (snapshot.balances or {}).dimension_crystal or 0)) or 0
-		return { ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
+		local view = { ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
 			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
 			resourceDataVersion = tonumber(tostring(snapshot.resourceDataVersion or 1)) or 1,
 			makerTestBalance = snapshot.makerTestBalance == true,
@@ -58,6 +78,12 @@ script CommerceShopPresentationLogic extends Logic
 			monthlyPassExpiresAtUtcMs = tonumber(tostring(snapshot.monthlyPassExpiresAtUtcMs or 0)) or 0,
 			crystal = self:BuildClientCrystal(snapshot.crystal),
 			products = #rows > 0 and rows or nil }
+		view.paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner)
+		for _, product in ipairs(rows) do
+			product.policyBlockCode = _PaidRandomPolicyLogic:ShopBlockCode(owner, product)
+			if product.policyBlockCode ~= "" then product.purchaseAvailable = false end
+		end
+		return view
 	end
 
 	@ExecSpace("ServerOnly")

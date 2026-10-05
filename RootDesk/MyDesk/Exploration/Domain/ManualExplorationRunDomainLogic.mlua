@@ -395,6 +395,13 @@ script ManualExplorationRunDomainLogic extends Logic
 				.. " dungeon=" .. tostring(run.dungeonId))
 			return generated
 		end
+		if run.tutorialRestNearStart == true then
+			-- The guided first run teaches the rest node; it has to be reachable within a couple of moves.
+			local maxHops = _ExplorationRuleCatalogLogic:GetInteger("TUTORIAL_REST_MAX_START_HOPS")
+			local restNodeId = _DungeonExplorationRulesLogic:PlaceRestNearStart(generated, maxHops)
+			log("DE-TUTORIAL REST_NEAR_START node=" .. tostring(restNodeId) .. " start="
+				.. tostring(generated.graph.startOrder[1]) .. " maxHops=" .. tostring(maxHops))
+		end
 		local applied = self:SupportApplyGeneratedNodeLayout(run, dungeon, generated)
 		if applied.ok ~= true then return applied end
 		run.environment.earthquakeState = { schemaVersion = 3, cycle = 0, overrides = { schemaVersion = 1 },
@@ -508,10 +515,14 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.elapsedTicks = 0
 		end
 		run.elapsedTicks += 1
+		_ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
 		local clockResult = _ManualExplorationEnvironmentDomainLogic:UpdateDungeonGlobalClocks(run)
 		if run.state == "TIMEOUT" or (clockResult ~= nil and clockResult.timeout == true) then
 			return { ok = true, timeout = true }
 		end
+
+		_ManualExplorationEnvironmentDomainLogic:UpdateEarthquake(run)
 
 		local summon = _HiddenBossAltarDomainLogic:AdvanceSummon(run)
 		if not summon.ok then return { ok = false, code = summon.code, timeout = false } end
@@ -549,7 +560,11 @@ script ManualExplorationRunDomainLogic extends Logic
 		if invasion ~= nil and invasion.ok == false then
 			return { ok = false, code = invasion.code, timeout = false }
 		end
-		return { ok = true, timeout = false, stopReason = invasion ~= nil and invasion.stopReason or "NONE" }
+		local stopReason = summon.stopReason
+		if stopReason == nil or stopReason == "NONE" then
+			stopReason = invasion ~= nil and invasion.stopReason or "NONE"
+		end
+		return { ok = true, timeout = false, stopReason = stopReason }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -580,7 +595,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED", ready = false }
 			end
-			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
+				or advanceResult.stopReason == "REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return { ok = true, code = "OK", ready = false, interrupted = true }
 			end
@@ -857,7 +873,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			_ManualExplorationActivityDomainLogic:EnsureActivityToken(party.pendingActivity)
 			if party.pendingEncounter == nil then party.pendingEncounter = { kind = "NONE" } end
 			party.lastNodeId = party.lastNodeId or party.nodeId
-			party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme)
+			party.mobility = _ExplorationResourceDeltaDomainLogic:ResolveRunMobility(run, party)
 			party.actionGauge = party.actionGauge or gaugeReadyDefault
 			-- Node-function action delay: dungeon-global elapsed tick until this party may charge again.
 			-- Saved runs from before the delay existed backfill to 0 (not frozen), which is correct.
