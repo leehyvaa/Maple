@@ -74,7 +74,7 @@ script ObjectiveProgressLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RefreshMilestones(Entity owner, table questData, table achievementData)
-		-- Project independent milestones and automatically earned daily activity points.
+		-- Project independent milestones and the daily activity points of missions the player has confirmed.
 		self:SeedLifetimeCounters(achievementData)
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local level = core ~= nil and core:GetExpeditionProgression().level or 1
@@ -98,7 +98,8 @@ script ObjectiveProgressLogic extends Logic
 					row.values[objective.conditions[1].progressKey] = math.min(objective.conditions[1].targetValue, value)
 				end
 				self:RefreshCompletion(row, objective)
-				if (objective.activityPoints or 0) > 0 and row.value >= objective.targetValue then points += objective.activityPoints end
+				-- A finished mission waits as COMPLETABLE; its points count only after the player claims it.
+				if (objective.activityPoints or 0) > 0 and row.state == "CLAIMED" then points += objective.activityPoints end
 				if source[id] == nil or beforeValue ~= row.value or beforeState ~= row.state then changed = true end
 				source[id] = row
 			end
@@ -415,7 +416,7 @@ script ObjectiveProgressLogic extends Logic
 		local achievementData = achievementProgress:GetData()
 		self:ApplyCycleReset(questData, achievementData)
 		if not self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "OBJECTIVE_LOCKED" } end
-			if (objective.activityPoints or 0) > 0 then return { ok = false, code = "DAILY_POINTS_AUTOMATIC" } end
+			-- Daily missions are claimed like any reward: the claim itself banks their activity points.
 			self:RefreshMilestones(owner, questData, achievementData)
 			self:RefreshEligibilityObjectives(owner, achievementData)
 			local entries = objective.kind == "QUEST" and questData.quests or achievementData.achievements
@@ -499,6 +500,8 @@ script ObjectiveProgressLogic extends Logic
 		end
 		row.claimedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		entries[objectiveId] = row
+		-- Bank the confirmed mission's points into the point milestones within the same save.
+		if (objective.activityPoints or 0) > 0 then self:RefreshMilestones(owner, questData, achievementData) end
 		questProgress:Store(questData)
 		achievementProgress:Store(achievementData)
 		if not saveImmediately then return { ok = true, code = "OK" } end
@@ -536,8 +539,9 @@ script ObjectiveProgressLogic extends Logic
 		if not unit.ok then return unit end
 		local claimed, failed = 0, 0
 		for _, row in ipairs(snapshot) do
-			if row.kind == kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0
-				and #(row.rewardChoices or {}) == 0 then
+			-- Daily missions are included: claiming them banks their points. Point milestones that become
+			-- reachable inside this batch stay for their own button, since the snapshot predates the claims.
+			if row.kind == kind and row.state == "COMPLETABLE" and #(row.rewardChoices or {}) == 0 then
 				local result = self:ApplyClaim(owner, row.objectiveId, clientActionId .. ":" .. row.objectiveId, false)
 				if result ~= nil and result.ok then
 					claimed += 1

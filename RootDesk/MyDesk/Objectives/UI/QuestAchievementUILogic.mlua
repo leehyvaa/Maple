@@ -138,14 +138,15 @@ script QuestAchievementUILogic extends Logic
 		self.VisibleRows, self.Milestones = {}, {}
 		local score, claimed, total, claimable = 0, 0, 0, 0
 		for _, row in ipairs(self.Rows) do
-			if row.kind == "QUEST" and (row.activityPoints or 0) > 0 and row.value >= row.targetValue then score += row.activityPoints end
+			-- Mirrors the server: only confirmed (claimed) missions add to today's points.
+			if row.kind == "QUEST" and (row.activityPoints or 0) > 0 and row.state == "CLAIMED" then score += row.activityPoints end
 			if row.kind == "ACHIEVEMENT" then
 				total += 1
 				if row.state == "CLAIMED" then claimed += 1 end
 			end
 			if row.kind == self.Kind then
 				if row.factType == "DAILY_POINTS" then table.insert(self.Milestones, row) else table.insert(self.VisibleRows, row) end
-				if row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 and #(row.rewardChoices or {}) == 0 then claimable += 1 end
+				if row.state == "COMPLETABLE" and #(row.rewardChoices or {}) == 0 then claimable += 1 end
 			end
 		end
 		table.sort(self.Milestones, function(a, b) return a.targetValue < b.targetValue end)
@@ -318,7 +319,7 @@ script QuestAchievementUILogic extends Logic
 		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
 		claim.TextGUIRendererComponent.Text = self:Copy(row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and "claim_short" or "locked"))
 		claim.ButtonComponent.Enable = row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
-		self:ApplyActionLook(claim, claim.ButtonComponent.Enable)
+		self:ApplyStateLook(claim, row.state, claim.ButtonComponent.Enable)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -362,10 +363,12 @@ script QuestAchievementUILogic extends Logic
 				and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)))
 		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
 		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
-		local copyKey = row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and (daily and "completed" or "claim_short") or "in_progress")
+		-- Daily missions are claimed like rewards: "받기" banks the points, then the row reads "완료".
+		local copyKey = row.state == "CLAIMED" and (daily and "completed" or "claimed")
+			or (row.state == "COMPLETABLE" and "claim_short" or "in_progress")
 		claim.TextGUIRendererComponent.Text = self:Copy(copyKey)
-		claim.ButtonComponent.Enable = not daily and row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
-		self:ApplyActionLook(claim, claim.ButtonComponent.Enable)
+		claim.ButtonComponent.Enable = row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
+		self:ApplyStateLook(claim, row.state, claim.ButtonComponent.Enable)
 		entity.SpriteGUIRendererComponent.Color = row.state == "CLAIMED" and Color(0.75, 0.78, 0.8, 1) or Color.white
 	end
 
@@ -376,6 +379,29 @@ script QuestAchievementUILogic extends Logic
 		if not isvalid(button) then return end
 		button.SpriteGUIRendererComponent.Color = actionable and Color.white or Color(0.78, 0.83, 0.9, 0.55)
 		button.TextGUIRendererComponent.FontColor = actionable and Color.white or Color(0.29, 0.35, 0.47, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStateLook(Entity button, string state, boolean actionable)
+		-- Three distinct row-button looks: a yellow "받기" when a reward or points are waiting, a faded navy
+		-- chip while in progress, and a flat green "완료" stamp once claimed (playtest: the two faded chips
+		-- for in-progress and done were indistinguishable).
+		if not isvalid(button) then return end
+		local sprite, text = button.SpriteGUIRendererComponent, button.TextGUIRendererComponent
+		local claimed = state == "CLAIMED"
+		local ready = state == "COMPLETABLE"
+		sprite.Enable = not claimed
+		sprite.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(ready and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.PRIMARY"))
+		if ready then
+			-- A pending request keeps the yellow but dims it so the wait reads as temporary.
+			sprite.Color = actionable and Color.white or Color(1, 1, 1, 0.6)
+			text.FontColor = Color(0.12, 0.2, 0.35, 1)
+		elseif claimed then
+			text.FontColor = Color(0.16, 0.55, 0.33, 1)
+		else
+			sprite.Color = Color(0.78, 0.83, 0.9, 0.55)
+			text.FontColor = Color(0.29, 0.35, 0.47, 1)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -390,9 +416,9 @@ script QuestAchievementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClaimRow(table row)
-		-- Only claimable rewards reach the server; mission points are automatic.
+		-- Only claimable rows reach the server; a daily mission's claim banks its points.
 		if not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
-		if self.PendingClaimId ~= "" or self.PendingRequestId ~= "" or row.state ~= "COMPLETABLE" or (row.activityPoints or 0) > 0 then return end
+		if self.PendingClaimId ~= "" or self.PendingRequestId ~= "" or row.state ~= "COMPLETABLE" then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingClaimId = "objective:" .. _UtilLogic:NewGuid()
@@ -419,11 +445,10 @@ script QuestAchievementUILogic extends Logic
 		if bridge == nil then return end
 		self.PendingClaimId = "objective-all:" .. _UtilLogic:NewGuid()
 		self.PendingClaimObjectiveId = ""
-		-- Mirrors the server's claim-all filter: this tab, completable, no mission points, no choice.
+		-- Mirrors the server's claim-all filter: this tab, completable, no choice (daily missions included).
 		self.PendingClaimRewards = {}
 		for _, row in ipairs(self.Rows or {}) do
-			if row.kind == self.Kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0
-				and #(row.rewardChoices or {}) == 0 then
+			if row.kind == self.Kind and row.state == "COMPLETABLE" and #(row.rewardChoices or {}) == 0 then
 				self.PendingClaimRewards[row.objectiveId or ""] = self:AcquiredEntries(row)
 			end
 		end

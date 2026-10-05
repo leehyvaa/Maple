@@ -66,7 +66,7 @@ class ObjectiveClaimCacheRegression(unittest.TestCase):
             reloadOriginal()
             assert(not progress:Claim(owner, "DAILY_REWARD_100", "incomplete-again").ok)
             assert(progress:Claim(owner, "DAILY_REWARD_40", "valid-after-denial").ok)
-            assert(balance() == 1000 and saveAttempts == 1)
+            assert(balance() == 500 + reward40 and saveAttempts == 1)
             quests:Hydrate(saved.QuestProgress)
             achievements:Hydrate(saved.AchievementProgress)
             resources:Hydrate(saved.Resources)
@@ -75,16 +75,17 @@ class ObjectiveClaimCacheRegression(unittest.TestCase):
             assert(quests:GetData().facts.DUNGEON_CLEAR == 3)
             assert(achievements:GetData().facts.DUNGEON_CLEAR == 3)
             assert(not progress:Claim(owner, "DAILY_REWARD_40", "after-reload").ok)
-            assert(balance() == 1000 and saveAttempts == 1)
+            assert(balance() == 500 + reward40 and saveAttempts == 1)
         ''')
 
-    def test_reset_before_automatic_points_rejection_is_reconstructible(self):
+    def test_reset_before_unfinished_mission_rejection_is_reconstructible(self):
         self.lua.execute('''
             fixture(false, true, false)
             rememberPayloads()
             setNow(day + 86400000)
-            local denied = progress:Claim(owner, "QUEST_DAILY_LOGIN", "automatic-points")
-            assert(not denied.ok and denied.code == "DAILY_POINTS_AUTOMATIC")
+            -- Yesterday's confirmed login does not carry over; today's is not finished yet.
+            local denied = progress:Claim(owner, "QUEST_DAILY_LOGIN", "new-day-login")
+            assert(not denied.ok and denied.code == "OBJECTIVE_NOT_COMPLETABLE")
             assert(quests.PayloadJson == originalQ and achievements.PayloadJson == originalA)
             assert(quests:GetData().activityDay == day + 86400000)
             assert(quests:GetData().facts.DUNGEON_CLEAR == nil)
