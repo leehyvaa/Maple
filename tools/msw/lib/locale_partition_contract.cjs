@@ -23,7 +23,7 @@ const CONTRACT = Object.freeze({
       id: "generated-ui",
       owner: "PresentationAsset",
       target: "LocaleGeneratedUIData",
-      prefixes: Object.freeze(["ui.asset."]),
+      prefixes: Object.freeze(["ui.asset.", "ui.sound."]),
     }),
     Object.freeze({
       id: "adventure",
@@ -87,7 +87,7 @@ const CONTRACT = Object.freeze({
       owner: "Operations",
       target: "LocaleOperationsData",
       prefixes: Object.freeze([
-        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "ui.ops.tour.", "command.", "operator.", "admin.", "support.discord.",
+        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "ui.ops.tour.", "ui.background_showcase.", "command.", "operator.", "admin.", "support.discord.",
       ]),
     }),
     Object.freeze({

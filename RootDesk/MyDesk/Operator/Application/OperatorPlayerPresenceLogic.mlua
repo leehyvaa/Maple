@@ -1,0 +1,212 @@
+@Logic
+script OperatorPlayerPresenceLogic extends Logic
+
+	property table Pending = {}
+
+	@ExecSpace("ServerOnly")
+	method string ReadAccessCode(string userId)
+		-- Observe only while this operator retains account-read capability and the inspection feature is enabled.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_READ")
+		if not access.ok then return access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return "FEATURE_DISABLED" end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateProfiles(table profiles)
+		-- Bound one visible-page query; no account directory or persisted presence registry is created.
+		local policy = _OperationsPolicyCatalogLogic:GetRules()
+		if not _CoreSchemaLogic:IsDenseArray(profiles, math.min(policy.OPS_PAGE_SIZE, policy.OPS_PRESENCE_TARGET_LIMIT))
+			or #profiles < 1 then return nil end
+		local seen, result = {}, {}
+		for _, profile in ipairs(profiles) do
+			if type(profile) ~= "string" or not _OperatorInspectionPolicyLogic:IsProfileCode(profile) or seen[profile] then return nil end
+			seen[profile] = true
+			table.insert(result, profile)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LocalObservation(table profiles)
+		-- Ask MSW for the users in this instance; an API exception is never a negative observation.
+		local states, complete = {}, true
+		for _, profile in ipairs(profiles) do
+			local ok, user = pcall(function() return _UserService:GetUserByProfileCode(profile) end)
+			states[profile] = ok and user ~= nil
+			if not ok then complete = false end
+		end
+		return { states = states, complete = complete }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyObservation(table query, string instanceId, table observation)
+		-- A positive report is useful even when world enumeration or another server's reply fails.
+		if type(observation) ~= "table" or type(observation.states) ~= "table"
+			or type(observation.complete) ~= "boolean" or query.replies[instanceId] ~= nil then return end
+		for _, profile in ipairs(query.profiles) do
+			if type(observation.states[profile]) ~= "boolean" then return end
+		end
+		query.replies[instanceId] = observation.complete
+		for _, profile in ipairs(query.profiles) do
+			if observation.states[profile] then query.online[profile] = true end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildResult(table query)
+		-- Offline requires a complete MSW instance enumeration, successful send, and every listed reply.
+		local complete = query.enumerated == true and query.sent == true
+		for instanceId, _ in pairs(query.expected) do
+			if query.replies[instanceId] ~= true then complete = false end
+		end
+		local rows = {}
+		for _, profile in ipairs(query.profiles) do
+			table.insert(rows, { profileCode = profile,
+				presence = query.online[profile] == true and "ONLINE" or (complete and "OFFLINE" or "UNCONFIRMED") })
+		end
+		return { ok = true, code = "OK", rows = rows, coverageComplete = complete,
+			observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+			refreshSeconds = _OperationsPolicyCatalogLogic:GetRules().OPS_PRESENCE_REFRESH_SECONDS }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Finish(string userId, table query)
+		-- Revalidate the requesting player and capability before sending a late asynchronous display result.
+		if self.Pending[userId] ~= query then return end
+		self.Pending[userId] = nil
+		local bridge = query.bridge
+		if not isvalid(bridge) or not isvalid(query.owner)
+			or _UserService:GetUserEntityByUserId(userId) ~= query.owner then return end
+		local code = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, query.requestId)
+		if code == "OK" then code = self:ReadAccessCode(userId) end
+		if not isvalid(bridge) or not isvalid(query.owner)
+			or _UserService:GetUserEntityByUserId(userId) ~= query.owner then return end
+		local result = code == "OK" and self:BuildResult(query) or { ok = false, code = code }
+		bridge:SendTrackedResult("GetOperatorPlayerPresence", result.ok == true, result.code, "",
+			bridge:EncodeJsonSafe(result), 1, query.requestId, userId)
+		log("DE-OPS PRESENCE_READY rows=" .. tostring(#query.profiles)
+			.. " complete=" .. tostring(result.coverageComplete == true))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Request(GameRequestBridgeComponent bridge, string userId, table profiles, string requestId)
+		-- This is a read-only native observation; it never hydrates or writes the inspected accounts.
+		local targets = self:ValidateProfiles(profiles)
+		local code = targets == nil and "ARGUMENT_INVALID" or self:ReadAccessCode(userId)
+		local policy = _OperationsPolicyCatalogLogic:GetRules()
+		local count = 0
+		for _, _ in pairs(self.Pending) do count += 1 end
+		if code == "OK" and self.Pending[userId] == nil and count >= policy.OPS_PRESENCE_PENDING_LIMIT then code = "RATE_LIMITED" end
+		if code ~= "OK" then
+			bridge:SendTrackedResult("GetOperatorPlayerPresence", false, code, "", "", 0, requestId, userId)
+			return
+		end
+		local ownId = _WorldInstanceService.WorldInstanceId or ""
+		local query = { id = "presence-" .. (string.gsub(_UtilLogic:NewGuid(), ":", "")), bridge = bridge,
+			owner = bridge.Entity, requestId = requestId, profiles = targets, expected = {}, replies = {}, online = {},
+			deadline = _UtilLogic.ElapsedSeconds + policy.OPS_PRESENCE_TIMEOUT_SECONDS, enumerated = false, sent = false }
+		self.Pending[userId] = query
+		query.expected[ownId] = true
+		self:ApplyObservation(query, ownId, self:LocalObservation(targets))
+		if not Environment:IsPublishedPlay() then
+			query.expected[ownId], query.enumerated, query.sent = true, true, true
+			self:Finish(userId, query)
+			return
+		end
+		local started = pcall(function()
+			_WorldInstanceService:GetWorldInstanceInfoPagesAsync(function(ok, pages)
+				if self.Pending[userId] ~= query then return end
+				local enumerated = false
+				local readOk = pcall(function()
+					if not ok or pages == nil then return end
+					local total, pageCount, listed = 0, 0, {}
+					while pageCount < policy.OPS_PRESENCE_INSTANCE_LIMIT do
+						pageCount += 1
+						local rows = pages:GetCurrentPageDatas()
+						if rows == nil then return end
+						for _, info in ipairs(rows) do
+							local id = info.Id
+							if type(id) ~= "string" or id == "" then return end
+							if not listed[id] then
+								total += 1
+								listed[id] = true
+							end
+							if total > policy.OPS_PRESENCE_INSTANCE_LIMIT then return end
+							query.expected[id] = true
+						end
+						if pages.IsLastPage then enumerated = total > 0 return end
+						if not pages:MoveToNextPageAndWait() or self.Pending[userId] ~= query then return end
+					end
+				end)
+				if self.Pending[userId] ~= query then return end
+				query.enumerated = readOk and enumerated
+				local event = OperatorPresenceEvent()
+				event.QueryId, event.RequesterInstanceId = query.id, ownId
+				event.BodyJson = _HttpService:JSONEncode({ profiles = targets })
+				local sendOk = pcall(function()
+					_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(resultCode, sentEvent)
+						if self.Pending[userId] == query then query.sent = resultCode == SendEventRequestResultCode.OK end
+					end)
+				end)
+				if not sendOk then query.sent = false end
+			end)
+		end)
+		if not started then self:Finish(userId, query) end
+		log("DE-OPS PRESENCE_REQUEST rows=" .. tostring(#targets) .. " published=true")
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnPresenceEvent(OperatorPresenceEvent event)
+		-- Cross-instance messages contain only queried profile codes and boolean display observations.
+		if not _CoreSchemaLogic:IsOperationId(event.QueryId)
+			or type(event.RequesterInstanceId) ~= "string" or #event.RequesterInstanceId < 1 or #event.RequesterInstanceId > 128 then return end
+		local ownId = _WorldInstanceService.WorldInstanceId or ""
+		local body = _GameRequestBridgeSupportLogic:DecodeRequestJson(event.BodyJson)
+		if body == nil then return end
+		if event.IsReply then
+			if event.RequesterInstanceId ~= ownId or (event.ResponderInstanceId or "") == ""
+				or #event.ResponderInstanceId > 128 then return end
+			for userId, query in pairs(self.Pending) do
+				if query.id == event.QueryId then
+					self:ApplyObservation(query, event.ResponderInstanceId, body)
+					return
+				end
+			end
+			return
+		end
+		if event.RequesterInstanceId == ownId then return end
+		local profiles = self:ValidateProfiles(body.profiles)
+		if profiles == nil then return end
+		local reply = OperatorPresenceEvent()
+		reply.QueryId, reply.RequesterInstanceId, reply.ResponderInstanceId = event.QueryId, event.RequesterInstanceId, ownId
+		reply.IsReply = true
+		reply.BodyJson = _HttpService:JSONEncode(self:LocalObservation(profiles))
+		pcall(function() _WorldInstanceService:RequestSendEventToWorldInstanceAsync(reply, event.RequesterInstanceId, function(code, sentEvent) end) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- A timeout completes a display query, not a session/instance liveness or ownership decision.
+		local expired = {}
+		for userId, query in pairs(self.Pending) do
+			if _UtilLogic.ElapsedSeconds >= query.deadline then table.insert(expired, { userId = userId, query = query }) end
+		end
+		for _, item in ipairs(expired) do self:Finish(item.userId, item.query) end
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler OnUserLeave(UserLeaveEvent event)
+		-- Drop only the departing operator's outstanding display request.
+		self.Pending[event.UserId] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Native event handlers follow the Logic lifetime; discard remaining asynchronous correlations.
+		self.Pending = {}
+	end
+
+end

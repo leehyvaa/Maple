@@ -816,6 +816,37 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table PresenceTargets()
+		-- The native presence request is scoped to the five visible rows, not every scanned account.
+		local profiles = {}
+		if self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW" then
+			for index = 1, self.VisibleRows do
+				local row = self.Rows[index + self.RowOffset]
+				if row ~= nil and (row.profileCode or "") ~= "" then table.insert(profiles, row.profileCode) end
+			end
+		end
+		return { profiles = profiles, key = tostring(self.VisitId) .. "|" .. self.PageId .. "|"
+			.. self.SnapshotId .. "|" .. tostring(self.RowOffset) .. "|" .. table.concat(profiles, ",") }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPresence(table payload, string key)
+		-- A late result from a different visit, account batch or visible window cannot change this grid.
+		local targets = self:PresenceTargets()
+		if targets.key ~= key then return end
+		local states = {}
+		for _, row in ipairs(payload ~= nil and payload.rows or {}) do
+			local state = row.presence
+			if state == "ONLINE" or state == "OFFLINE" or state == "UNCONFIRMED" then states[row.profileCode] = state end
+		end
+		for index = 1, self.VisibleRows do
+			local row = self.Rows[index + self.RowOffset]
+			if row ~= nil then row.presence = states[row.profileCode] or "UNCONFIRMED" end
+		end
+		self:BindAccountRows(self.Rows)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BindAccountRows(table rows)
 		local fields = { "profileCode", "expeditionName", "expeditionLevel", "gold", "dimensionCrystal", "expeditionToken", "activeCharacters", "state" }
 		local names = { "Code", "Name", "Level", "Gold", "Crystal", "Token", "Members", "State" }

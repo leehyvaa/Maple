@@ -1374,6 +1374,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - 입력 문자열 16 KiB/개, 합산 값 예산 32 KiB, 노드 512개, 테이블 깊이 8을 제한한다. JSON 파싱 전 길이·중첩을 확인하고 용도별 정수·유한수·dense array·ID 검증을 적용한다.
 - 계정별 RPC FIFO는 한 번에 하나만 실행하며 대기는 최대 16개다. 예외 발생 시 불확실한 메모리를 자동 저장하지 않도록 BlockUnsafeSaves를 적용한다. 이 경계가 플랫폼 결제 콜백이나 모든 백그라운드 작업을 대체하지는 않는다.
 - 운영자 권한 저장 조회는 stale 캐시를 거절한다.
+- 운영 계정 표의 접속 상태는 `OperatorPlayerPresenceLogic`의 별도 읽기 RPC로 현재 다섯 행만 관측하고 응답 후 30초마다 갱신한다. 게시 환경은 MSW 인스턴스 페이지 순회와 `OperatorPresenceEvent` 요청/응답으로 다른 서버의 현재 유저도 확인한다. 양성 관측은 접속 중, 완전한 응답의 음성만 미접속, 조회/전송 실패·누락은 접속 미확인으로 표시한다. Maker는 현재 인스턴스만 조회한다. 8초 대기와 인스턴스/동시 요청 상한은 공개 운영 정책 데이터에서 관리하고, DB 검색·계정 상태 저장·세션 소유권 구현은 추가하지 않는다. 권한·동일 엔티티·UI 방문/페이지 상관관계를 결과 전달 시 재검증한다.
 - seed, 미발견 node, NPC strategy를 Sync하지 않는다.
 - private data는 대상 Client RPC 또는 Player Entity @TargetUserSync를 쓴다.
 - log에 ProfileCode, token, seed, full save JSON을 쓰지 않는다.

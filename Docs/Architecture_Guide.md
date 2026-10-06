@@ -1228,6 +1228,8 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 `OperatorPlayerDirectoryLogic.List`는 공통 JSON 봉투 검증 뒤에도 필터 컨테이너·원소·필드 타입을 별도로 검증한다. 잘못된 필터는 조회를 시작하기 전에 `ARGUMENT_INVALID`로 반환하여 요청 큐의 예외 처리와 계정 저장 차단으로 번지지 않게 한다. 필터 생략·빈 배열과 정상 숫자/문자열 조건, 권한·페이지 커서 정책은 유지한다. 공통 요청 큐의 불확실 상태 저장 보호를 완화하지 않는다.
 
+계정 표의 접속 상태는 저장 요약과 분리한 `RequestOperatorPlayerPresence` → `OperatorPlayerPresenceLogic`의 읽기 전용 조회다. 현재 보이는 다섯 행을 진입/페이지 변경 때 조회하고 응답 후 30초마다 갱신한다. 게시 환경에서는 MSW `GetWorldInstanceInfoPagesAsync`의 모든 페이지를 `MoveToNextPageAndWait`로 읽고 `OperatorPresenceEvent`를 모든 인스턴스에 보내 각 서버의 `UserService.GetUserByProfileCode` 관측을 모은다. 확인된 양성은 `ONLINE`, 목록 조회·전송·모든 대상 서버 응답이 성공한 음성만 `OFFLINE`, 실패나 응답 누락은 `UNCONFIRMED`다. 8초 대기·256개 인스턴스·동시 16개 요청 상한은 `OperationsPolicyData.OPS_PRESENCE_*`에서 검증한다. Maker에서는 출시 전용 API를 호출하지 않고 현재 인스턴스만 조회한다. 결과 전달 직전 ACCOUNT_READ·기능 플래그·동일 플레이어 엔티티를 다시 확인하며 방문/목록/표시 구간/요청 ID가 달라진 UI 응답은 폐기한다. DB 재스캔·접속 상태 저장·계정 세션 소유권·lease/TTL·서버 장애 판정은 추가하지 않으며 게임 변경 권한의 근거로 사용하지 않는다.
+
 작업 단위 감사 목록은 `OperatorAccountAuditStorageLogic.List`가 태그의 전체 페이지를 확인한 뒤 INTENT·BIND·RESULT를 합쳐 필터링한다. 먼저 읽은 단계만으로 확정 행을 반환하지 않으며, 스캔 중에는 다음 커서를 유지한다. 작업 시각은 기존 규칙대로 INTENT 시각을 우선한다. 스캔 완료 후 결과는 최대 25행씩 반환하고, 남은 결과까지 모두 전달한 응답에서만 `enumerationComplete=true`와 빈 커서를 보낸다. 원본 단계별 조회는 기존 스트리밍 방식을 유지하며, 페이지 읽기 실패는 같은 커서로 재시도한다.
 
 회수 결과의 복구는 `OperatorOperationLogic.CopyResult`가 작업·효과·대상·운영자가 일치하는 `RECLAIM` 영수증을 검증한 뒤 실제 회수 전후 값과 장비 스냅샷을 사용한다. 대상 저장 직후 중단되어 작업 본문에 이전 미리보기만 남아 있어도 그 값을 실제 결과로 복사하지 않는다. 감사 저장 뒤 작업 완료 저장만 실패한 경우에는 `EnsureReclaimAudit`가 기존 원장의 식별자와 실제 변경 내역을 대조해 같은 결과를 재사용한다. 기록 시각·JSON 키 순서 차이로 불변 원장을 다시 쓰지 않으며, 조회 실패나 다른 변경 내역은 성공으로 인정하지 않는다. 주기적 감사 재시도도 같은 경계를 사용하고 기존 원장은 덮어쓰지 않는다.

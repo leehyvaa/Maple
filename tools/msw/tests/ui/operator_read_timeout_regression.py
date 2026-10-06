@@ -60,7 +60,9 @@ class OperatorReadTimeoutTests(unittest.TestCase):
         self.h.lua.execute(r'''
             install(2, "normal"); workspace:RequestAccounts("")
             ui:OnUpdate(29)
-            workspace:RequestAccounts("")
+            -- Frontend clicks coalesce the pending read; replace it through the actual request adapter.
+            ui:RequestDirectory(workspace.SearchMode, workspace.SearchText, workspace.Cursor, workspace.Filters,
+                workspace.SortField, workspace.SortDirection, workspace.VisitId)
             local fresh = ui.ListRequestId
             ui:OnUpdate(1)
             assert(ui.ListRequestId == fresh)

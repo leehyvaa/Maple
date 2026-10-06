@@ -105,6 +105,16 @@ script GameRequestBridgeOperatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void GetPlayerPresence(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
+		-- Observe presence independently of expensive account scans and persisted summary projections.
+		local code = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		local request = code == "OK" and _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson) or nil
+		if code == "OK" and request == nil then code = "ARGUMENT_INVALID" end
+		if code ~= "OK" then bridge:SendTrackedResult("GetOperatorPlayerPresence", false, code, "", "", 0, requestId, userId) return end
+		_OperatorPlayerPresenceLogic:Request(bridge, userId, request.profiles, requestId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void GetPlayerDetail(GameRequestBridgeComponent bridge, string userId, string payloadJson, string requestId)
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorPlayerDetail", false, authCode, "", "", 0, requestId, userId) return end

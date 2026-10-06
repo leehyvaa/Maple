@@ -1,5 +1,7 @@
 # MSW 회귀 테스트
 
+`storage/operator_presence_regression.py`는 실제 접속 조회 로직과 운영 화면 메서드로 MSW 인스턴스 페이지 순회·전체 응답/누락·조회/전송 실패·권한 회수·퇴장·중복/지연 응답, 현재 다섯 행의 30초 갱신과 DB 재스캔 방지를 검사한다. 네이티브 인스턴스·유저·전송은 합성 포트이며 게시 환경의 다중 서버 실측을 대신하지 않는다.
+
 `ui/reward_grid_state_regression.py`는 보상 그리드의 실제 갱신·호버 메서드로 재사용 슬롯의 이전 행·자원 연결 해제, 이전 설명창 종료, 빈 행 및 지연 숨김 콜백 격리를 검사한다. `exploration/monster_roster_79_regression.py`는 5개 테마의 정예→다음 등급 일반 사슬과 79종 로스터·등급·호환·보스 스킬 선택 경로를 검사한다. 두 검사는 네이티브 UI·카탈로그 포트를 사용하는 호스트 회귀이며 Maker 검증과 구분한다.
 
 `exploration/combat_entry_damage_regression.py`는 실제 피해 공식과 공격 스냅샷·방어 투영에서 정예 완성 피해 배율의 물리·마법·고정·치명타·주기 피해 보존을 검사한다. `tooling/maker_system_overlay_builder.test.cjs`는 원본 `SourceAssets`가 없는 분리된 임시 작업 공간에서 실제 UIBuilder로 재생성하고 출시 숨김·입력 통과·D3vBO 리소스를 검사한다.
