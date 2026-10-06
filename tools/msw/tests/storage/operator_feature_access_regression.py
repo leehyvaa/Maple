@@ -22,7 +22,7 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             self.h.load_class(name)
         self.lua = self.h.lua
         base = ROOT / "RootDesk/MyDesk/Data/Catalogs"
-        for name in ("OperationalFlagData", "CommandDefinitionData", "GMMessageData"):
+        for name in ("OperationalFlagData", "CommandDefinitionData", "GMMessageData", "LiveOpsEventData"):
             with (base / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
                 self.lua.globals()[name] = self.lua.table_from(list(csv.DictReader(stream)), recursive=True)
         self.lua.execute('''
@@ -242,7 +242,7 @@ class OperatorFeatureAccessTests(unittest.TestCase):
 
     def test_default_banner_is_dormant_until_operator_registers_due_notice(self):
         self.lua.execute('''
-            assert(flags.GM_MESSAGE_ENABLED and not messages.WELCOME.enabled)
+            assert(flags.GM_MESSAGE_ENABLED and messages.WELCOME==nil)
             scheduler:RebuildSchedule(); scheduler:OnUpdate(1)
             assert(#notices==0 and next(scheduler.NextAtById)==nil)
             messages.registered={messageId='registered',message='Scheduled',enabled=true,startUtcMs=2000,
@@ -251,6 +251,40 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             now=2000; scheduler:OnUpdate(1)
             assert(#notices==1 and notices[1].id=='registered' and notices[1].seconds==8)
             now=5000; scheduler:OnUpdate(1); assert(#notices==1)
+        ''')
+
+    def test_retired_welcome_overrides_do_not_return_but_registered_notice_does(self):
+        self.h.load_class('LiveOpsCatalogLogic', {'BuildCandidate', 'ParseBoolean'})
+        self.h.load_class('LiveOpsRuntimeCatalogSupportLogic', {'UpsertAnnouncement'})
+        self.lua.execute('''
+            local runtime=_LiveOpsRuntimeCatalogSupportLogic
+            runtime.MutateOverride=function()error('retired sample must never be written')end
+            assert(runtime:UpsertAnnouncement('WELCOME',0,5000,60,8,10,'Welcome').code=='ANNOUNCEMENT_INVALID')
+            runtime.MutateOverride=function(_,policy,key,id,item,remove)
+                assert(id=='new-notice' and item.message=='Scheduled notice' and not remove)
+                return {ok=true}
+            end
+            assert(runtime:UpsertAnnouncement('new-notice',0,5000,60,8,10,'Scheduled notice').ok)
+            _DataService={GetTable=function(_,name)
+                local rows=({LiveOpsEventData=LiveOpsEventData,OperationalFlagData=OperationalFlagData,
+                    GMMessageData=GMMessageData})[name]
+                assert(rows~=nil)
+                return {GetRowCount=function()return #rows end,
+                    GetCell=function(_,index,key)return rows[index][key]end}
+            end}
+            local candidate=_LiveOpsCatalogLogic:BuildCandidate(
+                {ok=true,data={revision=4,items={schemaVersion=1,WELCOME_2026={enabled=true}}}},
+                {ok=true,data={revision=5,items={schemaVersion=1,
+                    WELCOME={message='Old welcome',enabled=true,startUtcMs=0,endUtcMs=5000,intervalSeconds=60,showSeconds=8},
+                    registered={messageId='registered',message='Operator notice',enabled=true,
+                        startUtcMs=0,endUtcMs=5000,intervalSeconds=60,showSeconds=8}}}})
+            assert(candidate.ok,candidate.code)
+            assert(candidate.messages.WELCOME==nil and candidate.events.WELCOME_2026==nil)
+            assert(candidate.messages.registered.message=='Operator notice')
+            -- Even malformed retired records cannot make the current catalog unavailable.
+            candidate=_LiveOpsCatalogLogic:BuildCandidate(
+                {ok=true,data={items={}}},{ok=true,data={items={WELCOME={}}}})
+            assert(candidate.ok and next(candidate.messages)==nil and next(candidate.events)==nil)
         ''')
 
     def test_transient_reads_preserve_menu_but_revocation_hides_it(self):

@@ -168,7 +168,8 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table UpsertAnnouncement(string messageId, integer startUtcMs, integer endUtcMs, integer intervalSeconds,
 			integer showSeconds, integer priority, string message)
-		if messageId == "" or messageId == "schemaVersion" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
+		-- WELCOME belongs to a retired sample and is not a writable announcement identity.
+		if messageId == "" or messageId == "schemaVersion" or messageId == "WELCOME" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
 			return { ok = false, code = "ANNOUNCEMENT_INVALID" }
 		end
 		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {
