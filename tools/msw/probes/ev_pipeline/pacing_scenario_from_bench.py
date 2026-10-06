@@ -3,6 +3,7 @@
 Usage:
   python -B pacing_scenario_from_bench.py --bench <bench.json> --base <scenario.json> --out <scenario.json>
       [--boss-bench <bench.json>] [--battles-normal N --battles-elite N --loss-failure-share F]
+      [--loss-failure-curve '[[ratio, share], ...]']
 
 Each dungeon's sampled power ratios become a monotone (isotonic) curve; everything else in the
 base scenario (profiles, timing, escape base) is kept unless overridden on the command line.
@@ -37,6 +38,7 @@ def main(argv=None):
     p.add_argument("--battles-normal", type=float)
     p.add_argument("--battles-elite", type=float)
     p.add_argument("--loss-failure-share", type=float)
+    p.add_argument("--loss-failure-curve", help="JSON [[ratio, share], ...] non-increasing; overrides the constant share")
     p.add_argument("--evidence", default="")
     args = p.parse_args(argv)
     bench = json.loads(args.bench.read_text(encoding="utf-8"))
@@ -66,6 +68,8 @@ def main(argv=None):
         escape["battles_per_run"]["elite"] = args.battles_elite
     if args.loss_failure_share is not None:
         escape["loss_failure_share"] = args.loss_failure_share
+    if args.loss_failure_curve:
+        escape["loss_failure_curve"] = json.loads(args.loss_failure_curve)
     if args.evidence:
         ev["evidence"] = args.evidence
     args.out.write_text(json.dumps(scenario, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
