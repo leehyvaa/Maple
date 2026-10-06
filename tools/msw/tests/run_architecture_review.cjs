@@ -173,6 +173,19 @@ function main(args, dependencies = {}) {
       throw new Error("Invalid execution type: " + test.file);
     }
   }
+  // Import-only ports are catalogued explicitly, never executed or counted as tests.
+  const supportFiles = new Set();
+  for (const file of catalog.supportFiles || []) {
+    if (typeof file !== "string" || !file.startsWith("tools/msw/tests/") || !file.endsWith(".py") ||
+        file.split(/[\\/]/).includes("..") || file.includes("\\") || seen.has(file) || supportFiles.has(file)) {
+      throw new Error("Invalid support file: " + file);
+    }
+    const absolute = path.join(rootDir, file);
+    if (!fs.statSync(absolute).isFile() || /\bunittest\.main\s*\(|["']__main__["']/.test(fs.readFileSync(absolute, "utf8"))) {
+      throw new Error("Support file must be import-only: " + file);
+    }
+    supportFiles.add(file);
+  }
   // New files must be classified explicitly; never silently skip a new regression.
   function checkDirectory(directory) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -180,7 +193,7 @@ function main(args, dependencies = {}) {
       if (entry.isDirectory()) { checkDirectory(absolute); continue; }
       if (!entry.isFile() || !/\.(py|cjs|lua)$/.test(entry.name) || absolute === path.join(rootDir, "tools/msw/tests/run_architecture_review.cjs")) continue;
       const file = path.relative(rootDir, absolute).split(path.sep).join("/");
-      if (!seen.has(file)) throw new Error("Unclassified test; update test_catalog.json and README.md: " + file);
+      if (!seen.has(file) && !supportFiles.has(file)) throw new Error("Unclassified test; update test_catalog.json and README.md: " + file);
     }
   }
   checkDirectory(path.join(rootDir, "tools/msw/tests"));

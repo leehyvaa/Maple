@@ -445,7 +445,7 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 - Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5462개 키의 번역값이 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
 - 정적 Text/PlaceHolder에는 키를 직접 연결하고 IsLocalizationKey=true, AllowAutomaticTranslation=true로 저작한다. 입력값·이름·계정 코드에는 키 플래그를 켜지 않으며 자동번역도 적용하지 않는다.
 - 인수·수치가 포함된 문구는 ClientOnly GetTextFormat/SmartFormat으로 처리한다. printf 형식의 기존 데이터는 FormatLegacy에서 정밀도를 보존하며 네이티브 포맷으로 넘긴다.
-- 언어는 MSW CurrentLocaleId가 소유한다. 지원 언어 ko/en 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
+- 언어는 MSW CurrentLocaleId가 소유한다. 활성 6개 언어의 지원 언어 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
 - _LocalizationService는 ClientOnly다.
 - locale key 누락은 출시 검증 실패다.
 
@@ -880,7 +880,7 @@ elapsedTicks + 1
 → DimensionalInvasionDomainLogic.Advance
 ~~~
 
-`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
+`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%(출시 시점 `INVASION_CHANCE_BP=0`으로 비활성)로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
 
 침식은 불변 `frozenNodeLayout`을 수정하지 않고 `GetNodeForRun`의 `MONSTER` 기능으로 덮어쓴다. 침식된 노드의 자원·휴식·사건·탈출 기능은 사라지며 보스 처치 후에도 확산한다. 폐쇄 제한시간과 침략 시작·침식 시계는 독립적이다. 플레이어 이동 왜곡은 없으며, 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 명령 실행보다 `REPLAY` 정지점을 우선한다.
 
@@ -1370,6 +1370,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - 모든 Server RPC는 bridge 접근 전에 엔진 senderUserId와 실제 소유 Entity/부착 Component를 검증합니다. SecurityReady와 필요한 요청의 LoadComplete·LoadSucceeded·RequestReady를 함께 확인합니다. RPC 실행, 월정액·출석 타이머, 유료 구매 콜백은 준비된 계정의 RunAccountOperation 경계를 공유하며 외부 저장 대기·롤백까지 점유합니다. 로그인 훅은 RequestReady를 열기 전에 완료합니다.
 - client가 보낸 userId, damage, reward, price, elapsed time을 믿지 않는다.
 - Server RPC 선언과 RequestRateLimitData의 functionName/logicName 집합을 자동 대조합니다. 선택형 업적 수령 `RequestClaimObjectiveChoice`도 이 집합에 포함됩니다. Room당 native 등록은 한 번 수행하며, 서버 로컬 token bucket도 같은 함수별 정책과 총량 정책(용량 80, 초당 40 충전)을 적용합니다. 신규·삭제 RPC는 실제 집합과 manifest를 함께 갱신합니다.
+- 공용 보스 리플레이 수신 준비 `RequestSharedBossReplayReady`는 `GameRequestBridgeExplorationLogic`에서 소유자·입력 예산·정수 combatId·호출 제한·계정 FIFO를 적용합니다. 대기 후 `AuthorizeRead`로 run을 재검증하고 `PlayerRunStateComponent.MarkSharedBossReplayReady`(ServerOnly)가 현재 보스/전투 ID와 일치할 때만 준비 상태를 기록합니다. 중복 준비는 무시하며 전투 참가·진행·피해·보상은 변경하지 않습니다.
 - 입력 문자열 16 KiB/개, 합산 값 예산 32 KiB, 노드 512개, 테이블 깊이 8을 제한한다. JSON 파싱 전 길이·중첩을 확인하고 용도별 정수·유한수·dense array·ID 검증을 적용한다.
 - 계정별 RPC FIFO는 한 번에 하나만 실행하며 대기는 최대 16개다. 예외 발생 시 불확실한 메모리를 자동 저장하지 않도록 BlockUnsafeSaves를 적용한다. 이 경계가 플랫폼 결제 콜백이나 모든 백그라운드 작업을 대체하지는 않는다.
 - 운영자 권한 저장 조회는 stale 캐시를 거절한다.

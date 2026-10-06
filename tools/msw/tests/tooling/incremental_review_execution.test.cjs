@@ -26,6 +26,22 @@ function fixture(t, checks = []) {
 }
 const passed = id => ({ checkId: id, status: "PASS_REUSED_HISTORY", previousEvidence: "named historical result" });
 
+test("catalogued import ports do not run; unknown or executable helpers still fail discovery", t => {
+  const f = fixture(t), helper = "tools/msw/tests/native_port.py";
+  fs.writeFileSync(path.join(f.rootDir, helper), "def supply(): return {}\n");
+  assert.throws(() => runner.main(["--list"], f.dependencies), /Unclassified test/);
+  f.catalog.supportFiles = [helper];
+  assert.deepEqual(runner.main(["--list"], f.dependencies).tests, f.catalog.tests);
+  assert.equal(f.calls.length, 0);
+  f.catalog.supportFiles.push(helper);
+  assert.throws(() => runner.main(["--list"], f.dependencies), /Invalid support file/);
+  f.catalog.supportFiles = [helper];
+  fs.writeFileSync(path.join(f.rootDir, helper), "import unittest\nunittest.main()\n");
+  assert.throws(() => runner.main(["--list"], f.dependencies), /import-only/);
+  f.catalog.supportFiles = [f.file];
+  assert.throws(() => runner.main(["--list"], f.dependencies), /Invalid support file/);
+});
+
 test("view bindings preserve explicitly indexed cross-screen UUID references", () => {
   const { renderBindings } = require("../../generate_priority1_view_bindings.cjs");
   const id = "11111111-1111-4111-8111-111111111111";

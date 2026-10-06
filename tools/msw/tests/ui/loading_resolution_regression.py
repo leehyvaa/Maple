@@ -828,7 +828,9 @@ class LayoutOwnershipRegression(unittest.TestCase):
             local layout=_UILargeScreenLayoutLogic
             local order={}
             local function mark(name) table.insert(order,name) end
-            _SlicedButtonPresentationLogic={RestoreAll=function()mark('restore')end,NormalizeVisible=function()mark('slice')end}
+            _SlicedButtonPresentationLogic={RestoreAll=function()mark('restore')end,NormalizeVisible=function()mark('slice')end,
+                IsTransitionRetained=function()return false end}
+            _UIScreenRegistryLogic={ResolvePresentationRootPath=function()return '' end}
             layout.Entries={}
             _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL'}
             _UISafeContentLayoutLogic={Profiles={},PrepareCurrent=function(self,screen)
@@ -859,7 +861,8 @@ class LayoutOwnershipRegression(unittest.TestCase):
             assert(viewport.ViewportKey=='initial')
             local large=_UILargeScreenLayoutLogic
             large.PrepareViewport=unexpected;large.PrepareCurrent=unexpected
-            _SlicedButtonPresentationLogic={RestoreAll=unexpected}
+            _SlicedButtonPresentationLogic={RestoreAll=unexpected,IsTransitionRetained=function()return false end}
+            _UIScreenRegistryLogic={ResolvePresentationRootPath=function()return '' end}
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
             for i=1,100 do
                 large:OnUpdate(1);large:PrepareCurrentLayout();large:PrepareHomeChrome()

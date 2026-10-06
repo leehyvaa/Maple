@@ -711,3 +711,27 @@ Claude 원격 커밋 12개와 로컬 수정 6개 커밋을 병합했다. 유일�
 호스트 검사 통과: 장비 비율 10건, 리그 로스터 14건, 몬스터 스킬 30건, 라이벌 변이·공개 소대 HP ID·두 외부 사용자 매칭 3건. 무기 30개 도달성·정적 계약 검사도 통과했으며 새로운 전투 승률 측정으로 해석하지 않는다. RivalLoadoutFixtureLogic의 변이 입력은 고정 6330 기준으로 분리하고 공개 후보는 현행 SIMILAR/HIGH 목표를 사용하여 던전 권장 전투력·밴드 변경에 대응했다. 게임의 매칭 허용 범위나 스펙은 이 테스트 수정에서 바꾸지 않았다.
 
 Maker Refresh 후 build Error 0·Warning 85. 최종 Play의 17:40:22 이후 normal Error 0과 17:40:33 `DE-RIVAL FIXTURE_PASS checks=62 users=2 storageWrites=0`을 확인했다. 네 등급 생성 전투력 2740/4580/6170/7740, 수동·자동 공개 소대 및 최고 등급 리그 고정 팀 검증이 완료됐다. 시작 탐험 smoke는 두 시드와 재실행에서 ok=true·replayMatch=true였으며 worstRunMs=6301에 따른 성능 경고는 남는다. 실계정 우편 발송·회수·공유 저장은 이번 통합 검증 범위에 포함하지 않았다.
+
+## 던전 미리보기·몬스터 드롭 팝업 정렬 (2026-10-06)
+
+공식 UIBuilder로 기존 263개 엔티티·UUID를 유지해 미리보기와 드롭 팝업만 수정했다. 공통 프로젝트 빌더가 자동으로 바꾼 대원 분석 막대 14개는 원본 컴포넌트로 복원했다. Maker build Error 0 후 `OPEN_DUNGEON_EXPEDITION`의 MODAL/DUNGEON_EXPEDITION 전환 완료를 확인하고 실제 던전 선택·보스 버튼의 ButtonClickEvent를 전달했다. `DISPATCH_ALIGN_PREVIEW bossNameHidden=true bossNameEmpty=true monsterY=16.0`, `DISPATCH_ALIGN_POPUP enabled=true title=마노 titleX=0.0 titleAlign=Center labelsX=28.0/28.0 skillsLeft=-232.0`을 확인했다. 네이티브 GetWorldCorners로 두 섹션 제목과 첫 스킬 칸의 왼쪽 경계가 모두702.80395507812인 `DISPATCH_ALIGN_EDGES ... aligned=true`도 확인했다. 이번 실행 구간 normal Error 0이며 저장·탐험 출발 명령은 사용하지 않았다.
+
+기존 dispatch_preview_hover_regression.py의 팝업/카드 경계·포인터 이동·가격 검사 3건은 통과했다. 전체 5건 중 숙련도 설명 수치·스킬석 안내 문구 검사 2건은 실패하여 전체 회귀 통과로 보고하지 않는다. 두 실패는 이번 변경 전의 설명·번역 입력을 사용한 검사에서 발생했고, 해당 설명/번역·전투 수치는 이번 배치 작업에서 수정하지 않았다.
+
+dispatch_choice_touch.test.cjs도 던전 이름 컴포넌트의 직렬화 순서 비교에서 실패했다. 시스템 임시 폴더에 HEAD UI를 보관하고 세 관련 빌더를 HEAD 원문으로 실행해 동일 실패를 재현했다. 이 레거시 검사의 실패를 이번 정렬 변경의 런타임 성공과 구분한다. 재작성 시 제목은308px로 중앙 정렬하고88px 닫기 영역과16px 간격을 확보한다.
+
+후속 위치 고정: ShowMonsterDrops의 커서 좌표 계산·anchoredPosition 덮어쓰기를 제거했다. Maker Refresh/build Error 0 후 OPEN_DUNGEON_EXPEDITION의 전환·조회 완료를 확인하고 던전 선택, 보스→일반 몬스터 전환, 닫기→보스 재열기의 실제 ButtonClickEvent를 전달했다. 최종 실행의 `FIXED_DROP_CHECK stage=BOSS/NORMAL/REOPEN x=0.0 y=0.0`과 `FIXED_DROP_PASS checks=3`, 실행 구간 normal Error 0을 확인했다. 제목은 각각 마노/슬라임/마노이며 팝업 위치는 모두 UI 원본 중앙에 유지됐다.
+
+## 상점 월드코인 가격 아이콘 (2026-10-06)
+
+사용자 제공 W 코인 모양을 바탕으로 투명 PNG를 생성해 그룹 D3vBO의 리소스 저장소에 등록했다(RUID0335f12a189a45e49da9e71130beac06). PresentationAssetData의 UI.CURRENCY.WORLD_COIN을 CurrencyIconRuid에서 조회한다. 기존 32×32 가격 아이콘 영역을 재사용하고 월드코인 명칭과 숫자를 함께 표시한다. 관련 shop_currency_icon_regression.py 2건 PASS, Maker Refresh/build Error0.
+
+OPEN_SHOP의 MODAL/SHOP 전환 완료 뒤 실제 CHARGE 탭 버튼과 상품1 버튼의 ButtonClickEvent를 전달했다. `WORLD_COIN_RESOURCE_PASS`로 그룹 Sprite의 실제 로드를 확인했고 `WORLD_COIN_CARDS_PASS count=6`은 6개 카드의 아이콘 RUID·문구를 확인했다. 가격은 월드코인100/400/1600/3600/5200/10000, 글자 크기24, 가격칸 폭301.6, 패딩을 포함한 필요 폭181.53~217.29여서 모두 칸 안에 들어간다. `DE-SHOP CONFIRM_RENDER ... currency=world_coin ... priceIcon=true price=월드코인 100`으로 확인창도 같은 아이콘을 쓰는 것을 확인했다. 결제 확정은 실행하지 않았다.
+
+검증 스크립트에서 DataRef 자체를 tostring으로 비교한 초기 검사는 실패했고 DataId 비교로 고쳐 6개를 통과했다. 이후 별도 확인창 검사 시점에는 팝업이 닫혀 있어 WORLD_COIN_CONFIRM_NOT_OPEN이 기록됐다. 따라서 전체 로그 오류0이라고 보고하지 않으며, 확인창 표시는 위 실제 CONFIRM_RENDER 로그에 한정한다.
+
+## 상점 상품 카드 상단 여백 (2026-10-06)
+
+공식 UIBuilder로 6개 카드의 아이콘 테두리·이름·설명·보너스 배지를16 UI 픽셀 아래로 옮겼다. 설명칸은56px 높이로 두어 가격칸과 겹치지 않게 했다. 변경 엔티티36개·그 밖의 변경0개이며 기존 UUID를 모두 보존했다. Maker Refresh/build Error0 후 OPEN_SHOP의 MODAL/SHOP 전환과 상품 채움 완료 로그를 확인했다.
+
+네이티브 GetWorldCorners에서 `SHOP_INSET_NATIVE frameGap=22.289367675781 nameGap=19.812744140625 priceGap=1.23828125 descHeight=56.0 twoLines=53.529998779297`을 확인했다. 이는 화면 좌표의 카드 상단과 아이콘·이름 여백, 설명 하단과 가격칸 간격이며 UI 원본의 로컬16px 이동과 구분한다. 6개 카드에서 양의 여백·설명/가격칸 비겹침·두 줄 높이가 모두 통과한 `SHOP_INSET_PASS cards=6`과 해당 실행 구간 normal Error0을 확인했다. 결제·가격·수량 데이터 변경은 없었다.

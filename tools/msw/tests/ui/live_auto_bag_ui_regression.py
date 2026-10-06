@@ -37,6 +37,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows", "BuildRecoveredItemKey",
             "EnsureRecoveredItems", "CreateRecoveredItems", "GetOrderedResourceIds", "GetEmergencyBagLimit"})
         cls.h.load_class("PlayerInventorySupportLogic", {"CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
+        cls.h.load_class("InventoryOperationCatalogLogic", {"CanonicalEngravingScrollId", "CanonicalTimeAcceleratorId", "IsRetiredUnusedMaterial"})
+        cls.h.load_class("PaidRandomConsumablePolicyLogic", {"IsFree", "StorageId", "FreeId"})
         cls.h.load_class("ExplorationCheckpointCodecLogic", {"PendingBattle"})
         cls.h.load_class("ExplorationResultCodecLogic")
         cls.h.load_class("ManualExplorationBagUILogic")
@@ -126,6 +128,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             }
             -- Composition overlays are separate presentation ports, covered by skill-stone/frame suites.
             _SkillStoneIconPresentationLogic={Clear=function()end,Apply=function()end}
+            _DungeonUISkinLogic={ApplySlot=function()end}
             _GrowthItemCatalogLogic.GetSkillStoneVisual=function()return nil end
             -- Native dataset port; the catalog loader/lookup use the authored CSV and method bodies.
             growthCatalogReads = 0
@@ -201,7 +204,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 GetOrderedResourceIds = function() return { 'dimension_crystal', 'low_mana_stone' } end
             }
             _TreasureChestDomainLogic = { HasKey = function() return false end }
-            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
+            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end,
+                ProjectOwnFootprints = function() return {} end }
             _ExplorationPartyHpDomainLogic = {
                 BuildOrderedMemberHpSummary = function()
                     return { ok = true, averageMemberHpPercent = 100, members = {} }
@@ -216,7 +220,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 IsGaugeFrozen = function() return false end,
                 GetGaugeFreezeRemainingTicks = function() return 0 end
             }
-            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
+            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end,
+                ProjectOwnFootprints = function() return {} end }
             _AsyncSnapshotLogic = { CopyValue = function(self, value) return copy(value) end }
             _RivalEncounterPolicyLogic = { GetKnownRivalNodeId = function() return '' end }
             _ExplorationRunQueryLogic = {
@@ -361,6 +366,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             _ClientDisplaySettingsLogic = { ShouldLogHotPath=function() return false end }
             _PresentationCopyCatalogLogic = { Text=function(self,key) return key end }
             _UIPresentationEventBusLogic = {
+                Publish = function()end,
                 DecodeObject = function(self, payloadJson) return _HttpService:JSONDecode(payloadJson) end
             }
             _UIScreenStateLogic = {

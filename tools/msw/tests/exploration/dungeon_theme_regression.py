@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
 
@@ -212,14 +212,22 @@ class DungeonThemes(unittest.TestCase):
     def test_dispatch_cancel_restores_rendering_mode(self):
         self.h.lua.execute('''
             local view=_ExpeditionDispatchBackgroundSupportLogic;view.ContentEntity=entity('dispatch')
+            local artwork=entity('artwork')
+            local clip={Enable=false,UITransformComponent={},GetChildByName=function(_,name)
+                return name=='Artwork' and artwork or nil end}
+            _EntityService.GetEntityByPath=function(_,path)
+                return path=='/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/BackgroundClip' and clip or nil end
+            _UILogic={SetSiblingIndex=function(_,transform,index)assert(transform==clip.UITransformComponent and index==1)end}
             local logic=_ExpeditionDispatchBackgroundSupportLogic
             logic:ApplyDungeonSelectionBackground('DUN_TOP_LAVA')
-            local sprite=view.ContentEntity.SpriteGUIRendererComponent
-            assert(sprite.Type==0 and sprite.PreserveSprite==1)
+            local sprite=artwork.SpriteGUIRendererComponent
+            assert(sprite.Type==0 and sprite.PreserveSprite==1 and clip.Enable)
+            assert(view.ContentEntity.SpriteGUIRendererComponent.ImageRUID=='original')
             logic:ApplyDungeonSelectionBackground('DUN_TOP_SNOW')
             logic:RestoreDefaultBackground()
-            assert(sprite.ImageRUID==logic:GetDefaultDungeonSelectionBackgroundRuid())
-            assert(sprite.Type==1 and sprite.PreserveSprite==0 and not view.DispatchBackgroundCaptured)
+            local background=view.ContentEntity.SpriteGUIRendererComponent
+            assert(background.ImageRUID==logic:GetDefaultDungeonSelectionBackgroundRuid())
+            assert(background.Type==1 and background.PreserveSprite==0 and not view.DispatchBackgroundCaptured and not clip.Enable)
         ''')
 
     def test_server_result_preserves_theme_metadata_without_rng_changes(self):

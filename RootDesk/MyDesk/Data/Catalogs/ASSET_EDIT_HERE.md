@@ -2,6 +2,8 @@
 
 재화 아이콘은 현재 게임 상단 재화 패널의 등록본을 공유한다. 원정대 토큰은 상점 `HeaderBar/TokenIcon`의 `cdb33c8958134b088627c56ba0731bbd`와 `SourceAssets/Home_Navigation_20260912/expedition_token.png`, 메소(`gold`)는 본부 `MesoIcon`의 `af1d69e034b449bfb12a736c42bb9c72`와 `SourceAssets/redesign/ui-parts-v1/assets/icons/icon-gold.png`를 사용한다. 두 파일은 기존 그룹 D3vBO 업로드 원본이며 `GrowthItemCatalogData`와 `Assets/UI/ItemIcons/manifest.json`을 같은 RUID/PNG에 맞춘다. 카탈로그는 이 원본을 캐시에 복사하여 공개 검색 CDN에 없는 그룹 아이콘도 표시한다. 이전 토큰 생성본은 manifest의 `generatedRuid`·`generatedPath`에만 보관한다.
 
+상점 월드코인 가격 아이콘(2026-10-06)은 사용자 제공 주황색 W 로고를 바탕으로 만든 투명 PNG다. `SourceAssets/UI/Shop/WorldCoin/world_coin.png`·`manifest.json`에 원본과 등록 정보를 보관하며 그룹 D3vBO RUID는 `0335f12a189a45e49da9e71130beac06`이다. `PresentationAssetData`의 `UI.CURRENCY.WORLD_COIN`을 통해 상품 카드·확인창의 32×32 Simple 이미지에 표시한다. 가운데 피벗·Bilinear·Clamp를 사용하며 월드코인 가격 문구는 유지한다.
+
 보스 스킬의 생성 원본 `master/boss_skills.json`도 승인된 `MonsterSkillData.csv`·`master/skill_icons.json`의 현재 아이콘/애니메이션 RUID와 일치해야 합니다. `apply_monster_skill_v2.cjs`가 이 45개 정의를 다시 합치므로 원본에 옛 아이콘을 남기면 밸런스·설명 재생성 때 승인된 아이콘이 되돌아갑니다. 현재 원본을 동기화했고 기존 D3vBO 아이콘은 유지합니다.
 
 광석 표시명·공식 아이콘: `low_ore` = 하급 광석·`c130376b92de47fbb51719e7f2c3d733`, `high_ore` = 중급 광석·`df792d1e1b554727860cb6e050600b86`, `rare_resource` = 상급 광석·`ca85b65333024151a74355b0997ee0a9`. 내부 ID·표시 희귀도·수량·지급/소비 규칙은 유지한다. 인벤토리와 탐험 가방의 PC/mobile 카탈로그를 함께 변경하며, 이전 생성 PNG는 manifest의 `previousGeneratedAsset` 기록으로만 보관한다.

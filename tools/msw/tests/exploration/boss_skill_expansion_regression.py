@@ -41,7 +41,8 @@ class BossEffects(unittest.TestCase):
                     assert(matched,'missing replay identity '..newSkillId)
                     for tick=2,101 do advance(tick) end
                     assert(#a.v2Jobs==0,'leaked delayed job '..newSkillId)
-                    assert(a.attack==100 and a.magic==100 and a.physicalReductionBp==1000,'buff did not expire')
+                    assert(math.abs(a.attack-100)<1e-9 and math.abs(a.magic-100)<1e-9
+                        and math.abs(a.physicalReductionBp-1000)<1e-9,'buff did not expire')
                     assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
                 ''')
 

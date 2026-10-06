@@ -58,12 +58,12 @@ class PreviewHover(unittest.TestCase):
             has('skill_monster_mon_orange_mushroom','84.66%')
             has('skill_monster_mon_orange_mushroom','10%') -- range transfer ratio stays fixed
             has('skill_monster_mon_orange_mushroom','20%') -- fixed damage cap stays fixed
-            has('skill_monster_mon_slime','16.32%');has('skill_monster_mon_slime','7.5%')
+            has('skill_monster_mon_slime','48.96%');has('skill_monster_mon_slime','7.5%') -- 36% * Lv10 1.36
             has('skill_monster_boss_dimensional_forest','10.72%')
-            has('skill_monster_boss_hidden_stumpy__sap_barrier','5.97%')
-            has('skill_monster_boss_dimensional_ruins__death_pulse','54.48%')
-            has('skill_monster_mon_forest_curse_eye','1.54%')
-            has('skill_monster_invader_g1_raider','61.13%') -- each hit, not total damage
+            has('skill_monster_boss_hidden_stumpy__sap_barrier','9.41%') -- 6.92% * Lv10 1.36
+            has('skill_monster_boss_dimensional_ruins__death_pulse','29.14%') -- 21.43% * Lv10 1.36
+            has('skill_monster_mon_forest_curse_eye','3.84%') -- 3% * sensitive Lv10 1.28
+            has('skill_monster_invader_g1_raider','44.95%') -- each hit, not total damage
             has('skill_monster_boss_crimson_balrog','31.87%')
             has('skill_monster_mon_ruins_samiho_elite','55.17%')
             has('skill_monster_mon_forest_curse_eye_elite','재사용 9.15초')

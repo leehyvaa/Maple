@@ -167,6 +167,8 @@ M 창 중첩: 임무(QuestAchievementUI)는 중앙 1720×900, 배경 LocalScale 
 
 HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그 자리는 원정대 리그 순위표가 차지한다.
 
+승격·승격전·강등 구간 안내(`LeaguePanel/ZoneLegend`)는 패널 우측 상단에 오른쪽 정렬로 표시한다. top-right 앵커·pivot(1,1), 위치(-26,-16), 영역340×52를 사용하며 열 제목 위의 헤더 안에 둔다. 기본 글자 크기는23이며 긴 다국어·복수 구간 안내는 영역 안에서16까지 맞춘다. 순위 구간의 색과 표시 조건은 유지한다. `patch_home_league_zone_bands.cjs`와 `patch_home_header_clearance.cjs`가 같은 배치를 사용한다.
+
 패널 상단 제목 왼쪽에는 현재 리그의 56×56 투명 배지를 표시한다(2026-10-06). BRONZE는 구리색 방패, SILVER는 은색 문장, GOLD는 금색 날개 문장, PLATINUM은 청록 보석과 은색 날개, DIAMOND는 얼음빛 다이아와 왕관이다. LeaguePanel/TierBadge의 다섯 자식 중 서버의 tierId에 맞는 하나만 활성화하며 시즌이 없거나 알 수 없는 등급이면 숨긴다. 제목 왼쪽 Padding은 84로 배지와 글자 사이를 확보한다. 등급 전환·빈 응답에서 이전 배지가 남지 않도록 HeadquartersLeaguePresenterLogic.RenderTierBadge가 상태를 갱신한다. 원정대별 행 엠블럼과 별개이며 모두 그룹 D3vBO 리소스다.
 
 - 구성: `LeaguePanel`(제목 `원정대 리그 (브론즈)`와 흐린 색의 라운드 진행 `라운드 1/30`. 내 순위는 제목에 쓰지 않고 강조 행으로만 보여 준다. 등급은 `league_tier_short.*` 짧은 이름, 제목 틀은 `ui.league.summary_title`. 행 간격 52, 패널 높이 776) + `ColumnRank/Name/Played/Points/Score`(열 제목, `ui.league.column_*`) + 12개 런타임 행 + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); 프로필 편집은 상단 이름 오른쪽 편집 버튼으로만 진입한다. 공백으로 정렬하던 `HeaderText`는 숨긴다.
@@ -432,6 +434,23 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **몬스터 드롭 아이콘**: 보드 전투의 사망 위치에서 실제 드롭 판정에 대응하는 기존 아이콘을 띄운다. 공통 `UIFloatingIconFxLogic.PlayDrop`으로 0.85초·최대 105 UI px 포물선과 3~4회 회전을 적용하고 착지 시 회전 0도로 멈춘다. 이동 루트는 회전하지 않고 중앙·오프셋 0인 Visual 자식만 자체 회전한다. 그림은 PreserveSprite=None으로 원본 스프라이트 피벗 보존을 끄고, 원본 종횡비를 유지한 최대 32 UI px 사각형 중앙에 출력한다. 여러 종류는 동일한 사망 위치에서 부채꼴로 출발하며, 바깥쪽 궤적은 낮추고 착지 간격은 32 UI px 아이콘 기준 중심 간 34 UI px(빈 간격 2 UI px)로 좌우 분산하며 전투 화면 종료 시 함께 제거한다. 사망 전에 해당 리플레이에 필요한 아이콘만 비동기 preload하고, 건너뛰기에서는 연출을 생략한다.
 
 ## 7. 미니게임
+
+출시 시점에는 `MANUAL_MINIGAME_AUTO_RESOLVE=1`이라 수동 탐험에서 미니게임 팝업을 열지 않는다. 투영 활동의 `autoResolve=true`를 받으면 `ManualExplorationMiniGameControllerLogic.RunAutoResolve`가 채집 대원 휘두르기만 재생하고 시간이 지나면 `MINIGAME_COMPLETE`를 보낸다(로그 `DE-MINIGAME AUTO_OPEN`/`AUTO_SUBMIT`, 서버 `AUTO_RESOLVE`). Maker 전용 `미니게임 테스트` 화면은 이 분기를 타지 않고 계속 직접 조작한다.
+
+### 출시 기능 게이트
+
+`LaunchFeatureGateLogic`이 출시 검증 전 기능의 진입을 막는다. 아래 팝업은 Maker에서도 똑같이 뜬다(검증용으로 `MakerBypass=true`를 Maker 스크립트에서 켜면 비게시 플레이에서만 통과).
+
+| 진입점 | 동작 | 문구 키 |
+|---|---|---|
+| 메인 연맹 탭 | 안내 팝업 | `ui.headquarters.launch_gate.alliance` |
+| 메인 챔피언십 탭 | 안내 팝업 | `ui.headquarters.launch_gate.champions` |
+| 정비 대원 은퇴 | 안내 팝업 | `ui.headquarters.launch_gate.maintenance` |
+| 상점 차원결정 결제(월드 코인 상품) | 안내 팝업 | `ui.headquarters.launch_gate.maintenance` |
+| 메인 이적시장 | 안내 팝업 | `ui.headquarters.launch_gate.live_maintenance` |
+| 출발 편성 변이 등급 탭·자동 탐험 체크·탐험 기록 버튼 | Maker(비게시 플레이)에서만 표시 | — |
+
+라이브에서 자동 탐험 체크가 숨겨지면 `AutomaticExploration`도 false로 되돌린다. 기능을 출시할 때는 `NoticeKey` 표에서 해당 행을, 숨김 항목은 `IsMakerOnlyVisible` 호출을 지운다.
 
 `patch_exploration_minigames_ui.cjs`가 작성하는 자물쇠 다이얼·바늘 끝·성공 범례, 채광 결정·바늘 머리, 쇠창살 드래그 커서, 화살 회피 플레이어·예고선·화살촉·피격 효과와 공통 조작 안내는 모두 유지한다. 이 요소들은 `patch_manual_exploration_entity_budget.cjs`의 삭제 대상이 아니다. 복구된 안내 16개는 `LocaleAdventureData.csv`의 `ui.minigame.visual.*`를 사용하며, 입력 방식 안내는 Controller가 실제 게임 종류에 맞춰 갱신한다. 배경 프레임·Arena·Board는 제목·플레이어·커서보다 뒤에 표시한다.
 
@@ -709,6 +728,8 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 - 기존 정면 디자인의 색감·금색 테두리·중앙 장식을 유지하고 왼쪽으로 살짝 기울인 26번 샘플 `SourceAssets/t/26_tilt_mild.png`를 사용한다. 적용 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon-26.png`이며 정면 비교용 `dimension-crystal-icon.png`는 보존한다.
 - 그룹 `D3vBO` 리소스 저장소의 공용 아이콘 RUID는 `993f0fd20a95418aae6b9bf894307dc2`이다. `GrowthItemCatalogData.csv`의 `dimension_crystal`, `LeagueRewardChestData`, `PresentationAssetData`·`PresentationAssetVariantData`의 `UI.REWARD_ITEM.DIMENSION_CRYSTAL`을 같은 RUID에 맞춘다. 본부 상단·상점 충전 상품 카드·구매 확인·보상 아이콘이 공유한다.
 - 본부 상단은 차원결정 명칭 없이 38×38 아이콘과 보유량을 표시하며 각 재화의 수량 칸은 독립적으로 배치한다.
+- 상점 가격은 32×32 재화 아이콘과 수량으로 표시한다(2026-10-06). 상품 카드 가격칸(`PriceBoxN/CurrencyIcon`)은 아이콘+가격 묶음을 칸 가운데에 두고, 구매 확인창은 가격 행(`PriceIcon`)에 총액과 2개 이상일 때 `(단가 × 수량)`, 잔액 행(`PayBalanceIcon`)에 `보유 현재 → 구매 후`를 표시한다. 유료 차원결정은 차원결정 아이콘을 함께 쓰고, 유료분 전용 여부는 상품 설명이 안내한다. 차원결정 충전 6개 상품의 월드코인 가격은 주황색 W 코인 아이콘을 왼쪽에 붙이며 `월드코인` 명칭과 가격을 함께 유지한다. 월드코인 이미지는 `PresentationAssetData`의 `UI.CURRENCY.WORLD_COIN`(D3vBO 그룹 RUID `0335f12a189a45e49da9e71130beac06`), 다른 재화는 `GrowthItemCatalogLogic.ItemIconRuid`의 `dimension_crystal`·`expedition_token`을 사용한다. 판매 준비 중·구매 불가 문구는 아이콘 없이 글자로 표시한다. `ShopUILogic.ApplyCurrencyAmount`가 배치하고 엔티티는 `patch_shop_currency_icons.cjs`가 추가한다.
+- 상품 카드 내용 여백(2026-10-06): 아이콘 테두리·아이콘, 상품 이름·설명과 충전 보너스 배지는 기존보다16 UI 픽셀 아래에 둔다. 카드 상단 기준 IconFrame은36px, 상품명은32px, 설명은86px이며 설명칸은56px 높이로 두 줄을 표시하고 가격칸 위에서 끝난다. 배지는92px에 놓는다. 카드 크기680×200·가격칸의 상단144px 위치는 유지하며 `patch_shop_market_layout_v2.cjs`가 이 배치를 작성한다.
 
 - `SourceAssets/UI/Shop/DimensionCrystal/manifest.json`에 선택 샘플·적용 원본·등록 그룹·RUID를 기록한다. 본부와 상점의 편집 미리보기는 UIBuilder로 같은 RUID를 사용하며, 본부 테마 재적용 빌더도 이 manifest를 참조한다.
 
@@ -785,7 +806,7 @@ TransferMarketUI는 HOME 기준의 파란 128px 헤더와 밝은 청회색 목�
 
 상점·이적시장 닫기/홈은 작성 UI에서도 `HeaderBar`를 포함한 같은 부모의 표면보다 뒤에 정렬하여 앞에 렌더링한다. `patch_shop_market_layout_v2.cjs chrome-only`는 이 두 순서만 재적용하며 UUID·위치·크기·콜백을 바꾸지 않는다. 런타임의 기존 형제 순서 보정도 유지한다.
 
-거래 버튼의 작성 최소 높이는 88이다. 상점 구매 패널은 중심을 유지한 960×632이며 수량 +/-는 88×88, 수량·가격·확인 행 사이 간격은 16 이상이다. 이적시장 상세의 설명 스크롤 뷰포트 높이는 168이고 콘텐츠 텍스트와 스크롤 기능은 보존한다. 그 아래 입찰 안내·88 높이 금액 입력/입찰 버튼·정책 안내를 16 간격으로 배치하며 하단 16 여백을 둔다. `patch_shop_market_layout_v2.cjs touch-only`로 이 배치만 재적용할 수 있다.
+거래 버튼의 작성 최소 높이는 88이다. 상점 구매 패널은 중심을 유지한 960×632이며 수량 +/-는 88×88, 수량·가격·확인 행 사이 간격은 16 이상이다. 이적시장 상세의 설명 스크롤 뷰포트는 평점 띠 아래 y=-300에서 높이 140이며 콘텐츠 텍스트와 스크롤 기능은 보존한다. 그 아래 입찰 안내·88 높이 금액 입력/입찰 버튼·정책 안내를 16 간격으로 배치하며 하단 16 여백을 둔다. `patch_shop_market_layout_v2.cjs touch-only`도 동일한 뷰포트를 유지해 재생성할 때 입찰 안내를 침범하지 않는다.
 
 상점·이적시장 상단 바는 전체 가로 Stretch·높이 128px·남색 `#3A4868`이다. 중앙 1440px 영역의 왼쪽에는 제목을, 오른쪽에는 어두운 칩 형태의 재화를 둔다. 상점은 토큰·차원결정 칩을, 이적시장은 메소 칩을 사용한다. 토큰 RUID는 cdb33c8958134b088627c56ba0731bbd, 파일은 SourceAssets/Home_Navigation_20260912/expedition_token.png다. ShopUILogic은 BalanceText에 토큰 수치, DimensionCrystalHudText에 결정 수치를 분리 표시한다. 이 두 화면은 L 종료 규칙에 따라 좌상단 `<` 뒤로가기(88×88)를 사용하며, 경로 깊이가 2 이상이면 오른쪽에 홈 버튼을 함께 표시한다. ESC는 뒤로가기와 같다. 스카우트는 치료소와 같은 L 시설 헤더를 쓰며 별도의 재화 칩 헤더를 추가하지 않는다. 본부 ObjectivesButton 글자색은 옆 ShopButton과 동일하다.
 
@@ -817,7 +838,7 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 
 ### 원정대 개척 패키지 무기 선택 (2026-09-14)
 
-`ShopUI` 하단 중앙에 미수령자에게만 `구매한 Lv.7 무기 받기`를 표시한다. 좌측 상태 메시지·우측 페이지 버튼과 공간을 분리한다. `StarterWeaponUILogic`의 1000×660 하위 창에서 무기 4종을 이전·다음으로 확인하며 선택 후 변경 불가를 안내한다. 확인 두 번째 입력에서 서버에 수령을 요청한다. 닫기는 권한을 소모하지 않고, 저장 실패·창고 부족 시 다시 받을 수 있다. 화면 이탈 시 하위 창과 이벤트 구독을 정리한다. 스타터는 유료 차원결정 결제이며 현재 판매 중지로 상품 목록에서 숨긴다. 구매 확인창 가격은 상품의 결제 통화로 표시한다.
+`ShopUI` 하단 중앙에 미수령자에게만 `구매한 Lv.7 무기 받기`를 표시한다. 좌측 상태 메시지·우측 페이지 버튼과 공간을 분리한다. `StarterWeaponUILogic`의 1000×660 하위 창에서 무기 4종을 이전·다음으로 확인하며 선택 후 변경 불가를 안내한다. 확인 두 번째 입력에서 서버에 수령을 요청한다. 닫기는 권한을 소모하지 않고, 저장 실패·창고 부족 시 다시 받을 수 있다. 화면 이탈 시 하위 창과 이벤트 구독을 정리한다. 스타터는 유료 차원결정 결제이며 현재 판매 중지로 상품 목록에서 숨긴다. 구매 확인창 가격은 상품의 결제 통화 아이콘으로 표시한다.
 
 선택창의 표시 상태는 상점이 `InstallSnapshot`/`ApplySnapshot`으로 전달한 pending·선택지의 복사본이다. 선택창은 상점 뷰를 역참조하지 않는다. 12초 응답 시간 초과 시 `SHOP / REFRESH_STARTER_WEAPON` 이벤트로 재조회를 요청하고 상점이 화면 활성 상태·구매 진행 여부·조회 ID를 관리한다. 실제 수령은 기존 플레이어 bridge를 통해 서버에서 권한을 다시 확인한다.
 
@@ -1113,6 +1134,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 - **탐험하기 던전 미리보기**(`ExpeditionDispatchUI` `DungeonStep/DropPopup`): 몬스터 칸을 클릭하면 팝업에 보유 스킬 아이콘 줄(`Skills/Slot1..6`)과 드롭 목록이 나온다. 일반 보스는 런마다 정해지는 추가 스킬을 "?" 칸 하나로 표시하고, 드롭 목록 끝에 무작위 추가 스킬석 칸을 둔다. 스킬 칸·드롭 행에 올리면 공용 정보 카드(`DungeonStep/InfoTooltip`, 정비하기 스킬 툴팁과 같은 구조·색)가 뜬다. 스킬은 등급·액티브/패시브·숙련도 Lv.10 기준 설명과 쿨타임, 드롭은 종류·설명이며 스킬석은 배우는 스킬 이름과 설명을 덧붙인다. 스킬석 행 아이콘은 선택 디자인 1번의 사각 비석형 배경 5종(COMMON 회색·RARE 초록·EPIC 파랑·LEGENDARY 보라·ULTIMATE 금색)에 해당 스킬 아이콘을 안쪽 네모 테두리에 맞춰 전체 아이콘의 54% 크기인 흰 네모 바탕으로 합성한다. 삽입 위치는 전체 폭의 -1%·높이의 +1%로 보정해 원본 네모 영역의 중심에 맞춘다. 공용 SkillStoneIconPresentationLogic이 목록 재사용 시 이전 아이콘을 지우며, 창고·탐험 가방·보상·드롭 연출·상점·스킬 관리에도 같은 표시를 적용한다. Maker의 OPEN_WAREHOUSE 완료 후 공용 렌더러 샘플 5종의 배경·중앙 아이콘·46.44px 크기·일반 아이템으로 교체 시 초기화를 검사해 실패 0건을 확인했고, 5종 배경과 대표 스킬 아이콘의 실제 리소스 로드도 모두 성공했다.
 - 스킬 칸과 드롭 행은 Button이며 `ButtonStateChangeEvent`의 Hover/Normal로 카드를 열고 닫는다(모바일은 탭). 드롭 팝업은 클릭한 뒤 마우스 이탈로 닫히지 않으며 닫기 버튼 또는 던전 선택 변경으로 닫는다. 내부 정보 카드는 이탈 후 0.2초 지연으로 닫는다. 데이터: `PlayerClientSnapshotProjectorLogic.BuildDispatchMonsterPreview`(`skills`, 보스 `extraSkill{grade, phaseTwoHpBp}`, 무작위 스킬석 행). 칠하기: `ExpeditionDispatchRosterViewSupportLogic`, 카드 채우기: `MonsterInfoTooltipPresenterLogic`. `.ui` 빌더: `tools/msw/builders/patch_dispatch_monster_info.cjs`. 그리기 순서는 `DungeonStep`의 등급·던전 버튼과 미리보기 위에 드롭 팝업, 그 위에 정보 카드다. 이전에는 팝업이 첫 자식이라 던전 선택 버튼에 가려졌다(2026-10-02 플레이테스트). 드롭 목록 스크롤바는 8px 반투명 손잡이다(`patch_dispatch_popup_order.cjs`).
+- 던전 미리보기 정렬(2026-10-06): 보스 그림 아래 이름은 표시하지 않는다. 일반·정예 몬스터의 4열 그림 줄은 y=16/-40/-96으로 내려 보스와 분리하며 설명은 y=-170이다. 드롭 팝업 제목은 몬스터 이름만 중앙에 표시한다(`마노`, `· 드롭` 접미사 없음). `SkillsLabel`·`DropsLabel`과 첫 스킬 칸의 왼쪽 경계는 팝업 왼쪽에서 28px로 같으며, 56px 스킬 칸을 72px 간격으로 놓는다. 목록은 464×312이고 아이콘·아이템 이름에 같은 행 여백을 사용한다. `alignDispatchMonsterInfo`와 선택·파란 테마 빌더도 같은 배치를 유지한다.
+- 몬스터 드롭 팝업은 클릭 위치와 관계없이 UI에 지정된 원래 위치(`DungeonStep` 중앙, anchoredPosition=(0,0))에서 열린다. `ShowMonsterDrops`는 마우스 좌표로 팝업 위치를 계산하거나 이동하지 않으며, 닫았다 다시 열거나 다른 몬스터를 선택해도 같은 위치를 유지한다.
 - **던전 내 보스 카드**(`PartyStatusHudUI` `ScreenRoot/BossCard`): 보스 전투(일반·히든·차원) 재생 중 우측 상단(대탐험대 전투의 라이벌 줄 자리)에 초상화·역할·이름·HP를 표시한다. 카드에 올리면 아래 `BossDetail`에 HP·공격/마법·방어/마법 저항·물리/마법 피해 감소·회피·공격 속성·약점과 보유 스킬 아이콘이 나오고, 아이콘에 올리면 `BossSkillTooltip`에 스킬 설명이 나온다(2페이즈 추가 스킬은 사용 조건을 덧붙임). 모바일은 카드 탭으로 열고 닫는다.
 - **던전 지도 보스 마커**: `ManualExplorationUI`의 `NodePrefab/BossMarker`는 공개된 보스 노드에 초상화·HP 비율을 표시한다. 이동 가능 여부와 가시성을 분리하므로 닫힌 인접 연결에서도 보스 위치를 알 수 있다. `CombatBadge`는 실제 교전 중에만 주황색 `교전 중` 문구를 초상화 하단에 표시한다(`ui.manual.boss.engaged`). 시작·종료 상태는 HP가 같아도 지도 렌더 서명을 바꾸며, 풀 재사용 시 배지·문구를 비운다. 처치된 일반 보스는 기존 중앙 게이트 마커를 유지하고 HP/교전 표시를 숨긴다. 생성 빌더는 `patch_boss_node_combat_badge.cjs`이며 `patch_hidden_boss_altar_ui.cjs`에서 함께 호출한다.
 - 대원 상태 스트립은 26×26 아이콘 8칸(4열·2행)이다. 전용 스킬 ID의 아이콘을 우선 사용하며, 일반 효과는 `CombatStatusPresentationData` → `PresentationAssetData`의 공용 효과 그림 16종과 기본 대체용 2종을 사용한다. 공용 18종은 고유스킬의 공식 아이콘 화풍·둥근 사각 테두리·밝은 내부 배경·그림 비율을 참고해 다시 제작한 32×32 RGBA PNG이며 바깥 모서리를 투명하게 처리한다. 중심은 큰 단일 사물 또는 흰 인물이며 굵은 외곽선·2~3단계 명암·주변 효과 1~2개 이하로 실제 32px에서 구별하도록 제작한다. 약화/주는 피해량 감소는 WEAKEN 그림을, 취약/입는 피해량 증가는 VULNERABLE 그림을 공유하되 각 효과의 이름·계산·중첩·해제 판정은 유지한다. 원색·알파 1·`ImageType.Simple`을 유지하고 툴팁으로 실제 효과 이름·설명을 제공한다. 탐험 세로 카드 간격은 190이며, 전투는 초상화 아래에 표시한다. 공유 보스는 SPAWN의 partyId와 참여 대원 번호로 관찰자 소대만 HUD에 연결한다. 게임 카탈로그는 기본 대체용·미사용 예비 그림을 제외한 16개 카드를 표시한다.

@@ -170,7 +170,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 CheckBox·RadioButton·Switch·Toggle의 일반/Style 위젯은 `SetStyleByStruct`/`SetStyleStruct` 입력에 각각의 기존 StyleStruct 타입을 사용한다. getter 반환 타입과 일치하며 nil 방어와 필드 적용 동작은 유지한다.
 
-상점의 네 상품 탭은 342×88 터치 영역을 사용한다. 치료소의 다섯 슬롯은 실행/취소 버튼을 슬롯 내부 하단에 112×88씩 가로 배치하고 16 간격을 유지한다. 패키지 탭 패치는 `generate_priority1_view_bindings.cjs`의 정본 `Resolve()` 생성 경로를 재사용하며 뷰 역참조를 다시 주입하지 않는다.
+상점의 네 상품 탭은 342×88 터치 영역을 사용한다. 치료소의 다섯 슬롯은 실행/취소 버튼을 슬롯 내부 하단 x=-64/+64, y=-132에 112×88씩 가로 배치하고 16 간격을 유지한다. `patch_facility_action_touch.cjs.applyClinicActionTouch`와 `patch_remaining_ui_qa.cjs`가 같은 좌표·크기를 유지한다. 패키지 탭 패치는 `generate_priority1_view_bindings.cjs`의 정본 `Resolve()` 생성 경로를 재사용하며 뷰 역참조를 다시 주입하지 않는다.
 
 `HeadlessCombatEffectLogic.TickStatuses`는 상태 키를 정렬한 뒤 주기 피해와 만료 cue를 생성한다. 테이블 삽입 순서·저장 복원·Lua 해시 순서가 달라도 동시 상태효과의 `statusId`/`remainingHp` 및 만료 순서가 일치한다. 피해량·주기·만료 경계와 MP 지급 조건은 기존 계약을 유지한다.
 
@@ -692,6 +692,8 @@ CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cj
 운영자 직접 지급 우편은 고정 제목·발신자를 `mail.operator.custom.title`·`mail.operator.sender` 키로 동결합니다. ClientOnly `PresentationCopyCatalogLogic.MailText`가 우편 목록·상세·운영자 미리보기에서 현재 언어로 해석하며 기존 `OPERATOR_CUSTOM` 원문도 표시만 지역화합니다. 운영자 입력 사유·첨부·영수증은 유지합니다. 스킬 비교의 `previewOmitPattern`·`previewCooldownPattern`·`previewCooldownFormat`은 `generate_monster_skills.cjs`가 공개 `MonsterSkillData`에 생성하는 원문 가공 메타데이터입니다. 서버·클라이언트 코드에 한국어 패턴을 직접 두지 않으며 전투 수치·Lv.1 원본 설명은 바꾸지 않습니다.
 
 각 번역 CSV의 `Key`는 `localeCompare(key, "en")` 순으로 정렬하며 모든 활성 언어의 번역값을 채웁니다. `ContentLocaleKeys`의 집합은 이 8개 표의 합집합과 정확히 같아야 합니다. `generate_phase10_locale_visual_data.cjs`는 잘못된 입력을 자동으로 숨기거나 누락 키를 보충하지 않으므로, 새 문구와 키 등록을 함께 수정한 뒤 dry-run·게시·`audit_phase10_data.cjs`를 실행합니다. 이 감사와 `locale_catalog_regression.cjs`는 release 감사뿐 아니라 `tooling`·전체 호스트 실행에도 포함합니다. 운영 화면의 현재 문구는 PageHost 빌더가 직접 넣습니다. 구 `Label0`~`Label6`용 빈 번역 키는 등록하지 않습니다.
+
+상품 주문·재화 부족·대원 방출·스킬 장착/습득·성장방침 안내의 동적 값은 `ui.shop.008/009`, `ui.facility.046`, `ui.skillchoice.058/062`, `ui.maintenance.109`의 `{0}`·`{1}` 인수로 전달합니다. 번역문 앞뒤에 이름·수량을 다시 붙이지 않습니다. `.057/061/108`의 기존 앞 문구는 유지하며 해당 템플릿과 함께 검증합니다. 몬스터 스킬석 표기는 `스킬 이름: {0}`, `쿨타임 : {0}s`를 유지합니다. `localized_dynamic_copy_regression.py`는 실제 호출부와 6개 언어 CSV를 함께 실행해 값 중복·수량 단위·선택 개수 괄호를 검사합니다.
 
 ## 7. 기능 추가 위치를 고르는 법
 

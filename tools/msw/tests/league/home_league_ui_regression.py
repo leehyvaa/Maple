@@ -42,6 +42,7 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
         h.load_class("HeadquartersLeaguePresenterLogic", {"EnsureRows", "RenderRows", "ResolveDisplayRows", "ResolveZones", "RenderZoneLegend", "FormatTeamName", "FormatScore"})
         h.load_class("LeagueZonePresentationLogic", {"ResolveZone", "BuildRuleText"})
         h.load_class("UISafeContentLayoutLogic", {"ResizeTree"})
+        h.load_class("SlicedButtonPresentationLogic", {"IsTransitionRetained"})
         h.lua.globals().templateJson = json.dumps(self.entities)
         h.lua.execute(r'''
             function Vector2(x,y) return {x=x,y=y} end
@@ -164,7 +165,10 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             self.assertIn(key, registered)
             for language in ("ko", "en"):
                 self.assertTrue(rows[key][language].strip(), (key, language))
-        self.assertEqual(rows["ui.p2.objectives.points"]["en"], " pts")
+        h = create_harness()
+        h.load_class("PresentationCopyCatalogLogic", {"NormalizeText"})
+        copy = h.classes["PresentationCopyCatalogLogic"]
+        self.assertEqual(copy.NormalizeText(copy, rows["ui.p2.objectives.points"]["en"]), " pts")
         self.assertIn("\n", rows["ui.p2.objectives.sort_hint"]["ko"])
 
 
