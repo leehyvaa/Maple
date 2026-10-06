@@ -21,7 +21,7 @@ from .monster_calibration import (CalibrationHost, party_for, build_encounter, b
                                   scale_monsters, GRADES, FULL_HP_BP)
 
 
-def definition_signature(root, did, stage):
+def definition_signature(root, did, stage, *, monster_rows=None, rule_rows=None):
     data=Path(root)/'RootDesk/MyDesk/Data/Catalogs'
     read=lambda name:list(csv.DictReader((data/(name+'.csv')).open(encoding='utf-8-sig',newline='')))
     pool=[r for r in read('DungeonMonsterPoolData') if r['dungeonId']==did]
@@ -29,10 +29,11 @@ def definition_signature(root, did, stage):
     if stage in ['hidden','dimensional']:
         name='DungeonHiddenBossPoolData' if stage=='hidden' else 'DungeonDimensionalBossPoolData'
         ids.update(r['monsterId'] for r in read(name) if r['dungeonId']==did)
-    rules={r['ruleId']:r for r in read('CombatRuntimeRuleData')}
+    rules={r['ruleId']:r for r in (rule_rows if rule_rows is not None else read('CombatRuntimeRuleData'))}
     keys=['DUNGEON_MONSTER_STAT_BP_JSON','DUNGEON_ROLE_STAT_BP_JSON']
     if stage in ['hidden','dimensional']:keys.append('HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON' if stage=='hidden' else 'DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON')
-    payload={'monsters':sorted((r for r in read('MonsterFullData') if r['monsterId'] in ids),key=lambda r:r['monsterId']),
+    definitions=monster_rows if monster_rows is not None else read('MonsterFullData')
+    payload={'monsters':sorted((r for r in definitions if r['monsterId'] in ids),key=lambda r:r['monsterId']),
              'maps':{key:json.loads(rules[key]['stringValue']).get(did) for key in keys}}
     return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 

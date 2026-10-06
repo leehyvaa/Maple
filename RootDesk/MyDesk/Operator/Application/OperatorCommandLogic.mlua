@@ -213,6 +213,10 @@ script OperatorCommandLogic extends Logic
 			if self.OperatorDirectoryInvalidationPort ~= nil then self.OperatorDirectoryInvalidationPort(userId) end
 			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
 		end
+		if command~=nil and command.handlerId=="OPS_CASE" and (tokens[2]=="read" or tokens[2]=="list")
+			and not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then
+			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
+		end
 		return result
 	end
 

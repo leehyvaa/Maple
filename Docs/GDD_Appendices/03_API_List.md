@@ -244,7 +244,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - `RequestClaimObjective(objectiveId, clientActionId)`: 수령 가능한 개별 보상을 한 번 지급한다. 일일임무 자체의 점수 적립에는 수령 요청이 필요 없다.
 - `RequestClaimObjectiveChoice(objectiveId, choiceId, clientActionId)`: 선택형 업적 보상을 개별 수령한다. 현재 선택형 업적은 없으며(첫 탐험 업적은 2026-10-02부터 고정 보상이라 `RequestClaimObjective`·일괄 수령으로 받고, 선택을 보내면 `OBJECTIVE_CHOICE_NOT_ALLOWED`) 데이터에 후보가 생기면 임무 행에서 고른다. 서버는 후보 ID·아이템·수량을 카탈로그로 검증하고 실제 지급과 업적·기존 수령 기록을 같은 UoW로 저장한다. 누락/허용되지 않은 선택은 `OBJECTIVE_CHOICE_REQUIRED`/`OBJECTIVE_CHOICE_INVALID`이며 클라이언트가 지급량을 정하지 않는다. 별도 첫 탈출 보상 팝업/RPC를 복구하지 않는다.
 - `RequestClaimAllObjectives(kind, clientActionId)`: 현재 탭의 수령 가능 항목을 검증하고 성공분을 한 번의 UoW로 저장한다. 개별 검증 실패는 부분 성공으로 반환하지만 최종 저장 실패는 전체 롤백·수령 0건이다.
-- `RequestMarkIntroCardSeen(cardKey, requestId)` (`GameRequestBridgeTutorialLogic`): 첫 진입 카드의 마지막 쪽을 닫았음을 `Resources.tutorialState.seenCards[cardKey]=true`로 저장한다. `FeatureIntroCardData`에 없는 카드는 거부하고, 이미 저장된 카드는 `ALREADY_SEEN`으로 성공 응답한다. 결과 Action은 `TutorialIntroCard`이며 rate limit 행은 `RequestRateLimitData.RequestMarkIntroCardSeen`이다.
+- `RequestMarkIntroCardSeen(cardKey, requestId)` (`GameRequestBridgeTutorialLogic`): 첫 진입 안내(그 화면의 도움말 필름)를 탭해 닫았음을 `Resources.tutorialState.seenCards[cardKey]=true`로 저장한다. 화면을 떠나 닫힌 경우에는 보내지 않는다. `FeatureIntroCardData`에 없는 카드는 거부하고, 이미 저장된 카드는 `ALREADY_SEEN`으로 성공 응답한다. 결과 Action은 `TutorialIntroCard`이며 rate limit 행은 `RequestRateLimitData.RequestMarkIntroCardSeen`이다.
 - 선택이 필요한 업적은 일괄 수령에서 건너뛰며, 자동으로 후보를 선택해 지급하지 않는다. 조회 DTO는 `rewardChoices`와 `selectedChoiceId`를 제공한다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
 - `RequestAcknowledgeExpeditionLevel(level, clientActionId)`: 서버가 이미 부여한 레벨의 안내 확인만 저장한다. XP·레벨·에너지를 추가 지급하지 않는다.

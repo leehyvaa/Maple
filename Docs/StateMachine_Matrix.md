@@ -48,7 +48,7 @@
 | `STEP_EQUIP_SKILL_STONE` | `UseSkillStone` success emits `SKILL_STONE_EQUIPPED` | Apply pressed twice (confirm) | Persist next step | `STEP_RETURN_HOME_AFTER_EQUIP` |
 | `STEP_RETURN_HOME_AFTER_EQUIP` | `OPEN_PRODUCT_HOME` navigation is observed | Hidden step (`targetKey=NONE`); after 1.2 s on `MEMBER_DETAIL` with an idle transition and no loadout request, the tutorial closes the loadout popup and navigates home itself | Persist next step | `STEP_VISIT_SCOUT` |
 | `STEP_VISIT_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match (recruiting is not forced) | Persist completed state, hide overlay; the `ui.p2.common.tutorial.complete` notice waits until the SCOUT first-entry card is closed | `COMPLETED` |
-| Any active step | First-entry card open/pending (including a raised dungeon node card), help overlay open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
+| Any active step | First-entry help film open/pending (including a raised dungeon node film), help film open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Target wait reaches 10 seconds | Target is still unavailable | Log `TARGET_WAITING`; keep waiting without marking completed or skipped | Same step |
@@ -322,13 +322,14 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`) | 현재 화면에 `HelpOverlayData` callout 존재, 전환·로딩·첫 진입 카드 없음 | 반투명 필름 표시, 보이는 대상으로 단계 목록을 만들고 1단계 강조·설명 카드 배치. 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
-| `OPEN` | 필름 탭 | 현재 단계 < 전체 단계 | 다음 단계 강조·설명 카드로 교체(`OVERLAY_STEP`) | `OPEN` |
-| `OPEN` | 마지막 단계에서 필름 탭, 같은 버튼 재탭, 화면 변경 또는 전환 시작 | 없음 | 필름 숨김, 단계 초기화 | `CLOSED` |
-| `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음 | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 도움말 오버레이 닫힘 | 카드 1쪽 표시, 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
-| `CARD_IDLE` | `RaiseTrigger("MANUAL_DUNGEON:NODE_*")` — 탐험 지도가 파티를 그 종류 노드에 처음 그림(`ManualNodeGuideLogic`) | 같은 카드가 미확인이고 대기열에 없음 | 도착 순서대로 대기열에 넣음. 기능 노드는 `NODE_COOLDOWN` 카드도 뒤에 넣음. 호스트 화면(`MANUAL_DUNGEON`)이 안정되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
-| `CARD_OPEN` | 마지막 쪽 [확인] | 없음 | 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
-| `CARD_OPEN` | 화면 이탈 | 없음 | 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
+| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`, 자동 탐험 창 ?) | 현재 화면에 보이는 `HelpOverlayData` callout 1개 이상, 전환·로딩 없음, 첫 진입 필름이 열려 있지 않음 | `OpenHelp(screen, false)`: 보이는 대상 최대 8개를 동시에 필름에서 뚫어 금색 테두리·제목·본문·화살표 표시(라벨끼리 40px, 강조 영역과 18px 간격). 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
+| `OPEN` | 필름 탭, 같은 버튼 재탭 | 없음 | 필름 숨김(`Close("TAP")`) | `CLOSED` |
+| `OPEN` | 화면 변경 또는 전환 시작 | 없음 | 필름 숨김(`Close("SCREEN")`) | `CLOSED` |
+| `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음(`HelpOverlayLogic.OpenPendingIntro`) | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 필름 닫힘 | 카드의 `helpKey` 필름을 `OpenHelp(helpKey, true)`로 표시, `FeatureIntroCardLogic.MarkOpened`. 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
+| `CARD_IDLE` | `RaiseTrigger("MANUAL_DUNGEON:NODE_*")` — 탐험 지도가 파티를 그 종류 노드에 처음 그림(`ManualNodeGuideLogic`) | 같은 카드가 미확인이고 대기열에 없음 | 도착 순서대로 대기열에 넣음. 호스트 화면(`MANUAL_DUNGEON`)이 안정되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
+| `CARD_IDLE` | 화면이 안정된 뒤 3초 동안 필름이 강조할 대상이 하나도 보이지 않음 | 없음 | 이번 세션만 확인 처리(`SkipForSession`, 서버 저장 없음). 튜토리얼이 막히지 않음 | `CARD_IDLE` |
+| `CARD_OPEN` | 필름 탭(`Close("TAP")`) | 없음 | `FinishCard(key, true)`: 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
+| `CARD_OPEN` | 화면 이탈(`Close("SCREEN")`) | 없음 | `FinishCard(key, false)`: 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다. 프레젠터는 정책만 해석하고 dim 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`이 소유한다 — 어둡기·입력 봉인·`SPOTLIGHT_DIM_IN` 페이드가 한 곳에 모여 있고, 프레젠터가 alpha를 직접 쓰는 경로는 없다.
 
@@ -777,7 +778,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 탐험가방 명령
 
-`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산합니다.
+`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`·`BAG_SORT`(등급순 1회 정렬)를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산합니다.
 
 히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
 

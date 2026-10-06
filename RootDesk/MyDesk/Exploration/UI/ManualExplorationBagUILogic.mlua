@@ -319,6 +319,20 @@ script ManualExplorationBagUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RequestSort(string sessionKey)
+		-- One-shot grade sort; the server owns the order, so the bag only redraws from its versioned reply.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local rows = #(c.GetInventoryRows() or {})
+		if not self:CanEdit(sessionKey) or c.GetTemp().BagDrag ~= nil or rows < 2 then
+			log("DE-BAG SORT_SKIPPED editable=" .. tostring(self:CanEdit(sessionKey)) .. " rows=" .. tostring(rows))
+			return
+		end
+		c.SendCommand("BAG_SORT", "")
+		log("DE-BAG SORT_REQUEST rows=" .. tostring(rows))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void AskDiscard(string sessionKey, table row)
 		-- Reuse the existing modal owner and wired yes/no buttons for a whole-type discard.
 		local c = self:GetContext(sessionKey)

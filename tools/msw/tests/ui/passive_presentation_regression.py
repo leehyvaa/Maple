@@ -11,29 +11,36 @@ class PassivePresentation(unittest.TestCase):
         self.h = create_harness()
         for name, methods in {
             'PlacementCombatManaLogic': {'PushPassiveCue', 'SecondsToTicks'},
+            'CombatManaStateLogic': {'PushPassiveCue'},
             'MonsterSkillCombatLogic': {'Cue', 'Buff'},
-            'UniqueSkillEvolutionCombatLogic': {'Cue', 'Heal'},
-            'PlacementCombatPresenterLogic': {'PlayPassiveEffect', 'UpdatePassiveEffects',
-                'ReleasePassiveEffects', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'},
+            'UniqueSkillEvolutionCombatLogic': {'Cue', 'Heal', 'ExecutionContext'},
+            'PlacementCombatEffectsPresenterLogic': {'GetContext', 'PlayPassiveEffect', 'AcquireSkillEffectLayer',
+                'RequestMotion', 'PresentIndependentSkill', 'UpdatePassiveEffects', 'ReleasePassiveEffects', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'},
         }.items():
             self.h.load_class(name, only=methods)
         self.h.lua.execute('''
             isvalid=function(x) return x~=nil and not x.destroyed end
+            function Vector2(x,y) return {x=x,y=y} end
+            function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             _CombatRuntimeCatalogLogic={GetInteger=function() return 100 end}
             _HeadlessCombatResultLogic={PushCue=function(self,out,cue) table.insert(out,cue) end}
             source={id='A',hp=50,maxHp=100,mp=0,maxMp=0,shieldStacks={},alive=true,
                 evolution={rule={stageSkillId='unique_v2_test_s1'},lastAction='attack'}}
             target={id='B'}; cues={}
-            ctx={source=source,units={source,target},cues=cues,tick=1}
-            _HeadlessCombatEffectLogic={ApplyHealKindEffect=function(self,s,t,e)
+            ctx={source=source,state=source.evolution,units={source,target},cues=cues,tick=1}
+            _HeadlessCombatVitalEffectLogic={ApplyHealKindEffect=function(self,s,t,e)
                 t.hp=math.min(t.maxHp,t.hp+e.baseHeal) end}
-            p=_PlacementCombatPresenterLogic
-            record={entity={Id='A'},mp=0,motionKind='ATTACK',moving=true,avatar=true,
+            _HeadlessCombatEffectLogic={}
+            p=_PlacementCombatEffectsPresenterLogic
+            record={entity={Id='A'},hp=100,mp=0,motionKind='ATTACK',moving=true,avatar=true,
                 chargeEffect={Enable=true},skillEffect={Enable=true},passiveLayers={}}
             victim={entity={Id='B'}}
             function layer()
                 local entity=record.entity
-                local fx=function() return {Parent=entity,Enable=false,Destroy=function(self) self.destroyed=true end} end
+                local fx=function() return {Parent=entity,Enable=false,
+                    UITransformComponent={},
+                    ConnectEvent=function(self,e,fn) self.callback=fn; return fn end,
+                    Destroy=function(self) self.destroyed=true end} end
                 return {entity=entity,chargeEffect=fx(),skillEffect=fx()}
             end
             for i=1,8 do table.insert(record.passiveLayers,layer()) end
@@ -41,20 +48,23 @@ class PassivePresentation(unittest.TestCase):
             p.ShowPassiveIcon=function() end
             p.ReleaseMotion=function() end
             p.UpdateSkillProjectile=function() end
+            p.ClonePassiveSprite=function() return layer().chargeEffect end
+            SpriteGUIAnimPlayerEndEvent={}
             visual={name='passive'}
         ''')
 
     def runlua(self, code):
         self.h.lua.execute(code)
 
-    def test_server_throttle_keeps_targets_and_does_not_touch_mp(self):
+    def test_server_keeps_fast_procs_and_deduplicates_only_same_tick_kind_target(self):
         self.runlua('''
             local m=_PlacementCombatManaLogic
             m:PushPassiveCue(source,target,'s','HIT',cues,1)
             m:PushPassiveCue(source,target,'s','HIT',cues,2)
+            m:PushPassiveCue(source,target,'s','HIT',cues,2)
             m:PushPassiveCue(source,{id='C'},'s','HIT',cues,2)
             m:PushPassiveCue(source,target,'s','HIT',cues,9)
-            assert(#cues==3 and source.mp==0 and source.maxMp==0)
+            assert(#cues==4 and source.mp==0 and source.maxMp==0)
             assert(cues[1].unitId=='A' and cues[1].targetId=='B' and cues[1].visualSkillId=='s')
         ''')
 
@@ -73,11 +83,12 @@ class PassivePresentation(unittest.TestCase):
         self.runlua('''
             _MonsterSkillCombatLogic.Ticks=function() return 10 end
             local state={id='monster',p={durationSec=1,healBp=1000,shieldBp=1000,valueBp=1000}}
-            _HeadlessCombatEffectLogic.ApplyEffect=function() end
+            _HeadlessCombatVitalEffectLogic.ApplyHealKindEffect=function() end
+            _HeadlessCombatVitalEffectLogic.ApplyBuffKindEffects=function() end
             _MonsterSkillCombatLogic:Buff(source,state,'HEAL',{},cues,1)
             _MonsterSkillCombatLogic:Buff(source,state,'ADD_SHIELD',{},cues,1)
             assert(#cues==0)
-            _HeadlessCombatEffectLogic.ApplyEffect=function(self,c) c.target.hp=c.target.hp+1 end
+            _HeadlessCombatVitalEffectLogic.ApplyHealKindEffect=function(self,s,t,e) t.hp=t.hp+1 end
             _MonsterSkillCombatLogic:Buff(source,state,'HEAL',{},cues,1)
             assert(#cues==1 and cues[1].eventKind=='MONSTER_PROC')
         ''')
@@ -88,21 +99,21 @@ class PassivePresentation(unittest.TestCase):
             assert(record.motionKind=='ATTACK' and record.moving and record.mp==0)
             assert(record.chargeEffect.Enable and record.skillEffect.Enable)
             assert(record.passiveLayers[1].target==victim)
-            assert(not p:PlayPassiveEffect(record,victim,visual,'s','HIT'))
+            assert(p:PlayPassiveEffect(record,victim,visual,'s','HIT'))
             assert(p:PlayPassiveEffect(record,victim,visual,'other','HIT'))
             p:UpdatePassiveEffects(record,.75)
             assert(p:PlayPassiveEffect(record,victim,visual,'s','HIT'))
         ''')
 
-    def test_pool_is_bounded_and_death_target_is_ignored(self):
+    def test_pool_preserves_more_than_eight_effects_reuses_completed_layers_and_ignores_dead_targets(self):
         self.runlua('''
             for i=1,8 do assert(p:PlayPassiveEffect(record,victim,visual,tostring(i),'HIT')) end
-            assert(not p:PlayPassiveEffect(record,victim,visual,'overflow','HIT'))
+            assert(p:PlayPassiveEffect(record,victim,visual,'overflow','HIT'))
             p:UpdatePassiveEffects(record,8)
             assert(p:PlayPassiveEffect(record,victim,visual,'reused','HIT'))
             victim.dead=true
             assert(not p:PlayPassiveEffect(record,victim,visual,'dead','HIT'))
-            assert(#record.passiveLayers==8)
+            assert(#record.passiveLayers==9)
         ''')
 
     def test_cleanup_destroys_passive_clones_only(self):
@@ -112,6 +123,29 @@ class PassivePresentation(unittest.TestCase):
             assert(record.passiveLayers==nil and record.passiveLast==nil)
             for _,l in ipairs(old) do assert(l.chargeEffect.destroyed and l.skillEffect.destroyed) end
             assert(record.chargeEffect.Enable and record.skillEffect.Enable and record.motionKind=='ATTACK')
+        ''')
+
+    def test_ten_cast_effects_start_while_body_motion_is_busy_without_replacing_prior_casts(self):
+        self.runlua('''
+            p.InstalledContexts={default={GetGeneration=function() return 0 end,
+                GetUnits=function() return {B=victim} end}}
+            _MonsterSkillCatalogLogic={GetPresentation=function() return visual end}
+            p.ShowCue=function() end
+            p.RequestMotionWithCadence=function() end
+            local effects,flights=0,0
+            p.PlaySkillEffectClips=function(self,l,t,v)
+                effects=effects+1; l.effectAge=0; l.chargeEffect.Enable=true
+                assert(v.projectileRuid=='' and v.hitRuid=='')
+            end
+            p.StartImpact=function(self,job) flights=flights+1; job.started=true end
+            for i=1,10 do
+                local job={sourceId='A',targetId='B',started=false}
+                p:RequestMotion('A',record,'SKILL','B','cast',job)
+                assert(job.started)
+            end
+            assert(effects==10 and flights==10 and #record.passiveLayers==10)
+            assert(record.motionKind=='ATTACK' and record.moving and record.mp==0)
+            for _,l in ipairs(record.passiveLayers) do assert(l.chargeEffect.Enable) end
         ''')
 
 

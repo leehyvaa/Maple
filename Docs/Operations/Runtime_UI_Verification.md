@@ -1,5 +1,11 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 발자국 간선 옆 배치와 짧은 구간 표시 (2026-10-05)
+
+`ExplorationJournalPresenterLogic`의 중심선 배치·짧은 간선 전부 생략·주변 공개 노드 위치/크기 변경의 캐시 미갱신을 실제 메서드 회귀 3건으로 수정 전 재현했다. 현재 발자국은 간선에서 최소 32 UI 단위 떨어진 평행 띠에 놓으며 노드에 막히면 반대쪽과 48~128 단위의 인접 띠를 검사한다. 짧은 구간은 옆쪽 중간 위치를 사용한다. 역방향도 같은 구간의 같은 쪽을 사용하며 회전만 이동 방향을 따른다. 전체 공개 노드의 좌표·실제 RectSize/UIScale을 캐시 서명에 포함한다. 감지 권한·수명·비공개 경로는 바꾸지 않는다.
+
+관련 회귀 53건을 실행하고 중심선 기대값·지도 크기 테스트 포트를 정정한 항목을 재검사해 통과했다. 23:37:47 `OPEN_MANUAL`의 `MODAL/MANUAL_DUNGEON` 전환 완료 뒤 실제 템플릿과 `RenderFootprints`에 합성 공개 DTO를 전달했다. 23:39:24 `FOOTPRINT_SIDE_LANE_NATIVE_PASS cases=5 markers=11 minimumOffset=32 shortVisible=true reverseStable=true nodesClear=true hierarchyVisible=true cacheInvalidated=true cameraAligned=true restored=true`를 확인했다. 표식 이벤트·복제본을 정리하고 기존 캐시와 카메라를 복원했다. Maker build Error 0, 해당 검사 실행 Error 0이었다. 실제 탐험 이동·상대 소대 감지·물리 hover·픽셀 영상 검증과는 구분한다.
+
 ## 미커밋 변경 검토와 보상 셀 재사용 회귀 (2026-10-05)
 
 확정한 결함 2건을 수정했다. `RewardSummaryUILogic.UpdateRewardCell`은 가상화 셀 재사용 시 이전 인덱스·리소스 매핑을 소유권 확인 후 해제하며, 기존 항목을 떠난 셀의 툴팁도 숨긴다. `HideTooltip`은 지연 숨김 콜백을 무효화한다. `build_maker_system_overlay_ui.cjs`는 Git에서 제외되는 SourceAssets의 manifest 대신 `Docs/Assets/MakerSystemOverlayAssets.json`을 읽는다. SourceAssets가 없는 별도 임시 작업공간에서 실제 UIBuilder 생성 회귀를 통과했다. 그룹 D3vBO와 기존 RUID는 유지한다.
@@ -38,6 +44,8 @@ UI 검사 실패의 세 원인(정비 필터와 카드 그리드 간격8px, Muta
 실제 공개 그래프 생산자→JSON 왕복→실제 좌표 조회→발자국 위치/표식 렌더 경로로 수정 전 동일 오류를 재현했고, 공통 픽스처에도 버전 필드를 넣은 발자국 계약23건이 통과했다. Maker07:23:12 `JOURNAL_LAYOUT_METADATA_PASS schemaVersion=1 positions=4 coordinatesPreserved=true crossingNodeExcluded=true`와 빌드 오류0을 확인했다. 네이티브 검사는 분리된 공개 형식 그래프와 빈 표식 캐시를 사용했고 원래 캐시를 복원했다. 출시 서버의 실제 소대 조우 왕복 재현이나 새 비공개 버전 배포는 수행하지 않았다.
 
 ## 정예 등장 방어·마법저항 50% 약화 (2026-10-05)
+
+> 아래는 이전 규칙의 검증 기록입니다. 현행은 다음 등급 NORMAL 스펙에 최종 주는 피해 ×0.5·받는 피해 ×1.5를 적용하며 방어율을 절반으로 낮추지 않습니다. 현행 검증은 아래 몬스터 연전 밸런스 항목을 따릅니다.
 
 정예 생성 경로의 기존 공격력50% 약화에 `DUNGEON_ELITE_ENTRY_DEFENSE_BP=5000`을 추가했다. 실제 피해 계산에 쓰이는 물리 방어율·마법 저항률과 구형 방어/저항 메타데이터를 절반으로 낮추며, 0은 유지하고 정수 내림한다. 역할이 ELITE인 적에게만 한 번 적용하며 침략 정예도 같은 경로를 사용한다. 런타임 규칙의 필수 키·bp 범위 및 manifest140행을 함께 갱신했다.
 
@@ -652,3 +660,16 @@ SupportAnimatePartyMarker의 실제 이동 시작·타이머 완료 경로와 �
 ### PC 전체 화면 / 모바일 안전 영역 배치 분리 (2026-10-05)
 
 UIViewportLayoutLogic.GetSafeSize는 PC의 물리 화면 모서리를 공통 UI 기준으로 변환한 전체 영역을 반환하고 모바일에서만 UIGroup 안전 영역을 사용한다. FitHome 및 공통 L 화면·본문·로딩 하단도 이 기준을 사용한다. 회귀 37건은 케이스별로 통과했다(전체 실행 36건 통과; 기존 SCOUT을 M 복원으로 기대하던 낡은 fixture를 현재 L 클리닉 계약에 맞춘 뒤 해당 1건 재실행 통과). 추가 입력은 1280×720/1920×1080/3840×2160 물리 해상도에서 PC 전체 UI 1920×1080·본부 배율 1, 모바일 안전 영역 1860×1040 및 배율 1040/1080, 플랫폼별 FixedMetrics 보존을 검사한다. Maker 네이티브 검사 로그는 PC_FULL_VIEWPORT NATIVE physical=1920x1080 canvas=(1920,1080) full=(1920,1080), HOME scale=1.0 expected=1, FROZEN ... ok=true, RESTORED ok=true error=nil이다. 실제 비공개 출시·모바일 기기 화면 검증은 아니며 해당 축소 증상의 해소를 출시 환경에서 확정한 것으로 주장하지 않는다. Build Error 0, 계정/저장 명령 없이 측정 상태를 복원했다.
+
+
+## 기본 공격 공속 동작 검증 (2026-10-06)
+
+서버 간격 산식·무기 기본 간격·고유 가속·공속 증가·둔화·틱 반올림, 대기 공격의 배율 보존, 종료/사망 배율 해제, 피격 정지/watchdog 및 투사체·독립 효과 수명 회귀를 케이스별로 확인했다. 효과 수명 fixture는 이동 전 facade의 제거된 메서드 대신 현재 Effects presenter와 설치 컨텍스트를 사용하도록 정정했다. Maker 빌드 Error 0 이후 합성 v13 replay를 Navigate(START_MANUAL_REPLAY)로 열고 BASE/NODE 전환 완료를 확인했다. 네이티브 ActionStateChangedEvent를 관찰한 `CHK-ATTACK-CADENCE NATIVE_DURATION normal=0.824 fast=0.427`과 `NATIVE_DONE faster=true`는 공속 2배의 실제 한 번 동작이 빨리 종료됨을 증명한다. GUI PlayRate만 바꾼 초기 시도는 같은 0.809초로 실패하여 공속을 네이티브 이벤트에 전달하도록 수정했다. 전투 2배속도 GUI 값만으로는 해당 커스텀 동작에 반영되지 않아 마지막 코드 보완에서 시작 시 전투 배속을 이벤트에 함께 전달했다. 그 보완은 호스트 회귀로 검사했으며 사용자의 코드 검증 한정 요청 이후 추가 Maker 조작은 하지 않았다. 재생 중 배속 전환·일시정지/피격 정지의 네이티브 반영은 아직 확정하지 않았다. 실계정 전투/보상 경로의 전체 검증은 아니다.
+
+## 몬스터 연전·상대 보스 강도 검증 (2026-10-05)
+
+현재 정예는 다음 등급 NORMAL과 동일한 완전 스펙에 주는 피해 ×0.5·받는 피해 ×1.5를 적용합니다. Maker21:08:28 MONSTER_BALANCE_NATIVE_PASS는 최종 피해97/49/146을,22:07:15 MONSTER_BALANCE_PUBLISHED_NATIVE_PASS는 20던전의 정예40개체·다음 일반 프로필30회 일치·피해129/65/194를 확인했습니다. 최종 CSV 반영 뒤의 데이터 일치는 아래 최종 보고서의 implementation_verification에 기록합니다.
+
+기존 생산 mLua 시뮬레이터의 별도 시드에서 일반960개 연전 시나리오의 3연승87.4%·4연승6.6%, 일반 보스 대 6일반+1약화정예의 던전별 평균 승률98.5%·최저91.7%를 확인했습니다. 최상급 설원 보스는 최종 검증에서 낮은 승률이 발견돼 추가 보정 후 새48시드95.8%로 재검증했으며 해당 히든·차원 비교도 함께 재측정했습니다. 히든·차원은 각각 1.5배·2배 일반 보스와 제한 시간 후 남은 HP 비율 차이를 비교합니다. 제한 시간의 PvE 승패를 상대 강도 승률로 사용하지 않습니다.
+
+호스트 회귀44개 메서드가 통과했고 일반 종류별 스펙 반영 뒤 영향 검사14개를 다시 통과했습니다. Maker 빌드1338로그/Error0, master→CSV 재생성 드리프트0을 확인했습니다. 대표 소대·분리된 몬스터 전투 검사이며 실계정 전체 탐험·공유 보스 난입 승률은 측정하지 않았습니다. 결과·표본·범위는 [현행 몬스터 밸런스](../../SimulationReports/monster-balance-current/README.md)를 따릅니다.

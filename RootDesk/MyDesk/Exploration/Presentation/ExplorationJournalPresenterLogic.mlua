@@ -283,15 +283,19 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildFootprintSignature(table manual, table party, table traces)
-		-- Graph disclosure can change without a new observation or player move.
+		-- Every disclosed obstacle and actual node size can change the available footprint lane.
 		local parts = { #traces > 0 and _HttpService:JSONEncode(traces) or "[]", tostring(party.nodeId) }
 		local graph = manual.graph or {}
-		for _, trace in ipairs(traces) do
-			for _, nodeId in ipairs({ trace.nodeId or "", trace.fromNodeId or "", trace.toNodeId or "", trace.segmentFromNodeId or "", trace.segmentToNodeId or "" }) do
-				local position = (graph.nodeLayout or {})[nodeId]
-				table.insert(parts, nodeId .. ":" .. (position ~= nil
-					and tostring(position.x) .. "," .. tostring(position.y) or "HIDDEN"))
-			end
+		local nodeIds = {}
+		for nodeId, node in pairs(graph.nodeLayout or {}) do
+			if nodeId ~= "schemaVersion" and type(node) == "table" then table.insert(nodeIds, nodeId) end
+		end
+		table.sort(nodeIds)
+		for _, nodeId in ipairs(nodeIds) do
+			local position = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
+			local half = self:FootprintNodeHalfSize(nodeId)
+			table.insert(parts, nodeId .. ":" .. tostring(position.x) .. "," .. tostring(position.y)
+				.. ":" .. tostring(half.x) .. "," .. tostring(half.y))
 		end
 		for _, edge in ipairs(graph.edgeOrder or {}) do
 			table.insert(parts, tostring(edge.fromNodeId) .. ">" .. tostring(edge.toNodeId))
@@ -400,7 +404,7 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositions(table manual, string fromId, string toId)
-		-- Keep the entire rotated footprint outside every public node, including crossing nodes.
+		-- Place the entire rotated footprint beside a disclosed edge, trying nearby lanes around node boxes.
 		local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
 		local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
 		local delta = to - from
@@ -409,34 +413,37 @@ script ExplorationJournalPresenterLogic extends Logic
 		local direction = delta * (1 / length)
 		local footprintHalf = Vector2(math.abs(direction.x) * 20 + math.abs(direction.y) * 12,
 			math.abs(direction.y) * 20 + math.abs(direction.x) * 12)
-		local clearance = function(nodeId)
-			local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(4,4)
-			return math.min(math.abs(direction.x) > 0.000001 and half.x / math.abs(direction.x) or math.huge,
-				math.abs(direction.y) > 0.000001 and half.y / math.abs(direction.y) or math.huge)
+		-- Canonical endpoint ordering keeps reverse travel on the same side of the same segment.
+		local normal = Vector2(-direction.y, direction.x) * (fromId < toId and 1 or -1)
+		local obstacles = {}
+		for nodeId, node in pairs(manual.graph.nodeLayout or {}) do
+			if nodeId ~= "schemaVersion" and type(node) == "table" then
+				table.insert(obstacles, { center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId),
+					half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(4,4) })
+			end
 		end
-		local start = clearance(fromId)
-		local finish = length - clearance(toId)
-		if finish < start then return {} end
+		-- A short edge still gets its midpoint; lateral clearance can fit it outside both endpoint boxes.
+		local start = math.min(24, length / 2)
+		local finish = length - start
 		local span = finish - start
 		local steps = math.min(12, math.floor(span / 64) + 1)
-		local positions = {}
-		for i = 1, steps do
-			local distance = steps == 1 and (start + finish) / 2 or start + span * (i - 1) / (steps - 1)
-			local position = from + direction * distance
-			local overlaps = false
-			for nodeId, node in pairs(manual.graph.nodeLayout) do
-				-- The public layout includes schemaVersion metadata, not just coordinate records.
-				if nodeId ~= "schemaVersion" and type(node) == "table" then
-					local center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
-					local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(3,3)
-					if math.abs(position.x - center.x) < half.x and math.abs(position.y - center.y) < half.y then
+		for _, offset in ipairs({32,-32,48,-48,64,-64,80,-80,96,-96,112,-112,128,-128}) do
+			local positions = {}
+			for i = 1, steps do
+				local distance = steps == 1 and length / 2 or start + span * (i - 1) / (steps - 1)
+				local position = from + direction * distance + normal * offset
+				local overlaps = false
+				for _, obstacle in ipairs(obstacles) do
+					if math.abs(position.x - obstacle.center.x) < obstacle.half.x
+						and math.abs(position.y - obstacle.center.y) < obstacle.half.y then
 						overlaps = true break
 					end
 				end
+				if not overlaps then table.insert(positions, position) end
 			end
-			if not overlaps then table.insert(positions, position) end
+			if #positions > 0 then return positions end
 		end
-		return positions
+		return {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -518,7 +525,7 @@ script ExplorationJournalPresenterLogic extends Logic
 			local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
 			local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
 			local delta = to - from
-			-- Trim both node ends and omit art where no whole footprint fits.
+			-- Offset the lane away from the edge and keep every whole footprint clear of disclosed nodes.
 			local positions = self:FootprintPositions(manual, fromId, toId)
 			local rotation = math.deg(math.atan(delta.y,delta.x)) - 90
 			for i, position in ipairs(positions) do

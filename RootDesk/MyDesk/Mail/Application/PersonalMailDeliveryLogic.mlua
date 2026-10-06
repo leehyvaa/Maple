@@ -216,11 +216,13 @@ script PersonalMailDeliveryLogic extends Logic
 			component._T.deliveryRefreshFailure = nil
 			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
 			local deliveredIds = { schemaVersion = 1 }
+			local frozenReadFailure = nil
 			-- Keep completed frozen deliveries until the shared ACK below records their receipts.
 			for _, delivery in ipairs(state.data.deliveries) do
 				if delivery.payloadKind == "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
 					local frozen = self:DeliverFrozen(owner, delivery)
-					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true end
+					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true
+					elseif frozen.code == "MAIL_PAYLOAD_UNAVAILABLE" then frozenReadFailure = frozen end
 				end
 			end
 			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -264,6 +266,11 @@ script PersonalMailDeliveryLogic extends Logic
 			end
 			if not changed then
 				_PersistenceUnitOfWorkLogic:Rollback(unit)
+				-- An unavailable frozen body is a failed refresh, not a verified empty mailbox.
+				if frozenReadFailure ~= nil then
+					component._T.deliveryRefreshFailure = frozenReadFailure
+					return frozenReadFailure
+				end
 				self:RememberDeliveryRead(owner, state, hintGeneration)
 				return { ok = true, code = "OK" }
 			end

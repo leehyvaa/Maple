@@ -486,7 +486,7 @@ assert(reset:ReadDiamondForBackup('pub-1').ok == false, 'stale public roster can
 
 -- 18. A crash after the account receipt can rebuild shared cleanup identity from durable evidence --
 _SharedEndgameStorageLogic.IsDurableRelease = function() return false end
-local preparedJob = {id='reset-prepared-1', action='RESET_ACCOUNT', targetProfileCode='TARGET1', actorProfileCode='ops-actor',
+local preparedJob = {id='reset-prepared-1', action='RESET_ACCOUNT', targetProfileCode='TARGET1', actorProfileCode='ops-actor', actorUserId='actor-user',
   state='WAITING_TARGET', revision=1, plan={scopes={'LEAGUE'}, resetEpoch=2}}
 local preparedOwner = {PlayerComponent={ProfileCode='TARGET1', UserId='target-user'}, GetComponent=function(_, name)
   if name == 'script.PlayerCoreDataComponent' then return {GetData=function() return {resetEpoch=2, publicOwnerId='pub-1'} end} end

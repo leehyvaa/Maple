@@ -140,7 +140,7 @@ class BasicMotionReleaseRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
-            'RequestMotion', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
+            'RequestMotion', 'RequestMotionWithCadence', 'ApplyMotionPlaybackRate', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose'})
         self.lua = self.h.lua
         import csv
@@ -160,8 +160,10 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             _EntityService={Destroy=function(self,e) e.destroyed=true end}
             _PlacementCombatGridLogic={Cell=function() return {x=200,y=0} end}
             body={ConnectEvent=function(self,event,fn) self.callback=fn; return fn end}
-            _AvatarMotionPresenterLogic={PlayBasicAttack=function(self,actor,kind)
+            _AvatarMotionPresenterLogic={PlayBasicAttack=function(self,actor,kind,ordinal,rate)
                 lastProjectileKind=kind
+                lastMotionRate=rate
+                motionStarts=(motionStarts or 0)+1
                 body.callback({PlayType='once'})
             end}
             p=_PlacementCombatEffectsPresenterLogic; p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
@@ -266,8 +268,133 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             assert(lastProjectileKind=='')
         ''')
 
+    def test_attack_cadence_changes_native_rate_and_combines_replay_speed_once(self):
+        self.lua.execute('''
+            p:RequestMotionWithCadence('s',source,'ATTACK','a','',nil,500)
+            assert(source.motionPlayRate==2 and lastMotionRate==2 and source.entity.AvatarGUIRendererComponent.PlayRate==1)
+            p:ApplyMotionPlaybackRate(source,2,2)
+            assert(source.entity.AvatarGUIRendererComponent.PlayRate==2 and lastMotionRate==2)
+            p:ApplyMotionPlaybackRate(source,0,0)
+            assert(source.entity.AvatarGUIRendererComponent.PlayRate==0)
+            source.motionFinished=true; p:ApplyMotionPlaybackRate(source,1,1)
+            assert(source.entity.AvatarGUIRendererComponent.PlayRate==1)
+            source.motionKind=nil; source.motionStartWait=0
+            _CombatReplayDirectorLogic.Speed=2
+            p:RequestMotionWithCadence('s',source,'ATTACK','a','',nil,500)
+            assert(lastMotionRate==4 and source.motionPlayRate==2)
+            assert(source.entity.AvatarGUIRendererComponent.PlayRate==2)
+            _CombatReplayDirectorLogic.Speed=1
+            source.motionKind=nil; source.motionStartWait=0
+            p:RequestMotionWithCadence('s',source,'ATTACK','a','',nil,1500)
+            assert(math.abs(lastMotionRate-2/3)<1e-9)
+            source.motionKind=nil; source.motionStartWait=0
+            _MonsterSkillCatalogLogic={GetPresentation=function() end}
+            _UniqueSkillEvolutionCatalogLogic={GetPresentation=function() end}
+            _SkillSourceCatalogLogic={GetFirstJobPresentation=function() end}
+            p.PlayManaSkill=function() end
+            p:RequestMotionWithCadence('s',source,'SKILL','a','',nil,500)
+            assert(source.entity.AvatarGUIRendererComponent.PlayRate==1)
+        ''')
+
+    def test_pending_attacks_keep_own_speed_and_hit_stop_freezes_watchdog(self):
+        self.lua.execute('''
+            p:RequestMotionWithCadence('s',source,'ATTACK','a','',nil,1000)
+            p:RequestMotionWithCadence('s',source,'ATTACK','a','',nil,250)
+            assert(source.pendingMotion.basicIntervalMs==250 and source.motionPlayRate==1)
+            source.hitStop=.1; p:UpdateMotion('s',source,.1)
+            assert(source.motionElapsed==0)
+            source.hitStop=0; body.callback({PlayType='loop'}); p:UpdateMotion('s',source,.01)
+            assert(source.motionKind==nil and source.pendingMotion~=nil)
+            p:UpdateMotion('s',source,.49)
+            assert(source.motionPlayRate==2 and lastMotionRate==2 and source.entity.AvatarGUIRendererComponent.PlayRate==1)
+            p:UpdateMotion('s',source,1.49); assert(source.motionKind=='ATTACK')
+            p:UpdateMotion('s',source,.02); assert(source.motionKind==nil and source.motionPlayRate==nil)
+            source.entity.SpriteGUIRendererComponent={}
+            source.avatar=false; source.motionKind='ATTACK'; source.motionPlayRate=2; source.motionFinished=false
+            p:ApplyMotionPlaybackRate(source,1.5,1.5)
+            assert(source.entity.SpriteGUIRendererComponent.PlayRate==3)
+            source.dead=true; p:ApplyMotionPlaybackRate(source,2,1.5)
+            assert(source.entity.SpriteGUIRendererComponent.PlayRate==1.5)
+        ''')
+
+    def test_ten_shots_keep_ten_projectiles_hits_and_numbers_with_two_body_motions(self):
+        self.lua.execute('''
+            local fontCalls=0
+            local projectiles=0
+            local create=p.CreateImpactEffect
+            function p:CreateImpactEffect(t,ruid,loop)
+                if loop then projectiles=projectiles+1 end
+                return create(self,t,ruid,loop)
+            end
+            function p:ApplyCue(f,c)
+                table.insert(applied,c)
+                if c.type=='DAMAGE' then fontCalls=fontCalls+1; target.hp=c.remainingHp end
+            end
+            motionStarts=0
+            for i=1,10 do
+                local id='fast:'..i
+                p:BeginBasicImpact({type='WINDUP',basicAttackId=id,basicProjectile=true,
+                    sourceId='s',targetId='a',skillId='BASIC_ATTACK',projectileKind='ARROW'})
+                local j=p.ImpactJobs[id]
+                p:RequestMotionWithCadence('s',source,'ATTACK','a','',j,100)
+                launch(id)
+                p:QueueImpact({}, {type='DAMAGE',basicAttackId=id,sourceId='s',targetId='a',
+                    amount=1,remainingHp=100-i})
+                if i<10 then
+                    if source.motionKind and source.motionElapsed+.2>=.8 then
+                        body.callback({PlayType='loop'})
+                    end
+                    p:UpdateMotion('s',source,.1)
+                    p:UpdateImpacts(.1,1)
+                end
+            end
+            p:UpdateImpacts(.5,1)
+            assert(motionStarts==2, motionStarts)
+            assert(projectiles==10,projectiles)
+            assert(fontCalls==10 and #applied==10 and target.hp==90, fontCalls)
+            assert(lastMotionRate==2)
+        ''')
+
 
 class BasicServerMetadataRegression(unittest.TestCase):
+    def test_windup_exports_weapon_haste_slow_and_tick_rounded_cadence(self):
+        h = create_harness()
+        h.load_class('HeadlessCombatActionLogic', {'StepUnitsAdvanceUnitHandleDecision', 'ScaleBasicCooldownTicks'})
+        h.lua.execute('''
+            _PlacementCombatManaLogic={TryCast=function() return false end}
+            _CombatRuntimeCatalogLogic={GetInteger=function() return 1000 end}
+            _CombatStatusLogic={Bucket=function(_,unit) return unit.statuses end}
+            _CombatColliderLogic={IsTargetInAttackBox=function() return true end,
+                ResolveHitType=function() return 'SINGLE' end}
+            local skill={id='BASIC',cooldownTicks=20,windupTicks=1,recoveryTicks=1,effect={kind='DAMAGE'}}
+            local unit={id='s',basicSkill=skill,statuses={}}
+            local target={id='t',alive=true}
+            local ctx={tick=10,basisPoints=10000,stepMs=50,decisionIntervalTicks=1}
+            ctx.selectAction=function() return skill end
+            ctx.selectTarget=function() return target end
+            ctx.findUnitById=function() return target end
+            ctx.setState=function() end
+            local cue
+            ctx.pushCue=function(c) if c.type=='WINDUP' then cue=c end end
+            local function check(expected)
+                local originalCooldown=skill.cooldownTicks
+                unit.nextDecisionTick=0
+                _HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleDecision(ctx,unit)
+                assert(cue.basicMotionIntervalMs==expected, cue.basicMotionIntervalMs)
+                assert(skill.cooldownTicks==originalCooldown and skill.windupTicks==1)
+            end
+            check(1000)
+            unit.uniqueHasteBp=2000; check(800)
+            unit.v2AttackSpeedBp=10000; check(400)
+            unit.statuses.SLOW={magnitudeBp=5000}; check(600)
+            unit.uniqueHasteBp=0; unit.v2AttackSpeedBp=0; unit.statuses={}
+            skill.cooldownTicks=16; check(800)
+            unit.v2AttackSpeedBp=5000
+            unit.nextDecisionTick=0
+            _HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleDecision(ctx,unit)
+            assert(cue.basicMotionIntervalMs==550)
+        ''')
+
     def test_derived_skill_effect_does_not_inherit_basic_presentation(self):
         h = create_harness()
         h.load_class('HeadlessCombatEffectLogic', {'ApplyDamageKindEffect'})
@@ -288,7 +415,7 @@ class BasicServerMetadataRegression(unittest.TestCase):
 
     def test_overlapping_action_snapshots_survive_source_death(self):
         h = create_harness()
-        h.load_class('HeadlessCombatActionLogic', {'StepUnitsAdvanceUnitHandleWindup'})
+        h.load_class('HeadlessCombatActionLogic', {'StepUnitsAdvanceUnitHandleWindup', 'ScaleBasicCooldownTicks'})
         h.load_class('HeadlessCombatEffectLogic', {'ApplyProjectileKindEffects', 'LandProjectiles'})
         h.lua.execute('''
             _CombatRuntimeCatalogLogic={GetInteger=function(s,k) return 64 end}

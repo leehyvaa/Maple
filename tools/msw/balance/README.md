@@ -1,6 +1,6 @@
 # 성장·경제·플레이타임 분석 도구
 
-현행 몬스터 스펙 조정은 monster_attrition_balance → monster_attrition_publish → 필요 시 monster_attrition_refine → 실제 반영 데이터의 --validate-only 검사를 사용합니다. 일반은 권장 전투력 대표 3인 소대의 회복 없는 3연승·4번째 패배, 보스는 일반 6마리·약화 정예 1마리와의 동시 전투, 히든·차원은 각각 1.5배·2배 일반 보스와 남은 HP 비율 비교가 기준입니다. 정예 HP·공격을 별도로 낮추는 과거 monster_calibration_apply --stages elite는 현행 데이터에서 거부합니다. 중간 측정·CSV 백업은 시스템 임시 폴더에 두며 최종 결과는 SimulationReports/monster-balance-current/와 monster_attrition_report로 관리합니다. 최종 보고서는 실제 반영 데이터의 별도 시드 검사만 집계합니다.
+현행 몬스터 스펙 조정은 monster_attrition_balance → monster_attrition_publish → 필요 시 monster_attrition_refine → 실제 반영 데이터의 --validate-only 검사를 사용합니다. 일반은 권장 전투력 대표 3인 소대의 회복 없는 3연승·4번째 패배, 보스는 일반 6마리·약화 정예 1마리와의 동시 전투, 히든·차원은 각각 1.5배·2배 일반 보스와 남은 HP 비율 비교가 기준입니다. 정예 HP·공격을 별도로 낮추는 과거 monster_calibration_apply --stages elite는 현행 데이터에서 거부합니다. 중간 측정·CSV 백업은 시스템 임시 폴더에 두며 최종 결과는 SimulationReports/monster-balance-current/와 monster_attrition_report로 관리합니다. 최종 보고서는 실제 반영 데이터의 별도 시드 검사만 집계합니다. 기준 입력은 	ools/msw/fixtures/monster_attrition_reference.json이며, 부분 재검증은 --dungeons <ID> --validate-only --merge-verified로 기존 결과를 보존합니다. 변경한 보스를 비교 대상으로 쓰는 히든·차원은 함께 재검증하고 입력 서명을 대조합니다.
 
 
 현재 스킬 반복 조정은 [진행 보고서](../../../SimulationReports/skill-iterative-audit/index.html)와 `power_skill_iterative`를 따른다. 원본 쿨타임의0.5–2배와 타수·중첩·대상 수·범위·활성 기믹을 보존해 수치 후보를 측정한다. 고정 원본 목표와 별도 개발/검증 시드를 사용하며 게임 데이터 발행은 별도 저작/생성 검사 후 진행한다. 아래 빠른 선별은 이 작업의 이전 단계이며 탐색 결과는 최종 합격이 아니다.

@@ -175,6 +175,47 @@ script GrowthItemCatalogLogic extends Logic
 		return snapshot.fallback
 	end
 
+	method string LevelGrade(number level)
+		-- Equipment advances one visual grade for each two template levels.
+		local value = math.max(1, math.floor(level or 1))
+		if value >= 9 then return "ULTIMATE" end
+		if value >= 7 then return "LEGENDARY" end
+		if value >= 5 then return "EPIC" end
+		if value >= 3 then return "RARE" end
+		return "COMMON"
+	end
+
+	method string ResolveItemGrade(string itemId, string kind, number equipmentLevel)
+		-- Item identity -> grade, shared by the item stripe (client) and the dungeon bag sort (server)
+		-- so both sides agree; never the viewer's dungeon or character level.
+		local id = itemId or ""
+		local equipment = _PresentationAssetCatalogLogic:GetEquipmentVisual(id)
+		if kind == "EQUIPMENT" or equipment ~= nil then
+			if equipmentLevel > 0 then return self:LevelGrade(equipmentLevel) end
+			return self:LevelGrade(equipment ~= nil and equipment.equipmentLevel or 1)
+		end
+		if id == "low_mana_stone" then return "COMMON" end
+		if id == "mid_mana_stone" then return "RARE" end
+		if id == "high_mana_stone" then return "EPIC" end
+		if string.sub(id, 1, 12) == "skill_stone." then
+			local skill = _MonsterSkillCatalogLogic:Get(string.sub(id, 13))
+			return skill ~= nil and skill.grade or "COMMON"
+		end
+		local entry = self:Resolve(self:GetSnapshot(), id)
+		return entry ~= nil and entry.visualGrade or "COMMON"
+	end
+
+	method integer GradeOrder(string grade)
+		-- Higher is rarer; the dungeon bag sort ranks rows by the same grade the stripe shows.
+		local key = string.upper(grade or "")
+		if key == "ULTIMATE" then return 6 end
+		if key == "LEGENDARY" then return 5 end
+		if key == "UNIQUE" then return 4 end
+		if key == "EPIC" then return 3 end
+		if key == "RARE" then return 2 end
+		return 1
+	end
+
 	@ExecSpace("ClientOnly")
 	method string ItemName(table snapshot, string itemId)
 		-- Player-visible item name resolved through the locale dataset.

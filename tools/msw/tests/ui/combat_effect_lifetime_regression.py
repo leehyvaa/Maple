@@ -13,10 +13,15 @@ DATA = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
 class CombatEffectLifetime(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('PlacementCombatPresenterLogic', only={
-            'UpdateMotion', 'ObserveMotion', 'ReleaseBasicMotion', 'ShowCue', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'})
+        self.h.load_class('PlacementCombatPresenterLogic', only={'BuildPresenterContext'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={
+            'GetContext', 'UpdateMotion', 'ObserveMotion', 'ReleaseBasicMotion', 'StartBasicFlight',
+            'ShowCue', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'})
         self.h.lua.execute('''
-            p=_PlacementCombatPresenterLogic
+            p=_PlacementCombatEffectsPresenterLogic
+            p.Generation=0
+            p.Timers={}
+            p.InstalledContexts={default=_PlacementCombatPresenterLogic.BuildPresenterContext(p)}
             isvalid=function(v) return v~=nil and v.valid~=false end
             _CombatReplayDirectorLogic={IsPaused=false}
             _TimerService={next=0, callbacks={}, cleared={},
@@ -51,9 +56,9 @@ class CombatEffectLifetime(unittest.TestCase):
             assert(record.motionFinished and record.chargeEffect.Enable and record.skillEffect.Enable)
         ''')
 
-    def test_timer_initialization_replacement_and_stale_callback(self):
+    def test_timer_replacement_and_stale_callback(self):
         self.h.lua.execute('''
-            p.Timers=nil
+            p.Timers={}
             p:ShowCue('A','first',{})
             local first=p.Timers['cue:A']
             p:ShowCue('A','second',{})

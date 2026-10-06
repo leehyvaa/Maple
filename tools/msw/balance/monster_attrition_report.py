@@ -17,11 +17,21 @@ def main(argv=None):
     stages={stage:json.loads((work/(stage+'.verified.json')).read_text(encoding='utf-8'))
             for stage in ['normal','boss','hidden','dimensional']}
     if any(len(stage['dungeons'])!=20 for stage in stages.values()):raise ValueError('Incomplete verification')
-    for stage in stages.values():
+    old_monsters=work/'before_final_boss_MonsterFullData.csv'
+    old_rules=work/'before_final_boss_CombatRuntimeRuleData.csv'
+    preserved_monsters=list(csv.DictReader(old_monsters.open(encoding='utf-8-sig',newline=''))) if old_monsters.exists() else None
+    preserved_rules=list(csv.DictReader(old_rules.open(encoding='utf-8-sig',newline=''))) if old_rules.exists() else None
+    for name,stage in stages.items():
         stage['seed_ranges']['train']=None
-        for result in stage['dungeons'].values():
+        for did,result in stage['dungeons'].items():
             if result['training'] is not None:raise ValueError('Report requires validation-only results')
             result['training_seed_ranges']=[]
+            if 'definition_signature' not in result:
+                if preserved_monsters is None or preserved_rules is None:raise ValueError('Legacy results require preserved input tables or revalidation')
+                result['definition_signature']=definition_signature(root,did,name,monster_rows=preserved_monsters,rule_rows=preserved_rules)
+                result['definition_signature_provenance']='Reconstructed from preserved inputs before final boss refinement; unchanged relevant rows verified'
+            if result['definition_signature']!=definition_signature(root,did,name):
+                raise ValueError('Validation inputs drifted: '+name+'/'+did)
     rows=[]
     for did,normal in sorted(stages['normal']['dungeons'].items()):
         rows.append({'dungeon_id':did,'recommended_power':normal['reference']['target_power'],

@@ -13,6 +13,8 @@ class ItemGradeFrameRegression(unittest.TestCase):
         self.h=create_harness()
         self.h.load_class('MasterDataValueLogic',only={'CopyValue'})
         self.h.load_class('ItemGradePresentationLogic')
+        # The identity -> grade rule lives in the catalog; only its row lookup is stubbed below.
+        self.h.load_class('GrowthItemCatalogLogic',only={'LevelGrade','ResolveItemGrade','GradeOrder'})
         self.h.load_class('PresentationAssetCatalogLogic',only={'LoadEquipmentAndAvatarVisuals','GetEquipmentVisual','IsPlainRuid','CopyValue'})
         self.lua=self.h.lua
         with (ROOT/'RootDesk/MyDesk/Data/Catalogs/EquipmentVisualData.csv').open(encoding='utf-8-sig',newline='') as data:
@@ -32,8 +34,8 @@ class ItemGradeFrameRegression(unittest.TestCase):
             catalog.EquipmentVisuals=result.equipmentVisuals;catalog.EquipmentVisualAliases=result.equipmentVisualAliases
             _EquipmentCatalogLogic={Get=function()error('server-only catalog called by client')end}
             _MonsterSkillCatalogLogic={Get=function(_,id)return {grade='LEGENDARY'}end}
-            _GrowthItemCatalogLogic={GetSnapshot=function()return {}end,
-                Resolve=function(_,_,id)return {visualGrade=id=='rare_material' and 'RARE' or 'COMMON'}end}
+            _GrowthItemCatalogLogic.GetSnapshot=function()return {}end
+            _GrowthItemCatalogLogic.Resolve=function(_,_,id)return {visualGrade=id=='rare_material' and 'RARE' or 'COMMON'}end
             _UILogic={SetSiblingIndex=function()end}
             function icon()
                 local frame={Enable=false,UITransformComponent={RectSize=Vector2(1,1)},children={}}

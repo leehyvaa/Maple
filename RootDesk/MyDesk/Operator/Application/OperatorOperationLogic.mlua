@@ -247,6 +247,24 @@ script OperatorOperationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RequireStoredReclaim(table job)
+		-- A reserved job retains actor identity, not authority revoked while storage yields.
+		local resolved = _OperatorRosterStorageLogic:Resolve(job.actorUserId, job.actorProfileCode)
+		if not resolved.ok then
+			return { ok = false, code = resolved.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
+		end
+		local capabilities = _OperatorAuthorizationLogic:CapabilitiesForEntry(resolved.entry)
+		for _, asset in ipairs(job.plan.assets) do
+			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(tostring(asset.kind or ""), tostring(asset.id or ""))
+			if not policy.reclaimAllowed or capabilities == nil
+				or (capabilities.ALL ~= true and capabilities[policy.requiredCapability] ~= true) then
+				return { ok = false, code = "OPERATOR_FORBIDDEN" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyReserved(Entity owner, table job, string raw)
 		-- Runs only inside the account operation boundary the caller already entered.
 		local key = _OperatorOperationStorageLogic:JobKey(job.id)
@@ -261,6 +279,8 @@ script OperatorOperationLogic extends Logic
 		local existing = _OperatorOperationReceiptLogic:Read(owner.PlayerComponent.ProfileCode, receiptKey)
 		if not existing.ok then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", operationId = job.id, effectState = "UNKNOWN" } end
 		if not existing.missing then return self:CopyResult(job, raw, existing.value) end
+		local gate = self:RequireStoredReclaim(job)
+		if not gate.ok then return { ok = false, code = gate.code, operationId = job.id } end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -275,10 +295,10 @@ script OperatorOperationLogic extends Logic
 		end
 		local resourceData = resources:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()
-		local runData = run ~= nil and run:GetData() or nil
-		local pendingData = pending ~= nil and pending:GetData() or nil
+		local runData = run ~= nil and run:CreateWorkingCopy() or nil
+		local pendingData = pending ~= nil and pending:CreateWorkingCopy() or nil
 		local characterData = owner:GetComponent("script.CharacterDataComponent")
-		local characterTable = characterData ~= nil and characterData:GetData() or nil
+		local characterTable = characterData ~= nil and characterData:CreateWorkingCopy() or nil
 		local evaluated = _OperatorAssetMutationLogic:Evaluate(resourceData, inventoryData, runData, pendingData, job.plan.assets, true)
 		if not evaluated.ok then
 			job.state = "REVIEW_REQUIRED"
@@ -301,6 +321,8 @@ script OperatorOperationLogic extends Logic
 			_OperatorOperationStorageLogic:Transition(key, raw, job)
 			return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = job.id, effectState = "REVIEW_REQUIRED" }
 		end
+		gate = self:RequireStoredReclaim(job)
+		if not gate.ok then return { ok = false, code = gate.code, operationId = job.id } end
 		local release = _OperatorAssetMutationLogic:ReleaseForReclaim(inventoryData, characterTable, runData, pendingData, evaluated.changes)
 		local again = _OperatorAssetMutationLogic:Apply(resourceData, inventoryData, runData, pendingData, evaluated, true)
 		if not again.ok then

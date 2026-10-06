@@ -649,7 +649,8 @@ script HeadlessCombatEffectLogic extends Logic
 						local result={amount=tickDamage,hit=true,critical=false}
 						_MonsterSkillV2PassiveLogic:BeforeHit(dotSource,unit,dotEffect,result,units,cues,tick)
 						if source ~= nil and _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,unit,dotEffect) then result.amount=0 end
-						tickDamage=result.amount
+						-- Periodic HP loss honors the same one-use lethal-hit protection as direct hits.
+						tickDamage=_MonsterSkillV2PassiveLogic:PreventDeath(unit,result.amount,tick,units,cues)
 						unit.hp = math.max(0, unit.hp - tickDamage)
 						_MonsterSkillV2PassiveLogic:AfterHit(dotSource,unit,dotEffect,units,cues,tick,{},tickDamage)
 						status.nextTick += status.tickInterval

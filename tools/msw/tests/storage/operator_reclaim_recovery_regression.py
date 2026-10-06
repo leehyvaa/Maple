@@ -22,6 +22,7 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
                      'PersistenceUnitOfWorkLogic']:
             self.h.load_class(name)
         self.h.load_class('OperatorOperationRecoveryLogic', {'OnAccountLogin'})
+        self.h.load_class('OperatorAuthorizationLogic', {'CapabilitiesForEntry'})
         self.h.lua.execute(r'''
             ops = _OperatorOperationLogic
             audit = _OperatorAccountAuditStorageLogic
@@ -32,7 +33,12 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
             saveCalls, resultWrites = 0, 0
             crashAfterCommit, failCompletion, failResult, failResultRead = false, false, false, false
             _UtcSchedulePolicyLogic = {NowUtcMs=function() return now end}
+            _OperatorRosterStorageLogic = {Resolve=function(_, userId, profileCode)
+                assert(userId == 'actor-user' and profileCode == 'actor-profile')
+                return {ok=true, entry={roles={SECURITY_ADMIN=true}}}
+            end}
             _OperatorAuthorizationLogic = {
+                CapabilitiesForEntry=_OperatorAuthorizationLogic.CapabilitiesForEntry,
                 HasCapability=function() return true end,
                 ResolveCapability=function() return {ok=true, code='OK'} end
             }

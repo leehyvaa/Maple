@@ -152,6 +152,17 @@ script CharacterDataSupportLogic extends Logic
 			* injuryPowerBp / probabilityScale))
 		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(uninjured) + (equipment.magic or 0))
 			* injuryPowerBp / probabilityScale))
+		-- Replace only equipment-owned rates; preserve other modifiers across repeated finalization.
+		snapshot.modifiers = snapshot.modifiers or {}
+		local previousEquipmentRates = snapshot.appliedEquipmentRateModifiers or {}
+		local equipmentRates = {}
+		for _, key in ipairs({ "magicDamageBp", "healingDoneBp" }) do
+			local amount = equipment[key] or 0
+			snapshot.modifiers[key] = (snapshot.modifiers[key] or 0)
+				- (previousEquipmentRates[key] or 0) + amount
+			equipmentRates[key] = amount
+		end
+		snapshot.appliedEquipmentRateModifiers = equipmentRates
 		local hpBeforePassives = snapshot.maxHp
 		local personalityDefinition = _PersonalityPolicyLogic:GetDefinition(character.personalityTag or "")
 		snapshot = _CombatSkillCatalogLogic:ApplyEquippedPassives(snapshot, generalSkillIds,

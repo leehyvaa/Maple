@@ -26,6 +26,7 @@ class InventoryDismantleRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("SkillEquipmentApplicationLogic", {"DismantleEquipment", "Result"})
+        self.h.load_class("SkillProjectionDomainLogic", {"AttachMasteryRefundResult"})
         self.h.load_class("PlayerInventoryComponent", {
             "DismantleEquipment", "FindEquippedOwner", "GetData", "Hydrate",
             "CreateWorkingCopy", "RestorePayload", "ReplaceData"})

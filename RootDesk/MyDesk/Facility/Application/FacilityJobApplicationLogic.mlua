@@ -547,8 +547,9 @@ script FacilityJobApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		-- Levels past Lv5 require an expedition level. A replay of an applied upgrade passes through so
 		-- retries stay idempotent even when the next level has a higher requirement.
-		local pendingData = pending ~= nil and pending:GetData() or nil
-		local gateLifecycle = pendingData ~= nil and pendingData.lifecycle or nil
+		local pendingData = pending ~= nil and pending:CreateWorkingCopy() or nil
+		-- Use the same normalized receipts as the lower upgrade before treating this request as a replay.
+		local gateLifecycle = pendingData ~= nil and _FacilityStateDomainLogic:NormalizeState(pendingData.lifecycle) or nil
 		if gateLifecycle ~= nil and (gateLifecycle.appliedOps or {})[clientActionId] ~= true then
 			local currentLevel = (gateLifecycle.facilities or {})[facility]
 			local requiredLevel = currentLevel ~= nil

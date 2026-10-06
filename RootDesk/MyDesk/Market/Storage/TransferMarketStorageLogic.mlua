@@ -53,7 +53,7 @@ script TransferMarketStorageLogic extends Logic
 		for _, record in ipairs(records) do
 			local listingKey = "retired:" .. record.listingId
 			if #listingKey > 100 then return { ok = false, code = "MARKET_ARCHIVE_KEY_INVALID" } end
-			local encoded = _HttpService:JSONEncode(record)
+			local encoded = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(record))
 			groups[""][listingKey] = encoded
 			for _, operationId in ipairs(record.operations) do
 				local profile = record.sellerProfileCode

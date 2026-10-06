@@ -732,8 +732,7 @@ script PlacementCombatPresenterLogic extends Logic
 					record.hitStop = math.max(0, record.hitStop - delta * rate)
 					actorRate, actorDeathRate = 0, 0
 				end
-				if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = actorRate
-				else record.entity.SpriteGUIRendererComponent.PlayRate = actorDeathRate end
+				_PlacementCombatEffectsPresenterLogic:ApplyMotionPlaybackRate(record, actorRate, actorDeathRate)
 				if isvalid(record.chargeEffect) then record.chargeEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				if isvalid(record.skillEffect) then record.skillEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				for _, layer in ipairs(record.passiveLayers or {}) do
@@ -990,8 +989,13 @@ script PlacementCombatPresenterLogic extends Logic
 				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
 				local monster = _MonsterSkillCatalogLogic:Get(cue.skillId or "")
 				local basic = self.ImpactJobs[cue.basicAttackId or ""]
-				_PlacementCombatEffectsPresenterLogic:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "",
-					basic ~= nil and basic.authoritative and basic or nil)
+				if monster ~= nil then
+					_PlacementCombatEffectsPresenterLogic:RequestMotion(cue.sourceId, source, "SKILL", cue.targetId or "", monster.id,
+						basic ~= nil and basic.authoritative and basic or nil)
+				else
+					_PlacementCombatEffectsPresenterLogic:RequestMotionWithCadence(cue.sourceId, source, "ATTACK", cue.targetId or "", "",
+						basic ~= nil and basic.authoritative and basic or nil, cue.basicMotionIntervalMs or 0)
+				end
 				-- Monster-skill swings (monsters, bosses, rival casters and equipped skill stones) feed the cast card once per swing.
 				if monster ~= nil and cue.suppressAudio ~= true then _CombatInspectionPresenterLogic:OnSkillCast(cue.sourceId, monster.id, cue.tick or 0) end
 			end

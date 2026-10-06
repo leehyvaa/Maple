@@ -82,7 +82,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic")
         cls.h.load_class("GrowthItemCatalogLogic", {
             "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
-            "ItemIconRuid", "ItemName", "ItemDescription", "IsPlainRuid",
+            "ItemIconRuid", "ItemName", "ItemDescription", "IsPlainRuid", "LevelGrade", "ResolveItemGrade",
         })
         source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
         # One preceding declaration has two-tab indentation but a one-tab end. Bind this

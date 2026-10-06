@@ -300,6 +300,8 @@ script CombatDamageCalculationLogic extends Logic
 		end
 		local weaken = _CombatStatusLogic:Bucket(source,"STATUS")["WEAKEN"]
 		if weaken ~= nil then
+			damageEffect.flatDamage = _CombatFormulaLogic:MulBp(damageEffect.flatDamage or 0,
+				math.max(0, basisPoints - (weaken.magnitudeBp or 0)))
 			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
 				basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
 		end

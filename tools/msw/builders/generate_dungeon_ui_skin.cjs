@@ -68,6 +68,9 @@ const BINDINGS = [
   [`${MANUAL}/InventoryRoot/ItemTemplate/Quantity`, null, "TEXT"],
   [`${MANUAL}/InventoryRoot/Trash`, "BTN_SECONDARY"],
   [`${MANUAL}/InventoryRoot/Trash/Label`, null, "TEXT_ON_SECONDARY"],
+  // Bag sort button authored by patch_manual_bag_sort_button.cjs.
+  [`${MANUAL}/InventoryRoot/SortButton`, "BTN_SECONDARY"],
+  [`${MANUAL}/InventoryRoot/SortButton/Label`, null, "TEXT_ON_SECONDARY"],
   [`${MANUAL}/Journal`, "PANEL"],
   [`${MANUAL}/Journal/Title`, null, "TEXT_GOLD"],
   [`${MANUAL}/Journal/RowTemplate`, null, "TEXT"],
