@@ -39,9 +39,9 @@ class LeagueRivalV3Tests(unittest.TestCase):
 
     def ghost(self, owner):
         generated=self.h.plain(self.h.call('RivalSquadGenerationLogic','BuildSquad',
-                                          copy.deepcopy(self.reference),6330,31,'fixture:ghost'))
+                                          copy.deepcopy(self.reference),7740,31,'fixture:ghost'))
         row=self.h.plain(self.h.call('AsyncSnapshotLogic','Publish',
-                  dict(publicOwnerId=owner,combatants=generated['combatants'],power=6330),1000,10000,1))
+                  dict(publicOwnerId=owner,combatants=generated['combatants'],power=7740),1000,10000,1))
         row.update(active=True,leagueTierId='DIAMOND')
         return row
 
@@ -49,7 +49,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
         season=self.season()
         again=self.season()
         self.assertEqual(season,again)
-        self.assertTrue(all(t['power']==3620 for t in season['teams'][1:]))
+        self.assertTrue(all(t['power']==4580 for t in season['teams'][1:]))
         reference=copy.deepcopy(self.reference)
         reference[0]['level']=99
         original=copy.deepcopy(season)
@@ -76,7 +76,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
         expected=[rebuilt['teams'][int(i)-1]['teamId'] for i in groups['playerGroup'] if i!=1]
         self.assertEqual([p['leagueTeamId'] for p in match['parties']],expected)
         self.assertEqual(len(match['parties']),5)
-        self.assertTrue(all(sum(c['power'] for c in p['combatants'])==3620 for p in match['parties']))
+        self.assertTrue(all(sum(c['power'] for c in p['combatants'])==4580 for p in match['parties']))
         self.assertIsNone(self.h.call('LeagueRivalRosterLogic','ResolveRunMatch',{},'SELF','squad-regular'))
 
     def test_rejected_first_entry_keeps_growth_unfrozen_until_success(self):
@@ -186,7 +186,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
         size=len(json.dumps(season,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
         self.assertLess(size,int(descriptor['maxBytes']))
         fallback=self.season('DIAMOND',[self.ghost('SELF')])
-        self.assertTrue(all(t['source']=='GENERATED' and t['power']==6330 for t in fallback['teams'][1:]))
+        self.assertTrue(all(t['source']=='GENERATED' and t['power']==7740 for t in fallback['teams'][1:]))
 
     def test_manual_and_auto_start_must_match_the_open_league_entry(self):
         g=self.h.lua.globals()

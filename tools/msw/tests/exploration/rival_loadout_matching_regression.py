@@ -45,7 +45,8 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
                         breakdown = snapshot['matchingPowerBreakdown']
                         actual = sum(breakdown[key] for key in ('statScore', 'slotSkillScore', 'uniqueSkillScore', 'equipmentScore'))
                         self.assertEqual(actual, snapshot['power'])
-                        self.assertEqual(sum(snapshot['baseStats'].values()) * 10, breakdown['statScore'])
+                        self.assertEqual(self.h.call('SkillGrowthRuleCatalogLogic', 'ComputeStatPowerScore',
+                                                     self.h.table(snapshot['baseStats'])), breakdown['statScore'])
                         total += actual
                         limit = self.h.call('CharacterDomainLogic', 'GetUnlockedSkillSlotCount', promotion)
                         equipped = [(key, value) for key, value in snapshot['skillSlots'].items() if value]
@@ -65,7 +66,11 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
             self.assertEqual(reference, before)
 
     def test_compact_ai_roundtrip_preserves_combat_and_power(self):
-        full = self.generate(self.reference(3), 4790)
+        reference = self.reference(3)
+        for snapshot in reference:
+            # Generated AI mirrors the reference's slot-skill share; give it one so skills are compacted too.
+            snapshot['matchingPowerBreakdown']['slotSkillScore'] = 400
+        full = self.generate(reference, 4790)
         packed = self.h.plain(self.h.call('RivalSquadGenerationLogic', 'CompactRoster', full['combatants']))
         self.assertLess(len(json.dumps(packed)), len(json.dumps(full['combatants'])) / 2)
         for source, compact in zip(full['combatants'], packed):
@@ -108,7 +113,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
     def test_matching_power_keeps_legacy_catalog_units_separate_and_zero_injury_power(self):
         legacy = dict(power=17, schemaVersion=2, stats=dict.fromkeys(('str', 'agi', 'int', 'vit', 'sense', 'luck'), 4),
                       equipmentBonuses=dict(powerScore=0), uniqueSkillId='')
-        self.assertEqual(self.h.call('AsyncSnapshotLogic', 'ComputeCombatantMatchingPower', legacy), 240)
+        self.assertEqual(self.h.call('AsyncSnapshotLogic', 'ComputeCombatantMatchingPower', legacy), 208)
         build = base_build('physical', 100)
         build['character']['injury'] = {'severity': 'HEAVY'}
         injured = self.h.snapshot(build)
@@ -133,9 +138,9 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
 
     def test_invalid_public_roster_falls_back_and_header_does_not_override_member_sum(self):
         reference=self.reference(2)
-        squad=self.generate(reference,1600)
+        squad=self.generate(reference,1552)
         candidate=self.h.plain(self.h.call('AsyncSnapshotLogic','Publish',
-            dict(publicOwnerId='OTHER',combatants=squad['combatants'],power=1600),1000,10000,1))
+            dict(publicOwnerId='OTHER',combatants=squad['combatants'],power=1552),1000,10000,1))
         request=dict(ownerId='SELF',nowUtcMs=1001,snapshots=[candidate])
         candidate['combatants'][0]['stats']={}
         self.assertIsNone(self.h.call('DungeonRivalMatchingLogic','PickUser',request,1600,{}))
@@ -146,7 +151,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         self.assertTrue(result['ok'])
         selected=[p for p in result['parties'] if p['sourceKind']=='USER_SNAPSHOT']
         self.assertEqual(len(selected),1)
-        self.assertEqual(selected[0]['power'],1600)
+        self.assertEqual(selected[0]['power'],1552)
 
     def test_public_projection_preserves_equipped_exploration_effects(self):
         source=self.generate(self.reference(2),3620)
@@ -162,7 +167,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         for index, snapshot in enumerate(reference):
             snapshot['characterId'] = 'player:' + str(index)
         candidates = []
-        for index, target in enumerate((1600, 1760)):
+        for index, target in enumerate((1552, 1696)):
             generated = self.generate(reference, target, 77 + index)
             candidates.append(self.h.plain(self.h.call('AsyncSnapshotLogic', 'Publish',
                 dict(publicOwnerId='OTHER:' + str(index), combatants=generated['combatants'], power=target),
@@ -377,7 +382,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
     def test_two_foreign_user_slots_only_and_dungeon_anchoring(self):
         reference = self.reference(2)
         candidates = []
-        for owner, target in [('SELF', 1600), ('OTHER_A', 1601), ('OTHER_B', 1762), ('OTHER_C', 1440)]:
+        for owner, target in [('SELF', 1552), ('OTHER_A', 1553), ('OTHER_B', 1697), ('OTHER_C', 1408)]:
             generated = self.generate(reference, target)
             published = self.h.plain(self.h.call('AsyncSnapshotLogic', 'Publish',
                 dict(publicOwnerId=owner, combatants=generated['combatants'], power=target), 1000, 10000, 1))
@@ -387,7 +392,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         result = self.h.plain(self.h.call('DungeonRivalMatchingLogic', 'BuildMatch', request))
         self.assertTrue(result['ok'])
         self.assertEqual(result['userCount'], 2)
-        self.assertEqual([party['power'] for party in result['parties']], [1440, 1601, 1440, 1762, 1440, 1600, 1440])
+        self.assertEqual([party['power'] for party in result['parties']], [1408, 1553, 1408, 1697, 1408, 1552, 1408])
         users = [party for party in result['parties'] if party['sourceKind'] == 'USER_SNAPSHOT']
         self.assertEqual({party['publicOwnerId'] for party in users}, {'OTHER_A', 'OTHER_B'})
         baseline = copy.deepcopy(request)
@@ -428,7 +433,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         def row(owner,power,key):
             return dict(snapshotId=key,publicOwnerId=owner,power=power,version=1,expiresAtUtcMs=10000)
         rows={str(i):row('NOISE_'+str(i),3000+i,str(i)) for i in range(100)}
-        rows.update(similar=row('A',1600,'similar'),high=row('B',1760,'high'),own=row('SELF',1600,'own'),
+        rows.update(similar=row('A',1552,'similar'),high=row('B',1696,'high'),own=row('SELF',1600,'own'),
                     expired=dict(row('EXPIRED',1600,'expired'),expiresAtUtcMs=1000),malformed={'power':1600})
         rows['bad_version']=dict(row('BAD',1600,'bad_version'),version='oops')
         storage.MakerSnapshots=self.h.table(rows)
@@ -455,7 +460,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
                     local items={}
                     for i,key in ipairs(keys) do
                         local raw=i==1 and 'malformed' or _HttpService:JSONEncode({snapshotId=key,
-                            publicOwnerId='OTHER:'..i,power=1760,version=1,expiresAtUtcMs=10000})
+                            publicOwnerId='OTHER:'..i,power=1696,version=1,expiresAtUtcMs=10000})
                         table.insert(items,{KeyInfo={Key=key},Value=raw})
                     end
                     return 0,{IsLastPage=true,GetCurrentPageDatas=function() return items end}
@@ -463,7 +468,7 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         ''')
         result=self.h.plain(self.h.call('SharedEndgameStorageLogic','QueryDungeonSnapshots',1001,'SELF',1600))
         self.assertTrue(result['ok'],result)
-        self.assertEqual(self.h.plain(self.h.lua.globals().fixtureRanges),[[1568,1632],[1725,1795]])
+        self.assertEqual(self.h.plain(self.h.lua.globals().fixtureRanges),[[1521,1583],[1663,1729]])
         self.assertEqual(self.h.lua.globals().fixtureBatches,1)
         self.assertEqual(len(self.h.plain(self.h.lua.globals().fixtureKeys)),10)
         self.assertEqual(len(result['snapshots']),9)

@@ -22,6 +22,8 @@ class EquipmentRateProjectionRegression(unittest.TestCase):
                      "tools/msw/balance/power_simulator.py",
                      "tools/msw/mlua_test_harness.py"):
             cls.host._read(ROOT / path)
+        # Isolate equipment rates from the staff's MAGIC_WEAPON_SKILL_BONUS_BP skill/heal amplification.
+        cls.host.lua.globals()._CombatDamageCalculationLogic.GetWeaponSkillBonusBp = lambda *_: 0
 
     @classmethod
     def tearDownClass(cls):
