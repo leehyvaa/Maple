@@ -1,0 +1,489 @@
+@Logic
+script TrailerSceneFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetScene(string sceneId)
+		-- Trailer cut catalog. Consecutive cuts use different themes so the backdrop changes per shot.
+		-- partyBoostBp stands in for a later-game squad (HP and attack scaled) so the staged cut can win.
+		local magma = "skill_monster_boss_hidden_manon__magma_eruption"
+		local scenes = {
+			HOOK_MANON = { dungeonId = "DUN_UP_LAVA", themeId = "LAVA", gradeOrder = 3, kind = "HIDDEN_BOSS",
+				monsterId = "boss_hidden_manon", bossOpener = magma, seed = 70101 },
+			HOOK_MAGE_MAGMA = { dungeonId = "DUN_LOW_FOREST", themeId = "FOREST", gradeOrder = 1, kind = "NORMAL",
+				mageSlots = { magma }, mageReady = true, seed = 70102 },
+			MONSTER_FIGHT = { dungeonId = "DUN_LOW_UNDERWATER", themeId = "CANYON", gradeOrder = 1, kind = "NORMAL",
+				partyBoostBp = 20000, seed = 70103 },
+			COMBO_EMBER = { dungeonId = "DUN_MID_SNOW", themeId = "SNOW", gradeOrder = 2, kind = "NORMAL",
+				mageUnique = "unique_v2_ignition_s1", mageSlots = { "skill_monster_mon_lava_fire_stone_ball" },
+				partyBoostBp = 18000, seed = 70104 },
+			RIVAL_FIGHT = { dungeonId = "DUN_UP_RUINS", themeId = "RUINS", gradeOrder = 3, kind = "RIVAL",
+				partyBoostBp = 18000, seed = 70105 },
+			BOSS_WYVERN = { dungeonId = "DUN_TOP_UNDERWATER", themeId = "CANYON", gradeOrder = 4, kind = "BOSS",
+				monsterId = "boss_normal_blue_wyvern", partyBoostBp = 80000, seed = 70107 },
+			BOSS_MUSHMOM = { dungeonId = "DUN_UP_FOREST", themeId = "FOREST", gradeOrder = 3, kind = "BOSS",
+				monsterId = "boss_normal_mushmom", partyBoostBp = 50000, seed = 70108 },
+			BOSS_CHIMERA = { dungeonId = "DUN_TOP_RUINS", themeId = "RUINS", gradeOrder = 4, kind = "BOSS",
+				monsterId = "boss_normal_chimera", partyBoostBp = 80000, seed = 70109 },
+			SHARED_BLUE_MUSHMOM = { dungeonId = "DUN_TOP_FOREST", themeId = "FOREST", gradeOrder = 4, kind = "SHARED_BOSS",
+				monsterId = "boss_normal_blue_mushmom", partyBoostBp = 80000, seed = 70113,
+				roleLayout = { { "MELEE", "RANGED" }, { "MELEE", "RANGED" }, { "RANGED", "RANGED" } },
+				rangedLoadouts = { "BOW", "STAFF" } },
+			SHARED_CHIMERA = { dungeonId = "DUN_TOP_RUINS", themeId = "RUINS", gradeOrder = 4, kind = "SHARED_BOSS",
+				monsterId = "boss_normal_chimera", partyBoostBp = 60000, seed = 70110 },
+			SHARED_WYVERN = { dungeonId = "DUN_TOP_UNDERWATER", themeId = "CANYON", gradeOrder = 4, kind = "SHARED_BOSS",
+				monsterId = "boss_normal_blue_wyvern", partyBoostBp = 60000, seed = 70111 },
+			SHARED_GRIFFEY = { dungeonId = "DUN_TOP_SNOW", themeId = "SNOW", gradeOrder = 4, kind = "SHARED_BOSS",
+				monsterId = "boss_normal_griffey", partyBoostBp = 60000, seed = 70112 }
+		}
+		return scenes[sceneId or ""]
+	end
+
+	property string PendingSceneId = ""
+
+	@ExecSpace("ServerOnly")
+	method void Stage(string sceneId)
+		-- Queues a cut; the build runs on the next server frame (a Maker script runs game code far slower).
+		if Environment:IsPublishedPlay() then return end
+		self.PendingSceneId = sceneId or ""
+		log("DE-TRAILER SCENE_QUEUED scene=" .. self.PendingSceneId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Builds at most one queued trailer cut per frame.
+		if self.PendingSceneId == "" then return end
+		local sceneId = self.PendingSceneId
+		self.PendingSceneId = ""
+		self:BuildAndSend(sceneId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BuildAndSend(string sceneId)
+		-- Maker-only trailer capture: builds a real engine battle from the active squad and plays it on that client.
+		if Environment:IsPublishedPlay() then return end
+		local scene = self:GetScene(sceneId)
+		if scene == nil then
+			log_warning("DE-TRAILER SCENE_UNKNOWN scene=" .. tostring(sceneId))
+			return
+		end
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			local userId = isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.UserId or ""
+			if userId ~= "" then
+				if not _OperatorBridgeAuthorizationValidatorLogic:HasCapability(userId, "FEATURE_ADMIN") then
+					log_warning("DE-TRAILER CAPABILITY_DENIED scene=" .. sceneId)
+				else
+					-- A failed shared-boss build must not fall through to a solo battle.
+					local built = nil
+					if scene.kind == "SHARED_BOSS" then built = self:BuildSharedBoss(scene, owner)
+					else built = { replay = self:BuildReplay(scene, owner) } end
+					local replayJson = built ~= nil and self:EncodeClientSafe(built.replay) or ""
+					local chunkJson = built ~= nil and built.chunk ~= nil and self:EncodeClientSafe(built.chunk) or ""
+					if replayJson ~= "" then
+						_TrailerReplayFixtureLogic:ReceiveScene(sceneId, replayJson, chunkJson, userId)
+					else
+						log_warning("DE-TRAILER SCENE_NOT_SENT scene=" .. sceneId)
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeClientSafe(table value)
+		-- Same client projection as a live run's replay (drops empty tables and private fields).
+		if value == nil then return "" end
+		local safeValue = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(value)
+		local encoded, json = pcall(function() return _HttpService:JSONEncode(safeValue) end)
+		return encoded and json or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildParty(Entity owner)
+		-- Reads the active squad as detached combat snapshots. Nothing here is written back or saved.
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if squads == nil or characters == nil or inventory == nil then return nil end
+		local squadCopy = squads:CreateWorkingCopy()
+		local active = nil
+		for _, squad in ipairs(squadCopy.squads or {}) do
+			if squad.squadId == squadCopy.activeSquadId then active = squad end
+		end
+		if active == nil or active.memberIds == nil or #active.memberIds < 1 then return nil end
+		local snapshots = {}
+		for _, characterId in ipairs(active.memberIds) do
+			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then return nil end
+			snapshot = _MasterDataValueLogic:CopyValue(snapshot)
+			-- Trailer cuts start every member at full health regardless of saved injuries.
+			snapshot.currentHp = nil
+			snapshot.currentHpBp = nil
+			table.insert(snapshots, snapshot)
+		end
+		return snapshots
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer FindMageIndex(table snapshots)
+		-- The staged caster is the squad's magic-weapon member, else the mage template, else the last member.
+		for index, snapshot in ipairs(snapshots) do
+			local attackType = string.upper(tostring((snapshot.equipmentBonuses or {}).attackType or ""))
+			if attackType == "MAGIC" or attackType == "MAGICAL" then return index end
+		end
+		for index, snapshot in ipairs(snapshots) do
+			if snapshot.templateId == "CHAR_MAGE" then return index end
+		end
+		return #snapshots
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StageMageLoadout(table snapshots, integer mageIndex, table scene)
+		-- Swaps the caster's unique and slot skills on detached copies; other members lose duplicates of the
+		-- staged skills so only the mage shows them on screen.
+		local snapshot = snapshots[mageIndex]
+		if scene.mageUnique ~= nil then
+			snapshot.uniqueSkillId = scene.mageUnique
+			snapshot.equippedUniqueSkillId = scene.mageUnique
+			snapshot.uniqueSkillLevel = 1
+			snapshot.inheritedUniqueSkillIds = {}
+			snapshot.ownedSlotUniqueSkillIds = {}
+		end
+		if scene.mageSlots == nil then return end
+		local staged = {}
+		for _, skillId in ipairs(scene.mageSlots) do staged[skillId] = true end
+		for index, other in ipairs(snapshots) do
+			if index ~= mageIndex then
+				for key, skillId in pairs(other.skillSlots or {}) do
+					if staged[skillId] then other.skillSlots[key] = "" end
+				end
+				local kept = {}
+				for _, skillId in ipairs(other.generalSkillIds or {}) do
+					if not staged[skillId] then table.insert(kept, skillId) end
+				end
+				other.generalSkillIds = kept
+			end
+		end
+		snapshot.combatSkill = nil
+		snapshot.equippedCombatSkill = nil
+		snapshot.activeSkill = nil
+		snapshot.generalSkillIds = {}
+		snapshot.skillSlots = {}
+		for index, skillId in ipairs(scene.mageSlots) do
+			snapshot.skillSlots["slot" .. tostring(index)] = skillId
+		end
+		local equipment = snapshot.equipmentBonuses or {}
+		equipment.combatSkill = nil
+		equipment.combatSkillId = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPartyBoost(table units, integer boostBp)
+		-- Scales the player side's HP and offense for a staged later-game cut.
+		if boostBp == nil or boostBp <= 10000 then return end
+		for _, unit in ipairs(units) do
+			if unit.team == "PARTY" then
+				unit.maxHp = math.floor((unit.maxHp or 0) * boostBp / 10000)
+				unit.hp = math.floor((unit.hp or 0) * boostBp / 10000)
+				unit.attack = math.floor((unit.attack or 0) * boostBp / 10000)
+				unit.magic = math.floor((unit.magic or 0) * boostBp / 10000)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEncounter(table scene, table snapshots)
+		-- Uses the production encounter builders so monsters, stats and boss tiers match a real run.
+		if scene.kind == "RIVAL" then
+			local power = 0
+			for _, snapshot in ipairs(snapshots) do power += snapshot.power or 0 end
+			local squad = _RivalSquadGenerationLogic:BuildSquad(snapshots, power, scene.seed, "TRAILER_RIVAL")
+			if #(squad.combatants or {}) < 1 then
+				log_warning("DE-TRAILER RIVAL_FAILED code=" .. tostring(squad.code))
+				return nil
+			end
+			self:ApplySquadRoles(squad.combatants, self:FindMageIndex(squad.combatants))
+			local rival = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(squad.combatants)
+			rival.dungeonId = scene.dungeonId
+			rival.themeId = scene.themeId
+			return rival
+		end
+		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(scene.dungeonId, scene.kind,
+			scene.seed, scene.gradeOrder, scene.themeId, scene.monsterId or "", false)
+		if #(encounter.monsters or {}) < 1 then
+			log_warning("DE-TRAILER ENCOUNTER_EMPTY dungeon=" .. scene.dungeonId)
+			return nil
+		end
+		return _BossSkillLoadoutPolicyLogic:ApplyToEncounter(encounter, scene.kind,
+			{ dungeonId = scene.dungeonId, seed = scene.seed })
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StageOpener(table unit, string skillId)
+		-- Moves an equipped skill to the front of the rotation and fills mana so the cut opens on that cast.
+		local skills = unit.skills or {}
+		for index, skill in ipairs(skills) do
+			if skill.id == skillId then
+				table.remove(skills, index)
+				table.insert(skills, 1, skill)
+				unit.bossSkillCursor = 0
+				if unit.cooldownUntil ~= nil then unit.cooldownUntil[skillId] = 0 end
+				if (unit.maxMp or 0) > 0 then unit.mp = unit.maxMp end
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SummarizeCues(table cues, integer firstIndex, string mageId)
+		-- Skill casts plus the staged mage's status/unique procs, for log verification of each cut.
+		local casts = {}
+		local mageProcs = {}
+		for index = firstIndex, #cues do
+			local cue = cues[index]
+			if cue.type == "WINDUP" and (cue.skillId or "") ~= "" and string.sub(cue.skillId, 1, 6) == "skill_"
+				and #casts < 12 then
+				table.insert(casts, tostring(cue.tick) .. ":" .. tostring(cue.sourceId) .. ":" .. cue.skillId)
+			elseif (cue.type == "STATUS_ADD" or cue.type == "UNIQUE_EFFECT") and cue.sourceId == mageId
+				and #mageProcs < 6 then
+				table.insert(mageProcs, tostring(cue.tick) .. ":" .. tostring(cue.statusId or cue.eventKind))
+			end
+		end
+		return " casts=" .. table.concat(casts, ",") .. " mageProcs=" .. table.concat(mageProcs, ",")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildReplay(table scene, Entity owner)
+		-- Runs the real deterministic engine end to end and returns a replay the battle screen accepts.
+		local snapshots = self:BuildParty(owner)
+		if snapshots == nil then
+			log_warning("DE-TRAILER PARTY_UNAVAILABLE")
+			return nil
+		end
+		local mageIndex = self:FindMageIndex(snapshots)
+		self:ApplySquadRoles(snapshots, mageIndex)
+		self:StageMageLoadout(snapshots, mageIndex, scene)
+		local encounter = self:BuildEncounter(scene, snapshots)
+		if encounter == nil then return nil end
+		local state = _HeadlessCombatLogic:InitializeBattleState(snapshots, encounter, scene.seed)
+		if state == nil or state.invalid == true then
+			log_warning("DE-TRAILER STATE_INVALID")
+			return nil
+		end
+		self:ApplyPartyBoost(state.units, scene.partyBoostBp)
+		local opened = scene.bossOpener == nil
+		for _, unit in ipairs(state.units) do
+			if scene.bossOpener ~= nil and unit.team == "MONSTER" and self:StageOpener(unit, scene.bossOpener) then
+				opened = true
+			end
+			if scene.mageReady == true and unit.team == "PARTY" and unit.stableIndex == mageIndex
+				and (unit.maxMp or 0) > 0 then
+				unit.mp = unit.maxMp
+			end
+		end
+		_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
+		local outcome = _HeadlessCombatLogic:RunBattleTickLoop(state)
+		local replay = _HeadlessCombatLogic:AssembleBattleResult(state.units, state.cues, state.projectiles,
+			state.coverage, state.rng, state.encounter, state.seed, outcome.winner, outcome.endTick,
+			state.basisPoints, outcome.maxTicks)
+		replay.presentationKind = scene.kind == "RIVAL" and "RIVAL" or "MONSTER"
+		log("DE-TRAILER SCENE_BUILT dungeon=" .. scene.dungeonId .. " kind=" .. scene.kind
+			.. " party=" .. tostring(#snapshots) .. " mage=" .. tostring(mageIndex)
+			.. " opener=" .. tostring(opened) .. " winner=" .. tostring(outcome.winner)
+			.. " endTick=" .. tostring(outcome.endTick) .. " cues=" .. tostring(#state.cues)
+			.. self:SummarizeCues(state.cues, 1, "C0" .. tostring(mageIndex)))
+		return replay
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRangedLoadout(string kind)
+		-- Obtainable bows/staves with long-reach (projectile or range 3) skills players can currently acquire.
+		if kind == "STAFF" then
+			return { weapon = "wp_frost_archon_staff", skills = { "skill_monster_boss_hidden_snow_witch__frost_shard",
+				"skill_monster_boss_hidden_faust__seal_bolt" } }
+		end
+		return { weapon = "wp_eagle_longbow", skills = { "skill_monster_mon_ruins_samiho", "skill_monster_mon_jr_yeti" } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplySquadRoles(table snapshots, integer mageIndex)
+		-- A three-member squad reads as sword + bow + staff: the caster takes the staff, another member the bow.
+		if #snapshots < 2 then return end
+		local staff = self:GetRangedLoadout("STAFF")
+		self:StageRangedMember(snapshots[mageIndex], staff.weapon, staff.skills)
+		for index = #snapshots, 2, -1 do
+			if index ~= mageIndex then
+				local bow = self:GetRangedLoadout("BOW")
+				self:StageRangedMember(snapshots[index], bow.weapon, bow.skills)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StageRangedMember(table snapshot, string weaponTemplateId, table skillIds)
+		-- Re-arms a detached snapshot with a catalog bow/staff (combat facts and avatar visual) and long-reach
+		-- skills that players can currently obtain. Weapon fields mirror RivalSquadGenerationLogic.ProjectEquipment.
+		local item = _EquipmentCatalogLogic:BuildInventoryItem("trailer:" .. weaponTemplateId, weaponTemplateId, true)
+		if item == nil or item.slot ~= "WEAPON" then
+			log_warning("DE-TRAILER RANGED_WEAPON_MISSING template=" .. weaponTemplateId)
+			return false
+		end
+		local equipment = snapshot.equipmentBonuses or {}
+		for _, key in ipairs({ "rangeMilli", "preferredRangeMilli", "attackIntervalMs", "weaponType",
+			"weaponReachType", "rangeBonusCells", "attackType", "attackElement", "elementShareBp",
+			"colliderHeightMilli", "spriteSwingWidthPx", "speedPerTick", "roleLabel", "combatSkillId" }) do
+			equipment[key] = item.bonuses[key]
+		end
+		equipment.weaponTemplateId = weaponTemplateId
+		snapshot.equipmentBonuses = equipment
+		snapshot.rangeTag = "RANGED"
+		snapshot.rangeMilli = nil
+		snapshot.weaponTemplateId = weaponTemplateId
+		snapshot.appearance = _AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot)
+		snapshot.combatSkill = nil
+		snapshot.equippedCombatSkill = nil
+		snapshot.activeSkill = nil
+		snapshot.generalSkillIds = {}
+		snapshot.skillSlots = {}
+		for index, skillId in ipairs(skillIds) do snapshot.skillSlots["slot" .. tostring(index)] = skillId end
+		snapshot.activeSkillSlotCount = math.max(snapshot.activeSkillSlotCount or 0, #skillIds)
+		return _HeadlessCombatUnitTargetLogic:ResolvePartyProfile(snapshot, 1).ranged == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRoleLayoutParties(table scene, table mine, number power)
+		-- Fills each expedition's MELEE/RANGED seats from the active squad first (local party P1), then from
+		-- generated squads, using the engine's own weapon profile to tell melee from ranged.
+		-- Members without a ranged weapon can fill RANGED seats too; StageRangedMember re-arms them.
+		local pools = { MELEE = {}, RANGED = {} }
+		local function addPool(snapshots, preferFront)
+			for index, snapshot in ipairs(snapshots) do
+				local profile = _HeadlessCombatUnitTargetLogic:ResolvePartyProfile(snapshot, index)
+				local role = profile.ranged == true and "RANGED" or "MELEE"
+				if role == "MELEE" and #pools.MELEE >= 2 and scene.rangedLoadouts ~= nil then role = "RANGED" end
+				if preferFront then table.insert(pools[role], 1, snapshot) else table.insert(pools[role], snapshot) end
+			end
+		end
+		addPool(mine, true)
+		local need = { MELEE = 0, RANGED = 0 }
+		for _, seats in ipairs(scene.roleLayout) do
+			for _, role in ipairs(seats) do need[role] += 1 end
+		end
+		local attempt = 0
+		while (#pools.MELEE < need.MELEE or #pools.RANGED < need.RANGED) and attempt < 12 do
+			attempt += 1
+			local squad = _RivalSquadGenerationLogic:BuildSquad(mine, power, scene.seed + attempt * 7,
+				"TRAILER_ALLY_" .. tostring(attempt))
+			addPool(squad.combatants or {}, false)
+		end
+		if #pools.MELEE < need.MELEE or #pools.RANGED < need.RANGED then
+			log_warning("DE-TRAILER ROLE_POOL_SHORT melee=" .. tostring(#pools.MELEE) .. " ranged=" .. tostring(#pools.RANGED))
+			return nil
+		end
+		local parties = {}
+		local armed = {}
+		local rangedLoadouts = scene.rangedLoadouts or {}
+		for index, seats in ipairs(scene.roleLayout) do
+			local partyId = "P" .. tostring(index)
+			local snapshots = {}
+			for _, role in ipairs(seats) do
+				local snapshot = table.remove(pools[role], 1)
+				if role == "RANGED" and #rangedLoadouts > 0 then
+					local loadout = self:GetRangedLoadout(rangedLoadouts[(#armed % #rangedLoadouts) + 1])
+					if not self:StageRangedMember(snapshot, loadout.weapon, loadout.skills) then
+						log_warning("DE-TRAILER RANGED_STAGE_FAILED weapon=" .. loadout.weapon)
+						return nil
+					end
+					table.insert(armed, partyId .. ":" .. loadout.weapon)
+				end
+				table.insert(snapshots, snapshot)
+			end
+			parties[partyId] = { partyId = partyId, snapshots = snapshots }
+		end
+		if #armed > 0 then log("DE-TRAILER RANGED_ARMED " .. table.concat(armed, ",")) end
+		log("DE-TRAILER ROLE_LAYOUT parties=" .. tostring(#scene.roleLayout) .. " melee=" .. tostring(need.MELEE)
+			.. " ranged=" .. tostring(need.RANGED) .. " generatedSquads=" .. tostring(attempt))
+		return parties
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSharedBoss(table scene, Entity owner)
+		-- Three expeditions (the active squad plus two generated ones) join one shared boss on a detached,
+		-- never-saved run table; the client gets the live roster replay and one terminal cue chunk.
+		local mine = self:BuildParty(owner)
+		if mine == nil then
+			log_warning("DE-TRAILER PARTY_UNAVAILABLE")
+			return nil
+		end
+		local power = 0
+		for _, snapshot in ipairs(mine) do power += snapshot.power or 0 end
+		local parties = { P1 = { partyId = "P1", snapshots = mine } }
+		local order = { "P1" }
+		if scene.roleLayout ~= nil then
+			parties = self:BuildRoleLayoutParties(scene, mine, power)
+			if parties == nil then return nil end
+			order = {}
+			for index = 1, #scene.roleLayout do table.insert(order, "P" .. tostring(index)) end
+		else
+			for index = 2, 3 do
+				local squad = _RivalSquadGenerationLogic:BuildSquad(mine, power, scene.seed + index,
+					"TRAILER_ALLY_" .. tostring(index))
+				if #(squad.combatants or {}) < 1 then
+					log_warning("DE-TRAILER ALLY_FAILED code=" .. tostring(squad.code))
+					return nil
+				end
+				local partyId = "P" .. tostring(index)
+				parties[partyId] = { partyId = partyId, snapshots = squad.combatants }
+				table.insert(order, partyId)
+			end
+		end
+		local run = { seed = scene.seed, dungeonId = scene.dungeonId, dungeonGradeOrder = scene.gradeOrder,
+			dungeonTheme = scene.themeId, rules = { bossCombatMode = _SharedBossEncounterDomainLogic.Mode },
+			environment = {}, parties = parties }
+		local bossId = _SharedBossEncounterDomainLogic:InstanceId(run, "MAIN")
+		local context = { bossKind = "MAIN", monsterId = scene.monsterId, hp = 1, maxHp = 1, hpIsProxy = true,
+			manageNode = false, chargeCongestion = false, requestId = "" }
+		for _, partyId in ipairs(order) do
+			local joined = _SharedBossEncounterDomainLogic:TryJoin(run, partyId, bossId, context)
+			if joined.joined ~= true then
+				log_warning("DE-TRAILER SHARED_JOIN_FAILED party=" .. partyId .. " code=" .. tostring(joined.code))
+				return nil
+			end
+		end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossId)
+		local runtime = encounter.runtime
+		self:ApplyPartyBoost(runtime.units, scene.partyBoostBp)
+		local roster = _SharedBossEncounterDomainLogic:BuildRosterReplay(encounter, "P1", false)
+		roster.dungeonId = scene.dungeonId
+		roster.themeId = scene.themeId
+		local cursor = #runtime.cues
+		_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
+		local outcome = _HeadlessCombatLogic:AdvanceBattleTo(runtime, encounter.limitTick or runtime.maxTicks)
+		_SharedBossCombatPolicyLogic:PopCombatContext()
+		local cues = {}
+		local hasEnd = false
+		for index = cursor + 1, #runtime.cues do
+			local cue = _MasterDataValueLogic:CopyValue(runtime.cues[index])
+			cue.sequence = index
+			if cue.type == "SPAWN" then cue.isLocalParty = cue.partyId == "P1" end
+			if cue.type == "END" then hasEnd = true end
+			table.insert(cues, cue)
+		end
+		if not hasEnd then
+			table.insert(cues, { type = "END", tick = runtime.currentTick or 0, winner = tostring(outcome.winner),
+				sequence = #runtime.cues + 1 })
+		end
+		local partyUnits = 0
+		for _, unit in ipairs(runtime.units) do
+			if unit.team == "PARTY" then partyUnits += 1 end
+		end
+		log("DE-TRAILER SHARED_BUILT dungeon=" .. scene.dungeonId .. " boss=" .. tostring(encounter.monsterId)
+			.. " partyUnits=" .. tostring(partyUnits) .. " bossHp=" .. tostring(encounter.maxHp)
+			.. " winner=" .. tostring(outcome.winner) .. " endTick=" .. tostring(outcome.endTick)
+			.. " chunkCues=" .. tostring(#cues) .. self:SummarizeCues(runtime.cues, cursor + 1, ""))
+		return { replay = roster, chunk = { combatId = encounter.combatSerial, bossInstanceId = bossId,
+			cues = cues, terminal = true } }
+	end
+
+end
