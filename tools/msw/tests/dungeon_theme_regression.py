@@ -130,8 +130,8 @@ class DungeonThemes(unittest.TestCase):
                 for suffix,ruid in pairs({FOREST='cd4c79afc9174f04bd8c54215ce5ccc6',
                     LAVA='839b97f3e817445d8daaa51b9801ec22',
                     VOLCANO='839b97f3e817445d8daaa51b9801ec22',
-                    UNDERWATER='67f2c8bf4d5448e0a422da13886ef372',
-                    CANYON='67f2c8bf4d5448e0a422da13886ef372',
+                    UNDERWATER='becc6a6b19f04bfd9950a498b9da2fc0',
+                    CANYON='becc6a6b19f04bfd9950a498b9da2fc0',
                     SNOW='731ff485aa6b4b079296b20b803cb078',
                     GLACIER='731ff485aa6b4b079296b20b803cb078',
                     RUINS='f39f5781cc044b2f9c0faa50b0f05a0c'}) do
