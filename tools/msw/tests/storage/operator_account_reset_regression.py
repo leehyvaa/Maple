@@ -104,7 +104,7 @@ domains = {
   Resources={status='READABLE', data={gold=500, tutorialState={stepId='S3'}}},
 }
 accountReads = 0
-_OperatorAccountReadAdapterLogic = {ReadDomainKeys=function(_, code, keys)
+_OperatorAccountReadAdapterLogic = {ReadResetDomainKeys=function(_, code, keys)
   accountReads = accountReads + 1
   lastReadKeys = keys
   if code == 'missing1' then return {ok=false, code='ACCOUNT_NOT_FOUND'} end
@@ -205,7 +205,7 @@ flags.OPERATOR_ACCOUNT_RESET_ENABLED = true
 capabilities.ACCOUNT_RESET = nil
 assert(reset:Preview('actor-user', request).code == 'OPERATOR_FORBIDDEN', 'PLAYER_OPS-level access cannot reset')
 capabilities.ACCOUNT_RESET = true
-assert(reset:Preview('actor-user', {targetProfileCode='TARGET1', scopes={'TUTORIAL'}, reason='x'}).code == 'ARGUMENT_INVALID')
+assert(reset:Preview('actor-user', {targetProfileCode='TARGET1', scopes={'TUTORIAL'}, reason='x'}).code == 'RESET_REASON_TOO_SHORT')
 assert(reset:Preview('actor-user', {targetProfileCode='TARGET1', scopes={}, reason='retest'}).code == 'RESET_SCOPE_EMPTY')
 Environment.IsPublishedPlay = function() return true end
 assert(reset:Preview('actor-user', request).code == 'BACKUP_TRANSPORT_DISABLED', 'published reset needs the collector backup')

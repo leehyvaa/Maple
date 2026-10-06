@@ -147,11 +147,17 @@ script GameRequestBridgeOperatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PreviewAccountReset(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		-- A read-only preview failure must return its correlation instead of leaving the page waiting.
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("PreviewOperatorAccountReset", false, authCode, "", "", 0, clientActionId, userId) return end
 		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
 		if request == nil then bridge:SendTrackedResult("PreviewOperatorAccountReset", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
-		local result = _OperatorAccountResetLogic:Preview(userId, request)
+		local success, result = pcall(function() return _OperatorAccountResetLogic:Preview(userId, request) end)
+		if not success or type(result) ~= "table" then
+			log_warning("DE-OPS RESET_PREVIEW_FAILED request=" .. clientActionId)
+			bridge:SendTrackedResult("PreviewOperatorAccountReset", false, "RESET_PREVIEW_FAILED", "", "", 0, clientActionId, userId)
+			return
+		end
 		bridge:SendTrackedResult("PreviewOperatorAccountReset", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
 	end
 

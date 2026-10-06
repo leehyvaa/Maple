@@ -40,6 +40,41 @@ class AccountLayoutFixture(unittest.TestCase):
 
 
 class AccountLayoutLifecycleRegression(AccountLayoutFixture):
+    def test_reset_preview_scope_reader_keeps_legacy_and_bundle_bytes_unchanged(self):
+        for label, stores in [('legacy', self.legacy_stores()), ('bundle', self.stores)]:
+            with self.subTest(format=label):
+                # Inspect the supplied physical format before bootstrap can migrate a legacy account.
+                case = bootstrap_case(copy.deepcopy(stores))
+                for name in ['OperatorAccountReadAdapterLogic', 'OperatorAccountFieldCatalogLogic',
+                             'OperatorInspectionPolicyLogic', 'OperatorProfileCodeLogic',
+                             'OperatorAccountResetScopeLogic']:
+                    case.h.load_class(name)
+                before = plain(case, case.lua.globals().bootStores)
+                case.lua.execute('''
+                  local reader,scope=_OperatorAccountReadAdapterLogic,_OperatorAccountResetScopeLogic
+                  local profile=owner.PlayerComponent.ProfileCode
+                  local before=#bootIo
+                  for _,requested in ipairs({{'ROSTER'},{'PROGRESS'},{'ALL'}})do
+                    local selected=scope:Resolve(requested)
+                    assert(selected.ok)
+                    local keys=scope:DomainKeys(selected.scopes)
+                    local result=reader:ReadResetDomainKeys(profile,keys)
+                    assert(result.ok,result.code)
+                    for _,key in ipairs(keys)do
+                      assert(result.domains[key].status=='READABLE',key..':'..tostring(result.domains[key].status))
+                    end
+                    if requested[1]=='ALL' then assert(#keys==13,'all reset domains must be inspected')end
+                  end
+                  -- Ordinary account inspection retains its previous allow-list.
+                  assert(reader:ReadDomainKeys(profile,{'PlayerCore','GameplayFactOutbox'}).code=='ARGUMENT_INVALID')
+                  assert(reader:ReadResetDomainKeys(profile,{'PlayerCore','account-session:v1'}).code=='ARGUMENT_INVALID')
+                  for index=before+1,#bootIo do
+                    assert(bootIo[index].method=='BatchGetAndWait','reset impact wrote storage')
+                  end
+                ''')
+                # All physical bytes, including receipts and pending-job data, remain unchanged.
+                self.assertEqual(plain(case, case.lua.globals().bootStores), before)
+
     def test_new_and_cold_load_keep_thirteen_domains_and_ten_physical_roots(self):
         self.assertEqual(len(self.initial['persistedDomains']), 13)
         self.assertEqual(len(self.initial['physicalDomainKeys']), 10)

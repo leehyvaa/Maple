@@ -10,9 +10,22 @@ script OperatorAccountReadAdapterLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ReadDomainKeys(string profileCode, table keys)
 		-- Persisted bytes only. This path does not hydrate, migrate, normalize, or save the target.
+		return self:ReadAllowedDomainKeys(profileCode, keys, _OperatorAccountFieldCatalogLogic:ReadDomains())
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadResetDomainKeys(string profileCode, table keys)
+		-- Reset impact includes squads and progress domains without widening ordinary account inspection.
+		local allowed = _OperatorAccountResetScopeLogic:DomainKeys(_OperatorAccountResetScopeLogic.ScopeOrder)
+		return self:ReadAllowedDomainKeys(profileCode, keys, allowed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadAllowedDomainKeys(string profileCode, table keys, table allowedKeys)
+		-- Validate the caller's domain boundary before the existing read-only bundled/legacy decoder.
 		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 		local allowed = {}
-		for _, key in ipairs(_OperatorAccountFieldCatalogLogic:ReadDomains()) do allowed[key] = true end
+		for _, key in ipairs(allowedKeys) do allowed[key] = true end
 		for _, key in ipairs(keys) do if not allowed[key] then return { ok = false, code = "ARGUMENT_INVALID" } end end
 		local read = _SharedStorageLogic:ReadAccountInspectionKeys(profileCode, keys)
 		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED" } end

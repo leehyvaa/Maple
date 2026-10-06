@@ -85,6 +85,7 @@ script OperatorAccountResetUILogic extends Logic
 		self.RequestAge = 0
 		self.Visible = false
 		self._T.progressOperationId, self._T.progressStage = "", ""
+		self._T.previewCountdownRequest, self._T.previewCountdownSecond = "", nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -92,14 +93,23 @@ script OperatorAccountResetUILogic extends Logic
 		-- A dropped reply only releases the button. A commit retried later reuses its id, so it cannot run twice.
 		if self.PreviewRequest == "" and self.CommitRequest == "" and self.StatusRequest == "" and self.CancelRequest == "" then return end
 		self.RequestAge += math.max(0, delta)
-		if self.RequestAge < self.RequestTimeoutSeconds then return end
+		if self.RequestAge < self.RequestTimeoutSeconds then
+			self:RenderPreviewCountdown()
+			return
+		end
+		local previewTimedOut = self.PreviewRequest ~= ""
 		self.RequestAge = 0
 		self.PreviewRequest = ""
 		self.StatusRequest = ""
 		self.CancelRequest = ""
 		if self.CommitRequest ~= "" then self._T.commitRetryId = self.CommitRequest end
 		self.CommitRequest = ""
-		self:SetError(self:C("timeout"))
+		if previewTimedOut then
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("preview_timeout"))
+			self:SetError("")
+		else
+			self:SetError(self:C("timeout"))
+		end
 		self:Render()
 		log_warning("DE-OPS RESET_UI_TIMEOUT")
 	end
@@ -215,6 +225,29 @@ script OperatorAccountResetUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ShortReasonMessage()
+		local minimum = _OperationsPolicyCatalogLogic:GetRules().OPS_REASON_MIN
+		return string.format(self:C("reason_too_short"), tostring(math.ceil(minimum / 3)), tostring(minimum))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ReviewInputError()
+		-- Use the server's existing profile and sanitized reason rules; name the field before sending.
+		local target = self:Field("Target")
+		if target == "" then return self:C("need_target") end
+		if not _OperatorProfileCodeLogic:IsValid(target) then return self:C("reason_profile_code_invalid") end
+		if #self:ChosenScopes() == 0 then return self:C("need_scope") end
+		local reason = self:Field("Reason")
+		if reason == "" then return self:C("need_reason") end
+		local rules = _OperationsPolicyCatalogLogic:GetRules()
+		local cleanedReason = string.gsub(reason, "[%c<>]", " ")
+		cleanedReason = string.match(cleanedReason, "^%s*(.-)%s*$") or ""
+		cleanedReason = string.sub(cleanedReason, 1, rules.OPS_REASON_MAX)
+		if #cleanedReason < rules.OPS_REASON_MIN then return self:ShortReasonMessage() end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method table Forced()
 		-- Scopes pulled in by a checked parent.
 		local forced = {}
@@ -277,6 +310,23 @@ script OperatorAccountResetUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderPreviewCountdown()
+		-- This is the response deadline, not a claim about server progress. Repaint only as seconds change.
+		if self.PreviewRequest == "" then
+			if (self._T.previewCountdownRequest or "") ~= "" then
+				_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ReviewButton", self:C("review"))
+				self._T.previewCountdownRequest, self._T.previewCountdownSecond = "", nil
+			end
+			return
+		end
+		local remaining = math.max(0, math.ceil(self.RequestTimeoutSeconds - self.RequestAge))
+		if self._T.previewCountdownRequest == self.PreviewRequest and self._T.previewCountdownSecond == remaining then return end
+		self._T.previewCountdownRequest, self._T.previewCountdownSecond = self.PreviewRequest, remaining
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", string.format(self:C("reviewing"), tostring(remaining)))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ReviewButton", string.format(self:C("review_countdown"), tostring(remaining)))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Paints checkbox state; dependency-added scopes are marked as automatic.
 		local busy = self:HasPendingRequest()
@@ -308,6 +358,7 @@ script OperatorAccountResetUILogic extends Logic
 		self:SetActionAvailable("CommitButton", reviewed and not busy)
 		self:SetActionAvailable("StatusButton", self.OperationId ~= "" and not busy)
 		self:SetActionAvailable("CancelButton", self.OperationId ~= "" and not busy)
+		self:RenderPreviewCountdown()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -353,11 +404,11 @@ script OperatorAccountResetUILogic extends Logic
 	method void Review()
 		-- Asks the server for the plan and per-scope impact. Nothing is written here.
 		if self:HasPendingRequest() then self:SetError(self:C("pending")) return end
+		local inputError = self:ReviewInputError()
+		if inputError ~= "" then self:SetError(inputError) return end
 		local target = self:Field("Target")
-		if target == "" then self:SetError(self:C("need_target")) return end
 		local scopes = self:ChosenScopes()
-		if #scopes == 0 then self:SetError(self:C("need_scope")) return end
-		if self:Field("Reason") == "" then self:SetError(self:C("need_reason")) return end
+		local reason = self:Field("Reason")
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self:ClearApproval()
@@ -366,10 +417,20 @@ script OperatorAccountResetUILogic extends Logic
 		self.PreviewRequest = self:SafeId("resetpv")
 		self.RequestAge = 0
 		self:SetError("")
-		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("reviewing"))
 		self:Render()
-		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAccountReset(bridge, _HttpService:JSONEncode({
-			targetProfileCode = target, scopes = scopes, reason = self:Field("Reason"), caseId = self:Field("CaseId") }), self.PreviewRequest)
+		local requestId = self.PreviewRequest
+		local sent = pcall(function()
+			_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAccountReset(bridge, _HttpService:JSONEncode({
+				targetProfileCode = target, scopes = scopes, reason = reason, caseId = self:Field("CaseId") }), requestId)
+		end)
+		if not sent and self.PreviewRequest == requestId then
+			self.PreviewRequest, self.RequestAge = "", 0
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("preview_failed"))
+			self:SetError("")
+			self:Render()
+			log_warning("DE-OPS RESET_UI_REVIEW_NOT_SENT")
+			return
+		end
 		log("DE-OPS RESET_UI_REVIEW scopes=" .. table.concat(scopes, ","))
 	end
 
@@ -470,6 +531,13 @@ script OperatorAccountResetUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string Reason(string code, table payload)
+		-- Keep reset-specific input/read failures actionable without interpreting them as a committed job.
+		if code == "RESET_REASON_TOO_SHORT" then return self:ShortReasonMessage() end
+		if code == "ARGUMENT_INVALID" then
+			local inputError = self:ReviewInputError()
+			return inputError ~= "" and inputError or self:C("request_invalid")
+		end
+		if code == "RESET_PREVIEW_FAILED" then return self:C("preview_failed") end
 		local known = { RESET_ALREADY_PENDING = true, BACKUP_TRANSPORT_DISABLED = true, PROFILE_CODE_INVALID = true, RESET_CONFIRM_MISMATCH = true,
 			RESET_RISK_NOT_ACKNOWLEDGED = true, PREVIEW_STALE = true, RESET_SCOPE_EMPTY = true, RESET_SCOPE_INVALID = true,
 			OPERATOR_FORBIDDEN = true, ACCOUNT_NOT_FOUND = true, TARGET_NOT_VERIFIED = true, RESET_ACCOUNT_NOT_VERIFIED = true }

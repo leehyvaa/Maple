@@ -767,7 +767,7 @@ UIPresentationRuleData의 CHAMPIONS_REFRESH_TICK_SECONDS(5)는 알림 반영 최
 `DUNGEON_ROLE_STAT_BP_JSON`의 중급5던전 BOSS `hpBp/attackBp`는 직전 값×0.9, 상급5던전 BOSS는×0.6(정수 반올림)이다. NORMAL/ELITE/HIDDEN_BOSS/DIMENSIONAL_BOSS는 이번 보정으로 바꾸지 않았다. 공유 몬스터·스킬 정본과 XP·승급·에너지 표를 덮어쓰지 않는다.140행 EXACT, 정예 공격·방어5000bp, 하급 숲8000bp와 권장값1280을 유지한다. 변경10개의 실제 bp와 측정 범위는 `SimulationReports/content-pacing-current/monster_stat_changes.csv`·`README.md`를 따른다. 생성/재발행 작업 뒤에도 이 수동 보정 행이 보존됐는지 확인한다.
 
 
-계정 초기화 운영 정책: `OPS_RESET_CASE_ID_MAX=80`, `OPS_RESET_KICK_DELAY_SECONDS=1.5`, `OPS_RESET_FLAG_WAIT_SECONDS=15`, `OPS_RESET_FLAG_POLL_SECONDS=0.2`, `OPS_UI_RESET_TIMEOUT_SECONDS=15`를 `OperationsPolicyData.csv`에서 관리한다. 기존 값과 MSW 퇴장 저장 경계를 유지한다. 카탈로그는 다섯 키를 필수 검증하고 소수 초는 킥 지연·플래그 폴링 키에서만 추가 허용한다.
+계정 초기화 운영 정책: `OPS_RESET_CASE_ID_MAX=80`, `OPS_RESET_KICK_DELAY_SECONDS=1.5`, `OPS_RESET_FLAG_WAIT_SECONDS=15`, `OPS_RESET_FLAG_POLL_SECONDS=0.2`, `OPS_UI_RESET_TIMEOUT_SECONDS=60`를 `OperationsPolicyData.csv`에서 관리한다. 사유는 기존 `OPS_REASON_MIN=4`·`OPS_REASON_MAX=180`의 정제 후 바이트 길이로 검증한다. LocaleOperationsData의 `ui.p2.admin2.reset.reason_too_short`의 두 `%s`는 한글만 쓸 때의 최소 글자 수(최소 바이트÷3 올림)와 영문·숫자만 쓸 때의 최소 글자 수다. `reason_profile_code_invalid`는 허용 문자와 최대 길이를 안내한다. `reviewing/review_countdown`의 `%s`는 정책 한도에서 경과 시간을 뺀 남은 응답 대기 초이며 초가 바뀔 때 본문/버튼을 갱신한다. `request_invalid`는 현재 입력이 유효하지만 서버가 요청을 검증하지 못한 경우, `preview_failed/preview_timeout`은 검토 실패/대기 종료 안내다. ContentLocaleKeys와 번역 원본도 함께 유지한다. 기존 값과 MSW 퇴장 저장 경계를 유지한다. 카탈로그는 다섯 키를 필수 검증하고 소수 초는 킥 지연·플래그 폴링 키에서만 추가 허용한다.
 
 영입 UI의 `ui.recruit.*` 문구는 `LocaleCharacterData.csv`에 두며 `locale_partition_contract.cjs`의 Character 소유 규칙으로 검증한다. 다른 로케일 파일에 같은 namespace를 분산하지 않는다.
 
