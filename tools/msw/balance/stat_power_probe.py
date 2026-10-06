@@ -180,7 +180,7 @@ def paired(base, variant):
     return mean, se
 
 
-def plan_pve(host, dungeons, delta, seeds, cap, boss, stats=PROBE_STATS):
+def plan_pve(host, dungeons, delta, seeds, cap, boss, stats=PROBE_STATS, yard_steps=1):
     tasks, contexts = [], []
     for dungeon_id in dungeons:
         d = host.dungeon_rows[dungeon_id]
@@ -197,14 +197,20 @@ def plan_pve(host, dungeons, delta, seeds, cap, boss, stats=PROBE_STATS):
         common = {"dungeon": dungeon_id, "state": state, "seeds": seeds, "seed_start": 1, "cap": cap, "boss": boss}
         tasks.append(common | {"id": f"{dungeon_id}|base", "mods": {}})
         for cid in chars:
+            member = next(m for m in squad if m["characterId"] == cid)
+            main = "int" if member["stats"]["int"] > member["stats"]["str"] else "str"
             for stat in stats:
+                # "main" is the weapon's offense stat; the off stat is skipped (no combat path).
+                stat = main if stat == "main" else stat
                 tasks.append(common | {"id": f"{dungeon_id}|{cid}|{stat}", "mods": {cid: {"stats": {stat: delta}}}})
-            gear = (state.get("gear_by_char") or {}).get(cid) or {s: state["gear"] for s in ("weapon", "armor")}
-            for slot in ("weapon", "armor"):
+            gear = (state.get("gear_by_char") or {}).get(cid) or {s: state["gear"] for s in ("weapon", "armor", "accessory")}
+            for slot in ("weapon", "armor", "accessory"):
                 level = gear[slot]
-                if level > 1:
-                    tasks.append(common | {"id": f"{dungeon_id}|{cid}|{slot}-1", "mods": {cid: {"gear": {slot: level - 1}}},
-                                           "yard": {"slot": slot, "from": level, "to": level - 1}})
+                lower = max(1, level - yard_steps)
+                if lower < level:
+                    tasks.append(common | {"id": f"{dungeon_id}|{cid}|{slot}-{level - lower}",
+                                           "mods": {cid: {"gear": {slot: lower}}},
+                                           "yard": {"slot": slot, "from": level, "to": lower}})
     return contexts, tasks
 
 
@@ -305,7 +311,7 @@ def summarize_pve(host, contexts, tasks, results, delta, stat_score):
                 y = t["yard"]
                 m, se = paired(by_id[t["id"]]["attrition"], base["attrition"])  # base - lower gear
                 display = display_score(host, y["slot"], y["from"]) - display_score(host, y["slot"], y["to"])
-                row["yard"][y["slot"]] = {"from": y["from"], "metric": m, "se": se, "display": display,
+                row["yard"][y["slot"]] = {"from": y["from"], "to": y["to"], "metric": m, "se": se, "display": display,
                                           "per_display": m / display if display else None}
             for stat in STATS:
                 if f"{did}|{cid}|{stat}" not in by_id:
@@ -371,6 +377,7 @@ def main(argv=None):
     parser.add_argument("--cap", type=int, default=10)
     parser.add_argument("--boss", action="store_true")
     parser.add_argument("--stats", default=",".join(PROBE_STATS))
+    parser.add_argument("--yard-steps", type=int, default=1, help="equipment levels removed for the yardstick")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--skip-pvp", action="store_true")
     parser.add_argument("--parity", action="store_true", help="staff vs sword version of each member")
@@ -391,7 +398,7 @@ def main(argv=None):
         contexts, tasks = plan_parity(host, dungeons, args.seeds, args.cap, args.boss)
     else:
         contexts, tasks = plan_pve(host, dungeons, args.delta, args.seeds, args.cap, args.boss,
-                                   tuple(x for x in args.stats.split(",") if x))
+                                   tuple(x for x in args.stats.split(",") if x), args.yard_steps)
     print(f"PvE tasks {len(tasks)}", flush=True)
     results = []
     with ProcessPoolExecutor(args.workers, initializer=_init, initargs=(str(ROOT), overrides)) as pool:
@@ -446,7 +453,7 @@ def print_report(report):
         for row in report["pve"]:
             if row["dungeon"] != did:
                 continue
-            yard = " ".join(f"{s}{y['from']}->{y['from']-1}: {y['metric']:+.3f}±{y['se']:.3f} (disp {y['display']})"
+            yard = " ".join(f"{s}{y['from']}->{y['to']}: {y['metric']:+.3f}±{y['se']:.3f} (disp {y['display']})"
                             for s, y in row["yard"].items())
             print(f"  {row['character']:<14} {yard}")
             for stat, e in row["stats"].items():

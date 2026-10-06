@@ -99,7 +99,8 @@ for (const w of active) {
   assert.equal(model.power_score, baseline30s(launch).powerScore, w.templateId + " historical launch power");
   } else {
     assert.equal(visual.avatarSlot, "TWO_HANDED_WEAPON");
-    assert.equal(Number(w.attackIntervalSec), 1.2);
+    // 2026-10-06: bows are the rapid-fire family (0.7s), with no separate critical bonus.
+    assert.equal(Number(w.attackIntervalSec), 0.7);
     assert.ok(Number.isSafeInteger(Number(w.attack)) && Number(w.attack) > 0);
   }
   assert.equal(Number(mapping.power), Number(w.powerScore));
