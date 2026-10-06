@@ -165,6 +165,12 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if isvalid(view.mapWindow) then
 			view.mapWindow.Enable = false
 		end
+		-- Shared activity actors from the preceding encounter do not belong to gathering.
+		for _, rival in pairs(view.rivals or {}) do
+			if isvalid(rival) then rival.Enable = false end
+		end
+		if isvalid(view.encounterSlash) then view.encounterSlash.Enable = false end
+		if isvalid(view.encounterRoot) then view.encounterRoot.Enable = false end
 		view.activityRoot.Enable = true
 		view.eventRoot.Enable = false
 		view.miniGamePopup.Enable = false
@@ -178,6 +184,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		_ManualExplorationMapPresenterLogic:PrepareActivityLandscape(view.activityRoot, view.dungeonId or "", actorY)
 		for index, actor in ipairs(actors) do
 			actor.UITransformComponent.anchoredPosition = Vector2(positions[index].x, actorY)
+			-- Approach from the left; the completed frame turns each actor back toward its ore.
+			actor.AvatarGUIRendererComponent.FlipX = true
 			self:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkRate)
 		end
 		log("DE-MANUAL GATHER_LAYOUT actorY=" .. tostring(actorY)
@@ -199,7 +207,13 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local actors = { view.guardian, view.scout, view.mage }
 		local actorY = self:ResolveGatheringActorY(view)
 		for index, actor in ipairs(actors) do
+			local previousX = actor.UITransformComponent.anchoredPosition.x
 			actor.UITransformComponent.anchoredPosition = Vector2(positions[index].x, actorY)
+			if frame.progress >= 1 then
+				actor.AvatarGUIRendererComponent.FlipX = false
+			elseif positions[index].x ~= previousX then
+				actor.AvatarGUIRendererComponent.FlipX = positions[index].x > previousX
+			end
 		end
 	end
 

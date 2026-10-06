@@ -419,7 +419,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- elapsedTicks may have advanced while filling the action gauge. Expire
 		-- tick-based edge overrides before movement/event/path queries run.
 		_ManualExplorationEnvironmentDomainLogic:UpdateEarthquake(run)
+		-- Escape notification belongs to this command only, never to a stored run or a later load.
+		run.rivalRetreated = nil
 		local actionResult = self:ExecuteApplyCommandAction(run, party, command, argument, percentCap, bossNodeId)
+		local rivalRetreated = run.rivalRetreated == true
+		run.rivalRetreated = nil
 		if not actionResult.ok then
 			return self:Failure(actionResult.code, run)
 		end
@@ -458,7 +462,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop,
-			rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
+			rivalRetreated = rivalRetreated, rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
 	end
 
 	@ExecSpace("ServerOnly")

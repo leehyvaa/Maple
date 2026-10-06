@@ -803,3 +803,16 @@ CASH_SCOUT_TICKET은 가격1·지급 scout_ticket이며 무료 차원결정으�
 
 
 운영 계정 접속 조회: RequestOperatorPlayerPresence는 GameRequestBridgeFeatureLogic 소유이며 maxCalls=4/refillPerSecond=0.5다. OperationsPolicyData의 OPS_PRESENCE_REFRESH_SECONDS=30, OPS_PRESENCE_TIMEOUT_SECONDS=8, OPS_PRESENCE_INSTANCE_LIMIT=256, OPS_PRESENCE_PENDING_LIMIT=16, OPS_PRESENCE_TARGET_LIMIT=100을 검증한다. 대상 수는 OPS_PAGE_SIZE와 TARGET_LIMIT 중 작은 값 이내이며 화면은 현재 다섯 행만 요청한다. 갱신 간격은 대기 상한+2초보다 커야 한다. 접속 결과는 DB에 저장하지 않고 MSW 네이티브 인스턴스/유저 조회로 관측한다. LocaleOperationsData의 ui.p2.admin2.account_presenter.presence_online/presence_offline은 여섯 언어의 접속 중/미접속 표기이며 기존 presence_unconfirmed와 함께 쓴다. 실패/응답 누락은 미확인으로 남기며 계정 목록 스캔·세션 소유권에는 사용하지 않는다.
+
+전투 기본 시작 배치: CombatSpatialRuleData의 MONSTER_DEFAULT_CELL_1~5는 23·31·39·15·47이다. 일반 몬스터와 라이벌이 오른쪽 한 열에서 시작하며 배치 미리보기·실제 서버 전투·셀 없는 구형 표시 fallback이 같은 공개 카탈로그를 사용한다.
+
+
+에너지 충전창의 교환 비율은 차원결정/번개 아이콘과 ENERGY_PURCHASE_CRYSTAL_COST·ENERGY_PURCHASE_AMOUNT 숫자로 표시한다. LocaleHeadquartersData의 ui.headquarters.energy_purchase.energy는 현재→구매 후 숫자만, cost는 사용량·보유량만 설명하고 재화 이름은 별도 아이콘으로 표시한다. 같은 두 키의 여섯 언어 CSV와 tools/msw/translations/LocaleHeadquartersData.json의 네 언어 원본을 함께 유지한다. 구매 금액·보유 상한·재화 차감 정책은 변경하지 않는다.
+
+### 날개 상품 판매 보류 (2026-10-06)
+
+`ShopProductData.csv`의 `CASH_WING_AURORA.enabled=false`로 오로라 엔젤 날개를 상점 목록과 신규 구매에서 제외한다. 전승 보조제의 판매중지와 같은 카탈로그 규칙이다. 상품 ID·가격 16(보관값)·`WING_AURORA_ANGEL` 지급 정의와 이미 보유한 날개의 착용은 유지한다. 재판매할 때 해당 행의 `enabled`만 활성화한다.
+
+상대 조우 후 도망 성공 알림은 LocaleAdventureData의 ui.manual.rival_fled(“적이 도망갔다!”)로 편집합니다. 서버가 확인한 성공 응답에서만 표시하며 후퇴 목적지나 미감지 이동 방향을 공개하지 않습니다.
+
+운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. 크레딧 거절과 문서 부재가 모두 확인된 현재 요청만 해당 초기화 선출 값을 해제한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.

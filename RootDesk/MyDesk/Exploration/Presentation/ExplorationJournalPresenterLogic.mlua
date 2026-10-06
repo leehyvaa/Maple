@@ -357,7 +357,7 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Entity Marker(string key, table traces, Vector2 position, number rotation, boolean nodeBadge)
-		-- One pooled image per node/directed segment, with all contributing observations on hover.
+		-- A square 33px canvas compensates transparent source margins: ink fills about 80% of the 24x32 plate.
 		local entry = self.Markers[key]
 		if entry == nil then
 			-- Route keys contain ':'; native entity names use an independent safe pool sequence.
@@ -374,12 +374,13 @@ script ExplorationJournalPresenterLogic extends Logic
 		entry.entity.Enable = false
 		entry.entity.UITransformComponent.anchoredPosition = position
 		entry.entity.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
-		entry.entity.UITransformComponent.RectSize = Vector2(20, 28)
+		entry.entity.UITransformComponent.RectSize = Vector2(33, 33)
 		entry.entity.SpriteGUIRendererComponent.Enable = true
 		if isvalid(entry.backdrop) then
 			entry.backdrop.UITransformComponent.anchoredPosition = position
 			entry.backdrop.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
 			entry.backdrop.UITransformComponent.RectSize = Vector2(24, 32)
+			entry.backdrop.SpriteGUIRendererComponent.Color = Color(0.043,0.078,0.133,0.24)
 			entry.backdrop.Enable = true
 		end
 		local blood = entry.entity:GetChildByName("BloodDrop")
@@ -402,19 +403,52 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 FootprintNodeHalfSize(string nodeId)
-		-- Node roots cover the icon and labels; use their actual local size before placing art.
+		-- Use painted node states and labels, rather than the larger transparent button hit box.
 		local mapPresenter = _ManualExplorationMapPresenterLogic
 		local node = mapPresenter.NodeByKey[nodeId]
 		if not isvalid(node) then node = mapPresenter.NodeTemplate end
 		if not isvalid(node) or not isvalid(node.UITransformComponent) then return Vector2(46,44) end
 		local transform = node.UITransformComponent
-		return Vector2(math.abs(transform.RectSize.x * transform.UIScale.x) / 2,
-			math.abs(transform.RectSize.y * transform.UIScale.y) / 2)
+		local half = Vector2(0,0)
+		for _, name in ipairs({"Visual","Visited","Ready","Current","Occluder","Label","TypeBadge"}) do
+			local child = node:GetChildByName(name)
+			if isvalid(child) and isvalid(child.UITransformComponent) then
+				local part = child.UITransformComponent
+				local size = part.RectSize
+				-- DungeonUISkin's 96px square token contains a 76x66 hex; transparent padding is not an obstacle.
+				local skins = _DungeonUISkinLogic ~= nil and _DungeonUISkinLogic.NodeSkinKeys or nil
+				if skins ~= nil and skins[node.Id] ~= nil and (name == "Visual" or name == "Visited" or name == "Ready") then
+					size = Vector2(size.x * 76/96, size.y * 66/96)
+				end
+				half.x = math.max(half.x, math.abs(part.anchoredPosition.x) + math.abs(size.x * part.UIScale.x) / 2)
+				half.y = math.max(half.y, math.abs(part.anchoredPosition.y) + math.abs(size.y * part.UIScale.y) / 2)
+			end
+		end
+		if half.x == 0 or half.y == 0 then half = transform.RectSize * 0.5 end
+		return Vector2(math.abs(half.x * transform.UIScale.x), math.abs(half.y * transform.UIScale.y))
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositions(table manual, string fromId, string toId)
-		-- Fill safe intervals tightly beside the edge; never move a blocked stamp far away from its route.
+		-- Keep the position-only query for callers; rendering also consumes the selected stamp scale.
+		return self:FootprintLayout(manual, fromId, toId).positions
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FootprintLayout(table manual, string fromId, string toId)
+		-- Fit at least two stamps at the largest readable scale, independently for each live passage.
+		local best = { positions = {}, scale = 1 }
+		for _, scale in ipairs({1,0.8,0.6,0.5}) do
+			local positions = self:FootprintPositionsAtScale(manual, fromId, toId, scale)
+			if #positions >= 2 then return { positions = positions, scale = scale } end
+			if #positions > #best.positions then best = { positions = positions, scale = scale } end
+		end
+		return best
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FootprintPositionsAtScale(table manual, string fromId, string toId, number scale)
+		-- Clip the edge centerline against disclosed node art before spacing compact stamps.
 		local reversed = fromId > toId
 		local firstId, lastId = reversed and toId or fromId, reversed and fromId or toId
 		local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, firstId)
@@ -424,31 +458,47 @@ script ExplorationJournalPresenterLogic extends Logic
 		if length <= 0 then return {} end
 		local direction = delta * (1 / length)
 		-- Include the backing plate, not just the ink, in the rotated obstacle bounds.
-		local footprintHalf = Vector2(math.abs(direction.x) * 16 + math.abs(direction.y) * 12,
-			math.abs(direction.y) * 16 + math.abs(direction.x) * 12)
 		local normal = Vector2(-direction.y, direction.x)
 		local obstacles = {}
 		for nodeId, node in pairs(manual.graph.nodeLayout or {}) do
 			if nodeId ~= "schemaVersion" and type(node) == "table" then
+				local token = _ManualExplorationMapPresenterLogic.NodeByKey[nodeId]
+				if not isvalid(token) then token = _ManualExplorationMapPresenterLogic.NodeTemplate end
+				local skins = _DungeonUISkinLogic ~= nil and _DungeonUISkinLogic.NodeSkinKeys or nil
 				table.insert(obstacles, { center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId),
-					half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(2,2) })
+					hex = isvalid(token) and skins ~= nil and skins[token.Id] ~= nil,
+					half = self:FootprintNodeHalfSize(nodeId) + Vector2(2,2) })
 			end
 		end
 		local best = {}
-		for _, offset in ipairs({20,-20}) do
+		for _, offset in ipairs({0}) do
 			local origin = from + normal * offset
 			local intervals = { { start = 0, finish = length } }
 			for _, obstacle in ipairs(obstacles) do
 				local enter, leave = -math.huge, math.huge
 				local intersects = true
-				for _, axis in ipairs({"x","y"}) do
-					local low = obstacle.center[axis] - obstacle.half[axis]
-					local high = obstacle.center[axis] + obstacle.half[axis]
-					local component = direction[axis]
+				-- Separating axes retain the actual rotated plate shape instead of its oversized bounding box.
+				local axes = {Vector2(1,0),Vector2(0,1),direction,normal}
+				if obstacle.hex then
+					-- The themed token is a flat-sided hex, not its transparent enclosing rectangle.
+					table.insert(axes, Vector2(obstacle.half.y, obstacle.half.x / 2))
+					table.insert(axes, Vector2(obstacle.half.y, -obstacle.half.x / 2))
+				end
+				for _, axis in ipairs(axes) do
+					local relative = origin - obstacle.center
+					local position = relative.x * axis.x + relative.y * axis.y
+					local component = direction.x * axis.x + direction.y * axis.y
+					local nodeRadius = obstacle.half.x * math.abs(axis.x) + obstacle.half.y * math.abs(axis.y)
+					if obstacle.hex then
+						nodeRadius = math.max(obstacle.half.x * math.abs(axis.x),
+							obstacle.half.x / 2 * math.abs(axis.x) + obstacle.half.y * math.abs(axis.y))
+					end
+					local radius = nodeRadius + 16 * scale * math.abs(component)
+						+ 12 * scale * math.abs(normal.x * axis.x + normal.y * axis.y)
 					if math.abs(component) < 0.000001 then
-						if origin[axis] < low or origin[axis] > high then intersects = false break end
+						if math.abs(position) > radius then intersects = false break end
 					else
-						local a, b = (low-origin[axis])/component, (high-origin[axis])/component
+						local a, b = (-radius-position)/component, (radius-position)/component
 						enter = math.max(enter, math.min(a,b))
 						leave = math.min(leave, math.max(a,b))
 					end
@@ -469,13 +519,17 @@ script ExplorationJournalPresenterLogic extends Logic
 			for _, interval in ipairs(intervals) do
 				local span = interval.finish - interval.start
 				if span >= 0 and #positions < 32 then
-					local steps = math.min(32-#positions, math.floor(span/30)+1)
-					local pitch = steps < 32 and 30 or (steps>1 and span/(steps-1) or 0)
+					local stride = 30 * scale
+					local steps = math.floor(span/stride)+1
+					if steps == 1 and span >= 20 * scale then steps = 2 end
+					steps = math.min(32-#positions, steps)
+					local pitch = steps > 1 and math.min(stride, span/(steps-1)) or 0
 					local start = (interval.start+interval.finish-(steps-1)*pitch)/2
 					for i=1,steps do table.insert(positions,origin+direction*(start+(i-1)*pitch)) end
 				end
 			end
 			if #positions > #best then best = positions end
+			if #best >= 2 then break end
 		end
 		if reversed then
 			local ordered = {}
@@ -565,11 +619,15 @@ script ExplorationJournalPresenterLogic extends Logic
 			local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
 			local delta = to - from
 			-- Offset the lane away from the edge and keep every whole footprint clear of disclosed nodes.
-			local positions = self:FootprintPositions(manual, fromId, toId)
+			local stampLayout = self:FootprintLayout(manual, fromId, toId)
+			local positions = stampLayout.positions
 			local rotation = math.deg(math.atan(delta.y,delta.x)) - 90
 			for i, position in ipairs(positions) do
 				local key = "EDGE_" .. edgeKey .. "_" .. tostring(i)
 				local marker = self:Marker(key, group, position, rotation, false)
+				marker.UITransformComponent.RectSize = Vector2(33,33) * stampLayout.scale
+				local backdrop = self.Markers[key].backdrop
+				if isvalid(backdrop) then backdrop.UITransformComponent.RectSize = Vector2(24,32) * stampLayout.scale end
 				used[key] = true
 				if i == 1 then
 					local flashNeeded = false
@@ -578,7 +636,7 @@ script ExplorationJournalPresenterLogic extends Logic
 					end
 					if flashNeeded then
 						local glow = marker:GetChildByName("Glow")
-						glow.UITransformComponent.RectSize = Vector2(20,28)
+						glow.UITransformComponent.RectSize = Vector2(33,33) * stampLayout.scale
 						glow.Enable = true glow.CanvasGroupComponent.GroupAlpha = 0
 						self.Flashes[key] = { entity = glow, started = _UtilLogic.ElapsedSeconds }
 						log("DE-JOURNAL TRACE_FLASH_START edge=" .. edgeKey)
@@ -602,7 +660,10 @@ script ExplorationJournalPresenterLogic extends Logic
 				self.TooltipHideDue = hideDue
 			else self:HideTooltip() end
 		end
-		log("DE-JOURNAL FOOTPRINTS nodes=" .. tostring(#nodeOrder) .. " traces=" .. tostring(#traces))
+		local stampCount = 0
+		for key, _ in pairs(used) do if string.sub(key,1,5) == "EDGE_" then stampCount += 1 end end
+		log("DE-JOURNAL FOOTPRINTS nodes=" .. tostring(#nodeOrder) .. " traces=" .. tostring(#traces)
+			.. " edges=" .. tostring(#edgeOrder) .. " stamps=" .. tostring(stampCount))
 	end
 
 	@ExecSpace("ClientOnly")

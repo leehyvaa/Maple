@@ -446,7 +446,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
             _DataStorageService.GetSortableDataStorage=function(_,name)
                 assert(name=='DE_LIVEOPS_INIT_V1')
                 return {IncreaseAndWait=function(_,key,delta)
-                    assert(key=='override:test-store:state' and delta==1)
+                    assert(key=='override:test-store:announcements' and delta==1)
                     return 0,initialization_ticket
                 end}
             end
@@ -462,8 +462,8 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         ''')
 
     def create_liveops_item(self):
-        return self.liveops.Mutate(self.liveops, "LIVEOPS_CONFIG_STORAGE_NAME",
-                                   "state", "item-a", self.lua.table_from({"enabled": True}), False)
+        return self.liveops.Mutate(self.liveops, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME",
+                                   "announcements", "item-a", self.lua.table_from({"enabled": True}), False)
 
     def test_liveops_first_write_uses_elected_creation_not_update(self):
         self.install_liveops_creation_ports()

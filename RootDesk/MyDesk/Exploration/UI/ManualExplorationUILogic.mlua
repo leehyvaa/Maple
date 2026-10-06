@@ -1018,13 +1018,15 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
+		-- Keeps the unverified cooperation choice available only in Maker.
 		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
 			self.EncounterAttackButton.Entity.Enable = visible == true
 			self.EncounterAttackButton.Enable = visible == true
 		end
 		if self.EncounterCooperateButton ~= nil and isvalid(self.EncounterCooperateButton.Entity) then
-			self.EncounterCooperateButton.Entity.Enable = visible == true
-			self.EncounterCooperateButton.Enable = visible == true
+			local cooperateVisible = visible == true and _LaunchFeatureGateLogic:IsMakerOnlyVisible()
+			self.EncounterCooperateButton.Entity.Enable = cooperateVisible
+			self.EncounterCooperateButton.Enable = cooperateVisible
 		end
 		if self.EncounterRetreatButton ~= nil and isvalid(self.EncounterRetreatButton.Entity) then
 			self.EncounterRetreatButton.Entity.Enable = visible == true
@@ -1038,6 +1040,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ChooseSquadEncounter(string choice)
 		-- Updates client presentation state for choose squad encounter.
+		if choice == "COOPERATE" and not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end
 		if self.RequestPhase ~= "IDLE" or not isvalid(self.EncounterRoot) or not self.EncounterRoot.Enable then
 			return
 		end

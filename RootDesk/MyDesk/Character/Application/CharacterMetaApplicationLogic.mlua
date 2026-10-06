@@ -321,12 +321,13 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshotWingCosmetics(table refreshed)
+		-- Keeps already-owned wings selectable even when their shop offer is on hold.
 		local wingCosmetics = { "NONE" }
 		local wingCosmeticOptions = { { id = "NONE", displayName = _SystemTextCatalogLogic:Get("avatar.none"), localeKey = "ui.character.003" } }
 		local seenWingCosmetics = { NONE = true }
 		local ownedCosmetics = refreshed.resourceData.convenience ~= nil
 			and refreshed.resourceData.convenience.cosmetics or {}
-		for _, product in ipairs(_CommerceEntitlementLogic:GetShopCatalog()) do
+		for _, product in ipairs(_MonetizationCatalogLogic:GetShopCosmeticProducts()) do
 			local cosmeticId = product.cosmeticId or ""
 			if cosmeticId ~= "" and seenWingCosmetics[cosmeticId] ~= true
 				and ownedCosmetics[cosmeticId] == true

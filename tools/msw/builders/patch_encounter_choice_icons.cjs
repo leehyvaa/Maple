@@ -25,6 +25,8 @@ const choices = [["AttackButton", "icon-swords", -1], ["CooperateButton", "icon-
 for (const [name, iconId, column] of choices) {
   const button = `${W}/${name}`;
   b.patch(button, { anchor: "bottom-center", pivot: [0.5, 0.5], pos: [column * BUTTON_PITCH, 72], rect_size: BUTTON_SIZE });
+  // Start hidden; the encounter presenter enables cooperation only during Maker play.
+  if (name === "CooperateButton") b.patch(button, { enable: false });
   b.patchComponent(button, T, { Padding: { left: TEXT_PAD_LEFT, right: 0, top: 0, bottom: 0 } });
   const icon = `${button}/ChoiceIcon`;
   if (!b.find(icon)) b.sprite(icon, { image_ruid: r[iconId], sprite_type: 0, color: "#FFFFFF", rect_size: [ICON_SIZE, ICON_SIZE], raycast: false });

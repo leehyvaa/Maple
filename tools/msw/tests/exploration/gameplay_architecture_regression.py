@@ -79,7 +79,7 @@ class GameplayArchitectureTests(unittest.TestCase):
             grid:InitializeUnits(units, {{},{},{}})
             assert(calls == #units, 'initialization recomputes a point already held locally')
             assert(units[1].rangeCells == 3 and units[2].rangeCells == 1)
-            for index, expected in ipairs({19,27,35,22,30}) do
+            for index, expected in ipairs({19,27,35,23,31}) do
                 local unit, point = units[index], cell(grid,expected)
                 assert(unit.cell == expected and unit.gridQ == point.q and unit.gridR == point.r)
                 assert(unit.positionMilli == math.floor(point.x*10))
@@ -113,7 +113,15 @@ class GameplayArchitectureTests(unittest.TestCase):
         """)
 
     def test_manual_battle_prepares_before_resolving_final_formation(self):
+        self.check_preparation('REPLAY','MONSTER')
+
+    def test_rival_battle_prepares_before_resolving_final_formation(self):
+        self.check_preparation('RIVAL_REPLAY','RIVAL')
+
+    def check_preparation(self, stop_reason, kind):
         h = create_harness()
+        h.lua.globals().requestedStop=stop_reason
+        h.lua.globals().requestedKind=kind
         h.load_class("PlacementCombatGridLogic")
         h.load_class("AsyncSnapshotLogic", {"CopyValue"})
         h.load_class("PlayerRunStateSupportLogic", {"SupportHandleManualCombatReplay", "SupportStartPreparedCombat"})
@@ -135,9 +143,13 @@ class GameplayArchitectureTests(unittest.TestCase):
             local state={BuildCurrentBattleSnapshots=function() return {ok=true,snapshots={{},{},{}}} end}
             local data={version=1,run={runId='run',seed=17,manual={turn=4,
                 playerPartyId='party',parties={party={nodeId='node'}}}}}
-            local applied={stopReason='REPLAY',run=data.run.manual}
+            local pending={rivalPartyId='P02',defenderSnapshots={{characterId='rival:C01'}}}
+            if requestedKind=='RIVAL' then data.run.manual.pendingRivalBattle=pending end
+            local applied={stopReason=requestedStop,run=data.run.manual}
             local preview=support:SupportHandleManualCombatReplay(data,state,applied,{},nil,100,100,10000,{},'NODE')
             assert(preview.ok and preview.replay.preparation and initialized==1)
+            assert(preview.replay.presentationKind==requestedKind)
+            if requestedKind=='RIVAL' then assert(data.run.manual.pendingRivalBattle==pending and pending.resolution==nil) end
             assert(data.run.combat.status=='PREPARING' and data.run.manual.preparedCombat.applied.run==nil)
             data=_HttpService:JSONDecode(_HttpService:JSONEncode(data))
             _ManualExplorationLogic={GetNodeForRun=function() return {} end}
@@ -146,7 +158,7 @@ class GameplayArchitectureTests(unittest.TestCase):
                 local prepared=current.run.manual.preparedCombat
                 assert(prepared.confirmed and prepared.encounter.id=='persisted-encounter')
                 assert(prepared.cells[1]==52 and prepared.cells[2]==27 and prepared.cells[3]==35)
-                assert(restored.stopReason=='REPLAY')
+                assert(restored.stopReason==requestedStop)
                 simulated=simulated+1
                 return {ok=true,applied=restored,replay={winner='PARTY'}}
             end

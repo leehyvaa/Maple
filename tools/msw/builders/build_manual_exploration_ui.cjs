@@ -181,11 +181,8 @@ avatar("ScreenRoot/ActivityRoot/Scout",LOOK.scout,{pos:[0,-360],rect_size:[220,3
 avatar("ScreenRoot/ActivityRoot/Mage",LOOK.mage,{pos:[430,-360],rect_size:[220,310]});
 for(const [i,x] of [-430,0,430].entries()) b.sprite(`ScreenRoot/ActivityRoot/Ore${i+1}`,{pos:[x,-310],pivot:[0.5,0],rect_size:[190,130],image_ruid:R.ore,color:"#FFFFFF",raycast:false});
 b.empty("ScreenRoot/ActivityRoot/SealedChest",{pos:[430,-310],pivot:[0.5,0],rect_size:[280,190],enable:false,display_order:30});
-b.panel("ScreenRoot/ActivityRoot/SealedChest/Body",{pos:[0,45],rect_size:[238,106],color:"#70401F",alpha:1,raycast:false,display_order:31});
-b.panel("ScreenRoot/ActivityRoot/SealedChest/Lid",{pos:[0,115],rect_size:[260,72],color:"#8D5A2D",alpha:1,raycast:false,display_order:32});
-b.panel("ScreenRoot/ActivityRoot/SealedChest/Band",{pos:[0,66],rect_size:[42,146],color:"#D4A23D",alpha:1,raycast:false,display_order:33});
-b.panel("ScreenRoot/ActivityRoot/SealedChest/Lock",{pos:[0,68],rect_size:[62,62],color:"#F0C64A",alpha:1,raycast:false,display_order:34});
 text("ScreenRoot/ActivityRoot/SealedChest/Label","봉인 상자",{pos:[0,-30],rect_size:[230,46],size:25,bold:true,color:"#FFF1C8",outline:true,outline_color:"#241308",outline_width:3,display_order:35});
+require("./patch_manual_activity_landscapes.cjs").patchSealedChestArtwork(b);
 b.panel("ScreenRoot/ActivityRoot/TrapNotice",{pos:[0,100],rect_size:[820,150],color:"#3B1A10",alpha:0.96,raycast:false,enable:false});
 text("ScreenRoot/ActivityRoot/TrapNotice/Text","함정 감지! 정찰 대원이 해체를 시작합니다.",{rect_size:[760,110],size:32,bold:true,color:"#FFD96A",outline:true,outline_color:"#000000",outline_width:3});
 
@@ -219,7 +216,7 @@ b.panel("ScreenRoot/EncounterRoot/Window",{rect_size:[980,650],color:"#FFF3D6",a
 text("ScreenRoot/EncounterRoot/Window/Title","다른 탐험 소대와 조우",{anchor:"top-center",pos:[0,-72],rect_size:[820,76],size:42,bold:true,color:"#55351B",outline:true,outline_color:"#FFFFFF",outline_width:2});
 text("ScreenRoot/EncounterRoot/Window/Body","같은 노드에 도착했습니다. 행동을 선택하세요.",{pos:[0,70],rect_size:[800,210],size:29,bold:true,color:"#5B432D",bestfit:true,min_font_size:22,overflow:1});
 button("ScreenRoot/EncounterRoot/Window/AttackButton","전투개시",{anchor:"bottom-center",pos:[-290,72],rect_size:[240,94],font_size:28});
-button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
+button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28,enable:false});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
 // Abandon expedition button, in the upper-right header beside Close.

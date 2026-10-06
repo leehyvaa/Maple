@@ -106,7 +106,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 ### 6.3 사건과 조우
 
 - 사건 ID, 선택지와 결과는 Run snapshot의 rule version으로 처리한다.
-- 다른 소대 조우는 전투개시·협력·후퇴 중 현재 상태가 허용하는 선택만 받는다.
+- 다른 소대 조우는 전투개시·협력·후퇴 중 현재 상태가 허용하는 선택만 받는다. 수동 탐험의 협력 UI는 검증 완료 전까지 메이커에서만 표시하며, 출시 클라이언트의 협력 선택 핸들러는 요청 전송 전에 종료한다. 서버·AI·동맹 판정은 유지한다.
 - 상대의 공개 정보 단계보다 많은 스킬·장비·식별자를 노출하지 않는다.
 
 ## 7. Headless 전투
@@ -266,7 +266,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 수동 배치 시작 요청 계약
 
-`PlayerRunStateSupportLogic`의 `REPLAY` 정지 경로는 미확정 `preparedCombat`과 `PREPARING` 상태를 만들고 SPAWN 미리보기만 반환한다. `RIVAL_REPLAY`는 이 분기를 거치지 않고 바로 계산한다. 자동 탐험·저장 기록에도 새 배치를 요구하지 않는다.
+`PlayerRunStateSupportLogic`의 `REPLAY`·`RIVAL_REPLAY` 정지 경로는 미확정 `preparedCombat`과 `PREPARING` 상태를 만들고 SPAWN 미리보기만 반환한다. 이미 결과가 확정된 구형 라이벌 복구는 준비를 다시 요구하거나 결과를 재계산하지 않는다. 자동 탐험·저장 기록에도 새 배치를 요구하지 않는다.
 
 1. 등록된 화면 진입 경로가 `PreparePlacement`로 미리보기를 표시한다. 준비 중 전투 시간은 진행하지 않는다.
 2. `StartPreparedBattle`은 최종 세 셀의 배열을 `START_COMBAT`으로 보낸다. 요청 중 중복 시작·재배치는 잠근다.
@@ -281,7 +281,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 `PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. 검 +0·창 +1·활 +2·스태프 +3(등급 공통)이며, 저장된 장비도 `EquipmentCatalogLogic:ProjectCurrentItem`을 거쳐 최신 보너스를 사용합니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
 
-셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 22·30·38·14·46이다.
+셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 23·31·39·15·47로, 일반 몬스터와 라이벌은 기존 위치보다 오른쪽 한 열에서 시작한다. 배치 미리보기와 서버 전투가 같은 카탈로그를 사용하며 전투 중에는 기존 이동 규칙을 따른다.
 
 양 팀 모두 사거리 밖에서는 빈칸을 BFS로 탐색해 한 칸 이동한다. 이웃 셀은 ID 순으로 방문하고, 현재 대상의 경로가 막히면 다른 살아 있는 적으로 향하는 경로를 확인한다. 가능한 빈칸이 없으면 현재 셀을 유지한다. 좌우 영역 제한은 초기 배치에만 적용한다.
 
@@ -371,3 +371,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 ### ?? ? ?? ??
 
 ?? ??? ?? ??? ???? CombatInspectionProjectionLogic? ?? ??? ?? ??? ????. BasicAttackVisual? projectile?projectileKind ? ??? ???. ?? ?? ??? ??/?? ?????? ?? ??? ???? ????, ???? ??? ?? ? EquipmentOptimizationPolicyLogic? ????. ?? ???????? ??? ?? ??? ???? ????.
+
+탐험 표시 보완: 테마 육각 노드는 투명한 사각 여백 대신 육각형 분리축으로 발자국과 충돌 검사합니다. 채광 배경 Forest는 정적 displayOrder=0 및 PrepareActivityLandscape의 sibling index=1로 광석·대원 뒤에 유지합니다. 활동 외형 적용 콜백은 같은 활동이 아직 활성일 때 현재 걷기/작업 모션을 복원합니다. 조우 후 상대가 실제 도망에 성공하면 명령 응답의 rivalRetreated만 SupportBuildManualCommandResult로 전달하고 SupportPresentRivalRetreatNotice가 “적이 도망갔다!”를 1회 팝업으로 표시합니다. 도착 노드의 후속 활동·후퇴 목적지 공개 범위는 유지하며 알림 플래그를 Run에 저장하지 않습니다.
+
+운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. 크레딧 거절과 문서 부재가 모두 확인된 현재 요청만 해당 초기화 선출 값을 해제한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.

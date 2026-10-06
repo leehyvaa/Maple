@@ -552,6 +552,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if ctx == nil then return end
 		ctx.SetScreen("NODE")
 		ctx.SetCombatPresentation(true)
+		ctx.SetCombatPresentationKind(string.upper(preview.presentationKind or "MONSTER"))
 		ctx.GetBattlePanel().Enable = true
 		self:BeginWithCompletion(sessionKey, preview, nil)
 		for _, cue in ipairs(preview.cues or {}) do
@@ -853,6 +854,9 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
 		self.Units[cue.unitId] = record
+		if cue.team == "MONSTER" and avatar and ctx.GetCombatPresentationKind() == "RIVAL" then
+			_PartyStatusHudSinkLogic:PresentRivalReplaySpawn(index, cue.appearance or {}, record.hp, record.maxHp)
+		end
 		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
 		record.chargeEffect = entity:GetChildByName("PowerStrikeChargeEffect")
 		record.skillEffectConnections = {}
@@ -891,6 +895,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if avatar then
 			if cue.appearance ~= nil then _AvatarAppearanceUILogic:Apply(entity, cue.appearance) end
 			entity.UITransformComponent.RectSize = Vector2(122.4, 159.8)
+			entity.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.AspectOnly
 			entity.AvatarGUIRendererComponent.Color = Color(1, 1, 1, 1)
 			_AvatarMotionPresenterLogic:PlayBodyActionState(entity, MapleAvatarBodyActionState.Stand, true, 1)
 		else
@@ -1018,6 +1023,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self:PublishReplayStatusCue(sessionKey, unitId, status, action, cue)
 		elseif kind == "DEATH" and record ~= nil and not record.dead then
 			self:BeginDeath(unitId, record, cue.suppressAudio == true)
+			if not record.isSkillObstacle then self:PublishReplayHpCue(sessionKey, unitId, record) end
 		elseif kind == "END" then
 			self:BeginOutro(cue)
 		end
@@ -1035,9 +1041,10 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PublishReplayHpCue(string sessionKey, string unitId, table record)
 		-- Routes an HP cue to the party or boss HUD through the installed presentation context.
-		if record.team == "PARTY" then
-			local ctx = self:GetContext(sessionKey)
-			if ctx == nil then return end
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		local rival = ctx.GetCombatPresentationKind() == "RIVAL" and record.team == "MONSTER" and record.avatar == true
+		if record.team == "PARTY" or rival then
 			_PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, ctx.GetCombatPresentationKind())
 		elseif record.boss then
 			_PartyStatusHudSinkLogic:ApplyBossHpCue(unitId, record.hp, record.maxHp)

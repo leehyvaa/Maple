@@ -1,5 +1,7 @@
 # MSW 회귀 테스트
 
+`ui/league_selection_render_regression.py`는 일반 던전 편성과 같은 공용 카드 표시기를 사용하는 리그 선택/해제, 인원 제한·잠김·재활용 셀 연결, 선택 시 그리드 재등록/아바타 재적용 방지와 에너지 충전 아이콘의 숫자·여섯 언어 비용 안내를 검사한다. 네이티브 UI는 합성 포트이며 실제 렌더링 실측과 구분한다.
+
 `storage/operator_presence_regression.py`는 실제 접속 조회 로직과 운영 화면 메서드로 MSW 인스턴스 페이지 순회·전체 응답/누락·조회/전송 실패·권한 회수·퇴장·중복/지연 응답, 현재 다섯 행의 30초 갱신과 DB 재스캔 방지를 검사한다. 네이티브 인스턴스·유저·전송은 합성 포트이며 게시 환경의 다중 서버 실측을 대신하지 않는다.
 
 `ui/reward_grid_state_regression.py`는 보상 그리드의 실제 갱신·호버 메서드로 재사용 슬롯의 이전 행·자원 연결 해제, 이전 설명창 종료, 빈 행 및 지연 숨김 콜백 격리를 검사한다. `exploration/monster_roster_79_regression.py`는 5개 테마의 정예→다음 등급 일반 사슬과 79종 로스터·등급·호환·보스 스킬 선택 경로를 검사한다. 두 검사는 네이티브 UI·카탈로그 포트를 사용하는 호스트 회귀이며 Maker 검증과 구분한다.
@@ -514,6 +516,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [event_effect_visibility_regression.py](exploration/event_effect_visibility_regression.py) | exploration | 기능 | Execute authored event effects and fog projection against isolated run tables. |
 | [event_illustration_regression.py](exploration/event_illustration_regression.py) | exploration | 기능 | Event choice/result artwork continuity using production presentation methods. |
 | [footprint_tick_clock_regression.py](exploration/footprint_tick_clock_regression.py) | exploration | 기능 | Authored tick lifetime, undirected projection, local cleanup and native UI ports. |
+| [rival_retreat_notice_regression.py](exploration/rival_retreat_notice_regression.py) | exploration | 기능 | 확정된 상대 도망 알림과 후속 활동 보존·응답 1회 전달. |
 | [live_auto_node_presentation_regression.py](exploration/live_auto_node_presentation_regression.py) | exploration | 기능 | Production live-auto capture, projection and journal methods with explicit simulation ports. |
 | [monster_attack_presentation_regression.py](exploration/monster_attack_presentation_regression.py) | exploration | 기능 | Authored presentation lifecycle; UI vectors are doubles, not Maker evidence. |
 | [next_active_basic_consumption_regression.py](exploration/next_active_basic_consumption_regression.py) | exploration | 기능 | CSV-backed ARM consumption through production mLua; not a Maker result. |
@@ -588,3 +591,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [ui_tour_runtime_regression.py](ui/ui_tour_runtime_regression.py) | ui | 기능 | Execute the authored tour against detached entity, input and catalog ports. |
 | [ui_tour.test.cjs](ui/ui_tour.test.cjs) | ui | 기능 | ui tour 회귀검사 |
 | [view_context_contract_regression.py](ui/view_context_contract_regression.py) | ui | 기능 | Execute production context factories: live rebinding, ownership and teardown. |
+
+`ui/shop_wing_encounter_gate_regression.py`는 실제 상점 카탈로그·구매 및 조우 UI 메서드로 날개/전승 보조제 목록 제외·차감 없는 지연 구매 거절·기존 보유 날개 선택 유지·미보유/미등록 날개 제외, 메이커/출시 반복 표시·후퇴 가능 여부·출시 협력 호출의 창/요청 보존을 검사한다. UI·Environment·계정 정규화는 명시적인 호스트 포트이며 Maker 렌더링·출시 실행을 대신하지 않는다.
+
+- `storage/announcement_write_regression.py`: 공지 최초 저장 크레딧 거절·ACK 유실, 저장 후 재조회 실패, stale 읽기, CAS 수정/삭제와 예약 ID를 실제 mLua 메서드로 검증합니다. 실제 라이브 저장이나 공지 전송은 수행하지 않습니다.

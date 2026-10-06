@@ -1166,7 +1166,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 발자국 풀의 경로 키(`EDGE_N27:N28_1` 등)는 관측 묶음·재사용·툴팁의 내부 식별자로 유지한다. 런타임 복제 엔티티 이름에는 경로 키를 넣지 않고 `MarkerSerial`로 발급한 `Footprint_1` 형식의 이름을 사용한다. 세션 초기화 시에도 순번을 되돌리지 않아 삭제 대기 중인 표식과 이름을 재사용하지 않는다. 이 분리는 노드 이동·전투 복귀의 `LEA-3021` 발자국 복제 실패를 막으며 서버 이동·흔적·탐험 기록 데이터는 변경하지 않는다.
 
-2026-10-05 흔적 시간/표시 계약: createdTick/expiresTick은 run.elapsedTicks를 사용하며 AdvanceDungeonTick마다 원본과 파생 intel을 정리한다. 행동 턴과 독립이며 SharedBossClockSupportLogic의 RAM 경계 롤백은 원본·관측·intel의 테이블 참조까지 복원한다. 기본 30틱 및 10/20틱 보정, 최저 20틱과 0~20틱 freshness는 카탈로그가 소유한다. 발견한 무방향 구간은 정렬한 segment 끝점으로 투영하고 정확한 from/to·ageTicks·과거 상태는 등급으로 제한한다. EraseOwnTraces는 현재 노드에 연결된 자기 통과 구간만 양 끝 저장 위치에서 제거하며 전체 삭제 이벤트는 유지한다. UI는 20×28 발자국을 간선 중심선 옆 ±20 단위 띠에 보폭 30·방향별 최대 32개로 표시한다. FootprintNodeHalfSize/FootprintPositions는 노드 RectSize·UIScale 및 회전된 24×32 받침 경계와 2 단위 여백으로 막힌 구간을 빼고, 더 많은 표식을 넣을 수 있는 쪽의 빈 구간을 중앙 정렬한다. 간선에서 멀어지는 fallback은 없으며 남은 공간이 없거나 구간 없는 흔적은 그림 없이 기록을 보존한다. 받침은 FootprintLayer/BackdropLayer 아래 알파 0.78 남색 스프라이트로 복제해 모든 발자국 뒤에 그린다. 표식과 받침은 카메라 이동·숨김·세션 해제를 함께 처리한다. 최초 발견 반짝임도 간선의 첫 발자국에서 20×28로 표시한다. 구형 원본 키/턴 필드·과거 일지는 보존하고 최초 live 시각 환산만 수행한다.
+2026-10-05 흔적 시간/표시 계약: createdTick/expiresTick은 run.elapsedTicks를 사용하며 AdvanceDungeonTick마다 원본과 파생 intel을 정리한다. 행동 턴과 독립이며 SharedBossClockSupportLogic의 RAM 경계 롤백은 원본·관측·intel의 테이블 참조까지 복원한다. 기본 30틱 및 10/20틱 보정, 최저 20틱과 0~20틱 freshness는 카탈로그가 소유한다. 발견한 무방향 구간은 정렬한 segment 끝점으로 투영하고 정확한 from/to·ageTicks·과거 상태는 등급으로 제한한다. EraseOwnTraces는 현재 노드에 연결된 자기 통과 구간만 양 끝 저장 위치에서 제거하며 전체 삭제 이벤트는 유지한다. UI는 33×33 발자국 캔버스로 원본 투명 여백을 보정하여 실제 그림이 24×32 받침의 약 80%를 채우게 한다. 간선 중심선 위(옆 오프셋 0)에 속이 채워진 발자국을 표시한다. FootprintLayout은 짧은 구간에서 보폭과 크기를 줄여 두 개 이상 배치를 우선하며 방향별 최대 32개를 유지한다. 노드 그림·라벨의 실제 크기·배율과 테마 육각 토큰의 96px 캔버스 안 76×66 그림 범위를 사용한다. 회전된 받침과 노드에 2 단위 여백을 둔 분리축 검사로 겹치는 구간만 제외한다. 여러 간선의 살아 있는 내 흔적과 발견한 상대 흔적을 동시에 유지하며 구간 없는 흔적은 기록으로 보존한다. 받침은 FootprintLayer/BackdropLayer 아래 알파 0.24 남색 스프라이트로 복제해 모든 발자국 뒤에 그린다. 표식·받침·최초 발견 반짝임은 동일 배율과 카메라 이동·숨김·세션 해제를 공유한다. 구형 원본 키/턴 필드·과거 일지는 보존하고 최초 live 시각 환산만 수행한다.
 
 `FootprintPositions` checks overlap only against node records in the versioned public `nodeLayout`; numeric `schemaVersion` metadata is excluded from coordinate lookup.
 
@@ -1832,3 +1832,14 @@ MonsterInfoTooltipPresenterLogic.BaseSkillDescription은 서버 탐험 선택 �
 ## 시간가속기 통합 (2026-10-04)
 
 시간가속기는 승급·스카우트 즉시완료권을 통합한 품목이다. 저장 ID는 기존 `promotion_speed_ticket`·`promotion_speed_ticket_free`를 유지한다. Resources 로드 마이그레이션은 구 `scout_instant_ticket`·`scout_instant_ticket_free`를 출처별로 1:1 합산하고 구 잔액을 0으로 만든다. 음수·소수·범위 초과 합산은 변경 전에 거절하며 재로드 시 중복 지급하지 않는다. 구 우편·지급 ID는 StorageId로 같은 출처의 시간가속기에 연결한다. 기존 영수증과 저장·복구 경계는 유지한다. 스카우트 DTO·칩·확인 팝업·승급 비용은 공용 재고에서 사용 1회당 1개를 소모한다. 아이콘은 기존 승급권 `77f6bf5cb7824eca90e471183794947c`다. 차원결정 2개 또는 원정대 토큰 2,000개에 시간가속기 1개를 판매하며, 토큰 스카우트권 1,000개·외형 변경권 결정 10개/토큰 5,000개·정원 확장 결정 5개가 현행 가격이다.
+
+
+리그 편성 선택 갱신: LeagueEntryUILogic.RenderSelection은 RefreshCandidateSelections로 현재 선택 캐시와 바뀐 표시 셀만 갱신한다. 일반 던전 편성의 RefreshMemberSelectionState(false)처럼 ExpeditionDispatchRosterPresenterLogic.ApplyRosterCard를 재사용하고, 클릭/초기화 시 재활용 그리드 SetTotalCount와 아바타 재적용을 하지 않는다. 전체 카드 재등록은 서버 데이터 적용과 언어 변경에 한정하며 장비 복귀 스냅샷에서는 새 데이터를 적용한다.
+
+### 날개 판매·조우 협력 출시 보류 (2026-10-06)
+
+`CASH_WING_AURORA`는 기존 `ShopProductData.enabled` 필터를 사용해 카탈로그 목록·서버 구매 조회에서 제외한다. `MonetizationCatalogLogic.ShopCosmeticProducts`·`GetShopCosmeticProducts`는 판매 보류 행도 검증·보관하고 `CharacterMetaApplicationLogic.BuildSnapshotWingCosmetics`가 이를 읽어 보유 날개 선택지를 유지한다. 보유 꾸미기·리소스·지급 ID는 유지한다. 수동 조우의 두 표시 경로는 `ManualExplorationUILogic.SetEncounterChoiceButtonsVisible`를 공유하고 `LaunchFeatureGateLogic.IsMakerOnlyVisible`로 협력만 메이커에 노출한다. `ChooseSquadEncounter`는 출시 협력 호출을 창 상태 변경 전에 종료하며 기존 전투·후퇴·서버/AI 동맹 규칙은 유지한다.
+
+탐험 표시 보완: 테마 육각 노드는 투명한 사각 여백 대신 육각형 분리축으로 발자국과 충돌 검사합니다. 채광 배경 Forest는 정적 displayOrder=0 및 PrepareActivityLandscape의 sibling index=1로 광석·대원 뒤에 유지합니다. 활동 외형 적용 콜백은 같은 활동이 아직 활성일 때 현재 걷기/작업 모션을 복원합니다. 조우 후 상대가 실제 도망에 성공하면 명령 응답의 rivalRetreated만 SupportBuildManualCommandResult로 전달하고 SupportPresentRivalRetreatNotice가 “적이 도망갔다!”를 1회 팝업으로 표시합니다. 도착 노드의 후속 활동·후퇴 목적지 공개 범위는 유지하며 알림 플래그를 Run에 저장하지 않습니다.
+
+운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. 크레딧 거절과 문서 부재가 모두 확인된 현재 요청만 해당 초기화 선출 값을 해제한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.

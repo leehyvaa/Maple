@@ -12,6 +12,7 @@ script OperatorOperationPresenterLogic extends Logic
 		if code == "LAST_SECURITY_ADMIN" then return self:O("last_security_admin") end
 		-- Effect and audit are separate. A missing audit result is not a failed reclaim.
 		if payload == nil then payload = {} end
+		if ok and payload.refreshPending == true then return self:O("saved_refresh_pending") end
 		local effect = tostring(payload.effectState or payload.state or "")
 		if ok and effect == "" and (code == "OK" or code == "" or code == nil) then return self:O("applied") end
 		local audit = tostring(payload.auditState or "")

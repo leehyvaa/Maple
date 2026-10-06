@@ -336,6 +336,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local result = runStateHandle:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		result.stopReason = applied.stopReason
+		result.rivalRetreated = applied.rivalRetreated == true
 		if replay ~= nil then
 			result.replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(replay)
 		end
@@ -761,7 +762,11 @@ script PlayerRunStateSupportLogic extends Logic
 		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
 			return { ok = true, replay = replay, applied = applied }
 		end
-		if applied.stopReason == "REPLAY" and (data.run.manual.preparedCombat == nil
+		-- Human rival fights share the placement gate; already-resolved recovery keeps its committed result.
+		local rivalPending = data.run.manual.pendingRivalBattle
+		local needsPreparation = applied.stopReason == "REPLAY"
+			or (applied.stopReason == "RIVAL_REPLAY" and (rivalPending == nil or rivalPending.resolution == nil))
+		if needsPreparation and (data.run.manual.preparedCombat == nil
 			or data.run.manual.preparedCombat.confirmed ~= true) then
 			local encounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 			if encounter.failureCode ~= nil then return { ok = false, code = encounter.failureCode } end
@@ -774,13 +779,13 @@ script PlayerRunStateSupportLogic extends Logic
 			for key, value in pairs(applied) do
 				if key ~= "run" then savedApplied[key] = _AsyncSnapshotLogic:CopyValue(value) end
 			end
-			local preview = { preparation = true, presentationKind = "MONSTER",
+			local preview = { preparation = true, presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER",
 				dungeonId = data.run.dungeonId or "", themeId = encounter.themeId or "",
 				simRuleVersion = _HeadlessCombatLogic.SimRuleVersion, cues = state.cues }
 			data.run.manual.preparedCombat = { applied = savedApplied, preview = preview, encounter = encounter,
 				rewardWindowBefore = rewardWindowBefore, rewardWindowSourceKind = rewardWindowSourceKind }
 			data.run.combat = { status = "PREPARING", winner = "" }
-			log("DE-PLACEMENT SERVER_PREPARED run=" .. data.run.runId .. " simulationStarted=false")
+			log("DE-PLACEMENT SERVER_PREPARED run=" .. data.run.runId .. " kind=" .. preview.presentationKind .. " simulationStarted=false")
 			return { ok = true, replay = preview, applied = applied }
 		end
 		local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"

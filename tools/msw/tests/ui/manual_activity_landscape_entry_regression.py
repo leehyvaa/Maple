@@ -37,6 +37,7 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
         ImageType={Simple=0}
         function DataRef(ruid) return {DataId=ruid} end
+        _UILogic={SetSiblingIndex=function(_,transform,index) transform.siblingIndex=index end}
         entities={}
         for _,node in ipairs(uiNodes) do
             local e={Name=node.name,Enable=node.enable,children={},
@@ -58,6 +59,7 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
         eventScene=part('EventRoot/Window/Forest')
         function assertScene(host,key,baseline)
             assert(host.Enable,'landscape host remains hidden')
+            if host==scene then assert(host.UITransformComponent.siblingIndex==1,'background is above the actors') end
             for _,variant in ipairs(host.Children:ToTable()) do
                 assert(variant.Enable==(variant.Name==key),'wrong variant '..variant.Name..' expected '..key)
             end
@@ -109,9 +111,11 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
             GetOre2=function() return part('ActivityRoot/Ore2') end,
             GetOre3=function() return part('ActivityRoot/Ore3') end,
             GetSealedChest=function() return part('ActivityRoot/SealedChest') end,
-            GetGatherGuardian=function() return {UITransformComponent={}} end,
-            GetGatherScout=function() return {UITransformComponent={}} end,
-            GetGatherMage=function() return {UITransformComponent={}} end,
+            GetGatherGuardian=function() return {UITransformComponent={},AvatarGUIRendererComponent={}} end,
+            GetGatherScout=function() return {UITransformComponent={},AvatarGUIRendererComponent={}} end,
+            GetGatherMage=function() return {UITransformComponent={},AvatarGUIRendererComponent={}} end,
+            SetEncounterSceneKey=function() end,SetEncounterSceneReady=function() end,
+            SetEncounterSceneElapsed=function() end,
             ClearPresentationTimers=function() end,SetActiveActivity=function() end,
             SetActivityActorsEnabled=function() end,SetActivityTimerId=function() end}
         graph.InstalledContexts={test=ctx}
@@ -135,6 +139,68 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
         assertScene(scene,'FOREST',-310)
         ''')
 
+    def test_gathering_clears_prior_rivals_and_rejects_late_preload(self):
+        self.h.load_class('ManualExplorationActivityPresenterLogic', {'ApplyGatheringSceneStart'})
+        self.h.load_class('ManualExplorationMapGraphPresenterLogic', {'SupportStartGatheringPresentation'})
+        self.h.load_class('ManualExplorationEncounterScenePresenterLogic', {'SupportPreloadRivalAppearances'})
+        self.lua.execute('''
+        local graph=_ManualExplorationMapGraphPresenterLogic
+        graph.SupportApplyPartyActivityAppearances=function() end
+        local p=_ManualExplorationActivityPresenterLogic
+        p.PlayAvatarBodyState=function() end
+        p.BuildGatheringPositions=function() return {{x=-400},{x=-200},{x=0}} end
+        _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+        MapleAvatarBodyActionState={Walk='walk'}
+        local key='old-encounter';local ready=true;local elapsed=1
+        local rivals={part('ActivityRoot/Rival1'),part('ActivityRoot/Rival2'),part('ActivityRoot/Rival3')}
+        local allies={part('ActivityRoot/Guardian'),part('ActivityRoot/Scout'),part('ActivityRoot/Mage')}
+        local slash=part('ActivityRoot/Slash');local encounter=part('EncounterRoot')
+        local timerCleared=false;local lateLoad=nil;local applied=0
+        _AvatarAppearanceUILogic={GetSessionGeneration=function() return 1 end,
+            PreloadAppearances=function(_,looks,done) lateLoad=done end,
+            Apply=function() applied=applied+1 end}
+        local ctx={GetRun=function() return {dungeonId='DUN_LOW_FOREST'} end,
+            GetSelectedDungeonId=function() return '' end,GetMapWindow=function() return part('Window') end,
+            GetActivityRoot=function() return activityRoot end,GetEventRoot=function() return part('EventRoot') end,
+            GetMiniGamePopup=function() return part('ActivityRoot/MiniGamePopup') end,
+            GetTrapNotice=function() return part('ActivityRoot/TrapNotice') end,
+            GetActivityTitle=function() return {} end,GetActivityLog=function() return {} end,
+            GetOre1=function() return part('ActivityRoot/Ore1') end,GetOre2=function() return part('ActivityRoot/Ore2') end,
+            GetOre3=function() return part('ActivityRoot/Ore3') end,
+            GetSealedChest=function() return part('ActivityRoot/SealedChest') end,
+            GetGatherGuardian=function() return allies[1] end,GetGatherScout=function() return allies[2] end,
+            GetGatherMage=function() return allies[3] end,SetActivityActorsEnabled=function()
+                for _,a in ipairs(allies) do a.Enable=true end end,
+            SetActiveActivity=function() end,SetActivityTimerId=function() end,
+            ClearPresentationTimers=function() timerCleared=true end,
+            SetEncounterSceneKey=function(v) assert(timerCleared);key=v end,
+            SetEncounterSceneReady=function(v) ready=v end,SetEncounterSceneElapsed=function(v) elapsed=v end,
+            GetEncounterSceneKey=function() return key end,GetSessionActive=function() return true end,
+            ScreenRoot={Enable=true},EncounterRoot=encounter,EncounterSlash=slash,
+            EncounterRival1=rivals[1],EncounterRival2=rivals[2],EncounterRival3=rivals[3]}
+        graph.InstalledContexts={test=ctx}
+        _ManualExplorationEncounterScenePresenterLogic.InstalledContexts={test=ctx}
+        for _,site in ipairs({'SEALED_CHEST','TREASURE_CHEST','ORE'}) do
+            key='old-encounter';ready=true;elapsed=1;timerCleared=false
+            for _,r in ipairs(rivals) do r.Enable=true end
+            slash.Enable=true;encounter.Enable=true
+            _ManualExplorationEncounterScenePresenterLogic:SupportPreloadRivalAppearances('test',rivals,{{},{},{}},key)
+            graph:SupportStartGatheringPresentation('test',{siteKind=site,miniGameKind='LOCKPICK'})
+            assert(key=='' and ready==false and elapsed==0,'old encounter still owns activity stage')
+            assert(not slash.Enable and not encounter.Enable,'encounter chrome remains visible')
+            for _,r in ipairs(rivals) do assert(not r.Enable,'stale rival visible') end
+            for _,a in ipairs(allies) do assert(a.Enable,'own actor was hidden') end
+            assert(part('ActivityRoot/SealedChest').Enable==(site~='ORE'))
+            lateLoad()
+            assert(applied==0,'late rival appearance revived previous encounter')
+            for _,r in ipairs(rivals) do assert(not r.Enable,'late rival re-enabled') end
+        end
+        local artwork=part('ActivityRoot/SealedChest/Artwork')
+        assert(artwork.SpriteGUIRendererComponent.ImageRUID.DataId=='85c313c19a4e46d2995d0a4bdb95f580')
+        assert(artwork.SpriteGUIRendererComponent.Type==0 and not artwork.SpriteGUIRendererComponent.RaycastTarget)
+        assert(not part('ActivityRoot/SealedChest/Body') and not part('ActivityRoot/SealedChest/Lid'))
+        ''')
+
     def test_squad_entry_selects_active_run_and_restores_host(self):
         self.h.load_class('ManualExplorationEncounterScenePresenterLogic', {'StartSquadApproachScene'})
         self.lua.execute('''
@@ -152,6 +218,60 @@ console.log(JSON.stringify(b.listEntities().map(e=>({name:e.name,path:e.path,ena
         scene.Enable=false
         p:StartSquadApproachScene('test',{},'encounter')
         assertScene(scene,'SNOW_FOREST',-120)
+        ''')
+
+    def test_late_costume_load_resumes_current_gathering_motion_only(self):
+        self.h.load_class('ManualExplorationMapGraphPresenterLogic', {'SupportApplyPartyActivityAppearances'})
+        self.lua.execute('''
+        local p=_ManualExplorationMapGraphPresenterLogic
+        local activity={nodeId='N1'};local active=activity;local kind='';local signature=''
+        local actors={{},{},{}};local motions={}
+        _ManualExplorationActivityPresenterLogic={
+            CollectOrderedMemberAppearances=function() return {{},{},{}} end,
+            BuildAppearanceListSignature=function() return 'new-look' end,
+            ApplyAppearancesToActors=function(_,a,looks,stale,reason,done) applied=done end}
+        _ManualExplorationPresentationCatalogLogic.GetNumber=function() return 1 end
+        MapleAvatarBodyActionState={Walk='walk'};SpriteAnimClipPlayType={Loop='loop'}
+        local ctx={GetGatherGuardian=function() return actors[1] end,
+            GetGatherScout=function() return actors[2] end,GetGatherMage=function() return actors[3] end,
+            GetPlayerParty=function() return {} end,GetPartyActorAppearanceSig=function() return signature end,
+            SetPartyActorAppearanceSig=function(v) signature=v end,GetActiveActivity=function() return active end,
+            GetActivityRoot=function() return {Enable=true} end,GetMiniGameKind=function() return kind end,
+            PlayAvatarBodyState=function(a) table.insert(motions,'walk') end,
+            PlayAvatarCustomAction=function(a,core,parts,loop) assert(core==parts and loop=='loop');table.insert(motions,core) end}
+        p.InstalledContexts={test=ctx}
+        p:SupportApplyPartyActivityAppearances('test','GATHER_START')
+        kind='MINING';applied()
+        assert(#motions==3 and motions[1]=='swingO1' and motions[3]=='swingT1')
+        signature='';motions={};kind=''
+        p:SupportApplyPartyActivityAppearances('test','GATHER_START');applied()
+        assert(#motions==3 and motions[1]=='walk')
+        signature='';motions={}
+        p:SupportApplyPartyActivityAppearances('test','GATHER_START')
+        active={nodeId='N2'};applied()
+        assert(#motions==0,'stale activity re-started a mining pose')
+        ''')
+
+    def test_walk_faces_destination_then_mining_faces_ore(self):
+        self.h.load_class('ManualExplorationActivityPresenterLogic', {'ApplyGatheringFrame'})
+        self.lua.execute('''
+        local p=_ManualExplorationActivityPresenterLogic
+        p.BuildGatheringPositions=function(_,a,progress)
+            return {{x=-700+340*progress},{x=-520+570*progress},{x=-340+820*progress}} end
+        local actors={part('ActivityRoot/Guardian'),part('ActivityRoot/Scout'),part('ActivityRoot/Mage')}
+        local view={guardian=actors[1],scout=actors[2],mage=actors[3],ore1=part('ActivityRoot/Ore1')}
+        p:ApplyGatheringFrame({}, {progress=0}, view)
+        p:ApplyGatheringFrame({}, {progress=.5}, view)
+        for _,actor in ipairs(actors) do
+            assert(actor.AvatarGUIRendererComponent.FlipX==true,'walking away from destination')
+        end
+        p:ApplyGatheringFrame({}, {progress=1}, view)
+        for index,actor in ipairs(actors) do
+            local ore=part('ActivityRoot/Ore'..index)
+            assert(actor.AvatarGUIRendererComponent.FlipX==false,'mining away from ore')
+            assert(actor.UITransformComponent.anchoredPosition.x>ore.UITransformComponent.anchoredPosition.x)
+            assert(actor.UITransformComponent.anchoredPosition.y==ore.UITransformComponent.anchoredPosition.y)
+        end
         ''')
 
     def test_event_after_altar_reselects_theme(self):

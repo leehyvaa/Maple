@@ -723,7 +723,7 @@ class FootprintContractRegression(unittest.TestCase):
             local run,viewer=publishedManual,publishedViewer
             local positions=p:FootprintPositions(run,'N1','N2')
             assert(#positions>0 and run.graph.nodeLayout.schemaVersion==1)
-            for _,pos in ipairs(positions) do assert(pos.x>0 and pos.x<240 and math.abs(math.abs(pos.y)-20)<0.001) end
+            for _,pos in ipairs(positions) do assert(pos.x>0 and pos.x<240 and math.abs(pos.y)<0.001) end
             p:RenderFootprints(run,viewer,{{nodeId='N1',fromNodeId='N1',toNodeId='N2',
                 tier='EXACT_AGE_AND_DIRECTION',freshness='RECENT',noticeId='published',isOwn=false}})
             assert(p.Markers['EDGE_N1:N2_1']~=nil)
@@ -1043,7 +1043,7 @@ class FootprintContractRegression(unittest.TestCase):
             local first=p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.anchoredPosition
             local nextStep=p.Markers['EDGE_N1:N2_2'].entity.UITransformComponent.anchoredPosition
             local delta=nextStep-first
-            assert(math.sqrt(delta.x*delta.x+delta.y*delta.y)>=30)
+            assert(math.sqrt(delta.x*delta.x+delta.y*delta.y)>=30-0.000001)
             assert(first.x>46+math.sqrt(0.5)*28 or first.y>44+math.sqrt(0.5)*28)
             run.graph.edgeOrder={}
             renderProjected(run,viewer)

@@ -133,6 +133,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			and self:ApplyEncounterRetreat(run, other,
 				other.partyId == party.pendingEncounter.entrantPartyId, party.lastNodeId or "") then
 			party.pendingEncounter = { kind = "NONE" }
+			self:SupportRecordRivalRetreat(run, party)
 			log("DE-GDD10 UNILATERAL_RETREAT hiddenFrom=" .. party.partyId .. " retreating=" .. other.partyId)
 			if postStop == "NODE_DEFERRED" then
 				party.deferredNodeFunction = false
@@ -209,9 +210,19 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if rivalChoice == "RETREAT" and self:ApplyEncounterRetreat(run, other,
 			other.partyId == pending.entrantPartyId, party.lastNodeId or "") then
 			party.pendingEncounter = { kind = "NONE" }
+			self:SupportRecordRivalRetreat(run, party)
 			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
 		return "SQUAD_ENCOUNTER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportRecordRivalRetreat(table run, table party)
+		-- Publishes only the escape outcome; the hidden rival location and route stay private.
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+			run.rivalRetreated = true
+			log("DE-MANUAL RIVAL_RETREAT_NOTICE_READY party=" .. tostring(party.partyId))
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -257,6 +268,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			if retreatMobility > pursuitMobility and self:ApplyEncounterRetreat(run, other,
 				other.partyId == pending.entrantPartyId, party.lastNodeId or "") then
 				party.pendingEncounter = { kind = "NONE" }
+				self:SupportRecordRivalRetreat(run, party)
 				return self:SupportResolvePostEncounterArrival(run, party, postStop)
 			end
 			started = self:StartRivalBattle(run, party, other, false)

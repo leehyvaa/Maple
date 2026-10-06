@@ -80,7 +80,7 @@ Maker Play 홈의 **배경 시연**에서 5변형×광맥/이벤트 구성을 �
 
 `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.SCENE_<variant>.<slot>` 35키를 함께 수정한다. variant는 FOREST/LAVA/CANYON/SNOW_FOREST/RUINS의 5개이며 PC/mobile은 같은 sprite를 쓴다. SNOW/GLACIER는 광맥·소대·이벤트 모두 SNOW_FOREST를 사용하고 UNDERWATER는 CANYON으로 표시한다. 설원 B는 제거했다. 지도·배치 전투의 MAP_BACKDROP와 독립이다. 채광·소대 접근·일반 이벤트 진입은 현재 Run의 dungeonId를 우선해 장면을 다시 선택한다. 미니게임 테스트도 서버 미리보기 theme에 같은 장면을 사용하며 종료 시 이전 배경·발판 상태를 복원한다. 채광 타이밍 화면은 MiniGamePopup의 불투명 그림·GameWell을 숨겨 이 장면을 배경으로 노출한다. 다른 미니게임의 창은 런타임에서 복원하며 patchMiningBackdrop이 재생성 기본값을 유지한다.
 
-배치는 `tools/msw/builders/patch_manual_activity_landscapes.cjs`가 소유한다. 숲·용암·설원 A의 기존 이미지·좌표·크기를 유지하고 설원 B를 시연 탭·실제 장면·카탈로그에서 제거했다. SNOW/GLACIER는 광맥·소대 접근·일반 이벤트 모두 SNOW_FOREST를 선택한다. 협곡은 양쪽 황갈색 암벽 사이의 하늘 공간과 오른쪽 목재 계단·밧줄·해골로 구성한다. 유적은 중앙 회녹색 성채의 전면·탑·층별 돌 띠, 양옆 바위 돌출부, 왼쪽 돌계단·목재 지지대, 오른쪽 아치로 구성한다. 협곡·유적의 8열×4줄 돌무더기 바닥을 제거하고 평평한 윗면 SURFACE 12개와 연속 암반 FLOOR 11개로 교체했다. 암반의 투명 측면은 개별 마스크로 잘라 접합부의 빈틈을 없애고 반전 경계를 맞춘다. 실제 원본 sprite는 투명 마스크 아래 Artwork이며 ApplyLandscapeSprite가 Ground 자식 이름의 슬롯을 읽어 FLOOR/SURFACE를 각각 조회한다. 지면은 장식보다 앞에서 그리며 광맥 y=-310·소대 y=-120과 이벤트/제단 숨김·복원 규칙을 유지한다. 발판은 UI 장식이며 물리 Foothold가 아니다. 이벤트 일러스트는 742×495 영역 안에 400×250으로 표시한다. RUID별 출처·현재 검증 범위는 `Docs/plan/Battle_Mining_Background_RUID_Catalog_20261005.md`를 따른다.
+배치는 `tools/msw/builders/patch_manual_activity_landscapes.cjs`가 소유한다. 숲·용암·설원 A의 기존 이미지·좌표·크기를 유지하고 설원 B를 시연 탭·실제 장면·카탈로그에서 제거했다. SNOW/GLACIER는 광맥·소대 접근·일반 이벤트 모두 SNOW_FOREST를 선택한다. 협곡은 양쪽 황갈색 암벽 사이의 하늘 공간과 오른쪽 목재 계단·밧줄·해골로 구성한다. 유적은 중앙 회녹색 성채의 전면·탑·층별 돌 띠, 양옆 바위 돌출부, 왼쪽 돌계단·목재 지지대, 오른쪽 아치로 구성한다. 협곡·유적의 8열×4줄 돌무더기 바닥을 제거하고 평평한 윗면 SURFACE 12개와 연속 암반 FLOOR 11개로 교체했다. 암반의 투명 측면은 개별 마스크로 잘라 접합부의 빈틈을 없애고 반전 경계를 맞춘다. 실제 원본 sprite는 투명 마스크 아래 Artwork이며 ApplyLandscapeSprite가 Ground 자식 이름의 슬롯을 읽어 FLOOR/SURFACE를 각각 조회한다. 지면은 장식보다 앞에서 그리며 광맥 y=-310·소대 y=-120과 이벤트/제단 숨김·복원 규칙을 유지한다. 발판은 UI 장식이며 물리 Foothold가 아니다. 이벤트 일러스트는 왼쪽 742×495 영역 전체를 채우며 중앙 (-276,-75)에 표시한다. RUID별 출처·현재 검증 범위는 `Docs/plan/Battle_Mining_Background_RUID_Catalog_20261005.md`를 따른다.
 
 ## 수동 탐험 반복 배경 (2026-10-01)
 
@@ -246,7 +246,7 @@ Maker Play 홈의 **배경 시연**에서 5변형×광맥/이벤트 구성을 �
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 이미 획득한 스킬 목록으로 이관하고 이후 승급은 차수별 독립 추첨한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
-- 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `dfed2717bb6944e880a4c982925f3c8b`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+- 탐험 발자국(속이 채워진 투명 이미지, D3vBO 그룹): `Assets/UI/Exploration/footprints.png`, 등록 RUID `e4aa3b7736c741fc851b058cc88248e2`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
 - 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 발자국 크기·반투명 받침만 갱신할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --appearance-only`를 사용합니다. 받침은 기존 9-slice RUID `2860136c06ab075439721c027de365af`를 사용하며 `FootprintLayer/BackdropLayer/Template`(24×32, 남색, 알파 0.78, raycast=false)에서 복제합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
 
 - 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
@@ -455,3 +455,14 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 리그 등급 배지(2026-10-06): Docs/Assets/HomeBlueSoftVolumeAssets.json의 icon-league-bronze/silver/gold/platinum/diamond 5종은 그룹 D3vBO 투명 PNG다. 원본과 생성 프롬프트는 SourceAssets/redesign/ui-parts-v1/assets/icons/icon-league-<tier>.png 및 같은 이름의 -prompt.txt에 보관한다. node tools/msw/builders/patch_home_league_tier_badges.cjs는 현재 메인화면을 유지하면서 LeaguePanel/TierBadge와 제목 왼쪽 여백만 적용한다. 기본 본부·리그 패널·HOME 테마 빌더에서도 같은 함수를 호출한다. 배지는 56×56, Simple/AspectOnly, Bilinear/Clamp, RaycastTarget=false이며 서버 tierId로 표시할 등급을 선택한다.
 
 운영자 개인 우편 선택 그리드는 기존 GrowthItem 아이콘·스킬석 바탕/스킬 삽입 아이콘·EquipmentVisualData 장비 아이콘과 `UI.RESOURCE.ENERGY`를 재사용한다. `patch_operator_mail_asset_grid.cjs`가 14열 가상 그리드와 선택 품목 아이콘을 작성한다.
+
+
+에너지 충전창 아이콘: patch_energy_purchase_blue_sky.cjs의 RateRow와 Summary는 본부의 기존 차원결정 HUD·에너지 아이콘 RUID를 재사용한다. 새 이미지 등록은 없다. Simple·AspectOnly·RaycastTarget=false로 표시하며 DescText/GainText 숫자 바인딩도 같은 UIBuilder 쓰기에서 주입한다. 리그 선택은 일반 던전의 기존 UI.DISPATCH_ROSTER_CARD.AVAILABLE/SELECTED 파츠와 공용 대원 카드 표시기를 그대로 재사용한다.
+
+오로라 날개 판매 보류(2026-10-06): `CASH_WING_AURORA`는 `enabled=false`로 카드·구매 확인 진입에서 제외하지만 `UI.SHOP.WING_AURORA_ANGEL`과 실제 착용 리소스는 보존한다.
+
+공용 조사 보물상자: 공식 Sprite `85c313c19a4e46d2995d0a4bdb95f580`(원본 140×104, 나무·금속·잠금장치)을 5개 테마에서 재사용합니다. `patch_manual_activity_landscapes.cjs`의 `patchSealedChestArtwork`가 SealedChest/Artwork를 작성하며 전체 빌더도 같은 함수를 사용합니다. Simple·AspectOnly·RaycastTarget=false, 252×187.2, 하단 중앙 정렬입니다. 새 리소스 업로드는 없습니다.
+
+### 본부 문의하기 아이콘 (2026-10-06)
+
+만년필로 편지지에 글을 쓰는 문의 아이콘은 `Assets/UI/Support/contact-writing.png`와 같은 폴더의 `contact-writing.json`에 보관한다. 그룹 D3vBO 등록 RUID는 `6658594c498f4770ab58171772009d8f`다. `tools/msw/builders/lib/home_support_button.cjs`가 `SupportButton/ThemeIcon`에 적용하며 위쪽 챔피언십 버튼의 크기·가로 정렬을 참조한다. 기존 문의 버튼 UUID·문의 전송 경로·저장 데이터는 변경하지 않는다.
