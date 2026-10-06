@@ -84,6 +84,7 @@ script RecruitRevealUILogic extends Logic
 		self.Active = nil
 		self.LastBands = nil
 		_AudioCueLogic:StopLoop("recruit-reveal")
+		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
 		_RecruitArrivalPresentationLogic:ResetSession()
 		_RecruitRevealContentPresenterLogic:ResetSession()
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
@@ -441,10 +442,9 @@ script RecruitRevealUILogic extends Logic
 		self:SetGroupAlpha(self.Reveal, 1)
 		self.Skip.Enable = false
 		self.Stamp.UITransformComponent.ZRotation = -12
-		self:ApplyReveal(active, 0)
 		_AudioCueLogic:StopLoop("recruit-reveal")
-		_AudioCueLogic:Play("RECRUIT_BURST")
-		if active.style.shimmer then _AudioCueLogic:Play("RECRUIT_SHIMMER") end
+		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
+		self:ApplyReveal(active, 0)
 		-- The hero band's screen jolts a second time as the light bursts out of a torn envelope.
 		if active.style.aftershock and not skipped then
 			_ScreenShakePresenterLogic:PlayLocalGated(self.ScreenRoot, active.style.shake)
@@ -514,7 +514,10 @@ script RecruitRevealUILogic extends Logic
 		transform.anchoredPosition = Vector2(-120 - 330 * move + jolt, -40 + 50 * move)
 		transform.UIScale = Vector3(0.55 + 0.37 * move, 0.06 + 0.86 * unfold, 1)
 		self:SetGroupAlpha(self.Contract, math.min(1, t / 0.12))
-		if self:Once(active, "unfold") then _AudioCueLogic:Play("RECRUIT_PAPER_UNFOLD") end
+		if t > 0 and self:Once(active, "fanfare") then
+			_AudioCueLogic:Play("RECRUIT_BURST")
+			self:Trace("FANFARE serial=" .. tostring(active.serial) .. " cue=RECRUIT_BURST")
+		end
 		self:SetGroupAlpha(self.Lines, math.max(0, math.min(1, (t - 0.42) / 0.25)))
 		local ribbon = math.max(0, math.min(1, (t - 0.5) / 0.3))
 		self:SetScale(self.Ribbon, 1.5 - 0.5 * ease:Ease("OUT_BACK", ribbon))
@@ -537,7 +540,6 @@ script RecruitRevealUILogic extends Logic
 			local full = presenter:RenderRating(self.Rating, active.ability * filled, active.potential * room, filled >= 1)
 			if full > (active.starsShown or 0) then
 				active.starsShown = full
-				_AudioCueLogic:Play("RECRUIT_STAR_POP")
 			end
 		end
 		local grow = math.max(0, math.min(1, (t - 0.9) / 0.7))
@@ -553,16 +555,12 @@ script RecruitRevealUILogic extends Logic
 		local ease = _UIMotionRunnerSupportLogic
 		local sign = math.max(0, math.min(1, (t - 0.7) / 0.6))
 		self:SetFill(self.Signature, ease:Ease("IN_OUT_CUBIC", sign))
-		if sign > 0 and self:Once(active, "sign") then _AudioCueLogic:Play("RECRUIT_SIGN") end
-		if sign >= 1 and self:Once(active, "signEnd") then _AudioCueLogic:StopGroups({ RECRUIT_SIGN = true }) end
 		local slam = math.max(0, math.min(1, (t - 1.4) / 0.15))
 		self:SetScale(self.Stamp, 2.6 - 1.6 * ease:Ease("IN_QUAD", slam))
 		self:SetGroupAlpha(self.Stamp, slam)
 		if slam >= 1 and self:Once(active, "stamp") then
-			_AudioCueLogic:Play("RECRUIT_STAMP")
 			active.stampAt = active.clock
 		end
-		if t >= 1.85 and active.style.fanfare and self:Once(active, "fanfare") then _AudioCueLogic:Play("UI_REWARD_FANFARE") end
 		local ready = math.max(0, math.min(1, (t - 2.05) / 0.2))
 		self.Confirm.Enable = ready > 0
 		self:SetGroupAlpha(self.Confirm, ready)
@@ -572,12 +570,11 @@ script RecruitRevealUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void JumpToSettled(table active)
-		-- Lands on the finished contract without replaying any of its one-shot sounds.
+		-- Lands on the finished contract; the reveal fanfare plays once if the card has not appeared yet.
 		-- A tap or Back that already settled (or closed) the contract mid-skip wins; never rewind it.
 		if active.phase == "SETTLED" or active.phase == "CLOSING" then return end
-		for _, key in ipairs({ "unfold", "sign", "signEnd", "stamp", "fanfare" }) do active.cues[key] = true end
+		active.cues.stamp = true
 		active.starsShown = 5
-		_AudioCueLogic:StopGroups({ RECRUIT_SIGN = true })
 		_AudioCueLogic:StopLoop("recruit-reveal")
 		self.Intro.Enable = false
 		active.fxStart = math.min(active.fxStart or active.clock, active.clock - 0.6)
@@ -640,7 +637,7 @@ script RecruitRevealUILogic extends Logic
 		local active = self.Active
 		self.Active = nil
 		_AudioCueLogic:StopLoop("recruit-reveal")
-		_AudioCueLogic:StopGroups({ RECRUIT_SIGN = true })
+		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
 		if isvalid(self.Avatar) then self.Avatar.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		self:SetScale(self.Reveal, 1)
@@ -703,6 +700,7 @@ script RecruitRevealUILogic extends Logic
 		end
 		self.Connections = {}
 		_AudioCueLogic:StopLoop("recruit-reveal")
+		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
 		self.Active = nil
 		self.Queue = {}
 	end

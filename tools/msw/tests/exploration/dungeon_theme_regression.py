@@ -52,7 +52,7 @@ class DungeonThemes(unittest.TestCase):
             _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {GetRun=function() return {dungeonId='DUN_MID_LAVA'} end} end}
             nodes={}
             function entity(id)
-                return {Id=id,Enable=true,SpriteGUIRendererComponent={ImageRUID='original',
+                return {Id=id,Enable=true,Children={ToTable=function() return {} end},GetChildByName=function() return nil end,SpriteGUIRendererComponent={ImageRUID='original',
                     Type=1,PreserveSprite=0,Color={r=.2,g=.3,b=.4,a=1}}}
             end
             _PlacementCombatPresenterLogic={Find=function(_,path)
@@ -114,12 +114,33 @@ class DungeonThemes(unittest.TestCase):
 
     def test_manual_scenes_switch_and_unknown_clears_art(self):
         self.h.lua.execute('''
-            local backdrop,badge,activity,event=entity('back'),entity('badge'),entity('activity'),entity('event')
+            local backdrop,badge=entity('back'),entity('badge')
+            local function landscape(id)
+                local root=entity(id); local list,children={},{}
+                for _,name in ipairs({'FOREST','LAVA','SNOW_FOREST','RUINS','CANYON'}) do
+                    local child=entity(name);child.Name=name
+                    table.insert(list,child);children[name]=child
+                end
+                root.Children={ToTable=function() return list end}
+                root.GetChildByName=function(_,name) return children[name] end
+                return root
+            end
+            local activity,event=landscape('activity'),landscape('event')
             for _,id in ipairs({'FOREST','LAVA','SNOW','RUINS','UNDERWATER','UNKNOWN'}) do
                 local theme=_ManualExplorationMapViewPolicyLogic:BuildTheme('DUN_TOP_'..id)
                 _ManualExplorationMapPresenterLogic:ApplyTheme(theme,backdrop,badge,{},activity,event)
                 local expected=theme.backdropRuid~='' and theme.backdropRuid or '2860136c06ab075439721c027de365af'
-                for _,e in ipairs({backdrop,activity,event}) do assert(e.SpriteGUIRendererComponent.ImageRUID==expected) end
+                assert(backdrop.SpriteGUIRendererComponent.ImageRUID==expected)
+                local variant=({SNOW='SNOW_FOREST',UNDERWATER='CANYON',UNKNOWN='FOREST'})[id] or id
+                for _,root in ipairs({activity,event}) do
+                    local active=0
+                    for _,child in ipairs(root.Children:ToTable()) do
+                        if child.Enable then active=active+1;assert(child.Name==variant) end
+                    end
+                    assert(active==1,'exactly one landscape owns each scene')
+                    assert(root.SpriteGUIRendererComponent.ImageRUID=='original',
+                        'activity landscapes must not inherit the map backdrop image')
+                end
             end
             assert(backdrop.SpriteGUIRendererComponent.PreserveSprite==PreserveSpriteType.None)
         ''')
@@ -128,10 +149,13 @@ class DungeonThemes(unittest.TestCase):
         self.h.lua.execute('''
             for _,grade in ipairs({'LOW','MID','UP','TOP'}) do
                 for suffix,ruid in pairs({FOREST='cd4c79afc9174f04bd8c54215ce5ccc6',
-                    LAVA='6b9700273e284db8ae6896caf2490288',
-                    VOLCANO='6b9700273e284db8ae6896caf2490288',
-                    UNDERWATER='f6cc23f540b04d9c94944b942805f784',
-                    CANYON='f6cc23f540b04d9c94944b942805f784'}) do
+                    LAVA='839b97f3e817445d8daaa51b9801ec22',
+                    VOLCANO='839b97f3e817445d8daaa51b9801ec22',
+                    UNDERWATER='becc6a6b19f04bfd9950a498b9da2fc0',
+                    CANYON='becc6a6b19f04bfd9950a498b9da2fc0',
+                    SNOW='731ff485aa6b4b079296b20b803cb078',
+                    GLACIER='731ff485aa6b4b079296b20b803cb078',
+                    RUINS='f39f5781cc044b2f9c0faa50b0f05a0c'}) do
                     local id='DUN_'..grade..'_'..suffix
                     local data=replay(id)
                     data.preparation=true
@@ -141,17 +165,12 @@ class DungeonThemes(unittest.TestCase):
                     p:ApplyCombat(data)
                     assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==ruid)
                 end
-                for _,suffix in ipairs({'SNOW','RUINS'}) do
-                    local id='DUN_'..grade..'_'..suffix
-                    p:ApplyCombat(replay(id))
-                    assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==a:FindRuid('DUNGEON',id,'MAP_BACKDROP'))
-                end
             end
         ''')
 
     def test_combat_boss_lighting_keeps_map_art_and_light_panels(self):
         self.h.lua.execute('''
-            local expected=a:FindRuid('DUNGEON','DUN_TOP_RUINS','MAP_BACKDROP')
+            local expected=a:FindRuid('DUNGEON','DUN_TOP_RUINS','COMBAT_BACKDROP')
             for suffix,palette in pairs({forest='LOTUS',snow='DAMIEN',lava='LUCID',ruins='WILL'}) do
                 local data=replay('DUN_TOP_RUINS','boss_dimensional_'..suffix)
                 p:ApplyCombat(data)

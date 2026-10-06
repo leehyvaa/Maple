@@ -6,6 +6,15 @@ const SKIN = '2860136c06ab075439721c027de365af';
 const GAUGE = 'f0911af597259044aa624a11332c0595';
 const C = { ink:'#111D24', deep:'#091219', plate:'#203139', line:'#415258', gold:'#C7A267', cream:'#F7E7C5', muted:'#AEBEC0', teal:'#71DDCC', cyan:'#87DAF6', warning:'#FFB66B', danger:'#EF806F' };
 
+function patchMiningBackdrop(b) {
+  // Mining's authored default exposes ActivityRoot/Forest. Runtime restores the window for other games.
+  const sprite = b.getComponent(BASE, 'MOD.Core.SpriteGUIRendererComponent');
+  b.patchComponent(BASE, 'MOD.Core.SpriteGUIRendererComponent', { Color: { ...sprite.Color, a: 0 } });
+  for (const name of ['GameWell','WellEdge','OuterFrame','InnerFrame','Rivet1','Rivet2','Rivet3','Rivet4'])
+    b.patch(`${BASE}/${name}`, { enable: false });
+  return b;
+}
+
 function patchMinigames(b) {
   const p = name => name ? `${BASE}/${name}` : BASE;
   function layer(path, order) { b.patch(path, {display_order:order}); }
@@ -199,10 +208,11 @@ function patchMinigames(b) {
   label('ArrowPanel/Hint','경고선을 확인하고 빈 공간으로 이동하세요.',[0,-172],[900,44],23,C.muted);
 
   require('./patch_manual_exploration_entity_budget.cjs').apply(b);
+  patchMiningBackdrop(b);
   return b;
 }
 
-module.exports={patchMinigames};
+module.exports={patchMinigames,patchMiningBackdrop};
 if(require.main===module) {
   const file='ui/ManualExplorationUI.ui';
   const b=UIBuilder.read(file);
