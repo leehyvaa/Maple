@@ -59,10 +59,13 @@ def starter_initial(host) -> dict:
 class ProbeHost(AttritionHost):
     """AttritionHost whose member() applies controlled per-character modifications."""
 
-    def __init__(self, root):
+    def __init__(self, root, overrides=None):
         from .dungeon_combat_bench import DungeonBenchHost
         bootstrap = DungeonBenchHost(Path(root))
         super().__init__(Path(root), starter_initial(bootstrap))
+        # In-memory candidate cells ({dataset: {key: {column: value}}}); Lua catalogs load lazily after this.
+        self.cell_overrides = overrides or {}
+        self.datasets = {}
         self.mods: dict[str, dict] = {}
 
     def weapon(self, family, level):
@@ -74,7 +77,11 @@ class ProbeHost(AttritionHost):
         mod = self.mods.get(character_id) or {}
         build = copy.deepcopy(build)
         level = next(int(r["level"]) for r in self.equipment if r["templateId"] == build["equipment"]["weapon"])
-        # Weapon family follows the unmodified stats so a +D probe never swaps the weapon.
+        if mod.get("swap"):
+            # Same character as the other weapon family: exchange str and int values.
+            stats = build["character"]["stats"]
+            stats["str"], stats["int"] = stats["int"], stats["str"]
+        # Weapon family follows the stats before +D probes so a probe never swaps the weapon.
         family = weapon_family(build["character"]["stats"])
         build["equipment"]["weapon"] = self.weapon(family, level)
         if mod:
@@ -141,8 +148,8 @@ def boss_damage(host, squad, dungeon_id, seeds):
 _HOST = {}
 
 
-def _init(root):
-    _HOST["host"] = ProbeHost(root)
+def _init(root, overrides=None):
+    _HOST["host"] = ProbeHost(root, overrides)
 
 
 def _measure(task):
@@ -192,6 +199,46 @@ def plan_pve(host, dungeons, delta, seeds, cap, boss, stats=PROBE_STATS):
                     tasks.append(common | {"id": f"{dungeon_id}|{cid}|{slot}-1", "mods": {cid: {"gear": {slot: level - 1}}},
                                            "yard": {"slot": slot, "from": level, "to": level - 1}})
     return contexts, tasks
+
+
+def plan_parity(host, dungeons, seeds, cap, boss):
+    """Each member once as the other weapon family (str<->int swapped) against the unchanged squad."""
+    contexts, tasks = [], []
+    for dungeon_id in dungeons:
+        d = host.dungeon_rows[dungeon_id]
+        state, power = party_for(host, dungeon_id.split("_")[1], d["recommended_power"])
+        squad = host.build_squad(state)
+        contexts.append({"dungeon": dungeon_id, "recommended": d["recommended_power"], "party_power": power,
+                         "state": state, "members": {m["characterId"]: {"stats": m["stats"], "power": m["power"],
+                         "maxHp": m["maxHp"], "attack": m["attack"], "magic": m["magic"]} for m in squad}})
+        common = {"dungeon": dungeon_id, "state": state, "seeds": seeds, "seed_start": 1, "cap": cap, "boss": boss}
+        tasks.append(common | {"id": f"{dungeon_id}|base", "mods": {}})
+        for m in squad:
+            tasks.append(common | {"id": f"{dungeon_id}|{m['characterId']}|swap", "mods": {m["characterId"]: {"swap": True}}})
+    return contexts, tasks
+
+
+def summarize_parity(contexts, results):
+    by_id = {r["id"]: r for r in results}
+    rows = []
+    for ctx in contexts:
+        did = ctx["dungeon"]
+        base = by_id[f"{did}|base"]
+        ctx["base_attrition"] = st.mean(base["attrition"])
+        if "boss" in base:
+            ctx["base_boss"] = st.mean(base["boss"])
+        for cid, m in ctx["members"].items():
+            r = by_id[f"{did}|{cid}|swap"]
+            magic_now = m["stats"]["int"] > m["stats"]["str"]
+            diff, se = paired(base["attrition"], r["attrition"])
+            row = {"dungeon": did, "character": cid, "base_weapon": "staff" if magic_now else "sword",
+                   "swap_minus_base": diff, "se": se, "swap_member": r["member"][cid]}
+            if "boss" in base:
+                row["boss_swap_minus_base"], row["boss_se"] = paired(base["boss"], r["boss"])
+            # Positive = staff version is stronger for this member.
+            row["staff_minus_sword"] = -diff if magic_now else diff
+            rows.append(row)
+    return rows
 
 
 def display_score(host, slot, level):
@@ -285,23 +332,43 @@ def main(argv=None):
     parser.add_argument("--stats", default=",".join(PROBE_STATS))
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--skip-pvp", action="store_true")
+    parser.add_argument("--parity", action="store_true", help="staff vs sword version of each member")
+    parser.add_argument("--overrides", default="", help="JSON {dataset: {key: {column: value}}} in-memory cells")
     parser.add_argument("--pvp-seeds", type=int, default=60)
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    host = ProbeHost(ROOT)
+    overrides = json.loads(args.overrides) if args.overrides else None
+    host = ProbeHost(ROOT, overrides)
     stat_score = int(host.call("SkillGrowthRuleCatalogLogic", "GetPowerScore", "STAT_POINT", "ANY"))
     dungeons = [d for d in args.dungeons.split(",") if d]
-    contexts, tasks = plan_pve(host, dungeons, args.delta, args.seeds, args.cap, args.boss,
-                               tuple(x for x in args.stats.split(",") if x))
+    if args.parity:
+        contexts, tasks = plan_parity(host, dungeons, args.seeds, args.cap, args.boss)
+    else:
+        contexts, tasks = plan_pve(host, dungeons, args.delta, args.seeds, args.cap, args.boss,
+                                   tuple(x for x in args.stats.split(",") if x))
     print(f"PvE tasks {len(tasks)}", flush=True)
     results = []
-    with ProcessPoolExecutor(args.workers, initializer=_init, initargs=(str(ROOT),)) as pool:
+    with ProcessPoolExecutor(args.workers, initializer=_init, initargs=(str(ROOT), overrides)) as pool:
         for i, r in enumerate(pool.map(_measure, tasks)):
             results.append(r)
             if i % 10 == 0:
                 print(f"  {i+1}/{len(tasks)} {time.monotonic()-started:.0f}s", flush=True)
+        if args.parity:
+            parity = summarize_parity(contexts, results)
+            report = {"overrides": overrides or {}, "seeds": args.seeds, "contexts": contexts, "parity": parity,
+                      "elapsed_sec": round(time.monotonic() - started)}
+            (out / "parity.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+            for ctx in contexts:
+                print(f"== {ctx['dungeon']} base attrition {ctx['base_attrition']:.2f} boss {ctx.get('base_boss', float('nan')):.2f}")
+                for row in parity:
+                    if row["dungeon"] == ctx["dungeon"]:
+                        sm = row["swap_member"]
+                        print(f"   {row['character']:<14} now {row['base_weapon']:<5} staff-sword={row['staff_minus_sword']:+.3f}±{row['se']:.3f}"
+                              + (f" boss {row['boss_swap_minus_base']:+.3f}" if 'boss_swap_minus_base' in row else "")
+                              + f"  swapped hp={sm['maxHp']} atk={sm['attack']} mag={sm['magic']}")
+            return 0
         summary = summarize_pve(host, contexts, tasks, results, args.delta, stat_score)
         pvp = []
         if not args.skip_pvp:

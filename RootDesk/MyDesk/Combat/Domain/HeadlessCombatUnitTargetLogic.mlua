@@ -550,6 +550,10 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			rangeCells = 1 + math.max(0, math.floor(equipment.rangeBonusCells or 0)),
 			hp = math.max(entryMinHp, math.min(maxHp, startingHp)), maxHp = maxHp,
 			attack = combatStats.attack, magic = combatStats.magic, intStat = combatStats.intStat,
+			-- Every character skill uses the held weapon's damage type; agility hastes basic attacks.
+			weaponDamageType = basicMagical and "MAGICAL" or "PHYSICAL",
+			statAttackSpeedBp = math.min(_CombatRuntimeCatalogLogic:GetInteger("AGI_ATTACK_SPEED_CAP_BP"),
+				math.max(0, (stats.agi or 0) * _CombatRuntimeCatalogLogic:GetInteger("AGI_ATTACK_SPEED_PER_POINT_BP"))),
 			stats = stats, modifiers = snapshot.modifiers or {},
 			ambushCombat = snapshot.ambushCombat == true,
 			dungeonTheme = encounter.themeId or "",
