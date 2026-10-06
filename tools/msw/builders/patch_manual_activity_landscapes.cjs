@@ -135,6 +135,7 @@ function patchManualActivityLandscapes(b) {
   b.patch("ScreenRoot/EventRoot/Window/StageFrame", { display_order: 5 });
   b.patchComponent("ScreenRoot/ActivityRoot/Shade", "MOD.Core.SpriteGUIRendererComponent",
     { Color: { r: 0, g: 0, b: 0, a: 0.12 } });
+  require('./patch_exploration_minigames_ui.cjs').patchMiningBackdrop(b);
   return b;
 }
 

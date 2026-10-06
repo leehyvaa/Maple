@@ -131,10 +131,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 GetAuthoredNodePosition(table manual, string nodeId)
-		-- Preserves the authored graph spacing used by the develop baseline.
+		-- Preserves authored spacing; scalar layout metadata is not a node position.
 		local layout = manual ~= nil and manual.graph ~= nil and manual.graph.nodeLayout or nil
 		local node = layout ~= nil and layout[nodeId] or nil
-		return node ~= nil and Vector2(node.x or 0, node.y or 0) or Vector2(0, 0)
+		return type(node) == "table" and Vector2(node.x or 0, node.y or 0) or Vector2(0, 0)
 	end
 
 	@ExecSpace("ClientOnly")

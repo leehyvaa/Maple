@@ -74,6 +74,7 @@ local dto = _ManualExplorationMapViewPolicyLogic:BuildTheme("DUN_LOW_FOREST")
 presenter:ApplyTheme(dto, view.ThemeBackdrop, view.ThemeBadge, view.ThemeBadgeText,
     view.ActivityForest, view.EventForest)
 local gatheringView = {mapWindow=view:GetMapWindow(), activityRoot=view.ActivityRoot,
+    dungeonId="DUN_LOW_FOREST",
     eventRoot=view.EventRoot, miniGamePopup=view.MiniGamePopup, trapNotice=view.TrapNotice,
     titleText=view.ActivityTitle, logText=view.ActivityLog, ore1=view.Ore1, ore2=view.Ore2,
     ore3=view.Ore3, sealedChest=view.SealedChest, guardian=view.GatherGuardian,
@@ -88,6 +89,13 @@ presenter:AlignActivityGround(view.ActivityRoot,
 assert(floor.UITransformComponent.anchoredPosition.y == -120)
 _ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart({siteKind="ORE"}, gatheringView)
 assert(floor.UITransformComponent.anchoredPosition.y == -310, "gathering must reset squad platform height")
+-- The activity entry must work independently of ApplyTheme and its cached dungeon signature.
+gatheringView.dungeonId = "DUN_MID_RUINS"
+view.ActivityForest.Enable = false
+_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart({siteKind="ORE"}, gatheringView)
+assert(view.ActivityForest.Enable and view.ActivityForest:GetChildByName("RUINS").Enable)
+assert(not view.ActivityForest:GetChildByName("FOREST").Enable)
+assert(view.ActivityForest:GetChildByName("RUINS"):GetChildByName("Ground").UITransformComponent.anchoredPosition.y == -310)
 view:StartEventPresentation({eventId="evt_abandoned_cart", nodeId="FIXTURE", displayName="Landscape verification",
     hasMultipleChoices=true, choiceLabel="Continue", choice2Label="Pass"})
 assert(view.EventRoot.Enable and view.EventForest.Enable and not view.ActivityRoot.Enable)

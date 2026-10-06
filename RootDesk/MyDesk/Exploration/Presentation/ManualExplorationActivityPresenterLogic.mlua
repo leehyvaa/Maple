@@ -175,7 +175,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local actors = { view.guardian, view.scout, view.mage }
 		local walkRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
 		local actorY = self:ResolveGatheringActorY(view)
-		_ManualExplorationMapPresenterLogic:AlignActivityGround(view.activityRoot, actorY)
+		_ManualExplorationMapPresenterLogic:PrepareActivityLandscape(view.activityRoot, view.dungeonId or "", actorY)
 		for index, actor in ipairs(actors) do
 			actor.UITransformComponent.anchoredPosition = Vector2(positions[index].x, actorY)
 			self:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkRate)
@@ -273,6 +273,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local instructionText = instructionTextIn
 		local scoreText = scoreTextIn
 		-- Updates client presentation state for apply mini game view.
+		self:ApplyMiniGameBackdrop(popup, dto.mining == true)
 		popup.Enable = true
 		miningPanel.Enable = dto.mining
 		lockPanel.Enable = dto.lockpick
@@ -289,6 +290,24 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if dto.button ~= nil then
 			actionButton.Entity.TextGUIRendererComponent.Text = dto.button
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMiniGameBackdrop(Entity popup, boolean mining)
+		-- Mining overlays its controls on the dungeon landscape instead of covering it with a solid window.
+		if not isvalid(popup) then return end
+		local renderer = popup.SpriteGUIRendererComponent
+		if isvalid(renderer) then
+			local tint = renderer.Color
+			renderer.Color = Color(tint.r, tint.g, tint.b, mining and 0 or 1)
+		end
+		for _, name in ipairs({ "GameWell", "WellEdge", "OuterFrame", "InnerFrame",
+			"Rivet1", "Rivet2", "Rivet3", "Rivet4" }) do
+			local chrome = popup:GetChildByName(name)
+			if isvalid(chrome) then chrome.Enable = not mining end
+		end
+		log("DE-MINIGAME BACKGROUND mining=" .. tostring(mining)
+			.. " popupAlpha=" .. tostring(isvalid(renderer) and renderer.Color.a or -1))
 	end
 
 	@ExecSpace("ClientOnly")

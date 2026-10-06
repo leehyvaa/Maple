@@ -301,6 +301,17 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PrepareActivityLandscape(Entity activityRoot, string dungeonId, number baseline)
+		-- Scene entry owns selection and visibility even when the map theme cache has not changed.
+		if not isvalid(activityRoot) then return end
+		local scene = activityRoot:GetChildByName("Forest")
+		if not isvalid(scene) then return end
+		scene.Enable = true
+		self:ApplyActivityLandscape(scene, dungeonId, false)
+		self:AlignActivityGround(activityRoot, baseline)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void AlignActivityGround(Entity activityRoot, number baseline)
 		-- Moves only the platform row to the active ore or squad feet; decorations stay fixed.
 		if not isvalid(activityRoot) then return end

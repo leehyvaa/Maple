@@ -9,6 +9,43 @@ from exploration_journal_regression import footprint_harness
 
 
 class FootprintTickClockRegression(unittest.TestCase):
+    def test_public_layout_metadata_does_not_change_footprints_or_block_rendering(self):
+        h = footprint_harness()
+        h.lua.execute("setupPresenter()")
+        h.load_class('ManualExplorationMapViewPolicyLogic', {'GetNodePosition'})
+        h.lua.execute('''
+            local p=_ExplorationJournalPresenterLogic; local run,viewer=scenario()
+            local expected=p:FootprintPositions(run,'N1','N2')
+            assert(#expected>0)
+            run.graph.nodeLayout.schemaVersion=1
+            local actual=p:FootprintPositions(run,'N1','N2')
+            assert(#actual==#expected,'metadata must not create a phantom obstacle')
+            for i,position in ipairs(actual) do
+                assert(position.x==expected[i].x and position.y==expected[i].y)
+            end
+            p:RenderFootprints(run,viewer,{{nodeId='N1',segmentFromNodeId='N1',
+                segmentToNodeId='N2',tier='PRESENCE',freshness='RECENT'}})
+            assert(p.Markers['EDGE_N1:N2_1'].entity.Enable)
+            run.graph.nodeLayout.N3={x=120,y=0}
+            assert(#p:FootprintPositions(run,'N1','N2')==0,
+                'real crossing nodes must still block footprints with metadata present')
+        ''')
+
+    def test_authored_position_ignores_scalar_metadata_and_missing_nodes(self):
+        h = footprint_harness()
+        h.load_class('ManualExplorationMapViewPolicyLogic', {'GetAuthoredNodePosition'})
+        h.lua.execute('''
+            local p=_ManualExplorationMapViewPolicyLogic
+            local manual={graph={nodeLayout={schemaVersion=1,N1={x=123,y=-45}}}}
+            local actual=p:GetAuthoredNodePosition(manual,'N1')
+            assert(actual.x==123 and actual.y==-45)
+            for _,key in ipairs({'schemaVersion','missing'}) do
+                local position=p:GetAuthoredNodePosition(manual,key)
+                assert(position.x==0 and position.y==0)
+            end
+            assert(p:GetAuthoredNodePosition(nil,'N1').x==0)
+        ''')
+
     def test_rotated_footprints_and_discovery_glow_clear_all_node_rectangles(self):
         h = footprint_harness()
         h.lua.execute('''
