@@ -330,6 +330,8 @@ for (let i = 1; i <= 3; i += 1) {
 
 require("./patch_exploration_status_strip.cjs").applyExplorationStatusStrip(b);
 require("./lib/party_map_hp_feedback.cjs").applyPartyMapHpFeedback(b);
+const lowHealthVignette = require("./lib/low_health_vignette_ui.cjs");
+lowHealthVignette.applyLowHealthVignette(b);
 b.write(OUTPUT, {
   lint: true,
   strict: true,
@@ -347,6 +349,7 @@ b.write(OUTPUT, {
     },
   },
 });
+lowHealthVignette.bindLowHealthVignette(b);
 
 console.log(JSON.stringify({
   entities: b.listEntities().length,

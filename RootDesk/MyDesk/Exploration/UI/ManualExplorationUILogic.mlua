@@ -829,11 +829,14 @@ script ManualExplorationUILogic extends Logic
 	method void SyncPartyHudForModals()
 		-- The party HUD is its own UI group drawn above this screen, so it cannot sit under the map's modal
 		-- roots; it hides while one of them is open (playtest 2026-10-02: the rail stayed bright over the dim).
+		-- The event window instead keeps the party visible as the top-left combat strip (2026-10-05).
 		local open = false
-		for _, root in ipairs({ self.EncounterRoot, self.EventRoot, self.NodeFunctionChoiceRoot,
+		for _, root in ipairs({ self.EncounterRoot, self.NodeFunctionChoiceRoot,
 			self.AbandonConfirmRoot, self.ActivityRoot }) do
 			if isvalid(root) and root.EnabledInHierarchy then open = true end
 		end
+		local eventOpen = isvalid(self.EventRoot) and self.EventRoot.EnabledInHierarchy
+		_PartyStatusHudUILogic:SetMapEventLayout(eventOpen)
 		_PartyStatusHudUILogic:SetMapHudSuppressed(open)
 	end
 	@ExecSpace("ClientOnly")
@@ -896,11 +899,9 @@ script ManualExplorationUILogic extends Logic
 			local maximum = math.max(1, header.maxSupply or 1)
 			local ratio = math.max(0, math.min(1, (header.supply or 0) * 1.0 / maximum))
 			if isvalid(fill) then
+				-- The gauge eases toward the new ratio instead of snapping (drain on spend, refill on rest).
 				local size = track.UITransformComponent.RectSize
-				fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * ratio, math.max(0, size.y - 8))
-				fill.Enable = ratio > 0
-				-- The fill stays the authored solid strip; only its tint signals low supplies.
-				fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
+				_ExplorationSupplyGaugePresenterLogic:SetTarget(fill, math.max(0, size.x - 8), math.max(0, size.y - 8), ratio, maximum)
 			end
 			-- The track is reordered above its siblings at runtime; keep the food count readable on top of the gauge.
 			_UILogic:SetSiblingIndex(self.HeaderSupplyText.Entity.UITransformComponent, 1000000)
@@ -1107,7 +1108,8 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void EnsureTacticalMenu()
-		if self.TacticalEntities ~= nil and #self.TacticalEntities == 3 then
+		-- Bind once; rebinding live buttons would stack duplicate click handlers.
+		if self.TacticalEntities ~= nil and #self.TacticalEntities > 0 then
 			local allValid = true
 			for _, ent in ipairs(self.TacticalEntities) do
 				if not isvalid(ent) then allValid = false break end
@@ -1118,34 +1120,35 @@ script ManualExplorationUILogic extends Logic
 		local parent = self.Action2Button.Entity.Parent
 		if not isvalid(parent) then return end
 
+		-- The row is authored beside Action2Button (patch_tactical_menu_ui.cjs: size, icons, dungeon skin);
+		-- this only binds the labels and commands once.
 		self.TacticalEntities = {}
 		local configs = {
-				{ name = "TacticalCampBtn", x = -170, label = "ui.manual.tactical_camp", cmd = "WAIT" },
-				{ name = "TacticalAmbushBtn", x = -70, label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
-				{ name = "TacticalTraceBtn", x = 30, label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
+				{ name = "TacticalCampBtn", label = "ui.manual.tactical_camp", cmd = "WAIT" },
+				{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
+				{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
 		}
 
 		for _, cfg in ipairs(configs) do
-			local clone = self.Action2Button.Entity:Clone(cfg.name)
-			if isvalid(clone) then
-				clone.UITransformComponent.RectSize = Vector2(95, 44)
-				clone.UITransformComponent.anchoredPosition = Vector2(cfg.x, -88)
-				local textComp = clone.TextGUIRendererComponent
+			local button = parent:GetChildByName(cfg.name, false)
+			if isvalid(button) then
+				local textComp = button.TextGUIRendererComponent
 				if isvalid(textComp) then
 					textComp.Text = _PresentationCopyCatalogLogic:Text(cfg.label)
-					textComp.FontSize = 18
 				end
-				clone.Enable = false
-				local btnComp = clone.ButtonComponent
-				if isvalid(btnComp) then
-					clone:ConnectEvent(ButtonClickEvent, function()
+				button.Enable = false
+				if isvalid(button.ButtonComponent) then
+					button:ConnectEvent(ButtonClickEvent, function()
 						self:CloseTacticalMenu()
 						self:SendCommand(cfg.cmd, "")
 					end)
 				end
-				table.insert(self.TacticalEntities, clone)
+				table.insert(self.TacticalEntities, button)
+			else
+				log_warning("DE-MANUAL TACTICAL_BUTTON_MISSING name=" .. cfg.name)
 			end
 		end
+		log("DE-MANUAL TACTICAL_MENU_READY buttons=" .. tostring(#self.TacticalEntities))
 	end
 
 	@ExecSpace("ClientOnly")

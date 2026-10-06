@@ -87,6 +87,9 @@ script CombatFormulaLogic extends Logic
 			amount = self:MulBp(amount,
 				effect.forcedCriticalBp or attacker.criticalDamageBp or _CombatDefinitionRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
 		end
+		-- Permanent encounter damage debuffs multiply the complete hit, including flat and periodic damage.
+		amount = self:MulBp(amount, attacker.entryDamageDoneBp or basisPoints)
+		amount = self:MulBp(amount, defender.entryDamageTakenBp or basisPoints)
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
 	end
 
@@ -172,9 +175,20 @@ script CombatFormulaLogic extends Logic
 	method integer ComputeMaxHp(table snapshot)
 		-- Evaluates compute max hp without presentation side effects.
 		local stats = snapshot.stats or {}
+		-- Strength adds a small HP share so frontline sword users trade some offense for survival.
 		return _CombatDefinitionRepositoryLogic:GetCombatInteger("HP_BASE")
 			+ (stats.vit or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))
 				* _CombatRuntimeCatalogLogic:GetInteger("SNAPSHOT_HP_VIT_MULTIPLIER")
+			+ (stats.str or 0) * _CombatRuntimeCatalogLogic:GetInteger("SNAPSHOT_HP_STR_MULTIPLIER")
+	end
+
+	@ExecSpace("ServerOnly")
+	method number WeaponOffense(table unit)
+		-- Characters scale every skill on their weapon's offense; monsters keep physical attack.
+		if unit ~= nil and unit.weaponDamageType == "MAGICAL" then
+			return unit.magic or 0
+		end
+		return unit ~= nil and (unit.attack or 0) or 0
 	end
 
 	@ExecSpace("ServerOnly")

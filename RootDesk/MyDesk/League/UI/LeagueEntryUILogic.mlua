@@ -53,6 +53,13 @@ script LeagueEntryUILogic extends Logic
 
 	property ButtonComponent NextTeamButton = "739cec6c-cf5e-4efc-8b94-b508e0d5be4f"
 
+	-- RELEASE HOLD (2026-10-06): the rival roster preview ("다른 원정대 출전 선수") is hidden from the
+	-- entry screen until it is re-verified after launch. The server projection (rivalRosters),
+	-- RenderRival/RenderTeamList and the RivalPanel widgets are kept intact; set this to true to restore it.
+	property boolean RivalPreviewEnabled = false
+
+	property Entity RivalPanel = "b7381ff2-6287-4da2-8036-4774366621e3"
+
 	property integer RivalIndex = 1
 
 	property boolean SessionActive = false
@@ -600,6 +607,19 @@ script LeagueEntryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderRivalPreview()
+		-- Shows the rival scouting panel only while the release hold is lifted; hidden, nothing is painted.
+		if isvalid(self.RivalPanel) then
+			self.RivalPanel.Enable = self.RivalPreviewEnabled
+		end
+		if not self.RivalPreviewEnabled then
+			return
+		end
+		self:RenderRival()
+		self:RenderTeamList()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderTeamList()
 		-- Renders the compact rival standings list beside the scouted roster.
 		local lines = {}
@@ -683,8 +703,7 @@ script LeagueEntryUILogic extends Logic
 			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.007")
 		end
 		self:RenderSelection()
-		self:RenderRival()
-		self:RenderTeamList()
+		self:RenderRivalPreview()
 		self:PreloadPortraits()
 		self:SetState("CONTENT")
 		log("DE-LEAGUE ENTRY_RENDERED candidates=" .. tostring(#self.Candidates)
@@ -784,8 +803,7 @@ script LeagueEntryUILogic extends Logic
 		self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 		self:RenderInfo()
 		self:RenderSelection()
-		self:RenderRival()
-		self:RenderTeamList()
+		self:RenderRivalPreview()
 	end
 
 	@ExecSpace("ClientOnly")

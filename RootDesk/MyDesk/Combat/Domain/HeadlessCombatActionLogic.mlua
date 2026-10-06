@@ -434,10 +434,8 @@ script HeadlessCombatActionLogic extends Logic
 				or math.max(1, math.ceil(pendingSkill.cooldownTicks
 					* math.max(ctx.activeFloorBp, ctx.basisPoints + activeCooldownBp) / ctx.basisPoints))
 			if pendingSkill.id == unit.basicSkill.id then
-				local hasteScale = math.max(1, ctx.basisPoints - (unit.uniqueHasteBp or 0))
-				hasteScale = hasteScale * ctx.basisPoints / math.max(_CombatRuntimeCatalogLogic:GetInteger("ATTACK_SPEED_MIN_RATE_BP"),ctx.basisPoints+(unit.v2AttackSpeedBp or 0))
-				cooldownTicks = math.max(1, math.ceil(cooldownTicks * hasteScale / ctx.basisPoints))
-				skillCooldown = math.max(1, math.ceil(skillCooldown * hasteScale / ctx.basisPoints))
+				skillCooldown = self:ScaleBasicCooldownTicks(unit, skillCooldown, ctx.basisPoints, false)
+				cooldownTicks = self:ScaleBasicCooldownTicks(unit, cooldownTicks, ctx.basisPoints, true)
 			end
 			unit.cooldownUntil[pendingSkill.id] = ctx.tick + skillCooldown
 			unit.cooldownDurations = unit.cooldownDurations or {}
@@ -574,12 +572,33 @@ script HeadlessCombatActionLogic extends Logic
 			windupTicks=windupTicks+(unit.v2BasicDelayTicks or 0)
 			unit.v2BasicDelayTicks=0
 		end
+		local basicMotionIntervalMs = 0
+		if actionSkill.id == unit.basicSkill.id then
+			local ticks = actionSkill.cooldownTicks
+			local slow = _CombatStatusLogic:Bucket(unit, "STATUS")["SLOW"]
+			if slow ~= nil then ticks = math.ceil(ticks * (ctx.basisPoints + slow.magnitudeBp) / ctx.basisPoints) end
+			basicMotionIntervalMs = self:ScaleBasicCooldownTicks(unit, ticks, ctx.basisPoints, false) * ctx.stepMs
+		end
 		ctx.setState(unit, "WINDUP", ctx.tick + windupTicks)
 		ctx.pushCue({ type = "WINDUP", tick = ctx.tick, sourceId = unit.id, targetId = target.id, skillId = actionSkill.id,
 			basicAttackId = unit.pendingBasicAttackId, basicProjectile = actionSkill.projectile == true,
 			projectileKind = actionSkill.projectileKind,
-			hitType = hitType, windupTicks = windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
+			hitType = hitType, windupTicks = windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs,
+			basicMotionIntervalMs = basicMotionIntervalMs })
 		if actionSkill.v2Instant then self:StepUnitsAdvanceUnitHandleWindup(ctx,unit) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ScaleBasicCooldownTicks(table unit, integer ticks, integer basisPoints, boolean commit)
+		-- Shares the exact haste rounding between combat scheduling and its presentation cue.
+		local hasteScale = math.max(1, basisPoints - (unit.uniqueHasteBp or 0))
+		hasteScale = hasteScale * basisPoints / math.max(_CombatRuntimeCatalogLogic:GetInteger("ATTACK_SPEED_MIN_RATE_BP"),
+			basisPoints + (unit.v2AttackSpeedBp or 0) + (unit.statAttackSpeedBp or 0))
+		-- Carry the fractional tick so small agility haste accumulates instead of rounding away.
+		local exact = ticks * hasteScale / basisPoints + (unit.basicHasteRemainder or 0)
+		local scaled = math.max(1, math.floor(exact + 0.000001))
+		if commit then unit.basicHasteRemainder = math.max(0, exact - scaled) end
+		return scaled
 	end
 
 

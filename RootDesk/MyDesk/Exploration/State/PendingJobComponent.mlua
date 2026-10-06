@@ -393,7 +393,8 @@ script PendingJobComponent extends Component
 		if job.jobId ~= jobId then
 			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
 		end
-		if job.state == "SETTLEMENT" then
+		-- A durable draft owns unfinished settlement stages; cancellation must preserve its reference.
+		if job.state == "SETTLEMENT" or (job.settlementDraftStorageKey or "") ~= "" then
 			return { ok = false, code = "AUTO_JOB_SETTLED", mutated = false, job = job }
 		end
 		if job.state == "SIMULATING" then

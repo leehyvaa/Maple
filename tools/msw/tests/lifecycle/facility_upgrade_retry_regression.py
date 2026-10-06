@@ -32,6 +32,7 @@ selections = {
     "FacilityStateDomainLogic": {"CreateState", "NormalizeState", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost",
         "GetFacilityUpgradeRequiredExpeditionLevel"},
     "FacilityStatePolicyLogic": None,
+    "MonsterSkillCatalogLogic": {"Get"},
     "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
         "StartJob", "CancelJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements"},
     "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor"},
@@ -75,6 +76,7 @@ ledger.EntriesById = lua.table_from(items, recursive=True)
 ledger.OrderedIds, ledger.IdsByStore, ledger.IsReady = lua.table_from(list(items)), lua.table(), True
 policies = {r["policyKey"]: int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"}
 g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
+g.policiesLimit = policies["CHARACTER_OPERATION_HISTORY_MAX"]
 skill = g._SkillGrowthRuleCatalogLogic
 skill.SystemRules = lua.table_from({r["ruleId"]: float(r["numberValue"]) for r in rows("SkillSystemRuleData.csv")
     if r["enabled"] == "true" and r["numberValue"]})
@@ -324,6 +326,63 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
             assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 9) == 170)
             assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 10) == nil)
             assert(_CharacterProgressionRepositoryLogic:GetLifecycleFacility(1).facilityPointCost == 0)
+        """)
+
+    def test_expiring_oldest_receipt_cannot_bypass_expedition_level_gate(self):
+        for facility in ("scout", "clinic"):
+            for level in (5, 6):
+                with self.subTest(facility=facility, level=level):
+                    lua.execute(f"""
+                        fixture()
+                        local data = pending:CreateWorkingCopy()
+                        data.lifecycle.facilities["{facility}"] = {level - 1}
+                        pending:ReplaceData(data)
+                        saved = payloads()
+                        paidUpgrade("{facility}", "oldest-upgrade")
+                        instructorCycles(64)
+                        local raw = pending:GetData().lifecycle
+                        local count = 0
+                        for id in pairs(raw.appliedOps) do
+                            if id ~= "schemaVersion" then count = count + 1 end
+                        end
+                        assert(count == policiesLimit + 1)
+                        assert(raw.appliedOps["oldest-upgrade"] == true)
+                        local normalized = _FacilityLogic:NormalizeState(copy(raw))
+                        assert(normalized.appliedOps["oldest-upgrade"] == nil)
+                        local required = _FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("{facility}", {level})
+                        core.Level = required - 1
+                        local before, beforeAttempts = payloads(), attempts
+                        local rejected = upgrade("{facility}", "oldest-upgrade")
+                        assert(not rejected.ok and rejected.code == "EXPEDITION_LEVEL_LOW", tostring(rejected.code))
+                        assertUnchanged(before)
+                        assert(attempts == beforeAttempts, "rejected upgrade reached storage")
+                        core.Level = required
+                        paidUpgrade("{facility}", "oldest-upgrade")
+                        local after = payloads()
+                        core.Level = 1
+                        assert(upgrade("{facility}", "oldest-upgrade").ok)
+                        assertUnchanged(after)
+                    """)
+
+    def test_expiring_receipt_upgrade_save_failure_restores_raw_state(self):
+        lua.execute("""
+            fixture()
+            local data = pending:CreateWorkingCopy()
+            data.lifecycle.facilities.scout = 4
+            pending:ReplaceData(data)
+            saved = payloads()
+            paidUpgrade("scout", "oldest-upgrade")
+            instructorCycles(64)
+            core.Level = 10
+            local before = payloads()
+            saveFails = true
+            local failed = upgrade("scout", "oldest-upgrade")
+            assert(not failed.ok and failed.code == "SAVE_FAILED", tostring(failed.code))
+            assertUnchanged(before)
+            assert(pending:GetData().lifecycle.appliedOps["oldest-upgrade"] == true)
+            for key, value in pairs(saved) do assert(value == before[key]) end
+            saveFails = false
+            paidUpgrade("scout", "oldest-upgrade")
         """)
 
     def test_expedition_level_gates_upgrades_past_level_five(self):

@@ -125,10 +125,12 @@ script PartyStatusHudUILogic extends Logic
 		end
 		if self.Owner ~= "MANUAL_MAP" or self._T.ObserverPartyId ~= (party.partyId or "") then
 			_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
+			if self._T.ObserverPartyId ~= (party.partyId or "") then _LowHealthVignettePresenterLogic:Clear("PARTY_CHANGED") end
 		end
 		self.Owner = "MANUAL_MAP"
 		self._T.ObserverPartyId = party.partyId or ""
-		self:ApplyExplorationLayout(true)
+		self._T.LastManualParty = party
+		if self._T.EventLayout == true then self:ApplyEventLayout() else self:ApplyExplorationLayout(true) end
 		-- Runtime rendering follows sibling order; GroupOrder alone only changes group metadata.
 		local mapGroup = _EntityService:GetEntityByPath("/ui/ManualExplorationUI")
 		local hudGroup = _EntityService:GetEntityByPath("/ui/PartyStatusHudUI")
@@ -154,6 +156,7 @@ script PartyStatusHudUILogic extends Logic
 		local playerRows = dto.playerRows or {}
 		for _, row in ipairs(playerRows) do
 			_PartyStatusHudPresenterLogic:ApplyMemberRow("player", row.memberIndex or 0, row, generation, self:BuildPresentationContext())
+			_LowHealthVignettePresenterLogic:ReportMemberHp(row.memberIndex or 0, row.hpBp or 0)
 			local card = self.PlayerPartyRoot:GetChildByName("Member" .. tostring(row.memberIndex or 0))
 			local name = isvalid(card) and card:GetChildByName("Name") or nil
 			if isvalid(name) then name.TextGUIRendererComponent.Text = row.displayName or "" end
@@ -194,11 +197,59 @@ script PartyStatusHudUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetMapEventLayout(boolean eventOpen)
+		-- Event node window: the left map rail would sit under the window, so the party moves to the
+		-- top-left combat strip (portrait, HP, injury) while the event is open and returns to the rail after.
+		if self.Owner ~= "MANUAL_MAP" or not isvalid(self.ScreenRoot) then
+			self._T.EventLayout = false
+			return
+		end
+		if (self._T.EventLayout == true) == eventOpen then return end
+		self._T.EventLayout = eventOpen
+		-- Gauge widths differ between the rail and the strip; drop the HP baseline so the next row redraws
+		-- at the new size without a false change number.
+		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
+		if self._T.LastManualParty ~= nil then
+			self:PresentManual(self._T.LastManualParty)
+		elseif eventOpen then
+			self:ApplyEventLayout()
+		else
+			self:ApplyExplorationLayout(true)
+		end
+		log("DE-HUD MAP_EVENT_LAYOUT event=" .. tostring(eventOpen))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEventLayout()
+		-- Authored combat-strip transforms with the map's width-resized HP gauge: the owner stays MANUAL_MAP,
+		-- so event HP changes keep the map's gauge animation. A distinct state value makes the next
+		-- map or replay layout call re-apply its own transforms and fill types.
+		if self._T.ExplorationLayout == "EVENT" then return end
+		self:ApplyExplorationLayout(false)
+		if not isvalid(self.PlayerPartyRoot) then return end
+		for index = 1, 3 do
+			local card = self.PlayerPartyRoot:GetChildByName("Member" .. tostring(index))
+			local hp = isvalid(card) and card:GetChildByName("HPBar") or nil
+			if isvalid(hp) then
+				for _, name in ipairs({ "Fill", "Img_BackValue" }) do
+					local part = hp:GetChildByName(name)
+					if isvalid(part) then part.SpriteGUIRendererComponent.Type = ImageType.Sliced end
+				end
+			end
+			local skills = isvalid(card) and card:GetChildByName("Skills") or nil
+			if isvalid(skills) then skills.Enable = false end
+		end
+		self._T.ExplorationLayout = "EVENT"
+		log("DE-HUD PARTY_LAYOUT event=true")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void EnterManualReplay(string contextHint, string presentationKind)
 		-- Keeps the player strip owned by MANUAL_REPLAY and clears combat status slots.
 		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=false end
 		self.Owner = "MANUAL_REPLAY"
+		self._T.EventLayout = false
 		self._T.ReplayUnitSlots = {}
 		self:ApplyExplorationLayout(false)
 		self:InvalidateAsyncEpoch("ENTER_REPLAY")
@@ -388,6 +439,7 @@ script PartyStatusHudUILogic extends Logic
 		end
 		local hpRow = _PartyStatusHudViewPolicyLogic:BuildHpRowFromCue(currentHp, maxHp)
 		_PartyStatusHudPresenterLogic:ApplyHp(mapped.side, mapped.index, hpRow.hpBp or 0)
+		if mapped.side == "player" then _LowHealthVignettePresenterLogic:ReportMemberHp(mapped.index, hpRow.hpBp or 0) end
 		log("DE-HUD REPLAY_HP unit=" .. tostring(unitId)
 			.. " side=" .. tostring(mapped.side)
 			.. " index=" .. tostring(mapped.index)
@@ -523,6 +575,7 @@ script PartyStatusHudUILogic extends Logic
 	method void ResetSession(string reason)
 		-- Releases ownership and hides every party-status root.
 		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
+		_LowHealthVignettePresenterLogic:Clear("RESET_" .. tostring(reason))
 		-- Session reset only (Architecture_Guide.md 9.3): this clears transient state - ownership,
 		-- status slots, appearance signatures, hover key, async epoch - and the per-slot tooltip
 		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in
@@ -544,6 +597,8 @@ script PartyStatusHudUILogic extends Logic
 			self.RivalPartyRoot.Enable = false
 		end
 		self.Owner = ""
+		self._T.EventLayout = false
+		self._T.LastManualParty = nil
 		self.ActiveStatuses = {}
 		self.SlotStatusIds = {}
 		self.SlotStatusDtos = {}

@@ -2,47 +2,36 @@
 script FeatureIntroCardLogic extends Logic
 
 	property Entity CardRoot = "0d58a3c6-ff2e-4791-a3a9-de3dc5873339"
-	property Entity Card = "5c12dd47-157e-4e8d-b91a-9cdef7b48a45"
-	property TextGUIRendererComponent TitleText = "8937a9a7-ad60-4fb1-9256-5e6c980e4f51"
-	property TextGUIRendererComponent BodyText = "82ed9c33-003a-4f44-8ddf-4cc101e27d85"
-	property TextGUIRendererComponent PageText = "ebc77e53-795f-4915-bb74-b83ee0582862"
-	property ButtonComponent NextButton = "10191900-7701-4e9f-9598-a999670a52eb"
 	property table Catalog = nil
 	property table SeenCards = nil
 	property table PendingTriggers = nil
 	property boolean SnapshotReady = false
 	property string OpenCardKey = ""
-	property integer PageIndex = 0
 	property string LatestRequestId = ""
-	property number PollElapsed = 0
-	property table Handlers = {}
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Loads the first-entry card catalog; cards wait for the account snapshot before they can open.
+		-- Loads the first-entry catalog; cards wait for the account snapshot before they can open.
+		-- Since 2026-10-05 a card is the screen's help film (HelpOverlayLogic draws it), so the old centered
+		-- card UI stays hidden.
 		self.SeenCards = {}
-		self:PublishGateState()
 		self.PendingTriggers = {}
-		self:PublishGateState()
 		self.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
 		self:PublishGateState()
 		if isvalid(self.CardRoot) then self.CardRoot.Enable = false end
-		if self.NextButton ~= nil and isvalid(self.NextButton.Entity) then
-			self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function() self:NextPage() end)
-		end
 		if self.Catalog == nil then log_error("DE-INTRO CATALOG_INVALID") else log("DE-INTRO READY") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsOpen()
-		-- True while a card covers the current screen.
+		-- True while a first-entry film covers the current screen.
 		return self.OpenCardKey ~= ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method string PendingCardKey()
 		-- The unseen card that belongs to the current screen, or "" when nothing should open.
-		if self.Catalog == nil then return "" end
+		if self.Catalog == nil or not self.SnapshotReady then return "" end
 		local screen = _UIScreenStateLogic.CurrentScreen or ""
 		local cardKey = self.Catalog.cardKeyByScreen[screen]
 		if cardKey ~= nil and self:IsShowable(cardKey, screen) then return cardKey end
@@ -55,10 +44,18 @@ script FeatureIntroCardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsShowable(string cardKey, string screen)
-		-- An unseen card with at least one enabled page, hosted by the given screen.
+		-- An unseen, enabled card hosted by the given screen.
 		if self.SeenCards[cardKey] == true then return false end
 		local card = self.Catalog.cardsByKey[cardKey]
 		return card ~= nil and #card.pages > 0 and card.hostScreen == screen
+	end
+
+	@ExecSpace("ClientOnly")
+	method string HelpKeyOf(string cardKey)
+		-- The HelpOverlayData screen key whose film this card shows ("" when the card is unknown or disabled).
+		local card = self.Catalog ~= nil and self.Catalog.cardsByKey[cardKey or ""] or nil
+		if card == nil or #card.pages == 0 then return "" end
+		return card.pages[1].helpKey
 	end
 
 	@ExecSpace("ClientOnly")
@@ -71,6 +68,7 @@ script FeatureIntroCardLogic extends Logic
 			if queued == cardKey then return end
 		end
 		table.insert(self.PendingTriggers, cardKey)
+		self:PublishGateState()
 		log("DE-INTRO TRIGGER card=" .. cardKey .. " trigger=" .. tostring(trigger))
 	end
 
@@ -85,80 +83,43 @@ script FeatureIntroCardLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Opens a card once per account the first time its screen settles; closes it if the screen leaves.
-		self.PollElapsed += delta
-		if self.PollElapsed < 0.1 then return end
-		self.PollElapsed = 0
-		if self.OpenCardKey ~= "" then
-			local card = self.Catalog.cardsByKey[self.OpenCardKey]
-			if card == nil or card.hostScreen ~= _UIScreenStateLogic.CurrentScreen then self:Hide() end
-			return
-		end
-		if not self.SnapshotReady or _OnboardingPresentationGateLogic.HelpOpen then return end
-		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return end
-		local cardKey = self:PendingCardKey()
-		if cardKey ~= "" then self:Open(cardKey) end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Open(string cardKey)
-		-- Shows page one of a card above the screen it explains.
-		if not isvalid(self.CardRoot) then return end
-		self.OpenCardKey = cardKey
+	method void MarkOpened(string cardKey)
+		-- The help film is now showing this card.
+		self.OpenCardKey = cardKey or ""
 		self:PublishGateState()
-		self.PageIndex = 1
-		self.CardRoot.Enable = true
-		-- Nested stretch roots can stay at their authored 100x100; cover the real screen before showing.
-		_UIViewportLayoutLogic:CoverScreen(self.CardRoot, 0)
-		local dim = self.CardRoot:GetChildByName("Dim")
-		if isvalid(dim) then _UIViewportLayoutLogic:CoverScreen(dim, 64) end
-		self:RenderPage()
-		_UIPresentationMotionLogic:Play(self.Card, "POP_IN")
-		log("DE-INTRO OPEN card=" .. cardKey .. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+		log("DE-INTRO OPEN card=" .. self.OpenCardKey .. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderPage()
-		-- Writes the current page; the last page's button closes the card.
-		local card = self.Catalog.cardsByKey[self.OpenCardKey]
-		local page = card ~= nil and card.pages[self.PageIndex] or nil
-		if page == nil then self:Hide() return end
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(page.titleKey)
-		self.BodyText.Text = _PresentationCopyCatalogLogic:Text(page.bodyKey)
-		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(#card.pages)
-		local last = self.PageIndex >= #card.pages
-		self.NextButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(last
-			and "ui.p2.common.intro.done" or "ui.p2.common.intro.next")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void NextPage()
-		-- Advances one page; finishing the last page marks the card seen for this account.
-		if self.OpenCardKey == "" then return end
-		local card = self.Catalog.cardsByKey[self.OpenCardKey]
-		if card ~= nil and self.PageIndex < #card.pages then
-			self.PageIndex += 1
-			self:RenderPage()
-			return
-		end
-		local cardKey = self.OpenCardKey
-		self.SeenCards[cardKey] = true
-		for index = #self.PendingTriggers, 1, -1 do
-			if self.PendingTriggers[index] == cardKey then table.remove(self.PendingTriggers, index) end
-		end
-		self:Hide()
+	method void FinishCard(string cardKey, boolean read)
+		-- A tap on the film marks the card seen for this account; leaving the screen early shows it again next visit.
+		if cardKey == nil or cardKey == "" then return end
+		if self.OpenCardKey == cardKey then self.OpenCardKey = "" end
+		if read then self:Forget(cardKey) end
+		self:PublishGateState()
+		if not read then return end
 		self:PersistSeen(cardKey)
 		log("DE-INTRO DONE card=" .. cardKey)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Hide()
-		-- Hides the card without marking it seen (leaving the screen early shows it again next visit).
-		self.OpenCardKey = ""
+	method void SkipForSession(string cardKey)
+		-- The film found nothing to point at (its features stayed hidden); give up for this session only so
+		-- the forced tutorial is never held back. The server still has it unseen, so it returns next login.
+		if cardKey == nil or cardKey == "" then return end
+		if self.OpenCardKey == cardKey then self.OpenCardKey = "" end
+		self:Forget(cardKey)
 		self:PublishGateState()
-		self.PageIndex = 0
-		if isvalid(self.CardRoot) then self.CardRoot.Enable = false end
+		log_warning("DE-INTRO SKIPPED card=" .. cardKey .. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Forget(string cardKey)
+		-- Marks the card seen locally and drops it from the trigger queue.
+		self.SeenCards[cardKey] = true
+		for index = #self.PendingTriggers, 1, -1 do
+			if self.PendingTriggers[index] == cardKey then table.remove(self.PendingTriggers, index) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -193,7 +154,6 @@ script FeatureIntroCardLogic extends Logic
 			local reset = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
 			if reset ~= nil and type(reset.tutorialState) == "table" then
 				self.SeenCards = {}
-				self:PublishGateState()
 				self.PendingTriggers = {}
 				self:PublishGateState()
 				self:ApplyTutorialState(reset.tutorialState)
@@ -215,15 +175,6 @@ script FeatureIntroCardLogic extends Logic
 		if payload ~= nil then
 			self:ApplyTutorialState(type(payload.tutorialState) == "table" and payload.tutorialState or nil)
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases the card button binding.
-		if self.Handlers.next ~= nil and self.NextButton ~= nil and isvalid(self.NextButton.Entity) then
-			self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
-		end
-		self.Handlers = {}
 	end
 
 	@ExecSpace("ClientOnly")

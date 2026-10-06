@@ -13,6 +13,7 @@ script ExplorationJournalPresenterLogic extends Logic
 	property GridViewComponent Grid = nil
 	property Entity Layer = nil
 	property Entity Template = nil
+	property Entity BackdropTemplate = nil
 	property Entity Tooltip = nil
 	property Entity Latest = nil
 	property TextGUIRendererComponent RowText = nil
@@ -44,9 +45,11 @@ script ExplorationJournalPresenterLogic extends Logic
 		local title = _EntityService:GetEntityByPath(root .. "/Journal/Title")
 		self.Layer = _EntityService:GetEntityByPath(root .. "/MapPanel/GraphClip/GraphHost/FootprintLayer")
 		self.Template = isvalid(self.Layer) and self.Layer:GetChildByName("Template") or nil
+		local backdrops = isvalid(self.Layer) and self.Layer:GetChildByName("BackdropLayer") or nil
+		self.BackdropTemplate = isvalid(backdrops) and backdrops:GetChildByName("Template") or nil
 		self.Tooltip = _EntityService:GetEntityByPath(root .. "/TraceTooltip")
 		self.Latest = _EntityService:GetEntityByPath(root .. "/Journal/Latest")
-		if not isvalid(grid) or not isvalid(row) or not isvalid(self.Template) or not isvalid(self.Tooltip)
+		if not isvalid(grid) or not isvalid(row) or not isvalid(self.Template) or not isvalid(self.BackdropTemplate) or not isvalid(self.Tooltip)
 			or not isvalid(title) or not isvalid(self.Latest) then return false end
 		local content = self.Tooltip:GetChildByName("Content")
 		if not isvalid(content) then return false end
@@ -283,15 +286,19 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildFootprintSignature(table manual, table party, table traces)
-		-- Graph disclosure can change without a new observation or player move.
+		-- Every disclosed obstacle and actual node size can change the available footprint lane.
 		local parts = { #traces > 0 and _HttpService:JSONEncode(traces) or "[]", tostring(party.nodeId) }
 		local graph = manual.graph or {}
-		for _, trace in ipairs(traces) do
-			for _, nodeId in ipairs({ trace.nodeId or "", trace.fromNodeId or "", trace.toNodeId or "", trace.segmentFromNodeId or "", trace.segmentToNodeId or "" }) do
-				local position = (graph.nodeLayout or {})[nodeId]
-				table.insert(parts, nodeId .. ":" .. (position ~= nil
-					and tostring(position.x) .. "," .. tostring(position.y) or "HIDDEN"))
-			end
+		local nodeIds = {}
+		for nodeId, node in pairs(graph.nodeLayout or {}) do
+			if nodeId ~= "schemaVersion" and type(node) == "table" then table.insert(nodeIds, nodeId) end
+		end
+		table.sort(nodeIds)
+		for _, nodeId in ipairs(nodeIds) do
+			local position = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
+			local half = self:FootprintNodeHalfSize(nodeId)
+			table.insert(parts, nodeId .. ":" .. tostring(position.x) .. "," .. tostring(position.y)
+				.. ":" .. tostring(half.x) .. "," .. tostring(half.y))
 		end
 		for _, edge in ipairs(graph.edgeOrder or {}) do
 			table.insert(parts, tostring(edge.fromNodeId) .. ">" .. tostring(edge.toNodeId))
@@ -358,6 +365,7 @@ script ExplorationJournalPresenterLogic extends Logic
 			self.MarkerSerial += 1
 			local entity = self.Template:Clone("Footprint_" .. tostring(self.MarkerSerial))
 			entry = { entity = entity, traces = traces }
+			if not nodeBadge then entry.backdrop = self.BackdropTemplate:Clone("FootprintBack_" .. tostring(self.MarkerSerial)) end
 			self.Markers[key] = entry
 			entry.enter = entity:ConnectEvent(UITouchEnterEvent, function(event) self:ShowTooltip(key, event.TouchPoint) end)
 			entry.exit = entity:ConnectEvent(UITouchExitEvent, function(event) if self.Hovered == key then self:ScheduleTooltipHide() end end)
@@ -366,8 +374,14 @@ script ExplorationJournalPresenterLogic extends Logic
 		entry.entity.Enable = false
 		entry.entity.UITransformComponent.anchoredPosition = position
 		entry.entity.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
-		entry.entity.UITransformComponent.RectSize = Vector2(24, 40)
+		entry.entity.UITransformComponent.RectSize = Vector2(20, 28)
 		entry.entity.SpriteGUIRendererComponent.Enable = true
+		if isvalid(entry.backdrop) then
+			entry.backdrop.UITransformComponent.anchoredPosition = position
+			entry.backdrop.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
+			entry.backdrop.UITransformComponent.RectSize = Vector2(24, 32)
+			entry.backdrop.Enable = true
+		end
 		local blood = entry.entity:GetChildByName("BloodDrop")
 		local injured, allOld, own = false, true, false
 		for _, trace in ipairs(traces) do
@@ -380,8 +394,8 @@ script ExplorationJournalPresenterLogic extends Logic
 			-- Direction rotates the footprint, while the injury symbol stays upright.
 			blood.UITransformComponent.UIRotation = Vector3(0, 0, -rotation)
 		end
-		entry.entity.SpriteGUIRendererComponent.Color = own and Color(0.65,0.65,0.65,1)
-			or Color(1,0.2,0.2,allOld and 0.65 or 0.95)
+		entry.entity.SpriteGUIRendererComponent.Color = own and Color(0.9,0.9,0.9,1)
+			or Color(1,0.3,0.25,allOld and 0.75 or 1)
 		entry.entity.Enable = true
 		return entry.entity
 	end
@@ -400,43 +414,75 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositions(table manual, string fromId, string toId)
-		-- Keep the entire rotated footprint outside every public node, including crossing nodes.
-		local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
-		local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
+		-- Fill safe intervals tightly beside the edge; never move a blocked stamp far away from its route.
+		local reversed = fromId > toId
+		local firstId, lastId = reversed and toId or fromId, reversed and fromId or toId
+		local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, firstId)
+		local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, lastId)
 		local delta = to - from
 		local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
 		if length <= 0 then return {} end
 		local direction = delta * (1 / length)
-		local footprintHalf = Vector2(math.abs(direction.x) * 20 + math.abs(direction.y) * 12,
-			math.abs(direction.y) * 20 + math.abs(direction.x) * 12)
-		local clearance = function(nodeId)
-			local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(4,4)
-			return math.min(math.abs(direction.x) > 0.000001 and half.x / math.abs(direction.x) or math.huge,
-				math.abs(direction.y) > 0.000001 and half.y / math.abs(direction.y) or math.huge)
+		-- Include the backing plate, not just the ink, in the rotated obstacle bounds.
+		local footprintHalf = Vector2(math.abs(direction.x) * 16 + math.abs(direction.y) * 12,
+			math.abs(direction.y) * 16 + math.abs(direction.x) * 12)
+		local normal = Vector2(-direction.y, direction.x)
+		local obstacles = {}
+		for nodeId, node in pairs(manual.graph.nodeLayout or {}) do
+			if nodeId ~= "schemaVersion" and type(node) == "table" then
+				table.insert(obstacles, { center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId),
+					half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(2,2) })
+			end
 		end
-		local start = clearance(fromId)
-		local finish = length - clearance(toId)
-		if finish < start then return {} end
-		local span = finish - start
-		local steps = math.min(12, math.floor(span / 64) + 1)
-		local positions = {}
-		for i = 1, steps do
-			local distance = steps == 1 and (start + finish) / 2 or start + span * (i - 1) / (steps - 1)
-			local position = from + direction * distance
-			local overlaps = false
-			for nodeId, node in pairs(manual.graph.nodeLayout) do
-				-- The public projection includes schemaVersion beside the actual node records.
-				if nodeId ~= "schemaVersion" and type(node) == "table" then
-					local center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
-					local half = self:FootprintNodeHalfSize(nodeId) + footprintHalf + Vector2(3,3)
-					if math.abs(position.x - center.x) < half.x and math.abs(position.y - center.y) < half.y then
-						overlaps = true break
+		local best = {}
+		for _, offset in ipairs({20,-20}) do
+			local origin = from + normal * offset
+			local intervals = { { start = 0, finish = length } }
+			for _, obstacle in ipairs(obstacles) do
+				local enter, leave = -math.huge, math.huge
+				local intersects = true
+				for _, axis in ipairs({"x","y"}) do
+					local low = obstacle.center[axis] - obstacle.half[axis]
+					local high = obstacle.center[axis] + obstacle.half[axis]
+					local component = direction[axis]
+					if math.abs(component) < 0.000001 then
+						if origin[axis] < low or origin[axis] > high then intersects = false break end
+					else
+						local a, b = (low-origin[axis])/component, (high-origin[axis])/component
+						enter = math.max(enter, math.min(a,b))
+						leave = math.min(leave, math.max(a,b))
 					end
 				end
+				if intersects and leave >= enter then
+					local remaining = {}
+					for _, interval in ipairs(intervals) do
+						if leave < interval.start or enter > interval.finish then table.insert(remaining, interval)
+						else
+							if enter > interval.start then table.insert(remaining, {start=interval.start,finish=enter-0.5}) end
+							if leave < interval.finish then table.insert(remaining, {start=leave+0.5,finish=interval.finish}) end
+						end
+					end
+					intervals = remaining
+				end
 			end
-			if not overlaps then table.insert(positions, position) end
+			local positions = {}
+			for _, interval in ipairs(intervals) do
+				local span = interval.finish - interval.start
+				if span >= 0 and #positions < 32 then
+					local steps = math.min(32-#positions, math.floor(span/30)+1)
+					local pitch = steps < 32 and 30 or (steps>1 and span/(steps-1) or 0)
+					local start = (interval.start+interval.finish-(steps-1)*pitch)/2
+					for i=1,steps do table.insert(positions,origin+direction*(start+(i-1)*pitch)) end
+				end
+			end
+			if #positions > #best then best = positions end
 		end
-		return positions
+		if reversed then
+			local ordered = {}
+			for i=#best,1,-1 do table.insert(ordered,best[i]) end
+			return ordered
+		end
+		return best
 	end
 
 	@ExecSpace("ClientOnly")
@@ -518,7 +564,7 @@ script ExplorationJournalPresenterLogic extends Logic
 			local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
 			local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
 			local delta = to - from
-			-- Trim both node ends and omit art where no whole footprint fits.
+			-- Offset the lane away from the edge and keep every whole footprint clear of disclosed nodes.
 			local positions = self:FootprintPositions(manual, fromId, toId)
 			local rotation = math.deg(math.atan(delta.y,delta.x)) - 90
 			for i, position in ipairs(positions) do
@@ -532,7 +578,7 @@ script ExplorationJournalPresenterLogic extends Logic
 					end
 					if flashNeeded then
 						local glow = marker:GetChildByName("Glow")
-						glow.UITransformComponent.RectSize = Vector2(24,40)
+						glow.UITransformComponent.RectSize = Vector2(20,28)
 						glow.Enable = true glow.CanvasGroupComponent.GroupAlpha = 0
 						self.Flashes[key] = { entity = glow, started = _UtilLogic.ElapsedSeconds }
 						log("DE-JOURNAL TRACE_FLASH_START edge=" .. edgeKey)
@@ -543,6 +589,7 @@ script ExplorationJournalPresenterLogic extends Logic
 		for key, entry in pairs(self.Markers) do
 			if not used[key] then
 				entry.entity.Enable = false
+				if isvalid(entry.backdrop) then entry.backdrop.Enable = false end
 				if self.Flashes[key] ~= nil then
 					self.Flashes[key].entity.Enable = false self.Flashes[key] = nil
 				end
@@ -589,6 +636,7 @@ script ExplorationJournalPresenterLogic extends Logic
 				entry.entity:DisconnectEvent(UITouchExitEvent, entry.exit)
 				entry.entity:Destroy()
 			end
+			if isvalid(entry.backdrop) then entry.backdrop:Destroy() end
 		end
 		self.Markers = {} self.Flashes = {} self.Rows = {}
 		self.Sequence = -1 self.RunId = "" self.MarkerSignature = ""

@@ -41,7 +41,8 @@ class BossEffects(unittest.TestCase):
                     assert(matched,'missing replay identity '..newSkillId)
                     for tick=2,101 do advance(tick) end
                     assert(#a.v2Jobs==0,'leaked delayed job '..newSkillId)
-                    assert(a.attack==100 and a.magic==100 and a.physicalReductionBp==1000,'buff did not expire')
+                    assert(math.abs(a.attack-100)<1e-9 and math.abs(a.magic-100)<1e-9
+                        and math.abs(a.physicalReductionBp-1000)<1e-9,'buff did not expire')
                     assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
                 ''')
 
@@ -140,18 +141,18 @@ class BossDataContracts(unittest.TestCase):
         hidden={r['dungeonId']:r['monsterId'] for r in self.rows('DungeonHiddenBossPoolData')}
         dimensional={r['dungeonId']:r['monsterId'] for r in self.rows('DungeonDimensionalBossPoolData')}
         normal_by_theme={
-            'FOREST':['mix_golem']*4,
-            'RUINS':['skelegon','skelegon','skelegon','papulatus'],
-            'SNOW':['snowman','snowman','zakum','zakum'],
-            'LAVA':['jr_balrog','crimson_balrog','crimson_balrog','crimson_balrog'],
-            'UNDERWATER':['jr_balrog','crimson_balrog','leviathan','horntail'],
+            'FOREST':['mano','stumpy','mushmom','blue_mushmom'],
+            'RUINS':['deo','faust','nine_tailed_fox','chimera'],
+            'SNOW':['seruf','timer','zombie_mushmom','griffey'],
+            'LAVA':['king_clang','dyle','riche','inferno_kyrin'],
+            'UNDERWATER':['pachu','opachu','red_wyvern','blue_wyvern'],
         }
         hidden_by_theme=dict(zip(normal_by_theme,['stumpy','faust','snow_witch','manon','griffey']))
         self.assertEqual((len(normal),len(hidden),len(dimensional)),(20,20,20))
         for i,grade in enumerate(['LOW','MID','UP','TOP']):
             for theme,bosses in normal_by_theme.items():
                 dungeon=f'DUN_{grade}_{theme}'
-                self.assertEqual(normal[dungeon],'boss_'+bosses[i])
+                self.assertEqual(normal[dungeon],'boss_normal_'+bosses[i])
                 self.assertEqual(hidden[dungeon],'boss_hidden_'+hidden_by_theme[theme])
                 self.assertEqual(dimensional[dungeon],'boss_dimensional_'+['forest','snow','lava','ruins'][i])
                 self.assertEqual(len({normal[dungeon],hidden[dungeon],dimensional[dungeon]}),3)

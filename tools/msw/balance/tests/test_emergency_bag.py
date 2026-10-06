@@ -12,7 +12,11 @@ class EmergencyBagTests(unittest.TestCase):
         self.h.load_class('ManualRewardSummaryDomainLogic', {'GetOrderedResourceIds'})
         self.h.load_class('TreasureChestDomainLogic', {'HasKey'})
         self.h.load_class('AsyncSnapshotLogic')
-        self.party = self.t({'partyId': 'P01', 'state': 'ACTIVE',
+        # EnsureRecoveredItems canonicalizes legacy rows; these fixtures carry none.
+        self.lua.globals()._InventoryOperationCatalogLogic = self.t({
+            'CanonicalEngravingScrollId': lambda _, item_id: item_id,
+            'IsRetiredUnusedMaterial': lambda _, item_id: False})
+        self.party =self.t({'partyId': 'P01', 'state': 'ACTIVE',
             'recoveredResources': {'schemaVersion': 2, 'low_mana_stone': 12345},
             'recoveredItems': {'schemaVersion': 1, 'appliedDropKeys': {'drop-1': True}, 'rows': [
                 {'kind': 'EQUIPMENT', 'templateId': f'eq{i}', 'itemKey': f'EQUIPMENT:eq{i}', 'quantity': i+1}
@@ -97,6 +101,69 @@ class EmergencyBagTests(unittest.TestCase):
         self.assertEqual(cargo['emergencyBag']['discardedTypeCount'], 2)
         self.assertEqual(cargo['manaSettlement']['totalMeso'], 0)
         self.assertEqual(len(cargo['items']), 10)
+
+    def use_graded_bag(self):
+        # The real identity -> grade rule (shared with the client stripe) over stub catalog rows.
+        catalog = self.h.load_class('GrowthItemCatalogLogic', {'LevelGrade', 'ResolveItemGrade', 'GradeOrder'})
+        g = self.lua.globals()
+        g._PresentationAssetCatalogLogic = self.t({'GetEquipmentVisual': lambda _, tid: self.t({'equipmentLevel': 5}) if tid == 'eqA' else None})
+        skills = {'fire': 'EPIC', 'ice': 'COMMON'}
+        g._MonsterSkillCatalogLogic = self.t({'Get': lambda _, sid: self.t({'grade': skills[sid]}) if sid in skills else None})
+        visual = {'mat_epic': 'EPIC', 'mat_common': 'COMMON', 'potion': 'LEGENDARY'}
+        catalog.GetSnapshot = lambda _: self.t({})
+        catalog.Resolve = lambda _, snap, iid: self.t({'visualGrade': visual[iid]}) if iid in visual else None
+        self.party['recoveredResources'] = self.t({'schemaVersion': 2, 'low_mana_stone': 7, 'high_mana_stone': 3})
+        rows = [
+            {'kind': 'MATERIAL', 'templateId': 'mat_common', 'quantity': 4},
+            {'kind': 'SKILL_STONE', 'templateId': 'skill_stone.ice', 'skillId': 'ice', 'grade': 'COMMON', 'quantity': 1},
+            {'kind': 'MATERIAL', 'templateId': 'mat_epic', 'quantity': 2},
+            {'kind': 'EQUIPMENT', 'templateId': 'eqA', 'quantity': 1},
+            {'kind': 'SKILL_STONE', 'templateId': 'skill_stone.fire', 'skillId': 'fire', 'grade': 'EPIC', 'quantity': 1},
+            {'kind': 'CONSUMABLE', 'templateId': 'potion', 'quantity': 5},
+        ]
+        for row in rows:
+            row['itemKey'] = self.bag.BuildRecoveredItemKey(self.bag, self.t(row))
+        self.party['recoveredItems'] = self.t({'schemaVersion': 1, 'appliedDropKeys': {'drop-1': True}, 'rows': rows})
+
+    def bag_keys(self):
+        rows = self.bag.BuildOrderedBagRows(self.bag, self.party)
+        return [rows[i + 1]['bagKey'] for i in range(len(rows))]
+
+    def test_sort_ranks_grade_then_skill_stone_first_and_keeps_swap(self):
+        self.use_graded_bag()
+        result = self.command('BAG_SORT')
+        self.assertTrue(result['ok'])
+        expected = ['I:CONSUMABLE:potion',
+            'I:SKILL_STONE:skill_stone.fire:EPIC', 'I:EQUIPMENT:eqA', 'I:MATERIAL:mat_epic', 'R:high_mana_stone',
+            'I:SKILL_STONE:skill_stone.ice:COMMON', 'I:MATERIAL:mat_common', 'R:low_mana_stone']
+        self.assertEqual(self.bag_keys(), expected)
+        order = self.party['cargoOrder']
+        self.assertEqual([order[i + 1] for i in range(len(order))], expected)
+        self.assertEqual(self.manual['turn'], 5)
+        self.assertEqual(self.manual['elapsedTicks'], 80)
+        # Sorting is a one-shot reorder: the player can still hand-pick escape slots afterwards.
+        self.assertTrue(self.command('BAG_SWAP', sourceKey='R:low_mana_stone', targetKey='I:CONSUMABLE:potion')['ok'])
+        self.assertEqual(self.bag_keys()[0], 'R:low_mana_stone')
+
+    def test_sort_is_stable_and_keeps_run_scoped_key_out_of_quota(self):
+        self.use_graded_bag()
+        self.party['treasureKey'] = self.t({'held': True, 'spent': False})
+        self.assertTrue(self.command('BAG_SWAP', sourceKey='I:MATERIAL:mat_epic', targetKey='I:EQUIPMENT:eqA')['ok'])
+        self.assertTrue(self.command('BAG_SORT')['ok'])
+        keys = self.bag_keys()
+        # Same grade and kind priority never reshuffle; equipment still precedes materials by kind.
+        self.assertLess(keys.index('I:EQUIPMENT:eqA'), keys.index('I:MATERIAL:mat_epic'))
+        self.assertIn('R:treasure_key', keys)
+        choice = self.bag.BuildEmergencyBagSelection(self.bag, self.party)
+        self.assertEqual(choice['receipt']['keptTypeCount'], 8)
+        self.assertTrue(self.command('BAG_SORT')['ok'])
+        self.assertEqual(self.bag_keys(), keys)
+
+    def test_sort_rejected_while_busy(self):
+        self.use_graded_bag()
+        self.party['pendingActivity'] = self.t({'kind': 'FARMING'})
+        self.assertEqual(self.command('BAG_SORT')['code'], 'BAG_STATE_INVALID')
+        self.assertIsNone(self.party['cargoOrder'])
 
     def test_command_owner_version_duplicate_and_encoded_order(self):
         support = self.h.load_class('PlayerRunStateSupportLogic', {

@@ -29,16 +29,18 @@ script BossSkillLoadoutPolicyLogic extends Logic
 	method table BaseCandidates(integer gradeOrder)
 		-- Normal bosses carry one monster skill one grade above their dungeon grade (LOW→RARE, MID→EPIC,
 		-- HIGH→LEGENDARY, ACTIVE only). Invasion-only skills and hidden/dimensional boss skills are excluded.
-		-- TOP bosses draw from the authored ultimate pool: ULTIMATE-grade ACTIVE normal-boss representatives only.
+		-- TOP owns a LEGENDARY representative and draws one different LEGENDARY ordinary-roster active skill.
 		self.CandidateCache = self.CandidateCache or {}
 		local cached = self.CandidateCache[gradeOrder]
 		if cached ~= nil then return cached end
 		local ids = {}
-		if self:ExtraSkillGrade(gradeOrder) == "ULTIMATE" then
+		local wantedGrade = self:ExtraSkillGrade(gradeOrder)
+		if gradeOrder == self.ExtraGradeMaximum then
 			for id in string.gmatch(_CombatRuntimeCatalogLogic:GetString("BOSS_EXTRA_SKILL_TOP_POOL"), "[^,]+") do
 				local rule = _MonsterSkillCatalogLogic:Get(id)
-				if rule ~= nil and rule.kind == "ACTIVE" and rule.grade == "ULTIMATE" and rule.tierGrade == nil
+				if rule ~= nil and rule.kind == "ACTIVE" and rule.grade == wantedGrade and rule.tierGrade == nil
 					and rule.acquisitionEnabled ~= false
+					and string.sub(rule.monsterId or "", 1, 8) ~= "invader_"
 					and rule.parameters.bossSkillOrder == nil and id == "skill_monster_" .. tostring(rule.monsterId)
 					and not _DungeonContentRepositoryLogic:IsTierBossMonster(rule.monsterId or "") then
 					table.insert(ids, id)
@@ -47,7 +49,6 @@ script BossSkillLoadoutPolicyLogic extends Logic
 				end
 			end
 		else
-			local wantedGrade = self:ExtraSkillGrade(gradeOrder)
 			for _, id in ipairs(wantedGrade ~= "" and _MonsterSkillCatalogLogic:GetAcquisitionIds() or {}) do
 				local rule = _MonsterSkillCatalogLogic:Get(id)
 				if rule ~= nil and rule.grade == wantedGrade and rule.kind == "ACTIVE" and rule.tierGrade == nil
@@ -57,6 +58,7 @@ script BossSkillLoadoutPolicyLogic extends Logic
 				end
 			end
 		end
+		table.sort(ids)
 		self.CandidateCache[gradeOrder] = ids
 		return ids
 	end

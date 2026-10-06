@@ -15,14 +15,15 @@ function applyDispatchChoiceTouch(b) {
   }
   for (const name of TOOLS) patchAuthoredLayout(b, `${M}/Toolbar/${name}`, { rect_size: [168, 88] });
   const popup = `${D}/DropPopup`;
-  patchAuthoredLayout(b, `${popup}/Close`, { pos: [180, 245], rect_size: [88, 88] });
-  patchAuthoredLayout(b, `${popup}/Title`, { pos: [-45, 245], rect_size: [300, 38] });
+  patchAuthoredLayout(b, `${popup}/Close`, { pos: [214, 238], rect_size: [88, 88] });
+  patchAuthoredLayout(b, `${popup}/Title`, { pos: [0, 238], rect_size: [308, 40] });
   const text = b.getComponent(`${popup}/Title`, "MOD.Core.TextGUIRendererComponent");
   b.patchComponent(`${popup}/Title`, "MOD.Core.TextGUIRendererComponent", {
     BestFit: true, MinSize: 20, MaxSize: Math.max(20, text.FontSize), Overflow: 1, SizeFit: false,
   });
   // Leaves room above the list for the owned-skill row (patch_dispatch_monster_info.cjs).
   patchAuthoredLayout(b, `${popup}/List`, { pos: [0, -105], rect_size: [438, 330] });
+  if (b.find(`${popup}/SkillsLabel`)) require("./patch_dispatch_monster_info.cjs").alignDispatchMonsterInfo(b);
   return require("./patch_dispatch_selection_layout.cjs").apply(b);
 }
 module.exports = { applyDispatchChoiceTouch, C, D, M, GRADES, TOOLS };

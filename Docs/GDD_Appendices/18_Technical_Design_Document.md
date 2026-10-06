@@ -442,10 +442,10 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 ### 7.2 LocaleDataSet
 
 - 서버는 report.boss_defeated 같은 key와 값만 보낸다.
-- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. ko/en만 번역이 완성된 활성 언어다. 중국어 간체·번체·일본어·스페인어 열은 비어 있으며 LanguageOptionData.enabled=false로 준비한다.
+- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5462개 키의 번역값이 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
 - 정적 Text/PlaceHolder에는 키를 직접 연결하고 IsLocalizationKey=true, AllowAutomaticTranslation=true로 저작한다. 입력값·이름·계정 코드에는 키 플래그를 켜지 않으며 자동번역도 적용하지 않는다.
 - 인수·수치가 포함된 문구는 ClientOnly GetTextFormat/SmartFormat으로 처리한다. printf 형식의 기존 데이터는 FormatLegacy에서 정밀도를 보존하며 네이티브 포맷으로 넘긴다.
-- 언어는 MSW CurrentLocaleId가 소유한다. 지원 언어 ko/en 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
+- 언어는 MSW CurrentLocaleId가 소유한다. 활성 6개 언어의 지원 언어 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
 - _LocalizationService는 ClientOnly다.
 - locale key 누락은 출시 검증 실패다.
 
@@ -880,7 +880,7 @@ elapsedTicks + 1
 → DimensionalInvasionDomainLogic.Advance
 ~~~
 
-`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
+`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%(출시 시점 `INVASION_CHANCE_BP=0`으로 비활성)로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
 
 침식은 불변 `frozenNodeLayout`을 수정하지 않고 `GetNodeForRun`의 `MONSTER` 기능으로 덮어쓴다. 침식된 노드의 자원·휴식·사건·탈출 기능은 사라지며 보스 처치 후에도 확산한다. 폐쇄 제한시간과 침략 시작·침식 시계는 독립적이다. 플레이어 이동 왜곡은 없으며, 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 명령 실행보다 `REPLAY` 정지점을 우선한다.
 
@@ -1246,7 +1246,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
 | 정산·자동 결과 | 확정 결과 수령, 미확인 전투 우선 재생·재접속 복구와 탐험 지도 복귀. 신규 live 작업은 수동 전환, 기존 비-live 작업만 취소 호환 |
 | 전투 리포트 | 서버 확정 자기 소대 통계, 공개된 보스 기여도, 결과 기반 상황 조언 |
-| 규칙 도감 | 설정 창 [도감 열기]·전투 리포트 상황 조언 [자세히] 진입, 규칙 주제와 게임 데이터(테마·던전·몬스터·장비·스킬·아이템·상태 효과·사건) 분류 접기/펴기 목록·상세·관련 주제와 원래 화면 복귀. 수동 탐험 [도움말]은 단계형 도움말 오버레이 |
+| 규칙 도감 | 설정 창 [도감 열기]·전투 리포트 상황 조언 [자세히] 진입, 규칙 주제와 게임 데이터(테마·던전·몬스터·장비·스킬·아이템·상태 효과·사건) 분류 접기/펴기 목록·상세·관련 주제와 원래 화면 복귀. 수동 탐험 [도움말]은 한 화면 도움말 필름(설명 동시 표시) |
 
 캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Cap, Coat/Pants 또는 Longcoat, Glove, Shoes, Cape(일반 망토 또는 날개), 1H/2H Weapon avatar item RUID를 17슬롯 계약에 맞춰 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
 
@@ -1280,7 +1280,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다. 재생 시 MANAGEMENT·DIALOG·SOCIAL은 HOME 곡을 끊지 않고 이어 가며, SHOP은 전용 트랙(`MAPLE_SHOP`, 재즈풍 피아노)을 재생한다.
-- 첫 온보딩은 시작 즉시 하급 숲 던전·대원 3명 선택 후 수동 탐험, 노드 이동 안내(메시지만, 첫 이동으로 완료), 첫 탐험 종료 대기, 임무 업적에서 첫 탐험 스킬석 수령, 정비에서 마법사에게 장착, 자동 본부 복귀, 스카우트 탭 진입까지 19단계로 안내한다. 탐험 화면 설명은 노드 종류별 첫 도착 카드(`ManualNodeGuideLogic` → `FeatureIntroCardLogic.RaiseTrigger`)로 나눠 보여 주고, 첫 안내 탐험은 서버가 휴식 노드를 시작 2칸 이내로 옮긴다. 초기 저장 단계는 `ENTER_EXPEDITION`이며 과거 저장 단계 `OPEN_SCOUT`·`RETURN_HOME`·폐지된 스카우트 단계는 `ENTER_EXPEDITION`으로 재개한다. 클릭 자체가 아니라 출정·업적 수령·스킬석 장착 UI의 성공 신호가 단계 완료를 확정한다. 기능별 설명은 `FeatureIntroCardLogic`(첫 진입 카드, `seenCards`)과 `HelpOverlayLogic`(? 도움말 오버레이)이 맡고 강제 튜토리얼은 두 레이어와 로딩·전환이 화면을 덮는 동안 숨는다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. 온보딩 시작 확인(`GrantStarter`)은 더 이상 아이템을 지급하지 않으며, 시작 메소 20,000은 계정 생성(`AccountInitializationLogic`, `STARTING_GOLD`)에서 한 번 준다. 첫 진입 카드 확인은 `RequestMarkIntroCardSeen` → `TutorialProgressSupportLogic.MarkIntroCardSeen`이 같은 `tutorialState.seenCards`에 멱등 저장한다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태(확인한 카드 포함)와 지급 세대만 초기화한다.
+- 첫 온보딩은 시작 즉시 하급 숲 던전·대원 3명 선택 후 수동 탐험, 노드 이동 안내(메시지만, 첫 이동으로 완료), 첫 탐험 종료 대기, 임무 업적에서 첫 탐험 스킬석 수령, 정비에서 마법사에게 장착, 자동 본부 복귀, 스카우트 탭 진입까지 19단계로 안내한다. 탐험 화면 설명은 노드 종류별 첫 도착 필름(`ManualNodeGuideLogic` → `FeatureIntroCardLogic.RaiseTrigger` → `HelpOverlayLogic`)으로 나눠 보여 주고, 첫 안내 탐험은 서버가 휴식 노드를 시작 2칸 이내로 옮긴다. 초기 저장 단계는 `ENTER_EXPEDITION`이며 과거 저장 단계 `OPEN_SCOUT`·`RETURN_HOME`·폐지된 스카우트 단계는 `ENTER_EXPEDITION`으로 재개한다. 클릭 자체가 아니라 출정·업적 수령·스킬석 장착 UI의 성공 신호가 단계 완료를 확정한다. 기능별 설명은 `HelpOverlayLogic`(? 도움말 필름)이 맡고, 첫 진입 때는 `FeatureIntroCardLogic`(확인 상태 `seenCards`)이 가리킨 같은 필름이 한 번 자동으로 열린다. 강제 튜토리얼은 이 필름과 로딩·전환이 화면을 덮는 동안 숨는다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. 온보딩 시작 확인(`GrantStarter`)은 더 이상 아이템을 지급하지 않으며, 시작 메소 20,000은 계정 생성(`AccountInitializationLogic`, `STARTING_GOLD`)에서 한 번 준다. 첫 진입 필름 확인(탭해 닫음)은 `RequestMarkIntroCardSeen` → `TutorialProgressSupportLogic.MarkIntroCardSeen`이 같은 `tutorialState.seenCards`에 멱등 저장한다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태(확인한 카드 포함)와 지급 세대만 초기화한다.
 
 신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
 
@@ -1370,9 +1370,11 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - 모든 Server RPC는 bridge 접근 전에 엔진 senderUserId와 실제 소유 Entity/부착 Component를 검증합니다. SecurityReady와 필요한 요청의 LoadComplete·LoadSucceeded·RequestReady를 함께 확인합니다. RPC 실행, 월정액·출석 타이머, 유료 구매 콜백은 준비된 계정의 RunAccountOperation 경계를 공유하며 외부 저장 대기·롤백까지 점유합니다. 로그인 훅은 RequestReady를 열기 전에 완료합니다.
 - client가 보낸 userId, damage, reward, price, elapsed time을 믿지 않는다.
 - Server RPC 선언과 RequestRateLimitData의 functionName/logicName 집합을 자동 대조합니다. 선택형 업적 수령 `RequestClaimObjectiveChoice`도 이 집합에 포함됩니다. Room당 native 등록은 한 번 수행하며, 서버 로컬 token bucket도 같은 함수별 정책과 총량 정책(용량 80, 초당 40 충전)을 적용합니다. 신규·삭제 RPC는 실제 집합과 manifest를 함께 갱신합니다.
+- 공용 보스 리플레이 수신 준비 `RequestSharedBossReplayReady`는 `GameRequestBridgeExplorationLogic`에서 소유자·입력 예산·정수 combatId·호출 제한·계정 FIFO를 적용합니다. 대기 후 `AuthorizeRead`로 run을 재검증하고 `PlayerRunStateComponent.MarkSharedBossReplayReady`(ServerOnly)가 현재 보스/전투 ID와 일치할 때만 준비 상태를 기록합니다. 중복 준비는 무시하며 전투 참가·진행·피해·보상은 변경하지 않습니다.
 - 입력 문자열 16 KiB/개, 합산 값 예산 32 KiB, 노드 512개, 테이블 깊이 8을 제한한다. JSON 파싱 전 길이·중첩을 확인하고 용도별 정수·유한수·dense array·ID 검증을 적용한다.
 - 계정별 RPC FIFO는 한 번에 하나만 실행하며 대기는 최대 16개다. 예외 발생 시 불확실한 메모리를 자동 저장하지 않도록 BlockUnsafeSaves를 적용한다. 이 경계가 플랫폼 결제 콜백이나 모든 백그라운드 작업을 대체하지는 않는다.
 - 운영자 권한 저장 조회는 stale 캐시를 거절한다.
+- 운영 계정 표의 접속 상태는 `OperatorPlayerPresenceLogic`의 별도 읽기 RPC로 현재 다섯 행만 관측하고 응답 후 30초마다 갱신한다. 게시 환경은 MSW 인스턴스 페이지 순회와 `OperatorPresenceEvent` 요청/응답으로 다른 서버의 현재 유저도 확인한다. 양성 관측은 접속 중, 완전한 응답의 음성만 미접속, 조회/전송 실패·누락은 접속 미확인으로 표시한다. Maker는 현재 인스턴스만 조회한다. 8초 대기와 인스턴스/동시 요청 상한은 공개 운영 정책 데이터에서 관리하고, DB 검색·계정 상태 저장·세션 소유권 구현은 추가하지 않는다. 권한·동일 엔티티·UI 방문/페이지 상관관계를 결과 전달 시 재검증한다.
 - seed, 미발견 node, NPC strategy를 Sync하지 않는다.
 - private data는 대상 Client RPC 또는 Player Entity @TargetUserSync를 쓴다.
 - log에 ProfileCode, token, seed, full save JSON을 쓰지 않는다.
@@ -1493,7 +1495,7 @@ stop
 - 계정당 수동 탐험 1개, 소대별 자동 탐험. Stage3 일반 정규 탐험은 작은 durable header + same-connection RAM 진행·전투 확인·수동 인계·정상 terminal 정산·disconnect ACTIVE abandon을 사용하고 재접속 진행 재개는 하지 않는다. 신규 리그 탐험도 같은 RAM 진행·ACTIVE abandon 규칙을 따르며 열린 경기의 재시작은 거절한다. legacy 완료 정산의 reader 호환은 유지한다.
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
-- 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
+- 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 같은 Run의 마지막 확정 시작 배치를 대원 ID별로 기억해 다음 준비 화면에 복원하며 전투 종료 위치·미확정 드래그는 기억하지 않는다. 새 Run에는 이월하지 않는다. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
 - 성장·장비·시설·자동 AI·이적시장·우편함·연맹·원정대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정대 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 

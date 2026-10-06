@@ -69,8 +69,12 @@ script CombatReplayDirectorLogic extends Logic
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
 		if replay.streamMode == "LIVE" and (replay.runId or "") ~= "" then
 			local player = _UserService.LocalPlayer
-			local runState = isvalid(player) and player:GetComponent("script.PlayerRunStateComponent") or nil
-			if runState ~= nil then runState:RequestSharedBossReplayReady(replay.runId,replay.bossInstanceId or "",replay.combatId or 0) end
+			---@type GameRequestBridgeComponent
+			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge ~= nil then
+				_GameRequestBridgeExplorationLogic:RequestSharedBossReplayReady(bridge, replay.runId,
+					replay.bossInstanceId or "", replay.combatId or 0)
+			end
 		end
 	end
 
@@ -195,14 +199,14 @@ script CombatReplayDirectorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AppendReplayCues(string payloadJson)
-		-- Appends a live boss chunk without replaying the intro or ending a quiet gap.
+	method boolean AppendReplayCues(string payloadJson)
+		-- Returns whether the current replay accepted the chunk, so rejected data cannot stage its victory recap.
 		local payload = _HttpService:JSONDecode(payloadJson)
 		local incoming = payload.cues or {}
-		if self.ReplayData == nil or self.ReplayData.cues == nil then return end
+		if self.ReplayData == nil or self.ReplayData.cues == nil then return false end
 		if payload.combatId ~= nil and self.ReplayData.combatId ~= nil and payload.combatId ~= self.ReplayData.combatId then
 			log_warning("DE-PRESENTATION COMBAT_ID_MISMATCH incoming=" .. tostring(payload.combatId) .. " current=" .. tostring(self.ReplayData.combatId))
-			return
+			return false
 		end
 		local seen = {}
 		local maxSeq = 0
@@ -231,6 +235,7 @@ script CombatReplayDirectorLogic extends Logic
 		self.WaitingForChunk = false
 		log("DE-PRESENTATION CHUNK_APPEND cues=" .. tostring(#self.ReplayData.cues))
 		if self.CombatStarted == true then self:ScheduleTick() end
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

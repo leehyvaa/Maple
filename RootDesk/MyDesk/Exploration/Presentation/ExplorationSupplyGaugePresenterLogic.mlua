@@ -1,0 +1,53 @@
+@Logic
+script ExplorationSupplyGaugePresenterLogic extends Logic
+
+	-- Food gauge on the exploration HUD. Each render hands over the target ratio; instead of snapping,
+	-- the fill eases from the width it shows now, so spending food drains the bar and resting refills it
+	-- the way the party HP bars move in combat.
+	property table Gauge = nil
+
+	@ExecSpace("ClientOnly")
+	method void SetTarget(Entity fill, number width, number height, number ratio, integer maxSupply)
+		-- Starts a new ease toward `ratio`; a fresh HUD, a changed capacity or reduced motion snap at once.
+		if not isvalid(fill) then return end
+		local target = math.max(0, math.min(1, ratio))
+		local gauge = self.Gauge
+		local snap = gauge == nil or gauge.fill ~= fill or gauge.maxSupply ~= maxSupply
+			or not fill.Parent.EnabledInHierarchy or _ClientDisplaySettingsLogic:IsReducedMotion()
+		if gauge ~= nil and not snap and gauge.to == target and gauge.width == width and gauge.height == height then return end
+		local shown = snap and target or gauge.shown
+		self.Gauge = { fill = fill, width = width, height = height, maxSupply = maxSupply, from = shown, to = target, shown = shown,
+			elapsed = 0, seconds = _UIPresentationRuleCatalogLogic:GetNumber("EXPLORATION_SUPPLY_GAUGE_SECONDS") }
+		self:Write(shown)
+		if not snap and not Environment:IsPublishedPlay() then
+			log("DE-HUD SUPPLY_GAUGE from=" .. string.format("%.3f", shown) .. " to=" .. string.format("%.3f", target))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Ease-out step; idle once the shown width has reached the target.
+		local gauge = self.Gauge
+		if gauge == nil or gauge.shown == gauge.to then return end
+		if not isvalid(gauge.fill) then
+			self.Gauge = nil
+			return
+		end
+		gauge.elapsed += delta
+		local t = gauge.seconds > 0 and math.min(1, gauge.elapsed / gauge.seconds) or 1
+		local eased = 1 - (1 - t) * (1 - t)
+		gauge.shown = t >= 1 and gauge.to or gauge.from + (gauge.to - gauge.from) * eased
+		self:Write(gauge.shown)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Write(number ratio)
+		-- The fill stays the authored solid strip; only its tint signals low supplies.
+		local gauge = self.Gauge
+		local fill = gauge.fill
+		fill.UITransformComponent.RectSize = Vector2(gauge.width * ratio, gauge.height)
+		fill.Enable = ratio > 0.0005
+		fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
+	end
+
+end

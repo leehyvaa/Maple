@@ -22,7 +22,9 @@ class PreviewHover(unittest.TestCase):
                 return list(csv.DictReader(f))
         rules={r['skillId']:{'id':r['skillId'],'skillId':r['skillId'],'kind':r['kind'],
             'description':r['description'],'cooldown_sec':float(r['cooldownSec']),
-            'parameters':json.loads(r['parametersJson'])} for r in rows('MonsterSkillData.csv')}
+            'parameters':json.loads(r['parametersJson']),
+            'previewOmitPattern':r['previewOmitPattern'], 'previewCooldownPattern':r['previewCooldownPattern'],
+            'previewCooldownFormat':r['previewCooldownFormat']} for r in rows('MonsterSkillData.csv')}
         curve={int(r['masteryLevel']):{'powerBp':int(r['powerBp']),'sensitiveBp':int(r['sensitiveBp'])}
             for r in rows('SkillMasteryRuleData.csv')}
         runtime={r['ruleId']:int(r['integerValue']) for r in rows('CombatRuntimeRuleData.csv') if r['valueType']=='INTEGER'}
@@ -56,12 +58,12 @@ class PreviewHover(unittest.TestCase):
             has('skill_monster_mon_orange_mushroom','84.66%')
             has('skill_monster_mon_orange_mushroom','10%') -- range transfer ratio stays fixed
             has('skill_monster_mon_orange_mushroom','20%') -- fixed damage cap stays fixed
-            has('skill_monster_mon_slime','16.32%');has('skill_monster_mon_slime','7.5%')
+            has('skill_monster_mon_slime','48.96%');has('skill_monster_mon_slime','7.5%') -- 36% * Lv10 1.36
             has('skill_monster_boss_dimensional_forest','10.72%')
-            has('skill_monster_boss_hidden_stumpy__sap_barrier','5.97%')
-            has('skill_monster_boss_dimensional_ruins__death_pulse','54.48%')
-            has('skill_monster_mon_forest_curse_eye','1.54%')
-            has('skill_monster_invader_g1_raider','61.13%') -- each hit, not total damage
+            has('skill_monster_boss_hidden_stumpy__sap_barrier','9.41%') -- 6.92% * Lv10 1.36
+            has('skill_monster_boss_dimensional_ruins__death_pulse','29.14%') -- 21.43% * Lv10 1.36
+            has('skill_monster_mon_forest_curse_eye','3.84%') -- 3% * sensitive Lv10 1.28
+            has('skill_monster_invader_g1_raider','44.95%') -- each hit, not total damage
             has('skill_monster_boss_crimson_balrog','31.87%')
             has('skill_monster_mon_ruins_samiho_elite','55.17%')
             has('skill_monster_mon_forest_curse_eye_elite','재사용 9.15초')
@@ -159,7 +161,8 @@ class PreviewHover(unittest.TestCase):
             _PresentationCopyCatalogLogic.Text=function(_,k)return copy[k] or k end
             _GrowthItemCatalogLogic={ItemName=function()return '스킬석' end,ItemIconRuid=function()return 'icon' end,
                 ItemDescription=function()return copy['ui.growthitem.skill_stone.desc'] end}
-            _MonsterSkillCatalogLogic={Get=function()return {id='test',name='대지의 철권',grade='LEGENDARY',description='Lv1 원본'}end}
+            _MonsterSkillCatalogLogic={Get=function()return {id='test',name='대지의 철권',grade='LEGENDARY',description='Lv1 원본',
+                previewCooldownPattern='재사용%s+(%d+%.?%d*)초'}end}
             _MonsterInfoTooltipPresenterLogic.SkillReferenceDescriptions={test={description='스킬 효과 136%. 재사용 18.35초.',level=10,cooldownSec=18.35,cooldownInDescription=true}}
             _ItemGradePresentationLogic={GradeColorHex=function()return '#904ECB' end}
             local r=_MonsterInfoTooltipPresenterLogic:ResolveItem({}, {kind='SKILL_STONE',templateId='skill_stone.test'})

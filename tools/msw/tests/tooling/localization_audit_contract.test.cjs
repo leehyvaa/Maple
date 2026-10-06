@@ -35,3 +35,14 @@ test("recruitment copy has one character owner", () => {
   assert.deepEqual(evaluateLocaleRoutes([entry("LocaleCharacterData")]).diagnostics, []);
   assert(evaluateLocaleRoutes([entry("LocaleOperationsData")]).diagnostics.some(x => x.startsWith("LOCALE_ROUTE_WRONG_FILE:")));
 });
+
+test("skill stone use rules and short league tiers have explicit owners", () => {
+  const entry = (key, datasetName) => ({ key, datasetName, csvLabel: "fixture.csv", rowNumber: 2 });
+  assert.deepEqual(evaluateLocaleRoutes([
+    entry("ui.skillstone.use_notice", "LocaleCharacterData"),
+    entry("league_tier_short.bronze", "LocaleHeadquartersData"),
+    entry("ui.warehouse.dialog.awakening_limit", "LocaleAdventureData"),
+  ]).diagnostics, []);
+  assert(evaluateLocaleRoutes([entry("ui.warehouse.dialog.awakening_limit", "LocaleCharacterData")])
+    .diagnostics.some(x => x.startsWith("LOCALE_ROUTE_WRONG_FILE:")));
+});

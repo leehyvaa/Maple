@@ -1,5 +1,9 @@
 """Write monster_calibration results into the product catalogs (byte-preserving CSV rewrite).
 
+Historical calibration workflow. Current 3/4-node attrition uses
+monster_attrition_balance / monster_attrition_publish; the former 60% elite
+stat-debuff target is retired and this writer refuses that stage on current data.
+
 Usage: python -B -m tools.msw.balance.monster_calibration_apply --work <cal dir> [--stages ...] [--dry-run]
 
 - ladder:  DungeonCatalogData.recommendedPower
@@ -83,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     dungeons = CsvTable("DungeonCatalogData")
     monsters = CsvTable("MonsterFullData")
     rules = CsvTable("CombatRuntimeRuleData")
+    if "elite" in stages and any(row and row[0] == "DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP" for row in rules.rows[1:]):
+        parser.error("Current elites use next-grade NORMAL stats and damage multipliers. Use monster_attrition_balance / monster_attrition_publish; historical elite stat calibration is retired.")
     pool = list(csv.DictReader(open(CATALOGS / "DungeonMonsterPoolData.csv", encoding="utf-8-sig")))
 
     if "ladder" in stages:

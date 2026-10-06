@@ -213,6 +213,10 @@ script OperatorCommandLogic extends Logic
 			if self.OperatorDirectoryInvalidationPort ~= nil then self.OperatorDirectoryInvalidationPort(userId) end
 			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
 		end
+		if command~=nil and command.handlerId=="OPS_CASE" and (tokens[2]=="read" or tokens[2]=="list")
+			and not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then
+			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
+		end
 		return result
 	end
 
@@ -277,6 +281,7 @@ script OperatorCommandLogic extends Logic
 			table.sort(mailTemplates, function(a, b) return a.title < b.title end)
 		end
 		return { events = events, flags = flags, messages = messages, campaigns = campaigns, mailTemplates = mailTemplates,
+			mailAssets = _OperatorAccountFieldCatalogLogic:MailAssetRows(),
 			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
 			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
 	end

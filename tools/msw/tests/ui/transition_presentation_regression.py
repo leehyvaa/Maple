@@ -10,6 +10,20 @@ from mlua_test_harness import create_harness
 
 
 class TransitionRegression(unittest.TestCase):
+    def test_same_owner_refresh_releases_retention_before_final_layout(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='A';roots.A.Enable=true
+            local finalLayouts=0
+            _UILargeScreenLayoutLogic.PrepareCurrentLayout=function()
+                if _UIScreenStateLogic.TransitionRetainedRoot==roots.A then return end
+                finalLayouts=finalLayouts+1
+            end
+            view:Request('OPEN_A','refresh-after-league')
+            settled('A')
+            assert(finalLayouts==1,'same-owner refresh missed its final layout')
+            assert(_UIScreenStateLogic.TransitionRetainedRoot==nil)
+        ''')
+
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UITransitionLogic')

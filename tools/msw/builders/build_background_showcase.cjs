@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const { addLandscapeStages } = require("./patch_manual_activity_landscapes.cjs");
+const { patchAuthoredLayout } = require("./lib/patch_authored_layout.cjs");
 const { readCsv, serializeCsv, existingTextFormat } = require("./dataset_generation_support.cjs");
 const file = "ui/BackgroundShowcaseUI.ui";
 const b = fs.existsSync(file) ? UIBuilder.read(file) : new UIBuilder("BackgroundShowcaseUI", 34, true);
@@ -39,11 +40,11 @@ b.write(file);
 // Reuse the lower developer-tool row; the two existing showcase entries stay in place.
 const home=UIBuilder.read("ui/HeadquartersUI.ui");
 const skin=home.getComponent("ScreenRoot/Window/SkillShowcaseButton","MOD.Core.SpriteGUIRendererComponent");
-home.button("ScreenRoot/Window/BackgroundShowcaseButton","배경\n시연",{pos:[341,-142.6187],rect_size:[116,94],
+home.button("ScreenRoot/Window/BackgroundShowcaseButton","배경\n시연",{pos:[341,-146.6187],rect_size:[116,94],
   image_ruid:skin.ImageRUID.DataId,sprite_type:0,color:"#FFFFFF",font_size:24,enable:false});
 home.patchComponent("ScreenRoot/Window/BackgroundShowcaseButton","MOD.Core.SpriteGUIRendererComponent",{Color:{r:1,g:1,b:1,a:1}});
 home.patchComponent("ScreenRoot/Window/BackgroundShowcaseButton","MOD.Core.TextGUIRendererComponent",{Font:"Maple",Padding:{left:4,right:4,top:4,bottom:4}});
-home.patch("ScreenRoot/Window/MiniGameTestButton",{pos:[469,-142.6187],rect_size:[116,94]});
+patchAuthoredLayout(home, "ScreenRoot/Window/MiniGameTestButton",{pos:[469,-146.6187],rect_size:[116,94]});
 home.patch("ScreenRoot/Window/MiniGameTestButton/ThemeIcon",{enable:false});
 home.patchComponent("ScreenRoot/Window/MiniGameTestButton","MOD.Core.TextGUIRendererComponent",{Text:"미니게임\n시연",FontSize:22,HorizontalAlignment:2,Padding:{left:4,right:4,top:4,bottom:4}});
 home.write("ui/HeadquartersUI.ui");

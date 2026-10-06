@@ -43,7 +43,9 @@ class RewardIcons(unittest.TestCase):
                 return e
             end
             icon=entity({SkillStoneSkillIcon=entity({Image=entity()})})
-            cell=entity({Icon=icon,Label=entity(),Quantity=entity()})
+            cell=entity({Icon=icon,Quantity=entity()})
+            -- Hover wiring is covered in Maker; the grid cell itself only shows art, grade strip and quantity.
+            _RewardSummaryUILogic.BindCellHover=function() end;_RewardSummaryUILogic.CellRowIndex={}
             _GrowthItemCatalogLogic.GetSnapshot=function() return catalog end
             _PlayerInventorySupportLogic={CanonicalEngravingScrollId=function(_,id) return id end}
             _InventoryOperationCatalogLogic={CanonicalEngravingScrollId=function(_,id) return id end,
@@ -64,7 +66,7 @@ class RewardIcons(unittest.TestCase):
             assert(icon.SpriteGUIRendererComponent.Color.a==1)
             assert(icon.SpriteGUIRendererComponent.Type==ImageType.Simple)
             assert(icon.SpriteGUIRendererComponent.PreserveSprite==PreserveSpriteType.None)
-            assert(cell.children.Label.TextGUIRendererComponent.Text~='')
+            assert(_RewardRowPresenterLogic:LabelText(row)~='')
         ''')
         return self.h.lua.eval('icon.SpriteGUIRendererComponent.ImageRUID.DataId')
 

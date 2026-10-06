@@ -19,7 +19,7 @@ place(c+'/SelectedScrollDesc',0,-111,624,68);
 b.patchComponent(c+'/SelectedScrollDesc',T,{HorizontalAlignment:2});
 place(r+'/StoneIcon',-58,-12,56,56);
 b.text(r+'/CostText','ui.random.consume_one',{anchor:'top-center',pivot:[0.5,1],pos:[36,-23],rect_size:[156,32],size:24});
-b.patchComponent(r+'/CostText',T,{Font:'Maple',IsLocalizationKey:true,FontColor:{r:0.12,g:0.2,b:0.35,a:1},HorizontalAlignment:1});
+b.patchComponent(r+'/CostText',T,{Font:'Maple',IsLocalizationKey:true,AllowAutomaticTranslation:true,FontColor:{r:0.12,g:0.2,b:0.35,a:1},HorizontalAlignment:1});
 place(r+'/StoneCountText',-58,-75,260,20);small(r+'/StoneCountText');
 place(r+'/StoneDescText',0,-98,624,48);
 b.patchComponent(r+'/StoneDescText',T,{FontSize:16,MinSize:13,MaxSize:16,BestFit:true});

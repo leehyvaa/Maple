@@ -16,6 +16,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Shield(table ctx, table unit, number amount, number seconds, table state)
 		-- Respect the aggregate shield cap; retain identity for shield-break-only retaliation.
+		amount=amount*(10000+_CombatDamageCalculationLogic:GetWeaponSkillBonusBp(ctx.source))/10000
 		amount=math.floor(math.min(amount,_CombatDamageCalculationLogic:GetShieldCapacityRemaining(unit)))
 		if amount<=0 then return end
 		local shield={amount=amount,expireTick=ctx.tick+_CombatSkillPrimitiveLogic:Ticks(seconds),sourceId=ctx.source.id,skillId=ctx.id}
@@ -72,7 +73,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		effect=self:ModifyEffect(source,effect,tick)
 		local result=_CombatDamageCalculationLogic:ResolveDamageKindModifiers(source,target,effect,rng,10000)
 		self:ApplyDamageRates(source,target,effect,result,tick)
-		local amount=math.min(result.amount*arm.rateBp/10000,target.attack*arm.capAttackBp/10000)
+		local amount=math.min(result.amount*arm.rateBp/10000,_CombatFormulaLogic:WeaponOffense(target)*arm.capAttackBp/10000)
 		local ctx=self:Context(target,units,cues,tick,rng,arm.id)
 		_CombatSkillPrimitiveLogic:Cue(ctx,"UNIQUE_EFFECT",source,{eventKind="PROJECTILE_REFLECT",visualSkillId=arm.id})
 		if amount>0 then _CombatSkillPrimitiveLogic:Damage(ctx,source,0,{flatDamage=amount,damageType="TRUE",evolutionReflection=true}) end
@@ -205,7 +206,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 			local reflect=(_CombatStatusLogic:Bucket(target,"ARM") or {}).MELEE_REFLECT
 			if reflect ~= nil and tick<reflect.expireTick and tick>=(reflect.ready or 0) and combat:Distance(source,target)<=1 and lostHp>0 then
 				reflect.ready=tick+combat:Ticks(reflect.interval)
-				combat:Damage(self:Context(target,units,cues,tick,rng,reflect.id),source,0,{flatDamage=math.min(lostHp*reflect.rateBp/10000,target.attack*reflect.capAttackBp/10000),evolutionReflection=true})
+				combat:Damage(self:Context(target,units,cues,tick,rng,reflect.id),source,0,{flatDamage=math.min(lostHp*reflect.rateBp/10000,_CombatFormulaLogic:WeaponOffense(target)*reflect.capAttackBp/10000),evolutionReflection=true})
 			end
 			local counter=(_CombatStatusLogic:Bucket(target,"ARM") or {}).HIT_COUNTER
 			if counter ~= nil and tick<counter.expireTick and (counter.stacks or 0)>=counter.maxStacks then
@@ -643,7 +644,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		-- Bonus damage uses missing target HP and this caster's cap, scaled by on-hit efficiency.
 		local arm,source,target=event.arm,event.source,event.target
 		arm.charges=arm.charges-1
-		event.combat:Damage(event.ctx,target,0,{flatDamage=math.min((target.maxHp-target.hp)*arm.hpBp/10000,source.attack*arm.capAttackBp/10000)*event.efficiency})
+		event.combat:Damage(event.ctx,target,0,{flatDamage=math.min((target.maxHp-target.hp)*arm.hpBp/10000,_CombatFormulaLogic:WeaponOffense(source)*arm.capAttackBp/10000)*event.efficiency})
 	end
 
 	@ExecSpace("ServerOnly")

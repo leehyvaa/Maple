@@ -80,9 +80,11 @@ class HelpButtonAnchor(unittest.TestCase):
             _UIScreenRegistryLogic={ResolvePresentationRootPath=function() return '/screen' end}
             _EntityService={GetEntityByPath=function(_,p) if p=='/back' then return back end if p=='/screen' then return screen end end}
             _UIViewportLayoutLogic={CoverScreen=function() end}
-            _FeatureIntroCardLogic={IsBlockingTutorial=function() return pendingCard end}
+            _FeatureIntroCardLogic={IsBlockingTutorial=function() return pendingCard end,
+                PendingCardKey=function() return '' end}
             _NoticePopupLogic={};_TutorialFlowLogic={}
             _OnboardingPresentationGateLogic={IsScreenUncovered=function() return true end,
+                IsIntroBlocking=function() return pendingCard end,IsTutorialVisible=function() return false end,
                 IsScreenSettled=function() error('the button must not wait for the swap to settle') end}
         ''')
 

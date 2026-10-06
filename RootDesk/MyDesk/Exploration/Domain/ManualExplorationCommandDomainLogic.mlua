@@ -329,10 +329,29 @@ script ManualExplorationCommandDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteMiniGameCommand(table run, table party, string argument)
-		local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party, argument)
+		local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party,
+			self:SupportAutoMiniGameArgument(run, party, argument))
 		if not result.ok then return { ok = false, code = result.code } end
 		return { ok = true, stop = result.continueMiniGame and "MINIGAME" or "NONE",
 			rewardSummaryCandidate = result.rewardSummaryCandidate }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportAutoMiniGameArgument(table run, table party, string argument)
+		-- While manual minigames are off, the server scores the activity exactly like auto exploration (party
+		-- stats set the envelope threshold) and ignores any client score. The client token still has to match.
+		local activity = party ~= nil and party.pendingActivity or nil
+		if _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MINIGAME_AUTO_RESOLVE") ~= 1 or activity == nil
+			or (activity.kind ~= "FARMING" and activity.kind ~= "TREASURE_CHEST") then
+			return argument
+		end
+		local separator, _ = string.find(argument or "", ":", 1, true)
+		local token = separator ~= nil and string.sub(argument, 1, separator - 1) or ""
+		local kind = activity.miniGameKind or "MINING_TIMING"
+		local score = _AutoExplorationCombatLogic:BuildMiniGameScore(run, party, kind)
+		log("DE-MINIGAME AUTO_RESOLVE kind=" .. tostring(kind) .. " score=" .. tostring(score)
+			.. " phase=" .. tostring(activity.phase or ""))
+		return token .. ":" .. kind .. ":" .. tostring(score)
 	end
 
 	@ExecSpace("ServerOnly")

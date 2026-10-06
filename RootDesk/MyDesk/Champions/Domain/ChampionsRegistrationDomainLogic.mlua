@@ -63,13 +63,14 @@ script ChampionsRegistrationDomainLogic extends Logic
 		-- Rebuilds derived combat fields while preserving only the compact persistence contract.
 		local row = self:CompactCombatant(source, slotIndex)
 		row.characterId = teamId .. ":" .. tostring(slotIndex)
-		if row.maxHp == nil then
+		row.sourceCharacterId = source ~= nil and source.sourceCharacterId or nil
+		if source == nil or source.maxHp == nil then
 			row.maxHp = math.max(1, _CombatFormulaLogic:ComputeMaxHp(row))
 		end
-		if row.attack == nil then
+		if source == nil or source.attack == nil then
 			row.attack = math.max(1, _CombatFormulaLogic:ComputeAttack(row))
 		end
-		if row.magic == nil then
+		if source == nil or source.magic == nil then
 			row.magic = math.max(1, _CombatFormulaLogic:ComputeMagic(row))
 		end
 		return row

@@ -1,7 +1,0 @@
-const fs=require('fs');const api=require('../../.agents/skills/msw-search/scripts/msw_resource_api.cjs');
-(async()=>{const inputs=['5c309eef839f','79b958','37a0d8cf5424'];const old=[...JSON.parse(fs.readFileSync('output/background-ruid/rebuild-details.json')).filter(x=>x.status==='fulfilled').map(x=>x.value),...JSON.parse(fs.readFileSync('output/background-ruid/refine-details.json')).filter(x=>x.status==='fulfilled').map(x=>x.value),...JSON.parse(fs.readFileSync('Docs/Assets/BackgroundRUID_20261005/decoration-assets.json'))];
- const ids=inputs.map(p=>old.find(x=>(x.id||x.ruid||'').startsWith(p))?.id||old.find(x=>(x.ruid||'').startsWith(p))?.ruid);const qs=await Promise.allSettled(ids.filter(Boolean).map(id=>api.findSimilarResources(id,{resourceTypeFilter:['sprite'],categoryFilter:['background','object','foothold'],topK:10})));
- const hits=[...new Set(qs.filter(x=>x.status==='fulfilled').flatMap(x=>(x.value.results||[]).map(i=>i.id)))];
- const details=await Promise.allSettled(hits.map(async id=>{const [detail,tags]=await Promise.all([api.getResource(id),api.getResourceTags(id)]);const r=await fetch(detail.payload.thumbnail);fs.writeFileSync('output/background-ruid/similar-'+id+'.png',Buffer.from(await r.arrayBuffer()));return{id,detail,tags};}));
- fs.writeFileSync('output/background-ruid/similar-details.json',JSON.stringify(details,null,2));console.log('ids',ids,'verified',details.length);
-})().catch(e=>{console.error(e);process.exitCode=1});

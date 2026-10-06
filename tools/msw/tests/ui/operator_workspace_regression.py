@@ -244,6 +244,30 @@ class OperatorWorkspaceTests(unittest.TestCase):
             end
         ''')
 
+    def test_account_code_chip_selects_the_code_without_opening_the_account(self):
+        self.h.lua.execute(r'''
+            install(3, "normal"); workspace:RequestAccounts(""); finish_scan()
+            local code = workspace.Rows[1].profileCode
+            local chip = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row1/CodeCopy")
+            assert(chip.Enable == true, "account rows show the copy chip")
+            assert(controls["PageHost/GridPage/Row1/CodeCopy/Label"].TextGUIRendererComponent.Text == code)
+            assert(controls["PageHost/GridPage/Row1/Code"].TextGUIRendererComponent.Text == code, "Code cell stays filled")
+            local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row1/CodeCopy/Field")
+            assert(field.Enable == false, "copy field starts hidden")
+            local activated = 0
+            field.TextGUIRendererInputComponent.ActivateInputField = function() activated = activated + 1 end
+            workspace:WireCodeField(1)
+            workspace:OnAction("CODE_COPY1")
+            assert(workspace.PageId == "ACCOUNTS", "the chip must not open account detail")
+            assert(field.Enable == true and field.TextGUIRendererInputComponent.Text == code and activated == 1)
+            workspace.CodeFieldHandlers[1].connection()
+            assert(field.Enable == false and field.TextGUIRendererInputComponent.Text == "", "end edit hides the field")
+            show_detail("characters", { { id = "C1", name = "Luna" } })
+            assert(chip.Enable == false, "detail grids hide the chip")
+            workspace:OnAction("CODE_COPY1")
+            assert(activated == 1, "a hidden chip cannot select a non-account cell")
+        ''')
+
     def test_previous_crosses_batches_and_local_paging_does_not_read_storage(self):
         self.h.lua.execute(r'''
             install(26, "normal"); workspace:RequestAccounts(""); finish_scan()
@@ -357,7 +381,9 @@ class OperatorWorkspaceTests(unittest.TestCase):
 
     def test_resources_and_catalogs_keep_their_fourth_row(self):
         self.h.lua.execute(r'''
-            install(1, "normal"); workspace:OpenAccount("PROFILE01"); deliver_detail()
+            install(1, "normal")
+            db.PROFILE01.resources.wallet={dimension_crystal=10,expedition_token=20,dimension_crystal_fragment=30}
+            workspace:OpenAccount("PROFILE01"); deliver_detail()
             workspace:SelectSection(1); deliver_detail()
             local lists, details = listCalls, detailCalls
             assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row4").Enable)

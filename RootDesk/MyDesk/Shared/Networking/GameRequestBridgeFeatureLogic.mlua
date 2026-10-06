@@ -221,6 +221,17 @@ script GameRequestBridgeFeatureLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestOperatorPlayerPresence(GameRequestBridgeComponent s, string payloadJson, string requestId)
+		-- Admit only the owning operator through the common envelope, rate and account queue boundary.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestOperatorPlayerPresence", requestId, function()
+			_GameRequestBridgeOperatorLogic:GetPlayerPresence(s, callerUserId, payloadJson, requestId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestGetOperatorPlayerDetail(GameRequestBridgeComponent s, string payloadJson, string requestId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

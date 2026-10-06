@@ -9,6 +9,8 @@ const root = path.resolve(__dirname, "../../..");
 const SPRITE = "MOD.Core.SpriteGUIRendererComponent";
 const TEXT = "MOD.Core.TextGUIRendererComponent";
 const WHITE = { r: 1, g: 1, b: 1, a: 1 };
+// Window top 204 / bottom 1004 on the 1080 canvas: 20 below the strip's HP bars (bottom 184).
+const EVENT_WINDOW_POS = [0, -64];
 const hex = (h, a = 1) => ({ r: parseInt(h.slice(1, 3), 16) / 255, g: parseInt(h.slice(3, 5), 16) / 255,
   b: parseInt(h.slice(5, 7), 16) / 255, a });
 
@@ -28,8 +30,9 @@ function patchDungeonEventWindowUi() {
   const W = "ScreenRoot/EventRoot/Window";
 
   b.patchComponent("ScreenRoot/EventRoot/Dim", SPRITE, { Color: hex("#04060B", 0.86) });
-  // Shifted right of window center so the manual party HUD column (left edge, x <= -576) stays readable.
-  b.patch(W, { pos: [190, 0], rect_size: [1460, 800] });
+  // Centered and lowered below the top-left party strip (PartyStatusHudUILogic.ApplyEventLayout, HP bars end at 184):
+  // the left map rail is no longer shown under an open event (2026-10-05).
+  b.patch(W, { pos: EVENT_WINDOW_POS, rect_size: [1460, 800] });
   b.patchComponent(W, SPRITE, { ImageRUID: { DataId: R["panel-window"] }, Type: 1, Color: WHITE });
   // The old tinted forest backdrop competed with the event art; the theme presenter only recolors it.
   b.patch(`${W}/Forest`, { enable: false });
@@ -97,4 +100,4 @@ function patchDungeonEventWindowUi() {
       EventChance2: `${W}/PassButton/Chance`, EventChance2Text: `${W}/PassButton/Chance/Text` } } });
 }
 if (require.main === module) patchDungeonEventWindowUi();
-module.exports = { patchDungeonEventWindowUi };
+module.exports = { patchDungeonEventWindowUi, EVENT_WINDOW_POS };

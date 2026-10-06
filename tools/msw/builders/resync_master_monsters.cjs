@@ -167,9 +167,12 @@ pools.forEach((pool, index) => {
 });
 lines.push("  ]");
 lines.push("}");
-const next = `${lines.join("\n")}\n`;
-
 const current = fs.readFileSync(TARGET, "utf8");
+// Preserve the existing author's layout, so resyncing data does not reflow the entire master file.
+const pretty = /"monsters"\s*:\s*\[\s*\r?\n\s*\{\s*\r?\n/.test(current);
+const next = pretty
+  ? `${JSON.stringify({ ...header, monsters, monster_pools: pools }, null, 2)}\n`
+  : `${lines.join("\n")}\n`;
 const changed = current !== next;
 if (checkOnly) {
   console.log(JSON.stringify({

@@ -861,11 +861,16 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots, table placementCells)
-		-- The authenticated session placement becomes immutable battle input.
+		-- Use confirmed cells when supplied; otherwise restore this run's last starting formation by character id.
 		local result = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, fallbackSnapshots)
-		if result.ok and placementCells ~= nil then
+		local cells = placementCells
+		if result.ok and cells == nil and partyIn.lastPlacementByCharacterId ~= nil then
+			cells = _PlacementCombatGridLogic:ResolveRememberedPartyCells(result.snapshots,
+				partyIn.lastPlacementByCharacterId, nil, false)
+		end
+		if result.ok and cells ~= nil then
 			for index, snapshot in ipairs(result.snapshots or {}) do
-				snapshot.placementCell = placementCells[index]
+				snapshot.placementCell = cells[index]
 			end
 		end
 		return result
@@ -1210,14 +1215,14 @@ script PlayerRunStateComponent extends Component
 		self:ReceiveSharedBossReplay(data.run.runId,_HttpService:JSONEncode(safe),self.Entity.PlayerComponent.UserId)
 	end
 
-	@ExecSpace("Server")
-	method void RequestSharedBossReplayReady(string runId, string bossInstanceId, integer combatId)
+	@ExecSpace("ServerOnly")
+	method void MarkSharedBossReplayReady(string runId, string bossInstanceId, integer combatId)
 		-- Readiness releases transport only; it never joins, advances or changes a fight.
-		if senderUserId ~= self.Entity.PlayerComponent.UserId then return end
 		local data = self:GetEphemeralRuntimeData(runId)
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
 		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		if party == nil or party.sharedBossReplayInstanceId ~= bossInstanceId or party.sharedBossReplayCombatId ~= combatId then return end
+		if party.sharedBossReplayReady == true then return end
 		party.sharedBossReplayReady = true
 		log("DE-BOSS REPLAY_TRANSPORT_READY run=" .. runId)
 	end
@@ -1229,7 +1234,7 @@ script PlayerRunStateComponent extends Component
 		local replay = director ~= nil and director.ReplayData or nil
 		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= runId then return end
 		local chunk = _HttpService:JSONDecode(replayJson)
-		if chunk.bossInstanceId ~= replay.bossInstanceId then return end
+		if chunk.bossInstanceId ~= replay.bossInstanceId or chunk.combatId ~= replay.combatId then return end
 		_UIPresentationEventBusLogic:Replay("CHUNK",replayJson)
 	end
 

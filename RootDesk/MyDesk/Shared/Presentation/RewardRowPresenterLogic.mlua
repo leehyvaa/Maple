@@ -55,6 +55,42 @@ script RewardRowPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table DetailCard(table row)
+		-- Hover card fields for one reward slot: the grid only shows art and quantity, so the name, grade,
+		-- kind and description live here (same sources as the dungeon bag detail and the drop preview).
+		local card = { iconRuid = self:ResolveIconRuid(row), title = self:LabelText(row), grade = "", kind = "", body = "" }
+		if row.kind == "SUPPLY" then return card end
+		local itemId = tostring(row.resourceId or row.templateId or "")
+		local level = row.itemLevel or row.equipmentLevel or 0
+		local grade = itemId ~= "" and _ItemGradePresentationLogic:ResolveGrade(itemId, row.kind or "", level) or ""
+		if grade ~= "" then card.grade = _MonsterInfoTooltipPresenterLogic:GradeLine(grade) end
+		if row.kind == "RESOURCE_ITEM" then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(itemId)
+			card.kind = _MonsterInfoTooltipPresenterLogic:ItemKindLabel("MATERIAL")
+			if presentation ~= nil then
+				card.body = presentation.description or ""
+			else
+				local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+				card.body = catalog ~= nil and _GrowthItemCatalogLogic:ItemDescription(catalog, itemId) or ""
+			end
+			return card
+		end
+		local kind = row.kind == "GATHERING_MATERIAL" and "MATERIAL" or (row.kind or "")
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		if catalog ~= nil then
+			-- Same name/description as the dispatch drop card (equipment uses its content name, stones the skill).
+			local resolved = _MonsterInfoTooltipPresenterLogic:ResolveItem(catalog,
+				{ templateId = itemId, kind = kind, displayName = row.displayName })
+			if (resolved.name or "") ~= "" then card.title = resolved.name end
+			-- Equipment has no growth-catalog entry; its card shows grade and level instead of the unknown-item fallback.
+			if kind ~= "EQUIPMENT" then card.body = resolved.body or "" end
+		end
+		card.kind = _MonsterInfoTooltipPresenterLogic:ItemKindLabel(kind)
+		if kind == "EQUIPMENT" and level > 0 then card.kind = card.kind .. " · Lv. " .. tostring(level) end
+		return card
+	end
+
+	@ExecSpace("ClientOnly")
 	method table SummaryRowEntries(table rows)
 		-- Converts committed reward-summary rows into acquired-overlay entries with the list's names and art.
 		local entries = {}

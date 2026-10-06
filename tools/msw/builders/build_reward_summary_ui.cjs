@@ -116,6 +116,8 @@ b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
 });
 
 require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
+// The rows above are the legacy base; the settlement list is the six-column icon grid with a hover card.
+require('./patch_reward_summary_grid.cjs').applyRewardSummaryGrid(b);
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
   bind: { mlua: "RootDesk/MyDesk/Exploration/UI/RewardSummaryUILogic.mlua", props: {

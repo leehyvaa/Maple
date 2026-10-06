@@ -135,6 +135,24 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             end
         """)
 
+    def test_custom_quantity_is_frozen_and_commit_does_not_accept_replacement(self):
+        self.h.load_class('DimensionCrystalSplitLogic', {'AttachmentCrystal','RegradeAttachment'})
+        self.lua.execute('''
+            resetPorts()
+            compensation.ResolveProfile=function() return {ok=true,userId='recipient-user',profileCode='recipient-profile'} end
+            _ResourceLedgerCatalogLogic={GetStore=function(_,id) return id=='gold' and 'GOLD' or '' end,
+                DynamicStackableSkillId=function() return '' end}
+            local request={targetProfileCode='recipient-profile',reason='test review',assets={{kind='GOLD',id='gold',quantity='37'}}}
+            local reviewed=compensation:PreviewForProfile('operator-user',request)
+            assert(reviewed.ok and _HttpService:JSONDecode(reviewed.attachmentJson).items.gold==37)
+            request.assets[1].quantity='999'
+            local result=compensation:CommitPreview('operator-user',{previewId=reviewed.previewId,clientActionId='commit-custom-fixture',assets=request.assets})
+            assert(result.ok)
+            local stored=operations:Read(operations:MailKey(result.operationId)).data
+            assert(_HttpService:JSONDecode(stored.attachmentJson).items.gold==37)
+            assert(stored.sourceTemplateId=='OPERATOR_CUSTOM' and confirmed(result.operationId)==1)
+        ''')
+
     def test_disabled_general_mail_blocks_review_before_creating_an_approval(self):
         self.lua.execute(r'''
             resetPorts()

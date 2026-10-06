@@ -27,7 +27,8 @@ apply(b); apply(b);
 assert.equal(b.listEntities().length, initial, 'budget patch must preserve all restored parts');
 assert(b.find('ScreenRoot/Window/ObjectivesButton/ThemeIcon'));
 const entities = b.listEntities().filter(e => e.path.startsWith('/ui/HeadquartersUI/'+prefix+'/'));
-assert.equal(entities.filter(e => /Template$/.test(e.name)).length, 6);
+assert.equal(entities.filter(e => /Template$/.test(e.name)).length, 7);
+assert(entities.some(e => e.name === 'ZoneLegend'), 'zone legend sits under the table');
 assert.equal(entities.filter(e => /^Column/.test(e.name) && e.enable).length, 5);
 console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.size,
   sprite:!!b.getComponent(e.path,'MOD.Core.SpriteGUIRendererComponent'),
@@ -38,8 +39,10 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
 
     def test_pool_keeps_columns_and_does_not_rescale_on_refresh(self):
         h = create_harness()
-        h.load_class("HeadquartersLeaguePresenterLogic", {"EnsureRows", "RenderRows", "ResolveDisplayRows", "FormatTeamName", "FormatScore"})
+        h.load_class("HeadquartersLeaguePresenterLogic", {"EnsureRows", "RenderRows", "ResolveDisplayRows", "ResolveZones", "RenderZoneLegend", "FormatTeamName", "FormatScore"})
+        h.load_class("LeagueZonePresentationLogic", {"ResolveZone", "BuildRuleText"})
         h.load_class("UISafeContentLayoutLogic", {"ResizeTree"})
+        h.load_class("SlicedButtonPresentationLogic", {"IsTransitionRetained"})
         h.lua.globals().templateJson = json.dumps(self.entities)
         h.lua.execute(r'''
             function Vector2(x,y) return {x=x,y=y} end
@@ -49,7 +52,9 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             panel = {Name='LeaguePanel', children={}}
             function panel:GetChildByName(name) return self.children[name] end
             _EntityService={GetEntityByPath=function(self,path) return paths[path] end}
-            _PresentationCopyCatalogLogic={Text=function(self,key) return '위' end}
+            _PresentationCopyCatalogLogic={Text=function(self,key) return key=='ui.league.035' and '위' or key end}
+            siblingZero={}
+            _UILogic={SetSiblingIndex=function(self,transform,index) siblingZero[transform]=index end}
             _LeagueEmblemCatalogLogic={GetEmblemRuid=function() return 'emblem' end}
             local prefix='/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel'
             paths[prefix]=panel
@@ -68,7 +73,12 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             local presenter=_HeadquartersLeaguePresenterLogic
             presenter.RowCount=12; presenter.RowPathPrefix=prefix..'/Row'
             presenter:EnsureRows()
-            assert(cloneCount==72, 'each row needs five text columns and an emblem')
+            assert(cloneCount==84, 'each row needs five text columns, an emblem and a zone band')
+            for index=1,12 do
+                local zone=panel.children['Row'..index..'Zone']
+                assert(siblingZero[zone.UITransformComponent]==0, 'zone band must sit under the row cells')
+                assert(not zone.Enable, 'bands stay hidden until a tier is rendered')
+            end
             local layout=_UISafeContentLayoutLogic;layout.Geometry={}
             for _,factor in ipairs({1.3,0.8,1.0,1.3}) do
                 for _,entity in pairs(panel.children) do layout:ResizeTree(entity,factor,{},false) end
@@ -77,9 +87,9 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
                 local width,x=first.RectSize.x,first.anchoredPosition.x
                 assert(math.abs(width-924*factor)<0.01)
                 assert(math.abs(x-26*factor)<0.01)
-                assert(first.anchoredPosition.y-last.anchoredPosition.y==11*54)
+                assert(first.anchoredPosition.y-last.anchoredPosition.y==11*52)
                 presenter:EnsureRows()
-                assert(cloneCount==72, 'refresh must reuse the pool')
+                assert(cloneCount==84, 'refresh must reuse the pool')
                 assert(first.RectSize.x==width and first.anchoredPosition.x==x, 'refresh reset fitted geometry')
             end
             presenter:RenderRows({standings={{rank=1,displayName='긴 원정대 이름',played=30,points=91,performance=123456,isPlayer=true}}})
@@ -93,6 +103,57 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             assert(panel.children.Row2Score.TextGUIRendererComponent.Text=='')
         ''')
 
+    def test_zone_bands_follow_tier_cutoffs(self):
+        h = create_harness()
+        h.load_class("HeadquartersLeaguePresenterLogic", {"RenderRows", "ResolveDisplayRows", "ResolveZones", "RenderZoneLegend", "FormatTeamName", "FormatScore"})
+        h.load_class("LeagueZonePresentationLogic", {"ResolveZone", "BuildRuleText"})
+        h.lua.execute(r'''
+            function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+            function DataRef(value) return value end
+            _PresentationCopyCatalogLogic={Text=function(self,key)
+                if key=='ui.league.zone_promote' then return 'top {n}' end
+                if key=='ui.league.zone_relegate' then return 'from {n}' end
+                return key end, ContentText=function(self,a,b,c) return c end}
+            _LeagueEmblemCatalogLogic={GetEmblemRuid=function() return '' end}
+            paths={}
+            local prefix='/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel'
+            local function cell(path, sprite)
+                local e={Enable=true,TextGUIRendererComponent={Text=''}}
+                if sprite then e.SpriteGUIRendererComponent={} end
+                paths[path]=e
+                return e
+            end
+            for i=1,12 do
+                cell(prefix..'/Row'..i, true); cell(prefix..'/Row'..i..'Name'); cell(prefix..'/Row'..i..'Zone', true)
+            end
+            legend=cell(prefix..'/ZoneLegend')
+            _EntityService={GetEntityByPath=function(self,path) return paths[path] end}
+            local p=_HeadquartersLeaguePresenterLogic
+            p.RowCount=12; p.RowPathPrefix=prefix..'/Row'; p.EnsureRows=function() end
+            local function league(tier, direct, relegate, has)
+                local rows={}
+                for i=1,12 do rows[i]={rank=i,displayName='T'..i,isPlayer=i==12} end
+                return {hasSeason=true,tierId=tier,phase='REGULAR',standings=rows,promoteDirectRank=direct,
+                    playoffFromRank=0,playoffToRank=0,relegateFromRank=relegate,hasRelegation=has}
+            end
+            local function zone(i) return paths[prefix..'/Row'..i..'Zone'] end
+            p:RenderRows(league('SILVER',2,11,true))
+            assert(zone(1).Enable and zone(2).Enable and not zone(3).Enable and not zone(10).Enable)
+            assert(zone(11).Enable and zone(12).Enable)
+            assert(zone(1).SpriteGUIRendererComponent.Color.g > zone(1).SpriteGUIRendererComponent.Color.r, 'promotion is green')
+            assert(zone(12).SpriteGUIRendererComponent.Color.r > zone(12).SpriteGUIRendererComponent.Color.g, 'relegation is red')
+            assert(legend.Enable and legend.TextGUIRendererComponent.Text:find('top 2') and legend.TextGUIRendererComponent.Text:find('from 11'))
+            p:RenderRows(league('BRONZE',2,11,false))
+            assert(zone(1).Enable and zone(2).Enable and not zone(11).Enable and not zone(12).Enable, 'bronze never relegates')
+            assert(not legend.TextGUIRendererComponent.Text:find('from'))
+            p:RenderRows(league('DIAMOND',0,11,true))
+            assert(not zone(1).Enable and not zone(2).Enable and zone(11).Enable and zone(12).Enable, 'diamond never promotes')
+            assert(not legend.TextGUIRendererComponent.Text:find('top'))
+            p:RenderRows({hasSeason=false})
+            assert(not legend.Enable)
+            for i=1,12 do assert(not zone(i).Enable) end
+        ''')
+
     def test_dynamic_objective_copy_is_translated_and_registered(self):
         with (DATA / "LocaleLiveServiceData.csv").open(encoding="utf-8-sig", newline="") as source:
             rows = {row["Key"]: row for row in csv.DictReader(source)}
@@ -104,7 +165,10 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             self.assertIn(key, registered)
             for language in ("ko", "en"):
                 self.assertTrue(rows[key][language].strip(), (key, language))
-        self.assertEqual(rows["ui.p2.objectives.points"]["en"], " pts")
+        h = create_harness()
+        h.load_class("PresentationCopyCatalogLogic", {"NormalizeText"})
+        copy = h.classes["PresentationCopyCatalogLogic"]
+        self.assertEqual(copy.NormalizeText(copy, rows["ui.p2.objectives.points"]["en"]), " pts")
         self.assertIn("\n", rows["ui.p2.objectives.sort_hint"]["ko"])
 
 

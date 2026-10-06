@@ -1,0 +1,42 @@
+@Logic
+script LaunchFeatureGateLogic extends Logic
+
+	-- Maker-only escape hatch for verifying a gated feature: set true from a Maker script; published play ignores it.
+	property boolean MakerBypass = false
+
+	@ExecSpace("ClientOnly")
+	method string NoticeKey(string feature)
+		-- Launch-unverified features and the notice each one shows instead of opening. Remove a row to ship it.
+		local notices = {
+			ALLIANCE = "ui.headquarters.launch_gate.alliance",
+			CHAMPIONS = "ui.headquarters.launch_gate.champions",
+			RETIREMENT = "ui.headquarters.launch_gate.maintenance",
+			CRYSTAL_PAYMENT = "ui.headquarters.launch_gate.maintenance",
+			TRANSFER_MARKET = "ui.headquarters.launch_gate.live_maintenance"
+		}
+		return notices[feature or ""] or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBlocked(string feature)
+		-- Gated features stay closed in Maker too so the launch behaviour is what gets tested.
+		if self.MakerBypass and not Environment:IsPublishedPlay() then return false end
+		return self:NoticeKey(feature) ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BlockWithNotice(string feature)
+		-- Returns true and shows the feature's notice when the caller must not open it.
+		if not self:IsBlocked(feature) then return false end
+		log("DE-LAUNCH GATE_BLOCKED feature=" .. tostring(feature))
+		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text(self:NoticeKey(feature)), "LAUNCH_GATE_" .. tostring(feature))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMakerOnlyVisible()
+		-- Unverified entry points (mutation dungeons, auto exploration, run history) show only in Maker.
+		return not Environment:IsPublishedPlay()
+	end
+
+end

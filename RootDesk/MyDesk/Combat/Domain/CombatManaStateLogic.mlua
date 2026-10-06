@@ -29,12 +29,12 @@ script CombatManaStateLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PushPassiveCue(table source, table target, string skillId, string eventKind, table cues, integer tick)
-		-- Limit only presentation traffic; every combat effect has already resolved independently.
+		-- Deduplicate the same notification in one tick without throttling later real procs.
 		if source == nil or target == nil or skillId == "" then return end
 		source.passiveCueTicks = source.passiveCueTicks or {}
-		local key = skillId .. ":" .. target.id
+		local key = skillId .. ":" .. target.id .. ":" .. eventKind
 		local previous = source.passiveCueTicks[key]
-		if previous ~= nil and tick - previous < self:SecondsToTicks(0.75) then return end
+		if previous == tick then return end
 		source.passiveCueTicks[key] = tick
 		_HeadlessCombatResultLogic:PushCue(cues, {type="UNIQUE_EFFECT", tick=tick,
 			unitId=source.id, sourceId=source.id, targetId=target.id, skillId=skillId,

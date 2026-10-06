@@ -27,7 +27,7 @@ class Replacements(unittest.TestCase):
             assert(#replacements == 75)
             local catalog = _MonsterSkillCatalogLogic
             local ids = catalog:GetIds()
-            assert(#ids == 151)
+            assert(#ids == 189)
             for _, entry in ipairs(replacements) do
                 assert(catalog.Rules[entry.sourceId] == nil)
                 local skill = catalog:Get(entry.sourceId)
@@ -35,7 +35,7 @@ class Replacements(unittest.TestCase):
                 -- Ultimate is grade-owned (2026-10-04): every ULTIMATE-grade target needs the top slot.
                 local placement = entry.grade == "ULTIMATE" and "ULTIMATE" or "COMMON"
                 assert(_SkillLoadoutPolicyLogic:PlacementGrade(skill) == placement, entry.targetId)
-                assert(skill.acquisitionEnabled and skill.parameters.v2 ~= nil)
+                assert(skill.acquisitionEnabled == entry.acquisitionEnabled and skill.parameters.v2 ~= nil)
                 assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(entry.sourceId) == entry.targetId)
                 local alias = string.gsub(entry.sourceId, "^skill_monster_", "MONSTER_")
                 assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(alias) == entry.targetId)
@@ -119,7 +119,8 @@ class Replacements(unittest.TestCase):
                     local selected=_MonsterSkillCatalogLogic:Get(ch.pendingLevelUps.offersById.offer.result.generalSkillId)
                     assert(selected.grade==entry.grade and selected.skillType~="ULTIMATE")
                     assert(not _DungeonContentRepositoryLogic:IsTierBossMonster(selected.monsterId))
-                    assert(ch.pendingLevelUps.offersById.offer.result.inheritedSkillId==entry.targetId)
+                    local inherited=ch.pendingLevelUps.offersById.offer.result.inheritedSkillId
+                    assert(inherited==(entry.acquisitionEnabled and entry.targetId or entry.sourceId))
                     assert(not _SkillSelectionPolicyLogic:MigratePendingLevelUpSkills(ch))
                 end
             end

@@ -51,6 +51,10 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
         self.lua.globals().skill_ids = self.lua.table_from(skill_ids)
         self.lua.execute('''
             _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+            -- League milestones are projected from the league record; this fixture has none.
+            _LeagueSeasonRewardDomainLogic = { ResolveMilestones = function()
+                return { highestTierOrder = 0, topTierChampionCount = 0 }
+            end }
             _SkillDefinitionCatalogLogic = { GetSkill = function(self, id)
                 return skill_ids[id] and {skillId = id} or nil
             end }
@@ -94,9 +98,13 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
                 local offset = legacyEpoch and _UtcSchedulePolicyLogic.UnixEpochOffsetMs or 0
                 quests:Hydrate(_HttpService:JSONEncode({schemaVersion = 1,
                     facts = {schemaVersion = 1, LOGIN = 1, DUNGEON_CLEAR = 3},
+                    -- Points come only from confirmed missions: today's login and two clears were claimed (10+20+20).
                     quests = {schemaVersion = 1, DAILY_REWARD_40 = {
                         values = {schemaVersion = 1, DAILY_POINTS = 50}, value = 40,
-                        state = claimed and "CLAIMED" or "COMPLETABLE", claimCount = claimed and 1 or 0}},
+                        state = claimed and "CLAIMED" or "COMPLETABLE", claimCount = claimed and 1 or 0},
+                        QUEST_DAILY_LOGIN = {values = {schemaVersion = 1}, value = 1, state = "CLAIMED", claimCount = 1},
+                        DAILY_CLEAR_1 = {values = {schemaVersion = 1}, value = 1, state = "CLAIMED", claimCount = 1},
+                        DAILY_CLEAR_3 = {values = {schemaVersion = 1}, value = 3, state = "CLAIMED", claimCount = 1}},
                     claimed = {schemaVersion = 1}, activityDay = day,
                     cycleReset = {schemaVersion = 1, DAY = day + offset, WEEK = week + offset},
                     resetAtUtcMs = day + offset}))
@@ -115,6 +123,8 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
                 assert(quests:ValidatePayload() and achievements:ValidatePayload(), "invalid persisted input")
             end
             function balance() return resources:GetData().gold end
+            -- Paid gold of the 40-point reward, read from the shipped catalog instead of a stale literal.
+            reward40 = _HttpService:JSONDecode(_ObjectiveCatalogLogic.Objectives.DAILY_REWARD_40.rewardJson).items.gold
             function claim(command)
                 if command == "ClaimAll" then return progress:ClaimAll(owner, "QUEST", "retry") end
                 return progress:Claim(owner, "DAILY_REWARD_40", "retry")
@@ -183,18 +193,52 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
         self.lua.execute('''
             fixture(false, false, false)
             setNow(day + 86400000 - 1)
-            assert(claim("Claim").ok and balance() == 1000)
+            assert(claim("Claim").ok and balance() == 500 + reward40)
             setNow(day + 86400000)
             local expired = claim("Claim")
             assert(not expired.ok and expired.code == "OBJECTIVE_NOT_COMPLETABLE")
-            assert(balance() == 1000)
+            assert(balance() == 500 + reward40)
             -- Supply earned facts for the new day; outbox delivery is outside this fixture.
             local q = quests:GetData()
             q.facts.LOGIN, q.facts.DUNGEON_CLEAR = 1, 3
             quests:Store(q)
+            -- Finished missions bank nothing until confirmed, so the 40-point reward waits for the claims.
+            local early = progress:Claim(owner, "DAILY_REWARD_40", "new-day-early")
+            assert(not early.ok and early.code == "OBJECTIVE_NOT_COMPLETABLE")
+            for _, id in ipairs({"QUEST_DAILY_LOGIN", "DAILY_CLEAR_1", "DAILY_CLEAR_3"}) do
+                assert(progress:Claim(owner, id, "confirm-" .. id).ok, id)
+                assert(quests:GetData().quests[id].state == "CLAIMED")
+            end
+            assert(balance() == 500 + reward40, "mission confirmation must not pay items")
+            assert(quests:GetData().quests.DAILY_REWARD_40.state == "COMPLETABLE")
             local nextReward = progress:Claim(owner, "DAILY_REWARD_40", "new-day")
-            assert(nextReward.ok and balance() == 1500)
+            assert(nextReward.ok and balance() == 500 + 2 * reward40)
             assert(achievements:GetData().achievements.ACH_LOGIN_1.state == "CLAIMED")
+        ''')
+
+    def test_finished_missions_bank_points_only_after_claim(self):
+        self.lua.execute('''
+            fixture(false, false, false)
+            local q = quests:GetData()
+            for _, id in ipairs({"QUEST_DAILY_LOGIN", "DAILY_CLEAR_1", "DAILY_CLEAR_3"}) do
+                q.quests[id].state, q.quests[id].claimCount = "COMPLETABLE", 0
+            end
+            q.quests.DAILY_REWARD_40 = nil
+            quests:Store(q)
+            local rows = {}
+            for _, row in ipairs(progress:BuildSnapshot(owner)) do rows[row.objectiveId] = row end
+            assert(rows.QUEST_DAILY_LOGIN.state == "COMPLETABLE" and rows.DAILY_CLEAR_3.state == "COMPLETABLE")
+            assert(rows.DAILY_REWARD_40.state == "IN_PROGRESS" and rows.DAILY_REWARD_40.value == 0,
+                "unconfirmed missions must not count toward daily points")
+            assert(not progress:Claim(owner, "DAILY_REWARD_40", "too-early").ok)
+            local all = progress:ClaimAll(owner, "QUEST", "confirm-all")
+            assert(all.ok, all.code)
+            assert(saveAttempts == 1 and balance() == 500, "confirming missions pays no items")
+            for _, id in ipairs({"QUEST_DAILY_LOGIN", "DAILY_CLEAR_1", "DAILY_CLEAR_3"}) do
+                assert(quests:GetData().quests[id].state == "CLAIMED", id)
+            end
+            assert(quests:GetData().quests.DAILY_REWARD_40.state == "COMPLETABLE")
+            assert(progress:Claim(owner, "DAILY_REWARD_40", "milestone").ok and balance() == 500 + reward40)
         ''')
 
     def test_save_failure_restores_progress_and_receipt_then_retry_pays_once(self):
@@ -213,12 +257,12 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
                     assert(quests.CachedData == nil and achievements.CachedData == nil and resources.CachedData == nil)
                     assert(balance() == 500)
                     saveFails = false
-                    assert(claim(command).ok and balance() == 1000)
+                    assert(claim(command).ok and balance() == 500 + reward40)
                     quests:Hydrate(saved.QuestProgress)
                     achievements:Hydrate(saved.AchievementProgress)
                     resources:Hydrate(saved.Resources)
                     claim(command)
-                    assert(balance() == 1000 and saveAttempts == 2)
+                    assert(balance() == 500 + reward40 and saveAttempts == 2)
                 ''')
 
 

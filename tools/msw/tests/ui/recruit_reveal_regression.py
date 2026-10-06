@@ -446,11 +446,11 @@ class RewardAcquireOverlayRegression(unittest.TestCase):
     def test_overflow_folds_into_a_summary_card(self):
         self.h.lua.execute('''
             local entries={}
-            for i=1,20 do table.insert(entries,{itemId='item'..i,amount=1}) end
+            for i=1,35 do table.insert(entries,{itemId='item'..i,amount=1}) end
             o:Show(entries,'BULK'); o:OnUpdate(0.05)
-            assert(#o.Active.views==14)
-            local last=o.Items.children['Card14']
-            assert(last.children['Body'].children['Count'].TextGUIRendererComponent.Text=='+7')
+            assert(#o.Active.views==30)
+            local last=o.Items.children['Card30']
+            assert(last.children['Body'].children['Count'].TextGUIRendererComponent.Text=='+6')
         ''')
 
 

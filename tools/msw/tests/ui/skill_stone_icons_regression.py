@@ -12,7 +12,7 @@ from mlua_test_harness import create_harness
 class SkillStoneIcons(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        for name, methods in [('GrowthItemCatalogLogic', {'GetSkillStoneVisual', 'ItemIconRuid'}),
+        for name, methods in [('GrowthItemCatalogLogic', {'GetSkillStoneVisual', 'ItemIconRuid', 'LevelGrade', 'ResolveItemGrade'}),
                               ('MonsterSkillCatalogLogic', {'Get'}),
                               ('SkillStoneIconPresentationLogic', {'Apply', 'Clear'}),
                               ('ItemGradePresentationLogic', {'ResolveGrade'})]:

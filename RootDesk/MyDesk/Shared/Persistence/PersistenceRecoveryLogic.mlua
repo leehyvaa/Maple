@@ -106,7 +106,8 @@ script PersistenceRecoveryLogic extends Logic
 			"RECOVERY_SOURCE_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = context.storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
-		if code ~= 0 or type(raw) ~= "string" or raw == "" then return { ok = false, code = "BACKUP_SOURCE_MISSING" } end
+		if code ~= 0 and code ~= 1000002 then return { ok = false, code = "BACKUP_SOURCE_READ_FAILED" } end
+		if code == 1000002 or type(raw) ~= "string" or raw == "" then return { ok = false, code = "BACKUP_SOURCE_MISSING" } end
 		context.values[key] = raw
 		table.insert(context.keys, key)
 		return { ok = true, raw = raw }
@@ -165,6 +166,42 @@ script PersistenceRecoveryLogic extends Logic
 				local decoded = _ExplorationCheckpointStorageLogic:DecodeValue(table.concat(chunks), value)
 				if not decoded.ok then return decoded end
 				local result = self:CollectReferences(context, decoded.value, depth + 1)
+				if not result.ok then return result end
+			end
+		end
+		-- Terminal settlement drafts are dependencies of the small manual/auto headers.
+		local draftKey = value.settlementDraftStorageKey
+		if draftKey ~= nil and draftKey ~= "" then
+			local manual = value.storageModel == "EPHEMERAL_RUN_V1" and type(value.runId) == "string"
+			local automatic = value.storageModel == "EPHEMERAL_RUN_V1" and value.jobType == "AUTO_EXPLORATION"
+			local id = manual and value.runId or (automatic and value.jobId or nil)
+			if type(draftKey) ~= "string" or type(id) ~= "string" or id == "" then
+				return { ok = false, code = "BACKUP_DRAFT_REFERENCE_INVALID" }
+			end
+			local prefix = (manual and "manual-settlement-draft:" or "auto-settlement-draft:") .. id
+			if string.sub(draftKey, 1, #prefix) ~= prefix
+				or (draftKey ~= prefix and not string.match(string.sub(draftKey, #prefix + 1), "^:r%d+$")) then
+				return { ok = false, code = "BACKUP_DRAFT_REFERENCE_INVALID" }
+			end
+			local read = self:ReadSource(context, draftKey)
+			if not read.ok then return read end
+			local parsed, draft = pcall(function() return _HttpService:JSONDecode(read.raw) end)
+			if not parsed or type(draft) ~= "table" or draft.schemaVersion ~= 1 then
+				return { ok = false, code = "BACKUP_DRAFT_INVALID" }
+			end
+			if manual then
+				local run = type(draft.runData) == "table" and draft.runData.run or nil
+				if type(run) ~= "table" or run.runId ~= id or type(value.ownerProfileCode) ~= "string"
+					or value.ownerProfileCode == "" or run.ownerProfileCode ~= value.ownerProfileCode then
+					return { ok = false, code = "BACKUP_DRAFT_INVALID" }
+				end
+			elseif draft.jobId ~= id or type(draft.run) ~= "table" or type(draft.frozenSnapshot) ~= "table"
+				or type(draft.simulation) ~= "table" then
+				return { ok = false, code = "BACKUP_DRAFT_INVALID" }
+			end
+			if not context.visited[draftKey] then
+				context.visited[draftKey] = true
+				local result = self:CollectReferences(context, draft, depth + 1)
 				if not result.ok then return result end
 			end
 		end

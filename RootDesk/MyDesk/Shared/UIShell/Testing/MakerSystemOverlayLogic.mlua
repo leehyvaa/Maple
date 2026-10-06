@@ -1,0 +1,17 @@
+@Logic
+script MakerSystemOverlayLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Shows the inert release-chrome reference only in Maker Play, across all screens/maps.
+		local root = _EntityService:GetEntityByPath("/ui/MakerSystemOverlayUI")
+		if not isvalid(root) then
+			log_warning("DE-UI MAKER_SYSTEM_OVERLAY_MISSING")
+			return
+		end
+		root.Enable = Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
+		if root.Enable then _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() end
+		log("DE-UI MAKER_SYSTEM_OVERLAY enabled=" .. tostring(root.Enable))
+	end
+
+end

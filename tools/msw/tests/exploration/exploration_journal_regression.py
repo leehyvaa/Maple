@@ -116,7 +116,7 @@ def footprint_harness():
             mover.snapshots[1].injurySeverity='LIGHT'
             local run={playerPartyId='P01',turn=8,elapsedTicks=80,seed=7,environment={},
                 parties={P01=viewer,P02=mover},partyOrder={'P01','P02'},
-                graph={nodeLayout={N1={x=0,y=0},N2={x=240,y=0},N3={x=480,y=0},N9={x=720,y=0}},
+                graph={nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=240,y=0},N3={x=480,y=0},N9={x=720,y=0}},
                     edgeOrder={{fromNodeId='N1',toNodeId='N2'},{fromNodeId='N2',toNodeId='N3'}},
                     adjacency={N1={'N2'},N2={'N1','N3'},N3={'N2'}}}}
             return run,viewer,mover
@@ -172,6 +172,15 @@ def footprint_harness():
                 end}
             local layer=uiEntity('FootprintLayer'); local template=uiEntity('Template')
             layer.children.Template=template
+            local backgrounds=uiEntity('BackdropLayer'); backgrounds.Parent=layer
+            local backing=uiEntity('Template'); backing.Parent=backgrounds
+            backing.SpriteGUIRendererComponent={Color={r=0.043,g=0.078,b=0.133,a=0.78},RaycastTarget=false}
+            layer.children.BackdropLayer=backgrounds; backgrounds.children.Template=backing
+            function backing:Clone(name)
+                local e=uiEntity(name); e.Parent=backgrounds
+                e.SpriteGUIRendererComponent={Color=self.SpriteGUIRendererComponent.Color,RaycastTarget=false}
+                return e
+            end
             function template:Clone(name)
                 assert(string.match(name,'^[A-Za-z0-9_]+$'),'invalid entity clone name: '..name)
                 local e=uiEntity(name); e.Parent=layer
@@ -257,6 +266,7 @@ def resume_harness():
             return key=='MANUAL_PARTY_COUNT_MIN' and 1 or 2
         end}
         _ManualExplorationMapPresenterLogic={
+            NodeByKey={},NodeTemplate=_ManualExplorationMapPresenterLogic.NodeTemplate,
             EnsurePoolTemplates=function() return true end,
             ApplyHeader=function() observed.header=observed.header+1 end,
             RenderNodes=function(self,rows) assert(#rows==2); observed.nodes=observed.nodes+1 end,
@@ -689,6 +699,36 @@ class ExplorationJournalRegression(unittest.TestCase):
 
 
 class FootprintContractRegression(unittest.TestCase):
+    def test_client_graph_metadata_is_not_a_footprint_collision_node(self):
+        h = footprint_harness()
+        h.load_class('PlayerRunStateClientProjectionSupportLogic', {'BuildClientGraphProjection'})
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            run.graph.nodeOrder={'N1','N2','N3','N9'}
+            run.graph.presentationNodes={{nodeId='N1'},{nodeId='N2'},{nodeId='N3'}}
+            for index,edge in ipairs(run.graph.edgeOrder) do edge.edgeId='E'..index end
+            local projection=_PlayerRunStateClientProjectionSupportLogic
+            projection.BuildClientVisitedNodeSet=function() return {N1=true,N2=true} end
+            projection.BuildClientVisibleNodeSet=function() return {N1=true,N2=true,N3=true} end
+            _ExplorationRunQueryLogic.GetNodeForRun=function(_,manual,id) return manual.graph.nodeLayout[id] end
+            local graph=projection:BuildClientGraphProjection(run,viewer).graph
+            run.graph=_HttpService:JSONDecode(_HttpService:JSONEncode(graph))
+            assert(run.graph.nodeLayout.schemaVersion==1 and #run.graph.nodeOrder==3)
+            publishedManual,publishedViewer=run,viewer
+        ''')
+        # Execute the actual coordinate reader as well as the public projection and footprint path.
+        h.load_class('ManualExplorationMapViewPolicyLogic', {'GetNodePosition', 'GetAuthoredNodePosition'})
+        h.lua.execute('''
+            local p=_ExplorationJournalPresenterLogic
+            local run,viewer=publishedManual,publishedViewer
+            local positions=p:FootprintPositions(run,'N1','N2')
+            assert(#positions>0 and run.graph.nodeLayout.schemaVersion==1)
+            for _,pos in ipairs(positions) do assert(pos.x>0 and pos.x<240 and math.abs(math.abs(pos.y)-20)<0.001) end
+            p:RenderFootprints(run,viewer,{{nodeId='N1',fromNodeId='N1',toNodeId='N2',
+                tier='EXACT_AGE_AND_DIRECTION',freshness='RECENT',noticeId='published',isOwn=false}})
+            assert(p.Markers['EDGE_N1:N2_1']~=nil)
+        ''')
+
     def test_reported_edge_keys_use_safe_unique_names_and_reuse_by_route(self):
         h = footprint_harness()
         h.lua.execute('''
@@ -724,7 +764,7 @@ class FootprintContractRegression(unittest.TestCase):
             p:RenderFootprints(run,viewer,traces)
             local edge=p.Markers['EDGE_N1:N2_1']
             assert(edge~=nil and #edge.traces==2)
-            assert(edge.entity.SpriteGUIRendererComponent.Color.r==0.65)
+            assert(edge.entity.SpriteGUIRendererComponent.Color.r==0.9)
             local text=p:TraceGroupText(edge.traces)
             assert(string.find(text,'trace.own',1,true) and string.find(text,'trace.recent',1,true))
             assert(edge.entity.UITransformComponent.UIRotation.z==-90,
@@ -945,7 +985,7 @@ class FootprintContractRegression(unittest.TestCase):
             run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N1','N2')}}
             run.traces.N1[2].condition={health='HEALTHY',injuryEvidence=false}
             scan(run,viewer,'N1'); renderProjected(run,viewer)
-            assert(enabledMarkerCount(p)==3,'one injury badge plus two trimmed edge steps')
+            assert(enabledMarkerCount(p)==5,'one injury badge plus four dense edge steps')
             local node=p.Markers.NODE_N1
             assert(#node.traces==2 and node.entity.children.BloodDrop.Enable)
             assert(not p.Markers['EDGE_N1:N2_1'].entity.children.BloodDrop.Enable)
@@ -972,7 +1012,7 @@ class FootprintContractRegression(unittest.TestCase):
             local p=setupPresenter(); local run,viewer=scenario()
             run.traces={N1={rawTrace('P02',6,20,'N1','N2'),rawTrace('P03',8,20,'N2','N1')}}
             scan(run,viewer,'N1'); renderProjected(run,viewer)
-            assert(enabledMarkerCount(p)==5)
+            assert(enabledMarkerCount(p)==9,'one injury badge plus four steps in each disclosed direction')
             assert(p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.UIRotation.z==-90)
             assert(p.Markers['EDGE_N2:N1_1'].entity.UITransformComponent.UIRotation.z==90)
             run.graph.edgeOrder={}
@@ -982,7 +1022,7 @@ class FootprintContractRegression(unittest.TestCase):
             assert(p.Layer.UITransformComponent.anchoredPosition.x==-240)
         ''')
 
-    def test_rival_badge_uses_latest_disclosed_direction_and_long_edges_keep_twelve_cap(self):
+    def test_rival_badge_uses_latest_disclosed_direction_and_long_edges_keep_thirty_two_cap(self):
         h = footprint_harness()
         h.lua.execute('''
             local p=setupPresenter(); local run,viewer=scenario()
@@ -999,12 +1039,12 @@ class FootprintContractRegression(unittest.TestCase):
                     assert(math.abs(e.entity.UITransformComponent.UIRotation.z+45)<0.001)
                 end
             end
-            assert(count==12)
+            assert(count==32)
             local first=p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.anchoredPosition
             local nextStep=p.Markers['EDGE_N1:N2_2'].entity.UITransformComponent.anchoredPosition
             local delta=nextStep-first
-            assert(math.sqrt(delta.x*delta.x+delta.y*delta.y)>=64)
-            assert(first.x>46+math.sqrt(0.5)*32 and first.y>44+math.sqrt(0.5)*32)
+            assert(math.sqrt(delta.x*delta.x+delta.y*delta.y)>=30)
+            assert(first.x>46+math.sqrt(0.5)*28 or first.y>44+math.sqrt(0.5)*28)
             run.graph.edgeOrder={}
             renderProjected(run,viewer)
             assert(enabledMarkerCount(p)==1 and p.Markers.NODE_N1.entity.UITransformComponent.UIRotation.z==0,

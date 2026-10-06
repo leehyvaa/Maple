@@ -7,6 +7,51 @@ sys.path.insert(0,str(ROOT/'tools/msw'))
 from mlua_test_harness import create_harness
 
 class SlicedButtonPresentationRegression(unittest.TestCase):
+    def test_nested_controls_restore_children_before_parent_compensation(self):
+        self.h.lua.execute('''
+          local parent=makeButton();parent.Id='parent'
+          local child=parent.child
+          child.Id='nested';child.Parent=parent;child.ButtonComponent={}
+          child.SpriteGUIRendererComponent={Type=1,ImageRUID=parent.SpriteGUIRendererComponent.ImageRUID}
+          child.Children={ToTable=function()return{}end}
+          function child:GetChildByName()return nil end
+          for i=1,30 do
+            policy:NormalizeEntity(parent);policy:NormalizeEntity(child)
+            policy:RestoreEntity(parent)
+            assert(child.UITransformComponent.UIScale.x==1,'nested scale leaked on pass '..i)
+            assert(child.UITransformComponent.anchoredPosition.x==32,'nested offset leaked')
+            assert(child.UITransformComponent.RectSize.x==24,'nested width leaked')
+            assert(next(policy.States)==nil)
+          end
+        ''')
+
+    def test_outgoing_fade_keeps_font_and_geometry_until_retention_is_released(self):
+        self.h.lua.execute('''
+          local root={Id='dispatch'}
+          local outgoing=makeButton();outgoing.Id='outgoing';outgoing.Parent=root
+          local incoming=makeButton();incoming.Id='incoming'
+          policy:NormalizeEntity(outgoing);policy:NormalizeEntity(incoming)
+          local height=outgoing.UITransformComponent.RectSize.y
+          local scale=outgoing.UITransformComponent.UIScale.y
+          local font=outgoing.TextGUIRendererComponent.FontSize
+          _UIScreenStateLogic={TransitionRetainedRoot=root}
+          for i=1,10 do
+            policy:RestoreAll();policy:RestoreEntity(outgoing);policy:NormalizeEntity(outgoing)
+            assert(outgoing.UITransformComponent.RectSize.y==height)
+            assert(outgoing.UITransformComponent.UIScale.y==scale)
+            assert(outgoing.TextGUIRendererComponent.FontSize==font)
+            assert(policy.States.outgoing~=nil)
+          end
+          assert(incoming.UITransformComponent.RectSize.y==88 and incoming.TextGUIRendererComponent.FontSize==26)
+          assert(policy.States.incoming==nil,'incoming theme/layout must still restore normally')
+          _UIScreenStateLogic.TransitionRetainedRoot=nil
+          policy:RestoreAll()
+          assert(outgoing.UITransformComponent.RectSize.y==88 and outgoing.TextGUIRendererComponent.FontSize==26)
+          assert(next(policy.States)==nil,'completed or canceled transition must release ownership')
+          policy:NormalizeEntity(outgoing)
+          assert(outgoing.UITransformComponent.RectSize.y==height and outgoing.TextGUIRendererComponent.FontSize==font)
+        ''')
+
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('SlicedButtonPresentationLogic')

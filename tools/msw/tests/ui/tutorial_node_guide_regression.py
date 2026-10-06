@@ -1,8 +1,8 @@
-"""Guided first dungeon: node first-arrival cards, the move-node message step and the rest-node rig.
+"""Guided first dungeon: node first-arrival films, the move-node message step and the rest-node rig.
 
-Runs the authored TutorialStepData / FeatureIntroCardData catalogs, ManualNodeGuideLogic,
+Runs the authored TutorialStepData / FeatureIntroCardData / HelpOverlayData catalogs, ManualNodeGuideLogic,
 FeatureIntroCardLogic's trigger queue and the server PlaceRestNearStart layout swap in Lua 5.4.
-Card rendering, overlay geometry and real dungeon generation are outside this fixture.
+Since 2026-10-05 each card names a help film (helpKey); film geometry and dungeon generation are outside.
 """
 import csv
 from pathlib import Path
@@ -26,17 +26,22 @@ class TutorialNodeGuideRegression(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         self.tables = {"TutorialStepData": read_rows("TutorialStepData.csv"),
-                       "FeatureIntroCardData": read_rows("FeatureIntroCardData.csv")}
+                       "FeatureIntroCardData": read_rows("FeatureIntroCardData.csv"),
+                       "HelpOverlayData": read_rows("HelpOverlayData.csv")}
         self.install_data()
-        self.h.load_class("UIPresentationFeatureCatalogLogic", {"BuildTutorialCatalog", "BuildIntroCardCatalog"})
-        self.h.load_class("FeatureIntroCardLogic", {"PendingCardKey", "IsShowable", "RaiseTrigger"})
+        self.h.load_class("UIPresentationFeatureCatalogLogic", {"BuildTutorialCatalog", "BuildIntroCardCatalog",
+                                                               "BuildHelpOverlayCatalog"})
+        self.h.load_class("FeatureIntroCardLogic", {"PendingCardKey", "IsShowable", "RaiseTrigger", "HelpKeyOf",
+                                                    "PublishGateState"})
         self.h.load_class("ManualNodeGuideLogic", {"ObserveNode", "TriggerForNodeType", "ObserveRenderedPayload"})
         self.lua.execute("""
             published = {}
             _UIPresentationEventBusLogic = { Publish = function(_, topic, action, payload)
                 table.insert(published, topic .. ":" .. action .. ":" .. payload) end }
             _UIScreenStateLogic = { CurrentScreen = "MANUAL_DUNGEON" }
+            _OnboardingPresentationGateLogic = {}
             local cards = _FeatureIntroCardLogic
+            cards.SnapshotReady = true
             cards.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
             assert(cards.Catalog ~= nil, "FeatureIntroCardData failed catalog validation")
             cards.SeenCards, cards.PendingTriggers = {}, {}
@@ -78,17 +83,40 @@ class TutorialNodeGuideRegression(unittest.TestCase):
     def test_node_cards_are_hosted_by_the_dungeon_and_never_open_on_entry(self):
         self.lua.execute("""
             local catalog = _FeatureIntroCardLogic.Catalog
-            local expected = { NODE_RESOURCE = 1, NODE_COOLDOWN = 1, NODE_REST = 3, NODE_MONSTER = 3, NODE_EVENT = 1 }
-            for key, pages in pairs(expected) do
+            for _, key in ipairs({ "NODE_RESOURCE", "NODE_REST", "NODE_MONSTER", "NODE_EVENT" }) do
                 local card = catalog.cardsByKey[key]
                 assert(card ~= nil, key)
                 assert(card.hostScreen == "MANUAL_DUNGEON", key .. " host " .. tostring(card.hostScreen))
-                assert(#card.pages == pages, key .. " pages " .. #card.pages)
+                assert(#card.pages == 1 and _FeatureIntroCardLogic:HelpKeyOf(key) == card.screen, key .. " shows its own film")
             end
+            assert(catalog.cardsByKey.NODE_COOLDOWN == nil, "cooldown is explained inside every node film")
             assert(catalog.cardKeyByScreen["MANUAL_DUNGEON:NODE_FARMING"] == "NODE_RESOURCE")
             assert(#catalog.cardsByKey.DUNGEON_BASICS.pages == 0, "upfront dungeon card is retired")
+            assert(_FeatureIntroCardLogic:HelpKeyOf("DUNGEON_BASICS") == "", "a disabled card has no film")
             assert(_FeatureIntroCardLogic:PendingCardKey() == "", "entering the dungeon opens nothing by itself")
         """)
+
+    def test_every_enabled_card_names_a_film_with_callouts(self):
+        self.lua.execute("""
+            local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
+            assert(films ~= nil, "HelpOverlayData failed catalog validation")
+            for key, card in pairs(_FeatureIntroCardLogic.Catalog.cardsByKey) do
+                local helpKey = _FeatureIntroCardLogic:HelpKeyOf(key)
+                if #card.pages > 0 then
+                    assert(films[helpKey] ~= nil and #films[helpKey].callouts > 0, key .. " -> " .. helpKey)
+                    assert(#films[helpKey].callouts <= 8, helpKey .. " exceeds the 8 callout slots")
+                end
+            end
+            for key, film in pairs(films) do assert(#film.callouts <= 8, key .. " exceeds the 8 callout slots") end
+        """)
+
+    def test_card_rows_need_a_help_key_and_one_row_each(self):
+        rows = self.tables["FeatureIntroCardData"]
+        rows.append(dict(rows[0]))
+        self.lua.execute("assert(_UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog() == nil, 'duplicate card row')")
+        rows.pop()
+        rows[0]["helpKey"] = ""
+        self.lua.execute("assert(_UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog() == nil, 'missing helpKey')")
 
     def test_malformed_trigger_screen_rejects_the_catalog(self):
         for row in self.tables["FeatureIntroCardData"]:
@@ -108,12 +136,12 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             assert(#published == 0 and #cards.PendingTriggers == 0, "the start node is not a move")
             arrive("N27", "ELITE")
             assert(published[1] == "TUTORIAL:SIGNAL:MANUAL_PARTY_MOVED")
-            assert(cards.PendingTriggers[1] == "NODE_MONSTER" and cards.PendingTriggers[2] == "NODE_COOLDOWN")
+            assert(cards.PendingTriggers[1] == "NODE_MONSTER" and #cards.PendingTriggers == 1)
             assert(cards:PendingCardKey() == "NODE_MONSTER")
             -- Re-rendering the same node is not a move and does not queue twice.
             arrive("N27", "ELITE")
-            assert(#published == 1 and #cards.PendingTriggers == 2)
-            cards.SeenCards.NODE_MONSTER, cards.SeenCards.NODE_COOLDOWN = true, true
+            assert(#published == 1 and #cards.PendingTriggers == 1)
+            cards.SeenCards.NODE_MONSTER = true
             cards.PendingTriggers = {}
             arrive("N36", "MONSTER")
             assert(#cards.PendingTriggers == 0, "a seen kind stays quiet")

@@ -48,7 +48,7 @@
 | `STEP_EQUIP_SKILL_STONE` | `UseSkillStone` success emits `SKILL_STONE_EQUIPPED` | Apply pressed twice (confirm) | Persist next step | `STEP_RETURN_HOME_AFTER_EQUIP` |
 | `STEP_RETURN_HOME_AFTER_EQUIP` | `OPEN_PRODUCT_HOME` navigation is observed | Hidden step (`targetKey=NONE`); after 1.2 s on `MEMBER_DETAIL` with an idle transition and no loadout request, the tutorial closes the loadout popup and navigates home itself | Persist next step | `STEP_VISIT_SCOUT` |
 | `STEP_VISIT_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match (recruiting is not forced) | Persist completed state, hide overlay; the `ui.p2.common.tutorial.complete` notice waits until the SCOUT first-entry card is closed | `COMPLETED` |
-| Any active step | First-entry card open/pending (including a raised dungeon node card), help overlay open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
+| Any active step | First-entry help film open/pending (including a raised dungeon node film), help film open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Target wait reaches 10 seconds | Target is still unavailable | Log `TARGET_WAITING`; keep waiting without marking completed or skipped | Same step |
@@ -67,7 +67,7 @@ The three characters created by account bootstrap remain intact. The tutorial re
 | 노드 A | 이동 차단 또는 A → A | 통과 흔적 추가 없음 | 기존 상태 |
 | 흔적 미관측/관측 | 새 흔적 발견 또는 해석 등급 상승 | 관측별 ID 보존·발급 후 노드의 공개 관측을 묶은 로그 1건 저장 | 최신 관측과 과거 기록 |
 | 관측된 흔적 | 현재 노드 연결 구간의 자기 흔적 제거 / 별도 전체 제거 이벤트 / 공용 틱 만료 | 원본 수명에 따라 공개 표식 제외; 파생 흔적 정보 동기화. 독립 근접 감지와 과거 로그 보존 | 남은 관측만 표시 |
-| 지도 표시 | 관측 목록 갱신 | 같은 방향 간선 띠 하나를 노드 영역 밖에만 표시. 짧은 구간·노드와 겹치는 위치·공개 간선이 없는 흔적의 그림은 생략하고 기록 보존. 툴팁에는 모든 설명. 빈 목록도 기존 표식을 해제 | 현재 표식 |
+| 지도 표시 | 관측 목록 갱신 | 같은 방향 간선 띠 하나를 간선 바로 옆 20 단위에 보폭 30으로 표시하고 반투명 받침을 뒤에 배치. 노드 경계를 뺀 빈 구간을 채우며 공간이 없거나 공개 간선이 없는 흔적은 그림을 생략하고 기록 보존. 툴팁에는 모든 설명. 빈 목록도 기존 표식과 받침을 함께 숨김 | 현재 표식 |
 | 툴팁 표시 | 포인터 이탈 | 0.18초 뒤 숨김 예약, 그 전에 툴팁 진입하면 취소·내부 스크롤 허용 | 표시 유지 또는 숨김 |
 
 ## Manual Immediate Reward Summary
@@ -134,7 +134,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 151종 필터 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 스킬 사용·클립 선택 | 현재 배치에서 공용 모션·이펙트 재생 | SKILL_SHOWCASE |
@@ -231,7 +231,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `SUMMONING` | 던전 전역 틱 진행 | 예정 틱 도달 | 같은 제단에서 몬스터 활성화, 섬광, 남아 있는 소대와 기존 조우 처리 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
 | `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 구형 Run은 다른 소대가 교전 중이면 거절. 신규 `SHARED_INCREMENTAL_V1`은 빈 슬롯을 확인하고 기존 노드 전투·조우는 덮어쓰지 않음 | 수동 플레이어는 `pendingSharedBoss`·`preparedCombat`으로 배치 대기하며 아직 참가하지 않는다. 자동/NPC는 `TryJoin`으로 합류한다. 구형 Run은 `pendingNodeBattle`을 만든다. 드롭은 `HIDDEN`과 `BASE`를 함께 남긴다 | 수동 플레이어 `PREPARING`, 자동/NPC `ENGAGED` |
-| `PREPARING` | `START_COMBAT` | 최종 세 칸·보스 생존·현재 슬롯 여유 검증 | 현재 스냅샷으로 참가하고 확정 배치를 적용한다. 보스 및 기존 탐험대 HP·위치·RNG는 유지하며 현재 시점의 LIVE 재생을 시작한다 | `ENGAGED` |
+| `PREPARING` | `START_COMBAT` | 최종 세 칸·보스 생존·현재 슬롯 여유 검증 | 현재 스냅샷으로 참가하고 확정 배치를 적용하며 같은 Run의 `lastPlacementByCharacterId`에 기억한다. 다음 준비의 분리 미리보기에 자동 복원한다. 보스 및 기존 탐험대 HP·위치·RNG는 유지하며 현재 시점의 LIVE 재생을 시작한다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
 | `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
@@ -331,13 +331,14 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`) | 현재 화면에 `HelpOverlayData` callout 존재, 전환·로딩·첫 진입 카드 없음 | 반투명 필름 표시, 보이는 대상으로 단계 목록을 만들고 1단계 강조·설명 카드 배치. 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
-| `OPEN` | 필름 탭 | 현재 단계 < 전체 단계 | 다음 단계 강조·설명 카드로 교체(`OVERLAY_STEP`) | `OPEN` |
-| `OPEN` | 마지막 단계에서 필름 탭, 같은 버튼 재탭, 화면 변경 또는 전환 시작 | 없음 | 필름 숨김, 단계 초기화 | `CLOSED` |
-| `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음 | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 도움말 오버레이 닫힘 | 카드 1쪽 표시, 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
-| `CARD_IDLE` | `RaiseTrigger("MANUAL_DUNGEON:NODE_*")` — 탐험 지도가 파티를 그 종류 노드에 처음 그림(`ManualNodeGuideLogic`) | 같은 카드가 미확인이고 대기열에 없음 | 도착 순서대로 대기열에 넣음. 기능 노드는 `NODE_COOLDOWN` 카드도 뒤에 넣음. 호스트 화면(`MANUAL_DUNGEON`)이 안정되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
-| `CARD_OPEN` | 마지막 쪽 [확인] | 없음 | 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
-| `CARD_OPEN` | 화면 이탈 | 없음 | 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
+| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`, 자동 탐험 창 ?) | 현재 화면에 보이는 `HelpOverlayData` callout 1개 이상, 전환·로딩 없음, 첫 진입 필름이 열려 있지 않음 | `OpenHelp(screen, false)`: 보이는 대상 최대 8개를 동시에 필름에서 뚫어 금색 테두리·제목·본문·화살표 표시(라벨끼리 40px, 강조 영역과 18px 간격). 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
+| `OPEN` | 필름 탭, 같은 버튼 재탭 | 없음 | 필름 숨김(`Close("TAP")`) | `CLOSED` |
+| `OPEN` | 화면 변경 또는 전환 시작 | 없음 | 필름 숨김(`Close("SCREEN")`) | `CLOSED` |
+| `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음(`HelpOverlayLogic.OpenPendingIntro`) | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 필름 닫힘 | 카드의 `helpKey` 필름을 `OpenHelp(helpKey, true)`로 표시, `FeatureIntroCardLogic.MarkOpened`. 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
+| `CARD_IDLE` | `RaiseTrigger("MANUAL_DUNGEON:NODE_*")` — 탐험 지도가 파티를 그 종류 노드에 처음 그림(`ManualNodeGuideLogic`) | 같은 카드가 미확인이고 대기열에 없음 | 도착 순서대로 대기열에 넣음. 호스트 화면(`MANUAL_DUNGEON`)이 안정되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
+| `CARD_IDLE` | 화면이 안정된 뒤 3초 동안 필름이 강조할 대상이 하나도 보이지 않음 | 없음 | 이번 세션만 확인 처리(`SkipForSession`, 서버 저장 없음). 튜토리얼이 막히지 않음 | `CARD_IDLE` |
+| `CARD_OPEN` | 필름 탭(`Close("TAP")`) | 없음 | `FinishCard(key, true)`: 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
+| `CARD_OPEN` | 화면 이탈(`Close("SCREEN")`) | 없음 | `FinishCard(key, false)`: 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다. 프레젠터는 정책만 해석하고 dim 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`이 소유한다 — 어둡기·입력 봉인·`SPOTLIGHT_DIM_IN` 페이드가 한 곳에 모여 있고, 프레젠터가 alpha를 직접 쓰는 경로는 없다.
 
@@ -406,10 +407,10 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
 | 결산 ACK 대기 | 5초 타임아웃 | 같은 요청 ID 대기 중 | 버튼 재활성화, 늦은 응답을 위해 ID 유지. 재시도 시 새 ID로 교체 | 재시도 가능 |
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 재시도 전의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
-| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비운 뒤 명시된 `returnAction`으로 Navigate. League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
-| `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
-| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9위 / 10~12위 | 승격·잔류·강등 결과 확정 (BRONZE 10~12위는 잔류) | `COMPLETE` |
-| `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
+| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비우고 시즌 보상 창 → 시즌 종료면 등급 변동 카드를 확인받은 뒤 명시된 `returnAction`으로 Navigate. 결산 화면은 확인 버튼만 잠근 채 남겨 두고 다음 route의 화면 전환이 덮으며 닫는다(먼저 닫으면 성장 큐 로딩 동안 빈 화면이 보였다). League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가, 자동 탐험은 `SHOW_AUTO_SETTLEMENT`가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | `PLAYOFF_ENABLED=1`이고 최종 순위 3~8위, 승격 경로 있는 등급 (현재 `PLAYOFF_ENABLED=0`이라 발생하지 않음) | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 3~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류, DIAMOND 1~2위는 잔류) | `COMPLETE` |
+| `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 (스위치를 끄기 전에 진입한 시즌도 이 규칙으로 끝냄) | `COMPLETE` |
 | `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 활성 pendingSettlement 없음 | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
 | 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
@@ -531,7 +532,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 ### 임무·업적 상태 (2026-09-10)
 | 대상 | 전이 | 조건 |
 |---|---|---|
-| 일일임무 | IN_PROGRESS → COMPLETABLE | 목표 충족 즉시 activityPoints 자동 적립; 별도 수령 불가 |
+| 일일임무 | IN_PROGRESS → COMPLETABLE → CLAIMED | 목표 충족 시 COMPLETABLE(받기 대기). 개별 수령·모두 받기로 CLAIMED가 된 임무의 activityPoints만 당일 점수에 합산 |
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
 | 첫 탐험 업적 | IN_PROGRESS → COMPLETABLE | 첫 STANDARD 탐험 정산(결과 무관)에서 수령 자격 저장; 기존 미수령 첫 탈출 offer도 같은 자격으로 투영 |
@@ -763,9 +764,9 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
-현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 등급별 1개씩인 신규 5개 스킬 중 던전 등급 상한까지 지닌 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(역할×던전 등급×스킬 등급)로 각각 판정한다. 궁극 등급 보스 스킬석은 최상급에서만 나온다(테마·기여도 보정 전 히든 7%·차원 10%). CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
+현재 `MonsterDropData`는 678행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 등급별 1개씩인 신규 5개 스킬 중 소유한 5개 중 던전 등급 상한까지 전투에서 사용하는 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(역할×던전 등급×스킬 등급)로 각각 판정한다. 궁극 등급 보스 스킬석은 최상급에서만 나온다(테마·기여도 보정 전 히든 7%·차원 10%). CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
-스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 151종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
+스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 189종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
@@ -786,13 +787,13 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 탐험가방 명령
 
-`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산합니다.
+`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`·`BAG_SORT`(등급순 1회 정렬)를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산합니다.
 
 히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+2026-10-05 확정 로스터: 일반·정예 공용 50종·던전별 일반 보스 20종·테마 히든 5종·등급 차원 4종, 정식 79종입니다. 일반 출현 풀은 100행이며 정예와 다음 등급 일반이 같은 ID·스킬·기본 능력치를 공유합니다. 공용 스킬은 다음 등급 일반 항목을 기준으로 통일합니다. 일반 스킬은 하급 일반·중급 희귀·상급 영웅·최상급 전설이고 최상급 정예도 전설입니다. 침략 전용 일반·정예의 스킬 등급도 이 등급/역할 규칙을 따릅니다. 최상급 일반 보스는 자기 전설과 다른 무작위 전설 하나를 보유하며 추가 스킬은 HP 50% 이하부터 사용합니다. 히든·차원 보스는 일반~궁극 각 1개, 총 5개를 소유하고 난이도별로 3/4/4/5개를 사용합니다. 몬스터 궁극은 히든 5개·차원 4개만이며 캐릭터의 4차 승급 후 5단계 고유스킬 10종이 궁극입니다. 정예는 다음 등급 일반의 최종 스펙을 공유하고 주는 피해 50% 감소·받는 피해 50% 증가를 적용합니다. 기본 공격력·방어력 감소와 별도 정예 HP 약화는 폐기합니다. 전체 정의·외형 149행에는 침략 12종·저장 호환 58행이 포함되며, 스킬 189행(대표 144·전용 45) 중 호환 대표 62행은 획득 비활성입니다. 신규 38개 정의는 기존에 검증한 효과·아이콘·모션을 새 ID로 연결하고 기존 75개 교체 별칭과 이미 소유한 정예 전용 효과를 보존합니다. MonsterDropData는 678행이며 비활성 스킬의 드롭 확률은 0입니다.
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 

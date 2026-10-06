@@ -23,7 +23,7 @@ _SkillGrowthRuleCatalogLogic = { GetMaximumSlotCount = function() return 5 end, 
 local mastery = _SkillMasteryProgressPolicyLogic
 mastery.GetStoneExp = function() return 100 end
 local character = { skillSlotMetadata = {slot1={skillId='skill1',masteryLevel=1}}, skillSlots={slot1='skill1'} }
-check(mastery:PlanStoneSpend(character, {{slot='slot1',count=2}}).total == 2, 'valid mastery spend preserved')
+check(mastery:PlanStoneSpend(character, {{slot='slot1',count=2,expectedSkillId='skill1',expectedCharacterVersion=1}},1).total == 2, 'valid mastery spend preserved')
 for _, bad in ipairs({{}, {slot='slot1',count=1.5}, {slot='slot1',count=0/0}, {slot='slot1',count=math.huge}, {slot='slot1',count='2'}, {slot='slot1',count={}}, {slot='slot1',count=-1}, {slot='slot1',count=9007199254740991}, {slot='slot1',count=1,extra=1}}) do
     check(not mastery:PlanStoneSpend(character, {bad}).ok, 'invalid mastery row rejected atomically')
 end
@@ -41,6 +41,8 @@ check(not support:IsCallerBridge(bridge,'other-user'), 'foreign bridge rejected'
 check(not support:IsCallerBridge(nil,'owner-user'), 'nil bridge rejected')
 _PersistenceRuntimePolicyCatalogLogic.GetRequestRateLimitSpec=function() return {maxCalls=100,refillPerSecond=100} end
 _PersistenceRuntimePolicyCatalogLogic.GetInteger=function() return 100 end
+-- Queue security cases do not issue bootstrap retries; no client-load policy is needed here.
+_PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function() return nil end
 local order = {}
 local running = coroutine.create(function()
     support:RunRequest(bridge,'owner-user','first',function() table.insert(order,'start'); coroutine.yield(); table.insert(order,'end') end)
@@ -68,6 +70,7 @@ check(_OperatorRosterStorageLogic:Load('operator-user','operator-profile')~=nil,
 local app, market, storage = _TransferMarketApplicationLogic, _TransferMarketLogic, _TransferMarketStorageLogic
 local resource = _PlayerResourceComponent
 local resourceSupport = _PlayerResourceSupportLogic
+local resourceMarket = _PlayerResourceMarketDomainLogic
 local policy = _PersistenceRuntimePolicyCatalogLogic
 policy.GetInteger = function() return 64 end
 _SharedStoragePolicyCatalogLogic = { WaitBeforeCasRetry=function() end }
@@ -91,7 +94,7 @@ local commandCount = 0
 local function makeListing(id)
     return {listingId=id, sourceType='NPC', state='LISTED', sellerProfileCode='',sellerExpeditionName='',
         startPrice=100, currentBid=0, currentBidderProfileCode='',currentBidderExpeditionName='',
-        acceptUntilUtcMs=100000, auctionEndsAtUtcMs=100000, version=1, appliedOps={schemaVersion=1},character={name='public'}}
+        acceptUntilUtcMs=100000, auctionEndsAtUtcMs=100000, version=1, appliedOps={schemaVersion=1},character={characterId='public-character',displayName='public'}}
 end
 local function resetMarket()
     portMode,failSaveReason,writes,commandCount=nil,nil,0,0
@@ -106,8 +109,11 @@ local function resetMarket()
     resource.GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
     local coordinator={WriteInProgress=false}
     local pending={PayloadJson='{"jobs":"before"}',GetMarketReleaseOutbox=function() return {} end}
+    local characters={GetData=function() return {characters={}} end,
+        FindMarketAcquisitionReceipt=function() return nil end}
     owner.GetComponent=function(self,name)
         if name=='script.PlayerResourceComponent' then return resource end
+        if name=='script.CharacterDataComponent' then return characters end
         if name=='script.PlayerDBManagerComponent' then return manager end
         if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
         if name=='script.PendingJobComponent' then return pending end
@@ -196,14 +202,14 @@ resetMarket()
 local data=resource:GetData()
 local intent={operationId='server-op-0001',profileCode='owner-profile',listingId='listing:one',amount=100,debit=100}
 intent.fingerprint=_HttpService:JSONEncode({intent.profileCode,intent.listingId,intent.amount})
-check(resourceSupport:SupportBeginMarketBid(data,'action-001',intent).ok, 'persistable intent begins')
+check(resourceMarket:BeginMarketBid(data,'action-001',intent).ok, 'persistable intent begins')
 local changed=copy(intent);changed.listingId='listing:two';changed.fingerprint=_HttpService:JSONEncode({changed.profileCode,changed.listingId,changed.amount})
-check(not resourceSupport:SupportBeginMarketBid(data,'action-001',changed).ok and data.gold==900, 'resource boundary also enforces fingerprint')
-check(not resourceSupport:SupportBeginMarketBid(data,'action-002',changed).ok and data.gold==900, 'only one unresolved market operation per account')
+check(not resourceMarket:BeginMarketBid(data,'action-001',changed).ok and data.gold==900, 'resource boundary also enforces fingerprint')
+check(not resourceMarket:BeginMarketBid(data,'action-002',changed).ok and data.gold==900, 'only one unresolved market operation per account')
 for i=1,80 do data.financialOps['old-'..i]={status='COMMITTED'}; resourceSupport:SupportIndexFinancialOperation(data,'old-'..i) end
 resourceSupport:SupportNormalizeFinancialLedger(data)
 check(data.financialOps['market-bid:action-001']~=nil, 'pending debit survives receipt retention')
-resourceSupport:SupportResolveMarketBid(data,'market-bid:action-001',intent.fingerprint,true,'OK')
+resourceMarket:ResolveMarketBid(data,'market-bid:action-001',intent.fingerprint,true,'OK')
 resourceSupport:SupportNormalizeFinancialLedger(data)
 check(data.financialOps['market-bid:action-001']~=nil, 'unacknowledged terminal receipt survives retention')
 resetMarket(); data=resource:GetData()
@@ -213,7 +219,7 @@ resourceSupport:SupportNormalizeAppliedLedger(data,{})
 check(data.appliedOps['refund:listing:one:abc']~=nil, 'unacknowledged refund survives general operation eviction')
 check(resourceSupport:SupportAddGoldOnce(data,'refund:listing:one:abc',100).ok and data.gold==1100, 'refund redelivery after retention cannot re-credit')
 check(not resourceSupport:SupportAddGoldOnce(data,'refund:listing:one:abc',101).ok, 'refund amount is bound to receipt')
-resourceSupport:SupportAcknowledgeMarketRefunds(data,{['refund:listing:one:abc']=true})
+resourceMarket:AcknowledgeMarketRefunds(data,{['refund:listing:one:abc']=true})
 check(not data.appliedOps['refund:listing:one:abc'].marketAckPending, 'refund pin released only after acknowledgement')
 resetMarket()
 local localBefore=resource.PayloadJson
@@ -468,17 +474,17 @@ policy.CatalogReady=true
 policy.ValuesByKey={}
 policy.RequestRateLimitSpecsByFunction={RequestPlacement={logicName='GameRequestBridgeExplorationLogic'}}
 policy.RequestRateLimitOrderedFunctions={'RequestPlacement'}
-local bootstrap = _PlayerBootstrapLogic
+local bootstrap = _PlayerRequestBridgeBootstrapSupportLogic
 local registrations,totalLimits=0,0
 policy.GetRequestRateLimitSpecs=function() return {{functionName='RequestPlacement',maxCalls=6,refillPerSecond=3}} end
 _RateLimitService={SetServerFunctionRateLimitForLogic=function() registrations=registrations+1 end,
     SetTotalServerFunctionRateLimit=function() totalLimits=totalLimits+1 end}
 bootstrap._T.rateLimitsReady=nil
-check(bootstrap:ConfigureBridgeRateLimits(owner), 'rate limits register')
-check(bootstrap:ConfigureBridgeRateLimits(owner) and registrations==1 and totalLimits==1, 'subsequent joins do not refill/reset room token buckets')
+check(bootstrap:ConfigureRateLimits(owner), 'rate limits register')
+check(bootstrap:ConfigureRateLimits(owner) and registrations==1 and totalLimits==1, 'subsequent joins do not refill/reset room token buckets')
 bootstrap._T.rateLimitsReady=nil
 _RateLimitService.SetServerFunctionRateLimitForLogic=function() error('registration failed') end
-check(not bootstrap:ConfigureBridgeRateLimits(owner) and bootstrap._T.rateLimitsReady~=true, 'rate registration exception fails closed')
+check(not bootstrap:ConfigureRateLimits(owner) and bootstrap._T.rateLimitsReady~=true, 'rate registration exception fails closed')
 bridge.SecurityReady=false
 check(bridge:ValidateCaller('owner-user','action-001',true)=='SECURITY_NOT_READY', 'RPC blocked before security initialization')
 bridge.SecurityReady=true
@@ -524,7 +530,8 @@ _FacilityScoutPolicyLogic = {BuildClientScoutRuleSnapshot=function() return {} e
 _CombatDefinitionRepositoryLogic = {GetCombatInteger=function() return 0 end}
 projector.SupportProjectCharacterRoster = function(self, domains, data) return copy(data.characters) end
 local confidential = "CONFIDENTIAL_PERSISTENCE_MARKER"
-local privateResources = {gold=123, wallet={dimension_crystal=7},energy=2,
+local privateResources = {gold=123, wallet={dimension_crystal=7},
+    energy={current=2,max=2,nextRechargeAtUtcMs=0,rechargeIntervalMs=1000},
     financialOps={fingerprint=confidential},appliedOps={receipt=confidential}}
 local privateInventory = {items={},appliedOps={receipt=confidential}}
 local privateJobs = {jobs={},lifecycle={appliedOps={receipt=confidential}},marketReleaseOutbox={confidential}}
@@ -532,7 +539,8 @@ local components = {
     ["script.CharacterDataComponent"]={GetData=function() return {characters={},dataVersion=1} end},
     ["script.SquadDataComponent"]={GetData=function() return {squads={},dataVersion=1} end},
     ["script.PlayerRunStateComponent"]={BuildClientSummaryData=function() return {} end},
-    ["script.PlayerResourceComponent"]={GetData=function() return privateResources end,RefreshEnergy=function() end},
+    ["script.PlayerResourceComponent"]={GetData=function() return privateResources end,
+        CreateWorkingCopy=function() return copy(privateResources) end},
     ["script.PlayerInventoryComponent"]={GetData=function() return privateInventory end},
     ["script.PendingJobComponent"]={GetData=function() return privateJobs end}
 }

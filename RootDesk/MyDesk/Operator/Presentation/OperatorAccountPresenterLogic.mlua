@@ -37,6 +37,8 @@ script OperatorAccountPresenterLogic extends Logic
 		if field == "expeditionToken" then return self:GroupDigits(self:Missing(row.expeditionToken == nil and nil or tostring(row.expeditionToken), availability.gold)) end
 		if field == "activeCharacters" then return self:Missing(row.activeCharacters == nil and nil or tostring(row.activeCharacters), availability.activeCharacters) end
 		if field == "state" then
+			if row.presence == "ONLINE" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.presence_online") end
+			if row.presence == "OFFLINE" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.presence_offline") end
 			if row.presence == "UNCONFIRMED" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.presence_unconfirmed") end
 			if type(row.errors) == "table" and #row.errors > 0 then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.partial_read_failed") end
 			return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.stored_info")

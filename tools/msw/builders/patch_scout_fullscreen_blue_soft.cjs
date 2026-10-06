@@ -47,16 +47,16 @@ function text(p, pos, size, fontSize, color, opts = {}) {
 }
 function hex(c) { return { r: parseInt(c.slice(1, 3), 16) / 255, g: parseInt(c.slice(3, 5), 16) / 255, b: parseInt(c.slice(5, 7), 16) / 255, a: 1 }; }
 
-// Header ticket chips: same frame and height as FacilityPointChip (top-right, pivot 1,1, y -16),
-// 150 wide with 10-unit gaps so they stay clear of the centred header title.
-for (const [name, x, icon] of [["ScoutInstantChip", -346, INSTANT_ICON], ["ScoutTicketChip", -506, TICKET_ICON]]) {
+// Header ticket chips: created here, styled as the shop's navy capsule with the facility-point chip by
+// patch_facility_header_chips.cjs (runtime placement: UILargeScreenLayoutLogic.PlaceFacilityHeaderChips).
+for (const [name, x, icon] of [["ScoutInstantChip", -365, INSTANT_ICON], ["ScoutTicketChip", -543, TICKET_ICON]]) {
   const chip = `${WIN}/${name}`;
-  sprite(chip, r["panel-content"], [x, -16], [150, 72], { type: 1, anchor: "top-right", pivot: [1, 1] });
-  sprite(`${chip}/ThemeIcon`, icon, [-42, 0], [48, 48]);
-  b.patchComponent(`${chip}/ThemeIcon`, S, { PreserveAspect: true });
-  text(`${chip}/ValueText`, [26, 0], [80, 48], 28, navy, { bold: true, align: 1 });
+  sprite(chip, r["chip-navy"], [x, -16], [168, 72], { anchor: "top-right", pivot: [1, 1] });
+  sprite(`${chip}/ThemeIcon`, icon, [-50, 0], [40, 40]);
+  text(`${chip}/ValueText`, [20, 0], [96, 48], 28, white, { bold: true });
   b.patch(chip, { enable: false });
 }
+require("./patch_facility_header_chips.cjs").applyFacilityHeaderChips(b);
 
 // The card occupies exactly the clinic's rectangle so both facility pages line up.
 place(P, [0, -30], [1480, 660]);

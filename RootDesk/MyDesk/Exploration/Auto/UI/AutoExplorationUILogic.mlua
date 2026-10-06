@@ -929,8 +929,9 @@ script AutoExplorationUILogic extends Logic
 			self.SettlementHandoffInFlight = true
 			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(self.PendingLeagueData, function()
 				if self._T.autoHandoff ~= handoff or self.SelectedSquadId ~= handoff.squadId then return end
+				-- The flow finishes on whichever stage confirmed the ACK; a regular round ends on the standings stage.
 				local screen = _UIScreenStateLogic.CurrentScreen
-				if screen ~= "LEAGUE_MATCH_SETTLEMENT" then return end
+				if screen ~= "LEAGUE_MATCH_SETTLEMENT" and screen ~= "LEAGUE_STANDINGS_TRANSITION" then return end
 				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = handoff.job }))
 				self.ReturnHomeAfterAutoAck = true
 				self:ReturnToSquad()

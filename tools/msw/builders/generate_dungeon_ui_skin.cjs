@@ -40,6 +40,10 @@ const BINDINGS = [
   [`${MANUAL}/CommandPanel/Action2Button`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   [`${MANUAL}/CommandPanel/Action1CooldownText`, null, "TEXT_SUB"],
   [`${MANUAL}/CommandPanel/Action2CooldownText`, null, "TEXT_SUB"],
+  // Tactical menu (전술행동) row authored by patch_tactical_menu_ui.cjs.
+  [`${MANUAL}/CommandPanel/TacticalCampBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  [`${MANUAL}/CommandPanel/TacticalAmbushBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  [`${MANUAL}/CommandPanel/TacticalTraceBtn`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   [`${MANUAL}/CommandPanel/EscapeButton`, "BTN_PRIMARY", "TEXT_ON_PRIMARY"],
   [`${MANUAL}/CommandPanel/TakeoverButton`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   [`${MANUAL}/CommandPanel/InventoryButton`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
@@ -64,6 +68,9 @@ const BINDINGS = [
   [`${MANUAL}/InventoryRoot/ItemTemplate/Quantity`, null, "TEXT"],
   [`${MANUAL}/InventoryRoot/Trash`, "BTN_SECONDARY"],
   [`${MANUAL}/InventoryRoot/Trash/Label`, null, "TEXT_ON_SECONDARY"],
+  // Bag sort button authored by patch_manual_bag_sort_button.cjs.
+  [`${MANUAL}/InventoryRoot/SortButton`, "BTN_SECONDARY"],
+  [`${MANUAL}/InventoryRoot/SortButton/Label`, null, "TEXT_ON_SECONDARY"],
   [`${MANUAL}/Journal`, "PANEL"],
   [`${MANUAL}/Journal/Title`, null, "TEXT_GOLD"],
   [`${MANUAL}/Journal/RowTemplate`, null, "TEXT"],

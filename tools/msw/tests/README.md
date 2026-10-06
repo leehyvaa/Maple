@@ -1,5 +1,11 @@
 # MSW 회귀 테스트
 
+`storage/operator_presence_regression.py`는 실제 접속 조회 로직과 운영 화면 메서드로 MSW 인스턴스 페이지 순회·전체 응답/누락·조회/전송 실패·권한 회수·퇴장·중복/지연 응답, 현재 다섯 행의 30초 갱신과 DB 재스캔 방지를 검사한다. 네이티브 인스턴스·유저·전송은 합성 포트이며 게시 환경의 다중 서버 실측을 대신하지 않는다.
+
+`ui/reward_grid_state_regression.py`는 보상 그리드의 실제 갱신·호버 메서드로 재사용 슬롯의 이전 행·자원 연결 해제, 이전 설명창 종료, 빈 행 및 지연 숨김 콜백 격리를 검사한다. `exploration/monster_roster_79_regression.py`는 5개 테마의 정예→다음 등급 일반 사슬과 79종 로스터·등급·호환·보스 스킬 선택 경로를 검사한다. 두 검사는 네이티브 UI·카탈로그 포트를 사용하는 호스트 회귀이며 Maker 검증과 구분한다.
+
+`exploration/combat_entry_damage_regression.py`는 실제 피해 공식과 공격 스냅샷·방어 투영에서 정예 완성 피해 배율의 물리·마법·고정·치명타·주기 피해 보존을 검사한다. `tooling/maker_system_overlay_builder.test.cjs`는 원본 `SourceAssets`가 없는 분리된 임시 작업 공간에서 실제 UIBuilder로 재생성하고 출시 숨김·입력 통과·D3vBO 리소스를 검사한다.
+
 `ui/scout_confirmation_regression.py`는 실제 시설 UI 메서드와 네이티브 UI·RPC 포트로 확인 전/취소 시 요청 없음, 예 이후 기존 요청 1회, 작업 교체·자연 완료·권 잔액·지역 정책 재검사, 빈 슬롯과 단일 빨간 즉시완료 버튼을 검사한다. 2026-10-04 호스트 4건 통과. 기존 지역 정책 회귀의 countdown 사례 1건과 `tooling/facility_action_touch.test.cjs`의 중앙 대체 버튼·간격·터치·UUID·치료소 가상 목록 보존 사례 1건도 통과했다. Maker에서는 실제 버튼 콜백의 팝업·취소와 격리한 클라이언트 작업의 탐색 표시를 확인했고 실제 계정 권 소비·저장은 실행하지 않았다.
 
 `storage/ephemeral_snapshot_cache_regression.py`는 실제 서버 전체·부트스트랩 JSON 캐시와 RAM 탐험 요약을 연결해 노드·보급·전투 변경, 버전 증가 없는 tick 진행, RAM 제거, 영속 캐시 재사용·무효화와 Ephemeral 진입을 검사한다. native JSON/엔티티 및 비탐험 투영·정적 콘텐츠는 명시적 호스트 포트이며 Python 실행은 NOT_RUN이다. Maker·RPC 전달·저장·재접속 검증을 대신하지 않는다.
@@ -293,6 +299,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 `StarterWeaponOwnershipRegression`은 상점 전역 객체 없이 선택창의 detached DTO·실제 버튼 콜백·2단계 확인·중복 차단·12초 재조회 의도·화면 이탈 구독 해제를 검증한다. 네트워크는 명시적 포트이며 실제 지급을 실행하지 않는다. `tooling/dataset_param_allowlist.test.cjs`의 정확한 이름 선택은 UserDataSet 예외의 읽기 표면을 확인하고 쓰기·다른 멤버·stale 항목·미등록 객체를 거절한다.
 | [operator_workspace_regression.py](ui/operator_workspace_regression.py) | 핵심 | 운영 표의 실제 세 행과 선택·이전/다음 버튼으로 전체 서버 배치·상세·감사·재화·이벤트를 조회, 현재 대상/작성에만 회수·보상·복원 승인 적용, 이탈·늦은 응답·검토 실패·동일 요청 재시도 보호; native UI/저장/전송은 명시적 포트 |
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도·공통 배치 소유권·위젯 스타일 계약·출정 배경의 캡처/복원 및 참조 fallback |
+| [localized_dynamic_copy_regression.py](ui/localized_dynamic_copy_regression.py) | 핵심 | 실제 UI 호출부와 6개 언어 CSV를 실행해 이름·수량 중복, 성장 선택 괄호, 스킬 이름·초 단위 쿨타임 표기 검증 |
 | [dispatch_preview_hover_regression.py](ui/dispatch_preview_hover_regression.py) | 기능 | 실제 Lv10 preview·출정 DTO·툴팁 소비, 보호 정제 비용·카드 경계·등급 문구·hover hide 취소; catalog·장비→전투·native UI 포트, 기존 fixture 무수정·실행 NOT_RUN |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
 | [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
@@ -383,9 +390,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [shared_boss_incremental_regression.py](exploration/shared_boss_incremental_regression.py), [operator_reward_boundary_regression.py](storage/operator_reward_boundary_regression.py), [mail_initialization_recovery_regression.py](storage/mail_initialization_recovery_regression.py), [storage_credit_observation_gaps_regression.py](storage/storage_credit_observation_gaps_regression.py), [exploration_buffered_checkpoint_regression.py](storage/exploration_buffered_checkpoint_regression.py), [auto_archive_replay_reuse_regression.py](storage/auto_archive_replay_reuse_regression.py), [manual_buffered_replay_regression.py](storage/manual_buffered_replay_regression.py), [post_settlement_growth_response_regression.py](ui/post_settlement_growth_response_regression.py), [support_inbox_return_regression.py](ui/support_inbox_return_regression.py) | 병렬 작업 회귀를 실행 목록에 올려 스위트가 분류 누락으로 멈추지 않게 함 |
 | [monster_animation_regression.cjs](tooling/monster_animation_regression.cjs) | 원본 애니메이션·RUID 매핑 |
 | [rule_codex_data.test.cjs](tooling/rule_codex_data.test.cjs) | 규칙 도감 게임 데이터 생성물 드리프트·로케일 키 존재·숨김 수치 비노출 |
-| [help_overlay_steps_regression.py](ui/help_overlay_steps_regression.py) | 도움말 오버레이 단계 진행·다중 대상 합집합 강조·마지막 클릭 닫기; native UI는 포트 |
+| [help_overlay_film_regression.py](ui/help_overlay_film_regression.py) | 도움말 필름 동시 강조·필름 타일 구멍 계산·설명 글 배치(40px 간격, 큰 대상 안쪽 필름 띠, 닫기 안내 옆 구석 배치)·다중 대상 합집합·첫 진입 필름 탭 확인/화면 이탈 재노출/3초 건너뜀; native UI는 포트 |
 | [home_dock_layout_regression.py](ui/home_dock_layout_regression.py) | 본부 하단 버튼 첫 실행 크기: 고정 전 재배치가 9분할 보정 폭을 원본으로 오인하지 않음, 확정 버튼 재측정 금지, STARTUP TIMEOUT 시 배치 고정 |
-| [tutorial_node_guide_regression.py](ui/tutorial_node_guide_regression.py), [tutorial_flow_order_regression.py](ui/tutorial_flow_order_regression.py) | 첫 탐험 온보딩: 하급 숲 던전 선택·노드 이동 메시지·노드 종류별 최초 진입 카드·휴식 노드 2칸 이내 배치, 온보딩 단계 순서 |
+| [tutorial_node_guide_regression.py](ui/tutorial_node_guide_regression.py), [tutorial_flow_order_regression.py](ui/tutorial_flow_order_regression.py) | 첫 탐험 온보딩: 하급 숲 던전 선택·노드 이동 메시지·노드 종류별 최초 진입 필름·휴식 노드 2칸 이내 배치, 온보딩 단계 순서 |
 | [help_button_anchor_regression.py](ui/help_button_anchor_regression.py), [maintenance_skill_tooltip_hover_regression.py](ui/maintenance_skill_tooltip_hover_regression.py) | 도움말 버튼 즉시 표시·위치, 정비 대원 상세 스킬 툴팁 |
 | [rule_codex_sections_regression.py](ui/rule_codex_sections_regression.py) | 규칙 도감 분류 구성·머리줄 접기/펴기·데이터 본문 조합·관련 주제 이동; native UI·데이터셋은 포트 |
 
@@ -478,3 +485,106 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 2026-10-04 정비·창고 선택 회귀: `ui/owned_item_catalog_visibility_regression.py MaintenanceBrowseSelection`의 4건은 실제 작성 메서드로 최초 미선택·탭 이동·장비 분류 변경·직접 선택 ID 보존·삭제 시 해제·구형 방문 선택 무시를 검사한다. 신규 4건과 Maker 진입/선택/왕복/뒤로가기 상태 검증은 통과했다. 파일 전체의 기존 3건은 테스트 대역 누락으로 HEAD 유지보수 소스 대조에서도 동일하게 실패하므로 전체 통과로 집계하지 않는다.
 
 2026-10-04 등록: exploration/live_trace_age_regression.py는 실제 관측·live age 갱신·AI 불확실성/경쟁 페널티와 과거 일지 보존, 식별키·생성시각 누락 및 만료의 비추정 경계를 검사한다. exploration/core에 1회 등록했다. 독립 전투 검토 중이며 호스트 fixture는 **NOT_RUN**이다. sensing·route·catalog·native 포트를 사용하므로 전체 NPC 턴·Maker·UI·저장 통합 검증을 뜻하지 않는다.
+
+### 실행 카탈로그 등록 누락 보완
+
+기존 회귀 본문은 유지하고 실행 카탈로그에 누락된 항목을 등록했다. 이 목록은 실행 성공을 뜻하지 않는다. 공용 `native_localization_test_support.py`와 `exploration/skill_mechanics_scalar_cases.py`는 `supportFiles`로 명시하며 테스트로 실행하거나 통과 수에 포함하지 않는다. 던전 테마 회귀는 `exploration/dungeon_theme_regression.py`로 이동했고 프로젝트 루트 계산만 맞췄다.
+
+| 테스트 | 기능 | 우선순위 | 검증 대상 |
+|---|---|---|---|
+| [combat_damage_contract_regression.py](combat/combat_damage_contract_regression.py) | combat | 기능 | Periodic lethal protection and weakening use the authored combat hit contracts. |
+| [equipment_rate_projection_regression.py](combat/equipment_rate_projection_regression.py) | combat | 기능 | Equipment CSV rates through actual player/NPC snapshots and combat consumers. |
+| [energy_purchase_clock_regression.py](economy/energy_purchase_clock_regression.py) | economy | 기능 | Exercise the production energy purchase, resource and UoW paths with a fixed MSW clock. |
+| [engraving_chaos_unification_regression.py](economy/engraving_chaos_unification_regression.py) | economy | 기능 | engraving chaos unification 회귀검사 |
+| [event_skill_stone_grade_regression.py](economy/event_skill_stone_grade_regression.py) | economy | 기능 | Event-choice skill stones follow the run dungeon's normal-monster skill grade. |
+| [frozen_mail_accelerator_alias_regression.py](economy/frozen_mail_accelerator_alias_regression.py) | economy | 기능 | Connect frozen legacy/canonical accelerator rewards to migration and mail claims. |
+| [frozen_mail_read_failure_regression.py](economy/frozen_mail_read_failure_regression.py) | economy | 기능 | Frozen body read failures must remain failures through mailbox refresh throttling. |
+| [mailbox_json_response_regression.py](economy/mailbox_json_response_regression.py) | economy | 기능 | Run authored mailbox dispatch against the native empty-table JSON failure. |
+| [market_archive_json_regression.py](economy/market_archive_json_regression.py) | economy | 기능 | Terminal market archives must pass the native empty-table JSON boundary. |
+| [market_daily_rollover_regression.py](economy/market_daily_rollover_regression.py) | economy | 기능 | Exercise the authored market rollover and settlement bodies with bounded engine ports. |
+| [monster_drop_free_identity_regression.py](economy/monster_drop_free_identity_regression.py) | economy | 기능 | Free monster-drop identity and the unchanged legacy grant boundary. |
+| [retired_unused_materials_regression.py](economy/retired_unused_materials_regression.py) | economy | 기능 | Unused materials cannot drop, survive in active bags, or reappear from old rewards. |
+| [skill_mastery_reward_regression.py](economy/skill_mastery_reward_regression.py) | economy | 기능 | Retired skill fragments: authored rejection rewards and repeat-safe conversion. |
+| [auto_rival_dispatch_regression.py](exploration/auto_rival_dispatch_regression.py) | exploration | 기능 | Production dispatch DTOs keep frozen rivals and exact league participant counts. |
+| [auto_terminal_cancel_regression.py](exploration/auto_terminal_cancel_regression.py) | exploration | 기능 | Preserve durable auto settlement recovery evidence on cancellation. |
+| [boss_retreat_regression.py](exploration/boss_retreat_regression.py) | exploration | 기능 | Exercise authored retreat selection and defeat commits with isolated run tables. |
+| [combat_fixture_host_runner.py](exploration/combat_fixture_host_runner.py) | exploration | 기능 | Run the authored six-scenario fixture in Lua 5.4 without Maker. |
+| [dungeon_theme_regression.py](exploration/dungeon_theme_regression.py) | exploration | 기능 | Actual mLua theme methods with CSV data; native rendering is a test double. |
+| [event_connections_regression.py](exploration/event_connections_regression.py) | exploration | 기능 | Event consumers: costs, best-of rewards, targeting, scouting, debt and encounter pools. |
+| [event_effect_visibility_regression.py](exploration/event_effect_visibility_regression.py) | exploration | 기능 | Execute authored event effects and fog projection against isolated run tables. |
+| [event_illustration_regression.py](exploration/event_illustration_regression.py) | exploration | 기능 | Event choice/result artwork continuity using production presentation methods. |
+| [footprint_tick_clock_regression.py](exploration/footprint_tick_clock_regression.py) | exploration | 기능 | Authored tick lifetime, undirected projection, local cleanup and native UI ports. |
+| [live_auto_node_presentation_regression.py](exploration/live_auto_node_presentation_regression.py) | exploration | 기능 | Production live-auto capture, projection and journal methods with explicit simulation ports. |
+| [monster_attack_presentation_regression.py](exploration/monster_attack_presentation_regression.py) | exploration | 기능 | Authored presentation lifecycle; UI vectors are doubles, not Maker evidence. |
+| [next_active_basic_consumption_regression.py](exploration/next_active_basic_consumption_regression.py) | exploration | 기능 | CSV-backed ARM consumption through production mLua; not a Maker result. |
+| [placement_grid_visibility_regression.py](exploration/placement_grid_visibility_regression.py) | exploration | 기능 | Placement grid is visible for the whole preparation screen and hidden during the battle replay. |
+| [placement_selection_regression.py](exploration/placement_selection_regression.py) | exploration | 기능 | Placement board moves units only by drag: tap opens skills, drop on an ally swaps, cells never place. |
+| [remembered_combat_formation_regression.py](exploration/remembered_combat_formation_regression.py) | exploration | 기능 | Remember confirmed starting cells within one dungeon run; execute authored mLua bodies. |
+| [rival_battle_hp_regression.py](exploration/rival_battle_hp_regression.py) | exploration | 기능 | Production battle results and both rival replay transactions preserve each side's HP. |
+| [shared_boss_measured_damage_regression.py](exploration/shared_boss_measured_damage_regression.py) | exploration | 기능 | Actual hit/formula/shield application -> shared contribution; no Maker/full battle. |
+| [shared_boss_spatial_occupancy_regression.py](exploration/shared_boss_spatial_occupancy_regression.py) | exploration | 기능 | Actual CSV PUSH -> BACKSTEP and shared-party occupancy, without Maker/full battle. |
+| [shared_skill_architecture_regression.py](exploration/shared_skill_architecture_regression.py) | exploration | 기능 | Shared status lifecycle, capability queries and executable effect registration. |
+| [skill_description_contract_regression.py](exploration/skill_description_contract_regression.py) | exploration | 기능 | Skill descriptions exercised through the actual authored combat entry points. |
+| [skill_synergy_contract_regression.py](exploration/skill_synergy_contract_regression.py) | exploration | 기능 | Regression coverage for the live 50ms skill clock and combined combat effects. |
+| [unique_stage5_design_regression.py](exploration/unique_stage5_design_regression.py) | exploration | 기능 | Stage-five authored effects, not fabricated balance measurements. |
+| [champions_roster_repair_identity_regression.py](league/champions_roster_repair_identity_regression.py) | league | 기능 | Verify accepted Champions roster repair preserves frozen source ownership. |
+| [home_league_ui_regression.py](league/home_league_ui_regression.py) | league | 기능 | Authored HOME templates + real mLua pool/layout/render methods; no Maker emulation. |
+| [league_token_reward_regression.py](league/league_token_reward_regression.py) | league | 기능 | League token rewards: authored catalogs and production grant/UoW methods. |
+| [league_ticket_input_regression.py](lifecycle/league_ticket_input_regression.py) | lifecycle | 기능 | Untrusted ticket boundary retains normalization before typed field access. |
+| [mastery_refund_review_regression.py](lifecycle/mastery_refund_review_regression.py) | lifecycle | 기능 | Regression inputs from the additional mastery-refund review. |
+| [scout_regional_claim_regression.py](lifecycle/scout_regional_claim_regression.py) | lifecycle | 기능 | Regional permissions on the actual instant-complete entry and natural claim path. |
+| [skill_mastery_run_grant_regression.py](lifecycle/skill_mastery_run_grant_regression.py) | lifecycle | 기능 | Run slot mastery is a flat per-slot settlement grant, not a split share of run XP. |
+| [rival_defeat_recovery_runtime.lua](maker/rival_defeat_recovery_runtime.lua) | maker | Maker | rival defeat recovery runtime 회귀검사 |
+| [abandon_injury_regression.py](storage/abandon_injury_regression.py) | storage | 기능 | Abandon discards run-local injuries atomically and preserves pre-entry character state. |
+| [active_run_replay_size_regression.py](storage/active_run_replay_size_regression.py) | storage | 기능 | Manual save size, replay recovery and rollback over authored mLua boundaries. |
+| [attendance_deferred_save_contract_regression.py](storage/attendance_deferred_save_contract_regression.py) | storage | 기능 | Deferred attendance through authored bootstrap, bundles, coordinator and claims. |
+| [liveops_schedule_regression.py](storage/liveops_schedule_regression.py) | storage | 기능 | OPS-08/09: execute authored schedules with a controlled UTC clock, no Maker IO. |
+| [operator_case_result_authorization_regression.py](storage/operator_case_result_authorization_regression.py) | storage | 기능 | Actual case reads across the final audit await; all external ports are synthetic. |
+| [operator_connection_regression.py](storage/operator_connection_regression.py) | storage | 기능 | Execute the real connection application against isolated storage/HTTP/auth ports. |
+| [operator_custom_mail_assets_regression.py](storage/operator_custom_mail_assets_regression.py) | storage | 기능 | Validate operator-selected identities/quantities with authored catalog and reclaim methods. |
+| [operator_reclaim_boundary_regression.py](storage/operator_reclaim_boundary_regression.py) | storage | 기능 | Actual reclaim and UoW code; identity/storage/audit/save ports are isolated in memory. |
+| [operator_reset_authorization_boundary_regression.py](storage/operator_reset_authorization_boundary_regression.py) | storage | 기능 | Actual reset execution/authority checkpoints; backup/effect/storage ports are dummy only. |
+| [operator_reset_bind_recovery_regression.py](storage/operator_reset_bind_recovery_regression.py) | storage | 기능 | Actual reset Commit/audit/job storage code; all native/identity/preparation ports are memory-only. |
+| [operator_restore_regression.py](storage/operator_restore_regression.py) | storage | 기능 | OPS-05/10/11: restore only committed reclaim effects; all storage is in memory. |
+| [operator_roster_migration_regression.py](storage/operator_roster_migration_regression.py) | storage | 기능 | Authored operator roster migration and revocation against synthetic CAS storage. |
+| [settlement_draft_backup_reference_regression.py](storage/settlement_draft_backup_reference_regression.py) | storage | 기능 | Actual mLua backup/header methods with isolated JSON and user-storage ports. |
+| [combat_execution_backend.test.cjs](tooling/combat_execution_backend.test.cjs) | tooling | 기능 | combat execution backend 회귀검사 |
+| [dataset_param_allowlist.test.cjs](tooling/dataset_param_allowlist.test.cjs) | tooling | 기능 | dataset param allowlist 회귀검사 |
+| [home_recharge_button.test.cjs](tooling/home_recharge_button.test.cjs) | tooling | 기능 | home recharge button 회귀검사 |
+| [item_grade_frames.test.cjs](tooling/item_grade_frames.test.cjs) | tooling | 기능 | item grade frames 회귀검사 |
+| [mlua_compound_assign_regression.py](tooling/mlua_compound_assign_regression.py) | tooling | 기능 | Execute compound RHS boundaries and the actual objective distinct-count method. |
+| [mlua_registry.test.cjs](tooling/mlua_registry.test.cjs) | tooling | 기능 | mlua registry 회귀검사 |
+| [objective_progress_bar.test.cjs](tooling/objective_progress_bar.test.cjs) | tooling | 기능 | objective progress bar 회귀검사 |
+| [readable_button_skins.test.cjs](tooling/readable_button_skins.test.cjs) | tooling | 기능 | readable button skins 회귀검사 |
+| [skill_effect_contract.test.cjs](tooling/skill_effect_contract.test.cjs) | tooling | 기능 | skill effect contract 회귀검사 |
+| [skill_effect_schema_contract.test.cjs](tooling/skill_effect_schema_contract.test.cjs) | tooling | 기능 | skill effect schema contract 회귀검사 |
+| [ui_modal_film_policy.test.cjs](tooling/ui_modal_film_policy.test.cjs) | tooling | 기능 | ui modal film policy 회귀검사 |
+| [ui_progress_policy.test.cjs](tooling/ui_progress_policy.test.cjs) | tooling | 기능 | ui progress policy 회귀검사 |
+| [ui_solid_strip_policy.test.cjs](tooling/ui_solid_strip_policy.test.cjs) | tooling | 기능 | ui solid strip policy 회귀검사 |
+| [blue_sky_polish_regression.cjs](ui/blue_sky_polish_regression.cjs) | ui | 기능 | blue sky polish 회귀검사 |
+| [character_ability_stars_regression.py](ui/character_ability_stars_regression.py) | ui | 기능 | Run authored rating/recycled-card presenters against client entity ports. |
+| [combat_inspection_input_speed_regression.py](ui/combat_inspection_input_speed_regression.py) | ui | 기능 | Authored inspection input / preparation and half-speed replay contracts. |
+| [combat_status_icon_regression.py](ui/combat_status_icon_regression.py) | ui | 기능 | Authored Lua + catalog regression; native UI doubles, not a Maker playtest. |
+| [game_audio_integration_regression.py](ui/game_audio_integration_regression.py) | ui | 기능 | Authored audio adapters/catalogs with native sound, timer and UI event ports. |
+| [home_recharge_shape_regression.py](ui/home_recharge_shape_regression.py) | ui | 기능 | Run the production safe-content resizer against a circular recharge button. |
+| [item_grade_frame_regression.py](ui/item_grade_frame_regression.py) | ui | 기능 | Execute the shared item border and public equipment-grade projection with native list ports. |
+| [mailbox_request_state_regression.py](ui/mailbox_request_state_regression.py) | ui | 기능 | Mailbox view ownership, action concurrency and failure recovery. |
+| [manual_terrain_backdrop_regression.py](ui/manual_terrain_backdrop_regression.py) | ui | 기능 | Execute authored terrain methods against explicit native UI ports. |
+| [manual_terrain_structure.test.cjs](ui/manual_terrain_structure.test.cjs) | ui | 기능 | manual terrain structure 회귀검사 |
+| [map_hud_hp_feedback_regression.py](ui/map_hud_hp_feedback_regression.py) | ui | 기능 | Committed map HP, the existing animated gauge, and combat floating-number ports. |
+| [modal_underlay_regression.py](ui/modal_underlay_regression.py) | ui | 기능 | M windows keep the screen they were opened from under their translucent dim. |
+| [non_dungeon_blue_sky_regression.cjs](ui/non_dungeon_blue_sky_regression.cjs) | ui | 기능 | non dungeon blue sky 회귀검사 |
+| [objective_progress_bar_regression.py](ui/objective_progress_bar_regression.py) | ui | 기능 | Production objective gauges use a plain fill inside the authored track. |
+| [operator_authorization_status_regression.py](ui/operator_authorization_status_regression.py) | ui | 기능 | Transient operator reads retain UI; only confirmed denial navigates away. |
+| [operator_mail_asset_grid_regression.py](ui/operator_mail_asset_grid_regression.py) | ui | 기능 | Click/recycle/search and review lifetime, using authored workspace methods and isolated UI ports. |
+| [random_policy_notice_regression.py](ui/random_policy_notice_regression.py) | ui | 기능 | Actual click handlers explain policy refusals before dispatching a mutation RPC. |
+| [reward_icon_coverage_regression.py](ui/reward_icon_coverage_regression.py) | ui | 기능 | Exercise reward icon branches against the current public catalogs. |
+| [shop_currency_icon_regression.py](ui/shop_currency_icon_regression.py) | ui | 기능 | Shop prices draw the wallet icon in front of the amount instead of writing the currency name. |
+| [skill_showcase_feedback_regression.py](ui/skill_showcase_feedback_regression.py) | ui | 기능 | Actual preview mLua against authored catalogs; native audio/UI ports are test doubles. |
+| [skill_stone_icons_regression.py](ui/skill_stone_icons_regression.py) | ui | 기능 | Check actual skill-stone presentation against live catalogs and recycled icons. |
+| [sliced_button_presentation_regression.py](ui/sliced_button_presentation_regression.py) | ui | 기능 | Sliced buttons retain screen geometry through compensation, layout writes and repeated routes. |
+| [sound_showcase_regression.py](ui/sound_showcase_regression.py) | ui | 기능 | Audition ownership, async playback and search run against authored mLua. |
+| [ui_progress_regression.py](ui/ui_progress_regression.py) | ui | 기능 | Execute production progress methods with explicit native UI ports. |
+| [ui_tour_runtime_regression.py](ui/ui_tour_runtime_regression.py) | ui | 기능 | Execute the authored tour against detached entity, input and catalog ports. |
+| [ui_tour.test.cjs](ui/ui_tour.test.cjs) | ui | 기능 | ui tour 회귀검사 |
+| [view_context_contract_regression.py](ui/view_context_contract_regression.py) | ui | 기능 | Execute production context factories: live rebinding, ownership and teardown. |

@@ -7,9 +7,40 @@
     "exploration": "탐험·NPC·미니게임·전투",
     "ui": "화면 상태·로딩",
     "tooling": "구조·검사 도구",
-    "maker": "Maker 실전 검증"
+    "maker": "Maker 실전 검증",
+    "combat": "전투 피해·장비 수치 계약"
   },
   "tests": [
+    {
+      "file": "tools/msw/tests/storage/operator_presence_regression.py",
+      "group": "storage",
+      "priority": "core",
+      "purpose": "실제 접속 조회·화면 갱신의 native 인스턴스 페이지/응답 완전성·실패 미확인·권한/퇴장·지연 응답·30초 visible page 갱신; 네이티브 전송은 합성 포트, 라이브 실측과 구분"
+    },
+    {
+      "file": "tools/msw/tests/tooling/maker_system_overlay_builder.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "Git 제외 원본 폴더가 없는 환경에서 Maker 전용 UI 재생성, D3vBO 리소스·출시 숨김·입력 통과 보존"
+    },
+    {
+      "file": "tools/msw/tests/exploration/combat_entry_damage_regression.py",
+      "group": "exploration",
+      "priority": "core",
+      "purpose": "정예 완성 피해 배율의 물리·마법·고정·치명타 경로, 주기 피해용 공격 스냅샷과 방어 scratch 재사용"
+    },
+    {
+      "file": "tools/msw/tests/ui/reward_grid_state_regression.py",
+      "group": "ui",
+      "priority": "core",
+      "purpose": "보상 슬롯 재사용 시 이전 행·자원 연결과 호버 설명창 해제, 비어 있는 행과 지연 숨김 콜백 격리"
+    },
+    {
+      "file": "tools/msw/tests/exploration/monster_roster_79_regression.py",
+      "group": "exploration",
+      "priority": "core",
+      "purpose": "5개 테마의 정예→다음 등급 일반 사슬, 79종 로스터·등급·호환 및 실제 몬스터 스킬·보스 추가 스킬 경로"
+    },
     {
       "file": "tools/msw/tests/exploration/shared_boss_preparation_regression.py",
       "group": "exploration",
@@ -1937,6 +1968,12 @@
       "purpose": "MSW 언어 소유권·포맷 인수·정적 키 덮어쓰기 방지"
     },
     {
+      "file": "tools/msw/tests/ui/localized_dynamic_copy_regression.py",
+      "group": "ui",
+      "priority": "core",
+      "purpose": "6개 언어의 상점·스킬 장착·성장 안내 인자 보존 및 스킬석 표기 회귀"
+    },
+    {
       "file": "tools/msw/tests/tooling/native_ui_localization.test.cjs",
       "group": "tooling",
       "priority": "core",
@@ -1955,10 +1992,10 @@
       "purpose": "규칙 도감 게임 데이터 생성물 드리프트·로케일 키 존재·숨김 수치(가중치·히든 보스·드롭) 비노출"
     },
     {
-      "file": "tools/msw/tests/ui/help_overlay_steps_regression.py",
+      "file": "tools/msw/tests/ui/help_overlay_film_regression.py",
       "group": "ui",
       "priority": "feature",
-      "purpose": "도움말 오버레이 단계 진행(클릭마다 강조·설명 교체, 마지막 클릭 닫기)과 다중 대상 합집합 강조"
+      "purpose": "도움말 필름: 보이는 기능 전체 동시 강조·필름 타일이 구멍 밖만 덮음·설명 글이 강조 대상과 서로를 가리지 않고 40px 간격 유지·큰 대상은 안쪽 필름 띠 위에 설명·구석 버튼은 닫기 안내 옆에 배치·첫 진입 필름은 탭으로만 확인 처리·대상 없으면 3초 뒤 세션 건너뜀"
     },
     {
       "file": "tools/msw/tests/ui/home_dock_layout_regression.py",
@@ -1970,7 +2007,7 @@
       "file": "tools/msw/tests/ui/tutorial_node_guide_regression.py",
       "group": "ui",
       "priority": "feature",
-      "purpose": "하급 숲 던전 선택 단계·노드 이동 안내 메시지·노드 종류별 최초 진입 카드(계정당 1회)·첫 탐험 휴식 노드 2칸 이내 배치와 레이아웃 지문 갱신"
+      "purpose": "하급 숲 던전 선택 단계·노드 이동 안내 메시지·노드 종류별 최초 진입 필름(계정당 1회, helpKey가 콜아웃 있는 HelpOverlayData 화면을 가리킴)·첫 탐험 휴식 노드 2칸 이내 배치와 레이아웃 지문 갱신"
     },
     {
       "file": "tools/msw/tests/ui/tutorial_flow_order_regression.py",
@@ -2109,6 +2146,586 @@
       "group": "league",
       "priority": "core",
       "purpose": "실제 ACK→시즌 rollover·outbox 지급, wallet/stack 영수증의 부분 실패→reload 재시도, 3도메인 저장 거절 rollback·중복 ACK 및 이력 축약 뒤 구시즌 outbox 복구; 실패·완료 입력/저장/native·투영은 호스트 포트, fixture 무수정·실행 NOT_RUN"
+    },
+    {
+      "file": "tools/msw/tests/combat/combat_damage_contract_regression.py",
+      "group": "combat",
+      "priority": "feature",
+      "purpose": "Periodic lethal protection and weakening use the authored combat hit contracts."
+    },
+    {
+      "file": "tools/msw/tests/combat/equipment_rate_projection_regression.py",
+      "group": "combat",
+      "priority": "feature",
+      "purpose": "Equipment CSV rates through actual player/NPC snapshots and combat consumers."
+    },
+    {
+      "file": "tools/msw/tests/economy/energy_purchase_clock_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Exercise the production energy purchase, resource and UoW paths with a fixed MSW clock."
+    },
+    {
+      "file": "tools/msw/tests/economy/engraving_chaos_unification_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "engraving chaos unification 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/economy/event_skill_stone_grade_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Event-choice skill stones follow the run dungeon's normal-monster skill grade."
+    },
+    {
+      "file": "tools/msw/tests/economy/frozen_mail_accelerator_alias_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Connect frozen legacy/canonical accelerator rewards to migration and mail claims."
+    },
+    {
+      "file": "tools/msw/tests/economy/frozen_mail_read_failure_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Frozen body read failures must remain failures through mailbox refresh throttling."
+    },
+    {
+      "file": "tools/msw/tests/economy/mailbox_json_response_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Run authored mailbox dispatch against the native empty-table JSON failure."
+    },
+    {
+      "file": "tools/msw/tests/economy/market_archive_json_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Terminal market archives must pass the native empty-table JSON boundary."
+    },
+    {
+      "file": "tools/msw/tests/economy/market_daily_rollover_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Exercise the authored market rollover and settlement bodies with bounded engine ports."
+    },
+    {
+      "file": "tools/msw/tests/economy/monster_drop_free_identity_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Free monster-drop identity and the unchanged legacy grant boundary."
+    },
+    {
+      "file": "tools/msw/tests/economy/retired_unused_materials_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Unused materials cannot drop, survive in active bags, or reappear from old rewards."
+    },
+    {
+      "file": "tools/msw/tests/economy/skill_mastery_reward_regression.py",
+      "group": "economy",
+      "priority": "feature",
+      "purpose": "Retired skill fragments: authored rejection rewards and repeat-safe conversion."
+    },
+    {
+      "file": "tools/msw/tests/exploration/auto_rival_dispatch_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Production dispatch DTOs keep frozen rivals and exact league participant counts."
+    },
+    {
+      "file": "tools/msw/tests/exploration/auto_terminal_cancel_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Preserve durable auto settlement recovery evidence on cancellation."
+    },
+    {
+      "file": "tools/msw/tests/exploration/boss_retreat_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Exercise authored retreat selection and defeat commits with isolated run tables."
+    },
+    {
+      "file": "tools/msw/tests/exploration/combat_fixture_host_runner.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Run the authored six-scenario fixture in Lua 5.4 without Maker."
+    },
+    {
+      "file": "tools/msw/tests/exploration/dungeon_theme_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Actual mLua theme methods with CSV data; native rendering is a test double."
+    },
+    {
+      "file": "tools/msw/tests/exploration/event_connections_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Event consumers: costs, best-of rewards, targeting, scouting, debt and encounter pools."
+    },
+    {
+      "file": "tools/msw/tests/exploration/event_effect_visibility_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Execute authored event effects and fog projection against isolated run tables."
+    },
+    {
+      "file": "tools/msw/tests/exploration/event_illustration_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Event choice/result artwork continuity using production presentation methods."
+    },
+    {
+      "file": "tools/msw/tests/exploration/footprint_tick_clock_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Authored tick lifetime, undirected projection, local cleanup and native UI ports."
+    },
+    {
+      "file": "tools/msw/tests/exploration/live_auto_node_presentation_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Production live-auto capture, projection and journal methods with explicit simulation ports."
+    },
+    {
+      "file": "tools/msw/tests/exploration/monster_attack_presentation_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Authored presentation lifecycle; UI vectors are doubles, not Maker evidence."
+    },
+    {
+      "file": "tools/msw/tests/exploration/next_active_basic_consumption_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "CSV-backed ARM consumption through production mLua; not a Maker result."
+    },
+    {
+      "file": "tools/msw/tests/exploration/placement_grid_visibility_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Placement grid is visible for the whole preparation screen and hidden during the battle replay."
+    },
+    {
+      "file": "tools/msw/tests/exploration/placement_selection_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Placement board moves units only by drag: tap opens skills, drop on an ally swaps, cells never place."
+    },
+    {
+      "file": "tools/msw/tests/exploration/remembered_combat_formation_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Remember confirmed starting cells within one dungeon run; execute authored mLua bodies."
+    },
+    {
+      "file": "tools/msw/tests/exploration/rival_battle_hp_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Production battle results and both rival replay transactions preserve each side's HP."
+    },
+    {
+      "file": "tools/msw/tests/exploration/shared_boss_measured_damage_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Actual hit/formula/shield application -> shared contribution; no Maker/full battle."
+    },
+    {
+      "file": "tools/msw/tests/exploration/shared_boss_spatial_occupancy_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Actual CSV PUSH -> BACKSTEP and shared-party occupancy, without Maker/full battle."
+    },
+    {
+      "file": "tools/msw/tests/exploration/shared_skill_architecture_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Shared status lifecycle, capability queries and executable effect registration."
+    },
+    {
+      "file": "tools/msw/tests/exploration/skill_description_contract_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Skill descriptions exercised through the actual authored combat entry points."
+    },
+    {
+      "file": "tools/msw/tests/exploration/skill_synergy_contract_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Regression coverage for the live 50ms skill clock and combined combat effects."
+    },
+    {
+      "file": "tools/msw/tests/exploration/unique_stage5_design_regression.py",
+      "group": "exploration",
+      "priority": "feature",
+      "purpose": "Stage-five authored effects, not fabricated balance measurements."
+    },
+    {
+      "file": "tools/msw/tests/league/champions_roster_repair_identity_regression.py",
+      "group": "league",
+      "priority": "feature",
+      "purpose": "Verify accepted Champions roster repair preserves frozen source ownership."
+    },
+    {
+      "file": "tools/msw/tests/league/home_league_ui_regression.py",
+      "group": "league",
+      "priority": "feature",
+      "purpose": "Authored HOME templates + real mLua pool/layout/render methods; no Maker emulation."
+    },
+    {
+      "file": "tools/msw/tests/league/league_token_reward_regression.py",
+      "group": "league",
+      "priority": "feature",
+      "purpose": "League token rewards: authored catalogs and production grant/UoW methods."
+    },
+    {
+      "file": "tools/msw/tests/lifecycle/league_ticket_input_regression.py",
+      "group": "lifecycle",
+      "priority": "feature",
+      "purpose": "Untrusted ticket boundary retains normalization before typed field access."
+    },
+    {
+      "file": "tools/msw/tests/lifecycle/mastery_refund_review_regression.py",
+      "group": "lifecycle",
+      "priority": "feature",
+      "purpose": "Regression inputs from the additional mastery-refund review."
+    },
+    {
+      "file": "tools/msw/tests/lifecycle/scout_regional_claim_regression.py",
+      "group": "lifecycle",
+      "priority": "feature",
+      "purpose": "Regional permissions on the actual instant-complete entry and natural claim path."
+    },
+    {
+      "file": "tools/msw/tests/lifecycle/skill_mastery_run_grant_regression.py",
+      "group": "lifecycle",
+      "priority": "feature",
+      "purpose": "Run slot mastery is a flat per-slot settlement grant, not a split share of run XP."
+    },
+    {
+      "file": "tools/msw/tests/maker/rival_defeat_recovery_runtime.lua",
+      "group": "maker",
+      "priority": "maker",
+      "purpose": "rival defeat recovery runtime 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/storage/abandon_injury_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Abandon discards run-local injuries atomically and preserves pre-entry character state."
+    },
+    {
+      "file": "tools/msw/tests/storage/active_run_replay_size_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Manual save size, replay recovery and rollback over authored mLua boundaries."
+    },
+    {
+      "file": "tools/msw/tests/storage/attendance_deferred_save_contract_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Deferred attendance through authored bootstrap, bundles, coordinator and claims."
+    },
+    {
+      "file": "tools/msw/tests/storage/liveops_schedule_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "OPS-08/09: execute authored schedules with a controlled UTC clock, no Maker IO."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_case_result_authorization_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Actual case reads across the final audit await; all external ports are synthetic."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_connection_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Execute the real connection application against isolated storage/HTTP/auth ports."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_custom_mail_assets_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Validate operator-selected identities/quantities with authored catalog and reclaim methods."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_reclaim_boundary_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Actual reclaim and UoW code; identity/storage/audit/save ports are isolated in memory."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_reset_authorization_boundary_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Actual reset execution/authority checkpoints; backup/effect/storage ports are dummy only."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_reset_bind_recovery_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Actual reset Commit/audit/job storage code; all native/identity/preparation ports are memory-only."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_restore_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "OPS-05/10/11: restore only committed reclaim effects; all storage is in memory."
+    },
+    {
+      "file": "tools/msw/tests/storage/operator_roster_migration_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Authored operator roster migration and revocation against synthetic CAS storage."
+    },
+    {
+      "file": "tools/msw/tests/storage/settlement_draft_backup_reference_regression.py",
+      "group": "storage",
+      "priority": "feature",
+      "purpose": "Actual mLua backup/header methods with isolated JSON and user-storage ports."
+    },
+    {
+      "file": "tools/msw/tests/tooling/combat_execution_backend.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "combat execution backend 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/dataset_param_allowlist.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "dataset param allowlist 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/home_recharge_button.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "home recharge button 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/item_grade_frames.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "item grade frames 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/mlua_compound_assign_regression.py",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "Execute compound RHS boundaries and the actual objective distinct-count method."
+    },
+    {
+      "file": "tools/msw/tests/tooling/mlua_registry.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "mlua registry 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/objective_progress_bar.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "objective progress bar 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/readable_button_skins.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "readable button skins 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/skill_effect_contract.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "skill effect contract 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/skill_effect_schema_contract.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "skill effect schema contract 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/ui_modal_film_policy.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "ui modal film policy 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/ui_progress_policy.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "ui progress policy 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/tooling/ui_solid_strip_policy.test.cjs",
+      "group": "tooling",
+      "priority": "feature",
+      "purpose": "ui solid strip policy 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/ui/blue_sky_polish_regression.cjs",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "blue sky polish 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/ui/character_ability_stars_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Run authored rating/recycled-card presenters against client entity ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/combat_inspection_input_speed_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Authored inspection input / preparation and half-speed replay contracts."
+    },
+    {
+      "file": "tools/msw/tests/ui/combat_status_icon_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Authored Lua + catalog regression; native UI doubles, not a Maker playtest."
+    },
+    {
+      "file": "tools/msw/tests/ui/game_audio_integration_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Authored audio adapters/catalogs with native sound, timer and UI event ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/home_recharge_shape_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Run the production safe-content resizer against a circular recharge button."
+    },
+    {
+      "file": "tools/msw/tests/ui/item_grade_frame_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Execute the shared item border and public equipment-grade projection with native list ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/mailbox_request_state_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Mailbox view ownership, action concurrency and failure recovery."
+    },
+    {
+      "file": "tools/msw/tests/ui/manual_terrain_backdrop_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Execute authored terrain methods against explicit native UI ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/manual_terrain_structure.test.cjs",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "manual terrain structure 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/ui/map_hud_hp_feedback_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Committed map HP, the existing animated gauge, and combat floating-number ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/modal_underlay_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "M windows keep the screen they were opened from under their translucent dim."
+    },
+    {
+      "file": "tools/msw/tests/ui/non_dungeon_blue_sky_regression.cjs",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "non dungeon blue sky 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/ui/objective_progress_bar_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Production objective gauges use a plain fill inside the authored track."
+    },
+    {
+      "file": "tools/msw/tests/ui/operator_authorization_status_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Transient operator reads retain UI; only confirmed denial navigates away."
+    },
+    {
+      "file": "tools/msw/tests/ui/operator_mail_asset_grid_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Click/recycle/search and review lifetime, using authored workspace methods and isolated UI ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/random_policy_notice_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Actual click handlers explain policy refusals before dispatching a mutation RPC."
+    },
+    {
+      "file": "tools/msw/tests/ui/reward_icon_coverage_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Exercise reward icon branches against the current public catalogs."
+    },
+    {
+      "file": "tools/msw/tests/ui/shop_currency_icon_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Shop prices draw the wallet icon in front of the amount instead of writing the currency name."
+    },
+    {
+      "file": "tools/msw/tests/ui/skill_showcase_feedback_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Actual preview mLua against authored catalogs; native audio/UI ports are test doubles."
+    },
+    {
+      "file": "tools/msw/tests/ui/skill_stone_icons_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Check actual skill-stone presentation against live catalogs and recycled icons."
+    },
+    {
+      "file": "tools/msw/tests/ui/sliced_button_presentation_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Sliced buttons retain screen geometry through compensation, layout writes and repeated routes."
+    },
+    {
+      "file": "tools/msw/tests/ui/sound_showcase_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Audition ownership, async playback and search run against authored mLua."
+    },
+    {
+      "file": "tools/msw/tests/ui/ui_progress_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Execute production progress methods with explicit native UI ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/ui_tour_runtime_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Execute the authored tour against detached entity, input and catalog ports."
+    },
+    {
+      "file": "tools/msw/tests/ui/ui_tour.test.cjs",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "ui tour 회귀검사"
+    },
+    {
+      "file": "tools/msw/tests/ui/view_context_contract_regression.py",
+      "group": "ui",
+      "priority": "feature",
+      "purpose": "Execute production context factories: live rebinding, ownership and teardown."
     }
+  ],
+  "supportFiles": [
+    "tools/msw/tests/native_localization_test_support.py",
+    "tools/msw/tests/exploration/skill_mechanics_scalar_cases.py"
   ]
 }

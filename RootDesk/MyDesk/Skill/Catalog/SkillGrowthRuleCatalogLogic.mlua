@@ -308,7 +308,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 				end
 			end
 		end
-		for _, key in ipairs({ "STAT_POINT:ANY", "SLOT_GRADE:COMMON", "SLOT_GRADE:RARE",
+		for _, key in ipairs({ "STAT_POINT:ANY", "STAT_POINT:MAIN", "STAT_POINT:VIT", "STAT_POINT:MINOR", "SLOT_GRADE:COMMON", "SLOT_GRADE:RARE",
 			"SLOT_GRADE:EPIC", "SLOT_GRADE:LEGENDARY", "SLOT_GRADE:ULTIMATE" }) do
 			if powerScores[key] == nil then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
@@ -599,6 +599,17 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			return 0
 		end
 		return math.floor(self.SystemRules.MAX_SKILL_SLOTS)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ComputeStatPowerScore(table stats)
+		-- Weapon offense stat (higher of STR/INT) and VIT carry the combat value; the other
+		-- offense stat and AGI/SENSE/LUCK are utility-first and keep a minor share.
+		local value = function(key) return math.max(0, math.floor(tonumber((stats or {})[key]) or 0)) end
+		local main = math.max(value("str"), value("int"))
+		local minor = math.min(value("str"), value("int")) + value("agi") + value("sense") + value("luck")
+		return main * self:GetPowerScore("STAT_POINT", "MAIN") + value("vit") * self:GetPowerScore("STAT_POINT", "VIT")
+			+ minor * self:GetPowerScore("STAT_POINT", "MINOR")
 	end
 
 	@ExecSpace("ServerOnly")

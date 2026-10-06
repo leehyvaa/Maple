@@ -957,7 +957,20 @@ script SharedBossEncounterDomainLogic extends Logic
 		local joined = self:TryJoin(draft, party.partyId, pending.bossInstanceId,
 			{manageNode=false,chargeCongestion=false,requestId=""})
 		if joined.ok ~= true or joined.joined ~= true then return {ok=false,code=joined.code} end
-		return {ok=true,replay=self:BuildRosterReplay(self:GetEncounter(draft,pending.bossInstanceId),party.partyId,true)}
+		local encounter = self:GetEncounter(draft,pending.bossInstanceId)
+		if party.lastPlacementByCharacterId ~= nil then
+			local fallbackCells = {}
+			for _, unit in ipairs(encounter.runtime.units or {}) do
+				if unit.partyId == party.partyId then
+					local index = tonumber(string.match(unit.id, ":(%d+)$")) or 0
+					fallbackCells[index] = unit.cell
+				end
+			end
+			local cells = _PlacementCombatGridLogic:ResolveRememberedPartyCells(snapshots,
+				party.lastPlacementByCharacterId, fallbackCells, true)
+			self:ApplyParticipantFormation(encounter,party.partyId,cells)
+		end
+		return {ok=true,replay=self:BuildRosterReplay(encounter,party.partyId,true)}
 	end
 
 	method table TakeReplayChunk(table run, table party)
@@ -1023,7 +1036,32 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		return {schemaVersion=1,bossInstanceId=encounter.bossInstanceId,bossKind=encounter.bossKind or "",
 			tier=encounter.tier or "",monsterId=encounter.monsterId or "",rows=rows,rewardRows=rewards,
-			myEligible=mine ~= nil and mine.eligible == true}
+			dropRows=self:BuildVictoryDropRows(receipt),myEligible=mine ~= nil and mine.eligible == true}
+	end
+
+	method table BuildVictoryDropRows(table receipt)
+		-- Everything the kill handed out to every party, merged per item: the loot the boss visibly drops
+		-- before the recap shows each party's share. Only display fields leave the server.
+		local merged, byKey = {}, {}
+		for _, ledgerRow in ipairs(receipt.rows or {}) do
+			for _, row in ipairs((receipt.rewardRows or {})[ledgerRow.partyId] or {}) do
+				local quantity = math.floor(row.quantity or 0)
+				if quantity > 0 then
+					local id = tostring(row.resourceId or row.templateId or "")
+					local key = row.kind == "EQUIPMENT" and "" or (tostring(row.kind or "") .. ":" .. id)
+					local existing = key ~= "" and byKey[key] or nil
+					if existing ~= nil then
+						existing.quantity += quantity
+					else
+						local copy = {kind=row.kind or "",resourceId=row.resourceId,templateId=row.templateId,quantity=quantity,
+							itemLevel=row.itemLevel or row.equipmentLevel}
+						table.insert(merged, copy)
+						if key ~= "" then byKey[key] = copy end
+					end
+				end
+			end
+		end
+		return merged
 	end
 
 	method void ApplyParticipantFormation(table encounter, string partyId, table cells)

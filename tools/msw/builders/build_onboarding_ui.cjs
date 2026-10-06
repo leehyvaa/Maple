@@ -2,8 +2,8 @@
 
 // Onboarding presentation layers: first-entry feature cards, the per-screen help overlay,
 // and the forced tutorial's draw order. Idempotent: re-running reuses existing entity UUIDs.
-//   FeatureIntroCardUI (43) - one card above every screen, shown once per account and screen.
-//   HelpOverlayUI      (44) - shared "?" button plus the stepped help film (one feature per tap).
+//   FeatureIntroCardUI (43) - retired centered card (2026-10-05): first visits now show the help film; kept hidden.
+//   HelpOverlayUI      (44) - shared "?" button plus the help film (every feature at once, text on the film).
 //   TutorialGroup      (40) - must draw above SkillLoadoutUI (39) for the skill stone steps.
 const path = require('node:path');
 const fs = require('node:fs');
@@ -56,8 +56,7 @@ function buildIntroCard() {
     color: '#111827', bg_color: GOLD });
   b.patch('CardRoot/Card/NextButton', { localize: false });
   b.write(full, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Tutorial/Presentation/FeatureIntroCardLogic.mlua'), props: {
-    CardRoot: 'CardRoot', Card: 'CardRoot/Card', TitleText: 'CardRoot/Card/Title', BodyText: 'CardRoot/Card/Body',
-    PageText: 'CardRoot/Card/Page', NextButton: 'CardRoot/Card/NextButton' } } });
+    CardRoot: 'CardRoot' } } });
 }
 
 function buildHelpOverlay() {
@@ -94,8 +93,8 @@ function buildHelpOverlay() {
       rect_size: [328, 70], pos: [0, -18] });
   }
   runtimeText(b, 'OverlayRoot/CloseHint', { size: 20, color: INK, anchor: 'bottom-center', pos: [0, 24], rect_size: [640, 36] });
-  // Stepped guide: one larger blue-sky card (Callout1) with page count and next/close cue.
-  require('./patch_help_overlay_steps.cjs').applyHelpOverlaySteps(b);
+  // Film look (2026-10-05): shade tiles around the highlighted features, text and arrows straight on the film.
+  require('./patch_help_overlay_film.cjs').applyHelpOverlayFilm(b);
   b.write(full, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Help/UI/HelpOverlayLogic.mlua'), props: {
     ButtonLayer: 'ButtonLayer', HelpButton: 'ButtonLayer/HelpButton', OverlayRoot: 'OverlayRoot',
     DimButton: 'OverlayRoot/Dim', CloseHint: 'OverlayRoot/CloseHint' } } });

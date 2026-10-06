@@ -28,6 +28,12 @@ script MonsterSkillImpactPolicyLogic extends Logic
 			local basicEffect = (source.basicSkill or {}).effect or {}
 			effect.damageType = basicEffect.damageType == "MAGICAL" and "MAGICAL" or "PHYSICAL"
 		end
+		-- Character hits always use the held weapon's type; true damage stays untyped.
+		if source.weaponDamageType ~= nil and effect.damageType ~= "TRUE"
+			and effect.damageType ~= source.weaponDamageType then
+			effect = _MasterDataValueLogic:CopyValue(effect)
+			effect.damageType = source.weaponDamageType
+		end
 		if not self:IsBasic(source,effect) then return effect end
 		local changed=_MasterDataValueLogic:CopyValue(effect)
 		local crit=(_CombatStatusLogic:Bucket(source,"ARM") or {}).CRITICAL_BASIC

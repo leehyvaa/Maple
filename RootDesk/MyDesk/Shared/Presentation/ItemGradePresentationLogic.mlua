@@ -24,33 +24,14 @@ script ItemGradePresentationLogic extends Logic
 
 	method string LevelGrade(number level)
 		-- Equipment advances one visual grade for each two template levels.
-		local value = math.max(1, math.floor(level or 1))
-		if value >= 9 then return "ULTIMATE" end
-		if value >= 7 then return "LEGENDARY" end
-		if value >= 5 then return "EPIC" end
-		if value >= 3 then return "RARE" end
-		return "COMMON"
+		return _GrowthItemCatalogLogic:LevelGrade(level)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string ResolveGrade(string itemId, string kind, number equipmentLevel)
 		-- Resolve identity, never the viewer's dungeon or character level, so all screens agree.
-		local id = itemId or ""
-		local equipment = _PresentationAssetCatalogLogic:GetEquipmentVisual(id)
-		if kind == "EQUIPMENT" or equipment ~= nil then
-			if equipmentLevel > 0 then return self:LevelGrade(equipmentLevel) end
-			return self:LevelGrade(equipment ~= nil and equipment.equipmentLevel or 1)
-		end
-		if id == "low_mana_stone" then return "COMMON" end
-		if id == "mid_mana_stone" then return "RARE" end
-		if id == "high_mana_stone" then return "EPIC" end
-		if string.sub(id, 1, 12) == "skill_stone." then
-			local skill = _MonsterSkillCatalogLogic:Get(string.sub(id, 13))
-			return skill ~= nil and skill.grade or "COMMON"
-		end
-		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-		local entry = _GrowthItemCatalogLogic:Resolve(catalog, id)
-		return entry ~= nil and entry.visualGrade or "COMMON"
+		-- The catalog owns the rule so the server-side dungeon bag sort ranks by the same grade.
+		return _GrowthItemCatalogLogic:ResolveItemGrade(itemId, kind, equipmentLevel)
 	end
 
 	@ExecSpace("ClientOnly")

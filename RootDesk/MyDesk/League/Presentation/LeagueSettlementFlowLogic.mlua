@@ -255,10 +255,17 @@ script LeagueSettlementFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FinishAcknowledgedFlow(string finishedSettlementId, any onFinished, string returnAction)
-		-- Closes every stage and returns to the caller's screen once the ACK (and any reward popup) is done.
+		-- Returns to the caller's screen once the ACK (and any reward popup / tier card) is done. The stage stays
+		-- on screen with its confirm locked until the next route's screen swap replaces it (OpenExclusive resets
+		-- it while the swap fades it out). Closing it here first uncovered the screen underneath -- for a whole
+		-- server read when the caller's growth queue loads before it navigates -- and then flashed the stage back
+		-- for the fade. A caller that never navigates leaves the stage up with back/home available.
 		self.PresentingReward = false
 		for _, port in pairs(self.StagePorts or {}) do
-			if port.close ~= nil then port.close() end
+			local button = port.button
+			if isvalid(button) and button.ButtonComponent ~= nil then
+				button.ButtonComponent.Enable = false
+			end
 		end
 
 		if onFinished ~= nil then

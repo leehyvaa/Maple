@@ -79,6 +79,13 @@ script BossVictoryOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table StagedDropRows()
+		-- The whole kill's loot (every party's share) for the boss death drop burst; empty until staged.
+		if not self:HasStaged() then return {} end
+		return self.Staged.victory.dropRows or {}
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean PresentStaged()
 		-- Arms the staged recap once; it opens after the screen transition settles. A stale stage is dropped.
 		local staged = self.Staged

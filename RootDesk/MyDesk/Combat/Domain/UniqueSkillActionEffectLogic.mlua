@@ -115,7 +115,7 @@ script UniqueSkillActionEffectLogic extends Logic
 				if enemy.alive and enemy.hp>0 and charge~=nil and charge.stacks>0 and charge.expire>ctx.tick and #ids<p.linkTargets then table.insert(ids,enemy.id) end
 			end
 			if #ids>=2 then
-				state.link=runtime:CaptureDeferred(ctx,{magic=ctx.source.magic},{ids=ids,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)})
+				state.link=runtime:CaptureDeferred(ctx,{attack=ctx.source.attack,magic=ctx.source.magic},{ids=ids,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)})
 				state.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
 			end
 		end
@@ -204,11 +204,11 @@ script UniqueSkillActionEffectLogic extends Logic
 			state.buffUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
 			_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="MAX_HP",tick=ctx.tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
 		end
-		runtime:Heal(ctx,state.baseHp*p.healHpBp/10000+unit.magic*p.healMagicBp/10000)
+		runtime:Heal(ctx,state.baseHp*p.healHpBp/10000+_CombatFormulaLogic:WeaponOffense(unit)*p.healMagicBp/10000)
 		state.regenUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.regenSec)
 		state.auraUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
 		state.auraMagic=unit.magic
-		state.auraDamage=runtime:CaptureDeferred(ctx,{magic=unit.magic},nil)
+		state.auraDamage=runtime:CaptureDeferred(ctx,{attack=unit.attack,magic=unit.magic},nil)
 		state.pulseRoot=ctx.rootActionId
 		state.nextPulse=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 	end
@@ -266,7 +266,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		local state=ctx.state
 		local rule,p=state.rule,state.rule.parameters
 		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
-		state.area=runtime:CaptureDeferred(ctx,{magic=unit.magic},{cell=target.cell,start=ctx.tick,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)})
+		state.area=runtime:CaptureDeferred(ctx,{attack=unit.attack,magic=unit.magic},{cell=target.cell,start=ctx.tick,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)})
 		if _UniqueSkillLifecycleLogic:Hooks(rule).areaPressure then
 			for _, status in pairs(state.owned) do status.pressure=0 end
 			runtime:Pull(ctx,target.cell)
@@ -331,7 +331,7 @@ script UniqueSkillActionEffectLogic extends Logic
 			dot.stacks=0 dot.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
 			for _, enemy in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.targets)) do runtime:Damage(ctx,enemy,p.explodeBp,"MAGICAL","FIRE",0) end
 			state.fields=state.fields or {}
-			table.insert(state.fields,runtime:CaptureDeferred(ctx,{magic=unit.magic},{cell=target.cell,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.fieldSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)}))
+			table.insert(state.fields,runtime:CaptureDeferred(ctx,{attack=unit.attack,magic=unit.magic},{cell=target.cell,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.fieldSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)}))
 		end
 	end
 

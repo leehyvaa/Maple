@@ -228,6 +228,42 @@ class MailWorkingCopyRegression(unittest.TestCase):
                     assert(#resources:GetData().supportReceipts==1)
                 """)
 
+    def test_operator_energy_claim_and_save_failure_retry_are_once_only(self):
+        self.h.load_class('OperatorOperationReceiptLogic')
+        self.lua.execute('''
+            owner.PlayerComponent={ProfileCode='recipient-profile'}
+            manager.SaveOperatorReceiptAndWait=function(self,keys,reason,receipt)
+                assert(receipt.key=='opsreceipt:v1:operator-energy-123:CLAIMED')
+                return self:SaveDomainsAtomicAndWait(keys,reason)
+            end
+            local reward=entry('energy-mail',now+1000,false)
+            reward.attachmentJson='{"energy":9}'
+            reward.payloadKind='FROZEN' reward.operatorOperationId='operator-energy-123'
+            fixture({reward})
+            local data=resources:CreateWorkingCopy()
+            data.energy={current=7,max=30,rechargeIntervalMs=360000,nextRechargeAtUtcMs=0}
+            resources:RestorePayload(_HttpService:JSONEncode(data))
+            saved.Resources=resources.PayloadJson
+            local before=resources.PayloadJson
+            saveFails=true
+            local failed=_GeneralMailLogic:Claim(owner,'energy-mail','energy-claim')
+            assert(not failed.ok and resources.PayloadJson==before)
+            saveFails=false
+            assert(_GeneralMailLogic:Claim(owner,'energy-mail','energy-claim').ok)
+            assert(resources:GetData().energy.current==16)
+            mail:Hydrate(saved.GeneralMail) resources:Hydrate(saved.Resources)
+            assert(_GeneralMailLogic:Claim(owner,'energy-mail','another-action').code=='ALREADY_CLAIMED')
+            assert(resources:GetData().energy.current==16)
+        ''')
+
+    def test_non_operator_energy_attachment_cannot_grant_gold_first(self):
+        self.lua.execute('''
+            fixture({entry('energy-mail',now+1000,false)})
+            local before=resources.PayloadJson
+            local rejected=_GeneralMailLogic:GrantAttachment(owner,{energy=9,items={gold=25}},'forged',false)
+            assert(not rejected.ok and resources.PayloadJson==before)
+        ''')
+
     def test_terminal_history_and_acknowledged_receipts_are_compacted_without_regrant_gap(self):
         self.lua.execute("""
             local rows = { schemaVersion = 1,

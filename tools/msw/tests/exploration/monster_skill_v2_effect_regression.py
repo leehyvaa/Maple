@@ -9,6 +9,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).parent))
 from mlua_test_harness import create_harness, ROOT
 from skill_mechanics_scalar_cases import controlled_strengths
 
@@ -18,7 +19,7 @@ class V2Effects(unittest.TestCase):
     def setUpClass(cls):
         script = "const {buildRows}=require('./tools/msw/builders/lib/monster_skill_v2_rules.cjs');console.log(JSON.stringify(buildRows(require('./master/monster_skills.json'),require('./master/monster_skill_balance_v2.json'))));"
         cls.rules = [row for row in json.loads(subprocess.check_output(['node', '-e', script], cwd=ROOT, encoding='utf-8'))
-                     if row.get('acquisitionEnabled') is not False]
+                     if row['parameters'].get('v2') is not None]
 
     def setUp(self):
         self.h = h = create_harness()
@@ -118,10 +119,10 @@ class V2Effects(unittest.TestCase):
                     for tick=2,71 do advance(tick) end
                 else fresh(rule.monsterId);hit(b,a,10000,1);hit(a,b,10000,2);advance(50) end
             end
-            -- 106 representatives (35/28/22/13/8) + 45 hidden/dimensional boss skills (9 per grade, 2026-10-03).
-            assert(grades.COMMON==44 and grades.RARE==37 and grades.EPIC==31 and grades.LEGENDARY==22 and grades.ULTIMATE==17)
-            -- Ultimate is grade-owned (2026-10-04): ACTIVE skillType ULTIMATE <=> grade ULTIMATE (17 rows).
-            assert(types.PASSIVE==13 and types.ACTIVE==121 and types.ULTIMATE==17)
+            -- This suite exercises all 151 V2 definitions, including prior owners' reserve skills.
+            -- Restored ordinary legacy effects have their own roster/runtime coverage.
+            assert(grades.COMMON==38 and grades.RARE==37 and grades.EPIC==31 and grades.LEGENDARY==36 and grades.ULTIMATE==9)
+            assert(types.PASSIVE==13 and types.ACTIVE==129 and types.ULTIMATE==9)
             for _,id in ipairs(ids) do
                 local rule=_MonsterSkillCatalogLogic:Get(id)
                 if rule.kind=='ACTIVE' then assert((rule.skillType=='ULTIMATE')==(rule.grade=='ULTIMATE'),id) end

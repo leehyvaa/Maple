@@ -12,5 +12,7 @@ require('./patch_operator_footer_touch.cjs').applyOperatorFooterTouch(b);
 require('./patch_operator_filter_touch.cjs').applyOperatorFilterTouch(b);
 require('./patch_operator_account_reset_page.cjs').applyAccountResetPage(b);
 require('./patch_operator_connection_page.cjs').applyConnectionPage(b);
+require('./patch_operator_code_copy.cjs').applyOperatorCodeCopy(b);
+require('./patch_operator_mail_asset_grid.cjs').applyMailAssetGrid(b);
 b.write('ui/OperationsAdminUI.ui');
 console.log('operator workspace authored');

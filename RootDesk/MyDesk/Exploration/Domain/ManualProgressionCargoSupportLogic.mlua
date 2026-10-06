@@ -91,6 +91,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
 			return { ok = false, code = "BAG_STATE_INVALID" }
 		end
+		if command == "BAG_SORT" then
+			-- One-shot reorder; the player may still drag-swap afterwards to pick escape slots by hand.
+			return self:ApplyBagSort(manual, party)
+		end
 		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
 		if type(request) ~= "table" or type(request.sourceKey) ~= "string" then
 			return { ok = false, code = "BAG_ITEM_INVALID" }
@@ -123,6 +127,39 @@ script ManualProgressionCargoSupportLogic extends Logic
 		for _, row in ipairs(rows) do table.insert(order, row.bagKey) end
 		party.cargoOrder = #order > 0 and order or nil
 		log("DE-BAG COMMAND command=" .. command .. " types=" .. tostring(#rows) .. " turn=" .. tostring(manual.turn))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	method integer BagKindPriority(table row)
+		-- Within one grade: skill stones first, then equipment, consumables, materials and plain resources.
+		if row.resourceId ~= nil then return 4 end
+		if row.kind == "SKILL_STONE" then return 0 end
+		if row.kind == "EQUIPMENT" then return 1 end
+		if row.kind == "CONSUMABLE" then return 2 end
+		return 3
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBagSort(table manual, table party)
+		-- Stable sort by displayed grade (rarest first), then kind; ties keep the player's current order.
+		local rows = self:BuildOrderedBagRows(party)
+		local keyed = {}
+		for index, row in ipairs(rows) do
+			-- Same identity -> grade rule as the bag stripe (ItemGradePresentationLogic delegates to it).
+			local grade = _GrowthItemCatalogLogic:ResolveItemGrade(row.resourceId or row.templateId or "", row.kind or "", 0)
+			table.insert(keyed, { row = row, index = index, gradeOrder = _GrowthItemCatalogLogic:GradeOrder(grade),
+				kindPriority = self:BagKindPriority(row) })
+		end
+		table.sort(keyed, function(a, b)
+			if a.gradeOrder ~= b.gradeOrder then return a.gradeOrder > b.gradeOrder end
+			if a.kindPriority ~= b.kindPriority then return a.kindPriority < b.kindPriority end
+			return a.index < b.index
+		end)
+		local order = {}
+		for _, entry in ipairs(keyed) do table.insert(order, entry.row.bagKey) end
+		party.cargoOrder = #order > 0 and order or nil
+		log("DE-BAG COMMAND command=BAG_SORT types=" .. tostring(#order) .. " first=" .. tostring(order[1] or "")
+			.. " turn=" .. tostring(manual.turn))
 		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
 	end
 

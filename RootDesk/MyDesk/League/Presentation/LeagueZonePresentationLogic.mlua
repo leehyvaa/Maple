@@ -1,0 +1,108 @@
+@Logic
+script LeagueZonePresentationLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method string ResolveZone(integer rank, table zones)
+		-- Names the season-end band one rank sits in under the tier's cut-offs projected by the server:
+		-- "PROMOTE", "PLAYOFF", "RELEGATE", or "" for the staying middle. A tier with no promotion
+		-- (DIAMOND, promoteDirectRank 0) or no relegation (BRONZE, hasRelegation false) never yields that band.
+		if zones == nil or rank == nil or rank < 1 then
+			return ""
+		end
+		local direct = zones.promoteDirectRank or 0
+		local playoffFrom = zones.playoffFromRank or 0
+		local playoffTo = zones.playoffToRank or 0
+		local relegateFrom = zones.relegateFromRank or 0
+		if direct > 0 and rank <= direct then
+			return "PROMOTE"
+		end
+		if playoffFrom > 0 and playoffTo >= playoffFrom and rank >= playoffFrom and rank <= playoffTo then
+			return "PLAYOFF"
+		end
+		if zones.hasRelegation == true and relegateFrom > 0 and rank >= relegateFrom then
+			return "RELEGATE"
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildRuleText(table zones, string promoteHex, string relegateHex)
+		-- "Top 2 promoted   #11 and below relegated" with each half in its band colour; a half the tier does not
+		-- have is left out, and a tier with neither edge returns "". The colours already separate the halves,
+		-- so they are spaced apart instead of joined with a middle dot (unnatural in Korean copy).
+		if zones == nil then
+			return ""
+		end
+		local parts = {}
+		local direct = zones.promoteDirectRank or 0
+		if direct > 0 then
+			local text = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.zone_promote"), "{n}", tostring(direct)))
+			table.insert(parts, "<color=" .. promoteHex .. ">" .. text .. "</color>")
+		end
+		local relegateFrom = zones.relegateFromRank or 0
+		if zones.hasRelegation == true and relegateFrom > 0 then
+			local text = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.zone_relegate"), "{n}", tostring(relegateFrom)))
+			table.insert(parts, "<color=" .. relegateHex .. ">" .. text .. "</color>")
+		end
+		return table.concat(parts, "      ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildVerdict(table settlement)
+		-- Reads the season-end verdict a final settlement carries; nil for an ordinary round.
+		local outcome = settlement ~= nil and settlement.outcome or nil
+		if outcome == nil or outcome.available ~= true then
+			return nil
+		end
+		local classification = tostring(outcome.classification or "")
+		local kind = "STAYED"
+		if classification == "PROMOTED_DIRECT" or classification == "PROMOTED_PLAYOFF" then
+			kind = "PROMOTED"
+		elseif classification == "RELEGATED" then
+			kind = "RELEGATED"
+		elseif classification ~= "STAYED" then
+			return nil
+		end
+		local fromTierId = tostring(settlement.tierId or "")
+		local toTierId = tostring(outcome.nextTierId or "")
+		if toTierId == "" then
+			toTierId = fromTierId
+		end
+		return { kind = kind, classification = classification, rank = outcome.rank or 0,
+			fromTierId = fromTierId, toTierId = toTierId }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TierName(string tierId)
+		-- Localized league tier name, falling back to the raw id.
+		return _PresentationCopyCatalogLogic:ContentText("league_tier", tierId or "", tostring(tierId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatCopy(string key, table values)
+		-- Fills {tier}/{rank} style slots of one copy key.
+		local text = _PresentationCopyCatalogLogic:Text(key)
+		for name, value in pairs(values or {}) do
+			text = (string.gsub(text, "{" .. name .. "}", (string.gsub(tostring(value), "%%", "%%%%"))))
+		end
+		return text
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildVerdictLine(table verdict, string promoteHex, string relegateHex)
+		-- One coloured status line: "Season over: promoted to Silver League!".
+		if verdict == nil then
+			return ""
+		end
+		local keys = { PROMOTED = "ui.league.verdict_promoted", RELEGATED = "ui.league.verdict_relegated",
+			STAYED = "ui.league.verdict_stayed" }
+		local text = self:FormatCopy(keys[verdict.kind], { tier = self:TierName(verdict.toTierId) })
+		if verdict.kind == "PROMOTED" then
+			return "<color=" .. promoteHex .. ">" .. text .. "</color>"
+		elseif verdict.kind == "RELEGATED" then
+			return "<color=" .. relegateHex .. ">" .. text .. "</color>"
+		end
+		return text
+	end
+
+end

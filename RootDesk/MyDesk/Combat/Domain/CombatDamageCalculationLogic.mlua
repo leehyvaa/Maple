@@ -4,7 +4,7 @@ script CombatDamageCalculationLogic extends Logic
 	property table DamageEffectScratch = nil
 	property table DamageDefenderScratch = nil
 	property table OffenseFields = {"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp",
-		"criticalBp","criticalDamageBp","accuracyBp","evolutionWeakenBp","v2SkillDamageBp"}
+		"criticalBp","criticalDamageBp","accuracyBp","evolutionWeakenBp","v2SkillDamageBp","entryDamageDoneBp"}
 
 	@ExecSpace("ServerOnly")
 	method void ClearScratchTable(table scratch)
@@ -37,6 +37,7 @@ script CombatDamageCalculationLogic extends Logic
 		defender.earthResistBp = target.earthResistBp or target.poisonResistBp
 		defender.elementDefense = target.elementDefense
 		defender.element = target.element
+		defender.entryDamageTakenBp = target.entryDamageTakenBp
 	end
 
 
@@ -68,6 +69,9 @@ script CombatDamageCalculationLogic extends Logic
 			local basicEffect = basic ~= nil and basic.effect or nil
 			result.damageType = basicEffect ~= nil and basicEffect.damageType == "MAGICAL" and "MAGICAL" or "PHYSICAL"
 		end
+		if source.weaponDamageType ~= nil and result.damageType ~= "TRUE" then
+			result.damageType = source.weaponDamageType
+		end
 		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
 			result.element = source.attackElement
 			result.elementShareBp = source.elementShareBp or 0
@@ -79,6 +83,9 @@ script CombatDamageCalculationLogic extends Logic
 			or (modifiers.physicalDamageBp
 			or 0)
 		damageBonusBp += modifiers.damageDoneBp or 0
+		if not _MonsterSkillImpactPolicyLogic:IsBasic(owner, effect) then
+			damageBonusBp += self:GetWeaponSkillBonusBp(source)
+		end
 		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
 		local originSkill=effect.originSkill or self:GetActionSkill(source,effect)
 		if _SkillDefinitionCatalogLogic:HasNormalizedTag(originSkill, "ambush") then
@@ -111,6 +118,13 @@ script CombatDamageCalculationLogic extends Logic
 		return result
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method integer GetWeaponSkillBonusBp(table source)
+		-- Magic weapons amplify every non-basic skill effect: damage, healing and shields.
+		if source == nil or source.weaponDamageType ~= "MAGICAL" then return 0 end
+		return _CombatRuntimeCatalogLogic:GetInteger("MAGIC_WEAPON_SKILL_BONUS_BP")
+	end
 
 	@ExecSpace("ServerOnly")
 	method table CaptureOffense(table source)
@@ -299,6 +313,8 @@ script CombatDamageCalculationLogic extends Logic
 		end
 		local weaken = _CombatStatusLogic:Bucket(source,"STATUS")["WEAKEN"]
 		if weaken ~= nil then
+			damageEffect.flatDamage = _CombatFormulaLogic:MulBp(damageEffect.flatDamage or 0,
+				math.max(0, basisPoints - (weaken.magnitudeBp or 0)))
 			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
 				basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
 		end

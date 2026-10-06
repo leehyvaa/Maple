@@ -36,6 +36,7 @@ script OperatorWorkspaceUILogic extends Logic
 	property integer VisibleRows = 5
 	property table ForwardPages = {}
 	property string AuditSearchText = ""
+	property table CodeFieldHandlers = {}
 	property any AdminContext = nil
 
 	@ExecSpace("ClientOnly")
@@ -80,9 +81,15 @@ script OperatorWorkspaceUILogic extends Logic
 		self:Wire("Content/Editor/TemplatePicker", "MAIL_TEMPLATE_PICK")
 		self:Wire("PageHost/ActionPage/TemplatePicker", "MAIL_TEMPLATE_PICK")
 		for index = 0, 9 do self:Wire("PageHost/GridPage/Section" .. tostring(index), "SECTION" .. tostring(index)) end
-		for index = 1, self.VisibleRows do self:Wire("PageHost/GridPage/Row" .. tostring(index), "ROW" .. tostring(index)) end
+		for index = 1, self.VisibleRows do
+			self:Wire("PageHost/GridPage/Row" .. tostring(index), "ROW" .. tostring(index))
+			-- The chip is a child button, so its click selects the code without opening the account.
+			self:Wire("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy", "CODE_COPY" .. tostring(index))
+			self:WireCodeField(index)
+		end
 		self:Wire("PageHost/ActionPage/CrystalGrade/Paid", "CRYSTAL_PAID")
 		self:Wire("PageHost/ActionPage/CrystalGrade/Free", "CRYSTAL_FREE")
+		self:WireAssetInputs()
 		log("DE-OPS WORKSPACE_WIRED")
 	end
 
@@ -111,11 +118,62 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Release input listeners and grid callbacks along with the existing button listeners.
+		for _, binding in pairs(self._T.assetInputHandlers or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(TextInputValueChangeEvent,binding.connection) end
+		end
+		self._T.assetInputHandlers = {}
+		local assetGrid = _OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Grid")
+		if isvalid(assetGrid) then assetGrid.GridViewComponent.OnRefresh=nil assetGrid.GridViewComponent.OnClear=nil end
+		self._T.assetCellIndices = {}
 		for _, binding in pairs(self.Handlers) do
 			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end
 		self.Handlers = {}
+		for _, binding in pairs(self.CodeFieldHandlers) do
+			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(TextInputEndEditEvent, binding.connection) end
+		end
+		self.CodeFieldHandlers = {}
 		self.Wired = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireCodeField(integer index)
+		-- Closes a row's copy field when focus leaves it; the field never writes back to the account.
+		local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy/Field")
+		if not isvalid(field) then return end
+		local captured = index
+		self.CodeFieldHandlers[index] = { entity = field, connection = field:ConnectEvent(TextInputEndEditEvent, function()
+			self:HideCodeField(captured)
+		end) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideCodeField(integer index)
+		-- Hides one row's copy field. The engine may keep its text while focus ends; SelectAccountCode rewrites it on open.
+		local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy/Field")
+		if not isvalid(field) then return end
+		field.TextGUIRendererInputComponent.Text = ""
+		field.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectAccountCode(integer index)
+		-- MSW has no clipboard API: show the row's ProfileCode in a focused input so the operator copies it with Ctrl+C.
+		if self.PageId ~= "ACCOUNTS" and self.PageId ~= "ACCOUNT_OVERVIEW" then return end
+		local row = self.Rows[index + self.RowOffset]
+		local code = row ~= nil and tostring(row.profileCode or "") or ""
+		if code == "" or code == "nil" then return end
+		for other = 1, self.VisibleRows do
+			if other ~= index then self:HideCodeField(other) end
+		end
+		local field = _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row" .. tostring(index) .. "/CodeCopy/Field")
+		if not isvalid(field) then return end
+		field.Enable = true
+		field.TextGUIRendererInputComponent.Text = code
+		field.TextGUIRendererInputComponent:ActivateInputField()
+		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", string.format(_OperatorWorkspaceViewSupportLogic:W("code_copy_hint"), code))
+		log("DE-OPS ACCOUNT_CODE_COPY_READY row=" .. tostring(index) .. " page=" .. self.PageId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -198,7 +256,8 @@ script OperatorWorkspaceUILogic extends Logic
 			draftKind = self.DraftKind, draftAssetKind = self.DraftAssetKind, draftAssetId = self.DraftAssetId, crystalChoice = self.CrystalChoice,
 			restoreSource = self.DraftKind == "RESTORE" and self._T.restoreSource or "",
 			quantity = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity"), reason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason"),
-			caseId = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId"), caseRecordId = self._T.caseRecord ~= nil and self._T.caseRecord.id or "" }
+			caseId = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId"), caseRecordId = self._T.caseRecord ~= nil and self._T.caseRecord.id or "",
+			customMailAsset=self._T.customMailAsset, customMailPicker=self._T.customMailPicker==true }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -218,6 +277,12 @@ script OperatorWorkspaceUILogic extends Logic
 		self.SnapshotId = state.snapshotId or ""
 		self.SelectedKey = state.rowKey or ""
 		self.PageId = state.pageId or "ACCOUNTS"
+		self._T.customMailAsset = state.customMailAsset
+		self._T.customMailPicker = state.customMailPicker == true
+		if self.PageId == "COMPENSATION_PICK" and self._T.customMailPicker then
+			self.DraftKind="COMPENSATION" self._T.draftTarget=self.ProfileCode
+			self:Show(self.PageId) self:FilterAssetGrid("ALL") return
+		end
 		local draftPages = { RECLAIM_EDIT = "RECLAIM", RECLAIM_REVIEW = "RECLAIM", COMPENSATION_EDIT = "COMPENSATION",
 			COMPENSATION_REVIEW = "COMPENSATION", COMPENSATION_PICK = "COMPENSATION", RESTORE_REVIEW = "RESTORE",
 			RESTRICT_EDIT = "RESTRICT", FLAG_EDIT = "FLAG", ROLE_EDIT = "ROLE", BULK_EDIT = "BULK", NOTICE_EDIT = "NOTICE", GLOBAL_MAIL_EDIT = "MAIL" }
@@ -299,7 +364,11 @@ script OperatorWorkspaceUILogic extends Logic
 			or pageId == "COMPENSATION_REVIEW" or pageId == "RESTORE_REVIEW" or pageId == "RESTRICT_EDIT"
 			or pageId == "FLAG_EDIT" or pageId == "ROLE_EDIT" or pageId == "BULK_EDIT" or pageId == "NOTICE_EDIT" or pageId == "GLOBAL_MAIL_EDIT"
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage", grid)
+		local assetPicker = pageId == "COMPENSATION_PICK" and self._T.customMailPicker == true
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/AssetPage",assetPicker)
+		if assetPicker then _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage",false) end
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage", action)
+		self:ShowMailAssetIcon(action and self._T.customMailAsset ~= nil and self.DraftKind == "COMPENSATION")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage", pageId == "OPERATION_RESULT")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ExportPage", pageId == "ACCOUNT_EXPORT")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/CancelPending", false)
@@ -371,6 +440,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetDraft()
+		-- Clear the chosen item together with the frozen approval when leaving this draft.
+		self._T.customMailAsset = nil self._T.customMailPicker = false
 		self:ClearApproval()
 		self.DraftKind = ""
 		self.DraftAssetKind = ""
@@ -407,6 +478,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void OnAction(string action)
 		if action == "CRYSTAL_PAID" or action == "CRYSTAL_FREE" then self:ChooseCrystalGrade(action == "CRYSTAL_PAID" and "PAID" or "FREE") return end
 		if string.sub(action, 1, 8) == "CATEGORY" then self:CategoryAction(tonumber(string.sub(action, 9)) or 0) return end
+		if string.sub(action, 1, 9) == "CODE_COPY" then self:SelectAccountCode(tonumber(string.sub(action, 10)) or 0) return end
 		if action == "PageHost/GridPage/FilterEditor/Clear" then self:ClearFilters() return end
 		if action == "PageHost/GridPage/FilterEditor/ChooseField" then self:ChooseFilterField() return end
 		if action == "PageHost/ActionPage/ReadRestriction" then self:ReadRestriction() return end
@@ -744,6 +816,37 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table PresenceTargets()
+		-- The native presence request is scoped to the five visible rows, not every scanned account.
+		local profiles = {}
+		if self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW" then
+			for index = 1, self.VisibleRows do
+				local row = self.Rows[index + self.RowOffset]
+				if row ~= nil and (row.profileCode or "") ~= "" then table.insert(profiles, row.profileCode) end
+			end
+		end
+		return { profiles = profiles, key = tostring(self.VisitId) .. "|" .. self.PageId .. "|"
+			.. self.SnapshotId .. "|" .. tostring(self.RowOffset) .. "|" .. table.concat(profiles, ",") }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPresence(table payload, string key)
+		-- A late result from a different visit, account batch or visible window cannot change this grid.
+		local targets = self:PresenceTargets()
+		if targets.key ~= key then return end
+		local states = {}
+		for _, row in ipairs(payload ~= nil and payload.rows or {}) do
+			local state = row.presence
+			if state == "ONLINE" or state == "OFFLINE" or state == "UNCONFIRMED" then states[row.profileCode] = state end
+		end
+		for index = 1, self.VisibleRows do
+			local row = self.Rows[index + self.RowOffset]
+			if row ~= nil then row.presence = states[row.profileCode] or "UNCONFIRMED" end
+		end
+		self:BindAccountRows(self.Rows)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BindAccountRows(table rows)
 		local fields = { "profileCode", "expeditionName", "expeditionLevel", "gold", "dimensionCrystal", "expeditionToken", "activeCharacters", "state" }
 		local names = { "Code", "Name", "Level", "Gold", "Crystal", "Token", "Members", "State" }
@@ -754,8 +857,22 @@ script OperatorWorkspaceUILogic extends Logic
 				for fieldIndex, field in ipairs(fields) do
 					_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Row" .. tostring(index) .. "/" .. names[fieldIndex], _OperatorAccountPresenterLogic:AccountCell(row, field))
 				end
+				self:BindCodeCopy(index, row)
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindCodeCopy(integer index, table row)
+		-- Account rows repeat the code on an opaque copy chip drawn over the Code cell; other grids hide the chip.
+		local prefix = "PageHost/GridPage/Row" .. tostring(index)
+		self:HideCodeField(index)
+		local code = row ~= nil and tostring(row.profileCode or "") or ""
+		local show = code ~= "" and code ~= "nil" and (self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled(prefix .. "/CodeCopy", show)
+		if not show then return end
+		_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/CodeCopy/Label", _OperatorAccountPresenterLogic:AccountCell(row, "profileCode"))
+		_OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/CodeCopy/Badge", _OperatorWorkspaceViewSupportLogic:W("code_copy_badge"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -863,6 +980,7 @@ script OperatorWorkspaceUILogic extends Logic
 			local row = rows[index + self.RowOffset]
 			local prefix = "PageHost/GridPage/Row" .. tostring(index)
 			_OperatorWorkspaceViewSupportLogic:SetEnabled(prefix, row ~= nil)
+			self:BindCodeCopy(index, nil)
 			for _, name in ipairs(names) do _OperatorWorkspaceViewSupportLogic:SetText(prefix .. "/" .. name, "") end
 			if row ~= nil then
 				local cells = _OperatorWorkspaceViewSupportLogic:DetailCells(self.PageId, row)
@@ -944,6 +1062,16 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCompensation()
+		-- New snapshots expose the full asset catalog; old snapshots retain the template fallback.
+		local assets = (self.AdminContext.GetAdminSnapshot() or {}).mailAssets
+		if assets ~= nil then
+			self:ResetDraft()
+			self._T.customMailPicker=true self.DraftKind="COMPENSATION" self._T.draftTarget=self.ProfileCode
+			self:NavigatePage("COMPENSATION_PICK")
+			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/AssetPage/Search","")
+			self:FilterAssetGrid("ALL")
+			return
+		end
 		local templates = (self.AdminContext.GetAdminSnapshot() or {}).mailTemplates or {}
 		if #templates == 0 then
 			self:NavigatePage("OPERATION_RESULT")
@@ -1229,13 +1357,185 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestCompensationPreview(string templateId, string reason, string caseId)
+		-- Send identities and quantity only; the server constructs and freezes the attachment.
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		self:ClearApproval()
 		self._T.mailRequest = "mail-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
-		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode({
+		local request = {
 			targetProfileCode = self.ProfileCode, templateId = templateId, reason = reason, caseId = caseId,
-			crystalGrade = self.CrystalChoice and self.CrystalGrade or "" }), self._T.mailRequest)
+			crystalGrade = self.CrystalChoice and self.CrystalGrade or "" }
+		if self._T.customMailAsset ~= nil then
+			local selected=self._T.customMailAsset
+			local quantity=_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity")
+			local parsed=tonumber(quantity)
+			if string.match(quantity,"^[1-9]%d*$")==nil or #quantity>15 or parsed==nil or parsed>selected.maxQuantity then
+				self:ClearApproval()
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText",string.format(_OperatorWorkspaceViewSupportLogic:W("asset_quantity_invalid"),tostring(selected.maxQuantity)))
+				return
+			end
+			request.templateId="OPERATOR_CUSTOM"
+			request.assets={{kind=selected.kind,id=selected.id,quantity=quantity}}
+		end
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode(request), self._T.mailRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireAssetInputs()
+		-- Quantity, reason and case edits invalidate pending and completed reviews on both mutation forms.
+		self._T.assetInputHandlers = {}
+		for _, path in ipairs({"PageHost/ActionPage/Quantity","PageHost/ActionPage/Reason","PageHost/ActionPage/CaseId","PageHost/AssetPage/Search"}) do
+			local entity=_OperatorWorkspaceViewSupportLogic:Control(path)
+			if isvalid(entity) then
+				local captured=path
+				self._T.assetInputHandlers[path]={entity=entity,connection=entity:ConnectEvent(TextInputValueChangeEvent,function()
+					if captured=="PageHost/AssetPage/Search" then
+						if self.PageId=="COMPENSATION_PICK" and self._T.customMailPicker then self:FilterAssetGrid(self._T.assetCategory or "ALL") end
+					else self:InvalidateAssetReview() end
+				end)}
+			end
+		end
+		for _, category in ipairs({"ALL","CURRENCY","ITEM","SKILL","EQUIPMENT"}) do
+			local captured=category
+			local path="PageHost/AssetPage/Tab"..category
+			local entity=_OperatorWorkspaceViewSupportLogic:Control(path)
+			if isvalid(entity) then self.Handlers[path]={entity=entity,connection=entity:ConnectEvent(ButtonClickEvent,function() self:FilterAssetGrid(captured) end)} end
+		end
+		self._T.assetCellIndices={}
+		local entity=_OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Grid")
+		if isvalid(entity) then
+			local grid=entity.GridViewComponent
+			grid.ItemEntity=_OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Grid/Template")
+			grid.OnRefresh=function(index,cell) self:RenderAssetCell(index+1,cell) end
+			grid.OnClear=function(index,cell) self._T.assetCellIndices[cell.Id]=nil end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateAssetReview()
+		-- Editing a reviewed form requires another server review, including replies that are still in flight.
+		if self.DraftKind~="COMPENSATION" and self.DraftKind~="RECLAIM" then return end
+		if self._T.mailRequestInFlight or (_OperatorPlayerManagementUILogic.IsCommitPending and _OperatorPlayerManagementUILogic:IsCommitPending()) then return end
+		self:ClearApproval()
+		if self.PageId=="COMPENSATION_REVIEW" or self.PageId=="RECLAIM_REVIEW" then
+			self:Show(self.DraftKind.."_EDIT")
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText",_OperatorWorkspaceViewSupportLogic:W("reason_preview_required"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MailAssetName(table row)
+		-- Resolve names on the client using the same presentation catalogs as the player's inventory.
+		if row.kind=="ENERGY" then return _OperatorWorkspaceViewSupportLogic:W("asset_energy") end
+		if row.category=="SKILL" then
+			local name=_PresentationAssetCatalogLogic:GetSkillDisplayName(string.sub(row.id,13))
+			return name ~= "" and name or (row.name or row.id)
+		end
+		if row.kind=="EQUIPMENT" then
+			if row.localeKey~=nil and row.localeKey~="" then return _PresentationCopyCatalogLogic:Text(row.localeKey) end
+			local visual=_PresentationAssetCatalogLogic:GetEquipmentVisual(row.id)
+			return visual ~= nil and (visual.displayName or visual.name or row.name or row.id) or (row.name or row.id)
+		end
+		return _OperatorOperationPresenterLogic:AssetName(row.id)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MailAssetIcon(table row)
+		-- Equipment templates and energy have separate visual catalogs from stackable items.
+		if row.kind=="ENERGY" then return _PresentationAssetCatalogLogic:GetRuid("UI.RESOURCE.ENERGY") end
+		if row.kind=="EQUIPMENT" then
+			local visual=_PresentationAssetCatalogLogic:GetEquipmentVisual(row.id)
+			if visual ~= nil and visual.iconImageRuid ~= nil and visual.iconImageRuid ~= "" then return visual.iconImageRuid end
+		end
+		return _RewardIconStripPresenterLogic:IconRuid(row.id)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FilterAssetGrid(string category)
+		-- Search the cached catalog and virtualize its cells; no account read or payment occurs here.
+		if self.PageId~="COMPENSATION_PICK" or not self._T.customMailPicker then return end
+		self._T.assetCategory=category self._T.filteredAssets={}
+		local search=_OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Search")
+		if isvalid(search) then search.TextGUIRendererInputComponent.PlaceHolder=_OperatorWorkspaceViewSupportLogic:W("asset_search") end
+		local query=string.lower(_OperatorWorkspaceViewSupportLogic:Input("PageHost/AssetPage/Search"))
+		local assets=(self.AdminContext.GetAdminSnapshot() or {}).mailAssets or {}
+		for _, row in ipairs(assets) do
+			local rowCategory=row.kind=="EQUIPMENT" and "EQUIPMENT" or row.category=="SKILL" and "SKILL"
+				or row.category=="CURRENCY" and "CURRENCY" or "ITEM"
+			local name=self:MailAssetName(row)
+			if (category=="ALL" or category==rowCategory) and (query=="" or string.find(string.lower(name.." "..row.id),query,1,true)~=nil) then
+				table.insert(self._T.filteredAssets,row)
+			end
+		end
+		local entity=_OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Grid")
+		if isvalid(entity) then entity.GridViewComponent.TotalCount=#self._T.filteredAssets entity.GridViewComponent:Refresh(true,true) end
+		for _, tab in ipairs({"ALL","CURRENCY","ITEM","SKILL","EQUIPMENT"}) do
+			local button=_OperatorWorkspaceViewSupportLogic:Control("PageHost/AssetPage/Tab"..tab)
+			if isvalid(button) then button.TextGUIRendererComponent.Text=_OperatorWorkspaceViewSupportLogic:W("asset_tab_"..string.lower(tab)) end
+		end
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/AssetPage/Count",string.format(_OperatorWorkspaceViewSupportLogic:W("asset_pick_count"),tostring(#self._T.filteredAssets),tostring(#assets)))
+		log("DE-OPS ASSET_GRID_FILTER category="..category.." count="..tostring(#self._T.filteredAssets))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderAssetCell(integer index, Entity cell)
+		-- A reused cell's click reads its current index rather than capturing the previous item.
+		local row=(self._T.filteredAssets or {})[index]
+		self._T.assetCellIndices[cell.Id]=row~=nil and index or nil
+		local key="asset-cell:"..cell.Id
+		if self.Handlers[key]==nil then
+			self.Handlers[key]={entity=cell,connection=cell:ConnectEvent(ButtonClickEvent,function()
+				local selected=self._T.assetCellIndices[cell.Id]
+				if selected~=nil and self.PageId=="COMPENSATION_PICK" then self:OpenCompensationAsset(self._T.filteredAssets[selected]) end
+			end)}
+		end
+		if row==nil then return end
+		local icon=cell:GetChildByName("Icon")
+		if isvalid(icon) then
+			_SkillStoneIconPresentationLogic:Clear(icon)
+			icon.SpriteGUIRendererComponent.ImageRUID=self:MailAssetIcon(row)
+			_SkillStoneIconPresentationLogic:Apply(icon,row.id)
+		end
+		local label=cell:GetChildByName("Label")
+		if isvalid(label) then label.TextGUIRendererComponent.Text=self:MailAssetName(row) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowMailAssetIcon(boolean visible)
+		-- Keep the chosen item visible on its edit and review pages and reserve space in the body text.
+		local icon=_OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/AssetIcon")
+		if isvalid(icon) then
+			icon.Enable=visible
+			if visible then
+				_SkillStoneIconPresentationLogic:Clear(icon)
+				icon.SpriteGUIRendererComponent.ImageRUID=self:MailAssetIcon(self._T.customMailAsset)
+				_SkillStoneIconPresentationLogic:Apply(icon,self._T.customMailAsset.id)
+			end
+		end
+		local body=_OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Body")
+		if isvalid(body) and body.TextGUIRendererComponent.Padding~=nil then body.TextGUIRendererComponent.Padding.left=visible and 128 or 0 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCompensationAsset(table row)
+		-- Selecting an icon opens a quantity form whose final attachment is reviewed by the server.
+		if row==nil then return end
+		self:ClearApproval()
+		self._T.customMailAsset=row self.DraftKind="COMPENSATION"
+		self.DraftAssetId=row.id self.DraftAssetKind=row.kind self._T.draftTarget=self.ProfileCode
+		self.CrystalChoice=false self.CrystalGrade=""
+		self:NavigatePage("COMPENSATION_EDIT")
+		_OperatorWorkspaceViewSupportLogic:SetFieldLabels(_OperatorWorkspaceViewSupportLogic:W("field_quantity"),_OperatorWorkspaceViewSupportLogic:W("field_reason"),_OperatorWorkspaceViewSupportLogic:W("field_inquiry_id"))
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity","1")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason","")
+		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId","")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body",string.format(_OperatorWorkspaceViewSupportLogic:W("asset_mail_body"),self.ProfileCode,self:MailAssetName(row),tostring(row.maxQuantity)))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText","")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton",_OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton",_OperatorWorkspaceViewSupportLogic:W("compensation_send"))
+		if row.id=="dimension_crystal" then self:BeginCrystalChoice() end
+		self:ShowMailAssetIcon(true)
+		log("DE-OPS MAIL_ASSET_SELECTED kind="..row.kind.." id="..row.id)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1775,7 +2075,7 @@ script OperatorWorkspaceUILogic extends Logic
 				self.DraftKind = "COMPENSATION"
 				self:NavigatePage("COMPENSATION_REVIEW")
 				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("compensation_preview"),
-					tostring(payload.targetProfileCode), tostring(payload.title), tostring(payload.retentionDays))
+					tostring(payload.targetProfileCode), _PresentationCopyCatalogLogic:MailText(payload, "title"), tostring(payload.retentionDays))
 					.. _OperatorOperationPresenterLogic:MailAttachments(payload.attachmentJson)
 					.. ((payload.crystalGrade == "PAID" or payload.crystalGrade == "FREE")
 						and ("\n" .. string.format(_OperatorWorkspaceViewSupportLogic:W("crystal_grade_mail_review"),

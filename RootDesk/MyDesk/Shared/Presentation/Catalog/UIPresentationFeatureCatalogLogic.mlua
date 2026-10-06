@@ -169,37 +169,30 @@ script UIPresentationFeatureCatalogLogic extends Logic
 	end
 
 	method table BuildIntroCardCatalog()
-		-- First-entry cards: one card per screen, each with ordered localized pages.
+		-- First-entry cards: one row per card and screen. Each card shows the help film named by helpKey
+		-- (a HelpOverlayData screenKey), so the first visit and the "?" replay explain the same way (2026-10-05).
+		-- `pages` keeps the old shape: one entry when enabled, none when disabled.
 		local dataSet = _DataService:GetTable("FeatureIntroCardData")
 		if dataSet == nil then return nil end
 		local cardsByKey, cardKeyByScreen = {}, {}
 		for row = 1, dataSet:GetRowCount() do
 			local cardKey = dataSet:GetCell(row, "cardKey") or ""
 			local screen = dataSet:GetCell(row, "screen") or ""
-			local pageOrder = math.floor(tonumber(dataSet:GetCell(row, "pageOrder")) or 0)
-			local titleKey = dataSet:GetCell(row, "titleKey") or ""
-			local bodyKey = dataSet:GetCell(row, "bodyKey") or ""
-			if cardKey == "" or screen == "" or pageOrder < 1 or titleKey == "" or bodyKey == "" then return nil end
-			local card = cardsByKey[cardKey]
-			if card == nil then
-				if cardKeyByScreen[screen] ~= nil then return nil end
-				-- `SCREEN:TRIGGER` rows never open on screen entry; their screen's owner raises the trigger
-				-- (the dungeon map does so on the first arrival at each node kind).
-				local hostScreen = screen
-				if string.find(screen, ":", 1, true) ~= nil then
-					local host = string.match(screen, "^([^:]+):.+$")
-					if host == nil then return nil end
-					hostScreen = host
-				end
-				card = { cardKey = cardKey, screen = screen, hostScreen = hostScreen, pages = {}, lastOrder = 0 }
-				cardsByKey[cardKey] = card
-				cardKeyByScreen[screen] = cardKey
+			local helpKey = dataSet:GetCell(row, "helpKey") or ""
+			if cardKey == "" or screen == "" or helpKey == "" then return nil end
+			if cardsByKey[cardKey] ~= nil or cardKeyByScreen[screen] ~= nil then return nil end
+			-- `SCREEN:TRIGGER` rows never open on screen entry; their screen's owner raises the trigger
+			-- (the dungeon map does so on the first arrival at each node kind).
+			local hostScreen = screen
+			if string.find(screen, ":", 1, true) ~= nil then
+				local host = string.match(screen, "^([^:]+):.+$")
+				if host == nil then return nil end
+				hostScreen = host
 			end
-			if card.screen ~= screen or pageOrder <= card.lastOrder then return nil end
-			card.lastOrder = pageOrder
-			if dataSet:GetCell(row, "enabled") == "true" then
-				table.insert(card.pages, { titleKey = titleKey, bodyKey = bodyKey })
-			end
+			local card = { cardKey = cardKey, screen = screen, hostScreen = hostScreen, pages = {} }
+			if dataSet:GetCell(row, "enabled") == "true" then table.insert(card.pages, { helpKey = helpKey }) end
+			cardsByKey[cardKey] = card
+			cardKeyByScreen[screen] = cardKey
 		end
 		return { cardsByKey = cardsByKey, cardKeyByScreen = cardKeyByScreen }
 	end

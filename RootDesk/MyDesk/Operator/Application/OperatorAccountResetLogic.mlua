@@ -221,7 +221,49 @@ script OperatorAccountResetLogic extends Logic
 				local storage = _OperatorOperationStorageLogic
 				local existing = storage:Read(storage:JobKey(data.operationId))
 				if not existing.ok then return { ok = false, code = existing.code or "STORAGE_READ_FAILED", operationId = data.operationId } end
-				if existing.missing then return { ok = false, code = "INBOX_LINK_PENDING", operationId = data.operationId } end
+				if existing.missing then
+					-- Rebuild only the bound, committed intent; retries cannot select a new plan or id.
+					if data.kind ~= "DE_OPERATOR_AUDIT" or data.schemaVersion ~= 1 or data.profileCode ~= actor.profileCode then
+						return { ok = false, code = "PREVIEW_STALE" }
+					end
+					local intentKey = _OperatorAccountAuditStorageLogic:EventKey(data.operationId, "INTENT", "")
+					local loaded = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, intentKey)
+					if not loaded.ok then return { ok = false, code = loaded.code or "AUDIT_UNAVAILABLE", operationId = data.operationId } end
+					if loaded.missing then return { ok = false, code = "INBOX_LINK_PENDING", operationId = data.operationId } end
+					local decoded, intent = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+					if not decoded or type(intent) ~= "table" or intent.kind ~= "DE_OPERATOR_AUDIT" or intent.schemaVersion ~= 1
+						or intent.profileCode ~= actor.profileCode or intent.phase ~= "INTENT" or intent.operationId ~= data.operationId
+						or intent.action ~= self.Action or type(intent.actor) ~= "table" or intent.actor.userId ~= userId
+						or intent.actor.profileCode ~= actor.profileCode or type(intent.target) ~= "table"
+						or not _OperatorInspectionPolicyLogic:IsProfileCode(intent.target.profileCode)
+						or type(intent.reason) ~= "table" or type(intent.reason.text) ~= "string" or type(intent.reason.caseId) ~= "string"
+						or type(intent.scopes) ~= "table" or type(intent.impact) ~= "table"
+						or (intent.highRisk ~= true and intent.highRisk ~= false) or intent.backupMode ~= "COLLECTOR"
+						or type(intent.resetEpoch) ~= "number" or intent.resetEpoch < 0 or intent.resetEpoch ~= math.floor(intent.resetEpoch) then
+						return { ok = false, code = "PREVIEW_STALE" }
+					end
+					local scopes = _OperatorAccountResetScopeLogic:Resolve(intent.scopes)
+					if not scopes.ok or table.concat(scopes.scopes, ",") ~= table.concat(intent.scopes, ",") then
+						return { ok = false, code = "PREVIEW_STALE" }
+					end
+					local open = self:FindOpenReset(intent.target.profileCode)
+					if not open.ok then return open end
+					if open.operationId ~= "" and open.operationId ~= data.operationId then
+						return { ok = false, code = "RESET_ALREADY_PENDING", operationId = open.operationId, effectState = open.state }
+					end
+					gate = self:RequireReset(userId)
+					if not gate.ok then return gate end
+					local plan = { action = intent.action, targetProfileCode = intent.target.profileCode, scopes = intent.scopes,
+						addedScopes = intent.addedScopes, all = scopes.all, reason = intent.reason.text, caseId = intent.reason.caseId,
+						resetEpoch = intent.resetEpoch, operationId = data.operationId, impact = intent.impact,
+						highRisk = intent.highRisk, backupMode = intent.backupMode }
+					local rebuilt = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = data.operationId, action = self.Action,
+						state = "BACKUP_PENDING", preDisconnectRequired = true, actorUserId = userId, actorProfileCode = actor.profileCode,
+						targetProfileCode = plan.targetProfileCode, plan = plan, intentKey = intentKey, auditState = "INTENT_COMMITTED", revision = 1, shared = {} }
+					existing = storage:WriteNew(storage:JobKey(data.operationId), "op", rebuilt)
+					if not existing.ok then return { ok = false, code = existing.code, operationId = data.operationId,
+						effectState = "INTENT_COMMITTED", auditState = "INTENT_COMMITTED" } end
+				end
 				local job = existing.data
 				if type(job) ~= "table" or job.id ~= data.operationId or job.action ~= self.Action
 					or job.actorUserId ~= userId or job.actorProfileCode ~= actor.profileCode
@@ -519,6 +561,8 @@ script OperatorAccountResetLogic extends Logic
 		raw = prepared.raw
 		_OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "EXECUTION_PREPARED", tostring(job.revision)),
 			{ phase = "EXECUTION_PREPARED", operationId = job.id, scopes = job.plan.scopes, backup = job.backup, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		local gate = _OperatorAccountResetPreparationLogic:RequireStoredActor(job)
+		if not gate.ok then return { ok = false, code = gate.code, operationId = job.id } end
 		local applied = self:ApplyAccount(owner, job, coreData)
 		if not applied.ok then
 			local manager = owner:GetComponent("script.PlayerDBManagerComponent")

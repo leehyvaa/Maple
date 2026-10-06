@@ -137,6 +137,68 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.DetailRequestId = ""
 		self.AuditRequestId = ""
 		self._T.readTimeouts = {}
+		self:ClearPresence()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPresence()
+		-- Invalidate only the ephemeral display query when the screen, view or operator session changes.
+		self._T.presenceKey, self._T.presenceRequestId, self._T.presenceTargets = "", "", nil
+		self._T.presenceAge, self._T.presencePendingAge = 0, 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Discard display correlations when the client Logic lifetime ends.
+		self:ClearPresence()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PollPresence(number delta)
+		-- Presence refresh has its own RPC: it never repeats the DB scan, changes filters or resets pagination.
+		local ctx = self.Context
+		if ctx == nil or ctx.PresenceTargets == nil or not ctx.ScreenEnabled() or not ctx.CanInspect() then self:ClearPresence() return end
+		local targets = ctx.PresenceTargets()
+		if #targets.profiles == 0 then self:ClearPresence() return end
+		local policy = self:GetPolicy()
+		if self._T.presenceKey ~= targets.key then
+			self:ClearPresence()
+			self._T.presenceKey = targets.key
+			self._T.presenceAge = policy.OPS_PRESENCE_REFRESH_SECONDS
+		end
+		if (self._T.presenceRequestId or "") ~= "" then
+			self._T.presencePendingAge = (self._T.presencePendingAge or 0) + math.max(0, delta)
+			if self._T.presencePendingAge >= policy.OPS_PRESENCE_TIMEOUT_SECONDS + 2 then
+				self._T.presenceRequestId = ""
+				self._T.presenceAge = 0
+				ctx.ApplyPresence(nil, targets.key)
+			end
+			return
+		end
+		self._T.presenceAge = (self._T.presenceAge or 0) + math.max(0, delta)
+		if self._T.presenceAge < policy.OPS_PRESENCE_REFRESH_SECONDS then return end
+		local bridge = self:Bridge()
+		if bridge == nil then return end
+		self._T.presenceAge, self._T.presencePendingAge = 0, 0
+		self._T.presenceTargets = targets
+		self._T.presenceRequestId = self:SafeId("player-presence")
+		_GameRequestBridgeFeatureLogic:RequestOperatorPlayerPresence(bridge, self:Encode({ profiles = targets.profiles }), self._T.presenceRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPlayerPresence(UIPresentationEvent event)
+		-- Tracked replies are accepted only by the still-visible authorized visit that issued the query.
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorPlayerPresence"
+			or (self._T.presenceRequestId or "") == "" then return end
+		local ctx, targets = self.Context, self._T.presenceTargets
+		if ctx == nil or targets == nil or not ctx.ScreenEnabled() or not ctx.CanInspect() then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self._T.presenceRequestId then return end
+		self._T.presenceRequestId = ""
+		self._T.presenceAge = 0
+		local payload = envelope.ok and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
+		ctx.ApplyPresence(payload, targets.key)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -144,6 +206,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		-- Release lost read replies without clearing previews or resubmitting asset mutations.
 		local ctx = self.Context
 		if ctx == nil then return end
+		self:PollPresence(delta)
 		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
 		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId }
 		for key, id in pairs(reads) do

@@ -86,6 +86,7 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
 
     def test_fifth_refund_confirmation_uses_projected_entry_stage(self):
         self.h.load_class('SkillLoadoutUILogic', {'MasteryRefundConfirmation'})
+        self.h.load_class('SkillRulePresentationLogic')
         self.h.load_class('SkillProjectionDomainLogic', {'ProjectedSkillId','SameProjectedSkill','SameProjectedSkillAtLevels',
             'PreviewMasteryRefundStones','MasteryRefundAmountText','MasteryRefundPolicyText'})
         self.lua.execute('''

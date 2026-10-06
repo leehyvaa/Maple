@@ -367,7 +367,9 @@ export function buildCompetitive(warn, skillData, dungeonData) {
     if (!anchorPower) warn(`리그 ${r.tierId}: 상대 AI 기준을 계산할 활성 던전이 없습니다`);
     const key = 'league_tier.' + r.tierId.toLowerCase();
     if (!has(key)) { warn(`리그 ${r.tierId}: 등급 이름 ${key}가 로케일에 없어 화면에 ${r.tierId}가 그대로 보입니다`); problems.push(`문구 없음: ${key}`); }
-    const promote = Number(r.promoteDirectRank) ? `1~${r.promoteDirectRank}위 직행 승격` + (Number(r.playoffPromoteSlots) ? ` · ${r.playoffFromRank}~${r.playoffToRank}위 플레이오프(${lRules.PLAYOFF_MATCH_COUNT}경기 합산, ${r.playoffPromoteSlots}팀 승격)` : '') : '승격 없음(최상위)';
+    // PLAYOFF_ENABLED=0 empties every tier's playoff band in the game (LeagueCatalogLogic.ApplyPlayoffSwitch).
+    const playoffOn = Number(lRules.PLAYOFF_ENABLED) === 1 && Number(r.playoffPromoteSlots);
+    const promote = Number(r.promoteDirectRank) ? `1~${r.promoteDirectRank}위 직행 승격` + (playoffOn ? ` · ${r.playoffFromRank}~${r.playoffToRank}위 플레이오프(${lRules.PLAYOFF_MATCH_COUNT}경기 합산, ${r.playoffPromoteSlots}팀 승격)` : Number(r.playoffPromoteSlots) ? ' · 플레이오프 일시 중지' : '') : '승격 없음(최상위)';
     const relegate = r.hasRelegation === 'true' ? `${r.relegateFromRank}위 이하 강등` : '강등 없음';
     return {id: r.tierId, name: has(key) ? locale()[key] : r.tierId, order: Number(r.tierOrder), dungeonGrade: labels.dungeonGrade[r.dungeonGrade] || r.dungeonGrade,
       dungeons: gradeDungeons.map(d => d.name), anchorPower,

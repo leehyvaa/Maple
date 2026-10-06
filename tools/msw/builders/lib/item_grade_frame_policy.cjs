@@ -1,11 +1,12 @@
 "use strict";
 const U="MOD.Core.UITransformComponent",L="MOD.Core.LineGUIRendererComponent",PX="MOD.Core.PixelGUIRendererComponent";
-// Only inventory/picker/mail grids. The entire shop and all single-item displays are excluded.
+// Only inventory/picker/mail/reward-summary grids. The entire shop and all single-item displays are excluded.
 function isItemGridSlot(p){
   return /^\/ui\/ExpeditionMaintenanceUI\/.*(?:EquipmentGrid\/Template|EquipmentGrid\/EquipmentGridSlot\d+|GrowthItemScroll\/GrowthItemSlot\d+)$/.test(p)
     || /^\/ui\/ManualExplorationUI\/.*InventoryRoot\/ItemTemplate$/.test(p)
     || /^\/ui\/MagicEngravingUI\/.*(?:EquipmentGrid\/ItemTemplate|ScrollPickerPopup\/Window\/GridContainer\/Item\d+)$/.test(p)
-    || /^\/ui\/MailboxUI\/.*\/AttachmentItemTemplate$/.test(p);
+    || /^\/ui\/MailboxUI\/.*\/AttachmentItemTemplate$/.test(p)
+    || /^\/ui\/RewardSummaryUI\/.*ScrollViewport\/Content\/ItemTemplate$/.test(p);
 }
 function gradeFramePath(b,slot){return b.find(slot+"/MotionContent")?slot+"/MotionContent/GradeFrame":slot+"/GradeFrame";}
 function applyItemGradeFrames(b){

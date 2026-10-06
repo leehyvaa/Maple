@@ -421,6 +421,65 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string CurrencyIconRuid(string currencyKey)
+		-- Wallet icons use catalog art; paid crystals share the crystal art and World Coin uses its W logo.
+		if currencyKey == "world_coin" then
+			return _PresentationAssetCatalogLogic:GetRuid("UI.CURRENCY.WORLD_COIN")
+		end
+		local itemId = ""
+		if currencyKey == "dimension_crystal" or currencyKey == "paid_dimension_crystal" then
+			itemId = "dimension_crystal"
+		elseif currencyKey == "expedition_token" then
+			itemId = "expedition_token"
+		end
+		if itemId == "" then return "" end
+		return _GrowthItemCatalogLogic:ItemIconRuid(_GrowthItemCatalogLogic:GetSnapshot(), itemId) or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyCurrencyAmount(TextGUIRendererComponent label, string iconName, string currencyKey,
+		string amountText, boolean centered)
+		-- Draws the wallet icon in front of the amount. Without art or with no currency the
+		-- currency name is written instead. A centred label keeps the icon+number pair in the middle of its box.
+		local icon = isvalid(label.Entity.Parent) and label.Entity.Parent:GetChildByName(iconName) or nil
+		local ruid = ""
+		if (currencyKey or "") ~= "" then ruid = self:CurrencyIconRuid(currencyKey) end
+		local padding = label.Padding
+		if not isvalid(icon) or ruid == "" then
+			if isvalid(icon) then icon.Enable = false end
+			label.Padding = RectOffset(0, padding.right, padding.top, padding.bottom)
+			label.Text = (currencyKey or "") ~= "" and (self:CurrencyCopy(currencyKey) .. " " .. amountText) or amountText
+			return false
+		end
+		local iconTransform = icon.UITransformComponent
+		local reserve = math.floor(iconTransform.RectSize.x + 8)
+		local displayedAmount = currencyKey == "world_coin" and (self:CurrencyCopy(currencyKey) .. " " .. amountText) or amountText
+		-- The preferred width counts the padding in force when it is measured, so measure before re-padding.
+		local width = label:GetPreferredWidth(displayedAmount) - padding.left - padding.right
+		icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		icon.Enable = true
+		label.Padding = RectOffset(reserve, padding.right, padding.top, padding.bottom)
+		label.Text = displayedAmount
+		if centered then
+			local textTransform = label.Entity.UITransformComponent
+			local area = textTransform.RectSize.x - reserve - padding.right
+			if width <= 0 or width > area then width = math.min(area, #displayedAmount * label.FontSize * 0.6) end
+			iconTransform.anchoredPosition = Vector2(textTransform.anchoredPosition.x + (area - width) / 2,
+				iconTransform.anchoredPosition.y)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCurrencyIcon(TextGUIRendererComponent label, string iconName)
+		-- Status copy (sold out, coming soon) takes the whole label without a wallet icon.
+		local icon = isvalid(label.Entity.Parent) and label.Entity.Parent:GetChildByName(iconName) or nil
+		if isvalid(icon) then icon.Enable = false end
+		local padding = label.Padding
+		label.Padding = RectOffset(0, padding.right, padding.top, padding.bottom)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open()
 		_StarterWeaponUILogic:InstallSnapshot(self.Snapshot)
 		-- Opens the owning client UI surface.
@@ -613,6 +672,10 @@ script ShopUILogic extends Logic
 			_RandomConsumablePresentationLogic:NotifyFailure(product.policyBlockCode, self.Snapshot)
 			return
 		end
+		-- Real-money crystal purchases (world coin) are closed until the payment flow is verified live.
+		if product.currencyKey == "world_coin" and _LaunchFeatureGateLogic:BlockWithNotice("CRYSTAL_PAYMENT") then
+			return
+		end
 		self.SelectedProductId = product.productId
 		self.SelectedQuantity = 1
 		if isvalid(self.ConfirmPopup) then
@@ -773,27 +836,41 @@ script ShopUILogic extends Logic
 				- (self.Snapshot.serverNowUtcMs or 0)) / 86400000))
 			self.ConfirmOwned.Text = _PresentationCopyCatalogLogic:Text("ui.shop.monthly_remaining") .. tostring(remainingDays)
 		end
+		local ownedPrefix = _PresentationCopyCatalogLogic:Text("ui.shop.047")
 		if isvalid(self.ConfirmPayBalance) then
 			self.ConfirmPayBalance.Entity.Enable = not isWorldShop
-			self.ConfirmPayBalance.Text = self:CurrencyCopy(product.currencyKey)
-				.. " " .. tostring(self:PayBalance(product)) .. " → "
-				.. tostring(self:PayBalance(product) - totalPrice)
+			if isWorldShop then
+				self:ClearCurrencyIcon(self.ConfirmPayBalance, "PayBalanceIcon")
+			else
+				self:ApplyCurrencyAmount(self.ConfirmPayBalance, "PayBalanceIcon", product.currencyKey,
+					ownedPrefix .. tostring(self:PayBalance(product)) .. " → "
+					.. tostring(self:PayBalance(product) - totalPrice), false)
+			end
 		end
-		self.ConfirmPrice.Text = product.purchaseAvailable == false
-			and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
-			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice))
+		-- Bulk orders keep the unit price beside the total so the stepper's effect stays readable.
+		local priceAmount = tostring(totalPrice)
+		if self.SelectedQuantity > 1 then
+			priceAmount = priceAmount .. "  (" .. tostring(product.price or 0) .. " × " .. tostring(self.SelectedQuantity) .. ")"
+		end
+		if product.purchaseAvailable == false then
+			self:ClearCurrencyIcon(self.ConfirmPrice, "PriceIcon")
+			self.ConfirmPrice.Text = _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
+		else
+			self:ApplyCurrencyAmount(self.ConfirmPrice, "PriceIcon", product.currencyKey, priceAmount, false)
+		end
 		self.ConfirmPrompt.Text = _PresentationCopyCatalogLogic:Text(product.purchaseAvailable == false
 			and "ui.shop.monthly_pending" or "ui.shop.044")
 			if product.grantKind == "STARTER" then
 				self.ConfirmOwned.Text = _PresentationCopyCatalogLogic:Text(product.accountPurchased
 					and "ui.shop.starter.owned_purchased" or "ui.shop.starter.owned_available")
-				self.ConfirmPrice.Text = self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice)
+				self:ApplyCurrencyAmount(self.ConfirmPrice, "PriceIcon", product.currencyKey, priceAmount, false)
 				self.ConfirmPrompt.Text = product.accountPurchased and _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_purchased")
 					or (product.purchaseAvailable == false and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
 						or _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_available"))
 		end
 		self:ApplyConfirmIcon(product)
 		if (product.policyBlockCode or "") ~= "" then
+			self:ClearCurrencyIcon(self.ConfirmPrice, "PriceIcon")
 			self.ConfirmPrice.Text = _PresentationCopyCatalogLogic:Text("ui.scout.purchase_blocked")
 			self.ConfirmPrompt.Text = self:ErrorMessage(product.policyBlockCode)
 		end
@@ -826,10 +903,17 @@ script ShopUILogic extends Logic
 			.. " owned=" .. tostring(self:OwnedAmount(product))
 			.. " pay=" .. tostring(self:PayBalance(product))
 			.. " currency=" .. tostring(product.currencyKey or "")
-			.. " stepper=" .. tostring(not isWorldShop))
+			.. " stepper=" .. tostring(not isWorldShop)
+			.. " priceIcon=" .. tostring(isvalid(self.ConfirmPrice.Entity.Parent:GetChildByName("PriceIcon"))
+				and self.ConfirmPrice.Entity.Parent:GetChildByName("PriceIcon").Enable)
+			.. " price=" .. tostring(self.ConfirmPrice.Text)
+			.. " payText=" .. tostring(isvalid(self.ConfirmPayBalance) and self.ConfirmPayBalance.Text or ""))
 		if retry then
 			self.ConfirmPrompt.Text = _PresentationCopyCatalogLogic:Text("ui.shop.005")
-			if isvalid(self.ConfirmPayBalance) then self.ConfirmPayBalance.Text = self:CurrencyCopy(product.currencyKey) .. " " .. tostring(self:PayBalance(product)) end
+			if isvalid(self.ConfirmPayBalance) and not isWorldShop then
+				self:ApplyCurrencyAmount(self.ConfirmPayBalance, "PayBalanceIcon", product.currencyKey,
+					ownedPrefix .. tostring(self:PayBalance(product)), false)
+			end
 		end
 	end
 
@@ -929,6 +1013,10 @@ script ShopUILogic extends Logic
 		local quantity = math.max(1, math.min(maximum, self.SelectedQuantity))
 		self.SelectedQuantity = quantity
 		if product.currencyKey == "world_coin" then
+			if _LaunchFeatureGateLogic:BlockWithNotice("CRYSTAL_PAYMENT") then
+				self:CloseConfirmPopup()
+				return
+			end
 			self.StatusText.Text = self:ProductCopy(product, "name")
 			log("DE-WORLDSHOP PROMPT product=" .. tostring(product.productId))
 			self:CloseConfirmPopup()
@@ -937,10 +1025,8 @@ script ShopUILogic extends Logic
 			return
 		end
 		self.PurchaseInFlight = true
-		self.StatusText.Text = self:ProductCopy(product, "name")
-			.. " "
-			.. tostring(quantity)
-			.. _PresentationCopyCatalogLogic:Text("ui.shop.008")
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Format("ui.shop.008",
+			{ self:ProductCopy(product, "name"), quantity })
 		self:CloseConfirmPopup()
 		self:Render()
 		log("DE-SHOP ORDER_REQUEST product=" .. product.productId .. " quantity=" .. tostring(quantity))
@@ -961,7 +1047,7 @@ script ShopUILogic extends Logic
 			local walletKey = string.sub(code, #prefix + 1)
 			for _, row in ipairs(self.Snapshot.balanceRows or {}) do
 				if row.walletKey == walletKey then
-					return self:CurrencyCopy(row.walletKey) .. _PresentationCopyCatalogLogic:Text("ui.shop.009")
+					return _PresentationCopyCatalogLogic:Format("ui.shop.009", { self:CurrencyCopy(row.walletKey) })
 				end
 			end
 		end
@@ -1138,11 +1224,20 @@ script ShopUILogic extends Logic
 				.. _PresentationCopyCatalogLogic:Text("ui.shop.023")
 				.. self:ProductCopy(product, "grant")
 		end
-		priceText.Text = product.purchaseAvailable == false
-			and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
-			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(product.price))
 		if (product.policyBlockCode or "") ~= "" then
+			self:ClearCurrencyIcon(priceText, "CurrencyIcon")
 			priceText.Text = _PresentationCopyCatalogLogic:Text("ui.scout.purchase_blocked")
+		elseif product.purchaseAvailable == false then
+			self:ClearCurrencyIcon(priceText, "CurrencyIcon")
+			priceText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
+		else
+			local iconShown = self:ApplyCurrencyAmount(priceText, "CurrencyIcon", product.currencyKey,
+				tostring(product.price), true)
+			if slot == 1 then
+				log("DE-SHOP PRICE_ICON slot=1 product=" .. tostring(product.productId)
+					.. " currency=" .. tostring(product.currencyKey or "") .. " icon=" .. tostring(iconShown)
+					.. " text=" .. tostring(priceText.Text))
+			end
 		end
 		if isvalid(button.Entity.TextGUIRendererComponent) then
 			button.Entity.TextGUIRendererComponent.Text = ""

@@ -10,6 +10,50 @@ from shared_boss_runtime_persistence_regression import boot
 
 
 class SharedBossPreparation(unittest.TestCase):
+    def test_transport_ready_uses_owned_ingress_and_revalidates_run_after_queue(self):
+        h = create_harness()
+        h.load_class('GameRequestBridgeExplorationLogic', {'RequestSharedBossReplayReady'})
+        h.load_class('GameRequestBridgeSupportLogic', {'IsCallerBridge', 'IsRequestEnvelope'})
+        h.load_class('PlayerRunStateComponent', {'MarkSharedBossReplayReady'})
+        h.lua.execute('''
+            local ready=_PlayerRunStateComponent
+            local party={sharedBossReplayInstanceId='boss',sharedBossReplayCombatId=2,sharedBossReplayReady=false}
+            local data={run={manual={playerPartyId='P01',parties={P01=party}}}}
+            ready.GetEphemeralRuntimeData=function(_,runId)return runId=='run' and data or nil end
+            local owner={PlayerComponent={UserId='owner'}}
+            local bridge={Entity=owner}
+            owner.GetComponent=function(_,key)
+                if key=='script.GameRequestBridgeComponent' then return bridge end
+                if key=='script.PlayerRunStateComponent' then return ready end
+            end
+            _UserService={GetUserEntityByUserId=function(_,id)return id=='owner' and owner or nil end}
+            local admitted,authorized=true,true
+            local queued,count=nil,0
+            local support=_GameRequestBridgeSupportLogic
+            support.RunRequest=function(_,candidate,userId,name,invoke)
+                assert(candidate==bridge and userId=='owner' and name=='RequestSharedBossReplayReady')
+                if admitted then count=count+1;queued=invoke end
+            end
+            support.AuthorizeRead=function(_,candidate,userId)assert(userId=='owner');return authorized and 'OK' or 'LOAD_NOT_READY' end
+            local rpc=_GameRequestBridgeExplorationLogic
+            senderUserId='foreign';rpc:RequestSharedBossReplayReady(bridge,'run','boss',2)
+            senderUserId='owner';rpc:RequestSharedBossReplayReady(nil,'run','boss',2)
+            rpc:RequestSharedBossReplayReady(bridge,string.rep('x',16385),'boss',2)
+            rpc:RequestSharedBossReplayReady(bridge,'run','boss',2.5)
+            rpc:RequestSharedBossReplayReady(bridge,'run','boss',0)
+            assert(count==0 and not party.sharedBossReplayReady)
+            admitted=false;rpc:RequestSharedBossReplayReady(bridge,'run','boss',2)
+            assert(count==0 and not party.sharedBossReplayReady)
+            admitted=true;rpc:RequestSharedBossReplayReady(bridge,'run','boss',2)
+            assert(count==1 and not party.sharedBossReplayReady)
+            party.sharedBossReplayCombatId=3;senderUserId='foreign';queued()
+            assert(not party.sharedBossReplayReady,'queued prior round changed a new fight')
+            party.sharedBossReplayCombatId=2;authorized=false;queued()
+            assert(not party.sharedBossReplayReady,'unhydrated account released transport')
+            authorized=true;queued();assert(party.sharedBossReplayReady)
+            queued();assert(party.sharedBossReplayReady,'duplicate readiness must remain idempotent')
+        ''')
+
     def test_late_live_replay_clock_starts_at_captured_tick(self):
         h = create_harness()
         h.load_class('CombatReplayDirectorLogic',{'StartReplay','BeginReplayAfterIntro'})
@@ -68,20 +112,48 @@ class SharedBossPreparation(unittest.TestCase):
             assert(not drag:IsReservedCell(37) and drag:IsReservedCell(29),'false fell back to ordinary enemy half')
             local deliveries=0
             _UIPresentationEventBusLogic={Replay=function(self,action,json) assert(action=='CHUNK');deliveries=deliveries+1 end}
-            _CombatReplayDirectorLogic={ReplayData={streamMode='LIVE',runId='run',bossInstanceId='boss'}}
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss'} end
+            _CombatReplayDirectorLogic={ReplayData={streamMode='LIVE',runId='run',bossInstanceId='boss',combatId=2}}
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=2} end
             local receiver=_PlayerRunStateComponent
             receiver:ReceiveSharedBossReplay('other-run','chunk')
             assert(deliveries==0)
-            _HttpService.JSONDecode=function() return {bossInstanceId='other-boss'} end
+            _HttpService.JSONDecode=function() return {bossInstanceId='other-boss',combatId=2} end
             receiver:ReceiveSharedBossReplay('run','chunk')
             assert(deliveries==0)
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss'} end
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=1} end
+            receiver:ReceiveSharedBossReplay('run','chunk')
+            assert(deliveries==0,'prior combat round reached the current replay event bus')
+            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=2} end
             receiver:ReceiveSharedBossReplay('run','chunk')
             assert(deliveries==1)
             _CombatReplayDirectorLogic.ReplayData.streamMode=nil
             receiver:ReceiveSharedBossReplay('run','chunk')
             assert(deliveries==1,'preparation accepted a live fight update')
+        ''')
+
+    def test_stale_terminal_chunk_cannot_stage_victory_before_replay_rejects_it(self):
+        h = create_harness()
+        h.load_class('ExpeditionCombatSessionOrchestratorLogic',{'HandleReplayPresentationEvent'})
+        h.load_class('CombatReplayDirectorLogic',{'AppendReplayCues'})
+        h.lua.execute('''
+            local staged=0
+            local payload={combatId=1,terminal=true,cues={{type='END',sequence=1,winner='PARTY'}},victory={rows={{}}}}
+            local director=_CombatReplayDirectorLogic
+            director.ReplayData={combatId=2,cues={}}
+            director.CombatStarted=false
+            local orchestrator=_ExpeditionCombatSessionOrchestratorLogic
+            orchestrator.GetContext=function() return {} end
+            _HttpService.JSONDecode=function() return payload end
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return payload end}
+            _BossVictoryOverlayLogic={StageVictory=function() staged=staged+1 end}
+            local event={Topic='REPLAY',Action='CHUNK',PayloadJson='fixture'}
+            orchestrator:HandleReplayPresentationEvent('default',event)
+            assert(staged==0,'rejected old combat still staged a victory overlay')
+            assert(#director.ReplayData.cues==0 and director.ReplayData.terminal~=true)
+            payload.combatId=2
+            orchestrator:HandleReplayPresentationEvent('default',event)
+            assert(staged==1 and #director.ReplayData.cues==1 and director.ReplayData.terminal==true,
+                'matching terminal chunk lost its replay or victory recap')
         ''')
 
     def test_start_command_accepts_right_slot_and_rejects_boss_cell(self):
@@ -126,6 +198,9 @@ class SharedBossPreparation(unittest.TestCase):
                 if u.partyId=='P01' then index=index+1;assert(u.cell==cells[index]) end
             end
             assert(index==3 and p.sharedBossReplayReady==false)
+            for i,snapshot in ipairs(p.snapshots) do
+                assert(p.lastPlacementByCharacterId[snapshot.characterId]==cells[i])
+            end
         ''')
 
     def test_first_entry_and_late_entry_wait_without_authority_mutation(self):

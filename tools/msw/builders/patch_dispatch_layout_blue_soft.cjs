@@ -46,10 +46,10 @@ const I = `${D}/DungeonInfo`;
 move(I, [485, 0], [450, 600]);
 move(`${I}/Title`, [0, 262], [420, 40]);
 move(`${I}/Boss`, [0, 178]);
-move(`${I}/BossName`, [0, 104]);
-const monsterRows = [56, -4, -64], monsterCols = [-156, -52, 52, 156];
+b.patch(`${I}/BossName`, { enable: false });
+const monsterRows = [16, -40, -96], monsterCols = [-156, -52, 52, 156];
 for (let i = 1; i <= 12; i++) move(`${I}/Monster${i}`, [monsterCols[(i - 1) % 4], monsterRows[Math.floor((i - 1) / 4)]]);
-move(`${I}/Description`, [0, -142], [414, 76]);
+move(`${I}/Description`, [0, -170], [414, 76]);
 b.patchComponent(`${I}/Description`, T, { FontSize: 20, MaxSize: 20, MinSize: 14, BestFit: true });
 move(`${I}/EditDifficultyButton`, [0, -248], [300, 76]);
 

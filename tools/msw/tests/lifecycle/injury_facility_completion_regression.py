@@ -40,7 +40,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
                                          "SpendStackablesOnce", "AddStackablesOnce"},
             "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
                 "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
-            "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale", "GetLifecycleRule", "GetMaxPromotion", "CopyValue"},
+            "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale", "GetLifecycleRule", "GetMaxPromotion", "GetLevelCap", "CopyValue"},
             "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
                 "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
             "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
@@ -92,6 +92,8 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
         generation.IsReady = True
         catalog_data = {
             "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+            "PromotionProgressionData": dataset("PromotionProgressionData.csv"),
+            "DataSetManifestData": dataset("DataSetManifestData.csv"),
             "MonsterSkillData": dataset("MonsterSkillData.csv"),
             "MonsterFullData": dataset("MonsterFullData.csv"),
             "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),

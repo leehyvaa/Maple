@@ -17,6 +17,7 @@ class CombatOutcomeRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
+        self.h.load_class('BossVictoryOverlayLogic', {'HasStaged', 'StageVictory'})
         def normalize(text):
             # Mirrors PresentationCopyCatalogLogic:NormalizeText — whitespace-sensitive
             # Locale*Data cells keep literal CSV transport quotes that the client strips.
@@ -92,14 +93,29 @@ class CombatOutcomeRegression(unittest.TestCase):
         self.run_lua('''
             p.Units.boss={boss=true}
             p:BeginOutro({winner='PARTY'})
-            assert(p.OutroRemaining==0.6 and finished==0 and sounds==1)
+            local seconds=_UIPresentationRuleCatalogLogic:GetNumber('BOSS_VICTORY_OUTRO_SECONDS')
+            assert(p.OutroRemaining==seconds and finished==0 and sounds==1)
             _CombatReplayDirectorLogic.IsPaused=true
             p:OnUpdate(2); assert(finished==0)
             _CombatReplayDirectorLogic.IsPaused=false
             _CombatReplayDirectorLogic.Speed=4
-            p:OnUpdate(0.2); assert(finished==0)
-            p:OnUpdate(0.21); assert(finished==1)
+            -- Outro playback is deliberately capped at 1.5x even when the replay runs at 4x.
+            p:OnUpdate(seconds/1.5-0.01); assert(finished==0)
+            p:OnUpdate(0.02); assert(finished==1)
             p:FinishOutro(); p:BeginOutro({winner='PARTY'}); assert(finished==1 and sounds==1)
+        ''')
+
+    def test_staged_boss_recap_owns_fanfare_without_skipping_outro(self):
+        self.run_lua('''
+            _UtilLogic.ElapsedSeconds=10
+            _BossVictoryOverlayLogic:StageVictory({bossInstanceId='boss',rows={{partyId='P01'}}})
+            p.Units.boss={boss=true}
+            p:BeginOutro({winner='PARTY'})
+            local seconds=_UIPresentationRuleCatalogLogic:GetNumber('BOSS_VICTORY_OUTRO_SECONDS')
+            assert(p.OutroRemaining==seconds and finished==0 and sounds==0,
+                'staged recap duplicated fanfare or bypassed closing')
+            p:OnUpdate(seconds+0.01)
+            assert(finished==1 and sounds==0)
         ''')
 
     def test_skip_omits_sound_and_wait(self):

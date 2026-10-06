@@ -9,13 +9,17 @@ script HelpOverlayLogic extends Logic
 	property table Screens = nil
 	property table Handlers = {}
 	property string OpenScreen = ""
+	property string OpenKey = ""
+	property string LastCloseReason = ""
+	property string IntroCardKey = ""
 	property number PollElapsed = 0
-	property table Steps = {}
-	property integer StepIndex = 0
+	property table Shown = {}
+	property integer MaxCallouts = 8
+	property integer ShadeTiles = 48
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Loads per-screen help data and wires the shared help button and the tap-to-advance film.
+		-- Loads per-screen help data and wires the shared help button and the tap-to-close film.
 		self.Screens = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
 		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
@@ -24,7 +28,17 @@ script HelpOverlayLogic extends Logic
 			self.Handlers.help = self.HelpButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Toggle() end)
 		end
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
-			self.Handlers.dim = self.DimButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Advance() end)
+			self.Handlers.dim = self.DimButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Close("TAP") end)
+		end
+		-- Draw order: tap catcher, film tiles, callouts, close hint (the builder appends the newer parts last).
+		if isvalid(self.OverlayRoot) then
+			local dim = self.OverlayRoot:GetChildByName("Dim")
+			local shade = self.OverlayRoot:GetChildByName("Shade")
+			if isvalid(dim) then _UILogic:SetSiblingIndex(dim.UITransformComponent, 0) end
+			if isvalid(shade) then _UILogic:SetSiblingIndex(shade.UITransformComponent, 1) end
+			if self.CloseHint ~= nil and isvalid(self.CloseHint.Entity) then
+				_UILogic:SetSiblingIndex(self.CloseHint.Entity.UITransformComponent, 1000000)
+			end
 		end
 		if self.Screens == nil then log_error("DE-HELP OVERLAY_CATALOG_INVALID") else log("DE-HELP OVERLAY_READY") end
 	end
@@ -53,86 +67,94 @@ script HelpOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Toggle()
 		-- The shared button and a screen's own help button both toggle the same overlay.
-		if self.OpenScreen ~= "" then self:Close() else self:Open() end
+		if self.OpenScreen ~= "" then self:Close("TAP") else self:Open() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		-- Darkens the current screen and walks its visible features one at a time (2026-10-03: stepped
-		-- guide instead of every callout at once). Each tap moves the highlight and text to the next step.
-		local screenKey = _UIScreenStateLogic.CurrentScreen or ""
-		local screen = self.Screens ~= nil and self.Screens[screenKey] or nil
-		if screen == nil or #screen.callouts == 0 or not isvalid(self.OverlayRoot) then return end
-		if not _OnboardingPresentationGateLogic:IsScreenSettled() or _OnboardingPresentationGateLogic:IsIntroOpen() then return end
+		-- The "?" replays the current screen's explanation (the same film its first-entry tutorial showed).
+		self:OpenHelp(_UIScreenStateLogic.CurrentScreen or "", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OpenHelp(string helpKey, boolean fromIntro)
+		-- Darkens the screen and explains every visible feature at once (2026-10-05: no stepping, no cards).
+		-- helpKey names a HelpOverlayData screen; node tutorials use "MANUAL_DUNGEON:NODE_*" keys.
+		-- fromIntro is the first-entry tutorial opening the film itself, so its own open state does not block.
+		local screen = self.Screens ~= nil and self.Screens[helpKey or ""] or nil
+		if screen == nil or #screen.callouts == 0 or not isvalid(self.OverlayRoot) or self.OpenScreen ~= "" then return false end
+		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return false end
+		if not fromIntro and _OnboardingPresentationGateLogic:IsIntroOpen() then return false end
+		local shown = {}
+		for _, callout in ipairs(screen.callouts) do
+			if #shown < self.MaxCallouts and self:TargetRect(callout.targetPath) ~= nil then table.insert(shown, callout) end
+		end
+		if #shown == 0 then return false end
 		self.OverlayRoot.Enable = true
 		-- Nested stretch roots can stay at their authored 100x100; size the film to the real screen first.
 		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then _UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64) end
-		-- Only features shown right now become steps (e.g. the member list waits for the second dispatch step).
-		local steps = {}
-		for _, callout in ipairs(screen.callouts) do
-			if self:TargetRect(callout.targetPath) ~= nil then table.insert(steps, callout) end
-		end
-		if #steps == 0 then
-			self.OverlayRoot.Enable = false
-			return
-		end
-		self.OpenScreen = screenKey
+		self.OpenScreen = _UIScreenStateLogic.CurrentScreen or ""
+		self.OpenKey = helpKey
+		self.LastCloseReason = ""
+		self.Shown = shown
 		_OnboardingPresentationGateLogic.HelpOpen = true
-		self.Steps = steps
-		self.StepIndex = 1
-		self:ShowStep()
+		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.close_hint")
+		local laid = self:LayoutCallouts(shown)
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then self.HelpButton.Entity.Enable = false end
 		-- Alpha-only reveal: scaling the film would expose the screen edges while it grows.
 		_UIPresentationMotionLogic:Play(self.OverlayRoot, "FADE_IN")
-		log("DE-HELP OVERLAY_OPEN screen=" .. screenKey .. " steps=" .. tostring(#steps))
+		log("DE-HELP OVERLAY_OPEN key=" .. helpKey .. " screen=" .. self.OpenScreen .. " callouts=" .. tostring(laid)
+			.. " intro=" .. tostring(fromIntro))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Advance()
-		-- A tap on the film shows the next step; the tap on the last step closes the guide.
-		if self.OpenScreen == "" then return end
-		if self.StepIndex >= #self.Steps then
-			self:Close()
-			return
-		end
-		self.StepIndex += 1
-		self:ShowStep()
-		log("DE-HELP OVERLAY_STEP screen=" .. self.OpenScreen .. " step=" .. tostring(self.StepIndex) .. "/" .. tostring(#self.Steps))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ShowStep()
-		-- Frames the current step's feature and fills the card's text, page count and next/close cue.
-		local callout = self.Steps[self.StepIndex]
-		if callout == nil then return end
-		local last = self.StepIndex >= #self.Steps
-		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text(last and "ui.p2.common.help.close_hint" or "ui.p2.common.help.next_hint")
-		self:LayoutCallouts({ callout })
-		local slot = self.OverlayRoot:GetChildByName("Callout1")
-		local label = isvalid(slot) and slot:GetChildByName("Label") or nil
-		local page = isvalid(label) and label:GetChildByName("Page") or nil
-		if isvalid(page) then page.TextGUIRendererComponent.Text = tostring(self.StepIndex) .. " / " .. tostring(#self.Steps) end
-		local cue = isvalid(label) and label:GetChildByName("Next") or nil
-		if isvalid(cue) then
-			cue.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(last and "ui.p2.common.help.done" or "ui.p2.common.help.next")
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Close()
-		-- Removes the film; the screen underneath keeps every selection it had.
+	method void Close(string reason)
+		-- Removes the film; the screen underneath keeps every selection it had. TAP means the player read it.
 		if self.OpenScreen == "" then return end
 		self.OpenScreen = ""
+		self.OpenKey = ""
+		self.LastCloseReason = reason or ""
 		_OnboardingPresentationGateLogic.HelpOpen = false
-		self.Steps = {}
-		self.StepIndex = 0
+		self.Shown = {}
 		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
+		local introKey = self.IntroCardKey
+		self.IntroCardKey = ""
+		if introKey ~= "" then _FeatureIntroCardLogic:FinishCard(introKey, self.LastCloseReason == "TAP") end
+		log("DE-HELP OVERLAY_CLOSE reason=" .. self.LastCloseReason .. " intro=" .. introKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPendingIntro(number delta)
+		-- First visit of a screen (or first arrival at a node kind): shows that card's film once. A film whose
+		-- features stay hidden for 3s of settled screen is skipped for the session so nothing waits on it.
+		if self.OpenScreen ~= "" or not _UITransitionStatusLogic:IsIdle() then return end
+		local cardKey = _FeatureIntroCardLogic:PendingCardKey()
+		if cardKey == "" then
+			self._T.introWait = nil
+			return
+		end
+		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return end
+		if self:OpenHelp(_FeatureIntroCardLogic:HelpKeyOf(cardKey), true) then
+			self.IntroCardKey = cardKey
+			self._T.introWait = nil
+			_FeatureIntroCardLogic:MarkOpened(cardKey)
+			return
+		end
+		local wait = self._T.introWait
+		if wait == nil or wait.key ~= cardKey then wait = { key = cardKey, elapsed = 0 } end
+		wait.elapsed += delta
+		self._T.introWait = wait
+		if wait.elapsed >= 3 then
+			self._T.introWait = nil
+			_FeatureIntroCardLogic:SkipForSession(cardKey)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method table TargetRect(string targetPath)
-		-- One step may frame several entities ("/ui/a|/ui/b"): the rect spans every visible one.
+		-- One callout may frame several entities ("/ui/a|/ui/b"): the rect spans every visible one.
 		local union = nil
 		for path in string.gmatch(targetPath or "", "[^|]+") do
 			local entity = _EntityService:GetEntityByPath(path)
@@ -228,66 +250,277 @@ script HelpOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer LayoutCallouts(table callouts)
-		-- Frames every visible target, then places each label where it covers the fewest other features.
+		-- Cuts every visible target out of the film, then writes each title/body beside its hole with an arrow.
 		local size = self:SpaceSize(self.OverlayRoot)
 		local halfW, halfH = size.x / 2, size.y / 2
-		local padding, border, gap, margin = 10, 6, 18, 12
-		local targets = {}
+		local padding, margin = 10, 16
+		local holes = {}
 		for _, callout in ipairs(callouts) do
-			-- Six callout slots exist; later rows are skipped (no `break`, see Maker loop quirk).
-			local rect = #targets < 6 and self:TargetRect(callout.targetPath) or nil
+			local rect = self:TargetRect(callout.targetPath)
 			if rect ~= nil and halfW > 0 then
-				rect.minX = math.max(-halfW + margin, rect.minX - padding)
-				rect.maxX = math.min(halfW - margin, rect.maxX + padding)
-				rect.minY = math.max(-halfH + margin, rect.minY - padding)
-				rect.maxY = math.min(halfH - margin, rect.maxY + padding)
-				if rect.maxX > rect.minX and rect.maxY > rect.minY then
-					table.insert(targets, { rect = rect, callout = callout })
-				end
+				rect.minX = math.max(-halfW + 4, rect.minX - padding)
+				rect.maxX = math.min(halfW - 4, rect.maxX + padding)
+				rect.minY = math.max(-halfH + 4, rect.minY - padding)
+				rect.maxY = math.min(halfH - 4, rect.maxY + padding)
+				if rect.maxX > rect.minX and rect.maxY > rect.minY then table.insert(holes, { rect = rect, callout = callout }) end
 			end
 		end
-		local placed = {}
-		for index = 1, 6 do
+		local rects = {}
+		for _, hole in ipairs(holes) do table.insert(rects, hole.rect) end
+		-- The close hint text (bottom-center, 40 tall at y=34) is kept clear by 12px; sized to the text so a
+		-- label can still sit beside it (dungeon select's depart button leaves no other room).
+		local hintHalf = 200
+		if self.CloseHint ~= nil and self.CloseHint.Text ~= "" and self.CloseHint.GetPreferredWidth ~= nil then
+			hintHalf = self.CloseHint:GetPreferredWidth(self.CloseHint.Text) / 2
+		end
+		local placed = { { minX = -hintHalf, maxX = hintHalf, minY = -halfH + 14, maxY = -halfH + 54, gap = 12 } }
+		-- Copy written inside its own (large) feature gets a strip of film behind it so it stays readable.
+		local bands = {}
+		for index = 1, self.MaxCallouts do
 			local slot = self.OverlayRoot:GetChildByName("Callout" .. tostring(index))
-			local entry = targets[index]
+			local entry = holes[index]
 			if isvalid(slot) then slot.Enable = entry ~= nil end
 			if isvalid(slot) and entry ~= nil then
-				local rect = entry.rect
-				local cx, cy = (rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2
-				local w, h = rect.maxX - rect.minX, rect.maxY - rect.minY
-				self:SetRect(slot:GetChildByName("Top"), cx, rect.maxY, w, border)
-				self:SetRect(slot:GetChildByName("Bottom"), cx, rect.minY, w, border)
-				self:SetRect(slot:GetChildByName("Left"), rect.minX, cy, border, h)
-				self:SetRect(slot:GetChildByName("Right"), rect.maxX, cy, border, h)
-				local label = slot:GetChildByName("Label")
-				local labelSize = label.UITransformComponent.RectSize
-				local lw, lh = labelSize.x / 2, labelSize.y / 2
-				local candidates = {
-					Vector2(cx, rect.minY - gap - lh), Vector2(cx, rect.maxY + gap + lh),
-					Vector2(rect.maxX + gap + lw, cy), Vector2(rect.minX - gap - lw, cy), Vector2(cx, cy) }
-				local best, bestCost = nil, -1
-				for _, candidate in ipairs(candidates) do
-					local x = math.max(-halfW + margin + lw, math.min(halfW - margin - lw, candidate.x))
-					local y = math.max(-halfH + margin + lh, math.min(halfH - margin - lh, candidate.y))
-					local box = { minX = x - lw, maxX = x + lw, minY = y - lh, maxY = y + lh }
-					local cost = 0
-					for _, other in ipairs(targets) do cost += self:OverlapArea(box, other.rect) end
-					for _, other in ipairs(placed) do cost += self:OverlapArea(box, other) * 2 end
-					-- Strict `<` keeps the earliest (preferred: below, above, right, left) of equal-cost spots.
-					if best == nil or cost < bestCost then best, bestCost = box, cost end
+				self:FrameHole(slot, entry.rect)
+				local box = self:PlaceLabel(slot, entry.callout, entry.rect, rects, placed, halfW, halfH, margin)
+				table.insert(placed, box)
+				if box.inside == true then
+					local band = self:Inflate(box, 14)
+					band.minX, band.maxX = math.max(band.minX, entry.rect.minX), math.min(band.maxX, entry.rect.maxX)
+					band.minY, band.maxY = math.max(band.minY, entry.rect.minY), math.min(band.maxY, entry.rect.maxY)
+					table.insert(bands, band)
 				end
-				table.insert(placed, best)
-				label.UITransformComponent.anchoredPosition = Vector2((best.minX + best.maxX) / 2, (best.minY + best.maxY) / 2)
-				label:GetChildByName("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(entry.callout.titleKey)
-				label:GetChildByName("Body").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(entry.callout.bodyKey)
+				self:PlaceArrow(slot, box, entry.rect)
 			end
 		end
-		return #targets
+		self:BuildShade(rects, bands, halfW, halfH)
+		return #holes
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BuildShade(table holes, table bands, number halfW, number halfH)
+		-- Tiles the film around the holes: each horizontal band between hole edges is filled where no hole
+		-- covers it, and identical runs in consecutive bands merge into one tile. `bands` are extra film
+		-- strips inside a hole, behind copy written over its own feature.
+		local shade = self.OverlayRoot:GetChildByName("Shade")
+		if not isvalid(shade) then return end
+		local ys = { -halfH, halfH }
+		for _, hole in ipairs(holes) do
+			table.insert(ys, hole.minY)
+			table.insert(ys, hole.maxY)
+		end
+		table.sort(ys)
+		local tiles = {}
+		local open = {}
+		for index = 1, #ys - 1 do
+			local y0, y1 = ys[index], ys[index + 1]
+			if y1 - y0 > 0.5 then
+				local mid = (y0 + y1) / 2
+				local covered = {}
+				for _, hole in ipairs(holes) do
+					if hole.minY < mid and hole.maxY > mid then table.insert(covered, { hole.minX, hole.maxX }) end
+				end
+				table.sort(covered, function(a, b) return a[1] < b[1] end)
+				local runs = {}
+				local cursor = -halfW
+				for _, span in ipairs(covered) do
+					if span[1] > cursor then table.insert(runs, { cursor, span[1] }) end
+					cursor = math.max(cursor, span[2])
+				end
+				if cursor < halfW then table.insert(runs, { cursor, halfW }) end
+				local nextOpen = {}
+				for _, run in ipairs(runs) do
+					local key = string.format("%.1f:%.1f", run[1], run[2])
+					local tile = open[key]
+					if tile ~= nil and math.abs(tile.maxY - y0) < 0.6 then
+						tile.maxY = y1
+					else
+						tile = { minX = run[1], maxX = run[2], minY = y0, maxY = y1 }
+						table.insert(tiles, tile)
+					end
+					nextOpen[key] = tile
+				end
+				open = nextOpen
+			end
+		end
+		for _, band in ipairs(bands or {}) do
+			if band.maxX > band.minX and band.maxY > band.minY then table.insert(tiles, band) end
+		end
+		-- Too many pieces: darken everything instead; the gold frames still mark each feature.
+		if #tiles > self.ShadeTiles then tiles = { { minX = -halfW, maxX = halfW, minY = -halfH, maxY = halfH } } end
+		for index = 1, self.ShadeTiles do
+			local tile = shade:GetChildByName("Tile" .. tostring(index))
+			local rect = tiles[index]
+			if isvalid(tile) then
+				tile.Enable = rect ~= nil
+				if rect ~= nil then
+					self:SetRect(tile, (rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2, rect.maxX - rect.minX, rect.maxY - rect.minY)
+				end
+			end
+		end
+		self._T.shadeTiles = #tiles
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FrameHole(Entity slot, table rect)
+		-- A crisp gold edge with a soft glow ring just outside it.
+		local cx, cy = (rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2
+		local w, h = rect.maxX - rect.minX, rect.maxY - rect.minY
+		local edge, glow = 3, 8
+		self:SetRect(slot:GetChildByName("Top"), cx, rect.maxY + edge / 2, w + edge * 2, edge)
+		self:SetRect(slot:GetChildByName("Bottom"), cx, rect.minY - edge / 2, w + edge * 2, edge)
+		self:SetRect(slot:GetChildByName("Left"), rect.minX - edge / 2, cy, edge, h)
+		self:SetRect(slot:GetChildByName("Right"), rect.maxX + edge / 2, cy, edge, h)
+		local out = edge + glow / 2
+		self:SetRect(slot:GetChildByName("GlowTop"), cx, rect.maxY + out, w + (edge + glow) * 2, glow)
+		self:SetRect(slot:GetChildByName("GlowBottom"), cx, rect.minY - out, w + (edge + glow) * 2, glow)
+		self:SetRect(slot:GetChildByName("GlowLeft"), rect.minX - out, cy, glow, h + edge * 2)
+		self:SetRect(slot:GetChildByName("GlowRight"), rect.maxX + out, cy, glow, h + edge * 2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FillLabel(Entity slot, table callout, number maxWidth)
+		-- Writes the copy and sizes the layout box to the text: up to maxWidth wide, body wrapped to its real height.
+		local label = slot:GetChildByName("Label")
+		local title = label:GetChildByName("Title").TextGUIRendererComponent
+		local body = label:GetChildByName("Body").TextGUIRendererComponent
+		title.Text = _PresentationCopyCatalogLogic:Text(callout.titleKey)
+		body.Text = _PresentationCopyCatalogLogic:Text(callout.bodyKey)
+		local width = math.max(240, math.min(maxWidth, math.max(title:GetPreferredWidth(title.Text), body:GetPreferredWidth(body.Text)) + 12))
+		local titleHeight = 38
+		local bodyHeight = math.min(180, math.max(28, body:GetPreferredHeight(body.Text, width) + 6))
+		local height = titleHeight + 4 + bodyHeight
+		label.UITransformComponent.RectSize = Vector2(width, height)
+		self:SetRect(title.Entity, 0, height / 2 - titleHeight / 2, width, titleHeight)
+		self:SetRect(body.Entity, 0, height / 2 - titleHeight - 4 - bodyHeight / 2, width, bodyHeight)
+		return label
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Inflate(table rect, number by)
+		-- The rectangle grown by `by` on every side (the breathing room a label keeps around itself).
+		return { minX = rect.minX - by, maxX = rect.maxX + by, minY = rect.minY - by, maxY = rect.maxY + by }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PlaceLabel(Entity slot, table callout, table hole, table holes, table placed, number halfW, number halfH, number margin)
+		-- Spreads the copy out (2026-10-06): every spot keeps 40px clear of earlier labels, 18px clear of other
+		-- highlighted features and 10px clear of its own. Tries below/right/above/left of the hole at three
+		-- distances, centered or aligned to either end, first at full width and then narrower; a feature that
+		-- covers a large part of the screen tries inside itself first. The first clean spot in preference order
+		-- wins, otherwise the least-overlapping one. Text aligns toward its hole.
+		-- Pure local math only: calling methods per candidate made a Maker-script Toggle take seconds.
+		local labelGap, holeGap, ownGap = 40, 18, 10
+		local LEFT, CENTER, RIGHT = TextHorizontalAlignmentOption.Left, TextHorizontalAlignmentOption.Center, TextHorizontalAlignmentOption.Right
+		local function overlap(a, b)
+			local w = math.min(a.maxX, b.maxX) - math.max(a.minX, b.minX)
+			local h = math.min(a.maxY, b.maxY) - math.max(a.minY, b.minY)
+			if w <= 0 or h <= 0 then return 0 end
+			return w * h
+		end
+		local function grown(rect, by)
+			return { minX = rect.minX - by, maxX = rect.maxX + by, minY = rect.minY - by, maxY = rect.maxY + by }
+		end
+		-- Grow the obstacles once instead of every candidate box.
+		local blockers = {}
+		for _, other in ipairs(holes) do
+			table.insert(blockers, { rect = grown(other, other == hole and ownGap or holeGap), weight = 10, hole = other == hole })
+		end
+		for _, other in ipairs(placed) do table.insert(blockers, { rect = grown(other, other.gap or labelGap), weight = 25 }) end
+		local cx, cy = (hole.minX + hole.maxX) / 2, (hole.minY + hole.maxY) / 2
+		local best, bestCost, bestAlign, bestWidth, filledWidth = nil, -1, CENTER, 420, 0
+		for widthIndex, maxWidth in ipairs({ 420, 330 }) do
+			local label = self:FillLabel(slot, callout, maxWidth)
+			filledWidth = maxWidth
+			local size = label.UITransformComponent.RectSize
+			local lw, lh = size.x / 2, size.y / 2
+			local candidates = {}
+			for gapIndex, gap in ipairs({ 44, 96, 170 }) do
+				local rank = (gapIndex - 1) * 4 + (widthIndex - 1) * 12
+				for along, offset in ipairs({ 0, -1, 1 }) do
+					local ax = offset == 0 and cx or (offset < 0 and hole.minX + lw or hole.maxX - lw)
+					local ay = offset == 0 and cy or (offset < 0 and hole.maxY - lh or hole.minY + lh)
+					local step = rank + (along - 1) * 0.5
+					table.insert(candidates, { x = ax, y = hole.minY - gap - lh, rank = step, align = CENTER })
+					table.insert(candidates, { x = hole.maxX + gap + lw, y = ay, rank = step + 1, align = LEFT })
+					table.insert(candidates, { x = ax, y = hole.maxY + gap + lh, rank = step + 2, align = CENTER })
+					table.insert(candidates, { x = hole.minX - gap - lw, y = ay, rank = step + 3, align = RIGHT })
+				end
+			end
+			-- Inside the hole (bottom, middle, then top) on a strip of film. A feature covering a large part of
+			-- the screen (roster, map) takes its copy inside first so the little dark space left goes to the
+			-- others; elsewhere this is the last resort.
+			local holeW, holeH = hole.maxX - hole.minX, hole.maxY - hole.minY
+			if holeW >= lw * 2 + 40 and holeH >= lh * 2 + 60 then
+				local base = holeW * holeH >= halfW * halfH * 4 * 0.15 and -1 or 40
+				for step, y in ipairs({ hole.minY + lh + 30, cy, hole.maxY - lh - 30 }) do
+					table.insert(candidates, { x = cx, y = y, rank = base + (step - 1) * 0.1, inside = true, align = CENTER })
+				end
+			end
+			table.sort(candidates, function(a, b) return a.rank < b.rank end)
+			local clean = false
+			for _, candidate in ipairs(candidates) do
+				local x = math.max(-halfW + margin + lw, math.min(halfW - margin - lw, candidate.x))
+				local y = math.max(-halfH + margin + lh, math.min(halfH - margin - lh, candidate.y))
+				local box = { minX = x - lw, maxX = x + lw, minY = y - lh, maxY = y + lh }
+				-- A spot pushed far back on screen drifts from its hole; let a later, unshifted spot win.
+				local shift = math.abs(x - candidate.x) + math.abs(y - candidate.y)
+				local area = 0
+				for _, blocker in ipairs(blockers) do
+					if not (candidate.inside == true and blocker.hole == true) then area += overlap(box, blocker.rect) * blocker.weight end
+				end
+				local cost = candidate.rank * 1000 + shift * 8
+				if area > 0 then cost += 1000000 + area end
+				if best == nil or cost < bestCost then
+					box.inside = candidate.inside == true
+					best, bestCost, bestAlign, bestWidth = box, cost, candidate.align, maxWidth
+				end
+				-- Candidates are in preference order, so the first clean, unshifted spot is final.
+				if area == 0 and shift < 1 then clean = true break end
+			end
+			if clean or bestCost < 1000000 then break end
+		end
+		local label = slot:GetChildByName("Label")
+		if bestWidth ~= filledWidth then label = self:FillLabel(slot, callout, bestWidth) end
+		label.UITransformComponent.anchoredPosition = Vector2((best.minX + best.maxX) / 2, (best.minY + best.maxY) / 2)
+		label:GetChildByName("Title").TextGUIRendererComponent.HorizontalAlignment = bestAlign
+		label:GetChildByName("Body").TextGUIRendererComponent.HorizontalAlignment = bestAlign
+		if bestCost >= 1000000 then log_warning("DE-HELP LABEL_CROWDED title=" .. tostring(callout.titleKey)) end
+		return best
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceArrow(Entity slot, table box, table hole)
+		-- Points from the nearest edge of the text to the nearest edge of its hole; hidden when they touch.
+		local arrow = slot:GetChildByName("Arrow")
+		if not isvalid(arrow) then return end
+		local tx = math.max(hole.minX, math.min(hole.maxX, (box.minX + box.maxX) / 2))
+		local ty = math.max(hole.minY, math.min(hole.maxY, (box.minY + box.maxY) / 2))
+		local sx = math.max(box.minX, math.min(box.maxX, tx))
+		local sy = math.max(box.minY, math.min(box.maxY, ty))
+		tx = math.max(hole.minX, math.min(hole.maxX, sx))
+		ty = math.max(hole.minY, math.min(hole.maxY, sy))
+		local dx, dy = tx - sx, ty - sy
+		local length = math.sqrt(dx * dx + dy * dy)
+		arrow.Enable = length >= 28
+		if not arrow.Enable then return end
+		-- Leave a little air at both ends so the head stops just outside the gold frame.
+		local ux, uy = dx / length, dy / length
+		sx, sy = sx + ux * 8, sy + uy * 8
+		tx, ty = tx - ux * 10, ty - uy * 10
+		length = math.max(12, length - 18)
+		local head = 18
+		arrow.UITransformComponent.anchoredPosition = Vector2((sx + tx) / 2, (sy + ty) / 2)
+		arrow.UITransformComponent.RectSize = Vector2(length, 24)
+		arrow.UITransformComponent.ZRotation = math.deg(math.atan(uy, ux))
+		self:SetRect(arrow:GetChildByName("Stem"), -head / 2, 0, math.max(0, length - head), 4)
+		local tip = arrow:GetChildByName("Head")
+		if isvalid(tip) then tip.UITransformComponent.anchoredPosition = Vector2(length / 2 - head / 2, 0) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetRect(Entity entity, number x, number y, number width, number height)
-		-- Places one highlight bar in the overlay's center-origin space.
+		-- Places one film piece, frame bar or text box in its parent's center-origin space.
 		if not isvalid(entity) or entity.UITransformComponent == nil then return end
 		entity.UITransformComponent.anchoredPosition = Vector2(x, y)
 		entity.UITransformComponent.RectSize = Vector2(math.max(0, width), math.max(0, height))
@@ -297,7 +530,7 @@ script HelpOverlayLogic extends Logic
 	method boolean ShouldShowButton(table screen)
 		-- The shared button appears only on help-enabled screens that are not already covered.
 		if screen == nil or #screen.callouts == 0 or screen.nativeButtonPath ~= "" then return false end
-		-- A first-entry card about to open counts too, or the "?" would blink in for the swap and out again.
+		-- A first-entry tutorial about to open counts too, or the "?" would blink in for the swap and out again.
 		if self.OpenScreen ~= "" or _OnboardingPresentationGateLogic:IsIntroBlocking(_UIScreenStateLogic.CurrentScreen) then return false end
 		if isvalid(_NoticePopupLogic.PopupRoot) and _NoticePopupLogic.PopupRoot.Enable then return false end
 		if _OnboardingPresentationGateLogic:IsTutorialVisible() then return false end
@@ -365,10 +598,12 @@ script HelpOverlayLogic extends Logic
 		self._T.swapping = swapping
 		self.PollElapsed += delta
 		if self.PollElapsed < 0.1 and not swapping and not swapEnded and self._T.revealPending ~= true then return end
+		local elapsed = self.PollElapsed
 		self.PollElapsed = 0
 		if self.Screens == nil then return end
 		if self.OpenScreen ~= "" and (self.OpenScreen ~= _UIScreenStateLogic.CurrentScreen
-			or not _UITransitionStatusLogic:IsIdle()) then self:Close() end
+			or not _UITransitionStatusLogic:IsIdle()) then self:Close("SCREEN") end
+		self:OpenPendingIntro(elapsed)
 		if self.HelpButton == nil or not isvalid(self.HelpButton.Entity) then return end
 		local screen = self.Screens[_UIScreenStateLogic.CurrentScreen or ""]
 		-- Place first, then reveal: enabling before placement flashed the button at the screen center.
@@ -396,7 +631,10 @@ script HelpOverlayLogic extends Logic
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
 			self.HelpButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.button")
 		end
-		if self.OpenScreen ~= "" then self:ShowStep() end
+		if self.OpenScreen ~= "" then
+			self.CloseHint.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.close_hint")
+			self:LayoutCallouts(self.Shown)
+		end
 	end
 
 	@ExecSpace("ClientOnly")

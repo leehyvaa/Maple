@@ -44,6 +44,7 @@ class OperatorWorkspaceResultRegression(unittest.TestCase):
             end
             _OperatorOperationPresenterLogic={Describe=function(_,payload,ok,code) return code end,
                 RestoreAssets=function() return '' end,MailAttachments=function() return '' end}
+            _PresentationCopyCatalogLogic={MailText=function(_,payload,key) return payload[key] or '' end}
             routes={
                 PreviewOperatorRestore='restorePreviewRequest', CommitOperatorRestore='restoreActionId',
                 PreviewOperatorCompensation='mailRequest', CommitOperatorCompensation='mailActionId',

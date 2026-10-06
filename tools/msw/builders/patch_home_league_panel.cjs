@@ -154,6 +154,7 @@ button(`${HOME}/LeagueRechargeButton`, "진행권 충전", {
 // Profile editing is owned by the small header edit button.
 if (b.find(`${HOME}/LeagueProfileButton`)) b.remove(`${HOME}/LeagueProfileButton`);
 
+require('./patch_home_league_tier_badges.cjs').patchLeagueTierBadges(b);
 b.write("ui/HeadquartersUI.ui", {
   lint: true,
   strict: true,

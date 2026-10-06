@@ -122,7 +122,7 @@ class IdentityResolution(unittest.TestCase):
             skill_id = replacements.get(row['candidateId'], row['candidateId'])
             skill = current.get(skill_id)
             if (skill and skill['kind'] == authored['kind'] and skill['grade'] == authored['grade']
-                    and skill['grade'] != 'ULTIMATE'):
+                    and skill['grade'] != 'ULTIMATE' and skill['acquisitionEnabled'] != 'false'):
                 slot_pool.append(skill_id)
         self.assertGreater(len(slot_pool), 0)
         slot_seed = historical_hash("monster-skill-migration:" + LEGACY_SLOT)

@@ -424,6 +424,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				c.SendCommand("ABANDON_RUN", "")
 			end)
 		end
+		local sortButton = isvalid(c.InventoryRoot) and c.InventoryRoot:GetChildByName("SortButton", false) or nil
+		if isvalid(sortButton) then
+			handlers.bagSort = sortButton:ConnectEvent(ButtonClickEvent, function()
+				_ManualExplorationBagUILogic:RequestSort("default")
+			end)
+		end
 		if isvalid(c.AbandonConfirmNoButton) and isvalid(c.AbandonConfirmNoButton.Entity) then
 			handlers.abandonNo = c.AbandonConfirmNoButton.Entity:ConnectEvent(ButtonClickEvent, function()
 				if _ManualExplorationBagUILogic:ResolveDiscard("default", false) then return end
@@ -783,6 +789,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		if handlers.abandonNo ~= nil and isvalid(c.AbandonConfirmNoButton) and isvalid(c.AbandonConfirmNoButton.Entity) then
 			c.AbandonConfirmNoButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.abandonNo)
+		end
+		local sortButton = isvalid(c.InventoryRoot) and c.InventoryRoot:GetChildByName("SortButton", false) or nil
+		if handlers.bagSort ~= nil and isvalid(sortButton) then
+			sortButton:DisconnectEvent(ButtonClickEvent, handlers.bagSort)
 		end
 		c.SpikeDragSurface:DisconnectEvent(UITouchDownEvent, handlers.spikeDown)
 		c.SpikeDragSurface:DisconnectEvent(UITouchDragEvent, handlers.spikeDrag)

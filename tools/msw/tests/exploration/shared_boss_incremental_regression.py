@@ -242,8 +242,9 @@ class SharedBossClockAndRewardRegression(unittest.TestCase):
             end }
             -- Movement-gauge isolation: quake expiry is covered by the dedicated clock fixture.
             _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function() return {} end,
-                UpdateEarthquake = function() end }
-            _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
+                UpdateEarthquake = function() end, SupportExpireEnvironmentTraces = function() end }
+            _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end,
+                ExpireRivalIntel = function() end }
             -- These runs have no event effects; keep the tick interface explicit.
             _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,
                 ExpireMobility = function() end, ExpireEventEffects = function() end }
@@ -601,8 +602,9 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
                 return {}
             end,
                 -- Movement-gauge isolation; this fixture does not exercise earthquake expiry.
-                UpdateEarthquake = function() end }
-            _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
+                UpdateEarthquake = function() end, SupportExpireEnvironmentTraces = function() end }
+            _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end,
+                ExpireRivalIntel = function() end }
             -- These runs have no event effects; keep the tick interface explicit.
             _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,
                 ExpireMobility = function() end, ExpireEventEffects = function() end }
