@@ -1,5 +1,22 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 메인화면 리그 등급 배지 (2026-10-06)
+
+브론즈·실버·골드·플래티넘·다이아의 투명 PNG 5종을 image_gen으로 생성하고 D3vBO 그룹에 등록했다. HomeBlueSoftVolumeAssets.json의 icon-league-*가 등록 RUID·원본 경로·필터 설정을 소유한다. 메인 리그 제목 왼쪽 TierBadge의 56×56 자식 중 hasSeason=true의 tierId에 맞는 하나만 표시하며, 미확인/빈 상태에서는 이전 배지를 숨긴다. 제목 Padding.left=84와 기존 순위표 열·행을 유지한다. UIBuilder 반복 적용 동일 결과 및 다른 하위 트리 보존을 검사했다. 공용 저장 정책이 자동 갱신한 설정 슬라이더 3개의 색상은 공식 UIBuilder로 이전 값에 복원했다.
+
+14:36:04 Navigate(OPEN_PRODUCT_HOME)의 MODAL/PRODUCT_HOME 전환 완료와 HOME_PANEL_RENDERED tier=BRONZE rows=12 rank=12를 확인했다. 14:37:56 LEAGUE_TIER_BADGES_NATIVE_PASS loaded=5 activeTier=BRONZE currentVisible=true oneAtATime=true aligned=true input=false unknownCleared=true emptyCleared=true maxSummaryWidth=1041.9499511719 availableWidth=1131.8709716797 restored=true. 실제 리소스 로드·화면 계층·공개 렌더 메서드의 합성 등급 전환 검사이며 계정의 리그 승급을 실행하거나 출시 모바일 픽셀을 검증한 것은 아니다. 최초 검사에서 가로 배율이 적용되는 배지 컨테이너와 정사각형 이미지의 모서리가 같다고 가정한 assertion은 실패했다. 최종 검사는 네이티브 월드 중심과 중앙 앵커를 확인하며 모든 일시 변경을 원상복구했다. Maker build Error 0, 최종 검사 실행 이후 새로운 normal Error 0이다.
+
+기존 home_league_ui_regression의 2건은 통과로 집계하지 않았다. 현재 ResizeTree의 공용 SlicedButtonPresentationLogic 호출이 테스트 대역에 없고, 기존 영문 objectives.points 값에 따옴표가 포함되어 기대와 달랐다. 배지 변경에서 이 미수정 포트·로케일을 고치지 않았으며 네이티브 배지 검사 및 UIBuilder 범위 검사와 구분한다.
+
+
+
+## 발자국 밀도와 반투명 받침 (2026-10-06)
+
+간선 바로 옆 ±20 UI 단위에서 공개 노드 경계를 뺀 빈 구간을 계산하고, 더 많은 표식을 넣을 수 있는 쪽을 보폭 30·최대 32개로 채운다. 발자국은 20×28, 받침은 기존 9-slice RUID의 24×32 남색·알파 0.78이며 모든 발자국 뒤의 BackdropLayer에서 입력 없이 렌더링한다. 받침의 회전 경계를 충돌 검사에 포함하고 카메라 이동·만료 숨김·세션 해제를 함께 처리한다. 앞선 32~128 단위의 옆 띠 탐색은 현재 구현에서 대체됐다.
+
+14:23:24 OPEN_MANUAL의 MODAL/MANUAL_DUNGEON 전환 완료 뒤 실제 RenderFootprints와 네이티브 템플릿을 합성 공개 DTO 5가지(짧은 가로·한쪽을 막은 가로·세로·양방향 대각선)에 적용했다. 14:24:01 로그: FOOTPRINT_DENSE_OVERLAY_NATIVE_PASS cases=5 markers=18 offset=20 pitch=30 backingAlpha=0.78 backingBehind=true worldAligned=true nodesClear=true expiryHidden=true cameraAligned=true restored=true. 임시 표식·받침·이벤트를 정리하고 기존 표시 상태와 카메라를 복원했다. Maker build Error 0, 해당 검사 normal Error 0이었다. 실제 계정의 던전 이동·감각 판정·출시 모바일 픽셀 검증과는 구분한다. 호스트 관련 회귀 53건 중 밀도 증가로 낡은 표식 개수를 기대한 2건을 정정·재검사하여 통과했다. 기존 수명·권한·기록 복원 검사도 유지했다. 받침 패치는 UIBuilder에서 다른 하위 트리 불변·반복 적용 동일 결과·받침 뒤 순서를 확인했고 git diff --check가 통과했다.
+
+
 ## 발자국 간선 옆 배치와 짧은 구간 표시 (2026-10-05)
 
 `ExplorationJournalPresenterLogic`의 중심선 배치·짧은 간선 전부 생략·주변 공개 노드 위치/크기 변경의 캐시 미갱신을 실제 메서드 회귀 3건으로 수정 전 재현했다. 현재 발자국은 간선에서 최소 32 UI 단위 떨어진 평행 띠에 놓으며 노드에 막히면 반대쪽과 48~128 단위의 인접 띠를 검사한다. 짧은 구간은 옆쪽 중간 위치를 사용한다. 역방향도 같은 구간의 같은 쪽을 사용하며 회전만 이동 방향을 따른다. 전체 공개 노드의 좌표·실제 RectSize/UIScale을 캐시 서명에 포함한다. 감지 권한·수명·비공개 경로는 바꾸지 않는다.
@@ -191,6 +208,8 @@ UIBuilder 검사 6개와 작성 메서드 실행 회귀 17개가 통과했다. �
 검증: Maker에서 로컬 저장 로드 실패로 STARTUP이 TIMEOUT으로 끝나는 경로를 확인했다. `HOME_BUTTON_LAYOUT_FROZEN`·`SESSION_LAYOUT_FROZEN` 로그가 찍혔고 버튼 5개의 표시 크기는 294×120이었다. 고정 후 prewarm을 강제로 반복해도 294×120이 유지됐다(수정 전 같은 조작은 370). 정상 로딩(계정 로드 복구 후)에서도 `SESSION_LAYOUT_FROZEN`이 `DE-LOADING REVEAL mode=STARTUP` 전에 실행되고 `END reason=DONE`, 본부(MODAL/PRODUCT_HOME) 버튼 5개가 표시 294×120·간격 304로 고르게 배치됨을 확인했다. 고정 전 경로는 `home_dock_layout_regression.py`로 확인했다. 수정을 빼면 같은 370이 재현된다. 비16:9 창과 모바일 실기기는 확인하지 못했다.
 
 ## 본부 복귀 시 버튼 크기 진동 제거 (2026-10-01)
+
+2026-10-06 리그 승급 후 UI 확대 보고의 공통 경로 점검: 전환 유지 트리는 9분할 복원을 건너뛰지만 본문 재배치는 실행되어 보정 폭을 원본으로 재채택할 수 있었다. authored Lua 회귀에서 유지 화면의 첫 재배치에 버튼 폭이 294.39에서 370.36으로 변하는 실패를 확인했다. `UILargeScreenLayoutLogic`의 창/본문 준비와 `UISafeContentLayoutLogic`의 geometry 재측정 모두 유지 트리를 제외하고, 동일 루트 재진입은 유지 소유권 해제 후 최종 배치한다. 중첩 9분할은 자식부터 복원한다. 관련 회귀 27개가 통과했다(3개 테스트 모듈의 26개 전체 실행 및 이후 추가된 창/헤더 소유권 테스트 1개). 공식 UIBuilder로 읽은 실제 12개 본문 프로필 각각에 대해 유지 10회·복원 후 재진입 10회 동안 RectSize·UIScale·anchoredPosition·FontSize 불변을 확인했다. Maker Refresh 후 빌드 1339건 중 Error 0·Warning 81이었다. 현재 작업은 코드 검증 범위이며 Play/Navigate 및 비공개 출시의 실제 승급 후 화면은 검증하지 않았다.
 
 이전 9분할 보정의 복원/재적용과 화면 geometry polling이 본부 재배치와 반복 결합하는 경로를 차단했다. 최초 STARTUP 로딩 공개 직전에 FreezeSessionLayout이 화면·Safe Area 수치와 profile.fixedFactor를 저장하고, 숨겨진 본부 버튼의 배율·글꼴·패딩·아이콘을 FreezeRoot로 확정한다. LayoutFrozen 이후 viewport/geometry polling, 본부 FitHome·본문 배치·PrepareHomeChrome·CenterHomeNavigation과 본부의 9분할 복원/재보정을 생략한다. 본부 사각 버튼의 BestFit/SizeFit도 끈다. 9분할과 기존 서버 조회·화면 소유권 전환은 유지한다.
 
@@ -675,3 +694,12 @@ UIViewportLayoutLogic.GetSafeSize는 PC의 물리 화면 모서리를 공통 UI 
 기존 생산 mLua 시뮬레이터의 별도 시드에서 일반960개 연전 시나리오의 3연승87.4%·4연승6.6%, 일반 보스 대 6일반+1약화정예의 던전별 평균 승률98.5%·최저91.7%를 확인했습니다. 최상급 설원 보스는 최종 검증에서 낮은 승률이 발견돼 추가 보정 후 새48시드95.8%로 재검증했으며 해당 히든·차원 비교도 함께 재측정했습니다. 히든·차원은 각각 1.5배·2배 일반 보스와 제한 시간 후 남은 HP 비율 차이를 비교합니다. 제한 시간의 PvE 승패를 상대 강도 승률로 사용하지 않습니다.
 
 호스트 회귀44개 메서드가 통과했고 일반 종류별 스펙 반영 뒤 영향 검사14개를 다시 통과했습니다. Maker 빌드1338로그/Error0, master→CSV 재생성 드리프트0을 확인했습니다. 대표 소대·분리된 몬스터 전투 검사이며 실계정 전체 탐험·공유 보스 난입 승률은 측정하지 않았습니다. 결과·표본·범위는 [현행 몬스터 밸런스](../../SimulationReports/monster-balance-current/README.md)를 따릅니다.
+
+
+## 운영자 전체 품목 우편·에너지 회수 (2026-10-06)
+
+Maker Refresh 뒤 build Error 0을 확인했다. `Navigate("OPEN_OPERATIONS_ADMIN", "")`의 전환 완료와 운영 권한 응답 뒤 계정 행 → 개인 우편 버튼의 실제 ButtonClickEvent 경로를 사용했다. 최종 `OPS_FINAL_GRID_PASS total=386 cells=70 columns=14 width=1450.0 tabWidth=186.0 owner=OPERATIONS_ADMIN`으로 전체 카탈로그와 가상 셀 수를 확인했다. 장비 분류 82개와 스킬석 189개, 에너지 검색 한 개를 확인했고 스킬석의 바탕·삽입 아이콘도 네이티브 렌더러 값으로 확인했다.
+
+아이콘 클릭 → 수량 23 입력 → 검토 버튼의 실제 이벤트와 RPC로 `PreviewOperatorCompensation ok=true` 및 `OPS_FINAL_REVIEW_PASS page=COMPENSATION_REVIEW approved=true energy23=true titleLocalized=true`를 확인했다. 이어 수량을 24로 바꾸자 `OPS_FINAL_APPROVAL_INVALIDATION_PASS page=COMPENSATION_EDIT approvalEmpty=true requestEmpty=true quantity=24`가 나왔다. 이 확인은 검토만 수행했고 실제 우편 발송·계정 회수는 하지 않았다. 최종 화면 검증 구간 normal Error 0이며 본부 복귀 후 Play를 종료했다.
+
+호스트 회귀는 품목·정수/상한·위조 ID·동적 스킬석·명시적 JSON 목록 직렬화, 재활용 셀의 선택·검색·승인 무효화, 검토 후 수량 변경 시 첨부 고정, 에너지 수령 저장 실패/재시도·중복 수령, 에너지 회수/복원 영수증·오버플로 거절을 통과했다. 기존 권한 경계·보상 계약·워크스페이스 및 응답 상관관계 검사도 수행했다. 네이티브 서버의 순수 첨부 생성에서 메소37·에너지23·장비3의 정확한 수량을 확인했다. 실제 저장은 격리된 호스트 포트로 검증했으며, 이 기록을 네이티브 DataStorage 실지급 성공으로 해석하지 않는다.

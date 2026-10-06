@@ -237,7 +237,7 @@
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `dfed2717bb6944e880a4c982925f3c8b`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
-- 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
+- 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 발자국 크기·반투명 받침만 갱신할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --appearance-only`를 사용합니다. 받침은 기존 9-slice RUID `2860136c06ab075439721c027de365af`를 사용하며 `FootprintLayer/BackdropLayer/Template`(24×32, 남색, 알파 0.78, raycast=false)에서 복제합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
 
 - 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
 
@@ -437,3 +437,9 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 
 
 2026-10-04 호버 효과음 제거: `AudioCueData.UI_HOVER.enabled=false`로 버튼·슬라이더·터치 영역의 마우스 올림과 같은 cue를 쓰던 휠 피드백 소리를 비활성화한다. UITouchEnter/Exit 구독은 툴팁·포인터 상태 추적에 계속 사용하고 클릭·드래그·확정 효과음은 유지한다. 사운드 시연 목록도 기존 enabled 필터로 이 항목을 제외한다.
+
+전술행동 매복·흔적 지우기 아이콘(2026-10-06): `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 `icon-ambush`(바위 뒤 단검)·`icon-erase-tracks`(쓸려 사라지는 발자국)는 그룹 D3vBO에 등록한 투명 PNG다. 원본과 생성 프롬프트는 `SourceAssets/redesign/ui-parts-v1/assets/icons/icon-ambush.png`·`icon-erase-tracks.png` 및 같은 이름의 `-prompt.txt`에 둔다. `node tools/msw/builders/patch_tactical_menu_ui.cjs --icons-only`는 현재 버튼 위치·크기를 유지하고 두 이미지 참조만 갱신한다.
+
+리그 등급 배지(2026-10-06): Docs/Assets/HomeBlueSoftVolumeAssets.json의 icon-league-bronze/silver/gold/platinum/diamond 5종은 그룹 D3vBO 투명 PNG다. 원본과 생성 프롬프트는 SourceAssets/redesign/ui-parts-v1/assets/icons/icon-league-<tier>.png 및 같은 이름의 -prompt.txt에 보관한다. node tools/msw/builders/patch_home_league_tier_badges.cjs는 현재 메인화면을 유지하면서 LeaguePanel/TierBadge와 제목 왼쪽 여백만 적용한다. 기본 본부·리그 패널·HOME 테마 빌더에서도 같은 함수를 호출한다. 배지는 56×56, Simple/AspectOnly, Bilinear/Clamp, RaycastTarget=false이며 서버 tierId로 표시할 등급을 선택한다.
+
+운영자 개인 우편 선택 그리드는 기존 GrowthItem 아이콘·스킬석 바탕/스킬 삽입 아이콘·EquipmentVisualData 장비 아이콘과 `UI.RESOURCE.ENERGY`를 재사용한다. `patch_operator_mail_asset_grid.cjs`가 14열 가상 그리드와 선택 품목 아이콘을 작성한다.

@@ -442,7 +442,7 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 ### 7.2 LocaleDataSet
 
 - 서버는 report.boss_defeated 같은 key와 값만 보낸다.
-- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. ko/en만 번역이 완성된 활성 언어다. 중국어 간체·번체·일본어·스페인어 열은 비어 있으며 LanguageOptionData.enabled=false로 준비한다.
+- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. 현재 6개 언어 모두 LanguageOptionData.enabled=true이며 등록된 5462개 키의 번역값이 채워져 있다. MSW 릴리즈의 지원 언어 등록은 별도로 확인한다.
 - 정적 Text/PlaceHolder에는 키를 직접 연결하고 IsLocalizationKey=true, AllowAutomaticTranslation=true로 저작한다. 입력값·이름·계정 코드에는 키 플래그를 켜지 않으며 자동번역도 적용하지 않는다.
 - 인수·수치가 포함된 문구는 ClientOnly GetTextFormat/SmartFormat으로 처리한다. printf 형식의 기존 데이터는 FormatLegacy에서 정밀도를 보존하며 네이티브 포맷으로 넘긴다.
 - 언어는 MSW CurrentLocaleId가 소유한다. 지원 언어 ko/en 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
@@ -1493,7 +1493,7 @@ stop
 - 계정당 수동 탐험 1개, 소대별 자동 탐험. Stage3 일반 정규 탐험은 작은 durable header + same-connection RAM 진행·전투 확인·수동 인계·정상 terminal 정산·disconnect ACTIVE abandon을 사용하고 재접속 진행 재개는 하지 않는다. 신규 리그 탐험도 같은 RAM 진행·ACTIVE abandon 규칙을 따르며 열린 경기의 재시작은 거절한다. legacy 완료 정산의 reader 호환은 유지한다.
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
-- 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
+- 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 같은 Run의 마지막 확정 시작 배치를 대원 ID별로 기억해 다음 준비 화면에 복원하며 전투 종료 위치·미확정 드래그는 기억하지 않는다. 새 Run에는 이월하지 않는다. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
 - 성장·장비·시설·자동 AI·이적시장·우편함·연맹·원정대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정대 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
