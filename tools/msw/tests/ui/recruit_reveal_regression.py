@@ -38,12 +38,12 @@ STUBS = r'''
         function e:DisconnectEvent(kind) self.handlers[kind]=nil end
         return e
     end
-    cues={}; loops={}; stops=0; shakes={}
+    cues={}; loops={}; stops=0; shakes={}; stoppedGroups={}
     function count(cue) local n=0 for _,c in ipairs(cues) do if c==cue then n=n+1 end end return n end
     _ScreenShakePresenterLogic={PlayLocalGated=function(_,target,key) table.insert(shakes,key) return true end}
     _AudioCueLogic={Play=function(_,cue) table.insert(cues,cue) return true end,
         StartLoop=function(_,cue,owner) table.insert(loops,cue) return true end,
-        StopLoop=function() stops=stops+1 end, StopGroups=function() end}
+        StopLoop=function() stops=stops+1 end, StopGroups=function(_,groups) table.insert(stoppedGroups,groups) end}
     _UIMotionRunnerSupportLogic={Ease=function(_,kind,p) return math.max(0,math.min(1,p)) end}
     _UtilLogic.ElapsedSeconds=100
     _UILogic={ScreenToLocalUIPosition=function(_,point) return point end, SetSiblingIndex=function() end}
@@ -124,16 +124,16 @@ class RecruitRevealFlowRegression(unittest.TestCase):
             assert(count('RECRUIT_PAPER_TICK_A')+count('RECRUIT_PAPER_TICK_B')==10)
             touch(ui.TearTouch,'up',500); assert(ui.Active.phase=='AUTO')
             assert(runUntil('OPENED') and count('RECRUIT_TEAR_DONE')==1)
-            -- Purple: the finished tear jolts the screen once and flashes it in the band colour with a sparkle.
-            assert(#shakes==1 and shakes[1]=='RECRUIT_OPEN_RARE' and count('REWARD_OVERLAY_OPEN')==1)
+            -- Purple keeps its jolt/flash; tearing only emits the paper sound.
+            assert(#shakes==1 and shakes[1]=='RECRUIT_OPEN_RARE' and count('REWARD_OVERLAY_OPEN')==0)
             assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a>0.3)
-            assert(runUntil('BURST') and count('RECRUIT_BURST')==1 and count('RECRUIT_SHIMMER')==1 and stops>heartbeatStops)
+            assert(runUntil('BURST') and count('RECRUIT_BURST')==0 and count('RECRUIT_SHIMMER')==0 and stops>heartbeatStops)
             assert(#shakes==1 and ui.Particle.UIBasicParticleComponent.plays==1)
             assert(ui.Particle.UIBasicParticleComponent.ParticleCount==2)
             preloads[1](true); assert(applied==1)
             assert(runUntil('SETTLED'))
-            assert(count('RECRUIT_STAMP')==1 and count('RECRUIT_SIGN')==1 and count('UI_REWARD_FANFARE')==1)
-            assert(count('RECRUIT_STAR_POP')==1 and ui.Avatar.Enable and ui.Confirm.Enable)
+            assert(count('RECRUIT_BURST')==1 and count('RECRUIT_STAMP')==0 and count('RECRUIT_SIGN')==0 and count('UI_REWARD_FANFARE')==0)
+            assert(count('RECRUIT_STAR_POP')==0 and count('RECRUIT_PAPER_UNFOLD')==0 and ui.Avatar.Enable and ui.Confirm.Enable)
             assert(ui.Signature.SpriteGUIRendererComponent.FillAmount==1)
             ui.Confirm.handlers.click(); assert(ui.Active.phase=='CLOSING')
             assert(runUntil(nil) and closed==1 and not ui.ScreenRoot.Enable)
@@ -151,9 +151,9 @@ class RecruitRevealFlowRegression(unittest.TestCase):
             -- The rest of the strip rips off by itself; a grab meanwhile does not take it back.
             touch(ui.TearTouch,'down',0); assert(not ui.Active.dragging)
             assert(runUntil('OPENED') and ui.Active.progress==1 and count('RECRUIT_TEAR_DONE')==1)
-            -- Grey opens quietly: no jolt, no coloured flash, no sparkle or fanfare, the fewest burst particles.
+            -- Grey keeps its gentle visuals and plays the same card fanfare as every band.
             assert(#shakes==0 and count('REWARD_OVERLAY_OPEN')==0 and ui.ScreenFlash.SpriteGUIRendererComponent.Color.a==0)
-            assert(runUntil('SETTLED') and count('RECRUIT_SHIMMER')==0 and count('UI_REWARD_FANFARE')==0)
+            assert(runUntil('SETTLED') and count('RECRUIT_BURST')==1 and count('RECRUIT_SHIMMER')==0 and count('UI_REWARD_FANFARE')==0)
             assert(#shakes==0 and ui.Particle.UIBasicParticleComponent.ParticleCount==1)
         ''')
 
@@ -182,22 +182,23 @@ class RecruitRevealFlowRegression(unittest.TestCase):
     def test_hero_band_hits_harder_and_holds_the_beat(self):
         self.h.lua.execute('''
             assert(enqueue('h1',5)); step(0.05); assert(runUntil('WAIT'))
-            -- One full drag finishes the tear at once; the hero opening jolts harder with a heavier cue.
+            -- One full drag finishes the tear at once; the hero opening keeps the stronger jolt.
             touch(ui.TearTouch,'down',0); touch(ui.TearTouch,'drag',760)
             assert(ui.Active.phase=='OPENED' and #shakes==1 and shakes[1]=='RECRUIT_OPEN_HERO')
-            assert(count('REWARD_OVERLAY_OPEN')==1 and count('RECRUIT_STAMP')==1)
+            assert(count('REWARD_OVERLAY_OPEN')==0 and count('RECRUIT_STAMP')==0)
             assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a>0.7)
             for i=1,10 do step(0.05) end
             assert(ui.Active.phase=='OPENED')
             -- The burst jolts the screen a second time and throws the most sparkle.
             assert(runUntil('BURST') and #shakes==2 and shakes[2]=='RECRUIT_OPEN_HERO')
-            assert(count('RECRUIT_SHIMMER')==1 and ui.Particle.UIBasicParticleComponent.ParticleCount==3)
+            assert(count('RECRUIT_BURST')==0 and count('RECRUIT_SHIMMER')==0 and ui.Particle.UIBasicParticleComponent.ParticleCount==3)
+            assert(runUntil('SETTLED') and count('RECRUIT_BURST')==1)
         ''')
 
     def test_back_skips_the_intro_then_closes(self):
         self.h.lua.execute('''
             assert(enqueue('s1',3)); step(0.05); assert(runUntil('WAIT'))
-            -- Back during the intro skips straight to the finished contract without its one-shot sounds.
+            -- Back during the intro skips straight to the finished contract with its one fanfare.
             assert(ui:HandleBack() and ui.Active.phase=='SETTLED' and not ui.Intro.Enable)
             assert(count('RECRUIT_STAMP')==0 and count('RECRUIT_SIGN')==0 and count('RECRUIT_BURST')==1)
             assert(ui:HandleBack() and ui.Active.phase=='CLOSING')
@@ -227,7 +228,41 @@ class RecruitRevealFlowRegression(unittest.TestCase):
             assert(ui.Active.phase=='SETTLED' and not ui.Intro.Enable and ui.Reveal.Enable)
             assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a==0 and ui.Particle.UIBasicParticleComponent.plays==0)
             assert(#shakes==0)
+            assert(count('RECRUIT_BURST')==1)
         ''')
+
+    def test_all_bands_play_only_one_fanfare_when_card_appears_and_skip_keeps_it(self):
+        self.h.lua.execute('''
+            for band=1,5 do
+                cues={}
+                assert(enqueue('one_fanfare_'..band,band)); step(.05); assert(runUntil('WAIT'))
+                touch(ui.TearTouch,'down',0); touch(ui.TearTouch,'drag',760)
+                assert(ui.Active.phase=='OPENED' and count('RECRUIT_TEAR_DONE')==1)
+                local afterTear=#cues
+                assert(runUntil('BURST') and #cues==afterTear)
+                local groups=stoppedGroups[#stoppedGroups]
+                assert(groups.RECRUIT_FX and groups.RECRUIT_PAPER and groups.RECRUIT_STAR and groups.RECRUIT_SIGN)
+                assert(runUntil('REVEAL') and count('RECRUIT_BURST')==0)
+                step(.05)
+                assert(ui.Contract.CanvasGroupComponent.GroupAlpha>0 and count('RECRUIT_BURST')==1)
+                local groupStops=#stoppedGroups
+                ui:Advance()
+                assert(ui.Active.phase=='SETTLED' and #stoppedGroups==groupStops,'settle skip must not stop fanfare')
+                for i=1,50 do step(.05) end
+                assert(#cues==afterTear+1 and cues[#cues]=='RECRUIT_BURST','only the selected card fanfare may play after tearing')
+                ui:Advance();assert(runUntil(nil) and closed==band)
+                assert(stoppedGroups[#stoppedGroups].RECRUIT_FX,'closing cancels the reveal sound')
+            end
+        ''')
+
+    def test_reveal_cue_uses_selected_orchestra_resource(self):
+        import csv
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/AudioCueData.csv').open(encoding='utf-8-sig', newline='') as source:
+            cues = {row['cueKey']: row for row in csv.DictReader(source)}
+        self.assertEqual(cues['RECRUIT_BURST']['ruid'], '612db5a626d04ae194a4de97b6846c52')
+        self.assertEqual(cues['RECRUIT_BURST']['ruid'], cues['RECRUIT_PREVIEW_03']['ruid'])
+        self.assertEqual(cues['RECRUIT_BURST']['occupancyMs'], '3187')
+        self.assertEqual(cues['RECRUIT_BURST']['loopAllowed'], 'false')
 
     def test_waits_for_dungeon_screens_transitions_and_item_overlay(self):
         self.h.lua.execute('''

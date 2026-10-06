@@ -397,6 +397,8 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만든다. 효과음은 버튼·알림(UI), 타격(COMBAT), 속성 마법(MAGIC), 회복·상태(STATUS), 보상·결과(REWARD)로, 스킬은 사용/적중/발동으로, 몬스터는 공격/피격/사망으로 다시 분류한다. 이름·키·원본 음원 이름 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공하고 상세에 원본 음원명을 표시한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
 
+2026-10-06 영입 성공 사운드 확정: 후보 03 오케스트라 팡파르(`612db5a626d04ae194a4de97b6846c52`, 약 3.187초)를 `RECRUIT_BURST`에 적용했다. 두근거림과 편지 찢기 A/B·완료 소리는 유지한다. `StartBurst`에서 박동과 남은 영입 소리를 정지하고, `ApplyRevealContract`에서 카드가 처음 보이는 프레임(t>0)에 모든 등급이 같은 팡파르를 한 번 재생한다. 카드 등장 뒤 펼침·별·서명·도장·반짝임·추가 보상 팡파르를 재생하지 않는다. 건너뛰기·감소 모션도 카드 표시 때 한 번이며, 카드 진행 중 정착 건너뛰기는 재생 중인 팡파르를 중단하거나 다시 재생하지 않는다. 화면 닫기·세션 종료는 영입 소리를 정리한다. 후보 10개의 시연 목록은 유지하며 `Docs/Assets/Recruit_Sound_Candidates_20261006.md`에서 볼 수 있다.
+
 ## 전투 버프·디버프·스택 아이콘 (2026-09-29)
 
 `GameCatalog.cmd`의 스킬 탭과 같은 `MonsterSkillData.iconRuid`·`UniqueSkillEvolutionData.iconRuid`를 전투 상세와 대원/몬스터 머리 위에 사용한다. 일반 상태 부여와 시간제 보너스는 원인 `skillId`가 있으면 상태 스냅샷에 보존한다. 원인 스킬이 없는 과거 기록과 공통 HUD는 아래 `PresentationAssetData`의 `STATUS.*.ICON`을 사용한다. PC/mobile variant도 함께 교체한다. `MANA_REGEN_STOP`은 MANA_SEAL, `V2_ROOT`는 SLOW 아이콘을 공유한다. 미등록 상태는 STATUS.DEFAULT.ICON을 사용한다. 아래 이미지는 기존 `master/skill_icons.json`에서 검증한 정적 sprite를 재사용한다.

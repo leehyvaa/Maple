@@ -894,6 +894,8 @@ OPEN_WAREHOUSE/OPEN_MANAGEMENT는 탭 전환 전에 로딩 상태를 설정해 �
 
 Maker 전용 `SkillShowcaseButton`은 시설 바로가기의 왼쪽 열에서 미니게임 테스트 버튼 위에 배치한다. 기준 위치는 (405, -42), 크기는 244×98이며 `UISafeContentLayoutLogic`의 PRODUCT_HOME 배치에 포함하여 다른 시설 버튼과 같은 가로 위치·너비 보정을 받는다. 시연실 스킬 목록 행은 본부에서 청색 입체 버튼을 색조 없이 쓰고, 선택 행만 노란 선택 파츠와 남색 글씨로 바꾼다(2026-10-03, 기존 짙은 남색 색조 제거). Maker 전용 사운드 시연도 같은 블루스카이 구성이다: `panel-content` 배경·상세 패널, 청색 안전 9분할 버튼(흰 글씨), 남색 본문, 설정 화면과 같은 단색 트랙·민트 채움 음량 슬라이더(공용 게이지 정책)를 쓰고 선택한 분류·세부 분류·목록 행만 노란 선택 파츠로 바꾼다(`patch_sound_showcase_blue_sky.cjs`).
 
+2026-10-06: 사운드 시연의 효과음 세부 분류 7번째 버튼은 `영입`이다. 01~10번 영입 성공 후보를 한국어·영어 이름과 원본 설명으로 비교하며 기존 재생·정지·반복·이전·다음·음량을 사용한다. `RECRUIT_PREVIEW_01~10`은 시연용이고 실제 영입 성공 효과음은 03 오케스트라 팡파르로 확정했다. 두근거림과 편지 뜯기 소리는 유지한다.
+
 ### 장비 카드 레벨 표시 (2026-09-14)
 
 장비 카드의 MotionContent/LevelBadge는 왼쪽 위 안쪽 7px 위치에 Lv.N을 표시한다. 짙은 반투명 60×28 배경·흰색 굵은 20px 글씨(공간 부족 시 최소 16px)를 사용하며 아이콘보다 높은 displayOrder=50으로 렌더링한다. BuildEquipmentGrid가 equipmentLevel(없으면 minLevel, 기본 1)을 전달하고 ApplyEquipmentGridTile이 가상화 셀 갱신마다 문구를 갱신한다. 창고와 정비의 M 장비 선택 카드가 같은 표시를 공유한다.
@@ -1181,21 +1183,21 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 - 도입부를 시작할 때 `RECRUIT_WHOOSH`를 내고, 봉투가 착지하면 화면이 한 번 흔들리며 심장 박동(`RECRUIT_HEARTBEAT` 반복)이 시작된다.
 - 서류봉투가 왼쪽에서 호를 그리며 날아와 0.55초에 착지하고 0.8초에 입력을 받는다. 봉인은 등급과 무관한 붉은 밀랍이다. 윗단 띠를 오른쪽으로 끌면 찢고 왼쪽으로 끌면 다시 닫힌다(760px = 100%, 8% 눈금을 넘을 때마다 양방향으로 종이 틱 A/B 교대). 틈새 빛(`Leak`)과 방사광(`Rays`)은 열린 정도만큼 밝고 크며 다 닫으면 꺼진다. 색은 좁게 열렸을 때 흰빛이고 15%~85% 구간에서 구간색 쪽으로 80%까지 섞인다(`RecruitRevealIntroPresenterLogic.LightColor`). 65% 이상에서 손을 떼면 끝까지 자동으로 찢고, 미만이면 찢긴 만큼(빛도 그만큼) 남아 이어서 찢거나 닫을 수 있다. 다 찢기면 `RECRUIT_TEAR_DONE`, 종이 조각 6개가 튀고 틈새로 구간색 빛이 샌다.
-- 후반: 구간별 대기(기본 0.38초) 뒤 섬광·방사광·입자 폭발(`RECRUIT_BURST`, 보라 이상 `RECRUIT_SHIMMER`) → 왼쪽에 계약서가 펼쳐지고(`RECRUIT_PAPER_UNFOLD`) 아바타·이름·`<원정대명> 원정대 입단`(원정대명은 `ExpeditionHeaderUILogic.ExpeditionName`. 이름이 이미 `ui.recruit.contract.noun`(원정대)으로 끝나면 `<원정대명> 입단`, 이름이 없으면 `원정대 입단`. 제목·조항은 이적이면 이적 문구)·등급 리본이 놓인다 → 서명이 써지고(`RECRUIT_SIGN`) 도장이 찍힌다(`RECRUIT_STAMP`) → 오른쪽 정보 패널에 잠재력·현재 능력 별, 육각형 능력치 그래프, 성격, 고유 스킬(단계), 일반 스킬이 들어온다. 파랑 이상은 `UI_REWARD_FANFARE`를 더한다. 계약 단계(폭발 0.12초 뒤 시작)의 2.05초에 확인 버튼이 나오고 2.25초에 정착한다.
+- 후반: 구간별 대기(기본 0.38초) 뒤 섬광·방사광·입자 폭발(박동·남은 영입 효과음 중지) → 왼쪽에 계약서가 펼쳐지고(카드 첫 표시 때 `RECRUIT_BURST` 오케스트라 팡파르 1회) 아바타·이름·`<원정대명> 원정대 입단`(원정대명은 `ExpeditionHeaderUILogic.ExpeditionName`. 이름이 이미 `ui.recruit.contract.noun`(원정대)으로 끝나면 `<원정대명> 입단`, 이름이 없으면 `원정대 입단`. 제목·조항은 이적이면 이적 문구)·등급 리본이 놓인다 → 서명이 써지고 도장이 찍힌다(소리 없음) → 오른쪽 정보 패널에 잠재력·현재 능력 별, 육각형 능력치 그래프, 성격, 고유 스킬(단계), 일반 스킬이 들어온다. 모든 등급에서 같은 팡파르만 재생하며 별·반짝임·추가 보상 팡파르 소리는 없다. 계약 단계(폭발 0.12초 뒤 시작)의 2.05초에 확인 버튼이 나오고 2.25초에 정착한다.
 - 구간색은 스카우트 잠재력 구간 순서(1~4: 60~69·70~79·80~84·85~90)를 공용 아이템 등급색(COMMON 회색·RARE 초록·EPIC 파랑·LEGENDARY 보라)에 대응시킨다. 잠재력 90은 보라다. 주황(ULTIMATE)은 향후 영웅 대원 전용으로, 공개 정보에 `heroId`가 있으면 5번째(영웅) 구간이 되고 리본은 `ui.recruit.tier.hero`(영웅 대원)다. 영웅 생성 기능이 아직 없어 현재 최고 연출은 보라다. 서버가 4보다 큰 구간 번호를 보내도 영웅이 아니면 보라로 맞춘다. 그래프 최대 눈금은 6개 능력치 최댓값을 `RECRUIT_RADAR_SCALE_STEP` 단위로 올린 값이며 `RECRUIT_RADAR_SCALE_MIN`보다 작지 않다. 오목한 육각형도 행마다 두 구간으로 채운다.
-- 입력: 도입부의 건너뛰기·뒤로 가기(`back.overlay` 포트, 아이템 획득 오버레이보다 먼저)는 폭발을 한 번 보여 준 뒤 정착 화면으로 건너뛴다(서명·도장 소리는 생략). 폭발·계약 진행 중의 막 터치·확인·뒤로 가기는 정착 화면으로, 정착 뒤에는 0.22초 페이드로 닫는다. 도입부의 막 터치는 무시한다. 감소 모션은 정착 화면부터 보여 준다.
+- 입력: 도입부의 건너뛰기·뒤로 가기(`back.overlay` 포트, 아이템 획득 오버레이보다 먼저)는 폭발을 한 번 보여 준 뒤 정착 화면으로 건너뛴다(카드 표시 때 팡파르 1회, 진행 중 건너뛰기는 중단·재재생 없음). 폭발·계약 진행 중의 막 터치·확인·뒤로 가기는 정착 화면으로, 정착 뒤에는 0.22초 페이드로 닫는다. 도입부의 막 터치는 무시한다. 감소 모션은 정착 화면부터 보여 준다.
 - 대기: 화면이 정해지기 전, 수동 던전·자동 재생·노드·전투·결과 화면, 화면 전환 중, 튜토리얼 가림 중, 그 화면의 첫 진입 안내 카드가 남아 있거나 도움말 오버레이가 열려 있는 동안(튜토리얼 안내와 같은 `OnboardingPresentationGateLogic` 기준), 아이템 획득 오버레이가 열려 있는 동안에는 줄에서 기다린다. 여러 명은 차례로 띄운다. 아바타 미리 불러오기가 늦게 끝나면 해당 연출 번호가 아닐 때 버리고, 실패해도 정착은 진행한다. 닫힘 콜백 오류는 `log_error`로 남기고 다음 연출을 막지 않는다.
-- 로그(게시 플레이 제외): `DE-RECRUIT-FX READY/QUEUED/DEFERRED/OPEN/PHASE/RELEASE/GESTURE_DONE/BURST/AVATAR/SETTLED/SETTLE_SKIP/SKIP/CLOSE/CLOSED`(`GESTURE_DONE`에 구간·흔들림 키), 흔들림 `DE-SHAKE LOCAL_PLAYED key=RECRUIT_OPEN_* target=ScreenRoot`, 서버 `DE-RECRUIT ARRIVAL_PUSHED`, 클라이언트 `ARRIVAL_RECEIVED`.
+- 로그(게시 플레이 제외): `DE-RECRUIT-FX READY/QUEUED/DEFERRED/OPEN/PHASE/RELEASE/GESTURE_DONE/BURST/FANFARE/AVATAR/SETTLED/SETTLE_SKIP/SKIP/CLOSE/CLOSED`(`GESTURE_DONE`에 구간·흔들림 키), 흔들림 `DE-SHAKE LOCAL_PLAYED key=RECRUIT_OPEN_* target=ScreenRoot`, 서버 `DE-RECRUIT ARRIVAL_PUSHED`, 클라이언트 `ARRIVAL_RECEIVED`.
 
-구간별 연출(2026-10-04, `RecruitRevealIntroPresenterLogic.BandStyle`). 보라 이상의 흔들림은 `ScreenShakeData`의 `RECRUIT_OPEN_RARE`(강도 1.0·240ms)·`RECRUIT_OPEN_HERO`(2.0·520ms)를 `ScreenShakePresenterLogic.PlayLocalGated`로 연출 루트(`ScreenRoot`)에 적용하며, 감소 모션이면 흔들지 않는다.
+구간별 시각 연출(사운드 2026-10-06 확정, `RecruitRevealIntroPresenterLogic.BandStyle`). 보라 이상의 흔들림은 `ScreenShakeData`의 `RECRUIT_OPEN_RARE`(강도 1.0·240ms)·`RECRUIT_OPEN_HERO`(2.0·520ms)를 `ScreenShakePresenterLogic.PlayLocalGated`로 연출 루트(`ScreenRoot`)에 적용하며, 감소 모션이면 흔들지 않는다.
 
 | 구간 | 찢는 동안 빛 | 대기 중 봉투 | 다 찢었을 때 | 폭발·정착 |
 |---|---|---|---|---|
-| 60~69 회색 | 흰빛 → 회색, 방사광 최대 0.4 | 고요함 | 기본(0.38초 뒤 폭발) | 입자 ×1 |
-| 70~79 초록 | 흰빛 → 초록, 0.55 | 고요함 | 기본 | 입자 ×1.2 |
-| 80~84 파랑 | 흰빛 → 파랑, 0.7 | 고요함 | 기본 | 입자 ×1.4, 팡파르 |
-| 85~90 보라 | 흰빛 → 보라, 0.85, 빛이 숨 쉬듯 일렁이고 살짝 흔들림 | 주기적으로 덜컹 | `RECRUIT_OPEN_RARE` 흔들림 + 보라 섬광 0.45 + `REWARD_OVERLAY_OPEN`, 0.42초 뒤 폭발 | 폭발 섬광도 연보라, 입자 ×2, `RECRUIT_SHIMMER`, 팡파르 |
-| 영웅(향후) 주황 | 흰빛 → 주황, 1.0, 더 크게 일렁임 | 더 크게 덜컹 | `RECRUIT_OPEN_HERO` 흔들림 + 주황 섬광 0.8 + `REWARD_OVERLAY_OPEN`·`RECRUIT_STAMP`, 0.62초 뒤 폭발 | 폭발 때 한 번 더 흔들림, 폭발 섬광도 연주황, 입자 ×3, `RECRUIT_SHIMMER`, 팡파르 |
+| 60~69 회색 | 흰빛 → 회색, 방사광 최대 0.4 | 고요함 | 기본(0.38초 뒤 폭발) | 입자 ×1, 오케스트라 팡파르 |
+| 70~79 초록 | 흰빛 → 초록, 0.55 | 고요함 | 기본 | 입자 ×1.2, 오케스트라 팡파르 |
+| 80~84 파랑 | 흰빛 → 파랑, 0.7 | 고요함 | 기본 | 입자 ×1.4, 오케스트라 팡파르 |
+| 85~90 보라 | 흰빛 → 보라, 0.85, 빛이 숨 쉬듯 일렁이고 살짝 흔들림 | 주기적으로 덜컹 | `RECRUIT_OPEN_RARE` 흔들림 + 보라 섬광 0.45, 0.42초 뒤 폭발 | 폭발 섬광도 연보라, 입자 ×2, 오케스트라 팡파르 |
+| 영웅(향후) 주황 | 흰빛 → 주황, 1.0, 더 크게 일렁임 | 더 크게 덜컹 | `RECRUIT_OPEN_HERO` 흔들림 + 주황 섬광 0.8, 0.62초 뒤 폭발 | 폭발 때 한 번 더 흔들림, 폭발 섬광도 연주황, 입자 ×3, 오케스트라 팡파르 |
 
 그림 17종(`recruit-*`: 봉투 몸통·찢김 띠·찢긴 단면·말린 조각·밀랍 봉인과 광택, 계약서·초상 틀·초상 배경·등급 리본·도장·서명, 손 안내·종이 조각·방사광·새는 빛·속도선)은 `SourceAssets/redesign/ui-parts-v1/assets/recruit/src/render_recruit.py`로 Codex CLI 1회 호출해 Blue Sky 팔레트로 만들고 D3vBO 그룹에 등록했다(`Docs/Assets/HomeBlueSoftVolumeAssets.json`). 시설 화면의 기존 `ScoutRevealOverlay`는 더 이상 열리지 않는다. 엔터티는 `FacilityManagementUI.ui`에 남아 있어 그 화면을 정리할 때 지운다. 회귀: `tools/msw/tests/ui/recruit_reveal_regression.py`.
 
