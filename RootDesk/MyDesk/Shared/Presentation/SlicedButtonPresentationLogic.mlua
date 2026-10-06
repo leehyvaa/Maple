@@ -130,6 +130,8 @@ script SlicedButtonPresentationLogic extends Logic
         -- Short labels and chips drawn with the safe button parts smear the same way, so they qualify
         -- without a ButtonComponent; the 156px originals stay limited to real buttons.
         if entity.ButtonComponent == nil and not self:IsSafeButton(entity.SpriteGUIRendererComponent.ImageRUID.DataId) then return end
+        -- Inspection controls use complete artwork at their fixed small size.
+        if string.find(entity.Path or "", "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/Inspection/", 1, true) == 1 then return end
         self:RestoreEntity(entity)
         local sprite = entity.SpriteGUIRendererComponent
         if not self:IsSlicedButton(sprite.ImageRUID.DataId) or sprite.Type == ImageType.Filled or sprite.Type == ImageType.Tiled then return end

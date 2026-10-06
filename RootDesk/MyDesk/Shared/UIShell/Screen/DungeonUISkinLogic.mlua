@@ -149,7 +149,14 @@ script DungeonUISkinLogic extends Logic
 		if ruid == "" then return end
 		local meta = self.Roles[role]
 		sprite.ImageRUID = DataRef(ruid)
-		if meta.type == "Sliced" then
+		-- Fixed small controls keep whole artwork when themed or hovered.
+		local controlPath = entity.Path
+		local wholeImage = controlPath == "/ui/ManualExplorationUI/ScreenRoot/Window/RuleCodexButton"
+			or controlPath == "/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/SortButton"
+			or controlPath == "/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/Trash"
+		if wholeImage then
+			sprite.Type = ImageType.Simple
+		elseif meta.type == "Sliced" then
 			sprite.Type = ImageType.Sliced
 		elseif meta.type == "Tiled" then
 			sprite.Type = ImageType.Tiled

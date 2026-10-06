@@ -20,9 +20,9 @@ function upsert(b, p, create, transform) {
 
 function applyManualBagSortButton(b) {
   upsert(b, BUTTON, () => b.button(BUTTON, "", {}), { anchor: "top-right", pivot: [1, 1], pos: [-14, -20], rect_size: [96, 48] });
-  // Same sliced capsule and tint as the trash until the dungeon skin swaps in BTN_SECONDARY.
+  // Same whole-image capsule and tint as the trash until the dungeon skin swaps in BTN_SECONDARY.
   b.patchComponent(BUTTON, "MOD.Core.SpriteGUIRendererComponent", { ImageRUID: { DataId: "2860136c06ab075439721c027de365af" },
-    Type: 1, Color: { r: 0.4, g: 0.305882365, b: 0.258823544, a: 1 }, RaycastTarget: true });
+    Type: 0, Color: { r: 0.4, g: 0.305882365, b: 0.258823544, a: 1 }, RaycastTarget: true });
   b.patchComponent(BUTTON, T, { Text: "" });
   // Bars shrink downward: "highest first".
   [[0, 22, 10], [1, 16, 2], [2, 10, -6]].forEach(([i, width, y]) => {

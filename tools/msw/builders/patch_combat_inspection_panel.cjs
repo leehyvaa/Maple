@@ -33,8 +33,12 @@ function place(p, anchor, x, y, w, h, pivot) {
 const topLeft = (p, x, y, w, h) => place(p, "top-left", x, y, w, h, [0, 1]);
 const topRight = (p, x, y, w, h) => place(p, "top-right", x, y, w, h, [1, 1]);
 const text = (p, fields) => b.patchComponent(p, T, { Font: "Maple", OutlineWidth: 0, ...fields });
+// UI.BLUE_BUTTON_SAFE.SECONDARY: the 64x72 / 28px-border copy of button-secondary. The 40px-border original
+// smears a vertical seam at these 44~60px heights (no SlicedButtonPresentationLogic pass runs on the board).
+const SAFE_SECONDARY = "7f63a8c392644f75bf670122c4e99292";
+// Fixed small controls use complete artwork; the board has no slice compensation pass.
 const lightButton = (p, size) => {
-  b.patchComponent(p, S, { ImageRUID: { DataId: asset["button-secondary"] }, Type: 1, Color: { r: 1, g: 1, b: 1, a: 1 } });
+  b.patchComponent(p, S, { ImageRUID: { DataId: SAFE_SECONDARY }, Type: 0, Color: { r: 1, g: 1, b: 1, a: 1 } });
   text(p, { FontColor: navy, FontStyle: 1, FontSize: size, BestFit: true, MaxSize: size, MinSize: 14, HorizontalAlignment: 2, VerticalAlignment: 512 });
 };
 
@@ -44,7 +48,7 @@ for (const name of ["Boss", "Selected"]) {
   // Header: title and the close / next-boss action.
   topLeft(`${P}/Title`, 20, -18, 300, 40);
   text(`${P}/Title`, { FontSize: 28, FontStyle: 1, FontColor: navy, ...LEFT });
-  topRight(`${P}/Action`, -14, -14, 112, 60);
+  topRight(`${P}/Action`, -14, -16, 104, 56);
   lightButton(`${P}/Action`, 22);
 
   // Identity: portrait card, name, HP/MP.
@@ -58,7 +62,7 @@ for (const name of ["Boss", "Selected"]) {
   // "현재 스탯" section row with the stat page toggle at its right end.
   topLeft(`${P}/Stats`, 20, -186, 280, 44);
   text(`${P}/Stats`, { FontSize: 22, FontStyle: 1, FontColor: navy, BestFit: true, MaxSize: 22, MinSize: 14, ...LEFT });
-  topRight(`${P}/StatsNext`, -14, -184, 140, 48);
+  topRight(`${P}/StatsNext`, -14, -182, 132, 56);
   lightButton(`${P}/StatsNext`, 20);
 
   // Stat grid: 2 columns x 5 rows of one-line rows.
@@ -83,7 +87,7 @@ for (const name of ["Boss", "Selected"]) {
   // Effects with the (rare) second-page button on the same row.
   topLeft(`${P}/EffectsLabel`, 20, -566, 220, 32);
   text(`${P}/EffectsLabel`, { FontSize: 22, FontStyle: 1, FontColor: navy, ...LEFT });
-  topRight(`${P}/Page`, -14, -560, 190, 44);
+  topRight(`${P}/Page`, -14, -556, 180, 56);
   lightButton(`${P}/Page`, 18);
   for (let index = 1; index <= 12; index++) {
     const column = (index - 1) % 6, line = Math.floor((index - 1) / 6);
