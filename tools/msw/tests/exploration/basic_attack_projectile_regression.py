@@ -140,7 +140,7 @@ class BasicMotionReleaseRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
-            'RequestMotion', 'RequestMotionWithCadence', 'ApplyMotionPlaybackRate', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
+            'RequestMotion', 'RequestMotionWithCadence', 'PlayManaSkill', 'ApplyMotionPlaybackRate', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose'})
         self.lua = self.h.lua
         import csv
@@ -353,6 +353,34 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             assert(projectiles==10,projectiles)
             assert(fontCalls==10 and #applied==10 and target.hp==90, fontCalls)
             assert(lastMotionRate==2)
+        ''')
+
+    def test_new_body_motion_waits_for_pause_and_hit_stop_without_losing_request(self):
+        self.lua.execute('''
+            motionStarts=0
+            _CombatReplayDirectorLogic.IsPaused=true
+            p:RequestMotionWithCadence('s',source,'ATTACK','a','',nil,100)
+            assert(motionStarts==0 and source.pendingMotion~=nil)
+            p:UpdateMotion('s',source,1); assert(motionStarts==0)
+            _CombatReplayDirectorLogic.IsPaused=false; source.hitStop=.2
+            p:UpdateMotion('s',source,1); assert(motionStarts==0)
+            source.hitStop=0; p:UpdateMotion('s',source,.01)
+            assert(motionStarts==1 and lastMotionRate==2 and source.pendingMotion==nil)
+        ''')
+
+    def test_skill_body_uses_replay_speed_without_resetting_independent_effects(self):
+        self.lua.execute('''
+            local rate
+            _AvatarMotionPresenterLogic.PlaySkillAction=function(self,actor,action,value)
+                rate=value; return true
+            end
+            _CombatReplayDirectorLogic.Speed=2
+            source.motionVisual={sourceKind='ACTIVE',coreAction='heal'}
+            source.chargeEffect={Enable=true}; source.skillEffect={Enable=true}
+            p:PlayManaSkill('s',source,'a')
+            assert(rate==2)
+            assert(source.chargeEffect.Enable and source.skillEffect.Enable)
+            assert(source.pendingSkillVisual==nil)
         ''')
 
 

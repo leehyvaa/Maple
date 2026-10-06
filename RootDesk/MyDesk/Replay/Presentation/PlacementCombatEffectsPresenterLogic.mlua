@@ -159,7 +159,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if view == nil then return end
 		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
 		if kind == "ATTACK" and impact ~= nil and impact.ready then self:RestoreLocomotion(record) return end
-		if record.motionKind ~= nil or (record.motionStartWait or 0) > 0.000001 then
+		if record.motionKind ~= nil or (record.motionStartWait or 0) > 0.000001
+			or _CombatReplayDirectorLogic.IsPaused or (record.hitStop or 0) > 0 then
 			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
 				if record.pendingMotion ~= nil then self:ReleaseBasicMotion(record.pendingMotion.impact) end
 				record.pendingMotion = {kind = kind, targetId = targetId, skillId = skillId or "", impact = impact,
@@ -322,7 +323,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local played = false
 		if record.avatar then
 			-- Weapon skills swing/stab/shoot with the equipped weapon; casts keep their authored pose.
-			played = _AvatarMotionPresenterLogic:PlaySkillAction(record.entity, visual.coreAction, 1)
+			played = _AvatarMotionPresenterLogic:PlaySkillAction(record.entity, visual.coreAction,
+				math.max(0.01, _CombatReplayDirectorLogic.Speed or 1))
 		else
 			-- Sprite monsters have no avatar start event; start their shared skill effect with the attack.
 			self:MonsterState(record, "attack")
@@ -333,28 +335,6 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			record.pendingSkillVisual = nil
 			record.motionFinished = true
 		end
-	end
-
-
-	@ExecSpace("ClientOnly")
-	method void StartSkillEffects(table record)
-		-- Consume once, after the avatar reports the start of this attack/cast motion.
-		local view = self:GetContext("default")
-		if view == nil then return end
-		local pending = record.pendingSkillVisual
-		if pending == nil or record.dead then return end
-		record.pendingSkillVisual = nil
-		local visual = pending.visual
-		if record.motionImpact ~= nil then
-			if not record.motionImpact.basic then self:StartImpact(record.motionImpact) end
-			local chargeOnly = {}
-			for key, value in pairs(visual) do chargeOnly[key] = value end
-			chargeOnly.projectileRuid, chargeOnly.hitRuid = "", ""
-			self:PlaySkillEffectClips(record, nil, chargeOnly)
-		else self:PlaySkillEffectClips(record, view.GetUnits()[pending.targetId], visual) end
-		self:ShowCue(pending.unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
-		log("DE-MANA SKILL_MOTION_SYNC unit=" .. pending.unitId .. " skill=" .. record.motionSkillId
-			.. " name=" .. visual.name .. " source=native-one-shot")
 	end
 
 
@@ -454,9 +434,9 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			or _UniqueSkillEvolutionCatalogLogic:GetPresentation(skillId or "",1)
 			or _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "")
 		if generation ~= view.GetGeneration() or record.dead or not isvalid(record.entity) then return end
+		if impact ~= nil and not impact.basic then self:StartImpact(impact) end
 		if visual == nil then return end
 		local target = view.GetUnits()[targetId]
-		if impact ~= nil and not impact.basic then self:StartImpact(impact) end
 		local layer = self:AcquireSkillEffectLayer(record)
 		if layer == nil then return end
 		self:ResetSkillEffect(layer)

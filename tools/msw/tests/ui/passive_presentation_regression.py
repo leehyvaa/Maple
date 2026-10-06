@@ -148,6 +148,20 @@ class PassivePresentation(unittest.TestCase):
             for _,l in ipairs(record.passiveLayers) do assert(l.chargeEffect.Enable) end
         ''')
 
+    def test_missing_skill_visual_does_not_hold_its_damage_impact(self):
+        self.runlua('''
+            p.InstalledContexts={default={GetGeneration=function() return 0 end,
+                GetUnits=function() return {B=victim} end}}
+            _MonsterSkillCatalogLogic={GetPresentation=function() end}
+            _UniqueSkillEvolutionCatalogLogic={GetPresentation=function() end}
+            _SkillSourceCatalogLogic={GetFirstJobPresentation=function() end}
+            local job={started=false}
+            p.StartImpact=function(self,j) j.started=true; j.ready=true end
+            p:PresentIndependentSkill('A',record,'B','missing',job)
+            assert(job.started and job.ready)
+            assert(record.motionKind=='ATTACK')
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

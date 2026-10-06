@@ -1123,7 +1123,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 기본 공격 동작의 공속 반영
 
-`HeadlessCombatActionLogic`은 기본 공격 WINDUP에 `basicMotionIntervalMs`를 기록한다. 무기 간격·고유 가속·공속 증감·둔화 및 전투 틱 반올림을 서버에서 계산한다. `PlacementCombatEffectsPresenterLogic.RequestMotionWithCadence`는 공격마다 `1000 / basicMotionIntervalMs`를 캡처하고 대기 동작에도 보존한다. 아바타는 네이티브 `ActionStateChangedEvent.PlayRate`에 평타 배율 × 시작 시 전투 배속을 전달한다. GUI 렌더러의 기존 배속·정지 값 갱신은 유지한다. 몬스터 스프라이트는 `ApplyMotionPlaybackRate`가 평타 배율과 전투 배속을 한 번 곱한다. 기본 공격 종료·사망·정리 이후에는 평타 배율을 적용하지 않는다. 동작 완료 신호 누락 시의 watchdog도 해당 동작 배율을 따르며 피격 정지·일시정지 중에는 진행하지 않는다. 기존 리플레이의 필드 누락은 평타 배율 1로 호환한다. 액티브 스킬 동작·독립 효과·투사체 비행 시간은 평타 공속으로 가속하지 않는다. 재생 중 배속 전환·정지의 네이티브 아바타 반영은 추가 런타임 검증 대상이다.
+`HeadlessCombatActionLogic`은 기본 공격 WINDUP에 `basicMotionIntervalMs`를 기록한다. `PlacementCombatEffectsPresenterLogic.RequestMotionWithCadence`는 평타 배율 `min(2, 1000 / basicMotionIntervalMs)`를 캡처하고 몸 동작의 시작 간격을 게임 시간 최소 0.5초로 둔다(`MaxBodyMotionsPerSecond=2`). 몸 동작이 이미 재생 중이거나 표시 대기가 남으면 최신 요청 1개만 유지하며 스킬 동작을 우선한다. 표시 대기는 몸 동작이 끝나도 남은 시간만큼 유지되고 일시정지·피격 정지에서 멈춘다. 아바타 이벤트에는 평타 배율 × 시작 시 전투 배속을 전달하고, 몬스터 스프라이트는 프레임마다 평타 배율 × 전투 배속을 적용한다. 종료·사망·재사용에서는 배율과 표시 대기를 지운다. 기존 리플레이의 간격 필드 누락은 평타 배율 1로 호환한다.
+
+실제 공격·피해·숫자 표시·기본 투사체는 몸 동작의 초당 2회 제한을 공유하지 않는다. `RequestMotion`의 SKILL 요청은 `PresentIndependentSkill`로 각 실제 시전의 독립 이펙트와 impact job을 시작한 뒤 몸 동작만 대기시킨다. `AcquireSkillEffectLayer`가 액티브/패시브의 완료된 공간을 재사용하고 동시 재생이 많으면 공간을 늘린다. 이전 클립이나 투사체를 덮어쓰지 않으며 각 클립 종료 또는 8초 watchdog에서 공간을 반환한다. 같은 종류·대상·스킬의 이후 틱 발동을 0.75초 제한으로 생략하거나 동시 8개 때문에 버리지 않는다. 실제 스킬 발동 조건·쿨타임과 공통 cue 예산은 유지한다. 재생 중 배속 전환·정지의 네이티브 아바타 반영은 추가 런타임 검증 대상이다.
 
 ### 정비·던전 선택 간격 및 비개방 표시
 
