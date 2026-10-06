@@ -10,7 +10,16 @@ function fitLabel(b, path) {
   b.patchComponent(path, T, { BestFit: true, MinSize: 20,
     MaxSize: Math.max(20, text.FontSize), Overflow: 1, SizeFit: false });
 }
+function applyClinicActionTouch(b) {
+  for (let i = 1; i <= 5; i++) {
+    for (const [name, x] of [["Action", -64], ["Cancel", 64]]) {
+      patchAuthoredLayout(b, `${W}/Clinic/Slot${i}/${name}`, { pos: [x, -132], rect_size: [112, 88] });
+    }
+  }
+  return b;
+}
 function applyFacilityActionTouch(b) {
+  applyClinicActionTouch(b);
   // The state renderer shows only one action at a time, centred within the slot.
   for (let i = 1; i <= 3; i++) {
     for (const name of ["ActionButton", "InstantButton"]) {
@@ -32,5 +41,5 @@ function applyFacilityActionTouch(b) {
   patchAuthoredLayout(b, `${D}/Confirm`, { pos: [270, -350], rect_size: [370, 88] });
   return b;
 }
-module.exports = { applyFacilityActionTouch, W, S, D };
+module.exports = { applyFacilityActionTouch, applyClinicActionTouch, W, S, D };
 if (require.main === module) applyFacilityActionTouch(UIBuilder.read("ui/FacilityManagementUI.ui")).write("ui/FacilityManagementUI.ui");

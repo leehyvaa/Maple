@@ -12,6 +12,29 @@ const POPUP = `${D}/DropPopup`;
 const LIST = { pos: [0, -88], rect_size: [466, 282] };
 const LABEL_COLOR = { r: 0.12, g: 0.2, b: 0.35, a: 1 };
 
+function alignDispatchMonsterInfo(b) {
+  // One inset aligns headings, the first skill tile and the recycled drop icon.
+  const T = "MOD.Core.TextGUIRendererComponent";
+  patchAuthoredLayout(b, `${POPUP}/Title`, { pos: [0, 238], rect_size: [308, 40] });
+  b.patchComponent(`${POPUP}/Title`, T, { HorizontalAlignment: 2, VerticalAlignment: 512,
+    Padding: { left: 0, right: 0, top: 0, bottom: 0 }, BestFit: true, MinSize: 22, MaxSize: 28 });
+  for (const [name, y] of [["SkillsLabel", 184], ["DropsLabel", 88]]) {
+    patchAuthoredLayout(b, `${POPUP}/${name}`, { anchor: "middle-left", pivot: [0, 0.5],
+      pos: [28, y], rect_size: [440, 30] });
+    b.patchComponent(`${POPUP}/${name}`, T, { HorizontalAlignment: 1, VerticalAlignment: 512,
+      Padding: { left: 0, right: 0, top: 0, bottom: 0 } });
+  }
+  patchAuthoredLayout(b, `${POPUP}/Skills`, { pos: [0, 134], rect_size: [464, 64] });
+  for (let i = 1; i <= 6; i++) patchAuthoredLayout(b, `${POPUP}/Skills/Slot${i}`, { pos: [-204 + (i - 1) * 72, 0] });
+  patchAuthoredLayout(b, `${POPUP}/List`, { pos: [0, -104], rect_size: [464, 312] });
+  patchAuthoredLayout(b, `${POPUP}/List/ItemTemplate/Icon`, { pos: [-208, 0] });
+  patchAuthoredLayout(b, `${POPUP}/List/ItemTemplate/Name`, { anchor: "middle-left", pivot: [0, 0.5],
+    pos: [56, 0], rect_size: [390, 48] });
+  b.patchComponent(`${POPUP}/List/ItemTemplate/Name`, T, { HorizontalAlignment: 1,
+    Padding: { left: 0, right: 0, top: 0, bottom: 0 } });
+  return b;
+}
+
 function applyDispatchMonsterInfo(b) {
   const label = (name, y) => {
     b.text(`${POPUP}/${name}`, "", { anchor: "middle-center", pos: [-150, y], rect_size: [130, 30], size: 20,
@@ -65,10 +88,10 @@ function applyDispatchMonsterInfo(b) {
   b.patchComponent(`${POPUP}/List`,'MOD.Core.ScrollLayoutGroupComponent',{CellSize:{x:456,y:56},Spacing:4});
   b.patchComponent(`${D}/InfoTooltip`,'MOD.Core.SpriteGUIRendererComponent',{RaycastTarget:true});
   b.upsertComponent(`${D}/InfoTooltip`,'MOD.Core.UITouchReceiveComponent',{Enable:true});
-  return b;
+  return alignDispatchMonsterInfo(b);
 }
 
-module.exports = { applyDispatchMonsterInfo, POPUP, LIST };
+module.exports = { applyDispatchMonsterInfo, alignDispatchMonsterInfo, POPUP, LIST };
 if (require.main === module) {
   const b = UIBuilder.read("ui/ExpeditionDispatchUI.ui");
   applyDispatchMonsterInfo(b).write("ui/ExpeditionDispatchUI.ui", { lint: true, strict: true, lint_verbose: true });

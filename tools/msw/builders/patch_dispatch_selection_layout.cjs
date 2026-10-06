@@ -25,15 +25,15 @@ function apply(b) {
     if (b.find(`${p}/ThemeLeaf`)) b.patch(`${p}/ThemeLeaf`, { enable: false });
   }
   const info = `${D}/DungeonInfo`;
-  patch(b, `${info}/Boss`, { pos: [0, 195], rect_size: [180, 112] });
-  patch(b, `${info}/BossName`, { pos: [0, 107], rect_size: [420, 28] });
+  patch(b, `${info}/Boss`, { pos: [0, 178], rect_size: [180, 112] });
+  patch(b, `${info}/BossName`, { enable: false });
   for (let i = 1; i <= 12; i++) patch(b, `${info}/Monster${i}`, {
-    pos: [-156 + ((i - 1) % 4) * 104, 62 - Math.floor((i - 1) / 4) * 58], rect_size: [84, 52],
+    pos: [-156 + ((i - 1) % 4) * 104, 16 - Math.floor((i - 1) / 4) * 56], rect_size: [84, 52],
   });
   for(const name of ['Boss',...Array.from({length:12},(_,i)=>'Monster'+(i+1))]) {
     b.patchComponent(`${info}/${name}`,'MOD.Core.SpriteGUIRendererComponent',{Type:0,PreserveSprite:1});
   }
-  patch(b, `${info}/Description`, { pos: [0, -148], rect_size: [414, 108] });
+  patch(b, `${info}/Description`, { pos: [0, -170], rect_size: [414, 76] });
   b.patchComponent(`${info}/Description`, T, { BestFit: true, MinSize: 18, MaxSize: 22, Overflow: 1 });
   patch(b, `${info}/EditDifficultyButton`, { anchor: "bottom-center", pivot: [0.5, 0],
     pos: [0, 8], rect_size: [300, 88] });

@@ -42,7 +42,8 @@ function patchTransactionTouchTargets(b, name) {
   } else if (name === 'TransferMarketUI') {
     b.patch(W + '/RefreshButton', { rect_size: [464, 88] });
     const p = W + '/DetailPanel';
-    b.patch(p + '/InfoScroll', { rect_size: [432, 168] });
+    // The rating strip ends at y=281; keep its gap and the 16px gap before BidText.
+    b.patch(p + '/InfoScroll', { pos: [24, -300], rect_size: [432, 140] });
     b.patch(p + '/BidText', { pos: [24, -456] });
     b.patch(p + '/BidButton', { pos: [252, -512], rect_size: [204, 88] });
     b.patch(p + '/BidAmountInput', { pos: [24, -512], rect_size: [204, 88] });
@@ -122,17 +123,17 @@ function patchShop() {
     const p=W+'/ProductCard'+i;
     button(p,288+((i-1)%2)*700,272+Math.floor((i-1)/2)*216,680,200,C.card,true);
     b.patch(p,{display_order:20});
-    panel(p+'/IconFrame',24,20,128,128,C.paper2,false,0);
+    panel(p+'/IconFrame',24,36,128,128,C.paper2,false,0);
     icon(p+'/IconFrame/Icon',12,12,104,104,R.star);
     b.patch(p+'/IconFrame/Icon',{enable:false});
-    label(p+'/ProductName'+i,'',176,16,480,48,32);
-    label(p+'/ProductDesc'+i,'',176,70,480,68,26,C.muted);
+    label(p+'/ProductName'+i,'',176,32,480,48,32);
+    label(p+'/ProductDesc'+i,'',176,86,480,56,26,C.muted);
     b.patchComponent(p+'/ProductDesc'+i,T,{VerticalAlignment:256});
     panel(p+'/PriceBox'+i,400,144,256,44,C.paper2,false,1);
     label(p+'/PriceBox'+i+'/ProductPrice'+i,'',12,0,232,44,26,C.ink,4);
-    box(p+'/DoubleBadge'+i,176,76,84,48); skin(p+'/DoubleBadge'+i,C.gold); font(p+'/DoubleBadge'+i,28,C.ink,2);
-    box(p+'/LimitBadge'+i,272,76,164,48); skin(p+'/LimitBadge'+i,C.paper2); font(p+'/LimitBadge'+i,24,C.ink,2);
-    label(p+'/BonusAmount'+i,'',448,76,208,48,28,C.ink,4);
+    box(p+'/DoubleBadge'+i,176,92,84,48); skin(p+'/DoubleBadge'+i,C.gold); font(p+'/DoubleBadge'+i,28,C.ink,2);
+    box(p+'/LimitBadge'+i,272,92,164,48); skin(p+'/LimitBadge'+i,C.paper2); font(p+'/LimitBadge'+i,24,C.ink,2);
+    label(p+'/BonusAmount'+i,'',448,92,208,48,28,C.ink,4);
   }
   box(W+'/BottomBar',240,960,1440,120,true); skin(W+'/BottomBar',C.paper2);
   b.patch(W+'/BottomBar/SelectionText',{enable:false});
@@ -234,7 +235,7 @@ function patchMarket() {
   label(d+'/TimeSummary','',200,220,256,40,24,C.muted);
   b.patch(d+'/DetailText',{enable:false});
   box(d+'/DetailText',0,0,1,1);
-  b.scrollLayout(d+'/InfoScroll',{anchor:'top-left',pivot:[0,1],pos:[24,-272],rect_size:[432,224],layout_type:1,spacing:0,use_scroll:true,padding:[0,0,0,0]});
+  b.scrollLayout(d+'/InfoScroll',{anchor:'top-left',pivot:[0,1],pos:[24,-300],rect_size:[432,140],layout_type:1,spacing:0,use_scroll:true,padding:[0,0,0,0]});
   b.patchComponent(d+'/InfoScroll','MOD.Core.ScrollLayoutGroupComponent',{Thickness:8,Visible:1,VerticalDirection:3,MovementType:2});
   label(d+'/InfoScroll/DetailContent','',0,0,416,432,24);
   b.patchComponent(d+'/InfoScroll/DetailContent',T,{BestFit:false,VerticalAlignment:256,Overflow:0});

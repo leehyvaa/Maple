@@ -401,10 +401,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		end
 			root:GetChildByName("Title").TextGUIRendererComponent.Text = dungeon ~= nil and dungeon.dungeonName
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.select_dungeon")
-			local boss = cells.Boss
-			root:GetChildByName("BossName").TextGUIRendererComponent.Text = boss ~= nil
-				and _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName)
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.boss_fallback")
+			local bossName = root:GetChildByName("BossName")
+			bossName.TextGUIRendererComponent.Text = ""
+			bossName.Enable = false
 			local themes = {
 				FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"),
 				LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"),
@@ -455,7 +454,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowMonsterDrops(string sessionKey, string key, boolean pinned)
-		-- Opens the monster-drop popup for one preview cell and fills its recycled drop rows.
+		-- Opens the monster-drop popup at its authored position and fills its recycled drop rows.
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		if context.GetCurrentStep() ~= "DUNGEON" or not context.GetSessionActive() then return end
@@ -465,17 +464,11 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		self._T.dropPinned = pinned == true
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
 		if root.Enable and self._T.dropMonster == monster then return end
-		local cursor = _UILogic:ScreenToLocalUIPosition(_InputService:GetCursorPosition(), root.Parent.UITransformComponent)
-		local size, bounds = root.UITransformComponent.RectSize, root.Parent.UITransformComponent.RectSize
-		root.UITransformComponent.anchoredPosition = Vector2(
-			math.max(-(bounds.x-size.x)/2,math.min((bounds.x-size.x)/2,cursor.x-size.x/2+24)),
-			math.max(-(bounds.y-size.y)/2,math.min((bounds.y-size.y)/2,cursor.y-size.y/2+24)))
 		root.Enable = true
 		self._T.dropMonster = monster
 		self:HideInfoTooltip()
 			root:GetChildByName("Title").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName)
-				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.drop_suffix")
 			self:PaintPreviewSkills(root, monster)
 			local list = root:GetChildByName("List")
 			local recycler = isvalid(list) and list.RecycleScrollView or nil
@@ -500,7 +493,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 				if firstBind then self:BindInfoHover(context.GetHandles(), row, "ITEM", 0) end
 			end
 			recycler:SetTotalCount(#self._T.dropRows, true)
-		log("DE-DISPATCH DROPS monster=" .. monster.monsterId .. " count=" .. tostring(#monster.drops) .. " pinned=" .. tostring(pinned))
+		log("DE-DISPATCH DROPS monster=" .. monster.monsterId .. " count=" .. tostring(#monster.drops) .. " pinned=" .. tostring(pinned)
+			.. " position=AUTHORED x=" .. tostring(root.UITransformComponent.anchoredPosition.x)
+			.. " y=" .. tostring(root.UITransformComponent.anchoredPosition.y))
 	end
 
 	@ExecSpace("ClientOnly")

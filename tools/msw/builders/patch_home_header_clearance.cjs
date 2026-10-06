@@ -4,7 +4,7 @@
 // grows to 126 (UIViewportLayoutLogic.HomeHeaderHeight) and every header control moves to its new middle line
 // (y -63). The body below gives up the same 24 units from its top edge:
 // - LeaguePanel 800 -> 776 tall (bottom edge unchanged): column labels -74, rows start at -118 with a 52 pitch
-//   (HeadquartersLeaguePresenterLogic.EnsureRows), the zone legend sits at -748;
+//   (HeadquartersLeaguePresenterLogic.EnsureRows), the zone legend stays in the panel's top-right header;
 // - FacilityPanel 640 -> 616 tall (bottom edge unchanged) and its shortcut rows step down to keep their gaps.
 // Usage: node tools/msw/builders/patch_home_header_clearance.cjs
 const path = require("node:path");
@@ -62,7 +62,7 @@ for (const c of ["RowNameTemplate", "RowPlayedTemplate", "RowPointsTemplate", "R
   move(`${L}/${c}`, { y: -120, h: 46 });
 }
 move(`${L}/RowEmblemTemplate`, { y: -126 });
-move(`${L}/ZoneLegend`, { y: -748 });
+require("./patch_home_league_zone_bands.cjs").positionLeagueZoneLegend(b);
 
 // Facility shortcuts: same bottom edge, 24 shorter; rows step down so the header keeps its clearance.
 const facilityT = b.getComponent(`${HOME}/FacilityPanel`, TR);
