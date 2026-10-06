@@ -984,7 +984,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     assert(item.bonuses.weaponReachType == "BOW")
                     assert(item.bonuses.weaponType == "RANGED" and item.bonuses.attackType == "PHYSICAL")
                     assert(item.bonuses.rangeBonusCells == 2 and item.bonuses.rangeMilli == 3000)
-                    assert(item.bonuses.attackIntervalMs == 1200)
+                    assert(item.bonuses.attackIntervalMs == 700)
                     count = count + 1
                 end
             end

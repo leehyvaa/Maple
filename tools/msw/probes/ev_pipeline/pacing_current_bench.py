@@ -6,7 +6,7 @@ from tools.msw.balance import monster_calibration as mc
 from tools.msw.balance.catalog_snapshot import CatalogSnapshot
 
 def measure(args):
-    root,initial_path,dungeon,seeds,factor,start_seed=args
+    root,initial_path,dungeon,seeds,factor,start_seed,ratios,boss_start_bp=args
     initial=json.loads(Path(initial_path).read_text(encoding='utf-8'))['initial_state']
     h=mc.CalibrationHost(Path(root),initial)
     grade=next(g for g,p in mc.GRADE_PREFIX.items() if dungeon.startswith(p))
@@ -14,7 +14,7 @@ def measure(args):
     powers=[(h.power(s),s) for s in path]
     rec=h.dungeon_rows[dungeon]['recommended_power']
     selected=[]
-    for pct in (.3,.6,.9,1.2,1.5):
+    for pct in ratios:
         power,state=min(powers,key=lambda p:abs(p[0]-rec*pct))
         if not selected or power!=selected[-1][0]: selected.append((power,state))
     results=[]
@@ -37,6 +37,10 @@ def measure(args):
             scale=role_factor('BOSS')
             mc.scale_monsters(enc,scale,scale)
             boss_hp=None;boss_total=0
+            if boss_start_bp<10000:
+                # Shared boss: another party's damage already landed before this squad's first attempt.
+                boss_max=next(m for m in enc['monsters'] if m.get('boss'))['maxHp']
+                boss_hp=max(1,boss_max*boss_start_bp//10000)
             for attempt,injury in enumerate(mc.INJURY_SEQUENCE):
                 squad=h.squad(state,seed=seed,injury=injury)
                 r=mc.battle(h,squad,json.loads(json.dumps(enc)),104729*seed+7+977*attempt,boss_hp)
@@ -53,7 +57,7 @@ def measure(args):
                         'boss_total_ticks':statistics.mean(boss_totals)})
     h.verify()
     return {'dungeon':dungeon,'recommended':rec,'seeds':seeds,'factor':factor,'points':results,
-            'input_hashes':h.inputs,'start_seed':start_seed}
+            'input_hashes':h.inputs,'start_seed':start_seed,'boss_start_hp_bp':boss_start_bp}
 
 if __name__ == '__main__':
     import argparse
@@ -64,6 +68,8 @@ if __name__ == '__main__':
     parser.add_argument('--seeds', type=int, default=16)
     parser.add_argument('--start-seed', type=int, default=1)
     parser.add_argument('--dungeons', help='Comma-separated dungeon ids; default is all 20 regular dungeons')
+    parser.add_argument('--ratios', default='0.3,0.6,0.9,1.2,1.5', help='Comma-separated party/recommended power ratios to sample')
+    parser.add_argument('--boss-start-hp-bp', type=int, default=10000, help='Boss HP (basis points) before the first attempt; <10000 models shared-boss damage by other parties')
     parser.add_argument('--factor', default='1', help='Analysis-only HP/offense multiplier or JSON file; use 1 for a stat-patched snapshot')
     args = parser.parse_args()
     if args.seeds < 1 or args.start_seed < 1:
@@ -81,7 +87,7 @@ if __name__ == '__main__':
     rows = []
     start = time.monotonic()
     with ProcessPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(measure, (root, args.initial_state, dungeon, args.seeds, factor, args.start_seed)): dungeon for dungeon in dungeons}
+        futures = {pool.submit(measure, (root, args.initial_state, dungeon, args.seeds, factor, args.start_seed, tuple(float(x) for x in args.ratios.split(',')), args.boss_start_hp_bp)): dungeon for dungeon in dungeons}
         for future in as_completed(futures):
             row = future.result()
             rows.append(row)
