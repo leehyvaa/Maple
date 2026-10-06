@@ -206,12 +206,13 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [fact_outbox_working_copy_regression.py](economy/fact_outbox_working_copy_regression.py) | 핵심 | 구형 fact 배열의 등록·재시도·중복 처리 보존 |
 | [objective_claim_cache_regression.py](economy/objective_claim_cache_regression.py) | 핵심 | 보상 거절 후 상태와 재로딩 일치 |
 | [objective_claim_cycle_regression.py](economy/objective_claim_cycle_regression.py) | 핵심 | 일일·주간 목표 보상 초기화 |
+| [achievement_currency_rewards_regression.py](economy/achievement_currency_rewards_regression.py) | 핵심 | 업적 54개 메소·토큰 단계/특수 보상 유지와 실제 수령·기수령/중복/저장 왕복·원자 롤백; native 저장·시계는 호스트 포트 |
 | [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 영수증·ACK 재시도, 온라인 계정 작업 소유권·busy/미로드 무조회, 알림 중복/유실/조회 중 도착·30초 빈 큐/기한 polling·5초 조회 합치기, 명시 갱신 실패/stale·cooldown 오류 유지와 durable 후 ACK 지연 구분, UTC 역행·정지·급증에도 경과 시간 조회 간격 및 UTC 배송·만료 판정 보존; native JSON/IO/알림/시계는 포트 |
 | [market_outbox_credit_regression.py](economy/market_outbox_credit_regression.py) | 핵심 | 시장 방출 outbox의 1000005 읽기 실패 보존·선택 ACK·계정 ACK 저장 실패 복원·중복 방출과 서버 마감 판정; JSON/저장/일부 계정 지급·시계는 포트 |
 | [market_query_json_regression.py](economy/market_query_json_regression.py) | 핵심 | 시장 두 번째 REFRESH의 빈 목록·미동기 수령권·잔액·가격·false·원본 보존; native JSON/저장/계정 효과는 대역, Python/mLua·Maker 실행 NOT_RUN |
 | [market_pricing_regression.py](economy/market_pricing_regression.py) | 기능 | 기존 가격·상한·카탈로그 및 과거 확정 예약 금액의 재시도 보존; 전체 실행 누락을 막는 등록이며 경제 수치 변경이 아님 |
 | [skill_fragment_exchange_regression.py](economy/skill_fragment_exchange_regression.py) | 핵심 | 스킬 조각 교환 비용·복구 |
-| [first_escape_objective_regression.py](economy/first_escape_objective_regression.py) | 핵심 | 첫 정상 탈출 보상을 업적에서 선택·수령, 기존 미수령/기수령 호환, 원자 지급·재시도 및 무선택 일괄 수령 방지 |
+| [first_escape_objective_regression.py](economy/first_escape_objective_regression.py) | 핵심 | 첫 탐험 고정 스킬석·메소·토큰 보상, 기존 미수령/기수령 호환, 실제 RPC·원자 지급/재시도·일괄 수령; native 저장·UI·로드 스케줄링은 호스트 포트 |
 
 ### 시설·대원·스카우트 — `lifecycle`
 
@@ -531,7 +532,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [skill_synergy_contract_regression.py](exploration/skill_synergy_contract_regression.py) | exploration | 기능 | Regression coverage for the live 50ms skill clock and combined combat effects. |
 | [unique_stage5_design_regression.py](exploration/unique_stage5_design_regression.py) | exploration | 기능 | Stage-five authored effects, not fabricated balance measurements. |
 | [champions_roster_repair_identity_regression.py](league/champions_roster_repair_identity_regression.py) | league | 기능 | Verify accepted Champions roster repair preserves frozen source ownership. |
-| [home_league_ui_regression.py](league/home_league_ui_regression.py) | league | 기능 | Authored HOME templates + real mLua pool/layout/render methods; no Maker emulation. |
+| [home_league_ui_regression.py](league/home_league_ui_regression.py) | league | 기능 | 실제 HOME 리그 행/구간·진행권 + 클릭과 상한/일일/로드 팝업·정상 구매/중복 차단/해제·6개 언어; native UI/RPC는 호스트 포트 |
 | [league_token_reward_regression.py](league/league_token_reward_regression.py) | league | 기능 | League token rewards: authored catalogs and production grant/UoW methods. |
 | [league_ticket_input_regression.py](lifecycle/league_ticket_input_regression.py) | lifecycle | 기능 | Untrusted ticket boundary retains normalization before typed field access. |
 | [mastery_refund_review_regression.py](lifecycle/mastery_refund_review_regression.py) | lifecycle | 기능 | Regression inputs from the additional mastery-refund review. |
@@ -567,7 +568,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [blue_sky_polish_regression.cjs](ui/blue_sky_polish_regression.cjs) | ui | 기능 | blue sky polish 회귀검사 |
 | [character_ability_stars_regression.py](ui/character_ability_stars_regression.py) | ui | 기능 | Run authored rating/recycled-card presenters against client entity ports. |
 | [combat_inspection_input_speed_regression.py](ui/combat_inspection_input_speed_regression.py) | ui | 기능 | Authored inspection input / preparation and half-speed replay contracts. |
-| [combat_status_icon_regression.py](ui/combat_status_icon_regression.py) | ui | 기능 | Authored Lua + catalog regression; native UI doubles, not a Maker playtest. |
+| [combat_status_icon_regression.py](ui/combat_status_icon_regression.py) | ui | 기능 | 실제 상태 아이콘·스택·만료·HUD, 배우 크기·회전·반전·스프라이트 오프셋의 머리 위 정렬과 정지 중 넉백의 아이콘/문구 동기화. native UI는 호스트 포트이며 Maker 검증은 아님. |
 | [game_audio_integration_regression.py](ui/game_audio_integration_regression.py) | ui | 기능 | Authored audio adapters/catalogs with native sound, timer and UI event ports. |
 | [home_recharge_shape_regression.py](ui/home_recharge_shape_regression.py) | ui | 기능 | Run the production safe-content resizer against a circular recharge button. |
 | [item_grade_frame_regression.py](ui/item_grade_frame_regression.py) | ui | 기능 | Execute the shared item border and public equipment-grade projection with native list ports. |
@@ -595,3 +596,18 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 `ui/shop_wing_encounter_gate_regression.py`는 실제 상점 카탈로그·구매 및 조우 UI 메서드로 날개/전승 보조제 목록 제외·차감 없는 지연 구매 거절·기존 보유 날개 선택 유지·미보유/미등록 날개 제외, 메이커/출시 반복 표시·후퇴 가능 여부·출시 협력 호출의 창/요청 보존을 검사한다. UI·Environment·계정 정규화는 명시적인 호스트 포트이며 Maker 렌더링·출시 실행을 대신하지 않는다.
 
 - `storage/announcement_write_regression.py`: 공지 최초 저장 크레딧 거절·ACK 유실, 저장 후 재조회 실패, stale 읽기, CAS 수정/삭제와 예약 ID를 실제 mLua 메서드로 검증합니다. 실제 라이브 저장이나 공지 전송은 수행하지 않습니다.
+
+- `ui/skill_choice_tooltip_hover_regression.py`: 스킬 습득 카드·장착 슬롯 호버, 공용 설명과 고유 차수, 잠금·빈 슬롯·늦은 이탈, 클릭 제한과 연결 해제를 로컬 mLua로 검증합니다. Maker 화면 검증은 포함하지 않습니다.
+
+`exploration/monster_arrival_ambush_regression.py`는 실제 노드 진입·공용 선점·명령 검증/실행·클라이언트 투영·팝업 메서드로 20% 경계, 조회 재추첨 방지, 강제 확인의 SKIP/명령 우회 차단, 일반 사냥과 같은 전투/비용/행동권 처리, 구버전 선택 및 JSON 왕복 보존과 6개 언어 확인창 복원을 검사한다. 환경·네이티브 UI·비탐험 경계는 명시적 호스트 포트이며 Maker·라이브 DB 검증을 대신하지 않는다.
+
+`ui/shared_skill_tooltip_regression.py`: 정비·전승·기준 스킬 설명의 동일 헤더/효과, 실제 고유 차수·전승 제한·빈/잠긴 슬롯·구형 DTO의 Lv.1 표기와 6개 카드의 UIBuilder 외형/레이캐스트 계약을 검증한다. `combat_party_skill_hud_regression.py`는 공용 카드 아래의 실제 총/잔여 쿨타임·사망·HUD 소유권도 확인한다. 네이티브 입력/레이아웃은 명시 포트이며 Maker 검증이 아니다.
+
+`ui/manual_settlement_route_regression.py`: 실제 수동 종료 라우터·정산 요청·ACK·신형 빈/아이템 정산과 성장 큐, 실패 재시도·중복/지연 응답 격리를 검증한다. UI/RPC/애니메이션은 명시 포트이며 Maker 검증이 아니다.
+
+`economy/daily_attempt_objectives_regression.py`: 실제 GameplayFactOutbox와 ObjectiveProgress를 실행해 출발 횟수·중복·연습 제외·실패 롤백·저장 왕복·구버전 수령 기록·다음 게임일 초기화를 검증한다. native 저장과 시계는 fixture 포트이며 Maker/라이브 DB 통합 검증은 아니다.
+
+- `league/manual_claim_receipt_regression.py`: 실제 수동 claim과 탐험 기록 요약을 사용해 최초/저장 후 재요청의 아이템 영수증, 최소 헤더의 같은 run 기록 복원, 다른 run 기록 거절과 추가 지급·저장 방지를 검증한다. 네이티브 저장과 지급 단계는 명시 포트다.
+- `ui/reward_receipt_gold_only_regression.py`: 실제 최종 정산 연출과 메소 포맷터로 보스 아이템 행의 환전 후 유지, 초기/카운트업/스킵/모션 최소화의 메소 전용 HUD를 검증한다. UI·타이머는 명시 포트이며 Maker 검증은 아니다.
+
+`exploration/boss_node_marker_regression.py`는 실제 보스 ID 투영·교전 전 후보 일치·원본 불변·비공개 전투 정보 제외, 가시 범위·그래프 캐시와 일반/히든/차원 정적 이미지 교체·비율 유지·이전 이미지 제거도 검증한다. UI·카탈로그 조회는 호스트 포트이며 Maker 검증은 아니다.

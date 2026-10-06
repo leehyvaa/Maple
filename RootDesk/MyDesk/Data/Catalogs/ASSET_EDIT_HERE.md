@@ -1,5 +1,7 @@
 # 에셋 편집 시작점
 
+지도 노드의 보스 초상화는 `MonsterVisualData.csv`의 실제 보스 `standRuid`를 `thumbnail://`로 표시한다. 일반·히든·차원 모두 기존 84×84 칸에 원본 비율을 유지한다. `PresentationAssetData`의 `MAP.NODE.BOSS_PORTRAIT`·`MAP.NODE.HIDDEN_BOSS_PORTRAIT` 임시 공통 이미지는 이 런타임 경로에서 사용하지 않으며 호환 키로 남긴다. 별도 보스 아이콘을 등록할 필요 없이 실제 몬스터 외형을 수정하면 지도에도 반영된다.
+
 재화 아이콘은 현재 게임 상단 재화 패널의 등록본을 공유한다. 원정대 토큰은 상점 `HeaderBar/TokenIcon`의 `cdb33c8958134b088627c56ba0731bbd`와 `SourceAssets/Home_Navigation_20260912/expedition_token.png`, 메소(`gold`)는 본부 `MesoIcon`의 `af1d69e034b449bfb12a736c42bb9c72`와 `SourceAssets/redesign/ui-parts-v1/assets/icons/icon-gold.png`를 사용한다. 두 파일은 기존 그룹 D3vBO 업로드 원본이며 `GrowthItemCatalogData`와 `Assets/UI/ItemIcons/manifest.json`을 같은 RUID/PNG에 맞춘다. 카탈로그는 이 원본을 캐시에 복사하여 공개 검색 CDN에 없는 그룹 아이콘도 표시한다. 이전 토큰 생성본은 manifest의 `generatedRuid`·`generatedPath`에만 보관한다.
 
 상점 월드코인 가격 아이콘(2026-10-06)은 사용자 제공 주황색 W 로고를 바탕으로 만든 투명 PNG다. `SourceAssets/UI/Shop/WorldCoin/world_coin.png`·`manifest.json`에 원본과 등록 정보를 보관하며 그룹 D3vBO RUID는 `0335f12a189a45e49da9e71130beac06`이다. `PresentationAssetData`의 `UI.CURRENCY.WORLD_COIN`을 통해 상품 카드·확인창의 32×32 Simple 이미지에 표시한다. 가운데 피벗·Bilinear·Clamp를 사용하며 월드코인 가격 문구는 유지한다.
@@ -423,7 +425,7 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 | `SHIELD` | D3vBO ?? ?? | `138c2adaa9244a5996a2f0a17483f58a` |
 | `DEFAULT` | D3vBO ?? ?? | `2bc8c52001804e4fa13b983971a7c723` |
 
-`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `PartyHPTemplate`·`MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 상태 슬롯은 36px이며 스택 숫자는 검은 배경의 흰색 24px로 실제 투영값을 표시한다. `lib/skill_icon_ui.cjs`가 전투·시연의 스택 배지와 쿨타임 오버레이를 공통 작성한다. 쿨타임은 Radial360 잔여 영역을 줄여 12시부터 시계 방향으로 아이콘을 드러낸다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 높이·피벗·배율과 HP 라벨의 -28px 오프셋을 보정한다. 전투 아바타는 159.8px 캔버스의 빈 상단 1/3을 제외한 약 106.53px, 몬스터는 74px 표시 높이를 기준으로 하며 상태 줄은 표시 상단에서 4px 떨어진다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.
+`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 아군 상태는 고정 HUD를 사용한다. 상태 슬롯은 36px이며 스택 숫자는 검은 배경의 흰색 24px로 실제 투영값을 표시한다. `lib/skill_icon_ui.cjs`가 전투·시연의 스택 배지와 쿨타임 오버레이를 공통 작성한다. 쿨타임은 Radial360 잔여 영역을 줄여 12시부터 시계 방향으로 아이콘을 드러낸다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 전체 크기·피벗·확대·기울기와 스프라이트의 추가 배율·오프셋을 반영한 위쪽 경계에서 4px 띄운다. 아바타의 상단 1/3을 임의로 빼지 않으며 큰 모자·보스 확대·반전·회전에도 표시 영역과 겹치지 않도록 계산한다. HP 라벨의 -28px 오프셋을 보정하고 이동·정지 중 넉백에서도 상태 줄과 문구를 함께 갱신한다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.
 
 2026-10-01 환경 효과음 제거: 숲 새소리·바람·용암·이동 심장박동·보스 경고 5종을 AudioCueData와 재생 호출에서 삭제했다. 사운드 시연의 환경 분류 및 활동 중 8초 주기 재생을 제거했다. 탐험·위험 지역·보스·테마 배경음악은 유지한다.
 
@@ -466,3 +468,13 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 ### 본부 문의하기 아이콘 (2026-10-06)
 
 만년필로 편지지에 글을 쓰는 문의 아이콘은 `Assets/UI/Support/contact-writing.png`와 같은 폴더의 `contact-writing.json`에 보관한다. 그룹 D3vBO 등록 RUID는 `6658594c498f4770ab58171772009d8f`다. `tools/msw/builders/lib/home_support_button.cjs`가 `SupportButton/ThemeIcon`에 적용하며 위쪽 챔피언십 버튼의 크기·가로 정렬을 참조한다. 기존 문의 버튼 UUID·문의 전송 경로·저장 데이터는 변경하지 않는다.
+
+
+### 보급품 부족 경고 아이콘 (2026-10-07)
+
+`Assets/UI/Exploration/supply-warning.png`는 ImageGen으로 새로 생성한 투명 배경의 노란 삼각형·검은 느낌표다. 그룹 `D3vBO`에 sprite/object로 등록했으며 RUID는 `1064c8e209184601affb9108e484b7d0`, 등록 정보는 같은 폴더의 `supply-warning.json`에 있다. `tools/msw/builders/lib/supply_warning_ui.cjs`가 `SupplyChip/Icon/SupplyWarning`을 기본 숨김으로 생성한다. 런타임은 보급품 20 이하에서만 표시한다. Simple·AspectOnly·Bilinear·Clamp, 입력 수신 없음.
+
+
+### 던전 시간 시계 (2026-10-07)
+
+`Assets/UI/Exploration/dungeon-clock.png`는 ImageGen으로 생성한 투명 배경의 금빛 시계다. 그룹 D3vBO sprite/object RUID `903bc6ffc7b34ffc9182c3b2c9b4e99a`, 등록 정보는 `dungeon-clock.json`. `tools/msw/builders/lib/dungeon_clock_ui.cjs`가 `ClosureChip/Icon`(34×34)과 `PortStatusBadge/ClockIcon`(28×28)에 적용한다. Simple·AspectOnly·Bilinear·Clamp이며 입력을 받지 않는다. 포트 시계는 기본 숨김이고 실제 틱 카운트다운일 때만 켠다. 숫자와 서버 시간 계산은 유지하고 틱 글자만 생략한다.
