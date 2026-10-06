@@ -166,6 +166,13 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string UniqueStageGrade(integer stage)
+		-- General unique skills are graded by evolution stage; every skill card and odds table shares this mapping.
+		local grades = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
+		return grades[math.max(1, math.min(#grades, stage or 1))]
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowSkillEntry(Entity tooltip, table entry, string note)
 		-- Every skill icon uses the same header and effect card; screen-specific facts follow the effect.
 		if not isvalid(tooltip) then return end
@@ -185,8 +192,7 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
 		local stageId = unique ~= nil and unique.stageSkillId or skillId
 		if unique ~= nil then level = tonumber(unique.stage) or level end
-		local grades = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
-		local grade = unique ~= nil and grades[math.max(1, math.min(5, level))] or entry.grade or "COMMON"
+		local grade = unique ~= nil and self:UniqueStageGrade(level) or entry.grade or "COMMON"
 		if grade == "" then grade = "COMMON" end
 		local kind = unique ~= nil and unique.activationMode or entry.kind or "ACTIVE"
 		local rule = entry.rule or { skillId = stageId }

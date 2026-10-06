@@ -10,6 +10,7 @@ const { applyHomeEnergyButton, applyLeagueRechargeButton } = require("./home_ene
 const { applyModalFilmPolicy } = require("./ui_modal_film_policy.cjs");
 const { applyObjectiveBackgroundInput } = require("./objective_background_input.cjs");
 const { applyScoutConfirmationUI } = require("./scout_confirmation_ui.cjs");
+const { ensureScoutSkillOdds } = require("./scout_skill_odds_ui.cjs");
 
 class UIBuilder extends native.UIBuilder {
   static load(filepath) {
@@ -20,6 +21,7 @@ class UIBuilder extends native.UIBuilder {
   static read(filepath) { return UIBuilder.load(filepath); }
   write(filepath, options) {
     applyScoutConfirmationUI(this);
+    ensureScoutSkillOdds(this);
     applyModalFilmPolicy(this);
     applyPolicy(this);
     applyProgressPolicy(this);

@@ -1,0 +1,357 @@
+@Logic
+script ScoutSkillOddsPresenterLogic extends Logic
+
+	-- Unique-skill probability disclosure on the scout focus panel. The server projects the equal-weight stage
+	-- pools RollGeneralUniqueSkill draws from (`facilityRules.uniqueSkillOdds`); this presenter shows the blue link
+	-- under the potential-rate caption and, on hover (tap on touch), a card with one row per stage: when it is drawn,
+	-- the recruit level band, the per-skill chance and every candidate icon. Icons open the shared skill card.
+
+	property string PanelPath = "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel"
+
+	property table Handlers = nil
+
+	property table Odds = nil
+
+	property integer HideSerial = 0
+
+	property number CardTopY = 0
+
+	property boolean CardTopKnown = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Nothing is disclosed until the scout rules arrive with the facility snapshot.
+		self.Handlers = {}
+		self.Odds = nil
+		self:EnsureBound()
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string childPath)
+		-- Resolves a scout-panel child by its relative path.
+		return _EntityService:GetEntityByPath(self.PanelPath .. "/" .. childPath)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureBound()
+		-- Wires the link, the card, its close button and every icon slot once the UI exists; safe to repeat.
+		if self.Handlers == nil or self.Handlers.connections ~= nil then
+			return
+		end
+		local link = self:Find("Rates/SkillOddsLink")
+		local card = self:Find("SkillOddsCard")
+		if not isvalid(link) or not isvalid(card) then
+			return
+		end
+		self.Handlers.connections = {}
+		local connections = self.Handlers.connections
+		local connect = function(entity, eventType, callback)
+			table.insert(connections, { entity = entity, eventType = eventType, connection = entity:ConnectEvent(eventType, callback) })
+		end
+		link.Enable = false
+		card.Enable = false
+		connect(link, UITouchEnterEvent, function() self:Show() end)
+		connect(link, UITouchExitEvent, function() self:ScheduleHide() end)
+		-- Touch screens never hover: a tap toggles the card and the header button closes it.
+		connect(link, ButtonClickEvent, function() self:Toggle() end)
+		connect(card, UITouchEnterEvent, function() self.HideSerial += 1 end)
+		connect(card, UITouchExitEvent, function() self:ScheduleHide() end)
+		local close = card:GetChildByName("Header"):GetChildByName("Close")
+		if isvalid(close) then
+			connect(close, ButtonClickEvent, function() self:Hide() end)
+		end
+		local row = card:GetChildByName("Row1")
+		local rowIndex = 1
+		while isvalid(row) do
+			local slotIndex = 1
+			local slot = row:GetChildByName("Skill1")
+			while isvalid(slot) do
+				self:BindSkillSlot(slot, rowIndex, slotIndex)
+				slotIndex += 1
+				slot = row:GetChildByName("Skill" .. tostring(slotIndex))
+			end
+			rowIndex += 1
+			row = card:GetChildByName("Row" .. tostring(rowIndex))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindSkillSlot(Entity slot, integer rowIndex, integer slotIndex)
+		-- Hover (PC) or tap (mobile) shows the shared skill card; leaving hides it but keeps the odds card open.
+		local show = function()
+			self.HideSerial += 1
+			self:ShowSkill(rowIndex, slotIndex)
+		end
+		local leave = function()
+			_MonsterInfoTooltipPresenterLogic:Hide(self:Find("SkillOddsCard/SkillTooltip"))
+			self:ScheduleHide()
+		end
+		local connections = self.Handlers.connections
+		local connect = function(eventType, callback)
+			table.insert(connections, { entity = slot, eventType = eventType, connection = slot:ConnectEvent(eventType, callback) })
+		end
+		connect(ButtonStateChangeEvent, function(event)
+			if event.state == ButtonState.Hover then show()
+			elseif event.state == ButtonState.Normal then leave() end
+		end)
+		connect(UITouchEnterEvent, show)
+		connect(UITouchExitEvent, leave)
+		connect(ButtonClickEvent, show)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(table scoutRules)
+		-- Shows the link only when the server sent the stage pools with the scout rules.
+		self:EnsureBound()
+		local link = self:Find("Rates/SkillOddsLink")
+		if not isvalid(link) then
+			return
+		end
+		local odds = scoutRules ~= nil and scoutRules.uniqueSkillOdds or nil
+		local available = type(odds) == "table" and #(odds.stages or {}) > 0
+		link.Enable = available
+		if not available then
+			self.Odds = nil
+			self:Hide()
+			return
+		end
+		local changed = self.Odds ~= odds
+		self.Odds = odds
+		self:ApplyLinkLabel(link)
+		local card = self:Find("SkillOddsCard")
+		if changed and isvalid(card) and card.Enable then
+			self:Render(card)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLinkLabel(Entity link)
+		-- Localized link copy; the underline and hover area end at the rendered text.
+		local labelEntity = link:GetChildByName("Label")
+		if not isvalid(labelEntity) then
+			return
+		end
+		local labelText = labelEntity.TextGUIRendererComponent
+		labelText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.scout.skill_odds.link")
+		local labelTransform = labelEntity.UITransformComponent
+		local width = labelText:GetPreferredWidth(labelText.Text)
+		if width <= 0 or width > labelTransform.RectSize.x then width = labelTransform.RectSize.x end
+		local underline = link:GetChildByName("Underline")
+		if isvalid(underline) then
+			local transform = underline.UITransformComponent
+			transform.RectSize = Vector2(width, transform.RectSize.y)
+		end
+		local linkTransform = link.UITransformComponent
+		linkTransform.RectSize = Vector2(labelTransform.anchoredPosition.x + width + 6, linkTransform.RectSize.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show()
+		-- Fills and reveals the card; a pending hide from crossing link/card edges is cancelled.
+		self.HideSerial += 1
+		local card = self:Find("SkillOddsCard")
+		if self.Odds == nil or not isvalid(card) then
+			return
+		end
+		if not card.Enable then
+			self:Render(card)
+			card.Enable = true
+			self:FitToViewport(card)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitToViewport(Entity card)
+		-- Keeps the authored spot under the link, lifting the card only as far as a short viewport needs.
+		local transform = card.UITransformComponent
+		if not self.CardTopKnown then
+			self.CardTopY = transform.anchoredPosition.y
+			self.CardTopKnown = true
+		end
+		local lowerY = self:LocalPoint(card.Parent, Vector2.zero).y
+		local upperY = self:LocalPoint(card.Parent, Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight)).y
+		-- Parent-local y of the anchor (panel centre) is 0 for this middle-center card with a top pivot.
+		local height = transform.RectSize.y
+		local top = math.max(self.CardTopY, lowerY + 12 + height)
+		top = math.min(top, upperY - 12)
+		transform.anchoredPosition = Vector2(transform.anchoredPosition.x, top)
+		log("DE-SCOUT SKILL_ODDS_FIT top=" .. tostring(math.floor(top)) .. " bottom=" .. tostring(math.floor(top - height))
+			.. " viewportBottom=" .. tostring(math.floor(lowerY)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 LocalPoint(Entity entity, Vector2 screenPoint)
+		-- ScreenToLocalUIPosition ignores ancestor UIScale, and the fullscreen Window is stretched (e.g. 1.2 x 1.286),
+		-- so divide by the accumulated scale to land in the entity's own layout units.
+		local raw = _UILogic:ScreenToLocalUIPosition(screenPoint, entity.UITransformComponent)
+		local scaleX, scaleY = 1, 1
+		local node = entity
+		while isvalid(node) and node.UITransformComponent ~= nil do
+			scaleX = scaleX * node.UITransformComponent.UIScale.x
+			scaleY = scaleY * node.UITransformComponent.UIScale.y
+			node = node.Parent
+		end
+		if scaleX <= 0 then scaleX = 1 end
+		if scaleY <= 0 then scaleY = 1 end
+		return Vector2(raw.x / scaleX, raw.y / scaleY)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle()
+		-- Tap support: opens a closed card and closes an open one.
+		local card = self:Find("SkillOddsCard")
+		if isvalid(card) and card.Enable then
+			self:Hide()
+		else
+			self:Show()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleHide()
+		-- The pointer may cross from the link to the card or between icons before the next frame.
+		self.HideSerial += 1
+		local serial = self.HideSerial
+		_TimerService:SetTimerOnce(function()
+			if serial ~= self.HideSerial then return end
+			if self:IsPointerInside(self:Find("Rates/SkillOddsLink")) or self:IsPointerInside(self:Find("SkillOddsCard")) then return end
+			self:Hide()
+		end, 0.25)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPointerInside(Entity entity)
+		-- Checks the whole rectangle so child enter/exit ordering cannot close a hovered card.
+		if not isvalid(entity) or not entity.Enable then return false end
+		local transform = entity.UITransformComponent
+		local point = self:LocalPoint(entity, _InputService:GetCursorPosition())
+		local size, pivot = transform.RectSize, transform.Pivot
+		return point.x >= -size.x * pivot.x and point.x <= size.x * (1 - pivot.x)
+			and point.y >= -size.y * pivot.y and point.y <= size.y * (1 - pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Closes the card and its skill card; also called when the scout page or screen closes.
+		self.HideSerial += 1
+		local card = self:Find("SkillOddsCard")
+		if isvalid(card) then
+			_MonsterInfoTooltipPresenterLogic:Hide(card:GetChildByName("SkillTooltip"))
+			card.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatPercent(number part, number whole)
+		-- Exact share to two decimals with trailing zeros dropped (10%, 9.09%).
+		if whole <= 0 then
+			return "-"
+		end
+		local trimmed, _ = string.gsub(string.format("%.2f", part * 100 / whole), "%.?0+$", "")
+		if trimmed == "" then trimmed = "0" end
+		return trimmed .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(Entity card)
+		-- Header, summary and one row per projected stage.
+		self:SetText(card, "Header/Title", _PresentationCopyCatalogLogic:Text("ui.facility.scout.skill_odds.title"))
+		self:SetText(card, "Summary", _PresentationCopyCatalogLogic:Text("ui.facility.scout.skill_odds.summary"))
+		_MonsterInfoTooltipPresenterLogic:Hide(card:GetChildByName("SkillTooltip"))
+		local stages = self.Odds.stages or {}
+		local shownSkills = 0
+		local rowIndex = 1
+		local row = card:GetChildByName("Row1")
+		while isvalid(row) do
+			local stage = stages[rowIndex]
+			row.Enable = stage ~= nil
+			if stage ~= nil then
+				shownSkills += self:RenderRow(row, stage)
+			end
+			rowIndex += 1
+			row = card:GetChildByName("Row" .. tostring(rowIndex))
+		end
+		if #stages > rowIndex - 1 then
+			log_error("DE-SCOUT SKILL_ODDS_ROWS_OVERFLOW stages=" .. tostring(#stages) .. " rows=" .. tostring(rowIndex - 1))
+		end
+		log("DE-SCOUT SKILL_ODDS_RENDER stages=" .. tostring(#stages) .. " skills=" .. tostring(shownSkills))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderRow(Entity row, table stage)
+		-- One stage: grade accent, title, acquisition and level band, equal chance and the candidate icons.
+		local stageNumber = stage.stage or 1
+		local grade = _MonsterInfoTooltipPresenterLogic:UniqueStageGrade(stageNumber)
+		local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade))
+		row:GetChildByName("Accent").SpriteGUIRendererComponent.Color = Color.FromHexCode(_ItemGradePresentationLogic:GradeColorHex(grade))
+		self:SetText(row, "Title", _PresentationCopyCatalogLogic:Format("ui.facility.scout.skill_odds.row_title",
+			{ tostring(stageNumber), gradeName }))
+		local sub = ""
+		if (stage.promotion or 0) == 0 then
+			sub = _PresentationCopyCatalogLogic:Format("ui.facility.scout.skill_odds.row_recruit",
+				{ tostring(stage.levelMin or 1), tostring(stage.levelMax or 1) })
+		else
+			sub = _PresentationCopyCatalogLogic:Format("ui.facility.scout.skill_odds.row_promotion",
+				{ tostring(stage.promotion), tostring(stage.levelMin or 1), tostring(stage.levelMax or 1) })
+		end
+		self:SetText(row, "Sub", sub)
+		local ids = stage.skillIds or {}
+		self:SetText(row, "Chance/Text", _PresentationCopyCatalogLogic:Format("ui.facility.scout.skill_odds.chance_each",
+			{ self:FormatPercent(1, #ids) }))
+		local slotIndex = 1
+		local slot = row:GetChildByName("Skill1")
+		while isvalid(slot) do
+			local skillId = ids[slotIndex]
+			slot.Enable = skillId ~= nil
+			if skillId ~= nil then
+				local icon = slot:GetChildByName("Icon")
+				local ruid = _MonsterInfoTooltipPresenterLogic:SkillIconRuid(skillId)
+				icon.Enable = ruid ~= ""
+				if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+			end
+			slotIndex += 1
+			slot = row:GetChildByName("Skill" .. tostring(slotIndex))
+		end
+		if #ids > slotIndex - 1 then
+			log_error("DE-SCOUT SKILL_ODDS_SLOTS_OVERFLOW stage=" .. tostring(stageNumber) .. " skills=" .. tostring(#ids)
+				.. " slots=" .. tostring(slotIndex - 1))
+		end
+		return math.min(#ids, slotIndex - 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkill(integer rowIndex, integer slotIndex)
+		-- Opens the shared unique-skill card for one candidate at its own stage.
+		if self.Odds == nil then return end
+		local stage = (self.Odds.stages or {})[rowIndex]
+		local skillId = stage ~= nil and (stage.skillIds or {})[slotIndex] or nil
+		if skillId == nil then return end
+		_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(self:Find("SkillOddsCard/SkillTooltip"),
+			{ skillId = skillId, level = stage.stage or 1 }, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity parent, string childPath, string text)
+		-- Writes one text by a slash path below `parent`, ignoring slots this layout does not have.
+		local node = parent
+		for name in string.gmatch(childPath, "[^/]+") do
+			if not isvalid(node) then return end
+			node = node:GetChildByName(name)
+		end
+		if isvalid(node) and node.TextGUIRendererComponent ~= nil then
+			node.TextGUIRendererComponent.Text = text or ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every handler wired in EnsureBound.
+		for _, wired in ipairs((self.Handlers or {}).connections or {}) do
+			if isvalid(wired.entity) then
+				wired.entity:DisconnectEvent(wired.eventType, wired.connection)
+			end
+		end
+		self.Handlers = {}
+	end
+
+end

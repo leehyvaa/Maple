@@ -303,10 +303,11 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetDetailButton(Entity entity, boolean selected)
-		-- Retain sliced corners and compensate short control geometry through the shared presenter.
-			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
-				selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
-		entity.SpriteGUIRendererComponent.Type = ImageType.Simple
+		-- Short detail tabs keep safe artwork even when an overlay restores shared button compensation.
+		_SlicedButtonPresentationLogic:RestoreEntity(entity)
+		entity.SpriteGUIRendererComponent.Type = ImageType.Sliced
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_SlicedButtonPresentationLogic:SkinRuid(entity,
+			selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 		entity.SpriteGUIRendererComponent.Color = Color.white
 		-- Keep native tint transitions active so an earlier disabled tint is reset.
 		entity.ButtonComponent.Transition = TransitionType.ColorTint
