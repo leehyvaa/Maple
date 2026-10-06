@@ -57,6 +57,20 @@ function patchJournalTouchTargets(b) {
   b.patch(journal+'/RowTemplate',{rect_size:[cellWidth,template.RectSize.y]});
   return b;
 }
+function patchFootprintAppearance(b) {
+  const layer='ScreenRoot/Window/MapPanel/GraphClip/GraphHost/FootprintLayer';
+  const template=layer+'/Template', backgrounds=layer+'/BackdropLayer';
+  const S='MOD.Core.SpriteGUIRendererComponent';
+  b.patch(template,{rect_size:[20,28]});
+  b.patchComponent(template,S,{Color:{r:1,g:1,b:1,a:1}});
+  // All plates share a lower sibling layer, so a later plate cannot dim an earlier footprint.
+  const size=b.getComponent(layer,'MOD.Core.UITransformComponent').RectSize;
+  if (!b.find(backgrounds)) b.empty(backgrounds,{anchor:'stretch',rect_size:[size.x,size.y],display_order:-1});
+  b.patch(backgrounds,{anchor:'stretch',display_order:-1,enable:true});
+  b.sprite(backgrounds+'/Template',{rect_size:[24,32],image_ruid:'2860136c06ab075439721c027de365af',
+    sprite_type:1,color:'#0B1422',alpha:0.78,raycast:false,enable:false});
+  return b;
+}
 function patchJournal(b) {
   patchHeaderLayout(b);
   const root='ScreenRoot/Window', map=root+'/MapPanel', graph=map+'/GraphClip/GraphHost';
@@ -76,14 +90,16 @@ function patchJournal(b) {
   b.sprite(graph+'/FootprintLayer/Template/Glow',{rect_size:[50,58],image_ruid:'dfed2717bb6944e880a4c982925f3c8b',sprite_type:0,color:'#FFF7CF',alpha:1,raycast:false,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template/Glow','MOD.Core.CanvasGroupComponent',{GroupAlpha:0,BlocksRaycasts:false,Interactable:false});
   b.polygon(graph+'/FootprintLayer/Template/BloodDrop',{pos:[22,-7],rect_size:[16,22],points:[[0,11],[-6,1],[-7,-3],[-5,-8],[0,-10],[5,-8],[7,-3],[6,1]],color:'#C94B4B',enable:false});
+  patchFootprintAppearance(b);
   patchFootprintTooltip(b);
   patchJournalTouchTargets(b);
   return b;
 }
-module.exports={patchJournal,patchHeaderLayout,patchFootprintTooltip,patchJournalTouchTargets};
+module.exports={patchJournal,patchHeaderLayout,patchFootprintTooltip,patchJournalTouchTargets,patchFootprintAppearance};
 if(require.main===module) {
   const b=UIBuilder.read('ui/ManualExplorationUI.ui');
-  if(process.argv.includes('--touch-only')) patchJournalTouchTargets(b).write('ui/ManualExplorationUI.ui');
+  if(process.argv.includes('--appearance-only')) patchFootprintAppearance(b).write('ui/ManualExplorationUI.ui');
+  else if(process.argv.includes('--touch-only')) patchJournalTouchTargets(b).write('ui/ManualExplorationUI.ui');
   else if(process.argv.includes('--footprints-only')) patchFootprintTooltip(b).write('ui/ManualExplorationUI.ui');
   else patchJournal(b).write('ui/ManualExplorationUI.ui',{
     bind:{mlua:'RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua',props:{AbandonButton:'ScreenRoot/Window/AbandonButton'}}

@@ -24,17 +24,27 @@ const TEXT_PAD_LEFT = 50;
 const FONT_MAX = 22;
 // Above everything else in the command panel, like the runtime clones it replaces.
 const DISPLAY_ORDER = 1000;
+const choices = [["TacticalCampBtn", "ui.manual.tactical_camp", "icon-camp"],
+  ["TacticalAmbushBtn", "ui.manual.tactical_ambush", "icon-ambush"],
+  ["TacticalTraceBtn", "ui.manual.tactical_trace", "icon-erase-tracks"]];
 
 const b = UIBuilder.read(FILE);
+// Replace only the two requested images without rebuilding the current button layout.
+if (process.argv.includes("--icons-only")) {
+  for (const [name, , iconId] of choices.slice(1)) {
+    if (!r[iconId]) throw new Error(`Missing tactical icon ${iconId}`);
+    b.patchComponent(`${PANEL}/${name}/Icon`, S, { ImageRUID: { DataId: r[iconId] } });
+  }
+  b.write(FILE, { lint: true, strict: true });
+  console.log(JSON.stringify({ iconsUpdated: choices.slice(1).map(([name, , iconId]) => ({ name, ruid: r[iconId] })) }));
+  process.exit(0);
+}
 const anchor = b.getComponent(`${PANEL}/Action2Button`, U);
 const action = { x: anchor.anchoredPosition.x, y: anchor.anchoredPosition.y, h: anchor.RectSize.y };
 const skin = b.getComponent(`${PANEL}/Action2Button`, S).ImageRUID.DataId;
 const caption = b.getComponent(`${PANEL}/Action2CooldownText`, U);
 const rowY = caption.anchoredPosition.y + caption.RectSize.y / 2 + GAP_ABOVE_CAPTION + SIZE[1] / 2;
 
-const choices = [["TacticalCampBtn", "ui.manual.tactical_camp", "icon-camp"],
-  ["TacticalAmbushBtn", "ui.manual.tactical_ambush", "icon-perception"],
-  ["TacticalTraceBtn", "ui.manual.tactical_trace", "icon-wind"]];
 choices.forEach(([name, label, iconId], index) => {
   const button = `${PANEL}/${name}`;
   const pos = [action.x + (index - 1) * PITCH, rowY];

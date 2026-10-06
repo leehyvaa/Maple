@@ -13,16 +13,24 @@ class FootprintTickClockRegression(unittest.TestCase):
         h = footprint_harness()
         h.lua.execute('''
             local p=setupPresenter(); local run,viewer=scenario()
-            run.graph.nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=100,y=0}}
+            run.graph.nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=160,y=0}}
             local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
             p:RenderFootprints(run,viewer,{trace})
             local mark=p.Markers['EDGE_N1:N2_1']
             assert(mark and mark.entity.Enable and mark.entity.SpriteGUIRendererComponent.Enable,
                 'short disclosed passage must have a visible footprint beside its edge')
             local pos=mark.entity.UITransformComponent.anchoredPosition
-            assert(pos.x>0 and pos.x<100 and math.abs(pos.y)>=59,
+            assert(pos.x>0 and pos.x<160 and math.abs(math.abs(pos.y)-20)<0.001,
                 'whole footprint must clear both node boxes, not cover the connecting line')
             assert(mark.traces[1]==trace,'tooltip must retain the original disclosed trace')
+            assert(mark.backdrop.Enable and mark.backdrop.UITransformComponent.RectSize.x==24)
+            assert(mark.backdrop.UITransformComponent.anchoredPosition.x==pos.x)
+            assert(mark.backdrop.UITransformComponent.anchoredPosition.y==pos.y)
+            assert(not mark.backdrop.SpriteGUIRendererComponent.RaycastTarget)
+            p:RenderFootprints(run,viewer,{})
+            assert(not mark.entity.Enable and not mark.backdrop.Enable)
+            p:OnEndPlay()
+            assert(mark.entity.destroyed and mark.backdrop.destroyed)
         ''')
 
     def test_reverse_passages_share_the_same_side_and_clear_the_line(self):
@@ -37,7 +45,7 @@ class FootprintTickClockRegression(unittest.TestCase):
                 local length=math.sqrt(target[1]^2+target[2]^2)
                 for i,pos in ipairs(forward) do
                     local distance=math.abs(pos.x*target[2]-pos.y*target[1])/length
-                    assert(distance>=32-0.001,'footprint lies on the edge instead of beside it')
+                    assert(math.abs(distance-20)<0.001,'footprint must stay tightly beside the edge')
                     local other=reverse[#reverse-i+1]
                     assert(math.abs(pos.x-other.x)<0.001 and math.abs(pos.y-other.y)<0.001,
                         'reverse direction changes the side of the same passage')
@@ -74,18 +82,18 @@ class FootprintTickClockRegression(unittest.TestCase):
                         count=count+1
                         local tr=entry.entity.UITransformComponent
                         local angle=math.rad(tr.UIRotation.z)
-                        local hx=math.abs(math.cos(angle))*12+math.abs(math.sin(angle))*20
-                        local hy=math.abs(math.sin(angle))*12+math.abs(math.cos(angle))*20
+                        local hx=math.abs(math.cos(angle))*12+math.abs(math.sin(angle))*16
+                        local hy=math.abs(math.sin(angle))*12+math.abs(math.cos(angle))*16
                         for _,node in pairs(run.graph.nodeLayout) do
-                            assert(math.abs(tr.anchoredPosition.x-node.x)>=46+hx+3
-                                or math.abs(tr.anchoredPosition.y-node.y)>=44+hy+3)
+                            assert(math.abs(tr.anchoredPosition.x-node.x)>=46+hx+2
+                                or math.abs(tr.anchoredPosition.y-node.y)>=44+hy+2)
                         end
                         local glow=entry.entity.children.Glow
-                        if glow.Enable then assert(glow.UITransformComponent.RectSize.x==24
-                            and glow.UITransformComponent.RectSize.y==40) end
+                        if glow.Enable then assert(glow.UITransformComponent.RectSize.x==20
+                            and glow.UITransformComponent.RectSize.y==28) end
                     end
                 end
-                assert(count>0 and count<=12)
+                assert(count>0 and count<=32)
                 assert(not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
                 assert(not p.Markers.NODE_N1.entity.children.Glow.Enable)
             end
@@ -95,21 +103,24 @@ class FootprintTickClockRegression(unittest.TestCase):
         h = footprint_harness()
         h.lua.execute('''
             local p=setupPresenter(); local run,viewer=scenario()
-            run.graph.nodeLayout={N1={x=0,y=0},N2={x=100,y=0}}
+            run.graph.nodeLayout={N1={x=0,y=0},N2={x=160,y=0}}
             local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
             p:RenderFootprints(run,viewer,{trace})
             assert(p.Markers['EDGE_N1:N2_1'].entity.Enable)
             run.graph.nodeLayout.N2.x=240;run.graph.nodeLayout.N3={x=120,y=0}
             local crossing=p:FootprintPositions(run,'N1','N2')
-            assert(#crossing>0,'side lane must avoid the intermediate node')
-            for _,pos in ipairs(crossing) do assert(math.abs(pos.y)>=60) end
+            assert(#crossing==0,'fully blocked near lanes must not push footprints far from their route')
+            run.graph.nodeLayout.N3.y=55
+            crossing=p:FootprintPositions(run,'N1','N2')
+            assert(#crossing>=4,'use the other close lane when it has more visible room')
+            for _,pos in ipairs(crossing) do assert(pos.y==-20) end
             run.graph.nodeLayout.N3=nil
             _ManualExplorationMapPresenterLogic.NodeTemplate.UITransformComponent.UIScale=Vector3(2,2,1)
             local positions=p:FootprintPositions(run,'N1','N2')
             assert(#positions>0,'scaled nodes must still have a clear side lane')
             for _,pos in ipairs(positions) do
                 for _,node in pairs(run.graph.nodeLayout) do
-                    assert(math.abs(pos.x-node.x)>=116 or math.abs(pos.y-node.y)>=104)
+                    assert(math.abs(pos.x-node.x)>=110 or math.abs(pos.y-node.y)>=102)
                 end
             end
             run.graph.edgeOrder={};p:RenderFootprints(run,viewer,{trace})
@@ -180,7 +191,7 @@ class FootprintTickClockRegression(unittest.TestCase):
             assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
         ''')
 
-    def test_presence_discloses_only_canonical_segment_and_side_lane_wider_stride(self):
+    def test_presence_discloses_only_canonical_segment_and_dense_close_side_lane(self):
         h = footprint_harness()
         h.lua.execute('''
             local run,viewer=scenario(); viewer.sense=10
@@ -194,9 +205,10 @@ class FootprintTickClockRegression(unittest.TestCase):
             local first=p.Markers['EDGE_N1:N2_1'].entity
             local second=p.Markers['EDGE_N1:N2_2'].entity
             assert(first.UITransformComponent.UIRotation.z==-90)
-            assert(math.abs(first.UITransformComponent.anchoredPosition.y)>=32)
-            assert(first.UITransformComponent.RectSize.x==24)
-            assert(second.UITransformComponent.anchoredPosition.x-first.UITransformComponent.anchoredPosition.x>=64)
+            assert(math.abs(first.UITransformComponent.anchoredPosition.y)==20)
+            assert(first.UITransformComponent.RectSize.x==20)
+            assert(second.UITransformComponent.anchoredPosition.x-first.UITransformComponent.anchoredPosition.x==30)
+            assert(p.Markers['EDGE_N1:N2_4'].entity.Enable,'240 UI unit passage must show four steps')
             assert(not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
             local text=p:TraceText(traces[1])
             assert(string.find(text,'trace.direction_unknown',1,true) and not string.find(text,' → ',1,true))

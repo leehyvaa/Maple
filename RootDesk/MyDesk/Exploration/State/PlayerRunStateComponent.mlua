@@ -861,11 +861,16 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots, table placementCells)
-		-- The authenticated session placement becomes immutable battle input.
+		-- Use confirmed cells when supplied; otherwise restore this run's last starting formation by character id.
 		local result = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, fallbackSnapshots)
-		if result.ok and placementCells ~= nil then
+		local cells = placementCells
+		if result.ok and cells == nil and partyIn.lastPlacementByCharacterId ~= nil then
+			cells = _PlacementCombatGridLogic:ResolveRememberedPartyCells(result.snapshots,
+				partyIn.lastPlacementByCharacterId, nil, false)
+		end
+		if result.ok and cells ~= nil then
 			for index, snapshot in ipairs(result.snapshots or {}) do
-				snapshot.placementCell = placementCells[index]
+				snapshot.placementCell = cells[index]
 			end
 		end
 		return result

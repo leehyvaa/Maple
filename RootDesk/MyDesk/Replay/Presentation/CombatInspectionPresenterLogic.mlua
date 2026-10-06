@@ -439,7 +439,11 @@ script CombatInspectionPresenterLogic extends Logic
 		if self.Pages[name]>pages then self.Pages[name]=1 end
 		self:RenderSlots(panel,id,rows,(self.Pages[name]-1)*12+1,12,false)
 		self:RenderSkills(panel,id,skills,(self.Pages[name]-1)*6+1)
-		panel:GetChildByName("Page").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.c5359b6be01e")..tostring(#skills).._PresentationCopyCatalogLogic:Text("ui.asset.native.197316190545")..tostring(#rows).." · "..tostring(self.Pages[name]).." / "..tostring(pages)
+		-- The skill/effect page button only appears when there is a second page; the icons already show the counts.
+		local page=panel:GetChildByName("Page")
+		page.Enable=pages>1
+		page.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.16ee574d0b95")
+			.."  "..tostring(self.Pages[name]).."/"..tostring(pages)
 	end
 
 	@ExecSpace("ClientOnly")

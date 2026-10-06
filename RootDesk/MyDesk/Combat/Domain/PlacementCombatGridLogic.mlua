@@ -61,6 +61,40 @@ script PlacementCombatGridLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveRememberedPartyCells(table snapshots, table rememberedByCharacterId, table fallbackCells, boolean sharedBoss)
+		-- Reserve all valid remembered cells before filling missing members, keeping stable character ownership.
+		local cells, occupied = {}, {}
+		local bossCell = sharedBoss and _SharedBossCombatPolicyLogic:BossAnchorCell() or 0
+		local allowed = function(cell)
+			return type(cell) == "number" and cell >= 1 and cell <= self.CellCount
+				and cell == math.floor(cell) and cell ~= bossCell
+				and (sharedBoss or not self:IsReserved(cell))
+		end
+		local remembered = type(rememberedByCharacterId) == "table" and rememberedByCharacterId or {}
+		for index, snapshot in ipairs(snapshots) do
+			local cell = remembered[snapshot.characterId or ""]
+			if allowed(cell) and not occupied[cell] then
+				cells[index], occupied[cell] = cell, true
+			end
+		end
+		for index, _ in ipairs(snapshots) do
+			if cells[index] == nil then
+				local cell = fallbackCells ~= nil and fallbackCells[index] or self:DefaultCell("PARTY", index)
+				if not allowed(cell) or occupied[cell] then
+					cell = 0
+					for candidate = 1, self.CellCount do
+						if allowed(candidate) and not occupied[candidate] then cell = candidate break end
+					end
+				end
+				cells[index], occupied[cell] = cell, true
+			end
+		end
+		log("DE-PLACEMENT FORMATION_RESTORED sharedBoss=" .. tostring(sharedBoss)
+			.. " cells=" .. table.concat(cells, ","))
+		return cells
+	end
+
+	@ExecSpace("ServerOnly")
 	method void InitializeUnits(table units, table snapshots)
 		-- Keep loadouts/stats intact and replace only the old continuous spatial state.
 		local occupied, partyIndex, enemyIndex = {}, 0, 0

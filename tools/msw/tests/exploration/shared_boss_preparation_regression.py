@@ -154,6 +154,9 @@ class SharedBossPreparation(unittest.TestCase):
                 if u.partyId=='P01' then index=index+1;assert(u.cell==cells[index]) end
             end
             assert(index==3 and p.sharedBossReplayReady==false)
+            for i,snapshot in ipairs(p.snapshots) do
+                assert(p.lastPlacementByCharacterId[snapshot.characterId]==cells[i])
+            end
         ''')
 
     def test_first_entry_and_late_entry_wait_without_authority_mutation(self):
