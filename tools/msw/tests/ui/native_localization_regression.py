@@ -40,6 +40,28 @@ class NativeLocalization(unittest.TestCase):
             assert(c:Format('ui.monster_info.boss.line_dodge',{'25%'})=='회피 25%')
         ''')
 
+    def test_operator_custom_mail_fixed_labels_follow_reader_language_including_legacy_records(self):
+        self.h.lua.execute('''
+            local c=_PresentationCopyCatalogLogic
+            local legacy={templateId='OPERATOR_CUSTOM',title='운영자 지급 우편',sender='운영팀',message='운영자가 입력한 사유'}
+            local stored={templateId='OPERATOR_CUSTOM',title='mail.operator.custom.title',sender='mail.operator.sender'}
+            local preview={title='mail.operator.custom.title'}
+            for _,locale in ipairs({'ko','en','zh-cn','zh-tw','ja','es'}) do
+                _LocalizationService.CurrentLocaleId=locale
+                local title=c:Text('mail.operator.custom.title')
+                local sender=c:Text('mail.operator.sender')
+                assert(title~='mail.operator.custom.title' and sender~='mail.operator.sender')
+                assert(c:MailText(legacy,'title')==title and c:MailText(legacy,'sender')==sender)
+                assert(c:MailText(stored,'title')==title and c:MailText(stored,'sender')==sender)
+                assert(c:MailText(preview,'title')==title,'operator review without template id leaked a key')
+                assert(c:MailText(legacy,'message')==legacy.message,'operator-entered text was replaced')
+            end
+            assert(legacy.title=='운영자 지급 우편' and legacy.sender=='운영팀','display mutated frozen mail')
+            assert(c:MailText({templateId='OTHER',title='User title',sender='User sender'},'title')=='User title')
+            assert(c:MailText({templateId='OTHER',title='mail.operator.custom.title'},'title')=='mail.operator.custom.title')
+            assert(c:MailText(nil,'sender')=='')
+        ''')
+
     def test_dynamic_defaults_never_overwrite_native_keys(self):
         self.h.load_class('LocalizedUIBindingLogic',{'ApplyAll','ApplyDefaults','ReadBindingText','RefreshUntouchedDefaults'})
         self.h.lua.execute('''

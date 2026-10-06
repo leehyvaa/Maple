@@ -68,9 +68,9 @@ script MonsterSkillCatalogLogic extends Logic
 			return (replacement ~= nil and self:PreviewNumber(replacement) or numberText) .. "%"
 		end)
 		local cooldown = 0
-		if level > 1 then
+		if level > 1 and (rule.previewOmitPattern or "") ~= "" then
 			-- Authored balancing notes are not an executable stat and would contradict the grown coefficient.
-			text = string.gsub(text,"최종 기본 계수 %d+%.?%d*%%%.?%s*","")
+			text = string.gsub(text,rule.previewOmitPattern,"")
 		end
 		if rule.kind == "ACTIVE" then
 			local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
@@ -79,9 +79,11 @@ script MonsterSkillCatalogLogic extends Logic
 			cooldown = _SkillMasteryScalingLogic:ScaleCooldownTicks(ticks,_SkillMasteryScalingLogic:GetSensitiveBp(level))*stepMs/secondMs
 		end
 		local mentions = 0
-		text,mentions = string.gsub(text,"재사용 (%d+%.?%d*)초",function()
-			return "재사용 " .. self:PreviewNumber(cooldown) .. "초"
-		end)
+		if (rule.previewCooldownPattern or "") ~= "" and (rule.previewCooldownFormat or "") ~= "" then
+			text,mentions = string.gsub(text,rule.previewCooldownPattern,function()
+				return string.format(rule.previewCooldownFormat,self:PreviewNumber(cooldown))
+			end)
+		end
 		return {description=text,level=level,cooldownSec=cooldown,cooldownInDescription=mentions>0}
 	end
 
@@ -219,7 +221,10 @@ script MonsterSkillCatalogLogic extends Logic
 				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
 				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
 				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
-				dropSummary=data:GetCell(row,"dropSummary") or ""}
+				dropSummary=data:GetCell(row,"dropSummary") or "",
+				previewOmitPattern=data:GetCell(row,"previewOmitPattern") or "",
+				previewCooldownPattern=data:GetCell(row,"previewCooldownPattern") or "",
+				previewCooldownFormat=data:GetCell(row,"previewCooldownFormat") or ""}
 			if p.previousSkillId ~= nil and p.previousSkillId ~= id then
 				if type(p.previousSkillId) ~= "string" or legacyIds[p.previousSkillId] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 				legacyIds[p.previousSkillId] = id
