@@ -111,5 +111,6 @@ for(const [p,id,tint] of [
  const shade=(factor,alpha=1)=>({r:tint.r*factor,g:tint.g*factor,b:tint.b*factor,a:alpha});
  b.patchComponent(p,'MOD.Core.ButtonComponent',{Colors:{...old,NormalColor:tint,HighlightedColor:shade(.96),SelectedColor:shade(.96),PressedColor:shade(.78),DisabledColor:shade(.78,.5)}});
 }
+require('./patch_home_league_tier_badges.cjs').patchLeagueTierBadges(b);
 b.write(path.join(root,'ui/HeadquartersUI.ui'));
 console.log('HOME blue soft volume applied; existing control UUIDs preserved.');

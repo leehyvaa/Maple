@@ -22,7 +22,9 @@ class PreviewHover(unittest.TestCase):
                 return list(csv.DictReader(f))
         rules={r['skillId']:{'id':r['skillId'],'skillId':r['skillId'],'kind':r['kind'],
             'description':r['description'],'cooldown_sec':float(r['cooldownSec']),
-            'parameters':json.loads(r['parametersJson'])} for r in rows('MonsterSkillData.csv')}
+            'parameters':json.loads(r['parametersJson']),
+            'previewOmitPattern':r['previewOmitPattern'], 'previewCooldownPattern':r['previewCooldownPattern'],
+            'previewCooldownFormat':r['previewCooldownFormat']} for r in rows('MonsterSkillData.csv')}
         curve={int(r['masteryLevel']):{'powerBp':int(r['powerBp']),'sensitiveBp':int(r['sensitiveBp'])}
             for r in rows('SkillMasteryRuleData.csv')}
         runtime={r['ruleId']:int(r['integerValue']) for r in rows('CombatRuntimeRuleData.csv') if r['valueType']=='INTEGER'}
@@ -159,7 +161,8 @@ class PreviewHover(unittest.TestCase):
             _PresentationCopyCatalogLogic.Text=function(_,k)return copy[k] or k end
             _GrowthItemCatalogLogic={ItemName=function()return '스킬석' end,ItemIconRuid=function()return 'icon' end,
                 ItemDescription=function()return copy['ui.growthitem.skill_stone.desc'] end}
-            _MonsterSkillCatalogLogic={Get=function()return {id='test',name='대지의 철권',grade='LEGENDARY',description='Lv1 원본'}end}
+            _MonsterSkillCatalogLogic={Get=function()return {id='test',name='대지의 철권',grade='LEGENDARY',description='Lv1 원본',
+                previewCooldownPattern='재사용%s+(%d+%.?%d*)초'}end}
             _MonsterInfoTooltipPresenterLogic.SkillReferenceDescriptions={test={description='스킬 효과 136%. 재사용 18.35초.',level=10,cooldownSec=18.35,cooldownInDescription=true}}
             _ItemGradePresentationLogic={GradeColorHex=function()return '#904ECB' end}
             local r=_MonsterInfoTooltipPresenterLogic:ResolveItem({}, {kind='SKILL_STONE',templateId='skill_stone.test'})

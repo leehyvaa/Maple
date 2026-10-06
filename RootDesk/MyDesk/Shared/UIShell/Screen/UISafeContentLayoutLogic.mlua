@@ -55,6 +55,8 @@ script UISafeContentLayoutLogic extends Logic
 		local root = _EntityService:GetEntityByPath(rootPath)
 		local group = _EntityService:GetEntityByPath("/ui/" .. profile.group)
 		if not isvalid(root) or not isvalid(group) then return end
+		-- The outgoing fade still owns compensated rectangles. Never cache or resize that tree.
+		if _SlicedButtonPresentationLogic:IsTransitionRetained(root) then return end
 		local t = root.UITransformComponent
 		local safeWidth = _UIViewportLayoutLogic:GetSafeSize().x
 		local available = safeWidth - 48 - 2*math.abs(t.anchoredPosition.x)
@@ -89,6 +91,7 @@ script UISafeContentLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResizeTree(Entity entity, number factor, table grids, boolean gridItem)
 		-- Resize layout rectangles and offsets, never glyph or character transforms.
+		if _SlicedButtonPresentationLogic:IsTransitionRetained(entity) then return end
 		local t = entity.UITransformComponent
 		if t == nil then return end
 		-- Controls committed by the startup freeze own their final geometry; a later pass must not re-measure them.
