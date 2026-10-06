@@ -75,21 +75,18 @@ script OperatorAccountFieldCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table LegacyWalletDeny()
-		return { major_remedy = true, minor_remedy = true, promotion_speed_ticket = true,
-			ascension_core = true, promotion_seal = true }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table AssetPolicy(string assetKind, string resourceId)
-		-- A catalog row does not grant reclaim. Only this explicit policy does.
-		local legacy = self:LegacyWalletDeny()
+		-- Operator reclaim covers every stored item, including legacy balances; authority and limits still apply.
+		if assetKind == "ENERGY" and resourceId == "energy" then
+			return { reclaimAllowed = true, maxPerOperation = self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX,
+				requiredCapability = "ASSET_RECLAIM_CURRENCY", riskClass = "NORMAL", store = "ENERGY" }
+		end
 		if assetKind == "GOLD" and resourceId == "gold" then
 			return { reclaimAllowed = true, maxPerOperation = self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX, requiredCapability = "ASSET_RECLAIM_CURRENCY",
 				riskClass = "NORMAL", store = "GOLD" }
 		end
 		if assetKind == "WALLET" and type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil
-			and not legacy[resourceId] and resourceId ~= "gold" then
+			and resourceId ~= "gold" then
 			local high = resourceId == "dimension_crystal" or resourceId == "paid_dimension_crystal"
 			return { reclaimAllowed = true, maxPerOperation = high and self:GetPolicy().OPS_RECLAIM_CRYSTAL_MAX or self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX,
 				requiredCapability = "ASSET_RECLAIM_CURRENCY", riskClass = high and "HIGH" or "NORMAL", store = "WALLET" }
@@ -98,7 +95,7 @@ script OperatorAccountFieldCatalogLogic extends Logic
 		if assetKind == "STACKABLE" and not stackableIdAllowed then
 			-- Preserve legacy plain ids; dotted ids must resolve to a registered skill stone.
 			local skillId = _ResourceLedgerCatalogLogic:DynamicStackableSkillId(resourceId)
-			stackableIdAllowed = skillId ~= "" and _SkillDefinitionCatalogLogic:GetSkill(skillId) ~= nil
+			stackableIdAllowed = skillId ~= "" and (_MonsterSkillCatalogLogic:Get(skillId) ~= nil or _SkillDefinitionCatalogLogic:GetSkill(skillId) ~= nil)
 		end
 		if assetKind == "STACKABLE" and stackableIdAllowed then
 			return { reclaimAllowed = true, maxPerOperation = self:GetPolicy().OPS_RECLAIM_ITEM_MAX, requiredCapability = "ASSET_RECLAIM_ITEM",
@@ -109,6 +106,75 @@ script OperatorAccountFieldCatalogLogic extends Logic
 				riskClass = "NORMAL", store = "INVENTORY", equippedCapability = "ASSET_RECLAIM_EQUIPPED" }
 		end
 		return { reclaimAllowed = false, maxPerOperation = 0, requiredCapability = "", riskClass = "DENIED", store = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MailAssetRows()
+		-- Enumerates registered balances, every skill stone, and equipment templates without reading any account.
+		local rows = {}
+		if not _ResourceLedgerCatalogLogic:EnsureLoaded() or not _EquipmentCatalogLogic:EnsureLoaded()
+			or not _MonsterSkillCatalogLogic:EnsureLoaded() then return rows end
+		for _, store in ipairs({"GOLD", "WALLET", "STACKABLE"}) do
+			local entries = _ResourceLedgerCatalogLogic:GetEntriesByStore(store)
+			for _, id in ipairs(entries.order) do
+				local entry = entries.byId[id]
+				table.insert(rows, {id=id,kind=store,category=entry.category,maxQuantity=self:AssetPolicy(store,id).maxPerOperation})
+			end
+		end
+		table.insert(rows, {id="energy",kind="ENERGY",category="CURRENCY",maxQuantity=self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX})
+		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+			local skill = _MonsterSkillCatalogLogic:Get(id)
+			table.insert(rows, {id=_ResourceLedgerCatalogLogic.DynamicStackablePrefix .. id,kind="STACKABLE",category="SKILL",
+				name=skill ~= nil and skill.name or id,maxQuantity=self:GetPolicy().OPS_RECLAIM_ITEM_MAX})
+		end
+		for _, id in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
+			local equipment = _EquipmentCatalogLogic:Get(id)
+			table.insert(rows, {id=id,kind="EQUIPMENT",category="EQUIPMENT",name=equipment.name,localeKey=equipment.localeKey,
+				maxQuantity=self:MaxAssetsPerOperation()})
+		end
+		log("DE-OPS MAIL_ASSET_CATALOG count="..tostring(#rows))
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MailAttachment(table assets)
+		-- Rebuilds attachments from registered identities and integer quantities; client-supplied JSON is never trusted.
+		if type(assets) ~= "table" or #assets < 1 or #assets > self:MaxAssetsPerOperation() then
+			return {ok=false,code="ARGUMENT_INVALID"}
+		end
+		local attachment, items, equipment, seen = {}, {}, {}, {}
+		local count = 0
+		for index, asset in pairs(assets) do
+			if type(index) ~= "number" or index ~= math.floor(index) or index < 1 or index > #assets
+				or type(asset) ~= "table" then return {ok=false,code="ARGUMENT_INVALID"} end
+			count += 1
+		end
+		if count ~= #assets then return {ok=false,code="ARGUMENT_INVALID"} end
+		for _, asset in ipairs(assets) do
+			local id, kind = tostring(asset.id or ""), tostring(asset.kind or "")
+			local key = kind .. ":" .. id
+			local quantity = self:ParseQuantity(tostring(asset.quantity or ""))
+			local limit = self:AssetPolicy(kind,id).maxPerOperation
+			if kind == "EQUIPMENT" then limit = self:MaxAssetsPerOperation() end
+			if seen[key] or quantity < 1 or quantity > limit then return {ok=false,code="ARGUMENT_INVALID"} end
+			seen[key] = true
+			if kind == "EQUIPMENT" then
+				if _EquipmentCatalogLogic:Get(id) == nil or #equipment + quantity > self:MaxAssetsPerOperation() then
+					return {ok=false,code="MAIL_ATTACHMENT_EQUIPMENT_INVALID"}
+				end
+				for index=1,quantity do table.insert(equipment,{templateId=id}) end
+			elseif kind == "ENERGY" and id == "energy" then attachment.energy = quantity
+			elseif kind == "WALLET" and id == "paid_dimension_crystal" then attachment.paidDimensionCrystal = quantity
+			else
+				if _ResourceLedgerCatalogLogic:GetStore(id) ~= kind then return {ok=false,code="MAIL_ATTACHMENT_ITEM_INVALID"} end
+				local skillId = _ResourceLedgerCatalogLogic:DynamicStackableSkillId(id)
+				if skillId ~= "" and _MonsterSkillCatalogLogic:Get(skillId) == nil and _SkillDefinitionCatalogLogic:GetSkill(skillId) == nil then return {ok=false,code="MAIL_ATTACHMENT_ITEM_INVALID"} end
+				items[id] = quantity
+			end
+		end
+		if next(items) ~= nil then attachment.items = items end
+		if #equipment > 0 then attachment.equipment = equipment end
+		return {ok=true,code="OK",attachment=attachment}
 	end
 
 	@ExecSpace("ServerOnly")

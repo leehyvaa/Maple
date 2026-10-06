@@ -90,6 +90,26 @@ class RestoreTests(unittest.TestCase):
             local again=restore();assert(again.ok and again.idempotent and commits==1)
         ''')
 
+    def test_energy_restores_actual_receipt_quantity_once(self):
+        self.lua.execute('''
+            resourceData.energy={current=7}
+            intent.changes={{kind='ENERGY',id='energy',quantity=20}}
+            receipt.changes={{kind='ENERGY',id='energy',quantity=12}}
+            local reviewed=preview()
+            assert(reviewed.ok and reviewed.changes[1].quantity==12)
+            assert(restore().ok and resourceData.energy.current==19 and commits==1)
+            assert(restore().ok and resourceData.energy.current==19 and commits==1)
+        ''')
+
+    def test_energy_restore_rejects_missing_or_overflowed_balance(self):
+        self.lua.execute('''
+            intent.changes={{kind='ENERGY',id='energy',quantity=20}}
+            receipt.changes={{kind='ENERGY',id='energy',quantity=12}}
+            assert(not restore().ok and commits==0)
+            resourceData.energy={current=9007199254740991}
+            assert(not restore().ok and commits==0 and resourceData.energy.current==9007199254740991)
+        ''')
+
     def test_uncommitted_source_is_blocked(self):
         self.lua.execute('''receiptMissing=true
             assert(preview().code=='RESTORE_SOURCE_UNCOMMITTED')
