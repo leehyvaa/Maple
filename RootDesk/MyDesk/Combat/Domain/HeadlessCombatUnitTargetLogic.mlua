@@ -468,16 +468,21 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			dodgeBp = snapshot.dodgeBp or (math.min(partyDodgeCapBp,
 				(stats.agi or defaultUnitStat) * partyAgiDodgePerPointBp) + (equipment.dodgeBp or 0)
 				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.dodgeBp or 0) or 0)),
-			criticalBp = snapshot.criticalBp or ((equipment.criticalBp or 0)
-				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.criticalBp or 0) or 0)),
-			criticalDamageBp = snapshot.criticalDamageBp
+			-- Minor combat roles of utility stats: sense finds weak points, luck lands lucky blows.
+			criticalBp = (snapshot.criticalBp or ((equipment.criticalBp or 0)
+				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.criticalBp or 0) or 0)))
+				+ _CombatRuntimeCatalogLogic:GetInteger("CHARACTER_BASE_CRITICAL_BP")
+				+ (stats.sense or 0) * _CombatRuntimeCatalogLogic:GetInteger("SENSE_CRITICAL_PER_POINT_BP"),
+			criticalDamageBp = (snapshot.criticalDamageBp
 				or (defaultCriticalDamageBp + (equipment.criticalDamageBp or 0)
-				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.criticalDamageBp or 0) or 0)),
+				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.criticalDamageBp or 0) or 0)))
+				+ (stats.luck or 0) * _CombatRuntimeCatalogLogic:GetInteger("LUCK_CRITICAL_DAMAGE_PER_POINT_BP"),
 			physicalReductionBp = (snapshot.physicalReductionBp or 0) + (equipment.physicalReductionBp or 0)
 				+ (snapshot.modifiers ~= nil and ((snapshot.modifiers.damageReductionBp or 0) + (snapshot.modifiers.physicalReductionBp or 0)) or 0),
 			magicReductionBp = (snapshot.magicReductionBp or 0) + (equipment.magicReductionBp or 0)
 				+ (snapshot.modifiers ~= nil and ((snapshot.modifiers.damageReductionBp or 0) + (snapshot.modifiers.magicReductionBp or 0)) or 0),
-			accuracyBp = snapshot.accuracyBp or equipment.accuracyBp or 0,
+			accuracyBp = (snapshot.accuracyBp or equipment.accuracyBp or 0)
+				+ (stats.sense or 0) * _CombatRuntimeCatalogLogic:GetInteger("SENSE_ACCURACY_PER_POINT_BP"),
 			elementAttackFlat = snapshot.elementAttackFlat or equipment.elementAttackFlat
 				or { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			elementResistBp = self:BuildPartyElementResists(snapshot, equipment),
@@ -550,6 +555,10 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			rangeCells = 1 + math.max(0, math.floor(equipment.rangeBonusCells or 0)),
 			hp = math.max(entryMinHp, math.min(maxHp, startingHp)), maxHp = maxHp,
 			attack = combatStats.attack, magic = combatStats.magic, intStat = combatStats.intStat,
+			-- Every character skill uses the held weapon's damage type; agility hastes basic attacks.
+			weaponDamageType = basicMagical and "MAGICAL" or "PHYSICAL",
+			statAttackSpeedBp = math.min(_CombatRuntimeCatalogLogic:GetInteger("AGI_ATTACK_SPEED_CAP_BP"),
+				math.max(0, (stats.agi or 0) * _CombatRuntimeCatalogLogic:GetInteger("AGI_ATTACK_SPEED_PER_POINT_BP"))),
 			stats = stats, modifiers = snapshot.modifiers or {},
 			ambushCombat = snapshot.ambushCombat == true,
 			dungeonTheme = encounter.themeId or "",

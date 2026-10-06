@@ -420,7 +420,18 @@ class BasicServerMetadataRegression(unittest.TestCase):
             unit.v2AttackSpeedBp=5000
             unit.nextDecisionTick=0
             _HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleDecision(ctx,unit)
-            assert(cue.basicMotionIntervalMs==550)
+            -- 16 ticks at +50% speed is 10.67 ticks: the fraction carries to later attacks
+            -- (10, 11, 11 = 32 ticks for 3 attacks) instead of always rounding up to 11.
+            assert(cue.basicMotionIntervalMs==500, cue.basicMotionIntervalMs)
+            local carried={}
+            for i=1,3 do carried[i]=_HeadlessCombatActionLogic:ScaleBasicCooldownTicks(unit,16,10000,true) end
+            assert(carried[1]==10 and carried[2]==11 and carried[3]==11, table.concat(carried,','))
+            unit.v2AttackSpeedBp=0; unit.basicHasteRemainder=nil
+            assert(_HeadlessCombatActionLogic:ScaleBasicCooldownTicks(unit,16,10000,true)==16)
+            unit.statAttackSpeedBp=1000
+            local total=0
+            for i=1,11 do total=total+_HeadlessCombatActionLogic:ScaleBasicCooldownTicks(unit,22,10000,true) end
+            assert(total==220, total)
         ''')
 
     def test_derived_skill_effect_does_not_inherit_basic_presentation(self):

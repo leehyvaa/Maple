@@ -160,17 +160,12 @@ script AsyncSnapshotLogic extends Logic
 			return math.max(0, _FixedPointMathLogic:RoundHalfUp(finalizedPower))
 		end
 		-- Keep the old stat-derived conversion only for snapshots without current matching facts.
-		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
 		local stats = combatant.stats or {}
-		local statSum = 0
-		for _, statName in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
-			statSum += math.max(0, tonumber(stats[statName]) or 0)
-		end
 		local equipment = combatant.equipmentBonuses or {}
 		local uniqueLevel = math.max(1, tonumber(combatant.uniqueSkillLevel) or 1)
 		local uniqueScore = (combatant.uniqueSkillId or "") ~= ""
 			and _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(uniqueLevel)) or 0
-		return math.max(0, statSum * statPointScore
+		return math.max(0, _SkillGrowthRuleCatalogLogic:ComputeStatPowerScore(stats)
 			+ math.max(0, tonumber(equipment.powerScore) or 0)
 			+ uniqueScore)
 	end

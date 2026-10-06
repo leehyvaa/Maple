@@ -152,7 +152,7 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		state.nextPulse=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 		if ctx.tick<=(state.regenUntil or 0) and p.regenHpBp>0 then runtime:Heal(ctx,state.baseHp*p.regenHpBp/10000) end
 		if ctx.tick<=(state.auraUntil or 0) and p.auraBp>0 then
-			local shot=runtime:ForDeferred(ctx,state.auraDamage or {skill=state.auraSkill,rootActionId=state.pulseRoot},":pulse:"..tostring(ctx.tick),{magic=state.auraMagic})
+			local shot=runtime:ForDeferred(ctx,state.auraDamage or {skill=state.auraSkill,rootActionId=state.pulseRoot},":pulse:"..tostring(ctx.tick),{attack=unit.attack,magic=state.auraMagic})
 			for _, target in ipairs(runtime:Enemies(shot,unit.cell,p.radius,p.targets)) do
 				local actual=runtime:Damage(shot,target,p.auraBp,"MAGICAL","",0)
 				runtime:Heal(shot,actual*p.lifestealBp/10000)
@@ -246,7 +246,7 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		local hooks=_UniqueSkillLifecycleLogic:Hooks(rule)
 					if status.stacks>0 and _CombatStatusLogic:TickDue(status,ctx.tick,"expire","nextTick",true) then
 						status.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
-						local shot=runtime:ForDeferred(ctx,status,":dot:"..target.id..":"..tostring(ctx.tick),{magic=status.magic or unit.magic})
+						local shot=runtime:ForDeferred(ctx,status,":dot:"..target.id..":"..tostring(ctx.tick),{attack=status.attack or unit.attack,magic=status.magic or unit.magic})
 						shot.effectOverride={v2Dot=true}
 						runtime:Damage(shot,target,p.dotBp*status.stacks,"MAGICAL",hooks.dotElement,0)
 						if target.hp<=0 and hooks.spreadOnDeath then runtime:SpreadFire(shot,target) end

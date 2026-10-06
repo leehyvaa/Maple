@@ -703,3 +703,11 @@ Maker Refresh 뒤 build Error 0을 확인했다. `Navigate("OPEN_OPERATIONS_ADMI
 아이콘 클릭 → 수량 23 입력 → 검토 버튼의 실제 이벤트와 RPC로 `PreviewOperatorCompensation ok=true` 및 `OPS_FINAL_REVIEW_PASS page=COMPENSATION_REVIEW approved=true energy23=true titleLocalized=true`를 확인했다. 이어 수량을 24로 바꾸자 `OPS_FINAL_APPROVAL_INVALIDATION_PASS page=COMPENSATION_EDIT approvalEmpty=true requestEmpty=true quantity=24`가 나왔다. 이 확인은 검토만 수행했고 실제 우편 발송·계정 회수는 하지 않았다. 최종 화면 검증 구간 normal Error 0이며 본부 복귀 후 Play를 종료했다.
 
 호스트 회귀는 품목·정수/상한·위조 ID·동적 스킬석·명시적 JSON 목록 직렬화, 재활용 셀의 선택·검색·승인 무효화, 검토 후 수량 변경 시 첨부 고정, 에너지 수령 저장 실패/재시도·중복 수령, 에너지 회수/복원 영수증·오버플로 거절을 통과했다. 기존 권한 경계·보상 계약·워크스페이스 및 응답 상관관계 검사도 수행했다. 네이티브 서버의 순수 첨부 생성에서 메소37·에너지23·장비3의 정확한 수량을 확인했다. 실제 저장은 격리된 호스트 포트로 검증했으며, 이 기록을 네이티브 DataStorage 실지급 성공으로 해석하지 않는다.
+
+## 로컬 수정·Claude 전투 밸런스 통합 검증 (2026-10-06)
+
+Claude 원격 커밋 12개와 로컬 수정 6개 커밋을 병합했다. 유일한 텍스트 충돌인 MonsterSkillData.csv는 189개 ID·행 순서를 유지하고 원격의 기존 18열 전체와 로컬 미리보기 표시 3열을 함께 보존했다. 재생성 검사에서 189개 정의의 드리프트가 없고 master/manifest.json의 5개 변경 원본 해시를 실제 파일로 갱신해 검사했다.
+
+호스트 검사 통과: 장비 비율 10건, 리그 로스터 14건, 몬스터 스킬 30건, 라이벌 변이·공개 소대 HP ID·두 외부 사용자 매칭 3건. 무기 30개 도달성·정적 계약 검사도 통과했으며 새로운 전투 승률 측정으로 해석하지 않는다. RivalLoadoutFixtureLogic의 변이 입력은 고정 6330 기준으로 분리하고 공개 후보는 현행 SIMILAR/HIGH 목표를 사용하여 던전 권장 전투력·밴드 변경에 대응했다. 게임의 매칭 허용 범위나 스펙은 이 테스트 수정에서 바꾸지 않았다.
+
+Maker Refresh 후 build Error 0·Warning 85. 최종 Play의 17:40:22 이후 normal Error 0과 17:40:33 `DE-RIVAL FIXTURE_PASS checks=62 users=2 storageWrites=0`을 확인했다. 네 등급 생성 전투력 2740/4580/6170/7740, 수동·자동 공개 소대 및 최고 등급 리그 고정 팀 검증이 완료됐다. 시작 탐험 smoke는 두 시드와 재실행에서 ok=true·replayMatch=true였으며 worstRunMs=6301에 따른 성능 경고는 남는다. 실계정 우편 발송·회수·공유 저장은 이번 통합 검증 범위에 포함하지 않았다.

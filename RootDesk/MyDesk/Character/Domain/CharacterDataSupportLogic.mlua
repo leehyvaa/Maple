@@ -113,15 +113,15 @@ script CharacterDataSupportLogic extends Logic
 		local inventoryHandle = inventoryDomain.handle
 		local equipment = snapshot.equipmentBonuses or {}
 		local equipmentPowerScore = equipment.powerScore or 0
-		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
-		local uninjuredMatchingPower = matchingStatSum * statPointScore + slotSkillScore + uniqueSkillScore
+		local statScore = _SkillGrowthRuleCatalogLogic:ComputeStatPowerScore(character.stats)
+		local uninjuredMatchingPower = statScore + slotSkillScore + uniqueSkillScore
 			+ equipmentPowerScore
 		local matchingInjuryBp = character.injury ~= nil and character.injury.severity == "HEAVY" and 0 or injuryPowerBp
 		snapshot.uninjuredPower = uninjuredMatchingPower
 		snapshot.power = math.floor((uninjuredMatchingPower * matchingInjuryBp
 			+ math.floor(probabilityScale / 2)) / probabilityScale)
 		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = matchingStatSum,
-			statScore = matchingStatSum * statPointScore, slotSkillScore = slotSkillScore,
+			statScore = statScore, slotSkillScore = slotSkillScore,
 			uniqueSkillScore = uniqueSkillScore, equipmentScore = equipmentPowerScore,
 			injuryBp = matchingInjuryBp }
 		snapshot.injuryResistBp = equipment.injuryResistBp or 0

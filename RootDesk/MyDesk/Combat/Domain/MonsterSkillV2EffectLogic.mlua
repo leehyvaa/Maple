@@ -111,7 +111,7 @@ script MonsterSkillV2EffectLogic extends Logic
 				_CombatSkillPrimitiveLogic:Control(ctx,target,"STUN",op.controlSec)
 				_CombatSkillPrimitiveLogic:Stat(ctx,target,"naturalManaRateBp",op.rateBp,op.rateSec,"")
 			elseif op.kind == "IGNITE" then
-				local amount=math.min(target.maxHp*op.hpBp/10000,ctx.source.attack*op.capAttackBp/10000)
+				local amount=math.min(target.maxHp*op.hpBp/10000,_CombatFormulaLogic:WeaponOffense(ctx.source)*op.capAttackBp/10000)
 				_CombatSkillPrimitiveLogic:Damage(ctx,target,0,{flatDamage=amount})
 			end
 		end
@@ -292,7 +292,7 @@ script MonsterSkillV2EffectLogic extends Logic
 		local entry=_MasterDataValueLogic:CopyValue(op)
 		entry.sourceId,entry.id,entry.expireTick=ctx.source.id,ctx.id,ctx.tick+combat:Ticks(op.sec)
 		entry.charges=op.charges or 1
-		entry.remainingCap=(op.kind == "NEXT_ACTIVE" and target.attack or ctx.source.attack)*(op.capAttackBp or 0)/10000
+		entry.remainingCap=_CombatFormulaLogic:WeaponOffense(op.kind == "NEXT_ACTIVE" and target or ctx.source)*(op.capAttackBp or 0)/10000
 		local entries=op.op == "ARM" and _CombatStatusLogic:Bucket(target,"ARM") or _CombatStatusLogic:Bucket(target,"MARK")
 		-- Independent third-basic skills retain separate counters; the same skill only refreshes itself.
 		local entryKey=op.kind == "THIRD_BASIC" and ctx.id..":"..op.kind or op.kind
@@ -404,7 +404,7 @@ script MonsterSkillV2EffectLogic extends Logic
 		local combat=_CombatSkillPrimitiveLogic
 		local total=0
 		for _,shield in ipairs(target.shieldStacks or {}) do if not shield.protected then total=total+shield.amount end end
-		local remaining=math.min(total*op.bp/10000,ctx.source.attack*op.capAttackBp/10000)
+		local remaining=math.min(total*op.bp/10000,_CombatFormulaLogic:WeaponOffense(ctx.source)*op.capAttackBp/10000)
 		for _,shield in ipairs(target.shieldStacks or {}) do
 			if not shield.protected then local removed=math.min(remaining,shield.amount) shield.amount=shield.amount-removed remaining=remaining-removed end
 		end

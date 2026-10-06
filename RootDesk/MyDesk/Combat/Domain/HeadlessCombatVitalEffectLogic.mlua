@@ -97,7 +97,8 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		local amount = _CombatFormulaLogic:MulBp(base,
 			effect.coefficientBp or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_HEAL_COEFFICIENT_BP")) + auxiliary
 		amount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / basisPoints)
-		amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).healingDoneBp or 0))
+		amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).healingDoneBp or 0)
+			+ _CombatDamageCalculationLogic:GetWeaponSkillBonusBp(source))
 		amount = _CombatFormulaLogic:MulBp(amount,
 			basisPoints + _CombatDamageCalculationLogic:GetTemporaryStatusValueBp(source,
 			"TEMP_HEALING_DONE",

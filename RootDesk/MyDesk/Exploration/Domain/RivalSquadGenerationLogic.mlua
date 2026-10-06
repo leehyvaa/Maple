@@ -27,6 +27,57 @@ script RivalSquadGenerationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table StatScoreRules()
+		-- Main offense and VIT share one per-point score; the four utility stats share another.
+		local main = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "MAIN")
+		local minor = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "MINOR")
+		local a, b = main, minor
+		while b ~= 0 do a, b = b, a % b end
+		-- Every stat starts at 1: two combat stats and four utility stats.
+		return { main = main, minor = minor, unit = math.max(1, a), minimum = 2 * main + 4 * minor }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AllocateStatsForScore(table weights, integer score)
+		-- Distributes base stats so their weighted power score equals the budget exactly.
+		local rules = self:StatScoreRules()
+		if score < rules.minimum or rules.main <= 0 or rules.minor <= 0 then return nil end
+		local w = function(key) return math.max(1, weights[key] or 1) end
+		local mainKey = w("int") > w("str") and "int" or "str"
+		local offKey = mainKey == "int" and "str" or "int"
+		local combatWeight = w(mainKey) + w("vit")
+		local share = combatWeight / (combatWeight + w(offKey) + w("agi") + w("sense") + w("luck"))
+		-- Keep the reference's point share (not score share) so repeated reallocation stays stable.
+		local desired = share * score / (rules.main * share + rules.minor * (1 - share))
+		local bestA = nil
+		for a = 2, math.floor((score - 4 * rules.minor) / rules.main) do
+			local rest = score - a * rules.main
+			if rest >= 4 * rules.minor and rest % rules.minor == 0
+				and (bestA == nil or math.abs(a - desired) < math.abs(bestA - desired)) then bestA = a end
+		end
+		if bestA == nil then return nil end
+		local b = math.floor((score - bestA * rules.main) / rules.minor)
+		local result = {}
+		local mainPoints = 1 + math.floor((bestA - 2) * w(mainKey) / combatWeight)
+		result[mainKey], result.vit = mainPoints, bestA - mainPoints
+		local minorKeys = { offKey, "agi", "sense", "luck" }
+		local minorWeight = 0
+		for _, key in ipairs(minorKeys) do minorWeight += w(key) end
+		local assigned = 0
+		for index, key in ipairs(minorKeys) do
+			local points = index == #minorKeys and (b - 4) - assigned or math.floor((b - 4) * w(key) / minorWeight)
+			result[key] = 1 + points
+			assigned += points
+		end
+		-- Keep the offense stat the higher one so the score keeps classifying it as main.
+		if result[offKey] > result[mainKey] then
+			result.agi += result[offKey] - result[mainKey]
+			result[offKey] = result[mainKey]
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetEquipmentOptions()
 		-- Caches real catalog items by slot, level and weapon profile, without owned inventory access.
 		if self.EquipmentOptions ~= nil then return self.EquipmentOptions end
@@ -35,6 +86,8 @@ script RivalSquadGenerationLogic extends Logic
 		local seen = {}
 		for _, id in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
 			local definition = _EquipmentCatalogLogic:Get(id)
+			-- Only obtainable (drop-enabled) items: legacy compat weapons sit off the per-level stat table.
+			if definition.drop_enabled == false then continue end
 			local key = definition.slot .. ":" .. tostring(definition.level)
 			if definition.slot == "WEAPON" then
 				key = key .. ":" .. tostring(definition.damage_type) .. ":" .. tostring(definition.range_bonus_cells or 0)
@@ -54,8 +107,8 @@ script RivalSquadGenerationLogic extends Logic
 		-- Solves the catalog-item remainder so base-stat points plus equipment exactly equal the target.
 		local options = self:GetEquipmentOptions()
 		if options == nil then return nil end
-		local statScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
-		local maximum = budget - skillScore - #self:StatNames() * statScore
+		local statRules = self:StatScoreRules()
+		local maximum = budget - skillScore - statRules.minimum
 		local weapons = { { powerScore = 0, templateId = "", bonuses = {}, slot = "WEAPON" } }
 		local armor = { { powerScore = 0, templateId = "", bonuses = {}, slot = "ARMOR" } }
 		local accessories = { { powerScore = 0, templateId = "", bonuses = {}, slot = "ACCESSORY" } }
@@ -78,7 +131,7 @@ script RivalSquadGenerationLogic extends Logic
 			for _, body in ipairs(armor) do
 				for _, accessory in ipairs(accessories) do
 					local score = weapon.powerScore + body.powerScore + accessory.powerScore
-					if score <= maximum and (budget - skillScore - score) % statScore == 0 then
+					if score <= maximum and (budget - skillScore - score) % statRules.unit == 0 then
 						local cost = math.abs(score - math.max(0, desired)) * weights.EQUIPMENT_SCORE_ERROR_WEIGHT
 						if weapon.templateId == "" then cost += weights.EQUIPMENT_MISSING_WEAPON_COST end
 						if body.templateId == "" then cost += weights.EQUIPMENT_MISSING_ARMOR_COST end
@@ -128,9 +181,9 @@ script RivalSquadGenerationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildSkills(table character, integer budget, integer equipmentScore, integer uniqueScore, integer seed)
+	method table BuildSkills(table character, integer budget, integer equipmentScore, integer uniqueScore, integer skillCap, integer seed)
 		-- Equips real skills only in unlocked, permitted slots; every proposed loadout passes the normal gate.
-		local statScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local statRules = self:StatScoreRules()
 		local count = _CharacterDomainLogic:GetUnlockedSkillSlotCount(character.promotion)
 		local pool = _SkillDefinitionCatalogLogic:GetSlotSkillIds()
 		local score = 0
@@ -142,12 +195,11 @@ script RivalSquadGenerationLogic extends Logic
 			for _, id in ipairs(pool) do
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(id)
 				local points = skill ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE", skill.grade) or 0
-				if skill ~= nil and not chosen[id] and points > 0
-					and budget - equipmentScore - uniqueScore - score - points >= #self:StatNames() * statScore then
+				if skill ~= nil and not chosen[id] and points > 0 and score + points <= skillCap
+					and budget - equipmentScore - uniqueScore - score - points >= statRules.minimum then
 					local trial = _MasterDataValueLogic:CopyValue(character)
-					trial.stats = self:AllocateStats(weights,
-						math.floor((budget - equipmentScore - uniqueScore - score - points) / statScore))
-					local allowed = _SkillLoadoutPolicyLogic:CanPlaceSkill(trial, id, key, nil)
+					trial.stats = self:AllocateStatsForScore(weights, budget - equipmentScore - uniqueScore - score - points)
+					local allowed = trial.stats ~= nil and _SkillLoadoutPolicyLogic:CanPlaceSkill(trial, id, key, nil) or { ok = false }
 					if allowed.ok then
 						local stillValid = true
 						for _, currentId in pairs(trial.skillSlots) do
@@ -180,12 +232,24 @@ script RivalSquadGenerationLogic extends Logic
 		if uniqueId == "" then return nil end
 		local uniqueScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(stage))
 		local weights = source.baseStats or source.stats or {}
-		local naturalSum = source.matchingPowerBreakdown ~= nil and source.matchingPowerBreakdown.statSum or 0
-		if naturalSum <= 0 then
-			for _, key in ipairs(self:StatNames()) do naturalSum = naturalSum + (weights[key] or 1) end
-		end
-		local statScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
-		local loadout = self:SelectEquipment(source, budget, budget - naturalSum * statScore - uniqueScore, uniqueScore)
+		local naturalStats = {}
+		for _, key in ipairs(self:StatNames()) do naturalStats[key] = weights[key] or 1 end
+		local naturalScore = source.matchingPowerBreakdown ~= nil and source.matchingPowerBreakdown.statScore
+			or _SkillGrowthRuleCatalogLogic:ComputeStatPowerScore(naturalStats)
+		-- Mirror the reference's spending mix: equipment keeps its share of the reference power so
+		-- skills are not paid for later by starving base stats (HP) below the reference.
+		local breakdown = source.matchingPowerBreakdown
+		local referencePower = breakdown ~= nil and ((breakdown.statScore or 0) + (breakdown.slotSkillScore or 0)
+			+ (breakdown.uniqueSkillScore or 0) + (breakdown.equipmentScore or 0)) or 0
+		local desiredEquipment = referencePower > 0
+			and math.floor(budget * (breakdown.equipmentScore or 0) / referencePower)
+			or budget - naturalScore - uniqueScore
+		-- Slot skills follow the same share (to the nearest half of a COMMON grade); the rest stays in stats.
+		local skillCap = referencePower > 0
+			and math.floor(budget * (breakdown.slotSkillScore or 0) / referencePower)
+				+ math.floor(_SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE", "COMMON") / 2)
+			or budget
+		local loadout = self:SelectEquipment(source, budget, desiredEquipment, uniqueScore)
 		if loadout == nil then return nil end
 		local equipment = self:ProjectEquipment(loadout.items)
 		local character = { characterId = identity .. ":" .. tostring(slotIndex), level = level, promotion = promotion,
@@ -194,10 +258,11 @@ script RivalSquadGenerationLogic extends Logic
 			uniqueSkillId = uniqueId, uniqueSkillLevel = stage, equippedUniqueSkillId = uniqueId,
 			uniqueSkillsByStage = { ["stage" .. tostring(stage)] = uniqueId },
 			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
-			stats = self:AllocateStats(weights, math.floor((budget - loadout.score - uniqueScore) / statScore)),
+			stats = self:AllocateStatsForScore(weights, budget - loadout.score - uniqueScore),
 			equipmentBonuses = equipment,
 			displayName = _CharacterGenerationCatalogLogic:GetNameBySeed(math.abs(seed)) }
-		local skills = self:BuildSkills(character, budget, loadout.score, uniqueScore, seed)
+		if character.stats == nil then return nil end
+		local skills = self:BuildSkills(character, budget, loadout.score, uniqueScore, skillCap, seed)
 		local bp = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
 		local baseStats = _MasterDataValueLogic:CopyValue(character.stats)
 		local practical = {}
@@ -206,7 +271,8 @@ script RivalSquadGenerationLogic extends Logic
 			statSum += baseStats[key]
 			practical[key] = baseStats[key] + (equipment[key] or 0)
 		end
-		local power = statSum * statScore + skills.slotSkillScore + uniqueScore + equipment.powerScore
+		local statScore = _SkillGrowthRuleCatalogLogic:ComputeStatPowerScore(baseStats)
+		local power = statScore + skills.slotSkillScore + uniqueScore + equipment.powerScore
 		if power ~= budget then return nil end
 		local snapshot = _CharacterDataSupportLogic:BuildCombatantSnapshotCore(character, practical, skills, bp)
 		snapshot.baseStats = baseStats
@@ -219,7 +285,7 @@ script RivalSquadGenerationLogic extends Logic
 		end
 		snapshot.power = power
 		snapshot.uninjuredPower = power
-		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = statSum, statScore = statSum * statScore,
+		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = statSum, statScore = statScore,
 			slotSkillScore = skills.slotSkillScore, uniqueSkillScore = uniqueScore, equipmentScore = equipment.powerScore, injuryBp = bp }
 		snapshot.appearanceCode = _AppearanceCodeLogic:Encode(_CharacterGenerationCatalogLogic:BuildAppearance(math.abs(seed), nil, nil, nil))
 		snapshot.slotId = "S" .. tostring(slotIndex)
@@ -320,7 +386,7 @@ script RivalSquadGenerationLogic extends Logic
 			statSum += source.baseStats[key]
 			practical[key] = source.baseStats[key] + (equipment[key] or 0)
 		end
-		local statScore = statSum * _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local statScore = _SkillGrowthRuleCatalogLogic:ComputeStatPowerScore(source.baseStats)
 		local uniqueScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(source.uniqueSkillLevel))
 		local slotScore = skills.slotSkillScore
 		if source.frozenPowerBreakdown ~= nil then

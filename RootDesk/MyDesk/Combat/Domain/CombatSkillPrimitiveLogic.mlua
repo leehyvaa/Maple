@@ -99,6 +99,11 @@ script CombatSkillPrimitiveLogic extends Logic
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="STAT"}) then return nil end
 		local names={attackSpeed="v2AttackSpeedBp",moveSpeed="v2MoveSpeedBp",projectileSpeed="v2ProjectileSpeedBp",
 			healingReductionBp="v2HealingReductionBp",skillDamageBp="v2SkillDamageBp"}
+		-- Attack/magic changes on a character always land on its weapon offense, so paired
+		-- attack+magic rows share one key and a one-sided buff is never wasted.
+		if (field == "attack" or field == "magic") and target.weaponDamageType ~= nil then
+			field=target.weaponDamageType == "MAGICAL" and "magic" or "attack"
+		end
 		local actual=names[field] or field
 		local value=bp
 		local base=(target.v2Base or {})[field]
