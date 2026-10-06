@@ -70,6 +70,9 @@ script SlicedButtonPresentationLogic extends Logic
         if (self.FrozenEntities or {})[key] then return end
         local state = self.States[key]
         if state == nil then return end
+        -- Nested sliced controls must unwind child compensation before the parent undoes its
+        -- child scale/offset multiplier. RestoreAll's table order must not affect the result.
+        for _, entry in ipairs(state.children) do self:RestoreEntity(entry.entity) end
         -- A press tween captured the compensated scale. Stop it before changing coordinate
         -- systems, or its next frame writes that obsolete scale back into the restored layout.
         _UIMotionLogic:Cancel(entity)
@@ -127,6 +130,8 @@ script SlicedButtonPresentationLogic extends Logic
         -- Short labels and chips drawn with the safe button parts smear the same way, so they qualify
         -- without a ButtonComponent; the 156px originals stay limited to real buttons.
         if entity.ButtonComponent == nil and not self:IsSafeButton(entity.SpriteGUIRendererComponent.ImageRUID.DataId) then return end
+        -- Inspection controls use complete artwork at their fixed small size.
+        if string.find(entity.Path or "", "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/Inspection/", 1, true) == 1 then return end
         self:RestoreEntity(entity)
         local sprite = entity.SpriteGUIRendererComponent
         if not self:IsSlicedButton(sprite.ImageRUID.DataId) or sprite.Type == ImageType.Filled or sprite.Type == ImageType.Tiled then return end

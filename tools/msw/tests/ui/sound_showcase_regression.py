@@ -91,7 +91,7 @@ class SoundShowcase(unittest.TestCase):
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
                 EnsureLoaded=function() return false end}
             local entries=_SoundShowcaseCatalogLogic:Build()
-            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true}
+            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true,RECRUIT_PREVIEW=true}
             local counts={};local n=0;local skills=0
             for _,entry in ipairs(entries) do
                 assert(entry.source~='' and entry.source~=nil)
@@ -103,11 +103,36 @@ class SoundShowcase(unittest.TestCase):
                     skills=skills+1
                 end
             end
-            assert(n==38 and skills==603)
+            assert(n==60 and skills==603)
             for _,filter in ipairs(_SoundShowcaseCatalogLogic:Filters('COMMON')) do
                 assert(filter.key~='AMBIENT')
             end
             for key in pairs(allowed) do assert(counts[key]>0) end
+        ''')
+
+    def test_recruitment_candidates_are_numbered_searchable_and_audition_only(self):
+        self.h.lua.execute('''
+            _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
+                EnsureLoaded=function() return false end,GetRuid=function(_,key) return key end}
+            s.Entries=_SoundShowcaseCatalogLogic:Build()
+            s.Category='COMMON';s.Subcategory='RECRUIT_PREVIEW';s.Query='';s:Filter()
+            assert(#s.FilterOptions==7 and s.FilterOptions[7].label=='영입')
+            assert(#s.Filtered==10 and s.Selected==1)
+            local seen={}
+            for i,entry in ipairs(s.Filtered) do
+                local number=string.format('%02d',i)
+                assert(entry.key=='RECRUIT_PREVIEW_'..number)
+                assert(string.sub(entry.name,1,2)==number and not string.find(entry.name,'ui.sound.',1,true))
+                assert(not entry.bgm and not seen[entry.ruid] and entry.volume==.55)
+                seen[entry.ruid]=true
+            end
+            s:Select(11);assert(s.Selected==1)
+            s:Select(0);assert(s.Selected==10)
+            s:Play();assert(s.State=='LOADING' and plays==0)
+            loaded=true;s:OnUpdate(.01);assert(playing and plays==1)
+            s.Query='폭죽';s:Filter();assert(#s.Filtered==3 and not playing)
+            s.Query='09';s:Filter();assert(#s.Filtered==1 and s.Filtered[1].key=='RECRUIT_PREVIEW_09')
+            s.Category='SKILL';s:Filter();assert(s.Subcategory=='ALL')
         ''')
 
     def test_language_refresh_preserves_audio_and_selection_state(self):

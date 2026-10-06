@@ -957,7 +957,20 @@ script SharedBossEncounterDomainLogic extends Logic
 		local joined = self:TryJoin(draft, party.partyId, pending.bossInstanceId,
 			{manageNode=false,chargeCongestion=false,requestId=""})
 		if joined.ok ~= true or joined.joined ~= true then return {ok=false,code=joined.code} end
-		return {ok=true,replay=self:BuildRosterReplay(self:GetEncounter(draft,pending.bossInstanceId),party.partyId,true)}
+		local encounter = self:GetEncounter(draft,pending.bossInstanceId)
+		if party.lastPlacementByCharacterId ~= nil then
+			local fallbackCells = {}
+			for _, unit in ipairs(encounter.runtime.units or {}) do
+				if unit.partyId == party.partyId then
+					local index = tonumber(string.match(unit.id, ":(%d+)$")) or 0
+					fallbackCells[index] = unit.cell
+				end
+			end
+			local cells = _PlacementCombatGridLogic:ResolveRememberedPartyCells(snapshots,
+				party.lastPlacementByCharacterId, fallbackCells, true)
+			self:ApplyParticipantFormation(encounter,party.partyId,cells)
+		end
+		return {ok=true,replay=self:BuildRosterReplay(encounter,party.partyId,true)}
 	end
 
 	method table TakeReplayChunk(table run, table party)

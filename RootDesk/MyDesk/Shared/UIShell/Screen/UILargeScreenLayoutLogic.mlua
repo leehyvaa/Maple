@@ -126,6 +126,20 @@ script UILargeScreenLayoutLogic extends Logic
 	method void PrepareCurrentLayout()
 		-- One synchronous order, called before incoming opacity is allowed to rise.
 		if self.FreezeInProgress then return end
+		local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(
+			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
+		local root = path ~= "" and _EntityService:GetEntityByPath(path) or nil
+		-- A same-owner route can refresh content while its old pose is retained. Its transition
+		-- releases retention before the final layout; partial fitting here poisons geometry caches.
+		if isvalid(root) and _SlicedButtonPresentationLogic:IsTransitionRetained(root) then
+			-- An incoming detail popup may live inside a retained roster. Its own preparation
+			-- remains valid; only the shared window/body/chrome must stay untouched.
+			if root ~= _UIScreenStateLogic.TransitionRetainedRoot then
+				local preparePort = (self.Ports or {})["prepare." .. _UIScreenStateLogic.CurrentScreen]
+				if preparePort ~= nil then preparePort() end
+			end
+			return
+		end
 		if _UIViewportLayoutLogic.LayoutFrozen and self:GetLayoutScreen() == "PRODUCT_HOME" then return end
 		_SlicedButtonPresentationLogic:RestoreAll()
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
@@ -436,7 +450,8 @@ script UILargeScreenLayoutLogic extends Logic
 			if isvalid(chip) then _UILogic:SetSiblingIndex(chip.UITransformComponent,2) end
 		end
 		local safe=_UIViewportLayoutLogic:GetSafeSize()
-		local y=safe.y/2-51*owner.UITransformComponent.UIScale.y
+		-- Header controls sit on the middle line of the product-home top bar.
+		local y=safe.y/2-(_UIViewportLayoutLogic.HomeHeaderHeight/2)*owner.UITransformComponent.UIScale.y
 		local left=-safe.x/2
 		local f=owner.UITransformComponent.UIScale.y
 		local right=safe.x/2
@@ -559,6 +574,7 @@ script UILargeScreenLayoutLogic extends Logic
 	method boolean Apply(string path, boolean popup)
 		local owner = _EntityService:GetEntityByPath(path)
 		if not isvalid(owner) then return false end
+		if _SlicedButtonPresentationLogic:IsTransitionRetained(owner) then return false end
 		local surface = owner:GetChildByName("LargeScreenSurface")
 		local header = owner:GetChildByName("LargeScreenHeader")
 		if not isvalid(surface) then return false end

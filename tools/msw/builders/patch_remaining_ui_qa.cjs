@@ -165,8 +165,8 @@ function repairAuditControls(){
     for(const p of targets[n]||[])hit(b,p);
     if(n==='FacilityManagementUI')for(let i=1;i<=5;i++){
       const p=`ScreenRoot/Window/Clinic/Slot${i}`;
-      layout(b,p+'/Action',{pos:[-60,-132],rect_size:[108,88]});
-      layout(b,p+'/Cancel',{pos:[60,-132],rect_size:[108,88]});
+      layout(b,p+'/Action',{pos:[-64,-132],rect_size:[112,88]});
+      layout(b,p+'/Cancel',{pos:[64,-132],rect_size:[112,88]});
       b.patchComponent(p+'/Cancel','MOD.Core.TextGUIRendererComponent',{BestFit:true,SizeFit:true,MinSize:18,MaxSize:22});
     }
     if(n==='ExpeditionPresentationUI'){

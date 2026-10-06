@@ -36,12 +36,16 @@ _HiddenBossAltarPresenterLogic={Hide=noop,Show=noop}
 _ManualExplorationActivityPresenterLogic={
  BuildEventView=function() return {hasMultipleChoices=true,story='S',checkTag='T',choice1ChanceBp=6500,choice2ChanceBp=-1} end,
  BuildEventResultView=function() return {story='R',checkTag='',choice1ChanceBp=-1,choice2ChanceBp=-1} end, ApplyEventView=noop}
+-- Landscape rendering has dedicated entry regression coverage; this fixture owns event artwork/copy.
+_ManualExplorationMapPresenterLogic={ApplyActivityLandscape=noop}
 local p=_ManualExplorationEventPresentationSupportLogic
 p.EventIllustration={Entity={Enable=false}}
-p.EventStageBackplate={} p.EventStageFrame={} p.EventInfoHeader={} p.EventKicker={}
+p.EventStageBackplate={Parent={GetChildByName=function() return {} end}}
+p.EventStageFrame={} p.EventInfoHeader={} p.EventKicker={}
 p.EventCheckTag={} p.EventCheckTagText={} p.EventChance1={} p.EventChance1Text={}
 p.EventChance2={} p.EventChance2Text={}
 local c={ClearPresentationTimers=noop,SetIsShowingEventResult=noop,
+ GetRun=function() return nil end,GetSelectedDungeonId=function() return 'DUN_LOW_FOREST' end,
  SetPendingEventRewardSummary=noop,SetActiveActivity=noop,GetMapWindow=function() return {} end,
  ActivityRoot={},EventRoot={},EventEffectEntity={},EventLog={Entity={UITransformComponent={}}},EventTitle={},
  EventContinueButton=button(),EventPassButton=button()}

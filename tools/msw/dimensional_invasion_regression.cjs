@@ -9,8 +9,8 @@ const rows = name => readCsv(path.join(root,"RootDesk/MyDesk/Data/Catalogs",name
 const monsters = rows("MonsterFullData"), drops = rows("MonsterDropData");
 const bosses = rows("DungeonDimensionalBossPoolData");
 const rules = new Map(rows("ExplorationNumericRuleData").map(r=>[r.ruleId,Number(r.value)]));
-// Appendix 08 owns the current five-percent run chance (500 basis points).
-for(const [key,value] of Object.entries({INVASION_CHANCE_BP:500,INVASION_TRIGGER_TICK_RANGE:20,
+// Appendix 08 owns the run chance; invasions are off for launch (0 basis points, previously 500).
+for(const [key,value] of Object.entries({INVASION_CHANCE_BP:0,INVASION_TRIGGER_TICK_RANGE:20,
  INVASION_EROSION_INTERVAL_TICKS:30,INVASION_MONSTER_STAT_BP:15000,INVASION_ELITE_CHANCE_BP:2000,
  INVASION_FRAGMENT_EXCHANGE_COST:100})) assert.equal(rules.get(key),value,key);
 const tiers = ["LOW","MID","UP","TOP"], amounts=[3,5,10,15], distinctBosses=new Set();

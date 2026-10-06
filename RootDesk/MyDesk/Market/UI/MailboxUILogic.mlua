@@ -406,14 +406,14 @@ script MailboxUILogic extends Logic
 				or (isRead and _PresentationCopyCatalogLogic:Text("ui.mailbox.014")
 					or _PresentationCopyCatalogLogic:Text("ui.mailbox.013")))
 			local remaining = self:FormatRemaining(mail.expiresAtUtcMs or 0)
-			self.MetaText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.011") .. tostring(mail.sender or "")
+			self.MetaText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.011") .. _PresentationCopyCatalogLogic:MailText(mail, "sender")
 				.. "   ·   " .. stateText .. (remaining ~= "" and ("   ·   " .. remaining) or "")
 			local header = self:DetailPart("Header")
 			if isvalid(header) and header.TextGUIRendererComponent ~= nil then
-				header.TextGUIRendererComponent.Text = tostring(mail.title or "")
+				header.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:MailText(mail, "title")
 				self.DetailText.Text = tostring(mail.message or "")
 			else
-				self.DetailText.Text = tostring(mail.title or "") .. "\n\n" .. tostring(mail.message or "")
+				self.DetailText.Text = _PresentationCopyCatalogLogic:MailText(mail, "title") .. "\n\n" .. tostring(mail.message or "")
 			end
 			self.AttachmentRows = self:BuildAttachmentRows(mail)
 			local caption = self:DetailPart("AttachmentCaption")
@@ -454,7 +454,7 @@ script MailboxUILogic extends Logic
 			entity.TextGUIRendererComponent.Text = (isRead
 				and _PresentationCopyCatalogLogic:Text("ui.mailbox.003")
 				or _PresentationCopyCatalogLogic:Text("ui.mailbox.004"))
-				.. mail.title .. "\n" .. mail.sender
+				.. _PresentationCopyCatalogLogic:MailText(mail, "title") .. "\n" .. _PresentationCopyCatalogLogic:MailText(mail, "sender")
 			return
 		end
 		-- Card: yellow when selected, navy otherwise; unread mail keeps a red dot and bright title.
@@ -462,13 +462,13 @@ script MailboxUILogic extends Logic
 		local terminal = mail.state == "EXPIRED" or mail.state == "REVOKED"
 		if entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = "" end
 		self:ApplyButtonSkin(entity, selected and "ACCENT" or "SECONDARY", false)
-		title.TextGUIRendererComponent.Text = tostring(mail.title or "")
+		title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:MailText(mail, "title")
 		title.TextGUIRendererComponent.FontColor = selected and Color(0.12, 0.2, 0.35, 1)
 			or (isRead and Color(0.8, 0.86, 0.96, 1) or Color.white)
 		local sub = entity:GetChildByName("Sub", false)
 		if isvalid(sub) then
 			local remaining = self:FormatRemaining(mail.expiresAtUtcMs or 0)
-			sub.TextGUIRendererComponent.Text = tostring(mail.sender or "") .. (remaining ~= "" and ("  ·  " .. remaining) or "")
+			sub.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:MailText(mail, "sender") .. (remaining ~= "" and ("  ·  " .. remaining) or "")
 			sub.TextGUIRendererComponent.FontColor = selected and Color(0.29, 0.35, 0.47, 1) or Color(0.76, 0.84, 0.98, 1)
 		end
 		local dot = entity:GetChildByName("NewDot", false)

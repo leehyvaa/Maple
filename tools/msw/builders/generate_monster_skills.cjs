@@ -7,7 +7,7 @@ const {
 const { validateMonsterSkillDrops } = require("./lib/monster_skill_drops.cjs");
 const { validateSkillIcons } = require("./lib/skill_icons.cjs");
 
-const headers = ["skillId", "monsterId", "displayName", "monsterName", "kind", "grade", "cooldownSec", "selector", "parametersJson", "description", "synergy", "casterRuid", "hitRuid", "iconRuid", "visualName", "visualStatus", "dropSummary", "acquisitionEnabled"];
+const headers = ["skillId", "monsterId", "displayName", "monsterName", "kind", "grade", "cooldownSec", "selector", "parametersJson", "description", "synergy", "casterRuid", "hitRuid", "iconRuid", "visualName", "visualStatus", "dropSummary", "acquisitionEnabled", "previewOmitPattern", "previewCooldownPattern", "previewCooldownFormat"];
 
 const GRADE_ORDER = { COMMON: 1, RARE: 2, EPIC: 3, LEGENDARY: 4, ULTIMATE: 5 };
 
@@ -65,6 +65,10 @@ function buildMonsterSkillRows(root) {
     ...entry,
     parametersJson: JSON.stringify(entry.parameters),
     acquisitionEnabled: entry.acquisitionEnabled === false ? "false" : "true",
+    // Presentation-only source-prose rules; combat numbers and the original Lv1 description stay unchanged.
+    previewOmitPattern: "최종 기본 계수 %d+%.?%d*%%%.?%s*",
+    previewCooldownPattern: "재사용%s+(%d+%.?%d*)초",
+    previewCooldownFormat: "재사용 %s초",
   }));
   const dir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
   const monsters = readCsv(path.join(dir, "MonsterFullData.csv")).rows;

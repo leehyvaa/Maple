@@ -16,6 +16,7 @@ class MailboxRequestStateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("MailboxUILogic")
+        self.h.load_class("PresentationCopyCatalogLogic")
         self.lua = self.h.lua
         source = (ROOT / "RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua").read_text(encoding="utf-8-sig")
         source = source.replace("handler OnMailboxRequestResult(", "method void OnMailboxRequestResult(")
@@ -49,7 +50,7 @@ class MailboxRequestStateRegression(unittest.TestCase):
                 RequestGetMarketMailbox=function() sends.query=sends.query+1 end,
                 RequestReadMarketMail=function() sends.read=sends.read+1 end
             }
-            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            _PresentationCopyCatalogLogic.Text=function(_,key) return key end
             _SupportDiagnosticLogic={ObserveTab=function() end,
                 BeginRequest=function(_,operation,id) return id end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}

@@ -10,6 +10,50 @@ from shared_boss_runtime_persistence_regression import boot
 
 
 class SharedBossPreparation(unittest.TestCase):
+    def test_transport_ready_uses_owned_ingress_and_revalidates_run_after_queue(self):
+        h = create_harness()
+        h.load_class('GameRequestBridgeExplorationLogic', {'RequestSharedBossReplayReady'})
+        h.load_class('GameRequestBridgeSupportLogic', {'IsCallerBridge', 'IsRequestEnvelope'})
+        h.load_class('PlayerRunStateComponent', {'MarkSharedBossReplayReady'})
+        h.lua.execute('''
+            local ready=_PlayerRunStateComponent
+            local party={sharedBossReplayInstanceId='boss',sharedBossReplayCombatId=2,sharedBossReplayReady=false}
+            local data={run={manual={playerPartyId='P01',parties={P01=party}}}}
+            ready.GetEphemeralRuntimeData=function(_,runId)return runId=='run' and data or nil end
+            local owner={PlayerComponent={UserId='owner'}}
+            local bridge={Entity=owner}
+            owner.GetComponent=function(_,key)
+                if key=='script.GameRequestBridgeComponent' then return bridge end
+                if key=='script.PlayerRunStateComponent' then return ready end
+            end
+            _UserService={GetUserEntityByUserId=function(_,id)return id=='owner' and owner or nil end}
+            local admitted,authorized=true,true
+            local queued,count=nil,0
+            local support=_GameRequestBridgeSupportLogic
+            support.RunRequest=function(_,candidate,userId,name,invoke)
+                assert(candidate==bridge and userId=='owner' and name=='RequestSharedBossReplayReady')
+                if admitted then count=count+1;queued=invoke end
+            end
+            support.AuthorizeRead=function(_,candidate,userId)assert(userId=='owner');return authorized and 'OK' or 'LOAD_NOT_READY' end
+            local rpc=_GameRequestBridgeExplorationLogic
+            senderUserId='foreign';rpc:RequestSharedBossReplayReady(bridge,'run','boss',2)
+            senderUserId='owner';rpc:RequestSharedBossReplayReady(nil,'run','boss',2)
+            rpc:RequestSharedBossReplayReady(bridge,string.rep('x',16385),'boss',2)
+            rpc:RequestSharedBossReplayReady(bridge,'run','boss',2.5)
+            rpc:RequestSharedBossReplayReady(bridge,'run','boss',0)
+            assert(count==0 and not party.sharedBossReplayReady)
+            admitted=false;rpc:RequestSharedBossReplayReady(bridge,'run','boss',2)
+            assert(count==0 and not party.sharedBossReplayReady)
+            admitted=true;rpc:RequestSharedBossReplayReady(bridge,'run','boss',2)
+            assert(count==1 and not party.sharedBossReplayReady)
+            party.sharedBossReplayCombatId=3;senderUserId='foreign';queued()
+            assert(not party.sharedBossReplayReady,'queued prior round changed a new fight')
+            party.sharedBossReplayCombatId=2;authorized=false;queued()
+            assert(not party.sharedBossReplayReady,'unhydrated account released transport')
+            authorized=true;queued();assert(party.sharedBossReplayReady)
+            queued();assert(party.sharedBossReplayReady,'duplicate readiness must remain idempotent')
+        ''')
+
     def test_late_live_replay_clock_starts_at_captured_tick(self):
         h = create_harness()
         h.load_class('CombatReplayDirectorLogic',{'StartReplay','BeginReplayAfterIntro'})
@@ -154,6 +198,9 @@ class SharedBossPreparation(unittest.TestCase):
                 if u.partyId=='P01' then index=index+1;assert(u.cell==cells[index]) end
             end
             assert(index==3 and p.sharedBossReplayReady==false)
+            for i,snapshot in ipairs(p.snapshots) do
+                assert(p.lastPlacementByCharacterId[snapshot.characterId]==cells[i])
+            end
         ''')
 
     def test_first_entry_and_late_entry_wait_without_authority_mutation(self):

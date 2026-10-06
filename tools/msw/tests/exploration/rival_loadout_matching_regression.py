@@ -357,9 +357,9 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
             self.assertTrue(unit.monsterManaSkills)
             self.assertGreater(unit.maxMp,0)
             self.assertEqual(unit.skills[1].id,active)
-            self.h.call('CombatManaStateLogic', 'CombatTimingPolicyLogic','Gain',unit,1,{},1)
+            self.h.call('CombatManaStateLogic','Gain',unit,1,{},1)
             self.assertEqual(unit.mp,1)
-            self.h.call('CombatManaStateLogic', 'CombatTimingPolicyLogic','TickNaturalRecovery',unit,{},21)
+            self.h.call('CombatManaStateLogic','TickNaturalRecovery',unit,{},21)
             self.assertGreater(unit.mp,1)
         g=self.h.lua.globals()
         g.fixtureActiveBattle=battle
@@ -465,6 +465,9 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
                     end
                     return 0,{IsLastPage=true,GetCurrentPageDatas=function() return items end}
                 end} end}
+            _DataStorageService={GetGlobalDataStorage=function(_,name)
+                return _EndgameSnapshotStorageLogic:GetSnapshotStorage(name)
+            end}
         ''')
         result=self.h.plain(self.h.call('SharedEndgameStorageLogic','QueryDungeonSnapshots',1001,'SELF',1600))
         self.assertTrue(result['ok'],result)

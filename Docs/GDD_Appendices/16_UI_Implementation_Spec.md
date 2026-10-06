@@ -45,7 +45,13 @@
 
 자동 관전: 실시간 자동 관전은 수동과 같은 탐험일지·발자국 기록 및 노드 UI를 사용한다. 이벤트는 서버에서 자동 판정하며, 클라이언트는 선택지를 2초간 보여준 뒤 결과로 전환하고 총 5초 이상 감상 시간을 보장한다. 결과 UI는 같은 노드의 대기·다른 소대 행동 동안 유지하고 다음 노드 이동 시작 직전에 닫는다. 이동 연출 완료 후 다음 이벤트를 표시하며 채집·상자도 공용 연출을 입력 없이 재생한다. 감상 중에는 AUTO_STEP·전투 재생·최종 결산을 대기시키고, 수동 전환 요청은 감상 종료 후 처리한다. 화면 종료는 대기 연출을 취소한다. 동일 sequence 응답은 연출을 반복하지 않는다.
 
-`ManualExplorationActivityPresenterLogic:BuildEventView`는 서버 `eventChecks.choice1/choice2`의 필요 스탯·집계 기준(최댓값/평균값/총합)·유효 스탯·권장치·기본 확률·스탯 보너스·최종 성공률을 선택 전에 표시합니다. 스탯명은 `ClientDisplaySettingsLogic:StatLabel`을 사용해 표시 설정을 따릅니다. 클라이언트에서 확률을 재계산하지 않으며, 판정 없는 선택지는 확률 안내를 붙이지 않습니다. 결과 화면은 실제 판정의 `resolution.statCheck`를 표시합니다. 일반 이벤트 26종은 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION`으로 선택 전·결과 화면의 이미지를 교체합니다. 왼쪽 일러스트는 480×320, 오른쪽 설명은 560×490이며 글자 크기는 22~26으로 자동 조정합니다. 이미지가 있는 일반 이벤트는 공용 이펙트를 숨기며, 소환 제단은 기존 전용 패널을 사용합니다.
+`ManualExplorationActivityPresenterLogic:BuildEventView`는 서버 `eventChecks.choice1/choice2`의 필요 스탯·집계 기준(최댓값/평균값/총합)·유효 스탯·권장치·기본 확률·스탯 보너스·최종 성공률을 선택 전에 표시합니다. 스탯명은 `ClientDisplaySettingsLogic:StatLabel`을 사용해 표시 설정을 따릅니다. 클라이언트에서 확률을 재계산하지 않으며, 판정 없는 선택지는 확률 안내를 붙이지 않습니다. 결과 화면은 실제 판정의 `resolution.statCheck`를 표시합니다. 일반 이벤트 26종은 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION`으로 선택 전·결과 화면의 이미지를 교체합니다. 왼쪽 742×495 테마 장면에 기존 일러스트를 400×250으로 배치합니다. 오른쪽 설명 폭은 508이며 선택지 수에 따라 높이를 조정하고, 글자 크기는 22~26으로 자동 조정합니다. 이미지가 있는 일반 이벤트는 공용 이펙트를 숨기며, 소환 제단은 기존 전용 패널을 사용합니다.
+
+### 광맥·일반 이벤트 테마 배경 (2026-10-05)
+
+개발 환경 홈에는 스킬·사운드 시연 아래 `배경 시연` 버튼을 둔다. `OPEN_BACKGROUND_SHOWCASE` 경로의 독립 화면에서 5개 변형과 광맥/이벤트 구성을 비교하고 홈으로 복귀한다. 실제 배경/발판 빌더와 RUID 조회를 공유하며, 채광 동작·사건 판정·보상은 실행하지 않는다. 게시 환경에서는 진입을 차단한다. 홈의 기존 미니게임 시연 버튼은 같은 줄 오른쪽에 둔다.
+
+광맥·소대 접근·일반 이벤트는 5테마·5변형(FOREST/LAVA/CANYON/SNOW_FOREST/RUINS)을 사용한다. 원본은 두 프레젠테이션 CSV의 UI.SCENE_<variant>.<slot> 35키이며 배치는 tools/msw/builders/patch_manual_activity_landscapes.cjs가 소유한다. 숲·용암·설원 A의 기존 이미지·좌표·크기를 유지하고 설원 B를 시연 탭·실제 장면·카탈로그에서 제거했다. SNOW/GLACIER는 광맥·소대 접근·일반 이벤트 모두 SNOW_FOREST를 선택한다. 협곡은 양쪽 황갈색 암벽 사이의 하늘 공간과 오른쪽 목재 계단·밧줄·해골로 구성한다. 유적은 중앙 회녹색 성채의 전면·탑·층별 돌 띠, 양옆 바위 돌출부, 왼쪽 돌계단·목재 지지대, 오른쪽 아치로 구성한다. 협곡·유적의 8열×4줄 돌무더기 바닥을 제거하고 평평한 윗면 SURFACE 12개와 연속 암반 FLOOR 11개로 교체했다. 암반의 투명 측면은 개별 마스크로 잘라 접합부의 빈틈을 없애고 반전 경계를 맞춘다. 실제 원본 sprite는 투명 마스크 아래 Artwork이며 ApplyLandscapeSprite가 Ground 자식 이름의 슬롯을 읽어 FLOOR/SURFACE를 각각 조회한다. 지면은 장식보다 앞에서 그리며 광맥 y=-310·소대 y=-120과 이벤트/제단 숨김·복원 규칙을 유지한다. 발판은 UI 장식이며 물리 Foothold가 아니다. RUID·출처·현재 검증 범위는 [적용 문서](../plan/Battle_Mining_Background_RUID_Catalog_20261005.md)를 따른다.
 
 ### 아이템 등급 하단 띠 (2026-09-15)
 
@@ -85,6 +91,7 @@
 - 로딩 Rail은 장식 이미지의 가로 확대 대신 공통 단색 배경 스프라이트와 Sliced 렌더링을 사용한다. 타원처럼 늘어나는 장식 외곽선을 제거한다.
 - `IllustratedLoadingLogic.TickStartupWarmup`은 STARTUP에서 L 본문 13개 루트의 이미지 RUID를 중복 제거하여 프레임당 최대 64개 엔티티씩 수집하고 비동기 준비한다. 현재 스냅샷의 대원 외형도 공통 캐시로 준비한다. 준비 완료를 초기 로딩 해제 조건에 포함한다. PreloadAsync가 지원하지 않는 기존 렌더러 리소스 4종은 엔진 로딩을 유지한다. 탐험 대원 선택은 `TickDispatchCardWarmup`으로 첫 뷰포트와 버퍼 행의 실제 카드 풀을 프레임당 한 장씩 생성하고 외형을 적용한 뒤 로딩을 해제한다. 서버 응답과 이후 목록 데이터는 진입 때 갱신한다.
 - 안정된 화면에서는 본문 재귀 배치를 반복하지 않는다. `UILargeScreenLayoutLogic`이 뷰포트·화면 소유자·창 geometry 변경을 확인하고, 화면 전환 및 정비·창고·외모 렌더 완료의 명시적 준비 호출에서 배치한다. `UISafeContentLayoutLogic`의 별도 갱신 타이머는 제거한다. `GraphHost` 크기까지만 공통 보정하고 그 아래 노드·간선·카메라 이동 레이어는 지도 프레젠터만 배치한다.
+- 전환 중 `TransitionRetainedRoot`에 속한 화면은 창·본문 배치와 원본 geometry 재측정을 모두 건너뛴다. 9분할 보정만 유지한 채 본문을 다시 측정하여 버튼 폭·간격이 누적 확대되는 경로를 금지한다. 같은 루트로 재진입하는 전환은 유지 소유권을 먼저 해제하고 최종 배치한다. 중첩된 9분할 컨트롤은 자식 보정부터 복원하여 부모의 자식 배율·오프셋 보정이 남지 않게 한다.
 
 - 상점 등 `HeaderBar`는 Safe Area 전체 폭을 사용한다. L 화면의 기본 뒤로가기와 홈 버튼은 본문 폭과 독립적으로 Safe Area 좌상단에 배치한다. L 제목은 상점 기준 `Maple / Bold / 44`로 통일하고 Safe Area 상단 중앙에 배치한다. 부모의 비균등 배율을 상쇄하여 화면별 글자 크기·비율이 같도록 한다. 재화·편성 단계·대원 수·리그 보조 정보는 제목과 분리된 우측 영역에 둔다. 외모 변경은 `AppearanceLayout/Surface/Header/Title`, 편성·결과는 `Header/Title`을 사용하며, 탐험 중 숨겨진 제목의 표시 정책은 유지한다.
 - 스카우트는 바깥 파란 제목 바 중앙에 `스카우트본부`를, 본문 카드 안에 `스카우트 본부 · 대원 탐색` 제목을 표시한다. 시설 갱신의 제목 작성은 `OpenMode`를 따르며 스카우트에 치료소 제목을 쓰지 않는다.
@@ -166,7 +173,11 @@ M 창 중첩: 임무(QuestAchievementUI)는 중앙 1720×900, 배경 LocalScale 
 
 HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그 자리는 원정대 리그 순위표가 차지한다.
 
-- 구성: `LeaguePanel`(등급·라운드·내 순위 요약) + `ColumnRank/Name/Played/Points/Score`(열 제목, `ui.league.column_*`) + 12개 런타임 행 + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); 프로필 편집은 상단 이름 오른쪽 편집 버튼으로만 진입한다. 공백으로 정렬하던 `HeaderText`는 숨긴다.
+승격·승격전·강등 구간 안내(`LeaguePanel/ZoneLegend`)는 패널 우측 상단에 오른쪽 정렬로 표시한다. top-right 앵커·pivot(1,1), 위치(-26,-16), 영역340×52를 사용하며 열 제목 위의 헤더 안에 둔다. 기본 글자 크기는23이며 긴 다국어·복수 구간 안내는 영역 안에서16까지 맞춘다. 순위 구간의 색과 표시 조건은 유지한다. `patch_home_league_zone_bands.cjs`와 `patch_home_header_clearance.cjs`가 같은 배치를 사용한다.
+
+패널 상단 제목 왼쪽에는 현재 리그의 56×56 투명 배지를 표시한다(2026-10-06). BRONZE는 구리색 방패, SILVER는 은색 문장, GOLD는 금색 날개 문장, PLATINUM은 청록 보석과 은색 날개, DIAMOND는 얼음빛 다이아와 왕관이다. LeaguePanel/TierBadge의 다섯 자식 중 서버의 tierId에 맞는 하나만 활성화하며 시즌이 없거나 알 수 없는 등급이면 숨긴다. 제목 왼쪽 Padding은 84로 배지와 글자 사이를 확보한다. 등급 전환·빈 응답에서 이전 배지가 남지 않도록 HeadquartersLeaguePresenterLogic.RenderTierBadge가 상태를 갱신한다. 원정대별 행 엠블럼과 별개이며 모두 그룹 D3vBO 리소스다.
+
+- 구성: `LeaguePanel`(제목 `원정대 리그 (브론즈)`와 흐린 색의 라운드 진행 `라운드 1/30`. 내 순위는 제목에 쓰지 않고 강조 행으로만 보여 준다. 등급은 `league_tier_short.*` 짧은 이름, 제목 틀은 `ui.league.summary_title`. 행 간격 52, 패널 높이 776) + `ColumnRank/Name/Played/Points/Score`(열 제목, `ui.league.column_*`) + 12개 런타임 행 + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); 프로필 편집은 상단 이름 오른쪽 편집 버튼으로만 진입한다. 공백으로 정렬하던 `HeaderText`는 숨긴다.
 - 컬럼 순서는 **순위 · 마크 · 원정대 · 경기 · 승점 · 탐험 성과**다. 탐험 성과를 맨 뒤에 남기는 이유는 동점 tiebreaker 근거를 순위표에서 바로 읽히게 하려는 것이다.
 - **12행은 행당 순위·원정대·경기·승점·탐험 성과 텍스트 5개와 엠블럼 1개**로 렌더한다. `.ui`에는 `RowTemplate`·`RowEmblemTemplate`·`RowNameTemplate`·`RowPlayedTemplate`·`RowPointsTemplate`·`RowScoreTemplate` 6개만 보관하고, `HeadquartersLeaguePresenterLogic.OnBeginPlay`에서 12행 풀을 복제한 뒤 뷰포트 배치를 적용한다. 데이터 갱신은 기존 행의 위치·너비를 덮어쓰지 않는다.
 - 마크는 34×34 스프라이트이며 각 열은 독립된 영역을 사용한다. 열 제목도 해당 데이터 열과 같은 가로 영역에 배치한다. `patch_headquarters_entity_budget.cjs`는 이 템플릿·열 제목과 하단 임무 버튼의 `ThemeIcon`을 보존한다.
@@ -181,8 +192,9 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 ### 2.2 리그 출전 편성 화면 (`LeagueEntryUI`)
 
 - 왼쪽: **4열 초상화 카드**(일반 탐험 대원 선택은 3열)를 `MemberScroll`의 `RecycleScrollView`로 재사용한다. 각 셀은 공용 대원 렌더러의 청회색 기본 버튼·금색 선택 버튼을 사용하며, 기존 `Cand1` 페이지와 `Slot1`~`Slot3` 선택 슬롯은 사용하지 않는다. 정확히 3명을 고를 때까지 시작 버튼은 비활성이며, 출전 불가 대원도 클릭하면 상세는 열리되 선택은 차단한다.
-- 가운데: 마지막으로 누른 대원의 아바타·이름/레벨·출전 상태·부상·잠재력·어빌·스탯·장비를 탐험 편성과 같은 `SelectedDetailPanel`에 표시한다. `EquipmentChangeButton`은 기존 `OPEN_MANAGEMENT_FOR_DISPATCH` 액션에 `returnRoute=LEAGUE`를 실어 장비 화면을 열고, `RETURN_DUNGEON_EXPEDITION`의 리그 분기에서 기존 3인 선택을 보존한 채 서버 상세를 다시 받는다.
-- 오른쪽: 상대 팀 로스터 열람(팀 이동). 시즌 팀명·순위·승점·전투력과 고정 상대 대원 3명의 이름·역할·사거리·레벨·전투력을 보여 준다. 역할은 `role.*` 로케일 이름(전위·마법·정찰)으로, 테마 후보는 `league_theme.*`(협곡은 `league_theme.canyon`)로 표시한다. AI 성장 단계는 첫 출전 편성 확정 시 고정한다.
+- 오른쪽: 마지막으로 누른 대원의 아바타·이름/레벨·출전 상태·부상·잠재력·어빌·스탯·장비를 탐험 편성과 같은 `SelectedDetailPanel`에 표시한다. `EquipmentChangeButton`은 기존 `OPEN_MANAGEMENT_FOR_DISPATCH` 액션에 `returnRoute=LEAGUE`를 실어 장비 화면을 열고, `RETURN_DUNGEON_EXPEDITION`의 리그 분기에서 기존 3인 선택을 보존한 채 서버 상세를 다시 받는다.
+- **출시 보류(2026-10-06): 상대 팀 로스터 열람(`RivalPanel`)은 프론트에서 숨긴다.** 출시 전 불안정 요소를 빼기 위한 임시 조치이며, 서버 투영(`rivalRosters`)·`RenderRival`/`RenderTeamList`·`RivalPanel` 위젯은 그대로 남아 있다. `LeagueEntryUILogic.RivalPreviewEnabled`를 `true`로 바꾸면 패널이 다시 켜지지만, 그때는 아래 레이아웃 패치도 3단 배치로 되돌려야 한다. 숨긴 동안 화면은 일반 탐험 편성처럼 대원 목록(왼쪽)과 선택 대원 상세(오른쪽) 2단이다(`patch_league_entry_hide_rival_preview.cjs`: 내 편성 패널 1660폭, 280×145 카드 4열 3줄, 상세 456폭).
+- (보류 중) 상대 팀 로스터 열람(팀 이동). 시즌 팀명·순위·승점·전투력과 고정 상대 대원 3명의 이름·역할·사거리·레벨·전투력을 보여 준다. 역할은 `role.*` 로케일 이름(전위·마법·정찰)으로, 테마 후보는 `league_theme.*`(협곡은 `league_theme.canyon`)로 표시한다. AI 성장 단계는 첫 출전 편성 확정 시 고정한다.
 - 배치(`patch_league_entry_blue_soft.cjs`, 2026-10-02): 뒤로·홈은 탐험 준비와 같은 정사각형 버튼+아이콘, 상대 패널은 500폭으로 내 편성 패널 옆 여백을 채운다. 선택 대원 상세는 내 편성 패널 높이 전체(510)를 쓰며 아바타·이름·상태·별·스탯·장비·장비 교체가 겹치지 않는 세로 순서로 놓인다. 편성 전투력은 대원 목록 오른쪽 끝에 맞춰 선택 수와 같은 줄에 둔다. 185×140 목록 카드의 아바타는 0.74배로 줄여 위에서 8 내린다. 원래 크기로는 모자가 카드 위로 넘치고 발이 이름 줄에 가렸다(2026-10-03, `patch_league_entry_card_avatar.cjs`).
 - 최초 다이아 진입은 기존 리그 출전창을 열고 `리그의 주력 인원 3명을 뽑아주세요`와 `주력 인원 등록`을 표시한다. 3명 등록·공개 발행·상대 로스터 저장까지 경기 시작을 막으며 등록 자체에는 진행권을 쓰지 않는다. 등록 중 자동진행을 숨긴다.
 - 하단: 배정 예정 던전 등급과 테마 후보를 안내한다. 실제 테마는 서버가 확정하므로 클라이언트가 미리 고르지 않는다.
@@ -233,15 +245,18 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 매치 결산 후 현재 라운드의 결과가 12팀 전체 리그 순위표에 반영되는 과정을 시각화하는 **2단계 애니메이션 연출 모달**이다.
 
 - 진입: `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_STANDINGS_TRANSITION", payloadJson)` (`payloadJson`은 `{ settlement = ... }` JSON; 뷰 진입 시그니처는 `LeagueStandingsTransitionUILogic:Open(string payloadJson)`).
-- 바인딩 구조: `ScreenRoot/Window/TierSeasonText`, `Window/StandingsPanel`(12팀 순위 행), `Window/StatusText`, `Window/ActionButton`([확인]/[건너뛰기]).
+- 바인딩 구조: `ScreenRoot/Window/TierSeasonText`, `Window/StandingsPanel`(12팀 순위 행, 행마다 구간 띠 `ZoneIndicator`), `Window/StatusText`(1000폭 rich text), `Window/ActionButton`([확인]/[건너뛰기]), `ScreenRoot/SeasonRewardPopup`, `ScreenRoot/TierChangeCard`(`patch_league_tier_change_card.cjs`: Header/Title, Tiers/FromTier·Arrow·ToTier(Badge/등급별 5개, ToTier/Glow), Detail, NextSeason, ConfirmButton).
 - 연출 및 애니메이션 (`LeagueStandingsTransitionAnimatorLogic`):
-  - 이전 라운드 순위표 상태에서 시작하여, 각 팀의 순위 변동 롤/슬라이드 모션을 단계적으로 재생합니다.
+  - 이전 라운드 순위표 상태로 그려 둔 뒤, 화면 전환(`_UITransitionStatusLogic:IsIdle()`)이 끝나면 롤/슬라이드를 시작합니다(`PlayAnimationWhenSettled`, `UI_MOTION_TICK_SECONDS` 간격·`UI_TRANSITION_TIMEOUT_SECONDS` 상한, 로그 `DE-LEAGUE STANDINGS_ANIM_START`). 대기 중에 [건너뛰기]를 눌러도 즉시 최종 상태가 됩니다.
+  - 구간 띠 색은 승격 녹색, 강등 붉은색(플레이오프 구간은 켜졌을 때만 하늘색)이며 `LeagueZonePresentationLogic.ResolveZone`이 서버의 `standingsTransition` 기준으로 정합니다.
+  - 연출이 끝나면 하단 문구가 일반 라운드에서는 `상위 2위 승격      11위 이하 강등`(구간별 색, 가운뎃점 대신 간격으로 구분), 시즌을 끝내는 결산에서는 `시즌 종료, 실버 리그 승격 확정!` 같은 판정(승격 녹·강등 적)이 됩니다(`outcome.available`).
   - 연출 도중 `ActionButton`([건너뛰기])을 누르면 애니메이션을 즉시 완료 상태(최종 순위표)로 건너뜁니다.
   - 연출이 완료되면 버튼이 [확인]으로 전환됩니다.
 - ACK 대기·복구: 5초 타임아웃이면 확인 버튼을 다시 활성화하고 요청 ID를 유지해 늦은 성공 응답을 받습니다. 재시도는 새 요청 ID를 사용하며 이전 시도의 응답은 무시합니다. 실패 응답은 재진입 연출 없이 확인 버튼을 복구하고, 완료·새 flow·세션 종료 시 타이머와 추적 상태를 정리합니다.
 - 서버 ACK 및 화면 복귀:
   - [확인] 클릭 시 즉시 버튼을 비활성화하여 중복 클릭을 방지하고, `LeagueSettlementFlowLogic:OnStage2ConfirmClicked()` → `RequestSettlementAck()` → `GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement` 순서로 서버에 전송합니다.
-  - 서버 ACK 성공 시 두 결산 모달(`LeagueStandingsTransitionUI`, `LeagueMatchSettlementUI`)을 닫고, `LeagueSettlementFlowLogic`에 지정된 `returnAction`으로 화면 소유권을 복구합니다 (리그 명시 진입 시 `OPEN_LEAGUE_ENTRY`, 자동탐험 완료 시 `OPEN_PRODUCT_HOME`, 후속 레벨업 성장 큐 대기 시 성장 큐 진행 후 복귀).
+  - 서버 ACK 성공 후 시즌 보상이 있으면 `SeasonRewardPopup`, 이어서 시즌 종료 결산이면 `TierChangeCard`를 띄웁니다. 카드는 `승격!`/`강등`/`잔류` 제목, 이전 등급 ▶ 새 등급 배지(잔류는 새 등급 하나만 가운데), `{tier} {rank}위로 시즌 종료`, `다음 시즌은 {tier}에서 시작합니다`를 보여 주고, 승격이면 `PresentReward` 반짝임과 새 배지 후광을 함께 냅니다. 보상 창과 카드가 떠 있는 동안 뒤로가기·홈은 잠깁니다.
+  - 마지막 확인 뒤 `FinishAcknowledgedFlow`는 결산 화면을 직접 닫지 않고 확인 버튼만 잠근 채 `returnAction`(리그 명시 진입 시 `OPEN_LEAGUE_ENTRY`) 또는 호출자 콜백(경기 직후 성장 큐, 자동 탐험 `SHOW_AUTO_SETTLEMENT`)으로 넘깁니다. 다음 route의 `OpenExclusive`가 화면 전환으로 결산 화면을 페이드아웃하며 닫으므로, 성장 큐가 서버 조회를 기다리는 동안에도 빈 화면이 드러나지 않습니다.
 
 ## 3. 공통 화면 상태
 
@@ -413,7 +428,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **조우 연출 및 안내**: 다른 원정대 조우 시 내 소대는 좌측에서, 상대 소대는 우측에서 일자로 걸어와 마주보고 정지한 뒤 선택지 팝업을 표시한다. `ManualExplorationEncounterScenePresenterLogic`은 시작·이동 갱신·도착 모두 아군 `AvatarGUIRendererComponent.FlipX=true`, 상대 `false`를 유지해 이동 방향과 바라보기를 일치시킨다. 조우 팝업 노출 시 라이벌 소대원의 외형 RUID(`memberAppearances`)를 백그라운드 1차 프리워밍한다.
 - **공용 공지 팝업 스킨**: 던전 문맥(`HubThemeLogic.UsesDungeonSkin("PopupGroup")`)에서 열리는 공용 공지(`/ui/PopupGroup`, 식량 소진·폐쇄·침공 안내 등)는 우드 행 대신 `DungeonUISkinLogic.ApplyNoticePopup`이 창 `PANEL`, 본문 `WELL`, 확인 `BTN_PRIMARY`, 취소 `BTN_SECONDARY`와 테마 글자색(Maple 글꼴·외곽선)을 입힌다. 테마 적용 시와 던전 문맥의 매 경로 전환 때 다시 입히며, 허브 경로로 나가면 허브 행으로 돌아간다. 식량 소진 문구는 `ui.manual.175`("식량이 다 떨어졌다! 얼른 먹을 것을 구할 곳을 찾아야 해")다.
 - **조우 팝업 스킨**: 우드 패널 대신 던전 UI 스킨을 따른다. 창은 `PANEL`, 제목은 `TEXT_GOLD`, 본문은 `TEXT`, 전투개시·협력한다·후퇴한다는 각각 `BTN_DANGER`·`BTN_PRIMARY`·`BTN_SECONDARY`(`generate_dungeon_ui_skin.cjs` 바인딩)다. 각 버튼 왼쪽에 교차 검·동료·뒤로 아이콘(`ChoiceIcon`)을 두고 글자는 왼쪽 여백 56으로 아이콘을 비켜 둔다(`patch_encounter_choice_icons.cjs`, 버튼 260×94·간격 300).
-- **전술행동 메뉴**: `전술행동`을 누르면 그 버튼 위(쿨다운 문구 위) 한 줄에 야영·매복·흔적 제거 버튼(196×88, 간격 206, 문구 최대 22pt)이 열린다. 각 버튼 왼쪽에 48px 텐트·눈·바람 아이콘을 두고 던전 스킨 `BTN_SECONDARY`/`TEXT_ON_SECONDARY`를 따른다. 버튼은 `patch_tactical_menu_ui.cjs`가 `CommandPanel/Tactical*Btn`으로 작성하고, `ManualExplorationUILogic.EnsureTacticalMenu`는 복제 없이 이름으로 찾아 문구·명령(`WAIT`·`AMBUSH`·`REMOVE_TRACE`)을 한 번만 연결한다(`DE-MANUAL TACTICAL_MENU_READY`).
+- **전술행동 메뉴**: `전술행동`을 누르면 그 버튼 위(쿨다운 문구 위) 한 줄에 야영·매복·흔적 제거 버튼(196×88, 간격 206, 문구 최대 22pt)이 열린다. 각 버튼 왼쪽에 48px 텐트·바위 뒤 단검(매복)·쓸려 사라지는 발자국(흔적 지우기) 아이콘을 두고 던전 스킨 `BTN_SECONDARY`/`TEXT_ON_SECONDARY`를 따른다. 버튼은 `patch_tactical_menu_ui.cjs`가 `CommandPanel/Tactical*Btn`으로 작성하고, `ManualExplorationUILogic.EnsureTacticalMenu`는 복제 없이 이름으로 찾아 문구·명령(`WAIT`·`AMBUSH`·`REMOVE_TRACE`)을 한 번만 연결한다(`DE-MANUAL TACTICAL_MENU_READY`). 새 투명 PNG는 그룹 D3vBO에 등록한 `icon-ambush`·`icon-erase-tracks`이며 `HomeBlueSoftVolumeAssets.json`이 RUID를 보관한다. `patch_tactical_menu_ui.cjs --icons-only`로 두 이미지 참조만 교체할 수 있고 전체 메뉴 재생성도 같은 전용 아이콘을 사용한다.
 - **접근 방향 수정 검증(2026-09-30)**: `squad_approach_facing_regression.py` 3개가 시작·중간 위치·도착 자세·지연 외모 로드를 검사하며, 수정 전 방향 오류를 재현하고 수정 후 통과했다. Maker에서 `OPEN_MANUAL`의 `TRANSITION_DONE` 및 `MANUAL_DUNGEON` 소유권 확인 후 분리된 연출 입력으로 실제 UI 아바타 6개를 검사했다. `SQUAD_FACING_START`와 `SQUAD_FACING_PASS actors=6 allyFlipX=true rivalFlipX=false allyX=-330.0 rivalX=330.0`를 확인했고 해당 실행 이후 오류는 없었다. 빌드 오류 0·경고 48. 재사용 입력은 `tools/msw/fixtures/squad_approach_facing_client.lua`이며 계정의 조우 선택·탐험 명령·저장을 수행하지 않고 표시 상태를 복원한다.
 - **던전 폐쇄 및 탈출 포트 시계**: 폐쇄 및 포트 개방은 턴이 아닌 던전 틱(`남은 틱`)으로 표시한다. 폐쇄 160틱 전에 1회 탈출 권장 경고 팝업을 출력하고, 80틱 전 불안정화 상태를 HUD에 표시한다.
 
@@ -421,9 +436,27 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **전투·보상·분석 UI 테마**: `patch_combat_feedback_theme.cjs`가 배치 보드·RewardSummaryUI·CombatReportUI의 일반 글꼴을 Maple로 맞추고 제목/본문/보조 정보 색과 크기, blue 패널과 기본/보조 버튼 상태를 공통화한다. 획득 메소는 녹색으로 강조하며, 기존 일반·치명타 데미지 숫자 Sprite 스킨은 유지한다.
 - **전투 전 드래그 배치**: 출전 대원을 잡으면 0.1초 동안 12% 확대하고 PC 40px·모바일 56px 떠오르게 한다. 입력은 `InputService`의 `ScreenTouchEvent`·`ScreenTouchHoldEvent`·`ScreenTouchReleaseEvent`로 받고 아군 액터 사각형으로 잡을 대원을 판정한다. 그래서 투명 UI 수신 영역이 위에 겹쳐도 잡기가 막히지 않는다(전투 시작 버튼·상세 패널 위는 제외). 바닥 그림자는 출발 칸에 남고 목적지 육각 테두리와 이동/자리 교환 문구가 표시된다. 놓으면 0.2초에 걸쳐 착지하며 점유 칸은 두 대원의 자리를 교환한다. 적 영역·보드 밖은 원래 칸으로 돌아온다. 10 UI px 미만의 짧은 탭은 그 대원의 스킬 창을 연다. 놓을 때 포인터가 다른 아군 몸 위면 발 위치와 관계없이 그 아군과 자리를 교환한다. 드래그 후 스킬 창은 열지 않으며 시작 요청 중·전투 중·화면 전환 중에는 배치를 잠근다. 화면 이탈/재사용은 표시 상태를 정리한다. Reduced Motion은 상승·확대를 생략하고 즉시 정착한다. 배치 그리드(육각 칸·배치 강조)는 대원을 들기 전부터 준비 화면 내내 보이고 전투가 시작되면 숨긴다(2026-10-03). 적 액터(`EnemySlimeTemplate`·`RivalAvatarTemplate`)의 상세 조회 터치 영역 `InspectTarget`은 액터 사각형과 같은 크기다. 예전에는 1920×1080으로 보드 전체를 덮었고, 적 액터가 아군 위에 그려져 아군 드래그 입력을 가로챘다. 액터를 생성할 때 아군은 오른쪽(`FlipX=true`), 몬스터·라이벌은 왼쪽(`FlipX=false`)을 보도록 고정한다. 이전 전투의 방향이 재사용 액터에 남지 않는다. 전투 중 이동·공격 방향 전환은 기존대로 유지한다. 회귀 테스트는 `placement_drag_facing_regression.py`다(2026-10-03).
 - **전투 시작 입력**: 요청 동안 시작 버튼을 숨기지 않고 비활성 `시작 중...`으로 유지한다. 일반 실패 후 요청이 IDLE로 돌아오면 버튼과 배치 선택을 복구하며, 재생 진입 시 숨긴다.
+- **탐험 중 배치 기억**: 다음 몬스터·보스 준비 화면의 SPAWN 셀은 같은 Run에서 마지막 시작에 성공한 배치를 대원별로 복원한다. 사용자는 복원된 상태에서 바로 시작하거나 다시 드래그할 수 있다. 기억이 없는 대원이나 금지·중복 칸만 보정하며 전투 중 이동 위치·미확정 드래그는 저장하지 않는다. 새 탐험에는 기본 배치를 사용한다.
 - **몬스터 드롭 아이콘**: 보드 전투의 사망 위치에서 실제 드롭 판정에 대응하는 기존 아이콘을 띄운다. 공통 `UIFloatingIconFxLogic.PlayDrop`으로 0.85초·최대 105 UI px 포물선과 3~4회 회전을 적용하고 착지 시 회전 0도로 멈춘다. 이동 루트는 회전하지 않고 중앙·오프셋 0인 Visual 자식만 자체 회전한다. 그림은 PreserveSprite=None으로 원본 스프라이트 피벗 보존을 끄고, 원본 종횡비를 유지한 최대 32 UI px 사각형 중앙에 출력한다. 여러 종류는 동일한 사망 위치에서 부채꼴로 출발하며, 바깥쪽 궤적은 낮추고 착지 간격은 32 UI px 아이콘 기준 중심 간 34 UI px(빈 간격 2 UI px)로 좌우 분산하며 전투 화면 종료 시 함께 제거한다. 사망 전에 해당 리플레이에 필요한 아이콘만 비동기 preload하고, 건너뛰기에서는 연출을 생략한다.
 
 ## 7. 미니게임
+
+출시 시점에는 `MANUAL_MINIGAME_AUTO_RESOLVE=1`이라 수동 탐험에서 미니게임 팝업을 열지 않는다. 투영 활동의 `autoResolve=true`를 받으면 `ManualExplorationMiniGameControllerLogic.RunAutoResolve`가 채집 대원 휘두르기만 재생하고 시간이 지나면 `MINIGAME_COMPLETE`를 보낸다(로그 `DE-MINIGAME AUTO_OPEN`/`AUTO_SUBMIT`, 서버 `AUTO_RESOLVE`). Maker 전용 `미니게임 테스트` 화면은 이 분기를 타지 않고 계속 직접 조작한다.
+
+### 출시 기능 게이트
+
+`LaunchFeatureGateLogic`이 출시 검증 전 기능의 진입을 막는다. 아래 팝업은 Maker에서도 똑같이 뜬다(검증용으로 `MakerBypass=true`를 Maker 스크립트에서 켜면 비게시 플레이에서만 통과).
+
+| 진입점 | 동작 | 문구 키 |
+|---|---|---|
+| 메인 연맹 탭 | 안내 팝업 | `ui.headquarters.launch_gate.alliance` |
+| 메인 챔피언십 탭 | 안내 팝업 | `ui.headquarters.launch_gate.champions` |
+| 정비 대원 은퇴 | 안내 팝업 | `ui.headquarters.launch_gate.maintenance` |
+| 상점 차원결정 결제(월드 코인 상품) | 안내 팝업 | `ui.headquarters.launch_gate.maintenance` |
+| 메인 이적시장 | 안내 팝업 | `ui.headquarters.launch_gate.live_maintenance` |
+| 출발 편성 변이 등급 탭·자동 탐험 체크·탐험 기록 버튼 | Maker(비게시 플레이)에서만 표시 | — |
+
+라이브에서 자동 탐험 체크가 숨겨지면 `AutomaticExploration`도 false로 되돌린다. 기능을 출시할 때는 `NoticeKey` 표에서 해당 행을, 숨김 항목은 `IsMakerOnlyVisible` 호출을 지운다.
 
 `patch_exploration_minigames_ui.cjs`가 작성하는 자물쇠 다이얼·바늘 끝·성공 범례, 채광 결정·바늘 머리, 쇠창살 드래그 커서, 화살 회피 플레이어·예고선·화살촉·피격 효과와 공통 조작 안내는 모두 유지한다. 이 요소들은 `patch_manual_exploration_entity_budget.cjs`의 삭제 대상이 아니다. 복구된 안내 16개는 `LocaleAdventureData.csv`의 `ui.minigame.visual.*`를 사용하며, 입력 방식 안내는 Controller가 실제 게임 종류에 맞춰 갱신한다. 배경 프레임·Arena·Board는 제목·플레이어·커서보다 뒤에 표시한다.
 
@@ -472,7 +505,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - 현재 전장은 7행 × 8열의 56칸 보드다. 원본 육각·배경 스프라이트, 아군 아바타와 몬스터, HP 바·수치, 아군 MP 바, 전투 문구·드롭을 표시한다.
 - 수동 몬스터·보스 조우(`REPLAY`)는 `START_MANUAL_REPLAY`의 준비 미리보기에서 대원 3명을 왼쪽 28칸에 배치하고 `전투 시작`을 누른다. 요청 중·전투 중 사용자 재배치는 잠그며 서버의 양 팀 이동은 계속 재생한다.
-- 전투 대기·전투 바닥은 던전별 `COMBAT_BACKDROP`를 사용한다. 숲은 `SourceAssets/MapBackdropTopDownAB_20260929/A_claude/02_forest.png`, 협곡은 같은 폴더의 `01_canyon.png`를 D3vBO 그룹에 등록한 이미지다. 용암은 사용자 지정 B_codex/02_forest.png를 D3vBO 그룹에 등록한 이미지다. 전 등급이 같은 테마 행을 공유하며 전용 전투 배경이 없는 테마는 기존 MAP_BACKDROP로 대체한다. 원본 비율을 유지하며 전투 영역 안에 표시한다. 노드 탐험의 던전별 배경과 전투 테마 조명은 기존 선택을 유지한다.
+- 전투 대기·전투 바닥은 던전별 `COMBAT_BACKDROP`를 사용한다. 숲은 `SourceAssets/MapBackdropTopDownAB_20260929/A_claude/02_forest.png`, 협곡은 `Assets/Backgrounds/combat-canyon-20261006.png`(becc6a6b19f04bfd9950a498b9da2fc0)를 D3vBO 그룹에 새로 등록한 이미지이며 왼쪽 아래·오른쪽 위 낭떠러지를 바깥 모서리로 옮기고 중앙 암반 배치 공간을 넓혔다. 가장자리 층상 암벽과 절벽 그림자로 높이감을 유지한다. 용암은 Assets/Backgrounds/combat-lava-20261006.png를 D3vBO 그룹에 등록한 이미지다. 중앙의 검은 화산암과 가장자리의 붉은 용암 흐름을 사용하며 전투 전용 RUID는 839b97f3e817445d8daaa51b9801ec22다. 설원은 Assets/Backgrounds/combat-snow-20261006.png(731ff485aa6b4b079296b20b803cb078)의 눈·얼음·설암 배경, 유적은 Assets/Backgrounds/combat-ruins-20261006.png(f39f5781cc044b2f9c0faa50b0f05a0c)의 석재 안뜰·무너진 성벽 배경을 D3vBO 그룹에 등록해 전투 전용으로 사용한다. 현재 5테마 모두 COMBAT_BACKDROP가 있으며 PC·모바일과 모든 등급에 같은 테마 이미지를 연결한다. 전 등급이 같은 테마 행을 공유하며 전용 전투 배경이 없는 테마는 기존 MAP_BACKDROP로 대체한다. 원본 비율을 유지하며 전투 영역 안에 표시한다. 노드 탐험의 던전별 배경과 전투 테마 조명은 기존 선택을 유지한다.
 - 같은 배치 준비에서 전투를 시작하면 화면을 다시 열거나 공통 배경으로 되돌리지 않는다. 기존 NODE·보드·테마별 전투 바닥을 유지하며 배치 입력을 종료하고 인트로와 확정 기록 재생을 이어간다. 새 전투·화면 이탈에서는 기존 초기화·해제 절차를 유지한다.
 - 서버 명령 응답의 `REPLAY` 분기는 지도 활동만 정리하고 전투 화면을 해제하지 않는다. `ManualExplorationMapGraphRequestPresenterLogic.SupportPresentCommandResult`에서 보드를 유지한 채 `START_MANUAL_REPLAY`로 넘기며, 재생 시작이 새 화면 초기화 또는 준비 보드 재사용을 판단한다. 정산·보상창 이동에서는 기존 전투 해제를 수행한다.
 - 이미 계산된 자동 탐험·기록 리플레이는 배치 입력을 다시 요구하지 않는다. 이전 버전 기록은 기존 결과만 표시한다.
@@ -627,7 +660,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 ### 11.3 범용 UI 모션 모듈
 
 - `CommonBackgroundUI/Background`는 밝은 단색(`#EFEDE7`, 기본 면 이미지 `2860136c06ab075439721c027de365af`)의 상시 배경이다. 본부 창 테두리 이미지를 재사용하지 않아 모바일 여백에 두 번째 창이 드러나지 않는다. 독립 UIGroup의 GroupOrder는 0, DefaultShow는 true이며, 화면 root의 숨김·페이드 대상에 포함하지 않는다. CanvasGroup의 Interactable·BlocksRaycasts와 Sprite의 RaycastTarget은 모두 false다.
-- `UIViewportLayoutLogic.FitHome`은 본부 1920×1080 콘텐츠를 PC에서는 전체 UI 화면 영역에, 모바일에서만 안전 영역의 전체 높이와 전체 폭에 맞춰 균등 조정한다(최대 배율 1). 모바일에서는 가로·세로 모두 안전 영역 중앙을 사용하며 PC에서는 전체 UI 화면 중앙을 사용한다. 비대칭 좌우 여백이 있는 기기에서도 본문 폭을 추가로 줄이지 않는다. 상단 설정 아이콘은 본문 오른쪽 경계가 아니라 MSW 시스템 버튼 영역 왼쪽에 둔다(아래 `PrepareHomeChrome` 참고). 본부 `ScreenRoot/Dim`은 제거하며 `ScreenRoot/Window`의 창 배경 렌더러는 비활성화한다. 공통 배경이 화면 전체를 채우고 `HeaderBg`는 화면 양끝·상단까지 확장하며, 글자·아이콘·메뉴는 안전 영역 안에 남는다. 설정·우편함 등 팝업은 각각의 Dim과 기존 입력 차단·닫기 동작을 유지한다.
+- `UIViewportLayoutLogic.FitHome`은 본부 1920×1080 콘텐츠를 PC에서는 전체 UI 화면 영역에, 모바일에서만 안전 영역의 전체 높이와 전체 폭에 맞춰 균등 조정한다(최대 배율 1). 모바일에서는 가로·세로 모두 안전 영역 중앙을 사용하며 PC에서는 전체 UI 화면 중앙을 사용한다. 비대칭 좌우 여백이 있는 기기에서도 본문 폭을 추가로 줄이지 않는다. 상단 설정 아이콘은 본문 오른쪽 경계가 아니라 MSW 시스템 버튼 영역 왼쪽에 둔다(아래 `PrepareHomeChrome` 참고). 본부 `ScreenRoot/Dim`은 제거하며 `ScreenRoot/Window`의 창 배경 렌더러는 비활성화한다. 공통 배경이 화면 전체를 채우고 `HeaderBg`는 화면 양끝·상단까지 확장하며, 아래 경계는 화면 위에서 `UIViewportLayoutLogic.HomeHeaderHeight`=126이다(2026-10-06, 102에서 확대). 출시 클라이언트의 친구·더보기 아이콘(위에서 30~110)이 상단 바 아래로 삐져나오지 않게 하기 위함이며, 헤더 컨트롤은 바의 가운데 줄(위에서 63)에 놓이고 본문 리그·시설 패널은 아래 경계를 유지한 채 높이를 24씩 줄였다(`patch_home_header_clearance.cjs`). 글자·아이콘·메뉴는 안전 영역 안에 남는다. 설정·우편함 등 팝업은 각각의 Dim과 기존 입력 차단·닫기 동작을 유지한다.
 - 로딩 `FitDesign`은 기존의 실제 화면 중앙·양쪽 안전 경계 기준을 유지한다. 최초 로딩 중에만 해상도·안전 영역·중앙 오프셋을 확인한다. 화면 공개 전에 수치를 확정하고 세션 중 재배치를 중단한다.
 - 공통 배경·로딩 `ViewportBackdrop`·`StartupBlackout`·일반 전환 `Backdrop`은 안전 영역 바깥까지 실제 화면을 덮으며, 가장자리 누출 방지를 위해 폭·높이에 총 64 UI 단위의 여유를 둔다. 로딩 `Artwork`는 화면 전체 크기로 배치하고 안내·진행률은 1920×1080 디자인 안에서 함께 축소한다. 불투명 `ViewportBackdrop`이 그림 로드 전에도 뒤 화면을 가린다. 배경 크기는 변경된 부모 변환이 반영된 뒤 한 번 더 계산한다. 기존 메뉴 페이드와 로딩 시간·전환 순서는 유지한다.
 
@@ -701,6 +734,8 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 - 기존 정면 디자인의 색감·금색 테두리·중앙 장식을 유지하고 왼쪽으로 살짝 기울인 26번 샘플 `SourceAssets/t/26_tilt_mild.png`를 사용한다. 적용 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon-26.png`이며 정면 비교용 `dimension-crystal-icon.png`는 보존한다.
 - 그룹 `D3vBO` 리소스 저장소의 공용 아이콘 RUID는 `993f0fd20a95418aae6b9bf894307dc2`이다. `GrowthItemCatalogData.csv`의 `dimension_crystal`, `LeagueRewardChestData`, `PresentationAssetData`·`PresentationAssetVariantData`의 `UI.REWARD_ITEM.DIMENSION_CRYSTAL`을 같은 RUID에 맞춘다. 본부 상단·상점 충전 상품 카드·구매 확인·보상 아이콘이 공유한다.
 - 본부 상단은 차원결정 명칭 없이 38×38 아이콘과 보유량을 표시하며 각 재화의 수량 칸은 독립적으로 배치한다.
+- 상점 가격은 32×32 재화 아이콘과 수량으로 표시한다(2026-10-06). 상품 카드 가격칸(`PriceBoxN/CurrencyIcon`)은 아이콘+가격 묶음을 칸 가운데에 두고, 구매 확인창은 가격 행(`PriceIcon`)에 총액과 2개 이상일 때 `(단가 × 수량)`, 잔액 행(`PayBalanceIcon`)에 `보유 현재 → 구매 후`를 표시한다. 유료 차원결정은 차원결정 아이콘을 함께 쓰고, 유료분 전용 여부는 상품 설명이 안내한다. 차원결정 충전 6개 상품의 월드코인 가격은 주황색 W 코인 아이콘을 왼쪽에 붙이며 `월드코인` 명칭과 가격을 함께 유지한다. 월드코인 이미지는 `PresentationAssetData`의 `UI.CURRENCY.WORLD_COIN`(D3vBO 그룹 RUID `0335f12a189a45e49da9e71130beac06`), 다른 재화는 `GrowthItemCatalogLogic.ItemIconRuid`의 `dimension_crystal`·`expedition_token`을 사용한다. 판매 준비 중·구매 불가 문구는 아이콘 없이 글자로 표시한다. `ShopUILogic.ApplyCurrencyAmount`가 배치하고 엔티티는 `patch_shop_currency_icons.cjs`가 추가한다.
+- 상품 카드 내용 여백(2026-10-06): 아이콘 테두리·아이콘, 상품 이름·설명과 충전 보너스 배지는 기존보다16 UI 픽셀 아래에 둔다. 카드 상단 기준 IconFrame은36px, 상품명은32px, 설명은86px이며 설명칸은56px 높이로 두 줄을 표시하고 가격칸 위에서 끝난다. 배지는92px에 놓는다. 카드 크기680×200·가격칸의 상단144px 위치는 유지하며 `patch_shop_market_layout_v2.cjs`가 이 배치를 작성한다.
 
 - `SourceAssets/UI/Shop/DimensionCrystal/manifest.json`에 선택 샘플·적용 원본·등록 그룹·RUID를 기록한다. 본부와 상점의 편집 미리보기는 UIBuilder로 같은 RUID를 사용하며, 본부 테마 재적용 빌더도 이 manifest를 참조한다.
 
@@ -733,11 +768,11 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 흔적 수명은 공용 elapsedTicks 기준으로 기본 30틱, 최저 20틱(테마 보정 전), 전투·비상 탈출 +20틱, 채집·고갈·숲 +10틱이다. 선명/흐릿은 0~20틱/21틱 이상이며 정확한 나이는 “틱 전”을 쓴다. REMOVE_TRACE는 현재 노드와 연결된 자기 통과 구간의 양 끝 보관 기록만 삭제한다. 새 기록은 ageTicks를 쓰며 구형 과거 기록의 turn 표현은 보존한다.
 
-조우 선택 중의 지도 입력 잠금은 정상 상태입니다. `ManualExplorationRequestPollSupportLogic.SupportPoll`의 유휴 잠금 복구는 SQUAD pendingEncounter 및 실시간 자동 관전 JobId가 있는 동안 실행하지 않습니다. 그 밖의 요청·팝업이 없는 실제 잔여 잠금 복구는 유지합니다. 상대 발자국은 노드 영역 밖의 공개 간선에만 표시하며 간선 띠는 방향별 최대 12개로 제한합니다. 방향을 파악하지 못한 발견 흔적도 정렬된 무방향 끝점으로 공개 간선 중심에 빨간 발자국을 반복 표시하고 툴팁에 “이동 방향은 알 수 없습니다.”를 적습니다. 실제 이동 순서는 해석 등급에 따라 별도로 공개합니다. 노드 옆 발자국 이미지는 항상 숨기며 부상 핏방울은 유지합니다. 최초 발견 반짝임은 간선의 첫 발자국에서만 24×40 크기로 표시합니다. 회색 띠는 내 최근 이동 방향을 우선하고 설명에는 양측 기록을 보존합니다. 첫 문장의 내/상대·선명/흐릿/시기 미상 구분은 서버가 공개한 freshness만 사용합니다.
+조우 선택 중의 지도 입력 잠금은 정상 상태입니다. `ManualExplorationRequestPollSupportLogic.SupportPoll`의 유휴 잠금 복구는 SQUAD pendingEncounter 및 실시간 자동 관전 JobId가 있는 동안 실행하지 않습니다. 그 밖의 요청·팝업이 없는 실제 잔여 잠금 복구는 유지합니다. 상대 발자국은 노드 영역 밖의 공개 간선에만 표시하며 간선 띠는 방향별 최대 32개로 제한합니다. 방향을 파악하지 못한 발견 흔적도 정렬된 무방향 끝점으로 공개 간선 바로 옆에 빨간 발자국을 반복 표시하고 툴팁에 “이동 방향은 알 수 없습니다.”를 적습니다. 실제 이동 순서는 해석 등급에 따라 별도로 공개합니다. 노드 옆 발자국 이미지는 항상 숨기며 부상 핏방울은 유지합니다. 최초 발견 반짝임은 간선의 첫 발자국에서만 20×28 크기로 표시합니다. 회색 띠는 내 최근 이동 방향을 우선하고 설명에는 양측 기록을 보존합니다. 첫 문장의 내/상대·선명/흐릿/시기 미상 구분은 서버가 공개한 freshness만 사용합니다.
 
 발자국 표식은 원래 노드·방향 키로 재사용하되 복제 엔티티 이름은 `Footprint_<순번>`으로 발급한다. `EDGE_N27:N28_1`처럼 콜론이 들어 있는 내부 경로 키를 복제 이름으로 사용하지 않는다. 이름 순번은 화면 세션 초기화 이후에도 증가하여 삭제 대기 표식과 충돌하지 않는다.
 
-`ManualExplorationUI/ScreenRoot/Window/Journal`은 지도 아래 (24,820 / 1416×236) 영역에 `탐험 기록 - 던전명` 제목과 최신순이 아래인 탐험 기록을 제공합니다. 164px 뷰포트에서 행 높이 32px·간격 1px로 약 5행을 표시합니다. 일반 행동 기록은 한 행으로 표시하고, 흔적 기록은 묶음 안내와 각 흔적의 번호·시기·방향·허용된 당시 상태를 여러 행으로 펼칩니다. 흔적 문장은 네이티브 텍스트 폭을 측정해 줄을 나누므로 뒤쪽 설명을 말줄임으로 버리지 않습니다. 지도 상단의 기존 `ThemeBadge`는 숨깁니다. 식량 게이지는 지도 하단의 행동 버튼 아래, 기동력 chip은 왼쪽 소대 카드 위, 폐쇄 틱 chip은 오른쪽 노드 정보 안, `Window/AbandonButton`은 좌측 최상단에 배치합니다. `GridViewComponent`로 보이는 행만 재사용하며 위쪽 기록을 읽을 때 새 이벤트가 와도 스크롤 위치를 유지합니다. `최신 기록` 버튼으로 아래로 복귀할 수 있습니다. `ExplorationJournalPresenterLogic`은 공개된 `explorationJournal`과 `knownFootprints`만 소비합니다. 발자국은 별도 `FootprintLayer`에서 지도 카메라와 함께 이동하며, 부상 정보를 위한 노드 배지와 발견한 간선의 반복 발자국 띠를 재사용합니다. 구간 없는 흔적은 발자국 그림을 생략하고 탐험 기록에 보존합니다. 발자국은 24×40, 보폭 기준은 64이며 간선 중심선에서 최소 32 UI 단위 옆으로 떨어진 평행 띠에 표시합니다. 정방향·역방향은 같은 구간의 같은 쪽을 사용하고, 노드에 막히면 반대편과 48~128 UI 단위의 가까운 띠를 순서대로 검사합니다. 짧은 구간도 양 끝 노드를 피하는 옆쪽 중간 위치에 표시합니다. FootprintPositions는 노드의 실제 RectSize·UIScale과 회전된 발자국의 전체 경계를 계산해 양 끝에 4 단위 여백을 두며, 다른 공개 노드와 겹치는 후보도 생략합니다. 버전이 있는 공개 `nodeLayout`에서 숫자 `schemaVersion`과 노드 레코드가 아닌 항목은 충돌 검사에서 제외합니다. 모든 후보 띠가 공개 노드와 겹치거나 구간 길이가 0이면 그림을 생략하며 탐험 기록은 보존합니다. 여러 관측이 겹쳐도 이미지를 중첩하지 않고 툴팁·기록에 각각 설명합니다. 최초 관측은 약 0.85초 반짝이며 같은 관측의 재렌더·등급 상승에는 반복하지 않습니다. 발견 팝업은 띄우지 않습니다.
+`ManualExplorationUI/ScreenRoot/Window/Journal`은 지도 아래 (24,820 / 1416×236) 영역에 `탐험 기록 - 던전명` 제목과 최신순이 아래인 탐험 기록을 제공합니다. 164px 뷰포트에서 행 높이 32px·간격 1px로 약 5행을 표시합니다. 일반 행동 기록은 한 행으로 표시하고, 흔적 기록은 묶음 안내와 각 흔적의 번호·시기·방향·허용된 당시 상태를 여러 행으로 펼칩니다. 흔적 문장은 네이티브 텍스트 폭을 측정해 줄을 나누므로 뒤쪽 설명을 말줄임으로 버리지 않습니다. 지도 상단의 기존 `ThemeBadge`는 숨깁니다. 식량 게이지는 지도 하단의 행동 버튼 아래, 기동력 chip은 왼쪽 소대 카드 위, 폐쇄 틱 chip은 오른쪽 노드 정보 안, `Window/AbandonButton`은 좌측 최상단에 배치합니다. `GridViewComponent`로 보이는 행만 재사용하며 위쪽 기록을 읽을 때 새 이벤트가 와도 스크롤 위치를 유지합니다. `최신 기록` 버튼으로 아래로 복귀할 수 있습니다. `ExplorationJournalPresenterLogic`은 공개된 `explorationJournal`과 `knownFootprints`만 소비합니다. 발자국은 별도 `FootprintLayer`에서 지도 카메라와 함께 이동하며, 부상 정보를 위한 노드 배지와 발견한 간선의 반복 발자국 띠를 재사용합니다. 구간 없는 흔적은 발자국 그림을 생략하고 탐험 기록에 보존합니다. 발자국은 20×28이며 간선 중심선에서 20 UI 단위 옆에 표시합니다. 각 발자국 뒤에는 24×32 남색 반투명 받침(알파 0.78)을 둡니다. 받침은 FootprintLayer/BackdropLayer에 모아 모든 발자국 그림보다 먼저 그리며 입력을 가로채지 않습니다. FootprintPositions는 노드의 실제 RectSize·UIScale과 회전된 받침의 전체 경계에 2 단위 여백을 더해 막힌 구간을 제외합니다. 간선 양옆 ±20 위치 중 더 많이 표시할 수 있는 쪽을 선택하고, 남은 구간 중앙에 보폭 30으로 최대 32개를 채웁니다. 정방향·역방향은 같은 구간의 같은 쪽을 사용합니다. 노드를 피하려고 간선에서 더 멀리 밀어내지 않습니다. 버전이 있는 공개 `nodeLayout`에서 숫자 `schemaVersion`과 노드 레코드가 아닌 항목은 충돌 검사에서 제외합니다. 간선 양옆에 남은 공간이 없거나 구간 길이가 0이면 그림을 생략하며 탐험 기록은 보존합니다. 여러 관측이 겹쳐도 이미지를 중첩하지 않고 툴팁·기록에 각각 설명합니다. 최초 관측은 약 0.85초 반짝이며 같은 관측의 재렌더·등급 상승에는 반복하지 않습니다. 발견 팝업은 띄우지 않습니다.
 
 저널의 최신 기록 버튼은 오른쪽 독립 열의 180×88 터치 영역이다. 스크롤 뷰포트 높이 164는 유지하고 폭 1180·행/템플릿 폭 1154로 맞춰 버튼과 20 간격을 둔다. 수동 탐험 도움말은 88×88이며 포기 버튼 오른쪽에 16 간격으로 배치한다. 작성값과 runtime 배율 보정의 방향을 일치시키며 버튼 UUID와 기존 클릭 경로는 유지한다.
 
@@ -777,7 +812,7 @@ TransferMarketUI는 HOME 기준의 파란 128px 헤더와 밝은 청회색 목�
 
 상점·이적시장 닫기/홈은 작성 UI에서도 `HeaderBar`를 포함한 같은 부모의 표면보다 뒤에 정렬하여 앞에 렌더링한다. `patch_shop_market_layout_v2.cjs chrome-only`는 이 두 순서만 재적용하며 UUID·위치·크기·콜백을 바꾸지 않는다. 런타임의 기존 형제 순서 보정도 유지한다.
 
-거래 버튼의 작성 최소 높이는 88이다. 상점 구매 패널은 중심을 유지한 960×632이며 수량 +/-는 88×88, 수량·가격·확인 행 사이 간격은 16 이상이다. 이적시장 상세의 설명 스크롤 뷰포트 높이는 168이고 콘텐츠 텍스트와 스크롤 기능은 보존한다. 그 아래 입찰 안내·88 높이 금액 입력/입찰 버튼·정책 안내를 16 간격으로 배치하며 하단 16 여백을 둔다. `patch_shop_market_layout_v2.cjs touch-only`로 이 배치만 재적용할 수 있다.
+거래 버튼의 작성 최소 높이는 88이다. 상점 구매 패널은 중심을 유지한 960×632이며 수량 +/-는 88×88, 수량·가격·확인 행 사이 간격은 16 이상이다. 이적시장 상세의 설명 스크롤 뷰포트는 평점 띠 아래 y=-300에서 높이 140이며 콘텐츠 텍스트와 스크롤 기능은 보존한다. 그 아래 입찰 안내·88 높이 금액 입력/입찰 버튼·정책 안내를 16 간격으로 배치하며 하단 16 여백을 둔다. `patch_shop_market_layout_v2.cjs touch-only`도 동일한 뷰포트를 유지해 재생성할 때 입찰 안내를 침범하지 않는다.
 
 상점·이적시장 상단 바는 전체 가로 Stretch·높이 128px·남색 `#3A4868`이다. 중앙 1440px 영역의 왼쪽에는 제목을, 오른쪽에는 어두운 칩 형태의 재화를 둔다. 상점은 토큰·차원결정 칩을, 이적시장은 메소 칩을 사용한다. 토큰 RUID는 cdb33c8958134b088627c56ba0731bbd, 파일은 SourceAssets/Home_Navigation_20260912/expedition_token.png다. ShopUILogic은 BalanceText에 토큰 수치, DimensionCrystalHudText에 결정 수치를 분리 표시한다. 이 두 화면은 L 종료 규칙에 따라 좌상단 `<` 뒤로가기(88×88)를 사용하며, 경로 깊이가 2 이상이면 오른쪽에 홈 버튼을 함께 표시한다. ESC는 뒤로가기와 같다. 스카우트는 치료소와 같은 L 시설 헤더를 쓰며 별도의 재화 칩 헤더를 추가하지 않는다. 본부 ObjectivesButton 글자색은 옆 ShopButton과 동일하다.
 
@@ -809,7 +844,7 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 
 ### 원정대 개척 패키지 무기 선택 (2026-09-14)
 
-`ShopUI` 하단 중앙에 미수령자에게만 `구매한 Lv.7 무기 받기`를 표시한다. 좌측 상태 메시지·우측 페이지 버튼과 공간을 분리한다. `StarterWeaponUILogic`의 1000×660 하위 창에서 무기 4종을 이전·다음으로 확인하며 선택 후 변경 불가를 안내한다. 확인 두 번째 입력에서 서버에 수령을 요청한다. 닫기는 권한을 소모하지 않고, 저장 실패·창고 부족 시 다시 받을 수 있다. 화면 이탈 시 하위 창과 이벤트 구독을 정리한다. 스타터는 유료 차원결정 결제이며 현재 판매 중지로 상품 목록에서 숨긴다. 구매 확인창 가격은 상품의 결제 통화로 표시한다.
+`ShopUI` 하단 중앙에 미수령자에게만 `구매한 Lv.7 무기 받기`를 표시한다. 좌측 상태 메시지·우측 페이지 버튼과 공간을 분리한다. `StarterWeaponUILogic`의 1000×660 하위 창에서 무기 4종을 이전·다음으로 확인하며 선택 후 변경 불가를 안내한다. 확인 두 번째 입력에서 서버에 수령을 요청한다. 닫기는 권한을 소모하지 않고, 저장 실패·창고 부족 시 다시 받을 수 있다. 화면 이탈 시 하위 창과 이벤트 구독을 정리한다. 스타터는 유료 차원결정 결제이며 현재 판매 중지로 상품 목록에서 숨긴다. 구매 확인창 가격은 상품의 결제 통화 아이콘으로 표시한다.
 
 선택창의 표시 상태는 상점이 `InstallSnapshot`/`ApplySnapshot`으로 전달한 pending·선택지의 복사본이다. 선택창은 상점 뷰를 역참조하지 않는다. 12초 응답 시간 초과 시 `SHOP / REFRESH_STARTER_WEAPON` 이벤트로 재조회를 요청하고 상점이 화면 활성 상태·구매 진행 여부·조회 ID를 관리한다. 실제 수령은 기존 플레이어 bridge를 통해 서버에서 권한을 다시 확인한다.
 
@@ -838,7 +873,7 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 - 감사 이력의 검색은 작업 ID 정확 검색이며 계정명·숫자 범위 필터와 혼용하지 않는다. 작업의 의도·결과가 서로 다른 저장 페이지에 있을 수 있으므로 스캔 중에는 확정 행 없이 다음 커서를 유지하고, 병합 완료 후 상태·대상이 확정된 결과를 최대 25행씩 받는다. 마지막 결과 배치를 받은 뒤에만 원장의 마지막이라고 표시한다. 이미 읽은 감사 배치의 이전/다음은 받은 행을 재사용하고 소진한 서버 커서를 다시 보내지 않는다.
 - 재화·장비·아이템 행에서 회수 작성으로 이동한다. 서버 미리보기가 보유량, 회수량, 장착 해제, 잠금 해제, 실제로 끝나는 탐험만 보여 준 뒤 확정한다. 메소만 회수할 때는 탐험 종료 문장을 붙이지 않는다.
 - 회수·개인 보상·복원의 실행은 현재 작성 종류와 대상 계정에 일치하는 서버 검토가 있는 검토 화면에서만 가능하다. 새 작성·다른 계정·화면 이탈·이력 복귀·재검토는 이전 승인을 폐기하고, 늦게 도착한 이전 검토도 적용하지 않는다. 같은 승인에 대한 실행 재시도는 같은 요청 ID를 유지한다.
-- 계정 상세의 개인 보상은 템플릿과 사유를 검토한 뒤 그 검토에 고정된 보상만 보낸다. 대기열 등록, 우편함 반영, 수령은 같은 말로 부르지 않는다.
+- 계정 상세의 개인 우편은 1450px 너비의 14열 가상 그리드에서 전체 등록 재화·아이템·스킬석·장비를 선택한다(88×88칸, 60×60아이콘, 간격16). 전체/재화/아이템/스킬석/장비 분류와 이름·ID 검색을 제공하고, 선택 후 수량·사유·사건 번호를 입력한다. 서버가 품목과 정수 수량을 확인한 첨부를 검토 시점에 고정하며, 수량·사유·사건 번호 변경은 진행 중 검토와 이전 승인을 폐기한다. 에너지도 지급·회수 대상으로 포함하고 지갑·창고의 기존 호환 품목도 회수할 수 있다. 장비 지급 수량은 새 인스턴스 개수(1~20)이며, 회수는 선택한 고유 장비 한 개씩 처리한다. 일반 재화·아이템 수량 상한은 기존 운영 정책을 따른다. 대기열 등록, 우편함 반영, 수령은 같은 말로 부르지 않는다.
 - 확정된 회수 이력에서만 회수한 자산 복원을 검토한다. 장착과 탐험은 되돌리지 않는다고 화면에 적는다.
 - 이벤트 일정·예약 공지의 최초 저장은 `LiveOpsOverrideSupportLogic`이 `DE_LIVEOPS_INIT_V1`의 문서별 초기화 선출을 통과한 요청만 한 번 생성한다. 기존 문서는 조건부 갱신하며, 최초 저장 결과가 불확실하면 무조건 덮어쓰지 않는다. 실패 화면은 대상 반영과 실행 기록 저장을 구분한다. 개인 보상 전달 후 빈 대기열은 명시적인 JSON 배열로 저장해 MSW의 빈 테이블 직렬화 예외를 방지한다. 회수·복원 요청은 요청자 FIFO와 권한 검증을 유지하면서 대상 계정 경계에서만 직렬화해 자기 계정 대상 요청의 중복 대기를 방지한다. 전체 우편 캠페인과 개인 발송 대기열의 최초 저장도 `SharedStorageLogic.InitializeMailDocument`에서 문서별 1회 생성하고, 이후 변경은 조건부 갱신한다.
 - 이벤트·예약 공지·기능·전체 우편은 목록 선택/신규 작성 → 내용 확인 → 같은 화면의 최종 확인으로 `ExecuteOperatorForm`을 호출한다. 확인한 필드를 고정하고 중복 확인을 막는다. 예약 공지의 서버 필드 순서는 시작/종료/반복 간격/표시 시간/우선순위/본문이다. 전체 우편은 템플릿을 선택해 제목·보낸 이·보관 기간·본문을 확인하며 발송 ID와 템플릿 ID를 별도로 보낸다. 목록 새로고침은 운영 정보와 권한을 다시 요청한다. 선택 계정 보상은 템플릿 선택/대상 계정코드/사건 번호로 준비한 뒤 발송 실행·일시 정지·상태 갱신을 제공하고, 보상 작업 이력에서 기존 작업을 다시 조회한다. 기능·역할·경제 제한·즉시 공지도 typed form을 사용한다. 서버는 필드 원문과 인자 위치를 유지해 기존 권한·감사 실행부로 전달한다. 공백·따옴표를 명령 구문으로 재해석하거나 누락된 필수값을 다른 필드로 채우지 않는다. 고급 콘솔의 문자열 파싱은 별도로 유지한다. 빈 따옴표 인자도 위치를 유지한 뒤 인자 검증에서 거절한다. 버튼 폼의 fields에 객체·배열 같은 복합 값이 들어오면 문자열로 변환하지 않고 ARGUMENT_INVALID로 거절한다. 운영 화면은 `OPERATOR_ADMIN_ENABLED`와 요청자 운영자 권한, 명령어 콘솔은 별도 `OPERATOR_CONSOLE_ENABLED`와 요청자 콘솔 권한으로 진입한다. 콘솔은 Maker 플레이의 운영자에게만 제공하고 라이브에서는 콘솔 설정이 true여도 버튼·진입·문자 명령 실행을 차단한다. 라이브의 typed form 운영 업무는 계속 사용할 수 있다. Maker 전용 테스트도 운영자에게만 제공한다. 후보 목록·서버 실행·개별 테스트 실행 메서드도 Maker Play를 검사하므로 비게시이지만 Maker가 아닌 실행 환경에서 우회할 수 없다. 라이브에서는 테스트 버튼·카테고리를 숨기고 TEST_TOOLS의 화면 복원도 설정 홈으로 돌린다. 콘솔 진입은 GetOperatorCandidates로 현재 콘솔 권한을 다시 확인하며 기존 후보를 비우고 승인 전 입력 실행을 막는다. 콘솔 설정이 꺼졌거나 권한이 철회되면 해당 조회가 거절되어 오버레이를 닫는다. 최초 권한 응답 제한시간은 콘솔 45초(OPS_UI_COMMAND_TIMEOUT_SECONDS), 운영 화면과 그 새로고침 30초(OPS_UI_ACCOUNT_TIMEOUT_SECONDS)이며 정책 값으로 조정한다. 제한시간 뒤 콘솔은 닫고 운영 화면은 현재 페이지를 유지한 채 권한 조회 실패를 표시하고 제한된 횟수로 다시 확인한다. 콘솔 거절·닫기 시작부터 현재 승인 상태를 해제해 종료 전환 중에도 명령·자동완성 요청을 보내지 않는다. 닫기나 시간 초과로 취소한 요청의 늦은 승인도 무시한다. 운영 화면 최초 진입의 공통 전환 복구 상한 UI_TRANSITION_TIMEOUT_SECONDS(현재 5초) 또는 타이머 생성 실패 때에는 계정 자료 없는 확인 중 화면을 표시하며 원래 권한 응답을 계속 기다린다. 이 화면 생성도 실패한 경우에만 본부로 복귀한다.
@@ -900,6 +935,10 @@ OPEN_WAREHOUSE/OPEN_MANAGEMENT는 탭 전환 전에 로딩 상태를 설정해 �
 원정대 레벨 원은 `node-ring` 파츠의 청색 바탕과 민트색 Radial360 Fill로 구성한다. `ExpeditionHeaderUILogic.UpdateExperienceRing`이 실제 progression.fill(0~1)을 FillAmount로 적용하며 기존 PolygonGUI는 비활성화한다. 레벨 숫자는 `LevelRing/Value/Label` 자식 TextGUI로 표시한다. 창고 버튼은 상점 버튼의 TextGUI 스타일을, 이적시장 버튼은 시설 바로가기의 연맹 버튼 스타일을 공유한다.
 
 Maker 전용 `SkillShowcaseButton`은 시설 바로가기의 왼쪽 열에서 미니게임 테스트 버튼 위에 배치한다. 기준 위치는 (405, -42), 크기는 244×98이며 `UISafeContentLayoutLogic`의 PRODUCT_HOME 배치에 포함하여 다른 시설 버튼과 같은 가로 위치·너비 보정을 받는다. 시연실 스킬 목록 행은 본부에서 청색 입체 버튼을 색조 없이 쓰고, 선택 행만 노란 선택 파츠와 남색 글씨로 바꾼다(2026-10-03, 기존 짙은 남색 색조 제거). Maker 전용 사운드 시연도 같은 블루스카이 구성이다: `panel-content` 배경·상세 패널, 청색 안전 9분할 버튼(흰 글씨), 남색 본문, 설정 화면과 같은 단색 트랙·민트 채움 음량 슬라이더(공용 게이지 정책)를 쓰고 선택한 분류·세부 분류·목록 행만 노란 선택 파츠로 바꾼다(`patch_sound_showcase_blue_sky.cjs`).
+
+본부 개발용 아래 행은 배경 시연(341, -146.6187)과 미니게임 시연(469, -146.6187)을 각각 116×94로 나눈다. 두 버튼 모두 `UISafeContentLayoutLogic`의 PRODUCT_HOME 폭 보정에 포함하고 기존 세로 위치 보정을 유지한다. `build_background_showcase.cjs`가 재생성 시 같은 배치를 적용하며 배포 환경에서는 표시하지 않는다.
+
+2026-10-06: 사운드 시연의 효과음 세부 분류 7번째 버튼은 `영입`이다. 01~10번 영입 성공 후보를 한국어·영어 이름과 원본 설명으로 비교하며 기존 재생·정지·반복·이전·다음·음량을 사용한다. `RECRUIT_PREVIEW_01~10`은 시연용이고 실제 영입 성공 효과음은 03 오케스트라 팡파르로 확정했다. 두근거림과 편지 뜯기 소리는 유지한다.
 
 ### 장비 카드 레벨 표시 (2026-09-14)
 
@@ -1088,7 +1127,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 #### 정렬 버튼·세로 스크롤 (2026-10-05)
 
-- `InventoryRoot/SortButton`(96×48)은 우상단(-14,-20)에 있습니다. 쓰레기통과 같은 갈색 슬라이스 캡슐이며, 던전 스킨에서는 `BTN_SECONDARY`/`TEXT_ON_SECONDARY`로 바뀝니다. 왼쪽에 아래로 짧아지는 크림색 막대 3개(`Bar1~3`), 오른쪽에 `ui.manual.inventory.sort`(정렬/Sort) 라벨이 있습니다. 제목(`Title`)은 220 폭에 BestFit 20~30을 적용해 영어 제목도 버튼과 겹치지 않습니다.
+- `InventoryRoot/SortButton`(96×48)은 우상단(-14,-20)에 있습니다. 쓰레기통과 같은 갈색 전체 이미지 캡슐이며, 던전 스킨에서는 `BTN_SECONDARY`/`TEXT_ON_SECONDARY`로 바뀝니다. 도움말·정렬·쓰레기통은 고정 크기의 Simple 전체 이미지로 표시하며 테마 변경과 쓰레기통 danger hover에서도 분할하지 않습니다. 쓰레기통 라벨은 전용 `ui.manual.inventory.discard_button`으로 `버리기`를 표시하고 봉인 상자의 기존 번역 키와 분리합니다. 왼쪽에 아래로 짧아지는 크림색 막대 3개(`Bar1~3`), 오른쪽에 `ui.manual.inventory.sort`(정렬/Sort) 라벨이 있습니다. 제목(`Title`)은 220 폭에 BestFit 20~30을 적용해 영어 제목도 버튼과 겹치지 않습니다.
 - 빌더는 `tools/msw/builders/patch_manual_bag_sort_button.cjs`(멱등)입니다.
 - 클릭은 `ManualExplorationRequestPollSupportLogic.SupportWireAbandonHandlers`가 연결하고 `_ManualExplorationBagUILogic:RequestSort`를 호출합니다. 편집 가능(`CanEdit`)하고 드래그 중이 아니며 2종류 이상일 때만 `BAG_SORT`를 보냅니다. 서버 응답의 새 버전이 오면 가방을 다시 그리고, 로컬에서는 순서를 바꾸지 않습니다. 로그는 `DE-BAG SORT_REQUEST`/`SORT_SKIPPED`, 서버는 `DE-BAG COMMAND command=BAG_SORT first=<최상단>`입니다.
 - 가방 `Grid`는 기존부터 세로 스크롤 `GridViewComponent`입니다. 칸 112, 3열, 간격 12, 우측 30 패딩이며 칸 수는 `max(12, 종류 수)`입니다. 12칸(4줄)은 한 화면에 들어가므로 스크롤바는 `AutoHide`로 13종류 이상일 때만 나타납니다. 예전 밝은 나무 패널용 갈색 8px 핸들은 어두운 던전 스킨에서 보이지 않아, 10px 크림색 핸들(0.91,0.84,0.68,0.95)과 옅은 어두운 트랙(검정 0.28)으로 바꿨습니다(`applyManualBagScrollbar`). GridView 스크롤바 색은 스크립트에서 읽고 쓸 수 없어 테마별로 바꾸지 않습니다. 드래그 중에는 스크롤을 잠급니다.
@@ -1105,6 +1144,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 - **탐험하기 던전 미리보기**(`ExpeditionDispatchUI` `DungeonStep/DropPopup`): 몬스터 칸을 클릭하면 팝업에 보유 스킬 아이콘 줄(`Skills/Slot1..6`)과 드롭 목록이 나온다. 일반 보스는 런마다 정해지는 추가 스킬을 "?" 칸 하나로 표시하고, 드롭 목록 끝에 무작위 추가 스킬석 칸을 둔다. 스킬 칸·드롭 행에 올리면 공용 정보 카드(`DungeonStep/InfoTooltip`, 정비하기 스킬 툴팁과 같은 구조·색)가 뜬다. 스킬은 등급·액티브/패시브·숙련도 Lv.10 기준 설명과 쿨타임, 드롭은 종류·설명이며 스킬석은 배우는 스킬 이름과 설명을 덧붙인다. 스킬석 행 아이콘은 선택 디자인 1번의 사각 비석형 배경 5종(COMMON 회색·RARE 초록·EPIC 파랑·LEGENDARY 보라·ULTIMATE 금색)에 해당 스킬 아이콘을 안쪽 네모 테두리에 맞춰 전체 아이콘의 54% 크기인 흰 네모 바탕으로 합성한다. 삽입 위치는 전체 폭의 -1%·높이의 +1%로 보정해 원본 네모 영역의 중심에 맞춘다. 공용 SkillStoneIconPresentationLogic이 목록 재사용 시 이전 아이콘을 지우며, 창고·탐험 가방·보상·드롭 연출·상점·스킬 관리에도 같은 표시를 적용한다. Maker의 OPEN_WAREHOUSE 완료 후 공용 렌더러 샘플 5종의 배경·중앙 아이콘·46.44px 크기·일반 아이템으로 교체 시 초기화를 검사해 실패 0건을 확인했고, 5종 배경과 대표 스킬 아이콘의 실제 리소스 로드도 모두 성공했다.
 - 스킬 칸과 드롭 행은 Button이며 `ButtonStateChangeEvent`의 Hover/Normal로 카드를 열고 닫는다(모바일은 탭). 드롭 팝업은 클릭한 뒤 마우스 이탈로 닫히지 않으며 닫기 버튼 또는 던전 선택 변경으로 닫는다. 내부 정보 카드는 이탈 후 0.2초 지연으로 닫는다. 데이터: `PlayerClientSnapshotProjectorLogic.BuildDispatchMonsterPreview`(`skills`, 보스 `extraSkill{grade, phaseTwoHpBp}`, 무작위 스킬석 행). 칠하기: `ExpeditionDispatchRosterViewSupportLogic`, 카드 채우기: `MonsterInfoTooltipPresenterLogic`. `.ui` 빌더: `tools/msw/builders/patch_dispatch_monster_info.cjs`. 그리기 순서는 `DungeonStep`의 등급·던전 버튼과 미리보기 위에 드롭 팝업, 그 위에 정보 카드다. 이전에는 팝업이 첫 자식이라 던전 선택 버튼에 가려졌다(2026-10-02 플레이테스트). 드롭 목록 스크롤바는 8px 반투명 손잡이다(`patch_dispatch_popup_order.cjs`).
+- 던전 미리보기 정렬(2026-10-06): 보스 그림 아래 이름은 표시하지 않는다. 일반·정예 몬스터의 4열 그림 줄은 y=16/-40/-96으로 내려 보스와 분리하며 설명은 y=-170이다. 드롭 팝업 제목은 몬스터 이름만 중앙에 표시한다(`마노`, `· 드롭` 접미사 없음). `SkillsLabel`·`DropsLabel`과 첫 스킬 칸의 왼쪽 경계는 팝업 왼쪽에서 28px로 같으며, 56px 스킬 칸을 72px 간격으로 놓는다. 목록은 464×312이고 아이콘·아이템 이름에 같은 행 여백을 사용한다. `alignDispatchMonsterInfo`와 선택·파란 테마 빌더도 같은 배치를 유지한다.
+- 몬스터 드롭 팝업은 클릭 위치와 관계없이 UI에 지정된 원래 위치(`DungeonStep` 중앙, anchoredPosition=(0,0))에서 열린다. `ShowMonsterDrops`는 마우스 좌표로 팝업 위치를 계산하거나 이동하지 않으며, 닫았다 다시 열거나 다른 몬스터를 선택해도 같은 위치를 유지한다.
 - **던전 내 보스 카드**(`PartyStatusHudUI` `ScreenRoot/BossCard`): 보스 전투(일반·히든·차원) 재생 중 우측 상단(대탐험대 전투의 라이벌 줄 자리)에 초상화·역할·이름·HP를 표시한다. 카드에 올리면 아래 `BossDetail`에 HP·공격/마법·방어/마법 저항·물리/마법 피해 감소·회피·공격 속성·약점과 보유 스킬 아이콘이 나오고, 아이콘에 올리면 `BossSkillTooltip`에 스킬 설명이 나온다(2페이즈 추가 스킬은 사용 조건을 덧붙임). 모바일은 카드 탭으로 열고 닫는다.
 - **던전 지도 보스 마커**: `ManualExplorationUI`의 `NodePrefab/BossMarker`는 공개된 보스 노드에 초상화·HP 비율을 표시한다. 이동 가능 여부와 가시성을 분리하므로 닫힌 인접 연결에서도 보스 위치를 알 수 있다. `CombatBadge`는 실제 교전 중에만 주황색 `교전 중` 문구를 초상화 하단에 표시한다(`ui.manual.boss.engaged`). 시작·종료 상태는 HP가 같아도 지도 렌더 서명을 바꾸며, 풀 재사용 시 배지·문구를 비운다. 처치된 일반 보스는 기존 중앙 게이트 마커를 유지하고 HP/교전 표시를 숨긴다. 생성 빌더는 `patch_boss_node_combat_badge.cjs`이며 `patch_hidden_boss_altar_ui.cjs`에서 함께 호출한다.
 - 대원 상태 스트립은 26×26 아이콘 8칸(4열·2행)이다. 전용 스킬 ID의 아이콘을 우선 사용하며, 일반 효과는 `CombatStatusPresentationData` → `PresentationAssetData`의 공용 효과 그림 16종과 기본 대체용 2종을 사용한다. 공용 18종은 고유스킬의 공식 아이콘 화풍·둥근 사각 테두리·밝은 내부 배경·그림 비율을 참고해 다시 제작한 32×32 RGBA PNG이며 바깥 모서리를 투명하게 처리한다. 중심은 큰 단일 사물 또는 흰 인물이며 굵은 외곽선·2~3단계 명암·주변 효과 1~2개 이하로 실제 32px에서 구별하도록 제작한다. 약화/주는 피해량 감소는 WEAKEN 그림을, 취약/입는 피해량 증가는 VULNERABLE 그림을 공유하되 각 효과의 이름·계산·중첩·해제 판정은 유지한다. 원색·알파 1·`ImageType.Simple`을 유지하고 툴팁으로 실제 효과 이름·설명을 제공한다. 탐험 세로 카드 간격은 190이며, 전투는 초상화 아래에 표시한다. 공유 보스는 SPAWN의 partyId와 참여 대원 번호로 관찰자 소대만 HUD에 연결한다. 게임 카탈로그는 기본 대체용·미사용 예비 그림을 제외한 16개 카드를 표시한다.
@@ -1116,6 +1157,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 - 정비 대원 상세의 스킬 영역은 600×116이며 고유 1개·일반 5개 슬롯을 80×80으로 안쪽에 배치한다. 슬롯 내부 여백은 72px, 실제 아이콘은 64px이다.
 - 정비·던전 미리보기·보스·전투 상세는 폭 420px의 공용 툴팁을 사용한다. 72px 테두리 안에 64px 원본 아이콘을 배치하고 제목 28px·본문 26px을 사용한다. 비어 있는 등급·레벨 행은 접고 본문 높이를 측정해 카드 높이를 정한다.
 - 전투의 선택 대상·보스 상세는 480×740 패널이다. 캐릭터와 몬스터 모두 현재 스탯만 두 열, 페이지당 최대 10개로 표시하며 보유 스킬 6개·적용 효과 12개씩 페이지를 나눈다. 시작 수치는 화면에 표시하지 않고 비교 기준으로만 사용하며, 현재 수치 뒤에 시작 대비 부호 있는 변화량을 괄호로 붙인다(예: `130 (+25)`, `-20% (-30%)`). 시작 대비 이로운 변화는 빨간 현재 수치, 해로운 변화는 파란 현재 수치로 표시한다(회복 감소·약화는 값이 커질수록 해로운 변화). 변화가 없거나 비교 데이터가 없으면 기본 글자색이며 변화량을 붙이지 않는다. 행의 다각형 화살표는 이 월드에서 렌더링되지 않아 변화량 문자가 방향을 대신한다. 이동속도는 둔화를 뺀 실제 이동 실효값이라 둔화가 걸리면 파란 감소로 바뀐다(2026-10-03 플레이테스트). 적용 효과·상대 머리 위 아이콘의 버프는 빨간 테두리·상승 화살표, 디버프는 파란 테두리·하락 화살표로 구별하며 스택·패시브·초과 개수 칸에는 방향 화살표를 붙이지 않는다. 현재 수치는 서버 INSPECTION cue를 그대로 사용하고 효과 해제·대상 교체·페이지 재사용 시 색과 방향을 다시 설정한다.
+- 상세 패널 배치(2026-10-06, `patch_combat_inspection_panel.cjs`): 위에서부터 제목+닫기(보스는 다음 보스) → 초상화·이름·HP/MP → `현재 스탯` 줄(오른쪽 끝에 `다른 스탯` 페이지 버튼) → 스탯 2열×5줄 → 보유 스킬 → 적용 효과 순이다. `다른 스탯` 버튼은 스탯 칸과 겹치지 않도록 제목 줄에만 둔다. 스탯은 한 줄 행(214×38, 간격 42)으로 왼쪽에 흐린 남색 이름, 오른쪽 정렬 굵은 수치를 둔다. 하단의 넓은 검은 페이지 막대는 없애고, 스킬·효과가 두 페이지 이상일 때만 `적용 효과` 줄 오른쪽에 `효과 더 보기  1/2` 버튼을 띄운다. 닫기·다른 스탯·효과 페이지 버튼은 높이 56에 밝은 보조 버튼의 소형 스킨(`UI.BLUE_BUTTON_SAFE.SECONDARY`)과 남색 글자를 쓰며, 고정 크기에서 테두리가 겹치지 않도록 Simple 전체 이미지로 표시한다. 생성 정책과 SlicedButtonPresentationLogic도 이 Inspection 버튼의 전체 이미지 설정을 유지한다. 테두리 40px 원본은 이 높이에서 가운데에 세로 이음선이 생긴다.
 - 스킬 사용 후 아이콘은 12시부터 시계 방향으로 밝아지며 남은 초를 표시한다. 실제 전투는 서버가 투영한 종료 틱·총 틱과 재생 시계를 사용하므로 일시정지·배속에 맞춰 움직인다. 스킬 시연은 선택 스킬 데이터의 쿨타임으로 같은 표현을 제공한다.
 - 전투 아군의 스킬은 보드 왼쪽 패널이 아니라 `PartyStatusHudUI` 초상화 카드 아래(HP 바 바로 밑, 카드 기준 y -166)의 `Skills` 줄에 둔다(2026-10-03). 42px 슬롯(38px 원본 아이콘)을 3열·최대 2행(6개)으로 놓고 액티브 스킬만 표시하며, 사용 후 12시부터 시계 방향으로 밝아지는 방사형 차폐와 잔여 초를 표시한다. 상태 줄은 스킬 줄 아래로 내려간다(1줄 -212, 2줄 -258, 스킬 없음 -164). 상대 탐험대 전투의 오른쪽 라이벌 초상화에도 같은 줄을 둔다. 마우스 hover·모바일 탭으로 HUD의 `BossSkillTooltip`(폭 420)에 스킬 유형·설명·실제 총/잔여 쿨타임을 표시한다. 머리 위 아군 아이콘은 두지 않는다. 오른쪽의 선택 상세와 보스 상세는 같은 위치를 사용하고 선택을 닫으면 보스 상세를 복원한다.
 - 스킬 시전 카드: 액티브 스킬을 사용하면 400×84 어두운 카드(초상화 70px·스킬 아이콘 56px·시전자 이름 19px·스킬 이름 26px 굵게, 아군 하늘색/적 주홍 가장자리 띠)가 시전자 쪽 화면 가장자리에서 0.22초 동안 미끄러져 들어오고, 2.2초까지 56px 위로 떠오르며 투명해진다. 아군 카드는 보드 왼쪽(`Inspection/CastFeedParty`, 12,-330), 몬스터·보스·상대 탐험대 카드는 오른쪽에 좌우 대칭(`CastFeedEnemy`, -12,-330; 보스·선택 상세가 열려 있으면 그 왼쪽)으로 나온다. 새 카드는 아래 칸에서 나오고 기존 카드를 92px씩 위로 밀어 올리며, 한쪽 최대 5장이 넘으면 가장 오래된 카드를 재사용한다. 패시브 발동은 카드를 만들지 않는다. 재생 일시정지 시 멈추고 배속과 무관하게 실제 시간으로 읽히며, 동작 줄이기 설정에서는 이동 없이 페이드만 한다. 빌더: `tools/msw/builders/build_combat_skill_cast_hud.cjs`.
@@ -1220,21 +1262,21 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 - 도입부를 시작할 때 `RECRUIT_WHOOSH`를 내고, 봉투가 착지하면 화면이 한 번 흔들리며 심장 박동(`RECRUIT_HEARTBEAT` 반복)이 시작된다.
 - 서류봉투가 왼쪽에서 호를 그리며 날아와 0.55초에 착지하고 0.8초에 입력을 받는다. 봉인은 등급과 무관한 붉은 밀랍이다. 윗단 띠를 오른쪽으로 끌면 찢고 왼쪽으로 끌면 다시 닫힌다(760px = 100%, 8% 눈금을 넘을 때마다 양방향으로 종이 틱 A/B 교대). 틈새 빛(`Leak`)과 방사광(`Rays`)은 열린 정도만큼 밝고 크며 다 닫으면 꺼진다. 색은 좁게 열렸을 때 흰빛이고 15%~85% 구간에서 구간색 쪽으로 80%까지 섞인다(`RecruitRevealIntroPresenterLogic.LightColor`). 65% 이상에서 손을 떼면 끝까지 자동으로 찢고, 미만이면 찢긴 만큼(빛도 그만큼) 남아 이어서 찢거나 닫을 수 있다. 다 찢기면 `RECRUIT_TEAR_DONE`, 종이 조각 6개가 튀고 틈새로 구간색 빛이 샌다.
-- 후반: 구간별 대기(기본 0.38초) 뒤 섬광·방사광·입자 폭발(`RECRUIT_BURST`, 보라 이상 `RECRUIT_SHIMMER`) → 왼쪽에 계약서가 펼쳐지고(`RECRUIT_PAPER_UNFOLD`) 아바타·이름·`<원정대명> 원정대 입단`(원정대명은 `ExpeditionHeaderUILogic.ExpeditionName`. 이름이 이미 `ui.recruit.contract.noun`(원정대)으로 끝나면 `<원정대명> 입단`, 이름이 없으면 `원정대 입단`. 제목·조항은 이적이면 이적 문구)·등급 리본이 놓인다 → 서명이 써지고(`RECRUIT_SIGN`) 도장이 찍힌다(`RECRUIT_STAMP`) → 오른쪽 정보 패널에 잠재력·현재 능력 별, 육각형 능력치 그래프, 성격, 고유 스킬(단계), 일반 스킬이 들어온다. 파랑 이상은 `UI_REWARD_FANFARE`를 더한다. 계약 단계(폭발 0.12초 뒤 시작)의 2.05초에 확인 버튼이 나오고 2.25초에 정착한다.
+- 후반: 구간별 대기(기본 0.38초) 뒤 섬광·방사광·입자 폭발(박동·남은 영입 효과음 중지) → 왼쪽에 계약서가 펼쳐지고(카드 첫 표시 때 `RECRUIT_BURST` 오케스트라 팡파르 1회) 아바타·이름·`<원정대명> 원정대 입단`(원정대명은 `ExpeditionHeaderUILogic.ExpeditionName`. 이름이 이미 `ui.recruit.contract.noun`(원정대)으로 끝나면 `<원정대명> 입단`, 이름이 없으면 `원정대 입단`. 제목·조항은 이적이면 이적 문구)·등급 리본이 놓인다 → 서명이 써지고 도장이 찍힌다(소리 없음) → 오른쪽 정보 패널에 잠재력·현재 능력 별, 육각형 능력치 그래프, 성격, 고유 스킬(단계), 일반 스킬이 들어온다. 모든 등급에서 같은 팡파르만 재생하며 별·반짝임·추가 보상 팡파르 소리는 없다. 계약 단계(폭발 0.12초 뒤 시작)의 2.05초에 확인 버튼이 나오고 2.25초에 정착한다.
 - 구간색은 스카우트 잠재력 구간 순서(1~4: 60~69·70~79·80~84·85~90)를 공용 아이템 등급색(COMMON 회색·RARE 초록·EPIC 파랑·LEGENDARY 보라)에 대응시킨다. 잠재력 90은 보라다. 주황(ULTIMATE)은 향후 영웅 대원 전용으로, 공개 정보에 `heroId`가 있으면 5번째(영웅) 구간이 되고 리본은 `ui.recruit.tier.hero`(영웅 대원)다. 영웅 생성 기능이 아직 없어 현재 최고 연출은 보라다. 서버가 4보다 큰 구간 번호를 보내도 영웅이 아니면 보라로 맞춘다. 그래프 최대 눈금은 6개 능력치 최댓값을 `RECRUIT_RADAR_SCALE_STEP` 단위로 올린 값이며 `RECRUIT_RADAR_SCALE_MIN`보다 작지 않다. 오목한 육각형도 행마다 두 구간으로 채운다.
-- 입력: 도입부의 건너뛰기·뒤로 가기(`back.overlay` 포트, 아이템 획득 오버레이보다 먼저)는 폭발을 한 번 보여 준 뒤 정착 화면으로 건너뛴다(서명·도장 소리는 생략). 폭발·계약 진행 중의 막 터치·확인·뒤로 가기는 정착 화면으로, 정착 뒤에는 0.22초 페이드로 닫는다. 도입부의 막 터치는 무시한다. 감소 모션은 정착 화면부터 보여 준다.
+- 입력: 도입부의 건너뛰기·뒤로 가기(`back.overlay` 포트, 아이템 획득 오버레이보다 먼저)는 폭발을 한 번 보여 준 뒤 정착 화면으로 건너뛴다(카드 표시 때 팡파르 1회, 진행 중 건너뛰기는 중단·재재생 없음). 폭발·계약 진행 중의 막 터치·확인·뒤로 가기는 정착 화면으로, 정착 뒤에는 0.22초 페이드로 닫는다. 도입부의 막 터치는 무시한다. 감소 모션은 정착 화면부터 보여 준다.
 - 대기: 화면이 정해지기 전, 수동 던전·자동 재생·노드·전투·결과 화면, 화면 전환 중, 튜토리얼 가림 중, 그 화면의 첫 진입 안내 카드가 남아 있거나 도움말 오버레이가 열려 있는 동안(튜토리얼 안내와 같은 `OnboardingPresentationGateLogic` 기준), 아이템 획득 오버레이가 열려 있는 동안에는 줄에서 기다린다. 여러 명은 차례로 띄운다. 아바타 미리 불러오기가 늦게 끝나면 해당 연출 번호가 아닐 때 버리고, 실패해도 정착은 진행한다. 닫힘 콜백 오류는 `log_error`로 남기고 다음 연출을 막지 않는다.
-- 로그(게시 플레이 제외): `DE-RECRUIT-FX READY/QUEUED/DEFERRED/OPEN/PHASE/RELEASE/GESTURE_DONE/BURST/AVATAR/SETTLED/SETTLE_SKIP/SKIP/CLOSE/CLOSED`(`GESTURE_DONE`에 구간·흔들림 키), 흔들림 `DE-SHAKE LOCAL_PLAYED key=RECRUIT_OPEN_* target=ScreenRoot`, 서버 `DE-RECRUIT ARRIVAL_PUSHED`, 클라이언트 `ARRIVAL_RECEIVED`.
+- 로그(게시 플레이 제외): `DE-RECRUIT-FX READY/QUEUED/DEFERRED/OPEN/PHASE/RELEASE/GESTURE_DONE/BURST/FANFARE/AVATAR/SETTLED/SETTLE_SKIP/SKIP/CLOSE/CLOSED`(`GESTURE_DONE`에 구간·흔들림 키), 흔들림 `DE-SHAKE LOCAL_PLAYED key=RECRUIT_OPEN_* target=ScreenRoot`, 서버 `DE-RECRUIT ARRIVAL_PUSHED`, 클라이언트 `ARRIVAL_RECEIVED`.
 
-구간별 연출(2026-10-04, `RecruitRevealIntroPresenterLogic.BandStyle`). 보라 이상의 흔들림은 `ScreenShakeData`의 `RECRUIT_OPEN_RARE`(강도 1.0·240ms)·`RECRUIT_OPEN_HERO`(2.0·520ms)를 `ScreenShakePresenterLogic.PlayLocalGated`로 연출 루트(`ScreenRoot`)에 적용하며, 감소 모션이면 흔들지 않는다.
+구간별 시각 연출(사운드 2026-10-06 확정, `RecruitRevealIntroPresenterLogic.BandStyle`). 보라 이상의 흔들림은 `ScreenShakeData`의 `RECRUIT_OPEN_RARE`(강도 1.0·240ms)·`RECRUIT_OPEN_HERO`(2.0·520ms)를 `ScreenShakePresenterLogic.PlayLocalGated`로 연출 루트(`ScreenRoot`)에 적용하며, 감소 모션이면 흔들지 않는다.
 
 | 구간 | 찢는 동안 빛 | 대기 중 봉투 | 다 찢었을 때 | 폭발·정착 |
 |---|---|---|---|---|
-| 60~69 회색 | 흰빛 → 회색, 방사광 최대 0.4 | 고요함 | 기본(0.38초 뒤 폭발) | 입자 ×1 |
-| 70~79 초록 | 흰빛 → 초록, 0.55 | 고요함 | 기본 | 입자 ×1.2 |
-| 80~84 파랑 | 흰빛 → 파랑, 0.7 | 고요함 | 기본 | 입자 ×1.4, 팡파르 |
-| 85~90 보라 | 흰빛 → 보라, 0.85, 빛이 숨 쉬듯 일렁이고 살짝 흔들림 | 주기적으로 덜컹 | `RECRUIT_OPEN_RARE` 흔들림 + 보라 섬광 0.45 + `REWARD_OVERLAY_OPEN`, 0.42초 뒤 폭발 | 폭발 섬광도 연보라, 입자 ×2, `RECRUIT_SHIMMER`, 팡파르 |
-| 영웅(향후) 주황 | 흰빛 → 주황, 1.0, 더 크게 일렁임 | 더 크게 덜컹 | `RECRUIT_OPEN_HERO` 흔들림 + 주황 섬광 0.8 + `REWARD_OVERLAY_OPEN`·`RECRUIT_STAMP`, 0.62초 뒤 폭발 | 폭발 때 한 번 더 흔들림, 폭발 섬광도 연주황, 입자 ×3, `RECRUIT_SHIMMER`, 팡파르 |
+| 60~69 회색 | 흰빛 → 회색, 방사광 최대 0.4 | 고요함 | 기본(0.38초 뒤 폭발) | 입자 ×1, 오케스트라 팡파르 |
+| 70~79 초록 | 흰빛 → 초록, 0.55 | 고요함 | 기본 | 입자 ×1.2, 오케스트라 팡파르 |
+| 80~84 파랑 | 흰빛 → 파랑, 0.7 | 고요함 | 기본 | 입자 ×1.4, 오케스트라 팡파르 |
+| 85~90 보라 | 흰빛 → 보라, 0.85, 빛이 숨 쉬듯 일렁이고 살짝 흔들림 | 주기적으로 덜컹 | `RECRUIT_OPEN_RARE` 흔들림 + 보라 섬광 0.45, 0.42초 뒤 폭발 | 폭발 섬광도 연보라, 입자 ×2, 오케스트라 팡파르 |
+| 영웅(향후) 주황 | 흰빛 → 주황, 1.0, 더 크게 일렁임 | 더 크게 덜컹 | `RECRUIT_OPEN_HERO` 흔들림 + 주황 섬광 0.8, 0.62초 뒤 폭발 | 폭발 때 한 번 더 흔들림, 폭발 섬광도 연주황, 입자 ×3, 오케스트라 팡파르 |
 
 그림 17종(`recruit-*`: 봉투 몸통·찢김 띠·찢긴 단면·말린 조각·밀랍 봉인과 광택, 계약서·초상 틀·초상 배경·등급 리본·도장·서명, 손 안내·종이 조각·방사광·새는 빛·속도선)은 `SourceAssets/redesign/ui-parts-v1/assets/recruit/src/render_recruit.py`로 Codex CLI 1회 호출해 Blue Sky 팔레트로 만들고 D3vBO 그룹에 등록했다(`Docs/Assets/HomeBlueSoftVolumeAssets.json`). 시설 화면의 기존 `ScoutRevealOverlay`는 더 이상 열리지 않는다. 엔터티는 `FacilityManagementUI.ui`에 남아 있어 그 화면을 정리할 때 지운다. 회귀: `tools/msw/tests/ui/recruit_reveal_regression.py`.
 
@@ -1272,6 +1314,8 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 모바일 버튼의 유효 터치 영역은 조상 UI 스케일까지 반영해 최소 88×88이다. 작은 아이콘은 원래 크기로 유지하고 투명·RaycastTarget=true인 `TouchArea` 자식으로 입력 범위만 확장한다. 기능 없는 장식 및 미사용 수동 가방 DismissOutside에는 ButtonComponent를 두지 않는다.
 
 정비 성장 선택은 두 열·104 간격으로 배치하고, 교관의 여섯 대원 선택은 세 열·두 행으로 배치한다. 교관 페이지 화살표는 대원 행의 좌우에 놓고 배정/해제 터치 영역을 하단 내비게이션과 분리한다. 운영자 표는 헤더와 검색 행을 분리하고 88 높이의 다섯 행을 104 간격으로 표시한다. 런타임 표 배치와 저작 배치를 동일하게 유지한다. 운영 확인 팝업은 저작·런타임 모두 작업 화면 위에 놓는다.
+
+운영자 계정 표와 계정 개요의 상태 셀은 MSW 현재 유저 관측에 따라 `접속 중`·`미접속`·`접속 미확인`을 표시한다. 현재 표시된 다섯 행은 처음 표시하거나 표시 구간을 바꿀 때 조회하며, 응답 후 약 30초마다 다시 조회한다. 대기 상한 8초와 클라이언트 전송 여유 2초가 지나면 기존 접속 표시를 미확인으로 바꾼다. 조회 실패·서버 응답 누락을 미접속으로 단정하지 않는다. 접속 갱신은 DB 재검색·필터·정렬·페이지 위치·검토 승인에 영향을 주지 않고 화면 이탈이나 조회 권한 상실 시 중단한다. 상태 문구는 `LocaleOperationsData`의 `ui.p2.admin2.account_presenter.presence_online/presence_offline/presence_unconfirmed`를 사용한다.
 
 계정 초기화(`OperatorAccountResetUILogic`, `OperationsAdminUI/PageHost/ResetPage`)는 상단 분류 메뉴와 겹치지 않는 본문 영역에 대상 프로필 코드·사유·영역 선택을 배치하고, 코드 재입력과 네 작업 버튼을 하단에 고정한다. 백업 후 초기화·진행 상태 확인·실행 전 취소는 숨기지 않고 선행 조건이 없으면 회색 비활성으로 표시한다. 서버 검토 전에는 위험 없음으로 단정하지 않고 먼저 영향을 확인하라는 안내를 표시한다. 영역 선택은 전용 버튼 스킨을 유지해 9분할 테두리가 깨지지 않게 한다.
 

@@ -209,6 +209,10 @@ script GeneralMailLogic extends Logic
 			return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID" }
 		end
 		paidAmount = paidAmount or 0
+		local energyAmount = attachment ~= nil and attachment.energy or 0
+		if not _CoreSchemaLogic:IsRequestInteger(energyAmount) or energyAmount < 0 or (energyAmount > 0 and not operatorIssued) then
+			return {ok=false,code="MAIL_ATTACHMENT_ITEM_INVALID"}
+		end
 		local badEquipment = _MailCatalogLogic:FindInvalidEquipmentAttachment(attachment)
 		if badEquipment ~= "" then
 			log_warning("DE-MAIL ATTACHMENT_REJECTED operation=" .. operationId .. " entry=" .. badEquipment)
@@ -219,6 +223,13 @@ script GeneralMailLogic extends Logic
 		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if resources == nil then return { ok = false, code = "RESOURCE_DOMAIN_MISSING" } end
+		if energyAmount > 0 then
+			local current = resources:GetData().energy
+			if type(current) ~= "table" or not _CoreSchemaLogic:IsRequestInteger(current.current)
+				or not _CoreSchemaLogic:IsFiniteInteger(current.current + energyAmount,0,9007199254740991) then
+				return {ok=false,code="MAIL_ATTACHMENT_ITEM_INVALID"}
+			end
+		end
 		local items = _ResourceLedgerDomainLogic:ReadAttachmentItems(attachment)
 		if paidAmount > 0 and not operatorIssued then
 			items[_DimensionCrystalSplitLogic.WalletKey] = (items[_DimensionCrystalSplitLogic.WalletKey] or 0) + paidAmount
@@ -234,6 +245,11 @@ script GeneralMailLogic extends Logic
 			end
 		end
 		local evidence=resources:CreateWorkingCopy()
+		if energyAmount > 0 then
+			-- The existing mail claim transaction is the once-only guard for this operator energy grant.
+			evidence.energy.current += energyAmount
+			items.energy = energyAmount
+		end
 		if paidAmount > 0 and operatorIssued then
 			-- The claim transaction (mail.claimed + this Resources write) is the once-only guard.
 			local paidGrant = _DimensionCrystalSplitLogic:GrantPaid(evidence, paidAmount)

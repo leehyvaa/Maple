@@ -212,6 +212,21 @@ script MiniGameTestUILogic extends Logic
 			table.insert(self.SavedVisibility, { entity = child, enabled = child.Enable })
 			child.Enable = child.Name == "Forest" or child.Name == "Shade" or child.Name == "MiniGamePopup"
 		end
+		local scene = view.ActivityRoot:GetChildByName("Forest")
+		if isvalid(scene) then
+			for _, variant in ipairs(scene.Children:ToTable()) do
+				table.insert(self.SavedVisibility, { entity = variant, enabled = variant.Enable })
+				local ground = variant:GetChildByName("Ground")
+				if isvalid(ground) then
+					local position = ground.UITransformComponent.anchoredPosition
+					table.insert(self.SavedVisibility, { entity = ground, enabled = ground.Enable,
+						position = Vector2(position.x, position.y) })
+				end
+			end
+		end
+		local ore = view.ActivityRoot:GetChildByName("Ore1")
+		_ManualExplorationMapPresenterLogic:PrepareActivityLandscape(view.ActivityRoot,
+			self.Preview.theme or self.Theme, ore.UITransformComponent.anchoredPosition.y)
 			self.IsRunning = true
 			_ManualExplorationMiniGameControllerLogic:SetPracticeCompletionHandler(function(score)
 				self:Complete(score)
@@ -256,7 +271,10 @@ script MiniGameTestUILogic extends Logic
 		if not self.IsRunning then return end
 		_ManualExplorationUILogic:ResetSession()
 		for _, entry in ipairs(self.SavedVisibility or {}) do
-			if isvalid(entry.entity) then entry.entity.Enable = entry.enabled end
+			if isvalid(entry.entity) then
+				entry.entity.Enable = entry.enabled
+				if entry.position ~= nil then entry.entity.UITransformComponent.anchoredPosition = entry.position end
+			end
 		end
 		local controls = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls")
 		if isvalid(controls) then controls.Enable = false end

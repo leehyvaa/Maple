@@ -611,6 +611,13 @@ script OperatorOperationLogic extends Logic
 				copy.locked = false
 				inventoryData.items[change.id] = copy
 				touchedInventory = true
+			elseif change.kind == "ENERGY" then
+				if type(resourceData.energy) ~= "table" or not _CoreSchemaLogic:IsRequestInteger(resourceData.energy.current)
+					or not _CoreSchemaLogic:IsFiniteInteger(resourceData.energy.current + (change.quantity or 0),0,9007199254740991) then
+					return {ok=false,code="ASSET_NOT_FOUND"}
+				end
+				resourceData.energy.current = resourceData.energy.current + (change.quantity or 0)
+				touchedResources = true
 			elseif change.kind == "GOLD" then
 				resourceData.gold = (resourceData.gold or 0) + (change.quantity or 0)
 				touchedResources = true

@@ -7,6 +7,24 @@ sys.path.insert(0,str(ROOT/'tools/msw'))
 from mlua_test_harness import create_harness
 
 class SlicedButtonPresentationRegression(unittest.TestCase):
+    def test_nested_controls_restore_children_before_parent_compensation(self):
+        self.h.lua.execute('''
+          local parent=makeButton();parent.Id='parent'
+          local child=parent.child
+          child.Id='nested';child.Parent=parent;child.ButtonComponent={}
+          child.SpriteGUIRendererComponent={Type=1,ImageRUID=parent.SpriteGUIRendererComponent.ImageRUID}
+          child.Children={ToTable=function()return{}end}
+          function child:GetChildByName()return nil end
+          for i=1,30 do
+            policy:NormalizeEntity(parent);policy:NormalizeEntity(child)
+            policy:RestoreEntity(parent)
+            assert(child.UITransformComponent.UIScale.x==1,'nested scale leaked on pass '..i)
+            assert(child.UITransformComponent.anchoredPosition.x==32,'nested offset leaked')
+            assert(child.UITransformComponent.RectSize.x==24,'nested width leaked')
+            assert(next(policy.States)==nil)
+          end
+        ''')
+
     def test_outgoing_fade_keeps_font_and_geometry_until_retention_is_released(self):
         self.h.lua.execute('''
           local root={Id='dispatch'}

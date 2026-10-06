@@ -67,7 +67,7 @@ The three characters created by account bootstrap remain intact. The tutorial re
 | 노드 A | 이동 차단 또는 A → A | 통과 흔적 추가 없음 | 기존 상태 |
 | 흔적 미관측/관측 | 새 흔적 발견 또는 해석 등급 상승 | 관측별 ID 보존·발급 후 노드의 공개 관측을 묶은 로그 1건 저장 | 최신 관측과 과거 기록 |
 | 관측된 흔적 | 현재 노드 연결 구간의 자기 흔적 제거 / 별도 전체 제거 이벤트 / 공용 틱 만료 | 원본 수명에 따라 공개 표식 제외; 파생 흔적 정보 동기화. 독립 근접 감지와 과거 로그 보존 | 남은 관측만 표시 |
-| 지도 표시 | 관측 목록 갱신 | 같은 방향 간선 띠 하나를 노드 영역 밖에만 표시. 짧은 구간·노드와 겹치는 위치·공개 간선이 없는 흔적의 그림은 생략하고 기록 보존. 툴팁에는 모든 설명. 빈 목록도 기존 표식을 해제 | 현재 표식 |
+| 지도 표시 | 관측 목록 갱신 | 같은 방향 간선 띠 하나를 간선 바로 옆 20 단위에 보폭 30으로 표시하고 반투명 받침을 뒤에 배치. 노드 경계를 뺀 빈 구간을 채우며 공간이 없거나 공개 간선이 없는 흔적은 그림을 생략하고 기록 보존. 툴팁에는 모든 설명. 빈 목록도 기존 표식과 받침을 함께 숨김 | 현재 표식 |
 | 툴팁 표시 | 포인터 이탈 | 0.18초 뒤 숨김 예약, 그 전에 툴팁 진입하면 취소·내부 스크롤 허용 | 표시 유지 또는 숨김 |
 
 ## Manual Immediate Reward Summary
@@ -141,6 +141,15 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | SKILL_SHOWCASE | 반복/자동 순회 | 5초 간격 현재 스킬/다음 스킬 재생 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
+
+## Maker Background Showcase
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| PRODUCT_HOME | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
+| BACKGROUND_SHOWCASE | 배경 5종 또는 광맥·이벤트 선택 | 공용 배경·발판 구성 적용, 광맥 3개 또는 이벤트 예시 표시 | BACKGROUND_SHOWCASE |
+| BACKGROUND_SHOWCASE | 홈 또는 화면 이탈 | ResetSession으로 미리보기 숨김, 저장·보상 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
+| 배포 플레이 | OPEN_BACKGROUND_SHOWCASE | 진입 거부, 홈 버튼 숨김 | 현재 화면 유지 |
 
 ## Maker UI Tour
 
@@ -222,7 +231,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `SUMMONING` | 던전 전역 틱 진행 | 예정 틱 도달 | 같은 제단에서 몬스터 활성화, 섬광, 남아 있는 소대와 기존 조우 처리 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
 | `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 구형 Run은 다른 소대가 교전 중이면 거절. 신규 `SHARED_INCREMENTAL_V1`은 빈 슬롯을 확인하고 기존 노드 전투·조우는 덮어쓰지 않음 | 수동 플레이어는 `pendingSharedBoss`·`preparedCombat`으로 배치 대기하며 아직 참가하지 않는다. 자동/NPC는 `TryJoin`으로 합류한다. 구형 Run은 `pendingNodeBattle`을 만든다. 드롭은 `HIDDEN`과 `BASE`를 함께 남긴다 | 수동 플레이어 `PREPARING`, 자동/NPC `ENGAGED` |
-| `PREPARING` | `START_COMBAT` | 최종 세 칸·보스 생존·현재 슬롯 여유 검증 | 현재 스냅샷으로 참가하고 확정 배치를 적용한다. 보스 및 기존 탐험대 HP·위치·RNG는 유지하며 현재 시점의 LIVE 재생을 시작한다 | `ENGAGED` |
+| `PREPARING` | `START_COMBAT` | 최종 세 칸·보스 생존·현재 슬롯 여유 검증 | 현재 스냅샷으로 참가하고 확정 배치를 적용하며 같은 Run의 `lastPlacementByCharacterId`에 기억한다. 다음 준비의 분리 미리보기에 자동 복원한다. 보스 및 기존 탐험대 HP·위치·RNG는 유지하며 현재 시점의 LIVE 재생을 시작한다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
 | `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
@@ -344,12 +353,12 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `WAIT` | 끌기 중 | 없음 | 오른쪽으로 끌면 찢고 왼쪽으로 끌면 다시 닫힌다. 빛은 열린 정도만큼 세고(다 닫으면 꺼짐), 좁을 때 흰빛에서 넓어질수록 구간색으로 바뀐다. 8% 눈금을 넘을 때마다(양방향) 종이 틱 | `WAIT` |
 | `WAIT` | 끌기 후 손 뗌 | 진행도 ≥ 0.65 | 남은 띠를 자동으로 찢음 | `AUTO` |
 | `WAIT` | 끌기 후 손 뗌 | 진행도 < 0.65 | 찢긴 만큼(빛도 그만큼) 유지, 다음 끌기가 이어서 찢거나 닫음 | `WAIT` |
-| `WAIT`·`AUTO` | 진행도 1 | 없음 | `RECRUIT_TEAR_DONE`, 종이 조각, 손 안내 숨김. 보라(85~90) 이상은 연출 루트 흔들림(`RECRUIT_OPEN_RARE`, 영웅 `RECRUIT_OPEN_HERO`)·구간색 섬광·추가 효과음 | `OPENED` |
-| `OPENED` | 0.38초(보라 0.42초, 영웅 0.62초) 경과 | 없음 | 섬광·방사광·입자(구간이 높을수록 많음), `RECRUIT_BURST`, 보라 이상 `RECRUIT_SHIMMER`, 박동 중지. 영웅은 한 번 더 흔들림 | `BURST` |
-| `ENTER`·`WAIT`·`AUTO`·`OPENED` | 건너뛰기·뒤로 가기 | 없음 | 폭발만 재생, 서명·도장 소리 생략 | `BURST` → `SETTLED` |
-| `BURST` | 0.12초 경과 | 없음 | 계약 단계 시작 | `REVEAL` |
-| `REVEAL` | 2.25초 경과, 또는 막·확인·뒤로 가기 | 없음 | 계약서·서명·도장·별·그래프 최종값 | `SETTLED` |
-| `SETTLED` | 막·확인·뒤로 가기 | 없음 | 0.22초 페이드 | `CLOSING` → 닫힘 콜백 1회 → 다음 대기열 |
+| `WAIT`·`AUTO` | 진행도 1 | 없음 | `RECRUIT_TEAR_DONE`, 종이 조각, 손 안내 숨김. 보라(85~90) 이상은 연출 루트 흔들림(`RECRUIT_OPEN_RARE`, 영웅 `RECRUIT_OPEN_HERO`)·구간색 섬광(추가 소리 없음) | `OPENED` |
+| `OPENED` | 0.38초(보라 0.42초, 영웅 0.62초) 경과 | 없음 | 섬광·방사광·입자(구간이 높을수록 많음), 박동·남은 영입 효과음 중지. 영웅은 한 번 더 흔들림 | `BURST` |
+| `ENTER`·`WAIT`·`AUTO`·`OPENED` | 건너뛰기·뒤로 가기 | 없음 | 폭발 뒤 정착 카드 표시, 오케스트라 팡파르 1회 | `BURST` → `SETTLED` |
+| `BURST` | 0.12초 경과 | 없음 | 계약 단계 시작. 카드 첫 표시(t>0)에 `RECRUIT_BURST` 오케스트라 팡파르 1회 | `REVEAL` |
+| `REVEAL` | 2.25초 경과, 또는 막·확인·뒤로 가기 | 없음 | 계약서·서명·도장·별·그래프 최종값. 추가 효과음 없음, 진행 중 팡파르는 계속 재생 | `SETTLED` |
+| `SETTLED` | 막·확인·뒤로 가기 | 없음 | 0.22초 페이드, 닫힐 때 영입 소리 정지 | `CLOSING` → 닫힘 콜백 1회 → 다음 대기열 |
 
 늦게 끝난 아바타 미리 불러오기는 연출 번호가 다르면 버린다. 실패해도 연출은 정착까지 진행한다. 닫힘 콜백 오류는 `log_error`로 남기고 대기열을 계속 처리한다. 건너뛰기 처리 도중 끼어든 프레임이나 뒤로 가기가 먼저 정착·닫기를 시작했으면 건너뛰기는 그 상태를 되감지 않고, 정착은 한 번만 일어난다.
 
@@ -398,10 +407,10 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
 | 결산 ACK 대기 | 5초 타임아웃 | 같은 요청 ID 대기 중 | 버튼 재활성화, 늦은 응답을 위해 ID 유지. 재시도 시 새 ID로 교체 | 재시도 가능 |
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 재시도 전의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
-| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비운 뒤 명시된 `returnAction`으로 Navigate. League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
-| `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
-| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9위 / 10~12위 | 승격·잔류·강등 결과 확정 (BRONZE 10~12위는 잔류) | `COMPLETE` |
-| `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
+| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비우고 시즌 보상 창 → 시즌 종료면 등급 변동 카드를 확인받은 뒤 명시된 `returnAction`으로 Navigate. 결산 화면은 확인 버튼만 잠근 채 남겨 두고 다음 route의 화면 전환이 덮으며 닫는다(먼저 닫으면 성장 큐 로딩 동안 빈 화면이 보였다). League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가, 자동 탐험은 `SHOW_AUTO_SETTLEMENT`가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | `PLAYOFF_ENABLED=1`이고 최종 순위 3~8위, 승격 경로 있는 등급 (현재 `PLAYOFF_ENABLED=0`이라 발생하지 않음) | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 3~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류, DIAMOND 1~2위는 잔류) | `COMPLETE` |
+| `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 (스위치를 끄기 전에 진입한 시즌도 이 규칙으로 끝냄) | `COMPLETE` |
 | `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 활성 pendingSettlement 없음 | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
 | 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |

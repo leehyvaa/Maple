@@ -77,6 +77,8 @@ function classify(entity, sprite) {
   // Gauge value semantics and tiled artwork require separate migrations.
   if (sprite.Type === 3 || sprite.Type === 2) return "fill-or-tile";
   if (/\/(Icon|ItemIcon|EquipmentIcon|Preview|IconBox)$/.test(entity.path)) return "image";
+  // Fixed combat-inspection controls must never be converted back to nine-slicing.
+  if (/^\/ui\/ExpeditionPresentationUI\/.*\/Inspection\/(Boss|Selected)\/(Action|StatsNext|Page)$/.test(entity.path)) return "fixed-art";
   // Preserve nine-slicing; the runtime presenter protects small controls from
   // compressing the center between the asset's top/bottom borders.
   if (slicedButtons.has(sprite.ImageRUID.DataId)) return "surface";

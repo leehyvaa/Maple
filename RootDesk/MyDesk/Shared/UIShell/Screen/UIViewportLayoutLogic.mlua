@@ -4,6 +4,9 @@ script UIViewportLayoutLogic extends Logic
 	property Entity Background = "54d7b609-ccf4-4cda-9be6-66d9e2738c96"
 	property Entity HomeWindow = "7314a833-fa56-4d8e-8acd-91bf15e0206d"
 	property Entity HomeHeader = "1ea7b326-1632-46e4-b93e-992f99be1d0b"
+	-- Product-home top bar depth in design units. The published client draws its own friends/menu buttons at
+	-- 30..110 from the screen top (MakerSystemOverlayUI mirrors them); 126 keeps them inside the bar.
+	property number HomeHeaderHeight = 126
 	property Entity LoadingRoot = "71f1f088-dd64-425d-a369-52af880f12a9"
 	property Entity LoadingBackdrop = "927a266c-a821-4d2e-a433-f689d232374c"
 	property Entity LoadingArtwork = "b71717f2-be97-4835-bcdc-f37033bc8b87"
@@ -180,7 +183,7 @@ script UIViewportLayoutLogic extends Logic
 		transform.UIScale = Vector3(scale, scale, 1)
 		if isvalid(self.HomeHeader) then
 			local header = self.HomeHeader.UITransformComponent
-			local bottom = 540 - 102
+			local bottom = 540 - self.HomeHeaderHeight
 			local top = math.max(540, upper.y / scale) + 32
 			header.AlignmentOption = AlignmentType.Center
 			header.AnchorsMin = Vector2(0.5, 0.5)

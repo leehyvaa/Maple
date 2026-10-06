@@ -250,7 +250,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ResourceRows(table summary)
-		-- Projects a resource summary into the fixed wallet rows.
+		-- Shows every stored wallet balance and energy; reclaim still reads fresh server data at commit.
 		local rows = {}
 		local resources = type(summary.resources) == "table" and summary.resources or summary
 		local wallet = type(resources.wallet) == "table" and resources.wallet or {}
@@ -259,8 +259,15 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		local crystalPaid = math.min(crystalTotal, math.max(0, tonumber(resources.paidDimensionCrystal) or 0))
 		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_crystal"), id = "dimension_crystal", kind = "WALLET", quantity = wallet.dimension_crystal,
 			paid = crystalPaid, free = crystalTotal - crystalPaid })
-		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_token"), id = "expedition_token", kind = "WALLET", quantity = wallet.expedition_token })
-		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_fragment"), id = "dimension_crystal_fragment", kind = "WALLET", quantity = wallet.dimension_crystal_fragment })
+		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.workspace.asset_energy"), id = "energy", kind = "ENERGY", quantity = resources.energyStored })
+		local ids = {}
+		for id, amount in pairs(wallet) do
+			if id ~= "schemaVersion" and id ~= "dimension_crystal" and type(amount) == "number" then table.insert(ids,id) end
+		end
+		table.sort(ids)
+		for _, id in ipairs(ids) do
+			table.insert(rows, {name=_OperatorOperationPresenterLogic:AssetName(id),id=id,kind="WALLET",quantity=wallet[id]})
+		end
 		return rows
 	end
 
@@ -280,7 +287,8 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		elseif pageId == "ACCOUNT_RESOURCES" then
 			local kind = cell(body.kind)
 			if kind == "GOLD" then kind = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_gold")
-			elseif kind == "WALLET" then kind = self:W("wallet") end
+			elseif kind == "WALLET" then kind = self:W("wallet")
+			elseif kind == "ENERGY" then kind = self:W("asset_energy") end
 			cells[2] = cell(body.name)
 			cells[3] = cell(body.quantity)
 			cells[8] = kind
@@ -302,8 +310,8 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 			cells[8] = cell(body.effectState or body.equipped)
 		elseif pageId == "ACCOUNT_STACKABLES" then
 			cells[1] = cell(body.templateId or row.id)
-			cells[2] = cell(body.displayName or body.name or body.templateId)
-			cells[3] = cell(body.quantity or body.count)
+			cells[2] = cell(body.displayName or body.name or _OperatorOperationPresenterLogic:AssetName(cells[1]))
+			cells[3] = cell(body.quantity or body.count or (type(row.value) == "number" and row.value or nil))
 			cells[8] = cell(body.kind)
 		elseif pageId == "EVENTS" then
 			cells[1] = cell(body.eventId)

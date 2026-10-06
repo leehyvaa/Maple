@@ -1,11 +1,12 @@
 -- Maker server_main; detached fixtures only. Wait for TEST_CONTENT_PASS in normal logs.
 local rules = _DungeonExplorationRulesLogic
-assert(rules:ShouldTriggerInvasion(93, 8, false, 100), 'INVASION_ELIGIBLE')
+-- Launch data sets INVASION_CHANCE_BP=0, so no run is eligible even when the caller asks for 100.
+assert(not rules:ShouldTriggerInvasion(93, 8, false, 100), 'INVASION_DISABLED')
 assert(not rules:ShouldTriggerInvasion(93, 7, false, 100), 'INVASION_EARLY')
 assert(not rules:ShouldTriggerInvasion(1, 20, false, 100), 'INVASION_INELIGIBLE')
 assert(not rules:ShouldTriggerInvasion(93, 8, true, 100), 'INVASION_ONCE')
 local run = { seed=93, dungeonId='DUN_LOW_FOREST', elapsedTicks=8, state='ACTIVE', parties={},
- environment={}, nodeStates={}, graph={nodeOrder={'NW','NE','SW','SE','C'}, adjacency={}},
+ environment={testForceInvasion=true}, nodeStates={}, graph={nodeOrder={'NW','NE','SW','SE','C'}, adjacency={}},
  frozenNodeLayout={ NW={x=0,y=0},NE={x=4,y=0},SW={x=0,y=4},SE={x=4,y=4},C={x=2,y=2} } }
 _DimensionalInvasionDomainLogic:Advance(run)
 assert(run.environment.invasionStartNodeId=='NE', 'INVASION_CORNER')

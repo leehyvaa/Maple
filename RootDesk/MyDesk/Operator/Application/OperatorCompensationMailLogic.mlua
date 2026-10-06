@@ -284,7 +284,7 @@ script OperatorCompensationMailLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PreviewForProfile(string operatorUserId, table request)
-		-- Freezes the template that the operator is reviewing. A later template edit does not replace it.
+		-- Freezes registered asset quantities or a legacy template; later edits cannot replace the reviewed reward.
 		local authority = self:RequireMailAuthority(operatorUserId)
 		if not authority.ok then return authority end
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "GENERAL_MAIL_DISABLED" } end
@@ -293,7 +293,14 @@ script OperatorCompensationMailLogic extends Logic
 		if not resolved.ok then return resolved end
 		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
 		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
-		local snapshot = self:SnapshotTemplate(request.templateId or "")
+		local snapshot = nil
+		if request.assets ~= nil then
+			local built = _OperatorAccountFieldCatalogLogic:MailAttachment(request.assets)
+			if not built.ok then return built end
+			snapshot = {ok=true,payload={title="mail.operator.custom.title",message=reason,sender="mail.operator.sender",
+				attachmentJson=_HttpService:JSONEncode(built.attachment),retentionDays=self:GetPolicy().OPS_MAIL_RETENTION_DAYS,
+				sourceTemplateId="OPERATOR_CUSTOM"}}
+		else snapshot = self:SnapshotTemplate(request.templateId or "") end
 		if not snapshot.ok then return snapshot end
 		-- The operator's paid/free checkbox is required whenever the template pays dimension crystals.
 		local graded = self:ApplyCrystalGrade(snapshot.payload.attachmentJson, tostring(request.crystalGrade or ""), true)
@@ -306,7 +313,7 @@ script OperatorCompensationMailLogic extends Logic
 		payload.caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80)
 		local stored = self.Previews
 		stored[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
-			templateId = request.templateId, payload = payload, deliveryId = deliveryId,
+			 templateId = request.templateId, payload = payload, deliveryId = deliveryId,
 			expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
 		self.Previews = stored
 		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
@@ -347,4 +354,3 @@ script OperatorCompensationMailLogic extends Logic
 		return described
 	end
 end
-

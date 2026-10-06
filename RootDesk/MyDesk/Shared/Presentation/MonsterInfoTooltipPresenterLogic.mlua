@@ -150,7 +150,9 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		local preview = self.SkillReferenceDescriptions[rule.id or rule.skillId or ""]
 		local body = preview ~= nil and preview.description or (rule.description or "")
 		-- Cooldown is a separate spec line; remove older embedded prose without removing effect durations.
-		body = string.gsub(body,"재사용%s+%d+%.?%d*초[,%.]?%s*","")
+		if (rule.previewCooldownPattern or "") ~= "" then
+			body = string.gsub(body,rule.previewCooldownPattern .. "[,%.]?%s*","")
+		end
 		body = string.gsub(body,"%s+$","")
 		body = string.gsub(body,",$",".")
 		local cooldown = preview ~= nil and (preview.cooldownSec or 0)

@@ -619,6 +619,7 @@ for (const leftover of [
   if (b.find(leftover)) b.remove(leftover);
 }
 
+require('./patch_home_league_tier_badges.cjs').patchLeagueTierBadges(b);
 b.write("ui/HeadquartersUI.ui", {
   lint: true,
   strict: true,

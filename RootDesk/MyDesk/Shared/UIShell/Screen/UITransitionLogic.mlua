@@ -234,6 +234,9 @@ script UITransitionLogic extends Logic
 			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
 		end
 		if self.LocalMotionRoot == outgoing then
+			-- No outgoing screen remains when the route reuses its owner. Let the final layout
+			-- restore sliced coordinates before measuring, even on repeated/history refresh routes.
+			_UIScreenStateLogic.TransitionRetainedRoot = nil
 			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			self:Finish()
 			return

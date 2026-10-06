@@ -130,6 +130,19 @@ script PresentationCopyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string MailText(table mail, string field)
+		-- Resolve fixed custom-operator mail labels on the reader's client, including older frozen mail records.
+		local value = mail ~= nil and tostring(mail[field] or "") or ""
+		local keys = { title = "mail.operator.custom.title", sender = "mail.operator.sender" }
+		local key = keys[field]
+		if key ~= nil and mail ~= nil and ((mail.templateId or mail.sourceTemplateId) == "OPERATOR_CUSTOM"
+			or (mail.templateId == nil and mail.sourceTemplateId == nil and value == key)) then
+			return self:Text(key)
+		end
+		return value
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearCache()
 		-- Call after a runtime locale change so the next render resolves the new language.
 		self.CachedTextByKey = {}

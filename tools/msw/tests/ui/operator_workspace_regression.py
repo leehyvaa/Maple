@@ -381,7 +381,9 @@ class OperatorWorkspaceTests(unittest.TestCase):
 
     def test_resources_and_catalogs_keep_their_fourth_row(self):
         self.h.lua.execute(r'''
-            install(1, "normal"); workspace:OpenAccount("PROFILE01"); deliver_detail()
+            install(1, "normal")
+            db.PROFILE01.resources.wallet={dimension_crystal=10,expedition_token=20,dimension_crystal_fragment=30}
+            workspace:OpenAccount("PROFILE01"); deliver_detail()
             workspace:SelectSection(1); deliver_detail()
             local lists, details = listCalls, detailCalls
             assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row4").Enable)
