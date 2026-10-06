@@ -529,6 +529,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
             view.RenderSelection=function() end
             view.RenderRival=function() end
             view.RenderTeamList=function() end
+            view.RenderRivalPreview=function() end
             view.PreloadPortraits=function() end
             view.SetState=function(self,state) self.State=state end
             view.ClearSelection=function(self) self.Selected={} end

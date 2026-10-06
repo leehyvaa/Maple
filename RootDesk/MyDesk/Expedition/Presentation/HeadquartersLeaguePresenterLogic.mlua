@@ -229,12 +229,13 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildSummary(table league)
-		-- Builds the panel header line describing the tier, round progress, and the player's rank.
+		-- Builds the panel title "원정대 리그 (브론즈)" followed by the round progress in a muted tone.
+		-- The player's rank is not repeated here; the highlighted row in the table already shows it.
 		if league == nil or league.hasSeason ~= true then
 			return _PresentationCopyCatalogLogic:Text("ui.league.002")
 		end
-		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", league.tierId or "",
-			tostring(league.tierId or ""))
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier_short", league.tierId or "",
+			_PresentationCopyCatalogLogic:ContentText("league_tier", league.tierId or "", tostring(league.tierId or "")))
 		local phaseKey = league.phase == "PLAYOFF" and "ui.league.004" or "ui.league.003"
 		local roundLabel = tostring(math.min(league.currentRound or 1, league.totalRounds or 0))
 			.. "/" .. tostring(league.totalRounds or 0)
@@ -242,11 +243,9 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			roundLabel = tostring(league.playoff.currentMatch or 1)
 				.. "/" .. tostring(league.playoff.totalMatches or 0)
 		end
-		return _PresentationCopyCatalogLogic:Text("ui.league.005") .. " · " .. tierName
-			.. " · " .. _PresentationCopyCatalogLogic:Text(phaseKey) .. " " .. roundLabel
-			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.006")
-			.. " " .. tostring(league.playerRank or 0)
-			.. _PresentationCopyCatalogLogic:Text("ui.league.035")
+		local title = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.summary_title"), "{tier}",
+			(string.gsub(tierName, "%%", "%%%%"))))
+		return title .. "   <color=#A9BCD8>" .. _PresentationCopyCatalogLogic:Text(phaseKey) .. " " .. roundLabel .. "</color>"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -266,12 +265,13 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureRows()
-		-- Preserve the authored column rectangles and 54-unit row pitch when cloning the pool.
+		-- Preserve the authored column rectangles and 52-unit row pitch when cloning the pool.
 		-- Existing rows belong to the viewport layout; data refresh must not reset their geometry.
 		local panel = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel")
 		if not isvalid(panel) then return end
 		local created = 0
-		for _, suffix in ipairs({"", "Emblem", "Name", "Played", "Points", "Score"}) do
+		local zones = {}
+		for _, suffix in ipairs({"Zone", "", "Emblem", "Name", "Played", "Points", "Score"}) do
 			local template = panel:GetChildByName("Row" .. suffix .. "Template", false)
 			if not isvalid(template) then
 				log_error("DE-LEAGUE HOME_TEMPLATE_MISSING suffix=" .. suffix)
@@ -283,12 +283,17 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				if not isvalid(row) then
 					row = template:Clone(name)
 					local origin = template.UITransformComponent.anchoredPosition
-					row.UITransformComponent.anchoredPosition = Vector2(origin.x, origin.y - (index - 1) * 54)
-					row.Enable = true
+					row.UITransformComponent.anchoredPosition = Vector2(origin.x, origin.y - (index - 1) * 52)
+					row.Enable = suffix ~= "Zone"
 					created += 1
+					if suffix == "Zone" then table.insert(zones, row) end
 				end
 			end
 			template.Enable = false
+		end
+		-- The promotion/relegation tint is a backdrop: keep it under every text and highlight cell.
+		for _, zone in ipairs(zones) do
+			_UILogic:SetSiblingIndex(zone.UITransformComponent, 0)
 		end
 		if created > 0 then log("DE-LEAGUE HOME_POOL_READY rows=" .. tostring(self.RowCount) .. " cells=" .. tostring(created)) end
 	end
@@ -315,13 +320,56 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table ResolveZones(table league)
+		-- The tier's season-end cut-offs for the shown table. The playoff race only marks its promotion slots.
+		if league == nil or league.hasSeason ~= true then
+			return nil
+		end
+		local playoff = league.playoff
+		if league.phase == "PLAYOFF" and playoff ~= nil and type(playoff.ranking) == "table" and #playoff.ranking > 0 then
+			return { promoteDirectRank = playoff.promoteSlots or 0, hasRelegation = false }
+		end
+		return { promoteDirectRank = league.promoteDirectRank or 0, playoffFromRank = league.playoffFromRank or 0,
+			playoffToRank = league.playoffToRank or 0, relegateFromRank = league.relegateFromRank or 0,
+			hasRelegation = league.hasRelegation == true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderZoneLegend(table zones)
+		-- Explains the green/red rows under the table; hidden when the tier has neither edge.
+		local legend = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/ZoneLegend")
+		if not isvalid(legend) or legend.TextGUIRendererComponent == nil then
+			return
+		end
+		local text = _LeagueZonePresentationLogic:BuildRuleText(zones, "#7EE08F", "#FF8A80")
+		legend.TextGUIRendererComponent.Text = text
+		legend.Enable = text ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderRows(table league)
 		-- Writes the ranked standings rows into the twelve reserved product-home slots.
 		-- Each row has dedicated columns (Rank, Emblem, Name, Played, Points, Score)
 		-- guaranteeing perfect tabular alignment across all team name lengths and numbers.
-			self:EnsureRows()
-			local rows = self:ResolveDisplayRows(league)
+		-- Promotion rows sit on a green band and relegation rows on a red band (BRONZE has no red,
+		-- DIAMOND no green); the band colours match the settlement standings screen.
+		self:EnsureRows()
+		local rows = self:ResolveDisplayRows(league)
+		local zones = self:ResolveZones(league)
+		self:RenderZoneLegend(zones)
 		for index = 1, self.RowCount do
+			local zoneEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Zone")
+			local zone = rows[index] ~= nil and _LeagueZonePresentationLogic:ResolveZone(rows[index].rank or index, zones) or ""
+			if isvalid(zoneEntity) then
+				zoneEntity.Enable = zone == "PROMOTE" or zone == "RELEGATE" or zone == "PLAYOFF"
+				if zone == "PROMOTE" then
+					zoneEntity.SpriteGUIRendererComponent.Color = Color(0.3, 0.82, 0.45, 0.3)
+				elseif zone == "RELEGATE" then
+					zoneEntity.SpriteGUIRendererComponent.Color = Color(0.95, 0.3, 0.28, 0.3)
+				elseif zone == "PLAYOFF" then
+					zoneEntity.SpriteGUIRendererComponent.Color = Color(0.25, 0.7, 1, 0.24)
+				end
+			end
 			local entity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index))
 			local emblem = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Emblem")
 			local nameEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Name")
@@ -341,7 +389,14 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				-- The selected-row artwork includes its gold rim; tinting would muddy it.
 				entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
 				entity.SpriteGUIRendererComponent.Enable = isPlayer
-				entity.TextGUIRendererComponent.FontColor = textColor
+				-- The rank number repeats the band colour so the cut-off reads even on the player's gold row.
+				local rankColor = textColor
+				if zone == "PROMOTE" then
+					rankColor = Color(0.49, 0.88, 0.56, 1)
+				elseif zone == "RELEGATE" then
+					rankColor = Color(1, 0.54, 0.5, 1)
+				end
+				entity.TextGUIRendererComponent.FontColor = isvalid(nameEntity) and rankColor or textColor
 			end
 			if isvalid(emblem) then
 				emblem.Enable = row ~= nil
@@ -411,6 +466,22 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderTierBadge(table league)
+		-- Shows only the current season's authored tier badge; empty or unknown tiers clear stale artwork.
+		local badge = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/TierBadge")
+		if not isvalid(badge) then return end
+		badge.Enable = false
+		local tierId = league ~= nil and league.hasSeason == true and league.tierId or ""
+		for _, tier in ipairs({"BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND"}) do
+			local icon = badge:GetChildByName(tier)
+			if isvalid(icon) then
+				icon.Enable = tier == tierId
+				if icon.Enable then badge.Enable = true end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderLeague(table contextIn, table league)
 		-- Renders one league snapshot into the panel summary, standings rows, and action buttons.
 		local context = contextIn
@@ -421,6 +492,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if isvalid(context.LeagueSummaryText) then
 			context.LeagueSummaryText.Text = self:BuildSummary(league)
 		end
+		self:RenderTierBadge(league)
 		self:RenderRows(league)
 		self:RenderButtons(context, league)
 		-- Pending league settlement is intentionally passive on HOME. It resumes only after the

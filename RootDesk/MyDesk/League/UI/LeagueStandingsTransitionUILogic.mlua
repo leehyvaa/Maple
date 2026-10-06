@@ -40,6 +40,21 @@ script LeagueStandingsTransitionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	property table ActiveZones = nil
 
+	property integer SettleTimerId = 0
+
+	property any TierCardConfirmEntity = nil
+
+	property any TierCardConfirmHandler = nil
+
+	property any TierCardOnClosed = nil
+
+	property integer TierCardFinishTimerId = 0
+
+	-- Band colours on the light standings surface; the home panel uses brighter tints of the same hues.
+	property string PromoteHex = "#1E9E4E"
+
+	property string RelegateHex = "#D33A33"
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Binds UI entity references on startup.
@@ -85,6 +100,13 @@ script LeagueStandingsTransitionUILogic extends Logic
 				self:OnSeasonRewardConfirmClicked()
 			end)
 		end
+		local cardConfirm = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard/Panel/ConfirmButton")
+		if isvalid(cardConfirm) and self.TierCardConfirmHandler == nil then
+			self.TierCardConfirmEntity = cardConfirm
+			self.TierCardConfirmHandler = cardConfirm:ConnectEvent(ButtonClickEvent, function()
+				self:OnTierChangeConfirmClicked()
+			end)
+		end
 		_LeagueSettlementFlowLogic:RegisterRewardPresenter("STAGE2", function(rewards, onClosed)
 			return self:PresentAfterAck(rewards, onClosed)
 		end)
@@ -122,6 +144,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
 		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
 		self:HideSeasonRewardPopup()
+		self:HideTierChangeCard()
 
 		-- A playoff round replays the playoff table (score gain, then rank shift) on this same screen.
 		local board = settlement.playoffBoard
@@ -133,9 +156,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 			_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, self:BuildBoardRows(board), self.ActiveZones)
 			self:SetRowBadgesVisible(false)
 			self.ScreenRoot.Enable = true
-			_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(self.ActiveZones, function()
-				self:OnAnimationFinished()
-			end)
+			self:PlayAnimationWhenSettled(self.ActiveZones)
 			log("DE-LEAGUE PLAYOFF_BOARD_ROUND match=" .. tostring(board.matchIndex) .. "/" .. tostring(board.totalMatches)
 				.. " finished=" .. tostring(board.finished) .. " promoted=" .. tostring(board.promoted))
 			return
@@ -147,10 +168,74 @@ script LeagueStandingsTransitionUILogic extends Logic
 		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, settlement.transitionRows, settlement.standingsTransition)
 		self:SetRowBadgesVisible(true)
 		self.ScreenRoot.Enable = true
+		self:PlayAnimationWhenSettled(settlement.standingsTransition)
+	end
 
-		_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(settlement.standingsTransition, function()
+	@ExecSpace("ClientOnly")
+	method void PlayAnimationWhenSettled(table zones)
+		-- The route opens this screen inside the screen swap, so rolling the scores right away spends the count-up
+		-- under a half-faded window. Rows sit at their pre-round values until the swap has settled, then roll. The
+		-- wait is bounded by the transition timeout so a stuck fade can never freeze the board.
+		self:CancelSettleTimer()
+		local tick = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
+		local timeout = _UIPresentationRuleCatalogLogic:GetNumber("UI_TRANSITION_TIMEOUT_SECONDS")
+		if tick <= 0 or _UITransitionStatusLogic:IsIdle() then
+			self:StartAnimation(zones, 0)
+			return
+		end
+		local waited = 0
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.SettleTimerId ~= timerId then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			waited += tick
+			if not _UITransitionStatusLogic:IsIdle() and waited < timeout then
+				return
+			end
+			self:CancelSettleTimer()
+			if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
+				self:StartAnimation(zones, waited)
+			end
+		end, tick)
+		self.SettleTimerId = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartAnimation(table zones, number waited)
+		-- Starts the count-up and rank slide on a settled screen.
+		log("DE-LEAGUE STANDINGS_ANIM_START waited=" .. string.format("%.2f", waited or 0)
+			.. " mode=" .. (self.BoardMode ~= "" and self.BoardMode or "REGULAR"))
+		_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(zones, function()
 			self:OnAnimationFinished()
 		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelSettleTimer()
+		-- Drops a pending animation start (skip, close, or a newer open).
+		if self.SettleTimerId > 0 then
+			_TimerService:ClearTimer(self.SettleTimerId)
+			self.SettleTimerId = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildRegularStatus()
+		-- Footer once the board has settled: a final round states the season verdict in its band colour, any
+		-- other round repeats the tier's cut-offs ("Top 2 promoted · #11 and below relegated").
+		local settlement = self.CachedSettlement
+		local verdict = _LeagueZonePresentationLogic:BuildVerdict(settlement)
+		if verdict ~= nil then
+			return _LeagueZonePresentationLogic:BuildVerdictLine(verdict, self.PromoteHex, self.RelegateHex)
+		end
+		local rule = _LeagueZonePresentationLogic:BuildRuleText(settlement ~= nil and settlement.standingsTransition or nil,
+			self.PromoteHex, self.RelegateHex)
+		if rule ~= "" then
+			return rule
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.league.043")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -241,15 +326,16 @@ script LeagueStandingsTransitionUILogic extends Logic
 	method boolean PresentAfterAck(table rewards, any onClosed)
 		-- Runs what follows a confirmed settlement on this screen: the reward popup for paid season rewards, then
 		-- the playoff table when this settlement just opened the playoff. False means nothing to show.
+		-- A season-final settlement then closes on the tier change card (promoted / stayed / relegated).
 		local continueFlow = function()
-			if not self:EnterPlayoffIntro(onClosed) then
+			if not self:EnterPlayoffIntro(onClosed) and not self:ShowTierChangeCard(onClosed) then
 				onClosed()
 			end
 		end
 		if #(rewards or {}) > 0 and self:ShowSeasonRewardPopup(rewards, continueFlow) then
 			return true
 		end
-		return self:EnterPlayoffIntro(onClosed)
+		return self:EnterPlayoffIntro(onClosed) or self:ShowTierChangeCard(onClosed)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,12 +391,15 @@ script LeagueStandingsTransitionUILogic extends Logic
 			self:ApplyRegularChrome(settlement)
 			if _LeagueStandingsTransitionAnimatorLogic.AnimState == "DONE" then
 				self:SetActionButtonText(self:ResolveConfirmText())
-				self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.043"))
+				self:SetStatusText(self:BuildRegularStatus())
 			else
 				self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
 				self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
 			end
 			self:RenderSeasonRewardStrip(settlement)
+			if self.TierCardOnClosed ~= nil then
+				self:RenderTierChangeCard(_LeagueZonePresentationLogic:BuildVerdict(settlement))
+			end
 		end
 	end
 
@@ -334,15 +423,18 @@ script LeagueStandingsTransitionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Cancels active animator and hides the Stage 2 standings transition screen.
+		self:CancelSettleTimer()
 		_LeagueStandingsTransitionAnimatorLogic:Cancel()
 		-- Torn down before its confirm (another route took the screen): release the flow's back/home lock.
-		if self.PopupOnClosed ~= nil or self.BoardFinish ~= nil then
+		if self.PopupOnClosed ~= nil or self.BoardFinish ~= nil or self.TierCardOnClosed ~= nil then
 			_LeagueSettlementFlowLogic:CancelRewardPresentation()
 		end
 		self.PopupOnClosed = nil
 		self.BoardFinish = nil
+		self.TierCardOnClosed = nil
 		self.BoardMode = ""
 		self:HideSeasonRewardPopup()
+		self:HideTierChangeCard()
 		self:SetDismissEnabled(true)
 		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
 			self.ActionButtonEntity.ButtonComponent.Enable = true
@@ -380,7 +472,16 @@ script LeagueStandingsTransitionUILogic extends Logic
 			return
 		end
 		self:SetActionButtonText(self:ResolveConfirmText())
-		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.043"))
+		self:SetStatusText(self:BuildRegularStatus())
+		local verdict = _LeagueZonePresentationLogic:BuildVerdict(self.CachedSettlement)
+		if verdict ~= nil then
+			local status = self:FindWindowChild("StatusText")
+			if isvalid(status) then
+				_UIMotionLogic:Play(status, "VALUE_PUNCH")
+			end
+			log("DE-LEAGUE SEASON_VERDICT_SHOWN kind=" .. verdict.kind .. " from=" .. verdict.fromTierId
+				.. " to=" .. verdict.toTierId .. " rank=" .. tostring(verdict.rank))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -592,6 +693,141 @@ script LeagueStandingsTransitionUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowTierBadge(Entity column, string tierId)
+		-- Turns on the column's authored badge for one tier and writes its name under it.
+		if not isvalid(column) then
+			return
+		end
+		local badge = column:GetChildByName("Badge")
+		for _, tier in ipairs({ "BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND" }) do
+			local icon = isvalid(badge) and badge:GetChildByName(tier) or nil
+			if isvalid(icon) then
+				icon.Enable = tier == tierId
+			end
+		end
+		self:SetText(column:GetChildByName("Name"), _LeagueZonePresentationLogic:TierName(tierId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RenderTierChangeCard(table verdict)
+		-- Fills the season-end card: old tier ▶ new tier for a promotion (green) or relegation (red), the single
+		-- kept tier for a stay, the final rank, and where the next season starts.
+		local card = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard")
+		local panel = isvalid(card) and card:GetChildByName("Panel") or nil
+		local tiers = isvalid(panel) and panel:GetChildByName("Tiers") or nil
+		if verdict == nil or not isvalid(tiers) then
+			return false
+		end
+		local moved = verdict.kind ~= "STAYED" and verdict.fromTierId ~= verdict.toTierId
+		local hex = ""
+		if verdict.kind == "PROMOTED" then
+			hex = self.PromoteHex
+		elseif verdict.kind == "RELEGATED" then
+			hex = self.RelegateHex
+		end
+		local titleKeys = { PROMOTED = "ui.league.tier_change_promoted", RELEGATED = "ui.league.tier_change_relegated",
+			STAYED = "ui.league.tier_change_stayed" }
+		local header = panel:GetChildByName("Header")
+		self:SetText(isvalid(header) and header:GetChildByName("Title") or nil,
+			_PresentationCopyCatalogLogic:Text(titleKeys[verdict.kind]))
+		local from = tiers:GetChildByName("FromTier")
+		local arrow = tiers:GetChildByName("Arrow")
+		local to = tiers:GetChildByName("ToTier")
+		if not isvalid(from) or not isvalid(arrow) or not isvalid(to) then
+			return false
+		end
+		from.Enable = moved
+		arrow.Enable = moved
+		self:ShowTierBadge(from, verdict.fromTierId)
+		self:ShowTierBadge(to, verdict.toTierId)
+		to.UITransformComponent.anchoredPosition = Vector2(moved and 250 or 0, 0)
+		if moved and arrow.TextGUIRendererComponent ~= nil then
+			arrow.TextGUIRendererComponent.FontColor = verdict.kind == "PROMOTED" and Color(0.12, 0.62, 0.31, 1)
+				or Color(0.83, 0.23, 0.2, 1)
+		end
+		local glow = to:GetChildByName("Glow")
+		if isvalid(glow) then
+			glow.Enable = verdict.kind == "PROMOTED"
+		end
+		self:SetText(panel:GetChildByName("Detail"), _LeagueZonePresentationLogic:FormatCopy("ui.league.tier_change_detail",
+			{ tier = _LeagueZonePresentationLogic:TierName(verdict.fromTierId), rank = verdict.rank }))
+		local nextLine = _LeagueZonePresentationLogic:FormatCopy("ui.league.tier_change_next",
+			{ tier = _LeagueZonePresentationLogic:TierName(verdict.toTierId) })
+		if hex ~= "" then
+			nextLine = "<color=" .. hex .. ">" .. nextLine .. "</color>"
+		end
+		self:SetText(panel:GetChildByName("NextSeason"), nextLine)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowTierChangeCard(any onClosed)
+		-- The last beat of a season-final settlement, after any reward popup: the card pops over the standings, a
+		-- promotion bursts, and the old ▶ new tier columns cascade in. False when this settlement ends no season.
+		local card = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard")
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable or not isvalid(card) then
+			return false
+		end
+		local verdict = _LeagueZonePresentationLogic:BuildVerdict(self.CachedSettlement)
+		if not self:RenderTierChangeCard(verdict) then
+			return false
+		end
+		self.TierCardOnClosed = onClosed
+		if isvalid(self.TierCardConfirmEntity) and self.TierCardConfirmEntity.ButtonComponent ~= nil then
+			self.TierCardConfirmEntity.ButtonComponent.Enable = true
+		end
+		self:SetDismissEnabled(false)
+		card.Enable = true
+		local panel = card:GetChildByName("Panel")
+		if verdict.kind == "PROMOTED" then
+			_UIMotionOverlayPresenterLogic:PresentReward(panel)
+		else
+			_UIMotionLogic:Show(panel, "REWARD_POP")
+		end
+		_UIMotionLogic:Cascade(panel:GetChildByName("Tiers"), { delaySeconds = 0.24, staggerSeconds = 0.16, riseHeightRatio = 0.12 })
+		log("DE-LEAGUE TIER_CHANGE_CARD_OPEN kind=" .. verdict.kind .. " from=" .. verdict.fromTierId
+			.. " to=" .. verdict.toTierId .. " rank=" .. tostring(verdict.rank))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnTierChangeConfirmClicked()
+		-- Plays the card exit once, then hands control back to the settlement flow to finish.
+		local onClosed = self.TierCardOnClosed
+		if onClosed == nil then
+			return
+		end
+		self.TierCardOnClosed = nil
+		if isvalid(self.TierCardConfirmEntity) and self.TierCardConfirmEntity.ButtonComponent ~= nil then
+			self.TierCardConfirmEntity.ButtonComponent.Enable = false
+		end
+		local panel = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard/Panel")
+		if isvalid(panel) then
+			_UIMotionLogic:Hide(panel, "POP_OUT")
+		end
+		log("DE-LEAGUE TIER_CHANGE_CARD_CONFIRMED")
+		self.TierCardFinishTimerId = _TimerService:SetTimerOnce(function()
+			self.TierCardFinishTimerId = 0
+			self:HideTierChangeCard()
+			onClosed()
+		end, 0.14)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTierChangeCard()
+		-- Parks the card and restores back/home; the pending callback is owned by the caller.
+		if self.TierCardFinishTimerId > 0 then
+			_TimerService:ClearTimer(self.TierCardFinishTimerId)
+			self.TierCardFinishTimerId = 0
+		end
+		local card = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard")
+		if isvalid(card) and card.Enable then
+			card.Enable = false
+			self:SetDismissEnabled(true)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnActionButtonClicked()
 		-- Handles click on the bottom action button (Skip if running, Confirm if done, or leave the playoff intro).
 		if self.BoardFinish ~= nil then
@@ -606,7 +842,9 @@ script LeagueStandingsTransitionUILogic extends Logic
 			finish()
 			return
 		end
-		if _LeagueStandingsTransitionAnimatorLogic.AnimState == "RUNNING" then
+		if self.SettleTimerId > 0 or _LeagueStandingsTransitionAnimatorLogic.AnimState == "RUNNING" then
+			-- Skip also covers a board still waiting for the screen swap to settle.
+			self:CancelSettleTimer()
 			_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.ActiveZones or self.CachedSettlement.standingsTransition)
 			self:OnAnimationFinished()
 		else
@@ -630,6 +868,11 @@ script LeagueStandingsTransitionUILogic extends Logic
 			self.PopupConfirmEntity:DisconnectEvent(ButtonClickEvent, self.PopupConfirmHandler)
 			self.PopupConfirmHandler = nil
 			self.PopupConfirmEntity = nil
+		end
+		if isvalid(self.TierCardConfirmEntity) and self.TierCardConfirmHandler ~= nil then
+			self.TierCardConfirmEntity:DisconnectEvent(ButtonClickEvent, self.TierCardConfirmHandler)
+			self.TierCardConfirmHandler = nil
+			self.TierCardConfirmEntity = nil
 		end
 	end
 

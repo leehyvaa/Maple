@@ -25,7 +25,8 @@ script LeagueCatalogLogic extends Logic
 		if self:EnsureLoaded() then
 			log("DE-LEAGUE CATALOG_OK tiers=" .. tostring(#self.CachedTiers)
 				.. " rules=" .. tostring(_MasterDataValueLogic:Count(self.CachedRules))
-				.. " teamNames=" .. tostring(#self.CachedTeamNameIds))
+				.. " teamNames=" .. tostring(#self.CachedTeamNameIds)
+				.. " playoff=" .. tostring(self:IsPlayoffEnabled()))
 		else
 			log_error("DE-LEAGUE CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
 		end
@@ -127,11 +128,15 @@ script LeagueCatalogLogic extends Logic
 			"RIVAL_SCORE_VARIANCE_BP", "MEMBER_POWER_VARIANCE_BP", "SCORE_POWER_COEFFICIENT",
 			"SCORE_ESCAPE_BASE", "SCORE_FAILED_BASE", "SCORE_RESOURCE_COEFFICIENT",
 			"SCORE_BOSS_BONUS", "SCORE_RIVAL_DEFEAT_COEFFICIENT",
-			"STANDINGS_VIEW_LIMIT", "RIVAL_ROSTER_VIEW_LIMIT", "REWARD_CHEST_COUNT", "REWARD_CHEST_MAX_TOKEN_REWARD" }
+			"STANDINGS_VIEW_LIMIT", "RIVAL_ROSTER_VIEW_LIMIT", "REWARD_CHEST_COUNT", "REWARD_CHEST_MAX_TOKEN_REWARD",
+			"PLAYOFF_ENABLED" }
 		for _, ruleKey in ipairs(required) do
 			if rules[ruleKey] == nil then
 				return { ok = false, code = "LEAGUE_RULE_MISSING" }
 			end
+		end
+		if rules.PLAYOFF_ENABLED ~= 0 and rules.PLAYOFF_ENABLED ~= 1 then
+			return { ok = false, code = "LEAGUE_RULE_INVALID" }
 		end
 		for placement = 1, rules.MATCH_TEAM_COUNT do
 			if rules["PLACEMENT_POINT_" .. tostring(placement)] == nil then
@@ -173,6 +178,25 @@ script LeagueCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ApplyPlayoffSwitch(table tiers, table rules)
+		-- PLAYOFF_ENABLED=0 empties every tier's playoff band, so a final regular rank is only promoted, stayed or
+		-- relegated. playoffPromoteSlots stays so a season already in its playoff still finishes by the old rule.
+		if rules.PLAYOFF_ENABLED == 1 then
+			return
+		end
+		for _, tier in ipairs(tiers) do
+			tier.playoffFromRank = 0
+			tier.playoffToRank = 0
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsPlayoffEnabled()
+		-- Reports whether a regular season can still open the promotion playoff.
+		return self:GetRuleInteger("PLAYOFF_ENABLED") == 1
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Idempotent load so any consumer can call this before its first read.
 		if self.IsReady and self.CachedTiers ~= nil and self.CachedRules ~= nil
@@ -205,6 +229,7 @@ script LeagueCatalogLogic extends Logic
 		if #teamNames.teamNameIds < rules.rules.TEAM_COUNT - 1 then
 			return self:FailLoad("LEAGUE_TEAM_NAME_POOL_TOO_SMALL")
 		end
+		self:ApplyPlayoffSwitch(tiers.tiers, rules.rules)
 		self.CachedTiers = tiers.tiers
 		self.CachedTiersById = tiers.tiersById
 		self.CachedRules = rules.rules
