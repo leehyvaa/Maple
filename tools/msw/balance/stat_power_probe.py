@@ -83,6 +83,13 @@ class ProbeHost(AttritionHost):
             stats["str"], stats["int"] = stats["int"], stats["str"]
         # Weapon family follows the stats before +D probes so a probe never swaps the weapon.
         family = weapon_family(build["character"]["stats"])
+        if mod.get("family"):
+            # Forced family: the main stat follows it (bow/sword use str, staff uses int).
+            stats = build["character"]["stats"]
+            wants_int = mod["family"] == "wp_staff_"
+            if (stats["int"] > stats["str"]) != wants_int and stats["int"] != stats["str"]:
+                stats["str"], stats["int"] = stats["int"], stats["str"]
+            family = mod["family"]
         build["equipment"]["weapon"] = self.weapon(family, level)
         if mod:
             stats = build["character"]["stats"]
@@ -218,6 +225,40 @@ def plan_parity(host, dungeons, seeds, cap, boss):
     return contexts, tasks
 
 
+FAMILIES = {"sword": "wp_sword_", "staff": "wp_staff_", "bow": "wp_bow_"}
+
+
+def plan_weapons(host, dungeons, seeds, cap, boss):
+    """Each member as sword, staff and bow (main stat follows the weapon), rest of the squad unchanged."""
+    contexts, tasks = [], []
+    for dungeon_id in dungeons:
+        d = host.dungeon_rows[dungeon_id]
+        state, power = party_for(host, dungeon_id.split("_")[1], d["recommended_power"])
+        squad = host.build_squad(state)
+        contexts.append({"dungeon": dungeon_id, "recommended": d["recommended_power"], "party_power": power,
+                         "members": [m["characterId"] for m in squad]})
+        common = {"dungeon": dungeon_id, "state": state, "seeds": seeds, "seed_start": 1, "cap": cap, "boss": boss}
+        for m in squad:
+            for name, family in FAMILIES.items():
+                tasks.append(common | {"id": f"{dungeon_id}|{m['characterId']}|{name}",
+                                       "mods": {m["characterId"]: {"family": family}}})
+    return contexts, tasks
+
+
+def summarize_weapons(contexts, results):
+    by_id = {r["id"]: r for r in results}
+    rows = []
+    for ctx in contexts:
+        for cid in ctx["members"]:
+            sword = by_id[f"{ctx['dungeon']}|{cid}|sword"]
+            row = {"dungeon": ctx["dungeon"], "character": cid, "sword": st.mean(sword["attrition"])}
+            for name in ("staff", "bow"):
+                diff, se = paired(sword["attrition"], by_id[f"{ctx['dungeon']}|{cid}|{name}"]["attrition"])
+                row[f"{name}_minus_sword"], row[f"{name}_se"] = diff, se
+            rows.append(row)
+    return rows
+
+
 def summarize_parity(contexts, results):
     by_id = {r["id"]: r for r in results}
     rows = []
@@ -333,6 +374,7 @@ def main(argv=None):
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--skip-pvp", action="store_true")
     parser.add_argument("--parity", action="store_true", help="staff vs sword version of each member")
+    parser.add_argument("--weapons", action="store_true", help="each member as sword, staff and bow")
     parser.add_argument("--overrides", default="", help="JSON {dataset: {key: {column: value}}} in-memory cells")
     parser.add_argument("--pvp-seeds", type=int, default=60)
     args = parser.parse_args(argv)
@@ -343,7 +385,9 @@ def main(argv=None):
     host = ProbeHost(ROOT, overrides)
     stat_score = int(host.call("SkillGrowthRuleCatalogLogic", "GetPowerScore", "STAT_POINT", "ANY"))
     dungeons = [d for d in args.dungeons.split(",") if d]
-    if args.parity:
+    if args.weapons:
+        contexts, tasks = plan_weapons(host, dungeons, args.seeds, args.cap, args.boss)
+    elif args.parity:
         contexts, tasks = plan_parity(host, dungeons, args.seeds, args.cap, args.boss)
     else:
         contexts, tasks = plan_pve(host, dungeons, args.delta, args.seeds, args.cap, args.boss,
@@ -355,6 +399,15 @@ def main(argv=None):
             results.append(r)
             if i % 10 == 0:
                 print(f"  {i+1}/{len(tasks)} {time.monotonic()-started:.0f}s", flush=True)
+        if args.weapons:
+            rows = summarize_weapons(contexts, results)
+            (out / "weapons.json").write_text(json.dumps({"overrides": overrides or {}, "seeds": args.seeds,
+                "contexts": contexts, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+            for row in rows:
+                print(f"{row['dungeon'][4:]:<10} {row['character'][5:]:<9} sword={row['sword']:.2f} "
+                      f"staff-sword={row['staff_minus_sword']:+.2f}±{row['staff_se']:.2f} "
+                      f"bow-sword={row['bow_minus_sword']:+.2f}±{row['bow_se']:.2f}")
+            return 0
         if args.parity:
             parity = summarize_parity(contexts, results)
             report = {"overrides": overrides or {}, "seeds": args.seeds, "contexts": contexts, "parity": parity,
