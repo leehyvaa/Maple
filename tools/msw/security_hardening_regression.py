@@ -7,6 +7,23 @@ import re
 def main():
     harness = create_harness()
     lua, classes, load_class = harness.lua, harness.classes, harness.load_class
+    # TransferMarket now delegates the value boundary to the character domain.
+    # Exercise that production sanitizer, including its legacy-level conversion.
+    load_class('CharacterDomainLogic', {'SanitizeTransferCharacter', 'ResolveDisplayName', 'ConvertLegacyLevel'})
+    load_class('PlayerResourceMarketDomainLogic')
+    load_class('CharacterMetaDomainLogic', {'CountActiveCharacters', 'ValidateRosterCapacityData'})
+    generation = load_class('CharacterGenerationCatalogLogic', {'GetRosterBaseCapacity', 'GetRosterMaxExtraSlots'})
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/CharacterGenerationRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        generation.Rules = lua.table_from({row['ruleId']: int(row['numberValue']) for row in csv.DictReader(rows)})
+    generation.IsReady = True
+    load_class('PlayerRequestBridgeBootstrapSupportLogic', {'ConfigureRateLimits', 'Release'})
+    economy = load_class('ResourceEconomyCatalogLogic', {'GetNumber'})
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PlayerResourceRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        economy.NumberRules = lua.table_from({row['ruleId']: float(row['numberValue']) for row in csv.DictReader(rows)})
+    economy.IsReady = True
+    economy.WalletEntries = lua.table()
+    economy.WalletOrder = lua.table()
+    economy.SettlementReady = True
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv').open(encoding='utf-8-sig', newline='') as rows:
         lua.globals().security_shop_rows = lua.table_from(list(csv.DictReader(rows)), recursive=True)
     lua.globals().security_resource_get_data = classes['PlayerResourceComponent'].GetData

@@ -69,8 +69,12 @@ script CombatReplayDirectorLogic extends Logic
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
 		if replay.streamMode == "LIVE" and (replay.runId or "") ~= "" then
 			local player = _UserService.LocalPlayer
-			local runState = isvalid(player) and player:GetComponent("script.PlayerRunStateComponent") or nil
-			if runState ~= nil then runState:RequestSharedBossReplayReady(replay.runId,replay.bossInstanceId or "",replay.combatId or 0) end
+			---@type GameRequestBridgeComponent
+			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge ~= nil then
+				_GameRequestBridgeExplorationLogic:RequestSharedBossReplayReady(bridge, replay.runId,
+					replay.bossInstanceId or "", replay.combatId or 0)
+			end
 		end
 	end
 

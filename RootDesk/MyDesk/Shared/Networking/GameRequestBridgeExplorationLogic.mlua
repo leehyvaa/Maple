@@ -1,6 +1,20 @@
 @Logic
 script GameRequestBridgeExplorationLogic extends Logic
 
+	@ExecSpace("Server")
+	method void RequestSharedBossReplayReady(GameRequestBridgeComponent bridgeIn, string runId, string bossInstanceId, integer combatId)
+		-- Readiness is transport-only, but still shares the owned, bounded and rate-limited request ingress.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, bossInstanceId, combatId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(combatId) or combatId < 1 then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestSharedBossReplayReady", function()
+			if _GameRequestBridgeSupportLogic:AuthorizeRead(bridgeIn, callerUserId, runId) ~= "OK" then return end
+			local runState = bridgeIn.Entity:GetComponent("script.PlayerRunStateComponent")
+			if runState ~= nil then runState:MarkSharedBossReplayReady(runId, bossInstanceId, combatId) end
+		end)
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that exploration-scoped bridge routing is registered before RPC handling begins.

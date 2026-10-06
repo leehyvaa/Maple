@@ -1215,14 +1215,14 @@ script PlayerRunStateComponent extends Component
 		self:ReceiveSharedBossReplay(data.run.runId,_HttpService:JSONEncode(safe),self.Entity.PlayerComponent.UserId)
 	end
 
-	@ExecSpace("Server")
-	method void RequestSharedBossReplayReady(string runId, string bossInstanceId, integer combatId)
+	@ExecSpace("ServerOnly")
+	method void MarkSharedBossReplayReady(string runId, string bossInstanceId, integer combatId)
 		-- Readiness releases transport only; it never joins, advances or changes a fight.
-		if senderUserId ~= self.Entity.PlayerComponent.UserId then return end
 		local data = self:GetEphemeralRuntimeData(runId)
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
 		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		if party == nil or party.sharedBossReplayInstanceId ~= bossInstanceId or party.sharedBossReplayCombatId ~= combatId then return end
+		if party.sharedBossReplayReady == true then return end
 		party.sharedBossReplayReady = true
 		log("DE-BOSS REPLAY_TRANSPORT_READY run=" .. runId)
 	end
