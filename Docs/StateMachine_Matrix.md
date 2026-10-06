@@ -142,6 +142,15 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
 
+## Maker Background Showcase
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| PRODUCT_HOME | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
+| BACKGROUND_SHOWCASE | 배경 5종 또는 광맥·이벤트 선택 | 공용 배경·발판 구성 적용, 광맥 3개 또는 이벤트 예시 표시 | BACKGROUND_SHOWCASE |
+| BACKGROUND_SHOWCASE | 홈 또는 화면 이탈 | ResetSession으로 미리보기 숨김, 저장·보상 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
+| 배포 플레이 | OPEN_BACKGROUND_SHOWCASE | 진입 거부, 홈 버튼 숨김 | 현재 화면 유지 |
+
 ## Maker UI Tour
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
@@ -343,12 +352,12 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `WAIT` | 끌기 중 | 없음 | 오른쪽으로 끌면 찢고 왼쪽으로 끌면 다시 닫힌다. 빛은 열린 정도만큼 세고(다 닫으면 꺼짐), 좁을 때 흰빛에서 넓어질수록 구간색으로 바뀐다. 8% 눈금을 넘을 때마다(양방향) 종이 틱 | `WAIT` |
 | `WAIT` | 끌기 후 손 뗌 | 진행도 ≥ 0.65 | 남은 띠를 자동으로 찢음 | `AUTO` |
 | `WAIT` | 끌기 후 손 뗌 | 진행도 < 0.65 | 찢긴 만큼(빛도 그만큼) 유지, 다음 끌기가 이어서 찢거나 닫음 | `WAIT` |
-| `WAIT`·`AUTO` | 진행도 1 | 없음 | `RECRUIT_TEAR_DONE`, 종이 조각, 손 안내 숨김. 보라(85~90) 이상은 연출 루트 흔들림(`RECRUIT_OPEN_RARE`, 영웅 `RECRUIT_OPEN_HERO`)·구간색 섬광·추가 효과음 | `OPENED` |
-| `OPENED` | 0.38초(보라 0.42초, 영웅 0.62초) 경과 | 없음 | 섬광·방사광·입자(구간이 높을수록 많음), `RECRUIT_BURST`, 보라 이상 `RECRUIT_SHIMMER`, 박동 중지. 영웅은 한 번 더 흔들림 | `BURST` |
-| `ENTER`·`WAIT`·`AUTO`·`OPENED` | 건너뛰기·뒤로 가기 | 없음 | 폭발만 재생, 서명·도장 소리 생략 | `BURST` → `SETTLED` |
-| `BURST` | 0.12초 경과 | 없음 | 계약 단계 시작 | `REVEAL` |
-| `REVEAL` | 2.25초 경과, 또는 막·확인·뒤로 가기 | 없음 | 계약서·서명·도장·별·그래프 최종값 | `SETTLED` |
-| `SETTLED` | 막·확인·뒤로 가기 | 없음 | 0.22초 페이드 | `CLOSING` → 닫힘 콜백 1회 → 다음 대기열 |
+| `WAIT`·`AUTO` | 진행도 1 | 없음 | `RECRUIT_TEAR_DONE`, 종이 조각, 손 안내 숨김. 보라(85~90) 이상은 연출 루트 흔들림(`RECRUIT_OPEN_RARE`, 영웅 `RECRUIT_OPEN_HERO`)·구간색 섬광(추가 소리 없음) | `OPENED` |
+| `OPENED` | 0.38초(보라 0.42초, 영웅 0.62초) 경과 | 없음 | 섬광·방사광·입자(구간이 높을수록 많음), 박동·남은 영입 효과음 중지. 영웅은 한 번 더 흔들림 | `BURST` |
+| `ENTER`·`WAIT`·`AUTO`·`OPENED` | 건너뛰기·뒤로 가기 | 없음 | 폭발 뒤 정착 카드 표시, 오케스트라 팡파르 1회 | `BURST` → `SETTLED` |
+| `BURST` | 0.12초 경과 | 없음 | 계약 단계 시작. 카드 첫 표시(t>0)에 `RECRUIT_BURST` 오케스트라 팡파르 1회 | `REVEAL` |
+| `REVEAL` | 2.25초 경과, 또는 막·확인·뒤로 가기 | 없음 | 계약서·서명·도장·별·그래프 최종값. 추가 효과음 없음, 진행 중 팡파르는 계속 재생 | `SETTLED` |
+| `SETTLED` | 막·확인·뒤로 가기 | 없음 | 0.22초 페이드, 닫힐 때 영입 소리 정지 | `CLOSING` → 닫힘 콜백 1회 → 다음 대기열 |
 
 늦게 끝난 아바타 미리 불러오기는 연출 번호가 다르면 버린다. 실패해도 연출은 정착까지 진행한다. 닫힘 콜백 오류는 `log_error`로 남기고 대기열을 계속 처리한다. 건너뛰기 처리 도중 끼어든 프레임이나 뒤로 가기가 먼저 정착·닫기를 시작했으면 건너뛰기는 그 상태를 되감지 않고, 정착은 한 번만 일어난다.
 

@@ -34,6 +34,16 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 	method void ApplyEventLayout(table c, boolean isAltar, boolean hasTwoChoices, table dto)
 		-- Lays out the dungeon event window: framed art on the left, story and choices (with odds chips) on the right.
 		local stageVisible = not isAltar
+		if isvalid(self.EventStageBackplate) then
+			local scene = self.EventStageBackplate.Parent:GetChildByName("Forest")
+			if isvalid(scene) then scene.Enable = stageVisible end
+			if stageVisible then
+				local run = c.GetRun()
+				local dungeonId = run ~= nil and run.dungeonId ~= nil and run.dungeonId ~= ""
+					and run.dungeonId or c.GetSelectedDungeonId()
+				_ManualExplorationMapPresenterLogic:ApplyActivityLandscape(scene, dungeonId or "", true)
+			end
+		end
 		if isvalid(self.EventStageBackplate) then self.EventStageBackplate.Enable = stageVisible end
 		if isvalid(self.EventStageFrame) then self.EventStageFrame.Enable = stageVisible end
 		if isvalid(self.EventInfoHeader) then self.EventInfoHeader.Enable = stageVisible end

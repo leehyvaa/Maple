@@ -304,3 +304,5 @@ const { execSync } = require("child_process");
 require("./patch_hidden_boss_altar_ui.cjs").patchAltarUi();
 require("./patch_event_illustrations_ui.cjs").patchEventIllustrationsUi();
 execSync("node tools/msw/generate_priority1_view_bindings.cjs", { stdio: "inherit" });
+
+require("./patch_manual_activity_landscapes.cjs").patchManualActivityLandscapes(UIBuilder.read("ui/ManualExplorationUI.ui")).write("ui/ManualExplorationUI.ui");
