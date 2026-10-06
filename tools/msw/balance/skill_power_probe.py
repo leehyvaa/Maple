@@ -32,7 +32,7 @@ def base_build(style, stat):
     stats = dict.fromkeys(STATS, stat)
     return {"character": {"templateId": "starter_guardian" if style == "physical" else "starter_mage",
             "level": 40, "promotion": 4, "potential": 300, "stats": stats,
-            "uniqueSkillId": "unique_v2_vitality", "uniqueSkillLevel": 1, "personalityTag": "",
+            "uniqueSkillId": "unique_v2_bulwark", "uniqueSkillLevel": 1, "personalityTag": "",
             "skillSlots": {f"slot{i}": "" for i in range(1, 6)}},
             "equipment": {"weapon": WEAPON[style], "armor": "ar_bulwark_plate"}}
 

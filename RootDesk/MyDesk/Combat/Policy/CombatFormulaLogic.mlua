@@ -90,6 +90,8 @@ script CombatFormulaLogic extends Logic
 		-- Permanent encounter damage debuffs multiply the complete hit, including flat and periodic damage.
 		amount = self:MulBp(amount, attacker.entryDamageDoneBp or basisPoints)
 		amount = self:MulBp(amount, defender.entryDamageTakenBp or basisPoints)
+		-- One global pace knob: every side's damage shrinks equally, so battles last longer.
+		amount = self:MulBp(amount, _CombatRuntimeCatalogLogic:GetInteger("DAMAGE_GLOBAL_SCALE_BP"))
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
 	end
 

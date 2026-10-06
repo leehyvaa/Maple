@@ -67,7 +67,7 @@ class MonsterSkills(unittest.TestCase):
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
-                local values={BASIS_POINTS=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,STEP_MS=100,
+                local values={BASIS_POINTS=10000,DAMAGE_GLOBAL_SCALE_BP=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,STEP_MS=100,
                     SHIELD_MAX_HP_BP=3000,TEMP_STATUS_MIN_BP=-8000,TEMP_STATUS_MAX_BP=8000,
                     PERCENTAGE_POINT_BP=100,MILLISECONDS_PER_SECOND=1000,
                     BOSS_TIER_SKILL_MAX_GRADE_1=3,BOSS_TIER_SKILL_MAX_GRADE_2=4,

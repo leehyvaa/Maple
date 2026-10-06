@@ -638,7 +638,9 @@ script HeadlessCombatEffectLogic extends Logic
 				for _, statusId in ipairs(statusIds) do
 					local status = _CombatStatusLogic:Bucket(unit,"STATUS")[statusId]
 					if status.tickInterval > 0 and _CombatStatusLogic:TickDue(status,tick,"expireTick","nextTick",false) then
-						local tickDamage = status.amount
+						-- Same global pace as resolved hits (half-up basis-point rounding).
+						local tickDamage = math.floor((status.amount
+							* _CombatRuntimeCatalogLogic:GetInteger("DAMAGE_GLOBAL_SCALE_BP") + basisPoints / 2) / basisPoints)
 						if _CombatStatusLogic:Bucket(unit,"STATUS").EVENT_TEMP_DAMAGE_TAKEN ~= nil then
 							tickDamage = _CombatFormulaLogic:MulBp(tickDamage, basisPoints
 								+ _CombatDamageCalculationLogic:GetTemporaryStatusValueBp(unit, "TEMP_DAMAGE_TAKEN", ""))

@@ -49,7 +49,7 @@ class V2Effects(unittest.TestCase):
         h.lua.globals().tagCatalog = h.load_class('SkillDefinitionCatalogLogic', only={'HasNormalizedTag'})
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
-            values={BASIS_POINTS=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,STEP_MS=100,
+            values={BASIS_POINTS=10000,DAMAGE_GLOBAL_SCALE_BP=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,STEP_MS=100,
                 SHIELD_MAX_HP_BP=3000,TEMP_STATUS_MIN_BP=-8000,TEMP_STATUS_MAX_BP=8000,
                 PERCENTAGE_POINT_BP=100,MILLISECONDS_PER_SECOND=1000,DAMAGE_DODGE_CAP_BP=8000,
                 DAMAGE_VARIANCE_MIN_BP=10000,DAMAGE_VARIANCE_MAX_BP=10000,DAMAGE_REDUCTION_CAP_BP=8000,
