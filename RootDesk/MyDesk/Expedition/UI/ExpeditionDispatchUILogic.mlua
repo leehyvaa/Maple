@@ -827,6 +827,8 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetChoiceButtonVisual(self.UpperButton, self.SelectedGrade == "UPPER")
 		self:SetChoiceButtonVisual(self.HighestButton, self.SelectedGrade == "HIGHEST")
 		if isvalid(self.MutationButton) then
+			-- Mutation dungeons are not launch-verified: the grade tab shows only in Maker.
+			self.MutationButton.Entity.Enable = _LaunchFeatureGateLogic:IsMakerOnlyVisible()
 			self:SetChoiceButtonVisual(self.MutationButton, self.SelectedGrade == "MUTATION")
 		end
 	end
@@ -1109,7 +1111,10 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshAutoExploreToggle()
 		if not isvalid(self.AutoExploreToggle) then return end
-		self.AutoExploreToggle.Enable = self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
+		-- Auto exploration is not launch-verified: the toggle shows only in Maker and live dispatches stay manual.
+		local autoVisible = _LaunchFeatureGateLogic:IsMakerOnlyVisible()
+		if not autoVisible then self.AutomaticExploration = false end
+		self.AutoExploreToggle.Enable = autoVisible and self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
 		local mark = self.AutoExploreToggle:GetChildByName("Check", false)
 		if isvalid(mark) then mark.Enable = self.AutomaticExploration end
 	end
@@ -1299,7 +1304,8 @@ script ExpeditionDispatchUILogic extends Logic
 		local background = self.DungeonStep.Parent.SpriteGUIRendererComponent
 		if background ~= nil then background.Color = Color(1, 1, 1, step == "DUNGEON" and 1 or 0) end
 		local history = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/HistoryButton")
-		if isvalid(history) then history.Enable = step == "DUNGEON" end
+		-- The run history (dungeon record) shortcut shows only in Maker until it is launch-verified.
+		if isvalid(history) then history.Enable = step == "DUNGEON" and _LaunchFeatureGateLogic:IsMakerOnlyVisible() end
 		log("DE-DISPATCH LAYOUT_STEP step=" .. step .. " history=" .. tostring(isvalid(history) and history.Enable))
 		self.DungeonStep.Enable = step == "DUNGEON"
 		if isvalid(self.MembersStep) then

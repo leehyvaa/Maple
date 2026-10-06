@@ -61,6 +61,11 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		c.SetMiniGameDragLogged(false)
 		c.SetMiniGameValue(0)
 		c.SetMiniGameDirection(1)
+		local activity = c.GetActiveActivity()
+		if self.PracticeCompletionHandler == nil and activity ~= nil and activity.autoResolve == true then
+			self:RunAutoResolve(sessionKey, miniGameKind)
+			return
+		end
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameView(c.GetActiveActivity(), miniGameKind)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameView(dto, c.MiniGamePopup, c.MiningPanel,
 			c.LockPanel, c.SpikePanel, c.ArrowPanel, c.MiniGameActionButton,
@@ -85,6 +90,53 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			_ManualExplorationMiniGameHazardLogic:InitializeArrow(sessionKey, self:CreateCompletionCallback(sessionKey))
 		end
 		log("DE-MINIGAME OPEN kind=" .. miniGameKind .. " visible=" .. tostring(c.MiniGamePopup.EnabledInHierarchy))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunAutoResolve(string sessionKey, string miniGameKind)
+		-- Minigames are off: the server scores the activity from party stats like auto exploration. The squad
+		-- only swings at the site for a moment, then the result submits and the reward summary opens directly.
+		local c = self:GetContext(sessionKey)
+		if c == nil or c.GetActiveActivity() == nil then return end
+		local token = c.GetActiveActivity().activityToken or ""
+		if isvalid(c.MiniGamePopup) then c.MiniGamePopup.Enable = false end
+		if c.MiniGameActionButton ~= nil and isvalid(c.MiniGameActionButton.Entity) then
+			c.MiniGameActionButton.Entity.Enable = false
+		end
+		local actionRate = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE")
+		c.PlayAvatarCustomAction(c.GatherGuardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
+		c.PlayAvatarCustomAction(c.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
+		c.PlayAvatarCustomAction(c.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
+		local trap = miniGameKind == "SPIKE_PATH" or miniGameKind == "ARROW_DODGE"
+		local holdSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber(
+			trap and "MINIGAME_AUTO_TRAP_SECONDS" or "MINIGAME_AUTO_SITE_SECONDS")
+		local startedAt = _UtilLogic.ElapsedSeconds
+		if c.GetActivityTimerId() > 0 then _TimerService:ClearTimer(c.GetActivityTimerId()) end
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if c.GetActivityTimerId() ~= timerId then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			if not c.GetSessionActive() or c.GetActiveActivity() == nil
+				or c.GetActiveActivity().activityToken ~= token then
+				_TimerService:ClearTimer(timerId)
+				c.SetActivityTimerId(0)
+				log_warning("DE-MINIGAME AUTO_SUBMIT_ABORTED kind=" .. tostring(miniGameKind))
+				return
+			end
+			if _UtilLogic.ElapsedSeconds - startedAt < holdSeconds then return end
+			_TimerService:ClearTimer(timerId)
+			c.SetActivityTimerId(0)
+			c.SetMiniGameKind("")
+			c.SetActivityActorsEnabled(false, "MINIGAME_COMPLETE")
+			log("DE-MINIGAME AUTO_SUBMIT kind=" .. tostring(miniGameKind) .. " site="
+				.. tostring(c.GetActiveActivity().siteKind or "") .. " held=" .. tostring(holdSeconds))
+			-- The score field is ignored: the server substitutes its own stat-driven auto score.
+			c.SendCommand("MINIGAME_COMPLETE", token .. ":" .. miniGameKind .. ":0")
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		c.SetActivityTimerId(timerId)
+		log("DE-MINIGAME AUTO_OPEN kind=" .. tostring(miniGameKind) .. " hold=" .. tostring(holdSeconds))
 	end
 
 	@ExecSpace("ClientOnly")

@@ -270,6 +270,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenRetirement(string sessionKey)
+		if _LaunchFeatureGateLogic:BlockWithNotice("RETIREMENT") then return end
 		local context = self:GetContext(sessionKey)
 		local character = context ~= nil and context.FindCharacter() or nil
 		if character == nil then return end
@@ -380,7 +381,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if operation == "MarketReleaseQuote" then
 			context.SetPendingReleaseVersion(payload.characterDataVersion or 0)
 			temp.releaseCharacterName = tostring(payload.characterName or "")
-			context.ReleaseQuoteText.Text = tostring(payload.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
+			context.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Format("ui.facility.046", { tostring(payload.characterName) })
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(payload.releasePayout)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(payload.startPrice)

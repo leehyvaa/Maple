@@ -77,7 +77,10 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		handlers.manual = context.ManualButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _HeadquartersExplorationEntryLogic:BeginEntry() end)
 		handlers.transferMarket = context.TransferMarketButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() _UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "") end)
+			function()
+				if _LaunchFeatureGateLogic:BlockWithNotice("TRANSFER_MARKET") then return end
+				_UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "")
+			end)
 		handlers.shop = context.ShopButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
 		handlers.mailbox = context.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -131,7 +134,10 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		local context = contextIn
 		local handlers = context.GetHandles()
 		handlers.alliance = context.AllianceButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() context.Navigate("ALLIANCE", "CONTENT", true) end)
+			function()
+				if _LaunchFeatureGateLogic:BlockWithNotice("ALLIANCE") then return end
+				context.Navigate("ALLIANCE", "CONTENT", true)
+			end)
 		handlers.createAlliance = context.CreateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.AlliancePrimaryAction)
 		handlers.allianceRefresh = context.AllianceRefreshButton.Entity:ConnectEvent(ButtonClickEvent, context.RefreshAlliance)
 		handlers.joinAlliance = context.JoinAllianceButton.Entity:ConnectEvent(ButtonClickEvent, context.AllianceSecondaryAction)
@@ -164,6 +170,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		local context = contextIn
 		local handlers = context.GetHandles()
 		handlers.champions = context.ChampionsButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			if _LaunchFeatureGateLogic:BlockWithNotice("CHAMPIONS") then return end
 			context.Navigate("CHAMPIONS", "CONTENT", true)
 			context.UpdateLeagueButtons()
 			context.RefreshSeason()
