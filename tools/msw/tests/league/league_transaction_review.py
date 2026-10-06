@@ -22,12 +22,12 @@ class LeagueTransactionReview(unittest.TestCase):
 
     def setUp(self):
         self.lua.execute("""
-            day, save_ok, writes, persisted, dirty = 1, true, {}, {}, {}
+            day, save_ok, writes, persisted, dirty, bundle_amount = 1, true, {}, {}, {}, 1
             _MasterDataValueLogic.CopyJsonSafe = _MasterDataValueLogic.CopyValue
             _LeagueCatalogLogic = {
                 EnsureLoaded = function() return true end,
                 GetRuleInteger = function(self, key)
-                    return ({TICKET_MAX=10, TICKET_RECHARGE_COST=30,
+                    return ({TICKET_MAX=10, TICKET_HOLD_MAX=20, TICKET_RECHARGE_COST=30, TICKET_RECHARGE_AMOUNT=bundle_amount,
                         TICKET_RECHARGE_DAILY_LIMIT=3, TICKET_DAILY_GRANT=1, SEASON_HISTORY_RETAINED=6})[key] or 0
                 end
             }
@@ -94,6 +94,81 @@ class LeagueTransactionReview(unittest.TestCase):
             assert(league:GetData().ticket.balance == 2, 'replayed payment granted another ticket')
             assert(league:GetData().ticket.rechargeCount == 1, 'replay spent another daily purchase')
             assert(resources:GetData().wallet.dimension_crystal == 970)
+        """)
+
+    def test_full_bundle_can_cross_ten_and_survives_reload_without_duplicate_payment(self):
+        self.lua.execute("""
+            bundle_amount=5
+            local data=league:GetData();data.ticket.balance=9;league:Store(data)
+            assert(purchase('cross-ten').ok)
+            assert(league:GetData().ticket.balance==14,'paid bundle was clipped at ten')
+            assert(resources:GetData().wallet.dimension_crystal==970)
+            league:Hydrate(persisted.League);resources:Hydrate(persisted.Resources)
+            local beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+            assert(purchase('cross-ten').ok,'paid retry must succeed even above ten')
+            assert(#writes==1 and league.PayloadJson==beforeLeague and resources.PayloadJson==beforeResources)
+            local full=league:GetData();full.ticket.balance=20;league:Store(full)
+            beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+            local blocked=purchase('at-twenty')
+            assert(not blocked.ok and blocked.code=='LEAGUE_TICKET_FULL')
+            assert(#writes==1 and league.PayloadJson==beforeLeague and resources.PayloadJson==beforeResources)
+        """)
+
+    def test_crossing_bundle_rollback_and_daily_limit_do_not_lose_wallet_or_passes(self):
+        self.lua.execute("""
+            bundle_amount=5
+            local data=league:GetData();data.ticket.balance=9;league:Store(data)
+            local beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+            save_ok=false;assert(not purchase('cross-fail').ok)
+            assert(league.PayloadJson==beforeLeague and resources.PayloadJson==beforeResources)
+            save_ok=true;assert(purchase('cross-fail').ok)
+            assert(league:GetData().ticket.balance==14 and resources:GetData().wallet.dimension_crystal==970)
+            data=league:GetData();data.ticket.balance=9;data.ticket.rechargeCount=3;league:Store(data)
+            beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+            local result=purchase('daily-limit')
+            assert(not result.ok and result.code=='LEAGUE_TICKET_RECHARGE_LIMIT')
+            assert(league.PayloadJson==beforeLeague and resources.PayloadJson==beforeResources and #writes==2)
+        """)
+
+    def test_fifteen_can_buy_to_twenty_but_sixteen_to_twenty_cannot_pay(self):
+        self.lua.execute("""
+            bundle_amount=5
+            local data=league:GetData();data.ticket.balance=15;league:Store(data)
+            assert(purchase('fill-twenty').ok)
+            assert(league:GetData().ticket.balance==20 and resources:GetData().wallet.dimension_crystal==970)
+            for balance=16,20 do
+                data=league:GetData();data.ticket.balance=balance;league:Store(data)
+                local beforeLeague,beforeResources=league.PayloadJson,resources.PayloadJson
+                local result=purchase('overflow-'..tostring(balance))
+                assert(not result.ok and result.code=='LEAGUE_TICKET_FULL')
+                assert(league.PayloadJson==beforeLeague and resources.PayloadJson==beforeResources and #writes==1)
+            end
+        """)
+
+    def test_paid_overflow_survives_daily_grant_and_consume_refund(self):
+        self.lua.execute("""
+            bundle_amount=5
+            local policy=_LeagueTicketPolicyLogic
+            for balance=0,15 do
+                local state={balance=balance,grantCycleId='1',rechargeCycleId='1',rechargeCount=0}
+                assert(policy:EvaluateRecharge(state,86400000).ok)
+            end
+            for balance=16,24 do
+                local state={balance=balance,grantCycleId='1',rechargeCycleId='1',rechargeCount=0}
+                assert(policy:EvaluateRecharge(state,86400000).code=='LEAGUE_TICKET_FULL')
+            end
+            local state={balance=14,grantCycleId='1',rechargeCycleId='1',rechargeCount=1}
+            day=2;policy:RefreshDailyGrant(state,day*86400000)
+            assert(state.balance==14 and state.rechargeCount==0,'daily grant clipped paid overflow')
+            assert(policy:Consume(state,day*86400000).ok and state.balance==13)
+            policy:Refund(state);assert(state.balance==14,'aborted entry clipped paid overflow')
+            local encoded=_HttpService:JSONEncode(state)
+            local restored=policy:NormalizeTicketState(_HttpService:JSONDecode(encoded))
+            assert(restored.balance==14 and restored.rechargeCount==0)
+            local view=policy:BuildTicketView(restored,day*86400000)
+            assert(view.maximum==20 and view.freeMaximum==10,'UI must project the paid and free limits separately')
+            day=3;restored.balance=9;policy:RefreshDailyGrant(restored,day*86400000)
+            assert(restored.balance==10,'free grants must still stop at ten')
         """)
 
     def test_success_atomically_saves_both_domains_and_survives_reload(self):

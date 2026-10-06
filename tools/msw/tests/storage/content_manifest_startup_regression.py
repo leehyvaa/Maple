@@ -105,6 +105,7 @@ class ContentManifestStartupRegression(unittest.TestCase):
             ("UniqueSkillEvolutionData", "stageSkillId"),
             ("MonsterSkillData", "skillId"),
             ("ItemUseData", "itemId"),
+            ("LeagueRuleData", "ruleKey"),
         ):
             with self.subTest(name=name):
                 self.setUp()

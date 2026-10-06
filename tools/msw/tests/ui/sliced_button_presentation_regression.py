@@ -7,6 +7,41 @@ sys.path.insert(0,str(ROOT/'tools/msw'))
 from mlua_test_harness import create_harness
 
 class SlicedButtonPresentationRegression(unittest.TestCase):
+    def test_member_detail_tabs_keep_safe_skin_and_geometry_when_skill_route_restores_all(self):
+        self.h.load_class('MaintenanceDetailLayoutLogic', only={'SetDetailButton'})
+        self.h.lua.execute('''
+          Color={white={},FromHexCode=function(value)return value end}
+          DataRef=function(value)return{DataId=value}end
+          TransitionType={None=0,ColorTint=1}
+          local selected=_PresentationAssetCatalogLogic:GetRuid('UI.BLUE_BUTTON_SAFE.ACCENT')
+          local available=_PresentationAssetCatalogLogic:GetRuid('UI.BLUE_BUTTON_SAFE.SECONDARY')
+          local tabs={makeButton(),makeButton(),makeButton()}
+          for i,b in ipairs(tabs) do
+            b.Id='detail-tab-'..i
+            b.UITransformComponent.RectSize=Vector2(180,88)
+            b.TextGUIRendererComponent.FontSize=28
+            b.ButtonComponent.Colors={}
+            -- A previously installed tall skin must be unwound before choosing its safe replacement.
+            policy:NormalizeEntity(b)
+          end
+          for visit=1,30 do
+            for i,b in ipairs(tabs) do
+              local active=i==(visit%3)+1
+              _MaintenanceDetailLayoutLogic:SetDetailButton(b,active)
+              assert(b.SpriteGUIRendererComponent.ImageRUID.DataId==(active and selected or available),'detail tab reinstalled tall artwork')
+              policy:NormalizeEntity(b)
+            end
+            -- OPEN_CHARACTER_SKILLS applies the shared theme, which restores all button compensation.
+            policy:RestoreAll()
+            for _,b in ipairs(tabs) do
+              assert(b.UITransformComponent.RectSize.x==180 and b.UITransformComponent.RectSize.y==88)
+              assert(b.UITransformComponent.UIScale.x==1 and b.UITransformComponent.UIScale.y==1)
+              assert(b.TextGUIRendererComponent.FontSize==28,'skill popup changed underlying tab font')
+              assert(policy.States[b.Id]==nil,'88px safe tab must need no temporary compensation')
+            end
+          end
+        ''')
+
     def test_nested_controls_restore_children_before_parent_compensation(self):
         self.h.lua.execute('''
           local parent=makeButton();parent.Id='parent'

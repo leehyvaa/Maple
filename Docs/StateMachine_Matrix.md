@@ -413,7 +413,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 (스위치를 끄기 전에 진입한 시즌도 이 규칙으로 끝냄) | `COMPLETE` |
 | `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 활성 pendingSettlement 없음 | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
 | 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
-| 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
+| 임의 상태 | `RechargeTicket` | 구매 후 보유량 ≤ 20(`TICKET_HOLD_MAX`), 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감·영수증과 진행권 +5(`TICKET_RECHARGE_AMOUNT`)를 원자 커밋. 9 → 14·15 → 20 허용, 16~20장에서는 묶음 구매 거절. 이미 처리한 요청은 추가 지급 없음. 저장 실패는 양쪽 복원 | 현재 상태 유지 |
 
 동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 한국 04:00(UTC 19:00)이며 클라이언트가 날짜를 정하지 않는다.
 
@@ -479,9 +479,9 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다. 장착 인스턴스 순회는 `ForState`의 `state`·`skill`을 명시 전달한다. 중첩 호출·훅 오류가 발생해도 캐릭터의 native `evolution`·`resolvingSkill` 참조를 복원할 필요가 없도록 임시 교체를 제거했다. 예약/주기 피해는 `CaptureDeferred`/`ForDeferred`로 공통 실행 정보를 생성·복원하며 실제 시전자 수치를 교체하지 않는다. 몬스터 예약 큐도 같은 `CaptureDeferredMetadata`/`BuildDeferredContext`를 사용해 재예약 시 원본 태그·행동 ID를 이어받는다. 메타데이터 없는 기존 큐는 빈 태그를 사용하며 기존 root는 보존한다. 투사체는 발사 시 행동·착탄 효과를 복사하고 착탄 전 큐를 소비한다. `LandProjectile`에서 명시적인 `actionSkill`이 피해·평타·마나·온힛·반사·연출 판정을 연결하며 현재 `resolvingSkill`은 교체하지 않는다. 착탄 오류는 로그 후 전파하고 실패 투사체는 재시도하지 않으며 미래 투사체는 유지한다. 부분 적용된 피해의 롤백을 뜻하지 않는다. `RunQueuedItem`의 실패 전이는 고유 이벤트/몬스터 예약 작업의 현재 시도를 소비하고 미시도 꼬리·미래 항목·새 자식 작업을 유지한 뒤 오류를 전파한다. 고유 지속 장판은 피해 전에 `nextTick`을 진행하며 오류 후 남은 수명은 유지하고 최종 피해 틱은 소비한다. 구형 `ExecuteDamage`도 명시 `actionSkill`을 사용한다. `CaptureOffense`와 계산 투영은 같은 `OffenseFields` 목록을 사용한다. 행동·예약·DOT·장판·연결·오라·낙인은 `CaptureSkillMetadata`로 원본 ID·태그를 소유하고 파생 피해의 `originSkill`에 전달한다. 다음 행동으로 태그가 바뀌어도 기존 효과의 성격 판정은 바뀌지 않으며 화상 전파도 기존 화상의 태그를 유지한다. 첫 타격 보너스 소비·방어 훅·피해/보호막 기여도는 실제 객체에 기록한다. 생성 단계는 검증 스키마의 필드/조건/비교 참조와 종류별 목록 모순을 먼저 검사한다. 처리 도중 오류가 난 스킬의 이미 소비한 MP·부분 효과를 롤백한다는 의미는 아니다.
 
-전투 상세 오버레이(2026-09-29): `Begin`은 선택/보스/툴팁/발동 중복 기록과 아군 스킬 페이지를 초기화하고, SPAWN으로 표시 유닛을 등록한다. 아군 스킬은 왼쪽 상단에 등록 순서로 3명씩 표시하며 페이지 변경은 정보 표시만 바꾸고 전투를 멈추지 않는다. 아군 효과도 스킬 행 아래로 옮기고 머리 위 아이콘은 제거한다. 오른쪽에서는 선택 상세가 보스 상세를 대신하고 선택을 닫으면 생존 보스 상세를 복원한다. 준비/재생 단계에서 PC Mouse1 입력은 커서 아래 활성 상대 배우를 판정하고, 모바일은 UITouchUp 탭을 사용한다. 모달·전환·스킬 창·시작 요청·승패 마감 중에는 입력을 무시한다. 상대 우클릭 또는 모바일 탭은 `SelectedId`만 변경하며 `BossId`는 생존 보스 순환과 사망으로만 바뀐다. `INSPECTION`은 상태 전체를 교체하고 만료 tick은 재생 CursorTick으로 판정한다. `STACK_PROC`는 발동 ID당 한 번 `FLIGHT → IMPACT → RELEASE`를 실행하며 0.32초에 도착, 0.95초에 제거한다. Pause는 이동과 클립을 함께 정지하고 배속은 동일 delta에 적용한다. Skip은 남은 INSPECTION·MP를 포함해 최종 상태를 반영하고 발동 연출을 지운다. Stop은 구독·툴팁·아이콘·투사체·초상화 캐시를 정리한다. 보드의 0.5/1/2배속 선택은 클라이언트 재생 시계만 바꾸며 준비 → 재생/다음 전투에서 선택값을 유지한다. 일시정지 상태에서 배속을 바꿔도 재생을 시작하지 않는다. 독립 게임 상태 전이는 없고 기존 전투 표시 수명을 따른다. Maker 실기 검증은 대기 상태다.
+전투 상세 오버레이(2026-09-29): `Begin`은 선택/보스/툴팁/발동 중복 기록과 아군 스킬 페이지를 초기화하고, SPAWN으로 표시 유닛을 등록한다. 아군 스킬은 왼쪽 상단에 등록 순서로 3명씩 표시하며 페이지 변경은 정보 표시만 바꾸고 전투를 멈추지 않는다. 아군 효과도 스킬 행 아래로 옮기고 머리 위 아이콘은 제거한다. 오른쪽 상세는 보스·일반 몬스터·라이벌을 클릭한 뒤에만 표시하고 닫으면 숨긴다. Begin·SPAWN·사망·Refresh로 보스 상세를 자동 표시하거나 복원하지 않는다. 준비/재생 단계의 PC 좌클릭·모바일 첫 터치는 ScreenTouchEvent(TouchId=1)로 활성 상대 배우 영역을 판정하고, 기존 Mouse1 우클릭·UITouchUp 탭도 지원한다. 모달·전환·스킬 창·시작 요청·승패 마감 중에는 입력을 무시한다. 상대 클릭·우클릭·탭은 `SelectedId`만 변경한다. `BossId`와 `HideBossPanel`은 기존 호환 필드이며 상세 가시성을 소유하지 않는다. `INSPECTION`은 상태 전체를 교체하고 만료 tick은 재생 CursorTick으로 판정한다. `STACK_PROC`는 발동 ID당 한 번 `FLIGHT → IMPACT → RELEASE`를 실행하며 0.32초에 도착, 0.95초에 제거한다. Pause는 이동과 클립을 함께 정지하고 배속은 동일 delta에 적용한다. Skip은 남은 INSPECTION·MP를 포함해 최종 상태를 반영하고 발동 연출을 지운다. Stop은 구독·툴팁·아이콘·투사체·초상화 캐시를 정리한다. 보드의 0.5/1/2배속 선택은 클라이언트 재생 시계만 바꾸며 준비 → 재생/다음 전투에서 선택값을 유지한다. 일시정지 상태에서 배속을 바꿔도 재생을 시작하지 않는다. 독립 게임 상태 전이는 없고 기존 전투 표시 수명을 따른다. Maker 실기 검증은 대기 상태다.
 
-`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
+`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 현재 행동의 `CombatSkillRangePolicyLogic.Reach` 밖에 있으면 PARTY와 MONSTER(라이벌 대원 포함) 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 선택 중인 스킬 → 예약 스킬 → 일반 공격 순서로 사거리를 해석하고 경로 탐색도 같은 거리 안에 도달해야 멈춥니다. 무기 사거리 안이라는 이유로 더 짧은 스킬의 접근을 중단하지 않으며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
 
 드롭 아이콘은 몬스터 DEATH에서 `AIRBORNE → LANDED`로 진행합니다. 0.85초 동안 최대 105 UI px 높이의 포물선과 3~4회 회전을 재생하고 착지 좌표·회전 0도로 고정합니다. 이동 루트와 중앙 Visual의 회전을 분리하며, 동일 출발점에서 바깥쪽일수록 낮은 좁은 부채꼴 궤적으로 퍼져 중심 간 34 UI px 간격으로 착지합니다. Visual은 원본 스프라이트 피벗 보존을 끄고 그림 자체 중앙에서 회전합니다. 착지한 아이콘은 전투 표시가 끝날 때까지 유지하며 Release/재시작에서 소유자 단위로 제거합니다. 중복 DEATH 및 건너뛰기 cue는 새 연출을 만들지 않고, 모션 감소 설정에서는 즉시 정방향으로 착지합니다.
@@ -530,13 +530,15 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 임의 상태 | 중복 결산 / 연습 / 취소 / 미완료 | XP 지급 대상 아님 | 원정대 XP 유지 | 기존 상태 |
 
 ### 임무·업적 상태 (2026-09-10)
+2026-10-07 보상 표 변경 후에도 기존 CLAIMED 업적은 그대로 유지하고 추가 코인을 소급 지급하지 않는다. 미수령 업적은 현재 `rewardJson`의 메소·원정대 토큰·특수 아이템을 같은 UoW로 지급한다. 저장 실패는 지급 재화와 수령 상태를 함께 복원하며 재시도로 중복 지급하지 않는다.
+
 | 대상 | 전이 | 조건 |
 |---|---|---|
 | 일일임무 | IN_PROGRESS → COMPLETABLE → CLAIMED | 목표 충족 시 COMPLETABLE(받기 대기). 개별 수령·모두 받기로 CLAIMED가 된 임무의 activityPoints만 당일 점수에 합산 |
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
 | 첫 탐험 업적 | IN_PROGRESS → COMPLETABLE | 첫 STANDARD 탐험 정산(결과 무관)에서 수령 자격 저장; 기존 미수령 첫 탈출 offer도 같은 자격으로 투영 |
-| 첫 탐험 업적 | COMPLETABLE → CLAIMED | 개별 수령 또는 모두 받기로 고정 스킬석 `작열 핵탄` 1개와 수령 기록을 원자 저장. 성공 시 클라이언트가 튜토리얼 신호 `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` 발행 |
+| 첫 탐험 업적 | COMPLETABLE → CLAIMED | 개별 수령 또는 모두 받기로 고정 스킬석 `작열 핵탄` 1개·메소 1,000·원정대 토큰 100개와 수령 기록을 원자 저장. 성공 시 클라이언트가 튜토리얼 신호 `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` 발행 |
 | 기존 첫 탈출 수령 기록 | CLAIMED 유지 | 과거 수령 증거와 새 업적을 같은 계정 1회 보상으로 해석, 재접속·새 요청에 중복 지급 없음 |
 | 일일 초기화 | 지난 게임일 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 해당 도메인의 cycleReset.DAY가 지난 경우만 초기화. 다른 도메인의 오래된 marker는 현재 진행·수령 상태에 영향 없음. 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
@@ -858,7 +860,7 @@ SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot �
 | 배치 고정 | 정비/상점에서 OPEN_PRODUCT_HOME 또는 홈 방문 복원 | 기존 소유권 전환만 실행; 본부 글꼴·아이콘·크기 재계산 생략 | 배치 고정 |
 | 배치 고정 | 새 게임 세션 시작 | OnBeginPlay에서 확정 상태 초기화; 최초 로딩에서 다시 계산 | 최초 로딩 |
 
-몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.
+몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 보스(`SPAWN cue.boss`)는 몸을 기울이지 않고(회전 0) 돌진 거리를 일반 몬스터의 40%로 줄여 큰 몸집의 무게감을 유지한다(2026-10-07). 보스 스프라이트는 생성 시 첫 대원 앞 형제 순서로 옮겨 겹칠 때 대원이 앞에 보이며, 전투 시작 시 `ArrangeBoardLayers`가 순서를 복원한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
 
@@ -888,3 +890,17 @@ Maker ?? OPEN_UI_TOUR? OPEN_SOUND_SHOWCASE? ?? ???? ?? MODAL/UI_TOUR?MODAL/SOUND
 BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레이 → dirty 저장 → 백업 ACK·preDisconnectBackup 저장 → WAITING_TARGET → 성공 안내 → EXECUTION_RESERVED → 적용 직전 백업·기존 UoW/영수증 → 공유 정리/결과 감사 → COMPLETED → MSW 연결 종료. 공유 정리/감사 미완료여도 계정 저장이 확인된 경우 연결을 종료하고 다음 접속에서 영수증으로 후속 처리한다. 백업/준비 실패는 BACKUP_FAILED로 중단하고 조작 차단을 해제하며 명시 재시도만 허용한다. 불확실한 결과는 PREPARATION_UNKNOWN으로 안내한다. 로컬 엔티티가 없는 대상은 TargetProfileCode/OperationId 힌트를 전체 인스턴스로 보내고 해당 엔티티가 있는 서버가 같은 처리를 한다. 어느 서버에도 접속하지 않은 대상은 다음 로그인에서 게임 준비를 열기 전에 처리한다. resetBackupPreparing과 accountResetDisconnectPending은 게임 업무/퇴장 저장 순서용 메모리 표시다.
 
 초기화 재시도 보완: BACKUP_FAILED → BACKUP_PENDING은 명시적 재시도와 CAS 성공 때만 수행한다. 단순 로그인 또는 다른 운영 작업의 힌트는 BACKUP_FAILED를 재시도하지 않는다. 대기 중 거절된 중복 호출은 상태 전이와 타 호출의 메모리 중지 해제를 하지 않는다.
+
+### 몬스터 진입 기습의 선택 대기 (2026-10-07)
+
+수동 몬스터 진입의 `NODE_FUNCTION_CHOICE` 중 선택적 `nodeFunctionAmbush=true`이면 USER_CHOICE 상태에서 [확인]만 허용하고 `NODE_FUNCTION_CHOICE/USE` 뒤 기존 REPLAY·전투배치 준비 경로로 이어진다. SKIP·이동·대기·직접 USE_NODE 우회는 거절한다. 기존 선택 대기의 스케줄러 정지·보스/상대 소대 우선순위·전투 결과/정산은 유지한다. 이전 저장 선택에는 기습 표시값을 소급 추가하지 않는다.
+
+수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Confirm 비활성)·기존 claim 1회 → ACK 성공 시 실제 cargo의 신형 최종 정산, ACK 실패 시 같은 화면의 재시도 → 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도 후 이전 요청 ACK는 적용하지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
+
+`CLAIMED`·`COMPLETE` 후 claim 재요청은 보상 지급 없이 기존 cargo를 반환한다. 최소 헤더 복구에서는 같은 settlement ID와 runId를 가진 기존 탐험 기록 요약에서 표시용 영수증을 읽는다. 다른 run의 요약을 사용하거나 드롭을 재생성하지 않는다. 최종 정산 HUD는 초기·변환·완료·스킵 모든 단계에서 메소만 표시한다.
+요청 대기는 기존 `REQUEST_TIMEOUT_SECONDS` 이후 재시도로 전환한다. BASE/RESULT는 등록 해제되어 명시적인 SHOW_BASE/ForceBase 호출도 현재 화면을 해제하지 않는다.
+
+
+### 일일 탐험·리그 시작 횟수 (2026-10-07)
+
+`GameplayFactOutboxLogic:EnlistExplorationAttempt`가 기존 수동·자동 출발 UoW에 GameplayFactOutbox·QuestProgress·AchievementProgress를 추가한다. `StageExplorationAttempt`는 새 run/job ID별 DUNGEON_ENTER 1회와 리그 소대의 LEAGUE_ENTER 1회를 적재하고 기존 PrepareDrain으로 즉시 투영한다. 입장 전 예약·등록은 세지 않으며 연습·실패·재전송·인계·결산은 추가 횟수를 만들지 않는다. 출발 시각의 게임 날짜에 귀속되고, 출발 비용·헤더·횟수·영수증은 기존 periodic/leave flush와 같은 단위로 지연 저장한다. 실패는 기존 UoW 롤백을 사용한다. 일일임무 ID·활동도·보상은 유지한다. QuestProgress의 선택 필드 dailyAttemptRevision=1로 기존 당일 DUNGEON_CLEAR 실적을 DUNGEON_ENTER로 한 번 계승하고, 바뀐 임무의 기존 달성·수령은 선택 필드 grandfatheredDailyCompletion으로 유지한다. 기존 조건별 값도 지우지 않는다. 다음 게임일에는 기존 일일 행·facts 초기화가 이 계승을 만료하며 새 리그 횟수로 계산한다. 업적·주간·기간 임무의 DUNGEON_CLEAR는 결산 기준을 유지한다.

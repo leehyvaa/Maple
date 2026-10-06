@@ -290,8 +290,8 @@ script LeagueEntryUILogic extends Logic
 			return
 		end
 		self.SelectedDetailCharacterId = candidate.characterId
-		self:RenderCandidateDetail(candidate)
 		if candidate.available ~= true then
+			self:RenderCandidateDetail(candidate)
 			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.025"), {},
 				"INFO", "league", 2.0)
 			log("DE-LEAGUE ENTRY_MEMBER_DETAIL character=" .. tostring(candidate.characterId)
@@ -312,6 +312,7 @@ script LeagueEntryUILogic extends Logic
 			return
 		end
 		if self:CountSelected() >= self:RequiredMembers() then
+			self:RenderCandidateDetail(candidate)
 			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.026"), {},
 				"INFO", "league", 2.0)
 			return
@@ -491,11 +492,11 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderCandidates()
 		-- Rebuilds logical cards; the recycler keeps the four-column grid free of paging buttons.
-		self.MemberEntries = {}
+		local entries = {}
 		for _, candidate in ipairs(self.Candidates or {}) do
 			local selected = self:IsSelected(candidate.characterId)
 			local locked = candidate.available ~= true
-			table.insert(self.MemberEntries, {
+			table.insert(entries, {
 				character = candidate,
 				name = tostring(candidate.displayName or ""), level = candidate.level or 1,
 				promotion = candidate.promotion or 0, selected = selected,
@@ -503,8 +504,33 @@ script LeagueEntryUILogic extends Logic
 				state = self:CandidateStateLabel(locked, selected)
 			})
 		end
+		self.MemberEntries = entries
 		if self.MemberRecycler ~= nil then
 			self.MemberRecycler:SetTotalCount(#self.MemberEntries, false)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshCandidateSelections()
+		-- Update cached logical picks and only changed visible cards without resetting the recycler.
+		local changed = {}
+		local entries = self.MemberEntries or {}
+		for index, entry in ipairs(entries) do
+			local selected = self:IsSelected(entry.character.characterId)
+			local state = self:CandidateStateLabel(entry.lock ~= "", selected)
+			if entry.selected ~= selected or entry.state ~= state then
+				entry.selected, entry.state = selected, state
+				changed[index] = true
+			end
+		end
+		self.MemberEntries = entries
+		for key, binding in pairs(self.MemberCellBindings or {}) do
+			local index = self.MemberCellIndexes[key]
+			local entity = binding.entity
+			if index ~= nil and changed[index] and isvalid(entity) and entity.Enable then
+				_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(self.MemberEntries[index], entity,
+					entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), nil)
+			end
 		end
 	end
 
@@ -522,7 +548,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderSelection()
 		-- Renders yellow card selection, compact count/power, and the last clicked member detail.
-		self:RenderCandidates()
+		self:RefreshCandidateSelections()
 		self:RenderPower()
 		self:RenderAutoProgress()
 		if isvalid(self.SelectionText) then
@@ -544,7 +570,6 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PreloadPortraits()
 		-- Recycled visible cells and the selected detail load their own appearances.
-		self:RenderSelection()
 		log("DE-UI LOAD_SCOPE screen=LEAGUE_ENTRY fullRosterPreload=false")
 	end
 
@@ -702,6 +727,7 @@ script LeagueEntryUILogic extends Logic
 			self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.007")
 		end
+		self:RenderCandidates()
 		self:RenderSelection()
 		self:RenderRivalPreview()
 		self:PreloadPortraits()
@@ -802,6 +828,7 @@ script LeagueEntryUILogic extends Logic
 		end
 		self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 		self:RenderInfo()
+		self:RenderCandidates()
 		self:RenderSelection()
 		self:RenderRivalPreview()
 	end

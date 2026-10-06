@@ -45,7 +45,8 @@ class PlacementDragFacingRegression(unittest.TestCase):
             Vector2=function(x,y) return {x=x,y=y} end
             Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             MapleAvatarBodyActionState={Stand='Stand'}
-            PreserveSpriteType={AspectOnly='AspectOnly'}
+            PreserveSpriteType={None='None',AspectOnly='AspectOnly'}
+            _UILogic={GetSiblingIndex=function() return 1 end}
             SpriteGUIAnimPlayerEndEvent='SpriteGUIAnimPlayerEndEvent'
             local function actor(flip)
                 local e={Enable=false,Id=tostring(math.random()),UITransformComponent={},
@@ -74,6 +75,22 @@ class PlacementDragFacingRegression(unittest.TestCase):
             assert(allies[1].AvatarGUIRendererComponent.FlipX==true,'ally must face right')
             assert(p.Units['mob:1'].entity.SpriteGUIRendererComponent.FlipX==false,'monster must face left')
             assert(p.Units['rival:1'].entity.AvatarGUIRendererComponent.FlipX==false,'rival must face left')
+            local mob=p.Units['mob:1'].entity
+            assert(mob.SpriteGUIRendererComponent.PreserveSprite=='None')
+            assert(mob.UITransformComponent.Pivot.x==.5 and mob.UITransformComponent.Pivot.y==0)
+            assert(p.Units['mob:1'].monsterImageBox.x==88 and p.Units['mob:1'].monsterImageBox.y==74)
+            -- Boss/normal reuse must clear prior image offsets and retain the two authored size limits.
+            mob.UITransformComponent.Pivot=Vector2(.5,.5)
+            mob.SpriteGUIRendererComponent.LocalPosition=Vector2(0,800)
+            mob.SpriteGUIRendererComponent.LocalScale=Vector2(2,3)
+            p.MonsterCount=0
+            p:Spawn('default',{type='SPAWN',team='MONSTER',unitId='boss:1',cell=40,monsterId='manon',boss=true})
+            assert(p.Units['boss:1'].entity==mob and mob.UITransformComponent.RectSize.x==176)
+            assert(mob.UITransformComponent.RectSize.y==148 and mob.UITransformComponent.Pivot.y==0)
+            assert(mob.SpriteGUIRendererComponent.LocalPosition.y==0 and mob.SpriteGUIRendererComponent.LocalScale.y==1)
+            p.MonsterCount=0
+            p:Spawn('default',{type='SPAWN',team='MONSTER',unitId='mob:2',cell=40,monsterId='slime'})
+            assert(mob.UITransformComponent.RectSize.x==88 and mob.UITransformComponent.RectSize.y==74)
         ''')
 
 

@@ -891,9 +891,15 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void UpdateExplorationHudLayout(table header)
-		-- Updates the food gauge; escape stays beside the camp and supply controls.
+		-- Updates the food gauge and its <=20 supply warning; escape stays beside the camp controls.
 		if isvalid(self.HeaderSupplyText) then
 			local chip = self.HeaderSupplyText.Entity.Parent
+			local icon = chip:GetChildByName("Icon")
+			local warning = isvalid(icon) and icon:GetChildByName("SupplyWarning") or nil
+			if isvalid(warning) then
+				warning.UITransformComponent.RectSize = icon.UITransformComponent.RectSize
+				warning.Enable = type(header.supply) == "number" and header.supply <= 20
+			end
 			local track = chip:GetChildByName("Track")
 			local fill = isvalid(track) and track:GetChildByName("Fill") or nil
 			local maximum = math.max(1, header.maxSupply or 1)
@@ -1018,13 +1024,15 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
+		-- Keeps the unverified cooperation choice available only in Maker.
 		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
 			self.EncounterAttackButton.Entity.Enable = visible == true
 			self.EncounterAttackButton.Enable = visible == true
 		end
 		if self.EncounterCooperateButton ~= nil and isvalid(self.EncounterCooperateButton.Entity) then
-			self.EncounterCooperateButton.Entity.Enable = visible == true
-			self.EncounterCooperateButton.Enable = visible == true
+			local cooperateVisible = visible == true and _LaunchFeatureGateLogic:IsMakerOnlyVisible()
+			self.EncounterCooperateButton.Entity.Enable = cooperateVisible
+			self.EncounterCooperateButton.Enable = cooperateVisible
 		end
 		if self.EncounterRetreatButton ~= nil and isvalid(self.EncounterRetreatButton.Entity) then
 			self.EncounterRetreatButton.Entity.Enable = visible == true
@@ -1038,6 +1046,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ChooseSquadEncounter(string choice)
 		-- Updates client presentation state for choose squad encounter.
+		if choice == "COOPERATE" and not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end
 		if self.RequestPhase ~= "IDLE" or not isvalid(self.EncounterRoot) or not self.EncounterRoot.Enable then
 			return
 		end
@@ -1086,12 +1095,14 @@ script ManualExplorationUILogic extends Logic
 		-- Sends the node-function choice to the server. Locks the buttons until the request settles
 		-- so a double-click cannot double-submit; if SendCommand fails to start a request (still
 		-- IDLE), the buttons are restored immediately.
+		local party = self:GetPlayerParty()
+		if choice == "SKIP" and party ~= nil and party.nodeFunctionAmbush == true then return end
 		self.NodeFunctionChoiceYesButton.Enable = false
 		self.NodeFunctionChoiceNoButton.Enable = false
 		self:SendCommand("NODE_FUNCTION_CHOICE", choice)
 		if self.RequestPhase == "IDLE" then
 			self.NodeFunctionChoiceYesButton.Enable = true
-			self.NodeFunctionChoiceNoButton.Enable = true
+			self.NodeFunctionChoiceNoButton.Enable = party == nil or party.nodeFunctionAmbush ~= true
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -1409,7 +1420,7 @@ script ManualExplorationUILogic extends Logic
 		-- moment the phase reaches IDLE, while the rest of the map stays locked under the popup.
 		local choiceEnabled = enabled and self.NodeFunctionChoiceOpen and not self.InventoryOpen
 		self.NodeFunctionChoiceYesButton.Enable = choiceEnabled
-		self.NodeFunctionChoiceNoButton.Enable = choiceEnabled
+		self.NodeFunctionChoiceNoButton.Enable = choiceEnabled and (party == nil or party.nodeFunctionAmbush ~= true)
 	end
 	@ExecSpace("ClientOnly")
 	method void SetNodeButtonsEnabled(boolean enabled)
@@ -1466,6 +1477,12 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- Releases the run UI and hides its supply warning before a new session can appear.
+		if isvalid(self.HeaderSupplyText) then
+			local icon = self.HeaderSupplyText.Entity.Parent:GetChildByName("Icon")
+			local warning = isvalid(icon) and icon:GetChildByName("SupplyWarning") or nil
+			if isvalid(warning) then warning.Enable = false end
+		end
 		_ExplorationJournalPresenterLogic:ResetSession()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		_ManualExplorationBagUILogic:ResetSession("default")

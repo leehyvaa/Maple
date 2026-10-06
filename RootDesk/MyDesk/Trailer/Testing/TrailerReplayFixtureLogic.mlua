@@ -1,0 +1,247 @@
+@Logic
+script TrailerReplayFixtureLogic extends Logic
+
+	property string PendingPayloadJson = ""
+	property string ActiveSceneId = ""
+	property boolean Watching = false
+	property number ReleasedSeconds = 0
+
+	property string PendingChunkJson = ""
+	-- Replay rate used while capturing; 0.5 (the slow option) doubles the rendered frames per game second.
+	property number CaptureSpeed = 0
+
+	-- Sound spotting: logs every voice the cue policy admits during a cut, relative to the replay start.
+	property boolean TraceAudio = false
+	property integer TraceSerial = 0
+	property integer TraceBeginMs = 0
+	property table TraceLoggedAt = nil
+	-- One-shot playlist for a loopback recorder (music and game cues held while it plays).
+	property table SoundQueue = nil
+	property number SoundClock = 0
+	property number SoundVolume = 1
+
+	@ExecSpace("Client")
+	method void ReceiveScene(string sceneId, string replayJson, string chunkJson)
+		-- A server-staged trailer cut arrives here and enters the battle screen through the normal route path.
+		-- Shared-boss cuts carry a live roster replay plus one terminal cue chunk, like the live stream.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self.PendingPayloadJson = "{\"replay\":" .. replayJson .. "}"
+		self.PendingChunkJson = chunkJson or ""
+		self.ActiveSceneId = sceneId
+		log("DE-TRAILER SCENE_RECEIVED scene=" .. sceneId .. " bytes=" .. tostring(#replayJson)
+			.. " chunkBytes=" .. tostring(#self.PendingChunkJson))
+		_UIScreenStateLogic:Navigate("START_TRAILER_REPLAY", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin()
+		-- Plays the pending cut on the real battle stage under its own replay owner (no run, no rewards).
+		if self.PendingPayloadJson == "" then
+			log_warning("DE-TRAILER BEGIN_WITHOUT_SCENE")
+			return
+		end
+		self:SetMakerOverlayVisible(false)
+		_CombatInspectionPresenterLogic.HideBossPanel = true
+		local normalSpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
+		local speed = self.CaptureSpeed > 0 and self.CaptureSpeed or normalSpeed
+		if speed > 0 then _CombatReplayDirectorLogic:SetSpeed(speed) end
+		_ExpeditionPresentationUILogic:PrepareReplayOwner("TRAILER")
+		_UIScreenStateLogic:ForceBase("NODE")
+		if self.TraceAudio then self:BeginAudioTrace() end
+		_CombatReplayDirectorLogic:StartReplay(self.PendingPayloadJson)
+		self.PendingPayloadJson = ""
+		if self.PendingChunkJson ~= "" then
+			_UIPresentationEventBusLogic:Replay("CHUNK", self.PendingChunkJson)
+			self.PendingChunkJson = ""
+		end
+		self.Watching = true
+		self.ReleasedSeconds = 0
+		log("DE-TRAILER REPLAY_STARTED scene=" .. self.ActiveSceneId
+			.. " active=" .. tostring(_CombatReplayDirectorLogic.ReplayData ~= nil)
+			.. " speed=" .. tostring(_CombatReplayDirectorLogic.Speed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMakerOverlayVisible(boolean visible)
+		-- The Maker-only platform chrome mock must not appear in captured footage.
+		local root = _EntityService:GetEntityByPath("/ui/MakerSystemOverlayUI")
+		if isvalid(root) then root.Enable = visible end
+	end
+
+	property table TourSteps = nil
+	property number TourClock = 0
+
+	@ExecSpace("ClientOnly")
+	method void PlayManagementTour(string characterId)
+		-- Timed walk through the management roster into one member's detail, driven from OnUpdate so the
+		-- screens render at game speed (a Maker script runs game code far slower). Same calls as the buttons.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self:SetMakerOverlayVisible(false)
+		self.TourClock = 0
+		self.TourSteps = {
+			{ at = 0.3, kind = "NAVIGATE", action = "OPEN_MANAGEMENT", payload = "" },
+			{ at = 4.5, kind = "CARD", index = 2 },
+			{ at = 6.0, kind = "CARD", index = 3 },
+			{ at = 8.0, kind = "NAVIGATE", action = "OPEN_MEMBER_DETAIL",
+				payload = _HttpService:JSONEncode({ characterId = characterId, tab = "OVERVIEW" }) },
+			{ at = 13.0, kind = "TAB", tab = "GROWTH" }
+		}
+		log("DE-TRAILER TOUR_STARTED kind=MANAGEMENT character=" .. characterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayNodeMapTour(string grade, string dungeonId)
+		-- Opens dispatch, picks one dungeon and enters a real manual run in this Maker session, then moves the
+		-- party twice. Same calls as the dispatch buttons and node clicks.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self:SetMakerOverlayVisible(false)
+		self.TourClock = 0
+		self.TourSteps = {
+			{ at = 0.3, kind = "NAVIGATE", action = "OPEN_DUNGEON_EXPEDITION", payload = "" },
+			{ at = 3.0, kind = "GRADE", grade = grade },
+			{ at = 4.5, kind = "DUNGEON", dungeonId = dungeonId },
+			{ at = 6.5, kind = "START_MANUAL" },
+			{ at = 16.0, kind = "MOVE_FIRST" },
+			{ at = 22.0, kind = "MOVE_FIRST" }
+		}
+		log("DE-TRAILER TOUR_STARTED kind=NODE_MAP dungeon=" .. dungeonId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunNodeMapStep(table step)
+		-- Dispatch selection and the first open move, resolved at step time.
+		if step.kind == "GRADE" then
+			_ExpeditionDispatchUILogic:SelectGrade(step.grade)
+		elseif step.kind == "DUNGEON" then
+			for index, row in ipairs(_ExpeditionDispatchUILogic.VisibleDungeons or {}) do
+				if row.dungeonId == step.dungeonId then _ExpeditionDispatchUILogic:SelectDungeon(index) return end
+			end
+			log_warning("DE-TRAILER TOUR_DUNGEON_MISSING dungeon=" .. step.dungeonId)
+		elseif step.kind == "START_MANUAL" then
+			_ExpeditionDispatchUILogic:StartManual()
+		elseif step.kind == "MOVE_FIRST" then
+			local move = (_ManualExplorationUILogic.MoveTargets or {})[1]
+			local target = type(move) == "table" and (move.nodeId or move.toNodeId or move.id or "") or tostring(move or "")
+			if target ~= "" then _ManualExplorationUILogic:MoveToNode(target)
+			else log_warning("DE-TRAILER TOUR_NO_MOVE") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceTour(number delta)
+		-- Runs every due step once, in order.
+		if self.TourSteps == nil then return end
+		self.TourClock += delta
+		while #self.TourSteps > 0 and self.TourSteps[1].at <= self.TourClock do
+			local step = table.remove(self.TourSteps, 1)
+			if step.kind == "NAVIGATE" then _UIScreenStateLogic:Navigate(step.action, step.payload)
+			elseif step.kind == "CARD" then _MaintenanceDetailLayoutLogic:SelectCard(step.index)
+			elseif step.kind == "TAB" then _MaintenanceDetailLayoutLogic:SelectDetailTab(step.tab)
+			else self:RunNodeMapStep(step) end
+			log("DE-TRAILER TOUR_STEP kind=" .. step.kind .. " at=" .. tostring(step.at)
+				.. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+		end
+		if #self.TourSteps == 0 then
+			self.TourSteps = nil
+			log("DE-TRAILER TOUR_DONE")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginAudioTrace()
+		-- Marks the replay start; voices admitted from here on are logged relative to it.
+		self.TraceSerial = _AudioCueLogic.VoiceSerial
+		self.TraceBeginMs = math.floor(_UtilLogic.ElapsedSeconds * 1000)
+		self.TraceLoggedAt = {}
+		log("DE-TRAILER SFX_BEGIN scene=" .. self.ActiveSceneId .. " ready=" .. tostring(_AudioCueLogic.SettingsReady)
+			.. " out=" .. tostring(_AudioCueLogic:OutputVolume(1)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PollAudioTrace()
+		-- Windows carry the RUID and group of each new voice; the cue table carries the key and start time.
+		if _AudioCueLogic.VoiceSerial > self.TraceSerial then
+			for group, windows in pairs(_AudioCueLogic.ActiveWindowsByGroup or {}) do
+				for _, window in ipairs(windows) do
+					if window.token > self.TraceSerial then
+						log("DE-TRAILER SFXW token=" .. tostring(window.token) .. " ruid=" .. window.ruid
+							.. " group=" .. tostring(group) .. " until=" .. tostring(window.untilMs - self.TraceBeginMs))
+					end
+				end
+			end
+			self.TraceSerial = _AudioCueLogic.VoiceSerial
+		end
+		for cueKey, at in pairs(_AudioCueLogic.LastPlayedAtMsByCue or {}) do
+			if at >= self.TraceBeginMs and self.TraceLoggedAt[cueKey] ~= at then
+				self.TraceLoggedAt[cueKey] = at
+				log("DE-TRAILER SFXK key=" .. cueKey .. " at=" .. tostring(at - self.TraceBeginMs))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySoundSequence(string listCsv, number leadSeconds, number gapSeconds, number volume)
+		-- Plays "ruid:seconds" entries one after another with music and game cues held, for clean one-shot capture.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		_BGMStateLogic:BeginAudition()
+		_AudioCueLogic.AuditionActive = true
+		self.SoundQueue = {}
+		local at = leadSeconds
+		for entry in string.gmatch(listCsv, "[^,]+") do
+			local ruid = string.match(entry, "^(%x+):")
+			local seconds = string.match(entry, ":([%d%.]+)$")
+			if ruid ~= nil and seconds ~= nil then
+				_SoundService:LoadSound(ruid)
+				table.insert(self.SoundQueue, { at = at, ruid = ruid })
+				at += tonumber(seconds) + gapSeconds
+			end
+		end
+		-- An empty entry closes the list once the last tail has rung out.
+		table.insert(self.SoundQueue, { at = at + 1, ruid = "" })
+		self.SoundClock = 0
+		self.SoundVolume = volume
+		log("DE-TRAILER SFXLIB_START count=" .. tostring(#self.SoundQueue - 1) .. " total=" .. tostring(at + 1))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceSoundQueue(number delta)
+		-- Fires each due one-shot and logs its start time for the clip cutter.
+		if self.SoundQueue == nil then return end
+		self.SoundClock += delta
+		while self.SoundQueue ~= nil and #self.SoundQueue > 0 and self.SoundQueue[1].at <= self.SoundClock do
+			local item = table.remove(self.SoundQueue, 1)
+			if item.ruid == "" then
+				self.SoundQueue = nil
+				_AudioCueLogic.AuditionActive = false
+				_BGMStateLogic:EndAudition(true)
+				log("DE-TRAILER SFXLIB_DONE")
+			else
+				_SoundService:PlaySound(item.ruid, self.SoundVolume)
+				log("DE-TRAILER SFXLIB ruid=" .. item.ruid .. " ms=" .. tostring(math.floor(_UtilLogic.ElapsedSeconds * 1000)))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Returns to the product home shortly after the battle stage releases the trailer cut.
+		self:AdvanceTour(delta)
+		self:AdvanceSoundQueue(delta)
+		if self.TraceAudio and self.TraceBeginMs > 0 then self:PollAudioTrace() end
+		if not self.Watching then return end
+		if _ExpeditionPresentationUILogic.ReplayOwner == "TRAILER" then
+			self.ReleasedSeconds = 0
+			return
+		end
+		self.ReleasedSeconds += delta
+		if self.ReleasedSeconds < 0.5 then return end
+		self.Watching = false
+		_CombatInspectionPresenterLogic.HideBossPanel = false
+		-- The director keeps its rate for the session; hand the normal rate back after a slow capture.
+		local normalSpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
+		if self.CaptureSpeed > 0 and normalSpeed > 0 then _CombatReplayDirectorLogic:SetSpeed(normalSpeed) end
+		log("DE-TRAILER SCENE_DONE scene=" .. self.ActiveSceneId)
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+end

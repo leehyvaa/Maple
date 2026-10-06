@@ -215,7 +215,12 @@ script UIScreenCoordinatorLogic extends Logic
 			_CombatReplayDirectorLogic:StartReplay(payloadJson)
 		end
 		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
-			_UIScreenStateLogic:ForceBase("RESULT")
+			-- Completion goes directly to the same modern receipt surface for success and failure.
+			if not _RewardSummaryUILogic:HasValidBindings() then coordinator:RecoverRewardSummaryFailure("SETTLEMENT_BINDINGS") return end
+			_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
+			if not _RewardSummaryUILogic:OpenPendingSettlement(payloadJson) then
+				coordinator:RecoverRewardSummaryFailure("SETTLEMENT_PENDING")
+			end
 		end
 			handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
 				if payloadJson == "FINAL_SETTLEMENT" then
@@ -241,7 +246,7 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.OPEN_COMBAT_REPORT = function(payloadJson)
 			if not _CombatReportProjectorLogic:HasReport() and (payloadJson == nil or payloadJson == "") then return end
 			_UIScreenStateLogic:OpenExclusive("COMBAT_REPORT")
-			if not _CombatReportUILogic:Open(payloadJson or "") then coordinator:Route("SHOW_BASE", "RESULT") end
+			if not _CombatReportUILogic:Open(payloadJson or "") then coordinator:RecoverRewardSummaryFailure("COMBAT_REPORT_OPEN") end
 		end
 		handlers.RESUME_MANUAL = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")

@@ -392,6 +392,8 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertEqual(self.lua.globals()._test_hq_open_calls, 1)
 
     def test_hq_league_read_and_recharge_are_correlated_and_consumed_once(self):
+        # The production handler now filters alliance replies before other HOME replies.
+        self.harness.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation'})
         view = self.hq
         bridge = self.lua.table()
         self.lua.globals()._test_hq_bridge = bridge
@@ -463,6 +465,9 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertEqual(self.lua.globals()._test_render_calls, 1)
         self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
 
+        # Native league lookup is a projection port; provide a valid bundle before dispatch.
+        view.LatestLeague = self.lua.eval("{ticket={balance=5,maximum=10,rechargeAmount=5,rechargeRemaining=3}}")
+        self.lua.execute("_NoticePopupLogic={Show=function() _test_recharge_popups=(_test_recharge_popups or 0)+1 end}")
         self.hq_league.RechargeTicket(self.hq_league, "default")
         mutation_id = self.lua.globals()._test_recharge_id
         self.assertEqual(view._T.hqMutationIds.RechargeLeagueTicket, mutation_id)
@@ -472,9 +477,11 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         view.FormatErrorMessage = self.lua.eval("function() return 'error' end")
         view.OnHeadquartersRequestResult(view, self._event("RechargeLeagueTicket"))
         self.assertIsNone(view._T.hqMutationIds.RechargeLeagueTicket)
+        self.assertEqual(self.lua.globals()._test_recharge_popups, 1)
         previous = self.lua.globals()._test_render_calls
         view.OnHeadquartersRequestResult(view, self._event("RechargeLeagueTicket"))
         self.assertEqual(self.lua.globals()._test_render_calls, previous)
+        self.assertEqual(self.lua.globals()._test_recharge_popups, 1)
 
     def test_hq_champion_mutation_ids_are_owned_before_dispatch_and_reset_invalidates(self):
         view = self.hq

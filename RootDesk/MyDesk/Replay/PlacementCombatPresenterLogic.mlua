@@ -552,6 +552,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if ctx == nil then return end
 		ctx.SetScreen("NODE")
 		ctx.SetCombatPresentation(true)
+		ctx.SetCombatPresentationKind(string.upper(preview.presentationKind or "MONSTER"))
 		ctx.GetBattlePanel().Enable = true
 		self:BeginWithCompletion(sessionKey, preview, nil)
 		for _, cue in ipairs(preview.cues or {}) do
@@ -621,26 +622,49 @@ script PlacementCombatPresenterLogic extends Logic
 		local nudge = isvalid(actor) and self.Nudges ~= nil and self.Nudges[actor.Id] or nil
 		if nudge ~= nil then
 			nudge.base = base
-			actor.UITransformComponent.anchoredPosition = position + nudge.offset
+			position = position + nudge.offset
+			actor.UITransformComponent.anchoredPosition = position
 		elseif isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
 		local head,center = 74,0
 		if isvalid(actor) then
 			local transform = actor.UITransformComponent
 			local size,pivot,scale = transform.RectSize,transform.Pivot,transform.UIScale
 			if size ~= nil and pivot ~= nil and scale ~= nil then
-				-- The fitted battle avatar occupies the lower two thirds of its UI canvas.
-				-- Keep the empty animation/weapon margin out of the overhead anchor.
-				local height = size.y
-				if actor.AvatarGUIRendererComponent ~= nil then height = height * 2 / 3 end
-				head = math.max(-size.y*pivot.y*scale.y,(height-size.y*pivot.y)*scale.y)
-				center = size.x*(.5-pivot.x)*scale.x
+				-- Use the whole fitted image area: hats and tall monsters have no fixed head ratio.
+				-- Project all corners so attack scale/tilt and mirrored transforms cannot cross the strip.
+				local left, right = -size.x * pivot.x, size.x * (1 - pivot.x)
+				local bottom, top = -size.y * pivot.y, size.y * (1 - pivot.y)
+				local renderer = actor.SpriteGUIRendererComponent
+				if isvalid(renderer) and actor.AvatarGUIRendererComponent == nil then
+					local localScale, offset = renderer.LocalScale or Vector2(1, 1), renderer.LocalPosition or Vector2(0, 0)
+					local x1, x2 = left * localScale.x + offset.x, right * localScale.x + offset.x
+					local y1, y2 = bottom * localScale.y + offset.y, top * localScale.y + offset.y
+					left, right = math.min(left, x1, x2), math.max(right, x1, x2)
+					bottom, top = math.min(bottom, y1, y2), math.max(top, y1, y2)
+				end
+				local angle = math.rad((transform.UIRotation or Vector3(0, 0, 0)).z)
+				local cosine, sine = math.cos(angle), math.sin(angle)
+				local minX, maxX, maxY = nil, nil, nil
+				for _, x in ipairs({ left, right }) do
+					for _, y in ipairs({ bottom, top }) do
+						local px, py = x * scale.x, y * scale.y
+						local rotatedX, rotatedY = px * cosine - py * sine, px * sine + py * cosine
+						minX = minX == nil and rotatedX or math.min(minX, rotatedX)
+						maxX = maxX == nil and rotatedX or math.max(maxX, rotatedX)
+						maxY = maxY == nil and rotatedY or math.max(maxY, rotatedY)
+					end
+				end
+				head, center = maxY, (minX + maxX) / 2
 			end
 		end
 		if isvalid(hpText) then
 			hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28)
 			local strip = hpText:GetChildByName("InspectionStrip")
 			if isvalid(strip) then
-				-- Four-pixel clearance above the visible actor, compensating the HP offset.
+				-- Anchor the icon row's bottom, not its center, four pixels above the image.
+				strip.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
+				strip.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
+				strip.UITransformComponent.Pivot = Vector2(0.5, 0)
 				strip.UITransformComponent.anchoredPosition = Vector2(center,head+28+4)
 			end
 		end
@@ -658,7 +682,8 @@ script PlacementCombatPresenterLogic extends Logic
 		local key = record.entity.Id
 		local current = self.Nudges[key]
 		local base = current ~= nil and current.base or record.entity.UITransformComponent.anchoredPosition
-		self.Nudges[key] = {entity = record.entity, base = Vector2(base.x, base.y), direction = direction,
+		self.Nudges[key] = {entity = record.entity, hpText = record.hpText, cueText = record.cueText,
+			base = Vector2(base.x, base.y), direction = direction,
 			pixels = pixels, seconds = math.max(0.02, seconds), elapsed = 0, offset = Vector2(0, 0)}
 	end
 
@@ -681,7 +706,7 @@ script PlacementCombatPresenterLogic extends Logic
 				nudge.offset = Vector2(0, 0)
 				self.Nudges[key] = nil
 			end
-			if not moving then nudge.entity.UITransformComponent.anchoredPosition = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(nudge.entity, nudge.base) + nudge.offset end
+			if not moving then self:WriteActorPosition(nudge.entity, nudge.hpText, nudge.cueText, nudge.base) end
 		end
 	end
 
@@ -853,6 +878,9 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
 		self.Units[cue.unitId] = record
+		if cue.team == "MONSTER" and avatar and ctx.GetCombatPresentationKind() == "RIVAL" then
+			_PartyStatusHudSinkLogic:PresentRivalReplaySpawn(index, cue.appearance or {}, record.hp, record.maxHp)
+		end
 		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
 		record.chargeEffect = entity:GetChildByName("PowerStrikeChargeEffect")
 		record.skillEffectConnections = {}
@@ -891,12 +919,27 @@ script PlacementCombatPresenterLogic extends Logic
 		if avatar then
 			if cue.appearance ~= nil then _AvatarAppearanceUILogic:Apply(entity, cue.appearance) end
 			entity.UITransformComponent.RectSize = Vector2(122.4, 159.8)
+			entity.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.AspectOnly
 			entity.AvatarGUIRendererComponent.Color = Color(1, 1, 1, 1)
 			_AvatarMotionPresenterLogic:PlayBodyActionState(entity, MapleAvatarBodyActionState.Stand, true, 1)
 		else
 			record.visual = _PresentationAssetCatalogLogic:GetMonsterVisual(record.monsterId)
 			entity.UITransformComponent.RectSize = cue.boss == true and Vector2(176,148) or Vector2(88,74)
-			entity.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
+			record.monsterImageBox = entity.UITransformComponent.RectSize
+			entity.UITransformComponent.Pivot = Vector2(0.5, 0)
+			entity.SpriteGUIRendererComponent.LocalPosition = Vector2(0, 0)
+			entity.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+			entity.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+			if cue.boss == true then
+				-- The large boss sprite draws behind every character; ArrangeBoardLayers restores order per battle.
+				local firstActor = self:Find("/GridSurface/GuardianAvatar")
+				if isvalid(firstActor) then
+					local firstIndex = _UILogic:GetSiblingIndex(firstActor.UITransformComponent)
+					if _UILogic:GetSiblingIndex(entity.UITransformComponent) > firstIndex then
+						_UILogic:SetSiblingIndex(entity.UITransformComponent, firstIndex)
+					end
+				end
+			end
 			_PlacementCombatEffectsPresenterLogic:MonsterState(record, "stand")
 		end
 		-- Pooled actors keep the last battle's flip; allies always face right, opponents left.
@@ -1018,6 +1061,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self:PublishReplayStatusCue(sessionKey, unitId, status, action, cue)
 		elseif kind == "DEATH" and record ~= nil and not record.dead then
 			self:BeginDeath(unitId, record, cue.suppressAudio == true)
+			if not record.isSkillObstacle then self:PublishReplayHpCue(sessionKey, unitId, record) end
 		elseif kind == "END" then
 			self:BeginOutro(cue)
 		end
@@ -1035,9 +1079,10 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PublishReplayHpCue(string sessionKey, string unitId, table record)
 		-- Routes an HP cue to the party or boss HUD through the installed presentation context.
-		if record.team == "PARTY" then
-			local ctx = self:GetContext(sessionKey)
-			if ctx == nil then return end
+		local ctx = self:GetContext(sessionKey)
+		if ctx == nil then return end
+		local rival = ctx.GetCombatPresentationKind() == "RIVAL" and record.team == "MONSTER" and record.avatar == true
+		if record.team == "PARTY" or rival then
 			_PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, ctx.GetCombatPresentationKind())
 		elseif record.boss then
 			_PartyStatusHudSinkLogic:ApplyBossHpCue(unitId, record.hp, record.maxHp)

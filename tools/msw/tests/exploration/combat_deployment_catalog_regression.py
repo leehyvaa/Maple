@@ -14,11 +14,11 @@ class CombatDeploymentCatalogRegression(unittest.TestCase):
         self.h.load_class("PlacementCombatGridLogic")
         self.h.load_class("SharedBossCombatPolicyLogic")
 
-    def test_original_cells_and_invalid_index_fallback_are_preserved(self):
+    def test_enemy_starts_one_column_right_and_party_boss_slots_are_preserved(self):
         self.h.lua.execute('''
             local grid, boss = _PlacementCombatGridLogic, _SharedBossCombatPolicyLogic
             for i, cell in ipairs({19,27,35,11,43}) do assert(grid:DefaultCell("PARTY",i)==cell) end
-            for i, cell in ipairs({22,30,38,14,46}) do assert(grid:DefaultCell("MONSTER",i)==cell) end
+            for i, cell in ipairs({23,31,39,15,47}) do assert(grid:DefaultCell("MONSTER",i)==cell) end
             assert(grid:DefaultCell("PARTY",6)==0 and boss:BossAnchorCell()==21)
             for slot, cells in ipairs({{20,19,11},{22,23,14},{29,37,36}}) do
                 for member, cell in ipairs(cells) do assert(boss:SlotAnchorCell(slot,member)==cell) end

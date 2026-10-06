@@ -367,6 +367,45 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table InitializeLiveOpsDocument(string policyKey, string key, string value)
+		-- Create only shared schedules; reconcile lost replies and release a proven rejected create.
+		local expectedKey = policyKey == "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME" and "announcements"
+			or policyKey == "LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME" and "event-schedules" or ""
+		if expectedKey == "" or key ~= expectedKey then
+			return { ok = false, code = "LIVEOPS_INITIALIZER_SCOPE_INVALID", retryable = false }
+		end
+		local storageName = _SharedStoragePolicyCatalogLogic:GetString(policyKey)
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		if storageName == "" then return { ok = false, code = "STORAGE_POLICY_MISSING" } end
+		if maxBytes <= 0 or #value > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE", retryable = false } end
+		local electionKey = "override:" .. storageName .. ":" .. key
+		local elected = self:ElectInitializer("DE_LIVEOPS_INIT_V1", electionKey)
+		if not elected.ok then
+			return { ok = false, code = "LIVEOPS_INITIALIZATION_PENDING", nativeCode = elected.nativeCode, retryable = false }
+		end
+		local saved = self:SetOnce(storageName, key, value)
+		if saved.ok then return saved end
+		local confirmed = self:Get(storageName, key)
+		if confirmed.ok and confirmed.stale ~= true and confirmed.value == value then
+			return { ok = true, code = "OK", reconciled = true }
+		end
+		local resetCode = nil
+		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
+			and confirmed.missing == true and confirmed.value == "" then
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+			resetCode = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1"):SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, resetCode, "") end)
+		end
+		log_warning("DE-P2 LIVEOPS_CREATE_UNCONFIRMED key=" .. key .. " native=" .. tostring(saved.nativeCode)
+			.. " initializerReset=" .. tostring(resetCode == 0))
+		return { ok = false, code = "LIVEOPS_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+			resourceExhausted = saved.nativeCode == 1000005, retryable = false,
+			initializerReset = resetCode == 0, initializerResetNativeCode = resetCode }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetOnce(string storageName, string key, string value)
 		-- For a uniquely elected initializer only. Retrying an unconditional Set after a timeout
 		-- could overwrite another server's newer CAS result.

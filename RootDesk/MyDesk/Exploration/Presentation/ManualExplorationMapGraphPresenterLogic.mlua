@@ -100,10 +100,12 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			tostring(bossHealth ~= nil and (bossHealth.hpPercent or 0) or -1),
 			tostring(bossHealth ~= nil and bossHealth.defeated == true),
 			tostring(bossHealth ~= nil and bossHealth.engaged == true),
+			tostring(bossHealth ~= nil and (bossHealth.monsterId or "") or ""),
 			tostring(hiddenHealth ~= nil and (hiddenHealth.hpPercent or 0) or -1),
 			tostring(hiddenHealth ~= nil and hiddenHealth.defeated == true),
 			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true),
 			tostring(hiddenHealth ~= nil and hiddenHealth.engaged == true),
+			tostring(hiddenHealth ~= nil and (hiddenHealth.monsterId or "") or ""),
 			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or ""),
 			tostring(environment ~= nil and (environment.erosionRevision or 0) or 0),
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
@@ -111,7 +113,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
 				and environment.dimensionalInvader.hpPercent or -1),
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
-				and environment.dimensionalInvader.engaged == true) }
+				and environment.dimensionalInvader.engaged == true),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and (environment.dimensionalInvader.monsterId or "") or "") }
 		for _, node in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
 			local nodeId = node.nodeId or ""
 			table.insert(parts, tostring(nodeId)
@@ -587,11 +591,27 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			return
 		end
 		local requestedSig = sig
+		local capturedActivity = view.GetActiveActivity()
 		_ManualExplorationActivityPresenterLogic:ApplyAppearancesToActors(actors, appearances, function()
 			return view.GetSessionActive() ~= true or not isvalid(view.GetScreenRoot()) or view.GetScreenRoot().Enable ~= true
 				or view.GetPartyActorAppearanceSig() == requestedSig
 		end, reason, function()
 			view.SetPartyActorAppearanceSig( requestedSig)
+			-- Costume preload can finish after approach/work starts; resume the current pose after Apply.
+			if capturedActivity ~= nil and view.GetActiveActivity() == capturedActivity
+				and view.GetActivityRoot().Enable and (reason == "GATHER_START" or reason == "GATHER_CONTINUE") then
+				local working = view.GetMiniGameKind() ~= ""
+				for index, actor in ipairs(actors) do
+					if working then
+						local action = index == 3 and "swingT1" or "swingO1"
+						view.PlayAvatarCustomAction(actor, action, action, SpriteAnimClipPlayType.Loop,
+							_ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE"))
+					else
+						view.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true,
+							_ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate())
+					end
+				end
+			end
 		end)
 	end
 
@@ -668,7 +688,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view == nil then return end
 
 		-- Starts gathering presentation and records its owned runtime state.
-			view.ClearPresentationTimers()
+		view.ClearPresentationTimers()
+		-- Invalidate delayed encounter appearance loads before reusing the activity stage.
+		view.SetEncounterSceneKey("")
+		view.SetEncounterSceneReady(false)
+		view.SetEncounterSceneElapsed(0)
 		view.SetActiveActivity( activity)
 		view.SetActivityActorsEnabled(true, "GATHER_START")
 		self:SupportApplyPartyActivityAppearances(sessionKey, "GATHER_START")
@@ -680,7 +704,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			eventRoot = view.GetEventRoot(), miniGamePopup = view.GetMiniGamePopup(), trapNotice = view.GetTrapNotice(),
 			titleText = view.GetActivityTitle(), logText = view.GetActivityLog(), ore1 = view.GetOre1(), ore2 = view.GetOre2(),
 			ore3 = view.GetOre3(), sealedChest = view.GetSealedChest(), guardian = view.GetGatherGuardian(),
-			scout = view.GetGatherScout(), mage = view.GetGatherMage() }
+			scout = view.GetGatherScout(), mage = view.GetGatherMage(),
+			encounterRoot = view.EncounterRoot, encounterSlash = view.EncounterSlash,
+			rivals = { view.EncounterRival1, view.EncounterRival2, view.EncounterRival3 } }
 		_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, gatheringView)
 		_GameAudioPresentationLogic:SetActivity(true)
 		local startedAt = _UtilLogic.ElapsedSeconds

@@ -73,6 +73,29 @@ script ObjectiveProgressLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean UpgradeDailyAttemptObjectives(table questData)
+		-- Preserve today's earned completions and claims while replacing legacy condition keys once.
+		if questData.dailyAttemptRevision == 1 then return false end
+		local definitions = _ObjectiveCatalogLogic.Objectives
+		if definitions.DAILY_CLEAR_1 == nil or definitions.DAILY_CLEAR_1.factType ~= "DUNGEON_ENTER" then return false end
+		questData.facts.DUNGEON_ENTER = math.max(questData.facts.DUNGEON_ENTER or 0, questData.facts.DUNGEON_CLEAR or 0)
+		for _, id in ipairs({ "DAILY_CLEAR_1", "DAILY_CLEAR_3", "DAILY_CLEAR_5", "DAILY_CLEAR_10", "DAILY_EQUIP" }) do
+			local row, definition = questData.quests[id], definitions[id]
+			if row ~= nil and definition ~= nil then
+				row.values = row.values or { schemaVersion = 1 }
+				local condition = definition.conditions[1]
+				if row.state == "COMPLETABLE" or row.state == "CLAIMED" then
+					row.grandfatheredDailyCompletion = true
+				end
+				row.values[condition.progressKey] = math.min(condition.targetValue,
+					questData.facts[condition.factType] or 0)
+			end
+		end
+		questData.dailyAttemptRevision = 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean RefreshMilestones(Entity owner, table questData, table achievementData)
 		-- Project independent milestones and the daily activity points of missions the player has confirmed.
 		self:SeedLifetimeCounters(achievementData)
@@ -81,7 +104,7 @@ script ObjectiveProgressLogic extends Logic
 		-- League milestones are projected like the expedition level: read from the league record, never counted.
 		local league = owner:GetComponent("script.PlayerLeagueComponent")
 		local leagueMilestones = _LeagueSeasonRewardDomainLogic:ResolveMilestones(league ~= nil and league:GetData() or nil)
-		local changed, points = false, 0
+		local changed, points = self:UpgradeDailyAttemptObjectives(questData), 0
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 			if objective.enabled and objective.factType ~= "DAILY_POINTS" and #objective.conditions == 1
 				and (objective.eligibilityKey or "") == "" then
@@ -93,6 +116,9 @@ script ObjectiveProgressLogic extends Logic
 					or (counters[objective.factType] or 0)
 				local row = source[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", claimCount = 0 }
 				local beforeValue, beforeState = row.value, row.state
+				if row.grandfatheredDailyCompletion == true and objective.cycle == "DAY" then
+					value = math.max(value, objective.conditions[1].targetValue)
+				end
 				row.values = row.values or { schemaVersion = 1 }
 				if self:IsCounterMilestone(objective) then
 					row.values[objective.conditions[1].progressKey] = math.min(objective.conditions[1].targetValue, value)
@@ -255,6 +281,7 @@ script ObjectiveProgressLogic extends Logic
 		local questData = quests:GetData()
 		local achievementData = achievements:GetData()
 		self:ApplyCycleReset(questData, achievementData)
+		self:UpgradeDailyAttemptObjectives(questData)
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		self:SeedLifetimeCounters(achievementData)
 		local occurred = math.floor(fact.occurredAtUtcMs or now)
@@ -266,7 +293,7 @@ script ObjectiveProgressLogic extends Logic
 			achievementData.lastAttendanceDay = factDay
 			fact.amount = 1
 		end
-		local supported = { LOGIN = true, DUNGEON_CLEAR = true, EQUIPMENT_EQUIP = true,
+		local supported = { LOGIN = true, DUNGEON_CLEAR = true, DUNGEON_ENTER = true, LEAGUE_ENTER = true, EQUIPMENT_EQUIP = true,
 			CHARACTER_RECRUIT = true, CHARACTER_RETIRE = true, CHARACTER_PROMOTE = true }
 		if supported[fact.factType] then
 			achievementData.facts[fact.factType] = (achievementData.facts[fact.factType] or 0) + fact.amount

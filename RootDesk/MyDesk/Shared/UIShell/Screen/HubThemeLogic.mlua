@@ -18,7 +18,8 @@ script HubThemeLogic extends Logic
         if action == "OPEN_MANUAL" or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
             or action == "START_AUTO_BATTLE_REPLAY" or action == "RESUME_MANUAL"
             or action == "RESUME_AUTO_REPLAY" or action == "SHOW_MANUAL_SETTLEMENT"
-            or action == "SHOW_AUTO_SETTLEMENT" or action == "START_MINIGAME_TEST" then
+            or action == "SHOW_AUTO_SETTLEMENT" or action == "START_MINIGAME_TEST"
+            or action == "START_TRAILER_REPLAY" then
             self.DungeonContext = true
         elseif action == "OPEN_PRODUCT_HOME" or action == "OPEN_MANAGEMENT"
             or action == "OPEN_DUNGEON_EXPEDITION" or action == "OPEN_CHAMPIONS"
@@ -60,6 +61,16 @@ script HubThemeLogic extends Logic
     end
 
     @ExecSpace("ClientOnly")
+    method boolean IsSharedSkillTooltipPath(string path)
+        -- Skill cards own one cross-screen design and their measured layout; screen skins must not overwrite it.
+        for _, suffix in ipairs({"/SkillTooltip", "/BossSkillTooltip", "/DungeonStep/InfoTooltip", "/Inspection/Tooltip", "/Window/ItemTooltip"}) do
+            local start, last = string.find(path or "", suffix, 1, true)
+            if start ~= nil and (last == #path or string.sub(path, last + 1, last + 1) == "/") then return true end
+        end
+        return false
+    end
+
+    @ExecSpace("ClientOnly")
     method void ApplyShared()
         -- Navigation-only updates; no polling, entity creation, or event rewiring.
         _SlicedButtonPresentationLogic:RestoreAll()
@@ -68,6 +79,7 @@ script HubThemeLogic extends Logic
         for _, group in ipairs(self.Groups) do
             local dungeon = self:UsesDungeonSkin(group.name)
             for _, row in ipairs(group.rows) do
+                if self:IsSharedSkillTooltipPath(row.p) then continue end
                 local entity = _EntityService:GetEntityByPath(row.p)
                 if not isvalid(entity) then continue end
                 local style = dungeon and row.old or row.hub

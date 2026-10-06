@@ -51,6 +51,8 @@ script SkillChoiceUILogic extends Logic
 
 	property any Handlers = nil
 
+	property table LearningTooltipHandlers = {}
+
 	property table ModeHandlers = nil
 
 	property string Mode = "SKILL"
@@ -221,6 +223,88 @@ script SkillChoiceUILogic extends Logic
 					self:Submit("slot" .. tostring(i))
 				end)
 		end
+		self:BindLearningSkillTooltips()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindLearningSkillTooltips()
+		-- Icons receive hover independently of the disabled slot buttons during the initial question.
+		self:UnbindLearningSkillTooltips()
+		local bindings = { { path = "NewSkillCard/Icon", source = "NEW" } }
+		for index = 1, 5 do
+			table.insert(bindings, { path = "Slot" .. tostring(index) .. "Button/SkillIcon", source = "slot" .. tostring(index), index = index })
+		end
+		for _, binding in ipairs(bindings) do
+			local icon = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/Window/Body/" .. binding.path)
+			if isvalid(icon) then
+				local source, slotIndex = binding.source, binding.index
+				local enter = icon:ConnectEvent(UITouchEnterEvent, function() self:ShowLearningSkillTooltip(source) end)
+				local leave = icon:ConnectEvent(UITouchExitEvent, function()
+					if self._T.learningTooltipSource == source then self:HideLearningSkillTooltip() end
+				end)
+				table.insert(self.LearningTooltipHandlers, { entity = icon, eventType = UITouchEnterEvent, eventHandler = enter })
+				table.insert(self.LearningTooltipHandlers, { entity = icon, eventType = UITouchExitEvent, eventHandler = leave })
+				if slotIndex ~= nil then
+					local click = icon:ConnectEvent(ButtonClickEvent, function()
+						local button = self:GetSlotButtons()[slotIndex]
+						if self.Mode == "SKILL" and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
+							and isvalid(button) and button.Enable and icon.Enable
+							and not (isvalid(self.SkillConfirmPopup) and self.SkillConfirmPopup.Enable) then self:Submit(source) end
+					end)
+					table.insert(self.LearningTooltipHandlers, { entity = icon, eventType = ButtonClickEvent, eventHandler = click })
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnbindLearningSkillTooltips()
+		-- Release each stored connection before rebinding or ending the world session.
+		self:HideLearningSkillTooltip()
+		for _, record in ipairs(self.LearningTooltipHandlers or {}) do
+			if isvalid(record.entity) then record.entity:DisconnectEvent(record.eventType, record.eventHandler) end
+		end
+		self.LearningTooltipHandlers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowLearningSkillTooltip(string source)
+		-- Reuse the monster skill card, with the offered or equipped unique stage as a fallback.
+		local tooltip = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip")
+		if self.Mode ~= "SKILL" or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable
+			or not isvalid(tooltip) or (isvalid(self.SkillConfirmPopup) and self.SkillConfirmPopup.Enable) then
+			self:HideLearningSkillTooltip()
+			return
+		end
+		local skillId, stageId, level, kind = "", "", 1, ""
+		if source == "NEW" then
+			skillId = self.SelectedSkillId
+			stageId = self:StageSkillId(skillId)
+			level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
+			kind = self:GetSkillKind(skillId)
+		else
+			local index = tonumber(string.match(source or "", "^slot([1-5])$")) or 0
+			if index > 0 and index <= self.UnlockedSlotCount then
+				skillId = (self.CharacterSkillSlots or {})[source] or ""
+				stageId = self:SlotSkillId(index)
+				level = ((self.CharacterSkillMastery or {})[source] or {}).inheritedLevel or 1
+				kind = self:GetEquippedSkillKind(source)
+			end
+		end
+		if skillId == nil or skillId == "" then self:HideLearningSkillTooltip() return end
+		self:HideRetirementTooltip()
+		_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(tooltip, { skillId = stageId, level = level, kind = kind,
+			name = self:DisplaySkillName(stageId), rule = self:FindProjectedSkillRule(skillId) }, "")
+		self._T.learningTooltipSource = source
+		log("DE-SKILL_CHOICE TOOLTIP_OPEN source=" .. source .. " skill=" .. tostring(stageId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideLearningSkillTooltip()
+		-- Only the current learning hover owns this shared card; retirement keeps its own lifetime.
+		if self._T.learningTooltipSource == nil or self._T.learningTooltipSource == "" then return end
+		self._T.learningTooltipSource = ""
+		_MonsterInfoTooltipPresenterLogic:Hide(_EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -422,6 +506,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenReplaceConfirm(string slot, string oldSkillId, string newSkillId)
 		-- Opens confirmation popup before replacing an equipped skill.
+		self:HideLearningSkillTooltip()
 		self.SkillPopupMode = "REPLACE"
 		self.PendingReplaceSlot = slot
 		self.PendingReplaceOldSkillId = oldSkillId
@@ -436,6 +521,7 @@ script SkillChoiceUILogic extends Logic
 	method void OpenNoticeAlert(string code)
 		-- One alert modal for every placement rejection; the code decides the copy at render
 		-- time so a locale change re-resolves it.
+		self:HideLearningSkillTooltip()
 		self.SkillPopupMode = "NOTICE"
 		self.NoticeCode = code or ""
 		self.PendingReplaceSlot = ""
@@ -725,22 +811,15 @@ script SkillChoiceUILogic extends Logic
 		local tooltip = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip")
 		local candidate = self.Mode == "RETIREMENT" and self.RetirementCandidates ~= nil and self.RetirementCandidates[index] or nil
 		if candidate == nil or not isvalid(tooltip) then self:HideRetirementTooltip() return end
-		local name = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
-		self:RenderSkillIcon(tooltip:GetChildByName("Icon"), candidate.skillId)
-		tooltip:GetChildByName("Title").TextGUIRendererComponent.Text = name
-		tooltip:GetChildByName("Grade").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
+		self:HideLearningSkillTooltip()
+		local note = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
 			and "ui.skillchoice.retirement.source_unique" or "ui.skillchoice.retirement.source_general")
 			.. " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.grade"), { tostring(candidate.legacyLevel) })
-		tooltip:GetChildByName("Level").TextGUIRendererComponent.Text = candidate.allowed and ""
-			or _PresentationCopyCatalogLogic:Text(candidate.reason)
-		tooltip:GetChildByName("Description").TextGUIRendererComponent.Text = _SkillDescriptionPresenterLogic:BuildDescription(
-			self:FindProjectedSkillRule(candidate.skillId) or { skillId = candidate.skillId }, math.max(1, candidate.legacyLevel or 1))
-		-- Same card layout and pointer placement as the maintenance skill tooltip.
-		_MonsterInfoTooltipPresenterLogic:Layout(tooltip)
-		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
-		tooltip.Enable = true
+		if candidate.allowed ~= true then note = note .. "\n" .. _PresentationCopyCatalogLogic:Text(candidate.reason) end
+		_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(tooltip, { skillId = candidate.skillId,
+			name = candidate.name, level = math.max(1, candidate.legacyLevel or 1),
+			rule = self:FindProjectedSkillRule(candidate.skillId) }, note)
 		self._T.retirementTooltipOpen = true
-		_ExpeditionMaintenancePresenterLogic:PositionSkillTooltip(tooltip, _InputService:GetCursorPosition())
 		log("DE-RETIRE SKILL_TOOLTIP index=" .. tostring(index) .. " skill=" .. tostring(candidate.skillId))
 	end
 
@@ -1040,6 +1119,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Routes all presentation changes through the current mode contract.
+		self:HideLearningSkillTooltip()
 		local body = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/Window/Body")
 		local retirement = self:RetirementEntity("")
 		if isvalid(body) then body.Enable = self.Mode ~= "RETIREMENT" end
@@ -1261,6 +1341,7 @@ script SkillChoiceUILogic extends Logic
 		_CharacterGrowthPresentationLogic:Clear()
 		self:CloseSkillConfirmPopup()
 		self:HideRetirementTooltip()
+		self:HideLearningSkillTooltip()
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
@@ -1269,6 +1350,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 			-- Releases retirement button subscriptions and the shared popup resources.
+			self:UnbindLearningSkillTooltips()
 			self:InvalidatePendingRequest()
 			_SkillChoicePresentationSinkLogic:RegisterHandlers(nil)
 			for _, record in ipairs(self.RetirementHandlers) do
@@ -1300,6 +1382,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
+		self:HideLearningSkillTooltip()
 		self:InvalidatePendingRequest()
 		_CharacterGrowthPresentationLogic:Clear()
 		self:ConfigureGrowthLayout(false)

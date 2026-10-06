@@ -148,9 +148,10 @@ script PlacementCombatGridLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer NextCell(table units, table source, table target)
-		-- Breadth-first search routes around living occupants; never overlaps or jumps a cell.
+		-- Route to the selected skill's range, matching the collider instead of stopping at weapon range.
 		self:EnsureGeometry()
 		local distances, neighbors = self.Distances, self.Neighbors
+		local reach = _CombatSkillRangePolicyLogic:Reach(source, source.decisionSkill or source.pendingSkill or source.basicSkill)
 		local occupied, seen, queue, firstStep = {}, {}, {source.cell}, {}
 		for _, unit in ipairs(units) do
 			if unit.alive and unit.id ~= source.id then
@@ -166,7 +167,7 @@ script PlacementCombatGridLogic extends Logic
 		while head <= #queue do
 			local current = queue[head]
 			head += 1
-			if current ~= source.cell and distances[current][target.cell] <= (source.rangeCells or 1) then
+			if current ~= source.cell and distances[current][target.cell] <= reach then
 				return firstStep[current]
 			end
 			for _, nextCell in ipairs(neighbors[current]) do
@@ -185,7 +186,8 @@ script PlacementCombatGridLogic extends Logic
 		-- Both teams advance at most one unoccupied cell per decision interval.
 		if unit.sharedBossAnchored == true then return false end
 		if not _CombatStatusLogic:CanMove(unit) then return false end
-		if _CombatSkillRangePolicyLogic:Distance(unit,target) <= (unit.rangeCells or 1) then return false end
+		local reach = _CombatSkillRangePolicyLogic:Reach(unit, unit.decisionSkill or unit.pendingSkill or unit.basicSkill)
+		if _CombatSkillRangePolicyLogic:Distance(unit,target) <= reach then return false end
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
 		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
 		local slowBp = _CombatStatusLogic:SlowMagnitude(unit)

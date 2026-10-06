@@ -14,6 +14,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateApplyCommandPreconditions(table run, string partyId, string command, string argument,
 			integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+		-- Validates authoritative command state, including mandatory monster-ambush acknowledgement.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		if not _ManualExplorationRunDomainLogic:EnsureGraphSchema(run, graphSchemaVersion,
@@ -141,6 +142,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if party.pendingNodeBattle ~= nil then
 				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run) }
 			end
+			if party.nodeFunctionAmbush == true and argument ~= "USE" then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_INVALID", run) }
+			end
 			if argument == "USE" then
 				local functionStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
 					run, party, party.nodeId)
@@ -185,17 +189,20 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if command == "MOVE_PARTY" then
 			stop = self:ApplyMovePartyCommand(run, party, argument, percentCap, bossNodeId)
 		elseif command == "USE_NODE" then
+			party.nodeFunctionAmbush = nil
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			stop = _ManualExplorationNodeDomainLogic:HandleNode(run, party)
 		elseif command == "SKIP_NODE" then
+			party.nodeFunctionAmbush = nil
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			stop = "NODE_SKIPPED"
 		elseif command == "NODE_FUNCTION_CHOICE" then
 			if argument == "USE" then
+				party.nodeFunctionAmbush = nil
 				-- The player chose to use the node function: clear the choice defer and fire it
 				-- through the same immediate path as the right-side button (claim/cooldown lifecycle
 				-- is reused). No extra turn is consumed — the arrival action covers it.
@@ -209,6 +216,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 				-- The player chose to skip: only the choice defer is cleared. No claim, activity,
 				-- battle, cooldown, turn, or gauge is consumed; the right-side USE_NODE stays
 				-- available for a later manual trigger.
+				party.nodeFunctionAmbush = nil
 				party.deferredNodeFunction = false
 				party.deferredNodeId = ""
 				party.deferredNodeReason = ""
@@ -419,7 +427,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- elapsedTicks may have advanced while filling the action gauge. Expire
 		-- tick-based edge overrides before movement/event/path queries run.
 		_ManualExplorationEnvironmentDomainLogic:UpdateEarthquake(run)
+		-- Escape notification belongs to this command only, never to a stored run or a later load.
+		run.rivalRetreated = nil
 		local actionResult = self:ExecuteApplyCommandAction(run, party, command, argument, percentCap, bossNodeId)
+		local rivalRetreated = run.rivalRetreated == true
+		run.rivalRetreated = nil
 		if not actionResult.ok then
 			return self:Failure(actionResult.code, run)
 		end
@@ -458,12 +470,14 @@ script ManualExplorationCommandDomainLogic extends Logic
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop,
-			rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
+			rivalRetreated = rivalRetreated, rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ApplyMovePartyCommand(table run, table partyIn, string argument, integer percentCap, string bossNodeId)
+		-- Relocates the party and clears the previous node's optional arrival presentation marker.
 		local party = partyIn
+		party.nodeFunctionAmbush = nil
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		party.deferredNodeReason = ""

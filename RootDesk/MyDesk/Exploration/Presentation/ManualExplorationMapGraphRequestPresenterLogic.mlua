@@ -263,6 +263,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			c.SetPendingRivalOrigins(nil)
 		end
 		self:SupportReleasePendingCommand(c, plan, leavesMapScreen)
+		self:SupportPresentRivalRetreatNotice(result)
 		if plan.rewardSummaryDispatched == true then
 			return
 		end
@@ -282,6 +283,16 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			return
 		end
 		self:SupportApplyMapCommandPresentationPlan(c, plan)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentRivalRetreatNotice(table result)
+		-- The server confirms an escape independently of whichever node activity follows arrival.
+		if result == nil or result.rivalRetreated ~= true then return end
+		local runId = result.run ~= nil and result.run.runId or ""
+		_NoticePopupLogic:ShowNotice({ message = _PresentationCopyCatalogLogic:Text("ui.manual.rival_fled"),
+			reason = "RIVAL_RETREATED", dedupKey = "rival-retreat:" .. tostring(runId) .. ":" .. tostring(result.version),
+			priority = 0, resetPolicy = "KEEP_ONCE" })
 	end
 
 	@ExecSpace("ClientOnly")

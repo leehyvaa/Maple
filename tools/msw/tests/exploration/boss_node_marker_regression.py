@@ -37,7 +37,11 @@ class BossNodeMarkerRegression(unittest.TestCase):
             return (r.environment.erodedNodes or {})[id]~=nil end}
         _PresentationCopyCatalogLogic={Text=function(_,key)
             return key=='ui.manual.boss.engaged' and '교전 중' or key end}
-        _PresentationAssetCatalogLogic={GetRuid=function(_,key) return 'boss_portrait' end}
+        _PresentationAssetCatalogLogic={GetMonsterVisual=function(_,id)
+            if id=='missing' then return nil end
+            return {stand='stand:'..id}
+        end}
+        ImageType={Simple=0};PreserveSpriteType={AspectOnly=1}
         _ManualExplorationPresentationCatalogLogic={GetInteger=function() return 30 end,
             GetColor=function() return {r=1,g=0.2,b=0.2,a=1} end}
         local policy=_ManualExplorationMapViewPolicyLogic
@@ -101,6 +105,57 @@ class BossNodeMarkerRegression(unittest.TestCase):
         r.environment.bossHealth.engaged=false
         assert(before~=presenter:BuildGraphRenderSignature(r,p,{B=true}))
         """)
+
+    def test_actual_boss_identity_projection_and_cache_do_not_copy_private_state(self):
+        self.h.lua.execute('''
+            local env={bossMonsterId='old-main',hiddenBoss={monsterId='old-hidden'},
+                dimensionalBoss={monsterId='old-dim',active=true,nodeId='C',hp=60,maxHp=100},
+                bossEncounters={main={bossKind='MAIN',monsterId='session-main',runtime={private=true}},
+                    hidden={bossKind='HIDDEN',monsterId='session-hidden',contributionLedger={private=true}},
+                    dim={bossKind='DIMENSIONAL',monsterId='session-dim'}}}
+            local before=_HttpService:JSONEncode(env)
+            local projected=_PlayerRunStateClientProjectionSupportLogic:ProjectClientEnvironment(env)
+            assert(projected.bossHealth.monsterId=='session-main')
+            assert(projected.hiddenBossHealth.monsterId=='session-hidden')
+            assert(projected.dimensionalInvader.monsterId=='session-dim')
+            assert(projected.bossEncounters==nil and projected.bossHealth.runtime==nil)
+            assert(before==_HttpService:JSONEncode(env),'projection changed authoritative state')
+            local r,p=markerRun();r.environment.bossHealth.monsterId='main'
+            assert(bossDto(r,p,{}).bossMonsterId=='main')
+            local signature=_ManualExplorationMapGraphPresenterLogic:BuildGraphRenderSignature(r,p,{})
+            r.environment.bossHealth.monsterId='replacement'
+            assert(signature~=_ManualExplorationMapGraphPresenterLogic:BuildGraphRenderSignature(r,p,{}))
+            r.environment.hiddenBossHealth.monsterId='hidden';r.environment.hiddenBossHealth.awakened=true
+            p.nodeId='H'
+            assert(_ManualExplorationMapViewPolicyLogic:BuildBossNodeHealth(r,p,'H','BOSS').monsterId=='hidden')
+            r.environment.dimensionalInvader=projected.dimensionalInvader;p.nodeId='C'
+            assert(_ManualExplorationMapViewPolicyLogic:BuildBossNodeHealth(r,p,'C','REST').monsterId=='session-dim')
+            p.nodeId='A';assert(bossDto(r,p,{}).bossMonsterId=='replacement')
+            p.nodeId='C';assert(bossDto(r,p,{}).bossMonsterId=='','remote portrait identity leaked')
+        ''')
+
+    def test_before_first_combat_uses_same_boss_candidate_without_mutating_run(self):
+        self.h.load_class('PlayerRunStateClientProjectionSupportLogic', {'ProjectClientManual'})
+        self.h.lua.execute('''
+            local projector=_PlayerRunStateClientProjectionSupportLogic
+            projector.BuildClientPartyProjection=function() return {} end
+            projector.BuildClientGraphProjection=function() return {graph={}} end
+            projector.ProjectClientNodeStates=function() return {} end
+            _ManualExplorationProjectionPolicyLogic={ProjectClientCombatDefeat=function() return nil end}
+            local lookups=0
+            _DungeonContentRepositoryLogic={GetDungeonMonsterPool=function(_,id,role)
+                assert(id=='DUN_LOW_FOREST' and role=='BOSS');lookups=lookups+1
+                return {{monsterId='actual-forest-boss'}}
+            end}
+            local manual={dungeonId='DUN_LOW_FOREST',environment={},parties={}}
+            local before=_HttpService:JSONEncode(manual)
+            local projected=projector:ProjectClientManual(manual)
+            assert(projected.environment.bossHealth.monsterId=='actual-forest-boss' and lookups==1)
+            assert(before==_HttpService:JSONEncode(manual))
+            manual.environment.bossEncounters={main={bossKind='MAIN',monsterId='frozen-boss'}}
+            projected=projector:ProjectClientManual(manual)
+            assert(projected.environment.bossHealth.monsterId=='frozen-boss' and lookups==1)
+        ''')
 
     def test_remembered_discovery_and_walking_destination_do_not_reveal_boss(self):
         self.h.lua.execute('''
@@ -181,14 +236,26 @@ class BossNodeMarkerRegression(unittest.TestCase):
         end
         local badge=entity();badge.TextGUIRendererComponent={Text=''}
         local portrait=entity();portrait.SpriteGUIRendererComponent={}
+        portrait.UITransformComponent={RectSize=Vector2(84,84)}
         local fill=entity();fill.UITransformComponent={RectSize=Vector2(92,20)};fill.SpriteGUIRendererComponent={}
         local hpText=entity();hpText.TextGUIRendererComponent={Text=''}
         local bar=entity({HpFill=fill,HpText=hpText});bar.UITransformComponent={RectSize=Vector2(92,20)}
         local marker=entity({CombatBadge=badge,Portrait=portrait,HpBar=bar})
         local node=entity({BossMarker=marker});local presenter=_ManualExplorationMapPresenterLogic
-        local dto={bossVisible=true,bossEngaged=true,bossHpPercent=80,bossHpText='80%',bossTier='MAIN'}
+        local dto={bossVisible=true,bossEngaged=true,bossHpPercent=80,bossHpText='80%',bossTier='MAIN',bossMonsterId='actual-main'}
         presenter:ApplyBossNodeMarker(node,dto)
         assert(marker.Enable and portrait.Enable and badge.Enable and badge.TextGUIRendererComponent.Text=='교전 중')
+        assert(portrait.SpriteGUIRendererComponent.ImageRUID.DataId=='thumbnail://stand:actual-main')
+        assert(portrait.SpriteGUIRendererComponent.Type==ImageType.Simple)
+        assert(portrait.SpriteGUIRendererComponent.PreserveSprite==PreserveSpriteType.AspectOnly)
+        assert(portrait.UITransformComponent.RectSize.x==84 and portrait.UITransformComponent.RectSize.y==84)
+        dto.bossMonsterId='actual-hidden';dto.bossTier='HIDDEN';presenter:ApplyBossNodeMarker(node,dto)
+        assert(portrait.SpriteGUIRendererComponent.ImageRUID.DataId=='thumbnail://stand:actual-hidden')
+        dto.bossMonsterId='actual-dim';dto.bossTier='DIMENSIONAL';presenter:ApplyBossNodeMarker(node,dto)
+        assert(portrait.SpriteGUIRendererComponent.ImageRUID.DataId=='thumbnail://stand:actual-dim')
+        dto.bossMonsterId='missing';presenter:ApplyBossNodeMarker(node,dto)
+        assert(not portrait.Enable and portrait.SpriteGUIRendererComponent.ImageRUID.DataId=='')
+        dto.bossMonsterId='actual-main';presenter:ApplyBossNodeMarker(node,dto)
         dto.bossEngaged=false;presenter:ApplyBossNodeMarker(node,dto)
         assert(not badge.Enable and badge.TextGUIRendererComponent.Text=='')
         dto.bossEngaged=true;dto.bossDefeated=true;presenter:ApplyBossNodeMarker(node,dto)

@@ -14,6 +14,84 @@ DATA = ROOT / "RootDesk/MyDesk/Data/Catalogs"
 
 
 class HomeLeagueUIRegression(unittest.TestCase):
+    def test_recharge_click_explains_limits_and_does_not_duplicate_pending_purchase(self):
+        h = create_harness()
+        h.load_class('HeadquartersLeaguePresenterLogic', {
+            'Install', 'GetContext', 'RechargeTicket', 'RenderButtons', 'CanEnterFromHome'})
+        h.load_class('HeadquartersLifecycleSupportLogic', {
+            'SupportWireHeadquartersLeague', 'SupportUnwireHeadquartersLeague'})
+        h.load_class('HeadquartersNavigationSupportLogic', {'FormatErrorMessage'})
+        h.lua.execute('''
+            function Vector2(x,y) return {x=x,y=y} end
+            ButtonClickEvent='CLICK'
+            -- Native UI connections/popup rendering and network dispatch are explicit ports.
+            function button(x,y)
+                local e={Enable=true,TextGUIRendererComponent={Text=''},
+                    UITransformComponent={anchoredPosition=Vector2(x,y)}}
+                function e:ConnectEvent(event,callback) self.click=callback;return callback end
+                function e:DisconnectEvent(event,connection) assert(self.click==connection);self.click=nil end
+                return {Enable=true,Entity=e}
+            end
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            popups={};states={};requests={};temp={};handles={};bridge={}
+            _NoticePopupLogic={Show=function(_,text,code) table.insert(popups,{text=text,code=code}) end}
+            _GameRequestBridgeLeagueLogic={RequestRechargeLeagueTicket=function(_,owner,id)
+                assert(temp.hqMutationIds.RechargeLeagueTicket==id,'request must own its ID before dispatch')
+                assert(temp.hqMutationScreens.RechargeLeagueTicket=='HOME')
+                table.insert(requests,id) end}
+            local start=button(496,-293);local plus=button(690,0)
+            league={matchAvailable=true,ticket={balance=20,maximum=20,rechargeAmount=5,rechargeRemaining=3}}
+            local context={LeagueStartButton=start,LeagueRechargeButton=plus,
+                GetTemp=function() return temp end,GetHandles=function() return handles end,
+                GetLatestLeague=function() return league end,GetBridge=function() return bridge end,
+                SetState=function(state) table.insert(states,state) end,
+                OpenLeagueEntry=function() error('plus was routed to league entry') end}
+            local presenter=_HeadquartersLeaguePresenterLogic
+            context.RechargeLeagueTicket=function() presenter:RechargeTicket('default') end
+            presenter:Install('default',context)
+            _HeadquartersLifecycleSupportLogic:SupportWireHeadquartersLeague(context)
+            local function click()
+                presenter:RenderButtons(context,league)
+                assert(plus.Enable,'plus must explain a rejected recharge instead of ignoring the click')
+                assert(plus.Entity.UITransformComponent.anchoredPosition.y==-293)
+                plus.Entity.click()
+            end
+            click();assert(popups[#popups].code=='LEAGUE_TICKET_FULL' and #requests==0 and #states==0)
+            for balance=6,15 do
+                league.ticket.balance=balance;click()
+                assert(#requests==balance-5,'a whole bundle under twenty must be purchasable')
+                temp.hqMutationIds.RechargeLeagueTicket=nil
+            end
+            requests={};states={}
+            for balance=16,20 do
+                league.ticket.balance=balance;click()
+                assert(popups[#popups].code=='LEAGUE_TICKET_FULL' and #requests==0,'overflow must not charge')
+            end
+            league.ticket.balance=5;league.ticket.rechargeRemaining=0;click()
+            assert(popups[#popups].code=='LEAGUE_TICKET_RECHARGE_LIMIT' and #requests==0)
+            league=nil;click()
+            assert(popups[#popups].code=='LEAGUE_TICKET_NOT_READY' and #requests==0)
+            league={ticket={balance=5,maximum=20,rechargeAmount=5,rechargeRemaining=3}}
+            bridge=nil;click();assert(popups[#popups].code=='LEAGUE_TICKET_NOT_READY' and #requests==0)
+            bridge={};click();assert(#requests==1 and states[#states]=='SUBMITTING')
+            local count=#popups
+            click();click();assert(#requests==1 and #popups==count,'pending purchase was sent again')
+            temp.hqMutationIds.RechargeLeagueTicket=nil;click();assert(#requests==2)
+            _HeadquartersLifecycleSupportLogic:SupportUnwireHeadquartersLeague(context)
+            assert(plus.Entity.click==nil and start.Entity.click==nil)
+        ''')
+
+    def test_recharge_feedback_keys_are_registered_in_all_locales(self):
+        with (DATA / 'LocaleHeadquartersData.csv').open(encoding='utf-8-sig', newline='') as source:
+            rows = {row['Key']: row for row in csv.DictReader(source)}
+        with (DATA / 'ContentLocaleKeys.csv').open(encoding='utf-8-sig', newline='') as source:
+            keys = {row['localeKey'] for row in csv.DictReader(source)}
+        for suffix in ('full', 'limit', 'not_ready'):
+            key = 'ui.league.recharge_' + suffix
+            self.assertIn(key, keys)
+            for language in ('ko', 'en', 'ja', 'zh-cn', 'zh-tw', 'es'):
+                self.assertTrue(rows[key][language].strip(), (key, language))
+
     @classmethod
     def setUpClass(cls):
         code = r"""

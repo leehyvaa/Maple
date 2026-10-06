@@ -1,5 +1,13 @@
 # 연속 검토 상태
 
+## 에너지 아이콘·리그 편성 표시 갱신 — 2026-10-06
+
+- 에너지 충전창 교환 비율과 현재/구매 후 에너지·차원결정 사용/보유량은 기존 등록 아이콘과 숫자로 표시하도록 UIBuilder로 변경했다. 교환 비율의 DescText/GainText 바인딩을 함께 주입하고 비용/에너지의 여섯 언어 CSV 및 네 언어 번역 원본에서 재화 이름을 제거했다. 구매 규칙·차감·보유 상한은 변경하지 않았다.
+- 사용자 지정 기준인 일반 던전 편성 RefreshMemberSelectionState(false)를 확인하고 같은 공용 ApplyRosterCard를 사용했다. 리그 선택/해제/초기화는 캐시와 바뀐 표시 셀만 갱신하며 SetTotalCount·아바타 재적용을 하지 않는다. 전체 편성 갱신은 서버 데이터 적용·언어 변경 때만 한다. 같은 상세 아바타의 중복 적용도 줄였다.
+- 호스트 UI/번역 회귀 5건, 기존 리그 진입/복구 7건·다이아 등록 UI 선택 사례 1건, 데이터셋/로케일 카탈로그 각 9건과 호출 해석 감사 통과. UIBuilder 쓰기 오류 없으며 아이콘의 실제 바인딩·기존 RUID·비율 유지·입력 통과·반복 적용 시 UUID 보존을 재읽기로 확인했다.
+- Maker Refresh는 다른 Play Test 실행 중이라 unavailable이었다. 사용자 답변 ‘지금은 코드 검증까지만 진행’에 따라 Stop/Play·최신 Maker 빌드·화면 실측은 하지 않았다. 코드/저작 UI 검증을 실제 화면 확인으로 보고하지 않는다. 다음 편집 모드 Refresh 후 표시를 확인할 수 있다.
+- Architecture_Guide, UI 구현 부록, DATA_EDIT_HERE, ASSET_EDIT_HERE, 회귀 README를 갱신했다. 관련 없는 공유 작업과 Git index는 보존했고 커밋·출시는 수행하지 않았다.
+
 ## 운영 계정 접속 조회 연결 — 2026-10-06
 
 - `RequestOperatorPlayerPresence`와 `OperatorPlayerPresenceLogic`을 연결했다. MSW의 현재 유저·인스턴스 페이지·인스턴스 간 이벤트를 사용하고 현재 보이는 다섯 행을 응답 후 30초마다 관측한다. 계정 DB 재스캔·접속 상태 저장·lease/TTL·세션 소유권 구현을 추가하지 않았다. 확인된 양성은 ONLINE, 전체 조회/전송/응답이 확인된 음성만 OFFLINE, 실패/누락은 UNCONFIRMED다.
@@ -1622,3 +1630,9 @@ Maker는 root의 Play 호출 없이 edit→play가 관측되어 외부 사용 �
 명령·전후 hash·diff·원시 로그·9항목 보고서·세션 메타데이터는 시스템 임시 `C:/Users/k05n1/AppData/Local/Temp/de-local-review-20261002-NgG4X6`에 보관했다. 재발 검출만 tests에 남기고 test_catalog/README에 등록했다. 기존 증거·Archive는 보존했다. 이 기록은 실제 Maker UI/RPC/영속 저장 전면 PASS나 기존 수정 수치 갱신이 아니다.
 
 테스트 목록 확인은 `node tools/msw/tests/run_architecture_review.cjs --suite storage --list` exit1: 기존 `tools/msw/tests/combat_inspection_regression.py` 미분류에서 중단됐다. 해당 파일은 작업 시작 전 생성·수정됐고 HEAD 카탈로그에도 등록되지 않았다. 이번 새 R037 등록의 단일성·기능 폴더·파일 존재와 R089 목적 변경은 별도 검증 exit0이다. 기존 미분류 파일은 보존하고 목록 전체 PASS로 세지 않는다.
+
+### 날개 판매 보류·수동 조우 협력 메이커 한정 (2026-10-06)
+
+`CASH_WING_AURORA.enabled=false`로 판매 목록과 신규 구매에서 제외했다. 판매 목록을 보유 날개 선택에도 쓰던 연결을 발견해 `MonetizationCatalogLogic.GetShopCosmeticProducts`로 판매 보류 꾸미기 정의를 별도 제공하고 외형 선택을 유지했다. 수동 조우 협력 버튼은 공용 출시 게이트로 메이커에서만 표시하고 출시 선택 핸들러는 창 상태 변경·요청 전송 전에 종료한다. 기본 UI/재생성 빌더도 협력을 비활성으로 보관한다.
+
+호스트 회귀 `shop_wing_encounter_gate_regression.py` 3건, 기존 판매중지 회귀 1건, 데이터 직렬화 9건, self-call 808 스크립트 검사를 통과했다. 기존 판매중지 fixture에 남은 통합 시간가속기 이전 가격·토큰 지급 ID는 현행 카탈로그(결정 2, 토큰 2000, 무료 ID)에 맞춰 정정했다. UIBuilder 쓰기·재읽기로 협력 기본 숨김과 기존 버튼 UUID를 확인했다. Maker Refresh 후 빌드 1359건에서 Error 0·Warning 85를 확인했다. 사용자 선택에 따라 Play와 출시 실행 검증은 수행하지 않았다. 기획·UI·흐름·데이터/자산 문서의 해당 출시 보류 설명을 함께 갱신했다.

@@ -41,6 +41,8 @@ function apply(builder) {
   if (builder.find(`${surface}/PartyAvatar5`)) builder.remove(`${surface}/PartyAvatar5`);
 
   renameTemplate(builder, surface, "RivalAvatar", "RivalAvatarTemplate", 5);
+  if (builder.find(`${surface}/RivalAvatarTemplate`))
+    builder.patchComponent(`${surface}/RivalAvatarTemplate`, "MOD.Core.AvatarGUIRendererComponent", { PreserveAvatar: 1 });
   renameTemplate(builder, surface, "EnemySlime", "EnemySlimeTemplate", 5);
   return builder;
 }

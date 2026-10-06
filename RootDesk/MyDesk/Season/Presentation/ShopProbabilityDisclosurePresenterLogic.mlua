@@ -1,0 +1,295 @@
+@Logic
+script ShopProbabilityDisclosurePresenterLogic extends Logic
+
+	-- Probability disclosure for paid random engraving items in the shop purchase confirm popup. The server
+	-- projects the exact tables the rolls use (`engravingOdds`) and tags each product with `oddsKind`; this
+	-- presenter shows the blue odds link for those products and fills the tooltip on hover (tap on touch).
+
+	property string LinkPath = "/ui/ShopUI/ScreenRoot/ConfirmPopup/Panel/OddsLink"
+
+	property string TooltipPath = "/ui/ShopUI/ScreenRoot/ConfirmPopup/OddsTooltip"
+
+	property table Handlers = nil
+
+	property table Current = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts with no disclosure; ShopUILogic hands over the selected product on every confirm render.
+		self.Handlers = {}
+		self.Current = nil
+		self:EnsureBound()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureBound()
+		-- Wires hover, tap and dismiss handlers once the UI entities exist; safe to call repeatedly.
+		if self.Handlers == nil or self.Handlers.link ~= nil then
+			return
+		end
+		local link = _EntityService:GetEntityByPath(self.LinkPath)
+		local tooltip = _EntityService:GetEntityByPath(self.TooltipPath)
+		if not isvalid(link) or not isvalid(tooltip) then
+			return
+		end
+		link.Enable = false
+		tooltip.Enable = false
+		self.Handlers.link = link
+		self.Handlers.tooltip = tooltip
+		self.Handlers.enter = link:ConnectEvent(UITouchEnterEvent, function() self:Show() end)
+		self.Handlers.exit = link:ConnectEvent(UITouchExitEvent, function() self:Hide() end)
+		-- Touch screens never hover: a tap opens the card and a tap on the card closes it.
+		self.Handlers.click = link:ConnectEvent(ButtonClickEvent, function() self:Show() end)
+		self.Handlers.dismiss = tooltip:ConnectEvent(ButtonClickEvent, function() self:Hide() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(table product, table snapshot, string productName)
+		-- Shows the link only for products the server marked as random and only when the odds arrived with them.
+		self:EnsureBound()
+		local link = _EntityService:GetEntityByPath(self.LinkPath)
+		if not isvalid(link) then
+			return
+		end
+		local kind = product ~= nil and tostring(product.oddsKind or "") or ""
+		local odds = snapshot ~= nil and snapshot.engravingOdds or nil
+		local available = kind ~= "" and type(odds) == "table" and #(odds.tiers or {}) > 0
+		link.Enable = available
+		if not available then
+			self.Current = nil
+			self:Hide()
+			return
+		end
+		local previous = self.Current
+		self.Current = { kind = kind, odds = odds, name = productName or "" }
+		self:ApplyLinkLabel(link)
+		-- The confirm popup re-renders on every shop refresh; an open card only redraws when its content changed.
+		local unchanged = previous ~= nil and previous.kind == kind and previous.odds == odds
+			and previous.name == self.Current.name
+		local tooltip = _EntityService:GetEntityByPath(self.TooltipPath)
+		if isvalid(tooltip) and tooltip.Enable and not unchanged then
+			self:Render(tooltip)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLinkLabel(Entity link)
+		-- Localized link copy with an underline cut to the rendered text width.
+		local labelEntity = link:GetChildByName("Label")
+		if not isvalid(labelEntity) then
+			return
+		end
+		local labelText = labelEntity.TextGUIRendererComponent
+		labelText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.odds.link")
+		local labelTransform = labelEntity.UITransformComponent
+		local width = labelText:GetPreferredWidth(labelText.Text)
+		if width <= 0 or width > labelTransform.RectSize.x then width = labelTransform.RectSize.x end
+		local underline = link:GetChildByName("Underline")
+		if isvalid(underline) then
+			local transform = underline.UITransformComponent
+			transform.RectSize = Vector2(width, transform.RectSize.y)
+		end
+		-- The hover area ends at the text so the card opening beside it never sits under the pointer.
+		local linkTransform = link.UITransformComponent
+		linkTransform.RectSize = Vector2(labelTransform.anchoredPosition.x + width + 8, linkTransform.RectSize.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show()
+		-- Fills and reveals the tooltip for the product currently in the confirm popup.
+		local tooltip = _EntityService:GetEntityByPath(self.TooltipPath)
+		if self.Current == nil or not isvalid(tooltip) then
+			return
+		end
+		if not tooltip.Enable then
+			self:Render(tooltip)
+			tooltip.Enable = true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Hides the tooltip; called on hover exit, card tap and whenever the confirm popup closes.
+		local tooltip = _EntityService:GetEntityByPath(self.TooltipPath)
+		if isvalid(tooltip) then
+			tooltip.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatPercent(number part, number whole)
+		-- Exact share to two decimals with trailing zeros dropped (20%, 9.09%, 7.7%).
+		if whole <= 0 then
+			return "-"
+		end
+		local trimmed, _ = string.gsub(string.format("%.2f", part * 100 / whole), "%.?0+$", "")
+		if trimmed == "" then trimmed = "0" end
+		return trimmed .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(Entity tooltip)
+		-- Header, summary, both tables and the footer for the current product, then fits the card height.
+		local current = self.Current
+		local tiers = current.odds.tiers or {}
+		local totalBp = 0
+		for _, tier in ipairs(tiers) do
+			totalBp += tier.probabilityBp or 0
+		end
+		self:SetText(tooltip, "Header/Title", _PresentationCopyCatalogLogic:Format("ui.shop.odds.title", { current.name }))
+		local tableA = tooltip:GetChildByName("TableA")
+		local tableB = tooltip:GetChildByName("TableB")
+		self:SetText(tableA, "Head/C1", _PresentationCopyCatalogLogic:Text("ui.shop.odds.col_tier"))
+		self:SetText(tableA, "Head/C2", _PresentationCopyCatalogLogic:Text("ui.shop.odds.col_rate"))
+		local tierRows = {}
+		for _, tier in ipairs(tiers) do
+			table.insert(tierRows, { tier.tier or "", self:FormatPercent(tier.probabilityBp or 0, totalBp) })
+		end
+		local rowsA = self:FillRows(tableA, tierRows)
+		local rowsB = 0
+		if current.kind == "ENGRAVING_REFINE" then
+			rowsB = self:RenderProtectTable(tooltip, tableB, tiers, totalBp)
+		else
+			rowsB = self:RenderOptionTable(tooltip, tableB)
+		end
+		local suffix = current.kind == "ENGRAVING_REFINE" and "refine" or "chaos"
+		self:SetText(tooltip, "Summary", _PresentationCopyCatalogLogic:Text("ui.shop.odds." .. suffix .. ".summary"))
+		self:SetText(tooltip, "CaptionA", _PresentationCopyCatalogLogic:Text("ui.shop.odds.caption_tier"))
+		self:SetText(tooltip, "Footer", _PresentationCopyCatalogLogic:Text("ui.shop.odds." .. suffix .. ".footer"))
+		local height = self:FitHeight(tooltip, tableA, math.max(rowsA, rowsB))
+		log("DE-SHOP ODDS_RENDER kind=" .. current.kind .. " tiers=" .. tostring(#tiers)
+			.. " totalBp=" .. tostring(totalBp) .. " rowsA=" .. tostring(rowsA) .. " rowsB=" .. tostring(rowsB)
+			.. " height=" .. tostring(height))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderOptionTable(Entity tooltip, Entity tableB)
+		-- One column per equipment slot; a uniform pool states its single per-option chance in the header.
+		self:SetText(tooltip, "CaptionB", _PresentationCopyCatalogLogic:Text("ui.shop.odds.caption_option"))
+		local pools = self.Current.odds.pools or {}
+		local columns = {}
+		local rowCount = 0
+		for index, pool in ipairs(pools) do
+			local options = pool.options or {}
+			local totalWeight = 0
+			local uniform = true
+			for _, option in ipairs(options) do
+				totalWeight += option.weight or 0
+				if (option.weight or 0) ~= (options[1].weight or 0) then uniform = false end
+			end
+			local slotName = _MagicEngravingPresenterLogic:FormatItemSlotName(pool.slot or "")
+			local head = slotName
+			if uniform and #options > 0 then
+				head = _PresentationCopyCatalogLogic:Format("ui.shop.odds.slot_each",
+					{ slotName, self:FormatPercent(options[1].weight or 0, totalWeight) })
+			end
+			self:SetText(tableB, "Head/C" .. tostring(index), head)
+			local cells = {}
+			for _, option in ipairs(options) do
+				local name = _MagicEngravingPresenterLogic:FormatOptionTypeName(option.optionType or "")
+				if not uniform then name = name .. " " .. self:FormatPercent(option.weight or 0, totalWeight) end
+				table.insert(cells, name)
+			end
+			columns[index] = cells
+			rowCount = math.max(rowCount, #cells)
+		end
+		local rows = {}
+		for row = 1, rowCount do
+			local values = {}
+			for index = 1, #pools do
+				values[index] = columns[index][row] or ""
+			end
+			rows[row] = values
+		end
+		return self:FillRows(tableB, rows)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderProtectTable(Entity tooltip, Entity tableB, table tiers, number totalBp)
+		-- Protected refine keeps the current tier when a lower one is drawn, so the keep chance is the
+		-- cumulative share up to the current tier and every higher tier keeps its own share.
+		self:SetText(tooltip, "CaptionB", _PresentationCopyCatalogLogic:Text("ui.shop.odds.caption_protect"))
+		self:SetText(tableB, "Head/C1", _PresentationCopyCatalogLogic:Text("ui.shop.odds.col_current"))
+		self:SetText(tableB, "Head/C2", _PresentationCopyCatalogLogic:Text("ui.shop.odds.col_keep"))
+		self:SetText(tableB, "Head/C3", _PresentationCopyCatalogLogic:Text("ui.shop.odds.col_up"))
+		local rows = {}
+		local cumulative = 0
+		for _, tier in ipairs(tiers) do
+			cumulative += tier.probabilityBp or 0
+			table.insert(rows, { tier.tier or "", self:FormatPercent(cumulative, totalBp),
+				self:FormatPercent(totalBp - cumulative, totalBp) })
+		end
+		return self:FillRows(tableB, rows)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer FillRows(Entity tableEntity, table rows)
+		-- Writes authored row slots in order and hides the rest; returns how many rows are shown.
+		local shown = 0
+		local index = 1
+		local row = tableEntity:GetChildByName("R1")
+		while isvalid(row) do
+			local values = rows[index]
+			row.Enable = values ~= nil
+			if values ~= nil then
+				shown = index
+				local column = 1
+				local cell = row:GetChildByName("C1")
+				while isvalid(cell) do
+					cell.TextGUIRendererComponent.Text = values[column] or ""
+					column += 1
+					cell = row:GetChildByName("C" .. tostring(column))
+				end
+			end
+			index += 1
+			row = tableEntity:GetChildByName("R" .. tostring(index))
+		end
+		if #rows > shown then
+			log_error("DE-SHOP ODDS_ROWS_OVERFLOW table=" .. tableEntity.Name .. " rows=" .. tostring(#rows)
+				.. " slots=" .. tostring(shown))
+		end
+		return shown
+	end
+
+	@ExecSpace("ClientOnly")
+	method number FitHeight(Entity tooltip, Entity tableA, integer rowCount)
+		-- Card height follows the longest table: table top + header + rows + the footer band below them.
+		local head = tableA:GetChildByName("Head").UITransformComponent
+		local rowHeight = tableA:GetChildByName("R1").UITransformComponent.RectSize.y
+		local footer = tooltip:GetChildByName("Footer").UITransformComponent
+		local height = -tableA.UITransformComponent.anchoredPosition.y + head.RectSize.y + rowCount * rowHeight
+			+ footer.anchoredPosition.y * 2 + footer.RectSize.y
+		local transform = tooltip.UITransformComponent
+		transform.RectSize = Vector2(transform.RectSize.x, height)
+		return height
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity parent, string childPath, string text)
+		-- Writes one text by a slash path below `parent`, ignoring slots this layout does not have.
+		local node = parent
+		for name in string.gmatch(childPath, "[^/]+") do
+			if not isvalid(node) then return end
+			node = node:GetChildByName(name)
+		end
+		if isvalid(node) and node.TextGUIRendererComponent ~= nil then
+			node.TextGUIRendererComponent.Text = text or ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every handler wired in EnsureBound.
+		local wired = self.Handlers or {}
+		if isvalid(wired.link) then
+			wired.link:DisconnectEvent(UITouchEnterEvent, wired.enter)
+			wired.link:DisconnectEvent(UITouchExitEvent, wired.exit)
+			wired.link:DisconnectEvent(ButtonClickEvent, wired.click)
+		end
+		if isvalid(wired.tooltip) then
+			wired.tooltip:DisconnectEvent(ButtonClickEvent, wired.dismiss)
+		end
+		self.Handlers = {}
+	end
+
+end

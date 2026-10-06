@@ -33,14 +33,23 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		end
 		facadeView.GetNodeFunctionChoiceBody().Text = dto.body
 		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text =
-			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_yes")
+			_PresentationCopyCatalogLogic:Text(dto.singleConfirm == true and "ui.manual.node_function_choice_confirm"
+				or "ui.manual.node_function_choice_yes")
 		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
+		facadeView.GetNodeFunctionChoiceNoButton().Entity.Enable = dto.singleConfirm ~= true
+		-- The unmodified NO position supplies the responsive horizontal spacing for normal choices.
+		local yesRect = facadeView.GetNodeFunctionChoiceYesButton().Entity.UITransformComponent
+		local noRect = facadeView.GetNodeFunctionChoiceNoButton().Entity.UITransformComponent
+		if yesRect ~= nil and noRect ~= nil then
+			yesRect.anchoredPosition = Vector2(dto.singleConfirm == true and 0 or -noRect.anchoredPosition.x,
+				yesRect.anchoredPosition.y)
+		end
 		facadeView.GetNodeFunctionChoiceRoot().Enable = true
 		facadeView.SetNodeFunctionChoiceOpen( true)
 		if facadeView.GetRequestPhase() == "IDLE" then
 			facadeView.GetNodeFunctionChoiceYesButton().Enable = true
-			facadeView.GetNodeFunctionChoiceNoButton().Enable = true
+			facadeView.GetNodeFunctionChoiceNoButton().Enable = dto.singleConfirm ~= true
 		end
 		log("DE-MANUAL NODE_FUNCTION_CHOICE_PRESENTED party="
 			.. tostring(playerParty ~= nil and playerParty.partyId or "")

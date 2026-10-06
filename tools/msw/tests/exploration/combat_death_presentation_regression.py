@@ -27,6 +27,8 @@ class DeathPresentationRegression(unittest.TestCase):
             _PlacementCombatGridLogic={Cell=function() return {x=10,y=20} end}
             _AvatarMotionPresenterLogic={PlayBodyActionState=function(_,e,s) e.state=s end}
             _ExpeditionReplayCueSupportLogic={PlayMonsterSfx=function() end}
+            -- Collapse visuals are outside this test; this port isolates the actual death clock/END ownership.
+            _PlacementBossDeathPresenterLogic={Begin=function() end,Update=function() end,Finish=function() end}
             p=_PlacementCombatPresenterLogic
             fx=_PlacementCombatEffectsPresenterLogic
             fx:Install('default', p:BuildPresenterContext())
@@ -36,6 +38,7 @@ class DeathPresentationRegression(unittest.TestCase):
             function fx:ResetSkillEffect(r) end
             function p:ShowDeathDrops() drops=drops+1 end
             function p:RenderBars(r) end
+            function p:Find() return nil end
             function p:WriteActorPosition(e,h,c,v) e.UITransformComponent.anchoredPosition=v end
             function p:ApplyCue(f,c) if c.type=='END' then ended=ended+1 end end
             function actor(id,avatar)
@@ -87,11 +90,13 @@ class DeathPresentationRegression(unittest.TestCase):
             a=actor('boss1',false); a.boss=true
             b=actor('boss2',false); b.boss=true
             p:BeginDeath('boss1',a,false); p:BeginDeath('boss2',b,false)
-            assert(a.deathHold==0.35 and a.deathFade==0.25)
+            local hold=_UIPresentationRuleCatalogLogic:GetNumber('BOSS_DEATH_HOLD_SECONDS')
+            local fade=_UIPresentationRuleCatalogLogic:GetNumber('BOSS_DEATH_FADE_SECONDS')
+            assert(a.deathHold==hold and a.deathFade==fade)
             fx:QueueImpact('default', {type='END'})
-            p:UpdateDeath('boss1',a,0.4); p:UpdateDeath('boss2',b,0.4); fx:DrainImpacts(false)
+            p:UpdateDeath('boss1',a,hold+fade/2); p:UpdateDeath('boss2',b,hold+fade/2); fx:DrainImpacts(false)
             assert(ended==0 and a.entity.Enable and b.entity.Enable)
-            p:UpdateDeath('boss1',a,0.2); p:UpdateDeath('boss2',b,0.2); fx:DrainImpacts(false)
+            p:UpdateDeath('boss1',a,fade); p:UpdateDeath('boss2',b,fade); fx:DrainImpacts(false)
             assert(ended==1 and a.visualGone and b.visualGone and drops==2)
         """)
 

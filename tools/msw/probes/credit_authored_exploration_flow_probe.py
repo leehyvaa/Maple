@@ -559,6 +559,11 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         else:
             case.lua.execute(r'''
                 function startRequest()
+                    -- Production PlayerRunStateComponent:Hydrate attaches the equipment-reservation run view on load.
+                    -- Engine entities always carry an Id; the fixture owner table does not.
+                    if owner.Id==nil then owner.Id='fixture-owner:'..tostring(owner.PlayerComponent and owner.PlayerComponent.ProfileCode or '') end
+                    local runState=owner:GetComponent('script.PlayerRunStateComponent')
+                    if runState~=nil and runState.EnsureEphemeralRuntimeState~=nil then runState:EnsureEphemeralRuntimeState() end
                     return _FacilityJobApplicationLogic:StartAutoExploration(owner,authoredDispatchSquadId,
                         'DUN_LOW_FOREST',authoredDispatchDirective,authoredDispatchRequestActionId,'')
                 end

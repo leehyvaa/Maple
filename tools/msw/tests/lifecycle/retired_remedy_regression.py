@@ -101,13 +101,13 @@ class RetiredRemedyRegression(unittest.TestCase):
                     listedGrant=listedGrant+1
                 end
             end
-            -- The promotion instant-complete ticket is sold again: 1 crystal or 200 expedition tokens.
+            -- The unified accelerator uses the current authored 2-crystal / 2000-token offers.
             local cash=_MonetizationCatalogLogic:FindShopProduct('CASH_PROMOTION_SPEED')
             local supply=_MonetizationCatalogLogic:FindShopProduct('SUPPLY_PROMOTION_SPEED')
             ticketOffers = (cash~=nil and cash.grantItemId=='promotion_speed_ticket'
-                and cash.currencyKey=='dimension_crystal' and cash.price==1 and 1 or 0)
-                + (supply~=nil and supply.grantItemId=='promotion_speed_ticket'
-                and supply.currencyKey=='expedition_token' and supply.price==200 and 1 or 0)
+                and cash.currencyKey=='dimension_crystal' and cash.price==2 and 1 or 0)
+                + (supply~=nil and supply.grantItemId=='promotion_speed_ticket_free'
+                and supply.currencyKey=='expedition_token' and supply.price==2000 and 1 or 0)
             counts={saleMiss,purchaseMiss,listedGrant,#retired,ticketOffers}
         """)
         self.assertEqual(list(h.lua.globals().counts.values()), [4, 4, 0, 4, 2])

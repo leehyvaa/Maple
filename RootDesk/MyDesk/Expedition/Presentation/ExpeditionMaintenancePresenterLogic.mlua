@@ -694,47 +694,14 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowSkillTooltip(table entry, Entity tooltip)
-		-- Separate icon, title, level and measured body on a translucent pointer tooltip.
-		if entry == nil or not isvalid(tooltip) then
-			return
+		-- Shared skill card, with this character's mastery retained as a contextual note.
+		local note = ""
+		if entry ~= nil and entry.locked ~= true and (entry.skillId or "") ~= "" and entry.level == nil then
+			note = _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.mastery"),
+				tostring(math.floor(entry.masteryLevel or 1)), "", "")
 		end
-		local title = tooltip:GetChildByName("Title").TextGUIRendererComponent
-		local gradeLabel = tooltip:GetChildByName("Grade").TextGUIRendererComponent
-		local level = tooltip:GetChildByName("Level").TextGUIRendererComponent
-		local body = tooltip:GetChildByName("Description").TextGUIRendererComponent
-		local icon = tooltip:GetChildByName("Icon")
-		local monster = _MonsterSkillCatalogLogic:Get(entry.skillId or "")
-		local ruid = self:ResolveSkillIcon(entry)
-		icon.Enable = ruid ~= ""
-		if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
-		local name = entry.name or ""
-		if entry.locked == true then name = _PresentationCopyCatalogLogic:Text("ui.maintenance.skill.locked") end
-		title.Text = name
-		gradeLabel.Text = ""
-		level.Text = ""
-		if entry.locked ~= true and (entry.skillId or "") ~= "" then
-			local grade = monster ~= nil and monster.grade or entry.grade or "COMMON"
-			if entry.level ~= nil then
-				local grades = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
-				grade = grades[math.max(1, math.min(5, math.floor(entry.level)))]
-			end
-			local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade))
-			gradeLabel.Text = _SkillDescriptionPresenterLogic:Fill(
-				_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.grade"), gradeName, "", "")
-			local key = entry.level ~= nil and "ui.maintenance.skill.level" or "ui.maintenance.skill.mastery"
-			level.Text = _SkillDescriptionPresenterLogic:Fill(_PresentationCopyCatalogLogic:Text(key),
-				tostring(math.floor(entry.level or entry.masteryLevel or 1)), "", "")
-		end
-		body.Text = entry.detail or ""
-		if monster ~= nil and entry.locked ~= true then
-			-- Keep asset provenance and internal synergy identifiers out of the player tooltip.
-			body.Text = _SkillDescriptionPresenterLogic:Fill(
-				_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.base_effect"), monster.description or "", "", "")
-		end
-		_MonsterInfoTooltipPresenterLogic:Layout(tooltip)
-		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
-		tooltip.Enable = true
-		self:PositionSkillTooltip(tooltip, _InputService:GetCursorPosition())
+		_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(tooltip, entry, note)
+		if entry == nil or not isvalid(tooltip) then return end
 		log("DE-MAINT SKILL_TOOLTIP_OPEN name=" .. tostring(entry.name or "")
 			.. " grade=" .. tostring(entry.grade or "")
 			.. " locked=" .. tostring(entry.locked == true))
@@ -742,24 +709,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PositionSkillTooltip(Entity tooltip, Vector2 screenPoint)
-		-- Follow down/right in parent-local coordinates; flip and clamp at viewport edges.
-		if not isvalid(tooltip) or not tooltip.Enable then return end
-		local parent = tooltip.Parent.UITransformComponent
-		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, parent)
-		local lower = _UILogic:ScreenToLocalUIPosition(Vector2.zero, parent)
-		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
-		local transform = tooltip.UITransformComponent
-		local size = transform.RectSize
-		local scale = math.min(1, (upper.x - lower.x - 24) / size.x, (upper.y - lower.y - 24) / size.y)
-		scale = math.max(0.1, scale)
-		transform.UIScale = Vector3(scale, scale, 1)
-		local width, height = size.x * scale, size.y * scale
-		local x, y = point.x + 18, point.y - 22
-		if x + width > upper.x - 12 then x = point.x - width - 18 end
-		if y - height < lower.y + 12 then y = point.y + height + 22 end
-		x = math.max(lower.x + 12, math.min(x, upper.x - width - 12))
-		y = math.max(lower.y + height + 12, math.min(y, upper.y - 12))
-		transform.anchoredPosition = Vector2(x, y)
+		-- Shared pointer placement and viewport bounds for every skill card.
+		_MonsterInfoTooltipPresenterLogic:Position(tooltip, screenPoint)
 	end
 
 	@ExecSpace("ClientOnly")

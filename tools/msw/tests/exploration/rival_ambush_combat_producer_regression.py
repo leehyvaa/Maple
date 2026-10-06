@@ -52,16 +52,16 @@ class RivalAmbushCombatProducerRegression(unittest.TestCase):
                     pending = run.pendingRivalBattle
                     rival_attacked = pending.rivalPartyId == attacker_id
                     self.assertEqual(bool(pending.ambushCombatByPartySide), not rival_attacked)
-                    self.assertEqual(all(snapshot.ambushCombat is True for snapshot in pending.defenderSnapshots),
+                    self.assertEqual(all(snapshot.ambushCombat is True for snapshot in pending.defenderSnapshots.values()),
                                      rival_attacked)
                     self.assertEqual(all((snapshot.rivalAmbushBonusBp or 0) > 0
-                                         for snapshot in pending.defenderSnapshots), rival_attacked)
+                                         for snapshot in pending.defenderSnapshots.values()), rival_attacked)
                     self.assertEqual((run.parties[attacker_id].ambushBonusBp or 0) > 0,
                                      not rival_attacked)
                     encounter = self.h.call("ManualExplorationEncounterDomainLogic",
                                             "BuildRivalCombatEncounter", pending.defenderSnapshots)
                     self.assertEqual(all(snapshot.ambushCombat is True
-                                         for snapshot in encounter.rivalCombatants), rival_attacked)
+                                         for snapshot in encounter.rivalCombatants.values()), rival_attacked)
 
     def test_nonambush_never_marks_either_side(self):
         run = self.build_run(True)
@@ -70,7 +70,7 @@ class RivalAmbushCombatProducerRegression(unittest.TestCase):
         self.assertTrue(started.ok)
         pending = run.pendingRivalBattle
         self.assertFalse(pending.ambushCombatByPartySide)
-        self.assertTrue(all(snapshot.ambushCombat is not True for snapshot in pending.defenderSnapshots))
+        self.assertTrue(all(snapshot.ambushCombat is not True for snapshot in pending.defenderSnapshots.values()))
         self.assertEqual(run.parties.P01.ambushBonusBp or 0, 0)
 
     def test_manual_result_consumes_ambush_once_after_a_retry(self):
@@ -198,7 +198,7 @@ class ManualRivalReplayAmbushInputRegression(unittest.TestCase):
                     defenderPartyId=attacker and 'P02' or 'P01',rivalPartyId='P02',
                     ambushCombatByPartySide=attacker}
                 local data = {version=1,run={runId='test',seed=77,manual={turn=1,
-                    pendingRivalBattle=pending,playerPartyId='P01',parties={P01=playerParty}}}}
+                    pendingRivalBattle=pending,preparedCombat={confirmed=true,cells={19}},playerPartyId='P01',parties={P01=playerParty}}}}
                 local ok, err = pcall(function()
                     support:SupportHandleManualCombatReplay(data,runState,{stopReason='RIVAL_REPLAY'},
                         playerParty,nil,100,100,10000,{},'NODE',nil)

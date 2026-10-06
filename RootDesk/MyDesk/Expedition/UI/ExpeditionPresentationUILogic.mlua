@@ -90,6 +90,9 @@ script ExpeditionPresentationUILogic extends Logic
 	property boolean ManualPostCombatTransitionClaimed = false
 
 	property boolean SettlementShown = false
+	property string ClaimRequestId = ""
+	property boolean ClaimRequestPending = false
+	property number ClaimRequestRemaining = 0
 
 	property number ReplaySpeed = 0
 
@@ -375,6 +378,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnResultClaim()
 		-- Handles the result claim lifecycle or interaction event.
+		if self.ClaimRequestPending then return end
 		if self.SettlementShown then
 			if self.LeagueSettlementFlowOwnsResult then
 				log("DE-PH6 SETTLEMENT_WAIT_LEAGUE_FLOW")
@@ -391,10 +395,25 @@ script ExpeditionPresentationUILogic extends Logic
 			return
 		end
 		self:PlayClick()
+		self.ClaimRequestId = _SupportDiagnosticLogic:BeginRequest("ClaimResult", "ui-claim-" .. _UtilLogic:NewGuid(), "RUN", self.CurrentRunId)
+		self.ClaimRequestPending = true
+		self.ClaimRequestRemaining = _ManualExplorationPresentationCatalogLogic:GetNumber("REQUEST_TIMEOUT_SECONDS")
+		if not _RewardSummaryUILogic:IsPendingSettlement(self.CurrentRunId) then self:SetUiState("SUBMITTING", "") end
 		_GameRequestBridgeExplorationLogic:RequestClaimResult(self:GetBridge(),
 			self.CurrentRunId,
-			self.CurrentRunVersion, _SupportDiagnosticLogic:BeginRequest("ClaimResult", "ui-claim-" .. _UtilLogic:NewGuid(), "RUN", self.CurrentRunId))
-		self:SetUiState("SUBMITTING", "")
+			self.CurrentRunVersion, self.ClaimRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- An unanswered automatic claim remains retryable; the server receipt still prevents double payment.
+		if not self.ClaimRequestPending then return end
+		self.ClaimRequestRemaining = math.max(0, self.ClaimRequestRemaining - delta)
+		if self.ClaimRequestRemaining > 0 then return end
+		self.ClaimRequestPending = false
+		if _RewardSummaryUILogic:IsPendingSettlement(self.CurrentRunId) then
+			_RewardSummaryUILogic:ShowSettlementFailure(self.CurrentRunId, "REQUEST_TIMEOUT")
+		else self:SetUiState("ERROR", "REQUEST_TIMEOUT") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -525,6 +544,9 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases timers, combat actors, buttons, and the replay subscription.
+		self.ClaimRequestId = ""
+		self.ClaimRequestPending = false
+		self.ClaimRequestRemaining = 0
 		self:ReleaseCombatPresentation("END_PLAY")
 		_ExpeditionPresentationViewRegistryLogic:ClearContext("default")
 		if self.Handlers ~= nil then
@@ -562,6 +584,9 @@ script ExpeditionPresentationUILogic extends Logic
 		c.GetClickSoundRUID = function() return view.ClickSoundRUID end
 		c.GetCurrentRunId = function() return view.CurrentRunId end
 		c.GetCurrentRunVersion = function() return view.CurrentRunVersion end
+		c.GetClaimRequestId = function() return view.ClaimRequestId end
+		c.GetClaimRequestPending = function() return view.ClaimRequestPending end
+		c.SetClaimRequestPending = function(value) view.ClaimRequestPending = value end
 		c.GetErrorDismissButton = function() return view.ErrorDismissButton end
 		c.GetErrorOverlay = function() return view.ErrorOverlay end
 		c.GetErrorText = function() return view.ErrorText end

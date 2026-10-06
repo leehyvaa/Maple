@@ -54,7 +54,7 @@ function addLandscapeStages(b, hosts) {
   for (const [host, width, height, position] of hosts) {
     b.mask(host, { anchor: "middle-center", pos: position, pivot: [0.5, 0.5], rect_size: [width, height],
       alpha: 0, enable: true });
-    b.patch(host, { display_order: host === ACTIVITY ? -100 : 3 });
+    b.patch(host, { display_order: host === ACTIVITY ? 0 : 3 });
     const sx = width / 1920, sy = height / 1080, scale = Math.max(sx, sy);
     if (b.find(`${host}/SNOW_HARBOR`)) b.remove(`${host}/SNOW_HARBOR`);
     for (const [key, scene] of Object.entries(SCENES)) {
@@ -128,17 +128,35 @@ function addLandscapeStages(b, hosts) {
   return b;
 }
 
+function patchSealedChestArtwork(b) {
+  // One neutral official treasure chest is shared by all five dungeon themes.
+  const root = "ScreenRoot/ActivityRoot/SealedChest";
+  for (const name of ["Body", "Lid", "Band", "Lock"]) {
+    if (b.find(root + "/" + name)) b.remove(root + "/" + name);
+  }
+  b.sprite(root + "/Artwork", {anchor:"bottom-center",pos:[0,0],pivot:[0.5,0],
+    rect_size:[252,187.2],image_ruid:"85c313c19a4e46d2995d0a4bdb95f580",
+    sprite_type:0,color:"#FFFFFF",alpha:1,raycast:false,display_order:1});
+  b.patchComponent(root + "/Artwork", "MOD.Core.SpriteGUIRendererComponent",
+    {PreserveSprite:1,LocalPosition:{x:0,y:0},LocalScale:{x:1,y:1}});
+  return b;
+}
+
 function patchManualActivityLandscapes(b) {
+  patchSealedChestArtwork(b);
   addLandscapeStages(b, [[ACTIVITY, 1920, 1080, [0, 0]], [EVENT, 742, 495, [-276, -75]]]);
-  // The event's original artwork remains readable, with the landscape and ground visible around it.
-  b.patch("ScreenRoot/EventRoot/Window/Illustration", { pos: [-276, -92], rect_size: [400, 250], display_order: 4 });
+  // Fill the framed stage with event artwork while retaining the theme landscape as its backing.
+  b.patch("ScreenRoot/EventRoot/Window/Illustration", { pos: [-276, -75], rect_size: [742, 495], display_order: 4 });
   b.patch("ScreenRoot/EventRoot/Window/StageFrame", { display_order: 5 });
   b.patchComponent("ScreenRoot/ActivityRoot/Shade", "MOD.Core.SpriteGUIRendererComponent",
     { Color: { r: 0, g: 0, b: 0, a: 0.12 } });
+  // Ore is an illustration, not a 9-slice panel. Keep this on full layout regeneration too.
+  for (const name of ['Ore1','Ore2','Ore3']) b.patchComponent('ScreenRoot/ActivityRoot/'+name,
+    'MOD.Core.SpriteGUIRendererComponent', {Type:0});
   require('./patch_exploration_minigames_ui.cjs').patchMiningBackdrop(b);
   return b;
 }
 
 if (require.main === module) patchManualActivityLandscapes(UIBuilder.read("ui/ManualExplorationUI.ui"))
   .write("ui/ManualExplorationUI.ui");
-module.exports = { patchManualActivityLandscapes, addLandscapeStages, floorTiles, surfaceTiles, SCENES, ACTIVITY, EVENT };
+module.exports = { patchSealedChestArtwork, patchManualActivityLandscapes, addLandscapeStages, floorTiles, surfaceTiles, SCENES, ACTIVITY, EVENT };

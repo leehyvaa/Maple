@@ -1,5 +1,6 @@
 """Reset UI keeps a submitted plan stable and unlocks every matched reply path."""
 import sys
+import csv
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'storage'))
@@ -8,6 +9,7 @@ from operator_player_read_contract_regression import bind_handlers
 
 h = create_harness()
 h.load_class('OperatorAccountResetUILogic')
+h.load_class('OperatorProfileCodeLogic')
 bind_handlers(h, 'OperatorAccountResetUILogic')
 h.lua.execute(r'''
 local ui=_OperatorAccountResetUILogic
@@ -79,3 +81,110 @@ reply('CommitOperatorAccountReset','COMPLETED',true)
 assert(shakes==1)
 ''')
 print('PASS reset request guards and operations-only rejection feedback')
+
+with (Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/LocaleOperationsData.csv').open(encoding='utf-8-sig', newline='') as source:
+    h.lua.globals().resetCopies = h.lua.table_from({row['Key']: row['ko'] for row in csv.DictReader(source)})
+h.lua.execute(r'''
+local ui=_OperatorAccountResetUILogic
+ui.C=function(_,key)return resetCopies['ui.p2.admin2.reset.'..key] or key end
+_OperationsPolicyCatalogLogic={GetRules=function()return {OPS_REASON_MIN=4,OPS_REASON_MAX=180}end}
+_UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,_,_,raw)return _HttpService:JSONDecode(raw)end
+ui:ResetSession();ui.Visible=true;ui.RequestTimeoutSeconds=60
+ui.Selected={TUTORIAL=true}
+_OperatorWorkspaceViewSupportLogic:SetInput(ui.Root..'Target','TARGET1')
+local sends=0
+_GameRequestBridgeFeatureLogic.RequestPreviewOperatorAccountReset=function(_,bridge,raw,id)
+ sends=sends+1
+ local request=_HttpService:JSONDecode(raw)
+ assert(request.targetProfileCode=='TARGET1' and request.scopes[1]=='TUTORIAL')
+end
+local function text(name)return _OperatorWorkspaceViewSupportLogic:Control(ui.Root..name).TextGUIRendererComponent.Text end
+local function field(name,value)_OperatorWorkspaceViewSupportLogic:SetInput(ui.Root..name,value)end
+local function rejected(expected)
+ ui:Review()
+ assert(text('ErrorText')==expected, text('ErrorText'))
+ assert(sends==0 and not ui:HasPendingRequest(),'invalid field sent/locked request')
+end
+field('Target','');rejected(ui:C('need_target'))
+for _,target in ipairs({'TARGET 1','TARGET/1',string.rep('A',65)})do
+ field('Target',target);rejected(ui:C('reason_profile_code_invalid'))
+end
+field('Target','TARGET1');ui.Selected={};rejected(ui:C('need_scope'))
+ui.Selected={TUTORIAL=true};field('Reason','');rejected(ui:C('need_reason'))
+assert(string.find(ui:C('reason_profile_code_invalid'),'64',1,true),'profile guidance omits allowed length')
+for _,reason in ipairs({'1','11','  <11>  ','\n\t'})do
+ _OperatorWorkspaceViewSupportLogic:SetInput(ui.Root..'Reason',reason)
+ ui:Review()
+ assert(sends==0 and ui.PreviewRequest=='' and not ui:HasPendingRequest(),'invalid reason locked/sent request')
+ assert(text('ErrorText')==(ui:Field('Reason')=='' and ui:C('need_reason') or string.format(ui:C('reason_too_short'),'2','4')))
+end
+field('Reason','1')
+assert(ui:Reason('ARGUMENT_INVALID',{})==string.format(ui:C('reason_too_short'),'2','4'),'older server error lost field guidance')
+assert(ui:Reason('RESET_REASON_TOO_SHORT',{})==ui:ShortReasonMessage())
+_OperationsPolicyCatalogLogic.GetRules=function()return {OPS_REASON_MIN=7,OPS_REASON_MAX=180}end
+assert(ui:ShortReasonMessage()==string.format(ui:C('reason_too_short'),'3','7'),'reason guidance hardcodes policy')
+_OperationsPolicyCatalogLogic.GetRules=function()return {OPS_REASON_MIN=4,OPS_REASON_MAX=180}end
+_OperatorWorkspaceViewSupportLogic:SetInput(ui.Root..'Reason','테스트 계정 정리')
+assert(ui:Reason('ARGUMENT_INVALID',{})==ui:C('request_invalid'),'valid fields falsely blamed for server error')
+local bodyWrites=0
+local setText=_OperatorWorkspaceViewSupportLogic.SetText
+_OperatorWorkspaceViewSupportLogic.SetText=function(self,path,value)
+ if path==ui.Root..'Body' then bodyWrites=bodyWrites+1 end
+ setText(self,path,value)
+end
+ui:Review();assert(sends==1 and ui:HasPendingRequest())
+assert(text('Body')==string.format(ui:C('reviewing'),'60'))
+assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'60'))
+ui:OnUpdate(0.25);assert(bodyWrites==1,'countdown repaints every frame')
+ui:OnUpdate(0.75);assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'59'))
+ui:OnUpdate(19);assert(ui:HasPendingRequest(),'20 seconds is inside the configured 60 second limit')
+assert(text('Body')==string.format(ui:C('reviewing'),'40'))
+local oldId=ui.PreviewRequest
+ui:OnUpdate(40);assert(not ui:HasPendingRequest() and ui.PreviewId=='')
+assert(text('Body')==ui:C('preview_timeout') and text('ReviewButton')==ui:C('review'))
+assert(_OperatorWorkspaceViewSupportLogic:Control(ui.Root..'Target').TextGUIRendererInputComponent.Enable)
+-- A late timed-out approval is never accepted; a new review owns a different id.
+ui:OnResetResult({Topic='REQUEST_RESULT',Action='PreviewOperatorAccountReset',PayloadJson=_HttpService:JSONEncode({ok=true,code='OK',clientActionId=oldId,payloadJson='{}'})})
+assert(ui.PreviewId=='')
+ui:Review();assert(sends==2 and ui.PreviewRequest~=oldId)
+assert(text('ReviewButton')==string.format(ui:C('review_countdown'),'60'),'retry did not restart countdown')
+local currentId=ui.PreviewRequest
+ui:OnResetResult({Topic='REQUEST_RESULT',Action='PreviewOperatorAccountReset',PayloadJson=_HttpService:JSONEncode({ok=false,code='RESET_PREVIEW_FAILED',clientActionId=currentId,payloadJson=''})})
+assert(not ui:HasPendingRequest() and ui.PreviewId=='')
+assert(text('Body')==ui:C('preview_failed') and text('ReviewButton')==ui:C('review'))
+ui:OnUpdate(10);assert(text('Body')==ui:C('preview_failed'),'countdown overwrote failure')
+ui:Review();assert(sends==3)
+currentId=ui.PreviewRequest
+local showPreview=ui.ShowPreview
+ui.ShowPreview=function()_OperatorWorkspaceViewSupportLogic:SetText(ui.Root..'Body','approved-impact')end
+_UIPresentationEventBusLogic.DecodeObject=function()return {previewId='new-preview',targetProfileCode='TARGET1'}end
+ui:OnResetResult({Topic='REQUEST_RESULT',Action='PreviewOperatorAccountReset',PayloadJson=_HttpService:JSONEncode({ok=true,code='OK',clientActionId=currentId,payloadJson='{}'})})
+assert(ui.PreviewId=='new-preview' and not ui:HasPendingRequest())
+ui:OnUpdate(61);assert(text('Body')=='approved-impact' and text('ReviewButton')==ui:C('review'),'countdown overwrote early success')
+ui.ShowPreview=showPreview
+_GameRequestBridgeFeatureLogic.RequestPreviewOperatorAccountReset=function()error('dispatch unavailable')end
+ui:Review();assert(not ui:HasPendingRequest() and ui.PreviewId=='','dispatch exception left pending controls')
+assert(text('Body')==ui:C('preview_failed') and text('ReviewButton')==ui:C('review'))
+''')
+print('PASS field-specific validation, policy-based countdown, early/late replies and dispatch failure')
+
+h.load_class('GameRequestBridgeOperatorLogic', {'PreviewAccountReset'})
+h.lua.execute(r'''
+local last
+_GameRequestBridgeSupportLogic={AuthorizeMutation=function()return 'OK'end,
+ DecodeRequestJson=function(_,raw)return _HttpService:JSONDecode(raw)end}
+local bridge={EncodeJsonSafe=function(_,value)return _HttpService:JSONEncode(value)end,
+ SendTrackedResult=function(_,action,ok,code,_,payload,_,id,user)
+  last={action=action,ok=ok,code=code,id=id,user=user,payload=payload}
+ end}
+_OperatorAccountResetLogic={Preview=function()error('read-only preview port failure')end}
+_GameRequestBridgeOperatorLogic:PreviewAccountReset(bridge,'operator','{}','preview-failure')
+assert(last and not last.ok and last.code=='RESET_PREVIEW_FAILED' and last.id=='preview-failure')
+_OperatorAccountResetLogic.Preview=function()return {ok=false,code='RESET_REASON_TOO_SHORT'}end
+_GameRequestBridgeOperatorLogic:PreviewAccountReset(bridge,'operator','{}','preview-short')
+assert(last.code=='RESET_REASON_TOO_SHORT' and last.id=='preview-short')
+_OperatorAccountResetLogic.Preview=function()return {ok=true,code='OK',previewId='approved'}end
+_GameRequestBridgeOperatorLogic:PreviewAccountReset(bridge,'operator','{}','preview-success')
+assert(last.ok and last.id=='preview-success' and _HttpService:JSONDecode(last.payload).previewId=='approved')
+''')
+print('PASS reset preview exceptions and normal results keep request correlation')

@@ -210,11 +210,30 @@ script FacilityScoutPolicyLogic extends Logic
 		end
 		return { schemaVersion = 2, level = level, profile = profile,
 			distribution = distribution, slotUnlockLevels = slotUnlockLevels,
+			uniqueSkillOdds = self:BuildUniqueSkillOdds(),
 			facilityUpgrades = facilityUpgrades, clinicRules = clinicRules, clinicSlots = _ClinicSlotPolicyLogic:GetOpenSlotCount(),
 			levelBenefits = levelBenefits,
 			preferenceUnlockLevel = self:GetScoutPreferenceUnlockLevel(),
 			promotionAcceleration = promotionAcceleration, promotionRules = promotionRules,
 			displayUnits = displayUnits }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildUniqueSkillOdds()
+		-- Probability disclosure for scout recruits: the exact equal-weight pools RollGeneralUniqueSkill draws from.
+		-- Stage 1 is drawn on recruitment and stage N on reaching promotion N-1, while the recruit levels inside that
+		-- promotion's level band.
+		local stages = {}
+		local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
+		for stage = 1, _UniqueSkillEvolutionCatalogLogic:GetMaximumStage() do
+			local promotion = stage - 1
+			if promotion > maxPromotion then break end
+			local levelMin = promotion == 0 and 1 or _CharacterLifecycleCatalogLogic:GetLevelCap(promotion - 1)
+			table.insert(stages, { stage = stage, promotion = promotion, levelMin = levelMin,
+				levelMax = _CharacterLifecycleCatalogLogic:GetLevelCap(promotion),
+				skillIds = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(stage) })
+		end
+		return { stages = stages }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -84,6 +84,9 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 			if not events.ok or not announcements.ok then
 				return { ok = false, code = not events.ok and events.code or announcements.code }
 			end
+			if events.stale or announcements.stale or events.resourceExhausted or announcements.resourceExhausted then
+				return { ok = false, code = "STORAGE_READ_FAILED" }
+			end
 			if self.IsReady and not force and (events.data.revision or 0) == self.EventStorageRevision
 				and (announcements.data.revision or 0) == self.AnnouncementStorageRevision then
 				return { ok = true }
@@ -125,9 +128,19 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 		local generation = self.RefreshGeneration
 		local result = _LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
 		if result.ok then
-			_LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision)
-			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
-			if not self:Reload() then return { ok = false, code = self.LastErrorCode } end
+			-- The durable ACK remains a successful commit even if subsequent cache/peer refresh fails.
+			local notified = pcall(function() _LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision) end)
+			local refreshed, loaded = false, false
+			if generation == self.RefreshGeneration then refreshed, loaded = pcall(function() return self:Reload() end) end
+			if not notified or not refreshed or not loaded then
+				result.effectState = "COMMITTED"
+				result.refreshPending = true
+				result.refreshCode = generation ~= self.RefreshGeneration and "LOAD_SESSION_ENDED"
+					or not refreshed and "LOAD_EXCEPTION" or self.LastErrorCode ~= "" and self.LastErrorCode or "REFRESH_PENDING"
+				if generation == self.RefreshGeneration then pcall(function() self:RequestRefresh() end) end
+				log_warning("DE-P2 LIVEOPS_COMMITTED_REFRESH_PENDING key=" .. stateKey .. " revision=" .. tostring(result.revision)
+					.. " code=" .. tostring(result.refreshCode))
+			end
 		end
 		return result
 	end
@@ -155,7 +168,8 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table UpsertAnnouncement(string messageId, integer startUtcMs, integer endUtcMs, integer intervalSeconds,
 			integer showSeconds, integer priority, string message)
-		if messageId == "" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
+		-- WELCOME belongs to a retired sample and is not a writable announcement identity.
+		if messageId == "" or messageId == "schemaVersion" or messageId == "WELCOME" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
 			return { ok = false, code = "ANNOUNCEMENT_INVALID" }
 		end
 		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {

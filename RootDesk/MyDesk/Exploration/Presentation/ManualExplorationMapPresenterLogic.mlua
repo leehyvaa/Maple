@@ -307,6 +307,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		local scene = activityRoot:GetChildByName("Forest")
 		if not isvalid(scene) then return end
 		scene.Enable = true
+		-- Maker can normalize negative display orders after import; keep scenery behind every activity actor.
+		_UILogic:SetSiblingIndex(scene.UITransformComponent, 1)
 		self:ApplyActivityLandscape(scene, dungeonId, false)
 		self:AlignActivityGround(activityRoot, baseline)
 	end
@@ -411,6 +413,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyHeader(table header, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent statusTextIn, Entity headerStatusRootIn, TextGUIRendererComponent headerSupplyTextIn, TextGUIRendererComponent headerMobilityTextIn, TextGUIRendererComponent headerClosureTextIn, TextGUIRendererComponent headerPortTextIn)
+		-- Applies localized header values and shows the port clock only while its tick countdown is active.
 		if header == nil then
 			return
 		end
@@ -438,6 +441,10 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if isvalid(headerPortTextIn) then
 			headerPortTextIn.Text = header.headerPortText or ""
 			local badgeEntity = headerPortTextIn.Entity
+			local clockIcon = isvalid(badgeEntity) and badgeEntity:GetChildByName("ClockIcon") or nil
+			if isvalid(clockIcon) then
+				clockIcon.Enable = header.portOpen ~= true and header.portClockUnit == "TICK"
+			end
 			if isvalid(badgeEntity) and badgeEntity.SpriteGUIRendererComponent ~= nil then
 				local badgeStyle = header.portOpen == true and "PORT_BADGE_OPEN" or "PORT_BADGE_CLOSED"
 				local labelStyle = header.portOpen == true and "PORT_TEXT_OPEN" or "PORT_TEXT_CLOSED"
@@ -552,16 +559,19 @@ script ManualExplorationMapPresenterLogic extends Logic
 		end
 		local portrait = bossMarker:GetChildByName("Portrait")
 		if isvalid(portrait) and isvalid(portrait.SpriteGUIRendererComponent) then
-			-- Asset keys resolve through the shared presentation asset catalog, same as reward icons.
-			local assetKey = (dto.bossTier or "MAIN") == "HIDDEN"
-				and "MAP.NODE.HIDDEN_BOSS_PORTRAIT" or "MAP.NODE.BOSS_PORTRAIT"
-			local portraitRuid = _PresentationAssetCatalogLogic:GetRuid(assetKey)
+			-- Use the actual encounter's static stand image, fitted inside the authored 84x84 marker.
+			local monsterId = dto.bossMonsterId or ""
+			local visual = monsterId ~= "" and _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId) or nil
+			local portraitRuid = visual ~= nil and (visual.stand or "") or ""
 			portrait.Enable = portraitRuid ~= nil and portraitRuid ~= ""
+			portrait.SpriteGUIRendererComponent.Type = ImageType.Simple
+			portrait.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
 			if portrait.Enable then
-				portrait.SpriteGUIRendererComponent.ImageRUID = DataRef(portraitRuid)
+				portrait.SpriteGUIRendererComponent.ImageRUID = DataRef("thumbnail://" .. portraitRuid)
 				portrait.SpriteGUIRendererComponent.Color = Color.white
 			else
-				log_warning("DE-MANUAL BOSS_PORTRAIT_MISSING assetKey=" .. assetKey)
+				portrait.SpriteGUIRendererComponent.ImageRUID = DataRef("")
+				log_warning("DE-MANUAL BOSS_PORTRAIT_MISSING monster=" .. monsterId)
 			end
 		end
 		local hpBar = bossMarker:GetChildByName("HpBar")

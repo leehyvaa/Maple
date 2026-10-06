@@ -67,6 +67,13 @@ for (let i = 1; i <= 5; i++) {
   style(`${B}/Slot${i}Button`, { size: 20, color: { r: 1, g: 1, b: 1, a: 1 }, v: V.bottom, pad: { left: 10, right: 10, top: 0, bottom: 12 } });
   sprite(`${B}/Slot${i}Button/SkillIcon`, "icon-skill", [0, 20], [58, 58]);
 }
+// Hover remains available while the parent slot button is disabled in the initial question.
+for (const p of [`${C}/Icon`, ...Array.from({length:5}, (_, i) => `${B}/Slot${i+1}Button/SkillIcon`)]) {
+  b.patchComponent(p, S, {RaycastTarget:true});
+  if (!b.hasComponent(p, "MOD.Core.UITouchReceiveComponent")) b.addComponent(p, "MOD.Core.UITouchReceiveComponent");
+  if (p.endsWith("/SkillIcon") && !b.hasComponent(p, "MOD.Core.ButtonComponent"))
+    b.addComponent(p, "MOD.Core.ButtonComponent", {Enable:true,Transition:0});
+}
 place(`${B}/GeneralButton`, [-170, -136], [300, 80]);
 place(`${B}/InheritedButton`, [170, -136], [300, 80]);
 place(`${B}/StatusText`, [0, -200], [1100, 34]);

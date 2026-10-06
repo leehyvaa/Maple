@@ -79,11 +79,43 @@ script CommerceShopPresentationLogic extends Logic
 			crystal = self:BuildClientCrystal(snapshot.crystal),
 			products = #rows > 0 and rows or nil }
 		view.paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner)
+		local oddsNeeded = false
 		for _, product in ipairs(rows) do
 			product.policyBlockCode = _PaidRandomPolicyLogic:ShopBlockCode(owner, product)
 			if product.policyBlockCode ~= "" then product.purchaseAvailable = false end
+			product.oddsKind = self:OddsKind(product.grantItemId)
+			if product.oddsKind ~= "" then oddsNeeded = true end
 		end
+		if oddsNeeded then view.engravingOdds = self:BuildEngravingOdds() end
 		return view
+	end
+
+	@ExecSpace("ServerOnly")
+	method string OddsKind(string grantItemId)
+		-- Paid random engraving consumables carry a probability disclosure; the free twin rolls the same tables.
+		local base = _PaidRandomConsumablePolicyLogic:BaseId(grantItemId or "")
+		if base == "engraving_scroll_chaos" then return "ENGRAVING_CHAOS" end
+		if base == "engraving_refine_stone" then return "ENGRAVING_REFINE" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEngravingOdds()
+		-- Projects the exact tables RollEngravingTier and RollChaosOption draw from, read from the server catalog.
+		local tiers = {}
+		for tier, rule in pairs(_SkillEconomyCatalogLogic:GetAllEngravingRules() or {}) do
+			table.insert(tiers, { tier = tier, rank = rule.rank or 0, probabilityBp = rule.probabilityBp or 0 })
+		end
+		table.sort(tiers, function(a, b) return a.rank < b.rank end)
+		local pools = {}
+		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+			local options = {}
+			for _, entry in ipairs(_SkillEconomyCatalogLogic:GetOptionPool(slot)) do
+				table.insert(options, { optionType = entry.optionType or "", weight = entry.chaosWeight or 0 })
+			end
+			table.insert(pools, { slot = slot, options = options })
+		end
+		return { tiers = tiers, pools = pools }
 	end
 
 	@ExecSpace("ServerOnly")

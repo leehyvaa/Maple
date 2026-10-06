@@ -34,4 +34,12 @@ class LeagueTuningRegression(unittest.TestCase):
    _LeagueCatalogLogic.GetRuleInteger=function()error('cache miss')end
    assert(_LeagueTeamDomainLogic:AbilityToPower(8)==80)
   ''')
+ def test_free_grant_and_paid_hold_limits_are_separate_and_validated(self):
+  result=self.load(self.rows);self.assertTrue(result.ok)
+  self.assertEqual(result.rules.TICKET_MAX,10)
+  self.assertEqual(result.rules.TICKET_HOLD_MAX,20)
+  self.assertEqual(result.rules.TICKET_RECHARGE_AMOUNT,5)
+  self.assertFalse(self.load([r for r in self.rows if r['ruleKey']!='TICKET_HOLD_MAX']).ok)
+  for bad in ('0','9','19.5'):
+   self.assertFalse(self.load([dict(r,value=bad) if r['ruleKey']=='TICKET_HOLD_MAX' else r for r in self.rows]).ok)
 if __name__=='__main__':unittest.main(verbosity=2)

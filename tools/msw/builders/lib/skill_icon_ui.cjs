@@ -8,9 +8,19 @@ function cooldown(b,p,size){
  b.patch(p+'/Cooldown',{display_order:30});b.patch(p+'/CooldownText',{display_order:31});
 }
 function stackBadge(b,p,size){
- b.sprite(p+'/CountBackground',{anchor:'bottom-right',pivot:[1,0],pos:[0,0],rect_size:[Math.min(size,34),25],image_ruid:flat,sprite_type:0,color:'#000000',raycast:false,enable:false});
- b.text(p+'/Count','',{anchor:'bottom-right',pivot:[1,0],pos:[0,0],rect_size:[Math.min(size,34),25],size:24,bold:true,color:'#FFFFFF',alignment:4,outline:true,outline_color:'#000000',outline_width:.15});
- b.patchComponent(p+'/Count',T,{Padding:{left:0,right:0,top:0,bottom:0},Font:'Maple',BestFit:true,MinSize:20,MaxSize:24});
+ b.sprite(p+'/CountBackground',{image_ruid:flat,sprite_type:0,color:'#000000',raycast:false,enable:false});
+ b.text(p+'/Count','',{bold:true,color:'#FFFFFF',alignment:4});
+ fitStackBadge(b,p,size);
  b.patch(p+'/CountBackground',{display_order:40});b.patch(p+'/Count',{display_order:41});
 }
-module.exports={cooldown,stackBadge};
+function fitStackBadge(b,p,size){
+ // Half the icon width by one third of its height covers exactly one sixth of its area.
+ const icon=b.getComponent(p+'/Icon','MOD.Core.UITransformComponent');
+ const w=icon?.RectSize.x||size,h=icon?.RectSize.y||size;
+ const badge=[w/2,h/3],pos=[-(size-w)/2,(size-h)/2];
+ for(const name of ['CountBackground','Count'])b.patch(p+'/'+name,{anchor:'bottom-right',pivot:[1,0],pos,rect_size:badge});
+ b.patchComponent(p+'/Count',T,{Padding:{left:0,right:0,top:0,bottom:0},Font:'Maple',FontStyle:1,
+   FontColor:{r:1,g:1,b:1,a:1},HorizontalAlignment:2,VerticalAlignment:512,
+   FontSize:badge[1]*1.5,BestFit:true,MinSize:4,MaxSize:badge[1]*1.5,SizeFit:false,Overflow:2,OutlineWidth:0,Underlay:false});
+}
+module.exports={cooldown,stackBadge,fitStackBadge};

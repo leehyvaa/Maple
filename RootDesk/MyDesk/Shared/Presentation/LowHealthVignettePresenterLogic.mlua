@@ -1,11 +1,12 @@
 @Logic
 script LowHealthVignettePresenterLogic extends Logic
 
-	-- Blood-red screen-edge vignette while the dungeon party is hurt. The party HUD reports each
-	-- member's HP (map rail and combat replay cues); the average picks a tier, and the overlay eases
+	-- Blood-red screen-edge vignette while the dungeon party is hurt or short on supplies. The HUD
+	-- reports HP and supply; HP warnings take precedence, and the overlay eases
 	-- toward that tier's alpha. It lives under the HUD ScreenRoot, so it shows and hides with the HUD.
 	property SpriteGUIRendererComponent Vignette = "238a5348-c345-4cce-9c6c-66b34f93907d"
 	property table MemberHpBp = {}
+	property number Supply = 100
 	property string Tier = "NONE"
 	property number TargetAlpha = 0
 	property number CurrentAlpha = 0
@@ -27,9 +28,17 @@ script LowHealthVignettePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReportSupply(number supply)
+		-- Uses the projected absolute supply amount, independent of the party's supply capacity.
+		self.Supply = supply
+		self:Evaluate()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Clear(string reason)
-		-- The HUD session ended (left the dungeon or a new party); drop the HP and hide at once.
+		-- The HUD session ended (left the dungeon or a new party); drop both warnings and hide at once.
 		self.MemberHpBp = {}
+		self.Supply = 100
 		self.Tier = "NONE"
 		self.TargetAlpha = 0
 		self.CurrentAlpha = 0
@@ -40,7 +49,7 @@ script LowHealthVignettePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Evaluate()
-		-- Average reported HP below the warn line tints the edges; below the critical line it deepens.
+		-- Preserve any HP warning tier; supply chooses a tier only when HP is healthy.
 		local total, count = 0, 0
 		for _, bp in pairs(self.MemberHpBp) do
 			total += bp
@@ -53,6 +62,10 @@ script LowHealthVignettePresenterLogic extends Logic
 			tier = "CRITICAL"
 		elseif average < rules:GetInteger("LOW_HP_VIGNETTE_WARN_BP") then
 			tier = "WARN"
+		elseif self.Supply <= 0 then
+			tier = "CRITICAL"
+		elseif self.Supply < 20 then
+			tier = "WARN"
 		end
 		self.TargetAlpha = tier == "CRITICAL" and rules:GetNumber("LOW_HP_VIGNETTE_CRITICAL_ALPHA")
 			or tier == "WARN" and rules:GetNumber("LOW_HP_VIGNETTE_WARN_ALPHA") or 0
@@ -61,7 +74,8 @@ script LowHealthVignettePresenterLogic extends Logic
 			self.PulseClock = 0
 			if not Environment:IsPublishedPlay() then
 				log("DE-VIGNETTE TIER tier=" .. tier .. " averageBp=" .. tostring(math.floor(average))
-					.. " members=" .. tostring(count) .. " targetAlpha=" .. tostring(self.TargetAlpha))
+					.. " members=" .. tostring(count) .. " supply=" .. tostring(self.Supply)
+					.. " targetAlpha=" .. tostring(self.TargetAlpha))
 			end
 		end
 	end

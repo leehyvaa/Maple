@@ -151,7 +151,7 @@ script OperatorAccountResetLogic extends Logic
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
-		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "RESET_REASON_TOO_SHORT" } end
 		local profileCode = self:Trim(tostring(request.targetProfileCode or ""))
 		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 		local resolved = _OperatorAccountResetScopeLogic:Resolve(request.scopes or {})
@@ -166,7 +166,7 @@ script OperatorAccountResetLogic extends Logic
 		local hasResources = false
 		for _, key in ipairs(keys) do if key == "Resources" then hasResources = true end end
 		if not hasResources then table.insert(keys, "Resources") end
-		local read = _OperatorAccountReadAdapterLogic:ReadDomainKeys(profileCode, keys)
+		local read = _OperatorAccountReadAdapterLogic:ReadResetDomainKeys(profileCode, keys)
 		if not read.ok then
 			local core = type(read.domains) == "table" and read.domains.PlayerCore or nil
 			log_warning("DE-OPS RESET_PREVIEW_REJECTED code=" .. tostring(read.code)

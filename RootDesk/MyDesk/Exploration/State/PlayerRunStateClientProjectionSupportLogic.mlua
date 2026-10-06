@@ -251,6 +251,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
 			deferredNodeId = party.deferredNodeId or "",
 			deferredNodeReason = party.deferredNodeReason or "",
+			nodeFunctionAmbush = party.nodeFunctionAmbush == true and party.deferredNodeFunction == true
+				and party.deferredNodeReason == "NODE_FUNCTION_CHOICE" and party.deferredNodeId == party.nodeId,
 			currentNodeFunction = nodeFunction ~= nil and {
 				schemaVersion = 2, applicable = nodeFunction.applicable == true,
 				kind = nodeFunction.kind or "NONE", scope = nodeFunction.scope or "NONE",
@@ -362,6 +364,17 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		-- Boss HP is disclosed as PERCENT ONLY. Absolute HP stays server-side so the client cannot
 		-- derive exact boss stats, matching the rival HUD's PERCENT_ONLY disclosure policy.
 		local hidden = source.hiddenBoss or {}
+		local bossMonsterId = source.bossMonsterId or ""
+		local hiddenMonsterId = hidden.monsterId or ""
+		local dimensionalMonsterId = (source.dimensionalBoss or {}).monsterId or ""
+		-- Only the encounter's public monster identity is copied, never its combat runtime or ledger.
+		for _, encounter in pairs(source.bossEncounters or {}) do
+			if type(encounter) == "table" and (encounter.monsterId or "") ~= "" then
+				if encounter.bossKind == "MAIN" then bossMonsterId = encounter.monsterId
+				elseif encounter.bossKind == "HIDDEN" then hiddenMonsterId = encounter.monsterId
+				elseif encounter.bossKind == "DIMENSIONAL" then dimensionalMonsterId = encounter.monsterId end
+			end
+		end
 		local bossMaxHp = math.max(1, source.bossMaxHp or source.bossHp
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
 		local bossHpPercent = source.bossDefeated == true and 0
@@ -396,6 +409,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			erodedNodes = self:CopyClientSafe(source.erodedNodes),
 			dimensionalInvader = source.dimensionalBoss ~= nil and {
 				nodeId = source.dimensionalBoss.nodeId or "", active = source.dimensionalBoss.active == true,
+				monsterId = dimensionalMonsterId,
 				defeated = source.dimensionalBoss.defeated == true,
 				engaged = source.dimensionalBoss.defeated ~= true and self:IsBossEngagedForProjection(source, "DIMENSIONAL"),
 				hpPercent = math.floor(math.max(0, source.dimensionalBoss.hp or 0) * 100
@@ -415,9 +429,11 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				restoreTicks = earthquake.restoreTicks or { schemaVersion = 1 } },
 			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true },
 			bossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
+				monsterId = bossMonsterId,
 				hpPercent = bossHpPercent, defeated = source.bossDefeated == true,
 				engaged = source.bossDefeated ~= true and self:IsBossEngagedForProjection(source, "MAIN") },
 			hiddenBossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
+				monsterId = hiddenMonsterId,
 				hpPercent = hiddenHpPercent, defeated = hidden.defeated == true,
 				engaged = hidden.defeated ~= true and self:IsBossEngagedForProjection(source, "HIDDEN"),
 				awakened = hidden.active == true, spawnFlashTick = hidden.spawnFlashTick or 0,
@@ -672,6 +688,13 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		if playerParty ~= nil then
 			moveTargets = _ExplorationRunQueryLogic:BuildAvailableMoves(manual, playerParty.nodeId or "")
 		end
+		local environment = self:ProjectClientEnvironment(manual.environment)
+		-- Before the first battle, use the same first boss candidate as TryJoinFromLegacy.
+		if (manual.dungeonId or "") ~= "" and environment.bossHealth ~= nil
+			and (environment.bossHealth.monsterId or "") == "" then
+			local pool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(manual.dungeonId, "BOSS")
+			environment.bossHealth.monsterId = pool ~= nil and pool[1] ~= nil and (pool[1].monsterId or "") or ""
+		end
 		return {
 			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
 			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
@@ -682,7 +705,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			nodeStates = self:ProjectClientNodeStates(manual, playerParty),
 			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
 			dungeonGrade = manual.dungeonGrade or "",
-			environment = self:ProjectClientEnvironment(manual.environment),
+			environment = environment,
 			combatDefeat = combatDefeat,
 			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"

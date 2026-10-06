@@ -40,6 +40,11 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReleaseMotion(table record)
 		-- Disconnect native playback observers before reusing actors in another battle.
+		record.monsterImageToken = (record.monsterImageToken or 0) + 1
+		if isvalid(record.entity) and record.monsterImageConnection ~= nil then
+			record.entity:DisconnectEvent(SpriteGUIAnimPlayerChangeFrameEvent, record.monsterImageConnection)
+		end
+		record.monsterImageConnection, record.monsterImageFrames = nil, nil
 		self:ResetMonsterPose(record)
 		if isvalid(record.entity) then
 			if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = 1
@@ -229,6 +234,9 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local visual = record.visual or {}
 		local ruid = visual[state] or visual.stand or ""
 		local renderer = record.entity.SpriteGUIRendererComponent
+		if record.monsterImageBox ~= nil and ruid ~= "" and (record.monsterState ~= state or state == "attack") then
+			self:PrepareMonsterImage(record, ruid)
+		end
 		if state == "attack" or state == "die" then
 			-- A repeated attack may reuse the same RUID; reset synchronously before playback.
 			if record.monsterState == "attack" then renderer.ImageRUID = DataRef("") end
@@ -237,6 +245,76 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if ruid ~= "" and (record.monsterState ~= state or state == "attack") then renderer.ImageRUID = DataRef(ruid) end
 		record.monsterState = state
 		record.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareMonsterImage(table record, string ruid)
+		-- Ignore native world pivots; cache frame dimensions asynchronously for bottom-aligned UI playback.
+		if record.monsterImageBox == nil then return end
+		record.monsterImageToken = (record.monsterImageToken or 0) + 1
+		local token = record.monsterImageToken
+		record.monsterImageFrames, record.monsterImageFrameIndex = nil, 0
+		if record.monsterImageConnection == nil then
+			record.monsterImageConnection = record.entity:ConnectEvent(SpriteGUIAnimPlayerChangeFrameEvent, function(event)
+				record.monsterImageFrameIndex = event.FrameIndex
+				self:FitMonsterImageFrame(record, event.FrameIndex)
+			end)
+		end
+		self._T.monsterImageFrames = self._T.monsterImageFrames or {}
+		local cached = self._T.monsterImageFrames[ruid]
+		if cached ~= nil then
+			record.monsterImageFrames = cached
+			self:FitMonsterImageFrame(record, 0)
+			return
+		end
+		_ResourceService:PreloadAsync({ruid}, function()
+			local frames = {sizes = {}, width = 0, height = 0}
+			local kind = _ResourceService:GetTypeAndWait(ruid)
+			if kind == ResourceType.AnimationClip then
+				local clip = _ResourceService:LoadAnimationClipAndWait(ruid)
+				if clip ~= nil and clip.IsLoadComplete then
+					for _, frame in ipairs(clip.Frames:ToTable()) do
+						local sprite = frame.FrameSprite
+						if sprite ~= nil and sprite.Width > 0 and sprite.Height > 0 then
+							local size = Vector2(sprite.Width, sprite.Height)
+							frames.sizes[frame.FrameIndex] = size
+							frames.first = frames.first or size
+							frames.width = math.max(frames.width, size.x)
+							frames.height = math.max(frames.height, size.y)
+						end
+					end
+				end
+			elseif kind == ResourceType.Sprite then
+				local sprite = _ResourceService:LoadSpriteAndWait(ruid)
+				if sprite ~= nil and sprite.IsLoadComplete and sprite.Width > 0 and sprite.Height > 0 then
+					frames.first = Vector2(sprite.Width, sprite.Height)
+					frames.sizes[0], frames.width, frames.height = frames.first, sprite.Width, sprite.Height
+				end
+			end
+			if frames.first == nil then
+				log_warning("DE-MONSTER IMAGE_SIZE_UNAVAILABLE ruid=" .. ruid)
+				return
+			end
+			self._T.monsterImageFrames[ruid] = frames
+			-- Native resource reads can yield after preload; a state change or closed battle invalidates this result.
+			if record.monsterImageToken ~= token or not isvalid(record.entity) then return end
+			record.monsterImageFrames = frames
+			self:FitMonsterImageFrame(record, record.monsterImageFrameIndex or 0)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitMonsterImageFrame(table record, integer frameIndex)
+		-- One uniform pixel scale per clip keeps frame proportions and places every lower edge at the HP baseline.
+		local frames, box = record.monsterImageFrames, record.monsterImageBox
+		if frames == nil or box == nil or not isvalid(record.entity) then return end
+		if box.x <= 0 or box.y <= 0 or frames.width <= 0 or frames.height <= 0 then return end
+		local size = frames.sizes[frameIndex] or frames.first
+		local scale = math.min(box.x / frames.width, box.y / frames.height)
+		local renderer = record.entity.SpriteGUIRendererComponent
+		renderer.PreserveSprite = PreserveSpriteType.None
+		renderer.LocalPosition = Vector2(0, 0)
+		renderer.LocalScale = Vector2(size.x * scale / box.x, size.y * scale / box.y)
 	end
 
 
@@ -970,6 +1048,14 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 				if offset.x < 0 then angle += 180 end
 				job.effect.SpriteGUIRendererComponent.FlipX = true
 				job.effect.UITransformComponent.UIRotation = Vector3(0, 0, angle)
+				-- Arrows leave from the bow in front of the archer, not the hand, and read as a thin shaft.
+				local length = math.sqrt(offset.x * offset.x + offset.y * offset.y)
+				if length > 0.001 then
+					local muzzle = math.min(length * 0.5, source.entity.UITransformComponent.RectSize.x * 0.45)
+					job.start = job.start + offset * (muzzle / length)
+					job.effect.UITransformComponent.anchoredPosition = job.start
+				end
+				job.effect.SpriteGUIRendererComponent.LocalScale = Vector2(scale, scale * 0.5)
 			end
 		else
 			-- Span exactly the attacked target, including the equipped sword's extra cells.
@@ -1100,9 +1186,12 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local distance = math.sqrt(offset.x * offset.x + offset.y * offset.y)
 		local direction = distance > 0.001 and offset * (1 / distance) or Vector2(-1, 0)
 		local clearance = (transform.RectSize.x + target.entity.UITransformComponent.RectSize.x) * 0.2
+		local contact = finish - direction * math.min(distance, clearance)
+		-- Bosses keep an upright body and only lunge part of the way, so a large sprite reads as heavy.
+		if record.boss == true then contact = start + (contact - start) * 0.4 end
 		self.MonsterPoses[record.entity.Id] = {record=record, job=job, base=start, age=0,
 			scale=transform.UIScale, rotation=transform.UIRotation, direction=direction,
-			contact=finish - direction * math.min(distance, clearance), sign=offset.x >= 0 and 1 or -1}
+			contact=contact, sign=offset.x >= 0 and 1 or -1, upright=record.boss == true}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1145,6 +1234,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 				scaleX, scaleY, tilt = 1 + 0.2*remaining, 1 + 0.08*remaining, -12 * pose.sign * remaining
 			end
 		end
+		if pose.upright then tilt = 0 end
 		actor.UITransformComponent.UIScale = Vector3(pose.scale.x*scaleX, pose.scale.y*scaleY, pose.scale.z)
 		actor.UITransformComponent.UIRotation = Vector3(pose.rotation.x, pose.rotation.y, pose.rotation.z+tilt)
 		return position + offset

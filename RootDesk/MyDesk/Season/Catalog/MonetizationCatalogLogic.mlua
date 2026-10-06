@@ -10,6 +10,7 @@ script MonetizationCatalogLogic extends Logic
 	property table EntitlementProducts = nil
 
 	property table ShopProducts = nil
+	property table ShopCosmeticProducts = nil
 
 	property table ShopProductById = nil
 
@@ -169,6 +170,7 @@ script MonetizationCatalogLogic extends Logic
 	method table LoadShopProductCatalog(any shopData)
 		local shopDataRows = shopData
 		local shopProducts = {}
+		local shopCosmeticProducts = {}
 		local shopProductById = {}
 		local paidShopProductById = {}
 		local walletDefaults = {}
@@ -222,7 +224,7 @@ script MonetizationCatalogLogic extends Logic
 			end
 			seenShopIds[productId] = true
 			seenShopOrder[orderKey] = true
-			if enabled == "true" or currencyKey == "world_coin" then
+			if enabled == "true" or currencyKey == "world_coin" or grantKind == "COSMETIC" then
 				-- Ledger foreign key at load: a mistyped id fails here, not at the player's purchase.
 				if shopProductById[productId] ~= nil
 					or (grantKind == "ITEM" and not _ResourceLedgerCatalogLogic:Contains(grantItemId))
@@ -243,6 +245,8 @@ script MonetizationCatalogLogic extends Logic
 					quantity = math.floor(quantity), maxOrderQuantity = math.floor(maxOrderQuantity),
 					grantDurationMs = math.floor(grantDurationMs), grantLabel = grantLabel, worldProductId = worldProductId }
 				if not self:RegisterShopProduct(index, product, enabled == "true") then return { ok = false } end
+				-- Ownership and appearance selection outlive sale availability.
+				if grantKind == "COSMETIC" then table.insert(shopCosmeticProducts, product) end
 			end
 		end
 		table.sort(shopProducts, function(a, b)
@@ -252,7 +256,7 @@ script MonetizationCatalogLogic extends Logic
 			return a.category < b.category
 		end)
 		
-		return { ok = true, shopProducts = shopProducts, shopProductById = shopProductById, paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
+		return { ok = true, shopProducts = shopProducts, shopCosmeticProducts = shopCosmeticProducts, shopProductById = shopProductById, paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
 	end
 
 
@@ -342,6 +346,7 @@ script MonetizationCatalogLogic extends Logic
 		self.EntitlementPolicy = entitlementPolicySnapshot
 		self.EntitlementProducts = entitlementProducts
 		self.ShopProducts = shopProducts
+		self.ShopCosmeticProducts = shopResult.shopCosmeticProducts
 		self.ShopProductById = shopProductById
 		self.PaidShopProductById = shopResult.paidShopProductById
 		self.ChampionsRewards = championsRewards
@@ -402,6 +407,13 @@ script MonetizationCatalogLogic extends Logic
 			return {}
 		end
 		return self:CopyValue(self.ShopProducts)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetShopCosmeticProducts()
+		-- Returns authored cosmetic definitions, including held sales, without making them purchasable.
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.ShopCosmeticProducts)
 	end
 
 	@ExecSpace("ServerOnly")

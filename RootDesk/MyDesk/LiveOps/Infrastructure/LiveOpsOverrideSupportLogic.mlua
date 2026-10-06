@@ -26,6 +26,7 @@ script LiveOpsOverrideSupportLogic extends Logic
 			resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
 		if loaded.value == "" then return { ok = true, storageName = storageName, raw = "",
 			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted,
+			stale = loaded.stale,
 			data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } } end
 		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
 		if not decodedOk or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.items) ~= "table" then
@@ -33,7 +34,7 @@ script LiveOpsOverrideSupportLogic extends Logic
 			return { ok = false, code = "LIVEOPS_OVERRIDE_INVALID" }
 		end
 		return { ok = true, storageName = storageName, raw = loaded.value, data = decoded,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted }
+			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, stale = loaded.stale }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -43,17 +44,16 @@ script LiveOpsOverrideSupportLogic extends Logic
 			local state = self:Load(policyKey, stateKey)
 			if not state.ok then return state end
 			-- A stale display snapshot must not start another mutation after read-credit exhaustion.
-			if state.resourceExhausted then return { ok = false, code = "STORAGE_READ_FAILED",
-				nativeCode = state.nativeCode, resourceExhausted = true, retryable = false } end
+			if state.resourceExhausted or state.stale then return { ok = false, code = "STORAGE_READ_FAILED",
+				nativeCode = state.nativeCode, resourceExhausted = state.resourceExhausted == true,
+				retryable = state.resourceExhausted ~= true } end
 			if remove then state.data.items[itemId] = { deleted = true } else state.data.items[itemId] = item end
 			state.data.revision = (state.data.revision or 0) + 1
 			if state.raw == "" then
 				-- UpdateAndWait returns NotFound for an absent key. Only the elected first writer may create it.
-				local elected = _SharedStorageLogic:ElectInitializer("DE_LIVEOPS_INIT_V1", "override:" .. state.storageName .. ":" .. stateKey)
-				if not elected.ok then return { ok = false, code = "LIVEOPS_INITIALIZATION_PENDING", nativeCode = elected.nativeCode } end
-				local created = _SharedStorageLogic:SetOnce(state.storageName, stateKey, _HttpService:JSONEncode(state.data))
-				if not created.ok then return { ok = false, code = "LIVEOPS_INITIALIZATION_UNCONFIRMED", nativeCode = created.nativeCode, retryable = false } end
-				return { ok = true, code = "OK", revision = state.data.revision }
+				local created = _SharedStorageLogic:InitializeLiveOpsDocument(policyKey, stateKey, _HttpService:JSONEncode(state.data))
+				if not created.ok then return created end
+				return { ok = true, code = "OK", revision = state.data.revision, reconciled = created.reconciled == true }
 			end
 			local saved = _SharedStorageLogic:CompareAndSwap(state.storageName, stateKey, state.raw,
 				_HttpService:JSONEncode(state.data))

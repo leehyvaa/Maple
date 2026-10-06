@@ -113,6 +113,7 @@ const base='ScreenRoot/Window/';
 home.button(base+'SupportButton','ui.support.title',{pos:[622,-39.280575539568346],rect_size:[158,93.76978417266187],font_size:26,is_localization_key:true});
 for(const c of ['SpriteGUIRendererComponent','ButtonComponent'])home.upsertComponent(base+'SupportButton','MOD.Core.'+c,home.getComponent(base+'AdminButton','MOD.Core.'+c));
 home.patchComponent(base+'SupportButton','MOD.Core.TextGUIRendererComponent',{Font:'Maple',IsLocalizationKey:true,Text:'ui.support.title',FontColor:{r:1,g:1,b:1,a:1},BestFit:true,MinSize:20,MaxSize:26});
+require('./lib/home_support_button.cjs').applyHomeSupportButton(home);
 home.write('ui/HeadquartersUI.ui');
 const admin=UIBuilder.read('ui/OperationsAdminUI.ui');
 const ap='ScreenRoot/SafeArea/Window/';

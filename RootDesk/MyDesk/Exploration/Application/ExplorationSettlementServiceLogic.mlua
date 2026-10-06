@@ -265,6 +265,21 @@ script ExplorationSettlementServiceLogic extends Logic
 			result.gold = resources:GetData().gold
 			result.duplicate = true
 			result.reportFacts = data.run.settlement.reportFacts
+			-- Replay the frozen receipt, not the grant stages. Ephemeral headers omit cargo;
+			-- the existing history summary retains the exact credited items and conversion totals.
+			local cargo = data.run.settlement.cargo
+			if type(cargo) ~= "table" then
+				local entry = ((history:GetData() or {}).entries or {})[data.run.settlement.settlementId or ""]
+				if type(entry) == "table" and entry.runId == runId and type(entry.summary) == "table" then
+					local summary = entry.summary
+					cargo = { schemaVersion = 1, cargoId = "cargo:" .. runId, gold = summary.gold or 0,
+						expPerCharacter = summary.expPerCharacter or 0, retainedBp = summary.retainedBp or 0,
+						explorationScore = summary.explorationScore or 0, items = summary.items,
+						walletRewards = summary.walletRewards, manaSettlement = summary.manaSettlement,
+						mesoBonus = summary.mesoBonus }
+				end
+			end
+			result.cargo = _MasterDataValueLogic:CopyJsonSafe(cargo)
 		else
 			-- Drain only earlier committed evictions, before this claim creates a new reservation.
 			local historyData = history:GetData()

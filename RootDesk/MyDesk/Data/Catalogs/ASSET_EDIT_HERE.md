@@ -1,5 +1,7 @@
 # 에셋 편집 시작점
 
+지도 노드의 보스 초상화는 `MonsterVisualData.csv`의 실제 보스 `standRuid`를 `thumbnail://`로 표시한다. 일반·히든·차원 모두 기존 84×84 칸에 원본 비율을 유지한다. `PresentationAssetData`의 `MAP.NODE.BOSS_PORTRAIT`·`MAP.NODE.HIDDEN_BOSS_PORTRAIT` 임시 공통 이미지는 이 런타임 경로에서 사용하지 않으며 호환 키로 남긴다. 별도 보스 아이콘을 등록할 필요 없이 실제 몬스터 외형을 수정하면 지도에도 반영된다.
+
 재화 아이콘은 현재 게임 상단 재화 패널의 등록본을 공유한다. 원정대 토큰은 상점 `HeaderBar/TokenIcon`의 `cdb33c8958134b088627c56ba0731bbd`와 `SourceAssets/Home_Navigation_20260912/expedition_token.png`, 메소(`gold`)는 본부 `MesoIcon`의 `af1d69e034b449bfb12a736c42bb9c72`와 `SourceAssets/redesign/ui-parts-v1/assets/icons/icon-gold.png`를 사용한다. 두 파일은 기존 그룹 D3vBO 업로드 원본이며 `GrowthItemCatalogData`와 `Assets/UI/ItemIcons/manifest.json`을 같은 RUID/PNG에 맞춘다. 카탈로그는 이 원본을 캐시에 복사하여 공개 검색 CDN에 없는 그룹 아이콘도 표시한다. 이전 토큰 생성본은 manifest의 `generatedRuid`·`generatedPath`에만 보관한다.
 
 상점 월드코인 가격 아이콘(2026-10-06)은 사용자 제공 주황색 W 로고를 바탕으로 만든 투명 PNG다. `SourceAssets/UI/Shop/WorldCoin/world_coin.png`·`manifest.json`에 원본과 등록 정보를 보관하며 그룹 D3vBO RUID는 `0335f12a189a45e49da9e71130beac06`이다. `PresentationAssetData`의 `UI.CURRENCY.WORLD_COIN`을 통해 상품 카드·확인창의 32×32 Simple 이미지에 표시한다. 가운데 피벗·Bilinear·Clamp를 사용하며 월드코인 가격 문구는 유지한다.
@@ -80,7 +82,7 @@ Maker Play 홈의 **배경 시연**에서 5변형×광맥/이벤트 구성을 �
 
 `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.SCENE_<variant>.<slot>` 35키를 함께 수정한다. variant는 FOREST/LAVA/CANYON/SNOW_FOREST/RUINS의 5개이며 PC/mobile은 같은 sprite를 쓴다. SNOW/GLACIER는 광맥·소대·이벤트 모두 SNOW_FOREST를 사용하고 UNDERWATER는 CANYON으로 표시한다. 설원 B는 제거했다. 지도·배치 전투의 MAP_BACKDROP와 독립이다. 채광·소대 접근·일반 이벤트 진입은 현재 Run의 dungeonId를 우선해 장면을 다시 선택한다. 미니게임 테스트도 서버 미리보기 theme에 같은 장면을 사용하며 종료 시 이전 배경·발판 상태를 복원한다. 채광 타이밍 화면은 MiniGamePopup의 불투명 그림·GameWell을 숨겨 이 장면을 배경으로 노출한다. 다른 미니게임의 창은 런타임에서 복원하며 patchMiningBackdrop이 재생성 기본값을 유지한다.
 
-배치는 `tools/msw/builders/patch_manual_activity_landscapes.cjs`가 소유한다. 숲·용암·설원 A의 기존 이미지·좌표·크기를 유지하고 설원 B를 시연 탭·실제 장면·카탈로그에서 제거했다. SNOW/GLACIER는 광맥·소대 접근·일반 이벤트 모두 SNOW_FOREST를 선택한다. 협곡은 양쪽 황갈색 암벽 사이의 하늘 공간과 오른쪽 목재 계단·밧줄·해골로 구성한다. 유적은 중앙 회녹색 성채의 전면·탑·층별 돌 띠, 양옆 바위 돌출부, 왼쪽 돌계단·목재 지지대, 오른쪽 아치로 구성한다. 협곡·유적의 8열×4줄 돌무더기 바닥을 제거하고 평평한 윗면 SURFACE 12개와 연속 암반 FLOOR 11개로 교체했다. 암반의 투명 측면은 개별 마스크로 잘라 접합부의 빈틈을 없애고 반전 경계를 맞춘다. 실제 원본 sprite는 투명 마스크 아래 Artwork이며 ApplyLandscapeSprite가 Ground 자식 이름의 슬롯을 읽어 FLOOR/SURFACE를 각각 조회한다. 지면은 장식보다 앞에서 그리며 광맥 y=-310·소대 y=-120과 이벤트/제단 숨김·복원 규칙을 유지한다. 발판은 UI 장식이며 물리 Foothold가 아니다. 이벤트 일러스트는 742×495 영역 안에 400×250으로 표시한다. RUID별 출처·현재 검증 범위는 `Docs/plan/Battle_Mining_Background_RUID_Catalog_20261005.md`를 따른다.
+배치는 `tools/msw/builders/patch_manual_activity_landscapes.cjs`가 소유한다. 숲·용암·설원 A의 기존 이미지·좌표·크기를 유지하고 설원 B를 시연 탭·실제 장면·카탈로그에서 제거했다. SNOW/GLACIER는 광맥·소대 접근·일반 이벤트 모두 SNOW_FOREST를 선택한다. 협곡은 양쪽 황갈색 암벽 사이의 하늘 공간과 오른쪽 목재 계단·밧줄·해골로 구성한다. 유적은 중앙 회녹색 성채의 전면·탑·층별 돌 띠, 양옆 바위 돌출부, 왼쪽 돌계단·목재 지지대, 오른쪽 아치로 구성한다. 협곡·유적의 8열×4줄 돌무더기 바닥을 제거하고 평평한 윗면 SURFACE 12개와 연속 암반 FLOOR 11개로 교체했다. 암반의 투명 측면은 개별 마스크로 잘라 접합부의 빈틈을 없애고 반전 경계를 맞춘다. 실제 원본 sprite는 투명 마스크 아래 Artwork이며 ApplyLandscapeSprite가 Ground 자식 이름의 슬롯을 읽어 FLOOR/SURFACE를 각각 조회한다. 지면은 장식보다 앞에서 그리며 광맥 y=-310·소대 y=-120과 이벤트/제단 숨김·복원 규칙을 유지한다. 발판은 UI 장식이며 물리 Foothold가 아니다. 이벤트 일러스트는 왼쪽 742×495 영역 전체를 채우며 중앙 (-276,-75)에 표시한다. RUID별 출처·현재 검증 범위는 `Docs/plan/Battle_Mining_Background_RUID_Catalog_20261005.md`를 따른다.
 
 ## 수동 탐험 반복 배경 (2026-10-01)
 
@@ -246,7 +248,7 @@ Maker Play 홈의 **배경 시연**에서 5변형×광맥/이벤트 구성을 �
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 이미 획득한 스킬 목록으로 이관하고 이후 승급은 차수별 독립 추첨한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
-- 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `dfed2717bb6944e880a4c982925f3c8b`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+- 탐험 발자국(속이 채워진 투명 이미지, D3vBO 그룹): `Assets/UI/Exploration/footprints.png`, 등록 RUID `e4aa3b7736c741fc851b058cc88248e2`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
 - 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 발자국 크기·반투명 받침만 갱신할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --appearance-only`를 사용합니다. 받침은 기존 9-slice RUID `2860136c06ab075439721c027de365af`를 사용하며 `FootprintLayer/BackdropLayer/Template`(24×32, 남색, 알파 0.78, raycast=false)에서 복제합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
 
 - 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
@@ -423,7 +425,7 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 | `SHIELD` | D3vBO ?? ?? | `138c2adaa9244a5996a2f0a17483f58a` |
 | `DEFAULT` | D3vBO ?? ?? | `2bc8c52001804e4fa13b983971a7c723` |
 
-`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `PartyHPTemplate`·`MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 상태 슬롯은 36px이며 스택 숫자는 검은 배경의 흰색 24px로 실제 투영값을 표시한다. `lib/skill_icon_ui.cjs`가 전투·시연의 스택 배지와 쿨타임 오버레이를 공통 작성한다. 쿨타임은 Radial360 잔여 영역을 줄여 12시부터 시계 방향으로 아이콘을 드러낸다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 높이·피벗·배율과 HP 라벨의 -28px 오프셋을 보정한다. 전투 아바타는 159.8px 캔버스의 빈 상단 1/3을 제외한 약 106.53px, 몬스터는 74px 표시 높이를 기준으로 하며 상태 줄은 표시 상단에서 4px 떨어진다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.
+`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 아군 상태는 고정 HUD를 사용한다. 상태 슬롯은 36px이며 스택 숫자는 검은 배경의 흰색 24px로 실제 투영값을 표시한다. `lib/skill_icon_ui.cjs`가 전투·시연의 스택 배지와 쿨타임 오버레이를 공통 작성한다. 쿨타임은 Radial360 잔여 영역을 줄여 12시부터 시계 방향으로 아이콘을 드러낸다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 전체 크기·피벗·확대·기울기와 스프라이트의 추가 배율·오프셋을 반영한 위쪽 경계에서 4px 띄운다. 아바타의 상단 1/3을 임의로 빼지 않으며 큰 모자·보스 확대·반전·회전에도 표시 영역과 겹치지 않도록 계산한다. HP 라벨의 -28px 오프셋을 보정하고 이동·정지 중 넉백에서도 상태 줄과 문구를 함께 갱신한다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.
 
 2026-10-01 환경 효과음 제거: 숲 새소리·바람·용암·이동 심장박동·보스 경고 5종을 AudioCueData와 재생 호출에서 삭제했다. 사운드 시연의 환경 분류 및 활동 중 8초 주기 재생을 제거했다. 탐험·위험 지역·보스·테마 배경음악은 유지한다.
 
@@ -455,3 +457,24 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 리그 등급 배지(2026-10-06): Docs/Assets/HomeBlueSoftVolumeAssets.json의 icon-league-bronze/silver/gold/platinum/diamond 5종은 그룹 D3vBO 투명 PNG다. 원본과 생성 프롬프트는 SourceAssets/redesign/ui-parts-v1/assets/icons/icon-league-<tier>.png 및 같은 이름의 -prompt.txt에 보관한다. node tools/msw/builders/patch_home_league_tier_badges.cjs는 현재 메인화면을 유지하면서 LeaguePanel/TierBadge와 제목 왼쪽 여백만 적용한다. 기본 본부·리그 패널·HOME 테마 빌더에서도 같은 함수를 호출한다. 배지는 56×56, Simple/AspectOnly, Bilinear/Clamp, RaycastTarget=false이며 서버 tierId로 표시할 등급을 선택한다.
 
 운영자 개인 우편 선택 그리드는 기존 GrowthItem 아이콘·스킬석 바탕/스킬 삽입 아이콘·EquipmentVisualData 장비 아이콘과 `UI.RESOURCE.ENERGY`를 재사용한다. `patch_operator_mail_asset_grid.cjs`가 14열 가상 그리드와 선택 품목 아이콘을 작성한다.
+
+
+에너지 충전창 아이콘: patch_energy_purchase_blue_sky.cjs의 RateRow와 Summary는 본부의 기존 차원결정 HUD·에너지 아이콘 RUID를 재사용한다. 새 이미지 등록은 없다. Simple·AspectOnly·RaycastTarget=false로 표시하며 DescText/GainText 숫자 바인딩도 같은 UIBuilder 쓰기에서 주입한다. 리그 선택은 일반 던전의 기존 UI.DISPATCH_ROSTER_CARD.AVAILABLE/SELECTED 파츠와 공용 대원 카드 표시기를 그대로 재사용한다.
+
+오로라 날개 판매 보류(2026-10-06): `CASH_WING_AURORA`는 `enabled=false`로 카드·구매 확인 진입에서 제외하지만 `UI.SHOP.WING_AURORA_ANGEL`과 실제 착용 리소스는 보존한다.
+
+공용 조사 보물상자: 공식 Sprite `85c313c19a4e46d2995d0a4bdb95f580`(원본 140×104, 나무·금속·잠금장치)을 5개 테마에서 재사용합니다. `patch_manual_activity_landscapes.cjs`의 `patchSealedChestArtwork`가 SealedChest/Artwork를 작성하며 전체 빌더도 같은 함수를 사용합니다. Simple·AspectOnly·RaycastTarget=false, 252×187.2, 하단 중앙 정렬입니다. 새 리소스 업로드는 없습니다.
+
+### 본부 문의하기 아이콘 (2026-10-06)
+
+만년필로 편지지에 글을 쓰는 문의 아이콘은 `Assets/UI/Support/contact-writing.png`와 같은 폴더의 `contact-writing.json`에 보관한다. 그룹 D3vBO 등록 RUID는 `6658594c498f4770ab58171772009d8f`다. `tools/msw/builders/lib/home_support_button.cjs`가 `SupportButton/ThemeIcon`에 적용하며 위쪽 챔피언십 버튼의 크기·가로 정렬을 참조한다. 기존 문의 버튼 UUID·문의 전송 경로·저장 데이터는 변경하지 않는다.
+
+
+### 보급품 부족 경고 아이콘 (2026-10-07)
+
+`Assets/UI/Exploration/supply-warning.png`는 ImageGen으로 새로 생성한 투명 배경의 노란 삼각형·검은 느낌표다. 그룹 `D3vBO`에 sprite/object로 등록했으며 RUID는 `1064c8e209184601affb9108e484b7d0`, 등록 정보는 같은 폴더의 `supply-warning.json`에 있다. `tools/msw/builders/lib/supply_warning_ui.cjs`가 `SupplyChip/Icon/SupplyWarning`을 기본 숨김으로 생성한다. 런타임은 보급품 20 이하에서만 표시한다. Simple·AspectOnly·Bilinear·Clamp, 입력 수신 없음.
+
+
+### 던전 시간 시계 (2026-10-07)
+
+`Assets/UI/Exploration/dungeon-clock.png`는 ImageGen으로 생성한 투명 배경의 금빛 시계다. 그룹 D3vBO sprite/object RUID `903bc6ffc7b34ffc9182c3b2c9b4e99a`, 등록 정보는 `dungeon-clock.json`. `tools/msw/builders/lib/dungeon_clock_ui.cjs`가 `ClosureChip/Icon`(34×34)과 `PortStatusBadge/ClockIcon`(28×28)에 적용한다. Simple·AspectOnly·Bilinear·Clamp이며 입력을 받지 않는다. 포트 시계는 기본 숨김이고 실제 틱 카운트다운일 때만 켠다. 숫자와 서버 시간 계산은 유지하고 틱 글자만 생략한다.

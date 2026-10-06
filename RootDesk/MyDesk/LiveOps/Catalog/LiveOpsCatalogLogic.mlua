@@ -111,7 +111,7 @@ script LiveOpsCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table UpsertAnnouncement(string messageId, integer startUtcMs, integer endUtcMs, integer intervalSeconds,
 			integer showSeconds, integer priority, string message)
-		if messageId == "" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
+		if messageId == "" or messageId == "WELCOME" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
 			return { ok = false, code = "ANNOUNCEMENT_INVALID" }
 		end
 		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {
@@ -190,7 +190,8 @@ script LiveOpsCatalogLogic extends Logic
 			end
 		end
 		for id, storedItem in pairs(announcementOverrides.data.items) do
-			if id ~= "schemaVersion" then
+			-- The retired welcome sample must not return through an older saved override.
+			if id ~= "schemaVersion" and id ~= "WELCOME" then
 				if storedItem.deleted then messages[id] = nil
 				elseif (storedItem.message or "") == "" or storedItem.startUtcMs >= storedItem.endUtcMs
 					or storedItem.intervalSeconds <= 0 or storedItem.showSeconds <= 0 then

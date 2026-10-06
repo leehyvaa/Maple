@@ -13,6 +13,55 @@ from mlua_test_harness import create_harness
 
 
 class GameplayDomainReviewCombatRangeRegression(unittest.TestCase):
+    def test_character_teams_chase_to_the_selected_mana_skill_range(self):
+        h = create_harness()
+        h.load_class('PlacementCombatGridLogic')
+        h.load_class('HeadlessCombatEngagementLogic')
+        h.load_class('HeadlessCombatActionLogic', {'StepUnitsBindSelectionHelpers', 'StepUnitsAdvanceUnitHandleDecision'})
+        h.load_class('PlacementCombatManaLogic', {'TryCast'})
+        h.load_class('CombatColliderLogic')
+        h.lua.execute("""
+            local grid=_PlacementCombatGridLogic
+            -- Composition hook port: this case has no voluntary-move passive effects.
+            grid:RegisterMoveEffectPort(function()end)
+            for _,team in ipairs({'PARTY','MONSTER'})do
+                for _,ranges in ipairs({{4,1},{1,4},{3,3}})do
+                    local p=grid:Cell(team=='PARTY' and 17 or 24)
+                    local q=grid:Cell(team=='PARTY' and 24 or 17)
+                    local basic={id='BASIC',targetRule='NEAREST',effect={kind='DAMAGE'},tags={}}
+                    local skill={id='SHORT_OR_LONG_SKILL',targetRule='NEAREST',windupTicks=1,recoveryTicks=1,
+                        cooldownTicks=20,tags={},effect={kind='MONSTER_STRIKE',parameters={v2={range=ranges[2]}}}}
+                    local source={id='SOURCE',team=team,isRivalCharacter=team=='MONSTER',alive=true,hp=100,maxHp=100,
+                        cell=p.cell or (team=='PARTY' and 17 or 24),gridQ=p.q,gridR=p.r,rangeCells=ranges[1],
+                        positionMilli=math.floor(p.x*10),basicSkill=basic,skills={skill},cooldownUntil={},
+                        maxMp=3,mp=3,uniquePassive=true,state='IDLE',statuses={},modifiers={},nextDecisionTick=1}
+                    local target={id='TARGET',team=team=='PARTY' and 'MONSTER' or 'PARTY',alive=true,hp=100,
+                        cell=team=='PARTY' and 24 or 17,gridQ=q.q,gridR=q.r,rangeCells=1}
+                    local cues={}
+                    local ctx={units={source,target},tick=1,basisPoints=10000,stepMs=50,decisionIntervalTicks=1,
+                        combatConsts={},rng={},cues=cues}
+                    ctx.pushCue=function(cue)table.insert(cues,cue)end
+                    ctx.setState=function(unit,state,untilTick)unit.state=state;unit.stateUntil=untilTick end
+                    ctx.tryApproach=function(unit,enemy)return grid:Approach(ctx,unit,enemy)end
+                    _HeadlessCombatActionLogic:StepUnitsBindSelectionHelpers(ctx)
+                    assert(ctx.selectTarget(source,'NEAREST')==target,'distant enemy must be acquired')
+                    local start=source.cell
+                    for tick=1,30 do
+                        ctx.tick=tick
+                        _HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleDecision(ctx,source)
+                        if source.state=='WINDUP' then break end
+                    end
+                    assert(source.cell~=start,'character must approach a distant stationary opponent')
+                    assert(source.state=='WINDUP',team..' stalled before reaching selected skill range '..ranges[2])
+                    assert(_CombatSkillRangePolicyLogic:Distance(source,target)==ranges[2],
+                        'pathfinder must stop at skill range without closing to the basic attack range')
+                    assert(source.rangeCells==ranges[1] and target.hp==100,'equipment reach and damage remain unchanged')
+                    assert(source.pendingTargetId==target.id and source.pendingSkill.id==skill.id)
+                    assert(source.mp==0,'MP is consumed only after approaching and committing windup')
+                end
+            end
+        """)
+
     def test_legal_equipped_range_effect_is_not_rejected_as_melee_only(self):
         h = create_harness()
         h.load_class("CombatColliderLogic", {"IsTargetInAttackBox"})
@@ -136,6 +185,7 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
             "CombatFormulaLogic", "CombatElementKeyLogic", "PlacementCombatManaLogic",
             "CombatManaStateLogic", "UniqueSkillEffectPolicyLogic", "UniqueSkillEvolutionRuntimeDomainLogic",
             "FixedPointMathLogic", "UniqueSkillEvolutionCombatLogic", "MonsterSkillCombatLogic", "MonsterSkillPassiveLogic",
+            "HeadlessCombatEngagementLogic",
         ):
             self.h.load_class(name)
         self.h.load_class("HeadlessCombatUnitTargetLogic", {"GetUnitById", "PickByRule"})
@@ -192,6 +242,38 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
 
     def cues_of_type(self, kind):
         return [cue for _, cue in self.lua.globals().cues.items() if cue["type"] == kind]
+
+    def test_distant_three_on_three_rivals_approach_and_finish_combat(self):
+        self.lua.execute("""
+            local units,cues={},{ }
+            local starts={{'C01','PARTY',9},{'C02','PARTY',17},{'C03','PARTY',25},
+                {'M01','MONSTER',16},{'M02','MONSTER',24},{'M03','MONSTER',32}}
+            for index,row in ipairs(starts)do
+                local unit=makeUnit(row[1],row[2],row[3],index,1000)
+                unit.state='IDLE';unit.pendingSkill=nil;unit.pendingTargetId=''
+                unit.rangeCells=4;unit.isRivalCharacter=row[2]=='MONSTER'
+                unit.skills={{id='SHORT_SKILL',targetRule='NEAREST',cooldownTicks=20,windupTicks=1,recoveryTicks=1,
+                    tags={},effect={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000,
+                    parameters={v2={range=1}}}}}
+                table.insert(units,unit)
+            end
+            _PlacementCombatGridLogic:RegisterMoveEffectPort(function()end)
+            _HeadlessCombatResultLogic:ResetCueBudget()
+            local battle=_HeadlessCombatLogic
+            battle.NormalMaxTicks=300;battle.BossMaxTicks=300
+            local result=battle:RunBattleTickLoop({units=units,cues=cues,projectiles={},coverage={},
+                rng={state=123,drawIndex=0},encounter={kind='RIVAL'}})
+            assert(result.winner=='PARTY' or result.winner=='MONSTER','distant rivals must not stall to timeout')
+            local moves,attacks={},{}
+            for _,cue in ipairs(cues)do
+                if cue.type=='CELL_MOVE' then moves[cue.unitId]=true end
+                if cue.type=='WINDUP' then attacks[cue.sourceId]=true end
+            end
+            for _,row in ipairs(starts)do
+                assert(moves[row[1]],row[1]..' never approached')
+                assert(attacks[row[1]],row[1]..' never attacked')
+            end
+        """)
 
     def test_lethal_action_prevents_later_dead_counterattack_for_both_teams(self):
         for team in ("PARTY", "MONSTER"):

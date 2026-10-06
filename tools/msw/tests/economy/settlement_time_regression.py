@@ -110,7 +110,7 @@ class SettlementTimeRegression(unittest.TestCase):
         with patch.object(Path, "read_text", read_for_lua):
             self.h.load_class("ObjectiveProgressLogic", {
                 "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters", "IsCounterMilestone",
-                "RefreshMilestones", "IsAvailable", "EnsureConditionValues", "RefreshCompletion",
+                "UpgradeDailyAttemptObjectives", "RefreshMilestones", "IsAvailable", "EnsureConditionValues", "RefreshCompletion",
                 "MatchesCondition", "ApplyConditionValue", "ApplyFactRecord"})
         self.lua.execute('''
             local q={quests={},facts={},cycleReset={},activityDay=0}

@@ -63,25 +63,4 @@ script ContextAdviceLogic extends Logic
 			returnAction = advice.returnAction or "OPEN_PRODUCT_HOME" }))
 	end
 
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnNavigationPresentationEvent(UIPresentationEvent event)
-		-- Evaluates low-supply advice exactly once when an authoritative settlement route is presented.
-		if event.Topic ~= "NAVIGATION"
-			or (event.Action ~= "SHOW_MANUAL_SETTLEMENT" and event.Action ~= "SHOW_AUTO_SETTLEMENT") then return end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson or "", event.Action)
-		local report = payload ~= nil and payload.report or nil
-		if report == nil and payload ~= nil and payload.job ~= nil and payload.job.result ~= nil then
-			report = payload.job.result.report
-		end
-		local summary = report ~= nil and report.summary or nil
-		if summary == nil or summary.supply == nil then return end
-		local advice = self:Evaluate("EXPLORATION_RESULT", { supply = summary.supply })
-		if advice ~= nil then
-			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text(advice.titleKey) .. " - "
-				.. _PresentationCopyCatalogLogic:Text(advice.bodyKey), {}, "INFO", "context-advice", 4)
-			log("DE-ADVICE EXPLORATION_SHOWN key=" .. tostring(advice.adviceKey))
-		end
-	end
-
 end

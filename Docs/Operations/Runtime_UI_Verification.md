@@ -735,3 +735,19 @@ OPEN_SHOP의 MODAL/SHOP 전환 완료 뒤 실제 CHARGE 탭 버튼과 상품1 �
 공식 UIBuilder로 6개 카드의 아이콘 테두리·이름·설명·보너스 배지를16 UI 픽셀 아래로 옮겼다. 설명칸은56px 높이로 두어 가격칸과 겹치지 않게 했다. 변경 엔티티36개·그 밖의 변경0개이며 기존 UUID를 모두 보존했다. Maker Refresh/build Error0 후 OPEN_SHOP의 MODAL/SHOP 전환과 상품 채움 완료 로그를 확인했다.
 
 네이티브 GetWorldCorners에서 `SHOP_INSET_NATIVE frameGap=22.289367675781 nameGap=19.812744140625 priceGap=1.23828125 descHeight=56.0 twoLines=53.529998779297`을 확인했다. 이는 화면 좌표의 카드 상단과 아이콘·이름 여백, 설명 하단과 가격칸 간격이며 UI 원본의 로컬16px 이동과 구분한다. 6개 카드에서 양의 여백·설명/가격칸 비겹침·두 줄 높이가 모두 통과한 `SHOP_INSET_PASS cards=6`과 해당 실행 구간 normal Error0을 확인했다. 결제·가격·수량 데이터 변경은 없었다.
+
+## 발자국 중심선·상대 도망 알림·채광 전경 (2026-10-06)
+
+image_gen으로 속이 채워진 발자국을 생성해 D3vBO 그룹에 등록했다(RUID e4aa3b7736c741fc851b058cc88248e2). 간선 중심선과 테마 노드 육각형 분리축을 사용한다. 호스트는 전체 카탈로그 간선의 두 표식·최소 절반 배율과 살아 있는 여러 통과 구간을 검사했다. Maker23:05:58~23:06:00 FOOT_FINAL_NATIVE는 가로160에서2개/배율1, 짧은 대각선104×-60에서2개/배율0.6, 대각선240×120에서6개/배율1을 확인했고 DONE ok=true/restored=true였다. 별도 SOLID_FOOTPRINT_ASSET_NATIVE loaded=true로 새 스프라이트 로드를 확인했다. 83간선 전체를 Maker에서 실행한 초기 probe는 완료 증거가 없어 집계하지 않았으며, 임시 토큰과 참조를 복원하고 대표3간선으로 재검사했다.
+
+MINIGAME_TEST_RUN의 Navigate 전환 완료 뒤 기존 StartGatheringPresentation에 분리된 활동·공개 외형 DTO를 전달했다. MINING_NATIVE_PASS backgroundBehind=true ores=3 actors=3 work=MINING, 각 대원의 전경 계층 활성·광석 옆 x=-360/50/480·발 높이-310과 native ActionStateChangedEvent의 반복 swingO1/swingT1을 확인했다. 프레임 이벤트 카운트0은 GUI 아바타의 실제 프레임 진행 성공 근거로 사용하지 않는다. 화면 픽셀이나 출시 전체 탐험을 검증한 것은 아니다. 프리로드 완료 후 현재 활동의 걷기/작업 모션 복원과 접근/도착 방향은 호스트 회귀로 검사했다.
+
+23:00:32 server_main의 분리된3노드 Run에서 실제 ResolveEncounterChoice→후퇴→알림 플래그를 실행해 RETREAT_NATIVE_RESULT stop=NONE escaped=true enemyNode=C를 확인했다. 초기 probe2회는 environment.closedEdges 누락으로 실패했고 fixture를 보완했다. 22:59:50 실제 알림 presenter의 RETREAT_POPUP_NATIVE visible=true message=적이 도망갔다!를 확인했다. 알림은 응답에만 넣고 후속 활동을 보존하며 막힌 후퇴·상대 비활성·자기 후퇴는 호스트 회귀에서 제외했다. 명령 응답→로케일 검증은 실제 메서드 회귀이며 실계정 이동·저장 왕복을 실행했다고 해석하지 않는다.
+
+최종 방향 보완 뒤23:09:10 MINING_FACING_NATIVE_PASS actors=3 approachRight=true workTowardOre=true restored=true를 확인했다. 실제 ApplyGatheringFrame의 접근·도착 좌표와 AvatarGUIRenderer.FlipX를 검사하고 원래 값을 복원했다. 관련 호스트 검사는66개 사례를 실행·재검사하여 통과했다(탐험 기록41, 발자국15, 활동 장면7, 도망 알림3). 초기 보폭 비교의 부동소수점 오차와 새 sibling API 테스트 포트를 보완한 실패 항목은 재검사했다. 마지막 Maker Refresh의 build Error0·git diff --check 통과, 편집 모드 종료를 확인했다.
+
+공용 조사 상자·조우 잔상 검증(2026-10-06): `OPEN_MINIGAME_TEST` → Apply/Start 버튼 이벤트 → `START_MINIGAME_TEST`의 전환 완료를 확인한 격리 화면에서 실제 `StartGatheringPresentation`을 호출했다. 23:24:45~23:24:50 `CHEST_SCENE_NATIVE_PASS`가 FOREST/SNOW/LAVA/CANYON/RUINS 모두에 대해 공식 상자 Sprite 로딩, 상자 Artwork의 EnabledInHierarchy, 상대 3명 숨김, 아군 3명 활성, 이전 조우 타이머 취소를 확인했다. 일부러 등록한 이전 상대 재표시 타이머가 실행되지 않았고 HOME 복귀 완료를 확인했다. 계정 명령·결과 제출은 하지 않았다. 화면의 픽셀 모양은 로그로 판정하지 않았다. 로컬 `manual_activity_landscape_entry_regression.py` 8개 통과(봉인 상자·보물상자·광맥 및 늦은 상대 외형 로딩 포함), Maker build Error 0, 상자 패치 재실행 시 UUID·배치 동일.
+
+운영 공지 게시 코드 검토(2026-10-06): 원본 코드의 실패 주입 회귀에서 첫 쓰기 크레딧 거절 이후 초기화 선출이 막히는 경우, ACK 유실을 재조회하지 못하는 경우, 저장 ACK 뒤 Reload 실패/예외를 전체 실패로 보고하는 경우, stale 빈 읽기로 최초 쓰기를 시작하는 경우를 재현했다. 공지 저장 회귀 13개와 기존 storage_credit_exhaustion의 liveops 6개 통과, 기존 운영 폼 22개는 수정 전 정상 경로 검토에서 통과했다. Maker build Error 0. 23:42:41 NOTICE_NATIVE_GUARDS_PASS는 컴파일된 실제 초기화 API의 다른 저장 범위 차단과 schemaVersion 공지 ID 거절을 저장 없이 확인했고, 23:42:52 NOTICE_NATIVE_COPY_PASS는 저장 완료·목록 갱신 지연 문구의 실제 번역을 확인했다. OPEN_OPERATIONS_ADMIN은 23:41:52 ROUTE_BLOCKED flag=OPERATOR_ADMIN_ENABLED로 PRODUCT_HOME에 남았으므로 화면 게시 동작은 검증하지 못했다. 설정·운영 명부·공지 내용·라이브 저장소는 변경하지 않았다. 제보의 라이브 결과 코드는 미확인이다. 과거 불명확한 최초 저장 실패의 선출 값은 자동 해제하지 않으며, 라이브 원인 확정에는 해당 오류 코드와 저장 기록 확인이 필요하다.
+
+후속 확인: stale 빈 읽기로 현재 공지 목록을 덮지 않는 실제 Refresh 메서드 회귀 1개도 통과하여 변경 후 관련 검증은 공지 14개+기존 liveops 초기화/크레딧 6개다. 최종 Maker 재가져오기 뒤 23:46:00 NOTICE_NATIVE_REFRESH_CHECK ready=true error= revision=2 및 NOTICE_NATIVE_FINAL_GUARD_PASS를 확인했다. 실제 서버의 읽기 전용 공지 카탈로그 Reload와 범위 차단이 실행됐고 저장·공지 발송은 하지 않았다. 최종 build Error 0.

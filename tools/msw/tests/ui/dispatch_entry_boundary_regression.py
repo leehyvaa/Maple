@@ -153,7 +153,7 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             _ExpeditionPresentationViewRegistryLogic = {GetContext=function() return view end}
             _UIScreenHistoryLogic = {BeforeRoute=function() error('must not mutate history') end}
             _UIScreenCoordinatorLogic.ActionHandlers = {SHOW_BASE=function() error('must reject before dispatch') end}
-            for _, key in ipairs({'SQUAD', 'UNREGISTERED', ''}) do
+            for _, key in ipairs({'SQUAD', 'RESULT', 'UNREGISTERED', ''}) do
                 assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE', key) == '')
                 state:ShowBase(key)
                 state:ForceBase(key)
@@ -161,7 +161,8 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
                 _UIScreenCoordinatorLogic:RouteImmediate('SHOW_BASE', key)
                 assert(state.CurrentLayer == 'MODAL' and state.CurrentScreen == 'DUNGEON_EXPEDITION')
             end
-            for _, key in ipairs({'HOME', 'NODE', 'RESULT'}) do
+            assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE', 'RESULT') == '')
+            for _, key in ipairs({'HOME', 'NODE'}) do
                 assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE', key) ~= '')
             end
         ''')
