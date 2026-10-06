@@ -753,6 +753,17 @@ def _stat_point_score(power_scores: dict[str, int]) -> int:
     return int(power_scores.get("STAT_POINT:ANY", 0))
 
 
+def _weighted_stat_score(stats: dict[str, Any], power_scores: dict[str, int]) -> int:
+    """Mirror SkillGrowthRuleCatalogLogic.ComputeStatPowerScore; legacy catalogs keep STAT_POINT:ANY."""
+    if "STAT_POINT:MAIN" not in power_scores:
+        return sum(int(value or 0) for value in stats.values()) * _stat_point_score(power_scores)
+    value = {key: int(stats.get(key, 0) or 0) for key in ("str", "int", "vit", "agi", "sense", "luck")}
+    return (max(value["str"], value["int"]) * int(power_scores["STAT_POINT:MAIN"])
+            + value["vit"] * int(power_scores.get("STAT_POINT:VIT", 0))
+            + (min(value["str"], value["int"]) + value["agi"] + value["sense"] + value["luck"])
+            * int(power_scores.get("STAT_POINT:MINOR", 0)))
+
+
 def _equipment_slot_level_score(power_scores: dict[str, int], slot: str, level: Any) -> int:
     """GetEquipmentSlotLevelScore: slot-level mean, never the item's saved individual powerScore cache."""
     key = str(slot or "").upper()
@@ -869,10 +880,14 @@ def _initial_power_context(state: dict[str, Any], power_scores: dict[str, int]) 
     items = inventory.get("items") or {}
     equipped = inventory.get("equippedByCharacter") or {}
     stat_point = _stat_point_score(power_scores)
+    if "STAT_POINT:MAIN" in power_scores:
+        # Growth keeps each member's point mix, so gained points are valued at the starting weighted mean.
+        weighted = sum(_weighted_stat_score(row.get("stats") or {}, power_scores) for row in chars)
+        points = sum(sum(int(value or 0) for value in (row.get("stats") or {}).values()) for row in chars)
+        stat_point = weighted / points if points else 0
     unique_maximum = max([1] + [int(key.split(":", 1)[1]) for key in power_scores
                                 if key.startswith("UNIQUE_LEVEL:") and key.split(":", 1)[1].isdigit()])
-    stat_power = sum(sum(int(value or 0) for value in (row.get("stats") or {}).values()) * stat_point
-                     for row in chars)
+    stat_power = sum(_weighted_stat_score(row.get("stats") or {}, power_scores) for row in chars)
     unique_power = sum(
         int(power_scores.get(
             f"UNIQUE_LEVEL:{max(1, min(unique_maximum, int(row.get('uniqueSkillLevel', 1) or 1)))}", 0))
