@@ -13,6 +13,7 @@ const FILE = path.join(root, "ui", "HeadquartersUI" + ".ui");
 const P = "ScreenRoot/EnergyPurchasePopup/Panel";
 const S = "MOD.Core.SpriteGUIRendererComponent", T = "MOD.Core.TextGUIRendererComponent";
 const r = Object.fromEntries(require(path.join(root, "Docs/Assets/HomeBlueSoftVolumeAssets.json")).assets.map(a => [a.id, a.ruid]));
+const TICKET = r["icon-ticket"];
 const white = { r: 1, g: 1, b: 1, a: 1 }, navy = { r: 0.12, g: 0.2, b: 0.35, a: 1 }, slate = { r: 0.29, g: 0.35, b: 0.47, a: 1 };
 
 function applyEnergyPurchaseBlueSky(b) {
@@ -24,7 +25,8 @@ function applyEnergyPurchaseBlueSky(b) {
   ink(`${P}/Desc`, slate);
   for (const n of ["Minus", "Plus"]) { skin(`${P}/QuantityRow/${n}`, "button-square", 0); ink(`${P}/QuantityRow/${n}`, white); }
   ink(`${P}/QuantityRow/Count`, navy);
-  skin(`${P}/Summary`, "panel-content");
+  // The slice-safe card: plain panel-content shows side nubs once 9-sliced to the summary width.
+  skin(`${P}/Summary`, "panel-content-safe");
   ink(`${P}/Summary/Energy`, navy);
   ink(`${P}/Summary/Cost`, slate);
   skin(`${P}/CancelButton`, "button-secondary-safe");
@@ -35,38 +37,80 @@ function applyEnergyPurchaseBlueSky(b) {
   return b;
 }
 
+// The same popup also confirms a league pass recharge (2026-10-07). Nothing inside it moves at runtime: moving
+// transforms while the popup was hidden still showed the old positions for a frame after it was enabled, so each
+// mode owns fixed, pre-centred content and HeadquartersEnergyPurchaseUILogic only toggles which set is enabled.
+// Shared: Header, Status, Cancel/Confirm. Energy: RateRow, QuantityRow, Summary. League: LeagueContent/*.
+// Numbers hug their icon (left aligned) so a longer value grows rightwards without shifting any icon; both summary
+// cards use the same icon column and text edge. Rows share one vertical rhythm; buttons keep a 26px bottom margin.
 function applyEnergyPurchaseIcons(b) {
   const crystal = b.getComponent("ScreenRoot/Window/DimensionCrystalIcon", S).ImageRUID.DataId;
   const energy = b.getComponent(`${P}/EnergyIcon`, S).ImageRUID.DataId;
   b.patch(`${P}/Desc`, { enable: false });
   b.patch(`${P}/EnergyIcon`, { enable: false });
-  const rate = `${P}/RateRow`;
-  b.empty(rate, { pos: [0, 150], rect_size: [620, 72] });
+  // Earlier shared-row variant: drop the ticket icons and remaining line that lived inside the energy rows.
+  for (const stale of ["RateRow/TicketIcon", "Summary/TicketIcon", "QuantityRow/Remaining"]) {
+    if (b.find(`${P}/${stale}`)) b.remove(`${P}/${stale}`);
+  }
   const icon = (p, ruid, pos, size) => {
     b.sprite(p, { image_ruid: ruid, sprite_type: 0, color: white, pos, rect_size: [size, size], raycast: false });
     b.patchComponent(p, S, { PreserveSprite: 1 });
   };
-  const number = (p, x, width, size = 28, color = navy) => {
-    b.text(p, "", { pos: [x, 0], rect_size: [width, 64], size, color, alignment: 4 });
-    b.patchComponent(p, T, { Font: "Maple", AllowAutomaticTranslation: false, IsLocalizationKey: false });
+  // Left-aligned number whose rect starts `left` px from the row centre.
+  const number = (p, left, y, width, size = 28, color = navy) => {
+    b.text(p, "", { pos: [left + width / 2, y], rect_size: [width, y === 0 ? 64 : 44], size, color, alignment: 3 });
+    b.patchComponent(p, T, { Font: "Maple", HorizontalAlignment: 1, AllowAutomaticTranslation: false, IsLocalizationKey: false });
   };
-  icon(`${rate}/CrystalIcon`, crystal, [-160, 0], 52);
-  number(`${rate}/CrystalAmount`, -105, 70);
-  b.text(`${rate}/Arrow`, "→", { pos: [-15, 0], rect_size: [48, 64], size: 28, color: slate });
-  b.patchComponent(`${rate}/Arrow`, T, { AllowAutomaticTranslation: false, IsLocalizationKey: false });
-  icon(`${rate}/EnergyIcon`, energy, [65, 0], 52);
-  number(`${rate}/EnergyAmount`, 127, 92);
-  b.patch(`${P}/Summary/Energy`, { pos: [30, 26], rect_size: [310, 44] });
-  icon(`${P}/Summary/EnergyIcon`, energy, [-160, 26], 38);
-  b.patchComponent(`${P}/Summary/Energy`, T, { HorizontalAlignment: 1 });
-  b.patch(`${P}/Summary/Cost`, { pos: [35, -26], rect_size: [540, 44] });
-  b.patchComponent(`${P}/Summary/Cost`, T, { HorizontalAlignment: 1 });
-  icon(`${P}/Summary/CrystalIcon`, crystal, [-260, -26], 36);
-  for (const leaf of ["Energy", "Cost"]) b.patchComponent(`${P}/Summary/${leaf}`, T, { AllowAutomaticTranslation: false, IsLocalizationKey: false });
+  const arrow = (p, x) => {
+    b.text(p, "→", { pos: [x, 0], rect_size: [36, 64], size: 28, color: slate });
+    b.patchComponent(p, T, { AllowAutomaticTranslation: false, IsLocalizationKey: false });
+  };
+  // Exchange row, centred for its fixed per-bundle values (energy 1 -> 100, league 1~3 -> 5).
+  const rate = `${P}/RateRow`;
+  b.empty(rate, { pos: [0, 146], rect_size: [620, 72] });
+  icon(`${rate}/CrystalIcon`, crystal, [-104, 0], 52);
+  number(`${rate}/CrystalAmount`, -68, 0, 40);
+  arrow(`${rate}/Arrow`, -18.5);
+  icon(`${rate}/EnergyIcon`, energy, [44, 0], 52);
+  number(`${rate}/EnergyAmount`, 80, 0, 100);
+  b.patch(`${P}/QuantityRow`, { pos: [0, 46] });
+  // Summary card: icon column at -116.5, text from -88.5, the block centred for "1개 사용 (보유 1000)".
+  const summary = (card, firstIcon, firstText, costIcon, costText) => {
+    icon(`${card}/${firstIcon}`, firstIcon === "TicketIcon" ? TICKET : energy, [-116.5, 26], 38);
+    number(`${card}/${firstText}`, -88.5, 26, 380);
+    b.patchComponent(`${card}/${firstText}`, T, { FontStyle: 1 });
+    icon(`${card}/${costIcon}`, crystal, [-116.5, -26], 38);
+    number(`${card}/${costText}`, -88.5, -26, 380, 26, slate);
+  };
+  b.patch(`${P}/Summary`, { pos: [0, -74], rect_size: [640, 116] });
+  summary(`${P}/Summary`, "EnergyIcon", "Energy", "CrystalIcon", "Cost");
+  const league = `${P}/LeagueContent`;
+  b.empty(league, { pos: [0, 0], rect_size: [760, 600] });
+  b.empty(`${league}/RateRow`, { pos: [0, 146], rect_size: [620, 72] });
+  icon(`${league}/RateRow/CrystalIcon`, crystal, [-85, 0], 52);
+  number(`${league}/RateRow/CrystalAmount`, -49, 0, 30);
+  arrow(`${league}/RateRow/Arrow`, 0);
+  icon(`${league}/RateRow/TicketIcon`, TICKET, [61, 0], 52);
+  number(`${league}/RateRow/TicketAmount`, 97, 0, 60);
+  b.text(`${league}/Remaining`, "", { pos: [0, 46], rect_size: [560, 56], size: 26, color: slate, alignment: 4 });
+  b.patchComponent(`${league}/Remaining`, T, { Font: "Maple", AllowAutomaticTranslation: false, IsLocalizationKey: false });
+  b.sprite(`${league}/Summary`, { image_ruid: r["panel-content-safe"], sprite_type: 1, color: white, pos: [0, -74], rect_size: [640, 116] });
+  summary(`${league}/Summary`, "TicketIcon", "Tickets", "CrystalIcon", "Cost");
+  b.patch(league, { enable: false });
+  b.patch(`${P}/Status`, { pos: [0, -160] });
+  b.patch(`${P}/CancelButton`, { pos: [-150, -230] });
+  b.patch(`${P}/ConfirmButton`, { pos: [150, -230] });
   return b;
 }
 
-const bindings = { DescText: `${P}/RateRow/CrystalAmount`, GainText: `${P}/RateRow/EnergyAmount` };
+const bindings = {
+  DescText: `${P}/RateRow/CrystalAmount`, GainText: `${P}/RateRow/EnergyAmount`,
+  EnergyRateRow: `${P}/RateRow`, QuantityRow: `${P}/QuantityRow`, EnergySummary: `${P}/Summary`,
+  LeagueRoot: `${P}/LeagueContent`,
+  LeagueCostText: `${P}/LeagueContent/RateRow/CrystalAmount`, LeagueGainText: `${P}/LeagueContent/RateRow/TicketAmount`,
+  RemainingText: `${P}/LeagueContent/Remaining`,
+  LeagueTicketsText: `${P}/LeagueContent/Summary/Tickets`, LeagueCostSummaryText: `${P}/LeagueContent/Summary/Cost`,
+};
 module.exports = { applyEnergyPurchaseBlueSky, applyEnergyPurchaseIcons, bindings };
 
 if (require.main === module) {

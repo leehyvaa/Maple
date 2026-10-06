@@ -29,7 +29,7 @@ class FactOutboxWorkingCopyRegression(unittest.TestCase):
         with patch.object(Path, "read_text", read_for_lua):
             self.h.load_class("ObjectiveProgressLogic", {
                 "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters",
-                "IsCounterMilestone", "RefreshMilestones", "IsAvailable",
+                "IsCounterMilestone", "UpgradeDailyAttemptObjectives", "RefreshMilestones", "IsAvailable",
                 "EnsureConditionValues", "RefreshCompletion", "MatchesCondition",
                 "ApplyConditionValue", "ApplyFactRecord"})
         for name in ("PlayerGameplayFactOutboxComponent", "MasterDataValueLogic"):

@@ -394,6 +394,8 @@ script HeadquartersUILogic extends Logic
 		c.CycleStrategyCooperateToken = function() view:CycleStrategyCooperateToken() end
 		c.OpenLeagueEntry = function() view:OpenLeagueEntry() end
 		c.RechargeLeagueTicket = function() view:RechargeLeagueTicket() end
+		c.OpenLeagueTicketPurchase = function(ticket) view:OpenLeagueTicketPurchase(ticket) end
+		c.SubmitLeagueTicketRecharge = function() view:SubmitLeagueTicketRecharge() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -850,8 +852,20 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RechargeLeagueTicket()
-		-- Buys one additional league pass with dimension crystals.
+		-- Asks to buy one additional league pass bundle with dimension crystals.
 		_HeadquartersLeaguePresenterLogic:RechargeTicket("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenLeagueTicketPurchase(table ticket)
+		-- The league pass recharge confirmation reuses the energy purchase popup.
+		_HeadquartersEnergyPurchaseUILogic:OpenLeagueTicket(ticket)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SubmitLeagueTicketRecharge()
+		-- Sends the recharge the player just confirmed in the purchase popup.
+		_HeadquartersLeaguePresenterLogic:SubmitTicketRecharge("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1243,6 +1257,12 @@ script HeadquartersUILogic extends Logic
 			if expectedScreen ~= "" and self.CurrentScreen ~= expectedScreen then return end
 		end
 		if envelope.ok ~= true then
+			if operation == "RechargeLeagueTicket" then
+				-- The server remains authoritative if the cached ticket or wallet changed after the click.
+				_NoticePopupLogic:Show(self:FormatErrorMessage(envelope.code or ""), envelope.code or "")
+				self:SetState("CONTENT", "")
+				return
+			end
 			if envelope.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
 				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
 				self:SetState("CONTENT", "")

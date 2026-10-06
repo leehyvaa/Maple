@@ -55,10 +55,16 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             "Begin", "Track", "Accept", "Close", "CanRequest",
         })
         self.h.load_class("UIPresentationEventBusLogic", {"Publish"})
+        self.h.load_class("UIPresentationEventBusLogic", {"DecodeObject"})
+        self.h.load_class("UIPresentationBridgeSupportLogic", {"DecodeObject"})
+        self.h.load_class("RewardIconStripPresenterLogic", {"EntriesFromRewardJson"})
         self.h.load_class("QuestAchievementUILogic", {
             "Copy", "GetBridge", "CurrentChoice", "Preview", "ClaimRow",
         })
         self.lua.execute("""
+            -- UI reward sorting is a display port; mixed meso/token/stone grants use the real parser.
+            _GrowthItemCatalogLogic={GetSnapshot=function() return {} end,
+                ItemSortOrder=function(_,snapshot,id) return id=='expedition_token' and 1 or 2 end}
             -- League milestones are projected from a league record this fixture does not own.
             _LeagueSeasonRewardDomainLogic = _LeagueSeasonRewardDomainLogic or {
                 ResolveMilestones = function(self, data) return {highestTierOrder = 0, topTierChampionCount = 0} end}
@@ -153,6 +159,10 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
                 _PersistenceRuntimePolicyCatalogLogic.GetRequestRateLimitSpec = function(self, functionName)
                     return {maxCalls = 64, refillPerSecond = 64}
                 end
+                -- Native load scheduling is outside this claim fixture; its manager is already ready.
+                _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy = function(self)
+                    return {maxAttempts = 64, delayMs = 100, millisecondsPerSecond = 1000}
+                end
                 _PersistenceDomainRegistryLogic.SquadsKey = 'Squads'
                 _PersistenceDomainRegistryLogic.ActiveRunKey = 'ActiveRun'
                 _PersistenceDomainRegistryLogic.PlayerCoreKey = 'PlayerCore'
@@ -227,7 +237,8 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
                 encoding="utf-8-sig", newline="") as source:
             row = next(r for r in csv.DictReader(source) if r["objectiveId"] == OBJECTIVE_ID)
         self.assertEqual(json.loads(row["rewardChoicesJson"]), [])
-        self.assertEqual(json.loads(row["rewardJson"]), {"items": {f"skill_stone.{STONE}": 1}})
+        self.assertEqual(json.loads(row["rewardJson"]), {"items": {
+            f"skill_stone.{STONE}": 1, "gold": 1000, "expedition_token": 100}})
 
     def test_settlement_marks_any_standard_settlement_once(self):
         self.lua.execute("""

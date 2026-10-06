@@ -20,7 +20,7 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class("ObjectiveProgressLogic", {
             "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters", "IsCounterMilestone",
-            "RefreshMilestones", "ResolveEligibilityState", "RefreshEligibilityObjectives",
+            "UpgradeDailyAttemptObjectives", "RefreshMilestones", "ResolveEligibilityState", "RefreshEligibilityObjectives",
             "IsAvailable", "EnsureConditionValues", "RefreshCompletion",
             "BuildSnapshot", "Claim", "ClaimChoice", "ApplyClaim", "ApplyClaimWithChoice", "ClaimAll"})
         for name in ("ObjectiveCatalogLogic",
@@ -115,7 +115,8 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
                     claimed = {schemaVersion = 1}, lastAttendanceDay = day,
                     cycleReset = {schemaVersion = 1, DAY = day + offset - (achievementStale and 86400000 or 0),
                         WEEK = week + offset}, resetAtUtcMs = day + offset}))
-                resources:Hydrate('{"schemaVersion":1,"dataVersion":1,"gold":500,"appliedOps":{"schemaVersion":1}}')
+                -- Include the existing wallet domain: achievement rewards now also credit expedition tokens.
+                resources:Hydrate('{"schemaVersion":1,"dataVersion":1,"gold":500,"wallet":{"schemaVersion":1,"expedition_token":0},"appliedOps":{"schemaVersion":1}}')
                 inventory:Hydrate('{"schemaVersion":2,"dataVersion":1,"capacity":200,"items":{"schemaVersion":1},"equippedByCharacter":{"schemaVersion":1},"stackables":{"schemaVersion":1},"growthDataVersion":1,"appliedOps":{"schemaVersion":1},"lastActionId":""}')
                 saveAttempts, saveFails = 0, false
                 saved = {QuestProgress = quests.PayloadJson, AchievementProgress = achievements.PayloadJson,
@@ -200,7 +201,7 @@ class ObjectiveClaimCycleRegression(unittest.TestCase):
             assert(balance() == 500 + reward40)
             -- Supply earned facts for the new day; outbox delivery is outside this fixture.
             local q = quests:GetData()
-            q.facts.LOGIN, q.facts.DUNGEON_CLEAR = 1, 3
+            q.facts.LOGIN, q.facts.DUNGEON_ENTER = 1, 3
             quests:Store(q)
             -- Finished missions bank nothing until confirmed, so the 40-point reward waits for the claims.
             local early = progress:Claim(owner, "DAILY_REWARD_40", "new-day-early")

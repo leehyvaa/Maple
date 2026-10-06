@@ -141,18 +141,55 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RechargeTicket(string sessionKey)
-		-- Requests one additional league pass purchase inside the daily limit.
+		-- Explains recharge limits on click; otherwise asks for confirmation in the purchase popup first.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
 			return
 		end
+		local temp = context.GetTemp()
+		if tostring((temp.hqMutationIds or {}).RechargeLeagueTicket or "") ~= "" then return end
+		local ticket = self:CheckTicketRecharge(context)
+		if ticket ~= nil then context.OpenLeagueTicketPurchase(ticket) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CheckTicketRecharge(table context)
+		-- Returns the pass view when a recharge may be bought, or shows why not and returns nil.
+		local league = context.GetLatestLeague()
+		local ticket = league ~= nil and league.ticket or nil
+		local code = ""
+		if ticket == nil then
+			code = "LEAGUE_TICKET_NOT_READY"
+		elseif (ticket.balance or 0) + (ticket.rechargeAmount or 1) > (ticket.maximum or 0) then
+			code = "LEAGUE_TICKET_FULL"
+		elseif (ticket.rechargeRemaining or 0) <= 0 then
+			code = "LEAGUE_TICKET_RECHARGE_LIMIT"
+		end
+		if code ~= "" then
+			_NoticePopupLogic:Show(_HeadquartersNavigationSupportLogic:FormatErrorMessage(code), code)
+			return nil
+		end
+		return ticket
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SubmitTicketRecharge(string sessionKey)
+		-- Sends the confirmed recharge; the latest snapshot is re-checked and only one request may be pending.
+		local context = self:GetContext(sessionKey)
+		if context == nil then
+			return
+		end
+		local temp = context.GetTemp()
+		if tostring((temp.hqMutationIds or {}).RechargeLeagueTicket or "") ~= "" then return end
+		if self:CheckTicketRecharge(context) == nil then return end
 		local bridge = context.GetBridge()
 		if bridge == nil then
+			_NoticePopupLogic:Show(_HeadquartersNavigationSupportLogic:FormatErrorMessage("LEAGUE_TICKET_NOT_READY"),
+				"LEAGUE_TICKET_NOT_READY")
 			return
 		end
 		context.SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.league.012"))
 		local requestId = "league-recharge-" .. _UtilLogic:NewGuid()
-		local temp = context.GetTemp()
 		temp.hqMutationIds = temp.hqMutationIds or {}
 		temp.hqMutationScreens = temp.hqMutationScreens or {}
 		temp.hqMutationIds.RechargeLeagueTicket = requestId
@@ -451,8 +488,6 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				.. " tickets=" .. tostring(balance))
 		end
 		if isvalid(context.LeagueRechargeButton) then
-			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
-			local amount = ticket ~= nil and (ticket.rechargeAmount or 1) or 1
 			local recharge = context.LeagueRechargeButton.Entity
 			recharge.TextGUIRendererComponent.Text = ""
 			recharge.TextGUIRendererComponent.Enable = false
@@ -461,7 +496,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				local rechargeTransform = recharge.UITransformComponent
 				rechargeTransform.anchoredPosition = Vector2(rechargeTransform.anchoredPosition.x, startTransform.anchoredPosition.y)
 			end
-			context.LeagueRechargeButton.Enable = remaining > 0 and balance + amount <= maximum
+			-- Keep the plus clickable so full balance/daily limits are explained rather than silent.
+			context.LeagueRechargeButton.Enable = true
 		end
 	end
 

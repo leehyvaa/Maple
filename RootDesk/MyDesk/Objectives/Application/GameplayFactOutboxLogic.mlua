@@ -11,6 +11,37 @@ script GameplayFactOutboxLogic extends Logic
 	property integer AttendanceCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
+	method boolean EnlistExplorationAttempt(Entity owner, table participants, string rewardMode)
+		-- Capture progress and its receipt with the entry charge; practice never contributes attempts.
+		if rewardMode == "PRACTICE" then return true end
+		for _, entry in ipairs({
+			{ "PlayerGameplayFactOutboxComponent", _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+			{ "PlayerQuestProgressComponent", _PersistenceDomainRegistryLogic.QuestProgressKey },
+			{ "PlayerAchievementProgressComponent", _PersistenceDomainRegistryLogic.AchievementProgressKey }
+		}) do
+			local target = owner:GetComponent("script." .. entry[1])
+			if target == nil then return false end
+			table.insert(participants, { target = target, domainKey = entry[2] })
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StageExplorationAttempt(table unit, string entryId, string squadId, string rewardMode, string mode)
+		-- One accepted run/job counts at dispatch, never at admission, completion or replay retry.
+		if rewardMode == "PRACTICE" then return true end
+		if entryId == nil or entryId == "" then return false end
+		local factId = "exploration-start:" .. mode .. ":" .. entryId
+		local payloadJson = _HttpService:JSONEncode({ occurredAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+			sourceOperationId = factId, dimensions = { mode = mode } })
+		if not self:Stage(unit.owner, factId, "DUNGEON_ENTER", 1, payloadJson) then return false end
+		if squadId == _SquadRuleCatalogLogic:GetLeagueSquadId()
+			and not self:Stage(unit.owner, factId .. ":league", "LEAGUE_ENTER", 1, payloadJson) then return false end
+		local prepared = self:PrepareDrain(unit)
+		return prepared.ok == true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Stage(Entity owner, string factId, string factType, integer amount, string payloadJson)
 		-- Stages a deduplicated fact in memory. The caller must include the outbox
 		-- component in the same persistence UoW as the source-domain mutation.
