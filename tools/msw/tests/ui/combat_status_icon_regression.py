@@ -180,10 +180,9 @@ class StatusIcons(unittest.TestCase):
                 p:RenderSlots(strip,'monster',rows,1,5,true)
                 assert(strip.UITransformComponent.RectSize.x==math.min(count,5)*38-2)
             end
-            -- Expected visible tops from the battle presentation: sprite 74px,
-            -- fitted avatar 106.53px (159.8px canvas), scaled centered sprite 150px.
-            for _,geometry in ipairs({{74,0,1,false,74},{159.8,0,1,true,106.5333333333},
-                {200,.5,1.5,false,150},{159.8,0,1.5,true,159.8}}) do
+            -- Full fitted image bounds include tall hats; no avatar-specific 2/3 shortcut.
+            for _,geometry in ipairs({{74,0,1,false,74},{159.8,0,1,true,159.8},
+                {200,.5,1.5,false,150},{159.8,0,1.5,true,239.7}}) do
                 actor.UITransformComponent.RectSize=Vector2(88,geometry[1])
                 actor.UITransformComponent.Pivot=Vector2(.5,geometry[2])
                 actor.UITransformComponent.UIScale=Vector2(1,geometry[3])
@@ -195,9 +194,64 @@ class StatusIcons(unittest.TestCase):
                     local s=strip.UITransformComponent.anchoredPosition
                     assert(h.x+s.x==pos.x,'strip centered on moving actor')
                     assert(math.abs(h.y+s.y-(pos.y+head+4))<.001,'icons just above the visible sprite')
+                    assert(strip.UITransformComponent.Pivot.y==0,'strip bottom must clear the actor')
                     assert(cue.UITransformComponent.anchoredPosition.y>h.y+s.y+27)
                 end
             end
+        ''')
+
+    def test_overhead_clears_rotated_scaled_and_shifted_monster_image(self):
+        self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose'})
+        self.h.lua.execute('''
+            local actor,hp,cue=entity(),entity(),entity()
+            actor.UITransformComponent.RectSize=Vector2(200,80)
+            actor.UITransformComponent.Pivot=Vector2(.5,0)
+            actor.UITransformComponent.UIScale=Vector3(1.5,1,1)
+            actor.UITransformComponent.UIRotation=Vector3(0,0,90)
+            local function check(expectedX,expectedY)
+                _PlacementCombatPresenterLogic:WriteActorPosition(actor,hp,cue,Vector2(10,20))
+                local strip=hp:GetChildByName('InspectionStrip').UITransformComponent
+                local anchor=hp.UITransformComponent.anchoredPosition
+                assert(math.abs(anchor.x+strip.anchoredPosition.x-expectedX)<.001)
+                assert(math.abs(anchor.y+strip.anchoredPosition.y-expectedY)<.001,'rotation put icons inside image')
+                assert(strip.Pivot.y==0)
+            end
+            check(-30,174) -- 90-degree rotation puts half the scaled width above the pivot.
+            actor.UITransformComponent.UIScale.x=-1.5;check(-30,174)
+            actor.UITransformComponent.UIScale.x=1.5
+            actor.SpriteGUIRendererComponent.LocalScale=Vector2(1.2,2)
+            actor.SpriteGUIRendererComponent.LocalPosition=Vector2(5,8)
+            check(-74,211.5) -- Local renderer expansion/offset also remains below the strip.
+        ''')
+
+    def test_stationary_knockback_moves_overhead_and_damage_label_with_actor(self):
+        self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition','StartHitNudge','UpdateNudges'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose'})
+        self.h.lua.execute('''
+            local mt={}
+            Vector2=function(x,y) return setmetatable({x=x,y=y},mt) end
+            mt.__add=function(a,b) return Vector2(a.x+b.x,a.y+b.y) end
+            mt.__mul=function(a,b) return Vector2(a.x*b,a.y*b) end
+            _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
+            local actor,hp,cue=entity(),entity(),entity()
+            actor.UITransformComponent.RectSize=Vector2(88,74)
+            actor.UITransformComponent.Pivot=Vector2(.5,0)
+            actor.UITransformComponent.UIScale=Vector3(1,1,1)
+            actor.UITransformComponent.anchoredPosition=Vector2(10,20)
+            local presenter=_PlacementCombatPresenterLogic
+            presenter:StartHitNudge({entity=actor,hpText=hp,cueText=cue},Vector2(1,1),10,1)
+            presenter:UpdateNudges(.1)
+            local position=actor.UITransformComponent.anchoredPosition
+            local label=hp.UITransformComponent.anchoredPosition
+            local strip=hp:GetChildByName('InspectionStrip').UITransformComponent
+            assert(position.x==15 and position.y==25)
+            assert(label.x+strip.anchoredPosition.x==position.x)
+            assert(label.y+strip.anchoredPosition.y==position.y+74+4)
+            assert(cue.UITransformComponent.anchoredPosition.x==position.x)
+            presenter:UpdateNudges(1)
+            assert(next(presenter.Nudges)==nil)
+            assert(actor.UITransformComponent.anchoredPosition.x==10 and hp.UITransformComponent.anchoredPosition.x==10)
         ''')
 
     def test_passive_strip_deduplicates_allied_battle_including_old_replay_but_preserves_preview(self):

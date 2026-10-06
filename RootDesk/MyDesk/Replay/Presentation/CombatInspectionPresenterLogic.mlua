@@ -19,6 +19,8 @@ script CombatInspectionPresenterLogic extends Logic
 	property number StepSeconds = 0.05
 	property boolean Active = false
 	property boolean Degraded = false
+	-- Compatibility flag for trailer capture; gameplay now displays only explicitly selected enemies.
+	property boolean HideBossPanel = false
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
@@ -62,6 +64,8 @@ script CombatInspectionPresenterLogic extends Logic
 		_CombatSkillCastFeedPresenterLogic:Begin(overlay)
 		for _,name in ipairs({"Boss","Selected"}) do
 			local panelName=name
+			local panel=self:Find("/"..name)
+			if isvalid(panel) then panel.Enable=false end
 			local action=self:Find("/"..name.."/Action")
 			local page=self:Find("/"..name.."/Page")
 			local stats=self:Find("/"..name.."/StatsNext")
@@ -135,7 +139,7 @@ script CombatInspectionPresenterLogic extends Logic
 			local target=record.entity:GetChildByName("InspectTarget")
 			if isvalid(target) then
 				local subscription=target:ConnectEvent(UITouchUpEvent,function(event)
-					-- Mobile tap stays on the UI receiver; PC right-click uses InputService below.
+					-- Keep native UI taps as a fallback; screen input also hit-tests the actor rect.
 					if event.TouchId>=1 then self:Select(cue.unitId) end
 				end)
 				table.insert(self.Connections,{entity=target,event=UITouchUpEvent,subscription=subscription})
@@ -201,6 +205,13 @@ script CombatInspectionPresenterLogic extends Logic
 	@EventSender("Service", "InputService")
 	handler OnInspectionKeyDown(KeyDownEvent event)
 		if event.key==KeyboardKey.Mouse1 then self:InspectAt(_InputService:GetCursorPosition()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnInspectionTouch(ScreenTouchEvent event)
+		-- Primary PC clicks and mobile taps work even when transparent UI receivers swallow actor input.
+		if event.TouchId==1 then self:InspectAt(event.TouchPoint) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -383,6 +394,7 @@ script CombatInspectionPresenterLogic extends Logic
 		local panel=self:Find("/"..name)
 		if not isvalid(panel) then return end
 		local entry=self.Records[id]
+		if name=="Boss" and self.HideBossPanel then entry=nil end
 		panel.Enable=entry~=nil
 		if entry==nil then return end
 		local record=entry.record
@@ -604,7 +616,6 @@ script CombatInspectionPresenterLogic extends Logic
 			local visual=self:Visual(skill.skillId)
 			local rule=_MonsterSkillCatalogLogic:Get(skill.skillId)
 			local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:Get(skill.skillId,1) or nil
-			local body=rule~=nil and rule.description or _UniqueSkillEvolutionCatalogLogic:Describe(skill.skillId,1)
 			local remaining=math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds
 			local passive=(rule~=nil and rule.kind=="PASSIVE") or (unique~=nil and unique.activationMode=="PASSIVE")
 			local state=remaining>0 and (self:Number(remaining).._PresentationCopyCatalogLogic:Text("ui.asset.native.a264fcf45767"))
@@ -613,8 +624,8 @@ script CombatInspectionPresenterLogic extends Logic
 			local kind=_PresentationCopyCatalogLogic:Text(passive and "ui.monster_info.kind_passive" or "ui.monster_info.kind_active")
 			local duration=(skill.durationTicks or 0)*self.StepSeconds
 			if duration>0 then kind=kind.." · "..self:Number(duration).."s" end
-			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,kind,state,body or "")
-			_MonsterInfoTooltipPresenterLogic:Show(panel)
+			_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(panel,
+				{skillId=skill.skillId,name=visual.name}, kind.." · "..state)
 			return
 		end
 		local row=slot.effect
@@ -656,14 +667,12 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		-- Normal monsters never open the boss panel; selection and permanent boss ownership differ.
+		-- Bosses, regular monsters and rivals share a click-only panel; closing never restores a boss panel.
 		if not self.Active then return end
-		local boss=self.Records[self.BossId]
-		if boss==nil or boss.record.dead then self:NextBoss() end
 		self:HudSkills()
-		self:Panel("Boss",self.BossId) self:Panel("Selected",self.SelectedId)
+		self:Panel("Selected",self.SelectedId)
 		local bossPanel=self:Find("/Boss")
-		if isvalid(bossPanel) and self.Records[self.SelectedId]~=nil then bossPanel.Enable=false end
+		if isvalid(bossPanel) then bossPanel.Enable=false end
 		for id,entry in pairs(self.Records) do
 			if isvalid(entry.record.hpText) then
 				local strip=entry.record.hpText:GetChildByName("InspectionStrip")

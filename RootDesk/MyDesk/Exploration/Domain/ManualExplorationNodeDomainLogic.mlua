@@ -23,13 +23,15 @@ script ManualExplorationNodeDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string HandlePlayerArrivalNode(table runIn, table partyIn)
 		-- Player arrival entry: MONSTER/FARMING nodes present a yes/no choice popup instead of
-		-- firing immediately; EVENT nodes and everything else behave as before. Cooldown/BUSY
+		-- firing immediately; monster arrivals may require an ambush acknowledgement instead.
+		-- EVENT nodes and everything else behave as before. Cooldown/BUSY
 		-- arrivals produce no choice state at all.
 		return self:SupportHandleNode(runIn, partyIn, "PLAYER_ARRIVAL")
 	end
 
 	@ExecSpace("ServerOnly")
 	method string SupportHandleNode(table runIn, table partyIn, string mode)
+		-- Applies arrival prompts or dispatches the existing immediate node-function path.
 		local run = runIn
 		local party = partyIn
 		if party.deferredNodeReason == "SQUAD_ENCOUNTER" then
@@ -83,10 +85,24 @@ script ManualExplorationNodeDomainLogic extends Logic
 			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsManualChoiceNodeFunctionKind(functionStatus.kind)
 		if isArrivalChoice then
 			if functionStatus.available == true then
+				-- A repeated snapshot/recovery entry must keep the already-decided arrival outcome.
+				if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+					and party.deferredNodeId == party.nodeId then return "USER_CHOICE" end
 				-- Present the yes/no choice popup; do NOT claim, start battle/activity, or begin a
 				-- cooldown yet. The explicit NODE_FUNCTION_CHOICE command (or a later USE_NODE)
 				-- fires the function.
 				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportSetNodeFunctionChoice(party, party.nodeId)
+				if functionStatus.kind == "MONSTER" then
+					local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+					local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
+						"MONSTER_ARRIVAL_AMBUSH:" .. party.nodeId .. ":" .. party.partyId
+						.. ":" .. tostring(run.turn) .. ":" .. tostring(party.commandIndex or 0)) % bpFull
+					if roll < _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_ARRIVAL_AMBUSH_CHANCE_BP") then
+						party.nodeFunctionAmbush = true
+						log("DE-MANUAL MONSTER_ARRIVAL_AMBUSH party=" .. tostring(party.partyId)
+							.. " node=" .. tostring(party.nodeId))
+					end
+				end
 				if not Environment:IsPublishedPlay() then log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
 					.. " node=" .. tostring(party.nodeId) .. " kind=" .. tostring(functionStatus.kind)) end
 				return "USER_CHOICE"

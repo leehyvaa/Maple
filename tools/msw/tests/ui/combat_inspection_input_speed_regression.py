@@ -29,10 +29,11 @@ class InspectionInputSpeed(unittest.TestCase):
             [float(r['value']) for r in sorted(rows, key=lambda r: int(r['sortOrder']))])
         # The ordinary harness loads methods; compile the authored service handler too.
         source = (ROOT / 'RootDesk/MyDesk/Replay/Presentation/CombatInspectionPresenterLogic.mlua').read_text(encoding='utf-8-sig')
-        handler = re.search(r'handler OnInspectionKeyDown\(KeyDownEvent event\)\s*\n(.*?)\n\tend', source, re.S)
-        self.assertIsNotNone(handler)
-        self.lua.globals()._CombatInspectionPresenterLogic.OnInspectionKeyDown = self.lua.eval(
-            'function(self,event)\n' + handler[1] + '\nend')
+        for name, event_type in [('OnInspectionKeyDown', 'KeyDownEvent'), ('OnInspectionTouch', 'ScreenTouchEvent')]:
+            handler = re.search(r'handler ' + name + r'\(' + event_type + r' event\)\s*\n(.*?)\n\tend', source, re.S)
+            self.assertIsNotNone(handler)
+            self.lua.globals()._CombatInspectionPresenterLogic[name] = self.lua.eval(
+                'function(self,event)\n' + handler[1] + '\nend')
         self.lua.execute('''
             function Vector2(x,y) return {x=x,y=y} end
             function isvalid(e) return type(e)=='table' and not e.destroyed end
@@ -84,6 +85,7 @@ class InspectionInputSpeed(unittest.TestCase):
             rival=spawn('rival','RIVAL',500,100,1)
             party=spawn('party','PARTY',-200,100,1)
             function right(x,y) cursor=Vector2(x,y);p:OnInspectionKeyDown({key=KeyboardKey.Mouse1}) end
+            function tap(x,y) p:OnInspectionTouch({TouchId=1,TouchPoint=Vector2(x,y)}) end
         ''')
 
     def test_preparation_pc_right_click_uses_actor_rect_not_ui_touch(self):
@@ -104,10 +106,10 @@ class InspectionInputSpeed(unittest.TestCase):
         self.lua.execute('''
             for _,name in ipairs({'Boss','Selected','Tooltip','ReplayControls'}) do
                 nodes['/'..name]=node(200,150,400,400)
-                right(200,120);assert(p.SelectedId=='')
+                right(200,120);tap(200,120);assert(p.SelectedId=='')
                 nodes['/'..name]=nil
             end
-            _UIScreenStateLogic.CurrentLayer='MODAL';right(200,120);assert(p.SelectedId=='')
+            _UIScreenStateLogic.CurrentLayer='MODAL';tap(200,120);right(200,120);assert(p.SelectedId=='')
             _UIScreenStateLogic.CurrentLayer='BASE';_UIScreenStateLogic.CurrentScreen='HOME'
             right(200,120);assert(p.SelectedId=='')
             _UIScreenStateLogic.CurrentScreen='NODE';_SkillLoadoutUILogic.IsOpen=true
@@ -129,6 +131,21 @@ class InspectionInputSpeed(unittest.TestCase):
             right(200,160);assert(p.SelectedId=='aaa')
             mob.entity.children.InspectTarget.events.up({TouchId=1})
             assert(p.SelectedId=='mob')
+        ''')
+
+    def test_primary_click_selects_regular_monster_boss_and_rival_without_ui_receiver(self):
+        self.lua.execute('''
+            mob.entity.children.InspectTarget.Enable=false
+            boss=spawn('boss','MONSTER',800,100,1)
+            assert(p.SelectedId=='','spawning a boss must not select an enemy')
+            tap(200,160);assert(p.SelectedId=='mob')
+            _PlacementCombatPresenterLogic.Preparing=false;_PlacementCombatPresenterLogic.Active=true
+            tap(800,150);assert(p.SelectedId=='boss')
+            tap(500,150);assert(p.SelectedId=='rival')
+            tap(-200,120);assert(p.SelectedId=='rival')
+            p:OnInspectionTouch({TouchId=2,TouchPoint=Vector2(800,150)})
+            assert(p.SelectedId=='rival','secondary touch must not change selection')
+            p:Stop();tap(200,160);assert(p.SelectedId=='' and not p.Active)
         ''')
 
     def test_slow_button_survives_start_restart_and_pause(self):

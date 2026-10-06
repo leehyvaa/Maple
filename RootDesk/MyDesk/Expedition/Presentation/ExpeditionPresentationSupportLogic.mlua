@@ -1,5 +1,6 @@
 @Logic
 script ExpeditionPresentationSupportLogic extends Logic
+	property table PendingManualSettlement = nil
 
 
 	@ExecSpace("ClientOnly")
@@ -29,6 +30,12 @@ script ExpeditionPresentationSupportLogic extends Logic
 			log("DE-PRESENTATION SET_SQUAD_IGNORED owner=dispatch")
 			return
 		end
+		if operation == "ClaimResult" and view.GetClaimRequestId ~= nil then
+			local owned = envelope.clientActionId == view.GetClaimRequestId()
+			if (string.sub(envelope.clientActionId or "", 1, 9) == "ui-claim-" or view.GetClaimRequestPending()) and not owned then return end
+			if owned and not view.GetClaimRequestPending() then return end
+			if owned then view.SetClaimRequestPending(false) end
+		end
 		-- StartRun / ChooseNode belong to the manual exploration map graph, which owns its own
 		-- presentation. The legacy N01-N02-N03 prototype route is retired.
 		local watched = operation == "Load" or operation == "ClaimResult"
@@ -36,6 +43,11 @@ script ExpeditionPresentationSupportLogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
+			if operation == "ClaimResult" and _RewardSummaryUILogic:IsPendingSettlement(view.GetCurrentRunId()) then
+				view.SetUiState("CONTENT", "")
+				_RewardSummaryUILogic:ShowSettlementFailure(view.GetCurrentRunId(), envelope.code or "")
+				return
+			end
 			view.SetUiState("ERROR", envelope.code or "")
 			return
 		end
@@ -59,7 +71,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 		elseif operation == "ClaimResult" then
 			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if result == nil then
-				view.SetUiState("ERROR", "INVALID_PAYLOAD")
+				if _RewardSummaryUILogic:IsPendingSettlement(view.GetCurrentRunId()) then
+					_RewardSummaryUILogic:ShowSettlementFailure(view.GetCurrentRunId(), "INVALID_PAYLOAD")
+				else view.SetUiState("ERROR", "INVALID_PAYLOAD") end
 				return
 			end
 
@@ -116,9 +130,13 @@ script ExpeditionPresentationSupportLogic extends Logic
 				end
 			end
 
-			if result.cargo ~= nil then
+			-- An empty failure receipt still uses the modern settlement screen.
+			local pending = self.PendingManualSettlement
+			local statusLine = pending ~= nil and pending.runId == view.GetCurrentRunId() and pending.statusLine or ""
+			local failed = pending ~= nil and pending.runId == view.GetCurrentRunId() and pending.failed == true
+			self.PendingManualSettlement = nil
 				_ManualRewardSummaryHandoffLogic:StageFinalSettlement({
-					cargo = result.cargo,
+					cargo = result.cargo or {}, statusLine = statusLine, failed = failed,
 					previousGold = prevGold,
 					newGold = newGold,
 					energy = result.snapshot and result.snapshot.energy or (previousSnapshot and previousSnapshot.energy or nil),
@@ -126,9 +144,6 @@ script ExpeditionPresentationSupportLogic extends Logic
 					onCompleted = ContinueClaimResult
 				})
 				_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", "FINAL_SETTLEMENT")
-			else
-				ContinueClaimResult()
-			end
 		end
 	end
 
@@ -317,23 +332,19 @@ script ExpeditionPresentationSupportLogic extends Logic
 		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
-		-- Applies manual settlement payload on the expedition presentation surface.
+		-- The legacy RESULT panel is retired; the modern wait owns the automatic claim.
+		if not _RewardSummaryUILogic:IsPendingSettlement(runId) then return end
+		if view.GetClaimRequestPending ~= nil and view.GetClaimRequestPending() then return end
 		view.SetCurrentRunId( runId)
 		view.SetCurrentRunVersion( version)
 		view.SetSettlementShown( false)
 		view.SetLeagueSettlementFlowOwnsResult( false)
-		view.GetResultClaimButton().Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
-			local text = _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.title")
-				.. "\n" .. self:SupportBuildManualReportText(report)
-			local finalLoot = _ManualRewardSummaryHandoffLogic.FinalEncounterSummary
-			if finalLoot ~= nil and finalLoot.runId == runId then
-				text ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.final_loot_prefix")
-					.. tostring(#(finalLoot.rows or {}))
-					.. _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.final_loot_suffix")
-			end
-		view.GetResultText().Text = text
-		view.SetScreen("RESULT")
-		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))
+		local summary = report ~= nil and report.summary or nil
+		self.PendingManualSettlement = { runId = runId, failed = summary ~= nil and summary.outcomeCode == "FAILED",
+			statusLine = summary ~= nil and (self:SupportManualReportCodeLabel(summary.outcomeCode)
+				.. " · " .. self:SupportManualReportCodeLabel(summary.exitCode)) or "" }
+		view.OnResultClaim()
+		log("DE-PH7 MANUAL_SETTLEMENT_AUTO_CLAIM runId=" .. tostring(runId))
 	end
 
 	@ExecSpace("ClientOnly")

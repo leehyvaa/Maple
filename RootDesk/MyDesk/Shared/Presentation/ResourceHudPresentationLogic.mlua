@@ -52,6 +52,18 @@ script ResourceHudPresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildGoldOnlyText(number gold)
+		-- Final expedition receipts display only the meso balance beside their coin icon.
+		return _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(math.floor(gold or 0))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGoldOnly(TextGUIRendererComponent textRenderer, number gold)
+		-- Updates the receipt's coin strip without energy or dimension-crystal text.
+		if isvalid(textRenderer) then textRenderer.Text = self:BuildGoldOnlyText(gold) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyAnimatedGold(TextGUIRendererComponent textRenderer, any displayGold, any energy, any wallet)
 		-- Applies animated gold while preserving current energy and crystal values.
 		if not isvalid(textRenderer) then

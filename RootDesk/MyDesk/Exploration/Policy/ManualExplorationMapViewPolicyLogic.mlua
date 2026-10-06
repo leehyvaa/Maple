@@ -300,10 +300,12 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local portUnit = isTickPort and _PresentationCopyCatalogLogic:Text("ui.manual.038") or _PresentationCopyCatalogLogic:Text("ui.manual.172")
 		local headerSupplyText = tostring(party.supply or 0) .. "/" .. tostring(party.maxSupply or 0)
 		local headerMobilityText = tostring(party.mobility or 0)
-		local headerClosureText = tostring(remainingClosure) .. closureUnit
+		-- Tick counters use authored clock sprites; preserve the legacy action-unit fallback.
+		local headerClosureText = tostring(remainingClosure) .. (isTickClock and "" or closureUnit)
 		local headerPortText = portRemaining == 0
 			and _PresentationCopyCatalogLogic:Text("ui.manual.171")
-			or (_PresentationCopyCatalogLogic:Text("ui.manual.170") .. tostring(portRemaining) .. portUnit)
+			or (_PresentationCopyCatalogLogic:Text("ui.manual.170") .. (isTickPort and "\n" or "")
+				.. tostring(portRemaining) .. (isTickPort and "" or portUnit))
 		local headerStatusVisible = not (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
 
 		local status = tostring(party.nodeId) .. _PresentationCopyCatalogLogic:Text("ui.manual.173") .. tostring(manual.turn) .. _PresentationCopyCatalogLogic:Text("ui.manual.174")
@@ -356,7 +358,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local invader = environment.dimensionalInvader
 		if invader ~= nil and invader.active == true and invader.defeated ~= true and invader.nodeId == nodeId then
 			return { visible = true, hpPercent = invader.hpPercent or 0, defeated = false,
-				engaged = invader.engaged == true, tier = "DIMENSIONAL" }
+				engaged = invader.engaged == true, tier = "DIMENSIONAL", monsterId = invader.monsterId or "" }
 		end
 		if _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId) then return invisible end
 		local isBossNode = graph.bossNodeId ~= nil and graph.bossNodeId ~= "" and graph.bossNodeId == nodeId
@@ -377,7 +379,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if isHiddenNode and health.awakened ~= true and health.defeated ~= true then return invisible end
 		return { visible = true, hpPercent = math.max(0, math.min(100, health.hpPercent or 0)),
 			defeated = health.defeated == true, engaged = health.engaged == true and health.defeated ~= true,
-			tier = isHiddenNode and "HIDDEN" or "MAIN" }
+			tier = isHiddenNode and "HIDDEN" or "MAIN", monsterId = health.monsterId or "" }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -414,6 +416,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					and manual.environment.hiddenBossHealth.summonNodeId == nodeId
 					and (manual.environment.hiddenBossHealth.spawnFlashTick or 0) or 0,
 				bossVisible = bossVisible, bossTier = bossHealth.tier,
+				bossMonsterId = bossVisible and (bossHealth.monsterId or "") or "",
 				bossEngaged = bossVisible and bossHealth.engaged == true,
 				bossHpPercent = bossHealth.hpPercent, bossDefeated = bossHealth.defeated,
 				bossHpText = bossVisible and (tostring(bossHealth.hpPercent) .. "%") or "" })
@@ -618,7 +621,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildNodeFunctionChoice(table playerParty)
 		-- Builds the yes/no node-function choice popup DTO from the server-projected party state.
-		local dto = { visible = false, titleVisible = false, title = "", body = "", kind = "" }
+		local dto = { visible = false, titleVisible = false, title = "", body = "", kind = "", singleConfirm = false }
 		if playerParty == nil then return dto end
 		if playerParty.deferredNodeFunction ~= true
 			or playerParty.deferredNodeReason ~= "NODE_FUNCTION_CHOICE"
@@ -633,7 +636,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		dto.titleVisible = false
 		dto.title = ""
 		if dto.kind == "MONSTER" then
-			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_monster")
+			dto.singleConfirm = playerParty.nodeFunctionAmbush == true
+			dto.body = _PresentationCopyCatalogLogic:Text(dto.singleConfirm and "ui.manual.monster_ambush"
+				or "ui.manual.node_function_choice_monster")
 		elseif dto.kind == "FARMING" then
 			if functionStatus ~= nil and functionStatus.siteKind == "SEALED_CHEST" then
 				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_ruins")

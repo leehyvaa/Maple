@@ -27,7 +27,7 @@ function authorInfoTooltip(b, path) {
   }
   // Existing entities keep their order when upserted; put the new frame behind the art.
   b.patch(path+'/IconFrame',{display_order:1});b.patch(path+'/Icon',{display_order:2});
-  return b;
+  return standardizeInfoTooltip(b, path);
 }
 
 // One hover target holding a skill icon and the "?" mark of a random skill. A Button (not a touch
@@ -48,4 +48,24 @@ function authorSkillSlot(b, path, pos, size) {
   return b;
 }
 
-module.exports = { authorInfoTooltip, authorSkillSlot, TOOLTIP_SKIN, ICON_PLACEHOLDER };
+// Patch the shared visual contract without replacing input components, bindings or root position.
+function standardizeInfoTooltip(b, path) {
+  const S='MOD.Core.SpriteGUIRendererComponent', T='MOD.Core.TextGUIRendererComponent';
+  b.patchComponent(path,S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:1,Color:{r:.97,g:.95,b:.90,a:1},
+    Outline:true,OutlineColor:{r:.58,g:.62,b:.68,a:1},OutlineWidth:1});
+  b.patchComponent(path+'/IconFrame',S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:1,Color:{r:170/255,g:167/255,b:149/255,a:1},RaycastTarget:false});
+  b.patchComponent(path+'/IconFrame/Inset',S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:1,Color:{r:36/255,g:39/255,b:48/255,a:1},RaycastTarget:false});
+  b.patchComponent(path+'/Icon',S,{Type:0,Color:{r:1,g:1,b:1,a:1},PreserveSprite:0,LocalPosition:{x:0,y:0},LocalScale:{x:1,y:1},RaycastTarget:false});
+  b.patchComponent(path+'/Divider',S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:0,Color:{r:106/255,g:111/255,b:124/255,a:1},RaycastTarget:false});
+  for (const [name,y,h,size,color] of [['Title',12,38,28,'#20334F'],['Grade',50,27,22,'#38475D'],['Level',77,27,22,'#38475D'],['Description',124,80,26,'#202B3B']]) {
+    const rgb=color.match(/[a-f0-9]{2}/gi).map(v=>parseInt(v,16)/255);
+    b.patch(path+'/'+name,{anchor:'top-left',pivot:[0,1],pos:[name==='Description'?16:100,-y],rect_size:[name==='Description'?388:306,h]});
+    b.patchComponent(path+'/'+name,T,{Font:'Maple',FontSize:size,FontColor:{r:rgb[0],g:rgb[1],b:rgb[2],a:1},
+      HorizontalAlignment:1,VerticalAlignment:name==='Description'?256:512,FontStyle:name==='Title'?1:0,
+      BestFit:name==='Title',MinSize:24,MaxSize:28,Overflow:0,AllowAutomaticTranslation:false,
+      IsRichText:true,SizeFit:false,Padding:{left:0,right:0,top:0,bottom:0},OutlineWidth:0,Underlay:false});
+    b.patchComponent(path+'/'+name,S,{RaycastTarget:false});
+  }
+  return b;
+}
+module.exports = { authorInfoTooltip, standardizeInfoTooltip, authorSkillSlot, TOOLTIP_SKIN, ICON_PLACEHOLDER };

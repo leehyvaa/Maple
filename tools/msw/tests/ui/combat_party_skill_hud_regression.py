@@ -15,7 +15,10 @@ class PartySkillHud(unittest.TestCase):
     def setUp(self):
         status_icons.StatusIcons.setUp(self)
         install_native_localization(self.h)
-        self.h.load_class('MonsterInfoTooltipPresenterLogic', only={'PaintCooldown'})
+        self.h.load_class('SkillDescriptionPresenterLogic', only={'Num', 'Fill', 'ColorizeName'})
+        self.h.load_class('ItemGradePresentationLogic', only={'GradeColorHex'})
+        self.h.load_class('MonsterInfoTooltipPresenterLogic', only={'PaintCooldown', 'ShowSkillEntry',
+            'ShowSkill', 'BaseSkillDescription', 'GradeLine', 'SkillIconRuid'})
         self.h.load_class('PartyStatusHudSinkLogic', only={'MapReplayUnit'})
         self.lua = self.h.lua
         self.lua.execute('''
@@ -35,6 +38,10 @@ class PartySkillHud(unittest.TestCase):
             function p:CanInspect() return self.Active end
             _ExpeditionPresentationUILogic={PlayClick=function() end}
             _CombatReplayDirectorLogic={Speed=1,CursorTick=0}
+            p:Install({GetReplaySpeed=function() return _CombatReplayDirectorLogic.Speed end,
+                SetReplaySpeed=function(v) _CombatReplayDirectorLogic.Speed=v end,
+                GetReplayCursor=function() return _CombatReplayDirectorLogic.CursorTick end,
+                GetStartPending=function() return false end,GetOutroStarted=function() return false end})
             _ExpeditionPresentationRuleCatalogLogic={IsReplaySpeedSupported=function() return true end}
             reduced=false
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced end}
@@ -42,6 +49,9 @@ class PartySkillHud(unittest.TestCase):
             _AvatarAppearanceUILogic={Apply=function(_,avatar,appearance) table.insert(applied,appearance) end}
             _AvatarMotionPresenterLogic={PlayBodyActionState=function() end}
             _SkillSourceCatalogLogic={GetFirstJobPresentation=function() return nil end}
+            _PresentationAssetCatalogLogic.GetSkillVisual=function(_,id)
+                return skillRows[id] or stageRows[id]
+            end
             _MonsterInfoTooltipPresenterLogic.Apply=function(_,panel,icon,name,kind,state,body)
                 tooltip={panel=panel,icon=icon,name=name,kind=kind,state=state,body=body}
             end
@@ -129,13 +139,15 @@ class PartySkillHud(unittest.TestCase):
             actor=party('C01',{{skillId=activeId,readyTick=100,durationTicks=100}})
             local slot=skillSlot(1)
             slot.events.enter({})
-            assert(hudTooltip.Enable and tooltip.panel==hudTooltip and tooltip.name==skillRows[activeId].name)
+            assert(hudTooltip.Enable and tooltip.panel==hudTooltip and tooltip.name:find(skillRows[activeId].name,1,true))
             assert(not nodes['/Tooltip'].Enable,'board tooltip would be drawn under the HUD cards')
-            assert(tooltip.body==skillRows[activeId].description and tooltip.state:find('5'))
-            assert(tooltip.kind:find('5s'),'actual total cooldown appears with skill kind')
+            assert(tooltip.body:find(skillRows[activeId].description,1,true),'full effect remains in the shared card')
+            assert(tooltip.kind:find('등급'),'grade owns the first metadata row')
+            assert(tooltip.state==_PresentationCopyCatalogLogic:Text('ui.monster_info.kind_active'),'kind owns the second metadata row')
+            assert(tooltip.body:find('5s',1,true),'actual cooldown and readiness remain below the standard description')
             slot.events.exit({});assert(not hudTooltip.Enable)
             slot.events.up({TouchId=1});assert(hudTooltip.Enable)
-            actor.dead=true;p:Refresh();assert(tooltip.state=='사망')
+            actor.dead=true;p:Refresh();assert(tooltip.body:find('사망',1,true))
             actor.dead=false
             p:Apply({type='INSPECTION',tick=0,unitId='C01',inspection={skills={},effects={}}})
             assert(not slot.Enable and not hudTooltip.Enable)
@@ -154,17 +166,22 @@ class PartySkillHud(unittest.TestCase):
             assert(not hudTooltip.Enable and #p.PartyOrder==0 and not nodes[''].Enable)
         ''')
 
-    def test_selected_enemy_temporarily_owns_right_panel_then_restores_boss(self):
+    def test_enemy_panel_opens_only_on_selection_and_close_never_restores_boss(self):
         self.lua.execute('''
             nodes['/Boss']=entity();nodes['/Selected']=entity();nodes['/Selected/Action']=entity()
             function p:Panel(name,id) nodes['/'..name].Enable=self.Records[id]~=nil end
             p:Begin({})
             enemy('boss',true);enemy('monster',false)
-            assert(nodes['/Boss'].Enable and not nodes['/Selected'].Enable)
+            assert(not nodes['/Boss'].Enable and not nodes['/Selected'].Enable)
+            p:Select('boss')
+            assert(nodes['/Selected'].Enable and not nodes['/Boss'].Enable)
             p:Select('monster')
             assert(p.BossId=='boss' and nodes['/Selected'].Enable and not nodes['/Boss'].Enable)
             nodes['/Selected/Action'].events.click({})
-            assert(p.SelectedId=='' and nodes['/Boss'].Enable and not nodes['/Selected'].Enable)
+            assert(p.SelectedId=='' and not nodes['/Boss'].Enable and not nodes['/Selected'].Enable)
+            p:Refresh();assert(not nodes['/Boss'].Enable and not nodes['/Selected'].Enable)
+            p:Select('boss');p:Begin({})
+            assert(p.SelectedId=='' and not nodes['/Boss'].Enable and not nodes['/Selected'].Enable)
         ''')
 
     def test_cast_cards_mirror_by_team_dedupe_and_skip_passives(self):

@@ -33,6 +33,7 @@ SELECTIONS = {
     "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
     "ManualExplorationProjectionPolicyLogic": {"ProjectClientCombatDefeat"},
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
+    "RewardSummaryUILogic": {"IsPendingSettlement"},
     "ExpeditionPresentationViewRegistryLogic": {"Install", "GetContext"},
     "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},
     "ManualRewardSummaryHandoffLogic": {"StageFinalSettlement"},
@@ -51,6 +52,11 @@ _PersistenceRuntimePolicyCatalogLogic.GetRequestRateLimitSpec=function(_,name)
  assert(name=='RequestClaimResult');return claimRate
 end
 _PersistenceRuntimePolicyCatalogLogic.GetInteger=function(_,key) return policyNumber(key) end
+_PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function()
+ return {maxAttempts=policyNumber('CLIENT_LOAD_POLL_MAX_ATTEMPTS'),
+  delayMs=policyNumber('CLIENT_LOAD_POLL_DELAY_MS'),millisecondsPerSecond=1000}
+end
+_ManualExplorationPresentationCatalogLogic={GetNumber=function()return 10 end}
 _GameRequestBridgeSupportLogic._T={}
 _ResourceEconomyCatalogLogic={GetSettlementNumber=function(_,key)
  assert(key=='SETTLEMENT_GUARD_LIMIT');return 64 end,
@@ -183,7 +189,7 @@ function sendClaim(reuseId)
  view:OnResultClaim()
  _GameRequestBridgeExplorationLogic.RequestClaimResult=request
  assert(args and view.uiState=='SUBMITTING')
- if reuseId then args[4]=reuseId end
+  if reuseId then args[4]=reuseId;view.ClaimRequestId=reuseId end
  table.insert(requestFrames,{runId=args[2],version=args[3],requestId=args[4]})
  DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+10000
  senderUserId='claim-user';local before=#responses

@@ -210,6 +210,8 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	property string PresentationMode = "IMMEDIATE_REWARD"
+	property string PendingSettlementPayload = ""
+	property string PendingSettlementRunId = ""
 	property table SettlementPayload = nil
 	property table RowEntityByResourceId = nil
 	property table RowEntityByIndex = nil
@@ -332,6 +334,7 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		if self.CurrentSummary == nil then return end
+		self.SubtitleText.FontColor = Color(0.28, 0.38, 0.52, 1)
 		local plunder = self.CurrentSummary.sourceKind == "RIVAL"
 		local isBoss = self.CurrentSummary.sourceKind == "BOSS"
 		self.TitleText.Text = plunder and _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.title")
@@ -371,6 +374,50 @@ script RewardSummaryUILogic extends Logic
 		local returnPayload = _HttpService:JSONEncode(self.CurrentSummary)
 		_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", _HttpService:JSONEncode({
 			returnAction = "OPEN_REWARD_SUMMARY", returnPayload = returnPayload }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OpenPendingSettlement(string payloadJson)
+		-- The modern receipt owns the wait; no provisional loot or acquisition effects are displayed.
+		local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "") end)
+		if not ok or type(payload) ~= "table" or (payload.runId or "") == "" or type(payload.version) ~= "number"
+			or payload.version < 1 or payload.version ~= math.floor(payload.version) or not self:HasValidBindings() then return false end
+		self:ResetSession()
+		self.PendingSettlementPayload = payloadJson
+		self.PendingSettlementRunId = payload.runId
+		self.PresentationMode = "SETTLEMENT_PENDING"
+		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
+		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
+		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
+		self.ScreenRoot.Enable = true
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.022")
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.013")
+		self.SubtitleText.FontColor = Color(0.28, 0.38, 0.52, 1)
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.013")
+		self.EmptyText.Entity.Enable = true
+		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.013")
+		self.ConfirmButton.Enable = false
+		log("DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPendingSettlement(string runId)
+		-- Request replies may update only the modern wait/retry surface of this run.
+		return (self.PresentationMode == "SETTLEMENT_PENDING" or self.PresentationMode == "SETTLEMENT_RETRY")
+			and self.PendingSettlementRunId == runId and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSettlementFailure(string runId, string code)
+		-- Keep the same receipt screen usable after a rejected claim; retry repeats the existing route.
+		if not self:IsPendingSettlement(runId) then return end
+		self.PresentationMode = "SETTLEMENT_RETRY"
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.025") .. "\n" .. (code or "")
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
+		self.ConfirmButton.Enable = true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -460,11 +507,16 @@ script RewardSummaryUILogic extends Logic
 			self.SettlementHudProxy.Enable = true
 		end
 		if isvalid(self.SettlementHudGoldText) then
-			_ResourceHudPresentationLogic:ApplyAnimatedGold(self.SettlementHudGoldText, prevGold, payload.energy, payload.wallet)
+			_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText, prevGold)
 		end
 
-			self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_title")
-			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_subtitle")
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_title")
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_subtitle")
+		if (payload.statusLine or "") ~= "" then self.SubtitleText.Text = payload.statusLine end
+		self.SubtitleText.FontColor = payload.failed == true and Color(0.78, 0.12, 0.12, 1)
+			or Color(0.28, 0.38, 0.52, 1)
+		if payload.failed == true then self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.022") end
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_no_extra")
 		self:RenderSettlementTotals()
 		self.SettlementMesoAmount.Text = "0"
 		self.SettlementBreakdown.Entity.Enable = true
@@ -600,7 +652,7 @@ script RewardSummaryUILogic extends Logic
 		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementHudGoldText,
 			payload.previousGold or 0, payload.newGold or payload.previousGold or 0, 0.25,
 			{ formatter = function(value)
-				return _ResourceHudPresentationLogic:BuildText(value, payload.energy, payload.wallet, false)
+				return _ResourceHudPresentationLogic:BuildGoldOnlyText(value)
 			end, onCompleted = function()
 				if self:IsCurrentSettlement(generation) then self:CompleteFinalSettlementPresentation() end
 			end })
@@ -647,8 +699,8 @@ script RewardSummaryUILogic extends Logic
 		self:RemoveConvertedRows()
 		self:RenderSettlementTotals()
 		local payload = self.SettlementPayload or {}
-		_ResourceHudPresentationLogic:ApplyAnimatedGold(self.SettlementHudGoldText,
-			payload.newGold or payload.previousGold or 0, payload.energy, payload.wallet)
+		_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText,
+			payload.newGold or payload.previousGold or 0)
 		self.AccumulatedConvertedMeso = ((payload.cargo or {}).manaSettlement or {}).totalMeso or 0
 		self.ConfirmButton.Enable = true
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
@@ -689,6 +741,13 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- First input settles the animation; a later input closes the readable final receipt.
+		if self.PresentationMode == "SETTLEMENT_PENDING" then return end
+		if self.PresentationMode == "SETTLEMENT_RETRY" then
+			self.ConfirmButton.Enable = false
+			self.PresentationMode = "SETTLEMENT_PENDING"
+			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", self.PendingSettlementPayload)
+			return
+		end
 		if self.SettlementSequenceRunning then self:CompleteFinalSettlementPresentation() return end
 		if self.CurrentSummary == nil or self.ConfirmDebounceRemaining > 0 then return end
 		if self.Confirming then
@@ -741,6 +800,8 @@ script RewardSummaryUILogic extends Logic
 		self.CurrentSummary = nil
 		self.SettlementPayload = nil
 		self.OnSettlementCompleted = nil
+		self.PendingSettlementPayload = ""
+		self.PendingSettlementRunId = ""
 		self.PresentationMode = "IMMEDIATE_REWARD"
 		self.ConfirmDebounceRemaining = 0
 		self.Confirming = false

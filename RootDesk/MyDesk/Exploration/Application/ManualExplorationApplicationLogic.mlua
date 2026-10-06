@@ -70,11 +70,15 @@ script ManualExplorationApplicationLogic extends Logic
 		if core:GetOrCreatePublicOwnerId() == "" then
 			return self:Failure("SAVE_FAILED", "", expectedVersion)
 		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local participants = {
 			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+		}
+		if not _GameplayFactOutboxLogic:EnlistExplorationAttempt(owner, participants, rewardMode) then
+			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Failure(unitOfWork.code, "", expectedVersion)
 		end
@@ -131,6 +135,13 @@ script ManualExplorationApplicationLogic extends Logic
 			if not result.ok then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			elseif result.mutated or lockRepair.changed then
+				if result.mutated == true and result.duplicate ~= true
+					and not _GameplayFactOutboxLogic:StageExplorationAttempt(unitOfWork,
+						result.run ~= nil and result.run.runId or "", squadId, rewardMode, "MANUAL") then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					if ephemeral ~= nil then runState:DiscardEphemeralRuntimeDraft(ephemeral.runId, ephemeral.token) end
+					return self:Failure("FACT_STAGE_FAILED", "", expectedVersion)
+				end
 			if result.ok and result.duplicate ~= true then
 				local startedRun = result.run
 				unitOfWork.analyticsEvents = { {
@@ -148,7 +159,8 @@ script ManualExplorationApplicationLogic extends Logic
 				-- free reward); the run lock is re-derived from the header (ReconcileRunLocks).
 				local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false,
 					deferKeys = { _PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.CharactersKey,
-						_PersistenceDomainRegistryLogic.ResourcesKey } })
+						_PersistenceDomainRegistryLogic.ResourcesKey, _PersistenceDomainRegistryLogic.GameplayFactOutboxKey,
+						_PersistenceDomainRegistryLogic.QuestProgressKey, _PersistenceDomainRegistryLogic.AchievementProgressKey } })
 				if not committed.ok then
 					if ephemeral ~= nil then runState:DiscardEphemeralRuntimeDraft(ephemeral.runId, ephemeral.token) end
 					result.ok = false

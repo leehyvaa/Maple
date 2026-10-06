@@ -29,6 +29,8 @@ class RewardSettlementRegression(unittest.TestCase):
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
+            -- Native Color constructor port; production code owns the status color choice.
+            function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             Vector3=setmetatable({one={x=1,y=1,z=1}},{__call=function(_,x,y,z) return {x=x,y=y,z=z} end})
             function entity()
                 local e={Enable=true,UITransformComponent={anchoredPosition=Vector2(0,0)},CanvasGroupComponent={},children={}}
@@ -53,7 +55,8 @@ class RewardSettlementRegression(unittest.TestCase):
                 table.insert(callbacks,onDone);_TimerService:SetTimerOnce(onDone,opts.durationSeconds+(count-1)*opts.staggerSeconds)
             end}
             _UIMotionSequenceSupportLogic={FormatInteger=function(_,v) return tostring(v) end}
-            _ResourceHudPresentationLogic={BuildText=function(_,v) return tostring(v) end,ApplyAnimatedGold=function(_,label,v) label.Text=tostring(v) end}
+            _ResourceHudPresentationLogic={BuildText=function(_,v) return tostring(v) end,ApplyAnimatedGold=function(_,label,v) label.Text=tostring(v) end,
+                BuildGoldOnlyText=function(_,v)return tostring(v)end,ApplyGoldOnly=function(_,label,v)label.Text=tostring(v)end}
             _UIMotionOverlayPresenterLogic={PlayReward=function() rewardSounds=rewardSounds+1 end}
             _UIPresentationMotionLogic={Play=function() end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced==true end}

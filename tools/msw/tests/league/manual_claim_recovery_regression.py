@@ -373,7 +373,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     local retry=_ExplorationSettlementServiceLogic:ClaimManual(
                         owner,'private-owner','run-league',7,retry_action)
                     assert(retry.ok and retry.duplicate,'completed claim did not accept stale-version retry')
-                    assert(retry.cargo==nil,'do not replay public cargo to fix internal League scoring')
+                    assert(retry.cargo.gold==normal.cargo.gold,'retry omitted the already credited public receipt')
                     assertPublicClaim(retry)
                     local actual=scoreClaim(retry,retry_action)
                     assertSameScore(expected,actual)

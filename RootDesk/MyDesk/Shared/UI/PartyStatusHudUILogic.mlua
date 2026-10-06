@@ -98,6 +98,7 @@ script PartyStatusHudUILogic extends Logic
 		-- Release lifetime sink closures before the world session tears down so the
 		-- presentation port cannot retain this ending UI facade.
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
+		_LowHealthVignettePresenterLogic:Clear("END_PLAY")
 		_PartyStatusHudPresenterLogic:ClearMapHpPresentation()
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
@@ -121,6 +122,8 @@ script PartyStatusHudUILogic extends Logic
 		end
 		-- Combat replay owns the strip; map SupportRender must not reclaim Owner mid-battle or HP cues stop.
 		if self.Owner == "MANUAL_REPLAY" then
+			-- Supply snapshots may still arrive during combat; preserve replay HP ownership.
+			_LowHealthVignettePresenterLogic:ReportSupply(party.supply or 100)
 			return
 		end
 		if self.Owner ~= "MANUAL_MAP" or self._T.ObserverPartyId ~= (party.partyId or "") then
@@ -130,6 +133,7 @@ script PartyStatusHudUILogic extends Logic
 		self.Owner = "MANUAL_MAP"
 		self._T.ObserverPartyId = party.partyId or ""
 		self._T.LastManualParty = party
+		_LowHealthVignettePresenterLogic:ReportSupply(party.supply or 100)
 		if self._T.EventLayout == true then self:ApplyEventLayout() else self:ApplyExplorationLayout(true) end
 		-- Runtime rendering follows sibling order; GroupOrder alone only changes group metadata.
 		local mapGroup = _EntityService:GetEntityByPath("/ui/ManualExplorationUI")

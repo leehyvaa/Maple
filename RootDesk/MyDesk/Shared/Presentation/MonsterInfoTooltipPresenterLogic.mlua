@@ -166,6 +166,41 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowSkillEntry(Entity tooltip, table entry, string note)
+		-- Every skill icon uses the same header and effect card; screen-specific facts follow the effect.
+		if not isvalid(tooltip) then return end
+		if entry == nil then self:Hide(tooltip) return end
+		local skillId = entry.skillId or ""
+		if entry.locked == true or skillId == "" then
+			local name = entry.locked == true and _PresentationCopyCatalogLogic:Text("ui.maintenance.skill.locked") or (entry.name or "")
+			self:Apply(tooltip, "", name, "", "", entry.detail or "")
+			self:Show(tooltip)
+			return
+		end
+		if _MonsterSkillCatalogLogic:Get(skillId) ~= nil then
+			self:ShowSkill(tooltip, skillId, note)
+			return
+		end
+		local level = math.max(1, math.floor(tonumber(entry.level) or 1))
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		local stageId = unique ~= nil and unique.stageSkillId or skillId
+		if unique ~= nil then level = tonumber(unique.stage) or level end
+		local grades = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
+		local grade = unique ~= nil and grades[math.max(1, math.min(5, level))] or entry.grade or "COMMON"
+		if grade == "" then grade = "COMMON" end
+		local kind = unique ~= nil and unique.activationMode or entry.kind or "ACTIVE"
+		local rule = entry.rule or { skillId = stageId }
+		local body = _SkillDescriptionPresenterLogic:BuildDescription(rule, level)
+		if unique == nil and (entry.detail or "") ~= "" then body = entry.detail end
+		if (note or "") ~= "" then body = body .. "\n\n" .. note end
+		local name = unique ~= nil and unique.name or entry.name
+		if (name or "") == "" then name = _PresentationAssetCatalogLogic:GetSkillDisplayName(stageId) end
+		self:Apply(tooltip, self:SkillIconRuid(stageId), name, self:GradeLine(grade),
+			_PresentationCopyCatalogLogic:Text(kind == "PASSIVE" and "ui.monster_info.kind_passive" or "ui.monster_info.kind_active"), body)
+		self:Show(tooltip)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowSkill(Entity tooltip, string skillId, string note)
 		-- Monster skill: grade, active/passive line and the reference description, plus an optional note.
 		local rule = _MonsterSkillCatalogLogic:Get(skillId or "")
