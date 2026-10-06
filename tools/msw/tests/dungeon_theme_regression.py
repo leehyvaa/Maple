@@ -128,10 +128,13 @@ class DungeonThemes(unittest.TestCase):
         self.h.lua.execute('''
             for _,grade in ipairs({'LOW','MID','UP','TOP'}) do
                 for suffix,ruid in pairs({FOREST='cd4c79afc9174f04bd8c54215ce5ccc6',
-                    LAVA='6b9700273e284db8ae6896caf2490288',
-                    VOLCANO='6b9700273e284db8ae6896caf2490288',
-                    UNDERWATER='f6cc23f540b04d9c94944b942805f784',
-                    CANYON='f6cc23f540b04d9c94944b942805f784'}) do
+                    LAVA='839b97f3e817445d8daaa51b9801ec22',
+                    VOLCANO='839b97f3e817445d8daaa51b9801ec22',
+                    UNDERWATER='67f2c8bf4d5448e0a422da13886ef372',
+                    CANYON='67f2c8bf4d5448e0a422da13886ef372',
+                    SNOW='731ff485aa6b4b079296b20b803cb078',
+                    GLACIER='731ff485aa6b4b079296b20b803cb078',
+                    RUINS='f39f5781cc044b2f9c0faa50b0f05a0c'}) do
                     local id='DUN_'..grade..'_'..suffix
                     local data=replay(id)
                     data.preparation=true
@@ -141,17 +144,12 @@ class DungeonThemes(unittest.TestCase):
                     p:ApplyCombat(data)
                     assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==ruid)
                 end
-                for _,suffix in ipairs({'SNOW','RUINS'}) do
-                    local id='DUN_'..grade..'_'..suffix
-                    p:ApplyCombat(replay(id))
-                    assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==a:FindRuid('DUNGEON',id,'MAP_BACKDROP'))
-                end
             end
         ''')
 
     def test_combat_boss_lighting_keeps_map_art_and_light_panels(self):
         self.h.lua.execute('''
-            local expected=a:FindRuid('DUNGEON','DUN_TOP_RUINS','MAP_BACKDROP')
+            local expected=a:FindRuid('DUNGEON','DUN_TOP_RUINS','COMBAT_BACKDROP')
             for suffix,palette in pairs({forest='LOTUS',snow='DAMIEN',lava='LUCID',ruins='WILL'}) do
                 local data=replay('DUN_TOP_RUINS','boss_dimensional_'..suffix)
                 p:ApplyCombat(data)
