@@ -1,0 +1,137 @@
+"""Manual/auto result handoffs use production league routes, views and animator.
+
+Native UI, timer, network and catalog boundaries are explicit host ports.
+This harness does not replace Maker compilation or an in-game playtest.
+"""
+import unittest
+import manual_settlement_route_regression as manual_routes
+from mlua_test_harness import ROOT, method_bodies
+
+
+class LeagueResultFlowRegression(unittest.TestCase):
+    def setUp(self):
+        manual_routes.ManualSettlementRoute.setUp(self)
+        for name in ('LeagueSettlementFlowLogic', 'LeagueMatchSettlementUILogic',
+                     'LeagueStandingsTransitionUILogic', 'LeagueStandingsTransitionAnimatorLogic',
+                     'UIScreenRouteLogic', 'AutoExplorationUILogic'):
+            self.h.load_class(name)
+        source = (ROOT / 'RootDesk/MyDesk/League/Presentation/LeagueSettlementFlowLogic.mlua').read_text(encoding='utf-8-sig')
+        source = source.replace('handler OnLeagueSettlementAckResult(', 'method void OnLeagueSettlementAckResult(')
+        _, _, body = next(row for row in method_bodies(source) if row[0] == 'OnLeagueSettlementAckResult')
+        self.lua.globals()._LeagueSettlementFlowLogic.OnLeagueSettlementAckResult = self.lua.eval(
+            'function(self,event)\n' + body + '\nend')
+        self.lua.execute(r'''
+            ui={}
+            function leagueEntity(path)
+                if ui[path] then return ui[path] end
+                local node=entity();ui[path]=node
+                node.Enable=false;node.ButtonComponent={Enable=true}
+                node.GetChildByName=function(_,name)return leagueEntity(path..'/'..name)end
+                node.ConnectEvent=function(_,event,callback)return callback end
+                node.DisconnectEvent=function()end
+                return node
+            end
+            _EntityService={GetEntityByPath=function(_,path)return leagueEntity(path)end}
+            _LeagueEmblemCatalogLogic={GetEmblemRuid=function()return ''end}
+            _LeagueZonePresentationLogic={BuildVerdict=function()return nil end,BuildRuleText=function()return ''end}
+            _ClientDisplaySettingsLogic={IsReducedMotion=function()return reducedMotion~=false end}
+            _UITransitionStatusLogic={IsIdle=function()return true end}
+            _UIMotionLogic={CountUp=function()end,CancelCountUp=function()end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)return .1 end,GetInteger=function()return 3 end}
+            _DungeonResultReportPresentationLogic={PruneRetiredFields=function()end}
+            _PresentationCopyCatalogLogic.ContentText=function(_,kind,key,fallback)return fallback or key end
+            flow=_LeagueSettlementFlowLogic;match=_LeagueMatchSettlementUILogic
+            standings=_LeagueStandingsTransitionUILogic;animator=_LeagueStandingsTransitionAnimatorLogic
+            auto=_AutoExplorationUILogic
+            local leagueRoutes={};_UIScreenRouteLogic:Register(leagueRoutes)
+            local oldNavigate=_UIScreenStateLogic.Navigate
+            _UIScreenStateLogic.OpenExclusive=function(_,screen)
+                table.insert(owners,screen);_UIScreenStateLogic.CurrentScreen=screen
+            end
+            _UIScreenStateLogic.Navigate=function(_,action,payload)
+                if action=='OPEN_LEAGUE_MATCH_SETTLEMENT' or action=='OPEN_LEAGUE_STANDINGS_TRANSITION' then
+                    table.insert(routes,action);leagueRoutes[action](payload)
+                else oldNavigate(_,action,payload) end
+            end
+            league={settlement={available=true,settlementId='league-result',tierId='BRONZE',phase='REGULAR',roundIndex=1,
+                playerEntries={{placement=1,score=11160,gainedPoints=3,isPlayer=true,displayName='Player'}},
+                playerSummary={placement=1,gainedPoints=3,score=11160,scoreBreakdown={base=1200,resource=9960,total=11160}},
+                rewardChest={available=true,picked=true},
+                standingsTransition={available=true,promoteDirectRank=2},
+                transitionRows={{beforeRank=6,afterRank=1,beforePoints=0,afterPoints=3,
+                    beforePerformance=0,afterPerformance=11160,gainedPoints=3,gainedPerformance=11160,
+                    rankDelta=5,isPlayer=true,displayName='Player'}}}}
+            function assertMatch()
+                assert(flow.ActiveFlow.settlementId=='league-result')
+                assert(_UIScreenStateLogic.CurrentScreen=='LEAGUE_MATCH_SETTLEMENT' and match.ScreenRoot.Enable)
+                assert(match.RowEntities[1]:GetChildByName('ScoreText').TextGUIRendererComponent.Text=='11160')
+                local total='/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/TotalValue'
+                assert(ui[total].TextGUIRendererComponent.Text=='11160')
+            end
+            function openStandings()
+                match:OnNextButtonClicked()
+                assert(_UIScreenStateLogic.CurrentScreen=='LEAGUE_STANDINGS_TRANSITION' and standings.ScreenRoot.Enable)
+                assert(animator.AnimState=='DONE')
+                local row=standings.RowEntities[1]
+                assert(row:GetChildByName('PerformanceText').TextGUIRendererComponent.Text=='11160')
+                assert(row:GetChildByName('PointsText').TextGUIRendererComponent.Text=='3P')
+            end
+            ackRequests={}
+            _UserService={LocalPlayer={GetComponent=function()return {}end}}
+            _GameRequestBridgeLeagueLogic={RequestAcknowledgeLeagueSettlement=function(_,bridge,id,action)
+                table.insert(ackRequests,{id=id,action=action})end}
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,json)
+                return _HttpService:JSONDecode(json)
+            end
+            function ack(ok)
+                flow:OnLeagueSettlementAckResult({Topic='REQUEST_RESULT',Action='AcknowledgeLeagueSettlement',
+                    PayloadJson=_HttpService:JSONEncode({ok=ok,code=ok and 'OK' or 'SAVE_FAILED',
+                        clientActionId=ackRequests[#ackRequests].action,payloadJson='{}'})})
+            end
+        ''')
+
+    def test_manual_receipt_continues_to_match_and_final_standings(self):
+        self.lua.execute(r'''
+            begin('SUCCESS','FORMAL_PORT')
+            s:SupportApplyExpeditionRequestEnvelope('default','ClaimResult',{ok=true,
+                clientActionId=requests[1].id,payloadJson=_HttpService:JSONEncode({
+                    cargo={gold=0,items={}},snapshot={gold=55,energy=0,wallet={}},league=league})})
+            assert(v.PresentationMode=='FINAL_SETTLEMENT')
+            v:Confirm();advance(.2);v:Confirm()
+            assertMatch();openStandings()
+            standings:OnActionButtonClicked();assert(#ackRequests==1)
+            ack(true);assert(flow.ActiveFlow==nil and growth==1)
+        ''')
+
+    def test_auto_report_continues_to_match_and_final_standings(self):
+        self.lua.execute(r'''
+            for _,key in ipairs({'ScreenRoot','DispatchPanel','WaitingPanel','CompletePanel','ReplayPanel'})do
+                auto[key]=leagueEntity('/auto/'..key)
+            end
+            for _,key in ipairs({'DispatchButton','RefreshButton','ClaimButton','CancelButton'})do
+                auto[key]={Enable=true,Entity=leagueEntity('/auto/'..key)}
+            end
+            auto.CompleteText={Text=''};auto.WaitingText={Text=''}
+            auto.DirectiveLabels={BOSS='Boss',default='Boss'};auto.ResultLabels={COMPLETE='Complete',default='Complete'}
+            auto:ShowSettlement(_HttpService:JSONEncode({league=league,job={jobId='job-A',state='SETTLEMENT',
+                dungeonId='forest',directive='BOSS',snapshot={squadId='squad-A'},
+                result={status='COMPLETE',traceCount=5,report={summary={outcomeCode='SUCCESS',resourceScore=9960}}}}}))
+            assert(auto.CompletePanel.Enable and auto.CompleteText.Text:find('9960',1,true))
+            auto:ReturnToSquad();assertMatch();openStandings()
+        ''')
+
+    def test_failed_ack_restores_confirm_and_retry_finishes_once(self):
+        self.lua.execute(r'''
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end))
+            assertMatch();openStandings()
+            standings:OnActionButtonClicked();assert(#ackRequests==1)
+            ack(false);assert(standings.ActionButtonEntity.ButtonComponent.Enable and flow.ActiveFlow~=nil)
+            standings:OnActionButtonClicked();assert(#ackRequests==2)
+            ack(true);assert(finished==1 and flow.ActiveFlow==nil)
+            ack(true);assert(finished==1)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
