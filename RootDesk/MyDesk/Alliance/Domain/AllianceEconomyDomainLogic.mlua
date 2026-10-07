@@ -6,7 +6,6 @@ script AllianceEconomyDomainLogic extends Logic
 		-- This pure aggregate boundary is invoked only after the application layer durably debits the wallet.
 		-- Keep the established signature so Maker metadata remains compatible while the fingerprint
 		-- still binds the member and authoritative amount.
-		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		local fingerprint = "DONATE|" .. tostring(alliance.allianceId) .. "|" .. memberId .. "|" .. tostring(amount)
 		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
 		if operationState == "DUPLICATE" then
@@ -36,12 +35,7 @@ script AllianceEconomyDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table PurchaseShop(table alliance, string memberId, string itemId, integer ignoredClientCost, string operationId)
 		-- Reserves contribution once, retaining the exact server grant for crash-safe redelivery.
-		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
-		local definition = self:GetShopDefinition(itemId)
-		if definition == nil or definition.ok ~= true then
-			return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" }
-		end
-		local fingerprint = "SHOP|" .. memberId .. "|" .. definition.itemId
+		local fingerprint = "SHOP|" .. memberId .. "|" .. itemId
 		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
 		if operationState == "CONFLICT" then
 			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
@@ -63,8 +57,18 @@ script AllianceEconomyDomainLogic extends Logic
 			if existing.status == "CANCELLED" then
 				return { ok = false, code = "ALLIANCE_SHOP_OPERATION_CANCELLED" }
 			end
+			local status = existing.status
+			if status == nil then status = "RESERVED" end
+			if status ~= "RESERVED" and status ~= "DELIVERED" then
+				return { ok = false, code = "ALLIANCE_SHOP_STATE_INVALID" }
+			end
 			return { ok = true, duplicate = true, itemId = existing.itemId, grant = existing.grant,
-				shopFingerprint = existing.grantFingerprint, deliveryStatus = existing.status or "RESERVED" }
+				shopFingerprint = existing.grantFingerprint, deliveryStatus = status }
+		end
+		-- Catalogue availability governs new purchases; frozen claims survive sale/definition changes.
+		local definition = self:GetShopDefinition(itemId)
+		if definition == nil or definition.ok ~= true then
+			return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" }
 		end
 		if alliance.members[memberId] == nil then
 			return { ok = false, code = "MEMBER_NOT_FOUND" }

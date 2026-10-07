@@ -118,16 +118,22 @@ script AllianceOwnershipDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table TransferOwnership(table alliance, string currentOwnerId, string targetMemberId, integer nowUtcMs, string operationId)
-		-- Explicitly transfers alliance leadership from current owner to a designated alliance member.
+		-- Preserves the private-member facade; public requests bind their original public ID before resolution.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local targetMember = alliance.members[targetMemberId]
+		local publicId = targetMember ~= nil and targetMember.publicId or ""
+		return self:TransferOwnershipByPublicId(alliance, currentOwnerId, publicId, nowUtcMs, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TransferOwnershipByPublicId(table alliance, string currentOwnerId, string targetMemberPublicId, integer nowUtcMs, string operationId)
+		-- Checks the immutable request fingerprint before resolving a target that may have left after completion.
+		local fingerprint = "TRANSFER_OWNER|" .. tostring(alliance.allianceId) .. "|" .. tostring(currentOwnerId) .. "|" .. tostring(targetMemberPublicId)
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
 		self:EnsureSuccessionState(alliance, nowUtcMs)
 		if alliance.status == "DISSOLVED" then
 			return { ok = false, code = "ALLIANCE_DISSOLVED" }
 		end
-		local targetMember = alliance.members[targetMemberId]
-		local targetPublicId = targetMember ~= nil and targetMember.publicId or ""
-		local fingerprint = "TRANSFER_OWNER|" .. tostring(alliance.allianceId) .. "|" .. tostring(currentOwnerId) .. "|" .. tostring(targetPublicId)
-		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
 		if operationState == "DUPLICATE" then
 			return { ok = true, duplicate = true, ownershipChanged = false, previousOwnerPublicId = "", newOwnerPublicId = "" }
 		end
@@ -138,6 +144,8 @@ script AllianceOwnershipDomainLogic extends Logic
 			return { ok = false, code = "OPERATION_INVALID" }
 		end
 
+		local targetMemberId = self:ResolveMemberIdByPublicId(alliance, targetMemberPublicId)
+		local targetMember = alliance.members[targetMemberId]
 		local currentOwner = alliance.members[currentOwnerId]
 		if currentOwner == nil or alliance.ownerId ~= currentOwnerId or currentOwner.role ~= "OWNER" then
 			return { ok = false, code = "NOT_ALLIANCE_OWNER" }

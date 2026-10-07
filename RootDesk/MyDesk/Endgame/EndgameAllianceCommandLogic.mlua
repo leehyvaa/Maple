@@ -13,7 +13,9 @@ script EndgameAllianceCommandLogic extends Logic
 		local safe = {
 			ok = result.ok, code = result.code or "OK", duplicate = result.duplicate == true,
 			retryable = result.retryable == true, durable = result.durable == true,
-			reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
+			reward = result.reward, score = result.score,
+			scoreBreakdown = result.scoreBreakdown ~= nil
+				and _AllianceProjectionDomainLogic:BuildWarScoreDto(result.scoreBreakdown) or nil,
 			itemId = result.itemId, newlyUnlocked = result.newlyUnlocked == true,
 			deliveryStatus = result.deliveryStatus, personalSaveOk = result.personalSaveOk,
 			dissolved = result.dissolved == true, ownershipChanged = result.ownershipChanged == true,
@@ -30,11 +32,94 @@ script EndgameAllianceCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredAllianceCounters(table record, table fields)
+		-- Checks optional stored counters before default repair, arithmetic, or shared CAS can reinterpret them.
+		for _, field in ipairs(fields) do
+			local value = record[field]
+			if value ~= nil and not _CoreSchemaLogic:IsFiniteInteger(value, 0, 9007199254740991) then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredAllianceMembers(table members)
+		-- Owns member counters and unambiguous public identities before any repair or target resolution.
+		local counters = { "contribution", "chatWindowStartUtcMs", "chatWindowCount", "joinedAtUtcMs",
+			"lastActiveUtcMs", "attendanceCount" }
+		local publicIds = {}
+		for memberId, member in pairs(members) do
+			if memberId ~= "schemaVersion" then
+				if type(member) ~= "table" or not self:ValidateStoredAllianceCounters(member, counters) then return false end
+				local publicId = member.publicId
+				if publicId ~= nil then
+					if type(publicId) ~= "string" then return false end
+					if publicId ~= "" then
+						if publicIds[publicId] then return false end
+						publicIds[publicId] = true
+					end
+				end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateStoredAlliance(table alliance, string allianceId)
+		-- Refuses unknown schemas and malformed financial/history containers before schema repair can alter them.
+		if type(alliance) ~= "table" then return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" } end
+		if alliance.allianceId ~= allianceId then return { ok = false, code = "ALLIANCE_ID_MISMATCH" } end
+		if alliance.status ~= nil and alliance.status ~= "ACTIVE" and alliance.status ~= "DISSOLVED" then
+			return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" }
+		end
+		local version = alliance.schemaVersion
+		if version ~= nil and not _CoreSchemaLogic:IsFiniteInteger(version, 1, 5) then
+			return { ok = false, code = "ALLIANCE_SCHEMA_UNSUPPORTED" }
+		end
+		local versions = { ownership = 1, members = 1, appliedOps = 1, operationFingerprints = 1,
+			socialOps = 1, socialOpOrder = 1, shopClaims = 2, weeklyMissionClaims = 1, missionWeekOrder = 1,
+			warDispatches = 2, warOrder = 1, chat = 1, identity = 1 }
+		for field, maximum in pairs(versions) do
+			local record = alliance[field]
+			if record ~= nil then
+				if type(record) ~= "table" then return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" } end
+				local recordVersion = record.schemaVersion
+				if recordVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(recordVersion, 1, maximum) then
+					return { ok = false, code = "ALLIANCE_SCHEMA_UNSUPPORTED" }
+				end
+			end
+		end
+		if not self:ValidateStoredAllianceCounters(alliance, { "treasury", "nextMemberSerial", "dissolvedAtUtcMs" })
+			or not self:ValidateStoredAllianceCounters(alliance.ownership or {}, { "revision", "trackingStartedUtcMs" }) then
+			return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" }
+		end
+		if not self:ValidateStoredAllianceMembers(alliance.members or {}) then
+			return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" }
+		end
+		for field, children in pairs({ ownership = { "history" }, chat = { "messages", "notice" },
+			identity = { "selected", "unlocked", "unlockHistory" } }) do
+			local record = alliance[field]
+			for _, child in ipairs(children) do
+				if record ~= nil and record[child] ~= nil and type(record[child]) ~= "table" then
+					return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" }
+				end
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LoadAllianceAggregateRaw(string allianceId)
-		-- Loads the raw alliance aggregate directly from shared storage without evaluation.
+		-- Validates a stored aggregate before migration, succession, activity, or any possible CAS write.
 		local loaded = _SharedEndgameStorageLogic:GetAlliance(allianceId)
 		if not loaded.ok then
 			return loaded
+		end
+		local valid = self:ValidateStoredAlliance(loaded.alliance, allianceId)
+		if not valid.ok then
+			valid.durable = loaded.durable == true
+			return valid
 		end
 		_AllianceAggregatePolicyLogic:EnsureSchema(loaded.alliance)
 		return loaded
@@ -115,10 +200,10 @@ script EndgameAllianceCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyAllianceCommand(table allianceIn, string memberProfileCode, string action, any argument, integer amount, string operationId, integer nowUtcMsIn)
+		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		local alliance = allianceIn
 		local argumentValue = argument
 		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
-		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
 		if action == "DONATE_COMMIT" then
@@ -138,12 +223,10 @@ script EndgameAllianceCommandLogic extends Logic
 			return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberProfileCode, nowUtcMs, operationId)
 		end
 		if action == "TRANSFER_OWNER" then
-			local targetMemberPublicId = tostring(argument)
-			local targetMemberId = _AllianceOwnershipDomainLogic:ResolveMemberIdByPublicId(alliance, targetMemberPublicId)
-			if targetMemberId == "" then
-				return { ok = false, code = "TRANSFER_TARGET_INVALID" }
-			end
-			return _AllianceOwnershipDomainLogic:TransferOwnership(alliance, memberProfileCode, targetMemberId, nowUtcMs, operationId)
+			local transferred = _AllianceOwnershipDomainLogic:TransferOwnershipByPublicId(alliance,
+				memberProfileCode, tostring(argument), nowUtcMs, operationId)
+			if transferred.code == "TRANSFER_TARGET_NOT_MEMBER" then transferred.code = "TRANSFER_TARGET_INVALID" end
+			return transferred
 		end
 		if action == "ATTEND" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
@@ -218,11 +301,8 @@ script EndgameAllianceCommandLogic extends Logic
 			return { ok = true, value = definition }
 		end
 		if action == "SHOP" then
-			local definition = _AllianceEconomyDomainLogic:GetShopDefinition(tostring(argument))
-			if not definition.ok then
-				return definition
-			end
-			return { ok = true, value = definition }
+			-- The domain resolves frozen claims before consulting the catalogue for a new purchase.
+			return { ok = true, value = { itemId = tostring(argument), contributionCost = 0 } }
 		end
 		return { ok = true, value = argument }
 	end
@@ -282,5 +362,3 @@ script EndgameAllianceCommandLogic extends Logic
 	end
 
 end
-
-

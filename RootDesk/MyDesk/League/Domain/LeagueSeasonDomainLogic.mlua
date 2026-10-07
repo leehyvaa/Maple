@@ -85,10 +85,40 @@ script LeagueSeasonDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetMatchProgress(table season)
+		-- Resolves one authoritative phase/cursor contract; invalid schedules are never interpreted as completed seasons.
+		if season == nil then return { ok = false, code = "LEAGUE_SEASON_MISSING" } end
+		local phase = season.phase
+		if phase == "COMPLETE" then return { ok = true, phase = phase, hasRemaining = false } end
+		local progress = nil
+		local cursor = nil
+		if phase == "REGULAR" then
+			progress = season.schedule
+			cursor = season.currentRound
+		elseif phase == "PLAYOFF" then
+			progress = season.playoff
+		else
+			return { ok = false, code = "LEAGUE_PHASE_INVALID" }
+		end
+		local rounds = type(progress) == "table" and progress.rounds or nil
+		if type(rounds) ~= "table" or #rounds < 1 or not _CoreSchemaLogic:IsDenseArray(rounds, #rounds) then
+			return { ok = false, code = "LEAGUE_SCHEDULE_INVALID" }
+		end
+		if phase == "PLAYOFF" then cursor = progress.currentRound end
+		-- An absent cursor predates the first match; retain that existing default without rewriting the stored record.
+		local roundIndex = cursor == nil and 1 or tonumber(cursor)
+		if not _CoreSchemaLogic:IsFiniteInteger(roundIndex, 1, #rounds + 1) then
+			return { ok = false, code = "LEAGUE_ROUND_CURSOR_INVALID" }
+		end
+		return { ok = true, phase = phase, roundIndex = roundIndex, totalRounds = #rounds,
+			hasRemaining = roundIndex <= #rounds }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasRemainingRound(table season)
 		-- Reports whether the regular season still has a round left to play.
-		return season ~= nil and season.phase == "REGULAR"
-			and (season.currentRound or 1) <= self:TotalRoundCount(season)
+		local progress = self:GetMatchProgress(season)
+		return progress.ok and progress.phase == "REGULAR" and progress.hasRemaining
 	end
 
 	@ExecSpace("ServerOnly")
@@ -177,12 +207,13 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyRegularRoundWithOutcome(table season, integer playerScore, boolean playerForfeited)
 		-- Resolves the current regular-season round for every team and advances the season cursor.
-		if not self:HasRemainingRound(season) then
+		local progress = self:GetMatchProgress(season)
+		if not progress.ok then return progress end
+		if progress.phase ~= "REGULAR" or not progress.hasRemaining then
 			return { ok = false, code = "LEAGUE_ROUND_UNAVAILABLE" }
 		end
-		local roundIndex = season.currentRound
-		local groups = _LeagueScheduleDomainLogic:ResolveRoundGroups(season.schedule, roundIndex,
-			season.playerTeamIndex)
+		local roundIndex = progress.roundIndex
+		local groups = _LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season, roundIndex, "REGULAR")
 		if groups == nil then
 			return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" }
 		end
@@ -236,19 +267,21 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyPlayoffMatchWithOutcome(table season, integer playerScore, boolean playerForfeited)
 		-- Resolves one promotion-playoff match and accumulates its score for the final ranking.
-		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
+		local progress = self:GetMatchProgress(season)
+		if not progress.ok then return progress end
+		if progress.phase ~= "PLAYOFF" then
 			return { ok = false, code = "LEAGUE_PLAYOFF_UNAVAILABLE" }
 		end
 		local playoff = season.playoff
-		local roundIndex = playoff.currentRound or 1
-		local round = playoff.rounds ~= nil and playoff.rounds[roundIndex] or nil
-		if round == nil then
+		local roundIndex = progress.roundIndex
+		if not progress.hasRemaining then
 			return { ok = false, code = "LEAGUE_PLAYOFF_ROUND_MISSING" }
 		end
-		local participants = _LeagueScheduleDomainLogic:DecodeGroup(round.groupA)
+		local groups = _LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season, roundIndex, "PLAYOFF")
+		if groups == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" } end
 		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveMatch({ teams = season.teams,
-			participants = participants, playerTeamIndex = season.playerTeamIndex,
+			participants = groups.playerGroup, playerTeamIndex = season.playerTeamIndex,
 			playerScore = playerScore, playerForfeited = playerForfeited == true, seasonSeed = season.seasonSeed,
 			roundIndex = 1000 + roundIndex })
 		if not resolved.ok then
@@ -285,17 +318,15 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasRemainingPlayoffMatch(table season)
 		-- Reports whether the promotion playoff still has a match left to play.
-		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
-			return false
-		end
-		local rounds = season.playoff.rounds or {}
-		return (season.playoff.currentRound or 1) <= #rounds
+		local progress = self:GetMatchProgress(season)
+		return progress.ok and progress.phase == "PLAYOFF" and progress.hasRemaining
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsMatchAvailable(table season)
 		-- Reports whether the account can start any league match right now.
-		return self:HasRemainingRound(season) or self:HasRemainingPlayoffMatch(season)
+		local progress = self:GetMatchProgress(season)
+		return progress.ok and progress.hasRemaining
 	end
 
 end

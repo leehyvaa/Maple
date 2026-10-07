@@ -189,6 +189,68 @@ class CrossInstanceChampions(unittest.TestCase):
     def setUp(self):
         self.db = NativeStorage()
 
+    def test_losing_colliding_plan_variant_cannot_overwrite_committed_round_archive(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local domain=_ChampionsMatchDomainLogic
+            local season=_ChampionsLeagueLogic:CreateSeasonState('TEST')
+            season.leagueStates.TRACK_A.state='PRELIMINARY'
+            local players={}
+            for i=1,6 do
+                local id='U'..i
+                season.registrations['R'..id]=registration(id)
+                players[i]={ownerToken=id,registrationId='R'..id,isFill=false,totalScore=0}
+            end
+            local firstId='P_4b5ac7ec-a02f-45bc-86d5-c4afd938d968'
+            local secondId='P_fccc14b0-a5f4-43aa-82ff-2b10070f1c60'
+            season.registrations.RU1.roster[1].sourceCharacterId=firstId
+            season.registrations.RU1.roster[2].sourceCharacterId=secondId
+            local match=domain:CreateMatch(season,'TRACK_A','PRELIMINARY',players,3000)
+            for i=1,6 do
+                local id='U'..i
+                match.plans[id]={memberIds={id..'C1',id..'C2',id..'C3'},strategyId='BOSS',
+                    strategyPlan={schemaVersion=1,strategyId='BOSS'}}
+            end
+            match.plans.U1.memberIds={firstId,'U1C3','U1C4'}
+            local initial=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',season)
+            assert(initial.ok,initial.code)
+            local losing=copy(season)
+            losing.matches[match.matchId].plans.U1.memberIds[1]=secondId
+            assert(domain:BuildReplayPlanFingerprint(match)==
+                domain:BuildReplayPlanFingerprint(losing.matches[match.matchId]),
+                'fixture must collide under the authored legacy plan hash')
+            local simulation=_ChampionsSimulationDomainLogic.SimulateSharedChampionshipRound
+            _ChampionsSimulationDomainLogic.SimulateSharedChampionshipRound=function(self,entrants,...)
+                local result=simulation(self,entrants,...)
+                result.replay.selectedMember=entrants[1].combatants[1].sourceCharacterId
+                return result
+            end
+            assert(_ChampionsLeagueLogic:ResolvePendingRound(season,match).ok)
+            local firstRef=domain:ResolveOwnerReplayRef(season,'U1')
+            local saved=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST',initial.token,season)
+            assert(saved.ok,saved.code)
+            local losingMatch=losing.matches[match.matchId]
+            assert(_ChampionsLeagueLogic:ResolvePendingRound(losing,losingMatch).ok)
+            local losingRef=domain:ResolveOwnerReplayRef(losing,'U1')
+            local rejected=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST',initial.token,losing)
+            assert(not rejected.ok and rejected.conflict,'second draft must lose season CAS')
+            local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok,loaded.code)
+            local committedRef=domain:ResolveOwnerReplayRef(loaded.season,'U1')
+            local committed=_SharedEndgameStorageLogic:LoadChampionshipReplay(committedRef.cacheKey)
+            assert(committed.ok and committed.replay.selectedMember==firstId,
+                'losing colliding plan overwrote committed archive')
+            assert(firstRef.cacheKey~=losingRef.cacheKey)
+            assert(#firstRef.cacheKey==35 and string.match(firstRef.cacheKey,'^CR:%x+$'))
+            assert(#_ChampionsReplayArchiveStorageLogic:ChampionshipReplayChunkKey(firstRef.cacheKey,19)<=100)
+            local second=_SharedEndgameStorageLogic:LoadChampionshipReplay(losingRef.cacheKey)
+            assert(second.ok and second.replay.selectedMember==secondId)
+            local legacyKey=_ChampionsReplayArchiveStorageLogic:BuildCacheKey('TEST','LEGACY',1,'7')
+            assert(legacyKey=='TEST:LEGACY:R1:V7','legacy addressing API changed')
+            assert(_SharedEndgameStorageLogic:SaveChampionshipReplay(legacyKey,{oldHeldReplay=true}).ok)
+            local legacy=_SharedEndgameStorageLogic:LoadChampionshipReplay(legacyKey)
+            assert(legacy.ok and legacy.replay.oldHeldReplay,'legacy archive lookup changed')
+        ''')
+
     def test_other_matches_cannot_prune_a_players_latest_replay(self):
         h=world(self.db,1)
         h.lua.execute(r'''
@@ -251,6 +313,23 @@ class CrossInstanceChampions(unittest.TestCase):
                 local ref=_ChampionsMatchDomainLogic:ResolveOwnerReplayRef(season,'U'..i)
                 assert(ref and ref.cacheKey=='K'..i,'legacy index dropped another viewer')
             end
+        ''')
+
+    def test_foreign_latest_index_falls_back_to_owned_replay_without_mutating_saved_index(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local season={schemaVersion=6,championshipReplayBundles={schemaVersion=1,
+                OWN={cacheKey='OWN',createdAtUtcMs=10,roundIndex=2,viewers={U1={jobId='old-earned-replay'}}},
+                FOREIGN={cacheKey='FOREIGN',createdAtUtcMs=20,roundIndex=3,viewers={U2={jobId='other-owner'}}}},
+                latestChampionshipReplayKeyByOwner={schemaVersion=1,U1='FOREIGN'}}
+            local raw=_HttpService:JSONEncode(season)
+            season=_HttpService:JSONDecode(raw)
+            raw=_HttpService:JSONEncode(season)
+            local ref=_ChampionsMatchDomainLogic:ResolveOwnerReplayRef(season,'U1')
+            assert(ref and ref.cacheKey=='OWN','foreign owner index masked retained own replay')
+            assert(ref.viewer.jobId=='old-earned-replay')
+            assert(_HttpService:JSONEncode(season)==raw,'read rewrote saved history/index')
+            assert(_ChampionsMatchDomainLogic:ResolveOwnerReplayRef(season,'UNKNOWN')==nil)
         ''')
 
     def test_shared_bundle_is_retained_until_every_real_viewer_has_a_newer_result(self):
@@ -420,6 +499,8 @@ class CrossInstanceChampions(unittest.TestCase):
             h.lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'plan-'..actorId);assert(r.ok,r.code);assert(r.match==nil and r.pendingRound==nil)")
         restarted = world(self.db, 1)
         restarted.lua.execute(r'''
+            -- Reconnection preserves the current UTC phase; world() starts at registration time.
+            DateTime.UtcNow.Elapsed=3000
             local view=_EndgameApplicationLogic:GetSeason(owner)
             assert(view.ok and view.match==nil and view.season.playerMatch.plans==nil)
             assert(view.season.conditions.periodSeed==nil)

@@ -103,6 +103,22 @@ class LeaguePerformanceScoreRegression(unittest.TestCase):
             assert(calls==1 and credited==1740)
         """)
 
+    def test_unrepresentable_frozen_counts_cannot_poison_serializable_league_score(self):
+        self.lua.execute("""
+            for _,bad in ipairs({'1e309','1e308',math.huge,0/0}) do
+                local summary=autoSummary('FORMAL_PORT',false,'SUCCESS',bad,bad)
+                assert(summary.resourceAmount==0 and summary.rivalDefeatCount==0,
+                    'unrepresentable frozen count passed projection')
+                local projected=score(summary)
+                assert(projected.total==8000 and projected.resource==0 and projected.rivalDefeat==0)
+                local direct=score({escaped=true,resourceAmount=bad,rivalDefeatCount=bad})
+                assert(direct.total==8000,'direct scoring accepted unrepresentable count')
+                assert(type(_HttpService:JSONEncode(direct))=='string')
+            end
+            local ordinary=score(autoSummary('FORMAL_PORT',false,'SUCCESS','2.9','1.9'))
+            assert(ordinary.resource==240 and ordinary.rivalDefeat==300 and ordinary.total==8540)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,7 @@ script ChampionsLeaguePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string CompactId(string prefix, string value)
-		-- Combines two independent legacy hashes into a short identifier without exposing account ids.
+		-- Preserves the legacy salted address format; callers verify full ownership because hashes may collide.
 		return prefix .. tostring(self:StableHash(value)) .. "_" .. tostring(self:StableHash("salt:" .. value))
 	end
 

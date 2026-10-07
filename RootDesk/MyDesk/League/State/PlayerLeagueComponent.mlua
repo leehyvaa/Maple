@@ -41,10 +41,87 @@ script PlayerLeagueComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredRewardChest(table chest)
+		-- Checks frozen entitlement shape without re-resolving retired rewards or changing existing receipts.
+		if type(chest) ~= "table" or (chest.schemaVersion ~= nil and chest.schemaVersion ~= 1)
+			or type(chest.grantOperationId) ~= "string" or chest.grantOperationId == ""
+			or not _CoreSchemaLogic:IsDenseArray(chest.slots, 3) or #chest.slots < 1 then return false end
+		local pickedSlot = chest.pickedSlot == nil and 0 or tonumber(chest.pickedSlot)
+		if not _CoreSchemaLogic:IsFiniteInteger(pickedSlot, 0, #chest.slots) then return false end
+		if chest.pickedAtUtcMs ~= nil and not _CoreSchemaLogic:IsFiniteInteger(chest.pickedAtUtcMs, 0, 9007199254740991) then return false end
+		if chest.pickedActionId ~= nil and type(chest.pickedActionId) ~= "string" then return false end
+		for index, entry in ipairs(chest.slots) do
+			if type(entry) ~= "table" or type(entry.itemId) ~= "string" or entry.itemId == ""
+				or not _CoreSchemaLogic:IsFiniteInteger(tonumber(entry.amount), 1, 9007199254740991)
+				or (entry.rewardId ~= nil and type(entry.rewardId) ~= "string")
+				or (entry.slot ~= nil and entry.slot ~= index) then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredRecord(table data)
+		-- Validates persisted values before defaults or normalization can hide damaged balances and pending work.
+		if type(data) ~= "table" or (data.schemaVersion ~= nil and data.schemaVersion ~= 1)
+			or (data.hasSeason ~= nil and type(data.hasSeason) ~= "boolean") then return false end
+		for _, field in ipairs({ "season", "ticket", "pendingMatch", "pendingSettlement", "seasonHistory",
+			"seasonRewards", "leagueMilestones", "diamondRoster" }) do
+			local record = data[field]
+			if record ~= nil then
+				if type(record) ~= "table" or (record.schemaVersion ~= nil and record.schemaVersion ~= 1) then return false end
+			end
+		end
+		if data.hasSeason == true and type(data.season) ~= "table" then return false end
+		for _, field in ipairs({ "pendingMatch", "pendingSettlement" }) do
+			local pending = data[field]
+			if pending ~= nil and pending.active ~= nil and type(pending.active) ~= "boolean" then return false end
+		end
+		if data.lastAcknowledgedSettlementId ~= nil and type(data.lastAcknowledgedSettlementId) ~= "string" then return false end
+		local settlement = data.pendingSettlement
+		if settlement ~= nil and settlement.rewardChest ~= nil
+			and not self:ValidateStoredRewardChest(settlement.rewardChest) then return false end
+		local counters = { ticket = { "balance", "rechargeCount" }, seasonRewards = { "lastEnqueuedSeasonIndex" },
+			leagueMilestones = { "lastRecordedSeasonIndex", "highestTierOrder", "topTierChampionCount" } }
+		for group, fields in pairs(counters) do
+			local record = data[group]
+			for _, field in ipairs(fields) do
+				if record ~= nil and record[field] ~= nil then
+					-- Retain numeric strings within the exact JSON integer range; counts must change when incremented or spent.
+					local value = tonumber(record[field])
+					if not _CoreSchemaLogic:IsFiniteInteger(value, 0, 9007199254740991) then return false end
+				end
+			end
+		end
+		for _, field in ipairs({ "grantCycleId", "rechargeCycleId" }) do
+			if data.ticket ~= nil and data.ticket[field] ~= nil and type(data.ticket[field]) ~= "string" then return false end
+		end
+		local marker = data.diamondRoster
+		if marker ~= nil then
+			for _, field in ipairs({ "setupComplete", "publicationPending" }) do
+				if marker[field] ~= nil and type(marker[field]) ~= "boolean" then return false end
+			end
+			if marker.memberIds ~= nil then
+				if not _CoreSchemaLogic:IsDenseArray(marker.memberIds, 64) then return false end
+				for _, id in ipairs(marker.memberIds) do
+					if type(id) ~= "string" then return false end
+				end
+			end
+		end
+		local outbox = (data.seasonRewards or {}).outbox
+		if outbox ~= nil then
+			if type(outbox) ~= "table" or (outbox.schemaVersion ~= nil and outbox.schemaVersion ~= 1) then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetData()
-		-- Returns the decoded league record with memoized parsing and normalized sub-tables.
+		-- Returns a validated read cache; rejected bytes remain untouched for recovery and cannot become defaults.
 		local payloadJson = self.PayloadJson
-		local resolved = _PersistencePayloadCacheLogic:Resolve("League", payloadJson, self.CachedJson, self.CachedData)
+		local decodeOk, resolved = pcall(function()
+			return _PersistencePayloadCacheLogic:Resolve("League", payloadJson, self.CachedJson, self.CachedData)
+		end)
+		if not decodeOk or not self:ValidateStoredRecord(resolved) then return nil end
 		self.CachedJson = payloadJson
 		self.CachedData = resolved
 		if resolved == nil then
@@ -56,7 +133,11 @@ script PlayerLeagueComponent extends Component
 		if type(resolved.season) ~= "table" then
 			resolved.season = { schemaVersion = 1 }
 		end
-		resolved.ticket = _LeagueTicketPolicyLogic:NormalizeTicketState(resolved.ticket)
+		local previousTicket = resolved.ticket
+		resolved.ticket = _LeagueTicketPolicyLogic:NormalizeTicketState(previousTicket)
+		for key, value in pairs(previousTicket or {}) do
+			if resolved.ticket[key] == nil then resolved.ticket[key] = value end
+		end
 		if type(resolved.pendingMatch) ~= "table" then
 			resolved.pendingMatch = { active = false }
 		end

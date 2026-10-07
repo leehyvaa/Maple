@@ -394,6 +394,30 @@ script EndgameApplicationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportReadShopGrantWriteWitness(Entity owner)
+		-- Reads the coordinator's existing server-local submission evidence; unavailable evidence never proves non-payment.
+		---@type PlayerSaveCoordinatorComponent
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if coordinator == nil or not coordinator.GetAtomicOwnerWriteWitness then return nil end
+		local witness = coordinator:GetAtomicOwnerWriteWitness()
+		return type(witness) == "table" and witness or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportFailShopGrant(Entity owner, table reservation, string allianceId, string itemId, string clientActionId, string failureCode, boolean noSubmission)
+		-- Only a new, proven unpaid reservation can be cancelled; a prior attempt may have durably paid.
+		local profileCode = owner.PlayerComponent.ProfileCode
+		if reservation.duplicate ~= true and noSubmission then
+			return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode,
+				allianceId, itemId, clientActionId, failureCode)
+		end
+		local pending = _EndgameAllianceCommandLogic:ToAllianceClientResult(reservation, profileCode)
+		pending.ok, pending.code = false, failureCode
+		pending.retryable, pending.personalSaveOk = true, false
+		return pending
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportPurchaseAllianceShop(Entity owner, string allianceId, string itemId, string clientActionId)
 		-- Reserves the server-catalogued claim, saves its real wallet grant, then acknowledges delivery.
 		local profileCode = owner.PlayerComponent.ProfileCode
@@ -401,45 +425,42 @@ script EndgameApplicationSupportLogic extends Logic
 		if not reservation.ok then
 			return _EndgameAllianceCommandLogic:ToAllianceClientResult(reservation, profileCode)
 		end
+		if reservation.deliveryStatus == "DELIVERED" then
+			-- Shared delivery is the durable completion authority after bounded personal receipts expire.
+			local completed = _EndgameAllianceCommandLogic:ToAllianceClientResult(reservation, profileCode)
+			completed.personalSaveOk = true
+			return completed
+		end
 		if reservation.grant == nil or reservation.shopFingerprint == nil or reservation.shopFingerprint == "" then
-			return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode,
-				allianceId,
-				itemId,
-				clientActionId,
-				"ALLIANCE_SHOP_GRANT_INVALID")
+			return self:SupportFailShopGrant(owner, reservation, allianceId, itemId, clientActionId, "ALLIANCE_SHOP_GRANT_INVALID", true)
 		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then
-			return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode,
-				allianceId,
-				itemId,
-				clientActionId,
-				"ALLIANCE_RESOURCE_DOMAIN_MISSING")
+			return self:SupportFailShopGrant(owner, reservation, allianceId, itemId, clientActionId, "ALLIANCE_RESOURCE_DOMAIN_MISSING", true)
 		end
 		local grantUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not grantUnitOfWork.ok then
-			return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode,
-				allianceId,
-				itemId,
-				clientActionId,
-				"ALLIANCE_RESOURCE_DOMAIN_MISSING")
+			return self:SupportFailShopGrant(owner, reservation, allianceId, itemId, clientActionId, "ALLIANCE_RESOURCE_DOMAIN_MISSING", true)
 		end
 		local financialOperationId = "alliance-shop:" .. clientActionId
 		local fingerprint = "SHOP|" .. allianceId .. "|" .. profileCode .. "|" .. reservation.shopFingerprint
 		local grant = resources:GrantWalletOperation(financialOperationId, fingerprint, reservation.grant)
 		if not grant.ok then
-			return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, grant.code)
+			return self:SupportFailShopGrant(owner, reservation, allianceId, itemId, clientActionId, grant.code, true)
 		end
 		local grantSaved = true
 		if grant.mutated then
+			local beforeSubmission = self:SupportReadShopGrantWriteWitness(owner)
 			local grantCommitted = _PersistenceUnitOfWorkLogic:Commit(grantUnitOfWork,
 				{ reason = "ALLIANCE_SHOP_GRANT", forceSave = false })
 			grantSaved = grantCommitted.ok
 			if not grantSaved then
-				return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId,
-					"ALLIANCE_SHOP_GRANT_SAVE_FAILED")
+				-- A failed/partial ACK may already have paid. Only unchanged submission evidence proves this attempt unpaid.
+				local noSubmission = beforeSubmission ~= nil and self:SupportReadShopGrantWriteWitness(owner) == beforeSubmission
+				return self:SupportFailShopGrant(owner, reservation, allianceId, itemId, clientActionId,
+					"ALLIANCE_SHOP_GRANT_SAVE_FAILED", noSubmission)
 			end
 		end
 		local acknowledgement = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,

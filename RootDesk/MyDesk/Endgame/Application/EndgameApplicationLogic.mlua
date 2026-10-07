@@ -14,12 +14,11 @@ script EndgameApplicationLogic extends Logic
 		local maxAttempts = _SharedEndgameStorageLogic:GetMaxCasRetries()
 
 		for attempt = 1, maxAttempts do
-			local loaded = _SharedEndgameStorageLogic:GetAlliance(allianceId)
+			local loaded = _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
 			local expectedToken = ""
 			local alliance = nil
 
 			if loaded.ok then
-				_AllianceLogic:EnsureSchema(loaded.alliance)
 				if clientActionId ~= nil and clientActionId ~= "" then
 					local state = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(loaded.alliance, clientActionId, fingerprint)
 					if state == "DUPLICATE" then

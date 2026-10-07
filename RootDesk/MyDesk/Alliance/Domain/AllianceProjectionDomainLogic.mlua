@@ -2,6 +2,44 @@
 script AllianceProjectionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table BuildWarScoreDto(table scores)
+		-- Projects the public score contract without copying private extensions from stored records.
+		local source = scores or {}
+		local dto = { resource = source.resource, boss = source.boss, exploration = source.exploration,
+			survival = source.survival, cooperation = source.cooperation, total = source.total }
+		local breakdown = source.bossBreakdown
+		if type(breakdown) == "table" then
+			dto.bossBreakdown = { damage = breakdown.damage, tank = breakdown.tank, heal = breakdown.heal,
+				damageWeight = breakdown.damageWeight, tankWeight = breakdown.tankWeight, healWeight = breakdown.healWeight }
+		end
+		return dto
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChatMessageDto(table message)
+		-- Retains public chat content while keeping profile codes and operation evidence in storage.
+		return { messageId = message.messageId, senderPublicId = message.senderPublicId,
+			senderRole = message.senderRole, body = message.body, sentAtUtcMs = message.sentAtUtcMs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildNoticeDto(table notice)
+		-- Publishes notice text and its public editor identity, including the existing hidden-view default.
+		local source = notice or {}
+		return { revision = source.revision or 0, message = source.message or "",
+			editorPublicId = source.editorPublicId or "", updatedAtUtcMs = source.updatedAtUtcMs or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnershipChangeDto(table change)
+		-- Publishes the last public leadership change without forwarding private audit extensions.
+		if change == nil then return nil end
+		return { revision = change.revision, reason = change.reason,
+			previousOwnerPublicId = change.previousOwnerPublicId, newOwnerPublicId = change.newOwnerPublicId,
+			atUtcMs = change.atUtcMs }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildWarDto(table dispatch, string viewerMemberId)
 		-- Projects one shared-dungeon result without private profile codes, raw snapshots, or storage metadata.
 		if dispatch == nil then
@@ -26,8 +64,8 @@ script AllianceProjectionDomainLogic extends Logic
 			warId = dispatch.warId, status = dispatch.status, recruitmentOpen = _AllianceWarDomainLogic:IsWarRecruitmentOpen(dispatch.warId),
 			resultFrozen = dispatch.resultFrozen == true, isParticipant = publicId ~= "", partyCount = #(dispatch.parties or {}),
 			sharedScore = dispatch.sharedScore or 0,
-			sharedScores = _AsyncSnapshotLogic:CopyValue(dispatch.sharedScores or {}),
-			personalScore = _AsyncSnapshotLogic:CopyValue(personal or {}),
+			sharedScores = self:BuildWarScoreDto(dispatch.sharedScores),
+			personalScore = self:BuildWarScoreDto(personal),
 			claimed = publicId ~= "" and personalClaims[publicId] ~= nil,
 			eventLog = events
 		}
@@ -55,7 +93,7 @@ script AllianceProjectionDomainLogic extends Logic
 			for index = firstChat, #alliance.chat.messages do
 				local message = alliance.chat.messages[index]
 				if message ~= nil then
-					table.insert(chatRows, _AsyncSnapshotLogic:CopyValue(message))
+					table.insert(chatRows, self:BuildChatMessageDto(message))
 				end
 			end
 		end
@@ -76,15 +114,15 @@ script AllianceProjectionDomainLogic extends Logic
 			end
 		end
 		local owner = alliance.members[alliance.ownerId]
-		local notice = viewer ~= nil and _AsyncSnapshotLogic:CopyValue(alliance.chat.notice)
-			or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
+		local selectedIdentity = alliance.identity.selected
+		local notice = self:BuildNoticeDto(viewer ~= nil and alliance.chat.notice or nil)
 		local ownershipDto = nil
 		if alliance.ownership ~= nil then
 			local history = alliance.ownership.history or {}
 			local lastChange = #history > 0 and history[#history] or nil
 			ownershipDto = {
 				revision = alliance.ownership.revision or 0,
-				lastChange = lastChange ~= nil and _AsyncSnapshotLogic:CopyValue(lastChange) or nil
+				lastChange = self:BuildOwnershipChangeDto(lastChange)
 			}
 		end
 		return {
@@ -96,7 +134,8 @@ script AllianceProjectionDomainLogic extends Logic
 			competitiveBuffAllowed = _AllianceCatalogLogic:GetRuleBoolean("COMPETITIVE_BUFF_ALLOWED"),
 			social = { chat = chatRows, notice = notice },
 			identity = {
-				selected = _AsyncSnapshotLogic:CopyValue(alliance.identity.selected), unlocked = unlocked,
+				selected = { emblem = selectedIdentity.emblem, hallBackground = selectedIdentity.hallBackground,
+					trophy = selectedIdentity.trophy, monument = selectedIdentity.monument }, unlocked = unlocked,
 				combatPowerBonus = 0
 			},
 			wars = wars, latestWar = #wars > 0 and wars[#wars] or nil

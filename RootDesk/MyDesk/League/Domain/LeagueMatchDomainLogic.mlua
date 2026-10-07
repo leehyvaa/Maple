@@ -11,10 +11,9 @@ script LeagueMatchDomainLogic extends Logic
 	method integer ReadCount(table source, string key)
 		-- Reads one non-negative integer metric from an untrusted result summary.
 		local value = source ~= nil and tonumber(source[key]) or nil
-		if value == nil or value ~= value or value < 0 then
-			return 0
-		end
-		return math.floor(value)
+		if value == nil then return 0 end
+		local count = math.floor(value)
+		return _CoreSchemaLogic:IsFiniteInteger(count, 0, 9007199254740991) and count or 0
 	end
 
 	@ExecSpace("ServerOnly")

@@ -49,12 +49,13 @@ script DiamondLeagueRosterStorageLogic extends Logic
 		local result = {}
 		local seen = {}
 		for _, snapshot in ipairs(rows) do
-			local publicOwnerId = tostring(snapshot.publicOwnerId or "")
-			if snapshot.leagueTierId == "DIAMOND" and snapshot.active == true
-				and ownerId ~= "" and publicOwnerId ~= "" and publicOwnerId ~= ownerId and (snapshot.privateUserId or "") == ""
+			local publicOwnerId = snapshot.publicOwnerId
+			-- One typed identity is used for admission, deduplication, and ordering; do not validate a coerced copy.
+			if type(publicOwnerId) == "string" and publicOwnerId ~= "" and publicOwnerId ~= ownerId
+				and snapshot.leagueTierId == "DIAMOND" and snapshot.active == true and (snapshot.privateUserId or "") == ""
 				and type(snapshot.combatants) == "table" and #snapshot.combatants == readInvocationRule1("ROSTER_SIZE")
-				and not seen[snapshot.publicOwnerId] then
-				seen[snapshot.publicOwnerId] = true
+				and not seen[publicOwnerId] then
+				seen[publicOwnerId] = true
 				table.insert(result, snapshot)
 			end
 		end

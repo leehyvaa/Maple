@@ -20,7 +20,7 @@ class AllianceMissionWeekRetryRegression(unittest.TestCase):
         cls.harness.load_class("CalendarRuleCatalogLogic", {"GetUtcDayIndex", "GetUtcWeekIndex"})
         cls.harness.load_class("AllianceCatalogLogic", {"ResolveMissionDefinition", "GetMissionByCanonicalId"})
         cls.harness.load_class("AllianceAggregatePolicyLogic", {"EnsureSchema"})
-        cls.harness.load_class("AllianceSocialDomainLogic", {"CompleteMission", "CompleteMissionForResolvedWeek"})
+        cls.harness.load_class("AllianceSocialDomainLogic", {"ResolveMissionDefinition", "CompleteMission", "CompleteMissionForResolvedWeek"})
         cls.harness.load_class("EndgameAllianceCommandLogic", {"ExecuteAllianceCommand",
             "ResolveAllianceCommandArgument", "ApplyAllianceCommand", "AllianceCommandResult"})
 

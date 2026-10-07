@@ -58,8 +58,9 @@ script LeagueApplicationSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyMatchSettlement(table domains, table data, string runId, table summary,
 			string clientActionId)
-		-- Explicit forfeits never use the ordinary failed-expedition scoring path.
-		local pending = data.pendingMatch
+		-- Calculates the whole settlement on a detached draft; failures preserve the existing entry and score.
+		local workingData = _MasterDataValueLogic:CopyValue(data)
+		local pending = workingData.pendingMatch
 		local forfeited = summary ~= nil and summary.forfeited == true
 		-- A played match must freeze its chest before any round, reward, or receipt is advanced.
 		local rewardChest = nil
@@ -71,7 +72,7 @@ script LeagueApplicationSupportLogic extends Logic
 		end
 		local scoreBreakdown = _LeagueMatchDomainLogic:BuildPerformanceScoreBreakdown(summary)
 		local score = scoreBreakdown.total
-		local season = data.season
+		local season = workingData.season
 		local applied = nil
 		if pending.phase == "PLAYOFF" then
 			applied = forfeited and _LeagueSeasonDomainLogic:ApplyForfeitPlayoffMatch(season)
@@ -81,23 +82,20 @@ script LeagueApplicationSupportLogic extends Logic
 				or _LeagueSeasonDomainLogic:ApplyRegularRound(season, score)
 		end
 		if not applied.ok then
-			domains.league:SetPendingMatch(data, nil)
-			domains.league:Store(data)
 			return self:Failure(applied.code)
 		end
-		domains.league:SetPendingMatch(data, nil)
 		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
 		if not completion.ok then
-			domains.league:Store(data)
 			return self:Failure(completion.code)
 		end
+		domains.league:SetPendingMatch(workingData, nil)
 		-- The regular-season rank reward belongs to the regular rounds, so it is queued the moment they end --
 		-- in this same League write -- even when a playoff follows. The settlement ACK pays it.
 		if pending.phase ~= "PLAYOFF" and season.phase ~= "REGULAR" then
-			_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data, season)
+			_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(workingData, season)
 		end
-		data.lastSettledRunId = runId or ""
-		data.lastSettledActionId = clientActionId or ""
+		workingData.lastSettledRunId = runId or ""
+		workingData.lastSettledActionId = clientActionId or ""
 		local settlementId = "S" .. tostring(season.seasonIndex or 1) .. ":" .. tostring(pending.phase or "REGULAR")
 			.. ":R" .. tostring(applied.roundIndex or 1)
 		-- A played match earns one chest pick; the contents are fixed now and stored with the settlement.
@@ -126,9 +124,9 @@ script LeagueApplicationSupportLogic extends Logic
 				nextTierId = season.outcome.nextTierId or ""
 			} or nil
 		}
-		domains.league:SetPendingSettlement(data, settlement)
-		domains.league:Store(data)
-		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
+		domains.league:SetPendingSettlement(workingData, settlement)
+		domains.league:Store(workingData)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(workingData, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
 		log("DE-LEAGUE MATCH_SETTLED run=" .. tostring(runId)
 			.. " mode=" .. self:ResolveProgressMode(pending)
 			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
@@ -295,8 +293,8 @@ script LeagueApplicationSupportLogic extends Logic
 			local entry = state.outbox[key]
 			local operationId = type(entry) == "table" and tostring(entry.operationId or "") or ""
 			if operationId == "" or type(entry.items) ~= "table" then
+				-- The frozen record is recovery evidence; invalid delivery input must stay pending rather than disappear.
 				log_warning("DE-LEAGUE SEASON_REWARD_ENTRY_INVALID key=" .. tostring(key))
-				state.outbox[key] = nil
 			elseif entry.items.expedition_token ~= nil and not _CoreSchemaLogic:IsFiniteInteger(
 				entry.items.expedition_token, 1, _LeagueRewardChestDomainLogic:GetMaxExpeditionTokenReward()) then
 				-- Keep an invalid frozen entry pending; never overpay or silently discard it.

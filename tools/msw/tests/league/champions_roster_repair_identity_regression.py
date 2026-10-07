@@ -119,6 +119,30 @@ class ChampionsRosterRepairIdentity(unittest.TestCase):
             assert(source.maxHp==nil and source.attack==nil and source.magic==nil,'repair must not mutate its input')
         """)
 
+    def test_sparse_round_selection_cannot_freeze_an_incomplete_party(self):
+        self.lua.execute("""
+            local reg=registration('U1')
+            local members={'U1C1','U1C2','U1C3'}
+            members[2]=nil
+            assert(#members==3,'fixture must expose a length border after the hole')
+            local plan={memberIds=members,strategyId='BOSS',
+                strategyPlan={schemaVersion=1,strategyId='BOSS'}}
+            assert(_ChampionsMatchRosterDomainLogic:BuildPartyFromPlan(reg,plan)==nil,
+                'sparse selection became a one-member party')
+            assert(members[1]=='U1C1' and members[2]==nil and members[3]=='U1C3')
+            local season=_ChampionsLeagueLogic:CreateSeasonState('TEST')
+            season.registrations.RU1=reg
+            season.leagueStates.TRACK_A.state='PRELIMINARY'
+            local match=_ChampionsMatchDomainLogic:CreateMatch(season,'TRACK_A','PRELIMINARY',
+                {{ownerToken='U1',registrationId='RU1',isFill=false}},3000)
+            plan.matchId=match.matchId;plan.roundIndex=match.roundIndex
+            local before=_HttpService:JSONEncode(season)
+            local submitted=_ChampionsMatchDomainLogic:SubmitRound(season,'U1',plan,'hole-action',3000)
+            assert(not submitted.ok and submitted.code=='CHAMPIONS_ROUND_PLAN_INVALID',submitted.code)
+            assert(_HttpService:JSONEncode(season)==before,'invalid selection froze tournament state')
+            assert(match.plans.U1==nil and reg.lastStrategyPlan==nil)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

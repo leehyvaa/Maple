@@ -42,4 +42,48 @@ class LeagueTuningRegression(unittest.TestCase):
   self.assertFalse(self.load([r for r in self.rows if r['ruleKey']!='TICKET_HOLD_MAX']).ok)
   for bad in ('0','9','19.5'):
    self.assertFalse(self.load([dict(r,value=bad) if r['ruleKey']=='TICKET_HOLD_MAX' else r for r in self.rows]).ok)
+ def test_match_group_count_must_be_positive_before_placement_validation(self):
+  for count in (0,-1):
+   with self.subTest(count=count):
+    rows=[dict(r,value=str(count)) if r['ruleKey']=='MATCH_TEAM_COUNT'
+          else dict(r,value=str(count*2)) if r['ruleKey']=='TEAM_COUNT' else r for r in self.rows]
+    result=self.load(rows)
+    self.assertFalse(result.ok,'nonpositive group count was accepted as a ready rule catalog')
+    self.assertEqual(result.code,'LEAGUE_RULE_INVALID')
+ def test_unrepresentable_rule_and_oversized_group_cannot_reach_unbounded_placement_loop(self):
+  for key,value in (('TICKET_RECHARGE_COST','1e308'),('MATCH_TEAM_COUNT','1e308'),
+                    ('MATCH_TEAM_COUNT','9007199254740991')):
+   with self.subTest(key=key,value=value):
+    rows=[dict(r,value=value) if r['ruleKey']==key else r for r in self.rows]
+    self.lua.execute("debug.sethook(function() error('unbounded placement iteration reached') end,'',100000)")
+    try:
+     result=self.load(rows)
+    finally:
+     self.lua.execute('debug.sethook()')
+    self.assertFalse(result.ok)
+    self.assertIn(result.code,('LEAGUE_RULE_INVALID','LEAGUE_PLACEMENT_POINT_MISSING'))
+ def test_placement_alias_cannot_fill_a_missing_canonical_rank(self):
+  rows=[dict(r,ruleKey='PLACEMENT_POINT_01') if r['ruleKey']=='PLACEMENT_POINT_1' else r for r in self.rows]
+  result=self.load(rows)
+  self.assertFalse(result.ok)
+  self.assertEqual(result.code,'LEAGUE_PLACEMENT_POINT_MISSING')
+ def test_tier_rank_cells_reject_damage_instead_of_disabling_promotion_or_relegation(self):
+  self.h.load_class('LeagueCatalogLogic',{'LoadTiers'})
+  with (ROOT/'RootDesk/MyDesk/Data/Catalogs/LeagueTierData.csv').open(encoding='utf-8-sig',newline='') as f:
+   tiers=list(csv.DictReader(f))
+  def load(rows):
+   data=self.lua.table_from({'GetRowCount':lambda _:len(rows),'GetCell':lambda _,i,k:rows[int(i)-1].get(k,'')})
+   return self.catalog.LoadTiers(self.catalog,data)
+  self.assertTrue(load(tiers).ok)
+  for field in ('promoteDirectRank','playoffFromRank','playoffToRank','playoffPromoteSlots','relegateFromRank'):
+   for bad in ('broken','-1','1.5','1e308'):
+    with self.subTest(field=field,bad=bad):
+     rows=[dict(row,**{field:bad}) if row['tierId']=='SILVER' else row for row in tiers]
+     self.assertFalse(load(rows).ok,'invalid rank cell was treated as a usable tier policy')
+  rows=[dict(row,promoteDirectRank='',playoffFromRank='',playoffToRank='',playoffPromoteSlots='')
+        if row['tierId']=='DIAMOND' else row for row in tiers]
+  legacy=load(rows)
+  self.assertTrue(legacy.ok)
+  self.assertEqual(legacy.tiersById.DIAMOND.promoteDirectRank,0)
+  self.assertEqual(legacy.tiersById.DIAMOND.playoffPromoteSlots,0)
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -31,6 +31,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
         cls.h.load_class("EndgameAllianceCommandLogic")
         cls.h.load_class("AllianceLogic", {"ClaimWarResult"})
         cls.h.load_class("AllianceWarDomainLogic", {"ClaimWarResult"})
+        cls.score_projection = cls.h.load_class("AllianceProjectionDomainLogic", {"BuildWarScoreDto"})
 
         def rows(name):
             with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / name).open(
@@ -48,13 +49,35 @@ class AllianceWarClaimRegression(unittest.TestCase):
             row["itemId"]: True for row in rows("ResourceLedgerData.csv")
             if row["enabled"] == "true" and row["store"] == "WALLET"
         }
+        cls.poll_policy = {
+            row["policyKey"]: int(row["numberValue"]) for row in rows("PersistenceRuntimePolicyData.csv")
+            if row["policyKey"] in ("CLIENT_LOAD_POLL_MAX_ATTEMPTS", "CLIENT_LOAD_POLL_DELAY_MS")
+        }
+        cls.event_retained = next(int(row['numberValue']) for row in rows('AllianceRuleData.csv')
+                                  if row['ruleId'] == 'EVENT_LOG_RETAINED')
 
     def setUp(self):
         FIXTURE.LoginHookFailureRegression().setUp()
+        # Load-poll transport is outside the war-claim fixture; keep its policy port data-backed.
+        self.lua.globals().war_poll_policy = self.lua.table_from(self.poll_policy)
+        self.lua.globals().war_event_retained = self.event_retained
+        self.lua.execute("""
+            _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
+            _PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
+            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
+            _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
+            _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function()
+                return {maxAttempts=war_poll_policy.CLIENT_LOAD_POLL_MAX_ATTEMPTS,
+                    delayMs=war_poll_policy.CLIENT_LOAD_POLL_DELAY_MS,
+                    millisecondsPerSecond=authoredCombatRuntimeRules.MILLISECONDS_PER_SECOND}
+            end
+        """)
         self.lua.globals().probe_clock = self.clock
         self.lua.globals().probe_limit = self.limit
         self.lua.globals().probe_divisor = self.divisor
         self.lua.globals().probe_wallet_keys = self.lua.table_from(self.wallet_keys)
+        self.lua.globals().probe_score_projection = self.score_projection
         self.lua.execute(r"""
             _UtcSchedulePolicyLogic = probe_clock
             DateTime = {UtcNow={Elapsed=62135596800000 + 20000*86400000 + 1000}}
@@ -109,7 +132,9 @@ class AllianceWarClaimRegression(unittest.TestCase):
                     return 0, infos
                 end}
             end}
-            _AllianceCatalogLogic = {GetWarScoringSnapshot=function()
+            _AllianceCatalogLogic = {GetRuleInteger=function(_,key)
+                assert(key=='EVENT_LOG_RETAINED');return war_event_retained
+            end,GetWarScoringSnapshot=function()
                 return {WAR_REWARD_DIVISOR=probe_divisor}
             end}
             -- The selected aggregate has already completed unrelated succession/activity work.
@@ -125,6 +150,9 @@ class AllianceWarClaimRegression(unittest.TestCase):
             _AllianceProjectionDomainLogic.BuildWarDto = function(self, dispatch)
                 return {warId=dispatch.warId, status=dispatch.status}
             end
+            _AllianceProjectionDomainLogic.BuildWarScoreDto = function(self, score)
+                return probe_score_projection:BuildWarScoreDto(score)
+            end
             shared_writes, shared_version = 0, 0
             function seed_war(preserveExisting)
                 local currentWeek = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
@@ -137,6 +165,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
                 assert(aggregate.warDispatches[nextWar] == nil)
                 aggregate.warDispatches[nextWar] = {
                     warId=nextWar, status="SIMULATED", parties={{memberPublicId="public-user"}},
+                    eventLog={}, eventSequence=0,
                     partiesByMember={["login-test-profile"]="public-user"},
                     personalClaims={schemaVersion=1},
                     personalScores={["public-user"]={total=10*probe_divisor}}

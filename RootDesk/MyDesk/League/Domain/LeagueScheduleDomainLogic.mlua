@@ -106,15 +106,70 @@ script LeagueScheduleDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DecodeGroup(string encoded)
-		-- Decodes one persisted group list back into team indexes.
+		-- Reads every persisted token without dropping malformed indexes or rounding them into another team.
+		if encoded == nil or encoded == "" then return {} end
+		if type(encoded) ~= "string" then return nil end
 		local indexes = {}
-		for token in string.gmatch(encoded or "", "[^,]+") do
-			local value = tonumber(token)
-			if value ~= nil then
-				table.insert(indexes, math.floor(value))
-			end
+		local cursor = 1
+		while true do
+			local comma = string.find(encoded, ",", cursor, true)
+			local value = tonumber(string.sub(encoded, cursor, comma ~= nil and comma - 1 or #encoded))
+			if not _CoreSchemaLogic:IsFiniteInteger(value, 1, 9007199254740991) then return nil end
+			-- Integral legacy numeric tokens still use the established integer score-key representation.
+			table.insert(indexes, math.floor(value))
+			if comma == nil then break end
+			cursor = comma + 1
 		end
 		return indexes
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveGroupMembership(table groupA, table groupB, integer teamCount, integer playerTeamIndex, boolean playoff)
+		-- Owns one round's exact team membership before encounter injection or scoring can consume it.
+		if type(groupA) ~= "table" or type(groupB) ~= "table" or teamCount < 2 then return nil end
+		if playoff then
+			if #groupA < 2 or #groupB ~= 0 then return nil end
+		elseif #groupA < 1 or #groupA ~= #groupB or #groupA + #groupB ~= teamCount then
+			return nil
+		end
+		local seen = {}
+		local inGroupA = false
+		for groupIndex, group in ipairs({ groupA, groupB }) do
+			if not _CoreSchemaLogic:IsDenseArray(group, #group) then return nil end
+			for _, teamIndex in ipairs(group) do
+				if not _CoreSchemaLogic:IsFiniteInteger(teamIndex, 1, teamCount) or seen[teamIndex] then return nil end
+				seen[teamIndex] = true
+				if groupIndex == 1 and teamIndex == playerTeamIndex then inGroupA = true end
+			end
+		end
+		if seen[playerTeamIndex] ~= true then return nil end
+		return { playerGroup = inGroupA and groupA or groupB, otherGroup = inGroupA and groupB or groupA,
+			teamSet = seen }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSeasonRoundGroups(table season, integer roundIndex, string phase)
+		-- Resolves frozen membership from this season, independent of current team-count or playoff policy changes.
+		if type(season) ~= "table" or type(season.teams) ~= "table"
+			or not _CoreSchemaLogic:IsDenseArray(season.teams, #season.teams) then return nil end
+		local playoff = phase == "PLAYOFF"
+		if phase ~= "REGULAR" and not playoff then return nil end
+		local schedule = playoff and season.playoff or season.schedule
+		if type(schedule) ~= "table" then return nil end
+		local round = self:GetRound(schedule, roundIndex)
+		if type(round) ~= "table" or type(round.groupA) ~= "string"
+			or (round.groupB ~= nil and type(round.groupB) ~= "string") then return nil end
+		local groups = self:ResolveGroupMembership(self:DecodeGroup(round.groupA), self:DecodeGroup(round.groupB),
+			#season.teams, season.playerTeamIndex, playoff)
+		if groups == nil then return nil end
+		if playoff and schedule.teamIndexes ~= nil then
+			local expected = self:ResolveGroupMembership(schedule.teamIndexes, {}, #season.teams, season.playerTeamIndex, true)
+			if expected == nil or #expected.playerGroup ~= #groups.playerGroup then return nil end
+			for teamIndex, _ in pairs(expected.teamSet) do
+				if groups.teamSet[teamIndex] ~= true then return nil end
+			end
+		end
+		return groups
 	end
 
 	@ExecSpace("ServerOnly")
@@ -154,7 +209,7 @@ script LeagueScheduleDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetRound(table schedule, integer roundIndex)
 		-- Returns one persisted round record, or nil when the round is outside the season.
-		if schedule == nil or schedule.rounds == nil then
+		if type(schedule) ~= "table" or type(schedule.rounds) ~= "table" then
 			return nil
 		end
 		return schedule.rounds[roundIndex]
@@ -162,24 +217,13 @@ script LeagueScheduleDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveRoundGroups(table schedule, integer roundIndex, integer playerTeamIndex)
-		-- Splits one round into the player's dungeon group and the mirrored simulated group.
+		-- Preserves the standalone API; season consumers use ResolveSeasonRoundGroups for the frozen team-count boundary.
 		local round = self:GetRound(schedule, roundIndex)
-		if round == nil then
-			return nil
-		end
+		if type(round) ~= "table" then return nil end
 		local groupA = self:DecodeGroup(round.groupA)
 		local groupB = self:DecodeGroup(round.groupB)
-		local inGroupA = false
-		for _, teamIndex in ipairs(groupA) do
-			if teamIndex == playerTeamIndex then
-				inGroupA = true
-				break
-			end
-		end
-		if inGroupA then
-			return { playerGroup = groupA, otherGroup = groupB }
-		end
-		return { playerGroup = groupB, otherGroup = groupA }
+		if groupA == nil or groupB == nil then return nil end
+		return self:ResolveGroupMembership(groupA, groupB, #groupA + #groupB, playerTeamIndex, false)
 	end
 
 	@ExecSpace("ServerOnly")

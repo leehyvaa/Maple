@@ -61,6 +61,7 @@ script LeagueCatalogLogic extends Logic
 		-- Parses the authored tier ladder and rejects a broken promotion or relegation chain.
 		local tiers = {}
 		local tiersById = {}
+		local rankFields = { "promoteDirectRank", "playoffFromRank", "playoffToRank", "playoffPromoteSlots", "relegateFromRank" }
 		local handle = tierData
 		for row = 1, handle:GetRowCount() do
 			if handle:GetCell(row, "enabled") == "true" then
@@ -71,15 +72,18 @@ script LeagueCatalogLogic extends Logic
 					opponentSource = handle:GetCell(row, "opponentSource"),
 					opponentBandId = handle:GetCell(row, "opponentBandId"),
 					opponentPowerPercent = tonumber(handle:GetCell(row, "opponentPowerPercent")) or 0,
-					promoteDirectRank = tonumber(handle:GetCell(row, "promoteDirectRank")) or 0,
-					playoffFromRank = tonumber(handle:GetCell(row, "playoffFromRank")) or 0,
-					playoffToRank = tonumber(handle:GetCell(row, "playoffToRank")) or 0,
-					playoffPromoteSlots = tonumber(handle:GetCell(row, "playoffPromoteSlots")) or 0,
-					relegateFromRank = tonumber(handle:GetCell(row, "relegateFromRank")) or 0,
 					hasRelegation = handle:GetCell(row, "hasRelegation") == "true",
 					nextTierId = handle:GetCell(row, "nextTierId") or "",
 					prevTierId = handle:GetCell(row, "prevTierId") or ""
 				}
+				for _, field in ipairs(rankFields) do
+					local cell = handle:GetCell(row, field)
+					local rank = (cell == nil or cell == "") and 0 or tonumber(cell)
+					if not _CoreSchemaLogic:IsFiniteInteger(rank, 0, 9007199254740991) then
+						return { ok = false, code = "LEAGUE_TIER_INVALID" }
+					end
+					tier[field] = rank
+				end
 				if tier.tierId == "" or tier.tierOrder < 1 or tier.dungeonGrade == ""
 					or tier.opponentPowerPercent < 1 or tiersById[tier.tierId] ~= nil then
 					return { ok = false, code = "LEAGUE_TIER_INVALID" }
@@ -108,14 +112,14 @@ script LeagueCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadRules(any ruleData)
-		-- Parses league scalar rules and refuses duplicated or non-integer values.
+		-- Parses exact integer rules and validates placement coverage by the declared keys, not an untrusted loop bound.
 		local rules = {}
 		local handle = ruleData
 		for row = 1, handle:GetRowCount() do
 			if handle:GetCell(row, "enabled") == "true" then
 				local ruleKey = handle:GetCell(row, "ruleKey")
 				local value = tonumber(handle:GetCell(row, "value"))
-				if ruleKey == "" or value == nil or not _MasterDataValueLogic:IsInteger(value)
+				if ruleKey == "" or not _CoreSchemaLogic:IsFiniteInteger(value, -9007199254740991, 9007199254740991)
 					or rules[ruleKey] ~= nil then
 					return { ok = false, code = "LEAGUE_RULE_INVALID" }
 				end
@@ -141,11 +145,15 @@ script LeagueCatalogLogic extends Logic
 		if rules.TICKET_MAX < 1 or rules.TICKET_HOLD_MAX < rules.TICKET_MAX then
 			return { ok = false, code = "LEAGUE_RULE_INVALID" }
 		end
-		for placement = 1, rules.MATCH_TEAM_COUNT do
-			if rules["PLACEMENT_POINT_" .. tostring(placement)] == nil then
-				return { ok = false, code = "LEAGUE_PLACEMENT_POINT_MISSING" }
-			end
+		if rules.MATCH_TEAM_COUNT < 1 then return { ok = false, code = "LEAGUE_RULE_INVALID" } end
+		local placementCount = 0
+		for ruleKey, _ in pairs(rules) do
+			local suffix = string.match(ruleKey, "^PLACEMENT_POINT_(%d+)$")
+			local placement = tonumber(suffix)
+			if _CoreSchemaLogic:IsFiniteInteger(placement, 1, rules.MATCH_TEAM_COUNT)
+				and suffix == tostring(math.floor(placement)) then placementCount += 1 end
 		end
+		if placementCount ~= rules.MATCH_TEAM_COUNT then return { ok = false, code = "LEAGUE_PLACEMENT_POINT_MISSING" } end
 		for _, ruleKey in ipairs({"ABILITY_POWER_SCALE", "SCHEDULE_CANDIDATES_PER_ROUND", "MATCH_HISTORY_RETAINED", "SEASON_HISTORY_RETAINED"}) do
 			if rules[ruleKey] < 1 or rules[ruleKey] > 10000 then return { ok = false, code = "LEAGUE_RULE_INVALID" } end
 		end

@@ -11,8 +11,8 @@ script ChampionsRewardDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GrantChampionsRewardState(table dataIn, string seasonId, string league, string stageId, integer placement, string rewardTier, string ownerOperationId, integer nowUtcMs)
+		-- A completed season claim is payout authority; only a new claim requires an available reward tier.
 		local data = dataIn
-		-- Evaluates grant champions reward state without presentation side effects.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
 		if not ensured.ok then
 			return { ok = false, code = ensured.code, mutated = false }
@@ -22,14 +22,15 @@ script ChampionsRewardDomainLogic extends Logic
 			or not _CoreSchemaLogic:IsOperationId(ownerOperationId) then
 			return { ok = false, code = "CHAMPIONS_REWARD_ARGUMENT_INVALID", mutated = false }
 		end
+		local champions = ensured.convenience.champions
+		local existingClaim = champions.claims[seasonId]
+		if existingClaim ~= nil then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				reward = self:GetChampionsReward(existingClaim.rewardTier), titleId = existingClaim.titleId }
+		end
 		local reward = self:GetChampionsReward(rewardTier)
 		if reward == nil then
 			return { ok = false, code = "CHAMPIONS_REWARD_TIER_INVALID", mutated = false }
-		end
-		local champions = ensured.convenience.champions
-		if champions.claims[seasonId] ~= nil then
-			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				reward = reward, titleId = champions.claims[seasonId].titleId }
 		end
 		-- Gold routes to the scalar and wallet ids to the wallet map; the claim record below is the
 		-- duplicate guard, so no per-store receipt is needed.

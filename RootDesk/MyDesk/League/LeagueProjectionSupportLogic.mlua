@@ -36,10 +36,9 @@ script LeagueProjectionSupportLogic extends Logic
 	method integer ReadNumber(any value)
 		-- Reads one non-negative integer from an untrusted settlement field.
 		local number = tonumber(value)
-		if number == nil or number ~= number or number < 0 then
-			return 0
-		end
-		return math.floor(number)
+		if number == nil then return 0 end
+		local count = math.floor(number)
+		return _CoreSchemaLogic:IsFiniteInteger(count, 0, 9007199254740991) and count or 0
 	end
 
 	@ExecSpace("ServerOnly")
