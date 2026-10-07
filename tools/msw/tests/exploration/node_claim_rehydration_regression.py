@@ -3,8 +3,8 @@
 Actual activity creation/phase change, node claim, erosion, EncodeData/Hydrate,
 schema version checks and manual-command copy-on-success execute in Lua 5.4.
 Legacy/future versions and stale claims are explicit saved-input variants.
-Sense/trap selection, unrelated environment/party backfills, command environment
-refresh and native JSON/GUID delivery are ports. No Maker, actual storage/RPC,
+Sense/trap selection, server minigame score, unrelated environment/party backfills,
+command environment refresh and native JSON/GUID delivery are ports. No Maker, actual storage/RPC,
 whole-roster validation, loot rolls or complete exploration is exercised.
 """
 import json
@@ -161,6 +161,8 @@ _ManualExplorationRunDomainLogic.EnsureRunPartySchema=function() backfills=backf
 _ManualExplorationPartyDomainLogic={EnsureDiscoveredNodeTypes=function() end}
 _ManualExplorationEnvironmentDomainLogic={UpdateEarthquake=function() end,UpdateEnvironment=function() end}
 _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(self,r,party) return r.playerPartyId==party.partyId end}
+-- Keep the current automatic-resolution gate enabled; this fixture isolates claim/token migration.
+_AutoExplorationCombatLogic={BuildMiniGameScore=function() return 50 end}
 function encode(value) return _HttpService:JSONEncode(value) end
 function normalize() return _ManualExplorationRunDomainLogic:EnsureGraphSchema(run,8,'fixture','fixture') end
 function submit(argument)

@@ -57,7 +57,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
         self.h.load_class("SettlementLogic", {
             "BuildRewardCargo", "BuildRecoveredWallet", "BuildProgressionDropItems",
             "ComputeCargoExperience"})
-        self.h.load_class("SettlementRewardPolicyLogic", {"GetExplorationParty"})
+        self.h.load_class("SettlementRewardPolicyLogic", {"BuildRecoveredWallet", "GetExplorationParty"})
         self.h.load_class("ManaStoneSettlementPolicyLogic", {
             "GetExchangeRates", "BuildConversionReceipt", "RemoveConvertedManaStones"})
         self.h.load_class("ResourceEconomyCatalogLogic", {"ResolveSettlementContributionRateBp"})

@@ -93,7 +93,7 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportApplyInjuries(table run, table settlement, CharacterDataComponent characters)
+	method table SupportApplyInjuries(table run, table settlement, CharacterDataComponent characters)
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
 		-- Typed rather than `any` so the audit gate sees the `.PayloadJson` writes below; the whole
 		-- SupportApplyCurrentStage chain resolves this from GetComponent("script.CharacterDataComponent").
@@ -101,14 +101,20 @@ script SettlementRewardSupportLogic extends Logic
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":injuries"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
-			return
+			return { ok = true, code = "OK", duplicate = true }
 		end
 		if run.rewardMode == "PRACTICE" then
 			_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 			data.dataVersion += 1
 			characters:ReplaceData(data)
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.practice_no_injury", {})
-			return
+			return { ok = true, code = "OK" }
+		end
+		-- Confirm required rules before cures or resolved combat rows can mutate settlement input.
+		local injuryRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if injuryRule == nil then
+			log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING")
+			return { ok = false, code = "CHARACTER_LIFECYCLE_RULE_MISSING" }
 		end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
 		-- Apply event cures before any injuries suffered after the recovery event.
@@ -121,11 +127,6 @@ script SettlementRewardSupportLogic extends Logic
 		local causes = self:FilterLegacyInjuryCauses(run,
 			_SettlementRewardPolicyLogic:GetInjuryCauses(run, party))
 		local resolvedCount = self:SupportApplyResolvedCombatInjuries(run, data, settlement)
-		local injuryRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
-		if injuryRule == nil then
-			log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING")
-			return
-		end
 		local exhausted = party ~= nil and (party.exhaustionCount or 0) >= injuryRule.exhaustionTriggerCount
 		local causeRules = self:BuildFrozenInjuryCauseRules(causes, injuryRule, exhausted)
 		local combatantSnapshots = party ~= nil and (party.snapshots or {}) or {}
@@ -192,6 +193,7 @@ script SettlementRewardSupportLogic extends Logic
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
 		characters:ReplaceData(data)
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -297,19 +299,19 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportGrantExperience(table run, table settlement, CharacterDataComponent characters)
+	method table SupportGrantExperience(table run, table settlement, CharacterDataComponent characters)
 		-- Applies XP once per settlement, supporting several level-ups in a single application.
 		-- Typed for the same reason as SupportApplyInjuries: the `.PayloadJson` write below must stay
 		-- visible to the audit gate instead of being masked by a local rebind.
 		if settlement == nil or characters == nil then
 			log_error("DE-SETTLEMENT EXPERIENCE_NOT_READY settlement=" .. tostring(settlement ~= nil and settlement.settlementId or "nil"))
-			return
+			return { ok = false, code = "EXPERIENCE_NOT_READY" }
 		end
 		local data = characters:CreateWorkingCopy()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":experience"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
-			return
+			return { ok = true, code = "OK", duplicate = true }
 		end
 		local expPerCharacter = settlement.cargo ~= nil and (settlement.cargo.expPerCharacter or 0) or 0
 		-- Slot mastery is a per-run grant, so it lives here rather than in the XP converter that the
@@ -338,21 +340,29 @@ script SettlementRewardSupportLogic extends Logic
 		log("DE-SETTLEMENT EXPERIENCE_GRANTED settlement=" .. tostring(settlement.settlementId)
 			.. " expPerCharacter=" .. tostring(expPerCharacter)
 			.. " masteryPerSlot=" .. tostring(masteryPerSlot))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportUpdateHistory(table run, table settlement, any history)
+	method table SupportUpdateHistory(table run, table settlement, any history)
 		-- Stores bounded, locale-independent report facts for one settlement exactly once.
 		if settlement == nil or history == nil then
 			log_error("DE-SETTLEMENT HISTORY_NOT_READY settlement=" .. tostring(settlement ~= nil and settlement.settlementId or "nil"))
-			return
+			return { ok = false, code = "HISTORY_NOT_READY" }
 		end
 		local historyHandle = history
 		local data = historyHandle:CreateWorkingCopy()
 		data.entries = data.entries or { schemaVersion = 1 }
 		if data.entries[settlement.settlementId] ~= nil then
-			return
+			return { ok = true, code = "OK", duplicate = true }
 		end
+		-- A new record requires a validated retention rule; catalog failure is never a zero-entry policy.
+		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if lifecycleRule == nil then
+			log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING")
+			return { ok = false, code = "CHARACTER_LIFECYCLE_RULE_MISSING" }
+		end
+		local historyMaxEntries = lifecycleRule.historyMaxEntries
 		data.nextSequence = (data.nextSequence or 0) + 1
 		local endTick = run.combat ~= nil and (run.combat.endTick or 0) or (run.manual ~= nil and (run.manual.turn or 0) or 0)
 		local manual = run.manual or {}
@@ -384,10 +394,8 @@ script SettlementRewardSupportLogic extends Logic
 				end
 			end
 		end
-		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
-		local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
 		data.maxEntries = historyMaxEntries
-		if historyMaxEntries > 0 and count > historyMaxEntries and oldestId ~= "" then
+		if count > historyMaxEntries and oldestId ~= "" then
 			local evicted = data.entries[oldestId]
 			data.pendingReplayDeletes = data.pendingReplayDeletes or { schemaVersion = 1 }
 			if evicted ~= nil and evicted.replayAvailable == true and (evicted.runId or "") ~= "" then
@@ -399,6 +407,7 @@ script SettlementRewardSupportLogic extends Logic
 		historyHandle:ReplaceData(data)
 		log("DE-SETTLEMENT HISTORY_UPDATED settlement=" .. tostring(settlement.settlementId)
 			.. " sequence=" .. tostring(data.nextSequence) .. " entries=" .. tostring(count))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -489,17 +498,19 @@ script SettlementRewardSupportLogic extends Logic
 		-- / HasBlockedSkillChoice) so its `.PayloadJson` writes remain gate-visible.
 		local settlement = settlementIn
 		local stage = settlement.state
+		local nextStage = ""
+		local stageResult = { ok = true, code = "OK" }
+		local resourcePayloadJson = nil
 		if stage == "APPLY_RETENTION" then
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.retention", { retainedBp = settlement.cargo.retainedBp,
 				basisPointsPerPercent = _CombatRuntimeCatalogLogic:GetInteger("PERCENTAGE_POINT_BP") })
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "GRANT_INVENTORY")
+			nextStage = "GRANT_INVENTORY"
 		elseif stage == "GRANT_INVENTORY" then
-			local result = self:SupportGrantInventory(settlement, inventory)
-			if not result.ok then
+			stageResult = self:SupportGrantInventory(settlement, inventory)
+			if stageResult == nil or stageResult.ok ~= true then
 				settlement.state = "BLOCKED_INVENTORY"
-				return { ok = false, code = result.code, settlement = settlement }
 			end
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "GRANT_RESOURCES")
+			nextStage = "GRANT_RESOURCES"
 		elseif stage == "GRANT_RESOURCES" then
 			if resourceData == nil then
 				return { ok = false, code = "LOAD_NOT_READY", settlement = settlement }
@@ -519,40 +530,45 @@ script SettlementRewardSupportLogic extends Logic
 			end
 			local result = _PlayerResourceSupportLogic:SupportAddGoldOnce(resourceData,
 				settlement.settlementId .. ":resources", settlement.cargo.gold)
-				if not result.ok then
-					return { ok = false, code = result.code, settlement = settlement }
-				end
-				local firstEscape = self:SupportMarkFirstNormalEscapeEligibilityOnce(resourceData, run)
-				if not firstEscape.ok then
-					return { ok = false, code = firstEscape.code, settlement = settlement }
-				end
-				if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
+			if not result.ok then
+				return { ok = false, code = result.code, settlement = settlement }
+			end
+			local firstEscape = self:SupportMarkFirstNormalEscapeEligibilityOnce(resourceData, run)
+			if not firstEscape.ok then
+				return { ok = false, code = firstEscape.code, settlement = settlement }
+			end
+			if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
 				_SettlementRewardPolicyLogic:AddFact(settlement, "report.boss_pity_guaranteed", { itemId = pityResult.guaranteed })
 			end
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.gold", { amount = settlement.cargo.gold })
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.resources", settlement.cargo.walletRewards or { schemaVersion = 1 })
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "GRANT_EXPERIENCE")
-			return { ok = true, code = "OK", settlement = settlement,
-				resourcePayloadJson = _HttpService:JSONEncode(resourceData) }
+			resourcePayloadJson = _HttpService:JSONEncode(resourceData)
+			nextStage = "GRANT_EXPERIENCE"
 		elseif stage == "GRANT_EXPERIENCE" then
-			self:SupportGrantExperience(run, settlement, characters)
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "CREATE_LEVELUP_OFFERS")
+			stageResult = self:SupportGrantExperience(run, settlement, characters)
+			nextStage = "CREATE_LEVELUP_OFFERS"
 		elseif stage == "CREATE_LEVELUP_OFFERS" then
 			if run.rewardMode ~= "PRACTICE" and _SettlementRewardPolicyLogic:HasBlockedSkillChoice(run, characters:GetData()) then
 				settlement.state = "BLOCKED_USER_CHOICE"
 				return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement }
 			end
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "APPLY_INJURIES")
+			nextStage = "APPLY_INJURIES"
 		elseif stage == "APPLY_INJURIES" then
-			self:SupportApplyInjuries(run, settlement, characters)
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "UPDATE_HISTORY")
+			stageResult = self:SupportApplyInjuries(run, settlement, characters)
+			nextStage = "UPDATE_HISTORY"
 		elseif stage == "UPDATE_HISTORY" then
-			self:SupportUpdateHistory(run, settlement, history)
-			_SettlementRewardPolicyLogic:FinishStage(settlement, stage, "COMPLETE")
+			stageResult = self:SupportUpdateHistory(run, settlement, history)
+			nextStage = "COMPLETE"
 		else
 			return { ok = false, code = "SETTLEMENT_STAGE_INVALID", settlement = settlement }
 		end
-		return { ok = true, code = "OK", settlement = settlement }
+		-- One completion boundary: failed domain work can never mark a stage done or advance it.
+		if stageResult == nil or stageResult.ok ~= true then
+			return { ok = false, code = stageResult ~= nil and stageResult.code or "SETTLEMENT_STAGE_RESULT_INVALID",
+				settlement = settlement }
+		end
+		_SettlementRewardPolicyLogic:FinishStage(settlement, stage, nextStage)
+		return { ok = true, code = "OK", settlement = settlement, resourcePayloadJson = resourcePayloadJson }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -564,10 +580,7 @@ script SettlementRewardSupportLogic extends Logic
 		if carriedRun == nil and run.autoSimulation ~= nil and run.autoSimulation.run ~= nil
 			and run.autoSimulation.run.carriedRewardsMaterializedVersion == 1 then carriedRun = run.autoSimulation.run end
 		if carriedRun ~= nil and carriedRun.carriedItemRuleVersion == "manual-carried-items-v1" then
-			for _, carried in ipairs(_ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, retainedBp)) do
-				table.insert(items, carried)
-			end
-			return items
+			return _ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, retainedBp)
 		end
 		-- Monster skill-stone identity/chance is owned by MonsterDropData; equipment remains grade-shared.
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
@@ -575,7 +588,7 @@ script SettlementRewardSupportLogic extends Logic
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
 		if gradeRule == nil then
 			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
-			return items
+			return nil
 		end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items, run, party, retainedBp, basisPoints)

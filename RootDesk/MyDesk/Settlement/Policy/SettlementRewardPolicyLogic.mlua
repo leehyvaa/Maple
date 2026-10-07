@@ -23,6 +23,63 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildRecoveredWallet(table run, table party, integer retainedBp)
+		-- Builds recovered wallet from validated input without changing authority.
+		local result = { schemaVersion = 1, expedition_token = 0,
+			low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
+			low_ore = 0, high_ore = 0, rare_resource = 0,
+			promotion_seal = 0, ascension_core = 0 }
+		if party == nil then
+			return result
+		end
+		local recovered = party.recoveredResources or {}
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		-- Manual and auto runs both persist the same schema-v2 recovered map, so the wallet rules key
+		-- off that payload alone. Gating on run.manual dropped every mana stone for auto runs, which
+		-- also removed their meso conversion. Mana stones no longer grant experience.
+		if recovered.schemaVersion == 2 then
+			result.low_mana_stone = math.floor(math.max(0, recovered.low_mana_stone or 0) * retainedBp / basisPoints)
+			result.mid_mana_stone = math.floor(math.max(0, recovered.mid_mana_stone or 0) * retainedBp / basisPoints)
+			result.high_mana_stone = math.floor(math.max(0, recovered.high_mana_stone or 0) * retainedBp / basisPoints)
+			result.low_ore = math.floor(math.max(0, recovered.low_ore or 0) * retainedBp / basisPoints)
+			result.high_ore = math.floor(math.max(0, recovered.high_ore or 0) * retainedBp / basisPoints)
+			result.rare_resource = math.floor(math.max(0, recovered.rare_resource or 0) * retainedBp / basisPoints)
+		else
+			local lowOre = recovered.low_ore
+			local highOre = recovered.high_ore
+			if lowOre == nil or highOre == nil then
+				local resourceScore = math.max(0, party.resourceScore or 0)
+				-- Only legacy score-derived balances need grade rules. Recorded balances are authoritative.
+				if resourceScore == 0 then
+					if lowOre == nil then lowOre = 0 end
+					if highOre == nil then highOre = 0 end
+				else
+					local grade = string.upper(run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
+						or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER")))
+					local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
+					if gradeRule == nil then
+						log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
+						return nil
+					end
+					if lowOre == nil then lowOre = math.floor(resourceScore * gradeRule.lowOreNumerator / gradeRule.lowOreDenominator) end
+					if highOre == nil then highOre = math.floor(resourceScore * gradeRule.highOreNumerator / gradeRule.highOreDenominator) end
+				end
+			end
+			result.low_ore = math.floor(math.max(0, lowOre or 0) * retainedBp / basisPoints)
+			result.high_ore = math.floor(math.max(0, highOre or 0) * retainedBp / basisPoints)
+			result.rare_resource = math.floor(math.max(0,
+				recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
+		end
+		result.dimension_crystal_fragment = math.floor(math.max(0, recovered.dimension_crystal_fragment or 0) * retainedBp / basisPoints)
+		result.dimension_crystal = math.floor(math.max(0, recovered.dimension_crystal or 0) * retainedBp / basisPoints)
+		-- Expedition tokens are earned only from the daily 100-point reward and operator mail. A legacy
+		-- recovered `expedition_token` quantity stays in the persisted cargo but is never paid out.
+		result.expedition_token = 0
+		-- Promotion uses dungeon-farmed materials; legacy seals and cores no longer drop.
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer StableRewardRoll(table run, string salt, integer maximum)
 		-- Derives every settlement drop from immutable run facts so retries rebuild the
 		-- exact same cargo and never depend on process-global randomness.

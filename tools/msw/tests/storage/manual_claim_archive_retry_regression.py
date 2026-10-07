@@ -19,7 +19,11 @@ from manual_replay_identity_regression import ManualReplayIdentityRegression as 
 SELECTIONS = {
     "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
     "GameRequestBridgeClientCompositionLogic": {"OnUpdate"},
-    "ExplorationSettlementServiceLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+    "ExplorationSettlementServiceLogic": {"ClaimManual", "BuildNextSettlementDraftKey", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+    "ManualExplorationLogic": {"EnsureActivityToken"},
+    "ManualExplorationActivityDomainLogic": {"EnsureActivityToken"},
+    "ManualRewardSummaryDomainLogic": {"ValidateRunRecoveredResources", "EnsureRunRecoveredResourcesForRun"},
+    "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds"},
     "ExplorationRunVersionLogic": set(), "DeterministicRandomLogic": {"HashV1"},
     "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
     "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
@@ -63,8 +67,8 @@ _ResourceEconomyCatalogLogic={GetSettlementNumber=function(_,key)
  NormalizeSettlementGrade=function(_,grade) return grade end}
 _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {historyMaxEntries=100} end}
 -- These ports do not choose stages or publish the archive/history result.
-_SettlementRewardSupportLogic.SupportGrantExperience=function() end
-_SettlementRewardSupportLogic.SupportApplyInjuries=function() end
+_SettlementRewardSupportLogic.SupportGrantExperience=function() return {ok=true,code='OK'} end
+_SettlementRewardSupportLogic.SupportApplyInjuries=function() return {ok=true,code='OK'} end
 _PlayerResourceSupportLogic.SupportAddWalletOnce=function() return {ok=true} end
 _PlayerResourceSupportLogic.SupportAddGoldOnce=function() return {ok=true} end
 _EquipmentCatalogLogic={Get=function(_,id) return id=='fixture-equipment' and {templateId=id} or nil end,
@@ -246,7 +250,8 @@ SCENARIOS = {
 local id='auto:'.._UtilLogic:NewGuid()
 local data=runState:GetData()
 _HeadlessCombatLogic={SimRuleVersion='fixture'}
-_ManualExplorationLogic={BalanceVersion='fixture',ContentVersion='fixture'}
+_ManualExplorationLogic.BalanceVersion='fixture'
+_ManualExplorationLogic.ContentVersion='fixture'
 local inherited=_LiveAutoExplorationApplicationLogic:BuildRun(owner,
  {jobId=id,seed=7,dungeonId='D-LEAGUE',rewardMode='PRACTICE',
   snapshot={squadId='S01',memberIds={'C1','C2','C3'}}}, {run=data.run.manual},data.version)

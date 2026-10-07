@@ -27,13 +27,10 @@ script SettlementLogic extends Logic
 		local outcome = run.winner == "PARTY" and "PARTY" or "DEFEAT"
 		local reward = _CharacterProgressionRepositoryLogic:GetSettlementReward(outcome)
 		if reward == nil then
-			return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
-			gold = 0, expPerCharacter = 0, retainedBp = 0,
-			walletRewards = { schemaVersion = 1, expedition_token = 0,
-				low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
-				low_ore = 0, high_ore = 0, rare_resource = 0,
-				promotion_seal = 0, ascension_core = 0 } }
-			end
+			-- Missing rules must never become an immutable zero-reward receipt for a real expedition.
+			log_error("DE-SETTLEMENT REWARD_MISSING run=" .. tostring(run.runId) .. " outcome=" .. outcome)
+			return nil
+		end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
 		local manual = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run or nil)
 		if manual ~= nil then _DimensionalInvasionDomainLogic:ApplyFailureLoss(manual, party) end
@@ -61,10 +58,12 @@ script SettlementLogic extends Logic
 		local progressionItems = emergencyBag ~= nil
 			and _ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, retainedBp)
 			or self:BuildProgressionDropItems(run, party, retainedBp)
+		local walletRewards = self:BuildRecoveredWallet(run, party, retainedBp)
+		-- Both generators must succeed before their outputs can become an immutable cargo receipt.
+		if progressionItems == nil or walletRewards == nil then return nil end
 		for _, progressionItem in ipairs(progressionItems) do
 			table.insert(items, progressionItem)
 		end
-		local walletRewards = self:BuildRecoveredWallet(run, party, retainedBp)
 		local manaReceipt = _ManaStoneSettlementPolicyLogic:BuildConversionReceipt(walletRewards)
 		local baseMeso = gold + (manaReceipt.totalMeso or 0)
 		local firstSnapshot = party ~= nil and (party.snapshots or {})[1] or nil
@@ -102,53 +101,8 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildRecoveredWallet(table run, table party, integer retainedBp)
-		-- Builds recovered wallet from validated input without changing authority.
-		local result = { schemaVersion = 1, expedition_token = 0,
-			low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
-			low_ore = 0, high_ore = 0, rare_resource = 0,
-			promotion_seal = 0, ascension_core = 0 }
-		if party == nil then
-			return result
-		end
-		local recovered = party.recoveredResources or {}
-		local resourceScore = math.max(0, party.resourceScore or 0)
-		local grade = string.upper(run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
-			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER")))
-		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
-		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
-		if gradeRule == nil then
-			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
-			return result
-		end
-		-- Manual and auto runs both persist the same schema-v2 recovered map, so the wallet rules key
-		-- off that payload alone. Gating on run.manual dropped every mana stone for auto runs, which
-		-- also removed their meso conversion. Mana stones no longer grant experience.
-		if recovered.schemaVersion == 2 then
-			result.low_mana_stone = math.floor(math.max(0, recovered.low_mana_stone or 0) * retainedBp / basisPoints)
-			result.mid_mana_stone = math.floor(math.max(0, recovered.mid_mana_stone or 0) * retainedBp / basisPoints)
-			result.high_mana_stone = math.floor(math.max(0, recovered.high_mana_stone or 0) * retainedBp / basisPoints)
-			result.low_ore = math.floor(math.max(0, recovered.low_ore or 0) * retainedBp / basisPoints)
-			result.high_ore = math.floor(math.max(0, recovered.high_ore or 0) * retainedBp / basisPoints)
-			result.rare_resource = math.floor(math.max(0, recovered.rare_resource or 0) * retainedBp / basisPoints)
-		else
-			local lowOre = recovered.low_ore
-			local highOre = recovered.high_ore
-			if lowOre == nil or highOre == nil then
-				lowOre = math.floor(resourceScore * gradeRule.lowOreNumerator / gradeRule.lowOreDenominator)
-				highOre = math.floor(resourceScore * gradeRule.highOreNumerator / gradeRule.highOreDenominator)
-			end
-			result.low_ore = math.floor(math.max(0, lowOre or 0) * retainedBp / basisPoints)
-			result.high_ore = math.floor(math.max(0, highOre or 0) * retainedBp / basisPoints)
-			result.rare_resource = math.floor(math.max(0,
-				recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
-		end
-		result.dimension_crystal_fragment = math.floor(math.max(0, recovered.dimension_crystal_fragment or 0) * retainedBp / basisPoints)
-		result.dimension_crystal = math.floor(math.max(0, recovered.dimension_crystal or 0) * retainedBp / basisPoints)
-		-- Expedition tokens are earned only from the daily 100-point reward and operator mail. A legacy
-		-- recovered `expedition_token` quantity stays in the persisted cargo but is never paid out.
-		result.expedition_token = 0
-		-- Promotion uses dungeon-farmed materials; legacy seals and cores no longer drop.
-		return result
+		-- Preserves the public entry while the shared policy owns resource projection and legacy interpretation.
+		return _SettlementRewardPolicyLogic:BuildRecoveredWallet(run, party, retainedBp)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -222,9 +176,11 @@ script SettlementLogic extends Logic
 			end
 			return run.settlement
 		end
+		local cargo = self:BuildRewardCargo(run)
+		if cargo == nil then return nil end
 		run.settlement = { schemaVersion = 1, settlementId = "settlement:" .. run.runId, state = "APPLY_RETENTION",
 			settlementAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
-			cargo = self:BuildRewardCargo(run), reportFacts = {}, appliedStages = { schemaVersion = 1 } }
+			cargo = cargo, reportFacts = {}, appliedStages = { schemaVersion = 1 } }
 		log("DE-SETTLEMENT TIME_FIXED run=" .. tostring(run.runId)
 			.. " at=" .. tostring(run.settlement.settlementAtUtcMs))
 		return run.settlement
@@ -239,6 +195,9 @@ script SettlementLogic extends Logic
 		local history = domains.history
 		log("DE-ARCH SETTLEMENT_RESUME_CONTRACT domainBundle=true run=" .. tostring(run.runId or ""))
 		local settlement = self:EnsureSettlement(run)
+		if settlement == nil then
+			return { ok = false, code = "SETTLEMENT_REWARD_MISSING" }
+		end
 		-- Inventory pressure is a recoverable pause, not a terminal settlement state. The player can
 		-- dismantle equipment between attempts; resume the idempotent inventory stage against the
 		-- immutable cargo instead of leaving every later claim permanently blocked.
@@ -290,7 +249,11 @@ script SettlementLogic extends Logic
 		---@type CharacterDataComponent
 		local characters = domains.characters
 		local history = domains.history
-		local resourceData = resources:CreateWorkingCopy()
+		-- Only resource grants read the resource aggregate; unrelated stages own their own data.
+		local resourceData = nil
+		if settlement.state == "GRANT_RESOURCES" and resources ~= nil then
+			resourceData = resources:CreateWorkingCopy()
+		end
 		local result = _SettlementRewardSupportLogic:SupportApplyCurrentStage(
 			run,
 			settlement,

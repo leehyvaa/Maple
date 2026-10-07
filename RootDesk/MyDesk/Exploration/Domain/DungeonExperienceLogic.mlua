@@ -14,9 +14,46 @@ script DungeonExperienceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadSupportedLedger(table party)
+		-- Validates stored XP and its activity receipts once for both accumulation and settlement projection.
+		if party == nil then return nil end
+		local ledger = party.dungeonExperience
+		if ledger == nil then return nil end
+		local code = ""
+		if type(ledger) ~= "table" then
+			code = "DUNGEON_EXPERIENCE_INVALID"
+		elseif ledger.schemaVersion ~= 1 then
+			code = "DUNGEON_EXPERIENCE_SCHEMA_UNSUPPORTED"
+		elseif type(ledger.appliedKeys) ~= "table" then
+			code = "DUNGEON_EXPERIENCE_INVALID"
+		else
+			for _, key in ipairs({ "total", "mining", "monster", "boss" }) do
+				local value = ledger[key]
+				if type(value) ~= "number" or value < 0 or value >= math.huge
+					or value ~= math.floor(value) then
+					code = "DUNGEON_EXPERIENCE_INVALID"
+					break
+				end
+			end
+			for activityKey, applied in pairs(ledger.appliedKeys) do
+				if type(activityKey) ~= "string" or activityKey == "" or applied ~= true then
+					code = "DUNGEON_EXPERIENCE_INVALID"
+					break
+				end
+			end
+		end
+		if code ~= "" then
+			log_error("DE-XP " .. code)
+			error("DE-XP " .. code)
+		end
+		return ledger
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetLedger(table party)
 		-- Activity XP belongs to the expedition, independently of carried or stolen loot.
-		if party.dungeonExperience == nil then
+		local ledger = self:ReadSupportedLedger(party)
+		if ledger == nil then
 			party.dungeonExperience = { schemaVersion = 1, total = 0, mining = 0, monster = 0,
 				boss = 0, appliedKeys = {} }
 		end
@@ -98,7 +135,7 @@ script DungeonExperienceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSettlementReceipt(table party, integer retainedBp)
 		-- A missing ledger is a pre-migration expedition: only new recorded activities can earn XP; never infer it from loot.
-		local ledger = party ~= nil and party.dungeonExperience or nil
+		local ledger = self:ReadSupportedLedger(party)
 		local total = ledger ~= nil and ledger.total or 0
 		local retained = math.max(0, math.min(10000, retainedBp))
 		if party ~= nil and party.exitCause == "ABANDON_RUN" then retained = 0 end

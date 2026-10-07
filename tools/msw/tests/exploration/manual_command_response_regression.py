@@ -61,7 +61,10 @@ class ManualCommandResponseRegression(unittest.TestCase):
                 end
             }
             _TreasureChestDomainLogic = { HasKey = function() return false end }
-            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
+            _ExplorationJournalDomainLogic = {
+                ProjectFootprints = function() return {} end,
+                ProjectOwnFootprints = function() return {} end
+            }
             _ExplorationPartyHpDomainLogic = {
                 BuildOrderedMemberHpSummary = function()
                     return { ok = true, averageMemberHpPercent = 100, members = {} }
@@ -84,7 +87,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
                 GetNodeForRun = function(self, manual, nodeId) return manual.graph.nodeLayout[nodeId] end
             }
             _AsyncSnapshotLogic = { CopyValue = function(self, value) return copy(value) end }
-            owner = { PlayerComponent = { ProfileCode = "private-owner-profile" } }
+            owner = { Id = "manual-response-owner", PlayerComponent = { ProfileCode = "private-owner-profile" } }
             manager = { LoadComplete = true, LoadSucceeded = true,
                 MarkDomainsDirty = function(self, keys) marked_keys = copy(keys) end,
                 SaveDomainsAtomicAndWait = function(self, keys, reason)
@@ -155,6 +158,8 @@ class ManualCommandResponseRegression(unittest.TestCase):
             }
             before_payload = _HttpService:JSONEncode(initial)
             runState:RestorePayload(before_payload)
+            -- Bootstrap hydrates the aggregate before dispatch captures its equipment reservation.
+            runState:EnsureEphemeralRuntimeState()
             -- All manual runs are ephemeral: the durable ActiveRun row holds only a header,
             -- while the live run lives in PlayerRunStateComponent RAM (_T.ephemeralRuns).
             local prepared = runState:PrepareEphemeralRuntime(initial, "MANUAL", "MANUAL", "", 1)

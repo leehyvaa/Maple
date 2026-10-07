@@ -47,6 +47,7 @@ class AbandonRunExperienceTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.lua.globals().canonical_json = lambda raw: json.dumps(json.loads(raw), sort_keys=True)
         self.h.load_class("DungeonExperienceLogic")
         self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "GetBossNodeId"})
         self.h.load_class("ManualProgressionCargoSupportLogic")
@@ -63,7 +64,8 @@ class AbandonRunExperienceTests(unittest.TestCase):
         self.h.load_class("SettlementLogic", {
             "BuildRewardCargo", "BuildRecoveredWallet", "BuildProgressionDropItems",
             "ComputeCargoExperience", "EnsureSettlement"})
-        self.h.load_class("SettlementRewardPolicyLogic", {"GetExplorationParty"})
+        self.h.load_class("SettlementRewardPolicyLogic", {"BuildRecoveredWallet", "GetExplorationParty"})
+        self.h.load_class("ExplorationResourceDeltaDomainLogic", {"SetSupply", "ApplyThemeActionResult"})
         self.h.load_class("ManaStoneSettlementPolicyLogic", {
             "GetExchangeRates", "BuildConversionReceipt", "RemoveConvertedManaStones"})
         self.h.load_class("ResourceEconomyCatalogLogic", {"ResolveSettlementContributionRateBp"})
@@ -270,11 +272,60 @@ class AbandonRunExperienceTests(unittest.TestCase):
             result.party.exitCause='ABANDON_RUN'
             result.party.retainedRewardBp=0
             result.party.invasionCargoLost=true
+            result.party.dungeonExperience.schemaVersion=99
             local again=_SettlementLogic:EnsureSettlement(result.run)
             assert(again==settlement and again.cargo==cargo, 'saved cargo was rebuilt')
             assert(again.state=='COMPLETE' and again.appliedStages.experience==true)
             assert(_HttpService:JSONEncode(again.cargo)==previousJson, 'saved cargo changed')
         """)
+
+    def test_future_experience_ledger_cannot_freeze_new_settlement_cargo(self):
+        self.lua.execute('''
+            local result=makeExitCase('STANDARD','USE_CENTRAL_GATE',false)
+            result.party.dungeonExperience.schemaVersion=99
+            local before=canonical_json(_HttpService:JSONEncode(result.run))
+            local ok,reason=pcall(_SettlementLogic.EnsureSettlement,_SettlementLogic,result.run)
+            assert(not ok and string.find(tostring(reason),'DUNGEON_EXPERIENCE_SCHEMA_UNSUPPORTED',1,true))
+            assert(result.run.settlement==nil)
+            assert(canonical_json(_HttpService:JSONEncode(result.run))==before)
+        ''')
+
+    def test_absent_ledger_and_supported_save_reload_keep_activity_receipts(self):
+        self.lua.execute('''
+            local run={seed=5,turn=9,environment={}}
+            local party={partyId='P',recoveredItems={rows={{templateId='already-carried',quantity=2}}}}
+            local legacy=_DungeonExperienceLogic:BuildSettlementReceipt(party,5000)
+            assert(legacy.granted==0 and party.dungeonExperience==nil)
+            assert(_DungeonExperienceLogic:Accumulate(run,party,'mining','same-activity',11)==11)
+            party.dungeonExperience.retainedEvidence={prior='preserve'}
+            local saved=_HttpService:JSONEncode(party)
+            local reloaded=_HttpService:JSONDecode(saved)
+            assert(_DungeonExperienceLogic:Accumulate(run,reloaded,'mining','same-activity',11)==0)
+            local receipt=_DungeonExperienceLogic:BuildSettlementReceipt(reloaded,5000)
+            assert(receipt.accumulated==11 and receipt.granted==5 and receipt.lost==6)
+            assert(receipt.mining==11 and receipt.monster==0 and receipt.boss==0)
+            assert(reloaded.dungeonExperience.appliedKeys['same-activity'])
+            assert(reloaded.dungeonExperience.retainedEvidence.prior=='preserve')
+            assert(reloaded.recoveredItems.rows[1].templateId=='already-carried')
+            assert(canonical_json(_HttpService:JSONEncode(reloaded))==canonical_json(saved))
+        ''')
+
+    def test_malformed_experience_ledger_is_never_reinitialized_or_projected_as_zero(self):
+        self.lua.execute('''
+            local valid={schemaVersion=1,total=11,mining=11,monster=0,boss=0,appliedKeys={old=true}}
+            local cases={false,'invalid',copy(valid),copy(valid),copy(valid),copy(valid),copy(valid),copy(valid)}
+            cases[3].total=-1;cases[4].mining=0.5;cases[5].boss='0';cases[6].appliedKeys=nil
+            cases[7].appliedKeys.old='true';cases[8].appliedKeys.old=false
+            for _,ledger in ipairs(cases) do
+                local party={partyId='P',dungeonExperience=ledger}
+                local before=canonical_json(_HttpService:JSONEncode(party))
+                local ok=pcall(_DungeonExperienceLogic.BuildSettlementReceipt,_DungeonExperienceLogic,party,5000)
+                assert(not ok,'corrupt ledger was projected')
+                ok=pcall(_DungeonExperienceLogic.GetLedger,_DungeonExperienceLogic,party)
+                assert(not ok,'corrupt ledger was initialized')
+                assert(canonical_json(_HttpService:JSONEncode(party))==before)
+            end
+        ''')
 
 
 if __name__ == "__main__":

@@ -659,7 +659,7 @@ script PlayerRunStateComponent extends Component
 		if not defeatMigration.ok then return { ok = false, changed = changed, code = defeatMigration.code } end; changed = changed or defeatMigration.changed
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not plunderPolicy.ok then return { ok = false, changed = changed, code = plunderPolicy.code } end; changed = changed or plunderPolicy.changed
-		local cargoMigration = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResources(manual)
+		local cargoMigration = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResourcesForRun(manual, run)
 		if not cargoMigration.ok then return { ok = false, changed = changed, code = cargoMigration.code } end; changed = changed or cargoMigration.changed
 		if manual.pendingRivalBattle ~= nil then
 			local battleKey = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(
@@ -1036,8 +1036,12 @@ script PlayerRunStateComponent extends Component
 				if runtime ~= nil then data = runtime
 				elseif (persisted.run.settlementDraftStorageKey or "") ~= "" then
 					local loaded = _SharedEndgameStorageLogic:LoadUserJson(self.Entity, persisted.run.settlementDraftStorageKey)
-					local restored = loaded.ok and type(loaded.value) == "table" and loaded.value.runData or nil
-					if type(restored) ~= "table" or type(restored.run) ~= "table" or restored.run.runId ~= runId
+					-- Only the released V1 envelope and aggregate schemas may enter reward settlement.
+					-- Refuse unknown formats without replacing the header or deleting the source draft.
+					local restored = loaded.ok and type(loaded.value) == "table"
+						and loaded.value.schemaVersion == 1 and loaded.value.runData or nil
+					if type(restored) ~= "table" or restored.schemaVersion ~= 1
+						or type(restored.run) ~= "table" or restored.run.schemaVersion ~= 1 or restored.run.runId ~= runId
 						or restored.run.ownerProfileCode ~= ownerProfileCode then
 						return { ok = false, code = "SETTLEMENT_DRAFT_INVALID", version = persisted.version or 0 }
 					end
@@ -1069,6 +1073,17 @@ script PlayerRunStateComponent extends Component
 				.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
 				.. " manualState=" .. tostring(manual ~= nil and manual.state or "nil"))
 			return { ok = false, code = "SETTLEMENT_NOT_TERMINAL", version = data.version }
+		end
+		-- Cold drafts and RAM claims use the same embedded-resource gate as account migration.
+		-- Frozen cargo needs validation only; its original grant must not depend on current grade rules.
+		local resourceState = nil
+		if type(data.run.settlement) == "table" and type(data.run.settlement.cargo) == "table" then
+			resourceState = _ManualRewardSummaryDomainLogic:ValidateRunRecoveredResources(manual)
+		else
+			resourceState = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResourcesForRun(manual, data.run)
+		end
+		if not resourceState.ok then
+			return { ok = false, code = resourceState.code, version = data.version }
 		end
 		return { ok = true, code = "OK", version = data.version, duplicate = false, data = data }
 	end

@@ -1202,7 +1202,29 @@ NOT_STARTED → RUNNING → DONE
                     └→ BLOCKED_USER_CHOICE
 ~~~
 
-step은 CAS saga로 재개 가능해야 한다. 이미 적용된 settlementId는 no-op한다.
+단계는 도메인 영수증과 계정 UnitOfWork로 재개한다. `settlementId`에서 파생한 업무 ID의 기존 영수증이 있으면 해당 지급을 반복하지 않으며, 원자 저장 실패 시 참여 도메인을 복원한다.
+
+`SettlementRewardSupportLogic.SupportApplyCurrentStage`가 성공한 작업의 단계 완료를 한 곳에서 기록한다. 경험치·부상·기록 작업은 `{ok, code}` 결과로 실패를 전달하며, 작업 미준비·실패·불완전 결과는 완료 표시와 다음 전이를 만들지 않는다. `SettlementLogic.ApplyCurrentStage`는 재화 지급 단계에서만 재화 사본을 읽고 적용 결과를 복원한다. 다른 단계는 자신이 담당하는 도메인만 읽으므로 재화 읽기 실패에 종속되지 않는다. 각 도메인의 영수증 ID와 기존 단계명은 유지한다.
+
+수동·자동 terminal 초안의 다음 키는 `ExplorationSettlementServiceLogic.BuildNextSettlementDraftKey`가 계산한다. 기존 `manual-settlement-draft:`·`auto-settlement-draft:` 접두사와 무리비전/`:rN` 읽기 호환성을 유지한다. 새 초안은 기존 header가 참조하는 초안을 덮어쓰지 않으며, 계정 저장 성공 뒤에만 이전 참조를 삭제한다.
+
+`SettlementLogic.BuildRecoveredWallet`은 확정된 자원 보유량을 그대로 읽고 최종 보존율을 적용한다. 등급 규칙은 구형 자원 점수에서 빠진 광석량을 유도할 때만 사용하며, 이미 기록된 다른 광석량을 다시 계산하지 않는다. 유도에 필요한 등급 규칙이 없으면 빈 wallet을 cargo로 확정하지 않고 정산을 재시도할 수 있게 둔다. 구형 progression item 생성도 필수 등급 규칙의 부재를 빈 목록과 구분한다. `BuildRewardCargo`는 아이템·wallet 생성이 모두 성공한 뒤에만 cargo를 확정한다. 이미 저장된 cargo·영수증은 현행 규칙으로 재계산하지 않는다.
+
+자원 맵의 `ManualRewardSummaryDomainLogic.ValidateRecoveredResources`는 부재와 지원된 무버전/V1/V2를 손상·미지원 데이터와 구분한다. `EnsureRunRecoveredResourcesForRun`은 모든 소대의 검증·변환 준비를 먼저 마친 뒤 V2 맵을 함께 게시하여 부분 변환을 남기지 않는다. 구형 맵의 빠진 광석·희귀 자원 보유량은 `SettlementRewardPolicyLogic.BuildRecoveredWallet`의 기존 점수·개수 규칙으로 확정한 뒤 V2 기본값을 보충한다. `PlayerRunStateComponent.MigrateToCurrent`는 바깥 run의 던전 등급도 전달하며, 기존 `EnsureRunRecoveredResources` 호출 계약과 `SettlementLogic.BuildRecoveredWallet` 공개 진입점은 유지한다. 구형 맵의 추가 필드·처리 이력·원본도 분리 복사해 보존하며, V2의 빠진 기본 필드 보충도 `changed`로 보고해 기존 마이그레이션 저장 경로에 포함한다. 잘못된 맵이나 필요한 등급 규칙의 부재는 로드 게이트에서 실패하고 직접 변경 경계에서도 기본값으로 덮어쓰지 않는다.
+
+`PrepareRunClaim`은 RAM 런과 콜드 정산 초안의 내장 자원에도 같은 경계를 적용한다. 이미 저장된 cargo가 있으면 `ValidateRunRecoveredResources`로 원본 맵만 검증하고 현행 등급 규칙으로 재계산하지 않는다. 새 cargo가 필요한 경우에만 `EnsureRunRecoveredResourcesForRun`으로 구형 보유량을 먼저 준비한다. 실패는 claim 이전에 반환하여 계정 header와 원본 draft를 보존한다.
+
+고정 레이아웃 복구는 `ExplorationFrozenLayoutSupportLogic`에서 저장된 노드 집합과 `graph.nodeOrder`가 중복·누락 없이 일치하는지 확인한다. 신규 세션과 고정 스냅샷은 같은 인접 경로 검사로 행 존재·참조 유효성·중복 및 자기 연결 부재·상호 연결을 검증하며 기존 오류 코드 계열을 유지한다. 잘못된 그래프 shape는 런 메타데이터 게시 전에 실패 결과로 반환한다. 지원 V3의 내장 graph와 구형 nodes/edges 기반 재구성은 현재 카탈로그를 조회하거나 원본을 바꾸지 않는다.
+
+가방 조회·비상 탈출 선택·carried item 정산은 `ManualProgressionCargoSupportLogic.BuildCarriedBagView`의 동일 정규화 사본을 읽는다. bag/order만 복사하고 원본 소대·drop 영수증·구형 아이템 증거를 조회 때문에 바꾸지 않는다. 명시 가방 변경에서만 V1 정규화를 게시하며, 가방이 아예 없는 구버전의 기본값 보충과 손상·미지원 schema/rows/ledger의 거부를 구분한다. 후자는 원본을 빈 가방으로 덮어쓰지 않는다.
+
+`StoreCarriedProgressionItems`는 bag/order와 입력 아이템을 분리해 전체 보상 묶음을 적용한 뒤 성공할 때만 가방과 drop 영수증을 게시한다. 중간 실패는 일부 아이템·영수증·정규화 증거를 남기지 않으며, 같은 묶음을 재시도해도 중복 지급하지 않는다. 빈 묶음은 데이터 변경·카탈로그 조회를 하지 않고, 재료 이름용 전체 성장 카탈로그 사본은 실제 재료가 있는 묶음에서 한 번만 읽는다. `MaterializePendingRewards`는 이 저장 경계를 사용한 뒤 보상 약속을 지우며 전체 소대를 다시 복사하지 않는다. `AppendAuthoredMonsterDropsForBattle`의 공유 보스 아이템 조회는 기존 수령 표식을 읽고 후보 표식만 반환한다. `MaterializeCombatRewards`가 가방 저장 성공 뒤 `sharedBossDropClaimed`를 게시하므로 조회나 저장 실패가 미수령 보상을 소비하지 않는다.
+
+`APPLY_INJURIES`는 부상 카탈로그 확인 실패 시 `CHARACTER_LIFECYCLE_RULE_MISSING`으로 대기하며 다음 단계로 넘어가지 않는다. 회복·확정 부상 행의 적용 표시·대원 저장 전에 카탈로그를 확인하고, 복구 뒤 같은 정산 ID로 재시도한다. 기존 부상 지급 영수증과 PRACTICE의 무부상 처리는 카탈로그 없이도 멱등적으로 완료한다.
+
+`UPDATE_HISTORY`도 새 기록을 추가하기 전에 검증된 보관 규칙을 요구한다. 카탈로그 실패를 `maxEntries=0`으로 저장하지 않고 같은 오류로 대기하여 기존 기록·순번·리플레이 삭제 대기표와 정산 단계를 보존한다. 규칙 복구 뒤 같은 정산 ID로 한 번 기록하며, 이미 존재하는 정산 기록의 중복 확인은 현행 카탈로그를 다시 읽지 않는다.
+
+새 STANDARD 정산의 outcome 보상 규칙이 없으면 `SETTLEMENT_REWARD_MISSING`으로 중단하고 cargo·정산 영수증을 생성하지 않는다. 카탈로그 복구 후 원래 종료 상태에서 재시도하며, 이미 저장된 cargo·지급 영수증은 현재 보상 규칙을 조회하거나 재계산하지 않는다. PRACTICE의 명시 0보상은 유지한다.
 
 ## 17. UI
 
@@ -1426,7 +1448,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 | Replay version 불일치 | summary만 표시 |
 | 탐험 전투 중 종료 | 저장된 미확인 전투를 처음부터 재생, ACK까지 다음 행동·정산 보류 |
 | 자동 수동 인계 응답 유실 | 같은 접속 Stage3는 commit된 ActiveRun + 현재 Entity RAM으로 중복 응답. legacy는 AUTO_LOAD에서 같은 job ID·소대·소유자의 transferredFromAuto ActiveRun 복구 |
-| Stage3 Ephemeral runtime 부재 | ACTIVE 진행을 재생성·재시뮬레이션하지 않음. cold login은 0보상·미환불 cleanup, terminal draft/완료 상태만 정산 복구 |
+| Stage3 Ephemeral runtime 부재 | ACTIVE 진행을 재생성·재시뮬레이션하지 않음. cold login은 0보상·미환불 cleanup, terminal draft/완료 상태만 정산 복구. 수동 초안은 envelope·runData·run의 `schemaVersion=1`과 소유자·runId를 확인하며 미지원 형식은 `SETTLEMENT_DRAFT_INVALID`로 거부하고 원본 초안과 계정 header를 보존 |
 | legacy 자동 체크포인트 누락·크기 초과 | 진행 실패를 반환하고 임의 재계산·기록 절삭으로 복구하지 않음 |
 
 ## 22. 테스트와 Maker 검증
@@ -1593,6 +1615,10 @@ stop
 - party.escaped
 - party.retired
 - run.finished
+
+탐험 이벤트의 저장된 선택지와 현재 카탈로그 선택지가 모두 없으면 `DungeonEventLogic.ResolveActivity`는 `ok=false/code=EVENT_CHOICE_MISSING`를 반환한다. `ResolveEventActivity`는 대기 이벤트와 소대 trace·자원·보급을 보존하며 노드 사용 횟수·쿨다운·보상을 진행하지 않는다. 저장된 선택지가 있거나 PASS를 선택한 기존 경로는 유지한다.
+
+이벤트 해결 결과는 정상 완료·능력치 판정 실패·PASS 모두 `ok=true/code=OK`를 명시하며, 판정 성공 여부는 별도 `success`로 유지한다. 호출자는 `ok=true`인 해결 결과만 활동 완료로 전이하고 불완전 결과는 `EVENT_RESOLUTION_INVALID`로 거부한다. 이전 이벤트 기록에 새 status 기본값을 덮어쓰거나 과거 보상을 재해석하지 않는다.
 
 차원 침략의 현재 관측 지점은 진단 로그 `DE-INVASION START`, `DE-INVASION ERODED`, `DE-INVASION BOSS_DEFEATED`, `DE-INVASION FRAGMENT_DROP`, `DE-INVASION CARGO_LOST`다. 이 표기를 영속 이벤트 버스나 저장된 event ID로 해석하지 않는다.
 
@@ -2209,7 +2235,9 @@ SpawnByModelId parent는 nil이 아니다.
 
 수동·자동의 논리 탐험 파티에 선택적 `dungeonExperience={schemaVersion=1,total,mining,monster,boss,appliedKeys}`를 저장합니다. 활동 확정과 누적·중복 방지 키는 같은 기존 작업 사본·체크포인트·UoW로 저장합니다. 별도 저장 호출은 추가하지 않습니다. 기존 JSON·텍스트 키·압축 코덱은 미등록 키를 그대로 보존하므로 기존 사전 슬롯을 변경하지 않습니다.
 
-장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
+활동 누적과 정산 투영은 `DungeonExperienceLogic.ReadSupportedLedger`의 같은 읽기 경계를 사용합니다. 장부가 있으면 schema V1, 비음수 유한 정수 경험치 4개와 비어 있지 않은 활동 ID→`true` 처리 표식의 `appliedKeys` 맵을 요구하며 손상·미지원 버전을 빈 장부나 0보상으로 해석하지 않습니다. 실패는 원본과 처리 이력을 보존하고 새 cargo 확정을 중단합니다. 추가 필드는 그대로 보존하며 이미 확정된 cargo는 장부를 재해석하지 않습니다.
+
+장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v9-emergency-bag`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
 
 누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
 

@@ -28,9 +28,24 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildCarriedBagView(table party)
+		-- Queries normalize only copied bag/order fields; resource and key references are read-only.
+		local view = {}
+		if party ~= nil then
+			view.recoveredItems = _AsyncSnapshotLogic:CopyValue(party.recoveredItems)
+			view.cargoOrder = _AsyncSnapshotLogic:CopyValue(party.cargoOrder)
+			view.recoveredResources = party.recoveredResources
+			view.treasureKey = party.treasureKey
+		end
+		local normalized = self:EnsureRecoveredItems(view)
+		if not normalized.ok then error("DE-BAG " .. normalized.code) end
+		return view
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildOrderedBagRows(table party)
 		-- One canonical type order drives the bag, drag commands and emergency settlement.
-		if party ~= nil then self:EnsureRecoveredItems(party) end
+		party = self:BuildCarriedBagView(party)
 		local rows = {}; local byKey = {}
 		local recovered = party ~= nil and (party.recoveredResources or {}) or {}
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
@@ -99,6 +114,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if type(request) ~= "table" or type(request.sourceKey) ~= "string" then
 			return { ok = false, code = "BAG_ITEM_INVALID" }
 		end
+		local normalized = self:EnsureRecoveredItems(party)
+		if not normalized.ok then return normalized end
 		local rows = self:BuildOrderedBagRows(party); local source = nil; local target = nil
 		for index, row in ipairs(rows) do
 			if row.bagKey == request.sourceKey then source = index end
@@ -142,6 +159,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyBagSort(table manual, table party)
 		-- Stable sort by displayed grade (rarest first), then kind; ties keep the player's current order.
+		local normalized = self:EnsureRecoveredItems(party)
+		if not normalized.ok then return normalized end
 		local rows = self:BuildOrderedBagRows(party)
 		local keyed = {}
 		for index, row in ipairs(rows) do
@@ -184,6 +203,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 	method table FilterEmergencyBag(table party, table selected)
 		-- Work on a copy: the immutable settlement receipt retains the original loss audit.
 		local filtered = _AsyncSnapshotLogic:CopyValue(party)
+		local normalized = self:EnsureRecoveredItems(filtered)
+		if not normalized.ok then error("DE-BAG " .. normalized.code) end
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
 			if filtered.recoveredResources ~= nil and selected["R:" .. resourceId] ~= true then filtered.recoveredResources[resourceId] = 0 end
 		end
@@ -220,12 +241,24 @@ script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EnsureRecoveredItems(table party)
-		-- Normalizes the carried-item ledger without materializing an empty persisted row array.
+		-- Initializes an absent legacy bag and normalizes only supported V1 state at mutation boundaries.
 		if type(party) ~= "table" then return { ok = false, code = "PARTY_INVALID" } end
-		if type(party.recoveredItems) ~= "table" or party.recoveredItems.schemaVersion ~= 1 then
+		local existing = party.recoveredItems
+		if existing ~= nil then
+			if type(existing) ~= "table" or existing.schemaVersion ~= 1 then
+				return { ok = false, code = "RECOVERED_ITEM_SCHEMA_INVALID" }
+			end
+			if existing.rows ~= nil and type(existing.rows) ~= "table" then
+				return { ok = false, code = "RECOVERED_ITEM_ROWS_INVALID" }
+			end
+			local ledger = existing.appliedDropKeys
+			if ledger ~= nil and (type(ledger) ~= "table"
+				or (ledger.schemaVersion ~= nil and ledger.schemaVersion ~= 1)) then
+				return { ok = false, code = "RECOVERED_ITEM_LEDGER_INVALID" }
+			end
+		else
 			party.recoveredItems = self:CreateRecoveredItems()
 		end
-		if party.recoveredItems.rows ~= nil and type(party.recoveredItems.rows) ~= "table" then party.recoveredItems.rows = nil end
 		if type(party.recoveredItems.appliedDropKeys) ~= "table" then party.recoveredItems.appliedDropKeys = { schemaVersion = 1 } end
 		party.recoveredItems.appliedDropKeys.schemaVersion = 1
 		local bag = party.recoveredItems
@@ -427,13 +460,19 @@ script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StoreCarriedProgressionItems(table party, table items, string keyPrefix)
+		-- Publishes a complete reward batch only after every detached item and receipt succeeds.
+		if items == nil or #items == 0 then return { ok = true, code = "OK", added = 0 } end
 		local added = 0
-		-- Loop-invariant: the growth-item snapshot is a whole-catalog recursive copy, so taking it inside
-		-- the loop paid one full copy per GATHERING_MATERIAL item. Taken once here instead. The remaining
-		-- catalog reads in this loop (Get / GetSkill) key off the item being processed and therefore
-		-- cannot be hoisted.
-		local growthItemCatalog = _GrowthItemCatalogLogic:GetSnapshot()
-		for index, item in ipairs(items or {}) do
+		local stagedParty = party
+		if type(party) == "table" then
+			stagedParty = { recoveredItems = _AsyncSnapshotLogic:CopyValue(party.recoveredItems),
+				cargoOrder = _AsyncSnapshotLogic:CopyValue(party.cargoOrder) }
+		end
+		-- Material names need one whole-catalog copy; equipment and stones use their own catalogs.
+		local growthItemCatalog = nil
+		local growthCatalogRead = false
+		for index, sourceItem in ipairs(items or {}) do
+			local item = _AsyncSnapshotLogic:CopyValue(sourceItem)
 			if item.kind == "EQUIPMENT" then
 				local entry = _EquipmentCatalogLogic:Get(item.templateId or "")
 				item.displayName = entry ~= nil and (entry.name or item.templateId) or item.templateId
@@ -441,14 +480,20 @@ script ManualProgressionCargoSupportLogic extends Logic
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
 			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "MATERIAL" or item.kind == "CONSUMABLE" then
+				if not growthCatalogRead then
+					growthItemCatalog = _GrowthItemCatalogLogic:GetSnapshot()
+					growthCatalogRead = true
+				end
 				local catalog = growthItemCatalog
 				local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") or ""
 				item.displayName = name ~= "" and name or (item.templateId or "")
 			end
-			local stored = self:AddRecoveredItem(party, item, item.dropKey or (keyPrefix .. ":" .. tostring(index)))
-			if not stored.ok then return { ok = false, code = stored.code, added = added } end
+			local stored = self:AddRecoveredItem(stagedParty, item, item.dropKey or (keyPrefix .. ":" .. tostring(index)))
+			if not stored.ok then return { ok = false, code = stored.code, added = 0 } end
 			if stored.duplicate ~= true then added += item.quantity or 1 end
 		end
+		party.recoveredItems = stagedParty.recoveredItems
+		party.cargoOrder = stagedParty.cargoOrder
 		return { ok = true, code = "OK", added = added }
 	end
 
@@ -535,12 +580,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 			return { ok = false, code = "PENDING_REWARD_GENERATION_FAILED" }
 		end
 		if not generated.ok then return generated end
-		local stagedParty = _AsyncSnapshotLogic:CopyValue(party)
-		local storedOk, stored = pcall(function() return self:StoreCarriedProgressionItems(stagedParty, generated.items, sourceKey) end)
+		local storedOk, stored = pcall(function() return self:StoreCarriedProgressionItems(party, generated.items, sourceKey) end)
 		if not storedOk then return { ok = false, code = "PENDING_REWARD_STORAGE_FAILED" } end
 		if not stored.ok then return stored end
-		party.recoveredItems = stagedParty.recoveredItems
-		party.cargoOrder = stagedParty.cargoOrder
 		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
 		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
 		party.pendingBestEquipmentRolls = nil
@@ -593,9 +635,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
+	method table AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
 		-- Keeps the settlement contract; presentation may request only one battle's sources.
-		self:AppendAuthoredMonsterDropsForBattle(items, run, party, retainedBp, basisPoints, "")
+		return self:AppendAuthoredMonsterDropsForBattle(items, run, party, retainedBp, basisPoints, "")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -624,8 +666,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AppendAuthoredMonsterDropsForBattle(table items, table run, table party, integer retainedBp, integer basisPoints, string battleKey)
+	method table AppendAuthoredMonsterDropsForBattle(table items, table run, table party, integer retainedBp, integer basisPoints, string battleKey)
 		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
+		-- Queries return candidate shared claims; only successful cargo storage may publish them.
+		local sharedClaims = {}
 		local snapshots = party.snapshots or {}
 		-- A hidden boss is the same monster in every grade of its theme, so the dungeon grade is what
 		-- decides how much of its four-entry hidden table is reachable. gradeOrder comes from the
@@ -654,11 +698,12 @@ script ManualProgressionCargoSupportLogic extends Logic
 						end
 						claimSharedDrops(encounter, chanceBp)
 					end
-					party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
+					local previousClaims = party.sharedBossDropClaimed or {}
 					for _, item in ipairs((encounter.sharedDropItems or {})[party.partyId] or {}) do
 						local claimKey = tostring(item.battleKey or "") .. ":" .. tostring(item.dropKey or item.templateId or (item.dropContext or ""))
-						if (battleKey == "" or item.battleKey == battleKey) and party.sharedBossDropClaimed[claimKey] ~= true then
-							party.sharedBossDropClaimed[claimKey] = true
+						if (battleKey == "" or item.battleKey == battleKey) and previousClaims[claimKey] ~= true
+							and sharedClaims[claimKey] ~= true then
+							sharedClaims[claimKey] = true
 							table.insert(items, item)
 						end
 					end
@@ -703,8 +748,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 				end
 				end
 			end
+			end
 		end
-		end
+		return sharedClaims
 	end
 
 	@ExecSpace("ServerOnly")
@@ -716,7 +762,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if gradeRule == nil then return { ok = false, code = "SETTLEMENT_GRADE_MISSING" } end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local authored = {}
-		self:AppendAuthoredMonsterDrops(authored, run, party, basisPoints, basisPoints)
+		local sharedClaims = self:AppendAuthoredMonsterDrops(authored, run, party, basisPoints, basisPoints)
 		local items = {}
 		for _, item in ipairs(authored) do
 			if item.kind == "EQUIPMENT" or item.kind == "SKILL_STONE" or item.kind == "MATERIAL"
@@ -738,7 +784,13 @@ script ManualProgressionCargoSupportLogic extends Logic
 				if #items > before then items[#items].dropKey = salt end
 			end
 		end
-		return self:StoreCarriedProgressionItems(party, items, "combat")
+		local stored = self:StoreCarriedProgressionItems(party, items, "combat")
+		if not stored.ok then return stored end
+		if next(sharedClaims) ~= nil then
+			party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
+			for claimKey, _ in pairs(sharedClaims) do party.sharedBossDropClaimed[claimKey] = true end
+		end
+		return stored
 	end
 
 	@ExecSpace("ServerOnly")
@@ -899,6 +951,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSettlementItems(table run, table party, integer retainedBp)
 		-- Applies the run's final retention rate to carried progression items at the single grant boundary.
+		party = self:BuildCarriedBagView(party)
 		local items = {}
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local safeRetainedBp = math.max(0, math.min(basisPoints, math.floor(retainedBp or 0)))

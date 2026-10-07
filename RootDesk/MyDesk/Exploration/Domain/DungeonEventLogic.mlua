@@ -110,11 +110,11 @@ script DungeonEventLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectEvent(table runIn, table party, string nodeId)
-		local run = runIn
 		-- Selects an event from the dungeon-authored common/theme pool weights. Ordinary events are reusable;
 		-- hidden-boss A/B seal events are removed globally after their trigger fires once.
 		-- every use re-selects from the full pool (per-party cooldowns gate repeat visits, not a
 		-- global consumed set), so the old consumed filter is gone.
+		local run = runIn
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if run.eventHistory == nil then
 			run.eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } }
@@ -136,21 +136,11 @@ script DungeonEventLogic extends Logic
 		local poolKind = poolRoll < weights.themeWeight
 			* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP") and "THEME" or "COMMON"
 		local source = _DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind)
-		local candidates = {}
 		local goodRateBp = self:GetGoodEventWeightRateBp(party.snapshots or {})
-		for _, candidate in ipairs(source) do
-			if self:IsEventCandidateEligible(run, candidate.data) then
-				local choice = candidate.data.choices[1]
-				local weight = candidate.weight
-				if choice ~= nil and choice.nature == "GOOD" then
-					weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
-				end
-				table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
-			end
-		end
-		if #candidates == 0 then
-			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
-			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind)) do
+		local function buildCandidates(pool)
+			-- Initial and fallback pools share the same eligibility and weighting policy.
+			local candidates = {}
+			for _, candidate in ipairs(pool) do
 				if self:IsEventCandidateEligible(run, candidate.data) then
 					local choice = candidate.data.choices[1]
 					local weight = candidate.weight
@@ -160,6 +150,12 @@ script DungeonEventLogic extends Logic
 					table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
 				end
 			end
+			return candidates
+		end
+		local candidates = buildCandidates(source)
+		if #candidates == 0 then
+			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
+			candidates = buildCandidates(_DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind))
 		end
 		if #candidates == 0 then
 			return nil
@@ -786,7 +782,7 @@ script DungeonEventLogic extends Logic
 		end
 		-- Events are reusable: no global consumed record (per-party cooldowns handle repeat gates).
 		if investigate ~= true then
-			local passed = { schemaVersion = 1, eventId = activity.eventId, resultKind = activity.resultKind,
+			local passed = { schemaVersion = 1, ok = true, code = "OK", eventId = activity.eventId, resultKind = activity.resultKind,
 				success = true, passed = true, summaryCode = "EVENT_PASSED" }
 			table.insert(run.eventHistory.rows, passed)
 			return passed
@@ -799,9 +795,13 @@ script DungeonEventLogic extends Logic
 			end
 		end
 		if choice == nil then
-			return { schemaVersion = 1, success = false, summaryCode = "EVENT_CHOICE_MISSING" }
+			-- A missing definition is a retryable resolution error, not a completed failed stat check.
+			-- The activity consumer preserves its pending choice and party balances on ok=false.
+			log_warning("DE-EVENT CHOICE_MISSING id=" .. tostring(activity.eventId))
+			return { schemaVersion = 1, ok = false, code = "EVENT_CHOICE_MISSING",
+				success = false, summaryCode = "EVENT_CHOICE_MISSING" }
 		end
-		local result = { schemaVersion = 1, eventId = activity.eventId, choiceId = choice.choiceId,
+		local result = { schemaVersion = 1, ok = true, code = "OK", eventId = activity.eventId, choiceId = choice.choiceId,
 			resultKind = activity.resultKind, reward = { schemaVersion = 1 }, appliedOps = {} }
 		local affordable = self:ValidateChoiceCosts(party, choice.cost or {})
 		if not affordable.ok then return affordable end

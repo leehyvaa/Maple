@@ -632,7 +632,8 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
         """)
 
     def test_catalog_drop_row_is_claimed_into_the_bag_once(self):
-        self.harness.load_class("ManualProgressionCargoSupportLogic", {"AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId"})
+        self.harness.load_class("AsyncSnapshotLogic", {"CopyValue"})
+        self.harness.load_class("ManualProgressionCargoSupportLogic", {"AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId", "MaterializeCombatRewards"})
         self.lua.execute("""
             run = makeRun()
             run.parties.P01.monsterDropSources = {}
@@ -649,14 +650,35 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
                 return authoredExplorationRules[key]
             end }
             _DungeonContentRepositoryLogic = { GetMonsterDropEntries = function()
-                return { { chanceBp = 10000, itemKind = 'SKILL_STONE', entryId = 'book' } }
+                return { { chanceBp = 10000, itemKind = 'SKILL_STONE', entryId = 'book',
+                    itemTemplateId='skill_stone.dimensional-fixture',minQuantity=1,maxQuantity=1 } }
             end }
-            local items = {}
-            _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDropsForBattle(items, run, run.parties.P01, 10000, 10000, '')
-            _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDropsForBattle(items, run, run.parties.P01, 10000, 10000, '')
+            local items, repeated = {}, {}
+            local cargo = _ManualProgressionCargoSupportLogic
+            cargo:AppendAuthoredMonsterDropsForBattle(items, run, run.parties.P01, 10000, 10000, '')
+            cargo:AppendAuthoredMonsterDropsForBattle(repeated, run, run.parties.P01, 10000, 10000, '')
             local books = 0
             for _, item in ipairs(items) do if item.skillBooksOnly == true then books = books + 1 end end
             assert(books == 1)
+            assert(#repeated == #items and run.parties.P01.sharedBossDropClaimed == nil)
+            -- Rendering candidates is a read; only the authored materializer commits bag/claim receipts.
+            _GrowthItemCatalogLogic = { GetSnapshot = function() return {} end }
+            _InventoryOperationCatalogLogic = {IsRetiredUnusedMaterial=function()return false end,
+                CanonicalEngravingScrollId=function(_,id)return id end}
+            _SkillDefinitionCatalogLogic = { GetSkill = function() return nil end }
+            _ResourceEconomyCatalogLogic = {GetSettlementGrade=function() return {normalEquipmentChanceBp=0} end,
+                GetSettlementNumber=function()return 10000 end}
+            _DungeonExplorationRulesLogic = {GetRareRewardChanceBp=function() return 0 end}
+            _SettlementRewardPolicyLogic = { NormalizeProgressionGrade = function(_,grade) return grade end,
+                ApplyThemeDropRateBp = function(_,chance) return chance end }
+            run.carriedItemRuleVersion='manual-carried-items-v1'
+            run.dungeonGrade='LOW'; run.runId='shared-catalog-test'
+            local wrapper={manual=run,dungeonGrade='LOW',runId=run.runId}
+            local first=cargo:MaterializeCombatRewards(wrapper,run.parties.P01)
+            assert(first.ok and first.added==1, tostring(first.code)..' added='..tostring(first.added))
+            local second=cargo:MaterializeCombatRewards(wrapper,run.parties.P01)
+            assert(second.ok and second.added==0)
+            assert(#run.parties.P01.recoveredItems.rows==1 and run.parties.P01.recoveredItems.rows[1].quantity==1)
         """)
 
     def test_boss_acts_once_per_tick_and_overkill_is_not_contribution(self):

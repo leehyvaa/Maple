@@ -220,15 +220,7 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		-- Central finalizer for abnormal MONSTER/FARMING claim exits: aborted battles, combat
 		-- engine failures, forced rout, timeouts, and activity cancellation all funnel here
 		-- so an in-progress claim can never leak and permanently lock the node.
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		if state == nil then return end
-		if state.activeClaimPartyId ~= party.partyId then return end
-		state.activeClaimPartyId = ""
-		state.activeClaimKind = ""
-		state.activeClaimToken = ""
-		state.activeClaimTurn = 0
-		log("DE-NODE-COOLDOWN CLAIM_RELEASED party=" .. tostring(party.partyId)
-			.. " node=" .. tostring(nodeId) .. " reason=ABORT:" .. tostring(reason))
+		self:SupportReleaseGlobalNodeFunction(run, party, nodeId, "", "ABORT:" .. tostring(reason))
 	end
 
 	@ExecSpace("ServerOnly")

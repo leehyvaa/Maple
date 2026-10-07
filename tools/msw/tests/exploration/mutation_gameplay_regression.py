@@ -94,6 +94,7 @@ class MutationGameplayRegression(unittest.TestCase):
             "BuildProgressionDropItems", "BuildRecoveredWallet", "ComputeCargoExperience",
             "BuildRewardCargo", "EnsureSettlement",
         })
+        self.h.load_class("SettlementRewardPolicyLogic", {"BuildRecoveredWallet"})
 
     def test_environment_snapshot_uses_exact_custom_contract(self):
         self.lua.execute("""
@@ -491,7 +492,7 @@ class MutationGameplayRegression(unittest.TestCase):
                 baseGold=100,retainedBp=10000,quantityBase=0,quantityModulo=1,itemTemplateId='',itemKind=''} end}
             settlementParty={partyId='P01',resourceScore=0,retainedRewardBp=10000,snapshots={},
                 recoveredResources={schemaVersion=2}}
-            _SettlementRewardPolicyLogic={GetExplorationParty=function()return settlementParty end}
+            _SettlementRewardPolicyLogic.GetExplorationParty=function()return settlementParty end
             _DimensionalInvasionDomainLogic={ApplyFailureLoss=function()end}
             _PersonalityPolicyLogic={GetDungeonPartyModifiers=function()return {goldBonusBp=0} end}
             _SettlementRewardSupportLogic={SupportBuildProgressionDropItems=function()return {} end}
