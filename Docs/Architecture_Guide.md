@@ -1875,3 +1875,9 @@ MonsterInfoTooltipPresenterLogic.BaseSkillDescription은 서버 탐험 선택 �
 
 
 던전 지도 헤더의 틱 표시(2026-10-07)는 `ManualExplorationMapViewPolicyLogic:BuildHeader`가 남은 숫자만 구성하고 `ManualExplorationMapPresenterLogic:ApplyHeader`가 포트의 `ClockIcon` 가시성을 적용한다. `ClosureChip/Icon`과 `PortStatusBadge/ClockIcon`은 생성한 같은 시계 sprite를 사용한다. 포트 개방 뒤에는 시계를 숨기고 기존 안내를 유지한다. 서버 틱·행동·저장 구조는 변경하지 않으며 행동 기반 구버전 카운터는 글자 단위를 유지한다. `dungeon_clock_ui.cjs`는 기존 수동 탐험 UI 빌더에서도 실행해 재생성 시 이미지·비율·여백을 보존한다.
+
+### 원정대 레벨 2 리그 해제 (2026-10-07)
+
+`ExpeditionProgressionDomainLogic.LeagueUnlockLevel/IsLeagueUnlocked`이 공유 기준을 소유한다. `HeadquartersLeaguePresenterLogic`은 클라이언트 세션을 레벨 1 잠금으로 초기화하고 `Load`·`GetResourceHud`의 원정대 성장 투영으로 버튼을 갱신한다. `UIScreenRouteLogic.OPEN_LEAGUE_ENTRY`도 같은 판정을 적용한다. 서버 `LeagueApplicationSupportLogic.IsLeagueUnlocked`는 PlayerCore의 실제 성장 정보를 읽으며 `GetEntryOptions`·`BeginMatch`·`RechargeTicket`이 변경 작업 전에 검사한다. 레벨 2 이후에는 기존 티켓·경기 가용성 조건이 유지된다. 향후 레벨 2 이후 튜토리얼은 공유 판정을 재사용하되 튜토리얼 완료를 해제 요건으로 추가하지 않는다.
+
+검증: 실제 mLua를 실행하는 league_level_unlock_regression.py 4건 통과. Maker에서 테스트용 클라이언트 성장 투영을 Lv.1→Lv.2로 보내고 Navigate 경로로 확인했다. Lv.1은 입장·충전 false 및 PRODUCT_HOME 유지, Lv.2는 둘 다 true 및 LEAGUE_ENTRY 진입을 기록했다. 실제 계정 레벨의 저장값은 변경하지 않았다. 변경 스크립트 LSP 오류·경고 0, Maker 빌드 오류 0·런타임 오류 0이다. 실제 계정의 경험치 획득부터 레벨업까지 전 과정을 재현한 검증은 아니다.
