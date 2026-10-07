@@ -174,15 +174,18 @@ script CombatReplayDirectorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnReplayTick()
-		-- Publishes every cue whose authoritative tick is now due.
+		-- Claims due cues before presentation yields; only this replay may advance or stop afterward.
 		if self.ReplayData == nil then
 			return
 		end
+		local generation = self.ReplayGeneration
 		self.CursorTick += 1
 		local cues = self.ReplayData.cues
 		while self.CueIndex <= #cues and cues[self.CueIndex].tick <= self.CursorTick do
-			self:PublishCue(cues[self.CueIndex])
+			local cue = cues[self.CueIndex]
 			self.CueIndex += 1
+			self:PublishCue(cue)
+			if generation ~= self.ReplayGeneration then return end
 		end
 		if self.CueIndex > #cues then
 			if self.ReplayData.streamMode == "LIVE" and self.ReplayData.terminal ~= true then
@@ -281,11 +284,15 @@ script CombatReplayDirectorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Skip()
-		-- Publishes only terminal cues so HP, death, and settlement state remain correct.
+		-- Takes the cursor from the clock and applies terminal cues only while this replay still owns it.
 		_GameAudioPresentationLogic:StopCombatSounds()
 		if self.ReplayData == nil then
 			return
 		end
+		self.ReplayGeneration += 1
+		local generation = self.ReplayGeneration
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
 		local cues = self.ReplayData.cues
 		local damageCueCount = 0
 		_CombatInspectionPresenterLogic:ClearBursts()
@@ -293,6 +300,7 @@ script CombatReplayDirectorLogic extends Logic
 		if self.IntroActive then
 			self.IntroActive = false
 			_UIPresentationEventBusLogic:Replay("INTRO_END", "{}")
+			if generation ~= self.ReplayGeneration then return end
 		end
 		local deathCueCount = 0
 		local endCueCount = 0
@@ -318,7 +326,9 @@ script CombatReplayDirectorLogic extends Logic
 					skippedCue[key] = value
 				end
 				skippedCue.suppressAudio = true
+				self.CueIndex = index + 1
 				self:PublishCue(skippedCue)
+				if generation ~= self.ReplayGeneration then return end
 			end
 		end
 		log(
