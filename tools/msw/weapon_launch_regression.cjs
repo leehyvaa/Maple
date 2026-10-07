@@ -156,4 +156,4 @@ assert.equal(reachable.size, 30, "all thirty obtainable across the four grade ra
 console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size,
   balanceScope: "HISTORICAL_STATIONARY_LAUNCH_REFERENCE", balance, runtimeAttackChanges,
   currentBattleGrowthVerified: false,
-  currentBalanceEvidence: "Docs/Operations/Balance_Publication_History.md" }, null, 2));
+  currentBalanceEvidence: "Archive/Operations/20261008/Balance_Publication_History.md" }, null, 2));

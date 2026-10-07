@@ -25,6 +25,6 @@
 
 - 새 연구는 프로젝트 밖에서 실행한다. 완료 후 채택한 최종 결과와 그 재현에 필요한 입력·시드·설정·반영 영수증만 이 목록에 등록한다.
 - 이전 결과의 HTML만 남기고 연결된 CSV·JSON을 지우지 않는다. 대체된 결과 묶음은 복구본 또는 Git 이력으로 함께 옮긴다.
-- 기획이 인용하는 과거 최종 반영 기록은 [밸런스 반영 기록](../Docs/Operations/Balance_Publication_History.md)에 모았다.
+- 기획이 인용하는 과거 최종 반영 기록은 [밸런스 반영 기록](../Archive/Operations/20261008/Balance_Publication_History.md)에 모았다.
 - 현재 전투력 검사가 사용하는 고정 입력은 tools/msw/fixtures/public_power_reference.json으로 분리했다.
 - 2026-10-07 정리의 복구 위치와 범위는 [검토 자료 보관 안내](../Docs/Operations/ReviewEvidence/README.md)를 따른다. 이번 정리에서 새 시뮬레이션·테스트·감사는 실행하지 않았다.

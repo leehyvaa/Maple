@@ -76,7 +76,7 @@ python -B tools/msw/tests/tooling/persistence_candidate_probe_regression.py
 
 출력 파일은 새 경로만 허용한다. fixture는 합성 계정의 전체 논리 값이므로 일반 보고에는 크기·해시·판정만 인용한다.
 제품 DataStorage에 접근하거나 Writer를 전환하지 않는다. 2026-09-24 시도는
-[사전 비용 기준 미충족](../../../Docs/Operations/Reviews/2026-09-24/Credit_Persistence_Redesign_Feasibility.md)으로 제품 이행에 들어가지 않았다.
+[사전 비용 기준 미충족](../../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Persistence_Redesign_Feasibility.md)으로 제품 이행에 들어가지 않았다.
 
 `credit_exploration_cycle_probe.py`는 실제 전투 출력과 현재 SaveSession/코덱/coordinator를 연결한다. move/battle/ACK/cold reconnect/terminal cleanup을 같은 입력으로 비교하며, 생성 동결 세션 옵션도 사용한다. producer가 보관하는 `lastCombatReplay`까지 포함한다. 스케줄러의 비전투 효과·일부 계정 수집·native JSON/저장/시계는 명시적 포트이고, 초기 계정/전체 로그인 훅·에너지 출발·보상/RunHistory/fact 정산은 비교 밖이다. 해당 구간을 포함한 전체 게임 비용으로 표현하지 않는다.
 

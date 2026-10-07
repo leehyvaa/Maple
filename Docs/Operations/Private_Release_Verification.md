@@ -1,6 +1,6 @@
 # DungeonExplorers Private Release 검증 매트릭스
 
-> 탐험 진행·저장의 최신 확인 범위는 [2026-09-14 전투 확정·재접속·수동 전환 검증](Exploration_Battle_Commit_Verification.md), 보드 전투의 선행 확인은 [2026-09-11 전투·UI 병합 검증](../../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)을 따른다. 연결된 실행 결과는 각 검증 당시 이력이며 현재 코드의 새 실행 근거로 사용하지 않는다. Private Release 미실행 항목은 여전히 별도 검증 대상이다.
+> 탐험 진행·저장의 최신 확인 범위는 [2026-09-14 전투 확정·재접속·수동 전환 검증](../../Archive/Operations/20261008/Exploration_Battle_Commit_Verification.md), 보드 전투의 선행 확인은 [2026-09-11 전투·UI 병합 검증](../../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)을 따른다. 연결된 실행 결과는 각 검증 당시 이력이며 현재 코드의 새 실행 근거로 사용하지 않는다. Private Release 미실행 항목은 여전히 별도 검증 대상이다.
 
 ## 환경 경계
 
@@ -70,7 +70,7 @@ Maker MCP 단일 Play Test는 실제 서로 다른 계정 두 개를 만들 수 
 
 | 회차·대상 | 확인한 범위 | 한계·상세 기록 |
 |---|---|---|
-| 2026-09-14 · 전투 확정·live 자동 탐험 작업 트리 | 호스트 회귀 78개, Maker 자동 완료·정산·재접속 전투 비교·수동 인계, 대형 정산·전투 이력 저장 복원 및 정리 | 게시 환경·동시 부하·고아 임시 기록 자동 청소 미검증/미구현. [전투 확정 검증 기록](Exploration_Battle_Commit_Verification.md) |
+| 2026-09-14 · 전투 확정·live 자동 탐험 작업 트리 | 호스트 회귀 78개, Maker 자동 완료·정산·재접속 전투 비교·수동 인계, 대형 정산·전투 이력 저장 복원 및 정리 | 게시 환경·동시 부하·고아 임시 기록 자동 청소 미검증/미구현. [전투 확정 검증 기록](../../Archive/Operations/20261008/Exploration_Battle_Commit_Verification.md) |
 | 2026-09-11 · `df0e6d48` + `15732ffc` 병합 작업 트리 | 호스트·Maker 전투 반복, 출시 무기·테마 조우, Navigate 준비/배치·MP·드롭·종료 확인 | 실제 계정 전체 정산·게시 환경·모바일 미검증. [병합 검증 기록](../../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md) |
 | 2026-09-10 · `7fee356a`의 미커밋 변경 독립 재검토 | 실제 소스 호스트 회귀 및 보관 전투 로그 대조 | 후속 재시도/UI 수정의 Maker 실행은 당시 Maker 미실행으로 확인하지 못함. 이전 에이전트의 Play와 구분. [구조 검토 후속 기록](../../Archive/Operations/20260911/Architecture_Review_20260910.md#미커밋-변경-독립-재검토--2026-09-10) |
 

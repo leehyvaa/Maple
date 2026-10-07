@@ -1269,7 +1269,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 `OperatorAssetActionUILogic`의 요청 ID는 작업 종류·대상·서버 `previewId`에 묶인다. 같은 승인 재확인은 같은 ID를 유지하고 새 승인은 같은 대상이어도 새 ID를 발급한다. 자산 변경 응답이 45초 동안 없으면 `UNCONFIRMED`로 표시하지만 원요청·전송 내용을 유지하고 추가 자산 제출을 막는다. 폼·재개·취소는 45초 후 화면 대기를 해제하며 자동 재전송하지 않고, 늦은 결과의 상관 ID를 최대 16개 보관한다. 늦은 변경 결과는 제출 당시 페이지 버전이 달라졌으면 현재 화면을 바꾸지 않고 결과 기록과 안내만 갱신한다. 서버 계정 업무 예외도 이미 응답하지 않은 운영 요청에 `OPERATOR_RESULT_UNCONFIRMED`를 반환하며 기존 저장 차단·권한 검사·영수증을 유지한다. 이 예외 응답은 클라이언트 피드백 전용이며 저장되는 관찰 통계를 추가하지 않는다. 네이티브 Maker 실행·실운영 DB 검증은 이 코드 회귀 검사와 구분한다.
 
-2026-10-02 조회 복구: `OperatorPlayerManagementUILogic`의 계정 목록·상세·감사와 `OperatorWorkspaceUILogic`의 사건 목록/상세·일괄 작업 목록·감사 상세·경제 제한·작업 상태·우편 전달 상태는 `OperatorWorkspaceViewSupportLogic.AdvanceReadTimeout`으로 요청 ID별 대기를 측정한다. `OPS_UI_ACCOUNT_TIMEOUT_SECONDS`(현재 30초)를 넘기면 읽기 ID를 무효화하고 수동 재조회를 허용한다. 기존 목록·선택 계정과 변경 요청 ID는 보존하며 자동 지급·회수·복원 재전송은 하지 않는다. 화면을 떠난 감사 상세 응답은 방문 번호와 페이지를 확인해 버린다. 계정 내보내기의 기존 15초 상한은 유지한다. [운영 작업 목록 점검](Operations/Reviews/2026-10-02/Operations_Admin_Worklist_Audit.md)에 로컬 검사와 Maker 미검증 범위를 기록한다.
+2026-10-02 조회 복구: `OperatorPlayerManagementUILogic`의 계정 목록·상세·감사와 `OperatorWorkspaceUILogic`의 사건 목록/상세·일괄 작업 목록·감사 상세·경제 제한·작업 상태·우편 전달 상태는 `OperatorWorkspaceViewSupportLogic.AdvanceReadTimeout`으로 요청 ID별 대기를 측정한다. `OPS_UI_ACCOUNT_TIMEOUT_SECONDS`(현재 30초)를 넘기면 읽기 ID를 무효화하고 수동 재조회를 허용한다. 기존 목록·선택 계정과 변경 요청 ID는 보존하며 자동 지급·회수·복원 재전송은 하지 않는다. 화면을 떠난 감사 상세 응답은 방문 번호와 페이지를 확인해 버린다. 계정 내보내기의 기존 15초 상한은 유지한다. [운영 작업 목록 점검](../Archive/Operations/20261008/Reviews/2026-10-02/Operations_Admin_Worklist_Audit.md)에 로컬 검사와 Maker 미검증 범위를 기록한다.
 
 2026-10-04 운영 조회 안정성: 운영 RPC 24개는 RunOperatorRequest → RunQueuedRequest로 같은 계정 FIFO·요청 한도를 유지하면서, 실행 전 제한·대기열 포화·계정 업무 대기에 실패하면 원래 operation/requestId로 즉시 거절 응답을 보낸다. 일반 게임 RPC와 로그인 재시도 계약을 유지하며 변경 작업을 자동 재전송하지 않는다. 계정 목록·상세 권한은 ResolveCapability로 일시 조회 실패와 확정 거절을 구분한다. OperatorWorkspaceUILogic은 같은 목록 탭 재클릭을 무시하고 동일 조회의 대기 요청을 합친다. 같은 검색의 새로고침은 확정 응답까지 기존 행을 유지한다. 계정 스캔 중에는 기존 행과 스캔 커서를 분리하고 다음 버튼으로 계속한다. 검색 조건 변경·확정 권한 거절 때 이전 행을 버린다. 운영 이력·사건·일괄 작업·동일 계정 상세도 갱신 대기에 이전 결과를 유지한다. 운영 권한 갱신 실패는 이전 클라이언트 탐색 상태를 유지하고 숨겼던 카탈로그 내용을 복원한다. 서버의 매 요청 권한 검사는 생략하지 않는다.
 
@@ -1357,7 +1357,7 @@ Stage3 수동 전투의 같은 접속 상세 조회·응답 재시도는 `Player
 
 `LoadArchive`와 `DeleteArchive`는 저장된 `detailCheckpoint`의 타입을 호출 직전에 검사한다. 숫자·불리언 등 비테이블 참조는 table 파라미터로 넘기지 않고 각각 nil/기존 청크 삭제 실패 결과로 처리한다. 이때 manifest·청크를 지우거나 잘못된 참조를 정상 기록으로 고쳐 쓰지 않는다.
 
-인계는 미확인 전투가 없는 미종료 탐험에서만 적용한다. 마지막 전투로 탐험이 종료되었으면 전환 예약이 있어도 자동 정산한다. 클라이언트는 진행 중 요청의 전환 의도와 완료 전투 ACK를 보존하며, 실패 시 STEP을 멈추고 서버 재조회로 복구한다. 상세 저장 소유권·형식은 [DB 명세](GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트), 요청 복구는 [UI 명세](GDD_Appendices/16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속), 확인 범위와 잔여 한계는 [검증 기록](Operations/Exploration_Battle_Commit_Verification.md)을 따른다.
+인계는 미확인 전투가 없는 미종료 탐험에서만 적용한다. 마지막 전투로 탐험이 종료되었으면 전환 예약이 있어도 자동 정산한다. 클라이언트는 진행 중 요청의 전환 의도와 완료 전투 ACK를 보존하며, 실패 시 STEP을 멈추고 서버 재조회로 복구한다. 상세 저장 소유권·형식은 [DB 명세](GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트), 요청 복구는 [UI 명세](GDD_Appendices/16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속), 확인 범위와 잔여 한계는 [검증 기록](../Archive/Operations/20261008/Exploration_Battle_Commit_Verification.md)을 따른다.
 
 ### 통합 창고 화면 (2026-09-14)
 

@@ -192,13 +192,13 @@ READ는 기본 조회, SUPPORT는 문의 변경, OPERATIONS는 문의·우편·�
 
 ## 검증 범위
 
-2026-10-02 첨부 운영자 작업 목록을 기준으로 기존 기능을 점검했다. 운영 조회 응답 유실의 30초 대기 해제·수동 재조회와 화면 이탈 후 감사 상세 응답 차단을 보완했다. 보상·회수·복원 등 변경 명령은 자동 재전송하지 않는다. 호스트 회귀 결과와 실제 Maker·게시 계정 검증의 남은 항목은 [점검 기록](Reviews/2026-10-02/Operations_Admin_Worklist_Audit.md)을 따른다.
+2026-10-02 첨부 운영자 작업 목록을 기준으로 기존 기능을 점검했다. 운영 조회 응답 유실의 30초 대기 해제·수동 재조회와 화면 이탈 후 감사 상세 응답 차단을 보완했다. 보상·회수·복원 등 변경 명령은 자동 재전송하지 않는다. 호스트 회귀 결과와 실제 Maker·게시 계정 검증의 남은 항목은 [점검 기록](../../Archive/Operations/20261008/Reviews/2026-10-02/Operations_Admin_Worklist_Audit.md)을 따른다.
 
 2026-09-29 운영 관리 QA의 로컬 실행·수정 결과와 Maker 미검증 항목은 [운영 관리 검증 계획](../plan/Operator_Management_QA_Plan_20260929.md)에 기록한다. 아래 과거 검증 범위를 이번 실기 결과로 간주하지 않는다.
 
 호스트: `tools/msw/tests/storage/liveops_expansion_regression.py`, `operator_account_inspection_regression.py`, `live_release_safety_regression.py`, `tools/msw/liveops/analysis.test.cjs`. 브라우저: `tools/msw/liveops/browser_test.cjs` (외부 임시 Playwright 설치 + 로컬 Edge 사용).
 
-Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate 이후 콘솔 결과를 확인한다. 런타임에서 발견한 빈 테이블 JSON 직렬화 실패는 기존 `CopyJsonSafe` 계약으로 수정하고 다시 검증한다. 게시 환경의 권한 명부·다중 인스턴스 전파·실제 결제·모바일 복사는 이 Maker 검증으로 대체하지 않는다. 최종 실행 결과는 [작업 기록](LiveOps_Expansion_Plan.md)에 남긴다.
+Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate 이후 콘솔 결과를 확인한다. 런타임에서 발견한 빈 테이블 JSON 직렬화 실패는 기존 `CopyJsonSafe` 계약으로 수정하고 다시 검증한다. 게시 환경의 권한 명부·다중 인스턴스 전파·실제 결제·모바일 복사는 이 Maker 검증으로 대체하지 않는다. 최종 실행 결과는 [작업 기록](../../Archive/Operations/20261008/LiveOps_Expansion_Plan.md)에 남긴다.
 
 ## 자동 보관·영구 분석·Discord
 
