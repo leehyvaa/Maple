@@ -187,7 +187,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		-- Starts at one bundle; the status line explains why buying is not possible.
+		-- A new popup visit resets its quantity, while any in-flight purchase still owns its action id.
 		if not isvalid(self.PopupRoot) then
 			log_warning("DE-UI ENERGY_PURCHASE_OPEN_UNAVAILABLE")
 			return
@@ -195,8 +195,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		self.Mode = "ENERGY"
 		self.LeagueTicket = nil
 		self.Bundles = 1
-		self.PendingActionId = ""
-		self.StatusKey = ""
+		self.StatusKey = self.PendingActionId ~= "" and "SUBMITTING" or ""
 		-- Fill the content while still hidden so the popup appears with its final texts and mode set.
 		self:Render()
 		self.PopupRoot.Enable = true

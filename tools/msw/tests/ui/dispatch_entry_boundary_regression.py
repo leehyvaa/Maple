@@ -9,6 +9,122 @@ from mlua_test_harness import create_harness
 
 
 class DispatchEntryBoundaryRegression(unittest.TestCase):
+    def selection_harness(self):
+        h = create_harness()
+        h.load_class('ExpeditionDispatchSelectionPolicyLogic')
+        h.lua.execute('''
+            _PresentationCopyCatalogLogic = {Text=function(_, key) return key end}
+            selectionPolicy = _ExpeditionDispatchSelectionPolicyLogic
+            selectionSnapshot = {squadRules={regularMemberRequired=3},characters={
+                {characterId='C1'},{characterId='C2'},{characterId='C3'},
+                {characterId='C4',injury={severity='LIGHT'}}}}
+            selectedIds = {'C1','C2','C3'}
+        ''')
+        return h
+
+    def test_retained_selection_requires_current_eligible_distinct_members(self):
+        h = self.selection_harness()
+        h.lua.execute('''
+            local policy, snapshot = selectionPolicy, selectionSnapshot
+            local function view(ids)
+                return policy:BuildMemberSelection(snapshot, policy:BuildRosterCharacters(snapshot), ids, 'C1')
+            end
+            assert(view(selectedIds).confirmEnabled)
+            snapshot.characters[1].injury={severity='HEAVY'}
+            local dto=view(selectedIds)
+            assert(not dto.confirmEnabled,'refreshed heavy injury still authorizes retained draft')
+            assert(dto.entries[1].selected and dto.entries[1].state=='ui.dispatch.035',
+                'selected badge hides the current lock')
+            assert(#selectedIds==3 and selectedIds[1]=='C1','render must preserve selection intent')
+            snapshot.characters[1].injury=nil
+            snapshot.characters[1].pendingLevelUps={count=1}
+            assert(not view(selectedIds).confirmEnabled)
+            snapshot.characters[1].pendingLevelUps=nil
+            snapshot.lifecycle={jobs={J1={characterId='C1',kind='PROMOTE',state='READY'}}}
+            assert(not view(selectedIds).confirmEnabled)
+            snapshot.lifecycle=nil
+            snapshot.characters[1].runLockId='R1'
+            snapshot.activeRun={state='FINISHED_UNCLAIMED',run={runId='R1',memberIds={'C1'}}}
+            assert(not view(selectedIds).confirmEnabled)
+            snapshot.activeRun.state='CLAIMED'
+            assert(view(selectedIds).confirmEnabled,'terminal/orphan run lock must remain non-blocking')
+            snapshot.characters[1].retired=true
+            assert(not view(selectedIds).confirmEnabled)
+            snapshot.characters[1].retired=nil
+            assert(not view({'missing','C2','C3'}).confirmEnabled)
+            assert(not view({'C1','C1','C3'}).confirmEnabled)
+            local sparse={'C1','C2','C3','C4'}
+            sparse[1000]='C4';sparse[2]=nil;sparse[4]=nil
+            assert(#sparse==3 and not view(sparse).confirmEnabled)
+            assert(not view({C1='C1',C2='C2',C3='C3'}).confirmEnabled)
+            assert(not view({'C1','C2'}).confirmEnabled)
+            assert(view({'C4','C2','C3'}).confirmEnabled,'light injury remains selectable')
+            assert(#selectedIds==3 and snapshot.characters[1].runLockId=='R1')
+        ''')
+
+    def test_locked_selected_member_can_be_removed_but_not_added(self):
+        h = self.selection_harness()
+        h.lua.execute('''
+            local policy, snapshot = selectionPolicy, selectionSnapshot
+            snapshot.characters[1].injury={severity='HEAVY'}
+            local lock=policy:CharacterLockLabel(snapshot,snapshot.characters[1])
+            assert(policy:ToggleMember(snapshot,selectedIds,'C1',lock)=='CHANGED',
+                'eligibility check traps an existing locked selection')
+            assert(#selectedIds==2 and selectedIds[1]=='C2' and selectedIds[2]=='C3')
+            assert(policy:ToggleMember(snapshot,selectedIds,'C1',lock)=='LOCKED')
+            assert(#selectedIds==2)
+            assert(policy:ToggleMember(snapshot,selectedIds,'C4','')=='CHANGED')
+            assert(policy:ToggleMember(snapshot,selectedIds,'C1','')=='LIMIT_REACHED')
+            snapshot.squadRules=nil
+            assert(policy:ToggleMember(snapshot,selectedIds,'C4','')=='CHANGED')
+            assert(policy:ToggleMember(snapshot,selectedIds,'C4','')=='RULES_UNAVAILABLE')
+            assert(#selectedIds==2 and snapshot.characters[1].injury.severity=='HEAVY')
+        ''')
+
+    def test_confirmation_and_failed_save_share_current_selection_admission(self):
+        h = self.selection_harness()
+        h.load_class('ExpeditionDispatchUILogic', {'ConfirmMembers'})
+        h.load_class('ExpeditionDispatchLifecycleSupportLogic', {'SupportApplyDispatchFailure'})
+        h.lua.execute('''
+            local view=_ExpeditionDispatchUILogic
+            local sent, refreshed=0,0
+            local snapshot=selectionSnapshot
+            snapshot.squads={{squadId='S1',version=7}}
+            view.Snapshot=snapshot;view.SelectedMemberIds=selectedIds;view.SelectedSquadId='S1'
+            view.StatusText={};view.RequestPhase='IDLE';view._T={dispatchSession={}}
+            view.ConfirmMembersEntity={ButtonComponent={Enable=true}}
+            view.GetBridge=function() return {} end
+            _UIScreenRequestSessionLogic={CanRequest=function() return true end,Track=function()return true end}
+            _PowerChangeFeedbackLogic={CaptureMutation=function() return 'formation-request' end}
+            _GameRequestBridgeCharacterLogic={RequestSetSquad=function(_,bridge,squad,a,b,c,version)
+                assert(squad=='S1' and a=='C1' and b=='C2' and c=='C3' and version==7)
+                sent=sent+1
+            end}
+            snapshot.characters[1].injury={severity='HEAVY'}
+            view:ConfirmMembers()
+            assert(sent==0 and view.RequestPhase=='IDLE','invalid draft crossed the client request boundary')
+            local context={StatusText=view.StatusText,
+                SetRequestPhase=function(value)view.RequestPhase=value end,
+                GetSnapshot=function()return snapshot end,
+                GetSelectedMemberIds=function()return selectedIds end,
+                GetConfirmMembersEntity=function()return view.ConfirmMembersEntity end,
+                RefreshMemberSelectionState=function(rebuild)
+                    assert(not rebuild);refreshed=refreshed+1
+                    local dto=selectionPolicy:BuildMemberSelection(snapshot,
+                        selectionPolicy:BuildRosterCharacters(snapshot),selectedIds,'C1')
+                    view.ConfirmMembersEntity.ButtonComponent.Enable=dto.confirmEnabled
+                end}
+            _ExpeditionDispatchLifecycleSupportLogic:SupportApplyDispatchFailure(context,true,{code='MEMBER_BUSY'})
+            assert(not view.ConfirmMembersEntity.ButtonComponent.Enable and refreshed==1,
+                'failed save restored a count-only confirm button')
+            snapshot.characters[1].injury=nil
+            _ExpeditionDispatchLifecycleSupportLogic:SupportApplyDispatchFailure(context,true,{code='VERSION_CONFLICT'})
+            assert(view.ConfirmMembersEntity.ButtonComponent.Enable and refreshed==2)
+            view:ConfirmMembers()
+            assert(sent==1 and view.RequestPhase=='COMMAND:SET_SQUAD')
+            assert(not view.ConfirmMembersEntity.ButtonComponent.Enable)
+        ''')
+
     def test_optional_route_payload_does_not_decode_blank_normal_entry(self):
         h = create_harness()
         h.load_class('ExpeditionDispatchUILogic', {'OpenWithPurpose', 'Open'})
@@ -103,8 +219,10 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
     def test_legacy_history_alias_and_current_steps_preserve_visibility_and_selection(self):
         h = create_harness()
         h.load_class('ExpeditionDispatchUILogic', {'SetStep'})
+        h.load_class('LaunchFeatureGateLogic', {'IsMakerOnlyVisible'})
         h.lua.execute('''
             local v=_ExpeditionDispatchUILogic
+            Environment={IsPublishedPlay=function() return true end}
             Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             local captures, refreshed, members, hidden = 0,0,0,0
             _UIScreenHistoryLogic={CaptureCurrent=function() captures=captures+1 end}
@@ -127,6 +245,7 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             v:SetStep('SQUADS')
             assert(v.CurrentStep=='DUNGEON' and v.DungeonStep.Enable and not v.MembersStep.Enable)
             assert(v.ConfirmMembersEntity.Enable and v.ConfirmMembersEntity.ButtonComponent.Enable)
+            assert(not history.Enable,'published history feature gate must stay closed')
             assert(v.StepText.Text=='ui.dispatch.077' and refreshed==1)
             v:SetStep('MEMBERS')
             assert(not v.DungeonStep.Enable and v.MembersStep.Enable and members==1)

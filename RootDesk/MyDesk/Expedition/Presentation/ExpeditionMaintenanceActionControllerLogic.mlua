@@ -494,16 +494,19 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if mode == "CLAIM" then
 			local requestId = "lifecycle-claim-" .. _UtilLogic:NewGuid()
 			if not context.TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
+			self:TrackMaintenanceRequest("ClaimLifecycleJob", requestId)
 			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId, requestId)
 			return "ui.facility.034"
 		end
 		if mode == "ACCELERATE" then
-			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, jobId,
-				"promotion-speed-" .. _UtilLogic:NewGuid())
+			local requestId = "promotion-speed-" .. _UtilLogic:NewGuid()
+			self:TrackMaintenanceRequest("AcceleratePromotion", requestId)
+			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, jobId, requestId)
 			return "ui.facility.037"
 		end
-		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, "PROMOTE", characterId,
-			"lifecycle-start-" .. _UtilLogic:NewGuid())
+		local requestId = "lifecycle-start-" .. _UtilLogic:NewGuid()
+		self:TrackMaintenanceRequest("StartLifecycleJob", requestId)
+		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, "PROMOTE", characterId, requestId)
 		return "ui.facility.029"
 	end
 
@@ -623,8 +626,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then instructorId = id break end
 		end
 		if instructorId == "" then return "ui.facility.040" end
-		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(bridge, instructorId, characterId,
-			"instructor-assign-" .. _UtilLogic:NewGuid())
+		local requestId = "instructor-assign-" .. _UtilLogic:NewGuid()
+		self:TrackMaintenanceRequest("AssignLifecycleInstructor", requestId)
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(bridge, instructorId, characterId, requestId)
 		return "ui.facility.041"
 	end
 

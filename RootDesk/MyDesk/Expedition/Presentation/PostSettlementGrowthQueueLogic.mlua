@@ -173,6 +173,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		-- Invalidates all queue-owned replies and recovery state across engine sessions.
 		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
 		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
+		self.PendingAckRequest = ""
+		self._T.ackRequestLevel = nil
 		self._T.resolveRecovery = nil
 		self._T.growthCompletion = nil
 		self._T.growthWaitElapsed = 0
@@ -579,7 +581,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			levelUp = { level = level, rewards = rewards },
 			reason = "EXPEDITION_LEVEL_UP", dedupKey = "expedition-level-" .. tostring(level),
 			resetPolicy = "KEEP_ONCE", onConfirm = function()
-				self.PendingAckLevel = level
+				self.PendingAckLevel = math.max(self.PendingAckLevel, level)
 				self:SendAcknowledgement()
 				if payload.navigateAfter then _UIScreenStateLogic:Navigate(payload.returnAction, "") end
 				-- The overlay waits for the return transition to settle before it takes the screen.
@@ -600,24 +602,33 @@ script PostSettlementGrowthQueueLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SendAcknowledgement()
+		-- Latches the sent level; a later notice may advance the queued target while this request is in flight.
 		local player = _UserService.LocalPlayer
 		if not isvalid(player) or self.PendingAckLevel <= 0 or self.PendingAckRequest ~= "" then return end
 		---@type GameRequestBridgeComponent
 		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
 		if bridge == nil then return end
 		self.PendingAckRequest = "expedition-level-ack-" .. _UtilLogic:NewGuid()
-		_GameRequestBridgeProfileLogic:RequestAcknowledgeExpeditionLevel(bridge, self.PendingAckLevel, self.PendingAckRequest)
+		self._T.ackRequestLevel = self.PendingAckLevel
+		_GameRequestBridgeProfileLogic:RequestAcknowledgeExpeditionLevel(bridge, self._T.ackRequestLevel, self.PendingAckRequest)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnExpeditionLevelAcknowledged(UIPresentationEvent event)
+		-- Consumes only the in-flight confirmation; a newer queued level remains pending until its own reply.
 		if event.Topic ~= "REQUEST_RESULT" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
-		if event.Action == "AcknowledgeExpeditionLevel" and envelope.clientActionId == self.PendingAckRequest then
+		if event.Action == "AcknowledgeExpeditionLevel" and self.PendingAckRequest ~= ""
+			and envelope.clientActionId == self.PendingAckRequest then
+			local acknowledgedLevel = self._T.ackRequestLevel or 0
 			self.PendingAckRequest = ""
-			if envelope.ok then self.PendingAckLevel = 0 end
+			self._T.ackRequestLevel = nil
+			if envelope.ok then
+				if self.PendingAckLevel <= acknowledgedLevel then self.PendingAckLevel = 0 end
+				self:SendAcknowledgement()
+			end
 		elseif envelope.ok and (event.Action == "Load" or event.Action == "GetResourceHud") then
 			self:SendAcknowledgement()
 		end

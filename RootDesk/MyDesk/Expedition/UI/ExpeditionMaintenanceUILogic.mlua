@@ -1642,18 +1642,21 @@ script ExpeditionMaintenanceUILogic extends Logic
 			requestIds[operation] = nil
 		end
 		if self:HandleChildSkillMutationResult(operation, envelope) then return end
-		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
-				"default", operation, envelope) then return end
 		if operation ~= "Load" and operation ~= "MarketReleaseQuote" and operation ~= "ReleaseCharacter"
 			and not self:AcceptMaintenanceMutation(operation, tostring(envelope.clientActionId or "")) then
 			local watched = { OptimizeEquipment = true, EquipItem = true, SwapEquipment = true, UnequipItem = true,
 				SetGrowthPolicy = true, SetCustomGrowthPolicy = true, ResolveLevelUp = true, ResolveSkillChoice = true,
 				RejectSkillChoice = true, UseSkillStone = true, ExchangeSkillFragments = true, ApplyMagicEngraving = true,
 				ApplyChaosEngraving = true, ApplyTargetedEngraving = true, ApplyEngravingRefine = true,
-				UseAwakeningStone = true, UseInjuryRemedy = true, DismantleEquipment = true, ExchangeDimensionFragments = true }
+				UseAwakeningStone = true, UseInjuryRemedy = true, DismantleEquipment = true, ExchangeDimensionFragments = true,
+				StartLifecycleJob = true, ClaimLifecycleJob = true, AcceleratePromotion = true,
+				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true }
 			if envelope.ok == true and watched[operation] then self._T.maintenanceNeedsReload = true end
 			return
 		end
+		-- All mutation-specific presentation consumes only an admitted request for this visit and member.
+		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
+				"default", operation, envelope) then return end
 		if envelope.ok ~= true then
 			if operation == "Load" then
 				self._T.maintenanceLoading = false

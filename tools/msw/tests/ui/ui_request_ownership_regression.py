@@ -769,5 +769,151 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertFalse(view.PromotionConfirmPopup.Enable)
 
 
+class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('ExpeditionMaintenanceUILogic', {
+            'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'MaintenanceMutationContextStamp',
+            'HandleChildSkillMutationResult'})
+        load_authored_handler(self.h, 'ExpeditionMaintenanceUILogic', 'OnMaintenanceRequestResult')
+        self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {
+            'Install', 'GetContext', 'SupportHandleCharacterActionResult',
+            'SupportAssignSelectedInstructor', 'SupportUnassignSelectedInstructor'})
+        self.h.load_class('ExpeditionMaintenanceActionControllerLogic', {
+            'Install', 'GetContext', 'TrackMaintenanceRequest', 'RequestPromotionOperation',
+            'RequestAssignFirstInstructor'})
+        self.lua = self.h.lua
+        self.lua.execute('''
+            maintenanceView=_ExpeditionMaintenanceUILogic
+            local view=maintenanceView
+            view.ScreenRoot={Enable=true};view.Bridge={};view._T={maintenanceRequestIds={}}
+            view.SelectedCharacterId='C1';view.SelectedItemId='';view.PolicyEditorMode='PRESET'
+            view.CustomCharacterId='';view.CustomPrimaryKey='';view.CustomSecondaryKeys={}
+            view.StatusText={Text='before'};view.Snapshot={marker='current'}
+            view.SelectedInstructorAssignButton={Enable=true};view.SelectedInstructorUnassignButton={Enable=true}
+            maintenanceRenders=0;maintenanceCalls={}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            _RandomConsumablePresentationLogic={NotifyFailure=function()return false end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)return payload end,
+                DecodeObject=function(_,payload)return payload end}
+            _ExpeditionMaintenanceInteractionSupportLogic={SupportEquipmentConfirmGeneration=function()return 0 end}
+            _ExpeditionMaintenanceRosterPolicyLogic={FindInstructor=function(_,snapshot,id)return snapshot.lifecycle.instructors[id]end}
+            _ExpeditionMaintenanceActionControllerLogic.TryAutoClaimPromotion=function()return false end
+            _UtilLogic={NewGuid=function()return 'guid-'..tostring(#maintenanceCalls+1)end}
+            local context={StatusText=view.StatusText,
+                GetTemp=function()return view._T end,
+                SelectedInstructorAssignButton=view.SelectedInstructorAssignButton,
+                SelectedInstructorUnassignButton=view.SelectedInstructorUnassignButton,
+                GetBridge=function()return view.Bridge end,GetSnapshot=function()return view.Snapshot end,
+                GetSelectedCharacterId=function()return view.SelectedCharacterId end,
+                GetSelectedInstructorId=function()return 'I1' end,
+                SetSnapshot=function(value)view.Snapshot=value end,
+                SetPendingCharacterAction=function(value)view.PendingCharacterAction=value end,
+                RefreshDynamicSelections=function()end,
+                Render=function()maintenanceRenders=maintenanceRenders+1 end,
+                TrackMutation=function(operation,id)view:TrackMaintenanceMutation(operation,id)end,
+                TrackPromotionClaim=function()return true end}
+            _ExpeditionMaintenanceLifecycleSupportLogic:Install('default',context)
+            _ExpeditionMaintenanceActionControllerLogic:Install('default',context)
+            function lifecycle_reply(operation,id,ok)
+                view:OnMaintenanceRequestResult({Topic='REQUEST_RESULT',Action=operation,
+                    PayloadJson={clientActionId=id,ok=ok,code=ok and 'OK' or 'FAIL',payloadJson={marker=id}}})
+            end
+            function assert_tracked(operation,id)
+                assert(view._T.maintenanceRequestIds[operation]==id,'lifecycle RPC left before request ownership was recorded')
+                table.insert(maintenanceCalls,{operation=operation,id=id})
+            end
+            _GameRequestBridgeFacilityLogic={
+                RequestStartLifecycleJob=function(_,bridge,kind,character,id)assert_tracked('StartLifecycleJob',id)end,
+                RequestClaimLifecycleJob=function(_,bridge,job,id)assert_tracked('ClaimLifecycleJob',id)end,
+                RequestAcceleratePromotionJob=function(_,bridge,job,id)assert_tracked('AcceleratePromotion',id)end,
+                RequestAssignLifecycleInstructor=function(_,bridge,instructor,character,id)assert_tracked('AssignLifecycleInstructor',id)end,
+                RequestUnassignLifecycleInstructor=function(_,bridge,character,id)assert_tracked('UnassignLifecycleInstructor',id)end}
+        ''')
+
+    def test_lifecycle_replies_pass_common_admission_before_rendering(self):
+        self.lua.execute('''
+            local view=maintenanceView
+            for _,operation in ipairs({'StartLifecycleJob','ClaimLifecycleJob','AcceleratePromotion',
+                'AssignLifecycleInstructor','UnassignLifecycleInstructor'}) do
+                local original=view.Snapshot
+                view._T.maintenanceNeedsReload=false
+                local count=maintenanceRenders
+                lifecycle_reply(operation,'foreign',true)
+                assert(view.Snapshot==original and maintenanceRenders==count,
+                    'foreign lifecycle result bypassed the common ownership boundary')
+                assert(view._T.maintenanceNeedsReload)
+                view:TrackMaintenanceMutation(operation,'owned-'..operation)
+                lifecycle_reply(operation,'owned-'..operation,true)
+                assert(view.Snapshot.marker=='owned-'..operation and maintenanceRenders==count+1)
+                assert(view._T.maintenanceRequestIds[operation]==nil)
+                lifecycle_reply(operation,'owned-'..operation,true)
+                assert(maintenanceRenders==count+1,'duplicate lifecycle result repainted the screen')
+                view:TrackMaintenanceMutation(operation,'changed-'..operation)
+                view.SelectedCharacterId='C2'
+                original=view.Snapshot
+                lifecycle_reply(operation,'changed-'..operation,true)
+                assert(view.Snapshot==original and maintenanceRenders==count+1)
+                assert(view._T.maintenanceRequestIds[operation]==nil)
+                view.SelectedCharacterId='C1'
+            end
+            view:TrackMaintenanceMutation('AssignLifecycleInstructor','failed')
+            local count=maintenanceRenders
+            lifecycle_reply('AssignLifecycleInstructor','failed',false)
+            assert(maintenanceRenders==count+1 and view.StatusText.Text=='ui.facility.045FAIL')
+            lifecycle_reply('AssignLifecycleInstructor','failed',false)
+            assert(maintenanceRenders==count+1)
+        ''')
+
+    def test_all_maintenance_lifecycle_senders_track_before_dispatch(self):
+        self.lua.execute('''
+            local view=maintenanceView
+            local controller=_ExpeditionMaintenanceActionControllerLogic
+            local support=_ExpeditionMaintenanceLifecycleSupportLogic
+            for _,mode in ipairs({'START','ACCELERATE','CLAIM'}) do
+                controller:RequestPromotionOperation('default','C1',mode,'J1')
+            end
+            view.Snapshot.lifecycle={instructors={I1={assignedCharacterId=''}}}
+            controller:RequestAssignFirstInstructor(view.Bridge,view.Snapshot,'C1')
+            support:SupportAssignSelectedInstructor('default')
+            view.Snapshot.lifecycle.instructors.I1.assignedCharacterId='C1'
+            support:SupportUnassignSelectedInstructor('default')
+            assert(#maintenanceCalls==6)
+            assert(view.Snapshot.lifecycle.instructors.I1.assignedCharacterId=='C1')
+        ''')
+
+    def test_release_quote_and_failure_keep_their_existing_exact_request_boundary(self):
+        self.lua.execute('''
+            local view=maintenanceView
+            local context=_ExpeditionMaintenanceLifecycleSupportLogic:GetContext('default')
+            context.ReleaseConfirmButton={Entity={Enable=false}}
+            context.ReleaseQuoteText={Text='before'}
+            context.SetPendingReleaseVersion=function(value)view.PendingReleaseVersion=value end
+            _PresentationCopyCatalogLogic.Format=function(_,key,args)return key end
+            local function quote(id)
+                view:OnMaintenanceRequestResult({Topic='REQUEST_RESULT',Action='MarketReleaseQuote',
+                    PayloadJson={clientActionId=id,ok=true,payloadJson={characterDataVersion=7,
+                        characterName='C1',releasePayout=10,startPrice=20}}})
+            end
+            view.PendingReleaseVersion=0
+            view._T.maintenanceRequestIds.MarketReleaseQuote='current-quote'
+            quote('old-quote')
+            assert(view.PendingReleaseVersion==0 and not context.ReleaseConfirmButton.Entity.Enable)
+            quote('current-quote')
+            assert(view.PendingReleaseVersion==7 and context.ReleaseConfirmButton.Entity.Enable)
+            assert(view._T.maintenanceRequestIds.MarketReleaseQuote==nil)
+            local text=context.ReleaseQuoteText.Text
+            quote('current-quote')
+            assert(context.ReleaseQuoteText.Text==text and view.PendingReleaseVersion==7)
+            view._T.maintenanceRequestIds.ReleaseCharacter='current-release'
+            lifecycle_reply('ReleaseCharacter','current-release',false)
+            assert(view._T.maintenanceRequestIds.ReleaseCharacter==nil)
+            assert(view.StatusText.Text=='ui.facility.045FAIL')
+            view.StatusText.Text='newer-status'
+            lifecycle_reply('ReleaseCharacter','current-release',false)
+            assert(view.StatusText.Text=='newer-status')
+        ''')
+
+
 if __name__ == "__main__":
     unittest.main()

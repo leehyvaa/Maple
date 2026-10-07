@@ -1024,9 +1024,7 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		self:RefreshMemberSelectionState(false)
-		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
-		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if memberRequired > 0 and #self.SelectedMemberIds == memberRequired then
+		if _ExpeditionDispatchSelectionPolicyLogic:IsMemberSelectionValid(self.Snapshot, self.SelectedMemberIds) then
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY")
 		end
 	end
@@ -1168,7 +1166,8 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if memberRequired <= 0 or #self.SelectedMemberIds ~= memberRequired or self.SelectedSquadId == "" then
+		if self.SelectedSquadId == ""
+			or not _ExpeditionDispatchSelectionPolicyLogic:IsMemberSelectionValid(self.Snapshot, self.SelectedMemberIds) then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.071")
 			return
 		end

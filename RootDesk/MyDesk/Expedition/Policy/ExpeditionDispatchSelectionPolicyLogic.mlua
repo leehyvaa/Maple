@@ -229,15 +229,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ToggleMember(table snapshot, table selectedMemberIds, string characterId, string lockLabel)
-		-- Evaluates toggle member without presentation side effects.
-		if lockLabel ~= "" then
-			return "LOCKED"
-		end
-		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
-		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if memberRequired <= 0 then
-			return "RULES_UNAVAILABLE"
-		end
+		-- Removing a retained selection is independent of eligibility to add a new member.
 		if self:ContainsMember(selectedMemberIds, characterId) then
 			for selectedIndex, selectedId in ipairs(selectedMemberIds) do
 				if selectedId == characterId then
@@ -247,11 +239,44 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 			end
 			return "CHANGED"
 		end
+		if lockLabel ~= "" then
+			return "LOCKED"
+		end
+		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
+		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+		if memberRequired <= 0 then
+			return "RULES_UNAVAILABLE"
+		end
 		if #selectedMemberIds >= memberRequired then
 			return "LIMIT_REACHED"
 		end
 		table.insert(selectedMemberIds, characterId)
 		return "CHANGED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMemberSelectionValid(table snapshot, table selectedMemberIds)
+		-- Summary and request admission share the latest snapshot's exact, distinct, eligible roster.
+		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
+		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+		if memberRequired <= 0 or type(selectedMemberIds) ~= "table" or #selectedMemberIds ~= memberRequired then
+			return false
+		end
+		local seen = {}
+		local count = 0
+		for index, characterId in pairs(selectedMemberIds) do
+			if type(index) ~= "number" or index < 1 or index > memberRequired or index ~= math.floor(index)
+				or type(characterId) ~= "string" or characterId == "" or seen[characterId] then
+				return false
+			end
+			local character = self:FindRosterCharacter(snapshot, characterId)
+			if character == nil or self:CharacterLockLabel(snapshot, character) ~= "" then
+				return false
+			end
+			seen[characterId] = true
+			count = count + 1
+		end
+		return count == memberRequired
 	end
 
 	@ExecSpace("ClientOnly")
@@ -270,8 +295,8 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 				promotion = character.promotion or 0,
 				lock = lock,
 				selected = selected,
-				state = selected and _PresentationCopyCatalogLogic:Text("ui.dispatch.068")
-					or (lock ~= "" and lock or self:EligibleMemberLabel(character))
+				state = lock ~= "" and lock or (selected and _PresentationCopyCatalogLogic:Text("ui.dispatch.068")
+					or self:EligibleMemberLabel(character))
 			})
 		end
 		local detailCharacter = self:FindRosterCharacter(snapshot, selectedDetailCharacterId)
@@ -292,7 +317,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 				.. " / "
 				.. tostring(memberRequired)
 				.. (#selectedNames > 0 and (" · " .. table.concat(selectedNames, ", ")) or ""),
-			confirmEnabled = memberRequired > 0 and #(selectedMemberIds or {}) == memberRequired,
+			confirmEnabled = self:IsMemberSelectionValid(snapshot, selectedMemberIds),
 			detailText = _PresentationCopyCatalogLogic:Text("ui.dispatch.070")
 		}
 	end

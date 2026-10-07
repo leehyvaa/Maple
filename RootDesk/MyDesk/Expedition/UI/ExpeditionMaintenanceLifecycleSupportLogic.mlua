@@ -251,9 +251,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if instructor == nil or (instructor.assignedCharacterId or "") ~= "" then return end
 		context.SelectedInstructorAssignButton.Enable = false
 		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.201")
+		local requestId = "maintenance-instructor-assign-" .. _UtilLogic:NewGuid()
+		context.TrackMutation("AssignLifecycleInstructor", requestId)
 		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(context.GetBridge(),
-			context.GetSelectedInstructorId(), context.GetSelectedCharacterId(),
-			"maintenance-instructor-assign-" .. _UtilLogic:NewGuid())
+			context.GetSelectedInstructorId(), context.GetSelectedCharacterId(), requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportUnassignSelectedInstructor(string sessionKey)
@@ -265,8 +266,9 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if characterId == "" then return end
 		context.SelectedInstructorUnassignButton.Enable = false
 		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.202")
-		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(context.GetBridge(), characterId,
-			"maintenance-instructor-unassign-" .. _UtilLogic:NewGuid())
+		local requestId = "maintenance-instructor-unassign-" .. _UtilLogic:NewGuid()
+		context.TrackMutation("UnassignLifecycleInstructor", requestId)
+		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(context.GetBridge(), characterId, requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenRetirement(string sessionKey)

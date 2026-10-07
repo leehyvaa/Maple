@@ -554,14 +554,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				.. tostring(envelope.code)
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
 			or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
-		local confirmMembersEntity = context.GetConfirmMembersEntity()
-		if ownsSetSquad and isvalid(confirmMembersEntity) then
-			local snapshot = context.GetSnapshot()
-			local squadRules = snapshot ~= nil and snapshot.squadRules or nil
-			local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-			confirmMembersEntity.ButtonComponent.Enable = memberRequired > 0
-				and #context.GetSelectedMemberIds() == memberRequired
-		end
+		if ownsSetSquad then context.RefreshMemberSelectionState(false) end
 	end
 
 	@ExecSpace("ClientOnly")
