@@ -31,7 +31,7 @@ python -B -m tools.msw.balance.workbench
 
 세부 인자는 각 도구의 --help를 사용한다. 위 명령은 안내이며 문서를 열거나 정리 작업을 수행할 때 자동 실행하지 않는다. 기존 --out 경로 호환성은 유지하지만 새 연구에 tools/msw/balance/runs/를 사용하지 않는다.
 
-workbench의 기본 스냅샷 위치는 %LOCALAPPDATA%/DungeonExplorers/simulation-runs/이며 --work-root로 지정할 수 있다. 입력자료.json은 PC별 위치이므로 Git 제외다. 새 결과를 채택할 때는 보고서뿐 아니라 원입력·시드·시나리오·발행 기록을 함께 보존한다.
+workbench의 기본 스냅샷 위치는 C:/DE/simulation-runs/이며 --work-root로 지정할 수 있다. 입력자료.json은 PC별 위치이므로 Git 제외다. 새 결과를 채택할 때는 보고서뿐 아니라 원입력·시드·시나리오·발행 기록을 함께 보존한다.
 
 ## 상세 문서
 

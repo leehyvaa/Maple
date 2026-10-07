@@ -53,8 +53,8 @@ def main() -> None:
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--calibration", type=Path, help="good_player_report.json produced with ev_model")
     parser.add_argument("--work-root", type=Path,
-                        default=Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".cache")))
-                        / "DungeonExplorers" / "simulation-runs",
+                        default=(Path("C:/DE") if os.name == "nt"
+                                 else Path.home() / ".cache" / "DungeonExplorers") / "simulation-runs",
                         help="External directory for new immutable input snapshots")
     args = parser.parse_args()
     snapshot = CatalogSnapshot(args.snapshot) if args.snapshot else CatalogSnapshot.capture(

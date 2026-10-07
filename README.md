@@ -38,7 +38,7 @@ MSW_MAKER_MCP_PATH 환경변수를 설정했다면 터미널과 Codex를 다시 
 - 원문 보존용 Docs/MapleStoryWorldsOfficialDocs/_source와 Docs/ApiReference/_source는 외부 사이트의 원본 문자열을 그대로 보관하므로 수정하지 않습니다.
 루트 실행기는 GameCatalog.cmd(게임 카탈로그)와 StartAnalytics.cmd(최신 분석 자료 다운로드 후 화면 열기)입니다. 문의 한 건은 인게임 운영자 메뉴에서 발급한 링크로 내려받습니다. 개발자용 일괄 문의 보관 실행기는 tools/msw/liveops/StartSupportExports.cmd에 있습니다. 자세한 사용법은 [운영 도구 안내](tools/msw/liveops/README.md)를 참고하세요.
 
-반복 전투 기반 전투력 계산과 장기 성장·콘텐츠 소모 분석 코드는 [tools/msw/balance](tools/msw/balance/README.md)에 모여 있습니다. 시나리오는 scenarios/, 검사는 tests/, 실행별 자료는 프로젝트 밖 작업 폴더에 둡니다. 성장 계산기의 기본 스냅샷 위치는 %LOCALAPPDATA%/DungeonExplorers/simulation-runs/입니다. 최종 HTML 진입점은 [SimulationReports](SimulationReports/README.md)에 분리되어 있으며 상세 결과의 상대 링크를 사용하므로 폴더만 단독으로 옮기지 않습니다.
+반복 전투 기반 전투력 계산과 장기 성장·콘텐츠 소모 분석 코드는 [tools/msw/balance](tools/msw/balance/README.md)에 모여 있습니다. 시나리오는 scenarios/, 검사는 tests/, 실행별 자료는 프로젝트 밖 작업 폴더에 둡니다. 성장 계산기의 기본 스냅샷 위치는 C:/DE/simulation-runs/입니다. 최종 HTML 진입점은 [SimulationReports](SimulationReports/README.md)에 분리되어 있으며 상세 결과의 상대 링크를 사용하므로 폴더만 단독으로 옮기지 않습니다.
 
 ## 검사와 참조 자료
 

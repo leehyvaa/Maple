@@ -2,7 +2,7 @@
 
 ## 첨부 캐시
 
-본문·색인·원본 URL/해시 manifest는 Git에 유지한다. media/attachments는 %LOCALAPPDATA%/DungeonExplorers/reference-cache/msw-official-docs/에 두고 기존 assets 경로를 junction으로 연결한다. 새 PC에서는 PowerShell로 tools/msw/setup_reference_cache.ps1을 실행한다. 최초 다운로드가 필요할 때만 -DownloadMissing을 추가한다. 도구는 기존 캐시와 로컬 원본을 덮어쓰지 않으며, 다운로드 원본이 manifest 해시와 다르면 중단한다. 게임 실행·배포에 필요한 리소스 폴더가 아니다.
+본문·색인·원본 URL/해시 manifest는 Git에 유지한다. media/attachments는 C:/DE/reference-cache/msw-official-docs/에 두고 기존 assets 경로를 junction으로 연결한다. 새 PC에서는 PowerShell로 tools/msw/setup_reference_cache.ps1을 실행한다. 최초 다운로드가 필요할 때만 -DownloadMissing을 추가한다. 도구는 기존 캐시와 로컬 원본을 덮어쓰지 않으며, 다운로드 원본이 manifest 해시와 다르면 중단한다. 게임 실행·배포에 필요한 리소스 폴더가 아니다.
 
 MapleStory Worlds Creator Center의 한국어 Docs 사이드바 전체를 AI 에이전트가 공식 사이트를 다시 열지 않고도 구현에 사용할 수 있도록 보존한 로컬 지식 베이스입니다.
 

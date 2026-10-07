@@ -1,5 +1,5 @@
 param(
-    [string]$CacheRoot = (Join-Path $env:LOCALAPPDATA "DungeonExplorers/reference-cache/msw-official-docs"),
+    [string]$CacheRoot = "C:/DE/reference-cache/msw-official-docs",
     [switch]$DownloadMissing
 )
 $ErrorActionPreference = "Stop"
