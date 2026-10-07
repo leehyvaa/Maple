@@ -158,13 +158,16 @@ script DiagnosticLogLogic extends Logic
 		local bucketId = site .. "|" .. methodName .. "|" .. category
 		local bucket = state.buckets[bucketId]
 		if bucket == nil then
+			local bucketLimit = math.max(16, math.min(256, self:GetPolicy().DIAGNOSTIC_STORAGE_BUCKET_LIMIT))
 			-- Reserve native methods plus the zero-I/O activity overflow inside the same total cap.
-			if #state.order >= math.max(16, math.min(256, self:GetPolicy().DIAGNOSTIC_STORAGE_BUCKET_LIMIT)) - 16 then
+			if #state.order >= bucketLimit - 16 then
 				site, category = "OTHER", "OTHER"
 				bucketId = "OTHER|" .. methodName .. "|OTHER"
 				bucket = state.buckets[bucketId]
 			end
 			if bucket == nil then
+				-- Admission owns the hard cap even when supported method kinds outgrow the overflow reserve.
+				if #state.order >= bucketLimit then return nil end
 				bucket = { site = site, methodName = methodName, group = spec.group, reason = category,
 					attempts = 0, completions = 0, failures = 0, exhausted = 0, notFound = 0, knownRetries = 0,
 					pageLoads = 0, requestedKeys = 0, observedKeys = 0, missingKeys = 0,
