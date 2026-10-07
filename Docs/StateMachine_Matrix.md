@@ -406,6 +406,9 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
 | pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
 | 결산 ACK 대기 | 5초 타임아웃 | 같은 요청 ID 대기 중 | 버튼 재활성화, 늦은 응답을 위해 ID 유지. 재시도 시 새 ID로 교체 | 재시도 가능 |
+| 순위 연출 대기/재생 | 건너뛰기 | 시작 대기 타이머 또는 애니메이터 RUNNING | 타이머·연출 취소 후 최종 순위 표시; 서버 ACK를 보내지 않음 | 최종 순위 확인 대기 |
+| 결산 ACK 대기 | SAVE_FAILED | 저장 1000005 + 성공 키 0개 + 영수증 없음 | 서버 UoW 복원, 접속 유지, 클라이언트 확인 버튼 재활성화; 자동 재저장 없음 | 확인 재시도 가능 |
+| 결산 ACK 완료 | 같은 결산 ID 재전송 | 활성 pendingSettlement 없음 + lastAcknowledgedSettlementId 일치 | duplicate 성공 응답, seasonRewards 빈 목록; 버전 증가·저장·재지급 없음 | 결산 ACK 완료 |
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 재시도 전의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
 | pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비우고 시즌 보상 창 → 시즌 종료면 등급 변동 카드를 확인받은 뒤 명시된 `returnAction`으로 Navigate. 결산 화면은 확인 버튼만 잠근 채 남겨 두고 다음 route의 화면 전환이 덮으며 닫는다(먼저 닫으면 성장 큐 로딩 동안 빈 화면이 보였다). League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가, 자동 탐험은 `SHOW_AUTO_SETTLEMENT`가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | `PLAYOFF_ENABLED=1`이고 최종 순위 3~8위, 승격 경로 있는 등급 (현재 `PLAYOFF_ENABLED=0`이라 발생하지 않음) | 3경기 플레이오프 대진 생성 | `PLAYOFF` |

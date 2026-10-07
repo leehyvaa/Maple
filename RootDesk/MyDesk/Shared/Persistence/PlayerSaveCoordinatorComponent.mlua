@@ -443,6 +443,11 @@ script PlayerSaveCoordinatorComponent extends Component
 		-- Reviewed one-value commits only. A changed operation, participant set, or paid receipt
 		-- falls back to Transact; callers cannot opt a financial multi-domain commit out of atomicity.
 		if keys == nil or #keys ~= 1 or receipt ~= nil then return false end
+		if keys[1] == _PersistenceDomainRegistryLogic.LeagueKey then
+			-- A normal round ACK only clears its presented settlement. Season reward grants include
+			-- Resources/Inventory and remain transactional; the caller cannot select this save mode.
+			return reason == "LEAGUE_SETTLEMENT_ACK"
+		end
 		if keys[1] == _PersistenceDomainRegistryLogic.ResourcesKey then
 			return reason == "AUDIO_SETTINGS" or reason == "DISPLAY_SETTINGS" or reason == "MUTATION_CONFIG"
 		end
@@ -620,6 +625,13 @@ script PlayerSaveCoordinatorComponent extends Component
 				if _MasterDataValueLogic:ContainsEveryKey(successKeys, { journal.key }) then self._T.liveOpsBalances = journal.balances end
 			end
 			log_warning("DE-PH3 PERIODIC_BATCH_PARTIAL reason=" .. reason .. " code=" .. tostring(code))
+			return false
+		end
+		if reason == "LEAGUE_SETTLEMENT_ACK" and receipt == nil and operatorReceipt == nil
+			and code == 1000005 and successKeys ~= nil and #successKeys == 0 then
+			-- Explicit quota rejection saved no key. The ACK UoW restores its full participant set;
+			-- keep this session ready for a later confirmation instead of treating rejection as timeout.
+			log_warning("DE-LEAGUE SETTLEMENT_ACK_SAVE_REJECTED code=1000005 method=" .. storageMethod)
 			return false
 		end
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
