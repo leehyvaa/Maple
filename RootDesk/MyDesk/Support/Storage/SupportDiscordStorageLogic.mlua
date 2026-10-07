@@ -67,6 +67,29 @@ script SupportDiscordStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveReadyDelivery(table ticket, string key, integer nowUtcMs)
+		-- Discovery and delivery share one stored-state contract; unknown evidence is never a pending message.
+		if type(ticket) ~= "table" or ticket.schemaVersion ~= 1 or ticket.ticketId ~= key
+			or not _SupportInquiryPolicyLogic:IsTicketKey(key)
+			or (ticket.noticeVersion ~= 5 and ticket.noticeVersion ~= 6 and ticket.noticeVersion ~= 7)
+			or not _CoreSchemaLogic:IsFiniteInteger(ticket.expiresAtUtcMs, 0, 9007199254740991)
+			or ticket.expiresAtUtcMs <= nowUtcMs then return nil end
+		local state = ticket.discord
+		if type(state) ~= "table" or (state.schemaVersion ~= nil and state.schemaVersion ~= 1) then return nil end
+		local status = state.state
+		if status ~= nil and status ~= "PENDING" and status ~= "SENDING" and status ~= "RETRY"
+			and status ~= "SENT" and status ~= "BLOCKED" then return nil end
+		local attempts, nextAttempt = state.attempts, state.nextAttemptAtUtcMs
+		if attempts == nil then attempts = 0 end
+		if nextAttempt == nil then nextAttempt = 0 end
+		if not _CoreSchemaLogic:IsFiniteInteger(attempts, 0, 9007199254740991)
+			or type(nextAttempt) ~= "number" or nextAttempt ~= nextAttempt
+			or nextAttempt < 0 or nextAttempt > 9007199254740991
+			or status == "SENT" or status == "BLOCKED" or nextAttempt > nowUtcMs then return nil end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReadDiscoveryPage(integer room)
 		-- Server-local scan. The operator list keeps its own owner and five-minute cursor.
 		if room < 1 then return {ok=true, code="OK", rows={}, finished=false, deferred=true} end
@@ -102,23 +125,10 @@ script SupportDiscordStorageLogic extends Logic
 				scanned = scanned + 1
 			else
 				local item = items[scan.offset]
-				local actionable = false
-				local key = nil
 				local success, ticket = pcall(function() return _HttpService:JSONDecode(item.Value) end)
-				if success and type(ticket) == "table" and ticket.schemaVersion == 1
-					and type(ticket.expiresAtUtcMs) == "number" and ticket.expiresAtUtcMs > now
-					and (ticket.noticeVersion == 5 or ticket.noticeVersion == 6 or ticket.noticeVersion == 7)
-					and _SupportInquiryPolicyLogic:IsTicketKey(ticket.ticketId) then
-					local state = ticket.discord
-					local settled = type(state) == "table" and (state.state == "SENT" or state.state == "BLOCKED")
-					local waiting = type(state) == "table" and (state.nextAttemptAtUtcMs or 0) > now
-					if type(state) == "table" and not settled and not waiting then
-						actionable = true
-						key = ticket.ticketId
-					end
+				if success and self:ResolveReadyDelivery(ticket, item.KeyInfo.Key, now) ~= nil then
+					table.insert(rows, item.KeyInfo.Key)
 				end
-				if actionable and #rows >= room then break end
-				if actionable then table.insert(rows, key) end
 				scan.offset = scan.offset + 1
 				scanned = scanned + 1
 			end
@@ -174,26 +184,25 @@ script SupportDiscordStorageLogic extends Logic
 		if not read.ok or read.stale or read.value=="" then return end
 		local parsed,ticket=pcall(function() return _HttpService:JSONDecode(read.value) end)
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
-		if not parsed or type(ticket)~="table" or ticket.ticketId~=key or (ticket.noticeVersion~=5 and ticket.noticeVersion~=6 and ticket.noticeVersion~=7)
-			or type(ticket.expiresAtUtcMs)~="number" or ticket.expiresAtUtcMs<=now then return end
-		local state=ticket.discord
-		if type(state)~="table" or state.state=="SENT" or state.state=="BLOCKED"
-			or (state.nextAttemptAtUtcMs or 0)>now then return end
+		if not parsed then return end
+		local state=self:ResolveReadyDelivery(ticket,key,now)
+		if state==nil then return end
 		local attempts=state.attempts or 0
-		if attempts>=6 then
+		if attempts>=self:GetPolicy().DISCORD_MAX_ATTEMPTS then
 			state.state="BLOCKED"
 			_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,read.value,_HttpService:JSONEncode(ticket))
 			return
 		end
 		local payload=self:Payload(ticket)
-		ticket.discord={state="SENDING",attempts=attempts+1,nextAttemptAtUtcMs=now+self:GetPolicy().DISCORD_SENDING_TIMEOUT_MS}
+		state.state="SENDING" state.attempts=attempts+1 state.messageId=nil
+		state.nextAttemptAtUtcMs=now+self:GetPolicy().DISCORD_SENDING_TIMEOUT_MS
 		local claimed=_HttpService:JSONEncode(ticket)
 		local claim=_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,read.value,claimed)
 		if not claim.ok then return end
 		local delivery=self:Deliver(cfg,payload)
 		local status=delivery.ok and "SENT" or ((delivery.blocked or attempts+1>=self:GetPolicy().DISCORD_MAX_ATTEMPTS) and "BLOCKED" or "RETRY")
-		ticket.discord={state=status,attempts=attempts+1,messageId=delivery.messageId,
-			nextAttemptAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()+math.max(self:GetPolicy().DISCORD_RETRY_BASE_SECONDS*2^attempts,delivery.retrySeconds or 0)*1000}
+		state.state=status state.messageId=delivery.messageId
+		state.nextAttemptAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()+math.max(self:GetPolicy().DISCORD_RETRY_BASE_SECONDS*2^attempts,delivery.retrySeconds or 0)*1000
 		local saved=_SharedStorageLogic:CompareAndSwap("DE_SUPPORT_INQUIRIES_V1",key,claimed,_HttpService:JSONEncode(ticket))
 		log("DE-SUPPORT DISCORD state="..status.." persisted="..tostring(saved.ok))
 	end
