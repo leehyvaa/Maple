@@ -3,6 +3,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	property table RegisteredContexts = nil
 
+	property number ExpeditionLevel = 1
+
 	property string RowPathPrefix = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/Row"
 
 	@ExecSpace("ClientOnly")
@@ -12,6 +14,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			self.RegisteredContexts = {}
 		end
 		self.RegisteredContexts[sessionKey or ""] = context
+		self:RenderButtons(context, context.GetLatestLeague())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -37,8 +40,50 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	method void OnBeginPlay()
 		-- Confirms that the product-home league panel presenter is available on the client.
 		-- Build the pool before the first viewport layout pass so every row is scaled once.
+		self:ApplyExpeditionLevel(1)
 		self:EnsureRows()
 		log("DE-LEAGUE HOME_PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsLeagueUnlocked()
+		-- Exposes the same level boundary used by server entry and future tutorial routing.
+		return _ExpeditionProgressionDomainLogic:IsLeagueUnlocked(self.ExpeditionLevel)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string LeagueLockedMessage()
+		-- Keep the required level in one shared policy rather than embedding it in translations.
+		return (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.level_locked"), "{level}",
+			tostring(_ExpeditionProgressionDomainLogic:LeagueUnlockLevel())))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyExpeditionLevel(number level)
+		-- Accepted account/HUD projections refresh the existing button immediately after level-up.
+		local previous = self:IsLeagueUnlocked()
+		self.ExpeditionLevel = math.max(1, level)
+		for _, context in pairs(self.RegisteredContexts or {}) do
+			self:RenderButtons(context, context.GetLatestLeague())
+		end
+		if previous ~= self:IsLeagueUnlocked() then
+			log("DE-LEAGUE LEVEL_ACCESS level=" .. tostring(self.ExpeditionLevel)
+				.. " unlocked=" .. tostring(self:IsLeagueUnlocked()))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnExpeditionProgressionResult(UIPresentationEvent event)
+		-- A HUD refresh after settlement and the initial account load share the authoritative level.
+		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "Load" and event.Action ~= "GetResourceHud") then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.ok ~= true then return end
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		local expedition = snapshot ~= nil and snapshot.expedition or nil
+		local progression = expedition ~= nil and expedition.progression or nil
+		if progression ~= nil then self:ApplyExpeditionLevel(tonumber(progression.level) or 1) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,6 +109,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean CanEnterFromHome(table league)
 		-- Keeps entry available for settlement, roster registration and viewing an already open match.
+		if not self:IsLeagueUnlocked() then return false end
 		if league == nil then
 			return true
 		end
@@ -85,6 +131,10 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		-- Hands ownership to the league entry screen where the round's three members are chosen.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
+			return
+		end
+		if not self:IsLeagueUnlocked() then
+			context.ShowToast(self:LeagueLockedMessage())
 			return
 		end
 		local league = context.GetLatestLeague()
@@ -155,6 +205,10 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table CheckTicketRecharge(table context)
 		-- Returns the pass view when a recharge may be bought, or shows why not and returns nil.
+		if not self:IsLeagueUnlocked() then
+			_NoticePopupLogic:Show(self:LeagueLockedMessage(), "LEAGUE_LEVEL_LOCKED")
+			return nil
+		end
 		local league = context.GetLatestLeague()
 		local ticket = league ~= nil and league.ticket or nil
 		local code = ""
@@ -479,6 +533,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 					.. tostring(math.min(league.playoff.currentMatch or 1, league.playoff.totalMatches or 0))
 					.. "/" .. tostring(league.playoff.totalMatches or 0) .. ")"
 			end
+			if not self:IsLeagueUnlocked() then label = self:LeagueLockedMessage() end
 			context.LeagueStartButton.Entity.TextGUIRendererComponent.Text = label
 			context.LeagueStartButton.Enable = self:CanEnterFromHome(league)
 			log("DE-LEAGUE HOME_START_ENABLE enable="
@@ -497,7 +552,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				rechargeTransform.anchoredPosition = Vector2(rechargeTransform.anchoredPosition.x, startTransform.anchoredPosition.y)
 			end
 			-- Keep the plus clickable so full balance/daily limits are explained rather than silent.
-			context.LeagueRechargeButton.Enable = true
+			context.LeagueRechargeButton.Enable = self:IsLeagueUnlocked()
 		end
 	end
 
@@ -536,7 +591,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if self:PromptProfileIfUnset(context, league) then
 			return
 		end
-		if league ~= nil and league.diamondRosterRequired == true
+		if self:IsLeagueUnlocked() and league ~= nil and league.diamondRosterRequired == true
 			and _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
 			and isvalid(context.ScreenRoot) and context.ScreenRoot.Enable == true then
 			local key = tostring(league.seasonIndex or 0)

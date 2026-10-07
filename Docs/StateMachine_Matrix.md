@@ -907,3 +907,14 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 ### 일일 탐험·리그 시작 횟수 (2026-10-07)
 
 `GameplayFactOutboxLogic:EnlistExplorationAttempt`가 기존 수동·자동 출발 UoW에 GameplayFactOutbox·QuestProgress·AchievementProgress를 추가한다. `StageExplorationAttempt`는 새 run/job ID별 DUNGEON_ENTER 1회와 리그 소대의 LEAGUE_ENTER 1회를 적재하고 기존 PrepareDrain으로 즉시 투영한다. 입장 전 예약·등록은 세지 않으며 연습·실패·재전송·인계·결산은 추가 횟수를 만들지 않는다. 출발 시각의 게임 날짜에 귀속되고, 출발 비용·헤더·횟수·영수증은 기존 periodic/leave flush와 같은 단위로 지연 저장한다. 실패는 기존 UoW 롤백을 사용한다. 일일임무 ID·활동도·보상은 유지한다. QuestProgress의 선택 필드 dailyAttemptRevision=1로 기존 당일 DUNGEON_CLEAR 실적을 DUNGEON_ENTER로 한 번 계승하고, 바뀐 임무의 기존 달성·수령은 선택 필드 grandfatheredDailyCompletion으로 유지한다. 기존 조건별 값도 지우지 않는다. 다음 게임일에는 기존 일일 행·facts 초기화가 이 계승을 만료하며 새 리그 횟수로 계산한다. 업적·주간·기간 임무의 DUNGEON_CLEAR는 결산 기준을 유지한다.
+
+### 리그 입장 레벨 잠금 (2026-10-07)
+
+| 현재 상태 | 입력 | 조건/처리 | 결과 |
+|---|---|---|---|
+| 성장 정보 로드 전 또는 원정대 Lv.1 | HOME 렌더 / 리그 진입 | 입장·충전 버튼 비활성, 해제 레벨 표시; 직접 Navigate도 거절 | HOME 유지 |
+| 잠금 | 성공한 Load/GetResourceHud 성장 투영 | 원정대 level >= 2 | 재진입 없이 레벨 잠금 해제; 기존 진행권·경기 조건 적용 |
+| 원정대 Lv.2 이상 | 리그 출전 편성·수동/자동 시작·충전 | 서버 PlayerCore 성장값 재검사 | 기존 처리 계속 |
+| 원정대 Lv.2 미만 | 직접 서버 편성·시작·충전 요청 | 변경 전 LEAGUE_LEVEL_LOCKED | 비용·편성 변경 없음 |
+
+기존 온보딩 진행도는 이 잠금을 해제하지 않는다. 후속 튜토리얼의 자동 시작·완료 상태는 이번 구현에 포함하지 않는다.
