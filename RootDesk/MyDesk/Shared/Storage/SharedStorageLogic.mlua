@@ -247,6 +247,7 @@ script SharedStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadOperatorAuditPartition(string storageName, string day, integer maxRecords)
+		-- Distinguish a truly empty partition from a failed read; never initialize or rewrite audit history.
 		local counter = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
 		local indexObservation = nil
 		pcall(function() indexObservation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -254,7 +255,17 @@ script SharedStorageLogic extends Logic
 		local code, count = counter:GetAndWait(day)
 		-- The Sortable integer is one scalar, not a serialized account payload.
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(indexObservation, code, "") end)
-		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
+		if code == 1000002 then
+			return { ok = true, code = 0, nativeCode = code, missing = true, keys = {}, items = {}, values = {} }
+		end
+		if code ~= 0 then return { ok = false, code = "AUDIT_INDEX_READ_FAILED", nativeCode = code,
+			resourceExhausted = code == 1000005, retryable = false } end
+		if type(count) ~= "number" or count < 0 or count > 9007199254740991 or count % 1 ~= 0 then
+			return { ok = false, code = "AUDIT_INDEX_INVALID", nativeCode = code, retryable = false }
+		end
+		if count == 0 then
+			return { ok = true, code = 0, nativeCode = code, missing = false, keys = {}, items = {}, values = {} }
+		end
 		local keys = {}
 		local upper = math.min(count, maxRecords)
 		for sequence = upper, math.max(1, upper - self:GetOperationsPolicy().OPS_AUDIT_SNAPSHOT_MAX + 1), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
@@ -264,10 +275,14 @@ script SharedStorageLogic extends Logic
 			"AUDIT_PARTITION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local readCode, pages = storage:BatchGetAndWait(keys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, readCode, "") end)
-		if readCode ~= 0 or pages == nil then return { ok = false } end
+		if readCode ~= 0 then return { ok = false, code = "AUDIT_PARTITION_READ_FAILED", nativeCode = readCode,
+			resourceExhausted = readCode == 1000005, retryable = false } end
+		if pages == nil then return { ok = false, code = "AUDIT_PARTITION_READ_INVALID", nativeCode = readCode,
+			retryable = false } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
 		local read = _MasterDataValueLogic:ReadStoragePages(pages)
 		read.keys = keys
+		read.nativeCode = read.code
 		return read
 	end
 

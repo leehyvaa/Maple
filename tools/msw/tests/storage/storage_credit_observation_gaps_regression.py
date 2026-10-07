@@ -255,7 +255,7 @@ class SharedInitializerObservationGapRegression(_ObservationCase):
 
 class DirectoryObservationGapsRegression(_ObservationCase):
     def setUp(self):
-        self.new_harness("SharedStorageLogic", "OperatorPlayerDirectoryLogic")
+        self.new_harness("SharedStorageLogic", "OperatorPlayerDirectoryLogic", "OperatorPlayerSummaryStorageLogic")
         self.lua.execute(r'''
             shared=_SharedStorageLogic
             directory=_OperatorPlayerDirectoryLogic
@@ -294,8 +294,9 @@ class DirectoryObservationGapsRegression(_ObservationCase):
         self.lua.execute(r'''
             local listing=shared:ReadAccountDirectoryPages()
             assert(listing.code==0 and nativeList==1)
-            local query={pages=listing.pages,offset=1,discovered=0,verified=0,failures=0,complete=false,
+            local query={actorUserId='operator',pages=listing.pages,offset=1,discovered=0,verified=0,failures=0,complete=false,
                 request={},matches={}}
+            directory.Queries['operator']=query
             directory:ScanBudget(query,8)
             assert(query.complete and nativePage==1 and nativeMove==1)
         ''')
@@ -304,7 +305,7 @@ class DirectoryObservationGapsRegression(_ObservationCase):
 
         self.diag.ConfigureStorageMetrics(self.diag, True)
         self.lua.execute(r'''
-            directory.PendingSummaries={['profile-a']={schemaVersion=1,profileCode='profile-a',resetEpoch=1,observedAtUtcMs=100}}
+            directory.PendingSummaries={['profile-a']={kind='DE_OPERATOR_ACCOUNT_SUMMARY',schemaVersion=1,profileCode='profile-a',resetEpoch=1,observedAtUtcMs=100}}
             directory._T.summaryAge=59
             directory:OnUpdate(1)
             assert(summaryReads==1 and summaryWrites==1 and summaryRaw~='')
@@ -319,7 +320,7 @@ class DirectoryObservationGapsRegression(_ObservationCase):
         self.break_metrics()
         self.lua.execute(r'''
             summaryReads,summaryWrites=0,0
-            directory.PendingSummaries={['profile-b']={schemaVersion=1,profileCode='profile-b',resetEpoch=1,observedAtUtcMs=200}}
+            directory.PendingSummaries={['profile-b']={kind='DE_OPERATOR_ACCOUNT_SUMMARY',schemaVersion=1,profileCode='profile-b',resetEpoch=1,observedAtUtcMs=200}}
             directory._T.summaryAge=59
             directory:OnUpdate(1)
             assert(summaryReads==1 and summaryWrites==1)
@@ -365,6 +366,116 @@ class OperatorAuditObservationGapRegression(_ObservationCase):
         ''')
         row = self.bucket("LIVEOPS_STORAGE", "GetPagesAndWait")
         self.assertEqual((row["attempts"], row["pageLoads"], row["attemptedModelCredits"]), (2, 1, 2))
+
+
+class SharedAuditPartitionBoundaryRegression(_ObservationCase):
+    def setUp(self):
+        self.new_harness("SharedStorageLogic", "MasterDataValueLogic")
+        self.lua.execute(r'''
+            shared=_SharedStorageLogic
+            indexCode,indexCount,batchCode,pageCode=0,3,0,0
+            indexReads,batchReads,pageLoads=0,0,0
+            batchKeys=nil
+            rows={ {KeyInfo={Key='day:0:record:3'},Value=''},
+                   {KeyInfo={Key='day:0:record:1'},Value='future-raw'} }
+            shared.OperationsPolicy={OPS_AUDIT_SNAPSHOT_MAX=50}
+            pages={IsLastPage=true}
+            function pages:GetCurrentPageDatas() return rows end
+            function pages:LoadNextPageAndWait() pageLoads=pageLoads+1 return pageCode end
+            function pages:MoveToNextPageAndWait() self.IsLastPage=true return 0 end
+            counter={GetAndWait=function(_, day)
+                assert(day=='day:0');indexReads=indexReads+1;return indexCode,indexCount
+            end}
+            storage={BatchGetAndWait=function(_, keys)
+                batchReads=batchReads+1;batchKeys=keys;return batchCode,pages
+            end}
+            _DataStorageService={
+                GetSortableDataStorage=function(_, name) assert(name=='AUDIT_INDEX_V2');return counter end,
+                GetGlobalDataStorage=function(_, name) assert(name=='AUDIT');return storage end
+            }
+            function auditRead() return shared:ReadOperatorAuditPartition('AUDIT','day:0',100) end
+        ''')
+
+    def test_missing_and_zero_counter_are_empty_but_initial_io_failure_is_not(self):
+        self.lua.execute(r'''
+            indexCode,indexCount=1000002,nil
+            local missing=auditRead()
+            assert(missing.ok and missing.missing and #missing.keys==0 and next(missing.values)==nil)
+            assert(indexReads==1 and batchReads==0)
+            indexCode,indexCount=0,0
+            local empty=auditRead()
+            assert(empty.ok and not empty.missing and #empty.keys==0 and next(empty.values)==nil)
+            assert(indexReads==2 and batchReads==0)
+            for _,code in ipairs({1000004,1000005,42}) do
+                indexCode,indexCount=code,nil
+                local failed=auditRead()
+                assert(not failed.ok and failed.code=='AUDIT_INDEX_READ_FAILED' and failed.nativeCode==code)
+                assert(failed.resourceExhausted==(code==1000005) and batchReads==0)
+            end
+        ''')
+
+    def test_invalid_counter_does_not_read_or_reinterpret_payload(self):
+        self.lua.execute(r'''
+            for _,count in ipairs({'', '3', false, -1, 1.5, math.huge, 0/0}) do
+                indexCode,indexCount=0,count
+                local result=auditRead()
+                assert(not result.ok and result.code=='AUDIT_INDEX_INVALID' and batchReads==0)
+            end
+            indexCount=nil
+            assert(auditRead().code=='AUDIT_INDEX_INVALID' and batchReads==0)
+        ''')
+
+    def test_batch_and_page_failures_remain_failures_with_native_codes(self):
+        self.lua.execute(r'''
+            batchCode=1000004
+            local failed=auditRead()
+            assert(not failed.ok and failed.code=='AUDIT_PARTITION_READ_FAILED' and failed.nativeCode==1000004)
+            batchCode,pages=0,nil
+            assert(auditRead().code=='AUDIT_PARTITION_READ_INVALID')
+            pages={IsLastPage=false,GetCurrentPageDatas=function() return rows end,
+                LoadNextPageAndWait=function() pageLoads=pageLoads+1 return 1000005 end,
+                MoveToNextPageAndWait=function() error('must not advance failed page') end}
+            failed=auditRead()
+            assert(not failed.ok and failed.code==1000005 and failed.nativeCode==1000005)
+            assert(pageLoads==1 and next(failed.values)==nil)
+        ''')
+
+    def test_missing_append_slot_and_present_empty_raw_are_distinct_without_writes(self):
+        self.break_metrics()
+        self.lua.execute(r'''
+            local result=auditRead()
+            assert(result.ok and indexReads==1 and batchReads==1)
+            assert(#result.keys==3 and result.keys[1]=='day:0:record:3')
+            assert(result.values['day:0:record:3']=='')
+            assert(result.values['day:0:record:2']==nil)
+            assert(result.values['day:0:record:1']=='future-raw')
+            assert(rows[1].Value=='' and rows[2].Value=='future-raw')
+        ''')
+
+    def test_actual_operator_caller_never_certifies_failed_or_invalid_partition(self):
+        self.h.load_class("OperatorAuditStorageLogic")
+        self.lua.execute(r'''
+            audit=_OperatorAuditStorageLogic
+            audit.PolicyRules={OPS_AUDIT_RECORDS_PER_DAY_MAX=100,OPS_AUDIT_SNAPSHOT_DAYS=1,
+                OPS_AUDIT_SNAPSHOT_MAX=50}
+            audit.StorageName=function() return 'AUDIT' end
+            audit.DayKey=function() return 'day:0' end
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 0 end}
+            shared.Get=function() return {ok=true,value='',missing=true} end
+            indexCode,indexCount=1000004,nil
+            assert(audit:ReadAppendRows('AUDIT','day:0')==nil)
+            assert(audit:BuildSnapshot()==nil and batchReads==0)
+            indexCode,indexCount=1000002,nil
+            assert(#audit:BuildSnapshot()==0 and batchReads==0)
+            indexCode,indexCount=0,3
+            assert(audit:BuildSnapshot()==nil,'present empty row certified a snapshot')
+            rows={{KeyInfo={Key='day:0:record:1'},Value=_HttpService:JSONEncode({
+                schemaVersion=2,recordId='kept',action='ACTION',target='target',
+                ok=false,code='FAILED',atUtcMs=0})}}
+            local result=audit:BuildSnapshot()
+            assert(#result==1 and result[1].recordId=='kept' and result[1].ok==false)
+            assert(rows[1].Value~='' and result[1].atUtcMs==0)
+        ''')
 
 
 class OperatorReceiptObservationGapRegression(_ObservationCase):
