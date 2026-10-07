@@ -31,8 +31,7 @@ script PlayerCoreDataComponent extends Component
 		-- so the current schema must always have both owner identifiers at this boundary.
 		local data = self:GetData()
 		return type(data) == "table" and data.schemaVersion == 2
-			and type(data.dataVersion) == "number" and data.dataVersion >= 1
-			and math.floor(data.dataVersion) == data.dataVersion
+			and _CoreSchemaLogic:IsFiniteInteger(data.dataVersion, 1, 9007199254740991)
 			and data.initialized == true
 			and type(data.ownerProfileCode) == "string" and data.ownerProfileCode ~= ""
 			and type(data.publicOwnerId) == "string" and data.publicOwnerId ~= ""

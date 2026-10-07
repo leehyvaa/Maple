@@ -105,6 +105,7 @@ ActiveRun의 현재 writer는 `ACTIVE_RUN_TEXT_KEYS_4`다. v3의 213개 별칭�
 
 - `schemaVersion`: JSON 구조 버전
 - `dataVersion` 또는 도메인 `version`: 권위 mutation 순서
+- `PlayerCore.dataVersion`은 `CoreSchemaLogic`의 양의 정확한 JSON 정수 범위에서만 승인한다. 파싱된 큰 유한 수가 정수처럼 보여도 증가를 표현할 수 없으면 로드 검증을 거절하고 원문을 보존한다.
 - 서버 생성 string ID
 - bounded action·operation 기록
 - localization 문장 대신 안정 ID 또는 message key
@@ -321,7 +322,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 파편 교환은 `ResourceExchangeApplicationLogic` → `PlayerResourceComponent.ExchangeDimensionFragments` → `PlayerResourceSupportLogic.SupportExchangeDimensionFragments` 경로다. `Resources` UoW에서 100개 차감과 결정 1개 지급, `dataVersion` 증가, `appliedOps`의 `dimension-fragment-exchange:<clientActionId>` 기록을 함께 처리한다. 기존 bounded operation 기록을 사용하며 유료 구매용 영구 영수증은 만들지 않는다. 공개 RPC는 Character bridge 정책에 등록되어 있다. 저장 실패 시 두 잔액과 appliedOps를 함께 복구하며, 동일 요청 재시도는 현재 dataVersion으로 무변경 성공한다.
 - 지급·소비 operation ID는 bounded 기록으로 중복 적용을 막는다.
 - 장비 소유권과 장착 상태는 함께 검증한다.
-- 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.
+- 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다. 설정 변경은 분리된 Resources 초안에서 해당 필드만 갱신하여 알려지지 않은 기존 하위 확장 필드와 다른 자산·영수증을 보존한다.
 - 계정 공용 외형 프리셋은 `Resources.appearancePresets` 선택 필드다. `schemaVersion=1`과 문자열 슬롯 키 `"1"`·`"2"`·`"3"`을 사용하고, 없는 슬롯은 비어 있는 상태다. 구 저장은 마이그레이션 없이 유효하다. 각 슬롯은 `selectionCode`(기존 11필드 뒤에 피부·눈 장식·얼굴 장식·귀걸이·귀 인덱스를 붙인 16필드; 구 11필드도 수용), `seed`, `appearanceStyle`, `bodyRuid`, `eyeAccessoryRuid`, `faceAccessoryRuid`, `wingCosmeticId`, `revision`을 저장한다. 세 RUID 필드는 구 프리셋 호환용이며 확장 선택을 덮어쓰지 않는다. 동일 외형 저장은 무변경 처리하며 덮어쓰기는 기대 revision이 일치할 때만 적용한다. 저장 버튼은 Resources를 dirty로 표시하고 기존 주기·UserLeaveEvent 저장으로 합쳐 처리하며 별도 키·조회·즉시 저장은 추가하지 않는다.
 - RunHistory는 최근 최대 20건을 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다. `RunHistoryComponent.BuildBoundedPayload`가 실제 저장 코덱 적용 후 `PersistenceDomainData.warnBytes`(현재 24,576바이트, 유효하지 않으면 maxBytes 30,720바이트)도 검사한다. 경고선 기준으로 정리하므로 평상시 정산에서 PAYLOAD_SIZE_WARNING이 나지 않고 maxBytes는 저장 조정자의 최종 거부선으로 남는다. 초과 시 sequence가 오래된 완전한 기록부터 정리하며 최신 기록·보상 내역·기존 리플레이 삭제 영수증은 보존한다. 따라서 실측 계정(19건 저장 29,825바이트, 건당 약 1.6KB)에서는 약 15건, 큰 기록이 있으면 더 적게 보관된다. 삭제 대상 리플레이는 pendingReplayDeletes에 예약하고 기존 정산 트랜잭션 성공 뒤 기존 정리 경로에서 처리한다. 저장 실패 시 기록 정리도 UoW로 원복한다. 최신 1건과 영수증만으로 상한을 넘는 예외는 증거를 버리지 않고 기존 저장 검사가 거부한다. 계정 단위 REVIEW 정리 정책은 변경하지 않는다.
 
