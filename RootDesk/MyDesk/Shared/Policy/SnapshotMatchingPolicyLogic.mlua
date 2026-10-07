@@ -3,9 +3,14 @@ script SnapshotMatchingPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsUsable(table snapshot, integer nowUtcMs, integer minVersion)
-		-- Returns whether the current state satisfies the usable condition.
-		return snapshot ~= nil and (snapshot.version or 0) >= minVersion
-			and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+		-- Reject malformed candidate metadata without rewriting stored rows or aborting selection.
+		if type(snapshot) ~= "table" then return false end
+		local version = snapshot.version == nil and 0 or snapshot.version
+		local expiresAtUtcMs = snapshot.expiresAtUtcMs == nil and 0 or snapshot.expiresAtUtcMs
+		return type(version) == "number" and version >= minVersion and version < math.huge
+			and version % 1 == 0 and type(expiresAtUtcMs) == "number"
+			and expiresAtUtcMs > nowUtcMs and expiresAtUtcMs < math.huge
+			and (snapshot.privateUserId == nil or snapshot.privateUserId == "")
 	end
 
 
