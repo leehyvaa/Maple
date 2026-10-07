@@ -1012,12 +1012,26 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadStackableReceipt(table data, string operationId)
+		-- Adapt supported inventory envelopes to the shared boolean contract without rewriting saved evidence.
+		local compatibilityCode = self:GetPayloadCompatibilityCode(data)
+		if compatibilityCode ~= "OK" then
+			return { ok = false, code = compatibilityCode, mutated = false }
+		end
+		local receipts = data.appliedOps or {}
+		-- Inventory accepts absent/zero headers and heterogeneous receipts; judge only this operation's marker.
+		return _ResourceLedgerDomainLogic:ReadBooleanReceipt({ appliedOps = { [operationId] = receipts[operationId] } }, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportSpendStackablesOnce(table data, string operationId, table costs)
+		-- Admit the receipt before costs; publish defaults and a new marker only after successful validation.
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[operationId] == true then
+		local receipt = self:ReadStackableReceipt(data, operationId)
+		if not receipt.ok then return receipt end
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, stackables = data.stackables }
 		end
 		for key, amount in pairs(costs or {}) do
@@ -1038,6 +1052,7 @@ script PlayerInventorySupportLogic extends Logic
 				data.stackables[key] = (data.stackables[key] or 0) - amount
 			end
 		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		data.appliedOps[operationId] = true
 		data.lastActionId = operationId
 		data.dataVersion = (data.dataVersion or 1) + 1
@@ -1047,11 +1062,13 @@ script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportAddStackablesOnce(table data, string operationId, table amounts)
+		-- Admit the receipt before amounts; completed work cannot be granted again or replace unknown evidence.
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[operationId] == true then
+		local receipt = self:ReadStackableReceipt(data, operationId)
+		if not receipt.ok then return receipt end
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, stackables = data.stackables }
 		end
 		for key, amount in pairs(amounts or {}) do
@@ -1070,6 +1087,7 @@ script PlayerInventorySupportLogic extends Logic
 				end
 			end
 		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		data.appliedOps[operationId] = true
 		data.lastActionId = operationId
 		data.dataVersion = (data.dataVersion or 1) + 1
