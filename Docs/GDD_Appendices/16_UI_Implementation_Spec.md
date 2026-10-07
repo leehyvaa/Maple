@@ -1249,6 +1249,8 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 여러 요청은 최대 8개까지 줄을 세우고 화면 전환(`UITransitionStatusLogic.IsIdle`)이 끝난 뒤에 띄운다. 열 때 `_UILogic` 형제 순서를 올린 뒤 `UIPresentationOverlayOrderLogic.EnsureGlobalOrder()`로 팝업·토스트를 다시 그 위에 둔다. 로그: `DE-REWARD-FX QUEUED/OPEN/REVEAL/SKIP/CLOSE/CLOSED`.
 
+연출 오류 복구(2026-10-07): `ShowDelayed`의 카드 구성 실패는 `false`를 반환하고 큐에 넣지 않는다(`BUILD_FAILED`). `OnUpdate`의 초기 배치·프레임·닫기 및 `OnDimClicked`의 건너뛰기 오류는 `AbortPresentation`으로 현재 연출을 중단한다. 화면을 즉시 숨겨 입력을 돌려주고 생성한 카드를 정리하며, 다음 대기 연출은 유지한다(`PRESENTATION_ABORTED`, source·phase·errorType·cleaned). 원본 예외 문자열은 계정 데이터가 포함될 수 있어 기록하지 않는다. 리그 상자는 호출부도 표시 예외를 격리하여 지급 확정 뒤 자동 닫기 진행을 보장한다. 저장 실패로 지급이 확정되지 않은 경우에는 기존 서버 정책을 따른다.
+
 그림 파츠 8종(`reward-glow-band`·`burst`·`flash`·`card`·`card-glow`·`ribbon`·`sparkle`·`shine`)은 `SourceAssets/redesign/ui-parts-v1` Blue Sky 팔레트로 Codex CLI 1회 호출해 생성했고 D3vBO 그룹에 등록했다(`Docs/Assets/HomeBlueSoftVolumeAssets.json`, 카드만 9분할 48).
 
 아직 띄우지 않는 경로: 자동 탐험 수령, 창고 교환·분해(클라이언트가 결과를 읽지 않음), 에너지 구매(아이템 아님), 구매 복구 조회로 확정된 상점 구매. 리그 시즌 보상·최종 정산은 기존 결산 연출을 쓴다.

@@ -20,14 +20,16 @@ class LeagueChestCloseTests(unittest.TestCase):
         self.h.lua.execute(r'''
             isvalid=function(v)return type(v)=='table' and v.destroyed~=true end
             ButtonClickEvent={}
-            local children={}
             function uiEntity()
+                local children={}
                 return {Enable=true,ButtonComponent={Enable=true},TextGUIRendererComponent={Text=''},
+                    SpriteGUIRendererComponent={},
                     GetChildByName=function(_,name)
                         children[name]=children[name] or uiEntity()
                         return children[name]
                     end}
             end
+            DataRef=function(value)return value end
             _EntityService={GetEntityByPath=function()return uiEntity()end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _UtilLogic={NewGuid=function()guid=(guid or 0)+1;return tostring(guid)end}
@@ -53,7 +55,10 @@ class LeagueChestCloseTests(unittest.TestCase):
             view.PendingChestActionId='';view.ChestTimerId=0;view.CloseChestAfterPick=false
             function result(ok,action,id)
                 local settlement={settlementId=id or 'settlement-A',available=true,
-                    rewardChest={available=true,count=3,picked=true,pickedSlot=2,slots={}}}
+                    rewardChest={available=true,count=3,picked=true,pickedSlot=2,slots={
+                        {slot=1,itemId='gold',amount=30000,iconRuid='gold-icon',picked=false},
+                        {slot=2,itemId='expedition_token',amount=100,iconRuid='token-icon',picked=true},
+                        {slot=3,itemId='dimension_crystal_fragment',amount=10,iconRuid='fragment-icon',picked=false}}}}
                 _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
                     return {clientActionId=action,ok=ok,code=ok and 'OK' or 'SAVE_FAILED',payloadJson='result'}end,
                     DecodeObject=function()return {league={settlement=settlement}}end}
@@ -115,6 +120,17 @@ class LeagueChestCloseTests(unittest.TestCase):
             assert(advanced==0 and not view.CloseChestAfterPick and view.PendingChestActionId=='')
             view.CloseChestAfterPick=true;view:OnEndPlay()
             assert(not view.CloseChestAfterPick and view.PendingChestActionId=='')
+        ''')
+
+    def test_revealed_slots_render_and_acquisition_failure_does_not_block_close(self):
+        self.h.lua.execute(r'''
+            _RewardAcquireOverlayLogic={ShowDelayed=function()error('catalog unavailable')end}
+            view:OnChestClicked(2);view:OnChestConfirmClicked()
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable and view.CachedSettlement.rewardChest.picked)
+            assert(view:ChestChild(1,'AmountText').TextGUIRendererComponent.Text=='gold 30,000')
+            assert(view:ChestChild(2,'PickedHighlight').Enable and not view:ChestChild(1,'PickedHighlight').Enable)
+            result(true,sent[1].action);assert(advanced==1 and #sent==1)
         ''')
 
     def test_rpc_uses_actual_shared_integer_validator(self):
