@@ -56,7 +56,7 @@ script UIPresentationRuleCatalogLogic extends Logic
 	end
 
 	method boolean EnsureLoaded()
-		-- Stages and validates every client-safe screen rule before atomic publication.
+		-- Publishes only complete screen rules whose values and authored intervals are finite.
 		if self.IsReady and self.Rules ~= nil then
 			return true
 		end
@@ -85,7 +85,8 @@ script UIPresentationRuleCatalogLogic extends Logic
 				local minimum = tonumber(data:GetCell(row, "minValue"))
 				local maximum = tonumber(data:GetCell(row, "maxValue"))
 				if rules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
-					or minimum > maximum or value < minimum or value > maximum
+					or not (minimum > -math.huge and minimum <= value
+						and value <= maximum and maximum < math.huge)
 					or (integerOnly and value ~= math.floor(value)) then
 					return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
