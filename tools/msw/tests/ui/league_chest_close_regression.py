@@ -1,0 +1,141 @@
+"""Production chest UI and RPC methods with explicit host UI/network ports."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness, method_bodies
+
+
+class LeagueChestCloseTests(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('LeagueMatchSettlementUILogic')
+        source = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueMatchSettlementUILogic.mlua').read_text(encoding='utf-8-sig')
+        source = source.replace('handler OnRewardChestResult(', 'method void OnRewardChestResult(')
+        _, _, body = next(row for row in method_bodies(source) if row[0] == 'OnRewardChestResult')
+        self.h.lua.globals()._LeagueMatchSettlementUILogic.OnRewardChestResult = self.h.lua.eval(
+            'function(self,event)\n' + body + '\nend')
+        self.h.lua.execute(r'''
+            isvalid=function(v)return type(v)=='table' and v.destroyed~=true end
+            ButtonClickEvent={}
+            local children={}
+            function uiEntity()
+                return {Enable=true,ButtonComponent={Enable=true},TextGUIRendererComponent={Text=''},
+                    GetChildByName=function(_,name)
+                        children[name]=children[name] or uiEntity()
+                        return children[name]
+                    end}
+            end
+            _EntityService={GetEntityByPath=function()return uiEntity()end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            _UtilLogic={NewGuid=function()guid=(guid or 0)+1;return tostring(guid)end}
+            timers={}
+            _TimerService={SetTimerOnce=function(_,callback)
+                table.insert(timers,callback);return #timers end,
+                ClearTimer=function(_,id)timers[id]=false end}
+            bridge={}
+            _UserService={LocalPlayer={GetComponent=function()return bridge end}}
+            sent={}
+            _GameRequestBridgeLeagueLogic={RequestPickLeagueRewardChest=function(_,b,id,slot,action)
+                table.insert(sent,{id=id,slot=slot,action=action})end}
+            advanced=0
+            _LeagueSettlementFlowLogic={ReplaceSettlement=function(_,s)latest=s end,
+                OnStage1NextClicked=function()advanced=advanced+1 end}
+            celebrated=0
+            _RewardAcquireOverlayLogic={ShowDelayed=function()celebrated=celebrated+1 end}
+            view=_LeagueMatchSettlementUILogic
+            view.ChestPopup=uiEntity();view.ChestConfirmButton=uiEntity()
+            view.ChestButtons={uiEntity(),uiEntity(),uiEntity()}
+            view.CachedSettlement={settlementId='settlement-A',available=true,
+                rewardChest={available=true,count=3,picked=false}}
+            view.PendingChestActionId='';view.ChestTimerId=0;view.CloseChestAfterPick=false
+            function result(ok,action,id)
+                local settlement={settlementId=id or 'settlement-A',available=true,
+                    rewardChest={available=true,count=3,picked=true,pickedSlot=2,slots={}}}
+                _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
+                    return {clientActionId=action,ok=ok,code=ok and 'OK' or 'SAVE_FAILED',payloadJson='result'}end,
+                    DecodeObject=function()return {league={settlement=settlement}}end}
+                view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='envelope'})
+            end
+        ''')
+
+    def test_unselected_close_requests_once_and_waits_for_commit(self):
+        self.h.lua.execute(r'''
+            view:RenderRewardChest(view.CachedSettlement.rewardChest)
+            assert(view.ChestConfirmButton.ButtonComponent.Enable)
+            view:OnChestConfirmClicked();view:OnChestConfirmClicked()
+            assert(#sent==1 and sent[1].slot==1 and advanced==0 and view.ChestPopup.Enable)
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable and not view.CloseChestAfterPick)
+            result(true,sent[1].action)
+            assert(advanced==1 and #sent==1)
+        ''')
+
+    def test_close_during_manual_pick_waits_without_changing_selection(self):
+        self.h.lua.execute(r'''
+            view:OnChestClicked(2);view:OnChestConfirmClicked()
+            assert(#sent==1 and sent[1].slot==2 and advanced==0)
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable)
+        ''')
+
+    def test_already_picked_and_legacy_settlement_close_without_request(self):
+        self.h.lua.execute(r'''
+            view.CachedSettlement.rewardChest.picked=true
+            view:OnChestConfirmClicked()
+            assert(#sent==0 and advanced==1 and not view.ChestPopup.Enable)
+            view.ChestPopup.Enable=true;view.CachedSettlement.rewardChest=nil
+            view:OnChestConfirmClicked();assert(#sent==0 and advanced==2)
+        ''')
+
+    def test_failed_grant_keeps_popup_and_close_retries(self):
+        self.h.lua.execute(r'''
+            view:OnChestConfirmClicked();result(false,sent[1].action)
+            assert(advanced==0 and view.ChestPopup.Enable and view.PendingChestActionId=='')
+            view:OnChestConfirmClicked()
+            assert(#sent==2 and sent[2].slot==1)
+            result(true,sent[2].action);assert(advanced==1)
+        ''')
+
+    def test_late_success_completes_close_and_foreign_settlement_is_ignored(self):
+        self.h.lua.execute(r'''
+            view:OnChestConfirmClicked();local action=sent[1].action
+            view:OnChestRequestTimeout(action)
+            assert(advanced==0 and view.ChestPopup.Enable and view.PendingChestActionId=='')
+            result(true,action,'settlement-B');assert(advanced==0)
+            result(true,action);assert(advanced==1 and not view.ChestPopup.Enable)
+        ''')
+
+    def test_teardown_discards_old_close_intent(self):
+        self.h.lua.execute(r'''
+            view:OnChestConfirmClicked();local action=sent[1].action
+            view:HideRewardChestPopup();result(true,action)
+            assert(advanced==0 and not view.CloseChestAfterPick and view.PendingChestActionId=='')
+            view.CloseChestAfterPick=true;view:OnEndPlay()
+            assert(not view.CloseChestAfterPick and view.PendingChestActionId=='')
+        ''')
+
+    def test_rpc_uses_actual_shared_integer_validator(self):
+        self.h.lua.globals()._GameRequestBridgeLeagueLogic = self.h.load_class(
+            'GameRequestBridgeLeagueLogic', {'RequestPickLeagueRewardChest'})
+        self.h.load_class('CoreSchemaLogic', {'IsFiniteNumber','IsFiniteInteger','IsRequestInteger'})
+        self.h.lua.execute(r'''
+            senderUserId='owner'
+            called=0
+            _GameRequestBridgeSupportLogic={IsCallerBridge=function()return true end,
+                IsRequestEnvelope=function()return true end,
+                RunRequest=function(_,s,user,name,invoke)invoke()end,
+                DispatchJsonMutation=function(_,s,name,user,action,invoke)reply=invoke()end}
+            _LeagueApplicationLogic={PickRewardChest=function(_,owner,id,slot,action)
+                called=called+1;return {ok=true}end}
+            _GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest({Entity={}},'settlement-A',2,'action')
+            assert(called==1 and reply.ok)
+            _GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest({Entity={}},'settlement-A',1.5,'action')
+            assert(called==1)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
