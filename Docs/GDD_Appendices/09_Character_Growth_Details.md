@@ -65,6 +65,10 @@
 ### 3.3 성장 해금 상세
 
 - 정규 소대 1개와 총 인원 15명은 계정 생성 즉시 사용할 수 있으며 원정대 레벨로 잠그지 않습니다.
+- 일반 소대의 대원 ID 목록은 `SquadDataComponent.ValidateRegularMemberIds`가 공통 `CoreSchemaLogic.IsDenseArray`로 연속 인덱스와 현재 인원 상한을 확인한 뒤, 비어 있지 않은 문자열·중복 없는 ID를 검증합니다. Lua 길이와 키 개수가 같아도 중간 빈 칸·상한 밖 인덱스·객체 키가 있으면 거절합니다. 구형 빈 목록/필드 없음의 호환과 실제 ID·순서는 유지하며, 검증 때문에 저장 목록을 잘라내거나 보충하지 않습니다.
+- 특별편성 조회 `GetSpecialFormation`은 분리된 draft에 기존 이관을 적용해 view만 반환하므로, 조회나 반환된 객체 변경이 저장 payload·캐시·버전을 바꾸지 않습니다. `SpecialFormationRulesLogic.GetSchemaCompatibilityCode`는 기존 분기와 `RAID`·`LEAGUE`·`CHAMPIONS`·`CHAMPIONS_A/B` 기록의 header 없음·0·1·2를 지원하고, 미지원 표식은 `SQUAD_SPECIAL_SCHEMA_UNSUPPORTED`, 잘못된 분기/기록 타입은 `SQUAD_SPECIAL_STATE_INVALID`로 alias 변환·보충 전에 거절합니다. 실패한 집계 이관은 원문을 발행하지 않으며, 지원된 구형 `CHAMPIONS`→A 이동과 현재 형식 재로드의 기존 ID·순서·기록 버전·미지 필드를 유지합니다. 특별편성 접근 차단은 유지합니다.
+- 특별편성의 현재 인원 검증도 공통 dense-array 경계를 사용합니다. 저장 기록이나 구형 `raidMemberIds`·`championsMemberIds`에 sparse/object 형태 또는 비문자열 ID가 있으면 호환성 preflight에서 거절하여 잘못된 목록을 빈 편성으로 지우지 않습니다. 기존 dense 목록의 인원 수 이관 계약은 유지합니다. `SquadDataComponent.ValidateData`는 현재 payload와 이관 draft의 검증을 공유하며, 이관은 최종 검증에 성공한 draft만 발행합니다. 뒤늦은 프리셋/헤더 검증 실패가 발생해도 저장 원문·캐시·버전은 유지됩니다.
+- 집계·편성·프리셋의 버전 검증 `IsPositiveInteger`는 요청의 `expectedVersion`과 같은 `CoreSchemaLogic.IsRequestInteger` 경계를 사용합니다. JSON으로 정확히 표현되는 양의 정수만 허용하고, 비유한 값·비정수·범위 밖의 기존 `dataVersion`은 `SQUAD_DATA_VERSION_INVALID`로 이관을 거절하며 1로 고치거나 원문을 발행하지 않습니다.
 - 원정대 성장 시스템을 확장하더라도 핵심 소대 수는 줄이거나 추가 과금 대상으로 전환하지 않습니다.
 - 과금으로 **예비 대원 슬롯 추가** 구매 가능 (주력 소대 수는 과금으로 증가 불가)
 - 과금으로 확장하더라도 원정대 총 인원은 **최대 30명**을 넘을 수 없습니다. 즉, 정규 소대 인원 3명은 고정이며 예비 대원 슬롯은 최대 27명까지 확장할 수 있습니다.

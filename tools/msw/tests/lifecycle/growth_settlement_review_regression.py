@@ -113,6 +113,200 @@ class GrowthSettlementReviewRegressionTests(unittest.TestCase):
         self.assertIsNone(data["markedOperation"])
         self.assertEqual(1, inventory["creditCalls"])
 
+    def test_regular_member_shape_rejects_equal_length_and_key_count_with_holes(self):
+        self.h.load_class('SquadDataComponent', {'ValidateRegularMemberIds'})
+        self.h.load_class('CoreSchemaLogic', {'IsDenseArray', 'IsFiniteInteger'})
+        self.lua.execute('''
+            _SquadRuleCatalogLogic={EnsureLoaded=function() return true end,
+                GetInteger=function(self,key) assert(key=='REGULAR_MEMBER_MAX');return 3 end}
+            local members={'C1','C2','C3','C4'}
+            members[1000]='owned-C5';members[2]=nil;members[4]=nil
+            local count=0;for _ in pairs(members) do count=count+1 end
+            assert(#members==3 and count==3, 'fixture must reproduce the length/count false positive')
+            assert(not _SquadDataComponent:ValidateRegularMemberIds(members),
+                'sparse member indices were accepted as three complete members')
+            assert(members[1]=='C1' and members[3]=='C3' and members[1000]=='owned-C5')
+            for _,valid in ipairs({{}, {'C1'}, {'C1','C2'}, {'C1','C2','C3'}}) do
+                assert(_SquadDataComponent:ValidateRegularMemberIds(valid))
+            end
+            assert(_SquadDataComponent:ValidateRegularMemberIds(nil))
+            for _,bad in ipairs({{'C1','C1'}, {'C1',''}, {'C1',false}, {'C1','C2','C3','C4'},
+                {['1']='C1'}, {[0]='C1'}, {[1.5]='C1'}, {'C1',unknown='C2'}}) do
+                assert(not _SquadDataComponent:ValidateRegularMemberIds(bad))
+            end
+        ''')
+
+    def test_special_formation_queries_normalize_detached_views_without_cache_writes(self):
+        self.h.load_class('SquadDataComponent', {'Hydrate', 'RestorePayload', 'GetData',
+            'CreateWorkingCopy', 'GetSpecialFormation'})
+        self.h.load_class('SpecialFormationRulesLogic')
+        self.lua.execute('''
+            _SquadRuleCatalogLogic={EnsureLoaded=function() return true end,
+                GetInteger=function(self,key) return key=='LEAGUE_MEMBER_REQUIRED' and 3 or 4 end}
+            local component=_SquadDataComponent
+            for _,legacy in ipairs({
+                {schemaVersion=1,dataVersion=7,ownedUnknown=41,squads={},activeSquadId='squad-01'},
+                {schemaVersion=1,dataVersion=7,ownedUnknown=41,squads={},activeSquadId='squad-01',
+                    specialFormations={schemaVersion=1,CHAMPIONS={schemaVersion=1,version=8,
+                        memberIds={'C1','C2','C3','C4'},ownedUnknown=55}}}
+            }) do
+                component:Hydrate(_HttpService:JSONEncode(legacy))
+                local before=component.PayloadJson
+                local cached=component:GetData()
+                local cachedBefore=_HttpService:JSONEncode(cached)
+                local formation=component:GetSpecialFormation('CHAMPIONS_A')
+                assert(formation and formation.schemaVersion==2 and formation.formationKind=='CHAMPIONS_A')
+                if legacy.specialFormations then
+                    assert(formation.version==8 and formation.memberIds[4]=='C4' and formation.ownedUnknown==55)
+                end
+                assert(component.PayloadJson==before and component:GetData().dataVersion==7)
+                assert(_HttpService:JSONEncode(cached)==cachedBefore,
+                    'formation query changed the authoritative decoded cache')
+                formation.version=999
+                local again=component:GetSpecialFormation('CHAMPIONS_A')
+                assert(again.version~=999)
+                assert(_HttpService:JSONEncode(cached)==cachedBefore)
+            end
+        ''')
+
+    def test_special_schema_preflight_preserves_future_headers_before_any_backfill(self):
+        self.h.load_class('SpecialFormationRulesLogic')
+        self.h.load_class('SquadDataComponent', {'Hydrate', 'RestorePayload', 'CreateWorkingCopy',
+            'MigrateToCurrent', 'SupportMigrateRegularSquads'})
+        self.lua.execute('''
+            _SquadRuleCatalogLogic={EnsureLoaded=function() return true end,
+                GetInteger=function(self,key)
+                    if key=='REGULAR_SQUAD_COUNT' then return 1 end
+                    return key=='SPECIAL_MEMBER_REQUIRED' and 4 or 3 end,
+                NormalizePersistedSquadId=function(self,id) return id end}
+            local policy=_SpecialFormationRulesLogic
+            for _,key in ipairs({'root','RAID','LEAGUE','CHAMPIONS','CHAMPIONS_A','CHAMPIONS_B'}) do
+                local data={schemaVersion=1,dataVersion=7,ownedUnknown=41,activeSquadId='squad-01',
+                    squads={{squadId='squad-01',version=3,memberIds={'C1','C2','C3'}}},
+                    specialFormations={schemaVersion=1,ownedUnknown=55}}
+                if key=='root' then data.specialFormations.schemaVersion=3
+                else data.specialFormations[key]={schemaVersion=3,version=9,ownedUnknown=67,
+                    memberIds=key=='LEAGUE' and {'C1','C2','C3'} or {'C1','C2','C3','C4'}} end
+                local before=_HttpService:JSONEncode(data)
+                local result=policy:EnsureSchema(data)
+                assert(not result.ok and result.code=='SQUAD_SPECIAL_SCHEMA_UNSUPPORTED',
+                    'future formation header was rewritten: '..key)
+                assert(_HttpService:JSONEncode(data)==before and data.dataVersion==7)
+                local component=_SquadDataComponent
+                component:Hydrate(before)
+                local migration=component:MigrateToCurrent()
+                assert(not migration.ok and migration.code=='SQUAD_SPECIAL_SCHEMA_UNSUPPORTED')
+                assert(component.PayloadJson==before, 'failed squad migration published a repaired draft')
+            end
+            for _,version in ipairs({0,1,2}) do
+                local data={schemaVersion=1,dataVersion=7,specialFormations={schemaVersion=version,
+                    CHAMPIONS={schemaVersion=version,version=9,ownedUnknown=67,
+                        memberIds={'C1','C2','C3','C4'}}}}
+                assert(policy:EnsureSchema(data).ok)
+                assert(data.specialFormations.CHAMPIONS==nil)
+                local kept=data.specialFormations.CHAMPIONS_A
+                assert(kept.schemaVersion==2 and kept.version==9 and kept.ownedUnknown==67
+                    and kept.memberIds[4]=='C4')
+                local saved=_HttpService:JSONEncode(data)
+                local loaded=_HttpService:JSONDecode(saved)
+                assert(not policy:EnsureSchema(loaded).changed)
+                assert(loaded.specialFormations.CHAMPIONS_A.version==9
+                    and loaded.specialFormations.CHAMPIONS_A.ownedUnknown==67)
+            end
+            local missing={schemaVersion=1,dataVersion=7}
+            assert(policy:EnsureSchema(missing).ok)
+            assert(not policy:EnsureSchema(missing).changed)
+        ''')
+
+    def test_special_member_validation_and_migration_reject_sparse_shape_without_clearing_records(self):
+        self.h.load_class('SpecialFormationRulesLogic')
+        self.h.load_class('CoreSchemaLogic', {'IsDenseArray', 'IsFiniteInteger'})
+        self.lua.execute('''
+            _SquadRuleCatalogLogic={EnsureLoaded=function() return true end,
+                GetInteger=function(self,key) return key=='LEAGUE_MEMBER_REQUIRED' and 3 or 4 end}
+            local policy=_SpecialFormationRulesLogic
+            local sparse={'C1','C2','C3','C4'}
+            sparse[2]=nil;sparse[6]='C5'
+            assert(#sparse==4)
+            local shape=policy:ValidateMemberIds('RAID',sparse)
+            assert(not shape.ok and shape.code=='FORMATION_MEMBER_COUNT', 'sparse special formation accepted')
+            local data={specialFormations={schemaVersion=2,RAID={schemaVersion=2,version=9,
+                formationKind='RAID',memberIds=sparse,ownedUnknown=41}}}
+            local before=_HttpService:JSONEncode(data)
+            local failed=policy:EnsureSchema(data)
+            assert(not failed.ok and failed.code=='SQUAD_SPECIAL_STATE_INVALID')
+            assert(_HttpService:JSONEncode(data)==before and data.specialFormations.RAID.version==9
+                and data.specialFormations.RAID.memberIds[6]=='C5')
+            for _,alias in ipairs({'raidMemberIds','championsMemberIds'}) do
+                local legacy={[alias]=sparse,ownedUnknown=55}
+                local raw=_HttpService:JSONEncode(legacy)
+                assert(policy:EnsureSchema(legacy).code=='SQUAD_SPECIAL_STATE_INVALID')
+                assert(_HttpService:JSONEncode(legacy)==raw)
+            end
+            assert(policy:ValidateMemberIds('LEAGUE',{'C1','C2','C3'}).ok)
+            assert(policy:ValidateMemberIds('RAID',{'C1','C2','C3','C4'}).ok)
+            assert(policy:ValidateMemberIds('RAID',{'C1','C2','C3','C3'}).code=='CHARACTER_DUPLICATED')
+            assert(policy:ValidateMemberIds('RAID',{'C1','C2','C3',''}).code=='FORMATION_MEMBER_EMPTY')
+        ''')
+
+    def test_failed_squad_post_migration_validation_does_not_publish_draft(self):
+        self.h.load_class('SquadDataComponent', {'Hydrate', 'RestorePayload', 'GetData', 'CreateWorkingCopy',
+            'MigrateToCurrent', 'SupportMigrateRegularSquads', 'SupportMigrateSpecialFormationSources',
+            'InferChampionsSourceSquadId', 'ValidatePayload', 'ValidateData', 'ValidateSpecialFormation',
+            'ValidateRegularMemberIds', 'IsPositiveInteger'})
+        self.h.load_class('SpecialFormationRulesLogic')
+        self.lua.execute('''
+            _SquadRuleCatalogLogic={EnsureLoaded=function() return true end,
+                GetInteger=function(self,key)
+                    if key=='REGULAR_SQUAD_COUNT' then return 1 end
+                    return key=='SPECIAL_MEMBER_REQUIRED' and 4 or 3 end,
+                NormalizePersistedSquadId=function(self,id) return id end}
+            local component=_SquadDataComponent
+            local data={schemaVersion=2,dataVersion=7,activeSquadId='squad-01',ownedUnknown=41,
+                squads={{squadId='squad-01',version=3,memberIds={'C1','C2','C3'}}},
+                dispatchPresets={['PRESET:1']={version=9,lastActionId='retained-action',
+                    memberIds={'C1','C2'},ownedUnknown=55}}}
+            component:Hydrate(_HttpService:JSONEncode(data))
+            local before=component.PayloadJson
+            local cachedBefore=_HttpService:JSONEncode(component:GetData())
+            local result=component:MigrateToCurrent()
+            assert(not result.ok and result.code=='SQUAD_POST_MIGRATION_INVALID')
+            assert(component.PayloadJson==before, 'failed migration published normalized or truncated data')
+            assert(_HttpService:JSONEncode(component:GetData())==cachedBefore)
+            data.dispatchPresets['PRESET:1'].memberIds[3]='C3'
+            component:Hydrate(_HttpService:JSONEncode(data))
+            local migrated=component:MigrateToCurrent()
+            assert(migrated.ok and migrated.changed and component:ValidatePayload())
+            local saved=component.PayloadJson
+            local loaded=component:GetData()
+            assert(loaded.schemaVersion==1 and loaded.dataVersion==8 and loaded.ownedUnknown==41)
+            assert(loaded.dispatchPresets['PRESET:1'].version==9
+                and loaded.dispatchPresets['PRESET:1'].lastActionId=='retained-action'
+                and loaded.dispatchPresets['PRESET:1'].ownedUnknown==55)
+            component:Hydrate(saved)
+            local repeated=component:MigrateToCurrent()
+            assert(repeated.ok and not repeated.changed and component.PayloadJson==saved)
+        ''')
+
+    def test_squad_versions_use_exact_positive_wire_integers_without_repairing_unsafe_saved_values(self):
+        self.h.load_class('SquadDataComponent', {'IsPositiveInteger', 'Hydrate', 'RestorePayload',
+            'CreateWorkingCopy', 'MigrateToCurrent'})
+        self.h.load_class('CoreSchemaLogic', {'IsRequestInteger', 'IsFiniteInteger'})
+        self.lua.execute('''
+            local component=_SquadDataComponent
+            for _,valid in ipairs({1,7,9007199254740991}) do assert(component:IsPositiveInteger(valid)) end
+            for _,bad in ipairs({math.huge,-math.huge,0/0,0,-1,1.5,'1',9007199254740992}) do
+                assert(not component:IsPositiveInteger(bad), 'invalid squad version accepted')
+            end
+            assert(not component:IsPositiveInteger(nil))
+            _SquadRuleCatalogLogic={EnsureLoaded=function() return true end}
+            component:Hydrate('{'..'"schemaVersion":1,"dataVersion":9007199254740992,"ownedUnknown":41}')
+            local before=component.PayloadJson
+            local failed=component:MigrateToCurrent()
+            assert(not failed.ok and failed.code=='SQUAD_DATA_VERSION_INVALID')
+            assert(component.PayloadJson==before)
+        ''')
+
     def test_regular_squad_rejects_sparse_three_member_input(self):
         """SetSquad must not publish a payload that its own validator rejects."""
         self.h.load_class(
