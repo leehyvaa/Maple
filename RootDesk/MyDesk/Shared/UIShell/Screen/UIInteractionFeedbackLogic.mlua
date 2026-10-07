@@ -1,9 +1,7 @@
 @Logic
 script UIInteractionFeedbackLogic extends Logic
 
-	property table Wired = nil
-
-	property table Handlers = nil
+	property table Wired = {}
 
 	property string ObservedScreen = ""
 
@@ -17,8 +15,7 @@ script UIInteractionFeedbackLogic extends Logic
 	method void OnBeginPlay()
 		-- Gives every authored UI button a press pop and a categorized click cue from one place,
 		-- so individual screens stop hand-wiring (or forgetting) the same feedback.
-		self.Wired = {}
-		self.Handlers = {}
+		self:OnEndPlay()
 		self:ScanPath("/ui")
 		log("DE-UI INTERACTION_FEEDBACK_READY buttons=" .. tostring(self.WiredCount))
 	end
@@ -71,38 +68,36 @@ script UIInteractionFeedbackLogic extends Logic
 	method boolean Wire(Entity entity)
 		-- Skips decorative full-screen catchers and widgets that already own their feedback.
 		if not isvalid(entity) then return false end
-		local key = tostring(entity.Id)
-		if self.Wired[key] ~= nil then return false end
-		self.Wired[key] = true
+		if self.Wired[entity] ~= nil then return false end
 		local kind = self:Classify(entity)
+		local entry = { kind = kind }
+		self.Wired[entity] = entry
 		if kind == "NONE" then return false end
-		local pressed = entity:ConnectEvent(ButtonPressedEvent, function()
+		entry.pressed = entity:ConnectEvent(ButtonPressedEvent, function()
+			if self.Wired[entity] ~= entry then return end
 			if isvalid(entity) and not _UIMotionLogic:IsPlaying(entity) then _UIMotionLogic:Play(entity, "PRESS") end
 		end)
-		local clicked = entity:ConnectEvent(ButtonClickEvent, function()
+		entry.clicked = entity:ConnectEvent(ButtonClickEvent, function()
+			if self.Wired[entity] ~= entry then return end
 			_AudioCueLogic:Play(kind)
 		end)
-		table.insert(self.Handlers, { entity = entity, pressed = pressed, clicked = clicked })
 		self.WiredCount += 1
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Unwire(Entity entity)
-		-- Release the shared button subscriptions when the dynamic input observer unbinds it.
+		-- Release one owned record without rereading a deleted entity or searching every subscription.
 		if entity == nil then return end
-		local key = tostring(entity.Id)
-		for index = #(self.Handlers or {}), 1, -1 do
-			local entry = self.Handlers[index]
-			if entry.entity == entity then
-				if isvalid(entity) then
-					entity:DisconnectEvent(ButtonPressedEvent, entry.pressed)
-					entity:DisconnectEvent(ButtonClickEvent, entry.clicked)
-				end
-				table.remove(self.Handlers, index)
-			end
+		local entry = self.Wired[entity]
+		if entry == nil then return end
+		self.Wired[entity] = nil
+		if entry.kind == "NONE" then return end
+		self.WiredCount -= 1
+		if isvalid(entity) then
+			entity:DisconnectEvent(ButtonPressedEvent, entry.pressed)
+			entity:DisconnectEvent(ButtonClickEvent, entry.clicked)
 		end
-		if self.Wired ~= nil then self.Wired[key] = nil end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -204,14 +199,14 @@ script UIInteractionFeedbackLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every button subscription at world-session shutdown.
-		for _, entry in ipairs(self.Handlers or {}) do
-			if isvalid(entry.entity) then
-				entry.entity:DisconnectEvent(ButtonPressedEvent, entry.pressed)
-				entry.entity:DisconnectEvent(ButtonClickEvent, entry.clicked)
-			end
+		for entity, _ in pairs(self.Wired or {}) do
+			self:Unwire(entity)
 		end
-		self.Handlers = nil
-		self.Wired = nil
+		self.Wired = {}
+		self.WiredCount = 0
+		self.ObservedScreen = ""
+		self.RescanCountdown = 0
+		self.SecondPass = false
 	end
 
 end

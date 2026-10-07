@@ -47,24 +47,41 @@ script UIStyleCheckBox extends UICompoundButton
 
 	@ExecSpace("ClientOnly")
 	method void AnimateCheckBox(boolean isOn)
-		---@type Tweener
-		local tweener = self.Tweener
-		if isvalid(tweener) and tweener.IsPlaying then
-			tweener:Complete()
-		end
+		-- One owned curve drives either direction; replacement cannot inherit old callbacks.
+		self:StopCheckBoxTween()
 		
 		local duration = self.AnimationDuration
-		if isOn then
-			tweener = _TweenLogic:MakeTween(0, 1, duration, EaseType.Linear, self.CheckBoxTweenFunc)
-		else
-			tweener = _TweenLogic:MakeTween(1, 0, duration, EaseType.Linear, self.CheckBoxTweenFunc)
-		end
-		
-		tweener:SetOnEndCallback(self.CheckBoxTweenCallback)
+		local fromValue = isOn and 0 or 1
+		local toValue = isOn and 1 or 0
+		local tweener = nil
+		tweener = _TweenLogic:MakeTween(fromValue, toValue, duration, EaseType.Linear, function(value)
+			if self.Tweener == tweener then self:CheckBoxTweenFunc(value) end
+		end)
+
+		tweener:SetOnEndCallback(function()
+			if self.Tweener == tweener then self:CheckBoxTweenCallback() end
+		end)
 		tweener.AutoDestroy = true
-		tweener:Play()
-		
 		self.Tweener = tweener
+		tweener:Play()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopCheckBoxTween()
+		-- Replacement, immediate selection and teardown detach before native stop/destroy callbacks.
+		local tweener = self.Tweener
+		self.Tweener = nil
+		if isvalid(tweener) then
+			tweener:Stop()
+			tweener:Destroy()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release the visual driver before inherited event/group cleanup.
+		self:StopCheckBoxTween()
+		__base:OnEndPlay()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -168,11 +185,8 @@ script UIStyleCheckBox extends UICompoundButton
 
 	@ExecSpace("ClientOnly")
 	method void SetCheckBox(boolean isOn)
-		---@type Tweener
-		local tweener = self.Tweener
-		if isvalid(tweener) then
-			tweener:Complete()
-		end
+		-- Immediate selection owns the final frame after canceling the animated selection.
+		self:StopCheckBoxTween()
 		
 		if isOn then
 			self:CheckBoxTweenFunc(1)

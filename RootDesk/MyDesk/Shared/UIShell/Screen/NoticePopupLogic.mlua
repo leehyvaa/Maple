@@ -56,12 +56,7 @@ script NoticePopupLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Owns the hidden shared PopupGroup and FIFO notice queue from an always-running shell Logic.
-		self.NoticeQueue = {}
-		self.CurrentNotice = nil
-		self.IsShowing = false
-		self.IsTransitioning = false
-		self.TransitionTimerId = 0
-		self.SessionGeneration = 1
+		self:OnEndPlay()
 		self:Initialize()
 		log("DE-UI NOTICE_POPUP_READY")
 	end
@@ -347,18 +342,30 @@ script NoticePopupLogic extends Logic
 		local completedNotice = self.CurrentNotice
 		local capturedGeneration = self.SessionGeneration
 		if self.TransitionTimerId > 0 then _TimerService:ClearTimer(self.TransitionTimerId) end
-		self.TransitionTimerId = _TimerService:SetTimerOnce(function()
-			self.TransitionTimerId = 0
+		local completion = { notice = completedNotice, generation = capturedGeneration, outcome = outcome }
+		self._T.completion = completion
+		local timerId = _TimerService:SetTimerOnce(function()
 			self:FinishCurrentAndAdvance(outcome, completedNotice, capturedGeneration)
 		end, self.TransitionGapSeconds)
+		if self._T.completion == completion then
+			self.TransitionTimerId = timerId
+			if timerId == 0 then self:FinishCurrentAndAdvance(outcome, completedNotice, capturedGeneration) end
+		elseif timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void FinishCurrentAndAdvance(string outcome, table completedNotice, integer capturedGeneration)
-		-- Executes completed notice callback safely under pcall and advances FIFO queue.
-		if capturedGeneration ~= self.SessionGeneration then return end
+		-- Consumes only the pending completion before its callback can enqueue or reset the FIFO queue.
+		local completion = self._T.completion
+		if completion == nil or completion.notice ~= completedNotice or completion.generation ~= capturedGeneration
+			or completion.outcome ~= outcome or capturedGeneration ~= self.SessionGeneration then return end
+		self._T.completion = nil
+		self.TransitionTimerId = 0
 		if completedNotice ~= nil then
-			local callback = (outcome == "CONFIRM") and completedNotice.onConfirm or completedNotice.onCancel
+			local callback = completedNotice.onCancel
+			if outcome == "CONFIRM" then callback = completedNotice.onConfirm end
 			if callback ~= nil then
 				local ok, err = pcall(callback)
 				if not ok then
@@ -415,10 +422,10 @@ script NoticePopupLogic extends Logic
 	method void ResetSession(string nextAction)
 		-- Filters queue and active notice upon session change according to DROP / KEEP_ONCE policies.
 		self.SessionGeneration = (self.SessionGeneration or 0) + 1
-		if self.TransitionTimerId > 0 then
-			_TimerService:ClearTimer(self.TransitionTimerId)
-			self.TransitionTimerId = 0
-		end
+		self._T.completion = nil
+		local timerId = self.TransitionTimerId
+		self.TransitionTimerId = 0
+		if timerId > 0 then _TimerService:ClearTimer(timerId) end
 		self.IsTransitioning = false
 
 		local filterResult = _NoticeQueuePolicyLogic:FilterOnSessionReset(self.NoticeQueue, nextAction)
@@ -455,7 +462,16 @@ script NoticePopupLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Release the receipt button together with the shared popup handlers.
+		-- Invalidates completion ownership before releasing timers, inputs and the shared popup display.
+		self.SessionGeneration = (self.SessionGeneration or 0) + 1
+		self._T.completion = nil
+		local timerId = self.TransitionTimerId
+		self.TransitionTimerId = 0
+		self.NoticeQueue = {}
+		self.CurrentNotice = nil
+		self.IsShowing = false
+		self.IsTransitioning = false
+		if timerId > 0 then _TimerService:ClearTimer(timerId) end
 		if isvalid(self._T.receiptButton) and self._T.receiptConnection ~= nil then
 			self._T.receiptButton:DisconnectEvent(ButtonClickEvent, self._T.receiptConnection)
 		end
@@ -464,10 +480,6 @@ script NoticePopupLogic extends Logic
 			self._T.levelUpButton:DisconnectEvent(ButtonClickEvent, self._T.levelUpConnection)
 		end
 		self._T.levelUpButton = nil self._T.levelUpConnection = nil
-		if self.TransitionTimerId > 0 then
-			_TimerService:ClearTimer(self.TransitionTimerId)
-			self.TransitionTimerId = 0
-		end
 		if isvalid(self.OkEntity) and self.OkHandler ~= nil then
 			self.OkEntity:DisconnectEvent(ButtonClickEvent, self.OkHandler)
 		end
@@ -476,10 +488,7 @@ script NoticePopupLogic extends Logic
 		end
 		self.OkHandler = nil
 		self.CancelHandler = nil
-		self.NoticeQueue = {}
-		self.CurrentNotice = nil
-		self.IsShowing = false
-		self.IsTransitioning = false
+		self:HideRoot()
 	end
 
 end

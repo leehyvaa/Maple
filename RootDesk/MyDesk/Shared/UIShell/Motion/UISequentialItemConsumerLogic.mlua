@@ -115,104 +115,73 @@ script UISequentialItemConsumerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SlideOut(Entity entity, number distanceX, number durationSeconds, any onCompleted)
-		if not isvalid(entity) or entity.UITransformComponent == nil then
-			if type(onCompleted) == "function" then onCompleted() end
-			return
-		end
-		if _ClientDisplaySettingsLogic:IsReducedMotion() then
-			entity.Enable = false
-			if type(onCompleted) == "function" then onCompleted() end
-			return
-		end
-
-		self.SlideTimers = self.SlideTimers or {}
-		local transform = entity.UITransformComponent
-		local startPos = transform.anchoredPosition
-		local targetX = startPos.x + (distanceX or 750)
-		local duration = math.max(0.05, durationSeconds or 0.35)
-		local elapsed = 0
-		local interval = 0.016
-		local timerId = 0
-		local entityKey = tostring(entity.Id)
-
-		if self.SlideTimers[entityKey] ~= nil then
-			_TimerService:ClearTimer(self.SlideTimers[entityKey])
-			self.SlideTimers[entityKey] = nil
-		end
-
-		timerId = _TimerService:SetTimerRepeat(function()
-			if not isvalid(entity) or entity.UITransformComponent == nil then
-				_TimerService:ClearTimer(timerId)
-				self.SlideTimers[entityKey] = nil
-				if type(onCompleted) == "function" then onCompleted() end
-				return
-			end
-			elapsed = elapsed + interval
-			local t = math.min(1.0, elapsed / duration)
-			-- Quadratic ease-in: pulls out like sliding a Jenga block
-			local ease = t * t
-			local currentX = startPos.x + (targetX - startPos.x) * ease
-			transform.anchoredPosition = Vector2(currentX, startPos.y)
-
-			if t >= 1.0 then
-				_TimerService:ClearTimer(timerId)
-				self.SlideTimers[entityKey] = nil
-				entity.Enable = false
-				transform.anchoredPosition = startPos
-				if type(onCompleted) == "function" then onCompleted() end
-			end
-		end, interval)
-
-		self.SlideTimers[entityKey] = timerId
+		-- Horizontal removal hides the row and restores its reusable starting position.
+		self:BeginSlide(entity, Vector2(distanceX or 750, 0), durationSeconds or 0.35, true, onCompleted)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SlideUp(Entity entity, number distanceY, number durationSeconds, any onCompleted)
+		-- Vertical compaction retains the final row position instead of hiding it.
+		self:BeginSlide(entity, Vector2(0, distanceY or 76), durationSeconds or 0.25, false, onCompleted)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginSlide(Entity entity, Vector2 offset, number durationSeconds, boolean hideAfter, any onCompleted)
+		-- One driver owns replacement, timing and completion for both row movement policies.
 		if not isvalid(entity) or entity.UITransformComponent == nil then
 			if type(onCompleted) == "function" then onCompleted() end
 			return
 		end
-		if _ClientDisplaySettingsLogic:IsReducedMotion() then
-			if type(onCompleted) == "function" then onCompleted() end
-			return
-		end
-
 		self.SlideTimers = self.SlideTimers or {}
-		local transform = entity.UITransformComponent
-		local startPos = transform.anchoredPosition
-		local targetY = startPos.y + (distanceY or 76)
-		local duration = math.max(0.05, durationSeconds or 0.25)
-		local elapsed = 0
-		local interval = 0.016
-		local timerId = 0
-		local entityKey = tostring(entity.Id) .. "_up"
-
+		local entityKey = tostring(entity.Id) .. (hideAfter and "" or "_up")
 		if self.SlideTimers[entityKey] ~= nil then
 			_TimerService:ClearTimer(self.SlideTimers[entityKey])
 			self.SlideTimers[entityKey] = nil
 		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			if hideAfter then entity.Enable = false end
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
 
+		local transform = entity.UITransformComponent
+		local startPos = transform.anchoredPosition
+		local endPos = Vector2(startPos.x + offset.x, startPos.y + offset.y)
+		local duration = math.max(0.05, durationSeconds)
+		local elapsed = 0
+		local interval = 0.016
+		local timerId = 0
+		local function Finish()
+			-- Detach before the callback; it may start the next slide on this same row.
+			if timerId > 0 then _TimerService:ClearTimer(timerId) end
+			self.SlideTimers[entityKey] = nil
+			if isvalid(entity) and entity.UITransformComponent ~= nil then
+				entity.UITransformComponent.anchoredPosition = hideAfter and startPos or endPos
+				if hideAfter then entity.Enable = false end
+			end
+			if type(onCompleted) == "function" then onCompleted() end
+		end
 		timerId = _TimerService:SetTimerRepeat(function()
-			if not isvalid(entity) or entity.UITransformComponent == nil then
+			if self.SlideTimers[entityKey] ~= timerId then
 				_TimerService:ClearTimer(timerId)
-				self.SlideTimers[entityKey] = nil
-				if type(onCompleted) == "function" then onCompleted() end
+				return
+			end
+			if not isvalid(entity) or entity.UITransformComponent == nil then
+				Finish()
 				return
 			end
 			elapsed = elapsed + interval
 			local t = math.min(1.0, elapsed / duration)
-			local ease = t * (2 - t)
-			local currentY = startPos.y + (targetY - startPos.y) * ease
-			transform.anchoredPosition = Vector2(startPos.x, currentY)
+			local ease = hideAfter and t * t or t * (2 - t)
+			transform.anchoredPosition = Vector2(startPos.x + offset.x * ease, startPos.y + offset.y * ease)
 
 			if t >= 1.0 then
-				_TimerService:ClearTimer(timerId)
-				self.SlideTimers[entityKey] = nil
-				if type(onCompleted) == "function" then onCompleted() end
+				Finish()
 			end
 		end, interval)
 
 		self.SlideTimers[entityKey] = timerId
+		if timerId <= 0 then Finish() end
 	end
 
 	@ExecSpace("ClientOnly")

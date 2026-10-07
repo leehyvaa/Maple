@@ -20,7 +20,8 @@ script UICompoundButtonGroup extends Component
 
 	@ExecSpace("ClientOnly")
 	method void RegisterButton(UICompoundButton button)
-		if button == nil then
+		-- Moves a valid button into this group's membership before recording its selection.
+		if not isvalid(button) then
 			return
 		end
 		
@@ -43,23 +44,19 @@ script UICompoundButtonGroup extends Component
 
 	@ExecSpace("ClientOnly")
 	method void UnregisterButton(UICompoundButton button)
+		-- Removes this group's records even after deletion; another group's binding is never ours to clear.
 		if button == nil then
 			return
 		end
 		
 		local index = self:GetButtonIndex(button)
-		if index == 0 then
-			button.ButtonGroup = nil
-			return
-		end
-		
 		if index > 0 then
 			table.remove(self.Buttons, index)
 		end
 		
 		self:RemoveFromActiveButtons(button)
 		
-		button.ButtonGroup = nil
+		if isvalid(button) and button.ButtonGroup == self then button.ButtonGroup = nil end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -242,7 +239,8 @@ script UICompoundButtonGroup extends Component
 
 	@ExecSpace("ClientOnly")
 	method boolean OnButtonChanged(UICompoundButton button, boolean oldState, boolean newState, boolean sendCallback, boolean ignoreGroupRule)
-		if button == nil then
+		-- Selection transitions belong only to live members still bound to this group.
+		if not isvalid(button) or button.ButtonGroup ~= self or not self:ContainsButton(button) then
 			return false
 		end
 		

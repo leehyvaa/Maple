@@ -31,6 +31,28 @@ script UIPagination extends Component
 	@HideFromInspector
 	property boolean IsInitialized = false
 
+	@HideFromInspector
+	property table NavigationBindings = nil
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseNavigationBindings()
+		-- Disconnect this pagination instance's arrows without touching a template's subscriptions.
+		local bindings = self.NavigationBindings
+		self.NavigationBindings = nil
+		for _, binding in ipairs(bindings or {}) do
+			if binding.owner == self.Entity and isvalid(binding.entity) then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.eventHandler)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release arrow handlers and allow the retained pagination to bind again next session.
+		self:ReleaseNavigationBindings()
+		self.IsInitialized = false
+	end
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self:Init()
@@ -68,46 +90,32 @@ script UIPagination extends Component
 
 	@ExecSpace("ClientOnly")
 	method void InitBasicButtons()
+		-- Reinitialization replaces the first/last/previous/next handlers rather than accumulating them.
+		self:ReleaseNavigationBindings()
+		local bindings = {}
+		self.NavigationBindings = bindings
 		local entity = self.Entity
-		
-		local first = self.First
-		if first == nil then
-			first = entity:GetChildByName("First")
-			self.First = first
+		local function ResolveButton(cached, name)
+			if isvalid(cached) and cached.Parent == entity then return cached end
+			return entity:GetChildByName(name)
 		end
-		
-		if first ~= nil then
-			first:ConnectEvent(ButtonClickEvent, self.OnFirstClick)
-		end
-		
-		local last = self.Last
-		if last == nil then
-			last = entity:GetChildByName("Last")
-			self.Last = last
-		end
-		
-		if last ~= nil then
-			last:ConnectEvent(ButtonClickEvent, self.OnLastClick)
-		end
-		
-		local prev = self.Prev
-		if prev == nil then
-			prev = entity:GetChildByName("Prev")
-			self.Prev = prev
-		end
-		
-		if prev ~= nil then
-			prev:ConnectEvent(ButtonClickEvent, self.OnPrevClick)
-		end
-		
-		local next = self.Next
-		if next == nil then
-			next = entity:GetChildByName("Next")
-			self.Next = next
-		end
-		
-		if next ~= nil then
-			next:ConnectEvent(ButtonClickEvent, self.OnNextClick)
+		self.First = ResolveButton(self.First, "First")
+		self.Last = ResolveButton(self.Last, "Last")
+		self.Prev = ResolveButton(self.Prev, "Prev")
+		self.Next = ResolveButton(self.Next, "Next")
+		local buttons = {
+			{ entity = self.First, onClick = function() self:OnFirstClick() end },
+			{ entity = self.Last, onClick = function() self:OnLastClick() end },
+			{ entity = self.Prev, onClick = function() self:OnPrevClick() end },
+			{ entity = self.Next, onClick = function() self:OnNextClick() end }
+		}
+		for _, button in ipairs(buttons) do
+			if isvalid(button.entity) then
+				local eventHandler = button.entity:ConnectEvent(ButtonClickEvent, function()
+					if self.NavigationBindings == bindings then button.onClick() end
+				end)
+				table.insert(bindings, { owner = entity, entity = button.entity, eventHandler = eventHandler })
+			end
 		end
 	end
 

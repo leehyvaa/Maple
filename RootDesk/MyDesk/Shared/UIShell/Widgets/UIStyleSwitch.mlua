@@ -58,24 +58,57 @@ script UIStyleSwitch extends UICompoundButton
 
 	@ExecSpace("ClientOnly")
 	method void AnimateSwitchHandle(boolean isOn)
-		---@type Tweener
-		local tweener = self.HandleTweener
-		if isvalid(tweener) and tweener.IsPlaying then
-			tweener:Complete()
+		-- Handle motion shares the curve lifecycle while retaining its independent owner slot.
+		self:PlaySwitchTween(true, isOn)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySwitchTween(boolean isHandle, boolean isOn)
+		-- Each channel owns one curve; all directions use the same creation and completion procedure.
+		self:StopSwitchTween(isHandle)
+		local fromValue = isOn and 0 or 1
+		local toValue = isOn and 1 or 0
+		local tweener = nil
+		local function OwnsCurve()
+			if isHandle then return self.HandleTweener == tweener end
+			return self.TrackTweener == tweener
 		end
-		
-		local duration = self.AnimationDuration
-		if isOn then
-			tweener = _TweenLogic:MakeTween(0, 1, duration, EaseType.Linear, self.SwitchHandleTweenFunc)
-		else
-			tweener = _TweenLogic:MakeTween(1, 0, duration, EaseType.Linear, self.SwitchHandleTweenFunc)
-		end
-		
-		tweener:SetOnEndCallback(self.SwitchHandleTweenCallback)
+		tweener = _TweenLogic:MakeTween(fromValue, toValue, self.AnimationDuration, EaseType.Linear, function(value)
+			if not OwnsCurve() then return end
+			if isHandle then self:SwitchHandleTweenFunc(value) else self:SwitchTrackTweenFunc(value) end
+		end)
+		tweener:SetOnEndCallback(function()
+			if not OwnsCurve() then return end
+			if isHandle then self:SwitchHandleTweenCallback() else self:SwitchTrackTweenCallback() end
+		end)
 		tweener.AutoDestroy = true
+		if isHandle then self.HandleTweener = tweener else self.TrackTweener = tweener end
 		tweener:Play()
-		
-		self.HandleTweener = tweener
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopSwitchTween(boolean isHandle)
+		-- Detach only this channel before native callbacks; the other channel continues independently.
+		local tweener = nil
+		if isHandle then
+			tweener = self.HandleTweener
+			self.HandleTweener = nil
+		else
+			tweener = self.TrackTweener
+			self.TrackTweener = nil
+		end
+		if isvalid(tweener) then
+			tweener:Stop()
+			tweener:Destroy()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release both visual channels before inherited event/group cleanup.
+		self:StopSwitchTween(true)
+		self:StopSwitchTween(false)
+		__base:OnEndPlay()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -126,11 +159,8 @@ script UIStyleSwitch extends UICompoundButton
 
 	@ExecSpace("ClientOnly")
 	method void SetSwitchHandle(boolean isOn)
-		---@type Tweener
-		local tweener = self.HandleTweener
-		if isvalid(tweener) then
-			tweener:Complete()
-		end
+		-- Immediate handle position/color owns its final frame after cancellation.
+		self:StopSwitchTween(true)
 		
 		local t = isOn and 1 or 0
 		self:SwitchHandleTweenFunc(t)
@@ -138,23 +168,8 @@ script UIStyleSwitch extends UICompoundButton
 
 	@ExecSpace("ClientOnly")
 	method void AnimateSwitchTrack(boolean isOn)
-		---@type Tweener
-		local tweener = self.TrackTweener
-		if isvalid(tweener) and tweener.IsPlaying then
-			tweener:Complete()
-		end
-		
-		if isOn then
-			tweener = _TweenLogic:MakeTween(0, 1, self.AnimationDuration, EaseType.Linear, self.SwitchTrackTweenFunc)
-		else
-			tweener = _TweenLogic:MakeTween(1, 0, self.AnimationDuration, EaseType.Linear, self.SwitchTrackTweenFunc)
-		end
-		
-		tweener:SetOnEndCallback(self.SwitchTrackTweenCallback)
-		tweener.AutoDestroy = true
-		tweener:Play()
-		
-		self.TrackTweener = tweener
+		-- Track color shares the curve lifecycle while retaining its independent owner slot.
+		self:PlaySwitchTween(false, isOn)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -190,11 +205,8 @@ script UIStyleSwitch extends UICompoundButton
 
 	@ExecSpace("ClientOnly")
 	method void SetSwitchTrack(boolean isOn)
-		---@type Tweener
-		local tweener = self.TrackTweener
-		if isvalid(tweener) then
-			tweener:Complete();
-		end
+		-- Immediate track color owns its final frame after cancellation.
+		self:StopSwitchTween(false)
 		
 		local t = isOn and 1 or 0
 		self:SwitchTrackTweenFunc(t)

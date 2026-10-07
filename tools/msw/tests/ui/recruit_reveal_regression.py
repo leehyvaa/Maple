@@ -28,6 +28,7 @@ STUBS = r'''
             CanvasGroupComponent={GroupAlpha=1},TextGUIRendererComponent={Text=''},
             UIBasicParticleComponent={plays=0}}
         e.UIBasicParticleComponent.Play=function(self) self.plays=self.plays+1 end
+        e.UIBasicParticleComponent.Stop=function(self) self.stops=(self.stops or 0)+1 end
         e.Children={ToTable=function() local list={} for _,c in ipairs(e.order) do if not c.destroyed then table.insert(list,c) end end return list end}
         function e:AddChild(child) self.children[child.Name]=child; table.insert(self.order,child); child.Parent=self; return child end
         function e:GetChildByName(n)

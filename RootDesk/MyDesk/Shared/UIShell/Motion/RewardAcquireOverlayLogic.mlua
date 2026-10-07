@@ -29,16 +29,19 @@ script RewardAcquireOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Starts hidden; the dim layer is the single tap target that skips or closes the overlay.
+		self:ReleaseConnections()
+		self:ReleasePresentation()
 		self.Queue = {}
-		self.Active = nil
-		self.Connections = {}
 		self.View = { screenRoot = self.ScreenRoot, dim = self.Dim, screenFlash = self.ScreenFlash, burst = self.Burst,
 			band = self.Band, flash = self.Flash, ribbon = self.Ribbon, items = self.Items, template = self.Template,
 			particle = self.Particle, hint = self.HintText ~= nil and self.HintText.Entity.Parent or nil }
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if isvalid(self.Template) then self.Template.Enable = false end
 		if isvalid(self.Dim) then
-			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function() self:OnDimClicked() end)
+			local connections = self.Connections
+			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function()
+				if self.Connections == connections then self:OnDimClicked() end
+			end)
 			table.insert(self.Connections, { entity = self.Dim, connection = connection })
 		end
 		log("DE-REWARD-FX READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.Template) and isvalid(self.Items)))
@@ -168,12 +171,23 @@ script RewardAcquireOverlayLogic extends Logic
 	method void Finish()
 		-- Releases the clones; the next queued overlay starts on a later frame.
 		local serial = self.Active ~= nil and self.Active.serial or 0
-		_RewardAcquireCardPresenterLogic:ClearCards(self.View)
-		self.Active = nil
-		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		self:ReleasePresentation()
 		if not Environment:IsPublishedPlay() then
 			log("DE-REWARD-FX CLOSED serial=" .. tostring(serial) .. " queued=" .. tostring(#(self.Queue or {})))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePresentation()
+		-- Returns active display ownership before stopping its bound effects and destroying cards; keeps the queue.
+		self.Active = nil
+		local view = self.View
+		if view == nil then return end
+		if isvalid(view.screenRoot) then view.screenRoot.Enable = false end
+		if isvalid(view.particle) and isvalid(view.particle.UIBasicParticleComponent) then
+			view.particle.UIBasicParticleComponent:Stop()
+		end
+		_RewardAcquireCardPresenterLogic:ClearCards(view)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -187,14 +201,21 @@ script RewardAcquireOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases the dim connection and any live cards.
-		for _, entry in ipairs(self.Connections or {}) do
+	method void ReleaseConnections()
+		-- Detaches this lifetime's input ledger before disconnecting its senders.
+		local connections = self.Connections
+		self.Connections = {}
+		for _, entry in ipairs(connections or {}) do
 			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
 		end
-		self.Connections = {}
-		_RewardAcquireCardPresenterLogic:ClearCards(self.View)
-		self.Active = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the dim connection and any live cards.
+		self:ReleaseConnections()
+		self:ReleasePresentation()
+		self.View = nil
 		self.Queue = {}
 	end
 end

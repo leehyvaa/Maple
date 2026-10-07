@@ -1,9 +1,13 @@
 @Logic
 script UIPopupDimLayoutLogic extends Logic
  property table Paths = nil
+ property table Targets = nil
  property number Elapsed = 0
  @ExecSpace("ClientOnly")
  method void OnBeginPlay()
+  -- One bounded path cache belongs to this client lifetime; missing/deleted targets retry on a later poll.
+  self.Targets = {}
+  self.Elapsed = 0
   self.Paths = {
    "/ui/AutoExplorationUI/ScreenRoot/Dim",
    "/ui/CharacterDetailUI/ScreenRoot/AppearanceConfirm/Dim",
@@ -49,11 +53,18 @@ script UIPopupDimLayoutLogic extends Logic
  end
  @ExecSpace("ClientOnly")
  method void OnUpdate(number delta)
+  -- Inspect active Dim geometry while retaining valid targets, including hidden ones, between polls.
+  if self.Paths == nil then return end
   self.Elapsed += delta
-  if self.Elapsed < 0.1 or self.Paths == nil then return end
+  if self.Elapsed < 0.1 then return end
   self.Elapsed = 0
+  local targets = self.Targets
   for _, path in ipairs(self.Paths) do
-   local entity = _EntityService:GetEntityByPath(path)
+   local entity = targets[path]
+   if not isvalid(entity) then
+    entity = _EntityService:GetEntityByPath(path)
+    targets[path] = entity
+   end
    if isvalid(entity) and entity.EnabledInHierarchy then
     local t = entity.UITransformComponent
     if t.AlignmentOption ~= AlignmentType.Center or t.AnchorsMin.x ~= 0.5 or t.AnchorsMin.y ~= 0.5
@@ -68,5 +79,12 @@ script UIPopupDimLayoutLogic extends Logic
     end
    end
   end
+ end
+ @ExecSpace("ClientOnly")
+ method void OnEndPlay()
+  -- Drop cached client entities and stop polling until the next explicit initialization.
+  self.Paths = nil
+  self.Targets = nil
+  self.Elapsed = 0
  end
 end

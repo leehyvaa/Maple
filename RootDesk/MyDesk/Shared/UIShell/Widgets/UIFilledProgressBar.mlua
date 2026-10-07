@@ -7,11 +7,12 @@ script UIFilledProgressBar extends UIProgressBar
 	@ExecSpace("ClientOnly")
 	method void StopAnimation()
 		-- Stop the old curve before replacing it or moving this gauge to another layout.
-		if isvalid(self.Tweener) then
-			self.Tweener:Stop()
-			self.Tweener:Destroy()
-		end
+		local tweener = self.Tweener
 		self.Tweener = nil
+		if isvalid(tweener) then
+			tweener:Stop()
+			tweener:Destroy()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -57,13 +58,10 @@ script UIFilledProgressBar extends UIProgressBar
 
 	@ExecSpace("ClientOnly")
 	method boolean PlayTweener()
+		-- Replacement and teardown share one release path; completion belongs to its captured curve.
+		self:StopAnimation()
 		---@type Tweener
-		local tweener = self.Tweener
-		if isvalid(tweener) and tweener.IsPlaying then
-			tweener:Stop()
-			tweener:Destroy()
-			self.Tweener = nil
-		end
+		local tweener = nil
 		
 		local imgValue = self.Img_Value
 		local imgBackValue = self.Img_BackValue
@@ -76,20 +74,22 @@ script UIFilledProgressBar extends UIProgressBar
 		local curValue = self:ReadImageRatio(imgValue)
 		local curBackValue = self:ReadImageRatio(imgBackValue)
 		local nextValue = self:GetPercentValue()
-
-		if nextValue <= curValue then
+		local decreasing = nextValue <= curValue
+		if decreasing then
 			self:WriteImageRatio(imgValue, nextValue)
-			tweener = _TweenLogic:MakeTween(curBackValue, nextValue, duration, EaseType.Linear, self.TweenBackValueFunc)
 		else
 			self:WriteImageRatio(imgBackValue, nextValue)
-			tweener = _TweenLogic:MakeTween(curValue, nextValue, duration, EaseType.Linear, self.TweenValueFunc)
 		end
-		
-		tweener:SetOnEndCallback(self.TweenCallback)
+		tweener = _TweenLogic:MakeTween(decreasing and curBackValue or curValue, nextValue, duration, EaseType.Linear, function(value)
+			if not isvalid(self) or self.Tweener ~= tweener then return end
+			if decreasing then self:TweenBackValueFunc(value) else self:TweenValueFunc(value) end
+		end)
+		tweener:SetOnEndCallback(function()
+			if isvalid(self) and self.Tweener == tweener then self:TweenCallback() end
+		end)
 		tweener.AutoDestroy = true
-		tweener:Play()
-		
 		self.Tweener = tweener
+		tweener:Play()
 		
 		return true
 	end

@@ -40,20 +40,19 @@ script UICenteredPagination extends UIPagination
 
 	@ExecSpace("ClientOnly")
 	method integer GetOuterPagesToShow()
-		-- If ellipsis is not enabled, OuterPagesToShow is 0
+		-- Fixed ends share the visible budget and always leave room for the current page.
 		if not self.UseEllipsis then
 			return 0
 		end
 		
-		return self.OuterPagesToShow
+		local visibleCount = math.min(self.TotalPages, self.TotalPagesToShow)
+		return math.max(0, math.min(self.OuterPagesToShow, math.floor((visibleCount - 1) / 2)))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdatePageNumberButtons()
 		local currentPage = self.CurrentPage
 		local totalPages = self.TotalPages
-		local totalPagesToShow = self.TotalPagesToShow
-		local outerPagesToShow = self:GetOuterPagesToShow()
 		
 		if currentPage < 1 or totalPages < 1 then
 			log_warning("UpdatePageNumberButtons: currentPage or totalPages is less than 1")
@@ -138,59 +137,31 @@ script UICenteredPagination extends UIPagination
 
 	@ExecSpace("ClientOnly")
 	method table CalculatePagesToShow()
-		local curPage = self.CurrentPage
+		-- Builds one bounded, ascending window; fixed ends and the middle cannot overlap.
 		local totalPages = self.TotalPages
-		local totalPagesToShow = self.TotalPagesToShow
+		local visibleCount = math.min(totalPages, self.TotalPagesToShow)
 		local outerPagesToShow = self:GetOuterPagesToShow()
-
-		local list = {}
-		
-		-- 1. If total pages are less than pages to show, return all pages in the list
-		if totalPages <= totalPagesToShow then
-		    for i = 1, totalPages do
-		        table.insert(list, i)
-		    end
-		    return list
-		end
-		
-		local innerPagesToShow = totalPagesToShow - (outerPagesToShow * 2)
-		
-		-- 2. Add left fixed pages
-		for i = 1, outerPagesToShow do
-		    table.insert(list, i)
-		end
-		
-		-- 3. Calculate and add center pages
+		local innerPagesToShow = visibleCount - outerPagesToShow * 2
 		local innerLeftPages = math.floor(innerPagesToShow / 2)
-		local middleStartPage = curPage - innerLeftPages
-		
-		-- Adjust start page (minimum value)
-		-- If center start page overlaps with left fixed page area, start from the next page
-		if middleStartPage <= outerPagesToShow then
-		    middleStartPage = outerPagesToShow + 1
-		end
-		
-		-- Adjust start page (maximum value)
-		-- If center pages encroach on right fixed page area, move start page backward
 		local maxMiddleStartPage = totalPages - outerPagesToShow - innerPagesToShow + 1
-		if middleStartPage > maxMiddleStartPage then
-		    middleStartPage = maxMiddleStartPage
-		end
-		
-		for i = 1, innerPagesToShow do
-		    table.insert(list, middleStartPage + i - 1)
-		end
-		
-		-- 4. Add right fixed pages
+		local middleStartPage = math.max(outerPagesToShow + 1,
+			math.min(self.CurrentPage - innerLeftPages, maxMiddleStartPage))
+		local list = {}
 		for i = 1, outerPagesToShow do
-		    table.insert(list, totalPages - outerPagesToShow + i)
+			table.insert(list, i)
 		end
-		
+		for i = 1, innerPagesToShow do
+			table.insert(list, middleStartPage + i - 1)
+		end
+		for i = 1, outerPagesToShow do
+			table.insert(list, totalPages - outerPagesToShow + i)
+		end
 		return list
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateEllipsis()
+		-- Gap markers occupy only non-current middle cells inside the effective visible window.
 		---@type table<Entity>
 		local items = self.PaginationItems
 		for i = 1, #items do
@@ -198,28 +169,27 @@ script UICenteredPagination extends UIPagination
 			item.UIPaginationItem.Ellipsis = false
 		end
 		
-		if not self.UseEllipsis then
-			return
-		end
-		
 		local outerPagesToShow = self:GetOuterPagesToShow()
+		if outerPagesToShow == 0 then return end
 		
 		local leftIndex = outerPagesToShow + 1
 		local leftItem = items[leftIndex]
 		if leftItem ~= nil then
 			local itemComp = leftItem.UIPaginationItem
 			local leftEllipsisNumber = outerPagesToShow + 1
-			if itemComp ~= nil and leftEllipsisNumber ~= itemComp.PageNumber then
+			if itemComp ~= nil and leftEllipsisNumber ~= itemComp.PageNumber
+				and itemComp.PageNumber ~= self.CurrentPage then
 				itemComp.Ellipsis = true
 			end
 		end
 		
-		local rightIndex = self.TotalPagesToShow - outerPagesToShow
+		local rightIndex = math.min(self.TotalPages, self.TotalPagesToShow) - outerPagesToShow
 		local rightItem = items[rightIndex]
 		if rightItem ~= nil then
 			local itemComp = rightItem.UIPaginationItem
 			local rightEllipsisNumber = self.TotalPages - outerPagesToShow
-			if itemComp ~= nil and rightEllipsisNumber ~= itemComp.PageNumber then
+			if itemComp ~= nil and rightEllipsisNumber ~= itemComp.PageNumber
+				and itemComp.PageNumber ~= self.CurrentPage then
 				itemComp.Ellipsis = true
 			end
 		end

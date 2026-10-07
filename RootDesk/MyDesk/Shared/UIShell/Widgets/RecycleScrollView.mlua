@@ -63,7 +63,7 @@ script RecycleScrollView extends Component
 
 	@Description("The layout size of the content area formed by the currently active items, including spacing.")
 	@HideFromInspector
-	property integer ActiveContentAreaSize = 0
+	property number ActiveContentAreaSize = 0
 
 	@Description("Stores the last recorded touch position.")
 	@HideFromInspector
@@ -204,6 +204,7 @@ script RecycleScrollView extends Component
 
 	@ExecSpace("ClientOnly")
 	method void Refresh(boolean isResetPosition)
+		-- Derive both axes from the same cell extent and integer row index; preserve fractional UI lengths.
 		if self.ViewPort == nil or self.Item == nil then
 			return
 		end
@@ -213,8 +214,6 @@ script RecycleScrollView extends Component
 			return
 		end
 		
-		self:ResetVisibleCells()
-		
 		local isHorizontal = self.ScrollingType == _ScrollingType.Horizontal
 		
 		-- Retrieves the size of the visible viewport area.
@@ -223,30 +222,16 @@ script RecycleScrollView extends Component
 		-- Retrieves the size of a single item (cell).
 		local itemSize = self.Item.UITransformComponent.RectSize
 		
-		-- The number of items visible per row or column, depending on the scroll direction.
-		local visibleItemCount = 0
-		
-		-- The total number of rows (or columns) to render, including buffer rows.
-		local visibleLinesWithBuffer = 0
-		if isHorizontal then
-			visibleItemCount = math.tointeger(viewportSize.x / (itemSize.x + self.Spacing.x))	
-			local remain = (viewportSize.x % (itemSize.x + self.Spacing.x))
-			
-			if remain == 0 then
-				visibleLinesWithBuffer = visibleItemCount + 1
-			else
-				visibleLinesWithBuffer = visibleItemCount + 2
-			end
-		else
-			visibleItemCount = math.tointeger(viewportSize.y / (itemSize.y + self.Spacing.y))
-			local remain = (viewportSize.y % (itemSize.y + self.Spacing.y))
-			
-			if remain == 0 then
-				visibleLinesWithBuffer = visibleItemCount + 1
-			else
-				visibleLinesWithBuffer = visibleItemCount + 2		
-			end
+		local itemExtent = isHorizontal and (itemSize.x + self.Spacing.x) or (itemSize.y + self.Spacing.y)
+		local viewportExtent = isHorizontal and viewportSize.x or viewportSize.y
+		if itemExtent <= 0 then
+			log_error("RecycleScrollView cell extent must be positive.")
+			return
 		end
+		local visibleItemCount = math.floor(viewportExtent / itemExtent)
+		local visibleLinesWithBuffer = visibleItemCount + (viewportExtent % itemExtent == 0 and 1 or 2)
+		local cells = self:ResetVisibleCells()
+		if self.ActiveCells ~= cells then return end
 		
 		local lastRowIndex = self:CalculateRowIndex(self.TotalCount)
 		local totalRowCount = self:CalculateRowCount(self.TotalCount)
@@ -299,36 +284,32 @@ script RecycleScrollView extends Component
 			item.UITransformComponent.AnchorsMax = self:GetAnchorsMax()
 			
 			local cellIndex = i - 1
-			local xIndex = math.tointeger(cellIndex % self.CrossAxisItemCount)
-			local yIndex = math.tointeger(cellIndex / self.CrossAxisItemCount)
+			local crossIndex = cellIndex % self.CrossAxisItemCount
+			local rowIndex = self:CalculateRowIndex(i)
 			
 			if isHorizontal then
-				pos.x = horizontalStartOffset + (itemRectSize.x * yIndex) + (itemPivot.x * itemRectSize.x) + (self.Spacing.x * yIndex)
-				pos.y = -verticalStartOffset -(itemRectSize.y * xIndex) - ((1- itemPivot.y) * itemRectSize.y) - (self.Spacing.y * xIndex)
+				pos.x = horizontalStartOffset + (itemRectSize.x * rowIndex) + (itemPivot.x * itemRectSize.x) + (self.Spacing.x * rowIndex)
+				pos.y = -verticalStartOffset -(itemRectSize.y * crossIndex) - ((1- itemPivot.y) * itemRectSize.y) - (self.Spacing.y * crossIndex)
 			else
-				pos.x = horizontalStartOffset + (itemRectSize.x * xIndex) + (itemPivot.x * itemRectSize.x) + (self.Spacing.x * xIndex)
-				pos.y = -verticalStartOffset -(itemRectSize.y * yIndex) - ((1 - itemPivot.y) * itemRectSize.y) - (self.Spacing.y * yIndex)
+				pos.x = horizontalStartOffset + (itemRectSize.x * crossIndex) + (itemPivot.x * itemRectSize.x) + (self.Spacing.x * crossIndex)
+				pos.y = -verticalStartOffset -(itemRectSize.y * rowIndex) - ((1 - itemPivot.y) * itemRectSize.y) - (self.Spacing.y * rowIndex)
 			end
 		
 			item.UITransformComponent.anchoredPosition = pos
 			
-			local currentRowIndex = self:CalculateRowIndex(i)
-			if lastRowIndex >= currentRowIndex then
+			if lastRowIndex >= rowIndex then
 				local scrollItem = ScrollItem()
 				scrollItem:Set(cellIndex, i, item)
-				self.ActiveCells[i] = scrollItem
+				cells[i] = scrollItem
 				
-				self:UpdateCell(self.ActiveCells[i], pos, i)			
+				self:UpdateCell(scrollItem, pos, i)
+				if self.ActiveCells ~= cells then return end
 			else
 				item:SetEnable(false)
 			end
 		end
 		
-		if isHorizontal then
-			self.ActiveContentAreaSize = math.tointeger(self:CalculateRowCount(#self.ActiveCells)* (itemRectSize.x + self.Spacing.x))
-		else
-			self.ActiveContentAreaSize = math.tointeger(self:CalculateRowCount(#self.ActiveCells)* (itemRectSize.y + self.Spacing.y))
-		end
+		self.ActiveContentAreaSize = self:CalculateRowCount(#cells) * itemExtent
 		
 		self:ChangedScroll()
 		
@@ -338,13 +319,17 @@ script RecycleScrollView extends Component
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResetVisibleCells()
-		for i, c in pairs(self.ActiveCells) do
+	method table ResetVisibleCells()
+		-- Detach the previous cell set before native visibility events can trigger another redraw.
+		local previous = self.ActiveCells
+		local cells = {}
+		self.ActiveCells = cells
+		for i, c in pairs(previous) do
+			if self.ActiveCells ~= cells then return cells end
 			local cell = c
 			cell.Entity:SetEnable(false)
 		end
-		
-		table.clear(self.ActiveCells)
+		return cells
 	end
 
 	@ExecSpace("ClientOnly")
@@ -369,10 +354,10 @@ script RecycleScrollView extends Component
 		
 		local alignmentOnAxis = 0
 		if axis == _ScrollingType.Horizontal then
-			alignmentOnAxis = math.tointeger(self.ChildAlignmentType % 3) * 0.5;
+			alignmentOnAxis = (self.ChildAlignmentType % 3) * 0.5;
 			return self.Padding.x + surplusSpace * alignmentOnAxis
 		elseif axis == _ScrollingType.Vertical then
-			alignmentOnAxis = math.tointeger(self.ChildAlignmentType / 3) * 0.5;
+			alignmentOnAxis = math.floor(self.ChildAlignmentType / 3) * 0.5;
 			return self.Padding.y + surplusSpace * alignmentOnAxis
 		end
 	end
@@ -515,6 +500,7 @@ script RecycleScrollView extends Component
 
 	@ExecSpace("ClientOnly")
 	method boolean MoveContent(integer axis, Vector2 dir)
+		-- A renderer may replace the cell set; this movement owns only the set it captured.
 		if self.CrossAxisItemCount <= 0 then
 			log_error("CrossAxisItemCount is less than or equal to 0.")
 			return false
@@ -539,15 +525,16 @@ script RecycleScrollView extends Component
 			end
 		end
 		
+		local cells = self.ActiveCells
 		local lastRowIndex = self:CalculateRowIndex(self.TotalCount)
-		local activeRowCount = self:CalculateRowCount(#self.ActiveCells)
+		local activeRowCount = self:CalculateRowCount(#cells)
 		
 		-- Updates the content and position of each cell.
-		for i = 1, #self.ActiveCells, self.CrossAxisItemCount do
+		for i = 1, #cells, self.CrossAxisItemCount do
 			for j = 1, self.CrossAxisItemCount, 1 do				
-				local cellIndex = getIndex(i + j - 1, #self.ActiveCells)
+				local cellIndex = getIndex(i + j - 1, #cells)
 		
-				local cell = self.ActiveCells[cellIndex]
+				local cell = cells[cellIndex]
 				
 				---@type Entity
 				local cellItem = cell.Entity
@@ -570,7 +557,7 @@ script RecycleScrollView extends Component
 							self:IsOutOfBoundary(axis, nextPosition, cellItem, isMovingForward) do
 						
 						if isMovingForward then
-							targetIndex += #self.ActiveCells
+							targetIndex += #cells
 							targetRowIndex = self:CalculateRowIndex(targetIndex)
 							
 							if axis == _ScrollingType.Horizontal then
@@ -579,7 +566,7 @@ script RecycleScrollView extends Component
 								nextPosition.y -= self.ActiveContentAreaSize
 							end
 						else
-							targetIndex -= #self.ActiveCells
+							targetIndex -= #cells
 							targetRowIndex = self:CalculateRowIndex(targetIndex)
 							
 							if axis == _ScrollingType.Horizontal then
@@ -599,6 +586,7 @@ script RecycleScrollView extends Component
 						end
 						
 						self:UpdateCell(cell, nextPosition, targetIndex)
+						if self.ActiveCells ~= cells then return false end
 					end
 				end
 				
@@ -647,6 +635,7 @@ script RecycleScrollView extends Component
 	@ExecSpace("ClientOnly")
 	method void UpdateCell(ScrollItem cell, Vector2 position, integer index)
 		-- Updates the authored ScrollItem created by Refresh and reused by OnDrag.
+		local cells = self.ActiveCells
 		cell.CurrentIndex = index
 		
 		if self.TotalCount < index then
@@ -655,20 +644,23 @@ script RecycleScrollView extends Component
 			if self.onUpdateCell ~= nil then
 				self.onUpdateCell(cell.CurrentIndex, cell.Entity)
 			end
+			if self.ActiveCells ~= cells then return end
 		
 			cell.Entity:SetEnable(true)
 		end
 		
+		if self.ActiveCells ~= cells then return end
 		cell.Entity.UITransformComponent.anchoredPosition = position
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer CalculateRowIndex(integer count)
+		-- A one-based item belongs to the zero-based row obtained by floor division.
 		if count < 1 then
 			return 0
 		end
 		
-		return math.tointeger((count - 1) / self.CrossAxisItemCount)
+		return math.floor((count - 1) / self.CrossAxisItemCount)
 	end
 
 	@ExecSpace("ClientOnly")

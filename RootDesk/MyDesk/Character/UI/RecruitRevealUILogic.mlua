@@ -53,12 +53,14 @@ script RecruitRevealUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Starts hidden and wires the dim, the buttons and the tear surface once.
+		self:ReleaseConnections()
 		self:ResetSession()
-		self.Connections = {}
 		self.IntroView = { envelope = self.Envelope, trail = self.EnvelopeTrail, rays = self.EnvelopeRays,
 			leak = self.EnvelopeLeak, torn = self.EnvelopeTorn, strip = self.EnvelopeStrip, curl = self.EnvelopeCurl,
 			seal = self.EnvelopeSeal, scraps = self.EnvelopeScraps, envelopeHand = self.EnvelopeHand,
-			screen = self.ScreenRoot, flash = self.ScreenFlash }
+			screen = self.ScreenRoot, flash = self.ScreenFlash, avatar = self.Avatar,
+			particle = self.Particle, reveal = self.Reveal }
+		local connections = self.Connections
 		local bindings = {
 			{ self.Dim, ButtonClickEvent, function() self:Advance() end },
 			{ self.Confirm, ButtonClickEvent, function() self:Advance() end },
@@ -69,7 +71,10 @@ script RecruitRevealUILogic extends Logic
 			{ self.TearTouch, UITouchEndDragEvent, function(event) self:OnRelease() end } }
 		for _, binding in ipairs(bindings) do
 			if isvalid(binding[1]) then
-				local connection = binding[1]:ConnectEvent(binding[2], binding[3])
+				local callback = binding[3]
+				local connection = binding[1]:ConnectEvent(binding[2], function(event)
+					if self.Connections == connections then callback(event) end
+				end)
 				table.insert(self.Connections, { entity = binding[1], kind = binding[2], connection = connection })
 			end
 		end
@@ -81,13 +86,10 @@ script RecruitRevealUILogic extends Logic
 	method void ResetSession()
 		-- A new login drops queued arrivals and any open reveal without running the old screen's callbacks.
 		self.Queue = {}
-		self.Active = nil
 		self.LastBands = nil
-		_AudioCueLogic:StopLoop("recruit-reveal")
-		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
+		self:ReleasePresentation()
 		_RecruitArrivalPresentationLogic:ResetSession()
 		_RecruitRevealContentPresenterLogic:ResetSession()
-		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -635,15 +637,26 @@ script RecruitRevealUILogic extends Logic
 	method void Finish()
 		-- Hides the overlay and runs the caller's reconcile; the next queued arrival opens on a later frame.
 		local active = self.Active
-		self.Active = nil
-		_AudioCueLogic:StopLoop("recruit-reveal")
-		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
-		if isvalid(self.Avatar) then self.Avatar.Enable = false end
-		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
-		self:SetScale(self.Reveal, 1)
+		self:ReleasePresentation()
 		self:Trace("CLOSED serial=" .. tostring(active ~= nil and active.serial or 0)
 			.. " queued=" .. tostring(#(self.Queue or {})))
 		if active ~= nil then self:RunClosed(active.item) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePresentation()
+		-- Parks the current display and effects before any caller callback; leaves queued arrivals alone.
+		self.Active = nil
+		_AudioCueLogic:StopLoop("recruit-reveal")
+		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
+		local view = self.IntroView or { screen = self.ScreenRoot, avatar = self.Avatar,
+			particle = self.Particle, reveal = self.Reveal }
+		if isvalid(view.avatar) then view.avatar.Enable = false end
+		if isvalid(view.screen) then view.screen.Enable = false end
+		if isvalid(view.particle) and isvalid(view.particle.UIBasicParticleComponent) then
+			view.particle.UIBasicParticleComponent:Stop()
+		end
+		self:SetScale(view.reveal, 1)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -693,15 +706,21 @@ script RecruitRevealUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases every connection this overlay made.
-		for _, binding in ipairs(self.Connections or {}) do
+	method void ReleaseConnections()
+		-- Returns this input lifetime before disconnecting all its button and gesture subscriptions.
+		local connections = self.Connections
+		self.Connections = {}
+		for _, binding in ipairs(connections or {}) do
 			if isvalid(binding.entity) then binding.entity:DisconnectEvent(binding.kind, binding.connection) end
 		end
-		self.Connections = {}
-		_AudioCueLogic:StopLoop("recruit-reveal")
-		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
-		self.Active = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases input, display and queued work without reconciling the old screen.
+		self:ReleaseConnections()
+		self:ReleasePresentation()
+		self.IntroView = nil
 		self.Queue = {}
 	end
 end

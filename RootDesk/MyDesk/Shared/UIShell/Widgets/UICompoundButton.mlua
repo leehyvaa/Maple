@@ -87,24 +87,41 @@ script UICompoundButton extends Component
 	@ExecSpace("ClientOnly")
 	method void SetupEvents()
 		-- Wires owned click and optional state-change handlers for this component lifetime.
+		self:ReleaseEventHandlers()
 		local entity = self.Entity
-		self.EventHandlers.click = entity:ConnectEvent(ButtonClickEvent, self.OnClick)
+		local bindings = { owner = entity }
+		self.EventHandlers = bindings
+		bindings.click = entity:ConnectEvent(ButtonClickEvent, function()
+			if self.EventHandlers == bindings then self:OnClick() end
+		end)
 		
 		if self.UseButtonStateChangedEvent then
-			self.EventHandlers.state = entity:ConnectEvent(ButtonStateChangeEvent, self.OnButtonStateChanged)
+			bindings.state = entity:ConnectEvent(ButtonStateChangeEvent, function(event)
+				if self.EventHandlers == bindings then self:OnButtonStateChanged(event) end
+			end)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseEventHandlers()
+		-- Detach this owner's record before disconnecting; a copied template record belongs to its template.
+		local bindings = self.EventHandlers
+		self.EventHandlers = {}
+		if bindings == nil or bindings.owner ~= self.Entity or not isvalid(bindings.owner) then return end
+		if bindings.click ~= nil then bindings.owner:DisconnectEvent(ButtonClickEvent, bindings.click) end
+		if bindings.state ~= nil then bindings.owner:DisconnectEvent(ButtonStateChangeEvent, bindings.state) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases component-owned UI event handlers during script reload or UI teardown.
-		if self.EventHandlers.click ~= nil then
-			self.Entity:DisconnectEvent(ButtonClickEvent, self.EventHandlers.click)
+		self:ReleaseEventHandlers()
+		local buttonGroup = self.ButtonGroup
+		if isvalid(buttonGroup) then
+			buttonGroup:UnregisterButton(self)
+			-- Keep the configured group reference available for the next initialization.
+			self.ButtonGroup = buttonGroup
 		end
-		if self.EventHandlers.state ~= nil then
-			self.Entity:DisconnectEvent(ButtonStateChangeEvent, self.EventHandlers.state)
-		end
-		self.EventHandlers = {}
 		self.IsInitialized = false
 	end
 

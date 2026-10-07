@@ -15,24 +15,36 @@ script UIFloatingIconFxLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CancelOwner(Entity owner)
+		-- Invalidates the owner ledger before clearing timers and destroying its visual children.
 		if not isvalid(owner) or self.ActiveByOwner == nil then return end
 		local key = tostring(owner.Id)
 		local list = self.ActiveByOwner[key]
 		if list ~= nil then
-			for _, item in ipairs(list) do
-				if item.timerId ~= nil and item.timerId > 0 then
-					_TimerService:ClearTimer(item.timerId)
-				end
-				if isvalid(item.clone) then
-					_EntityService:Destroy(item.clone)
-				end
-			end
 			self.ActiveByOwner[key] = nil
+			for _, item in ipairs(list) do
+				self:ReleaseRecord(key, item)
+			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReleaseRecord(string key, table itemRecord)
+		-- Removes a completed or abandoned floating icon immediately, without waiting for OnUpdate.
+		local timerId = itemRecord.timerId or 0
+		if timerId > 0 then _TimerService:ClearTimer(timerId) end
+		itemRecord.timerId = 0
+		if isvalid(itemRecord.clone) then _EntityService:Destroy(itemRecord.clone) end
+		local list = self.ActiveByOwner[key]
+		if list == nil then return end
+		for index = #list, 1, -1 do
+			if list[index] == itemRecord then table.remove(list, index) break end
+		end
+		if #list == 0 then self.ActiveByOwner[key] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer Play(Entity owner, Entity source, Entity fxRoot, Entity iconTemplate, string imageRuid, table options, any onCompleted)
+		-- Floats a reward icon only while its owner and effect root remain active.
 		if not isvalid(owner) or not isvalid(source) or not isvalid(fxRoot) or not isvalid(iconTemplate) then
 			if type(onCompleted) == "function" then onCompleted() end
 			return 0
@@ -45,7 +57,7 @@ script UIFloatingIconFxLogic extends Logic
 		end
 
 		options = options or {}
-		local duration = options.durationSeconds or 0.6
+		local duration = math.max(0.05, options.durationSeconds or 0.6)
 		local risePixels = options.risePixels or 80
 		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS") or 0.016666
 
@@ -68,9 +80,13 @@ script UIFloatingIconFxLogic extends Logic
 
 		local sourceTransform = source.UITransformComponent
 		local cloneTransform = clone.UITransformComponent
-		if sourceTransform ~= nil and cloneTransform ~= nil then
-			cloneTransform.WorldPosition = Vector3(sourceTransform.WorldPosition.x, sourceTransform.WorldPosition.y, cloneTransform.WorldPosition.z)
+		if sourceTransform == nil or cloneTransform == nil then
+			_EntityService:Destroy(clone)
+			if #self.ActiveByOwner[key] == 0 then self.ActiveByOwner[key] = nil end
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
 		end
+		cloneTransform.WorldPosition = Vector3(sourceTransform.WorldPosition.x, sourceTransform.WorldPosition.y, cloneTransform.WorldPosition.z)
 
 		local startY = cloneTransform.anchoredPosition.y
 		local startX = cloneTransform.anchoredPosition.x
@@ -84,9 +100,13 @@ script UIFloatingIconFxLogic extends Logic
 
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if not isvalid(clone) or not isvalid(owner) then
+			if itemRecord.timerId ~= timerId then
 				_TimerService:ClearTimer(timerId)
-				if isvalid(clone) then _EntityService:Destroy(clone) end
+				return
+			end
+			if not isvalid(clone) or not isvalid(owner) or not isvalid(fxRoot)
+				or not owner.EnabledInHierarchy or not fxRoot.EnabledInHierarchy then
+				self:ReleaseRecord(key, itemRecord)
 				return
 			end
 
@@ -107,16 +127,18 @@ script UIFloatingIconFxLogic extends Logic
 			end
 
 			if progress >= 1 then
-				_TimerService:ClearTimer(timerId)
-				if isvalid(clone) then
-					_EntityService:Destroy(clone)
-				end
+				self:ReleaseRecord(key, itemRecord)
 				if type(onCompleted) == "function" then
 					onCompleted()
 				end
 			end
 		end, tickSeconds)
 		itemRecord.timerId = timerId
+		if timerId <= 0 then
+			self:ReleaseRecord(key, itemRecord)
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
 		return seqId
 	end
 
@@ -181,11 +203,10 @@ script UIFloatingIconFxLogic extends Logic
 			for index = #list, 1, -1 do
 				local item = list[index]
 				if not item.drop and not isvalid(item.clone) then
-					table.remove(list, index)
+					self:ReleaseRecord(key, item)
 				elseif item.drop then
 					if not isvalid(item.owner) or not isvalid(item.clone) or not isvalid(item.visual) then
-						if isvalid(item.clone) then _EntityService:Destroy(item.clone) end
-						table.remove(list, index)
+						self:ReleaseRecord(key, item)
 					elseif not item.landed then
 						item.elapsed += math.max(0, delta)
 						local t = math.min(1, item.elapsed / item.duration)
@@ -212,17 +233,14 @@ script UIFloatingIconFxLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		for _, list in pairs(self.ActiveByOwner or {}) do
+		-- Both floating rewards and retained drops release through their common owner resource ledger.
+		local active = self.ActiveByOwner
+		self.ActiveByOwner = {}
+		for key, list in pairs(active or {}) do
 			for _, item in ipairs(list) do
-				if item.timerId ~= nil and item.timerId > 0 then
-					_TimerService:ClearTimer(item.timerId)
-				end
-				if isvalid(item.clone) then
-					_EntityService:Destroy(item.clone)
-				end
+				self:ReleaseRecord(key, item)
 			end
 		end
-		self.ActiveByOwner = {}
 	end
 
 end

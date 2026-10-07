@@ -13,10 +13,8 @@ script ToastPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		table.clear(self.Queue)
-		self.ActiveDedupeKey = ""
-		self.IsShowing = false
-		self.AdvanceTimer = 0
+		-- Starts with the same timer, queue and display release used by explicit clear and shutdown.
+		self:Clear()
 		log("DE-TOAST PRESENTER_READY")
 	end
 
@@ -28,13 +26,16 @@ script ToastPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowText(string message, table args, string severity, string dedupeKey, number duration)
+		-- Refreshes the active semantic key or admits one display-only notification to the bounded FIFO.
 		if message == nil or message == "" then
 			return
 		end
 		local safeArgs = args or {}
 		local key = dedupeKey or ""
 		if self.IsShowing and key ~= "" and key == self.ActiveDedupeKey then
-			_MaplestoryToast:ChangeArgs(safeArgs)
+			local activeEntry = self._T.presentation.entry
+			activeEntry.args = safeArgs
+			self:SupportPresent(activeEntry)
 			return
 		end
 		local entry = {
@@ -56,30 +57,53 @@ script ToastPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportPresent(table entry)
+		-- A new display or argument refresh replaces one presentation and its matching FIFO deadline.
+		local previous = self._T.presentation
+		local refreshing = previous ~= nil and previous.entry == entry
+		self._T.presentation = nil
+		local previousTimer = self.AdvanceTimer
+		self.AdvanceTimer = 0
+		if previousTimer > 0 then _TimerService:ClearTimer(previousTimer) end
+		local presentation = { entry = entry }
+		self._T.presentation = presentation
 		self.IsShowing = true
 		self.ActiveDedupeKey = entry.dedupeKey or ""
-		local color = Color(0.92, 0.96, 1, 1)
-		if entry.severity == "SUCCESS" then
-			color = Color(0.4, 0.83, 0.6, 1)
-		elseif entry.severity == "WARNING" then
-			color = Color(0.95, 0.71, 0.36, 1)
-		elseif entry.severity == "ERROR" then
-			color = Color(0.9, 0.42, 0.44, 1)
+		if refreshing then
+			_MaplestoryToast:ChangeArgs(entry.args)
+		else
+			local color = Color(0.92, 0.96, 1, 1)
+			if entry.severity == "SUCCESS" then
+				color = Color(0.4, 0.83, 0.6, 1)
+			elseif entry.severity == "WARNING" then
+				color = Color(0.95, 0.71, 0.36, 1)
+			elseif entry.severity == "ERROR" then
+				color = Color(0.9, 0.42, 0.44, 1)
+			end
+			-- Decoration sprites remain owned by the UIBuilder theme host and PresentationAsset catalog.
+			_MaplestoryToast:Show(entry.message, entry.args, color, entry.duration, { "", "", "", "" }, true)
 		end
-		-- Decoration sprites are owned by the UIBuilder theme host. Keeping runtime scripts
-		-- RUID-free preserves the project's PresentationAsset catalog boundary.
-		_MaplestoryToast:Show(entry.message, entry.args, color, entry.duration, { "", "", "", "" }, true)
-		if self.AdvanceTimer ~= 0 then
-			_TimerService:ClearTimer(self.AdvanceTimer)
-		end
-		self.AdvanceTimer = _TimerService:SetTimerOnce(function()
-			self.AdvanceTimer = 0
+		local timerId = _TimerService:SetTimerOnce(function()
+			if self._T.presentation ~= presentation then return end
 			self:SupportAdvance()
 		end, entry.duration + _MaplestoryToast.FadeInDuration + _MaplestoryToast.FadeOutDuration)
+		if self._T.presentation == presentation then
+			self.AdvanceTimer = timerId
+			if timerId == 0 then
+				log_warning("DE-TOAST TIMER_RESERVATION_FAILED")
+				_MaplestoryToast:Hide()
+				if self._T.presentation == presentation then self:SupportAdvance() end
+			end
+		elseif timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportAdvance()
+		-- Consumes the active presentation once before admitting the next queued entry.
+		if self._T.presentation == nil then return end
+		self._T.presentation = nil
+		self.AdvanceTimer = 0
 		self.IsShowing = false
 		self.ActiveDedupeKey = ""
 		if #self.Queue <= 0 then
@@ -91,14 +115,21 @@ script ToastPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Clear()
+		-- Detaches pending callbacks before clearing their timer and the renderer's presentation.
+		self._T.presentation = nil
+		local timerId = self.AdvanceTimer
+		self.AdvanceTimer = 0
 		table.clear(self.Queue)
 		self.IsShowing = false
 		self.ActiveDedupeKey = ""
-		if self.AdvanceTimer ~= 0 then
-			_TimerService:ClearTimer(self.AdvanceTimer)
-			self.AdvanceTimer = 0
-		end
+		if timerId > 0 then _TimerService:ClearTimer(timerId) end
 		_MaplestoryToast:Hide()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the client presentation without carrying queued notifications into another lifetime.
+		self:Clear()
 	end
 
 end

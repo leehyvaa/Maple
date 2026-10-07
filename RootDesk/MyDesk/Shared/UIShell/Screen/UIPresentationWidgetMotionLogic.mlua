@@ -9,13 +9,14 @@ script UIPresentationWidgetMotionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms portrait and local-panel motion helpers own their own timers.
-		self.MotionTokens = {}
+		self.MotionTokens = self.MotionTokens or {}
 		self.MotionTimers = {}
 		self.OriginalStates = {}
 		self.PortraitRestStates = {}
 		log("DE-UI MOTION_WIDGET_READY")
 	end
 
+	@ExecSpace("ClientOnly")
 	method void AbortMotionKey(string key)
 		-- Drops in-flight widget motion when the target is already gone.
 		if self.MotionTokens == nil then
@@ -109,6 +110,7 @@ script UIPresentationWidgetMotionLogic extends Logic
 		return rest
 	end
 
+	@ExecSpace("ClientOnly")
 	method table ResolvePortraitDestination(string slot, string role, table rest)
 		-- Computes the speaker/listener pose relative to the captured rest pose.
 		local facingSign = slot == "RIGHT" and -1 or 1
@@ -131,6 +133,7 @@ script UIPresentationWidgetMotionLogic extends Logic
 		}
 	end
 
+	@ExecSpace("ClientOnly")
 	method string ResolvePortraitRole(string slot, string speakerSlot)
 		-- Pure dual-dialog policy: the speaking slot is emphasized and the other slot listens.
 		if slot == speakerSlot then
@@ -224,7 +227,7 @@ script UIPresentationWidgetMotionLogic extends Logic
 		local previous = _UtilLogic.ElapsedSeconds
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if self.MotionTokens[key] ~= token then
+			if self.MotionTokens[key] ~= token or self.MotionTimers[key] ~= timerId then
 				_TimerService:ClearTimer(timerId)
 				return
 			end
@@ -232,16 +235,27 @@ script UIPresentationWidgetMotionLogic extends Logic
 				self:AbortMotionKey(key)
 				return
 			end
+			if not target.EnabledInHierarchy then
+				self:Cancel(target)
+				return
+			end
 			local now = _UtilLogic.ElapsedSeconds
 			elapsed += math.max(0, now - previous)
 			previous = now
-			if self:ApplyPortraitTick(motion, math.min(1, elapsed / duration)) then
+			local progress = _ClientDisplaySettingsLogic:IsReducedMotion() and 1 or math.min(1, elapsed / duration)
+			if self:ApplyPortraitTick(motion, progress) then
 				self.MotionTimers[key] = nil
 				self.OriginalStates[key] = nil
 				_TimerService:ClearTimer(timerId)
 			end
 		end, 1 / 60)
 		self.MotionTimers[key] = timerId
+		if timerId <= 0 then
+			-- A failed timer must leave the requested speaker/listener pose fully settled.
+			self:ApplyPortraitTick(motion, 1)
+			self.MotionTimers[key] = nil
+			self.OriginalStates[key] = nil
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -251,6 +265,7 @@ script UIPresentationWidgetMotionLogic extends Logic
 			return
 		end
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			self:Cancel(target)
 			return
 		end
 		self:Cancel(target)
@@ -265,12 +280,16 @@ script UIPresentationWidgetMotionLogic extends Logic
 		local amplitude = 8 * intensity
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if self.MotionTokens[key] ~= token then
+			if self.MotionTokens[key] ~= token or self.MotionTimers[key] ~= timerId then
 				_TimerService:ClearTimer(timerId)
 				return
 			end
 			if not isvalid(target) then
 				self:AbortMotionKey(key)
+				return
+			end
+			if not target.EnabledInHierarchy or _ClientDisplaySettingsLogic:IsReducedMotion() then
+				self:Cancel(target)
 				return
 			end
 			local now = _UtilLogic.ElapsedSeconds
@@ -289,11 +308,15 @@ script UIPresentationWidgetMotionLogic extends Logic
 			end
 		end, 1 / 60)
 		self.MotionTimers[key] = timerId
+		if timerId <= 0 then self:Cancel(target) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears widget motion timers so a later play session cannot inherit in-flight tokens.
+		for key, token in pairs(self.MotionTokens or {}) do
+			self.MotionTokens[key] = token + 1
+		end
 		for _, timerId in pairs(self.MotionTimers or {}) do
 			if timerId ~= nil and timerId > 0 then
 				_TimerService:ClearTimer(timerId)

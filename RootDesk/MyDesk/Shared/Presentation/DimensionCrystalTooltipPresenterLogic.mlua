@@ -24,6 +24,7 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Declares crystal and scout ticket hover anchors once their UI entities exist.
+		self:OnEndPlay()
 		self.ScoutWallet = {}
 		self.ScoutRestricted = false
 		self.Anchors = {
@@ -48,21 +49,45 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 			return
 		end
 		for _, anchor in ipairs(self.Anchors) do
+			local wired = self.Handlers[anchor.key]
+			if wired ~= nil and (not isvalid(wired.entity) or not isvalid(wired.tooltip)) then
+				self:ReleaseAnchor(anchor.key)
+			end
 			if self.Handlers[anchor.key] == nil then
 				local hover = _EntityService:GetEntityByPath(anchor.hover)
 				local tooltip = _EntityService:GetEntityByPath(anchor.tooltip)
 				if isvalid(hover) and isvalid(tooltip) then
 					tooltip.Enable = false
 					local tooltipPath = anchor.tooltip
-					self.Handlers[anchor.key] = {
-						entity = hover,
-						enter = hover:ConnectEvent(UITouchEnterEvent, function() self:Show(tooltipPath) end),
-						exit = hover:ConnectEvent(UITouchExitEvent, function() self:Hide(tooltipPath) end),
-						click = hover:ConnectEvent(ButtonClickEvent, function() self:Toggle(tooltipPath) end)
-					}
+					local key = anchor.key
+					local binding = { entity = hover, tooltip = tooltip }
+					self.Handlers[key] = binding
+					binding.enter = hover:ConnectEvent(UITouchEnterEvent, function()
+						if self.Handlers[key] == binding then self:Show(tooltipPath) end
+					end)
+					binding.exit = hover:ConnectEvent(UITouchExitEvent, function()
+						if self.Handlers[key] == binding then self:Hide(tooltipPath) end
+					end)
+					binding.click = hover:ConnectEvent(ButtonClickEvent, function()
+						if self.Handlers[key] == binding then self:Toggle(tooltipPath) end
+					end)
 				end
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseAnchor(string key)
+		-- Rebinding and teardown release the same sender/tooltip record before native disconnects.
+		local wired = self.Handlers[key]
+		if wired == nil then return end
+		self.Handlers[key] = nil
+		if isvalid(wired.entity) then
+			wired.entity:DisconnectEvent(UITouchEnterEvent, wired.enter)
+			wired.entity:DisconnectEvent(UITouchExitEvent, wired.exit)
+			wired.entity:DisconnectEvent(ButtonClickEvent, wired.click)
+		end
+		if isvalid(wired.tooltip) then wired.tooltip.Enable = false end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -186,13 +211,9 @@ script DimensionCrystalTooltipPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Disconnects every hover handler.
-		for _, wired in pairs(self.Handlers or {}) do
-			if isvalid(wired.entity) then
-				wired.entity:DisconnectEvent(UITouchEnterEvent, wired.enter)
-				wired.entity:DisconnectEvent(UITouchExitEvent, wired.exit)
-				wired.entity:DisconnectEvent(ButtonClickEvent, wired.click)
-			end
+		-- Releases subscriptions and hides each tooltip without clearing confirmed balances.
+		for key, _ in pairs(self.Handlers or {}) do
+			self:ReleaseAnchor(key)
 		end
 		self.Handlers = {}
 	end
