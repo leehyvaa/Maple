@@ -23,6 +23,7 @@ class ManualSettlementRoute(unittest.TestCase):
             _ExpeditionPresentationViewRegistryLogic={GetContext=function()return c end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,json)return _HttpService:JSONDecode(json)end}
             _DimensionCrystalTooltipPresenterLogic={Remember=function()end}
+			_AudioCueLogic={Play=function()end}
             _PostSettlementGrowthQueueLogic={BeginWithSnapshotWithOptions=function()growth=(growth or 0)+1 end}
             local seq=0
             _UtilLogic={NewGuid=function()seq=seq+1;return tostring(seq)end}
@@ -123,6 +124,45 @@ class ManualSettlementRoute(unittest.TestCase):
         self.lua.execute('''
             assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE','RESULT')=='')
             assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE','NODE')~='')
+        ''')
+
+    def test_route_starts_claim_without_navigation_event_delivery(self):
+        self.lua.execute('''
+            handlers.SHOW_MANUAL_SETTLEMENT(_HttpService:JSONEncode({runId='R',version=7,report={}}))
+            assert(#requests==1 and e.ClaimRequestPending and v.PresentationMode=='SETTLEMENT_PENDING')
+            reply(true,{gold=0});assert(v.PresentationMode=='FINAL_SETTLEMENT')
+        ''')
+
+    def test_screen_deadline_releases_claim_and_close_returns_home_without_mutation(self):
+        self.lua.execute('''
+            begin('SUCCESS','PORT');local first=requests[1].id
+            v:ClosePendingSettlement();assert(v.ScreenRoot.Enable and #requests==1)
+            v:OnUpdate(9.9);assert(v.PresentationMode=='SETTLEMENT_PENDING' and not v.SettlementCloseButton.Enable)
+            v:OnUpdate(.2)
+            assert(v.PresentationMode=='SETTLEMENT_RETRY' and v.ConfirmButton.Enable)
+            assert(v.SettlementCloseButton.Entity.Enable and not e.ClaimRequestPending)
+            v:ClosePendingSettlement();assert(routes[#routes]=='OPEN_PRODUCT_HOME' and not v.ScreenRoot.Enable)
+            local n=#routes;v:ClosePendingSettlement();reply(true,{gold=999},first)
+            assert(#routes==n and #requests==1 and growth==0 and #acquired==0)
+        ''')
+
+    def test_screen_deadline_works_when_claim_was_never_started(self):
+        self.lua.execute('''
+            v:OpenPendingSettlement(_HttpService:JSONEncode({runId='R',version=7,report={}}))
+            v:OnUpdate(10.1)
+            assert(#requests==0 and v.PresentationMode=='SETTLEMENT_RETRY' and v.SettlementCloseButton.Entity.Enable)
+            v:ClosePendingSettlement();assert(routes[#routes]=='OPEN_PRODUCT_HOME')
+        ''')
+
+    def test_retry_restarts_deadline_hides_close_and_ignores_previous_reply(self):
+        self.lua.execute('''
+            begin('SUCCESS','PORT');local first=requests[1].id;v:OnUpdate(10.1);v:Confirm()
+            assert(#requests==2 and e.ClaimRequestPending and v.PendingSettlementRemaining==10)
+            assert(not v.SettlementCloseButton.Entity.Enable)
+            reply(true,{gold=99},first);assert(v.PresentationMode=='SETTLEMENT_PENDING')
+            reply(true,{gold=10});assert(v.PresentationMode=='FINAL_SETTLEMENT')
+            assert(v.PendingSettlementRemaining==0 and not v.SettlementCloseButton.Entity.Enable)
+            v:OnUpdate(20);assert(v.PresentationMode=='FINAL_SETTLEMENT')
         ''')
 
 

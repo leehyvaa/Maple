@@ -1,6 +1,16 @@
 @Logic
 script ExpeditionProgressionDomainLogic extends Logic
 
+	method integer LeagueUnlockLevel()
+		-- Shared unlock boundary for league entry and the future level-two tutorial.
+		return 2
+	end
+
+	method boolean IsLeagueUnlocked(number level)
+		-- Missing progression stays locked until an authoritative account level is available.
+		return level >= self:LeagueUnlockLevel()
+	end
+
 	@ExecSpace("ServerOnly")
 	method integer RequiredXp(integer level)
 		-- XP needed to leave `level`: BASE + STEP x level, multiplied at and above the soft cap.

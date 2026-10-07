@@ -31,6 +31,13 @@ script LeagueApplicationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsLeagueUnlocked(table domains)
+		-- Validate account progression before entry, roster registration, or paid ticket changes.
+		local progression = domains.core:GetExpeditionProgression()
+		return _ExpeditionProgressionDomainLogic:IsLeagueUnlocked(progression ~= nil and progression.level or 1)
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ResolveProgressMode(table pendingMatch)
 		local mode = pendingMatch ~= nil and tostring(pendingMatch.progressMode or "") or ""
 		return mode == "AUTO" and "AUTO" or "MANUAL"

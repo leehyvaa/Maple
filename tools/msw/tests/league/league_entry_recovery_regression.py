@@ -31,7 +31,8 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
         for name, methods in [
             ("LeagueApplicationSupportLogic", {"SettleAutoMatch", "ResolveEntryAfterAbandon", "AbortMatch", "CancelUnstartedEntry", "Failure", "ResolveDomains", "ResolveProfile",
                 "ResolveProgressMode", "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement",
-                "PreserveClaimedRunBeforeDispatch", "ForfeitMatch"}),
+                "PreserveClaimedRunBeforeDispatch", "ForfeitMatch", "IsLeagueUnlocked"}),
+            ("ExpeditionProgressionDomainLogic", {"IsLeagueUnlocked", "LeagueUnlockLevel"}),
             ("LeagueApplicationLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
                 "ResolveSettlementTarget", "SettleMatch", "SettleAutoMatch", "ApplyMatchSettlement",
                 "EnsureSeason", "AcknowledgeSettlement", "BeginMatch", "AbortMatch", "ForfeitMatch",
@@ -121,7 +122,8 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
                 PlayerComponent = { ProfileCode = 'p1' } }
             components['script.PlayerDBManagerComponent'] = manager
             components['script.PlayerCoreDataComponent'] = { GetOrCreatePublicOwnerId = function() return 'owner-1' end,
-                GetExpeditionProfile = function() return {} end }
+                GetExpeditionProfile = function() return {} end,
+                GetExpeditionProgression = function() return {level=2} end }
             components['script.CharacterDataComponent'] = {
                 GetData = function() return { characters = { { characterId = 'C1', ability = 10 },
                     { characterId = 'C2', ability = 10 }, { characterId = 'C3', ability = 10 } } } end,

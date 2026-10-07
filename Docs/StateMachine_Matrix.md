@@ -420,7 +420,10 @@ Recovered resources use the shared validation and normalization boundary during 
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 최초 전송·재시도의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
 | 미선택 리그 상자 | 닫기 또는 표시 실패 | 확정 선택 없음 | 1번 서버 선택 요청; 진행 중 선택 유지. 저장 성공 응답 뒤에만 진행 | 선택 대기 또는 2단계/ACK |
 | 리그 보상 연출 | ACK 성공 뒤 표시/완료 오류 | 서버 ACK 확정 | 단일 완료·본부 복구, 이전 flow의 늦은 완료 무시; 재지급/재ACK 없음 | 다음 화면 또는 PRODUCT_HOME |
-| 탐험 정산 처리 중 | 10초 무진행 | 미수령 run | 요청 해제·정산 계속하기 복구, 추가 10초 실패 유지 시 원본 보존·본부 복귀 | SETTLEMENT_RETRY 또는 PRODUCT_HOME |
+| 탐험 정산 처리 중 | 10초 무진행 | 미수령 run | 요청 해제·정산 계속하기 및 오른쪽 위 닫기 복구, 추가 10초 실패 유지 시 원본 보존·본부 복귀 | SETTLEMENT_RETRY 또는 PRODUCT_HOME |
+| 순위 연출 대기/재생 | 건너뛰기 | 시작 대기 타이머 또는 애니메이터 RUNNING | 타이머·연출 취소 후 최종 순위 표시; 서버 ACK를 보내지 않음 | 최종 순위 확인 대기 |
+| 결산 ACK 대기 | SAVE_FAILED | 저장 1000005 + 성공 키 0개 + 영수증 없음 | 서버 UoW 복원, 접속 유지, 클라이언트 확인 버튼 재활성화; 자동 재저장 없음 | 확인 재시도 가능 |
+| 결산 ACK 완료 | 같은 결산 ID 재전송 | 활성 pendingSettlement 없음 + lastAcknowledgedSettlementId 일치 + 미지급 시즌 보상 outbox 없음 | duplicate 성공 응답, seasonRewards 빈 목록; 버전 증가·저장·재지급 없음 | 결산 ACK 완료 |
 | pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비우고 시즌 보상 창 → 시즌 종료면 등급 변동 카드를 확인받은 뒤 명시된 `returnAction`으로 Navigate. 결산 화면은 확인 버튼만 잠근 채 남겨 두고 다음 route의 화면 전환이 덮으며 닫는다(먼저 닫으면 성장 큐 로딩 동안 빈 화면이 보였다). League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가, 자동 탐험은 `SHOW_AUTO_SETTLEMENT`가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | `PLAYOFF_ENABLED=1`이고 최종 순위 3~8위, 승격 경로 있는 등급 (현재 `PLAYOFF_ENABLED=0`이라 발생하지 않음) | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 3~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류, DIAMOND 1~2위는 잔류) | `COMPLETE` |
@@ -932,7 +935,7 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 
 수동 몬스터 진입의 `NODE_FUNCTION_CHOICE` 중 선택적 `nodeFunctionAmbush=true`이면 USER_CHOICE 상태에서 [확인]만 허용하고 `NODE_FUNCTION_CHOICE/USE` 뒤 기존 REPLAY·전투배치 준비 경로로 이어진다. SKIP·이동·대기·직접 USE_NODE 우회는 거절한다. 기존 선택 대기의 스케줄러 정지·보스/상대 소대 우선순위·전투 결과/정산은 유지한다. 이전 저장 선택에는 기습 표시값을 소급 추가하지 않는다.
 
-수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Confirm 비활성)·기존 claim 1회 → ACK 성공 시 실제 cargo의 신형 최종 정산, ACK 실패 시 같은 화면의 재시도 → 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도 후 이전 요청 ACK는 적용하지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
+수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Confirm 비활성)·coordinator에서 기존 claim 1회 시작 → ACK 성공 시 실제 cargo의 신형 최종 정산, ACK 실패 또는 화면 자체의 10초 대기 제한 초과 시 같은 화면의 재시도·오른쪽 위 닫기 → 재시도는 새 요청과 10초 제한을 시작하고, 닫기는 서버 정산 상태를 유지한 채 `OPEN_PRODUCT_HOME`으로 본부 복귀 → 최종 정산 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도·닫기 후 이전 요청 ACK는 화면을 다시 열지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
 
 `CLAIMED`·`COMPLETE` 후 claim 재요청은 보상 지급 없이 기존 cargo를 반환한다. 최소 헤더 복구에서는 같은 settlement ID와 runId를 가진 기존 탐험 기록 요약에서 표시용 영수증을 읽는다. 다른 run의 요약을 사용하거나 드롭을 재생성하지 않는다. 최종 정산 HUD는 초기·변환·완료·스킵 모든 단계에서 메소만 표시한다.
 요청 대기는 기존 `REQUEST_TIMEOUT_SECONDS` 이후 재시도로 전환한다. BASE/RESULT는 등록 해제되어 명시적인 SHOW_BASE/ForceBase 호출도 현재 화면을 해제하지 않는다.
@@ -943,3 +946,14 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 목표 입력의 지원 형식 검증 → legacy 기본값·시각/배열 변환 → Stage/PrepareDrain → 기존 UoW Commit 순서를 따른다. QuestProgress·AchievementProgress의 읽기 캐시와 작업사본은 `ObjectiveProgressPayloadPolicyLogic.Normalize`를 공유한다. 손상 컬렉션·미지원 내부 버전·중복/혼합/희소 outbox 배열은 원문을 보존하고 검증 실패로 중단한다. outbox 직렬화 실패는 성공이나 처리 영수증으로 인정하지 않으며 호출자가 기존 UoW로 진행도·pending·receipt를 복원한다. 정상 구형 데이터의 누적값·기수령 상태·영수증과 feature gate는 유지한다.
 
 `GameplayFactOutboxLogic:EnlistExplorationAttempt`가 기존 수동·자동 출발 UoW에 GameplayFactOutbox·QuestProgress·AchievementProgress를 추가한다. `StageExplorationAttempt`는 새 run/job ID별 DUNGEON_ENTER 1회와 리그 소대의 LEAGUE_ENTER 1회를 적재하고 기존 PrepareDrain으로 즉시 투영한다. 입장 전 예약·등록은 세지 않으며 연습·실패·재전송·인계·결산은 추가 횟수를 만들지 않는다. 출발 시각의 게임 날짜에 귀속되고, 출발 비용·헤더·횟수·영수증은 기존 periodic/leave flush와 같은 단위로 지연 저장한다. 실패는 기존 UoW 롤백을 사용한다. 일일임무 ID·활동도·보상은 유지한다. QuestProgress의 선택 필드 dailyAttemptRevision=1로 기존 당일 DUNGEON_CLEAR 실적을 DUNGEON_ENTER로 한 번 계승하고, 바뀐 임무의 기존 달성·수령은 선택 필드 grandfatheredDailyCompletion으로 유지한다. 기존 조건별 값도 지우지 않는다. 다음 게임일에는 기존 일일 행·facts 초기화가 이 계승을 만료하며 새 리그 횟수로 계산한다. 업적·주간·기간 임무의 DUNGEON_CLEAR는 결산 기준을 유지한다.
+
+### 리그 입장 레벨 잠금 (2026-10-07)
+
+| 현재 상태 | 입력 | 조건/처리 | 결과 |
+|---|---|---|---|
+| 성장 정보 로드 전 또는 원정대 Lv.1 | HOME 렌더 / 리그 진입 | 입장·충전 버튼 비활성, 해제 레벨 표시; 직접 Navigate도 거절 | HOME 유지 |
+| 잠금 | 성공한 Load/GetResourceHud 성장 투영 | 원정대 level >= 2 | 재진입 없이 레벨 잠금 해제; 기존 진행권·경기 조건 적용 |
+| 원정대 Lv.2 이상 | 리그 출전 편성·수동/자동 시작·충전 | 서버 PlayerCore 성장값 재검사 | 기존 처리 계속 |
+| 원정대 Lv.2 미만 | 직접 서버 편성·시작·충전 요청 | 변경 전 LEAGUE_LEVEL_LOCKED | 비용·편성 변경 없음 |
+
+기존 온보딩 진행도는 이 잠금을 해제하지 않는다. 후속 튜토리얼의 자동 시작·완료 상태는 이번 구현에 포함하지 않는다.

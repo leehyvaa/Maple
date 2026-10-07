@@ -26,7 +26,7 @@ b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.panel("ScreenRoot/Dim", { anchor: "stretch", color: "#071321", alpha: 0.72, raycast: true });
 b.panel("ScreenRoot/Window", { rect_size: [760, 840], color: "#F5E8C8", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "Reward Summary", {
-  anchor: "top-center", pos: [0, -52], rect_size: [650, 60], size: 38, bold: true, color: "#244F78",
+  anchor: "top-center", pos: [0, -52], rect_size: [480, 60], size: 38, bold: true, color: "#244F78",
 });
 text("ScreenRoot/Window/Subtitle", "Committed rewards from this action", {
   anchor: "top-center", pos: [0, -108], rect_size: [650, 44], size: 24, color: "#52738D",
@@ -86,6 +86,13 @@ button("ScreenRoot/Window/CombatReportButton", "Combat Analysis", {
 button("ScreenRoot/Window/ConfirmButton", "Confirm", {
   anchor: "bottom-center", pos: [170, 50], rect_size: [280, 88], font_size: 29,
 });
+button("ScreenRoot/Window/SettlementCloseButton", "닫기", {
+  anchor: "top-right", pivot: [1, 1], pos: [-16, -12], rect_size: [100, 88], font_size: 24,
+  image_ruid: "9d7402423b994eb9b8bc2112b2ded4f9", color: "#203955", enable: false,
+});
+b.patchComponent("ScreenRoot/Window/SettlementCloseButton", "MOD.Core.TextGUIRendererComponent", {
+  IsLocalizationKey: false, AllowAutomaticTranslation: true,
+});
 
 b.empty("ScreenRoot/SettlementFxRoot", {
   anchor: "stretch", enable: true,
@@ -128,6 +135,7 @@ b.write(OUTPUT, {
     EmptyText: "ScreenRoot/Window/EmptyText",
     CombatReportButton: "ScreenRoot/Window/CombatReportButton",
     ConfirmButton: "ScreenRoot/Window/ConfirmButton",
+    SettlementCloseButton: "ScreenRoot/Window/SettlementCloseButton",
     SettlementMesoPanel: "ScreenRoot/Window/SettlementMesoPanel",
     SettlementMesoLabel: "ScreenRoot/Window/SettlementMesoPanel/Label",
     SettlementMesoAmount: "ScreenRoot/Window/SettlementMesoPanel/Amount",

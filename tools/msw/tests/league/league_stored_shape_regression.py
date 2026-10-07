@@ -15,7 +15,7 @@ class LeagueStoredShape(unittest.TestCase):
         cls.lua = LEAGUE_FIXTURE.LeagueTransactionReview.lua
         cls.h = LEAGUE_FIXTURE.LeagueTransactionReview.harness
         cls.h.load_class('LeagueSeasonRewardDomainLogic', {'HasOutbox', 'EnsureState'})
-        cls.h.load_class('LeagueApplicationSupportLogic', {'Deliver'})
+        cls.h.load_class('LeagueApplicationSupportLogic', {'Deliver', 'IsLeagueUnlocked'})
 
     def setUp(self):
         LEAGUE_FIXTURE.LeagueTransactionReview().setUp()

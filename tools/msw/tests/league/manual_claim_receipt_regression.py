@@ -1,4 +1,5 @@
 """Frozen manual loot receipts survive duplicate claims and minimal headers without another grant."""
+import json
 import unittest
 import manual_claim_recovery_regression as claims
 
@@ -22,16 +23,24 @@ class ManualClaimReceiptRegression(unittest.TestCase):
         ''')
 
     def test_original_and_saved_duplicate_return_the_same_items_without_grant(self):
-        self.lua.execute('''
+        original = self.lua.execute('''
             local first=claimNormally();assert(#first.cargo.items==3)
             local original=_HttpService:JSONEncode(first.cargo)
             reloadClaimBoundary()
-            for _,action in ipairs({'claim-original','claim-new'}) do
-                local result=_ExplorationSettlementServiceLogic:ClaimManual(owner,'private-owner','run-league',7,action)
-                assert(result.ok and result.duplicate and _HttpService:JSONEncode(result.cargo)==original)
-                assert(grants==1 and #writes==1 and resources:GetData().gold==25)
-            end
+            return original
         ''')
+        for action in ('claim-original', 'claim-new'):
+            with self.subTest(action=action):
+                self.lua.globals().receiptAction = action
+                duplicate = self.lua.execute('''
+                    local result=_ExplorationSettlementServiceLogic:ClaimManual(
+                        owner,'private-owner','run-league',7,receiptAction)
+                    assert(result.ok and result.duplicate)
+                    assert(grants==1 and #writes==1 and resources:GetData().gold==25)
+                    return _HttpService:JSONEncode(result.cargo)
+                ''')
+                # Object member order is not part of JSON identity; every cargo value is.
+                self.assertEqual(json.loads(duplicate), json.loads(original))
 
     def test_minimal_claimed_header_reads_existing_matching_history_summary(self):
         self.lua.execute('''

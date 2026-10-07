@@ -16,9 +16,10 @@ DATA = ROOT / "RootDesk/MyDesk/Data/Catalogs"
 class HomeLeagueUIRegression(unittest.TestCase):
     def test_recharge_click_explains_limits_then_hands_off_to_purchase_confirmation(self):
         h = create_harness()
+        h.load_class('ExpeditionProgressionDomainLogic', {'IsLeagueUnlocked', 'LeagueUnlockLevel'})
         h.load_class('HeadquartersLeaguePresenterLogic', {
             'Install', 'GetContext', 'RechargeTicket', 'CheckTicketRecharge',
-            'RenderButtons', 'CanEnterFromHome'})
+            'RenderButtons', 'CanEnterFromHome', 'ApplyExpeditionLevel'})
         h.load_class('HeadquartersLifecycleSupportLogic', {
             'SupportWireHeadquartersLeague', 'SupportUnwireHeadquartersLeague'})
         h.load_class('HeadquartersNavigationSupportLogic', {'FormatErrorMessage'})
@@ -48,6 +49,7 @@ class HomeLeagueUIRegression(unittest.TestCase):
                 OpenLeagueEntry=function() error('plus was routed to league entry') end,
                 OpenLeagueTicketPurchase=function(ticket) table.insert(purchases,ticket.balance) end}
             local presenter=_HeadquartersLeaguePresenterLogic
+            presenter:ApplyExpeditionLevel(2)
             context.RechargeLeagueTicket=function() presenter:RechargeTicket('default') end
             presenter:Install('default',context)
             _HeadquartersLifecycleSupportLogic:SupportWireHeadquartersLeague(context)

@@ -70,7 +70,7 @@ class RewardSettlementRegression(unittest.TestCase):
             acquired={}
             _RewardAcquireOverlayLogic={Show=function(_,entries,source) table.insert(acquired,{entries=entries,source=source}) end}
             v=_RewardSummaryUILogic
-            for _,key in ipairs({'ScreenRoot','TitleText','SubtitleText','RewardWindow','ConfirmButton','CombatReportButton','EmptyText',
+            for _,key in ipairs({'ScreenRoot','TitleText','SubtitleText','RewardWindow','ConfirmButton','SettlementCloseButton','CombatReportButton','EmptyText',
                 'SettlementMesoPanel','SettlementMesoLabel','SettlementMesoAmount','SettlementFxRoot','FloatingCoinTemplate','FlyingCoinTemplate',
                 'SettlementHudProxy','SettlementHudGoldText','SettlementBreakdown'}) do v[key]=entity() end
             v.RewardRecyclerEntity=entity(); v.RewardRecyclerEntity.RecycleScrollView={SetTotalCount=function(_,n) visibleRows=n end}

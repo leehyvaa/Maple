@@ -454,6 +454,62 @@ class RewardAcquireOverlayRegression(unittest.TestCase):
             assert(last.children['Body'].children['Count'].TextGUIRendererComponent.Text=='+6')
         ''')
 
+    def test_catalog_failure_is_rejected_without_opening_or_queuing(self):
+        self.h.lua.execute('''
+            _GrowthItemCatalogLogic.GetSnapshot=function()error('catalog unavailable')end
+            assert(not o:ShowDelayed({{itemId='gold',amount=30000}},'LEAGUE_CHEST',0.6))
+            assert(not o:IsOpen() and not o.ScreenRoot.Enable)
+        ''')
+
+    def test_particle_failure_aborts_once_and_next_reward_can_open(self):
+        self.h.lua.execute('''
+            local attempts=0
+            o.Particle.UIBasicParticleComponent.Play=function() attempts=attempts+1;error('effect unavailable')end
+            assert(o:Show({{itemId='gold',amount=30000}},'LEAGUE_CHEST'))
+            o:OnUpdate(0.05)
+            for i=1,100 do o:OnUpdate(0.05) end
+            assert(attempts==1 and o.Active==nil and not o:IsOpen() and not o.ScreenRoot.Enable)
+            assert(destroyed==1 and not o.Template.destroyed)
+            o.Particle.UIBasicParticleComponent.Play=function() end
+            assert(o:Show({{itemId='potion',amount=2}},'NEXT'));o:OnUpdate(0.05)
+            assert(o.Active~=nil and o.ScreenRoot.Enable)
+        ''')
+
+    def test_skip_failure_releases_overlay_input(self):
+        self.h.lua.execute('''
+            o:Show({{itemId='gold',amount=1000}},'LEAGUE_CHEST');o:OnUpdate(0.05)
+            _RewardAcquireCardPresenterLogic.ApplyFrame=function()error('card gone')end
+            o:OnDimClicked()
+            assert(o.Active==nil and not o.ScreenRoot.Enable and not o:IsOpen() and destroyed==1)
+        ''')
+
+    def test_broken_card_is_discarded_without_repeating_frame_errors(self):
+        self.h.lua.execute('''
+            o:Show({{itemId='gold',amount=1000}},'LEAGUE_CHEST');o:OnUpdate(0.05)
+            o.Active.views[1].entity.CanvasGroupComponent=nil
+            local draw=_RewardAcquireCardPresenterLogic.ApplyFrame
+            local attempts=0
+            _RewardAcquireCardPresenterLogic.ApplyFrame=function(self,...)
+                attempts=attempts+1;return draw(self,...)
+            end
+            for i=1,100 do o:OnUpdate(0.05) end
+            assert(attempts==1 and o.Active==nil and not o.ScreenRoot.Enable and destroyed==1)
+        ''')
+
+    def test_partial_layout_failure_cleans_created_cards(self):
+        self.h.lua.execute('''
+            local spawn=_SpawnService.SpawnByEntity
+            local attempts=0
+            _SpawnService.SpawnByEntity=function(self,...)
+                attempts=attempts+1
+                if attempts==2 then error('clone unavailable') end
+                return spawn(self,...)
+            end
+            o:Show({{itemId='gold',amount=1000},{itemId='potion',amount=2}},'LEAGUE_CHEST')
+            o:OnUpdate(0.05)
+            assert(attempts==2 and destroyed==1 and not o:IsOpen() and not o.ScreenRoot.Enable)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()
