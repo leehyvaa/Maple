@@ -14,11 +14,12 @@ script DataSetManifestCatalogLogic extends Logic
 				if minimum >= 0 then
 					return -1
 				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+				local declared = tonumber(manifest:GetCell(row, "minRows"))
+				if not _MasterDataValueLogic:IsInteger(declared) or declared < 0 then
+					return -1
+				end
+				minimum = declared
 			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 0 then
-			return -1
 		end
 		return minimum
 	end
@@ -28,7 +29,7 @@ script DataSetManifestCatalogLogic extends Logic
 		-- Ensures the dataset exists and satisfies the operator-owned manifest declaration.
 		local dataHandle = data
 		if data == nil then
-			return nil
+			return false
 		end
 		local minimum = self:GetDeclaredMinimum(dataSetName)
 		return minimum >= 1 and dataHandle:GetRowCount() >= minimum
