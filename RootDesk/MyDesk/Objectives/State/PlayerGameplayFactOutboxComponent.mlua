@@ -25,20 +25,41 @@ script PlayerGameplayFactOutboxComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table NormalizeData(table resolved)
-		-- Applies the same legacy collection shape to read caches and detached command drafts.
-		if resolved ~= nil then
-			resolved.pending = resolved.pending or {}
-			if #resolved.pending > 0 then
-				local normalized = { schemaVersion = 1 }
-				for _, fact in ipairs(resolved.pending) do
-					if fact.factId ~= nil and fact.factId ~= "" then normalized[fact.factId] = fact end
-				end
-				resolved.pending = normalized
-			end
-			resolved.receipts = resolved.receipts or {}
-			resolved.pending.schemaVersion = resolved.pending.schemaVersion or 1
-			resolved.receipts.schemaVersion = resolved.receipts.schemaVersion or 1
+		-- Validate the complete V1 input before mapping legacy arrays or supplying absent collections.
+		if type(resolved) ~= "table" or resolved.schemaVersion ~= 1 then return nil end
+		local pending, receipts = resolved.pending, resolved.receipts
+		if pending == nil then pending = {} end
+		if receipts == nil then receipts = {} end
+		for _, collection in ipairs({ pending, receipts }) do
+			if type(collection) ~= "table" or (collection.schemaVersion ~= nil and collection.schemaVersion ~= 1) then return nil end
 		end
+		local normalized, numericCount, namedCount = { schemaVersion = 1 }, 0, 0
+		for key, fact in pairs(pending) do
+			if key ~= "schemaVersion" then
+				if type(fact) ~= "table" or type(fact.factId) ~= "string" or fact.factId == ""
+					or fact.factId == "schemaVersion" or normalized[fact.factId] ~= nil then return nil end
+				if type(key) == "number" then
+					if key < 1 or key ~= math.floor(key) then return nil end
+					numericCount += 1
+				elseif type(key) == "string" and key == fact.factId then
+					namedCount += 1
+				else return nil end
+				normalized[fact.factId] = fact
+			end
+		end
+		-- A sparse or mixed table cannot be losslessly interpreted as the shipped array format.
+		if numericCount > 0 and (namedCount > 0 or numericCount ~= #pending) then return nil end
+		for factId, timestamp in pairs(receipts) do
+			if factId ~= "schemaVersion" then
+				if type(factId) ~= "string" or factId == "" or type(timestamp) ~= "number"
+					or timestamp ~= timestamp or timestamp < 0 or timestamp == math.huge
+					or timestamp ~= math.floor(timestamp) then return nil end
+			end
+		end
+		resolved.pending = numericCount > 0 and normalized or pending
+		resolved.pending.schemaVersion = 1
+		resolved.receipts = receipts
+		resolved.receipts.schemaVersion = 1
 		return resolved
 	end
 
@@ -50,24 +71,28 @@ script PlayerGameplayFactOutboxComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
-		-- Validates the outbox schema and collections.
-		local data = self:GetData()
-		return data ~= nil and data.schemaVersion == 1 and type(data.pending) == "table" and type(data.receipts) == "table"
+		-- Reads and commands use the same lossless compatibility boundary.
+		return self:GetData() ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Store(table data)
-		-- Commits outbox state and marks only its persistence domain dirty.
+	method boolean Store(table data)
+		-- Publish only supported, serializable outbox state and report success to the source transaction.
 		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
-		local safe = _MasterDataValueLogic:CopyJsonSafe(data)
+		local normalized = self:NormalizeData(data)
+		local safe = normalized ~= nil and _MasterDataValueLogic:CopyJsonSafe(normalized) or nil
 		if safe == nil then
 			log_error("DE-P2 FACT_OUTBOX_STORE_INVALID")
-			return
+			return false
 		end
-		self:RestorePayload(_HttpService:JSONEncode(safe))
-		self.CachedJson = ""
-		self.CachedData = nil
+		local encodedOk, encoded = pcall(function() return _HttpService:JSONEncode(safe) end)
+		if not encodedOk or encoded == nil or encoded == "" then
+			log_error("DE-P2 FACT_OUTBOX_ENCODE_FAILED")
+			return false
+		end
+		self:RestorePayload(encoded)
 		_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.GameplayFactOutboxKey)
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

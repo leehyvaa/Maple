@@ -18,6 +18,7 @@ from mlua_test_harness import create_harness
 class ObjectiveClaimCycleRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("ObjectiveProgressPayloadPolicyLogic")
         self.h.load_class("ObjectiveProgressLogic", {
             "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters", "IsCounterMilestone",
             "UpgradeDailyAttemptObjectives", "RefreshMilestones", "ResolveEligibilityState", "RefreshEligibilityObjectives",

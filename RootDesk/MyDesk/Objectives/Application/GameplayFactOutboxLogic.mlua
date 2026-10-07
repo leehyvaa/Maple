@@ -46,8 +46,9 @@ script GameplayFactOutboxLogic extends Logic
 		-- Stages a deduplicated fact in memory. The caller must include the outbox
 		-- component in the same persistence UoW as the source-domain mutation.
 		local outbox = owner ~= nil and owner:GetComponent("script.PlayerGameplayFactOutboxComponent") or nil
-		if outbox == nil or factId == "" or factType == "" or amount <= 0 then return false end
+		if outbox == nil or factId == "" or factId == "schemaVersion" or factType == "" or amount <= 0 then return false end
 		local data = outbox:CreateWorkingCopy()
+		if data == nil then log_error("DE-P2 FACT_OUTBOX_INVALID") return false end
 		if data.receipts[factId] ~= nil then return true end
 		if data.pending[factId] ~= nil then return true end
 		local decodedOk, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "{}") end)
@@ -62,8 +63,7 @@ script GameplayFactOutboxLogic extends Logic
 			sourceOperationId = tostring(payload.sourceOperationId or factId),
 			sourceFactOrdinal = math.floor(payload.sourceFactOrdinal or 0), sourceVersion = math.floor(payload.sourceVersion or 1),
 			payloadJson = payloadJson or "{}", createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
-		outbox:Store(data)
-		return true
+		return outbox:Store(data)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -84,8 +84,10 @@ script GameplayFactOutboxLogic extends Logic
 		local quests = owner ~= nil and owner:GetComponent("script.PlayerQuestProgressComponent") or nil
 		local achievements = owner ~= nil and owner:GetComponent("script.PlayerAchievementProgressComponent") or nil
 		if outbox == nil or quests == nil or achievements == nil then return end
+		local data = outbox:GetData()
+		if data == nil then log_error("DE-P2 FACT_OUTBOX_INVALID") return end
 		local hasPending = false
-		for id, _ in pairs(outbox:GetData().pending) do if id ~= "schemaVersion" then hasPending = true break end end
+		for id, _ in pairs(data.pending) do if id ~= "schemaVersion" then hasPending = true break end end
 		if not hasPending then return end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
@@ -126,6 +128,7 @@ script GameplayFactOutboxLogic extends Logic
 		end
 		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 		local data = outbox:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "FACT_OUTBOX_INVALID" } end
 		local applied = 0
 		local pendingIds = {}
 		for id, _ in pairs(data.pending) do if id ~= "schemaVersion" then table.insert(pendingIds, id) end end
@@ -153,7 +156,7 @@ script GameplayFactOutboxLogic extends Logic
 			table.sort(ids, function(a, b) return data.receipts[a] > data.receipts[b] end)
 			for index = self:GetOperationsPolicy().FACT_RECEIPTS_MAX + 1, #ids do data.receipts[ids[index]] = nil end
 		end
-		outbox:Store(data)
+		if not outbox:Store(data) then return { ok = false, code = "FACT_OUTBOX_STORE_FAILED" } end
 		return { ok = true, applied = applied }
 	end
 

@@ -1,0 +1,33 @@
+@Logic
+script ObjectiveProgressPayloadPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Normalize(table data, string entriesKey)
+		-- Quest and achievement readers share one supported-shape check and legacy clock/default conversion.
+		if type(data) ~= "table" or data.schemaVersion ~= 1
+			or (entriesKey ~= "quests" and entriesKey ~= "achievements") then return nil end
+		for _, key in ipairs({ "facts", entriesKey, "claimed", "cycleReset" }) do
+			local collection = data[key]
+			if collection ~= nil and (type(collection) ~= "table"
+				or (collection.schemaVersion ~= nil and collection.schemaVersion ~= 1)) then return nil end
+		end
+		local cycleReset = data.cycleReset or { DAY = data.resetAtUtcMs, WEEK = 0 }
+		local timestamps = { resetAtUtcMs = data.resetAtUtcMs, DAY = cycleReset.DAY, WEEK = cycleReset.WEEK }
+		for _, value in pairs(timestamps) do
+			if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge
+				or value ~= math.floor(value) then return nil end
+		end
+		-- No source field changes until every existing collection and timestamp has passed validation.
+		for _, key in ipairs({ "facts", entriesKey, "claimed" }) do
+			if data[key] == nil then data[key] = {} end
+			data[key].schemaVersion = 1
+		end
+		cycleReset.schemaVersion = 1
+		cycleReset.DAY = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(cycleReset.DAY or 0)
+		cycleReset.WEEK = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(cycleReset.WEEK or 0)
+		data.cycleReset = cycleReset
+		data.resetAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(data.resetAtUtcMs or 0)
+		return data
+	end
+
+end

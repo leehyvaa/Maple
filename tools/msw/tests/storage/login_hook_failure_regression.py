@@ -22,6 +22,7 @@ class LoginHookFailureRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = create_harness()
+        cls.h.load_class("ObjectiveProgressPayloadPolicyLogic")
         cls.lua = cls.h.lua
         cls.h.load_class("AccountLoginHookRegistryLogic")
         cls.h.load_class("PlayerDBManagerComponent", {

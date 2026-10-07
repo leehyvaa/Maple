@@ -20,19 +20,7 @@ script PlayerQuestProgressComponent extends Component
 		local resolved = _PersistencePayloadCacheLogic:Resolve("QuestProgress", payloadJson, self.CachedJson, self.CachedData)
 		self.CachedJson = payloadJson
 		self.CachedData = resolved
-		if resolved ~= nil then
-			resolved.facts = resolved.facts or {}
-			resolved.quests = resolved.quests or {}
-			resolved.claimed = resolved.claimed or {}
-			resolved.cycleReset = resolved.cycleReset or { schemaVersion = 1, DAY = resolved.resetAtUtcMs or 0, WEEK = 0 }
-			resolved.facts.schemaVersion = resolved.facts.schemaVersion or 1
-			resolved.quests.schemaVersion = resolved.quests.schemaVersion or 1
-			resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
-			resolved.resetAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(resolved.resetAtUtcMs or 0))
-			resolved.cycleReset.DAY = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(resolved.cycleReset.DAY or 0))
-			resolved.cycleReset.WEEK = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(resolved.cycleReset.WEEK or 0))
-		end
-		return resolved
+		return _ObjectiveProgressPayloadPolicyLogic:Normalize(resolved, "quests")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -43,11 +31,8 @@ script PlayerQuestProgressComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
-		-- Validates required quest collections and schema.
-		local data = self:GetData()
-		return data ~= nil and data.schemaVersion == 1 and type(data.facts) == "table"
-			and type(data.quests) == "table" and type(data.claimed) == "table"
-			and type(data.cycleReset) == "table"
+		-- Uses the same supported-shape boundary as read projections and command copies.
+		return self:GetData() ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -77,7 +62,7 @@ script PlayerQuestProgressComponent extends Component
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		return _ObjectiveProgressPayloadPolicyLogic:Normalize(_HttpService:JSONDecode(self.PayloadJson), "quests")
 	end
 
 end
