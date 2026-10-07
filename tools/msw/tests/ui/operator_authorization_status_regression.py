@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT/'tools/msw'))
 sys.path.insert(0,str(ROOT/'tools/msw/tests/storage'))
 from mlua_test_harness import create_harness
-from operator_player_read_contract_regression import bind_handlers
+from operator_ui_fixture import bind_handlers
 h=create_harness()
 h.load_class('OperationsAdminUILogic', {'AuthorizationUnavailable','OnUpdate','RefreshSnapshot','GetPolicy'})
 h.load_class('OperatorWorkspaceViewSupportLogic', {'RenderOwnRole','SetOwnRole','SetOwnRoleState'})
@@ -20,7 +20,9 @@ _FeatureClientLogic={AdminAuthorized=true}
 entered, requests, navigated, controls = 0,0,{},{}
 _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
 _OperatorWorkspaceViewSupportLogic.SetText=function(_,path,value)controls[path]=value end
-_OperatorWorkspaceUILogic={PageId='OPS_CONNECTION',Enter=function()entered=entered+1 end}
+local cacheEvictions=0
+_OperatorWorkspaceUILogic={PageId='OPS_CONNECTION',Enter=function()entered=entered+1 end,
+ RevokeReadAccess=function()cacheEvictions=cacheEvictions+1 end}
 _GameRequestBridgeFeatureLogic={RequestGetOperatorCommands=function()requests=requests+1 end}
 _UIScreenStateLogic={Navigate=function(_,action)table.insert(navigated,action)end}
 _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,_,_,raw)return _HttpService:JSONDecode(raw)end}
@@ -32,6 +34,7 @@ v.PendingCommand='keep-draft'
 v.CanInspectAccount=true
 result('OPERATOR_AUTH_UNAVAILABLE')
 assert(#navigated==0 and v.ScreenRoot.Enable and v.PendingCommand=='keep-draft')
+assert(cacheEvictions==0,'unavailable authority is not cache revocation')
 assert(v.CanInspectAccount,'transient failure must retain previously confirmed client navigation')
 assert(_OperatorWorkspaceViewSupportLogic.OwnRoleState=='unavailable')
 assert(_FeatureClientLogic.AdminAuthorized and entered==0)
@@ -48,6 +51,7 @@ result('OPERATOR_AUTH_UNAVAILABLE')
 assert(restored=='EVENTS','failed snapshot refresh left catalog content hidden')
 result('FORBIDDEN')
 assert(#navigated==1 and navigated[1]=='OPEN_PRODUCT_HOME' and not _FeatureClientLogic.AdminAuthorized)
+assert(cacheEvictions==1,'confirmed revocation must evict protected client data')
 _OperatorWorkspaceViewSupportLogic:SetOwnRole({verified=true,roles={'SECURITY_ADMIN','OPERATIONS'}})
 assert(string.find(controls['CategoryBar/OwnRole'],'SECURITY_ADMIN',1,true))
 _OperatorWorkspaceViewSupportLogic:SetOwnRoleState('unavailable')

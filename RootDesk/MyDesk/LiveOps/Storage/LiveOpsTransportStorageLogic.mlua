@@ -9,28 +9,71 @@ script LiveOpsTransportStorageLogic extends Logic
 		return self.PolicyRules
 	end
 
+
 	@ExecSpace("ServerOnly")
 	method table Configuration()
-		-- Secret configuration is read only on the server and never returned through operator RPCs.
-		if (self._T.nextConfig or 0)>_UtilLogic.ElapsedSeconds then return self._T.config or {} end
-		self._T.nextConfig=_UtilLogic.ElapsedSeconds+self:GetPolicy().TRANSPORT_CONFIG_CACHE_SECONDS self._T.config={}
-		local observation=nil
-		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetAndWait",nil,1,"",1) end)
-		local code,raw=_DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1"):GetAndWait("config")
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw) end)
-		if code~=0 then return {} end
-		local ok,data=pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not ok or type(data)~="table" or data.enabled~=true or data.worldId~=Environment.WorldId then return {} end
-		if not Environment:IsPublishedPlay() and data.allowMaker~=true then return {} end
-		if type(data.url)~="string" or string.match(data.url,"^https://[%w%.%-]+[:%d]*/?$")==nil
-			or type(data.token)~="string" or #data.token<32 then return {} end
-		data.url=string.gsub(data.url,"/$","") self._T.config=data
-		return data
+		-- Keep successful bytes internally, but never expose stale enabled configuration after failure.
+		if self._T.configBusy then return { status = "UNAVAILABLE" } end
+		if (self._T.nextConfig or 0) > _UtilLogic.ElapsedSeconds then
+			if self._T.configStatus == "VALID" then return self._T.config end
+			return { status = self._T.configStatus or "UNAVAILABLE", nativeCode = self._T.configNativeCode }
+		end
+		self._T.configBusy = true
+		local generation = self._T.configGeneration or 0
+		local readToken = {}
+		self._T.configReadToken = readToken
+		local code, raw = nil, nil
+		local readOk = pcall(function()
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
+			code, raw = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1"):GetAndWait("config")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
+		end)
+		local status, data = "UNAVAILABLE", nil
+		if readOk and code == 1000002 then status = "DISABLED"
+		elseif readOk and code == 0 then
+			local decoded, candidate = pcall(function() return _HttpService:JSONDecode(raw) end)
+			if decoded and type(candidate) == "table" then
+				if candidate.enabled == false then status = "DISABLED"
+				elseif candidate.enabled == true and candidate.worldId == Environment.WorldId
+					and (Environment:IsPublishedPlay() or candidate.allowMaker == true)
+					and type(candidate.url) == "string" and string.match(candidate.url, "^https://[%w%.%-]+[:%d]*/?$") ~= nil
+					and type(candidate.token) == "string" and #candidate.token >= 32 then
+					status = "VALID" data = candidate data.url = string.gsub(data.url, "/$", "")
+				end
+			end
+		end
+		-- Native reads can resume after a connection edit or lifecycle cleanup. Only their original generation may publish.
+		local ownsRead = self._T.configReadToken == readToken
+		if ownsRead then self._T.configBusy = false self._T.configReadToken = nil end
+		if not ownsRead or (self._T.configGeneration or 0) ~= generation then
+			log("[VRF] OPS_TRANSPORT obsolete_config_read_ignored")
+			return { status = "UNAVAILABLE" }
+		end
+		self._T.configStatus, self._T.configNativeCode = status, code
+		if status == "VALID" then
+			self._T.config = data self._T.configBackoff = 0
+			self._T.nextConfig = _UtilLogic.ElapsedSeconds + self:GetPolicy().TRANSPORT_CONFIG_CACHE_SECONDS
+			log("[VRF] OPS_TRANSPORT config=VALID")
+			return data
+		end
+		if status == "DISABLED" then
+			self._T.config = nil self._T.configBackoff = 0
+			self._T.nextConfig = _UtilLogic.ElapsedSeconds + self:GetPolicy().TRANSPORT_CONFIG_CACHE_SECONDS
+		else
+			self._T.configBackoff = math.min(30, math.max(code == 1000005 and 30 or 5, (self._T.configBackoff or 2.5) * 2))
+			self._T.nextConfig = _UtilLogic.ElapsedSeconds + self._T.configBackoff
+			log_warning("DE-OPS TRANSPORT_CONFIG_UNAVAILABLE native=" .. tostring(code))
+		end
+		return { status = status, nativeCode = code }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void InvalidateConfiguration()
-		self._T.config = nil self._T.nextConfig = 0
+		-- Connection edits force revalidation without using the old configuration as authority.
+		self._T.configGeneration = (self._T.configGeneration or 0) + 1
+		self._T.configNativeCode = nil
+		self._T.configStatus = "UNAVAILABLE" self._T.nextConfig = 0 self._T.configBackoff = 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -38,7 +81,7 @@ script LiveOpsTransportStorageLogic extends Logic
 		-- The configured receiver accepts archives/checkpoints only, never game commands or DB writes.
 		if route~="ingest" and route~="checkpoint" and route~="support/exports/link" then return {ok=false,code="ROUTE_INVALID"} end
 		local config=self:Configuration()
-		if config.enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
+		if config.enabled~=true then return {ok=false,code=config.status == "UNAVAILABLE" and "TRANSPORT_CONFIG_UNAVAILABLE" or "TRANSPORT_DISABLED", nativeCode=config.nativeCode} end
 		local caseRequest=document.kind=="DE_SUPPORT_CASE_EXPORT" or route=="support/exports/link"
 		local expiresAt=document.expiresAtUtcMs
 		if caseRequest and (type(expiresAt)~="number" or expiresAt~=expiresAt or math.abs(expiresAt)==math.huge) then
@@ -74,6 +117,8 @@ script LiveOpsTransportStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Release secret cache without writing credentials to logs or synchronized properties.
-		self._T.config=nil self._T.nextConfig=0
+		self._T.configGeneration = (self._T.configGeneration or 0) + 1
+		self._T.configReadToken = nil self._T.configNativeCode = nil
+		self._T.config=nil self._T.nextConfig=0 self._T.configStatus=nil self._T.configBackoff=0 self._T.configBusy=false
 	end
 end

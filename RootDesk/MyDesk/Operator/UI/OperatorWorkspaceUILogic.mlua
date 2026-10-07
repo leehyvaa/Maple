@@ -2,6 +2,8 @@
 script OperatorWorkspaceUILogic extends Logic
 
 	property table PolicyRules = nil
+	property number DataRefreshSeconds = 30
+	property integer ReadCacheLimit = 12
 
 	@ExecSpace("ClientOnly")
 	method table GetPolicy()
@@ -58,6 +60,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Wires the workspace once. Hidden legacy controls stay disconnected from this flow.
+		log("[VRF] OPS_UI_BOOT")
 		if self.Wired then return end
 		_OperatorWorkspaceViewSupportLogic:EnsureGridRows(self.VisibleRows)
 		self.Wired = true
@@ -95,7 +98,9 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Reads may be dropped by the RPC limiter. Release only this read, never retry a mutation.
+		-- Advance display-only reads and action controls; mutations are never retried here.
+		self:PollDataRefresh(delta)
+		self:RenderDraftActions()
 		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
 		for _, key in ipairs({ "mailRequest", "restorePreviewRequest" }) do
 			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
@@ -148,6 +153,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Evict protected display data at the client session boundary.
+		self:ClearReadCache()
 		-- Release input listeners and grid callbacks along with the existing button listeners.
 		for _, binding in pairs(self._T.assetInputHandlers or {}) do
 			if isvalid(binding.entity) then binding.entity:DisconnectEvent(TextInputValueChangeEvent,binding.connection) end
@@ -165,6 +172,7 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		self.CodeFieldHandlers = {}
 		self.Wired = false
+		self._T.actionPresentationKey = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -215,6 +223,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearApproval ~= nil then
 			_OperatorPlayerManagementUILogic:ClearApproval()
 		else _OperatorPlayerManagementUILogic.PreviewRequestId = "" end
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -422,7 +431,7 @@ script OperatorWorkspaceUILogic extends Logic
 		for _, name in ipairs({"SearchInput","SearchButton"}) do
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/" .. name, list or pageId == "AUDIT")
 		end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/RefreshButton", list or pageId == "AUDIT")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/RefreshButton", list or account or pageId == "AUDIT")
 		for _, name in ipairs({"SearchExact","SearchName","FilterButton","FilterChip"}) do
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/" .. name, list)
 		end
@@ -471,6 +480,8 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorAccountResetUILogic:Enter()
 		end
 		if connectionPage then _OperatorConnectionUILogic:Enter() end
+		self:RenderDraftActions()
+		self:RenderDataFreshness()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -631,10 +642,10 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		-- Keep the last account page while its replacement is being read.
-		if self.PageId == "ACCOUNTS" then self:RequestAccounts("") return end
+		-- FORCE is explicit; retain the last page until a successful replacement is published.
+		if self.PageId == "ACCOUNTS" then self:RequestAccountsMode("", "FORCE") return end
 		if self.PageId == "ACCOUNT_EXPORT" then self:BeginExport()
-		elseif string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:RequestSection(self.Section, "")
+		elseif self:IsNormalDetailPage() then self:RequestSectionMode(self.Section, "", "FORCE")
 		elseif self.PageId == "AUDIT" then self:RequestAudit("")
 		elseif self.PageId == "CASE_LIST" then self:RequestCases("")
 		elseif self.PageId == "BULK_JOBS" then self:RequestBulkJobs("")
@@ -646,7 +657,6 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "ACCOUNTS" then return end
 		if self.SortField == field then self.SortDirection = self.SortDirection == "asc" and "desc" or "asc"
 		else self.SortField = field self.SortDirection = "desc" end
-		self.Cursor = ""
 		self:RequestAccounts("")
 	end
 
@@ -668,7 +678,6 @@ script OperatorWorkspaceUILogic extends Logic
 		local row = { field = field, value = value }
 		row["operator"] = self.FilterOp
 		table.insert(self.Filters, row)
-		self.Cursor = ""
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/FilterChip", string.format(_OperatorWorkspaceViewSupportLogic:W("filter_chip"), tostring(#self.Filters)))
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/FilterEditor", false)
 		self:RequestAccounts("")
@@ -693,7 +702,11 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetGrid()
-		-- Leaving the query discards its presentation cache and continuation together.
+		-- Save public last-good presentation before invalidating the current query owner.
+		self:SaveReadView()
+		self._T.viewMeta = nil
+		self._T.viewReadKey = ""
+		self._T.desiredRead = nil
 		self._T.accountQueryKey = ""
 		self._T.accountScanCursor = ""
 		self._T.auditQueryText = nil
@@ -713,7 +726,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.deliveryRequest = ""
 		self._T.exportRequest = ""
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearRequests ~= nil then
-			_OperatorPlayerManagementUILogic:ClearRequests()
+			_OperatorPlayerManagementUILogic:InvalidateReadOwner()
 		else
 			local view = _OperatorPlayerManagementUILogic
 			view.ListRequestId = ""
@@ -725,9 +738,9 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSnapshotExpired()
-		self.Cursor = ""
-		self.PageStack = {}
-		self:ResetGrid()
+		-- Restart continuation ownership without erasing the displayed successful data.
+		self.Cursor = "" self.PageStack = {} self.ForwardPages = {}
+		self._T.nextGridPage = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -750,7 +763,8 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW" then self:BindAccountRows(self.Rows)
 		else self:BindDetailRows(self.Rows) end
 		local scanning = self.PageId == "ACCOUNTS" and (self._T.accountScanCursor or "") ~= ""
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", #self.Rows == 0 and not self:GridRequestPending() and not scanning)
+		local confirmedEmpty = self:CurrentReadKey() == "" or ((self._T.viewMeta or {}).hasData == true and (self._T.viewMeta or {}).refreshState == "FRESH")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", #self.Rows == 0 and confirmedEmpty and not self:GridRequestPending() and not scanning)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/PageCount", #self.Rows == 0 and "" or (tostring(self.RowOffset + 1) .. "–" .. tostring(math.min(self.RowOffset + self.VisibleRows, #self.Rows))))
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/PrevPage", not scanning and (self.RowOffset > 0 or #self.PageStack > 0))
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/NextPage", scanning or self.RowOffset + self.VisibleRows < #self.Rows or #self.ForwardPages > 0 or self.Cursor ~= "")
@@ -798,61 +812,58 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestAccounts(string cursor)
-		-- A scan cursor continues discovery. It is not a confirmed account page.
-		if self.PageId ~= "ACCOUNTS" then return end
-		if not self.AdminContext.CanInspect() then return end
-		local nextCursor = cursor or ""
-		local queryKey = self:AccountQueryKey()
-		local sameQuery = self._T.accountQueryKey == queryKey
-		if sameQuery and _OperatorPlayerManagementUILogic.ListRequestId ~= "" then return end
-		if nextCursor == "" then
-			if not sameQuery then self:ResetGrid() end
-			self._T.nextGridPage = nil
-			self._T.accountQueryKey = queryKey
-			self._T.accountScanCursor = ""
-		end
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("accounts_scanning"))
-		_OperatorPlayerManagementUILogic:RequestDirectory(self.SearchMode, self.SearchText, nextCursor, self.Filters, self.SortField, self.SortDirection, self.VisitId)
+		-- Search, sort, continuation and menu entry reuse the server projection.
+		self:RequestAccountsMode(cursor, "REUSE")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RetainGridAfterReadFailure(string code)
-		-- Keep a previous result on transient failures, but discard it after confirmed access loss.
+		-- Only confirmed access loss evicts protected cached rows and approvals.
 		self._T.nextGridPage = nil
-		if code == "FORBIDDEN" or code == "OPERATOR_FORBIDDEN" or code == "FEATURE_DISABLED" then self:ResetGrid()
+		if self:IsAccessRevoked(code) then self:ClearReadCache() self:ResetGrid() self.ProfileCode = ""
 		else self:BindGrid() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyList(table payload, boolean ok, string code, integer visit)
+		-- Failed envelopes may carry retained data; completeness is independent from delivery success.
 		if visit ~= self.VisitId or self.PageId ~= "ACCOUNTS" then return end
-		if not ok or payload == nil then
-			self:RetainGridAfterReadFailure(code)
-			if tostring(code) == "SNAPSHOT_EXPIRED" then
-				self.Cursor = ""
-				self.PageStack = {}
-				self._T.accountScanCursor = ""
-			end
-			self:BindGrid()
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("list_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code))
-			return
+		local requestOwner = _OperatorPlayerManagementUILogic._T.listOwner
+		if requestOwner ~= nil and not self:AcceptReadOwner(requestOwner) then return end
+		if self:IsAccessRevoked(code) then self:RetainGridAfterReadFailure(code) return end
+		local complete = self:ReadComplete(payload, ok)
+		local old = self._T.viewMeta or {}
+		local retained = old.hasData == true
+		local scanning = payload ~= nil and (payload.provisional == true
+			or (payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS"))
+		if complete then
+			local samePage = self.SnapshotId ~= "" and self.SnapshotId == (payload.querySnapshotId or "")
+				and self._T.viewRequestCursor == (requestOwner ~= nil and requestOwner.cursor or "")
+			self.SnapshotId = payload.querySnapshotId or ""
+			if not samePage then self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "") end
+			self._T.accountScanCursor = ""
+		elseif not retained and payload ~= nil and payload.hasData == true then
+			-- A server-retained completed generation can seed a previously unopened view.
+			self.SnapshotId = payload.querySnapshotId or ""
+			self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
+		elseif not retained and payload ~= nil and #(payload.rows or {}) > 0 then
+			-- Initial partial data is explicitly incomplete, with no successful-update timestamp.
+			self:AcceptGridRows(payload.rows, payload.nextCursor or "")
 		end
-		self.SnapshotId = payload.querySnapshotId or ""
-		local scanning = payload.provisional == true
-		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
 		if scanning then
-			self._T.accountScanCursor = payload.nextCursor or ""
-			self.Cursor = self._T.accountScanCursor
-			self._T.nextGridPage = nil
-			self:BindGrid()
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
-			log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=true matched=" .. tostring(payload.knownMatchedCount))
-			return
-		end
-		self._T.accountScanCursor = ""
-		self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
-		log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=false")
+			self._T.accountScanCursor = not retained and (payload.nextCursor or "") or ""
+			-- Scan progress is separate from immutable PAGE continuation.
+			if not retained then self.Cursor = self._T.accountScanCursor end
+		elseif not complete then self._T.accountScanCursor = "" end
+		self:ApplyReadMetadata(payload, ok, code, complete)
+		if complete and requestOwner ~= nil then self._T.viewRequestCursor = requestOwner.cursor or "" end
+		self:BindGrid()
+		local coverage = payload ~= nil and _OperatorAccountPresenterLogic:Coverage(payload) or ""
+		if not ok then coverage = _OperatorWorkspaceViewSupportLogic:W("list_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code) end
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", coverage)
+		self:SaveReadView()
+		log("[VRF] OPS_LIST_VIEW state=" .. tostring((self._T.viewMeta or {}).refreshState) .. " rows=" .. tostring(#self.Rows)
+			.. " updated=" .. tostring((self._T.viewMeta or {}).dataUpdatedAtUtcMs or 0))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -958,58 +969,53 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestSection(string section, string cursor)
-		if self.ProfileCode == "" then return end
-		local queryKey = self.ProfileCode .. ":" .. self.PageId .. ":" .. section
-		if self._T.detailQueryKey == queryKey and _OperatorPlayerManagementUILogic.DetailRequestId ~= "" then return end
-		if (cursor or "") == "" then
-			if self._T.detailQueryKey ~= queryKey then self:ResetGrid() end
-			self._T.nextGridPage = nil
-		end
-		self._T.detailQueryKey = queryKey
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("account_loading"))
-		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.RequestDetailWithContext ~= nil then
-			_OperatorPlayerManagementUILogic:RequestDetailWithContext(self.ProfileCode, section == "resources" and "summary" or section, cursor or "", self.VisitId, self.PageId)
-		else
-			_OperatorPlayerManagementUILogic._T.detailVisit = self.VisitId
-			_OperatorPlayerManagementUILogic._T.detailPage = self.PageId
-			_OperatorPlayerManagementUILogic:RequestDetail(self.ProfileCode, section == "resources" and "summary" or section, cursor or "")
-		end
+		-- Ordinary section/page changes share the account snapshot.
+		self:RequestSectionMode(section, cursor, "REUSE")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyDetail(table payload, boolean ok, string code)
-		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.MatchesDetailRequest ~= nil then
-			if not _OperatorPlayerManagementUILogic:MatchesDetailRequest(self.VisitId, self.PageId) then return end
-		else
-			if _OperatorPlayerManagementUILogic._T.detailVisit ~= self.VisitId then return end
-			if _OperatorPlayerManagementUILogic._T.detailPage ~= self.PageId then return end
-		end
-		if string.sub(self.PageId, 1, 8) ~= "ACCOUNT_" then return end
+		-- Verify visit/target/section before staging a replacement or retaining failure metadata.
+		local view = _OperatorPlayerManagementUILogic
+		if not view:MatchesDetailRequest(self.VisitId, self.PageId) then return end
+		if not self:IsNormalDetailPage() then return end
 		if payload ~= nil and payload.targetProfileCode ~= self.ProfileCode then return end
-		if not ok or payload == nil then
-			self:RetainGridAfterReadFailure(code)
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("detail_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code))
-			return
+		if self:IsAccessRevoked(code) then self:RetainGridAfterReadFailure(code) return end
+		local complete = self:ReadComplete(payload, ok)
+		local retained = (self._T.viewMeta or {}).hasData == true
+		if payload ~= nil and (complete or (not retained and (payload.hasData == true or #(payload.rows or {}) > 0))) then
+			local rows = payload.rows or {}
+			if self.PageId == "ACCOUNT_OVERVIEW" and rows[1] ~= nil then
+				local summary = rows[1]
+				local wallet = type(summary.resources) == "table" and type(summary.resources.wallet) == "table" and summary.resources.wallet or {}
+				local progression = type(summary.progression) == "table" and summary.progression or {}
+				local counts = type(summary.counts) == "table" and summary.counts or {}
+				rows = { { profileCode = summary.profileCode, expeditionName = summary.expeditionName,
+					expeditionLevel = progression.level, gold = type(summary.resources) == "table" and summary.resources.gold or nil,
+					dimensionCrystal = wallet.dimension_crystal, expeditionToken = wallet.expedition_token,
+					activeCharacters = counts.activeCharacters, availability = summary.availability,
+					presence = summary.presence, errors = summary.errors, observedAtUtcMs = summary.observedAtUtcMs } }
+			elseif self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil and rows[1].kind ~= "GOLD" then
+				rows = _OperatorWorkspaceViewSupportLogic:ResourceRows(rows[1])
+			end
+			local owner = view._T.detailOwner
+			local samePage = self.SnapshotId ~= "" and self.SnapshotId == (payload.snapshotId or "")
+				and self._T.viewRequestCursor == (owner ~= nil and owner.cursor or "")
+			self.SnapshotId = payload.snapshotId or ""
+			if not samePage then self:AcceptGridRows(rows, payload.nextCursor or "") end
+			if complete and owner ~= nil then self._T.viewRequestCursor = owner.cursor or "" end
 		end
-		local rows = payload.rows or {}
-		if self.PageId == "ACCOUNT_OVERVIEW" and rows[1] ~= nil then
-			local summary = rows[1]
-			local wallet = type(summary.resources) == "table" and type(summary.resources.wallet) == "table" and summary.resources.wallet or {}
-			local progression = type(summary.progression) == "table" and summary.progression or {}
-			local counts = type(summary.counts) == "table" and summary.counts or {}
-			rows = { { profileCode = summary.profileCode, expeditionName = summary.expeditionName,
-				expeditionLevel = progression.level, gold = type(summary.resources) == "table" and summary.resources.gold or nil,
-				dimensionCrystal = wallet.dimension_crystal, expeditionToken = wallet.expedition_token,
-				activeCharacters = counts.activeCharacters, availability = summary.availability,
-				presence = summary.presence, errors = summary.errors } }
-		else
-			if self.PageId == "ACCOUNT_RESOURCES" and rows[1] ~= nil and rows[1].kind ~= "GOLD" then rows = _OperatorWorkspaceViewSupportLogic:ResourceRows(rows[1]) end
+		self:ApplyReadMetadata(payload, ok, code, complete)
+		self:BindGrid()
+		local coverage = _OperatorWorkspaceViewSupportLogic:W("detail_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code)
+		if ok and payload ~= nil then
+			coverage = string.format(_OperatorWorkspaceViewSupportLogic:W("detail_coverage"), tostring(payload.totalKnownCount or #self.Rows),
+				_OperatorWorkspaceViewSupportLogic:W(payload.enumerationComplete == true and "enumeration_last" or "enumeration_more"))
 		end
-		self:AcceptGridRows(rows, payload.nextCursor or "")
-		local complete = _OperatorWorkspaceViewSupportLogic:W(payload.enumerationComplete == true and "enumeration_last" or "enumeration_more")
-		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", string.format(_OperatorWorkspaceViewSupportLogic:W("detail_coverage"),
-			tostring(payload.totalKnownCount or #rows), complete))
-		log("DE-OPS GRID_BIND rows=" .. tostring(#rows) .. " page=" .. self.PageId)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", coverage)
+		self:SaveReadView()
+		log("[VRF] OPS_DETAIL_VIEW state=" .. tostring((self._T.viewMeta or {}).refreshState) .. " rows=" .. tostring(#self.Rows)
+			.. " updated=" .. tostring((self._T.viewMeta or {}).dataUpdatedAtUtcMs or 0))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1053,7 +1059,7 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("reclaim_execute"))
-			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
+			self:RenderDraftActions()
 			_OperatorPlayerManagementUILogic:ClearCommit()
 			if self.DraftAssetKind == "WALLET" and self.DraftAssetId == "dimension_crystal" then
 				-- Dimension crystals are reclaimed per share; the operator must check paid or free first.
@@ -1142,7 +1148,7 @@ script OperatorWorkspaceUILogic extends Logic
 			tostring(body.title or templateId), tostring(body.sender or ""), tostring(body.retentionDays or "")))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("compensation_send"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
+		self:RenderDraftActions()
 		self.CrystalChoice = false
 		self.CrystalGrade = ""
 		local crystal = _OperatorWorkspaceViewSupportLogic:AttachmentCrystal(body.attachmentJson or "{}")
@@ -1170,7 +1176,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseLabel", false)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("flag_body"), _OperatorWorkspaceViewSupportLogic:FlagName(flagId), flagId, current))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("flag_save"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1189,7 +1195,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseLabel", false)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("mail_revoke_body"), campaignId, tostring(body.templateId or "")))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("mail_revoke"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1210,7 +1216,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("role_body"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("role_save"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1224,7 +1230,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("bulk_body"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("bulk_prepare"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 		-- The template is picked later on this page, so the checkbox is always offered; it is required only
 		-- when the picked template pays dimension crystals.
 		self:BeginCrystalChoice()
@@ -1241,7 +1247,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("restriction_body"), self.ProfileCode))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("restriction_apply"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1257,7 +1263,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CaseLabel", false)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("notice_body"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("notice_send"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1368,6 +1374,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CommitDraft()
+		-- A result with uncertain effects must be checked before another submission.
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic.CurrentState == "UNCONFIRMED" then return end
 		if (_OperatorPlayerManagementUILogic.IsCommitPending and _OperatorPlayerManagementUILogic:IsCommitPending() or _OperatorPlayerManagementUILogic.CommitRequestId ~= "") or self._T.mailRequestInFlight == true or self._T.restoreInFlight == true then return end
 		local reviewPages = { RECLAIM = "RECLAIM_REVIEW", COMPENSATION = "COMPENSATION_REVIEW", RESTORE = "RESTORE_REVIEW" }
 		if reviewPages[self.DraftKind] ~= self.PageId or self._T.approvedKind ~= self.DraftKind
@@ -1377,9 +1385,10 @@ script OperatorWorkspaceUILogic extends Logic
 			return
 		end
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("processing_server"))
-		if self.DraftKind == "COMPENSATION" then self:CommitCompensation() return end
-		if self.DraftKind == "RESTORE" then self:CommitRestore() return end
+		if self.DraftKind == "COMPENSATION" then self:CommitCompensation() self:RenderDraftActions() return end
+		if self.DraftKind == "RESTORE" then self:CommitRestore() self:RenderDraftActions() return end
 		_OperatorPlayerManagementUILogic:RequestCommit(self._T.previewId, self._T.highRisk == true)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1603,6 +1612,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText","")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton",_OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton",_OperatorWorkspaceViewSupportLogic:W("compensation_send"))
+		self:RenderDraftActions()
 		if row.id=="dimension_crystal" then self:BeginCrystalChoice() end
 		self:ShowMailAssetIcon(true)
 		log("DE-OPS MAIL_ASSET_SELECTED kind="..row.kind.." id="..row.id)
@@ -1911,7 +1921,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", true)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W("case_kind_picker"), _OperatorWorkspaceViewSupportLogic:W("case_kind_incident")))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("case_create"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1932,7 +1942,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", choice)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/TemplatePicker", string.format(_OperatorWorkspaceViewSupportLogic:W("case_value_picker"), _OperatorWorkspaceViewSupportLogic:CaseLabel(tostring(record[field.id] or ""))))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("case_save"))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		self:RenderDraftActions()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -2243,7 +2253,7 @@ script OperatorWorkspaceUILogic extends Logic
 				for _, name in ipairs({ "Quantity", "QuantityLabel", "CaseId", "CaseLabel" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/" .. name, false) end
 				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("restore_review"))
 				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("restore_commit"))
-				_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
+				self:RenderDraftActions()
 			end
 		elseif (event.Action == "BeginOperatorAccountExport" or event.Action == "GetOperatorAccountExportPart") and envelope.clientActionId == self._T.exportRequest then
 			self._T.exportRequest = ""
@@ -2386,6 +2396,307 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.resumeRequest = "resume-" .. _UtilLogic:NewGuid()
 		self._T.resumeRequestVersion = self._T.pageVersion or 0
 		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self._T.operationId, self._T.resumeRequest)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method boolean IsAccessRevoked(string code)
+		-- Inconclusive authority reads are not confirmed revocation.
+		return code == "FORBIDDEN" or code == "OPERATOR_FORBIDDEN" or code == "FEATURE_DISABLED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDraftActions()
+		-- Every shared form owns visible and component-enabled actions explicitly.
+		local asset = self.DraftKind == "COMPENSATION" or self.DraftKind == "RECLAIM" or self.DraftKind == "RESTORE"
+		local pageAsset = self.PageId == "COMPENSATION_EDIT" or self.PageId == "COMPENSATION_REVIEW"
+			or self.PageId == "RECLAIM_EDIT" or self.PageId == "RECLAIM_REVIEW" or self.PageId == "RESTORE_REVIEW"
+		local finalPage = self.PageId == self.DraftKind .. "_REVIEW"
+		local approved = finalPage and self._T.approvedKind == self.DraftKind and self._T.approvedTarget == self.ProfileCode
+			and self._T.draftTarget == self.ProfileCode and (self._T.previewId or "") ~= ""
+		local view = _OperatorPlayerManagementUILogic
+		local pending = self._T.mailRequestInFlight == true or self._T.restoreInFlight == true
+			or (view ~= nil and view:IsCommitPending())
+		local intent = _OperatorAssetActionUILogic
+		if intent ~= nil and (intent:HasInFlight() or intent.CurrentState == "UNCONFIRMED") then pending = true end
+		local previewPending = (self._T.mailRequest or "") ~= "" or (self._T.restorePreviewRequest or "") ~= ""
+			or (view ~= nil and view.PreviewRequestId ~= "")
+		local presentationKey = self.PageId .. ":" .. self.DraftKind .. ":" .. tostring(approved) .. ":" .. tostring(pending)
+			.. ":" .. tostring(previewPending) .. ":" .. tostring((self._T.formRequest or "") ~= "")
+		if self._T.actionPresentationKey == presentationKey then return end
+		local review = _OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/ReviewButton")
+		local commit = _OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/CommitButton")
+		if isvalid(review) and isvalid(commit) then self._T.actionPresentationKey = presentationKey end
+		if isvalid(review) then
+			review.Enable = true
+			if review.ButtonComponent ~= nil then review.ButtonComponent.Enable = not pending and not previewPending and (self._T.formRequest or "") == "" end
+		end
+		if isvalid(commit) then
+			commit.Enable = asset and pageAsset
+			if commit.ButtonComponent ~= nil then commit.ButtonComponent.Enable = asset and pageAsset and approved and not pending and not previewPending end
+		end
+		if asset and pageAsset then
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(self.DraftKind == "RESTORE" and "restore_review" or "review_server_impact"))
+			local labels = { COMPENSATION = "compensation_send", RECLAIM = "reclaim_execute", RESTORE = "restore_commit" }
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W(labels[self.DraftKind]))
+		else
+			local labels = { NOTICE_EDIT = "notice_send", ROLE_EDIT = "role_save", FLAG_EDIT = "flag_save", GLOBAL_MAIL_EDIT = "mail_revoke",
+				RESTRICT_EDIT = "restriction_apply", BULK_EDIT = "bulk_prepare", CASE_CREATE = "case_create", CASE_EDIT = "case_save" }
+			if labels[self.PageId] ~= nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W(labels[self.PageId])) end
+		end
+		if pageAsset then log("[VRF] OPS_ACTIONS kind=" .. self.DraftKind .. " finalVisible=" .. tostring(asset)
+			.. " approved=" .. tostring(approved) .. " blocked=" .. tostring(pending or previewPending)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsNormalDetailPage()
+		-- Diagnostic/raw/export and mutation pages never join display caching or AUTO polling.
+		local pages = { ACCOUNT_OVERVIEW = true, ACCOUNT_RESOURCES = true, ACCOUNT_CHARACTERS = true,
+			ACCOUNT_INSTRUCTORS = true, ACCOUNT_EQUIPMENT = true, ACCOUNT_STACKABLES = true,
+			ACCOUNT_FACILITIES = true, ACCOUNT_MAIL = true }
+		return pages[self.PageId] == true and self.Section ~= "diagnostic"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentReadKey()
+		-- A public view cache is exact-query/target/section bound.
+		if self.PageId == "ACCOUNTS" then return "LIST:" .. self:AccountQueryKey() end
+		if self:IsNormalDetailPage() and self.ProfileCode ~= "" then
+			return "DETAIL:" .. self.ProfileCode .. ":" .. self.PageId .. ":" .. self.Section
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptReadOwner(table owner)
+		-- Validate ownership before a response may modify any snapshot or cached data.
+		return owner ~= nil and owner.visit == self.VisitId and owner.pageVersion == (self._T.pageVersion or 0)
+			and owner.pageId == self.PageId and owner.queryKey == self:CurrentReadKey()
+			and (owner.profileCode == "" or owner.profileCode == self.ProfileCode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ReadOwner(string cursor)
+		-- Snapshot the request identity; later UI edits cannot rewrite it.
+		return { visit = self.VisitId, pageVersion = self._T.pageVersion or 0, pageId = self.PageId,
+			queryKey = self:CurrentReadKey(), profileCode = self.PageId == "ACCOUNTS" and "" or self.ProfileCode,
+			section = self.Section == "resources" and "summary" or self.Section, cursor = cursor or "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ReadVisible()
+		-- Outgoing retained roots are not active operator read surfaces.
+		return self.AdminContext ~= nil and self.AdminContext.CanInspect()
+			and _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN"
+			and (self.AdminContext.ReadVisible == nil or self.AdminContext.ReadVisible())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearReadCache()
+		-- Evict protected public rows on confirmed loss or client session end, never persisted data.
+		self._T.readCache = {} self._T.readCacheOrder = {}
+		self._T.viewMeta = nil self._T.viewReadKey = "" self._T.viewRequestCursor = ""
+		self._T.desiredRead = nil self._T.dataRefreshAge = 0 self._T.dataRetryAge = 0
+		self.Rows = {} self.Cursor = "" self.SnapshotId = "" self.PageStack = {} self.ForwardPages = {}
+		self:ClearApproval()
+		if _OperatorPlayerManagementUILogic ~= nil then _OperatorPlayerManagementUILogic:ClearDetailCache() end
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Identity", "")
+		self:BindGrid()
+		self:RenderDataFreshness()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevokeReadAccess()
+		-- Confirmed capability loss removes protected selection and already rendered row controls.
+		self.ProfileCode = "" self.SelectedKey = ""
+		if _OperatorPlayerManagementUILogic ~= nil then
+			_OperatorPlayerManagementUILogic.SelectedProfile = "" _OperatorPlayerManagementUILogic.LastRows = {}
+			_OperatorPlayerManagementUILogic:HideTable()
+		end
+		self:ClearReadCache()
+		_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SaveReadView()
+		-- Keep at most twelve public pages with bounded local history; no raw diagnostic payloads.
+		local key = self._T.viewReadKey or ""
+		if key == "" or self._T.viewMeta == nil then return end
+		if self._T.readCache == nil then self._T.readCache = {} self._T.readCacheOrder = {} end
+		if self._T.readCache[key] == nil then table.insert(self._T.readCacheOrder, key) end
+		local stack = {} local forward = {}
+		for i = math.max(1, #self.PageStack - 3), #self.PageStack do table.insert(stack, self.PageStack[i]) end
+		for i = math.max(1, #self.ForwardPages - 3), #self.ForwardPages do table.insert(forward, self.ForwardPages[i]) end
+		local copy = { rows = self.Rows, cursor = self.Cursor, snapshotId = self.SnapshotId,
+			rowOffset = self.RowOffset, stack = stack, forward = forward, meta = self._T.viewMeta,
+			requestCursor = self._T.viewRequestCursor or "", savedAt = _UtilLogic.ElapsedSeconds }
+		self._T.readCache[key] = _HttpService:JSONDecode(_HttpService:JSONEncode(copy))
+		while #self._T.readCacheOrder > self.ReadCacheLimit do
+			local removed = table.remove(self._T.readCacheOrder, 1) self._T.readCache[removed] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareReadView(string key)
+		-- Restore the exact public view immediately; a different query never inherits its rows.
+		local actor = self.AdminContext.ActorKey ~= nil and self.AdminContext.ActorKey() or ""
+		if self._T.readActor ~= nil and self._T.readActor ~= actor then self:ClearReadCache() end
+		self._T.readActor = actor
+		if self._T.viewReadKey == key then return end
+		self:SaveReadView()
+		self.Rows = {} self.Cursor = "" self.RowOffset = 0 self.PageStack = {} self.ForwardPages = {}
+		self.SnapshotId = "" self._T.viewRequestCursor = "" self._T.viewMeta = nil
+		local cached = (self._T.readCache or {})[key]
+		if cached ~= nil then
+			local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(cached))
+			self.Rows = copy.rows or {} self.Cursor = copy.cursor or "" self.SnapshotId = copy.snapshotId or ""
+			self.RowOffset = copy.rowOffset or 0 self.PageStack = copy.stack or {} self.ForwardPages = copy.forward or {}
+			self._T.viewMeta = copy.meta self._T.viewRequestCursor = copy.requestCursor or ""
+			self._T.dataRefreshAge = math.max(0, _UtilLogic.ElapsedSeconds - (copy.savedAt or _UtilLogic.ElapsedSeconds))
+		else self._T.dataRefreshAge = 0 end
+		self._T.viewReadKey = key
+		self:BindGrid() self:RenderDataFreshness()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ReadComplete(table payload, boolean ok)
+		-- Old envelopes use coverage/errors; missing metadata never manufactures a new success time.
+		if not ok or payload == nil or payload.hasData == false or payload.provisional == true then return false end
+		local state = payload.refreshState or ""
+		if state == "LOADING" or state == "PARTIAL" or state == "STALE" or state == "UNAVAILABLE" then return false end
+		if payload.coverage ~= nil and ((tonumber(payload.coverage.readFailures) or 0) > 0 or payload.coverage.state == "SCAN_IN_PROGRESS") then return false end
+		for _, row in ipairs(payload.rows or {}) do
+			if type(row.errors) == "table" and next(row.errors) ~= nil then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReadMetadata(table payload, boolean ok, string code, boolean complete)
+		-- Store source success separately from pending/failed attempts and row observations.
+		local old = self._T.viewMeta or {}
+		local meta = { hasData = old.hasData == true, dataUpdatedAtUtcMs = old.dataUpdatedAtUtcMs or 0,
+			generation = old.generation, observedAtUtcMs = old.observedAtUtcMs or 0, cacheHit = false,
+			lastAttemptAtUtcMs = old.lastAttemptAtUtcMs or 0, retryAfterSeconds = 0, failureCode = code }
+		if payload ~= nil then
+			meta.lastAttemptAtUtcMs = payload.lastAttemptAtUtcMs or meta.lastAttemptAtUtcMs
+			meta.retryAfterSeconds = math.max(0, tonumber(payload.retryAfterSeconds) or 0)
+			meta.cacheHit = payload.cacheHit == true meta.nativeCode = payload.nativeCode
+			meta.failureCode = payload.failureCode or code
+			meta.refreshState = payload.refreshState
+		end
+		if complete or (not meta.hasData and payload ~= nil and payload.hasData == true) then
+			meta.hasData = true meta.generation = payload.generation
+			meta.dataUpdatedAtUtcMs = payload.dataUpdatedAtUtcMs or 0
+			meta.observedAtUtcMs = payload.observedAtUtcMs or 0
+		end
+		if meta.refreshState == nil then
+			if complete then meta.refreshState = "FRESH"
+			elseif payload ~= nil and (payload.provisional == true or (payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS")) then meta.refreshState = "LOADING"
+			elseif ok or (payload ~= nil and (payload.coverage ~= nil or #(payload.rows or {}) > 0)) then meta.refreshState = "PARTIAL"
+			else meta.refreshState = meta.hasData and "STALE" or "UNAVAILABLE" end
+		end
+		if not complete and meta.refreshState == "FRESH" then meta.refreshState = meta.hasData and "STALE" or "UNAVAILABLE" end
+		meta.loading = false
+		self._T.viewMeta = meta self._T.dataRefreshAge = 0 self._T.dataRetryAge = meta.retryAfterSeconds
+		self:RenderDataFreshness()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDataFreshness()
+		-- This dedicated top label cannot be overwritten by unrelated operation status messages.
+		local relevant = self:CurrentReadKey() ~= ""
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("DataFreshness", relevant)
+		if not relevant then return end
+		local meta = self._T.viewMeta or {}
+		local state = meta.loading == true and "LOADING" or (meta.refreshState or "UNAVAILABLE")
+		local stateText = _OperatorWorkspaceViewSupportLogic:W("data_state_" .. string.lower(state))
+		if meta.cacheHit == true then stateText = stateText .. " · " .. _OperatorWorkspaceViewSupportLogic:W("data_cached") end
+		local unknown = _OperatorWorkspaceViewSupportLogic:W("data_unknown")
+		local updated = unknown local observed = tonumber(meta.observedAtUtcMs) or 0
+		if (tonumber(meta.dataUpdatedAtUtcMs) or 0) > 0 then updated = self.AdminContext.FormatDate(meta.dataUpdatedAtUtcMs) .. " KST" end
+		if self.PageId == "ACCOUNTS" then
+			for _, row in ipairs(self.Rows) do
+				local stamp = tonumber(row.observedAtUtcMs) or 0
+				if stamp > 0 and (observed == 0 or stamp < observed) then observed = stamp end
+			end
+		end
+		local observation = observed > 0 and (self.AdminContext.FormatDate(observed) .. " KST") or unknown
+		local source = _OperatorWorkspaceViewSupportLogic:W(self.PageId == "ACCOUNTS" and "data_summary_observed" or "data_account_observed")
+		_OperatorWorkspaceViewSupportLogic:SetText("DataFreshness", string.format(_OperatorWorkspaceViewSupportLogic:W("data_updated"), updated, stateText)
+			.. "\n" .. string.format(source, observation))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestAccountsMode(string cursor, string refreshMode)
+		-- FORCE/AUTO stay budgeted on the server; query edits explicitly reuse its summary projection.
+		if self.PageId ~= "ACCOUNTS" or not self.AdminContext.CanInspect() then return end
+		local key = self:CurrentReadKey()
+		self:PrepareReadView(key)
+		local player = _OperatorPlayerManagementUILogic
+		if player:DataReadPending() then
+			if not player:OwnsCurrentRead(self:ReadOwner(cursor)) or (refreshMode == "FORCE" and player._T.listRefreshMode ~= "FORCE") then
+				self._T.desiredRead = { key = key, section = "", cursor = cursor or "", refreshMode = refreshMode }
+			end
+			return
+		end
+		local nextCursor = cursor or ""
+		if refreshMode == "REUSE" and nextCursor == "" and (self._T.viewMeta or {}).hasData == true then nextCursor = self._T.viewRequestCursor or "" end
+		self._T.accountQueryKey = self:AccountQueryKey() self._T.desiredRead = nil
+		if nextCursor == "" then self._T.nextGridPage = nil end
+		self._T.viewMeta = self._T.viewMeta or {} self._T.viewMeta.loading = true
+		self._T.dataRefreshAge = 0 self:RenderDataFreshness()
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("accounts_scanning"))
+		player:RequestDirectoryForView(self.SearchMode, self.SearchText, nextCursor, self.Filters,
+			self.SortField, self.SortDirection, self.VisitId, refreshMode, self:ReadOwner(nextCursor))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestSectionMode(string section, string cursor, string refreshMode)
+		-- Only the selected normal account detail can be refreshed; FORCE starts its first page.
+		if self.ProfileCode == "" then return end
+		local key = self:CurrentReadKey()
+		self:PrepareReadView(key)
+		local player = _OperatorPlayerManagementUILogic
+		if player:DataReadPending() then
+			if not player:OwnsCurrentRead(self:ReadOwner(cursor)) or (refreshMode == "FORCE" and player._T.detailRefreshMode ~= "FORCE") then
+				self._T.desiredRead = { key = key, section = section, cursor = cursor or "", refreshMode = refreshMode }
+			end
+			return
+		end
+		local nextCursor = refreshMode ~= "REUSE" and "" or (cursor or "")
+		if refreshMode == "REUSE" and nextCursor == "" and (self._T.viewMeta or {}).hasData == true then nextCursor = self._T.viewRequestCursor or "" end
+		self._T.detailQueryKey = key self._T.desiredRead = nil
+		if nextCursor == "" then self._T.nextGridPage = nil end
+		self._T.viewMeta = self._T.viewMeta or {} self._T.viewMeta.loading = true
+		self._T.dataRefreshAge = 0 self:RenderDataFreshness()
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("account_loading"))
+		player:RequestDetailForView(self.ProfileCode, section == "resources" and "summary" or section,
+			nextCursor, self.VisitId, self.PageId, refreshMode, self:ReadOwner(nextCursor))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PollDataRefresh(number delta)
+		-- One active-view read per cadence, no background/all-account scan or mutation retry.
+		if not self:ReadVisible() or self:CurrentReadKey() == "" then return end
+		self._T.dataRetryAge = math.max(0, (self._T.dataRetryAge or 0) - math.max(0, delta))
+		local player = _OperatorPlayerManagementUILogic
+		if player:DataReadPending() then return end
+		local desired = self._T.desiredRead
+		if desired ~= nil then
+			self._T.desiredRead = nil
+			if desired.key == self:CurrentReadKey() then
+				if self.PageId == "ACCOUNTS" then self:RequestAccountsMode(desired.cursor, desired.refreshMode)
+				else self:RequestSectionMode(desired.section, desired.cursor, desired.refreshMode) end
+				return
+			end
+		end
+		self._T.dataRefreshAge = math.min(self.DataRefreshSeconds, (self._T.dataRefreshAge or 0) + math.max(0, delta))
+		if self._T.dataRefreshAge < self.DataRefreshSeconds or self._T.dataRetryAge > 0 then return end
+		self._T.dataRefreshAge = 0
+		if self.PageId == "ACCOUNTS" then self:RequestAccountsMode("", "AUTO")
+		else self:RequestSectionMode(self.Section, "", "AUTO") end
+		log("[VRF] OPS_AUTO_READ page=" .. self.PageId)
 	end
 
 end

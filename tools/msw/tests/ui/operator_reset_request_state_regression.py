@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'storage'))
 from mlua_test_harness import create_harness
-from operator_player_read_contract_regression import bind_handlers
+from operator_ui_fixture import bind_handlers
 
 h = create_harness()
 h.load_class('OperatorAccountResetUILogic')

@@ -60,7 +60,7 @@ script OperatorAccountResetLogic extends Logic
 		-- Every reset requires a durable collector copy before any account or shared deletion.
 		local config = _LiveOpsTransportStorageLogic:Configuration()
 		if config.enabled == true then return "COLLECTOR" end
-		return "UNAVAILABLE"
+		return config.status == "UNAVAILABLE" and "UNAVAILABLE" or "DISABLED"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -157,7 +157,7 @@ script OperatorAccountResetLogic extends Logic
 		local resolved = _OperatorAccountResetScopeLogic:Resolve(request.scopes or {})
 		if not resolved.ok then return resolved end
 		local backupMode = self:BackupMode()
-		if backupMode == "UNAVAILABLE" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		if backupMode ~= "COLLECTOR" then return { ok = false, code = backupMode == "UNAVAILABLE" and "BACKUP_TRANSPORT_UNAVAILABLE" or "BACKUP_TRANSPORT_DISABLED" } end
 		-- An existing job needs no account scan; show its status before reading large domains.
 		local open = self:FindOpenReset(profileCode)
 		if not open.ok then return open end
@@ -590,7 +590,7 @@ script OperatorAccountResetLogic extends Logic
 	method table Backup(Entity owner, table job)
 		-- Sends the exact loaded payloads and the shared rows about to be removed to the operator collector.
 		local mode = self:BackupMode()
-		if mode ~= "COLLECTOR" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		if mode ~= "COLLECTOR" then return { ok = false, code = mode == "UNAVAILABLE" and "BACKUP_TRANSPORT_UNAVAILABLE" or "BACKUP_TRANSPORT_DISABLED" } end
 		local domains = {}
 		for _, descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
 			local component = owner:GetComponent(descriptor.componentType)
@@ -648,7 +648,8 @@ script OperatorAccountResetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BackupShared(table job, string phase, table shared)
-		if self:BackupMode() ~= "COLLECTOR" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		local mode = self:BackupMode()
+		if mode ~= "COLLECTOR" then return { ok = false, code = mode == "UNAVAILABLE" and "BACKUP_TRANSPORT_UNAVAILABLE" or "BACKUP_TRANSPORT_DISABLED" } end
 		local backupId = job.id .. ":" .. _UtilLogic:NewGuid()
 		local document = { kind = "DE_ACCOUNT_RESET_BACKUP", schemaVersion = 1, backupId = backupId,
 			operationId = job.id, parentBackupId = job.backup ~= nil and job.backup.id or "", phase = phase,

@@ -3,22 +3,22 @@ script GameRequestBridgeMakerTestingSupportLogic extends Logic
 	property boolean StartupSmokeScheduled = false
 	property integer StartupSmokeTimerId = 0
 	property integer StartupSmokeStep = 0
-	property string StartupSmokeSignature = ""
 	property boolean StartupSmokeOk = true
 	property number StartupSmokeWorstMs = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Reset the Maker-only two-sample startup check for this world session.
 		self:ResetStartupSmoke()
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH MAKER_TEST_BRIDGE_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ResetStartupSmoke()
+		-- Release pending work and reset only the session-local startup-test state.
 		self:ClearStartupSmokeTimer()
 		self.StartupSmokeScheduled = false
 		self.StartupSmokeStep = 0
-		self.StartupSmokeSignature = ""
 		self.StartupSmokeOk = true
 		self.StartupSmokeWorstMs = 0
 	end
@@ -42,7 +42,7 @@ script GameRequestBridgeMakerTestingSupportLogic extends Logic
 	method void RunStartupSmokeStep()
 		-- Synthetic simulation only: no player payload, reward, or persistence state is touched.
 		self.StartupSmokeTimerId = 0
-		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeStep >= 3 then return end
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeStep >= 2 then return end
 		if not _ProjectReadinessLogic.IsReady then
 			log_warning("DE-TEST STARTUP_SMOKE_SKIPPED reason=PROJECT_NOT_READY")
 			return
@@ -58,20 +58,17 @@ script GameRequestBridgeMakerTestingSupportLogic extends Logic
 		local elapsedMs = math.max(0, DateTime.UtcNow.Elapsed - startedAtMs)
 		self.StartupSmokeWorstMs = math.max(self.StartupSmokeWorstMs, elapsedMs)
 		local passed = executed and type(result) == "table" and result.ok == true
-		if passed and step == 1 then self.StartupSmokeSignature = result.signature or "" end
-		if step == 3 then
-			passed = passed and self.StartupSmokeSignature ~= "" and result.signature == self.StartupSmokeSignature
-		end
 		self.StartupSmokeOk = self.StartupSmokeOk and passed
-		local message = "DE-TEST STARTUP_SMOKE_STEP step=" .. tostring(step) .. " seed=" .. tostring(seed)
+		local message = "[VRF] DE-TEST STARTUP_SMOKE_STEP step=" .. tostring(step) .. " seed=" .. tostring(seed)
 			.. " directive=" .. directive .. " ok=" .. tostring(passed) .. " elapsedMs=" .. tostring(elapsedMs)
 		if passed then log(message) else log_warning(message .. " detail=" .. tostring(result)) end
-		if step < 3 then
+		if step < 2 then
 			self.StartupSmokeTimerId = _TimerService:SetTimerOnce(function() self:RunStartupSmokeStep() end, 0.5)
 			return
 		end
-		local summary = " samples=2 replayChecks=1 ok=" .. tostring(self.StartupSmokeOk)
-			.. " replayMatch=" .. tostring(passed) .. " worstRunMs=" .. tostring(self.StartupSmokeWorstMs)
+		-- Same-seed replay comparisons remain in the explicitly requested full QA suite.
+		local summary = " samples=2 replayChecks=0 ok=" .. tostring(self.StartupSmokeOk)
+			.. " worstRunMs=" .. tostring(self.StartupSmokeWorstMs)
 		if not self.StartupSmokeOk or self.StartupSmokeWorstMs > 240 then
 			log_warning("DE-TEST STARTUP_SMOKE_WARN" .. summary)
 		else

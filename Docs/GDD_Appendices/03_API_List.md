@@ -93,7 +93,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
 
-공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `TestingFixtureRunnerLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `GameRequestBridgeMakerTestingSupportLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. `TestingFixtureRunnerLogic`의 동명 메서드는 호환 호출을 위임한다. 시작 검사는 SAFE와 BOSS 각 1회(총 2회)이며 출시 환경에서는 실행하지 않는다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
 
 기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
 

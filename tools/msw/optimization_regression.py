@@ -704,6 +704,7 @@ class OptimizationTests(unittest.TestCase):
     def test_boot_does_not_run_fixtures_and_explicit_qa_still_does(self):
         h = self.h
         ready = h.load("ProjectReadinessLogic")
+        validator = h.load("ContentValidatorLogic", {"OnBeginPlay", "RunStartupValidation"})
         runner = h.load("TestingFixtureRunnerLogic", {"RunReadinessDiagnostics"})
         source = next((ROOT / "RootDesk").rglob("ProjectReadinessLogic.mlua")).read_text()
         for dependency in set(re.findall(r"(_\w+):\w+\(", source)):
@@ -714,15 +715,29 @@ class OptimizationTests(unittest.TestCase):
         h.lua.execute("""
             _CharacterDomainLogic = {}
             _PersistenceDomainRegistryLogic.ValidateRegistry = function() return {ok=true} end
-            _ContentValidatorLogic.ValidateAll = function() return {ok=true} end
+            validationCalls=0
+            _ContentValidatorLogic.ValidateAll = function()
+                validationCalls=validationCalls+1
+                return {ok=true,dataSetCount=1,total=1}
+            end
             _ProjectReadinessLogic.ValidateBasisPointConvention = function() return true end
+            startupTimers={}
+            _TimerService={SetTimerOnce=function(_,callback)
+                table.insert(startupTimers,callback); return #startupTimers
+            end}
             fixtureCalls=0
             _TestingFixtureRunnerLogic.RunDomainFixtures = function()
                 fixtureCalls=fixtureCalls+1; return {ok=true, evidence='full-suite'}
             end
         """)
+        # Exercise both actual lifecycle owners and delayed callbacks, not just EnsureReady.
+        if validator.OnBeginPlay is not None:
+            validator.OnBeginPlay(validator)
+        ready.OnBeginPlay(ready)
+        h.lua.execute("for _,callback in ipairs(startupTimers) do callback() end")
         self.assertTrue(ready.EnsureReady(ready))
         self.assertTrue(ready.EnsureReady(ready))
+        self.assertEqual(h.lua.globals().validationCalls, 1)
         self.assertEqual(h.lua.globals().fixtureCalls, 0)
         self.assertEqual(runner.RunReadinessDiagnostics(runner).evidence, "full-suite")
         self.assertEqual(h.lua.globals().fixtureCalls, 1)
@@ -734,6 +749,121 @@ class OptimizationTests(unittest.TestCase):
         h.lua.globals().published = True
         self.assertFalse(runner.RunReadinessDiagnostics(runner).ok)
         self.assertEqual(h.lua.globals().fixtureCalls, 1)
+
+    def startup_smoke(self):
+        h = self.h
+        smoke = h.load("GameRequestBridgeMakerTestingSupportLogic")
+        h.lua.execute("""
+            maker=true
+            Environment.IsMakerPlay=function() return maker end
+            DateTime={UtcNow={Elapsed=0}}
+            _ProjectReadinessLogic={IsReady=true}
+            smokeTimers,smokeDelays,smokeCalls={},{},{}
+            nextSmokeTimer=0
+            _TimerService={
+                SetTimerOnce=function(_,callback,delay)
+                    nextSmokeTimer=nextSmokeTimer+1
+                    smokeTimers[nextSmokeTimer]=callback
+                    table.insert(smokeDelays,delay)
+                    return nextSmokeTimer
+                end,
+                ClearTimer=function(_,id) smokeTimers[id]=nil end
+            }
+            function runNextSmokeTimer()
+                local first=nil
+                for id in pairs(smokeTimers) do
+                    if first==nil or id<first then first=id end
+                end
+                if first==nil then return false end
+                local callback=smokeTimers[first]
+                smokeTimers[first]=nil
+                callback()
+                return true
+            end
+            _AutoExplorationLogic={Simulate=function(_,seed,snapshots,directive)
+                table.insert(smokeCalls,{seed=seed,directive=directive,power=snapshots[1].power})
+                snapshots[1].power=999
+                DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+100
+                if #smokeCalls==1 and smokeFailure=='ERROR' then error('simulation failed') end
+                return {ok=not (#smokeCalls==1 and smokeFailure=='FAILED'),
+                    signature=tostring(seed)}
+            end}
+        """)
+        smoke.OnBeginPlay(smoke)
+        return smoke
+
+    def test_maker_startup_smoke_runs_two_distinct_samples_once(self):
+        h, smoke = self.h, self.startup_smoke()
+        smoke.ScheduleStartupSmokeAfterLoad(smoke)
+        smoke.ScheduleStartupSmokeAfterLoad(smoke)
+        self.assertTrue(h.lua.globals().runNextSmokeTimer())
+        self.assertTrue(h.lua.globals().runNextSmokeTimer())
+        self.assertFalse(h.lua.globals().runNextSmokeTimer())
+        smoke.ScheduleStartupSmokeAfterLoad(smoke)
+        smoke.RunStartupSmokeStep(smoke)
+        self.assertEqual(h.plain(h.lua.globals().smokeCalls), [
+            {"seed": 1, "directive": "SAFE", "power": 120},
+            {"seed": 7, "directive": "BOSS", "power": 120},
+        ])
+        self.assertEqual(h.plain(h.lua.globals().smokeDelays), [1, 0.5])
+        self.assertTrue(smoke.StartupSmokeOk)
+        self.assertEqual(smoke.StartupSmokeStep, 2)
+        self.assertEqual(smoke.StartupSmokeTimerId, 0)
+        messages = "\n".join(h.plain(h.lua.globals().logs))
+        self.assertIn("STARTUP_SMOKE_OK samples=2 replayChecks=0", messages)
+        self.assertNotIn("replayMatch=", messages)
+
+    def test_startup_smoke_never_runs_in_published_or_non_maker_play(self):
+        h, smoke = self.h, self.startup_smoke()
+        for maker, published in ((True, True), (False, False), (False, True)):
+            with self.subTest(maker=maker, published=published):
+                h.lua.globals().maker = maker
+                h.lua.globals().published = published
+                smoke.ScheduleStartupSmokeAfterLoad(smoke)
+                smoke.RunStartupSmokeStep(smoke)
+                self.assertFalse(h.lua.globals().runNextSmokeTimer())
+                self.assertEqual(len(h.lua.globals().smokeCalls), 0)
+                self.assertFalse(smoke.StartupSmokeScheduled)
+
+    def test_startup_smoke_preserves_first_failure_and_still_checks_boss(self):
+        h, smoke = self.h, self.startup_smoke()
+        for failure in ("ERROR", "FAILED"):
+            with self.subTest(failure=failure):
+                smoke.OnBeginPlay(smoke)
+                h.lua.execute("smokeCalls={}; logs={}")
+                h.lua.globals().smokeFailure = failure
+                smoke.ScheduleStartupSmokeAfterLoad(smoke)
+                self.assertTrue(h.lua.globals().runNextSmokeTimer())
+                self.assertTrue(h.lua.globals().runNextSmokeTimer())
+                self.assertFalse(h.lua.globals().runNextSmokeTimer())
+                self.assertEqual(len(h.lua.globals().smokeCalls), 2)
+                self.assertFalse(smoke.StartupSmokeOk)
+                messages = "\n".join(h.plain(h.lua.globals().logs))
+                self.assertIn("STARTUP_SMOKE_WARN samples=2 replayChecks=0 ok=false", messages)
+                self.assertNotIn("STARTUP_SMOKE_OK", messages)
+
+    def test_startup_smoke_releases_pending_timer_and_resets_next_session(self):
+        h, smoke = self.h, self.startup_smoke()
+        smoke.ScheduleStartupSmokeAfterLoad(smoke)
+        self.assertTrue(h.lua.globals().runNextSmokeTimer())
+        smoke.OnEndPlay(smoke)
+        self.assertFalse(h.lua.globals().runNextSmokeTimer())
+        self.assertEqual(smoke.StartupSmokeTimerId, 0)
+        smoke.OnBeginPlay(smoke)
+        smoke.ScheduleStartupSmokeAfterLoad(smoke)
+        self.assertTrue(h.lua.globals().runNextSmokeTimer())
+        self.assertTrue(h.lua.globals().runNextSmokeTimer())
+        self.assertFalse(h.lua.globals().runNextSmokeTimer())
+        self.assertEqual(len(h.lua.globals().smokeCalls), 3)
+
+    def test_startup_smoke_skips_when_content_readiness_failed(self):
+        h, smoke = self.h, self.startup_smoke()
+        h.lua.globals()._ProjectReadinessLogic.IsReady = False
+        smoke.ScheduleStartupSmokeAfterLoad(smoke)
+        self.assertTrue(h.lua.globals().runNextSmokeTimer())
+        self.assertFalse(h.lua.globals().runNextSmokeTimer())
+        self.assertEqual(len(h.lua.globals().smokeCalls), 0)
+        self.assertEqual(smoke.StartupSmokeStep, 0)
 
     def liveops(self, runtime=False):
         h = self.h

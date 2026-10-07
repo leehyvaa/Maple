@@ -266,6 +266,11 @@ script OperationsAdminUILogic extends Logic
 		context.ValueInput = self.ValueInput
 		context.UpdateTemplateSummary = function() view:UpdateTemplateSummary() end
 		context.FormatDate = function(utcMs) return view:FormatDate(utcMs) end
+		context.ReadVisible = function() return view.ScreenRoot.Enable and view._T.authUnavailable ~= true end
+		context.ActorKey = function()
+			local player = _UserService.LocalPlayer
+			return isvalid(player) and player.PlayerComponent ~= nil and player.PlayerComponent.UserId or ""
+		end
 		return context
 	end
 
@@ -276,7 +281,9 @@ script OperationsAdminUILogic extends Logic
 		local view = self
 		local context = {}
 		context.CanInspect = function() return view.CanInspectAccount end
-		context.ScreenEnabled = function() return view.ScreenRoot.Enable end
+		context.ScreenEnabled = function() return view.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" end
+		context.AcceptReadOwner = function(owner) return _OperatorWorkspaceUILogic:AcceptReadOwner(owner) end
+		context.ReadComplete = function(payload, ok) return _OperatorWorkspaceUILogic:ReadComplete(payload, ok) end
 		context.SetStatus = function(text) if isvalid(view.StatusText) then view.StatusText.Text = text end end
 		context.Copy = function(key) return view:Copy(key) end
 		context.ParseDate = function(text) return view:ParseDate(text) end
@@ -746,7 +753,8 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
 		if not envelope.ok then
-			if envelope.code == "FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+			if envelope.code == "FORBIDDEN" or envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+				_OperatorWorkspaceUILogic:RevokeReadAccess()
 				_FeatureClientLogic.AdminAuthorized = false
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			else self:AuthorizationUnavailable() end
@@ -769,6 +777,7 @@ script OperationsAdminUILogic extends Logic
 		self:Control("Tutorial").Enable = false
 		self:Control("Invasion").Enable = false
 		self.CanInspectAccount = allowed.accountinspect == true
+		if not self.CanInspectAccount then _OperatorWorkspaceUILogic:RevokeReadAccess() end
 		self.AccountTab.Entity.Enable = false
 		self.ScreenRoot.Enable = true
 		if self.SnapshotRefresh then

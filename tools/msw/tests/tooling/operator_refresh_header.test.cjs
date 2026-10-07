@@ -1,0 +1,21 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {UIBuilder}=require('../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+test('dedicated freshness label fits the top beside title and above hint without changing status ownership',()=>{
+ const b=UIBuilder.read('ui/OperationsAdminUI.ui'), root='ScreenRoot/SafeArea/Window/';
+ const target=b.find(root+'DataFreshness');assert.ok(target);
+ const t=b.getComponent(root+'DataFreshness','MOD.Core.UITransformComponent');
+ assert.equal(t.anchoredPosition.y,385);assert.deepEqual(t.RectSize,{x:640,y:44});
+ const left=t.anchoredPosition.x-t.RectSize.x/2, top=t.anchoredPosition.y+t.RectSize.y/2, bottom=t.anchoredPosition.y-t.RectSize.y/2;
+ const title=b.getComponent(root+'PageTitle','MOD.Core.UITransformComponent');
+ const hint=b.getComponent(root+'PageHint','MOD.Core.UITransformComponent');
+ const close=b.getComponent(root+'CloseButton','MOD.Core.UITransformComponent');
+ assert.ok(left>title.anchoredPosition.x+title.RectSize.x/2);
+ assert.ok(bottom>hint.anchoredPosition.y+hint.RectSize.y/2);
+ assert.ok(top<close.anchoredPosition.y-close.RectSize.y/2);
+ const text=b.getComponent(root+'DataFreshness','MOD.Core.TextGUIRendererComponent');
+ assert.equal(text.Font,'Maple');assert.equal(text.BestFit,true);assert.ok(text.MinSize>=18);
+ assert.equal(b.hasComponent(root+'DataFreshness','MOD.Core.ButtonComponent'),false);
+ assert.notEqual(b.getId(root+'DataFreshness'),b.getId(root+'StatusText'));
+});

@@ -11,6 +11,8 @@ script OperatorPlayerDetailLogic extends Logic
 
 	property table Snapshots = {}
 	property number CleanupAge = 0
+	property number RefreshSeconds = 30
+	property integer ReadCacheLimit = 32
 
 	@ExecSpace("ServerOnly")
 	method void ReleaseUser(string userId)
@@ -24,6 +26,9 @@ script OperatorPlayerDetailLogic extends Logic
 		self.CleanupAge += math.max(0, delta)
 		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
 		self.CleanupAge = 0
+		for profile, entry in pairs(self._T.reads or {}) do
+			if not entry.busy and (entry.lastAccess or 0) + self:GetPolicy().OPS_DETAIL_CACHE_SECONDS <= _UtilLogic.ElapsedSeconds then self._T.reads[profile] = nil end
+		end
 		for userId, bucket in pairs(self.Snapshots) do
 			if (bucket.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
 		end
@@ -33,76 +38,131 @@ script OperatorPlayerDetailLogic extends Logic
 	method void OnEndPlay()
 		-- Release all account projections when the world ends.
 		self.Snapshots = {}
+		self._T.reads = nil
 		self.CleanupAge = 0
 	end
 
+
 	@ExecSpace("ServerOnly")
 	method table Get(string userId, table request)
-		-- Section pages share one persisted read. A newer selection cannot reuse another account's snapshot.
+		-- A force refresh stages a new read; failures retain the selected actor's immutable last-good bucket.
 		local accessCode = _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
-		if accessCode ~= "OK" then return { ok = false, code = accessCode } end
+		if accessCode ~= "OK" then
+			if _OperatorPlayerDirectoryLogic:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+			return { ok = false, code = accessCode }
+		end
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local profileCode = request.targetProfileCode or ""
 		local section = request.section or "summary"
-		if section == "diagnostic" and not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RAW_READ") then
-			section = "summary"
-		end
+		local mode = request.refreshMode or "REUSE"
+		if mode ~= "REUSE" and mode ~= "AUTO" and mode ~= "FORCE" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if section == "diagnostic" and not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RAW_READ") then section = "summary" end
 		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 		local allowed = { summary = true, characters = true, instructors = true, equipment = true, stackables = true,
 			facilities = true, mail = true, diagnostic = true }
 		if not allowed[section] then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local now = _UtilLogic.ElapsedSeconds
 		local bucket = self.Snapshots[userId]
-		if bucket ~= nil and (bucket.expires or 0) <= _UtilLogic.ElapsedSeconds then
-			self:ReleaseUser(userId)
-			bucket = nil
-		end
 		local snapshotId = request.snapshotId or ""
-		if bucket == nil or bucket.profileCode ~= profileCode or bucket.snapshotId ~= snapshotId or snapshotId == ""
-			or (bucket.expires or 0) < _UtilLogic.ElapsedSeconds then
-			if snapshotId ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			bucket = { snapshotId = _UtilLogic:NewGuid(), profileCode = profileCode,
-				expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_DETAIL_CACHE_SECONDS, source = "PERSISTED_PER_DOMAIN" }
+		if mode == "REUSE" and snapshotId ~= "" and (bucket == nil or bucket.profileCode ~= profileCode
+			or bucket.snapshotId ~= snapshotId or bucket.expires <= now) then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		if bucket == nil or bucket.profileCode ~= profileCode or (snapshotId == "" and mode == "REUSE") then
+			bucket = { snapshotId = _UtilLogic:NewGuid(), profileCode = profileCode, expires = now + self:GetPolicy().OPS_DETAIL_CACHE_SECONDS,
+				source = "PERSISTED_PER_DOMAIN" }
 			self.Snapshots[userId] = bucket
-			local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
-			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			if not read.ok then self:ReleaseUser(userId) return { ok = false, code = read.code } end
+		end
+		self._T.reads = self._T.reads or {}
+		local shared = self._T.reads[profileCode]
+		if shared == nil then
+			local count = 0
+			for _, _ in pairs(self._T.reads) do count = count + 1 end
+			if count >= self.ReadCacheLimit then
+				local oldestKey, oldest = nil, math.huge
+				for key, entry in pairs(self._T.reads) do
+					if not entry.busy and (entry.lastAccess or 0) < oldest then oldestKey, oldest = key, entry.lastAccess or 0 end
+				end
+				if oldestKey ~= nil then self._T.reads[oldestKey] = nil end
+				if oldestKey == nil then return { ok = false, code = "RATE_LIMITED", refreshState = "LOADING", hasData = false } end
+			end
+			shared = { generation = 0, nextAttempt = 0, nextAuto = 0 }
+			self._T.reads[profileCode] = shared
+		end
+		shared.lastAccess = now
+		local cacheHit = true
+		local needRead = mode == "FORCE" or (mode == "AUTO" and now >= shared.nextAuto)
+			or (bucket.read == nil and (shared.read == nil or (shared.expires or 0) <= now))
+		local deferred = needRead and (shared.busy or now < shared.nextAttempt)
+		if needRead and not shared.busy and now >= shared.nextAttempt then
+			shared.busy = true shared.lastAttemptAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			local readOk, read = pcall(function() return _OperatorAccountReadAdapterLogic:ReadDomains(profileCode) end)
+			shared.busy = false
 			accessCode = _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
 			if accessCode ~= "OK" then
-				self:ReleaseUser(userId) return { ok = false, code = accessCode }
-			end
-			bucket.read = read
-		end
-		if bucket.read == nil then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-		if section == "diagnostic" then
-			-- Final disclosure needs raw and account authority together, plus the current directory feature.
-			accessCode = _OperatorPlayerDirectoryLogic:ResolveReadAccessCode(userId, true)
-			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			if accessCode ~= "OK" then
-				self:ReleaseUser(userId)
+				if _OperatorPlayerDirectoryLogic:IsRevoked(accessCode) then self:ReleaseUser(userId) end
 				return { ok = false, code = accessCode }
 			end
+			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			if readOk and read.ok and read.complete ~= false then
+				shared.read = read shared.generation = shared.generation + 1 shared.dataUpdatedAtUtcMs = read.observedAtUtcMs
+				shared.failureCode = nil shared.nativeCode = nil shared.backoff = 0
+				shared.nextAttempt = _UtilLogic.ElapsedSeconds + 2 shared.nextAuto = _UtilLogic.ElapsedSeconds + self.RefreshSeconds
+				shared.expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_DETAIL_CACHE_SECONDS
+				cacheHit = false
+				log("[VRF] OPS_DETAIL publication generation=" .. tostring(shared.generation))
+			else
+				shared.failureCode = readOk and (read.code == "OK" and "ACCOUNT_READ_FAILED" or read.code) or "ACCOUNT_READ_FAILED"
+				shared.nativeCode = readOk and read.nativeCode or nil
+				shared.backoff = math.min(30, math.max(shared.nativeCode == 1000005 and 30 or 5, (shared.backoff or 2.5) * 2))
+				shared.nextAttempt = _UtilLogic.ElapsedSeconds + shared.backoff shared.nextAuto = shared.nextAttempt
+			end
+		end
+		if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		local sectionFailure = nil
+		if shared.read ~= nil and section ~= "diagnostic" and (bucket.read == nil
+			or (mode ~= "REUSE" and not shared.failureCode and not shared.busy)) then
+			local candidatePage = _OperatorAccountReadAdapterLogic:SectionRows(shared.read, section,
+				mode == "REUSE" and (request.cursor or "") or "", tonumber(request.pageSize) or self:GetPolicy().OPS_PAGE_SIZE)
+			if not candidatePage.ok then sectionFailure = candidatePage.code end
+		end
+		-- Section/page REUSE cannot adopt a new shared generation into an existing page snapshot.
+		if shared.read ~= nil and sectionFailure == nil and (bucket.read == nil or (mode ~= "REUSE" and not shared.failureCode and not shared.busy)) then
+			if bucket.read ~= shared.read then bucket.snapshotId = _UtilLogic:NewGuid() end
+			bucket.read, bucket.generation = shared.read, shared.generation
+			bucket.dataUpdatedAtUtcMs = shared.dataUpdatedAtUtcMs bucket.expires = shared.expires
+		end
+		accessCode = section == "diagnostic" and _OperatorPlayerDirectoryLogic:ResolveReadAccessCode(userId, true)
+			or _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
+		if accessCode ~= "OK" then
+			if _OperatorPlayerDirectoryLogic:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+			return { ok = false, code = accessCode }
+		end
+		if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		local page = nil
+		if bucket.read == nil then page = { ok = false, code = shared.failureCode or "RATE_LIMITED", rows = {} }
+		elseif section == "diagnostic" then
 			local versions = {}
 			for key, domain in pairs(bucket.read.domains) do
 				versions[key] = { status = domain.status, schemaVersion = domain.schemaVersion, dataVersion = domain.dataVersion,
 					byteCount = domain.byteCount, legacy = domain.legacy == true }
 			end
-			return { ok = true, code = "OK", snapshotId = bucket.snapshotId, targetProfileCode = profileCode,
-				section = section, source = bucket.source, rows = { versions }, totalKnownCount = 1, returnedCount = 1,
-				nextCursor = "", enumerationComplete = true }
+			page = { ok = true, code = "OK", rows = { versions }, totalKnownCount = 1, returnedCount = 1, nextCursor = "", enumerationComplete = true }
+		else
+			local cursor = mode ~= "REUSE" and "" or (request.cursor or "")
+			page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, cursor, tonumber(request.pageSize) or self:GetPolicy().OPS_PAGE_SIZE)
 		end
-		local page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, request.cursor or "", tonumber(request.pageSize) or self:GetPolicy().OPS_PAGE_SIZE)
-		if not page.ok then return page end
-		page.snapshotId = bucket.snapshotId
-		page.targetProfileCode = profileCode
-		page.section = section
-		page.source = bucket.source
-		page.observedAtUtcMs = bucket.read.observedAtUtcMs
-		log("DE-OPS CREDIT operation=PLAYER_DETAIL functionGroup=OPERATOR_READ nativeMethod=BatchGetAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=0 retryCount=0 durationMs=UNMEASURED cacheHit="
-			.. tostring((request.snapshotId or "") ~= "") .. " accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
-			.. tostring(page.enumerationComplete))
-		log("DE-OPS PLAYER_DETAIL section=" .. section .. " rows=" .. tostring(page.returnedCount)
-			.. " total=" .. tostring(page.totalKnownCount) .. " complete=" .. tostring(page.enumerationComplete))
+		local failureCode = sectionFailure or shared.failureCode or (deferred and "RATE_LIMITED" or nil) or (not page.ok and page.code or nil)
+		local hasData = bucket.read ~= nil and type(page.rows) == "table"
+		if failureCode ~= nil then page.ok = false page.code = failureCode end
+		page.snapshotId, page.targetProfileCode, page.section, page.source = bucket.snapshotId, profileCode, section, bucket.source
+		page.observedAtUtcMs = bucket.read and bucket.read.observedAtUtcMs or nil
+		page.refreshState = shared.busy and "LOADING" or (failureCode ~= nil and (hasData and "STALE" or "UNAVAILABLE") or "FRESH")
+		page.hasData = hasData page.dataUpdatedAtUtcMs = hasData and bucket.dataUpdatedAtUtcMs or nil
+		page.lastAttemptAtUtcMs = shared.lastAttemptAtUtcMs page.retryAfterSeconds = math.max(0, shared.nextAttempt - _UtilLogic.ElapsedSeconds)
+		page.cacheHit = cacheHit page.generation = bucket.generation or 0 page.failureCode = failureCode page.nativeCode = shared.nativeCode
+		log("DE-OPS PLAYER_DETAIL section=" .. section .. " state=" .. page.refreshState .. " cacheHit=" .. tostring(cacheHit))
 		return page
 	end
+
 	@ExecSpace("ServerOnly")
 	@EventSender("Service", "UserService")
 	handler HandleUserLeave(UserLeaveEvent event)

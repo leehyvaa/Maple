@@ -55,4 +55,38 @@ script OperatorPlayerSummaryStorageLogic extends Logic
 		log("DE-OPS SUMMARY_WRITE bytes=" .. tostring(#raw))
 	end
 
+	@ExecSpace("ServerOnly")
+	method table ReadPages()
+		-- Read the released compact-summary tag without any account hydration or schema writes.
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_LIST", "GetPagesAndWait", nil, 0, "", 1) end)
+		local code, pages = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName()):GetPagesAndWait("summary")
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
+		if code == _SharedStorageLogic:MissingCode() then return { ok = true, missing = true } end
+		return { ok = code == 0 and pages ~= nil, code = "SUMMARY_READ_FAILED", nativeCode = code, pages = pages }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NextPage(DataStorageItemPages pages)
+		-- Check LoadNextPage before moving the cursor; native failure remains diagnosable.
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
+		local code = pages:LoadNextPageAndWait()
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 then return { ok = false, code = "SUMMARY_READ_FAILED", nativeCode = code } end
+		pages:MoveToNextPageAndWait()
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadItem(DataStorageItem item)
+		-- Invalid/mismatched v1 summaries are failures, never empty replacement accounts.
+		local key = item.KeyInfo.Key
+		if type(key) ~= "string" or string.sub(key, 1, 8) ~= "summary:" then return { ok = false, code = "SUMMARY_INVALID" } end
+		local profile = string.sub(key, 9)
+		local ok, data = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+		if not ok or not self:IsSummary(data, profile) then return { ok = false, code = "SUMMARY_INVALID" } end
+		return { ok = true, summary = data }
+	end
+
 end

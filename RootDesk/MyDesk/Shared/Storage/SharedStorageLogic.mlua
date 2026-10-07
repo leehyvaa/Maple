@@ -164,7 +164,7 @@ script SharedStorageLogic extends Logic
 			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #readKeys, "", 1) end)
 		local code, pages = storage:BatchGetAndWait(readKeys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
-		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = code } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
 		local read = _MasterDataValueLogic:ReadStoragePages(pages)
 		if not read.ok then return read end

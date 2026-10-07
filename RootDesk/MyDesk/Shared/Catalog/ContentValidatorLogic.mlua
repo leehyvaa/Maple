@@ -759,28 +759,6 @@ script ContentValidatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void OnBeginPlay()
-		-- Keep startup validation bounded. The deterministic exploration batch is an explicit
-		-- QA operation because running seventeen full simulations here blocks live requests.
-		-- Logic singleton registration order is not guaranteed, so defer the catalog probe one tick.
-		-- CONVENTION-EXCEPTION: The one-shot belongs to this world-lifetime Logic and cannot outlive it.
-		_TimerService:SetTimerOnce(self.RunStartupValidation, 0.2)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void RunStartupValidation()
-		-- Performs run startup validation within the script's declared authority.
-		local result = self:ValidateAll()
-		if not result.ok then
-			log_error("DE-PH10 STARTUP_CONTENT_FAILED code=" .. result.code
-				.. " data=" .. tostring(result.dataSetName or result.id or result.key))
-			return
-		end
-		if not Environment:IsPublishedPlay() then log("DE-PH10 STARTUP_CONTENT_OK datasets=" .. tostring(result.dataSetCount)
-			.. " rows=" .. tostring(result.total) .. " batch=EXPLICIT_QA_ONLY") end
-	end
-
-	@ExecSpace("ServerOnly")
 	method void RunValidationSuite()
 		-- Runs static master validation followed by deterministic automatic-exploration smoke probes.
 		local result = self:ValidateAll()
