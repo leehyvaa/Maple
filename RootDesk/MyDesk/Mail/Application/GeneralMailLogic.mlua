@@ -36,6 +36,12 @@ script GeneralMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsClaimed(table data, table mail)
+		-- The durable claim ledger and the legacy row flag prove the same completed payout.
+		return mail.claimed == true or data.claimed[mail.mailId] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CompactData(table data, integer nowUtcMs)
 		-- Active mail and exact delivery evidence survive. Terminal UI rows are best-effort history:
 		-- keep at most 30 days / 32 rows and evict oldest rows earlier only to protect the save budget.
@@ -48,7 +54,7 @@ script GeneralMailLogic extends Logic
 		for mailId, mail in pairs(data.mails) do
 			if mailId ~= "schemaVersion" then
 				local terminalAt = 0
-				if mail.claimed == true then
+				if self:IsClaimed(data, mail) then
 					terminalAt = math.floor(data.claimed[mailId] or 0)
 					if terminalAt <= 0 then
 						terminalAt = now
@@ -284,7 +290,7 @@ script GeneralMailLogic extends Logic
 				local projected = _HttpService:JSONDecode(_HttpService:JSONEncode(mail))
 				if mail.revoked then projected.state = "REVOKED"
 				elseif (mail.expiresAtUtcMs or 0) <= now then projected.state = "EXPIRED"
-				elseif mail.claimed then projected.state = "CLAIMED"
+				elseif self:IsClaimed(data, mail) then projected.state = "CLAIMED"
 				elseif mail.read then projected.state = "READ"
 				else projected.state = "UNREAD" end
 				table.insert(rows, projected)
@@ -330,7 +336,7 @@ script GeneralMailLogic extends Logic
 			if storedId ~= "schemaVersion" and mail.mailId == mailId then target = mail break end
 		end
 		if target == nil or target.revoked or target.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs() then return { ok = false, code = "MAIL_NOT_FOUND" } end
-		if target.claimed or data.claimed[mailId] ~= nil then return { ok = true, code = "ALREADY_CLAIMED" } end
+		if self:IsClaimed(data, target) then return { ok = true, code = "ALREADY_CLAIMED" } end
 		if string.sub(mailId, 1, 14) == "mail:campaign:" then
 			local campaigns = _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
 			if not campaigns.ok then return campaigns end
@@ -378,7 +384,7 @@ script GeneralMailLogic extends Logic
 		local claimableCampaigns = nil
 		local before = component:GetData()
 		for mailId, mail in pairs(before.mails or {}) do
-			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed
+			if mailId ~= "schemaVersion" and not mail.revoked and not self:IsClaimed(before, mail)
 				and (mail.expiresAtUtcMs or 0) > _UtcSchedulePolicyLogic:NowUtcMs()
 				and string.sub(mailId, 1, 14) == "mail:campaign:" then
 				local campaigns = _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
@@ -397,13 +403,13 @@ script GeneralMailLogic extends Logic
 		local data = component:CreateWorkingCopy()
 		local now, claimedCount, operatorCount = _UtcSchedulePolicyLogic:NowUtcMs(), 0, 0
 		for mailId, mail in pairs(data.mails) do
-			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and (mail.expiresAtUtcMs or 0) > now
+			if mailId ~= "schemaVersion" and not mail.revoked and not self:IsClaimed(data, mail) and (mail.expiresAtUtcMs or 0) > now
 				and mail.operatorOperationId ~= nil and mail.operatorOperationId ~= "" then operatorCount = operatorCount + 1 end
 		end
 		if operatorCount > 12 then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 		local receipts = {}
 		for mailId, mail in pairs(data.mails) do
-			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and mail.expiresAtUtcMs > now
+			if mailId ~= "schemaVersion" and not mail.revoked and not self:IsClaimed(data, mail) and mail.expiresAtUtcMs > now
 				and (string.sub(mailId, 1, 14) ~= "mail:campaign:"
 					or claimableCampaigns ~= nil and claimableCampaigns[mailId] == true) then
 				local attachment = _HttpService:JSONDecode(mail.attachmentJson or "{}")

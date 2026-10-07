@@ -13,35 +13,63 @@ script PersonalMailQueueStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string EncodeState(table data)
-		-- MSW JSONEncode cannot infer an empty Lua table's kind; preserve the required array explicitly.
+		-- Preserve the stored envelope while encoding the empty deliveries array explicitly for MSW.
 		local deliveries = "[]"
 		if #(data.deliveries or {}) > 0 then deliveries = _HttpService:JSONEncode(data.deliveries) end
-		return '{"schemaVersion":2,"revision":' .. tostring(math.floor(data.revision or 0))
-			.. ',"deliveries":' .. deliveries .. ',"receipts":' .. _HttpService:JSONEncode(data.receipts or { schemaVersion = 1 }) .. '}'
+		local envelope = {}
+		for key, value in pairs(data) do if key ~= "deliveries" then envelope[key] = value end end
+		envelope.schemaVersion = 2
+		local encoded = _HttpService:JSONEncode(envelope)
+		return string.sub(encoded, 1, -2) .. ',"deliveries":' .. deliveries .. '}'
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredState(table data)
+		-- Validate the readable queue and receipt contracts once, before migration, delivery or CAS.
+		if type(data) ~= "table" or (data.schemaVersion ~= 1 and data.schemaVersion ~= 2)
+			or not _CoreSchemaLogic:IsDenseArray(data.deliveries, 9007199254740991) then return false end
+		if data.revision ~= nil and not _CoreSchemaLogic:IsFiniteInteger(data.revision, 0, 9007199254740991) then return false end
+		if data.receipts ~= nil then
+			if type(data.receipts) ~= "table" or (data.receipts.schemaVersion ~= nil and data.receipts.schemaVersion ~= 1) then return false end
+			for id, atUtcMs in pairs(data.receipts) do
+				if id ~= "schemaVersion" and not _CoreSchemaLogic:IsFiniteInteger(atUtcMs, 0, 9007199254740991) then return false end
+			end
+		end
+		local seen = {}
+		for _, delivery in ipairs(data.deliveries) do
+			if type(delivery) ~= "table" or type(delivery.deliveryId) ~= "string" or delivery.deliveryId == ""
+				or delivery.deliveryId == "schemaVersion" or seen[delivery.deliveryId] then return false end
+			if delivery.delivered ~= nil and type(delivery.delivered) ~= "boolean" then return false end
+			seen[delivery.deliveryId] = true
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadState(string userId)
+		-- Only absent documents become defaults; accepted legacy state keeps all existing evidence.
 		local key = "recipient:" .. userId
 		local loaded = _SharedStorageLogic:Get(self.StorageName, key)
 		if not loaded.ok or loaded.resourceExhausted then return { ok = false,
 			code = loaded.resourceExhausted and "STORAGE_READ_FAILED" or loaded.code,
 			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
-		if loaded.value == "" then return { ok = true, code = "OK", key = key, raw = "", stale = loaded.stale == true, data = { schemaVersion = 2, revision = 0, deliveries = {}, receipts = { schemaVersion = 1 } } } end
+		if loaded.value == "" and loaded.missing ~= false then return { ok = true, code = "OK", key = key, raw = "", stale = loaded.stale == true, data = { schemaVersion = 2, revision = 0, deliveries = {}, receipts = { schemaVersion = 1 } } } end
 		local ok, data = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not ok or data == nil or (data.schemaVersion ~= 1 and data.schemaVersion ~= 2) or type(data.deliveries) ~= "table" then
+		if not ok or not self:ValidateStoredState(data) then
 			_SharedStorageLogic:RecordCorrupt(self.StorageName, key, loaded.value, "PERSONAL_MAIL_STATE_INVALID")
 			return { ok = false, code = "PERSONAL_MAIL_STATE_INVALID" }
 		end
+		if data.revision == nil then data.revision = 0 end
+		if data.receipts == nil then data.receipts = { schemaVersion = 1 } end
 		if data.schemaVersion == 1 then
-			local migrated = { schemaVersion = 2, revision = data.revision or 0, deliveries = {}, receipts = { schemaVersion = 1 } }
+			local pending = {}
 			for _, delivery in ipairs(data.deliveries) do
-				if delivery.delivered then migrated.receipts[delivery.deliveryId] = _UtcSchedulePolicyLogic:NowUtcMs()
-				else table.insert(migrated.deliveries, delivery) end
+				if delivery.delivered then
+					if data.receipts[delivery.deliveryId] == nil then data.receipts[delivery.deliveryId] = _UtcSchedulePolicyLogic:NowUtcMs() end
+				else table.insert(pending, delivery) end
 			end
-			data = migrated
+			data.schemaVersion, data.deliveries = 2, pending
 		end
-		data.receipts = data.receipts or { schemaVersion = 1 }
 		return { ok = true, code = "OK", key = key, raw = loaded.value, data = data, stale = loaded.stale == true }
 	end
 

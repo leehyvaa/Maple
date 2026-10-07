@@ -24,34 +24,61 @@ script PlayerGeneralMailComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredData(table data)
+		-- Establish readable mailbox and receipt invariants before normalization can change a collection.
+		if type(data) ~= "table" or data.schemaVersion ~= 1 then return false end
+		for _, key in ipairs({ "mails", "delivered", "claimed" }) do
+			local rows = data[key]
+			if rows ~= nil then
+				if type(rows) ~= "table" or (rows.schemaVersion ~= nil and rows.schemaVersion ~= 1) then return false end
+				if key == "mails" and #rows > 0 and not _CoreSchemaLogic:IsDenseArray(rows, 9007199254740991) then return false end
+				local seen = {}
+				for id, row in pairs(rows) do
+					if id ~= "schemaVersion" then
+						if key == "mails" then
+							if type(row) ~= "table" or type(row.mailId) ~= "string" or row.mailId == ""
+								or row.mailId == "schemaVersion" or seen[row.mailId] then return false end
+							seen[row.mailId] = true
+							for _, field in ipairs({ "createdAtUtcMs", "expiresAtUtcMs" }) do
+								if row[field] ~= nil and not _CoreSchemaLogic:IsFiniteInteger(row[field], 0, 9007199254740991) then return false end
+							end
+							for _, field in ipairs({ "read", "claimed", "revoked" }) do
+								if row[field] ~= nil and type(row[field]) ~= "boolean" then return false end
+							end
+						elseif not _CoreSchemaLogic:IsFiniteInteger(row, 0, 9007199254740991) then return false end
+					end
+				end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table NormalizeData(table resolved)
 		-- Applies the same legacy shape and UTC policy to read caches and detached command drafts.
-		if resolved ~= nil then
-			resolved.mails = resolved.mails or {}
-			if #resolved.mails > 0 then
-				local normalized = { schemaVersion = 1 }
-				for _, mail in ipairs(resolved.mails) do
-					if mail.mailId ~= nil and mail.mailId ~= "" then normalized[mail.mailId] = mail end
-				end
-				resolved.mails = normalized
+		if not self:ValidateStoredData(resolved) then return nil end
+		resolved.mails = resolved.mails or {}
+		if #resolved.mails > 0 then
+			local normalized = { schemaVersion = 1 }
+			for _, mail in ipairs(resolved.mails) do normalized[mail.mailId] = mail end
+			resolved.mails = normalized
+		end
+		resolved.delivered = resolved.delivered or {}
+		resolved.claimed = resolved.claimed or {}
+		resolved.mails.schemaVersion = resolved.mails.schemaVersion or 1
+		resolved.delivered.schemaVersion = resolved.delivered.schemaVersion or 1
+		resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
+		for mailId, mail in pairs(resolved.mails) do
+			if mailId ~= "schemaVersion" then
+				mail.createdAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(mail.createdAtUtcMs or 0))
+				mail.expiresAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(mail.expiresAtUtcMs or 0))
 			end
-			resolved.delivered = resolved.delivered or {}
-			resolved.claimed = resolved.claimed or {}
-			resolved.mails.schemaVersion = resolved.mails.schemaVersion or 1
-			resolved.delivered.schemaVersion = resolved.delivered.schemaVersion or 1
-			resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
-			for mailId, mail in pairs(resolved.mails) do
-				if mailId ~= "schemaVersion" then
-					mail.createdAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(mail.createdAtUtcMs or 0))
-					mail.expiresAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(mail.expiresAtUtcMs or 0))
-				end
-			end
-			for deliveryId, deliveredAt in pairs(resolved.delivered) do
-				if deliveryId ~= "schemaVersion" then resolved.delivered[deliveryId] = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(deliveredAt or 0)) end
-			end
-			for mailId, claimedAt in pairs(resolved.claimed) do
-				if mailId ~= "schemaVersion" then resolved.claimed[mailId] = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(claimedAt or 0)) end
-			end
+		end
+		for deliveryId, deliveredAt in pairs(resolved.delivered) do
+			if deliveryId ~= "schemaVersion" then resolved.delivered[deliveryId] = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(deliveredAt or 0)) end
+		end
+		for mailId, claimedAt in pairs(resolved.claimed) do
+			if mailId ~= "schemaVersion" then resolved.claimed[mailId] = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(claimedAt or 0)) end
 		end
 		return resolved
 	end
