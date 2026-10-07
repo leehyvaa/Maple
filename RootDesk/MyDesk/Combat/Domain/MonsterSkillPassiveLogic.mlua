@@ -47,10 +47,12 @@ script MonsterSkillPassiveLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Buff(table unit, table state, string kind, table units, table cues, integer tick)
+		-- Frozen passives own their effect identity; absent tags never borrow the actor's next action.
 		local p = state.p
 		local effect = { kind = kind, durationTicks = self:Ticks(p.durationSec), maxHpRateBp = p.shieldBp, valueBp = p.valueBp,
 			physicalBp = p.valueBp, magicBp = p.passive == "START_PHYSICAL" and 0 or p.valueBp,
-			coefficientBp = 0, intScale = 0, maxHpHealBp = p.healBp }
+			coefficientBp = 0, intScale = 0, maxHpHealBp = p.healBp,
+			actionSkill = _CombatDamageCalculationLogic:CaptureSkillMetadata({ id = state.id }) }
 		if kind == "HEAL" then effect.maxHpRateBp = p.healBp end
 		local beforeHp, beforeShields = unit.hp, #(unit.shieldStacks or {})
 		if _HeadlessCombatVitalEffectLogic ~= nil then

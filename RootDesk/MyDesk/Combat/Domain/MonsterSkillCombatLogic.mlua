@@ -22,50 +22,31 @@ script MonsterSkillCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Initialize(table unit)
-		unit.monsterPassives = {}
+		-- The passive owner builds detached proc state; this coordinator resets active state.
+		_MonsterSkillPassiveLogic:InitializePassives(unit)
 		unit.monsterDots = {}
 		unit.monsterHitSerial = 0
 		unit.monsterControlUntil, unit.monsterChaseUntil, unit.monsterHealReductionUntil = 0, 0, 0
 		unit.monsterHealReductionBp, unit.monsterCastKey, unit.monsterPrimary = 0, nil, nil
-		for _, entry in ipairs((unit.modifiers or {}).monsterPassives or {}) do
-			table.insert(unit.monsterPassives,{id=entry.skillId,p=_MasterDataValueLogic:CopyValue(entry.parameters),ready=0,used=false,stored=0})
-		end
 		_CombatSkillPrimitiveLogic:Initialize(unit)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Cue(table source, table target, string id, table cues, integer tick)
-		-- Monster book passives share the MP-free presentation channel.
-		_CombatManaStateLogic:PushPassiveCue(source,target,id,"MONSTER_PROC",cues,tick)
+		-- Preserve the public proc cue entry point through its existing owner.
+		_MonsterSkillPassiveLogic:Cue(source, target, id, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Buff(table unit, table state, string kind, table units, table cues, integer tick)
-		local p = state.p
-		local effect = {kind=kind,durationTicks=self:Ticks(p.durationSec),maxHpRateBp=p.shieldBp,valueBp=p.valueBp,
-			physicalBp=p.valueBp,magicBp=p.passive == "START_PHYSICAL" and 0 or p.valueBp,
-			coefficientBp=0,intScale=0,maxHpHealBp=p.healBp}
-		if kind == "HEAL" then effect.maxHpRateBp=p.healBp end
-		local beforeHp, beforeShields = unit.hp, #(unit.shieldStacks or {})
-		if kind == "HEAL" then
-			_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit, unit, effect, units, cues, tick, 10000)
-		else
-			_HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(unit, unit, effect, units, cues, tick, {}, 10000)
-		end
-		if (kind ~= "HEAL" and kind ~= "ADD_SHIELD") or unit.hp > beforeHp or #(unit.shieldStacks or {}) > beforeShields then
-			self:Cue(unit,unit,state.id,cues,tick)
-		end
+		-- Tick and hit-triggered procs share one effect construction and cue boundary.
+		_MonsterSkillPassiveLogic:Buff(unit, state, kind, units, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Status(table source, table target, table p, table cues, integer tick)
-		if not target.alive or target.hp <= 0 or p.status == "" then return end
-		if (p.status == "STUN" or p.status == "MANA_SEAL") then
-			if target.boss == true or target.controlImmune == true or tick < (target.monsterControlUntil or 0) then return end
-			target.monsterControlUntil = tick + self:Ticks(p.statusSec + self:GetTuning().controlPadding)
-		end
-		local duration = self:Ticks(p.statusSec)
-		_HeadlessCombatVitalEffectLogic:ApplyStatusKindEffect(source,target,{statusId=p.status,magnitudeBp=p.statusBp,durationTicks=duration},cues,tick,10000)
+		-- Active strikes and passive reactions use the same monster status contract.
+		_MonsterSkillPassiveLogic:Status(source, target, p, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -127,7 +108,9 @@ script MonsterSkillCombatLogic extends Logic
 				if (p.dotBp or 0)>0 then
 					victim.monsterDots=victim.monsterDots or {}
 					victim.monsterDots[source.id..":"..effect.skillId]={sourceId=source.id,skillId=effect.skillId,coefficientBp=p.dotBp,
-						nextTick=tick+self:Ticks(1),expireTick=tick+self:Ticks(p.dotSec)}
+						nextTick=tick+self:Ticks(1),expireTick=tick+self:Ticks(p.dotSec),
+						actionSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(
+							effect.originSkill or _CombatDamageCalculationLogic:GetActionSkill(source,effect))}
 				end
 			end
 		end
@@ -214,9 +197,10 @@ script MonsterSkillCombatLogic extends Logic
 						dot.nextTick=tick+self:Ticks(1)
 						local source=_CombatUnitLookupLogic:GetUnitById(units,dot.sourceId)
 						if source~=nil and source.alive and source.hp>0 then
-							local dotEffect = {kind="DAMAGE",coefficientBp=dot.coefficientBp,
-								damageType="MAGICAL",element="FIRE",elementShareBp=10000,ignoreHitIFrame=true,evolutionDerived=true,
-								monsterDerived=true,rootActionId=key..":"..tostring(tick)}
+						local dotEffect = {kind="DAMAGE",coefficientBp=dot.coefficientBp,
+							damageType="MAGICAL",element="FIRE",elementShareBp=10000,ignoreHitIFrame=true,evolutionDerived=true,
+							monsterDerived=true,rootActionId=key..":"..tostring(tick),
+							actionSkill=dot.actionSkill or _CombatDamageCalculationLogic:CaptureSkillMetadata({id=dot.skillId})}
 							_HeadlessCombatHitPipelineLogic:ApplyDerivedDamage(source,unit,dotEffect,units,{},cues,tick,rng,10000)
 						end
 					end

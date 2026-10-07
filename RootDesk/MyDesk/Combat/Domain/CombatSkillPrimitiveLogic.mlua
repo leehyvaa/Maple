@@ -128,7 +128,8 @@ script CombatSkillPrimitiveLogic extends Logic
 		-- Use the shared healing pipeline, including healing reductions and effective credit.
 		if target.hp <= 0 or not target.alive or amount <= 0 then return end
 		_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(ctx.source,target,{kind="HEAL",baseHeal=amount,intScale=0,
-			coefficientBp=10000},ctx.units,ctx.cues,ctx.tick,10000)
+			coefficientBp=10000,actionSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(
+				ctx.skill or ctx.actionSkill or ctx.source.resolvingSkill)},ctx.units,ctx.cues,ctx.tick,10000)
 	end
 
 

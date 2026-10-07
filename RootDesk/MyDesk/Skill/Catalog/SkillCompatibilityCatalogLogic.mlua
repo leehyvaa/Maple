@@ -55,29 +55,23 @@ script SkillCompatibilityCatalogLogic extends Logic
 		local poolRows = self:ReadLegacyPool(pool)
 		if poolRows == nil then return false end
 		local uniqueCandidates, slotCandidates = poolRows.unique, poolRows.slot
-		local denseUnique, denseSlot = {}, {}
-		for index = 1, #uniqueCandidates do
-			if uniqueCandidates[index] == nil then return false end
-			table.insert(denseUnique, uniqueCandidates[index])
-		end
-		for index = 1, #slotCandidates do
-			if slotCandidates[index] == nil then return false end
-			table.insert(denseSlot, slotCandidates[index])
-		end
-		if #denseUnique < 1 or #denseSlot < 1 then return false end
+		-- ReadLegacyPool owns contiguous order; publish only complete, nonempty pools.
+		if #uniqueCandidates < 1 or #slotCandidates < 1 then return false end
 		self.LegacyUnique = legacyUnique
 		self.LegacySlot = legacySlot
-		self.UniqueCandidates = denseUnique
-		self.SlotCandidates = denseSlot
-		log("DE-SKILL COMPATIBILITY_READY uniqueSources=" .. tostring(#denseUnique)
-			.. " slotCandidates=" .. tostring(#denseSlot))
+		self.UniqueCandidates = uniqueCandidates
+		self.SlotCandidates = slotCandidates
+		log("DE-SKILL COMPATIBILITY_READY uniqueSources=" .. tostring(#uniqueCandidates)
+			.. " slotCandidates=" .. tostring(#slotCandidates))
 		return true
 	end
 
 	method table ReadLegacyPool(any pool)
 		-- Keeps the frozen candidate order. A gap or unknown rule rejects the catalog.
-		local uniqueCandidates, slotCandidates = {}, {}
-		local seenUniqueOrder, seenSlotOrder = {}, {}
+		local groups = {
+			LEGACY_UNIQUE_V1 = { candidates = {}, seen = {}, count = 0 },
+			LEGACY_SLOT_V1 = { candidates = {}, seen = {}, count = 0 }
+		}
 		for row = 1, pool:GetRowCount() do
 			local ruleId = pool:GetCell(row, "ruleId")
 			local order = tonumber(pool:GetCell(row, "sortOrder"))
@@ -86,21 +80,28 @@ script SkillCompatibilityCatalogLogic extends Logic
 				log_error("DE-SKILL LEGACY_POOL_ROW_INVALID row=" .. tostring(row))
 				return nil
 			end
-			if ruleId == "LEGACY_UNIQUE_V1" then
-				if seenUniqueOrder[order] then return nil end
-				seenUniqueOrder[order] = true
-				uniqueCandidates[order] = candidateId
-			elseif ruleId == "LEGACY_SLOT_V1" then
-				if seenSlotOrder[order] then return nil end
-				seenSlotOrder[order] = true
-				slotCandidates[order] = { candidateId = candidateId, kind = pool:GetCell(row, "kind"),
-					grade = pool:GetCell(row, "grade") }
-			else
+			local group = groups[ruleId]
+			if group == nil then
 				log_error("DE-SKILL LEGACY_POOL_RULE_UNKNOWN row=" .. tostring(row))
 				return nil
 			end
+			if group.seen[order] then return nil end
+			group.seen[order] = true
+			group.count += 1
+			group.candidates[order] = ruleId == "LEGACY_UNIQUE_V1" and candidateId
+				or { candidateId = candidateId, kind = pool:GetCell(row, "kind"), grade = pool:GetCell(row, "grade") }
 		end
-		return { unique = uniqueCandidates, slot = slotCandidates }
+		-- A sparse Lua array has no reliable # boundary; validate against assigned rows.
+		for _, ruleId in ipairs({ "LEGACY_UNIQUE_V1", "LEGACY_SLOT_V1" }) do
+			local group = groups[ruleId]
+			for order = 1, group.count do
+				if group.candidates[order] == nil then
+					log_error("DE-SKILL LEGACY_POOL_ORDER_GAP rule=" .. ruleId .. " order=" .. tostring(order))
+					return nil
+				end
+			end
+		end
+		return { unique = groups.LEGACY_UNIQUE_V1.candidates, slot = groups.LEGACY_SLOT_V1.candidates }
 	end
 
 	method boolean RejectAliasGraph(table aliases, table sourceClass)
