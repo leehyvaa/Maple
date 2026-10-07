@@ -49,10 +49,21 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ReadAccessCode(string userId)
-		-- A failed roster read must not masquerade as an account-read revocation.
-		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_READ")
+		-- Ordinary account reads use the same current policy as diagnostic disclosure.
+		return self:ResolveReadAccessCode(userId, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveReadAccessCode(string userId, boolean diagnostics)
+		-- One roster snapshot must satisfy the entire read scope; inspect the feature after that read.
+		local capability = diagnostics and "ACCOUNT_RAW_READ" or "ACCOUNT_READ"
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, capability)
 		if not access.ok then return access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" end
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return "FEATURE_DISABLED" end
+		if diagnostics then
+			local capabilities = access.entry.capabilities
+			if capabilities.ALL ~= true and capabilities.ACCOUNT_READ ~= true then return "OPERATOR_FORBIDDEN" end
+		end
 		return "OK"
 	end
 

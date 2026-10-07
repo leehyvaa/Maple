@@ -73,12 +73,12 @@ script OperatorPlayerDetailLogic extends Logic
 		end
 		if bucket.read == nil then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 		if section == "diagnostic" then
-			-- Account reads may yield while raw-read authority is removed or becomes unverifiable.
-			local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_RAW_READ")
+			-- Final disclosure needs raw and account authority together, plus the current directory feature.
+			accessCode = _OperatorPlayerDirectoryLogic:ResolveReadAccessCode(userId, true)
 			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			if not access.ok then
+			if accessCode ~= "OK" then
 				self:ReleaseUser(userId)
-				return { ok = false, code = access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
+				return { ok = false, code = accessCode }
 			end
 			local versions = {}
 			for key, domain in pairs(bucket.read.domains) do

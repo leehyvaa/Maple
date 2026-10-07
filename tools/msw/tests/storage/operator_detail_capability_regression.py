@@ -12,25 +12,28 @@ class OperatorDetailCapabilityRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('OperatorPlayerDetailLogic')
+        self.h.load_class('OperatorPlayerDirectoryLogic', {'ReadAccessCode'})
         self.h.lua.execute(r'''
-            allowAccount, allowRaw, authUnavailable = true, true, false
+            allowAccount, allowRaw, authUnavailable, directoryEnabled = true, true, false, true
             afterRead, afterAuth, reads, sections = nil, nil, 0, 0
             _UtilLogic.ElapsedSeconds = 100
             _OperationsPolicyCatalogLogic = {GetRules=function()
                 return {OPS_DETAIL_CACHE_SECONDS=120, OPS_PAGE_SIZE=20}
             end}
-            _OperatorPlayerDirectoryLogic = {ReadAccessCode=function()
-                return allowAccount and 'OK' or 'OPERATOR_FORBIDDEN'
+            _OperatorFeatureGateSupportLogic = {IsEnabled=function(_,flag)
+                assert(flag=='OPERATOR_PLAYER_DIRECTORY_ENABLED'); return directoryEnabled
             end}
             _OperatorAuthorizationLogic = {
                 HasCapability=function(_, userId, capability)
                     return capability == 'ACCOUNT_RAW_READ' and allowRaw
                 end,
                 ResolveCapability=function(_, userId, capability)
-                    assert(userId == 'operator' and capability == 'ACCOUNT_RAW_READ')
-                    if afterAuth ~= nil then afterAuth() end
+                    assert(userId == 'operator' and (capability == 'ACCOUNT_RAW_READ' or capability == 'ACCOUNT_READ'))
+                    if capability=='ACCOUNT_RAW_READ' and afterAuth ~= nil then afterAuth() end
                     if authUnavailable then return {ok=false,code='OPERATOR_AUTH_UNAVAILABLE'} end
-                    return {ok=allowAccount and allowRaw,code=allowAccount and allowRaw and 'OK' or 'FORBIDDEN'}
+                    local allowed=capability=='ACCOUNT_RAW_READ' and allowRaw or capability=='ACCOUNT_READ' and allowAccount
+                    return {ok=allowed,code=allowed and 'OK' or 'FORBIDDEN',entry={capabilities={
+                        ACCOUNT_READ=allowAccount,ACCOUNT_RAW_READ=allowRaw}}}
                 end
             }
             _OperatorInspectionPolicyLogic = {IsProfileCode=function(_, code) return code == 'PROFILE01' end}
@@ -102,6 +105,46 @@ class OperatorDetailCapabilityRegression(unittest.TestCase):
             local denied=query()
             assert(not denied.ok and denied.code=='SNAPSHOT_EXPIRED' and denied.rows==nil)
             assert(detail.Snapshots.operator==nil and sections==0)
+        ''')
+
+    def test_directory_gate_closing_during_final_raw_read_blocks_diagnostic(self):
+        self.h.lua.execute(r'''
+            afterAuth=function() directoryEnabled=false end
+            local denied=query()
+            assert(not denied.ok and denied.code=='FEATURE_DISABLED' and denied.rows==nil,denied.code)
+            assert(detail.Snapshots.operator==nil and sections==0 and reads==1)
+        ''')
+
+    def test_raw_only_roster_after_final_read_cannot_replace_account_authority(self):
+        self.h.lua.execute(r'''
+            afterAuth=function() allowAccount=false end
+            local denied=query()
+            assert(not denied.ok and denied.code=='OPERATOR_FORBIDDEN' and denied.rows==nil,denied.code)
+            assert(allowRaw and detail.Snapshots.operator==nil and sections==0 and reads==1)
+        ''')
+
+    def test_legacy_all_capability_still_allows_complete_diagnostic_scope(self):
+        self.h.lua.execute(r'''
+            _OperatorAuthorizationLogic.ResolveCapability=function(_,user,capability)
+                return {ok=true,code='OK',entry={capabilities={ALL=true}}}
+            end
+            local result=query()
+            assert(result.ok and result.section=='diagnostic' and result.rows[1].Resources.byteCount==123)
+            assert(reads==1 and sections==0)
+        ''')
+
+    def test_ordinary_read_policy_keeps_one_roster_read_and_existing_error_codes(self):
+        self.h.lua.execute(r'''
+            local calls=0
+            _OperatorAuthorizationLogic.ResolveCapability=function(_,user,capability)
+                assert(capability=='ACCOUNT_READ');calls=calls+1;return {ok=true,code='OK'}
+            end
+            assert(_OperatorPlayerDirectoryLogic:ReadAccessCode('operator')=='OK' and calls==1)
+            directoryEnabled=false
+            assert(_OperatorPlayerDirectoryLogic:ReadAccessCode('operator')=='FEATURE_DISABLED' and calls==2)
+            _OperatorAuthorizationLogic.ResolveCapability=function()return {ok=false,code='OPERATOR_AUTH_UNAVAILABLE'}end
+            assert(_OperatorPlayerDirectoryLogic:ReadAccessCode('operator')=='OPERATOR_AUTH_UNAVAILABLE')
+            assert(reads==0 and sections==0)
         ''')
 
 

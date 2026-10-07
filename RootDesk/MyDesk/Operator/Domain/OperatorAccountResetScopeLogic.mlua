@@ -23,9 +23,15 @@ script OperatorAccountResetScopeLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Resolve(table requested)
 		-- Normalizes the operator's checkbox choice. Dependent scopes are added and reported, never dropped.
+		local values = requested
+		if values == nil then values = {} end
+		-- Validate the complete selection before ipairs can omit object fields or sparse scope entries.
+		if type(values) ~= "table" or not _CoreSchemaLogic:IsDenseArray(values, #values) then
+			return { ok = false, code = "RESET_SCOPE_INVALID" }
+		end
 		local chosen = {}
 		local unknown = {}
-		for _, value in ipairs(requested or {}) do
+		for _, value in ipairs(values) do
 			local scope = tostring(value or "")
 			if scope == "ALL" then
 				for _, id in ipairs(self.ScopeOrder) do chosen[id] = true end

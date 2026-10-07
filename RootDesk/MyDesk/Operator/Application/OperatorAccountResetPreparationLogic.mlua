@@ -129,6 +129,8 @@ script OperatorAccountResetPreparationLogic extends Logic
 		if not resolved.ok then
 			return { ok = false, code = resolved.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
 		end
+		-- The roster read may yield; every caller receives the current feature verdict with its authority.
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		local capabilities = _OperatorAuthorizationLogic:CapabilitiesForEntry(resolved.entry)
 		if capabilities == nil or (capabilities.ACCOUNT_RESET ~= true and capabilities.ALL ~= true) then
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
