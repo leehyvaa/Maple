@@ -32,6 +32,8 @@ script RewardAcquireOverlayLogic extends Logic
 		self.Queue = {}
 		self.Active = nil
 		self.Connections = {}
+		self._T.presentationSource = nil
+		self._T.presentationPhase = nil
 		self.View = { screenRoot = self.ScreenRoot, dim = self.Dim, screenFlash = self.ScreenFlash, burst = self.Burst,
 			band = self.Band, flash = self.Flash, ribbon = self.Ribbon, items = self.Items, template = self.Template,
 			particle = self.Particle, hint = self.HintText ~= nil and self.HintText.Entity.Parent or nil }
@@ -60,7 +62,11 @@ script RewardAcquireOverlayLogic extends Logic
 	method boolean ShowDelayed(table entries, string sourceKey, number delaySeconds)
 		-- Lets a caller finish its own in-place reveal before the overlay takes the screen.
 		if self.Queue == nil then self.Queue = {} end
-		local cards = _RewardAcquireCardPresenterLogic:BuildCards(entries)
+		local built, cards = pcall(function() return _RewardAcquireCardPresenterLogic:BuildCards(entries) end)
+		if not built then
+			log_warning("DE-REWARD-FX BUILD_FAILED source=" .. tostring(sourceKey) .. " errorType=" .. type(cards))
+			return false
+		end
 		if #cards == 0 then
 			log("DE-REWARD-FX SKIPPED_EMPTY source=" .. tostring(sourceKey))
 			return false
@@ -94,18 +100,29 @@ script RewardAcquireOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Isolates presentation exceptions so a failed frame cannot keep throwing or trapping input.
+		if self.Active == nil and #(self.Queue or {}) == 0 then return end
+		local updated, presentationError = pcall(function() self:UpdatePresentation(delta) end)
+		if not updated then self:AbortPresentation(self._T.presentationPhase or "UPDATE", type(presentationError)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdatePresentation(number delta)
 		-- Opens the next queued overlay once screen transitions settle, then advances the timeline.
 		if self.Active == nil then
 			local nextItem = (self.Queue or {})[1]
 			if nextItem == nil or _UtilLogic.ElapsedSeconds < nextItem.notBefore then return end
 			if not _UITransitionStatusLogic:IsIdle() then return end
 			table.remove(self.Queue, 1)
+			self._T.presentationSource = nextItem.source
+			self._T.presentationPhase = "BEGIN"
 			self:Begin(nextItem)
 			return
 		end
 		local active = self.Active
 		local step = math.max(0, math.min(delta, 0.1))
 		if active.closing then
+			self._T.presentationPhase = "CLOSE"
 			active.closeT += step
 			local p = math.min(1, active.closeT / self.CloseSeconds)
 			self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1 - p
@@ -115,6 +132,7 @@ script RewardAcquireOverlayLogic extends Logic
 			return
 		end
 		active.t += step
+		self._T.presentationPhase = "FRAME"
 		_RewardAcquireCardPresenterLogic:ApplyFrame(self.View, active, active.t)
 	end
 
@@ -149,6 +167,13 @@ script RewardAcquireOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnDimClicked()
+		-- Applies skip/close through the same recovery boundary as the frame loop.
+		local updated, presentationError = pcall(function() self:ApplyDimClick() end)
+		if not updated then self:AbortPresentation("INPUT", type(presentationError)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDimClick()
 		-- First tap during the entrance jumps to the settled frame; a later tap closes.
 		local active = self.Active
 		if active == nil or active.closing then return end
@@ -165,11 +190,27 @@ script RewardAcquireOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void AbortPresentation(string phase, string errorType)
+		-- Releases input immediately and discards only the failed display; account rewards stay committed.
+		local source = self.Active ~= nil and self.Active.source or self._T.presentationSource or ""
+		self.Active = nil
+		self._T.presentationSource = nil
+		self._T.presentationPhase = nil
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		local cleaned = pcall(function() _RewardAcquireCardPresenterLogic:ClearCards(self.View) end)
+		-- Do not stringify raw exception objects: they can contain account payloads.
+		log_warning("DE-REWARD-FX PRESENTATION_ABORTED source=" .. tostring(source)
+			.. " phase=" .. phase .. " errorType=" .. errorType .. " cleaned=" .. tostring(cleaned))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Finish()
 		-- Releases the clones; the next queued overlay starts on a later frame.
 		local serial = self.Active ~= nil and self.Active.serial or 0
 		_RewardAcquireCardPresenterLogic:ClearCards(self.View)
 		self.Active = nil
+		self._T.presentationSource = nil
+		self._T.presentationPhase = nil
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if not Environment:IsPublishedPlay() then
 			log("DE-REWARD-FX CLOSED serial=" .. tostring(serial) .. " queued=" .. tostring(#(self.Queue or {})))
@@ -196,5 +237,7 @@ script RewardAcquireOverlayLogic extends Logic
 		_RewardAcquireCardPresenterLogic:ClearCards(self.View)
 		self.Active = nil
 		self.Queue = {}
+		self._T.presentationSource = nil
+		self._T.presentationPhase = nil
 	end
 end
