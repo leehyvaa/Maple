@@ -831,10 +831,12 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 		if self.SettleTimerId > 0 or _LeagueStandingsTransitionAnimatorLogic.AnimState == "RUNNING" then
 			-- Skip also covers a board still waiting for the screen swap to settle.
+			log("DE-LEAGUE STANDINGS_SKIP id=" .. tostring(self.CachedSettlement ~= nil and self.CachedSettlement.settlementId or ""))
 			self:CancelSettleTimer()
 			_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.ActiveZones or self.CachedSettlement.standingsTransition)
 			self:OnAnimationFinished()
 		else
+			log("DE-LEAGUE STANDINGS_CONFIRM id=" .. tostring(self.CachedSettlement ~= nil and self.CachedSettlement.settlementId or ""))
 			if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
 				self.ActionButtonEntity.ButtonComponent.Enable = false
 			end

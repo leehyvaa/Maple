@@ -362,6 +362,9 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic.ResourcesKey='Resources'
             _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
             _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
+            _PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
+            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
             _PersistenceDomainRegistryLogic.GetStorageKeys=function()return {'Resources','PlayerCore','PendingJobs','ActiveRun'} end
             _PersistenceDomainRegistryLogic.GetDescriptor=function()return {warnBytes=100000,maxBytes=200000} end
             payloads={Resources=string.rep('r',4000),PlayerCore=string.rep('c',4001),PendingJobs=string.rep('j',4001)}

@@ -132,6 +132,15 @@ class LeagueResultFlowRegression(unittest.TestCase):
             ack(true);assert(finished==1)
         ''')
 
+    def test_rank_animation_skip_does_not_send_server_ack(self):
+        self.lua.execute(r'''
+            assert(flow:TryStartSettlementFlow(league,function()end));openStandings()
+            animator.AnimState='RUNNING'
+            standings:OnActionButtonClicked()
+            assert(animator.AnimState=='DONE' and #ackRequests==0)
+            standings:OnActionButtonClicked();assert(#ackRequests==1)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

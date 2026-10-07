@@ -66,3 +66,25 @@ Maker를 실행하고 Refresh → build 로그 확인 → Play 순서로 검증�
 | `DE-PH3 ATOMIC_SAVE_FAILED` / `LOAD_TERMINAL` | 원자 저장 또는 접속 종료 보호 경로 확인 |
 
 서버 종료 보호 기록 없이 프로세스가 종료됐다면 해당 시점 클라이언트 크래시 로그·덤프를 확인해야 한다. 네이티브 크래시나 실제 네트워크 단절은 이번 `pcall` 경계로 해결된다고 볼 수 없다.
+
+## 후속 조사: 순위 반영 뒤 건너뛰기/확인에서 접속 종료
+
+사용자 추가 확인: 보상 수령과 순위 변경은 정상이며, 그 뒤 건너뛰기를 누르면 서버 접속이 끊긴다. 조사 범위를 획득 연출에서 순위 화면의 액션 및 결산 ACK 저장으로 좁혔다. 실제 장애 시점 서버 오류 코드는 여전히 확보하지 못했다.
+
+생산 ACK → UoW → 저장 코디네이터 메서드에 네이티브 저장 결과를 주입하여 다음 결함을 확인했다.
+
+1. 기존 저장 코디네이터는 크레딧 부족(`1000005 ResourceExhausted`)이고 성공 키가 0개인 명시적 저장 거절도 `ATOMIC_COMMIT_UNCERTAIN`으로 차단했다. 배포 환경에서는 앞에서 설명한 KickUser 경로로 접속이 종료된다. 이번에 이 결과 조합의 리그 ACK만 UoW 복원 후 재시도 가능 상태로 유지하도록 바꿨다. 실제 신고의 오류 코드가 1000005였다고 확정하는 것은 아니다.
+2. `AcknowledgeSettlement`의 이미 확인된 동일 결산 재전송은 성공했지만, 다시 `Store`하여 버전과 저장 요청 수를 증가시켰다. 이제 이전 ACK와 ID가 일치하고 대기 결산이 없으면 추가 UoW·시즌 보상 전달·저장 없이 `duplicate=true`와 빈 시즌 보상 목록을 반환한다.
+3. 일반 라운드 ACK로 League만 변할 때도 운영 이력을 동봉한 Transact를 사용했다. League 한 키·재화 이력 변화 0·영수증 없음인 ACK는 기존 검토된 한 키 Batch 경로로 저장 비용을 줄인다. 시즌 보상이나 탐험 헤더가 합류하면 기존 원자 Transact를 유지한다.
+
+공식 근거는 `msw-search`의 API/문서 Retriever로 확인한 [UserDataStorage](https://maplestoryworlds-creators.nexon.com/en/apiReference/Misc/UserDataStorage), [DataStorage 오류 코드](https://maplestoryworlds-creators.nexon.com/en/docs?postId=692), [저장 사용 한도와 크레딧](https://maplestoryworlds-creators.nexon.com/en/docs?postId=1045)이다. 크레딧 부족은 호출 한도 초과이며 Transact는 Batch의 두 배 크레딧을 소비한다. 저장 모드는 클라이언트가 지정하지 않는다.
+
+시간 초과·일부 저장·예외·성공 ACK 누락, 거절 코드인데 성공 키가 있는 모순된 응답, 리그 ACK 이외의 업무 저장에는 기존 보호를 유지한다. 재시도 중복 보상과 미확정 저장 덮어쓰기를 방지한다.
+
+`STANDINGS_SKIP` 로그는 애니메이션을 최종 상태로만 넘기는 분기이며 서버 ACK를 보내지 않는다. 연출 종료 뒤 버튼 확인 분기는 `STANDINGS_CONFIRM`, 서버 전송은 `SETTLEMENT_ACK_SENT`로 구분한다. `SETTLEMENT_ACK_SAVE_REJECTED`는 이번에 추가한 크레딧 부족 복구, `SETTLEMENT_ACK_ALREADY_APPLIED`는 추가 저장 없는 중복 ACK다.
+
+검증은 `tools/msw/tests/league/league_ack_persistence_regression.py`의 생산 메서드 통합 테스트로 일반 ACK·거절 후 복원/재시도·시즌 보상 원자 저장·재전송·재접속 후 중복 ACK·불확실 저장 보호를 확인한다. `league_result_flow_regression.py`에 순위 건너뛰기가 ACK를 보내지 않는 검사를 추가했다. 저장 크레딧 통합 테스트의 네이티브 포트에는 생산 `IncludeBufferedExploration`이 요구하는 사실 도메인 키 3개를 보충했다.
+
+최종 로컬 검사 49개 중 48개 통과: ACK 통합 7개, 자동·수동 결과/건너뛰기 4개, 상자 UI 8개 및 저장 통합/감사 29개. 전체 저장 관측 감사 1개(`test_all_current_native_io_calls_have_fail_open_observation`)는 SharedStorageBatchLogic·OperatorConnectionStorageLogic·ChampionsSeasonPartStorageLogic의 네이티브 호출 9곳에 관측이 없어서 실패했다. 검사 대상 `.mlua`를 수정 전 `develop` 원본으로 읽도록 바꿔 같은 9곳의 실패를 재현했다. 이 기존 감사 실패는 별도 미해결이며 전체 감사 통과를 주장하지 않는다. 수정한 스크립트 3개는 LSP 오류 0·경고 0이다.
+
+Maker MCP는 후속 조사에서도 `Maker is not running`으로 실패했다. 실제 플레이에서 신고한 접속 종료가 해소됐다는 판정은 보류하며, 사용자 환경의 Refresh와 장애 시점 오류 코드 확인이 남는다.
