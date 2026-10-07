@@ -187,6 +187,83 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(flow.ActiveStepId == "VISIT_SCOUT" and #navigations == 0)
         """)
 
+    def prepare_click(self):
+        self.h.load_class("TutorialFlowLogic", {"OnTargetClicked", "OnEndPlay", "ReceiveResetResult", "Skip"})
+        self.lua.execute("""
+            _UIPresentationMotionLogic = { Play = function() end }
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = 'MEMBER_DETAIL'
+            flow:ApplySnapshot({flowId='FLOW_MAIN', stepId='SELECT_SKILL_SLOT',
+                grantGeneration=1, rewardGranted=true})
+            persisted = {}
+            flow:OnTargetClicked('LOADOUT.SLOT_1')
+            oldClick = timers[flow.AdvanceTimerId]
+            assert(type(oldClick)=='function')
+        """)
+
+    def test_click_completion_is_consumed_once(self):
+        self.prepare_click()
+        self.lua.execute("""
+            oldClick(); oldClick()
+            assert(_TutorialFlowLogic.ActiveStepId=='SELECT_SKILL_STONE')
+            assert(#persisted==1, 'duplicate completion must not skip the stone choice')
+        """)
+
+    def test_skip_consumes_the_pending_click(self):
+        self.prepare_click()
+        self.lua.execute("""
+            local flow=_TutorialFlowLogic
+            flow:Skip(); oldClick()
+            assert(flow.Completed and flow.Skipped, 'pending click must preserve skip outcome')
+            assert(#persisted==1 and not flow.CompletionNoticePending)
+        """)
+
+    def test_reset_generation_cannot_inherit_an_old_click(self):
+        self.prepare_click()
+        self.lua.execute("""
+            local flow=_TutorialFlowLogic
+            flow:ReceiveResetResult({flowId='FLOW_MAIN', stepId='SELECT_SKILL_SLOT',
+                grantGeneration=2, rewardGranted=true})
+            oldClick()
+            assert(flow.GrantGeneration==2 and flow.ActiveStepId=='SELECT_SKILL_SLOT')
+            assert(#persisted==0, 'old click must not write progress in the reset generation')
+        """)
+
+    def test_newer_snapshot_cannot_inherit_an_old_click(self):
+        self.prepare_click()
+        self.lua.execute("""
+            local flow=_TutorialFlowLogic
+            flow:ApplySnapshot({flowId='FLOW_MAIN', stepId='SELECT_SKILL_STONE',
+                grantGeneration=1, rewardGranted=true})
+            oldClick()
+            assert(flow.ActiveStepId=='SELECT_SKILL_STONE' and #persisted==0)
+        """)
+
+    def test_replaced_click_and_end_release_only_their_own_reservation(self):
+        self.prepare_click()
+        self.lua.execute("""
+            local flow=_TutorialFlowLogic
+            flow:OnTargetClicked('LOADOUT.SLOT_1')
+            local currentId=flow.AdvanceTimerId
+            oldClick()
+            assert(flow.AdvanceTimerId==currentId and #persisted==0)
+            local current=timers[currentId]
+            flow:OnEndPlay(); current()
+            assert(flow.AdvanceTimerId==0 and #persisted==0)
+        """)
+
+    def test_failed_click_timer_reservation_settles_the_clicked_step(self):
+        self.prepare_click()
+        self.lua.execute("""
+            local flow=_TutorialFlowLogic
+            _TimerService.SetTimerOnce=function() return 0 end
+            flow:OnTargetClicked('LOADOUT.SLOT_1')
+            assert(flow.AdvanceTimerId==0 and flow.ActiveStepId=='SELECT_SKILL_STONE')
+            assert(#persisted==1)
+            oldClick()
+            assert(#persisted==1)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -245,7 +245,7 @@ class ReplayVersionRegression(unittest.TestCase):
 
 
 class DialogTutorialOwnershipRegression(unittest.TestCase):
-    def test_intro_signal_hides_only_tutorial_and_preserves_duplicate_guards(self):
+    def test_intro_replay_hides_only_tutorial_and_auto_intro_stays_disabled(self):
         h = create_harness()
         h.load_class('DungeonDialogUILogic', {'QueueFirstLoginIntro', 'ReceiveIntroReplay',
                                              'IsIntroBlockingTutorial'})
@@ -268,6 +268,7 @@ class DialogTutorialOwnershipRegression(unittest.TestCase):
             tutorial.TutorialRoot={Enable=true}
             tutorial.ActiveStepId='kept';tutorial.Completed=false;tutorial.Skipped=false
             events={};routes={}
+            _OnboardingPresentationGateLogic={}
             _UserService={LocalPlayer={SendEvent=function(self,event)
                 table.insert(events,event)
                 tutorial:OnTutorialSignal(event)
@@ -281,15 +282,16 @@ class DialogTutorialOwnershipRegression(unittest.TestCase):
             dialog:QueueFirstLoginIntro(false)
             assert(#events==0 and tutorial.TutorialRoot.Enable)
             dialog:QueueFirstLoginIntro(true)
-            assert(#events==1 and events[1].Topic=='DIALOG' and events[1].Action=='INTRO_QUEUED')
-            assert(not tutorial.TutorialRoot.Enable and dialog:IsIntroBlockingTutorial())
+            assert(#events==0 and tutorial.TutorialRoot.Enable and not dialog:IsIntroBlockingTutorial())
             assert(tutorial.ActiveStepId=='kept' and not tutorial.Completed and not tutorial.Skipped)
             dialog.IntroAttempted=true;tutorial.TutorialRoot.Enable=true
             dialog:QueueFirstLoginIntro(true)
-            assert(#events==1 and tutorial.TutorialRoot.Enable)
+            assert(#events==0 and tutorial.TutorialRoot.Enable)
             dialog:ReceiveIntroReplay()
-            assert(#events==2 and #routes==1 and routes[1]=='OPEN_PRODUCT_HOME')
+            assert(#events==1 and events[1].Topic=='DIALOG' and events[1].Action=='INTRO_QUEUED')
+            assert(#routes==1 and routes[1]=='OPEN_PRODUCT_HOME')
             assert(dialog.IntroReplay and not tutorial.TutorialRoot.Enable)
+            assert(tutorial.ActiveStepId=='kept' and not tutorial.Completed and not tutorial.Skipped)
         ''')
 
 

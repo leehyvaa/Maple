@@ -50,6 +50,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Cache the validated request policy once for the client session.
+		self:ClearAdvance()
 		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_TIMEOUT_SECONDS")
 		-- Initializes the data-driven tutorial and its semantic target registry.
 		self.StepsByFlow = {}
@@ -73,6 +74,7 @@ script TutorialFlowLogic extends Logic
 		else log_error("DE-TUTORIAL CATALOG_INVALID") end
 	end
 
+	@ExecSpace("ClientOnly")
 	method boolean LoadSteps()
 		local catalog = _UIPresentationFeatureCatalogLogic:BuildTutorialCatalog()
 		if catalog == nil then return false end
@@ -81,6 +83,7 @@ script TutorialFlowLogic extends Logic
 		return true
 	end
 
+	@ExecSpace("ClientOnly")
 	method integer FlowCount()
 		local count = 0
 		for _, _ in pairs(self.StepsByFlow or {}) do count += 1 end
@@ -524,17 +527,43 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnTargetClicked(string targetKey)
+		-- A delayed click completion belongs to one flow, step and reset generation.
 		local step = self:CurrentStep()
 		if step == nil or step.targetKey ~= targetKey or self.Completed or self.Skipped then return end
 		local pressedTarget = self:ResolveTarget(targetKey)
 		if isvalid(pressedTarget) then _UIPresentationMotionLogic:Play(pressedTarget, "PRESS") end
 		if step.completionMode == "TARGET_CLICK" then
-			if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
-			self.AdvanceTimerId = _TimerService:SetTimerOnce(function()
-				self.AdvanceTimerId = 0
+			self:ClearAdvance()
+			local pending = { flowId = self.ActiveFlowId, stepId = self.ActiveStepId,
+				grantGeneration = self.GrantGeneration }
+			self._T.pendingAdvance = pending
+			local finish = function()
+				if self._T.pendingAdvance ~= pending then return end
+				self:ClearAdvance()
+				if self.Completed or self.Skipped or self.ActiveFlowId ~= pending.flowId
+					or self.ActiveStepId ~= pending.stepId or self.GrantGeneration ~= pending.grantGeneration then return end
 				self:Advance(false)
-			end, 0.08)
+			end
+			local timerId = _TimerService:SetTimerOnce(finish, 0.08)
+			if self._T.pendingAdvance == pending then
+				self.AdvanceTimerId = timerId
+				if timerId == 0 then
+					log_warning("DE-TUTORIAL CLICK_TIMER_UNAVAILABLE step=" .. pending.stepId)
+					finish()
+				end
+			elseif timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAdvance()
+		-- Return completion ownership before clearing the native reservation.
+		local timerId = self.AdvanceTimerId
+		self._T.pendingAdvance = nil
+		self.AdvanceTimerId = 0
+		if timerId > 0 then _TimerService:ClearTimer(timerId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -594,6 +623,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Advance(boolean skipped)
 		-- Moves to the next catalog step and persists the resumable position.
+		self:ClearAdvance()
 		self:ClearTargetRetry()
 		self.UnavailableStepId = ""
 		local steps = self.StepsByFlow[self.ActiveFlowId]
@@ -644,9 +674,10 @@ script TutorialFlowLogic extends Logic
 		bridge:RequestLoadCached(requestId, true)
 	end
 
-	@ExecSpace("Client")
+	@ExecSpace("ClientOnly")
 	method void ReceiveResetResult(table tutorialState)
 		-- Returns the tester to the product home and starts the freshly reset tutorial cycle.
+		self:ClearAdvance()
 		self:ClearTargetRetry()
 		self.GrantRequestInFlight = false
 		self.LatestGrantRequestId = ""
@@ -775,7 +806,7 @@ script TutorialFlowLogic extends Logic
 		self.LatestGrantRequestId = ""
 		self.LatestGrantRecoveryRequestId = ""
 		self.GrantRequestElapsed = 0
-		if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
+		self:ClearAdvance()
 		if self.ReturnHomeTimerId > 0 then _TimerService:ClearTimer(self.ReturnHomeTimerId) end
 		self.ReturnHomeTimerId = 0
 		self:ClearTargetRetry()
