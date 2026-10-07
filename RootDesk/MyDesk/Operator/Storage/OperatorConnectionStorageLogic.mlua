@@ -1,10 +1,26 @@
 @Logic
 script OperatorConnectionStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
+	method table DecodeConfiguration(string raw)
+		-- An absent configuration is distinct from an unreadable original; keep the unversioned released object format.
+		if raw=="" then return {} end
+		if string.match(raw,"^%s*{")==nil then return nil end
+		local decoded,data=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(data)~="table" or (data.schemaVersion~=nil and data.schemaVersion~=1) then return nil end
+		for field,expected in pairs({enabled="boolean",allowMaker="boolean",worldId="string",url="string",token="string"}) do
+			if data[field]~=nil and type(data[field])~=expected then return nil end
+		end
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Read()
+		-- Validate the private storage boundary before status, checks or updates can consume its body.
 		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
 		local code, raw = storage:GetAndWait("config")
-		return { ok = code == 0 or code == 1000002, raw = raw or "" }
+		if code~=0 and code~=1000002 then return {ok=false,raw=raw or ""} end
+		local data=self:DecodeConfiguration(raw or "")
+		return {ok=data~=nil,raw=raw or "",data=data}
 	end
 
 	@ExecSpace("ServerOnly")

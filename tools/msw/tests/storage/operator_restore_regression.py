@@ -20,7 +20,9 @@ class RestoreTests(unittest.TestCase):
             now=1000;sequence=0;writes=0;commits=0;reads=0;failAudit=false;receiptMissing=false
             capabilities={ASSET_RECLAIM_ITEM=true,ASSET_RECLAIM_CURRENCY=true}
             _OperationalFlagLogic={IsFeatureEnabled=function()return true end}
-            _OperatorAuthorizationLogic={HasCapability=function(_,u,c)return capabilities[c]==true end}
+            _OperatorAuthorizationLogic={HasCapability=function(_,u,c)return capabilities[c]==true end,
+                ResolveCapability=function()return {ok=true,entry={capabilities=copy(capabilities)}}end,
+                CapabilitiesForEntry=function(_,entry)return entry.capabilities end}
             _UtcSchedulePolicyLogic={NowUtcMs=function()return now end}
             _UtilLogic={NewGuid=function()sequence=sequence+1;return 'operation-'..sequence end}
             _UserService={UserEntities={Values={}}};isvalid=function(v)return v~=nil end

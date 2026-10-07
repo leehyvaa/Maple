@@ -43,11 +43,21 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RequireReclaim(string userId, table assets)
-		-- Lock, equipment, and an active expedition do not block reclaim. The effect clears them.
+		-- Every requested asset must be allowed by one current authenticated roster snapshot.
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
+		if not access.ok then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		return self:CheckReclaimCapabilities(_OperatorAuthorizationLogic:CapabilitiesForEntry(access.entry), assets)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CheckReclaimCapabilities(table capabilities, table assets)
+		-- Local and stored actors use the same asset policy without additional roster reads.
 		for _, asset in ipairs(assets or {}) do
 			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(tostring(asset.kind or ""), tostring(asset.id or ""))
-			if not policy.reclaimAllowed or not _OperatorAuthorizationLogic:HasCapability(userId, policy.requiredCapability) then
+			if not policy.reclaimAllowed or capabilities == nil
+				or (capabilities.ALL ~= true and capabilities[policy.requiredCapability] ~= true) then
 				return { ok = false, code = "OPERATOR_FORBIDDEN" }
 			end
 		end
@@ -105,7 +115,7 @@ script OperatorOperationLogic extends Logic
 		-- An existing open job is reserved only after the same id is present in the target inbox.
 		if job.state ~= "READY" and job.state ~= "WAITING_TARGET" then return { ok = true, code = "OK" } end
 		local storage = _OperatorOperationStorageLogic
-		local loaded = storage:Read(storage:InboxKey(job.targetProfileCode))
+		local loaded = storage:ReadInbox(job.targetProfileCode)
 		if not loaded.ok then return { ok = false, code = "INBOX_LINK_PENDING", operationId = job.id, effectState = job.state } end
 		if not loaded.missing and type(loaded.data) == "table" and type(loaded.data.operationIds) == "table" then
 			for _, id in ipairs(loaded.data.operationIds) do
@@ -248,20 +258,15 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RequireStoredReclaim(table job)
-		-- A reserved job retains actor identity, not authority revoked while storage yields.
+		-- Reserved effects require current feature availability and authority from the stored actor.
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		local resolved = _OperatorRosterStorageLogic:Resolve(job.actorUserId, job.actorProfileCode)
 		if not resolved.ok then
 			return { ok = false, code = resolved.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
 		end
-		local capabilities = _OperatorAuthorizationLogic:CapabilitiesForEntry(resolved.entry)
-		for _, asset in ipairs(job.plan.assets) do
-			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(tostring(asset.kind or ""), tostring(asset.id or ""))
-			if not policy.reclaimAllowed or capabilities == nil
-				or (capabilities.ALL ~= true and capabilities[policy.requiredCapability] ~= true) then
-				return { ok = false, code = "OPERATOR_FORBIDDEN" }
-			end
-		end
-		return { ok = true, code = "OK" }
+		-- The roster read may yield; its approval cannot revive a feature stopped during that read.
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		return self:CheckReclaimCapabilities(_OperatorAuthorizationLogic:CapabilitiesForEntry(resolved.entry), job.plan.assets)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -431,17 +436,31 @@ script OperatorOperationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveAuditRead(string userId, boolean ownLedger)
+		-- One current authorization snapshot defines the same self/all scope for every operation read.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
+		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
+			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
+		local capabilities = access.entry.capabilities
+		local allRead = capabilities.ALL == true or capabilities.OPERATOR_AUDIT_ALL_READ == true
+		if not allRead and (not ownLedger or capabilities.OPERATOR_AUDIT_SELF_READ ~= true) then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return { ok = true, code = "OK", allRead = allRead }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetOperation(string userId, string operationId)
+		-- Use the shared ledger scope before storage and again before returning a job projection.
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
-		local allRead = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ")
-		if not allRead and not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_SELF_READ") then
-			return { ok = false, code = "OPERATOR_FORBIDDEN" }
-		end
+		local access = self:ResolveAuditRead(userId, true)
+		if not access.ok then return access end
 		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
+		local ownLedger = true
+		if job.ok and not job.missing then ownLedger = job.data.actorUserId == userId end
+		access = self:ResolveAuditRead(userId, ownLedger)
+		if not access.ok then return access end
 		if not job.ok or job.missing then return { ok = false, code = job.missing and "TARGET_NOT_VERIFIED" or job.code } end
-		if job.data.actorUserId ~= userId and not allRead then
-			return { ok = false, code = "OPERATOR_FORBIDDEN" }
-		end
 		return { ok = true, code = "OK", operation = { id = job.data.id, state = job.data.state, auditState = job.data.auditState,
 			action = job.data.action, targetProfileCode = job.data.targetProfileCode } }
 	end
@@ -477,17 +496,15 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadRestoreReceipt(string userId, string profileCode, string sourceOperationId)
-		-- Only the target-side committed reclaim receipt can describe the correction.
+		-- Reuse the validated target receipt; restore consumes every committed change or rejects the whole list.
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		local loaded = self:ReadEffectReceipt(profileCode, sourceOperationId, "RECLAIM", actor.profileCode)
 		if not loaded.ok then return loaded end
 		if loaded.missing then return { ok = false, code = "RESTORE_SOURCE_UNCOMMITTED" } end
-		local decoded, receipt = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not decoded or type(receipt) ~= "table" or receipt.kind ~= "DE_OPERATOR_RECEIPT" or receipt.schemaVersion ~= 1
-			or receipt.ownerProfileCode ~= profileCode or receipt.operationId ~= sourceOperationId or receipt.effectKind ~= "RECLAIM"
-			or type(receipt.changes) ~= "table" or #receipt.changes < 1
-			or #receipt.changes > _OperatorAccountFieldCatalogLogic:MaxAssetsPerOperation() then
+		local receipt = loaded.data
+		if not _CoreSchemaLogic:IsDenseArray(receipt.changes, _OperatorAccountFieldCatalogLogic:MaxAssetsPerOperation())
+			or #receipt.changes < 1 then
 			return { ok = false, code = "RECEIPT_INVALID" }
 		end
 		for _, change in ipairs(receipt.changes) do
@@ -745,48 +762,34 @@ script OperatorOperationLogic extends Logic
 	method table GetAuditDetail(string userId, string operationId)
 		-- Reads the actor ledger phases for one operation. It does not rewrite them.
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
-		local own = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_SELF_READ")
-		local all = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ")
-		if not own and not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local access = self:ResolveAuditRead(userId, true)
+		if not access.ok then return access end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		local result = _OperatorAccountAuditStorageLogic:ReadOperation(actor.profileCode, operationId)
 		-- Phase reads may yield while the actor loses authority to inspect this ledger.
-		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
-		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
-			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
-		local capabilities = access.entry.capabilities
-		if capabilities.ALL ~= true and capabilities.OPERATOR_AUDIT_SELF_READ ~= true
-			and capabilities.OPERATOR_AUDIT_ALL_READ ~= true then
-			return { ok = false, code = "OPERATOR_FORBIDDEN" }
-		end
+		access = self:ResolveAuditRead(userId, true)
+		if not access.ok then return access end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ListAudit(string userId, table request)
 		-- Own ledger is the actor database. Another operator's ledger needs the all-audit capability.
-		local own = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_SELF_READ")
-		local all = _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ")
-		if not own and not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local access = self:ResolveAuditRead(userId, true)
+		if not access.ok then return access end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		local profileCode = actor.profileCode
 		if request.actorProfileCode ~= nil and request.actorProfileCode ~= "" and request.actorProfileCode ~= profileCode then
-			if not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+			if not access.allRead then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 			if not _OperatorInspectionPolicyLogic:IsProfileCode(request.actorProfileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 			profileCode = request.actorProfileCode
 		end
 		local result = _OperatorAccountAuditStorageLogic:List(profileCode, request)
 		-- Native page reads may yield while this actor loses self or all-audit authority.
-		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
-		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
-			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
-		local capabilities = access.entry.capabilities
-		if capabilities.ALL ~= true and capabilities.OPERATOR_AUDIT_ALL_READ ~= true
-			and (profileCode ~= actor.profileCode or capabilities.OPERATOR_AUDIT_SELF_READ ~= true) then
-			return { ok = false, code = "OPERATOR_FORBIDDEN" }
-		end
+		access = self:ResolveAuditRead(userId, profileCode == actor.profileCode)
+		if not access.ok then return access end
 		return result
 	end
 

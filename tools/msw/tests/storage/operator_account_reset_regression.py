@@ -562,7 +562,7 @@ assert(loginFailure == 'ACCOUNT_RESET_INBOX_UNAVAILABLE')
 loginFailure = ''
 local inboxKey = _OperatorOperationStorageLogic:InboxKey('TARGET1')
 _OperatorOperationStorageLogic.Read = function(_, key)
-  if key == inboxKey then return {ok=true, missing=false, data={operationIds={'reset-prepared-1'}}} end
+  if key == inboxKey then return {ok=true, missing=false, data={kind='DE_OPERATOR_INBOX',schemaVersion=1,profileCode='TARGET1',operationIds={'reset-prepared-1'}}} end
   return {ok=false, code='STORAGE_READ_FAILED'}
 end
 reset:OnAccountLogin(owner)
@@ -576,7 +576,7 @@ end
 reset:OnAccountLogin(owner)
 assert(loginFailure == '', 'emptied inbox must not block login: ' .. loginFailure)
 _OperatorOperationStorageLogic.Read = function(_, key)
-  if key == inboxKey then return {ok=true, missing=false, data={operationIds='broken'}} end
+  if key == inboxKey then return {ok=true, missing=false, data={kind='DE_OPERATOR_INBOX',schemaVersion=1,profileCode='TARGET1',operationIds='broken'}} end
   return {ok=false, code='STORAGE_READ_FAILED'}
 end
 reset:OnAccountLogin(owner)
@@ -584,7 +584,7 @@ assert(loginFailure == 'ACCOUNT_RESET_INBOX_INVALID')
 loginFailure = ''
 local resumed = 0
 _OperatorOperationStorageLogic.Read = function(_, key)
-  if key == inboxKey then return {ok=true, missing=false, data={operationIds={'reset-prepared-1'}}} end
+  if key == inboxKey then return {ok=true, missing=false, data={kind='DE_OPERATOR_INBOX',schemaVersion=1,profileCode='TARGET1',operationIds={'reset-prepared-1'}}} end
   return {ok=true, missing=false, raw='job-raw', data={id='reset-prepared-1', action='RESET_ACCOUNT',
     targetProfileCode='TARGET1', state='SHARED_CLEANUP_PENDING'}}
 end

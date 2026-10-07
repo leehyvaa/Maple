@@ -30,7 +30,19 @@ _UtcSchedulePolicyLogic = {NowUtcMs=function() return now end}
 allowedCapabilities = nil
 _OperatorAuthorizationLogic = {HasCapability=function(_, _, capability)
   return allowedCapabilities == nil or allowedCapabilities[capability] == true
-end}
+end,
+ResolveCapability=function(_, user, capability)
+  local capabilities = allowedCapabilities == nil and {ALL=true} or copy(allowedCapabilities)
+  if capability ~= '' and capabilities.ALL ~= true and capabilities[capability] ~= true then
+    return {ok=false,code='FORBIDDEN'}
+  end
+  return {ok=true,entry={capabilities=capabilities}}
+end,
+CapabilitiesForEntry=function(_, entry) return entry.capabilities end}
+_OperatorRosterStorageLogic.Resolve=function(_, user, profile)
+  assert(user=='actor-user' and profile=='review-actor')
+  return {ok=true,entry={capabilities=allowedCapabilities == nil and {ALL=true} or copy(allowedCapabilities)}}
+end
 _OperatorAccountFieldCatalogLogic.FeatureOn = function() return true end
 _OperatorPlayerDirectoryLogic = {ObservedUserId=function() return '' end}
 _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}

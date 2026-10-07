@@ -101,16 +101,18 @@ script OperatorAuthorizationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasCapability(string userId, string capability)
-		-- Centralizes capability checks so a published roster can be introduced without changing handlers.
+		-- Boolean callers use the same resolver and role/legacy policy as structured authorization.
 		if capability == nil or capability == "" then return false end
-		local entry = self:LoadEntry(userId)
-		if entry == nil then return false end
-		return entry.capabilities.ALL == true or entry.capabilities[capability] == true
+		local access = self:ResolveCapability(userId, capability)
+		return access.ok
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean CanReadSupportCase(string userId)
-		-- Support-case evidence always requires both support and account read authority.
-		return self:HasCapability(userId, "SUPPORT_READ") and self:HasCapability(userId, "ACCOUNT_READ")
+		-- Both required permissions must belong to one current entry, never two different roster reads.
+		local access = self:ResolveCapability(userId, "SUPPORT_READ")
+		if not access.ok then return false end
+		local capabilities = access.entry.capabilities
+		return capabilities.ALL == true or capabilities.ACCOUNT_READ == true
 	end
 end

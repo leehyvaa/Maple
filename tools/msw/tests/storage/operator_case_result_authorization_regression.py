@@ -124,6 +124,55 @@ class CaseResponseBoundaryTests(unittest.TestCase):
             assert(caseReads==1 and #audits==2)
         """)
 
+    def test_committed_create_retains_write_ack_after_storage_revocation_without_case_contents(self):
+        self.lua.execute("""
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
+            _SharedStorageLogic.WriteLiveOpsRecord=function(_,name,key,tag,raw)
+                assert(name=='DE_OPERATOR_CASES_V1' and tag=='case')
+                caseWrites=caseWrites+1; createdRaw=raw
+                entries['operator-profile'].enabled=false
+                return 0
+            end
+            local result=_OperatorCaseManagementLogic:Execute('operator',{'opscase','create','INCIDENT','reference','Title'})
+            assert(result.ok and result.code=='OK','committed create was reported as forbidden')
+            assert(result.report.id~=nil and result.report.record==nil and result.report.title==nil,
+                'write acknowledgement must retain audit identity without case contents')
+            assert(caseWrites==1 and _HttpService:JSONDecode(createdRaw).status=='OPEN')
+        """)
+
+    def test_committed_update_retains_cas_ack_and_reloaded_history_after_revocation(self):
+        self.lua.execute("""
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
+            _SharedStorageLogic.CompareAndSwap=function(_,name,key,old,new)
+                assert(name=='DE_OPERATOR_CASES_V1' and key=='case:'..record.id and old==caseRaw)
+                caseWrites=caseWrites+1; caseRaw=new
+                entries['operator-profile'].enabled=false
+                return {ok=true,code='OK'}
+            end
+            local result=_OperatorCaseManagementLogic:Execute('operator',{'opscase','update',record.id,'1','note','Evidence checked'})
+            assert(result.ok and result.code=='OK','committed update was reported as forbidden')
+            assert(result.report.id==record.id and result.report.revision==2 and result.report.status=='OPEN')
+            assert(result.report.record==nil and result.report.title==nil and result.report.reference==nil)
+            local reloaded=_HttpService:JSONDecode(caseRaw)
+            assert(caseWrites==1 and reloaded.revision==2 and reloaded.note=='Evidence checked')
+            assert(#reloaded.history==1 and reloaded.history[1].previous=='' and reloaded.omittedHistory==0)
+            assert(reloaded.id==record.id and reloaded.title==record.title and reloaded.reference==record.reference)
+        """)
+
+    def test_unconfirmed_mutation_keeps_native_outcome_after_revocation(self):
+        self.lua.execute("""
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
+            local original=caseRaw
+            _SharedStorageLogic.CompareAndSwap=function()
+                caseWrites=caseWrites+1; entries['operator-profile'].enabled=false
+                return {ok=false,code='STORAGE_WRITE_UNCONFIRMED',uncertain=true}
+            end
+            local result=_OperatorCaseManagementLogic:Execute('operator',{'opscase','update',record.id,'1','note','Evidence checked'})
+            assert(not result.ok and result.code=='STORAGE_WRITE_UNCONFIRMED','native uncertainty was replaced by an authorization verdict')
+            assert(result.report.id==record.id and result.report.record==nil and result.report.title==nil)
+            assert(caseWrites==1 and caseRaw==original)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -84,10 +84,8 @@ script OperatorBulkMailLogic extends Logic
 		local target=nil
 		for _,row in ipairs(loaded.data.targets) do if row.status=="PENDING" then target=row break end end
 		if target==nil then return {ok=true,code="NO_PENDING_TARGETS",report=loaded.data} end
-		if not _MailCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_UNAVAILABLE"} end
-		local template=_MailCatalogLogic.MailTemplates[loaded.data.templateId]
-		local decoded,frozen=pcall(function() return _HttpService:JSONDecode(loaded.data.templateJson) end)
-		if template==nil or not decoded or type(frozen)~="table" or not self:SameTemplate(_MasterDataValueLogic:CopyJsonSafe(template),frozen) then return {ok=false,code="TEMPLATE_CHANGED_REVIEW_REQUIRED"} end
+		local frozen=self:ResolveFrozenPayload(loaded.data)
+		if not frozen.ok then return frozen end
 		-- Persist intent before queueing. An interrupted or ambiguous step is never blindly replayed.
 		target.status="UNKNOWN" target.attemptedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()
 		local reserved=self:Save(loaded)
@@ -97,22 +95,39 @@ script OperatorBulkMailLogic extends Logic
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
 			ok, result = true, { ok = false, code = "FEATURE_DISABLED" }
 		else
-			local graded = _OperatorCompensationMailLogic:ApplyCrystalGrade(frozen.attachmentJson or "{}", loaded.data.crystalGrade or "", false)
-			local payload = { title = frozen.title or "", message = frozen.message or "", sender = frozen.sender or "",
-				attachmentJson = graded.ok and graded.attachmentJson or (frozen.attachmentJson or "{}"), retentionDays = frozen.retentionDays or 7,
-				sourceTemplateId = loaded.data.templateId }
-			ok, result = pcall(function() return _OperatorCompensationMailLogic:QueueFrozen(userId, target.userId, "", payload, target.deliveryId) end)
+			ok, result = pcall(function() return _OperatorCompensationMailLogic:QueueFrozen(userId, target.userId, "", frozen.payload, target.deliveryId) end)
 		end
 		if ok and result.ok then target.status="QUEUED" target.code=result.code
 		else
 			target.code=ok and result.code or "EXCEPTION"
 			if target.code=="FEATURE_DISABLED" or target.code=="PERSONAL_MAIL_INVALID" then target.status="FAILED_BEFORE_QUEUE" end
 		end
-		local complete=true
-		for _,row in ipairs(loaded.data.targets) do if row.status~="QUEUED" then complete=false end end
-		if complete then loaded.data.status="COMPLETE" end
+		self:CompleteIfQueued(loaded.data)
 		local saved=self:Save(loaded)
 		return {ok=saved.ok,code=saved.ok and target.status or "JOB_RESULT_UNCONFIRMED",report=loaded.data}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveFrozenPayload(table job)
+		-- Validate and grade the approved payload before reserving a target; rejection never substitutes another reward.
+		if not _MailCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_UNAVAILABLE"} end
+		local template=_MailCatalogLogic.MailTemplates[job.templateId]
+		local decoded,frozen=pcall(function() return _HttpService:JSONDecode(job.templateJson) end)
+		if template==nil or not decoded or type(frozen)~="table"
+			or not self:SameTemplate(_MasterDataValueLogic:CopyJsonSafe(template),frozen) then
+			return {ok=false,code="TEMPLATE_CHANGED_REVIEW_REQUIRED"}
+		end
+		local graded=_OperatorCompensationMailLogic:ApplyCrystalGrade(frozen.attachmentJson or "{}",job.crystalGrade or "",false)
+		if not graded.ok then return graded end
+		return {ok=true,code="OK",payload={title=frozen.title or "",message=frozen.message or "",sender=frozen.sender or "",
+			attachmentJson=graded.attachmentJson,retentionDays=frozen.retentionDays or 7,sourceTemplateId=job.templateId}}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompleteIfQueued(table job)
+		-- Both queue acknowledgements and retained-evidence reconciliation use the same completion invariant.
+		for _,target in ipairs(job.targets) do if target.status~="QUEUED" then return end end
+		job.status="COMPLETE"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -174,9 +189,7 @@ script OperatorBulkMailLogic extends Logic
 		if not found then return {ok=false,code="NO_RETAINED_EVIDENCE_MANUAL_REVIEW",report=loaded.data} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		target.status="QUEUED" target.code="RECONCILED_RETAINED_EVIDENCE"
-		local complete=true
-		for _,row in ipairs(loaded.data.targets) do if row.status~="QUEUED" then complete=false end end
-		if complete then loaded.data.status="COMPLETE" end
+		self:CompleteIfQueued(loaded.data)
 		local saved=self:Save(loaded)
 		return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report=loaded.data}
 	end
@@ -286,4 +299,3 @@ script OperatorBulkMailLogic extends Logic
 		self.AutomaticJobs={} self._T.jobPages=nil self._T.workerBusy=false self._T.cleanup=0
 	end
 end
-

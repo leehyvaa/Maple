@@ -200,21 +200,32 @@ script OperatorCommandLogic extends Logic
 		return command.keyword
 	end
 
+	method string RequiredReadResponseCapability(table command, table tokens)
+		-- Read response contracts are separate from mutations whose committed outcomes must remain visible.
+		if command == nil then return "" end
+		if command.handlerId == "ACCOUNT_DIRECTORY" then return "ACCOUNT_READ" end
+		local readCapabilities = {
+			OPS_CASE = { read = "SUPPORT_READ", list = "SUPPORT_READ" },
+			OPS_BULK_MAIL = { status = "GENERAL_MAIL_WRITE", list = "GENERAL_MAIL_WRITE" }
+		}
+		local verbs = readCapabilities[command.handlerId]
+		return verbs ~= nil and verbs[tokens[2] or ""] or ""
+	end
+
 	@ExecSpace("ServerOnly")
 	method table Finish(string userId, table command, table tokens, table result)
+		-- Record the observed outcome, then enforce its read contract before publishing private data.
 		local target=self:BuildAuditTarget(command,tokens)
 		if command~=nil and type(result.report)=="table" and result.report.id~=nil and (command.handlerId=="OPS_CASE" or command.handlerId=="OPS_BULK_MAIL") then target=target..":"..tostring(result.report.id) end
 		local audit = _OperatorAuditStorageLogic:Record(userId, "COMMAND_RESULT", target, result.ok == true, result.code or "UNKNOWN")
 		result.auditId = audit.recordId or ""
 		result.auditState = audit.ok and "COMMITTED" or "PENDING"
 		if not audit.ok then log_error("DE-P2 OPERATOR_AUDIT_PENDING code=" .. tostring(audit.code)) end
-		if command~=nil and command.handlerId=="ACCOUNT_DIRECTORY"
-			and not _OperatorAuthorizationLogic:HasCapability(userId,"ACCOUNT_READ") then
-			if self.OperatorDirectoryInvalidationPort ~= nil then self.OperatorDirectoryInvalidationPort(userId) end
-			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
-		end
-		if command~=nil and command.handlerId=="OPS_CASE" and (tokens[2]=="read" or tokens[2]=="list")
-			and not _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") then
+		local capability = self:RequiredReadResponseCapability(command, tokens)
+		if capability ~= "" and not _OperatorAuthorizationLogic:HasCapability(userId, capability) then
+			if command.handlerId == "ACCOUNT_DIRECTORY" and self.OperatorDirectoryInvalidationPort ~= nil then
+				self.OperatorDirectoryInvalidationPort(userId)
+			end
 			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
 		end
 		return result
@@ -247,6 +258,7 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAdminSnapshot(string userId)
+		-- Build the authorized workspace projection only when its audit history can be read safely.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return nil end
 			_LiveOpsCatalogLogic:EnsureLoaded()
 			_LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded()
@@ -278,11 +290,13 @@ script OperatorCommandLogic extends Logic
 			for id, template in pairs(_MailCatalogLogic.MailTemplates or {}) do
 				if template.enabled == true then table.insert(mailTemplates, { templateId = id, title = template.title, message = template.message, sender = template.sender, retentionDays = template.retentionDays, attachmentJson = template.attachmentJson }) end
 			end
-			table.sort(mailTemplates, function(a, b) return a.title < b.title end)
+				table.sort(mailTemplates, function(a, b) return a.title < b.title end)
 		end
+		local audit = _OperatorAuditStorageLogic:BuildSnapshot()
+		if audit == nil then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
 		return { events = events, flags = flags, messages = messages, campaigns = campaigns, mailTemplates = mailTemplates,
 			mailAssets = _OperatorAccountFieldCatalogLogic:MailAssetRows(),
-			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
+			audit = audit, eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
 			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
 	end
 
@@ -295,6 +309,7 @@ script OperatorCommandLogic extends Logic
 		if not resolved.ok then return { ok = false, code = resolved.code } end
 		local admin = self:GetAdminSnapshot(userId)
 		if admin == nil then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+		if admin.ok == false then return admin end
 		-- Data reads may yield. Revalidate once before replying, not once for every command row.
 		local confirmed = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
 		if not confirmed.ok then return { ok = false, code = confirmed.code } end
@@ -305,14 +320,26 @@ script OperatorCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetAccessSnapshot(string userId)
+	method table ResolveMenuAccess(string userId, boolean wantsAdmin, boolean wantsConsole)
+		-- One scoped menu policy resolves authority, then publishes current verified availability after the wait.
+		local function enabledMenus()
+			return wantsAdmin and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED"),
+				wantsConsole and Environment:IsMakerPlay() and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
+		end
 		if not _OperationalFlagLogic:IsSnapshotVerified() then return { verified = false } end
-		local admin = _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED")
-		local console = Environment:IsMakerPlay() and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
+		local admin, console = enabledMenus()
 		if not admin and not console then return { verified = true, adminAuthorized = false, consoleAuthorized = false } end
 		local resolved = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
 		if not resolved.ok then return { verified = resolved.code == "FORBIDDEN", adminAuthorized = false, consoleAuthorized = false } end
-		return { verified = _OperationalFlagLogic:IsSnapshotVerified(), adminAuthorized = admin, consoleAuthorized = console }
+		if not _OperationalFlagLogic:IsSnapshotVerified() then return { verified = false } end
+		admin, console = enabledMenus()
+		return { verified = true, adminAuthorized = admin, consoleAuthorized = console }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAccessSnapshot(string userId)
+		-- The combined feature response shares one authority read for the admin and Maker-only console.
+		return self:ResolveMenuAccess(userId, true, true)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -331,16 +358,14 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CanOpenAdmin(string userId)
-		-- Exposes the workspace only to an authenticated operator with read capability.
-		return _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED")
-			and _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ")
+		-- Keep the public boolean surface on the same scoped policy as feature snapshots.
+		return self:ResolveMenuAccess(userId, true, false).adminAuthorized == true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean CanOpenConsole(string userId)
-		-- Maker-only direct command entry; a live override cannot expose this tool.
-		return Environment:IsMakerPlay() and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
-			and _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ")
+		-- Published console rejection remains local and performs no roster read for the separate admin feature.
+		return self:ResolveMenuAccess(userId, false, true).consoleAuthorized == true
 	end
 
 	@ExecSpace("ServerOnly")

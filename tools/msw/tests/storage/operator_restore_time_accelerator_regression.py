@@ -184,6 +184,9 @@ class OperatorRestoreTimeAcceleratorRegression(unittest.TestCase):
             _OperatorAuthorizationLogic.HasCapability=function(_,userId,capability)
                 return capability=='ASSET_RECLAIM_ITEM'
             end
+            _OperatorAuthorizationLogic.ResolveCapability=function()
+                return {ok=true,entry={capabilities={ASSET_RECLAIM_ITEM=true}}}
+            end
             local original=resources.PayloadJson
             local blocked=restore()
             assert(not blocked.ok and blocked.code=='OPERATOR_FORBIDDEN',blocked.code)

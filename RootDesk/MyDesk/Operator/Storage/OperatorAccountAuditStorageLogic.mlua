@@ -111,6 +111,40 @@ script OperatorAccountAuditStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SelectOperationResult(table current, table candidate)
+		-- Stored compensation stages advance by business evidence, even when UTC or page order changes.
+		if current == nil then return candidate end
+		if current.action == "COMPENSATION_MAIL" and candidate.action == "COMPENSATION_MAIL" then
+			local currentStage, candidateStage = nil, nil
+			for index, stage in ipairs({ "UNCONFIRMED", "QUEUE_CONFIRMED", "DELIVERED" }) do
+				if current.effectState == stage then currentStage = index end
+				if candidate.effectState == stage then candidateStage = index end
+			end
+			if currentStage ~= nil and candidateStage ~= nil and currentStage ~= candidateStage then
+				return candidateStage > currentStage and candidate or current
+			end
+		end
+		return (tonumber(candidate.atUtcMs) or 0) > (tonumber(current.atUtcMs) or 0) and candidate or current
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MergeOperationRecord(table merged, table record)
+		-- Assemble identity, intent time and the selected stored result independently of enumeration order.
+		if (record.action or "") ~= "" then merged.action = record.action end
+		if (record.effectState or "") ~= "" then
+			merged.result = self:SelectOperationResult(merged.result, record)
+			merged.effectState = merged.result.effectState
+		end
+		if record.phase == "INTENT" and (record.atUtcMs or 0) > 0 then merged.atUtcMs = record.atUtcMs
+		elseif (merged.atUtcMs or 0) == 0 then merged.atUtcMs = record.atUtcMs or 0 end
+		if type(record.target) == "table" and (record.target.profileCode or "") ~= "" then
+			merged.target = record.target
+			merged.targetProfileCode = record.target.profileCode
+		end
+		if type(record.reason) == "table" then merged.reason = record.reason end
+	end
+
+	@ExecSpace("ServerOnly")
 	method table List(string profileCode, table request)
 		-- Pages the operator's own audit tag. A short page is not reported as a complete history.
 		if not _OperatorProfileCodeLogic:IsValid(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
@@ -175,15 +209,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 							query.merged[id] = merged
 							table.insert(query.matchOrder, id)
 						end
-						if (record.action or "") ~= "" then merged.action = record.action end
-						if (record.effectState or "") ~= "" then merged.effectState = record.effectState end
-						if record.phase == "INTENT" and (record.atUtcMs or 0) > 0 then merged.atUtcMs = record.atUtcMs
-						elseif (merged.atUtcMs or 0) == 0 then merged.atUtcMs = record.atUtcMs or 0 end
-						if type(record.target) == "table" and (record.target.profileCode or "") ~= "" then
-							merged.target = record.target
-							merged.targetProfileCode = record.target.profileCode
-						end
-						if type(record.reason) == "table" then merged.reason = record.reason end
+						self:MergeOperationRecord(merged, record)
 					elseif self:MatchesRecord(record, request) then
 						table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
 							action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
@@ -226,20 +252,50 @@ script OperatorAccountAuditStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadOperation(string profileCode, string operationId)
-		-- Joins the phases already stored for one operation. Missing phases stay missing.
-		local function readPhase(phase, suffix)
-			local loaded = self:ReadKey(profileCode, self:EventKey(operationId, phase, suffix))
-			if not loaded.ok or loaded.missing then return nil end
-			local decoded, record = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-			if not decoded or type(record) ~= "table" then return nil end
-			return record
+	method table ReadOperationPhase(string profileCode, string operationId, string phase, string suffix)
+		-- The storage boundary distinguishes a missing phase from a failed or misbound saved record.
+		local loaded = self:ReadKey(profileCode, self:EventKey(operationId, phase, suffix))
+		if not loaded.ok then
+			log_warning("DE-OPS AUDIT_DETAIL_UNAVAILABLE phase=" .. phase .. " code=" .. tostring(loaded.nativeCode))
+			return loaded
 		end
-		local intent = readPhase("INTENT", "")
-		local prepared = readPhase("EXECUTION_PREPARED", "1")
-		local result = readPhase("RESULT", "RECLAIM") or readPhase("RESULT", "RESTORE") or readPhase("RESULT", "QUEUE")
-		if intent == nil and result == nil then return { ok = false, code = "ASSET_NOT_FOUND", operationId = operationId } end
-		return { ok = true, code = "OK", operationId = operationId, intent = intent, prepared = prepared, result = result,
+		if loaded.missing then return { ok = true, code = "MISSING", missing = true } end
+		local decoded, record = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decoded or type(record) ~= "table" or record.kind ~= "DE_OPERATOR_AUDIT"
+			or record.schemaVersion ~= 1 or record.profileCode ~= profileCode
+			or record.operationId ~= operationId or record.phase ~= phase then
+			log_warning("DE-OPS AUDIT_DETAIL_UNAVAILABLE phase=" .. phase .. " code=SCHEMA_INVALID")
+			return { ok = false, code = "AUDIT_UNAVAILABLE", schemaInvalid = true }
+		end
+		return { ok = true, code = "OK", missing = false, record = record }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadOperation(string profileCode, string operationId)
+		-- Assemble only validated phases; each read failure ends this read-only inspection immediately.
+		local intent = self:ReadOperationPhase(profileCode, operationId, "INTENT", "")
+		if not intent.ok then return intent end
+		local prepared = self:ReadOperationPhase(profileCode, operationId, "EXECUTION_PREPARED", "1")
+		if not prepared.ok then return prepared end
+		local suffixesByAction = { RECLAIM_ASSETS = { "RECLAIM" }, RESTORE_ASSETS = { "RESTORE" },
+			RESET_ACCOUNT = { "RESET" }, COMPENSATION_MAIL = { "QUEUE", "MAIL_DELIVERED" } }
+		local primary = intent.record ~= nil and suffixesByAction[intent.record.action] or {}
+		if primary == nil then primary = {} end
+		local suffixes, preferred = {}, {}
+		for _, suffix in ipairs(primary) do table.insert(suffixes, suffix) preferred[suffix] = true end
+		-- A legacy intent may not identify its result variant. Retain all old lookup keys after the preferred stages.
+		for _, suffix in ipairs({ "RECLAIM", "RESTORE", "MAIL_DELIVERED", "QUEUE", "RESET" }) do
+			if not preferred[suffix] then table.insert(suffixes, suffix) end
+		end
+		local result = nil
+		for index, suffix in ipairs(suffixes) do
+			local read = self:ReadOperationPhase(profileCode, operationId, "RESULT", suffix)
+			if not read.ok then return read end
+			if not read.missing then result = self:SelectOperationResult(result, read.record) end
+			if result ~= nil and index >= #primary then break end
+		end
+		if intent.missing and result == nil then return { ok = false, code = "ASSET_NOT_FOUND", operationId = operationId } end
+		return { ok = true, code = "OK", operationId = operationId, intent = intent.record, prepared = prepared.record, result = result,
 			scope = "ACTOR_LEDGER" }
 	end
 end

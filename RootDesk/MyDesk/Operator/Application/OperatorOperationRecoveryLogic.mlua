@@ -14,13 +14,13 @@ script OperatorOperationRecoveryLogic extends Logic
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED")
 			and not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return end
 		local profileCode = owner.PlayerComponent.ProfileCode or ""
-		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
+		local inbox = _OperatorOperationStorageLogic:ReadInbox(profileCode)
 		if not inbox.ok or inbox.missing or type(inbox.data.operationIds) ~= "table" then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		if manager == nil or manager.RequestReady or save == nil or save.Closing or save.WriteInProgress or save.OperationInProgress then return end
 		save.OperationInProgress = true
-		pcall(function()
+		local recovered = pcall(function()
 			for _, operationId in ipairs(inbox.data.operationIds) do
 				local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 				-- Account resets share the inbox but run in their own earlier login hook.
@@ -42,7 +42,7 @@ script OperatorOperationRecoveryLogic extends Logic
 			end
 		end)
 		if isvalid(save) then save.OperationInProgress = false end
-		log("DE-OPS LOGIN_RECOVERY completed=true")
+		log("DE-OPS LOGIN_RECOVERY completed=" .. tostring(recovered))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -68,7 +68,7 @@ script OperatorOperationRecoveryLogic extends Logic
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		if manager == nil or not manager.RequestReady or save == nil or save.Closing then return end
-		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
+		local inbox = _OperatorOperationStorageLogic:ReadInbox(profileCode)
 		if not inbox.ok or inbox.missing then return end
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
 			local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))

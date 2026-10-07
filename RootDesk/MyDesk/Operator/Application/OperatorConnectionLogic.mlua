@@ -63,8 +63,7 @@ script OperatorConnectionLogic extends Logic
 		local loaded = _OperatorConnectionStorageLogic:Read()
 		if not loaded.ok then return { ok = false, code = "CONNECTION_STORAGE_READ_FAILED" } end
 		local raw = loaded.raw
-		local decoded, existing = pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not decoded or type(existing) ~= "table" then existing = {} end
+		local existing = loaded.data
 		local environment = self:CurrentEnvironment()
 		local configured = existing.enabled == true and existing.worldId == Environment.WorldId
 			and type(existing.url) == "string" and string.gsub(existing.url, "/$", "") == self.CollectorOrigin
@@ -96,8 +95,10 @@ script OperatorConnectionLogic extends Logic
 			if not audit.ok then return { ok = false, code = "CONNECTION_AUDIT_FAILED" } end
 			authCode = self:AuthorizationCode(userId)
 			if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
-			local encoded = _HttpService:JSONEncode({ enabled = true, worldId = Environment.WorldId,
-				allowMaker = environment == "MAKER", url = self.CollectorOrigin, token = token })
+			-- Update only owned connection fields so an old released object retains its other fields and evidence.
+			existing.enabled, existing.worldId, existing.allowMaker = true, Environment.WorldId, environment == "MAKER"
+			existing.url, existing.token = self.CollectorOrigin, token
+			local encoded = _HttpService:JSONEncode(existing)
 			if not _OperatorConnectionStorageLogic:Save(raw, encoded) then return { ok = false, code = "CONNECTION_SAVE_UNCONFIRMED" } end
 			result.configured = true
 		end

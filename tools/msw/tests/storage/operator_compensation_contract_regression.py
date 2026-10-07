@@ -395,6 +395,65 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             assert(delivered.stage ~= "QUEUED" and claimed.stage ~= "DELIVERED" and claimed.stage ~= "QUEUED")
         """)
 
+    def test_status_rechecks_mail_authority_after_profile_and_queue_reads(self):
+        self.lua.execute(r'''
+            local originalGet = _SharedStorageLogic.Get
+            local originalCapability = _OperatorAuthorizationLogic.HasCapability
+            for _, boundary in ipairs({'PROFILE', 'QUEUE'}) do
+                for _, cause in ipairs({'REVOKE', 'DISABLE'}) do
+                    resetPorts()
+                    _SharedStorageLogic.Get = originalGet
+                    _OperatorAuthorizationLogic.HasCapability = originalCapability
+                    local queued = command('operator-user', 'recipient-user', 'FIXTURE_A', 'review-status-1')
+                    assert(queued.ok)
+                    local writesBefore, casBefore, auditsBefore = nativeWrites, casWrites, #audits
+                    local persistedQueue = memory['DE_GENERAL_MAIL_DELIVERY_V1/recipient:recipient-user']
+                    local function withdraw()
+                        if cause == 'REVOKE' then
+                            _OperatorAuthorizationLogic.HasCapability = function() return false end
+                        else flags.OPERATOR_COMPENSATION_MAIL_ENABLED = false end
+                    end
+                    _UserService.GetUserByProfileCode = function(_, profile)
+                        assert(profile == 'recipient-profile')
+                        if boundary == 'PROFILE' then withdraw() end
+                        return {ProfileCode=profile, UserId='recipient-user'}
+                    end
+                    _SharedStorageLogic.Get = function(service, storage, key)
+                        local loaded = originalGet(service, storage, key)
+                        if boundary == 'QUEUE' and storage == 'DE_GENERAL_MAIL_DELIVERY_V1' then withdraw() end
+                        return loaded
+                    end
+                    local result = compensation:StatusForActor('operator-user', 'recipient-profile', 'review-status-1')
+                    assert(not result.ok and result.code == (cause == 'REVOKE' and 'OPERATOR_FORBIDDEN' or 'FEATURE_DISABLED'),
+                        'status read returned a delivery after authority or feature was withdrawn')
+                    assert(result.stage == nil and result.deliveryId == nil and result.targetProfileCode == nil)
+                    assert(memory['DE_GENERAL_MAIL_DELIVERY_V1/recipient:recipient-user'] == persistedQueue)
+                    assert(nativeWrites == writesBefore and casWrites == casBefore and #audits == auditsBefore)
+                end
+            end
+            _SharedStorageLogic.Get = originalGet
+            _OperatorAuthorizationLogic.HasCapability = originalCapability
+        ''')
+
+    def test_authorized_status_and_queue_failure_keep_existing_response_contract(self):
+        self.lua.execute(r'''
+            resetPorts()
+            _UserService.GetUserByProfileCode = function(_, profile)
+                return {ProfileCode=profile, UserId='recipient-user'}
+            end
+            local queued = command('operator-user', 'recipient-user', 'FIXTURE_A', 'review-status-1')
+            local before = memory['DE_GENERAL_MAIL_DELIVERY_V1/recipient:recipient-user']
+            local result = compensation:StatusForActor('operator-user', 'recipient-profile', 'review-status-1')
+            assert(result.ok and result.stage == 'QUEUED' and result.deliveryId == 'review-status-1')
+            assert(result.targetProfileCode == 'recipient-profile')
+            assert(nativeWrites == 1 and casWrites == 1 and #audits == 2)
+            assert(memory['DE_GENERAL_MAIL_DELIVERY_V1/recipient:recipient-user'] == before)
+            _SharedStorageLogic.Get = function() return {ok=false,code='STORAGE_READ_FAILED',nativeCode=1000005} end
+            local failed = compensation:StatusForActor('operator-user', 'recipient-profile', 'review-status-1')
+            assert(not failed.ok and failed.code == 'STORAGE_READ_FAILED' and failed.stage == nil)
+            assert(memory['DE_GENERAL_MAIL_DELIVERY_V1/recipient:recipient-user'] == before)
+        ''')
+
 
 if __name__ == "__main__":
     unittest.main()

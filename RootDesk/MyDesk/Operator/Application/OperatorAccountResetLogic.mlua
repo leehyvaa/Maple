@@ -41,7 +41,7 @@ script OperatorAccountResetLogic extends Logic
 	method table FindOpenReset(string profileCode)
 		-- Only one reset may wait for a target; a second would apply on top of the first.
 		local storage = _OperatorOperationStorageLogic
-		local inbox = storage:Read(storage:InboxKey(profileCode))
+		local inbox = storage:ReadInbox(profileCode)
 		if not inbox.ok then return { ok = false, code = "INBOX_READ_FAILED" } end
 		if inbox.missing or type(inbox.data) ~= "table" then return { ok = true, operationId = "" } end
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
@@ -433,19 +433,16 @@ script OperatorAccountResetLogic extends Logic
 		local profileCode = owner.PlayerComponent.ProfileCode or ""
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		local storage = _OperatorOperationStorageLogic
-		local inbox = storage:Read(storage:InboxKey(profileCode))
+		local inbox = storage:ReadInbox(profileCode)
 		if not inbox.ok then
 			log_warning("DE-OPS RESET_LOGIN_BLOCKED reason=INBOX_READ_FAILED code=" .. tostring(inbox.code))
-			if isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INBOX_UNAVAILABLE") end
+			local failureCode = inbox.code == "RECORD_INVALID" and "ACCOUNT_RESET_INBOX_INVALID" or "ACCOUNT_RESET_INBOX_UNAVAILABLE"
+			if isvalid(manager) then manager:FailLoad(failureCode) end
 			return
 		end
 		if inbox.missing then return end
 		-- CopyJsonSafe drops empty arrays, so an inbox whose last id was unlinked has no operationIds field.
-		local operationIds = type(inbox.data) == "table" and inbox.data.operationIds or nil
-		if type(inbox.data) ~= "table" or (operationIds ~= nil and type(operationIds) ~= "table") then
-			if isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INBOX_INVALID") end
-			return
-		end
+		local operationIds = inbox.data.operationIds
 		if operationIds == nil or #operationIds == 0 then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if manager == nil or manager.RequestReady or save == nil or save.Closing or save.WriteInProgress or save.OperationInProgress then

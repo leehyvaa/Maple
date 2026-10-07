@@ -12,15 +12,58 @@ script OperatorRosterStorageLogic extends Logic
 	property string RosterKey = "roster:v2"
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPermissionMap(table flags)
+		-- Current roles and released v1 capabilities share a string-keyed boolean dictionary contract.
+		for flag, enabled in pairs(flags) do
+			if type(flag) ~= "string" or type(enabled) ~= "boolean" then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEntryMap(table entries)
+		-- Canonical profile entries are dictionaries; array keys would make CopyJsonSafe drop an imported profile.
+		for profileCode, entry in pairs(entries) do
+			if type(profileCode) ~= "string" or profileCode == "" or type(entry) ~= "table" then return false end
+			if entry.enabled ~= nil and type(entry.enabled) ~= "boolean" then return false end
+			for _, field in ipairs({ "roles", "legacyCapabilities" }) do
+				local flags = entry[field]
+				if flags ~= nil then
+					if type(flags) ~= "table" or not self:IsPermissionMap(flags) then return false end
+				end
+			end
+			for _, field in ipairs({ "expiresAtUtcMs", "createdAtUtcMs" }) do
+				if entry[field] ~= nil and type(entry[field]) ~= "number" then return false end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsApprovalMap(table pending)
+		-- Approval identity/time fields must be readable before counts, expiry and role transitions use them.
+		for subject, request in pairs(pending) do
+			if type(subject) ~= "string" or subject == "" or type(request) ~= "table" then return false end
+			if request.requestedByProfileCode ~= nil and type(request.requestedByProfileCode) ~= "string" then return false end
+			if request.expiresAtUtcMs ~= nil and type(request.expiresAtUtcMs) ~= "number" then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table DecodeDocument(string raw)
+		-- Decode and validate the canonical save boundary before authorization or a CAS mutation uses it.
 		local decodedOk, data = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not decodedOk or type(data) ~= "table" or data.schemaVersion ~= 2
 			or type(data.entries) ~= "table" then return nil end
+		if data.revision ~= nil and type(data.revision) ~= "number" then return nil end
 		-- The MSW encoder may omit a newly constructed empty table. Treat an absent
 		-- approval map as the canonical empty JSON object and preserve old bootstrap rows.
 		if data.pendingAdminGrants == nil then data.pendingAdminGrants = _HttpService:JSONDecode("{}") end
 		if data.pendingAdminRevokes == nil then data.pendingAdminRevokes = _HttpService:JSONDecode("{}") end
 		if type(data.pendingAdminGrants) ~= "table" or type(data.pendingAdminRevokes) ~= "table" then return nil end
+		if not self:IsEntryMap(data.entries) or not self:IsApprovalMap(data.pendingAdminGrants)
+			or not self:IsApprovalMap(data.pendingAdminRevokes) then return nil end
 		return data
 	end
 
@@ -122,13 +165,21 @@ script OperatorRosterStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table DecodeLegacyEntry(string raw)
+		-- Validate v1 flags before they can become a v2 LEGACY entry; disabled rows remain explicit denials.
+		local decoded, entry = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(entry) ~= "table" or entry.schemaVersion ~= 1
+			or type(entry.capabilities) ~= "table" or not self:IsPermissionMap(entry.capabilities) then return nil end
+		return entry
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LoadLegacy(string userId)
 		if userId == nil or userId == "" then return nil end
 		local loaded = _SharedStorageLogic:Get(self.StorageName, "operator:" .. userId)
 		if not loaded.ok or loaded.stale == true or loaded.value == "" then return nil end
-		local decodedOk, entry = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not decodedOk or type(entry) ~= "table" or entry.schemaVersion ~= 1 or entry.enabled ~= true
-			or type(entry.capabilities) ~= "table" then return nil end
+		local entry = self:DecodeLegacyEntry(loaded.value)
+		if entry == nil or entry.enabled ~= true then return nil end
 		return entry
 	end
 
@@ -185,8 +236,8 @@ script OperatorRosterStorageLogic extends Logic
 		local legacyRead = _SharedStorageLogic:Get(self.StorageName, "operator:" .. userId)
 		if not legacyRead.ok or legacyRead.stale == true then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
 		if legacyRead.value == "" then return { ok = false, code = "FORBIDDEN" } end
-		local decoded, legacy = pcall(function() return _HttpService:JSONDecode(legacyRead.value) end)
-		if not decoded or type(legacy) ~= "table" or legacy.schemaVersion ~= 1 or type(legacy.capabilities) ~= "table" then
+		local legacy = self:DecodeLegacyEntry(legacyRead.value)
+		if legacy == nil then
 			return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" }
 		end
 		if legacy.enabled ~= true then return { ok = false, code = "FORBIDDEN" } end

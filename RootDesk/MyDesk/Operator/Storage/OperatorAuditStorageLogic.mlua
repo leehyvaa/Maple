@@ -42,43 +42,75 @@ script OperatorAuditStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadAppendRows(string storageName, string day)
+		-- Missing reserved slots are valid gaps; a failed read or invalid present row cannot certify a snapshot.
 		local read = _SharedStorageLogic:ReadOperatorAuditPartition(storageName, day, self:GetPolicy().OPS_AUDIT_RECORDS_PER_DAY_MAX)
-		if not read.ok then return {} end
+		if not read.ok then return nil end
 		local rows = {}
 		for _, key in ipairs(read.keys) do
 			local raw = read.values[key]
-			if raw ~= nil and raw ~= "" then
+			if raw ~= nil then
+				if type(raw) ~= "string" or raw == "" then return nil end
 				local decodedOk, record = pcall(function() return _HttpService:JSONDecode(raw) end)
-				if decodedOk and type(record) == "table" and record.schemaVersion == 2 then
-					table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
-						ok = record.ok, code = record.code, atUtcMs = record.atUtcMs })
-				end
+				if not decodedOk or type(record) ~= "table" or record.schemaVersion ~= 2
+					or (record.atUtcMs ~= nil and type(record.atUtcMs) ~= "number") then return nil end
+				table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
+					ok = record.ok, code = record.code, atUtcMs = record.atUtcMs })
 			end
 		end
 		return rows
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadLegacyRows(string storageName, string day)
+		-- Empty history is a valid array; nil means this original cannot support a snapshot.
+		local loaded = _SharedStorageLogic:Get(storageName, day)
+		if not loaded.ok or loaded.stale then return nil end
+		if loaded.value == "" then return {} end
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decodedOk or type(decoded) ~= "table" or (decoded.schemaVersion ~= nil and decoded.schemaVersion ~= 1) then return nil end
+		local records = decoded.records
+		if records == nil then return {} end
+		if type(records) ~= "table" then return nil end
+		local count = 0
+		for index, record in pairs(records) do
+			if type(index) ~= "number" or index < 1 or index ~= math.floor(index) or type(record) ~= "table"
+				or (record.atUtcMs ~= nil and type(record.atUtcMs) ~= "number") then return nil end
+			count += 1
+		end
+		if count ~= #records then return nil end
+		local rows = {}
+		for index = #records, 1, -1 do
+			local record = records[index]
+			table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
+				ok = record.ok, code = record.code, atUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(record.atUtcMs or 0)) })
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSnapshot()
+		-- Publish only a supported history; failed append or legacy reads cannot become a successful partial list.
 		local rows = {}
 		local storageName, now = self:StorageName(), _UtcSchedulePolicyLogic:NowUtcMs()
 		for dayOffset = 0, self:GetPolicy().OPS_AUDIT_SNAPSHOT_DAYS - 1 do
 			local day = self:DayKey(now - dayOffset * 86400000)
-			for _, record in ipairs(self:ReadAppendRows(storageName, day)) do
+			local appended = self:ReadAppendRows(storageName, day)
+			if appended == nil then
+				log_warning("DE-OPS AUDIT_SNAPSHOT_APPEND_UNAVAILABLE")
+				return nil
+			end
+			for _, record in ipairs(appended) do
 				table.insert(rows, record)
 				if #rows >= self:GetPolicy().OPS_AUDIT_SNAPSHOT_MAX then return rows end
 			end
-			local loaded = _SharedStorageLogic:Get(storageName, self:DayKey(now - dayOffset * 86400000))
-			if loaded.ok and loaded.value ~= "" then
-				local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-				if decodedOk and decoded ~= nil and type(decoded.records) == "table" then
-					for index = #decoded.records, 1, -1 do
-						local record = decoded.records[index]
-						table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
-							ok = record.ok, code = record.code, atUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(record.atUtcMs or 0)) })
-						if #rows >= self:GetPolicy().OPS_AUDIT_SNAPSHOT_MAX then return rows end
-					end
-				end
+			local legacy = self:ReadLegacyRows(storageName, day)
+			if legacy == nil then
+				log_warning("DE-OPS AUDIT_SNAPSHOT_LEGACY_UNAVAILABLE")
+				return nil
+			end
+			for _, record in ipairs(legacy) do
+				table.insert(rows, record)
+				if #rows >= self:GetPolicy().OPS_AUDIT_SNAPSHOT_MAX then return rows end
 			end
 		end
 		return rows

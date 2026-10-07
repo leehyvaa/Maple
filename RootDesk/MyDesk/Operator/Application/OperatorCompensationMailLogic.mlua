@@ -344,12 +344,16 @@ script OperatorCompensationMailLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StatusForActor(string operatorUserId, string targetProfileCode, string deliveryId)
-		-- Reports one delivery for the resolved account. It does not queue another reward.
+		-- Read-only status must retain mail authority across profile lookup and queue storage waits.
 		local authority = self:RequireMailAuthority(operatorUserId)
 		if not authority.ok then return authority end
 		local resolved = self:ResolveProfile(targetProfileCode)
+		authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
 		if not resolved.ok then return resolved end
 		local described = self:DescribeDelivery(resolved.userId, deliveryId, nil)
+		authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then return authority end
 		described.targetProfileCode = resolved.profileCode
 		return described
 	end
