@@ -52,6 +52,11 @@ class OperatorUIFixture(unittest.TestCase):
             db = {}
             stores = {}
             _UtilLogic.ElapsedSeconds = 100
+            -- Isolated native formatting port; exact source timestamps remain visible in legacy assertions.
+            DateTime=setmetatable({UtcNow={Elapsed=100000}}, {__call=function(_,value,month,day)
+                if day then return {Elapsed=0} end
+                return {Elapsed=value,ToFormattedString=function()return tostring(value-32400000)end}
+            end})
             Environment.IsMakerPlay = function() return true end
             _EntityService = { GetEntityByPath = function() return nil end }
             _OperatorAuthorizationLogic = {

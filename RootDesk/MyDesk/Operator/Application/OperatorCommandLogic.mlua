@@ -258,7 +258,7 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAdminSnapshot(string userId)
-		-- Build the authorized workspace projection only when its audit history can be read safely.
+		-- Historical audit availability is independent of the current menu authority revalidated by the caller.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return nil end
 			_LiveOpsCatalogLogic:EnsureLoaded()
 			_LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded()
@@ -293,10 +293,11 @@ script OperatorCommandLogic extends Logic
 				table.sort(mailTemplates, function(a, b) return a.title < b.title end)
 		end
 		local audit = _OperatorAuditStorageLogic:BuildSnapshot()
-		if audit == nil then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
 		return { events = events, flags = flags, messages = messages, campaigns = campaigns, mailTemplates = mailTemplates,
 			mailAssets = _OperatorAccountFieldCatalogLogic:MailAssetRows(),
-			audit = audit, eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
+			audit = audit, auditState = audit ~= nil and "FRESH" or "UNAVAILABLE",
+			auditErrorCode = audit == nil and "AUDIT_UNAVAILABLE" or nil,
+			eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
 			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
 	end
 

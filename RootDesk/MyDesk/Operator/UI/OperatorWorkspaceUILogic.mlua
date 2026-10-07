@@ -692,12 +692,10 @@ script OperatorWorkspaceUILogic extends Logic
 		else
 			local previous = table.remove(self.PageStack)
 			if previous == nil then return end
-			table.insert(self.ForwardPages, { rows = self.Rows, offset = self.RowOffset, cursor = self.Cursor })
-			self.Rows = previous.rows
-			self.RowOffset = previous.offset
-			self.Cursor = previous.cursor
+			table.insert(self.ForwardPages, self:CaptureGridPage())
+			self:RestoreGridPage(previous)
 		end
-		self:BindGrid()
+		self:BindGrid() self:SaveReadView()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -740,7 +738,9 @@ script OperatorWorkspaceUILogic extends Logic
 	method void OnSnapshotExpired()
 		-- Restart continuation ownership without erasing the displayed successful data.
 		self.Cursor = "" self.PageStack = {} self.ForwardPages = {}
+		self._T.viewRequestCursor = "" self._T.accountScanCursor = ""
 		self._T.nextGridPage = nil
+		self:SaveReadView()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -779,21 +779,19 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		if self.RowOffset + self.VisibleRows < #self.Rows then
 			self.RowOffset = self.RowOffset + self.VisibleRows
-			self:BindGrid()
+			self:BindGrid() self:SaveReadView()
 			return
 		end
 		local forward = table.remove(self.ForwardPages)
 		if forward ~= nil then
 			-- Audit scan cursors are consumed once. Revisit the received batch without another RPC.
-			table.insert(self.PageStack, { rows = self.Rows, offset = self.RowOffset, cursor = self.Cursor })
-			self.Rows = forward.rows
-			self.RowOffset = forward.offset
-			self.Cursor = forward.cursor
-			self:BindGrid()
+			table.insert(self.PageStack, self:CaptureGridPage())
+			self:RestoreGridPage(forward)
+			self:BindGrid() self:SaveReadView()
 			return
 		end
 		if self.Cursor == "" then return end
-		self._T.nextGridPage = { rows = self.Rows, offset = self.RowOffset, cursor = self.Cursor }
+		self._T.nextGridPage = self:CaptureGridPage()
 		if self.PageId == "ACCOUNTS" then self:RequestAccounts(self.Cursor)
 		elseif string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:RequestSection(self.Section, self.Cursor)
 		elseif self.PageId == "AUDIT" then self:RequestAudit(self.Cursor)
@@ -820,7 +818,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void RetainGridAfterReadFailure(string code)
 		-- Only confirmed access loss evicts protected cached rows and approvals.
 		self._T.nextGridPage = nil
-		if self:IsAccessRevoked(code) then self:ClearReadCache() self:ResetGrid() self.ProfileCode = ""
+		if self:IsAccessRevoked(code) then self:RevokeReadAccess()
 		else self:BindGrid() end
 	end
 
@@ -832,15 +830,18 @@ script OperatorWorkspaceUILogic extends Logic
 		if requestOwner ~= nil and not self:AcceptReadOwner(requestOwner) then return end
 		if self:IsAccessRevoked(code) then self:RetainGridAfterReadFailure(code) return end
 		local complete = self:ReadComplete(payload, ok)
+		local cachedPage = self:AcceptCachedListPage(payload)
 		local old = self._T.viewMeta or {}
 		local retained = old.hasData == true
 		local scanning = payload ~= nil and (payload.provisional == true
 			or (payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS"))
-		if complete then
-			local samePage = self.SnapshotId ~= "" and self.SnapshotId == (payload.querySnapshotId or "")
-				and self._T.viewRequestCursor == (requestOwner ~= nil and requestOwner.cursor or "")
+		if complete or cachedPage then
+			local samePage = requestOwner ~= nil and self.SnapshotId ~= "" and self.SnapshotId == (payload.querySnapshotId or "")
+				and self._T.viewRequestCursor == requestOwner.cursor
 			self.SnapshotId = payload.querySnapshotId or ""
 			if not samePage then self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "") end
+			_OperatorPlayerManagementUILogic.LastRows = self.Rows
+			_OperatorPlayerManagementUILogic.NextCursor = self.Cursor
 			self._T.accountScanCursor = ""
 		elseif not retained and payload ~= nil and payload.hasData == true then
 			-- A server-retained completed generation can seed a previously unopened view.
@@ -856,7 +857,7 @@ script OperatorWorkspaceUILogic extends Logic
 			if not retained then self.Cursor = self._T.accountScanCursor end
 		elseif not complete then self._T.accountScanCursor = "" end
 		self:ApplyReadMetadata(payload, ok, code, complete)
-		if complete and requestOwner ~= nil then self._T.viewRequestCursor = requestOwner.cursor or "" end
+		if (complete or cachedPage) and requestOwner ~= nil then self._T.viewRequestCursor = requestOwner.cursor or "" end
 		self:BindGrid()
 		local coverage = payload ~= nil and _OperatorAccountPresenterLogic:Coverage(payload) or ""
 		if not ok then coverage = _OperatorWorkspaceViewSupportLogic:W("list_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code) end
@@ -983,7 +984,8 @@ script OperatorWorkspaceUILogic extends Logic
 		if self:IsAccessRevoked(code) then self:RetainGridAfterReadFailure(code) return end
 		local complete = self:ReadComplete(payload, ok)
 		local retained = (self._T.viewMeta or {}).hasData == true
-		if payload ~= nil and (complete or (not retained and (payload.hasData == true or #(payload.rows or {}) > 0))) then
+		local cachedPage = self:AcceptCachedDetailPage(payload)
+		if payload ~= nil and (complete or cachedPage or (not retained and (payload.hasData == true or #(payload.rows or {}) > 0))) then
 			local rows = payload.rows or {}
 			if self.PageId == "ACCOUNT_OVERVIEW" and rows[1] ~= nil then
 				local summary = rows[1]
@@ -999,11 +1001,11 @@ script OperatorWorkspaceUILogic extends Logic
 				rows = _OperatorWorkspaceViewSupportLogic:ResourceRows(rows[1])
 			end
 			local owner = view._T.detailOwner
-			local samePage = self.SnapshotId ~= "" and self.SnapshotId == (payload.snapshotId or "")
-				and self._T.viewRequestCursor == (owner ~= nil and owner.cursor or "")
+			local samePage = owner ~= nil and self.SnapshotId ~= "" and self.SnapshotId == (payload.snapshotId or "")
+				and self._T.viewRequestCursor == owner.cursor
 			self.SnapshotId = payload.snapshotId or ""
 			if not samePage then self:AcceptGridRows(rows, payload.nextCursor or "") end
-			if complete and owner ~= nil then self._T.viewRequestCursor = owner.cursor or "" end
+			if (complete or cachedPage) and owner ~= nil then self._T.viewRequestCursor = owner.cursor or "" end
 		end
 		self:ApplyReadMetadata(payload, ok, code, complete)
 		self:BindGrid()
@@ -1714,6 +1716,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.auditQueryText = self.AuditSearchText
 		if (cursor or "") == "" then self._T.nextGridPage = nil end
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("audit_loading"))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", false)
 		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
 		local mode = self.AuditSearchText == "" and "" or ("operation:" .. self.AuditSearchText)
 		_OperatorPlayerManagementUILogic:RequestAudit((cursor or "") == "" and mode or "next-audit", cursor or "")
@@ -1724,7 +1727,10 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "AUDIT" then return end
 		if not ok or payload == nil then
 			self:RetainGridAfterReadFailure(code)
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(code))
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", false)
+			local warning = code == "AUDIT_UNAVAILABLE" and _PresentationCopyCatalogLogic:Text("ui.p2.admin2.audit_history_unavailable")
+				or _OperatorWorkspaceViewSupportLogic:Reason(code)
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", warning)
 			return
 		end
 		self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
@@ -2511,6 +2517,8 @@ script OperatorWorkspaceUILogic extends Logic
 		self.ProfileCode = "" self.SelectedKey = ""
 		if _OperatorPlayerManagementUILogic ~= nil then
 			_OperatorPlayerManagementUILogic.SelectedProfile = "" _OperatorPlayerManagementUILogic.LastRows = {}
+			_OperatorPlayerManagementUILogic.NextCursor = ""
+			_OperatorPlayerManagementUILogic:InvalidateReadOwner()
 			_OperatorPlayerManagementUILogic:HideTable()
 		end
 		self:ClearReadCache()
@@ -2518,19 +2526,77 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table CaptureGridPage()
+		-- Each local batch owns both its request cursor and immutable success metadata.
+		return _OperatorWorkspaceViewSupportLogic:CopyDisplayTable({ rows = self.Rows, offset = self.RowOffset, cursor = self.Cursor, snapshotId = self.SnapshotId,
+			requestCursor = self._T.viewRequestCursor or "", meta = self._T.viewMeta })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreGridPage(table page)
+		local latest = self._T.viewMeta or {}
+		local restored = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(page)
+		self.Rows = restored.rows self.RowOffset = restored.offset self.Cursor = restored.cursor
+		if restored.snapshotId ~= nil then self.SnapshotId = restored.snapshotId end
+		self._T.viewRequestCursor = restored.requestCursor or ""
+		if restored.meta ~= nil then
+			self._T.viewMeta = restored.meta
+			if latest.refreshState ~= nil and latest.refreshState ~= "FRESH" then
+				for _, field in ipairs({ "refreshState", "lastAttemptAtUtcMs", "retryAfterSeconds", "nativeCode", "failureCode" }) do
+					self._T.viewMeta[field] = latest[field]
+				end
+			end
+		end
+		if self.PageId == "ACCOUNTS" then
+			_OperatorPlayerManagementUILogic.LastRows = self.Rows _OperatorPlayerManagementUILogic.NextCursor = self.Cursor
+		end
+		self:RenderDataFreshness()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptCachedListPage(table payload)
+		-- Failed refresh replacements never navigate; only an owned existing immutable REUSE PAGE may do so.
+		local player = _OperatorPlayerManagementUILogic
+		local owner = player._T.listOwner
+		if payload == nil or owner == nil or not self:AcceptReadOwner(owner) or player._T.listRefreshMode ~= "REUSE" then return false end
+		if payload.hasData ~= true or payload.cacheHit ~= true or payload.provisional == true
+			or #(payload.rows or {}) == 0
+			or (payload.refreshState ~= "STALE" and payload.refreshState ~= "PARTIAL" and payload.refreshState ~= "LOADING") then return false end
+		if payload.refreshState == "LOADING" and ((self._T.viewMeta or {}).dataUpdatedAtUtcMs or 0) <= 0 then return false end
+		local snapshot = string.match(owner.cursor or "", "^PAGE:([^:]+):%d+$")
+		return snapshot ~= nil and snapshot == self.SnapshotId and snapshot == payload.querySnapshotId
+			and (self._T.viewMeta or {}).generation == payload.generation
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptCachedDetailPage(table payload)
+		local player = _OperatorPlayerManagementUILogic
+		local owner = player._T.detailOwner
+		if payload == nil or owner == nil or not self:AcceptReadOwner(owner) or player._T.detailRefreshMode ~= "REUSE"
+			or (owner.cursor or "") == "" or payload.targetProfileCode ~= self.ProfileCode or payload.section ~= owner.section then return false end
+		if payload.hasData ~= true or payload.cacheHit ~= true
+			or #(payload.rows or {}) == 0
+			or (payload.refreshState ~= "STALE" and payload.refreshState ~= "PARTIAL" and payload.refreshState ~= "LOADING") then return false end
+		local meta = self._T.viewMeta or {}
+		if payload.refreshState == "LOADING" and (meta.dataUpdatedAtUtcMs or 0) <= 0 then return false end
+		return self.SnapshotId ~= "" and payload.snapshotId == self.SnapshotId and payload.generation == meta.generation
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SaveReadView()
 		-- Keep at most twelve public pages with bounded local history; no raw diagnostic payloads.
 		local key = self._T.viewReadKey or ""
 		if key == "" or self._T.viewMeta == nil then return end
-		if self._T.readCache == nil then self._T.readCache = {} self._T.readCacheOrder = {} end
-		if self._T.readCache[key] == nil then table.insert(self._T.readCacheOrder, key) end
 		local stack = {} local forward = {}
 		for i = math.max(1, #self.PageStack - 3), #self.PageStack do table.insert(stack, self.PageStack[i]) end
 		for i = math.max(1, #self.ForwardPages - 3), #self.ForwardPages do table.insert(forward, self.ForwardPages[i]) end
 		local copy = { rows = self.Rows, cursor = self.Cursor, snapshotId = self.SnapshotId,
 			rowOffset = self.RowOffset, stack = stack, forward = forward, meta = self._T.viewMeta,
 			requestCursor = self._T.viewRequestCursor or "", savedAt = _UtilLogic.ElapsedSeconds }
-		self._T.readCache[key] = _HttpService:JSONDecode(_HttpService:JSONEncode(copy))
+		local plain = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(copy)
+		if self._T.readCache == nil then self._T.readCache = {} self._T.readCacheOrder = {} end
+		if self._T.readCache[key] == nil then table.insert(self._T.readCacheOrder, key) end
+		self._T.readCache[key] = plain
 		while #self._T.readCacheOrder > self.ReadCacheLimit do
 			local removed = table.remove(self._T.readCacheOrder, 1) self._T.readCache[removed] = nil
 		end
@@ -2544,11 +2610,11 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.readActor = actor
 		if self._T.viewReadKey == key then return end
 		self:SaveReadView()
+		local cached = (self._T.readCache or {})[key]
+		local copy = cached ~= nil and _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(cached) or nil
 		self.Rows = {} self.Cursor = "" self.RowOffset = 0 self.PageStack = {} self.ForwardPages = {}
 		self.SnapshotId = "" self._T.viewRequestCursor = "" self._T.viewMeta = nil
-		local cached = (self._T.readCache or {})[key]
-		if cached ~= nil then
-			local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(cached))
+		if copy ~= nil then
 			self.Rows = copy.rows or {} self.Cursor = copy.cursor or "" self.SnapshotId = copy.snapshotId or ""
 			self.RowOffset = copy.rowOffset or 0 self.PageStack = copy.stack or {} self.ForwardPages = copy.forward or {}
 			self._T.viewMeta = copy.meta self._T.viewRequestCursor = copy.requestCursor or ""
@@ -2591,7 +2657,8 @@ script OperatorWorkspaceUILogic extends Logic
 			meta.observedAtUtcMs = payload.observedAtUtcMs or 0
 		end
 		if meta.refreshState == nil then
-			if complete then meta.refreshState = "FRESH"
+			if code == "OPERATOR_AUTH_UNAVAILABLE" then meta.refreshState = "UNAVAILABLE"
+			elseif complete then meta.refreshState = "FRESH"
 			elseif payload ~= nil and (payload.provisional == true or (payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS")) then meta.refreshState = "LOADING"
 			elseif ok or (payload ~= nil and (payload.coverage ~= nil or #(payload.rows or {}) > 0)) then meta.refreshState = "PARTIAL"
 			else meta.refreshState = meta.hasData and "STALE" or "UNAVAILABLE" end
@@ -2611,20 +2678,26 @@ script OperatorWorkspaceUILogic extends Logic
 		local meta = self._T.viewMeta or {}
 		local state = meta.loading == true and "LOADING" or (meta.refreshState or "UNAVAILABLE")
 		local stateText = _OperatorWorkspaceViewSupportLogic:W("data_state_" .. string.lower(state))
-		if meta.cacheHit == true then stateText = stateText .. " · " .. _OperatorWorkspaceViewSupportLogic:W("data_cached") end
+		if meta.cacheHit == true and state == "FRESH" then stateText = _OperatorWorkspaceViewSupportLogic:W("data_cached") end
 		local unknown = _OperatorWorkspaceViewSupportLogic:W("data_unknown")
 		local updated = unknown local observed = tonumber(meta.observedAtUtcMs) or 0
-		if (tonumber(meta.dataUpdatedAtUtcMs) or 0) > 0 then updated = self.AdminContext.FormatDate(meta.dataUpdatedAtUtcMs) .. " KST" end
+		if (tonumber(meta.dataUpdatedAtUtcMs) or 0) > 0 then updated = self:FormatReadTime(meta.dataUpdatedAtUtcMs) .. " KST" end
 		if self.PageId == "ACCOUNTS" then
 			for _, row in ipairs(self.Rows) do
 				local stamp = tonumber(row.observedAtUtcMs) or 0
 				if stamp > 0 and (observed == 0 or stamp < observed) then observed = stamp end
 			end
 		end
-		local observation = observed > 0 and (self.AdminContext.FormatDate(observed) .. " KST") or unknown
+		local observation = observed > 0 and (self:FormatReadTime(observed) .. " KST") or unknown
 		local source = _OperatorWorkspaceViewSupportLogic:W(self.PageId == "ACCOUNTS" and "data_summary_observed" or "data_account_observed")
 		_OperatorWorkspaceViewSupportLogic:SetText("DataFreshness", string.format(_OperatorWorkspaceViewSupportLogic:W("data_updated"), updated, stateText)
 			.. "\n" .. string.format(source, observation))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatReadTime(number utcMs)
+		-- Display-only seconds; the minute-based date editor and its ParseDate roundtrip stay unchanged.
+		return DateTime(math.floor(utcMs + DateTime(1970, 1, 1).Elapsed + 32400000)):ToFormattedString("yyyy-MM-dd HH:mm:ss")
 	end
 
 	@ExecSpace("ClientOnly")

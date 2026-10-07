@@ -1,5 +1,36 @@
 @Logic
 script OperatorWorkspaceViewSupportLogic extends Logic
+	@ExecSpace("ClientOnly")
+	method table CopyDisplayTable(table source)
+		-- Plain public DTO copy only: no JSON roundtrip, engine objects, callbacks, metatables or mutable aliases.
+		local active = {}
+		local remaining = 50000
+		local function copy(current, depth)
+			if type(current) ~= "table" then error("DE-OPS DISPLAY_COPY expected table") end
+			if depth > 16 then error("DE-OPS DISPLAY_COPY depth limit") end
+			if active[current] then error("DE-OPS DISPLAY_COPY cyclic DTO") end
+			active[current] = true
+			local plain = {}
+			for key, value in pairs(current) do
+				remaining = remaining - 1
+				if remaining < 0 then error("DE-OPS DISPLAY_COPY size limit") end
+				local keyType = type(key)
+				if keyType ~= "string" and keyType ~= "number" then error("DE-OPS DISPLAY_COPY unsupported key") end
+				if keyType == "number" and (key ~= key or key == math.huge or key == -math.huge) then error("DE-OPS DISPLAY_COPY nonfinite key") end
+				local valueType = type(value)
+				if valueType == "table" then plain[key] = copy(value, depth + 1)
+				elseif valueType == "string" or valueType == "boolean" then plain[key] = value
+				elseif valueType == "number" then
+					if value ~= value or value == math.huge or value == -math.huge then error("DE-OPS DISPLAY_COPY nonfinite value") end
+					plain[key] = value
+				else error("DE-OPS DISPLAY_COPY unsupported value") end
+			end
+			active[current] = nil
+			return plain
+		end
+		return copy(source, 0)
+	end
+
 	property table OwnRole = {}
 	property string OwnRoleState = "loading"
 

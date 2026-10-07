@@ -494,6 +494,26 @@ script OperatorPlayerManagementUILogic extends Logic
 		if not self:ReadOwnerCurrent("list") then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		local ctx = self.Context
+		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
+			self.NextCursor = ""
+			if ctx.OnSnapshotExpired ~= nil then ctx.OnSnapshotExpired() end
+			if self._T.listRetryUsed ~= true and self._T.listRequestPayload ~= nil then
+				self._T.listRetryUsed = true
+				local retry = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(self._T.listRequestPayload)
+				retry.cursor = "" retry.refreshMode = "REUSE"
+				if self._T.listOwner ~= nil then
+					self._T.listOwner = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(self._T.listOwner)
+					self._T.listOwner.cursor = ""
+				end
+				local bridge = self:Bridge()
+				if bridge ~= nil then
+					self._T.listRefreshMode = "REUSE"
+					self.ListRequestId = self:SafeId("player-list") self.RequestStarted = _UtilLogic.ElapsedSeconds
+					_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(retry), self.ListRequestId)
+					return
+				end
+			end
+		end
 		local complete = payload ~= nil and envelope.ok == true and payload.hasData ~= false and payload.provisional ~= true
 			and (payload.refreshState == nil or payload.refreshState == "FRESH")
 			and (payload.coverage == nil or ((tonumber(payload.coverage.readFailures) or 0) == 0 and payload.coverage.state ~= "SCAN_IN_PROGRESS"))
@@ -656,20 +676,22 @@ script OperatorPlayerManagementUILogic extends Logic
 		if mode == "exact" and value ~= "" then field, compareOp = "profileCode", "equals" end
 		if mode ~= "exact" and value ~= "" then field = "expeditionName" end
 		self.ListRequestId = self:SafeId("player-list") self.RequestStarted = _UtilLogic.ElapsedSeconds
-		self._T.listVisit = visit or 0 self._T.listOwner = owner self._T.listAbandoned = false
+		self._T.listVisit = visit or 0 self._T.listOwner = owner ~= nil and _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(owner) or nil self._T.listAbandoned = false
 		self._T.listRefreshMode = refreshMode or "REUSE"
 		local payload = { searchField = field, searchValue = value, pageSize = self:GetPolicy().OPS_PAGE_SIZE, cursor = cursor or "",
 			sortField = self.SortField, sortDirection = self.SortDirection, refreshMode = refreshMode or "REUSE" }
 		payload["searchOperator"] = compareOp
 		if #self.Filters > 0 then payload.filters = self.Filters end
-		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(payload), self.ListRequestId)
+		self._T.listRequestPayload = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(payload)
+		self._T.listRetryUsed = false
+		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(self._T.listRequestPayload), self.ListRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestDetailForView(string profileCode, string section, string cursor, integer visit, string pageId, string refreshMode, table owner)
 		-- Bind mode and immutable visit/page/query identity before issuing selected-account detail.
 		self._T.detailVisit = visit or 0 self._T.detailPage = pageId or ""
-		self._T.detailOwner = owner self._T.detailRefreshMode = refreshMode or "REUSE"
+		self._T.detailOwner = owner ~= nil and _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(owner) or nil self._T.detailRefreshMode = refreshMode or "REUSE"
 		self._T.detailRetryUsed = false
 		self:SendDetail(profileCode, section, cursor, false)
 	end

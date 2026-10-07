@@ -119,13 +119,13 @@ script OperatorPlayerDetailLogic extends Logic
 		if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 		local sectionFailure = nil
 		if shared.read ~= nil and section ~= "diagnostic" and (bucket.read == nil
-			or (mode ~= "REUSE" and not shared.failureCode and not shared.busy)) then
+			or (mode ~= "REUSE" and not deferred and not shared.failureCode and not shared.busy)) then
 			local candidatePage = _OperatorAccountReadAdapterLogic:SectionRows(shared.read, section,
 				mode == "REUSE" and (request.cursor or "") or "", tonumber(request.pageSize) or self:GetPolicy().OPS_PAGE_SIZE)
 			if not candidatePage.ok then sectionFailure = candidatePage.code end
 		end
 		-- Section/page REUSE cannot adopt a new shared generation into an existing page snapshot.
-		if shared.read ~= nil and sectionFailure == nil and (bucket.read == nil or (mode ~= "REUSE" and not shared.failureCode and not shared.busy)) then
+		if shared.read ~= nil and sectionFailure == nil and (bucket.read == nil or (mode ~= "REUSE" and not deferred and not shared.failureCode and not shared.busy)) then
 			if bucket.read ~= shared.read then bucket.snapshotId = _UtilLogic:NewGuid() end
 			bucket.read, bucket.generation = shared.read, shared.generation
 			bucket.dataUpdatedAtUtcMs = shared.dataUpdatedAtUtcMs bucket.expires = shared.expires
@@ -155,9 +155,10 @@ script OperatorPlayerDetailLogic extends Logic
 		if failureCode ~= nil then page.ok = false page.code = failureCode end
 		page.snapshotId, page.targetProfileCode, page.section, page.source = bucket.snapshotId, profileCode, section, bucket.source
 		page.observedAtUtcMs = bucket.read and bucket.read.observedAtUtcMs or nil
-		page.refreshState = shared.busy and "LOADING" or (failureCode ~= nil and (hasData and "STALE" or "UNAVAILABLE") or "FRESH")
+		page.refreshState = (shared.busy or (deferred and failureCode == "RATE_LIMITED")) and "LOADING"
+			or (failureCode ~= nil and (hasData and "STALE" or "UNAVAILABLE") or "FRESH")
 		page.hasData = hasData page.dataUpdatedAtUtcMs = hasData and bucket.dataUpdatedAtUtcMs or nil
-		page.lastAttemptAtUtcMs = shared.lastAttemptAtUtcMs page.retryAfterSeconds = math.max(0, shared.nextAttempt - _UtilLogic.ElapsedSeconds)
+		page.lastAttemptAtUtcMs = shared.lastAttemptAtUtcMs page.retryAfterSeconds = math.max(deferred and 1 or 0, shared.nextAttempt - _UtilLogic.ElapsedSeconds)
 		page.cacheHit = cacheHit page.generation = bucket.generation or 0 page.failureCode = failureCode page.nativeCode = shared.nativeCode
 		log("DE-OPS PLAYER_DETAIL section=" .. section .. " state=" .. page.refreshState .. " cacheHit=" .. tostring(cacheHit))
 		return page

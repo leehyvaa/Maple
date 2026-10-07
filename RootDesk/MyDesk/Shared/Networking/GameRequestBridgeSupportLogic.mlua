@@ -306,6 +306,14 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Merges cacheable static snapshot sections into partial client responses without changing request identity.
 		local bridge = bridgeIn
 		if bridge.SnapshotCacheValid and bridge.CachedSnapshotJson == payloadJson then return payloadJson end
+		-- One bridge-owned memo only saves local work; every RPC still reaches ApplyResult with its own ID/stamp.
+		local mergedCache = bridge._T.snapshotStaticMerge
+		if mergedCache ~= nil and mergedCache.inputJson == payloadJson
+			and mergedCache.staticJson == bridge.CachedStaticContentJson then
+			-- RememberSnapshot copies this private DTO; consumers never receive the memo or parsed catalogue.
+			_UIPresentationBridgeSupportLogic:RememberSnapshot(mergedCache.json, mergedCache.snapshot)
+			return mergedCache.json
+		end
 		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
 		-- that still consume the unified snapshot shape.
 		local payload = _HttpService:JSONDecode(payloadJson)
@@ -327,13 +335,24 @@ script GameRequestBridgeSupportLogic extends Logic
 			bridge.CachedStaticContentJson = _HttpService:JSONEncode({ dungeons = payload.dungeons,
 				skillRules = payload.skillRules, growthPolicyRules = payload.growthPolicyRules,
 				squadRules = payload.squadRules })
+			bridge._T.snapshotStaticParse = nil
+			bridge._T.snapshotStaticMerge = nil
 				_UIPresentationBridgeSupportLogic:RememberSnapshot(payloadJson, payload)
 			return payloadJson
 		end
 		if bridge.CachedStaticContentJson == "" then
 			return payloadJson
 		end
-		local staticContent = _HttpService:JSONDecode(bridge.CachedStaticContentJson)
+		local parsedCache = bridge._T.snapshotStaticParse
+		local staticContent = nil
+		if parsedCache ~= nil and parsedCache.json == bridge.CachedStaticContentJson then
+			staticContent = parsedCache.content
+		else
+			staticContent = _HttpService:JSONDecode(bridge.CachedStaticContentJson)
+			if type(staticContent) == "table" then
+				bridge._T.snapshotStaticParse = { json = bridge.CachedStaticContentJson, content = staticContent }
+			end
+		end
 		if type(staticContent) ~= "table" then
 			return payloadJson
 		end
@@ -342,6 +361,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		payload.growthPolicyRules = staticContent.growthPolicyRules
 		payload.squadRules = staticContent.squadRules
 		local mergedJson = _HttpService:JSONEncode(payload)
+		-- Publish only a successful encode, and replace the previous entry rather than retaining a history.
+		bridge._T.snapshotStaticMerge = { inputJson = payloadJson, staticJson = bridge.CachedStaticContentJson,
+			json = mergedJson, snapshot = payload }
 			_UIPresentationBridgeSupportLogic:RememberSnapshot(mergedJson, payload)
 		return mergedJson
 	end

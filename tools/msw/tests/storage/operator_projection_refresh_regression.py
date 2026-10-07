@@ -170,6 +170,37 @@ class ProjectionRefreshTests(unittest.TestCase):
             assert(list('REUSE',{pageSize=1,cursor=cursor},'second').code=='SNAPSHOT_EXPIRED')
         ''')
 
+    def test_explicit_cached_page_navigation_retains_snapshot_during_failed_refresh(self):
+        self.run_lua(r'''
+            install(3,true);complete()
+            local first=list('REUSE',{pageSize=1})
+            local pageTwoCursor=first.nextCursor
+            local original=list('REUSE',{pageSize=1,cursor=pageTwoCursor})
+            assert(original.ok and original.rows[1].profileCode=='PROF0002')
+            local reads,enums,summaryCalls=accountReads,enumerations,summaryEnumerations
+            tick(30);summaryCode=1000004
+            local failed=list('FORCE',{pageSize=1,cursor=''})
+            assert(not failed.ok and failed.refreshState=='STALE' and failed.hasData)
+            assert(failed.querySnapshotId==original.querySnapshotId and failed.rows[1].profileCode=='PROF0001')
+            -- Failed refresh's first-page replacement must not repaint the user's current second page.
+            -- An explicit REUSE PAGE request can navigate within the same immutable old snapshot.
+            local cached=list('REUSE',{pageSize=1,cursor=pageTwoCursor})
+            assert(not cached.ok and cached.code==failed.code and cached.refreshState=='STALE' and cached.hasData)
+            assert(cached.querySnapshotId==original.querySnapshotId and cached.generation==original.generation)
+            assert(cached.dataUpdatedAtUtcMs==original.dataUpdatedAtUtcMs and cached.cacheHit)
+            assert(#cached.rows==1 and cached.rows[1].profileCode=='PROF0002' and cached.rows[1].gold==original.rows[1].gold)
+            assert(cached.rows[1].observedAtUtcMs==original.rows[1].observedAtUtcMs and cached.nextCursor==original.nextCursor)
+            assert(cached.lastAttemptAtUtcMs==failed.lastAttemptAtUtcMs and cached.nativeCode==1000004)
+            assert(accountReads==reads and enumerations==enums and summaryEnumerations==summaryCalls+1)
+            local third=list('REUSE',{pageSize=1,cursor=cached.nextCursor})
+            assert(not third.ok and third.rows[1].profileCode=='PROF0003' and third.nextCursor=='')
+            assert(third.querySnapshotId==original.querySnapshotId and third.dataUpdatedAtUtcMs==original.dataUpdatedAtUtcMs)
+            local foreign=list('REUSE',{pageSize=1,cursor=pageTwoCursor},'second')
+            assert(foreign.code=='SNAPSHOT_EXPIRED' and foreign.rows==nil)
+            local different=list('REUSE',{pageSize=1,cursor=pageTwoCursor,sortDirection='desc'})
+            assert(different.code=='SNAPSHOT_EXPIRED' and different.rows==nil)
+        ''')
+
     def test_access_unavailable_no_disclosure_and_revocation_clears_actor_bucket(self):
         self.run_lua(r'''
             install(2,true);complete();local query=directory.Queries.operator
@@ -193,6 +224,85 @@ class ProjectionRefreshTests(unittest.TestCase):
             r=detail:Get('operator',req);assert(not r.ok and r.hasData and r.snapshotId==snap and r.dataUpdatedAtUtcMs==t and #r.rows==1)
             assert(r.nativeCode==1000004 and r.refreshState=='STALE')
             local count=accountReads;r=detail:Get('operator',req);assert(accountReads==count and r.retryAfterSeconds>0)
+        ''')
+
+    def test_immediate_repeated_detail_force_is_explicitly_deferred_not_fresh_success(self):
+        self.run_lua(r'''
+            install(1,false)
+            local req={targetProfileCode='PROF0001',section='equipment',refreshMode='FORCE'}
+            local first=detail:Get('operator',req)
+            assert(first.ok and first.refreshState=='FRESH' and not first.cacheHit and accountReads==1)
+            req.snapshotId=first.snapshotId
+            for i=1,3 do
+                local repeated=detail:Get('operator',req)
+                assert(not repeated.ok and repeated.code=='RATE_LIMITED' and repeated.failureCode=='RATE_LIMITED')
+                assert(repeated.refreshState=='LOADING' and repeated.hasData and repeated.cacheHit and repeated.retryAfterSeconds>0)
+                assert(repeated.snapshotId==first.snapshotId and repeated.generation==first.generation)
+                assert(repeated.dataUpdatedAtUtcMs==first.dataUpdatedAtUtcMs and repeated.lastAttemptAtUtcMs==first.lastAttemptAtUtcMs)
+                assert(repeated.rows[1].profileCode==first.rows[1].profileCode and accountReads==1)
+            end
+            tick(2);local nextRead=detail:Get('operator',req)
+            assert(nextRead.ok and not nextRead.cacheHit and nextRead.generation>first.generation and accountReads==2)
+            authCode='FORBIDDEN';local denied=detail:Get('operator',req)
+            assert(denied.code=='OPERATOR_FORBIDDEN' and denied.rows==nil)
+        ''')
+
+    def test_immediate_repeated_exact_force_and_cross_target_global_gate_are_explicitly_deferred(self):
+        self.run_lua(r'''
+            install(2,false)
+            local first=list('FORCE',{searchField='profileCode',searchValue='PROF0001'})
+            assert(first.ok and accountReads==1 and enumerations==0 and summaryEnumerations==0)
+            for i=1,3 do
+                local repeated=list('FORCE',{searchField='profileCode',searchValue='PROF0001'})
+                assert(not repeated.ok and repeated.code=='RATE_LIMITED' and repeated.failureCode=='RATE_LIMITED')
+                assert(repeated.refreshState=='LOADING' and repeated.hasData and repeated.cacheHit and repeated.retryAfterSeconds>0)
+                assert(repeated.querySnapshotId==first.querySnapshotId and repeated.generation==first.generation)
+                assert(repeated.dataUpdatedAtUtcMs==first.dataUpdatedAtUtcMs and repeated.lastAttemptAtUtcMs==first.lastAttemptAtUtcMs)
+                assert(repeated.rows[1].profileCode=='PROF0001' and accountReads==1)
+            end
+            local second=list('FORCE',{searchField='profileCode',searchValue='PROF0002'})
+            assert(not second.ok and second.refreshState=='LOADING' and second.failureCode=='RATE_LIMITED' and second.retryAfterSeconds>0)
+            assert(not second.hasData and #second.rows==0 and accountReads==1)
+            tick(2);second=list('FORCE',{searchField='profileCode',searchValue='PROF0002'})
+            assert(second.ok and second.rows[1].profileCode=='PROF0002' and accountReads==2)
+        ''')
+
+    def test_deferred_detail_force_does_not_adopt_another_actors_newer_shared_generation(self):
+        self.run_lua(r'''
+            install(1,false)
+            local req={targetProfileCode='PROF0001',section='equipment',refreshMode='FORCE'}
+            local original=detail:Get('operator',req)
+            tick(2);db.PROF0001=makeSummary('PROF0001',99)
+            local other=detail:Get('second',req)
+            assert(other.ok and other.generation>original.generation and other.rows[1].resources.gold==99)
+            req.snapshotId=original.snapshotId
+            local deferred=detail:Get('operator',req)
+            assert(not deferred.ok and deferred.refreshState=='LOADING' and deferred.failureCode=='RATE_LIMITED')
+            assert(deferred.snapshotId==original.snapshotId and deferred.generation==original.generation)
+            assert(deferred.dataUpdatedAtUtcMs==original.dataUpdatedAtUtcMs and deferred.rows[1].resources.gold==1)
+            assert(accountReads==2)
+        ''')
+
+    def test_directory_force_before_refresh_deadline_defers_without_replacing_cached_page(self):
+        self.run_lua(r'''
+            install(3,true);complete()
+            local first=list('REUSE',{pageSize=1})
+            local summariesBefore=summaryEnumerations
+            for _,mode in ipairs({'FORCE','AUTO','FORCE'})do
+                local deferred=list(mode,{pageSize=1,cursor=''})
+                assert(not deferred.ok and deferred.code=='RATE_LIMITED' and deferred.failureCode=='RATE_LIMITED')
+                assert(deferred.refreshState=='LOADING' and deferred.hasData and deferred.cacheHit and deferred.retryAfterSeconds==30)
+                assert(deferred.querySnapshotId==first.querySnapshotId and deferred.generation==first.generation)
+                assert(deferred.dataUpdatedAtUtcMs==first.dataUpdatedAtUtcMs and deferred.lastAttemptAtUtcMs==first.lastAttemptAtUtcMs)
+                assert(deferred.rows[1].profileCode==first.rows[1].profileCode and deferred.nextCursor==first.nextCursor)
+                assert(summaryEnumerations==summariesBefore and accountReads==0)
+            end
+            -- REUSE PAGE remains navigation of the existing snapshot, not a deferred refresh request.
+            local second=list('REUSE',{pageSize=1,cursor=first.nextCursor})
+            assert(second.ok and second.refreshState=='FRESH' and second.rows[1].profileCode=='PROF0002')
+            tick(30);local refreshed=list('FORCE',{pageSize=1,cursor=''})
+            assert(refreshed.ok and not refreshed.cacheHit and refreshed.generation>first.generation)
+            assert(refreshed.dataUpdatedAtUtcMs>first.dataUpdatedAtUtcMs and summaryEnumerations==summariesBefore+1)
         ''')
 
     def test_exact_read_blocks_overlapping_scan_and_rejects_late_actor_delivery(self):

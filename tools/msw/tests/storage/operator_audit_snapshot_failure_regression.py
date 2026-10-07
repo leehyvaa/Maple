@@ -1,4 +1,4 @@
-"""Legacy daily audit read failures must not become a successful workspace snapshot.
+"""Unavailable historical audit must not block independently verified menu authority.
 
 Authored audit/command readers run against copied v1/v2 records and local ports.
 No Maker, live DB, shared record writes, player data or external transport is used.
@@ -43,7 +43,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
                 end,
                 SetOnce=function() writes=writes+1;error('audit snapshot must be read only') end
             }
-            entry={capabilities={OPERATOR_READ=true}}
+            entry={capabilities={OPERATOR_READ=true,ACCOUNT_READ=true}}
             _OperatorAuthorizationLogic={HasCapability=function() return true end,
                 ResolveCapability=function() return {ok=true,entry=entry} end,
                 ProjectOwnRoles=function() return {} end}
@@ -58,11 +58,14 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             function workspace()
                 return command:GetAuthorizedCandidates('operator','')
             end
-            function rejected()
+            function auditUnavailable()
                 local result=workspace()
-                assert(not result.ok and result.code=='AUDIT_UNAVAILABLE','incomplete audit was published as a successful workspace')
-                assert(result.admin==nil and result.candidates==nil)
+                assert(result.ok and result.code=='OK','historical audit blocked independently verified menu authority')
+                assert(result.admin.auditState=='UNAVAILABLE' and result.admin.auditErrorCode=='AUDIT_UNAVAILABLE')
+                assert(result.admin.audit==nil,'unavailable history was published as a successful empty or partial audit')
+                assert(#result.candidates==1 and result.candidates[1].keyword=='existing-command')
                 assert(writes==0)
+                return result
             end
         ''')
 
@@ -71,7 +74,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             local original=_HttpService:JSONEncode(raws)
             for _,cause in ipairs({'READ','STALE'}) do
                 if cause=='READ' then failures['day:0']=true else stales['day:0']=true end
-                rejected()
+                auditUnavailable()
                 assert(_HttpService:JSONEncode(raws)==original)
                 failures,stales={},{}
             end
@@ -85,7 +88,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
                 '{"schemaVersion":1,"records":[{"recordId":"broken","atUtcMs":"twenty"}]}' }
             for _,original in ipairs(cases) do
                 raws['day:0']=original
-                rejected()
+                auditUnavailable()
                 assert(raws['day:0']==original)
             end
         ''')
@@ -95,6 +98,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             local original=_HttpService:JSONEncode(raws)
             local result=workspace()
             assert(result.ok and result.code=='OK' and #result.admin.audit==3)
+            assert(result.admin.auditState=='FRESH' and result.admin.auditErrorCode==nil)
             local rows=result.admin.audit
             assert(rows[1].recordId=='v2-latest' and rows[1].atUtcMs==86401000 and rows[1].ok==false)
             assert(rows[2].recordId=='legacy-latest' and rows[2].atUtcMs==20000)
@@ -108,6 +112,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             raws['day:86400000']='';raws['day:0']='{"schemaVersion":1}'
             local result=workspace()
             assert(result.ok and #result.admin.audit==0 and writes==0)
+            assert(result.admin.auditState=='FRESH' and result.admin.auditErrorCode==nil)
             raws['day:86400000']='{"records":[]}'
             assert(workspace().ok,'unversioned legacy empty envelope must remain readable')
         ''')
@@ -144,7 +149,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
                 _SharedStorageLogic.ReadOperatorAuditPartition=function()
                     return {ok=false,code='AUDIT_READ_FAILED',nativeCode=nativeCode}
                 end
-                rejected()
+                auditUnavailable()
                 assert(_HttpService:JSONEncode(raws)==original)
             end
         ''')
@@ -158,7 +163,7 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
                 _SharedStorageLogic.ReadOperatorAuditPartition=function()
                     return {ok=true,keys={'day:86400000:record:1'},values=values}
                 end
-                rejected()
+                auditUnavailable()
                 assert(values['day:86400000:record:1']==raw and _HttpService:JSONEncode(values)==original)
             end
         ''')
@@ -201,10 +206,10 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
                 end
             }
             local original=_HttpService:JSONEncode(raws)
-            for _,code in ipairs({1000004,1000005}) do indexCode=code;rejected() end
-            indexCode=0;indexCount=-1;rejected()
-            indexCount=1;batchCode=1000004;rejected()
-            batchCode=0;noPages=true;rejected()
+            for _,code in ipairs({1000004,1000005}) do indexCode=code;auditUnavailable() end
+            indexCode=0;indexCount=-1;auditUnavailable()
+            indexCount=1;batchCode=1000004;auditUnavailable()
+            batchCode=0;noPages=true;auditUnavailable()
             noPages=false;indexCode=1000002
             assert(workspace().ok,'missing partition must keep legacy history readable')
             indexCode=0;indexCount=0
@@ -214,8 +219,111 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             local result=workspace()
             assert(result.ok and result.admin.audit[1].recordId=='actual-retained')
             assert(result.admin.audit[1].ok==false,'missing consumed slot must not discard retained rows')
-            pageRows[1].Value='';rejected()
+            pageRows[1].Value='';auditUnavailable()
             assert(pageRows[1].Value=='' and writes==0 and _HttpService:JSONEncode(raws)==original)
+        ''')
+
+    def test_audit_only_failure_keeps_actual_authorized_account_read_candidates_and_prior_response(self):
+        self.h.lua.globals()._OperatorCommandLogic.BuildCandidateRows = None
+        self.h.load_class('OperatorCommandLogic', {'BuildCandidateRows'})
+        self.h.lua.execute(r'''
+            Environment.IsMakerPlay=function()return true end
+            _OperatorCatalogLogic={EnsureLoaded=function()return true end,Commands={
+                accountinspect={enabled=true,isPublishedBuildAllowed=true,requiredCapability='ACCOUNT_READ',
+                    aliases={},keyword='accountinspect',isMutation=false},
+                forbidden={enabled=true,isPublishedBuildAllowed=true,requiredCapability='ACCOUNT_RESET',aliases={}}}}
+            _OperatorAuthorizationLogic.ProjectOwnRoles=function(_,current)
+                assert(current==entry);return {verified=true,roles={'READ'}}
+            end
+            local good=workspace();local rows=good.admin.audit
+            assert(good.ok and good.admin.auditState=='FRESH' and #rows==3)
+            local prior=_HttpService:JSONEncode(rows);local timestamp=rows[1].atUtcMs
+            failures['day:0']=true
+            local failed=workspace()
+            assert(failed.ok and failed.admin.auditState=='UNAVAILABLE' and failed.admin.audit==nil)
+            assert(failed.admin.auditErrorCode=='AUDIT_UNAVAILABLE' and failed.admin.ownRole.verified)
+            assert(#failed.candidates==1 and failed.candidates[1].keyword=='accountinspect')
+            assert(_HttpService:JSONEncode(rows)==prior and rows[1].atUtcMs==timestamp and writes==0)
+        ''')
+
+    def test_genuine_authority_or_feature_failure_denies_menu_despite_audit_decoupling(self):
+        self.h.lua.execute(r'''
+            local baseResolve=_OperatorAuthorizationLogic.ResolveCapability
+            for _,code in ipairs({'FORBIDDEN','OPERATOR_AUTH_UNAVAILABLE'}) do
+                reads=0
+                _OperatorAuthorizationLogic.ResolveCapability=function()return {ok=false,code=code}end
+                local denied=workspace()
+                assert(not denied.ok and denied.code==code and denied.admin==nil and denied.candidates==nil and reads==0)
+            end
+            _OperatorAuthorizationLogic.ResolveCapability=baseResolve
+            local get=_SharedStorageLogic.Get
+            for _,code in ipairs({'FORBIDDEN','OPERATOR_AUTH_UNAVAILABLE','FLAG_UNAVAILABLE','FEATURE_DISABLED'})do
+                local after=false
+                _SharedStorageLogic.Get=function(...)
+                    local value=get(...);after=true;return value
+                end
+                _OperatorAuthorizationLogic.ResolveCapability=function()
+                    if after and (code=='FORBIDDEN' or code=='OPERATOR_AUTH_UNAVAILABLE')then return {ok=false,code=code}end
+                    return {ok=true,entry=entry}
+                end
+                _OperationalFlagLogic.IsSnapshotVerified=function()return not(after and code=='FLAG_UNAVAILABLE')end
+                _OperationalFlagLogic.IsFeatureEnabled=function()return not(after and code=='FEATURE_DISABLED')end
+                failures['day:0']=true
+                local denied=workspace()
+                assert(not denied.ok and denied.admin==nil and denied.candidates==nil)
+                assert(denied.code==(code=='FLAG_UNAVAILABLE' and 'OPERATOR_AUTH_UNAVAILABLE' or code))
+            end
+            assert(writes==0)
+        ''')
+
+    def test_other_admin_failure_semantics_remain_unchanged(self):
+        self.h.lua.execute(r'''
+            command.GetAdminSnapshot=function()return {ok=false,code='OTHER_CATALOG_UNAVAILABLE'}end
+            local failed=workspace()
+            assert(not failed.ok and failed.code=='OTHER_CATALOG_UNAVAILABLE' and failed.admin==nil)
+        ''')
+
+    def test_actual_version2_wire_preserves_audit_failure_omission_and_other_fields(self):
+        self.h.load_class('GameRequestBridgeOperatorLogic', {'GetCommands'})
+        self.h.load_class('GameRequestBridgeSupportLogic', {'JsonNumber','JsonString','JsonBoolean','JsonStringArray'})
+        self.h.lua.execute(r'''
+            _GameRequestBridgeSupportLogic.AuthorizeRead=function()return 'OK'end
+            bridge={SendTrackedResult=function(_,action,ok,code,message,payload,version,id,user)
+                assert(action=='GetOperatorCommands' and version==2 and id=='request-audit' and user=='operator')
+                envelope={ok=ok,code=code,wire=_HttpService:JSONDecode(payload)}
+            end}
+            _LiveOpsRuntimeCatalogSupportLogic.Events={event={enabled=false,startUtcMs=1,endUtcMs=2}}
+            _LiveOpsRuntimeCatalogSupportLogic.Messages={notice={message='kept notice',priority=1,enabled=true}}
+            _LiveOpsCatalogLogic.Flags={flag={clientSync=true}}
+            _OperationalFlagLogic.GetValue=function()return 'kept flag'end
+            _GlobalMailCampaignLogic.LoadCampaigns=function()return {campaigns={{campaignId='kept campaign'}}}end
+            _MailCatalogLogic.EnsureLoaded=function()return true end
+            _MailCatalogLogic.MailTemplates={template={enabled=true,title='kept template',templateId='template'}}
+            _OperatorAccountFieldCatalogLogic.MailAssetRows=function()return {{id='kept asset',kind='ITEM',maxQuantity=7}}end
+            _OperatorAuthorizationLogic.ProjectOwnRoles=function()return {verified=true,roles={'READ'}}end
+            function requestWire()
+                _GameRequestBridgeOperatorLogic:GetCommands(bridge,'operator','','request-audit')
+                return envelope
+            end
+            failures['day:0']=true
+            local unavailable=requestWire()
+            local admin=unavailable.wire.admin
+            assert(unavailable.ok and unavailable.code=='OK' and admin.auditState=='UNAVAILABLE')
+            assert(admin.auditErrorCode=='AUDIT_UNAVAILABLE' and admin.audit==nil)
+            assert(admin.eventRevision==1 and admin.announcementRevision==1 and admin.ownRole.verified)
+            assert(admin.events[1].eventId=='event' and admin.messages[1].message=='kept notice' and admin.flags[1].value=='kept flag')
+            assert(admin.campaigns[1].campaignId=='kept campaign' and admin.mailTemplates[1].title=='kept template')
+            assert(admin.mailAssets[1].id=='kept asset' and #unavailable.wire.candidates==1)
+            failures={}
+            local fresh=requestWire();assert(fresh.ok and fresh.wire.admin.auditState=='FRESH' and #fresh.wire.admin.audit==3)
+            assert(fresh.wire.admin.auditErrorCode==nil)
+            _SharedStorageLogic.ReadOperatorAuditPartition=function()return {ok=true,keys={},values={}}end
+            raws={}
+            local empty=requestWire();assert(empty.ok and empty.wire.admin.auditState=='FRESH' and #empty.wire.admin.audit==0)
+            assert(empty.wire.admin.auditErrorCode==nil)
+            _OperatorAuthorizationLogic.ResolveCapability=function()return {ok=false,code='FORBIDDEN'}end
+            local denied=requestWire();assert(not denied.ok and denied.wire.admin==nil)
+            assert(writes==0)
         ''')
 
 

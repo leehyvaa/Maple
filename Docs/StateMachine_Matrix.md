@@ -791,7 +791,16 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 | 복사 묶음 | 수집 → 38 KB 초과/마지막 결과 → 복사 대기 → copied/다음 결과 → 다음 묶음. pause/resume은 자료를 버리지 않음 |
 | 수집 재시도 | scan-next의 예상 위치 검사. 직전 단계 중복은 캐시 재전송, 다른 낡은 위치는 거절. 취소/만료/서버 종료 시 일시 커서 폐기 |
 
-계정 세션 상태 전이나 플랫폼 제재를 추가하지 않는다. [명령·보존 계약](Operations/LiveOps_Console.md)
+| 대상 | 상태와 변경 조건 |
+|---|---|
+| 운영 목록/일반 상세 | FRESH → AUTO/FORCE 대기 → 완전 성공 FRESH(새 세대) 또는 STALE/PARTIAL/UNAVAILABLE(이전 행·페이지·성공 시각 유지). 순수 보류는 RATE_LIMITED/LOADING이며 성공/실제 시도 시각을 갱신하지 않음 |
+| 공개 페이지 이동 | 동일 소유권·스냅샷·세대의 명시 REUSE PAGE는 실패/진행 중 보관 페이지로 이동 가능. 로컬 이전/다음은 배치별 요청 커서/메타데이터 복원. 실패한 FORCE/AUTO의 첫 페이지는 현재 페이지를 대체하지 않음 |
+| 목록/상세 커서 만료 | SNAPSHOT_EXPIRED → 이전 표시 유지·낡은 이어보기 제거 → 첫 페이지 REUSE 최대1회. 재만료/폐기 소유권은 반복하지 않음 |
+| 최초 조회 | LOADING → FRESH(정상 빈 결과 포함) 또는 PARTIAL/UNAVAILABLE(성공 시각 미확인). 실패를 정상 빈 결과로 바꾸지 않음 |
+| 감사만 조회 불가 | 독립 검증된 메뉴 권한은 유지, admin.auditState=UNAVAILABLE/audit 생략. 같은 계정·권한의 이전 이력은 원래 시각과 실패 안내로 표시; 새 감사 polling 없음 |
+| 권한 상태 | OPERATOR_AUTH_UNAVAILABLE는 이전 표시만 보존하고 서버 실행 권한이 아님. 확정 거절/기능 중단·운영자 계정 변경·OnEndPlay는 보호 캐시/선택/상세/승인 제거 |
+
+정식 화면에서 목록/선택 계정의 일반 상세만 약30초 AUTO이며 숨은 페이지에서는 멈춘다. 계정 세션 상태 전이나 플랫폼 제재를 추가하지 않는다. [명령·보존 계약](Operations/LiveOps_Console.md)
 
 자동 수집 `accounts archive`: READY → 정확한 외부 ACK 후 다음 계정 → COMPLETE/LIMIT_REACHED. 읽기 실패는 PAUSED이며 동일 scanId 재실행은 외부 checkpoint로 이미 보관한 계정을 건너뛴다. 검증 실패/명시 skip은 별도 실패 레코드다. 자동 보상 `run`은 automatic/authorizedBy를 저장하고 60초마다 권한·감사·revision을 재검사한다. UNKNOWN 증거 부재는 PAUSED 수동 조사이며 자동 재지급하지 않는다. Discord 큐는 PENDING → IN_FLIGHT → SENT/RETRY/BLOCKED이고 재시작 후 미완료 건을 재개한다. 이는 외부 알림·게임 업무 상태이며 MSW 계정 세션 상태가 아니다.
 
@@ -928,6 +937,8 @@ SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot �
 ### 운영자 계정 초기화 사전 백업
 
 BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레이 → dirty 저장 → 백업 ACK·preDisconnectBackup 저장 → WAITING_TARGET → 성공 안내 → EXECUTION_RESERVED → 적용 직전 백업·기존 UoW/영수증 → 공유 정리/결과 감사 → COMPLETED → MSW 연결 종료. 공유 정리/감사 미완료여도 계정 저장이 확인된 경우 연결을 종료하고 다음 접속에서 영수증으로 후속 처리한다. 백업/준비 실패는 BACKUP_FAILED로 중단하고 조작 차단을 해제하며 명시 재시도만 허용한다. 불확실한 결과는 PREPARATION_UNKNOWN으로 안내한다. 로컬 엔티티가 없는 대상은 TargetProfileCode/OperationId 힌트를 전체 인스턴스로 보내고 해당 엔티티가 있는 서버가 같은 처리를 한다. 어느 서버에도 접속하지 않은 대상은 다음 로그인에서 게임 준비를 열기 전에 처리한다. resetBackupPreparing과 accountResetDisconnectPending은 게임 업무/퇴장 저장 순서용 메모리 표시다.
+
+백업 설정의 확정 비활성/부재는 BACKUP_TRANSPORT_DISABLED, 읽기·파싱·설정 검증 실패는 BACKUP_TRANSPORT_UNAVAILABLE로 구분한다. 후자는 기존 자료 보존과 잠시 후 재검토 안내이며 성공 백업/초기화 상태가 아니다.
 
 초기화 재시도 보완: BACKUP_FAILED → BACKUP_PENDING은 명시적 재시도와 CAS 성공 때만 수행한다. 단순 로그인 또는 다른 운영 작업의 힌트는 BACKUP_FAILED를 재시도하지 않는다. 대기 중 거절된 중복 호출은 상태 전이와 타 호출의 메모리 중지 해제를 하지 않는다.
 

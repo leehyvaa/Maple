@@ -286,7 +286,7 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildFootprintSignature(table manual, table party, table traces)
-		-- Every disclosed obstacle and actual node size can change the available footprint lane.
+		-- Keep the unchanged-render path free of geometry snapshots and obstacle allocations.
 		local parts = { #traces > 0 and _HttpService:JSONEncode(traces) or "[]", tostring(party.nodeId) }
 		local graph = manual.graph or {}
 		local nodeIds = {}
@@ -304,6 +304,35 @@ script ExplorationJournalPresenterLogic extends Logic
 			table.insert(parts, tostring(edge.fromNodeId) .. ">" .. tostring(edge.toNodeId))
 		end
 		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildFootprintGeometry(table manual)
+		-- Snapshot disclosed geometry only for this call; never retain native entities or cache across renders.
+		local geometry = { byId = {}, obstacles = {} }
+		local graph = manual.graph or {}
+		for nodeId, node in pairs(graph.nodeLayout or {}) do
+			if nodeId ~= "schemaVersion" and type(node) == "table" then
+				local position = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
+				local half = self:FootprintNodeHalfSize(nodeId)
+				local token = _ManualExplorationMapPresenterLogic.NodeByKey[nodeId]
+				if not isvalid(token) then token = _ManualExplorationMapPresenterLogic.NodeTemplate end
+				local skins = _DungeonUISkinLogic ~= nil and _DungeonUISkinLogic.NodeSkinKeys or nil
+				geometry.byId[nodeId] = { position = position, half = half }
+				-- Preserve public node iteration order and the existing painted-art collision margin.
+				table.insert(geometry.obstacles, { center = position, half = half + Vector2(2,2),
+					hex = isvalid(token) and skins ~= nil and skins[token.Id] ~= nil })
+			end
+		end
+		return geometry
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 FootprintPositionWithGeometry(table manual, string nodeId, table geometry)
+		-- Metadata and malformed trace endpoints retain the coordinate reader's safe fallback.
+		local node = geometry.byId[nodeId]
+		if node ~= nil then return node.position end
+		return _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -436,10 +465,16 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FootprintLayout(table manual, string fromId, string toId)
+		-- Keep the public query fresh while sharing one geometry snapshot across scale retries.
+		return self:FootprintLayoutWithGeometry(manual, fromId, toId, self:BuildFootprintGeometry(manual))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FootprintLayoutWithGeometry(table manual, string fromId, string toId, table geometry)
 		-- Fit at least two stamps at the largest readable scale, independently for each live passage.
 		local best = { positions = {}, scale = 1 }
 		for _, scale in ipairs({1,0.8,0.6,0.5}) do
-			local positions = self:FootprintPositionsAtScale(manual, fromId, toId, scale)
+			local positions = self:FootprintPositionsAtScaleWithGeometry(manual, fromId, toId, scale, geometry)
 			if #positions >= 2 then return { positions = positions, scale = scale } end
 			if #positions > #best.positions then best = { positions = positions, scale = scale } end
 		end
@@ -448,28 +483,24 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositionsAtScale(table manual, string fromId, string toId, number scale)
+		-- Standalone scale queries use current public geometry with no retained cache.
+		return self:FootprintPositionsAtScaleWithGeometry(manual, fromId, toId, scale, self:BuildFootprintGeometry(manual))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FootprintPositionsAtScaleWithGeometry(table manual, string fromId, string toId, number scale, table geometry)
 		-- Clip the edge centerline against disclosed node art before spacing compact stamps.
 		local reversed = fromId > toId
 		local firstId, lastId = reversed and toId or fromId, reversed and fromId or toId
-		local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, firstId)
-		local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, lastId)
+		local from = self:FootprintPositionWithGeometry(manual, firstId, geometry)
+		local to = self:FootprintPositionWithGeometry(manual, lastId, geometry)
 		local delta = to - from
 		local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
 		if length <= 0 then return {} end
 		local direction = delta * (1 / length)
 		-- Include the backing plate, not just the ink, in the rotated obstacle bounds.
 		local normal = Vector2(-direction.y, direction.x)
-		local obstacles = {}
-		for nodeId, node in pairs(manual.graph.nodeLayout or {}) do
-			if nodeId ~= "schemaVersion" and type(node) == "table" then
-				local token = _ManualExplorationMapPresenterLogic.NodeByKey[nodeId]
-				if not isvalid(token) then token = _ManualExplorationMapPresenterLogic.NodeTemplate end
-				local skins = _DungeonUISkinLogic ~= nil and _DungeonUISkinLogic.NodeSkinKeys or nil
-				table.insert(obstacles, { center = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId),
-					hex = isvalid(token) and skins ~= nil and skins[token.Id] ~= nil,
-					half = self:FootprintNodeHalfSize(nodeId) + Vector2(2,2) })
-			end
-		end
+		local obstacles = geometry.obstacles
 		local best = {}
 		for _, offset in ipairs({0}) do
 			local origin = from + normal * offset
@@ -541,6 +572,16 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderFootprints(table manual, table party, table traces)
+		-- Empty lists still clear marks and hover state through the common path without reading geometry.
+		if #traces == 0 then
+			self:RenderFootprintsWithGeometry(manual, party, traces, nil)
+			return
+		end
+		self:RenderFootprintsWithGeometry(manual, party, traces, self:BuildFootprintGeometry(manual))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderFootprintsWithGeometry(table manual, table party, table traces, table geometry)
 		-- Groups images without merging descriptions or reconstructing hidden movement paths.
 		local layout = manual.graph ~= nil and manual.graph.nodeLayout or {}
 		local nodes, nodeOrder, edges, edgeOrder, knownEdges, used = {}, {}, {}, {}, {}, {}
@@ -577,7 +618,7 @@ script ExplorationJournalPresenterLogic extends Logic
 		end
 		for _, nodeId in ipairs(nodeOrder) do
 			local key, group = "NODE_" .. nodeId, nodes[nodeId]
-			local position = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, nodeId)
+			local position = self:FootprintPositionWithGeometry(manual, nodeId, geometry)
 			-- A node badge summarizes discoveries; align it with the latest disclosed passage.
 			-- No direction is inferred when its tier or public graph does not expose the segment.
 			local rotation = 0
@@ -586,8 +627,8 @@ script ExplorationJournalPresenterLogic extends Logic
 				local a, b = trace.fromNodeId or "", trace.toNodeId or ""
 				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
 				if direction and a ~= b and layout[a] ~= nil and layout[b] ~= nil and knownEdges[a .. ":" .. b] then
-					local delta = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, b)
-						- _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, a)
+					local delta = self:FootprintPositionWithGeometry(manual, b, geometry)
+						- self:FootprintPositionWithGeometry(manual, a, geometry)
 					rotation = math.deg(math.atan(delta.y,delta.x)) - 90
 					break
 				end
@@ -615,11 +656,11 @@ script ExplorationJournalPresenterLogic extends Logic
 			end
 			local fromId = representative.fromNodeId ~= nil and representative.fromNodeId ~= "" and representative.fromNodeId or (representative.segmentFromNodeId or "")
 			local toId = representative.toNodeId ~= nil and representative.toNodeId ~= "" and representative.toNodeId or (representative.segmentToNodeId or "")
-			local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
-			local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
+			local from = self:FootprintPositionWithGeometry(manual, fromId, geometry)
+			local to = self:FootprintPositionWithGeometry(manual, toId, geometry)
 			local delta = to - from
 			-- Offset the lane away from the edge and keep every whole footprint clear of disclosed nodes.
-			local stampLayout = self:FootprintLayout(manual, fromId, toId)
+			local stampLayout = self:FootprintLayoutWithGeometry(manual, fromId, toId, geometry)
 			local positions = stampLayout.positions
 			local rotation = math.deg(math.atan(delta.y,delta.x)) - 90
 			for i, position in ipairs(positions) do

@@ -264,6 +264,7 @@ class DirectoryObservationGapsRegression(_ObservationCase):
             nativeMove=0
             summaryReads=0
             summaryWrites=0
+            nativeItemList=0
             summaryRaw=''
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 123456 end}
             _MasterDataValueLogic={CopyJsonSafe=function(_, value) return value end}
@@ -286,7 +287,13 @@ class DirectoryObservationGapsRegression(_ObservationCase):
             }
             _DataStorageService={
                 GetUserDataStoragePagesAndWait=function() nativeList=nativeList+1;pages.index=1;pages.IsLastPage=false;return 0,pages end,
-                GetGlobalDataStorage=function(_, name) assert(name=='DE_OPERATOR_ACCOUNT_SUMMARY_V1');return summaryStorage end
+                GetGlobalDataStorage=function(_, name)
+                    if name=='DE_OPERATOR_CASES_V1' then return {GetPagesAndWait=function(_, tag)
+                        assert(tag=='case');nativeItemList=nativeItemList+1
+                        return 0,{IsLastPage=true,GetCurrentPageDatas=function()return {}end}
+                    end} end
+                    assert(name=='DE_OPERATOR_ACCOUNT_SUMMARY_V1');return summaryStorage
+                end
             }
         ''')
 
@@ -294,14 +301,20 @@ class DirectoryObservationGapsRegression(_ObservationCase):
         self.lua.execute(r'''
             local listing=shared:ReadAccountDirectoryPages()
             assert(listing.code==0 and nativeList==1)
-            local query={actorUserId='operator',pages=listing.pages,offset=1,discovered=0,verified=0,failures=0,complete=false,
-                request={},matches={}}
-            directory.Queries['operator']=query
-            directory:ScanBudget(query,8)
-            assert(query.complete and nativePage==1 and nativeMove==1)
+            local state=directory:Projection()
+            state.accountPages=listing.pages;state.accountOffset=1
+            state.worker={phase='DISCOVERY',rows={},failures=0,attemptAt=123456,startedAt=123456}
+            directory:ScanBudget(state,8)
+            assert(state.discoveryComplete and nativePage==1 and nativeMove==1)
+            local items=shared:ReadLiveOpsPages('DE_OPERATOR_CASES_V1','case')
+            assert(items.code==0 and nativeItemList==1)
         ''')
-        scan = self.bucket("LIVEOPS_LIST", "GetPagesAndWait")
+        scan = self.bucket("LIVEOPS_LIST", "GetUserDataStoragePagesAndWait")
+        self.assertEqual(scan["group"], "ListDataStorage")
         self.assertEqual((scan["attempts"], scan["pageLoads"], scan["attemptedModelCredits"]), (2, 1, 2))
+        items = self.bucket("LIVEOPS_LIST", "GetPagesAndWait")
+        self.assertEqual(items["group"], "List")
+        self.assertEqual((items["attempts"], items["pageLoads"], items["attemptedModelCredits"]), (1, 0, 1))
 
         self.diag.ConfigureStorageMetrics(self.diag, True)
         self.lua.execute(r'''

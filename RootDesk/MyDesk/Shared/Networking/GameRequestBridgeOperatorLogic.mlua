@@ -54,7 +54,9 @@ script GameRequestBridgeOperatorLogic extends Logic
 			.. ",\"flags\":" .. self:EncodeAdminArray("flags", admin.flags)
 			.. ",\"messages\":" .. self:EncodeAdminArray("messages", admin.messages)
 			.. ",\"campaigns\":" .. self:EncodeAdminArray("campaigns", admin.campaigns)
-			.. ",\"audit\":" .. self:EncodeAdminArray("audit", admin.audit)
+			.. (admin.auditState ~= nil and ",\"auditState\":" .. _GameRequestBridgeSupportLogic:JsonString(admin.auditState) or "")
+			.. (admin.auditErrorCode ~= nil and ",\"auditErrorCode\":" .. _GameRequestBridgeSupportLogic:JsonString(admin.auditErrorCode) or "")
+			.. (admin.auditState == "UNAVAILABLE" and "" or ",\"audit\":" .. self:EncodeAdminArray("audit", admin.audit))
 			.. ",\"mailTemplates\":" .. self:EncodeAdminArray("mailTemplates", admin.mailTemplates)
 			.. ",\"mailAssets\":" .. self:EncodeAdminArray("mailAssets", admin.mailAssets) .. "}" end
 		return "{\"candidates\":" .. self:EncodeCandidates(resolved.candidates) .. ",\"admin\":" .. adminJson .. "}"

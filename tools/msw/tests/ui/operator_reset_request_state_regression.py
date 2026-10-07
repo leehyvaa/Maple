@@ -87,6 +87,10 @@ with (Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/Local
 h.lua.execute(r'''
 local ui=_OperatorAccountResetUILogic
 ui.C=function(_,key)return resetCopies['ui.p2.admin2.reset.'..key] or key end
+local transient=ui:Reason('BACKUP_TRANSPORT_UNAVAILABLE',{})
+assert(transient==resetCopies['ui.p2.admin2.reset.reason_backup_transport_unavailable'], 'transient reset Reason is not localized')
+assert(transient~=ui:Reason('BACKUP_TRANSPORT_DISABLED',{}), 'temporary read failure is described as disabled')
+assert(transient:find('잠시 후',1,true), 'transient reset Reason has no retry guidance')
 _OperationsPolicyCatalogLogic={GetRules=function()return {OPS_REASON_MIN=4,OPS_REASON_MAX=180}end}
 _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,_,_,raw)return _HttpService:JSONDecode(raw)end
 ui:ResetSession();ui.Visible=true;ui.RequestTimeoutSeconds=60

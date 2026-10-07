@@ -1,6 +1,8 @@
 """Actual operator UI methods with isolated transport/time/UI ports; no Maker/live DB writes."""
 import sys
 import unittest
+import csv
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -216,6 +218,172 @@ workspace:Refresh();reply('ListOperatorPlayers',listId,nil,false,'OPERATOR_FORBI
 assert(#workspace.Rows==0 and next(workspace._T.readCache)==nil and workspace._T.previewId=='')
 workspace.PageId='ACCOUNT_OVERVIEW';workspace.Section='diagnostic'
 assert(workspace:CurrentReadKey()=='')
+''')
+
+    def test_display_seconds_are_separate_from_date_editor_and_localized_labels_fit_budget(self):
+        self.h.lua.execute('admin.FormatDate=nil;admin.ParseDate=nil')
+        self.h.load_class('OperationsAdminUILogic', {'FormatDate', 'ParseDate'})
+        self.h.lua.execute(r'''
+DateTime=setmetatable({}, {__call=function(_,value,format,day)
+ if day then return {Elapsed=0} end
+ if type(value)=='string' then
+  assert(format=='yyyy-MM-dd HH:mm');return {Elapsed=32401000}
+ end
+ return {Elapsed=value,ToFormattedString=function(_,pattern)
+  assert(value==32401000)
+  if pattern=='yyyy-MM-dd HH:mm' then return '2026-10-08 12:34' end
+  assert(pattern=='yyyy-MM-dd HH:mm:ss');return '2026-10-08 12:34:56'
+ end}
+end})
+assert(admin:FormatDate(1000)=='2026-10-08 12:34')
+assert(admin:ParseDate('2026-10-08 12:34')==1000)
+assert(workspace:FormatReadTime(1000)=='2026-10-08 12:34:56')
+workspace.PageId='ACCOUNTS';workspace.Rows={{profileCode='P',observedAtUtcMs=1000}}
+workspace._T.viewMeta={hasData=true,dataUpdatedAtUtcMs=1000,refreshState='FRESH',cacheHit=true}
+workspace:RenderDataFreshness()
+assert(controls.DataFreshness.TextGUIRendererComponent.Text:find('12:34:56 KST',1,true))
+''')
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LocaleOperationsData.csv').open(encoding='utf-8-sig', newline='') as source:
+            rows = {r['Key']: r for r in csv.DictReader(source)}
+        prefix = 'ui.p2.admin2.workspace.'
+        stamp = '2026-10-08 12:34:56 KST'
+        for locale in ('ko', 'en', 'zh-cn', 'zh-tw', 'ja', 'es'):
+            for state in ('loading', 'fresh', 'stale', 'partial', 'unavailable'):
+                status = rows[prefix + 'data_state_' + state][locale]
+                if state == 'fresh':
+                    status = rows[prefix + 'data_cached'][locale]
+                label = (rows[prefix + 'data_updated'][locale] % (stamp, status) + '\n'
+                         + rows[prefix + 'data_summary_observed'][locale] % stamp)
+                self.assertEqual(len(label.splitlines()), 2)
+                # Conservative authored budget at BestFit MinSize18; native Maple glyph metrics remain Maker evidence.
+                for line in label.splitlines():
+                    width = sum(18 if unicodedata.east_asian_width(c) in ('W', 'F') else 9 for c in line)
+                    self.assertLessEqual(width, 464, (locale, state, line, width))
+            transient = rows['ui.p2.admin2.reset.reason_backup_transport_unavailable'][locale]
+            disabled = rows['ui.p2.admin2.reset.reason_backup_transport_disabled'][locale]
+            self.assertTrue(transient and transient != disabled)
+
+    def test_cached_navigation_rejects_foreign_generation_snapshot_and_failed_empty_detail_page(self):
+        self.h.lua.execute(r'''
+load_good();workspace._T.viewMeta.generation=1
+ui._T.listRefreshMode='REUSE';ui._T.listOwner=workspace:ReadOwner('PAGE:S1:26')
+local p=list_payload(goodRows,1000);p.refreshState='STALE';p.cacheHit=true
+assert(workspace:AcceptCachedListPage(p))
+p.generation=2;assert(not workspace:AcceptCachedListPage(p))
+p.generation=1;p.querySnapshotId='foreign';assert(not workspace:AcceptCachedListPage(p))
+p.querySnapshotId='S1';ui._T.listRefreshMode='FORCE';assert(not workspace:AcceptCachedListPage(p))
+ui._T.listRefreshMode='AUTO';assert(not workspace:AcceptCachedListPage(p))
+workspace.ProfileCode='PROFILE01';workspace.PageId='ACCOUNT_EQUIPMENT';workspace.Section='equipment'
+workspace.SnapshotId='D1';ui._T.detailRefreshMode='REUSE';ui._T.detailOwner=workspace:ReadOwner('26')
+local d=detail_payload('equipment',1000);d.refreshState='STALE';d.cacheHit=true;d.rows={{id='EQ26'}}
+assert(workspace:AcceptCachedDetailPage(d))
+d.rows={};assert(not workspace:AcceptCachedDetailPage(d))
+d.rows={{id='EQ26'}};d.generation=2;assert(not workspace:AcceptCachedDetailPage(d))
+d.generation=1;d.snapshotId='foreign';assert(not workspace:AcceptCachedDetailPage(d))
+d.snapshotId='D1';d.section='mail';assert(not workspace:AcceptCachedDetailPage(d))
+d.section='equipment';ui._T.detailRefreshMode='FORCE';assert(not workspace:AcceptCachedDetailPage(d))
+''')
+
+    def test_display_copy_works_when_combined_wrapper_json_is_rejected_and_has_no_decode_dependency(self):
+        self.h.lua.execute(r'''
+load_good()
+local key=workspace._T.viewReadKey
+workspace.Rows[1].nested=setmetatable({enabled=false,count=0,items={}}, {__index=function()return nil end})
+workspace.PageStack={workspace:CaptureGridPage()};workspace.ForwardPages={workspace:CaptureGridPage()}
+local encode=_HttpService.JSONEncode;local rejected=0
+_HttpService.JSONEncode=function(self,value)
+ if type(value)=='table' and value.rows~=nil and value.meta~=nil then
+  rejected=rejected+1;error('LEA3001 combined wrapper UnknownType (modeled native boundary)')
+ end
+ return encode(self,value)
+end
+_HttpService.JSONDecode=function()error('display copying must not decode JSON')end
+workspace:SaveReadView()
+local cached=workspace._T.readCache[key]
+assert(cached.rows[1].nested.enabled==false and cached.rows[1].nested.count==0 and next(cached.rows[1].nested.items)==nil)
+assert(getmetatable(cached.rows[1].nested)==nil,'proxy metatable escaped the plain display boundary')
+workspace.Rows[1].nested.count=99;workspace._T.viewMeta.dataUpdatedAtUtcMs=9999
+workspace.PageStack[1].rows[1].nested.count=88
+assert(cached.rows[1].nested.count==0 and cached.meta.dataUpdatedAtUtcMs==1000)
+assert(cached.stack[1].rows[1].nested.count==0)
+workspace._T.viewReadKey='';workspace._T.viewMeta=nil
+workspace:PrepareReadView(key)
+assert(workspace.Rows[1].nested.count==0 and workspace._T.viewMeta.dataUpdatedAtUtcMs==1000)
+workspace.Rows[1].nested.count=77;workspace._T.viewMeta.dataUpdatedAtUtcMs=7777
+assert(cached.rows[1].nested.count==0 and cached.meta.dataUpdatedAtUtcMs==1000)
+workspace:RestoreGridPage(workspace.PageStack[1])
+assert(rejected==0 and workspace.Rows[1].nested.count==0)
+''')
+
+    def test_local_history_capture_and_restore_never_alias_rows_metadata_or_siblings(self):
+        self.h.lua.execute(r'''
+load_good();workspace.Rows[1].nested={flags={visible=false},count=0,items={}}
+local shared=workspace.Rows[1].nested;workspace.Rows[2].nested=shared
+local page=workspace:CaptureGridPage()
+workspace.Rows[1].nested.count=99;workspace._T.viewMeta.dataUpdatedAtUtcMs=9999
+assert(page.rows[1].nested.count==0 and page.meta.dataUpdatedAtUtcMs==1000)
+assert(page.rows[1].nested~=page.rows[2].nested,'shared input branches escaped as mutable copy aliases')
+workspace:RestoreGridPage(page)
+workspace.Rows[1].nested.count=77;workspace._T.viewMeta.dataUpdatedAtUtcMs=7777
+assert(page.rows[1].nested.count==0 and page.meta.dataUpdatedAtUtcMs==1000)
+assert(workspace.Rows[2].nested.count==0)
+assert(workspace._T.viewRequestCursor==page.requestCursor and workspace.SnapshotId==page.snapshotId)
+''')
+
+    def test_plain_copy_rejects_unsupported_cycles_limits_and_failed_save_never_publishes(self):
+        self.h.lua.execute(r'''
+load_good();local copy=_OperatorWorkspaceViewSupportLogic.CopyDisplayTable
+local support=_OperatorWorkspaceViewSupportLogic
+local source={zero=0,disabled=false,empty={},array={{at=1000},{at=2000}},[0]='zero-key'}
+local encoded=_HttpService.JSONEncode;local decoded=_HttpService.JSONDecode
+_HttpService.JSONEncode=function()error('no JSON encode during DTO copy')end
+_HttpService.JSONDecode=function()error('no JSON decode during DTO copy')end
+local cloned=support:CopyDisplayTable(source)
+assert(cloned.zero==0 and cloned.disabled==false and next(cloned.empty)==nil and cloned[0]=='zero-key')
+assert(cloned.array[2].at==2000 and cloned.array~=source.array)
+local cyclic={};cyclic.self=cyclic
+local deep={};local tail=deep;for i=1,18 do tail.child={};tail=tail.child end
+local large={};for i=1,50001 do large[i]=i end
+for _,bad in ipairs({{callback=function()end},cyclic,deep,large,{value=math.huge},{value=0/0},{[{}]='bad-key'}})do
+ local ok,message=pcall(function()support:CopyDisplayTable(bad)end)
+ assert(not ok and tostring(message):find('DISPLAY_COPY',1,true),'unsupported DTO silently dropped or shared')
+end
+-- A cache copy must be complete before its row/history/order becomes visible.
+local key=workspace._T.viewReadKey;local old=workspace._T.readCache[key];local count=#workspace._T.readCacheOrder
+workspace.Rows[1].callback=function()end
+local ok=pcall(function()workspace:SaveReadView()end)
+assert(not ok and workspace._T.readCache[key]==old and #workspace._T.readCacheOrder==count)
+workspace._T.viewReadKey='new-key'
+ok=pcall(function()workspace:SaveReadView()end)
+assert(not ok and workspace._T.readCache['new-key']==nil and #workspace._T.readCacheOrder==count)
+_HttpService.JSONEncode=encoded;_HttpService.JSONDecode=decoded
+''')
+
+    def test_request_owner_and_retry_payload_copies_detach_from_mutable_request_inputs(self):
+        self.h.lua.execute(r'''
+local owner=workspace:ReadOwner('PAGE:S1:26')
+local filters={{field='gold',value='1',operator='gte'}}
+ui:RequestDirectoryForView('name','','PAGE:S1:26',filters,'profileCode','asc',workspace.VisitId,'REUSE',owner)
+local owned=ui._T.listOwner;local saved=ui._T.listRequestPayload
+owner.cursor='foreign';owner.queryKey='other';filters[1].value='99'
+assert(owned.cursor=='PAGE:S1:26' and owned.queryKey==workspace:CurrentReadKey())
+assert(saved.filters[1].value=='1' and listRequest.filters[1].value=='1')
+ui:ClearRequests()
+workspace.ProfileCode='PROFILE01';workspace.PageId='ACCOUNT_EQUIPMENT';workspace.Section='equipment'
+local detailOwner=workspace:ReadOwner('')
+ui:RequestDetailForView('PROFILE01','equipment','',workspace.VisitId,workspace.PageId,'REUSE',detailOwner)
+detailOwner.profileCode='foreign';detailOwner.cursor='foreign'
+assert(ui._T.detailOwner.profileCode=='PROFILE01' and ui._T.detailOwner.cursor=='')
+''')
+
+    def test_end_play_evicts_plain_display_copies_and_read_correlations(self):
+        self.h.lua.execute(r'''
+load_good();assert(next(workspace._T.readCache)~=nil)
+workspace:RequestAccounts('');assert(ui.ListRequestId~='')
+_OperatorWorkspaceViewSupportLogic:Control('PageHost/AssetPage/Grid').GridViewComponent={OnRefresh=function()end,OnClear=function()end}
+workspace:OnEndPlay();ui:OnEndPlay()
+assert(next(workspace._T.readCache)==nil and #workspace._T.readCacheOrder==0 and #workspace.Rows==0)
+assert(workspace._T.viewMeta==nil and ui.ListRequestId=='' and ui.DetailRequestId=='' and #ui.LastRows==0)
 ''')
 
 

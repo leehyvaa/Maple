@@ -343,7 +343,9 @@ script OperationsAdminUILogic extends Logic
 				value = item.templateId, revoked = item.revoked == true,
 				detail = item.revoked and "REVOKED" or "ACTIVE" }) end
 		elseif tab == "AUDIT" then
-			for _, item in ipairs(self.AdminSnapshot.audit or {}) do table.insert(self.GridRows, {
+			local auditRows = self.AdminSnapshot.audit
+			if self.AdminSnapshot.auditState == "UNAVAILABLE" then auditRows = self._T.adminAuditRows end
+			for _, item in ipairs(auditRows or {}) do table.insert(self.GridRows, {
 				label = self:Copy(item.ok and "success" or "failed") .. " | " .. tostring(item.action), key = "", value = "",
 				detail = self:FormatDate(item.atUtcMs or 0) .. " KST\n" .. tostring(item.action) .. " | " .. tostring(item.target) .. "\n" .. tostring(item.code) }) end
 		end
@@ -351,6 +353,7 @@ script OperationsAdminUILogic extends Logic
 		self:ConfigureForm()
 		if #self.GridRows > 0 then self:SelectRow(1)
 		else self:NewEntry() self.StatusText.Text = self:Copy("empty_" .. tab) end
+		if tab == "AUDIT" and self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
 		if tab == "ACCOUNT" and self.CanInspectAccount and self.PendingSupportProfile == "" then
 			_OperatorPlayerManagementUILogic:RequestList("", "")
 		elseif tab ~= "ACCOUNT" then
@@ -682,6 +685,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self:ClearAdminAudit()
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
 		-- Releases the operator shell close handler.
@@ -754,6 +758,7 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestAge = 0
 		if not envelope.ok then
 			if envelope.code == "FORBIDDEN" or envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+				self:ClearAdminAudit()
 				_OperatorWorkspaceUILogic:RevokeReadAccess()
 				_FeatureClientLogic.AdminAuthorized = false
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -764,7 +769,7 @@ script OperationsAdminUILogic extends Logic
 		if payload == nil or payload.admin == nil then self:AuthorizationUnavailable() return end
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
-		self.AdminSnapshot = payload.admin
+		self:ApplyAdminSnapshot(payload.admin, payload.candidates or {})
 		_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
 		if self._T.authUnavailable then
 			self._T.authUnavailable = false
@@ -788,7 +793,57 @@ script OperationsAdminUILogic extends Logic
 				_OperatorWorkspaceUILogic:Show(page)
 			end
 		else _OperatorWorkspaceUILogic:Enter() end
+		if self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
 		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AdminAuditScope(table candidates, table ownRole)
+		-- Retained history belongs to one known actor and the exact currently verified permission projection.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) or player.PlayerComponent == nil or (player.PlayerComponent.UserId or "") == ""
+			or ownRole == nil or ownRole.verified ~= true then return "" end
+		local keywords = {} local roles = {}
+		for _, candidate in ipairs(candidates) do table.insert(keywords, tostring(candidate.keyword or "")) end
+		for _, role in ipairs(ownRole.roles or {}) do table.insert(roles, tostring(role)) end
+		table.sort(keywords) table.sort(roles)
+		return _HttpService:JSONEncode({ actor = player.PlayerComponent.UserId, candidates = keywords, roles = roles })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAdminSnapshot(table snapshot, table candidates)
+		-- Only a successful authorization envelope reaches this method. Audit failure is data state, not authority.
+		local scope = self:AdminAuditScope(candidates, snapshot.ownRole)
+		if scope == "" or scope ~= (self._T.adminAuditScope or "") then self:ClearAdminAudit() end
+		local state = snapshot.auditState or (type(snapshot.audit) == "table" and "FRESH" or "UNAVAILABLE")
+		self.AdminSnapshot = snapshot
+		self.AdminSnapshot.auditState = state
+		if state == "FRESH" and type(snapshot.audit) == "table" then
+			self._T.adminAuditRows = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(snapshot.audit)
+			self._T.adminAuditScope = scope
+		else
+			-- Never manufacture an empty successful audit, or inject retained rows into the failed server projection.
+			self.AdminSnapshot.audit = nil self.AdminSnapshot.auditState = "UNAVAILABLE"
+			self.AdminSnapshot.auditErrorCode = snapshot.auditErrorCode or "AUDIT_UNAVAILABLE"
+		end
+		log("[VRF] OPS_ADMIN_AUDIT state=" .. self.AdminSnapshot.auditState
+			.. " retained=" .. tostring(self.AdminSnapshot.auditState == "UNAVAILABLE" and self._T.adminAuditRows ~= nil)
+			.. " rows=" .. tostring(#(self._T.adminAuditRows or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAdminAudit()
+		self._T.adminAuditRows = nil self._T.adminAuditScope = ""
+		self.AdminSnapshot.audit = nil
+		if self.CurrentTab == "AUDIT" then
+			self.GridRows = {} self.SelectedIndex = 0
+			if isvalid(self.GridRecyclerEntity) then self.GridRecyclerEntity.RecycleScrollView:SetTotalCount(0, false) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AdminAuditWarning()
+		return self:Copy(self._T.adminAuditRows ~= nil and "audit_history_retained" or "audit_history_unavailable")
 	end
 
 	@ExecSpace("ClientOnly")

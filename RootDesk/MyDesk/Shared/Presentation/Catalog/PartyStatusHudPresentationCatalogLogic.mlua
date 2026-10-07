@@ -88,7 +88,7 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 	end
 
 	method table LoadStatuses(any statusData)
-		-- Loads status rows only when their display order satisfies the shared finite integer contract.
+		-- Validates finite integer display orders on both sides without calling a ServerOnly helper.
 		local statusById = {}
 		for row = 1, statusData:GetRowCount() do
 			local enabled = self:ParseBoolean(statusData:GetCell(row, "enabled"))
@@ -104,7 +104,9 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 				local sortOrder = tonumber(statusData:GetCell(row, "sortOrder"))
 				if statusId == "" or statusById[statusId] ~= nil
 					or (polarity ~= "BUFF" and polarity ~= "DEBUFF")
-					or not _MasterDataValueLogic:IsInteger(sortOrder) then
+					or not (type(sortOrder) == "number" and sortOrder == sortOrder
+						and sortOrder ~= math.huge and sortOrder ~= -math.huge
+						and sortOrder == math.floor(sortOrder)) then
 					return { ok = false }
 				end
 				statusById[statusId] = {

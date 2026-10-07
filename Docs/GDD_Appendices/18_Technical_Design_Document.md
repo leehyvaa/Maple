@@ -1289,6 +1289,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 미발견 node type을 Client payload에 넣지 않는다.
 - 이동 불가 node interaction을 끈다.
 - 그래프를 GridView나 RecycleScrollView로 왜곡하지 않는다.
+- `ExplorationJournalPresenterLogic`은 기존 `BuildFootprintSignature`가 달라진 비어 있지 않은 trace의 실제 표식 렌더에서만 `BuildFootprintGeometry`를 계산하고 `RenderFootprintsWithGeometry`·`FootprintLayoutWithGeometry`가 공유한다. 동일 시그니처 호출과 빈 trace는 geometry·장애물 계산을 생략하며, 빈 trace의 표식·받침·플래시·툴팁 정리는 유지한다. `schemaVersion`과 scalar는 충돌 노드가 아니며 잘못된 trace 키의 위치는 기존 좌표 reader의 기본값으로 위임한다. 숨겨진 경로나 서버 원본을 조회하지 않고 geometry를 상태 필드에 보관하지 않아 다음 렌더에서 위치·크기·스킨 변화를 다시 읽는다. 기존 독립 호출 형식과 시그니처·충돌·표식 표현 계약을 유지한다. 실제 메서드 호스트 비교의 4노드·2간선 변경 렌더는 위치 조회 26→8회, 크기 계산 12→8회, 노드 자식 조회 84→56회이며, 동일 시그니처 반복과 첫/정리용 빈 렌더의 위치 4회·크기 4회·자식 28회는 원본과 같다. 이는 서명과 렌더를 별도로 계산하는 최종 설계의 포트 계수이며 Maker 프레임 시간 실측은 아니다.
 
 ### 17.5 responsive/accessibility
 

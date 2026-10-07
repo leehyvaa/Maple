@@ -531,8 +531,9 @@ script OperatorPlayerDirectoryLogic extends Logic
 			querySnapshotId = query.snapshotId, nextCursor = "", provisional = loading, hasData = entry.summary ~= nil,
 			refreshState = loading and "LOADING" or (failed and (entry.summary ~= nil and "STALE" or "UNAVAILABLE") or "FRESH"),
 			dataUpdatedAtUtcMs = entry.updatedAt, lastAttemptAtUtcMs = entry.attemptAt,
-			retryAfterSeconds = math.max(0, (entry.retryAt or self._T.nextExactRead or 0) - _UtilLogic.ElapsedSeconds),
-			cacheHit = cacheHit, generation = entry.generation, nativeCode = entry.nativeCode, failureCode = entry.failureCode,
+			retryAfterSeconds = math.max(loading and 1 or 0, math.max(entry.retryAt or 0, self._T.nextExactRead or 0) - _UtilLogic.ElapsedSeconds),
+			cacheHit = cacheHit, generation = entry.generation, nativeCode = entry.nativeCode,
+			failureCode = entry.failureCode or (loading and "RATE_LIMITED" or nil),
 			knownMatchedCount = #rows, totalMatchedCount = not failed and not loading and #rows or nil,
 			globalSortComplete = not loading, exactResult = not failed and not loading,
 			coverage = { state = loading and "SCAN_IN_PROGRESS" or "SCAN_COMPLETE", enumerationComplete = not loading,
@@ -587,6 +588,10 @@ script OperatorPlayerDirectoryLogic extends Logic
 		self._T.deliveryTickets = self._T.deliveryTickets or {}
 		local ticket = _UtilLogic:NewGuid()
 		self._T.deliveryTickets[userId] = ticket
+		-- A bounded refresh that cannot start/advance is pending, not a successful fresh observation.
+		local deferred = not continuingPage and mode ~= "REUSE" and
+			((state.worker == nil and now < state.nextRefresh)
+			or (state.worker ~= nil and (state.busy or self._T.exactBusy or now < state.nextStep)))
 		if not continuingPage then
 			if state.worker == nil and now >= state.nextRefresh and (not state.hasData or mode ~= "REUSE") then self:StartProjectionRefresh(state) end
 			if state.worker ~= nil then self:ScanBudget(state, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET) end
@@ -622,13 +627,16 @@ script OperatorPlayerDirectoryLogic extends Logic
 			if lastIndex < #query.matches then nextCursor = "PAGE:" .. query.snapshotId .. ":" .. tostring(lastIndex + 1) end
 		end
 		local exact = state.hasData and query.hasData and query.complete and query.failures == 0
-		local response = { ok = not failed, code = failed and (state.failureCode or "ACCOUNT_READ_FAILED") or "OK", rows = rows,
+		local response = { ok = not failed and not deferred,
+			code = failed and (state.failureCode or "ACCOUNT_READ_FAILED") or (deferred and "RATE_LIMITED" or "OK"), rows = rows,
 			querySnapshotId = query.snapshotId, nextCursor = nextCursor, provisional = query.provisional,
 			coverage = self:Coverage(query), knownMatchedCount = #query.matches, totalMatchedCount = exact and #query.matches or nil,
-			globalSortComplete = query.sorted, exactResult = exact == true, refreshState = state.refreshState or "LOADING",
+			globalSortComplete = query.sorted, exactResult = exact == true,
+			refreshState = deferred and not failed and "LOADING" or (state.refreshState or "LOADING"),
 			hasData = query.hasData, dataUpdatedAtUtcMs = query.dataUpdatedAtUtcMs, lastAttemptAtUtcMs = state.lastAttemptAtUtcMs,
-			retryAfterSeconds = math.max(0, state.nextRefresh - _UtilLogic.ElapsedSeconds), cacheHit = before == state.generation,
-			generation = query.generation, nativeCode = state.nativeCode, failureCode = state.failureCode }
+			retryAfterSeconds = math.max(deferred and 1 or 0, math.max(state.nextRefresh, state.worker ~= nil and state.nextStep or 0) - _UtilLogic.ElapsedSeconds),
+			cacheHit = before == state.generation, generation = query.generation, nativeCode = state.nativeCode,
+			failureCode = state.failureCode or (deferred and "RATE_LIMITED" or nil) }
 		response.coverage.readFailures = state.failures
 		response.coverage.truncated = state.discoveryLimited == true or state.failureCode == "PROJECTION_LIMIT"
 		response.coverage.sourceConsistency = "COMPACT_SUMMARY_OBSERVATIONS_NOT_GLOBAL_ATOMIC_SNAPSHOT"

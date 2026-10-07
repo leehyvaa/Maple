@@ -7,7 +7,7 @@ sys.path.insert(0,str(ROOT/'tools/msw/tests/storage'))
 from mlua_test_harness import create_harness
 from operator_ui_fixture import bind_handlers
 h=create_harness()
-h.load_class('OperationsAdminUILogic', {'AuthorizationUnavailable','OnUpdate','RefreshSnapshot','GetPolicy'})
+h.load_class('OperationsAdminUILogic', {'AuthorizationUnavailable','OnUpdate','RefreshSnapshot','GetPolicy','ClearAdminAudit'})
 h.load_class('OperatorWorkspaceViewSupportLogic', {'RenderOwnRole','SetOwnRole','SetOwnRoleState'})
 bind_handlers(h,'OperationsAdminUILogic')
 h.lua.execute(r'''

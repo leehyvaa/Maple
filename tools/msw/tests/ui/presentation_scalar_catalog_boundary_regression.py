@@ -80,6 +80,88 @@ class PresentationScalarCatalogBoundaryRegression(unittest.TestCase):
         self.assertIsNone(catalog.StatusById)
         self.assertIsNone(catalog.NumberRules)
 
+    def install_integer_execution_boundary(self):
+        # The common harness executes bodies locally; model the actual ServerOnly
+        # helper boundary explicitly so a client call cannot receive a boolean.
+        self.lua.execute('''
+            hudCatalog=_PartyStatusHudPresentationCatalogLogic
+            hudServer=false
+            hudCatalog.IsServer=function() return hudServer end
+            hudCatalog.IsClient=function() return not hudServer end
+            authoredIsInteger=_MasterDataValueLogic.IsInteger
+            integerHelperCalls=0
+            _MasterDataValueLogic.IsInteger=function(self,value)
+                integerHelperCalls=integerHelperCalls+1
+                if not hudServer then return nil end
+                return authoredIsInteger(self,value)
+            end
+        ''')
+
+    def test_status_orders_use_identical_finite_integer_guard_on_client_and_server(self):
+        self.install_integer_execution_boundary()
+        self.lua.execute('''
+            local row={enabled='true',statusId='FIXTURE',polarity='BUFF',
+                iconAssetKey='fixture',titleLocaleKey='fixture.title',descriptionLocaleKey='fixture.description'}
+            local data={GetRowCount=function() return 1 end,
+                GetCell=function(_,index,column) assert(index==1); return row[column] end}
+            for _,server in ipairs({false,true}) do
+                hudServer=server
+                assert(hudCatalog:IsClient()~=hudCatalog:IsServer())
+                for _,value in ipairs({0,-1,1,7.0,math.mininteger,math.maxinteger,'0','-1','7'}) do
+                    row.sortOrder=value
+                    local result=hudCatalog:LoadStatuses(data)
+                    assert(authoredIsInteger(_MasterDataValueLogic,tonumber(value)))
+                    assert(result.ok, 'finite integer refused on '..(server and 'SERVER' or 'CLIENT'))
+                    assert(result.statusById.FIXTURE.sortOrder==tonumber(value))
+                end
+                for _,value in ipairs({0/0,math.huge,-math.huge,1.5,'1e309','-1e309','1.5','','bad'}) do
+                    row.sortOrder=value
+                    assert(not authoredIsInteger(_MasterDataValueLogic,tonumber(value)))
+                    local result=hudCatalog:LoadStatuses(data)
+                    assert(not result.ok and result.statusById==nil, 'invalid sort order published')
+                end
+                row.sortOrder=nil
+                assert(not hudCatalog:LoadStatuses(data).ok, 'nil sort order published')
+            end
+            assert(integerHelperCalls==0, 'shared catalog still calls a ServerOnly validator')
+        ''')
+
+    def test_hud_startup_publishes_actual_csv_on_both_sides_without_server_helper(self):
+        self.install_integer_execution_boundary()
+        self.lua.execute('''
+            hudLogs={}
+            log=function(value) table.insert(hudLogs,value) end
+            for _,server in ipairs({false,true}) do
+                hudServer=server
+                hudCatalog.IsReady=false; hudCatalog.NumberRules=nil; hudCatalog.StatusById=nil
+                security_error_logs={}
+                hudCatalog:OnBeginPlay()
+                assert(hudCatalog.IsReady and #security_error_logs==0)
+                assert(hudCatalog:Count(hudCatalog.NumberRules)==26)
+                assert(hudCatalog:Count(hudCatalog.StatusById)==21)
+                local side=server and 'SERVER' or 'CLIENT'
+                assert(hudLogs[#hudLogs]=='DE-DATA PARTY_STATUS_HUD_RULES_OK side='..side..' rules=26 statuses=21')
+            end
+            assert(integerHelperCalls==0)
+        ''')
+
+    def test_invalid_status_orders_never_publish_either_catalog_on_either_side(self):
+        self.install_integer_execution_boundary()
+        row = next(row for row in self.records['CombatStatusPresentationData'] if row['enabled'] == 'true')
+        catalog = self.catalogs['PartyStatusHudPresentationCatalogLogic']
+        for server in (False, True):
+            self.lua.globals().hudServer = server
+            for invalid in (float('nan'), float('inf'), float('-inf'), 1.5, None,
+                            '1e309', '-1e309', '1.5', '', 'bad'):
+                with self.subTest(server=server, sort_order=invalid):
+                    self.reset_catalogs()
+                    row['sortOrder'] = invalid
+                    self.assertFalse(catalog.EnsureLoaded(catalog))
+                    self.assertFalse(catalog.IsReady)
+                    self.assertIsNone(catalog.StatusById)
+                    self.assertIsNone(catalog.NumberRules)
+        self.assertEqual(self.lua.globals().integerHelperCalls, 0)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

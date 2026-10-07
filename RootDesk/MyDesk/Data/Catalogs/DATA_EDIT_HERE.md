@@ -558,7 +558,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ### 운영 관리 화면 문구
 
-현재 운영 화면의 제목·버튼·표 머리글은 `patch_operations_admin_ui.cjs`가 한글 본문으로 넣는다. 재생성 뒤 `generate_localized_ui_bindings.cjs --publish`가 고정 제목·버튼·표 머리글을 LocaleDataSet 키로 연결하고 `IsLocalizationKey`와 `AllowAutomaticTranslation`을 켠다. 편집 값은 DYNAMIC으로 유지한다. 이벤트·예약 공지·기능·전체 우편은 `Content/Editor`의 `Label0`~`Label6`과 기존 `ui.p2.admin2.*` 문구를 사용하는 목록/편집기로 연다. 단계 안내와 최종 확인은 콘솔 이동 없이 같은 화면에서 실행하는 흐름을 설명한다. 일정 입력은 한국 시간이며 저장값은 계속 Unix UTC 밀리초다. 예약 공지의 서버 전달 순서는 시작/종료/반복 간격/표시 시간/우선순위/본문이다. 우편 템플릿의 제목·본문·보낸 이·보관 기간은 운영 조회 응답에 포함되며, 전체 우편과 선택 계정 보상에서 템플릿을 골라 사용한다.
+현재 운영 화면의 제목·버튼·표 머리글은 `patch_operations_admin_ui.cjs`가 한글 본문으로 넣는다. 재생성 뒤 `generate_localized_ui_bindings.cjs --publish`가 고정 제목·버튼·표 머리글을 LocaleDataSet 키로 연결하고 `IsLocalizationKey`와 `AllowAutomaticTranslation`을 켠다. 편집 값은 DYNAMIC으로 유지한다. 이벤트·예약 공지·기능·전체 우편은 `Content/Editor`의 `Label0`~`Label6`과 기존 `ui.p2.admin2.*` 문구를 사용하는 목록/편집기로 연다. 단계 안내와 최종 확인은 콘솔 이동 없이 같은 화면에서 실행하는 흐름을 설명한다. 일정 입력은 기존 분 단위 한국 시간이며 저장값은 계속 Unix UTC 밀리초다. 운영 읽기 상단 DataFreshness는 별도 초 단위 formatter와 `ui.p2.admin2.workspace.data_*` 문구를 사용해 성공 시각/상태와 원천 관찰을 구분한다. 감사 읽기 불가/이전 이력은 `ui.p2.admin2.audit_history_unavailable`/`audit_history_retained`, 초기화 설정의 일시 조회 실패는 `ui.p2.admin2.reset.reason_backup_transport_unavailable`이며 확정 비활성과 다른 문구다. 이 동적 문구는 LocaleOperationsData와 ContentLocaleKeys에 함께 등록한다. AUTO30초와 표시 캐시 한도는 UI 로직 소유이며 새 정책 CSV/저장 필드를 만들지 않는다. 예약 공지의 서버 전달 순서는 시작/종료/반복 간격/표시 시간/우선순위/본문이다. 우편 템플릿의 제목·본문·보낸 이·보관 기간은 운영 조회 응답에 포함되며, 전체 우편과 선택 계정 보상에서 템플릿을 골라 사용한다.
 
 ### 창고 장비 표시 데이터 (2026-09-14)
 
