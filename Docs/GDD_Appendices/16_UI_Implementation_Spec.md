@@ -244,7 +244,7 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - 데이터 바인딩: 라우터가 `LeagueMatchSettlementUILogic:Open(string payloadJson)`을 호출하고, 뷰가 JSON의 `settlement`를 디코드하여 렌더링합니다.
 - 조작 및 화면 전이: [다음] 버튼 클릭 시 `LeagueSettlementFlowLogic:OnStage1NextClicked()`를 호출하여 2단계 순위 변동 화면(`LeagueStandingsTransitionUI`)으로 전이합니다.
 - 정규 리그가 아닌 플레이오프 또는 단일 경기 모드일 경우 순위 변동 화면을 건너뛰고 즉시 ACK 및 복귀를 수행할 수 있습니다.
-- 보상 상자 팝업(`Window/RewardChestPopup`)의 제목 띠는 `header-window-soft-blue`에 흰 제목을 쓴다. 확인 버튼은 노란 `button-accent-safe`에 남색 글씨다. 이전에는 단색 남색 띠 위에 남색 제목을 올려 제목이 보이지 않았다(`patch_league_chest_blue_sky.cjs`). 선택 상자의 `PickedHighlight`는 반투명 노란 덧칠을 유지한다.
+- 보상 상자 팝업(`Window/RewardChestPopup`)의 제목 띠는 `header-window-soft-blue`에 흰 제목을 쓴다. 기존 `Panel/ConfirmButton`은 오른쪽 위 112×88 크기의 **닫기** 버튼으로 사용하며, 노란 `button-accent-safe`에 남색 글씨를 쓴다(`patch_league_chest_blue_sky.cjs`). 미선택 상태의 닫기는 첫 번째 상자를 자동 선택하고, 서버의 지급 성공 후 다음 결산 단계로 전이한다. 열기 요청 중 닫기는 같은 요청을 기다리며 중복 전송하지 않는다. 선택 상자의 `PickedHighlight`는 반투명 노란 덧칠을 유지한다.
 
 ### 2.5 리그 12팀 순위 변동 연출 화면 (`LeagueStandingsTransitionUI`)
 
