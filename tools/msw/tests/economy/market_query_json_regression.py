@@ -68,6 +68,9 @@ class MarketQueryJsonRegression(unittest.TestCase):
             _CharacterMetaDomainLogic = {ValidateRosterCapacityData=function()
                 return {ok=true,current=3,capacity=60}
             end}
+            _CharacterDomainLogic = {ResolveDisplayName=function(_, character)
+                return character.displayName or character.characterId
+            end}
             app.ReconcileBids = function()return {ok=true}end
             app.ReconcileReleaseOutbox = function()return {ok=true}end
             app.SyncEntitlements = function(_, actualOwner, first)
@@ -121,6 +124,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
         pending = payload["pendingAcquisitions"]
         self.assertEqual(pending["count"], 1)
         self.assertEqual(pending["rows"][0]["listingId"], "listing")
+        self.assertEqual(pending["rows"][0]["characterName"], "Original")
         self.assertEqual(pending["rows"][0]["reason"], "MARKET_SYNC_PENDING")
         self.assertEqual(pending["retryAction"], "REFRESH")
         self.assertEqual(payload["gold"], 42)

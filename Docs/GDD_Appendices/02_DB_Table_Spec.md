@@ -357,6 +357,10 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 
 이적시장 재시도 기록은 다음과 같이 보존한다. 기존 저장 schema 번호는 유지하고 해당 상태 필드를 선택적으로 이관한다.
 
+`TransferMarketStorageLogic.LoadState`는 도메인의 `NormalizeState` 기본값 보충 전에 루트·컬렉션·매물/입찰/계정별 레코드의 헤더와 타입, 시장 revision·일자 정수, dense 문자열 `listingOrder` 및 계정별 환불·영입·우편 배열을 검증한다. 미지원 버전·손상된 컬렉션은 `MARKET_STORAGE_INVALID`로 반환하여 CAS·보관·정산에 전달하지 않고 원문을 보존한다. 구형 누락 헤더·선택 컬렉션은 계속 보충할 수 있으며 기존 미수령 권리·입찰/방출 영수증·알 수 없는 확장 필드는 재해석하거나 삭제하지 않는다. 개별 매물·환불·영입 레코드의 업무 상태 검증과는 별도 경계다.
+
+`MarketCatalogLogic`의 NPC 생성 정수 필드와 선택 가중치 총합은 기존 `CoreSchemaLogic`의 정확한 JSON 정수 범위에서만 승인한다. 개별 값이 정수여도 합계가 표현 범위를 넘으면 readiness를 게시하지 않는다. 현재 CSV 값·가격·성장 정책과 저장된 매물의 확정 값은 바꾸지 않는다.
+
 | 소유 위치 | 기록 | 보존 조건 |
 |---|---|---|
 | Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 차감 전 확인한 marketVersion, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 일반 최근 64건 정리에서 제외 |

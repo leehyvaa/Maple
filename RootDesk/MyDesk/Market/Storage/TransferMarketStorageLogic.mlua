@@ -167,6 +167,50 @@ script TransferMarketStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredState(table state)
+		-- Admit the persisted aggregate before optional legacy fields are backfilled by the domain.
+		local records = { state }
+		for _, field in ipairs({ "listings", "refunds", "acquisitions", "mails", "appliedOps", "bidOperations" }) do
+			local collection = state[field]
+			if collection ~= nil then
+				if type(collection) ~= "table" then return false end
+				table.insert(records, collection)
+			end
+		end
+		for _, field in ipairs({ "listings", "bidOperations" }) do
+			for key, record in pairs(state[field] or {}) do
+				if key ~= "schemaVersion" then
+					if type(record) ~= "table" then return false end
+					table.insert(records, record)
+				end
+			end
+		end
+		for _, field in ipairs({ "refunds", "acquisitions", "mails" }) do
+			for profileCode, rows in pairs(state[field] or {}) do
+				if profileCode ~= "schemaVersion" then
+					if type(rows) ~= "table" or not _CoreSchemaLogic:IsDenseArray(rows, 9007199254740991) then return false end
+					for _, record in ipairs(rows) do
+						if type(record) ~= "table" then return false end
+						table.insert(records, record)
+					end
+				end
+			end
+		end
+		for _, record in ipairs(records) do
+			if record.schemaVersion ~= nil and tonumber(record.schemaVersion) ~= 1 then return false end
+		end
+		if state.version ~= nil and not _CoreSchemaLogic:IsFiniteInteger(tonumber(state.version), 1, 9007199254740991) then return false end
+		if state.dailyDayId ~= nil and not _CoreSchemaLogic:IsFiniteInteger(tonumber(state.dailyDayId), -1, 9007199254740991) then return false end
+		if state.listingOrder ~= nil then
+			if type(state.listingOrder) ~= "table" or not _CoreSchemaLogic:IsDenseArray(state.listingOrder, 9007199254740991) then return false end
+			for _, listingId in ipairs(state.listingOrder) do
+				if type(listingId) ~= "string" or listingId == "" then return false end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LoadState(table initialState)
 		-- Loads a raw aggregate plus an opaque CAS token. Missing storage is initialized
 		-- from the caller-supplied value without knowing how that value is constructed.
@@ -181,6 +225,9 @@ script TransferMarketStorageLogic extends Logic
 				end
 				self.MakerState = self:CloneJsonTable(initialState)
 				self.MakerRevision += 1
+			end
+			if not self:ValidateStoredState(self.MakerState) then
+				return { ok = false, code = "MARKET_STORAGE_INVALID", durable = false }
 			end
 			return { ok = true, code = "OK", state = self:CloneJsonTable(self.MakerState),
 				token = tostring(self.MakerRevision), durable = false }
@@ -227,7 +274,7 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true }
 		end
 		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not decodedOk or type(decoded) ~= "table" then
+		if not decodedOk or type(decoded) ~= "table" or not self:ValidateStoredState(decoded) then
 			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
 		end
 		return { ok = true, code = "OK", state = decoded, token = raw, durable = true }
