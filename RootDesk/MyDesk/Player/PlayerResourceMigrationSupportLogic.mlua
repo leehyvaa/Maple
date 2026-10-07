@@ -10,28 +10,31 @@ script PlayerResourceMigrationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportMigrateResourceSchemaVersions(table data, integer energyMax, integer rechargeIntervalMs)
+		-- Advancing a schema fills only absent fields; an older marker cannot overwrite existing balances or receipts.
 		local changed = false
 		if data.schemaVersion == 1 then
-			data.energy = { current = energyMax, max = energyMax,
-				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			if data.energy == nil then
+				data.energy = { current = energyMax, max = energyMax,
+					rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			end
 			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 			data.schemaVersion = 2
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
 		if data.schemaVersion == 2 then
-			data.wallet = _ResourceEconomyCatalogLogic:BuildInitialWallet()
+			if data.wallet == nil then data.wallet = _ResourceEconomyCatalogLogic:BuildInitialWallet() end
 			data.schemaVersion = 3
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
 		if data.schemaVersion == 3 then
 			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-			data.appliedOpOrder = { "__ORDER_SENTINEL__" }
+			if data.appliedOpOrder == nil then data.appliedOpOrder = { "__ORDER_SENTINEL__" } end
 			data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
 			data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
 			data.financialOps = data.financialOps or { schemaVersion = 1 }
-			data.financialOpOrder = { "__ORDER_SENTINEL__" }
+			if data.financialOpOrder == nil then data.financialOpOrder = { "__ORDER_SENTINEL__" } end
 			data.schemaVersion = 4
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
@@ -152,32 +155,73 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		if data == nil or type(data.wallet) ~= "table" then
 			return { ok = true, changed = false, moved = 0 }
 		end
-		local moved = 0
+		local moved, repairs = 0, {}
 		for key, amount in pairs(data.wallet) do
-			if key ~= "schemaVersion" and type(amount) == "number" then
+			if key ~= "schemaVersion" then
 				local store = _ResourceLedgerCatalogLogic:GetStore(key)
 				if store == "GOLD" then
-					local recovered = math.max(0, math.floor(amount))
-					data.gold = math.floor(data.gold or 0) + recovered
-					data.wallet[key] = nil
-					moved += recovered
-				elseif store == "STACKABLE" then
+					-- Validate every source and the complete sum before deleting or moving any balance.
+					if not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991)
+						or not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991 - data.gold - moved) then
+						return { ok = false, code = "RESOURCE_MISFILED_GOLD_INVALID", changed = false, moved = 0 }
+					end
+					moved += amount
+					table.insert(repairs, key)
+				elseif store == "STACKABLE" and type(amount) == "number" then
 					log_warning("DE-DATA WALLET_MISFILED_STACKABLE itemId=" .. tostring(key)
 						.. " amount=" .. tostring(amount) .. " action=manual-recovery-required")
 				end
 			end
 		end
+		if #repairs > 0 then
+			data.gold += moved
+			for _, key in ipairs(repairs) do data.wallet[key] = nil end
+		end
 		if moved > 0 then
 			log("DE-DATA WALLET_MISFILED_GOLD_REPAIRED amount=" .. tostring(moved))
 		end
-		return { ok = true, changed = moved > 0, moved = moved }
+		return { ok = true, changed = #repairs > 0, moved = moved }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportStoredMapError(table data, string key)
+		-- Optional maps may be missing or use an unversioned legacy shape; a present map must remain readable.
+		local value = data[key]
+		if value == nil then return "" end
+		if type(value) ~= "table" then return "RESOURCE_NESTED_SCHEMA_INVALID_" .. key end
+		local version = value.schemaVersion
+		if type(version) == "number" and version > 1 then return "RESOURCE_NESTED_SCHEMA_FUTURE_" .. key end
+		if version ~= nil and not _CoreSchemaLogic:IsFiniteInteger(version, 1, 1) then
+			return "RESOURCE_NESTED_SCHEMA_INVALID_" .. key
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportValidateStoredSettings(table data)
-		-- Reject unknown nested formats before changing any part of the aggregate.
-		for _, key in ipairs({ "audioSettings", "displaySettings", "mutationConfigs", "tutorialState",
+		-- Validate legacy-capable maps together; audio/display keep their stricter version and field contracts.
+		if not _DimensionCrystalSplitLogic:ValidateStoredPaidShare(data) then
+			return { ok = false, code = "RESOURCE_PAID_CRYSTAL_INVALID" }
+		end
+		local legacyMapKeys = {}
+		for _, key in ipairs({ "wallet", "mutationConfigs", "tutorialState",
 			"progressionPity", "appliedOps", "financialOps", "energySpendAmounts", "energyRefunds" }) do
+			local code = self:SupportStoredMapError(data, key)
+			if code ~= "" then return { ok = false, code = code } end
+			if type(data[key]) == "table" and data[key].schemaVersion == nil then
+				table.insert(legacyMapKeys, key)
+			end
+		end
+		-- Stored per-theme headers must be readable before the runtime DTO normalizer can interpret them.
+		if type(data.mutationConfigs) == "table" then
+			for key, config in pairs(data.mutationConfigs) do
+				if type(key) == "string" and type(config) == "table" then
+					local code = self:SupportStoredMapError(data.mutationConfigs, key)
+					if code ~= "" then return { ok = false, code = code } end
+				end
+			end
+		end
+		for _, key in ipairs({ "audioSettings", "displaySettings" }) do
 			local nested = data[key]
 			if type(nested) == "table" and type(nested.schemaVersion) == "number" and nested.schemaVersion > 1 then
 				return { ok = false, code = "RESOURCE_NESTED_SCHEMA_FUTURE_" .. key }
@@ -194,7 +238,7 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			or data.displaySettings.schemaVersion ~= 1 or type(data.displaySettings.reducedMotion) ~= "boolean") then
 			return { ok = false, code = "RESOURCE_DISPLAY_SETTINGS_INVALID" }
 		end
-		return { ok = true }
+		return { ok = true, legacyMapKeys = #legacyMapKeys > 0 and legacyMapKeys or nil }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -202,8 +246,11 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		-- Performs schema migration for the player resource aggregate payload. ownerPinSet (when
 		-- provided) pins receipts still referenced by an active run or pending job so migration
 		-- never evicts a refundable energy spend before settlement.
-		if data == nil or data.schemaVersion == nil then
+		if type(data) ~= "table" or data.schemaVersion == nil then
 			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
+		end
+		if not _CoreSchemaLogic:IsFiniteInteger(data.schemaVersion, 1, 9007199254740991) then
+			return { ok = false, code = "RESOURCE_SCHEMA_INVALID" }
 		end
 		if data.schemaVersion > 4 then
 			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
@@ -217,6 +264,11 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
 		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
 		local changed = self:SupportMigrateResourceSchemaVersions(data, energyMax, rechargeIntervalMs).changed
+		-- Complete the exact legacy headers accepted by validation; preserve every map entry.
+		for _, key in ipairs(settings.legacyMapKeys or {}) do
+			data[key].schemaVersion = 1
+			changed = true
+		end
 		local walletMigration = self:SupportMigrateResourceEnergyWallet(data, energyMax, rechargeIntervalMs, energyCost)
 		if walletMigration.ok ~= true then
 			return { ok = false, code = walletMigration.code }
@@ -225,11 +277,20 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			changed = true
 		end
 		local walletRepair = self:SupportRepairMisfiledWalletKeys(data)
+		if not walletRepair.ok then return walletRepair end
 		if walletRepair.changed then
 			changed = true
 		end
 		if data.financialOps == nil then
 			data.financialOps = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.energySpendAmounts == nil then
+			data.energySpendAmounts = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.energyRefunds == nil then
+			data.energyRefunds = { schemaVersion = 1 }
 			changed = true
 		end
 		if data.progressionPity == nil then
@@ -349,16 +410,8 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			end
 		end
 		if changed then
-			if data.schemaVersion ~= 4 then
-				data.schemaVersion = 4
-			end
-			if data.energySpendAmounts == nil then data.energySpendAmounts = { schemaVersion = 1 } end
-			if data.energyRefunds == nil then data.energyRefunds = { schemaVersion = 1 } end
-			local appliedLedger = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, ownerPinSet)
-			local financialTrims = _PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
-			if appliedLedger.changed or financialTrims > 0 then
-				changed = true
-			end
+			_PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, ownerPinSet)
+			_PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
 			data.dataVersion = (data.dataVersion or 1) + 1
 			return { ok = true, changed = true, payloadJson = _PlayerResourceSupportLogic:SupportEncodePayload(data) }
 		end

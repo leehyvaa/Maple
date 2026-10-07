@@ -29,8 +29,12 @@ script TransferMarketStorageLogic extends Logic
 		if not self:IsDurableRelease() then
 			raw = (self.MakerRetiredRecords or {})[profileCode .. "|" .. key]
 		else
-			local storage = profileCode == "" and _DataStorageService:GetGlobalDataStorage(self.StorageName)
-				or _DataStorageService:GetUserDataStorage(profileCode)
+			local storage = nil
+			if profileCode == "" then
+				storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+			else
+				storage = _DataStorageService:GetUserDataStorage(profileCode)
+			end
 			local storageObservation = nil
 			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 				"MARKET_RECEIPT_READ", "GetAndWait", nil, 1, "", 1) end)
@@ -41,6 +45,19 @@ script TransferMarketStorageLogic extends Logic
 		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", retryable = true } end
 		local decoded, record = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not decoded or type(record) ~= "table" then return { ok = false, code = "MARKET_ARCHIVE_INVALID" } end
+		-- Lookup location is not authority: bind the existing receipt to its listing or full owner operation.
+		local bound = false
+		if profileCode == "" then
+			bound = type(record.listingId) == "string" and key == "retired:" .. record.listingId
+		elseif record.sellerProfileCode == profileCode and type(record.operations) == "table" then
+			for _, operationId in ipairs(record.operations) do
+				if type(operationId) == "string" and self:RetiredReleaseKey(profileCode, operationId) == key then
+					bound = true
+					break
+				end
+			end
+		end
+		if not bound then return { ok = false, code = "MARKET_ARCHIVE_INVALID" } end
 		return { ok = true, record = record }
 	end
 

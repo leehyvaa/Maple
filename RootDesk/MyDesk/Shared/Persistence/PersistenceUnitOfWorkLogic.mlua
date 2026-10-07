@@ -91,6 +91,11 @@ script PersistenceUnitOfWorkLogic extends Logic
 			return { ok = false, code = "PERSISTENCE_UNIT_OF_WORK_INVALID", mutated = false }
 		end
 		local changed = self:ChangedEntries(unitOfWork)
+		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
+			-- Reject before dirty marking or a no-op acknowledgement and restore the captured account state.
+			self:Rollback(unitOfWork)
+			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }
+		end
 		local source = (#changed > 0 or not forceSave) and changed or unitOfWork.entries
 		local keys = {}
 		local seen = {}
@@ -129,9 +134,6 @@ script PersistenceUnitOfWorkLogic extends Logic
 		end
 		keys = atomicKeys
 		local saved = false
-		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
-			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }
-		end
 		if commitOptions.paidReceipt ~= nil then
 			saved = unitOfWork.manager:SavePaidCrystalAndWait(keys, reason, commitOptions.paidReceipt)
 		elseif commitOptions.operatorReceipt ~= nil then

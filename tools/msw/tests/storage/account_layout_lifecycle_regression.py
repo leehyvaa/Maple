@@ -78,10 +78,18 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
     def test_new_and_cold_load_keep_thirteen_domains_and_ten_physical_roots(self):
         self.assertEqual(len(self.initial['persistedDomains']), 13)
         self.assertEqual(len(self.initial['physicalDomainKeys']), 10)
-        _, cold = self.loaded()
+        case, cold = self.loaded()
         self.assert_logical_equal(cold['_logical'], self.initial['_logical'])
         self.assertEqual(cold['_stored'], self.initial['_stored'])
-        self.assertFalse(cold['dirtyAfterLogin'])
+        # Attendance is deliberately deferred until the ordinary periodic/leave save.
+        # A clean cold-login assertion must begin from a confirmed fact bundle.
+        self.assertTrue(cold['dirtyAfterLogin'])
+        case.lua.execute("assert(coordinator:SaveDirtyAndWait('PERIODIC_5M_SERIALIZED'))")
+        confirmed_stores = plain(case, case.lua.globals().bootStores)
+        _, confirmed = self.loaded(confirmed_stores)
+        self.assert_logical_equal(confirmed['_logical'], cold['_logical'])
+        self.assertEqual(confirmed['_stored'], confirmed_stores[self.namespace])
+        self.assertFalse(confirmed['dirtyAfterLogin'])
 
 
     def test_selected_resources_never_save_unselected_dirty_core(self):

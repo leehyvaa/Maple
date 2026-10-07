@@ -128,7 +128,8 @@ script SharedStorageLogic extends Logic
 			if errorCode == 0 or errorCode == self:MissingCode() then
 				local resolved = errorCode == self:MissingCode() and "" or (value or "")
 				self:RememberLastKnownGood(storageName, key, resolved)
-				return { ok = true, code = "OK", value = resolved, missing = errorCode == self:MissingCode() }
+				return { ok = true, code = "OK", value = resolved,
+					missing = errorCode == self:MissingCode() or value == nil }
 			end
 			-- Exhaustion is not a transient transport retry; retain stale/failed evidence for the caller.
 			if errorCode == 1000005 then break end
@@ -285,6 +286,22 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResetRejectedSharedInitializer(string storageName, string electionKey, table saved, table confirmed)
+		-- One reset boundary: a rejected create and fresh proof of absence, restricted to shared game documents.
+		if storageName ~= "DE_MAIL_INIT_V1" and storageName ~= "DE_LIVEOPS_INIT_V1" then
+			return { attempted = false }
+		end
+		if saved.nativeCode ~= 1000005 or not confirmed.ok or confirmed.stale == true
+			or confirmed.missing ~= true or confirmed.value ~= "" then return { attempted = false } end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+		local code = _DataStorageService:GetSortableDataStorage(storageName):SetAndWait(electionKey, 0)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { attempted = true, nativeCode = code }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table InitializeMailDocument(string storageName, string key, string value)
 		-- Elect one creator of a shared mail document, never an account/session owner.
 		local prefix = ""
@@ -311,16 +328,11 @@ script SharedStorageLogic extends Logic
 		-- ResourceExhausted is a rejected request, not an in-flight target write. If a fresh read
 		-- also proves the target is still absent, release only this mail-election seed so a later
 		-- independent request may elect a creator. The current call remains non-retryable.
-		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
-			and confirmed.missing == true and confirmed.value == "" then
-			local resetObservation = nil
-			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
-			local resetCode = counter:SetAndWait(electionKey, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+		local reset = self:ResetRejectedSharedInitializer("DE_MAIL_INIT_V1", electionKey, saved, confirmed)
+		if reset.attempted then
 			return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
-				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
-				initializerResetNativeCode = resetCode }
+				resourceExhausted = true, retryable = false, initializerReset = reset.nativeCode == 0,
+				initializerResetNativeCode = reset.nativeCode }
 		end
 		return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
 			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
@@ -350,17 +362,11 @@ script SharedStorageLogic extends Logic
 		if confirmed.ok and confirmed.stale ~= true and confirmed.value ~= "" then
 			return { ok = true, code = "OK", created = false, reconciled = true }
 		end
-		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
-			and confirmed.missing == true and confirmed.value == "" then
-			local counter = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1")
-			local resetObservation = nil
-			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
-			local resetCode = counter:SetAndWait(electionKey, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+		local reset = self:ResetRejectedSharedInitializer("DE_LIVEOPS_INIT_V1", electionKey, saved, confirmed)
+		if reset.attempted then
 			return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
-				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
-				initializerResetNativeCode = resetCode }
+				resourceExhausted = true, retryable = false, initializerReset = reset.nativeCode == 0,
+				initializerResetNativeCode = reset.nativeCode }
 		end
 		return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
 			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
@@ -389,15 +395,8 @@ script SharedStorageLogic extends Logic
 		if confirmed.ok and confirmed.stale ~= true and confirmed.value == value then
 			return { ok = true, code = "OK", reconciled = true }
 		end
-		local resetCode = nil
-		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
-			and confirmed.missing == true and confirmed.value == "" then
-			local observation = nil
-			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
-			resetCode = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1"):SetAndWait(electionKey, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, resetCode, "") end)
-		end
+		local reset = self:ResetRejectedSharedInitializer("DE_LIVEOPS_INIT_V1", electionKey, saved, confirmed)
+		local resetCode = reset.nativeCode
 		log_warning("DE-P2 LIVEOPS_CREATE_UNCONFIRMED key=" .. key .. " native=" .. tostring(saved.nativeCode)
 			.. " initializerReset=" .. tostring(resetCode == 0))
 		return { ok = false, code = "LIVEOPS_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,

@@ -12,8 +12,12 @@ script SharedStorageBatchLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Write(string storageName, string profileCode, table values)
 		-- Preserve the original global/user container choice and raw partial acknowledgements.
-		local storage = profileCode == "" and _DataStorageService:GetGlobalDataStorage(storageName)
-			or _DataStorageService:GetUserDataStorage(profileCode)
+		local storage = nil
+		if profileCode == "" then
+			storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		else
+			storage = _DataStorageService:GetUserDataStorage(profileCode)
+		end
 		local code, successKeys = storage:BatchSetAndWait(values)
 		return { code = code, successKeys = successKeys }
 	end
