@@ -43,6 +43,20 @@ class Harness:
         self.lua.globals()._DiagnosticLogLogic._T = self.lua.table()
         self.load("MasterDataValueLogic")
         self.load("DeterministicRandomLogic")
+        self.load("CoreSchemaLogic")
+        self.load("OperationsPolicyCatalogLogic")
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/OperationsPolicyData.csv").open(encoding="utf-8-sig", newline="") as f:
+            rules = {row["ruleId"]: float(row["value"]) for row in csv.DictReader(f)}
+        self.lua.globals()._OperationsPolicyCatalogLogic.Rules = self.table(rules)
+        self.lua.globals()._OperationsPolicyCatalogLogic.EnsureLoaded(
+            self.lua.globals()._OperationsPolicyCatalogLogic)
+        self.lua.execute("""
+            guidSequence=0
+            _UtilLogic={ElapsedSeconds=0,NewGuid=function()
+                guidSequence=guidSequence+1
+                return string.format('00000000-0000-4000-8000-%012d',guidSequence)
+            end}
+        """)
 
     def table(self, value):
         if isinstance(value, dict):
@@ -226,7 +240,8 @@ class OptimizationTests(unittest.TestCase):
             h.load(name)
         h.lua.execute('''
             _AsyncSnapshotLogic=_MasterDataValueLogic
-            _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId="B"} end}
+            _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId="B"} end,
+                ChooseBossRetreatNode=function() return {nodeId="B"} end}
             _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function() return true end}
             _ManualExplorationPartyDomainLogic={ApplyForcedRoutExit=function() return {ok=true} end,
                 AfterPartyRelocated=function(_,run,party,node) party.nodeId=node end}
@@ -277,6 +292,7 @@ class OptimizationTests(unittest.TestCase):
 
     def test_personality_actual_selector_boundaries_and_detached_snapshot(self):
         h = Harness()
+        h.load("PersonalityTagLogic")
         h.load("PersonalityCatalogLogic", {"CopyValue", "GetDefinition", "GetWeightedDefinitionSnapshot"})
         h.load("PersonalityPolicyLogic", {"SelectTag"})
         h.lua.execute('''
@@ -318,6 +334,8 @@ class OptimizationTests(unittest.TestCase):
     def test_actual_auto_claim_rejects_incomplete_settlement(self):
         h = Harness()
         h.load("ExplorationSettlementApplicationLogic", {"ClaimAuto"})
+        h.load("ExplorationSettlementServiceLogic", {"ClaimAuto"})
+        h.load("PendingJobSupportLogic", {"SupportIsEphemeralAutoHeader"})
         h.lua.execute('''
             _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end}
             _PersistenceDomainRegistryLogic={}
@@ -329,14 +347,15 @@ class OptimizationTests(unittest.TestCase):
                 if name=="script.PendingJobComponent" then return pending end
                 return {}
             end}
-            local app=_ExplorationSettlementApplicationLogic
+            local app=_ExplorationSettlementServiceLogic
             app.ClaimAutoFinalizeResponse=function(_,owner,unit,domains,data,result) return result end
             app.ClaimAutoSettleClaimableJob=function() error("must not grant blocked or duplicate job") end
             app.ApplyAutoCharacterMeta=function() end
-            local blocked=app:ClaimAuto(owner,"S","J","ACTION")
+            local facade=_ExplorationSettlementApplicationLogic
+            local blocked=facade:ClaimAuto(owner,"S","J","ACTION")
             assert(not blocked.ok and blocked.code=="JOB_NOT_READY" and not blocked.mutated)
             job.result.status="COMPLETE"
-            local duplicate=app:ClaimAuto(owner,"S","J","ACTION")
+            local duplicate=facade:ClaimAuto(owner,"S","J","ACTION")
             assert(duplicate.ok and duplicate.duplicate and not duplicate.mutated)
         ''')
 
@@ -389,7 +408,7 @@ class OptimizationTests(unittest.TestCase):
         diag.ConfigureServer(diag, "APPEARANCE|SKILL")
         self.assertFalse(diag.ShouldLogClient(diag, "APPEARANCE"))
         self.assertFalse(diag.ShouldLogServer(diag, "GRAPH"))
-        diag.ChannelBudget = 2
+        diag.PolicyRules.DIAGNOSTIC_CHANNEL_BUDGET = 2
         self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
         self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
         self.assertFalse(diag.ShouldLogServer(diag, "SKILL"))
@@ -428,6 +447,7 @@ class OptimizationTests(unittest.TestCase):
 
     def test_envelope_decode_once_and_subscriber_isolation(self):
         h = self.h
+        h.load("UIPresentationBridgeSupportLogic")
         bus = h.load("UIPresentationEventBusLogic")
         raw = json.dumps({"ok": True, "payloadJson": "x" * 300000,
                           "requestContext": {"owner": "A"}, "clientActionId": "action-7"})
@@ -445,13 +465,14 @@ class OptimizationTests(unittest.TestCase):
         for _ in range(3):
             self.assertIsNone(bus.DecodePresentationEnvelope(bus, "REQUEST_RESULT", "Load", "broken", "REQUEST_RESULT"))
         self.assertEqual(h.decode_count, 4)
-        bus._T.snapshotJson = "cached snapshot"
-        bus._T.snapshotObject = h.table({"version": 1})
+        bridge = h.lua.globals()._UIPresentationBridgeSupportLogic
+        bridge._T.snapshotJson = "cached snapshot"
+        bridge._T.snapshotObject = h.table({"version": 1})
         bus.OnEndPlay(bus)
         self.assertFalse(bus.HasCachedRequest)
         self.assertEqual(bus.CachedRequestJson, "")
-        self.assertIsNone(bus._T.snapshotJson)
-        self.assertIsNone(bus._T.snapshotObject)
+        self.assertIsNone(bridge._T.snapshotJson)
+        self.assertIsNone(bridge._T.snapshotObject)
 
     def test_archive_codec_round_trip_and_byte_cache(self):
         h = self.h
@@ -714,7 +735,7 @@ class OptimizationTests(unittest.TestCase):
         self.assertFalse(runner.RunReadinessDiagnostics(runner).ok)
         self.assertEqual(h.lua.globals().fixtureCalls, 1)
 
-    def liveops(self):
+    def liveops(self, runtime=False):
         h = self.h
         catalog = h.load("LiveOpsCatalogLogic")
         datasets = {}
@@ -759,6 +780,22 @@ class OptimizationTests(unittest.TestCase):
                 return snapshot
             end
         """)
+        if runtime:
+            h.load("LiveOpsOverrideSupportLogic")
+            h.lua.execute("""
+                -- Storage fake serves the actual runtime writer, not the read-only catalog.
+                announcementRaw=_HttpService:JSONEncode(announcementState.data)
+                _LiveOpsOverrideSupportLogic.Load=function(_,policyKey,stateKey)
+                    local raw=stateKey=='announcements' and announcementRaw or nil
+                    local state=_LiveOpsCatalogLogic:LoadOverrideState(policyKey,stateKey)
+                    if state.ok then
+                        state.storageName=stateKey
+                        state.raw=raw or _HttpService:JSONEncode(state.data)
+                    end
+                    return state
+                end
+            """)
+            return h.load("LiveOpsRuntimeCatalogSupportLogic")
         return catalog
 
     def test_liveops_notifications_coalesce_and_reconcile_recovers_misses(self):
@@ -768,11 +805,12 @@ class OptimizationTests(unittest.TestCase):
         self.assertTrue(c.IsReady)
         self.assertEqual(h.lua.globals().reads, 2)
         timer = c.ReconcileTimerId
-        self.assertEqual(h.lua.globals().timers[timer].interval, 30)
+        self.assertEqual(h.lua.globals().timers[timer].interval,
+                         h.lua.globals()._OperationsPolicyCatalogLogic.Rules.CATALOG_RECONCILE_SECONDS)
         revision = c.Revision
         h.lua.globals().fire(timer)
         h.lua.globals().fire(timer)
-        self.assertEqual(h.lua.globals().reads, 6)  # Four steady-state reads per minute, formerly 24.
+        self.assertEqual(h.lua.globals().reads, 6)  # One read pair per authored reconcile interval.
         self.assertEqual(c.Revision, revision)
         h.lua.globals().eventState.data.revision = 1
         event = h.table({"PolicyKey": "LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "Revision": 1})
@@ -869,28 +907,24 @@ class OptimizationTests(unittest.TestCase):
         self.assertTrue(c.IsReady)
         self.assertEqual(c.Revision, revision + 2)
 
-    def test_liveops_operator_waits_for_apply_and_receives_failure_or_session_end(self):
+    def test_liveops_operator_durable_ack_survives_deferred_refresh(self):
         for outcome in ("applied", "storage_failure", "session_end"):
             with self.subTest(outcome=outcome):
                 self.h = Harness()
                 h = self.h
-                c = self.liveops()
+                c = self.liveops(runtime=True)
                 self.assertTrue(c.EnsureLoaded(c))
                 h.load("LiveOpsOverrideSupportLogic")
                 h.lua.execute("""
                     _SharedStoragePolicyCatalogLogic={WaitBeforeCasRetry=function() end}
-                    function _LiveOpsOverrideSupportLogic:Load(policyKey,stateKey)
-                        return {ok=true,storageName='announcements',
-                            raw=_HttpService:JSONEncode(announcementState.data),
-                            data=_MasterDataValueLogic:CopyValue(announcementState.data)}
-                    end
                     _SharedStorageLogic={CompareAndSwap=function(_,storageName,stateKey,old,new)
-                        assert(old==_HttpService:JSONEncode(announcementState.data))
+                        assert(old==announcementRaw)
+                        announcementRaw=new
                         announcementState={ok=true,data=_HttpService:JSONDecode(new)}
                         return {ok=true}
                     end}
-                    local read=_LiveOpsCatalogLogic.LoadOverrideState
-                    function _LiveOpsCatalogLogic:LoadOverrideState(policyKey,stateKey)
+                    local read=_LiveOpsOverrideSupportLogic.Load
+                    function _LiveOpsOverrideSupportLogic:Load(policyKey,stateKey)
                         if pauseAnnouncement and stateKey=='announcements' then
                             pauseAnnouncement=false
                             onRead=function() coroutine.yield('storage') end
@@ -898,13 +932,13 @@ class OptimizationTests(unittest.TestCase):
                         return read(self,policyKey,stateKey)
                     end
                     pauseAnnouncement=true
-                    backgroundTask=coroutine.create(function() _LiveOpsCatalogLogic:RefreshSharedOverrides(false) end)
+                    backgroundTask=coroutine.create(function() _LiveOpsRuntimeCatalogSupportLogic:Refresh(false) end)
                     assert(resumeTask(backgroundTask)=='storage')
                     operatorTask=coroutine.create(function()
-                        operatorResult=_LiveOpsCatalogLogic:UpsertAnnouncement('REVIEW',0,9999999999999,60,10,1,'new message')
+                        operatorResult=_LiveOpsRuntimeCatalogSupportLogic:UpsertAnnouncement('REVIEW',0,9999999999999,60,10,1,'new message')
                     end)
-                    assert(resumeTask(operatorTask)=='wait')
-                    assert(operatorResult==nil)
+                    resumeTask(operatorTask)
+                    assert(operatorResult.ok, 'durable ACK must remain successful')
                 """)
                 self.assertEqual(h.lua.globals().announcementState.data.revision, 1)  # Durable CAS already succeeded.
                 self.assertIsNone(c.Messages.REVIEW)
@@ -914,15 +948,21 @@ class OptimizationTests(unittest.TestCase):
                     h.lua.globals().announcementState = h.table({"ok": False, "code": "STORAGE_DOWN"})
                 elif outcome == "session_end":
                     c.OnEndPlay(c)
-                h.lua.execute("resumeTask(operatorTask)")
                 result = h.lua.globals().operatorResult
+                # Mutation cannot claim its revision was displayed while the old snapshot owns refresh.
+                self.assertTrue(result.refreshPending)
+                self.assertEqual(result.effectState, "COMMITTED")
                 if outcome == "applied":
+                    self.assertGreater(c.RefreshTimerId, 0)
+                    h.lua.globals().fire(c.RefreshTimerId)
                     self.assertTrue(result.ok)
                     self.assertEqual(c.AnnouncementStorageRevision, 1)
                     self.assertEqual(c.Messages.REVIEW.message, "new message")
                 else:
-                    self.assertFalse(result.ok)
-                    self.assertEqual(result.code, "STORAGE_DOWN" if outcome == "storage_failure" else "LOAD_SESSION_ENDED")
+                    if outcome == "storage_failure":
+                        h.lua.globals().fire(c.RefreshTimerId)
+                        self.assertEqual(c.LastErrorCode, "STORAGE_DOWN")
+                    self.assertTrue(result.ok)
                     self.assertIsNone(c.Messages.REVIEW)
 
     def test_liveops_broadcast_is_best_effort_and_follows_durable_mutation(self):
@@ -949,19 +989,27 @@ class OptimizationTests(unittest.TestCase):
         self.assertEqual(len(h.lua.globals().logs), 2)
         h.lua.globals().throwSend = False
         h.lua.globals().sendCode = 0
-        catalog = self.liveops()
+        catalog = self.liveops(runtime=True)
         h.lua.execute("""
             mutationOk=false
             _LiveOpsOverrideSupportLogic.Mutate=function() return {ok=mutationOk,revision=10} end
-            _LiveOpsCatalogLogic.Reload=function(self) self.LastErrorCode='RELOAD_FAILED'; return false end
+            _LiveOpsRuntimeCatalogSupportLogic.Reload=function(self) self.LastErrorCode='RELOAD_FAILED'; return false end
         """)
         before = len(h.lua.globals().sentEvents)
         catalog.MutateOverride(catalog, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", "x", h.table({}), False)
         self.assertEqual(len(h.lua.globals().sentEvents), before)
         h.lua.globals().mutationOk = True
         result = catalog.MutateOverride(catalog, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", "x", h.table({}), False)
-        self.assertEqual(result.code, "RELOAD_FAILED")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.effectState, "COMMITTED")
+        self.assertTrue(result.refreshPending)
+        self.assertEqual(result.refreshCode, "RELOAD_FAILED")
         self.assertEqual(len(h.lua.globals().sentEvents), before + 1)  # Durable change still reaches peers.
+        static = h.lua.globals()._LiveOpsCatalogLogic
+        self.assertEqual(static.MutateOverride(static, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME",
+                                              "announcements", "x", h.table({}), False).code,
+                         "CATALOG_READ_ONLY")
+        self.assertEqual(len(h.lua.globals().sentEvents), before + 1)
 
 
 if __name__ == "__main__":

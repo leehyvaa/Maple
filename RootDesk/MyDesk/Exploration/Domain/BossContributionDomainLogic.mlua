@@ -13,7 +13,10 @@ script BossContributionDomainLogic extends Logic
 		end
 		if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
 			and _SharedBossEncounterDomainLogic ~= nil then
-			_SharedBossEncounterDomainLogic:ForfeitParty(run, party.partyId)
+			local sharedForfeit = _SharedBossEncounterDomainLogic:TryForfeitParty(run, party.partyId)
+			if sharedForfeit.ok ~= true then
+				return { ok = false, code = sharedForfeit.code or "BOSS_CONTRIBUTION_FORFEIT_FAILED", forfeited = false }
+			end
 		end
 		local environment = run.environment
 		local session = environment ~= nil and environment.bossSession or nil

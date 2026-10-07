@@ -1,6 +1,20 @@
 'use strict';
 const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const {authorSkillStoneIcon} = require('./patch_skill_stone_icons.cjs');
+function alignMailAssetGrid(b) {
+  const U='MOD.Core.UITransformComponent',w='ScreenRoot/SafeArea/Window',page=w+'/PageHost/AssetPage';
+  const bar=b.getComponent(w+'/CategoryBar',U),host=b.getComponent(w+'/PageHost',U);
+  const origin=b.getComponent(page,U).anchoredPosition.y;
+  // Both category and asset header targets are 88px high; their bands retain 16px clearance.
+  const headerY=bar.anchoredPosition.y-44-16-44-host.anchoredPosition.y-origin;
+  for(const n of ['Search','TabALL','TabCURRENCY','TabITEM','TabSKILL','TabEQUIPMENT']){
+    const p=page+'/'+n,t=b.getComponent(p,U);b.patch(p,{pos:[t.anchoredPosition.x,headerY]});
+  }
+  const grid=b.getComponent(page+'/Grid',U),bottom=grid.anchoredPosition.y-grid.RectSize.y/2;
+  const top=headerY-44-16;
+  b.patch(page+'/Grid',{pos:[grid.anchoredPosition.x,(top+bottom)/2],rect_size:[grid.RectSize.x,top-bottom]});
+  return b;
+}
 function applyMailAssetGrid(b) {
   const host='ScreenRoot/SafeArea/Window/PageHost', page=host+'/AssetPage';
   b.panel(page,{pos:[0,0],rect_size:[1450,626],color:'#FFFFFF',alpha:1,enable:false});
@@ -22,7 +36,7 @@ function applyMailAssetGrid(b) {
   b.sprite(host+'/ActionPage/AssetIcon',{pos:[-615,214],rect_size:[88,88],image_ruid:'e4d8d71d4c9449c18a55ae1f0f275deb',
     sprite_type:0,color:'#FFFFFF',alpha:1,raycast:false,enable:false});
   authorSkillStoneIcon(b,host+'/ActionPage/AssetIcon');
-  return b;
+  return alignMailAssetGrid(b);
 }
-module.exports={applyMailAssetGrid};
+module.exports={applyMailAssetGrid,alignMailAssetGrid};
 if(require.main===module) applyMailAssetGrid(UIBuilder.read('ui/OperationsAdminUI.ui')).write('ui/OperationsAdminUI.ui');

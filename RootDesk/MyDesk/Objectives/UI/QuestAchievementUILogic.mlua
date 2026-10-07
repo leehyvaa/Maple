@@ -128,6 +128,10 @@ script QuestAchievementUILogic extends Logic
 			self:FilterRows(false)
 		end
 		if self.RequestSession ~= nil and self.RequestSession.recovering and self.PendingRequestId == "" then
+			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(self.RequestSession) then
+				self.StatusText.Text = self:Copy("retry")
+				return
+			end
 			if self.RefreshElapsed >= 2 then self:Refresh() end
 		elseif self.RefreshElapsed >= 30 then self:Refresh() end
 	end
@@ -498,12 +502,12 @@ script QuestAchievementUILogic extends Logic
 		if envelope == nil then return end
 		local expected = event.Action == "GetObjectives" and self.PendingRequestId or self.PendingClaimId
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		local responseId = payload ~= nil and payload.requestId or envelope.clientActionId
+		local responseId = type(payload) == "table" and payload.requestId or envelope.clientActionId
 		if expected == "" or responseId ~= expected then return end
 		if not _UIScreenRequestSessionLogic:Accept(self.RequestSession, event.Action, responseId) then return end
 		if event.Action == "GetObjectives" then
 			self.PendingRequestId = ""
-			if envelope.ok and payload ~= nil and payload.objectives ~= nil then
+			if envelope.ok and type(payload) == "table" and type(payload.objectives) == "table" then
 				local diff = self.PendingRewardDiff
 				self.PendingRewardDiff = nil
 				if diff ~= nil then
@@ -517,7 +521,10 @@ script QuestAchievementUILogic extends Logic
 				self.Rows = payload.objectives
 				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self.StatusText.Text = self:Copy("reset_hint")
-			else self.StatusText.Text = self:Copy("retry") end
+			else
+				self.RequestSession.recovering = true
+				self.StatusText.Text = self:Copy("retry")
+			end
 			self:FilterRows(false)
 		else
 			self.PendingClaimId = ""

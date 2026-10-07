@@ -28,6 +28,7 @@ class ShowcaseFeedback(unittest.TestCase):
             rules[r['stageSkillId']] = dict(parameters=json.loads(r['parametersJson']), family=r['familyId'],
                                            activationMode=r['activationMode'], iconRuid=r['iconRuid'])
         self.h.lua.globals().rules = self.h.lua.table_from(rules, recursive=True)
+        self.h.lua.globals().expected_skill_count = len(monsters) + len(uniques)
         self.h.lua.globals().cues = self.h.lua.table_from({r['cueKey']: dict(ruid=r['ruid'], volumeScale=float(r['volumeScale']),
                                                                            enabled=r['enabled']=='true') for r in cues}, recursive=True)
         self.h.lua.execute('''
@@ -101,14 +102,14 @@ class ShowcaseFeedback(unittest.TestCase):
             end
         """)
 
-    def test_all_201_profiles_and_audio_are_resolvable(self):
+    def test_all_current_catalog_profiles_and_audio_are_resolvable(self):
         self.runlua('''
             local count=0
             for id,_ in pairs(rules) do
                 selectSkill(id); assert(f:Ready()); assert(f.Tracks.CAST and f.Tracks.HIT)
                 f:Launch(actor); f:Update(2,actor); count=count+1
             end
-            assert(count==201)
+            assert(count==expected_skill_count,count)
         ''')
 
     def test_cast_and_damage_hit_use_authored_distinct_sounds(self):

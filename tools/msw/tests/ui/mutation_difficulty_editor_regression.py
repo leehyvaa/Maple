@@ -71,7 +71,7 @@ class MutationDifficultyEditorRegression(unittest.TestCase):
             _test_action_id=''
             _test_payload=nil
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
-            _ExpeditionDispatchBackgroundSupportLogic={RestoreDungeonSelectionBackground=function()end}
+            _ExpeditionDispatchBackgroundSupportLogic={RestoreDungeonSelectionBackground=function()end,RestoreDefaultBackground=function()end}
             _UIScreenStateLogic.Navigate=function()end
             _UtilLogic.NewGuid=function() return 'guid' end
             _GameRequestBridgeExplorationLogic={RequestSetMutationConfig=function(_,bridge,theme,raw,actionId)

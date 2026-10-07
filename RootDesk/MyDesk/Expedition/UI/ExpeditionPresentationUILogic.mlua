@@ -166,6 +166,12 @@ script ExpeditionPresentationUILogic extends Logic
 		c.OnNodeExit = function() view:OnNodeExit() end
 		c.PrepareReplayOwner = function(owner) view:PrepareReplayOwner(owner) end
 		c.BeginCombatReplay = function(replay) view:BeginCombatReplay(replay) end
+		-- Keep the port table stable when the composition root and view initialize in either order.
+		local recoveryPorts = self._T.manualRecoveryPorts or {}
+		self._T.manualRecoveryPorts = recoveryPorts
+		c.GetManualRecovery = function() return recoveryPorts.GetManualRecovery ~= nil and recoveryPorts.GetManualRecovery() or nil end
+		c.BeginManualRecovery = function(replay) recoveryPorts.BeginManualRecovery(replay) end
+		c.CompleteManualRecovery = function(payload) recoveryPorts.CompleteManualRecovery(payload) end
 		c.ApplyExpeditionRequestEnvelope = function(operation, envelope)
 			view:ApplyExpeditionRequestEnvelope(operation, envelope) end
 		c.ReleaseCombatPresentation = function(reason) view:ReleaseCombatPresentation(reason) end
@@ -182,6 +188,16 @@ script ExpeditionPresentationUILogic extends Logic
 		self:PopulateRegistryContext1(c)
 		self:PopulateRegistryContext2(c)
 		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterManualRecoveryPort(table ports)
+		-- Composition supplies only the recovery capabilities, never a peer screen owner.
+		local recoveryPorts = self._T.manualRecoveryPorts or {}
+		self._T.manualRecoveryPorts = recoveryPorts
+		recoveryPorts.GetManualRecovery = ports.GetManualRecovery
+		recoveryPorts.BeginManualRecovery = ports.BeginManualRecovery
+		recoveryPorts.CompleteManualRecovery = ports.CompleteManualRecovery
 	end
 
 	@ExecSpace("ClientOnly")
@@ -565,6 +581,15 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReleasePendingSettlementClaim(string runId)
+		-- Keeps the old request ID to reject late replies after a timed-out or dismissed wait.
+		if self.CurrentRunId ~= runId then return end
+		self.ClaimRequestPending = false
+		self.ClaimRequestRemaining = 0
+		self:SetUiState("CONTENT", "")
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent("default", event)
@@ -632,6 +657,8 @@ script ExpeditionPresentationUILogic extends Logic
 		c.OnHomeStart = function() return view:OnHomeStart() end
 		c.OnResultClaim = function() return view:OnResultClaim() end
 		c.OnSystemMenu = function() return view:OnSystemMenu() end
+		c.IsPendingSettlement = function(runId) return _RewardSummaryUILogic:IsPendingSettlement(runId) end
+		c.ShowSettlementFailure = function(runId, code) _RewardSummaryUILogic:ShowSettlementFailure(runId, code) end
 	end
 
 end

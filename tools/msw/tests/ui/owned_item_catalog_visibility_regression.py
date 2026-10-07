@@ -51,6 +51,8 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_owned_rows_keep_use_reasons_and_ignore_empty_retired_items(self):
         h = create_harness()
         h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={"AppendUnlistedOwnedSlots", "OwnedCount"})
+        h.load_class("PaidRandomConsumablePolicyLogic")
+        h.load_class("InventoryOperationCatalogLogic", only={"IsRetiredUnusedMaterial","CanonicalTimeAcceleratorId","CanonicalEngravingScrollId"})
         h.load_class("GrowthItemCatalogLogic", only={"Resolve"})
         h.load_class("SkillMasteryUILogic", only={"Confirm", "Close", "TotalSpend"})
         h.lua.execute("""
@@ -111,6 +113,7 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_new_material_and_consumable_round_trip_keeps_inventory_keys(self):
         h = create_harness()
         h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        h.load_class("PlayerInventorySupportLogic", only={"ValidatePayload","GetPayloadCompatibilityCode"})
         h.load_class("PlayerInventoryComponent", only={
             "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData", "ValidatePayload"})
         h.lua.execute("""
@@ -155,7 +158,7 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_late_mastery_use_response_does_not_cover_another_screen(self):
         h = create_harness()
         h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen"})
-        h.load_class("ExpeditionMaintenanceUILogic", only=set())
+        h.load_class("ExpeditionMaintenanceUILogic", only={"HandleChildSkillMutationResult"})
         h.load_class(
             "ExpeditionMaintenanceLifecycleSupportLogic",
             only={"SupportHandleCharacterActionResult"})
@@ -215,6 +218,7 @@ class OwnedItemVisibility(unittest.TestCase):
             "BuildGrowthItemView", "AppendUnlistedOwnedSlots", "AppendGrowthMaterialSlots",
             "AppendGrowthEngravingSlots", "DecorateGrowthSlots", "OwnedCount",
             "GetSkillRuleSnapshot", "FindOwnedSkillStone", "FindEngravingCandidate"})
+        h.load_class("SlicedButtonPresentationLogic", only={"NormalizeEntity"})
         h.load_class("ExpeditionMaintenancePresenterLogic", only={
             "ApplyGrowthItems", "ApplyGrowthItemDetailCard"})
         h.load_class("ExpeditionMaintenanceGridPresenterLogic", only={
@@ -248,7 +252,7 @@ class OwnedItemVisibility(unittest.TestCase):
             ImageType={Simple=0}
             Vector2=function(x,y)return{x=x,y=y}end
             local button = { Enable = true, Entity = { Enable = true, TextGUIRendererComponent = { Text = "use" },
-                SpriteGUIRendererComponent={Type=1},UITransformComponent={} } }
+                SpriteGUIRendererComponent={Type=0,ImageRUID={DataId='flat'}},UITransformComponent={} } }
             local detail={Enable=false,UITransformComponent={RectSize={x=400,y=650},anchoredPosition={x=530,y=0}}}
             local list={UITransformComponent={RectSize={x=1008,y=760},anchoredPosition={x=-265,y=-75}}}
             local iconBox,desc={UITransformComponent={}},{UITransformComponent={}}

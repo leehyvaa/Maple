@@ -47,6 +47,21 @@ script SharedBossEncounterDomainLogic extends Logic
 		return false
 	end
 
+	method table GetPendingTransitionFailure(table run)
+		-- An unfinished commit stops this authority call before repeated catch-up quanta can retry it.
+		local encounters = run ~= nil and run.environment ~= nil and run.environment.bossEncounters or nil
+		for _, encounter in pairs(encounters or {}) do
+			if encounter.state == "ENGAGED" then
+				if encounter.settlementPending == true then
+					return { ok = false, code = "SETTLEMENT_COMMIT_FAILED", bossInstanceId = encounter.bossInstanceId }
+				elseif encounter.roundEndPending ~= nil or encounter.participantDetachPending == true then
+					return { ok = false, code = "BOSS_DEFEAT_FAILED", bossInstanceId = encounter.bossInstanceId }
+				end
+			end
+		end
+		return nil
+	end
+
 	method boolean OwnsBoss(table run, string bossKind)
 		-- Reward authority belongs to the shared encounter once that boss has been created.
 		if not self:IsEnabled(run) then return false end
@@ -93,7 +108,14 @@ script SharedBossEncounterDomainLogic extends Logic
 		run.environment = run.environment or {}
 		run.environment.bossEncounters = run.environment.bossEncounters or {}
 		local encounter = run.environment.bossEncounters[bossInstanceId]
-		if encounter ~= nil then return encounter end
+		if encounter ~= nil then
+			-- A roaming boss keeps its lifetime HP and receipts when the next round starts elsewhere.
+			if encounter.state == "IDLE" and (encounter.bossKind == "HIDDEN" or encounter.bossKind == "DIMENSIONAL")
+				and actionContext.nodeId ~= nil and actionContext.nodeId ~= "" then
+				encounter.nodeId = actionContext.nodeId
+			end
+			return encounter
+		end
 		local bossKind = actionContext.bossKind or "MAIN"
 		local maxHp = math.max(1, actionContext.maxHp or actionContext.hp or 1)
 		local hp = actionContext.hp or maxHp
@@ -188,7 +210,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		if actor == nil or actor.movementFrozenByCombat ~= true then return end
 		local previous = actor.movementStateBeforeEngage or "ROAM"
 		if previous == "ENGAGED" then previous = "ROAM" end
-		actor.encounterState = previous
+		actor.encounterState = actor.defeated == true and "DEFEATED" or previous
 		actor.movementFrozenByCombat = false
 		log("DE-BOSS MOVE_UNFROZEN kind=" .. tostring(encounter.bossKind)
 			.. " gauge=" .. tostring(actor.actionGauge or 0))
@@ -362,15 +384,17 @@ script SharedBossEncounterDomainLogic extends Logic
 		return combatEncounter
 	end
 
-	method void EnsureRuntime(table run, table encounter, table party)
+	method table EnsureRuntime(table run, table encounter, table party)
 		-- Builds the shared battle on the first join and only appends units afterwards.
 		if encounter.runtime ~= nil then
-			self:AppendPartyUnits(encounter, party, encounter.runtime)
-			return
+			return self:AppendPartyUnits(encounter, party, encounter.runtime)
 		end
 		local snapshots = party.snapshots or {}
 		if _ExplorationPartyHpDomainLogic ~= nil then
 			local plan = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party, snapshots)
+			if plan == nil or plan.ok ~= true then
+				return { ok = false, code = plan ~= nil and plan.code or "SNAPSHOT_INVALID" }
+			end
 			if plan ~= nil and plan.ok == true and plan.snapshots ~= nil then
 				snapshots = plan.snapshots
 			end
@@ -381,10 +405,12 @@ script SharedBossEncounterDomainLogic extends Logic
 		if _HeadlessCombatLogic ~= nil and _HeadlessCombatLogic.InitializeBattleState ~= nil and #snapshots > 0 then
 			state = _HeadlessCombatLogic:InitializeBattleState(snapshots, combatEncounter, math.max(1, (run ~= nil and run.seed) or 1))
 			initialized = state ~= nil and state.invalid ~= true
+			if not initialized then return { ok = false, code = "SHARED_BOSS_RUNTIME_INVALID" } end
 		end
 		if not initialized then
 			state = self:MinimalRuntime(encounter, (run ~= nil and run.seed) or 1)
-			self:AppendPartyUnits(encounter, party, state)
+			local appended = self:AppendPartyUnits(encounter, party, state)
+			if appended.ok ~= true then return appended end
 		end
 		self:ApplySharedEntryHp(state.units, snapshots)
 		encounter.runtime = state
@@ -397,6 +423,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		if initialized and state.cues ~= nil and #state.cues == 0 then
 			_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
 		end
+		return { ok = true, code = "RUNTIME_READY" }
 	end
 
 	method void StampUnassignedParty(table encounter, table party)
@@ -435,19 +462,22 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 	end
 
-	method void AppendPartyUnits(table encounter, table party, table runtimeOverride)
+	method table AppendPartyUnits(table encounter, table party, table runtimeOverride)
 		-- Adds only the arriving expedition. Boss HP, RNG, and existing units stay.
 		local runtime = runtimeOverride or encounter.runtime
-		if runtime == nil then return end
+		if runtime == nil then return { ok = false, code = "SHARED_BOSS_RUNTIME_MISSING" } end
 		local info = encounter.participantsByParty[party.partyId]
-		if info == nil then return end
+		if info == nil then return { ok = false, code = "SHARED_BOSS_PARTICIPATION_MISSING" } end
 		-- A retry of this participation must not initialize or spawn its members twice.
 		for _, unit in ipairs(runtime.units or {}) do
-			if unit.participationId == info.participationId then return end
+			if unit.participationId == info.participationId then return { ok = true, code = "ALREADY_APPENDED" } end
 		end
 		local snapshots = party.snapshots or {}
 		if _ExplorationPartyHpDomainLogic ~= nil then
 			local plan = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party, snapshots)
+			if plan == nil or plan.ok ~= true then
+				return { ok = false, code = plan ~= nil and plan.code or "SNAPSHOT_INVALID" }
+			end
 			if plan ~= nil and plan.ok == true and plan.snapshots ~= nil then
 				snapshots = plan.snapshots
 			end
@@ -456,7 +486,8 @@ script SharedBossEncounterDomainLogic extends Logic
 		if _HeadlessCombatLogic ~= nil and _HeadlessCombatLogic.BuildUnits ~= nil and #snapshots > 0 then
 			built = _HeadlessCombatLogic:BuildUnits(snapshots, {
 				kind = "BOSS", bossCombatMode = "SHARED_BOSS", monsters = {}
-			}) or {}
+			})
+			if built == nil or #built == 0 then return { ok = false, code = "SHARED_BOSS_RUNTIME_INVALID" } end
 		end
 		if #built == 0 then
 			for index, snapshot in ipairs(snapshots) do
@@ -522,6 +553,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 		end
 		info.memberCount = memberIndex
+		return { ok = true, code = "APPENDED" }
 	end
 
 	method table TryJoinMany(table run, string bossInstanceId, table partyIds, table actionContext)
@@ -547,6 +579,55 @@ script SharedBossEncounterDomainLogic extends Logic
 	end
 
 	method table TryJoin(table run, string partyId, string bossInstanceId, table actionContext)
+		-- A rejected entry restores the complete run graph, including prior participants and replay cues.
+		local result = self:ExecuteTransition(run, { operation = "JOIN", partyId = partyId,
+			bossInstanceId = bossInstanceId, actionContext = actionContext })
+		if result.ok ~= true then
+			log_error("DE-BOSS JOIN_ROLLBACK party=" .. tostring(partyId) .. " code=" .. tostring(result.code))
+		end
+		return result
+	end
+
+	method table ExecuteTransition(table root, table command)
+		-- Executes a closed set of synchronous RAM transitions; commands and snapshots never leave this call.
+		local operation = command ~= nil and command.operation or ""
+		local failureCode = ""
+		if operation == "JOIN" then failureCode = "JOIN_COMMIT_FAILED"
+		elseif operation == "DETACH" or operation == "ROUND_END" then failureCode = "BOSS_DEFEAT_FAILED"
+		elseif operation == "SETTLE" then failureCode = "SETTLEMENT_COMMIT_FAILED"
+		elseif operation == "FORFEIT" then failureCode = "BOSS_CONTRIBUTION_FORFEIT_FAILED"
+		else return { ok = false, code = "SIMULATION_ERROR" } end
+		local snapshot = _MasterDataValueLogic:CaptureTableState(root)
+		local called, result = pcall(function()
+			if operation == "JOIN" then
+				return self:TryJoinBody(root, command.partyId, command.bossInstanceId, command.actionContext)
+			elseif operation == "DETACH" then
+				return self:DetachPartyBody(root, command.partyId, command.bossInstanceId, command.reason, command.forfeitLedger)
+			elseif operation == "ROUND_END" then
+				return self:EndRoundBody(root, command.encounterOrReason, command.reason)
+			elseif operation == "SETTLE" then
+				return self:FinalizeDefeatBody(root, command.encounter, command.defeatEventId)
+			end
+			return self:ForfeitPartyBody(root, command.partyId)
+		end)
+		local validResult = called and type(result) == "table" and type(result.ok) == "boolean"
+		if not validResult or result.ok ~= true then
+			_MasterDataValueLogic:RestoreTableState(snapshot)
+		end
+		if not called then
+			log_error("DE-BOSS TRANSITION_EXCEPTION op=" .. operation .. " error=" .. tostring(result))
+		elseif not validResult then
+			log_error("DE-BOSS TRANSITION_RESULT_INVALID op=" .. operation)
+		end
+		if not validResult then
+			local failure = { ok = false, code = failureCode }
+			if operation == "JOIN" then failure.joined = false end
+			return failure
+		end
+		return result
+	end
+
+	method table TryJoinBody(table run, string partyId, string bossInstanceId, table actionContext)
 		-- One entrance for main, hidden, and dimensional bosses.
 		actionContext = actionContext or {}
 		if not self:IsEnabled(run) then return { ok = false, code = "MODE_DISABLED", joined = false } end
@@ -562,6 +643,9 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 		end
 		local encounter = self:EnsureEncounter(run, bossInstanceId, actionContext)
+		if encounter.roundEndPending ~= nil or encounter.participantDetachPending == true then
+			return { ok = false, code = "BOSS_TRANSITION_PENDING", joined = false }
+		end
 		if encounter.state == "DEFEATED" or encounter.state == "EXPIRED" or (encounter.hp or 0) <= 0 then
 			return { ok = true, code = "BOSS_NOT_JOINABLE", joined = false }
 		end
@@ -635,11 +719,13 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		party.bossEngaged = true
 		party.bossBattleParticipationId = participationId
-		self:EnsureRuntime(run, encounter, party)
-		if actionContext.failCommit == true or encounter.runtime == nil or encounter.bossUnit == nil then
+		local runtimeResult = self:EnsureRuntime(run, encounter, party)
+		if (runtimeResult ~= nil and runtimeResult.ok ~= true) or actionContext.failCommit == true
+			or encounter.runtime == nil or encounter.bossUnit == nil then
 			self:RollbackJoin(run, encounter, party, partyId, slotId, participationId, beforeJoin, row)
 			log_error("DE-BOSS JOIN_COMMIT_FAILED party=" .. partyId)
-			return { ok = false, code = "JOIN_COMMIT_FAILED", joined = false }
+			return { ok = false, code = runtimeResult ~= nil and runtimeResult.ok ~= true
+				and runtimeResult.code or "JOIN_COMMIT_FAILED", joined = false }
 		end
 		self:FreezeMovement(run, encounter)
 		self:ProjectHp(run, encounter)
@@ -944,7 +1030,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			combatId=encounter.combatSerial or 0,roundSerial=encounter.combatSerial or 0,
 			bossInstanceId=encounter.bossInstanceId,playerPartyId=playerPartyId,
 			stepSeconds=_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")/1000,cues=cues,currentTick=tick,
-			bossHp=encounter.hp,bossMaxHp=encounter.maxHp,terminal=encounter.runtime.terminal == true}
+			bossHp=encounter.hp,bossMaxHp=encounter.maxHp,terminal=not preparation and encounter.state ~= "ENGAGED"}
 	end
 
 	method table BuildPreparationReplay(table run, table party, table snapshots)
@@ -977,28 +1063,45 @@ script SharedBossEncounterDomainLogic extends Logic
 		-- The server owns this cursor. Playback rate and local preparation cannot move it.
 		if party == nil or party.sharedBossReplayInstanceId == nil or party.sharedBossReplayReady ~= true then return nil end
 		local encounter = self:GetEncounter(run,party.sharedBossReplayInstanceId)
-		if encounter == nil or encounter.runtime == nil or party.sharedBossReplayCombatId ~= encounter.combatSerial then return nil end
+		if encounter == nil or encounter.runtime == nil then return nil end
 		local source = encounter.runtime.cues or {}
+		local replayCombatId = party.sharedBossReplayCombatId
+		local sourceCount = #source
+		if replayCombatId ~= encounter.combatSerial then
+			-- NPCs can start the next round in the same authority step as our defeat. Deliver only
+			-- the retained END of our completed round, never the new cohort's cues or victory.
+			if party.bossEngaged == true then return nil end
+			sourceCount = 0
+			for index, cue in ipairs(source) do
+				if cue.type == "END" and cue.combatSerial == replayCombatId then sourceCount = index break end
+			end
+			if sourceCount == 0 then return nil end
+		end
 		local cursor = party.sharedBossReplayCursor or 0
-		local terminal = encounter.runtime.terminal == true or encounter.state ~= "ENGAGED" or party.bossEngaged ~= true
-		if #source <= cursor and not terminal then return nil end
+		-- Runtime END precedes reward/defeat commits. Only committed encounter/party state releases the outro.
+		local terminal = encounter.state ~= "ENGAGED" or party.bossEngaged ~= true
+		if sourceCount <= cursor and not terminal then return nil end
 		local cues = {}
-		for index = cursor+1,#source do
+		local deliveredCursor = cursor
+		for index = cursor+1,sourceCount do
+			if source[index].type == "END" and not terminal then break end
 			local cue = _MasterDataValueLogic:CopyValue(source[index])
 			cue.sequence = index
 			if cue.type == "SPAWN" then cue.isLocalParty = cue.partyId == party.partyId end
 			table.insert(cues,cue)
+			deliveredCursor = index
 		end
+		if #cues == 0 and not terminal then return nil end
 		if terminal then
 			local hasEnd = false
 			for _,cue in ipairs(cues) do if cue.type == "END" then hasEnd = true end end
 			if not hasEnd then table.insert(cues,{type="END",tick=encounter.runtime.currentTick or 0,
-				winner=encounter.hp <= 0 and "PARTY" or "MONSTER",sequence=#source+1}) end
+				winner=encounter.hp <= 0 and "PARTY" or "MONSTER",sequence=sourceCount+1}) end
 			party.sharedBossReplayInstanceId = nil
 		end
-		party.sharedBossReplayCursor = #source
-		local chunk = {combatId=encounter.combatSerial,bossInstanceId=encounter.bossInstanceId,cues=cues,terminal=terminal}
-		if terminal and encounter.settlementReceipt ~= nil then
+		party.sharedBossReplayCursor = deliveredCursor
+		local chunk = {combatId=replayCombatId,bossInstanceId=encounter.bossInstanceId,cues=cues,terminal=terminal}
+		if terminal and replayCombatId == encounter.combatSerial and encounter.settlementReceipt ~= nil then
 			chunk.victory = self:BuildVictoryPresentation(run, encounter, party.partyId)
 		end
 		return chunk
@@ -1125,6 +1228,16 @@ script SharedBossEncounterDomainLogic extends Logic
 	end
 
 	method table DetachParty(table run, string partyId, string bossInstanceId, string reason, boolean forfeitLedger)
+		-- Every failed departure retains the same HP, units, slots, ledger and receipt for retry.
+		local result = self:ExecuteTransition(run, { operation = "DETACH", partyId = partyId,
+			bossInstanceId = bossInstanceId, reason = reason, forfeitLedger = forfeitLedger })
+		if result.ok ~= true then
+			log_error("DE-BOSS DETACH_ROLLBACK party=" .. partyId .. " code=" .. tostring(result.code))
+		end
+		return result
+	end
+
+	method table DetachPartyBody(table run, string partyId, string bossInstanceId, string reason, boolean forfeitLedger)
 		-- Removes one expedition from the fight. The boss and the other slots stay.
 		local encounter = self:GetEncounter(run, bossInstanceId)
 		if encounter == nil then return { ok = false, code = "ENCOUNTER_MISSING" } end
@@ -1166,12 +1279,16 @@ script SharedBossEncounterDomainLogic extends Logic
 					or (encounter.bossKind == "DIMENSIONAL" and "DIMENSIONAL_BOSS" or "BOSS")
 				local defeatCause = defeatKind == "BOSS" and "BOSS_FAILURE"
 					or (defeatKind == "HIDDEN_BOSS" and "HIDDEN_BOSS_FAILURE" or "DIMENSIONAL_BOSS_FAILURE")
+				local defeat = nil
 				if _AutoExplorationPartyIdentityLogic ~= nil and _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
-					_ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
+					defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
 						run, party, bKey, defeatKind, defeatCause, { schemaVersion = 1, applied = false })
 				else
-					_ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+					defeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
 						run, party, bKey, defeatKind, defeatCause, { schemaVersion = 1, applied = false })
+				end
+				if defeat == nil or defeat.ok ~= true then
+					return { ok = false, code = defeat ~= nil and defeat.code or "BOSS_DEFEAT_FAILED" }
 				end
 			end
 		end
@@ -1180,14 +1297,33 @@ script SharedBossEncounterDomainLogic extends Logic
 			encounter.contributionLedger[partyId].disqualified = true
 		end
 		if self:CountActive(encounter) == 0 and encounter.state == "ENGAGED" then
-			self:EndRound(run, encounter, "NO_PARTICIPANTS")
+			local ended = self:EndRound(run, encounter, "NO_PARTICIPANTS")
+			if ended.ok ~= true then return ended end
 		end
 		log("DE-BOSS DETACH party=" .. partyId .. " reason=" .. tostring(reason)
 			.. " slots=" .. tostring(self:CountActive(encounter)))
 		return { ok = true, code = "DETACHED", activeCount = self:CountActive(encounter) }
 	end
 
-	method void EndRound(table runOrEncounter, table encounterOrReason, string reason)
+	method table EndRound(table runOrEncounter, table encounterOrReason, string reason)
+		-- Publish all participant losses together; a failed terminal round remains retryable.
+		local run = type(encounterOrReason) == "table" and runOrEncounter or nil
+		local encounter = run ~= nil and encounterOrReason or runOrEncounter
+		local roundReason = run ~= nil and reason or encounterOrReason
+		if encounter == nil then return { ok = true, code = "ROUND_MISSING" } end
+		local result = self:ExecuteTransition(run or encounter, { operation = "ROUND_END",
+			encounterOrReason = encounterOrReason, reason = reason })
+		if result.ok ~= true then
+			encounter.roundEndPending = roundReason
+			log_error("DE-BOSS ROUND_ROLLBACK id=" .. tostring(encounter.bossInstanceId)
+				.. " code=" .. tostring(result.code))
+		else
+			encounter.roundEndPending = nil
+		end
+		return result
+	end
+
+	method table EndRoundBody(table runOrEncounter, table encounterOrReason, string reason)
 		-- Closes a combat round without healing the boss or clearing the lifetime ledger.
 		local run = runOrEncounter
 		local encounter = encounterOrReason
@@ -1196,11 +1332,11 @@ script SharedBossEncounterDomainLogic extends Logic
 			reason = encounterOrReason
 			run = nil
 		end
-		if encounter == nil then return end
+		if encounter == nil then return { ok = true, code = "ROUND_MISSING" } end
 		local hpResult = self:CommitActiveParticipantHp(run, encounter)
 		if hpResult.ok ~= true then
 			log_error("DE-BOSS ROUND_HP_COMMIT_FAILED code=" .. tostring(hpResult.code))
-			return
+			return hpResult
 		end
 		if reason == "TIME_LIMIT" and run ~= nil then
 			-- Resolve losses in stable party order so each retreat sees earlier occupied destinations.
@@ -1216,13 +1352,13 @@ script SharedBossEncounterDomainLogic extends Logic
 						.. ":" .. tostring(encounter.combatSerial or 1) .. ":" .. partyId
 					local built = _ExplorationCombatDefeatDomainLogic:BuildRegularCombatDefeatPlan(
 						run, party, key, defeatKind, defeatCause, { schemaVersion = 1, applied = false })
-					if not built.ok then log_error("DE-BOSS ROUND_DEFEAT_PLAN_FAILED code=" .. tostring(built.code)) return end
+					if not built.ok then log_error("DE-BOSS ROUND_DEFEAT_PLAN_FAILED code=" .. tostring(built.code)) return built end
 					-- Exit-forfeit may detach participants; prevent a second HP commit or nested round close.
 					info.active = false
 					local committed = _ExplorationCombatDefeatDomainLogic:CommitRegularCombatDefeatPlan(run, party, built)
 					if not committed.ok then
 						info.active = true
-						log_error("DE-BOSS ROUND_DEFEAT_COMMIT_FAILED code=" .. tostring(committed.code)) return
+						log_error("DE-BOSS ROUND_DEFEAT_COMMIT_FAILED code=" .. tostring(committed.code)) return committed
 					end
 					info.state = reason
 					party.bossEngaged = false
@@ -1276,12 +1412,26 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		log("DE-BOSS ROUND_END id=" .. tostring(encounter.bossInstanceId) .. " reason=" .. tostring(reason)
 			.. " hp=" .. tostring(encounter.hp))
+		return { ok = true, code = "ROUND_ENDED" }
 	end
 
 	method void ForfeitParty(table run, string partyId)
 		-- Dungeon exit removes reward rights. Combat retreat alone does not.
+		local result = self:TryForfeitParty(run, partyId)
+		if result.ok ~= true then
+			log_error("DE-BOSS FORFEIT_ROLLBACK party=" .. tostring(partyId) .. " code=" .. tostring(result.code))
+		end
+	end
+
+	method table TryForfeitParty(table run, string partyId)
+		-- Propagates exit failures while retaining the legacy void entry point for existing callers.
+		return self:ExecuteTransition(run, { operation = "FORFEIT", partyId = partyId })
+	end
+
+	method table ForfeitPartyBody(table run, string partyId)
+		-- Forfeits every ledger and detaches the participant as one synchronous RAM transition.
 		local encounters = run ~= nil and run.environment ~= nil and run.environment.bossEncounters or nil
-		if encounters == nil then return end
+		if encounters == nil then return { ok = true, code = "NO_ENCOUNTERS" } end
 		for _, encounter in pairs(encounters) do
 			if encounter.state ~= "DEFEATED" and encounter.contributionLedger[partyId] ~= nil then
 				encounter.contributionLedger[partyId].exited = true
@@ -1289,9 +1439,11 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 			local info = encounter.participantsByParty[partyId]
 			if info ~= nil and info.active == true then
-				self:DetachParty(run, partyId, encounter.bossInstanceId, "DUNGEON_EXIT", true)
+				local detached = self:DetachParty(run, partyId, encounter.bossInstanceId, "DUNGEON_EXIT", true)
+				if detached.ok ~= true then return detached end
 			end
 		end
+		return { ok = true, code = "OK" }
 	end
 
 	method table ScoreLedger(table encounter)
@@ -1450,15 +1602,27 @@ script SharedBossEncounterDomainLogic extends Logic
 		if not isDefeated and run.sharedBossFailSettlement ~= true then
 			return { ok = false, code = "BOSS_ALIVE" }
 		end
-		-- Combat is finished, but cargo settlement may need another authority step.
-		if isDefeated then encounter.settlementPending = true end
+		local result = self:ExecuteTransition(run, { operation = "SETTLE", encounter = encounter,
+			defeatEventId = defeatEventId })
+		-- Retry policy belongs outside rollback so it survives restoration without publishing a receipt.
+		if result.ok ~= true then
+			if isDefeated then encounter.settlementPending = true end
+			if result.code == "SETTLEMENT_COMMIT_FAILED" then run.sharedBossFailSettlement = nil end
+			log_error("DE-BOSS SETTLEMENT_ROLLBACK id=" .. tostring(bossInstanceId) .. " code=" .. tostring(result.code))
+		end
+		return result
+	end
+
+	method table FinalizeDefeatBody(table run, table encounter, string defeatEventId)
+		-- Commits HP, cargo, receipt and movement together inside the common RAM boundary.
+		local bossInstanceId = encounter.bossInstanceId
 		local hpResult = self:CommitActiveParticipantHp(run, encounter)
 		if hpResult.ok ~= true then return hpResult end
 		local priorSnapshot = nil
 		if _MasterDataValueLogic ~= nil then
-			priorSnapshot = _MasterDataValueLogic:CopyValue({ parties = run.parties, environment = run.environment, encounter = encounter })
+			priorSnapshot = _MasterDataValueLogic:CopyValue({ parties = run.parties })
 		elseif _AsyncSnapshotLogic ~= nil then
-			priorSnapshot = _AsyncSnapshotLogic:CopyValue({ parties = run.parties, environment = run.environment, encounter = encounter })
+			priorSnapshot = _AsyncSnapshotLogic:CopyValue({ parties = run.parties })
 		end
 
 		encounter.hp = 0
@@ -1638,19 +1802,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 
 		if run.sharedBossFailSettlement == true or materializeFailed then
-			run.sharedBossFailSettlement = nil
-			if priorSnapshot ~= nil then
-				run.parties = priorSnapshot.parties
-				run.environment = priorSnapshot.environment
-				local savedEncounter = priorSnapshot.encounter
-				for k, _ in pairs(encounter) do
-					if savedEncounter[k] == nil then encounter[k] = nil end
-				end
-				for k, v in pairs(savedEncounter) do encounter[k] = v end
-				if run.environment ~= nil and run.environment.bossEncounters ~= nil and encounter.bossInstanceId ~= nil then
-					run.environment.bossEncounters[encounter.bossInstanceId] = encounter
-				end
-			end
+			-- The common boundary restores the same objects before the caller applies retry policy.
 			log_error("DE-BOSS SETTLEMENT_COMMIT_FAILED id=" .. tostring(bossInstanceId))
 			return { ok = false, code = "SETTLEMENT_COMMIT_FAILED" }
 		end
@@ -1685,24 +1837,33 @@ script SharedBossEncounterDomainLogic extends Logic
 		local encounters = run.environment ~= nil and run.environment.bossEncounters or nil
 		if encounters == nil or _HeadlessCombatLogic == nil then return end
 		for _, encounter in pairs(encounters) do
-			if encounter.state == "ENGAGED" and encounter.settlementPending == true then
+			if encounter.state == "ENGAGED" and encounter.roundEndPending ~= nil then
+				-- A failed timeout commit retries without advancing a terminal runtime or its RNG.
+				self:EndRound(run, encounter, encounter.roundEndPending)
+			elseif encounter.state == "ENGAGED" and encounter.settlementPending == true then
 				-- Retry the same kill without advancing RNG, damage, projectiles or replay cues.
 				self:FinalizeDefeat(run, encounter.bossInstanceId, "defeat:" .. encounter.bossInstanceId)
-			elseif encounter.state == "ENGAGED" and encounter.runtime ~= nil and encounter.runtime.terminal ~= true then
+			elseif encounter.state == "ENGAGED" and encounter.runtime ~= nil then
 				self:BindRuntime(encounter)
-				local target = (encounter.runtime.currentTick or 0) + math.max(1, steps)
 				local limit = encounter.limitTick or encounter.runtime.maxTicks or self:GetTuning().maxTicks
-				if target > limit then target = limit end
-				if _SharedBossCombatPolicyLogic ~= nil then
-					_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
-				end
-				_HeadlessCombatLogic:AdvanceBattleTo(encounter.runtime, target)
-				if _SharedBossCombatPolicyLogic ~= nil then
-					_SharedBossCombatPolicyLogic:PopCombatContext()
+				if encounter.runtime.terminal ~= true and encounter.participantDetachPending ~= true then
+					local target = (encounter.runtime.currentTick or 0) + math.max(1, steps)
+					if target > limit then target = limit end
+					if _SharedBossCombatPolicyLogic ~= nil then
+						_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
+					end
+					_HeadlessCombatLogic:AdvanceBattleTo(encounter.runtime, target)
+					if _SharedBossCombatPolicyLogic ~= nil then
+						_SharedBossCombatPolicyLogic:PopCombatContext()
+					end
 				end
 				self:ProjectHp(run, encounter)
-				self:SweepDeadParties(run, encounter)
-				if (encounter.hp or 0) <= 0 or (encounter.bossUnit ~= nil and (encounter.bossUnit.hp or 0) <= 0) then
+				local swept = self:SweepDeadParties(run, encounter)
+				encounter.participantDetachPending = swept.ok ~= true and true or nil
+				if swept.ok ~= true then
+					log_error("DE-BOSS DEFEAT_RETRY_PENDING id=" .. tostring(encounter.bossInstanceId)
+						.. " code=" .. tostring(swept.code))
+				elseif (encounter.hp or 0) <= 0 or (encounter.bossUnit ~= nil and (encounter.bossUnit.hp or 0) <= 0) then
 					self:FinalizeDefeat(run, encounter.bossInstanceId, "defeat:" .. encounter.bossInstanceId)
 				elseif encounter.state == "ENGAGED" and (encounter.runtime.currentTick or 0) >= limit then
 					self:EndRound(run, encounter, "TIME_LIMIT")
@@ -1713,10 +1874,24 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 	end
 
-	method void SweepDeadParties(table run, table encounter)
+	method table SweepDeadParties(table run, table encounter)
 		-- A wiped expedition leaves the slot. The other expeditions keep fighting.
-		if encounter.runtime == nil then return end
-		for partyId, info in pairs(encounter.participantsByParty) do
+		if encounter.runtime == nil then return { ok = true, code = "NO_RUNTIME" } end
+		-- Retreat destinations are occupied by earlier losses, so hash traversal cannot choose the order.
+		local ordered, seen, remaining = {}, {}, {}
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			if encounter.participantsByParty[partyId] ~= nil and not seen[partyId] then
+				table.insert(ordered, partyId)
+				seen[partyId] = true
+			end
+		end
+		for partyId in pairs(encounter.participantsByParty) do
+			if not seen[partyId] then table.insert(remaining, partyId) end
+		end
+		table.sort(remaining)
+		for _, partyId in ipairs(remaining) do table.insert(ordered, partyId) end
+		for _, partyId in ipairs(ordered) do
+			local info = encounter.participantsByParty[partyId]
 			if info.active == true then
 				local alive = false
 				local seen = false
@@ -1727,10 +1902,12 @@ script SharedBossEncounterDomainLogic extends Logic
 					end
 				end
 				if seen and not alive then
-					self:DetachParty(run, partyId, encounter.bossInstanceId, "DEFEATED", false)
+					local detached = self:DetachParty(run, partyId, encounter.bossInstanceId, "DEFEATED", false)
+					if detached.ok ~= true then return detached end
 				end
 			end
 		end
+		return { ok = true, code = "OK" }
 	end
 
 	method table BuildRuntimeCheckpoint(table runtime)
@@ -1779,6 +1956,8 @@ script SharedBossEncounterDomainLogic extends Logic
 			monsterId = encounter.monsterId,
 			combatSerial = encounter.combatSerial or 0,
 			state = encounter.state,
+			roundEndPending = encounter.roundEndPending,
+			participantDetachPending = encounter.participantDetachPending,
 			hp = encounter.hp,
 			maxHp = encounter.maxHp,
 			bossUnitId = bossUnitId,

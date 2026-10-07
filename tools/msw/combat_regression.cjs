@@ -237,7 +237,11 @@ if (executionBackend === "host" && !process.argv.includes("--runtime-log")) {
     logText = execFileSync(process.env.MSW_PYTHON || "python",
       ["-X", "utf8", path.join(root, "tools/msw/tests/exploration/combat_fixture_host_runner.py")],
       { cwd: root, encoding: "utf8", timeout: 180000, maxBuffer: 8 * 1024 * 1024 });
-  } catch (error) { failures.push("HOST_COMBAT_EXECUTION_FAILED"); }
+  } catch (error) {
+    failures.push("HOST_COMBAT_EXECUTION_FAILED");
+    // Keep emitted contracts available even when the child assertion rejects the fixture.
+    if (error.stdout) logText = String(error.stdout);
+  }
 } else if (!fs.existsSync(runtimeLogPath)) failures.push("RUNTIME_LOG_MISSING");
 else logText = read(runtimeLogPath);
 if (logText !== null) {

@@ -484,10 +484,25 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanCooperateWithParty(table run, table party, table other)
+		-- An expired/declined pair cannot form another alliance in this dungeon run.
+		local low = party.partyId < other.partyId and party.partyId or other.partyId
+		local high = party.partyId < other.partyId and other.partyId or party.partyId
+		local prior = run.alliances ~= nil and run.alliances["A:" .. low .. ":" .. high] or nil
+		return prior == nil or prior.state == "ACTIVE"
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportSelectEncounterActionFromScores(table run, table party, table other, table scoreContext)
 		local scores = scoreContext.scores
 		local retreatAvailable = scoreContext.situation ~= nil
 			and scoreContext.situation.retreatNeighborAvailable == true
+		local pending = party.pendingEncounter
+		if pending ~= nil and pending.kind == "SQUAD" and pending.otherPartyId == other.partyId
+			and pending.retreatAvailable ~= true then
+			-- The shared manual command also requires the already-published choice to allow retreat.
+			retreatAvailable = false
+		end
 		if retreatAvailable and party.lastCombatDefeat ~= nil and self:IsDefeatRecoveryRequired(run, party) then
 			log("DE-AI DEFEAT_RECOVERY_RETREAT party=" .. tostring(party.partyId))
 			return { action = "RETREAT", scores = scores, eligibleActions = { "RETREAT" },
@@ -495,9 +510,11 @@ script RivalEncounterPolicyLogic extends Logic
 				powerRatio = scoreContext.powerRatio, reason = "DEFEAT_RECOVERY" }
 		end
 		local eligible = {}
+		local cooperationAvailable = self:CanCooperateWithParty(run, party, other)
 		local encounterActions = _AutoExplorationPolicyCatalogLogic:GetEncounterActions()
 		for _, action in ipairs(encounterActions) do
-			if action ~= "RETREAT" or retreatAvailable then
+			if (action ~= "RETREAT" or retreatAvailable)
+				and (action ~= "COOPERATE" or cooperationAvailable) then
 				table.insert(eligible, action)
 			end
 		end

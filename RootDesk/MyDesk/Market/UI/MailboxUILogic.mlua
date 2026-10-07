@@ -285,7 +285,7 @@ script MailboxUILogic extends Logic
 		self._T.mailSerial = (self._T.mailSerial or 0) + 1
 		self._T.mailRequests = self._T.mailRequests or {}
 		self._T.mailRequests[operation] = { requestId = requestId, visit = self._T.mailVisit or 0,
-			source = self.CurrentSource, serial = self._T.mailSerial }
+			source = self.CurrentSource, serial = self._T.mailSerial, elapsed = 0 }
 		self:Render()
 	end
 
@@ -506,6 +506,33 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Lost action replies reconcile once by reading; repeated failures stop until a tab/reopen retry.
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		local expired = false
+		for operation, pending in pairs(self._T.mailRequests or {}) do
+			if pending.visit == (self._T.mailVisit or 0) and pending.source == self.CurrentSource then
+				pending.elapsed = (pending.elapsed or 0) + math.max(0, delta)
+				if pending.elapsed >= _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then
+					self._T.mailRequests[operation] = nil
+					expired = true
+				end
+			end
+		end
+		if not expired then return end
+		self.PendingRequestId = ""
+		self._T.mailListReady = false
+		self:Render()
+		if self._T.mailRecoveryAttempted ~= true then
+			self._T.mailRecoveryAttempted = true
+			self:Refresh()
+		else
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. "REQUEST_TIMEOUT"
+		end
+		log_warning("DE-MAILBOX REQUEST_TIMEOUT recovery=read-only")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SelectMail(integer index)
 		-- Updates client presentation state for select mail.
 		if self.Mails[index] == nil then
@@ -648,6 +675,7 @@ script MailboxUILogic extends Logic
 			self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
 		end
 		self._T.mailListReady = true
+		self._T.mailRecoveryAttempted = false
 		self.SelectedIndex = 0
 		for index, mail in ipairs(self.Mails) do if mail.mailId == selectedId then self.SelectedIndex = index; break end end
 		-- An empty list already shows its own centred notice, so the status line stays quiet.
@@ -686,6 +714,7 @@ script MailboxUILogic extends Logic
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		self._T.mailVisit = (self._T.mailVisit or 0) + 1
 		self._T.mailRequests = {}
+		self._T.mailRecoveryAttempted = false
 		self.PendingRequestId = ""
 		self._T.mailListReady = false
 		self.Mails = {}

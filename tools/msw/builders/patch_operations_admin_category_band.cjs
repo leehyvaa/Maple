@@ -48,6 +48,7 @@ function applyOperationsAdminCategoryBand(b) {
   layout(b, W + "/CloseButton", { pos: [640, 452] });
   layout(b, W + "/OpsEnv", { pos: [-130, 452] });
   layout(b, W + "/OpsActor", { pos: [215, 452] });
+  require('./patch_operator_mail_asset_grid.cjs').alignMailAssetGrid(b);
   return b;
 }
 

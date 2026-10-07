@@ -8,6 +8,9 @@ not the complete cast/flight/character snapshot producers or RunBattle loop.
 import csv
 import json
 import unittest
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import monster_skill_v2_effect_regression as v2_support
 
@@ -25,7 +28,7 @@ class ProjectileReflectionFirstStrike(unittest.TestCase):
         with (catalogs / 'MonsterSkillData.csv').open(encoding='utf-8-sig', newline='') as handle:
             row = next(row for row in csv.DictReader(handle)
                        if row['skillId'] == 'skill_monster_mon_forest_jr_balrog_elite')
-        self.assertEqual(row['acquisitionEnabled'], 'true')
+        self.assertEqual(row['acquisitionEnabled'], 'false')
         operations = json.loads(row['parametersJson'])['v2']['ops']
         arm = next(op for op in operations if op['op'] == 'ARM'
                    and op['kind'] == 'PROJECTILE_REFLECT')

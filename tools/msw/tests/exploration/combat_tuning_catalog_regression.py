@@ -21,7 +21,7 @@ EXPECTED = {
     'PLACEMENT_CHASE_SPEED_BP': 11500,
     'MANA_NATURAL_RECOVERY_GAIN_MILLI': 300, 'PHYSICAL_DODGE_CAP_BP': 3500,
     'ATTACK_SPEED_MIN_RATE_BP': 1000, 'PROJECTILE_SPEED_MIN_RATE_BP': 1000,
-    'DEFAULT_COOLDOWN_ALLY_TARGETS': 3, 'MOVEMENT_RANGE_BONUS_MAX_MILLI': 500,
+    'DEFAULT_COOLDOWN_ALLY_TARGETS': 3, 'MOVEMENT_RANGE_BONUS_MAX_MILLI': 0,
     'MOVEMENT_RANGE_BONUS_PER_CELL_BP': 1000, 'EQUIPMENT_OPTIMIZATION_BONUS_BP': 1000,
     'EQUIPMENT_OPTIMIZATION_MAX_HP_BP': 1000,
 }
@@ -56,6 +56,27 @@ class CombatTuningCatalogRegression(unittest.TestCase):
             with self.subTest(missing=key):
                 self.assertFalse(validate([r for r in rows if r['ruleId'] != key]))
         self.assertFalse(validate([dict(r, integerValue='-1') if r['ruleId'] == 'MANA_MAX_MP' else r for r in rows]))
+
+    def test_approach_and_attack_use_whole_hex_cells(self):
+        from combat_fixture_host_runner import create_fixture_harness
+        h = create_fixture_harness()
+        h.lua.execute('''
+            _HeadlessCombatLogic:OnBeginPlay()
+            local pair=_CombatDeterminismFixtureLogic:BuildActionFixturePair(20,23,1)
+            local source=pair.archer
+            assert(_CombatGridGeometryLogic:Distance(source.cell,pair.monster.cell)==3)
+            assert(source.rangeCells==2)
+            _HeadlessCombatActionLogic:StepUnits({source},pair.units,{}, {},1,{state=1,drawIndex=0},{})
+            assert(source.state=='MOVING' and source.cell==math.floor(source.cell))
+            assert(_CombatGridGeometryLogic:Distance(20,source.cell)==1)
+            assert(_CombatGridGeometryLogic:Distance(source.cell,pair.monster.cell)==2)
+            local arrived=source.cell
+            _HeadlessCombatActionLogic:StepUnits({source},pair.units,{}, {},11,{state=1,drawIndex=0},{})
+            assert(source.state=='WINDUP' and source.cell==arrived and source.rangeCells==2)
+            local ready=_CombatDeterminismFixtureLogic:BuildActionFixturePair(20,22,1)
+            _HeadlessCombatActionLogic:StepUnits({ready.archer},ready.units,{}, {},1,{state=1,drawIndex=0},{})
+            assert(ready.archer.state=='WINDUP' and ready.archer.cell==20)
+        ''')
 
     def test_damage_mana_gains_clamp_and_reuse_cached_rules(self):
         self.h.load_class('CombatManaStateLogic')

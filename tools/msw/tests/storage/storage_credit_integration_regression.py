@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / ".builder-work/ui-review-deps"))
 sys.path.insert(0, str(ROOT / "tools/msw"))
-from mlua_test_harness import create_harness, _LUA_WORDS
+from mlua_test_harness import create_harness, _LUA_WORDS, method_bodies
 
 
 class StorageCreditIntegrationRegression(unittest.TestCase):
@@ -362,6 +362,9 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic.ResourcesKey='Resources'
             _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
             _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
+            _PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
+            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
             _PersistenceDomainRegistryLogic.GetStorageKeys=function()return {'Resources','PlayerCore','PendingJobs','ActiveRun'} end
             _PersistenceDomainRegistryLogic.GetDescriptor=function()return {warnBytes=100000,maxBytes=200000} end
             payloads={Resources=string.rep('r',4000),PlayerCore=string.rep('c',4001),PendingJobs=string.rep('j',4001)}
@@ -808,18 +811,51 @@ class StorageCreditCoverageRegression(unittest.TestCase):
                  "BatchSetAsync|UpdateAsync|TransactSetAsync|GetUserDataStoragePagesAndWait|GetPagesAndWait|GetVersionsAndWait|IncreaseAndWait")
         call_pattern = re.compile(r":(" + names + r")\s*\(")
         missing, observed = [], []
+        sources = {}
         for source in (ROOT / "RootDesk/MyDesk").rglob("*.mlua"):
             text = source.read_text(encoding="utf-8-sig")
             masked = _LUA_WORDS.sub(
                 lambda m: " " * len(m.group()) if m.group("string") or m.group("comment") else m.group(), text)
+            sources[source.relative_to(ROOT).as_posix()] = (text, masked)
+
+        # The batch primitive delegates observation to every caller. Verify both
+        # its exact native shape and every current caller before recognizing it.
+        primitive = "RootDesk/MyDesk/Shared/Storage/SharedStorageBatchLogic.mlua"
+        delegated = {"ReadGlobal": "BatchGetAndWait", "Write": "BatchSetAndWait"}
+        definitions = {name: body for name, _, body in method_bodies(sources[primitive][0])}
+        self.assertEqual(
+            sorted(call.group(1) for call in call_pattern.finditer(sources[primitive][1])),
+            sorted(delegated.values()), "Batch primitive gained an unverified native call")
+        for method, native in delegated.items():
+            self.assertEqual([call.group(1) for call in call_pattern.finditer(definitions[method])], [native])
+        delegate_pattern = re.compile(r"_SharedStorageBatchLogic:(ReadGlobal|Write)\s*\(")
+        caller_counts = dict.fromkeys(delegated, 0)
+
+        for path, (text, masked) in sources.items():
+            for call in delegate_pattern.finditer(masked):
+                method = call.group(1)
+                caller_counts[method] += 1
+                before, after = text[max(0, call.start()-550):call.start()], text[call.end():call.end()+500]
+                location = f"{path}:{text.count(chr(10),0,call.start())+1}"
+                if ("BeginStorageObservation" not in before or "pcall(function()" not in before
+                        or '"' + delegated[method] + '"' not in before
+                        or "FinishStorageObservation" not in after
+                        or (method == "ReadGlobal" and "TrackStorageReadPages" not in after)):
+                    missing.append(location + " (delegated " + delegated[method] + ")")
+                else:
+                    observed.append(location)
+
             for call in call_pattern.finditer(masked):
+                if path == primitive and call.group(1) in delegated.values():
+                    continue  # Exact one-native-call methods and all callers checked above.
                 before, after = text[max(0, call.start()-550):call.start()], text[call.end():call.end()+500]
                 begin = "BeginStoragePageObservation" if call.group(1)=="LoadNextPageAndWait" else "BeginStorageObservation"
-                location = f"{source.relative_to(ROOT).as_posix()}:{text.count(chr(10),0,call.start())+1}"
+                location = f"{path}:{text.count(chr(10),0,call.start())+1}"
                 if begin not in before or "FinishStorageObservation" not in after or "pcall(function()" not in before:
                     missing.append(location)
                 else:
                     observed.append(location)
+        self.assertTrue(all(caller_counts.values()), "A delegated native boundary has no verified callers")
         self.assertFalse(missing, "Unobserved native I/O: " + ", ".join(missing))
         self.assertGreaterEqual(len(observed), 35)
 

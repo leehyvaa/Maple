@@ -52,14 +52,16 @@ test('builder rejects operations the runtime does not register',()=>{
   assert.throws(()=>validateExecutionRule({...node,ops:[{op:'PULSE',count:2,interval:1,actions:[{op:'UNKNOWN'}]}]},'new',contract),/unknown operation/);
 });
 
-test('representative content can grow beyond 106 without changing the builder',()=>{
+test('representative content can grow while preserving every current definition',()=>{
   const template=base.find(row=>row.skillId==='skill_monster_mon_slime');
   const entry=plan.entries.find(row=>row.monsterId==='mon_slime');
+  const current=buildRows(base,plan);
   rules.new_contract_monster=structuredClone(rules.mon_slime);
   try {
     const rows=buildRows([...base,{...template,monsterId:'new_contract_monster',skillId:'skill_monster_new_contract_monster'}],
       {...plan,entries:[...plan.entries,{...entry,monsterId:'new_contract_monster'}]});
-    assert.equal(rows.length,152);
+    assert.equal(rows.length,base.length+1);
     assert(rows.some(row=>row.skillId==='skill_monster_new_contract_monster'));
+    assert.deepEqual(rows.filter(row=>row.skillId!=='skill_monster_new_contract_monster'),current);
   } finally {delete rules.new_contract_monster;}
 });

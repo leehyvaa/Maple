@@ -128,6 +128,10 @@ class ContentPatchResume(unittest.TestCase):
         self.h.load_class("SettlementLogic", only={"ApplyCurrentStage"})
         self.h.load_class("SettlementRewardSupportLogic", only={
             "SupportApplyCurrentStage", "SupportUpdateHistory", "BuildHistorySummary"})
+        with (Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            self.h.lua.globals().historyMaxEntries = int(next(
+                row for row in csv.DictReader(stream) if row["enabled"] == "true")["historyMaxEntries"])
         outcome = self.h.lua.eval("""function()
             local session={schemaVersion=1, jobId="auto:v1", finished=true, steps=1, acknowledgedBattles=0,
                 summary={schemaVersion=1, playerMoveCount=0, rivalMoveCount=0, nodeResolutionCount=0,
@@ -151,10 +155,18 @@ class ContentPatchResume(unittest.TestCase):
             _MasterDataValueLogic.CopyJsonSafe=function(_, value) return value end
             local settlement={state="UPDATE_HISTORY", settlementId=handed.settlementId, settlementAtUtcMs=1,
                 reportFacts={}, cargo={gold=0}}
-            local applied=_SettlementLogic:ApplyCurrentStage(handed, settlement, {
+            local domains={
                 resources={CreateWorkingCopy=function() return {} end},
                 inventory={}, characters={},
-                history={CreateWorkingCopy=function() return historyData end, ReplaceData=function() end}})
+                history={CreateWorkingCopy=function() return historyData end, ReplaceData=function() end}}
+            local before=_HttpService:JSONEncode(historyData)
+            local rejected=_SettlementLogic:ApplyCurrentStage(handed, settlement, domains)
+            assert(not rejected.ok and rejected.code=='CHARACTER_LIFECYCLE_RULE_MISSING')
+            assert(settlement.state=='UPDATE_HISTORY' and before==_HttpService:JSONEncode(historyData))
+            -- Version retention is the success path; a required catalog outage must not masquerade as it.
+            _CharacterLifecycleCatalogLogic.GetLifecycleRule=function()return {historyMaxEntries=historyMaxEntries}end
+            local applied=_SettlementLogic:ApplyCurrentStage(handed, settlement, domains)
+            assert(applied.ok,applied.code)
             local recorded=historyData.entries[handed.settlementId]
             return {applied.ok, cold.run.contentVersion, handed.contentVersion, handed.balanceVersion,
                 handed.simRuleVersion, handed.runRulesVersion, handed.contentBundleId,

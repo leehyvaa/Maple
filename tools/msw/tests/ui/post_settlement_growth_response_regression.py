@@ -64,6 +64,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
                 DecodeObject = function(_, payload, action) return payload end
             }
             _UIScreenStateLogic = { Navigate = function() navigations = navigations + 1 end }
+            _ToastPresenterLogic = {ShowLocalized=function() end}
             _HttpService = { JSONEncode = function(_, value) return "{}" end }
             function log(_) end
             function log_warning(_) end
@@ -529,7 +530,9 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             self.g._PostSettlementGrowthQueueLogic,
             self.event("ResolveLevelUp", "failure-owned", ok=False, code="SAVE_FAILED"),
         )
-        self.assertEqual(self.g.finishCalls, 1)
+        self.assertEqual(self.g.finishCalls, 0)
+        self.assertEqual(self.g.navigations, 2)
+        self.assertEqual(self.g._PostSettlementGrowthQueueLogic.Phase, "ERROR")
         self.assertEqual(self.g._PostSettlementGrowthQueueLogic.PendingResolveRequest, "")
         self.assertFalse(self.g._PostSettlementGrowthQueueLogic.WaitingResolve)
 

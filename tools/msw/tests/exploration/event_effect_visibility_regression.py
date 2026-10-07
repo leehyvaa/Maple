@@ -3,7 +3,9 @@ import csv,json,sys,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT/'tools/msw'))
+sys.path.insert(0,str(ROOT/'tools/msw/tests'))
 from mlua_test_harness import create_harness
+from native_localization_test_support import install_native_localization
 class EventEffects(unittest.TestCase):
  def setUp(self):
   self.h=create_harness(); self.lua=self.h.lua
@@ -16,6 +18,7 @@ class EventEffects(unittest.TestCase):
    'HeadlessCombatEffectLogic': {'TickStatuses'},
    'HeadlessCombatResultLogic': {'PushCue','IsEvidenceOnlyCue','IsPresentationOnlyCue'},
    'HeadlessCombatDamageResolutionLogic': {'GetTemporaryStatusValueBp','ResolveDamageEffect','ClearScratchTable'},
+   'CombatFormulaLogic': {'ComputeMaxHp'},
    'HeadlessCombatVitalEffectLogic': {'ApplyStatusKindEffect'},
    'HeadlessCombatLogic': {'FindNextRelevantBattleTick','EmitBattleSpawnCues'},
    'SharedBossEncounterDomainLogic': {'AppendPartyUnits','ApplySharedEntryHp'},
@@ -130,19 +133,18 @@ class EventEffects(unittest.TestCase):
   ''')
  def test_hover_uses_current_values_and_hides_when_effect_expires(self):
   self.h.load_class('PartyStatusHudPresenterLogic',{'MemberRootPath','SlotKey','ApplyStatuses','BuildStatusTooltip','ShowTooltip','HideTooltip','GetEntity','DisconnectStatusHandlers'})
-  with (ROOT/'RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv').open(encoding='utf-8-sig',newline='') as stream:
-   copy={r['Key']:r['ko'] for r in csv.DictReader(stream)}
-  self.lua.globals().copy=self.lua.table_from(copy)
+  install_native_localization(self.h)
   self.lua.execute('''
-   _PresentationCopyCatalogLogic={Text=function(_,key) return copy[key] or key end}
    local catalog={titleLocaleKey='status.damage_done_down.title',descriptionLocaleKey='status.damage_done_down.desc'}
    _PartyStatusHudPresentationCatalogLogic={GetInteger=function(_,key) return key=='STATUS_SLOT_COUNT' and 1 or 100 end,
     GetStatus=function() return catalog end,GetStatusIconRuid=function() return 'icon' end,GetDefaultStatusIconRuid=function() return 'fallback' end}
    UITouchEnterEvent='enter'; UITouchExitEvent='exit'
-   DataRef=function(value) return value end; ImageType={Simple=0}; Color={white={}}
+   Vector2=function(x,y) return {x=x,y=y} end
+   DataRef=function(value) return value end; ImageType={Simple=0}; PreserveSpriteType={None=0}
+   Color=setmetatable({white={r=1,g=1,b=1,a=1}},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
    Environment={IsPublishedPlay=function() return true end}
    local icon={Enable=false,SpriteGUIRendererComponent={}}
-   local slot={Enable=false,events={}}
+   local slot={Enable=false,events={},SpriteGUIRendererComponent={}}
    slot.GetChildByName=function() return icon end
    slot.ConnectEvent=function(self,kind,callback) self.events[kind]=callback return callback end
    slot.DisconnectEvent=function(self,kind) self.events[kind]=nil end

@@ -41,7 +41,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
             product[key] = int(row[key])
         product["enabled"] = row["enabled"] == "true"
         self.assertTrue(product["enabled"])
-        self.assertEqual(("dimension_crystal", "ROSTER_SLOT", 12, 1, 15),
+        self.assertEqual(("dimension_crystal", "ROSTER_SLOT", 5, 1, 15),
                          tuple(product[k] for k in ("currencyKey", "grantKind", "price", "quantity", "maxOrderQuantity")))
         self.lua.globals().rosterProduct = self.lua.table_from(product)
         self.lua.execute("""
@@ -127,7 +127,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
 
     def test_purchase_opens_full_roster_claim_then_both_receipts_replay(self):
         self.lua.execute("""
-            rosterFixture(12)
+            rosterFixture(5)
             assert(capacity() == 15)
             local blocked = claimRecruit()
             assert(not blocked.ok and blocked.code == 'ROSTER_CAPACITY_FULL', blocked.code)
@@ -135,7 +135,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
             assert(generated == 0 and saveAttempts == 0)
             local actionId = newPurchaseId('one-slot')
             local bought, result = buy(1, actionId)
-            assert(bought.ok and result.characterMutated and result.totalPrice == 12)
+            assert(bought.ok and result.characterMutated and result.totalPrice == 5)
             assert(capacity() == 16 and characters:GetData().characterMeta.rosterExtraSlots == 1)
             assert(resources:GetData().wallet.dimension_crystal == 0)
             assert(resources:GetData().appliedOps['shop-purchase:' .. actionId] == 'CASH_ROSTER_SLOT:1')
@@ -157,7 +157,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
         """)
 
     def test_last_slot_and_batch_maximum_do_not_overcharge(self):
-        for extra, quantity, balance in ((14, 1, 12), (0, 15, 180)):
+        for extra, quantity, balance in ((14, 1, 5), (0, 15, 75)):
             with self.subTest(extra=extra, quantity=quantity):
                 self.lua.execute(f"""
                     rosterFixture({balance}, {extra})
@@ -177,7 +177,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
 
     def test_insufficient_balance_and_excess_batch_leave_claim_blocked(self):
         for balance, extra, quantity, code in (
-                (11, 0, 1, "RESOURCE_LOW_dimension_crystal"),
+                (4, 0, 1, "RESOURCE_LOW_dimension_crystal"),
                 (1000, 0, 16, "SHOP_QUANTITY_INVALID"),
                 (1000, 14, 2, "SHOP_QUANTITY_INVALID")):
             with self.subTest(code=code, extra=extra):
@@ -190,7 +190,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
                     assert(characters:GetData().characterMeta.rosterExtraSlots == {extra})
                 """)
         self.lua.execute("""
-            rosterFixture(11)
+            rosterFixture(4)
             assert(not buy(1, newPurchaseId('short')).ok)
             local blocked = claimRecruit()
             assert(not blocked.ok and blocked.code == 'ROSTER_CAPACITY_FULL')
@@ -199,7 +199,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
 
     def test_purchase_save_failure_rolls_back_then_same_request_grants_once(self):
         self.lua.execute("""
-            rosterFixture(24)
+            rosterFixture(10)
             local actionId = newPurchaseId('save-retry')
             failedReason = 'SHOP_PURCHASE'
             local rejected = buy(1, actionId)
@@ -210,7 +210,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
             assertUnchanged(initial)
             failedReason = ''
             assert(buy(1, actionId).ok)
-            assert(capacity() == 16 and resources:GetData().wallet.dimension_crystal == 12)
+            assert(capacity() == 16 and resources:GetData().wallet.dimension_crystal == 5)
             assert(commits == 1 and saveAttempts == 2); assertSaved()
             local after = payloads()
             local retry, result = buy(1, actionId)
@@ -220,7 +220,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
 
     def test_claim_save_failure_preserves_purchased_slot_and_claimable_job(self):
         self.lua.execute("""
-            rosterFixture(12)
+            rosterFixture(5)
             local actionId = newPurchaseId('claim-retry')
             assert(buy(1, actionId).ok)
             local afterPurchase = payloads()

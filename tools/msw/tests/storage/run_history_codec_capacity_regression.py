@@ -20,6 +20,28 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
     def setUp(self):
         self.h = prepare(authored_names=True, current_codec=True)
         self.lua = self.h.lua
+        self.h.load_class("InventoryOperationCatalogLogic", {
+            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial", "ContainsStackable"})
+        self.h.load_class("PaidRandomConsumablePolicyLogic", {"IsFree"})
+        self.h.load_class("ManualProgressionCargoSupportLogic", {"AddRecoveredItem"})
+        # Explicit catalog delivery port; membership/normalization remain authored.
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            stackables = {row["itemId"]: row for row in csv.DictReader(source)
+                          if row["enabled"] == "true" and row["store"] == "STACKABLE"}
+        catalog = self.lua.globals()._InventoryOperationCatalogLogic
+        catalog.StackablesById = self.lua.table_from(stackables, recursive=True)
+        catalog.StackableOrder = self.lua.table_from(list(stackables))
+        catalog.CatalogReady = True
+        self.lua.execute("""
+            -- A materialized completed run carries its earned items; settlement
+            -- does not generate a new drop after the carried-reward boundary.
+            local party=claimTemplate.run.manual.parties.P1
+            party.recoveredItems=nil
+            local added=_ManualProgressionCargoSupportLogic:AddRecoveredItem(party,
+                {kind='MATERIAL',templateId='MAT_FOREST_ESSENCE',quantity=1},'capacity-drop')
+            assert(added.ok and added.quantity==1 and not added.duplicate)
+        """)
 
     def value(self, expression):
         return json.loads(self.lua.eval("_HttpService:JSONEncode(" + expression + ")"))

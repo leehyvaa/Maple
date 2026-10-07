@@ -109,6 +109,7 @@ class LeagueRoundMembership(unittest.TestCase):
         self.lua.execute('''
             season=makeSeason('PLAYOFF',' 1.0,2 ',nil)
             season.playoff.teamIndexes=nil
+            season.playoff.scores={['1']='100',['2']='50',retained='unknown-owned-key'}
             season=_HttpService:JSONDecode(_HttpService:JSONEncode(season))
             local groups=_LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season,1,'PLAYOFF')
             assert(groups and #groups.playerGroup==2 and #groups.otherGroup==0)
@@ -116,6 +117,33 @@ class LeagueRoundMembership(unittest.TestCase):
             assert(applySeason(season).ok)
             assert(season.playoff.currentRound==2 and season.playoff.scores['1']==200)
             assert(season.appliedMatches.receipt=='paid-match' and season.pendingReward.amount==99)
+            assert(season.playoff.scores.retained=='unknown-owned-key')
+            local restored=_HttpService:JSONDecode(_HttpService:JSONEncode(season))
+            assert(restored.playoff.scores.retained=='unknown-owned-key' and restored.playoff.scores['1']==200)
+            assert(restored.appliedMatches.receipt=='paid-match' and restored.pendingReward.amount==99)
+        ''')
+
+    def test_playoff_score_overflow_retains_every_total_and_receipt(self):
+        self.lua.execute('''
+            local season=makeSeason('PLAYOFF','1,2','')
+            season.playoff.scores['1']=9007199254740991
+            local before=_HttpService:JSONEncode(season)
+            local result=applySeason(season)
+            assert(not result.ok and result.code=='LEAGUE_PLAYOFF_SCORE_INVALID',tostring(result.code))
+            assert(_HttpService:JSONEncode(season)==before,'overflow published partial scores')
+        ''')
+
+    def test_legacy_absent_player_index_uses_frozen_player_identity_for_scoring(self):
+        self.lua.execute('''
+            local season=makeSeason('PLAYOFF','1,2','')
+            season.playerTeamIndex=nil
+            local rivals=encounter(season)
+            assert(rivals.ok and #rivals.parties==1 and rivals.parties[1].teamId=='T2',
+                'legacy player was injected as their own AI opponent')
+            local result=applySeason(season)
+            assert(result.ok and result.playerEntry.teamIndex==1,tostring(result.code))
+            assert(season.playoff.scores['1']==200,'legacy player was scored as an AI rival')
+            assert(season.playerTeamIndex==nil,'legacy read introduced a stored header')
         ''')
 
 

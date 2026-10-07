@@ -78,10 +78,8 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		_ManualExplorationMiniGameTimingLogic:SetLabel("InputHint", _PresentationCopyCatalogLogic:Text(
 			(miniGameKind == "MINING" or miniGameKind == "LOCKPICK")
 				and "ui.minigame.input_hint_timing" or "ui.minigame.input_hint_drag"))
-		local actionRate = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE")
-		c.PlayAvatarCustomAction(c.GatherGuardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
-		c.PlayAvatarCustomAction(c.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
-		c.PlayAvatarCustomAction(c.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
+		_ManualExplorationActivityPresenterLogic:PlayGatheringAction({ guardian = c.GatherGuardian,
+			scout = c.GatherScout, mage = c.GatherMage, playCustomAction = c.PlayAvatarCustomAction })
 		if miniGameKind == "MINING" or miniGameKind == "LOCKPICK" then
 			_ManualExplorationMiniGameTimingLogic:Begin(self:CreateCompletionCallback(sessionKey))
 		elseif miniGameKind == "SPIKE_PATH" then

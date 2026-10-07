@@ -16,10 +16,11 @@ const S = "MOD.Core.SpriteGUIRendererComponent", T = "MOD.Core.TextGUIRendererCo
 const TOUCH = "MOD.Core.UITouchReceiveComponent";
 
 const NAVY = "#1F3359", SLATE = "#4A5978", LINK_BLUE = "#2A6BDB", WHITE = "#FFFFFF";
-// The stretched fullscreen Window leaves the panel 390 units below its centre; the card must end above that.
-const CARD_W = 1200, CARD_H = 480, PAD = 24, HEADER_H = 56;
-const ROWS = 5, ROW_TOP = 116, ROW_H = 66, ROW_GAP = 4, ROW_W = CARD_W - 2 * PAD;
-const SLOTS = 10, SLOT = 56, SLOT_STEP = 64, INFO_W = 456;
+// The presenter fits the complete card to its parent-local viewport without changing slot ownership.
+const CARD_W = 1420, PAD = 24, HEADER_H = 88;
+const ROWS = 5, ROW_TOP = 156, ROW_H = 88, ROW_GAP = 16, ROW_W = CARD_W - 2 * PAD;
+const CARD_H = ROW_TOP + ROWS * ROW_H + (ROWS - 1) * ROW_GAP + PAD;
+const SLOTS = 10, SLOT = 88, SLOT_STEP = 104, INFO_W = 300;
 // Icons are centred in the space right of the stage title and chance chip.
 const SLOT_LEFT = INFO_W + (ROW_W - INFO_W - ((SLOTS - 1) * SLOT_STEP + SLOT)) / 2;
 const STRIPE = { r: 0.93, g: 0.96, b: 1, a: 1 }, IVORY = { r: 0.99, g: 0.98, b: 0.95, a: 1 };
@@ -60,6 +61,8 @@ function buildLink(b) {
   label(b, LINK + "/Label", 21, LINK_BLUE, { anchor: "middle-left", pivot: [0, 0.5], pos: [28, 0], rect_size: [112, 36] }, 3,
     { FontStyle: 1, MinSize: 15 });
   solid(b, LINK + "/Underline", { anchor: "bottom-left", pivot: [0, 0], pos: [28, 3], rect_size: [80, 2] }, hex(LINK_BLUE));
+  b.sprite(LINK + "/TouchArea", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0],
+    rect_size: [140, 88], alpha: 0, color: WHITE, raycast: true });
 }
 
 function buildRow(b, index) {
@@ -67,9 +70,9 @@ function buildRow(b, index) {
   solid(b, row, topLeft([PAD, -(ROW_TOP + (index - 1) * (ROW_H + ROW_GAP))], [ROW_W, ROW_H]), index % 2 === 1 ? STRIPE : IVORY);
   // The accent takes the stage's grade colour at runtime.
   solid(b, row + "/Accent", topLeft([0, 0], [8, ROW_H]), hex(SLATE));
-  label(b, row + "/Title", 22, NAVY, topLeft([22, -6], [290, 30]), 3, { FontStyle: 1 });
-  label(b, row + "/Sub", 18, SLATE, topLeft([22, -37], [290, 26]), 3);
-  b.sprite(row + "/Chance", { ...topLeft([324, -(ROW_H - 40) / 2], [118, 40]), image_ruid: r["chip-navy"], sprite_type: 1,
+  label(b, row + "/Title", 22, NAVY, topLeft([22, -6], [134, 38]), 3, { FontStyle: 1 });
+  label(b, row + "/Sub", 18, SLATE, topLeft([22, -54], [266, 28]), 3);
+  b.sprite(row + "/Chance", { ...topLeft([164, -12], [118, 40]), image_ruid: r["chip-navy"], sprite_type: 1,
     raycast: false });
   b.patchComponent(row + "/Chance", S, { Color: { r: 1, g: 1, b: 1, a: 1 } });
   label(b, row + "/Chance/Text", 20, WHITE, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [110, 36] }, 4,
@@ -78,6 +81,7 @@ function buildRow(b, index) {
   for (let slot = 1; slot <= SLOTS; slot++) {
     const path = `${row}/Skill${slot}`;
     authorSkillSlot(b, path, [centerOffset + (slot - 1) * SLOT_STEP, 0], SLOT);
+    b.patchComponent(path, S, { Color: hex(WHITE) });
     b.patchComponent(path, B, { Transition: 0 });
     b.patch(path, { enable: false });
   }
@@ -93,16 +97,16 @@ function buildCard(b) {
   b.sprite(CARD + "/Header", { ...topLeft([0, 0], [CARD_W, HEADER_H]), image_ruid: r["header-window-soft-blue"], sprite_type: 1,
     raycast: false });
   b.patchComponent(CARD + "/Header", S, { Color: { r: 1, g: 1, b: 1, a: 1 } });
-  label(b, CARD + "/Header/Title", 26, WHITE, { anchor: "middle-left", pivot: [0, 0.5], pos: [28, 0], rect_size: [900, HEADER_H] }, 3,
+  label(b, CARD + "/Header/Title", 26, WHITE, { anchor: "middle-left", pivot: [0, 0.5], pos: [28, 0], rect_size: [CARD_W - 156, HEADER_H] }, 3,
     { FontStyle: 1 });
-  b.button(CARD + "/Header/Close", "", { anchor: "middle-right", pivot: [1, 0.5], pos: [-10, 0], rect_size: [64, 64],
+  b.button(CARD + "/Header/Close", "", { anchor: "middle-right", pivot: [1, 0.5], pos: [-16, 0], rect_size: [88, 88],
     bg_color: CLEAR, font_size: 1 });
   b.patchComponent(CARD + "/Header/Close", B, { Transition: 0 });
   b.patchComponent(CARD + "/Header/Close", T, { Text: "", FontColor: CLEAR });
   b.sprite(CARD + "/Header/Close/Icon", { anchor: "middle-center", pos: [0, 0], rect_size: [30, 30], image_ruid: r["icon-close"],
     sprite_type: 0, raycast: false });
   b.patchComponent(CARD + "/Header/Close/Icon", S, { Color: { r: 1, g: 1, b: 1, a: 1 } });
-  label(b, CARD + "/Summary", 19, SLATE, topLeft([28, -62], [CARD_W - 56, 50]), 0);
+  label(b, CARD + "/Summary", 19, SLATE, topLeft([28, -96], [CARD_W - 56, 50]), 0);
   for (let index = 1; index <= ROWS; index++) buildRow(b, index);
   // 2026-10-07 playtest: the rounding / free-ticket footer was dropped; the card ends below the last row.
   if (b.find(CARD + "/Footer")) b.remove(CARD + "/Footer");

@@ -150,6 +150,9 @@ function fixture(autoState, autoMember)
     saved, attempts, saveFails = payloads(), 0, false
 end
 _UniqueSkillEvolutionCatalogLogic = {Get = function() return {stage = 1, stageSkillId = "legacy-skill"} end, NormalizeSelection = function() return false end}
+-- This occupancy fixture owns no monster skills. State normalization still uses
+-- the catalog read port before the retirement candidate port below executes.
+_MonsterSkillCatalogLogic = {Get = function() return nil end}
 function _CharacterDomainLogic:MigrateRetiredSlotSkills() return false end
 function _FacilityTrainingPolicyLogic:NormalizeCharacter(character) return character end
 function _FacilityLogic:BuildRetirementCandidate(character, skillId)

@@ -3,6 +3,7 @@
 Catalog rolls, reward materialization, and native transport are local ports.
 This does not exercise Stage3 RAM ownership, durable storage, or Maker runtime.
 """
+import csv
 import sys
 import unittest
 from pathlib import Path
@@ -32,6 +33,34 @@ class FarmingTrapConsumptionRegression(unittest.TestCase):
         })
         self.h.load_class("ManualExplorationNodeDomainLogic", {"SupportHandleFarmingNode"})
         self.lua.execute(PORTS)
+        # Existing cases exercise the retained manual-score branch via a catalog input port.
+        # Published defaults are unchanged; the separate automatic case below checks that gate.
+        self.lua.execute("""
+            local getInteger=_ExplorationRuleCatalogLogic.GetInteger
+            _ExplorationRuleCatalogLogic.GetInteger=function(self,key)
+                if key=='MANUAL_MINIGAME_AUTO_RESOLVE' then return autoResolveScore and 1 or 0 end
+                return getInteger(self,key)
+            end
+        """)
+
+    def test_automatic_score_ignores_client_score_and_preserves_phase_token(self):
+        self.h.load_class("AutoExplorationCombatLogic", {"BuildMiniGameScore"})
+        self.h.load_class("AutoExplorationPartyIdentityLogic", {"ParsePartyNumber", "TreatAsPlayerParty"})
+        self.h.load_class("AutoExplorationPolicyCatalogLogic", {"GetInteger"})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/AutoExplorationScalarRuleData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            scalars = {row["ruleId"]: int(row["integerValue"]) for row in csv.DictReader(stream)}
+        self.lua.globals()._AutoExplorationPolicyCatalogLogic = self.lua.table_from({"GetInteger": lambda _, key: scalars[key]})
+        self.lua.execute("""
+            makeRun(false);p().commandIndex=1;autoResolveScore=true
+            local activity=start('N01')
+            local expected=_AutoExplorationCombatLogic:BuildMiniGameScore(run,p(),activity.miniGameKind)
+            assert(expected>=0 and expected<=100)
+            local wrong=submit('wrong-token',activity.miniGameKind,100)
+            assert(not wrong.ok and wrong.code=='MINIGAME_ACTIVITY_TOKEN_INVALID')
+            local result=submit(activity.activityToken,activity.miniGameKind,0)
+            assert(result.ok and p().pendingActivity.trapScore==expected)
+            assert(p().trapChecks.N01.consumed==true)
+        """)
 
     def test_first_trap_success_and_failure_each_resolve_once(self):
         self.lua.execute("""

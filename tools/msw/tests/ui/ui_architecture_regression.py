@@ -76,6 +76,8 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         harness.lua.execute("""
             local view = _HeadquartersUILogic
             local bridge, calls = {}, 0
+            _EntityService={GetEntityByPath=function() return nil end}
+            _UtilLogic.ElapsedSeconds=0
             view.ScreenRoot = {Enable=false}
             view.EnsureInitialized = function() end
             view.GetBridge = function() return bridge end
@@ -91,6 +93,9 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             view:Open('CHAMPIONS')
             assert(calls == 1 and view.CurrentScreen == 'CHAMPIONS' and view.ScreenRoot.Enable)
             local firstId = view._T.hqReadIds.GetSeason
+            view:RefreshSeason()
+            assert(calls == 1, "A pending season read must be coalesced")
+            _UtilLogic.ElapsedSeconds=_UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_READ_TIMEOUT_SECONDS")
             view:RefreshSeason()
             assert(calls == 2 and view._T.hqReadIds.GetSeason ~= firstId)
         """)
@@ -496,10 +501,12 @@ class UIArchitectureRegressionTests(unittest.TestCase):
                 end
             }
             _PartyStatusHudPresenterLogic = {
+                ClearMapHpPresentation = function() _test_hp_released=true end,
                 DisconnectStatusHandlers = function() end,
                 HideTooltip = function() end
             }
             _BossStatusCardPresenterLogic = { ReleaseBindings = function() _test_boss_card_released = true end }
+            _LowHealthVignettePresenterLogic = {Clear=function(_,reason) assert(reason=="END_PLAY"); _test_vignette_released=true end}
             """
         )
 
@@ -508,6 +515,8 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual(self.lua.globals()._test_sink_release_calls, 1)
         self.assertIsNone(self.lua.globals()._test_sink_last_handlers)
         self.assertTrue(self.lua.globals()._test_boss_card_released)
+        self.assertTrue(self.lua.globals()._test_vignette_released)
+        self.assertTrue(self.lua.globals()._test_hp_released)
 
 
 if __name__ == "__main__":

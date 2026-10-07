@@ -289,6 +289,8 @@ class EntryLoadingRegression(unittest.TestCase):
         self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate'})
         self.lua.execute("""
             local support=_ExpeditionMaintenanceInteractionSupportLogic
+            support.EquipmentConfirmPopup={Enable=false}
+            support.EquipmentConfirmButton={Entity={Enable=true}}
             local view={_T={}, ScreenRoot={Enable=false}, StatusText={}, CurrentTab='CHARACTER',
                 SnapshotLoadSerial=0, AvatarApplySerial=0, AvatarSettleTimerId=0, ActiveSkillTooltipIndex=0}
             support:Install('default', {
@@ -415,6 +417,7 @@ class EntryLoadingRegression(unittest.TestCase):
 
     def test_snapshot_decodes_are_shared_but_nested_mutations_are_isolated(self):
         self.h.load_class("UIPresentationEventBusLogic")
+        self.h.load_class("UIPresentationBridgeSupportLogic")
         self.lua.execute("""
             local bus = _UIPresentationEventBusLogic
             local raw = '{"characters":[{"id":"c1"}]}'
@@ -462,9 +465,12 @@ class EntryLoadingRegression(unittest.TestCase):
                 return {playerRows={{memberIndex=1},{memberIndex=2},{memberIndex=3}}}
             end}
             local rows = 0
-            _PartyStatusHudPresenterLogic = {ApplyMemberRow=function() rows=rows+1 end}
+            _PartyStatusHudPresenterLogic = {ApplyMemberRow=function() rows=rows+1 end,
+                ClearMapHpPresentation=function()end,ApplyStatuses=function()end}
+            _LowHealthVignettePresenterLogic={Clear=function()end,ReportSupply=function()end,ReportMemberHp=function()end}
             local view = _PartyStatusHudUILogic
             view.ScreenRoot = {}
+            view.CommonStatusRoot = {}
             view.PlayerPartyRoot = {GetChildByName=function() return nil end}
             view.RivalPartyRoot = {}
             view.ApplyExplorationLayout = function() end
@@ -482,7 +488,8 @@ class EntryLoadingRegression(unittest.TestCase):
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientPlayerParty"})
         self.lua.execute("""
             local projection = _PlayerRunStateClientProjectionSupportLogic
-            _ExplorationJournalDomainLogic = {ProjectFootprints=function() return {} end}
+            _ExplorationJournalDomainLogic = {ProjectFootprints=function() return {} end,
+                ProjectOwnFootprints=function()return {}end}
             _ExplorationRuleCatalogLogic = {GetInteger=function() return 100 end}
             _ExplorationPartyHpDomainLogic = {BuildOrderedMemberHpSummary=function()
                 return {ok=true, averageMemberHpPercent=100, members={{memberIndex=1}}}
@@ -508,6 +515,7 @@ class EntryLoadingRegression(unittest.TestCase):
 
     def test_merged_snapshot_cache_reuses_exact_payload_and_accepts_new_versions(self):
         self.h.load_class("UIPresentationEventBusLogic")
+        self.h.load_class("UIPresentationBridgeSupportLogic")
         self.lua.execute("""
             local support, bus = _GameRequestBridgeSupportLogic, _UIPresentationEventBusLogic
             bridge.CachedStaticContentJson = ''

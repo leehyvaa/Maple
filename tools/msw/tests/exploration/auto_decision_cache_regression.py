@@ -108,6 +108,9 @@ def build_harness():
      assert(p.supply>=99 and p.hpPercent==100 and r.environment.collapseTick-r.elapsedTicks>100)
      return {forced=false,reason='NONE'}
     end
+    -- Encounter scoring now reads the non-recursive shelter prelude. This fixture has
+    -- no discovered port and keeps the same healthy/supplied assertions on that port.
+    _AutoExplorationDecisionLogic.GetForcedShelterTarget=_AutoExplorationDecisionLogic.GetForcedSurvivalTarget
     local actualSearch=_AutoExplorationPathfindingLogic.SupportRunDijkstraSearch
     pathSearchCount=0
     _AutoExplorationPathfindingLogic.SupportRunDijkstraSearch=function(self,...)

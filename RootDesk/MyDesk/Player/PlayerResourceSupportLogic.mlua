@@ -267,7 +267,11 @@ script PlayerResourceSupportLogic extends Logic
 			local entry = data.financialOps[candidate]
 			local status = type(entry) == "table" and entry.status or ""
 			local terminal = status == "COMMITTED" or status == "COMPENSATED" or status == "GRANTED"
-			if excess > 0 and terminal and entry.marketAckPending ~= true then
+			-- Existing shared ACK bit remains readable by old writers. Legacy shop grants lack it.
+			local sharedPending = type(entry) == "table" and (entry.marketAckPending == true
+				or (string.sub(candidate, 1, #"alliance-shop:") == "alliance-shop:" and (entry.marketAckPending ~= false
+					or (entry.schemaVersion ~= nil and entry.schemaVersion ~= 1))))
+			if excess > 0 and terminal and not sharedPending then
 				data.financialOps[candidate] = nil
 				removed += 1
 				excess -= 1
@@ -840,6 +844,19 @@ script PlayerResourceSupportLogic extends Logic
 			if existing.status ~= "GRANTED" then
 				return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
 			end
+			if string.sub(operationId, 1, #"alliance-shop:") == "alliance-shop:" then
+				if (existing.schemaVersion ~= nil and existing.schemaVersion ~= 1)
+					or (existing.marketAckPending ~= nil and type(existing.marketAckPending) ~= "boolean") then
+					return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false }
+				end
+				if existing.marketAckPending == nil then
+					-- Upgrade available legacy evidence before any ACK retry; never grant its funds again.
+					existing.marketAckPending = true
+					data.dataVersion = (data.dataVersion or 0) + 1
+					return { ok = true, code = "OK", mutated = true, duplicate = true, status = "GRANTED",
+						wallet = data.wallet, payloadJson = self:SupportEncodePayload(data) }
+				end
+			end
 			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "GRANTED", wallet = data.wallet }
 		end
 		for key, amount in pairs(amounts or {}) do
@@ -856,11 +873,39 @@ script PlayerResourceSupportLogic extends Logic
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
-		data.financialOps[operationId] = { fingerprint = fingerprint, status = "GRANTED" }
+		local receipt = { fingerprint = fingerprint, status = "GRANTED" }
+		if string.sub(operationId, 1, #"alliance-shop:") == "alliance-shop:" then receipt.marketAckPending = true end
+		data.financialOps[operationId] = receipt
 		self:SupportIndexFinancialOperation(data, operationId)
 		data.dataVersion = (data.dataVersion or 0) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "GRANTED", wallet = data.wallet,
 			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAcknowledgeWalletGrantOperation(table data, string operationId, string fingerprint)
+		-- Only a confirmed shared delivery may release the same durable personal grant's ACK pin.
+		if data == nil or type(data.financialOps) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if type(operationId) ~= "string" or string.sub(operationId, 1, #"alliance-shop:") ~= "alliance-shop:"
+			or type(fingerprint) ~= "string" or fingerprint == "" then
+			return { ok = false, code = "OPERATION_INVALID", mutated = false }
+		end
+		local receipt = data.financialOps[operationId]
+		-- Shared DELIVERED is already authoritative when a completed personal receipt was trimmed.
+		if receipt == nil then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		if type(receipt) ~= "table" or receipt.fingerprint ~= fingerprint then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+		end
+		if receipt.status ~= "GRANTED" or (receipt.schemaVersion ~= nil and receipt.schemaVersion ~= 1)
+			or (receipt.marketAckPending ~= nil and type(receipt.marketAckPending) ~= "boolean") then
+			return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false }
+		end
+		if receipt.marketAckPending == false then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		receipt.marketAckPending = false
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")

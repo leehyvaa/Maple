@@ -1,4 +1,4 @@
-"""Actual login-hook orchestration and attendance atomic-save failure regression.
+"""Actual login hooks, deferred attendance and required atomic-save failures.
 
 Runs authored mLua through the Lua 5.4 host harness. Native storage, timer,
 clock and catalog/codec boundaries are explicit doubles; this does not verify
@@ -43,8 +43,11 @@ class LoginHookFailureRegression(unittest.TestCase):
         })
         cls.h.load_class("PersistenceBootstrapWriteBatchLogic", {
             "EvaluateLoginWriteBudget", "ReportLoginWriteBudget",
+            "EvaluateAutosaveWriteBudget", "ReportAutosaveWriteBudget",
         })
         cls.h.load_class("ArchitectureContractFixtureLogic", {"VerifyLoginHooks"})
+        cls.h.load_class("LeagueSeasonRewardDomainLogic", {"ResolveMilestones"})
+        cls.h.load_class("OperationalFlagBridgeValidatorLogic", {"IsFeatureEnabled"})
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv").open(
             encoding="utf-8-sig", newline=""
         ) as rows:
@@ -174,6 +177,16 @@ class LoginHookFailureRegression(unittest.TestCase):
             function finish_login()
                 manager:SupportFinalizeBootstrapSuccess({"GameplayFactOutbox"}, 0, {changedCount=0})
             end
+            function require_login_commit()
+                registry:RegisterOrdered("LOGIN_FACT", 100, function(entity)
+                    table.insert(hook_order, "LOGIN_FACT")
+                    assert(not manager.RequestReady)
+                    _GameplayFactOutboxLogic:OnAccountLogin(entity)
+                    -- Ordinary attendance is deferred. A required business commit still
+                    -- uses the real atomic boundary and must stop bootstrap on uncertainty.
+                    manager:SaveDomainsAtomicAndWait({"GameplayFactOutbox"}, "REQUIRED_LOGIN_TRANSACTION")
+                end)
+            end
             function assert_terminal(reason)
                 assert(not manager.RequestReady, "terminal login reopened RequestReady")
                 assert(not manager.LoadComplete and not manager.LoadSucceeded)
@@ -193,9 +206,10 @@ class LoginHookFailureRegression(unittest.TestCase):
             end
         """)
 
-    def test_attendance_atomic_failure_stops_following_hooks_and_preserves_reason(self):
+    def test_required_atomic_failure_stops_following_hooks_and_preserves_deferred_fact(self):
         self.lua.execute("""
             storage_code = 1000001
+            require_login_commit()
             finish_login()
             assert_terminal("ATOMIC_COMMIT_UNCERTAIN")
             assert(writes == 1 and table.concat(hook_order, ",") == "LOGIN_FACT")
@@ -206,6 +220,7 @@ class LoginHookFailureRegression(unittest.TestCase):
     def test_incomplete_atomic_ack_is_also_terminal(self):
         self.lua.execute("""
             incomplete_ack = true
+            require_login_commit()
             finish_login()
             assert_terminal("ATOMIC_COMMIT_UNCERTAIN")
             assert(writes == 1 and #hook_order == 1)
@@ -216,7 +231,8 @@ class LoginHookFailureRegression(unittest.TestCase):
             finish_login()
             assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
             assert(not manager.IsLoading and timer_calls == 1 and manager.AutosaveTimerId == 101)
-            assert(kicked == 0 and writes == 1 and not coordinator:IsDirty())
+            assert(kicked == 0 and writes == 0 and coordinator:IsDirty())
+            assert(outbox:GetData().pending["login:login-test-user:day:1"] ~= nil)
             assert(table.concat(hook_order, ",") == "LOGIN_FACT,MAILBOX_MAINTENANCE,GLOBAL_MAIL,PERSONAL_MAIL")
             assert(#security_error_logs == 0)
             assert(table.concat(test_logs, "|"):find("DE-PH3 LOAD_OK", 1, true))
@@ -230,7 +246,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             end)
             finish_login()
             assert_terminal("LAST_HOOK_UNCERTAIN")
-            assert(#hook_order == 4 and writes == 1)
+            assert(#hook_order == 4 and writes == 0 and coordinator:IsDirty())
         """)
 
     def test_hook_exception_is_terminal_and_skips_following_side_effects(self):
@@ -318,6 +334,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             return content
 
         self.h.classes.pop("ObjectiveProgressLogic", None)
+        self.h.load_class("LeagueSeasonRewardDomainLogic", {"ResolveMilestones"})
         with patch.object(Path, "read_text", read_for_lua):
             self.h.load_class("ObjectiveProgressLogic", {
                 "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters",
@@ -359,16 +376,21 @@ class LoginHookFailureRegression(unittest.TestCase):
             coordinator:Initialize()
             durable = {GameplayFactOutbox=outbox.PayloadJson,
                 QuestProgress=quests.PayloadJson, AchievementProgress=achievements.PayloadJson}
+            local function persist(values)
+                writes = writes + 1
+                if save_failure == "ERROR" then return 1000001, nil end
+                if save_failure == "EXCEPTION" then error("injected backlog save exception") end
+                local keys = {}
+                for key, value in pairs(values) do durable[key] = value table.insert(keys, key) end
+                return 0, save_failure == "ACK" and {} or keys
+            end
             _DataStorageService.GetUserDataStorage = function()
-                return {TransactSetByInfoAndWait=function(self, tagged)
+                return {BatchSetAndWait=function(_,values) return persist(values) end,
+                    TransactSetByInfoAndWait=function(self, tagged)
                     local values,infos={},{}
                     for key,raw in pairs(tagged)do values[key.Key]=raw;table.insert(infos,key)end
-                    writes = writes + 1
-                    if save_failure == "ERROR" then return 1000001, nil end
-                    if save_failure == "EXCEPTION" then error("injected backlog save exception") end
-                    local keys = {}
-                    for key, value in pairs(values) do durable[key] = value table.insert(keys, key) end
-                    return 0, save_failure == "ACK" and {} or infos
+                    local code, keys=persist(values)
+                    return code, keys~=nil and #keys==#infos and infos or keys
                 end}
             end
             function fill_attendance_backlog()
@@ -380,6 +402,7 @@ class LoginHookFailureRegression(unittest.TestCase):
                         overflow_day = day
                         break
                     end
+                    assert(coordinator:SaveDirtyAndWait("PERIODIC_5M_SERIALIZED"))
                 end
                 assert(overflow_day > 1, "producer did not reach the authored byte limit")
                 assert(#durable.GameplayFactOutbox <= test_descriptors.GameplayFactOutbox.maxBytes)
@@ -437,7 +460,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             assert(table.concat(hook_order, ",") == "LOGIN_FACT,MAILBOX_MAINTENANCE,GLOBAL_MAIL,PERSONAL_MAIL")
         """)
 
-    def test_attendance_backlog_terminal_drain_failure_does_not_append_today(self):
+    def test_confirmed_backlog_survives_required_atomic_failure_without_appending_today(self):
         for failure in ("ERROR", "ACK", "EXCEPTION"):
             with self.subTest(failure=failure):
                 self.setUp()
@@ -445,9 +468,11 @@ class LoginHookFailureRegression(unittest.TestCase):
                 self.lua.globals().failure = failure
                 self.lua.execute("""
                     _GameplayFactOutboxLogic:OnAccountLogin(owner)
+                    assert(coordinator:SaveDirtyAndWait("PERIODIC_5M_SERIALIZED"))
                     local old_outbox, old_quests, old_achievements = outbox.PayloadJson, quests.PayloadJson, achievements.PayloadJson
                     now, objectives_enabled, save_failure = 2 * 86400000, true, failure
                     local before = writes
+                    assert(not manager:SaveDomainsAtomicAndWait({"GameplayFactOutbox"},"REQUIRED_TRANSACTION"))
                     _GameplayFactOutboxLogic:OnAccountLogin(owner)
                     assert(not manager.LoadComplete and not manager.LoadSucceeded and not manager.RequestReady)
                     assert(writes == before + 1 and not coordinator.WriteInProgress)
@@ -517,11 +542,14 @@ class LoginHookFailureRegression(unittest.TestCase):
         self.prepare_objective_read()
         self.lua.execute("""
             storage_code = 1000001
+            _GameplayFactOutboxLogic:OnAccountLogin(owner)
+            assert(not manager:SaveDomainsAtomicAndWait({"GameplayFactOutbox"},"REQUIRED_TRANSACTION"))
             local result = read_objectives()
             assert(not manager.RequestReady and writes == 1)
             assert(result.ok == false and result.code == "LOAD_NOT_READY",
                 "objective read reported success after attendance save blocked the account")
-            assert(result.payloadJson == "{}" and result.version == 2)
+            -- Admission rejects before the objective callback's v2 DTO exists.
+            assert(result.payloadJson == "" and result.version == 0)
             assert(snapshot_calls == 0, "blocked account still built an objective snapshot")
             assert(outbox:GetData().pending["login:login-test-user:day:1"] ~= nil)
             assert(not read_objectives().ok and writes == 1 and snapshot_calls == 0)
@@ -531,6 +559,8 @@ class LoginHookFailureRegression(unittest.TestCase):
         self.prepare_objective_read()
         self.lua.execute("""
             incomplete_ack = true
+            _GameplayFactOutboxLogic:OnAccountLogin(owner)
+            assert(not manager:SaveDomainsAtomicAndWait({"GameplayFactOutbox"},"REQUIRED_TRANSACTION"))
             local result = read_objectives()
             assert(not manager.RequestReady and writes == 1)
             assert(result.ok == false and result.code == "LOAD_NOT_READY")
@@ -546,6 +576,8 @@ class LoginHookFailureRegression(unittest.TestCase):
                     error("injected native save exception")
                 end}
             end
+            _GameplayFactOutboxLogic:OnAccountLogin(owner)
+            assert(not manager:SaveDomainsAtomicAndWait({"GameplayFactOutbox"},"REQUIRED_TRANSACTION"))
             local result = read_objectives()
             assert(not manager.RequestReady and writes == 1)
             assert(result.ok == false and result.code == "LOAD_NOT_READY")
@@ -559,11 +591,11 @@ class LoginHookFailureRegression(unittest.TestCase):
             local result = read_objectives()
             assert(result.ok and result.code == "OK" and result.version == 2)
             assert(result.payloadJson == '{"requestId":"objective-read-1","objectives":[]}')
-            assert(manager.RequestReady and writes == 1 and snapshot_calls == 1)
+            assert(manager.RequestReady and writes == 0 and snapshot_calls == 1 and coordinator:IsDirty())
             objectives_enabled = false
             result = read_objectives()
             assert(not result.ok and result.code == "FEATURE_DISABLED")
-            assert(writes == 1 and snapshot_calls == 1)
+            assert(writes == 0 and snapshot_calls == 1)
         """)
 
 

@@ -14,6 +14,7 @@ class SharedBossDefeatReceiptRegression(unittest.TestCase):
         self.base.setUp()
         self.h = self.base.h
         self.h.load_class("SharedBossEncounterDomainLogic")
+        self.h.load_class("ExplorationRunQueryLogic")
         self.h.load_class("AutoExplorationCombatLogic")
         self.lua = self.h.lua
         self.lua.execute("""
@@ -37,7 +38,9 @@ class SharedBossDefeatReceiptRegression(unittest.TestCase):
             end
             function sharedRun()
                 local members={p=sharedParty('p'), npc=sharedParty('npc'), keep=sharedParty('keep')}
-                return {seed=11, turn=1, state='ACTIVE', playerPartyId='p', dungeonId='DUN_LOW_FOREST',
+                -- Defeat receipts exercise automatic joins; manual preparation is tested separately.
+                return {seed=11, turn=1, state='ACTIVE', autoMode=true, playerPartyId='p', dungeonId='DUN_LOW_FOREST',
+                    graph={bossNodeId='B'},
                     rules={bossCombatMode='SHARED_INCREMENTAL_V1'},
                     combatDefeatPolicy=domain:CreateCombatDefeatPolicy(),
                     environment={bossHp=100,bossMaxHp=100,bossDefeated=false,

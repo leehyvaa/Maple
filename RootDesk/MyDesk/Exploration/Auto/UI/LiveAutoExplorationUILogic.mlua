@@ -19,6 +19,13 @@ script LiveAutoExplorationUILogic extends Logic
 	property number PresentationUntil = 0
 	property boolean NodeResultShown = false
 	property number PresentationPausedAt = 0
+	property integer GatheringPhaseIndex = 1
+	property boolean GatheringActionStarted = false
+	property string PresentedRewardActionId = ""
+	property table PresentedRewardActions = {}
+	property number EncounterReadyAt = 0
+	property string StagedReplayRewardActionId = ""
+	property integer StagedReplayRewardVersion = 0
 	property Entity MapTakeoverButton = "2c5506cd-a193-4455-b5b0-6fbfb647ee56"
 	property Entity CombatTakeoverButton = "fe910f00-7e89-4ff1-b6a5-de34dcee86a0"
 	property table ButtonHandlers = {}
@@ -51,7 +58,7 @@ script LiveAutoExplorationUILogic extends Logic
 			if isvalid(entity) then
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_AudioCueLogic:Play("UI_CLICK_DYNAMIC")
-					self:Send("default", "AUTO_TAKEOVER", "")
+					self:RequestTakeover("default")
 				end)
 				table.insert(self.ButtonHandlers, { entity = entity, connection = connection })
 			end
@@ -74,9 +81,14 @@ script LiveAutoExplorationUILogic extends Logic
 		-- Clears all run-owned handoff/recovery state before a new manual/auto session can reuse this UI logic.
 		self:CloseNodePresentation("default")
 		self.PresentedNodeSequence = 0
+		self.PresentedRewardActionId = ""
+		self.PresentedRewardActions = {}
 		self.DeferredNodeResult = nil
 		self.PresentationPhase = ""
 		self.PresentationPausedAt = 0
+		self.EncounterReadyAt = 0
+		self.StagedReplayRewardActionId = ""
+		self.StagedReplayRewardVersion = 0
 		self.JobId = ""
 		self.SquadId = ""
 		self.PlayingBattleId = ""
@@ -112,7 +124,7 @@ script LiveAutoExplorationUILogic extends Logic
 		for _, entity in ipairs({ self.MapTakeoverButton, self.CombatTakeoverButton }) do
 			if isvalid(entity) then
 				entity.Enable = self.JobId ~= ""
-				entity.ButtonComponent.Enable = not self.TakeoverRequested
+				entity.ButtonComponent.Enable = not self.TakeoverRequested or self.StepPaused
 				entity.TextGUIRendererComponent.Text = self.TakeoverRequested and "ui.auto.takeover_pending" or "ui.auto.takeover"
 			end
 		end
@@ -121,14 +133,30 @@ script LiveAutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RequestTakeover(string sessionKey)
+		-- An explicit click can retry the same stopped run after bounded recovery, without new dispatch or charge.
+		if self.JobId == "" then return end
+		if self.StepPaused then
+			self.DeferredTakeover = true
+			self.RecoveryAttempts = 0
+			self.RecoveryAt = _UtilLogic.ElapsedSeconds + 1
+			return
+		end
+		self:Send(sessionKey, "AUTO_TAKEOVER", "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Resume(string sessionKey)
 		-- Keeps playback confirmation queued if the takeover request is still in flight.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		c.ScreenRoot.Enable = true
+		if self.DeferredNodeResult ~= nil then return end
 		if self.PlayingBattleId ~= "" then
 			self.DeferredAcknowledgement = self.PlayingBattleId
-			if c.GetRequestPhase() == "IDLE" then self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement) end
+			if c.GetRequestPhase() == "IDLE" and not c.HasPendingCombatOutcome() then
+				self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
+			end
 		else
 			c.Render()
 			self:RenderControls()
@@ -162,6 +190,7 @@ script LiveAutoExplorationUILogic extends Logic
 		self.StepPaused = true
 		self.RecoveryAttempts += 1
 		self.RecoveryAt = self.RecoveryAttempts <= 3 and (_UtilLogic.ElapsedSeconds + 2 ^ self.RecoveryAttempts) or 0
+		self:RenderControls()
 		log_warning("DE-AUTO UI_RECOVERY code=" .. code .. " attempt=" .. tostring(self.RecoveryAttempts))
 	end
 
@@ -171,6 +200,7 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.JobId == "" then return false end
 		local now = _UtilLogic.ElapsedSeconds
+		if not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then self.EncounterReadyAt = 0 end
 		if self:PollNodePresentation(sessionKey) then return true end
 		if c.GetRequestPhase() ~= "IDLE" and c.GetRequestDeadline() > 0 and now >= c.GetRequestDeadline() then
 			c.SetRequestPhase("IDLE")
@@ -185,13 +215,25 @@ script LiveAutoExplorationUILogic extends Logic
 		elseif c.GetRequestPhase() == "IDLE" and self.DeferredTakeover and not self.TakeoverRequested then
 			self:Send(sessionKey, "AUTO_TAKEOVER", "")
 		elseif c.GetRequestPhase() == "IDLE" and self.DeferredAcknowledgement ~= "" then
-			self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
+			if not c.HasPendingCombatOutcome() then self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement) end
 		elseif c.GetRequestPhase() == "IDLE" and not self.StepPaused and c.ScreenRoot.Enable
 			and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON" and now >= self.NextStepAt
 			and (c.GetRun() == nil or (c.GetRun().pendingBattleId or "") == "") then
-			self:Send(sessionKey, "AUTO_STEP", "")
+			if not self:WaitForEncounterPresentation(sessionKey, now) then self:Send(sessionKey, "AUTO_STEP", "") end
 		end
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean WaitForEncounterPresentation(string sessionKey, number now)
+		-- Let the shared approach animation finish and show its choices before the AI decides.
+		local c = self:GetContext(sessionKey)
+		local party = c.GetPlayerParty()
+		local encounter = party ~= nil and party.pendingEncounter or nil
+		if encounter == nil or encounter.kind ~= "SQUAD" then self.EncounterReadyAt = 0; return false end
+		if (encounter.presentationMode or "APPROACH_CHOICE") == "APPROACH_CHOICE" and not c.GetEncounterSceneReady() then return true end
+		if self.EncounterReadyAt == 0 then self.EncounterReadyAt = now end
+		return now < self.EncounterReadyAt + 2
 	end
 
 	@ExecSpace("ClientOnly")
@@ -233,13 +275,19 @@ script LiveAutoExplorationUILogic extends Logic
 		-- Applies an accepted live-auto result; split from HandleResult to keep each within budget.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return false end
+		self.EncounterReadyAt = 0
 		local previous = c.GetPlayerParty()
 		local fromNode = previous ~= nil and (previous.nodeId or "") or ""
 		c.SetRun(result.run)
 		c.SetManual(result.run.manual)
+		if (result.run.pendingBattleId or "") == "" then
+			self.PlayingBattleId = ""
+			self.DeferredAcknowledgement = ""
+		end
 		local current = c.GetPlayerParty()
 		local toNode = current ~= nil and (current.nodeId or "") or ""
-		if result.liveAuto == true and fromNode ~= "" and toNode ~= "" and fromNode ~= toNode then
+		if result.liveAuto == true and fromNode ~= "" and toNode ~= "" and fromNode ~= toNode
+			and self:ShouldAnimateMovement(result, fromNode, toNode) then
 			self:CloseNodePresentation(sessionKey)
 			c.Render()
 			c.AnimatePartyMarker(fromNode, toNode)
@@ -251,6 +299,7 @@ script LiveAutoExplorationUILogic extends Logic
 			return true
 		end
 		if result.liveAuto == true and self:StartNodePresentation(sessionKey, command, result) then return true end
+		if result.liveAuto == true and self:StartRewardPresentation(sessionKey, command, result) then return true end
 		self.StepPaused = false
 		self.RecoveryAt = 0
 		if command ~= "COMMAND:AUTO_LOAD" then self.RecoveryAttempts = 0 end
@@ -287,13 +336,7 @@ script LiveAutoExplorationUILogic extends Logic
 			return true
 		end
 		if result.replay ~= nil then
-			self:CloseNodePresentation(sessionKey)
-			if self.DeferredAcknowledgement ~= "" then
-				self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
-			elseif self.PlayingBattleId ~= result.run.pendingBattleId then
-				self.PlayingBattleId = result.run.pendingBattleId
-				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({ replay = result.replay }))
-			end
+			self:PresentBattleReplay(sessionKey, result)
 			return true
 		end
 		self.PlayingBattleId = ""
@@ -307,12 +350,54 @@ script LiveAutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PresentBattleReplay(string sessionKey, table result)
+		-- The shared replay completion owns loss feedback and the combined post-combat loot window.
+		self:CloseNodePresentation(sessionKey)
+		local c = self:GetContext(sessionKey)
+		if self.DeferredAcknowledgement ~= "" then
+			if not c.HasPendingCombatOutcome() then self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement) end
+			return
+		end
+		local reward = result.replayRewardSummary
+		if reward ~= nil and (reward.sourceActionId ~= self.StagedReplayRewardActionId
+			or (reward.version or 0) ~= self.StagedReplayRewardVersion) then
+			local watched = _MasterDataValueLogic:CopyValue(reward)
+			watched.autoContinueSeconds = 3
+			if c.StageRewardForReplay(watched, watched.sourceActionId) then
+				self.StagedReplayRewardActionId = reward.sourceActionId
+				self.StagedReplayRewardVersion = reward.version or 0
+			end
+		end
+		if self.PlayingBattleId == result.run.pendingBattleId then return end
+		self.PlayingBattleId = result.run.pendingBattleId
+		local plan = { action = "REPLAY", ownedClientActionId = result.run.pendingBattleId,
+			payloadJson = _HttpService:JSONEncode({ replay = result.replay }) }
+		c.StageCombatOutcome(sessionKey, plan, result)
+		if result.nodePresentation ~= nil and result.nodePresentation.rewardSummary ~= nil then
+			self.PresentedRewardActionId = result.nodePresentation.rewardSummary.sourceActionId
+			self.PresentedRewardActions[self.PresentedRewardActionId] = true
+		end
+		_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", plan.payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldAnimateMovement(table result, string fromNode, string toNode)
+		-- Defeat pushback follows the battle, and event relocation follows its story, like the manual presenter.
+		if result.replay ~= nil and (result.replayNodeId or "") ~= toNode then return false end
+		local entry = result.nodePresentation
+		if entry ~= nil and (entry.sequence or 0) > self.PresentedNodeSequence and entry.activity ~= nil
+			and entry.activity.kind == "EVENT" and entry.activity.nodeId == fromNode then return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CloseNodePresentation(string sessionKey)
 		-- Closes the previous node's foreground immediately before movement or screen handoff.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		if isvalid(c.EventRoot) then c.EventRoot.Enable = false end
 		if isvalid(c.ActivityRoot) then c.ActivityRoot.Enable = false end
+		if isvalid(c.MiniGamePopup) then c.MiniGamePopup.Enable = false end
 		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then mapWindow.Enable = true end
 		c.HideAltarPresentation()
@@ -336,11 +421,15 @@ script LiveAutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table GatheringView(table c)
 		-- Reuses the manual gathering scene without opening its interactive minigame.
+		local run = c.GetRun()
 		return { mapWindow = c.GetMapWindow(), activityRoot = c.ActivityRoot,
+			dungeonId = run ~= nil and run.dungeonId or "",
 			eventRoot = c.EventRoot, miniGamePopup = c.MiniGamePopup, trapNotice = c.TrapNotice,
 			titleText = c.ActivityTitle, logText = c.ActivityLog, ore1 = c.Ore1, ore2 = c.Ore2,
 			ore3 = c.Ore3, sealedChest = c.SealedChest, guardian = c.GatherGuardian,
-			scout = c.GatherScout, mage = c.GatherMage }
+			scout = c.GatherScout, mage = c.GatherMage, playCustomAction = c.PlayAvatarCustomAction,
+			encounterRoot = c.EncounterRoot, encounterSlash = c.EncounterSlash,
+			rivals = { c.EncounterRival1, c.EncounterRival2, c.EncounterRival3 } }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -361,6 +450,8 @@ script LiveAutoExplorationUILogic extends Logic
 		self.PresentationUntil = self.PresentationStartedAt + 5
 		self.NodeResultShown = false
 		self.PresentationPausedAt = 0
+		self.GatheringPhaseIndex = 1
+		self.GatheringActionStarted = false
 		c.ScreenRoot.Enable = true
 		c.Render()
 		if activity.kind == "EVENT" then
@@ -383,6 +474,9 @@ script LiveAutoExplorationUILogic extends Logic
 		if self.DeferredNodeResult == nil then return false end
 		local c = self:GetContext(sessionKey)
 		local now = _UtilLogic.ElapsedSeconds
+		if self.PresentationPhase == "REWARD_OPENING" or self.PresentationPhase == "REWARD" or self.PresentationPhase == "OUTCOME" then
+			return self:PollRewardPresentation(sessionKey, now)
+		end
 		if c == nil or not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then
 			if self.PresentationPausedAt == 0 then self.PresentationPausedAt = now end
 			return true
@@ -397,20 +491,15 @@ script LiveAutoExplorationUILogic extends Logic
 		local elapsed = now - self.PresentationStartedAt
 		if self.PresentationPhase == "EVENT" and elapsed >= 2 and not self.NodeResultShown then
 			self.NodeResultShown = true
+			-- A delayed poll must still leave three visible seconds to read the newly shown outcome.
+			self.PresentationUntil = math.max(self.PresentationUntil, now + 3)
 			if result.nodePresentation.eventResult ~= nil then
 				c.ShowEventResultPresentation(result.nodePresentation.eventResult, nil)
 			end
 			self:LockNodeControls(sessionKey)
 			log("DE-AUTO NODE_AUTO_CHOICE sequence=" .. tostring(self.PresentedNodeSequence))
 		elseif self.PresentationPhase == "GATHER" then
-			local activity = result.nodePresentation.activity
-			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, self.NodeResultShown)
-			if frame.showTrap then self.NodeResultShown = true end
-			_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, self:GatheringView(c))
-			if frame.complete then
-				c.TrapNotice.Enable = false
-				c.ActivityLog.Text = "ui.auto.node.resolved"
-			end
+			if not self:PollGatheringPresentation(sessionKey, now, elapsed) then return true end
 		end
 		if now < self.PresentationUntil then return true end
 		local command = self.DeferredNodeCommand
@@ -418,6 +507,83 @@ script LiveAutoExplorationUILogic extends Logic
 		self.PresentationPhase = ""
 		self.NextStepAt = now
 		-- Keep the result visible during same-node/NPC steps; movement closes it in ApplyLiveResult.
+		self:ApplyLiveResult(sessionKey, command, result)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PollGatheringPresentation(string sessionKey, number now, number elapsed)
+		-- Replays the already scored trap/site phases with the manual approach and gathering action.
+		local c = self:GetContext(sessionKey)
+		local entry = self.DeferredNodeResult.nodePresentation
+		local phases = entry.gatheringPhases or { { activity = entry.activity } }
+		local activity = phases[self.GatheringPhaseIndex].activity
+		local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, self.NodeResultShown)
+		if frame.showTrap then self.NodeResultShown = true end
+		if not self.GatheringActionStarted then
+			if self.GatheringPhaseIndex == 1 then
+				_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, self:GatheringView(c))
+				if not frame.complete then return false end
+				c.ActivityLog.Text = frame.completeText or ""
+			elseif now < self.PresentationUntil then return false end
+			self.GatheringActionStarted = true
+			c.TrapNotice.Enable = false
+			_ManualExplorationActivityPresenterLogic:PlayGatheringAction(self:GatheringView(c))
+			self.PresentationUntil = now + _ManualExplorationPresentationCatalogLogic:GetNumber(
+				activity.phase == "TRAP" and "MINIGAME_AUTO_TRAP_SECONDS" or "MINIGAME_AUTO_SITE_SECONDS")
+			return false
+		end
+		if now < self.PresentationUntil then return false end
+		if self.GatheringPhaseIndex < #phases then
+			self.GatheringPhaseIndex += 1
+			self.GatheringActionStarted = false
+			self.NodeResultShown = false
+			self.PresentationStartedAt = now
+			self.PresentationUntil = now + _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_CONTINUE_DELAY_SECONDS")
+			activity = phases[self.GatheringPhaseIndex].activity
+			c.SetActiveActivity(activity)
+			_ManualExplorationActivityPresenterLogic:ApplyGatheringContinuation(activity, self:GatheringView(c))
+			return false
+		end
+		c.ActivityLog.Text = "ui.auto.node.resolved"
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StartRewardPresentation(string sessionKey, string command, table result)
+		-- Opens the same immutable loot list as manual exploration without issuing a gameplay command.
+		if result.replay ~= nil then return false end
+		local summary = result.activityRewardSummary or (result.nodePresentation ~= nil and result.nodePresentation.rewardSummary or nil)
+		if summary == nil or self.PresentedRewardActions[summary.sourceActionId] == true then return false end
+		local watched = _MasterDataValueLogic:CopyValue(summary)
+		watched.autoContinueSeconds = 3
+		local c = self:GetContext(sessionKey)
+		if c == nil or not c.DispatchImmediateRewardSummary(watched, watched.sourceActionId) then return false end
+		self.PresentedRewardActionId = watched.sourceActionId
+		self.PresentedRewardActions[watched.sourceActionId] = true
+		self.DeferredNodeResult = result
+		self.DeferredNodeCommand = command
+		self.PresentationPhase = watched.sourceKind == "RIVAL" and watched.outcome == "LOSS" and "OUTCOME" or "REWARD_OPENING"
+		self.PresentationUntil = _UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PollRewardPresentation(string sessionKey, number now)
+		-- Waits for actual loot-screen ownership and its confirmation before replay, takeover or settlement.
+		local c = self:GetContext(sessionKey)
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if self.PresentationPhase == "OUTCOME" and c ~= nil and c.HasPendingCombatOutcome() then return true end
+		if self.PresentationPhase == "REWARD_OPENING" then
+			if screen == "REWARD_SUMMARY" then self.PresentationPhase = "REWARD"; return true end
+			if now < self.PresentationUntil then return true end
+			log_warning("DE-AUTO NODE_REWARD_ROUTE_TIMEOUT action=" .. self.PresentedRewardActionId)
+		end
+		if c == nil or not c.ScreenRoot.Enable or screen ~= "MANUAL_DUNGEON" then return true end
+		local result, command = self.DeferredNodeResult, self.DeferredNodeCommand
+		self.DeferredNodeResult = nil
+		self.PresentationPhase = ""
+		self.NextStepAt = now
 		self:ApplyLiveResult(sessionKey, command, result)
 		return true
 	end

@@ -133,9 +133,11 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_prepared_presenter_releases_jobs_without_rebuilding_board(self):
         h = create_harness()
-        h.load_class('PlacementCombatPresenterLogic', {'Stop', 'ResetReplayState', 'BeginWithCompletion'})
+        h.load_class('PlacementCombatPresenterLogic', {'Stop', 'ResetReplayState', 'BeginWithCompletion', 'BuildPresenterContext'})
+        h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext', 'ClearImpactEffects'})
         h.lua.execute('''
             local p=_PlacementCombatPresenterLogic
+            _PlacementCombatEffectsPresenterLogic.InstalledContexts={default=p:BuildPresenterContext()}
             p.OutcomePanel=nil
             local themeResets,boardBuilds,bindings,cleared=0,0,0,0
             function p:Find() return nil end
@@ -167,7 +169,9 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_preparation_handoff_does_not_reopen_base_or_combat_background(self):
         h = create_harness()
-        h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers'})
+        h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers', 'InstallExplorationPresentationPorts'})
+        h.load_class('ExpeditionPresentationUILogic', {'RegisterManualRecoveryPort'})
+        h.load_class('RewardSummaryUILogic', {'RegisterSettlementClaimPort'})
         h.load_class('ExpeditionCombatSessionOrchestratorLogic', {'Install', 'GetContext', 'BeginCombatReplay'})
         h.lua.execute('''
             local routes={};local baseCalls,screenCalls,combatCalls,starts=0,0,0,0
@@ -175,7 +179,8 @@ class ReplayVersionRegression(unittest.TestCase):
             _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE',ForceBase=function()
                 baseCalls=baseCalls+1
             end}
-            _ExpeditionPresentationUILogic={PrepareReplayOwner=function() end}
+            _ExpeditionPresentationUILogic=setmetatable({_T={},PrepareReplayOwner=function() end},
+                {__index=_ExpeditionPresentationUILogic})
             _UIPresentationEventBusLogic={DecodeObject=function() return {replay={}} end}
             _PartyStatusHudUILogic={EnterManualReplay=function() end}
             _PartyStatusHudSinkLogic={EnterManualReplay=function() end}

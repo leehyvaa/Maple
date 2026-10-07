@@ -1,5 +1,127 @@
 # 연속 검토 상태
 
+## 2026-10-07 — 라이브 선택·정산·재접속 진행 복구
+
+- 현재 feature/live1에는 origin/develop의 친구 수정 일부가 빠져 있었다. a1acd033/618863ed/39c792af/770a479b/b18bc6e1의 의도와 실제 본문을 대조해 필요한 .mlua 경계만 반영했다. .ui 스타일/새 버튼/차단 설정은 가져오지 않았다. 현재 브랜치 변경과 기존 미커밋 작업을 유지한다.
+- 수정15클래스: 리그 상자 미존재 정수 검증 호출 및 결산/재화 툴팁 속성 ExecSpace 주석을 수정했다. 닫기는 진행 중 선택 유지/미선택 1번 선택 후 저장 응답을 기다린다. 팝업 누락·표시 실패도 같은 경로로 복구한다. 상자/ACK 응답 유실은 최초 ID/선택으로 5초마다 자동2회, 상한 뒤 명시 재시도다. 반복 조회/무확인 ACK/자동 보상 삭제는 하지 않는다.
+- 서버 중복 ACK는 Store/commit/시즌 보상을 반복하지 않는다. League 단독 ACK는 기존 검토된 single-value Batch 조건에 합류하고, 시즌 보상 등 복수 참여자는 Transact다. 영수증 없는 ACK의 1000005+빈 successKeys 명시 거절만 UoW 원복 후 입력을 유지한다. 시간 초과/모순/불완전 성공과 다른 저장은 불확실 저장 차단을 유지한다. 저장 스키마·키·콘텐츠 ID·영수증 형식 변경 없음.
+- 공통 획득 표시의 카드/프레임/입력/정리 오류는 가림과 active를 해제하고 다른 큐를 보존한다. ACK 후 연출 완료는 once/flow 소유권을 검사하고 후속 콜백 오류·완료 뒤 결산 화면10초 잔류는 본부로 복귀한다. 정상 성장 선택 화면은 보존한다. 승급 비용 이름의 미존재/ServerOnly 카탈로그 호출도 제거했다.
+- 탐험 ClaimResult의 성공/거절 모두 clientActionId를 전달한다. 성공 route 안에서 claim을 시작하고 화면 자체의10초 대기 상한→재시도 입력→실패10초 지속 시 본부 복귀를 둔다. 서버 미수령 run/영수증은 유지하고 늦은 응답은 닫힌 화면을 다시 열지 않는다. 최종 완료/획득 콜백 오류도 복귀를 막지 않는다.
+- 자동 리그 확인 후 SHOW_AUTO_SETTLEMENT 직후에 오래된 화면의 ReturnToSquad를 부르던 순서 오류를 수정했다. 비동기 진입이 기존 job을 복원한 뒤 continueAfterLeagueAck로 job ACK를 한 번 시작한다. 수정 전 원본 본문을 메모리에 로드해 같은 host 입력의 실패를 확인했고 수정 후 통과했다. payload 표식은 클라이언트 전환용이며 DB에 추가하지 않았다.
+- 호스트 회귀: 상자11·결산 전환10·ACK 저장7·공통 획득/승급6·수동 정산11(합계45) 통과. 기존 정산 표시8·콘텐츠 복구 예산16도 통과. 확대 저장30은 업무29통과/계측 coverage1실패다. 초기 fixture의 구형 부적합 상자/season 입력·클래스 global 포트·ReleasePendingSettlementClaim 누락을 보완했다. 확대 저장 첫 실행의 다수 실패는 최신 단독 고정 본문 비교에서 재현되지 않았고, 최신 전체 재실행은 계측 실패만 남았다.
+- 계측 미해결: SharedStorageBatchLogic 2 native 호출은 일부 호출자가 계측하는 새 위임 경계이며, OperatorConnectionStorageLogic 4곳은 raw secret을 관측기로 넘기지 않는 정책이다. ChampionsSeasonPartStorageLogic의 read/reset3곳도 기존 source guard에 미관측으로 남는다. 이 검사는 진행 성공/실패를 바꾸는 제품 경로의 증거가 아니다. 중복 계측/비밀 전달을 피하려고 이번 진행 수정으로 이 별도 어댑터를 변경하거나 검사를 우회하지 않았다. 전체 회귀/계측 PASS로 보고하지 않는다.
+- 정적: 전역807개 사용자 클래스의 직접 메서드 연결/속성 ExecSpace 주석과 리터럴 화면 Navigate 등록을 검사했다. 최종 수정15클래스의 self/중복/전역 호출·diffcheck와 회귀 등록을 확인했다. CoreVersion/LaunchFeatureGate/LeagueRule/LeagueTier 시작 SHA 동일. 본 작업의 .ui/.map/.model/.codeblock/Environment/Archive 쓰기 및 stage/commit/push 없음.
+- 호환성 범위: schema1 합성 리그 원문→ACK/거절 원복→저장 재로드에서 기존 영수증/unknown 필드를 보존했다. 실제 출시 유저 사본·엔진 타입/렌더·실제 운영 DB/게시 환경 재접속·배포/롤백은 미검증이며 업데이트 준비 완료 판정이 아니다. Maker는 사용자 지시에 따라 NOT_RUN이다.
+- 문서: Architecture_Guide·부록03/16·StateMachine_Matrix·회귀 README/catalog 최신화. GDD 본문과 DATA_EDIT_HERE/ASSET_EDIT_HERE의 저장/데이터 규칙 변경 없음. 추가로 재현되는 진행 정체 후보를 찾지 못해 이번 호스트 리뷰를 종료한다. 새 재현 입력/관련 수정/엔진 검증 요청 때 재개한다.
+- 원본/중간 근거는 C:/Users/k05n1/AppData/Local/Temp/de-blocking-recovery-20261007-uZOb0N에 보관했다.
+
+
+## 2026-10-07 — 전체 콘텐츠 사용자 진행 경계 검토·수정
+
+- 프론트 요청 대기/복구와 저장·카탈로그 검증 종료 조건을 전역 검색하고 콘텐츠별 소유권을 대조했다. 리그·챔피언십/플레이오프의 기존 검토에 이어 프로필·에너지·우편·각인·임무·편성·자동 탐험·상점·시설·대화·성장 정산을 집중 실행했다. 의도된 챔피언십·플레이오프·은퇴 차단과 Maker 제외/26.10은 유지한다. 최종 재검토에서 추가로 재현되는 후보를 찾지 못해 이번 호스트 검토를 종료한다. 모든 엔진/운영 유저 경로의 무결함 판정은 아니다.
+- 수정16클래스: 프로필/에너지 유실은 원래 ID와 이름·마크/수량을 유지하는 명시 재확인으로 버튼을 복구한다. 미확정 유료 요청은 닫기/재진입에도 유지하며 숨은 정상 응답은 소유권을 정리한다. 복구 조회는 공통 예산2회(우편은1회)에서 멈추며 변경 입력은 정상 권위 확인 전 잠근다. 자동 탐험은 새로고침, 상점·진료실·스카우트는 원요청 재확인, 리그 충전은 조회 확인을 사용한다. 대화는 기존 취소/닫기 경로로 돌아간다. 성장 실패는 완료/ACK 없이 방문 콜백을 취소하며, 대원 목록 없는 성공 payload도 빈 성장 큐로 완료하지 않는다. 각인·임무의 무효 성공 payload도 권위 확인으로 인정하지 않는다.
+- 추가 데이터 순환: SkillEconomyCatalogLogic은 lowerGrade의 자기/다중 순환을 로드 전에 거부한다. SettlementRewardPolicyLogic의 정산 스킬 폴백도 등급 방문 집합으로 끝내며 순환 진단을 남긴다. 실제 현재 SkillGradeEconomyData.csv는 새 파서를 통과했다. CSV/저장 구조·기존 동결 cargo는 변경하지 않았다.
+- 원본 재현: 수정 전 프로필/에너지의 영구 버튼 잠금과 6개 조회 루프를 동일 호스트 입력으로 확인했다(100회 tick에 조회100/101회). 수정 후 조회 상한/명시 재확인 통과. 원본 등급 파서는 순환을 수용하고 정산 선택은 테스트 안전 상한20에 도달했다; 수정 후 순환 거부/방문2회 종료. 원본 소스를 메모리에서 로드했으며 작업 트리 교체·DB 호출을 하지 않았다.
+- 호스트 회귀: 유료 popup8·콘텐츠 복구16·우편11·대화11·상점7·성장 응답8·리그 입장7·프로필 변경권8·에너지 거래6/팝업2·등급 순환/현행 CSV5·기존 정산 보존8 통과. 공통 진입23 최초 실행은18 통과/5 포트 누락 오류였고, 실제 스냅샷 부품 로드·UI/저널 포트를 보완해 해당5를 재실행 통과했다. 초기 신규 popup fixture의 문자열 UUID/Entity 포트 누락, 성장 toast·에너지 정책 포트 누락도 보완했다. 상점 기존 fixture는 현행 미확정 주문의 같은-ID 재진입과 locale-key 표시를 검사하도록 갱신했다. 통과 수를 전체 제품/Maker PASS로 합산하지 않는다.
+- 정적: 수정16클래스560메서드 중복/미해결 self 호출 없음, Lua 호스트 클래스 로드16·Python AST9·회귀3 등록·한정 diffcheck 통과. 기존 대화 UTF-8 도우미의 inline elseif 복합 대입은 호스트 변환기 한계라 회귀와 동일한 별도 lowering을 사용했다. Maker 타입 검사로 해석하지 않는다.
+- 데이터: 새 DB 호출/스키마/키/ID/계정 lease 없음. 합성 거래·기존 동결 V1 cargo와 미수령 기록 보존 회귀를 실행했으며 실제 출시 export·구버전 롤백·네이티브 DB/재접속은 미검증이다. .ui/.map/.model·.codeblock·Environment·Archive에 본 작업의 쓰기 없음.
+- 문서: Architecture_Guide·부록03/16/18·StateMachine_Matrix·카탈로그 DATA_EDIT_HERE·회귀 README/catalog 최신화. GDD 본문·ASSET_EDIT_HERE에 충돌하는 서술 없음. Contract는 새 사용자 범위만 기록했다.
+- 보호: LaunchFeatureGate·LeagueRule/LeagueTier·26.10 config의 시작 SHA 동일. HEAD e0ebbb7c 유지; 시작 미커밋175개와 별도 세션의 스크립트12개 변경을 보존한다. 본 에이전트 stage/commit/push/reset 없음. 원본/중간 근거는 C:/Users/k05n1/AppData/Local/Temp/de-content-progress-review-20261007-k5pXxH에 두었다.
+- 재개 조건: 실제 막힘 입력/로그, 관련 코드/기획 변경, Maker/게시 기능 검증의 새 요청. 기존 차단은 별도 지시 없이 해제하지 않는다.
+
+
+## 최종 통합 문서 확인 — 2026-10-07, root 인계
+
+- 모든 외부 세션 종료와 정확한 경로 보호 해제 뒤 최신 외부 문서 변경을 대조·보존했다. 최종 문서는 현재 settlement-v9/지원 XP 장부, 공유 SHOP_ACK 영수증 pin/해제, 튜토리얼/notice 단일 완료 소유권, 일반·리그 RAM 진행, 기존 Entity REPLAY_TRANSPORT와 presentation 검증, League 단독 ACK 저장 및 신규 지갑의 지원 header 계약을 반영한다. 저장 스키마·키·ID·영수증·기능 차단을 문서 작업에서 변경하지 않았다.
+- 삭제된 TransitionGroup/전환 지원 클래스와 round ID 오기, 손상·중복 문구를 현행 코드의 책임으로 정리했다. 외부 세션의 상자·정산·유료 요청 복구 설명과 이전 실측 기록은 유지한다. 근거 없는 과거 Maker 성공 문구는 복원하지 않는다.
+- 초기 전체 호스트 실행은 owner5의 관찰 결과 541개 중 446통과/95실패다. session6은 실패95개 각각의 원인·소유자·기존 후속 로그·미확인 범위를 임시 failure-disposition-6.json에 연결했다. 그때 확인한 후속 성공 로그20개를 현재 전체 통과로 합산하지 않는다. 이후 각 소유자의 수정·개별 재실행과 root 최종 결론은 별도 결과이며, 이 문서는 전체 호스트/Maker PASS를 주장하지 않는다.
+- 현행 좁은 인계: 각인 생성·검증은 기존 `dt_normal_*`/`dt_elite_*` 원본 예산으로 일치시키고 제품 드롭 678행의 값·키·확률·수량은 보존했다(owner2 `refine-contract-resolved-2.json`). 부록12에는 일반 설계 표와 이 호환 동작을 구분했다. UI 둘러보기는 현행 생성 카탈로그 43그룹·185방문 및 모든 제목 키 등록을 확인해 부록16을 수정했고, Guide의 툴팁 설명은 최종 공용 스킨 구현에 맞춰 아래 결과와 함께 갱신했다.
+- owner5의 당시 후속 근거: 그 시점 중앙 카탈로그와 보관된 canonical `--suite all --list`는 모두 568항목이며 이전 등록 누락 3경로도 각각 1회 등록되어 있다. 목록 일치는 568개 실행 통과를 뜻하지 않는다. 진단은 동일 계정/VM의 실제 `EPHEMERAL_RUN_V1` 출정·조회와 정상 flush의 최초 접속 사실·영수증과 13도메인 상태을 관측한다. owner5의 mature 회귀 13건 기록은 이 범위·독립 보존 불변식·폐기된 두 런/상한 후 continuation의 조기 거절이며, 외부/인라인 비교·전체 mature/정산/재접속·21런·네이티브 비용 동등성은 확인한 것으로 표현하지 않는다. 하네스는 무인자 `Install*` 본문의 실제 서비스 `Register*Port` 호출로 설치자를 찾고, 진단 JSON 전송 필드 정리는 분류/장부 판정을 바꾸지 않는다.
+- 최종 구조 인계: 본부 오류 formatter는 facade context, 운영 자산 timeout은 actionId를 보존하는 LocalPlayer 이벤트, 수동 복구/정산 해제는 클라이언트 조합 root의 좁은 포트로 연결한다. 전투 `ChannelFields`·순수 `Peek`는 Semantics, 초기화·쓰기·만료는 Status가 소유한다. 초기화 미리보기의13개 읽기 허용 도메인은 필드 카탈로그로 분리하고 일반8개 조회·원본/영수증 보존을 유지한다. 서버 정책 완료→대상 클라이언트 통지의 sole SERVER_COMPOSITION 계약과 특정 스크롤 위젯 UISHELL 분류를 현재 CSV와 대조했다. 직접 참조·전체 소유자 전달·등록 콜백 확장 그래프는 별도 근거로 구분하며 전체 무순환/전체 감사 통과를 추론하지 않는다. 이전 전체 실행 및 당시 실패 목록은 역사 기록이고, 이미 완료된 개별 수정을 현재 실패로 재인용하지 않는다.
+- 최종 확인: root의 `final-verification-summary.json`에 기록된 안정 전체 실행은 **562명령 중 550통과/12실패**(1551.844초, sourceStable=true)다. 수정 후 15개 집중 실행(9통과/6실패)과 같은 180초 상한의 완료된 단독 재실행을 합친 **최신 파일별 결과는 556통과/6실패**다. 이는 전체 562명령을 다시 실행한 결과가 아니다. 아래 실패와 code-only 진단이 남아 **전체 PASS·출시 준비 완료로 판정하지 않는다**. 이전 failure-disposition/final-verification-ledger와 위 초기 실행은 당시의 역사 기록이다.
+- 최종 수정 사실: 새 직접 참조 순환 3개를 해소했고, RunState의 DBManager 역참조는 기존 `SaveCoordinatorState` 콜백이 매번 읽는 `requestReady` 값으로 연결했다. 권위는 기존 `PlayerDBManagerComponent.RequestReady`이며 새 캐시·DB 필드·수명 규칙은 없다. 목표 게이지의 비활성 Sprite 동반자는 SOLID_RUID로 통일하고 기존 Pixel track/fill·2px inset·왼쪽 pivot·폭·93 UUID를 보존한다. 6개 스킬 툴팁은 `applyInfoTooltipSkin`의 동일 패널/프레임을 사용하며 정비 저작 진입점도 위임한다. 가역 테마 생성은 공용 카드 제외와 기존 179행/10그룹을 일치시킨다.
+- 최종 데이터·오디오 근거: 활성 언어의 빈 번역 104셀·로케일 정렬 오류 6곳·키 색인 역전 5곳을 수정하고 투어 제목 26행, `OPERATOR_ASSET_TIMEOUT`/`REPLAY_TRANSPORT` 주제 및 기존 readiness 포트 출처를 실제 경계와 맞췄다. 기존 키·비어 있지 않은 번역·관리 wrapper는 보존한다. Native Entity.SendEvent의 REPLAY_TRANSPORT publisher 추출 경고는 별도로 남는다. sound-showcase 회귀는 239스킬(몬스터189/고유50)의 CAST/HIT/PROC **717키 전체**를 검사하며 기존 공통60·목적6·비ambient 조건도 유지한다. 전체 실행의 `game_audio_integration_regression.py`도 통과했으나 네이티브 청음 결과는 아니다.
+- 시간 초과 재검증: scanner의 두 후행 공백 정규식은 의미를 유지하는 `trimEnd()`로 교체했다. 최종 단독 architecture-extract/dataset-allowlist **33케이스가 24.588초**에 통과했다. 수동 replay 보관 회귀는 테스트 내부의 제한된 문자열 JSON 포트만 보완하여 원래 **400 claim 입력**과 저장/오류/ACK 검사를 유지했고 **4테스트가 90.871초**에 통과했다. 두 실행 모두 180초 상한이며 제품 codec·스키마·입력 수·검사 조건을 완화하지 않았다. 호스트 시간은 게임 네이티브 성능 측정이 아니다.
+
+최신 실패 파일 6개는 다음과 같다(`post-correction-checks/results.json`).
+
+| 경로 | 남은 실패 범위 |
+|---|---|
+| `tools/msw/audit_phase10_data.cjs` | 관리 LocaleDataSet wrapper 8개의 CoreVersion 불일치 |
+| `tools/msw/tests/tooling/content_generation_extensibility.test.cjs` | 같은 wrapper 8개의 버전 게이트 |
+| `tools/msw/tests/tooling/rule_codex_data.test.cjs` | 같은 wrapper 8개의 버전 게이트 |
+| `tools/msw/tests/tooling/dependency_cycle_ratchet.test.cjs` | 직접/전체 소유자 그래프·SCC/상호 의존·역할 계약·DataStorage 요청 지점 색인 ratchet |
+| `tools/msw/tests/tooling/ui_touch_hit_area.test.cjs` | AccountResetOverlayUI/MakerSystemOverlayUI의 PopupGroup groupOrder/displayOrder 전역 OVERLAY_ORDER 4건 |
+| `tools/msw/tests/tooling/ui_touch_target_repair.test.cjs` | 같은 전역 OVERLAY_ORDER 4건 |
+
+최종 code-only 감사는 **sourceStable=true, ok=false, 실패 진단 564개**다. 크기 예산330건(메서드 줄209/클래스 줄95/메서드 수26), 직접 상호 의존4/SCC5, 역할 의존5/폴더2, hot-path 조회1, tuning1, 직접 generator 쓰기2 및 generator/하위 감사 실패가 기존 부채로 남는다. 요청 지점 IO 색인 ratchet은 유지한다. 별도 최종 대조에서 PortStatusBadge의 STATIC 불일치는 오늘 시계 표시 변경 때 발생한 것으로 확인해 LocalizedUIBindingData.csv의 해당 textMode 한 칸을 DYNAMIC으로 바로잡았다. 기존 번역 키·1428행·UUID·UI 배치·실행 코드를 보존했고, 번역 계약 14건과 틱 시계 4건이 통과했다. 독립 localization 감사에는 관리 wrapper 버전 8건만 남는다. 별도로 **202 UserDataSet 계약·8 LocaleDataSet CoreVersion wrapper**는 Maker 관리 경계다. 최종 작업 중 별도로 생성된 ObjectiveProgressPayloadPolicyLogic.codeblock과 Policy.directory는 내용을 수정하지 않고 소스 이름·기존 Logic 타입·고유 UUID·26.10.0.0 버전·EntryKey 일치를 확인해 통합한다. 마지막 감사의 누락 pair 진단은 해소됐지만 Maker 빌드·등록 실행은 검증하지 않았다. 프로젝트 CoreVersion **26.10.0.0**을 유지하고 wrapper를 손으로 낮추거나 등록 metadata를 만들어 게이트를 우회하지 않는다. 안정 해시는 통과 판정과 다르다.
+
+호환성의 실제 통과 범위는 전체 실행의 다음 **호스트 합성 대표 fixture**다.
+
+| 테스트 경로 | 검증한 스키마·보존 경로 |
+|---|---|
+| `tools/msw/tests/storage/resource_schema_migration_regression.py` (9테스트) | `Resources.schemaVersion` 1·2·3·4→4, 기존 잔액과 `appliedOpOrder`/`financialOpOrder` 보존, 저장 후 재로드; 미래/알 수 없는/잘못된 header는 변경·기본값 게시 전에 거절하고 원문을 보존 |
+| `tools/msw/tests/storage/recovered_resource_migration_regression.py` (8테스트) | `run.manual.parties[*].recoveredResources` 무버전/v1→v2, 원본·기존/unknown 자원 필드·영수증 보존, 저장/재로드 및 재시도 멱등성; 무효 map/header는 전체 변경을 차단 |
+| `tools/msw/tests/economy/shop_ack_delivery_receipt_regression.py` (10테스트) | 구형 missing-marker SHOP_ACK pending 영수증의 pin 보강·trim/냉재시도 보존, 공유 DELIVERED 확인 뒤 해제, 중복 지급 방지와 unsupported receipt header의 원문 보존 |
+
+위 검증은 실제 출시 계정 export나 네이티브 MSW DataStorage의 검증이 아니다. **실제 출시 snapshot, 구신 native writer 동시 운영·배포·롤백·게시 환경 재접속, Maker 타입/렌더와 네이티브 오디오**는 미검증이다. 저장 불확실 차단·영수증 보호·라이브 기능 및 출시 게이트를 유지한다. root는 최종 소스 2786해시 불변·작업 경로416개 검토·git diffcheck PASS를 확인했다. 이 문서와 정확한 경로별 해시는 root 통합 커밋의 근거이며 실제 커밋 여부는 root가 제공하는 커밋 해시로 확인한다. session6의 한정 문서 작업은 **REVIEW_COMPLETE_NO_MEANINGFUL_WORK**로 종료한다.
+- 정적 문서/소스/CSV 일치·UTF-8·변경 문서 diff 검사는 최종 result-6.json에 명령·로그·현재 해시와 함께 남긴다. root가 code-only 감사를, owner5가 호스트 전체 실행과 등록을 소유한다. session6은 중복 bulk suite를 실행하거나 assertion·제품 소스·중앙 harness/catalog/README를 변경하지 않는다.
+- 실제 출시 데이터 사본·native DB/재접속·Maker 타입/렌더·신구 writer/롤백 전체 호환성은 미확인이다. 과거 소실된 거래 영수증을 RESERVED만으로 재구성하지 않으며 저장 불확실 차단·필수 영수증 보호·모든 기능/출시 게이트를 유지한다. 최종 stage/commit은 root만 수행하고 Maker·liveDB·push·deploy는 하지 않는다. 근거·원본·임시 diff는 프로젝트 밖 DungeonExplorers-cli-review/final-integration에 보관한다.
+
+## 사용자 진행 막힘 검토 — 2026-10-07 코드 검토 종료
+
+- 화면 전환의 준비/프레임·게이트/진단 예외, 모션 정리 실패와 새 화면의 준비 취소 실패가 입력 잠금 또는 알파0를 남기는 경계를 재현했다. UITransitionLogic이 예외 경계와 독립 진단으로 복구하며, 권한 게이트 실패를 완료로 간주하지 않고 등록된 복구 화면으로 이동한다. 즉시 전리품/탐험 복귀도 ImmediatePresentation을 정리하고, 이미 실행한 route를 다시 실행하지 않는다. 정상적인 읽기 대기·중립 셸·이전 세대·감소 모션은 유지한다.
+- PlayerDBManagerComponent의 저장소 핸들 준비/hydrate/성공 후처리 예외로 IsLoading/RequestReady가 종결되지 않던 경계와, 종료할 검증이 재시도 카탈로그 검증에 다시 의존하는 경계를 재현·수정했다. 전체 LoadBootstrapAttempt를 기존 BOOTSTRAP_EXCEPTION/UnsafeSession 종료로 연결해 부분 계정의 저장·게임 요청을 열지 않으며 게시 환경은 기존 종료 호출을 사용한다. 원본/오류 객체를 로그 문자열로 변환하지 않는다. 정상 일시 읽기/카탈로그 재시도 상한은 그대로다.
+- 집중 호스트 결과: 전환18·읽기/접속 실패9·저장 주소/코덱8·요청 수명15·수동 정산/복귀7·성장 복귀1 통과. 최초 전체 접속17 실행의 신규3입력 실패는 게시 종료 port의 KickReason 누락으로, enum과 종료 사유 assertion을 넣고 해당 사례 및 읽기 클래스9를 재실행 통과했다. 과거 결과를 현재 전체 제품 PASS로 합산하지 않는다. 화면·타이머·퇴장/저장 일부는 명시된 호스트 포트다.
+- 기존 합성 계정 입력의 UserId 원문·ProfileCode 단일 이관·RunHistory/미수령 보상·영수증, 저장 후 재로드·불완전 ACK·부분 계정 무혼합·실패 후 새 로드/저장 차단을 확인했다. 이번 작업에 영구 필드/스키마/ID 변경이나 DB 호출 추가는 없다. 실제 출시 유저 export·구버전 롤백·네이티브 저장/재접속·Maker/게시 UI/RPC는 미검증이며 기능 완성/배포 준비 완료 판정이 아니다.
+- 수정2클래스71메서드 호스트 로딩/self 호출·Python AST2·대상 diffcheck·회귀 등록 확인. 새 클래스 의존 없음. Architecture_Guide·부록16/17/18·StateMachine_Matrix·회귀 README/catalog을 갱신했고, 남아 있던 이전 스타일/TransitionGroup 설명도 현행 단일 순차 교체로 맞췄다. GDD 본문/데이터·에셋 편집 안내에는 해당 변경과 충돌 없음.
+- 버전/차단4파일 SHA 불변: CoreVersion26.10·LaunchFeatureGate·LeagueRule/LeagueTier를 유지했다. .ui/.map/.model·.codeblock·Environment·Archive·운영 DB/Maker 미수정/미실행. 별도 작업의 스크립트 변경17개와 기존 staged/미커밋 변경도 보존했으며 본 작업으로 귀속하지 않는다. 직접 stage/commit/push하지 않았다.
+- 원본·한정 근거·중간 조사/todo는 C:/Users/k05n1/AppData/Local/Temp/de-progression-review-20261007-BevWdv에 보관한다. 추가 재현 결함을 찾지 못한 마지막 검토 뒤 이번 작업을 종료했다. 새 실패 입력/로그 또는 실제 점검 요청 시 해당 경로를 재개한다.
+
+## 리그 플레이오프 검토·공통화 — 2026-10-07 코드 검토 종료
+
+- 구형 동결 참가자 인덱스 누락의 빈 순위/잘못된 잔류, 손상 명단·누락/비정수/무한 합산 점수의 승격, 누적 오버플로의 부분 반영, 구형 플레이어 헤더 누락의 AI 채점·자기 팀 상대 주입을 재현·수정했다. LeagueSchedule의 동결 명단/플레이어 식별과 LeagueMatch의 검증된 합산 점수를 경기·상대 주입·최종 순위가 함께 사용하며 원본을 조회 중 보충 저장하지 않는다.
+- 참가자별 확정 보스 승리 판정을 SharedBossCombatPolicyLogic.ResolveCommittedPartyWins로 공통화했다. 챔피언십은 기존 진입점에서 위임하고, 수동 리그는 신뢰한 비공개 Run, 자동은 같은 정책의 DungeonResultReport 완료 결과를 읽는다. 다른 AI 팀 처치를 내 보너스 점수로 인정하는 경계를 재현해 수정했다. 전리품 자격과 참여 승리, 구형 판정·이미 저장한 보고서/아카이브는 유지한다. UI는 기존 탐험/재생·공용 카드 경로를 공유하고 서로 다른 전용 편성/시즌 화면을 유지한다.
+- 플레이오프 홈/결과 투영의 잘못된 커서 예외를 차단했고, 진출 안내·첫 경기의 정규 시드는 유지하면서 후속 경기의 동점 순위를 실제 팀 ID 판정에 맞췄다. UIBuilder 실제 참조24개·컴포넌트와 등록된 Navigate 진입/정산/복귀 경로를 정적으로 확인했다.
+- 영향 호스트 회귀: 진행/홈9·참가자6·정산/순위5·성과/수동정산6·보고서2·챔피언십7·정산/ACK13·진입복구7·보상 outbox3·기존 공유 피해4·카탈로그7·HOME5 통과. 현재 구매 확인창을 누락한 HOME 기대와 새 정책/기존 저장 검증 함수를 누락한 fixture만 보완했다. 제품 구매 규칙·저장 검증·회귀 assertion을 우회하지 않았다. 테스트 결과는 경로별 호스트 실행이며 전체 제품/Maker PASS를 뜻하지 않는다.
+- 기존 schema 1 합성 사본에서 누락 인덱스/헤더/커서·숫자 문자열 점수·추가 저장 키·보상·영수증을 보존하고 변경/저장/재로드·완료 재전송과 손상 입력의 무변경 거절을 확인했다. 새 영구 스키마·키·ID·데이터 기본값 덮어쓰기·별도 DB 호출은 없다. 실제 출시 유저 export·네이티브 저장·구버전 롤백 실행·실제 재접속은 미검증이다.
+- 수정11클래스 전체158메서드 호스트 로딩/self 호출·Python AST9·대상 diffcheck 통과. 새4개 의존에 역방향 호출 경로 없음. 부록02/11/18·Architecture_Guide·StateMachine_Matrix·기존 회귀 README/catalog을 갱신했다. GDD 본문·부록17·데이터/에셋 편집 안내에는 충돌 없음. PLAYOFF_ENABLED=0·등급 규칙·LaunchFeatureGate의 시작 SHA3개는 불변이며 접근 차단을 해제하지 않았다.
+- 원본·일회성 근거는 %TEMP%/de-playoff-review-20261007-gQVPMq에 보관. 외부 HEAD 이동과 staged/미커밋 변경을 보존하며 직접 stage/commit/push하지 않았다. 마지막 검토에서 추가 재현 결함이 없어 이번 반복을 종료한다. Maker·게시/UI/RPC·운영 DB 미실행이며 기능 완성·출시/차단 해제 준비 완료 판정은 아니다. 새 재현 또는 기능 점검 요청 시 재개한다.
+
+## 은퇴·교관 반복 검토 — 2026-10-07 코드 검토 종료
+
+- 개별 작업·교관 레코드와 성향 후보의 미지원 버전, 손상된 교관/후보 형식이 ValidatePayload를 통과하던 실패를 호스트에서 재현했다. FacilityStatePolicyLogic.GetValidationCode가 정규화·명령·저장 전 거절하여 원문을 보존하도록 수정했다. 영구 스키마·키·교관/전승 ID·지급 규칙을 바꾸지 않았다.
+- 시설 저장 회귀16 통과: 전체 상태의 구형 무표기/0~5, 개별 무표기/0/1, 저장 후 재로드·재실행·전승 ID/등급·배정·작업/영수증 보존 및 미지원 형식의 실제 레지스트리 인코딩 차단. 모든 입력은 합성 사본이며 실제 출시 유저 저장본/운영 DB 호환 검증은 아니다.
+- 은퇴 수령/롤백/중복13, 자동 점유5, 정확한 전승8, 슬롯 이관5, 성장/정산10, 교관 배정/해제 롤백·재시도2 통과. 자동 점유 fixture의 누락된 몬스터 카탈로그 읽기 포트를 보완했고 제품의 점유 검사나 assertion은 완화하지 않았다. 수정 정책10메서드 호스트 로딩·Python AST·대상 diffcheck 통과.
+- 교관 갤러리·선택 팝업·은퇴 후보/확정 대상과 메타 기록 조회/응답 소유권 연결을 코드/UIBuilder에서 대조했다. 은퇴 진입 차단 관련4파일 SHA는 시작값과 동일하다. Maker/게시 UI·실제 재접속·운영 저장을 수행하지 않았으며 차단 해제 또는 기능 완성/출시 준비 완료를 주장하지 않는다.
+- 부록09의 후보6개 설명을 해금한 고유·슬롯 후보 최대10개 표시/1~4등급 선택 계약으로 맞췄다. Architecture_Guide·TDD18·StateMachine_Matrix·회귀 README에 저장 실패 보존과 현재 차단을 반영했다. DATA_EDIT_HERE/ASSET_EDIT_HERE와 본문 GDD는 해당 구현 변경과 충돌하는 서술이 없어 수정하지 않았다.
+- 관련 원본·diff·일회성 근거는 %TEMP%/de-retirement-review-20261007-Gao31t에 보관. 공유 트리의 외부 HEAD 이동은 보존하며 직접 stage/commit/push하지 않았다. 마지막 검토에서 추가 재현 결함이 없어 반복 중지. 새 실패 입력·기능 점검 요청 시 해당 경로를 재개한다.
+
+
+## 챔피언십 반복 검토 — 2026-10-07 코드 검토 종료
+
+- 미래 경기/편성 버전이 CAS에 들어가던 경계, compact 경기 ID 덮어쓰기, 생성 실패의 대기열 손실·오류 전파, 등록 로스터 누락 예외를 재현·수정했다. 공유 보스의 점수·다음 라운드 버프를 확정 영수증의 참가자별 처치 사실에 연결하고, 클라이언트 리플레이의 bossEncounters 내부 상태 노출을 제거했다. 기존 아카이브·구형 전투 판정·저장 키와 영수증은 보존한다.
+- 영향 호스트 회귀: 합성 구형 시즌/실패 보존17, 점수·리플레이7 통과. 공유 작업 트리에서 함께 변경된 GUID 아카이브와 보상 claim 선확인도 보존했고 현재 소스로6인 CAS/충돌 패배 아카이브2·보상4 통과를 확인했다. 로스터5·카탈로그4·공유 인스턴스20의 이전 집중 실행도 통과했으나 실행 시점이 다르므로 현재 전체 PASS로 합산하지 않는다.
+- UI의 실제18개 UUID/컴포넌트와9칸 동적 명단/버튼 호출 연결을 정적으로 대조했다. 진입 차단4파일 SHA 불변, HEAD/branch 유지. 수정4클래스의 호스트 로딩·self 호출, Python AST와 대상 diffcheck 통과. 운영 DB·Archive·stage/commit/push 미실행. 임시 사본·diff는 %TEMP%/de-champions-review-20261007-7SQTJi에 있다.
+- 사용자 답변대로 매월1일 한국시간05:00 시작·12일 월간을 기획서에 반영했다. 기능 점검 미완료에 따른 프론트 차단을 그대로 둔다. GDD, 부록01/11/18, Architecture_Guide, StateMachine_Matrix, DATA_EDIT_HERE, 회귀 README를 갱신했다.
+- 코드·호스트 범위의 마지막 검토에서 추가 재현 결함이 없어 반복 종료. Maker/게시 다중 계정/실제 출시 저장본·운영 데이터 전체 주기는 미검증이며, 런타임 완성·출시·차단 해제 준비 완료 판정은 아니다. 새 재현 증거 또는 기능 점검 요청이 있을 때 재개한다.
+
+
+## 보스 반복 검토 — 2026-10-07 코드 검토 종료
+
+- 사용자 범위: 보스 기획·UI 접근·공유 세션·전투·보상·저장 호환성·책임 분리. Maker 제외, CoreVersion 26.10 유지 승인. 수정 후 마지막 코드·호스트 경계 검토에서 추가 재현 결함을 찾지 못해 요청한 중지 조건에 따라 이번 반복을 종료했다. 실제 엔진과 라이브 저장까지 완성·출시 준비 완료라는 판정은 아니다.
+- `BOSS-DEFEAT-ROLLBACK-20261007`: 전멸 detach가 후퇴/부상/강제퇴장의 실패 반환을 무시하고, 실패한 terminal 마감도 다시 처리하지 않는 경계를 재현·수정. HP·슬롯·유닛·기여도·영수증의 객체 참조를 유지하는 RAM 원복을 공통 소유자에 두고 시계가 재사용한다. 새 실패·재시도·체크포인트 JSON 회귀 6개 통과. 구형 표식 누락과 새 선택 표식 포함 상태를 모두 읽는다. 기존 DB 키·버전·영구 ID 유지, 운영 DB 조작 없음.
+- `BOSS-SAVED-LIVE-READY-20261007`: 기존 전체 저장 Run 형식의 LIVE 보스 준비 확인이 ephemeral 조회에서 끝나 수신되지 않는 문제를 재현·수정. 동일 Run/보스/전투 ID 검증·구형 GetData 캐시를 사용하고 소실된 ephemeral RAM은 헤더로 대체하지 않는다. 새 구형 JSON 입력·잘못된 ID·중복 준비·큐 cursor 검사와 기존 소유자/FIFO 준비 검사 2개 통과. 실제 출시 유저 사본·네이티브 저장·재접속·Maker UI는 미검증.
+- `BOSS-JOIN-FAILURE-20261007`: 잘못된 HP를 무시하거나 실제 초기화의 invalid 결과를 fallback 전투로 진행하는 입력 2개를 재현·수정. 늦은 소대 생성 실패까지 typed 오류로 전파하고 거절 시 기존 참가자·역사적 장부·HP·RNG·큐를 원복. 세 집중 회귀와 정상 입장·난입을 포함한 증분 전체 33개 재실행 통과.
+- `BOSS-FRAME-CLOCK-20261007`: 60프레임이 960ms로 줄어드는 경계와 실제 계정 작업 callback 중의 전투 변경을 재현·수정. STEP_MS 단위로 소수 프레임과 같은 Run의 대기 시간을 모으고 기존 계정/쓰기 직렬화 경계를 따른다. 퇴장·저장 차단·Run 교체에는 이월하지 않는다. 경계 실패 전 성공 단계·재시도 부채를 다음 요청 사본에 발행한다. 새 집중 5개·원래 시계 9개 통과. 계정 FIFO/사본 발행은 실제 코드, 프레임 전달·일부 전투 진행은 명시 포트다.
+- `BOSS-WIPE-ORDER-20261007`: 동시 전멸이 테이블 해시 순서로 후퇴 노드 점유를 결정하는 경계를 실제 패배/후퇴 코드로 재현·수정. 저장된 partyOrder 우선·목록 밖 참가자 ID 정렬을 사용한다. 실패 원복·terminal 재시도·JSON·동시 전멸 7개 통과. 보스 복귀12·LIVE6·소대 상태4도 추가 실패 없이 통과했다.
+- 기존 호스트 결과: 소대 효과 격리 4, 시계 9, 증분 30(참가 오류 수정 전), 준비 10(구형 준비 수정 전)+준비2, 후퇴5+신규6, 영수증5, 런타임 JSON/원복8, 실측 피해4, 공간 점유4, 히든충돌13, 차원진행7, 보스 스킬확장12 통과. 보상17개 중 기존13개는 구 입력에서 통과했고 HP 원장·이벤트 의존성을 보완한 실패4개 및 실패주입1개는 재실행 통과. 서로 다른 수정 시점·입력을 합산한 전체 PASS가 아니다.
+- 최종 추가 실행: 준비 전체11·보상 전체17·공통 피해6·회복 생존3 통과. 공통 피해의 초기 6실패는 분리된 MonsterSkillPassiveLogic 미로딩으로, 실제 패시브 소유자를 연결해 해결했다. 테스트 결함도 보완: 패배 영수증의 자동 참가/보스 노드 의존성, 보상 fixture의 exact-ID HP 원장과 이벤트 의존성, 히든/차원 fixture 공용 카탈로그 포트, 변경된 1칸 BACKSTEP 기대와 구형 0.5칸 회귀. 게임 밸런스·카탈로그 값은 변경하지 않았다.
+- UI 빌더로 제단·전투 개시·토벌·전투 리포트 41개 참조를 확인했다. UIMotionComponent는 native가 아닌 script 타입임을 재확인해 누락 가설을 기각했다. 개시 버튼→StartPreparedBattle→START_COMBAT과 Navigate 준비 경로를 코드로 추적했다. 클릭·렌더·RPC의 실제 엔진 동작 증거는 아니다.
+- 문서: 부록17, Architecture_Guide, StateMachine_Matrix와 테스트 README 최신화. 시작 미커밋 변경 보존. 같은 보스 파일에 별도로 들어온 이동 노드/처치 상태 보존 변경도 유지했고 본 작업 결과로 귀속하지 않는다. 기준 사본 `%TEMP%/de-boss-review-20261007-wbnw1lx4`. 긴 로그·중간 사본을 Docs에 생성하지 않는다.
+- 구조/최종 검사: self 호출 감사 812개에서 미해결0, 수정 mLua 4개 추출·Python 9개 AST·대상 diffcheck 통과. 시작 사본 대비 추가 클래스 의존성은 Clock→MasterDataValue, RunState→DBManager/CombatRuntimeCatalog다. MasterDataValue는 하위 의존성 없고, DBManager는 기존 Save 경유 경로에 이미 있으며, Catalog 도달 6개에서 RunState 역참조가 없어 새 순환을 만들지 않는다. 전체 프로젝트 구조 감사는 범위 밖 LeagueZonePresentationLogic/BackgroundShowcaseUILogic/MakerSystemOverlayLogic의 미등록 역할과 OperatorPresenceEvent 지원 계약 오류로 실패했다. 전체 의존성 그래프에는 5개 순환 영역이 남으므로 프로젝트 전체 구조 PASS는 아니다. 이 범위 밖 파일/등록은 수정하지 않았다.
+- 재개 조건: 새 보스 재현 입력·기획 변경·관련 코드 변경 또는 사용자의 엔진 검증 요청. 실제 출시 유저 사본의 읽기→저장→재로드와 Maker 빌드/UI/RPC는 미검증이다. 기존 영구 키·버전·ID 변경과 운영 DB 조작 없음. Maker·commit/push·하위 에이전트 실행 없음.
+
 ## 에너지 아이콘·리그 편성 표시 갱신 — 2026-10-06
 
 - 에너지 충전창 교환 비율과 현재/구매 후 에너지·차원결정 사용/보유량은 기존 등록 아이콘과 숫자로 표시하도록 UIBuilder로 변경했다. 교환 비율의 DescText/GainText 바인딩을 함께 주입하고 비용/에너지의 여섯 언어 CSV 및 네 언어 번역 원본에서 재화 이름을 제거했다. 구매 규칙·차감·보유 상한은 변경하지 않았다.

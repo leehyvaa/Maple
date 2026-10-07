@@ -652,12 +652,13 @@ class LayoutOwnershipRegression(unittest.TestCase):
         ''')
 
     def test_dim_repairs_native_anchor_even_when_preset_and_size_look_correct(self):
-        self.h.load_class('UIPopupDimLayoutLogic', {'OnUpdate'})
+        self.h.load_class('UIPopupDimLayoutLogic', {'OnBeginPlay','OnUpdate'})
         self.lua.execute('''
             local dim=entity(nil,9,8,7680,4320,1,1,0.5,0.5,0,1)
             dim.EnabledInHierarchy=true
             dim.UITransformComponent.AlignmentOption=AlignmentType.Center
             _EntityService={GetEntityByPath=function()return dim end}
+            _UIPopupDimLayoutLogic:OnBeginPlay()
             _UIPopupDimLayoutLogic.Paths={'dim'}
             _UIPopupDimLayoutLogic:OnUpdate(0.2)
             local t=dim.UITransformComponent

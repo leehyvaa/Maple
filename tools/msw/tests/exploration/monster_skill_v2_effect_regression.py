@@ -232,6 +232,46 @@ class V2Effects(unittest.TestCase):
             advance(2);assert(b.v2AttackSpeedBp==0)
         ''')
 
+    def test_area_retains_one_status_instance_until_exit_and_reapplies_on_reentry(self):
+        self.runlua('''
+            cast('mon_hector')
+            local key,row
+            for k,v in pairs(b.uniqueTimedBonuses) do
+                if v.areaKey then key,row=k,v end
+            end
+            assert(row~=nil)
+            local adds=0
+            for _,cue in ipairs(cues) do if cue.type=='STATUS_ADD' and cue.statusId==key then adds=adds+1 end end
+            assert(adds==1)
+            local areaExpiry=a.v2Jobs[1].op.expireTick
+            for tick=2,10 do
+                advance(tick)
+                assert(b.uniqueTimedBonuses[key]==row,'stationary area recreated its status')
+                assert(b.v2AttackSpeedBp==-1200)
+            end
+            adds=0
+            for _,cue in ipairs(cues) do if cue.type=='STATUS_ADD' and cue.statusId==key then adds=adds+1 end end
+            assert(adds==1,'stationary area flooded replay cues')
+            assert(row.expireTick==areaExpiry)
+            _PlacementCombatManaLogic:ApplyTimedBonus(b,'OTHER',{v2AttackSpeedBp=-300},100)
+            local pt=_PlacementCombatGridLogic:Cell(56);b.cell=56;b.gridQ=pt.q;b.gridR=pt.r
+            advance(11);assert(b.uniqueTimedBonuses[key]==nil and b.v2AttackSpeedBp==-300)
+            local ended=0
+            for _,cue in ipairs(cues) do
+                if cue.type=='STATUS_EXPIRE' and cue.statusId==key and cue.reason=='AREA_LEFT' then
+                    ended=ended+1;assert(cue.tick==11 and cue.targetId==b.id)
+                end
+            end
+            assert(ended==1,'area exit must clear its visible status exactly once')
+            pt=_PlacementCombatGridLogic:Cell(20);b.cell=20;b.gridQ=pt.q;b.gridR=pt.r
+            advance(12)
+            assert(b.uniqueTimedBonuses[key]~=row and b.uniqueTimedBonuses[key].expireTick==areaExpiry)
+            assert(b.v2AttackSpeedBp==-1500)
+            _CombatStatusLogic:Remove(b,'BONUS',key,cues,13,'DISPELLED',true)
+            advance(13);assert(b.uniqueTimedBonuses[key]~=nil and b.v2AttackSpeedBp==-1500)
+            advance(areaExpiry);assert(b.uniqueTimedBonuses[key]==nil and b.v2AttackSpeedBp==-300)
+        ''')
+
     def test_execute_bypasses_shield_but_excludes_boss_and_elite(self):
         self.runlua('''
             b.hp=1;b.shieldStacks={{amount=500,expireTick=100}}

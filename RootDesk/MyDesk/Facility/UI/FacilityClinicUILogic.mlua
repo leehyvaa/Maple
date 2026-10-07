@@ -106,12 +106,20 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		if self._T.recoveryRequest == nil or self.Context == nil then return end
+		-- Bounds automatic reads while preserving the original operation for explicit recheck.
+		if self._T.recoveryRequest == nil or self.Context == nil or self._T.recoveryRetryReady == true then return end
 		local operation = self._T.recoveryRequest.operation
 		if operation == "UpgradeLifecycleFacility" then return end
 		self._T.recoveryElapsed = (self._T.recoveryElapsed or 0) + delta
 		if self._T.recoveryElapsed < _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then return end
 		self._T.recoveryElapsed = 0
+		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.recoveryRequest) then
+			self.Busy = false
+			self._T.recoveryRetryReady = true
+			if self.DialogMode ~= "" then self:RenderDialog() end
+			log_warning("DE-CLINIC RECOVERY_RECHECK_READY")
+			return
+		end
 		self._T.recoveryReadId = self.Context.QueryRecovery()
 	end
 
@@ -148,6 +156,7 @@ script FacilityClinicUILogic extends Logic
 		if bridge == nil then return end
 		self.Busy = true
 		self._T.recoveryRetryReady = false
+		request.automaticRecoveryReads = 0
 		self._T.recoveryElapsed = 0
 		self._T.recoveryReadId = ""
 		self.Context.TrackRequest(request.operation, request.requestId)

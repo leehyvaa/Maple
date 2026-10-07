@@ -66,8 +66,18 @@ class SharedBossSpatialOccupancyTests(unittest.TestCase):
             local beforeQ,beforeR=a.gridQ,a.gridR
             assert(not _SharedBossCombatPolicyLogic:BlocksCell(a,other))
             _MonsterSkillV2SpatialLogic:Move(ctx,boss,backOp)
-            assert(a.cell==22 and other.cell==30,'Fraction stays in its occupied hex')
-            assert(a.gridQ==beforeQ and a.gridR==beforeR+.5,'Neutral party must not block BACKSTEP')
+            assert(backOp.cells==1,'Authored BACKSTEP fixture changed; review its destination')
+            assert(a.cell==30 and other.cell==30,'Neutral party must not block the destination')
+            assert(a.gridQ==beforeQ and a.gridR==beforeR+1,'Neutral party must not block authored BACKSTEP')
+        """)
+
+    def test_legacy_fractional_backstep_keeps_its_hex_and_ignores_neutral_occupancy(self):
+        self.h.lua.execute("""
+            local a,other,boss,units,ctx=spatialFixture(true,false)
+            local beforeQ,beforeR=a.gridQ,a.gridR
+            _MonsterSkillV2SpatialLogic:Move(ctx,boss,{op='MOVE',kind='BACKSTEP',target='SELF',cells=.5})
+            assert(a.cell==22 and other.cell==30)
+            assert(a.gridQ==beforeQ and a.gridR==beforeR+.5)
         """)
 
     def test_same_party_and_regular_combat_still_block_the_displacement(self):

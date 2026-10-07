@@ -208,7 +208,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		if ctx == nil then return end
 		self:PollPresence(delta)
 		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
-		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId }
+		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId, preview = self.PreviewRequestId }
 		for key, id in pairs(reads) do
 			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, id, delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
 				if key == "list" then
@@ -217,9 +217,12 @@ script OperatorPlayerManagementUILogic extends Logic
 				elseif key == "detail" then
 					self.DetailRequestId = ""
 					ctx.ApplyDetail(nil, false, "READ_TIMEOUT")
-				else
+				elseif key == "audit" then
 					self.AuditRequestId = ""
 					ctx.ApplyAudit(nil, false, "READ_TIMEOUT")
+				else
+					self:ClearApproval()
+					ctx.ApplyPreview(nil, false, "READ_TIMEOUT")
 				end
 				ctx.SetStatus(ctx.Copy("account_timeout"))
 				log_warning("DE-OPS PLAYER_READ_TIMEOUT kind=" .. key)
@@ -335,12 +338,13 @@ script OperatorPlayerManagementUILogic extends Logic
 		local target = ctx ~= nil and ctx.ProfileCode() or ""
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
-			actionId = _OperatorAssetActionUILogic:PrepareActionId("RECLAIM", target)
+			actionId = _OperatorAssetActionUILogic:PrepareActionId("RECLAIM", target, previewId)
 		else
 			if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
 			actionId = self._T.commitActionId
 		end
 		self.CommitRequestId = actionId
+		if ctx ~= nil and ctx.MarkAssetOwner ~= nil then ctx.MarkAssetOwner() end
 		self._T.commitActionId = actionId
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		local payload = self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk })
@@ -543,11 +547,13 @@ script OperatorPlayerManagementUILogic extends Logic
 			end
 				self:ShowDetailFailure(ctx.Copy("account_failed") .. " "
 					.. ctx.Copy("account_retry_refresh"))
+			ctx.ApplyDetail(nil, false, "SNAPSHOT_EXPIRED")
 			log("DE-OPS PLAYER_DETAIL_SNAPSHOT_EXHAUSTED profile=" .. tostring(self.SelectedProfile))
 			return
 		end
 		if not envelope.ok or payload == nil or payload.targetProfileCode ~= self.SelectedProfile then
 			self:ShowDetailFailure(ctx.Copy("account_failed"))
+			ctx.ApplyDetail(nil, false, envelope.ok and "INVALID_RESPONSE" or tostring(envelope.code))
 			return
 		end
 		self.SnapshotId = payload.snapshotId or ""
@@ -624,6 +630,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
 			ctx.SetStatus(tostring(envelope.code))
+			ctx.ApplyAudit(nil, false, envelope.ok and "INVALID_RESPONSE" or tostring(envelope.code))
 			return
 		end
 		self.NextAuditCursor = payload.nextCursor or ""

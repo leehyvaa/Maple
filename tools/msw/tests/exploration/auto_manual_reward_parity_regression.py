@@ -143,6 +143,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
     def test_auto_emergency_is_not_a_clear_but_keeps_its_bag_and_experience(self):
         self.h.load_class("AutoExplorationSimulationLogic", {"BuildFrozenSimulationResult"})
         self.h.load_class("DungeonResultReportLogic", {"Build", "ResolveExitCode"})
+        self.h.load_class("SharedBossCombatPolicyLogic", {"ResolveCommittedPartyWins"})
         self.h.load_class("ManualProgressionCargoSupportLogic", {
             "BuildEmergencyBagSelection", "FilterEmergencyBag"})
         self.lua.execute("""

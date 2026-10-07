@@ -14,17 +14,18 @@ DATA = ROOT / "RootDesk/MyDesk/Data/Catalogs"
 
 
 class HomeLeagueUIRegression(unittest.TestCase):
-    def test_recharge_click_explains_limits_and_does_not_duplicate_pending_purchase(self):
+    def test_recharge_click_explains_limits_then_hands_off_to_purchase_confirmation(self):
         h = create_harness()
         h.load_class('HeadquartersLeaguePresenterLogic', {
-            'Install', 'GetContext', 'RechargeTicket', 'RenderButtons', 'CanEnterFromHome'})
+            'Install', 'GetContext', 'RechargeTicket', 'CheckTicketRecharge',
+            'RenderButtons', 'CanEnterFromHome'})
         h.load_class('HeadquartersLifecycleSupportLogic', {
             'SupportWireHeadquartersLeague', 'SupportUnwireHeadquartersLeague'})
         h.load_class('HeadquartersNavigationSupportLogic', {'FormatErrorMessage'})
         h.lua.execute('''
             function Vector2(x,y) return {x=x,y=y} end
             ButtonClickEvent='CLICK'
-            -- Native UI connections/popup rendering and network dispatch are explicit ports.
+            -- Native buttons, notice/purchase popup rendering and RPC are explicit ports.
             function button(x,y)
                 local e={Enable=true,TextGUIRendererComponent={Text=''},
                     UITransformComponent={anchoredPosition=Vector2(x,y)}}
@@ -33,50 +34,49 @@ class HomeLeagueUIRegression(unittest.TestCase):
                 return {Enable=true,Entity=e}
             end
             _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
-            popups={};states={};requests={};temp={};handles={};bridge={}
-            _NoticePopupLogic={Show=function(_,text,code) table.insert(popups,{text=text,code=code}) end}
-            _GameRequestBridgeLeagueLogic={RequestRechargeLeagueTicket=function(_,owner,id)
-                assert(temp.hqMutationIds.RechargeLeagueTicket==id,'request must own its ID before dispatch')
-                assert(temp.hqMutationScreens.RechargeLeagueTicket=='HOME')
-                table.insert(requests,id) end}
+            local notices,purchases,temp,handles={},{},{},{}
+            _NoticePopupLogic={Show=function(_,text,code) table.insert(notices,code) end}
+            _GameRequestBridgeLeagueLogic={RequestRechargeLeagueTicket=function()
+                error('plus charged before purchase confirmation') end}
             local start=button(496,-293);local plus=button(690,0)
-            league={matchAvailable=true,ticket={balance=20,maximum=20,rechargeAmount=5,rechargeRemaining=3}}
+            local league={matchAvailable=true,ticket={balance=20,maximum=20,rechargeAmount=5,rechargeRemaining=3}}
             local context={LeagueStartButton=start,LeagueRechargeButton=plus,
                 GetTemp=function() return temp end,GetHandles=function() return handles end,
-                GetLatestLeague=function() return league end,GetBridge=function() return bridge end,
-                SetState=function(state) table.insert(states,state) end,
-                OpenLeagueEntry=function() error('plus was routed to league entry') end}
+                GetLatestLeague=function() return league end,GetBridge=function() return {} end,
+                SetState=function() error('purchase submitted before confirmation') end,
+                FormatErrorMessage=function(code) return _HeadquartersNavigationSupportLogic:FormatErrorMessage(code) end,
+                OpenLeagueEntry=function() error('plus was routed to league entry') end,
+                OpenLeagueTicketPurchase=function(ticket) table.insert(purchases,ticket.balance) end}
             local presenter=_HeadquartersLeaguePresenterLogic
             context.RechargeLeagueTicket=function() presenter:RechargeTicket('default') end
             presenter:Install('default',context)
             _HeadquartersLifecycleSupportLogic:SupportWireHeadquartersLeague(context)
             local function click()
                 presenter:RenderButtons(context,league)
-                assert(plus.Enable,'plus must explain a rejected recharge instead of ignoring the click')
+                assert(plus.Enable,'plus must explain a rejected recharge')
                 assert(plus.Entity.UITransformComponent.anchoredPosition.y==-293)
                 plus.Entity.click()
             end
-            click();assert(popups[#popups].code=='LEAGUE_TICKET_FULL' and #requests==0 and #states==0)
+            click();assert(notices[#notices]=='LEAGUE_TICKET_FULL' and #purchases==0)
             for balance=6,15 do
                 league.ticket.balance=balance;click()
-                assert(#requests==balance-5,'a whole bundle under twenty must be purchasable')
-                temp.hqMutationIds.RechargeLeagueTicket=nil
+                assert(purchases[#purchases]==balance and #purchases==balance-5)
             end
-            requests={};states={}
+            local count=#purchases
             for balance=16,20 do
                 league.ticket.balance=balance;click()
-                assert(popups[#popups].code=='LEAGUE_TICKET_FULL' and #requests==0,'overflow must not charge')
+                assert(notices[#notices]=='LEAGUE_TICKET_FULL' and #purchases==count)
             end
             league.ticket.balance=5;league.ticket.rechargeRemaining=0;click()
-            assert(popups[#popups].code=='LEAGUE_TICKET_RECHARGE_LIMIT' and #requests==0)
-            league=nil;click()
-            assert(popups[#popups].code=='LEAGUE_TICKET_NOT_READY' and #requests==0)
+            assert(notices[#notices]=='LEAGUE_TICKET_RECHARGE_LIMIT' and #purchases==count)
+            league=nil;click();assert(notices[#notices]=='LEAGUE_TICKET_NOT_READY' and #purchases==count)
             league={ticket={balance=5,maximum=20,rechargeAmount=5,rechargeRemaining=3}}
-            bridge=nil;click();assert(popups[#popups].code=='LEAGUE_TICKET_NOT_READY' and #requests==0)
-            bridge={};click();assert(#requests==1 and states[#states]=='SUBMITTING')
-            local count=#popups
-            click();click();assert(#requests==1 and #popups==count,'pending purchase was sent again')
-            temp.hqMutationIds.RechargeLeagueTicket=nil;click();assert(#requests==2)
+            click();assert(#purchases==count+1 and purchases[#purchases]==5)
+            -- The confirmation flow owns its pending purchase identity; the presenter must respect it.
+            temp.hqMutationIds={RechargeLeagueTicket='confirmed-pending'}
+            local noticeCount=#notices
+            click();click();assert(#purchases==count+1 and #notices==noticeCount)
+            temp.hqMutationIds.RechargeLeagueTicket=nil;click();assert(#purchases==count+2)
             _HeadquartersLifecycleSupportLogic:SupportUnwireHeadquartersLeague(context)
             assert(plus.Entity.click==nil and start.Entity.click==nil)
         ''')

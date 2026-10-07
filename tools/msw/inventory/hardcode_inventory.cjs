@@ -403,4 +403,14 @@ const report = compact
 report.fileWarnings = fileWarnings;
 report.exceptionValidation = lineExceptions.validate();
 if (report.exceptionValidation.length) process.exitCode = 1;
+if (process.argv.includes("--tuning-details")) {
+  // Ledger checks consume only candidate/retained buckets. Avoid repeating large
+  // unrelated structural-source lines in the JSON transport; classification is unchanged.
+  const buckets = new Set(["tuningNumbers", "presentationNumbers", "platformContractNumbers",
+    "encodingNumbers", "engineeringLimitNumbers", "registeredExceptionNumbers"]);
+  const project = row => Object.fromEntries(Object.entries(row)
+    .filter(([key, value]) => !Array.isArray(value) || buckets.has(key)));
+  report.files = report.files.map(project);
+  report.highestPriority = report.highestPriority.map(project);
+}
 console.log(JSON.stringify(report, null, 2));

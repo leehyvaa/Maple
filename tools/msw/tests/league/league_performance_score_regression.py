@@ -18,7 +18,60 @@ class LeaguePerformanceScoreRegression(unittest.TestCase):
         cls.harness = create_harness()
         cls.lua = cls.harness.lua
         cls.harness.load_class("LeagueMatchDomainLogic", {"ReadCount", "BuildPerformanceScoreBreakdown"})
-        cls.harness.load_class("LeagueApplicationSupportLogic", {"Failure", "SettleAutoMatch"})
+        cls.harness.load_class("LeagueApplicationSupportLogic", {"Failure", "SettleAutoMatch", "SettleMatch"})
+        cls.harness.load_class("SharedBossCombatPolicyLogic")
+
+    def test_manual_shared_boss_score_uses_private_receipt_ownership(self):
+        self.lua.execute("""
+            local claim={run={settlementOutcome='SUCCESS',manual={environment={
+                bossHealth={defeated=true}}}},cargo={explorationScore=0}}
+            local source={rules={bossCombatMode='SHARED_INCREMENTAL_V1'},playerPartyId='P1',
+                environment={bossEncounters={main={bossKind='MAIN',state='DEFEATED',
+                    settlementReceipt={rows={{partyId='P2',eligible=true}}}}}}}
+            local before=_HttpService:JSONEncode(source)
+            local outsider=score(_LeagueProjectionSupportLogic:BuildOwnedRunSummary(claim,source))
+            assert(outsider.bossBonus==0 and outsider.total==8000)
+            assert(_HttpService:JSONEncode(source)==before,'score projection changed authority')
+            source.environment.bossEncounters.main.settlementReceipt.rows[1].partyId='P1'
+            source.environment.bossEncounters.main.settlementReceipt.rows[1].eligible=false
+            local own=score(_LeagueProjectionSupportLogic:BuildOwnedRunSummary(claim,source))
+            assert(own.bossBonus==6000 and own.total==14000)
+            source.environment.bossEncounters.main.settlementReceipt=nil
+            assert(score(_LeagueProjectionSupportLogic:BuildOwnedRunSummary(claim,source)).bossBonus==0)
+            source.rules=nil
+            assert(score(_LeagueProjectionSupportLogic:BuildOwnedRunSummary(claim,source)).bossBonus==6000,
+                'legacy manual score changed')
+        """)
+
+    def test_manual_settlement_ignores_claimed_client_boss_fact(self):
+        self.lua.execute("""
+            local source={rules={bossCombatMode='SHARED_INCREMENTAL_V1'},playerPartyId='P1',
+                environment={bossEncounters={main={bossKind='MAIN',state='DEFEATED',
+                    settlementReceipt={rows={{partyId='P2',eligible=true}}}}}}}
+            local run={runId='run',state='CLAIMED',rewardMode='STANDARD',squadId='LEAGUE',
+                dungeonId='D',memberIds={'C1','C2','C3'},startActionId='entry-run',manual=source,
+                settlement={state='COMPLETE',cargo={explorationScore=0}}}
+            local runState={GetData=function() return {state='CLAIMED',run=run} end,
+                IsEphemeralHeader=function() return false end,
+                BuildClientRun=function() return {settlementOutcome='SUCCESS',manual={
+                    environment={bossHealth={defeated=true}}}} end}
+            local data={pendingMatch={active=true,progressMode='MANUAL',squadId='LEAGUE',
+                dungeonId='D',memberIds={'C1','C2','C3'},clientActionId='entry'}}
+            local league={GetData=function() return data end}
+            local domains={league=league,runState=runState}
+            _LeagueApplicationSupportLogic.ResolveDomains=function() return domains end
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget=function()
+                return {ok=true,domains=domains,data=data} end
+            local observed
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement=function(_,_,_,_,summary)
+                observed=summary;return {ok=true} end
+            local before=_HttpService:JSONEncode(run)
+            assert(_LeagueApplicationSupportLogic:SettleMatch({},'run',{
+                summary={bossDefeated=true}},'claim').ok)
+            assert(observed.bossDefeated==false and score(observed).bossBonus==0,
+                'manual settlement used the public world/client win instead of the private receipt')
+            assert(_HttpService:JSONEncode(run)==before)
+        """)
 
     def setUp(self):
         self.lua.execute("""

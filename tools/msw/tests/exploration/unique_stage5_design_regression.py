@@ -48,6 +48,9 @@ class StageFiveDesignRegression(unittest.TestCase):
             "test_vitality_delivers_all_five_regeneration_pulses_on_time")
         self.host.setUp()
         self.lua = self.host.lua
+        self.lua.globals().stage_five_parameters = self.lua.table_from({
+            row['familyId']: json.loads(row['parametersJson'])
+            for row in authored_stage_rows() if int(row['stage']) == 5}, recursive=True)
         self.lua.execute(r'''
             function stageFiveSetup(family)
                 setupDuel('PARTY', 1000)
@@ -227,16 +230,17 @@ class StageFiveDesignRegression(unittest.TestCase):
     def test_bulwark_reflection_storage_and_stance_use_the_new_caps(self):
         self.lua.globals().stageFiveSetup("bulwark")
         self.lua.execute(r'''
-            assert(first.physicalReductionBp==900 and first.magicReductionBp==900)
+            local p=stage_five_parameters.bulwark
+            assert(first.physicalReductionBp==p.reductionBp and first.magicReductionBp==p.reductionBp)
             logic:AfterHit(second,first,{kind='DAMAGE'},units,cues,1,rng,100,100)
-            assert(first.evolution.stored==50)
+            assert(first.evolution.stored==math.floor(100*p.storeBp/10000))
             assert(damageCueCount()==1, 'reflection must not recursively reflect')
             logic:AfterHit(second,first,{kind='DAMAGE'},units,cues,2,rng,100,10000)
-            assert(first.evolution.stored==225)
+            assert(first.evolution.stored==math.floor(1000*p.storeCapBp/10000))
             logic:Cast(capContext(3),first)
-            assert(first.physicalReductionBp==2700, 'stance is a replacement total')
+            assert(first.physicalReductionBp==p.stanceReductionBp, 'stance is a replacement total')
             logic:AfterHit(second,first,{kind='DAMAGE'},units,cues,4,rng,100,10000)
-            assert(first.evolution.stored==400)
+            assert(first.evolution.stored==math.floor(1000*p.stanceCapBp/10000))
         ''')
 
     def test_flurry_echo_every_two_hits_and_clone_do_not_recurse(self):
@@ -338,7 +342,9 @@ class StageFiveDesignRegression(unittest.TestCase):
         self.lua.globals().stageFiveSetup("shadow")
         self.lua.execute(r'''
             logic:Cast(capContext(0),first)
-            assert(first.evolution.cooldown==120)
+            local p=stage_five_parameters.shadow
+            local cooldown=math.ceil(p.cooldownSec*1000/_CombatRuntimeCatalogLogic:GetInteger('STEP_MS'))
+            assert(first.evolution.cooldown==cooldown)
             evolutionHit(1,false)
             assert(first.evolution.owned[second.id].marked)
             evolutionHit(2,false)
@@ -347,7 +353,7 @@ class StageFiveDesignRegression(unittest.TestCase):
             second.hp=0
             logic:AfterStateHit(first,second,{kind='DAMAGE'},units,cues,3,rng,0,0)
             local reduced=first.evolution.cooldown
-            assert(reduced==50 and not mark.marked)
+            assert(reduced==3+math.ceil((cooldown-3)*(10000-p.refundBp)/10000) and not mark.marked)
             logic:AfterStateHit(first,second,{kind='DAMAGE'},units,cues,4,rng,0,0)
             assert(first.evolution.cooldown==reduced)
         ''')
@@ -391,8 +397,8 @@ class StageFiveDesignRegression(unittest.TestCase):
             assert(first.evolution.charge==3 and blocked.evolutionBoostBp==nil)
             local skill={id='eligible',grade='COMMON',effect={kind='DAMAGE'}}
             logic:BeginAction(first,skill,31)
-            assert(first.evolution.charge==0 and skill.evolutionBoostBp==3000)
-            assert(skill.evolutionReplayBp==6000)
+            assert(first.evolution.charge==0 and skill.evolutionBoostBp==stage_five_parameters.resonance.boostBp)
+            assert(skill.evolutionReplayBp==stage_five_parameters.resonance.replayBp)
             first.resolvingSkill=skill
             local effect={kind='DAMAGE',coefficientBp=13000,damageType='PHYSICAL',element=''}
             logic:AfterStateHit(first,second,effect,units,cues,32,rng,100,0)

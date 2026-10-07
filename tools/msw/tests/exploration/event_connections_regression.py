@@ -45,6 +45,45 @@ class EventConnections(unittest.TestCase):
    assert(_DungeonEventLogic:ValidateChoiceCosts(p,{{op="RESOURCE_FLAT",resource_id="low_ore",value=-10}}).ok)
    assert(p.supply==9 and p.recoveredResources.low_ore==10)
   ''')
+ def test_server_event_creation_keeps_locale_keys_without_calling_client_translation(self):
+  self.h.load_class('DungeonEventLogic', {'CreateActivity'})
+  self.lua.execute('''
+   _PresentationCopyCatalogLogic={Text=function()error('translation is client-only')end}
+   local choice={choiceId='YES',actionId='YES',displayName='Yes',localeKey='choice.yes'}
+   local event={id='evt_fixture',name='Fixture',theme='FOREST',choices={choice}}
+   _DungeonEventLogic.SelectEvent=function()return {data=event,choice=choice}end
+   _SystemTextCatalogLogic={Format=function()return 'description'end}
+   for _,mode in ipairs({'MANUAL','LIVE_AUTO','BATCH_AUTO'})do
+    local party={partyId='P'}
+    local run={autoMode=mode~='MANUAL',liveAuto=mode=='LIVE_AUTO',frozenNodeLayout={A={deterministicSalt=7}}}
+    event.promptLocaleKey='prompt.binary'
+    local binary=_DungeonEventLogic:CreateActivity(run,party,'A')
+    assert(binary.choice2LocaleKey=='ui.manual.event.no' and binary.choice2Label==nil)
+    event.promptLocaleKey=''
+    local pass=_DungeonEventLogic:CreateActivity(run,party,'A')
+    assert(pass.choice2LocaleKey=='ui.manual.event.pass' and pass.choice2Label==nil)
+   end
+  ''')
+ def test_legacy_seal_notification_distinguishes_actor_and_other_parties_on_server(self):
+  self.h.load_class('DungeonEventLogic', {'CreateActivity'})
+  self.lua.execute('''
+   _PresentationCopyCatalogLogic={Text=function()error('translation is client-only')end}
+   _SystemTextCatalogLogic={Format=function()return 'description'end}
+   _DungeonExplorationRulesLogic.RegisterHiddenBossSealTrigger=function()
+    return {ok=true,duplicate=false,activated=true,nodeId='B'}end
+   local choice={choiceId='YES',actionId='YES'}
+   local event={id='evt_legacy',name='Legacy',hiddenBossTriggerId='SEAL',notificationLocaleKey='actor.notice',choices={choice}}
+   _DungeonEventLogic.SelectEvent=function()return {data=event,choice=choice}end
+   for _,case in ipairs({{'FOREST','forest'},{'CANYON','underwater'},{'UNKNOWN','default'}})do
+    event.theme=case[1]
+    local party={partyId='P'};local other={partyId='Q'}
+    local run={turn=3,partyOrder={'P','Q'},parties={P=party,Q=other},frozenNodeLayout={A={deterministicSalt=7}}}
+    assert(_DungeonEventLogic:CreateActivity(run,party,'A')~=nil)
+    assert(party.pendingWorldNotificationLocaleKey=='actor.notice')
+    assert(other.pendingWorldNotificationLocaleKey=='event.hidden_seal.distant_omen.'..case[2])
+    assert(party.pendingWorldNotificationTurn==3 and other.pendingWorldNotificationTurn==3)
+   end
+  ''')
  def test_vault_keeps_one_per_batch_and_ordinary_reward(self):
   self.lua.execute('''
    local p={pendingEquipmentRewardRolls=1}

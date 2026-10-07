@@ -24,9 +24,13 @@ class MutationGameplayRegression(unittest.TestCase):
             _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
                 local values={WEEKLY_DEFAULT_STARTING_SUPPLY=100,WEEKLY_DEFAULT_TRAP_DAMAGE_BP=10000,
                     MANUAL_WEEKLY_MONSTER_POWER_PERCENT=120,MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP=1000,
-                    MANUAL_TRAP_FALLBACK_SUPPLY_LOSS=2}
+                    MANUAL_TRAP_FALLBACK_SUPPLY_LOSS=2,
+                    BASIS_POINTS_FULL=10000,PERCENT_FULL=100,
+                    MOBILITY_BASE=3,MOBILITY_AGI_OFFSET=1,MOBILITY_AGI_STEP=10,MOBILITY_STEP_GAIN=1,
+                    MOBILITY_BASE_MIN=1,MOBILITY_BASE_MAX=10,MOBILITY_RATIO_MIN_BP=0,
+                    MOBILITY_RATIO_MAX_BP=10000,MOBILITY_FINAL_MIN=1,MOBILITY_FINAL_MAX=10}
                 return values[key] or 0
-            end}
+            end,GetThemeRules=function()return {mobilityBp=10000}end}
             _SnapshotMatchCatalogLogic={
                 GetRuleInteger=function(_,key)
                     local values={COMBATANT_POWER_MIN=1,STAT_VALUE_MIN=1,GENERATED_POWER_MIN=1,
@@ -51,6 +55,22 @@ class MutationGameplayRegression(unittest.TestCase):
                 return values[key] or 0
             end}
         """)
+        # Keep the explicit uniform score catalog, but execute its authored stat-score policy.
+        score_port = self.lua.globals()._SkillGrowthRuleCatalogLogic.GetPowerScore
+        self.h.load_class("SkillGrowthRuleCatalogLogic", {"ComputeStatPowerScore"}).GetPowerScore = score_port
+        self.h.load_class("PersonalityPolicyLogic", {"BuildPartyAdjustedSnapshots", "GetDungeonPartyModifiers"})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            cap = int(next(row for row in csv.DictReader(stream) if row["enabled"] == "true")["practicalStatCap"])
+        self.lua.globals()._CharacterLifecycleCatalogLogic = self.lua.table_from({
+            "EnsureLoaded": lambda _: True, "GetPracticalStatCap": lambda _: cap})
+        # These fixtures have no personality tags; the production policy still adjusts/caps each snapshot.
+        def neutral_definition(_, tag):
+            self.assertEqual(tag, "", "This fixture supplies only personality-neutral snapshots")
+            return self.lua.table_from({"tag": ""})
+
+        self.lua.globals()._PersonalityCatalogLogic = self.lua.table_from({
+            "EnsureLoaded": lambda _: True, "GetDefinition": neutral_definition})
         self.h.load_class("FixedPointMathLogic", {"RoundHalfUp"})
         self.h.load_class("CombatFormulaLogic", {"ComputeMaxHp", "ComputeAttack", "ComputeMagic"})
         self.h.load_class("AsyncSnapshotLogic", {
@@ -113,6 +133,15 @@ class MutationGameplayRegression(unittest.TestCase):
         self.assertEqual(self.lua.globals().none.id, "NONE")
         self.assertEqual(mutation.displayName, "MUTATION")
         self.h.load_class("ManualExplorationMapViewPolicyLogic", {"MutationName"})
+        self.h.load_class("PresentationCopyCatalogLogic", {"FormatLegacy"})
+        self.lua.execute("""
+            -- Native SmartFormat is a host port; legacy printf conversion stays authored.
+            _LocalizationService={SmartFormat=function(_,template,...)
+                local values={...}
+                return (string.gsub(template,'{(%d+)}',function(index)
+                    return tostring(values[tonumber(index)+1]) end))
+            end}
+        """)
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             translations = {row["Key"]: row for row in csv.DictReader(stream)}

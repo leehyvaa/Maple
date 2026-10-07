@@ -15,14 +15,35 @@ COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositio
 # Port registrations, explicit support handles and the cached operations-policy accessor are wiring,
 # not behavior: loaded even when a test selects a method subset.
 _PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle|GetOperationsPolicy|GetBehaviorPorts)$')
-_COMPOSITION_TEXT = {}
+class ScriptSourceInventory:
+    """Per-harness path inventory; source contents are never cached here.
+
+    New names and deleted/moved paths refresh the inventory. Existing names are
+    stable within a harness; duplicate names in its initial tree remain errors.
+    """
+    def __init__(self, directory):
+        self.directory = directory
+        self._paths = None
+
+    def _refresh(self):
+        self._paths = {}
+        for path in self.directory.rglob('*.mlua'):
+            self._paths.setdefault(path.name, []).append(path)
+
+    def matches(self, name):
+        if self._paths is None:
+            self._refresh()
+        found = self._paths.get(name + '.mlua', [])
+        if not found or any(not path.is_file() for path in found):
+            self._refresh()
+            found = self._paths.get(name + '.mlua', [])
+        return found
 
 
-def _composition_text(root_name: str) -> str:
-    if root_name not in _COMPOSITION_TEXT:
-        matches = list((ROOT / 'RootDesk/MyDesk').rglob(root_name + '.mlua'))
-        _COMPOSITION_TEXT[root_name] = matches[0].read_text(encoding='utf-8-sig') if len(matches) == 1 else ''
-    return _COMPOSITION_TEXT[root_name]
+def _composition_text(root_name, inventory):
+    # Read the current root body; global text caches leaked across isolated harnesses.
+    matches = inventory.matches(root_name)
+    return matches[0].read_text(encoding='utf-8-sig') if len(matches) == 1 else ''
 
 # Ignore strings/comments when locating block keywords; a textual replacement can
 # otherwise turn an asset name or a comment into executable control flow.
@@ -300,13 +321,13 @@ def create_harness():
     lua.execute('_UserService = { UserEntities = { Values = {} } }')
     classes = {}
     compiled = 0
+    source_inventory = ScriptSourceInventory(ROOT / 'RootDesk/MyDesk')
 
     def load_class(name, only=None):
         nonlocal compiled
         existing = name in classes
-        if existing and only is None:
-            return classes[name]
-        matches = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
+        # A full load completes a focused object; existing methods/state stay owned.
+        matches = source_inventory.matches(name)
         assert len(matches) == 1, (name, matches)
         text = matches[0].read_text(encoding='utf-8-sig')
         definitions = list(method_bodies(text))
@@ -356,10 +377,14 @@ def create_harness():
         for root_name in COMPOSITION_ROOTS:
             if name == root_name:
                 continue
-            installer = 'Install' + name + 'Ports'
-            if re.search(r'^\s*method\s+void\s+' + installer + r'\(\)', _composition_text(root_name), re.M):
-                root = load_class(root_name)
-                root[installer](root)
+            # Production installer names describe capabilities, not necessarily
+            # the service class. Discover the actual zero-argument registration
+            # body rather than imposing a host-only naming convention on it.
+            registration = r'_' + re.escape(name) + r'\s*:\s*Register\w+Port\s*\('
+            for installer, params, body in method_bodies(_composition_text(root_name, source_inventory)):
+                if installer.startswith('Install') and not params.strip() and re.search(registration, body):
+                    root = load_class(root_name)
+                    root[installer](root)
 
     def to_python(value):
         if lua_type(value) != 'table':
@@ -435,23 +460,44 @@ def create_harness():
         squad_values = {row['ruleId']: int(row['integerValue']) for row in csv.DictReader(rows)}
     lua.globals()._SquadRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: squad_values[key]})
-    # Public mutation tables are available on clients as well as servers.
-    mutation_tables = {}
-    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData', 'PromotionProgressionData', 'DataSetManifestData', 'UIPresentationRuleData'):
+    # Authored catalog ports retain string cells; storage policy and request limits use their real validators.
+    catalog_tables = {}
+    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData',
+                       'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData',
+                       'SkillGradeEconomyData', 'SkillSlotUnlockData', 'PromotionProgressionData',
+                       'DataSetManifestData', 'UIPresentationRuleData',
+                       'PersistenceRuntimePolicyData', 'RequestRateLimitData',
+                       'CombatSkillData', 'CombatEffectData', 'CombatEncounterData', 'CombatFormulaData'):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (table_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
             records = list(csv.DictReader(stream))
-        mutation_tables[table_name] = lua.table_from({
+        catalog_tables[table_name] = lua.table_from({
             'GetRowCount': lambda _, rows=records: len(rows),
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
-    lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: catalog_tables.get(name)})
     load_class('MasterDataValueLogic')
+    # Runtime policy merges formula-owned integers; execute that production merge
+    # so focused combat/event fixtures see the same catalog as the full power host.
+    load_class('CombatDefinitionRepositoryLogic', {'GetCombatInteger'})
+    runtime_source = (ROOT / 'RootDesk/MyDesk/Combat/Catalog/CombatRuntimeCatalogLogic.mlua').read_text(encoding='utf-8-sig')
+    merge_body = next(body for method, _, body in method_bodies(runtime_source)
+                      if method == 'MergeCombatDefinitionIntegers')
+    merge = lua.eval('function(self, integers)\n' + lower_continue(lower_compound_assignments(merge_body)) + '\nend')
+    assert merge(lua.table(), lua.globals().authoredCombatRuntimeRules)
+    combat_runtime_values.update({key: int(value) for key, value in lua.globals().authoredCombatRuntimeRules.items()})
+    load_class('ValidationResultLogic')
     load_class('DataSetManifestCatalogLogic')
     load_class('SharedStorageBatchLogic')
     load_class('UIPresentationRuleCatalogLogic')
     load_class('CombatActionMetadataPolicyLogic')
     load_class('ScoutTicketPolicyLogic')
+    # PendingJobs load/save now share the authored lifecycle schema invariant, including empty legacy branches.
+    load_class('FacilityStatePolicyLogic')
+    # Character load/save and metadata backfill use the same real compatibility policy.
+    load_class('CharacterPersistencePolicyLogic')
     load_class('PaidRandomConsumablePolicyLogic')
+    # Receipt judgement is a pure domain contract shared by the resource mutation entry points.
+    load_class('ResourceLedgerDomainLogic')
     load_class('RandomConsumablePresentationLogic')
     for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
         load_class(name)

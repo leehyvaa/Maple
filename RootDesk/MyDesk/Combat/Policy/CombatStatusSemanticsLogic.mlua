@@ -1,5 +1,15 @@
 @Logic
 script CombatStatusSemanticsLogic extends Logic
+	property table ChannelFields = {STATUS="statuses",BONUS="uniqueTimedBonuses",ARM="v2Arms",MARK="v2Marks"}
+
+	method table Peek(table unit, string channel)
+		-- Pure status readers share the channel schema without initializing or rebinding an actor.
+		local field=self.ChannelFields[channel]
+		if unit == nil or field == nil then return {} end
+		if unit[field] ~= nil then return unit[field] end
+		local state=unit.combatStatusState
+		return state ~= nil and (state.channels or {})[channel] or {}
+	end
 
 	property table StatusKinds = {STUN="STUN",SLOW="SLOW",WEAKEN="DAMAGE_DOWN",BLEED="BLEED",POISON="POISON",
 		BURN="BURN",VULNERABLE="VULNERABLE",MANA_SEAL="MANA_SEAL",V2_ROOT="ROOT"}

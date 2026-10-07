@@ -8,7 +8,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
 from mlua_test_harness import create_harness, lower_compound_assignments
+from native_localization_test_support import install_native_localization
 
 
 class MasteryRefundRegression(unittest.TestCase):
@@ -35,9 +37,14 @@ class MasteryRefundRegression(unittest.TestCase):
             {'activeAllowed': r['activeAllowed']=='true', 'topAllowed': r['topAllowed']=='true'}
             for r in rows('SkillSlotUnlockData.csv')}, recursive=True)
         self.copy = {r['Key']: r for r in rows('LocaleCharacterData.csv')}
-        self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
-            'Text': lambda _, key: self.copy[key]['ko']})
+        self.localization = install_native_localization(self.h)
+        self.lua.globals().masteryPublish = self.h.load_class('UIPresentationEventBusLogic', {'Publish'}).Publish
+        self.h.load_class('UIPresentationBridgeSupportLogic', {'Publish'})
         self.lua.execute('''
+            -- Native event construction/delivery only; both authored publication layers run.
+            masteryEvents={}
+            UIPresentationEvent=function() return {} end
+            _UserService.LocalPlayer={SendEvent=function(_,event) table.insert(masteryEvents,event) end}
             local cat=_SkillGrowthRuleCatalogLogic
             cat.SystemRules=values cat.MasteryLevels=levels cat.SlotPermissions=permissions
             cat.EnsureLoaded=function() return true end
@@ -207,8 +214,7 @@ class MasteryRefundRegression(unittest.TestCase):
 
     def test_confirm_and_notice_follow_live_rate_in_both_languages_without_unresolved_tokens(self):
         for locale in ('ko', 'en'):
-            self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
-                'Text': lambda _, key, locale=locale: self.copy[key][locale]})
+            self.localization.CurrentLocaleId = locale
             self.lua.execute('''
                 rules.masterySwapRefundBp=3750 rules.masteryStoneExp=200
                 local text=_SkillRulePresentationLogic:MasteryRefundPolicyText(rules)
@@ -283,7 +289,7 @@ class MasteryRefundRegression(unittest.TestCase):
             view.AcceptSnapshot=function() return true end view.Status=function(_,text) feedback=text end
             local response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false}})
             local requestId='foreign'
-            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return
+            _UIPresentationEventBusLogic={Publish=masteryPublish,DecodePresentationEnvelope=function() return
                 {ok=true,code='OK',clientActionId=requestId,payloadJson=response} end,
                 DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end}
             view:OnResult({Action='EquipFifthSlotUniqueSkill'})

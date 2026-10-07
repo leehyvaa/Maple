@@ -674,6 +674,51 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(runtime["session"]["steps"], 0)
         self.assertIsNone(runtime["job"]["nextStepUtcMs"])
 
+        for fault in ("THROW", "TUNING_THROW", "INVALID_RESULT"):
+            with self.subTest(fault=fault):
+                runtime = pending.GetEphemeralAutoRuntime(pending, "auto:fail")
+                runtime["session"]["steps"] = 0
+                runtime["session"]["run"]["partialReward"] = None
+                runtime["job"]["version"] = 1
+                runtime["job"]["nextStepUtcMs"] = None
+                self.lua.globals().stage3_step_fault = fault
+                app.Advance = self.lua.eval('''function(self,session,job)
+                    session.steps=99;session.run.partialReward={quantity=7}
+                    job.nextStepUtcMs=9999;job.version=99
+                    if stage3_step_fault=='THROW' then error('catalog failed after mutation') end
+                    if stage3_step_fault=='INVALID_RESULT' then return nil end
+                    return {ok=true,code='OK'}
+                end''')
+                app.GetTuning = self.lua.eval('''function()
+                    if stage3_step_fault=='TUNING_THROW' then error('tuning failed after mutation') end
+                    return {stepInterval=1000}
+                end''')
+                protected = self.lua.eval('''function(app,owner)
+                    return pcall(function() return app:Execute(owner,'auto:fail','AUTO_STEP',
+                        '{"squadId":"squad-1"}',1,'step-exception') end)
+                end''')
+                executed, failed = protected(app, self.lua.globals().stage3_auto_fail_owner)
+                self.assertTrue(executed, str(failed))
+                self.assertFalse(failed["ok"])
+                self.assertEqual(failed["version"], 1)
+                runtime = pending.GetEphemeralAutoRuntime(pending, "auto:fail")
+                self.assertEqual(runtime["session"]["steps"], 0)
+                self.assertIsNone(runtime["session"]["run"]["partialReward"])
+                self.assertEqual(runtime["job"]["version"], 1)
+                self.assertIsNone(runtime["job"]["nextStepUtcMs"])
+
+        self.lua.globals().stage3_step_fault = "CLEARED"
+        app.Advance = self.lua.eval('''function(self,session,job)
+            session.steps=session.steps+1;session.run.partialReward={quantity=7}
+            return {ok=true,code='OK'}
+        end''')
+        retried = app.AdvanceRuntimeStep(app, runtime)
+        self.assertTrue(retried["ok"])
+        self.assertEqual(runtime["session"]["steps"], 1)
+        self.assertEqual(runtime["session"]["run"]["partialReward"]["quantity"], 7)
+        self.assertEqual(runtime["job"]["version"], 1)
+        self.assertIsNotNone(runtime["job"]["nextStepUtcMs"])
+
     def test_ephemeral_takeover_has_one_commit_and_small_header(self):
         run_state = self._run_state()
         none = self.lua.table_from({

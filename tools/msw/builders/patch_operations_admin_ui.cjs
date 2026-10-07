@@ -5,6 +5,8 @@ const { apply: applyEntityBudget } = require('./patch_operations_admin_entity_bu
 const b = UIBuilder.read('ui/OperationsAdminUI.ui');
 author(b);
 applyEntityBudget(b);
+// Re-authoring the shell must preserve the released viewport and category/search/row/pager geometry.
+require('./patch_remaining_ui_qa.cjs').repairOperator(b);
 require('./patch_labeled_action_buttons.cjs').applyLabeledActions(b, 'OperationsAdminUI');
 require('./patch_operator_navigation_touch.cjs').applyNavigationTouch(b);
 require('./patch_operator_long_text.cjs').applyOperatorLongText(b);

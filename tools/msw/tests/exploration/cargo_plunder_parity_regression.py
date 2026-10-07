@@ -18,6 +18,50 @@ sys.path.insert(0, str(ROOT / "tools/msw"))
 
 
 class CargoVocabularyOwnershipRegression(unittest.TestCase):
+    def test_empower_event_reward_uses_server_loot_path_without_translation_or_duplicate_grant(self):
+        sys.path.insert(0, str(ROOT))
+        from tools.msw.balance.power_host import PowerHost
+        h = PowerHost(ROOT, gates={})
+        h.lua.execute('''
+            _ManualExplorationBossDomainLogic={EmpowerMainBoss=function(self)
+                local duplicate=self.applied==true;self.applied=true
+                return {ok=true,duplicate=duplicate}end}
+            local party={partyId='P01'}
+            local run={turn=3,partyOrder={'P01'},parties={P01=party}}
+            local activity={eventId='evt_empower',activityToken='token'}
+            local operation={item_id='dimension_crystal',quantity=2}
+            local result={}
+            assert(_DungeonEventLogic:SupportApplyCanonicalEncounterOp(run,party,activity,operation,result,'salt',10000,'EMPOWER_BOSS'))
+            assert(result.grantedItemId=='dimension_crystal' and result.quantity==2)
+            assert(party.recoveredItems.rows[1].quantity==2 and party.recoveredItems.rows[1].displayName=='')
+            assert(_DungeonEventLogic:SupportApplyCanonicalEncounterOp(run,party,activity,operation,{},'salt',10000,'EMPOWER_BOSS'))
+            assert(#party.recoveredItems.rows==1 and party.recoveredItems.rows[1].quantity==2)
+        ''')
+        h.verify()
+
+    def test_server_material_rewards_keep_compact_rows_and_legacy_labels_without_client_translation(self):
+        sys.path.insert(0, str(ROOT))
+        from tools.msw.balance.power_host import PowerHost
+        h = PowerHost(ROOT, gates={})
+        h.lua.globals()._LocalizationService = None
+        party = h.table({})
+        result = h.call('ManualProgressionCargoSupportLogic', 'StoreCarriedProgressionItems',
+                        party, [dict(kind='GATHERING_MATERIAL', templateId='dimension_crystal', quantity=2)], 'loot')
+        self.assertTrue(result.ok)
+        self.assertEqual(result.added, 2)
+        rows = h.call('ManualProgressionCargoSupportLogic', 'BuildOrderedBagRows', party)
+        self.assertEqual(rows[1].templateId, 'dimension_crystal')
+        self.assertEqual(rows[1].quantity, 2)
+        self.assertEqual(rows[1].displayName, '')
+        party.recoveredItems.rows[1].displayName = 'Legacy material'
+        repeated = h.call('ManualProgressionCargoSupportLogic', 'StoreCarriedProgressionItems',
+                          party, [dict(kind='GATHERING_MATERIAL', templateId='dimension_crystal', quantity=2)], 'next-loot')
+        self.assertTrue(repeated.ok)
+        self.assertEqual(party.recoveredItems.rows[1].quantity, 4)
+        self.assertEqual(party.recoveredItems.rows[1].displayName, 'Legacy material')
+        self.assertTrue(party.recoveredItems.appliedDropKeys['loot:1'])
+        h.verify()
+
     def test_bag_and_summary_share_detached_order_without_reverse_summary_dependency(self):
         from mlua_test_harness import create_harness, ROOT
         h = create_harness()

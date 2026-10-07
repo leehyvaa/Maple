@@ -25,7 +25,12 @@ function alignDispatchMonsterInfo(b) {
       Padding: { left: 0, right: 0, top: 0, bottom: 0 } });
   }
   patchAuthoredLayout(b, `${POPUP}/Skills`, { pos: [0, 134], rect_size: [464, 64] });
-  for (let i = 1; i <= 6; i++) patchAuthoredLayout(b, `${POPUP}/Skills/Slot${i}`, { pos: [-204 + (i - 1) * 72, 0] });
+  for (let i = 1; i <= 6; i++) {
+    const slot = `${POPUP}/Skills/Slot${i}`;
+    patchAuthoredLayout(b, slot, { pos: [-204 + (i - 1) * 72, 0] });
+    const sprite = b.getComponent(slot, 'MOD.Core.SpriteGUIRendererComponent');
+    b.patchComponent(slot, 'MOD.Core.SpriteGUIRendererComponent', {Color:{...sprite.Color,a:1}});
+  }
   patchAuthoredLayout(b, `${POPUP}/List`, { pos: [0, -104], rect_size: [464, 312] });
   patchAuthoredLayout(b, `${POPUP}/List/ItemTemplate/Icon`, { pos: [-208, 0] });
   patchAuthoredLayout(b, `${POPUP}/List/ItemTemplate/Name`, { anchor: "middle-left", pivot: [0, 0.5],

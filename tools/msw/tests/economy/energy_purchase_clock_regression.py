@@ -172,6 +172,8 @@ class EnergyPurchasePopupLifetimeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('HeadquartersEnergyPurchaseUILogic')
+        self.h.load_class('UIScreenRequestSessionLogic')
+        self.h.lua.execute('_UIScreenRequestSessionLogic.OperationsPolicy={UI_REQUEST_TIMEOUT_SECONDS=10}')
         self.lua = self.h.lua
         source = (ROOT / 'RootDesk/MyDesk/Expedition/UI/HeadquartersEnergyPurchaseUILogic.mlua').read_text(encoding='utf-8')
         body = re.search(r'\thandler OnPurchaseResult\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)

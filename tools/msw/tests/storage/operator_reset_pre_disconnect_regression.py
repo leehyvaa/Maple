@@ -134,14 +134,18 @@ assert(r.ok and r.delivery=='RELOGIN_REQUIRED');absent('kick');absent('wait')
 reviewOwner,reviewSave,reviewJob=owner,save,job
 ''')
 h.load_class('OperatorOperationRecoveryLogic')
+storage_port = h.lua.globals()._OperatorOperationStorageLogic
+h.lua.globals().testReadInbox = h.load_class('OperatorOperationStorageLogic', {'ReadInbox'}).ReadInbox
+h.lua.globals()._OperatorOperationStorageLogic = storage_port
 bind_handlers(h, 'OperatorOperationRecoveryLogic')
 h.lua.execute(r'''
 local calls=0
 _OperatorAccountResetPreparationLogic.Start=function()calls=calls+1 end
 _OperatorFeatureGateSupportLogic={IsEnabled=function()return true end}
 _OperatorOperationStorageLogic.InboxKey=function()return 'inbox'end
+_OperatorOperationStorageLogic.ReadInbox=testReadInbox
 _OperatorOperationStorageLogic.Read=function(_,key)
- if key=='inbox'then return {ok=true,data={operationIds={'operation'}}}end
+ if key=='inbox'then return {ok=true,data={kind='DE_OPERATOR_INBOX',schemaVersion=1,profileCode='target',operationIds={'operation'}}}end
  return {ok=true,data=reviewJob}
 end
 local hint={PolicyKey='OPERATOR_PLAYER_ACTION',TargetUserId='user',OperationId='different-operation'}
@@ -199,6 +203,7 @@ assert(not _UIScreenStateLogic.AccountMaintenanceBlocked and not ui.AccountBlock
 h2=create_harness()
 h2.load_class('OperatorAccountResetLogic', {'OnAccountLogin', 'KickForReset'})
 h2.load_class('PlayerSaveCoordinatorComponent', {'FlushOnLeave'})
+h2.lua.globals().testReadInbox = h2.load_class('OperatorOperationStorageLogic', {'ReadInbox'}).ReadInbox
 h2.lua.execute(r'''
 local reset=_OperatorAccountResetLogic
 local events={}
@@ -217,7 +222,8 @@ save.Entity=owner
 _OperatorFeatureGateSupportLogic={IsEnabled=function()return true end}
 _OperationalFlagLogic={LastVerifiedAt=1}
 _OperatorOperationStorageLogic={InboxKey=function()return'inbox'end,JobKey=function()return'job'end,
- Read=function(_,key)return{ok=true,raw='raw',data=key=='inbox'and{operationIds={'login-reset'}}or job}end}
+ ReadInbox=testReadInbox,
+ Read=function(_,key)return{ok=true,raw='raw',data=key=='inbox'and{kind='DE_OPERATOR_INBOX',schemaVersion=1,profileCode='target',operationIds={'login-reset'}}or job}end}
 _OperatorAccountResetPreparationLogic={RequireStoredActor=function()return{ok=true}end,
  Notify=function(_,j,stage)record(stage)end}
 reset.GetPolicy=function()return{OPS_RESET_KICK_DELAY_SECONDS=1.5}end

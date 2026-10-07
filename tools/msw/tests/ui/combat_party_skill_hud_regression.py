@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_localization_test_support import install_native_localization
 import combat_status_icon_regression as status_icons
 

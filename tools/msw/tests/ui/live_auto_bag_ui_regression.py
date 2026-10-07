@@ -404,6 +404,9 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 ctx.ClearPollTimer=function() v:ClearPollTimer() end
                 ctx.SetRunInteractionEnabled=function(e) v:SetRunInteractionEnabled(e) end
                 ctx.PresentPendingActivityIfNeeded=function() v:PresentPendingActivityIfNeeded() end
+                -- Combat outcome presentation is an explicit port; this fixture verifies bag refresh ownership.
+                ctx.StageCombatOutcome=function() end
+                ctx.HasPendingCombatOutcome=function() return false end
                 ctx.SendCommand=function(command,argument) v:SendCommand(command,argument) end
                 ctx.ScreenRoot=v.ScreenRoot; ctx.StatusText=v.StatusText
                 ctx.InventoryRoot=v.InventoryRoot; ctx.InventoryGridView=v.InventoryGridView

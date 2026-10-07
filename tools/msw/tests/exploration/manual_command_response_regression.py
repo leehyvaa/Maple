@@ -45,6 +45,8 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.classes.pop("PlayerClientSnapshotProjectorLogic", None)
         cls.h.load_class("PlayerClientSnapshotProjectorLogic", {"BuildManualRunDetailJson"})
         cls.h.load_class("ManualExplorationProjectionPolicyLogic", {"ProjectClientCombatDefeat"})
+        cls.h.load_class("ExplorationRunQueryLogic", {"IsPlayerTerminalForSettlement"})
+        cls.lua.execute('terminalSettlementPredicate = _ExplorationRunQueryLogic.IsPlayerTerminalForSettlement')
 
     def setUp(self):
         self.lua.execute("""
@@ -83,6 +85,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
             _SystemTextCatalogLogic = { Get = function(self, key) return key end }
             _RivalEncounterPolicyLogic = { GetKnownRivalNodeId = function() return "" end }
             _ExplorationRunQueryLogic = {
+                IsPlayerTerminalForSettlement = terminalSettlementPredicate,
                 BuildAvailableMoves = function() return { { nodeId = "N02" } } end,
                 GetNodeForRun = function(self, manual, nodeId) return manual.graph.nodeLayout[nodeId] end
             }

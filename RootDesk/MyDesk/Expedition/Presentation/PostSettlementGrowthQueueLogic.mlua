@@ -90,6 +90,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.PendingLoadRequest = ""
 		self._T.resolveRecovery = nil
 		self._T.growthWaitElapsed = 0
+		self._T.growthRecoveryBudget = {}
 		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
 		self.NavigateWhenEmpty = navigateWhenEmpty == true
 		self.Snapshot = snapshot
@@ -122,6 +123,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.PendingLoadRequest = ""
 		self._T.resolveRecovery = nil
 		self._T.growthWaitElapsed = 0
+		self._T.growthRecoveryBudget = {}
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			log_warning("DE-GROWTH-Q NO_BRIDGE")
@@ -148,6 +150,11 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestRecoverySnapshot()
 		-- Fresh authority reads recover a missing reply without inventing a new growth operation.
+		self._T.growthRecoveryBudget = self._T.growthRecoveryBudget or {}
+		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.growthRecoveryBudget) then
+			self:StopUnconfirmedRecovery("REQUEST_TIMEOUT")
+			return
+		end
 		self.PendingResolveRequest = ""
 		self.WaitingResolve = false
 		self.WaitingLoad = true
@@ -156,6 +163,23 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.PendingLoadRequest = "growth-q-recovery-" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then bridge:RequestLoadCached(self.PendingLoadRequest, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopUnconfirmedRecovery(string reason)
+		-- Leave only this presentation visit; unresolved offers and settlement records stay server-owned.
+		local completion = self._T.growthCompletion
+		self._T.growthCompletion = nil
+		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
+		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
+		self._T.resolveRecovery = nil
+		self.Phase = "ERROR"
+		if completion ~= nil and completion.Cancel ~= nil then
+			pcall(function() completion.Cancel() end)
+		end
+		log_warning("DE-GROWTH-Q RECOVERY_STOPPED reason=" .. reason)
+		_UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_PRODUCT_HOME", "")
+		_ToastPresenterLogic:ShowLocalized("ui.skillchoice.request_timeout", {}, "WARNING", "growth-recovery")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -324,7 +348,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if bridge == nil then
 			self.WaitingResolve = false
 			self.PendingResolveRequest = ""
-			self:FinishQueue()
+			self:RequestRecoverySnapshot()
 			return
 		end
 		log("DE-GROWTH-Q RESOLVE_LEVELUP character=" .. self.CurrentCharacterId
@@ -442,7 +466,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			self.WaitingLoad = false
-			self:FinishQueue()
+			self:RequestRecoverySnapshot()
 			return
 		end
 		local loadRequest = "growth-q-reload-" .. _UtilLogic:NewGuid()
@@ -472,7 +496,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			self.PendingLoadRequest = ""
 			self.WaitingLoad = false
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if not envelope.ok or payload == nil then
+			if not envelope.ok or type(payload) ~= "table" or type(payload.characters) ~= "table" then
 				log_warning("DE-GROWTH-Q LOAD_FAILED code=" .. tostring(envelope.code))
 				-- Wait before a replacement read; synchronous failures must not recurse or finish an unknown mutation.
 				self.WaitingLoad = true
@@ -497,11 +521,13 @@ script PostSettlementGrowthQueueLogic extends Logic
 					return
 					end
 				self._T.resolveRecovery = nil
+				self._T.growthRecoveryBudget = {}
 				if character ~= nil and (offer ~= nil or self.LastResolvedOffer ~= nil) then
 					self:ShowLevelUpSummary(character, offer or self.LastResolvedOffer)
 					return
 				end
 			end
+			self._T.growthRecoveryBudget = {}
 			log("DE-GROWTH-Q SNAPSHOT_LOADED pending=" .. tostring(self:CountPendingOffers(self.Snapshot)))
 			self:ContinueQueue()
 			return
@@ -515,11 +541,12 @@ script PostSettlementGrowthQueueLogic extends Logic
 			self.WaitingResolve = false
 			self._T.resolveRecovery = nil
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if not envelope.ok or payload == nil then
+			if not envelope.ok or type(payload) ~= "table" or type(payload.characters) ~= "table" then
 				log_warning("DE-GROWTH-Q RESOLVE_FAILED code=" .. tostring(envelope.code))
-				self:FinishQueue()
+				self:StopUnconfirmedRecovery(tostring(envelope.code or "INVALID_PAYLOAD"))
 				return
 			end
+			self._T.growthRecoveryBudget = {}
 			self.Snapshot = payload
 			local character = self:FindCharacter(self.CurrentCharacterId)
 			local offers = character ~= nil and character.pendingLevelUps ~= nil

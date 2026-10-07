@@ -22,6 +22,10 @@ class MonsterSkillDurationRegression(unittest.TestCase):
                      "CombatDefinitionRepositoryLogic", "CombatRuntimeCatalogLogic"]:
             self.h.load_class(name)
         self.h.load_class("MonsterSkillCombatLogic", {"Ticks", "Status", "GetTuning"})
+        # Status keeps its public coordinator entry point and executes the shared owner.
+        self.h.load_class("MonsterSkillPassiveLogic", {"Ticks", "Status", "GetTuning"})
+        self.h.load_class("CombatManaStateLogic", {"SecondsToTicks"})
+        self.h.load_class("CombatTimingPolicyLogic", {"SecondsToTicks"})
 
         handles = {}
         for name in ["CombatRuntimeRuleData", "DataSetManifestData", "CombatRoleAliasData",

@@ -140,6 +140,47 @@ script LeagueMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadPlayoffTotals(table season, table indexes)
+		-- Validates score inputs before either advancement or final ranking can reinterpret missing owned totals.
+		local playoff = season.playoff
+		local roundIndex = playoff.currentRound == nil and 1 or tonumber(playoff.currentRound)
+		if not _CoreSchemaLogic:IsFiniteInteger(roundIndex, 1, #playoff.rounds + 1) then
+			return { ok = false, code = "LEAGUE_ROUND_CURSOR_INVALID" }
+		end
+		if playoff.scores ~= nil and type(playoff.scores) ~= "table" then
+			return { ok = false, code = "LEAGUE_PLAYOFF_SCORE_INVALID" }
+		end
+		local rows, identities = {}, {}
+		local playerCount = 0
+		local playerTeamIndex = nil
+		local scores = playoff.scores or {}
+		for _, teamIndex in ipairs(indexes) do
+			local team = season.teams[teamIndex]
+			if type(team) ~= "table" or type(team.teamId) ~= "string" or team.teamId == "" or identities[team.teamId] then
+				return { ok = false, code = "LEAGUE_PLAYOFF_ROSTER_INVALID" }
+			end
+			identities[team.teamId] = true
+			if team.isPlayer == true then
+				playerCount += 1
+				playerTeamIndex = teamIndex
+			end
+			local storedScore = scores[tostring(teamIndex)]
+			local score = storedScore == nil and roundIndex == 1 and 0 or tonumber(storedScore)
+			if not _CoreSchemaLogic:IsFiniteInteger(score, 0, 9007199254740991) then
+				return { ok = false, code = "LEAGUE_PLAYOFF_SCORE_INVALID" }
+			end
+			table.insert(rows, { teamIndex = teamIndex, teamId = team.teamId,
+				teamNameId = team.teamNameId or "", isPlayer = team.isPlayer == true, score = score })
+		end
+		if playerCount ~= 1 then return { ok = false, code = "LEAGUE_PLAYOFF_ROSTER_INVALID" } end
+		if season.playerTeamIndex ~= nil and season.playerTeamIndex ~= playerTeamIndex then
+			return { ok = false, code = "LEAGUE_PLAYOFF_ROSTER_INVALID" }
+		end
+		return { ok = true, code = "OK", rows = rows, playerTeamIndex = playerTeamIndex,
+			roundIndex = roundIndex, totalRounds = #playoff.rounds }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table FindEntry(table entries, integer teamIndex)
 		-- Returns one resolved entry for the requested team index.
 		for _, entry in ipairs(entries or {}) do

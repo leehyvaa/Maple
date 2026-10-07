@@ -14,7 +14,7 @@ class CombatOutcomeRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('ManualCombatOutcomePresenterLogic', None)
         self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'BuildPresenterContext'})
-        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects', 'ClearImpactEffects'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
         self.h.load_class('BossVictoryOverlayLogic', {'HasStaged', 'StageVictory'})

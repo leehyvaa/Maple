@@ -70,6 +70,7 @@ class BadgeCacheRegression(unittest.TestCase):
             view.ScreenRoot, view.EnterButton = {Enable=false}, {Entity={Enable=false}}
             view.NameText, view.BodyText, view.TimeText, view.StatusText = {Text=''}, {Text=''}, {Text=''}, {Text=''}
             view.EventRecyclerEntity = {RecycleScrollView={SetTotalCount=function(_,n)view.total=n end}}
+            _OperationsAdminUILogic={FormatDate=function(_,utcMs) return tostring(utcMs) end}
             _PresentationCopyCatalogLogic = {Text=function(_,key)return key end}
             _GameRequestBridgeFeatureLogic = {RequestGetLiveOps=function()requests=requests+1 end}
             UIPresentationEvent=function() return {} end

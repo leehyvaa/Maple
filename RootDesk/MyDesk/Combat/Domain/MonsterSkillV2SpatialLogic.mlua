@@ -157,11 +157,18 @@ script MonsterSkillV2SpatialLogic extends Logic
 		-- Enter/leave membership is recomputed every simulation step; remove only this area's deltas.
 		local combat=_CombatSkillPrimitiveLogic
 		local members={}
+		-- Scope the zone lifetime without mutating the caller or deferred action metadata.
+		local statContext=nil
+		if ctx.tick<area.expireTick and area.stats ~= nil and next(area.stats) ~= nil then
+			statContext={}
+			for key,value in pairs(ctx) do statContext[key]=value end
+			statContext.areaKey,statContext.areaExpireTick=area.key,area.expireTick
+		end
 		if ctx.tick<area.expireTick then
 			for _,enemy in ipairs(combat:Targets(ctx.source,area.center,ctx.units,area.targets,area.radius,false,false)) do
 				members[enemy.id]=true
 				for field,bp in pairs(area.stats or {}) do
-					local buff=combat:Stat(ctx,enemy,field,bp,area.sec,area.key)
+					local buff=combat:Stat(statContext,enemy,field,bp,area.sec,area.key)
 					if buff ~= nil then buff.areaKey=area.key end
 				end
 				if area.smoke then enemy.v2Smoke={key=area.key,expireTick=area.expireTick,center=area.center,radius=area.radius} end
@@ -175,7 +182,7 @@ script MonsterSkillV2SpatialLogic extends Logic
 					if buff.areaKey == area.key then table.insert(remove,key) end
 				end
 				for _,key in ipairs(remove) do
-					_CombatStatusLogic:Remove(unit,"BONUS",key,ctx.cues,ctx.tick,"AREA_LEFT",false)
+					_CombatStatusLogic:Remove(unit,"BONUS",key,ctx.cues,ctx.tick,"AREA_LEFT",true)
 				end
 			end
 		end

@@ -3,6 +3,8 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import skill_choice_tooltip_hover_regression as learning
 
 ROOT = Path(__file__).resolve().parents[4]

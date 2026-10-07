@@ -5,12 +5,15 @@ script OperatorAssetActionUILogic extends Logic
 	-- Prevents losing tracking IDs on late responses and prevents re-issuing new IDs for in-flight requests.
 	property string CurrentIntentKind = ""
 	property string CurrentIntentTarget = ""
+	property string CurrentPreviewId = ""
 	property string CurrentActionId = ""
 	property string CurrentPayloadJson = ""
 	property string CurrentState = "NONE"
 	property string OperationId = ""
 	property boolean InFlight = false
 	property table LastResult = nil
+	property number RequestAge = 0
+	property boolean TimedOut = false
 
 	@ExecSpace("ClientOnly")
 	method boolean HasInFlight()
@@ -33,13 +36,15 @@ script OperatorAssetActionUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string PrepareActionId(string kind, string targetProfileCode)
+	method string PrepareActionId(string kind, string targetProfileCode, string previewId)
+		-- One frozen review owns one receipt binding; a new review gets a new identity for the same target.
 		if self.InFlight and self.CurrentActionId ~= "" then
 			return self.CurrentActionId
 		end
-		if self.CurrentActionId == "" or self.CurrentIntentKind ~= kind or self.CurrentIntentTarget ~= targetProfileCode then
+		if self.CurrentActionId == "" or self.CurrentPreviewId ~= previewId or self.CurrentIntentKind ~= kind or self.CurrentIntentTarget ~= targetProfileCode then
 			self.CurrentIntentKind = kind or ""
 			self.CurrentIntentTarget = targetProfileCode or ""
+			self.CurrentPreviewId = previewId or ""
 			local prefix = (kind == "RESTORE" and "restore-commit-")
 				or (kind == "COMPENSATION" and "mail-commit-")
 				or "player-commit-"
@@ -53,20 +58,39 @@ script OperatorAssetActionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void MarkInFlight(string actionId, string payloadJson)
+		-- Arm a client deadline without dropping the submitted identity or repeating its effect.
 		self.CurrentActionId = actionId
 		self.CurrentPayloadJson = payloadJson or ""
 		self.InFlight = true
 		self.CurrentState = "IN_FLIGHT"
+		self.RequestAge = 0
+		self.TimedOut = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- An unanswered mutation remains correlated and blocked until an authoritative reply arrives.
+		if not self:HasInFlight() or self.TimedOut then return end
+		self.RequestAge += math.max(0, delta)
+		if self.RequestAge < _OperationsPolicyCatalogLogic:GetRules().OPS_UI_COMMAND_TIMEOUT_SECONDS then return end
+		self.TimedOut = true
+		self.CurrentState = "UNCONFIRMED"
+		_UIPresentationEventBusLogic:Publish("OPERATOR_ASSET_TIMEOUT", self.CurrentActionId, "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RecordResult(string actionId, boolean ok, string code, table payload)
+		-- Preserve receipts for uncertain failures instead of calling them a rejection without effects.
 		if actionId == "" or actionId ~= self.CurrentActionId then return end
 		self.InFlight = false
+		self.TimedOut = false
+		self.RequestAge = 0
 		self.LastResult = payload
-		if ok and payload ~= nil and type(payload.operationId) == "string" and payload.operationId ~= "" then
+		if payload ~= nil and type(payload.operationId) == "string" and payload.operationId ~= "" then
 			self.OperationId = payload.operationId
-			self.CurrentState = "ACKNOWLEDGED"
+			self.CurrentState = ok and "ACKNOWLEDGED" or "UNCONFIRMED"
+		elseif payload ~= nil and payload.effectState == "UNCONFIRMED" then
+			self.CurrentState = "UNCONFIRMED"
 		elseif not ok then
 			self.CurrentState = "REJECTED_NO_EFFECT"
 		else
@@ -81,6 +105,7 @@ script OperatorAssetActionUILogic extends Logic
 			self.CurrentState = "NONE"
 			self.CurrentIntentKind = ""
 			self.CurrentIntentTarget = ""
+			self.CurrentPreviewId = ""
 		end
 	end
 
@@ -92,14 +117,19 @@ script OperatorAssetActionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearTerminalIntent()
+		-- Explicitly clear completed client history, never an unanswered mutation.
+		if self:HasInFlight() then return end
 		self.InFlight = false
 		self.CurrentActionId = ""
 		self.CurrentPayloadJson = ""
 		self.CurrentState = "NONE"
 		self.CurrentIntentKind = ""
 		self.CurrentIntentTarget = ""
+		self.CurrentPreviewId = ""
 		self.OperationId = ""
 		self.LastResult = nil
+		self.RequestAge = 0
+		self.TimedOut = false
 	end
 
 end

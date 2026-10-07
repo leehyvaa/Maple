@@ -17,14 +17,16 @@ class ProgressPresentationRegression(unittest.TestCase):
             self.h.load_class(name, None)
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
                           {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext'})
-        self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult'})
+        self.h.load_class('ClinicSlotPolicyLogic')
+        self.h.load_class('CharacterLifecycleCatalogLogic', {'GetLifecycleRule'})
+        self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult', 'TrackFacilityRequest', 'Refresh', 'ResetSession'})
         source = (ROOT / 'RootDesk/MyDesk/Facility/UI/FacilityManagementUILogic.mlua').read_text(encoding='utf-8')
         body = re.search(r'\thandler OnFacilityPresentationResult\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)
         self.h.lua.globals()._FacilityManagementUILogic.OnFacilityPresentationResult = self.h.lua.eval(
             'function(self,event)\n' + body + '\nend')
         self.h.load_class('FacilityClinicUILogic',
                           {'BeginRequestOwnership', 'ClearRequestOwnership', 'OwnsResult', 'SlotAction',
-                           'Confirm', 'CloseDialog', 'OnResult', 'Install'})
+                           'Confirm', 'CloseDialog', 'OnResult', 'Install', 'ResetSession'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' end
             function Vector2(x,y) return {x=x,y=y} end
@@ -46,6 +48,8 @@ class ProgressPresentationRegression(unittest.TestCase):
             _ExpeditionMaintenancePresenterLogic={RenderRadarSurface=function(_,r,s,m) drawn=s; maximum=m end}
             _SkillChoiceUILogic={ScreenRoot=entity()}
             _FacilityManagementUILogic.ScreenRoot=entity()
+            _FacilityManagementUILogic.GetBridge=function() return {} end
+            _GameRequestBridgeFacilityLogic={RequestGetLifecycle=function() end}
             _PresentationCopyCatalogLogic={Text=function(_,k) return k end}
             _UIPresentationMotionLogic={Play=function() end,Cancel=function() end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,p) return p end}
@@ -87,6 +91,16 @@ class ProgressPresentationRegression(unittest.TestCase):
             }
             r:Install('default', maintContext)
         ''')
+        self.h.load_class('SkillChoiceUILogic', {'ResetSession'})
+        self.h.lua.execute('''
+            local s=_SkillChoiceUILogic
+            s.ScreenRoot=entity()
+            for _,k in ipairs({'GeneralButton','InheritedButton','RejectButton','GuideText','SelectedText','StatusText','Slot1Button','Slot2Button','Slot3Button','Slot4Button','Slot5Button'}) do s[k]=entity() end
+            s.GeneralButton.Entity.Parent=entity()
+            _DimensionCrystalTooltipPresenterLogic={HideScoutTooltips=function() end}
+            _ScoutSkillOddsPresenterLogic={Hide=function() end}
+            _FacilityClinicUILogic.Show=function(_,path,visible) assert(path=='FacilityDialog' and not visible) end
+        ''')
 
     def test_graph_uses_fixed_scale_and_settles_exactly(self):
         self.h.lua.execute('''
@@ -102,7 +116,7 @@ class ProgressPresentationRegression(unittest.TestCase):
             local p=growth();p.appearance={};g:Begin(p);local old=preload
             g:Clear();old(true);assert(applied==0 and not g.PortraitPanel.Enable)
             g:Begin(growth());old(true);assert(applied==0)
-            _SkillChoiceUILogic.ScreenRoot.Enable=false;g:OnUpdate(.1);assert(g.Payload==nil)
+            _SkillChoiceUILogic.ScreenRoot.Enable=false;_SkillChoiceUILogic:ResetSession();g:OnUpdate(.1);assert(g.Payload==nil)
         ''')
 
     def test_reduced_motion_and_missing_appearance_finish(self):
@@ -117,7 +131,7 @@ class ProgressPresentationRegression(unittest.TestCase):
             f:Show('clinic',3,4,{},{});assert(f.Running and f.Banner.Enable)
             f:Draw(.4);assert(f.LevelRoll:GetChildByName('Current').UITransformComponent.anchoredPosition.y>0)
             f:Draw(1);assert(f.LevelRoll:GetChildByName('Current').Text=='Lv.4')
-            _FacilityManagementUILogic.ScreenRoot.Enable=false;f:OnUpdate(.1)
+            _FacilityManagementUILogic.ScreenRoot.Enable=false;_FacilityManagementUILogic:ResetSession();f:OnUpdate(.1)
             assert(not f.Running and not f.Banner.Enable)
             f:Show('clinic',4,4,{},{});assert(not f.Running)
         ''')
@@ -152,17 +166,18 @@ class ProgressPresentationRegression(unittest.TestCase):
             view.StatusText=entity();view.OpenMode='ALL';view.PendingScoutClaimJobId=''
             view.RebuildCharacterIds=function() end;view.Render=function() end
             view.PendingUpgradeId='request';view.PendingUpgradeFacility='clinic'
+            view:TrackFacilityRequest('UpgradeLifecycleFacility','request')
             view.PendingUpgradeSnapshot={lifecycle={facilities={clinic=3}}}
             _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,p) return p end
             _FacilityClinicUILogic={OnResult=function() end,Text=function() end,OwnsResult=function() return false end}
             local count=0;f.Show=function(_,facility,a,b) count=count+1;assert(a==3 and b==4) end
             local payload={lifecycle={facilities={clinic=4}}}
             local event={Topic='REQUEST_RESULT',Action='UpgradeLifecycleFacility',
-                PayloadJson={clientActionId='other',ok=true,payloadJson=payload}}
+                PayloadJson={clientActionId='other',ok=false,payloadJson=payload}}
             view:OnFacilityPresentationResult(event);assert(count==0 and view.PendingUpgradeId=='request')
-            event.PayloadJson.clientActionId='request';view:OnFacilityPresentationResult(event)
+            event.PayloadJson.clientActionId='request';event.PayloadJson.ok=true;view:OnFacilityPresentationResult(event)
             view:OnFacilityPresentationResult(event);assert(count==1 and view.PendingUpgradeId=='')
-            view.PendingUpgradeId='failed';event.PayloadJson={clientActionId='failed',ok=false,code='COST'}
+            view.PendingUpgradeId='failed';view:TrackFacilityRequest('UpgradeLifecycleFacility','failed');event.PayloadJson={clientActionId='failed',ok=false,code='COST'}
             view:OnFacilityPresentationResult(event);assert(count==1 and view.PendingUpgradeId=='')
         ''')
 
@@ -173,6 +188,10 @@ class ProgressPresentationRegression(unittest.TestCase):
             clinic:Install({
                 GetSnapshot=function() return view.Snapshot end,
                 GetOpenMode=function() return view.OpenMode end,
+                TrackRequest=function(operation,id)
+                    view:TrackFacilityRequest(operation,id)
+                    view._T.facilityRequests[operation].clinic=true
+                end,
                 GetHandlers=function() return view.Handlers end,
                 GetBridge=function() return view:GetBridge() end,
                 Upgrade=function(facility) view:Upgrade(facility) end
@@ -243,13 +262,17 @@ class ProgressPresentationRegression(unittest.TestCase):
             clinic:Install({
                 GetSnapshot=function() return view.Snapshot end,
                 GetOpenMode=function() return view.OpenMode end,
+                TrackRequest=function(operation,id)
+                    view:TrackFacilityRequest(operation,id)
+                    view._T.facilityRequests[operation].clinic=true
+                end,
                 GetHandlers=function() return view.Handlers end,
                 GetBridge=function() return view:GetBridge() end,
                 Upgrade=function(facility) view:Upgrade(facility) end
             })
             view.ScreenRoot=entity();view.StatusText=entity();view.OpenMode='ALL'
             view.PendingUpgradeId='';view.PendingUpgradeFacility='';view.PendingUpgradeSnapshot=nil
-            view.PendingScoutClaimJobId='';view.Snapshot={lifecycle={facilities={clinic=1},jobs={}},characters={},wallet={}}
+            view.PendingScoutClaimJobId='';view.Snapshot={facilityRules={clinicSlots=5},lifecycle={facilities={clinic=1},jobs={}},characters={},wallet={}}
             view.GetBridge=function() return {} end
             view.RebuildCharacterIds=function() end;view.Render=function() end
             clinic.Show=function(self,path,visible) if path=='FacilityDialog' then clinicVisible=visible end end
@@ -275,7 +298,7 @@ class ProgressPresentationRegression(unittest.TestCase):
 
             _GameRequestBridgeFacilityLogic={
                 RequestStartLifecycleJob=function(_,bridge,kind,characterId,actionId)
-                    assert(kind=='HEAL_HEAVY:2' and characterId=='A');deliver('StartLifecycleJob',actionId)
+                    assert(kind=='HEAL_HEAVY:1' and characterId=='A');deliver('StartLifecycleJob',actionId)
                 end,
                 RequestCancelLifecycleJob=function(_,bridge,jobId,actionId)
                     assert(jobId=='job-cancel');deliver('CancelLifecycleJob',actionId)
@@ -291,7 +314,7 @@ class ProgressPresentationRegression(unittest.TestCase):
                 end,
             }
 
-            reset('SELECT');clinic.SelectedCharacter='A';clinic.SelectedSlot=2
+            reset('SELECT');clinic.SelectedCharacters={'A'};clinic.SelectedCharacter='A';clinic.SelectedSlot=1
             clinic:Confirm()
             assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and inlineRender==0)
 

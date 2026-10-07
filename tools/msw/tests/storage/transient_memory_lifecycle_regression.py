@@ -4,11 +4,12 @@ These tests measure retained entries, not Maker/native heap usage.
 """
 import sys
 import unittest
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
-from mlua_test_harness import create_harness
+from mlua_test_harness import create_harness, lower_compound_assignments
 
 
 class TransientMemoryLifecycleTests(unittest.TestCase):
@@ -20,6 +21,15 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
                      'OperatorPlayerDirectoryLogic']:
             self.h.load_class(name)
         self.lua = self.h.lua
+        # Native UserLeaveEvent now dispatches to each feature owner. Execute
+        # those authored handlers as well as bootstrap's separate leave-save.
+        for name in ['DialogFlowLogic', 'OperatorPlayerDetailLogic', 'OperatorPlayerDirectoryLogic']:
+            paths = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
+            assert len(paths) == 1
+            text = paths[0].read_text(encoding='utf-8-sig')
+            body = re.search(r'\thandler HandleUserLeave\([^\n]+\)\n(.*?)^\tend', text, re.M | re.S).group(1)
+            self.h.classes[name].HandleUserLeave = self.lua.eval(
+                'function(self,event)\n' + lower_compound_assignments(body) + '\nend')
         self.lua.execute('''
             cache = _SharedStorageLogic
             dialog = _DialogFlowLogic
@@ -27,9 +37,10 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             audit = _OperatorAccountAuditStorageLogic
             directory = _OperatorPlayerDirectoryLogic
             _UtilLogic.ElapsedSeconds = 100
-            _SharedStoragePolicyCatalogLogic = {EnsureLoaded=function() return false end,
+            _SharedStoragePolicyCatalogLogic = {EnsureLoaded=function() return true end,
                 GetInteger=function() return 30720 end, WaitBeforeCasRetry=function() end}
-            _OperatorAuthorizationLogic = {HasCapability=function() return true end}
+            _OperatorAuthorizationLogic = {HasCapability=function() return true end,
+                ResolveCapability=function() return {ok=true,code='OK',entry={capabilities={ALL=true}}} end}
             _OperatorFeatureGateSupportLogic = {IsEnabled=function() return true end}
             _UtcSchedulePolicyLogic = {NowUtcMs=function() return 100000 end}
             storageCalls, reads = 0, 0
@@ -214,7 +225,11 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             end}
             _UserService={GetUserEntityByUserId=function() return player end}
             _PlayerRequestBridgeBootstrapSupportLogic={Release=function() end}
-            _PlayerBootstrapLogic:OnUserLeave({UserId='u'})
+            local event={UserId='u'}
+            dialog:HandleUserLeave(event)
+            detail:HandleUserLeave(event)
+            directory:HandleUserLeave(event)
+            _PlayerBootstrapLogic:OnUserLeave(event)
             assert(flushed)
             assert(dialog.SessionsByUserId.u==nil and detail.Snapshots.u==nil)
             assert(directory.Queries.u==nil and directory.NextScanAt.u==nil and audit.Queries.profile1==nil)

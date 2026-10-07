@@ -201,10 +201,15 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		table.sort(humanTokens)
 		local oldestQueuedAt = (players ~= nil and players[1] ~= nil and players[1].queuedAtUtcMs) or nowUtcMs
-		season.matchSequence = (season.matchSequence or 0) + 1
+		local nextSequence = (season.matchSequence or 0) + 1
 		local seedText = league .. ":" .. phase .. ":" .. tostring(oldestQueuedAt) .. ":" .. table.concat(humanTokens, ",")
-			.. ":" .. tostring(nowUtcMs) .. ":" .. tostring(season.matchSequence)
+			.. ":" .. tostring(nowUtcMs) .. ":" .. tostring(nextSequence)
 		local matchId = _ChampionsLeaguePolicyLogic:CompactId("M", seedText)
+		if season.matches[matchId] ~= nil then
+			log_error("DE-CHAMPIONS MATCH_ID_COLLISION id=" .. tostring(matchId))
+			return nil
+		end
+		season.matchSequence = nextSequence
 
 		-- Assign canonical matchId-derived AI tokens
 		for slotIndex, p in ipairs(players or {}) do
@@ -349,13 +354,16 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table TryResolveQueue(table season, string league, string phase, integer nowUtcMs, boolean makerMode)
+		-- Remove seats only after checked rules and a new, unoccupied match identity succeed.
+		local needed = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
+		local timeoutMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_TIMEOUT_MS")
+		if needed <= 0 or timeoutMs <= 0 or _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS") <= 0 then
+			return { ok = false, code = "CHAMPIONS_RULE_DATA_INVALID", created = false, changed = false }
+		end
 		local normRes = self:NormalizeQueueEntries(season, league, phase, nowUtcMs)
 		local queue = normRes.queue
 		local queueChanged = normRes.changed
 		local queueKey = league .. ":" .. phase
-
-		local needed = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
-		local timeoutMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_TIMEOUT_MS")
 
 		local oldestQueuedAt = (#queue > 0) and (queue[1].queuedAtUtcMs or nowUtcMs) or nowUtcMs
 		local timedOut = (#queue > 0) and ((nowUtcMs - oldestQueuedAt) >= timeoutMs)
@@ -370,7 +378,7 @@ script ChampionsMatchDomainLogic extends Logic
 		local excludeTokens = {}
 
 		for i = 1, humanCount do
-			local entry = table.remove(queue, 1)
+			local entry = queue[i]
 			local row = self:FindOwnerRegistration(season, entry.ownerToken)
 			if row ~= nil then
 				excludeTokens[entry.ownerToken] = true
@@ -460,6 +468,10 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 
 		local match = self:CreateMatch(season, league, phase, players, nowUtcMs)
+		if match == nil then
+			return { ok = false, code = "CHAMPIONS_MATCH_CREATE_FAILED", created = false, changed = queueChanged }
+		end
+		for i = 1, humanCount do table.remove(queue, 1) end
 		log("DE-CHAMPIONS MATCH_START id=" .. match.matchId .. " league=" .. match.league
 			.. " phase=" .. match.phase .. " players=" .. tostring(#match.players)
 			.. " humans=" .. tostring(humanCount))
@@ -482,6 +494,7 @@ script ChampionsMatchDomainLogic extends Logic
 			local state = season.leagueStates[leagueId]
 			if state ~= nil and (state.state == "PRELIMINARY" or state.state == "MAIN_TOURNAMENT" or state.state == "FINALS") then
 				local res = self:TryResolveQueue(season, leagueId, state.state, nowUtcMs, false)
+				if res.ok == false then return res end
 				if res.changed == true or res.created == true then
 					changed = true
 				end
@@ -558,6 +571,7 @@ script ChampionsMatchDomainLogic extends Logic
 		season.queues[queueKey] = queue
 
 		local resolution = self:TryResolveQueue(season, registration.league, state.state, nowUtcMs, makerMode)
+		if resolution.ok == false then return resolution end
 		if resolution.created == true and resolution.match ~= nil then
 			return self:RememberQueueReceipt(season, registration, receiptKey, ownerToken, clientActionId,
 				{ ok = true, code = "OK", match = resolution.match })
@@ -633,7 +647,7 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildReplayPlanFingerprint(table match)
-		-- Fingerprints every simulation-relevant frozen plan field so competing CAS variants use distinct replay keys.
+		-- Retains the legacy plan summary; hash equality is not archive identity or proof that plans are equal.
 		local rows = {}
 		for _, player in ipairs(match ~= nil and (match.players or {}) or {}) do
 			local plan = match.plans ~= nil and match.plans[player.ownerToken] or nil
@@ -739,11 +753,8 @@ script ChampionsMatchDomainLogic extends Logic
 			if key ~= "schemaVersion" and type(bundle) == "table" then
 				for ownerToken, _ in pairs(bundle.viewers or {}) do
 					if ownerToken ~= "schemaVersion" and string.sub(ownerToken, 1, 3) ~= "AI:" then
-						local current = bundles[latest[ownerToken]]
-						if current == nil or current.viewers == nil or current.viewers[ownerToken] == nil then
-							local newest = self:FindLatestReplayBundleForOwner(season, ownerToken)
-							if newest ~= nil then latest[ownerToken] = newest.cacheKey end
-						end
+						local ref = self:ResolveOwnerReplayRef(season, ownerToken)
+						if ref ~= nil then latest[ownerToken] = ref.cacheKey end
 					end
 				end
 			end
@@ -751,8 +762,8 @@ script ChampionsMatchDomainLogic extends Logic
 		local protected, protectedCount = {}, 0
 		for ownerToken, key in pairs(latest) do
 			if ownerToken ~= "schemaVersion" and string.sub(ownerToken, 1, 3) ~= "AI:" then
-				local bundle = bundles[key]
-				if bundle ~= nil and bundle.viewers ~= nil and bundle.viewers[ownerToken] ~= nil and not protected[key] then
+				local ref = self:ResolveOwnerReplayRef(season, ownerToken)
+				if ref ~= nil and ref.cacheKey == key and bundles[key] ~= nil and not protected[key] then
 					protected[key] = true
 					protectedCount += 1
 				end
@@ -786,9 +797,8 @@ script ChampionsMatchDomainLogic extends Logic
 
 		for bundleKey, bundle in pairs(season ~= nil and season.championshipReplayBundles or {}) do
 			if bundleKey ~= "schemaVersion"
-				and type(bundle) == "table"
-				and bundle.viewers ~= nil
-				and bundle.viewers[ownerToken] ~= nil then
+				and type(bundle) == "table" and type(bundle.viewers) == "table"
+				and type(bundle.viewers[ownerToken]) == "table" then
 
 				local createdAt = tonumber(bundle.createdAtUtcMs) or 0
 				local roundIndex = tonumber(bundle.roundIndex) or 0
@@ -810,6 +820,10 @@ script ChampionsMatchDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveOwnerReplayRef(table season, string ownerToken)
 		-- Resolves WHICH archive entry this owner may view, without reading the archive itself.
+		local function hasViewer(candidate)
+			return type(candidate) == "table" and type(candidate.viewers) == "table"
+				and type(candidate.viewers[ownerToken]) == "table"
+		end
 		--
 		-- Step 16: the bundle-selection fallback chain is domain judgement, but fetching the replay
 		-- payload is storage. They were fused in one method, which is what dragged this DOMAIN class
@@ -820,16 +834,16 @@ script ChampionsMatchDomainLogic extends Logic
 		if latestKey ~= nil and season.championshipReplayBundles ~= nil then
 			bundle = season.championshipReplayBundles[latestKey]
 		end
-		if bundle == nil and season ~= nil and season.championshipReplayBundles ~= nil then
+		if not hasViewer(bundle) and season ~= nil and season.championshipReplayBundles ~= nil then
 			bundle = self:FindLatestReplayBundleForOwner(season, ownerToken)
 		end
-		if bundle == nil and season ~= nil then
+		if not hasViewer(bundle) and season ~= nil then
 			bundle = season.championshipReplayBundle -- legacy fallback only
 		end
-		local viewer = bundle ~= nil and bundle.viewers ~= nil and bundle.viewers[ownerToken] or nil
-		if viewer == nil then
+		if not hasViewer(bundle) then
 			return nil
 		end
+		local viewer = bundle.viewers[ownerToken]
 		return { cacheKey = bundle.cacheKey or "", bundle = bundle, viewer = viewer }
 	end
 

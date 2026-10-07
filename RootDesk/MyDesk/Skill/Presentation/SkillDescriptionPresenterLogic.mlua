@@ -244,9 +244,15 @@ script SkillDescriptionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string DescribeDamage(table effect)
-		-- Headline multiplier plus whichever optional riders the row authored, one bullet each.
+		-- Single-hit coefficient followed by the same authored riders as other damage shapes.
 		local text = self:Fill(self:Copy("skill.desc.eff.damage"), self:BasisLabel(effect.basis),
 			self:Num((effect.multiplier or 0) * 100), "")
+		return self:DescribeDamageRiders(text, effect)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeDamageRiders(string text, table effect)
+		-- Damage shapes share optional accuracy, element, penetration and final-rate metadata.
 		if effect.element ~= nil then
 			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_element"),
 				self:ElementLabel(effect.element), "", "")
@@ -265,18 +271,43 @@ script SkillDescriptionPresenterLogic extends Logic
 		end
 		local conditional = effect.conditional_final_rate
 		if type(conditional) == "table" and (conditional.value or 0) ~= 0 then
-			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_conditional"),
+			local templates = {
+				AMBUSH_COMBAT = "skill.desc.eff.damage_conditional_ambush",
+				TARGET_HP_BELOW_35_PERCENT = "skill.desc.eff.damage_conditional_low_hp"
+			}
+			local key = templates[conditional.condition] or "skill.desc.eff.damage_conditional"
+			text = text .. "\n· " .. self:Fill(self:Copy(key),
 				self:Num((conditional.value or 0) * 100), "", "")
+		end
+		return self:DescribeStatAdditions(text, effect)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeStatAdditions(string text, table effect)
+		-- The same authored stat additions contribute to damage, healing and shields.
+		local scales = effect.bonus_stats or {}
+		for _, stat in ipairs({ "str", "agi", "vit", "int", "sense", "luck" }) do
+			local scale = scales[stat] or 0
+			if scale ~= 0 then
+				text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.stat_addition"),
+					self:StatLabel(stat), self:Num(scale * 100), "")
+			end
+		end
+		local partyLuck = effect.party_luck_sum or scales.party_luck_sum or 0
+		if string.upper(effect.op or "") == "HEAL" and partyLuck > 0 then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.party_luck_addition"),
+				self:Num(partyLuck * 100), "", "")
 		end
 		return text
 	end
 
 	@ExecSpace("ClientOnly")
 	method string DescribeHealOrShield(string op, table effect)
-		-- Heal scales off a flat base plus INT; shield is authored as a share of max HP.
+		-- Format the effect body only; the common entry point owns duration and conditions.
 		if op == "SHIELD" then
-			return self:WithDuration(self:Fill(self:Copy("skill.desc.eff.shield"),
-				self:Num((effect.max_hp_rate or 0) * 100), "", ""), effect)
+			local text = self:Fill(self:Copy("skill.desc.eff.shield"),
+				self:Num((effect.max_hp_rate or 0) * 100), "", "")
+			return self:DescribeStatAdditions(text, effect)
 		end
 		local text = self:Fill(self:Copy("skill.desc.eff.heal"), self:Num(effect.base or 0),
 			self:Num(effect.int_scale or 0), "")
@@ -284,7 +315,7 @@ script SkillDescriptionPresenterLogic extends Logic
 			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.heal_multiplier"),
 				self:Num((effect.multiplier or 1) * 100), "", "")
 		end
-		return text
+		return self:DescribeStatAdditions(text, effect)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -295,26 +326,28 @@ script SkillDescriptionPresenterLogic extends Logic
 			for _, value in ipairs(effect.multipliers or {}) do
 				table.insert(percents, self:Num(value * 100) .. "%")
 			end
-			return self:Fill(self:Copy("skill.desc.eff.chain_damage"), self:BasisLabel(effect.basis),
+			local text = self:Fill(self:Copy("skill.desc.eff.chain_damage"), self:BasisLabel(effect.basis),
 				table.concat(percents, " -> "), "")
+			return self:DescribeDamageRiders(text, effect)
 		end
-		return self:Fill(self:Copy("skill.desc.eff.multi_hit"), self:BasisLabel(effect.total_basis),
+		local text = self:Fill(self:Copy("skill.desc.eff.multi_hit"), self:BasisLabel(effect.total_basis),
 			self:Num((effect.total_multiplier or 0) * 100), self:Num(effect.hits or 1))
+		return self:DescribeDamageRiders(text, effect)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string DescribeSpecial(string op, table effect, integer level)
-		-- Ops whose sentence shape does not fit the shared modifier template.
+		-- Format special effect bodies without duplicating shared duration or condition rules.
 		if op == "CHAIN_DAMAGE" or op == "MULTI_HIT_DAMAGE" then
 			return self:DescribeStrike(op, effect)
 		end
 		if op == "APPLY_STATUS" then
 			if (effect.magnitude or 0) ~= 0 then
-				return self:WithDuration(self:Fill(self:Copy("skill.desc.eff.status_magnitude"),
-					self:StatusLabel(effect.status), self:Num((effect.magnitude or 0) * 100), ""), effect)
+				return self:Fill(self:Copy("skill.desc.eff.status_magnitude"),
+					self:StatusLabel(effect.status), self:Num((effect.magnitude or 0) * 100), "")
 			end
-			return self:WithDuration(self:Fill(self:Copy("skill.desc.eff.status"),
-				self:StatusLabel(effect.status), "", ""), effect)
+			return self:Fill(self:Copy("skill.desc.eff.status"),
+				self:StatusLabel(effect.status), "", "")
 		end
 		if op == "DISPEL_ONE_STATUS" then
 			return self:Fill(self:Copy("skill.desc.eff.dispel"),
@@ -343,26 +376,37 @@ script SkillDescriptionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string DescribeEffect(table effect, integer level)
-		-- One authored effect row becomes one bullet, or is dropped when it has no player-facing
-		-- meaning yet. Dropping beats printing a raw op name into the tooltip.
+	method string DescribeEffectBody(table effect, integer level)
+		-- Resolve one known operation to its plain body; unsupported operations remain hidden.
 		local op = string.upper(effect.op or "")
 		if op == "DAMAGE" then
-			return "· " .. self:DescribeDamage(effect)
+			return self:DescribeDamage(effect)
 		end
 		if op == "HEAL" or op == "SHIELD" then
-			return "· " .. self:DescribeHealOrShield(op, effect)
+			return self:DescribeHealOrShield(op, effect)
 		end
 		local special = self:DescribeSpecial(op, effect, level)
 		if special ~= "" then
-			return "· " .. special
+			return special
 		end
 		local nounKey = self:EffectNounKeys()[op]
 		if nounKey == nil then
 			return ""
 		end
-		return "· " .. self:WithDuration(self:Fill(self:Copy("skill.desc.eff.modifier"),
-			self:Copy(nounKey), self:FormatAmount(op, effect, level), ""), effect)
+		return self:Fill(self:Copy("skill.desc.eff.modifier"),
+			self:Copy(nounKey), self:FormatAmount(op, effect, level), "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeEffect(table effect, integer level)
+		-- Decorate every supported effect exactly once, regardless of its operation family.
+		local body = self:DescribeEffectBody(effect, level)
+		if body == "" then return "" end
+		local text = self:WithDuration(body, effect)
+		if effect.condition == "TARGET_FRONTMOST" then
+			text = self:Fill(self:Copy("skill.desc.eff.frontmost_only"), text, "", "")
+		end
+		return "· " .. text
 	end
 
 	@ExecSpace("ClientOnly")
@@ -422,53 +466,57 @@ script SkillDescriptionPresenterLogic extends Logic
 
 	method string DescribeUniqueCombat(table combat, string sourceKind, integer level)
 		-- Values come from the same rules as server combat; job metadata is never player-facing.
-			local value = tostring(combat.percent or 0)
-			local text = ""
-			if combat.kind == "DAMAGE" then
-				local offense = _PresentationCopyCatalogLogic:Text(combat.damageType == "MAGICAL"
-					and "skill.unique.combat.magic_attack" or "skill.unique.combat.physical_attack")
-				text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.damage"), { tostring(combat.targets or 1), offense, value, tostring(combat.hits) })
-			elseif combat.kind == "REGEN" then
-				local amount = combat.amount ~= nil and tostring(combat.amount)
-					or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.max_hp_percent"), { value })
-				text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.regen"), { tostring(combat.interval), amount })
-			elseif combat.kind == "MAX_HP" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.max_hp"), { value })
-			elseif combat.kind == "MAGIC_ATTACK" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.magic_attack_up"), { value })
-			elseif combat.kind == "COOLDOWN" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.cooldown"), { value })
-			elseif combat.kind == "ACCURACY" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.accuracy"), { value })
-			elseif combat.kind == "ACCURACY_EVASION" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.accuracy_evasion"), { value })
-			elseif combat.kind == "CRITICAL" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.critical"), { value, tostring(combat.criticalDamage) })
-			elseif combat.kind == "RANGE" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.range"), { tostring(combat.cells) })
-			elseif combat.kind == "EVASION" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.evasion"), { value })
-			elseif combat.kind == "ARMOR" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.armor"), { value })
-			elseif combat.kind == "GUARD" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.guard"), { value })
-			elseif combat.kind == "HASTE" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.haste"), { value })
-			elseif combat.kind == "DISORDER" then text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.disorder"), { value, value })
-			end
-			if combat.duration ~= nil then text = text .. " " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.duration"), { tostring(combat.duration) }) end
-			local passive = sourceKind == "PASSIVE"
-			local headline = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.headline"), { tostring(math.max(1, math.min(5, level))), _PresentationCopyCatalogLogic:Text(passive
-					and "skill.kind.passive_short" or "skill.kind.active_short") })
-			return headline .. "\n" .. text .. "\n" .. _PresentationCopyCatalogLogic:Text(passive
-				and "skill.unique.combat.passive_footer" or "skill.unique.combat.active_footer")
+		local templates = {
+			DAMAGE = "skill.unique.combat.damage", REGEN = "skill.unique.combat.regen",
+			MAX_HP = "skill.unique.combat.max_hp", MAGIC_ATTACK = "skill.unique.combat.magic_attack_up",
+			COOLDOWN = "skill.unique.combat.cooldown", ACCURACY = "skill.unique.combat.accuracy",
+			ACCURACY_EVASION = "skill.unique.combat.accuracy_evasion", CRITICAL = "skill.unique.combat.critical",
+			RANGE = "skill.unique.combat.range", EVASION = "skill.unique.combat.evasion",
+			ARMOR = "skill.unique.combat.armor", GUARD = "skill.unique.combat.guard",
+			HASTE = "skill.unique.combat.haste", DISORDER = "skill.unique.combat.disorder"
+		}
+		local value = tostring(combat.percent or 0)
+		local args = { value }
+		if combat.kind == "DAMAGE" then
+			local offense = self:Copy(combat.damageType == "MAGICAL"
+				and "skill.unique.combat.magic_attack" or "skill.unique.combat.physical_attack")
+			args = { tostring(combat.targets or 1), offense, value, tostring(combat.hits) }
+		elseif combat.kind == "REGEN" then
+			local amount = combat.amount ~= nil and tostring(combat.amount)
+				or _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("skill.unique.combat.max_hp_percent"), { value })
+			args = { tostring(combat.interval), amount }
+		elseif combat.kind == "CRITICAL" then args = { value, tostring(combat.criticalDamage) }
+		elseif combat.kind == "RANGE" then args = { tostring(combat.cells) }
+		elseif combat.kind == "DISORDER" then args = { value, value }
+		end
+		local template = templates[combat.kind]
+		local text = template ~= nil and _PresentationCopyCatalogLogic:FormatLegacy(self:Copy(template), args) or ""
+		if combat.duration ~= nil then
+			text = text .. " " .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("skill.unique.combat.duration"), { tostring(combat.duration) })
+		end
+		local passive = sourceKind == "PASSIVE"
+		local headline = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("skill.unique.combat.headline"),
+			{ tostring(math.max(1, math.min(5, level))), self:Copy(passive and "skill.kind.passive_short" or "skill.kind.active_short") })
+		return headline .. "\n" .. text .. "\n" .. self:Copy(passive
+			and "skill.unique.combat.passive_footer" or "skill.unique.combat.active_footer")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string BuildDescription(table rule, integer level)
+		-- Preserve monster, evolution and legacy precedence before composing authored slot effects.
 		local monster = rule ~= nil and _MonsterSkillCatalogLogic:Get(rule.skillId or rule.id or "") or nil
 		if monster ~= nil then return _MonsterSkillCatalogLogic:Describe(monster.id) end
-		-- Tooltip body: what tier and kind it is, who it lands on, what it does with real numbers,
-		-- and finally the cooldown.
 		if rule == nil then
 			return self:Copy("skill.desc.fallback")
 		end
 		local evolution = _UniqueSkillEvolutionCatalogLogic:Describe(rule.skillId or "", level)
 		if evolution ~= "" then return evolution end
 		local combat = _SkillSourceCatalogLogic:GetCombatRule(rule.skillId or "", level)
-			if combat ~= nil then return self:DescribeUniqueCombat(combat, rule.sourceKind or "ACTIVE", level) end
-			if rule.combatEffectStatus == "UNCONNECTED" then
-				return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.unique.combat.unconnected"), { tostring(math.max(1, level)) })
-			end
+		if combat ~= nil then return self:DescribeUniqueCombat(combat, rule.sourceKind or "ACTIVE", level) end
+		if rule.combatEffectStatus == "UNCONNECTED" then
+			return _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("skill.unique.combat.unconnected"),
+				{ tostring(math.max(1, level)) })
+		end
 		local lines = { self:HeadlineText(rule, level), "", self:TargetSentence(rule) }
 		for _, effect in ipairs(rule.effects or {}) do
 			local text = self:DescribeEffect(effect, level)

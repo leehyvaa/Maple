@@ -179,6 +179,7 @@ script UIScreenCoordinatorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterReplayActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
 		-- Registers replay, result, and report routes that preserve active exploration state.
+		self:InstallExplorationPresentationPorts()
 		handlers.RETURN_SKILL_PARENT = function(payloadJson)
 			if payloadJson == "RETIREMENT" then
 				coordinator:Route("OPEN_LIFECYCLE", "")
@@ -220,7 +221,11 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
 			if not _RewardSummaryUILogic:OpenPendingSettlement(payloadJson) then
 				coordinator:RecoverRewardSummaryFailure("SETTLEMENT_PENDING")
+				return
 			end
+			-- Start through the successful route even if the later NAVIGATION event is missing.
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_ExpeditionPresentationSupportLogic:SupportApplyManualSettlement("default", payload.runId, payload.version, payload.report)
 		end
 			handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
 				if payloadJson == "FINAL_SETTLEMENT" then
@@ -252,6 +257,19 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:ResumeAfterReplay()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallExplorationPresentationPorts()
+		-- Cross-screen recovery and claim ownership are wired only at this client composition boundary.
+		_ExpeditionPresentationUILogic:RegisterManualRecoveryPort({
+			GetManualRecovery = function() return _ManualExplorationUILogic.SharedBossRecovery end,
+			BeginManualRecovery = function(replay) _ManualExplorationUILogic:BeginSharedBossRecovery(replay) end,
+			CompleteManualRecovery = function(payload) _ManualExplorationUILogic:CompleteSharedBossRecovery(payload) end
+		})
+		_RewardSummaryUILogic:RegisterSettlementClaimPort({
+			ReleasePendingClaim = function(runId) _ExpeditionPresentationUILogic:ReleasePendingSettlementClaim(runId) end
+		})
 	end
 
 	@ExecSpace("ClientOnly")

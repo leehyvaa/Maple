@@ -29,7 +29,8 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
             self.lua.globals()._DungeonDialogUILogic[name] = self.lua.eval(
                 "function(self," + ",".join(names) + ")\n" + body + "\nend")
         self.h.load_class("DungeonDialogUILogic", {
-            "Next", "Choose", "Open", "OnBeginPlay", "OnEndPlay", "ApplyNode"})
+            "Next", "Choose", "Open", "OnUpdate", "OnBeginPlay", "OnEndPlay", "ApplyNode"})
+        self.h.load_class("UIScreenRequestSessionLogic")
         source = source.replace("handler OnRequestResult(UIPresentationEvent event)",
                                 "method void OnRequestResult(UIPresentationEvent event)")
         body = next(body for name, _, body in method_bodies(source) if name == "OnRequestResult")
@@ -69,6 +70,7 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
             _UIScreenStateLogic={Navigate=function(_,action) table.insert(routes,action) end}
             _OnboardingPresentationGateLogic={}
             _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            _UIScreenRequestSessionLogic.OperationsPolicy={UI_REQUEST_TIMEOUT_SECONDS=10}
             _TimerService={ClearTimer=function() stopped=stopped+1 end}
             _UIPresentationEventBusLogic={
                 DecodePresentationEnvelope=function(_,topic,action,raw) return envelope end,
@@ -170,6 +172,18 @@ class DialogRequestOwnershipRegression(unittest.TestCase):
             view:StartTypewriter('안녕 traveler')
             assert(not view.IsTyping and view.TypewriterTimerId==0)
             assert(view.BodyText.Text=='안녕 traveler' and view.VisibleCharacters==11)
+        """)
+
+    def test_lost_start_or_advance_exits_once_without_replaying_choice(self):
+        self.lua.execute("""
+            local view=_DungeonDialogUILogic
+            view:Choose(1);local id=view.PendingRequestId
+            view:OnUpdate(11)
+            assert(view.PendingRequestId=='' and #routes==1 and routes[1]=='CLOSE_OVERLAY')
+            assert(#requests==1,'lost choice was replayed')
+            reply(true,id,{scriptId='LATE'});assert(#applied==0)
+            view:Open('OTHER');assert(view.PendingRequestId~='' and #requests==2)
+            view:OnUpdate(11);assert(#routes==2 and view.PendingRequestId=='')
         """)
 
 

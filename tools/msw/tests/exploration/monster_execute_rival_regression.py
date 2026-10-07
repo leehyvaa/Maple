@@ -156,12 +156,24 @@ class ExecuteRivalRegression(unittest.TestCase):
             end
         """)
 
+    def assert_existing_book_readable_but_closed(self, skill_id):
+        # Retirement closes acquisition; combat still resolves already owned book IDs.
+        self.h.lua.globals().ownedBookId = skill_id
+        self.h.lua.execute("""
+            assert(_MonsterSkillCatalogLogic:Get(ownedBookId)~=nil)
+            assert(_CombatSkillCatalogLogic:GetHeadlessSkill(ownedBookId)~=nil)
+            for _,id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
+                assert(id~=ownedBookId,'retired book leaked into acquisition')
+            end
+        """)
+
     def test_execute_boundaries_and_fallback_for_both_books(self):
         self.assertEqual(set(self.csv_books), set(BOOKS))
         for skill_id, (threshold, includes_elite) in BOOKS.items():
             row = self.csv_books[skill_id]
             self.assertEqual(row["kind"], "ACTIVE")
-            self.assertEqual(row["acquisitionEnabled"], "true")
+            self.assertEqual(row["acquisitionEnabled"], "false")
+            self.assert_existing_book_readable_but_closed(skill_id)
             v2 = json.loads(row["parametersJson"])["v2"]
             op = next(op for op in v2["ops"]
                       if op["op"] == "EXECUTE")
@@ -197,7 +209,8 @@ class ExecuteRivalRegression(unittest.TestCase):
     def test_wild_boar_interrupt_excludes_players(self):
         row = next(row for row in self.rows
                    if row["skillId"] == "skill_monster_mon_wild_boar")
-        self.assertEqual((row["kind"], row["acquisitionEnabled"]), ("ACTIVE", "true"))
+        self.assertEqual((row["kind"], row["acquisitionEnabled"]), ("ACTIVE", "false"))
+        self.assert_existing_book_readable_but_closed(row["skillId"])
         op = next(op for op in json.loads(row["parametersJson"])["v2"]["ops"]
                   if op["op"] == "INTERRUPT")
         self.assertTrue(op["normalOnly"])

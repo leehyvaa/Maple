@@ -80,12 +80,13 @@ class GameAudio(unittest.TestCase):
             function ruid(key) return _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key).ruid end
         ''')
 
-    def test_all_201_skills_have_three_verified_audio_phases(self):
+    def test_all_authored_skills_have_three_verified_audio_phases(self):
         cue={r['cueKey']:r for r in rows('AudioCueData')}
         import json
         verified=json.loads((ROOT/'Docs/Assets/AudioCueSources.json').read_text(encoding='utf-8'))['assets']
         ids=[r['skillId'] for r in rows('MonsterSkillData')]+[r['stageSkillId'] for r in rows('UniqueSkillEvolutionData')]
-        self.assertEqual(len(ids),201)
+        self.assertEqual(len(ids),239)
+        self.assertEqual(len(ids),len(set(ids)),"Audio coverage must include distinct authored skill identities")
         for id in ids:
             for phase in ['CAST','HIT','PROC']:
                 entry=cue[f'SKILL_{phase}:{id}']
@@ -140,7 +141,7 @@ class GameAudio(unittest.TestCase):
 
     def test_combat_node_blocks_click_hover_and_widget_but_keeps_gameplay_sounds(self):
         self.h.lua.execute('''
-            _UIScreenStateLogic.CurrentScreen='NODE'
+            b:ApplyNavigation('','NODE')
             for _,key in ipairs({'UI_CLICK_PRIMARY','UI_CLICK','UI_HOVER'}) do
                 assert(not a:Play(key))
             end
@@ -150,7 +151,7 @@ class GameAudio(unittest.TestCase):
             assert(lastId()==ruid('BASIC_HIT'))
             a:Play('UI_REPORT_OPEN');a:OnUpdate(.01)
             assert(lastId()==ruid('UI_REPORT_OPEN'))
-            advance(4);_UIScreenStateLogic.CurrentScreen='HOME'
+            advance(4);b:ApplyNavigation('','HOME')
             assert(a:Play('UI_CLICK_PRIMARY'));a:OnUpdate(.01)
             assert(lastId()==ruid('UI_CLICK_PRIMARY'))
         ''')
@@ -158,9 +159,9 @@ class GameAudio(unittest.TestCase):
     def test_click_queued_before_entering_combat_node_is_discarded(self):
         self.h.lua.execute('''
             a:Play('UI_CLICK_PRIMARY');assert(a.PendingUI~=nil)
-            _UIScreenStateLogic.CurrentScreen='NODE'
+            b:ApplyNavigation('','NODE')
             a:OnUpdate(.01);assert(#played==0 and a.PendingUI==nil)
-            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            b:ApplyNavigation('','MANUAL_DUNGEON')
             a:OnUpdate(.01);assert(#played==0)
             a:Play('UI_CLICK');a:OnUpdate(.01);assert(#played==1)
         ''')
@@ -220,7 +221,7 @@ class GameAudio(unittest.TestCase):
         self.h.lua.execute('''
             b:ApplyNavigation('SHOW_BASE','HOME');assert(#music==1)
             b:ApplyNavigation('','MANAGEMENT');assert(#music==1)
-            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            b:ApplyNavigation('','MANUAL_DUNGEON')
             g:ObserveManual({environment={}},'DUN_LOW_LAVA',false)
             advance(.3);advance(.3);local count=#music
             for i=1,20 do g:ObserveManual({environment={}},'DUN_LOW_LAVA',false) end
@@ -432,8 +433,8 @@ class GameAudio(unittest.TestCase):
         self.h.lua.execute('''
             local c={type='MANA_SKILL',unitId='p',tick=1,skillId='unique_v2_frost_s1'}
             c.suppressAudio=true;g:OnCue(c,{});assert(#played==0)
-            c.suppressAudio=false;_CombatReplayDirectorLogic.IsPaused=true;g:OnCue(c,{});assert(#played==0)
-            _CombatReplayDirectorLogic.IsPaused=false;g:OnCue(c,{})
+            c.suppressAudio=false;g.CombatPaused=true;g:OnCue(c,{});assert(#played==0)
+            g.CombatPaused=false;g:OnCue(c,{})
             assert(#played==1 and lastId()==ruid('SKILL_CAST:unique_v2_frost_s1'))
             advance(4);g:OnCue(c,{});assert(#played==1)
             g:EndCombat();g:OnCue(c,{});assert(#played==2)
@@ -454,10 +455,10 @@ class GameAudio(unittest.TestCase):
         self.h.lua.execute('''
             local old={key='poison',kind='DEBUFF',count=1,skillId='unique_v2_venom_s1'}
             _CombatInspectionPresenterLogic.Records={m={data={effects={old}}}}
-            g:OnCue({type='INSPECTION',unitId='m',inspection={effects={old}}},{})
+            g:OnCue({type='INSPECTION',unitId='m',inspection={effects={old}}},{},{effects={old}})
             assert(#played==0)
             local row={key='shield',kind='BUFF',count=1,skillId='unique_v2_bulwark_s1'}
-            g:OnCue({type='INSPECTION',unitId='m',inspection={effects={old,row}}},{})
+            g:OnCue({type='INSPECTION',unitId='m',inspection={effects={old,row}}},{},{effects={old}})
             assert(#played==1 and lastId()==ruid('SKILL_HIT:unique_v2_bulwark_s1'))
         ''')
 
@@ -535,7 +536,7 @@ class GameAudio(unittest.TestCase):
             blocked=false;view:ApplyCue('test',hit);assert(lastId()==ruid('BASIC_HIT'))
             _CombatReplayDirectorLogic:SetPaused(true);assert(stopped[#stopped]==ruid('BASIC_HIT'))
             view:ApplyCue('test',hit);assert(#played==1)
-            _CombatReplayDirectorLogic.IsPaused=false
+            _CombatReplayDirectorLogic:SetPaused(false)
             advance(4)
             view:ApplyCue('test',{type='WINDUP',sourceId='p',tick=4,basicAttackId='x',basicProjectile=true})
             assert(#played==1)

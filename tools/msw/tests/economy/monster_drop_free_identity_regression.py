@@ -3,7 +3,8 @@
 Actual catalog lookup, settlement grant and inventory selector methods execute.
 CSV catalog hydration, region policy view, JSON and entity/storage are isolated
 host ports. No native policy, RNG distribution, payment or storage result claim.
-The fixed approved baseline also proves the narrow 65-cell data correction.
+The fixed approved baseline proves the original65 plus reviewed38 producer ID cells.
+All non-target fields/bytes and legacy frozen reward contracts remain pinned.
 """
 import csv
 import hashlib
@@ -23,6 +24,57 @@ MAPPING = {"engraving_scroll_chaos": "engraving_scroll_chaos_free",
 COUNTS = {"engraving_scroll_chaos": 38, "engraving_refine_stone": 27}
 
 
+# Exact additional BASE targeted-roll producer scope approved in final integration.
+# Item IDs describe new catalog rewards only, never a mapping for owned/frozen data.
+TARGETED_SCROLLS = {
+    'mon_forest_beetle_roster': 'engraving_scroll_armor_sense',
+    'mon_forest_dual_beetle_roster': 'engraving_scroll_armor_luck',
+    'mon_ruins_gatekeeper_roster': 'engraving_scroll_armor_wind_resist',
+    'mon_ruins_skelosaurus_roster': 'engraving_scroll_armor_earth_resist',
+    'mon_ruins_dark_cornian_roster': 'engraving_scroll_armor_evasion',
+    'mon_snow_lycanthrope_roster': 'engraving_scroll_accessory_sense',
+    'mon_canyon_bubble_fish_roster': 'engraving_scroll_weapon_str',
+    'mon_canyon_chirppy_roster': 'engraving_scroll_weapon_agi',
+    'mon_canyon_helly_roster': 'engraving_scroll_weapon_int',
+    'mon_canyon_planey_roster': 'engraving_scroll_weapon_vit',
+    'mon_canyon_poopa_roster': 'engraving_scroll_weapon_sense',
+    'mon_canyon_flyeye_roster': 'engraving_scroll_weapon_luck',
+    'mon_canyon_goby_roster': 'engraving_scroll_weapon_fire_attack',
+    'mon_canyon_mini_bean_roster': 'engraving_scroll_weapon_ice_attack',
+    'boss_normal_mano': 'engraving_scroll_armor_physical_reduction',
+    'boss_normal_stumpy': 'engraving_scroll_armor_magic_reduction',
+    'boss_normal_mushmom': 'engraving_scroll_armor_fire_resist',
+    'boss_normal_blue_mushmom': 'engraving_scroll_armor_ice_resist',
+    'boss_normal_deo': 'engraving_scroll_accessory_str',
+    'boss_normal_faust': 'engraving_scroll_accessory_agi',
+    'boss_normal_nine_tailed_fox': 'engraving_scroll_accessory_int',
+    'boss_normal_chimera': 'engraving_scroll_accessory_vit',
+    'boss_normal_seruf': 'engraving_scroll_accessory_luck',
+    'boss_normal_timer': 'engraving_scroll_accessory_physical_reduction',
+    'boss_normal_zombie_mushmom': 'engraving_scroll_accessory_magic_reduction',
+    'boss_normal_griffey': 'engraving_scroll_accessory_fire_resist',
+    'boss_normal_king_clang': 'engraving_scroll_accessory_ice_resist',
+    'boss_normal_dyle': 'engraving_scroll_accessory_wind_resist',
+    'boss_normal_riche': 'engraving_scroll_accessory_earth_resist',
+    'boss_normal_inferno_kyrin': 'engraving_scroll_accessory_evasion',
+    'boss_normal_pachu': 'engraving_scroll_weapon_wind_attack',
+    'boss_normal_opachu': 'engraving_scroll_weapon_earth_attack',
+    'boss_normal_red_wyvern': 'engraving_scroll_weapon_accuracy',
+    'boss_normal_blue_wyvern': 'engraving_scroll_armor_str',
+    'mon_forest_wild_kargo_roster': 'engraving_scroll_accessory_vit',
+    'mon_forest_jr_balrog_roster': 'engraving_scroll_accessory_sense',
+    'mon_lava_fire_dog_roster': 'engraving_scroll_weapon_agi',
+    'mon_lava_pianus_roster': 'engraving_scroll_weapon_int',
+}
+
+
+def mapped_item(monster, context, entry, item):
+    if context == "BASE" and entry == "engraving_targeted" and monster in TARGETED_SCROLLS:
+        assert item == TARGETED_SCROLLS[monster]
+        return "engraving_scroll_chaos_free"
+    return MAPPING.get(item, item)
+
+
 def read_rows(raw):
     return list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
 
@@ -36,17 +88,26 @@ def baseline():
 
 def expected_bytes(raw):
     counts = dict.fromkeys(MAPPING, 0)
+    targeted_count = 0
     lines = []
     assert raw.splitlines()[0].split(b",")[3] == b"itemTemplateId"
-    for line in raw.splitlines(keepends=True):
+    for index, line in enumerate(raw.splitlines(keepends=True)):
+        if index == 0:
+            lines.append(line)
+            continue
         fields = line.split(b",")
         if len(fields) > 3:
             item = fields[3].decode("ascii")
+            expected = mapped_item(*(f.decode("ascii") for f in fields[:3]), item)
             if item in MAPPING:
                 counts[item] += 1
-                fields[3] = MAPPING[item].encode("ascii")
+            if expected != item:
+                if item not in MAPPING:
+                    targeted_count += 1
+                fields[3] = expected.encode("ascii")
         lines.append(b",".join(fields))
     assert counts == COUNTS
+    assert targeted_count == len(TARGETED_SCROLLS) == 38
     return b"".join(lines)
 
 
@@ -118,7 +179,7 @@ class MonsterDropFreeIdentityRegression(unittest.TestCase):
             end
         """)
 
-    def test_exact_65_cells_and_all_other_bytes_preserved(self):
+    def test_exact_65_plus_38_cells_and_all_other_bytes_preserved(self):
         before = baseline()
         after = (ROOT / CSV_PATH).read_bytes()
         self.assertEqual(after, expected_bytes(before))
@@ -128,20 +189,22 @@ class MonsterDropFreeIdentityRegression(unittest.TestCase):
         changed = 0
         for old, new in zip(original, current):
             expected = dict(old)
-            if old["itemTemplateId"] in MAPPING:
-                expected["itemTemplateId"] = MAPPING[old["itemTemplateId"]]
+            expected["itemTemplateId"] = mapped_item(old["monsterId"], old["dropContext"],
+                                                     old["entryId"], old["itemTemplateId"])
+            if expected["itemTemplateId"] != old["itemTemplateId"]:
                 changed += 1
             self.assertEqual(new, expected)
-        self.assertEqual(changed, 65)
+        self.assertEqual(changed, 103)
 
     def test_affected_rows_reference_real_enabled_use_and_inventory_ids(self):
         old = read_rows(baseline())
         current = origin.rows("MonsterDropData")
         g = self.lua.globals()
         for previous, row in zip(old, current):
-            if previous["itemTemplateId"] not in MAPPING:
+            expected = mapped_item(previous["monsterId"], previous["dropContext"],
+                                   previous["entryId"], previous["itemTemplateId"])
+            if expected == previous["itemTemplateId"]:
                 continue
-            expected = MAPPING[previous["itemTemplateId"]]
             self.assertEqual(row["itemTemplateId"], expected)
             self.assertTrue(g._InventoryOperationCatalogLogic.ContainsStackable(
                 g._InventoryOperationCatalogLogic, expected))
@@ -169,6 +232,27 @@ class MonsterDropFreeIdentityRegression(unittest.TestCase):
 
     def test_new_play_grant_is_free_under_unrestricted_policy(self):
         self.check_new_grant(False)
+
+    def test_targeted_roll_grants_free_chaos_once_and_preserves_paid_stock(self):
+        self.lua.execute("""
+            dropFixture()
+            local entry=nil
+            for _,row in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(
+                'mon_forest_beetle_roster','BASE')) do
+                if row.entryId=='engraving_targeted' then entry=row end
+            end
+            assert(entry and entry.itemTemplateId=='engraving_scroll_chaos_free')
+            local cargo={items={{templateId=entry.itemTemplateId,kind=entry.itemKind,
+                quantity=entry.minQuantity}}}
+            assert(grantCargo(cargo).ok)
+            local stored=inventory.PayloadJson
+            assert(grantCargo(cargo).duplicate and inventory.PayloadJson==stored)
+            inventory:Hydrate(stored)
+        """)
+        d = self.lua.eval("inventory:GetData()")
+        self.assertEqual(d["stackables"]["engraving_scroll_chaos"], 7)
+        self.assertEqual(d["stackables"]["engraving_scroll_chaos_free"], 1)
+        self.assertEqual(self.lua.globals().saveAttempts, 0)
 
     def test_duplicate_grant_and_reload_preserve_free_identity(self):
         self.lua.execute("dropFixture();local cargo=currentCargo();grantCargo(cargo);"

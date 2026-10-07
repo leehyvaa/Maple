@@ -220,7 +220,7 @@ script LeagueSeasonDomainLogic extends Logic
 		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveRound({ teams = season.teams,
 			playerGroup = groups.playerGroup, otherGroup = groups.otherGroup,
-			playerTeamIndex = season.playerTeamIndex, playerScore = playerScore,
+			playerTeamIndex = groups.playerTeamIndex, playerScore = playerScore,
 			playerForfeited = playerForfeited == true,
 			seasonSeed = season.seasonSeed, roundIndex = roundIndex })
 		if not resolved.ok then
@@ -229,7 +229,7 @@ script LeagueSeasonDomainLogic extends Logic
 		self:ApplyEntries(season, resolved.playerEntries)
 		self:ApplyEntries(season, resolved.otherEntries)
 		local afterStandings = self:BuildStandings(season)
-		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.playerEntries, season.playerTeamIndex)
+		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.playerEntries, groups.playerTeamIndex)
 		season.currentRound = roundIndex + 1
 		season.lastMatch = { roundIndex = roundIndex, phase = "REGULAR",
 			placement = playerEntry ~= nil and playerEntry.placement or 0,
@@ -279,23 +279,34 @@ script LeagueSeasonDomainLogic extends Logic
 		end
 		local groups = _LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season, roundIndex, "PLAYOFF")
 		if groups == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" } end
+		local indexes = _LeagueScheduleDomainLogic:ResolvePlayoffTeams(season)
+		if indexes == nil then return { ok = false, code = "LEAGUE_PLAYOFF_ROSTER_INVALID" } end
+		local totals = _LeagueMatchDomainLogic:ReadPlayoffTotals(season, indexes)
+		if not totals.ok then return totals end
 		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveMatch({ teams = season.teams,
-			participants = groups.playerGroup, playerTeamIndex = season.playerTeamIndex,
+			participants = groups.playerGroup, playerTeamIndex = totals.playerTeamIndex,
 			playerScore = playerScore, playerForfeited = playerForfeited == true, seasonSeed = season.seasonSeed,
 			roundIndex = 1000 + roundIndex })
 		if not resolved.ok then
 			return resolved
 		end
-		if playoff.scores == nil then
-			playoff.scores = {}
-		end
+		local nextScores = {}
+		for _, row in ipairs(totals.rows) do nextScores[tostring(row.teamIndex)] = row.score end
 		for _, entry in ipairs(resolved.entries) do
 			local key = tostring(entry.teamIndex)
-			playoff.scores[key] = (playoff.scores[key] or 0) + (entry.score or 0)
+			local previous = nextScores[key]
+			if previous == nil or not _CoreSchemaLogic:IsFiniteInteger(entry.score, 0, 9007199254740991)
+				or entry.score > 9007199254740991 - previous then
+				return { ok = false, code = "LEAGUE_PLAYOFF_SCORE_INVALID" }
+			end
+			nextScores[key] = previous + entry.score
 		end
+		-- Publish only after every total is representable; keep unknown saved score keys intact.
+		if playoff.scores == nil then playoff.scores = {} end
+		for key, score in pairs(nextScores) do playoff.scores[key] = score end
 		local afterStandings = self:BuildStandings(season)
-		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.entries, season.playerTeamIndex)
+		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.entries, totals.playerTeamIndex)
 		playoff.currentRound = roundIndex + 1
 		season.lastMatch = { roundIndex = roundIndex, phase = "PLAYOFF",
 			placement = playerEntry ~= nil and playerEntry.placement or 0,

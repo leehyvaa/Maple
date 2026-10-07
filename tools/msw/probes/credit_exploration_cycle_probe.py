@@ -41,7 +41,7 @@ class _RemovedLegacyFixture:
         except ModuleNotFoundError as exc:
             raise RuntimeError("LEGACY_EXPLORATION_WRITER_REMOVED: " + self._module_name
                                + " was deleted with the legacy writer; measure EPHEMERAL_RUN_V1 via"
-                               + " tools/msw/probes/stage3_integration_completion_probe.py") from exc
+                               + " tools/msw/probes/credit_inline_selection_probe.py") from exc
         return getattr(module, name)
 
 live_fixture = _RemovedLegacyFixture("live_auto_checkpoint_regression")
@@ -50,6 +50,98 @@ frozen_fixture = _RemovedLegacyFixture("frozen_session_schema_regression")
 
 def canonical(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def prepare_current_cycle(*, corpus=None, directive: str = 'FAST'):
+    """Dispatch on the current bootstrap's same owner/VM using real product methods.
+
+    Only native DataService delivery and in-memory storage facilities are ports.
+    Historical replay/session input and removed writer flags are not accepted here.
+    """
+    import credit_connected_bootstrap_probe as bootstrap
+    from stage3_integration_completion_probe import _install_stage3_storage_observers
+
+    if directive not in ('SAFE', 'FAST', 'TREASURE', 'BOSS'):
+        raise ValueError('unknown exploration directive')
+    if corpus is None:
+        case = bootstrap.bootstrap_case()
+        http = case.lua.globals()._HttpService
+        native_encode = http.JSONEncode
+        # Independent Lua VMs randomize table iteration. Stable native-port JSON
+        # keeps compressed bytes comparable without changing any gameplay method.
+        http.JSONEncode = lambda service, value: json.dumps(
+            json.loads(str(native_encode(service, value))), ensure_ascii=False,
+            separators=(',', ':'), sort_keys=True, allow_nan=False)
+        corpus = bootstrap.run_dispatch_handoff_scenario(case=case)
+    case = corpus['_case']
+    g = case.lua.globals()
+    actual = bootstrap._collect_current_logical(case)
+    if actual != corpus['_logical'] or g.coordinator.IsDirty(g.coordinator):
+        raise AssertionError('current dispatch requires the unchanged normal-flush handoff')
+    tables = {}
+    for path in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('*.csv'):
+        with path.open(encoding='utf-8-sig', newline='') as stream:
+            rows = list(csv.DictReader(stream))
+        tables[path.stem] = case.lua.table_from({
+            'GetRowCount': lambda _, data=rows: len(data),
+            'GetCell': lambda _, index, key, data=rows: data[int(index) - 1].get(key, ''),
+        })
+    g._DataService = case.lua.table_from({'GetTable': lambda _, name: tables.get(name)})
+    for name in (
+        'FacilityJobApplicationLogic', 'PendingJobSupportLogic', 'PendingJobComponent',
+        'AutoExplorationSimulationLogic', 'LiveAutoExplorationApplicationLogic',
+        'CharacterDataSupportLogic', 'SharedEndgameStorageLogic', 'SharedEndgameStorageSupportLogic',
+        'SnapshotMatchCatalogLogic', 'AsyncSnapshotLogic', 'EndgameSnapshotStorageLogic',
+        'AutoSnapshotRetentionLogic', 'LeagueRivalRosterLogic', 'DungeonRivalMatchingLogic',
+        'RivalSquadGenerationLogic', 'SnapshotMatchingPolicyLogic',
+        'ExplorationFrozenLayoutSupportLogic', 'PlayerRunStateClientProjectionSupportLogic',
+        'ManualExplorationProjectionPolicyLogic', 'ExplorationResultCodecLogic',
+    ):
+        g['_' + name] = case.h.load_class(name)
+    _install_stage3_storage_observers(case)
+    # Native SortDirection members in current NativeScripts: Ascending=0, Descending=1.
+    g.SortDirection = case.lua.table_from({'Ascending': 0, 'Descending': 1})
+    squad_id = json.loads(actual['Squads'])['activeSquadId']
+    g.pending = g.owner.GetComponent(g.owner, 'script.PendingJobComponent')
+    g.resources = g.owner.GetComponent(g.owner, 'script.PlayerResourceComponent')
+    g.authoredDispatchSquadId = squad_id
+    g.bootPhase = 'CURRENT_DISPATCH'
+    entry_start = len(bootstrap.plain(case, g.bootIo))
+    app = g._FacilityJobApplicationLogic
+    result = app.StartAutoExploration(app, g.owner, squad_id, 'DUN_LOW_FOREST',
+                                     directive, 'diagnostic-start', '')
+    if not result.ok:
+        raise AssertionError('current authored dispatch failed: ' + str(result.code))
+    header = json.loads(str(g.pending.PayloadJson))['jobs']['AUTO:' + squad_id]
+    if header.get('storageModel') != 'EPHEMERAL_RUN_V1' or 'liveCheckpoint' in header:
+        raise AssertionError('current dispatch did not publish an ephemeral thin header')
+    runtime = g._PendingJobSupportLogic.SupportGetEphemeralAutoRuntime(
+        g._PendingJobSupportLogic, g.pending, header['jobId'])
+    if runtime is None:
+        raise AssertionError('current dispatch lost its owner RAM runtime')
+    case.current_dispatch = {
+        'jobId': header['jobId'], 'squadId': squad_id, 'storageModel': header['storageModel'],
+        'headerKeys': sorted(header), '_case': case,
+        '_preDispatchAccount': corpus['_preDispatchAccount'],
+        '_entryUserStorageIo': bootstrap.plain(case, g.bootIo)[entry_start:],
+        '_pending': str(g.pending.PayloadJson), '_resources': str(g.resources.PayloadJson),
+        '_runtimeSession': str(g._HttpService.JSONEncode(g._HttpService, runtime.session)),
+        '_dispatchRecords': dict(bootstrap._profile_store(bootstrap.plain(case, g.bootStores))),
+        '_profileCode': str(g.owner.PlayerComponent.ProfileCode),
+        'preDispatchAccountApplied': True,
+    }
+    case.current_io_start = entry_start
+    return case
+
+
+def call_current_cycle(case, command: str = 'AUTO_LOAD', *, action_id: str = 'diagnostic-load'):
+    """Call the actual current application; retain its result and exception unchanged."""
+    g = case.lua.globals()
+    dispatch = case.current_dispatch
+    header = json.loads(str(g.pending.PayloadJson))['jobs']['AUTO:' + dispatch['squadId']]
+    app = g._LiveAutoExplorationApplicationLogic
+    return app.Execute(app, g.owner, dispatch['jobId'], command,
+                       canonical({'squadId': dispatch['squadId']}), header['version'], action_id)
 
 
 def value_credits(raw: str) -> int:
@@ -150,6 +242,8 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
     simulator is replaced with independently generated authored combat results.
     Non-combat scheduler effects remain a port, never a native gameplay claim.
     """
+    raise RuntimeError('LEGACY_EXPLORATION_WRITER_REMOVED: synthetic replay/session writer cycles '
+                       'are unsupported; use prepare_current_cycle for actual current dispatch/load')
     if baseline and inline:
         raise ValueError('Compare inline with the current segmented writer, not the pre-v3 cumulative fixture')
     live_fixture.LiveAutoCheckpointRegression.setUpClass()

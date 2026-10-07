@@ -468,9 +468,6 @@ script ManualProgressionCargoSupportLogic extends Logic
 			stagedParty = { recoveredItems = _AsyncSnapshotLogic:CopyValue(party.recoveredItems),
 				cargoOrder = _AsyncSnapshotLogic:CopyValue(party.cargoOrder) }
 		end
-		-- Material names need one whole-catalog copy; equipment and stones use their own catalogs.
-		local growthItemCatalog = nil
-		local growthCatalogRead = false
 		for index, sourceItem in ipairs(items or {}) do
 			local item = _AsyncSnapshotLogic:CopyValue(sourceItem)
 			if item.kind == "EQUIPMENT" then
@@ -480,13 +477,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
 			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "MATERIAL" or item.kind == "CONSUMABLE" then
-				if not growthCatalogRead then
-					growthItemCatalog = _GrowthItemCatalogLogic:GetSnapshot()
-					growthCatalogRead = true
-				end
-				local catalog = growthItemCatalog
-				local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") or ""
-				item.displayName = name ~= "" and name or (item.templateId or "")
+				-- Clients resolve the existing templateId. Avoid translated/key copy in durable loot rows.
+				-- AddRecoveredItem retains the label of any pre-existing row when aggregating new drops.
+				item.displayName = ""
 			end
 			local stored = self:AddRecoveredItem(stagedParty, item, item.dropKey or (keyPrefix .. ":" .. tostring(index)))
 			if not stored.ok then return { ok = false, code = stored.code, added = 0 } end

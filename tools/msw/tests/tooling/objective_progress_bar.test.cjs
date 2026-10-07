@@ -2,6 +2,8 @@
 const assert = require('node:assert/strict');
 const {UIBuilder} = require('../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
 const {applyObjectiveProgressBar, GAUGE} = require('../../builders/lib/objective_progress_bar.cjs');
+const {SOLID_RUID} = require('../../builders/lib/ui_solid_strip_policy.cjs');
+const {applyProgressPolicy} = require('../../builders/lib/ui_progress_policy.cjs');
 const S='MOD.Core.SpriteGUIRendererComponent', U='MOD.Core.UITransformComponent';
 const b=UIBuilder.read('ui/QuestAchievementUI.ui');
 const originalId=b.getId(GAUGE+'/Fill');
@@ -24,7 +26,11 @@ for(const width of [448,540,320]) {
     assert.equal(pixel.Width,1);assert.equal(pixel.Height,1);
     assert.equal(pixel.RaycastTarget,false);assert.equal(b.getComponent(p,S).Enable,false);
   }
-  assert.equal(b.getComponent(GAUGE+'/Fill',S).ImageRUID.DataId,'c26a3cc43a2347979a54ad4d35292271');
+  for(const p of [GAUGE,GAUGE+'/Fill']) assert.equal(b.getComponent(p,S).ImageRUID.DataId,SOLID_RUID);
+  const pixelsBefore=[GAUGE,GAUGE+'/Fill'].map(p=>structuredClone(b.find(p)));
+  applyProgressPolicy(b);
+  assert.deepEqual([GAUGE,GAUGE+'/Fill'].map(p=>b.find(p)),pixelsBefore,
+    'Shared sprite progress policy must preserve the pixel gauge contract');
   assert.equal(b.getComponent(GAUGE,S).Color.a,1);
   assert.equal(b.find(GAUGE+'/Fill').jsonString.enable,false);
   assert.equal(b.getComponent(GAUGE+'/Fill',S).RaycastTarget,false);

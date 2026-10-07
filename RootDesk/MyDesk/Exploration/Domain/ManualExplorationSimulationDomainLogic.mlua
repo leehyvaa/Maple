@@ -26,7 +26,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				break
 			end
 			if run.stopReason == "BOSS_SESSION_WAITING" then
-				if _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then break end
+				-- Other squads may keep fighting after our retreat; their battle cannot own our input.
+				if localParty.bossEngaged == true and _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then break end
 				run.stopReason = "NONE"
 			end
 			local actor = self:SelectNextSimulationActor(run, maxAdvanceSteps)

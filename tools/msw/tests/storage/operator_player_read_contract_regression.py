@@ -162,7 +162,11 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
                 ApplyList = function(payload, ok, code, visit) workspace:ApplyList(payload, ok, code, visit) end,
                 ApplyDetail = function(payload, ok, code) workspace:ApplyDetail(payload, ok, code) end,
                 ApplyPreview = function(payload, ok, code) workspace:ApplyPreview(payload, ok, code) end,
-                ApplyCommit = function(payload, ok, code) workspace:ApplyCommit(payload, ok, code) end,
+                ApplyCommit = function(payload, ok, code) workspace:ApplyAssetCommit(payload, ok, code) end,
+                MarkAssetOwner = function()
+                    workspace._T.assetOwnerVersion = workspace._T.pageVersion or 0
+                    workspace._T.assetOwnerPage = workspace.PageId
+                end,
                 ApplyAudit = function(payload, ok, code) workspace:ApplyAudit(payload, ok, code) end,
                 OnSnapshotExpired = function() workspace:OnSnapshotExpired() end,
                 ResetGrid = function() workspace:ResetGrid() end })

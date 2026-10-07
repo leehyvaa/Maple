@@ -68,6 +68,11 @@ class EngravingRefineRegression(unittest.TestCase):
                 saveAttempts = saveAttempts + 1
                 attemptedKeys = copy(keys)
                 if saveFails then return false end
+                -- Count/byte trimming runs at the aggregate persistence boundary,
+                -- where the complete owner's run/job pin set is available.
+                for _, key in ipairs(keys) do
+                    if key == "Resources" then assert(resources:PrepareForPersistence({}, {}).ok) end
+                end
                 local pending = {}
                 for _, key in ipairs(keys) do
                     local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
@@ -251,9 +256,9 @@ class EngravingRefineRegression(unittest.TestCase):
                         for index = 1, resourceHistoryMax do
                             assert(resources:AddGoldOnce("intervening-" .. tostring(index), 1).ok)
                         end
+                        assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                         assert(resources:GetData().appliedOps["refine-protect:refine-one"] == nil)
                         assert(inventory:GetData().appliedOps["refine-one"] == true)
-                        assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                         if reload then reloadSaved() end
                         local before = payloads()
                         local duplicate = refine()

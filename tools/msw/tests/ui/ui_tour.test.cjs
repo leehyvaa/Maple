@@ -57,6 +57,10 @@ test('operations entry and tour navigation controls are wired; preview blocks in
 test('league compound row samples retain column origins and the presenter row stride',()=>{
   const g=data.groups.find(g=>g.key==='HeadquartersUI');
   const b=UIBuilder.read('ui/HeadquartersUI.ui');
+  const presenter=fs.readFileSync('RootDesk/MyDesk/Expedition/Presentation/HeadquartersLeaguePresenterLogic.mlua','utf8');
+  const pitch=presenter.match(/origin\.y - \(index - 1\) \* (\d+)/);
+  assert.ok(pitch,'Presenter must place cloned rows with an explicit positive pitch');
+  const stride=Number(pitch[1]);assert.ok(stride>0);
   const rows=g.nodes.filter(n=>n.sampleRows);
   assert.equal(rows.length,6);
   for(const n of rows){
@@ -64,9 +68,8 @@ test('league compound row samples retain column origins and the presenter row st
     assert.deepEqual(n.sampleRows.position,t.anchoredPosition,n.path);
     assert.deepEqual(n.sampleRows.pivot,t.Pivot,n.path);
     assert.equal(t.AlignmentOption,4);
-    assert.equal(n.sampleRows.spacing,54);
+    assert.equal(n.sampleRows.spacing,stride,n.path+' preview sample pitch must match the live presenter');
     assert.equal(n.sampleRows.count,6);
   }
-  const presenter=fs.readFileSync('RootDesk/MyDesk/Expedition/Presentation/HeadquartersLeaguePresenterLogic.mlua','utf8');
-  assert.match(presenter,/origin\.y - \(index - 1\) \* 54/);
+  assert.equal(rows.length,6,'All league columns retain their authored origins');
 });

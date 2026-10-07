@@ -30,6 +30,14 @@ script MonsterSkillExecutionPolicyLogic extends Logic
 		return self:NodeErrorForMode(parameters,spec,"parameters",activationMode)
 	end
 
+	method table SortedKeys(table value)
+		-- Validation selects one diagnostic, so every field map uses the same stable order.
+		local keys = {}
+		for key, _ in pairs(value) do table.insert(keys, key) end
+		table.sort(keys, function(first, second) return tostring(first) < tostring(second) end)
+		return keys
+	end
+
 	method string NodeErrorForMode(table root, table initialSpec, string initialPath, string activationMode)
 		-- Return a stable field path and reason without logging, mutation or shared error state.
 		local catalog=_SkillEffectSchemaLogic
@@ -40,10 +48,7 @@ script MonsterSkillExecutionPolicyLogic extends Logic
 			local entry=queue[index] index=index+1
 			local node,spec,path=entry.node,entry.spec,entry.path
 			if type(node)~="table" or spec==nil then return path..": TABLE_REQUIRED" end
-			local keys={}
-			for key,_ in pairs(spec.fields) do table.insert(keys,key) end
-			table.sort(keys)
-			for _,key in ipairs(keys) do
+			for _,key in ipairs(self:SortedKeys(spec.fields)) do
 				local field,value,fieldPath=spec.fields[key],node[key],path.."."..key
 				if value==nil then
 					if field.required then return fieldPath..": REQUIRED" end
@@ -68,7 +73,8 @@ script MonsterSkillExecutionPolicyLogic extends Logic
 					end
 				elseif field.type=="stats" then
 					if type(value)~="table" then return fieldPath..": STAT_MAP_REQUIRED" end
-					for stat,bp in pairs(value) do
+					for _,stat in ipairs(self:SortedKeys(value)) do
+						local bp=value[stat]
 						local found=false
 						for _,allowed in ipairs(catalog.statFields) do if allowed==stat then found=true break end end
 						if not found then return fieldPath.."."..tostring(stat)..": UNKNOWN_STAT" end
@@ -83,8 +89,9 @@ script MonsterSkillExecutionPolicyLogic extends Logic
 					end
 				end
 			end
+			local authored=self:SortedKeys(node)
 			if entry.strict then
-				for key,_ in pairs(node) do if spec.fields[key]==nil then return path.."."..tostring(key)..": UNKNOWN_FIELD" end end
+				for _,key in ipairs(authored) do if spec.fields[key]==nil then return path.."."..tostring(key)..": UNKNOWN_FIELD" end end
 			end
 			if spec.oneOf~=nil then
 				local found=false
@@ -95,9 +102,6 @@ script MonsterSkillExecutionPolicyLogic extends Logic
 				local variant=spec.variants[node.kind or ""]
 				if variant==nil then return path..".kind: UNKNOWN_KIND" end
 				for _,key in ipairs(variant.required) do if node[key]==nil then return path.."."..key..": REQUIRED_FOR_KIND kind="..node.kind end end
-				local authored={}
-				for key,_ in pairs(node) do table.insert(authored,key) end
-				table.sort(authored)
 				for _,key in ipairs(authored) do
 					local found=false
 					for _,allowed in ipairs(variant.allowed) do if allowed==key then found=true break end end

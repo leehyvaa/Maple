@@ -3,7 +3,7 @@
 - ULTIMATE grade (active or passive) is the only ultimate band: slot 5 only, never inherited.
 - COMMON~LEGENDARY follow the active/passive slot rules in slots 1-4 and may also use slot 5.
 - Slot 5 additionally accepts an extra owned unique skill and inherited skills.
-- BOSS_EXTRA_SKILL_TOP_POOL holds only ULTIMATE-grade ACTIVE normal-boss representatives.
+- BOSS_EXTRA_SKILL_TOP_POOL holds the ordinary LEGENDARY active pool; tier ultimates remain drop-only.
 
 Production policy Lua runs in the host harness over the authored CSVs. Maker UI rendering and
 native storage are separate checks; these tests do not claim engine coverage.
@@ -121,7 +121,7 @@ class UltimateGradeSlotRule(existing.UniqueSelectionInheritance):
 
     def test_ultimate_grade_active_and_passive_fit_only_the_top_slot(self):
         self.lua.execute('''
-            for _,id in ipairs({'skill_monster_boss_hidden_stumpy__spore_burst','skill_monster_boss_zakum',
+            for _,id in ipairs({'skill_monster_boss_hidden_stumpy__spore_burst','skill_monster_boss_hidden_faust__curse_mark',
                 'synthetic_ultimate_passive'}) do
                 assert(allowedSlots(id)=='5',id..' '..allowedSlots(id))
             end
@@ -130,7 +130,7 @@ class UltimateGradeSlotRule(existing.UniqueSelectionInheritance):
             assert(place('skill_monster_boss_hidden_stumpy__spore_burst','slot1').code=='TOP_SLOT_RESTRICTED')
             assert(place('skill_monster_boss_hidden_stumpy__spore_burst','slot3').code=='TOP_SLOT_RESTRICTED')
             -- Only one ultimate may be equipped; replacing the slot-5 ultimate itself is allowed.
-            local ch=character(4) ch.skillSlots.slot5='skill_monster_boss_zakum'
+            local ch=character(4) ch.skillSlots.slot5='skill_monster_boss_hidden_faust__curse_mark'
             assert(place('skill_monster_boss_hidden_stumpy__spore_burst','slot5',ch).ok)
         ''')
 
@@ -205,7 +205,7 @@ class UltimateGradeSlotRule(existing.UniqueSelectionInheritance):
             assert(_SkillInheritancePolicyLogic:SelectCandidate(ch,'skill_monster_boss_hidden_stumpy__spore_burst').code=='LEGACY_TOP_GRADE_FORBIDDEN')
             local select=_SkillSelectionPolicyLogic
             assert(select:ResolveInheritedSkillId('skill_monster_boss_hidden_stumpy__spore_burst')=='')
-            assert(select:ResolveInheritedSkillId('skill_monster_boss_zakum')=='')
+            assert(select:ResolveInheritedSkillId('skill_monster_boss_hidden_faust__curse_mark')=='')
             assert(select:ResolveInheritedSkillId('skill_monster_boss_mix_golem')=='skill_monster_boss_mix_golem')
         ''')
 
@@ -258,16 +258,17 @@ class UltimateGradeSlotRule(existing.UniqueSelectionInheritance):
                 bosses.setdefault(r['dungeonId'], set()).add(r['monsterId'])
         rules = {r['ruleId']: r for r in read_rows('CombatRuntimeRuleData')}
         pool = [s.strip() for s in rules['BOSS_EXTRA_SKILL_TOP_POOL']['stringValue'].split(',') if s.strip()]
-        normal_bosses = set().union(*bosses.values())
+        normal_monsters = {r['monsterId'] for r in read_rows('DungeonMonsterPoolData')}
         self.assertGreater(len(pool), 0)
         for skill_id in pool:
             row = skills[skill_id]
-            self.assertEqual((row['grade'], row['kind']), ('ULTIMATE', 'ACTIVE'), skill_id)
+            self.assertEqual((row['grade'], row['kind']), ('LEGENDARY', 'ACTIVE'), skill_id)
             self.assertEqual(skill_id, 'skill_monster_' + row['monsterId'], skill_id)
             self.assertNotIn(row['monsterId'], tier, skill_id)
-            self.assertIn(row['monsterId'], normal_bosses, skill_id)
+            self.assertIn(row['monsterId'], normal_monsters, skill_id)
         grades = json.loads(rules['BOSS_EXTRA_SKILL_GRADE_JSON']['stringValue'])
-        top_orders = {order for order, grade in grades.items() if grade == 'ULTIMATE'}
+        self.assertNotIn('ULTIMATE', grades.values(), 'Tier ultimates must not enter ordinary boss-extra acquisition')
+        top_orders = {order for order, grade in grades.items() if grade == 'LEGENDARY'}
         top_dungeons = [d for d in read_rows('DungeonCatalogData') if d['enabled'] == 'true' and d['gradeOrder'] in top_orders]
         self.assertGreater(len(top_dungeons), 0)
         for dungeon in top_dungeons:

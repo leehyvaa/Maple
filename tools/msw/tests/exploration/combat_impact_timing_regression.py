@@ -12,7 +12,7 @@ class ImpactTimingRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("PlacementCombatEffectsPresenterLogic", {
-            "Install", "QueueImpact", "DrainImpacts", "UpdateImpacts", "StartImpact"})
+            "Install", "QueueImpact", "DrainImpacts", "UpdateImpacts", "StartImpact", "ReleaseImpactEffect"})
         self.lua = self.h.lua
         self.lua.execute("""
             p = _PlacementCombatEffectsPresenterLogic
@@ -96,6 +96,21 @@ class ImpactTimingRegression(unittest.TestCase):
             assert(not p:QueueImpact({},skipped))
             p:ApplyCue({},skipped)
             assert(applied[2].type=='HEAL' and p.Units.a.hp==10)
+        """)
+
+    def test_failed_result_or_outro_does_not_poison_impact_guard(self):
+        self.lua.execute("""
+            j=job('s',true)
+            p:QueueImpact({},cue('DAMAGE','s','a',60))
+            local sink=p.ApplyCue
+            p.ApplyCue=function() error('INJECTED_PRESENTATION_FAILURE') end
+            local ok,reason=pcall(function() p:DrainImpacts(false) end)
+            assert(not ok and string.find(tostring(reason),'INJECTED_PRESENTATION_FAILURE',1,true))
+            assert(p.ApplyingImpact==false,'failed result left the impact guard enabled')
+            p.PendingEnd={sessionKey='',cue={type='END'}}
+            ok=pcall(function() p:DrainImpacts(false) end)
+            assert(not ok and p.ApplyingImpact==false,'failed outro left the impact guard enabled')
+            p.ApplyCue=sink
         """)
 
 

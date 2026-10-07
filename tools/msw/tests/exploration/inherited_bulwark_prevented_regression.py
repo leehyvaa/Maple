@@ -1,13 +1,14 @@
 """Inherited bulwark stages must store their own prevented damage.
 
 The resolver and AfterHit are production Lua. Expected amounts are recomputed
-from the authored half-up formula and the fixed hit/crit rolls, not copied from
-the prevented map under test.
+from the authored half-up formula and the fixed hit/crit rolls, using current authored CSV parameters, independently of the prevented map under test.
 """
 from __future__ import annotations
 
+import csv
 import json
 import unittest
+from pathlib import Path
 
 import combat_evolution_deadline_regression as evolution_tests
 
@@ -56,6 +57,10 @@ def store_gain(prevented, store_bp, base_hp, cap_bp, existing=0):
 class InheritedBulwarkPreventedRegression(unittest.TestCase):
     def setUp(self):
         evolution_tests.CombatEvolutionDeadlineRegression.setUp(self)
+        catalog = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv"
+        with catalog.open(encoding="utf-8-sig", newline="") as stream:
+            self.rules = {row["stageSkillId"]: json.loads(row["parametersJson"])
+                          for row in csv.DictReader(stream) if row["familyId"] == "bulwark"}
         self.lua.execute("""
             _HeadlessCombatResultLogic.NextRandom = function(self, rng)
                 rng.drawIndex = (rng.drawIndex or 0) + 1
@@ -73,6 +78,7 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
             function armDefender(nativeId, inheritedIds, hp)
                 setupDuel('PARTY', hp or 10000)
                 rollCursor = 0
+                lastPrevented = nil
                 rollValue = 5000
                 second.uniqueSkillId = nativeId
                 second.uniqueSkillLevel = 1
@@ -110,8 +116,8 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
                     prevented=lastPrevented})
             end
 
-            local resolve = _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers
-            _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers = function(self, source, target, effect, rng, basisPoints)
+            local resolve = _CombatDamageCalculationLogic.ResolveDamageKindModifiers
+            _CombatDamageCalculationLogic.ResolveDamageKindModifiers = function(self, source, target, effect, rng, basisPoints)
                 local result = resolve(self, source, target, effect, rng, basisPoints)
                 local prevented = result.evolutionPreventedByStage
                 if prevented ~= nil and next(prevented) ~= nil then lastPrevented = prevented end
@@ -126,7 +132,18 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
         return json.loads(self.lua.globals().snapshot())
 
     def stage(self, result, skill_id):
-        return next(row for row in result["stages"] if row["id"] == skill_id)
+        stage = next(row for row in result["stages"] if row["id"] == skill_id)
+        rule = self.rules[skill_id]
+        for field in ("reductionBp", "storeBp", "storeCapBp"):
+            self.assertEqual(stage[field], rule[field])
+        return stage
+
+    def reduction(self, *stage_ids):
+        return sum(self.rules[skill_id]["reductionBp"] for skill_id in stage_ids)
+
+    def gain(self, skill_id, prevented, base_hp=10000):
+        rule = self.rules[skill_id]
+        return store_gain(prevented, rule["storeBp"], base_hp, rule["storeCapBp"])
 
     def test_formula_replica_matches_authored_resolver(self):
         payload = json.loads(self.lua.execute("""
@@ -141,13 +158,13 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
 
     def test_native_bulwark_stage_three_keeps_hp_store_and_spend(self):
         result = self.hit("unique_v2_bulwark_s3")
-        dealt = resolve_damage(100, 500)
+        dealt = resolve_damage(100, self.reduction("unique_v2_bulwark_s3"))
         prevented = resolve_damage(100, 0)["amount"] - dealt["amount"]
         bulwark = self.stage(result, "unique_v2_bulwark_s3")
         self.assertEqual(result["hp"], 10000 - dealt["amount"])
-        self.assertEqual(prevented, 6)
+        self.assertGreater(prevented, 0)
         self.assertEqual(bulwark["stored"], store_gain(prevented, bulwark["storeBp"], bulwark["baseHp"], bulwark["storeCapBp"]))
-        self.assertEqual(bulwark["stored"], 1)
+        self.assertEqual(bulwark["stored"], self.gain("unique_v2_bulwark_s3", prevented))
         self.assertEqual(result["drawDelta"], 2)
         self.assertEqual(len([cue for cue in result["cues"] if cue["type"] == "DAMAGE"]), 2)
         stored = bulwark["stored"]
@@ -159,37 +176,39 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
                 units, projectiles, cues, 2, rng, 10000)
             spent = before > 0 and second.evolutions[1].stored == 0
         """)
-        self.assertEqual(stored, 1)
+        self.assertGreater(stored, 0)
         self.assertTrue(self.lua.globals().spent)
 
     def test_inherited_bulwark_stores_the_same_marginal_prevention(self):
         native = self.hit("unique_v2_bulwark_s3")
         inherited = self.hit("unique_v2_vitality_s1", ["unique_v2_bulwark_s3"])
         swapped = self.hit("unique_v2_bulwark_s3", ["unique_v2_vitality_s1"])
-        dealt = resolve_damage(100, 500)
+        dealt = resolve_damage(100, self.reduction("unique_v2_bulwark_s3"))
         prevented = resolve_damage(100, 0)["amount"] - dealt["amount"]
         for result in (native, inherited, swapped):
             bulwark = self.stage(result, "unique_v2_bulwark_s3")
             self.assertEqual(result["hp"], 10000 - dealt["amount"])
             self.assertEqual(result["prevented"]["unique_v2_bulwark_s3"], prevented)
-            self.assertEqual(bulwark["stored"], 1)
+            self.assertEqual(bulwark["stored"], self.gain("unique_v2_bulwark_s3", prevented))
             self.assertEqual(result["drawDelta"], 2)
 
     def test_two_bulwark_stages_do_not_copy_the_first_contribution(self):
         result = self.hit("unique_v2_bulwark_s1", ["unique_v2_bulwark_s3"])
         reversed_order = self.hit("unique_v2_bulwark_s3", ["unique_v2_bulwark_s1"])
-        actual = resolve_damage(100, 1000)["amount"]
-        marginal = resolve_damage(100, 500)["amount"] - actual
+        ids = ("unique_v2_bulwark_s1", "unique_v2_bulwark_s3")
+        reduction = self.reduction(*ids)
+        actual = resolve_damage(100, reduction)["amount"]
+        marginal = {skill_id: resolve_damage(100, reduction - self.reduction(skill_id))["amount"] - actual
+                    for skill_id in ids}
         total = resolve_damage(100, 0)["amount"] - actual
-        self.assertEqual(marginal, 5)
-        self.assertEqual(total, 11)
-        self.assertNotEqual(marginal * 2, total)
+        self.assertNotEqual(marginal[ids[0]], marginal[ids[1]], "stages must have distinct contributions")
+        self.assertNotEqual(sum(marginal.values()), total, "marginal values must not split the total")
         for sample in (result, reversed_order):
             self.assertEqual(sample["hp"], 10000 - actual)
-            self.assertEqual(sample["prevented"]["unique_v2_bulwark_s1"], marginal)
-            self.assertEqual(sample["prevented"]["unique_v2_bulwark_s3"], marginal)
+            self.assertEqual(sample["prevented"]["unique_v2_bulwark_s1"], marginal[ids[0]])
+            self.assertEqual(sample["prevented"]["unique_v2_bulwark_s3"], marginal[ids[1]])
             self.assertEqual(self.stage(sample, "unique_v2_bulwark_s1")["stored"], 0)
-            self.assertEqual(self.stage(sample, "unique_v2_bulwark_s3")["stored"], store_gain(marginal, 3000, 10000, 1500))
+            self.assertEqual(self.stage(sample, "unique_v2_bulwark_s3")["stored"], self.gain(ids[1], marginal[ids[1]]))
             self.assertEqual(sample["drawDelta"], 2)
 
     def test_direct_map_does_not_broadcast_the_legacy_number(self):
@@ -215,8 +234,8 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
     def test_cap_boundary_does_not_invent_a_split_and_small_hits_store_nothing(self):
         self.lua.execute("""
             armDefender('unique_v2_bulwark_s1', {'unique_v2_bulwark_s3'}, 10000)
-            second.physicalReductionBp = 7600 + 1000
-            second.magicReductionBp = 7600 + 1000
+            second.physicalReductionBp = 7600 + second.physicalReductionBp
+            second.magicReductionBp = 7600 + second.magicReductionBp
         """)
         self.lua.globals().strike("PHYSICAL")
         capped = json.loads(self.lua.globals().snapshot())
@@ -229,7 +248,7 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
         self.lua.execute("first.attack = 1")
         self.lua.globals().strike("PHYSICAL")
         small = json.loads(self.lua.globals().snapshot())
-        self.assertEqual(resolve_damage(1, 500)["amount"], 1)
+        self.assertEqual(resolve_damage(1, self.reduction("unique_v2_bulwark_s3"))["amount"], 1)
         self.assertEqual(resolve_damage(1, 0)["amount"], 1)
         self.assertEqual(small["hp"], 9999)
         self.assertEqual(self.stage(small, "unique_v2_bulwark_s3")["stored"], 0)
@@ -252,10 +271,10 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
         self.lua.execute("first.magic = 200; first.attack = 100; rollValue = 5000")
         self.lua.globals().strike("MAGICAL")
         magical = json.loads(self.lua.globals().snapshot())
-        prevented = resolve_damage(200, 0)["amount"] - resolve_damage(200, 500)["amount"]
-        self.assertEqual(magical["hp"], 10000 - resolve_damage(200, 500)["amount"])
+        prevented = resolve_damage(200, 0)["amount"] - resolve_damage(200, self.reduction("unique_v2_bulwark_s3"))["amount"]
+        self.assertEqual(magical["hp"], 10000 - resolve_damage(200, self.reduction("unique_v2_bulwark_s3"))["amount"])
         self.assertEqual(magical["prevented"]["unique_v2_bulwark_s3"], prevented)
-        self.assertEqual(self.stage(magical, "unique_v2_bulwark_s3")["stored"], store_gain(prevented, 3000, 10000, 1500))
+        self.assertEqual(self.stage(magical, "unique_v2_bulwark_s3")["stored"], self.gain("unique_v2_bulwark_s3", prevented))
 
         self.lua.execute("""
             armDefender('unique_v2_vitality_s1', {'unique_v2_bulwark_s3'}, 10000)
@@ -264,10 +283,10 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
         """)
         self.lua.globals().strike("PHYSICAL")
         critical = json.loads(self.lua.globals().snapshot())
-        crit_prevented = resolve_damage(100, 0, crit_bp=10000)["amount"] - resolve_damage(100, 500, crit_bp=10000)["amount"]
-        self.assertEqual(crit_prevented, 9)
-        self.assertEqual(critical["hp"], 10000 - resolve_damage(100, 500, crit_bp=10000)["amount"])
-        self.assertEqual(self.stage(critical, "unique_v2_bulwark_s3")["stored"], 2)
+        crit_prevented = resolve_damage(100, 0, crit_bp=10000)["amount"] - resolve_damage(100, self.reduction("unique_v2_bulwark_s3"), crit_bp=10000)["amount"]
+        self.assertGreater(crit_prevented, 0)
+        self.assertEqual(critical["hp"], 10000 - resolve_damage(100, self.reduction("unique_v2_bulwark_s3"), crit_bp=10000)["amount"])
+        self.assertEqual(self.stage(critical, "unique_v2_bulwark_s3")["stored"], self.gain("unique_v2_bulwark_s3", crit_prevented))
         self.assertEqual(critical["drawDelta"], 2)
 
     def test_reflection_does_not_recurse_or_draw_extra_numbers(self):
@@ -277,7 +296,9 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
         self.assertEqual(len(damage), 3)
         self.assertLess(result["attackerHp"], 10000)
         self.assertEqual(self.stage(result, "unique_v2_bulwark_s2")["stored"], 0)
-        self.assertEqual(self.stage(result, "unique_v2_bulwark_s3")["stored"], 1)
+        prevented = (resolve_damage(100, self.reduction("unique_v2_bulwark_s2"))["amount"]
+                     - resolve_damage(100, self.reduction("unique_v2_bulwark_s2", "unique_v2_bulwark_s3"))["amount"])
+        self.assertEqual(self.stage(result, "unique_v2_bulwark_s3")["stored"], self.gain("unique_v2_bulwark_s3", prevented))
 
 
 if __name__ == "__main__":

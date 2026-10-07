@@ -42,7 +42,7 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
         for name, methods in [
                 ('DungeonEventLogic', {'SupportApplyCanonicalEncounterOp'}),
                 ('ManualExplorationEnvironmentDomainLogic',
-                 {'TriggerEarthquake', 'UpdateEarthquake', 'UpdateDungeonGlobalClocks'}),
+                 {'TriggerEarthquake', 'UpdateEarthquake', 'UpdateDungeonGlobalClocks', 'SupportExpireEnvironmentTraces'}),
                 ('ManualExplorationRunDomainLogic', {'AdvanceDungeonTick'}),
                 ('ExplorationRunQueryLogic', {'BuildAvailableMoves'}),
                 ('SharedBossClockSupportLogic', {'AdvanceAuthority'})]:
@@ -65,10 +65,11 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
             _ManualExplorationBossDomainLogic = {AdvanceBossSession=function()
                 table.insert(order,'boss-clock') end}
             _ManualExplorationPartyDomainLogic = {
+                ExpireRivalIntel=function() end,
                 IsGaugeFrozen=function() return false end,
                 ApplyForcedRoutExit=function(self,run,party,cause)
                     assert(cause=='DUNGEON_TIMEOUT') party.state='EXITED'
-                    table.insert(order,'timeout') end}
+                    table.insert(order,'timeout') return {ok=true,code='OK'} end}
             function moves(run,node)
                 return table.concat(_ExplorationRunQueryLogic:BuildAvailableMoves(run,node),',')
             end

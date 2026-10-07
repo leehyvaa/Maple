@@ -221,7 +221,8 @@ script DungeonEventLogic extends Logic
 
 		if requiresBinaryDecision then
 			hasMultipleChoices = true
-			choice2Label = _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
+			-- Translation stays on the client; the existing locale key is sufficient.
+			choice2Label = nil
 			choice2LocaleKey = "ui.manual.event.no"
 			choice2Id = "NO"
 			choice2ActionId = "NO"
@@ -233,7 +234,7 @@ script DungeonEventLogic extends Logic
 			choice2ActionId = choice2.actionId
 		elseif not isForcedSingleAction then
 			hasMultipleChoices = true
-			choice2Label = _PresentationCopyCatalogLogic:Text("ui.manual.event.pass")
+			choice2Label = nil
 			choice2LocaleKey = "ui.manual.event.pass"
 			choice2Id = "PASS"
 			choice2ActionId = "PASS"
@@ -274,15 +275,14 @@ script DungeonEventLogic extends Logic
 			activity.hiddenBossNodeId = triggerResult.nodeId or ""
 			if activity.triggerActivated then
 				local theme = string.lower(tostring(event.theme or (run.environment ~= nil and run.environment.theme) or run.theme or ""))
-				local distantKey = "event.hidden_seal.distant_omen." .. theme
-				local distantText = _PresentationCopyCatalogLogic:Text(distantKey)
-				if distantText == nil or distantText == "" then
-					distantKey = "event.hidden_seal.distant_omen.default"
-				end
+				-- Legacy seal records keep their published keys, including the renamed canyon theme.
+				local omenThemes = { forest = "forest", lava = "lava", ruins = "ruins", snow = "snow",
+					underwater = "underwater", canyon = "underwater" }
+				local distantKey = "event.hidden_seal.distant_omen." .. (omenThemes[theme] or "default")
 				for _, targetPartyId in ipairs(run.partyOrder or {}) do
 					local target = run.parties[targetPartyId]
 					if target ~= nil then
-						if targetPartyId == partyId then
+						if targetPartyId == party.partyId then
 							target.pendingWorldNotificationLocaleKey = activity.notificationLocaleKey
 						else
 							target.pendingWorldNotificationLocaleKey = distantKey
@@ -684,9 +684,8 @@ script DungeonEventLogic extends Logic
 			if empowerResult.ok then
 				if not empowerResult.duplicate then
 					if itemId ~= "" and _ManualProgressionCargoSupportLogic ~= nil then
-						local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 						local itemData = { kind = "GATHERING_MATERIAL", templateId = itemId, quantity = quantity,
-							displayName = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, itemId) or "" }
+							displayName = "" }
 						local addResult = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party, itemData, opKey .. ":item")
 						if not addResult.ok then
 							result.failureCode = addResult.code

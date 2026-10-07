@@ -12,8 +12,8 @@ script CombatInspectionProjectionLogic extends Logic
 		end
 		-- Movement uses the stat bonus minus the strongest slow (PlacementCombatGridLogic.Approach), so the
 		-- panel shows the same effective rate; a slow then lowers the value and paints it as a debuff.
-		-- Reads the STATUS alias directly: CombatStatusLogic.State would rebind the unit's buckets.
-		local slow=(unit.statuses or {}).SLOW
+		-- Peek preserves projection purity and the status manager's storage boundary.
+		local slow=_CombatStatusSemanticsLogic:Peek(unit,"STATUS").SLOW
 		result.v2MoveSpeedBp=(unit.v2MoveSpeedBp or 0)-math.max(slow~=nil and slow.magnitudeBp or 0,unit.evolutionSlowBp or 0)
 		result.healingReductionBp=math.max(unit.v2HealingReductionBp or 0,unit.evolutionHealReductionBp or 0,unit.monsterHealReductionBp or 0)
 		result.healingDoneBp=(unit.modifiers or {}).healingDoneBp or 0
@@ -53,14 +53,14 @@ script CombatInspectionProjectionLogic extends Logic
 		-- Read after each simulation step; projection cannot mutate a unit or draw random numbers.
 		local rows = {}
 		if unit.alive and unit.hp > 0 then
-			for key, status in pairs(unit.statuses or {}) do
+			for key, status in pairs(_CombatStatusSemanticsLogic:Peek(unit,"STATUS")) do
 				if (status.expireTick or 0) > tick then
 					self:Add(rows,"status:"..key,status.skillId or key,status.sourceId,string.sub(key,1,5)=="TEMP_" and "BUFF" or "DEBUFF",1,0,status.expireTick,
 						{magnitudeBp=status.valueBp or status.magnitudeBp or 0,physicalBp=status.physicalBp or 0,
 						magicBp=status.magicBp or 0,amount=status.amount or 0,tickInterval=status.tickInterval or 0})
 				end
 			end
-			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
+			for key, buff in pairs(_CombatStatusSemanticsLogic:Peek(unit,"BONUS")) do
 				if buff.expireTick > tick then
 					local values, harmful = {}, false
 					for field, value in pairs(buff.bonuses) do
@@ -83,7 +83,7 @@ script CombatInspectionProjectionLogic extends Logic
 					self:Add(rows,"stack:"..key,key,stack.sourceId,"STACK",stack.count,stack.cap,stack.expireTick,stack.values)
 				end
 			end
-			for _, group in ipairs({{name="arm",data=unit.v2Arms,kind="BUFF"},{name="mark",data=unit.v2Marks,kind="DEBUFF"}}) do
+			for _, group in ipairs({{name="arm",data=_CombatStatusSemanticsLogic:Peek(unit,"ARM"),kind="BUFF"},{name="mark",data=_CombatStatusSemanticsLogic:Peek(unit,"MARK"),kind="DEBUFF"}}) do
 				for key, entry in pairs(group.data or {}) do
 					if entry.expireTick>tick and (entry.charges==nil or entry.charges>0 or key=="SKILL_GUARD" or key=="HIT_COUNTER") then
 						local values={}

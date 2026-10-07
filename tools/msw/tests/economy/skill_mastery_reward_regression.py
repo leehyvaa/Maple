@@ -13,6 +13,7 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'RejectSkillChoice', 'IsOfferedCandidate', 'FragmentBucketForSkill'})
         self.h.load_class('SkillProjectionDomainLogic', {'GetFragmentYield', 'ConvertLegacyFragments', 'LegacyFragmentStoneRate'})
         self.h.load_class('PlayerInventoryComponent', {'ExchangeSkillFragments', 'AddStackableOnce'})
+        self.h.load_class('InventoryOperationCatalogLogic', {'CanonicalEngravingScrollId', 'IsRetiredUnusedMaterial'})
         with (ROOT/'RootDesk/MyDesk/Data/Catalogs/SkillGradeEconomyData.csv').open(encoding='utf-8-sig',newline='') as f:
             rules={r['grade']:{'fragmentId':r['fragmentId'],'dismantleYield':int(r['dismantleYield']),
                                'exchangeCost':int(r['exchangeCost'])} for r in csv.DictReader(f)}
@@ -72,8 +73,8 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.load_class('PlayerInventorySupportLogic', {'CanonicalEngravingScrollId', 'SupportAddStackablesOnce', 'IsRetiredUnusedMaterial'})
         self.h.lua.execute('''
             _ResourceLedgerCatalogLogic={AcceptsIntoStore=function() return true end,IsDynamicStackable=function() return false end}
-            _InventoryOperationCatalogLogic={ContainsStackable=function() return true end}
-            local d={stackables={},appliedOps={},dataVersion=1}
+            _InventoryOperationCatalogLogic.ContainsStackable=function() return true end
+            local d={schemaVersion=1,stackables={},appliedOps={},dataVersion=1}
             local inv=_PlayerInventoryComponent
             inv.CreateWorkingCopy=function() return d end
             inv.RestorePayload=function() end

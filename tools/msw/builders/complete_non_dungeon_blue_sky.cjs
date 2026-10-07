@@ -5,6 +5,8 @@ const {apply,targets,isThemeTarget}=require('./patch_non_dungeon_blue_sky.cjs');
 const {polish,groups:polishGroups}=require('./lib/blue_sky_polish.cjs');
 const {readCsv}=require('./dataset_generation_support.cjs');
 const {assetReferences,resolverMlua}=require('./lib/presentation_asset_refs.cjs');
+const {cards:sharedSkillCards}=require('./patch_shared_skill_tooltips.cjs');
+const sharedSkillCardRoots=new Map(sharedSkillCards.map(([group,card])=>[group,'/ui/'+group+'/'+card]));
 const {migrate:useSliceSafeButtons}=require('./migrate_slice_safe_buttons.cjs');
 const root=path.resolve(__dirname,'../../..');
 const S='MOD.Core.SpriteGUIRendererComponent',T='MOD.Core.TextGUIRendererComponent',B='MOD.Core.ButtonComponent';
@@ -54,6 +56,9 @@ function build({polishOnly=false,sharedOnly=false}={}){
   if(name==='GMMessageBannerUI')b.patchComponent('/ui/GMMessageBannerUI/BannerRoot/SafeArea/Frame',S,{ImageRUID:{DataId:r['panel-content-safe']},Type:1});
   const rows=[];
   for(const e of original.listEntities()){
+   // Shared skill cards own one skin, and HubThemeLogic already ignores their runtime rows.
+   const card=sharedSkillCardRoots.get(name);
+   if(card&&(e.path===card||e.path.startsWith(card+'/')))continue;
    const before=shape(original,e.path),after=shape(b,e.path);
    if(JSON.stringify(before)!==JSON.stringify(after))rows.push({p:e.path,old:before,hub:after});
   }

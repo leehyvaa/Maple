@@ -188,6 +188,17 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
+		-- Unexpected stage failures terminate loading without reopening requests or saving partial account state.
+		if self.IsLoading or self.LoadComplete or self.UnsafeSession then return end
+		local ok, failure = pcall(function() self:LoadBootstrapAttempt() end)
+		if not ok and isvalid(self) then
+			log_error("DE-PERSIST LOAD_STAGE_EXCEPTION errorType=" .. type(failure))
+			self:FailLoad("BOOTSTRAP_EXCEPTION")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LoadBootstrapAttempt()
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
 		if self.UnsafeSession or _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
 		if self.IsLoading or self.LoadComplete then
@@ -687,6 +698,11 @@ script PlayerDBManagerComponent extends Component
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1
 		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
+		if not retryable or exhausted then
+			-- A terminal validation/storage failure must not enter another catalog validation just to exit.
+			self:HandleTerminalLoadFailure(reason)
+			return
+		end
 		local maxAttempts = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryMaxAttempts()
 		local retryDelaySeconds = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryDelaySeconds()
 		if retryable and not exhausted and self.LoadAttempt < maxAttempts and retryDelaySeconds > 0 then

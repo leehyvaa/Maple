@@ -1,0 +1,190 @@
+"""Production chest UI and RPC methods with explicit host UI/network ports."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness, method_bodies
+
+
+class LeagueChestCloseTests(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('LeagueMatchSettlementUILogic')
+        source = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueMatchSettlementUILogic.mlua').read_text(encoding='utf-8-sig')
+        source = source.replace('handler OnRewardChestResult(', 'method void OnRewardChestResult(')
+        _, _, body = next(row for row in method_bodies(source) if row[0] == 'OnRewardChestResult')
+        self.h.lua.globals()._LeagueMatchSettlementUILogic.OnRewardChestResult = self.h.lua.eval(
+            'function(self,event)\n' + body + '\nend')
+        self.h.lua.execute(r'''
+            isvalid=function(v)return type(v)=='table' and v.destroyed~=true end
+            ButtonClickEvent={}
+            function uiEntity()
+                local children={}
+                return {Enable=true,ButtonComponent={Enable=true},TextGUIRendererComponent={Text=''},
+                    SpriteGUIRendererComponent={},
+                    GetChildByName=function(_,name)
+                        children[name]=children[name] or uiEntity()
+                        return children[name]
+                    end}
+            end
+            DataRef=function(value)return value end
+            _EntityService={GetEntityByPath=function()return uiEntity()end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            _UtilLogic={NewGuid=function()guid=(guid or 0)+1;return tostring(guid)end}
+            timers={}
+            _TimerService={SetTimerOnce=function(_,callback)
+                table.insert(timers,callback);return #timers end,
+                ClearTimer=function(_,id)timers[id]=false end}
+            bridge={}
+            _UserService={LocalPlayer={GetComponent=function()return bridge end}}
+            sent={}
+            _GameRequestBridgeLeagueLogic={RequestPickLeagueRewardChest=function(_,b,id,slot,action)
+                table.insert(sent,{id=id,slot=slot,action=action})end}
+            advanced=0
+            _LeagueSettlementFlowLogic={ReplaceSettlement=function(_,s)latest=s end,
+                OnStage1NextClicked=function()advanced=advanced+1 end}
+            celebrated=0
+            _RewardAcquireOverlayLogic={ShowDelayed=function()celebrated=celebrated+1 end}
+            view=_LeagueMatchSettlementUILogic
+            view.ChestPopup=uiEntity();view.ChestConfirmButton=uiEntity()
+            view.ChestButtons={uiEntity(),uiEntity(),uiEntity()}
+            view.CachedSettlement={settlementId='settlement-A',available=true,
+                rewardChest={available=true,count=3,picked=false}}
+            view.PendingChestActionId='';view.ChestTimerId=0;view.CloseChestAfterPick=false
+            function result(ok,action,id)
+                local settlement={settlementId=id or 'settlement-A',available=true,
+                    rewardChest={available=true,count=3,picked=true,pickedSlot=2,slots={
+                        {slot=1,itemId='gold',amount=30000,iconRuid='gold-icon',picked=false},
+                        {slot=2,itemId='expedition_token',amount=100,iconRuid='token-icon',picked=true},
+                        {slot=3,itemId='dimension_crystal_fragment',amount=10,iconRuid='fragment-icon',picked=false}}}}
+                _UIPresentationEventBusLogic={DecodePresentationEnvelope=function()
+                    return {clientActionId=action,ok=ok,code=ok and 'OK' or 'SAVE_FAILED',payloadJson='result'}end,
+                    DecodeObject=function()return {league={settlement=settlement}}end}
+                view:OnRewardChestResult({Topic='REQUEST_RESULT',Action='PickLeagueRewardChest',PayloadJson='envelope'})
+            end
+        ''')
+
+    def test_unselected_close_requests_once_and_waits_for_commit(self):
+        self.h.lua.execute(r'''
+            view:RenderRewardChest(view.CachedSettlement.rewardChest)
+            assert(view.ChestConfirmButton.ButtonComponent.Enable)
+            view:OnChestConfirmClicked();view:OnChestConfirmClicked()
+            assert(#sent==1 and sent[1].slot==1 and advanced==0 and view.ChestPopup.Enable)
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable and not view.CloseChestAfterPick)
+            result(true,sent[1].action)
+            assert(advanced==1 and #sent==1)
+        ''')
+
+    def test_close_during_manual_pick_waits_without_changing_selection(self):
+        self.h.lua.execute(r'''
+            view:OnChestClicked(2);view:OnChestConfirmClicked()
+            assert(#sent==1 and sent[1].slot==2 and advanced==0)
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable)
+        ''')
+
+    def test_already_picked_and_legacy_settlement_close_without_request(self):
+        self.h.lua.execute(r'''
+            view.CachedSettlement.rewardChest.picked=true
+            view:OnChestConfirmClicked()
+            assert(#sent==0 and advanced==1 and not view.ChestPopup.Enable)
+            view.ChestPopup.Enable=true;view.CachedSettlement.rewardChest=nil
+            view:OnChestConfirmClicked();assert(#sent==0 and advanced==2)
+        ''')
+
+    def test_failed_grant_keeps_popup_and_close_retries(self):
+        self.h.lua.execute(r'''
+            view:OnChestConfirmClicked();result(false,sent[1].action)
+            assert(advanced==0 and view.ChestPopup.Enable and view.PendingChestActionId=='')
+            view:OnChestConfirmClicked()
+            assert(#sent==2 and sent[2].slot==1)
+            result(true,sent[2].action);assert(advanced==1)
+        ''')
+
+    def test_late_success_completes_close_and_foreign_settlement_is_ignored(self):
+        self.h.lua.execute(r'''
+            view:OnChestConfirmClicked();local action=sent[1].action
+            view:OnChestRequestTimeout(action)
+            assert(advanced==0 and view.ChestPopup.Enable and view.PendingChestActionId==action)
+            result(true,action,'settlement-B');assert(advanced==0)
+            result(true,action);assert(advanced==1 and not view.ChestPopup.Enable)
+        ''')
+
+    def test_teardown_discards_old_close_intent(self):
+        self.h.lua.execute(r'''
+            view:OnChestConfirmClicked();local action=sent[1].action
+            view:HideRewardChestPopup();result(true,action)
+            assert(advanced==0 and not view.CloseChestAfterPick and view.PendingChestActionId=='')
+            view.CloseChestAfterPick=true;view:OnEndPlay()
+            assert(not view.CloseChestAfterPick and view.PendingChestActionId=='')
+        ''')
+
+    def test_revealed_slots_render_and_acquisition_failure_does_not_block_close(self):
+        self.h.lua.execute(r'''
+            _RewardAcquireOverlayLogic={ShowDelayed=function()error('catalog unavailable')end}
+            view:OnChestClicked(2);view:OnChestConfirmClicked()
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable and view.CachedSettlement.rewardChest.picked)
+            assert(view:ChestChild(1,'AmountText').TextGUIRendererComponent.Text=='gold 30,000')
+            assert(view:ChestChild(2,'PickedHighlight').Enable and not view:ChestChild(1,'PickedHighlight').Enable)
+            result(true,sent[1].action);assert(advanced==1 and #sent==1)
+        ''')
+
+    def test_rpc_uses_actual_shared_integer_validator(self):
+        self.h.lua.globals()._GameRequestBridgeLeagueLogic = self.h.load_class(
+            'GameRequestBridgeLeagueLogic', {'RequestPickLeagueRewardChest'})
+        self.h.load_class('CoreSchemaLogic', {'IsFiniteNumber','IsFiniteInteger','IsRequestInteger'})
+        self.h.lua.execute(r'''
+            senderUserId='owner'
+            called=0
+            _GameRequestBridgeSupportLogic={IsCallerBridge=function()return true end,
+                IsRequestEnvelope=function()return true end,
+                RunRequest=function(_,s,user,name,invoke)invoke()end,
+                DispatchJsonMutation=function(_,s,name,user,action,invoke)reply=invoke()end}
+            _LeagueApplicationLogic={PickRewardChest=function(_,owner,id,slot,action)
+                called=called+1;return {ok=true}end}
+            _GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest({Entity={}},'settlement-A',2,'action')
+            assert(called==1 and reply.ok)
+            _GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest({Entity={}},'settlement-A',1.5,'action')
+            assert(called==1)
+        ''')
+
+
+
+    def test_lost_reply_retries_same_choice_and_id_with_finite_limit(self):
+        self.h.lua.execute("""
+            view:OnChestClicked(3);local first=sent[1]
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(50)
+            assert(#sent==3 and view.PendingChestActionId=='')
+            for _,r in ipairs(sent) do assert(r.slot==3 and r.action==first.action and r.id==first.id) end
+            assert(view.ChestButtons[1].ButtonComponent.Enable and advanced==0)
+            result(true,first.action);assert(view.CachedSettlement.rewardChest.picked)
+        """)
+
+    def test_committed_pick_render_failure_still_advances_once(self):
+        self.h.lua.execute("""
+            view.RenderRewardChest=function()error('render failed')end
+            view:OnChestClicked(2);view:OnChestConfirmClicked()
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable)
+            result(true,sent[1].action);assert(advanced==1)
+        """)
+
+
+
+    def test_missing_popup_defaults_only_through_committed_pick(self):
+        self.h.lua.execute("""
+            view.ChestPopup=nil
+            view.BindRewardChestReferences=function()error('UI binding missing')end
+            view:OpenRewardChestPopup()
+            assert(#sent==1 and sent[1].slot==1 and advanced==0)
+            result(true,sent[1].action);assert(advanced==1)
+            result(true,sent[1].action);assert(advanced==1)
+        """)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

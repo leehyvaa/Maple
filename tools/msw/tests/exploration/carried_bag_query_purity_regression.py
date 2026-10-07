@@ -153,9 +153,11 @@ class CarriedBagQueryPurityRegression(unittest.TestCase):
             party.pendingSkillStoneRewards=2;party.pendingEquipmentRewardRolls=1
             bag.BuildPendingRewardItems=function()return {ok=true,items={
                 {kind='MATERIAL',templateId='first',quantity=3,dropKey='batch:first'},
-                {kind='MATERIAL',templateId='second',quantity=2,dropKey='batch:second'}}}end
-            _GrowthItemCatalogLogic.ItemName=function(_,_,id)
-                if id=='second'then error('injected catalog read failure')end return 'first' end
+                {kind='EQUIPMENT',templateId='second',quantity=2,dropKey='batch:second'}}}end
+            -- Material names now resolve on the client. Fail the actual equipment read
+            -- after the first item has been added to the detached reward batch.
+            _EquipmentCatalogLogic={Get=function(_,id)
+                assert(id=='second');error('injected catalog read failure')end}
         ''')
         before = self.snapshot()
         self.lua.execute('''
@@ -163,6 +165,15 @@ class CarriedBagQueryPurityRegression(unittest.TestCase):
             assert(not result.ok and result.code=='PENDING_REWARD_STORAGE_FAILED')
         ''')
         self.assertEqual(before, self.snapshot())
+        self.lua.execute('''
+            _EquipmentCatalogLogic.Get=function()return {name='second'}end
+            local result=bag:MaterializePendingRewards({manual={carriedItemRuleVersion='manual-carried-items-v1'}},party,'batch')
+            assert(result.ok and result.added==5)
+            assert(party.pendingSkillStoneRewards==0 and party.pendingEquipmentRewardRolls==0)
+            assert(party.recoveredItems.appliedDropKeys['old-drop'])
+            assert(party.recoveredItems.appliedDropKeys['batch:first'] and party.recoveredItems.appliedDropKeys['batch:second'])
+            assert(bag:MaterializePendingRewards({manual={carriedItemRuleVersion='manual-carried-items-v1'}},party,'batch').added==0)
+        ''')
 
     def prepare_shared_drop(self):
         self.lua.execute('''

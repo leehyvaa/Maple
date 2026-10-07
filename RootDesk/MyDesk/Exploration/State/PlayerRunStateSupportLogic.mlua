@@ -170,10 +170,37 @@ script PlayerRunStateSupportLogic extends Logic
 		if run.pendingBattle.battleId ~= battleId then
 			return runStateHandle:Failure("BATTLE_REPLAY_ID_MISMATCH", data.version)
 		end
+		local waitingManual = run.manual
+		local waitingParty = waitingManual ~= nil and waitingManual.parties ~= nil
+			and waitingManual.parties[waitingManual.playerPartyId] or nil
+		if waitingParty ~= nil and waitingParty.bossEngaged == true
+			and (waitingManual.rules or {}).bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			-- Closing an error screen cannot acknowledge an unfinished authoritative boss transition.
+			return runStateHandle:Failure("BATTLE_REPLAY_PENDING", data.version)
+		end
 		run.lastAcknowledgedBattleId = battleId
 		run.pendingBattle = nil
+		-- Shared combat ends on the server clock, outside the command finalizer. Refresh its
+		-- committed location and terminal state before the ACK returns control to the map.
+		local manual = run.manual
+		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		local applied = { stopReason = manual ~= nil and (manual.stopReason or "NONE") or "NONE" }
+		if party ~= nil then
+			run.currentNodeId = party.nodeId
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(manual, party.nodeId)
+			manual.currentNodeType = node ~= nil and node.nodeType or "UNKNOWN"
+			if data.state == "ACTIVE_WAITING_INPUT"
+				and _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(party, manual) then
+				applied.stopReason = "SETTLEMENT"
+				manual.stopReason = "SETTLEMENT"
+				self:SupportFinalizeManualCommandSettlement(data, applied,
+					_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+				log("DE-BOSS REPLAY_ACK_SETTLEMENT run=" .. tostring(run.runId)
+					.. " partyState=" .. tostring(party.state))
+			end
+		end
 		return self:SupportBuildManualCommandResult(data, runStateHandle,
-			{ stopReason = run.manual ~= nil and (run.manual.stopReason or "NONE") or "NONE" }, nil,
+			applied, nil,
 			"ACK_BATTLE_REPLAY", clientActionId)
 	end
 
@@ -740,6 +767,11 @@ script PlayerRunStateSupportLogic extends Logic
 					local configured = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
 					if configured ~= nil and configured > 0 then stepSeconds = configured / 1000 end
 				end
+				local committed = encounter.state ~= "ENGAGED" or playerParty.bossEngaged ~= true
+				local liveCues = {}
+				for _, cue in ipairs(encounter.runtime.cues or {}) do
+					if cue.type ~= "END" or committed then table.insert(liveCues, _AsyncSnapshotLogic:CopyValue(cue)) end
+				end
 				local liveReplay = {
 					simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
 					streamMode = "LIVE",
@@ -748,8 +780,8 @@ script PlayerRunStateSupportLogic extends Logic
 					combatId = encounter.combatSerial or 0,
 					roundSerial = encounter.combatSerial or 0,
 					stepSeconds = stepSeconds,
-					cues = _AsyncSnapshotLogic:CopyValue(encounter.runtime.cues or {}),
-					terminal = (encounter.runtime.terminal == true or encounter.state == "DEFEATED" or encounter.state == "SETTLED"),
+					cues = liveCues,
+					terminal = committed,
 					bossInstanceId = encounter.bossInstanceId or "",
 					bossHp = encounter.hp or 0,
 					bossMaxHp = encounter.maxHp or 0,

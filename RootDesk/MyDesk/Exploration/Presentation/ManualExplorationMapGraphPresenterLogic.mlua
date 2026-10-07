@@ -781,17 +781,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		view.SetActiveActivity( activity)
 		view.SetActivityActorsEnabled(true, "GATHER_CONTINUE")
 		self:SupportApplyPartyActivityAppearances(sessionKey, "GATHER_CONTINUE")
-		local mapWindow = view.GetMapWindow()
-		if isvalid(mapWindow) then
-			mapWindow.Enable = false
-		end
-		view.GetActivityRoot().Enable = true
-		view.GetMiniGamePopup().Enable = false
-		view.GetTrapNotice().Enable = false
-		view.ConfigureGatheringSite(activity)
-		view.GetActivityLog().Text = (activity.siteKind == "SEALED_CHEST" or activity.siteKind == "TREASURE_CHEST")
-			and _PresentationCopyCatalogLogic:Text("ui.manual.114")
-			or _PresentationCopyCatalogLogic:Text("ui.manual.115")
+		_ManualExplorationActivityPresenterLogic:ApplyGatheringContinuation(activity, {
+			mapWindow = view.GetMapWindow(), activityRoot = view.GetActivityRoot(),
+			miniGamePopup = view.GetMiniGamePopup(), trapNotice = view.GetTrapNotice(),
+			titleText = view.GetActivityTitle(), logText = view.GetActivityLog(), ore1 = view.GetOre1(),
+			ore2 = view.GetOre2(), ore3 = view.GetOre3(), sealedChest = view.GetSealedChest() })
 		view.SetActivityTimerId( _TimerService:SetTimerOnce(function()
 			view.SetActivityTimerId( 0)
 			if not view.GetSessionActive() or not view.GetScreenRoot().Enable or view.GetActiveActivity() ~= activity then
@@ -822,7 +816,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			_LiveAutoExplorationHandoffLogic:Resume(sessionKey)
 			return
 		end
-		if (view.GetRun().pendingBattleId or "") ~= "" then
+		local recovering = view.IsSharedBossRecoveryActive ~= nil and view.IsSharedBossRecoveryActive()
+		if (view.GetRun().pendingBattleId or "") ~= "" and not recovering then
 			view.GetScreenRoot().Enable = true
 			view.SendCommand("ACK_BATTLE_REPLAY", view.GetRun().pendingBattleId)
 			return
@@ -851,6 +846,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			mapWindow.Enable = true
 		end
 		view.GetScreenRoot().Enable = true
+		if recovering then
+			-- Recovery controls cannot depend on rebuilding the content projection that just failed.
+			view.RenderSharedBossRecovery()
+			return
+		end
 		view.Render()
 		view.PresentPendingActivityIfNeeded()
 		local party = view.GetPlayerParty()

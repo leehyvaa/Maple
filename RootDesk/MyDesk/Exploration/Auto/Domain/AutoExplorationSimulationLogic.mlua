@@ -185,7 +185,8 @@ script AutoExplorationSimulationLogic extends Logic
 			currentStop = "NONE"
 		end
 		if currentStop == "SQUAD_ENCOUNTER" then
-			if _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
+			if (run.liveAuto == true and party.partyId == run.playerPartyId)
+				or _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
 				currentStop = "NONE"
 			else
 				currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
@@ -195,7 +196,8 @@ script AutoExplorationSimulationLogic extends Logic
 			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 			if other ~= nil then
 				_ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NONE")
-				if _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
+				if (run.liveAuto == true and party.partyId == run.playerPartyId)
+					or _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
 					currentStop = "NONE"
 				else
 					currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
@@ -218,12 +220,15 @@ script AutoExplorationSimulationLogic extends Logic
 				summary.rivalBattleCount = (summary.rivalBattleCount or 0) + 1
 				currentStop = rivalResult.stopReason or "NONE"
 			else
-				currentStop = "NONE"
+				return "RIVAL_PLUNDER_PARTY_MISSING"
 			end
 		end
 		if currentStop == "MINIGAME" then
-			currentStop = _AutoExplorationCombatLogic:ResolveAutoMiniGame(run, party, summary)
+			currentStop = _AutoExplorationCombatLogic:ResolveAutoMiniGameWithPresentation(run, party, summary, presentation)
 			summary.nodeResolutionCount += 1
+			if currentStop == "REPLAY" then
+				currentStop = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party, dungeonId, summary)
+			end
 		elseif currentStop == "OBSTACLE_FAILED" then
 			summary.obstacleRetryCount = (summary.obstacleRetryCount or 0) + 1
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_OBSTACLE_RETRY",
@@ -233,10 +238,15 @@ script AutoExplorationSimulationLogic extends Logic
 		elseif currentStop == "EVENT_PRESENTATION" then
 			local eventChoice = party.pendingActivity ~= nil and party.pendingActivity.triggerAvailable == true
 				and "ACTIVATE_TRIGGER" or "AUTO"
-			local eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, party, eventChoice)
+			local eventResult = nil
+			if run.liveAuto == true and party.partyId == run.playerPartyId then
+				eventResult = _ManualExplorationCommandDomainLogic:ApplyAutomaticActivityCommand(
+					run, party.partyId, "EVENT_CHOICE", eventChoice)
+			else eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, party, eventChoice) end
 			if not eventResult.ok then
 				return "EVENT_FAILED"
 			end
+			if presentation ~= nil then presentation.rewardSummaryCandidate = eventResult.rewardSummaryCandidate end
 			summary.eventCount += 1
 			summary.nodeResolutionCount += 1
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EVENT", party.nodeId,
@@ -277,11 +287,13 @@ script AutoExplorationSimulationLogic extends Logic
 			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, party)
 			if not carried.ok then return "AUTO_CARGO_" .. carried.code .. "_FAILED" end
 		end
-		if party.state == "ACTIVE" and currentStop == "NONE" then
+		if party.state == "ACTIVE" and currentStop == "NONE"
+			and (party.pendingEncounter == nil or party.pendingEncounter.kind ~= "SQUAD") then
 			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
 				_ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NONE")
-				if _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
+				if (run.liveAuto == true and party.partyId == run.playerPartyId)
+					or _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
 					currentStop = "NONE"
 				else
 					currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
@@ -479,6 +491,8 @@ script AutoExplorationSimulationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SimulateFrozenSnapshotStep(table run, table summary, string directive, string dungeonId)
 		-- Advances one acting party through auto decision, command application, and stop resolution.
+		local continuation = self:ResumeLivePlayerActivity(run, summary, directive, dungeonId)
+		if continuation ~= nil then return continuation end
 		local stepStartedAt = _UtilLogic.ElapsedSeconds
 		local party = _ManualExplorationSimulationDomainLogic:SelectNextActingParty(run,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
@@ -513,8 +527,22 @@ script AutoExplorationSimulationLogic extends Logic
 			if resolvedEncounter == "SQUAD_ENCOUNTER" then
 				return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run, shouldContinue = false }
 			end
+			if self:IsAutoSimulationHardFailure(resolvedEncounter) then
+				return { ok = false, code = resolvedEncounter, run = run, shouldContinue = false }
+			end
+			local continued = self:ResolveAutoStop(run, run.parties[partyId], resolvedEncounter,
+				partyDirective, dungeonId, summary)
+			if self:IsAutoSimulationHardFailure(continued) then
+				return { ok = false, code = continued, run = run, shouldContinue = false }
+			end
 			return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
-				"AUTO_PENDING_ENCOUNTER", tostring(resolvedEncounter))
+				"AUTO_PENDING_ENCOUNTER", tostring(continued))
+		end
+		-- Rival battle settlement clears the prompt but can retain its destination defer.
+		-- Resume that arrival instead of entering the generic deferred-function WAIT branch forever.
+		if party.deferredNodeFunction == true and party.deferredNodeReason == "SQUAD_ENCOUNTER"
+			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId) then
+			party.deferredNodeReason = "ARRIVAL_WINDOW"
 		end
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
 			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId)
@@ -646,6 +674,29 @@ script AutoExplorationSimulationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResumeLivePlayerActivity(table run, table summary, string directive, string dungeonId)
+		-- Complete a watched encounter or interrupted trap/site input without a fresh scheduler action turn.
+		if run.liveAuto ~= true then return nil end
+		local party = run.parties[run.playerPartyId]
+		local activity = party ~= nil and party.pendingActivity or nil
+		if party == nil or party.state ~= "ACTIVE" or party.pendingNodeBattle ~= nil then return nil end
+		local isEncounter = party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
+		local kind = activity ~= nil and activity.kind or "NONE"
+		if not isEncounter and kind ~= "EVENT" and kind ~= "FARMING" and kind ~= "TREASURE_CHEST" then return nil end
+		local before = self:BuildSchedulerProgressSignature(run, party)
+		local stop = kind == "EVENT" and "EVENT_PRESENTATION" or "MINIGAME"
+		if isEncounter then
+			stop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
+			if stop == "SQUAD_ENCOUNTER" then stop = "AUTO_ENCOUNTER_RESOLVE_FAILED" end
+			party = run.parties[run.playerPartyId]
+		end
+		stop = self:ResolveAutoStop(run, party, stop,
+			directive, dungeonId, summary)
+		if self:IsAutoSimulationHardFailure(stop) then return { ok = false, code = stop, shouldContinue = false } end
+		return self:BuildAutoStepProgressResult(run, party.partyId, before, "AUTO_ACTIVITY_CONTINUE", stop)
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildSchedulerProgressSignature(table run, table party)
 		-- Serializes only the scheduler authority the acting party must advance. Comparing an explicit
 		-- closed field list keeps the watchdog deterministic; it never reads wall clock or table order.
@@ -713,12 +764,22 @@ script AutoExplorationSimulationLogic extends Logic
 		if string.find(stop, "_FAILED", 1, true) ~= nil then
 			return true
 		end
-		-- ResolveNodeBattle / combat hard failures that do not use the _FAILED suffix.
-		return stop == "HIDDEN_BOSS_MISSING" or stop == "MEMBER_HP_INVALID"
+		-- Validation/runtime failures use several typed suffixes; none may be published as progress.
+		if string.sub(stop, 1, 8) == "FAILURE:" or stop == "RECOVERY_REQUIRED" then return true end
+		if string.sub(stop, 1, 10) == "MEMBER_HP_" or string.sub(stop, 1, 14) == "RIVAL_PLUNDER_" then return true end
+		for _, suffix in ipairs({ "_INVALID", "_MISSING", "_UNAVAILABLE", "_MISMATCH" }) do
+			if string.sub(stop, -string.len(suffix)) == suffix then return true end
+		end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildFrozenSimulationResult(table run, table summary, string directive, table normalized)
+		-- Watching data is RAM-only: terminal drafts retain exactly the previous persisted presentation shape.
+		if run.liveNodePresentation ~= nil then
+			run.liveNodePresentation.gatheringPhases = nil
+			run.liveNodePresentation.rewardSummaryCandidate = nil
+		end
 		local carried = _ManualProgressionCargoSupportLogic:MaterializeAllAutomaticRewards(run)
 		if not carried.ok then
 			return { ok = false, code = "AUTO_CARGO_" .. tostring(carried.code) .. "_FAILED", run = run }
@@ -962,7 +1023,8 @@ script AutoExplorationSimulationLogic extends Logic
 		local index = (session.acknowledgedBattles or 0) + 1
 		local row = (session.run.autoBattleReplays or {})[index]
 		if row == nil then return nil end
-		return { battleId = tostring(session.jobId or "") .. ":" .. tostring(index), replay = row.replay }
+		return { battleId = tostring(session.jobId or "") .. ":" .. tostring(index),
+			nodeId = row.nodeId or "", replay = row.replay }
 	end
 
 	@ExecSpace("ServerOnly")

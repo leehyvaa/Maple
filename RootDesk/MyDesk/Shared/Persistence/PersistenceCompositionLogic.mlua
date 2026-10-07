@@ -37,7 +37,10 @@ script PersistenceCompositionLogic extends Logic
 		end)
 		_PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function(owner)
 			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-			return { present = save ~= nil, closing = save ~= nil and save.Closing == true,
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			-- Read the existing authority at call time; never maintain a second readiness flag.
+			return { requestReady = manager ~= nil and manager.RequestReady == true,
+				present = save ~= nil, closing = save ~= nil and save.Closing == true,
 				writeInProgress = save ~= nil and save.WriteInProgress == true,
 				bufferExploration = save ~= nil and save.BufferExplorationEnabled == true }
 		end)

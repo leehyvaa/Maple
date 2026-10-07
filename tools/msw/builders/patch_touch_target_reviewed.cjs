@@ -18,7 +18,8 @@
 // - Changes that created new overlaps with sibling text/controls.
 
 const path = require("path");
-const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { touchAreaSize, effectiveRectSize } = require("../audit_ui_qa.cjs");
 
 const TRANSFORM = "MOD.Core.UITransformComponent";
 
@@ -79,8 +80,15 @@ function applyGeometry(builder, target, width, height, x, y) {
   }
   const w = width == null ? t.RectSize.x : width;
   const h = height == null ? t.RectSize.y : height;
-  // Never shrink an authored control.
-  const size = { x: Math.max(t.RectSize.x, w), y: Math.max(t.RectSize.y, h) };
+  // This pass owns minimum input size, not a later producer's visual layout.
+  // Count both the control and a validated transparent child in physical pixels.
+  const hit = touchAreaSize(builder, { path: target });
+  const input = effectiveRectSize(builder, { path: target });
+  if (hit) for (let axis = 0; axis < 2; axis++) input[axis] = Math.max(input[axis], hit[axis]);
+  const size = {
+    x: input[0] >= 88 ? t.RectSize.x : Math.max(t.RectSize.x, w),
+    y: input[1] >= 88 ? t.RectSize.y : Math.max(t.RectSize.y, h),
+  };
   const pos = { x: x == null ? t.anchoredPosition.x : x, y: y == null ? t.anchoredPosition.y : y };
   const px = t.Pivot.x, py = t.Pivot.y;
   builder.patchComponent(target, TRANSFORM, {

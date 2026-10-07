@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mlua_test_harness import ROOT, create_harness
 
 
-def run():
+def create_fixture_harness():
+    """Load the real combat graph with explicit native ports for focused diagnostics."""
     h = create_harness()
     tables = {}
     for file in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('*.csv'):
@@ -53,6 +54,11 @@ def run():
     # The generic harness installs a minimal RUID port. This fixture needs real avatar data too.
     h.classes.pop('PresentationAssetCatalogLogic', None)
     h.load_class('PresentationAssetCatalogLogic').IsServer = lambda _: True
+    return h
+
+
+def run():
+    h = create_fixture_harness()
     h.lua.execute('''
         log=function(message) print(message) end
         log_error=function(message) error(message) end

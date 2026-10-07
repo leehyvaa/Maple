@@ -36,6 +36,18 @@ for (const name of names) {
 }
 check(permissions.map.get("SUPPORT")?.size === 0, "SUPPORT_WILDCARD");
 
+// Server capability wiring includes policy completion -> targeted Client RPC.
+// This responsibility belongs only to the startup root; it grants no reverse edge.
+check([...roles.map].filter(([, role]) => role === "SERVER_COMPOSITION").map(([name]) => name).join(",")
+  === "ServerApplicationCompositionLogic", "SERVER_COMPOSITION_OWNER");
+const serverCapabilities = permissions.map.get("SERVER_COMPOSITION");
+check(serverCapabilities instanceof Set && [...serverCapabilities].sort().join("|")
+  === ["UTIL", "CATALOG", "APPLICATION", "BRIDGE", "POLICY", "PRESENTATION"].sort().join("|"),
+  "SERVER_COMPOSITION_CAPABILITIES");
+for (const [name, dependencies] of graph) {
+  check(!dependencies.has("ServerApplicationCompositionLogic"), `SERVER_COMPOSITION_BACK_REFERENCE:${name}`);
+}
+
 let payloadOwners = 0;
 for (const [name, entry] of scripts) {
   if (roles.map.get(name) === "FIXTURE") continue;

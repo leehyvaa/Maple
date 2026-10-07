@@ -84,5 +84,63 @@ class LeagueSettlementTransition(unittest.TestCase):
         ''')
 
 
+class LeaguePlayoffBoard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.h = MEMBERSHIP.create_harness()
+        cls.lua = cls.h.lua
+        for name in ('LeagueScheduleDomainLogic', 'LeagueSeasonDomainLogic', 'LeagueMatchDomainLogic',
+                     'LeaguePromotionDomainLogic', 'LeagueSettlementProjectionSupportLogic'):
+            cls.h.load_class(name)
+
+    def setUp(self):
+        fixture = MEMBERSHIP.LeagueRoundMembership()
+        fixture.lua = self.lua
+        fixture.setUp()
+        self.lua.execute('''
+            _LeagueCatalogLogic.GetTier=function() return {playoffPromoteSlots=1} end
+            season=makeSeason('PLAYOFF','1,2','')
+            season.playoff.rounds={{groupA='1,2'},{groupA='1,2'},{groupA='1,2'}}
+            season.playoff.currentRound=3
+            season.teams[1].teamId='Z';season.teams[2].teamId='A'
+            season.playoff.scores={['1']=110,['2']=120}
+            season.finalStandings={{teamIndex=1,rank=3},{teamIndex=2,rank=4}}
+            pending={phase='PLAYOFF',seasonIndex=8,tierId='BRONZE',roundIndex=2,
+                playerEntries={{teamIndex=1,score=10},{teamIndex=2,score=20}}}
+        ''')
+
+    def test_later_round_ties_keep_authoritative_prior_rank(self):
+        self.lua.execute('''
+            local board=_LeagueSettlementProjectionSupportLogic:BuildPlayoffBoard(pending,season,{})
+            assert(board.available and board.playedMatches==2)
+            assert(board.rows[1].teamId=='A' and board.rows[1].beforeRank==1,
+                'later-round tie used regular seed instead of the previous playoff rank')
+            assert(board.rows[2].teamId=='Z' and board.rows[2].beforeRank==2)
+        ''')
+
+    def test_intro_and_first_round_keep_regular_seed_order(self):
+        self.lua.execute('''
+            pending.phase='REGULAR';pending.postSettlementPhase='PLAYOFF'
+            season.playoff.currentRound=1;season.playoff.scores={}
+            local intro=_LeagueSettlementProjectionSupportLogic:BuildPlayoffBoard(pending,season,{})
+            assert(intro.rows[1].teamId=='Z' and intro.rows[1].beforeRank==1)
+            pending.phase='PLAYOFF';pending.roundIndex=1
+            season.playoff.currentRound=2;season.playoff.scores={['1']=10,['2']=20}
+            local first=_LeagueSettlementProjectionSupportLogic:BuildPlayoffBoard(pending,season,{})
+            assert(first.rows[1].teamId=='A' and first.rows[1].beforeRank==2)
+        ''')
+
+    def test_invalid_cursor_returns_unavailable_board_without_throwing_or_rewriting(self):
+        self.lua.execute('''
+            season.playoff.currentRound='broken'
+            local before=_HttpService:JSONEncode(season)
+            local ok,board=pcall(function() return
+                _LeagueSettlementProjectionSupportLogic:BuildPlayoffBoard(pending,season,{}) end)
+            assert(ok,'invalid cursor crashed settlement projection')
+            assert(not board.available and #board.rows==0)
+            assert(_HttpService:JSONEncode(season)==before)
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

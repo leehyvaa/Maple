@@ -98,6 +98,23 @@ class RivalBattleHpRegression(unittest.TestCase):
                 self.assertTrue(result.ok, self.h.plain(result))
                 self.assertEqual([run.parties.P02.memberHpBp[x['characterId']] for x in self.rivals], list(expected))
 
+    def test_live_defeat_replay_retains_battle_node_before_outcome_relocation(self):
+        run = self.run_fixture()
+        run.liveAuto = True
+        battle_node = run.parties.P01.nodeId
+        run.pendingRivalBattle.resolution = self.h.table(dict(battle=self.replay('MONSTER', (4300, 6200, 3100))))
+        self.h.lua.execute('''
+            _AutoExplorationEncounterLogic.SupportApplyAutoRivalBattleOutcome=function(_,r,p)
+                p.nodeId='PUSHBACK';return {ok=true,stopReason='NONE'}
+            end
+        ''')
+        result = self.h.call('AutoExplorationEncounterLogic', 'SupportResolveAutoRivalReplay',
+                             run, run.parties.P01, run.parties.P02)
+        self.assertTrue(result.ok, self.h.plain(result))
+        self.assertEqual(run.parties.P01.nodeId, 'PUSHBACK')
+        self.assertEqual(run.autoBattleReplays[1].nodeId, battle_node)
+        self.assertEqual(run.autoBattleReplays[1].replay.winner, 'MONSTER')
+
     def test_malformed_rival_hp_rejects_both_transactions_without_partial_writes(self):
         for mode in ('MANUAL', 'AUTO'):
             for invalid in ('UNKNOWN', 'MISSING', 'DUPLICATE', 'OUT_OF_RANGE', 'TYPE'):

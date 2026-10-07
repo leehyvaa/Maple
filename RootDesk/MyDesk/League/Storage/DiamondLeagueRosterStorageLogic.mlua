@@ -35,8 +35,15 @@ script DiamondLeagueRosterStorageLogic extends Logic
 			if #keys > 0 then
 				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(self.StorageName)
 				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+				local storageObservation = nil
+				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+					"SNAPSHOT_QUERY", "BatchGetAndWait", nil, #keys, "", 1) end)
 				local result = _SharedStorageBatchLogic:ReadGlobal(self.StorageName, keys)
 				local code, pages = result.code, result.pages
+				pcall(function()
+					_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
+					_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+				end)
 				if code ~= 0 or pages == nil then return { ok = false, code = "DIAMOND_QUERY_" .. tostring(code), snapshots = {} } end
 				local read = _MasterDataValueLogic:ReadStoragePages(pages)
 				if not read.ok then return { ok = false, code = "DIAMOND_PAGE_" .. tostring(read.code), snapshots = {} } end

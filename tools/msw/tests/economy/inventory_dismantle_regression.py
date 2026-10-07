@@ -76,6 +76,11 @@ class InventoryDismantleRegression(unittest.TestCase):
                 saveAttempts = saveAttempts + 1
                 attemptedKeys = copy(keys)
                 if saveFails then return false end
+                -- Use the real aggregate boundary; individual writers cannot
+                -- decide eviction before the owner's complete pins are known.
+                for _, key in ipairs(keys) do
+                    if key == "Resources" then assert(resources:PrepareForPersistence({}, {}).ok) end
+                end
                 local pending = {}
                 for _, key in ipairs(keys) do
                     local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
@@ -223,12 +228,12 @@ class InventoryDismantleRegression(unittest.TestCase):
                         assert(resources:AddGoldOnce("other-economy-" .. tostring(index), 1).ok)
                     end
                     expectedGold = expectedGold + resourceHistoryMax
+                    assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                     for _, key in ipairs({"equipment-dismantle-reward:dismantle-one:gold",
                             "equipment-dismantle-reward:dismantle-one:wallet"}) do
                         assert(resources:GetData().appliedOps[key] == nil, "real writer did not evict receipt " .. key)
                     end
                     assert(inventory:GetData().dismantleReceipts["dismantle-one"] ~= nil)
-                    assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                     if reloadBeforeReplay then reloadSaved() end
                     local beforeInventory, beforeResources = inventory.PayloadJson, resources.PayloadJson
                     local result = dismantle()

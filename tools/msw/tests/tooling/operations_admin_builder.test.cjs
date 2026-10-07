@@ -35,13 +35,18 @@ test("operator workspace keeps one active page and is idempotent", t => {
   assert.equal(builder.find("ScreenRoot/SafeArea/Window/Content").jsonString.enable, false);
   assert.ok(builder.find("ScreenRoot/SafeArea/Window/PageHost/GridPage/Row1/Code"));
   const window = "ScreenRoot/SafeArea/Window";
-  assert.ok(builder.find(window + "/PageHost/GridPage/Row5/Code"));
+  assert.equal(builder.getComponent(window + "/PageHost", "MOD.Core.UITransformComponent").RectSize.y, 880);
+  assert.equal(builder.getComponent(window + "/PageHost/GridPage", "MOD.Core.UITransformComponent").RectSize.y, 880);
+  // The released UI stores one template; authored EnsureGridRows creates the five rows before wiring.
+  assert.ok(builder.find(window + "/PageHost/GridPage/RowTemplate/Code"));
+  assert.equal(builder.find(window + "/PageHost/GridPage/RowTemplate").jsonString.enable, false);
   assert.equal(builder.find(window + "/ConfirmPopup/ConfirmButton").id, "adf788f2-8662-41a3-a5b1-71eb6de25ec0");
   assert.equal(builder.find(window + "/ConfirmPopup/CancelButton").id, "6efda2ff-a097-498e-b5e1-dedb66332ba9");
   assert.ok(builder.find(window + "/Content/Editor/TemplatePicker"));
   assert.equal(builder.find(window + "/WarehouseHeader").jsonString.enable, false);
-  const row5 = builder.getComponent(window + "/PageHost/GridPage/Row5", "MOD.Core.UITransformComponent");
-  assert.ok(row5.anchoredPosition.y - row5.RectSize.y / 2 > -245, "last row collides with pagination");
+  const template = builder.getComponent(window + "/PageHost/GridPage/RowTemplate", "MOD.Core.UITransformComponent");
+  const next = builder.getComponent(window + "/PageHost/GridPage/NextPage", "MOD.Core.UITransformComponent");
+  assert.ok(72 - 4 * 96 - template.RectSize.y / 2 > next.anchoredPosition.y + next.RectSize.y / 2, "runtime last row collides with pagination");
   const input = builder.getComponent(window + "/Content/Editor/KeyInput", "MOD.Core.SpriteGUIRendererComponent");
   assert.equal(input.ImageRUID.DataId, "f58fab7d5f6f405ea7616f322b3043aa");
   assert.equal(builder.find("ScreenRoot/SafeArea/Window/PageHost/GridPage/Row1").jsonString.enable !== false, true);
@@ -69,11 +74,12 @@ test("workspace event bindings resolve to real clickable controls", () => {
     ...Array.from({ length: 5 }, (_, i) => `PageHost/GridPage/Row${i + 1}`),
     "Content/Editor/TemplatePicker", "PageHost/ActionPage/TemplatePicker");
   for (const name of controls) {
-    const target = "ScreenRoot/SafeArea/Window/" + name;
+    const target = "ScreenRoot/SafeArea/Window/" + name.replace(/\/Row\d+$/, "/RowTemplate");
     assert.ok(builder.find(target), `missing wired control: ${name}`);
     assert.ok(builder.hasComponent(target, "MOD.Core.ButtonComponent"), name);
     assert.equal(builder.getComponent(target, "MOD.Core.SpriteGUIRendererComponent").RaycastTarget, true, name);
   }
+  assert.ok(script.indexOf('EnsureGridRows(self.VisibleRows)') < script.indexOf('self:Wire(action, action)'), 'runtime rows must exist before button wiring');
 });
 
 test("export and filter controls fit their panels without overlapping", () => {

@@ -456,9 +456,10 @@ script AutoExplorationUILogic extends Logic
 				end
 			end
 		end
+		if self._T.autoRecoveryPaused == true then return end
 		for operation, owner in pairs(self._T.autoRequests or {}) do
 			owner.elapsed += math.max(0, delta)
-			if operation == "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds and self._T.autoRecovery == nil then self:Refresh() return end
+			if operation == "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds and self._T.autoRecovery == nil then self:RequestAutomaticRecovery() return end
 			if operation ~= "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds then
 				self._T.autoRequests[operation] = nil
 				self._T.autoRecovery = owner
@@ -467,13 +468,13 @@ script AutoExplorationUILogic extends Logic
 				if _IllustratedLoadingLogic.Mode == "AUTO" and _IllustratedLoadingLogic.Ticket == owner.ticket then
 					_IllustratedLoadingLogic:Cancel("REQUEST_TIMEOUT")
 				end
-				self:Refresh()
+				self:RequestAutomaticRecovery()
 				return
 			end
 		end
 		if self._T.autoRecovery ~= nil then
 			self._T.autoRecoveryElapsed = (self._T.autoRecoveryElapsed or 0) + math.max(0, delta)
-			if self._T.autoRecoveryElapsed >= self._T.requestTimeoutSeconds then self:Refresh() end
+			if self._T.autoRecoveryElapsed >= self._T.requestTimeoutSeconds then self:RequestAutomaticRecovery() end
 		end
 	end
 
@@ -712,8 +713,25 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RequestAutomaticRecovery()
+		-- Keep uncertain mutation guards, but stop replacing read IDs forever after repeated timeouts.
+		self._T.autoRecoveryBudget = self._T.autoRecoveryBudget or {}
+		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.autoRecoveryBudget) then
+			self._T.autoRecoveryPaused = true
+			self.DirectiveText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
+			self.WaitingText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
+			return
+		end
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Refresh()
 		-- Updates client presentation state for refresh.
+		if self._T.autoRecoveryPaused == true then
+			self._T.autoRecoveryPaused = false
+			self._T.autoRecoveryBudget = {}
+		end
 		self.AutoStateReady = false
 		self.DispatchButton.Enable = false
 		local bridge = self:GetBridge()
@@ -932,9 +950,10 @@ script AutoExplorationUILogic extends Logic
 				-- The flow finishes on whichever stage confirmed the ACK; a regular round ends on the standings stage.
 				local screen = _UIScreenStateLogic.CurrentScreen
 				if screen ~= "LEAGUE_MATCH_SETTLEMENT" and screen ~= "LEAGUE_STANDINGS_TRANSITION" then return end
-				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = handoff.job }))
-				self.ReturnHomeAfterAutoAck = true
-				self:ReturnToSquad()
+				-- Continue after the asynchronous route has reset and bound the automatic settlement view.
+				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({
+					job = handoff.job, returnHomeAfterAutoAck = true, continueAfterLeagueAck = true }))
+
 			end, "")
 			if not started then self.SettlementHandoffInFlight = false self._T.autoHandoff = nil end
 			return
@@ -1040,6 +1059,9 @@ script AutoExplorationUILogic extends Logic
 				-- Keep the completed job here until ReturnToSquad receives a successful ACK.
 				-- Growth starts after that ACK, so its return cannot bypass slot release.
 			end
+			if payload.continueAfterLeagueAck == true and self.ReturnHomeAfterAutoAck then
+				self:ReturnToSquad()
+			end
 		end
 	end
 
@@ -1117,6 +1139,8 @@ script AutoExplorationUILogic extends Logic
 			if not self.ScreenRoot.Enable or jobSquadId ~= self.SelectedSquadId then
 				return
 			end
+			self._T.autoRecoveryBudget = {}
+			self._T.autoRecoveryPaused = false
 			self.AutoStateReady = true
 			log("DE-AUTO STATE_LOADED squad=" .. tostring(jobSquadId)
 				.. " state=" .. tostring(payload.job.state))
@@ -1241,6 +1265,8 @@ script AutoExplorationUILogic extends Logic
 		self._T.autoRequests = {}
 		self._T.autoRecovery = nil
 		self._T.autoRecoveryElapsed = 0
+		self._T.autoRecoveryBudget = {}
+		self._T.autoRecoveryPaused = false
 		self.StartRequestInFlight = false
 		self.AutoAckInFlight = false
 		self.SettlementHandoffInFlight = false

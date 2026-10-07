@@ -112,13 +112,20 @@ class RivalDefeatRecoveryRegression(unittest.TestCase):
     def test_pending_rival_after_defeat_observes_shelter_without_recursive_choice(self):
         self.h.lua.execute("""
         local r,p=recoveryRun()
-        p.pendingEncounter={kind='SQUAD',otherPartyId='P'}
+        p.pendingEncounter={kind='SQUAD',otherPartyId='P',retreatAvailable=true}
         local situation=_AutoExplorationDecisionLogic:BuildEncounterSituation(r,p)
         assert(situation.schemaVersion==1 and situation.retreatNeighborAvailable==true)
         local decision=_AutoExplorationDecisionLogic:GetForcedSurvivalTarget(r,p)
         assert(decision.forced==false and decision.recoveryChoice~=nil)
         assert(decision.recoveryChoice.command=='ENCOUNTER_CHOICE')
         assert(decision.recoveryChoice.encounterAction=='RETREAT')
+        -- Shelter availability cannot override the actual pending choice gate.
+        for _,available in ipairs({false, 'missing'}) do
+            if available==false then p.pendingEncounter.retreatAvailable=false
+            else p.pendingEncounter.retreatAvailable=nil end
+            local blocked=_AutoExplorationDecisionLogic:GetForcedSurvivalTarget(r,p)
+            assert(blocked.recoveryChoice==nil or blocked.recoveryChoice.encounterAction~='RETREAT')
+        end
         """)
 
 

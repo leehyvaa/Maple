@@ -17,7 +17,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { auditFiles, effectiveRectSize, touchAreaSize, siblingRect, isDismissBackdrop } = require("../../audit_ui_qa.cjs");
-const { UIBuilder } = require("../../builders/lib/project_ui_builder.cjs");
+const { UIBuilder } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { HIT_AREAS, apply } = require("../../builders/patch_touch_hit_area.cjs");
 
 const ROOT = path.join(__dirname, "..", "..", "..", "..");
@@ -119,7 +119,8 @@ function exclusiveOperatorLayouts(mine, other) {
   if (!mine.startsWith(prefix) || !other.startsWith(prefix)) return false;
   const a = mine.slice(prefix.length).split("/")[0], c = other.slice(prefix.length).split("/")[0];
   const legacy = ["Content", "OpsCanvas", "LargeScreenSurface", "Intro", "Tutorial", "Invasion", "QuickTitle", "PrimaryAction"];
-  const hidden = a === "PageHost" && legacy.includes(c) ? c : c === "PageHost" && legacy.includes(a) ? a : "";
+  const current = ['PageHost','CategoryBar'];
+  const hidden = current.includes(a) && legacy.includes(c) ? c : current.includes(c) && legacy.includes(a) ? a : "";
   if (hidden === "") return false;
   const workspace = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua"), "utf8");
   const owner = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Operator/UI/OperationsAdminUILogic.mlua"), "utf8");

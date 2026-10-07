@@ -24,6 +24,7 @@ function applyMaintenanceSkillIcons(b) {
     b.patchComponent(a+'/SelectedSkill', T, {Text:''});
   }
   require('./lib/monster_info_tooltip_layout.cjs').authorInfoTooltip(b,tip);
+  require('./patch_shared_skill_tooltips.cjs').applyMaintenanceTooltipTheme(b,tip);
   b.upsertComponent(tip,'MOD.Core.CanvasGroupComponent',{Enable:true,GroupAlpha:1,Interactable:false,BlocksRaycasts:false});
   b.patchComponent(slot+'/Icon',S,{PreserveSprite:0,LocalPosition:{x:0,y:0},LocalScale:{x:1,y:1}});
   b.patch(slot+'/Inset',{display_order:1}); b.patch(slot+'/Icon',{display_order:2});

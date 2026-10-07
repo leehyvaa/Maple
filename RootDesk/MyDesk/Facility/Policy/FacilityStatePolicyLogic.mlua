@@ -36,11 +36,22 @@ script FacilityStatePolicyLogic extends Logic
 		end
 		for id, job in pairs(state.jobs or {}) do
 			if id ~= "schemaVersion" then
-				if type(job) ~= "table" then return "LIFECYCLE_STATE_INVALID" end
+				local recordCode = headerCode(job)
+				if recordCode ~= "OK" then return recordCode end
 				for _, key in ipairs({ "costSnapshot", "refundSnapshot", "instantCostSnapshot" }) do
 					local code = headerCode(job[key])
 					if code ~= "OK" then return code end
 				end
+			end
+		end
+		-- Owned instructor rights and jobs can omit legacy row headers; a declared
+		-- unknown version must never enter normalization, command handling, or save.
+		for id, instructor in pairs(state.instructors or {}) do
+			if id ~= "schemaVersion" then
+				local recordCode = headerCode(instructor)
+				if recordCode ~= "OK" then return recordCode end
+				local candidatesCode = headerCode(instructor.tendencyCandidates)
+				if candidatesCode ~= "OK" then return candidatesCode end
 			end
 		end
 		local isCount = function(value, exactInteger)

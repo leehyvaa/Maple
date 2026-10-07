@@ -6,7 +6,16 @@ script ServerApplicationCompositionLogic extends Logic
 		-- Wire server lifecycle/request adapters; no lower class references this root.
 		self:InstallOperatorCommandLogicPorts()
 		self:InstallPlayerBootstrapLogicPorts()
+		self:InstallPaidRandomPolicyPorts()
 		log("DE-ARCH SERVER_APPLICATION_PORTS_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallPaidRandomPolicyPorts()
+		-- Bind policy completion at server startup; the final RPC argument targets only the policy's user.
+		_PaidRandomPolicyLogic:RegisterChangedPort({ changed = function(userId)
+			_CommerceShopPresentationLogic:NotifyPolicyChanged(userId)
+		end })
 	end
 
 	@ExecSpace("ServerOnly")

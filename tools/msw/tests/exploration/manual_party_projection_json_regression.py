@@ -20,6 +20,7 @@ class ManualPartyProjectionJsonRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class("MasterDataValueLogic", only={"CopyJsonSafe"})
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", only={"ProjectClientPlayerParty"})
+        self.h.load_class("ExplorationJournalDomainLogic", only={"ProjectFootprints", "ProjectOwnFootprints"})
         self.lua = self.h.lua
         http = self.lua.globals()._HttpService
         original_encode = http.JSONEncode
@@ -38,7 +39,6 @@ class ManualPartyProjectionJsonRegression(unittest.TestCase):
 
         http.JSONEncode = native_encode
         self.lua.execute("""
-            _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
             _ExplorationRuleCatalogLogic = { GetInteger = function() return 1 end }
             _ExplorationPartyHpDomainLogic = { BuildOrderedMemberHpSummary = function()
                 return { ok = true, averageMemberHpPercent = 100, members = { { characterId = "A", hpPercent = 100 } } }

@@ -63,7 +63,13 @@ script RewardAcquireOverlayLogic extends Logic
 	method boolean ShowDelayed(table entries, string sourceKey, number delaySeconds)
 		-- Lets a caller finish its own in-place reveal before the overlay takes the screen.
 		if self.Queue == nil then self.Queue = {} end
-		local cards = _RewardAcquireCardPresenterLogic:BuildCards(entries)
+		local built, cards = pcall(function()
+			return _RewardAcquireCardPresenterLogic:BuildCards(entries)
+		end)
+		if not built or type(cards) ~= "table" then
+			log_warning("DE-REWARD-FX BUILD_FAILED source=" .. tostring(sourceKey))
+			return false
+		end
 		if #cards == 0 then
 			log("DE-REWARD-FX SKIPPED_EMPTY source=" .. tostring(sourceKey))
 			return false
@@ -96,7 +102,7 @@ script RewardAcquireOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
+	method void AdvancePresentation(number delta)
 		-- Opens the next queued overlay once screen transitions settle, then advances the timeline.
 		if self.Active == nil then
 			local nextItem = (self.Queue or {})[1]
@@ -119,6 +125,28 @@ script RewardAcquireOverlayLogic extends Logic
 		end
 		active.t += step
 		_RewardAcquireCardPresenterLogic:ApplyFrame(self.View, active, active.t)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Presentation errors release the overlay without changing granted rewards or other queued displays.
+		local advanced = pcall(function() self:AdvancePresentation(delta) end)
+		if not advanced then self:AbortPresentation("FRAME") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnDimClicked()
+		-- A failed skip or close cannot leave the dim layer covering every game screen.
+		local clicked = pcall(function() self:ApplyDimClick() end)
+		if not clicked then self:AbortPresentation("INPUT") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AbortPresentation(string phase)
+		-- Detaches display ownership before best-effort cleanup; no reward operation is retried.
+		self.Active = nil
+		local cleaned = pcall(function() self:ReleasePresentation() end)
+		log_warning("DE-REWARD-FX ABORTED phase=" .. phase .. " cleaned=" .. tostring(cleaned))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -151,7 +179,7 @@ script RewardAcquireOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnDimClicked()
+	method void ApplyDimClick()
 		-- First tap during the entrance jumps to the settled frame; a later tap closes.
 		local active = self.Active
 		if active == nil or active.closing then return end
@@ -182,7 +210,10 @@ script RewardAcquireOverlayLogic extends Logic
 		-- Returns active display ownership before stopping its bound effects and destroying cards; keeps the queue.
 		self.Active = nil
 		local view = self.View
-		if view == nil then return end
+		if view == nil then
+			if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+			return
+		end
 		if isvalid(view.screenRoot) then view.screenRoot.Enable = false end
 		if isvalid(view.particle) and isvalid(view.particle.UIBasicParticleComponent) then
 			view.particle.UIBasicParticleComponent:Stop()

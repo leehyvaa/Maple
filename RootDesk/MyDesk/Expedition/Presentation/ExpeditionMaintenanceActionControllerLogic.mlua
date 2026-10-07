@@ -389,6 +389,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string PromotionResourceLabel(string key)
+		-- Uses client copy and the growth snapshot; unknown resources retain their ID without server-only catalog calls.
 		if key == "gold" then return _PresentationCopyCatalogLogic:Text("ui.maintenance.159") end
 		if key == "promotion_seal" then return _PresentationCopyCatalogLogic:Text("ui.report.006") end
 		if key == "ascension_core" then return _PresentationCopyCatalogLogic:Text("ui.report.007") end
@@ -398,9 +399,6 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		if catalog ~= nil and catalog.items ~= nil and catalog.items[key] ~= nil then
 			return _GrowthItemCatalogLogic:ItemName(catalog, key)
-		end
-		if _InventoryOperationCatalogLogic:ContainsStackable(key) then
-			return _InventoryOperationCatalogLogic:GetStackableDisplayName(key)
 		end
 		return key
 	end

@@ -106,8 +106,12 @@ script UITransitionLogic extends Logic
 			_TimerService:ClearTimer(self.TimerId)
 		end
 		self.TimerId = 0
-		if isvalid(self.LocalMotionRoot) then _UIMotionLogic:Cancel(self.LocalMotionRoot) end
+		local motionRoot = self.LocalMotionRoot
 		self.LocalMotionRoot = nil
+		if isvalid(motionRoot) then
+			local ok = pcall(function() _UIMotionLogic:Cancel(motionRoot) end)
+			if not ok then log_warning("DE-UI TRANSITION_MOTION_CLEANUP_FAILED") end
+		end
 		self:ReleaseCrossFade(preserveOwnerAlpha)
 		self.State = "IDLE"
 		_UITransitionStatusLogic:SetBusy("STANDARD", false)
@@ -121,18 +125,24 @@ script UITransitionLogic extends Logic
 		-- Captures opacity and input once; both screens are driven by the same transition clock.
 		-- The resting scale is recorded on the first swap write (after any gate-time layout pass).
 		if not isvalid(root) or root.CanvasGroupComponent == nil then return nil end
-		_UIPresentationMotionLogic:Cancel(root)
+		local cancelled = pcall(function() _UIPresentationMotionLogic:Cancel(root) end)
+		if not cancelled then log_warning("DE-UI TRANSITION_PREPARED_MOTION_CANCEL_FAILED") end
 		local canvas = root.CanvasGroupComponent
 		local startAlpha = canvas.GroupAlpha
 		local alpha = startAlpha
+		local interactable = canvas.Interactable
 		local key = tostring(root.Id)
 		if self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] ~= nil then
 			-- Recover the resting opacity without changing the live opacity of an interrupted fade.
 			alpha = self.RestingFadeAlphas[key]
 			self.RestingFadeAlphas[key] = nil
+		elseif not cancelled then
+			-- Match immediate-owner recovery when a failed SCREEN_ENTER cancellation leaves alpha zero.
+			alpha = 1
 		end
+		if not cancelled then interactable = true end
 		local captured = { root = root, alpha = alpha, startAlpha = startAlpha,
-			interactable = canvas.Interactable }
+			interactable = interactable }
 		canvas.Interactable = false
 		return captured
 	end
@@ -184,6 +194,17 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestPopup(string action, string payloadJson)
+		-- Preparation can fail before the clock exists; always release that generation's input ownership.
+		local ok, failure = pcall(function() self:PreparePopup(action, payloadJson) end)
+		if not ok then
+			log_error("DE-UI TRANSITION_PREPARATION_FAILED action=" .. tostring(action)
+				.. " errorType=" .. type(failure))
+			self:Recover("PREPARATION_ERROR")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreparePopup(string action, string payloadJson)
 		-- Prepares the next screen while retaining the old one, then plays the sequential swap.
 		if self.State ~= "IDLE" and self.PendingAction == action
 			and self.PendingPayloadJson == (payloadJson or "") then
@@ -267,7 +288,14 @@ script UITransitionLogic extends Logic
 		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action)
 		-- A screen still loading its read (dispatch refresh, admin authorization) holds the fade via its gate port.
 		local gate = (self.Ports or {})["fadeGate." .. _UIScreenStateLogic.CurrentScreen]
-		fade.waitGate = gate ~= nil and gate.begin() == true and gate or nil
+		-- Retain the gate before invoking it so a failed begin cannot reveal an unknown authorization state.
+		fade.waitGate = gate
+		fade.gateStarted = false
+		if gate ~= nil and gate.begin() == true then
+			fade.gateStarted = true
+		else
+			fade.waitGate = nil
+		end
 		fade.gateElapsed = 0
 		if fade.waitGate ~= nil then log("DE-UI FADE_GATE_HOLD screen=" .. _UIScreenStateLogic.CurrentScreen) end
 		-- Sequential swap: the old screen recedes first, the new one settles in once it has started leaving.
@@ -387,9 +415,15 @@ script UITransitionLogic extends Logic
 		if immediateReward or immediateHelp or immediateReturn then
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
-			self:DispatchRoute(action, payloadJson)
-			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+			local ok, failure = pcall(function()
+				self:DispatchRoute(action, payloadJson)
+				_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+			end)
 			_UIScreenStateLogic.ImmediatePresentation = false
+			if not ok then
+				log_error("DE-UI IMMEDIATE_PRESENTATION_FAILED action=" .. tostring(action)
+					.. " errorType=" .. type(failure))
+			end
 			self:FinishImmediate(action)
 			return
 		end
@@ -413,7 +447,8 @@ script UITransitionLogic extends Logic
 		local owner = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 		if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
-			_UIPresentationMotionLogic:Cancel(owner)
+			local cancelled = pcall(function() _UIPresentationMotionLogic:Cancel(owner) end)
+			if not cancelled then log_warning("DE-UI IMMEDIATE_MOTION_CANCEL_FAILED") end
 			local key = tostring(owner.Id)
 			local alpha = self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] or nil
 			owner.CanvasGroupComponent.GroupAlpha = alpha or 1
@@ -439,6 +474,18 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Tick()
+		-- A failing presentation port must not strand a repeating clock with both screens input-locked.
+		local generation = self.Generation
+		local ok, failure = pcall(function() self:TickFrame() end)
+		if not ok and generation == self.Generation and self.State ~= "IDLE" then
+			log_error("DE-UI TRANSITION_TICK_FAILED action=" .. tostring(self.PendingAction)
+				.. " errorType=" .. type(failure))
+			self:Recover("TICK_ERROR")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickFrame()
 		-- Advances the sole crossfade clock and bounded route recovery.
 		if self.State == "IDLE" then return end
 		local now = _UtilLogic.ElapsedSeconds
@@ -490,8 +537,7 @@ script UITransitionLogic extends Logic
 			if self.State == "IDLE" or self.CrossFade ~= fade then return end
 		end
 		self:ReleaseOverlay(false)
-		local observeRoute = (self.Ports or {}).routeObserved
-		if observeRoute ~= nil then observeRoute(action, "TRANSITION_DONE", "", elapsed) end
+		self:ObserveTransition(action, "TRANSITION_DONE", "", elapsed)
 		_UIScreenStateLogic:LogOwnershipInvariant(_UIScreenStateLogic.CurrentLayer,
 			_UIScreenStateLogic.CurrentScreen, _UIScreenStateLogic.CurrentLayer == "MODAL"
 				and (_UIScreenStateLogic.ProductHomeUnderlay and 2 or 1) or 0)
@@ -503,17 +549,28 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Recover(string reason)
 		-- Restores a usable route and clears blocked transition state after a bounded failure.
-		local observeRecover = (self.Ports or {}).routeObserved
-		if observeRecover ~= nil then observeRecover(self.PendingAction, "RECOVER", reason, self.TotalElapsed) end
+		self:ObserveTransition(self.PendingAction, "RECOVER", reason, self.TotalElapsed)
 		local fade = self.CrossFade
 		local gate = fade ~= nil and fade.waitGate or nil
 		local timeoutAction = gate ~= nil and gate.timeoutAction or nil
+		local gatePending = false
+		local gateReadable = true
+		if gate ~= nil then
+			local ok, pending = pcall(function() return gate.pending() end)
+			gateReadable = ok and fade.gateStarted ~= false
+			gatePending = not gateReadable or pending == true
+			if not gateReadable then
+				-- Unknown authorization is never evidence that privileged content may be shown.
+				timeoutAction = type(timeoutAction) == "string" and timeoutAction or "OPEN_PRODUCT_HOME"
+				log_warning("DE-UI FADE_GATE_FAILED action=" .. tostring(self.PendingAction))
+			end
+		end
 		local recoveredGate = false
-		if gate ~= nil and gate.pending() == true and gate.recover ~= nil then
+		if gatePending and gateReadable and gate.recover ~= nil then
 			-- A registered screen may show its neutral loading shell while its authorization request continues.
 			recoveredGate = pcall(function() gate.recover() end)
 		end
-		if not recoveredGate and gate ~= nil and gate.pending() == true and type(timeoutAction) == "string" and self:HasRoute(timeoutAction) then
+		if not recoveredGate and gatePending and type(timeoutAction) == "string" and self:HasRoute(timeoutAction) then
 			-- A privileged screen must never be revealed by ordinary loading-state recovery.
 			log_warning("DE-UI AUTH_GATE_RECOVER reason=" .. reason .. " action=" .. timeoutAction)
 			self:Request(timeoutAction, "")
@@ -532,6 +589,15 @@ script UITransitionLogic extends Logic
 		if not laidOut then log_error("DE-UI TRANSITION_RECOVERY_LAYOUT_FAILED") end
 		log_warning("DE-UI TRANSITION_RECOVER reason=" .. reason)
 		self:Finish()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveTransition(string action, string phase, string reason, number elapsed)
+		-- Diagnostics observe progress but never own input release or route recovery.
+		local observe = (self.Ports or {}).routeObserved
+		if observe == nil then return end
+		local ok = pcall(function() observe(action, phase, reason, elapsed) end)
+		if not ok then log_warning("DE-UI TRANSITION_OBSERVER_FAILED phase=" .. tostring(phase)) end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -44,6 +44,8 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             },
         )
         cls.harness.load_class("PlayerLeagueComponent")
+        cls.harness.load_class("SharedBossCombatPolicyLogic")
+        cls.harness.load_class("LeagueSeasonRewardDomainLogic", {"HasOutbox"})
         cls.harness.load_class("LeagueRewardChestDomainLogic",
                                {"FailLoad", "EnsureLoaded", "GetSlotCount", "Roll", "HasUnopenedChest"})
         cls.lua.execute("productionChestRoll = _LeagueRewardChestDomainLogic.Roll")

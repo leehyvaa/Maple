@@ -18,6 +18,8 @@ def read_rows(name):
 
 
 def bind_tables(harness, tables):
+    tables.setdefault("PromotionProgressionData", read_rows("PromotionProgressionData"))
+    tables.setdefault("DataSetManifestData", read_rows("DataSetManifestData"))
     def get_table(_, name):
         source = tables.get(name)
         if source is None:
@@ -27,7 +29,7 @@ def bind_tables(harness, tables):
             "GetCell": lambda _, index, key, source=source: source[index - 1].get(key, ""),
         })
     harness.lua.globals()._DataService = harness.lua.table_from({"GetTable": get_table})
-    harness.lua.globals()._MasterDataValueLogic = harness.lua.table_from({"CopyValue": lambda _, value: value})
+    harness.load_class("MasterDataValueLogic")
 
 
 class Acceptance(unittest.TestCase):
@@ -146,7 +148,7 @@ class Acceptance(unittest.TestCase):
         })
         h.load_class("SkillCompatibilityCatalogLogic")
         h.load_class("UniqueSkillEvolutionCatalogLogic")
-        h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills"})
+        h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills", "IsSupportedLevelVersion"})
         h.load_class("CharacterDataComponent", only={"MigrateToCurrent", "CreateWorkingCopy", "RestorePayload"})
         h.lua.execute("""
             _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, Get=function() return nil end}
@@ -219,6 +221,7 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(row["generationEnabled"], "true")
         self.assertEqual(set(families), set(BEHAVIORS))
         self.assertTrue(all(stages == set(range(1, 6)) for stages in families.values()))
+        h.load_class("UniqueSkillEffectPolicyLogic", only={"BehaviorKey"})
         h.load_class("UniqueSkillEvolutionRuntimeDomainLogic", only={"BehaviorKey"})
         identity = h.lua.eval("""function()
             local owned={family="fixturevitality", behaviorKey="vitality", stageSkillId="unique_v2_fixturevitality_s1"}

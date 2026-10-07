@@ -2,6 +2,12 @@
 script AutoExplorationEncounterLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void RegisterEncounterCommandPort(table ports)
+		-- Composition supplies the same command boundary used by manual encounter choices.
+		self._T.EncounterCommandPorts = ports
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ReplaceTableContents(table target, table source)
 		-- Commits one validated deep-copy transaction while preserving the root table identity.
 		local keys = {}
@@ -61,19 +67,16 @@ script AutoExplorationEncounterLogic extends Logic
 		local other = run.parties[pending.otherPartyId]
 		if other ~= nil and other.nodeId ~= party.nodeId then
 			-- The scheduler may already have resolved the reciprocal encounter and moved the rival.
-			-- Consume only this stale decision; resume the deferred arrival on the next auto step.
+			-- Consume the stale decision and resume the preserved player arrival through the manual boundary.
 			party.pendingEncounter = { kind = "NONE" }
-			if party.deferredNodeFunction == true and party.deferredNodeReason == "SQUAD_ENCOUNTER" then
-				party.deferredNodeReason = "ARRIVAL_WINDOW"
-			end
 			log("DE-AUTO STALE_ENCOUNTER_CLEARED party=" .. tostring(party.partyId)
 				.. " other=" .. tostring(other.partyId) .. " node=" .. tostring(party.nodeId)
 				.. " otherNode=" .. tostring(other.nodeId))
-			return "NONE"
+			return self:ResumeStaleEncounterArrival(run, party)
 		end
 		if other == nil or other.state ~= "ACTIVE" then
 			party.pendingEncounter = { kind = "NONE" }
-			return "NONE"
+			return self:ResumeStaleEncounterArrival(run, party)
 		end
 		local detail = self:ChooseEncounterActionDetail(run, party, other, directive)
 		local action = detail.action
@@ -83,7 +86,14 @@ script AutoExplorationEncounterLogic extends Logic
 				run, party, other, run.autoDirective or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective())
 		end
 		run.cooperationResponseContext = cooperationContext
-		local resolvedStop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, action)
+		local resolvedStop = nil
+		if run.liveAuto == true and party.partyId == run.playerPartyId then
+			local ports = self._T.EncounterCommandPorts
+			if ports == nil or ports.apply == nil then return "AUTO_ENCOUNTER_COMMAND_PORT_FAILED" end
+			local resolved = ports.apply(run, party.partyId, "ENCOUNTER_CHOICE", action)
+			if not resolved.ok then return "AUTO_ENCOUNTER_COMMAND_FAILED" end
+			resolvedStop = resolved.stopReason
+		else resolvedStop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, action) end
 		run.cooperationResponseContext = nil
 		if resolvedStop ~= "RIVAL_REPLAY" or run.pendingRivalBattle == nil then
 			summary.encounterCount += 1
@@ -100,6 +110,17 @@ script AutoExplorationEncounterLogic extends Logic
 		_AutoExplorationTraceLogic:AppendAutoEncounterTrace(run,
 			run.parties[party.partyId], run.parties[other.partyId], detail, rivalResult.stopReason)
 		return rivalResult.stopReason
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResumeStaleEncounterArrival(table run, table party)
+		-- Match manual post-encounter arrival when the opponent moved, finished, or disappeared.
+		if party.deferredNodeFunction ~= true or party.deferredNodeReason ~= "SQUAD_ENCOUNTER" then return "NONE" end
+		if party.partyId == run.playerPartyId then
+			return _ManualExplorationEncounterDomainLogic:SupportResolvePostEncounterArrival(run, party, "NODE_DEFERRED")
+		end
+		party.deferredNodeReason = "ARRIVAL_WINDOW"
+		return "NONE"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -238,6 +259,7 @@ script AutoExplorationEncounterLogic extends Logic
 		local plunder = self:SupportApplyAutoRivalPlunder(
 			transaction, txParty, txRival, txPending, battle)
 		if not plunder.ok then return plunder end
+		local battleNodeId = txParty.nodeId
 		local outcome = self:SupportApplyAutoRivalBattleOutcome(transaction, txParty, txRival,
 			battle.winner == "PARTY", plunder.battleKey, plunder.summary)
 		if not outcome.ok then return outcome end
@@ -248,7 +270,7 @@ script AutoExplorationEncounterLogic extends Logic
 			replay.presentationKind = "RIVAL"
 			transaction.autoBattleReplays = transaction.autoBattleReplays or {}
 			table.insert(transaction.autoBattleReplays, { turn = transaction.turn,
-				partyId = transaction.playerPartyId, nodeId = txParty.nodeId, encounterKind = "RIVAL", replay = replay })
+				partyId = transaction.playerPartyId, nodeId = battleNodeId, encounterKind = "RIVAL", replay = replay })
 		end
 		local plunderReason = "ticks=" .. tostring(battle.endTick)
 			.. ";plunderSupply=" .. tostring(plunder.summary.supplyAmount or 0)

@@ -582,10 +582,13 @@ do
     support:SupportIndexAppliedOperation(data,'recent',true,nil)
     data.energySpendAmounts.old=1; data.energyRefunds.old='refunded'
     support:SupportIndexAppliedOperation(data,'newest',true,nil)
+    -- Persistence preparation supplies the owner's complete pin set; this unit has no run/job pins.
+    support:SupportNormalizeAppliedLedger(data,{})
     check(data.appliedOps.old==nil and data.appliedOps.recent==true and data.appliedOps.newest==true, 'receipt limit evicts oldest and retains retry guard for newest operation')
     check(data.energySpendAmounts.old==nil and data.energyRefunds.old==nil, 'receipt eviction removes auxiliary rows')
     support:SupportIndexAppliedOperation(data,'refund:pinned',{marketAckPending=true},nil)
     support:SupportIndexAppliedOperation(data,'fourth',true,nil)
+    support:SupportNormalizeAppliedLedger(data,{})
     check(data.appliedOps['refund:pinned']~=nil and data.appliedOps.newest and data.appliedOps.fourth, 'unacknowledged market refunds remain pinned while latest ordinary receipts rotate')
     data.appliedOpOrder={'__ORDER_SENTINEL__','newest','newest','refund:pinned','fourth'}
     check(support:SupportNormalizeAppliedLedger(data,nil).changed and #data.appliedOpOrder==4, 'ledger normalization removes duplicate order entries')

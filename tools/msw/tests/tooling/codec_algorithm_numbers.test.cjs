@@ -38,6 +38,10 @@ test("codec identities exclude only exact Base64 and Adler formulas while budget
     assert.ok(!row.tuningNumbers.some(x => x.line === line && x.value === value));
   }
   for (const value of ["1048576", "280000", "210000", "512"]) {
-    assert.ok(row.tuningNumbers.some(x => x.value === value), `unexempted budget ${value}`);
+    // Current exact J4 registrations retain these reviewed encoding limits.
+    // They must never inherit the broader mathematical-identity classification.
+    assert.ok(row.registeredExceptionNumbers.some(x => x.value === value && x.judgement === "J4"),
+      `explicitly reviewed encoding budget ${value}`);
+    assert.ok(!row.algorithmNumbers.some(x => x.value === value), `budget is not an identity ${value}`);
   }
 });

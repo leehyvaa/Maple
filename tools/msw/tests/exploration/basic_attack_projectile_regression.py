@@ -13,7 +13,7 @@ class BasicProjectileRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
-            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight', 'ResetMonsterPose'})
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight', 'ResetMonsterPose', 'ReleaseImpactEffect'})
         self.lua = self.h.lua
         import csv
         assets_path = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv'
@@ -141,7 +141,7 @@ class BasicMotionReleaseRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
             'RequestMotion', 'RequestMotionWithCadence', 'PlayManaSkill', 'ApplyMotionPlaybackRate', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
-            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose'})
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose', 'ReleaseImpactEffect'})
         self.lua = self.h.lua
         import csv
         assets_path = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv'

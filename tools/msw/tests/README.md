@@ -1,5 +1,39 @@
 # MSW 회귀 테스트
 
+`ui/league_chest_close_regression.py`·`ui/league_result_flow_regression.py`·`league/league_ack_persistence_regression.py`는 실제 리그 선택/RPC/ACK/UoW/저장 경계를 실행한다. 표시 실패·동일 선택/ID 제한 재전송·중복/늦은 완료·구형 schema1 재로드/영수증 보존과 명시 거절/불확실 차단을 검사한다. `ui/reward_acquire_recovery_regression.py`는 공통 획득 연출 오류의 가림 해제/다음 큐와 승급 이름 폴백을 검사한다. `ui/manual_settlement_route_regression.py`는 요청 ID 전달·진입 이벤트 누락·대기 상한·본부 복구·늦은 응답·완료 예외도 검사한다. 합성 원문과 UI/네이티브 저장/전송 포트이며 출시 사본·Maker·운영 DB/재접속 검증을 대신하지 않는다.
+
+`exploration/shared_boss_liveness_regression.py`는 실제 시계/서버 프레임/요청/복구 UI 메서드에 영구 오류를 주입해 제한 재시도와 큰 catch-up 중단, 원본 보존, 같은 전투 재시도·단일 지급, 기존 확인 포기의 완료·저장 실패 원복, 잘못된 소유권/version/battle ID·조기 ACK 거부를 검사한다. LIVE 청크/준비 무진행 3초 경계, pause·비LIVE 제외, 긴 무연출 전투의 1초 진행 신호/DB 요청 0회, 중복·역행·다른 전투 신호의 무응답 은폐 방지, 준비 미완료 감시, 콘텐츠 projection 없이 지도 복구 버튼 접근, 늦은/잘못된 END와 초기 재생 오류도 검사한다. UoW/실제 저장·전송·위젯·주변 전투는 명시적 대역이며 Maker 렌더나 운영 크레딧/DB 검증을 뜻하지 않는다. 포기 시 Run 내부 결과 처리는 기존 정책이며 오류만으로 자동 포기하지 않는다.
+
+`ui/transition_presentation_regression.py`는 정상·중복/이전 세대·감소 모션·권한 대기/타임아웃에 더해 준비 전 예외·게이트 시작/조회 예외·진단/모션 취소 실패·즉시 경로 오류가 화면 입력 잠금을 남기지 않고 권한 미확인 화면을 공개하지 않는지 검사한다. `storage/bootstrap_load_retry_regression.py`는 실제 로드 조정자의 저장소 준비/hydrate/성공 후처리 예외와 종료 시 불필요한 재검증을 검사하며, 기존 주소 이관·코덱·보상/영수증 원문 보존·실패 후 새 로드·요청/저장 차단 회귀도 유지한다. 네이티브 타이머/화면/저장/퇴장은 명시적인 호스트 포트이며 Maker·실제 출시 데이터·재접속 검증을 대신하지 않는다.
+
+`ui/combat_impact_pool_regression.py`는 실제 mLua의 보드 이펙트 대여·반환·동시 재생·유휴 32개 상한·변형 복원·일시정지·지연 완료·전투 교체·캐스트 토큰·완료 작업 정리를 검사한다. `exploration/monster_skill_v2_effect_regression.py`는 장판 상태 행·cue 수·이탈·재진입·해제·만료를 함께 확인한다. 네이티브 애니메이션/생성은 명시 포트이며 Maker 화면·실제 FPS 검증을 대체하지 않는다.
+
+`league/league_phase_progress_regression.py`·`league/league_round_membership_regression.py`는 구형 schema 1의 참가자 인덱스/플레이어 헤더 누락을 읽기만 복원하고, 손상된 명단·진행한 경기의 누락/비정수 점수·누적 오버플로가 원문·미수령 보상·영수증을 바꾸지 않는지 검사한다. `league/league_settlement_transition_regression.py`는 승격 전이 실패의 저장 보존과 플레이오프 시작 시드·이후 동점 순위·잘못된 커서의 안전한 결과 투영을 검사한다. `league/league_performance_score_regression.py`·`exploration/dungeon_result_report_boss_fact_regression.py`·`league/champions_replay_review_regression.py`는 공통 보스 정책의 확정 참가자별 점수, 전리품 자격과 처치 참여 구분, 미확정 처치 제외·구형 결과 유지 및 원본/리플레이 격리를 확인한다. 합성 JSON과 명시된 주변 업무 포트를 사용하는 호스트 회귀이며 실제 출시 저장본·Maker·운영 DB 검증은 아니다.
+
+`exploration/shared_boss_transition_boundary_regression.py`는 제품 `ExecuteTransition`과 네 wrapper를 그대로 실행한다. 구조 비교 probe의 fixture/주변 업무 포트만 재사용하고 실험용 guard는 설치하지 않는다. 8종 부분 실패의 원상·참조 보존/재시도/단일 결정·END, 오류 코드·구형 종료 호출, 별칭/순환 그래프, 기존 JSON 보상·영수증, 실제 서버 프레임/시계 경로에서 100회 실패 재시도의 EPHEMERAL 헤더·dirty·DB 호출 보존을 검사한다. JSON 입력은 호스트 fixture이며 실제 출시 저장 사본을 뜻하지 않는다.
+
+같은 회귀는 마지막 참가자 이탈·권리 포기의 중첩 실패, 탈진과 구형 turn/현재 tick 폐쇄의 실패 반환, 실제 권위 시계에서 두 번째 폐쇄 퇴장 실패의 전체 원복·재시도를 검사한다. 권리 포기/강제퇴장 포트와 전투 구성은 명시적인 대역이며 실제 Maker 화면·운영 DB의 증거와 구분한다.
+
+`exploration/shared_boss_return_regression.py`는 공유 전투 ACK의 후퇴 위치·강제퇴각 정산·중복/다른 전투 격리, 다른 소대 교전과 로컬 입력 분리, 배회 재교전 HP/기여도 보존, 처치 상태 유지, 결정 지급 실패의 객체 참조 복구·단일 재지급, 업무 확정 전 로스터/END/커서 보류, 화면 이탈 후 세션 RAM 리플레이 복구·토벌 요약, 다른 소대의 다음 라운드와 이전 END 격리를 실제 mLua 메서드로 검사한다. 화면·전투 구성·저장·스칼라 주변 업무는 명시적인 호스트 포트이며 Maker·운영 DB 검증을 대신하지 않는다.
+
+공유 보스 구조의 대안 비교는 `tools/msw/probes/shared_boss_architecture_comparison.py`를 사용한다. 제품을 수정하지 않고 고정한 본문에서 현재·단순 분리·공통 경계·분리+경계를 실행한다. `--freeze <프로젝트 밖 새 폴더>`로 입력을 보관한 뒤 `--root <고정본>/baseline`에 `--suites`, `--experiments`, `--normal`, `--benchmark`를 각각 사용한다. 결과·해시·반복 로그는 프로젝트 밖에 보관한다. 이 도구는 설계 검증용이며 기본 출시 감사나 Maker 검증에 성공한 것으로 집계하지 않는다. 판단 범위는 Architecture_Guide의 「공유 보스 전이 경계 설계 검증」을 따른다.
+
+공통 경계 도입 후 현재 제품 소스는 기본 `baseline` 실행만 지원한다. `--suites` 또는 `--normal`은 제품 본문을 실행하며, 과거 후보 비교/실패 실험/벤치마크는 반드시 도입 전 고정 소스를 지정한다. 이미 도입한 소스에 실험용 경계를 중첩하지 않는다.
+
+`exploration/carried_bag_query_purity_regression.py`는 가방 조회·비상 선택·정산이 같은 정규화된 사본을 읽고 원본/기존 영수증을 변경하지 않는지, 명시 mutator와 공유 drop 지급이 저장 성공 경계를 지키는지 검사한다. 카탈로그·복사는 호스트 포트이며 Maker·운영 DB 검증과 구분한다. 실행 결과는 해당 탐험 리뷰 담당자의 근거를 따른다. 카탈로그 등록 자체를 통과로 집계하지 않는다.
+
+`ui/reward_icon_lifetime_regression.py`는 보상 icon/row driver의 교체·숨김/삭제·예약 실패·재진입과 retained drop 정리를 검사한다. `ui/shared_overlay_lifetime_regression.py`는 공용 overlay·widget·tooltip·counter의 연결 기록/curve/후속 단계 소유권, 종료·즉시 정착·formatter 재진입을 검사한다. `ui/recycle_scroll_geometry_regression.py`는 행/정렬·양 스크롤 축의 부분 행·소수 길이와 재활용 왕복, 잘못된 크기에서 기존 셀 보존, 렌더러 재진입의 cell-set 소유권을 검사한다. 모두 실제 작성 mLua 실행부를 사용하며 native timer/spawn/vector/tween/이벤트/상속 경계는 명시적인 호스트 포트다. Maker 빌드·화면·성능·라이브 DB 검증을 대신하지 않는다.
+
+`lifecycle/facility_state_schema_regression.py`는 실제 시설 상태 정책·PendingJob·PersistenceDomainRegistry의 로드/저장 검증으로 미지원 생애주기/개별 작업·교관·성향 후보 버전과 손상된 교관 레코드·잘못된 기존 카운터의 원문 보존·인코딩 차단, 기존 표식 없음/0~5의 보충·왕복·재실행, 작업·미수령 보상·영수증·시장 outbox 보존을 검사한다. `GetValidationCode`는 저장된 포인트·은퇴 횟수·작업 순번의 잘못된 값을 반올림하거나 0으로 바꾸지 않으며, 없는 선택적 필드만 보충한다. 네이티브 코덱·저장·카탈로그는 명시된 호스트 포트이며 운영 DB·Maker·실제 재접속 검증과 구분한다.
+
+`lifecycle/character_level_version_regression.py`는 실제 대원 이관·검증·레벨 변환 메서드로 기존 표식 없음/0/1의 연속 레벨 변환과 JSON 저장·재로드·재실행, 현재 표식2 무변경, 미래·잘못된 표식의 원문·미결 보상·영수증 보존을 검사한다. `economy/equipment_optimization_regression.py`의 완료 재전송 사례는 장비에 남은 대상·요청 기록으로 이후 대원 잠금/은퇴/부재에서도 무변경 성공하고 다른 요청·빈 기록은 거절함을 검사한다. 순수 호스트 사본·명시 포트 검증이며 실제 운영 사본·Maker/네이티브 저장·재접속을 검증하지 않는다.
+
+병행 저장 리뷰의 `storage/bootstrap_stored_empty_regression.py`, `storage/uow_receipt_conflict_regression.py`, `storage/misfiled_gold_migration_regression.py`도 core 목록에 등록했다. 실행 결과와 미검증 범위는 각 저장 리뷰 담당자의 근거를 따른다. 등록 자체를 실행 통과로 집계하지 않는다.
+
+저장·경제 구조 리뷰의 `storage/resource_schema_migration_regression.py`, `storage/financial_ledger_unknown_state_regression.py`, `storage/operational_empty_state_regression.py`, `storage/resource_once_receipt_state_regression.py`, `storage/shared_storage_batch_scope_regression.py`, `economy/ledger_payload_credit_plan_regression.py`를 core에 등록했다. 실제 mLua로 구형 자원 필드·영수증·별칭 지급 계획·미지원 상태·부분 변경 방지·운영 revision 대기와 global/user 주소 선택을 검사한다. JSON 저장 후 재로드와 실패 원문 보존은 호스트 사본으로 확인하며, 네이티브 저장·시계·handle 부재는 명시 포트다. Maker·라이브 DB·실제 접속이나 기능 진입 검증을 대신하지 않는다.
+
+`lifecycle/clinic_start_transaction_regression.py`는 실제 시설 시작·생애주기 보충·UoW 메서드로 지정 슬롯 점유/미개방 거절과 로드 준비 실패 시 구형 V4 작업·미수령 작업·영수증 원본 보존, 빈 슬롯 등록·기존 시작 영수증 재전송을 검사한다. `lifecycle/growth_reward_receipt_conflict_regression.py`는 실제 성장 애플리케이션·캐릭터 기록·인벤토리 단건 지급·UoW 메서드로 인벤토리에만 남은 옛 지급 영수증이 다른 미결 선택/거절을 보상 없이 완료하지 못하게 하고, 정상 지급·완료 재전송·저장 실패 후 복구/재시도를 검사한다. 네이티브 JSON·저장·카탈로그와 성장 후보 생성은 명시된 합성 포트이며 실제 운영 DB·Maker·재접속 검증과 구분한다.
+
 `ui/league_selection_render_regression.py`는 일반 던전 편성과 같은 공용 카드 표시기를 사용하는 리그 선택/해제, 인원 제한·잠김·재활용 셀 연결, 선택 시 그리드 재등록/아바타 재적용 방지와 에너지 충전 아이콘의 숫자·여섯 언어 비용 안내를 검사한다. 네이티브 UI는 합성 포트이며 실제 렌더링 실측과 구분한다.
 
 `storage/operator_presence_regression.py`는 실제 접속 조회 로직과 운영 화면 메서드로 MSW 인스턴스 페이지 순회·전체 응답/누락·조회/전송 실패·권한 회수·퇴장·중복/지연 응답, 현재 다섯 행의 30초 갱신과 DB 재스캔 방지를 검사한다. 네이티브 인스턴스·유저·전송은 합성 포트이며 게시 환경의 다중 서버 실측을 대신하지 않는다.
@@ -17,6 +51,8 @@
 같은 회차의 `storage/operator_detail_capability_regression.py`는 운영 상세 조회 대기 중 진단 권한 회수·명부 실패·취소와 일반 ACCOUNT_READ 요약·캐시 재사용을 검사한다. `exploration/status_reduction_snapshot_regression.py`는 실제 장비 스냅샷→공개 투영→양팀 전투 초기화→상태 적용에서 감각·장비 지속 감소 합산, 명시 override·구형 필드 부재·패시브·80% 상한을 검사한다. 세 fixture의 Python/호스트 mLua 실행과 Maker 검증은 NOT_RUN이며 정적 독립 검토와 구분한다.
 
 `ui/operator_read_timeout_regression.py`는 운영 조회 응답 유실의 30초 만료·수동 재조회·지연 응답 폐기·감사 화면 이탈 및 변경 요청 보존을 검사한다. `ui/combat_inspection_regression.py`는 전투 상세의 현재 스탯·버프/디버프 색상/화살표·툴팁과 배속 계약을 검사한다. `ui/combat_party_skill_hud_regression.py`는 왼쪽 상단 아군 스킬·실제 쿨타임·PC hover/모바일 설명·공유 전투 페이지·머리 위 아이콘 제거·전투 종료 정리를 검사한다. 이 검사들은 실제 작성 mLua와 호스트 포트를 사용하며 Maker 렌더링/게시 저장 검증을 대신하지 않는다.
+
+`ui/operator_request_recovery_regression.py`는 상세·감사 명시 실패, 권한 상실, 검토별 요청 ID·동일 승인 재확인, 변경 응답 지연과 다른 계정 화면 격리, 미리보기/폼 시간 초과, 조회 중복 합치기·내보내기 이탈과 문의 딥링크 보존을 실제 mLua로 검사한다. `storage/review2_request_lifecycle_regression.py`는 운영 업무 예외의 상관 응답·이미 응답한 요청의 중복 방지·기존 저장 차단까지 검사한다. 전송·UI·DB는 호스트 포트이며 Maker 실행이나 운영 계정 변경 검증이 아니다.
 
 `economy/engraving_catalog_count_regression.py`는 manifest와 현재 각인 행 수의 일치, 연속 rank·추첨 경계, 슬롯별 비어 있지 않은 활성 옵션을 검사한다. `exploration/combat_deployment_catalog_regression.py`는 실제 공개 공간 규칙과 배치 메서드로 기존 20개 칸·누락/중복/진영 오류 거부·캐시 재사용을 검사한다.
 
@@ -38,7 +74,7 @@
 
 테스트는 기능별 하위 폴더에 두고 [test_catalog.json](test_catalog.json)에서 기능과 실행 우선순위를 관리한다.
 
-`exploration/shared_boss_preparation_regression.py`는 공유 보스 첫 입장·난입의 배치 대기와 `START_COMBAT` 참가, 기존 HP·위치·RNG 보존, 오른쪽 슬롯 배치·보스 칸 거절, 준비 확인 이후 LIVE 큐·종료·수신 ID 필터, 빈 고유스킬 상태의 RAM 발행·구형 복구를 검사한다. 로스터 생산자의 규칙 버전이 현재 재생 분기로 전달되고 준비 DTO는 LIVE가 아니며, 늦은 참가 틱 900을 유지하는지도 검사한다. `boss_node_marker_regression.py`는 직접 인접 관측·처치 후 숨김·실제 이동 연출의 도착 전 비공개를, `boss_retreat_regression.py`는 공유 보스 사망·시간 상한 패배의 두 연결 후퇴·잔여 HP 보존을 검사한다. 서버 시계와 피해 계산은 명시 포트이며 Maker 실계정의 전투 종료 검증을 대체하지 않는다. `shared_boss_clock_integration_regression.py`의 시계 전용 사례는 성공하는 idle NPC 포트를 사용하고 NPC 행동·실패 사례는 해당 포트를 별도로 교체한다.
+`exploration/shared_boss_preparation_regression.py`는 공유 보스 첫 입장·난입의 배치 대기와 `START_COMBAT` 참가, 기존 HP·위치·RNG 보존, 오른쪽 슬롯 배치·보스 칸 거절, 준비 확인 이후 LIVE 큐·종료·수신 ID 필터, 빈 고유스킬 상태의 RAM 발행·구형 복구를 검사한다. 구형 전체 Run JSON도 같은 ID 검증 후 LIVE 준비 확인을 처리하고, 소실된 ephemeral RAM은 헤더로 대체하지 않는다. 로스터 생산자의 규칙 버전이 현재 재생 분기로 전달되고 준비 DTO는 LIVE가 아니며, 늦은 참가 틱 900을 유지하는지도 검사한다. `boss_node_marker_regression.py`는 직접 인접 관측·처치 후 숨김·실제 이동 연출의 도착 전 비공개를, `boss_retreat_regression.py`는 공유 보스 사망·시간 상한 패배의 두 연결 후퇴·잔여 HP 보존·실패 원복·동시 전멸의 저장된 소대 순서를 검사한다. 서버 시계와 피해 계산은 명시 포트이며 Maker 실계정의 전투 종료 검증을 대체하지 않는다. `shared_boss_clock_integration_regression.py`의 시계 전용 사례는 성공하는 idle NPC 포트를 사용하고 NPC 행동·실패 사례는 해당 포트를 별도로 교체한다. 프레임 사례는 실제 OnUpdate·작업 사본·계정 작업 코드를 연결해 소수 시간, 쓰기 대기, Run 교체/퇴장/저장 차단과 경계 실패 후 사본 보존을 검사한다. 프레임 전달과 해당 사례의 전투 단계는 포트다.
 이 목록은 실행기의 기준이다. 새 테스트가 분류에서 빠지거나 등록 파일이 사라지면 실행 전에 실패한다. `tests/` 안의 파일은 등록한 기능 폴더와 실제 위치가 다르거나 상위에 놓여 있어도 실행 전에 실패한다.
 
 ```text
@@ -249,7 +285,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [league_transaction_review.py](league/league_transaction_review.py) | 핵심 | 리그 거래·정산 이력 |
 | [manual_claim_recovery_regression.py](league/manual_claim_recovery_regression.py) | 핵심 | 수동 탐험 수령·리그 복구 |
 | [review2_league_match_integrity.py](league/review2_league_match_integrity.py) | 핵심 | 경기와 정산 대상 일치 |
-| [champions_replay_review_regression.py](league/champions_replay_review_regression.py) | 기능 | 재생 지도 정보 유지 |
+| [champions_replay_review_regression.py](league/champions_replay_review_regression.py) | 기능 | 지도 정보·공유 보스 영수증 점수·소유자 리플레이 공개 경계 |
 | [league_season_reward_outbox_rollover_regression.py](league/league_season_reward_outbox_rollover_regression.py) | 핵심 | 실제 ACK→시즌 rollover·outbox 지급, wallet/stack 부분 실패 영수증·reload 재시도, 3도메인 저장 거절 복원·중복 ACK·이력 축약 뒤 구시즌 보상; 완료/실패 입력·저장/native·투영 포트, fixture 무수정·실행 NOT_RUN |
 
 ### 탐험·NPC·미니게임·전투 — `exploration`
@@ -352,12 +388,16 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [locale_catalog_regression.cjs](../locale_catalog_regression.cjs) | 도구 | 번역 데이터셋 식별자·언어 열·중복·정렬·빈 번역 거절 및 분할 라우팅 |
 | [optimization_regression.py](../optimization_regression.py) | 도구 | 기존 최적화 회귀 검사 |
 | [credit_capacity_scenario_regression.py](tooling/credit_capacity_scenario_regression.py) | 도구 | 월드 단일·독립 그룹 예산, 지속 수요/버퍼 고갈/정리 적체·별도 안전 여유·고정 부하/초기 burst·미측정 그룹, 다른 입력/불일치 결과/중복 비교의 거절, 전체 실행 원문과 추가/삭제 입력 검증; 순수 모델/증거 처리 시험 |
-| [credit_inline_selection_regression.py](tooling/credit_inline_selection_regression.py) | 도구 | 실제 inline writer의 body/whole-owner 바이트·거절 gate 관측, 관측 전후 원문/응답/I/O 동등성, 계측 실패·상한 초과 시 원래 저장 보존; native 과금 검증 아님 |
-| [credit_mature_account_regression.py](tooling/credit_mature_account_regression.py) | 도구 | 같은 원본 생성 호스트 계정의 정상 반복 출발/정산·에너지/clinic·history 연결; 장기 20+1 실행 증거와 대량 장비/캐릭터 성숙 범위를 구분 |
+| [credit_inline_selection_regression.py](tooling/credit_inline_selection_regression.py) | 도구 | 실제 EPHEMERAL 출발/조회 경로의 비식별 관측. 응답·13개 도메인·저장 I/O 동등성, 원본 예외 전파·4096건 상한·관측 실패 격리와 제거된 writer 옵션 거절을 검사한다. 정산·재접속·장기 반복·inline 비용 비교와 native 과금은 증명하지 않는다 |
+| [operator_connection_io_observation_regression.py](storage/operator_connection_io_observation_regression.py) | 핵심 | 실제 비공개 연결 설정 저장/관측 로직의 UTF-8 크기 계측·비밀값 비노출·저장→캐시 무효화→읽기 확인 순서, CAS/실패 거절과 관측 실패 격리. native 과금 근거 아님 |
+| [shared_snapshot_query_observation_regression.py](storage/shared_snapshot_query_observation_regression.py) | 핵심 | 실제 공용 스냅샷 조회의 페이지/바이트 관측·비공개 값 비노출·원본 반환/호출 수 보존, 읽기/페이지 실패 전파와 비영속 분기의 무 I/O |
+| [ui_generator_preservation_contract.test.cjs](tooling/ui_generator_preservation_contract.test.cjs) | 도구 | 실제 UI 생성기의 기존 UUID·반복 안정성·계층 검증·스킨/툴팁·터치 소유권 보존. 메모리 트리에서 검사하며 디스크/바인딩 저장은 차단 |
+| [credit_mature_account_regression.py](tooling/credit_mature_account_regression.py) | 도구 | 실제 같은 계정/VM의 EPHEMERAL 출발·조회와 13개 도메인·로그인 영수증 보존, 독립 성장·치료·약탈·history 한계를 검증한다. 제거된 external/inline writer 비교와 장기 반복 측정은 작업 전 명시 거절됨을 검사하며, 현재 정산·재접속·21회 연결 동등성을 주장하지 않는다 |
+| [engraving_source_budget_contract.test.cjs](tooling/engraving_source_budget_contract.test.cjs) | 핵심 | 기존 각인 드롭 원천별 확률·수량·등급·ID 계약과 비정상 원천 거절. 실제 생성기를 임시 폴더에 실행해 운영 CSV 불변과 전체 드롭 행 동등성을 검사 |
 | [tagged_storage_port_regression.py](tooling/tagged_storage_port_regression.py) | 도구 | 새 cold 핸들·메타데이터 export/restore의 태그 보존, 다른 원문에 태그 생성 금지, List 비용의 단계·사이클 집계 |
 | [credit_connected_account_regression.py](tooling/credit_connected_account_regression.py) | 도구 | 실제 readiness·현재 CSV·13도메인 초기화/이관/hydrate·4로그인 hook·퇴장/cold, 명시적 mail 활성 native 입력, 1000005/부분 계정/불확실 초기 커밋 보호 |
 | [credit_connected_settlement_regression.py](tooling/credit_connected_settlement_regression.py) | 도구 | 같은 실제 finished/CLAIMABLE job의 지갑·인벤토리·성장·전체 이력·사실 투영·ACK, durable13 불변과 동일 요청 실패/cold retry의 전체 논리 동등성; 정상 실행과 진단 rewind 분리 |
-| [credit_checkpoint_inventory_regression.py](tooling/credit_checkpoint_inventory_regression.py) | 도구 | 오프라인 참조 그래프·준비/불확실/읽기 pin·보조 manifest 보존, 누락/부분/잘못된 export와 입력 상한; 삭제 실행·권한 부여 없음 |
+| [credit_checkpoint_inventory_regression.py](tooling/credit_checkpoint_inventory_regression.py) | 도구 | 오프라인 참조 그래프·준비/불확실/읽기 pin·보조 manifest 보존, 누락/부분/잘못된 export와 입력 상한. 명시적 구형 입력을 현재 보존 codec/storage reader로 검증하며 v2/v3/v4·숨은 참조·fingerprint·깊이/청크 거절을 유지한다. 제거된 writer 복원·삭제 실행·권한 부여 없음 |
 | [architecture_contract_regression.cjs](../architecture_contract_regression.cjs) | 도구 | 기존 구조 계약 검사 |
 
 ### Maker 실전 검증 — `maker`
@@ -395,7 +435,10 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [rule_codex_data.test.cjs](tooling/rule_codex_data.test.cjs) | 규칙 도감 게임 데이터 생성물 드리프트·로케일 키 존재·숨김 수치 비노출 |
 | [help_overlay_film_regression.py](ui/help_overlay_film_regression.py) | 도움말 필름 동시 강조·필름 타일 구멍 계산·설명 글 배치(40px 간격, 큰 대상 안쪽 필름 띠, 닫기 안내 옆 구석 배치)·다중 대상 합집합·첫 진입 필름 탭 확인/화면 이탈 재노출/3초 건너뜀; native UI는 포트 |
 | [home_dock_layout_regression.py](ui/home_dock_layout_regression.py) | 본부 하단 버튼 첫 실행 크기: 고정 전 재배치가 9분할 보정 폭을 원본으로 오인하지 않음, 확정 버튼 재측정 금지, STARTUP TIMEOUT 시 배치 고정 |
-| [tutorial_node_guide_regression.py](ui/tutorial_node_guide_regression.py), [tutorial_flow_order_regression.py](ui/tutorial_flow_order_regression.py) | 첫 탐험 온보딩: 하급 숲 던전 선택·노드 이동 메시지·노드 종류별 최초 진입 필름·휴식 노드 2칸 이내 배치, 온보딩 단계 순서 |
+| [tutorial_node_guide_regression.py](ui/tutorial_node_guide_regression.py), [tutorial_flow_order_regression.py](ui/tutorial_flow_order_regression.py) | 첫 탐험 온보딩: 하급 숲 던전 선택·노드 이동 메시지·노드 종류별 최초 진입 필름·휴식 노드 2칸 이내 배치, 단계 순서·클릭 완료의 단계/세대 소유권·Skip/reset/End·예약 실패 |
+| [dialog_request_ownership_regression.py](ui/dialog_request_ownership_regression.py) | 대화 단일 pending 요청·응답 identity 1회 소비·재입력 차단·native recycler 조회·typewriter 재진입/종료. 이벤트·네트워크·타이머는 명시적 호스트 포트이며 Maker 렌더·실제 저장을 검증하지 않음 |
+| [trailer_state_ownership_regression.py](ui/trailer_state_ownership_regression.py) | 트레일러 detached snapshot·시뮬레이션 예외의 context 복원·음원 queue 준비/재진입/종료·촬영 설정 반환·게시/Maker 차단. 시뮬레이션·음원·환경은 호스트 포트이며 실제 촬영·네트워크·DB 검증이 아님 |
+| [equipment_owner_presentation_regression.py](ui/equipment_owner_presentation_regression.py) | 장비 최적화 현재/보관 귀속자 이름·빈 이름 ID fallback·legacy metadata 무변경·장신구 문구·재사용 배지 reset. 표시/format/entity는 호스트 포트이며 Maker 렌더를 검증하지 않음 |
 | [help_button_anchor_regression.py](ui/help_button_anchor_regression.py), [maintenance_skill_tooltip_hover_regression.py](ui/maintenance_skill_tooltip_hover_regression.py) | 도움말 버튼 즉시 표시·위치, 정비 대원 상세 스킬 툴팁 |
 | [rule_codex_sections_regression.py](ui/rule_codex_sections_regression.py) | 규칙 도감 분류 구성·머리줄 접기/펴기·데이터 본문 조합·관련 주제 이동; native UI·데이터셋은 포트 |
 
@@ -427,7 +470,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 `DispatchBackgroundOwnershipRegression`은 뷰 역참조 없는 배경 적용·`RestoreDefaultBackground`·기본 배경 캡처·누락 리소스 경고와 참조 fallback을 검사한다. `exploration/altar_summoning_regression.py`의 `MobilityOwnershipRegression`은 기동력 부여/만료·상하한·파티 조회의 동일 계산과 정확한 delta/sequence를 검사한다. 모두 호스트 검증이며 화면 가시성·Maker 입력 검증을 대신하지 않는다.
 
-`tooling/credit_mature_account_regression.py`의 `MaturePhysicalAccountRegression`은 실제 계정 번들 확장·13개 도메인·누락 루트 거절·원본 보존과 무료 치료/자연 완료를 검증한다. 치료 사례는 전체/HUD 응답의 에너지 계산이 저장 payload와 dirty 세대를 바꾸지 않는지도 확인한다. 성장 사례는 실제 경험치로 생성된 오퍼를 Application의 레벨업·스킬 선택/거절로 해결하고, 저장 동등성과 반복 무작업을 검사한다. 약탈 로더 사례는 실제 정책·이전·중복 방지·변조 재시도 거절을 확인한다. 장기 `MatureConnectedAccountRegression`과 독립적으로 사례 선택할 수 있다. 연속 검증은 성장 처리의 실제 저장 I/O도 비용에 포함한다. 성숙 계정 전체의 현재 성공 여부는 증분 계획서 §17.15를 따르며 독립 회귀 성공을 21회 연결 시나리오 성공으로 간주하지 않는다.
+`tooling/credit_mature_account_regression.py`의 `MaturePhysicalAccountRegression`은 실제 계정 번들 확장·13개 도메인·누락 루트 거절·원본 보존과 무료 치료/자연 완료를 검증한다. 치료 사례는 전체/HUD 응답의 에너지 계산이 저장 payload와 dirty 세대를 바꾸지 않는지도 확인한다. 성장 사례는 실제 경험치로 생성된 오퍼를 Application의 레벨업·스킬 선택/거절로 해결하고, 저장 동등성과 반복 무작업을 검사한다. 약탈 로더 사례는 실제 정책·이전·중복 방지·변조 재시도 거절을 확인한다. `MatureConnectedAccountRegression`은 현재 같은 계정/VM의 EPHEMERAL 출발·조회와 원본 도메인/로그인 영수증 보존, 관측 보고의 비식별·호스트 한계를 검사한다. 제거된 paired writer에 의존하는 두 번/상한까지 반복 측정은 계정 작업 전에 거절됨을 검사한다. 독립 회귀 성공을 현재 정산·재접속 또는 21회 연결 시나리오 성공으로 간주하지 않는다.
 
 `tooling/incremental_review_execution.test.cjs`의 닫기 검사 회귀와 터치 측정 회귀는 같은 부모의 겹침/순서, 아이콘 누락·중복, stretch 크기·부모 배율, 실제 기본 RGBA의 양성/음성을 검증한다. 신규 이름 필터만 선택 실행하며 전체 UI QA의 통과 여부와 구분한다.
 
@@ -510,7 +553,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [skill_mastery_reward_regression.py](economy/skill_mastery_reward_regression.py) | economy | 기능 | Retired skill fragments: authored rejection rewards and repeat-safe conversion. |
 | [auto_rival_dispatch_regression.py](exploration/auto_rival_dispatch_regression.py) | exploration | 기능 | Production dispatch DTOs keep frozen rivals and exact league participant counts. |
 | [auto_terminal_cancel_regression.py](exploration/auto_terminal_cancel_regression.py) | exploration | 기능 | Preserve durable auto settlement recovery evidence on cancellation. |
-| [boss_retreat_regression.py](exploration/boss_retreat_regression.py) | exploration | 기능 | Exercise authored retreat selection and defeat commits with isolated run tables. |
+| [boss_retreat_regression.py](exploration/boss_retreat_regression.py) | exploration | 기능 | 보스 후퇴·패배 확정, 잘못된 정책·강제 퇴장 실패·두 번째 소대 마감 실패의 RAM 원복과 terminal 전투 재시도. 전투 진행·저장·Maker는 범위 밖. |
 | [combat_fixture_host_runner.py](exploration/combat_fixture_host_runner.py) | exploration | 기능 | Run the authored six-scenario fixture in Lua 5.4 without Maker. |
 | [dungeon_theme_regression.py](exploration/dungeon_theme_regression.py) | exploration | 기능 | Actual mLua theme methods with CSV data; native rendering is a test double. |
 | [event_connections_regression.py](exploration/event_connections_regression.py) | exploration | 기능 | Event consumers: costs, best-of rewards, targeting, scouting, debt and encounter pools. |
@@ -611,3 +654,166 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 - `ui/reward_receipt_gold_only_regression.py`: 실제 최종 정산 연출과 메소 포맷터로 보스 아이템 행의 환전 후 유지, 초기/카운트업/스킵/모션 최소화의 메소 전용 HUD를 검증한다. UI·타이머는 명시 포트이며 Maker 검증은 아니다.
 
 `exploration/boss_node_marker_regression.py`는 실제 보스 ID 투영·교전 전 후보 일치·원본 불변·비공개 전투 정보 제외, 가시 범위·그래프 캐시와 일반/히든/차원 정적 이미지 교체·비율 유지·이전 이미지 제거도 검증한다. UI·카탈로그 조회는 호스트 포트이며 Maker 검증은 아니다.
+
+병행 CLI 리뷰의 신규 회귀를 실행 카탈로그에 분류했다. 테스트 본문과 데이터는 변경하지 않았으며, 실행 결과는 각 담당 세션의 근거를 따른다. 이 등록을 실행 통과나 Maker·운영 DB 검증으로 집계하지 않는다.
+
+| 파일 | 분류 |
+|---|---|
+| [event_choice_failure_regression.py](exploration/event_choice_failure_regression.py) | exploration / core |
+| [alliance_schema_preservation_regression.py](league/alliance_schema_preservation_regression.py) | league / core |
+| [alliance_shop_commit_outcome_regression.py](league/alliance_shop_commit_outcome_regression.py) | league / core |
+| [alliance_war_transition_regression.py](league/alliance_war_transition_regression.py) | league / core |
+| [champions_frozen_reward_regression.py](league/champions_frozen_reward_regression.py) | league / core |
+| [champions_schema_preservation_regression.py](league/champions_schema_preservation_regression.py) | league / core — 구형 상태 보존·미지원 경기/편성 버전 저장 차단·경기 ID 점유/생성 실패 대기열 보존·로스터 누락 격리 |
+| [diamond_query_identity_regression.py](league/diamond_query_identity_regression.py) | league / core |
+| [league_emblem_legacy_record_regression.py](league/league_emblem_legacy_record_regression.py) | league / core |
+| [league_phase_progress_regression.py](league/league_phase_progress_regression.py) | league / core |
+| [league_round_membership_regression.py](league/league_round_membership_regression.py) | league / core |
+| [league_settlement_transition_regression.py](league/league_settlement_transition_regression.py) | league / core |
+| [league_stored_shape_regression.py](league/league_stored_shape_regression.py) | league / core |
+| [operator_archive_request_lifecycle_regression.py](storage/operator_archive_request_lifecycle_regression.py) | storage / core |
+| [operator_audit_snapshot_failure_regression.py](storage/operator_audit_snapshot_failure_regression.py) | storage / core |
+| [operator_authorization_snapshot_regression.py](storage/operator_authorization_snapshot_regression.py) | storage / core |
+| [operator_bulk_payload_transition_regression.py](storage/operator_bulk_payload_transition_regression.py) | storage / core |
+| [operator_bulk_result_authorization_regression.py](storage/operator_bulk_result_authorization_regression.py) | storage / core |
+| [operator_connection_config_preservation_regression.py](storage/operator_connection_config_preservation_regression.py) | storage / core |
+| [operator_inbox_schema_preservation_regression.py](storage/operator_inbox_schema_preservation_regression.py) | storage / core |
+| [operator_job_read_authorization_regression.py](storage/operator_job_read_authorization_regression.py) | storage / core |
+| [operator_restriction_schema_boundary_regression.py](storage/operator_restriction_schema_boundary_regression.py) | storage / core |
+| [operator_roster_schema_boundary_regression.py](storage/operator_roster_schema_boundary_regression.py) | storage / core |
+| [operator_summary_storage_boundary_regression.py](storage/operator_summary_storage_boundary_regression.py) | storage / core |
+| [recovered_resource_migration_regression.py](storage/recovered_resource_migration_regression.py) | storage / core |
+| [settlement_injury_catalog_failure_regression.py](storage/settlement_injury_catalog_failure_regression.py) | storage / core |
+| [settlement_missing_reward_regression.py](storage/settlement_missing_reward_regression.py) | storage / core |
+| [launch_feature_gate_regression.py](ui/launch_feature_gate_regression.py) | ui / core |
+| [manual_activity_landscape_entry_regression.py](ui/manual_activity_landscape_entry_regression.py) | ui / core |
+| [rival_combat_hp_regression.py](ui/rival_combat_hp_regression.py) | ui / core |
+
+공용 outbox의 누락과 기존 손상·미지원 버전 구분은 [durable_outbox_branch_regression.py](storage/durable_outbox_branch_regression.py)가 검증한다. reserve/list/ack가 원문을 보존하고 정상 v1·무버전 구형 행의 저장·재로드·중복 처리를 유지하는 호스트 회귀이며 `storage / core`로 등록한다. Maker와 운영 DB 검증은 포함하지 않는다.
+
+[account_migration_pipeline_regression.py](storage/account_migration_pipeline_regression.py)는 전체 hydrate 후 기존 도메인 순서로 migration하며 첫 실패 이후의 호출·저장 후보를 차단하는 호스트 회귀다. 원본과 Resources pin 입력 및 changed-only 수집을 확인하며 storage / core로 등록한다. Maker/운영 DB 검증은 포함하지 않는다.
+
+[mail_stored_state_preservation_regression.py](storage/mail_stored_state_preservation_regression.py)는 개인 배송 큐 v1/v2와 우편함 구형 배열·현재 map의 읽기, 미지원 분기 거절, 미지 필드·기존 ACK·수령 영수증 보존 및 JSON 저장 후 재시도를 검증한다. 실제 mLua의 읽기·코덱·수령 경계를 사용하며 JSON/저장소는 detached 포트다. `storage / core` 회귀이며 Maker/실제 DB 검증은 포함하지 않는다.
+
+[support_delivery_state_preservation_regression.py](storage/support_delivery_state_preservation_regression.py)는 지원 문의 알림의 발견·발송 상태 판정과 저장 원문·미지 필드 보존, 기존 구형 기본값 및 CAS/cold 재시도를 검증한다. 실제 mLua를 실행하지만 HTTP·저장·전송은 메모리 포트이며 외부 메시지는 보내지 않는다. `storage / core` 회귀로 등록한다. Maker/실제 DB 검증은 포함하지 않는다.
+
+[monster_skill_test_support.py](exploration/monster_skill_test_support.py)는 legacy_effect_rows를 제공하는 재사용 helper이며 실행 가능한 테스트 함수·클래스가 없어 supportFiles에 분류한다. 이를 사용하는 실제 몬스터 스킬 회귀는 기존 suite에서 계속 실행한다.
+
+- `storage/snapshot_matching_metadata_regression.py`: shared candidate metadata rejects malformed rows without rewriting stored data; legacy public rows and finite fractional expiry preserved (detached Lua; no Maker/live DB).
+
+
+| 진행 복구 회귀 | 검증 범위 |
+|---|---|
+| [paid_popup_timeout_regression.py](ui/paid_popup_timeout_regression.py) | 프로필/에너지 유실·최초 ID/입력 유지·재진입·늦은/무효 응답·명시 재확인 |
+| [content_recovery_budget_regression.py](ui/content_recovery_budget_regression.py) | 콘텐츠별 지속 무응답 조회 상한·원요청 재확인·성장 취소/ACK 방지 |
+
+두 회귀는 실제 mLua 몸체와 명시적 UI/RPC 포트를 실행하며 Maker·실제 운영 저장/재접속 결과가 아니다. 우편/대화 회귀는 유실 후 조회 1회/기존 닫기 경로를, 성장 응답 회귀는 실패 시 완료 호출 금지를 함께 확인한다. 상점 소유권 회귀의 표시/보상 포트를 현행 계약에 맞추고 재진입 미확정 주문이 원래 ID로 재확인되는지 검사한다.
+
+[skill_grade_cycle_regression.py](economy/skill_grade_cycle_regression.py)는 등급 카탈로그의 자기/다중 순환 거부와 정산 스킬 폴백의 방문 집합 종료를 실제 파서/선택 몸체로 검사한다. 운영 DB와 기존 동결 보상은 수정하지 않는다.
+
+
+## 등록 파일 보완
+
+기존 개별 설명을 유지하며 누락된 등록 파일명을 보완한다. 실행 범위와 우선순위의 정본은 `test_catalog.json`이며, 호스트 검증과 Maker·native DB 검증은 구분한다.
+
+| 파일 | 실행 분류 | 보호하는 계약 |
+| --- | --- | --- |
+| [operator_reset_request_state_regression.py](ui/operator_reset_request_state_regression.py) | ui / core | 초기화 처리 중 입력 동결·요청 중첩 차단·실패/오래된 검토 응답 후 버튼 복원 |
+| [operator_reset_pre_disconnect_regression.py](storage/operator_reset_pre_disconnect_regression.py) | storage / core | 초기화 사전 백업·성공 안내·접속 종료 순서와 실패/취소 시 종료 금지·계정 직렬화·프레임 시계 정지·퇴장 저장 경계 |
+| [appearance_expansion_regression.py](ui/appearance_expansion_regression.py) | ui / core | 피부·귀·장식 선택 및 색상 그룹·기존 외형/프리셋 호환·compact 저장 왕복·무변경 페이지 검증 |
+| [appearance_preset_regression.py](storage/appearance_preset_regression.py) | storage / core | 계정 외형 프리셋 3슬롯·덮어쓰기 경합·공용 외형·저장 왕복·무변경 및 추가 DB 호출 방지 |
+| [creation_equipment_regression.py](economy/creation_equipment_regression.py) | economy / core | 생성·영입 Lv1 검/스태프와 공통 방어구 자동 장착·두 칸 조건·부분 지급 차단·저장 재시도 |
+| [rival_loadout_matching_regression.py](exploration/rival_loadout_matching_regression.py) | exploration / core | 던전 90/100/110% 실제 AI 장비·스킬 합계와 승급 슬롯 제한·외부 소유자 DB 매칭 |
+| [manual_party_projection_json_regression.py](exploration/manual_party_projection_json_regression.py) | exploration / core | 수동 탐험 소대 투영의 빈 함정·공개 노드 맵 생략으로 런 상세 JSON 인코딩 실패(LOAD_TERMINAL) 방지 |
+| [rival_roster_v3_regression.py](league/rival_roster_v3_regression.py) | league / core | 리그 고정 대진 실제 소대·다이아 주력 등록 재시도·본인 제외·저장 크기 |
+| [general_unique_acquisition_regression.py](lifecycle/general_unique_acquisition_regression.py) | lifecycle / core | 일반 고유스킬 차수별 독립 추첨·단일 차수 후보 확장·획득 내역 이관·장착/전승 소유권·승급 중복 지급 방지 |
+| [dispatch_closed_day_regression.py](ui/dispatch_closed_day_regression.py) | ui / core | 비개방 던전 이름·요약 숨김 및 클릭 거부, 개방/일반 던전 재사용과 초기 목록 nil 처리 |
+| [dispatch_stat_bar_regression.py](ui/dispatch_stat_bar_regression.py) | ui / core | 출발 편성 실제 RenderSquadPower의 실전 능력치 합계·독립 수치·막대 비율 및 빈 편성 초기화 |
+| [ui_visual_recovery.test.cjs](tooling/ui_visual_recovery.test.cjs) | tooling / tool | UI 축소 회귀: 미니게임 그림·안내·표시 순서와 재생성, 상점 등급 띠, 본부 아이콘, 출발 능력치 막대, 동적 번역 71개 보존 |
+| [monster_book_effect_delivery_regression.py](exploration/monster_book_effect_delivery_regression.py) | exploration / core | 106종 bookSkillId가 플레이어와 같은 스킬북 정의로 HeadlessCombatEffectLogic에 전달되는지 |
+| [support_discord_regression.py](storage/support_discord_regression.py) | storage / core | Direct Discord delivery: consent scope, durable CAS retries, deduplication, native timestamp parsing, bounded diagnostics |
+| [operator_account_reset_regression.py](storage/operator_account_reset_regression.py) | storage / core | 운영자 계정 초기화는 선택 영역과 의존 영역만 덮어쓰고 중복 지급 영수증·결제 원장을 보존하며, 프로필 코드 재입력·전용 권한·대기 중복·resetEpoch 경계와 공유 시장 정리를 지킴 |
+| [liveops_durable_regression.py](storage/liveops_durable_regression.py) | storage / core | 영구 운영 이력·일별 활동·외부 ACK·재시작 checkpoint·실패 계정 분리·자동 보상 권한과 UNKNOWN 보존 |
+| [credit_source_snapshot_regression.py](tooling/credit_source_snapshot_regression.py) | tooling / core | 검증용 복사본의 dirty/untracked 실제 바이트·Git 출처·원본 변경 분리·Lupa 의존성 보존 검사; 운영 DB·제품 소스·원본 index 변경 없음 |
+| [liveops_expansion_regression.py](storage/liveops_expansion_regression.py) | storage / core | 운영 계정 탐색·사례/제한·대량 우편의 권한 재검사·민감 결과 폐기, bounded cursor/내보내기, CAS revision, 불확실 전달 비재시도·중복 step 차단·이벤트당 저장 없음 |
+| [settlement_time_regression.py](economy/settlement_time_regression.py) | economy / feature | 결산 UTC 고정·일일/주간 경계·자동 중단/재개·사실 지연 전달·기간 임무의 이전 누적 실적 혼입 방지 |
+| [active_run_packed_credit_regression.py](storage/active_run_packed_credit_regression.py) | storage / core | 실제 ActiveRun bounded packed 코덱의 원문 바이트 복원·4K 비용 선택·기존 v3/v4/v5 reader/rollback·손상/중첩/다른 도메인 거절·상한 raw fallback·checkpoint cold 복원; synthetic 경계 입력, native 미검증 |
+| [checkpoint_decode_failure_regression.py](storage/checkpoint_decode_failure_regression.py) | storage / core | 실제 코덱·별칭 데이터의 체크포인트 해석 실패 반환, 진행/리플레이/상세 기록의 예외 차단·상태 보존·정상 재조회 |
+| [manual_replay_retention_failure_regression.py](storage/manual_replay_retention_failure_regression.py) | storage / core | 수동 기록 보존 정리의 정산 commit 실패 복원·기존 한도 근접 backlog 우선 배출·거절/중복 claim 삭제 방지 |
+| [champions_cross_instance_regression.py](league/champions_cross_instance_regression.py) | league / core | 1인 인스턴스의 시즌 최초 생성·공유 매칭·동시 제출·결과 조회·자동 갱신 |
+| [recruit_reveal_regression.py](ui/recruit_reveal_regression.py) | ui / feature | 새 대원 계약 연출(서류봉투)의 찢기·되닫기 제스처, 열린 정도를 따르는 흰빛→구간색 빛, 보라·영웅 개봉 흔들림·섬광, 4구간(85~90 보라)·영웅 판정, 건너뛰기·대기 조건·늦은 아바타 콜백과 이적 도착 푸시, 아이템 획득 오버레이 카드 병합·정리 |
+| [monster_skill_scheduler_regression.py](exploration/monster_skill_scheduler_regression.py) | exploration / core | 몬스터 지속 피해·회복 감소·저체력 패시브가 전투 틱 건너뛰기에서도 같은 시각에 처리되는지 |
+| [inherited_bulwark_prevented_regression.py](exploration/inherited_bulwark_prevented_regression.py) | exploration / core | 전승 방벽의 방지 피해를 단계별로 저장하고 단일 방벽·상한·빗나감·반사 계약을 유지 |
+| [rival_defeat_recovery_regression.py](exploration/rival_defeat_recovery_regression.py) | exploration / feature | 패배 라이벌의 안전 후퇴·회복 우선 및 재조우 후퇴 |
+| [ui_touch_target_repair.test.cjs](tooling/ui_touch_target_repair.test.cjs) | tooling / tool | UI_QA 검토된 터치 보수: 비터치 실패 0·잔여 한도·대상 유효88·기준선 대비 기하만 변경·신규 형제 겹침 0·멱등 |
+| [presentation_copy_references.test.cjs](tooling/presentation_copy_references.test.cjs) | tooling / tool | PRESENTATION_COPY_ORPHAN 참조 판정: 문구 헬퍼 접두사의 리터럴·리터럴 선택 인자만 참조로 인정, 계산 인자·카탈로그 미경유 헬퍼는 불인정 |
+| [ui_touch_hit_area.test.cjs](tooling/ui_touch_hit_area.test.cjs) | tooling / tool | UI_QA 투명 TouchArea 히트영역: 대상 유효88·디텍터 유사물 거부·TouchArea 추가 외 불변·멱등·다른 컨트롤 탭 가로채기 0·잔여 한도 |
+| [squad_approach_facing_regression.py](ui/squad_approach_facing_regression.py) | ui / feature | 라이벌 조우 접근의 양 팀 바라보기·중간 이동·도착 자세·외모 지연 로드 회귀 |
+| [notification_badge_cache_regression.py](ui/notification_badge_cache_regression.py) | ui / core | 이벤트·공지 신규/수정/확인 및 우편 저장 후 push, 늦은 응답 거절, 열린 게시판 캐시 갱신, 기존 DB 조회 주기·호출량 보존 |
+| [support_case_collect_regression.py](ui/support_case_collect_regression.py) | ui / feature | 문의 자동 조립의 완성본 노출·순서/토큰 혼합·상한·파싱 실패 |
+| [support_case_transport_regression.py](storage/support_case_transport_regression.py) | storage / feature | 실제 mLua 전송 코덱과 PC 수신의 권한·재시도·누락/충돌·재시작·커서 회귀 |
+| [support_full_logs_regression.py](storage/support_full_logs_regression.py) | storage / feature | 500개 상세 로그 전체 업로드·128개 서버 기록·원자 저장·재시도·누락/충돌 거부 |
+| [equipment_reservation_runtime_regression.py](exploration/equipment_reservation_runtime_regression.py) | exploration / feature | 출정 장비 RAM 예약의 캡처·공개·인계·정산 및 포기 후 해제 |
+| [equipment_exploration_reservation_regression.py](economy/equipment_exploration_reservation_regression.py) | economy / feature | 탐험 장비 예약 중 장착·교환 양방향 거절과 영수증 재시도 |
+| [farming_trap_consumption_regression.py](exploration/farming_trap_consumption_regression.py) | exploration / feature | 채집 함정 발동과 자원 보상·피해 적용의 회귀 검증 |
+| [rival_ambush_combat_producer_regression.py](exploration/rival_ambush_combat_producer_regression.py) | exploration / feature | 라이벌 기습 보너스의 스냅샷 전달·재시도·후속 전투 소거 |
+| [conditional_skill_effect_regression.py](exploration/conditional_skill_effect_regression.py) | exploration / feature | 조건부 스킬 효과의 공격·방어 적용 범위와 카탈로그 계약 |
+| [tuning_line_exceptions.test.cjs](tooling/tuning_line_exceptions.test.cjs) | tooling / tool | 정확한 숫자 위치 예외·원문 변경/미사용 등록 실패·J6~J8 등록 금지·신규 파일 감지 |
+| [boss_skill_expansion_regression.py](exploration/boss_skill_expansion_regression.py) | exploration / feature | Merged monster skill v2 and replay compatibility regression |
+| [monster_execute_rival_regression.py](exploration/monster_execute_rival_regression.py) | exploration / feature | Verify EXECUTE target classes and fallback damage against combat-produced rival, elite, boss, and party units |
+| [monster_skill_v2_mana_regression.py](exploration/monster_skill_v2_mana_regression.py) | exploration / feature | Merged monster skill v2 and replay compatibility regression |
+| [basic_attack_projectile_regression.py](exploration/basic_attack_projectile_regression.py) | exploration / feature | Merged monster skill v2 and replay compatibility regression |
+| [operator_workspace_result_regression.py](ui/operator_workspace_result_regression.py) | ui / feature | Merged monster skill v2 and replay compatibility regression |
+| [skill_showcase_board_regression.py](ui/skill_showcase_board_regression.py) | ui / feature | Merged monster skill v2 and replay compatibility regression |
+| [life_spring_regression.py](exploration/life_spring_regression.py) | exploration / core | 생명의 샘 고정 70/30·전원 HP/부상 회복·30% 즉시 피해·50틱 저주·정산 후속 부상 호스트 회귀 |
+| [fifth_slot_unique_regression.py](lifecycle/fifth_slot_unique_regression.py) | lifecycle / feature | Owned unique selection in slot five, reset, locks, mixed UI dispatch and atomic refund |
+| [ultimate_grade_slot_rule_regression.py](lifecycle/ultimate_grade_slot_rule_regression.py) | lifecycle / feature | 궁극=ULTIMATE 등급(액티브·패시브) 5번 슬롯 전용·전승 불가, 일반~전설 1~4번 종류 규칙·5번 공용, 전승/추가 고유 5번, 최상급 보스 추가 스킬 풀 회귀 |
+| [fifth_slot_unique_combat_regression.py](exploration/fifth_slot_unique_combat_regression.py) | exploration / feature | Fifth-stage slot unique effects, shared MP and detached mastery scaling |
+| [skill_icons.test.cjs](tooling/skill_icons.test.cjs) | tooling / tool | 애니메이션 미리보기 아이콘 재도입 거부·32px 정적 원본·D3vBO 그룹·PNG 해시 검증 |
+| [appearance_async_regression.py](ui/appearance_async_regression.py) | ui / core | 외형 미리보기 지연·유료 중복 차감 방지·고정 거래 재확인·구매 응답 상관관계 |
+| [native_localization_regression.py](ui/native_localization_regression.py) | ui / core | MSW 언어 소유권·포맷 인수·정적 키 덮어쓰기 방지 |
+| [native_ui_localization.test.cjs](tooling/native_ui_localization.test.cjs) | tooling / core | 네이티브 키·자동번역·입력 안내와 사용자 입력 분리·동적 쓰기 분류 |
+| [placement_drag_facing_regression.py](exploration/placement_drag_facing_regression.py) | exploration / feature | 전투배치 적 터치 영역이 보드를 덮지 않고, 아군 우측·상대 좌측 방향으로 생성 |
+| [shared_boss_defeat_receipt_regression.py](exploration/shared_boss_defeat_receipt_regression.py) | exploration / core | 공유 보스 참가·격파 영수증의 실제 도메인 호출 경로 |
+| [forced_activity_relocation_regression.py](exploration/forced_activity_relocation_regression.py) | exploration / core | 강제 위치 변경 시 대기 활동과 본인 노드 점유만 해제하고 늦은 결과를 거절 |
+| [alliance_mission_week_retry_regression.py](economy/alliance_mission_week_retry_regression.py) | economy / core | 동맹 주간 임무 처리의 재시도와 주 경계 영수증 보존 |
+| [eroded_port_escape_candidates_regression.py](exploration/eroded_port_escape_candidates_regression.py) | exploration / core | 침식된 포트의 자동 탈출 후보 제외와 NPC 경로 경계 검증 |
+| [mana_stone_drop_regression.py](exploration/mana_stone_drop_regression.py) | exploration / core | 마나석 드롭은 몬스터 등급과 엘리트 노드 등급을 구분하고 동일 종의 확률표 및 반복 전투 보정을 지킴 |
+| [fact_outbox_payload_boundary_regression.py](economy/fact_outbox_payload_boundary_regression.py) | economy / core | Outbox compatibility must validate before legacy normalization/publication. |
+| [market_npc_catalog_regression.py](economy/market_npc_catalog_regression.py) | economy / core | NPC catalog integer admission precedes publication and native generator calls. |
+| [market_stored_state_regression.py](economy/market_stored_state_regression.py) | economy / core | Market raw aggregate admission must precede domain repair and any CAS. |
+| [objective_progress_payload_boundary_regression.py](economy/objective_progress_payload_boundary_regression.py) | economy / core | Shared quest/achievement compatibility, using synthetic shipped V1 shapes. |
+| [paid_random_composition_regression.py](economy/paid_random_composition_regression.py) | economy / core | Actual server composition, policy callback and client notification; native ports only. |
+| [shop_ack_delivery_receipt_regression.py](economy/shop_ack_delivery_receipt_regression.py) | economy / core | Current shop application/Resources/UoW/CAS with explicit host storage ports. |
+| [frozen_layout_topology_regression.py](exploration/frozen_layout_topology_regression.py) | exploration / core | Authored frozen graph validation and publication preflight; JSON/copy are host ports. |
+| [replay_generation_lifetime_regression.py](exploration/replay_generation_lifetime_regression.py) | exploration / core | A suspended cue publisher must never advance a replacement replay. |
+| [diamond_marker_shape_regression.py](league/diamond_marker_shape_regression.py) | league / core | Stored Diamond markers share one exact membership shape at every consumer. |
+| [league_projection_execspace_regression.py](league/league_projection_execspace_regression.py) | league / core | Keep League score normalization on its server-owned settlement boundary. |
+| [league_ticket_cycle_regression.py](league/league_ticket_cycle_regression.py) | league / core | Free-grant cadence must not reset already-current paid recharge history. |
+| [diagnostic_bucket_capacity_regression.py](storage/diagnostic_bucket_capacity_regression.py) | storage / core | Authored metric bucket admission/reuse; no native storage or live account access. |
+| [inventory_boolean_receipt_preservation_regression.py](storage/inventory_boolean_receipt_preservation_regression.py) | storage / core | Preserve Inventory boolean-once receipts through admission, publication and reload. |
+| [operator_asset_mutation_plan_regression.py](storage/operator_asset_mutation_plan_regression.py) | storage / core | Authored detached-copy asset evaluation/apply contract; no account or native storage access. |
+| [operator_job_envelope_boundary_regression.py](storage/operator_job_envelope_boundary_regression.py) | storage / core | One supported operation envelope must govern reads, creates and transitions. |
+| [operator_presenter_unknown_balance_regression.py](storage/operator_presenter_unknown_balance_regression.py) | storage / core | Actual summary/public-row/text pipeline preserves unknown versus stored zero; no UI runtime. |
+| [operator_reclaim_access_snapshot_regression.py](storage/operator_reclaim_access_snapshot_regression.py) | storage / core | One reclaim/restore permission snapshot; authored effects use isolated restore ports. |
+| [operator_recovery_inbox_contract_regression.py](storage/operator_recovery_inbox_contract_regression.py) | storage / core | Login/hint recovery must consume the same validated released inbox contract. |
+| [operator_reset_scope_input_regression.py](storage/operator_reset_scope_input_regression.py) | storage / core | Authored reset scope normalization and preview rejection; synthetic data, no live IO. |
+| [operator_restore_receipt_shape_regression.py](storage/operator_restore_receipt_shape_regression.py) | storage / core | Authored restore receipt consumers; native decoding/storage are explicit synthetic ports. |
+| [player_core_revision_regression.py](storage/player_core_revision_regression.py) | storage / core | Core admission/profile publication preserve receipts and exact revisions. |
+| [player_settings_preservation_regression.py](storage/player_settings_preservation_regression.py) | storage / core | Settings commands edit owned fields while preserving released extensions. |
+| [retired_season_entitlement_preservation_regression.py](storage/retired_season_entitlement_preservation_regression.py) | storage / core | Retired season ownership survives entitlement normalization and Resources I/O. |
+| [shared_catalog_load_contract_regression.py](storage/shared_catalog_load_contract_regression.py) | storage / core | Manifest lookup and aggregate reload must report the selected operation. |
+| [validation_result_execspace_regression.py](storage/validation_result_execspace_regression.py) | storage / core | Execute authored validation bodies; model ExecSpace suppression, not Maker dispatch. |
+| [avatar_motion_contract_regression.test.cjs](tooling/avatar_motion_contract_regression.test.cjs) | tooling / core | Preserve authored avatar cadence delegation and reject five missing-cleanup/source mutations |
+| [harness_source_inventory_regression.py](tooling/harness_source_inventory_regression.py) | tooling / core | Exercise authored harness discovery/compiler bodies without world setup or native IO. |
+| [ui_execspace_contract.test.cjs](tooling/ui_execspace_contract.test.cjs) | tooling / core | Allow global UI client RPC while rejecting component/server/lifecycle/handler boundaries and lexical spoofing; static host scanner only |
+| [engraving_inheritance_confirmation_regression.py](ui/engraving_inheritance_confirmation_regression.py) | ui / core | Authored dialog-to-inheritance version contract; fake RPC/UI, no Maker or live IO. |
+| [impact_generation_lifetime_regression.py](ui/impact_generation_lifetime_regression.py) | ui / core | Actual impact methods with explicit native-yield and presentation-output ports. |
+| [motion_preset_catalog_boundary_regression.py](ui/motion_preset_catalog_boundary_regression.py) | ui / core | Exercise authored motion CSV loading and override validation without Maker. |
+| [presentation_scalar_catalog_boundary_regression.py](ui/presentation_scalar_catalog_boundary_regression.py) | ui / core | Validate presentation scalar publication against actual CSV string cells. |
+| [scout_skill_odds_viewport_regression.py](ui/scout_skill_odds_viewport_regression.py) | ui / core | Actual scout-card viewport fit stays within bounds and does not compound scaling. |
+| [ui_transition_immediate_cancel_regression.py](ui/ui_transition_immediate_cancel_regression.py) | ui / core | Immediate transition cleanup remains usable when presentation cancellation fails. |
+
+`tooling/ui_widget_role_contract.test.cjs`? ?? ????? recycler?scrollbar? ?? helper? UISHELL ??, ?? ???helper ??? ? ?? COMPONENT??? ?? ?? ??? ????. ??? Component ??? ?? ??? ?? ??? ????. `economy/paid_random_composition_regression.py`? 4? ??? ?? ??? ????? ??? ?? ????? ????? ? callback? ??? ?? composition root? ????? ?? ??? ????. ?? ?? ??? ?? ???? ????, ??? ??? Maker/RPC ????? DB ?? ?? ?? ?? ??? ??? ???.
+
+| [ui_widget_role_contract.test.cjs](tooling/ui_widget_role_contract.test.cjs) | tooling / core | ????? recycler ????? ?????? COMPONENT ? ?? ?? ?? ?? |

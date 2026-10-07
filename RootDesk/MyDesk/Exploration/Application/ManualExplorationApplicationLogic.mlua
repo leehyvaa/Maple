@@ -226,6 +226,44 @@ script ManualExplorationApplicationLogic extends Logic
 			if ephemeral and previous == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", persisted.version or expectedVersion) end
 			local previousBattle = previous ~= nil and previous.run ~= nil and previous.run.pendingBattle or nil
 		local abandoning = ephemeral and (command == "CANCEL_RUN" or command == "ABANDON_RUN")
+		if command == "RETRY_SHARED_BOSS" then
+			-- Retry owns no gameplay mutation: recover the same retained replay and re-open a bounded RAM attempt window.
+			if not ephemeral or previous == nil or previous.run == nil
+				or previous.run.ownerProfileCode ~= player.ProfileCode or previous.run.runId ~= runId then
+				return self:Failure("NOT_OWNER", "", expectedVersion)
+			end
+			if previous.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", "", previous.version) end
+			if previousBattle == nil or previousBattle.battleId ~= argument then
+				return self:Failure("BATTLE_REPLAY_ID_MISMATCH", "", previous.version)
+			end
+			local loaded = _ExplorationBattleReplayPersistenceLogic:Load(owner, previous.run)
+			if not loaded.ok then return self:Failure(loaded.code, "", previous.version) end
+			if loaded.replay == nil or loaded.replay.streamMode ~= "LIVE" then
+				return self:Failure("BATTLE_REPLAY_NOT_PENDING", "", previous.version)
+			end
+			local replay = _MasterDataValueLogic:CopyValue(loaded.replay)
+			local manual = previous.run.manual
+			local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+			if party == nil then return self:Failure("PARTY_NOT_FOUND", "", previous.version) end
+			if party.bossEngaged == true then
+				if replay.bossInstanceId ~= party.sharedBossReplayInstanceId or replay.combatId ~= party.sharedBossReplayCombatId then
+					return self:Failure("BATTLE_REPLAY_ID_MISMATCH", "", previous.version)
+				end
+				-- Old retained rosters may carry a raw runtime END. Retry must not publish an uncommitted result.
+				local cues = {}
+				for _, cue in ipairs(replay.cues or {}) do if cue.type ~= "END" then table.insert(cues, cue) end end
+				replay.cues = cues
+				replay.terminal = false
+				replay.victory = nil
+				local retried = runState:RetrySharedBossRecovery(runId, argument)
+				if not retried.ok then return self:Failure(retried.code, "", previous.version) end
+			elseif replay.terminal ~= true then
+				return self:Failure("BATTLE_REPLAY_NOT_PENDING", "", previous.version)
+			end
+			local result = runState:Success(previous.run, previous.version, false)
+			result.replay = replay
+			return self:Result(result)
+		end
 		if previousBattle ~= nil and command ~= "ACK_BATTLE_REPLAY" and not abandoning then
 			if previous.run.runId ~= runId or previous.run.ownerProfileCode ~= player.ProfileCode then
 				return self:Failure("NOT_OWNER", "", previous.version)

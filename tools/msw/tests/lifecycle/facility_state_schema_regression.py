@@ -362,6 +362,77 @@ class FacilityStateSchemaRegression(unittest.TestCase):
                     self.assertEqual(raw, g.pending.PayloadJson)
                     self.assertEqual(0, g.restores)
 
+    def test_unknown_job_and_instructor_record_versions_refuse_read_and_save(self):
+        for branch in ("jobs", "instructors", "tendencyCandidates"):
+            for marker in (2, "1", True):
+                with self.subTest(branch=branch, marker=marker):
+                    self.fixture(4)
+                    data = json.loads(self.original)
+                    record = {"schemaVersion": marker, "ownedRight": {"count": 41}}
+                    if branch == "tendencyCandidates":
+                        data["lifecycle"]["instructors"] = {
+                            "INST_old": {"tendencyCandidates": record}}
+                    else:
+                        data["lifecycle"].setdefault(branch, {})["future-record"] = record
+                    raw = json.dumps(data, sort_keys=True)
+                    g = self.lua.globals()
+                    g.pending.PayloadJson, g.restores, g.encodeCalls = raw, 0, 0
+                    self.assertFalse(g.pending.ValidatePayload(g.pending))
+                    self.assertIsNone(g.pending.EnsureLifecycle(g.pending))
+                    result = g.pending.MigrateToCurrent(g.pending)
+                    self.assertFalse(result.ok)
+                    self.assertEqual("LIFECYCLE_SCHEMA_UNSUPPORTED", result.code)
+                    collected = g.registry.CollectPayloadsResult(
+                        g.registry, g.owner, self.lua.table_from(["PendingJobs"]))
+                    self.assertFalse(collected.ok)
+                    self.assertEqual(0, g.encodeCalls)
+                    self.assertEqual(0, g.restores)
+                    self.assertEqual(raw, g.pending.PayloadJson)
+
+    def test_malformed_instructor_record_or_candidates_preserve_original(self):
+        for record in ("stored-invalid", {"tendencyCandidates": "stored-invalid"}):
+            with self.subTest(record=record):
+                self.fixture(4)
+                data = json.loads(self.original)
+                data["lifecycle"]["instructors"] = {"schemaVersion": 1, "INST_old": record}
+                raw = json.dumps(data, sort_keys=True)
+                g = self.lua.globals()
+                g.pending.PayloadJson, g.restores = raw, 0
+                self.assertFalse(g.pending.ValidatePayload(g.pending))
+                self.assertIsNone(g.pending.EnsureLifecycle(g.pending))
+                result = g.pending.MigrateToCurrent(g.pending)
+                self.assertFalse(result.ok)
+                self.assertEqual("LIFECYCLE_STATE_INVALID", result.code)
+                self.assertEqual(raw, g.pending.PayloadJson)
+                self.assertEqual(0, g.restores)
+
+    def test_legacy_instructor_and_job_record_headers_round_trip_owned_fields(self):
+        for marker in (None, 0, 1):
+            with self.subTest(marker=marker):
+                self.fixture(4)
+                data = json.loads(self.original)
+                teacher = {"instructorId": "INST_old", "sourceCharacterId": "hero-retired",
+                    "grade": "NORMAL", "tendency": "str", "tendencyCandidates": ["str", "vit"],
+                    "inheritedSkillId": "unique_v2_vitality_s3", "inheritedSkillLevel": 3,
+                    "assignedCharacterId": "hero-old", "unknownKeep": {"owned": 41}}
+                job = data["lifecycle"]["jobs"]["old-heal"]
+                if marker is not None:
+                    teacher["schemaVersion"] = marker
+                    job["schemaVersion"] = marker
+                data["lifecycle"]["instructors"] = {"schemaVersion": 1, "INST_old": teacher}
+                data["lifecycle"]["assignments"] = {"schemaVersion": 1, "hero-old": "INST_old"}
+                g = self.lua.globals()
+                g.pending.PayloadJson = json.dumps(data, sort_keys=True)
+                self.assertTrue(g.pending.MigrateToCurrent(g.pending).ok)
+                saved = g.pending.PayloadJson
+                migrated = json.loads(saved)
+                self.assertEqual(teacher, migrated["lifecycle"]["instructors"]["INST_old"])
+                self.assertEqual(data["lifecycle"]["assignments"], migrated["lifecycle"]["assignments"])
+                self.assertEqual(data["lifecycle"]["appliedOps"], migrated["lifecycle"]["appliedOps"])
+                self.assertTrue(g.pending.ValidatePayload(g.pending))
+                self.assertFalse(g.pending.MigrateToCurrent(g.pending).changed)
+                self.assertEqual(saved, g.pending.PayloadJson)
+
     def test_supported_branch_and_cost_headers_preserve_known_records_and_old_receipts(self):
         for marker in (None, 0, 1):
             with self.subTest(marker=marker):

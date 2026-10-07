@@ -103,7 +103,9 @@ function repairWarehouseGrids(builder) {
   const windowTransform = builder.getComponent(W, UI_TRANSFORM);
   const detailTransform = builder.getComponent(E + '/CurrentPanel', UI_TRANSFORM);
   if (windowTransform?.RectSize?.x !== 1920 || windowTransform?.RectSize?.y !== 1080
-      || detailTransform?.anchoredPosition?.x !== 486 || detailTransform?.RectSize?.x !== 450) {
+      || detailTransform?.AlignmentOption !== 0 || detailTransform?.Pivot?.x !== 0.5
+      || detailTransform?.UIScale?.x !== 1 || !(detailTransform?.RectSize?.x > 0)
+      || detailTransform.anchoredPosition.x + detailTransform.RectSize.x / 2 > windowTransform.RectSize.x / 2) {
     throw new Error('Warehouse grid repair preflight geometry changed; review before applying');
   }
   const equipmentLayout = builder.getComponent(equipmentGrid, GRID_VIEW);
@@ -135,7 +137,9 @@ function repairWarehouseGrids(builder) {
   const repairedPanel = builder.getComponent(equipmentPanel, UI_TRANSFORM);
   const panelRight = repairedPanel.anchoredPosition.x + repairedPanel.RectSize.x / 2;
   const detailLeft = detailTransform.anchoredPosition.x - detailTransform.RectSize.x / 2;
-  if (panelRight !== 239 || detailLeft !== 261 || detailLeft - panelRight !== 22) {
+  // The detail card is independently authored. Keep its current width/origin;
+  // require the approved minimum gutter rather than restoring an old snapshot.
+  if (panelRight !== 239 || detailLeft - panelRight < 22) {
     throw new Error(`Warehouse grid repair gap changed: panelRight=${panelRight} detailLeft=${detailLeft}`);
   }
 }
@@ -238,10 +242,10 @@ if (b.find(grTpl)) {
 }
 
 // 4. Right Item Detail Panel (CurrentPanel)
-// Extended vertically down to y = -455 (height 760), perfectly matching Left Panel
+// Preserve the independently authored detail card's current geometry.
 const D = E + '/CurrentPanel';
 skin(D, 'panel-content', 1);
-b.patch(D, { pos: [486, -75], rect_size: [450, 760], display_order: 10 });
+b.patch(D, { display_order: 10 });
 b.patchComponent(D, S, { Color: white, Enable: true });
 
 // Keep the item detail panel free of decorative marks, including behind the M/P badge.

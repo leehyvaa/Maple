@@ -43,6 +43,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             ("ManualExplorationLogic", {"EnsureActivityToken"}),
             ("SettlementLogic", {"EnsureSettlement", "ResumeAll"}),
             ("LeagueMatchDomainLogic", {"ReadCount", "BuildPerformanceScoreBreakdown"}),
+            ("SharedBossCombatPolicyLogic", {"ResolveCommittedPartyWins"}),
             ("PlayerRunStateClientProjectionSupportLogic", None),
         ]:
             cls.harness.load_class(name, methods)

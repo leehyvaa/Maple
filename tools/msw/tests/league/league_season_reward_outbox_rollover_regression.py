@@ -42,7 +42,7 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             "Hydrate", "GetData", "RestorePayload", "CreateWorkingCopy",
             "AddStackableOnce", "GetStackableAmount", "ValidatePayload"})
         cls.harness.load_class("PlayerInventorySupportLogic", {
-            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
+            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial", "GetPayloadCompatibilityCode"})
         cls.harness.load_class("InventoryOperationCatalogLogic", {
             "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
         cls.harness.load_class("SkillProjectionDomainLogic", {"LegacyFragmentStoneRate"})

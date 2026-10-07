@@ -135,7 +135,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		self:ReleaseBasicMotion(record.motionImpact)
 		record.motionKind = nil
 		record.motionPlayRate = nil
-		if finished == "SKILL" then
+		if finished == "SKILL" and not Environment:IsPublishedPlay() then
 			-- Effect End owns cleanup; the next basic attack must not truncate this clip.
 			log("DE-MANA SKILL_END unit=" .. unitId .. " skill=" .. (record.motionSkillId or ""))
 		end
@@ -331,7 +331,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			record.cueText.TextGUIRendererComponent.Text = label
 			record.cueText.TextGUIRendererComponent.FontColor = color
 		end
-		log("DE-PLACEMENT CUE_SHOW unit=" .. unitId .. " label=" .. label)
+		if not Environment:IsPublishedPlay() then log("DE-PLACEMENT CUE_SHOW unit=" .. unitId .. " label=" .. label) end
 		local key = "cue:" .. unitId
 		if (timers[key] or 0) > 0 then _TimerService:ClearTimer(timers[key]) end
 		local generation = view.GetGeneration()
@@ -340,7 +340,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			if generation ~= view.GetGeneration() or view.GetTimers() == nil
 				or view.GetTimers()[key] ~= timerId or (view.GetUnits() or {})[unitId] ~= record then return end
 			view.GetTimers()[key] = nil
-			log("DE-PLACEMENT CUE_HIDE unit=" .. unitId)
+			if not Environment:IsPublishedPlay() then log("DE-PLACEMENT CUE_HIDE unit=" .. unitId) end
 			if isvalid(record.cueText) then record.cueText.Enable = false end
 			-- Labels have no ownership of actor motion; damage text must not cancel an attack.
 		end, 0.55)
@@ -369,6 +369,13 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSkillEffect(table record)
 		-- Stop both the caster charge and target hit on expiry, recast, or battle exit.
+		record.skillEffectToken = (record.skillEffectToken or 0) + 1
+		for _, connection in ipairs(record.skillEffectConnections or {}) do
+			if isvalid(connection.entity) then
+				connection.entity:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, connection.subscription)
+			end
+		end
+		record.skillEffectConnections = nil
 		record.effectAge = nil
 		record.pendingSkillVisual = nil
 		record.skillProjectile = nil
@@ -466,7 +473,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		layer.motionSkillId = skillId
 		self:PlaySkillEffectClips(layer,target,visual)
 		if eventKind == "PASSIVE_START" then self:ShowPassiveIcon(record,skillId,visual) end
-		log("DE-PASSIVE PLAY skill="..skillId.." trigger="..eventKind.." mpCost=0 motionUnchanged=true")
+		if not Environment:IsPublishedPlay() then log("DE-PASSIVE PLAY skill="..skillId.." trigger="..eventKind.." mpCost=0 motionUnchanged=true") end
 		return true
 	end
 
@@ -490,14 +497,6 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			end
 			layer.skillEffectHomePosition = Vector2(0,36)
 			table.insert(record.passiveLayers,layer)
-			for _, entity in ipairs({layer.chargeEffect,layer.skillEffect}) do
-				local effectEntity = entity
-				local subscription = effectEntity:ConnectEvent(SpriteGUIAnimPlayerEndEvent,function(event)
-					if isvalid(effectEntity) then effectEntity.Enable = false end
-					log("DE-SKILL LAYER_END skill="..tostring(layer.effectSkillId).." native=true")
-				end)
-				table.insert(layer.skillEffectConnections,{entity=effectEntity,subscription=subscription})
-			end
 		end
 		return layer
 	end
@@ -529,7 +528,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		end
 		self:PlaySkillEffectClips(layer, target, effectVisual)
 		self:ShowCue(unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
-		log("DE-SKILL CAST_INDEPENDENT unit="..unitId.." skill="..skillId.." bodyLimited=true")
+		if not Environment:IsPublishedPlay() then log("DE-SKILL CAST_INDEPENDENT unit="..unitId.." skill="..skillId.." bodyLimited=true") end
 	end
 
 
@@ -570,7 +569,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		record.effectAge = 0
 		record.effectSkillId = visual.skillId or visual.id or record.motionSkillId or visual.name or ""
 		local charge = record.chargeEffect
-		if isvalid(charge) and visual.casterRuid ~= "" then
+		if isvalid(charge) and (visual.casterRuid or "") ~= "" then
 			charge.Enable = false
 			if charge.Parent ~= record.entity then charge:AttachTo(record.entity) end
 			local scale = record.entity.UITransformComponent.RectSize.y / 159.8
@@ -588,6 +587,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			charge.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
 			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
 			charge.SpriteGUIRendererComponent.FlipX = right
+			self:ObserveSkillEffect(record, charge)
 			charge.Enable = true
 		end
 		if (visual.projectileRuid or "") ~= "" and target ~= nil and not target.dead
@@ -598,12 +598,27 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		self:PlaySkillHitClip(record, target, visual)
 	end
 
+	@ExecSpace("ClientOnly")
+	method void ObserveSkillEffect(table record, Entity effect)
+		-- Each pooled cast/proc observes its own lease; late native ends cannot hide a new cast.
+		local view = self:GetContext("default")
+		if view == nil or not isvalid(effect) then return end
+		local generation, token = view.GetGeneration(), record.skillEffectToken
+		record.skillEffectConnections = record.skillEffectConnections or {}
+		local subscription = effect:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+			if generation ~= view.GetGeneration() or token ~= record.skillEffectToken or not isvalid(effect) then return end
+			effect.Enable = false
+			if not Environment:IsPublishedPlay() then log("DE-SKILL EFFECT_END skill=" .. tostring(record.effectSkillId) .. " native=true") end
+		end)
+		table.insert(record.skillEffectConnections, {entity = effect, subscription = subscription})
+	end
+
 
 	@ExecSpace("ClientOnly")
 	method void PlaySkillHitClip(table record, table target, table visual)
 		-- Attach and start the target-side hit clip when a valid target remains alive.
 		local effect = record.skillEffect
-		if isvalid(effect) and visual.hitRuid ~= "" and target ~= nil and not target.dead
+		if isvalid(effect) and (visual.hitRuid or "") ~= "" and target ~= nil and not target.dead
 			and isvalid(target.entity) and effect:AttachTo(target.entity) then
 			effect.Enable = false
 			effect.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
@@ -617,6 +632,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			effect.UITransformComponent.anchoredPosition = Vector2(0,
 				target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
 			_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
+			self:ObserveSkillEffect(record, effect)
 			effect.Enable = true
 		end
 	end
@@ -645,7 +661,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		renderer.ImageRUID = DataRef(visual.projectileRuid)
 		_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
 		effect.Enable = true
-		log("DE-SKILL PROJECTILE_BEGIN name=" .. visual.name)
+		if not Environment:IsPublishedPlay() then log("DE-SKILL PROJECTILE_BEGIN name=" .. visual.name) end
 	end
 
 
@@ -669,41 +685,131 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			record.skillProjectile = nil
 			record.skillEffect.Enable = false
 			self:PlaySkillHitClip(record, target, flight.visual)
-			log("DE-SKILL PROJECTILE_HIT name=" .. flight.visual.name)
+			if not Environment:IsPublishedPlay() then log("DE-SKILL PROJECTILE_HIT name=" .. flight.visual.name) end
 		end
 	end
 
 
 	@ExecSpace("ClientOnly")
 	method Entity CreateImpactEffect(table target, string ruid, boolean loop)
-		-- Spawns a short-lived board impact sprite from the shared drop template.
+		-- Leases a board sprite; concurrent hits stay visible and completed sprites are reused.
 		local view = self:GetContext("default")
 		if view == nil then return nil end
-		if target == nil or not isvalid(target.entity) or ruid == "" then return nil end
-		local effect = _SpawnService:SpawnByEntity(view.GetDropTemplate(), "SkillImpact", Vector3(0, 0, 0), view.Find("/GridSurface"), false)
-		if not isvalid(effect) then return nil end
+		if target == nil or not isvalid(target.entity) or ruid == nil or ruid == "" then return nil end
+		local generation, effects = view.GetGeneration(), view.GetImpactEffects()
+		local entry = nil
+		for _, candidate in ipairs(effects) do
+			if candidate.active == false and isvalid(candidate.entity) then entry = candidate break end
+		end
+		if entry == nil then
+			local template, parent = view.GetDropTemplate(), view.Find("/GridSurface")
+			if not isvalid(template) or not isvalid(parent) then return nil end
+			local spawned = _SpawnService:SpawnByEntity(template, "SkillImpact", Vector3(0, 0, 0), parent, false)
+			if not isvalid(spawned) then return nil end
+			spawned.Enable = false
+			if generation ~= view.GetGeneration() or effects ~= view.GetImpactEffects() or not isvalid(target.entity) then
+				_EntityService:Destroy(spawned)
+				return nil
+			end
+			entry = {entity = spawned, token = 0}
+			table.insert(effects, entry)
+		end
+		-- Reserve before native resource access, which can yield during a replay replacement.
+		entry.active, entry.remaining = true, 4
+		entry.token = entry.token + 1
+		local token, effect = entry.token, entry.entity
+		effect.Enable = false
 		local transform = effect.UITransformComponent
 		transform.AnchorsMin, transform.AnchorsMax, transform.Pivot = Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, 0.5)
 		transform.RectSize = Vector2(160, 160)
 		transform.UIScale = Vector3(1, 1, 1)
+		transform.UIRotation = Vector3(0, 0, 0)
 		transform.anchoredPosition = target.entity.UITransformComponent.anchoredPosition + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
 		local renderer = effect.SpriteGUIRendererComponent
 		renderer.Enable, renderer.RaycastTarget = true, false
 		renderer.Type = ImageType.Simple
 		renderer.Color = Color.white
 		renderer.LocalScale = Vector2(1, 1)
+		renderer.LocalPosition = Vector2(0, 0)
+		renderer.FlipX, renderer.FlipY = false, false
+		renderer.PlayRate = math.max(0.01, _CombatReplayDirectorLogic.Speed or 1)
+		renderer.StartFrameIndex, renderer.EndFrameIndex = 0, 2147483647
 		renderer.PreserveSprite = PreserveSpriteType.NativeSize
-		renderer.ImageRUID = DataRef(ruid)
 		renderer.AnimClipPlayType = loop and SpriteAnimClipPlayType.Loop or SpriteAnimClipPlayType.Onetime
-		effect.Enable = true
-		_UILogic:SetSiblingIndex(transform, 1000000)
-		if not loop then
-			effect:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+		renderer.ImageRUID = DataRef(ruid)
+		if generation ~= view.GetGeneration() or effects ~= view.GetImpactEffects()
+			or not entry.active or entry.token ~= token or not isvalid(effect) then
+			if entry.active and entry.token == token then
+				entry.active = false
+				entry.token += 1
+				for index, candidate in ipairs(effects) do
+					if candidate == entry then table.remove(effects, index) break end
+				end
 				if isvalid(effect) then _EntityService:Destroy(effect) end
+			end
+			return nil
+		end
+		if not loop then
+			entry.subscription = effect:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+				if entry.active and entry.token == token then self:ReleaseImpactEffect(effect) end
 			end)
 		end
-		table.insert(view.GetImpactEffects(), {entity = effect, remaining = 4})
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		effect.Enable = true
 		return effect
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseImpactEffect(Entity effect)
+		-- Invalidate the lease before native callbacks; keep at most 32 idle sprites per board.
+		local view = self:GetContext("default")
+		if view == nil or effect == nil then return end
+		local effects, found, idle = view.GetImpactEffects(), nil, 0
+		for index, entry in ipairs(effects) do
+			if entry.entity == effect then found = index end
+			if entry.active == false and isvalid(entry.entity) then idle += 1 end
+		end
+		if found == nil then
+			if isvalid(effect) then _EntityService:Destroy(effect) end
+			return
+		end
+		local entry = effects[found]
+		if entry.active == false then return end
+		entry.active = false
+		entry.token = (entry.token or 0) + 1
+		-- A native end can precede the melee result; detached jobs must not release a later lease.
+		for _, job in pairs(view.GetImpactJobs()) do
+			if job.effect == effect then job.effect = nil end
+		end
+		local subscription = entry.subscription
+		entry.subscription = nil
+		if isvalid(effect) then
+			if subscription ~= nil then effect:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, subscription) end
+			effect.Enable = false
+		end
+		if not isvalid(effect) or idle >= 32 then
+			table.remove(effects, found)
+			if isvalid(effect) then _EntityService:Destroy(effect) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearImpactEffects()
+		-- Battle exit destroys both leased and idle sprites and invalidates queued native ends.
+		local view = self:GetContext("default")
+		if view == nil then return end
+		local effects = view.GetImpactEffects()
+		while #effects > 0 do
+			local entry = table.remove(effects)
+			entry.active = false
+			entry.token = (entry.token or 0) + 1
+			local effect = entry.entity
+			if isvalid(effect) then
+				if entry.subscription ~= nil then effect:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, entry.subscription) end
+				_EntityService:Destroy(effect)
+			end
+			entry.subscription = nil
+		end
 	end
 
 
@@ -717,13 +823,21 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local units = view.GetUnits()
 		local source, target = units[job.sourceId], units[job.targetId]
 		local visual = job.visual
+		if source == nil or target == nil or not isvalid(source.entity) or not isvalid(target.entity) then
+			job.duration, job.ready = 0, true
+			return
+		end
 		job.duration = visual ~= nil and (visual.projectileRuid or "") ~= "" and 0.3 or 0
-		if job.duration > 0 and source ~= nil and target ~= nil then
+		if job.duration > 0 then
+			local generation = view.GetGeneration()
 			job.effect = self:CreateImpactEffect(source, visual.projectileRuid, true)
-			if isvalid(job.effect) then
+			if generation == view.GetGeneration() and isvalid(job.effect) and isvalid(target.entity) then
 				job.start = job.effect.UITransformComponent.anchoredPosition
 				job.finish = target.entity.UITransformComponent.anchoredPosition + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
 				job.effect.SpriteGUIRendererComponent.FlipX = job.finish.x >= job.start.x
+			else
+				if isvalid(job.effect) then self:ReleaseImpactEffect(job.effect) end
+				job.effect, job.duration, job.ready = nil, 0, true
 			end
 		end
 		if job.duration == 0 then job.ready = true end
@@ -748,7 +862,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			end
 			for _, job in pairs(view.GetImpactJobs()) do
 				job.started, job.ready = true, true
-				if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+				if isvalid(job.effect) then self:ReleaseImpactEffect(job.effect) end
+				job.effect = nil
 			end
 			self:DrainImpacts(true)
 			return false
@@ -758,7 +873,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			for _, job in pairs(view.GetImpactJobs()) do
 				if job.authoritative and not job.confirmed then
 					job.ready = true
-					if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+					if isvalid(job.effect) then self:ReleaseImpactEffect(job.effect) end
+					job.effect = nil
 				end
 			end
 			view.SetPendingEnd({sessionKey = sessionKey, cue = cue})
@@ -782,9 +898,10 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DrainImpacts(boolean skipped)
-		-- Commits queued board results in order once their gating impact job is ready.
+		-- Only the captured board generation may commit queued results or clear its impact guard.
 		local view = self:GetContext("default")
 		if view == nil then return end
+		local generation = view.GetGeneration()
 		local waiting = false
 		local units = view.GetUnits()
 		-- Even an empty landing must finish its confirmed flight before the battle outro.
@@ -809,6 +926,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 						end
 					end
 				end
+				-- Native effect loading can yield while another replay replaces this board.
+				if generation ~= view.GetGeneration() then return end
 				view.SetApplyingImpact(true)
 				local appliedCue = entry.cue
 				if skipped then
@@ -816,8 +935,10 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 					for key, value in pairs(entry.cue) do appliedCue[key] = value end
 					appliedCue.suppressAudio = true
 				end
-				view.ApplyCue(entry.sessionKey, appliedCue)
-				view.SetApplyingImpact(false)
+				local ok, reason = pcall(function() view.ApplyCue(entry.sessionKey, appliedCue) end)
+				if generation == view.GetGeneration() then view.SetApplyingImpact(false) end
+				if not ok then error(reason) end
+				if generation ~= view.GetGeneration() then return end
 				if not Environment:IsPublishedPlay() then log("DE-IMPACT APPLY target=" .. targetId .. " kind=" .. entry.cue.type .. " hp=" .. tostring(target ~= nil and target.hp or -1)) end
 			end
 			if #queue > 0 then waiting = true end
@@ -829,8 +950,9 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if not waiting and pendingEnd ~= nil then
 			view.SetPendingEnd(nil)
 			view.SetApplyingImpact(true)
-			view.ApplyCue(pendingEnd.sessionKey, pendingEnd.cue)
-			view.SetApplyingImpact(false)
+			local ok, reason = pcall(function() view.ApplyCue(pendingEnd.sessionKey, pendingEnd.cue) end)
+			if generation == view.GetGeneration() then view.SetApplyingImpact(false) end
+			if not ok then error(reason) end
 		end
 	end
 
@@ -840,7 +962,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local view = self:GetContext("default")
 		if view == nil then return end
 		for key, job in pairs(view.GetImpactJobs()) do
-			if job.basic and job.ready then
+			if job.ready then
 				job.retiredAge = (job.retiredAge or 0) + delta
 				if job.retiredAge > 1 then view.GetImpactJobs()[key] = nil end
 			end
@@ -867,7 +989,10 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 					if progress >= 1 and (not job.authoritative or job.confirmed) then
 						job.ready = true
 						-- A sword slash completes its native clip after committing the visual hit.
-						if (not job.basic or job.authoritative) and isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+						if (not job.basic or job.authoritative) and isvalid(job.effect) then
+							self:ReleaseImpactEffect(job.effect)
+							job.effect = nil
+						end
 						if job.basic and job.authoritative and not Environment:IsPublishedPlay() then
 							log("DE-BASIC ARRIVE id=" .. key .. " seconds=" .. tostring(job.elapsed))
 						end
@@ -878,10 +1003,10 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local impactEffects = view.GetImpactEffects()
 		for index = #impactEffects, 1, -1 do
 			local effect = impactEffects[index]
+			if effect.active == false then continue end
 			effect.remaining -= delta
 			if not isvalid(effect.entity) or effect.remaining <= 0 then
-				if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
-				table.remove(impactEffects, index)
+				self:ReleaseImpactEffect(effect.entity)
 			else effect.entity.SpriteGUIRendererComponent.PlayRate = rate end
 		end
 		if delta > 0 then self:DrainImpacts(false) end
@@ -1026,7 +1151,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local generation = view.GetGeneration()
 		job.effect = self:CreateImpactEffect(source, visual.projectileRuid, projectile)
 		if generation ~= view.GetGeneration() then
-			if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+			if isvalid(job.effect) then self:ReleaseImpactEffect(job.effect) end
+			job.effect = nil
 			return
 		end
 		if not isvalid(job.effect) then job.ready = true return end
@@ -1270,7 +1396,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		job.confirmed = true
 		if job.started and job.elapsed >= job.duration then
 			job.ready = true
-			if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+			if isvalid(job.effect) then self:ReleaseImpactEffect(job.effect) end
+			job.effect = nil
 		end
 		if not Environment:IsPublishedPlay() then log("DE-BASIC CONFIRMED id=" .. cue.basicAttackId .. " tick=" .. tostring(cue.tick)
 			.. " flightComplete=" .. tostring(job.ready == true)) end

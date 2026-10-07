@@ -550,10 +550,19 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void QueryPurchaseRecovery()
+		-- Reconcile with bounded reads, then expose only an explicit original-order recheck.
 		self.PurchaseInFlight = false
 		self.PendingPurchaseId = ""
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
+		local order = self._T.shopOrder
+		if order ~= nil and not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(order) then
+			order.retryReady = true
+			self.StatusText.Text = self:ErrorMessage("REQUEST_TIMEOUT")
+			if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = true end
+			self:Render()
+			return
+		end
 		local id = "shop-recovery-" .. _UtilLogic:NewGuid()
 		self.PendingGetShopId = id
 		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, id)
@@ -981,7 +990,7 @@ script ShopUILogic extends Logic
 		if order ~= nil then
 			local bridge = self:GetBridge()
 			if order.retryReady ~= true or bridge == nil then return end
-			order.retryReady = false; order.elapsed = 0
+			order.retryReady = false; order.elapsed = 0; order.automaticRecoveryReads = 0
 			self.PurchaseInFlight = true
 			self.PendingPurchaseId = order.requestId
 			self.PendingGetShopId = ""

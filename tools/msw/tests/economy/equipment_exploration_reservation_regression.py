@@ -17,6 +17,7 @@ class EquipmentExplorationReservationRegression(unittest.TestCase):
         self.h.load_class("PlayerRunStateComponent", {
             "ReservationBlocksEquipment", "CheckExplorationEquipmentReservation"
         })
+        self.h.load_class("ExplorationEquipmentReservationDomainLogic")
         self.h.load_class("SkillEquipmentApplicationLogic", {
             "EquipmentResult", "CheckEquipmentReservation", "EquipItem", "SwapEquipment", "UnequipItem"
         })
@@ -69,7 +70,7 @@ class EquipmentExplorationReservationRegression(unittest.TestCase):
                 queryCalls=queryCalls+1
                 return realCheck(self,itemId,targetId)
             end
-            owner={GetComponent=function(_, name)
+            owner={Id='reservation-fixture',GetComponent=function(_, name)
                 if name=='script.PlayerInventoryComponent' then return inventory end
                 if name=='script.CharacterDataComponent' then return {} end
                 if name=='script.PlayerGameplayFactOutboxComponent' then return {} end

@@ -422,6 +422,8 @@ script ChampionsSimulationDomainLogic extends Logic
 	method table BuildScrubbedReplayEnvironment(table environment, string playerPartyId)
 		-- Retains shared world state while removing rival-owned boss identity and contribution telemetry.
 		local scrubbed = _MasterDataValueLogic:CopyValue(environment or {})
+		-- The archive retains authority state; client replay needs the public HP/actor projections only.
+		scrubbed.bossEncounters = nil
 		local hidden = scrubbed.hiddenBoss
 		if hidden ~= nil and hidden.defeatedByPartyId ~= playerPartyId then
 			hidden.defeatedByPartyId = ""
@@ -471,6 +473,12 @@ script ChampionsSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveCommittedBossWins(table run, string partyId)
+		-- Preserve the championship entry point while sharing the authoritative victory policy.
+		return _SharedBossCombatPolicyLogic:ResolveCommittedPartyWins(run, partyId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ScoreSharedChampionshipParty(table simulation, table squad, string partyId, table conditions)
 		-- Scores one slot from the shared dungeon without permanently rebinding the run's player party.
 		local run = simulation ~= nil and simulation.run or nil
@@ -491,6 +499,8 @@ script ChampionsSimulationDomainLogic extends Logic
 		local partyStats = _DungeonResultReportLogic:BuildTraceStatsForParty(run, partyId)
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		local partyHidden = hidden ~= nil and hidden.defeatedByPartyId == partyId
+		local committedWins = self:ResolveCommittedBossWins(run, partyId)
+		if committedWins ~= nil then partyHidden = committedWins.hidden end
 		if simulation.report ~= nil and simulation.report.summary ~= nil then
 			simulation.report.summary.eventCount = partyStats.eventCount
 			simulation.report.summary.combatCount = partyStats.combatCount
@@ -502,7 +512,9 @@ script ChampionsSimulationDomainLogic extends Logic
 		local overlaySummary = _AsyncSnapshotLogic:CopyValue(previousSummary or {})
 		local session = run.environment ~= nil and run.environment.bossSession or nil
 		local participated = self:PartyParticipatedInBossSession(run, partyId)
-		if session ~= nil and session.status == "VICTORY" and participated then
+		if committedWins ~= nil then
+			overlaySummary.bossSessionStatus = committedWins.main and "VICTORY" or "IDLE"
+		elseif session ~= nil and session.status == "VICTORY" and participated then
 			overlaySummary.bossSessionStatus = "VICTORY"
 		elseif participated then
 			overlaySummary.bossSessionStatus = session ~= nil and (session.status or "IDLE") or "IDLE"
@@ -516,6 +528,7 @@ script ChampionsSimulationDomainLogic extends Logic
 			.. " encounters=" .. tostring(partyStats.rivalEncounterCount)) end
 		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
 		local bossWin = partyHidden == true or overlaySummary.bossSessionStatus == "VICTORY"
+		if committedWins ~= nil then bossWin = bossWin or committedWins.dimensional end
 		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS SCORE_BOSS party=" .. tostring(partyId)
 			.. " hidden=" .. tostring(partyHidden == true)
 			.. " session=" .. tostring(overlaySummary.bossSessionStatus)

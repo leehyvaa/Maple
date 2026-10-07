@@ -162,21 +162,32 @@ script ScoutSkillOddsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FitToViewport(Entity card)
-		-- Keeps the authored spot under the link, lifting the card only as far as a short viewport needs.
+		-- Fits the complete authored card in parent-local bounds; pointer conversion includes this scale.
 		local transform = card.UITransformComponent
 		if not self.CardTopKnown then
 			self.CardTopY = transform.anchoredPosition.y
+			self._T.cardRestingX = transform.anchoredPosition.x
+			local scale = transform.UIScale
+			self._T.cardRestingScale = Vector3(scale.x, scale.y, scale.z)
 			self.CardTopKnown = true
 		end
-		local lowerY = self:LocalPoint(card.Parent, Vector2.zero).y
-		local upperY = self:LocalPoint(card.Parent, Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight)).y
-		-- Parent-local y of the anchor (panel centre) is 0 for this middle-center card with a top pivot.
-		local height = transform.RectSize.y
-		local top = math.max(self.CardTopY, lowerY + 12 + height)
-		top = math.min(top, upperY - 12)
-		transform.anchoredPosition = Vector2(transform.anchoredPosition.x, top)
+		local lower = self:LocalPoint(card.Parent, Vector2.zero)
+		local upper = self:LocalPoint(card.Parent, Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight))
+		local rest = self._T.cardRestingScale
+		local width = transform.RectSize.x * rest.x
+		local height = transform.RectSize.y * rest.y
+		local factor = math.min(1, math.max(1, upper.x - lower.x - 24) / width,
+			math.max(1, upper.y - lower.y - 24) / height)
+		transform.UIScale = Vector3(rest.x * factor, rest.y * factor, rest.z)
+		width = width * factor
+		height = height * factor
+		-- The card keeps its middle-center anchor and top pivot; only its fitted bounds change.
+		local x = math.max(lower.x + 12 + width / 2, self._T.cardRestingX)
+		x = math.min(x, upper.x - 12 - width / 2)
+		local top = math.min(math.max(self.CardTopY, lower.y + 12 + height), upper.y - 12)
+		transform.anchoredPosition = Vector2(x, top)
 		log("DE-SCOUT SKILL_ODDS_FIT top=" .. tostring(math.floor(top)) .. " bottom=" .. tostring(math.floor(top - height))
-			.. " viewportBottom=" .. tostring(math.floor(lowerY)))
+			.. " viewportBottom=" .. tostring(math.floor(lower.y)) .. " scale=" .. tostring(factor))
 	end
 
 	@ExecSpace("ClientOnly")

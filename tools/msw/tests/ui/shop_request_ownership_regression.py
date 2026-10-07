@@ -75,7 +75,8 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
                 Dispose = function() end
             }
             _PresentationCopyCatalogLogic = {
-                Text = function(self,key) return key end
+                Text = function(self,key) return key end,
+                Format = function(self,key,args) return key end
             }
             _SupportDiagnosticLogic = {
                 BeginRequest = function(self,operation,requestId) return requestId end,
@@ -98,6 +99,7 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
             local view = _ShopUILogic
             view.ScreenRoot = {Enable=false}
+            view.ConfirmPopup = {Enable=false}
             view.StatusText = {Text=''}
             view.Bridge = {}
             view.GetBridge = function(self) return self.Bridge end
@@ -105,6 +107,8 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
             view.CloseConfirmPopup = function() end
             view.RebuildVisibleProducts = function() end
             view.Render = function() _test_render_calls = _test_render_calls + 1 end
+            -- Reward rendering is a port; capture admission without altering request ownership.
+            view.ShowPurchaseAcquired = function(self,operation,result) _test_acquired_operation=operation end
             view.ProductCopy = function(self,product,field) return tostring(product.productId or '') end
             view.ErrorMessage = function(self,code) return tostring(code or '') end
             view.VisibleProducts = {
@@ -166,15 +170,17 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
         self.view.Close(self.view)
         self.view.Open(self.view)
-        purchase_b = self._purchase()
-        self.assertNotEqual(purchase_a, purchase_b)
-        self.assertTrue(self.view.PurchaseInFlight)
-        self.assertEqual(self.view.SelectedProductId, "MESO_PACK")
-
+        # A preserved uncertain order needs an owned read, then a same-ID recheck.
+        self.view.PurchaseSelected(self.view)
+        self.assertEqual(len(self.lua.globals()._test_purchase_ids), 1)
         self._respond("PurchaseShop", purchase_a, "late-a")
+        self.assertNotEqual(self.view.Snapshot.marker, "late-a")
+        get_ids = self.lua.globals()._test_get_ids
+        self._respond("GetShop", str(get_ids[len(get_ids)]), "recovery")
+        purchase_b = self._purchase()
+        self.assertEqual(purchase_a, purchase_b)
         self.assertTrue(self.view.PurchaseInFlight)
         self.assertEqual(self.view.SelectedProductId, "MESO_PACK")
-        self.assertNotEqual(self.view.Snapshot.marker, "late-a")
 
         self._respond("PurchaseShop", purchase_b, "current-b")
         self.assertFalse(self.view.PurchaseInFlight)
@@ -250,7 +256,7 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 
         self.assertFalse(self.lua.globals()._StarterWeaponUILogic.Waiting)
         self.assertEqual(self.view.Snapshot.marker, "starter-result")
-        self.assertEqual(self.view.StatusText.Text, "선택한 7레벨 무기를 창고에 지급했습니다.")
+        self.assertEqual(self.view.StatusText.Text, "ui.shop.starter.claimed")
 
 
 class StarterWeaponOwnershipRegression(unittest.TestCase):

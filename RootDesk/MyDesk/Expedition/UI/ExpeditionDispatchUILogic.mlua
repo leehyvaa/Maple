@@ -162,6 +162,11 @@ script ExpeditionDispatchUILogic extends Logic
 		if _UIScreenRequestSessionLogic:AdvanceTimeout(self._T.dispatchSession, delta) then
 			self._T.dispatchReadId = ""
 			self._T.pendingMutationTheme = ""
+			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(self._T.dispatchSession) then
+				self.RequestPhase = "ERROR:REQUEST_TIMEOUT"
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. "REQUEST_TIMEOUT"
+				return
+			end
 			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
 			local bridge = self:GetBridge()
 			if bridge ~= nil then

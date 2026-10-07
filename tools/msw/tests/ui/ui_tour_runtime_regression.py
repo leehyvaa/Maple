@@ -331,13 +331,19 @@ class UITourRegression(unittest.TestCase):
             local name=child('TourSample_RowNameTemplate_1')
             local points=child('TourSample_RowPointsTemplate_1')
             local name2=child('TourSample_RowNameTemplate_2')
+            local expected={}
+            for _,node in ipairs(_UITourCatalogLogic:Group('HeadquartersUI').nodes)do
+                if node.sampleRows then expected[node.path]=node.sampleRows end
+            end
+            local nameRows=expected[base..'RowNameTemplate']
             assert(rank and name and points and name2)
             assert(rank.UITransformComponent.anchoredPosition.x==26)
             assert(name.UITransformComponent.anchoredPosition.x==128,'name column was reflowed')
             assert(points.UITransformComponent.anchoredPosition.x==565,'points column was reflowed')
             assert(name.UITransformComponent.AlignmentOption==4)
-            assert(name.UITransformComponent.anchoredPosition.y==-122)
-            assert(name2.UITransformComponent.anchoredPosition.y==-176)
+            assert(nameRows and nameRows.spacing>0)
+            assert(name.UITransformComponent.anchoredPosition.y==nameRows.position.y)
+            assert(name2.UITransformComponent.anchoredPosition.y==nameRows.position.y-nameRows.spacing)
             assert(rank.TextGUIRendererComponent.Text=='1')
             assert(before==originalFingerprint())
         ''')

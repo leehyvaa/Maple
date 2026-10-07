@@ -15,7 +15,8 @@
 // are fine here because the child keeps its own fixed size.
 
 const path = require("path");
-const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+// This pass only adds hit areas; unrelated appearance policies have other owners.
+const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const TRANSFORM = "MOD.Core.UITransformComponent";
 const MIN_TOUCH = 88;

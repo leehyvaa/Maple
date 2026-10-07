@@ -7,6 +7,9 @@ const track = {r: 52/255, g: 65/255, b: 80/255, a: 1};
 // Light backing for bars that carry dark overlay text (skill mastery exp label sits on the bar).
 const lightTrack = {r: 204/255, g: 217/255, b: 235/255, a: 1};
 function role(path) {
+  // Pixel objective gauges keep disabled sprite companions on the same solid track/fill contract.
+  if (/^\/ui\/QuestAchievementUI\/ScreenRoot\/SafeArea\/Window\/ObjectiveList\/ItemTemplate\/Gauge(?:\/Fill)?$/.test(path))
+    return path.endsWith('/Fill') ? 'fill' : 'track';
   // Skill mastery exp bars were a stretched thin divider sprite with tapering ends.
   if (/^\/ui\/SkillMasteryUI\/.*\/Row[1-5]\/ExpBarBg(?:\/ExpBarFill)?$/.test(path))
     return path.endsWith('/ExpBarFill') ? 'fill' : 'lightTrack';

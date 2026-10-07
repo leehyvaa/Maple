@@ -17,7 +17,8 @@ class AllianceShopCommitOutcome(unittest.TestCase):
     def setUpClass(cls):
         DONATION.AllianceDonationRegression.setUpClass()
         cls.h, cls.lua = DONATION.AllianceDonationRegression.h, DONATION.AllianceDonationRegression.lua
-        cls.h.load_class('EndgameApplicationSupportLogic', {'SupportPurchaseAllianceShop'})
+        cls.h.load_class('EndgameApplicationSupportLogic', {
+            'SupportPurchaseAllianceShop', 'SupportAcknowledgeAllianceShopGrant'})
         cls.h.load_class('AllianceEconomyDomainLogic', {'PurchaseShop', 'CancelShopReservation', 'AcknowledgeShopDelivery'})
         cls.h.load_class('AsyncSnapshotLogic', {'CopyValue'})
 

@@ -21,6 +21,8 @@ class LeaguePhaseProgress(unittest.TestCase):
         cls.h.load_class('LeagueSeasonDomainLogic')
         cls.h.load_class('LeaguePromotionDomainLogic')
         cls.h.load_class('LeagueScheduleDomainLogic')
+        cls.h.load_class('LeagueMatchDomainLogic')
+        cls.h.load_class('LeagueSettlementProjectionSupportLogic')
         cls.lua.execute("""
             _LeagueCatalogLogic={GetTier=function()
                 return {tierId='BRONZE',promoteDirectRank=0,playoffFromRank=0,playoffToRank=0,
@@ -119,6 +121,80 @@ class LeaguePhaseProgress(unittest.TestCase):
                 assert(again.ok and _HttpService:JSONEncode(reloaded)==beforeReplay,'completion replay changed outcome')
                 assert(reloaded.pendingMatch.receipt=='old-entry-receipt' and reloaded.unclaimedReward.gold==123)
             end
+        """)
+
+    def test_legacy_playoff_without_team_indexes_keeps_ranking_and_completion(self):
+        self.lua.execute("""
+            local season=seasonCopy('PLAYOFF')
+            season.playerTeamIndex=1
+            season.playoff.teamIndexes=nil
+            season.playoff.currentRound=3
+            local before=_HttpService:JSONEncode(season)
+            local rows=_LeaguePromotionDomainLogic:BuildPlayoffRanking(season)
+            assert(#rows==2 and rows[1].isPlayer and rows[1].score==100,
+                'legacy frozen group disappeared from ranking')
+            assert(_HttpService:JSONEncode(season)==before,'ranking read rewrote season')
+            assert(_LeaguePromotionDomainLogic:ResolveCompletionIfDue(season).ok)
+            assert(season.outcome.classification=='PROMOTED_PLAYOFF' and season.outcome.playoffRank==1)
+            local saved=_HttpService:JSONEncode(season)
+            local restored=_HttpService:JSONDecode(saved)
+            local beforeReplay=_HttpService:JSONEncode(restored)
+            assert(_LeaguePromotionDomainLogic:ResolveCompletionIfDue(restored).ok)
+            assert(_HttpService:JSONEncode(restored)==beforeReplay)
+            assert(restored.unclaimedReward.gold==123 and restored.pendingMatch.receipt=='old-entry-receipt')
+        """)
+
+    def test_corrupt_completed_playoff_membership_cannot_award_or_relegate(self):
+        self.lua.execute("""
+            for _,shape in ipairs({'DUPLICATE','MISSING_PLAYER','DRIFT'}) do
+                local season=seasonCopy('PLAYOFF')
+                season.playerTeamIndex=1
+                season.playoff.currentRound=3
+                if shape=='DUPLICATE' then season.playoff.teamIndexes={1,1}
+                elseif shape=='MISSING_PLAYER' then season.playoff.teamIndexes={2}
+                else season.playoff.teamIndexes=nil;season.playoff.rounds[2].groupA='1,1' end
+                local before=_HttpService:JSONEncode(season)
+                local result=_LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+                assert(not result.ok,'corrupt playoff awarded an outcome')
+                assert(result.code=='LEAGUE_PLAYOFF_ROSTER_INVALID',tostring(result.code))
+                assert(_HttpService:JSONEncode(season)==before,'failed completion changed original')
+            end
+        """)
+
+    def test_played_playoff_requires_finite_complete_scores_before_completion(self):
+        self.lua.execute("""
+            for _,value in ipairs({-1,1.5,'broken','1e309'}) do
+                local season=seasonCopy('PLAYOFF')
+                season.playerTeamIndex=1
+                season.playoff.currentRound=3
+                season.playoff.scores['2']=value
+                local before=_HttpService:JSONEncode(season)
+                local ok,result=pcall(function() return _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season) end)
+                assert(ok,'invalid stored score raised an exception')
+                assert(not result.ok and result.code=='LEAGUE_PLAYOFF_SCORE_INVALID',tostring(result.code))
+                assert(_HttpService:JSONEncode(season)==before)
+            end
+            local season=seasonCopy('PLAYOFF')
+            season.playerTeamIndex=1;season.playoff.currentRound=3;season.playoff.scores['2']=nil
+            local before=_HttpService:JSONEncode(season)
+            local result=_LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+            assert(not result.ok and result.code=='LEAGUE_PLAYOFF_SCORE_INVALID')
+            assert(_HttpService:JSONEncode(season)==before)
+        """)
+
+    def test_playoff_home_projection_uses_validated_cursor_without_rewriting(self):
+        self.lua.execute("""
+            local season=seasonCopy('PLAYOFF')
+            season.playoff.currentRound='2'
+            local before=_HttpService:JSONEncode(season)
+            local view=_LeagueProjectionSupportLogic:BuildPlayoffView(season,{})
+            assert(view.active and view.currentMatch==2 and view.playedMatches==1 and #view.ranking==2)
+            assert(_HttpService:JSONEncode(season)==before,'view normalized owned storage')
+            season.playoff.currentRound='broken'
+            before=_HttpService:JSONEncode(season)
+            local ok,bad=pcall(function() return _LeagueProjectionSupportLogic:BuildPlayoffView(season,{}) end)
+            assert(ok and not bad.active and #bad.ranking==0 and bad.code=='LEAGUE_ROUND_CURSOR_INVALID')
+            assert(_HttpService:JSONEncode(season)==before)
         """)
 
     def test_absent_and_old_numeric_string_cursor_keep_the_first_match_contract(self):

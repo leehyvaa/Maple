@@ -480,7 +480,13 @@ script LeagueApplicationLogic extends Logic
 			if previousAck ~= settlementId then
 				return self:Failure("LEAGUE_SETTLEMENT_NOT_PENDING")
 			end
-			-- Exact replay of an already applied ACK: idempotent success
+			-- Only a fully paid ACK is a read-only replay; failed grants remain in the outbox.
+			if not _LeagueSeasonRewardDomainLogic:HasOutbox(data) then
+				local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
+				view.seasonRewards = {}
+				log("DE-LEAGUE SETTLEMENT_ACK_ALREADY_APPLIED id=" .. tostring(settlementId))
+				return { ok = true, code = "OK", duplicate = true, league = view }
+			end
 		elseif pending.settlementId ~= settlementId then
 			return self:Failure("LEAGUE_SETTLEMENT_ID_MISMATCH")
 		elseif _LeagueRewardChestDomainLogic:HasUnopenedChest(pending) then

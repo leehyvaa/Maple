@@ -369,9 +369,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self.OutroRemaining = 0
 		self.DefeatPresentation = nil
 		if isvalid(self.OutcomePanel) then self.OutcomePanel.Enable = false end
-		for _, effect in ipairs(self.ImpactEffects) do
-			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
-		end
+		_PlacementCombatEffectsPresenterLogic:ClearImpactEffects()
 		self.ImpactJobs, self.ImpactQueues, self.ImpactEffects = {}, {}, {}
 		self.PendingEnd = nil
 		self.ApplyingImpact = false
@@ -883,18 +881,6 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
 		record.chargeEffect = entity:GetChildByName("PowerStrikeChargeEffect")
-		record.skillEffectConnections = {}
-		for _, effect in pairs({record.skillEffect, record.chargeEffect}) do
-			if isvalid(effect) then
-				local effectEntity = effect
-				local subscription = effectEntity:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
-					effectEntity.Enable = false
-					log("DE-MANA EFFECT_END unit=" .. cue.unitId .. " effect=" .. effectEntity.Name
-						.. " skill=" .. (record.effectSkillId or "") .. " native=true")
-				end)
-				table.insert(record.skillEffectConnections, {entity = effectEntity, subscription = subscription})
-			end
-		end
 		if isvalid(record.skillEffect) then
 			record.skillEffectHomePosition = record.skillEffect.UITransformComponent.anchoredPosition
 		end
@@ -1109,9 +1095,7 @@ script PlacementCombatPresenterLogic extends Logic
 			_PlacementCombatEffectsPresenterLogic:RestoreLocomotion(record)
 		end
 		self.Moves = {}
-		for _, effect in ipairs(self.ImpactEffects) do
-			if isvalid(effect.entity) then _EntityService:Destroy(effect.entity) end
-		end
+		_PlacementCombatEffectsPresenterLogic:ClearImpactEffects()
 		self.ImpactEffects = {}
 		if generation ~= self.Generation or not self.Active then return end
 		_ManualCombatOutcomePresenterLogic:ResolveReplayOutcome(cue)

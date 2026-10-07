@@ -34,6 +34,9 @@ def prepare(authored_names=False, current_codec=True):
         lua.globals()["_" + name] = obj
         for method, function in methods.items():
             obj[method] = function
+    # The current history producer always needs its codec; the flag selects
+    # only whether this measurement uses the encoded or raw storage boundary.
+    backlog.connect_history_codec(harness, bind_storage=False)
     lua.execute(backlog.fixture.SETUP)
     marker = "for index=1,retentionLimit do"
     assert backlog.PORTS.count(marker) == 1, "fixture seeding boundary changed"
@@ -47,6 +50,7 @@ def prepare(authored_names=False, current_codec=True):
         "SettlementLogic": {"BuildRewardCargo", "BuildRecoveredWallet",
                             "BuildProgressionDropItems", "ComputeCargoExperience"},
         "SettlementRewardSupportLogic": {"SupportBuildProgressionDropItems", "SupportGrantExperience"},
+        "SettlementRewardPolicyLogic": {"BuildRecoveredWallet"},
         "ManaStoneSettlementPolicyLogic": {"GetExchangeRates", "BuildConversionReceipt", "RemoveConvertedManaStones"},
         "ManualProgressionCargoSupportLogic": {"BuildSettlementItems"},
         "CharacterPersistencePolicyLogic": {"GetOperationLimit", "SameOrder", "NormalizeOperationLedger",
@@ -60,6 +64,7 @@ def prepare(authored_names=False, current_codec=True):
                 if obj[key] is None:
                     obj[key] = value
         assert all(obj[method] is not None for method in methods), name
+    harness.load_class("SkillGrowthRuleCatalogLogic")
     lua.execute('''
         -- The claim UI now records support diagnostics before dispatch. Keep that real
         -- helper in this DB fixture while providing only its unrelated presentation context.
@@ -96,7 +101,7 @@ def prepare(authored_names=False, current_codec=True):
             end
         ''')
     if current_codec:
-        backlog.connect_history_codec(harness)
+        backlog.connect_history_storage(harness)
     lua.globals().currentHistoryCodec = current_codec
     return harness
 

@@ -42,6 +42,8 @@ class OperatorWorkspaceResultRegression(unittest.TestCase):
             view.ApplyCommit=function(_,payload,ok,code)
                 table.insert(commits,{payload=payload,ok=ok,code=code})
             end
+            -- Presentation is a port here; request/page ownership executes in operator_request_recovery_regression.py.
+            view.ApplyAssetCommit=view.ApplyCommit
             _OperatorOperationPresenterLogic={Describe=function(_,payload,ok,code) return code end,
                 RestoreAssets=function() return '' end,MailAttachments=function() return '' end}
             _PresentationCopyCatalogLogic={MailText=function(_,payload,key) return payload[key] or '' end}

@@ -64,10 +64,11 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Refresh(boolean force)
+		-- True confirms a completed refresh; a queued attempt does not acknowledge an applied revision.
 		if self.RefreshInProgress then
 			self.RefreshRequested = true
 			self.ForceRefreshRequested = self.ForceRefreshRequested or force
-			return self.IsReady
+			return false
 		end
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then
 			self.LastErrorCode = _LiveOpsCatalogLogic.LastErrorCode or "CATALOG_NOT_READY"

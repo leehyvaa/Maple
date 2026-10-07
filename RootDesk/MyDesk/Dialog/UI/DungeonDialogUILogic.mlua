@@ -75,6 +75,15 @@ script DungeonDialogUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- A lost start/advance reply dismisses only the visit, never replays a choice.
+		if self.PendingRequestId ~= "" and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
+			self._T.dialogRequestAge = (self._T.dialogRequestAge or 0) + math.max(0, delta)
+			if self._T.dialogRequestAge >= _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then
+				log_warning("DE-DIALOG REQUEST_TIMEOUT")
+				self:Close()
+				return
+			end
+		end
 		-- Waits for the completed home transition before opening through the canonical route.
 		if not self.IntroPending or not _UITransitionStatusLogic:IsIdle() then return end
 		if _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
@@ -145,6 +154,7 @@ script DungeonDialogUILogic extends Logic
 		self.CurrentNode = {}
 		self.PendingDialogId = dialogId
 		self:PublishIntroGate()
+		self._T.dialogRequestAge = 0
 		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
@@ -162,6 +172,7 @@ script DungeonDialogUILogic extends Logic
 		if self.CurrentScriptId == "" then self:Close() return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
+		self._T.dialogRequestAge = 0
 		self.PendingRequestId = "dialog-next:" .. _UtilLogic:NewGuid()
 		_GameRequestBridgeFeatureLogic:RequestAdvanceDialog(bridge, self.CurrentScriptId, "", self.PendingRequestId)
 	end
@@ -173,6 +184,7 @@ script DungeonDialogUILogic extends Logic
 		local choice = self.Choices[index]
 		local bridge = self:GetBridge()
 		if choice == nil or bridge == nil then return end
+		self._T.dialogRequestAge = 0
 		self.PendingRequestId = "dialog-choice:" .. _UtilLogic:NewGuid()
 		_GameRequestBridgeFeatureLogic:RequestAdvanceDialog(bridge, self.CurrentScriptId, choice.choiceId, self.PendingRequestId)
 	end

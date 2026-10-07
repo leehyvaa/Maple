@@ -52,6 +52,8 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
                 before = plain(case, case.lua.globals().bootStores)
                 case.lua.execute('''
                   local reader,scope=_OperatorAccountReadAdapterLogic,_OperatorAccountResetScopeLogic
+                  -- The read-only adapter must work without the account mutation owner.
+                  _OperatorAccountResetScopeLogic=nil
                   local profile=owner.PlayerComponent.ProfileCode
                   local before=#bootIo
                   for _,requested in ipairs({{'ROSTER'},{'PROGRESS'},{'ALL'}})do
@@ -68,6 +70,15 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
                   -- Ordinary account inspection retains its previous allow-list.
                   assert(reader:ReadDomainKeys(profile,{'PlayerCore','GameplayFactOutbox'}).code=='ARGUMENT_INVALID')
                   assert(reader:ReadResetDomainKeys(profile,{'PlayerCore','account-session:v1'}).code=='ARGUMENT_INVALID')
+                  local allowed={}
+                  for _,key in ipairs(_OperatorAccountFieldCatalogLogic:ResetReadDomains())do
+                    assert(not allowed[key],'duplicate reset read domain: '..key)
+                    allowed[key]=true
+                  end
+                  local all=scope:DomainKeys(scope.ScopeOrder)
+                  assert(#all==13 and #_OperatorAccountFieldCatalogLogic:ResetReadDomains()==#all)
+                  for _,key in ipairs(all)do assert(allowed[key],'reset domain omitted: '..key)end
+                  assert(#_OperatorAccountFieldCatalogLogic:ReadDomains()==8,'ordinary read scope widened')
                   for index=before+1,#bootIo do
                     assert(bootIo[index].method=='BatchGetAndWait','reset impact wrote storage')
                   end
@@ -179,7 +190,24 @@ class AccountLayoutLifecycleRegression(AccountLayoutFixture):
             assert(#manifest.roots==10)
             local read=_PersistenceRecoveryLogic:ReadSnapshot({storage=storage},manifest)
             assert(read.ok,read.code)
-            for _,key in ipairs(layout.roots) do assert(read.values[key]==values[key]) end
+            -- A retained release backup can predate the current roots. Match every copied
+            -- source byte to its immutable backup entry, not to later migrated account data.
+            for _,entry in ipairs(manifest.entries) do
+                assert(read.values[entry.sourceKey]==values[entry.backupKey])
+            end
+            local firstBackup=_HttpService:JSONEncode(read.values)
+            local core=owner:GetComponent('script.PlayerCoreDataComponent')
+            local changed=_HttpService:JSONDecode(core.PayloadJson)
+            changed.publicOwnerId='00000000-0000-0000-0000-777777777777'
+            core:RestorePayload(_HttpService:JSONEncode(changed))
+            coordinator:MarkDomainDirty('PlayerCore')
+            assert(coordinator:SaveAtomicKeysAndWait({'PlayerCore'},'BACKUP_RETENTION_TEST'))
+            assert(values.PlayerCore~=read.values.PlayerCore,'test did not change a physical root')
+            local retained=_PersistenceRecoveryLogic:Preserve({storage=storage,originalPayloads=values},layout.roots)
+            assert(retained.ok and retained.retained)
+            assert(values['recovery:'.._PersistenceRecoveryLogic.ReleaseId]==raw,'retained manifest overwritten')
+            local again=_PersistenceRecoveryLogic:ReadSnapshot({storage=storage},manifest)
+            assert(again.ok and _HttpService:JSONEncode(again.values)==firstBackup,'immutable backup rewritten')
         ''')
 
 

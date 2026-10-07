@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 import combat_evolution_deadline_regression as evolution_tests
+from monster_skill_test_support import legacy_effect_rows
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -39,8 +40,7 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
                     tables[name] = list(csv.DictReader(stream))
                 if name == 'MonsterSkillData':
                     # Keep legacy scheduled effects covered; v2 jobs are tested separately.
-                    frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
-                    tables[name] = [{**r, **frozen.get(r['skillId'], {})} for r in tables[name]]
+                    tables[name] = legacy_effect_rows(tables[name])
             rows = tables[name]
             return self.lua.table_from({
                 "GetRowCount": lambda _, count=len(rows): count,

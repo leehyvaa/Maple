@@ -159,17 +159,47 @@ script LeagueScheduleDomainLogic extends Logic
 		local round = self:GetRound(schedule, roundIndex)
 		if type(round) ~= "table" or type(round.groupA) ~= "string"
 			or (round.groupB ~= nil and type(round.groupB) ~= "string") then return nil end
+		local playerTeamIndex = season.playerTeamIndex
+		if playerTeamIndex == nil then
+			-- Old records can identify the player by their frozen team row without rewriting the season.
+			for index, team in ipairs(season.teams) do
+				if type(team) == "table" and team.isPlayer == true then
+					if playerTeamIndex ~= nil then return nil end
+					playerTeamIndex = index
+				end
+			end
+		end
+		if not _CoreSchemaLogic:IsFiniteInteger(playerTeamIndex, 1, #season.teams) then return nil end
 		local groups = self:ResolveGroupMembership(self:DecodeGroup(round.groupA), self:DecodeGroup(round.groupB),
-			#season.teams, season.playerTeamIndex, playoff)
+			#season.teams, playerTeamIndex, playoff)
 		if groups == nil then return nil end
 		if playoff and schedule.teamIndexes ~= nil then
-			local expected = self:ResolveGroupMembership(schedule.teamIndexes, {}, #season.teams, season.playerTeamIndex, true)
+			local expected = self:ResolveGroupMembership(schedule.teamIndexes, {}, #season.teams, playerTeamIndex, true)
 			if expected == nil or #expected.playerGroup ~= #groups.playerGroup then return nil end
 			for teamIndex, _ in pairs(expected.teamSet) do
 				if groups.teamSet[teamIndex] ~= true then return nil end
 			end
 		end
+		groups.playerTeamIndex = playerTeamIndex
 		return groups
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePlayoffTeams(table season)
+		-- Uses the frozen encoded rounds when old seasons omit teamIndexes; every round must own the same block.
+		local playoff = type(season) == "table" and season.playoff or nil
+		local rounds = type(playoff) == "table" and playoff.rounds or nil
+		if type(rounds) ~= "table" or #rounds < 1 or not _CoreSchemaLogic:IsDenseArray(rounds, #rounds) then return nil end
+		local first = self:ResolveSeasonRoundGroups(season, 1, "PLAYOFF")
+		if first == nil then return nil end
+		for index = 2, #rounds do
+			local groups = self:ResolveSeasonRoundGroups(season, index, "PLAYOFF")
+			if groups == nil or #groups.playerGroup ~= #first.playerGroup then return nil end
+			for teamIndex, _ in pairs(first.teamSet) do
+				if groups.teamSet[teamIndex] ~= true then return nil end
+			end
+		end
+		return first.playerGroup
 	end
 
 	@ExecSpace("ServerOnly")

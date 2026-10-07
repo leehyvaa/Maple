@@ -104,8 +104,8 @@ BGMTrackData의 20개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
 | 현역 대원 충성도(탐험 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 교관 충성도·은퇴기록 충성도 보존 없음. 레벨·대화·효과 없음 |
 | 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
-| 원정대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다. 현재 기준은 `promoteDirectRank=2`(DIAMOND 0), `relegateFromRank=11`이다. 플레이오프 구간(`playoffFromRank`~`playoffToRank`·`playoffPromoteSlots`)은 값을 남겨 두되 `LeagueRuleData.PLAYOFF_ENABLED=0`인 동안 로드 시 비워져 쓰이지 않는다 |
-| 원정대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다. `PLAYOFF_ENABLED`는 0(승격 플레이오프 중지, 현재값) 또는 1만 허용하며 1로 바꾸면 `LeagueTierData`의 플레이오프 구간이 다시 적용된다. 행을 추가·삭제하면 `DataSetManifestData`의 `LeagueRuleData` EXACT 행 수(현재 37)도 함께 바꾼다 |
+| 원정대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 승격·플레이오프·강등 순위/슬롯은 0 이상의 정확히 표현 가능한 정수이며, 빈 셀만 기존처럼 0으로 읽는다. 손상 문자열·음수·소수는 `LEAGUE_TIER_INVALID`로 거절한다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다. 현재 기준은 `promoteDirectRank=2`(DIAMOND 0), `relegateFromRank=11`이다. `LeagueRuleData.PLAYOFF_ENABLED=0`인 동안 카탈로그는 `playoffFromRank`~`playoffToRank`만 비워 신규 플레이오프를 막으며, `playoffPromoteSlots`는 이미 진행 중인 구형 플레이오프의 승격 판정을 위해 유지한다 |
+| 원정대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 -9,007,199,254,740,991~9,007,199,254,740,991 범위의 유한 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `MATCH_TEAM_COUNT`는 양수이며, `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 한다(한 라운드를 두 매치로 쪼개기 때문). 어긋나면 `LEAGUE_RULE_INVALID` / `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 하며 `01` 같은 별칭은 누락된 `1`을 대신하지 않는다. 검증은 선언된 점수 행을 세므로 인원 값까지 반복하지 않는다. `PLAYOFF_ENABLED`는 0(승격 플레이오프 중지, 현재값) 또는 1만 허용하며 1로 바꾸면 `LeagueTierData`의 플레이오프 구간이 다시 적용된다. 행을 추가·삭제하면 `DataSetManifestData`의 `LeagueRuleData` EXACT 행 수(현재 37)도 함께 바꾼다 |
 | 원정대 리그 상대 팀 이름 풀 | `LeagueTeamNameData.csv`. `sortOrder` 순서가 시드 기반 팀명 배정의 안정 기준이므로 기존 행 순서를 바꾸지 말고 뒤에 추가한다. 활성 행 수는 최소 `TEAM_COUNT - 1`(현재 11) 이상이어야 하며 부족하면 `LEAGUE_TEAM_NAME_POOL_TOO_SMALL`이다 |
 | 원정대 리그 경기 보상 상자의 보상·확률 | `LeagueRewardChestData.csv`(서버 전용). 확률은 활성 행 `weight`의 비율이다(현재 합 10000 = 100%). 현재 토큰은 20개 16%·50개 10%·100개 4%이며 `TOKEN_300`은 비활성으로 신규 추첨에서 제외한다. `amount`·`weight`는 1 이상 정수, `rewardId`는 중복 불가, `labelKey`는 비울 수 없다. `itemId`는 자원 장부상 `GOLD`(메소) 또는 `WALLET`(차원 결정·파편 등) 품목만 된다. `expedition_token`도 허용하며 한 행의 `amount`는 최대 300이다(`LEAGUE_REWARD_CHEST_TOKEN_LIMIT`). 어기면 `LEAGUE_REWARD_CHEST_*` 코드로 상자 표 전체가 거부되고 상자가 나오지 않는다. 상자 개수는 `LeagueRuleData.csv`의 `REWARD_CHEST_COUNT`(1~3). 이미 정산된 경기의 상자 내용은 저장돼 있으므로 표를 바꿔도 소급되지 않는다 |
 | 원정대 리그 정규 시즌 종료 순위 보상 (플레이오프 전 지급) | `LeagueSeasonRewardData.csv`(서버 전용). 모든 행은 `rewardKind=SEASON`이며 `tierId`·`minRank`~`maxRank` 구간별 보상이다. 같은 구간에 행을 여러 개 두면 아이템이 합쳐진다. 같은 등급 안에서 구간이 겹치면 `LEAGUE_SEASON_REWARD_RANK_OVERLAP`. **수치를 바꿀 때는 아래 등급의 1위·2~3위 보상이 위 등급 4~6위보다 적게 유지되게 한다**(아래 리그 파킹 방지, 기획서 §11.4). `itemId`는 메소·지갑·쌓이는 아이템(`engraving_scroll_chaos`, `engraving_refine_stone` 등)만 되고 `expedition_token`도 허용한다. 토큰은 같은 순위 구간의 합계가 최대 300이어야 하며 초과 시 `LEAGUE_SEASON_REWARD_TOKEN_LIMIT`으로 거부한다. `amount`는 1 이상 정수. 어기면 표 전체가 거부되어 시즌 보상이 나오지 않는다. 이미 끝난 시즌에는 소급되지 않는다. 등급 첫 도달·다이아 우승 보상은 이 표가 아니라 `ObjectiveDefinitionData.csv`의 `ACH_LEAGUE_*` 업적(`LEAGUE_TIER_REACHED` 목표값 = 등급 순서, `LEAGUE_TOP_TIER_CHAMPION`)이다. 충전 가격은 `LeagueRuleData.csv`의 `TICKET_RECHARGE_COST`(1회차)·`TICKET_RECHARGE_COST_STEP`(회차당 증가)·`TICKET_RECHARGE_DAILY_LIMIT`·`TICKET_RECHARGE_AMOUNT` |
@@ -275,7 +275,7 @@ BGMTrackData의 20개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 
 장비 판매 보상의 `rewardId`는 `gold`만 허용하며 원장 `store=GOLD`여야 합니다. `EquipmentDismantleRewardData.csv`는 레벨 1~10마다 메소 가격을 한 행씩 관리합니다. 현재 1~7레벨은 1,000·1,500·2,000·3,000·4,500·7,000·10,000, 8~10레벨은 30,000·50,000·100,000메소입니다. 광석·자원 등 다른 보상 ID, 중복 키, 빠진 레벨, 양수 가격이 없는 행은 카탈로그 로드 시 거부됩니다. 데이터셋과 영수증의 기존 Dismantle 식별자는 호환을 위해 유지합니다.
 
-`SquadRuleData.csv`는 일반 탐험 소대 슬롯 수·정원, 리그 3인 편성, RAID/Champions 4인 편성 인원을 한 곳에서 소유합니다. 현재 정확히 6개 필수 행이며 `REGULAR_SQUAD_COUNT=1`입니다. `SquadRuleCatalogLogic`은 정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1`, `LEAGUE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
+`SquadRuleData.csv`는 일반 탐험 소대 슬롯 수·정원, 리그 3인 편성, 레거시 RAID/Champions 특수 소대 4인 편성 인원을 한 곳에서 소유합니다. 현재 정확히 6개 필수 행이며 `REGULAR_SQUAD_COUNT=1`입니다. `SquadRuleCatalogLogic`은 정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1`, `LEAGUE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
 
 시설 화면 시계 갱신 `SCOUT_CLOCK_REFRESH_SECONDS`와 새 대원 계약 연출(스카우트·이적 도착 공용)의 아바타 대기 `SCOUT_REVEAL_SETTLE_SECONDS`는 client-safe `FacilityPresentationRuleData.csv`에서 조정합니다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 서버의 시설/정찰 Catalog가 소유하고 snapshot DTO로 투영하며, 밀리초·분·시간·basis-point 변환 단위도 같은 DTO 계약으로 전달합니다. 이 도메인 값을 화면 표에 복제하지 않습니다.
 
@@ -456,7 +456,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 각 `Locale*Data.csv`는 `Key.localeCompare(otherKey, "en")` 순으로 정렬하고 모든 활성 언어의 번역값을 채운다. 새 번역 키는 같은 변경에서 `ContentLocaleKeys.csv`에도 등록한다. 전체 키 목록의 정규 출력은 `generate_phase10_locale_visual_data.cjs`가 소유하지만, 정렬 오류·활성 언어의 빈 번역·등록 누락을 자동으로 고치지는 않고 먼저 거절한다. 입력과 키 집합을 맞춘 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다. 이 감사는 `tooling` 및 전체 호스트 검사에도 등록되어 있다.
 
-로컬라이제이션 열은 8개 표 모두 `Key,Source,Note,ko,en,zh-cn,zh-tw,ja,es` 순서다. 현재 6개 언어 모두 `LanguageOptionData.enabled=true`이며 등록된 5462개 키의 번역값이 채워져 있다. 빈 셀이 남으면 감사가 실패한다. 릴리즈 지원 언어 등록은 Maker에서 별도로 진행한다. 로딩·마법각인 재생성기는 Source를 한국어로 유지하고 기존 추가 언어의 번역을 보존한다. 이미 번역된 원문을 바꾸면 LOCALE_RETRANSLATION_REQUIRED로 중단하므로 원문과 번역을 함께 검토한다. 마법각인 생성기는 기존 상품의 가격·설명·worldProductId·순서를 유지하며 상품 설명과 기존 한국어 번역이 다르면 LOCALE_SOURCE_REVIEW_REQUIRED로 중단한다. 현재 주문서/정제석 가격은 각각 차원 결정 2/1개이고 정제석은 등급 상승 대신 옵션 수치를 재설정한다. 새 UI 문구 생성도 활성 언어의 번역 누락을 저장 전에 차단한다.
+로컬라이제이션 열은 8개 표 모두 `Key,Source,Note,ko,en,zh-cn,zh-tw,ja,es` 순서다. 현재 6개 언어 모두 `LanguageOptionData.enabled=true`이며 등록된 5560개 키의 번역값이 채워져 있다. 빈 셀이 남으면 감사가 실패한다. 릴리즈 지원 언어 등록은 Maker에서 별도로 진행한다. 로딩·마법각인 재생성기는 Source를 한국어로 유지하고 기존 추가 언어의 번역을 보존한다. 이미 번역된 원문을 바꾸면 LOCALE_RETRANSLATION_REQUIRED로 중단하므로 원문과 번역을 함께 검토한다. 마법각인 생성기는 기존 상품의 가격·설명·worldProductId·순서를 유지하며 상품 설명과 기존 한국어 번역이 다르면 LOCALE_SOURCE_REVIEW_REQUIRED로 중단한다. 현재 주문서/정제석 가격은 각각 차원 결정 2/1개이고 정제석은 등급 상승 대신 옵션 수치를 재설정한다. 새 UI 문구 생성도 활성 언어의 번역 누락을 저장 전에 차단한다.
 
 ### 테마별 몬스터 약점 (2026-09-10)
 
@@ -645,6 +645,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 챔피언스 생성 명단·점수·보관
 
+현행 월간 챔피언십은 매월 1일 한국시간 05:00에 시작해 12일간 진행한다. `CHAMPIONS_BUSINESS_DATE_SHIFT_MS`는 UTC 기준 월 경계를 한국시간 05:00으로 맞추는 값이며 운영자 시작 시각을 지정하지 않는다. 등록 명단 9명·라운드 출전 3명은 현행 `Champions*Data` 규칙이다. 레거시 특수 소대 4인 규칙과 혼동하지 않는다. 기능 점검 미완료로 현재 프론트 접근 차단은 유지한다.
+
 `ChampionsRuleData.csv`의 `PROCEDURAL_MEMBER_DEFAULT_*`는 제출 명단의 누락 필드, `PROCEDURAL_EMPTY_*`는 모집단이 비었을 때의 기본값입니다. `PROCEDURAL_*_BP`와 `PROCEDURAL_BASE_STAT_MIN`·`PROCEDURAL_POWER_STAT_DIVISOR`가 생성 대원의 역할별 능력치를 결정합니다. `STRATEGY_SCORE_MULTIPLIER_*`, `BOSS_STRATEGY_WIN_MODULUS`, `OTHER_STRATEGY_WIN_MODULUS`는 기존 점수·보스 승 판정, `COMPLETED_MATCH_KEEP_COUNT`는 완료 경기 보관 수를 소유합니다. `REPLAY_BUNDLE_KEEP_COUNT`는 리플레이 메타데이터의 기본 보관 수입니다. 실제 참가자별 최신 번들은 이 수를 넘더라도 보존하며 AI 참조는 보호하지 않습니다. 공동 번들은 모든 실제 참가자에게 더 최신 결과가 생긴 뒤 정리할 수 있습니다. 필수 규칙 누락은 로드 거부이며 `ROUND_PREP_MS`를 읽지 못하면 60초 기본값으로 진행하지 않습니다.
 
 탐험 기본 이동력은 `HIDDEN_BOSS_DEFAULT_MOBILITY`·`DIMENSIONAL_BOSS_DEFAULT_MOBILITY`·`ALTAR_FALLBACK_BOSS_MOBILITY`, 제단 비용/대기 틱은 `ALTAR_CRYSTAL_OFFERING_COUNT`·`ALTAR_SUMMON_DELAY_TICKS`입니다. 채광 경험치 상한·자원 변화 보관·유적 확률·인접 감지·기록 체력 경계·자동 탐색 순위·진행 간격은 `MINING_EXPERIENCE_BONUS_CAP_BP`, `RESOURCE_DELTA_RETAINED`, `RUINS_FARMING_ENCOUNTER_CHANCE_PERCENT`, `ADJACENT_RIVAL_SENSE_DIFFERENCE_MIN`, `JOURNAL_*_PERCENT_MIN`, `FRONTIER_*`, `LIVE_AUTO_STEP_INTERVAL_MS`를 수정합니다. v1 저장본의 붕괴 180턴·경고 30/15턴은 저장 호환 상수이며 현행 v2 tick 설정과 별개입니다.
@@ -657,7 +659,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 운영자 조회/작업 한도는 같은 표의 `OPS_*` 49개 규칙입니다. 필터/페이지 크기·검토 유효시간·회수 수량 상한·명부/승인 대기·감사 보관·문의 근거 조회·UI 요청 시간 제한을 조정합니다. 권한 이름과 저장 ID 형식은 바꾸지 않습니다. 구 frozen 우편의 누락 보관일 7은 저장 호환 해석에 남고 신규 템플릿 기본값은 `OPS_MAIL_RETENTION_DAYS`입니다.
 
-- 리그 전투력 환산·라운드 생성 후보·경기/시즌 기록 보관: `LeagueRuleData`의 `ABILITY_POWER_SCALE`, `SCHEDULE_CANDIDATES_PER_ROUND`, `MATCH_HISTORY_RETAINED`, `SEASON_HISTORY_RETAINED`. 총 34행(EXACT)이며 기존 값 10/24/8/6을 유지한다.
+- 리그 전투력 환산·라운드 생성 후보·경기/시즌 기록 보관: `LeagueRuleData`의 `ABILITY_POWER_SCALE`, `SCHEDULE_CANDIDATES_PER_ROUND`, `MATCH_HISTORY_RETAINED`, `SEASON_HISTORY_RETAINED`. 총 37행(EXACT)이며 기존 값 10/24/8/6을 유지한다.
 
 하드코딩 정리 후 수치 소유권(2026-09-29):
 
@@ -724,7 +726,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 위 값은 기존 구현과 동일하다. CSV 행을 추가/삭제하면 DataSetManifestData의 선언 행수도 함께 바꾼다. 로더는 필수 키·형식·범위를 검증하고 부분 로드를 게시하지 않는다. 설정을 위해 DataStorage를 새로 조회하지 않는다. 문의 업로드 토큰의 유효 시간 검사는 기존 SupportPolicyData.UPLOAD_TTL_MS를 함께 사용한다.
 
-고유 단계의 서버 권위는 서버 전용 PromotionProgressionData다. 공개 스킬 표의 클라이언트 조회를 위해 서버 전용 표를 공개로 바꾸지 않는다. 투어용 ui.ops.tour.* 문구는 LocaleOperationsData가 소유한다. ContentLocaleKeys는 모든 로케일 표의 실제 키 합집합이며 LocalizedUIBindingData는 `uiPath`와 `textField`로 실제 UI Text/PlaceHolder에 연결한다. `textMode=STATIC`은 네이티브 키 저작 색인, `DYNAMIC`은 스크립트 초기값이다. UUID는 UIBuilder가 보존한다. 본부 미니게임 테스트 버튼은 `LocaleAdventureData`의 기존 `ui.minigame.test.title`을 STATIC으로 연결하며, 테마 재생성에서도 빈 문구로 지우지 않는다.
+고유 단계의 서버 권위는 서버 전용 PromotionProgressionData다. 공개 스킬 표의 클라이언트 조회를 위해 서버 전용 표를 공개로 바꾸지 않는다. 투어용 ui.ops.tour.* 문구는 LocaleOperationsData가 소유한다. `tour_locale_refs.cjs`는 명시 번역 seed 또는 `translateTitle`로 모든 활성 언어를 채우고, LocaleOperationsData와 ContentLocaleKeys의 전체 CSV를 영어 키 비교 순서로 정렬한다. 두 출력을 파싱·검증·준비한 뒤 게시하여 번역과 키 등록을 같은 저작 작업에 맞춘다. ContentLocaleKeys는 모든 로케일 표의 실제 키 합집합이며 LocalizedUIBindingData는 `uiPath`와 `textField`로 실제 UI Text/PlaceHolder에 연결한다. `textMode=STATIC`은 네이티브 키 저작 색인, `DYNAMIC`은 스크립트 초기값이다. UUID는 UIBuilder가 보존한다. 본부 미니게임 테스트 버튼은 `LocaleAdventureData`의 기존 `ui.minigame.test.title`을 STATIC으로 연결하며, 테마 재생성에서도 빈 문구로 지우지 않는다.
 
 master/events.json의 pool_tail_event_ids는 기존 이벤트 풀 마지막 순서를 보존하는 저작 입력이다. 마스터 manifest에는 boss_skills·monster_skill_balance_v2 참조와 monster_skill_animations·skill_icons 생성 입력도 등록한다. Archive 자료와 런타임 CSV를 임의로 서로 덮어쓰지 않는다.
 
@@ -822,6 +824,10 @@ CASH_SCOUT_TICKET은 가격1·지급 scout_ticket이며 무료 차원결정으�
 
 운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. 크레딧 거절과 문서 부재가 모두 확인된 현재 요청만 해당 초기화 선출 값을 해제한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.
 
+### 공유 보스 복구 안내 (2026-10-07)
+
+공유 보스 복구 안내는 `LocaleAdventureData.csv`의 `ui.manual.boss_recovery.retry`·`ui.manual.boss_recovery.message`에서 편집한다. 기존 버튼을 재사용하는 6개 언어 문구이며 `ContentLocaleKeys.csv`에도 등록한다. 이 문구 추가는 침략 발생률·보상·저장 데이터 정책을 변경하지 않는다.
+
 ### 몬스터 노드 진입 기습 (2026-10-07)
 
 `ExplorationNumericRuleData.MANUAL_MONSTER_ARRIVAL_AMBUSH_CHANCE_BP`는 수동 플레이어의 사용 가능한 몬스터 노드 진입 기습 확률이다. 현재 2000 BP(20%), 범위 0~10000이다. 판정은 서버에서 진입마다 한 번 수행하며 자동·NPC와 쿨타임·사용 중 노드는 제외한다. 팝업/확인 문구는 `LocaleAdventureData`의 `ui.manual.monster_ambush`·`ui.manual.node_function_choice_confirm`이며 6개 언어·번역 원본·ContentLocaleKeys를 함께 유지한다. `nodeFunctionAmbush`는 기존 Run 소대의 선택적 표시값이며 저장 키·스키마 버전·구버전 데이터 초기화를 추가하지 않는다.
@@ -833,3 +839,6 @@ CASH_SCOUT_TICKET은 가격1·지급 scout_ticket이며 무료 차원결정으�
 ### 일일 탐험·리그 시작 횟수 (2026-10-07)
 
 `GameplayFactOutboxLogic:EnlistExplorationAttempt`가 기존 수동·자동 출발 UoW에 GameplayFactOutbox·QuestProgress·AchievementProgress를 추가한다. `StageExplorationAttempt`는 새 run/job ID별 DUNGEON_ENTER 1회와 리그 소대의 LEAGUE_ENTER 1회를 적재하고 기존 PrepareDrain으로 즉시 투영한다. 입장 전 예약·등록은 세지 않으며 연습·실패·재전송·인계·결산은 추가 횟수를 만들지 않는다. 출발 시각의 게임 날짜에 귀속되고, 출발 비용·헤더·횟수·영수증은 기존 periodic/leave flush와 같은 단위로 지연 저장한다. 실패는 기존 UoW 롤백을 사용한다. 일일임무 ID·활동도·보상은 유지한다. QuestProgress의 선택 필드 dailyAttemptRevision=1로 기존 당일 DUNGEON_CLEAR 실적을 DUNGEON_ENTER로 한 번 계승하고, 바뀐 임무의 기존 달성·수령은 선택 필드 grandfatheredDailyCompletion으로 유지한다. 기존 조건별 값도 지우지 않는다. 다음 게임일에는 기존 일일 행·facts 초기화가 이 계승을 만료하며 새 리그 횟수로 계산한다. 업적·주간·기간 임무의 DUNGEON_CLEAR는 결산 기준을 유지한다.
+
+
+`SkillGradeEconomyData.lowerGrade`는 등록된 등급 또는 종료값(빈 문자열)이어야 합니다. `SkillEconomyCatalogLogic.EnsureLoaded_ParseGradeEconomy`는 자기 참조와 여러 등급의 순환도 카탈로그 로드 전에 거부합니다. `SettlementRewardPolicyLogic.SelectDroppedSkillId`는 정산 폴백에서 재방문을 막고 순환 진단을 남깁니다. 정상 하위 등급 체인·기존 저장 ID/동결 보상은 바꾸지 않습니다.

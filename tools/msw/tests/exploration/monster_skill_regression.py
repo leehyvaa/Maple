@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mlua_test_harness import create_harness, ROOT
 from native_localization_test_support import install_native_localization
+from monster_skill_test_support import legacy_effect_rows
 
 
 def catalog_rows():
@@ -35,17 +36,7 @@ class MonsterSkills(unittest.TestCase):
                 with p.open(encoding='utf-8-sig', newline='') as stream:
                     self.rows[name] = list(csv.DictReader(stream))
                 if name == 'MonsterSkillData':
-                    frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
-                    for row in self.rows[name]:
-                        current_grade = row['grade']
-                        compatibility_owner = json.loads(row['parametersJson']).get('compatibilityVisualOf')
-                        row.update(frozen.get(row['skillId'], {}))
-                        # Freeze the legacy effect, not a retired ordinary ULTIMATE classification.
-                        row['grade'] = current_grade
-                        if compatibility_owner:
-                            parameters = json.loads(row['parametersJson'])
-                            parameters['compatibilityVisualOf'] = compatibility_owner
-                            row['parametersJson'] = json.dumps(parameters)
+                    self.rows[name] = legacy_effect_rows(self.rows[name])
             rows = self.rows[name]
             return h.lua.table_from({'GetRowCount': lambda _:len(rows), 'GetCell':lambda _,i,k:rows[i-1].get(k,'')})
         h.lua.globals()._DataService = h.lua.table_from({'GetTable':table})
@@ -398,6 +389,112 @@ class MonsterSkills(unittest.TestCase):
             _MonsterSkillCombatLogic:Tick(units,cues,1,{});assert(a.hp==450,a.hp)
             a.hp=300;_MonsterSkillCombatLogic:Tick(units,cues,2,{});assert(a.hp==300)
             setup('mon_fire_pyrope');a.hp=0;_MonsterSkillCombatLogic:Tick(units,cues,1,{});assert(a.hp==0)
+        ''')
+
+    def test_frozen_passive_healing_does_not_borrow_a_later_action_tag(self):
+        self.use_production_tag_policy()
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv').open(encoding='utf-8-sig', newline='') as source:
+            lucky = next(row for row in csv.DictReader(source) if row['skillId'] == 'skill_lucky_heal')
+        self.h.lua.globals().laterLuckySkill = self.h.lua.table_from(
+            {'id': lucky['skillId'], 'tags': json.loads(lucky['tagsJson'])}, recursive=True)
+        frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
+        cases = []
+        for skill_id, row in frozen.items():
+            parameters = json.loads(row['parametersJson'])
+            if parameters.get('passive') in {'LOW_HEAL', 'LOW_HEAL_SHIELD'}:
+                cases.append({'id': skill_id, 'heal': 1000 * parameters['healBp'] // 10000})
+        self.assertEqual(len(cases), 2)
+        self.h.lua.globals().frozenHealCases = self.h.lua.table_from(cases, recursive=True)
+        self.runlua('''
+            for _,case in ipairs(frozenHealCases) do
+                for _,laterLucky in ipairs({false,true}) do
+                    setup(string.sub(case.id,#'skill_monster_'+1))
+                    a.hp=300;a.modifiers.luckySkillEffectBp=5000
+                    a.resolvingSkill=laterLucky and laterLuckySkill or {id='UNRELATED',tags={}}
+                    local current=a.resolvingSkill
+                    local state=a.monsterPassives[1]
+                    local parameters=_HttpService:JSONEncode(state.p)
+                    _MonsterSkillCombatLogic:Tick(units,cues,1,{})
+                    assert(a.hp==300+case.heal,'frozen passive healing borrowed an unrelated action tag: '..a.hp)
+                    assert(state.used and a.resolvingSkill==current)
+                    assert(_HttpService:JSONEncode(state.p)==parameters)
+                    local count=#cues
+                    a.hp=300;_MonsterSkillCombatLogic:Tick(units,cues,2,{})
+                    assert(a.hp==300 and #cues==count,'a consumed passive must not heal twice')
+                    setup(string.sub(case.id,#'skill_monster_'+1))
+                    a.hp=0;a.resolvingSkill=laterLuckySkill
+                    _MonsterSkillCombatLogic:Tick(units,cues,1,{})
+                    assert(a.hp==0 and not a.monsterPassives[1].used)
+                end
+            end
+        ''')
+
+    def use_production_tag_policy(self):
+        definition_port = self.h.lua.globals()._SkillDefinitionCatalogLogic
+        tag_policy = self.h.load_class('SkillDefinitionCatalogLogic', only={'HasNormalizedTag'})
+        self.h.lua.globals()._SkillDefinitionCatalogLogic = definition_port
+        definition_port['HasNormalizedTag'] = tag_policy['HasNormalizedTag']
+
+    def test_legacy_dot_keeps_origin_tags_and_live_offense_without_repeating_pulses(self):
+        self.use_production_tag_policy()
+        self.runlua('''
+            local formulaPort=_CombatDamageCalculationLogic.ResolveDamageKindModifiers
+            _CombatDamageCalculationLogic.ResolveDamageKindModifiers=function(self,source,target,effect,rng,bp)
+                -- Only native formula transport is ported; tag arithmetic stays production-owned.
+                local normalized=self:ResolveDamageEffect(source,effect)
+                return formulaPort(self,source,target,normalized,rng,bp)
+            end
+            _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers=function(self,...)
+                return _CombatDamageCalculationLogic:ResolveDamageKindModifiers(...)
+            end
+            for _,missing in ipairs({false,true}) do
+                for _,originalLucky in ipairs({false,true}) do
+                    for _,laterLucky in ipairs({false,true}) do
+                        setup()
+                        local skill=_CombatSkillCatalogLogic:GetHeadlessSkill('skill_monster_mon_fire_boar')
+                        skill.tags=originalLucky and {'LuCkY'} or {}
+                        local parameters=_HttpService:JSONEncode(skill.effect.parameters)
+                        a.resolvingSkill=skill;a.modifiers.luckySkillEffectBp=5000
+                        _HeadlessCombatEffectLogic:ApplyEffect({source=a,target=b,effect=skill.effect,units=units,cues=cues,tick=1,rng={}})
+                        local dot=b.monsterDots[a.id..':'..skill.id]
+                        assert(dot~=nil)
+                        if missing then
+                            dot.actionSkill=nil
+                            dot=_HttpService:JSONDecode(_HttpService:JSONEncode(dot))
+                            b.monsterDots[a.id..':'..skill.id]=dot
+                        end
+                        local later={id='LATER',tags=laterLucky and {'lucky'} or {}}
+                        a.resolvingSkill=later
+                        -- Original action tags may mutate after launch; DOT keeps a detached copy.
+                        skill.tags={'lucky','ambush'}
+                        local hp=b.hp
+                        a.magic=200
+                        local expected=math.floor(200*dot.coefficientBp/10000)
+                        if originalLucky and not missing then expected=math.floor(expected*1.5) end
+                        for _,tick in ipairs({11,21,31}) do
+                            _MonsterSkillCombatLogic:Tick(units,cues,tick,{})
+                            assert(b.hp==hp-expected,'DOT borrowed a later action or lost original tags: '..(hp-b.hp))
+                            hp=b.hp
+                            local count=#cues
+                            _MonsterSkillCombatLogic:Tick(units,cues,tick,{})
+                            assert(b.hp==hp and #cues==count,'one DOT pulse cannot execute twice')
+                        end
+                        assert(next(b.monsterDots)==nil and a.resolvingSkill==later)
+                        assert(_HttpService:JSONEncode(skill.effect.parameters)==parameters)
+                    end
+                end
+            end
+            setup()
+            local skill=_CombatSkillCatalogLogic:GetHeadlessSkill('skill_monster_mon_fire_boar')
+            skill.tags={};skill.effect.originSkill={id='EXPLICIT_ORIGIN',tags={'lucky'}}
+            a.resolvingSkill=skill;a.modifiers.luckySkillEffectBp=5000
+            _HeadlessCombatEffectLogic:ApplyEffect({source=a,target=b,effect=skill.effect,units=units,cues=cues,tick=1,rng={}})
+            local dot=b.monsterDots[a.id..':'..skill.id]
+            assert(dot.actionSkill.id=='EXPLICIT_ORIGIN')
+            skill.effect.originSkill.tags={};a.resolvingSkill={id='UNRELATED',tags={}}
+            local hp=b.hp
+            _MonsterSkillCombatLogic:Tick(units,cues,11,{})
+            assert(b.hp==hp-30,'explicit original metadata must win and stay detached')
         ''')
 
     def test_first_hit_guard_then_shield(self):
@@ -931,6 +1028,70 @@ class StatusTickOrderRegression(unittest.TestCase):
                          [('BLEED', 7), ('POISON', 0), ('BLEED', 0), ('POISON', 0)])
         self.assertEqual([row['statusId'] for row in forward if row['type'] == 'STATUS_EXPIRE'],
                          ['STUN', 'VULNERABLE', 'BLEED', 'POISON'])
+
+
+class MonsterSkillValidationDiagnostics(unittest.TestCase):
+    def test_unknown_fields_have_stable_diagnostics_without_changing_rejection(self):
+        h = create_harness()
+        h.load_class('SkillEffectSchemaLogic')
+        h.load_class('MonsterSkillExecutionPolicyLogic')
+        h.lua.execute('''
+            local policy=_MonsterSkillExecutionPolicyLogic
+            local spec={fields={known={type='number',min=0,max=10,required=true}}}
+            local function authored(order)
+                return setmetatable({known=1,aUnknown=2,zUnknown=3},{__pairs=function(value)
+                    local index=0
+                    return function()
+                        index=index+1
+                        local key=order[index]
+                        if key~=nil then return key,rawget(value,key) end
+                    end
+                end})
+            end
+            local forward=authored({'known','aUnknown','zUnknown'})
+            local reverse=authored({'zUnknown','aUnknown','known'})
+            assert(policy:NodeError(forward,spec,'fixture')=='fixture.aUnknown: UNKNOWN_FIELD')
+            assert(policy:NodeError(reverse,spec,'fixture')=='fixture.aUnknown: UNKNOWN_FIELD',
+                'unknown-field diagnostics must not depend on table enumeration')
+            reverse.known=-1
+            assert(policy:NodeError(reverse,spec,'fixture')==
+                'fixture.known: RANGE min=0 max=10 actual=-1',
+                'known-field validation keeps its existing priority')
+            assert(reverse.aUnknown==2 and reverse.zUnknown==3)
+            local statSpec={fields={stats={type='stats',required=true}}}
+            local unknownStats=setmetatable({aStat=1,zStat=2},{__pairs=function(value)
+                local keys={'zStat','aStat'};local index=0
+                return function() index=index+1;local key=keys[index]
+                    if key~=nil then return key,rawget(value,key) end end
+            end})
+            assert(policy:NodeError({stats=unknownStats},statSpec,'fixture')==
+                'fixture.stats.aStat: UNKNOWN_STAT')
+            assert(policy:NodeError({known=1},spec,'fixture')=='')
+        ''')
+
+
+class LegacyMonsterEffectInputs(unittest.TestCase):
+    def test_legacy_effects_keep_current_grade_visual_ownership_and_source_rows(self):
+        rows = catalog_rows()
+        before = copy.deepcopy(rows)
+        inputs = legacy_effect_rows(rows)
+        self.assertEqual([row['skillId'] for row in inputs], [row['skillId'] for row in rows])
+        self.assertEqual([row['grade'] for row in inputs], [row['grade'] for row in rows])
+        self.assertEqual([row['acquisitionEnabled'] for row in inputs],
+                         [row['acquisitionEnabled'] for row in rows])
+        frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
+        legacy = next(row for row in inputs if row['skillId'] == 'skill_monster_boss_mix_golem')
+        self.assertEqual(frozen[legacy['skillId']]['grade'], 'ULTIMATE')
+        self.assertEqual(legacy['grade'], 'RARE')
+        self.assertEqual(json.loads(legacy['parametersJson']),
+                         json.loads(frozen[legacy['skillId']]['parametersJson']))
+        for current, detached in zip(rows, inputs):
+            owner = json.loads(current['parametersJson']).get('compatibilityVisualOf')
+            if owner:
+                self.assertEqual(json.loads(detached['parametersJson'])['compatibilityVisualOf'], owner)
+            self.assertIsNot(current, detached)
+        inputs[0]['grade'] = 'MUTATED'
+        self.assertEqual(rows, before)
 
 
 class MonsterV2Mastery(unittest.TestCase):

@@ -28,6 +28,8 @@ script OperatorConnectionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Enter()
+		-- Re-showing the current page cannot discard an outstanding save/check/status reply.
+		if self.Visible and self.RequestId ~= "" then self:RenderButtons() return end
 		if next(self.Handlers) == nil then
 			for _, verb in ipairs({ "SAVE", "CHECK", "STATUS" }) do
 				local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. verb)

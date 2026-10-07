@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("node:path");
-const { collectMethodBlocks, stripMluaForScan } = require("./audit_mlua_extract.cjs");
+const { collectMethodBlocks, stripMluaForScan, scanMluaTokens } = require("./audit_mlua_extract.cjs");
 
 const directWriterWhitelist = new Set([
   "tools/msw/builders/dataset_generation_support.cjs",
@@ -124,18 +124,37 @@ function codeTextLiteralViolation(line) {
 
 function uiExecSpaceViolationLines(text) {
   const violations = [];
-  const lines = text.split(/\r?\n/);
-  for (let index=0; index<lines.length; index+=1) {
-    if (!/^\s*(?:method|handler)\s+/.test(lines[index])) continue;
-    let previous=index-1, clientOnly=false;
+  const syntax = stripMluaForScan(text);
+  const declaration = /^\s*script\s+\w+\s+extends\s+(\w+)/m.exec(syntax);
+  const logic = declaration?.[1] === "Logic"
+    && /^\s*@Logic\s*$/m.test(syntax.slice(0, declaration.index));
+  // Comments cannot impersonate an annotation; keep strings only where the real annotation needs them.
+  let cursor = 0;
+  const chunks = [];
+  for (const token of scanMluaTokens(text).filter(token => token.kind === "comment")) {
+    chunks.push(text.slice(cursor, token.start), text.slice(token.start, token.end).replace(/[^\r\n]/g, " "));
+    cursor = token.end;
+  }
+  chunks.push(text.slice(cursor));
+  const lines = chunks.join("").split(/\r?\n/);
+  const lifecycle = new Set(["OnInitialize", "OnBeginPlay", "OnUpdate", "OnEndPlay", "OnDestroy",
+    "OnMapEnter", "OnMapLeave", "OnSyncProperty"]);
+  for (const block of collectMethodBlocks(syntax)) {
+    const index = block.declarationLine - 1;
+    let previous=index-1;
+    const spaces = [];
     while (previous>=0) {
       const annotation=lines[previous].trim();
       if (annotation==="") { previous-=1; continue; }
       if (!annotation.startsWith("@")) break;
-      if (/@ExecSpace\("ClientOnly"\)/.test(annotation)) clientOnly=true;
+      const space = /^@ExecSpace\("([^"]+)"\)$/.exec(annotation);
+      if (space) spaces.push(space[1]);
       previous-=1;
     }
-    if (!clientOnly) violations.push(index+1);
+    const clientOnly = spaces.length === 1 && spaces[0] === "ClientOnly";
+    const clientRpc = spaces.length === 1 && spaces[0] === "Client" && logic
+      && /^\s*method\b/.test(lines[index]) && !lifecycle.has(block.name);
+    if (!clientOnly && !clientRpc) violations.push(index+1);
   }
   return violations;
 }

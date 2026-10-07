@@ -69,6 +69,20 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ### 4.1 차원 침략의 행동 정지점
 
+공유 전투 종료는 시뮬레이션 `runtime.terminal`만으로 화면에 확정하지 않는다. `BuildRosterReplay`의 LIVE 완료 플래그는 확정된 encounter 상태를 따르고 준비 로스터는 완료로 내보내지 않는다. `TakeReplayChunk`는 참가·보상·패배 상태의 확정까지 `END`와 종료 플래그를 보류하고 실제 전달한 cue까지만 커서를 이동한다. 처리 실패 재시도 후 동일 종료 cue를 한 번 전달한다. `AdvanceUntilStop`의 전투 대기는 로컬 소대의 `bossEngaged`에 한정하며 다른 소대의 교전이 후퇴한 플레이어의 입력을 점유하지 않는다.
+
+다른 소대가 다음 라운드를 시작했더라도 이탈한 플레이어는 기존 `sharedBossReplayCombatId`로 태그된 종료 cue까지 받는다. 다음 라운드의 cue·승리 요약은 섞지 않는다. `PublishSharedBossReplay`는 전송 전에 같은 Run·battle·보스·combat ID의 기존 RAM 리플레이에 전달 cue와 확정 terminal·victory를 복사한다. 화면 이탈 중 청크가 소비되어도 재진입은 완료 기록을 재생할 수 있고, `ExpeditionCombatSessionOrchestratorLogic`의 terminal BEGIN은 보관된 승리 요약을 예약한다. 이 보관은 접속 세션 RAM에 한정하며 접속 종료 후 미종료 탐험을 재개한다는 의미가 아니다.
+
+`SupportAcknowledgeBattleReplay`는 일치하는 battle ID를 확인한 뒤 서버가 확정한 노드로 wrapper 위치·현재 노드 타입을 갱신한다. `ACTIVE_WAITING_INPUT`의 플레이어가 공용 `IsPlayerTerminalForSettlement` 조건을 만족하면 기존 `SupportFinalizeManualCommandSettlement`를 호출해 `FINISHED_UNCLAIMED`를 게시한다. 이미 확정된 전리품·부상·패배 영수증은 다시 적용하지 않는다. 중복 ACK는 무변경 성공, 다른 battle ID는 무변경 거절이다.
+
+배회 보스의 `EnsureEncounter`는 `IDLE` 재교전에서 위치만 갱신하며 HP·기여도·참가 순번·영수증을 보존한다. `ReleaseMovement`는 처치된 배우의 `DEFEATED`를 유지한다. `TryJoin`·`DetachParty`·`EndRound`·`FinalizeDefeat`는 `ExecuteTransition`의 공통 동기 RAM 경계에서 실행한다. HP 반영 전 스냅샷을 만들고 명시적 실패·예외·잘못된 결과에서 `CaptureTableState/RestoreTableState`로 파티·환경·보스·runtime 참조를 제자리 복원한다. 복구 후 기존 종료/정산 재시도 표식을 설정하며 미확정 영수증·재화·END는 게시하지 않는다. DB 호출·저장 형식·저장 주기를 추가하지 않는다.
+
+권리 포기의 `TryForfeitParty`도 같은 경계의 `FORFEIT`로 처리한다. `ForfeitBossContributionOnExit`는 이 결과가 실패이면 종료 상태를 확정하지 않으며, 마지막 이탈의 중첩 `EndRound` 실패도 `DetachParty`로 반환한다. 기존 `ForfeitParty` void API는 호환용으로 유지하고 업무 호출자는 실패 결과를 확인하는 API를 사용한다.
+
+탈진 명령과 던전 폐쇄도 권리 포기/강제퇴장 실패를 정상 정산으로 소비하지 않는다. `ApplyExhaustionIfNeeded`·`SupportApplyDungeonClosureTimeout`·`UpdateClosureClock`는 결과 table을 반환한다. `SupportApplyCommandCore`·`UpdateEnvironment`·`AdvanceDungeonTick`까지 실패를 전달하여 기존 작업 복사본 게시 또는 권위 시계 경계의 확정을 차단한다. 두 번째 소대의 폐쇄 퇴장 실패도 첫 번째 소대의 변경과 함께 원복하며 실패 제거 후 같은 폐쇄를 재시도한다.
+
+지속 실패는 플레이어를 전투 화면에 무한 대기시키지 않는다. 시계 호출은 실패한 공유 전이를 한 번 시도한 뒤 catch-up을 중단하고, 자기 pending 전투의 3회 실패 관측은 컴포넌트 `_T`의 복구 정지 상태로 바꾼다. LIVE 청크/준비 무진행 3초, 잘못된 LIVE 초기 재생과 재생 타이머 생성 실패도 기존 지도 복구 UI를 연다. 자기 pending/ready/동일 combat의 정상 활성 전투는 틱 증가 시 전투 시간 1초 간격의 `progressOnly/currentTick`을 기존 CHUNK로 보낸다. 준비 완료 후 증가하는 동일 전투 틱만 무응답 시계를 초기화하며, 진행 신호는 replay/cue cursor/DB를 변경하지 않는다. terminal·실패 대기는 진행 신호를 보내지 않고 중복/역행/다른 전투 틱과 준비 미완료는 감시를 늦추지 않는다. `RESUME_MANUAL`은 복구 중 ACK/콘텐츠 projection을 건너뛰고 다시 시도/기존 탐험 포기만 허용한다. `RETRY_SHARED_BOSS`는 소유권·version·battle ID와 같은 보스/combat을 검사하며 재생 복원과 RAM 재시도 예산만 재개한다. 미확정 END는 초기/복구 재생에도 보류하고 서버 조기 ACK를 거절한다. 늦은 확정 terminal은 동일 식별자일 때 정상 ACK와 토벌 요약 표시로 연결한다. pending 전투가 소멸·교체되거나 교전이 끝나면 이전 서버 정지 상태를 해제한다. 복구 정보는 영속 데이터에 추가하지 않으며 포기는 기존 확인/UoW/Run 내부 결과 포기 정책을 유지한다.
+
 - 수동·자동 탐험은 같은 `DimensionalInvasionDomainLogic`을 사용한다. 침략 시작·침식 확산·전용 몬스터 드롭·실패 손실은 서버가 결정한다.
 - `PrepareActionGauge`와 시뮬레이션 큐는 `HasPendingPlayerBattle`로 차원 침략자 보스 전투를 확인한다. 수동 전투가 열리면 대기 중 이동을 실행하거나 틱을 더 소비하지 않고 `REPLAY`에서 정지한다.
 - 침식된 노드는 조회 결과가 `MONSTER`이며 고정 그래프 원본을 바꾸지 않는다. 진행 중 채집·휴식은 중단하지만 이미 시작한 전투는 보존한다. 보스가 사망해도 침식 상태와 확산은 유지한다.
@@ -133,9 +147,18 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 `HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. 틱 시작 효과 뒤와 같은 틱의 `StepUnits` 뒤에 각각 승패를 확인하여 마지막 유닛 사망이 확정된 뒤 다음 틱 효과를 실행하지 않는다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
 - **공유 증분 보스 런타임 (`SHARED_INCREMENTAL_V1`)**: 세 보스(일반·히든·차원)는 `HeadlessCombatLogic:AdvanceBattleTo(state, targetCombatTick)`를 통해 50ms 스텝 단위로 증분 진행한다. 다중 세션 교차 진행 시 `HeadlessCombatResultLogic:PushCueBudget/PopCueBudget`과 `HeadlessCombatActionLogic:PushCombatConsts/PopCombatConsts` 스택으로 세션별 버짓과 상수를 완전 격리한다.
 - **Run 단일 권위 시계**: `SharedBossClockSupportLogic:AdvanceAuthority`가 50ms 전투 20스텝(1,000ms)마다 던전 정수 1틱을 올리며, 잔여 소수 초(subTickMs)를 보존한다. 진행 중인 보스 수나 참가 소대 수에 비례하여 틱을 중복 가산하지 않는다.
+- **공유 보스 패배 전이 실패**: `SharedBossEncounterDomainLogic:DetachParty`는 전멸 후 후퇴·부상·강제 퇴장 처리의 실패를 확인하고 RAM의 HP·참가 슬롯·대원 유닛·기여도·영수증을 호출 전 상태로 복원한다. `EndRound`의 시간 초과 처리는 모든 참가 소대의 변경을 함께 확정하며, 뒤 소대의 처리 실패도 앞 소대의 변경까지 되돌린다. 이미 terminal인 전투도 미완료 패배·라운드 종료를 재시도하되 전투 틱·RNG·피해를 다시 진행하지 않는다. 이 복원은 `MasterDataValueLogic.CaptureTableState/RestoreTableState`로 기존 객체 참조와 빈 컬렉션을 유지하는 RAM 경계이며 영속 저장 취소나 스키마 마이그레이션이 아니다.
 - **효과 격리 및 파티별 어그로**: 탐험대 간에는 상호 비공격(휴전)하며 아군 버프·힐·보호막은 자기 소대에만 적용된다. 보스의 공격은 단일 `committedAttackPartyId`에 결속되어 해당 파티만 피격되고 다른 참가 소대는 공격을 계속한다. 어그로는 실측 피해×2 + 힐×1(정수 위협)로 계산하며 110% 초과 시 다음 공격부터 전환한다. 보스 본체의 피격 iFrame은 `lastHitTickByParty`로 공격자 파티별로 분리 관리한다.
 
 ## 8. Client replay
+
+`PlayerRunStateComponent.OnUpdate`는 소수 프레임 밀리초를 RAM에 누적해 `STEP_MS` 단위로 서버 시계에 전달한다. 기존 계정 작업·저장 쓰기 중에는 같은 Run의 시간만 대기시켰다가 반영하며, Run 교체·퇴장·프로필 저장 차단 시에는 넘기지 않는다. 경계 실패 전 성공한 전투 단계와 재시도 부채도 다음 작업 사본에 반영한다. 전멸 소대의 후퇴는 저장된 `partyOrder`를 따르며, 목록에 없는 기존 참가자는 ID 정렬 순서로 처리한다. 이 프레임 누적 상태는 저장 키·세션 소유권·영수증을 추가하지 않는다.
+
+공유 보스 `TryJoin`은 분리된 참가 변경 경계를 갖는다. `EnsureRuntime`·`AppendPartyUnits`의 HP 스냅샷 오류와 실제 전투 초기화/대원 생성의 invalid 반환은 기존 기본값 전투로 진행하지 않고 원래 오류를 반환한다. 참가 거절 시 HP·노드·슬롯·역사적 참가/기여도·기존 전투 틱/RNG·재생 큐를 같은 객체 그래프로 복원한다. 이미 살아 있는 전투에는 실패한 난입 소대가 일부 추가되지 않는다.
+
+공유 LIVE 보스의 수신 준비는 새 Entity RAM 형식과 기존 전체 저장 Run 형식에 동일하게 적용한다. `MarkSharedBossReplayReady`는 Run·보스·전투 ID가 모두 일치할 때만 수신을 열며 기존 형식에서는 해당 `GetData` 캐시를 사용한다. 준비 확인만으로 저장 payload·전투 틱·HP·기여도·보상을 바꾸지 않는다. `EPHEMERAL_RUN_V1`의 RAM이 없을 때는 저장 헤더로 대신 진행하지 않는다.
+
+`PlayerRunStateComponent.ReceiveSharedBossReplay`는 기존 Entity의 `UIPresentationEvent`에 `Topic=REPLAY_TRANSPORT`, `Action=CHUNK`, `{runId,replayJson}`을 실어 전송만 맡는다. `ExpeditionPresentationUILogic`의 기존 LocalPlayer 구독이 `ExpeditionCombatSessionOrchestratorLogic.ReceiveSharedBossReplay`로 전달하고, 오케스트레이터가 LIVE/복구 재생의 run·bossInstanceId·combatId를 확인한 뒤 원래 replayJson을 CHUNK로 게시한다. 저장 컴포넌트가 화면/재생 전역을 직접 호출하지 않으며 새 영속 필드·DB 호출·이벤트 타입은 추가하지 않는다.
 
 - 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. Stage3 Ephemeral 수동은 확정 전투 결과·cue·pendingBattle/replay를 같은 Entity RAM에 원자적으로 게시하고 replay staging 실패 시 명령 전 runtime으로 복원한다. legacy 수동은 `pendingBattle` 저장 참조, legacy 자동은 진행 checkpoint/전투 이력으로 복구한다. terminal 보상 저장 실패 시 새 지급 결과를 공개하지 않는 계약은 두 형식 모두 같다.
 
@@ -146,21 +169,59 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
 - 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
+- 보드의 투사체·타격·장판은 공통 객체 풀을 사용한다. 동시 이펙트는 모두 재생하고 완료된 유휴 객체만 최대 32개 보관하며, 전투 종료·교체 시 모두 정리한다. 재사용 때 회전·배속·색·반전·프레임 범위를 복원하고 이전 재생의 완료 이벤트를 토큰으로 거절한다. 배우 부착 스킬 풀도 재시전·전투 세대를 확인한 완료 구독을 사용한다. 일반 스킬의 완료 impact job은 기본 공격과 같은 1초 정리 규칙을 따른다. 이는 클라이언트 연출 수명 변경이며 서버 스킬 효과와 저장·DB 크레딧 경로는 유지한다.
 - 미확인 일반 전투는 Stage3 Ephemeral에서는 같은 접속 RAM에서만 다시 보여 주며 접속 종료 뒤 ACTIVE run 자체를 재개하지 않는다. legacy 저장본은 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 신규 공유 보스전의 권위 시간은 이 ACK·재생 배속·일시정지와 분리되어 서버 시계로 진행한다. 일반 전투의 확인 전 행동 잠금은 유지한다.
 - 클라이언트는 피해·target·RNG·승패를 다시 계산하지 않는다. 화면의 크기·자산·레이어 상세는 [부록 10 §6.9](10_Dungeon_Exploration_Details.md#69-현재-2d-표시와-후속-플랫폼-확장), UI 흐름은 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면)에 둔다.
 
 ## 9. 저장과 복구
 
+- QuestProgress·AchievementProgress의 `GetData`와 `CreateWorkingCopy`는 `ObjectiveProgressPayloadPolicyLogic.Normalize`의 같은 지원 V1·구형 컬렉션·유한 비음수 정수 시각 검증과 기본값/UTC 보충을 사용한다. 전체 입력 검증 전에 기존 컬렉션을 초기화하지 않으며 facts·진행 행·claimed·추가 필드를 보존한다. GameplayFactOutbox의 `NormalizeData`는 지원 V1 pending 맵 또는 중복 ID 없는 연속 구형 배열과 receipt 시각 맵을 전체 검증한 뒤 정규화한다. 손상·미지원·혼합/희소 배열을 빈 상태로 해석하지 않는다. `Store`의 직렬화 실패는 Stage·PrepareDrain에 반환되어 기존 업무/UoW 실패 복원을 따른다. DB 키·스키마 버전·fact ID·영수증 보관·지연 저장 계약은 유지한다.
+
+- 지원 문의 알림의 `SupportDiscordStorageLogic.ResolveReadyDelivery`는 발견·발송 양쪽에서 같은 문의 v1·실제 저장 키·안내 버전 5/6/7·기한·배송 상태·시도/대기 값을 검증한다. 미래 버전·미지원 배송 상태는 전송/CAS 없이 원문을 보존한다. 실제 누락인 구형 시도/대기 필드는 기존 0 기본값을 유지한다. 시도 횟수는 비음수 안전 정수이며, 기존 재시도 계산이 만든 소수 밀리초 마감시각은 유한 숫자로 그대로 읽는다. 상태 전이는 기존 discord 분기의 미지 필드와 선택형 v1 header를 보존하면서 알려진 필드만 바꾸고, SENDING 진입은 이전 messageId를 비운다. 진입·완료 한도는 같은 DISCORD_MAX_ATTEMPTS 정책을 사용하며 기존 CAS·응답 유실 후 재시도 계약은 유지한다.
+
+- 우편 읽기는 저장 형식 검증 뒤 정규화한다. `PlayerGeneralMailComponent.ValidateStoredData`는 미지원 mails/delivered/claimed 분기와 미래 collection header를 원문 보존·거절하며, 구형 우편 배열의 누락/중복 ID를 변환으로 삭제하거나 덮어쓰지 않는다. 정상 v1 map·배열과 누락 legacy 컬렉션의 보충, UTC 변환 및 미지 필드는 유지한다.
+- `PersonalMailQueueStorageLogic.ValidateStoredState`는 배송 큐와 ACK ledger를 이관·배송·CAS 이전에 검증한다. v1→v2는 분리된 원본에서 완료 행을 ACK로 옮기며 기존 timestamp·미지 필드를 보존한다. `EncodeState`는 deliveries의 빈 배열을 명시하고 나머지 envelope를 그대로 저장한다. 개인 큐·전역 캠페인의 실제 누락은 기존 초기화 경로를 유지하지만 존재하는 빈 문서는 기존 오류 코드로 거절한다.
+- `GeneralMailLogic.IsClaimed`는 기존 우편 플래그 또는 영구 claimed ledger를 같은 지급 완료 근거로 판단한다. 단건/전체 수령·운영 영수증 용량 계산·표시·terminal 이력 정리가 이 판정을 공유한다. 구형 행의 claimed=false가 기존 수령 timestamp를 무효화하지 않으며 새 action ID로도 재지급하지 않는다. 신규 수령의 기존 자산+우편+운영 영수증 UoW 저장 경계는 유지한다.
+
+- 하급·중급·상급 마나석은 탐험가방 전용 아이템이다. 종료 시 회수 규칙 적용 후 전량 메소로 자동 정산하고 영구 인벤토리·창고·지갑 보유분으로 지급하지 않는다. 구 지갑 필드의 무보상 0 정리 호환 처리는 진행 중 가방과 확정된 정산 영수증을 변경하지 않는다.
+
 - PlayerDBManager가 로그인 때 구형 주소를 포함한 13개 stable key를 한 BatchGet으로 조회하고 `PersistenceAccountLayoutLogic`이 물리 묶음을 논리 도메인으로 확장한다. 변환된 계정의 권위 루트는 10개이며 형식 손상 시 구형 잔존 키로 fallback하지 않는다.
 - hydrate·migration 이후 LoadComplete/LoadSucceeded를 설정하고, Run lock 복구 저장·로그인 훅까지 성공한 뒤 RequestReady로 외부 요청 gate를 연다.
 - 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
 - ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
+- `PersistenceBootstrapWriteBatchLogic.ReadStoredAccount`는 현재/구주소의 조회·페이지 처리·bundle 확장·검증을 같은 경계에서 처리하고, `LoadBootstrapStoragePayloads`는 계정 선택과 구주소 복사 적재를 담당한다. `ValidateLoadedPayloads`는 실제 존재하는 도메인의 빈 문자열·누락 Value·문자열이 아닌 값을 `ACCOUNT_DOMAIN_STORED_INVALID`로 거절한다. ProfileCode의 손상된 값에서 UserId 구주소로 폴백하거나 신규 계정 기본값을 적재하지 않는다. 정상 bundle이 권위를 가진 경우 폐기된 구 member 키는 검사 대상에서 제외하며, 조회에서 키가 아예 빠진 신규 계정과 구주소 이관은 기존 경로를 유지한다.
+- `PlayerResourceMigrationSupportLogic.SupportRepairMisfiledWalletKeys`는 기존 `wallet.gold` 등 GOLD 저장소의 잘못된 배치를 수량 그대로 `gold`에 옮긴다. 모든 원본 수량·현재 gold·전체 합산이 안전한 비음수 정수인지 먼저 검사하며, 음수·소수·비유한 값·정밀도 상한 초과는 `RESOURCE_MISFILED_GOLD_INVALID`로 실패시켜 working copy를 게시하지 않는다. 정상 이관은 영수증·다른 재화·미지 필드를 유지하고 다시 읽어도 중복 지급하지 않는다.
+- Resources 이관은 최상위 schemaVersion이 1~4의 정수일 때만 기존 버전별 단계를 적용한다. 0·소수·문자열·비유한 값은 `RESOURCE_SCHEMA_INVALID`, 버전 누락은 `RESOURCE_SCHEMA_MISSING`, 미래 정수 버전은 `RESOURCE_SCHEMA_FUTURE`로 필드 보충 전에 거절한다. 영수증 정리도 `COMMITTED`·`COMPENSATED`·`GRANTED` 중 공유 ACK가 끝난 행만 제거하며, `DEBITED`·알 수 없는 상태·상태 누락·해석할 수 없는 행은 미확인 거래 근거로 유지한다.
+- `ResourceEconomyCatalogLogic.BuildInitialWallet`은 검증된 초기 잔액과 함께 기존 지원 map header `schemaVersion=1`을 작성한다. 신규 계정의 첫 재로드가 header 보충만으로 Resources dataVersion을 추가 변경하지 않는다. 구형 지갑 읽기·버전 검증·잔액/영수증 보존과 migration은 그대로 유지한다.
+- `SupportMigrateResourceSchemaVersions`의 1→2→3→4 전이는 새 필드가 실제로 없을 때만 에너지·지갑·receipt 순서를 보충한다. 구형 버전 표시와 함께 이미 존재하는 잔액·에너지 초과 보유·receipt FIFO·미지 필드를 기본값으로 초기화하지 않으며, 후속 정책 정규화와 receipt 정리는 각 소유 계약을 적용한다.
+- `SupportBuildReceiptOrder`는 applied/financial 양쪽에 동일한 순서 불변조건을 적용한다. 실제 영수증 ID만 중복 없이 FIFO로 보존하고 미등재 receipt는 정렬하여 보충하며, schemaVersion·sentinel·없는 ID는 보유량 제한에 포함하지 않는다. applied의 핀·에너지 보조 행 정리 계약은 유지하고, financial의 완료 행 정리는 배열 중간 삭제 없이 한 번 순회하여 남은 순서를 구성한다.
+- `SupportIndexAppliedOperation`은 owner pin 정보가 없는 일반 변경에서는 영수증과 FIFO 위치만 기록한다. 진행 중 탐험·작업의 소비 영수증과 보조 비용을 먼저 삭제하지 않으며, 기존 `PrepareForPersistence`가 완전한 owner pin을 수집한 뒤 같은 개수·바이트 한도를 적용한다. 명시적 pinSet이 있는 호출과 로그인 migration의 기존 정리 경로는 유지한다.
+- boolean 완료 표식을 사용하는 소비·지급·교환은 순수 payload 판단인 `ResourceLedgerDomainLogic.ReadBooleanReceipt`에서 부재/완료/미지원 상태를 구분한 뒤 지원 로직에서 변경한다. 존재하는 false·숫자·문자열·다른 구조의 receipt는 신규 요청으로 재소비·재지급하거나 덮어쓰지 않고 `OPERATION_RECEIPT_UNSUPPORTED`로 보존한다. 시장 환급·결제의 구조형 receipt는 각 기존 해석 계약을 유지한다.
+- `ResourceLedgerDomainLogic.ApplyToPayloads`는 GOLD·WALLET·STACKABLE 목적지의 지급 후 잔액을 하나의 계획으로 먼저 검증한다. 잘못된 기존 잔액이나 안전 정수 범위 초과는 `RESOURCE_RANGE_INVALID`로 거절하며 어느 payload도 일부 변경하지 않는다. 검증된 계획만 함께 반영하고, 외부 업무 영수증과 저장은 기존 호출자의 책임으로 유지한다.
+- `DimensionCrystalSplitLogic.CreditGraded`는 유료·무료 복원 모두 비음수 안전 정수 금액과 합산 후 총량을 검증한다. 무료 복원도 음수·소수·범위 초과를 보정하여 성공 처리하지 않으며 `AMOUNT_INVALID`/`RESOURCE_RANGE_INVALID`에서 원문을 보존한다. 정상 무료 복원은 총량만, 유료 복원은 총량·유료분을 함께 증가시키고 운영 영수증·재시도·저장은 기존 호출자가 소유한다.
+- 선택 저장 필드 `paidDimensionCrystal`의 판정은 `ValidateStoredPaidShare`가 소유한다. 구형 필드 누락은 허용하되 존재하는 값은 비음수 안전 정수여야 한다. 로드 migration은 미지원 값을 `RESOURCE_PAID_CRYSTAL_INVALID`로 원문 보존·거절하고 저장 validator도 같은 계약을 적용한다. `Settle`은 미지원 원본을 숫자 변환·내림·0으로 치환하지 않으며 정상 숫자 유료분의 무료 우선 소비 후 총량 이하 정리만 수행한다.
+- `SupportAddWalletOnce`는 legacy 별칭을 canonical wallet ID별 지급 계획으로 합산한 뒤 전체 목적지 잔액을 검증한다. 실패 시 draft 잔액·버전·완료 receipt를 바꾸지 않으며, 검증된 계획만 함께 적용한 뒤 기존 boolean 완료 표식을 기록한다. 정상 별칭 지급과 저장 후 중복 요청의 반환 계약은 유지한다.
+- `SupportRefundConsumedEnergy`는 소비·환불의 boolean 표식과 기존 소비→환불 연결을 에너지 회복보다 먼저 판정한다. 미지원 증거는 `OPERATION_RECEIPT_UNSUPPORTED`로 원문을 보존하고, 신규 환불의 기록된 비용은 양의 안전 정수여야 한다(`ENERGY_COST_INVALID`). 비용이 실제로 없는 구형 기록만 기존 카탈로그 비용을 사용한다. 정상 boolean 환불 표식 또는 비어 있지 않은 기존 연결은 중복 환불하지 않고, 신규 환불은 잔액·연결·완료 표식을 함께 기록한다.
+- `OperationalFlagLogic`의 주기 확인은 읽기가 진행 중이면 대기 요청을 소모하지 않는다. 이전 읽기 중 변경된 revision은 기존 generation 판정으로 오래된 결과를 버리고, 읽기가 끝난 다음 프레임에 새 저장 상태를 확인한다. 확인 전 신규 진입 차단과 기존 운영 주기·유효 시간은 유지한다.
+- `SharedStorageBatchLogic.Write`와 `TransferMarketStorageLogic.ReadRetiredRecord`의 global/user 주소 선택은 profileCode로 명시적으로 분기한다. 선택된 handle의 부재가 다른 owner namespace로 폴백하는 조건이 될 수 없다. 정상 네이티브 부분 ACK·원본 값·호출 횟수와 호출자의 실패 처리 책임은 유지한다.
+- `ReadRetiredRecord`는 기존 global 문서의 listingId가 `retired:<listingId>` 조회 키와 일치하는지, 사용자 문서의 sellerProfileCode·전체 release operation이 해당 profileCode·`mr:` 조회 키에 묶이는지 검증한다. 불일치는 `MARKET_ARCHIVE_INVALID`로 거절하고 원문을 보존한다. 기존 버전 표식 없는 archive와 미지 필드를 다시 쓰거나 새 스키마로 바꾸지 않는다.
+- 연맹 상점의 `alliance-shop:` 개인 GRANTED 영수증은 기존 marketAckPending 표식으로 공유 SHOP_ACK의 DELIVERED까지 pin한다. 남아 있는 legacy 표식 누락도 정리하지 않고 재전송에서 재지급 없이 보충한다. `SupportAcknowledgeAllianceShopGrant`는 공유 완료 확인 후 기존 Resources UoW로 개인 pin을 해제하며, 완료 영수증 부재는 no-op이고 실패는 재시도 가능 상태로 반환한다. 미지원 header/표식은 거절하고 새 금융 상태·키·버전을 추가하지 않는다. 이미 소실된 과거 증거의 복구와 구형 writer/caller의 pin 생성·해제를 포함한 전체 혼합 버전·롤백 보장은 확인하지 못했다.
+- `SupportBeginWalletDebit`의 기존 operation 재전송은 fingerprint뿐 아니라 `DEBITED`·`COMMITTED`·`COMPENSATED`의 알려진 debit 상태를 확인한다. 누락·미지원 상태나 credit의 `GRANTED` 상태를 차감 증거로 해석하지 않고 `OPERATION_STATE_INVALID`로 거절하며 원문·잔액을 보존한다. Commit/Compensate와 같은 상태 전이 계약을 따르고 정상 재전송을 다시 차감하지 않는다.
+- `SupportCompensateWalletDebit`는 모든 메소·지갑 환급액과 지급 후 잔액을 먼저 검증한다. 하나라도 거절되면 잔액·버전·`DEBITED` 영수증을 그대로 유지한다. 전체 검증 후 잔액을 함께 반영하고 한 번만 `COMPENSATED`로 전이하며 재로드·재시도는 추가 지급하지 않는다. 금액·범위·키 오류 코드와 기존 지급 목적지를 유지한다.
+- 선택 지갑·영수증·설정 map은 `SupportStoredMapError`의 같은 누락·구형 무버전 허용 계약으로 검증하고, audio/display는 별도의 필수 버전·필드 계약으로 검증한다. 손상된 `wallet`·`appliedOps`·`financialOps` 등을 신규 기본값/빈 영수증으로 교체하지 않는다. 실제 누락 필드와 버전 없는 구형 ledger의 기존 보충 경로, audio/display의 기존 오류 코드는 유지한다.
+- 선택적 `energySpendAmounts`·`energyRefunds`의 누락 보충은 다른 잔액·설정 변경 여부와 독립적으로 수행한다. 기존 map과 적용/환불 표식은 덮어쓰지 않고, 보충 자체를 migration 변경으로 기록하여 JSON 저장 후 재로드에도 한 번만 반영한다. schema marker 전이는 버전 단계 메서드가 소유하고 마지막 직렬화 단계에서 다시 설정하지 않는다.
+- `mutationConfigs`는 부모 map뿐 아니라 테마별 저장 config의 버전도 같은 `SupportStoredMapError` 계약으로 확인한 뒤 런타임 DTO 정규화를 호출한다. 자식의 미래·잘못된 버전을 현재 v1 config로 덮어쓰지 않는다. 정상 v1과 버전 표식 없는 구형 config는 기존 경로로 읽는다.
+- 저장 검증이 허용한 버전 표식 없는 구형 map은 `legacyMapKeys`로 분류하고, migration이 같은 map의 schemaVersion만 1로 보충한 뒤 직렬화한다. 읽기 허용과 저장 시 필수 header가 서로 어긋나지 않으며, 잔액·적용/환불/진행 영수증·기존 map 행을 빈 데이터로 교체하지 않는다.
+- `SharedStorageLogic.Get`은 네이티브 성공/nil·NotFound를 실제 부재로, 저장된 빈 문자열을 기존 값으로 구분한다. `OperationalFlagLogic.LoadState`는 기존 운영 상태 문서가 빈 문자열이면 기본 플래그/구형 플래그로 폴백하거나 초기화하지 않고 기능 진입·수정을 차단한다. 실제 문서 부재의 기존 초기화 경로는 유지한다.
+- `DurableOutboxPortLogic.ResolveOutbox`는 reserve/list/ack의 분기 해석을 함께 소유한다. 누락된 구형 분기만 새 v1 outbox를 만들 수 있고, 기존 비-table·미지원 버전은 `OUTBOX_BRANCH_INVALID`/`OUTBOX_SCHEMA_UNSUPPORTED`로 예약·ACK를 거절하며 원문을 보존한다. 미지원 분기는 경고와 빈 조회 목록으로 처리하여 현 버전의 배송 요청으로 노출하지 않고 삭제·초기화하지 않는다. 정상 v1·무버전 구형 분기, 기존 row/미지 필드, detached 목록과 중복 요청 계약은 유지한다.
+- `AccountMigrationLogic.MigrateDomainPayloads`는 같은 실행 목록으로 필수 컴포넌트 확인·전체 hydrate·순서별 migration·변경 payload 수집을 연결한다. Characters→Resources→Inventory→Squads→PendingJobs→ActiveRun의 기존 순서와 Resources의 탐험·작업 pin 입력을 유지하고 첫 실패에서 후속 migration을 호출하지 않는다. 실패는 저장 후보 없이 기존 오류 계약으로 반환하며, 모두 성공한 뒤에만 승급 선택 복구·구형 스킬 조각 접기와 changed 도메인 수집을 수행한다. 입력 원본·키·스키마·저장 순서는 변경하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
 - checkpoint와 autosave는 변경된 논리 도메인을 선택한다. Stage3 Ephemeral ACTIVE 진행은 PlayerRunState/PendingJobs의 서버 runtime과 분리되어 dirty 대상이 아니므로 30초 checkpoint와 다른 업무 저장에 진행 본문이 포함되지 않는다. legacy/J2 진행은 기존 선택 저장을 유지한다. 부분 원자 저장이 QuestProgress·AchievementProgress·GameplayFactOutbox 중 하나를 선택하면 나머지 dirty 사실 도메인도 같은 저장에 선택하여 진행과 ACK를 함께 확정한다. 그 밖의 PlayerCore+Resources 및 사실 묶음 미선택 멤버는 마지막 성공 저장본으로 채우며 관련 없는 dirty 메모리를 함께 확정하지 않는다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 논리 도메인을 물리 키로 변환해 원자 저장한 뒤 전체 물리 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
-- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`의 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER/MANUAL_COMMAND 허용 사유는 legacy/J2 저장 진행에 대한 호환 최적화다. Stage3 Ephemeral 일반 진행과 전환 예약은 저장을 열지 않는다. 실제 Stage3 takeover는 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters(+필요 참가 제한)의 UoW이며, 정산·지급·입장 비용은 기존 원자 저장과 불확실 결과 차단을 그대로 사용한다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 영수증 없는 단일 League 키의 `LEAGUE_SETTLEMENT_ACK`도 허용한다. 최종 경제 이력 changeCount=0·운영 영수증 없음·전체 ACK와 저장 세대 검증이 필수이며, 시즌 보상 등 복수 참여자는 기존 Transact를 유지한다. AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER/MANUAL_COMMAND 허용 사유는 legacy/J2 저장 진행에 대한 호환 최적화다. Stage3 Ephemeral 일반 진행과 전환 예약은 저장을 열지 않는다. 실제 Stage3 takeover는 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters(+필요 참가 제한)의 UoW이며, 정산·지급·입장 비용은 기존 원자 저장과 불확실 결과 차단을 그대로 사용한다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
+- 유료·운영 영수증을 한 `PersistenceUnitOfWorkLogic.Commit`에 동시에 지정하면 `PERSISTENCE_RECEIPT_CONFLICT`로 거절하고 참여 payload를 복원한다. dirty 표시·저장·변경 없는 성공 응답보다 먼저 검사하여 거절한 변경이 다음 autosave에 남지 않도록 한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 `GameRequestBridgeComponent`가 부착된 경우 `GameRequestBridgeSupportLogic:ReleaseRequestState(playerEntity)`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave(leaveHooks)`를 호출한다. `leaveHooks`는 `PlayerBootstrapLogic:BuildLeaveLeagueHooks`가 만드는 리그 콜백(`manualSettled`·`autoSettled`·`abandoned`)이며, 저장 계층이 리그를 직접 참조하지 않도록 주입한다. Closing으로 신규 작업을 차단하고 진행 중 계정 작업·저장·bootstrap을 drain한 뒤, Stage3 terminal runtime은 exact settlement draft/header로 fence하여 정상 정산을 시도하고 성공한 판은 리그 콜백으로 채점한다. 그 다음 남은 ACTIVE Ephemeral manual/auto만 0보상·입장비 미환불로 header/Characters 제한을 정리하고(`deferKeys`로 즉시 쓰지 않음) RAM을 해제하며, 유실된 리그 엔트리는 `abandoned` 콜백(`LeagueApplicationLogic:ResolveEntryAfterAbandon`)이 처리한다. 마지막으로 기존 dirty key를 재수집해 `USER_LEAVE` 한 번의 쓰기로 저장한다. terminal fence·abandon 저장 실패는 unsafe save 차단으로 fail closed하며 강제 종료의 플랫폼 저장 보장으로 해석하지 않는다.
 
@@ -289,6 +350,8 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### MP 고유 스킬 발동 계약
 
+지속 장판의 스탯 효과는 대상이 내부에 머무르는 동안 같은 상태 행과 장판 만료 시각을 유지한다. 동일한 효과를 매 50ms마다 다시 만들거나 상태 추가 cue를 반복하지 않는다. 이탈 시 해당 장판 효과만 제거하고 상태 만료 cue로 아이콘도 종료하며 재진입·해제 후에는 남은 장판 시간 동안 다시 적용한다. 피해·회복·쿨다운 효과의 기존 틱과 대상 제한은 유지한다.
+
 - `PlacementCombatManaLogic`은 고유 액티브/혼합 또는 `MONSTER_STRIKE` 장착자에게 팀과 무관하게 `mp=0`, `maxMp=3`을 부여한다. 마나 사용형 스킬이 없는 패시브 전용 유닛은 MP 발동에 참여하지 않는다. 자연 회복은 초당 0.3이며 적중 +1·피격 +0.5 충전을 유지한다. 자연 회복률 변화와 회복 정지는 이 자연 회복분만 바꾼다.
 - 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
 - `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
@@ -310,9 +373,9 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 - `CombatReportProjectorLogic`은 서버 전투 결과의 `partyStates`와 파티 합계만 복사·정규화한다. 공개 결과의 `healing`은 시전자가 자신·아군에게 제공한 유효 회복, `protectionDone`은 제공자의 보호막이 실제 흡수한 피해다. `displayName`과 `appearance`도 전투 스냅샷에서 복사하며 UI가 이름을 재생성하거나 초상화를 다른 권위에서 찾지 않는다. 이름 필드가 비어 동결된 진행 중 런은 `PlayerRunStateComponent:ReconcileMemberIdentities()`가 `ManualCommand()` 안에서 `CharacterDataComponent`의 권위 이름을 채운다. Projector는 대원별 `support = healing + protectionDone`을 만들고, 가한 피해·받은 피해는 각각의 파티 합계, 회복·보호막 구간은 공통 `partyHealing + partyProtectionDone` 지원 합계를 분모로 점유율을 계산한다. UI는 `PortraitMask/Avatar`에 `PreserveAvatar=None`으로 맵 HUD와 같은 얼굴 크롭을 적용하고 행에 현재 체력을 바인딩하지 않으며, 3개 통계의 수치·점유율과 지원 하위 두 항목의 수치만 렌더링하고 합계·기여도·종료 결과를 권위 값 밖에서 재계산하지 않는다.
 - `OPEN_COMBAT_REPORT`와 `OPEN_RULE_CODEX`는 `UIScreenCoordinatorLogic` 등록 액션이며 각각 `MODAL/COMBAT_REPORT`, `MODAL/RULE_CODEX`를 소유한다. 전투 직후 report readiness는 `CombatReportUILogic`이 END cue까지 검증하고, `RewardSummaryUILogic`은 전투 종류의 확정 보상에서만 진입 버튼을 노출한다. 리포트 payload의 허용된 `returnAction=OPEN_REWARD_SUMMARY`는 원본 확정 보상 JSON을 함께 보존해 닫을 때 다시 `Prepare` 검증을 거친다. 수동 탐험의 [도움말] 버튼은 2026-10-02부터 `OPEN_RULE_CODEX`로 전환하지 않고 같은 화면 위에 `HelpOverlayLogic` 오버레이를 토글하므로 화면 소유권과 탐험 세션이 바뀌지 않는다. `RESUME_MANUAL` 복귀 액션은 호환 경로로 남는다. 도움말 오버레이·첫 진입 카드는 등록 Navigate 액션이 아니라 현재 화면 위의 비소유 레이어다.
-- 일반 등록 Navigate는 크기에 관계없이 로컬 FADE_OUT/FADE_IN을 우선한다. `UITransitionRouteData.loadingMode`의 NONE/DATA/SCENE은 호환 필드이며 일러스트 표시 조건이 아니다. `IllustratedLoadingLogic`이 최초 실행·확정된 탐험 출발의 전체 화면을 별도로 소유한다. 최초 실행은 5개 테마 무작위, 탐험은 선택 테마를 사용하고 팁은 테마/COMMON 풀을 먼저 50:50으로 선택한다. 탐험만 이미지 준비 후 최소 4초를 유지하며 콘텐츠 완료와 목적지 전환을 기다린다. 바는 준비 상태와 유지 시간의 연출 진행률이며 실제 서버 처리율은 아니다. 일반 화면 데이터 준비는 내부 LoadingOverlay가 소유한다.
-- `UITransitionStyleSupportLogic`은 TRUE_CROSS_FADE·PAGE_TURN·CURTAIN·STAGGER·DISMISS_QUICK 호환 presenter를 보유한다. 현재 등록 route에서는 로컬 페이드가 우선하므로 전투·정산 화면이라는 이유로 이 경로나 검은 전체 로딩을 켜지 않는다. 호환 presenter의 모션 수치는 UIMotionPresetData에 남고 완료 로그·timeout·중단 정리 계약은 유지한다.
-- 두 전환 경로가 공유하는 `TransitionGroup` 오버레이는 `UITransitionOverlaySupportLogic` 한 클래스가 소유한다. `Claim("LEGACY")`/`Claim("STYLE")`로 가져가고 `Release(자기 이름)`으로만 놓으므로 대체된 route의 늦은 정리가 새 소유자의 시트를 걷지 않는다. 새 Navigate는 `UITransitionLogic:AbortInFlight()`로 스타일·검은 화면 route를 순서대로 회수한 뒤 시작하고, 회수는 `TRANSITION_SUPERSEDED`/`TRANSITION_STYLE_SUPERSEDED`로만 기록한다(`TRANSITION_DONE`을 위조하지 않는다). 스타일 route도 `UI_TRANSITION_TIMEOUT_SECONDS` watchdog을 가지며 만료 시 `TRANSITION_STYLE_RECOVER` 뒤 오버레이를 반환한다. "화면이 실제로 덮여 있는가"는 `IsCovered()` 한 곳에만 묻는다.
+- 일반 등록 Navigate는 `UITransitionLogic`의 단일 `PREPARING → CROSS_FADING → IDLE` 경로와 `SCREEN_SWAP_OUT`·`SCREEN_SWAP_IN` 순차 교체를 사용한다. 기존 route의 늦은 콜백은 Generation으로 격리하고, 중단은 `TRANSITION_SUPERSEDED`, 완료는 실제 소유권 정리 뒤 `TRANSITION_DONE`으로 구분한다. `UITransitionStyleSupportLogic`·`UITransitionOverlaySupportLogic`·`TransitionGroup` 실행 경로는 제거했다. 활동 상태는 `UITransitionStatusLogic`이 소유한다.
+- 전환 준비·프레임/읽기 게이트 예외는 복구 후 입력과 캡처한 화면 상태를 정리한다. 실패한 권한 게이트를 완료로 간주하지 않으며 본부 등 등록된 복구 액션으로 이동한다. 진단·모션 취소 실패는 이 정리를 막지 않고, 즉시 표시 경로는 예외 뒤에도 `ImmediatePresentation`을 해제한다. `UI_TRANSITION_TIMEOUT_SECONDS`의 기존 상한과 정상 중립 셸·권한 응답 처리를 유지한다.
+- `UITransitionRouteData.loadingMode`는 호환 필드이며 일러스트 표시 조건이 아니다. 전체 로딩은 `IllustratedLoadingLogic`이 최초 실행·확정된 탐험 출발에서 별도로 소유한다. 최초 실행은 5개 테마 무작위, 탐험은 선택 테마를 사용하고 팁은 테마/COMMON 풀을 먼저 50:50으로 선택한다. 두 경로 모두 이미지 준비 후 최소 4초를 유지하며 콘텐츠 완료와 목적지 전환을 기다린다. 바는 준비 상태·유지 시간의 연출 진행률이며 실제 서버 처리율은 아니다. 일반 화면 데이터 준비는 내부 LoadingOverlay가 소유한다.
 - 본부 `.ui` UUID와 공개 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 - `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`가 `OWNER_DIM`만 적용한다. 정책 없는 화면은 no-op이다. dim의 어둡기·입력 봉인·페이드는 프레젠터가 직접 쓰지 않고 `_UIMotionLogic:Spotlight()`이 소유한다.
 - 공식 대화는 `OPEN_DIALOG` Navigate만 사용한다. 현재 콘텐츠는 단일 초상화 fallback을 사용한다. 좌·우 참여자와 `speakerSlot`은 opt-in 카탈로그 모듈이 소유하며 LEFT·RIGHT가 모두 활성일 때만 켜진다. 패널 클릭은 `Next()`다.
@@ -334,7 +397,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 수동·자동의 논리 탐험 파티에 선택적 `dungeonExperience={schemaVersion=1,total,mining,monster,boss,appliedKeys}`를 저장합니다. 활동 확정과 누적·중복 방지 키는 같은 기존 작업 사본·체크포인트·UoW로 저장합니다. 별도 저장 호출은 추가하지 않습니다. 기존 JSON·텍스트 키·압축 코덱은 미등록 키를 그대로 보존하므로 기존 사전 슬롯을 변경하지 않습니다.
 
-장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
+`DungeonExperienceLogic.ReadSupportedLedger`는 활동 누적과 정산 투영이 공유하는 읽기 경계입니다. 기존 장부의 schemaVersion 1, total·mining·monster·boss의 유한 비음수 정수 및 비어 있지 않은 활동 ID→true의 appliedKeys를 검증합니다. 손상·미지원 장부는 원본을 보존하고 실패하며, 실제 장부 누락만 신규 활동에서 초기화합니다. 장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v9-emergency-bag`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
 
 누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
 
@@ -351,6 +414,8 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 `PendingJobSupportLogic.SupportBuildAutoFrozenSnapshot`은 매칭 객체 전체를 분리 복사해 `rivalRoster={schemaVersion=2,parties,targetCount,...}`로 기록한다. `NormalizeRivalRoster`는 이 형식과 이전 dispatch 배열을 실제 팀 수 그대로 복원하며 재생성·7팀 보충·절단을 하지 않는다. 현재 형식의 목록/버전/개수 오류는 `RECOVERY_REQUIRED`이고 `CreateFrozenSession`도 실패를 전파하며 로스터+플레이어 수와 frozen layout의 수를 비교한다. schema 1의 별도 구형 helper 로스터 보충 계약은 유지한다. `SupportBuildAutoDungeonLayout`과 수동 `ConfigureDungeonSession`은 리그 대진의 6팀과 시작점 수가 같도록 그래프를 선택한다. 최상급 던전의 일반 8팀 그래프를 리그에 그대로 사용하지 않으며, 등급·테마·몬스터 풀은 선택한 던전의 값을 유지한다. 전투 cue 및 저장 결과 버전은 바꾸지 않는다.
 
 일반 수동·자동 시작은 던전 권장 전투력 90/100/110%와 실제 장비·스킬 합계의 AI를 사용한다. AI는 선택한 3명의 위치별 레벨·승급을 맞추며 스킬 정책을 우회하지 않는다. 비슷함·강함 각 1팀만 ±2%인 외부 계정 DB 소대를 사용할 수 있다. 본인과 불명 소유자 소대는 제외한다. `QueryDungeonSnapshots`는 비슷함·강함 목표 ±2%를 각 최대 10키로 분리 조회하고 한 BatchGet으로 읽는다. 잘못된 3명 전투 데이터는 AI로 대체하고 root power 대신 실제 대원 합계로 적합성을 판정한다. 공개 전투 투영은 explorationModifiers를 보존한다.
+
+공유 `SnapshotMatchingPolicyLogic.IsUsable`은 후보의 유한 정수 version·유한 만료시각·공개 표식을 비교 전에 판정한다. 손상된 문자열/boolean/비유한 값은 후보에서 제외하며 다음 후보 선택과 저장 원문을 보존한다. 실제 누락 필드의 기존 기본값(version·기한 0, 공개 표식 빈 값), 최소 버전 이상 허용과 소수 만료시각은 유지한다. 저장 후보를 정규화하거나 공개 DB를 다시 쓰지 않는다.
 
 `ManualExplorationRunDomainLogic.SupportBuildRunParties`는 익명 공개 라이벌 복사본에만 누락된 멤버 ID를 `rival:<partyId>:S<slot>`으로 부여한 뒤 멤버 HP를 초기화한다. 수동 생성과 자동 `CreateFrozenSession`은 이 공통 경계를 사용하므로 같은 소대 순서로 복원하면 같은 HP 키를 유지한다. 원본 공개 소대와 플레이어·AI·리그의 기존 ID는 바꾸지 않고 재공개 시 내부 ID를 제거한다. 플레이어 ID 누락·중복 등 기존 HP 검증은 유지한다.
 
@@ -372,10 +437,10 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면의 대원 이동은 드래그로만 한다(2026-10-03 갱신: 칸 클릭 이동 폐지). 대원을 눌러 끌면 들어 올려져 따라오고, 빈 왼쪽 칸에 놓으면 이동, 다른 대원 위나 그 칸에 놓으면 자리를 교환한다. 끌지 않고 누른 뒤 떼면 그 대원의 스킬 창을 연다. 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.
 
-### ?? ? ?? ??
+### 전투 정보 투영과 장비 최적화 책임
 
-?? ??? ?? ??? ???? CombatInspectionProjectionLogic? ?? ??? ?? ??? ????. BasicAttackVisual? projectile?projectileKind ? ??? ???. ?? ?? ??? ??/?? ?????? ?? ??? ???? ????, ???? ??? ?? ? EquipmentOptimizationPolicyLogic? ????. ?? ???????? ??? ?? ??? ???? ????.
+`CombatInspectionProjectionLogic.Build`는 전투 유닛의 공개 수치·효과·스킬 마감시각을 복사한 DTO를 만들고 변경된 투영만 기존 재생 경로에 게시한다. RNG나 원본 상태를 변경하지 않는다. 장비 귀속 허용·최적화 보너스 투영·최대 HP 적용은 `EquipmentOptimizationPolicyLogic.CanEquip`·`ApplyConfiguredProjectionBonus`·`ApplyMaxHp`의 공통 정책을 따른다. 읽기/표시 정책은 저장된 최적화 귀속·수량·영수증을 변경하지 않는다. 손상된 이전 문구에서 네이티브 실행 성공을 추정하지 않는다.
 
 탐험 표시 보완: 테마 육각 노드는 투명한 사각 여백 대신 육각형 분리축으로 발자국과 충돌 검사합니다. 채광 배경 Forest는 정적 displayOrder=0 및 PrepareActivityLandscape의 sibling index=1로 광석·대원 뒤에 유지합니다. 활동 외형 적용 콜백은 같은 활동이 아직 활성일 때 현재 걷기/작업 모션을 복원합니다. 조우 후 상대가 실제 도망에 성공하면 명령 응답의 rivalRetreated만 SupportBuildManualCommandResult로 전달하고 SupportPresentRivalRetreatNotice가 “적이 도망갔다!”를 1회 팝업으로 표시합니다. 도착 노드의 후속 활동·후퇴 목적지 공개 범위는 유지하며 알림 플래그를 Run에 저장하지 않습니다.
 
-운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. 크레딧 거절과 문서 부재가 모두 확인된 현재 요청만 해당 초기화 선출 값을 해제한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.
+운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. mail/roster/liveops의 선출 값 해제는 `ResetRejectedSharedInitializer` 한 경계에서 크레딧 거절과 신선한 문서 부재를 모두 검사한다. 허용한 공유 문서 counter namespace만 사용하며 업무별 scope·선출·복구 응답은 각 initializer가 유지한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.

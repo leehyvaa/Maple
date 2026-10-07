@@ -192,6 +192,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			return self:SupportResolveAttackEncounterChoice(run, party, other, pending, choice, rivalChoice, postStop, mobilityDefault)
 		end
 		if choice == "COOPERATE" and rivalChoice == "COOPERATE" then
+			if not _RivalEncounterPolicyLogic:CanCooperateWithParty(run, party, other) then
+				return "SQUAD_ENCOUNTER"
+			end
 			self:FormEncounterAlliance(run, party, other)
 			party.pendingEncounter = { kind = "NONE" }
 			return self:SupportResolvePostEncounterArrival(run, party, postStop)

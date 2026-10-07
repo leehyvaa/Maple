@@ -11,13 +11,14 @@ from mlua_test_harness import create_harness
 class RechargeShapeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('SlicedButtonPresentationLogic', {'IsTransitionRetained'})
         self.h.load_class('UISafeContentLayoutLogic', only={'ResizeTree'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' end
             function Vector2(x,y) return {x=x,y=y} end
             ImageType={Simple=0,Sliced=1}
             PreserveSpriteType={AspectOnly=1}
-            _SlicedButtonPresentationLogic={FrozenEntities={}}
+            _SlicedButtonPresentationLogic.FrozenEntities={}
             function button(name,width,height)
                 return {Id=name,Name=name,Parent={Name='HOME'},ButtonComponent={},
                     TextGUIRendererComponent={Enable=false,Text=''},

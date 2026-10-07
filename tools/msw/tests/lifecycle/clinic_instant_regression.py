@@ -51,10 +51,13 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
             local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
             assert(domain:GetClinicInstantGoldCost({level=1,promotion=0}) == 1000)
             assert(domain:GetClinicInstantGoldCost({level=maxLevel,promotion=maxPromotion}) == 50000)
-            local previous = 0
-            for promotion=0,maxPromotion do for level=1,maxLevel do
+            for promotion=0,maxPromotion do
+              local previous = 0
+              for level=1,maxLevel do
                 local price = domain:GetClinicInstantGoldCost({level=level,promotion=promotion})
                 assert(price >= previous and price >= 1000 and price <= 50000)
+                assert(price == domain:GetClinicInstantGoldCost({level=level,promotion=0}),
+                    'continuous level price changed merely because of promotion')
                 previous = price
             end end
         """)

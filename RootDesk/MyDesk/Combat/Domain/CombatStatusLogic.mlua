@@ -1,14 +1,12 @@
 @Logic
 script CombatStatusLogic extends Logic
 
-	property table ChannelFields = {STATUS="statuses",BONUS="uniqueTimedBonuses",ARM="v2Arms",MARK="v2Marks"}
-
 	@ExecSpace("ServerOnly")
 	method table State(table unit)
 		-- Battle-local buckets own the rows; older field names are aliases of those same objects.
 		local state=unit.combatStatusState
 		if state == nil then state={channels={},owned={}} unit.combatStatusState=state end
-		for channel,field in pairs(self.ChannelFields) do
+		for channel,field in pairs(_CombatStatusSemanticsLogic.ChannelFields) do
 			local current=unit[field]
 			if current ~= nil and current ~= state.channels[channel] then state.channels[channel]=current end
 			state.channels[channel]=state.channels[channel] or {}
@@ -21,6 +19,11 @@ script CombatStatusLogic extends Logic
 	method table Bucket(table unit, string channel)
 		-- Every source writes through a registered channel rather than owning a second status store.
 		return self:State(unit).channels[channel]
+	end
+
+	method table Peek(table unit, string channel)
+		-- Preserve existing readers while the pure semantics owner handles bucket lookup.
+		return _CombatStatusSemanticsLogic:Peek(unit,channel)
 	end
 
 	@ExecSpace("ServerOnly")

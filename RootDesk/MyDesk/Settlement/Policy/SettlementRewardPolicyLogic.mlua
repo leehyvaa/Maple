@@ -130,7 +130,9 @@ script SettlementRewardPolicyLogic extends Logic
 			return ""
 		end
 		local current = string.upper(grade or "LOW")
-		while current ~= "" do
+		local visited = {}
+		while current ~= "" and not visited[current] do
+			visited[current] = true
 			local pool = _SkillDefinitionCatalogLogic:GetSkillIdsByGrade(current)
 			if #pool > 0 then
 				return pool[self:StableRewardRoll(run, salt .. ":skill", #pool) + 1]
@@ -139,7 +141,7 @@ script SettlementRewardPolicyLogic extends Logic
 		end
 		-- Walking the whole grade ladder without finding one skill id is a catalog fault, not an
 		-- unlucky roll: every reachable grade pool was empty.
-		self:ReportRewardFault("SETTLEMENT_SKILL_POOL_EMPTY", grade)
+		self:ReportRewardFault(current ~= "" and "SETTLEMENT_SKILL_GRADE_CYCLE" or "SETTLEMENT_SKILL_POOL_EMPTY", grade)
 		return ""
 	end
 

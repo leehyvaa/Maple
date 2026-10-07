@@ -57,7 +57,11 @@ test("loading artwork manifest, catalogs, source files and generated UI referenc
   assert.equal(bar?.ImageRUID?.DataId, manifest.bar.ruid, "generated loading UI bar must use the manifest loading-bar RUID");
   assert.equal(barTrack?.ImageRUID?.DataId, manifest.bar.ruid, "generated loading UI bar track must use the manifest loading-bar RUID");
   assert.ok(builder.includes(forestRuid), "loading UI builder must use the manifest forest fallback RUID");
-  for (const [label, text] of [["UI builder", builder], ["runtime preload", logic]]) {
-    assert.ok(text.includes(manifest.bar.ruid), `${label} must use the manifest loading-bar RUID`);
-  }
+  assert.ok(builder.includes(manifest.bar.ruid), "UI builder must use the manifest loading-bar RUID");
+  const assets = readCsv(path.join(root, "RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv"));
+  const chrome = assets.rows.filter(row => row.assetKey === "UI.LOADING.CHROME");
+  assert.equal(chrome.length, 1, "loading chrome must have one authoritative asset binding");
+  assert.equal(chrome[0].ruid, manifest.bar.ruid, "runtime catalog must resolve the manifest loading-bar RUID");
+  assert.match(logic, /_ResourceService:PreloadAsync\(\{\s*artworkRuid,\s*_PresentationAssetCatalogLogic:GetRuid\("UI\.LOADING\.CHROME"\)\s*\}/,
+    "runtime preload must use the manifest asset through its owning catalog");
 });

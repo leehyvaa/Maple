@@ -2,14 +2,18 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {readCsv} = require('../dataset_generation_support.cjs');
+const {readCsv, serializeCsv, existingTextFormat} = require('../dataset_generation_support.cjs');
+const {mergeGeneratedLocaleRow, readEnabledLocaleColumns} = require('../../lib/locale_catalog.cjs');
+const {translateTitle} = require('../../translations/part1_data_titles.cjs');
+const titleTranslations = require('../../translations/LocaleOperationsData.json');
 const TITLE_FILE = 'LocaleOperationsData.csv';
-function csvCell(value) { return /[",\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value; }
 // New preview visits get `ui.ops.tour.title.<sha256-12>` rows; the English screen label is
-// borrowed from an existing visit of the same screen so regenerating never blocks on copy.
+// borrowed from an existing visit; other locales use the reviewed seed or explicit title translator.
 function appendMissingTitles(folder, titles, rows) {
   const file = path.join(folder, TITLE_FILE);
-  const lines = [];
+  const additions = [];
+  const localeColumns = readCsv(file).headers.slice(3);
+  const requiredLocales = readEnabledLocaleColumns(folder) || localeColumns;
   for (const ko of titles) {
     const split = ko.match(/^(.+?) \/ (.+)$/);
     const label = split ? split[1] : ko;
@@ -19,31 +23,26 @@ function appendMissingTitles(folder, titles, rows) {
       : split ? label + ' / ' + title : ko;
     if (/[가-힣]/.test(en)) throw new Error('UI tour title needs an English translation: ' + ko);
     const key = 'ui.ops.tour.title.' + crypto.createHash('sha256').update(ko, 'utf8').digest('hex').slice(0, 12);
-    lines.push([key, ko, 'Maker-only preview visit', ko, en, '', '', '', ''].map(csvCell).join(','));
+    additions.push(mergeGeneratedLocaleRow(null, {
+      Key: key, Source: ko, Note: 'Maker-only preview visit', ko, en,
+      ...(titleTranslations[key] || translateTitle(ko)),
+    }, localeColumns, requiredLocales));
   }
-  if (!lines.length) return;
-  insertSorted(file, lines);
-  // audit_localization requires every locale key to be registered.
-  insertSorted(path.join(folder, 'ContentLocaleKeys.csv'), lines.map(line => line.slice(0, line.indexOf(','))));
+  if (!additions.length) return;
+  const keysFile = path.join(folder, 'ContentLocaleKeys.csv');
+  // Parse and prepare both outputs before publishing either; every locale key is registered.
+  const outputs = [
+    [file, sortedCsvText(file, additions, 'Key')],
+    [keysFile, sortedCsvText(keysFile, additions.map(row => ({localeKey: row.Key})), 'localeKey')],
+  ];
+  for (const [target, text] of outputs) fs.writeFileSync(target, text, 'utf8');
 }
-// Locale files are kept in `localeCompare(…, "en")` key order (LOCALE_KEY_UNSORTED); each new
-// single-line row goes before the first record whose key sorts after it.
-function insertSorted(file, rows) {
-  const text = fs.readFileSync(file, 'utf8');
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const lines = text.split(eol);
-  if (lines[lines.length - 1] === '') lines.pop();
-  const keyOf = (line) => (line.match(/^([A-Za-z0-9_][\w.\-]*)(?:,|$)/) || [])[1];
-  for (const row of rows) {
-    const key = keyOf(row);
-    let at = lines.length;
-    for (let i = 1; i < lines.length; i++) {
-      const other = keyOf(lines[i]);
-      if (other && other.localeCompare(key, 'en') > 0) { at = i; break; }
-    }
-    lines.splice(at, 0, row);
-  }
-  fs.writeFileSync(file, lines.join(eol) + eol, 'utf8');
+// Match the authoritative locale_catalog comparator and preserve complete CSV records.
+function sortedCsvText(file, additions, keyColumn) {
+  const table = readCsv(file);
+  const rows = [...table.rows, ...additions]
+    .sort((left, right) => left[keyColumn].localeCompare(right[keyColumn], 'en'));
+  return serializeCsv(table.headers, rows, existingTextFormat(file));
 }
 function localizeTourInventory(data, root, options = {}) {
   const folder=path.join(root,'RootDesk/MyDesk/Data/Catalogs');

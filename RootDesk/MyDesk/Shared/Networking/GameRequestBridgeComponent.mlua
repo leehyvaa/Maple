@@ -211,6 +211,10 @@ script GameRequestBridgeComponent extends Component
 		pcall(function() self._T.supportResponses = _OperatorAccountInspectionLogic:CaseObserveResponse(self._T.supportResponses or {},operation,ok,code,currentVersion,clientActionId) end)
 		self:ReceiveVersionedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
 			clientActionId, self:BuildSnapshotDomainStamp(), forUserId)
+		-- The operator queue reports an exception only if this exact request has not already replied.
+		if self._T.operatorReplyRequest == clientActionId and self._T.operatorReplyOperation == operation then
+			self._T.operatorReplySent = true
+		end
 	end
 
 	@ExecSpace("ServerOnly")

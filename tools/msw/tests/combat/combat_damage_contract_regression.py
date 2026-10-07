@@ -15,6 +15,8 @@ class CombatDamageContractRegression(unittest.TestCase):
         self.h = h = create_harness()
         h.load_class("CombatFormulaLogic")
         h.load_class("MonsterSkillCombatLogic", {"Initialize"})
+        h.load_class("MonsterSkillPassiveLogic")
+        h.load_class("MasterDataValueLogic")
         h.load_class("HeadlessCombatEffectLogic", {"TickStatuses"})
         h.load_class("CombatManaStateLogic")
         catalogs = ROOT / "RootDesk/MyDesk/Data/Catalogs"

@@ -460,9 +460,10 @@ def _collect_current_logical(case) -> dict[str, str]:
     return values
 
 
-def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = None) -> dict:
+def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = None, case=None) -> dict:
     """Finalize first-login persistence through the normal save API for authored dispatch."""
-    case = bootstrap_case(engine_context=engine_context)
+    if case is None:
+        case = bootstrap_case(engine_context=engine_context)
     login = load_once(case)
     if not login['requestReady'] or login['hydratedDomainCount'] != 13:
         raise AssertionError('dispatch handoff first login rejected: ' + canonical(public(login)))
@@ -471,8 +472,25 @@ def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = Non
     dirty_before = [str(value) for _, value in g.coordinator.GetDirtyKeys(g.coordinator).items()]
     logical_before = _collect_current_logical(case)
     login_fact_events = [row for row in login['_events'] if row['phase'] == 'LOGIN_FACT']
-    if not login_fact_events:
-        raise AssertionError('actual LOGIN_FACT hook produced no storage trace')
+    # The login UoW defers fact persistence to the normal flush. Prove the
+    # authored hook produced exactly one attendance and its receipt, rather
+    # than requiring an obsolete extra storage round-trip during the hook.
+    fact_roots = {key: json.loads(logical_before[key]) for key in
+                  ('QuestProgress', 'AchievementProgress', 'GameplayFactOutbox')}
+    for key in ('QuestProgress', 'AchievementProgress'):
+        if fact_roots[key].get('facts', {}).get('LOGIN') != 1:
+            raise AssertionError('actual LOGIN_FACT attendance missing or duplicated: ' + key)
+    policy = g._UtcSchedulePolicyLogic
+    now = policy.NowUtcMs(policy)
+    login_id = 'login:' + str(g.owner.PlayerComponent.UserId) + ':day:' + str(
+        policy.GetGameDayIndex(policy, now))
+    outbox = fact_roots['GameplayFactOutbox']
+    if outbox.get('receipts', {}).get(login_id) != now:
+        raise AssertionError('actual LOGIN_FACT receipt missing or changed')
+    if set(outbox.get('pending', {})) - {'schemaVersion'}:
+        raise AssertionError('actual LOGIN_FACT left undrained facts')
+    if not set(fact_roots).issubset(dirty_before):
+        raise AssertionError('actual LOGIN_FACT deferred domains are not dirty')
     login_fact_write_keys = [sorted(row['keys']) for row in login_fact_events if 'Set' in row['method']]
     event_start = len(plain(case, g.bootIo))
     g.bootPhase = 'DISPATCH_HANDOFF_FLUSH'
@@ -506,6 +524,7 @@ def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = Non
         'bootstrapMissingOnlyKeys': bootstrap_keys,
         'loginFactWriteKeys': login_fact_write_keys,
         'loginFactStorage': summarize(login_fact_events),
+        'loginFactCommitMode': 'DEFERRED_TO_NORMAL_FLUSH',
         'normalFlushStorage': summarize(flush_events),
         'domainCount': len(keys),
         'logicalStoredEquivalent': True,

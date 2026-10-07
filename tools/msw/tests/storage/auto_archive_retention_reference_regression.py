@@ -34,6 +34,8 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
             ('PersistenceRuntimePolicyCatalogLogic', None),
             ('DataSetManifestCatalogLogic', None),
             ('PersistencePayloadCacheLogic', None),
+            ('PendingJobSupportLogic', {'SupportNormalizeAppliedOperations'}),
+            ('ExplorationResultCodecLogic', {'PruneRetiredReportFields'}),
             ('PersistenceUnitOfWorkLogic', None),
             ('PendingJobComponent', {'GetData', 'CreateWorkingCopy', 'RestorePayload',
                                     'AutoJobKey', 'HasAppliedOperation', 'MarkAppliedOperation',
@@ -104,6 +106,28 @@ class AutoArchiveRetentionReferenceRegression(unittest.TestCase):
                 return 0,_HttpService:JSONEncode(manifests[key])
             end
             storage.DeleteAndWait=function(_,key) manifests[key]=nil;return 0 end
+            -- Current tagged writer uses native key-info objects; keep its authored path enabled.
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
+            retentionTags={}
+            storage.BatchSetByInfoAndWait=function(self,tagged)
+                local values,infos={},{}
+                for info,raw in pairs(tagged)do
+                    assert(info.Version=='' and #info.Tag<=64)
+                    values[info.Key]=raw;infos[info.Key]=info
+                end
+                local code,written=self:BatchSetAndWait(values);local confirmed={}
+                for _,key in ipairs(written)do
+                    retentionTags[key]=infos[key];confirmed[#confirmed+1]=infos[key]
+                end
+                return code,confirmed
+            end
+            storage.GetPagesAndWait=function(self,tag)
+                local rows={}
+                for key,info in pairs(retentionTags)do
+                    if info.Tag==tag and records[key]~=nil then rows[#rows+1]={KeyInfo=info,Value=records[key]}end
+                end
+                return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+            end
             archiveReads=0;archiveDeletes=0;chunkDeletes=0;retentionReadFailure=false
             local read=_SharedEndgameStorageLogic.LoadUserJson
             _SharedEndgameStorageLogic.LoadUserJson=function(self,entity,key)

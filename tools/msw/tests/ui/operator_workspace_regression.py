@@ -482,6 +482,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(previewRequest.caseId == "" and previewRequest.assets[1].id == "gold" and previewRequest.assets[1].quantity == "5",
                 "legacy reclaim preview compatibility changed")
             _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "case-12345")
+            -- The native input value-change event calls this handler; the text port does not dispatch events.
+            workspace:InvalidateAssetReview()
             workspace:ReviewDraft()
             assert(previewRequest.caseId == "case-12345", "reclaim preview dropped the operator case id")
         ''')

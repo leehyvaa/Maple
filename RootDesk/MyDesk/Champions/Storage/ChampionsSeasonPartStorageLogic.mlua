@@ -13,7 +13,10 @@ script ChampionsSeasonPartStorageLogic extends Logic
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		-- Complete fallible reads before consuming the sole creation ticket.
+		local preflightObservation = nil
+		pcall(function() preflightObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "GetAndWait", nil, 1, "", 1) end)
 		local existingCode, existing = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(preflightObservation, existingCode, "") end)
 		if existingCode == 0 and type(existing) == "string" and existing ~= "" then
 			-- Also protect seasons created before this initializer namespace was introduced.
 			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
@@ -38,7 +41,10 @@ script ChampionsSeasonPartStorageLogic extends Logic
 			log("DE-CHAMPIONS SHARED_SEASON_CREATED key=" .. key)
 			return { ok = true, code = "OK", token = raw, durable = true }
 		end
+		local reconcileObservation = nil
+		pcall(function() reconcileObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "GetAndWait", nil, 1, "", 1) end)
 		local readCode, current = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(reconcileObservation, readCode, "") end)
 		if readCode == 0 and current == raw then
 			return { ok = true, code = "OK", token = raw, durable = true, reconciled = true }
 		end
@@ -47,7 +53,10 @@ script ChampionsSeasonPartStorageLogic extends Logic
 		end
 		-- A rejected quota request cannot arrive late. An ambiguous timeout must never release the seed.
 		if saveCode == 1000005 and (readCode == 1000002 or (readCode == 0 and current == nil)) then
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "SetAndWait", { "0" }, 1, "", 1) end)
 			local resetCode = counter:SetAndWait(key, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
 			if resetCode ~= 0 then log_warning("DE-CHAMPIONS INIT_RESET_FAILED code=" .. tostring(resetCode)) end
 		end
 		return { ok = false, code = "SEASON_INITIALIZATION_UNCONFIRMED", nativeCode = saveCode,

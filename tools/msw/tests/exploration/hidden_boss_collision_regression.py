@@ -267,10 +267,20 @@ class HiddenBossCollisionRegression(unittest.TestCase):
 
 
 PORTS = r"""
+-- The encounter catalog is an explicit fixture port, including the tier-loadout dungeon lookup.
+_DungeonCatalogLogic={GetDungeon=function(_,id) return {dungeonId=id,gradeOrder=1} end}
 _ExplorationRunQueryLogic.GetNodeForRun=function(self,r,id) return {nodeId=id,nodeType='MONSTER'} end
 _ExplorationRunQueryLogic.BuildAvailableMoves=function() return {'N1'} end
-_DungeonCombatCatalogLogic={BuildDungeonCombatEncounter=function(self,dungeon,kind,seed,grade,theme,monster)
+_DungeonCombatCatalogLogic={ApplyEventEncounterOptions=function(self,encounter,pending)
+    assert(pending.eventEncounter~=true,'event combat is outside this collision fixture')
+    return encounter
+end,BuildDungeonCombatEncounter=function(self,dungeon,kind,seed,grade,theme,monster)
     return {kind=kind,monsterId=monster,monsters={{id=monster,boss=true,maxHp=1000,hp=1000}}}
+end}
+-- Skill construction is outside this battle-result fixture; fake monsters have no authored loadout.
+_BossSkillLoadoutPolicyLogic={ApplyToEncounter=function(self,encounter,kind)
+    assert(kind=='HIDDEN_BOSS' or kind=='DIMENSIONAL_BOSS')
+    return encounter
 end}
 _DungeonExplorationRulesLogic={ApplyRunBossTierForGrade=function(self,encounter) return encounter end,
     ApplyThemeAction=function()
@@ -287,6 +297,9 @@ end}
 _SettlementRewardSupportLogic={RecordDefeatedMonsterDrops=function() end}
 _ExplorationDefeatedMonsterRewardDomainLogic={Record=function() end}
 _DungeonExperienceLogic={RecordBoss=function() end}
+-- These collision inputs carry no event effects; effect expiry and stat formulas have separate fixtures.
+_ExplorationResourceDeltaDomainLogic={BuildEventCombatStatuses=function() return {} end,
+    GetEventEffectBp=function() return 0 end,ApplyThemeActionResult=function(_,_,result) return result end}
 _ManualExplorationNodeFunctionLedgerSupportLogic={SupportReleaseGlobalNodeFunction=function() end,
     SupportAbortGlobalNodeFunction=function(self,r,p,node,reason)
     table.insert(aborts,reason)
