@@ -3,9 +3,9 @@
 현재 항목 배분 기준은 [단독 70%·시너지 고점 30% 평가](POWER_VALUE.md)다.
 이 문서의 여러 배경 평균은 비교 분석으로 보존하며 새 평가의 단독/고점 점수를 대신하지 않는다.
 
-진입점: [전투력 연구실](../../../SimulationReports/combat-power-study/index.html).
+현재 보고서 진입점: [단독·시너지 전투력 평가](../../../SimulationReports/combat-power-value/index.html). 다중 조합 연구의 이전 결과는 정리 복구본/Git 이력에 보관한다.
 `SimulationReports/index.html`과 `SimulationReports/전투력_시뮬레이터.cmd`의 현재 진입점은 새 `power_value` 버전이다.
-기존 단일 조건 도구 `power_simulator`와 `combat-power/` 결과는 별도로 보존한다.
+기존 단일 조건 도구 `power_simulator`와 `combat-power/` 결과는 프로젝트 밖 복구본과 Git 이력에 보존한다.
 
 ## 무엇을 계산하는가
 

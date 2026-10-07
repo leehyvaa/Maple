@@ -16,31 +16,20 @@
 
 기획·데이터 계약은 GDD와 부록, 구조 규칙은 Architecture_Guide, 최신 감사 수치·구조 미결은 Architecture_Audit_Report가 소유한다. 운영 지침 대신 새 날짜별 보고서를 이 폴더에 계속 추가하지 않는다.
 
-## "완료"의 정의
+## 작업 완료와 검사 범위
 
-정적 게이트 통과는 **컴파일 성공을 의미하지 않는다.** `audit_release.cjs`는 mLua를 파싱하지 않고 텍스트로 스캔하므로 시그니처·반환형 불일치와 애노테이션 유실을 **원리적으로 검출하지 못한다.** 아래 4개를 **모두** 충족해야 완료다.
+2026-10-07 사용자 결정: 라이브 출시 후에는 변경 범위에 필요한 검사만 선택한다. 전체 테스트·감사를 모든 작업의 일률적인 필수 단계로 두지 않는다. 문서·캐시·연구 산출물 정리에는 테스트를 요구하지 않으며, 사용자가 실행을 금지한 세션에서는 실행하지 않는다.
 
-1. `node tools/msw/audit_release.cjs` → `ok=true`, `failures: []`
-2. 연결된 회귀·감사 29종 통과. 보안·최적화 Python 회귀는 별도 실행한다(아래 QA 절)
-3. Maker Stop → Refresh Workspace → **Build Error 0**
-4. Play → **Runtime Error 0** + `PROJECT_READY` + **변경 경로의 실제 실행·상태 확인 로그**
+- 저장·재화·인증 같은 공통 경로 변경은 live 보호 묶음과 직접 영향을 받는 기능을 선택한다. live는 15개 파일의 주요 보호이며 모든 기능의 출시 검증을 뜻하지 않는다.
+- 일반 기능 변경은 해당 suite 또는 파일/사례만 선택한다. 같은 검사를 개별 실행·suite·종합 감사로 중복 실행하지 않는다.
+- 구조 예산·역할 목록·도구 감사는 관련 구조/생성기 변경 또는 명시적인 전체 점검에서만 실행한다. 기존 미해결 부채는 기록을 재사용하고 모든 수정마다 재측정하지 않는다.
+- 실제 새 데이터 유실·중복 지급/차감·권한 우회·진행 불능 회귀는 병합·배포 전에 해결한다. 기존 구조 부채의 존재만으로 매 작업에 전체 감사와 과거 실패 재현을 강제하지 않는다.
+- 저장 형식 변경은 구버전 읽기·저장 후 재로드·진행 중 작업/영수증 보존을 확인한다. 확인하지 못한 DB 호환성을 업데이트 준비 완료로 보고하지 않는다.
+- 호스트 검사와 Maker/게시 환경 검증은 구분한다. 엔진 파일을 바꾼 기능의 실제 작동을 주장하려면 허용된 Maker 경로의 실행 증거가 필요하다. 실행하지 않은 범위는 미검증으로 남긴다.
 
-4번의 실행 증거가 별 항목인 이유: `@Logic` 애노테이션이 유실되면 컴파일은 통과하고(3번 초록) 게이트 지표는 오히려 개선될 수 있는데, 싱글턴이 등록되지 않아 `_LogicName`이 런타임 `nil`이 된다. 이 유형은 해당 싱글턴의 존재와 실제 호출 결과를 확인해야 드러난다. `DiagnosticLogLogic`으로 기본 비활성화된 등록·렌더 로그가 없다는 이유만으로 실패로 판정하지 않는다. 필요하면 해당 진단 채널을 켜거나 한 번의 상태 프로브로 확인한다. 1·2·3번만 보고 완료로 판정하는 것이 2026-07-26 사고의 직접 원인이었다.
+실행 정책과 명령의 정본은 [검사 안내](../../tools/msw/tests/README.md)다. 인자 없는 실행기는 안내만 표시한다. 전체 호스트 감사는 audit_release.cjs --code-only, 원래 전체 프로필은 --full로 명시한다. gate_report.cjs는 저장한 JSON만 읽으며 감사나 테스트를 시작하지 않는다.
 
-**작업 전/후 Build Error 개수를 숫자로 기록한다.** "에러 없음"이라는 서술은 측정 기록이 아니다.
-
-### red 병합 정책 (2026-08-27 신설)
-
-**`audit_release.cjs`의 `ok`가 false인 상태로 `develop`에 병합하지 않는다.** 예외는 하나뿐이다 —
-병합 대상 브랜치가 `failures` 집합을 **한 건도 추가하지 않았고**(`develop` 기준 집합 차분으로 증명),
-남은 red가 전부 선재 부채임을 PR 본문에 실측 숫자로 적은 경우. 그때도 병합 전에
-`Docs/Architecture_Audit_Report.md` 상단 실측 표를 갱신한다.
-
-이 규칙이 없어서 2026-07-30 이후 약 4주간 red 병합이 반복됐고, 게이트가 상시 red 소음이 되면서
-새 위반 1건이 219번째 줄로 묻혔다. 사실 기록은 `Architecture_Audit_Report.md` §2에 있다.
-
-**면제 조건 하나만 있다.** 엔진이 읽는 파일(`.mlua` / `.model` / `.ui` / `.map`)이 한 줄도 바뀌지 않은 커밋은 3·4번을 면제한다(`tools/msw/**`, `Docs/**`, `*.csv`, `*.userdataset`만 변경). 재해석 대상이 없기 때문이다. 1·2번은 면제 없다. 이 조건을 확대 해석하지 않는다 — 판단 기준은 "어떤 작업인가"가 아니라 **"엔진이 읽는 파일이 바뀌었는가"** 다.
-
+정적 감사는 mLua 컴파일이 아니다. 시그니처·반환형·애노테이션 및 네이티브 실행 성공을 정적 결과만으로 주장하지 않는다.
 ### 게이트 초록불을 완료로 읽지 마라
 
 이 프로젝트에서 실제로 세 번 사고가 났다. 원문 기록은
@@ -57,14 +46,16 @@
 
 1. `audit_release.cjs`는 **mLua를 컴파일하지 않는다.** 텍스트 스캔이다. 시그니처·반환형 불일치와
    애노테이션 유실은 Maker 빌드/Play 로그에서만 보인다.
-2. **경고 지표는 회귀 방어가 아니다.** 개선한 지표가 경고에 머무는 동안은 매 커밋 보고에 숫자로 적어
-   눈으로 지킨다.
-3. **지시서에 적힌 숫자도 다시 측정한다.** 이 문서의 숫자도 포함이다.
+2. **경고 지표는 회귀 방어가 아니다.** 변경과 관련된 경고의 영향과 미해결 여부를 기록한다.
+   관련 없는 과거 지표를 매 커밋 다시 측정하지 않는다.
+3. **과거 숫자를 현재 실측으로 쓰지 않는다.** 새 측정이 필요한 판단에서만 해당 범위를 측정한다.
 
-### 검증 1단위 (이보다 짧게 끝내면 무효)
+### 실제 MSW 경로 검증을 수행할 때
+
+엔진 파일을 변경했고 Maker 실행이 허용된 작업에서 적용한다. 호스트 검사는 위의 변경 범위 기준으로 선택하며, 이 절이 전체 감사의 상시 실행을 요구하지 않는다.
 
 ```text
-1) node tools/msw/audit_release.cjs        → ok=true, failures=[]
+1) 선택한 호스트 검사의 결과와 범위 기록 (이번 작업에 필요한 경우)
 2) Maker Stop → Refresh Workspace
 3) maker_logs(kind="build")                → Error 0
 4) Maker Play
@@ -72,10 +63,9 @@
 ```
 
 - 5번을 `clear_logs`로 비우고 프로브만 읽는 것은 충족이 아니다.
-- 게이트가 이미 red인 동안의 작업은 **델타 판정**(작업 전 failures와 동일 + 신규 0건)을 기준으로 쓴다.
+- 전체 감사를 선택했고 기존 실패가 있다면 기존 부채와 새 회귀를 구분한다.
 - 실행하지 않고 "통과했다"고 쓰면 그 보고는 무효다.
-- **`.md`만 바꾼 커밋은 4~5번을 생략할 수 있다.** 판단 기준은 "작업이 작다"가 아니라
-  **엔진이 읽는 파일(`.mlua` / `.model` / `.ui` / `.map` / `.csv`)을 건드렸는가**다.
+- 문서·캐시·연구 산출물 정리에는 이 Maker 절차를 적용하지 않는다. 실행하지 않은 경로는 미실행으로 기록한다.
 
 #### 파라미터 타입을 바꾼 커밋은 빌드 Error 델타를 측정한다
 
@@ -106,8 +96,8 @@
 2. Build Error/Warning 0 확인 (작업 전/후 개수를 숫자로 기록)
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
 4. 수동 배치 준비/START_COMBAT/확정 전투 재접속·ACK, 신규 자동 RUNNING/행동별 저장/수동 인계/완료 정산·복구와 취소 거절, 기존 비-live 자동 작업의 계산·수령·취소 호환, settlement, character deadline job, snapshot match를 각각 실행
-5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
-   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **29종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
+5. 변경 영향에 맞춰 선택한 호스트 검사 결과 기록. 전체 정적 점검을 명시적으로 수행할 때의 명령: `node tools/msw/audit_release.cjs --code-only`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 선택한 전체 프로필에서 실행한다. 목록의 정본은 `tools/msw/lib/audit_release_rules.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
    `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
 6. 서버 변경 경로의 실행·상태 증거와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
@@ -145,7 +135,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 
 `PROJECT_READY`는 Catalog·registry·콘텐츠 검증 완료다. 서버 부팅에서 전체 시뮬레이션 fixture를 자동 실행하지 않는다. Maker Server에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하고 `READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`, 하위 fixture 결과 및 완료 로그를 보존한다. 모든 `maker_execute_script` 뒤 normal 로그를 확인한다. 정상 부팅 시간과 QA 수행 시간은 분리한다.
 
-`audit_release.cjs`의 하위 검사 목록은 `gateScripts.wired`가 정본이다. 보안·UI·최적화와 저장·요청 수명 회귀는 프로젝트 루트에서 `node tools/msw/tests/run_architecture_review.cjs --lua-deps <lupa 설치 경로>`로 묶어 실행한다. 기존 로컬 의존성 경로를 확인하고 사용하며 `.builder-work/ui-review-deps`는 한 환경의 예시다. 별도 실행은 `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`를 사용한다. Python 환경에 Lupa가 없다면 분리된 가상환경에 `tools/msw/security_test_requirements.txt`의 의존성을 설치한다.
+`audit_release.cjs`의 하위 검사 목록은 `gateScripts.wired`가 정본이다. 보안·UI·최적화와 저장·요청 수명 회귀는 프로젝트 루트에서 `node tools/msw/tests/run_architecture_review.cjs --suite <선택한기능> --lua-deps <lupa 설치 경로>`로 묶어 실행한다. 기존 로컬 의존성 경로를 확인하고 사용하며 `.builder-work/ui-review-deps`는 한 환경의 예시다. 별도 실행은 `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`를 사용한다. Python 환경에 Lupa가 없다면 분리된 가상환경에 `tools/msw/security_test_requirements.txt`의 의존성을 설치한다.
 
 이 호스트 검사는 실제 mLua 본문에 엔진·저장 서비스 대역을 연결한다. MSW 타입 검사·RPC 직렬화·컴포넌트 프록시와 실제 저장·결제를 증명하지 않는다. 명령·대상 커밋·추가 변경 유무·의존성 경로·종료 코드와 결과를 함께 보존하고, Maker·Private Release는 각자의 검증 절차로 확인한다.
 

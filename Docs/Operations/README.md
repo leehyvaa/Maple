@@ -10,6 +10,7 @@
 | 날짜별 사람이 읽는 검토 보고서 | `Reviews/YYYY-MM-DD/` — 아래 목록 |
 | 당시 실행 결과·Maker 로그·소스 해시 | [ReviewEvidence](ReviewEvidence/README.md) |
 | 실행할 회귀·원인 조사 도구 | [tests](../../tools/msw/tests/README.md), [probes](../../tools/msw/probes/README.md) |
+| 현재 연구 결과·이전 반영 기록 | [SimulationReports](../../SimulationReports/README.md), [Balance Publication History](Balance_Publication_History.md) |
 | 상시 개발·검증·배포 절차 | 아래 상시 문서 |
 
 ## 기록을 늘리지 않는 기준

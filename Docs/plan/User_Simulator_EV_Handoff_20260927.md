@@ -1,5 +1,7 @@
 # 유저 시뮬레이터(기대값 모델) 인계서 — 2026-09-27
 
+> 과거 연구 진행 기록이다. 종료된 실행 폴더는 2026-10-07 정리 복구본/Git 이력에 보관하며 이 문서의 옛 결과 경로를 현재 실행 입력으로 사용하지 않는다. 현재 자료는 SimulationReports/README.md, 반영 근거는 Docs/Operations/Balance_Publication_History.md를 따른다.
+
 다른 세션은 이 문서만 읽고 이어서 작업할 수 있어야 한다. 새 세션 첫 지시 예:
 "`Docs/plan/User_Simulator_EV_Handoff_20260927.md`를 읽고 §0 다음 세션 시작점부터 이어서 진행해."
 

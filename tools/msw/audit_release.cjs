@@ -1,3 +1,8 @@
+const requestedArgs=process.argv.slice(2);
+if(!requestedArgs.length||requestedArgs.includes("--help")){
+  console.log("No audit runs by default. Use --code-only for the full host audit, --full for the original full profile, or explicit incremental selection. Routine live checks: tools/msw/tests/run_architecture_review.cjs --suite live");
+  process.exit(0);
+}
 const fs=require("node:fs");
 const path=require("node:path");
 const {stripMluaForScan,extractDependencies}=require("./lib/audit_mlua_extract.cjs");
@@ -13,7 +18,9 @@ const releaseRules=require("./lib/audit_release_rules.cjs");
 const incrementalAudit=require("./lib/audit_release_select.cjs");
 const root=process.cwd();
 const codeOnly=process.argv.includes("--code-only");
-const incrementalArgs=process.argv.slice(2).filter(arg=>arg!=="--code-only");
+const full=process.argv.includes("--full");
+const incrementalArgs=requestedArgs.filter(arg=>arg!=="--code-only"&&arg!=="--full");
+if(full&&(codeOnly||incrementalArgs.length))throw new Error("--full cannot be combined with another audit profile");
 if(codeOnly&&incrementalArgs.length)throw new Error("--code-only is a full audit profile and cannot be combined with incremental selection");
 const incrementalSelection=incrementalAudit.parseArgs(incrementalArgs);
 if(incrementalSelection){
