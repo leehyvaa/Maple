@@ -139,7 +139,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 			if authCode ~= "OK" then
-				bridge:SendLegacyResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+				bridge:SendTrackedResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId)
 				return
 			end
 			local player = bridge.Entity.PlayerComponent
@@ -159,7 +159,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local payloadJson = bridge:EncodeJsonSafe(result)
 			log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code
 				.. " version=" .. tostring(result.version) .. " jsonSafe=true")
-			bridge:SendLegacyResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+			bridge:SendTrackedResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, clientActionId, userId)
 		end)
 	end
 

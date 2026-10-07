@@ -220,7 +220,11 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
 			if not _RewardSummaryUILogic:OpenPendingSettlement(payloadJson) then
 				coordinator:RecoverRewardSummaryFailure("SETTLEMENT_PENDING")
+				return
 			end
+			-- Start the claim inside the successful route, independently of later NAVIGATION delivery.
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_ExpeditionPresentationSupportLogic:SupportApplyManualSettlement("default", payload.runId, payload.version, payload.report)
 		end
 			handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
 				if payloadJson == "FINAL_SETTLEMENT" then
