@@ -565,6 +565,15 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReleasePendingSettlementClaim(string runId)
+		-- Retains the request id so a late reply cannot reopen a dismissed or timed-out report.
+		if self.CurrentRunId ~= runId then return end
+		self.ClaimRequestPending = false
+		self.ClaimRequestRemaining = 0
+		self:SetUiState("CONTENT", "")
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent("default", event)

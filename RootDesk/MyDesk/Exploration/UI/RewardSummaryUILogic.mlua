@@ -8,6 +8,8 @@ script RewardSummaryUILogic extends Logic
 	property TextGUIRendererComponent EmptyText = "f616554a-b820-44be-b581-45a119166d67"
 	property ButtonComponent CombatReportButton = "3081e3e7-6f2d-4935-9c4e-61885f9af45f"
 	property ButtonComponent ConfirmButton = "1573c51a-cd10-486a-bcb9-69242e4ed5ee"
+	property ButtonComponent SettlementCloseButton = "0faf47dc-3200-4d90-8f97-f11262f164ca"
+	property number PendingSettlementRemaining = 0
 	property Entity SettlementMesoPanel = "cbb89864-c86e-4560-9674-a180c1dc44e9"
 	property TextGUIRendererComponent SettlementMesoLabel = "9921e33f-10f3-48b5-8465-b5bfbf0fe2f3"
 	property TextGUIRendererComponent SettlementMesoAmount = "c258bcc9-f438-4bb1-a171-93b8675c9d3b"
@@ -34,6 +36,7 @@ script RewardSummaryUILogic extends Logic
 		if bindings.EmptyText ~= nil then self.EmptyText = bindings.EmptyText end
 		if bindings.CombatReportButton ~= nil then self.CombatReportButton = bindings.CombatReportButton end
 		if bindings.ConfirmButton ~= nil then self.ConfirmButton = bindings.ConfirmButton end
+		if bindings.SettlementCloseButton ~= nil then self.SettlementCloseButton = bindings.SettlementCloseButton end
 		if bindings.SettlementMesoPanel ~= nil then self.SettlementMesoPanel = bindings.SettlementMesoPanel end
 		if bindings.SettlementMesoLabel ~= nil then self.SettlementMesoLabel = bindings.SettlementMesoLabel end
 		if bindings.SettlementMesoAmount ~= nil then self.SettlementMesoAmount = bindings.SettlementMesoAmount end
@@ -53,6 +56,11 @@ script RewardSummaryUILogic extends Logic
 			end
 		end
 		self:CloseView()
+		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity)
+			and self.Handlers.settlementClose == nil then
+			self.Handlers.settlementClose = self.SettlementCloseButton.Entity:ConnectEvent(ButtonClickEvent,
+				self.ClosePendingSettlement)
+		end
 		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.Handlers.confirm == nil then
 			self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.Confirm)
 		end
@@ -97,6 +105,7 @@ script RewardSummaryUILogic extends Logic
 			and self.EmptyText ~= nil and isvalid(self.EmptyText.Entity)
 			and self.CombatReportButton ~= nil and isvalid(self.CombatReportButton.Entity)
 			and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity)
+			and self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -386,6 +395,8 @@ script RewardSummaryUILogic extends Logic
 		self.PendingSettlementPayload = payloadJson
 		self.PendingSettlementRunId = payload.runId
 		self.PresentationMode = "SETTLEMENT_PENDING"
+		-- The screen owns a hard deadline even if claim dispatch or its event subscriber never starts.
+		self.PendingSettlementRemaining = 10
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
 		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
@@ -415,9 +426,30 @@ script RewardSummaryUILogic extends Logic
 		-- Keep the same receipt screen usable after a rejected claim; retry repeats the existing route.
 		if not self:IsPendingSettlement(runId) then return end
 		self.PresentationMode = "SETTLEMENT_RETRY"
+		self.PendingSettlementRemaining = 0
+		_ExpeditionPresentationUILogic:ReleasePendingSettlementClaim(runId)
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
 		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.025") .. "\n" .. (code or "")
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
 		self.ConfirmButton.Enable = true
+		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
+			self.SettlementCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.profile.015")
+			self.SettlementCloseButton.Enable = true
+			self.SettlementCloseButton.Entity.Enable = true
+		end
+		log_warning("DE-REWARD SETTLEMENT_RECOVERY run=" .. runId .. " code=" .. tostring(code))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePendingSettlement()
+		-- Dismiss only the client wait; the authoritative run and its settlement receipt stay recoverable.
+		if self.PresentationMode ~= "SETTLEMENT_RETRY" or not self:IsPendingSettlement(self.PendingSettlementRunId) then return end
+		local runId = self.PendingSettlementRunId
+		_ExpeditionPresentationUILogic:ReleasePendingSettlementClaim(runId)
+		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+		self:ResetSession()
+		log("DE-REWARD SETTLEMENT_DISMISSED run=" .. runId .. " target=OPEN_PRODUCT_HOME")
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -711,6 +743,10 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Caps total presentation time independently of row count and missing effect callbacks.
+		if self.PresentationMode == "SETTLEMENT_PENDING" and self:IsPendingSettlement(self.PendingSettlementRunId) then
+			self.PendingSettlementRemaining = math.max(0, self.PendingSettlementRemaining - delta)
+			if self.PendingSettlementRemaining <= 0 then self:ShowSettlementFailure(self.PendingSettlementRunId, "REQUEST_TIMEOUT") end
+		end
 		self.ConfirmDebounceRemaining = math.max(0, self.ConfirmDebounceRemaining - delta)
 		if not self.SettlementSequenceRunning then return end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then self:ResetSession() return end
@@ -721,6 +757,11 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CloseView()
 		-- Closes visual work and invalidates every pending sequence callback.
+		self.PendingSettlementRemaining = 0
+		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
+			self.SettlementCloseButton.Enable = false
+			self.SettlementCloseButton.Entity.Enable = false
+		end
 		self.SettlementSequenceRunning = false
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
@@ -801,6 +842,7 @@ script RewardSummaryUILogic extends Logic
 		self.SettlementPayload = nil
 		self.OnSettlementCompleted = nil
 		self.PendingSettlementPayload = ""
+		self.PendingSettlementRemaining = 0
 		self.PendingSettlementRunId = ""
 		self.PresentationMode = "IMMEDIATE_REWARD"
 		self.ConfirmDebounceRemaining = 0
@@ -809,7 +851,11 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Releases the timeout recovery button together with the existing receipt handlers.
 		self:ResetSession()
+		if self.Handlers.settlementClose ~= nil and self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
+			self.SettlementCloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.settlementClose)
+		end
 		_ManualRewardSummaryHandoffLogic:Reset("POPUP_END_PLAY")
 		if self.Handlers.confirm ~= nil and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
 			self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirm)

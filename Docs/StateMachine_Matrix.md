@@ -898,7 +898,7 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 
 수동 몬스터 진입의 `NODE_FUNCTION_CHOICE` 중 선택적 `nodeFunctionAmbush=true`이면 USER_CHOICE 상태에서 [확인]만 허용하고 `NODE_FUNCTION_CHOICE/USE` 뒤 기존 REPLAY·전투배치 준비 경로로 이어진다. SKIP·이동·대기·직접 USE_NODE 우회는 거절한다. 기존 선택 대기의 스케줄러 정지·보스/상대 소대 우선순위·전투 결과/정산은 유지한다. 이전 저장 선택에는 기습 표시값을 소급 추가하지 않는다.
 
-수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Confirm 비활성)·기존 claim 1회 → ACK 성공 시 실제 cargo의 신형 최종 정산, ACK 실패 시 같은 화면의 재시도 → 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도 후 이전 요청 ACK는 적용하지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
+수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Confirm 비활성)·coordinator에서 기존 claim 1회 시작 → ACK 성공 시 실제 cargo의 신형 최종 정산, ACK 실패 또는 화면 자체의 10초 대기 제한 초과 시 같은 화면의 재시도·오른쪽 위 닫기 → 재시도는 새 요청과 10초 제한을 시작하고, 닫기는 서버 정산 상태를 유지한 채 `OPEN_PRODUCT_HOME`으로 본부 복귀 → 최종 정산 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도·닫기 후 이전 요청 ACK는 화면을 다시 열지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
 
 `CLAIMED`·`COMPLETE` 후 claim 재요청은 보상 지급 없이 기존 cargo를 반환한다. 최소 헤더 복구에서는 같은 settlement ID와 runId를 가진 기존 탐험 기록 요약에서 표시용 영수증을 읽는다. 다른 run의 요약을 사용하거나 드롭을 재생성하지 않는다. 최종 정산 HUD는 초기·변환·완료·스킵 모든 단계에서 메소만 표시한다.
 요청 대기는 기존 `REQUEST_TIMEOUT_SECONDS` 이후 재시도로 전환한다. BASE/RESULT는 등록 해제되어 명시적인 SHOW_BASE/ForceBase 호출도 현재 화면을 해제하지 않는다.
