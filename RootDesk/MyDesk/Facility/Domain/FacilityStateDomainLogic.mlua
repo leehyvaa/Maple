@@ -14,8 +14,8 @@ script FacilityStateDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetFacilityUpgradePointCost(string facility, integer currentLevel)
-		-- Returns the facility-point cost of leaving the current scout or clinic level.
+	method table ResolveFacilityUpgradeRow(string facility, integer currentLevel)
+		-- Owns the supported facility, upgrade range, and catalog readiness contract shared by every quote.
 		if facility ~= "scout" and facility ~= "clinic" then
 			return nil
 		end
@@ -25,7 +25,13 @@ script FacilityStateDomainLogic extends Logic
 		if currentLevel < 1 or currentLevel >= _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() then
 			return nil
 		end
-		local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(currentLevel)
+		return _CharacterProgressionRepositoryLogic:GetLifecycleFacility(currentLevel)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetFacilityUpgradePointCost(string facility, integer currentLevel)
+		-- Returns the facility-point cost of leaving the current scout or clinic level.
+		local row = self:ResolveFacilityUpgradeRow(facility, currentLevel)
 		if row == nil or type(row.facilityPointCost) ~= "number" then
 			return nil
 		end
@@ -35,16 +41,7 @@ script FacilityStateDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetFacilityUpgradeRequiredExpeditionLevel(string facility, integer currentLevel)
 		-- Returns the expedition level needed to leave the current scout or clinic level; 0 means ungated.
-		if facility ~= "scout" and facility ~= "clinic" then
-			return nil
-		end
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
-			return nil
-		end
-		if currentLevel < 1 or currentLevel >= _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() then
-			return nil
-		end
-		local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(currentLevel)
+		local row = self:ResolveFacilityUpgradeRow(facility, currentLevel)
 		if row == nil or type(row.requiredExpeditionLevel) ~= "number" then
 			return nil
 		end
@@ -54,13 +51,7 @@ script FacilityStateDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetFacilityUpgradeCost(string facility, integer currentLevel)
 		-- Executes the preserved GetFacilityUpgradeCost contract inside this bounded service.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
-			return nil
-		end
-		if currentLevel < 1 or currentLevel >= _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() then
-			return nil
-		end
-		local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(currentLevel)
+		local row = self:ResolveFacilityUpgradeRow(facility, currentLevel)
 		if row == nil then
 			return nil
 		end
@@ -92,7 +83,7 @@ script FacilityStateDomainLogic extends Logic
 			return { ok = false, code = "FACILITY_MAX", level = facilityMax }
 		end
 		state.facilities[facility] += 1
-		state.appliedOps[operationId] = true
+		_FacilityStatePolicyLogic:MarkOperation(state, operationId)
 		return { ok = true, code = "OK", duplicate = false, level = state.facilities[facility] }
 	end
 

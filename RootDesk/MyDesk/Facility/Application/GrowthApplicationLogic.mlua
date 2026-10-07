@@ -22,8 +22,7 @@ script GrowthApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindCharacterInData(table data, string characterId)
-		-- GetData decodes a fresh Lua table on every call. Mutate the same aggregate
-		-- that the application service will encode and persist below.
+		-- Returns a member of the supplied detached draft; mutations stay on the aggregate later persisted.
 		for _, character in ipairs(data ~= nil and data.characters or {}) do
 			if character.characterId == characterId then
 				return character
@@ -33,16 +32,49 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table LoadCharacterDraft(Entity owner)
+		-- Owns the shared growth-request read boundary; callers mutate only this detached, ready aggregate.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local data = component:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		return { ok = true, code = "OK", component = component, data = data, version = data.dataVersion or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantPendingChoiceReward(PlayerInventoryComponent inventory, string receiptId, string itemId, integer amount)
+		-- A still-pending choice may finish only after its reward is newly granted; completed choices bypass this step.
+		local data = inventory:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local grant = inventory:AddStackableOnce(receiptId, itemId, amount, data.dataVersion)
+		if grant == nil then return { ok = false, code = "INVENTORY_GRANT_FAILED" } end
+		if not grant.ok then return grant end
+		if grant.mutated ~= true then return { ok = false, code = "OPERATION_ID_REUSED" } end
+		return grant
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitChoice(table unitOfWork, CharacterDataComponent component, table data, table result, string clientActionId, string reason)
+		-- Records one completed choice and its receipt together; failed storage reports the restored aggregate version.
+		local versionBefore = data.dataVersion
+		_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
+		_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
+		data.dataVersion += 1
+		component:ReplaceData(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = reason, forceSave = false })
+		result.version = committed.ok and data.dataVersion or versionBefore
+		if not committed.ok then
+			result.ok, result.code, result.mutated = false, "SAVE_FAILED", false
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetCustomPolicy(Entity owner, string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
 		-- Validates and applies the scalar one-primary/two-secondary custom growth-policy contract.
-		local component = owner:GetComponent("script.CharacterDataComponent")
-		if component == nil then
-			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = 0 }
-		end
-		local data = component:CreateWorkingCopy()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 }
-		end
+		local draft = self:LoadCharacterDraft(owner)
+		if not draft.ok then return self:Result(owner, draft, 0) end
+		local component, data = draft.component, draft.data
 		if data.lastActionId == clientActionId then
 			return self:Result(owner, { ok = true, code = "OK", duplicate = true, mutated = false }, data.dataVersion)
 		end
@@ -183,15 +215,10 @@ script GrowthApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveLevelUpMode(Entity owner, string characterId, string offerId, string policyKind, boolean useInheritanceBooster, string clientActionId)
 		-- Resolves a pending level-up offer and records the character aggregate mutation.
-		local component = owner:GetComponent("script.CharacterDataComponent")
-		local data = component:CreateWorkingCopy()
-		local character = nil
-		for _, candidate in ipairs(data ~= nil and data.characters or {}) do
-			if candidate.characterId == characterId then
-				character = candidate
-				break
-			end
-		end
+		local draft = self:LoadCharacterDraft(owner)
+		if not draft.ok then return self:Result(owner, draft, 0) end
+		local component, data = draft.component, draft.data
+		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, 0)
 		end
@@ -269,9 +296,12 @@ script GrowthApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		-- Applies an idempotent skill choice through the growth application boundary.
-		local component = owner:GetComponent("script.CharacterDataComponent")
-		local data = component:CreateWorkingCopy()
-		local versionBefore = data ~= nil and data.dataVersion or 0
+		local draft = self:LoadCharacterDraft(owner)
+		if not draft.ok then return self:Result(owner, draft, 0) end
+		---@type CharacterDataComponent
+		local component = draft.component
+		local data = draft.data
+		local versionBefore = draft.version
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		if _CharacterPersistencePolicyLogic:HasOperation(data, clientActionId) then
 			return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
@@ -282,6 +312,7 @@ script GrowthApplicationLogic extends Logic
 		end
 		-- Inventory joins the unit of work because a level-up replacement discards the old skill's
 		-- mastery and pays part of it back as stones, which is an inventory write.
+		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if inventory == nil then
 			return self:Result(owner, { ok = false, code = "INVENTORY_MISSING" }, versionBefore)
@@ -303,44 +334,36 @@ script GrowthApplicationLogic extends Logic
 		if result.ok and not result.duplicate then
 			local refundStones = math.max(0, math.floor(result.masteryRefundStones or 0))
 			if refundStones > 0 then
-				local credited = inventory:AddStackableOnce(clientActionId .. ":masteryRefund",
-					_SkillMasteryProgressPolicyLogic:GetStoneItemId(), refundStones, inventory:GetData().dataVersion)
-				if credited == nil or credited.ok ~= true then
+				local credited = self:GrantPendingChoiceReward(inventory, clientActionId .. ":masteryRefund",
+					_SkillMasteryProgressPolicyLogic:GetStoneItemId(), refundStones)
+				if not credited.ok then
 					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					log_error("DE-SKILL MASTERY_REFUND_CREDIT_FAILED character=" .. tostring(characterId)
-						.. " code=" .. tostring(credited ~= nil and credited.code or "INVENTORY_GRANT_FAILED"))
-					return self:Result(owner,
-						{ ok = false, code = credited ~= nil and credited.code or "INVENTORY_GRANT_FAILED" },
-						versionBefore)
+						.. " code=" .. tostring(credited.code))
+					return self:Result(owner, credited, versionBefore)
 				end
 				result.masteryRefundStones = refundStones
 			end
-			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
-			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
-			data.dataVersion += 1
-			component:ReplaceData(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "GROWTH_SKILL_CHOICE", forceSave = false })
-			if not committed.ok then
-				data.dataVersion = versionBefore
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
+			result = self:CommitChoice(unitOfWork, component, data, result, clientActionId, "GROWTH_SKILL_CHOICE")
+			if not result.ok then
 				log_error("DE-APP GROWTH_SKILL_CHOICE_SAVE_FAILED character=" .. characterId)
 			else
 				log("DE-SKILL MASTERY_REFUND_DONE character=" .. characterId
 					.. " stones=" .. tostring(refundStones) .. " preserved=" .. tostring(result.masteryPreserved == true))
 			end
 		end
-		return self:Result(owner, result, data.dataVersion)
+		return self:Result(owner, result, result.version or data.dataVersion)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RejectSkillChoice(Entity owner, string characterId, string offerId, string rejectedSkillId, string clientActionId)
 		-- Executes reject skill choice and returns a stable operation result.
-		local component = owner:GetComponent("script.CharacterDataComponent")
-		local data = component:CreateWorkingCopy()
-		local versionBefore = data ~= nil and data.dataVersion or 0
+		local draft = self:LoadCharacterDraft(owner)
+		if not draft.ok then return self:Result(owner, draft, 0) end
+		---@type CharacterDataComponent
+		local component = draft.component
+		local data = draft.data
+		local versionBefore = draft.version
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		if _CharacterPersistencePolicyLogic:HasOperation(data, clientActionId) then
 			return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
@@ -349,6 +372,7 @@ script GrowthApplicationLogic extends Logic
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion)
 		end
+		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if inventory == nil then
 			return self:Result(owner, { ok = false, code = "INVENTORY_MISSING" }, versionBefore)
@@ -365,35 +389,24 @@ script GrowthApplicationLogic extends Logic
 			local fragmentId = result.fragmentId or ""
 			local fragmentAmount = result.fragmentAmount or 0
 			if fragmentId ~= "" and fragmentAmount > 0 then
-				local inventoryData = inventory:CreateWorkingCopy()
-				local grant = inventory:AddStackableOnce(
-					"reject-fragment:" .. clientActionId, fragmentId, fragmentAmount, inventoryData.dataVersion)
-				if grant == nil or grant.ok ~= true then
+				local grant = self:GrantPendingChoiceReward(inventory,
+					"reject-fragment:" .. clientActionId, fragmentId, fragmentAmount)
+				if not grant.ok then
 					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					log_error("DE-APP GROWTH_SKILL_REJECT_INVENTORY_FAILED character=" .. characterId
-						.. " code=" .. tostring(grant ~= nil and grant.code or "GRANT_FAILED"))
-					return self:Result(owner, { ok = false, code = grant ~= nil and grant.code or "INVENTORY_GRANT_FAILED" },
-						versionBefore)
+						.. " code=" .. tostring(grant.code))
+					return self:Result(owner, grant, versionBefore)
 				end
 			end
-			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
-			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
-			data.dataVersion += 1
-			component:ReplaceData(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "GROWTH_SKILL_REJECT", forceSave = false })
-			if not committed.ok then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
+			result = self:CommitChoice(unitOfWork, component, data, result, clientActionId, "GROWTH_SKILL_REJECT")
+			if not result.ok then
 				log_error("DE-APP GROWTH_SKILL_REJECT_SAVE_FAILED character=" .. characterId)
 			else
 				log("DE-SKILL REJECT_MASTERY_GRANT character=" .. characterId
 					.. " fragmentId=" .. fragmentId .. " amount=" .. tostring(fragmentAmount))
 			end
 		end
-		return self:Result(owner, result, data.dataVersion)
+		return self:Result(owner, result, result.version or data.dataVersion)
 	end
 
 	@ExecSpace("ServerOnly")

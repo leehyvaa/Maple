@@ -81,7 +81,7 @@ script PlayerInventoryComponent extends Component
 	method boolean ValidatePayload()
 		-- Validates payload before dependent work continues.
 		local data = self:GetData()
-		return data ~= nil
+		return _PlayerInventorySupportLogic:GetPayloadCompatibilityCode(data) == "OK"
 			and data.schemaVersion == 2
 			and data.items ~= nil
 			and data.equippedByCharacter ~= nil
@@ -545,7 +545,8 @@ script PlayerInventoryComponent extends Component
 		if slots == nil then
 			return result
 		end
-		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[slot]
 			if itemId ~= nil and itemId ~= "" then
 					local item = data.items[itemId]
 					if self:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
@@ -590,12 +591,13 @@ script PlayerInventoryComponent extends Component
 		if slots == nil then
 			return result
 		end
-		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[slot]
 			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 			if self:IsValidEquippedItem(item, characterId) then
-				_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
-				if item.engravingSockets ~= nil then
-					for _, socket in ipairs(item.engravingSockets) do
+				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item)
+				if sockets ~= nil then
+					for _, socket in ipairs(sockets) do
 						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
 							local opt = socket.optionType
 							local val = socket.value or 0
@@ -616,6 +618,7 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method integer GetEquippedEngravingPowerScore(string characterId)
+		-- Reads normalized socket power without changing the aggregate cache or persisted ownership.
 		local totalPower = 0
 		local data = self:GetData()
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then
@@ -625,12 +628,13 @@ script PlayerInventoryComponent extends Component
 		if slots == nil then
 			return 0
 		end
-		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[slot]
 			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 			if self:IsValidEquippedItem(item, characterId) then
-				_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
-				if item.engravingSockets ~= nil then
-					for _, socket in ipairs(item.engravingSockets) do
+				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item)
+				if sockets ~= nil then
+					for _, socket in ipairs(sockets) do
 						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
 							totalPower += _SkillEconomyCatalogLogic:ResolveEngravingPower(socket.optionType, socket.tier)
 						end

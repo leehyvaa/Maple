@@ -115,6 +115,10 @@ script PendingJobComponent extends Component
 		if data == nil then
 			return { ok = false, changed = false }
 		end
+		local lifecycleCode = _FacilityStatePolicyLogic:GetValidationCode(data.lifecycle)
+		if lifecycleCode ~= "OK" then
+			return { ok = false, changed = false, code = lifecycleCode }
+		end
 		data.jobs = data.jobs or { schemaVersion = 1 }
 		local changed = _PendingJobSupportLogic:SupportNormalizeAppliedOperations(data)
 		if data.autoSnapshotArchive == nil then
@@ -163,7 +167,7 @@ script PendingJobComponent extends Component
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self:RestorePayload(_HttpService:JSONEncode(data))
-			log("DE-DATA PENDING_JOB_MIGRATED autoScope=per-squad lifecycleSchema=4")
+			log("DE-DATA PENDING_JOB_MIGRATED autoScope=per-squad lifecycleSchema=" .. tostring(data.lifecycle.schemaVersion))
 		end
 		return { ok = true, changed = changed }
 	end
@@ -470,7 +474,7 @@ script PendingJobComponent extends Component
 	method table EnsureLifecycle()
 		-- Ensures the lifecycle contract is loaded and valid before use.
 		local data = self:CreateWorkingCopy()
-		if data == nil then
+		if data == nil or _FacilityStatePolicyLogic:GetValidationCode(data.lifecycle) ~= "OK" then
 			return nil
 		end
 		if data.lifecycle == nil then
@@ -480,7 +484,7 @@ script PendingJobComponent extends Component
 		else
 			local oldVersion = data.lifecycle.schemaVersion or 1
 			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
-			if oldVersion < 5 then
+			if oldVersion < _FacilityStatePolicyLogic.CurrentSchemaVersion then
 				data.dataVersion += 1
 				self:RestorePayload(_HttpService:JSONEncode(data))
 			end
@@ -645,6 +649,7 @@ script PendingJobComponent extends Component
 		-- Validates payload before dependent work continues.
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.schemaVersion ~= 1 or type(data.jobs) ~= "table" then return false end
+		if _FacilityStatePolicyLogic:GetValidationCode(data.lifecycle) ~= "OK" then return false end
 		for _, job in pairs(data.jobs) do
 			if type(job) == "table" and job.storageModel == "EPHEMERAL_RUN_V1"
 				and not _PendingJobSupportLogic:SupportValidateEphemeralAutoHeader(job) then return false end

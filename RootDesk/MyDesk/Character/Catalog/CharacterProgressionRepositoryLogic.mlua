@@ -57,12 +57,13 @@ script CharacterProgressionRepositoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean LoadLifecycleFacilityCatalog(any facilities, any jobs)
+		-- Builds both catalogs privately; a rejected row preserves the previously published pair.
 		local facilitiesRows = facilities
 		local jobsRows = jobs
-		self.LifecycleFacilities = {}
+		local facilityEntries = {}
 		for row = 1, facilitiesRows:GetRowCount() do
 			local level = tonumber(facilitiesRows:GetCell(row, "level"))
-			if level == nil or self.LifecycleFacilities[level] ~= nil then
+			if level == nil or facilityEntries[level] ~= nil then
 				return false
 			end
 			local entry = {
@@ -99,13 +100,13 @@ script CharacterProgressionRepositoryLogic extends Logic
 				or entry.requiredExpeditionLevel ~= math.floor(entry.requiredExpeditionLevel) then
 				return false
 			end
-			self.LifecycleFacilities[level] = entry
+			facilityEntries[level] = entry
 		end
 		
-		self.LifecycleJobs = {}
+		local jobEntries = {}
 		for row = 1, jobsRows:GetRowCount() do
 			local id = jobsRows:GetCell(row, "ruleId")
-			if id == "" or self.LifecycleJobs[id] ~= nil then
+			if id == "" or jobEntries[id] ~= nil then
 				return false
 			end
 			local costs = { schemaVersion = 1 }
@@ -123,7 +124,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			if goldCost < 0 then
 				return false
 			end
-			self.LifecycleJobs[id] = {
+			jobEntries[id] = {
 				jobKind = jobsRows:GetCell(row, "jobKind"),
 				promotion = tonumber(jobsRows:GetCell(row, "promotion")),
 				durationMs = tonumber(jobsRows:GetCell(row, "durationMs")),
@@ -132,6 +133,8 @@ script CharacterProgressionRepositoryLogic extends Logic
 				costs = costs
 			}
 		end
+		self.LifecycleFacilities = facilityEntries
+		self.LifecycleJobs = jobEntries
 		return true
 	end
 

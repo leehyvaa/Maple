@@ -9,17 +9,22 @@ script ClinicSlotPolicyLogic extends Logic
 	end
 
 	method table BuildSlots(table lifecycle)
-		-- Keeps persisted bed numbers stable and assigns legacy jobs in deterministic order.
+		-- Reserve saved beds and resolve legacy collisions in stable persisted-key order without changing jobs.
 		local slots, legacy = {}, {}
+		local active = {}
 		for id, job in pairs((lifecycle or {}).jobs or {}) do
 			if type(job) == "table" and (job.kind == "HEAL_LIGHT" or job.kind == "HEAL_HEAVY")
 				and (job.state == "RUNNING" or job.state == "READY") then
-				local slot = job.clinicSlotIndex or 0
-				if slot >= 1 and slot <= 5 and slots[slot] == nil then slots[slot] = job
-				else table.insert(legacy, job) end
+				table.insert(active, { key = tostring(id), job = job })
 			end
 		end
-		 table.sort(legacy, function(a, b) return a.jobId < b.jobId end)
+		table.sort(active, function(a, b) return a.key < b.key end)
+		for _, entry in ipairs(active) do
+			local job = entry.job
+			local slot = job.clinicSlotIndex or 0
+			if slot >= 1 and slot <= 5 and slots[slot] == nil then slots[slot] = job
+			else table.insert(legacy, job) end
+		end
 		for _, job in ipairs(legacy) do
 			for slot = 1, 5 do
 				if slots[slot] == nil then slots[slot] = job break end

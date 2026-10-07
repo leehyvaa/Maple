@@ -470,10 +470,11 @@ script CharacterMetaApplicationLogic extends Logic
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
 					code = "CHARACTER_NOT_FOUND"
+				elseif data.characterMeta.appliedOps[operationId] == true then
+					-- A completed rename is an acknowledgement even after the character starts later work.
+					code = "OK"
 				elseif character.runLockId ~= nil and character.runLockId ~= "" then
 					code = "CHARACTER_BUSY"
-				elseif data.characterMeta.appliedOps[operationId] == true then
-					code = "OK"
 				else
 					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
 					code = _CharacterMetaDomainLogic:ValidateBaseName(data, characterId, trimmed)

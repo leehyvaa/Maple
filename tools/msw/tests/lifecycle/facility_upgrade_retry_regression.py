@@ -1,6 +1,8 @@
 """Facility upgrade retries must preserve paid state across independently trimmed ledgers.
 Actual SCOUT start/cancel and instructor assign/unassign mutate the respective ledgers.
 Native JSON/entity/catalog/clock/snapshot/atomic storage are explicit local ports.
+The save port runs authored owner-pin collection and applied-receipt trimming for Resources;
+financial/byte-watermark preparation and native storage remain outside this fixture.
 """
 from pathlib import Path
 import csv
@@ -17,6 +19,7 @@ h = create_harness()
 crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
 selections = {
     "MasterDataValueLogic": {"CopyValue", "Count"},
+    "PlayerResourceComponent": {"CollectLedgerPinSet"},
     "FacilityJobApplicationLogic": {"StartLifecycleJob", "AssignInstructor", "UnassignInstructor", "UpgradeLifecycleFacility", "CancelLifecycleJob",
         "FinalizeUnitOfWork", "SnapshotResult", "Result"},
     "PendingJobComponent": crud | {"EnsureLifecycle", "StartLifecycleJob",
@@ -30,7 +33,7 @@ selections = {
         "AssignInstructor", "UnassignInstructor", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost",
         "GetFacilityUpgradeRequiredExpeditionLevel", "CancelJob"},
     "FacilityStateDomainLogic": {"CreateState", "NormalizeState", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost",
-        "GetFacilityUpgradeRequiredExpeditionLevel"},
+        "GetFacilityUpgradeRequiredExpeditionLevel", "ResolveFacilityUpgradeRow"},
     "FacilityStatePolicyLogic": None,
     "MonsterSkillCatalogLogic": {"Get"},
     "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
@@ -121,6 +124,13 @@ function manager:SaveDomainsAtomicAndWait(keys, reason)
     attempts = attempts + 1
     local selected = {}
     for _, key in ipairs(keys) do selected[key] = true end
+    if selected.Resources then
+        local data=resources:CreateWorkingCopy()
+        local pins=resources:CollectLedgerPinSet(data,nil,pending:GetData())
+        local trimmed=_PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data,pins)
+        assert(trimmed.ok)
+        if trimmed.changed then resources:ReplaceData(data) end
+    end
     for key, value in pairs(payloads()) do
         if value ~= saved[key] then assert(selected[key], key .. " omitted from commit") end
     end
@@ -207,6 +217,84 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
         self.assertTrue(all(e == "DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs" for e in errors), errors)
         g.security_error_logs = lua.table()
 
+    def test_new_lifecycle_receipts_publish_retention_order_with_the_transition(self):
+        for operation in ("SCOUT", "scout", "clinic"):
+            with self.subTest(operation=operation):
+                lua.execute(f"""
+                    fixture()
+                    local action = 'new-receipt'
+                    local result
+                    if '{operation}' == 'SCOUT' then
+                        result = app:StartLifecycleJob(owner, 'SCOUT', '1', action)
+                    else
+                        result = upgrade('{operation}', action)
+                    end
+                    assert(result.ok, result.code)
+                    local state = pending:GetData().lifecycle
+                    assert(state.appliedOps[action] == true)
+                    assert(state.appliedOpOrder[#state.appliedOpOrder] == action,
+                        'receipt transition omitted its retention order')
+                    local before, count = payloads(), attempts
+                    if '{operation}' == 'SCOUT' then
+                        result = app:StartLifecycleJob(owner, 'SCOUT', '1', action)
+                    else
+                        result = upgrade('{operation}', action)
+                    end
+                    assert(result.ok)
+                    assertUnchanged(before)
+                    assert(attempts == count)
+                    -- Retained history and receipt/order invariants survive a logical reconnect.
+                    pending:Hydrate(pending.PayloadJson)
+                    local restored = pending:GetData().lifecycle
+                    assert(restored.appliedOps[action] == true)
+                    assert(restored.appliedOpOrder[#restored.appliedOpOrder] == action)
+                """)
+
+    def test_stale_job_sequence_cannot_overwrite_retained_work_or_rewards(self):
+        g.sameLogicalJobJson = lambda left, right: json.loads(left) == json.loads(right)
+        lua.execute('''
+            for _,counter in ipairs({'ABSENT',0,1,20}) do
+                fixture()
+                local data=pending:CreateWorkingCopy()
+                if counter=='ABSENT' then data.lifecycle.nextSequence=nil else data.lifecycle.nextSequence=counter end
+                data.lifecycle.jobs.JOB_1={jobId='JOB_1',kind='HEAL_HEAVY',characterId='old-hero',state='READY',
+                    clinicSlotIndex=1,startedAtUtcMs=10,completeAtUtcMs=20,seed=7,
+                    costSnapshot={schemaVersion=1,MAT_OLD=3},refundRate=0,claimOperationId='',cancelOperationId='',
+                    unknownHeldReward={owned=41}}
+                data.lifecycle.jobs.JOB_9={jobId='JOB_9',kind='HEAL_HEAVY',characterId='old-other',state='CLAIMED',
+                    clinicSlotIndex=2,startedAtUtcMs=10,completeAtUtcMs=20,seed=9,
+                    costSnapshot={schemaVersion=1},refundRate=0,claimOperationId='claim-old',cancelOperationId='',
+                    result={claimedOwned=23}}
+                data.lifecycle.appliedOps['old-paid-work']=true
+                pending:ReplaceData(data)
+                local held=_HttpService:JSONEncode(pending:GetData().lifecycle.jobs.JOB_1)
+                local claimed=_HttpService:JSONEncode(pending:GetData().lifecycle.jobs.JOB_9)
+                local result=app:StartLifecycleJob(owner,'SCOUT','1','new-after-old')
+                assert(result.ok,result.code)
+                local state=pending:GetData().lifecycle
+                assert(state.jobs.JOB_1.kind=='HEAL_HEAVY' and state.jobs.JOB_1.unknownHeldReward.owned==41)
+                assert(sameLogicalJobJson(_HttpService:JSONEncode(state.jobs.JOB_1),held), 'new allocation overwrote held work')
+                assert(sameLogicalJobJson(_HttpService:JSONEncode(state.jobs.JOB_9),claimed), 'new allocation overwrote reward history')
+                assert(state.appliedOps['old-paid-work']==true)
+                local expected=counter==20 and 21 or 10
+                assert(state.nextSequence==expected and state.jobs['JOB_'..expected].kind=='SCOUT')
+                pending:Hydrate(pending.PayloadJson)
+                assert(pending:GetData().lifecycle.nextSequence==expected)
+            end
+        ''')
+
+    def test_exhausted_exact_job_sequence_refuses_start_before_any_charge(self):
+        lua.execute('''
+            local data=pending:CreateWorkingCopy()
+            data.lifecycle.nextSequence=9007199254740991
+            pending:ReplaceData(data)
+            local before,count=payloads(),attempts
+            local result=app:StartLifecycleJob(owner,'SCOUT','1','exhausted-counter')
+            assert(not result.ok and result.code=='LIFECYCLE_SEQUENCE_EXHAUSTED')
+            assertUnchanged(before)
+            assert(attempts==count)
+        ''')
+
     def test_retained_upgrade_after_resource_receipt_eviction(self):
         for target in ("scout", "clinic"):
             with self.subTest(target=target):
@@ -287,6 +375,150 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
             assert(not upgrade("academy", "invalid-upgrade").ok)
             assertUnchanged(before)
             assert(attempts == 0)
+        """)
+
+    def test_upgrade_quotes_share_facility_level_and_content_boundaries(self):
+        lua.execute("""
+            local domain = _FacilityStateDomainLogic
+            local before = payloads()
+            for _, facility in ipairs({"academy", "unknown", "", "SCOUT"}) do
+                assert(domain:GetFacilityUpgradeCost(facility, 1) == nil,
+                    "unsupported facility received a wallet quote: " .. facility)
+                assert(domain:GetFacilityUpgradePointCost(facility, 1) == nil)
+                assert(domain:GetFacilityUpgradeRequiredExpeditionLevel(facility, 1) == nil)
+            end
+            local maximum = _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()
+            for _, facility in ipairs({"scout", "clinic"}) do
+                for _, level in ipairs({0, maximum, maximum + 1}) do
+                    assert(domain:GetFacilityUpgradeCost(facility, level) == nil)
+                    assert(domain:GetFacilityUpgradePointCost(facility, level) == nil)
+                    assert(domain:GetFacilityUpgradeRequiredExpeditionLevel(facility, level) == nil)
+                end
+                for level = 1, maximum - 1 do
+                    local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(level)
+                    local costs = domain:GetFacilityUpgradeCost(facility, level)
+                    local scale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+                    local multiplier = facility == "clinic" and row.clinicUpgradeCostBp or scale
+                    assert(costs.gold == row.upgradeGold)
+                    assert(costs.low_ore == math.ceil(row.upgradeLowOre * multiplier / scale))
+                    assert(costs.high_ore == math.ceil(row.upgradeHighOre * multiplier / scale))
+                    assert(costs.rare_resource == math.ceil(row.upgradeRareResource * multiplier / scale))
+                    assert(domain:GetFacilityUpgradePointCost(facility, level) == row.facilityPointCost)
+                    assert(domain:GetFacilityUpgradeRequiredExpeditionLevel(facility, level)
+                        == row.requiredExpeditionLevel)
+                end
+            end
+            assertUnchanged(before)
+            assert(attempts == 0, "quotes must not reach storage")
+        """)
+
+    def test_upgrade_quotes_refuse_unready_or_missing_catalog_rows(self):
+        domain = g._FacilityStateDomainLogic
+        original_ready, original_row = repo.EnsureLoaded, repo.GetLifecycleFacility
+        try:
+            for boundary in ("unready", "missing-row"):
+                with self.subTest(boundary=boundary):
+                    repo.EnsureLoaded = lua.eval("function() return " + ("false" if boundary == "unready" else "true") + " end")
+                    repo.GetLifecycleFacility = lua.eval("function() return nil end")
+                    for facility in ("scout", "clinic"):
+                        self.assertIsNone(domain.GetFacilityUpgradeCost(domain, facility, 1))
+                        self.assertIsNone(domain.GetFacilityUpgradePointCost(domain, facility, 1))
+                        self.assertIsNone(domain.GetFacilityUpgradeRequiredExpeditionLevel(domain, facility, 1))
+                    lua.execute("assert(attempts == 0); assertUnchanged(saved)")
+        finally:
+            repo.EnsureLoaded, repo.GetLifecycleFacility = original_ready, original_row
+
+    def test_unready_instructor_roster_preserves_all_payloads_and_backfill(self):
+        original_draft = g.characters.CreateWorkingCopy
+        try:
+            for operation in ("ASSIGN", "UNASSIGN", "START"):
+                with self.subTest(operation=operation):
+                    lua.execute("""
+                        fixture()
+                        local data=pending:CreateWorkingCopy()
+                        data.lifecycle.schemaVersion=4
+                        data.lifecycle.retirementRewardTotals=nil
+                        pending:ReplaceData(data)
+                        saved=payloads()
+                    """)
+                    g.characters.CreateWorkingCopy = lua.eval("function() return nil end")
+                    g.instructorOperation = operation
+                    lua.execute("""
+                        local result
+                        if instructorOperation=='ASSIGN' then
+                            result=app:AssignInstructor(owner,'INSTRUCTOR_1',starter.characterId,'unready-change')
+                        elseif instructorOperation=='START' then
+                            result=app:StartLifecycleJob(owner,'SCOUT','1','unready-change')
+                        else
+                            result=app:UnassignInstructor(owner,starter.characterId,'unready-change')
+                        end
+                        assert(not result.ok and result.code=='LOAD_NOT_READY')
+                        assertUnchanged(saved)
+                        assert(attempts==0)
+                    """)
+        finally:
+            g.characters.CreateWorkingCopy = original_draft
+
+    def test_scout_rule_unavailability_rejects_before_charge_and_restores_legacy_backfill(self):
+        original_ready, original_row, original_job = repo.EnsureLoaded, repo.GetLifecycleFacility, repo.GetLifecycleJob
+        try:
+            for boundary in ("unready", "missing-facility", "missing-job"):
+                with self.subTest(boundary=boundary):
+                    lua.execute("""
+                        fixture()
+                        local data=pending:CreateWorkingCopy()
+                        data.lifecycle.schemaVersion=4
+                        data.lifecycle.retirementRewardTotals=nil
+                        pending:ReplaceData(data)
+                        saved=payloads()
+                    """)
+                    repo.EnsureLoaded = lua.eval("function() return " + ("false" if boundary == "unready" else "true") + " end")
+                    repo.GetLifecycleFacility = lua.eval("function() return nil end") if boundary == "missing-facility" else original_row
+                    repo.GetLifecycleJob = lua.eval("function() return nil end") if boundary == "missing-job" else original_job
+                    lua.execute("""
+                        local rule=_FacilityJobDomainLogic:GetJobRuleForState('SCOUT',copy(pending:GetData().lifecycle),nil)
+                        assert(rule==nil, 'unavailable scout rule produced a quote')
+                        local result=app:StartLifecycleJob(owner,'SCOUT','1','unavailable-rule')
+                        assert(not result.ok and result.code=='JOB_KIND_INVALID')
+                        assertUnchanged(saved)
+                        assert(attempts==0)
+                    """)
+        finally:
+            repo.EnsureLoaded, repo.GetLifecycleFacility, repo.GetLifecycleJob = original_ready, original_row, original_job
+
+    def test_instructor_assignment_and_release_share_atomic_restore_and_replay(self):
+        lua.execute("""
+            local function links(expected)
+                local state=pending:GetData().lifecycle
+                local character=characters:GetData().characters[1]
+                assert(state.instructors.INSTRUCTOR_1.assignedCharacterId==(expected and starter.characterId or ''))
+                assert(state.assignments[starter.characterId]==(expected and 'INSTRUCTOR_1' or nil))
+                assert(character.instructorId==(expected and 'INSTRUCTOR_1' or ''))
+            end
+            local before=payloads()
+            saveFails=true
+            local failed=app:AssignInstructor(owner,'INSTRUCTOR_1',starter.characterId,'assign-original')
+            assert(not failed.ok and failed.code=='SAVE_FAILED')
+            assertUnchanged(before);links(false)
+            saveFails=false
+            assert(app:AssignInstructor(owner,'INSTRUCTOR_1',starter.characterId,'assign-original').ok)
+            links(true)
+            local assigned=payloads()
+            local attemptsBefore=attempts
+            assert(app:AssignInstructor(owner,'INSTRUCTOR_1',starter.characterId,'assign-original').ok)
+            assertUnchanged(assigned);assert(attempts==attemptsBefore)
+            saveFails=true
+            failed=app:UnassignInstructor(owner,starter.characterId,'unassign-original')
+            assert(not failed.ok and failed.code=='SAVE_FAILED')
+            assertUnchanged(assigned);links(true)
+            saveFails=false
+            assert(app:UnassignInstructor(owner,starter.characterId,'unassign-original').ok)
+            links(false)
+            local released=payloads()
+            attemptsBefore=attempts
+            assert(app:UnassignInstructor(owner,starter.characterId,'unassign-original').ok)
+            assertUnchanged(released);assert(attempts==attemptsBefore)
+            assert(released.Resources==before.Resources and released.Inventory==before.Inventory)
         """)
 
     def test_facility_points_start_at_level_five_and_roll_back_together(self):

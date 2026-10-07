@@ -1,5 +1,6 @@
 """Mastery refund: actual policy, live data, response feedback and confirmation paths."""
 import csv
+import json
 import re
 import sys
 import unittest
@@ -111,6 +112,81 @@ class MasteryRefundRegression(unittest.TestCase):
             assert(r.ok and not r.masteryPreserved and r.masteryRefundStones==10)
             assert(c.skillSlotMetadata.slot1.masteryLevel==1 and c.skillSlotMetadata.slot1.masteryExp==0)
         ''')
+
+    def test_choice_preparation_preserves_missing_unready_and_completed_contracts(self):
+        self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'RejectSkillChoice'})
+        self.lua.execute('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,character) return character end}
+            local function request(character, reject)
+                if reject then return _GrowthChoiceLogic:RejectSkillChoice(character,'offer','invalid') end
+                return _GrowthChoiceLogic:ResolveSkillChoice(character,'offer','invalid','invalid',false)
+            end
+            for _,reject in ipairs({false,true}) do
+                for _,character in ipairs({{}, {pendingLevelUps={}},
+                    {pendingLevelUps={count=7,offersById={}}}}) do
+                    local before=_HttpService:JSONEncode(character)
+                    local result=request(character,reject)
+                    assert(not result.ok and result.code=='LEVELUP_OFFER_NOT_FOUND')
+                    assert(_HttpService:JSONEncode(character)==before)
+                end
+                for _,offer in ipairs({{state='PENDING',result={}}, {state='SKILL_CHOICE'}}) do
+                    local character={pendingLevelUps={count=7,offersById={offer=offer}}}
+                    local before=_HttpService:JSONEncode(character)
+                    local result=request(character,reject)
+                    assert(not result.ok and result.code==(reject and 'SKILL_CANDIDATE_INVALID' or 'SKILL_CHOICE_NOT_READY'))
+                    assert(_HttpService:JSONEncode(character)==before)
+                end
+                local offer={state='RESOLVED',result={selectedSkillId='original',masteryStoneAmount=2}}
+                local character={pendingLevelUps={count=7,offersById={offer=offer}}}
+                local before=_HttpService:JSONEncode(character)
+                local result=request(character,reject)
+                assert(result.ok and result.duplicate and result.offer==offer)
+                assert(_HttpService:JSONEncode(character)==before)
+            end
+        ''')
+
+    def test_rejection_completion_resolves_once_preserving_other_offers_and_retry_reward(self):
+        self.h.load_class('GrowthChoiceLogic', {'RejectSkillChoice'})
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SkillGradeEconomyData.csv').open(
+                encoding='utf-8-sig', newline='') as stream:
+            common = next(row for row in csv.DictReader(stream) if row['grade'] == 'COMMON')
+        self.lua.globals().gradeRule = self.lua.table_from({
+            'dismantleYield': int(common['dismantleYield']), 'fragmentId': common['fragmentId']})
+        self.lua.execute('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,character) return character end}
+            _SkillDefinitionCatalogLogic={GetSkill=function(_,id) assert(id=='new');return {grade='COMMON'} end}
+            _SkillEconomyCatalogLogic={GetGradeEconomyRule=function(_,grade) assert(grade=='COMMON');return gradeRule end}
+            local character={skillSlots={slot1='old1',slot2='old2',slot3='old3',slot4='old4',slot5='old5'},
+                skillSlotMetadata={slot1={masteryLevel=7,masteryExp=90}},skillFragments=23,
+                pendingLevelUps={count=2,offersById={offer={state='SKILL_CHOICE',result={generalSkillId='new'}},
+                    next={state='PENDING',level=12}}}}
+            local blocked=_HttpService:JSONDecode(_HttpService:JSONEncode(character))
+            blocked.skillSlots.slot2=''
+            local before=_HttpService:JSONEncode(blocked)
+            assert(_GrowthChoiceLogic:RejectSkillChoice(blocked,'offer','new').code=='SKILL_SLOT_AVAILABLE')
+            assert(_HttpService:JSONEncode(blocked)==before)
+            local slotsBefore=_HttpService:JSONEncode(character.skillSlots)
+            local metadataBefore=_HttpService:JSONEncode(character.skillSlotMetadata)
+            local result=_GrowthChoiceLogic:RejectSkillChoice(character,'offer','new')
+            assert(result.ok and not result.duplicate and result.fragmentId==gradeRule.fragmentId
+                and result.fragmentAmount==gradeRule.dismantleYield)
+            assert(character.pendingLevelUps.count==1 and character.pendingLevelUps.offersById.offer.state=='RESOLVED')
+            assert(character.pendingLevelUps.offersById.next.state=='PENDING' and character.skillFragments==23)
+            assert(_HttpService:JSONEncode(character.skillSlots)==slotsBefore)
+            assert(_HttpService:JSONEncode(character.skillSlotMetadata)==metadataBefore)
+            local saved=_HttpService:JSONEncode(character)
+            local reloaded=_HttpService:JSONDecode(saved)
+            local reloadedBefore=_HttpService:JSONEncode(reloaded)
+            local duplicate=_GrowthChoiceLogic:RejectSkillChoice(reloaded,'offer','different')
+            assert(duplicate.ok and duplicate.duplicate and reloaded.pendingLevelUps.count==1)
+            assert(duplicate.offer.result.rewardItemId==gradeRule.fragmentId)
+            assert(duplicate.offer.result.masteryStoneAmount==gradeRule.dismantleYield)
+            assert(_HttpService:JSONEncode(reloaded)==reloadedBefore)
+            rejectionSavedJson=saved
+            rejectionReloadedJson=_HttpService:JSONEncode(reloaded)
+        ''')
+        self.assertEqual(json.loads(self.lua.globals().rejectionSavedJson),
+            json.loads(self.lua.globals().rejectionReloadedJson))
 
     def test_response_feedback_is_exact_and_only_added_to_successful_skill_results(self):
         self.h.load_class('SkillEquipmentApplicationLogic', {'Result'})

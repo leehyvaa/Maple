@@ -29,11 +29,12 @@ script InventoryEquipmentBindingPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RepairEquipmentBindings(table data)
-		-- Performs repair equipment bindings within the script's declared authority.
+		-- Validates slots once, then reconciles item bindings from that same ownership map.
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then
 			return false
 		end
 		local changed = false
+		local ownersByItem = {}
 		for characterId, slots in pairs(data.equippedByCharacter) do
 			if characterId ~= "schemaVersion" and slots ~= nil then
 				for field, requiredSlot in pairs({ weapon = "WEAPON", armor = "ARMOR", accessory = "ACCESSORY" }) do
@@ -43,13 +44,15 @@ script InventoryEquipmentBindingPolicyLogic extends Logic
 						or not _EquipmentOptimizationPolicyLogic:CanEquip(item, characterId)) then
 						slots[field] = ""
 						changed = true
+					elseif itemId ~= "" and ownersByItem[itemId] == nil then
+						ownersByItem[itemId] = characterId
 					end
 				end
 			end
 		end
 		for itemId, item in pairs(data.items) do
 			if itemId ~= "schemaVersion" and item ~= nil and item.kind == "EQUIPMENT" then
-				local expectedOwner = self:FindEquippedOwner(data, itemId)
+				local expectedOwner = ownersByItem[itemId] or ""
 				if (item.boundCharacterId or "") ~= expectedOwner then
 					item.boundCharacterId = expectedOwner
 					changed = true
@@ -59,6 +62,14 @@ script InventoryEquipmentBindingPolicyLogic extends Logic
 		return changed
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method table BuildEngravingSocketView(table item)
+		-- Readers normalize a detached view; migration and commands retain the in-place normalizer.
+		local view = _MasterDataValueLogic:CopyValue(item)
+		self:EnsureItemEngravingSockets(view)
+		return view.engravingSockets
+	end
 
 	@ExecSpace("ServerOnly")
 	method void EnsureItemEngravingSockets(table item)

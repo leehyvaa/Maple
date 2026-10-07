@@ -29,6 +29,7 @@ script FacilityJobDomainLogic extends Logic
 		if kind == "SCOUT" then
 			local config = _FacilityScoutPolicyLogic:GetScoutConfig(state.facilities.scout)
 			local base = self:GetJobRule("SCOUT")
+			if config == nil or base == nil then return nil end
 			return { durationMs = config.durationMs, costs = base.costs, goldCost = base.goldCost or 0, refundRate = base.refundRate }
 		end
 		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
@@ -263,6 +264,9 @@ script FacilityJobDomainLogic extends Logic
 		if rule == nil then
 			return { ok = false, code = "JOB_KIND_INVALID", state = state }
 		end
+		if not _CoreSchemaLogic:IsRequestInteger(state.nextSequence + 1) then
+			return { ok = false, code = "LIFECYCLE_SEQUENCE_EXHAUSTED", state = state }
+		end
 		state.nextSequence += 1
 		local jobId = "JOB_" .. tostring(state.nextSequence)
 		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = kind == "SCOUT" and "" or characterId,
@@ -277,7 +281,7 @@ script FacilityJobDomainLogic extends Logic
 			state.jobs[jobId].instantGoldCost = self:GetClinicInstantGoldCostForLevel(character,
 				(state.facilities or {}).clinic or 1)
 		end
-		state.appliedOps[operationId] = true
+		_FacilityStatePolicyLogic:MarkOperation(state, operationId)
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
 	end
 
@@ -337,9 +341,13 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimJob_HandleScout(table state, table characters, table job)
+		-- Admits a newly generated recruit only into an unused roster identity.
 		local created = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, characters, job.seed, job.jobId)
 		if created == nil then
 			return { ok = false, code = "SCOUT_GENERATION_DATA_INVALID" }
+		end
+		if characters[created.characterId] ~= nil then
+			return { ok = false, code = "SCOUT_CHARACTER_ID_CONFLICT" }
 		end
 		characters[created.characterId] = created
 		job.characterId = created.characterId
@@ -472,6 +480,9 @@ script FacilityJobDomainLogic extends Logic
 				return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job }
 			end
 			claimResult = self:ClaimJob_HandleRetire(state, characters, character, job, nowUtcMs)
+		else
+			-- Opaque retained work has no current reward handler and must remain unclaimed.
+			return { ok = false, code = "JOB_KIND_INVALID", state = state, job = job }
 		end
 		if claimResult ~= nil and not claimResult.ok then
 			return { ok = false, code = claimResult.code, state = state, job = job }

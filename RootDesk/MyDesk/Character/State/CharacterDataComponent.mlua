@@ -105,7 +105,7 @@ script CharacterDataComponent extends Component
 		if character.identityVersion ~= nil and not self:IsNonNegativeInteger(character.identityVersion) then
 			return false
 		end
-		if character.levelVersion ~= nil and not self:IsNonNegativeInteger(character.levelVersion) then
+		if not _CharacterDomainLogic:IsSupportedLevelVersion(character) then
 			return false
 		end
 		if character.appearance ~= nil and type(character.appearance) ~= "table" then
@@ -126,6 +126,7 @@ script CharacterDataComponent extends Component
 			or type(data.characters) ~= "table" then
 			return false
 		end
+		if _CharacterPersistencePolicyLogic:GetPayloadCompatibilityCode(data) ~= "OK" then return false end
 		if data.marketAcquisitionReceipts ~= nil then
 			if type(data.marketAcquisitionReceipts) ~= "table" or data.marketAcquisitionReceipts.schemaVersion ~= 1 then return false end
 			for id, receipt in pairs(data.marketAcquisitionReceipts) do
@@ -158,26 +159,8 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ValidateRosterCapacity(integer incomingCount)
-		-- Enforces data-driven roster limits without calling an upper application or persistence service.
-		local data = self:GetData()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 }
-		end
-		local baseCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
-		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
-		local meta = data.characterMeta or {}
-		local extraSlots = math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
-		local capacity = (meta.rosterBaseCapacity or baseCapacity) + extraSlots
-		local current = 0
-		for _, character in ipairs(data.characters or {}) do
-			if character.retired ~= true then
-				current += 1
-			end
-		end
-		if current + math.max(0, incomingCount or 0) > capacity then
-			return { ok = false, code = "ROSTER_CAPACITY_FULL", current = current, capacity = capacity }
-		end
-		return { ok = true, code = "OK", current = current, capacity = capacity }
+		-- All recruitment/import paths share the same pure roster capacity rule and retired-member count.
+		return _CharacterMetaDomainLogic:ValidateRosterCapacityData(self:GetData(), incomingCount)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -190,6 +173,8 @@ script CharacterDataComponent extends Component
 		if data.schemaVersion > 2 then
 			return { ok = false, code = "CHAR_SCHEMA_FUTURE" }
 		end
+		local compatibilityCode = _CharacterPersistencePolicyLogic:GetPayloadCompatibilityCode(data)
+		if compatibilityCode ~= "OK" then return { ok = false, code = compatibilityCode, changed = false } end
 		local changed = false
 		if data.schemaVersion == 1 then
 			data.schemaVersion = 2
@@ -197,6 +182,9 @@ script CharacterDataComponent extends Component
 		end
 		data.characters = data.characters or {}
 		for _, character in ipairs(data.characters) do
+			if not _CharacterDomainLogic:IsSupportedLevelVersion(character) then
+				return { ok = false, code = "CHAR_LEVEL_VERSION_UNSUPPORTED", changed = false }
+			end
 			local preflight = _CharacterDomainLogic:PreflightCharacterSkills(character)
 			if not preflight.ok then
 				return { ok = false, code = preflight.code, skillId = preflight.skillId, changed = false }

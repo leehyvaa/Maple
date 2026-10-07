@@ -1,6 +1,61 @@
 @Logic
 script FacilityStatePolicyLogic extends Logic
 
+	property integer CurrentSchemaVersion = 5
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSupportedSchema(table state)
+		-- One compatibility rule for load, migration, and normalization; an absent legacy branch may be backfilled.
+		if state == nil then return true end
+		if type(state) ~= "table" then return false end
+		local version = state.schemaVersion
+		return version == nil or (type(version) == "number" and version >= 0
+			and version <= self.CurrentSchemaVersion and math.floor(version) == version)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetValidationCode(table state)
+		-- Released schemas floor finite non-negative retirement counters; sequences remain exact integers.
+		if not self:IsSupportedSchema(state) then return "LIFECYCLE_SCHEMA_UNSUPPORTED" end
+		if state == nil then return "OK" end
+		local headerCode = function(record)
+			if record == nil then return "OK" end
+			if type(record) ~= "table" then return "LIFECYCLE_STATE_INVALID" end
+			local version = record.schemaVersion
+			if version ~= nil and version ~= 0 and version ~= 1 then return "LIFECYCLE_SCHEMA_UNSUPPORTED" end
+			return "OK"
+		end
+		-- These owned maps have always used the v1 header; optional legacy maps may be absent or unmarked.
+		for _, key in ipairs({ "jobs", "appliedOps", "instructors", "assignments", "retired",
+			"retirementRecords", "retirementContributions", "retirementRewardTotals" }) do
+			local code = headerCode(state[key])
+			if code ~= "OK" then return code end
+		end
+		if state.appliedOpOrder ~= nil and type(state.appliedOpOrder) ~= "table" then
+			return "LIFECYCLE_STATE_INVALID"
+		end
+		for id, job in pairs(state.jobs or {}) do
+			if id ~= "schemaVersion" then
+				if type(job) ~= "table" then return "LIFECYCLE_STATE_INVALID" end
+				for _, key in ipairs({ "costSnapshot", "refundSnapshot", "instantCostSnapshot" }) do
+					local code = headerCode(job[key])
+					if code ~= "OK" then return code end
+				end
+			end
+		end
+		local isCount = function(value, exactInteger)
+			return value == nil or (type(value) == "number" and value >= 0
+				and value < math.huge and (not exactInteger or _CoreSchemaLogic:IsRequestInteger(value)))
+		end
+		if not isCount(state.nextSequence, true) then return "LIFECYCLE_STATE_INVALID" end
+		for _, spec in ipairs({ { key = "retirementContributions", count = "totalPoints" },
+			{ key = "retirementRewardTotals", count = "instructorClaims" } }) do
+			local record = state[spec.key]
+			if record ~= nil and not isCount(record[spec.count], false) then return "LIFECYCLE_STATE_INVALID" end
+		end
+		return "OK"
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean IsScoutPreference(string preference)
 		-- Validates a persisted preference against the authored growth-policy catalog.
@@ -27,7 +82,7 @@ script FacilityStatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateState()
 		-- Executes the preserved CreateState contract inside this bounded service.
-		return { schemaVersion = 5, facilities = { scout = 1, clinic = 1, academy = 1 },
+		return { schemaVersion = self.CurrentSchemaVersion, facilities = { scout = 1, clinic = 1, academy = 1 },
 			jobs = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 },
 			appliedOpOrder = { "__ORDER_SENTINEL__" }, instructors = { schemaVersion = 1 },
 			assignments = { schemaVersion = 1 }, retired = { schemaVersion = 1 },
@@ -65,6 +120,16 @@ script FacilityStatePolicyLogic extends Logic
 			state.appliedOps[expired] = nil
 		end
 		state.appliedOpOrder = operationOrder
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkOperation(table state, string operationId)
+		-- A boolean lifecycle receipt and its retention-order entry are published in the same state transition.
+		state.appliedOps[operationId] = true
+		for _, retained in ipairs(state.appliedOpOrder) do
+			if retained == operationId then return end
+		end
+		table.insert(state.appliedOpOrder, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -134,10 +199,13 @@ script FacilityStatePolicyLogic extends Logic
 	method table NormalizeState(table stateIn)
 		local state = stateIn
 		-- Executes the preserved NormalizeState contract inside this bounded service.
+		-- Storage boundaries reject this first; direct callers must also honor the schema invariant before writes.
+		local validationCode = self:GetValidationCode(state)
+		if validationCode ~= "OK" then error("DE-FACILITY " .. validationCode) end
 		if state == nil then
 			return self:CreateState()
 		end
-		state.schemaVersion = 5
+		state.schemaVersion = self.CurrentSchemaVersion
 		state.facilities = state.facilities or { scout = 1, clinic = 1, academy = 1 }
 		state.facilities.scout = state.facilities.scout or 1
 		state.facilities.clinic = state.facilities.clinic or 1
@@ -151,12 +219,7 @@ script FacilityStatePolicyLogic extends Logic
 		state.retired = state.retired or { schemaVersion = 1 }
 		state.retirementContributions = state.retirementContributions or { schemaVersion = 1, totalPoints = 0 }
 		state.retirementContributions.schemaVersion = state.retirementContributions.schemaVersion or 1
-		local rawPoints = state.retirementContributions.totalPoints
-		local facilityPoints = 0
-		if type(rawPoints) == "number" and rawPoints == rawPoints and rawPoints >= 0 then
-			facilityPoints = math.floor(rawPoints)
-		end
-		state.retirementContributions.totalPoints = facilityPoints
+		state.retirementContributions.totalPoints = math.floor(state.retirementContributions.totalPoints or 0)
 		state.retirementRecords = state.retirementRecords or { schemaVersion = 1 }
 		-- Neither instructors nor retirement rewards retain active-member loyalty.
 		for _, entries in ipairs({ state.instructors, state.retirementRecords }) do
@@ -169,9 +232,7 @@ script FacilityStatePolicyLogic extends Logic
 		end
 		state.retirementRewardTotals = state.retirementRewardTotals or { schemaVersion = 1 }
 		state.retirementRewardTotals.schemaVersion = state.retirementRewardTotals.schemaVersion or 1
-		local instructorClaims = state.retirementRewardTotals.instructorClaims
-		state.retirementRewardTotals.instructorClaims = type(instructorClaims) == "number"
-			and instructorClaims == instructorClaims and instructorClaims >= 0 and math.floor(instructorClaims) or 0
+		state.retirementRewardTotals.instructorClaims = math.floor(state.retirementRewardTotals.instructorClaims or 0)
 		state.scoutPreference = self:IsScoutPreference(state.scoutPreference) and state.scoutPreference or "BALANCED"
 		state.nextSequence = state.nextSequence or 0
 		for id, job in pairs(state.jobs) do
@@ -183,6 +244,14 @@ script FacilityStatePolicyLogic extends Logic
 				job.cancelOperationId = job.cancelOperationId or ""
 				job.seed = job.seed or _FacilityRandomPolicyLogic:LegacySequenceSeedV1(
 					job.startedAtUtcMs or 1, state.nextSequence)
+			end
+		end
+		-- Preserve the released seed backfill above before recovering the allocation counter.
+		-- Existing persisted job keys remain owned, including claimed/cancelled reward history.
+		for id, _ in pairs(state.jobs) do
+			local sequence = tonumber(string.match(tostring(id), "^JOB_(%d+)$"))
+			if _CoreSchemaLogic:IsRequestInteger(sequence) and sequence > state.nextSequence then
+				state.nextSequence = sequence
 			end
 		end
 		for id, job in pairs(state.jobs) do

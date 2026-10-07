@@ -5,9 +5,17 @@ script CharacterDomainLogic extends Logic
 	property integer ContinuousLevelVersion = 2
 
 	@ExecSpace("ServerOnly")
+	method boolean IsSupportedLevelVersion(table character)
+		-- Preserve the legacy absent/0/1 markers; unknown markers must never be treated as a legacy level.
+		if type(character) ~= "table" then return false end
+		local marker = character.levelVersion
+		return marker == nil or marker == 0 or marker == 1 or marker == self.ContinuousLevelVersion
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ConvertLegacyLevel(table character)
 		-- One-time shift of a legacy (promotion, 1~10) level onto the continuous scale; marker keeps it idempotent.
-		if character == nil or character.levelVersion == self.ContinuousLevelVersion then
+		if not self:IsSupportedLevelVersion(character) or character.levelVersion == self.ContinuousLevelVersion then
 			return false
 		end
 		if character.level == nil then

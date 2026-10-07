@@ -11,15 +11,18 @@ script EquipmentOptimizationLogic extends Logic
 		local version = data ~= nil and (data.dataVersion or 0) or 0
 		local fail = function(code) return { ok = false, code = code, mutated = false, version = version } end
 		if data == nil or data.items == nil then return fail("LOAD_NOT_READY") end
+		local item = data.items[itemId]
+		-- A saved, target-bound completion remains a no-op even after the member leaves or enters a run.
+		if item ~= nil and item.kind == "EQUIPMENT" and characterId ~= "" and actionId ~= ""
+			and item.optimizedCharacterId == characterId and item.optimizationActionId == actionId then
+			log("DE-EQUIPMENT OPTIMIZATION_REPLAY item=" .. itemId .. " character=" .. characterId)
+			return { ok = true, code = "OK", mutated = false, version = version }
+		end
 		if character == nil or characterId == "" or character.characterId ~= characterId then return fail("CHARACTER_NOT_FOUND") end
 		if character.retired == true then return fail("CHARACTER_RETIRED") end
 		if (character.runLockId or "") ~= "" then return fail("CHARACTER_RUN_LOCKED") end
-		local item = data.items[itemId]
 		if item == nil or item.kind ~= "EQUIPMENT" then return fail("ITEM_NOT_FOUND") end
 		if (item.optimizedCharacterId or "") ~= "" then
-			if item.optimizedCharacterId == characterId and item.optimizationActionId == actionId then
-				return { ok = true, code = "OK", mutated = false, version = version }
-			end
 			return fail("ITEM_ALREADY_OPTIMIZED")
 		end
 		if version ~= expectedVersion then return fail("VERSION_CONFLICT") end

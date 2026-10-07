@@ -57,8 +57,10 @@ script CharacterMetaDomainSupportLogic extends Logic
 			byId[character.characterId] = character
 		end
 		local members = {}
+		local included = {}
 		for _, characterId in ipairs(facts.memberIds or {}) do
-			if byId[characterId] ~= nil then
+			if byId[characterId] ~= nil and included[characterId] ~= true then
+				included[characterId] = true
 				table.insert(members, byId[characterId])
 			end
 		end
@@ -179,13 +181,14 @@ script CharacterMetaDomainSupportLogic extends Logic
 				milestones = { schemaVersion = 1 } }
 			changed = true
 		else
-			character.career.schemaVersion = character.career.schemaVersion or 1
-			character.career.expeditionCount = character.career.expeditionCount or 0
-			character.career.victoryCount = character.career.victoryCount or 0
-			character.career.bossWins = character.career.bossWins or 0
-			character.career.monsterKills = character.career.monsterKills or 0
-			character.career.resourceClears = character.career.resourceClears or 0
-			character.career.milestones = character.career.milestones or { schemaVersion = 1 }
+			local defaults = { schemaVersion = 1, expeditionCount = 0, victoryCount = 0,
+				bossWins = 0, monsterKills = 0, resourceClears = 0, milestones = { schemaVersion = 1 } }
+			for key, value in pairs(defaults) do
+				if not character.career[key] then
+					character.career[key] = value
+					changed = true
+				end
+			end
 			local maxLevel = math.max(character.career.maxLevel or 1, character.level or 1)
 			local maxPromotion = math.max(character.career.maxPromotion or 0, character.promotion or 0)
 			if maxLevel ~= character.career.maxLevel then

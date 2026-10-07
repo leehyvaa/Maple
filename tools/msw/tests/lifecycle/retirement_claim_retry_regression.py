@@ -17,7 +17,7 @@ from mlua_test_harness import create_harness
 h = create_harness()
 crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
 selections = {
-    "MasterDataValueLogic": {"CopyValue", "Count"},
+    "MasterDataValueLogic": {"CopyValue", "Count", "IsInteger"},
     "UniqueSkillEvolutionCatalogLogic": None,
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "SkillInheritancePolicyLogic": {"BuildCandidates", "SelectCandidate"},
@@ -276,6 +276,89 @@ end
 import unittest
 
 class RetirementClaimRetryRegression(unittest.TestCase):
+    def test_facility_catalog_group_publishes_only_after_both_inputs_validate(self):
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv').open(
+                encoding='utf-8-sig', newline='') as source:
+            authored_facilities = list(csv.DictReader(source))
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv').open(
+                encoding='utf-8-sig', newline='') as source:
+            authored_jobs = list(csv.DictReader(source))
+
+        def data(entries):
+            return lua.table_from({'GetRowCount': lambda _: len(entries),
+                'GetCell': lambda _, i, column: entries[i-1].get(column, '')})
+
+        def snapshot():
+            return json.loads(lua.eval('''function() return _HttpService:JSONEncode({
+                facilities=_CharacterProgressionRepositoryLogic.LifecycleFacilities,
+                jobs=_CharacterProgressionRepositoryLogic.LifecycleJobs,
+                ready=_CharacterProgressionRepositoryLogic.IsReady}) end''')())
+
+        for failure in ('early-facility', 'late-facility', 'early-job', 'late-job'):
+            with self.subTest(failure=failure):
+                self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(authored_facilities), data(authored_jobs)))
+                before = snapshot()
+                facilities = [dict(row) for row in authored_facilities]
+                jobs = [dict(row) for row in authored_jobs]
+                facilities[0]['upgradeGold'] = str(int(facilities[0]['upgradeGold']) + 777)
+                if failure.endswith('facility'):
+                    facilities[0 if failure.startswith('early') else -1]['scoutSlots'] = ''
+                else:
+                    jobs[0 if failure.startswith('early') else -1]['ruleId'] = ''
+                try:
+                    self.assertFalse(repo.LoadLifecycleFacilityCatalog(repo, data(facilities), data(jobs)))
+                    self.assertEqual(before, snapshot(), 'failed catalog load replaced previous publication')
+                finally:
+                    self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(authored_facilities), data(authored_jobs)))
+        changed = [dict(row) for row in authored_facilities]
+        changed[0]['upgradeGold'] = str(int(changed[0]['upgradeGold']) + 777)
+        try:
+            self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(changed), data(authored_jobs)))
+            self.assertEqual(int(changed[0]['upgradeGold']), repo.LifecycleFacilities[1].upgradeGold)
+        finally:
+            self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(authored_facilities), data(authored_jobs)))
+
+    def test_lifecycle_numeric_boundary_rejects_nonfinite_cells_before_catalog_publication(self):
+        h.load_class('CharacterLifecycleCatalogLogic', {'LoadLifecycleRuleCatalog', 'LoadPromotionCatalog'})
+        for source_name, method, field in (
+            ('RetirementGrowthRuleData.csv', 'LoadRetirementGrowthRule', 'growthScoreMinimum'),
+            ('RetirementGrowthRuleData.csv', 'LoadRetirementGrowthRule', 'levelScoreMultiplier'),
+            ('CharacterLifecycleRuleData.csv', 'LoadLifecycleRuleCatalog', 'historyMaxEntries'),
+            ('PromotionProgressionData.csv', 'LoadPromotionCatalog', 'levelCap'),
+        ):
+            with self.subTest(catalog=source_name, field=field):
+                with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / source_name).open(
+                        encoding='utf-8-sig', newline='') as source:
+                    entries = list(csv.DictReader(source))
+                live_before = life.RetirementGrowthRule.growthScoreMinimum
+                parser = life[method]
+                original = lua.table_from({'GetRowCount': lambda _: len(entries),
+                    'GetCell': lambda _, i, column: entries[i-1].get(column, '')})
+                self.assertTrue(parser(life, original).ok)
+                entries[0][field] = '1e309'
+                malformed = lua.table_from({'GetRowCount': lambda _: len(entries),
+                    'GetCell': lambda _, i, column: entries[i-1].get(column, '')})
+                self.assertFalse(parser(life, malformed).ok, 'nonfinite catalog cell accepted')
+                self.assertEqual(live_before, life.RetirementGrowthRule.growthScoreMinimum)
+
+    def test_unknown_retained_job_kind_is_not_claimed_without_a_reward_handler(self):
+        lua.execute('''
+            fixture()
+            local data=pending:CreateWorkingCopy()
+            data.lifecycle.jobs.JOB_1.kind='FUTURE_ARCHIVE'
+            data.lifecycle.jobs.JOB_1.unknownHeldReward={owned=41}
+            pending:ReplaceData(data)
+            saved=payloads()
+            local before,count=payloads(),attempts
+            local result=claim('future-claim')
+            assert(not result.ok and result.code=='JOB_KIND_INVALID', 'unhandled job was silently claimed')
+            assertUnchanged(before)
+            assert(attempts==count)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state=='READY')
+            assert(pending:GetData().lifecycle.jobs.JOB_1.unknownHeldReward.owned==41)
+            assert(characters:FindCharacter(starter.characterId)~=nil)
+        ''')
+
     def test_real_owned_unique_candidate_start(self):
         # Keep the historical claim-retry ports intact; this case calls the real candidate policy.
         lua.execute("""
@@ -393,6 +476,25 @@ class RetirementClaimRetryRegression(unittest.TestCase):
             assertUnchanged(before)
             assert(attempts == count)
         """)
+
+    def test_duplicate_claim_does_not_reencode_pending_state_even_with_equivalent_json_bytes(self):
+        lua.execute("""
+            fixture()
+            assert(claim().ok)
+            duplicateBefore, duplicateAttempts = payloads(), attempts
+            originalJsonEncoder = _HttpService.JSONEncode
+            -- A valid codec can emit equivalent JSON with different whitespace/key order.
+            _HttpService.JSONEncode = function(self, value) return originalJsonEncoder(self, value) .. ' ' end
+        """)
+        try:
+            lua.execute("""
+                assert(claim('claim-fresh').ok)
+                assertClaimedOnce()
+                assertUnchanged(duplicateBefore)
+                assert(attempts == duplicateAttempts, 'duplicate claim requested another save')
+            """)
+        finally:
+            lua.execute("_HttpService.JSONEncode = originalJsonEncoder; originalJsonEncoder = nil")
 
     def test_first_claim_save_failure_restores_six_domains_then_retries_once(self):
         lua.execute("""

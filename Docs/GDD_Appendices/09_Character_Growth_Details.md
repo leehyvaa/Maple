@@ -99,6 +99,44 @@
 | **장비 슬롯** | 캐릭터당 3개 (무기 / 방어구 / 장신구) |
 | **승급** | 최대 4회 (현재 차수 레벨 상한 Lv10/20/30/40 달성 시 승급 팝업에서 조건 및 재료 확인 후 승급 가능. 승급마다 스킬 슬롯 1개 해금 및 다음 차수 일반 고유스킬 1개 독립 추첨, 승급 완료 직후 성격 비교 팝업에서 기존 성격 유지 또는 새 성격 적용 선택) |
 
+저장된 레벨 표식은 `CharacterDomainLogic.IsSupportedLevelVersion`이 판정한다. `levelVersion = 2`는 현재 연속 레벨이고, 표식 없음·0·1은 기존 구형 호환 경로로 한 번 변환한다. 미지원 수치·타입은 구형으로 재해석하지 않는다. `CharacterDataComponent.MigrateToCurrent`는 `CHAR_LEVEL_VERSION_UNSUPPORTED`로 이관을 거절하고, 저장 검증도 같은 규칙을 사용한다. 순수 `ConvertLegacyLevel` 호출 역시 미지원 표식의 레벨·경험치·미결 선택·표식을 변경하지 않으므로 보관된 경력 원본도 유지한다.
+
+성장 요청의 대원 데이터 준비 경계는 `GrowthApplicationLogic.LoadCharacterDraft`가 소유한다. 데이터가 준비되지 않았으면 빈 대원 목록을 만들지 않고 `DOMAIN_MISSING` 또는 `LOAD_NOT_READY`로 거절한다. 미결 스킬 선택·거절의 양수 보상은 `GrantPendingChoiceReward`가 새 지급 여부를 확인한 뒤에만 완료할 수 있다. 캐릭터 요청 기록이 만료되고 인벤토리에 옛 지급 기록만 남은 경우에는 `OPERATION_ID_REUSED`로 선택 상태와 두 도메인을 되돌린다. 이미 완료된 선택의 정상 재전송은 추가 지급 없이 성공한다. 기존 `<clientActionId>:masteryRefund`·`reject-fragment:<clientActionId>` 영수증 키는 유지한다.
+
+두 선택 경로의 완료 상태·캐릭터 영수증·버전·저장은 `CommitChoice`가 같은 순서로 처리하며, 저장 실패 시 기존 UoW 복구와 복구된 버전의 실패 응답을 사용한다. 장비 최적화의 완료 재전송은 아이템에 남은 대상 대원·요청 기록을 먼저 확인하므로 이후 대원이 탐험 중·은퇴·부재 상태가 되어도 데이터를 바꾸지 않고 성공한다. 새 요청의 기존 자격·귀속 검증과 출시 접근 차단은 유지한다. `InventoryEquipmentBindingPolicyLogic.RepairEquipmentBindings`는 슬롯 검증 중 만든 소유자 맵으로 아이템 귀속을 보정하므로 보유 아이템마다 전체 대원을 다시 검색하지 않는다. 기존 장착 가능 여부·잘못된 슬롯 해제·최적화 소유권·각인·영수증은 유지한다. 이 계약의 회귀는 호스트 사본과 명시된 포트 검증이며 Maker·실제 운영 DB·네이티브 재접속 검증과 구분한다.
+
+대원 정원 검증은 `CharacterMetaDomainLogic.ValidateRosterCapacityData`가 현역 인원·기본 정원·확장 정원을 한 규칙으로 계산한다. `CharacterDataComponent.ValidateRosterCapacity`도 이 규칙을 사용하므로 모집·즉시모집·시장 반입의 한도 해석이 갈리지 않는다. 시설 생애주기 버전은 `FacilityStatePolicyLogic.IsSupportedSchema`가 단독으로 판정한다. 기존 버전 표식 없음·0~5와 생애주기 분기 자체가 없는 구형 저장본의 보충을 유지하고, 미지원 버전은 `PendingJobComponent`의 로드·저장 검증 및 이관에서 거절한다. 직접 정규화 호출도 같은 불변조건을 확인한 뒤에만 필드를 바꾸므로 미래 버전을 5로 덮어쓰지 않는다. 이관 실패 코드는 `LIFECYCLE_SCHEMA_UNSUPPORTED`이며 작업·미수령 보상·영수증·시장 outbox 원본을 보존한다.
+
+현재 시설 버전의 값과 보충 여부는 정책의 `CurrentSchemaVersion`을 사용한다. `GetValidationCode`는 같은 경계에서 시설 포인트 `totalPoints`·은퇴 횟수 `instructorClaims`·작업 순번 `nextSequence`도 검증한다. 모든 버전의 작업 순번은 JSON으로 정확히 표현되는 비음수 정수여야 한다. 은퇴 포인트·횟수는 지원된 출시 형식(표식 없음·0~5)의 기존 읽기 계약을 유지하여 유한한 비음수 수치를 정수 내림한다(예: v4 또는 v5 포인트 17.9 → 17). 정규화·저장 후 재로드에서는 추가 변환하지 않는다. 잘못된 타입·음수·비유한 값과 소수·비정확 작업 순번은 `LIFECYCLE_STATE_INVALID`로 거절하고 0으로 바꾸지 않는다. 구형 데이터에 없는 선택적 필드의 0 보충과 기존 원본 보관 경계는 유지한다. 기존 작업의 누락 seed는 출시된 순번으로 먼저 보충한 뒤, `nextSequence`를 보유한 `JOB_<정수>` map key의 최댓값 이상으로 올린다. 누락·오래된 순번 때문에 미수령 작업·수령 이력을 새 작업으로 덮어쓰지 않으며, 다음 순번을 정확히 표현할 수 없으면 `LIFECYCLE_SEQUENCE_EXHAUSTED`로 시작·차감 전에 거절한다.
+
+시설 승급의 지갑 비용·시설 포인트·탐험대 레벨 조건 조회는 `FacilityStateDomainLogic.ResolveFacilityUpgradeRow`의 동일한 시설·현재 레벨·카탈로그 준비 경계를 사용한다. `scout`·`clinic`의 승급 가능한 레벨만 견적을 반환하며, `academy`·미지원 시설·최대 레벨·미준비 카탈로그는 세 조회 모두 `nil`로 거절한다. 기존 CSV의 메소·광석 비용, 치료소 광석 할인, 시설 포인트와 탐험대 레벨 조건은 바꾸지 않는다.
+
+대원 메타데이터의 저장 호환성은 `CharacterPersistencePolicyLogic.GetMetaCompatibilityCode`가 판정한다. `characterMeta` 분기 없음·버전 표식 없음·0·1은 기존 호환 경로이며, 미지원 표식은 `CHAR_META_SCHEMA_UNSUPPORTED`, 잘못된 분기 타입이나 정원 값은 `CHAR_META_STATE_INVALID`로 로드·저장·이관을 거절한다. `EnsureCharacterMetaEnvelope`도 같은 판정 이후에만 보충한다. `rosterBaseCapacity`·`rosterExtraSlots`의 기존 값은 유한한 비음수 정수로 보존하며, 현재 카탈로그 상한보다 큰 보유 확장분도 저장에서 잘라내지 않는다. 실제 모집 한도 계산의 현재 상한은 유지한다. 없는 필드의 보충과 `changed` 표시는 한 경로에서 함께 수행하므로 기존 영수증·진행 기록을 덮어쓰지 않고 보충 결과가 저장 대상에서 빠지지 않는다.
+
+NormalizeCharacterCareerAndLoyalty는 기존 경력 값·최고 레벨/승급·마지막 탐험·미지 필드를 유지한다. 누락된 경력 헤더·카운터·milestones를 보충하는 단계가 changed도 함께 표시하여 RefreshOwner의 발행·저장 대상에 포함되며, 저장 후 재로드와 재실행에서는 추가 변경을 보고하지 않는다.
+
+CharacterLifecycleCatalogLogic의 정수 셀 변환과 CharacterRelationshipCatalogLogic의 규칙 로드는 공통 MasterDataValueLogic.IsInteger 경계를 사용한다. 유한 정수는 기존 범위·값을 유지하고, 숫자 오버플로·비정수 셀은 catalog 발행 전에 거절하며 이전 발행분을 부분 교체하지 않는다. 탐험 영수증 기록·보존 순서는 CharacterMetaDomainPolicyLogic.MarkRunProcessed가 소유하고 공개 CharacterMetaDomainLogic.MarkRunProcessed는 같은 정책에 위임한다.
+
+CharacterProgressionRepositoryLogic.LoadLifecycleFacilityCatalog는 시설·작업 행을 각각 로컬 draft에 구성하고 두 입력 검증이 모두 끝난 뒤 기존 두 catalog를 함께 발행한다. 어느 입력의 앞/뒤 행에서 실패하더라도 기존 발행된 시설·작업·IsReady를 부분 변경하지 않는다.
+
+집계 저장본의 `GetPayloadCompatibilityCode`는 같은 메타 규칙과 루트 영수증 규칙을 함께 확인한다. `appliedOps` 없음·버전 표식 없음·0·1의 구형 호환은 유지하지만, 미지원 영수증 버전은 `CHAR_RECEIPT_SCHEMA_UNSUPPORTED`, 잘못된 `appliedOps`·`appliedOpOrder`·`resolvedOfferOrder` 분기 타입은 `CHAR_RECEIPT_STATE_INVALID`로 거절한다. 로드·저장·이관과 두 영수증 정규화 경로가 이 판정을 먼저 사용하므로 파싱된 잘못된 기록을 빈 기록으로 교체하거나 미래 버전을 1로 덮어쓰지 않는다. 지원된 기록의 기존 ID·영수증 값·보관 한도와 정상 재전송 동작은 유지한다.
+
+선택·거절의 공통 오퍼 준비와 완료 전이는 `GrowthChoiceLogic.PrepareSkillChoice`·`CompleteSkillChoice`가 소유한다. 완료된 오퍼는 기존 결과로 먼저 응답하며, 검증에 성공한 새 선택만 `RESOLVED` 상태와 미결 수 감소를 함께 적용한다. 각 경로의 후보·슬롯·보상 검증과 서로 다른 준비 실패 코드는 유지하며, 같은 스킬 선택의 숙련도 보존과 거절 보상 결과의 저장 필드도 바꾸지 않는다. 인벤토리 지급과 영수증·원자 저장은 계속 application 책임이다.
+
+교관 배정·해제의 준비·변경·두 집계 발행은 `PendingJobSupportLogic.SupportChangeLifecycleInstructor`가 같은 순서로 처리한다. 작업 시작·수령과 교관 변경은 `SupportPrepareLifecycleCharacters`의 동일한 대원 draft 준비 경계를 사용하므로, draft가 준비되지 않으면 생애주기 보충 전에 `LOAD_NOT_READY`로 거절한다. 교관의 실제 변경만 캐릭터·생애주기를 발행하며, 완료 재전송·거절은 불필요하게 JSON을 다시 인코딩하지 않는다. `FacilityStatePolicyLogic.MarkOperation`은 작업 시작·시설 승급·교관 배정·해제·성향 확정의 boolean 영수증과 보관 순서 항목을 같은 변경에서 기록한다. 구형 저장본에 빠진 보관 순서는 기존 정규화로 보충하며, 기존 업무 ID·보관 한도·다음 정규화 시점의 만료 규칙과 application UoW의 저장 실패 복구는 유지한다.
+
+생애주기의 작업·영수증·교관·배정·은퇴 기록 및 작업의 비용·환불·즉시완료 비용 snapshot은 같은 `GetValidationCode` preflight에서 각 분기의 타입과 v1 header를 확인한다. 분기 없음·표식 없음·0·1의 호환은 유지한다. 알려진 분기에 미지원 header가 있으면 `LIFECYCLE_SCHEMA_UNSUPPORTED`, 잘못된 분기 타입이나 작업 객체가 있으면 `LIFECYCLE_STATE_INVALID`로 원본을 보존한다. 정규화가 시작되기 전에 판정하며 저장 인코딩도 차단하므로 미래 작업·영수증·보유 권리를 현재 형식으로 해석하거나 빈 기록으로 대체하지 않는다.
+
+인벤토리의 읽기·이관·저장 호환성 판정은 `PlayerInventorySupportLogic.GetPayloadCompatibilityCode`를 공유한다. 출시된 루트 버전 1·2, `growthDataVersion` 없음·0~3, 알려진 `items`·`equippedByCharacter`·`stackables`·`appliedOps`·`itemUseBindings` 맵, 이관 원본 `legacyEngravingScrolls`·`retiredUnusedMaterials`와 `pendingEngravingChoice` 기록의 header 없음·0·1을 지원한다. 미래 성장 표식은 `INVENTORY_GROWTH_SCHEMA_UNSUPPORTED`, 미지원 분기 header는 `INVENTORY_NESTED_SCHEMA_UNSUPPORTED`, 잘못된 분기 타입은 `INVENTORY_STATE_INVALID`로 변경 전에 거절한다. 기존 루트 미래 버전의 `INVENTORY_SCHEMA_FUTURE`는 유지한다. 거절 시 원본을 발행하거나 저장하지 않으며, 지원된 구형 사본의 이관·재로드에서 장비 보너스·최적화 소유권·각인·보유 재료·지급 영수증과 미결 각인의 token·이전 소켓·후보·사용 비용을 보존한다. 지원된 루트 2에 없는 `appliedOps`만 v1 빈 맵으로 한 번 보충하고 기존 바인딩·미결 선택은 유지한다. 현재 저장 검증은 루트 버전 2와 필수 맵 존재도 계속 요구한다.
+
+각인 스탯·전투력 조회는 `InventoryEquipmentBindingPolicyLogic.BuildEngravingSocketView`로 분리된 복사본을 정규화한다. `GetEquippedEngravingStats`·`GetEquippedEngravingPowerScore`를 읽어도 인벤토리 캐시·payload·버전·영수증·구형 각인 원본은 바뀌지 않는다. 장비 스탯·각인 스탯·각인 전투력·전투 보너스의 네 조회는 고정 슬롯 이름을 순회하므로, 구형 저장본의 weapon 또는 armor 필드가 없어도 뒤의 장착 슬롯을 빠뜨리지 않는다. 명시적 이관과 변경 요청은 기존 `EnsureItemEngravingSockets`의 저장형 보충을 계속 사용한다. `BuildResolveChaosEngraving`은 정상 선택과 구형 orphan 유지 선택의 미결 해제·영수증·버전·lastActionId를 한 완료 경로에서 기록한다. orphan 후보 적용 거절, 유지 선택의 장비 미생성·미환불, 정상 후보 적용 여부와 완료 재전송 계약은 그대로다.
+
+이름 변경은 해당 대원이 존재하고 캐릭터 메타의 완료 영수증이 남아 있으면 이후 탐험 잠금과 무관하게 기존 완료 요청을 승인한다. 새 이름 변경의 탐험 중 거절과 티켓 차감·원자 저장은 유지한다.
+
+치료소의 `ClinicSlotPolicyLogic.BuildSlots`는 활성 작업을 저장된 map key 순서로 정렬한 뒤 유효한 기존 침상을 예약하고, 중복·미지정 침상은 같은 순서로 빈 칸에 투영한다. map 열거 순서나 재로드로 중복 침상의 표시 대상이 바뀌지 않으며, 작업의 저장 슬롯 번호·상태·영수증·보상 기록은 변경하지 않는다. 고유한 기존 침상 번호와 현재 개방 수 제한도 유지한다.
+
+작업 수령은 현재 처리 handler가 있는 종류만 새로 완료한다. 알 수 없는 저장 작업 종류는 `JOB_KIND_INVALID`로 거절하여 미수령 기록을 handler 없이 `CLAIMED`로 바꾸지 않는다. 이미 수령된 기록의 완료 재전송은 유지한다. 스카우트 작업 규칙 조회도 시설 row 또는 기본 작업 row가 없으면 `nil`을 반환하며, application은 기존 오류·UoW rollback 경로로 구형 보충까지 되돌리고 비용을 차감하지 않는다.
+
 ### 4.3 스탯 시스템
 
 #### 6대 스탯
@@ -830,7 +868,7 @@
 - **외형 성향**: MSW 아바타의 엔진 성별과 별개로, 생성 시 `MASCULINE` 또는 `FEMININE` 외형 성향을 가중치 랜덤 선택해 `appearance.appearanceStyle`에 저장합니다. 파츠의 `presentationTag`는 `MASCULINE`·`FEMININE`·`NEUTRAL` 중 하나이며, 자동 생성은 선택 성향과 같은 파츠 및 `NEUTRAL` 파츠만 후보로 사용합니다. 기본 가중치는 같은 성향 70, 중성 30입니다. 이는 착용 제한이 아니므로 외형 변경권으로 명시 선택할 때는 성향과 무관하게 전체 후보를 순회합니다.
 - **의상 세트**: 상의 또는 한벌옷의 `outfitSetId`를 세트 기준점으로 사용합니다. 같은 ID가 지정된 하의·장갑·신발·모자가 있으면 우선 함께 조합하고, 없는 부위는 기존 성향 호환 풀에서 보충합니다. 현재 기존 파츠는 전부 `NEUTRAL`이며 원본 데이터에 신뢰할 세트 메타데이터가 없어 `outfitSetId`는 비워 둡니다. 이후 운영자가 실제 외형을 확인해 같은 세트 ID를 직접 기입합니다.
 - **활동 기록 / 공적 기록**: 현역 대원에게는 활동 기록, 은퇴 대원(교관 포함)에게는 공적 기록이라는 명칭을 사용하며 기록 항목은 같습니다. 각 캐릭터의 주요 업적, 몬스터 처치, 탐험·승리 횟수, 최고 레벨(Lv1~50, 승급 차수를 함축)을 기록합니다. 은퇴 후에도 같은 화면의 `은퇴` 목록에서 최종 기록을 열람할 수 있으며, 이름 변경·외형 변경은 현역 대원에게만 제공됩니다.
-- **충성도 시스템**: 교관은 충성도가 없고, 은퇴 시 충성도는 폐기하며 은퇴기록에도 남기지 않습니다. 현역 대원은 유저(원정대장)에 대한 충성도를 0~100점의 단일 정수로 가집니다. 수동·자동 탐험 완료 정산마다 참여 대원에게 +1점만 지급하며, 승리·보스 승리 추가 점수는 없습니다. 같은 탐험의 중복 정산은 지급하지 않고 100점 이후에는 증가하지 않습니다. 별도 레벨과 효과는 없습니다. 대원 대화 기능과 개인 대사·외형/스토리 해금·특별 상호작용 보상 기획은 폐기합니다. 효과는 추후 별도로 설계합니다.
+- **충성도 시스템**: 교관은 충성도가 없고, 은퇴 시 충성도는 폐기하며 은퇴기록에도 남기지 않습니다. 현역 대원은 유저(원정대장)에 대한 충성도를 0~100점의 단일 정수로 가집니다. 수동·자동 탐험 완료 정산마다 참여 대원에게 +1점만 지급하며, 승리·보스 승리 추가 점수는 없습니다. 정산 입력의 참여 ID가 반복되어도 현재 대원 명부에 있는 각 대원은 한 번만 경력·충성도를 갱신합니다. 같은 탐험의 중복 정산은 지급하지 않고 100점 이후에는 증가하지 않습니다. 별도 레벨과 효과는 없습니다. 대원 대화 기능과 개인 대사·외형/스토리 해금·특별 상호작용 보상 기획은 폐기합니다. 효과는 추후 별도로 설계합니다.
 
 ### 4.13 캐릭터 시스템 핵심 요약
 
@@ -909,6 +947,7 @@
 
 - **스카우트권** 1개를 사용하면 빈 슬롯에 스카우트 요청을 시작합니다. 무료권(`scout_ticket_free`)을 먼저 사용하고, 부족할 때만 유료권(`scout_ticket`)을 사용합니다. 차원결정 1개로 구매한 권은 결정의 출처와 무관하게 유료권이며, 토큰 상점의 권은 무료권입니다.
 - 스카우트 요청은 현실 시간이 지나면 완료되며, 완료 후 유저가 결과를 수령할 때 캐릭터가 원정대에 합류합니다.
+- 영입은 새 캐릭터 ID 생성 경계입니다. 생성된 ID가 현재 명부에 이미 있으면 자연 수령·즉시완료 모두 `SCOUT_CHARACTER_ID_CONFLICT`로 거절하여 기존 대원과 미수령 작업·비용 기록을 보존합니다. 새 ID를 임의로 발급하거나 기존 대원을 덮어쓰지 않으며, 이미 `CLAIMED`인 작업의 재요청은 기존 완료 응답을 유지합니다.
 - **신규 영입 기본 무기**: 합류 시 기본 힘과 지능을 비교해 힘 ≥ 지능이면 Lv1 녹슨 철검(근접), 지능 > 힘이면 Lv1 잿빛 완드(원거리)를 1개 지급하고 자동 장착합니다. 직업이나 역할 라벨은 지급 기준이 아닙니다. 무기는 계정 귀속·분해 불가이며, 캐릭터·장비·영입 완료를 함께 저장해 중복 지급을 방지합니다. 인벤토리가 가득 찼으면 합류를 확정하지 않고 공간 확보 후 재수령합니다.
 - **즉시완료권**을 사용하면 대기 시간을 즉시 종료할 수 있습니다. 서버 완료 시각에 도달한 작업은 저장된 상태가 `RUNNING`이어도 즉시완료권을 소비하지 않고 기존 결과 수령 조건으로 처리합니다.
 - 이미 사용한 즉시완료 요청의 차감 영수증이 남아 있으면, 그 요청으로 다른 작업의 남은 대기를 종료하려는 시도는 `OPERATION_ID_REUSED`로 거절합니다. 같은 완료 작업의 재전송과 자연 완료된 작업의 수령은 기존대로 추가 소비 없이 처리합니다.

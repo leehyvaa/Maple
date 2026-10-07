@@ -59,7 +59,11 @@ class MasteryRefundReview(unittest.TestCase):
             for _,id in pairs(aliases) do catalog.UniqueSkills[id]={id=id} end
             catalog.Skills={} catalog.SlotAliasToSkillId={}
             catalog.EnsureLoaded=function() return true end
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+                GetEquipped=function(_,character)
+                    -- This alias fixture has no dedicated equipped unique skill.
+                    assert(character.equippedUniqueSkillId==nil); return nil
+                end}
             _SkillSourceCatalogLogic={GetFirstJobUnique=function() return nil end}
             _SkillCatalogCodecLogic={CopyValue=function(_,v) return v end}
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}

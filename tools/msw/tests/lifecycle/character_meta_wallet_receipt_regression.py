@@ -216,6 +216,10 @@ assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and wr
             if r["enabled"] == "true" and r["store"] == "WALLET"})
         g.receipt_limit = next(int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv")
             if r["policyKey"] == "RESOURCE_OPERATION_HISTORY_MAX")
+        g.runtime_policy_values = cls.lua.table_from({r["policyKey"]: int(r["numberValue"])
+            for r in rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"})
+        g.runtime_milliseconds_per_second = next(int(r["integerValue"]) for r in rows("CombatRuntimeRuleData.csv")
+            if r["ruleId"] == "MILLISECONDS_PER_SECOND")
         cls.lua.execute(CATALOG_SETUP)
 
     def setUp(self):
@@ -257,6 +261,23 @@ assert(request(kind,'fresh-request',kind=='Customize' and 1 or 'Original').ok)
 assert_applied(kind,'fresh-request')
 local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
 assert(request(kind,'fresh-request',kind=='Customize' and 2 or 'Different').ok)
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+""")
+
+    def test_completed_rename_ack_precedes_a_later_expedition_lock(self):
+        self.lua.execute(r"""
+assert(request('Rename','completed-name','Original').ok)
+assert_applied('Rename','completed-name')
+local data=characters:CreateWorkingCopy()
+data.characters[1].runLockId='later-active-run'
+characters:ReplaceData(data)
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local replay=request('Rename','completed-name','Different',false)
+assert(replay.ok and replay.code=='OK','completed rename rejected after later lock: '..tostring(replay.code))
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+assert(characters:GetData().characters[1].displayName=='Original')
+local fresh=request('Rename','fresh-locked-name','Different',false)
+assert(not fresh.ok and fresh.code=='CHARACTER_BUSY')
 assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
 """)
 
@@ -381,7 +402,12 @@ end
 
 ACCOUNT_SETUP = r"""
 _PersistenceRuntimePolicyCatalogLogic.GetInteger=function(self,key)
- assert(key=='RESOURCE_OPERATION_HISTORY_MAX');return receipt_limit
+ assert(runtime_policy_values[key]~=nil,key);return runtime_policy_values[key]
+end
+-- Admission timing is an explicit fixture port; use current CSV values for the newly reached load-poll policy.
+_PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function()
+ return {maxAttempts=runtime_policy_values.CLIENT_LOAD_POLL_MAX_ATTEMPTS,
+ delayMs=runtime_policy_values.CLIENT_LOAD_POLL_DELAY_MS,millisecondsPerSecond=runtime_milliseconds_per_second}
 end
 _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters'} end
 -- These descriptor identities are metadata for the shared save coordinator; this fixture has no objective domains.
