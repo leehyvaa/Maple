@@ -1,5 +1,9 @@
 # 부록 02. 플레이어 데이터 모델과 저장 계약
 
+레벨업 스킬 독립 기록(2026-10-08): Characters schema 1/2와 `pendingLevelUps={schemaVersion=1,count,offersById}`를 유지한다. 일반·전승 동시 성공은 기존 offerId의 일반 `SKILL_CHOICE`와 `<offerId>:inherited`의 전승 `SKILL_CHOICE`를 각각 저장한다. 두 오퍼는 같은 level을 가지므로 `count`는 레벨업 횟수가 아닌 미결 처리 건수다. 장착·거절·재시도 영수증은 각 offerId를 구분한다. 빈 슬롯에서의 거절은 `declinedSkillId`와 보상 0을 기록한다. 전승 오퍼의 빈 `generalSkillCandidates`는 필드를 생략하여 MSW 빈 Lua 테이블 직렬화 오류를 피한다. reader의 누락 필드 기본값은 빈 목록이며 두 획득권·일반 후보·분리 전 원본은 보존한다.
+
+구형 미결 오퍼의 일반 후보 둘은 택일 권리를 보존하고 전승만 분리한다. 일반 오퍼의 `skillChoiceSplitOriginalResult`는 분리 직전 결과 원본, `skillChoiceSplitVersion=1`·`inheritedOfferId`는 분리 표식이며 자식의 `parentOfferId`·`skillAcquisitionSource=INHERITED`가 출처를 기록한다. 완료 기록·기존 장착·경험치·업무 영수증은 바꾸지 않는다. 재실행은 무변경이고 미지원 분리 버전·자식 ID 충돌은 저장을 진행하지 않는다. 텍스트 키 코덱 2/3은 미등록 추가 필드도 보존한다. 롤백은 표준 오퍼를 유지하며 완료된 일반 오퍼와 미결 전승 오퍼를 다시 합치지 않는다.
+
 ## 콘텐츠 확장 저장 (2026-09-23)
 
 `SkillCompatibilityData`와 `SkillLegacyPoolData`는 구형 스킬 이관 규칙과 고정 후보 순서만 담는다. 라이브 풀이 늘어도 이 표를 다시 생성하지 않는다. 알 수 없는 소유 스킬 ID는 `CONTENT_REFERENCE_UNRESOLVED`로 로드를 멈추고 앞 대원 저장을 하지 않는다. `ItemUseData`는 사용 종류와 기존 정책 키만 가리키며 잔액은 기존 원장에 남는다. `ContentBuildData` 1행은 콘텐츠 묶음 id와 부분 동결 정책 id다. 진행 중 탐험에 버전이 없으면 `LEGACY_UNKNOWN`이며 현재 상수로 소급하지 않는다. `UniqueSkillEvolutionData`의 `behaviorKey`·`generationEnabled`, `MonsterSkillData`의 `acquisitionEnabled`는 정의 유지와 신규 획득을 분리한다.
@@ -293,7 +297,7 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 - legacy 저장본, writer-off, 현재 Stage3 대상 밖인 리그는 기존 full ActiveRun/checkpoint 저장 형식을 계속 읽고 쓴다.
 - 진행 중 룰 변경의 영향을 막기 위해 필요한 rule version과 최소 snapshot을 고정한다.
 - Client에는 미발견 노드, seed, 다른 사용자 식별자를 제거한 view만 보낸다.
-- 차원 침략은 Run의 `environment`에 `invasionActive`, `invasionStartTick`, `invasionStartNodeId`, `erosionRevision`, `erodedNodes`를 저장한다. `erodedNodes[nodeId]`는 최초 침식 틱이며 0도 유효한 침식이다. 원본 `frozenNodeLayout`은 유지하고 조회 시 기능만 `MONSTER`로 덮어쓴다.
+- 차원 침략은 Run의 `environment`에 `invasionActive`, `invasionStartTick`, `invasionStartNodeId`, `invasionNextSpreadTick`, `erosionRevision`, `erodedNodes`를 저장한다. `erodedNodes[nodeId]`는 최초 침식 틱이며 0도 유효한 침식이다. 선택 필드 `invasionNextSpreadTick`이 없는 구형 Run은 현재 틱+40만 보충하며 기존 침식·보상·영수증을 보존한다. 키·스키마 버전·ID를 변경하지 않고 기존 TEXT_KEYS 및 packed 코덱을 사용한다. 원본 `frozenNodeLayout`은 유지하며 조회 시 침식된 노드는 `MONSTER`, 침략 중 미침식 일반 보스 노드는 `BOSS_GATE`로 투영한다.
 - 보스 상태의 저장 키 `dimensionalBoss`와 전투 역할 `DIMENSIONAL_BOSS`는 호환을 위해 유지한다. Client projection에는 보스의 공개 상태를 `dimensionalInvader`로 전달한다. 과거 `collapseActive`·`suddenCollapseTriggered`는 침략 활성 상태로 이관하고 제거하며, 폐쇄 제한시간 `collapseTick`은 별도로 유지한다.
 - 침식 지점에서 실패한 party에는 `invasionCargoLost=true`, `retainedRewardBp=0`을 기록한다. `SettlementLogic.BuildRewardCargo`가 이번 Run에서 회수한 지갑 재화·장비·아이템 전체에 유지율 0을 적용하며, 탐험 전에 창고에 있던 재산은 차감하지 않는다.
 
@@ -316,6 +320,12 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 
 ### 5.5 Resources·Inventory·RunHistory
 
+- 원한 서린 결정 반출 정리(2026-10-08): Inventory schema 1/2의 기존 `stackables.resentment_crystal`은 계정 로드 마이그레이션에서 0으로 바꾸고, 원래 수량은 선택 필드 `dungeonOnlyItemCleanup={schemaVersion=1,stackables,items}`에 보관한다. 과거 `items` 인스턴스 형식의 결정은 전체 행을 `dungeonOnlyItemCleanup.items[instanceId]`에 옮겨 활성 보유 목록에서 제외한다. 다른 재화·장비·영수증·미수령 작업과 진행 중 ActiveRun의 결정은 보존한다. 카탈로그 ID·저장 키·Inventory schema는 유지한다. 반복 로드는 수량을 다시 누적하지 않으며, 미지원 버전·잘못된 수량·백업 충돌은 원본 payload를 교체하지 않고 기존 계정 로드 실패/저장 차단으로 이어진다. 로그인 마이그레이션의 기존 저장 경로로 DB에 반영하므로 미접속 계정은 다음 로드 시 정리된다. 구버전 서버/롤백 코드는 반출 규칙을 모르므로 재반출 가능하며 새 버전 재접속에서 추가분만 보관·정리한다. 운영 DB 전체 일괄 수정은 실행하지 않았다.
+- 꽃 보유량 정리 확장(2026-10-08): 사용자 요청으로 꽃 5종 `luminous_bloom_forest`·`luminous_bloom_lava`·`luminous_bloom_snow`·`luminous_bloom_ruins`·`luminous_bloom_underwater`도 위 계정 정리 대상에 추가한다. 각각의 스택 수량을 0으로 바꾸고 과거 인스턴스는 원본 행을 보관한다. 기존 `dungeonOnlyItemCleanup`에 원한 서린 결정 기록이 있으면 보존한 채 꽃 기록만 추가하며, 반복 로드로 재누적하지 않는다. 진행 중 Run의 꽃·약탈·제단 제물·다른 계정 아이템·미수령 보상과 영수증은 유지하고, 구버전 확정 cargo나 우편 보상도 꽃을 계정에 새로 추가하지 않는다. 비정상 꽃 수량은 다른 항목을 부분 정리하지 않고 전체 초안을 거절한다. 미접속 계정은 업데이트 후 다음 로드/기존 저장 경로에서 반영한다. 카탈로그 ID와 Inventory schema/저장 키/백업 schemaVersion 1은 유지한다.
+- 꽃 확장 검증: 로컬 48개 검사에서 5종 채집/보스 강화 지급의 중복 방지·제단 수량·반출/긴급 탈출 슬롯 제외·구 cargo 재처리·단일/복수 지급 차단·schema 1/2 스택/인스턴스 원본 보관·정리 후 재로드·오류 시 원본 보존·6개 언어 CSV를 확인했다. Maker 접근 중단 지시 이전의 실제 검사에서는 재빌드 오류 0개, 기존 계정 로그인 `LOAD_OK`, 결정과 꽃 6종의 스택/인스턴스 12개 정리→JSON 저장 형식→재로드/반복 무변경(`DUNGEON_ITEM_CLEANUP_NATIVE_PASS`), 꽃 5종의 제단 수량 1·반출 0·반출 슬롯 제외(`FLOWER_RUN_ONLY_PASS`), 한국어 설명 5종(`FLOWER_DESCRIPTION_PASS`)을 확인했다. 이 12개 검사는 분리된 합성 데이터이며 실제 계정·DataStorage에 쓰지 않았다. 운영 DB 전체 일괄 수정·실제 출시 계정 사본 검증은 미실행이다. 당시 별도 창고 UI의 `WarehousePresentationLogic.ApplyWarehouseGeometry` nil 오류는 이 작업 범위에 포함하지 않았다. 사용자 지시에 따라 이후 Maker 도구 호출은 중단했다.
+- MSW JSON 호환 수정(2026-10-08): `dungeonOnlyItemCleanup.stackables`·`items`는 빈 Lua 테이블 대신 `schemaVersion=1` 헤더를 가진 맵으로 생성한다. MSW `JSONEncode`는 빈 `items={}`에서 `LuaTableToJsonType.UnknownType`을 내므로 로드 중 정리 후 직렬화가 실패했다. 기존 빈 백업 맵을 읽은 경우에도 헤더를 보충하며 원본 수량·행은 유지한다. 헤더가 없는 구형 `Inventory.items`에서 마지막 결정·꽃 인스턴스를 제거하여 맵이 비는 경우에도 `schemaVersion=1`만 보충한다. 다른 아이템이나 확장 필드가 남은 맵은 그대로 유지한다. 이 수정은 Inventory 저장 키·schema와 지급 영수증을 바꾸지 않는다.
+- 결정 수정 초기 검증: `dungeon_only_crystal_regression.py`는 출시 schema 1/2 형태의 합성 저장 사본으로 읽기→정리→직렬화→재로드, 원본 수량/인스턴스 보관·재실행·영수증/미수령 상태 보존·오류 시 원본 유지와 구 cargo 재처리를 검사한다. 빈 테이블을 거부하는 JSON 포트도 포함한다. 빈 백업 맵의 실패와 버전 헤더를 둔 맵의 직렬화 성공을 Maker에서 재현했고, 재빌드 오류 0개와 초기 로컬 검사 32개 통과를 확인했다. 이후 로그인과 정리→재로드의 실제 확인 결과는 위 꽃 확장 검증에 기록한다. 실제 출시 계정 사본 및 운영 DataStorage 저장은 미확인이다.
+- 직렬화 회귀 보강: `independent_level_up_skill_regression.py`는 빈 테이블 거부 포트와 실제 `CharacterDataComponent.ReplaceData`로 신규/구형 교관 분리 후 저장 형식→재로드 및 독립 획득권·원본/영수증 보존을 확인한다. `dungeon_only_crystal_regression.py`는 schema 1/2의 헤더 없는 마지막 결정·꽃 인스턴스 6종과 확장 정보가 남는 경우를 검사한다. 관련 회귀 78건 통과이며 이번 보강의 Maker 및 실제 출시 계정/운영 DB 검증은 미실행이다.
 - 재화와 수량은 0 이상의 integer다.
 - 차원 결정 파편은 `Resources.wallet.dimension_crystal_fragment`에 저장한다. `ResourceLedgerData`의 `store=WALLET`, `category=MATERIAL`이며 `Inventory.stackables` 아이템으로 중복 저장하지 않는다. 차원 결정은 기존 `wallet.dimension_crystal`을 사용한다.
 - 탐험 중 파편·결정은 party의 `recoveredResources`에 적재하고 탐험 정산에서 보존율을 적용한 뒤 지갑에 합산한다. 침략 보스 처치 경험치는 기존 보스 티어 성과 규칙을 따른다.
@@ -654,9 +664,11 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다.
 
 경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
+
+기존 문의 키·schemaVersion·quota·분할 원본·blob manifest와 30일 보존은 유지한다. 작은 `archive` 헤더 메타데이터에 schemaVersion=1·formatVersion=1·exportId·worldId·environment·state·attempts·nextAttemptAtUtcMs·120초 claim을 보존하고 헤더 CAS는 동시 Discord 및 알 수 없는 필드를 유지한다. 원본 본문을 별도 거대 사본으로 다시 저장하지 않는다. CAS 헤더 상한 50,000바이트를 넘는 구형 inline 원본이나 알 수 없는 형식·진단·상태는 보존하고 자동 변경하지 않으며 기존 수동 접근을 유지한다. 자동 ID는 `support-auto-v1-` 범위 이름공간으로 최대 256자, 수동 ID는 기존 80자 제한이다. 고정 format1은 현재 계정·현재 빌드/시각·전체 엔진 로그를 포함하지 않으며 본문 길이·체크섬 지문 변경은 BLOCKED로 보존한다. 지원 요청 실패로 기존 게임 도메인 저장·영수증을 변경하지 않는다.
 
 
 ## 활동 경험치 장부와 정산 (2026-09-22)

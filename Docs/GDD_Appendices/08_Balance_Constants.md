@@ -388,7 +388,7 @@
 
 ## 탈출/폐쇄/차원 침략
 
-차원 침략 수치는 ExplorationNumericRuleData가 소유합니다: INVASION_CHANCE_BP=0(출시 검증 전 비활성, 설계값 500=탐험당 5%), INVASION_TRIGGER_TICK_RANGE=20, INVASION_EROSION_INTERVAL_TICKS=30, INVASION_MONSTER_STAT_BP=15000, INVASION_ELITE_CHANCE_BP=2000, INVASION_FRAGMENT_EXCHANGE_COST=100. MonsterDropData는 침략 몬스터 5%·파편 3/5/10/15개, 보스 차원 결정 1개 확정을 소유합니다. 보스 처치 후에도 침식은 지속됩니다.
+차원 침략 수치는 ExplorationNumericRuleData가 소유합니다: INVASION_CHANCE_BP=0(출시 검증 전 비활성, 설계값 500=탐험당 5%), INVASION_TRIGGER_TICK_RANGE=20, INVASION_EROSION_INTERVAL_TICKS=40, INVASION_MONSTER_STAT_BP=15000, INVASION_ELITE_CHANCE_BP=2000, INVASION_FRAGMENT_EXCHANGE_COST=100. 자연 확산은 40틱마다 인접 노드 1칸이며 보스가 밟은 곳은 즉시 침식됩니다. 침략 시작 시 일반 보스는 처치 보상 없이 사라지고 중앙 탈출 포트가 열립니다. 휴식 포트 개방 시각은 360/420/480/540틱을 유지합니다. MonsterDropData는 침략 몬스터 5%·파편 3/5/10/15개, 보스 차원 결정 1개 확정을 소유합니다. 보스 처치 후에도 침식은 지속됩니다.
 
 | 키 | 값 |
 |----|---:|

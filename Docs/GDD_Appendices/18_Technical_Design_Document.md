@@ -883,7 +883,7 @@ elapsedTicks + 1
 → DimensionalInvasionDomainLogic.Advance
 ~~~
 
-`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%(출시 시점 `INVASION_CHANCE_BP=0`으로 비활성)로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
+`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%(현재 `INVASION_CHANCE_BP=0`으로 비활성)로 초반 1~20틱에 시작한다. 시작 시 일반 보스를 처치 처리 없이 철수시키고 중앙 포트를 개방하며 휴식 포트 시각은 유지한다. 자연 확산은 `invasionNextSpreadTick`마다 40틱 이상 침식된 노드의 미침식 이웃을 수집하고 고정 노드 순서의 1칸만 적용한다. 같은 호출의 연쇄 확산은 없으며 소환·이동 노드는 즉시 침식된다. 선택 필드가 없는 구형 Run은 현재 틱+40만 보충하고 기존 침식 시각·HP·진행 기록·영수증을 보존한다.
 
 공용 시계의 폐쇄 퇴장 실패는 환경/던전 틱 호출자에 그대로 반환한다. `SupportApplyDungeonClosureTimeout`·`UpdateClosureClock`는 결과 table을 반환하며 실패를 정상 `TIMEOUT`으로 확정하지 않는다. 명령 처리의 `ApplyExhaustionIfNeeded`도 결과 table을 반환하고 실패 시 명령 확정을 중단한다. 기존 권위 시계 RAM 원복과 작업 복사본 성공 게시 경계를 사용하며 DB 저장 호출·스키마는 추가하지 않는다.
 
@@ -1368,6 +1368,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - `ChampionsSeasonPartStorageLogic.CommitSeasonManifest`는 없는 키에 `UpdateAndWait`를 호출하지 않는다. 최초 생성은 `DE_CHAMPIONS_INIT_V1`의 시즌 키 원자 증가에서 1을 받은 작성자만 `SetAndWait`한다. 이후에는 읽은 manifest 원문과 비교하는 CAS만 허용한다. 초기화는 공용 게임 문서 생성에 한정하며 계정·서버 소유권이나 장애 인계가 아니다. 저장 응답 유실은 재조회로 확인하고 불확실한 Set을 반복하지 않는다. 명백한 크레딧 거절과 키 부재가 함께 확인된 경우에만 초기화 카운터를 되돌린다.
 - 시즌 조각·아카이브를 먼저 저장한 뒤 manifest를 확정하는 기존 순서를 유지한다. 성공한 저장만 `ChampionsSeasonChangedEvent(SeasonId)`를 알린다. 1초 안의 알림을 시즌별로 합치며 알림 오류는 이미 확정된 저장 결과를 실패로 바꾸지 않는다. 이벤트에는 명단·계정 식별자·전투 결과가 없다.
 - `ChampionsSeasonRefreshLogic`은 `MODAL/PRODUCT_HOME`의 `CHAMPIONS`가 열려 있을 때 기존 인증된 `RequestGetSeason` 경로를 사용한다. 알림 기반 조회는 최소 5초 간격, 대기·경기 중 누락/마감 재확인은 15초 간격이며 `UIPresentationRuleData`의 `CHAMPIONS_REFRESH_*`가 소유한다. 리플레이나 다른 화면에서는 조회하지 않는다. 진행 중 명령과 조회의 요청 ID를 보존하고, 30초 무응답 조회는 교체하고 명령 응답 유실은 조회로 재확인한다(`CHAMPIONS_READ_TIMEOUT_SECONDS`). 늦은 이전 응답은 기존 ID 검사에서 제외한다.
+- 유휴 상태는 계속 조회하지 않고 `ObserveSeason`이 서버 시각(`serverNowUtcMs`)·단계별 마감·다음 월 시작으로 예약한 경계에서 갱신한다. 등록 명단 선택용 `playerRegistration.rosterCandidates`는 소유자의 고정 명단 ID·이름만 투영하며 전투 스냅샷을 추가 공개하지 않는다. 서버 시각·명단 표시 정보는 응답 전용이고 기존 시즌 저장 형식에는 추가하지 않는다.
 - 서버 작업은 접속자의 요청으로 진행된다. 모든 참가자가 떠난 동안 실행 중인 서버를 자체 유지하지 않으며, 다음 조회에서 공용 UTC 마감 시각을 기준으로 처리한다.
 
 검증은 [릴리즈 런북](../Operations/Release_Runbook.md#챔피언십연맹-장애)에 기록한다. 호스트의 6개 격리 환경은 통신/DB 대역을 사용하며, Maker 네이티브 저장 검사·단일 인스턴스 이벤트 전달 검사와 실제 게시 다중 계정 검증을 구분한다.
@@ -2111,6 +2112,8 @@ SpawnByModelId parent는 nil이 아니다.
 
 - 마감 시 승자 계정을 오프라인 직접 수정하지 않는다. acquisition/refund/mail outbox를 생성한다.
 - 유저가 이적시장 또는 우편함을 조회할 때 만료 매물을 lazy finalize하고 entitlement를 로컬 저장에 멱등 반영한 뒤 ACK한다.
+- `SyncEntitlements`가 환불·대원 가져오기·로컬 저장 실패를 반환하면 `QueryMarket`·`QueryMailbox`는 성공 응답을 만들지 않고, `PlaceBid`도 새 입찰 의도와 차감 전에 종료한다. 로컬 지급이 확정된 뒤 공유 ACK만 지연된 `ok=true / MARKET_ACK_PENDING`은 기존 영수증을 유지한 채 정상 복구 대상으로 취급한다.
+- 공개 매물 DTO의 `maximumBid`는 기존 `BID_AMOUNT_MAX`, `isOwnListing`은 조회자와 판매자의 일치 여부를 투영한다. 저장 매물·계정 스키마·영구 키·영수증을 변경하지 않는다. 구형 DTO에 두 표시 필드가 없더라도 클라이언트는 읽을 수 있으며 최종 입찰 검증은 서버가 맡는다.
 - 캐릭터 인계는 `marketAssetId`, 환불은 `entitlementId`, 방출 보상은 `listingId` 기반 operation ID로 중복을 막는다.
 - 환불 영수증은 amount와 marketAckPending을 저장한다. 전역 ACK 이전에는 일반 appliedOps 개수/바이트 정리에서 제거하지 않고, ACK 후 새 로컬 UoW에서 해제한다. 전역 ACK만 성공한 뒤 끊겨도 다음 조회가 로컬 미해제 영수증을 대조해 정리한다.
 - 아직 남아 있는 구형 boolean 환불 영수증은 재지급 없이 pinned 기록으로 변환한다. 이미 삭제된 과거 영수증까지 복구한다고 가정하지 않는다.
@@ -2120,6 +2123,8 @@ SpawnByModelId parent는 nil이 아니다.
 공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립된 `PersistenceDomainData` 기반 13개 논리 도메인 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
 
 ### 36.4 필수 검증
+
+2026-10-08 코드 검토에서는 시장 회귀 40개와 `market_request_state_regression.py`의 UI 회귀 12개, `security_hardening_regression.py`의 177개 시나리오·494개 RPC 입력 경계 검사가 통과했다. 실제 mLua 메서드 본문을 호스트 Lua와 저장·네트워크 대역으로 실행한 결과이며 Maker 빌드·화면·운영 DB 검증은 수행하지 않았다. 구형 시장 v1/헤더 생략 형식의 테스트 데이터에서 미수령 권리·대기 방출·영수증·알 수 없는 확장 필드의 저장 후 재로드를 확인했고, 신규 표시 필드가 없는 공개 DTO도 읽는다. 저장 형식·영구 키는 바꾸지 않았다. 전체 정적 보안 검사에는 문의/시연 RPC 경계의 별도 오류가, 전체 로케일 생성 검사에는 기존 정렬·CoreVersion 불일치가 남아 있으므로 전체 출시 검증 통과로 해석하지 않는다.
 
 2026-09-08 통합 당시 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 당시 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않았다. 그 실행은 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래를 증명하지 않는다. 당시 근거는 [통합 검증 기록](../../Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../../Archive/Operations/20260911/Security_Hardening_20260908.md)에 보존한다. 현행 실행 절차와 미결 관리는 [런북](../Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.
 
