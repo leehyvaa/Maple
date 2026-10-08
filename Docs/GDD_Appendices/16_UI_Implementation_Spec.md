@@ -1484,3 +1484,6 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 
 차원결정 충전 상품 6단계 원화: ShopUILogic.ProductIconRuid는 CHARGE 상품의 quantity 2/8/35/82/125/250에 따라 천 위 결정 두 개·결정 그릇·결정 두 개 주머니·결정 네 개 주머니·흑요석 상자·앞쪽에 큰 결정이 쌓인 흑요석 상자를 선택한다. 선택본은 SourceAssets/crystal/tier6_chest의 tier_1_a.png/tier_2_b.png/tier_3_a.png/tier_4_a.png/tier_5_a.png/tier_6_b.png이며, 보라빛 05 색감과 줄인 결정의 노란 테두리를 적용한 256×256 투명 PNG다. UI.SHOP.CRYSTAL_PACKAGE.PAIR/BUNDLE/PILE/POUCH/CHEST/GRAND_CHEST를 상품 카드와 구매 확인창에서 함께 사용하며 적용 원본·선택 경로·D3vBO 그룹 RUID·기존 상품 ID/수량/가격 대응은 Assets/UI/Shop/CrystalPackages/manifest.json이 소유한다. 재화 HUD·창고·실제 지급 아이템의 차원결정 아이콘 및 상품 ID·가격·지급량·최초 구매 보상·결제 영수증 처리는 유지한다.
+
+
+외형·조우 대기 보완(2026-10-09): 외형 미리보기의 응답 제한 시간은 화면 갱신 이후 요청을 전송할 때 시작한다. 갱신 도중 방문이나 선택이 바뀌면 취소된 미리보기 요청을 보내지 않는다. 공용 조우 접근은 현재 화면이 MANUAL_DUNGEON일 때만 진행하므로 도움말 뒤에 지도 루트가 활성으로 남아도 경과 시간을 소비하지 않는다. 복귀 후 같은 접근 장면과 선택지를 이어서 표시한다.

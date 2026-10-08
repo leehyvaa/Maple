@@ -180,6 +180,7 @@ class SharedEncounterInterruption(unittest.TestCase):
             elapsed=0;timer=42;key='P02:APPROACH_CHOICE';ready=false;active=true;cleared=0;completed=0;started=0
             _TimerService={ClearTimer=function()cleared=cleared+1 end}
             _UtilLogic.ElapsedSeconds=10
+            _UIScreenStateLogic={CurrentScreen='MANUAL_DUNGEON'}
             c={ScreenRoot={Enable=true},EncounterRoot={Enable=false},
                 GetSessionActive=function()return active end,
                 GetEncounterSceneKey=function()return key end,SetEncounterSceneKey=function(v)key=v end,
@@ -216,6 +217,17 @@ class SharedEncounterInterruption(unittest.TestCase):
             timer=0;scene:RenderSquadEncounter('default',{})
             assert(started==1 and timer==43)
             scene:RenderSquadEncounter('default',{});assert(started==1)
+        ''')
+
+    def test_help_overlay_pauses_even_when_the_map_root_stays_enabled(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='RULE_CODEX'
+            _UtilLogic.ElapsedSeconds=20
+            local previous=scene:SupportTickSquadApproach('default',{}, {approachDuration=2},key,{}, {},10)
+            assert(previous==20 and elapsed==0 and timer==42 and cleared==0)
+            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON';_UtilLogic.ElapsedSeconds=21
+            scene:SupportTickSquadApproach('default',{}, {approachDuration=2},key,{}, {},previous)
+            assert(elapsed==1 and completed==0)
         ''')
 
     def test_matching_preload_may_complete_while_hidden_but_stale_scene_is_rejected(self):

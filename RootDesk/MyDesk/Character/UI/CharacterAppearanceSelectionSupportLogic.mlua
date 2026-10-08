@@ -380,8 +380,10 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		self.PreviewRequest = { requestId = requestId, characterId = character.characterId,
 			selectionCode = self:AppearanceSelectionCode(contextIn), wingId = self:CurrentWingCosmeticId(contextIn) }
 		self.PreviewSource = "CYCLE"
-		self.PreviewTimeout = _OperationsPolicyCatalogLogic:GetRules().UI_APPEARANCE_TIMEOUT_SECONDS
 		context.RenderActionLabels()
+		-- Cold catalog/layout work can yield: start the response clock only when this request is sent.
+		if context.GetAppearancePreviewActionId() ~= requestId then return end
+		self.PreviewTimeout = _OperationsPolicyCatalogLogic:GetRules().UI_APPEARANCE_TIMEOUT_SECONDS
 		log("DE-CHAR APPEARANCE_PREVIEW_REQUEST request=" .. requestId
 			.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
 			.. " cap=" .. tostring(context.GetCapIndex()) .. " coat=" .. tostring(context.GetCoatIndex())

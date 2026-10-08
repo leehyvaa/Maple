@@ -85,6 +85,16 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
                 end
             }
 
+            -- This query/filter fixture starts with an empty persisted summary projection.
+            -- Summary schema/CAS behavior is covered by operator_projection_refresh_regression.
+            _OperatorPlayerSummaryStorageLogic = {
+                ReadPages = function() return {ok=true, missing=true} end,
+                IsSummary = function(_, summary, profile) return summary == summaries[profile] end,
+                CanReplaceSummary = function(_, previous, current)
+                    return current.observedAtUtcMs >= previous.observedAtUtcMs
+                end
+            }
+
             _SharedStorageLogic = {
                 ReadAccountDirectoryPages = function()
                     directoryReads = directoryReads + 1

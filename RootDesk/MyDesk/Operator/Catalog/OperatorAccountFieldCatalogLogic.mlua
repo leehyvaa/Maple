@@ -62,9 +62,10 @@ script OperatorAccountFieldCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SanitizeText(string value, integer limit)
-		local cleaned = (string.gsub(tostring(value or ""), "[%c<>]", " "))
-		cleaned = (string.gsub(cleaned, "^%s+", ""))
-		cleaned = (string.gsub(cleaned, "%s+$", ""))
+		local ignoredReturnValue = nil
+		local cleaned, _ = string.gsub(tostring(value or ""), "[%c<>]", " ")
+		cleaned, ignoredReturnValue = string.gsub(cleaned, "^%s+", "")
+		cleaned, ignoredReturnValue = string.gsub(cleaned, "%s+$", "")
 		if limit == nil or limit < 1 then limit = self:GetPolicy().OPS_REASON_MAX end
 		return string.sub(cleaned, 1, limit)
 	end

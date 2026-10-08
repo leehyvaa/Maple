@@ -240,7 +240,7 @@ script OperatorAccountResetUILogic extends Logic
 		local reason = self:Field("Reason")
 		if reason == "" then return self:C("need_reason") end
 		local rules = _OperationsPolicyCatalogLogic:GetRules()
-		local cleanedReason = string.gsub(reason, "[%c<>]", " ")
+		local cleanedReason, _ = string.gsub(reason, "[%c<>]", " ")
 		cleanedReason = string.match(cleanedReason, "^%s*(.-)%s*$") or ""
 		cleanedReason = string.sub(cleanedReason, 1, rules.OPS_REASON_MAX)
 		if #cleanedReason < rules.OPS_REASON_MIN then return self:ShortReasonMessage() end

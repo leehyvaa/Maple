@@ -60,7 +60,7 @@ script UIViewportLayoutLogic extends Logic
 		if size.x <= 0 or size.y <= 0 then return end
 		local center = _UILogic:ScreenToLocalUIPosition(Vector2(width / 2, height / 2), parent)
 		local key = string.format("%d:%d:%.1f:%.1f:%.1f:%.1f:%s", width, height,
-			size.x, size.y, center.x, center.y, tostring(Environment:IsMobilePlatform()))
+			size.x, size.y, center.x, center.y, tostring(_ApplicationService:IsMobilePlatform()))
 		if key ~= self.ViewportKey then
 			if self.LoadingLayoutActive then
 				self:CoverInitialLoadingLayout()
@@ -138,7 +138,7 @@ script UIViewportLayoutLogic extends Logic
 		-- All screen/body/chrome owners share this basis, including the startup freeze.
 		if self.LayoutFrozen then return Vector2(self.FixedMetrics.safeWidth, self.FixedMetrics.safeHeight) end
 		local basis = self.Background.Parent.UITransformComponent
-		if Environment:IsMobilePlatform() then return basis.RectSize end
+		if _ApplicationService:IsMobilePlatform() then return basis.RectSize end
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)
 		return Vector2(math.max(1,upper.x-lower.x), math.max(1,upper.y-lower.y))
@@ -201,7 +201,7 @@ script UIViewportLayoutLogic extends Logic
 		local parent = self.Background.Parent.UITransformComponent
 		local center = Vector2(0, 0)
 		local scale = 1
-		if Environment:IsMobilePlatform() then
+		if _ApplicationService:IsMobilePlatform() then
 			center = _UILogic:ScreenToLocalUIPosition(
 				Vector2(_UILogic.ScreenWidth / 2, _UILogic.ScreenHeight / 2), parent)
 			-- A physically centered rectangle must fit inside both sides of the safe area.

@@ -101,7 +101,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if compareOp == "exists" then return true end
 		if compareOp == "isMissing" then return false end
 		if compareOp == "between" then
-			local colon = (string.find(raw or "", ":", 1, true))
+			local colon, _ = string.find(raw or "", ":", 1, true)
 			if colon == nil then return false end
 			local left = tonumber(string.sub(raw, 1, colon - 1))
 			local right = tonumber(string.sub(raw, colon + 1))
@@ -579,7 +579,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if cursor ~= "" then
 			if query == nil or query.signature ~= signature then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			if continuingPage then
-				local snapshot, indexText = string.match(cursor, "^PAGE:([^:]+):(%d+)$")
+				local snapshotParts = { string.match(cursor, "^PAGE:([^:]+):(%d+)$") }
+				local snapshot, indexText = snapshotParts[1], snapshotParts[2]
 				pageStart = tonumber(indexText) or 0
 				if not query.sorted or snapshot ~= query.snapshotId or pageStart < 1 then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			elseif cursor ~= query.scanCursor then return { ok = false, code = "SNAPSHOT_EXPIRED" } end

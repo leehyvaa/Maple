@@ -131,6 +131,23 @@ class AppearanceAsyncRegression(unittest.TestCase):
             _GameRequestBridgeCharacterLogic.RequestSaveAppearancePreset=function()end
         ''')
 
+    def test_cold_render_does_not_expire_a_preview_before_dispatch(self):
+        self.lua.execute('''
+            ctx.RenderActionLabels=function()support:OnUpdate(20)end
+            support:RequestAppearancePreview(ctx)
+            assert(#previews==1 and state.action==previews[1].action)
+            assert(support.PreviewRequest.requestId==state.action and support.PreviewTimeout==8)
+            reply(state.action,true,{hairRuid='LOOK'})
+            assert(#preloads==1)
+        ''')
+
+    def test_navigation_during_cold_render_cancels_the_unsent_preview(self):
+        self.lua.execute('''
+            ctx.RenderActionLabels=function()support:InvalidatePreview(ctx)end
+            support:RequestAppearancePreview(ctx)
+            assert(#previews==0 and support.PreviewRequest==nil and support.PreviewTimeout==0)
+        ''')
+
     def test_member_reload_also_blocks_free_preset_save(self):
         self.load_preset_methods()
         self.lua.execute('''

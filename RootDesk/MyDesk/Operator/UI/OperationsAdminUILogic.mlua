@@ -392,6 +392,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer index)
+		local ignoredReturnValue = nil
 		local row = self.GridRows[index]
 		if row == nil then return end
 		if self.CurrentTab == "ACCOUNT" then
@@ -400,7 +401,7 @@ script OperationsAdminUILogic extends Logic
 				_OperatorPlayerManagementUILogic:RequestDetail(row.profileCode, _OperatorPlayerManagementUILogic.ActiveSection or "summary", "")
 			end
 			local detail = row.detail or ""
-			if string.sub(row.label or "", 1, 6) == "SERVER" then detail = string.gsub(detail, "\n", " | ") end
+			if string.sub(row.label or "", 1, 6) == "SERVER" then detail, ignoredReturnValue = string.gsub(detail, "\n", " | ") end
 			self.AccountDetail.Text = detail
 			self:RefreshSelection()
 			return
@@ -526,7 +527,8 @@ script OperationsAdminUILogic extends Logic
 				return
 			end
 			if string.sub(value, 1, 8) == "reclaim " then
-				local kind, assetId, quantity, reasonText = string.match(value, "^reclaim (%w+) (%w+) (%d+) (.+)$")
+				local kindParts = { string.match(value, "^reclaim (%w+) (%w+) (%d+) (.+)$") }
+				local kind, assetId, quantity, reasonText = kindParts[1], kindParts[2], kindParts[3], kindParts[4]
 				if kind == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
 				_OperatorPlayerManagementUILogic:RequestPreview(_OperatorPlayerManagementUILogic.SelectedProfile, kind, assetId, quantity, reasonText)
 				return

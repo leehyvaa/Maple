@@ -9,7 +9,7 @@ script PresentationAssetVariantCatalogLogic extends Logic
 		self.Ready = self:EnsureLoaded()
 		if self.Ready then
 			log("DE-ASSET VARIANT_READY entries=" .. tostring(self:Count())
-				.. " platform=" .. (Environment:IsMobilePlatform() and "MOBILE" or "PC"))
+				.. " platform=" .. ((self:IsClient() and _ApplicationService:IsMobilePlatform()) and "MOBILE" or "PC"))
 		else
 			log_error("DE-ASSET VARIANT_INVALID")
 		end
@@ -60,7 +60,7 @@ script PresentationAssetVariantCatalogLogic extends Logic
 			local entry = self.Entries[cursor]
 			if entry == nil then break end
 			if entry.enabled then
-				local ruid = Environment:IsMobilePlatform() and entry.mobileRuid or entry.pcRuid
+				local ruid = (self:IsClient() and _ApplicationService:IsMobilePlatform()) and entry.mobileRuid or entry.pcRuid
 				if self:IsPlainRuid(ruid) then return ruid end
 			end
 			cursor = entry.fallbackKey
@@ -78,7 +78,7 @@ script PresentationAssetVariantCatalogLogic extends Logic
 		local count = 0
 		for _, entry in pairs(self.Entries) do
 			if entry.enabled and entry.preloadGroup == preloadGroup then
-				local ruid = Environment:IsMobilePlatform() and entry.mobileRuid or entry.pcRuid
+				local ruid = _ApplicationService:IsMobilePlatform() and entry.mobileRuid or entry.pcRuid
 				if entry.assetType == "effect" or entry.assetType == "bgm" then
 					_SoundService:LoadSound(ruid)
 				end

@@ -22,7 +22,8 @@ script SupportInquiryArchiveStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ExportId(string key, string worldId, string environment)
 		-- Scope-qualified identity stays unchanged across restarts/builds and cannot collide with manual GUIDs.
-		local profile, submission = string.match(key, "^ticket:([%w_%-]+):([%w%-]+)$")
+		local profileParts = { string.match(key, "^ticket:([%w_%-]+):([%w%-]+)$") }
+		local profile, submission = profileParts[1], profileParts[2]
 		if profile == nil or type(worldId) ~= "string" or #worldId < 1 or #worldId > 128
 			or string.match(worldId, "^[%w_%-]+$") == nil then return "" end
 		local id = "support-auto-v1-" .. environment .. "-" .. worldId .. "-" .. profile .. "-" .. submission
@@ -144,8 +145,10 @@ script SupportInquiryArchiveStorageLogic extends Logic
 			if type(ticket.diagnosticsCompact) ~= "string" or #ticket.diagnosticsCompact > 420000 then return {ok=false} end
 			for line in string.gmatch(ticket.diagnosticsCompact,"[^\n]+") do
 				if #input >= 10000 then return {ok=false} end
-				local base, tail = string.match(line,"^(.-)~(.*)$")
-				local action,status,age,count,span=string.match(base or line,"^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$")
+				local baseParts = { string.match(line,"^(.-)~(.*)$") }
+				local base, tail = baseParts[1], baseParts[2]
+				local actionParts = { string.match(base or line,"^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$") }
+				local action, status, age, count, span = actionParts[1], actionParts[2], actionParts[3], actionParts[4], actionParts[5]
 				if action == nil then return {ok=false} end
 				local row={action=action,status=status,secondsAgo=tonumber(age),count=tonumber(count),spanSeconds=tonumber(span)}
 				if tail ~= nil then

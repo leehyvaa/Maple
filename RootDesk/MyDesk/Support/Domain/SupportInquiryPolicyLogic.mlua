@@ -120,8 +120,10 @@ script SupportInquiryPolicyLogic extends Logic
 		local entries = {}
 		for line in string.gmatch(raw, "[^\n]+") do
 			if #entries >= self:GetPolicy().BUFFER_LIMIT then break end
-			local base,tail=string.match(line,"^(.-)~(.*)$")
-			local action, status, age, count, span = string.match(base or line, "^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$")
+			local baseParts = { string.match(line,"^(.-)~(.*)$") }
+			local base, tail = baseParts[1], baseParts[2]
+			local actionParts = { string.match(base or line, "^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$") }
+			local action, status, age, count, span = actionParts[1], actionParts[2], actionParts[3], actionParts[4], actionParts[5]
 			if action ~= nil then
 				local row={action=action,status=status,secondsAgo=tonumber(age),count=tonumber(count),spanSeconds=tonumber(span)}
 				if tail~=nil then

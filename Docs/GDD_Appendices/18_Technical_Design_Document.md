@@ -2124,6 +2124,8 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 36.4 필수 검증
 
+2026-10-09 후속 Maker 검증에서 이적시장 실제 조회·매물 5개 표시, 입력/중복 요청 차단, 응답 유실 후 재조회와 선택·입력·스크롤 유지를 확인했다. 실제 서버 도메인의 분리 사본으로 입찰 차액·환불·마감·낙찰을 검사했으며 원본 시장 상태는 유지했다. 챔피언십·플레이오프 검증도 같은 실행에서 완료했다. 최종 빌드 Error 0/Warning 0, 최종 재검사 구간 normal Error 0이며 강제 응답 유실 Warning 2건은 예상 결과다. 운영 DB 거래·재접속·다중 계정 경합 검증과 구분하며 상세 근거는 [런타임 검증 기록](../Operations/Runtime_UI_Verification.md)에 보관한다. 아래 2026-10-08의 Maker 미수행 기록은 당시 호스트 검증의 범위다.
+
 2026-10-08 코드 검토에서는 시장 회귀 40개와 `market_request_state_regression.py`의 UI 회귀 12개, `security_hardening_regression.py`의 177개 시나리오·494개 RPC 입력 경계 검사가 통과했다. 실제 mLua 메서드 본문을 호스트 Lua와 저장·네트워크 대역으로 실행한 결과이며 Maker 빌드·화면·운영 DB 검증은 수행하지 않았다. 구형 시장 v1/헤더 생략 형식의 테스트 데이터에서 미수령 권리·대기 방출·영수증·알 수 없는 확장 필드의 저장 후 재로드를 확인했고, 신규 표시 필드가 없는 공개 DTO도 읽는다. 저장 형식·영구 키는 바꾸지 않았다. 전체 정적 보안 검사에는 문의/시연 RPC 경계의 별도 오류가, 전체 로케일 생성 검사에는 기존 정렬·CoreVersion 불일치가 남아 있으므로 전체 출시 검증 통과로 해석하지 않는다.
 
 2026-09-08 통합 당시 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 당시 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않았다. 그 실행은 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래를 증명하지 않는다. 당시 근거는 [통합 검증 기록](../../Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../../Archive/Operations/20260911/Security_Hardening_20260908.md)에 보존한다. 현행 실행 절차와 미결 관리는 [런북](../Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.

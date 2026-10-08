@@ -811,6 +811,7 @@ script SharedBossEncounterDomainLogic extends Logic
 
 	method table ClaimSharedDropItems(table arg1, any arg2, table arg3, boolean arg4)
 		-- Rolls each authored drop entry once across all drop sources and allocates to eligible parties.
+		local ignoredReturnValue = nil
 		if arg1 == nil then return {} end
 		local run, encounter, party, isPlayer, chanceBp
 		local callerIsClaimApi = false
@@ -889,7 +890,7 @@ script SharedBossEncounterDomainLogic extends Logic
 													skillBooksOnly = source.skillBooksOnly == true
 												}
 												if entry.kind == "SKILL_STONE" or entry.itemKind == "SKILL_STONE" then
-													item.skillId = string.gsub(item.templateId or "", "^skill_stone%.", "")
+													item.skillId, ignoredReturnValue = string.gsub(item.templateId or "", "^skill_stone%.", "")
 												end
 												table.insert(encounter.sharedDropItems[partyId], item)
 											end

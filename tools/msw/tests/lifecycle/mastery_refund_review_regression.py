@@ -93,7 +93,7 @@ class MasteryRefundReview(unittest.TestCase):
     def test_choice_reply_owns_id_operation_visit_character_offer_and_screen(self):
         self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest','BeginOwnedRequest','OwnsRequestResult',
             'SubmitSkillMode','SubmitRetirementMode','HandleSkillReject','SelectRetirementCandidate','ResetSession','Close',
-            'DispatchOwnedRequest','RetryOwnedRequest'})
+            'DispatchOwnedRequest','RetryOwnedRequest','HandleRetirementResult'})
         self.handler('_SkillChoiceUILogic','RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua','OnSkillChoiceRequestResult')
         self.lua.execute('''
             local v=_SkillChoiceUILogic
@@ -101,6 +101,7 @@ class MasteryRefundReview(unittest.TestCase):
             v.CharacterId='A' v.OfferId='offer-A' v.SelectedSkillId='skill'
             v.Render=function() renders=(renders or 0)+1 end
             v.GetBridge=function() return {} end v.CloseSkillConfirmPopup=function() end
+            v.HideRetirementTooltip=function() end
             v.ConfigureGrowthLayout=function() end v.AreUnlockedSlotsFull=function() return true end
             _CharacterGrowthPresentationLogic={Clear=function() end}
             _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() navigations=(navigations or 0)+1 end}
@@ -114,8 +115,12 @@ class MasteryRefundReview(unittest.TestCase):
                 RequestRejectSkillChoice=function(_,bridge,c,o,id,action)
                     calls=calls+1 assert(v:OwnsRequestResult('RejectSkillChoice',action)) end}
             function reply(action,id,ok)
+                local payload={masteryRefund={stones=10}}
+                if action=='StartRetirement' then
+                    payload.lifecycle={instructors={['INST_'..v.CharacterId]={sourceCharacterId=v.CharacterId}}}
+                end
                 v:OnSkillChoiceRequestResult({Action=action,PayloadJson={clientActionId=id,ok=ok,code='FAIL',
-                    payloadJson=_HttpService:JSONEncode({masteryRefund={stones=10}})}})
+                    payloadJson=_HttpService:JSONEncode(payload)}})
             end
             v:SubmitSkillMode('slot1') local first=v.PendingRequestId
             v:SubmitSkillMode('slot1') v:HandleSkillReject() assert(calls==1)

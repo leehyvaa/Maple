@@ -13,6 +13,7 @@ script LiveOpsTransportStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Configuration()
 		-- Keep successful bytes internally, but never expose stale enabled configuration after failure.
+		local ignoredReturnValue = nil
 		if self._T.configBusy then return { status = "UNAVAILABLE" } end
 		if (self._T.nextConfig or 0) > _UtilLogic.ElapsedSeconds then
 			if self._T.configStatus == "VALID" then return self._T.config end
@@ -39,7 +40,7 @@ script LiveOpsTransportStorageLogic extends Logic
 					and (Environment:IsPublishedPlay() or candidate.allowMaker == true)
 					and type(candidate.url) == "string" and string.match(candidate.url, "^https://[%w%.%-]+[:%d]*/?$") ~= nil
 					and type(candidate.token) == "string" and #candidate.token >= 32 then
-					status = "VALID" data = candidate data.url = string.gsub(data.url, "/$", "")
+					status = "VALID" data = candidate data.url, ignoredReturnValue = string.gsub(data.url, "/$", "")
 				end
 			end
 		end

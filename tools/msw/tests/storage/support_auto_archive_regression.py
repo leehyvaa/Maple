@@ -438,7 +438,7 @@ class AutomaticArchiveTests(unittest.TestCase):
         self.assertEqual(len(body['serverResponses']['rows']), 128)
         self.assertEqual(body['clientTimeline'][499]['elapsedMs'], 7200000)
         self.assertEqual(body['serverResponses']['rows'][127]['requestId'], 'server-128')
-        self.assertEqual(len(doc['exportId']), 247)
+        self.assertEqual(doc['exportId'], 'support-auto-v1-PUBLISHED-' + 'w' * 128 + '-' + 'p' * 64 + '-' + 's' * 28)
         self.assertEqual(len(doc['ticketId']), 100)
         self.assertLessEqual(len(doc['exportId']), 256)
         with tempfile.TemporaryDirectory() as directory:

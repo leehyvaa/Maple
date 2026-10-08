@@ -663,6 +663,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 	method table AppendAuthoredMonsterDropsForBattle(table items, table run, table party, integer retainedBp, integer basisPoints, string battleKey)
 		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
 		-- Queries return candidate shared claims; only successful cargo storage may publish them.
+		local ignoredReturnValue = nil
 		local sharedClaims = {}
 		local snapshots = party.snapshots or {}
 		-- A hidden boss is the same monster in every grade of its theme, so the dungeon grade is what
@@ -737,7 +738,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 					local item = { templateId = entry.itemTemplateId, kind = entry.itemKind, quantity = quantity,
 						monsterId = source.monsterId, dropContext = context, dropKey = salt }
 					if battleKey ~= "" then item.presentationSourceIndex = source.sourceIndex end
-					if entry.itemKind == "SKILL_STONE" then item.skillId = string.gsub(entry.itemTemplateId or "", "^skill_stone%.", "") end
+					if entry.itemKind == "SKILL_STONE" then item.skillId, ignoredReturnValue = string.gsub(entry.itemTemplateId or "", "^skill_stone%.", "") end
 					table.insert(items, item)
 				end
 				end

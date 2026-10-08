@@ -506,6 +506,7 @@ script PartyStatusHudPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildStatusTooltip(string statusId, table dto)
 		-- Read current projected values on hover; catalog copy never holds another slot's tick/value.
+		local ignoredReturnValue = nil
 		local catalog=dto or _PartyStatusHudPresentationCatalogLogic:ResolveStatusPresentation(statusId,nil)
 		local titleKey=catalog~=nil and (catalog.titleLocaleKey or "") or ""
 		local bodyKey=catalog~=nil and (catalog.descriptionLocaleKey or "") or ""
@@ -514,7 +515,7 @@ script PartyStatusHudPresenterLogic extends Logic
 		if dto~=nil then
 			if type(dto.magnitudeBp)=="number" and dto.magnitudeBp~=0 then
 				local value=string.format("%.2f",dto.magnitudeBp/100)
-				value=string.gsub(value,"0+$",""); value=string.gsub(value,"%.$","")
+				value, ignoredReturnValue=string.gsub(value,"0+$",""); value, ignoredReturnValue=string.gsub(value,"%.$","")
 				local line=_PresentationCopyCatalogLogic:Text("status.hud.value_percent")
 				body=body.."\n".._PresentationCopyCatalogLogic:FormatText(line,{value})
 			elseif type(dto.amount)=="number" and dto.amount~=0 then

@@ -1,5 +1,28 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 챔피언십·원정대리그 플레이오프·이적시장 — 세션 최종 Maker 검증 (2026-10-09)
+
+2026-10-08 코드 검토 수정분을 map01(`bdadf19a-cc27-4a45-99c6-7a439c858a1b`)에서 Refresh 후 Play로 검증했다. `STARTUP_CONTENT_OK datasets=203`과 실제 `Navigate`의 전환 완료·화면 소유권을 확인했다. 최종 빌드 Error 0 / Warning 0이며, 02:40:08~02:42:43 재검사 구간의 normal Error 0이다. Warning 2건은 이적시장 응답 유실을 주입해 발생시킨 `REQUEST_TIMEOUT recovery=read-only`다. 시작 단계의 기존 `STARTUP_SMOKE_WARN`은 별도 성능 지표이며 FPS 검증으로 해석하지 않는다.
+
+- 챔피언십: 실제 `GetSeason` RPC와 경계 시점 재조회 완료를 확인했다. 현재 네이티브 버튼에 분리된 표시 DTO를 적용해 대기 중 재참가·제출 완료 후 재제출·응답 대기 중 중복 요청을 차단했다. 저장된 등록 명단의 예비 대원 VC4와 부상 대원 VC1의 교체가 확인됐고, 관찰 타이머·원래 표시 상태를 복구했다. `SESSION_CHAMPIONS_UI_PASS`, `SESSION_CHAMPIONS_BOUNDARY_PASS`, `SESSION_CHAMPIONS_READBACK_PASS`가 근거다.
+- 이적시장: 실제 조회 RPC가 매물 5개를 반환했다. 비정상 숫자·상한 초과 입력, 재선택으로 처리 중 입찰을 다시 여는 경로를 차단했다. 가짜 대기 요청의 응답 유실 후 실제 조회로 복구하고 매물 ID·입력값·상세 스크롤을 유지했다. 자기 매물·상한 도달 차단과 번역된 정책 문구도 확인했다. `SESSION_MARKET_CONTROLS_PASS`, `SESSION_MARKET_RECOVERY_PASS`가 근거다.
+- 서버 분리 사본: 실제 시장 도메인으로 자기 매물 거절·동일 입찰자 차액·상위 입찰 환불·마감 거절·낙찰 권리를 확인하고 원본 Maker 시장 상태 불변을 검사했다. 플레이오프 구형 정산의 저장 승점 6은 보존하면서 공개 승점은 0으로 투영했고, 구형 문자열 커서·잘못된 커서·완료 전이를 확인했다. 챔피언십 공개 DTO의 서버 시각과 동결 명단 9명도 확인했다. `SESSION_SERVER_PASS ... storageWrites=0`의 범위다.
+- 플레이오프 화면: `OPEN_LEAGUE_MATCH_SETTLEMENT`로 진입해 두 행과 요약의 정규 승점을 숨기고 정규리그 분기에서는 다시 표시함을 확인했다. `OPEN_LEAGUE_STANDINGS_TRANSITION` 이후 점수 100·50, 진행 1/2, 순위 이동 애니메이션 DONE, 다음 버튼 활성화를 확인했다. 표시용 정산 사본이며 실제 정산 ACK나 승급 보상을 실행하지 않았다.
+
+초기 검증 스크립트의 네이티브 스크롤 설정 직후 비교와 `FinalizeListing` 인자 오류를 보정했다. 합성 챔피언십 DTO를 검사하는 동안 자동 조회가 이를 덮어쓰는 간섭은 관찰 타이머를 잠시 멈추고 원복해 분리했다. 초기 실패는 원본 로그에 남겼고, 보정된 검사들을 다시 실행한 위 최종 구간과 구분한다. 게임 런타임 코드는 추가 수정하지 않았다. 임시 표시·요청 상태를 정리하고 `SESSION_FINAL_COMPLETE home=true`와 홈 전환 완료 후 Stop했다.
+
+원본 로그·실행 스크립트: 시스템 임시 폴더 `C:/Users/k05n1/AppData/Local/Temp/de-session-final-lVUvAG/`의 `final-normal.json`, `final-build.json`, `boot-normal.json`, `pre-clean-normal.json`, `initial-normal.json` 및 Lua 파일. 운영 DB 초기화·계정 재화/대원 변경·실제 경기 제출 명령은 실행하지 않았다. 출시 환경 다중 계정 경합, 실제 저장 후 재접속, 모바일 체감 성능은 이번 Maker 검증에 포함하지 않는다.
+
+## 빌드 경고 102건 정리 — 직접 검증 완료 (2026-10-09)
+
+44개 런타임 파일의 LWA-1111 74건, LWA-1122 17건, LWA-1110 10건, LWA-1106 1건을 수정했다. 문자열 치환·검색·`next`·저장 트랜잭션의 추가 반환값을 명시적으로 받고, 다중 캡처와 옵션 풀의 두 반환값은 순서대로 보관한 뒤 꺼낸다. `void` 콜백의 불필요한 `return`을 제거하고, 플랫폼 판별을 `ApplicationService`로 교체하며 서버의 공용 에셋 조회는 `IsClient()`로 보호했다. 창고 탭 글꼴은 `FontStyleType.Bold`를 사용한다. 저장 스키마·키·ID·오류 코드 판정·트랜잭션 호출 인자는 변경하지 않았다.
+
+Maker Refresh 후 새 빌드 로그(01:14:13)와 Play 중 재확인에서 **Error 0 / Warning 0**이었다. 같은 Play에서 `WARN102_SERVER_PASS checks=55 options=37 dbWrites=0`, `WARN102_CLIENT_CATALOG_PASS skillSounds=717 variants=238 platform=PC`, `WARN102_WAREHOUSE_PASS boldTabs=6 transitions=2`, `WARN102_MANAGEMENT_PASS visibleCards=12 members=12`를 확인했다. 화면은 `Navigate`로 진입하고 전환 완료·소유권을 확인한 뒤 검사했다. 홈 복귀 완료 후 Stop, map01/EDIT 및 normal Error 0을 확인했다. 모바일 분기는 호스트 대역 검사이며 실제 모바일 기기 검증은 아니다.
+
+호스트 선택 검사 최초 실행은 231건과 subtest 36건이 통과했고 4건이 실패했다. 수정 전 44개 소스를 메모리에서 읽도록 바꿔 같은 4건의 동일 실패를 재현했다. 기존 테스트의 아카이브 ID 길이 기대값을 정확한 전체 ID 비교로 고치고, 운영 목록의 요약 저장소 대역과 은퇴 결과 처리 의존성·완료 스냅샷을 현재 계약에 맞췄다. 실패 4건을 포함한 관련 33건과 subtest 8건이 재검사에서 통과했다. 신규 `build_warning_behavior_regression.py`는 문자열 escape·구형 리그 편성·플랫폼 분기·17개 void 콜백 전달을 검증한다. 운영 DB 초기화나 검증용 쓰기는 하지 않았다.
+
+기존 Maker 전용 `STARTUP_SMOKE_WARN`은 별도 성능 항목으로 남는다. 이번 실행은 `samples=2 replayChecks=0 ok=true worstRunMs=6150.0`이며 빌드 경고에 포함되지 않는다. 원본 Maker 로그·수정 전 소스·차이는 시스템 임시 폴더 `C:/Users/k05n1/AppData/Local/Temp/de-build-warnings-oAAGFW/`에 보관했다.
+
 ## 창고·정비 카드 숨김과 순차 공개 — 담당 세션 직접 검증 완료 (2026-10-09)
 
 사용자의 추가 요청에 따라 카드 표시 담당 세션이 Maker에서 직접 재검증했다. 범위는 창고 분류 전환의 즉시 숨김·아이콘 교체·순차 공개와 정비 대원 카드의 이름·초상화 준비·순차 공개다. 다른 세션의 정렬 계산 최적화나 은퇴·교관 업무 흐름의 완료 판정으로 확대하지 않는다. 게임 런타임 소스는 추가 수정하지 않았다.
@@ -850,3 +873,18 @@ MINIGAME_TEST_RUN의 Navigate 전환 완료 뒤 기존 StartGatheringPresentatio
 ?? ??? ui_structure_review.test.cjs? ?? ? ?? ?? 1?? ?? 7?/?? 8?? ????. ?? ?? ? ???? ?? 8??? WarehouseBrowse/Filter/GridView? ???? ?? ?? ?? ???? ??? ?? ??? ???. ? ?? ?? ??? ?? ?? ??? ???? ???. ?? ????? ??? ??? ?? ?? maintenance-gallery-fix-E9mN0i? ????.
 
 ??? ??? Maker ??? ???? ??? ???? ???. ?? ??? Navigate(OPEN_MANAGEMENT) ?? ?? ? ?? ??????? ??? ???? ????, MAINT_GALLERY_PAGE_READY? MAINT_GALLERY_REVEAL ?? ? ?? MotionContent/??? ??? ?? ????. ?? ??? ???? ?? ???? ???? ???.
+
+
+## 외형·프리셋 및 자동탐험 세션 Maker 검증 (2026-10-09)
+
+그룹 D3vBO / world ce68c2b7c6484eaa9b7651ffbf40fccb / map01(bdadf19a-cc27-4a45-99c6-7a439c858a1b)을 확인하고 Refresh → build → Play로 검증했다. 마지막 build Error 0·Warning 0. 전체 릴리스 감사의 별도 구조·데이터 실패를 해소했다는 의미는 아니다.
+
+추가 수정 2건: CharacterAppearanceSelectionSupportLogic.RequestAppearancePreview는 cold 카탈로그/화면 갱신이 끝난 후 실제 요청 전송 직전에 제한 시간을 시작한다. 갱신 중 방문/선택이 취소됐으면 요청을 보내지 않는다. ManualExplorationEncounterScenePresenterLogic.SupportTickSquadApproach는 루트 Enable뿐 아니라 MANUAL_DUNGEON 화면 소유권을 검사하여 도움말 뒤에 남은 지도에서도 접근 시간을 멈춘다. 관련 호스트 회귀 55건(외형 비동기 43, 자동 표시·중단 복구 12) 통과.
+
+외형은 Navigate(OPEN_MANAGEMENT → OPEN_APPEARANCE)의 완료 후 실제 후보 카드·현재/변경 후·프리셋·확인창 버튼 이벤트를 사용했다. 02:59:54 PRESET_SAVE slot=3 code=OK와 PRESET_RESULT ok=true, 03:00:14 PRESET_LOAD slot=3 tokenSpent=0을 확인했다. Maker 테스트 계정의 비어 있던 3번 슬롯에 미리보기를 저장했으며 기존 슬롯을 덮어쓰지 않았다. Play 종료/재시작 후 03:15:02 PRESET_RELOAD_NATIVE_PASS revision=1로 유지됨을 확인했다. 유료 변경은 구매 확인창 표시와 취소까지만 검증했으며 결제·변경권 차감은 실행하지 않았다. 수정 후 실제 카드 클릭은 03:16:06 REQUEST/RESOLVED → 03:16:07 APPLIED → 03:16:09 PREVIEW_FINAL_READY value=true로 완료했다.
+
+자동탐험은 계정 진행에 등록하지 않은 서버 메모리 Run에서 실제 Advance 94단계와 기록/발자국 fixture 19건을 실행했다. 특정 이벤트 검증은 이 분리된 Run의 노드를 지정하여 실제 이벤트 resolver와 전투 엔진을 호출한 시나리오이며, 계정의 자연 진행 전체를 완주했다는 의미는 아니다. 서버 Response로 생성한 공개 DTO를 Navigate(RESUME_MANUAL)로 진입한 공용 지도에 전달하고, 테스트 컨텍스트의 transport만 차단했다. 03:09:51 EVENT hp=100 selected=✓ 추적 → 03:09:53 EVENT hp=90 shown=true → START_MANUAL_REPLAY의 BASE/NODE 전환 → 03:10:10 RESUME_MANUAL 완료와 hp=30을 확인했다. 해당 전투의 공용 재생·지도 복귀가 실행됐다. 분리된 Run의 진행은 DB write 0이며 운영 계정·DB를 변조하거나 초기화하지 않았다.
+
+수정 후 03:16:59 APPROACH_HELP_PAUSE_PASS rootEnabled=true elapsed=0.172, 03:17:02 APPROACH_HELP_RESUME_PASS choicesVisible=true manualInput=false를 확인했다. 화면 소유권 전환 완료 뒤의 관찰이며 스크린샷 판독이 아니다. 전리품 진입 timeout을 클라이언트 보류 상태에 주입해 03:17:37 REWARD_TIMEOUT_NATIVE_PASS owner=MANUAL_DUNGEON exit=true stepPaused=true를 확인했다. 실제 네트워크 장애를 발생시켰다는 의미는 아니다.
+
+첫 검증에서 잘못된 실행 컨텍스트·고정 던전 입력 누락·빈 대원 ID를 사용한 probe assertion 실패가 있었고, 입력을 수정하여 다시 확인했다. 전체 실행 오류 0으로 보고하지 않는다. 마지막 정상 대상 진입인 03:15:53 이후 검증·정리 구간 normal Error 0이다. 03:18:18 클라이언트 컨텍스트/타이머/화면 상태와 서버 fixture를 해제하고 HOME 복귀 후 Stop했다. Maker 편집 모드로 종료했다. 저장 호출·키·주기 변경은 없으며 운영 크레딧 실측은 이번 범위가 아니다.

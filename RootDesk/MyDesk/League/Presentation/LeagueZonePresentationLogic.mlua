@@ -36,12 +36,12 @@ script LeagueZonePresentationLogic extends Logic
 		local parts = {}
 		local direct = zones.promoteDirectRank or 0
 		if direct > 0 then
-			local text = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.zone_promote"), "{n}", tostring(direct)))
+			local text, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.zone_promote"), "{n}", tostring(direct))
 			table.insert(parts, "<color=" .. promoteHex .. ">" .. text .. "</color>")
 		end
 		local relegateFrom = zones.relegateFromRank or 0
 		if zones.hasRelegation == true and relegateFrom > 0 then
-			local text = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.zone_relegate"), "{n}", tostring(relegateFrom)))
+			local text, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.zone_relegate"), "{n}", tostring(relegateFrom))
 			table.insert(parts, "<color=" .. relegateHex .. ">" .. text .. "</color>")
 		end
 		return table.concat(parts, "      ")
@@ -81,9 +81,10 @@ script LeagueZonePresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatCopy(string key, table values)
 		-- Fills {tier}/{rank} style slots of one copy key.
+		local ignoredReturnValue = nil
 		local text = _PresentationCopyCatalogLogic:Text(key)
 		for name, value in pairs(values or {}) do
-			text = (string.gsub(text, "{" .. name .. "}", (string.gsub(tostring(value), "%%", "%%%%"))))
+			text, ignoredReturnValue = string.gsub(text, "{" .. name .. "}", (string.gsub(tostring(value), "%%", "%%%%")))
 		end
 		return text
 	end

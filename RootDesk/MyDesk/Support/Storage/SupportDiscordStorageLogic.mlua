@@ -160,14 +160,15 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Deliver(table cfg, string payload)
 		-- Native HTTP exposes the response body, not reliable status/headers; never log exceptions.
+		local ignoredReturnValue = nil
 		local ok,response=pcall(function()
 			return _HttpService:PostAndWait(cfg.webhook.."?wait=true",payload,HttpContentType.ApplicationJson)
 		end)
 		if not ok or type(response)~="string" then return {ok=false} end
 		-- Maker JSONDecode rejects Discord's ISO timestamp as UnknownToken(timestamp/Date).
 		-- Those transport timestamps are unused; replace their values before native decoding.
-		response=string.gsub(response,'("timestamp"%s*:%s*)"[^"]*"','%1null')
-		response=string.gsub(response,'("edited_timestamp"%s*:%s*)"[^"]*"','%1null')
+		response, ignoredReturnValue=string.gsub(response,'("timestamp"%s*:%s*)"[^"]*"','%1null')
+		response, ignoredReturnValue=string.gsub(response,'("edited_timestamp"%s*:%s*)"[^"]*"','%1null')
 		local parsed,data=pcall(function() return _HttpService:JSONDecode(response) end)
 		if not parsed or type(data)~="table" then return {ok=false} end
 		if type(data.id)=="string" and string.match(data.id,"^%d+$") then return {ok=true,messageId=data.id} end
