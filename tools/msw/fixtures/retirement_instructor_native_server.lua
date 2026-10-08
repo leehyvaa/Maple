@@ -35,3 +35,41 @@ assert(character.instructorId == "" and state.instructors.VRF_OLD.assignedCharac
 assert(state.instructors.VRF_OLD.legacyNote == "preserve")
 assert(component.PayloadJson == originalPayload, "live roster must remain untouched")
 log("[VRF] RETIREMENT_INSTRUCTOR_SERVER legacyAssign=true tendency=true duplicate=true unassign=true livePayloadUnchanged=true storageWrites=0")
+local before = component.PayloadJson
+local detached = _FacilityLogic:CreateState()
+local roster = {}
+local retiring = _HttpService:JSONDecode(_HttpService:JSONEncode(source))
+retiring.characterId = "VRF_RETIRING"
+retiring.retired = false
+retiring.runLockId = ""
+retiring.instructorId = ""
+retiring.promotion = 0
+retiring.level = _CharacterLifecycleCatalogLogic:GetLevelCap(0)
+retiring.pendingLevelUps = { count = 0 }
+retiring.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+roster[retiring.characterId] = retiring
+for i = 1, _FacilityJobDomainLogic:GetMinimumActiveRoster() do
+    local survivor = _HttpService:JSONDecode(_HttpService:JSONEncode(retiring))
+    survivor.characterId = "VRF_SURVIVOR_" .. tostring(i)
+    roster[survivor.characterId] = survivor
+end
+local candidate = nil
+for _, item in ipairs(_SkillInheritancePolicyLogic:BuildCandidates(retiring)) do
+    if item.allowed then candidate = item; break end
+end
+assert(candidate ~= nil, "no valid inherited skill")
+local started = _FacilityJobDomainLogic:StartJob(detached, roster, "RETIRE", retiring.characterId, 1000000, "vrf-start")
+assert(started.ok, tostring(started.code))
+started.job.legacySkillId = candidate.skillId
+started.job.legacySkillLevel = candidate.legacyLevel
+started.job.retirementRewardKind = "INSTRUCTOR"
+local claimed = _FacilityJobDomainLogic:ClaimJob(detached, roster, started.job.jobId, 1000000, "vrf-claim")
+assert(claimed.ok, tostring(claimed.code))
+local teacher = detached.instructors["INST_VRF_RETIRING"]
+assert(teacher ~= nil and teacher.inheritedSkillId == candidate.skillId)
+assert(roster.VRF_RETIRING == nil and detached.retirementRewardTotals.instructorClaims == 1)
+local points = detached.retirementContributions.totalPoints
+local duplicate = _FacilityJobDomainLogic:ClaimJob(detached, roster, started.job.jobId, 1000000, "vrf-other-claim")
+assert(duplicate.ok and duplicate.duplicate and detached.retirementContributions.totalPoints == points)
+assert(component.PayloadJson == before)
+log("[VRF] RETIREMENT_DETACHED_START_CLAIM ready=true instructor=true rosterRemoved=true duplicateNoReward=true livePayloadUnchanged=true storageWrites=0")

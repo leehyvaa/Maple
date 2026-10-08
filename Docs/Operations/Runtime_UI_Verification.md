@@ -16,13 +16,17 @@
 
 새 셀을 순번 배정 전에 활성화시키는 호스트 회귀 `maintenance_gallery_reveal_regression.py::test_native_new_cells_enabled_before_binding_remain_covered`를 추가해 목록 가림 유지→Stage 비활성화→1번부터 공개를 확인했다(1건 통과). UI 구현 문서에도 이 네이티브 초기화 경계를 반영했다. 유저 데이터·DB 스키마 변경이나 재화·대원·장비 변경 명령은 없다.
 
-## 은퇴·교관 연결 — 서버 호환성 확인, 화면 재검증 대기 (2026-10-08)
+## 은퇴·교관 연결 — Maker 분리 사본 검증 완료 (2026-10-09)
 
-은퇴 시작 응답→같은 작업 수령→생성된 교관을 선택한 정비 복귀, 배정·해제의 응답 전 중복 방지/실패 시 선택 창 유지, 성향 후보 확정 경로를 보완했다. 기능 점검 차단은 유지한다. 실제 반영 소스의 사용자 흐름 회귀 17건과 구형 교관 저장·재로드/실패 복원 회귀 15건이 통과했다.
+은퇴 시작→같은 작업 수령→생성된 교관을 선택한 정비 복귀, 배정·해제의 응답 전 중복 방지/실패 시 선택 창 유지, 성향 후보 표시를 이 세션에서 직접 검증했다. 구형 미배정 교관 읽기 수정은 `16b62fb5`, 프론트 수정은 이후 통합 커밋에 포함되어 있으며 다른 세션의 조회 최적화와 MotionContent 저장 순서를 보존했다. 은퇴 기능 점검 차단은 유지한다.
 
-Maker Refresh 후 build Error 0·기존 Warning 102, `STARTUP_CONTENT_OK`를 확인했다. 17:10:57 `TRANSITION_DONE action=OPEN_MANAGEMENT layer=MODAL screen=MANAGEMENT`와 17:10:58 `DATA_READY tab=CHARACTER` 이후 `MaintenanceDetailLayoutLogic.RenderCard`의 `band` nil 오류 12건이 발생하여 화면 검증을 중단했다. 담당 최적화 세션에 전달하고 Stop/EDIT로 반환했다. 이 실행으로 교관 프론트 검증 통과를 주장하지 않는다.
+최종 Maker 실행은 01:50:22 `STARTUP_CONTENT_OK` 이후 등록 Navigate 경로의 전환 완료·데이터 준비를 확인하고 진행했다. 01:52:18 `RETIREMENT_INSTRUCTOR_SERVER`로 구형 누락 필드의 배정·성향 확정·중복·해제를, 01:52:21 `RETIREMENT_DETACHED_START_CLAIM`으로 실제 도메인의 은퇴 시작·수령·교관 생성·중복 재지급 방지를 확인했다. 로스터에서 복사한 분리 사본이며 원본 PayloadJson 불변을 검사했다.
 
-별도로 17:11:33 `RETIREMENT_INSTRUCTOR_SERVER legacyAssign=true tendency=true duplicate=true unassign=true livePayloadUnchanged=true storageWrites=0`을 확인했다. 실제 로스터에서 복사한 분리 사본으로 기존 누락 필드의 배정·성향·중복·해제를 검사했으며 계정 명령/저장 호출은 사용하지 않았다. 해당 서버 수정과 회귀·문서만 `16b62fb5`로 커밋했다. 프론트 변경은 카드 오류 해소 뒤 Navigate 경로의 재진입·교관 버튼/성향·은퇴 재확인 검사를 완료해야 한다. 네이티브 실제 저장·재접속과 은퇴 출시 차단 해제는 미확인이다.
+01:53:47 `RETIREMENT_INSTRUCTOR_CLIENT`는 교관 카드 1장·초상화·성향 후보 전환과 실제 배정 버튼의 대기/재확인을 확인했다. 캐릭터 필터 3종과 교관 전체1/미배정1/배정중0에서 빈 목록 배경의 alpha=0을 확인했다. 01:56:25 `RETIREMENT_RESUME_FAILURE_PASS`는 보존된 작업/스킬, 같은 요청의 재확인, 합성 SAVE_FAILED 응답 뒤 화면 유지 및 취소→정비 복귀를 확인했다. 02:00:00 교관 생성 완료 응답의 이벤트 전달 뒤 `OPEN_MANAGEMENT` 전환과 INSTRUCTOR 데이터 준비를 확인했고, 02:01:28 `RETIREMENT_RETURN_FOCUS_PASS`는 새 스냅샷의 교관 자동 선택을 확인했다. 02:03:53 `RETIREMENT_PICKER_PASS`는 MEMBER_DETAIL의 실제 교관 버튼으로 연 선택 창에서 배정·해제 대기 상태 및 확인된 성공 응답 후에만 닫히는 처리를 확인했다. 화면 검사에는 분리된 표시 DTO와 합성 응답을 사용했고 mutation RPC를 보내지 않았다.
+
+회귀 본문 72건(사용자 흐름17·요청 소유권12·은퇴 저장/재시도15·창고28)을 직접 실행해 통과했다. 정식 실행기의 전역 선행 검사는 다른 작업의 미분류 `build_warning_behavior_regression.py` 때문에 차단되어 실행기 전체 통과로 보고하지 않는다. 초기 native fixture의 1초 타임아웃과 성향 선택값 복원 누락을 보완한 뒤 위 최종 실행을 새로 수행했다. 최종 build Error0/Warning0, normal Error0이며 기존 시작 smoke 시간 경고1(`worstRunMs=5509`)은 FPS 측정이 아니다. 임시 선택·스냅샷·요청을 복원하고 HOME 복귀 후 Stop/EDIT를 확인했다.
+
+재사용 검사는 `tools/msw/fixtures/retirement_instructor_native_server.lua`, `retirement_instructor_native_client.lua`, 단계별 `retirement_navigation_native_client.lua`에 있다. 원본 로그는 시스템 임시 폴더 `de-retirement-final-xRI2lv`의 `final-normal.json`/`final-build.json`에 보관했다. 실제 계정의 은퇴·배정 저장·재접속 및 출시 차단 해제는 수행하지 않았다. 저장 호환성·실패 복원은 구형 형식의 사본과 호스트 저장 포트로 검증한 범위다.
 
 ## 교관 조회 최적화·정비 카드 저장 순서 — 최종 검증 (2026-10-08)
 
@@ -56,9 +60,11 @@ Maker 15:57:08 `OPEN_WAREHOUSE`의 `MODAL/MANAGEMENT` 완료, 15:57:10 카드 13
 
 일반 전환의 초기 레이아웃을 2회에서 1회로 줄이는 후보는 제외했다. 시험 재진입에서 탭 2개는 같았으나 CloseButton의 월드 좌표가 달랐고 원인을 확정하지 못했다. `UITransitionLogic`은 작업 시작 원문과 동일하게 복원했으며 최종 Maker의 `SAFE_OPT2_LAYOUT_RESTORED passes=2`로 기존 호출 횟수를 확인했다. 재검토에는 동일 뷰포트·입력 조건의 원본 대비 좌표·연출 검증이 필요하다. 후보 시험 중 15:34:13 운영 진단 HTTP의 `SUPPORT_IDENTITY` 오류도 별도 기록하며, 최종 UI 검사 성공 근거로 사용하지 않는다.
 
-## 창고 첫 페이지 스크롤 복구 — Maker 재검증 대기 (2026-10-08)
+## 창고 첫 페이지 스크롤 복구 — Maker 검증 완료 (2026-10-09)
 
-15:28:20 격리된 클라이언트 표시 DTO 160개에서 `alpha=0 scroll=false position=0 first=91 last=160`을 확인했다. 네이티브 셀은 뒤 페이지로 이동했지만 정규화 위치는 0이므로 위치값으로만 복구를 판단하면 멈춘다. 현재 작업본은 실제 첫 셀 인덱스가 1보다 클 때 `SetScrollPositionByItemIndex(0)`을 요청하도록 보완했다. 동일한 위치값/셀 불일치를 재현한 회귀는 수정 전 실패했고, 수정 후 창고 25건·화면 진입 23건이 통과했다. 보완 후 Maker 검사는 다른 세션의 화면 이동·Play 종료와 겹쳐 완료하지 못했으므로 이 변경은 커밋 대상에서 제외했다. Maker 단독 사용이 가능해지면 장비·소모품 각각 160개에서 첫 페이지 복구·공개 후 스크롤·빈 목록·원래 DTO 복원을 다시 확인한다. 계정·DB에 검사 데이터를 쓰지 않았다.
+초기 2026-10-08 검사에서 분리된 표시 DTO 160개가 `alpha=0 scroll=false position=0 first=91 last=160`으로 멈췄다. 네이티브 셀은 뒤 페이지로 이동했지만 정규화 위치는 0이므로 위치값만으로 복구를 판단하면 안 된다. 실제 첫 셀 인덱스가 1보다 클 때 `SetScrollPositionByItemIndex(0)`을 요청하고, 숨긴 동안 스크롤 잠금을 레이아웃 계산이 덮어쓰지 않게 보완했다. 당시 회귀는 수정 전 실패, 수정 후 창고25·화면 진입23건 통과였으며 최종 소스는 이후 통합 커밋에 포함됐다.
+
+이 세션의 최종 Maker 검사에서 장비·소모품 각각 160개 표시 DTO의 첫 바인딩91을 재현하고 1번 셀 복구·alpha1·UseScroll=true를 확인했다(02:06:05/02:07:06 `REVIEW_SCROLL_RECOVERED`). 이후 정상 스크롤로 다시91번에 도달했고, 빈 목록도 공개·스크롤 가능 상태를 유지했다. 장비13개·소모품4개의 원래 DTO 복원 후 02:08:16 `REVIEW_SCROLL_FIX_PASS lists=2 recovery=true normalScroll=true empty=true restored=true`를 확인했다. 현행 창고 회귀28건도 통과했다. 재사용 검사는 `tools/msw/fixtures/maintenance_scroll_recovery_native_client.lua`이며 계정 인벤토리 변경이나 저장 명령을 사용하지 않는다.
 
 ## 화면 전환 중복 작업 축소 (2026-10-08)
 

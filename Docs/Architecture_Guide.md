@@ -1233,7 +1233,7 @@ bootstrap 예외 진단(2026-10-08): `PlayerDBManagerComponent.LogBootstrapExcep
 
 `FacilityTrainingPolicyLogic.AssignInstructor`는 구형 미배정 교관의 누락된 `assignedCharacterId`를 빈 배정으로 읽는다. 저장 키·버전·보유 교관·작업·영수증을 이관하거나 초기화하지 않는다.
 
-구형 교관 배정 검증(2026-10-08): 호스트 회귀 15건에서 누락 필드가 있는 사본의 배정→저장→재로드·중복 요청·해제와 저장 실패 복원 후 재시도를 확인했다. Maker build Error 0·기존 Warning 102, 17:11:33 `RETIREMENT_INSTRUCTOR_SERVER`는 실제 로스터에서 복사한 분리 데이터의 배정·성향 확정·중복·해제 및 실제 로스터 불변을 확인했다. 이 fixture는 저장을 호출하지 않는다. 네이티브 실제 저장·재접속이나 은퇴 전체 UI 완료를 검증한 결과는 아니며 은퇴 기능 점검 차단을 유지한다.
+교관·은퇴 연결 검증(2026-10-09): 관련 회귀 본문 72건이 통과했다. 구형 누락 필드의 배정→저장→재로드·중복 요청·해제와 저장 실패 복원 후 재시도는 호스트 사본으로 확인했다. Maker의 실제 도메인 사본에서는 은퇴 시작·수령·교관 생성·중복 재지급 방지 및 교관 배정·성향·해제를 확인했다. Native UI는 등록 Navigate와 분리된 표시 DTO/합성 응답으로 보존 작업 재확인·실패 시 유지·교관 탭 복귀/자동 선택·배정 선택 창의 성공 후 닫기·성향 후보 표시를 검증했다. 최종 build Error0/Warning0, normal Error0이며 실제 계정 저장·재접속 왕복은 수행하지 않았다. 은퇴 기능 점검 차단을 유지한다. 세부 근거와 재사용 fixture는 [런타임 UI 검증](Operations/Runtime_UI_Verification.md)의 은퇴·교관 절을 따른다.
 
 `SkillChoiceUILogic`은 은퇴 시작 응답의 작업 ID로 수령을 이어가고 교관 생성이 확인된 경우에만 새 교관을 선택한 정비 목록으로 복귀한다. `ExpeditionMaintenanceLifecycleSupportLogic`은 배정·해제·성향 요청의 ID와 대상을 고정하며, `MaintenanceInstructorLayoutLogic`이 실제 갤러리/선택 창 버튼의 대기·재확인 상태와 성향 후보를 표시한다. 성향 결과는 `CHARACTER_META_RESULT`의 payload `requestId`로 소유권을 확인한 뒤 기존 `RequestLoadCached(..., true)`로 갱신한다.
 
