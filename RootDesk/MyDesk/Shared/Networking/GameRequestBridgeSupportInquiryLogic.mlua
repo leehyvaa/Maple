@@ -6,11 +6,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson,requestId}) then return end
 		local userId=senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s,userId,"RequestSubmitSupportInquiry",function()
-			_GameRequestBridgeSupportLogic:DispatchJsonRead(s,"SupportInquirySUBMIT",userId,requestId,function()
-				return self:Process(s,"SUBMIT",payloadJson,requestId)
-			end)
-		end)
+		_GameRequestBridgeSupportLogic:RunSupportRequest(s,userId,"SUBMIT",payloadJson,requestId)
 	end
 
 	@ExecSpace("Server")
@@ -19,11 +15,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({cursor,requestId}) then return end
 		local userId=senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s,userId,"RequestListSupportInquiries",function()
-			_GameRequestBridgeSupportLogic:DispatchJsonRead(s,"SupportInquiryLIST",userId,requestId,function()
-				return self:Process(s,"LIST",cursor,requestId)
-			end)
-		end)
+		_GameRequestBridgeSupportLogic:RunSupportRequest(s,userId,"LIST",cursor,requestId)
 	end
 
 	@ExecSpace("Server")
@@ -32,11 +24,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ticketId,requestId}) then return end
 		local userId=senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s,userId,"RequestReadSupportInquiry",function()
-			_GameRequestBridgeSupportLogic:DispatchJsonRead(s,"SupportInquiryREAD",userId,requestId,function()
-				return self:Process(s,"READ",ticketId,requestId)
-			end)
-		end)
+		_GameRequestBridgeSupportLogic:RunSupportRequest(s,userId,"READ",ticketId,requestId)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -33,7 +33,16 @@ script AccountMigrationLogic extends Logic
 		end
 		for _, entry in ipairs(migrations) do entry.target:Hydrate(payloads[entry.key]) end
 		for _, entry in ipairs(migrations) do
-			local result = entry.migrate()
+			local executed, result = pcall(function() return entry.migrate() end)
+			if not executed then
+				log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION key=" .. entry.key .. " errorType=" .. type(result))
+				if type(result) == "string" and not Environment:IsPublishedPlay() and Environment:IsMakerPlay() then
+					local cleaned = string.gsub(result, "[%c]", " ")
+					log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION_DETAIL key=" .. entry.key
+						.. " error=" .. string.sub(cleaned, 1, 512))
+				end
+				error(result)
+			end
 			entry.result = result
 			if not result.ok then
 				local code = entry.key == _PersistenceDomainRegistryLogic.CharactersKey

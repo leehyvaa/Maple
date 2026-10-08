@@ -28,6 +28,67 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ClearDungeonOnlyAccountItems(table data)
+		-- Zero only authorized dungeon-only balances; keep original quantities/rows and reject unknown backups.
+		local compatibility = self:GetPayloadCompatibilityCode(data)
+		if compatibility ~= "OK" then return { ok = false, code = compatibility } end
+		local backup = data.dungeonOnlyItemCleanup
+		if backup ~= nil and (backup.schemaVersion ~= 1 or type(backup.stackables) ~= "table"
+			or type(backup.items) ~= "table") then return { ok = false, code = "DUNGEON_ONLY_CLEANUP_INVALID" } end
+		local balances, instances = {}, {}
+		for _, id in ipairs({ "resentment_crystal", "luminous_bloom_forest", "luminous_bloom_lava",
+			"luminous_bloom_snow", "luminous_bloom_ruins", "luminous_bloom_underwater" }) do
+			local amount = (data.stackables or {})[id]
+			if amount ~= nil and (type(amount) ~= "number" or amount < 0 or amount > 9007199254740991
+				or amount ~= math.floor(amount)) then return { ok = false, code = "DUNGEON_ONLY_BALANCE_INVALID" } end
+			if amount ~= nil and amount > 0 then
+				local prior = backup ~= nil and (backup.stackables[id] or 0) or 0
+				if type(prior) ~= "number" or prior < 0 or prior > 9007199254740991 - amount or prior ~= math.floor(prior) then
+					return { ok = false, code = "DUNGEON_ONLY_CLEANUP_INVALID" }
+				end
+				balances[id] = amount
+			end
+		end
+		for instanceId, item in pairs(data.items or {}) do
+			if instanceId ~= "schemaVersion" and type(item) == "table"
+				and (item.templateId == "resentment_crystal"
+					or _InventoryOperationCatalogLogic:IsDungeonOnlyFlower(item.templateId or "")) then
+				local quantity = item.quantity
+				if quantity ~= nil and (type(quantity) ~= "number" or quantity < 0 or quantity > 9007199254740991
+					or quantity ~= math.floor(quantity)) then return { ok = false, code = "DUNGEON_ONLY_BALANCE_INVALID" } end
+				if backup ~= nil and backup.items[instanceId] ~= nil then
+					return { ok = false, code = "DUNGEON_ONLY_ITEM_BACKUP_CONFLICT" }
+				end
+				instances[instanceId] = _SkillCatalogCodecLogic:CopyValue(item)
+			end
+		end
+		local emptyBackupBranch = backup ~= nil and (next(backup.stackables) == nil or next(backup.items) == nil)
+		if next(balances) == nil and next(instances) == nil and not emptyBackupBranch then
+			return { ok = true, changed = false }
+		end
+		-- MSW JSONEncode cannot classify empty Lua tables; version headers keep both maps serializable.
+		backup = backup or { schemaVersion = 1, stackables = { schemaVersion = 1 }, items = { schemaVersion = 1 } }
+		if next(backup.stackables) == nil then backup.stackables.schemaVersion = 1 end
+		if next(backup.items) == nil then backup.items.schemaVersion = 1 end
+		for id, amount in pairs(balances) do
+			backup.stackables[id] = (backup.stackables[id] or 0) + amount
+			data.stackables[id] = 0
+		end
+		for instanceId, original in pairs(instances) do
+			backup.items[instanceId] = original
+			data.items[instanceId] = nil
+		end
+		-- A supported headerless legacy map may become empty after its final instance is removed.
+		if type(data.items) == "table" and next(data.items) == nil then
+			data.items.schemaVersion = 1
+			log("[VRF] DUNGEON_ONLY_ITEMS_HEADER_ADDED")
+		end
+		data.dungeonOnlyItemCleanup = backup
+		log("[VRF] DUNGEON_ONLY_ACCOUNT_CLEANED resentment=" .. tostring((data.stackables or {}).resentment_crystal or 0))
+		return { ok = true, changed = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ConsolidateEngravingScrolls(table data)
 		-- Converts saved balances one-for-one and retains the original quantities for recovery.
 		if type(data.stackables) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
@@ -885,7 +946,7 @@ script PlayerInventorySupportLogic extends Logic
 			return "INVENTORY_GROWTH_SCHEMA_UNSUPPORTED"
 		end
 		for _, key in ipairs({ "items", "equippedByCharacter", "stackables", "appliedOps", "pendingEngravingChoice",
-			"itemUseBindings", "legacyEngravingScrolls", "retiredUnusedMaterials" }) do
+			"itemUseBindings", "legacyEngravingScrolls", "retiredUnusedMaterials", "dungeonOnlyItemCleanup" }) do
 			local branch = data[key]
 			if branch ~= nil then
 				if type(branch) ~= "table" then return "INVENTORY_STATE_INVALID" end
@@ -943,6 +1004,9 @@ script PlayerInventorySupportLogic extends Logic
 					schemaTwoChanged = true
 				end
 			end
+			local dungeonCleanup = self:ClearDungeonOnlyAccountItems(data)
+			if not dungeonCleanup.ok then return dungeonCleanup end
+			if dungeonCleanup.changed then schemaTwoChanged = true end
 			if _SkillProjectionDomainLogic:NormalizeSkillStoneStackables(data.stackables) then
 				schemaTwoChanged = true
 			end
@@ -1082,7 +1146,8 @@ script PlayerInventorySupportLogic extends Logic
 				local targetKey = self:CanonicalEngravingScrollId(key)
 				local stoneRate = _SkillProjectionDomainLogic:LegacyFragmentStoneRate(targetKey)
 				if stoneRate > 0 then targetKey = "mastery_stone"; amount = amount * stoneRate end
-				if not self:IsRetiredUnusedMaterial(targetKey) then
+				if not self:IsRetiredUnusedMaterial(targetKey)
+					and not _InventoryOperationCatalogLogic:IsDungeonOnlyItem(targetKey) then
 					data.stackables[targetKey] = (data.stackables[targetKey] or 0) + amount
 				end
 			end

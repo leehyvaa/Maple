@@ -137,7 +137,8 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
 		end
-		if not _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(stackableId) then
+		if not _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(stackableId)
+			and not _InventoryOperationCatalogLogic:IsDungeonOnlyItem(stackableId) then
 			data.stackables[stackableId] = (data.stackables[stackableId] or 0) + amount
 		end
 		data.appliedOps[operationId] = true

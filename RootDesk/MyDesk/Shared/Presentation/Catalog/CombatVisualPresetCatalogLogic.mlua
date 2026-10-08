@@ -1,0 +1,65 @@
+@Logic
+script CombatVisualPresetCatalogLogic extends Logic
+
+	property table Presets = nil
+	property table Draft = nil
+	property table Scene = nil
+	property boolean PreviewActive = false
+
+	method void EnsureLoaded()
+		-- The authored dataset ships with the world; no player or Maker storage is involved.
+		if self.Presets ~= nil then return end
+		self.Presets, self.Scene = {}, {}
+		local data = _DataService:GetTable("CombatVisualPresetData")
+		if data == nil then return end
+		for row = 1, data:GetRowCount() do
+			local key = data:GetCell(row, "presetKey") or ""
+			local ok, value = pcall(function() return _HttpService:JSONDecode(data:GetCell(row, "payloadJson")) end)
+			if ok and type(value) == "table" then
+				if key == "EDITOR:SCENE" then self.Scene = value
+				elseif self:Valid(value) then self.Presets[key] = value end
+			end
+		end
+	end
+
+	method boolean Valid(table value)
+		-- Reject non-finite and extreme transforms before they reach a native renderer.
+		for _, field in ipairs({"x", "y", "scaleX", "scaleY", "rotation"}) do
+			local number = value[field]
+			if type(number) ~= "number" or number ~= number or math.abs(number) == math.huge then return false end
+			if field == "scaleX" or field == "scaleY" then
+				if number < 0.05 or number > 10 then return false end
+			elseif math.abs(number) > (field == "rotation" and 360 or 2000) then return false end
+		end
+		return true
+	end
+
+	method table Get(string key)
+		-- Drafts are visible only to the Maker editor; published play always uses authored values.
+		self:EnsureLoaded()
+		local values = self.Presets
+		if self.PreviewActive and self.Draft ~= nil and Environment:IsMakerPlay() and not Environment:IsPublishedPlay() then values = self.Draft end
+		local value = values[key]
+		if value == nil then return {x=0,y=0,scaleX=1,scaleY=1,rotation=0} end
+		return {x=value.x,y=value.y,scaleX=value.scaleX,scaleY=value.scaleY,rotation=value.rotation}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CopyPresets()
+		-- Copy committed values so editing and reverting never mutate the loaded dataset.
+		self:EnsureLoaded()
+		local result = {}
+		for key, value in pairs(self.Presets) do
+			result[key] = {x=value.x,y=value.y,scaleX=value.scaleX,scaleY=value.scaleY,rotation=value.rotation}
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Commit(table presets, table scene)
+		-- Called only after the local service confirms the atomic project-file write.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self.Presets, self.Scene = presets, scene
+		self.Draft = self:CopyPresets()
+	end
+end

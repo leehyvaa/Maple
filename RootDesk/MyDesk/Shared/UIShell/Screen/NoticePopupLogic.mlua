@@ -185,7 +185,9 @@ script NoticePopupLogic extends Logic
 		end
 		local boxHeight = math.min(self.MessageMaxHeight,
 			math.max(self.MessageMinHeight, math.ceil(measured) + self.MessagePaddingY * 2))
-		local panelHeight = self.PanelPaddingTop + boxHeight + self.ButtonGap + self.ButtonSize.y + self.PanelPaddingBottom
+		local rewards = self.CurrentNotice ~= nil and self.CurrentNotice.rewardPreview or nil
+		local rewardHeight = rewards ~= nil and math.ceil(#rewards / 2) * 104 or 0
+		local panelHeight = self.PanelPaddingTop + boxHeight + rewardHeight + self.ButtonGap + self.ButtonSize.y + self.PanelPaddingBottom
 		if isvalid(panel) then
 			panel.UITransformComponent.RectSize = Vector2(self.PanelWidth, panelHeight)
 			local divider = panel:GetChildByName("deco_line")
@@ -194,11 +196,53 @@ script NoticePopupLogic extends Logic
 		local message = self.MessageEntity.UITransformComponent
 		message.RectSize = Vector2(self.MessageWidth, boxHeight)
 		message.anchoredPosition = Vector2(0, panelHeight / 2 - self.PanelPaddingTop - boxHeight / 2)
+		self:RenderRewardPreview(rewards, panelHeight / 2 - self.PanelPaddingTop - boxHeight - rewardHeight / 2, rewardHeight)
 		local offset = isTwoButton and (self.ButtonSize.x + self.ButtonSpacing) / 2 or 0
 		self:PlaceButton(self.OkEntity, -offset)
 		self:PlaceButton(self.CancelEntity, offset)
 		log("DE-UI NOTICE_POPUP_LAYOUT measured=" .. tostring(math.ceil(measured))
 			.. " box=" .. tostring(boxHeight) .. " panel=" .. tostring(panelHeight) .. " twoButton=" .. tostring(isTwoButton))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearRewardPreview()
+		-- Release display-only clones when the FIFO advances, the route resets, or Play ends.
+		for _, cell in ipairs(self._T.rewardPreviewCells or {}) do
+			if isvalid(cell) then cell:Destroy() end
+		end
+		self._T.rewardPreviewCells = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRewardPreview(table rewards, number y, number height)
+		-- Show every attachment as an icon beside its exact quantity, including meso.
+		self:ClearRewardPreview()
+		local well = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/RewardPreview")
+		if not isvalid(well) then return end
+		well.Enable = rewards ~= nil and #rewards > 0
+		if not well.Enable then return end
+		well.UITransformComponent.RectSize = Vector2(self.MessageWidth, height)
+		well.UITransformComponent.anchoredPosition = Vector2(0, y)
+		local template = well:GetChildByName("RowTemplate", false)
+		if not isvalid(template) then return end
+		for index, entry in ipairs(rewards) do
+			local cell = template:Clone("Reward" .. tostring(index))
+			cell.Enable = true
+			cell.UITransformComponent.anchoredPosition = Vector2((index - 1) % 2 == 0 and -170 or 170,
+				height / 2 - 52 - math.floor((index - 1) / 2) * 104)
+			local icon = cell:GetChildByName("Icon", false)
+			if (entry.iconRuid or "") ~= "" then
+				_SkillStoneIconPresentationLogic:Clear(icon)
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
+			elseif not _SkillStoneIconPresentationLogic:Apply(icon, entry.itemId or "") then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_RewardIconStripPresenterLogic:IconRuid(entry.itemId))
+			end
+			icon.SpriteGUIRendererComponent.Color = Color.white
+			_ItemIconFitLogic:Apply(icon.SpriteGUIRendererComponent)
+			cell:GetChildByName("Amount", false).TextGUIRendererComponent.Text = _RewardIconStripPresenterLogic:FormatAmount(entry.amount or 1)
+			table.insert(self._T.rewardPreviewCells, cell)
+		end
+		log("[VRF] OBJECTIVE_REWARD_PREVIEW items=" .. tostring(#rewards) .. " quantities=true")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -292,6 +336,7 @@ script NoticePopupLogic extends Logic
 						renderer.Color = Color.white
 						renderer.Type = ImageType.Simple
 						renderer.PreserveSprite = PreserveSpriteType.None
+						_ItemIconFitLogic:Apply(renderer)
 					end
 					local quantity = slot:GetChildByName("Quantity", false)
 					if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(math.floor(reward.amount or 0)) end
@@ -402,6 +447,8 @@ script NoticePopupLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HideRoot()
+		-- Clear preview clones as the shared popup leaves the screen.
+		self:ClearRewardPreview()
 		if isvalid(self.PopupRoot) then
 			_UIMotionLogic:Cancel(self.PopupRoot)
 			if self.PopupRoot.CanvasGroupComponent ~= nil then
@@ -465,6 +512,7 @@ script NoticePopupLogic extends Logic
 		-- Invalidates completion ownership before releasing timers, inputs and the shared popup display.
 		self.SessionGeneration = (self.SessionGeneration or 0) + 1
 		self._T.completion = nil
+		self:ClearRewardPreview()
 		local timerId = self.TransitionTimerId
 		self.TransitionTimerId = 0
 		self.NoticeQueue = {}

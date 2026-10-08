@@ -255,7 +255,8 @@ script SharedStorageLogic extends Logic
 		local code, count = counter:GetAndWait(day)
 		-- The Sortable integer is one scalar, not a serialized account payload.
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(indexObservation, code, "") end)
-		if code == 1000002 then
+		-- Native Sortable absence also returns success with nil; never treat other errors or malformed values as missing.
+		if code == 1000002 or (code == 0 and count == nil) then
 			return { ok = true, code = 0, nativeCode = code, missing = true, keys = {}, items = {}, values = {} }
 		end
 		if code ~= 0 then return { ok = false, code = "AUDIT_INDEX_READ_FAILED", nativeCode = code,
