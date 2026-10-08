@@ -71,7 +71,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 				else
 					local row = { bagKey = bagKey, itemKey = key, kind = item.kind,
 						templateId = item.templateId, skillId = item.skillId, grade = item.grade,
-						itemLevel = item.itemLevel, displayName = item.displayName or "", quantity = quantity }
+						itemLevel = item.itemLevel, displayName = item.displayName or "", quantity = quantity,
+						runScoped = _InventoryOperationCatalogLogic:IsDungeonOnlyItem(item.templateId or "") }
 					table.insert(rows, row); byKey[bagKey] = row
 				end
 			end
@@ -127,7 +128,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			rows[source], rows[target] = rows[target], rows[source]
 		elseif command == "BAG_DISCARD" then
 			local row = rows[source]
-			if row.runScoped == true then
+			if row.resourceId == "treasure_key" then
 				party.treasureKey.held = false
 			elseif row.resourceId ~= nil then
 				party.recoveredResources[row.resourceId] = 0
@@ -184,7 +185,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildEmergencyBagSelection(table party)
-		-- Select whole types, never units; dungeon-only keys do not occupy a take-home slot.
+		-- Select whole types, never units; dungeon-only items do not occupy a take-home slot.
 		local selected = {}; local kept = {}; local discarded = {}; local count = 0
 		for _, row in ipairs(self:BuildOrderedBagRows(party)) do
 			if row.runScoped ~= true then
@@ -949,6 +950,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local safeRetainedBp = math.max(0, math.min(basisPoints, math.floor(retainedBp or 0)))
 		for _, row in ipairs(type(party.recoveredItems) == "table" and (party.recoveredItems.rows or {}) or {}) do
+			if _InventoryOperationCatalogLogic:IsDungeonOnlyItem(row.templateId or "") then continue end
 			local carriedQuantity = math.max(0, math.floor(row.quantity or 0))
 			local quantity = math.floor(carriedQuantity * safeRetainedBp / basisPoints)
 			if quantity > 0 then

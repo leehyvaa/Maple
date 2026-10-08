@@ -167,7 +167,8 @@ script AutoExplorationSimulationLogic extends Logic
 		if run.liveAuto == true and party.partyId == run.playerPartyId
 			and (stop == "EVENT_PRESENTATION" or stop == "MINIGAME") then
 			presentation = { sequence = (run.livePresentationSequence or 0) + 1,
-				activity = _MasterDataValueLogic:CopyValue(party.pendingActivity) }
+				activity = _MasterDataValueLogic:CopyValue(party.pendingActivity),
+				partyBefore = _MasterDataValueLogic:CopyValue(party) }
 			if stop == "EVENT_PRESENTATION" and party.pendingActivity ~= nil then
 				presentation.eventChecks = _DungeonEventLogic:BuildActivityCheckPreviews(run, party, party.pendingActivity)
 				if party.pendingActivity.isAltar == true then
@@ -246,7 +247,10 @@ script AutoExplorationSimulationLogic extends Logic
 			if not eventResult.ok then
 				return "EVENT_FAILED"
 			end
-			if presentation ~= nil then presentation.rewardSummaryCandidate = eventResult.rewardSummaryCandidate end
+			if presentation ~= nil then
+				presentation.rewardSummaryCandidate = eventResult.rewardSummaryCandidate
+				presentation.partyAfter = _MasterDataValueLogic:CopyValue(run.parties[party.partyId])
+			end
 			summary.eventCount += 1
 			summary.nodeResolutionCount += 1
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EVENT", party.nodeId,
@@ -779,6 +783,8 @@ script AutoExplorationSimulationLogic extends Logic
 		if run.liveNodePresentation ~= nil then
 			run.liveNodePresentation.gatheringPhases = nil
 			run.liveNodePresentation.rewardSummaryCandidate = nil
+			run.liveNodePresentation.partyBefore = nil
+			run.liveNodePresentation.partyAfter = nil
 		end
 		local carried = _ManualProgressionCargoSupportLogic:MaterializeAllAutomaticRewards(run)
 		if not carried.ok then

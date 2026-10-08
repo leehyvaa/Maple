@@ -54,6 +54,7 @@ script ManualExplorationBossDomainLogic extends Logic
 		if environment == nil then
 			return { ok = false, code = "ENVIRONMENT_MISSING" }
 		end
+		if environment.invasionActive == true then return { ok = false, code = "BOSS_REMOVED_BY_INVASION" } end
 		if environment.bossDefeated == true or (environment.bossHp ~= nil and environment.bossHp <= 0) then
 			return { ok = false, code = "BOSS_ALREADY_DEFEATED" }
 		end
@@ -319,8 +320,10 @@ script ManualExplorationBossDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RegisterBossParticipant(table runIn, table partyIn)
+		-- An invasion withdraws the main boss; legacy and shared runs both reject new participation.
 		local run = runIn
 		local party = partyIn
+		if run ~= nil and run.environment ~= nil and run.environment.invasionActive == true then return false end
 		-- Shared incremental runs join one battle instead of opening a ten-tick result session.
 		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
 			if _SharedBossEncounterDomainLogic == nil then
@@ -424,8 +427,13 @@ script ManualExplorationBossDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ResolveSharedBossSession(table runIn, table resolvingPartyIn, boolean won)
+		-- Preserve committed outcomes while rejecting stale results for a withdrawn main boss.
 		local run = runIn
 		local resolvingParty = resolvingPartyIn
+		if run.environment ~= nil and run.environment.invasionActive == true and run.environment.bossDefeated ~= true then
+			resolvingParty.bossEngaged = false
+			return
+		end
 		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
 			and _SharedBossEncounterDomainLogic ~= nil
 			and _SharedBossEncounterDomainLogic:OwnsBoss(run, "MAIN") then

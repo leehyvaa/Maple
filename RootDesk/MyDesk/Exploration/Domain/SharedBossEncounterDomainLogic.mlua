@@ -596,6 +596,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		elseif operation == "DETACH" or operation == "ROUND_END" then failureCode = "BOSS_DEFEAT_FAILED"
 		elseif operation == "SETTLE" then failureCode = "SETTLEMENT_COMMIT_FAILED"
 		elseif operation == "FORFEIT" then failureCode = "BOSS_CONTRIBUTION_FORFEIT_FAILED"
+		elseif operation == "INVASION_WITHDRAWAL" then failureCode = "INVASION_BOSS_WITHDRAWAL_FAILED"
 		else return { ok = false, code = "SIMULATION_ERROR" } end
 		local snapshot = _MasterDataValueLogic:CaptureTableState(root)
 		local called, result = pcall(function()
@@ -607,6 +608,8 @@ script SharedBossEncounterDomainLogic extends Logic
 				return self:EndRoundBody(root, command.encounterOrReason, command.reason)
 			elseif operation == "SETTLE" then
 				return self:FinalizeDefeatBody(root, command.encounter, command.defeatEventId)
+			elseif operation == "INVASION_WITHDRAWAL" then
+				return self:WithdrawMainBossForInvasionBody(root)
 			end
 			return self:ForfeitPartyBody(root, command.partyId)
 		end)
@@ -631,6 +634,11 @@ script SharedBossEncounterDomainLogic extends Logic
 		-- One entrance for main, hidden, and dimensional bosses.
 		actionContext = actionContext or {}
 		if not self:IsEnabled(run) then return { ok = false, code = "MODE_DISABLED", joined = false } end
+		local prior = self:GetEncounter(run, bossInstanceId)
+		local bossKind = prior ~= nil and prior.bossKind or (actionContext.bossKind or "MAIN")
+		if bossKind == "MAIN" and run.environment ~= nil and run.environment.invasionActive == true then
+			return { ok = true, code = "BOSS_REMOVED_BY_INVASION", joined = false }
+		end
 		local party = run.parties ~= nil and run.parties[partyId] or nil
 		if party == nil then return { ok = false, code = "PARTY_MISSING", joined = false } end
 		if party.snapshots == nil then
@@ -954,6 +962,9 @@ script SharedBossEncounterDomainLogic extends Logic
 		actionContext.chargeAction = false
 		actionContext.manageNode = false
 		if actionContext.bossKind == "MAIN" then
+			if run.environment ~= nil and run.environment.invasionActive == true then
+				return {ok=true,code="BOSS_REMOVED_BY_INVASION",joined=false}
+			end
 			local fixedNode = _ExplorationRunQueryLogic:GetBossNodeId(run)
 			if fixedNode ~= "" and party.nodeId ~= fixedNode then return {ok=false,code="BOSS_NODE_MISMATCH"} end
 			actionContext.tier = run.environment ~= nil and (run.environment.bossTier or "STANDARD") or "STANDARD"
@@ -1373,7 +1384,8 @@ script SharedBossEncounterDomainLogic extends Logic
 			encounter.runtime.units = kept
 			encounter.runtime.projectiles = {}
 			encounter.runtime.terminal = false
-			encounter.runtime.winner = reason == "TIME_LIMIT" and "TIMEOUT" or (encounter.runtime.winner or "MONSTER")
+			encounter.runtime.winner = reason == "INVASION" and "CANCELLED"
+				or (reason == "TIME_LIMIT" and "TIMEOUT" or (encounter.runtime.winner or "MONSTER"))
 			encounter.runtime.nextTickToProcess = (encounter.runtime.currentTick or 0) + 1
 			if _HeadlessCombatResultLogic ~= nil and encounter.runtime.cues ~= nil then
 				local endTick = encounter.runtime.currentTick or 0
@@ -1413,6 +1425,85 @@ script SharedBossEncounterDomainLogic extends Logic
 		log("DE-BOSS ROUND_END id=" .. tostring(encounter.bossInstanceId) .. " reason=" .. tostring(reason)
 			.. " hp=" .. tostring(encounter.hp))
 		return { ok = true, code = "ROUND_ENDED" }
+	end
+
+	method table WithdrawMainBossForInvasion(table run)
+		-- Expire the main boss without a kill, loot grant or defeat; retain every existing receipt.
+		local env = run ~= nil and run.environment or nil
+		if env == nil then return { ok = false, code = "ENVIRONMENT_MISSING" } end
+		local needsChange = env.centralGateOpen ~= true
+		local session = env.bossSession
+		needsChange = needsChange or (session ~= nil and (session.status == "IDLE" or session.status == "ENGAGED" or session.status == "FAILED"))
+		for _, encounter in pairs(env.bossEncounters or {}) do
+			needsChange = needsChange or (encounter.bossKind == "MAIN" and encounter.state ~= "DEFEATED" and encounter.state ~= "EXPIRED")
+		end
+		for _, party in pairs(run.parties or {}) do
+			if type(party) == "table" and party.pendingSharedBoss ~= nil and party.pendingSharedBoss.bossKind == "MAIN" then needsChange = true end
+			if type(party) == "table" and party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "BOSS"
+				and party.pendingNodeBattle.replay == nil then needsChange = true end
+		end
+		local prepared = run.preparedCombat
+		needsChange = needsChange or (prepared ~= nil and prepared.sharedBoss ~= nil and prepared.sharedBoss.bossKind == "MAIN")
+		needsChange = needsChange or (prepared ~= nil and prepared.confirmed ~= true and prepared.encounter ~= nil and prepared.encounter.kind == "BOSS")
+		if not needsChange then return { ok = true, code = "OK" } end
+		return self:ExecuteTransition(run, { operation = "INVASION_WITHDRAWAL" })
+	end
+
+	method table WithdrawMainBossForInvasionBody(table run)
+		-- Commit participant HP and a neutral END atomically before opening the original central gate.
+		local env = run ~= nil and run.environment or nil
+		if env == nil then return { ok = false, code = "ENVIRONMENT_MISSING" } end
+		local changed = env.centralGateOpen ~= true
+		for _, encounter in pairs(env.bossEncounters or {}) do
+			if encounter.bossKind == "MAIN" and encounter.state ~= "DEFEATED" and encounter.state ~= "EXPIRED" then
+				-- A kill already earned before this boundary must finish its original settlement.
+				if encounter.settlementPending == true or (encounter.hp or 1) <= 0 then
+					local settled = self:FinalizeDefeatBody(run, encounter, "defeat:" .. encounter.bossInstanceId)
+					if settled.ok ~= true then return settled end
+				else
+					if encounter.participantDetachPending == true then
+						local swept = self:SweepDeadParties(run, encounter)
+						if swept.ok ~= true then return swept end
+					end
+					local ended = self:EndRoundBody(run, encounter, encounter.roundEndPending or "INVASION")
+					if ended.ok ~= true then return ended end
+					encounter.state = "EXPIRED"
+					encounter.roundEndPending = nil
+					encounter.participantDetachPending = nil
+				end
+				changed = true
+			end
+		end
+		-- Preserve legacy session records while preventing further main-boss registration or payouts.
+		local session = env.bossSession
+		if session ~= nil and (session.status == "IDLE" or session.status == "ENGAGED" or session.status == "FAILED") then
+			for _, partyId in ipairs(session.participantOrder or {}) do
+				local party = (run.parties or {})[partyId]
+				if party ~= nil and self:GetEncounterForParty(run, partyId) == nil then party.bossEngaged = false end
+			end
+			session.status = "EXPIRED"
+			changed = true
+		end
+		for _, party in pairs(run.parties or {}) do
+			if type(party) == "table" then
+				if party.pendingSharedBoss ~= nil and party.pendingSharedBoss.bossKind == "MAIN" then
+					party.pendingSharedBoss = nil
+				end
+				if party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "BOSS"
+					and party.pendingNodeBattle.replay == nil then
+					party.pendingNodeBattle = nil
+					party.bossEngaged = false
+				end
+			end
+		end
+		local prepared = run.preparedCombat
+		if prepared ~= nil and ((prepared.sharedBoss ~= nil and prepared.sharedBoss.bossKind == "MAIN")
+			or (prepared.confirmed ~= true and prepared.encounter ~= nil and prepared.encounter.kind == "BOSS")) then
+			run.preparedCombat = nil
+		end
+		env.centralGateOpen = true
+		if changed then log("[VRF] DE-INVASION MAIN_WITHDRAWN gateOpen=true defeated=" .. tostring(env.bossDefeated == true)) end
+		return { ok = true, code = "OK" }
 	end
 
 	method void ForfeitParty(table run, string partyId)
@@ -1591,6 +1682,9 @@ script SharedBossEncounterDomainLogic extends Logic
 		if encounter == nil then return { ok = false, code = "ENCOUNTER_MISSING" } end
 		if encounter.settlementReceipt ~= nil then
 			return { ok = true, code = "ALREADY_SETTLED", receipt = encounter.settlementReceipt, alreadyDefeated = true }
+		end
+		if encounter.bossKind == "MAIN" and encounter.state == "EXPIRED" then
+			return { ok = false, code = "BOSS_REMOVED_BY_INVASION" }
 		end
 		local currentBossHp = (encounter.bossUnit ~= nil and (encounter.bossUnit.hp or 0)) or (encounter.hp or 0)
 		local totalDamage = 0

@@ -33,6 +33,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property number CasterEffectHeightRatio = 0
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 	property table InstalledContexts = nil
+	property table BoardEntities = nil
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -63,6 +64,8 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Installs this presenter's callback context into the drag and effects helpers before any input,
 		-- so neither of them names this presenter; each reads the shared board state at call time.
 		-- (A client-only Logic OnInitialize install is not visible on the client; verified in Play.)
+		self.BoardEntities = {}
+		log("[VRF] TRANSITION_WORK_READY boardLookupCache=true")
 		local presenterContext = self:BuildPresenterContext()
 		_PlacementCombatDragLogic:Install("default", presenterContext)
 		_PlacementCombatEffectsPresenterLogic:Install("default", presenterContext)
@@ -120,7 +123,14 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Entity Find(string suffix)
-		return _EntityService:GetEntityByPath(self.BoardPath .. suffix)
+		-- Reuse live board handles across preparation/replay; missing or replaced children are retried.
+		local path = self.BoardPath .. suffix
+		self.BoardEntities = self.BoardEntities or {}
+		local entity = self.BoardEntities[path]
+		if isvalid(entity) and entity.Path == path then return entity end
+		entity = _EntityService:GetEntityByPath(path)
+		self.BoardEntities[path] = isvalid(entity) and entity or nil
+		return entity
 	end
 
 	@ExecSpace("ClientOnly")
@@ -255,11 +265,6 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(bar) then return end
 		local fill = bar:GetChildByName("Fill")
 		if not isvalid(fill) then return end
-		if not isvalid(record.hpTrail) then
-			record.hpTrail = fill:Clone("DamageTrail")
-			record.hpTrail.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(1, 0.64, 0.22, 1))
-			_UILogic:SetSiblingIndex(record.hpTrail.UITransformComponent, 1)
-		end
 		local ratio = record.maxHp > 0 and math.max(0, math.min(1, record.hp / record.maxHp)) or 0
 		if record.hpTrailTarget == nil or record.hpTrailMax ~= record.maxHp
 			or ratio > record.hpTrailTarget or _ClientDisplaySettingsLogic:IsReducedMotion() then
@@ -270,6 +275,12 @@ script PlacementCombatPresenterLogic extends Logic
 			record.hpTrailElapsed = 0
 		end
 		record.hpTrailMax, record.hpTrailTarget = record.maxHp, ratio
+		-- Native clone/color calls can yield; publish complete animation state before the new layer.
+		if not isvalid(record.hpTrail) then
+			record.hpTrail = fill:Clone("DamageTrail")
+			record.hpTrail.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(1, 0.64, 0.22, 1))
+			_UILogic:SetSiblingIndex(record.hpTrail.UITransformComponent, 1)
+		end
 		self:UpdateHealthTrail(record, 0)
 	end
 
@@ -378,6 +389,7 @@ script PlacementCombatPresenterLogic extends Logic
 		_UIFloatingIconFxLogic:CancelOwner(self.DropRoot)
 		self.DropIcons = {}
 		for _, record in pairs(self.Units or {}) do
+			if not keepPreparedScene then _CombatVisualPresetLogic:Unregister(record) end
 			record.deathPending = false
 			if isvalid(record.hpTrail) then _EntityService:Destroy(record.hpTrail) end
 			record.deathElapsed = nil
@@ -623,52 +635,11 @@ script PlacementCombatPresenterLogic extends Logic
 			position = position + nudge.offset
 			actor.UITransformComponent.anchoredPosition = position
 		elseif isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
-		local head,center = 74,0
 		if isvalid(actor) then
-			local transform = actor.UITransformComponent
-			local size,pivot,scale = transform.RectSize,transform.Pivot,transform.UIScale
-			if size ~= nil and pivot ~= nil and scale ~= nil then
-				-- Use the whole fitted image area: hats and tall monsters have no fixed head ratio.
-				-- Project all corners so attack scale/tilt and mirrored transforms cannot cross the strip.
-				local left, right = -size.x * pivot.x, size.x * (1 - pivot.x)
-				local bottom, top = -size.y * pivot.y, size.y * (1 - pivot.y)
-				local renderer = actor.SpriteGUIRendererComponent
-				if isvalid(renderer) and actor.AvatarGUIRendererComponent == nil then
-					local localScale, offset = renderer.LocalScale or Vector2(1, 1), renderer.LocalPosition or Vector2(0, 0)
-					local x1, x2 = left * localScale.x + offset.x, right * localScale.x + offset.x
-					local y1, y2 = bottom * localScale.y + offset.y, top * localScale.y + offset.y
-					left, right = math.min(left, x1, x2), math.max(right, x1, x2)
-					bottom, top = math.min(bottom, y1, y2), math.max(top, y1, y2)
-				end
-				local angle = math.rad((transform.UIRotation or Vector3(0, 0, 0)).z)
-				local cosine, sine = math.cos(angle), math.sin(angle)
-				local minX, maxX, maxY = nil, nil, nil
-				for _, x in ipairs({ left, right }) do
-					for _, y in ipairs({ bottom, top }) do
-						local px, py = x * scale.x, y * scale.y
-						local rotatedX, rotatedY = px * cosine - py * sine, px * sine + py * cosine
-						minX = minX == nil and rotatedX or math.min(minX, rotatedX)
-						maxX = maxX == nil and rotatedX or math.max(maxX, rotatedX)
-						maxY = maxY == nil and rotatedY or math.max(maxY, rotatedY)
-					end
-				end
-				head, center = maxY, (minX + maxX) / 2
-			end
+			position = _CombatVisualPresetLogic:ActorPosition(actor, position)
+			actor.UITransformComponent.anchoredPosition = position
 		end
-		if isvalid(hpText) then
-			hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28)
-			local strip = hpText:GetChildByName("InspectionStrip")
-			if isvalid(strip) then
-				-- Anchor the icon row's bottom, not its center, four pixels above the image.
-				strip.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
-				strip.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
-				strip.UITransformComponent.Pivot = Vector2(0.5, 0)
-				strip.UITransformComponent.anchoredPosition = Vector2(center,head+28+4)
-			end
-		end
-		if isvalid(cueText) then
-			cueText.UITransformComponent.anchoredPosition = Vector2(position.x+center,position.y+head+64)
-		end
+		_CombatVisualPresetLogic:LayoutHud(actor, hpText, cueText, position)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -679,7 +650,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if self.Nudges == nil then self.Nudges = {} end
 		local key = record.entity.Id
 		local current = self.Nudges[key]
-		local base = current ~= nil and current.base or record.entity.UITransformComponent.anchoredPosition
+		local base = current ~= nil and current.base or _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 		self.Nudges[key] = {entity = record.entity, hpText = record.hpText, cueText = record.cueText,
 			base = Vector2(base.x, base.y), direction = direction,
 			pixels = pixels, seconds = math.max(0.02, seconds), elapsed = 0, offset = Vector2(0, 0)}
@@ -876,6 +847,15 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
 		self.Units[cue.unitId] = record
+		-- Reuse the authored overhead template for party actors as well as monsters.
+		if isvalid(record.hpText) and not isvalid(record.hpText:GetChildByName("InspectionStrip")) then
+			local template = self:Find("/GridSurface/MonsterHPTemplate/InspectionStrip")
+			if isvalid(template) then
+				local strip = template:Clone("InspectionStrip")
+				strip:AttachTo(record.hpText)
+				strip.Enable = false
+			end
+		end
 		if cue.team == "MONSTER" and avatar and ctx.GetCombatPresentationKind() == "RIVAL" then
 			_PartyStatusHudSinkLogic:PresentRivalReplaySpawn(index, cue.appearance or {}, record.hp, record.maxHp)
 		end
@@ -907,6 +887,7 @@ script PlacementCombatPresenterLogic extends Logic
 			entity.UITransformComponent.RectSize = Vector2(122.4, 159.8)
 			entity.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.AspectOnly
 			entity.AvatarGUIRendererComponent.Color = Color(1, 1, 1, 1)
+			_CombatVisualPresetLogic:Register(record, Vector2(122.4, 159.8))
 			_AvatarMotionPresenterLogic:PlayBodyActionState(entity, MapleAvatarBodyActionState.Stand, true, 1)
 		else
 			record.visual = _PresentationAssetCatalogLogic:GetMonsterVisual(record.monsterId)
@@ -916,6 +897,7 @@ script PlacementCombatPresenterLogic extends Logic
 			entity.SpriteGUIRendererComponent.LocalPosition = Vector2(0, 0)
 			entity.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
 			entity.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+			_CombatVisualPresetLogic:Register(record, record.monsterImageBox)
 			if cue.boss == true then
 				-- The large boss sprite draws behind every character; ArrangeBoardLayers restores order per battle.
 				local firstActor = self:Find("/GridSurface/GuardianAvatar")
@@ -1105,6 +1087,9 @@ script PlacementCombatPresenterLogic extends Logic
 				or _PresentationCopyCatalogLogic:Text(lost and "ui.combat.placement.defeat" or "ui.combat.placement.ended")
 			local detail = won and _PresentationCopyCatalogLogic:Text(boss and "ui.combat.placement.boss_victory_detail"
 				or "ui.combat.placement.victory_detail") or ""
+		if cue.reason == "INVASION" then
+			detail = _PresentationCopyCatalogLogic:Text("ui.manual.invasion.boss_withdrawn")
+		end
 		if lost then
 			if self.DefeatPresentation ~= nil then
 				detail = _ManualCombatOutcomePresenterLogic:InjuryText(self.DefeatPresentation) .. "\n"
@@ -1127,6 +1112,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if cue.suppressAudio == true then self:FinishOutro() return end
 		-- A staged boss recap opens right after this outro and owns the fanfare.
 		if won and boss and _BossVictoryOverlayLogic:HasStaged() then return end
+		if cue.reason == "INVASION" then return end
 		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "DEFEAT")
 	end
 
@@ -1216,7 +1202,9 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- End the replay before releasing session-local lookup handles.
 		self:Stop()
+		self.BoardEntities = nil
 	end
 
 	@ExecSpace("ClientOnly")

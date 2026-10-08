@@ -962,6 +962,7 @@ script PlayerRunStateSupportLogic extends Logic
 			or #cells ~= 3 then return runStateHandle:Failure("PLACEMENT_INVALID", data.version) end
 		local seen = {}
 		local prepared = data.run ~= nil and data.run.manual ~= nil and data.run.manual.preparedCombat or nil
+		if prepared == nil then return runStateHandle:Failure("COMBAT_NOT_PREPARED",data.version) end
 		local sharedPreparation = prepared ~= nil and prepared.sharedBoss ~= nil
 		for _, cell in ipairs(cells) do
 			if type(cell) ~= "number" or cell ~= math.floor(cell) or cell < 1
@@ -971,7 +972,6 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 			seen[cell] = true
 		end
-		if prepared == nil then return runStateHandle:Failure("COMBAT_NOT_PREPARED",data.version) end
 		local party = data.run.manual.parties[data.run.manual.playerPartyId]
 		local rememberedCells = {}
 		for index, snapshot in ipairs(party.snapshots or {}) do

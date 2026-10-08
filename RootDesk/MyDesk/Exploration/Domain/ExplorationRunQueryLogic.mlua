@@ -34,6 +34,13 @@ script ExplorationRunQueryLogic extends Logic
 				eroded.encounterId = "DIMENSIONAL_INVASION_MONSTER"
 				return eroded
 			end
+			if node ~= nil and erosionEnv ~= nil and erosionEnv.invasionActive == true
+				and run.graph ~= nil and run.graph.bossNodeId == nodeId then
+				local gate = _AsyncSnapshotLogic:CopyValue(node)
+				gate.nodeType = "BOSS_GATE"
+				gate.encounterId = ""
+				return gate
+			end
 			return node
 		end
 		return _DungeonCatalogLogic:GetNode(nodeId)

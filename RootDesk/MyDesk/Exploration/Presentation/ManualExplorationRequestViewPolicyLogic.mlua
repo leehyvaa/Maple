@@ -61,6 +61,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationFailure(string operation, string resultCode, table state, table plan)
 		-- Recover the durable battle after a failed acknowledgement instead of leaving a locked map.
+		if operation == "ManualCommand" and self:GetPendingCommand(state.requestPhase) == "START_COMBAT"
+			and (resultCode == "BOSS_REMOVED_BY_INVASION" or resultCode == "COMBAT_NOT_PREPARED"
+				or resultCode == "BOSS_NOT_JOINABLE") then
+			state.requestPhase = self:LoadingPhase("PREPARATION_RECOVERY")
+			state.requestDeadline = state.now + state.requestTimeoutSeconds
+			state.pendingRequestId = ""
+			plan.interactionEnabled = false
+			plan.request = { kind = "DETAIL", prefix = "manual-preparation-recovery-" }
+			plan.status = _ManualExplorationActivityPresenterLogic:FormatRequestError(resultCode)
+			return plan
+		end
 		if operation == "ManualCommand" and self:GetPendingCommand(state.requestPhase) == "MINIGAME_COMPLETE" then
 			return self:BeginMiniGameRecovery(state, plan, resultCode)
 		end
@@ -198,6 +209,11 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.manual = state.run ~= nil and state.run.manual or nil
 		state.startAttemptCount = 0
 		plan.action = "RENDER_AND_PENDING"
+		if loadKind == "PREPARATION_RECOVERY" and state.run.pendingBattleReplay == nil
+			and state.run.combatPreparation == nil then
+			plan.navigateAction = "RESUME_MANUAL"
+			plan.navigatePayload = ""
+		end
 		if loadKind == "CANCEL_RECOVERY" then
 			plan.appendStatus = _PresentationCopyCatalogLogic:Text("ui.manual.008")
 			log("DE-MANUAL CANCEL_RECOVERY_ACTIVE version=" .. tostring(active.version))

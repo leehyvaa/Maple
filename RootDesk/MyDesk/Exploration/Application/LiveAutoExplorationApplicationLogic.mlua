@@ -63,6 +63,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			nodePresentation = self:ProjectNodePresentation(session.run, job.jobId, job.version),
 			replayRewardSummary = battle ~= nil and self:ProjectBattleReward(session, job.jobId, job.version) or nil,
 			activityRewardSummary = self:ProjectActivityReward(session, job.jobId, job.version),
+			encounterChoice = session.liveEncounterChoice,
 			replay = battle ~= nil and _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(battle.replay) or nil })
 		result.updateActiveVersion = false
 		return result
@@ -102,7 +103,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			phases = {}
 			for _, phase in ipairs(entry.gatheringPhases) do
 				table.insert(phases, { activity = _PlayerRunStateClientProjectionSupportLogic:ProjectClientPendingActivity(
-					phase.activity, run, run.parties[run.playerPartyId]), resultKind = phase.resultKind, score = phase.score })
+					phase.activity, run, run.parties[run.playerPartyId]), resultKind = phase.resultKind, score = phase.score,
+					partyAfter = phase.partyAfter ~= nil and _PlayerRunStateClientProjectionSupportLogic:ProjectClientPlayerParty(run, phase.partyAfter) or nil })
 			end
 		end
 		local reward = nil
@@ -113,6 +115,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			else log_warning("DE-AUTO NODE_REWARD_PROJECTION_FAILED code=" .. tostring(finalized.code)) end
 		end
 		return { sequence = entry.sequence, activity = activity,
+			partyBefore = entry.partyBefore ~= nil and _PlayerRunStateClientProjectionSupportLogic:ProjectClientPlayerParty(run, entry.partyBefore) or nil,
+			partyAfter = entry.partyAfter ~= nil and _PlayerRunStateClientProjectionSupportLogic:ProjectClientPlayerParty(run, entry.partyAfter) or nil,
 			gatheringPhases = phases, rewardSummary = reward,
 			eventResult = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(entry.eventResult) }
 	end
@@ -131,8 +135,17 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local nodeBefore = player.nodeId
 		local presentationBefore = run.livePresentationSequence or 0
 		local battleCountBefore = #(run.autoBattleReplays or {})
+		local traceCountBefore = #(run.decisionTrace or {})
 		local step = _AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run, session.summary, job.directive, job.dungeonId)
 		if not step.ok then return step end
+		session.liveEncounterChoice = nil
+		for index = traceCountBefore + 1, #(run.decisionTrace or {}) do
+			local row = run.decisionTrace[index]
+			if row.partyId == run.playerPartyId and row.command == "AUTO_ENCOUNTER" then
+				session.liveEncounterChoice = { sequence = session.steps + 1, action = row.argument,
+					otherPartyId = row.otherPartyId }
+			end
+		end
 		self:CaptureBattleReward(session, rewardBefore, battleCountBefore, presentationBefore)
 		session.liveActivityRewardCandidate = nil
 		if step.partyId == run.playerPartyId and step.reason == "RETREAT_SUCCESS" then
@@ -141,6 +154,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		end
 		if step.partyId == run.playerPartyId then
 			local kind = _ExplorationJournalDomainLogic:CommandKind(step.command or "", "", { nodeId = nodeBefore }, run)
+			if session.liveEncounterChoice ~= nil then kind = "ENCOUNTER_CHOICE" end
 			if (run.livePresentationSequence or 0) > presentationBefore then
 				kind = run.liveNodePresentation.activity.kind == "EVENT" and "EVENT" or "MINING"
 			end
@@ -331,6 +345,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					job.state = "CLAIMABLE"
 					runtime.job, runtime.session = job, session
 					local terminalRun = self:BuildRun(owner, job, session, job.version)
+					-- Freeze the client-only scene before terminal preparation removes watching data from the stored draft.
+					local nodePresentation = self:ProjectNodePresentation(session.run, job.jobId, job.version)
+					local activityReward = self:ProjectActivityReward(session, job.jobId, job.version)
 					local settled = _ExplorationSettlementServiceLogic:ClaimAuto(owner, input.squadId, jobId,
 						"ephemeral-auto-settle:" .. clientActionId)
 					log("DE-EPHEMERAL AUTO_TERMINAL_SETTLEMENT run=" .. jobId .. " code=" .. tostring(settled.code))
@@ -356,10 +373,15 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					terminalRun.pendingBattle = nil
 					terminalRun.combat = { status = "COMPLETE" }
 					terminalRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(terminalRun)
+					if nodePresentation ~= nil and nodePresentation.rewardSummary ~= nil then
+						nodePresentation.rewardSummary.version = terminalRun.version
+					end
+					if activityReward ~= nil then activityReward.version = terminalRun.version end
 					local response = _ExplorationResultCodecLogic:Result({ ok = true, code = settled.code or "OK",
 						run = terminalRun, version = settled.version or job.version, liveAuto = true,
 						autoFinished = true, autoSettled = true,
-						nodePresentation = self:ProjectNodePresentation(session.run, job.jobId, terminalRun.version),
+						nodePresentation = nodePresentation, activityRewardSummary = activityReward,
+						encounterChoice = session.liveEncounterChoice,
 						settlementPayloadJson = settled.payloadJson or "" })
 					response.updateActiveVersion = false
 					return response
@@ -424,6 +446,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if draftSession.run.liveNodePresentation ~= nil then
 			draftSession.run.liveNodePresentation.gatheringPhases = nil
 			draftSession.run.liveNodePresentation.rewardSummaryCandidate = nil
+			draftSession.run.liveNodePresentation.partyBefore = nil
+			draftSession.run.liveNodePresentation.partyAfter = nil
 		end
 		draftSession.run.autoMode = false
 		draftSession.run.liveAuto = false

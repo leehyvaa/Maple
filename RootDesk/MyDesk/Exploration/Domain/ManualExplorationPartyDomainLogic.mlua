@@ -71,19 +71,28 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EraseOwnTraces(table run, table party)
-		-- Remove our current node's incident passages at both endpoints, keeping distant routes and rivals.
+		-- Use passage endpoints, not the storage bucket, to decide which own footprints are incident.
+		if run == nil or party == nil or (party.nodeId or "") == "" then return end
+		local removed = 0
 		for nodeId, traces in pairs(run.traces or {}) do
 			if type(traces) == "table" then
-				local kept = {}
-				for _, trace in ipairs(traces) do
-					if trace.partyId == party.partyId and (nodeId == party.nodeId
-						or trace.fromNodeId == party.nodeId or trace.toNodeId == party.nodeId) then
+				for index = #traces, 1, -1 do
+					local trace = traces[index]
+					local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
+					local hasEndpoints = fromId ~= "" or toId ~= ""
+					local incident = hasEndpoints and (fromId == party.nodeId or toId == party.nodeId)
+						or not hasEndpoints and nodeId == party.nodeId
+					if trace.partyId == party.partyId and incident then
 						_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, nodeId, run.elapsedTicks or 0)
-					else table.insert(kept, trace) end
+						table.remove(traces, index)
+						removed += 1
+					end
 				end
-				run.traces[nodeId] = kept
+				-- Preserve unrelated table references and extension metadata; avoid ambiguous empty Lua tables.
+				if next(traces) == nil then run.traces[nodeId] = nil end
 			end
 		end
+		log("[VRF] TRACE_ERASE_LOCAL node=" .. party.nodeId .. " removed=" .. tostring(removed))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -289,6 +298,10 @@ script ManualExplorationPartyDomainLogic extends Logic
 						toNodeId = exposedTo,
 						traceCreatedTick = trace.createdTick,
 						expiresTick = trace.expiresTick,
+						-- Only the highest sensing tier exposes the condition captured when the trace was made.
+						health = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil and trace.condition.health or nil,
+						injuryEvidence = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil
+							and trace.condition.injuryEvidence == true or nil,
 						observedTurn = run.turn or 0,
 						observedTick = run.elapsedTicks or 0
 					}

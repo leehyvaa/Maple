@@ -459,37 +459,32 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositions(table manual, string fromId, string toId)
-		-- Keep the position-only query for callers; rendering also consumes the selected stamp scale.
+		-- Keep the position-only query while every rendered stamp uses the same fixed size.
 		return self:FootprintLayout(manual, fromId, toId).positions
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FootprintLayout(table manual, string fromId, string toId)
-		-- Keep the public query fresh while sharing one geometry snapshot across scale retries.
+		-- Keep the public query fresh with a single disclosed geometry snapshot.
 		return self:FootprintLayoutWithGeometry(manual, fromId, toId, self:BuildFootprintGeometry(manual))
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FootprintLayoutWithGeometry(table manual, string fromId, string toId, table geometry)
-		-- Fit at least two stamps at the largest readable scale, independently for each live passage.
-		local best = { positions = {}, scale = 1 }
-		for _, scale in ipairs({1,0.8,0.6,0.5}) do
-			local positions = self:FootprintPositionsAtScaleWithGeometry(manual, fromId, toId, scale, geometry)
-			if #positions >= 2 then return { positions = positions, scale = scale } end
-			if #positions > #best.positions then best = { positions = positions, scale = scale } end
-		end
-		return best
+		-- A short passage may show one full-size stamp; never shrink art to force two stamps.
+		return { positions = self:FootprintPositionsAtScaleWithGeometry(manual, fromId, toId, 1, geometry), scale = 1 }
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositionsAtScale(table manual, string fromId, string toId, number scale)
-		-- Standalone scale queries use current public geometry with no retained cache.
-		return self:FootprintPositionsAtScaleWithGeometry(manual, fromId, toId, scale, self:BuildFootprintGeometry(manual))
+		-- Retain the old call signature; route length no longer changes stamp size.
+		return self:FootprintPositionsAtScaleWithGeometry(manual, fromId, toId, 1, self:BuildFootprintGeometry(manual))
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FootprintPositionsAtScaleWithGeometry(table manual, string fromId, string toId, number scale, table geometry)
-		-- Clip the edge centerline against disclosed node art before spacing compact stamps.
+		-- Clip fixed-size stamps against disclosed node art; keep the scale argument for caller compatibility.
+		scale = 1
 		local reversed = fromId > toId
 		local firstId, lastId = reversed and toId or fromId, reversed and fromId or toId
 		local from = self:FootprintPositionWithGeometry(manual, firstId, geometry)
@@ -552,7 +547,6 @@ script ExplorationJournalPresenterLogic extends Logic
 				if span >= 0 and #positions < 32 then
 					local stride = 30 * scale
 					local steps = math.floor(span/stride)+1
-					if steps == 1 and span >= 20 * scale then steps = 2 end
 					steps = math.min(32-#positions, steps)
 					local pitch = steps > 1 and math.min(stride, span/(steps-1)) or 0
 					local start = (interval.start+interval.finish-(steps-1)*pitch)/2
@@ -560,7 +554,7 @@ script ExplorationJournalPresenterLogic extends Logic
 				end
 			end
 			if #positions > #best then best = positions end
-			if #best >= 2 then break end
+			if #best >= 1 then break end
 		end
 		if reversed then
 			local ordered = {}
@@ -666,9 +660,9 @@ script ExplorationJournalPresenterLogic extends Logic
 			for i, position in ipairs(positions) do
 				local key = "EDGE_" .. edgeKey .. "_" .. tostring(i)
 				local marker = self:Marker(key, group, position, rotation, false)
-				marker.UITransformComponent.RectSize = Vector2(33,33) * stampLayout.scale
+				marker.UITransformComponent.RectSize = Vector2(33,33)
 				local backdrop = self.Markers[key].backdrop
-				if isvalid(backdrop) then backdrop.UITransformComponent.RectSize = Vector2(24,32) * stampLayout.scale end
+				if isvalid(backdrop) then backdrop.UITransformComponent.RectSize = Vector2(24,32) end
 				used[key] = true
 				if i == 1 then
 					local flashNeeded = false
@@ -677,7 +671,7 @@ script ExplorationJournalPresenterLogic extends Logic
 					end
 					if flashNeeded then
 						local glow = marker:GetChildByName("Glow")
-						glow.UITransformComponent.RectSize = Vector2(33,33) * stampLayout.scale
+						glow.UITransformComponent.RectSize = Vector2(33,33)
 						glow.Enable = true glow.CanvasGroupComponent.GroupAlpha = 0
 						self.Flashes[key] = { entity = glow, started = _UtilLogic.ElapsedSeconds }
 						log("DE-JOURNAL TRACE_FLASH_START edge=" .. edgeKey)

@@ -206,7 +206,8 @@ script RivalEncounterPolicyLogic extends Logic
 			end
 		end
 		if visibility == "UNKNOWN" or otherPower <= 0 then
-			return { known = false, visibility = "UNKNOWN", winBp = 0, otherPower = 0 }
+			return { known = false, visibility = "UNKNOWN", winBp = 0, otherPower = 0,
+				threatening = intel ~= nil and (intel.powerBandKey == "STRONG" or intel.powerBandKey == "DANGEROUS") }
 		end
 		local scale = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
 		local winBp = math.floor(ownPower * scale / math.max(1, ownPower + otherPower))
@@ -302,6 +303,29 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetObservedTraceEvidence(table run, table party, string otherPartyId)
+		-- Reads this observer's surviving footprint only; missing legacy condition stays unknown.
+		local intel = party ~= nil and party.rivalIntelByPartyId ~= nil and party.rivalIntelByPartyId[otherPartyId] or nil
+		local trace = type(intel) == "table" and intel.trace or nil
+		local nowTick = run ~= nil and (run.elapsedTicks or 0) or 0
+		if type(trace) ~= "table" or type(trace.expiresTick) ~= "number" or trace.expiresTick <= nowTick
+			or (trace.tier or "NOT_FOUND") == "NOT_FOUND" then return nil end
+		local direction = self:TraceIntelHasDirection(trace.tier or "")
+		local ageKnown = direction or trace.tier == "APPROXIMATE_AGE"
+		local age = ageKnown and type(trace.traceCreatedTick) == "number"
+			and math.max(0, nowTick - trace.traceCreatedTick) or nil
+		local detailed = trace.tier == "DIRECTION_AGE_AND_INJURY"
+		return { sourceKey = trace.sourceTraceKey or (otherPartyId .. ":" .. tostring(trace.observedTick or 0)),
+			partyId = otherPartyId, observedNodeId = trace.nodeId or "",
+			nodeId = direction and (trace.toNodeId or "") or (trace.nodeId or ""),
+			fromNodeId = direction and (trace.fromNodeId or "") or "", directionKnown = direction,
+			age = age, recent = age ~= nil and age <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS"),
+			health = detailed and (trace.health or "UNKNOWN") or "UNKNOWN",
+			injuryEvidence = detailed and trace.injuryEvidence == true,
+			expiresTick = trace.expiresTick }
+	end
+
+	@ExecSpace("ServerOnly")
 	method string GetKnownRivalNodeId(table run, table party, table other)
 		-- Returns the node this party currently knows for a rival from authoritative viewer intel.
 		if party == nil or other == nil or party.partyId == other.partyId then
@@ -315,9 +339,9 @@ script RivalEncounterPolicyLogic extends Logic
 			if intel.event ~= nil and (intel.event.expiresTick or 0) > (run.elapsedTicks or 0) then
 				return intel.event.nodeId or ""
 			end
-			if intel.trace ~= nil and (intel.trace.toNodeId or "") ~= ""
-				and self:TraceIntelHasDirection(intel.trace.tier or "") then
-				return intel.trace.toNodeId
+			local trace = self:GetObservedTraceEvidence(run, party, other.partyId)
+			if trace ~= nil and trace.directionKnown and trace.nodeId ~= "" then
+				return trace.nodeId
 			end
 		end
 		return ""
@@ -387,6 +411,11 @@ script RivalEncounterPolicyLogic extends Logic
 	method table GetEncounterDirectiveScores(string directive)
 		-- Returns persisted directive base scores for attack, cooperation, and retreat.
 		local selected = directive
+		-- Canonical strategies without a legacy score row must keep their own temperament.
+		if directive == "PARTY_HUNT" then selected = _AutoExplorationPolicyCatalogLogic:GetDirectiveForProfile("EVENT_VALUE")
+		elseif directive == "MONSTER_HUNT" then selected = _AutoExplorationPolicyCatalogLogic:GetDirectiveForProfile("PATH_COST")
+		elseif directive == "BALANCE" then selected = _AutoExplorationPolicyCatalogLogic:GetDirectiveForProfile("BOSS_DAMAGE")
+		elseif directive == "TREASURE_HUNTER" then selected = _AutoExplorationPolicyCatalogLogic:GetDirectiveForProfile("SURVIVAL") end
 		if _AutoExplorationPolicyCatalogLogic:GetDirective(selected) == nil then
 			local ordered = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
 			selected = ordered[1] or ""
@@ -443,6 +472,10 @@ script RivalEncounterPolicyLogic extends Logic
 		if estimate.known == true and (estimate.otherPower or 0) > 0 then
 			powerRatio = math.floor((estimate.otherPower or 0) * percentScale / ownPower)
 			self:AddScores(scores, _AutoExplorationPolicyCatalogLogic:GetEncounterPowerAdjustment(powerRatio))
+		elseif estimate.threatening == true then
+			-- An unbounded visible strong band is danger evidence, not an exact hidden power estimate.
+			self:AddScores(scores, _AutoExplorationPolicyCatalogLogic:GetEncounterPowerAdjustment(
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT") + 1))
 		end
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
 		if (party.averageMemberHpPercent or party.hpPercent or defaultHp)
@@ -477,6 +510,15 @@ script RivalEncounterPolicyLogic extends Logic
 				_AutoExplorationPolicyCatalogLogic:GetEncounterContextAdjustment("TREASURE_FARMING_STAGE0"))
 		end
 		local personality = _PersonalityPolicyLogic:GetDungeonPartyModifiers(party.snapshots or {})
+		local trace = self:GetObservedTraceEvidence(run, party, other.partyId)
+		if trace ~= nil and trace.recent then
+			local wounded = trace.injuryEvidence or trace.health == "WORN" or trace.health == "EXHAUSTED"
+			if directive == "PARTY_HUNT" and wounded and estimate.threatening ~= true then
+				scores.ATTACK += _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_WOUNDED_ATTACK_SCORE")
+			elseif (directive == "MONSTER_HUNT" or directive == "TREASURE_HUNTER") and not wounded then
+				scores.RETREAT += _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_HEALTHY_RETREAT_SCORE")
+			end
+		end
 		scores.ATTACK += personality.attackScoreFlat or 0
 		scores.RETREAT += personality.retreatScoreFlat or 0
 		return { scores = scores, powerRatio = powerRatio, situation = facts,

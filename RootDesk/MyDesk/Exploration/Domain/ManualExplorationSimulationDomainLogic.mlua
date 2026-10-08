@@ -295,9 +295,17 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		-- A stable objective skips the full BT; only the current first hop is recomputed.
 		local state = npc ~= nil and npc.autoStrategyState or nil
 		local targetNodeId = state ~= nil and (state.currentObjectiveNodeId or "") or ""
+		local hasRivalIntel = false
+		for otherId, intel in pairs(npc ~= nil and (npc.rivalIntelByPartyId or {}) or {}) do
+			if otherId ~= "schemaVersion" and type(intel) == "table"
+				and (intel.trace ~= nil or intel.proximity ~= nil or intel.event ~= nil) then
+				hasRivalIntel = true
+				break
+			end
+		end
 		local blocked = targetNodeId == "" or targetNodeId == npc.nodeId or npc.deferredNodeFunction == true
 			or npc.pendingEncounter ~= nil or npc.pendingActivity ~= nil or npc.pendingNodeBattle ~= nil
-			or npc.lastTraceIntel ~= nil
+			or npc.lastTraceIntel ~= nil or hasRivalIntel
 			or npc.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, npc)
 		if blocked then self:SupportClearNpcStrategyObjective(npc); return { ok = false } end
 		local lastReason = state.lastReason or ""

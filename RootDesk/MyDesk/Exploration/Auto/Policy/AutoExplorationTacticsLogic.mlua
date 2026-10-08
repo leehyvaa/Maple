@@ -1,0 +1,137 @@
+@Logic
+script AutoExplorationTacticsLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Registers the shared tactical policy for live auto, batch auto, and rival squads.
+		if not Environment:IsPublishedPlay() then log("[VRF] AI_TRACE_TACTICS_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMemory(table party)
+		-- Additive run memory only; preserve older strategy state and unknown future schemas.
+		local state = party ~= nil and party.autoStrategyState or nil
+		if type(state) ~= "table" or state.schemaVersion ~= 1 then return nil end
+		if state.traceTactics == nil then
+			state.traceTactics = { schemaVersion = 1, sourceKey = "", nodeId = "", holdUntilTick = 0,
+				lastHandledKey = "" }
+		end
+		local memory = state.traceTactics
+		if type(memory) ~= "table" or memory.schemaVersion ~= 1 then return nil end
+		return memory
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasOwnIncidentTraces(table run, table party)
+		-- Inspect only this squad's footprints, using the same endpoint rule as REMOVE_TRACE.
+		for nodeId, traces in pairs(run.traces or {}) do
+			if type(traces) == "table" then
+				for _, trace in ipairs(traces) do
+					local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
+					local incident = fromId == party.nodeId or toId == party.nodeId
+						or fromId == "" and toId == "" and nodeId == party.nodeId
+					local alive = type(trace.expiresTick) == "number" and trace.expiresTick > (run.elapsedTicks or 0)
+						or trace.expiresTick == nil and (trace.expiresTurn or 0) > (run.turn or 0)
+					if trace.partyId == party.partyId and incident and alive then return true end
+				end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareAmbush(table run, table party, string sourceKey, string reason)
+		-- Erase once through the command path, take the stance, then wait for a bounded recheck window.
+		local memory = self:GetMemory(party)
+		if memory == nil or memory.lastHandledKey == sourceKey then return nil end
+		local nowTick = run.elapsedTicks or 0
+		if memory.sourceKey ~= sourceKey or memory.nodeId ~= party.nodeId then
+			memory.sourceKey, memory.nodeId, memory.holdUntilTick = sourceKey, party.nodeId, 0
+		end
+		local command = "WAIT"
+		if (memory.holdUntilTick or 0) > 0 then
+			if nowTick >= memory.holdUntilTick then
+				memory.lastHandledKey = sourceKey
+				return nil
+			end
+		elseif self:HasOwnIncidentTraces(run, party) then
+			command = "REMOVE_TRACE"
+		elseif party.ambushNodeId ~= party.nodeId then
+			command = "AMBUSH"
+		else
+			-- Start the hold only after AMBUSH actually applied; cleanup/stance each consume their normal turn.
+			memory.holdUntilTick = nowTick + _AutoExplorationPolicyCatalogLogic:GetInteger("PARTY_HUNT_RECHECK_TICKS")
+		end
+		return { status = "RUNNING", command = command, argument = "", nodeId = party.nodeId,
+			reason = reason .. "_" .. command }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectLocalLead(table run, table party, table plan)
+		-- Rank only observed traces at this node or its visible neighbors; never query a rival's live position/stats.
+		local near = { [party.nodeId] = true }
+		for _, nodeId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)) do
+			near[nodeId] = true
+		end
+		local memory = self:GetMemory(party)
+		local best = nil
+		for otherId, intel in pairs(party.rivalIntelByPartyId or {}) do
+			if otherId ~= "schemaVersion" and otherId ~= party.partyId and type(intel) == "table" then
+				local trace = _RivalEncounterPolicyLogic:GetObservedTraceEvidence(run, party, otherId)
+				local other = run.parties[otherId]
+				local friendly = other ~= nil and ((party.allianceId or "") ~= "" and party.allianceId == other.allianceId
+					or _RivalEncounterPolicyLogic:MatchesAnyPartyToken(other, plan.cooperateTokens))
+				local avoid = other ~= nil and _RivalEncounterPolicyLogic:MatchesAnyPartyToken(other, plan.avoidTokens)
+				-- Explicit avoidance outranks cooperation; no trace implies no tactical knowledge.
+				if trace ~= nil and (not friendly or avoid) and near[trace.nodeId] == true
+					and (memory == nil or memory.lastHandledKey ~= trace.sourceKey)
+					and (trace.recent or trace.age == nil and trace.observedNodeId == party.nodeId) then
+					trace.avoid = avoid
+					trace.wounded = trace.injuryEvidence or trace.health == "WORN" or trace.health == "EXHAUSTED"
+					if best == nil or avoid and not best.avoid
+						or avoid == best.avoid and ((trace.age or 1000000) < (best.age or 1000000)
+						or (trace.age or 1000000) == (best.age or 1000000) and otherId < best.partyId) then
+						best = trace
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseIntent(table run, table party, table plan)
+		-- Persona chooses pursuit, evasion, or preparation; the shared command executor still owns all effects.
+		if run == nil or party == nil or plan == nil or party.state ~= "ACTIVE" or party.bossEngaged == true
+			or (run.pendingBattleId or "") ~= ""
+			or party.pendingEncounter ~= nil and (party.pendingEncounter.kind or "NONE") ~= "NONE"
+			or party.pendingActivity ~= nil and (party.pendingActivity.kind or "NONE") ~= "NONE"
+			or party.pendingNodeBattle ~= nil then return nil end
+		local lead = self:SelectLocalLead(run, party, plan)
+		if lead == nil then return nil end
+		local memory = self:GetMemory(party)
+		if memory == nil then return nil end
+		local hunter = plan.strategyId == "PARTY_HUNT"
+		local cautious = plan.strategyId == "MONSTER_HUNT" or plan.strategyId == "TREASURE"
+			or plan.strategyId == "TREASURE_HUNTER"
+		local lowHp = (party.averageMemberHpPercent or party.hpPercent or 100)
+			<= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX")
+		local lowSupply = (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX")
+		if lead.recent and (lead.avoid or lowHp or lowSupply
+			or cautious and not plan.aggressiveFarming and not lead.wounded) then
+			memory.lastHandledKey = lead.sourceKey
+			return { moveKind = "AWAY", targetNodeId = lead.nodeId, reason = "TRACE_AVOID_RECENT" }
+		end
+		if lowHp or lowSupply or lead.avoid then return nil end
+		if hunter or plan.strategyId == "BALANCE" and lead.recent and lead.wounded then
+			if lead.recent and lead.directionKnown and lead.nodeId ~= party.nodeId then
+				return { moveKind = "TOWARD", targetNodeId = lead.nodeId,
+					reason = lead.wounded and "TRACE_TRACK_WOUNDED" or "TRACE_TRACK_DIRECTION" }
+			end
+			-- Reaching a last-known destination is a reason to scout, never proof of a weak/current occupant.
+			return self:PrepareAmbush(run, party, lead.sourceKey, "TRACE_AMBUSH")
+		end
+		return nil
+	end
+
+end
