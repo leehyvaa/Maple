@@ -454,6 +454,7 @@ script ChampionsSeasonDomainLogic extends Logic
 		local conditions = _AsyncSnapshotLogic:CopyValue(season.conditions)
 		if type(conditions) == "table" then conditions.periodSeed = nil end
 		local view = { schemaVersion = 6, seasonId = season.seasonId, state = season.state,
+			serverNowUtcMs = nowUtcMs,
 			calendar = _ChampionsLeaguePolicyLogic:BuildEvent(nowUtcMs),
 			schedule = _AsyncSnapshotLogic:CopyValue(season.schedule),
 			conditions = conditions,
@@ -472,10 +473,14 @@ script ChampionsSeasonDomainLogic extends Logic
 			if id ~= "schemaVersion" and registration.ownerToken == ownerToken then
 				local stageSummary = _ChampionsBracketDomainLogic:BuildClientStageSummary(registration)
 				local memberIds = {}
+				local rosterCandidates = {}
 				for _, combatant in ipairs(registration.roster or {}) do
 					local sourceId = (combatant.sourceCharacterId ~= nil and combatant.sourceCharacterId ~= "") and combatant.sourceCharacterId or (combatant.characterId or "")
 					if sourceId ~= "" then
 						table.insert(memberIds, sourceId)
+						-- Selection follows the frozen registration even if the live character is later retired.
+						table.insert(rosterCandidates, { characterId = sourceId,
+							displayName = combatant.displayName or combatant.name or sourceId })
 					end
 				end
 				view.playerRegistration = {
@@ -483,6 +488,7 @@ script ChampionsSeasonDomainLogic extends Logic
 					league = registration.league,
 					rosterSize = #(registration.roster or {}),
 					rosterMemberIds = memberIds,
+					rosterCandidates = rosterCandidates,
 					registeredAtUtcMs = registration.registeredAtUtcMs,
 					prelimMatchesPlayed = stageSummary.prelimMatchesPlayed,
 					prelimMatchLimit = stageSummary.prelimMatchLimit,

@@ -133,7 +133,7 @@ script TransferMarketUILogic extends Logic
 		self:SetChildText(row, "Power", tostring(self:ListingPower(listing)))
 		local price = (listing.currentBid or 0) > 0 and listing.currentBid or listing.startPrice
 		self:SetChildText(row, "Price", tostring(price or 0))
-		self:SetChildText(row, "Remaining", self:FormatRemaining(listing.remainingMs))
+		self:SetChildText(row, "Remaining", self:FormatRemaining(self:ListingRemaining(listing)))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -175,12 +175,7 @@ script TransferMarketUILogic extends Logic
 		self.Handlers = {}
 		self.Listings = {}
 		self.PendingAcquisitions = {}
-		self.RemainingLabels = {
-			day = _PresentationCopyCatalogLogic:Text("ui.market.002"),
-			dayHour = _PresentationCopyCatalogLogic:Text("ui.market.003"),
-			hour = _PresentationCopyCatalogLogic:Text("ui.market.004"),
-			minute = _PresentationCopyCatalogLogic:Text("ui.market.005")
-		}
+		self:RefreshRemainingLabels()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenDismissLogic:Back() end)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.previous = self.PreviousButton.Entity:ConnectEvent(ButtonClickEvent, function()
@@ -253,15 +248,123 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		-- Updates client presentation state for refresh.
-		if not self.VisitActive or not self.ScreenRoot.Enable or self.LatestMutationRequestId ~= "" then return end
+		-- An explicit retry starts a fresh bounded read budget, never a bid replay.
+		self:RequestMarketRefresh(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestMarketRefresh(boolean automatic)
+		-- Record ownership before dispatch and keep cached rows read-only until a valid snapshot arrives.
+		if not self.VisitActive or not self.ScreenRoot.Enable or self.LatestMutationRequestId ~= ""
+			or self.LatestQueryRequestId ~= "" then return end
+		if automatic then
+			local readBudget = { automaticRecoveryReads = self._T.automaticRecoveryReads }
+			local allowed = _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(readBudget)
+			self._T.automaticRecoveryReads = readBudget.automaticRecoveryReads
+			if not allowed then return end
+		else
+			self._T.automaticRecoveryReads = 0
+			self._T.marketNotice = nil
+			self._T.marketNoticeCode = ""
+		end
+		self._T.marketReady = false
 		local bridge = self:GetBridge()
 		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026")
+			self:RenderRequestControls()
 			return
 		end
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.001")
+		self.StatusText.Text = self._T.marketNotice or _PresentationCopyCatalogLogic:Text("ui.market.001")
 		self.LatestQueryRequestId = "market-query-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid()
+		self._T.marketRequestElapsed = 0
+		self:RenderRequestControls()
 		_GameRequestBridgeMarketLogic:RequestQueryTransferMarket(bridge, self.LatestQueryRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ListingRemaining(table listing)
+		-- Measure elapsed client time from the server's remaining duration, without relying on the client's wall clock.
+		local elapsed = math.max(0, _UtilLogic.ElapsedSeconds - (self._T.marketObservedAt or _UtilLogic.ElapsedSeconds))
+		return math.max(0, math.ceil((listing.remainingMs or 0) - elapsed * 1000))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanPlaceBid()
+		-- Rendering, selection and RPC dispatch share the same pending/recovery/deadline gate.
+		if not self.VisitActive or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable
+			or self._T.marketReady ~= true or self.LatestQueryRequestId ~= ""
+			or self.LatestMutationRequestId ~= "" then return false end
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		return listing ~= nil and listing.isOwnListing ~= true and self:ListingRemaining(listing) > 0
+			and listing.minimumBid <= (listing.maximumBid or 9007199254740991)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRequestControls()
+		-- Disable the components instead of making controls disappear during network requests.
+		local canBid = self:CanPlaceBid()
+		if isvalid(self.BidButton) then self.BidButton.Enable = canBid end
+		if isvalid(self.BidAmountInput) then self.BidAmountInput.Enable = canBid end
+		if isvalid(self.RefreshButton) then
+			self.RefreshButton.Enable = self.LatestQueryRequestId == "" and self.LatestMutationRequestId == ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Timeouts reconcile through bounded reads; local clock labels never poll storage every tick.
+		if not self.VisitActive or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		if self.LatestQueryRequestId ~= "" or self.LatestMutationRequestId ~= "" then
+			self._T.marketRequestElapsed = (self._T.marketRequestElapsed or 0) + math.max(0, delta)
+			if self._T.marketRequestElapsed >= _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then
+				self.LatestQueryRequestId = ""
+				self.LatestMutationRequestId = ""
+				self._T.marketReady = false
+				self._T.marketNotice = _PresentationCopyCatalogLogic:Text("ui.market.request_retry")
+				self._T.marketNoticeCode = "REQUEST_TIMEOUT"
+				self.StatusText.Text = self._T.marketNotice
+				self:RenderRequestControls()
+				log_warning("[VRF] DE-MARKET REQUEST_TIMEOUT recovery=read-only")
+				self:RequestMarketRefresh(true)
+				return
+			end
+		end
+		self._T.marketClockElapsed = (self._T.marketClockElapsed or 0) + math.max(0, delta)
+		if self._T.marketClockElapsed < 1 then return end
+		self._T.marketClockElapsed = 0
+		local rows = self:GetRowButtons()
+		local start = (self.PageIndex - 1) * #rows
+		for slot, button in ipairs(rows) do
+			local listing = self.Listings[start + slot]
+			if isvalid(button) and listing ~= nil then
+				self:SetChildText(button.Entity, "Remaining", self:FormatRemaining(self:ListingRemaining(listing)))
+			end
+		end
+		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if selected ~= nil then
+			self:SetChildText(_EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel"),
+				"TimeSummary", self:FormatRemaining(self:ListingRemaining(selected)))
+		end
+		self:RenderRequestControls()
+		if self._T.marketReady ~= true or self.LatestMutationRequestId ~= "" or self.LatestQueryRequestId ~= "" then return end
+		for _, listing in ipairs(self.Listings) do
+			if self:ListingRemaining(listing) <= 0 then
+				-- One expiry-driven read settles the auction; failure leaves an explicit refresh action.
+				self:RequestMarketRefresh(true)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshRemainingLabels()
+		-- Duration units follow locale changes as well as initial screen setup.
+		self.RemainingLabels = {
+			day = _PresentationCopyCatalogLogic:Text("ui.market.002"),
+			dayHour = _PresentationCopyCatalogLogic:Text("ui.market.003"),
+			hour = _PresentationCopyCatalogLogic:Text("ui.market.004"),
+			minute = _PresentationCopyCatalogLogic:Text("ui.market.005")
+		}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -285,6 +388,7 @@ script TransferMarketUILogic extends Logic
 				self.BidAmountInput.Text = ""
 				self.BidAmountInput.Entity.Enable = false
 			end
+			self:RenderRequestControls()
 			return
 		end
 		local c = listing.character
@@ -292,8 +396,8 @@ script TransferMarketUILogic extends Logic
 			and _PresentationCopyCatalogLogic:Text("ui.market.012")
 			or _PresentationCopyCatalogLogic:Text("ui.market.007")
 		local skills = {}
-		for _, skillId in pairs(c.skillSlots or {}) do
-			if skillId ~= "" and skillId ~= "schemaVersion" then
+		for slot, skillId in pairs(c.skillSlots or {}) do
+			if slot ~= "schemaVersion" and type(skillId) == "string" and skillId ~= "" then
 				local displayName = _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
 				table.insert(skills, displayName ~= "" and displayName or _PresentationCopyCatalogLogic:Text("ui.market.013"))
 			end
@@ -302,8 +406,6 @@ script TransferMarketUILogic extends Logic
 		self.DetailText.Text = tostring(c.displayName or c.characterId) .. "  ·  " .. source
 				.. _PresentationCopyCatalogLogic:Text("ui.market.008")
 				.. tostring((listing.currentBid or 0) > 0 and listing.currentBid or listing.startPrice or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.market.009")
-				.. self:FormatRemaining(listing.remainingMs)
 				.. "\nLv."
 				.. tostring(c.level)
 				.. _PresentationCopyCatalogLogic:Text("ui.market.015")
@@ -317,15 +419,24 @@ script TransferMarketUILogic extends Logic
 				.. "\n" .. _ClientDisplaySettingsLogic:FormatStatPair("sense", c.stats.sense, "luck", c.stats.luck)
 			.. _PresentationCopyCatalogLogic:Text("ui.market.019") .. (#skills > 0 and table.concat(skills,
 				", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
-			.. _PresentationCopyCatalogLogic:Text("ui.market.021") .. self:FormatRemaining(listing.remainingMs)
 			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
 		self:ResizeDetailContent()
 		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.minimum_bid") .. " " .. tostring(listing.minimumBid)
+		if listing.maximumBid ~= nil then
+			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.bid_range") .. " "
+				.. tostring(listing.minimumBid) .. " – " .. tostring(listing.maximumBid)
+		end
+		if listing.isOwnListing == true then
+			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.own_listing")
+		elseif listing.minimumBid > (listing.maximumBid or 9007199254740991) then
+			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.bid_limit")
+		end
 		self.BidButton.Entity.Enable = true
 		if isvalid(self.BidAmountInput) then
 			self.BidAmountInput.Entity.Enable = true
 			self.BidAmountInput.Text = tostring(self.BidAmount)
 		end
+		self:RenderRequestControls()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -335,7 +446,7 @@ script TransferMarketUILogic extends Logic
 		if not isvalid(panel) then return end
 		_CharacterAbilityStarPresenterLogic:Render(panel:GetChildByName("AbilityRating"), listing ~= nil and listing.character or nil)
 		local avatar = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel/PortraitFrame/Avatar")
-		self:SetChildText(panel, "PolicyText", "ui.market.policy_compact")
+		self:SetChildText(panel, "PolicyText", _PresentationCopyCatalogLogic:Text("ui.market.policy_compact"))
 		if listing == nil then
 			for _, name in ipairs({"CharacterName", "PowerSummary", "PriceSummary", "TimeSummary"}) do
 				self:SetChildText(panel, name, "")
@@ -348,7 +459,7 @@ script TransferMarketUILogic extends Logic
 		self:SetChildText(panel, "PowerSummary", _PresentationCopyCatalogLogic:Text("ui.market.column_power") .. " " .. tostring(self:ListingPower(listing)))
 		local price = (listing.currentBid or 0) > 0 and listing.currentBid or listing.startPrice
 		self:SetChildText(panel, "PriceSummary", _PresentationCopyCatalogLogic:Text("ui.market.column_price") .. " " .. tostring(price or 0))
-		self:SetChildText(panel, "TimeSummary", self:FormatRemaining(listing.remainingMs))
+		self:SetChildText(panel, "TimeSummary", self:FormatRemaining(self:ListingRemaining(listing)))
 		_AvatarAppearanceUILogic:ApplyVisible(avatar, c.renderAppearance or c.appearance)
 	end
 
@@ -401,22 +512,17 @@ script TransferMarketUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyBidInput(string text, boolean commit)
-		-- Parses a typed bid. On commit, clamps to the listing minimum and rewrites the field.
+	method boolean ApplyBidInput(string text, boolean commit)
+		-- Reject non-finite/oversized input before assigning an integer or dispatching a financial command.
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
-		if listing == nil then
-			return
-		end
+		if listing == nil then return false end
 		local parsed = tonumber(text)
-		if parsed == nil then
+		if parsed == nil or parsed ~= parsed or parsed < -9007199254740991
+			or parsed > (listing.maximumBid or 9007199254740991) then
 			if commit then
-				self.BidAmount = listing.minimumBid
-				if isvalid(self.BidAmountInput) then
-					self.BidAmountInput.Text = tostring(self.BidAmount)
-				end
-				log("DE-MARKET BID_INPUT invalid amount=" .. tostring(self.BidAmount))
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.invalid_bid")
 			end
-			return
+			return false
 		end
 		local amount = math.floor(parsed)
 		if commit then
@@ -427,31 +533,36 @@ script TransferMarketUILogic extends Logic
 		end
 		self.BidAmount = amount
 		log("DE-MARKET BID_INPUT amount=" .. tostring(self.BidAmount) .. " commit=" .. tostring(commit))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlaceBid()
-		-- Updates client presentation state for place bid.
-		if not self.VisitActive or not self.ScreenRoot.Enable then return end
+		-- A pending command cannot be replaced by another click, selection or localization render.
+		if not self:CanPlaceBid() then return end
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		if listing == nil then
 			return
 		end
 		if isvalid(self.BidAmountInput) then
-			self:ApplyBidInput(self.BidAmountInput.Text, true)
+			if not self:ApplyBidInput(self.BidAmountInput.Text, true) then return end
 		end
-		log("DE-MARKET PLACE_BID amount=" .. tostring(self.BidAmount))
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.025")
-		self.BidButton.Entity.Enable = false
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026")
 			return
 		end
+		log("[VRF] DE-MARKET PLACE_BID amount=" .. tostring(self.BidAmount))
+		self._T.marketNotice = nil
+		self._T.marketNoticeCode = ""
+		self._T.automaticRecoveryReads = 0
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.025")
 		-- An earlier query cannot project balances or holds across this submitted mutation.
 		self.LatestQueryRequestId = ""
 		self.LatestMutationRequestId = _SupportDiagnosticLogic:BeginRequest("PlaceTransferBid",
 			"market-bid-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid(), "LISTING", listing.listingId)
+		self._T.marketRequestElapsed = 0
+		self:RenderRequestControls()
 		_GameRequestBridgeMarketLogic:RequestPlaceTransferBid(bridge, listing.listingId, self.BidAmount, self.LatestMutationRequestId)
 	end
 
@@ -484,6 +595,34 @@ script TransferMarketUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsMarketPayload(table payload)
+		-- Omitted empty arrays are legal native JSON; missing/invalid snapshots must not clear visible data.
+		local integerInRange = function(value, minimum)
+			return type(value) == "number" and value == value and value >= minimum
+				and value <= 9007199254740991 and value == math.floor(value)
+		end
+		if type(payload) ~= "table" or type(payload.market) ~= "table" or payload.market.schemaVersion ~= 1
+			or not integerInRange(payload.market.serverNowUtcMs, 0) or not integerInRange(payload.gold, 0) then return false end
+		local listings = payload.market.listings
+		if listings == nil then listings = {} end
+		if type(listings) ~= "table"
+			or (payload.pendingAcquisitions ~= nil and type(payload.pendingAcquisitions) ~= "table") then return false end
+		local count, ids = 0, {}
+		for index, listing in pairs(listings) do
+			if not integerInRange(index, 1) or type(listing) ~= "table" or type(listing.listingId) ~= "string"
+				or listing.listingId == "" or ids[listing.listingId] then return false end
+			if type(listing.character) ~= "table" or type(listing.character.stats) ~= "table"
+				or (listing.character.skillSlots ~= nil and type(listing.character.skillSlots) ~= "table")
+				or not integerInRange(listing.minimumBid, 1) or not integerInRange(listing.remainingMs, 0)
+				or (listing.maximumBid ~= nil and not integerInRange(listing.maximumBid, 1)) then return false end
+			ids[listing.listingId] = true
+			count += 1
+			if index > #listings then return false end
+		end
+		return count == #listings
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnTransferMarketRequestResult(UIPresentationEvent event)
 		-- Handles the on transfer market request result event for the owning runtime object.
@@ -510,29 +649,60 @@ script TransferMarketUILogic extends Logic
 			if requestId == "" or requestId ~= self.LatestMutationRequestId then return end
 			self.LatestMutationRequestId = ""
 		end
+		self._T.marketRequestElapsed = 0
 		if envelope.ok ~= true then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code)
-			self.BidButton.Entity.Enable = true
+			self._T.marketReady = false
+			self._T.marketNotice = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code)
+			self._T.marketNoticeCode = envelope.code or ""
+			self.StatusText.Text = self._T.marketNotice
+			self:RenderRequestControls()
+			if operation == "PlaceTransferBid" then self:RequestMarketRefresh(true) end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. "INVALID_PAYLOAD"
-			self.BidButton.Entity.Enable = true
+		if payload == nil or not self:IsMarketPayload(payload) then
+			self._T.marketReady = false
+			self._T.marketNotice = _PresentationCopyCatalogLogic:Text("ui.market.request_retry")
+			self._T.marketNoticeCode = "INVALID_PAYLOAD"
+			self.StatusText.Text = self._T.marketNotice
+			log_warning("DE-MARKET INVALID_PAYLOAD operation=" .. operation)
+			self:RenderRequestControls()
+			if operation == "PlaceTransferBid" then self:RequestMarketRefresh(true) end
 			return
 		end
-		self.Listings = payload.market ~= nil and (payload.market.listings or {}) or {}
+		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		local selectedId = selected ~= nil and selected.listingId or ""
+		self.Listings = payload.market.listings or {}
 		self.PendingAcquisitions = payload.pendingAcquisitions or {}
-		self.BalanceText.Text = tostring(payload.gold or 0)
-		self.StatusText.Text = operation == "PlaceTransferBid"
+		self.BalanceText.Text = tostring(payload.gold)
+		self._T.marketObservedAt = _UtilLogic.ElapsedSeconds
+		self._T.marketClockElapsed = 0
+		self._T.marketReady = true
+		self._T.automaticRecoveryReads = 0
+		-- A reconciled read clears uncertain/pending notices but preserves a confirmed bid rejection.
+		local rejected = { BID_STATE_CHANGED = true, BID_AMOUNT_INVALID = true, AUCTION_CLOSED = true,
+			OWN_LISTING_BID_FORBIDDEN = true, LISTING_NOT_AVAILABLE = true, RESOURCE_LOW_gold = true }
+		local notice = rejected[self._T.marketNoticeCode or ""] and self._T.marketNotice or nil
+		self._T.marketNotice = nil
+		self._T.marketNoticeCode = ""
+		self.StatusText.Text = notice or (operation == "PlaceTransferBid"
 			and _PresentationCopyCatalogLogic:Text("ui.market.029")
-			or _PresentationCopyCatalogLogic:Text("ui.market.030")
+			or _PresentationCopyCatalogLogic:Text("ui.market.030"))
 		self:RenderPendingAcquisitionStatus()
 		self.PageIndex = math.max(1, math.min(self.PageIndex,
 			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
 		self.SelectedIndex = 0
+		for index, listing in ipairs(self.Listings) do
+			if listing.listingId == selectedId then
+				self.SelectedIndex = index
+				self.PageIndex = math.ceil(index / #self:GetRowButtons())
+				self.BidAmount = math.max(listing.minimumBid, self.BidAmount)
+				break
+			end
+		end
 		self:Render()
-		if operation == "PlaceTransferBid" then self:Refresh() end
+		-- PlaceBid already returns QueryMarket's reconciled snapshot; another read used to clear new selections.
+		log("[VRF] DE-MARKET SNAPSHOT_APPLIED listings=" .. tostring(#self.Listings) .. " operation=" .. operation)
 	end
 
 
@@ -541,6 +711,7 @@ script TransferMarketUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
 				and self.ScreenRoot.Enable then
+			self:RefreshRemainingLabels()
 			self:RenderPendingAcquisitionStatus()
 			self:Render()
 		end
@@ -577,6 +748,12 @@ script TransferMarketUILogic extends Logic
 		self.VisitActive = active
 		self.LatestQueryRequestId = ""
 		self.LatestMutationRequestId = ""
+		self._T.marketReady = false
+		self._T.marketRequestElapsed = 0
+		self._T.marketClockElapsed = 0
+		self._T.marketNotice = nil
+		self._T.marketNoticeCode = ""
+		self._T.automaticRecoveryReads = 0
 	end
 
 	@ExecSpace("ClientOnly")

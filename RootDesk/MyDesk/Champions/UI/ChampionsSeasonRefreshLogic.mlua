@@ -28,6 +28,30 @@ script ChampionsSeasonRefreshLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ObserveSeason(table season)
+		-- Schedule one read at the next server-authored phase boundary, including an idle off-season.
+		self._T.phaseRefreshAt = nil
+		self._T.phaseSeasonId = season.seasonId
+		local nowUtcMs = tonumber(season.serverNowUtcMs) or DateTime.UtcNow.Elapsed
+		local calendar = season.calendar or {}
+		local deadline = tonumber(calendar.nextStartsAtUtcMs)
+		if calendar.state ~= "OFF_SEASON" then
+			local fields = { REGISTRATION = "registrationEndsAtUtcMs", PRELIMINARY = "preliminaryEndsAtUtcMs",
+				MAIN_TOURNAMENT = "mainEndsAtUtcMs", FINALS = "finalsEndsAtUtcMs", RESULTS_READY = "endsAtUtcMs" }
+			for _, league in pairs(season.leagues or {}) do
+				local field = type(league) == "table" and fields[league.state] or nil
+				local boundary = field ~= nil and tonumber((season.schedule or {})[field]) or nil
+				if boundary ~= nil and boundary > 0 and (deadline == nil or deadline <= 0 or boundary < deadline) then
+					deadline = boundary
+				end
+			end
+		end
+		if deadline ~= nil and deadline > 0 then
+			self._T.phaseRefreshAt = _UtilLogic.ElapsedSeconds + math.max(0, deadline - nowUtcMs) / 1000
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Tick()
 		-- Refresh at most once per five seconds; fifteen-second reconciliation covers dropped hints and deadlines.
 		if _UIScreenStateLogic.CurrentLayer ~= "MODAL" or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
@@ -44,7 +68,9 @@ script ChampionsSeasonRefreshLogic extends Logic
 		local active = season.seasonId == nil or match.active == true or match.queued == true
 			or _HeadquartersUILogic:NeedsSeasonRefresh()
 		local dirty = self.DirtySeasonId ~= "" and self.DirtySeasonId == season.seasonId
-		if not dirty and (not active or self.IdleSeconds < reconcile) then return end
+		local boundaryDue = self._T.phaseSeasonId == season.seasonId and self._T.phaseRefreshAt ~= nil
+			and _UtilLogic.ElapsedSeconds >= self._T.phaseRefreshAt
+		if not dirty and not boundaryDue and (not active or self.IdleSeconds < reconcile) then return end
 		if _HeadquartersUILogic:RequestSeasonRefresh(true) then
 			self.DirtySeasonId = ""
 			self.IdleSeconds = 0
@@ -59,5 +85,7 @@ script ChampionsSeasonRefreshLogic extends Logic
 		self.TimerId = 0
 		self.DirtySeasonId = ""
 		self.IdleSeconds = 0
+		self._T.phaseRefreshAt = nil
+		self._T.phaseSeasonId = nil
 	end
 end

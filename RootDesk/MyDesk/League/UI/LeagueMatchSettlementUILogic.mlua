@@ -189,6 +189,8 @@ script LeagueMatchSettlementUILogic extends Logic
 				else
 					rowEntity.Enable = true
 					self:RenderRow(rowEntity, entry, i)
+					local pointsText = rowEntity:GetChildByName("GainedPointsText")
+					if isvalid(pointsText) then pointsText.Enable = s.phase ~= "PLAYOFF" end
 				end
 			end
 		end
@@ -262,6 +264,7 @@ script LeagueMatchSettlementUILogic extends Logic
 		end
 
 		local pointsVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText")
+		if isvalid(pointsVal) then pointsVal.Enable = s.phase ~= "PLAYOFF" end
 		if isvalid(pointsVal) and pointsVal.TextGUIRendererComponent ~= nil then
 			local pts = summary.gainedPoints or 0
 			local pointsLabel = _PresentationCopyCatalogLogic:Text("ui.league.045")

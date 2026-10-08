@@ -152,12 +152,17 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 
 		local playerEntries = {}
 		for _, entry in ipairs(p.playerEntries or {}) do
-			table.insert(playerEntries, self:BuildEntryView(entry, season, profile))
+			local view = self:BuildEntryView(entry, season, profile)
+			-- Playoffs accumulate exploration score only; preserve old stored entries without advertising their regular points.
+			if view ~= nil and p.phase == "PLAYOFF" then view.gainedPoints = 0 end
+			table.insert(playerEntries, view)
 		end
 
 		local otherEntries = {}
 		for _, entry in ipairs(p.otherEntries or {}) do
-			table.insert(otherEntries, self:BuildEntryView(entry, season, profile))
+			local view = self:BuildEntryView(entry, season, profile)
+			if view ~= nil and p.phase == "PLAYOFF" then view.gainedPoints = 0 end
+			table.insert(otherEntries, view)
 		end
 
 		local beforeStandings = self:BuildStandingsView(p.beforeStandings, season, profile)

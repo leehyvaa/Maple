@@ -216,6 +216,8 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		local neededSlots = 0
 		for _, reward in ipairs(cargo.items or {}) do
+			-- Frozen pre-update cargo keeps its receipts but cannot export dungeon-only items.
+			if _InventoryOperationCatalogLogic:IsDungeonOnlyItem(reward.templateId or "") then continue end
 			if reward.kind == "EQUIPMENT" then
 				if _EquipmentCatalogLogic:Get(reward.templateId or "") == nil then
 					return { ok = false, code = "EQUIPMENT_TEMPLATE_INVALID", duplicate = false }
@@ -243,6 +245,7 @@ script SettlementRewardSupportLogic extends Logic
 		local grantedStones = 0
 		local grantedMaterials = 0
 		for index, reward in ipairs(cargo.items or {}) do
+			if _InventoryOperationCatalogLogic:IsDungeonOnlyItem(reward.templateId or "") then continue end
 			local quantity = math.max(1, reward.quantity or 1)
 			if reward.kind == "SKILL_STONE" then
 				local skillId = _SkillDefinitionCatalogLogic:CanonicalSkillId(reward.skillId or string.gsub(reward.templateId or "",

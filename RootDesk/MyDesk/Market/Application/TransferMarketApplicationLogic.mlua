@@ -459,6 +459,8 @@ script TransferMarketApplicationLogic extends Logic
 			return self:Result(false, first.code, nil)
 		end
 		local synced = self:SyncEntitlements(owner, first)
+		-- A failed refund/import save is not a synchronized balance; preserve the error for client recovery.
+		if not synced.ok then return self:Result(false, synced.code, nil) end
 		local result = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
 		local resources = owner:GetComponent("script.PlayerResourceComponent"):GetData()
 		return self:Result(result.ok,
@@ -512,7 +514,8 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		local query = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
 		if not query.ok then return self:Result(false, query.code, nil) end
-		self:SyncEntitlements(owner, query)
+		local synced = self:SyncEntitlements(owner, query)
+		if not synced.ok then return self:Result(false, synced.code, nil) end
 		local target = nil
 		for _, listing in ipairs(query.market.listings or {}) do
 			if listing.listingId == listingId then target = listing break end
@@ -554,7 +557,8 @@ script TransferMarketApplicationLogic extends Logic
 		if not result.ok then
 			return self:Result(false, result.code, nil)
 		end
-		self:SyncEntitlements(owner, result)
+		local synced = self:SyncEntitlements(owner, result)
+		if not synced.ok then return self:MailboxResult(false, synced.code, nil) end
 		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = owner.PlayerComponent.ProfileCode })
 		return self:MailboxResult(refreshed.ok, refreshed.code, refreshed.mailbox)
 	end

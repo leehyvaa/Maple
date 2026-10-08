@@ -53,6 +53,7 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes mailbox ui logic and its owned runtime resources.
+		log("[VRF] MAILBOX_ICON_RECT_BIND boot=true")
 		self.Handlers = {}
 		self.Mails = {}
 		self.MailCellIndexes = {}
@@ -111,17 +112,21 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyAttachmentIcon(Entity icon, table row)
-		-- Skill stones compose their own grade stone; everything else shows the catalog icon.
+		-- Bind inside the slot rect; AspectOnly preserves Maple sprite pivots and shifts item art outside it.
 		local renderer = icon.SpriteGUIRendererComponent
 		if renderer == nil then return end
+		_SkillStoneIconPresentationLogic:Clear(icon)
+		renderer.Type = ImageType.Simple
+		renderer.PreserveSprite = PreserveSpriteType.None
+		renderer.LocalPosition = Vector2.zero
+		renderer.LocalScale = Vector2(1, 1)
 		local visual = self:ResolveAttachmentVisual(row)
 		icon.Enable = visual ~= nil and visual.icon ~= ""
 		if not icon.Enable then return end
 		if row.kind ~= "EQUIPMENT" and _SkillStoneIconPresentationLogic:Apply(icon, row.iconItemId or row.itemId or "") then return end
 		renderer.ImageRUID = DataRef(visual.icon)
 		renderer.Color = Color.white
-		renderer.Type = ImageType.Simple
-		renderer.PreserveSprite = PreserveSpriteType.AspectOnly
+		_ItemIconFitLogic:Apply(renderer)
 	end
 
 	@ExecSpace("ClientOnly")
