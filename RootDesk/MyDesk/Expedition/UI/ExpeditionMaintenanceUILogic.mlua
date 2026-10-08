@@ -481,6 +481,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local view = self
 		local c = cIn
 		c.TrackMutation = function(operation, requestId) view:TrackMaintenanceMutation(operation, requestId) end
+		c.AcceptMutation = function(operation, requestId) return view:AcceptMaintenanceMutation(operation, requestId) end
+		c.RefreshInstructorRequest = function(completed) _MaintenanceInstructorLayoutLogic:RefreshRequestPresentation(completed) end
+		c.RetryInstructorRequest = function() return _ExpeditionMaintenanceLifecycleSupportLogic:SupportRetryInstructorRequest("default") end
+		c.ConfirmInstructorTendency = function(tendency)
+			_ExpeditionMaintenanceLifecycleSupportLogic:SupportBeginInstructorRequest("default", "InstructorTendency", "", tendency)
+		end
 		c.GetSnapshot = function() return view.Snapshot end
 		c.GetBridge = function() return view.Bridge end
 		c.GetSelectedCharacterId = function() return view.SelectedCharacterId end
@@ -660,6 +666,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			selectEquipmentCategory = function(slot) self:SelectEquipmentCategory(slot) end,
 			selectTab = function(tab) self:SelectTab(tab) end,
 			clearBrowseSelection = function() self:ClearBrowseSelection() end,
+			render = function() self:Render() end,
 			closeButton = self.CloseButton,
 			equipButton = self.EquipButton,
 			unequipButton = self.UnequipButton,
@@ -675,7 +682,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearBrowseSelection()
 		-- New gallery/warehouse visits start empty, including queued detail fills and old item identities.
-		_UIProgressiveFillLogic:Cancel("MANAGEMENT_GALLERY")
+		_MaintenanceDetailLayoutLogic:CancelMemberReveal()
 		self.SelectedCharacterId = ""
 		self.CharacterIndex = 0
 		self.SelectedItemId = ""
@@ -695,6 +702,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
 		self._T.maintenanceRequestIds = {}
+		self._T.instructorRequest = nil
 		self.PendingReleaseVersion = 0
 		self.PendingCharacterAction = ""
 		self._T.releaseReceipt = nil
@@ -703,6 +711,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
 		if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpen("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareInstructorReturn(string instructorId)
+		-- The confirmed retirement result selects its instructor only after the fresh roster contains it.
+		self._T.retirementInstructorId = instructorId
+		if instructorId ~= "" then
+			_MaintenanceInstructorLayoutLogic.Filter = "ALL"
+			_MaintenanceInstructorLayoutLogic.MemberPage = 1
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -744,18 +762,33 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
+		-- Hide the retained gallery at the click boundary, before history/selection work can yield.
+		local tabSerial=(self._T.galleryTabSerial or 0)+1
+		self._T.galleryTabSerial=tabSerial
+		if tab~=self.CurrentTab and _MaintenanceDetailLayoutLogic.Mode=="GALLERY" then
+			_MaintenanceDetailLayoutLogic:HideGalleryShell()
+		end
 		_SupportDiagnosticLogic:ObserveTab("MANAGEMENT",tab)
 		-- Preserve the previous management or warehouse visit before changing its contents.
 		_UIScreenHistoryLogic:CaptureCurrent()
 		if tab ~= self.CurrentTab and _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" then
 			self:ClearBrowseSelection()
 		end
+		if self._T.galleryTabSerial~=tabSerial then return end
 		if _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR") then
 			if self.CurrentTab~=tab then _MaintenanceDetailLayoutLogic:ArmGalleryReveal(tab=="INSTRUCTOR") end
+			if self._T.galleryTabSerial~=tabSerial then return end
 			self.CurrentTab=tab
 			self.CharacterTab.Enable=false
 			self.InstructorTab.Enable=false
 			self.CharacterRail.Enable=false
+			-- The warehouse shares this root; its list/detail backgrounds and filter/sort footer stay lit unless
+			-- the warehouse presenter runs its inactive pass here too.
+			_WarehousePresentationLogic:Apply()
+			if self._T.galleryTabSerial~=tabSerial then return end
+			log("[VRF] MAINT_GALLERY_WAREHOUSE_HIDDEN tab=" .. tab
+				.. " panels=" .. tostring(_WarehousePresentationLogic:Control("WarehousePanels").Enable)
+				.. " browse=" .. tostring(_WarehousePresentationLogic:Control("WarehouseBrowse").Enable))
 			self:Render()
 			return
 		end
@@ -902,6 +935,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		self.SelectedInstructorId = instructorId
+		self._T.retirementInstructorId = ""
 		for index, id in ipairs(self.InstructorIds or {}) do
 			if id == instructorId then
 				self.InstructorIndex = index
@@ -1132,6 +1166,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method table BuildGrowthItemDetailPresenterView()
 		-- Bundles only the selected growth-item detail controls for selection-only refreshes.
 		return {
+			storageCategory = self.StorageCategory,
 			tooltipRoot = self.GrowthItemTooltip, tooltipNameText = self.TooltipNameText,
 			tooltipIcon = self.TooltipIcon,
 			useDetailText = self.UseDetailText, useActionButton = self.UseActionButton
@@ -1433,6 +1468,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Show the authored shell first; fetch and apply data only once the swap has settled.
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.instructorRequest ~= nil then
+			_ExpeditionMaintenanceLifecycleSupportLogic:SupportAdvanceInstructorRequest("default", delta)
+		end
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.maintenanceNeedsReload
 			and self.PolicyEditorMode ~= "CUSTOM" and self.CustomCharacterId == ""
 			and next(self._T.maintenanceRequestIds or {}) == nil
@@ -1458,7 +1496,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if self._T.maintenanceLoadQueued == true then
 			self._T.maintenanceLoadQueued = false
 			self._T.maintenanceLoadSentAt = _UtilLogic.ElapsedSeconds
-			if self.Bridge ~= nil then self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false) end
+			if self.Bridge ~= nil then
+				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, (self._T.retirementInstructorId or "") ~= "")
+			end
 			return
 		end
 		local payloadJson = self._T.maintenancePendingPayload
@@ -1519,6 +1559,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 		self.SnapshotLoadSerial += 1
 		self.Snapshot = nextSnapshot
+		if self._T.instructorRequest ~= nil and self._T.instructorRequest.awaitingSnapshot then
+			_ExpeditionMaintenanceLifecycleSupportLogic:SupportInstructorSnapshotApplied("default")
+		end
+		local instructorId = self._T.retirementInstructorId or ""
+		if instructorId ~= "" and self.CurrentTab == "INSTRUCTOR" then
+			if _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(self.Snapshot, instructorId) ~= nil then
+				self.SelectedInstructorId = instructorId
+			end
+			if self._T.maintenancePreview ~= true then self._T.retirementInstructorId = "" end
+		end
 		self._T.maintenanceSnapshotJson = payloadJson
 		self._T.maintenanceSnapshotRef = self.Snapshot
 		if not unchanged then
@@ -1611,6 +1661,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
+	handler OnMaintenanceInstructorMetaResult(UIPresentationEvent event)
+		-- Instructor tendency uses the character-meta channel, with its request ID inside the payload.
+		if event.Action ~= "InstructorTendency" or not self.ScreenRoot.Enable then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+		if envelope ~= nil then
+			_ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleInstructorResult("default", event.Action, envelope)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
 	handler OnMaintenanceRequestResult(UIPresentationEvent event)
 		-- Handles the on maintenance request result event for the owning runtime object.
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
@@ -1630,6 +1692,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		local operation = event.Action
+		if self._T.instructorRequest ~= nil
+			and _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleInstructorResult("default", operation, envelope) then return end
 		if operation == "Load" then
 			local expectedId = tostring(self._T.maintenanceLoadId or "")
 			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
@@ -1649,7 +1713,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 				RejectSkillChoice = true, UseSkillStone = true, ExchangeSkillFragments = true, ApplyMagicEngraving = true,
 				ApplyChaosEngraving = true, ApplyTargetedEngraving = true, ApplyEngravingRefine = true,
 				UseAwakeningStone = true, UseInjuryRemedy = true, DismantleEquipment = true, ExchangeDimensionFragments = true,
-				StartLifecycleJob = true, ClaimLifecycleJob = true, AcceleratePromotion = true,
+				StartLifecycleJob = true, StartRetirement = true, ClaimLifecycleJob = true, AcceleratePromotion = true,
 				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true }
 			if envelope.ok == true and watched[operation] then self._T.maintenanceNeedsReload = true end
 			return
@@ -1744,6 +1808,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		-- Popup openness belongs to this visit; per-tab browse preferences stay in client memory.
+		_WarehousePresentationLogic.FilterOpen = false
 		_CharacterDetailUILogic:InvalidateMetaVisit()
 		_WarehouseItemDialogLogic:Close()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
@@ -1756,9 +1822,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if isvalid(self.ReleaseQuoteText) then _UIPresentationMotionLogic:Cancel(self.ReleaseQuoteText.Entity) end
 		if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
 		if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
-		-- Member cards still waiting for their fill go back to their authored pose; the warehouse
-		-- grids release theirs through the grid presenter's own session reset.
-		_UIProgressiveFillLogic:Cancel("MANAGEMENT_GALLERY")
+		-- Invalidate portrait callbacks and hide the retained member pool before resetting the session.
+		_MaintenanceDetailLayoutLogic:CancelMemberReveal()
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetSession("default")
 	end
 

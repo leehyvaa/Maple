@@ -405,6 +405,13 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			_SlicedButtonPresentationLogic:NormalizeEntity(view.useActionButton.Entity)
 		end
 		view.tooltipRoot.Enable = true
+		local ownedCount = view.tooltipRoot:GetChildByName("OwnedCount", false)
+		if isvalid(ownedCount) then
+			ownedCount.Enable = slot ~= nil
+			ownedCount.TextGUIRendererComponent.Text = slot ~= nil and (slot.ownedCountText
+				or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.warehouse.detail.owned_count"),
+					{tostring(math.floor(slot.count or 0))})) or ""
+		end
 		if isvalid(view.tooltipNameText) then view.tooltipNameText.Enable = slot ~= nil end
 		for _, name in ipairs({"IconBox", "DescText", "UseActionButton"}) do
 			local child = view.tooltipRoot:GetChildByName(name, false)
@@ -421,7 +428,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.tooltipNameText.Text = slot.name or ""
 		end
 		if isvalid(view.useDetailText) then
-			view.useDetailText.Text = slot.detail or slot.disabledReason or ""
+			view.useDetailText.Text = self:GrowthDetailText(slot)
 		end
 		if isvalid(view.tooltipIcon) then
 			_SkillStoneIconPresentationLogic:Clear(view.tooltipIcon.Entity)
@@ -435,12 +442,12 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 		end
 		if isvalid(view.useActionButton) then
-			if slot.kind == "MATERIAL" then
-				view.useActionButton.Entity.Enable = false
-			else
-				view.useActionButton.Entity.Enable = true
-				local characterUse = slot.kind == "SKILL_STONE" or slot.kind == "FRAGMENT" or slot.kind == "AWAKENING" or slot.kind == "REMEDY" or slot.kind == "MASTERY"
-				view.useActionButton.Enable = slot.usable == true or ((slot.count or 0) > 0 and characterUse and slot.disabledReason ~= "CHARACTER_REQUIRED")
+			local characterUse = slot.kind == "SKILL_STONE" or slot.kind == "FRAGMENT" or slot.kind == "AWAKENING" or slot.kind == "REMEDY" or slot.kind == "MASTERY"
+			local canUse = slot.kind ~= "MATERIAL" and (slot.usable == true or (view.storageCategory ~= "CONSUMABLE"
+				and (slot.count or 0) > 0 and characterUse and slot.disabledReason ~= "CHARACTER_REQUIRED"))
+			view.useActionButton.Entity.Enable = canUse
+			view.useActionButton.Enable = canUse
+			if canUse then
 				local label = view.useActionButton.Entity.TextGUIRendererComponent
 				if not isvalid(label) then label = view.useActionButton.Entity:GetFirstChildComponentByTypeName("MOD.Core.TextGUIRendererComponent", true) end
 				if isvalid(label) then
@@ -452,6 +459,16 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				end
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GrowthDetailText(table slot)
+		-- Display human descriptions while retaining internal use codes on the DTO for action validation.
+		local lines = {}
+		for line in string.gmatch(slot.detail or slot.disabledReason or "", "[^\n]+") do
+			if string.match(line, "^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$") == nil then table.insert(lines, line) end
+		end
+		return table.concat(lines, "\n")
 	end
 
 	@ExecSpace("ClientOnly")

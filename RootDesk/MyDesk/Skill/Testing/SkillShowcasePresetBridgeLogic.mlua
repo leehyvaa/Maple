@@ -1,0 +1,57 @@
+@Logic
+script SkillShowcasePresetBridgeLogic extends Logic
+
+	property any Callback = nil
+	property table Busy = {}
+
+	@ExecSpace("Server")
+	method void Request(string action, string payload, integer ticket)
+		-- This endpoint exists solely in local Maker play and never touches live account storage.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local caller = senderUserId
+		if caller == nil or caller == "" or self.Busy[caller] then return end
+		if action ~= "LOAD" and action ~= "SAVE" and action ~= "CATALOG" or #payload > 1048576 then return end
+		self.Busy[caller] = true
+		local ok, response = pcall(function()
+			if action == "CATALOG" then return self:Catalog() end
+			_HttpService.httpEnabled = true
+			local headers = {["X-DE-Art-Editor"]="1"}
+			if action == "LOAD" then return _HttpService:GetAndWait("http://127.0.0.1:27841/v1/presets", headers) end
+			return _HttpService:PostAndWait("http://127.0.0.1:27841/v1/presets", payload, HttpContentType.ApplicationJson, headers)
+		end)
+		self.Busy[caller] = nil
+		self:Respond(ok and response or "", ticket, caller)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Catalog()
+		-- Expose only Maker art-picker labels and native attack presentation metadata.
+		local result = {ok=true,monsters={},weapons={}}
+		local monsters = _DataService:GetTable("MonsterFullData")
+		for row=1,monsters:GetRowCount() do
+			local id = monsters:GetCell(row,"monsterId")
+			local basic = _HttpService:JSONDecode(monsters:GetCell(row,"basicAttackJson") or "{}")
+			result.monsters[id] = {name=monsters:GetCell(row,"displayName"),boss=monsters:GetCell(row,"monsterKind")=="BOSS",
+				attackIntervalMs=tonumber(monsters:GetCell(row,"attackIntervalMs")) or 1000,projectile=basic.projectile==true,
+				projectileKind=monsters:GetCell(row,"damageType")=="MAGICAL" and "MAGIC" or "ARROW"}
+		end
+		local weapons = _DataService:GetTable("EquipmentCatalogData")
+		for row=1,weapons:GetRowCount() do
+			if weapons:GetCell(row,"slot")=="WEAPON" then result.weapons[weapons:GetCell(row,"templateId")]={name=weapons:GetCell(row,"displayName")} end
+		end
+		return _HttpService:JSONEncode(result)
+	end
+
+	@ExecSpace("Client")
+	method void Respond(string payload, integer ticket)
+		-- The editor owns request generations and ignores late replies after closing or retrying.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		if self.Callback ~= nil then self.Callback(payload, ticket) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Install(any callback)
+		-- Install or release a client-local callback without coupling networking to a UI class.
+		self.Callback = callback
+	end
+end

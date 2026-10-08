@@ -134,10 +134,18 @@ script SkillShowcaseUILogic extends Logic
 		self.Actor = {entity = actor, avatar = true, dead = false,
 			chargeEffect = actor:GetChildByName("Charge"), skillEffect = actor:GetChildByName("Hit"),
 			skillEffectHomePosition = Vector2(0, 36)}
-		self.Target = {entity = self:Find("/Stage/Target"), avatar = true, dead = false}
+		self.Target = {entity = self:Find("/Stage/Target"), avatar = false, dead = false}
+		self._T.artScene = true
 		self:InitializeBoardVisuals()
-		self:ResetPlacement()
 		self:Filter()
+		_SkillShowcaseArtEditorLogic:Open(self:Find("/Art"), {
+			Refresh=function(settings,catalog) self:RefreshArtScene(settings,catalog) end,
+			GetEntry=function() return (self.Filtered or {})[self.Selected] end,
+			SelectSkill=function(id) self:RestoreArtSkill(id) end,
+			SaveLocation=function(location) self._T.artSaveLocation=location self:ArtLabels() end,
+			Stop=function() self.CycleMode=0 self:StopPlayback() self:RenderControls() end,
+			Preview=function() self:PreviewArtSelection() end})
+		self:ArtLabels()
 		log("DE-SHOWCASE OPEN sources=" .. tostring(#self.Entries) .. " isolated=true")
 	end
 
@@ -170,7 +178,7 @@ script SkillShowcaseUILogic extends Logic
 						renderer.Points:Add(endPoint)
 						renderer.Points:Add(Vector2(endPoint.x * innerScale, endPoint.y * innerScale))
 						renderer.Points:Add(Vector2(startPoint.x * innerScale, startPoint.y * innerScale))
-						renderer.Color = Color(1, 1, 1, 1)
+						renderer.Color = self._T.artScene and Color(.5,.65,.8,.6) or Color(1, 1, 1, 1)
 						renderer.Enable, strip.Enable = true, true
 						if renderer:IsDrawable() then drawable += 1 end
 					end
@@ -194,9 +202,7 @@ script SkillShowcaseUILogic extends Logic
 			{eventType = UITouchDownEvent, callback = function(event) self:BeginPlacement(event.TouchId, event.TouchPoint) end},
 			{eventType = UITouchDragEvent, callback = function(event) self:DragPlacement(event.TouchId, event.TouchPoint) end},
 			{eventType = UITouchUpEvent, callback = function(event) self:EndPlacement(event.TouchId, event.TouchPoint) end},
-			{eventType = UITouchEndDragEvent, callback = function()
-				if self._T.boardDrag ~= nil then self._T.boardDrag = nil self:RenderPlacement() end
-			end}
+			{eventType = UITouchEndDragEvent, callback = function(event) self:EndPlacement(event.TouchId, event.TouchPoint) end}
 		}
 		for _, binding in ipairs(bindings) do
 			local subscription = board:ConnectEvent(binding.eventType, binding.callback)
@@ -207,6 +213,10 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Vector2 BoardPoint(integer cell)
 		-- Stagger alternate rows by half a cell pitch, matching a point-up hex battle board.
+		if self._T.artScene then
+			local angle = (cell-1)*math.pi/6
+			return Vector2(math.cos(angle)*290,math.sin(angle)*154-60)
+		end
 		local column = (cell - 1) % self.BoardColumns
 		local row = math.floor((cell - 1) / self.BoardColumns)
 		local x = (column - (self.BoardColumns - 1) / 2) * 132 + (row % 2 - 0.5) * 66
@@ -239,6 +249,15 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetPlacement()
 		-- Restore the central opposing slots without changing the selected skill.
+		if self._T.artScene and _SkillShowcaseSceneLogic.Actor ~= nil then
+			if not _SkillShowcaseArtEditorLogic:CommitBeforeAction() then return end
+			self:StopPlayback()
+			local settings = _SkillShowcaseArtEditorLogic.Scene
+			for i,p in ipairs(settings.positions) do
+				local angle=(i-1)*math.pi/3 p.x,p.y=math.cos(angle)*240,math.sin(angle)*145
+			end
+			_SkillShowcaseArtEditorLogic:Changed() return
+		end
 		self.CycleMode = 0
 		self._T.boardDrag = nil
 		self:StopPlayback()
@@ -251,6 +270,13 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderPlacement()
 		-- Keep the hexes under the actors, and actors in depth order by their foot position.
+		if self._T.artScene then
+			for cell=1,self.BoardColumns*self.BoardRows do
+				local tile=self:Find("/Stage/Cell"..tostring(cell))
+				if isvalid(tile) then tile.UITransformComponent.anchoredPosition=self:BoardPoint(cell) end
+			end
+			_SkillShowcaseSceneLogic:Layout() return
+		end
 		if self.Actor == nil or self.Target == nil then return end
 		for cell = 1, self.BoardColumns * self.BoardRows do
 			local tile = self:Find("/Stage/Cell" .. tostring(cell))
@@ -287,6 +313,10 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginPlacement(integer touchId, Vector2 screenPoint)
 		-- Picking an avatar preserves the grab offset; empty cells place their own team's actor.
+		if self._T.artScene then
+			if _SkillShowcaseArtEditorLogic:CommitBeforeAction() then _SkillShowcaseSceneLogic:BeginDrag(touchId,screenPoint) end
+			return
+		end
 		if not self.IsOpen or self.Actor == nil or self.Target == nil or self._T.boardDrag ~= nil then return end
 		if touchId < -1 then return end
 		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, self:Find("/Stage").UITransformComponent)
@@ -319,6 +349,7 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DragPlacement(integer touchId, Vector2 screenPoint)
 		-- Snap across valid hexes while dragging; never move onto the other team's half.
+		if self._T.artScene then _SkillShowcaseSceneLogic:DragTo(touchId,screenPoint) return end
 		local drag = self._T.boardDrag
 		if not self.IsOpen or drag == nil or drag.touchId ~= touchId then return end
 		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, self:Find("/Stage").UITransformComponent)
@@ -331,6 +362,12 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void EndPlacement(integer touchId, Vector2 screenPoint)
 		-- Finish only the pointer that owns this placement gesture.
+		if self._T.artScene then
+			_SkillShowcaseSceneLogic:DragTo(touchId,screenPoint)
+			local drag=_SkillShowcaseSceneLogic.Drag
+			if drag~=nil and drag.id==touchId then _SkillShowcaseSceneLogic.Drag=nil end
+			return
+		end
 		local drag = self._T.boardDrag
 		if drag == nil or drag.touchId ~= touchId then return end
 		self:DragPlacement(touchId, screenPoint)
@@ -340,6 +377,7 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Filter()
 		-- Cancel an in-flight placement before rebuilding the selectable catalog.
+		if self._T.artScene and not self._T.restoringArtSkill and not _SkillShowcaseArtEditorLogic:CommitBeforeAction() then return end
 		self._T.boardDrag = nil
 		self:StopPlayback()
 		self.Filtered = {}
@@ -419,6 +457,7 @@ script SkillShowcaseUILogic extends Logic
 	method void Select(integer index)
 		-- Select a skill without starting it before the user has arranged the board.
 		if not self.IsOpen or #(self.Filtered or {}) == 0 then return end
+		if self._T.artScene and not self._T.restoringArtSkill and not _SkillShowcaseArtEditorLogic:CommitBeforeAction() then return end
 		self:StopPlayback()
 		self.Selected = (index - 1) % #self.Filtered + 1
 		self.Page = math.floor((self.Selected - 1) / 10) + 1
@@ -449,6 +488,9 @@ script SkillShowcaseUILogic extends Logic
 		end
 		self:RenderList() self:RenderControls()
 		self:Label("/Playback", self:S("placement_hint"))
+		if self._T.artScene and _SkillShowcaseArtEditorLogic.Opened then
+			_SkillShowcaseArtEditorLogic:UpdateSelectedSkill(entry.sourceSkillKey,self._T.restoringArtSkill==true)
+		end
 		log("DE-SHOWCASE SELECT key=" .. tostring(entry.sourceSkillKey or "") .. " tier=" .. tostring(entry.jobLine or "") .. " clips=" .. tostring(#self.Clips))
 	end
 
@@ -481,11 +523,32 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Play()
 		-- Use the battle's shared motion/effect pipeline at the chosen board positions.
-		if not self.IsOpen or self.Selected == 0 or self.Actor == nil or self.Target == nil then return end
+		if not self.IsOpen or self.Actor == nil or self.Target == nil then return end
+		if self._T.artScene and not _SkillShowcaseArtEditorLogic:CommitBeforeAction() then return end
+		if self._T.artScene then _SkillShowcaseArtEditorLogic:FlushSceneRefresh() end
 		self._T.boardDrag = nil
+		if self._T.artScene and _SkillShowcaseArtEditorLogic.Scene.basicAttack then
+			self:RenderPlacement() self.Elapsed=0
+			_SkillShowcaseSceneLogic.Running=true
+			_SkillShowcaseSceneLogic:Attack(self.Actor,self.Target)
+			self:Label("/Playback","장착 무기 기본공격 시연") return
+		end
+		self:PlaySelectedSkill()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySelectedSkill()
+		-- Skill preset edits always preview the selected skill, independently of basic-attack mode.
+		if not self.IsOpen or self.Actor == nil or self.Target == nil then return end
+		if self._T.artScene and not _SkillShowcaseArtEditorLogic:CommitBeforeAction() then return end
+		if self._T.artScene then _SkillShowcaseArtEditorLogic:FlushSceneRefresh() end
+		if self.Selected==0 then return end
 		self:ReleasePlayback()
 		self:RenderPlacement()
 		self.Elapsed = 0
+		if self._T.artScene then
+			_SkillShowcaseSceneLogic.Running=true
+		end
 		local entry = self.Filtered[self.Selected]
 		_SkillShowcaseFeedbackLogic:Prepare(entry)
 		local visual = entry.monster and _MonsterSkillCatalogLogic:GetPresentation(entry.sourceSkillKey)
@@ -568,12 +631,14 @@ script SkillShowcaseUILogic extends Logic
 				self._T.started = true
 				_PlacementCombatEffectsPresenterLogic:PlaySkillEffectClips(self.Actor, target, self.Actor.motionVisual)
 				_SkillShowcaseFeedbackLogic:Launch(self.Actor)
+				if self._T.artScene then _PlacementCombatEffectsPresenterLogic:ShowCue("CASTER",self.Actor.motionVisual.name or "",Color(.15,.3,.45,1)) end
 				self:Label("/Playback", self:S("playing_safe"))
 				log("DE-SHOWCASE PLAY native=true key=" .. self.Filtered[self.Selected].sourceSkillKey .. " clip=" .. tostring(self.ClipIndex))
 			end
 		end)
 		local visual = self.Actor.motionVisual
-		if not _AvatarMotionPresenterLogic:PlaySkillAction(self.Actor.entity, visual.coreAction, 1) then
+		local rate = self._T.artScene and math.min(2,_SkillShowcaseArtEditorLogic.Scene.attackSpeed) or 1
+		if not _AvatarMotionPresenterLogic:PlaySkillAction(self.Actor.entity, visual.coreAction, rate) then
 			self:StopPlayback() self:Label("/Playback", self:S("motion_failed"))
 		end
 	end
@@ -581,6 +646,7 @@ script SkillShowcaseUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StopPlayback()
 		-- An explicit stop or context switch cancels audio, pulses and overhead status previews.
+		if self._T.artScene and _SkillShowcaseSceneLogic.Actor ~= nil then _SkillShowcaseSceneLogic:Stop() end
 		self:ReleasePlayback()
 		_SkillShowcaseFeedbackLogic:Clear()
 		self:Label("/Playback", self:S("stopped"))
@@ -603,6 +669,19 @@ script SkillShowcaseUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void FinishBodyMotion()
+		-- Body fallback must not truncate a longer native effect or disconnect its End observer.
+		self._T.pending,self._T.started=false,false
+		self.MotionAge=0
+		if self.Actor == nil then return end
+		if isvalid(self.Actor.motionBody) and self.Actor.motionConnection ~= nil then
+			self.Actor.motionBody:DisconnectEvent(ActionStateChangedEvent,self.Actor.motionConnection)
+		end
+		self.Actor.motionBody,self.Actor.motionConnection=nil,nil
+		_AvatarMotionPresenterLogic:PlayBodyActionState(self.Actor.entity,MapleAvatarBodyActionState.Stand,true,1)
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		-- Repaint translated controls without restarting the selected demonstration.
@@ -612,6 +691,7 @@ script SkillShowcaseUILogic extends Logic
 		self:Label("/Footnote", self:S("footnote"))
 		self:RenderList()
 		self:RenderControls()
+		if self._T.artScene then self:ArtLabels() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -619,9 +699,14 @@ script SkillShowcaseUILogic extends Logic
 		-- 배치된 시연 액터의 연출과 반복·자동 순회를 갱신한다.
 		if not self.IsOpen then return end
 		if not isvalid(self._T.root) or not self._T.root.EnabledInHierarchy then self:ResetSession() return end
+		local actor=self.Actor
 		self.Elapsed += delta
+		if self._T.artScene then _SkillShowcaseSceneLogic:Update(delta) _SkillShowcaseArtEditorLogic:Update(delta) end
+		-- Native scene work may yield while navigation closes or replaces this preview.
+		if not self.IsOpen or self.Actor==nil or self.Actor~=actor then return end
 		_PlacementCombatEffectsPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
 		_PlacementCombatEffectsPresenterLogic:UpdatePassiveEffects(self.Actor, delta)
+		_PlacementCombatEffectsPresenterLogic:UpdateSkillEffectLifetime(self.Actor, delta)
 		_SkillShowcaseFeedbackLogic:Update(delta,self.Actor)
 		if self._T.pending or self._T.started then
 			self.MotionAge += delta
@@ -629,13 +714,29 @@ script SkillShowcaseUILogic extends Logic
 				if _SkillShowcaseFeedbackLogic:Ready() then self:StartReadyMotion() end
 				self.MotionAge = 0
 			end
-			if self.MotionAge >= 4 then self:ReleasePlayback() end
+			if self.MotionAge >= 4 then self:FinishBodyMotion() end
 		end
-		if self.CycleMode > 0 and self.Elapsed >= 5 and not self._T.pending then
+		local interval=5
+		if self._T.artScene then
+			local settings=_SkillShowcaseArtEditorLogic.Scene
+			interval=(settings.basicAttack and 1 or 5)/settings.attackSpeed
+		end
+		if self.CycleMode > 0 and self.Elapsed >= interval and not self._T.pending then
 			self.Elapsed = 0
 			if self.CycleMode == 2 then self:Select(self.Selected + 1) end
 			self:Play()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArtLabels()
+		-- Show the save destination so multiple local checkouts cannot be confused during authoring.
+		self:Label("/Subtitle", "던전과 같은 표현 · 중앙 캐릭터 / 자유 몬스터 배치")
+		self:Label("/Title", "스킬 시연 · 아트 시뮬레이터")
+		self:Label("/Stage/FeedbackHint", "몬스터 클릭 / 드래그로 배치 · 캐릭터 중앙 고정 · 머리 위: 상태 아이콘")
+		local location=self._T.artSaveLocation or ""
+		self:Label("/Footnote",location~="" and "프로젝트 저장 위치: "..location
+			or "장면 설정 → 아트 보정 → 프로젝트에 저장 · 저장 도구: StartArtSimulator.cmd")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -645,10 +746,97 @@ script SkillShowcaseUILogic extends Logic
 		self.IsOpen = false
 		self.CycleMode = 0
 		self:StopPlayback()
+		if self._T.artScene then
+			_SkillShowcaseSceneLogic:Close() _SkillShowcaseArtEditorLogic:Close()
+			_SkillShowcaseFeedbackLogic.Records=nil _SkillShowcaseFeedbackLogic.ShowSamples=false
+		end
+		self._T.artScene=false
 		self.Actor, self.Target = nil, nil
 		local root = self:Find("")
 		if isvalid(root) then root.Enable = false end
 		log("DE-SHOWCASE CLOSED playbackReleased=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshArtScene(table settings, table catalog)
+		-- Compose the editor and scene through callbacks; the scene owns no navigation singleton.
+		if not self.IsOpen or self.Actor==nil then return end
+		if _SkillShowcaseSceneLogic.Actor == nil then
+			_SkillShowcaseSceneLogic:Open(self:Find(""),self.Actor,settings,catalog,{
+				SelectTarget=function(record) self.Target=record end,
+				Stop=function() self.CycleMode=0 self:StopPlayback() self:RenderControls() end,
+				Changed=function() _SkillShowcaseArtEditorLogic.Dirty=true _SkillShowcaseArtEditorLogic.EditVersion+=1
+					_SkillShowcaseArtEditorLogic:Status("저장하지 않은 배치 변경") self:RefreshArtFeedback() _SkillShowcaseArtEditorLogic:Render() end})
+		else _SkillShowcaseSceneLogic:Configure(settings,catalog) end
+		self:RenderPlacement() self:RefreshArtFeedback()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshArtFeedback()
+		-- The preview strip uses dungeon-sized siblings and the common head/HP layout calculation.
+		local feedback=_SkillShowcaseFeedbackLogic
+		feedback.Records={Caster=self.Actor}
+		for i,record in ipairs(_SkillShowcaseSceneLogic.Targets) do feedback.Records["Target"..tostring(i)]=record end
+		feedback.TargetSide="Target"..tostring(_SkillShowcaseArtEditorLogic.Scene.selectedTarget)
+		feedback.ShowSamples=_SkillShowcaseArtEditorLogic.Scene.showSamples
+		feedback:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreArtSkill(string id)
+		-- Restore the saved exact skill even when it belongs to a different list family or tier.
+		local family=nil
+		for _,entry in ipairs(self.Entries or {}) do if entry.sourceSkillKey==id then family=entry.family break end end
+		if family==nil then return end
+		self.FamilyIndex=family=="MONSTER" and 2 or 1 self.Tier=0 self.Query=""
+		self._T.restoringArtSkill=true
+		self:Filter()
+		for i,entry in ipairs(self.Filtered) do if entry.sourceSkillKey==id then self:Select(i) break end end
+		self._T.restoringArtSkill=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreviewArtSelection()
+		-- Preview the edited basic/hit scope even when the skill list currently selects another action.
+		local editor=_SkillShowcaseArtEditorLogic
+		local key=editor.Choices[editor.Choice].key
+		if string.sub(key,-5)==":AREA" then
+			local entry=self.Filtered[self.Selected]
+			local area=self:AreaPreviewSpec(entry)
+			if area==nil then self:Label("/Playback","선택한 스킬에는 장판이 없습니다") return end
+			local visual=entry~=nil and _PresentationAssetCatalogLogic:GetSkillVisual(entry.sourceSkillKey) or nil
+			if isvalid(self._T.areaPreview) then _PlacementCombatEffectsPresenterLogic:ReleaseImpactEffect(self._T.areaPreview) end
+			self._T.areaPreview=_PlacementCombatEffectsPresenterLogic:CreateSkillAreaEffect(self.Target,visual,
+				self.Target.entity.UITransformComponent.anchoredPosition,area.radius,area.seconds,entry.sourceSkillKey)
+		elseif string.sub(key,1,6)=="BASIC:" or string.sub(key,1,4)=="HIT:" or string.find(key,":DAMAGE",1,true) then
+			self:StopPlayback()
+			local monster=string.find(key,"BASIC:"..self.Target.monsterId..":",1,true)==1 or key=="HIT:CHARACTER"
+				or key=="HUD:CHARACTER:DAMAGE"
+			_SkillShowcaseSceneLogic:Attack(monster and self.Target or self.Actor,monster and self.Actor or self.Target)
+		elseif string.find(key,":CUE",1,true) then
+			local target=key=="HUD:CHARACTER:CUE" and self.Actor or self.Target
+			_PlacementCombatEffectsPresenterLogic:ShowCue(target.unitId,"스킬 문구 미리보기",Color(.15,.3,.45,1))
+		elseif string.sub(key,1,6)=="SKILL:" then self:PlaySelectedSkill()
+		else self:Play() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table AreaPreviewSpec(table entry)
+		-- Use the same AREA/SMOKE operation that emits the dungeon's SKILL_AREA cue.
+		if entry==nil then return nil end
+		local rule=entry.monster and _MonsterSkillCatalogLogic:Get(entry.sourceSkillKey)
+			or _UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
+		if rule==nil then return nil end
+		local parameters=rule.parameters or {}
+		local function findArea(operations)
+			for _,operation in ipairs(operations or {}) do
+				if operation.op=="AREA" or operation.op=="SMOKE" then return {radius=operation.radius,seconds=operation.sec} end
+				local nested=findArea(operation.actions)
+				if nested~=nil then return nested end
+			end
+			return nil
+		end
+		return findArea((parameters.v2 or parameters).ops)
 	end
 
 	@ExecSpace("ClientOnly")

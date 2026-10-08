@@ -1,6 +1,19 @@
 @Logic
 script AppearancePresetPolicyLogic extends Logic
 
+	method boolean IsSameLook(table first, table second)
+		-- Compare cosmetic output, excluding equipment weapons and inactive selection/seed metadata.
+		if first == nil or second == nil then return false end
+		for _, field in ipairs({"bodyRuid", "hairRuid", "faceRuid", "capRuid", "capeRuid",
+			"coatRuid", "longcoatRuid", "pantsRuid", "gloveRuid", "shoesRuid", "earRuid",
+			"earAccessoryRuid", "eyeAccessoryRuid", "faceAccessoryRuid"}) do
+			if (first[field] or "") ~= (second[field] or "") then return false end
+		end
+		local firstWing = first.wingCosmeticId == "NONE" and "" or (first.wingCosmeticId or "")
+		local secondWing = second.wingCosmeticId == "NONE" and "" or (second.wingCosmeticId or "")
+		return firstWing == secondWing
+	end
+
 	method boolean Validate(table presets)
 		-- Missing presets are compatible with every pre-feature resource save.
 		if presets == nil then return true end

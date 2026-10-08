@@ -140,7 +140,54 @@ script SkillSelectionPolicyLogic extends Logic
 				end
 			end
 		end
+		if self:SplitInheritedSkillOffers(character) then changed = true end
 		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SplitInheritedSkillOffers(table character)
+		-- Preserve frozen legacy choices and separate teacher rights into ordinary, rollback-readable offers.
+		local pending = character.pendingLevelUps
+		if pending == nil or pending.offersById == nil then return false end
+		local splits = {}
+		for offerId, offer in pairs(pending.offersById) do
+			if offerId ~= "schemaVersion" and type(offer) == "table" and offer.state == "SKILL_CHOICE" then
+				if offer.skillChoiceSplitVersion ~= nil and offer.skillChoiceSplitVersion ~= 1 then
+					error("DE-GROWTH SKILL_CHOICE_SPLIT_VERSION_UNSUPPORTED")
+				end
+				local result = offer.result
+				local hasGeneral = result ~= nil and ((result.generalSkillId or "") ~= ""
+					or (result.generalSkillId2 or "") ~= "" or #(result.generalSkillCandidates or {}) > 0)
+				if hasGeneral and (result.inheritedSkillId or "") ~= "" then
+					local childId = offerId .. ":inherited"
+					if pending.offersById[childId] ~= nil then
+						error("DE-GROWTH SKILL_CHOICE_SPLIT_ID_CONFLICT")
+					end
+					table.insert(splits, { offer = offer, offerId = offerId, childId = childId })
+				end
+			end
+		end
+		for _, split in ipairs(splits) do
+			local offer, result = split.offer, split.offer.result
+			local original = _SkillCatalogCodecLogic:CopyValue(result)
+			local inheritedResult = _SkillCatalogCodecLogic:CopyValue(result)
+			inheritedResult.generalSkillId, inheritedResult.generalSkillId2 = "", ""
+			-- Omit the optional empty list: native JSONEncode cannot classify an empty Lua table.
+			inheritedResult.generalSkillCandidates = nil
+			inheritedResult.gainedStats = nil
+			pending.offersById[split.childId] = { offerId = split.childId, level = offer.level,
+				state = "SKILL_CHOICE", result = inheritedResult, parentOfferId = split.offerId,
+				skillAcquisitionSource = "INHERITED" }
+			offer.skillChoiceSplitOriginalResult = original
+			offer.skillChoiceSplitVersion = 1
+			offer.inheritedOfferId = split.childId
+			offer.skillAcquisitionSource = "GENERAL"
+			result.inheritedSkillId, result.inheritedOriginInstructorId = "", ""
+			result.inheritedSkillLevel = 0
+			pending.count = (pending.count or 0) + 1
+			log("[VRF] GROWTH_SKILL_SPLIT parent=" .. split.offerId .. " inherited=" .. split.childId)
+		end
+		return #splits > 0
 	end
 
 	@ExecSpace("ServerOnly")

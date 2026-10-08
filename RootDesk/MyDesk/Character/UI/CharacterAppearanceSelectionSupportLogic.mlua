@@ -15,6 +15,8 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	property table PendingApply = nil
 	property integer VisitSerial = 0
 	property table DeferredPreview = nil
+	property table ReadyAppearance = nil
+	property string PreviewSource = ""
 
 	@ExecSpace("ClientOnly")
 	method void DetachPaidPresentation()
@@ -33,6 +35,8 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		context.SetAppearancePreviewActionId("")
 		self.PreviewReady = false
+		self.ReadyAppearance = nil
+		self.PreviewSource = ""
 		self.ReadySelectionCode = ""
 		self.ReadyWingId = "NONE"
 		self.ReadyCharacterId = ""
@@ -59,6 +63,8 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			and character.characterId == self.ReadyCharacterId
 			and self.ReadySelectionCode == self:AppearanceSelectionCode(contextIn)
 			and self.ReadyWingId == self:CurrentWingCosmeticId(contextIn)
+			and self.ReadyAppearance ~= nil
+			and not _AppearancePresetPolicyLogic:IsSameLook(self.ReadyAppearance, character.appearance)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -246,6 +252,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			return
 		end
 		self:InvalidatePreview(contextIn)
+		self.PreviewSource = source
 		local requestSerial = context.GetAvatarApplySerial()
 		local character = context.CurrentCharacter()
 		local readyCharacterId = character ~= nil and character.characterId or ""
@@ -253,16 +260,26 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		local readyCode = source == "SNAPSHOT" and "" or self:AppearanceSelectionCode(contextIn)
 		local readyWing = source == "SNAPSHOT" and (appearance.wingCosmeticId or "NONE")
 			or self:CurrentWingCosmeticId(contextIn)
+		local renderStatus = function()
+			-- A matching look still permits free preset saving, but has no paid action.
+			if source == "SNAPSHOT" then return end
+			if character ~= nil and _AppearancePresetPolicyLogic:IsSameLook(appearance, character.appearance) then
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.unchanged")
+			elseif source == "CYCLE" then
+				context.StatusText.Text = ""
+			end
+		end
 		local preview = context.AvatarPreview
 		if _AvatarAppearanceUILogic:IsApplied(preview.Entity, appearance) then
 			if context.GetAvatarSettleTimerId() > 0 then _TimerService:ClearTimer(context.GetAvatarSettleTimerId()); context.SetAvatarSettleTimerId(0) end
 			preview.Entity.Enable = true
 			self.PreviewReady = true
+			self.ReadyAppearance = appearance
 			self.ReadySelectionCode = readyCode
 			self.ReadyWingId = readyWing
 			self.ReadyCharacterId = readyCharacterId
 			self.PreviewTimeout = 0
-			if source == "CYCLE" then context.StatusText.Text = "" end
+			renderStatus()
 			context.RenderActionLabels()
 			return
 		end
@@ -287,11 +304,12 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 					context.SetAvatarSettleTimerId(0)
 					preview.Entity.Enable = true
 					self.PreviewReady = true
+					self.ReadyAppearance = appearance
 					self.ReadySelectionCode = readyCode
 					self.ReadyWingId = readyWing
 					self.ReadyCharacterId = readyCharacterId
 					self.PreviewTimeout = 0
-					if source == "CYCLE" then context.StatusText.Text = "" end
+					renderStatus()
 					context.RenderActionLabels()
 					log("DE-CHAR APPEARANCE_PREVIEW_APPLIED source=" .. tostring(source or "")
 						.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
@@ -361,6 +379,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		context.SetAppearancePreviewActionId(requestId)
 		self.PreviewRequest = { requestId = requestId, characterId = character.characterId,
 			selectionCode = self:AppearanceSelectionCode(contextIn), wingId = self:CurrentWingCosmeticId(contextIn) }
+		self.PreviewSource = "CYCLE"
 		self.PreviewTimeout = _OperationsPolicyCatalogLogic:GetRules().UI_APPEARANCE_TIMEOUT_SECONDS
 		context.RenderActionLabels()
 		log("DE-CHAR APPEARANCE_PREVIEW_REQUEST request=" .. requestId
@@ -408,13 +427,10 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdatePresetRevision(table contextIn, integer slot, integer revision)
-		-- Revalidate a loading draft when its source slot changes; only an unchanged ready draft needs a metadata update.
-		if slot ~= self.PresetSourceSlot then return end
-		local previousCode = self:AppearanceSelectionCode(contextIn)
+		-- A replacement can change the source seed/style/fixed parts; never relabel an old ready preview.
+		if slot ~= self.PresetSourceSlot or revision == self.PresetSourceRevision then return end
 		self.PresetSourceRevision = revision
-		if self.PreviewReady and self.ReadySelectionCode == previousCode then
-			self.ReadySelectionCode = self:AppearanceSelectionCode(contextIn)
-		elseif self.PreviewTimeout > 0 or self.PreviewRequest ~= nil then
+		if self.PreviewSource ~= "SNAPSHOT" and (self.PreviewReady or self.PreviewTimeout > 0 or self.PreviewRequest ~= nil) then
 			self:RequestAppearancePreview(contextIn)
 		end
 	end

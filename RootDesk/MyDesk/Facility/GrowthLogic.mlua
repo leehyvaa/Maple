@@ -313,6 +313,9 @@ script GrowthLogic extends Logic
 		self:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(character, lifecycle, offer, result, policyKind, seed, inheritanceBonusBp)
 		offer.state = result.requiresSkillChoice and "SKILL_CHOICE" or "RESOLVED"
 		offer.result = result
+		_SkillSelectionPolicyLogic:SplitInheritedSkillOffers(character)
+		log("[VRF] GROWTH_SKILL_OFFER general=" .. tostring(#(result.generalSkillCandidates or {}))
+			.. " independentTeacher=" .. tostring(offer.inheritedOfferId ~= nil))
 		if offer.state == "RESOLVED" then
 			character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		end

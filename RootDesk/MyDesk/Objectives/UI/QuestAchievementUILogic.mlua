@@ -248,6 +248,16 @@ script QuestAchievementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table ListRewardEntries(table row)
+		-- Hide only the meso quantity on compact objective chips; preserve the grant itself.
+		local entries = self:RewardEntries(row)
+		for _, entry in ipairs(entries) do
+			if entry.itemId == "gold" then entry.amountText = "" end
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
 	method table AcquiredEntries(table row)
 		-- The overlay shows what a claim grants: the row bundle, or the selected choice with its skill name.
 		local entries = {}
@@ -305,7 +315,8 @@ script QuestAchievementUILogic extends Logic
 			self:FilterRows(false)
 			return
 		end
-		_NoticePopupLogic:Show(self:Localized(row.title) .. "\n\n" .. self:RewardText(row), "OBJECTIVE_REWARD_PREVIEW")
+		_NoticePopupLogic:ShowNotice({ message = self:Localized(row.title), reason = "OBJECTIVE_REWARD_PREVIEW",
+			rewardPreview = self:AcquiredEntries(row) })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -316,7 +327,7 @@ script QuestAchievementUILogic extends Logic
 		local points = preview:GetChildByName("Points")
 		if isvalid(points) then points.TextGUIRendererComponent.Text = tostring(row.targetValue) .. self:Copy("points") end
 		-- Points label sits on the left of the chip; reward icons fill its right half.
-		_RewardIconStripPresenterLogic:RenderAt(preview, self:RewardEntries(row),
+		_RewardIconStripPresenterLogic:RenderAt(preview, self:ListRewardEntries(row),
 			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_MILESTONE_ICON_SPACING"),
 			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_MILESTONE_ICON_ORIGIN_X"))
 		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
@@ -360,7 +371,7 @@ script QuestAchievementUILogic extends Logic
 		local daily = (row.activityPoints or 0) > 0
 		-- Mission points stay a "+10점" chip; item grants show icon x amount instead of names.
 		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or ""
-		_RewardIconStripPresenterLogic:Render(preview, daily and {} or self:RewardEntries(row),
+		_RewardIconStripPresenterLogic:Render(preview, daily and {} or self:ListRewardEntries(row),
 			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_REWARD_ICON_SPACING"))
 		preview.ButtonComponent.Enable = not daily and (#(row.rewardChoices or {}) == 0
 			or (self.PendingClaimId == "" and self.PendingRequestId == ""

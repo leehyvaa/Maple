@@ -335,27 +335,35 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DecorateGrowthSlots(table catalog, table slots)
 		-- Stamps the catalog bundle (name / icon / description) onto every owned slot and
-		-- orders the grid by the authored sortOrder so the layout is stable across renders.
+		-- Orders by the displayed grade (low to high), then the authored order and item ID.
 		for _, slot in ipairs(slots) do
 			local itemId = slot.itemId or ""
 			slot.name = _GrowthItemCatalogLogic:ItemName(catalog, itemId)
 			slot.iconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, itemId)
 			slot.sortOrder = _GrowthItemCatalogLogic:ItemSortOrder(catalog, itemId)
+			slot.gradeOrder = _GrowthItemCatalogLogic:GradeOrder(_GrowthItemCatalogLogic:ResolveItemGrade(itemId, slot.kind or "", 0))
 			local description = _GrowthItemCatalogLogic:ItemDescription(catalog, itemId)
 			if (slot.extraDetail or "") ~= "" then
 				description = description .. "\n" .. slot.extraDetail
 			end
-			if not slot.usable and (slot.disabledReason or "") ~= "" then
+			if not slot.usable and (slot.disabledReason or "") ~= ""
+				and string.match(slot.disabledReason, "^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$") == nil then
 				description = description .. "\n" .. slot.disabledReason
 			end
 			slot.detail = description
 		end
 		table.sort(slots, function(left, right)
+			if left.gradeOrder ~= right.gradeOrder then return left.gradeOrder < right.gradeOrder end
 			if (left.sortOrder or 0) ~= (right.sortOrder or 0) then
 				return (left.sortOrder or 0) < (right.sortOrder or 0)
 			end
 			return (left.itemId or "") < (right.itemId or "")
 		end)
+		local category = #slots > 0 and _GrowthItemCatalogLogic:ItemStorageCategory(catalog, slots[1].itemId) or "EMPTY"
+		if self._T.sortEvidenceCategory ~= category then
+			self._T.sortEvidenceCategory = category
+			log("[VRF] WAREHOUSE_GRADE_SORT category=" .. category .. " count=" .. tostring(#slots) .. " direction=ASC")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -444,7 +452,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		self:DecorateGrowthSlots(catalog, slots)
 		for _, slot in ipairs(slots) do
 			if _PaidRandomConsumablePolicyLogic:IsPaid(slot.itemId) then
-				slot.detail = slot.detail .. "\n" .. _RandomConsumablePresentationLogic:CountsText(snapshot, slot.itemId)
+				slot.ownedCountText = _RandomConsumablePresentationLogic:CountsText(snapshot, slot.itemId)
 			end
 		end
 		local engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")

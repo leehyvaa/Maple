@@ -113,6 +113,12 @@ script SkillChoiceUILogic extends Logic
 
 	property integer RetirementIndex = 1
 
+	property string RetirementJobId = ""
+
+	property string PendingRetirementJobId = ""
+
+	property string RetirementMessage = ""
+
 	property string ParentReturnMode = ""
 
 	property string LevelUpSummaryText = ""
@@ -224,6 +230,7 @@ script SkillChoiceUILogic extends Logic
 				end)
 		end
 		self:BindLearningSkillTooltips()
+		log("[VRF] GROWTH_SKILL_UI_READY independentOffers=true")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -309,7 +316,7 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BuildPendingSkillQueue()
-		-- One offer may contain several newly learned candidates; the player decides each in order.
+		-- A new offer owns one acquisition; multiple general candidates exist only in frozen legacy offers.
 		self.PendingSkillQueue = {}
 		local seen = {}
 		for _, skillId in ipairs(self.GeneralSkillIds or {}) do
@@ -772,11 +779,11 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectRetirementCandidate(integer index)
 		-- Candidate selection never starts retirement by itself.
-		if self.PendingRequestId ~= "" then return end
-		if self.Mode ~= "RETIREMENT" then return end
+		if self.Mode ~= "RETIREMENT" or self.RetirementJobId ~= "" or self.PendingRequestId ~= "" then return end
 		local candidate = self.RetirementCandidates[index]
 		if candidate == nil or not candidate.allowed then return end
 		self.RetirementIndex, self.SelectedSkillId = index, candidate.skillId
+		self.RetirementMessage = ""
 		self:Render()
 	end
 
@@ -845,6 +852,8 @@ script SkillChoiceUILogic extends Logic
 		local character = payload.character or payload
 		self.Mode = "RETIREMENT"
 		self.ParentReturnMode = ""
+		self.RetirementJobId = ""
+		self.RetirementMessage = ""
 		self.SkillStep = "ASK"
 		self.SkillRules = payload.character ~= nil and payload.skillRules or nil
 		self.CharacterId = character.characterId
@@ -860,6 +869,12 @@ script SkillChoiceUILogic extends Logic
 				self.SelectedSkillId = candidate.skillId
 				break
 			end
+		end
+		local job = payload.retirementJob
+		if type(job) == "table" and job.kind == "RETIRE" and job.characterId == self.CharacterId
+			and (job.state == "RUNNING" or job.state == "READY") then
+			self.RetirementJobId = tostring(job.jobId or "")
+			self.SelectedSkillId = tostring(job.legacySkillId or "")
 		end
 		self.ScreenRoot.Enable = true
 		self:Render()
@@ -903,10 +918,15 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnDeclineEquip()
-		-- Handles the decline equip lifecycle or interaction event.
+		-- Finish one acquisition on the server before the next independent offer opens.
 		log("DE-UI SKILL_CHOICE_DECLINE skill=" .. tostring(self.SelectedSkillId)
 			.. " index=" .. tostring(self.PendingSkillIndex))
-		self:AdvancePendingSkill()
+		if self.PendingSkillQueue ~= nil and self.PendingSkillIndex < #self.PendingSkillQueue then
+			-- Preserve the old one-of-two choice right without deleting its second candidate.
+			self:AdvancePendingSkill()
+		else
+			self:HandleSkillReject()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -931,17 +951,13 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HandleSkillReject()
-		-- Rejects the learned skill only after every unlocked slot is occupied.
+		-- Declines one offer; the server awards stones only when all unlocked slots are occupied.
 		if self.PendingRequestId ~= "" then return end
 		local rejectId = self.SelectedSkillId
 		if rejectId == "" and self.PendingSkillQueue ~= nil then
 			rejectId = self.PendingSkillQueue[1] or ""
 		end
 		if rejectId == "" then
-			return
-		end
-		if not self:AreUnlockedSlotsFull() then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.007")
 			return
 		end
 		local bridge = self:GetBridge()
@@ -986,6 +1002,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CycleRetirement(integer direction)
 		-- Updates client presentation state for cycle retirement.
+		if self.PendingRequestId ~= "" or self.RetirementJobId ~= "" then return end
 		if self.RetirementCandidates == nil or #self.RetirementCandidates == 0 then
 			return
 		end
@@ -1033,8 +1050,7 @@ script SkillChoiceUILogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
 			self.GeneralButton.Entity.Enable = self.SelectedSkillId ~= ""
 			self.InheritedButton.Entity.Enable = self.SelectedSkillId ~= ""
-			self.RejectButton.Entity.Enable = self:AreUnlockedSlotsFull() and queueCount > 0
-				and (self.PendingSkillIndex > queueCount or self.SelectedSkillId == "")
+			self.RejectButton.Entity.Enable = false
 			self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.059")
 			self.InheritedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.063")
 			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:AreUnlockedSlotsFull()
@@ -1082,7 +1098,7 @@ script SkillChoiceUILogic extends Logic
 			if candidate ~= nil then
 				-- Icon + name only; source, grade and any block reason live in the icon's hover tooltip.
 				row.TextGUIRendererComponent.Text = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
-				row.ButtonComponent.Enable = candidate.allowed and self.PendingRequestId == ""
+				row.ButtonComponent.Enable = candidate.allowed and self.PendingRequestId == "" and self.RetirementJobId == ""
 				local icon = row:GetChildByName("Icon")
 				self:RenderSkillIcon(icon, candidate.skillId)
 				if isvalid(icon) then
@@ -1108,8 +1124,12 @@ script SkillChoiceUILogic extends Logic
 				.. self:DisplaySkillName(candidate.skillId) .. " · " .. tostring(candidate.legacyLevel))
 			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.unselected")
 		local confirm = self:RetirementEntity("Confirm")
-		confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.confirm")
-		confirm.ButtonComponent.Enable = self.SelectedSkillId ~= "" and self.PendingRequestId == ""
+		confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+			self.RetirementJobId ~= "" and "ui.facility.064" or "ui.skillchoice.retirement.confirm")
+		confirm.ButtonComponent.Enable = (self.SelectedSkillId ~= "" or self.RetirementJobId ~= "") and self.PendingRequestId == ""
+		if self.RetirementMessage ~= "" then
+			self:RetirementEntity("Selected").TextGUIRendererComponent.Text = self.RetirementMessage
+		end
 		if hub then
 			-- The registration action is the screen's CTA, so it takes the primary part rather than the row part.
 			confirm.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.PRIMARY"))
@@ -1162,6 +1182,7 @@ script SkillChoiceUILogic extends Logic
 		self.PendingCharacterId, self.PendingOfferId, self.PendingScreen = "", "", ""
 		self.PendingVisit = 0
 		self.PendingSkillId, self.PendingSlot = "", ""
+		self.PendingRetirementJobId = ""
 		self.PendingRemaining, self.PendingRetryReady = 0, false
 	end
 
@@ -1175,6 +1196,7 @@ script SkillChoiceUILogic extends Logic
 		self.PendingScreen = _UIScreenStateLogic.CurrentScreen or ""
 		self.PendingVisit = self.RequestVisit
 		self.PendingSkillId = self.SelectedSkillId
+		self.PendingRetirementJobId = self.RetirementJobId
 		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
 		self.PendingRetryReady = false
 		self:Render()
@@ -1198,6 +1220,8 @@ script SkillChoiceUILogic extends Logic
 				self.PendingOfferId, self.PendingSkillId, self.PendingRequestId)
 		elseif self.PendingOperation == "StartRetirement" then
 			_GameRequestBridgeFacilityLogic:RequestStartRetirement(bridge, self.PendingCharacterId, self.PendingSkillId, self.PendingRequestId)
+		elseif self.PendingOperation == "ClaimLifecycleJob" and self.Mode == "RETIREMENT" then
+			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, self.PendingRetirementJobId, self.PendingRequestId)
 		else return false end
 		return true
 	end
@@ -1237,6 +1261,7 @@ script SkillChoiceUILogic extends Logic
 			and self.PendingOperation == operation and self.PendingCharacterId == self.CharacterId
 			and self.PendingOfferId == self.OfferId and self.PendingVisit == self.RequestVisit
 			and self.PendingScreen == (_UIScreenStateLogic.CurrentScreen or "")
+			and (operation ~= "ClaimLifecycleJob" or self.PendingRetirementJobId == self.RetirementJobId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1301,9 +1326,9 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SubmitRetirementMode(string slot)
-		-- Starts instructor retirement after one legacy skill is selected.
+		-- Complete the selected retirement in this screen; retained jobs resume without starting again.
 		if self.PendingRequestId ~= "" then self:RetryOwnedRequest() return end
-		if self.SelectedSkillId == "" then
+		if self.SelectedSkillId == "" and self.RetirementJobId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.046")
 			return
 		end
@@ -1315,10 +1340,66 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.048")
+		self.RetirementMessage = self.StatusText.Text
 		local selected = self:RetirementEntity("Selected")
 		if isvalid(selected) then selected.TextGUIRendererComponent.Text = self.StatusText.Text end
-		local requestId = self:BeginOwnedRequest("StartRetirement", "retire-")
+		local operation = self.RetirementJobId ~= "" and "ClaimLifecycleJob" or "StartRetirement"
+		local requestId = self:BeginOwnedRequest(operation, "retire-")
 		self:DispatchOwnedRequest()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleRetirementResult(string operation, table envelope)
+		-- Retain uncertain request identity; a confirmed start is followed by its one owned claim.
+		if envelope.ok ~= true then
+			self:InvalidatePendingRequest()
+			self.RetirementMessage = envelope.code == "RETIREMENT_RULE_CHANGED"
+				and _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.rule_changed")
+				or (envelope.code == "SAVE_FAILED" and _PresentationCopyCatalogLogic:Text("ui.character.067")
+					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.050") .. tostring(envelope.code)))
+			self.StatusText.Text = self.RetirementMessage
+			self:Render()
+			return
+		end
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "RETIREMENT_RESULT")
+		local lifecycle = snapshot ~= nil and snapshot.lifecycle or nil
+		local instructorId = "INST_" .. self.CharacterId
+		local instructors = type(lifecycle) == "table" and lifecycle.instructors or nil
+		local instructor = type(instructors) == "table" and instructors[instructorId] or nil
+		if type(instructor) == "table" and instructor.sourceCharacterId == self.CharacterId then
+			self:InvalidatePendingRequest()
+			self:CloseSkillConfirmPopup()
+			self:HideRetirementTooltip()
+			self.ScreenRoot.Enable = false
+			log("[VRF] RETIREMENT_JOURNEY_COMPLETE instructor=" .. instructorId)
+			_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", _HttpService:JSONEncode({ retirementInstructorId = instructorId }))
+			return
+		end
+		local found = nil
+		local jobs = type(lifecycle) == "table" and lifecycle.jobs or nil
+		if operation == "StartRetirement" and type(jobs) == "table" then
+			for _, job in pairs(jobs) do
+				if type(job) == "table" and job.kind == "RETIRE" and job.characterId == self.CharacterId
+					and (job.state == "RUNNING" or job.state == "READY") and type(job.jobId) == "string" and job.jobId ~= ""
+					and (job.retirementStartSkillId or job.legacySkillId) == self.PendingSkillId
+					and (job.retirementStartOperationId == nil or job.retirementStartOperationId == self.PendingRequestId) then
+					found = job
+					break
+				end
+			end
+		end
+		if found ~= nil then
+			self.RetirementJobId = found.jobId
+			self:InvalidatePendingRequest()
+			log("[VRF] RETIREMENT_JOURNEY_CLAIM job=" .. self.RetirementJobId)
+			self:SubmitRetirementMode("slot1")
+			return
+		end
+		-- An invalid success snapshot does not prove completion and must not navigate or mint a new start.
+		self.PendingRetryReady = true
+		self.RetirementMessage = _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout")
+		self.StatusText.Text = self.RetirementMessage
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1474,10 +1555,11 @@ script SkillChoiceUILogic extends Logic
 		end
 		local operation = event.Action
 		if operation ~= "ResolveSkillChoice" and operation ~= "RejectSkillChoice"
-			and operation ~= "StartRetirement" then
+			and operation ~= "StartRetirement" and operation ~= "ClaimLifecycleJob" then
 			return
 		end
 		if not self:OwnsRequestResult(operation, tostring(envelope.clientActionId or "")) then return end
+		if self.Mode == "RETIREMENT" then self:HandleRetirementResult(operation, envelope) return end
 		self:InvalidatePendingRequest()
 		if envelope.ok ~= true then
 			self:Render()

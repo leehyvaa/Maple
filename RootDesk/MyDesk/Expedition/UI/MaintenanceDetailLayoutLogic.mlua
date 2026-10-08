@@ -70,7 +70,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Wires the retained eight-card gallery once per client session.
+		-- Wires the virtualized member gallery once per client session.
 		self:InstallDetailContext()
 		self.Connections = {}
 		local dim=self:Control("DetailDim")
@@ -79,6 +79,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			local index=i
 			local e=self:Control("Gallery/SortMenu/Option"..tostring(i-1))
 			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,function()
+				self:ArmGalleryReveal(false)
 				if self.SortIndex==index then self.Ascending=not self.Ascending else self.SortIndex=index; self.Ascending=false end
 				self.Page=1; self:Control("Gallery/SortMenu").Enable=false; self:Render()
 			end)})
@@ -95,11 +96,14 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local grid = self:Control("Gallery/RosterGrid").GridViewComponent
 		grid.ItemEntity = self:Control("Gallery/RosterGrid/Template")
 		grid.OnRefresh = function(index, entity) self:StageCard(index + 1, entity) end
-		grid.OnClear = function(index, entity) _AvatarAppearanceUILogic:ApplyVisible(entity:GetChildByName("Avatar"):GetChildByName("Portrait"),nil) end
+		grid.OnClear = function(index, entity) self:ClearCard(index + 1, entity) end
 		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED"}) do
 			local selected = key
 			local e = self:Control("Gallery/Filter" .. tostring(i - 1))
-			table.insert(self.Connections, { entity = e, connection = e:ConnectEvent(ButtonClickEvent, function() self.Filter = selected; self.Page = 1; self:Render() end) })
+			table.insert(self.Connections, { entity = e, connection = e:ConnectEvent(ButtonClickEvent, function()
+				if self.Filter ~= selected then self:ArmGalleryReveal(false) end
+				self.Filter = selected; self.Page = 1; self:Render()
+			end) })
 		end
 		local actions = {
 			["MemberChrome/Header/Previous"] = function() self:CycleMember(-1) end,
@@ -117,7 +121,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			["MemberChrome/Record/Personality/Rename"] = function() _CharacterDetailUILogic.RenameInput.Text = self:Control("MemberChrome/Record/Personality/RenameInput").TextGUIRendererInputComponent.Text; _CharacterDetailUILogic:Rename() end,
 			["Gallery/Footer/Previous"] = function() self:CyclePage(-1) end,
 			["Gallery/Footer/Next"] = function() self:CyclePage(1) end,
-			["Gallery/Empty/Reset"] = function() if #(self:GetContext("maintenance").GetCharacterIds() or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self.Filter = "ALL"; self.Page = 1; self:Render() end end,
+			["Gallery/Empty/Reset"] = function() if #(self:GetContext("maintenance").GetCharacterIds() or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self:ArmGalleryReveal(false); self.Filter = "ALL"; self.Page = 1; self:Render() end end,
 			["Gallery/Sort"] = function() local menu=self:Control("Gallery/SortMenu"); menu.Enable=not menu.Enable; _UILogic:SetSiblingIndex(menu.UITransformComponent,1000000) end,
 			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end
 		}
@@ -174,7 +178,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Applies the gallery frame while preserving the separate warehouse layout.
-		if self.Rendering then return end
+		if self.Rendering then self._T.galleryRenderPending=true; return end
+		self._T.galleryRenderPending=false
+		local generation=self._T.memberGeneration
 		local view = self:GetContext("maintenance")
 		local gallery = self:Control("Gallery")
 		if not isvalid(gallery) then return end
@@ -240,7 +246,13 @@ script MaintenanceDetailLayoutLogic extends Logic
 		end
 		self:Control("Gallery/Cards").Enable=false
 		self:Control("Gallery/Footer").Enable=false
-		self.Members = self:BuildMembers()
+		local members = self:BuildMembers()
+		if generation~=self._T.memberGeneration then
+			self.Rendering=false
+			self._T.galleryRenderPending=true
+			return
+		end
+		self.Members = members
 		if self.Filter ~= "ALL" and self.Filter ~= "AVAILABLE" and self.Filter ~= "INJURED" then self.Filter = "ALL" end
 		for i,key in ipairs({"ALL","AVAILABLE","INJURED"}) do
 			self:SetGalleryButton(self:Control("Gallery/Filter"..tostring(i-1)),key==self.Filter)
@@ -249,19 +261,21 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local grid = self:Control("Gallery/RosterGrid").GridViewComponent
 		local key = self.Filter..tostring(self.SortIndex)..tostring(self.Ascending)
 		for _, characterEntry in ipairs(self.Members) do key=key..":"..characterEntry.characterId end
-		if self.GridKey ~= key then
-			self:ArmGalleryReveal(false)
+		local reveal = self._T.memberReveal
+		if self.GridKey ~= key or reveal == nil or not reveal.configured then
+			if reveal == nil or reveal.configured then self:ArmGalleryReveal(false) end
+			reveal = self._T.memberReveal
 			grid.TotalCount = #self.Members
 			grid:Refresh(true,true)
+			if self._T.memberReveal ~= reveal then self.Rendering = false; return end
+			reveal.configured = true
 		else
 			for _, binding in pairs(self.CellBindings or {}) do
 				if isvalid(binding.entity) and binding.entity.EnabledInHierarchy then self:StageCard(binding.index,binding.entity) end
 			end
 		end
 		self.GridKey = key
-		-- Every visible card is staged by now, each hidden on its own, so the roster frame can show.
-		local gridCanvas = self:Control("Gallery/RosterGrid").CanvasGroupComponent
-		if gridCanvas ~= nil then gridCanvas.GroupAlpha = 1 end
+		-- Refresh delivers cells on later frames. IsMemberPageReady alone releases the grid cover.
 		local character = self:SelectedCharacter()
 		self:SetQuickContentVisible(character ~= nil)
 		if character ~= nil then self:RenderQuickPanel() end
@@ -326,9 +340,12 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local key=tostring(card.Id)
 		local binding=self.CellBindings[key]
 		if binding==nil then
-			binding={index=index,entity=card}
+			binding={index=index,entity=card,content=card:GetChildByName("MotionContent",false)}
 			self.CellBindings[key]=binding
-			table.insert(self.Connections,{entity=card,connection=card:ConnectEvent(ButtonClickEvent,function() self:SelectCard(binding.index) end)})
+			local content=binding.content
+			table.insert(self.Connections,{entity=content,connection=content:ConnectEvent(ButtonClickEvent,function()
+				if content.EnabledInHierarchy and binding.generation==self._T.memberGeneration then self:SelectCard(binding.index) end
+			end)})
 		end
 		binding.index=index
 		return binding
@@ -340,8 +357,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 		for _, binding in pairs(self.CellBindings or {}) do
 			local character = (self.Members or {})[binding.index]
 			if character ~= nil and character.characterId == characterId
-				and isvalid(binding.entity) and binding.entity.EnabledInHierarchy then
-				return binding.entity
+				and binding.generation == self._T.memberGeneration
+				and isvalid(binding.content) and binding.content.EnabledInHierarchy then
+				return binding.content
 			end
 		end
 		return nil
@@ -349,14 +367,66 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StageCard(integer index, Entity card)
-		-- Binds the cell now and queues its content; the fill reads the cell's index when it runs.
-		local binding=self:BindCard(index, card)
-		_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", card, function() self:RenderCard(binding.index, card) end)
-		-- Cells arrive in the grid's or the binding table's order; the cascade follows roster order.
-		_UIProgressiveFillLogic:Order("MANAGEMENT_GALLERY", card, binding.index)
-		-- A card appears with its portrait rather than popping it in afterwards, within the wait cap.
-		local avatar = card:GetChildByName("Avatar")
-		if isvalid(avatar) then _UIProgressiveFillLogic:WaitFor("MANAGEMENT_GALLERY", card, avatar:GetChildByName("Portrait")) end
+		-- Native GridView owns the cell; this layout alone enables its artwork after the current fill.
+		local content=card:GetChildByName("MotionContent",false)
+		if not isvalid(content) then return end
+		local reveal=self._T.memberReveal
+		local character=(self.Members or {})[index]
+		if reveal==nil or not reveal.configured or not self:IsMemberGalleryActive() or character==nil then
+			content.Enable=false
+			return
+		end
+		local old=(self.CellBindings or {})[tostring(card.Id)]
+		local signature=_HttpService:JSONEncode(character.renderAppearance or character.appearance or {})
+		local sameIdentity=old~=nil and old.index==index and old.characterId==character.characterId
+			and old.generation==self._T.memberGeneration and old.appearanceSignature==signature
+		if not sameIdentity then
+			content.Enable=false
+			_UIProgressiveFillLogic:CancelCard("MANAGEMENT_GALLERY",content)
+			_UIMotionLogic:Cancel(content)
+			if old~=nil then old.request=nil end
+		end
+		local binding=self:BindCard(index,card)
+		binding.characterId=character.characterId
+		binding.appearanceSignature=signature
+		binding.generation=self._T.memberGeneration
+		local generation=binding.generation
+		if sameIdentity and content.Enable then self:RenderCard(index,card); return end
+		if not _UIProgressiveFillLogic:IsOpen("MANAGEMENT_GALLERY") then
+			_UIProgressiveFillLogic:Open("MANAGEMENT_GALLERY",function()
+				if self._T.memberReveal~=reveal or not self:IsMemberGalleryActive() then return false end
+				if not reveal.ready then reveal.ready=self:IsMemberPageReady(reveal) end
+				return reveal.ready
+			end)
+		end
+		if not _UIProgressiveFillLogic:IsStaged("MANAGEMENT_GALLERY",content) and not _UIMotionLogic:IsPlaying(content) then
+			content.CanvasGroupComponent.GroupAlpha=character.retired and 0.55 or 1
+		end
+		_UIProgressiveFillLogic:StageHidden("MANAGEMENT_GALLERY",content,function()
+			if binding.generation~=generation or binding.index~=index or self._T.memberGeneration~=generation then return end
+			self:RenderCard(index,card)
+		end)
+		_UIProgressiveFillLogic:Order("MANAGEMENT_GALLERY",content,index)
+		_UIProgressiveFillLogic:WaitUntil("MANAGEMENT_GALLERY",content,function()
+			return binding.generation==generation and self._T.memberGeneration==generation
+				and binding.index==index and binding.request~=nil and binding.request.ready==true
+				and _UtilLogic.ElapsedSeconds>binding.request.readyAt
+				and self:IsMemberGalleryActive()
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCard(integer index, Entity card)
+		-- A late clear for the previous row must not erase the new identity on a reused cell.
+		local binding=(self.CellBindings or {})[tostring(card.Id)]
+		if binding~=nil and binding.index~=index then return end
+		local content=card:GetChildByName("MotionContent",false)
+		if not isvalid(content) then return end
+		content.Enable=false
+		if binding~=nil then binding.generation=nil; binding.request=nil end
+		_UIProgressiveFillLogic:CancelCard("MANAGEMENT_GALLERY",content)
+		_UIMotionLogic:Cancel(content)
+		_AvatarAppearanceUILogic:ApplyVisible(content:GetChildByName("Avatar"):GetChildByName("Portrait"),nil)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -404,15 +474,20 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderCard(integer index, Entity card)
 		-- Refresh ability/potential along with the recycled member card's identity and career state.
+		local binding=(self.CellBindings or {})[tostring(card.Id)]
+		if binding==nil or binding.generation~=self._T.memberGeneration or binding.index~=index then return end
+		local content=binding.content
 		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
 		local character=(self.Members or {})[index]
-		_CharacterAbilityStarPresenterLogic:Render(card:GetChildByName("AbilityRating"), character)
-		if character==nil then self._T.cardRefreshes-=1; return end
+		_CharacterAbilityStarPresenterLogic:Render(content:GetChildByName("AbilityRating"), character)
+		if character==nil then
+			self._T.cardRefreshes-=1
+			return
+		end
 		local view=self:GetContext("maintenance")
-		self:BindCard(index, card)
-				if not _UIMotionLogic:IsPlaying(card) then card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
-				self:SetCardSelection(card, character.characterId == view.GetSelectedCharacterId())
-				local band = card:GetChildByName("Band")
+				if not _UIMotionLogic:IsPlaying(content) then content.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
+				self:SetCardSelection(content, character.characterId == view.GetSelectedCharacterId())
+				local band = content:GetChildByName("Band")
 				local nameText = band:GetChildByName("Name").TextGUIRendererComponent
 				nameText.Font = "Maple"
 				nameText.FontColor = Color.white
@@ -422,7 +497,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 				promoText.FontColor = Color.FromHexCode("#C7D2EC")
 				-- Member cards show only the level; the clinic/instructor views reuse this line for their own copy.
 				promoText.Text = ""
-				local levelText = card:GetChildByName("Level").TextGUIRendererComponent
+				local levelText = content:GetChildByName("Level").TextGUIRendererComponent
 				levelText.Font = "Maple"
 				levelText.FontColor = Color.FromHexCode("#1E293B")
 				levelText.Text = "Lv." .. tostring(character.level or 1)
@@ -441,7 +516,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 						or (promoting and _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_promoting")
 						or (injury == "LIGHT" and _PresentationCopyCatalogLogic:Text("ui.maintenance.024")
 						or (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.025") or ""))))
-				local badge = card:GetChildByName("Status")
+				local badge = content:GetChildByName("Status")
 				badge.Enable = status ~= ""
 				local statusLabel = badge:GetChildByName("Label").TextGUIRendererComponent
 				statusLabel.Font = "Maple"
@@ -452,9 +527,37 @@ script MaintenanceDetailLayoutLogic extends Logic
 				local appearance = character.renderAppearance or character.appearance
 				local assigned=false
 				for _,item in pairs(view.GetSnapshot().lifecycle ~= nil and view.GetSnapshot().lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
-				card:GetChildByName("Instructor").Enable=assigned
-				_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"),appearance)
+				content:GetChildByName("Instructor").Enable=assigned
+				self:PrepareCardPortrait(binding,appearance)
 		self._T.cardRefreshes-=1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareCardPortrait(table binding, table appearance)
+		-- Preload independently of visibility; only this cell's current request may apply the costume.
+		if binding.request~=nil or binding.generation~=self._T.memberGeneration then return end
+		local generation=binding.generation
+		local portrait=binding.content:GetChildByName("Avatar"):GetChildByName("Portrait")
+		_AvatarAppearanceUILogic:ApplyVisible(portrait,nil)
+		if binding.generation~=generation or self._T.memberGeneration~=generation then return end
+		local request={ready=false}
+		binding.request=request
+		if appearance==nil then request.ready=true; request.readyAt=_UtilLogic.ElapsedSeconds; return end
+		_AvatarAppearanceUILogic:PreloadAppearancesDetailed({appearance},function(result)
+			if self._T.memberGeneration~=generation or binding.generation~=generation
+				or binding.request~=request or not isvalid(portrait) or not self:IsMemberGalleryActive() then return end
+			if result~=nil and result.ok then
+				_AvatarAppearanceUILogic:Apply(portrait,appearance)
+				if self._T.memberGeneration~=generation or binding.request~=request then return end
+				portrait.Enable=true
+			else
+				-- A failed resource leaves a clean empty portrait; no previous costume or later pop-in.
+				portrait.Enable=false
+				log_warning("DE-MAINT GALLERY_PORTRAIT_FAILED index="..tostring(binding.index))
+			end
+			request.readyAt=_UtilLogic.ElapsedSeconds
+			request.ready=true
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -525,8 +628,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 	method void HideGalleryShell()
 		-- A warehouse visit reuses the management root, so the last roster must not stay on screen while
 		-- the warehouse data loads; Render cannot hide it yet because it waits for that data.
-		_UIProgressiveFillLogic:Cancel("MANAGEMENT_GALLERY")
 		self:Control("Gallery").Enable=false
+		self:CancelMemberReveal()
+		self._T.galleryReveal=nil
 		self:Control("MemberChrome").Enable=false
 		self:Control("DetailDim").Enable=false
 	end
@@ -785,27 +889,120 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ArmGalleryReveal(boolean instructor)
-		-- The native grid owns coordinates; stagger only opacity on its recycled cards.
+		-- Cover and invalidate the previous visit before cancelling any pose or queuing a new fill.
+		self:CancelMemberReveal()
 		local gridEntity=instructor and _MaintenanceInstructorLayoutLogic:Control("RosterGrid") or self:Control("Gallery/RosterGrid")
 		if not isvalid(gridEntity) then return end
 		if gridEntity.CanvasGroupComponent==nil then gridEntity:AddComponent(CanvasGroupComponent) end
 		gridEntity.CanvasGroupComponent.GroupAlpha=0
-		local bindings=instructor and _MaintenanceInstructorLayoutLogic.CellBindings or self.CellBindings
-		for _,binding in pairs(bindings or {}) do if isvalid(binding.entity) then _UIMotionLogic:Cancel(binding.entity) end end
 		if instructor then
+			for _,binding in pairs(_MaintenanceInstructorLayoutLogic.CellBindings or {}) do
+				if isvalid(binding.entity) then _UIMotionLogic:Cancel(binding.entity) end
+			end
 			self._T.galleryReveal={grid=gridEntity,instructor=instructor,elapsed=0}
 			return
 		end
-		-- Member cards fill one small batch at a time after the swap; the grid stays hidden only
-		-- until Render has staged every visible card, so last visit's cards never flash.
 		self._T.galleryReveal=nil
+		local reveal={grid=gridEntity,configured=false,ready=false}
+		self._T.memberReveal=reveal
+		gridEntity.GridViewComponent.UseScroll=false
+		_UIProgressiveFillLogic:Open("MANAGEMENT_GALLERY",function()
+			if self._T.memberReveal~=reveal or not self:IsMemberGalleryActive() then return false end
+			if not reveal.ready then reveal.ready=self:IsMemberPageReady(reveal) end
+			return reveal.ready
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelMemberReveal()
+		-- Disable every pooled visual, including unbound cells and the clone template, before cancel.
+		self._T.memberGeneration=(self._T.memberGeneration or 0)+1
+		self._T.memberReveal=nil
+		local root=self:Control("Gallery/RosterGrid")
+		if isvalid(root) then
+			if root.CanvasGroupComponent==nil then root:AddComponent(CanvasGroupComponent) end
+			root.CanvasGroupComponent.GroupAlpha=0
+			root.GridViewComponent.UseScroll=false
+			for _,cell in ipairs(root.Children:ToTable()) do
+				local content=cell:GetChildByName("MotionContent",false)
+				if isvalid(content) then
+					content.Enable=false
+					-- First boot can visit an untouched clone template before motion prepared its group.
+					if content.CanvasGroupComponent==nil then content:AddComponent(CanvasGroupComponent) end
+					_UIMotionLogic:Cancel(content)
+					content.CanvasGroupComponent.GroupAlpha=0
+				end
+			end
+		end
+		for _,binding in pairs(self.CellBindings or {}) do binding.generation=nil; binding.request=nil end
+		_UIProgressiveFillLogic:Cancel("MANAGEMENT_GALLERY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMemberGalleryActive()
+		-- Hidden screens and other tabs cannot start fills or accept late resource completions.
 		local view=self:GetContext("maintenance")
-		-- The roster read may land well after the swap; the window waits for it instead of closing empty.
-		_UIProgressiveFillLogic:Open("MANAGEMENT_GALLERY", function() return view.GetTemp().maintenanceLoading ~= true end)
+		return view~=nil and self.Mode=="GALLERY" and view.GetCurrentTab()=="CHARACTER"
+			and isvalid(view.ScreenRoot) and view.ScreenRoot.EnabledInHierarchy
+			and self:Control("Gallery").EnabledInHierarchy
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMemberPageReady(table reveal)
+		-- Wait for every first-page index and a stable native layout frame; arrival order is irrelevant.
+		local view=self:GetContext("maintenance")
+		if not reveal.configured or self.Rendering or view.GetTemp().maintenanceLoading then return false end
+		local grid=reveal.grid.GridViewComponent
+		local rows=math.max(1,math.ceil((reveal.grid.UITransformComponent.RectSize.y-grid.Padding.top
+			-grid.Padding.bottom+grid.Spacing.y)/math.max(1,grid.CellSize.y+grid.Spacing.y)))
+		local needed=math.min(grid.TotalCount,rows*math.max(1,grid.FixedCount))
+		local ordered={}
+		local first=0
+		for _,binding in pairs(self.CellBindings or {}) do
+			if binding.generation==self._T.memberGeneration and isvalid(binding.entity) and binding.entity.EnabledInHierarchy then
+				ordered[binding.index]=binding
+				if first==0 or binding.index<first then first=binding.index end
+			end
+		end
+		if needed>0 and first>1 then grid:SetScrollPositionByItemIndex(0) end
+		local page={}
+		for index=1,needed do
+			local binding=ordered[index]
+			if binding==nil or not _UIProgressiveFillLogic:IsStaged("MANAGEMENT_GALLERY",binding.content) then
+				reveal.signature=nil
+				return false
+			end
+			page[index]=tostring(binding.entity.Id)
+		end
+		local signature=table.concat(page,",")
+		if needed>0 and reveal.signature~=signature then
+			reveal.signature=signature
+			reveal.stableAt=_UtilLogic.ElapsedSeconds
+			return false
+		end
+		if needed>0 and _UtilLogic.ElapsedSeconds<=reveal.stableAt then return false end
+		_UIProgressiveFillLogic:RequireOrder("MANAGEMENT_GALLERY",1,needed)
+		reveal.grid.CanvasGroupComponent.GroupAlpha=1
+		log("[VRF] MAINT_GALLERY_PAGE_READY first=1 staged="..tostring(needed))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Keep scrolling locked through the entrance, and cancel ownership as soon as this gallery closes.
+		if self._T.galleryRenderPending and not self.Rendering then
+			local view=self:GetContext("maintenance")
+			if view~=nil and isvalid(view.ScreenRoot) and view.ScreenRoot.EnabledInHierarchy then self:Render() end
+		end
+		local memberReveal=self._T.memberReveal
+		if memberReveal~=nil then
+			if not self:IsMemberGalleryActive() then
+				-- PrepareShell may arm while the screen is still covered by its navigation transition.
+				if memberReveal.configured then self:CancelMemberReveal() end
+			elseif memberReveal.ready and not _UIProgressiveFillLogic:IsOpen("MANAGEMENT_GALLERY") then
+				memberReveal.grid.GridViewComponent.UseScroll=true
+			end
+		end
 		local reveal=self._T.galleryReveal
 		if reveal==nil then return end
 		local view=self:GetContext("maintenance")
@@ -845,6 +1042,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases all gallery event subscriptions.
+		self._T.galleryRenderPending=nil
+		self.Rendering=false
+		self:CancelMemberReveal()
+		self._T.galleryReveal=nil
 		for _, entry in ipairs(self.Connections or {}) do
 			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent,entry.connection) end
 		end

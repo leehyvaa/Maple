@@ -954,6 +954,13 @@ script CharacterDetailUILogic extends Logic
 			and (support:HasDeferredSelection(self:GetAppearanceContext())
 				or (pending.visitSerial ~= support.VisitSerial and support:HasUnsavedSelection(self:GetAppearanceContext())))
 		self.SnapshotLoadSerial += 1
+		-- A roster read started before a free preset save must not put its old slot list back.
+		local presetVersion = self.Snapshot ~= nil
+			and math.max(self.Snapshot.appearancePresetsVersion or 0, self.Snapshot.resourceDataVersion or 0) or 0
+		if self.Snapshot ~= nil and presetVersion > (nextSnapshot.resourceDataVersion or 0) then
+			nextSnapshot.appearancePresets = self.Snapshot.appearancePresets
+			nextSnapshot.appearancePresetsVersion = presetVersion
+		end
 		-- Roster replies can predate a separately completed purchase; keep the freshest wallet projection.
 		if self.Snapshot ~= nil and (self.Snapshot.resourceDataVersion or 0) > (nextSnapshot.resourceDataVersion or 0) then
 			nextSnapshot.renameTokens = self.Snapshot.renameTokens

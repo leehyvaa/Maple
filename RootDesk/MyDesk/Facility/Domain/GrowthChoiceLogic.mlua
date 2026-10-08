@@ -77,6 +77,8 @@ script GrowthChoiceLogic extends Logic
 		-- Validated selection and rejection share one resolved-state/count transition on the application-owned draft.
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
+		log("[VRF] GROWTH_SKILL_DECIDED offer=" .. tostring(offer.offerId)
+			.. " remaining=" .. tostring(character.pendingLevelUps.count))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -191,7 +193,13 @@ script GrowthChoiceLogic extends Logic
 		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.promotion or 0)
 		for index = 1, unlocked do
 			if (character.skillSlots["slot" .. tostring(index)] or "") == "" then
-				return { ok = false, code = "SKILL_SLOT_AVAILABLE" }
+				-- Declining with room left completes only this acquisition and grants no stones.
+				offer.result.selectedSkillId, offer.result.replacedSkillId = "", ""
+				offer.result.declinedSkillId, offer.result.fragmentedSkillId = rejectedSkillId, ""
+				offer.result.masteryStoneAmount = 0
+				self:CompleteSkillChoice(character, offer)
+				return { ok = true, code = "OK", duplicate = false, offer = offer,
+					fragmentId = "", fragmentAmount = 0, masteryStoneAmount = 0 }
 			end
 		end
 		local bucket = self:FragmentBucketForSkill(offer.result, rejectedSkillId)

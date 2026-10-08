@@ -243,32 +243,197 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportAssignSelectedInstructor(string sessionKey)
+		-- Serialize the visible gallery and picker through one immutable assignment request.
 		local context = self:GetContext(sessionKey)
 		if context == nil or context.GetBridge() == nil or context.GetSelectedInstructorId() == ""
 			or context.GetSelectedCharacterId() == "" then return end
+		if self:SupportRetryInstructorRequest(sessionKey) then return end
 		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
 			context.GetSnapshot(), context.GetSelectedInstructorId())
 		if instructor == nil or (instructor.assignedCharacterId or "") ~= "" then return end
-		context.SelectedInstructorAssignButton.Enable = false
-		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.201")
-		local requestId = "maintenance-instructor-assign-" .. _UtilLogic:NewGuid()
-		context.TrackMutation("AssignLifecycleInstructor", requestId)
-		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(context.GetBridge(),
-			context.GetSelectedInstructorId(), context.GetSelectedCharacterId(), requestId)
+		self:SupportBeginInstructorRequest(sessionKey, "AssignLifecycleInstructor", context.GetSelectedCharacterId(), "")
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportUnassignSelectedInstructor(string sessionKey)
+		-- Capture the assigned learner before dispatch; later selection changes cannot redirect it.
 		local context = self:GetContext(sessionKey)
 		if context == nil or context.GetBridge() == nil or context.GetSelectedInstructorId() == "" then return end
+		if self:SupportRetryInstructorRequest(sessionKey) then return end
 		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
 			context.GetSnapshot(), context.GetSelectedInstructorId())
 		local characterId = instructor ~= nil and (instructor.assignedCharacterId or "") or ""
 		if characterId == "" then return end
-		context.SelectedInstructorUnassignButton.Enable = false
-		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.202")
-		local requestId = "maintenance-instructor-unassign-" .. _UtilLogic:NewGuid()
-		context.TrackMutation("UnassignLifecycleInstructor", requestId)
-		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(context.GetBridge(), characterId, requestId)
+		self:SupportBeginInstructorRequest(sessionKey, "UnassignLifecycleInstructor", characterId, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportBeginInstructorRequest(string sessionKey, string operation, string characterId, string tendency)
+		-- Each visit has at most one instructor mutation, shared by gallery and member picker.
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.GetBridge() == nil then return end
+		if self:SupportRetryInstructorRequest(sessionKey) then return end
+		local temp = context.GetTemp()
+		temp.instructorRequest = { operation = operation, requestId = "maintenance-instructor-" .. _UtilLogic:NewGuid(),
+			instructorId = context.GetSelectedInstructorId(), characterId = characterId, tendency = tendency,
+			selectedCharacterId = context.GetSelectedCharacterId(), screen = _UIScreenStateLogic.CurrentScreen }
+		self:SupportDispatchInstructorRequest(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportRetryInstructorRequest(string sessionKey)
+		-- Explicit recheck resends only the frozen request; successful meta changes need a fresh read.
+		local context = self:GetContext(sessionKey)
+		local pending = context ~= nil and context.GetTemp().instructorRequest or nil
+		if pending == nil then return false end
+		if pending.retryReady and pending.screen == _UIScreenStateLogic.CurrentScreen
+			and pending.instructorId == context.GetSelectedInstructorId()
+			and pending.selectedCharacterId == context.GetSelectedCharacterId() then
+			self:SupportDispatchInstructorRequest(sessionKey)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDispatchInstructorRequest(string sessionKey)
+		-- Register ownership before RPC and keep the same ID on an uncertain-result retry.
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.GetBridge() == nil then return end
+		local temp = context.GetTemp()
+		local pending = temp.instructorRequest
+		if pending == nil then return end
+		pending.retryReady = false
+		pending.remaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(pending.operation == "InstructorTendency"
+			and "ui.character.017" or (pending.operation == "AssignLifecycleInstructor" and "ui.maintenance.201" or "ui.maintenance.202"))
+		context.RefreshInstructorRequest(false)
+		if pending.awaitingSnapshot then
+			temp.maintenanceNeedsReload = false
+			temp.maintenancePendingPayload = nil
+			temp.maintenancePendingIsPreview = false
+			temp.maintenancePreview = false
+			temp.maintenanceLoadId = "maintenance-instructor-read-" .. _UtilLogic:NewGuid()
+			context.GetBridge():RequestLoadCached(temp.maintenanceLoadId, true)
+			return
+		end
+		context.TrackMutation(pending.operation, pending.requestId)
+		if pending.operation == "AssignLifecycleInstructor" then
+			_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(context.GetBridge(),
+				pending.instructorId, pending.characterId, pending.requestId)
+		elseif pending.operation == "UnassignLifecycleInstructor" then
+			_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(context.GetBridge(), pending.characterId, pending.requestId)
+		else
+			_GameRequestBridgeCharacterLogic:RequestCharacterMetaInstructorTendency(context.GetBridge(),
+				pending.instructorId, pending.tendency, pending.requestId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportAdvanceInstructorRequest(string sessionKey, number delta)
+		-- A delayed response exposes recheck without automatically replaying a mutation.
+		local context = self:GetContext(sessionKey)
+		local pending = context ~= nil and context.GetTemp().instructorRequest or nil
+		if pending == nil then return end
+		if pending.screen ~= _UIScreenStateLogic.CurrentScreen or pending.instructorId ~= context.GetSelectedInstructorId()
+			or pending.selectedCharacterId ~= context.GetSelectedCharacterId() then
+			-- Leaving the request's selection never leaves another tab behind a disabled retry button.
+			-- The server action may still finish; recover through a read, never redirect or replay it.
+			local temp = context.GetTemp()
+			local ids = temp.maintenanceRequestIds or {}
+			if ids[pending.operation] == pending.requestId then
+				ids[pending.operation] = nil
+				local contexts = temp.maintenanceMutationContexts or {}
+				contexts[pending.operation] = nil
+			end
+			temp.instructorRequest = nil
+			temp.maintenanceNeedsReload = true
+			context.RefreshInstructorRequest(false)
+			return
+		end
+		if pending.retryReady then return end
+		pending.remaining = (pending.remaining or 0) - math.max(0, delta)
+		if pending.remaining > 0 then return end
+		pending.retryReady = true
+		context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout")
+		context.RefreshInstructorRequest(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportHandleInstructorResult(string sessionKey, string operation, table envelope)
+		-- Consume only this visit's reply; neither another instructor nor a stale screen owns it.
+		if operation ~= "AssignLifecycleInstructor" and operation ~= "UnassignLifecycleInstructor"
+			and operation ~= "InstructorTendency" then return false end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return true end
+		local temp = context.GetTemp()
+		local pending = temp.instructorRequest
+		local payload = nil
+		-- Preserve the retained first-instructor action's existing common ownership boundary.
+		if pending == nil and operation ~= "InstructorTendency" then return false end
+		local requestId = tostring(envelope.clientActionId or "")
+		if operation == "InstructorTendency" then
+			payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			requestId = payload ~= nil and tostring(payload.requestId or "") or ""
+		end
+		if pending ~= nil and pending.operation == operation and pending.requestId == requestId and pending.awaitingSnapshot then return true end
+		if pending == nil or pending.operation ~= operation or pending.requestId ~= requestId then
+			if envelope.ok == true then temp.maintenanceNeedsReload = true end
+			return true
+		end
+		if not context.AcceptMutation(operation, requestId) or pending.screen ~= _UIScreenStateLogic.CurrentScreen
+			or pending.instructorId ~= context.GetSelectedInstructorId()
+			or pending.selectedCharacterId ~= context.GetSelectedCharacterId() then
+			temp.instructorRequest = nil
+			if envelope.ok == true then temp.maintenanceNeedsReload = true end
+			context.RefreshInstructorRequest(false)
+			return true
+		end
+		if envelope.ok ~= true then
+			temp.instructorRequest = nil
+			context.RefreshInstructorRequest(false)
+			context.StatusText.Text = envelope.code == "SAVE_FAILED" and _PresentationCopyCatalogLogic:Text("ui.character.067")
+				or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
+			_NoticePopupLogic:Show(context.StatusText.Text, "MAINTENANCE_INSTRUCTOR_RESULT")
+			return true
+		end
+		if operation == "InstructorTendency" then
+			pending.awaitingSnapshot = true
+			self:SupportDispatchInstructorRequest(sessionKey)
+			return true
+		end
+		payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		local lifecycle = payload ~= nil and payload.lifecycle or nil
+		local instructors = type(lifecycle) == "table" and lifecycle.instructors or nil
+		local instructor = type(instructors) == "table" and instructors[pending.instructorId] or nil
+		local assigned = type(instructor) == "table" and (instructor.assignedCharacterId or "") or nil
+		local expected = operation == "AssignLifecycleInstructor" and pending.characterId or ""
+		if assigned ~= expected then
+			-- An unreadable ACK does not establish assignment state; retain the original request for recheck.
+			pending.retryReady = true
+			context.TrackMutation(operation, requestId)
+			context.RefreshInstructorRequest(false)
+			return true
+		end
+		temp.instructorRequest = nil
+		context.SetSnapshot(payload)
+		context.RefreshDynamicSelections()
+		context.RefreshInstructorRequest(true)
+		log("[VRF] INSTRUCTOR_ASSIGNMENT_CONFIRMED operation=" .. operation .. " instructor=" .. pending.instructorId)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportInstructorSnapshotApplied(string sessionKey)
+		-- A confirmed fresh lifecycle snapshot ends the meta mutation's presentation wait.
+		local context = self:GetContext(sessionKey)
+		local pending = context ~= nil and context.GetTemp().instructorRequest or nil
+		if pending == nil or not pending.awaitingSnapshot then return end
+		context.GetTemp().instructorRequest = nil
+		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(context.GetSnapshot(), pending.instructorId)
+		local confirmed = instructor ~= nil and instructor.tendencyResolved == true and instructor.tendency == pending.tendency
+		log("[VRF] INSTRUCTOR_TENDENCY_RELOADED instructor=" .. pending.instructorId .. " confirmed=" .. tostring(confirmed))
+		if not confirmed then
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.character.063"), "MAINTENANCE_INSTRUCTOR_RECHECK")
+		end
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenRetirement(string sessionKey)
@@ -278,8 +443,13 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if character == nil then return end
 		local snapshot = context.GetSnapshot()
 		context.ScreenRoot.Enable = false
+		local retirementJob = nil
+		for _, job in pairs(snapshot ~= nil and snapshot.lifecycle ~= nil and snapshot.lifecycle.jobs or {}) do
+			if type(job) == "table" and job.kind == "RETIRE" and job.characterId == character.characterId
+				and (job.state == "READY" or job.state == "RUNNING") then retirementJob = job; break end
+		end
 		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
-			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil }))
+			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil, retirementJob = retirementJob }))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenReleaseQuote(string sessionKey)
@@ -748,6 +918,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			return
 		end
 		local existingDtos = context.GetGrowthSlotDtos()
+		dto.slots = _WarehousePresentationLogic:BrowseRows(dto.slots, context.GetStorageCategory(), false)
 		local previousSlots = existingDtos ~= nil and existingDtos.slots or nil
 		local previousItemId = ""
 		if previousSlots ~= nil and previousSlots[context.GetSelectedGrowthSlotIndex()] ~= nil then
