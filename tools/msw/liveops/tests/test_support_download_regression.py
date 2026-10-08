@@ -69,6 +69,38 @@ class BrowserDownloadTests(unittest.TestCase):
         self.assertEqual(self.request('/support/exports/list',
             {'worldId': 'world', 'environment': 'MAKER'}, token)[0], 401)
 
+    def test_corrupt_archived_body_or_metadata_fails_both_paths_without_row_mutation(self):
+        identity = self.query['exportId']
+        with self.archive.connect() as db:
+            original = db.execute('SELECT body,bytes,sha256 FROM support_cases WHERE export_id=?',
+                                  (identity,)).fetchone()
+        changed = self.raw.replace(b'"body":"first"', b'"body":"other"')
+        self.assertNotEqual(changed, self.raw)
+        self.assertEqual(len(changed), len(self.raw))
+        faults = [('body', changed.decode()), ('bytes', len(self.raw) + 1), ('sha256', '0' * 64)]
+        for column, value in faults:
+            with self.subTest(column=column):
+                token = self.downloads.issue(self.query)['downloadToken']
+                with self.archive.connect() as db:
+                    db.execute(f'UPDATE support_cases SET {column}=? WHERE export_id=?', (value, identity))
+                    faulted = db.execute('SELECT body,bytes,sha256 FROM support_cases WHERE export_id=?',
+                                         (identity,)).fetchone()
+                with self.assertRaisesRegex(RuntimeError, 'SUPPORT_ARCHIVE_INTEGRITY'):
+                    self.archive.file(identity)
+                for kind in ('json', 'html'):
+                    status, _, body = self.request('/support/download/file', {'format': kind}, token)
+                    self.assertEqual(status, 503)
+                    self.assertEqual(json.loads(body)['code'], 'SUPPORT_UNAVAILABLE')
+                status, _, body = self.request('/support/exports/file/' + identity, token='s' * 32)
+                self.assertEqual(status, 503)
+                self.assertEqual(json.loads(body)['code'], 'SUPPORT_UNAVAILABLE')
+                with self.archive.connect() as db:
+                    self.assertEqual(db.execute('SELECT body,bytes,sha256 FROM support_cases WHERE export_id=?',
+                                                (identity,)).fetchone(), faulted)
+                    db.execute('UPDATE support_cases SET body=?,bytes=?,sha256=? WHERE export_id=?',
+                               (*original, identity))
+                self.assertEqual(self.archive.file(identity)[0], self.raw)
+
     def test_issuance_requires_server_key_and_exact_scope(self):
         for token in ('', 's' * 32):
             self.assertEqual(self.request('/support/exports/link', self.query, token)[0], 401)

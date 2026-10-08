@@ -25,6 +25,12 @@ from pathlib import Path
 SUPPORT_MAX_BYTES = 1200000
 
 
+def support_export_id(value):
+    """Retain manual IDs and bound the scope-qualified automatic namespace."""
+    return (isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{16,256}', value) is not None
+            and (len(value) <= 80 or value.startswith('support-auto-v1-')))
+
+
 def support_checksum(raw):
     """Match the bounded transport checksum used by the authored mLua sender."""
     value = 0
@@ -333,7 +339,11 @@ class SupportArchive:
         world = document.get('worldId')
         environment = document.get('environment')
         body_encoded = document.get('bodyBase64')
-        if not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,80}', export_id) is None:
+        if not support_export_id(export_id):
+            raise ValueError('SUPPORT_IDENTITY')
+        automatic = document.get('archiveSource') == 'AUTO_STORED_INQUIRY'
+        if (len(export_id) > 80 and not automatic) or (automatic and (
+                type(document.get('archiveFormatVersion')) is not int or document['archiveFormatVersion'] != 1)):
             raise ValueError('SUPPORT_IDENTITY')
         if not isinstance(ticket_id, str) or not 1 <= len(ticket_id) <= 160:
             raise ValueError('SUPPORT_IDENTITY')
@@ -358,6 +368,10 @@ class SupportArchive:
         if not isinstance(bundle, dict) or bundle.get('kind') != 'DE_SUPPORT_CASE' \
                 or bundle.get('schemaVersion') != 1 \
                 or not isinstance(bundle.get('caseId'), str) or not bundle['caseId']:
+            raise ValueError('SUPPORT_BODY')
+        if automatic and (bundle.get('archiveSource') != 'AUTO_STORED_INQUIRY'
+                          or type(bundle.get('archiveFormatVersion')) is not int
+                          or bundle['archiveFormatVersion'] != 1):
             raise ValueError('SUPPORT_BODY')
         return export_id, ticket_id, world, environment, body, raw, bundle['caseId']
 
@@ -400,14 +414,17 @@ class SupportArchive:
                 'nextCursor': cases[-1]['seq'] if cases else after}
 
     def file(self, export_id):
-        if not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,80}', export_id) is None:
+        if not support_export_id(export_id):
             raise ValueError('SUPPORT_IDENTITY')
         with self.connect() as db:
             row = db.execute('SELECT body,bytes,sha256,case_id FROM support_cases WHERE export_id=?',
                              (export_id,)).fetchone()
         if row is None:
             raise KeyError('SUPPORT_NOT_FOUND')
-        return row[0].encode('utf-8'), {'bytes': row[1], 'sha256': row[2], 'caseId': row[3]}
+        raw = row[0].encode('utf-8')
+        if len(raw) != row[1] or hashlib.sha256(raw).hexdigest() != row[2]:
+            raise RuntimeError('SUPPORT_ARCHIVE_INTEGRITY')
+        return raw, {'bytes': row[1], 'sha256': row[2], 'caseId': row[3]}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

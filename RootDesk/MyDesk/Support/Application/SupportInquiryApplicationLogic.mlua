@@ -60,7 +60,10 @@ script SupportInquiryApplicationLogic extends Logic
 		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
 		local read=_SupportInquiryStorageLogic:Read(key)
 		if not read.ok then return read end
-		if read.ticket ~= nil then return {ok=true,code="OK",ticketId=key} end
+		if read.ticket ~= nil then
+			pcall(function() _SupportInquiryArchiveStorageLogic:Queue(key) end)
+			return {ok=true,code="OK",ticketId=key}
+		end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		-- Persistent quota and 30-second spacing are committed by storage with the ticket.
 		if now<(session.supportNextSubmitAt or 0) then return {ok=false,code="RATE_LIMITED"} end
@@ -85,6 +88,8 @@ script SupportInquiryApplicationLogic extends Logic
 			diagnosticSummary=summary,attached=data.attachDiagnostics,noticeVersion=data.noticeVersion,
 			discord={state="PENDING",attempts=0,nextAttemptAtUtcMs=0},
 			diagnosticSource="CLIENT_UNVERIFIED_SESSION",emailStatus="NOT_CONFIGURED"}
+		ticket.submissionBuildId = _SupportInquiryPolicyLogic.BuildId
+		ticket.archive = _SupportInquiryArchiveStorageLogic:InitialState(ticket)
 		if data.attachDiagnostics then
 			local captured,evidence=pcall(function() return _OperatorAccountInspectionLogic:CaseCaptureSubmission(ticket) end)
 			ticket.serverEvidence=captured and evidence or {status="CAPTURE_FAILED"}
@@ -97,6 +102,7 @@ script SupportInquiryApplicationLogic extends Logic
 		if result.ok then
 			session.supportNextSubmitAt=now+self:GetPolicy().SUBMIT_COOLDOWN_MS
 			pcall(function() _SupportDiscordStorageLogic:Queue(key) end)
+			pcall(function() _SupportInquiryArchiveStorageLogic:Queue(key) end)
 		end
 		result.ticketId=key
 		return result

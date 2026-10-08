@@ -50,6 +50,87 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(exports.verify_package(self.package)['completion_state'], 'FINALIZED')
         self.assertEqual(self.source.read_bytes(), before)
 
+    def fetch_over_memory_http(self, config, output, package):
+        body = package.read_bytes()
+        digest = hashlib.sha256(body).hexdigest()
+        self.fetch_http_paths = []
+
+        def response(request, timeout):
+            self.fetch_http_paths.append(request.full_url)
+            if request.full_url.endswith('/exports/request'):
+                submitted = json.loads(request.data)
+                self.assertEqual(submitted['worldId'], 'w')
+                self.assertEqual(submitted['environment'], 'MAKER')
+                self.assertEqual(submitted['profile'], 'ANALYTICS')
+                return Response(json.dumps({'ok': True, 'fileId': 'synthetic-file'}).encode())
+            if request.full_url.endswith('/exports/status'):
+                return Response(json.dumps({'ok': True, 'fileId': 'synthetic-file',
+                                            'state': 'READY', 'sha256': digest}).encode())
+            self.assertTrue(request.full_url.endswith('/exports/file/synthetic-file'))
+            return Response(body, headers={'ETag': '"' + digest + '"'})
+
+        # Execute actual JSON request/range download/hash/ZIP validation and
+        # publication; only the HTTP response port is a synthetic byte stream.
+        with patch.object(exports, '_open_remote', side_effect=response):
+            return exports.fetch_package(config, output)
+
+    def write_fetch_config(self, path, *, bom=False):
+        path.write_text(json.dumps({'origin': 'https://collector.invalid',
+                                   'export_token': 'synthetic-token-value-32chars-long',
+                                   'worldId': 'w', 'environment': 'MAKER', 'profile': 'ANALYTICS'}),
+                        encoding='utf-8-sig' if bom else 'utf-8')
+        return path
+
+    def test_bom_launcher_config_fetches_and_extracts_matching_real_package(self):
+        import launch
+        config = self.write_fetch_config(self.root / 'bom-fetch.json', bom=True)
+        self.assertEqual(launch.ensure_config(config, 'analytics')['worldId'], 'w')
+        output = self.root / 'bom-download'
+        result = self.fetch_over_memory_http(config, output, self.package)
+        extracted = exports.export_sqlite_from_package(result['path'], output / 'analytics.sqlite')
+        self.assertEqual(extracted['manifest']['world_id'], 'w')
+        self.assertEqual(extracted['manifest']['environment'], 'MAKER')
+        self.assertEqual(extracted['manifest']['export_profile'], 'ANALYTICS')
+        self.assertTrue((output / 'analytics.sqlite').is_file())
+
+    def test_each_wrong_selection_rejects_real_package_and_preserves_previous_zip_and_sqlite(self):
+        selections = [('other-world', 'MAKER', 'ANALYTICS'),
+                      ('w', 'PUBLISHED', 'ANALYTICS'),
+                      ('w', 'MAKER', 'OWNER_INSPECTION')]
+        for index, (world, environment, profile) in enumerate(selections):
+            with self.subTest(world=world, environment=environment, profile=profile):
+                source = self.root / f'other-source-{index}.sqlite'
+                Archive(source).ingest({'kind': 'DE_ACCOUNT_JOURNAL', 'schemaVersion': 1,
+                                       'eventId': 'synthetic-other', 'worldId': world,
+                                       'environment': environment, 'profileCode': 'synthetic-other-user',
+                                       'atUtcMs': 20,
+                                       'changes': [{'path': 'gold', 'before': 2, 'after': 3, 'delta': 1}]})
+                wrong = self.root / f'wrong-selection-{index}.zip'
+                exports.build_package(source, wrong, profile, 'synthetic-subject-key-value-32chars',
+                                      world, environment)
+                self.assertEqual(exports.verify_package(wrong)['export_profile'], profile)
+                output = self.root / f'selection-download-{index}'
+                output.mkdir()
+                previous_zip = output / 'analytics.zip'
+                previous_zip.write_bytes(self.package.read_bytes())
+                database = output / 'analytics.sqlite'
+                exports.export_sqlite_from_package(previous_zip, database)
+                before_zip, before_db = previous_zip.read_bytes(), database.read_bytes()
+                config = self.write_fetch_config(self.root / f'config-{index}.json')
+                with self.assertRaisesRegex(ContractError, '^FETCH_SELECTION_MISMATCH$'):
+                    self.fetch_over_memory_http(config, output, wrong)
+                self.assertEqual(previous_zip.read_bytes(), before_zip)
+                self.assertEqual(database.read_bytes(), before_db)
+                self.assertFalse((output / 'analytics.fetch.json').exists())
+                self.assertFalse((output / 'analytics.zip.part').exists())
+                self.assertFalse((output / 'analytics.zip.part.identity.json').exists())
+                # Explicit retry starts a new request; no wrong-selection job
+                # or staged package poisons every attempt until expiry.
+                result = self.fetch_over_memory_http(config, output, self.package)
+                self.assertTrue(any(path.endswith('/exports/request') for path in self.fetch_http_paths))
+                self.assertEqual(Path(result['path']).read_bytes(), before_zip)
+                self.assertFalse((output / 'analytics.fetch.json').exists())
+
     def test_extract_rejects_source_package_as_output_or_staging_file(self):
         for mode in ('output', 'partial'):
             with self.subTest(mode=mode):

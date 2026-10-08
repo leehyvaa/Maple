@@ -144,20 +144,99 @@ script LiveOpsJournalStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ArchivePage(string profile, string tag)
-		-- Batched read/ack/delete bounds API cost and keeps unacknowledged evidence in MSW storage.
+		-- Bounded native continuation advances past retained activity without depending on deletion to repaginate.
 		if tag~="opsjournal" and tag~="opsactivity" then return {ok=false} end
 		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return {ok=false} end
+		self._T.archiveQueries=self._T.archiveQueries or {}
+		local key=profile.."|"..tag
+		local query=self._T.archiveQueries[key]
+		local now=_UtilLogic.ElapsedSeconds
+		local count=0
+		for id,existing in pairs(self._T.archiveQueries) do
+			if not existing.busy and now-(existing.touched or 0)>86400 then self._T.archiveQueries[id]=nil
+			else count=count+1 end
+		end
+		if self._T.archiveQueries[key] ~= query then query=nil end
+		if query==nil then
+			if count>=32 then return {ok=false,code="ARCHIVE_BUSY"} end
+			-- Reserve before the native wait so concurrent manual/automatic callers share one bounded query.
+			query={busy=true,touched=now}
+			self._T.archiveQueries[key]=query
+			local observation=nil
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetPagesAndWait",nil,1,"",1) end)
+			local code,pages=nil,nil
+			local read=pcall(function() code,pages=_DataStorageService:GetUserDataStorage(profile):GetPagesAndWait(tag) end)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+			pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
+			if (self._T.archiveQueries or {})[key]~=query then return {ok=false,code="ARCHIVE_EXPIRED"} end
+			if not read or code~=0 or pages==nil then self._T.archiveQueries[key]=nil return {ok=false,code="ARCHIVE_READ_FAILED"} end
+			query.pages=pages query.offset=1 query.observation=observation query.opened=true query.busy=false
+		end
+		if query.busy then return {ok=false,code="ARCHIVE_BUSY"} end
+		query.busy=true
+		local ok,result=pcall(function() return self:ArchivePageStep(profile,tag,key,query) end)
+		query.busy=false query.touched=_UtilLogic.ElapsedSeconds
+		if not ok then return {ok=false,code="ARCHIVE_DEFERRED"} end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyArchiveDeletion(string profile, table pending)
+		-- Ambiguous/partial deletes are checked by exact keys before advancing; never infer missing ACKs as success.
 		local storage=_DataStorageService:GetUserDataStorage(profile)
-		local observation=nil
-		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetPagesAndWait",nil,1,"",1) end)
-		local code,pages=storage:GetPagesAndWait(tag)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
-		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
-		if code~=0 or pages==nil then return {ok=false} end
-		local documents,keys={},{}
-		local bytes=0
-		local allIncluded=true
-		for _,item in ipairs(pages:GetCurrentPageDatas()) do
+		if pending.verifyPages==nil then
+			local observation=nil
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","BatchGetAndWait",nil,#pending.keys,"",1) end)
+			local code,pages=storage:BatchGetAndWait(pending.keys)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+			if code~=0 or pages==nil then return {ok=false} end
+			pending.verifyPages=pages pending.verifyFound={} pending.verifyObservation=observation
+		elseif pending.verifyMove then
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(pending.verifyObservation) end)
+			local code=pending.verifyPages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(pending.verifyObservation,code,"") end)
+			if code~=0 then return {ok=false} end
+			pending.verifyPages:MoveToNextPageAndWait() pending.verifyMove=false
+		end
+		local expected={} for _,key in ipairs(pending.keys) do expected[key]=true end
+		local rows=pending.verifyPages:GetCurrentPageDatas()
+		pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(pending.verifyObservation,rows,pending.verifyPages.IsLastPage) end)
+		for _,item in ipairs(rows) do
+			if item.KeyInfo==nil or not expected[item.KeyInfo.Key] or pending.verifyFound[item.KeyInfo.Key] then return {ok=false} end
+			pending.verifyFound[item.KeyInfo.Key]=true
+		end
+		if not pending.verifyPages.IsLastPage then pending.verifyMove=true return {ok=true,complete=false} end
+		local remaining={}
+		for _,key in ipairs(pending.keys) do if pending.verifyFound[key] then table.insert(remaining,key) end end
+		pending.deleteKeys=remaining pending.uncertain=false pending.verifyPages=nil pending.verifyFound=nil
+		return {ok=true,complete=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ArchivePageStep(string profile, string tag, string queryKey, table query)
+		-- One immutable outbound batch, or one bounded page/proof step; query state survives transient failures.
+		local storage=_DataStorageService:GetUserDataStorage(profile)
+		local pending=query.pending
+		if pending==nil then
+			local items=query.pages:GetCurrentPageDatas()
+			if query.offset>#items then
+				if query.pages.IsLastPage then
+					self._T.archiveQueries[queryKey]=nil return {ok=true,complete=true,count=0}
+				end
+				if query.opened then query.opened=false return {ok=true,complete=false,count=0} end
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(query.observation) end)
+				local code=query.pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(query.observation,code,"") end)
+				if code~=0 then return {ok=false,code="ARCHIVE_READ_FAILED"} end
+				query.pages:MoveToNextPageAndWait() query.offset=1
+				return {ok=true,complete=false,count=0}
+			end
+			query.opened=false
+			local documents,keys,bytes={},{},0
+			local index=query.offset
+			local maximum=math.min(25,self:GetPolicy().JOURNAL_ARCHIVE_BATCH_MAX)
+			while index<=#items and #documents<maximum do
+				local item=items[index]
 			local ok,data=pcall(function() return _HttpService:JSONDecode(item.Value) end)
 			local valid=ok and type(data)=="table" and data.profileCode==profile and data.schemaVersion==1
 			if not valid then return {ok=false} end
@@ -171,22 +250,44 @@ script LiveOpsJournalStorageLogic extends Logic
 				if created==nil or created<0 or created~=math.floor(created) then return {ok=false} end
 				data.eventId="activity:v2:"..profile..":"..tostring(data.dayUtc)..":"..string.format("%.0f",created)
 			end
-			if #documents>=self:GetPolicy().JOURNAL_ARCHIVE_BATCH_MAX or bytes+#item.Value>1800000 then allIncluded=false break end
+				if bytes+#item.Value>1800000 then break end
 			bytes=bytes+#item.Value
 			table.insert(documents,data)
 			if tag=="opsjournal" or data.dayUtc<math.floor(_UtcSchedulePolicyLogic:NowUtcMs()/86400000)-1 then table.insert(keys,item.KeyInfo.Key) end
+				index=index+1
+			end
+			if #documents==0 then return {ok=false,code="ARCHIVE_SIZE_LIMIT"} end
+			local retained=0
+			for _,other in pairs(self._T.archiveQueries) do retained=retained+(other.pending~=nil and other.pending.bytes or 0) end
+			if retained+bytes>8388608 then return {ok=false,code="ARCHIVE_BUSY"} end
+			pending={document={kind="DE_LIVEOPS_BUNDLE",schemaVersion=1,bundleId=_UtilLogic:NewGuid(),documents=documents},
+				keys=keys,deleteKeys=keys,afterOffset=index,count=#documents,bytes=bytes}
+			query.pending=pending
 		end
-		if #documents==0 then return {ok=true,complete=true} end
-		local bundle={kind="DE_LIVEOPS_BUNDLE",schemaVersion=1,bundleId=_UtilLogic:NewGuid(),documents=documents}
-		if not _LiveOpsTransportStorageLogic:Send(bundle) then return {ok=false} end
-		if #keys>0 then
+		if not pending.acknowledged then
+			if not _LiveOpsTransportStorageLogic:Send(pending.document) then return {ok=false} end
+			pending.acknowledged=true
+		end
+		if (self._T.archiveQueries or {})[queryKey]~=query then return {ok=false,code="ARCHIVE_EXPIRED"} end
+		if pending.uncertain then
+			local proof=self:VerifyArchiveDeletion(profile,pending)
+			if not proof.ok or not proof.complete then return proof end
+		end
+		if (self._T.archiveQueries or {})[queryKey]~=query then return {ok=false,code="ARCHIVE_EXPIRED"} end
+		if #pending.deleteKeys>0 then
 			local observation=nil
-			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","BatchDeleteAndWait",nil,#keys,"",1) end)
-			local deleted,success=storage:BatchDeleteAndWait(keys)
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","BatchDeleteAndWait",nil,#pending.deleteKeys,"",1) end)
+			local deleted,success=storage:BatchDeleteAndWait(pending.deleteKeys)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,deleted,"") end)
-			if deleted~=0 or not _MasterDataValueLogic:ContainsEveryKey(success,keys) then return {ok=false} end
+			if deleted~=0 or not _MasterDataValueLogic:ContainsEveryKey(success,pending.deleteKeys) then
+				pending.uncertain=true pending.verifyPages=nil return {ok=false}
+			end
 		end
-		return {ok=true,complete=pages.IsLastPage and allIncluded,count=#documents}
+		if (self._T.archiveQueries or {})[queryKey]~=query then return {ok=false,code="ARCHIVE_EXPIRED"} end
+		query.offset=pending.afterOffset query.pending=nil
+		local complete=query.pages.IsLastPage and query.offset>#query.pages:GetCurrentPageDatas()
+		if complete then self._T.archiveQueries[queryKey]=nil end
+		return {ok=true,complete=complete,count=pending.count}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -229,10 +330,20 @@ script LiveOpsJournalStorageLogic extends Logic
 			end
 			table.sort(profiles)
 			if #profiles==0 then return end
-			local index=((self._T.index or 0)%#profiles)+1 self._T.index=index
-			self:ArchivePage(profiles[index],"opsjournal")
-			self:ArchivePage(profiles[index],"opsactivity")
-			self:SnapshotDaily(profiles[index])
+			local selected=self._T.archiveProfile
+			local present=false for _,profile in ipairs(profiles) do if profile==selected then present=true break end end
+			if not present then
+				local index=((self._T.index or 0)%#profiles)+1 self._T.index=index
+				selected=profiles[index] self._T.archiveProfile=selected
+				self._T.archiveTurns=0
+			end
+			local journal=self:ArchivePage(selected,"opsjournal")
+			local activity=self:ArchivePage(selected,"opsactivity")
+			self:SnapshotDaily(selected)
+			self._T.archiveTurns=(self._T.archiveTurns or 0)+1
+			-- A large or malformed backlog cannot starve the other online profiles; its bounded cursor remains reusable.
+			if not journal.ok or not activity.ok or self._T.archiveTurns>=4
+				or (journal.complete and activity.complete) then self._T.archiveProfile=nil self._T.archiveTurns=0 end
 		end)
 		self._T.busy=false
 		if not ok then log_warning("DE-OPS JOURNAL_ARCHIVE_DEFERRED") end
@@ -243,5 +354,6 @@ script LiveOpsJournalStorageLogic extends Logic
 		-- No late account writes on shutdown; the durable journal is retried on normal activity.
 		self._T.archiveAge=0 self._T.busy=false self._T.index=0
 		self._T.snapshotDay=nil self._T.snapshotDone=nil
+		self._T.archiveQueries=nil self._T.archiveProfile=nil self._T.archiveTurns=0
 	end
 end

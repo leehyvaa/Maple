@@ -79,9 +79,26 @@ script LiveOpsTransportStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Request(string route, table document)
 		-- The configured receiver accepts archives/checkpoints only, never game commands or DB writes.
+		return self:RequestWithContext(route, document, false, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequestBound(string route, table document, string origin)
+		-- A link must come from the same private destination that acknowledged its immutable export.
+		if route ~= "support/exports/link" or type(origin) ~= "string" or origin == "" then return {ok=false,code="ROUTE_INVALID"} end
+		return self:RequestWithContext(route, document, false, origin)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequestWithContext(string route, table document, boolean storedInquiry, string origin)
+		-- Trusted stored-inquiry delivery is separate from operator CASE authority; it is never an RPC flag.
 		if route~="ingest" and route~="checkpoint" and route~="support/exports/link" then return {ok=false,code="ROUTE_INVALID"} end
+		if storedInquiry and (route ~= "ingest" or document.kind ~= "DE_SUPPORT_CASE_EXPORT"
+			or document.archiveSource ~= "AUTO_STORED_INQUIRY" or document.archiveFormatVersion ~= 1
+			or not _SupportInquiryPolicyLogic:IsTicketKey(document.ticketId or "")) then return {ok=false,code="ROUTE_INVALID"} end
 		local config=self:Configuration()
 		if config.enabled~=true then return {ok=false,code=config.status == "UNAVAILABLE" and "TRANSPORT_CONFIG_UNAVAILABLE" or "TRANSPORT_DISABLED", nativeCode=config.nativeCode} end
+		if origin ~= "" and config.url ~= origin then return {ok=false,code="TRANSPORT_DESTINATION_CHANGED"} end
 		local caseRequest=document.kind=="DE_SUPPORT_CASE_EXPORT" or route=="support/exports/link"
 		local expiresAt=document.expiresAtUtcMs
 		if caseRequest and (type(expiresAt)~="number" or expiresAt~=expiresAt or math.abs(expiresAt)==math.huge) then
@@ -93,7 +110,7 @@ script LiveOpsTransportStorageLogic extends Logic
 		local raw=_HttpService:JSONEncode(payload)
 		if #raw>2100000 then return {ok=false,code="ARCHIVE_TOO_LARGE"} end
 		-- Configuration may yield; recheck the server-bound CASE actor before any POST.
-		if caseRequest and (type(document.caseActorUserId)~="string" or document.caseActorUserId==""
+		if caseRequest and not storedInquiry and (type(document.caseActorUserId)~="string" or document.caseActorUserId==""
 			or not _OperatorAuthorizationLogic:CanReadSupportCase(document.caseActorUserId)) then
 			return {ok=false,code="FORBIDDEN"}
 		end
@@ -104,14 +121,39 @@ script LiveOpsTransportStorageLogic extends Logic
 			return _HttpService:JSONDecode(response)
 		end)
 		if not ok or type(result)~="table" or result.ok~=true then return {ok=false,code="ARCHIVE_DEFERRED"} end
+		-- Server-only context overwrites any untrusted receiver field and never includes the long-lived token.
+		result.transportOrigin = config.url
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SendWithReceipt(table document)
+		-- Keep the actual endpoint with the exact immutable ACK for destination-bound follow-up requests.
+		local id = document.eventId or document.sampleId or document.exportId or document.bundleId or document.batchId
+		if type(id) ~= "string" or id == "" then return {ok=false,code="ARCHIVE_IDENTITY_INVALID"} end
+		local result = self:Request("ingest", document)
+		if not result.ok then return result end
+		if result.ackId ~= id then
+			return {ok=false,code="ARCHIVE_ACK_MISMATCH"}
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SendStoredInquiryArchive(table document)
+		-- Only the stored-inquiry worker constructs this allowlisted immutable submission; no fake operator actor.
+		if type(document.exportId)~="string" or #document.exportId<16 or #document.exportId>256
+			or string.match(document.exportId,"^[%w_%-]+$")==nil then return {ok=false,code="ARCHIVE_IDENTITY_INVALID"} end
+		local result = self:RequestWithContext("ingest", document, true, "")
+		if not result.ok then return result end
+		if result.ackId ~= document.exportId then return {ok=false,code="ARCHIVE_ACK_MISMATCH"} end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Send(table document)
 		-- An acknowledgement must name the exact immutable document before a caller advances.
-		local result=self:Request("ingest",document)
-		return result.ok and result.ackId==(document.eventId or document.sampleId or document.exportId or document.bundleId or document.batchId)
+		return self:SendWithReceipt(document).ok == true
 	end
 
 	@ExecSpace("ServerOnly")

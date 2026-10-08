@@ -53,8 +53,8 @@ CLI 가져오기의 `--world`와 `--environment`는 각각 독립적인 선택 �
 - `opsjournal:<GUID>`: 기존 원자 업무 저장과 같은 `TransactSetByInfoAndWait`에 추가되는 불변 이력. 저장된 Resources.gold/wallet와 Inventory.stackables의 전체 숫자 경로 순증감, 도메인·원인·계정·UTC를 기록한다. 한 거래 내부의 상쇄된 개별 행동, 개별 장비 계보, 플랫폼 결제 승인 내역은 아니다. 지급 영수증은 기존 조회로 대조한다. 기존 13개 계정 도메인과 지급 영수증을 유지한다.
 - 재화 변경이 있는 dirty 저장도 원자 저장으로 승격한다. 검토된 비재화 단일 키 저장은 기존 Batch 경로를 유지한다. 이력 키·바이트에 대한 추가 크레딧과 트랜잭션 과금이 생긴다. 최대 20키 안에 이력을 포함하며 누락 ACK는 기존 저장 차단 규칙을 따른다. 계측은 청구서가 아닌 추정이다.
 - `opsactivity:<UTC day>`: 계정별 활동일을 별도로 저장한다. 최초 접속/게임 요청 및 온라인 날짜 전환을 관측하며 같은 날에는 반복 저장하지 않는다. 이미 존재하는 표시는 재접속 시 읽어서 확인한다. 새 계정의 실제 생성 시각만 가입 코호트에 사용한다. 저장 실패·도입 전 활동은 복원하지 않는다.
-- 60초마다 온라인 계정 한 명의 전용 이력/활동 태그 한 페이지씩 외부 보관을 시도한다. 오프라인 계정은 명시적 전체 수집에서 처리한다. 정확한 ACK 후 이력과 지난 활동일을 정리하되 현재/전일 활동 표시는 유지한다. 미전송 자료에는 자동 삭제 기한이 없으므로 수집기가 장기간 꺼져 있으면 게임 저장소 사용량이 증가한다. 외부 DB에도 자동 삭제 기한은 없다.
-- 진단 표본은 별도로 5분 간격·30일 보존이다. 저장 차단/실패는 60초 간격으로 조기 기록할 수 있다. 기록 성공 직후 외부 전송을 우선 시도하고 실패 시 저장된 표본을 재탐색한다. 종료 전 메모리 표본과 30일 넘게 전송하지 못한 표본은 손실될 수 있다. 플랫폼 전체 중단을 판정하거나 다른 서버를 인계하지 않는다.
+- 300초마다 온라인 계정 한 명의 전용 이력/활동 태그를 이어서 외부 보관한다. 네이티브 페이지·오프셋으로 후속 원본에 도달하고 최대 4회 연속 진행 후 다른 온라인 계정으로 순환한다. 조회 문맥은 최대 32개·유휴 86,400초·대기 원문 추정 8MiB, 불변 배치는 최대 25건/1.8MB로 제한한다. 같은 조회는 네이티브 대기 전에 예약·합류하며 정리 중 이전 커서·삭제를 게시하지 않는다. 모호한 부분 삭제는 정확한 키를 재확인해 남은 키만 재시도한다. 오프라인 계정은 명시적 전체 수집에서 처리한다. 정확한 ACK 후 이력과 지난 활동일을 정리하되 현재/전일 활동 표시는 유지한다. 미전송 자료에는 자동 삭제 기한이 없으므로 수집기가 장기간 꺼져 있으면 게임 저장소 사용량이 증가한다. 외부 DB에도 자동 삭제 기한은 없다.
+- 진단 표본은 별도로 15분 간격·30일 보존이다. 저장 차단/실패는 60초 간격으로 조기 기록할 수 있다. 기록 성공 직후 외부 전송을 우선 시도하고 실패 시 저장된 표본을 재탐색한다. 종료 전 메모리 표본과 30일 넘게 전송하지 못한 표본은 손실될 수 있다. 플랫폼 전체 중단을 판정하거나 다른 서버를 인계하지 않는다.
 
 ## Discord 알림
 
@@ -159,7 +159,7 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 운영자 PC의 비공개 설정 JSON에는 `origin`(경로 없는 HTTPS 원점), `export_token`, `worldId`, `environment`, `profile`을 넣고 `StartAnalytics.cmd --config <설정파일> --output <저장폴더>`를 실행한다. 외부 HTTPS 연결과 인증서는 기존 역방향 프록시에서 제공해야 한다. 이 코드가 HTTPS 호스트를 생성하거나 운영 설정을 자동 변경하지 않는다.
 
-다운로드 중단 후 같은 명령은 저장한 작업 ID로 재개한다. `analytics.fetch.json`과 `.part.identity.json`에는 범위·파일 ID·hash만 보존하고 토큰은 기록하지 않는다. 파일 ID/hash가 다른 임시 파일은 이어 붙이지 않으며, Range 요청을 무시한 전체 응답은 처음부터 쓴다. 자동 redirect는 자격 증명 전송 전에 거절한다. ZIP의 실제 파일 목록과 manifest를 양방향 대조하고 hash·패키지 검증까지 통과한 뒤에만 `analytics.zip`을 교체한다. 실패한 새 다운로드가 기존 정상 ZIP을 덮어쓰지 않는다.
+다운로드 중단 후 같은 명령은 저장한 작업 ID로 재개한다. `analytics.fetch.json`과 `.part.identity.json`에는 범위·파일 ID·hash만 보존하고 토큰은 기록하지 않는다. 파일 ID/hash가 다른 임시 파일은 이어 붙이지 않으며, Range 요청을 무시한 전체 응답은 처음부터 쓴다. 자동 redirect는 자격 증명 전송 전에 거절한다. ZIP의 실제 파일 목록과 manifest를 양방향 대조하고 hash·패키지 검증 및 요청한 world_id/environment/export_profile의 정확한 일치까지 확인한 뒤에만 `analytics.zip`을 교체한다. 선택 불일치는 FETCH_SELECTION_MISMATCH로 실패하고 불일치 임시 part/identity/fetch 상태만 지워 다음 수동 실행에서 새 작업을 요청한다. 기존 정상 ZIP·SQLite는 보존한다. 실패한 새 다운로드가 기존 정상 ZIP을 덮어쓰지 않는다.
 
 ## 검증
 
@@ -181,7 +181,7 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 `test_analytics_dataset_identity_regression.py`는 같은 파일명·건수의 다른 자료, 관측 기준시각·profile 차이, 재생성 안정성, 최종 품질 집계를 포함한 지문과 manifest·재개봉 DB·조회·HTML 보고서의 ID 일치를 검사한다. `test_analytics_export_streaming_regression.py`는 원천 문서가 importer 준비 후 순회되는지, 전체 행과 수집 원본이 보존되는지, 순회 중 실패가 이전 정상 ZIP을 덮어쓰지 않는지 검사한다. 파일 해시와 ZIP 읽기의 분할 처리, 길이·해시·마지막 조각 변조 거절, 추출 중단 시 기존 파일 보존과 정상 재시도도 검사한다. 두 파일은 같은 핵심 검사에 포함하며 합성 문서·임시 SQLite·ZIP만 사용한다.
 
-문의 알림은 `DE_SUPPORT_DISCORD_PRIVATE_V1/config`의 `webhook`으로 Discord **알림 채널**에 계속 전송합니다. 전체 진단 기록은 Discord로 보내지 않습니다. 운영 문의함의 **이 문의 로그 다운로드**는 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`의 HTTPS 원점과 ingest token으로 `/ingest`에 `DE_SUPPORT_CASE_EXPORT`를 보내며, 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장합니다.
+문의 알림은 `DE_SUPPORT_DISCORD_PRIVATE_V1/config`의 `webhook`으로 Discord **알림 채널**에 계속 전송합니다. 전체 진단 기록은 Discord로 보내지 않습니다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다. 운영 문의함의 수동 **이 문의 로그 다운로드**도 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`의 HTTPS 원점과 ingest token으로 `/ingest`에 `DE_SUPPORT_CASE_EXPORT`를 보내며, 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장합니다.
 
 수집 호스트에는 ingest·분석 다운로드 토큰과 다른 `DE_SUPPORT_DOWNLOAD_TOKEN`(무작위 32자 이상)을 설정합니다. 운영자 PC의 `%LOCALAPPDATA%\DungeonExplorers\LiveOps\support-remote.json`에는 `origin`, `support_download_token`, `worldId`, `environment`만 넣습니다. `tools/msw/liveops/StartSupportExports.cmd`를 실행하면 아직 받지 않은 문의를 `SupportExports/MAKER|PUBLISHED/`의 원본 JSON과 오프라인 HTML로 저장합니다. 커서는 `SupportExports/.oracle-fetch.json`에 남지만 토큰은 기록하지 않습니다. 서버의 정확한 길이·SHA-256과 JSON 스키마를 확인한 뒤에만 커서를 전진합니다.
 
@@ -224,4 +224,13 @@ StartAnalytics.cmd는 최신 패키지를 내려받아 검증·DB 추출 후 해
 
 배포 파일: collector.py, support_download.py, support_case_html.py, support_case_review.py, support_case_timeline.js를 같은 폴더에 둡니다. 기존 수집기 의존 파일도 유지합니다. 역방향 프록시는 /support/download GET과 /support/download/file·/support/exports/link POST를 수집기로 전달해야 합니다. 기존 DB 스키마와 비밀 설정을 유지하며 수집기를 배포한 뒤 게임 변경을 반영합니다.
 
-tools/msw/liveops/StartSupportExports.cmd는 Oracle에 이미 내보낸 자료를 일괄 보관할 때만 쓰는 선택 도구입니다. 문의 접수 목록 전체를 자동 반출하지 않습니다.
+tools/msw/liveops/StartSupportExports.cmd는 Oracle에 자동 또는 수동으로 보관된 자료를 일괄 다운로드하는 선택 도구입니다. PC 도구가 MSW 문의 접수 목록 전체를 직접 반출하는 것은 아닙니다.
+
+
+### 다운로드 무결성과 일일 SQLite 백업
+
+분석·문의 원격 설정은 UTF-8 BOM을 포함한 JSON도 읽는다. 현재 게임의 복사 입력칸은 다운로드 주소이며 일반 브라우저 주소창에 붙여넣는다. `support_case_download.html`의 JSON 조각 조립은 구형/오프라인 복구용이다. 자동 export ID는 support-auto-v1- 전용 이름공간으로 최대 256자이며 수동 ID는 기존 80자 제한을 유지한다. collector는 파일 반환 시 실제 보관 바이트의 길이·SHA-256을 다시 확인하고 불일치는 성공 파일로 제공하거나 행을 변경하지 않는다. 인증·범위·충돌·커서 원자성 보호는 유지한다.
+
+`backup.py`는 운영 SQLite를 mode=ro로 열어 online backup을 비공개 임시 사본으로 만들고 사본만 checkpoint·journal 정리·quick_check한다. gzip을 닫은 뒤 전체 압축 해제의 CRC·길이·SHA-256을 확인하고 기존 이름을 덮어쓰지 않는 원자 게시를 수행한다. 실패 시 운영 원본과 기존 백업을 보존하며 자동 pruning은 하지 않는다. 배포된 최소 systemd drop-in은 SQLite WAL sidecar 접근에 필요한 디렉터리만 쓰기 허용하고 두 운영 DB 경로는 읽기 전용으로 유지한다. 기존 사용자·그룹·실행 명령·타이머·하드닝을 유지한다.
+
+부모의 실제 호스트 배포 검증에서 두 새 gzip 복원 quick_check와 기존 원본 표본·모든 이전 백업 보존, collector.py 단독 배포 후 서비스 활성 및 DB·스키마·비밀 유지가 확인됐다. 실제 Maker 자동 문의 한 건(5,258바이트, clientTimeline 4행, serverResponses 16행, 본문 SHA-256 일치)은 support_remote.py의 HTTPS 검증 다운로드 후 HTML로 저장됐다. 게시 분석 HTTPS 다운로드·추출 SQLite도 통과했다. 부모 Maker 빌드는 Error 0·기존 Warning 102이며 기존 문의의 MSW STORED·고정 본문·retry=false 및 Navigate 작성 화면의 네이티브 가시성도 확인됐다. 12,411ms 읽기/본문 재구성 probe는 새 제출·전송 지연 측정이 아니다. 실제 동시 게임 진행은 외부 콘텐츠 검증 오류·동시 Maker 세션으로 BLOCKED_EXTERNAL이며 [문의 운영 문서](../../../Docs/Operations/Support_Inquiries.md)의 현재 확인 범위와 한계를 따른다. 월드는 게시하지 않았다.
