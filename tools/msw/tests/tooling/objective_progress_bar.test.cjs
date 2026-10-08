@@ -7,6 +7,8 @@ const {applyProgressPolicy} = require('../../builders/lib/ui_progress_policy.cjs
 const S='MOD.Core.SpriteGUIRendererComponent', U='MOD.Core.UITransformComponent';
 const b=UIBuilder.read('ui/QuestAchievementUI.ui');
 const originalId=b.getId(GAUGE+'/Fill');
+const originalGauge=structuredClone(b.getComponent(GAUGE,U));
+const originalProgress=structuredClone(b.getComponent(GAUGE.replace(/Gauge$/,'Progress'),U));
 for(const width of [448,540,320]) {
   b.patch(GAUGE,{rect_size:[width,10]});
   applyObjectiveProgressBar(b);
@@ -34,7 +36,11 @@ for(const width of [448,540,320]) {
   assert.equal(b.getComponent(GAUGE,S).Color.a,1);
   assert.equal(b.find(GAUGE+'/Fill').jsonString.enable,false);
   assert.equal(b.getComponent(GAUGE+'/Fill',S).RaycastTarget,false);
-  assert(b.getComponent(GAUGE.replace(/Gauge$/,'Progress'),U).anchoredPosition.y-11 > b.getComponent(GAUGE,U).anchoredPosition.y+8);
+  for(const field of ['AlignmentOption','AnchorsMin','AnchorsMax','Pivot','anchoredPosition']) {
+    assert.deepEqual(b.getComponent(GAUGE,U)[field],originalGauge[field],`Keep layout-owned gauge ${field}`);
+  }
+  assert.deepEqual(b.getComponent(GAUGE.replace(/Gauge$/,'Progress'),U),originalProgress,
+    'Regeneration must preserve the separate right-side progress label');
   assert.equal(b.validate().filter(e=>e.severity==='error').length,0);
 }
 console.log('PASS plain objective fill, insets, stable UUIDs and idempotent regeneration');

@@ -83,6 +83,8 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             end }
             test_manager = _PlayerDBManagerComponent
 
+            Environment.IsMakerPlay=function()return false end
+
             -- Session ownership is an explicit port here; exercised by live_release_safety_regression.
             test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' },
                 GetComponent = function() return {Closing=false} end }
@@ -154,6 +156,20 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             assert(#test_timers==0 and not test_manager.IsLoading and not test_manager.RequestReady)
         ''')
         self.assertEqual(len(self.terminal_logs(lua)), 1)
+
+    def test_maker_exception_detail_is_bounded_and_published_detail_stays_private(self):
+        lua = self.make_case()
+        lua.execute('''
+            Environment.IsMakerPlay=function()return true end
+            test_manager._T.bootstrapMigrationStage='DOMAIN_MIGRATION'
+            test_manager:LogBootstrapException('fixture', 'string', 'bad\\n'..string.rep('x',600))
+            assert(security_error_logs[1]=='fixture errorType=string stage=DOMAIN_MIGRATION')
+            local detail=security_error_logs[2]
+            assert(#detail==#'fixture_DETAIL error='+512 and not string.find(detail,'\\n',1,true))
+            Environment.IsPublishedPlay=function()return true end
+            test_manager:LogBootstrapException('published', 'string', 'private source payload')
+            assert(#security_error_logs==3 and not string.find(security_error_logs[3],'private',1,true))
+        ''')
 
     def test_timeout_retries_both_storage_addresses_and_page_stages(self):
         for owner in ("current", "legacy"):
@@ -353,6 +369,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
             _AccountInitializationLogic={BuildExpansionPayloads=function() return {} end}
             _SkillProjectionDomainLogic={FoldLegacyCharacterFragmentBalances=function() return false end}
             Environment.IsPublishedPlay=function() return true end
+            Environment.IsMakerPlay=function() return false end
             KickReason={WorldError='WorldError'}
             _UserService={KickUser=function(_,id,reason)
                 assert(id=='rewrite-user' and reason==KickReason.WorldError);rewrite_kicks=rewrite_kicks+1

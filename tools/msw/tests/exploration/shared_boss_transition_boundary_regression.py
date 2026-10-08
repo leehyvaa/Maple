@@ -156,6 +156,7 @@ class SharedBossTransitionBoundaryRegression(unittest.TestCase):
         ''')
 
     def test_frame_retries_keep_ephemeral_header_clean_and_do_not_call_storage(self):
+        self.h.load_class('PersistenceHooksLogic', {'SaveCoordinatorState'})
         self.h.load_class('PlayerRunStateComponent', {
             'OnUpdate', 'IsEphemeralHeader', 'GetEphemeralRuntimeData', 'ReplaceEphemeralRuntimeData'})
         self.lua.execute('''
@@ -180,7 +181,7 @@ class SharedBossTransitionBoundaryRegression(unittest.TestCase):
                 if name=='script.PlayerSaveCoordinatorComponent' then return save end
                 if name=='script.PlayerDBManagerComponent' then return manager end end}
             dirtyCalls=0
-            _PersistenceHooksLogic={MarkDomainDirty=function() dirtyCalls=dirtyCalls+1 end}
+            _PersistenceHooksLogic.MarkDomainDirty=function() dirtyCalls=dirtyCalls+1 end
             _PersistenceDomainRegistryLogic={ActiveRunKey='existing-active-run'}
             local boundary=_SharedBossClockSupportLogic.ApplyDungeonBoundary
             _SharedBossClockSupportLogic.ApplyDungeonBoundary=function(self,r)

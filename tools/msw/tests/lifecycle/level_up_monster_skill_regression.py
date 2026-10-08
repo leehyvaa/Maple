@@ -199,10 +199,12 @@ class LevelUpMonsterSkills(unittest.TestCase):
             for _,id in ipairs({r.generalSkillId,r.generalSkillId2}) do
                 assert(_MonsterSkillCatalogLogic:Get(id).grade~='ULTIMATE')
             end
-            assert(r.inheritedSkillId=='unique_v2_vitality','unique inheritance must remain an exception')
+            local teacher=ch.pendingLevelUps.offersById['old:inherited']
+            assert(r.inheritedSkillId=='' and teacher.result.inheritedSkillId=='unique_v2_vitality',
+                'unique inheritance must remain independently claimable')
             assert(r.generalSkillCandidates[1]==r.generalSkillId and r.generalSkillCandidates[2]==r.generalSkillId2)
             assert(ch.pendingLevelUps.offersById.done.result.generalSkillId==top)
-            assert(ch.pendingLevelUps.count==1)
+            assert(ch.pendingLevelUps.count==2)
             assert(not _SkillSelectionPolicyLogic:MigratePendingLevelUpSkills(ch))
         ''')
 

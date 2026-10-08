@@ -120,6 +120,19 @@ class LeagueResultFlowRegression(unittest.TestCase):
             auto:ReturnToSquad();assertMatch();openStandings()
         ''')
 
+    def test_playoff_hides_regular_points_then_restores_them_for_regular_match(self):
+        self.lua.execute(r'''
+            league.settlement.phase='PLAYOFF'
+            leagueEntity('/ui/LeagueMatchSettlementUI/ScreenRoot/Window/MatchPanel/Row01/GainedPointsText').Enable=true
+            leagueEntity('/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText').Enable=true
+            assert(flow:TryStartSettlementFlow(league,nil));assertMatch()
+            local points=match.RowEntities[1]:GetChildByName('GainedPointsText')
+            local summary=leagueEntity('/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText')
+            assert(not points.Enable and not summary.Enable,'playoff presents fictitious regular points')
+            league.settlement.phase='REGULAR';match:RenderSettlement(league.settlement)
+            assert(points.Enable and summary.Enable,'reused regular view lost its points')
+        ''')
+
     def test_failed_ack_restores_confirm_and_retry_finishes_once(self):
         self.lua.execute(r'''
             finished=0

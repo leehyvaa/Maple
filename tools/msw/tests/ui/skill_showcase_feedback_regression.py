@@ -15,6 +15,7 @@ class ShowcaseFeedback(unittest.TestCase):
         self.h = create_harness()
         for cls in ('MonsterInfoTooltipPresenterLogic', 'SkillShowcaseStatusLogic', 'SkillShowcaseFeedbackLogic'):
             self.h.load_class(cls)
+        self.h.load_class('CombatInspectionPresenterLogic', only={'StatColor'})
         catalogs = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
         def read_rows(name):
             return list(csv.DictReader(io.StringIO((catalogs / name).read_text(encoding='utf-8-sig'))))
@@ -67,7 +68,7 @@ class ShowcaseFeedback(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
             _MonsterSkillCatalogLogic={Get=function(self,id) return rules[id] end}
             _UniqueSkillEvolutionCatalogLogic={Get=function(self,id) return rules[id] end}
-            _CombatInspectionPresenterLogic={Visual=function(self,id) return rules[id] end}
+            _CombatInspectionPresenterLogic.Visual=function(self,id) return rules[id] end
             _AutoBattlerAdoptionCatalogLogic={GetAudioCue=function(self,key) return cues[key] end}
             _SoundService={LoadSound=function() end}
             _UILogic={SetSiblingIndex=function(self,transform,index) transform.siblingIndex=index end}

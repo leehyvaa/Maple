@@ -27,8 +27,16 @@ class TransportTests(unittest.TestCase):
             _LiveOpsTransportStorageLogic={
                 Configuration=function() return transportEnabled and {enabled=true,url='https://archive.example'} or {} end,
                 Request=function(_,route,doc) return {ok=true,exportId=doc.exportId,ticketId=doc.ticketId,
-                    downloadToken='abc.def',expiresAtMs=300000} end,
+                    downloadToken='abc.def',expiresAtMs=300000,transportOrigin='https://archive.example'} end,
                 Send=function(_,document) deliveredDocument=document return transportResult end}
+            _LiveOpsTransportStorageLogic.SendWithReceipt=function(_,document)
+                if not _LiveOpsTransportStorageLogic:Send(document) then return {ok=false,code='ARCHIVE_DEFERRED'} end
+                return {ok=true,ackId=document.exportId,transportOrigin='https://archive.example'}
+            end
+            _LiveOpsTransportStorageLogic.RequestBound=function(_,route,document,origin)
+                assert(origin=='https://archive.example')
+                return _LiveOpsTransportStorageLogic:Request(route,document)
+            end
             now=1000
             _UtcSchedulePolicyLogic={NowUtcMs=function() return now end}
             Environment={WorldId='ce68c2b7c6484eaa9b7651ffbf40fccb',IsPublishedPlay=function() return false end}
@@ -142,7 +150,7 @@ class TransportTests(unittest.TestCase):
 
     def install_authored_transport_with_mock_http(self):
         # Only the native HTTP and configuration ports are replaced. No external call occurs.
-        self.h.load_class('LiveOpsTransportStorageLogic', {'Request', 'Send'})
+        self.h.load_class('LiveOpsTransportStorageLogic', {'Request', 'Send', 'RequestBound', 'SendStoredInquiryArchive'})
         self.lua.execute('''
             configurationCalls=0; expireAtConfigurationCall=0; revokeAtConfigurationCall=0
             operatorAllowed=true
@@ -249,6 +257,61 @@ class TransportTests(unittest.TestCase):
             sender:Process(job)
             assert(job.state=='STORED' and job.raw==nil and job.downloadUrl~=nil)
             assert(ingestPosts==1 and linkPosts==2)
+        ''')
+
+    def test_transient_configuration_preserves_raw_identity_without_http_or_attempt_spend(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            local queued=sender:Queue('operator','ticket:x','{}',9999999)
+            local job=sender._T.jobs[queued.caseExport.id]
+            local configuration=_LiveOpsTransportStorageLogic.Configuration
+            _LiveOpsTransportStorageLogic.Configuration=function()return {status='UNAVAILABLE'}end
+            sender:Process(job)
+            assert(job.state=='QUEUED' and job.code=='TRANSPORT_CONFIG_UNAVAILABLE')
+            assert(job.raw=='{}' and job.id==queued.caseExport.id and job.attempts==0)
+            assert(ingestPosts==0 and linkPosts==0 and job.nextAt>_UtilLogic.ElapsedSeconds)
+            _LiveOpsTransportStorageLogic.Configuration=configuration
+            sender:Process(job)
+            assert(job.state=='STORED' and ingestPosts==1 and linkPosts==1)
+        ''')
+
+    def test_ingest_origin_revalidation_publishes_link_from_actual_ack_origin(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            local configuration=_LiveOpsTransportStorageLogic.Configuration
+            _LiveOpsTransportStorageLogic.Configuration=function(...)
+                local config=configuration(...)
+                if configurationCalls>=3 then config.url='https://second.example' end
+                return config
+            end
+            local post=_HttpService.PostAndWait;urls={}
+            _HttpService.PostAndWait=function(self,url,...)
+                table.insert(urls,url);return post(self,url,...)
+            end
+            local queued=sender:Queue('operator','ticket:x','{}',9999999)
+            local job=sender._T.jobs[queued.caseExport.id];sender:Process(job)
+            assert(job.state=='STORED' and job.archivedOrigin=='https://second.example')
+            assert(urls[1]=='https://second.example/ingest' and urls[2]=='https://second.example/support/exports/link')
+            assert(job.downloadUrl=='https://second.example/support/download#abc.def')
+        ''')
+
+    def test_link_destination_change_defers_without_wrong_link_or_reusing_old_ack(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            local configuration=_LiveOpsTransportStorageLogic.Configuration
+            _LiveOpsTransportStorageLogic.Configuration=function(...)
+                local config=configuration(...)
+                if configurationCalls>=4 then config.url='https://second.example' end
+                return config
+            end
+            local queued=sender:Queue('operator','ticket:x','{}',9999999)
+            local job=sender._T.jobs[queued.caseExport.id];sender:Process(job)
+            assert(job.state=='SENDING' and job.code=='TRANSPORT_DESTINATION_CHANGED')
+            assert(not job.archived and job.raw=='{}' and job.downloadUrl==nil)
+            assert(ingestPosts==1 and linkPosts==0 and job.attempts==0)
+            sender:Process(job)
+            assert(job.state=='STORED' and ingestPosts==2 and linkPosts==1)
+            assert(job.downloadUrl=='https://second.example/support/download#abc.def')
         ''')
 
     def test_actual_request_case_deadline_is_fail_closed_and_other_archives_are_preserved(self):

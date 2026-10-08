@@ -12,7 +12,7 @@ class SupportInquiryTests(unittest.TestCase):
         self.h.load_class('DimensionCrystalSplitLogic')
         self.h.load_class('OperatorProfileCodeLogic')
         self.lua = self.h.lua
-        for name in ['MasterDataValueLogic', 'OperatorAccountInspectionLogic', 'SupportCaseEvidenceLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic', 'SupportDiagnosticLogic']:
+        for name in ['MasterDataValueLogic', 'OperatorAccountInspectionLogic', 'SupportCaseEvidenceLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryArchiveStorageLogic', 'SupportInquiryApplicationLogic', 'SupportDiagnosticLogic']:
             self.h.load_class(name)
         self.lua.execute('''
             now=100000; reads=0; writes=0; tickets={}; allowed=true; audits=true; revoke=false

@@ -39,6 +39,7 @@ def build_harness():
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
     h.load_class('ExplorationRunQueryLogic',{'BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
+    h.load_class('AutoExplorationTacticsLogic')
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
     h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
     h.load_class('RivalEncounterPolicyLogic',{'GetDefeatRecoveryHpPercent','IsDefeatRecoveryRequired','GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})

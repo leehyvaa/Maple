@@ -191,22 +191,41 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             _SharedStorageLogic.SetOnce=legacyAuditPorts.SetOnce
             _SharedStorageLogic.GetOperationsPolicy=function() return {OPS_AUDIT_SNAPSHOT_MAX=50} end
             indexCode,indexCount,batchCode=0,0,0
-            pageRows={};noPages=false
+            pageRows={};noPages=false;nilIndexDay=nil;batchCalls=0;nativeWrites=0
+            function rejectAuditNativeWrite()
+                nativeWrites=nativeWrites+1;error('audit snapshot must not initialize or rewrite native storage')
+            end
             _DataStorageService={
                 GetSortableDataStorage=function(_,name)
                     assert(name=='audit-copy_INDEX_V2')
-                    return {GetAndWait=function() return indexCode,indexCount end}
+                    return {GetAndWait=function(_,day)
+                        if day==nilIndexDay then return 0,nil end
+                        return indexCode,indexCount
+                    end,IncreaseAndWait=rejectAuditNativeWrite,SetAndWait=rejectAuditNativeWrite,
+                        UpdateAndWait=rejectAuditNativeWrite,DeleteAndWait=rejectAuditNativeWrite}
                 end,
                 GetGlobalDataStorage=function(_,name)
                     assert(name=='audit-copy')
-                    return {BatchGetAndWait=function()
+                    return {BatchGetAndWait=function(_,keys)
+                        batchCalls=batchCalls+1
                         if noPages then return batchCode,nil end
-                        return batchCode,{IsLastPage=true,GetCurrentPageDatas=function() return pageRows end}
-                    end}
+                        local nativeRows={}
+                        for _,key in ipairs(keys) do
+                            local item={KeyInfo={Key=key},Value=nil}
+                            for _,row in ipairs(pageRows) do if row.KeyInfo.Key==key then item.Value=row.Value end end
+                            table.insert(nativeRows,item)
+                        end
+                        return batchCode,{IsLastPage=true,GetCurrentPageDatas=function() return nativeRows end}
+                    end,SetAndWait=rejectAuditNativeWrite,UpdateAndWait=rejectAuditNativeWrite,
+                        DeleteAndWait=rejectAuditNativeWrite,BatchSetAndWait=rejectAuditNativeWrite,
+                        TransactSetAndWait=rejectAuditNativeWrite,BatchDeleteAndWait=rejectAuditNativeWrite,
+                        TransactDeleteAndWait=rejectAuditNativeWrite}
                 end
             }
             local original=_HttpService:JSONEncode(raws)
-            for _,code in ipairs({1000004,1000005}) do indexCode=code;auditUnavailable() end
+            indexCount=nil
+            for _,code in ipairs({1000004,1000005,1000006}) do indexCode=code;auditUnavailable() end
+            assert(batchCalls==0 and nativeWrites==0,'failed nil-valued index must not become empty success')
             indexCode=0;indexCount=-1;auditUnavailable()
             indexCount=1;batchCode=1000004;auditUnavailable()
             batchCode=0;noPages=true;auditUnavailable()
@@ -214,13 +233,29 @@ class OperatorAuditSnapshotFailureTests(unittest.TestCase):
             assert(workspace().ok,'missing partition must keep legacy history readable')
             indexCode=0;indexCount=0
             assert(workspace().ok,'zero count is valid empty append history')
+            indexCount=nil;batchCalls=0
+            local absent=workspace()
+            assert(absent.ok and absent.admin.auditState=='FRESH' and #absent.admin.audit==2,
+                'native success/nil absence must preserve released schema1 history')
+            assert(absent.admin.audit[1].recordId=='legacy-latest' and absent.admin.audit[1].atUtcMs==20000)
+            assert(absent.admin.audit[2].recordId=='legacy-old' and absent.admin.audit[2].ok==false)
+            assert(batchCalls==0 and nativeWrites==0 and _HttpService:JSONEncode(raws)==original)
+            audit.PolicyRules.OPS_AUDIT_SNAPSHOT_DAYS=3;nilIndexDay='day:-86400000'
             indexCount=2;pageRows={{KeyInfo={Key='day:86400000:record:1'},
                 Value='{"schemaVersion":2,"recordId":"actual-retained","ok":false}'}}
+            local appendOriginal=pageRows[1].Value
             local result=workspace()
-            assert(result.ok and result.admin.audit[1].recordId=='actual-retained')
+            assert(result.ok and result.admin.auditState=='FRESH' and #result.admin.audit==3)
+            assert(result.admin.audit[1].recordId=='actual-retained')
             assert(result.admin.audit[1].ok==false,'missing consumed slot must not discard retained rows')
+            assert(result.admin.audit[2].recordId=='legacy-latest' and result.admin.audit[3].recordId=='legacy-old')
+            assert(pageRows[1].Value==appendOriginal and nativeWrites==0)
+            for _,code in ipairs({1000004,1000005,1000006}) do
+                batchCode=code;auditUnavailable();assert(pageRows[1].Value==appendOriginal)
+            end
+            batchCode=0
             pageRows[1].Value='';auditUnavailable()
-            assert(pageRows[1].Value=='' and writes==0 and _HttpService:JSONEncode(raws)==original)
+            assert(pageRows[1].Value=='' and writes==0 and nativeWrites==0 and _HttpService:JSONEncode(raws)==original)
         ''')
 
     def test_audit_only_failure_keeps_actual_authorized_account_read_candidates_and_prior_response(self):

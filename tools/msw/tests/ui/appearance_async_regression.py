@@ -139,6 +139,78 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(layout.PresetPending==nil and layout.PresetRequestId=='')
         ''')
 
+    def test_unchanged_preview_cannot_buy_or_spend_but_can_save_a_free_preset(self):
+        self.load_preset_methods()
+        self.lua.execute('''
+            state.tokens=0
+            support:RequestAppearancePreview(ctx)
+            reply(state.action,true,{hairRuid='SAVED',oneHandRuid='EQUIPMENT_ONLY'})
+            preloads[#preloads].callback(true);timers[#timers]()
+            assert(support.PreviewReady and not support:CanApply(ctx),'unchanged look authorized payment')
+            support:RequestAppearanceChange(ctx);support:SaveAppearance(ctx);support:PurchaseAppearanceToken(ctx)
+            assert(#requests==0 and #purchases==0 and not ctx.AppearanceConfirmPopup.Enable)
+            layout:RequestPresetSave()
+            assert(layout.PresetRequestId~='','free preset save was blocked by the paid no-change guard')
+        ''')
+
+    def test_ready_preset_overwrite_must_revalidate_before_payment(self):
+        self.load_preset_methods()
+        self.lua.execute('''
+            support.PresetSourceSlot=1;support.PresetSourceRevision=1;ready()
+            local before=#previews
+            layout.PresetRequestId='overwrite-ready'
+            layout:ReceivePreset({ok=true,payloadJson=_HttpService:JSONEncode({requestId='overwrite-ready',
+                slot=1,presets={['1']={revision=2,available=true}}})})
+            assert(#previews==before+1 and not support.PreviewReady,'ready preview merely relabeled its revision')
+            support:RequestAppearanceChange(ctx);assert(state.confirm=='')
+            reply(state.action,true,{hairRuid='REVALIDATED'});preloads[#preloads].callback(true);timers[#timers]()
+            assert(support:CanApply(ctx))
+        ''')
+
+    def test_late_preset_projection_cannot_replace_newer_account_slots(self):
+        self.load_preset_methods()
+        self.lua.execute('''
+            snapshot.resourceDataVersion=20
+            snapshot.appearancePresets={['1']={revision=4,available=true}}
+            layout.PresetRequestId='late-preset'
+            layout:ReceivePreset({ok=true,payloadJson=_HttpService:JSONEncode({requestId='late-preset',slot=1,
+                resourceDataVersion=19,presets={['1']={revision=3,available=true}}})})
+            assert(snapshot.appearancePresets['1'].revision==4 and snapshot.resourceDataVersion==20)
+            layout.PresetRequestId='new-preset'
+            layout:ReceivePreset({ok=true,payloadJson=_HttpService:JSONEncode({requestId='new-preset',slot=1,
+                resourceDataVersion=21,presets={['1']={revision=5,available=true}}})})
+            assert(snapshot.appearancePresets['1'].revision==5 and snapshot.appearancePresetsVersion==21)
+            assert(snapshot.resourceDataVersion==20,'slot-only response advanced an unprojected wallet')
+        ''')
+
+    def test_source_revision_update_does_not_replace_current_comparison(self):
+        self.lua.execute('''
+            support.PresetSourceSlot=1;support.PresetSourceRevision=1
+            support:ApplyAvatarPreview(ctx)
+            local before=#previews
+            support:UpdatePresetRevision(ctx,1,2)
+            assert(#previews==before and support.PreviewSource=='SNAPSHOT')
+            preloads[#preloads].callback(true);timers[#timers]()
+            assert(support.PreviewReady and support.ReadySelectionCode=='' and not support:CanApply(ctx))
+            support:UpdatePresetRevision(ctx,1,3)
+            assert(#previews==before and support.ReadySelectionCode=='')
+        ''')
+
+    def test_category_opens_selected_part_page_without_changing_draft(self):
+        self.h.load_class('MaintenanceAppearanceLayoutLogic', only={'SelectCategory','SelectedPartPage','CategoryFields'})
+        self.lua.execute('''
+            _CharacterDetailUILogic=state
+            local layout=_MaintenanceAppearanceLayoutLogic
+            layout.Render=function()end
+            for _,case in ipairs({{1,'HairIndex',25,3},{2,'FaceIndex',12,1},
+                {3,'CapIndex',0,1},{3,'CapIndex',12,2},{11,'BodyIndex',12,1},
+                {12,'FaceAccessoryIndex',12,2},{15,'EarIndex',0,1},{16,'HairIndex',200,1}})do
+                state[case[2]]=case[3]
+                layout:SelectCategory(case[1])
+                assert(layout.Page==case[4] and state[case[2]]==case[3])
+            end
+        ''')
+
     def test_preset_load_protects_loading_draft_and_current_comparison(self):
         self.load_preset_methods()
         self.lua.execute('''
@@ -418,19 +490,26 @@ class AppearanceAsyncRegression(unittest.TestCase):
         self.lua.execute('''
             local view=_CharacterDetailUILogic
             snapshot.resourceDataVersion=9;snapshot.appearanceTokens=3;snapshot.dimensionCrystals=25
+            snapshot.appearancePresetsVersion=11;snapshot.appearancePresets={['1']={revision=5}}
             view.Snapshot=snapshot;view.TargetCharacterId='';view.SelectedIndex=1
             view.RenameInput={};view.StatusText={};view.CareerRecords=function()return {character}end
             view.GetAppearanceContext=function()return ctx end
             view.Render=function()end
             support.ResetAppearanceSelection=function()end
             view:ApplyCharacterMetaResult('Snapshot',{ok=true,payloadJson=_HttpService:JSONEncode({
-                characters={character},resourceDataVersion=8,appearanceTokens=0,dimensionCrystals=24})})
+                characters={character},resourceDataVersion=8,appearanceTokens=0,dimensionCrystals=24,
+                appearancePresets={['1']={revision=3}}})})
             assert(view.Snapshot.appearanceTokens==3 and view.Snapshot.dimensionCrystals==25
                 and view.Snapshot.resourceDataVersion==9,'older roster read rolled back wallet')
+            assert(view.Snapshot.appearancePresets['1'].revision==5 and view.Snapshot.appearancePresetsVersion==11)
             view:ApplyCharacterMetaResult('Snapshot',{ok=true,payloadJson=_HttpService:JSONEncode({
                 characters={character},resourceDataVersion=10,appearanceTokens=2,dimensionCrystals=26})})
             assert(view.Snapshot.appearanceTokens==2 and view.Snapshot.dimensionCrystals==26
                 and view.Snapshot.resourceDataVersion==10)
+            assert(view.Snapshot.appearancePresets['1'].revision==5,'newer wallet still predated the preset write')
+            view:ApplyCharacterMetaResult('Snapshot',{ok=true,payloadJson=_HttpService:JSONEncode({
+                characters={character},resourceDataVersion=12,appearancePresets={['1']={revision=6}}})})
+            assert(view.Snapshot.appearancePresets['1'].revision==6,'fresh roster could not update presets')
         ''')
 
     def test_locale_refresh_preserves_ready_draft_and_preview(self):

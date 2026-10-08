@@ -20,7 +20,8 @@ function applyMaintenanceGalleryBackground(b) {
 
 function applyMaintenanceGalleryProfile(b) {
   applyMaintenanceGalleryBackground(b);
-  const card = G + "/RosterGrid/Template";
+  applyMaintenanceGalleryReveal(b);
+  const card = G + "/RosterGrid/Template/MotionContent";
   // Keep the viewport top at y=108 and extend its mask down to the name band's top (y=-31).
   // Lower the 130px portrait another 6px (about 5%), aligning its feet with the band's top.
   b.patch(card + "/Avatar", { pos: [0, 38.5], rect_size: [158, 139] });
@@ -91,8 +92,38 @@ function applyMaintenanceGalleryProfile(b) {
   return b;
 }
 
+function applyMaintenanceGalleryReveal(b) {
+  // GridView may enable its pooled cell before OnRefresh. Keep every visual and its button under
+  // an independently disabled child, so only the ordered reveal can make a card visible/clickable.
+  const cell = G + "/RosterGrid/Template";
+  const content = cell + "/MotionContent";
+  if (!b.find(content)) {
+    const root = b.find(cell);
+    const children = b.listEntities().filter(e => e.path.startsWith(root.path + "/")
+      && !e.path.slice(root.path.length + 1).includes("/"));
+    b.empty(content, { rect_size: [180, 224], enable: false });
+    for (const component of root.jsonString["@components"]) {
+      if (component["@type"] !== U) b.upsertComponent(content, component["@type"], structuredClone(component));
+    }
+    for (const child of children) {
+      // rename is parent-relative; the second call normalizes the leaf name after inserting a level.
+      b.rename(child.path, "MotionContent/" + child.name);
+      b.rename(content + "/" + child.name, child.name);
+    }
+    b.patchComponent(cell, "MOD.Core.SpriteGUIRendererComponent", {
+      Color: { r: 1, g: 1, b: 1, a: 0 }, RaycastTarget: false, Outline: false,
+    });
+    b.setComponentEnabled(cell, "MOD.Core.ButtonComponent", false);
+    b.setComponentEnabled(cell, T, false);
+  }
+  b.patch(content, { enable: false });
+  b.patchComponent(content, "MOD.Core.CanvasGroupComponent", { GroupAlpha: 0 });
+  b.orderParentsBeforeChildren(content);
+  return b;
+}
+
 if (require.main === module) {
   const file = path.resolve(__dirname, "../../../ui/ExpeditionMaintenanceUI.ui");
   applyMaintenanceGalleryProfile(UIBuilder.read(file)).write(file);
 }
-module.exports = { applyMaintenanceGalleryProfile, applyMaintenanceGalleryBackground };
+module.exports = { applyMaintenanceGalleryProfile, applyMaintenanceGalleryBackground, applyMaintenanceGalleryReveal };

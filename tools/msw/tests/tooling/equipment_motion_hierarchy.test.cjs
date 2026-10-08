@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { UIBuilder } = require('../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
+const { workspaceSkill } = require('../../lib/workspace_skill.cjs');
+const { UIBuilder } = require(workspaceSkill('msw-ui-system/scripts/msw_ui_builder.cjs'));
 const root = path.resolve(__dirname, '../../../..');
 const b = UIBuilder.read(path.join(root, 'ui/ExpeditionMaintenanceUI.ui'));
 const cell = 'ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1';

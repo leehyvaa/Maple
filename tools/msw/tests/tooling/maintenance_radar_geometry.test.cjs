@@ -44,7 +44,7 @@ test("maintenance radar reuses native geometry and removes only duplicate scan s
 
 test("enlarged gallery portraits fit their clipping viewport and stay above the name band", () => {
   const b = UIBuilder.read("ui/ExpeditionMaintenanceUI.ui");
-  const card = "ScreenRoot/Window/Gallery/RosterGrid/Template";
+  const card = "ScreenRoot/Window/Gallery/RosterGrid/Template/MotionContent";
   const U = "MOD.Core.UITransformComponent";
   const transform = leaf => b.getComponent(`${card}/${leaf}`, U);
   const verticalBounds = (t, offset = 0) => {
@@ -100,8 +100,8 @@ test("gallery detail button keeps its visual and touch bounds inside the quick p
   assert.ok(button.anchoredPosition.y - touchHeight / 2 >= -panel.RectSize.y / 2);
   const captionBottom = radar.anchoredPosition.y + caption.anchoredPosition.y - caption.RectSize.y / 2;
   assert.ok(button.anchoredPosition.y + height / 2 < captionBottom, "the button must not cover the radar caption");
-  const level = b.getComponent("ScreenRoot/Window/Gallery/RosterGrid/Template/Level", U);
+  const level = b.getComponent("ScreenRoot/Window/Gallery/RosterGrid/Template/MotionContent/Level", U);
   assert.deepEqual(level.AnchorsMin, { x: 0, y: 1 });
   assert.ok(level.anchoredPosition.x <= 12);
-  assert.equal(b.getComponent("ScreenRoot/Window/Gallery/RosterGrid/Template/Level", "MOD.Core.TextGUIRendererComponent").HorizontalAlignment, 1);
+  assert.equal(b.getComponent("ScreenRoot/Window/Gallery/RosterGrid/Template/MotionContent/Level", "MOD.Core.TextGUIRendererComponent").HorizontalAlignment, 1);
 });

@@ -24,6 +24,7 @@ class DimensionalSpawnFailureRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         selections = {
+            "SharedBossEncounterDomainLogic": None,
             "DimensionalInvasionDomainLogic": None,
             "HiddenBossAltarDomainLogic": None,
             "ManualExplorationDimensionalBossDomainLogic": None,

@@ -22,7 +22,7 @@ class MarketDailyRolloverRegression(unittest.TestCase):
             market.Rule = function(_, key)
                 local rules = {DAY_MS=1000, DAILY_LISTING_COUNT=3,
                     PUBLIC_LISTING_MAX_ROWS=2, MAIL_RETENTION_MS=10000, MAILBOX_MAX_ROWS=10,
-                    BID_INCREMENT_MIN=1, BID_INCREMENT_BP=100}
+                    BID_INCREMENT_MIN=1, BID_INCREMENT_BP=100, BID_AMOUNT_MAX=100000000}
                 assert(rules[key] ~= nil, key)
                 return rules[key]
             end

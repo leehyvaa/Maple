@@ -8,7 +8,8 @@ const path = require("node:path");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const A = "ScreenRoot/Window/AppearanceLayout";
 const TOGGLES = [...Array.from({ length: 10 }, (_, i) => `Part${i}`),
-  ...Array.from({ length: 3 }, (_, i) => `CategoryGroups/Group${i + 1}`), "Current", "After"];
+  ...Array.from({ length: 3 }, (_, i) => `CategoryGroups/Group${i + 1}`),
+  ...Array.from({ length: 3 }, (_, i) => `Presets/Slot${i + 1}`), "Current", "After"];
 function applyAppearanceTabTransitions(b) {
   for (const name of TOGGLES) b.patchComponent(`${A}/${name}`, "MOD.Core.ButtonComponent", { Transition: 0 });
   return b;

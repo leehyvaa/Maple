@@ -120,7 +120,7 @@ class MonsterDropFreeIdentityRegression(unittest.TestCase):
         for name, methods in {
             "DungeonContentRepositoryLogic": {"GetMonsterDropEntries"},
             "SettlementRewardSupportLogic": {"SupportGrantInventoryData"},
-            "InventoryOperationCatalogLogic": {"ContainsStackable"},
+            "InventoryOperationCatalogLogic": {"ContainsStackable", "IsDungeonOnlyItem"},
             "ItemUseCatalogLogic": {"Resolve"},
         }.items():
             cls.h.load_class(name, methods)

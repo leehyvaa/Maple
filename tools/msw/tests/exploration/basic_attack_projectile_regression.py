@@ -11,6 +11,9 @@ from mlua_test_harness import create_harness
 class BasicProjectileRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        self.h.lua.execute('_CombatVisualPresetCatalogLogic.Presets={}; _CombatVisualPresetCatalogLogic.Scene={}')
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight', 'ResetMonsterPose', 'ReleaseImpactEffect'})
@@ -137,6 +140,9 @@ class BasicProjectileRegression(unittest.TestCase):
 class BasicMotionReleaseRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        self.h.lua.execute('_CombatVisualPresetCatalogLogic.Presets={}; _CombatVisualPresetCatalogLogic.Scene={}')
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
@@ -201,6 +207,21 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             p:UpdateImpacts(.24,1); assert(not j.ready)
             p:UpdateImpacts(.01,1); assert(j.ready)
             body.callback({PlayType='loop'}); assert(launches==1)
+        ''')
+
+    def test_art_scene_owns_its_clock_without_unpausing_the_dungeon(self):
+        self.lua.execute('''
+            local context=p.InstalledContexts.default
+            context.IsPreview=true;p.PreviewContext=context
+            _CombatReplayDirectorLogic.IsPaused=true
+            j=windup('preview');launch('preview')
+            assert(j.started and source.motionKind=='ATTACK')
+            p:UpdateMotion('s',source,.1)
+            assert(source.motionElapsed>.09 and _CombatReplayDirectorLogic.IsPaused)
+            p.PreviewContext=nil;context.IsPreview=nil
+            local elapsed=source.motionElapsed
+            p:UpdateMotion('s',source,.1)
+            assert(source.motionElapsed==elapsed and _CombatReplayDirectorLogic.IsPaused)
         ''')
 
     def test_native_end_before_launch_and_duplicate_cues_emit_once(self):

@@ -20,8 +20,9 @@ class MarketQueryJsonRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("MasterDataValueLogic", only={"CopyJsonSafe"})
+        self.h.load_class("CoreSchemaLogic")
         self.h.load_class("TransferMarketApplicationLogic", only={
-            "Result", "QueryMarket", "BuildPendingAcquisitionSummary"})
+            "Result", "QueryMarket", "BuildPendingAcquisitionSummary", "PlaceBid", "QueryMailbox", "MailboxResult"})
         self.h.load_class("TransferMarketLogic", only={
             "BuildPublicListing", "BuildMarketView", "BuildEntitlements", "CharacterDisplayName"})
         self.lua = self.h.lua
@@ -50,6 +51,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
                 if key == "PUBLIC_LISTING_MAX_ROWS" then return 24 end
                 if key == "BID_INCREMENT_MIN" then return 100 end
                 if key == "BID_INCREMENT_BP" then return 500 end
+                if key == "BID_AMOUNT_MAX" then return 100000000 end
                 error("Unexpected rule " .. key)
             end
             originalCharacter = {characterId="source",displayName="Original",skillSlots={}}
@@ -57,7 +59,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
                 character=originalCharacter,sellerExpeditionName="Seller",startPrice=1500,
                 currentBid=0,currentBidderProfileCode="",acceptUntilUtcMs=1000,version=1}
             shared = {listingOrder={"listing"},listings={listing=listing},refunds={},acquisitions={}}
-            resources = {GetData=function()return {gold=42}end}
+            resources = {GetData=function()return {gold=42,financialOps={}}end}
             chars = {GetData=function()return {characters={}}end,
                 FindMarketAcquisitionReceipt=function()return nil end}
             owner = {PlayerComponent={ProfileCode="buyer"},GetComponent=function(_, name)
@@ -138,6 +140,8 @@ class MarketQueryJsonRegression(unittest.TestCase):
         self.assertEqual(row["listingId"], "listing")
         self.assertFalse(row["myHighestBid"])
         self.assertEqual(row["minimumBid"], 1500)
+        self.assertEqual(row["maximumBid"], 100000000)
+        self.assertFalse(row["isOwnListing"])
         self.assertEqual(row["remainingMs"], 100)
         self.assertNotIn("skillSlots", row["character"])
         self.assertTrue(self.lua.eval("originalCharacter.skillSlots ~= nil and next(originalCharacter.skillSlots) == nil"))
@@ -153,6 +157,48 @@ class MarketQueryJsonRegression(unittest.TestCase):
         result = self.lua.eval('app:Result(false,"LOAD_NOT_READY",nil)')
         self.assertFalse(result.ok)
         self.assertEqual(result.payloadJson, "")
+
+    def test_sync_failure_is_not_reported_as_a_successful_market_or_mailbox_read(self):
+        for method in ('QueryMarket', 'QueryMailbox'):
+            with self.subTest(method=method):
+                self.setUp()
+                self.lua.execute('''
+                    app.SyncEntitlements=function()
+                        return {ok=false,code='MARKET_GRANT_SAVE_FAILED'}
+                    end
+                ''')
+                result = self.lua.eval(f'app:{method}(owner)')
+                self.assertFalse(result.ok)
+                self.assertEqual(result.code, 'MARKET_GRANT_SAVE_FAILED')
+                self.assertEqual(self.lua.globals().reads, 1)
+                self.assertEqual(self.lua.globals().writes, 0)
+
+    def test_failed_refund_sync_stops_before_preparing_another_bid(self):
+        self.lua.execute('''
+            prepares=0
+            app.ExpeditionName=function()return 'Buyer' end
+            app.SyncEntitlements=function()return {ok=false,code='REFUND_SAVE_FAILED'}end
+            app.PrepareBid=function()
+                prepares=prepares+1
+                return {ok=false,code='PREPARE_ENTERED'}
+            end
+        ''')
+        result = self.lua.eval('app:PlaceBid(owner,"listing",1500,"client-action-1")')
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, 'REFUND_SAVE_FAILED')
+        self.assertEqual(self.lua.globals().prepares, 0)
+
+    def test_public_bid_policy_is_viewer_specific_without_mutating_stored_listing(self):
+        self.lua.execute('''
+            listing.sellerProfileCode='buyer'
+            local before=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(listing))
+            local mine=market:BuildPublicListing(listing,'buyer',900)
+            local other=market:BuildPublicListing(listing,'other',900)
+            assert(mine.isOwnListing and not other.isOwnListing)
+            assert(mine.maximumBid==100000000 and other.maximumBid==100000000)
+            assert(listing.maximumBid==nil and listing.isOwnListing==nil)
+            assert(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(listing))==before)
+        ''')
 
 
 if __name__ == "__main__":

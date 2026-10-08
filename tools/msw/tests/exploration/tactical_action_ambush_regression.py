@@ -360,7 +360,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             assert(encounter:ResolveEncounterChoice(run,p,'ATTACK')=='RIVAL_REPLAY')
             assert(run.started.ambush and run.started.attacker=='P01')
             -- Prior directional intel still counts: ambush is not guaranteed invisibility.
-            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1'}
+            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1',
+                traceCreatedTick=run.elapsedTicks or 0,expiresTick=(run.elapsedTicks or 0)+20}
             encounter:PrepareSquadEncounter(run,p,q,'NONE')
             assert(p.pendingEncounter.detectionState=='MUTUAL')
             -- An ambushing NPC uses the same detection path and can surprise the player.

@@ -30,6 +30,10 @@ class LiveAutoNodePresentation(unittest.TestCase):
             party={partyId='P01',nodeId='N01',state='ACTIVE',pendingActivity={kind='EVENT',
                 eventId='evt',nodeId='N01',seed=123,choices={{secret='private'}},displayName='Event'}}
             run.parties.P01=party
+            -- The narrow client-party projection is an explicit port in these simulation tests.
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientPlayerParty=function(_,r,p)
+                return {partyId=p.partyId,nodeId=p.nodeId,hpPercent=p.hpPercent,supply=p.supply}
+            end
             summary={eventCount=0,nodeResolutionCount=0}
             _ManualExplorationActivityDomainLogic={ResolveEventActivity=function(_,r,p,choice)
                 p.pendingActivity={kind='NONE'}
@@ -69,6 +73,45 @@ class LiveAutoNodePresentation(unittest.TestCase):
             party.partyId='P02';run.parties.P02=party
             _AutoExplorationSimulationLogic:ResolveAutoStop(run,party,'EVENT_PRESENTATION','SAFE','d',summary)
             assert(run.liveNodePresentation==nil)
+        ''')
+
+    def test_event_display_states_are_frozen_and_only_shared_projection_crosses_rpc(self):
+        self.lua.execute('''
+            party.hpPercent=40;party.supply=20;party.seed=123
+            local resolve=_ManualExplorationActivityDomainLogic.ResolveEventActivity
+            _ManualExplorationActivityDomainLogic.ResolveEventActivity=function(self,r,p,choice)
+                local result=resolve(self,r,p,choice);p.hpPercent=80;p.supply=12;return result end
+            _AutoExplorationSimulationLogic:ResolveAutoStop(run,party,'EVENT_PRESENTATION','SAFE','d',summary)
+            party.hpPercent=5;party.supply=10
+            assert(run.liveNodePresentation.partyBefore.hpPercent==40)
+            assert(run.liveNodePresentation.partyAfter.hpPercent==80)
+            local dto=_LiveAutoExplorationApplicationLogic:ProjectNodePresentation(run,'job',4)
+            assert(dto.partyBefore.hpPercent==40 and dto.partyBefore.supply==20)
+            assert(dto.partyAfter.hpPercent==80 and dto.partyAfter.supply==12)
+            assert(dto.partyBefore.seed==nil and dto.partyAfter.seed==nil)
+            assert(dto.partyBefore.pendingActivity==nil)
+        ''')
+
+    def test_encounter_choice_uses_existing_trace_without_adding_persisted_fields(self):
+        self.lua.execute('''
+            _ManualRewardSummaryDomainLogic={CaptureParty=function()return {} end}
+            local kind='';_ExplorationJournalDomainLogic.RecordOutcome=function(_,r,p,b,node,k)kind=k end
+            _AutoExplorationPolicyCatalogLogic={GetInteger=function()return 100 end}
+            run.decisionTrace={}
+            _AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep=function()
+                table.insert(run.decisionTrace,{partyId='P02',command='AUTO_ENCOUNTER',argument='RETREAT',otherPartyId='SECRET'})
+                table.insert(run.decisionTrace,{partyId='P01',command='AUTO_ENCOUNTER',argument='COOPERATE',otherPartyId='P02'})
+                return {ok=true,shouldContinue=true,progressChanged=true,partyId='P01',command='AUTO_ACTIVITY_CONTINUE'} end
+            local session={run=run,steps=0,summary=summary}
+            local app=_LiveAutoExplorationApplicationLogic
+            assert(app:Advance(session,{directive='SAFE',dungeonId='d'}).ok)
+            assert(session.liveEncounterChoice.sequence==1 and session.liveEncounterChoice.action=='COOPERATE')
+            assert(session.liveEncounterChoice.otherPartyId=='P02' and kind=='ENCOUNTER_CHOICE')
+            assert(run.liveEncounterChoice==nil and #run.decisionTrace==2)
+            _AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep=function()
+                return {ok=true,shouldContinue=true,progressChanged=true,partyId='P02',command='WAIT'} end
+            assert(app:Advance(session,{directive='SAFE',dungeonId='d'}).ok)
+            assert(session.liveEncounterChoice==nil)
         ''')
 
     def test_live_encounter_is_left_pending_for_the_shared_manual_prompt(self):
@@ -395,6 +438,8 @@ class AutoMiniGamePresentationBoundary(unittest.TestCase):
     def test_new_watching_data_never_expands_terminal_storage_payload(self):
         self.lua.execute('''
             run.liveNodePresentation={activity={kind='FARMING'},gatheringPhases={{activity={phase='TRAP'}}},rewardSummaryCandidate={rows={1}}}
+            run.liveNodePresentation.partyBefore={snapshots={{seed=100,payload=string.rep('x',12000)}}}
+            run.liveNodePresentation.partyAfter={snapshots={{seed=100,payload=string.rep('y',12000)}}}
             run.playerPartyId='P01';run.parties.P01.state='FINISHED_PORT'
             run.environment={};run.matchSummary={};run.decisionTrace={};run.turn=2
             _ManualProgressionCargoSupportLogic={MaterializeAllAutomaticRewards=function()return {ok=true}end}
@@ -402,10 +447,12 @@ class AutoMiniGamePresentationBoundary(unittest.TestCase):
             _ManualExplorationRunDomainLogic={BuildSignature=function()return 'same'end}
             local original=_MasterDataValueLogic:CopyValue(run)
             original.liveNodePresentation.gatheringPhases=nil;original.liveNodePresentation.rewardSummaryCandidate=nil
+            original.liveNodePresentation.partyBefore=nil;original.liveNodePresentation.partyAfter=nil
             local baseline=_AutoExplorationSimulationLogic:BuildFrozenSimulationResult(original,summary,'SAFE',{})
             local result=_AutoExplorationSimulationLogic:BuildFrozenSimulationResult(run,summary,'SAFE',{})
             assert(result.ok and result.run.liveNodePresentation.activity.kind=='FARMING')
             assert(result.run.liveNodePresentation.gatheringPhases==nil and result.run.liveNodePresentation.rewardSummaryCandidate==nil)
+            assert(result.run.liveNodePresentation.partyBefore==nil and result.run.liveNodePresentation.partyAfter==nil)
             storedBaseline=_HttpService:JSONEncode(baseline);storedAfter=_HttpService:JSONEncode(result)
         ''')
         baseline = self.lua.globals().storedBaseline

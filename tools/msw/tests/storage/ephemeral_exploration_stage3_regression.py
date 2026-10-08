@@ -575,7 +575,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }, recursive=True)
         session = self.lua.table_from({
             "jobId": "auto:terminal-response", "finished": False, "steps": 0,
-            "run": {"runId": "auto:terminal-response", "parties": {}},
+            "run": {"runId": "auto:terminal-response", "parties": {},
+                "liveNodePresentation": {"partyBefore": {"hpPercent": 50}}},
         }, recursive=True)
         frozen = self.lua.table_from({"schemaVersion": 1, "combatants": [1]}, recursive=True)
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
@@ -594,6 +595,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }
         _ExplorationSettlementServiceLogic = {
             ClaimAuto=function(self, owner, squadId, jobId, actionId)
+                -- Terminal preparation strips RAM-only display facts before persistence.
+                local runtime=stage3_pending_terminal:GetEphemeralAutoRuntime(jobId)
+                runtime.session.run.liveNodePresentation.partyBefore=nil
                 return {ok=true,code='OK',version=3,payloadJson=_HttpService:JSONEncode({job={jobId=jobId,state='SETTLEMENT'}})}
             end
         }
@@ -613,6 +617,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         app.ReplayReferences = self.lua.eval("function() return {} end")
         app.PendingBattle = self.lua.eval("function() return nil end")
         app.Advance = self.lua.eval("function(self, session, job) session.finished=true; return {ok=true,code='OK'} end")
+        app.ProjectNodePresentation = self.lua.eval(r'''function(self, run, runId, version)
+            return {sequence=1,partyBefore=copy(run.liveNodePresentation.partyBefore),
+                rewardSummary={version=version,runId=runId,sourceActionId=runId..':node:1'}} end''')
+        app.ProjectActivityReward = self.lua.eval(r'''function(self, session, runId, version)
+            return {version=version,runId=runId,sourceActionId=runId..':input:1',sourceKind='RIVAL',outcome='LOSS'} end''')
         app.BuildRun = self.lua.eval(r'''function(self, owner, job, session, version)
             return {runId=job.jobId,state='FINISHED_UNCLAIMED',version=version,dungeonId=job.dungeonId,
                 dungeonName=job.dungeonName,dungeonGrade=job.dungeonGrade,dungeonTheme=job.dungeonTheme,
@@ -628,6 +637,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(payload["run"]["runId"], job["jobId"])
         self.assertEqual(payload["run"]["state"], "CLAIMED")
         self.assertIn("SETTLEMENT", payload["settlementPayloadJson"])
+        self.assertEqual(payload["nodePresentation"]["partyBefore"]["hpPercent"], 50)
+        self.assertEqual(payload["nodePresentation"]["rewardSummary"]["version"], 3)
+        self.assertEqual(payload["activityRewardSummary"]["version"], 3)
+        self.assertEqual(payload["activityRewardSummary"]["outcome"], "LOSS")
 
     def test_auto_step_failure_restores_runtime_progress(self):
         pending = self.h.load_class("PendingJobComponent", {
@@ -735,7 +748,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             "dungeonId": "DUN_LOW_FOREST", "rewardMode": "STANDARD", "headerRevision": 1,
             "snapshot": {"squadId": "squad-1", "memberIds": ["c1", "c2", "c3"]},
         }, recursive=True)
-        session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "autoBattleReplays": [1]}}, recursive=True)
+        session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "autoBattleReplays": [1],
+            "liveNodePresentation": {"activity": {"kind": "EVENT"},
+                "partyBefore": {"privateSnapshot": "x" * 12000}, "partyAfter": {"privateSnapshot": "y" * 12000},
+                "gatheringPhases": [{"partyAfter": {"privateSnapshot": "z" * 12000}}]}}}, recursive=True)
         runtime = self.lua.table_from({"job": job, "session": session}, recursive=True)
         runtime["equipmentReservation"] = self.lua.table_from({
             "squadId": "squad-1", "memberIds": ["c1", "c2", "c3"],
@@ -782,6 +798,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }
         ''')
         app.BuildRun = self.lua.eval(r'''function(self, owner, job, session, version)
+            assert(session.run.liveNodePresentation.partyBefore==nil)
+            assert(session.run.liveNodePresentation.partyAfter==nil)
+            assert(session.run.liveNodePresentation.gatheringPhases==nil)
             return {schemaVersion=1,runId=job.jobId,ownerProfileCode='profile',state='ACTIVE_WAITING_INPUT',version=version,
                 dungeonId=job.dungeonId,dungeonName='Forest',dungeonGrade='LOWER',dungeonTheme='FOREST',squadId='squad-1',
                 memberIds={'c1','c2','c3'},rewardMode='STANDARD',settlementId='claim:'..job.jobId,

@@ -197,6 +197,28 @@ class LeaguePhaseProgress(unittest.TestCase):
             assert(_HttpService:JSONEncode(season)==before)
         """)
 
+    def test_playoff_settlement_does_not_advertise_unearned_regular_points(self):
+        self.lua.execute('''
+            local season=seasonCopy('PLAYOFF');season.playerTeamIndex=1
+            local p={active=true,settlementId='legacy-playoff',seasonIndex=1,tierId='BRONZE',
+                phase='PLAYOFF',roundIndex=1,playerEntries={{teamIndex=1,score=100,points=6}},
+                beforeStandings={},afterStandings={}}
+            local data={season=season,pendingSettlement=p}
+            _LeagueSeasonRewardDomainLogic={BuildPreview=function()return {}end}
+            _LeagueRewardChestDomainLogic={BuildView=function()return {}end}
+            local raw=_HttpService:JSONEncode(data)
+            local view=_LeagueSettlementProjectionSupportLogic:BuildSettlementView(data,{})
+            assert(view.playerEntries[1].gainedPoints==0 and view.playerSummary.gainedPoints==0,
+                'playoff advertised regular points that never enter the standings')
+            assert(view.playerEntries[1].score==100)
+            assert(_HttpService:JSONEncode(data)==raw,'projection rewrote legacy settlement')
+            local restored=_HttpService:JSONDecode(raw)
+            assert(restored.pendingSettlement.playerEntries[1].points==6)
+            restored.pendingSettlement.phase='REGULAR'
+            view=_LeagueSettlementProjectionSupportLogic:BuildSettlementView(restored,{})
+            assert(view.playerSummary.gainedPoints==6,'regular points were changed')
+        ''')
+
     def test_absent_and_old_numeric_string_cursor_keep_the_first_match_contract(self):
         self.lua.execute("""
             for _,phase in ipairs({'REGULAR','PLAYOFF'}) do

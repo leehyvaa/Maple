@@ -68,6 +68,22 @@ class CombatImpactPool(unittest.TestCase):
             assert(spawned[1].disconnected==256)
         ''')
 
+    def test_update_between_pool_insert_and_lease_reservation_is_safe(self):
+        self.lua.execute('''
+            local originalInsert=table.insert
+            local observed=false
+            table.insert=function(list,value)
+                originalInsert(list,value)
+                if list==effects then
+                    p:UpdateImpacts(.016,1)
+                    observed=true
+                end
+            end
+            local effect=p:CreateImpactEffect(target,'cold-resource',true)
+            table.insert=originalInsert
+            assert(observed and effect.Enable and effects[1].remaining==4)
+        ''')
+
     def test_delayed_end_from_previous_lease_cannot_hide_reused_effect(self):
         self.lua.execute('''
             local first=p:CreateImpactEffect(target,'same',false)

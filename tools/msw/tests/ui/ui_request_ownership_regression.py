@@ -75,6 +75,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         # Keep the authored diagnostic wrapper's request-ID passthrough and
         # failure isolation; diagnostic capture itself is not this fixture's subject.
         self.harness.load_class("SupportDiagnosticLogic", {"BeginRequest"})
+        self.harness.load_class("ExpeditionProgressionDomainLogic", {"IsLeagueUnlocked", "LeagueUnlockLevel"})
         self.hq = self.harness.load_class(
             "HeadquartersUILogic",
             {
@@ -90,6 +91,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
                 "PopulateHeadquartersChampionsCommands",
                 "PopulateHeadquartersSettingsCommands",
                 "BeginChampionsMutation", "OpenLeagueTicketPurchase", "SubmitLeagueTicketRecharge", "FormatErrorMessage",
+                "RefreshChampionsActionButtons", "ShowChampionsRequestFailure", "GetSeason",
                 "PopulateRegistryContext1", "PopulateRegistryContext2", "EnsureStrategySelection",
             },
         )
@@ -109,7 +111,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             "HeadquartersLeaguePresenterLogic", {"Install", "GetContext", "RefreshLeague", "RechargeTicket", "SubmitTicketRecharge", "CheckTicketRecharge"}
         )
         self.hq_champions = self.harness.load_class(
-            "HeadquartersChampionsPresenterLogic", {"RegisterSeason", "JoinQueue", "SubmitRound", "EnsureRosterIds", "EncodeRosterJson"}
+            "HeadquartersChampionsPresenterLogic", {"RegisterSeason", "JoinQueue", "SubmitRound", "EnsureRosterIds", "EncodeRosterJson", "BuildActionState"}
         )
         self.maintenance = self.harness.load_class("ExpeditionMaintenanceUILogic", {"Open", "ResetSession", "OnUpdate", "HandleChildSkillMutationResult"})
         load_authored_handler(self.harness, "ExpeditionMaintenanceUILogic", "OnMaintenanceRequestResult")
@@ -130,6 +132,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             """
             _PresentationCopyCatalogLogic = { Text = function(self,key) return key end,
                 Format=function(_,key,args)return key..':'..table.concat(args,',')end }
+            function Vector2(x,y) return {x=x,y=y} end
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { Install = function() end, ResetSession = function() end }
             _UITransitionStatusLogic = { IsIdle = function() return true end }
@@ -138,6 +141,16 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _UIPresentationMotionLogic = { Cancel = function() end }
             _UIScreenHistoryLogic = { CaptureCurrent = function() end }
             _WarehouseItemDialogLogic = { Close = function() end }
+            _WarehousePresentationLogic = { FilterOpen = false }
+            _MaintenanceDetailLayoutLogic = { CancelMemberReveal = function() end }
+            -- Native button references are not UUID strings once Maker has resolved them.
+            -- This ownership fixture has no visual controls; rendering is covered by the flow fixtures.
+            _HeadquartersUILogic.RegisterSeasonButton=nil
+            _HeadquartersUILogic.JoinChampionsQueueButton=nil
+            _HeadquartersUILogic.SubmitChampionsRoundButton=nil
+            _HeadquartersUILogic.LeagueStartButton=nil
+            _HeadquartersUILogic.LeagueRechargeButton=nil
+            _HeadquartersLeaguePresenterLogic.ExpeditionLevel=2
             _FeatureClientLogic = { ApplySnapshot = function() end }
             _HeadquartersLifecycleSupportLogic.ScheduleEntryWarmup = function() end
             -- Supports now receive an installed context via Install(sessionKey, context); the stubs
@@ -348,6 +361,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _EntityService = { GetEntityByPath = function() return nil end,
                 GetEntity=function()
                     local e={Enable=true,ConnectEvent=function()return {} end,DisconnectEvent=function()end}
+                    e.UITransformComponent={anchoredPosition=Vector2(0,0)}
                     e.TextGUIRendererComponent={Entity=e}; e.ButtonComponent={Entity=e}
                     e.SpriteGUIRendererComponent={Entity=e}; e.TextGUIRendererInputComponent={Entity=e}
                     return e
@@ -543,7 +557,8 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.lua.globals()._test_hq_bridge = bridge
         view.GetBridge = self.lua.eval("function() return _test_hq_bridge end")
         view.SetState = self.lua.eval("function() end")
-        view.GetSeason = self.lua.eval("function() return {playerMatch={matchId='m',roundIndex=1,active=true},playerRegistration={rosterMemberIds={'c1','c2','c3','c4','c5','c6','c7','c8','c9'}}} end")
+        self.lua.execute("_test_champion_season={leagues={TRACK_A={state='REGISTRATION'}},playerMatch={},playerRegistration={registered=false}}")
+        view.GetSeason = self.lua.eval("function() return _test_champion_season end")
         view.SelectedLeague = "TRACK_A"
         view._T.hqMutationIds = self.lua.table()
         view.ChampionsRosterIds = self.lua.table_from(
@@ -577,19 +592,24 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.hq_champions.JoinQueue(self.hq_champions, context)
         self.hq_champions.SubmitRound(self.hq_champions, context)
         ids = self.lua.globals()._test_champion_ids
+        self.assertIsNotNone(ids.RegisterSeason)
         self.assertEqual(view._T.hqMutationIds.RegisterSeason, ids.RegisterSeason)
         self.assertIsNone(ids.JoinChampionsQueue, 'Pending registration must serialize other Champions commands')
         self.assertIsNone(ids.SubmitChampionsRound)
         view.ResetSession(view)
         self.assertIsNone(view._T.hqMutationIds.RegisterSeason)
+        self.lua.execute("_test_champion_season.leagues.TRACK_A.state='PRELIMINARY';_test_champion_season.playerRegistration={registered=true,league='TRACK_A',rosterMemberIds={'c1','c2','c3','c4','c5','c6','c7','c8','c9'}}")
         self.hq_champions.JoinQueue(self.hq_champions, context)
+        self.assertIsNotNone(ids.JoinChampionsQueue)
         self.assertEqual(view._T.hqMutationIds.JoinChampionsQueue, ids.JoinChampionsQueue)
         self.hq_champions.SubmitRound(self.hq_champions, context)
         self.assertIsNone(ids.SubmitChampionsRound)
         view.ResetSession(view)
         self.assertIsNone(view._T.hqMutationIds.JoinChampionsQueue)
         view.ChampionsRosterIds = self.lua.table_from(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"])
+        self.lua.execute("_test_champion_season.playerMatch={matchId='m',roundIndex=1,active=true}")
         self.hq_champions.SubmitRound(self.hq_champions, context)
+        self.assertIsNotNone(ids.SubmitChampionsRound)
         self.assertEqual(view._T.hqMutationIds.SubmitChampionsRound, ids.SubmitChampionsRound)
         old_submit_id = str(ids.SubmitChampionsRound)
 
@@ -847,7 +867,7 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
         load_authored_handler(self.h, 'ExpeditionMaintenanceUILogic', 'OnMaintenanceRequestResult')
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {
             'Install', 'GetContext', 'SupportHandleCharacterActionResult',
-            'SupportAssignSelectedInstructor', 'SupportUnassignSelectedInstructor'})
+            'SupportAssignSelectedInstructor', 'SupportUnassignSelectedInstructor', 'SupportHandleInstructorResult'})
         self.h.load_class('ExpeditionMaintenanceActionControllerLogic', {
             'Install', 'GetContext', 'TrackMaintenanceRequest', 'RequestPromotionOperation',
             'RequestAssignFirstInstructor'})
@@ -861,6 +881,10 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
             view.StatusText={Text='before'};view.Snapshot={marker='current'}
             view.SelectedInstructorAssignButton={Enable=true};view.SelectedInstructorUnassignButton={Enable=true}
             maintenanceRenders=0;maintenanceCalls={}
+            _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
+            _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=2}end}
+            _MaintenanceInstructorLayoutLogic={RefreshRequestPresentation=function()maintenanceRenders=maintenanceRenders+1 end}
+            _NoticePopupLogic={Show=function()end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             _RandomConsumablePresentationLogic={NotifyFailure=function()return false end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)return payload end,
@@ -881,6 +905,8 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
                 RefreshDynamicSelections=function()end,
                 Render=function()maintenanceRenders=maintenanceRenders+1 end,
                 TrackMutation=function(operation,id)view:TrackMaintenanceMutation(operation,id)end,
+                AcceptMutation=function(operation,id)return view:AcceptMaintenanceMutation(operation,id)end,
+                RefreshInstructorRequest=function()maintenanceRenders=maintenanceRenders+1 end,
                 TrackPromotionClaim=function()return true end}
             _ExpeditionMaintenanceLifecycleSupportLogic:Install('default',context)
             _ExpeditionMaintenanceActionControllerLogic:Install('default',context)
@@ -946,9 +972,18 @@ class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
             controller:RequestAssignFirstInstructor(view.Bridge,view.Snapshot,'C1')
             support:SupportAssignSelectedInstructor('default')
             view.Snapshot.lifecycle.instructors.I1.assignedCharacterId='C1'
+            support:SupportHandleInstructorResult('default','AssignLifecycleInstructor',{
+                ok=true,clientActionId=maintenanceCalls[5].id,payloadJson=view.Snapshot})
             support:SupportUnassignSelectedInstructor('default')
             assert(#maintenanceCalls==6)
             assert(view.Snapshot.lifecycle.instructors.I1.assignedCharacterId=='C1')
+        ''')
+
+    def test_retirement_start_after_popup_dismissal_requests_fresh_management_state(self):
+        self.lua.execute('''
+            local original=maintenanceView.Snapshot
+            lifecycle_reply('StartRetirement','retirement-closed-before-ack',true)
+            assert(maintenanceView.Snapshot==original and maintenanceView._T.maintenanceNeedsReload)
         ''')
 
     def test_release_quote_and_failure_keep_their_existing_exact_request_boundary(self):

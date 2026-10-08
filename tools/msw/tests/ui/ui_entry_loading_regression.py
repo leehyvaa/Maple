@@ -621,7 +621,7 @@ class EntryLoadingRegression(unittest.TestCase):
             _UIProgressiveFillLogic = {
                 Open=function(self, owner) table.insert(fills.opened, owner) end,
                 Cancel=function(self, owner) table.insert(fills.canceled, owner) end,
-                Stage=function(self, owner, entity, fill)
+                StageHidden=function(self, owner, entity, fill)
                     table.insert(fills.staged, {owner=owner, entity=entity, fill=fill})
                 end,
                 Order=function(self, owner, entity, order)
@@ -722,7 +722,7 @@ class EntryLoadingRegression(unittest.TestCase):
         self.install_progressive_fill_double()
         self.lua.execute("""
             local g=_ExpeditionMaintenanceGridPresenterLogic
-            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local root={CanvasGroupComponent={GroupAlpha=1},Children={ToTable=function()return{}end}}
             local content={Enable=true,UITransformComponent={}}
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
             g.GrowthItemGridView={Entity=root,TotalCount=0,FixedCount=5,
@@ -747,7 +747,7 @@ class EntryLoadingRegression(unittest.TestCase):
             assert(root.CanvasGroupComponent.GroupAlpha==0, 'the grid mounts its cells on a later frame')
             g.GrowthItemGridView.OnRefresh(1,entity)
             assert(#applied==0 and #fills.staged==1 and fills.staged[1].entity==content)
-            assert(root.CanvasGroupComponent.GroupAlpha==1, 'the first staged tile shows the list')
+            assert(root.CanvasGroupComponent.GroupAlpha==0, 'a partial handoff keeps the list covered')
             g.GrowthDto={slots={{itemId='a'},{itemId='fresh'}}}
             fills.staged[1].fill()
             assert(#applied==1 and applied[1].slot.itemId=='fresh' and applied[1].selected)
@@ -761,7 +761,7 @@ class EntryLoadingRegression(unittest.TestCase):
         self.install_progressive_fill_double()
         self.lua.execute("""
             local g=_ExpeditionMaintenanceGridPresenterLogic
-            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local root={CanvasGroupComponent={GroupAlpha=1},Children={ToTable=function()return{}end}}
             local content={Enable=true,UITransformComponent={}}
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
             local refreshed=0
@@ -794,7 +794,7 @@ class EntryLoadingRegression(unittest.TestCase):
             g.EquipmentGridView.OnRefresh(0,entity)
             assert(content.CanvasGroupComponent.GroupAlpha==1, 'a born-hidden clone gets its visible rest pose')
             assert(#applied==0 and fills.staged[1].entity==content)
-            assert(root.CanvasGroupComponent.GroupAlpha==1, 'the first staged cell shows the list')
+            assert(root.CanvasGroupComponent.GroupAlpha==0, 'the full first page must be ready before publication')
             fills.staged[1].fill()
             assert(#applied==1 and applied[1].itemId=='b')
             g:PrepareEquipmentReveal()
@@ -811,7 +811,7 @@ class EntryLoadingRegression(unittest.TestCase):
             local canceled=0
             _UIMotionLogic={Cancel=function() canceled=canceled+1 end}
             _UIProgressiveFillLogic={Open=function() end, Cancel=function() end,
-                Stage=function(self,owner,e,fill) fill() end, Order=function() end}
+                StageHidden=function(self,owner,e,fill) fill() end, Order=function() end}
             _ExpeditionMaintenancePresenterLogic={ApplyGrowthGridEntity=function() end}
             g.SupportBindGridEntity=function() end
             g.GrowthItemGridView={Entity={},CellSize={x=140,y=140},Spacing={x=8,y=8},

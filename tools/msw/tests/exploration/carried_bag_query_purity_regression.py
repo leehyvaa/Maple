@@ -52,6 +52,11 @@ class CarriedBagQueryPurityRegression(unittest.TestCase):
             manual={turn=7,playerPartyId='p',parties={p=party}}
             bag=_ManualProgressionCargoSupportLogic
         ''')
+        catalog = ROOT / 'RootDesk/MyDesk/Inventory/Catalog/InventoryOperationCatalogLogic.mlua'
+        for name, _, body in method_bodies(catalog.read_text(encoding='utf-8-sig')):
+            if name in {'IsDungeonOnlyItem', 'IsDungeonOnlyFlower'}:
+                self.lua.globals()._InventoryOperationCatalogLogic[name] = self.lua.eval(
+                    'function(self,itemId)\n' + body + '\nend')
 
     def snapshot(self):
         def decode(value):

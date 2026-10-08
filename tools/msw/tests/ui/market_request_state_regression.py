@@ -1,0 +1,243 @@
+"""Authored market UI request/selection/clock bodies with controlled native ports.
+
+No Maker, actual RPC delivery or live storage is exercised. Financial reconciliation
+and legacy storage have separate economy/storage regressions.
+"""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+from ui_request_ownership_regression import load_authored_handler
+
+
+class MarketRequestStateRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('UIScreenRequestSessionLogic')
+        self.h.load_class('TransferMarketUILogic')
+        load_authored_handler(self.h, 'TransferMarketUILogic', 'OnTransferMarketRequestResult')
+        load_authored_handler(self.h, 'TransferMarketUILogic', 'OnLocalizationChanged')
+        self.lua = self.h.lua
+        self.lua.execute('''
+            ui = _TransferMarketUILogic
+            _UtilLogic.ElapsedSeconds = 100
+            _UIScreenRequestSessionLogic.OperationsPolicy = {UI_REQUEST_TIMEOUT_SECONDS=12}
+            _PresentationCopyCatalogLogic = {Text=function(_,key)return 'translated:'..key end,
+                FormatLegacy=function(_,text)return text end}
+            _ClientDisplaySettingsLogic = {StatLabel=function(_,key)return key end,
+                FormatStatPair=function()return 'stats' end}
+            _PresentationAssetCatalogLogic = {GetSkillDisplayName=function(_,id)return id end}
+            _AvatarAppearanceUILogic = {ApplyVisible=function()end}
+            _CharacterAbilityStarPresenterLogic = {Render=function()end}
+            _SupportDiagnosticLogic = {BeginRequest=function(_,operation,id)return id end}
+            _UIScreenStateLogic = {FormatRemainMs=function(_,ms)return tostring(ms)end}
+            _UIPresentationEventBusLogic = {
+                DecodePresentationEnvelope=function(_,topic,action,payload)return payload end,
+                DecodeObject=function(_,payload)return payload end}
+            function leaf()return {Enable=true,TextGUIRendererComponent={Text=''}}end
+            rows={}
+            for i=1,6 do rows[i]={Entity=leaf()} end
+            panel={GetChildByName=function()return nil end}
+            _EntityService={GetEntityByPath=function(_,path)
+                if string.sub(path,-12)=='/DetailPanel' then return panel end
+                return nil
+            end}
+            ui.ScreenRoot={Enable=true}
+            ui.BidButton={Enable=true,Entity=leaf()}
+            ui.RefreshButton={Enable=true,Entity=leaf()}
+            ui.PreviousButton={Enable=true};ui.NextButton={Enable=true}
+            ui.BidAmountInput={Enable=true,Text='',Entity=leaf()}
+            ui.PageText={Text='',Entity={Parent=panel}}
+            ui.DetailText={Text=''};ui.BidText={Text=''}
+            ui.BalanceText={Text='10000'};ui.StatusText={Text='before'}
+            ui.GetRowButtons=function()return rows end
+            ui.RenderListingRow=function()end
+            ui.ResizeDetailContent=function()resizes=resizes+1 end
+            childTexts={}
+            ui.SetChildText=function(_,parent,name,text)childTexts[name]=text end
+            bridge={}
+            _UserService={LocalPlayer={GetComponent=function()return bridge end}}
+            bids, queries, resizes = {}, {}, 0
+            _GameRequestBridgeMarketLogic={
+                RequestPlaceTransferBid=function(_,actual,listing,amount,id)
+                    assert(actual==bridge and ui.LatestMutationRequestId==id)
+                    table.insert(bids,{listing=listing,amount=amount,id=id})
+                    if synchronous then reply('PlaceTransferBid',id,snapshot('A'),true) end
+                end,
+                RequestQueryTransferMarket=function(_,actual,id)
+                    assert(actual==bridge and ui.LatestQueryRequestId==id)
+                    table.insert(queries,id)
+                end}
+            function listing(id,remaining)
+                return {listingId=id,sourceType='USER_RELEASE',state='LISTED',
+                    character={characterId=id,displayName=id,level=1,stats={}},
+                    minimumBid=100,maximumBid=1000,startPrice=100,currentBid=0,
+                    remainingMs=remaining or 60000,myHighestBid=false,isOwnListing=false}
+            end
+            function snapshot(id)
+                return {market={schemaVersion=1,serverNowUtcMs=900,listings={listing(id)}},gold=9000}
+            end
+            function reply(operation,id,payload,ok,code)
+                ui:OnTransferMarketRequestResult({Topic='REQUEST_RESULT',Action=operation,
+                    PayloadJson={clientActionId=id,ok=ok~=false,code=code or 'OK',payloadJson=payload}})
+            end
+            ui.Listings={};ui.PendingAcquisitions={}
+            ui:ResetMarketRequests(true)
+            ui:Refresh()
+            reply('QueryTransferMarket',queries[1],snapshot('A'))
+            ui:SelectRow(1)
+        ''')
+
+    def test_reselect_and_rerender_cannot_dispatch_a_second_bid(self):
+        self.lua.execute('''
+            ui:PlaceBid()
+            local id=ui.LatestMutationRequestId
+            ui:SelectRow(1)
+            ui:RenderDetail()
+            ui:PlaceBid()
+            assert(#bids==1 and ui.LatestMutationRequestId==id,
+                'selection replaced a live bid with a second financial command')
+            assert(not ui.BidButton.Enable,'render reopened the pending bid control')
+        ''')
+
+    def test_locale_change_refreshes_time_units_without_unlocking_a_bid(self):
+        self.lua.execute('''
+            ui:PlaceBid()
+            _PresentationCopyCatalogLogic.Text=function(_,key)return 'new-locale:'..key end
+            ui:OnLocalizationChanged({Topic='LOCALIZATION',Action='LOCALE_CHANGED'})
+            assert(ui.RemainingLabels.day=='new-locale:ui.market.002')
+            assert(ui.RemainingLabels.minute=='new-locale:ui.market.005')
+            assert(not ui.BidButton.Enable and #bids==1)
+        ''')
+
+    def test_rejected_bid_requires_a_successful_read_before_another_bid(self):
+        self.lua.execute('''
+            ui:PlaceBid()
+            reply('PlaceTransferBid',bids[1].id,nil,false,'BID_STATE_CHANGED')
+            assert(#queries==2 and not ui.BidButton.Enable)
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==1)
+            reply('QueryTransferMarket',queries[2],snapshot('A'))
+            assert(ui.BidButton.Enable)
+            assert(string.find(ui.StatusText.Text,'BID_STATE_CHANGED',1,true))
+        ''')
+
+    def test_invalid_numeric_input_never_dispatches_or_poisons_integer_state(self):
+        self.lua.execute('''
+            for _,text in ipairs({'1e309','-1e309','100000000000000000000','1001','bad'}) do
+                ui.BidAmountInput.Text=text
+                ui:ApplyBidInput(text,false)
+                ui:PlaceBid()
+                assert(#bids==0,'invalid input sent to integer RPC: '..text)
+                assert(ui.BidAmount==ui.BidAmount and math.abs(ui.BidAmount)<=1000)
+            end
+            ui.BidAmountInput.Text='123.9'
+            ui:PlaceBid()
+            assert(#bids==1 and bids[1].amount==123)
+        ''')
+
+    def test_timeout_recovers_by_bounded_reads_without_replaying_bid(self):
+        self.lua.execute('''
+            ui:PlaceBid()
+            local old=bids[1].id
+            ui:OnUpdate(13)
+            assert(#queries==2 and #bids==1 and not ui.BidButton.Enable)
+            reply('PlaceTransferBid',old,snapshot('LATE'))
+            assert(ui.Listings[1].listingId=='A')
+            ui:OnUpdate(13);ui:OnUpdate(13);ui:OnUpdate(100)
+            assert(#queries==3 and #bids==1,'unbounded recovery traffic or bid replay')
+            ui:PlaceBid();assert(#bids==1)
+            ui:Refresh()
+            assert(#queries==4,'explicit retry remained locked')
+            reply('QueryTransferMarket',queries[4],snapshot('A'))
+            assert(ui.StatusText.Text=='translated:ui.market.030','recovery kept an obsolete timeout notice')
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==2)
+        ''')
+
+    def test_refresh_preserves_identity_and_typed_bid_across_reordering(self):
+        self.lua.execute('''
+            ui:ApplyBidInput('350',false)
+            ui:Refresh();ui:Refresh()
+            assert(#queries==2,'duplicate outstanding refresh')
+            local payload=snapshot('B')
+            table.insert(payload.market.listings,listing('A'))
+            reply('QueryTransferMarket',queries[2],payload)
+            assert(ui.SelectedIndex==2 and ui.Listings[ui.SelectedIndex].listingId=='A')
+            assert(ui.BidAmount==350 and ui.BidAmountInput.Text=='350')
+        ''')
+
+    def test_corrupt_success_keeps_snapshot_and_blocks_stale_bids(self):
+        self.lua.execute('''
+            ui:Refresh()
+            reply('QueryTransferMarket',queries[2],{gold=0})
+            assert(#ui.Listings==1 and ui.Listings[1].listingId=='A')
+            assert(ui.BalanceText.Text=='9000')
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==0)
+            ui:Refresh()
+            reply('QueryTransferMarket',queries[#queries],{market={schemaVersion=1,serverNowUtcMs=1000},gold=0})
+            assert(#ui.Listings==0 and ui.SelectedIndex==0 and ui.BalanceText.Text=='0')
+        ''')
+
+    def test_clock_expiry_refreshes_once_without_resetting_detail_or_bid(self):
+        self.lua.execute('''
+            ui:ApplyBidInput('350',false)
+            local resized=resizes
+            _UtilLogic.ElapsedSeconds=110
+            ui:OnUpdate(1)
+            assert(childTexts.TimeSummary=='50000')
+            assert(ui.BidAmount==350 and resizes==resized,'clock interrupted editing/scrolling')
+            _UtilLogic.ElapsedSeconds=161
+            ui:OnUpdate(1);ui:OnUpdate(1)
+            assert(#queries==2 and not ui.BidButton.Enable)
+            ui:PlaceBid();assert(#bids==0)
+        ''')
+
+    def test_own_listing_and_price_ceiling_are_visible_but_not_biddable(self):
+        self.lua.execute('''
+            ui.Listings[1].isOwnListing=true
+            ui:RenderDetail();ui:PlaceBid()
+            assert(ui.BidButton.Entity.Enable and not ui.BidButton.Enable and #bids==0)
+            ui.Listings[1].isOwnListing=false
+            ui.Listings[1].minimumBid=1100
+            ui:RenderDetail();ui:PlaceBid();assert(#bids==0)
+        ''')
+
+    def test_synchronous_bid_result_is_not_overwritten_or_queried_twice(self):
+        self.lua.execute('''
+            synchronous=true
+            ui:PlaceBid()
+            assert(#bids==1 and ui.LatestMutationRequestId=='')
+            assert(#queries==1,'successful bid already includes an authoritative query')
+            assert(ui.SelectedIndex==1 and ui.BidButton.Enable)
+            assert(childTexts.PolicyText=='translated:ui.market.policy_compact')
+        ''')
+
+    def test_reopen_requires_fresh_read_and_rejects_previous_visit_reply(self):
+        self.lua.execute('''
+            ui:PlaceBid()
+            local old=bids[1].id
+            ui:ResetMarketRequests(false);ui:ResetMarketRequests(true)
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==1)
+            ui:Refresh()
+            reply('PlaceTransferBid',old,snapshot('OLD'))
+            assert(ui.Listings[1].listingId=='A')
+            reply('QueryTransferMarket',queries[#queries],snapshot('B'))
+            assert(ui.SelectedIndex==0)
+        ''')
+
+    def test_legacy_public_projection_without_new_optional_hints_remains_readable(self):
+        self.lua.execute('''
+            ui:Refresh()
+            local old=snapshot('A')
+            old.market.listings[1].maximumBid=nil
+            old.market.listings[1].isOwnListing=nil
+            reply('QueryTransferMarket',queries[#queries],old)
+            ui:SelectRow(1);ui:PlaceBid()
+            assert(#bids==1 and bids[1].listing=='A' and bids[1].amount==100)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

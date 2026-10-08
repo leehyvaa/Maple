@@ -360,6 +360,21 @@ end
 assert(resources:GetData().wallet.appearance_token==98)
 """)
 
+    def test_identical_appearance_with_a_new_request_never_spends_another_token(self):
+        self.lua.execute(r"""
+assert(request('Customize','first-look',1).ok)
+local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+local repeated=request('Customize','new-id-same-look',1,false)
+assert(not repeated.ok and repeated.code=='APPEARANCE_UNCHANGED')
+assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+assert(resources:GetData().wallet.appearance_token==99)
+assert(resources:GetData().appliedOps['appearance:new-id-same-look']==nil)
+fresh_load()
+assert(request('Customize','first-look',2).ok)
+assert(characters:GetData().characters[1].appearance.hairIndex==1)
+assert(resources:GetData().wallet.appearance_token==99 and writes==count)
+""")
+
     def test_appearance_completion_does_not_send_personality_request(self):
         self.h.load_class("MaintenanceAppearanceLayoutLogic", {"HandleResult", "Install", "GetContext"})
         self.lua.execute(r"""

@@ -10,10 +10,14 @@ from mlua_test_harness import create_harness
 class CaseCollectTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('SupportInquiryUILogic', {'GetPolicy','CollectCasePage','ShowCaseExport','RequestCase','Submit'})
+        self.h.load_class('SupportInquiryUILogic', {'GetPolicy','CollectCasePage','ShowCaseExport','RequestCase','Submit','OnSubmissionResult'})
         self.lua = self.h.lua
         self.lua.execute('''
             view=_SupportInquiryUILogic; view._T.caseParts={}; controls={}; requested=0; status=''
+            view.ScreenRoot={Enable=true,EnabledInHierarchy=true}
+            _UserService={LocalPlayer={Id='player-entity',PlayerComponent={UserId='user',ProfileCode='profile'}}}
+            _UIScreenStateLogic={CurrentScreen='SUPPORT',Navigate=function() end}
+            _UITransitionStatusLogic={IsIdle=function() return true end}
             view.Control=function(_,path)
                 controls[path]=controls[path] or {TextGUIRendererInputComponent={},TextGUIRendererComponent={}}
                 return controls[path]
@@ -102,7 +106,9 @@ class CaseCollectTests(unittest.TestCase):
         body=re.search(r'^\thandler OnResult\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$',source,re.M|re.S).group(1)
         self.lua.globals()._SupportInquiryUILogic.OnResult=self.lua.eval('function(self,event)\n'+body+'\nend')
         self.lua.execute('''
-            view.ScreenRoot={Enable=true};view.RequestAction='SUBMIT';view.InboxMode=false
+            view.ScreenRoot={Enable=true,EnabledInHierarchy=true};view.InboxMode=false
+            _UIScreenStateLogic.CurrentScreen='SUPPORT'
+            assert(view:VisibleSubmissionForm(), 'fixture must model the active native inquiry form')
             view.NoticeAccepted=true;view.Category='BUG'
             local body=view:Control('Form/Body').TextGUIRendererInputComponent
             local incident=view:Control('Form/IncidentTime').TextGUIRendererInputComponent
@@ -112,11 +118,12 @@ class CaseCollectTests(unittest.TestCase):
                 DecodePresentationEnvelope=function() return {clientActionId='request',ok=false,code=responseCode,payloadJson='{}'} end,
                 DecodeObject=function() return {} end}
             view.RefreshForm=function() end
-            view.RequestId='request';view.SubmissionId='original-id';view.SubmissionJson='frozen-original'
+            view.SubmitRequestId='request';view.SubmissionId='original-id';view.SubmissionJson='frozen-original'
+            view._T.submissionOwner=view:LocalSubmissionOwner()
             local event={Topic='REQUEST_RESULT',Action='SupportInquirySUBMIT',PayloadJson='{}'}
             view:OnResult(event)
             assert(status=='unconfirmed' and view.SubmissionId=='original-id' and view.SubmissionJson=='frozen-original')
-            responseCode='RATE_LIMITED';view.RequestId='request'
+            responseCode='RATE_LIMITED';view.SubmitRequestId='request'
             view._T.uploadNextAt=123;view._T.uploadPart=2
             view:OnResult(event)
             assert(status=='rate_limited' and view.SubmissionJson=='' and view.SubmissionId=='')

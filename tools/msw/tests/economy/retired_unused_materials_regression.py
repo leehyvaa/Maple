@@ -25,7 +25,7 @@ class RetiredMaterialsRegression(unittest.TestCase):
         h.load_class('PlayerInventorySupportLogic',{'ArchiveRetiredUnusedMaterials','IsRetiredUnusedMaterial',
                      'CanonicalEngravingScrollId','SupportAddStackablesOnce'})
         h.load_class('SkillProjectionDomainLogic',{'LegacyFragmentStoneRate'})
-        h.load_class('InventoryOperationCatalogLogic',{'CanonicalEngravingScrollId','IsRetiredUnusedMaterial'})
+        h.load_class('InventoryOperationCatalogLogic',{'CanonicalEngravingScrollId','IsRetiredUnusedMaterial','IsDungeonOnlyItem'})
         h.lua.execute('''
             _InventoryOperationCatalogLogic.ContainsStackable=function() return true end
             local s=_PlayerInventorySupportLogic

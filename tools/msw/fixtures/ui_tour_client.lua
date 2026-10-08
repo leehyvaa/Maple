@@ -53,8 +53,9 @@ for n = 1, math.min(4, #view.Pages-visited) do
     if page.group == "ExpeditionMaintenanceUI" and page.focus == "ScreenRoot/Window/Gallery" then
         local template = view.Entities["ScreenRoot/Window/Gallery/RosterGrid/Template"]
         local sample = isvalid(template) and template.Parent:GetChildByName("TourSample_Template_1") or nil
-        local name = isvalid(sample) and sample:GetChildByName("Band"):GetChildByName("Name") or nil
-        local level = isvalid(sample) and sample:GetChildByName("Level") or nil
+        local content = isvalid(sample) and sample:GetChildByName("MotionContent") or nil
+        local name = isvalid(content) and content:GetChildByName("Band"):GetChildByName("Name") or nil
+        local level = isvalid(content) and content:GetChildByName("Level") or nil
         local valid = isvalid(name) and isvalid(level) and name.EnabledInHierarchy and level.EnabledInHierarchy
             and name.TextGUIRendererComponent.Text ~= "" and level.TextGUIRendererComponent.Text ~= ""
         if not valid then failures=failures+1 end

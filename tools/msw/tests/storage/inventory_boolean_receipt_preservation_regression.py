@@ -70,7 +70,7 @@ def harness():
     lua.globals()._HttpService = http
     load('PlayerInventorySupportLogic', {'SupportSpendStackablesOnce', 'SupportAddStackablesOnce', 'GetPayloadCompatibilityCode'})
     load('ResourceLedgerDomainLogic', {'ReadBooleanReceipt'})
-    catalog = load('InventoryOperationCatalogLogic', {'ContainsStackable', 'CanonicalEngravingScrollId', 'IsRetiredUnusedMaterial'})
+    catalog = load('InventoryOperationCatalogLogic', {'ContainsStackable', 'CanonicalEngravingScrollId', 'IsRetiredUnusedMaterial', 'IsDungeonOnlyItem'})
     load('ResourceLedgerCatalogLogic', {'IsDynamicStackable'})
     load('PaidRandomConsumablePolicyLogic')
     load('SkillProjectionDomainLogic', {'LegacyFragmentStoneRate'})

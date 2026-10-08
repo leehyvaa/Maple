@@ -15,11 +15,15 @@ function applyAppearancePresets(b) {
   for(const [name,x] of [["RemoveLongcoat",-382],["Reset",-100]])
     patchAuthoredLayout(b,`${A}/${name}`,{pos:[x,-84]});
   patchAuthoredLayout(b,`${A}/StatusText`,{pos:[-240,-404],rect_size:[620,36]});
+  b.patchComponent(`${A}/StatusText`,T,{BestFit:true,MinSize:16,MaxSize:22,Overflow:1,SizeFit:false});
   b.panel(p,{pos:[-240,-260],rect_size:[620,228],image_ruid:r["panel-row"],color:"#FFFFFF"});
   b.text(`${p}/Title`,"ui.character.preset.title",{pos:[-142,90],rect_size:[312,32],size:24,bold:true,color:"#29374E",alignment:3});
   b.text(`${p}/Free`,"ui.character.preset.free",{pos:[168,90],rect_size:[250,32],size:20,color:"#536982",alignment:5});
-  for(let slot=1;slot<=3;slot++) b.button(`${p}/Slot${slot}`,"",{pos:[(slot-2)*196,30],rect_size:[180,88],
-    image_ruid:r["button-secondary"],bg_color:"#FFFFFF",font_size:24,sprite_type:0});
+  for(let slot=1;slot<=3;slot++) {
+    b.button(`${p}/Slot${slot}`,"",{pos:[(slot-2)*196,30],rect_size:[180,88],
+      image_ruid:r["button-secondary"],bg_color:"#FFFFFF",font_size:24,sprite_type:0});
+    b.patchComponent(`${p}/Slot${slot}`,"MOD.Core.ButtonComponent",{Transition:0});
+  }
   for(const [name,key,x] of [["Save","save",-152],["Load","load",152]])
     b.button(`${p}/${name}`,`ui.character.preset.${key}`,{pos:[x,-68],rect_size:[286,88],
       image_ruid:r["button-secondary"],bg_color:"#FFFFFF",font_size:24,sprite_type:0});

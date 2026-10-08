@@ -13,6 +13,7 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('AccountMigrationLogic')
         self.h.lua.execute('''
+            Environment.IsMakerPlay=function()return false end
             _PersistenceDomainRegistryLogic.SquadsKey='Squads'
             _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
             _SkillProjectionDomainLogic={FoldLegacyCharacterFragmentBalances=function()return false end}
@@ -85,6 +86,19 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
             owner.components['script.SquadDataComponent']=nil
             local result=_AccountMigrationLogic:MigrateDomainPayloads(owner,payloads)
             assert(not result.ok and result.code=='MIGRATION_COMPONENT_MISSING' and #calls==0 and #hydrated==0)
+        ''')
+
+    def test_thrown_domain_error_is_identified_and_rethrown_without_save_candidates(self):
+        self.h.lua.execute('''
+            local owner,payloads,calls=migrationFixture(0,false)
+            owner.components['script.PlayerInventoryComponent'].MigrateToCurrent=function()
+                error('fixture conversion failure')
+            end
+            local executed,result=pcall(function()return _AccountMigrationLogic:MigrateDomainPayloads(owner,payloads)end)
+            assert(not executed and string.find(result,'fixture conversion failure',1,true))
+            assert(#calls==2,'later domain migration cannot run after exception')
+            assert(security_error_logs[#security_error_logs]=='DE-PERSIST DOMAIN_MIGRATION_EXCEPTION key=Inventory errorType=string')
+            for _,message in ipairs(security_error_logs)do assert(not string.find(message,'fixture conversion failure',1,true))end
         ''')
 
 

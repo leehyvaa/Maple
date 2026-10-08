@@ -20,7 +20,7 @@ test("all item borders belong to slots, stay inside bounds, and survive icon res
       }
       for(const e of slots){
         const slot=e.path,p=gradeFramePath(b,slot),u=b.getComponent(p,U);
-        const bounds=b.getComponent(slot,U).RectSize;
+        const bounds=b.getComponent(p.slice(0,p.lastIndexOf("/")),U).RectSize;
         assert.equal(b.getId(e.path),ids.get(e.path));
         assert(!b.hasComponent(p,L),"faint line renderer must be removed");
         assert.equal(b.getComponent(p,'MOD.Core.CanvasGroupComponent').BlocksRaycasts,false);

@@ -36,6 +36,22 @@ class CargoVocabularyOwnershipRegression(unittest.TestCase):
             assert(party.recoveredItems.rows[1].quantity==2 and party.recoveredItems.rows[1].displayName=='')
             assert(_DungeonEventLogic:SupportApplyCanonicalEncounterOp(run,party,activity,operation,{},'salt',10000,'EMPOWER_BOSS'))
             assert(#party.recoveredItems.rows==1 and party.recoveredItems.rows[1].quantity==2)
+            for _,id in ipairs({'luminous_bloom_forest','luminous_bloom_lava','luminous_bloom_snow',
+                'luminous_bloom_ruins','luminous_bloom_underwater'})do
+                _ManualExplorationBossDomainLogic.applied=false
+                local flowerParty={partyId='P01'}
+                local flowerRun={turn=3,partyOrder={'P01'},parties={P01=flowerParty}}
+                local flowerActivity={eventId='evt_'..id,activityToken='flower-token'}
+                local flowerResult={}
+                local op={item_id=id,quantity=1}
+                assert(_DungeonEventLogic:SupportApplyCanonicalEncounterOp(flowerRun,flowerParty,flowerActivity,
+                    op,flowerResult,'salt',10000,'EMPOWER_BOSS'))
+                assert(_ManualExplorationBossDomainLogic.applied and flowerResult.grantedItemId==id)
+                assert(#flowerParty.recoveredItems.rows==1 and flowerParty.recoveredItems.rows[1].quantity==1)
+                assert(_DungeonEventLogic:SupportApplyCanonicalEncounterOp(flowerRun,flowerParty,flowerActivity,
+                    op,{},'salt',10000,'EMPOWER_BOSS'))
+                assert(#flowerParty.recoveredItems.rows==1 and flowerParty.recoveredItems.rows[1].quantity==1)
+            end
         ''')
         h.verify()
 

@@ -146,7 +146,7 @@ local function resetMarket()
         commandCount=commandCount+1
         return actualCommand(self,action,args)
     end
-    app.SyncEntitlements=function() return {} end
+    app.SyncEntitlements=function() return {ok=true,code='OK',claimedIds={}} end
     return pending
 end
 local function money() return resource:GetData().gold end

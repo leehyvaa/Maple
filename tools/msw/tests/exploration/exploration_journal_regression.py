@@ -801,14 +801,14 @@ class FootprintGeometryRegression(unittest.TestCase):
         ''')
         return h
 
-    def test_positions_match_pre_optimization_golden_coordinates(self):
+    def test_fixed_size_positions_keep_clear_long_route_coordinates(self):
         h = self.geometry_harness()
-        # Coordinates captured from the previous authored methods, including scale fallback.
+        # Long-route coordinates remain stable; a blocked short route no longer shrinks its stamp.
         h.lua.execute('''
             local cases={
                 {240,0,1,{{75,0},{105,0},{135,0},{165,0}}},
                 {160,0,1,{{65,0},{95,0}}},
-                {120,0,0.6,{{60,0}}},
+                {120,0,1,{}},
                 {0,240,1,{{0,75},{0,105},{0,135},{0,165}}},
                 {240,120,1,{{79.75077640500379,39.875388202501895},
                     {106.58359213500127,53.291796067500634},
@@ -848,12 +848,12 @@ class FootprintGeometryRegression(unittest.TestCase):
             collectgarbage('collect');assert(next(weak)==nil,'render retained geometry after returning')
         ''')
 
-    def test_scale_retries_share_geometry_and_standalone_calls_read_fresh(self):
+    def test_fixed_size_layout_uses_one_snapshot_and_standalone_calls_read_fresh(self):
         h = self.geometry_harness()
         h.lua.execute('''
             run.graph.nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=120,y=0}}
             local compact=p:FootprintLayout(run,'N1','N2')
-            assert(compact.scale==0.6 and #compact.positions==1 and reads.scale==4)
+            assert(compact.scale==1 and #compact.positions==0 and reads.scale==1)
             assert(reads.position==2 and reads.half==2 and reads.child==14)
             run.graph.nodeLayout.N2.x=240;resetReads()
             local fresh=p:FootprintPositionsAtScale(run,'N1','N2',1)
