@@ -276,6 +276,47 @@ end
 import unittest
 
 class RetirementClaimRetryRegression(unittest.TestCase):
+    def test_legacy_unassigned_instructor_survives_assignment_save_reload_and_retry(self):
+        lua.execute("""
+            fixture(true)
+            local draft = pending:CreateWorkingCopy()
+            draft.lifecycle.instructors.OLD = {instructorId='OLD',sourceCharacterId='old-member',grade='NORMAL',
+                tendency='str',inheritedSkillId='legacy-skill',inheritedSkillLevel=2,legacyNote='preserve'}
+            pending:ReplaceData(draft); saved = payloads()
+            assert(app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-assign').ok)
+            local state = pending:GetData().lifecycle
+            assert(state.assignments[starter.characterId]=='OLD')
+            assert(state.instructors.OLD.assignedCharacterId==starter.characterId)
+            assert(characters:FindCharacter(starter.characterId).instructorId=='OLD')
+            local persisted = payloads()
+            pending:Hydrate(persisted.PendingJobs);characters:Hydrate(persisted.Characters)
+            local before, count = payloads(), attempts
+            assert(app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-assign').ok)
+            assertUnchanged(before);assert(attempts==count)
+            assert(app:UnassignInstructor(owner,starter.characterId,'legacy-unassign').ok)
+            state = pending:GetData().lifecycle
+            assert(state.instructors.OLD.assignedCharacterId=='')
+            assert(state.instructors.OLD.legacyNote=='preserve' and state.instructors.OLD.inheritedSkillLevel==2)
+            assert(state.assignments[starter.characterId]==nil)
+            assert(characters:FindCharacter(starter.characterId).instructorId=='')
+        """)
+
+    def test_legacy_instructor_assignment_failure_restores_optional_fields_before_retry(self):
+        lua.execute("""
+            fixture(true)
+            local draft = pending:CreateWorkingCopy()
+            draft.lifecycle.instructors.OLD = {instructorId='OLD',sourceCharacterId='old-member',grade='NORMAL',
+                tendency='str',inheritedSkillId='legacy-skill',inheritedSkillLevel=2}
+            pending:ReplaceData(draft);saved=payloads()
+            local before=payloads();saveFails=true
+            local failed=app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-retry')
+            assert(not failed.ok and failed.code=='SAVE_FAILED',tostring(failed.code))
+            assertUnchanged(before)
+            assert(pending:GetData().lifecycle.instructors.OLD.assignedCharacterId==nil)
+            saveFails=false
+            assert(app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-retry').ok)
+        """)
+
     def test_facility_catalog_group_publishes_only_after_both_inputs_validate(self):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv').open(
                 encoding='utf-8-sig', newline='') as source:

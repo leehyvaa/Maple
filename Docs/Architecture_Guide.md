@@ -1203,6 +1203,10 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 시설 저장 검증은 `FacilityStatePolicyLogic.GetValidationCode`가 소유한다. 공용 상태 헤더뿐 아니라 개별 작업·교관 및 성향 후보의 선언 버전을 검사하여 미지원 형식의 읽기·정규화·저장을 차단한다. 구형 무표기/0/1 형식의 전승·배정·작업·영수증은 보존하며, 실패를 신규/빈 상태로 바꾸지 않는다. 은퇴 버튼의 현재 기능 점검 차단은 유지한다.
 
+`FacilityTrainingPolicyLogic.AssignInstructor`는 구형 미배정 교관의 누락된 `assignedCharacterId`를 빈 배정으로 읽는다. 저장 키·버전·보유 교관·작업·영수증을 이관하거나 초기화하지 않는다.
+
+구형 교관 배정 검증(2026-10-08): 호스트 회귀 15건에서 누락 필드가 있는 사본의 배정→저장→재로드·중복 요청·해제와 저장 실패 복원 후 재시도를 확인했다. Maker build Error 0·기존 Warning 102, 17:11:33 `RETIREMENT_INSTRUCTOR_SERVER`는 실제 로스터에서 복사한 분리 데이터의 배정·성향 확정·중복·해제 및 실제 로스터 불변을 확인했다. 이 fixture는 저장을 호출하지 않는다. 네이티브 실제 저장·재접속이나 은퇴 전체 UI 완료를 검증한 결과는 아니며 은퇴 기능 점검 차단을 유지한다.
+
 교관은 충성도가 없으며 은퇴기록에도 충성도를 남기지 않는다. `PreserveRetiredCareer`는 공적 기록만 보존하고, 기존 기록의 `loyalty`·`favorability`는 제거한다. `ClearRetiredLoyalty`는 은퇴 대기 스냅샷 생성·갱신 및 기록 정규화에 적용하며, 현역 원본은 은퇴 확정 전까지 보존한다. `NormalizeCharacterLoyalty`의 점수 이관은 현역에만 적용하고 은퇴 상태에는 필드를 재생성하지 않는다. `ClaimJob_HandleRetire`는 은퇴 확정 시 원본의 충성도를 제거하고, `FacilityStatePolicyLogic.NormalizeState`는 기존 교관·은퇴 보상 기록에 남은 필드를 정리한다. 현역 탐험 완료당 +1, 상한 100 및 기존 저장 코덱 별칭은 유지한다.
 
 ### 탐험일지 표시와 검증
