@@ -6,7 +6,20 @@ const U = "MOD.Core.UITransformComponent";
 const T = "MOD.Core.TextGUIRendererComponent";
 const G = "ScreenRoot/Window/Gallery";
 
+function applyMaintenanceGalleryBackground(b) {
+  // Well owns the list background for both tabs, including every empty filter result.
+  // Retain the instructor empty button's transparent raycast surface and its scout action.
+  for (const name of ["Empty", "Instructors/Empty"]) {
+    b.patchComponent(G + "/" + name, "MOD.Core.SpriteGUIRendererComponent", {
+      Color: { r: 1, g: 1, b: 1, a: 0 }, Outline: false, DropShadow: false,
+    });
+  }
+  b.patchComponent(G + "/Instructors/Empty", "MOD.Core.ButtonComponent", { Transition: 0 });
+  return b;
+}
+
 function applyMaintenanceGalleryProfile(b) {
+  applyMaintenanceGalleryBackground(b);
   const card = G + "/RosterGrid/Template";
   // Keep the viewport top at y=108 and extend its mask down to the name band's top (y=-31).
   // Lower the 130px portrait another 6px (about 5%), aligning its feet with the band's top.
@@ -82,4 +95,4 @@ if (require.main === module) {
   const file = path.resolve(__dirname, "../../../ui/ExpeditionMaintenanceUI.ui");
   applyMaintenanceGalleryProfile(UIBuilder.read(file)).write(file);
 }
-module.exports = { applyMaintenanceGalleryProfile };
+module.exports = { applyMaintenanceGalleryProfile, applyMaintenanceGalleryBackground };

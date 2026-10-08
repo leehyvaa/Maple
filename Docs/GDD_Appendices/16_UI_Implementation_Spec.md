@@ -1025,6 +1025,10 @@ UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/pat
 
 캐릭터·교관 탭, 전체·출정 가능·부상 필터, 정렬 버튼도 상세 패널과 동일한 compact Sliced 버튼을 사용한다. 탭의 화면 기준 크기는 300×80이며 `MaintenanceDetailLayoutLogic`은 0.4 스케일에 대응하는 로컬 크기 750×200을 적용한다. 선택 상태는 노란 버튼(`UI.BLUE_SOFT_TAB.SELECTED`)과 남색 글자로 표시하고, 버튼을 가로지르던 divider 선택 밑줄(`Selected`)은 2026-10-03부터 숨긴다.
 
+캐릭터·교관의 모든 필터와 빈 목록 상태는 `Gallery/Well` 하나를 목록 배경으로 공유한다. `Gallery/Empty`·`Gallery/Instructors/Empty`는 별도 배경·테두리를 그리지 않고 안내 문구와 기존 동작만 표시한다. 캐릭터의 필터 해제 버튼과 교관의 스카우트 진입은 유지하며, 교관 빈 상태의 투명 입력 영역은 버튼 상태 변화로 다시 불투명해지지 않게 한다. `patch_maintenance_gallery_profile.cjs`의 `applyMaintenanceGalleryBackground`가 재생성에도 이 구성을 적용한다.
+
+2026-10-08 Maker 검증: `OPEN_MANAGEMENT` 전환 완료 후 두 탭의 실제 버튼 이벤트로 필터 6가지를 순회하여 모두 `backgrounds=1`·`emptyAlpha=0`을 확인했다. 캐릭터는 12/12/0명과 필터 해제 후 12명 복귀, 교관은 현재 보유 0명인 세 필터의 안내·투명 입력 영역을 검사했다. `MAINT_SINGLE_BACKGROUND_PASS`와 build/normal Error 0을 확인했으며, UI 변경은 빈 상태 요소 2개뿐이고 모든 UUID를 보존했다. 물리 마우스 클릭·교관 보유 상태의 카드 표시 검증과는 구분한다.
+
 `Gallery/RosterGrid/Template/Band`는 버튼 이미지를 사용하지 않는다. 공통 `panel-dark`의 아래 절반을 Vertical Filled(0.5)로 표시하며, Sprite LocalScale=(1,2), LocalPosition=(0,26)으로 164×52 영역을 채운다. 위쪽은 직선으로 잘리고 아래 두 모서리는 둥근 진한 파랑색 이름 띠가 된다. 이름·`Promotion` Text 자식(대원 카드에서는 빈 문구)과 카드 선택 이벤트는 유지하며, 장식 Sprite의 RaycastTarget은 false다. 변경 사항은 `patch_maintenance_blue_soft_volume.cjs`에 포함한다.
 
 ### 최초 로딩 후 본부 배치 고정 (2026-10-01)
