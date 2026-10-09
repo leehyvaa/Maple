@@ -436,12 +436,10 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 				tostring(math.floor(tonumber(ticket.rechargeRemaining) or 0)), "")
 		end
 		if isvalid(self.LeagueTicketsText) then
-			self.LeagueTicketsText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.energy"),
-				tostring(balance), tostring(balance + amount))
+			self.LeagueTicketsText.Text = self:OwnedDelta(balance, amount)
 		end
 		if isvalid(self.LeagueCostSummaryText) then
-			self.LeagueCostSummaryText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.cost"),
-				tostring(cost), tostring(self.Crystals))
+			self.LeagueCostSummaryText.Text = self:OwnedDelta(self.Crystals, -cost)
 		end
 		local affordable = self.Crystals >= cost
 		if self.StatusKey == "" and not affordable then self.StatusKey = "CRYSTAL_LOW" end
@@ -464,12 +462,10 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		if isvalid(self.GainText) then self.GainText.Text = tostring(self.BundleAmount) end
 		if isvalid(self.QuantityText) then self.QuantityText.Text = "x" .. tostring(self.Bundles) end
 		if isvalid(self.EnergyText) then
-			self.EnergyText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.energy"),
-				tostring(self.EnergyCurrent), tostring(self.EnergyCurrent + gain))
+			self.EnergyText.Text = self:OwnedDelta(self.EnergyCurrent, gain)
 		end
 		if isvalid(self.CostText) then
-			self.CostText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.cost"),
-				tostring(cost), tostring(self.Crystals))
+			self.CostText.Text = self:OwnedDelta(self.Crystals, -cost)
 		end
 		if isvalid(self.StatusText) then self.StatusText.Text = self:StatusMessage() end
 		self:SetButtonLabel(self.ConfirmButton, copy:Text("ui.headquarters.energy_purchase.confirm"))
@@ -481,6 +477,16 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		if isvalid(self.PlusButton) then self.PlusButton.Enable = idle and self.Bundles < maximum end
 		if isvalid(self.ConfirmButton) then self.ConfirmButton.Enable = retry or (idle and maximum >= self.Bundles) end
 		if isvalid(self.CancelButton) then self.CancelButton.Enable = true end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string OwnedDelta(integer owned, integer delta)
+		-- Summary number "1000 + 5" after the authored "보유" label and icon: the gain is green, the spend red.
+		local text = tostring(owned)
+		if delta >= 0 then
+			return text .. " <color=#2E9E4F>+ " .. tostring(delta) .. "</color>"
+		end
+		return text .. " <color=#D24040>- " .. tostring(-delta) .. "</color>"
 	end
 
 	@ExecSpace("ClientOnly")

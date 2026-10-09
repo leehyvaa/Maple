@@ -74,21 +74,31 @@ function applyEnergyPurchaseIcons(b) {
   icon(`${rate}/EnergyIcon`, energy, [44, 0], 52);
   number(`${rate}/EnergyAmount`, 80, 0, 100);
   b.patch(`${P}/QuantityRow`, { pos: [0, 46] });
-  // Summary card: icon column at -116.5, text from -88.5, the block centred for "1개 사용 (보유 1000)".
+  // Summary card rows read "보유 [icon] 1000 + 5" / "보유 [icon] 1000 - 1" (2026-10-09): a localized "보유" label
+  // ends just left of the icon column (-33) and grows leftwards in longer languages; the number starts at -5 in
+  // navy bold and its delta is coloured at runtime (green gain, red spend).
+  const owned = (p, y) => {
+    b.text(p, "ui.headquarters.energy_purchase.owned", { pos: [-140, y], rect_size: [160, 44], size: 26, color: slate });
+    b.patchComponent(p, T, { Font: "Maple", HorizontalAlignment: 4, AllowAutomaticTranslation: false, IsLocalizationKey: true, OutlineWidth: 0 });
+  };
   const summary = (card, firstIcon, firstText, costIcon, costText) => {
-    icon(`${card}/${firstIcon}`, firstIcon === "TicketIcon" ? TICKET : energy, [-116.5, 26], 38);
-    number(`${card}/${firstText}`, -88.5, 26, 380);
+    owned(`${card}/${firstText}Owned`, 26);
+    icon(`${card}/${firstIcon}`, firstIcon === "TicketIcon" ? TICKET : energy, [-33, 26], 38);
+    number(`${card}/${firstText}`, -5, 26, 300);
     b.patchComponent(`${card}/${firstText}`, T, { FontStyle: 1 });
-    icon(`${card}/${costIcon}`, crystal, [-116.5, -26], 38);
-    number(`${card}/${costText}`, -88.5, -26, 380, 26, slate);
+    owned(`${card}/${costText}Owned`, -26);
+    icon(`${card}/${costIcon}`, crystal, [-33, -26], 38);
+    number(`${card}/${costText}`, -5, -26, 300);
+    b.patchComponent(`${card}/${costText}`, T, { FontStyle: 1 });
   };
   b.patch(`${P}/Summary`, { pos: [0, -74], rect_size: [640, 116] });
   summary(`${P}/Summary`, "EnergyIcon", "Energy", "CrystalIcon", "Cost");
   const league = `${P}/LeagueContent`;
   b.empty(league, { pos: [0, 0], rect_size: [760, 600] });
   b.empty(`${league}/RateRow`, { pos: [0, 146], rect_size: [620, 72] });
-  icon(`${league}/RateRow/CrystalIcon`, crystal, [-85, 0], 52);
-  number(`${league}/RateRow/CrystalAmount`, -49, 0, 30);
+  // The price grows 1, 2, 3 per day; a 30px cell wrapped two digits into a vertical "1/0", so it is 48px wide.
+  icon(`${league}/RateRow/CrystalIcon`, crystal, [-94, 0], 52);
+  number(`${league}/RateRow/CrystalAmount`, -60, 0, 48);
   arrow(`${league}/RateRow/Arrow`, 0);
   icon(`${league}/RateRow/TicketIcon`, TICKET, [61, 0], 52);
   number(`${league}/RateRow/TicketAmount`, 97, 0, 60);

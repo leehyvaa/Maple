@@ -14,6 +14,9 @@ script UILargeScreenLayoutLogic extends Logic
 	property number SystemMenuTopReserve = 130
 	property number ModalBottomMargin = 28
 	property table ModalRest = nil
+	property number ViewportWatchElapsed = 0
+	property string PendingViewport = ""
+	property number PendingViewportStable = 0
 
 	@ExecSpace("ClientOnly")
 	method void RegisterLayoutPort(string key, any callback)
@@ -41,7 +44,12 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Geometry polling is a startup concern; animations cannot trigger layout after commitment.
-		if _UIViewportLayoutLogic.LayoutFrozen or self.FreezeInProgress then return end
+		-- After the commit only a settled device-geometry change re-commits (see WatchViewport).
+		if self.FreezeInProgress then return end
+		if _UIViewportLayoutLogic.LayoutFrozen then
+			self:WatchViewport(delta)
+			return
+		end
 		self.PollElapsed += delta
 		if self.PollElapsed < 0.1 then return end
 		self.PollElapsed = 0
@@ -119,6 +127,62 @@ script UILargeScreenLayoutLogic extends Logic
 		_UIViewportLayoutLogic:FreezeLayout()
 		_SlicedButtonPresentationLogic:NormalizeVisible()
 		self.FreezeInProgress = false
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WatchViewport(number delta)
+		-- Re-commit only after the device geometry has held a new value for 0.5 s with no screen
+		-- transition running, so window dragging or a transient resize never reaches the screens.
+		self.ViewportWatchElapsed += delta
+		if self.ViewportWatchElapsed < 0.25 then return end
+		local elapsed = self.ViewportWatchElapsed
+		self.ViewportWatchElapsed = 0
+		local metrics = _UIViewportLayoutLogic:MeasureViewport()
+		if not _UIViewportLayoutLogic:IsViewportChanged(metrics) then
+			self.PendingViewport = ""
+			self.PendingViewportStable = 0
+			return
+		end
+		local signature = string.format("%d:%d:%d:%d", metrics.screenWidth, metrics.screenHeight,
+			math.floor(metrics.safeWidth + 0.5), math.floor(metrics.safeHeight + 0.5))
+		if signature ~= self.PendingViewport then
+			self.PendingViewport = signature
+			self.PendingViewportStable = 0
+			return
+		end
+		self.PendingViewportStable += elapsed
+		if self.PendingViewportStable < 0.5 or not _UITransitionStatusLogic:IsIdle() then return end
+		self.PendingViewport = ""
+		self.PendingViewportStable = 0
+		self:ApplyViewportChange(metrics)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyViewportChange(table metrics)
+		-- One re-commit for a new device geometry: HOME scales as a block (viewport logic), L-screen
+		-- bodies keep their committed proportions against the new safe width, and the current route
+		-- re-runs its window, body and chrome layout. Other routes refit on their next navigation.
+		if self.FreezeInProgress or not _UIViewportLayoutLogic.LayoutFrozen then return false end
+		local before = _UIViewportLayoutLogic:GetSafeSize()
+		if not _UIViewportLayoutLogic:CommitViewport(metrics) then return false end
+		local after = _UIViewportLayoutLogic:GetSafeSize()
+		-- A safe-content factor is (safe width - 48) / window scale / body width, and the L window scale
+		-- is proportional to the fit factor, so the committed factor converts without re-measuring.
+		local fitBefore = math.max(0.01, math.min(1, before.x / 1920, before.y / 1080))
+		local fitAfter = math.max(0.01, math.min(1, after.x / 1920, after.y / 1080))
+		local ratio = math.max(1, after.x - 48) / math.max(1, before.x - 48) * fitBefore / fitAfter
+		for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles or {}) do
+			if profile.screen ~= "PRODUCT_HOME" and profile.fixedFactor ~= nil then
+				profile.fixedFactor = profile.fixedFactor * ratio
+			end
+		end
+		self.AppliedKey = ""
+		self.AppliedGeometry = ""
+		self.PollLayoutKey = ""
+		if self:GetLayoutScreen() ~= "PRODUCT_HOME" then self:PrepareCurrentLayout() end
+		log("DE-UI VIEWPORT_RELAYOUT screen=" .. tostring(_UIScreenStateLogic.CurrentScreen)
+			.. " safe=" .. tostring(after) .. " contentRatio=" .. string.format("%.3f", ratio))
 		return true
 	end
 

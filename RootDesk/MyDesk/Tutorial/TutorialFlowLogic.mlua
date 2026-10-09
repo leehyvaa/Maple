@@ -175,23 +175,29 @@ script TutorialFlowLogic extends Logic
 		if not self:PositionMask(target) then return false end
 		if not self:IsMessageTarget(step.targetKey) then return true end
 		self:SetMaskElementsEnabled(false)
-		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
-		local rootSize = self:ResolveOverlaySize(rootTransform)
-		local minimumX, maximumX, minimumY, maximumY = 100000, -100000, 100000, -100000
-		for _, corner in ipairs(target.UITransformComponent:GetWorldCorners()) do
-			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
-			minimumX = math.min(minimumX, localPoint.x)
-			maximumX = math.max(maximumX, localPoint.x)
-			minimumY = math.min(minimumY, localPoint.y)
-			maximumY = math.max(maximumY, localPoint.y)
-		end
+		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		if rect == nil then return false end
+		local safe = self:SafeRect()
 		local half = self.MessagePanel.UITransformComponent.RectSize / 2
-		local limitX = math.max(0, rootSize.x / 2 - half.x)
-		local limitY = math.max(0, rootSize.y / 2 - half.y)
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(
-			math.max(-limitX, math.min(limitX, (minimumX + maximumX) / 2)),
-			math.max(-limitY, math.min(limitY, (minimumY + maximumY) / 2)))
+			math.max(safe.minX + half.x, math.min(safe.maxX - half.x, (rect.minX + rect.maxX) / 2)),
+			math.max(safe.minY + half.y, math.min(safe.maxY - half.y, (rect.minY + rect.maxY) / 2)))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SafeRect()
+		-- The device safe area in the overlay's center-origin space. The overlay itself covers the whole screen,
+		-- while the tutorial UI group's root is sized to the safe area on mobile, so the message panel stays clear
+		-- of a notch or home bar (2026-10-09). Falls back to the whole overlay.
+		local size = _HelpOverlayLogic:SpaceSize(self.OverlayCoordinateRoot)
+		local full = { minX = -size.x / 2, maxX = size.x / 2, minY = -size.y / 2, maxY = size.y / 2 }
+		local group = self.OverlayCoordinateRoot.Parent
+		if not isvalid(group) or group.UIGroupComponent == nil then return full end
+		local rect = _HelpOverlayLogic:LocalRect(group, self.OverlayCoordinateRoot)
+		if rect == nil or rect.maxX <= rect.minX or rect.maxY <= rect.minY then return full end
+		return { minX = math.max(full.minX, rect.minX), maxX = math.min(full.maxX, rect.maxX),
+			minY = math.max(full.minY, rect.minY), maxY = math.min(full.maxY, rect.maxY) }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -449,28 +455,24 @@ script TutorialFlowLogic extends Logic
 		self:SetMaskElementsEnabled(false)
 		if not isvalid(target) or target.UITransformComponent == nil
 			or not isvalid(self.OverlayCoordinateRoot) then return false end
-		local corners = target.UITransformComponent:GetWorldCorners()
-		if corners == nil or #corners < 4 then return false end
 		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
 		if rootTransform == nil then return false end
-		local minimumX = 100000
-		local maximumX = -100000
-		local minimumY = 100000
-		local maximumY = -100000
-		for _, corner in ipairs(corners) do
-			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
-			minimumX = math.min(minimumX, localPoint.x)
-			maximumX = math.max(maximumX, localPoint.x)
-			minimumY = math.min(minimumY, localPoint.y)
-			maximumY = math.max(maximumY, localPoint.y)
-		end
+		-- The overlay spans the whole physical screen (2026-10-09): its UI group is only the safe area on mobile,
+		-- so the stretched root left the notch and home-bar strips undimmed and tappable.
+		_UIViewportLayoutLogic:CoverScreen(self.OverlayCoordinateRoot, 0)
+		-- Measured through the authored transform chain like the help film: engine corners keep a pre-move rect
+		-- for chrome that a screen re-anchors on its first visit.
+		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		if rect == nil then return false end
+		local minimumX, maximumX, minimumY, maximumY = rect.minX, rect.maxX, rect.minY, rect.maxY
 		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
 		if padding <= 0 then padding = 12 end
 		minimumX -= padding
 		maximumX += padding
 		minimumY -= padding
 		maximumY += padding
-		local rootSize = self:ResolveOverlaySize(rootTransform)
+		local rootSize = _HelpOverlayLogic:SpaceSize(self.OverlayCoordinateRoot)
+		if rootSize.x <= 0 or rootSize.y <= 0 then rootSize = self:ResolveOverlaySize(rootTransform) end
 		local screenWidth = rootSize.x
 		local screenHeight = rootSize.y
 		if screenWidth <= 0 or screenHeight <= 0 then
@@ -500,20 +502,22 @@ script TutorialFlowLogic extends Logic
 			border, maximumY - minimumY)
 		self:SetRect(self.HighlightRight, maximumX, (minimumY + maximumY) / 2,
 			border, maximumY - minimumY)
+		-- The panel goes below, above, then beside the highlight, always inside the safe area.
+		local safe = self:SafeRect()
 		local panelSize = self.MessagePanel.UITransformComponent.RectSize
 		local halfWidth, halfHeight = panelSize.x / 2, panelSize.y / 2
 		local gap = 20
-		local messageX, messageY = 0, minimumY - halfHeight - gap
-		if messageY - halfHeight < -screenHeight / 2 + gap then
+		local messageX, messageY = (safe.minX + safe.maxX) / 2, minimumY - halfHeight - gap
+		if messageY - halfHeight < safe.minY + gap then
 			messageY = maximumY + halfHeight + gap
-			if messageY + halfHeight > screenHeight / 2 - gap then
+			if messageY + halfHeight > safe.maxY - gap then
 				messageY = (minimumY + maximumY) / 2
 				messageX = maximumX + halfWidth + gap
-				if messageX + halfWidth > screenWidth / 2 - gap then messageX = minimumX - halfWidth - gap end
+				if messageX + halfWidth > safe.maxX - gap then messageX = minimumX - halfWidth - gap end
 			end
 		end
-		messageX = math.max(-screenWidth / 2 + halfWidth + gap, math.min(screenWidth / 2 - halfWidth - gap, messageX))
-		messageY = math.max(-screenHeight / 2 + halfHeight + gap, math.min(screenHeight / 2 - halfHeight - gap, messageY))
+		messageX = math.max(safe.minX + halfWidth + gap, math.min(safe.maxX - halfWidth - gap, messageX))
+		messageY = math.max(safe.minY + halfHeight + gap, math.min(safe.maxY - halfHeight - gap, messageY))
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(messageX, messageY)
 		return true
 	end

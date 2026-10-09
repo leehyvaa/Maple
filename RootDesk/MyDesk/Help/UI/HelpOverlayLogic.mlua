@@ -30,6 +30,17 @@ script HelpOverlayLogic extends Logic
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
 			self.Handlers.dim = self.DimButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Close("TAP") end)
 		end
+		-- An action film keeps its feature pressable: four clear catchers around that hole close it on a tap
+		-- anywhere else (2026-10-09).
+		if isvalid(self.OverlayRoot) then
+			for _, side in ipairs({ "CatchTop", "CatchBottom", "CatchLeft", "CatchRight" }) do
+				local catcher = self.OverlayRoot:GetChildByName(side)
+				if isvalid(catcher) then
+					catcher.Enable = false
+					self.Handlers[side] = catcher:ConnectEvent(ButtonClickEvent, function() self:Close("TAP") end)
+				end
+			end
+		end
 		-- Draw order: tap catcher, film tiles, callouts, close hint (the builder appends the newer parts last).
 		if isvalid(self.OverlayRoot) then
 			local dim = self.OverlayRoot:GetChildByName("Dim")
@@ -85,71 +96,153 @@ script HelpOverlayLogic extends Logic
 		if screen == nil or #screen.callouts == 0 or not isvalid(self.OverlayRoot) or self.OpenScreen ~= "" then return false end
 		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return false end
 		if not fromIntro and _OnboardingPresentationGateLogic:IsIntroOpen() then return false end
+		-- A popup over the screen hides what the film would explain; it waits until the popup closes (2026-10-09).
+		if self:FilmState(helpKey) == "COVERED" then return false end
 		local shown = {}
+		local action = nil
 		for _, callout in ipairs(screen.callouts) do
-			if #shown < self.MaxCallouts and self:TargetRect(callout.targetPath) ~= nil then table.insert(shown, callout) end
+			if #shown < self.MaxCallouts and self:TargetRect(callout.targetPath) ~= nil then
+				table.insert(shown, callout)
+				if callout.action == true then action = callout end
+			end
 		end
 		if #shown == 0 then return false end
+		-- Laying out the callouts can span several frames; the film stays transparent until it is finished, so the
+		-- player never watches labels travel in from the center (2026-10-09). FADE_IN continues the staged first
+		-- frame; with reduced motion nothing is staged, so the film is hidden by hand and shown when laid out.
+		_UIPresentationMotionLogic:PreparePreset(self.OverlayRoot, "FADE_IN")
+		local canvas = self.OverlayRoot.CanvasGroupComponent
+		local hiddenByHand = canvas ~= nil and canvas.GroupAlpha > 0
+		if hiddenByHand then canvas.GroupAlpha = 0 end
 		self.OverlayRoot.Enable = true
 		-- Nested stretch roots can stay at their authored 100x100; size the film to the real screen first.
 		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
-		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then _UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64) end
+		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
+			-- An action film leaves its feature pressable, so the full-screen tap catcher gives way to the four
+			-- catchers placed around that hole.
+			self.DimButton.Entity.Enable = action == nil
+			_UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64)
+		end
 		self.OpenScreen = _UIScreenStateLogic.CurrentScreen or ""
 		self.OpenKey = helpKey
 		self.LastCloseReason = ""
 		self.Shown = shown
+		self._T.actionPath = action ~= nil and action.targetPath or ""
 		_OnboardingPresentationGateLogic.HelpOpen = true
-		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.close_hint")
+		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text(self:CloseHintKey())
 		local laid = self:LayoutCallouts(shown)
+		if action ~= nil then self:HookAction(action.targetPath) end
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then self.HelpButton.Entity.Enable = false end
+		if hiddenByHand then canvas.GroupAlpha = 1 end
 		-- Alpha-only reveal: scaling the film would expose the screen edges while it grows.
 		_UIPresentationMotionLogic:Play(self.OverlayRoot, "FADE_IN")
 		log("DE-HELP OVERLAY_OPEN key=" .. helpKey .. " screen=" .. self.OpenScreen .. " callouts=" .. tostring(laid)
-			.. " intro=" .. tostring(fromIntro))
+			.. " intro=" .. tostring(fromIntro) .. " action=" .. tostring(action ~= nil))
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
+	method string CloseHintKey()
+		-- An action film asks for the press; every other film closes on a tap anywhere.
+		if (self._T.actionPath or "") ~= "" then return "ui.p2.common.help.action_hint" end
+		return "ui.p2.common.help.close_hint"
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Close(string reason)
-		-- Removes the film; the screen underneath keeps every selection it had. TAP means the player read it.
+		-- Removes the film; the screen underneath keeps every selection it had. A tap on the film (TAP) or a press of
+		-- its highlighted feature (ACTION) means the player read it; SCREEN and GONE leave the card unseen.
 		if self.OpenScreen == "" then return end
 		self.OpenScreen = ""
 		self.OpenKey = ""
 		self.LastCloseReason = reason or ""
+		self._T.actionPath = ""
 		_OnboardingPresentationGateLogic.HelpOpen = false
 		self.Shown = {}
 		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
+		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then self.DimButton.Entity.Enable = true end
 		local introKey = self.IntroCardKey
 		self.IntroCardKey = ""
-		if introKey ~= "" then _FeatureIntroCardLogic:FinishCard(introKey, self.LastCloseReason == "TAP") end
+		local read = self.LastCloseReason == "TAP" or self.LastCloseReason == "ACTION"
+		if introKey ~= "" then _FeatureIntroCardLogic:FinishCard(introKey, read) end
 		log("DE-HELP OVERLAY_CLOSE reason=" .. self.LastCloseReason .. " intro=" .. introKey)
 	end
 
 	@ExecSpace("ClientOnly")
+	method void HookAction(string targetPath)
+		-- Pressing the highlighted feature closes its film as read; the press still reaches the feature itself.
+		-- Each pressable feature is hooked once and stays hooked; the hook acts only while its film is open.
+		if targetPath == "" or self.Handlers["action:" .. targetPath] ~= nil then return end
+		local entity = _EntityService:GetEntityByPath(targetPath)
+		if not isvalid(entity) or entity.ButtonComponent == nil then return end
+		local connection = entity:ConnectEvent(ButtonClickEvent, function()
+			if self.OpenScreen ~= "" and self._T.actionPath == targetPath then self:Close("ACTION") end
+		end)
+		self.Handlers["action:" .. targetPath] = { entity = entity, connection = connection }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FilmState(string helpKey)
+		-- READY when a feature of the film is on screen, COVERED while a popup hides the screen it explains (the
+		-- film waits for it to close), MISSING when there is nothing to point at (2026-10-09).
+		local screen = self.Screens ~= nil and self.Screens[helpKey or ""] or nil
+		if screen == nil or #screen.callouts == 0 then return "MISSING" end
+		local notice = _NoticePopupLogic.PopupRoot
+		if isvalid(notice) and notice.Enable then return "COVERED" end
+		for _, path in ipairs(screen.covers or {}) do
+			if self:IsPathVisible(path) then return "COVERED" end
+		end
+		for _, callout in ipairs(screen.callouts) do
+			if self:IsPathVisible(callout.targetPath) then return "READY" end
+		end
+		return "MISSING"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPathVisible(string targetPath)
+		-- True when any entity named by a "/ui/a|/ui/b" path is shown.
+		for path in string.gmatch(targetPath or "", "[^|]+") do
+			local entity = _EntityService:GetEntityByPath(path)
+			if isvalid(entity) and entity.EnabledInHierarchy and entity.VisibleInHierarchy then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OpenPendingIntro(number delta)
-		-- First visit of a screen (or first arrival at a node kind): shows that card's film once. A film whose
-		-- features stay hidden for 3s of settled screen is skipped for the session so nothing waits on it.
+		-- First visit of a screen (or first sight of a feature): shows that card's film once. Cards are tried in
+		-- queue order and the first one whose features are on screen opens; one waiting behind a popup lets the
+		-- popup's own card go first (2026-10-09). A card with nothing to point at for 3s of settled screen gives
+		-- up: a raised card leaves the queue unseen (its owner raises it again), a screen's card waits for the
+		-- next session, so the forced tutorial never waits on it.
 		if self.OpenScreen ~= "" or not _UITransitionStatusLogic:IsIdle() then return end
-		local cardKey = _FeatureIntroCardLogic:PendingCardKey()
-		if cardKey == "" then
+		local keys = _FeatureIntroCardLogic:PendingCardKeys()
+		if #keys == 0 then
 			self._T.introWait = nil
 			return
 		end
 		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return end
-		if self:OpenHelp(_FeatureIntroCardLogic:HelpKeyOf(cardKey), true) then
-			self.IntroCardKey = cardKey
-			self._T.introWait = nil
-			_FeatureIntroCardLogic:MarkOpened(cardKey)
-			return
+		local waits = self._T.introWait or {}
+		local nextWaits = {}
+		for _, cardKey in ipairs(keys) do
+			local helpKey = _FeatureIntroCardLogic:HelpKeyOf(cardKey)
+			local state = self:FilmState(helpKey)
+			if state == "READY" and self:OpenHelp(helpKey, true) then
+				self.IntroCardKey = cardKey
+				self._T.introWait = nil
+				_FeatureIntroCardLogic:MarkOpened(cardKey)
+				return
+			end
+			if state ~= "COVERED" then
+				local elapsed = (waits[cardKey] or 0) + delta
+				if elapsed >= 3 then
+					if not _FeatureIntroCardLogic:WithdrawCard(cardKey) then _FeatureIntroCardLogic:SkipForSession(cardKey) end
+				else
+					nextWaits[cardKey] = elapsed
+				end
+			end
 		end
-		local wait = self._T.introWait
-		if wait == nil or wait.key ~= cardKey then wait = { key = cardKey, elapsed = 0 } end
-		wait.elapsed += delta
-		self._T.introWait = wait
-		if wait.elapsed >= 3 then
-			self._T.introWait = nil
-			_FeatureIntroCardLogic:SkipForSession(cardKey)
-		end
+		self._T.introWait = nextWaits
 	end
 
 	@ExecSpace("ClientOnly")
@@ -255,6 +348,7 @@ script HelpOverlayLogic extends Logic
 		local halfW, halfH = size.x / 2, size.y / 2
 		local padding, margin = 10, 16
 		local holes = {}
+		local actionHole = nil
 		for _, callout in ipairs(callouts) do
 			local rect = self:TargetRect(callout.targetPath)
 			if rect ~= nil and halfW > 0 then
@@ -262,18 +356,40 @@ script HelpOverlayLogic extends Logic
 				rect.maxX = math.min(halfW - 4, rect.maxX + padding)
 				rect.minY = math.max(-halfH + 4, rect.minY - padding)
 				rect.maxY = math.min(halfH - 4, rect.maxY + padding)
-				if rect.maxX > rect.minX and rect.maxY > rect.minY then table.insert(holes, { rect = rect, callout = callout }) end
+				if rect.maxX > rect.minX and rect.maxY > rect.minY then
+					table.insert(holes, { rect = rect, callout = callout })
+					if callout.action == true then actionHole = rect end
+				end
 			end
 		end
+		-- Reopening the same film over an unchanged screen reuses the last placement: labels, frames, catchers and
+		-- film tiles keep their transforms while the film is closed, so nothing is measured or moved again.
+		local parts = { string.format("%.0f:%.0f:%s", halfW, halfH, self.CloseHint ~= nil and self.CloseHint.Text or "") }
+		for _, hole in ipairs(holes) do
+			local r = hole.rect
+			table.insert(parts, string.format("%s|%s|%s|%.0f:%.0f:%.0f:%.0f", tostring(hole.callout.titleKey),
+				tostring(hole.callout.bodyKey), tostring(hole.callout.action == true), r.minX, r.maxX, r.minY, r.maxY))
+		end
+		local signature = table.concat(parts, ";")
+		if signature == self._T.layoutSignature then return #holes end
+		self._T.layoutSignature = nil
+		self:PlaceCatchers(actionHole, halfW, halfH)
 		local rects = {}
 		for _, hole in ipairs(holes) do table.insert(rects, hole.rect) end
-		-- The close hint text (bottom-center, 40 tall at y=34) is kept clear by 12px; sized to the text so a
-		-- label can still sit beside it (dungeon select's depart button leaves no other room).
+		-- The film covers the whole screen, but copy and the close hint stay inside the device safe area so a
+		-- phone's notch or home bar never cuts them (2026-10-09).
+		local safe = self:SafeBounds(halfW, halfH)
+		-- The close hint text (bottom-center, 40 tall at y=34 above the safe bottom) is kept clear by 12px; sized
+		-- to the text so a label can still sit beside it (dungeon select's depart button leaves no other room).
 		local hintHalf = 200
 		if self.CloseHint ~= nil and self.CloseHint.Text ~= "" and self.CloseHint.GetPreferredWidth ~= nil then
 			hintHalf = self.CloseHint:GetPreferredWidth(self.CloseHint.Text) / 2
 		end
-		local placed = { { minX = -hintHalf, maxX = hintHalf, minY = -halfH + 14, maxY = -halfH + 54, gap = 12 } }
+		local hintX = (safe.minX + safe.maxX) / 2
+		if self.CloseHint ~= nil and isvalid(self.CloseHint.Entity) then
+			self.CloseHint.Entity.UITransformComponent.anchoredPosition = Vector2(hintX, 34 + safe.minY + halfH)
+		end
+		local placed = { { minX = hintX - hintHalf, maxX = hintX + hintHalf, minY = safe.minY + 14, maxY = safe.minY + 54, gap = 12 } }
 		-- Copy written inside its own (large) feature gets a strip of film behind it so it stays readable.
 		local bands = {}
 		for index = 1, self.MaxCallouts do
@@ -282,7 +398,7 @@ script HelpOverlayLogic extends Logic
 			if isvalid(slot) then slot.Enable = entry ~= nil end
 			if isvalid(slot) and entry ~= nil then
 				self:FrameHole(slot, entry.rect)
-				local box = self:PlaceLabel(slot, entry.callout, entry.rect, rects, placed, halfW, halfH, margin)
+				local box = self:PlaceLabel(slot, entry.callout, entry.rect, rects, placed, safe, margin)
 				table.insert(placed, box)
 				if box.inside == true then
 					local band = self:Inflate(box, 14)
@@ -294,7 +410,49 @@ script HelpOverlayLogic extends Logic
 			end
 		end
 		self:BuildShade(rects, bands, halfW, halfH)
+		self._T.layoutSignature = signature
 		return #holes
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SafeBounds(number halfW, number halfH)
+		-- The device safe area in the film's center-origin space. The help UI group's root is sized to it on mobile
+		-- (UIViewportLayoutLogic.GetSafeSize), while the film is stretched over the whole screen; falls back to the
+		-- full film when the group cannot be measured.
+		local full = { minX = -halfW, maxX = halfW, minY = -halfH, maxY = halfH }
+		local group = isvalid(self.OverlayRoot) and self.OverlayRoot.Parent or nil
+		while isvalid(group) and group.UIGroupComponent == nil do group = group.Parent end
+		if not isvalid(group) then return full end
+		local rect = self:LocalRect(group, self.OverlayRoot)
+		if rect == nil or rect.maxX - rect.minX < 200 or rect.maxY - rect.minY < 200 then return full end
+		return { minX = math.max(full.minX, rect.minX), maxX = math.min(full.maxX, rect.maxX),
+			minY = math.max(full.minY, rect.minY), maxY = math.min(full.maxY, rect.maxY) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceCatchers(table hole, number halfW, number halfH)
+		-- Four clear tap catchers framing the action hole (nil hides them): a tap anywhere else still closes the
+		-- film, while the highlighted feature under the hole stays pressable.
+		if not isvalid(self.OverlayRoot) then return end
+		local bleed = 64
+		local left, right, bottom, top = -halfW - bleed, halfW + bleed, -halfH - bleed, halfH + bleed
+		local rects = {}
+		if hole ~= nil then
+			rects.CatchTop = { minX = left, maxX = right, minY = hole.maxY, maxY = top }
+			rects.CatchBottom = { minX = left, maxX = right, minY = bottom, maxY = hole.minY }
+			rects.CatchLeft = { minX = left, maxX = hole.minX, minY = hole.minY, maxY = hole.maxY }
+			rects.CatchRight = { minX = hole.maxX, maxX = right, minY = hole.minY, maxY = hole.maxY }
+		end
+		for _, side in ipairs({ "CatchTop", "CatchBottom", "CatchLeft", "CatchRight" }) do
+			local catcher = self.OverlayRoot:GetChildByName(side)
+			local rect = rects[side]
+			if isvalid(catcher) then
+				catcher.Enable = rect ~= nil
+				if rect ~= nil then
+					self:SetRect(catcher, (rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2, rect.maxX - rect.minX, rect.maxY - rect.minY)
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -403,12 +561,13 @@ script HelpOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table PlaceLabel(Entity slot, table callout, table hole, table holes, table placed, number halfW, number halfH, number margin)
+	method table PlaceLabel(Entity slot, table callout, table hole, table holes, table placed, table bounds, number margin)
 		-- Spreads the copy out (2026-10-06): every spot keeps 40px clear of earlier labels, 18px clear of other
 		-- highlighted features and 10px clear of its own. Tries below/right/above/left of the hole at three
 		-- distances, centered or aligned to either end, first at full width and then narrower; a feature that
 		-- covers a large part of the screen tries inside itself first. The first clean spot in preference order
-		-- wins, otherwise the least-overlapping one. Text aligns toward its hole.
+		-- wins, otherwise the least-overlapping one. Text aligns toward its hole and stays inside `bounds`
+		-- (the safe area).
 		-- Pure local math only: calling methods per candidate made a Maker-script Toggle take seconds.
 		local labelGap, holeGap, ownGap = 40, 18, 10
 		local LEFT, CENTER, RIGHT = TextHorizontalAlignmentOption.Left, TextHorizontalAlignmentOption.Center, TextHorizontalAlignmentOption.Right
@@ -452,7 +611,7 @@ script HelpOverlayLogic extends Logic
 			-- others; elsewhere this is the last resort.
 			local holeW, holeH = hole.maxX - hole.minX, hole.maxY - hole.minY
 			if holeW >= lw * 2 + 40 and holeH >= lh * 2 + 60 then
-				local base = holeW * holeH >= halfW * halfH * 4 * 0.15 and -1 or 40
+				local base = holeW * holeH >= (bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY) * 0.15 and -1 or 40
 				for step, y in ipairs({ hole.minY + lh + 30, cy, hole.maxY - lh - 30 }) do
 					table.insert(candidates, { x = cx, y = y, rank = base + (step - 1) * 0.1, inside = true, align = CENTER })
 				end
@@ -460,8 +619,8 @@ script HelpOverlayLogic extends Logic
 			table.sort(candidates, function(a, b) return a.rank < b.rank end)
 			local clean = false
 			for _, candidate in ipairs(candidates) do
-				local x = math.max(-halfW + margin + lw, math.min(halfW - margin - lw, candidate.x))
-				local y = math.max(-halfH + margin + lh, math.min(halfH - margin - lh, candidate.y))
+				local x = math.max(bounds.minX + margin + lw, math.min(bounds.maxX - margin - lw, candidate.x))
+				local y = math.max(bounds.minY + margin + lh, math.min(bounds.maxY - margin - lh, candidate.y))
 				local box = { minX = x - lw, maxX = x + lw, minY = y - lh, maxY = y + lh }
 				-- A spot pushed far back on screen drifts from its hole; let a later, unshifted spot win.
 				local shift = math.abs(x - candidate.x) + math.abs(y - candidate.y)
@@ -533,9 +692,35 @@ script HelpOverlayLogic extends Logic
 		-- A first-entry tutorial about to open counts too, or the "?" would blink in for the swap and out again.
 		if self.OpenScreen ~= "" or _OnboardingPresentationGateLogic:IsIntroBlocking(_UIScreenStateLogic.CurrentScreen) then return false end
 		if isvalid(_NoticePopupLogic.PopupRoot) and _NoticePopupLogic.PopupRoot.Enable then return false end
+		-- A COVER popup of the screen itself (a facility upgrade dialog) keeps the button, dimmed under it: see CoverDim.
 		if _OnboardingPresentationGateLogic:IsTutorialVisible() then return false end
 		-- A running menu swap is fine: the button arrives with the screen at the screen's own opacity.
 		return _OnboardingPresentationGateLogic:IsScreenUncovered()
+	end
+
+	@ExecSpace("ClientOnly")
+	method number CoverDim(table screen)
+		-- Backdrop opacity of a visible COVER popup, 0 when none. The button lives in a higher UI group than the
+		-- screen, so it cannot sort under the popup's dim; it takes the same darkening instead (2026-10-09). A
+		-- backdrop is a sprite child wider than any screen; a cover without one still dims to the fallback.
+		if screen == nil then return 0 end
+		local dim = 0
+		for _, targetPath in ipairs(screen.covers or {}) do
+			for path in string.gmatch(targetPath, "[^|]+") do
+				local cover = _EntityService:GetEntityByPath(path)
+				if isvalid(cover) and cover.EnabledInHierarchy and cover.VisibleInHierarchy then
+					local found = 0
+					for _, child in ipairs(cover.Children:ToTable()) do
+						local sprite = child.SpriteGUIRendererComponent
+						if child.Enable and sprite ~= nil and child.UITransformComponent.RectSize.x >= 3000 then
+							found = math.max(found, sprite.Color.a)
+						end
+					end
+					dim = math.max(dim, found > 0 and found or 0.6)
+				end
+			end
+		end
+		return dim
 	end
 
 	@ExecSpace("ClientOnly")
@@ -603,6 +788,9 @@ script HelpOverlayLogic extends Logic
 		if self.Screens == nil then return end
 		if self.OpenScreen ~= "" and (self.OpenScreen ~= _UIScreenStateLogic.CurrentScreen
 			or not _UITransitionStatusLogic:IsIdle()) then self:Close("SCREEN") end
+		-- A popup arriving over the film, or the explained popup closing, takes the film down unread; its card
+		-- opens again once its features are back (2026-10-09).
+		if self.OpenScreen ~= "" and self:FilmState(self.OpenKey) ~= "READY" then self:Close("GONE") end
 		self:OpenPendingIntro(elapsed)
 		if self.HelpButton == nil or not isvalid(self.HelpButton.Entity) then return end
 		local screen = self.Screens[_UIScreenStateLogic.CurrentScreen or ""]
@@ -616,10 +804,12 @@ script HelpOverlayLogic extends Logic
 		self._T.revealPending = allowed and not self.HelpButton.Entity.Enable
 		local canvas = isvalid(self.ButtonLayer) and self.ButtonLayer.CanvasGroupComponent or nil
 		if canvas ~= nil then
-			canvas.GroupAlpha = allowed and self:ScreenAlpha() or 1
-			-- Like the screen under it, the button takes input only once the swap has finished.
-			canvas.Interactable = not swapping
-			canvas.BlocksRaycasts = not swapping
+			local dim = allowed and self:CoverDim(screen) or 0
+			canvas.GroupAlpha = allowed and self:ScreenAlpha() * (1 - dim) or 1
+			-- Like the screen under it, the button takes input only once the swap has finished, and not while a
+			-- popup dims it: the tap falls through to that popup's backdrop like the back button beside it.
+			canvas.Interactable = not swapping and dim <= 0
+			canvas.BlocksRaycasts = not swapping and dim <= 0
 		end
 	end
 
@@ -632,19 +822,30 @@ script HelpOverlayLogic extends Logic
 			self.HelpButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.button")
 		end
 		if self.OpenScreen ~= "" then
-			self.CloseHint.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.close_hint")
+			self.CloseHint.Text = _PresentationCopyCatalogLogic:Text(self:CloseHintKey())
+			-- New copy means new label sizes, even where the close hint text happens to match.
+			self._T.layoutSignature = nil
 			self:LayoutCallouts(self.Shown)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Releases the button and film bindings.
+		-- Releases the button, film, catcher and pressed-feature bindings.
 		if self.Handlers.help ~= nil and self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
 			self.HelpButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.help)
 		end
 		if self.Handlers.dim ~= nil and self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
 			self.DimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dim)
+		end
+		for _, side in ipairs({ "CatchTop", "CatchBottom", "CatchLeft", "CatchRight" }) do
+			local catcher = isvalid(self.OverlayRoot) and self.OverlayRoot:GetChildByName(side) or nil
+			if self.Handlers[side] ~= nil and isvalid(catcher) then catcher:DisconnectEvent(ButtonClickEvent, self.Handlers[side]) end
+		end
+		for key, hook in pairs(self.Handlers) do
+			if string.sub(key, 1, 7) == "action:" and isvalid(hook.entity) then
+				hook.entity:DisconnectEvent(ButtonClickEvent, hook.connection)
+			end
 		end
 		self.Handlers = {}
 	end

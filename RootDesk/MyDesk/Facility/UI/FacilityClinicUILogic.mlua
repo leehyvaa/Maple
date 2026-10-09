@@ -46,6 +46,16 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowDialog()
+		-- Opens the shared dialog as the window's last child so header chips added later never draw over it.
+		self:Show("FacilityDialog", true)
+		local dialog = self:Node("FacilityDialog")
+		if isvalid(dialog) and isvalid(dialog.Parent) then
+			_UILogic:SetSiblingIndex(dialog.UITransformComponent, #dialog.Parent.Children:ToTable())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Bind()
 		-- Registers controls in the existing view's teardown-owned connection table.
 		local handlers = self.Context.GetHandlers()
@@ -281,7 +291,7 @@ script FacilityClinicUILogic extends Logic
 		self.SelectedCharacter = ""
 		self.SelectedCharacters = {}
 		self.DialogMode = "SELECT"
-		self:Show("FacilityDialog", true)
+		self:ShowDialog()
 		self:RenderDialog()
 		self:Node("FacilityDialog/Panel/RosterGrid").GridViewComponent:Refresh(true, true)
 		log("DE-CLINIC PICKER free=" .. tostring(#self:FreeSlots()) .. " candidates=" .. tostring(#self.Candidates))
@@ -394,7 +404,7 @@ script FacilityClinicUILogic extends Logic
 				self:ClearRequestOwnership()
 				self.SelectedJob = job.jobId
 				self.DialogMode = "INSTANT"
-				self:Show("FacilityDialog", true)
+				self:ShowDialog()
 				self:RenderDialog()
 			end
 			return
@@ -403,82 +413,153 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method string Costs(table costs)
-			-- Lists required and owned materials before the user confirms a spend.
-			local snapshot = self.Context.GetSnapshot() or {}
-			local wallet = snapshot.wallet or {}
-			local lines = {}
-			local labels = {
-				gold = _PresentationCopyCatalogLogic:Text("ui.runhistory.gold"),
-				low_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_ore"),
-				high_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore"),
-				rare_resource = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource")
-			}
-			for _, key in ipairs({ "gold", "low_ore", "high_ore", "rare_resource" }) do
-				local owned = key == "gold" and (snapshot.gold or 0) or (wallet[key] or 0)
-				if (costs[key] or 0) > 0 then table.insert(lines, (labels[key] or key) .. " " .. tostring(owned) .. " / " .. tostring(costs[key])) end
-			end
+	method string Amount(number amount)
+		-- Groups thousands so large prices stay legible inside a cost tile (30000 -> 30,000).
+		local formatted = tostring(math.floor(amount or 0))
+		while true do
+			local replaced, count = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+			formatted = replaced
+			if count == 0 then break end
+		end
+		return formatted
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CostTiles(table costs)
+		-- One tile per required material or gate: icon, price and the latest owned amount, flagged when short.
+		local snapshot = self.Context.GetSnapshot() or {}
+		local wallet = snapshot.wallet or {}
+		local tiles = {}
+		local function add(assetKey, need, have, short, haveKey)
+			table.insert(tiles, { icon = _PresentationAssetCatalogLogic:GetRuid(assetKey), short = short,
+				need = string.format(self:T("cost_need"), need), have = string.format(self:T(haveKey), have) })
+		end
+		local assetKeys = { gold = "UI.FACILITY_UPGRADE.MESO", low_ore = "UI.REWARD_ITEM.LOW_ORE",
+			high_ore = "UI.REWARD_ITEM.HIGH_ORE", rare_resource = "UI.REWARD_ITEM.RARE_RESOURCE" }
+		for _, key in ipairs({ "gold", "low_ore", "high_ore", "rare_resource" }) do
+			local need = costs[key] or 0
+			local owned = key == "gold" and (snapshot.gold or 0) or (wallet[key] or 0)
+			if need > 0 then add(assetKeys[key], self:Amount(need), self:Amount(owned), owned < need, "cost_have") end
+		end
 		local pointCost = costs.facilityPoints or 0
 		if pointCost > 0 then
-			local snapshot = self.Context.GetSnapshot() or {}
 			local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
-				table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.points.label") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
+			add("UI.FACILITY_UPGRADE.FACILITY_POINT", self:Amount(pointCost), self:Amount(points), points < pointCost, "cost_have")
 		end
 		local requiredLevel = costs.requiredExpeditionLevel or 0
 		if requiredLevel > 0 then
 			local expeditionLevel = self:ExpeditionLevel()
-			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.expedition_level.label")
-				.. " " .. tostring(expeditionLevel) .. " / " .. tostring(requiredLevel))
+			add("UI.FACILITY_UPGRADE.EXPEDITION_LEVEL", "Lv." .. tostring(requiredLevel), "Lv." .. tostring(expeditionLevel),
+				expeditionLevel < requiredLevel, "cost_current")
 		end
-		return table.concat(lines, "\n")
+		return tiles
 	end
 
 	@ExecSpace("ClientOnly")
-	method string Benefits(string facility, integer level)
-		-- Explains what the next level improves, from server-projected master rows.
+	method table BenefitRows(string facility, integer level)
+		-- What the next level improves, from server-projected master rows: icon key, label, before and after.
 		local rules = (self.Context.GetSnapshot() or {}).facilityRules or {}
 		local byLevel = (rules.levelBenefits or {})[facility] or {}
 		local now, nextLevel = byLevel[tostring(level)], byLevel[tostring(level + 1)]
-		if now == nil or nextLevel == nil then return "-" end
+		if now == nil or nextLevel == nil then return {} end
 		local policy = _FacilityManagementPresentationPolicyLogic
 		local units = rules.displayUnits
-		local lines = {}
+		local rows = {}
+		local function add(icon, label, before, after)
+			-- Only effects this level actually improves are listed; unchanged rows (slots 1 → 1) stay hidden.
+			if before == after then return end
+			table.insert(rows, { icon = "UI.FACILITY_UPGRADE." .. icon, label = label, before = before, after = after })
+		end
+		local function percent(basisPoints)
+			return string.format(self:T("value_percent"), policy:FormatBasisPoints(basisPoints, units))
+		end
 		if facility == "scout" then
-			table.insert(lines, string.format(self:T("benefit_slots"), tostring(now.slots), tostring(nextLevel.slots)))
-			table.insert(lines, string.format(self:T("benefit_time"),
-				policy:FormatReduction(now.durationMs, units), policy:FormatReduction(nextLevel.durationMs, units)))
+			add("SLOTS", self:T("row_slots"), tostring(now.slots), tostring(nextLevel.slots))
+			add("TIME", self:T("row_time"), policy:FormatReduction(now.durationMs, units), policy:FormatReduction(nextLevel.durationMs, units))
 			-- Highlights the upper potential bands (third band onward) and the top band.
 			local function tierChance(entry, fromIndex)
 				local total = 0
 				for index, chance in ipairs(entry.chances or {}) do
 					if index >= fromIndex then total += chance.chanceBp or 0 end
 				end
-				return policy:FormatBasisPoints(total, units)
+				return total
 			end
 			local chances = now.chances or {}
 			local highIndex = math.min(3, #chances)
 			if highIndex >= 1 then
-				table.insert(lines, string.format(self:T("benefit_potential"), tostring(chances[highIndex].potentialMin),
-					tierChance(now, highIndex), tierChance(nextLevel, highIndex)))
+				add("POTENTIAL", string.format(self:T("row_potential"), tostring(chances[highIndex].potentialMin)),
+					percent(tierChance(now, highIndex)), percent(tierChance(nextLevel, highIndex)))
 			end
 			if #chances > highIndex then
-				table.insert(lines, string.format(self:T("benefit_potential"), tostring(chances[#chances].potentialMin),
-					tierChance(now, #chances), tierChance(nextLevel, #chances)))
+				add("POTENTIAL", string.format(self:T("row_potential"), tostring(chances[#chances].potentialMin)),
+					percent(tierChance(now, #chances)), percent(tierChance(nextLevel, #chances)))
 			end
 			local function boost(value)
 				return (value or 0) > 0 and ("+" .. tostring(value)) or self:T("benefit_none")
 			end
-			table.insert(lines, string.format(self:T("benefit_preference"), boost(now.preferenceBoost), boost(nextLevel.preferenceBoost)))
+			add("PREFERENCE", self:T("row_preference"), boost(now.preferenceBoost), boost(nextLevel.preferenceBoost))
 		else
-			table.insert(lines, string.format(self:T("benefit_heal"),
-				policy:FormatReduction(now.healDurationMs, units), policy:FormatReduction(nextLevel.healDurationMs, units)))
+			add("TIME", self:T("row_heal"), policy:FormatReduction(now.healDurationMs, units), policy:FormatReduction(nextLevel.healDurationMs, units))
 			local scale = (units or {}).basisPointsPerPercent or 100
 			local fullBp = scale * 100
-			table.insert(lines, string.format(self:T("benefit_instant"),
-				policy:FormatBasisPoints(fullBp - (now.instantCostBp or fullBp), units),
-				policy:FormatBasisPoints(fullBp - (nextLevel.instantCostBp or fullBp), units)))
+			add("DISCOUNT", self:T("row_instant"), percent(fullBp - (now.instantCostBp or fullBp)), percent(fullBp - (nextLevel.instantCostBp or fullBp)))
 		end
-		return table.concat(lines, "\n")
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RenderUpgrade(table snapshot)
+		-- Fills the quote's benefit rows and cost tiles, centring only the used ones; false at max level.
+		local d = "FacilityDialog/Panel/"
+		local u = d .. "Upgrade/"
+		local level = snapshot.lifecycle.facilities[self.UpgradeFacility] or 1
+		local costs = (((snapshot.facilityRules or {}).facilityUpgrades or {})[self.UpgradeFacility] or {})[tostring(level)]
+		local facilityName = self.UpgradeFacility == "scout" and self:T("scout") or self:T("title")
+		self:Text(d .. "Title", facilityName .. " · " .. self:T("upgrade"))
+		self:Show(d .. "Details", costs == nil)
+		self:Show(d .. "Upgrade", costs ~= nil)
+		if costs == nil then self:Text(d .. "Details", self:T("max")); return false end
+		self:Text(u .. "Level/Before", "Lv." .. tostring(level))
+		self:Text(u .. "Level/After", "Lv." .. tostring(level + 1))
+		self:Text(u .. "BenefitTitle", self:T("benefit_hint"))
+		self:Text(u .. "CostTitle", self:T("cost_hint"))
+		local rows = self:BenefitRows(self.UpgradeFacility, level)
+		local index = 1
+		while isvalid(self:Node(u .. "Benefits/Row" .. tostring(index))) do
+			local p = u .. "Benefits/Row" .. tostring(index)
+			local row = rows[index]
+			local transform = self:Node(p).UITransformComponent
+			self:Show(p, row ~= nil)
+			if row ~= nil then
+				transform.anchoredPosition = Vector2(0, ((#rows + 1) / 2 - index) * transform.RectSize.y)
+				self:Node(p .. "/Icon").SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(row.icon))
+				self:Text(p .. "/Label", row.label)
+				self:Text(p .. "/Before", row.before)
+				self:Text(p .. "/After", row.after)
+			end
+			index += 1
+		end
+		local tiles = self:CostTiles(costs)
+		index = 1
+		while isvalid(self:Node(u .. "Costs/Cost" .. tostring(index))) do
+			local p = u .. "Costs/Cost" .. tostring(index)
+			local tile = tiles[index]
+			local transform = self:Node(p).UITransformComponent
+			self:Show(p, tile ~= nil)
+			if tile ~= nil then
+				transform.anchoredPosition = Vector2((index - (#tiles + 1) / 2) * transform.RectSize.x, 0)
+				self:Node(p .. "/Frame/Icon").SpriteGUIRendererComponent.ImageRUID = DataRef(tile.icon)
+				self:Text(p .. "/Need", tile.need)
+				self:Text(p .. "/Have", tile.have)
+				self:Text(p .. "/Short", tile.have)
+				self:Show(p .. "/Have", not tile.short)
+				self:Show(p .. "/Short", tile.short)
+			end
+			index += 1
+		end
+		log("DE-FACILITY UPGRADE_QUOTE facility=" .. self.UpgradeFacility .. " level=" .. tostring(level)
+			.. " rows=" .. tostring(#rows) .. " tiles=" .. tostring(#tiles))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -518,7 +599,7 @@ script FacilityClinicUILogic extends Logic
 		self:ClearRequestOwnership()
 		self.UpgradeFacility = facility
 		self.DialogMode = "UPGRADE"
-		self:Show("FacilityDialog", true)
+		self:ShowDialog()
 		self:RenderDialog()
 	end
 
@@ -532,7 +613,7 @@ script FacilityClinicUILogic extends Logic
 		self:ClearRequestOwnership()
 		self.SelectedJob = job.jobId
 		self.DialogMode = "CANCEL"
-		self:Show("FacilityDialog", true)
+		self:ShowDialog()
 		self:RenderDialog()
 	end
 
@@ -543,7 +624,7 @@ script FacilityClinicUILogic extends Logic
 		self:CloseDialog()
 		self._T.scoutConfirmation = {action=action,slot=slot,jobId=jobId}
 		self.DialogMode = "SCOUT_CONFIRM"
-		self:Show("FacilityDialog", true)
+		self:ShowDialog()
 		self:RenderDialog()
 		log("DE-SCOUT CONFIRM_OPEN action=" .. action .. " slot=" .. tostring(slot) .. " job=" .. jobId)
 	end
@@ -578,6 +659,7 @@ script FacilityClinicUILogic extends Logic
 		local d = "FacilityDialog/Panel/"
 		self:Show(d .. "RosterGrid", select)
 		self:Show(d .. "Details", not select)
+		self:Show(d .. "Upgrade", false)
 		self:Text(d .. "Cancel", self:T("cancel"))
 		self:Text(d .. "Confirm", self:T("confirm"))
 		self:Text(d .. "Summary", "")
@@ -614,12 +696,7 @@ script FacilityClinicUILogic extends Logic
 		elseif self.DialogMode == "UPGRADE" then
 			local level = snapshot.lifecycle.facilities[self.UpgradeFacility] or 1
 			local costs = (((snapshot.facilityRules or {}).facilityUpgrades or {})[self.UpgradeFacility] or {})[tostring(level)]
-				local facilityName = self.UpgradeFacility == "scout" and self:T("scout") or self:T("title")
-				self:Text(d .. "Title", facilityName .. " · " .. self:T("upgrade"))
-			self:Text(d .. "Details", costs ~= nil and ("Lv." .. tostring(level) .. " → Lv." .. tostring(level + 1)
-				.. "\n\n" .. self:T("benefit_hint") .. "\n" .. self:Benefits(self.UpgradeFacility, level)
-				.. "\n\n" .. self:T("cost_hint") .. "\n" .. self:Costs(costs)) or self:T("max"))
-			allowed = costs ~= nil and self:Affordable(costs)
+			allowed = self:RenderUpgrade(snapshot) and self:Affordable(costs)
 		else
 			self:Text(d .. "Title", self:T("cancel_heal"))
 			self:Text(d .. "Details", self:T("cancel_hint"))

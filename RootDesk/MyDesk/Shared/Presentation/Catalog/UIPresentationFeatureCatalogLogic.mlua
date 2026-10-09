@@ -199,6 +199,9 @@ script UIPresentationFeatureCatalogLogic extends Logic
 
 	method table BuildHelpOverlayCatalog()
 		-- Per-screen help overlay: button anchors (or the screen's own help button) and ordered callouts.
+		-- COVER rows name popups that hide the screen's features: while one is visible the film waits instead of
+		-- explaining the screen behind it (2026-10-09). An ACTION row is a callout whose feature stays pressable
+		-- through the film; pressing it closes the film. A screen has at most one ACTION row.
 		local dataSet = _DataService:GetTable("HelpOverlayData")
 		if dataSet == nil then return nil end
 		local screens = {}
@@ -209,21 +212,31 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			local targetPath = dataSet:GetCell(row, "targetPath") or ""
 			local titleKey = dataSet:GetCell(row, "titleKey") or ""
 			local bodyKey = dataSet:GetCell(row, "bodyKey") or ""
+			local explains = rowKind == "CALLOUT" or rowKind == "ACTION"
 			if screenKey == "" or order < 1 or string.sub(targetPath, 1, 4) ~= "/ui/" then return nil end
-			if rowKind == "CALLOUT" and (titleKey == "" or bodyKey == "") then return nil end
-			if rowKind ~= "CALLOUT" and rowKind ~= "ANCHOR" and rowKind ~= "NATIVE_BUTTON" then return nil end
+			if explains and (titleKey == "" or bodyKey == "") then return nil end
+			if not explains and rowKind ~= "ANCHOR" and rowKind ~= "NATIVE_BUTTON" and rowKind ~= "COVER" then return nil end
+			-- A pressable feature is one entity, so the click-through hole and its press hook match exactly.
+			if rowKind == "ACTION" and string.find(targetPath, "|", 1, true) ~= nil then return nil end
 			local screen = screens[screenKey]
 			if screen == nil then
-				screen = { anchors = {}, callouts = {}, nativeButtonPath = "", lastOrder = 0 }
+				screen = { anchors = {}, callouts = {}, covers = {}, nativeButtonPath = "", lastOrder = 0, hasAction = false }
 				screens[screenKey] = screen
 			end
 			if order <= screen.lastOrder then return nil end
 			screen.lastOrder = order
+			if rowKind == "ACTION" then
+				if screen.hasAction then return nil end
+				screen.hasAction = true
+			end
 			if dataSet:GetCell(row, "enabled") == "true" then
-				if rowKind == "CALLOUT" then
-					table.insert(screen.callouts, { targetPath = targetPath, titleKey = titleKey, bodyKey = bodyKey })
+				if explains then
+					table.insert(screen.callouts, { targetPath = targetPath, titleKey = titleKey, bodyKey = bodyKey,
+						action = rowKind == "ACTION" })
 				elseif rowKind == "ANCHOR" then
 					table.insert(screen.anchors, targetPath)
+				elseif rowKind == "COVER" then
+					table.insert(screen.covers, targetPath)
 				else
 					screen.nativeButtonPath = targetPath
 				end

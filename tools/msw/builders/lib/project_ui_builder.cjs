@@ -13,6 +13,7 @@ const { applyObjectiveBackgroundInput } = require("./objective_background_input.
 const { applyObjectiveHeader } = require("./objective_header.cjs");
 const { applyScoutConfirmationUI } = require("./scout_confirmation_ui.cjs");
 const { ensureScoutSkillOdds } = require("./scout_skill_odds_ui.cjs");
+const { applyFacilityUpgradeDialog } = require("./facility_upgrade_dialog_ui.cjs");
 
 class UIBuilder extends native.UIBuilder {
   static load(filepath) {
@@ -48,6 +49,7 @@ class UIBuilder extends native.UIBuilder {
   write(filepath, options) {
     applyScoutConfirmationUI(this);
     ensureScoutSkillOdds(this);
+    applyFacilityUpgradeDialog(this);
     applyModalFilmPolicy(this);
     applyPolicy(this);
     applyProgressPolicy(this);
