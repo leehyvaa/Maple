@@ -49,6 +49,8 @@ STUBS = r'''
     _UtilLogic.ElapsedSeconds=100
     _UILogic={ScreenToLocalUIPosition=function(_,point) return point end, SetSiblingIndex=function() end}
     _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function() return true end}
+    stageFits=0
+    _UIViewportLayoutLogic={FitStage=function() stageFits=stageFits+1 end}
     _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
     idle=true; uncovered=true; rewardOpen=false; reduced=false; introBlocking=false
     _UITransitionStatusLogic={IsIdle=function() return idle end}

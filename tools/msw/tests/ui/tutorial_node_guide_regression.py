@@ -110,6 +110,41 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             for key, film in pairs(films) do assert(#film.callouts <= 8, key .. " exceeds the 8 callout slots") end
         """)
 
+    def test_popup_and_battle_cards_are_hosted_where_their_popup_opens(self):
+        self.lua.execute("""
+            local catalog = _FeatureIntroCardLogic.Catalog
+            local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
+            local hosts = { CHOICE_FARMING = "MANUAL_DUNGEON", CHOICE_REST = "MANUAL_DUNGEON", CHOICE_MONSTER = "MANUAL_DUNGEON",
+                DUNGEON_TIME = "MANUAL_DUNGEON", ENCOUNTER = "MANUAL_DUNGEON", TACTICAL = "MANUAL_DUNGEON",
+                PLACEMENT = "NODE", PLUNDER = "REWARD_SUMMARY" }
+            for key, host in pairs(hosts) do
+                local card = catalog.cardsByKey[key]
+                assert(card ~= nil and card.hostScreen == host and #card.pages == 1, key)
+            end
+            -- Arrival popups point at their Yes button and keep it pressable (one ACTION per film).
+            for _, key in ipairs({ "CHOICE_FARMING", "CHOICE_REST", "CHOICE_MONSTER" }) do
+                local film = films["MANUAL_DUNGEON:" .. key]
+                assert(#film.callouts == 1 and film.callouts[1].action == true, key)
+                assert(string.find(film.callouts[1].targetPath, "NodeFunctionChoiceRoot/Window/YesButton", 1, true), key)
+            end
+            -- Map films wait while any dungeon popup covers the map; films on a popup do not cover themselves.
+            for _, key in ipairs({ "MANUAL_DUNGEON", "MANUAL_DUNGEON:NODE_FARMING", "MANUAL_DUNGEON:NODE_REST",
+                "MANUAL_DUNGEON:NODE_MONSTER", "MANUAL_DUNGEON:DUNGEON_TIME", "MANUAL_DUNGEON:TACTICAL" }) do
+                local covered = {}
+                for _, path in ipairs(films[key].covers) do covered[string.match(path, "([^/]+)$")] = true end
+                for _, popup in ipairs({ "NodeFunctionChoiceRoot", "EncounterRoot", "EventRoot", "ActivityRoot", "AbandonConfirmRoot" }) do
+                    assert(covered[popup], key .. " is not held by " .. popup)
+                end
+            end
+            for _, key in ipairs({ "MANUAL_DUNGEON:NODE_EVENT", "MANUAL_DUNGEON:ENCOUNTER", "MANUAL_DUNGEON:CHOICE_REST" }) do
+                assert(#films[key].covers == 0, key .. " sits on its own popup")
+            end
+            -- The rest film explains the port countdown and the escape button separately (no screen-sized union).
+            for _, callout in ipairs(films["MANUAL_DUNGEON:NODE_REST"].callouts) do
+                assert(string.find(callout.targetPath, "|", 1, true) == nil, callout.titleKey)
+            end
+        """)
+
     def test_card_rows_need_a_help_key_and_one_row_each(self):
         rows = self.tables["FeatureIntroCardData"]
         rows.append(dict(rows[0]))
@@ -136,19 +171,28 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             assert(#published == 0 and #cards.PendingTriggers == 0, "the start node is not a move")
             arrive("N27", "ELITE")
             assert(published[1] == "TUTORIAL:SIGNAL:MANUAL_PARTY_MOVED")
-            assert(cards.PendingTriggers[1] == "NODE_MONSTER" and #cards.PendingTriggers == 1)
+            -- The node film first, then the dungeon clock film the first move queues (2026-10-09).
+            assert(cards.PendingTriggers[1] == "NODE_MONSTER" and cards.PendingTriggers[2] == "DUNGEON_TIME"
+                and #cards.PendingTriggers == 2)
             assert(cards:PendingCardKey() == "NODE_MONSTER")
             -- Re-rendering the same node is not a move and does not queue twice.
             arrive("N27", "ELITE")
-            assert(#published == 1 and #cards.PendingTriggers == 1)
+            assert(#published == 1 and #cards.PendingTriggers == 2)
             cards.SeenCards.NODE_MONSTER = true
+            cards.SeenCards.DUNGEON_TIME = true
             cards.PendingTriggers = {}
             arrive("N36", "MONSTER")
             assert(#cards.PendingTriggers == 0, "a seen kind stays quiet")
-            for kind, card in pairs({ PORT = "NODE_REST", FARMING = "NODE_RESOURCE", ALTAR = "NODE_EVENT" }) do
+            for kind, card in pairs({ PORT = "NODE_REST", FARMING = "NODE_RESOURCE" }) do
                 cards.PendingTriggers = {}
                 arrive("N-" .. kind, kind)
                 assert(cards.PendingTriggers[1] == card and #cards.PendingTriggers == 1, kind)
+            end
+            -- An event explains its own window when it opens; arriving raises nothing for it.
+            for _, kind in ipairs({ "EVENT", "ALTAR" }) do
+                cards.PendingTriggers = {}
+                arrive("N-" .. kind, kind)
+                assert(#cards.PendingTriggers == 0, kind)
             end
             -- Another screen never shows a dungeon card.
             _UIScreenStateLogic.CurrentScreen = "PRODUCT_HOME"

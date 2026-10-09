@@ -64,10 +64,14 @@ class RivalCombatHpRegression(unittest.TestCase):
             p.GetContext=function()return context end
             p.BeginWithCompletion=function()end;p.RefreshStartButton=function()end
             p.Spawn=function()assert(kind=='RIVAL');p.PartyCount=3 end
+            local raised={}
+            _FeatureIntroCardLogic={RaiseTrigger=function(_,key)assert(p.Preparing);table.insert(raised,key)end}
             kind='MONSTER'
             p:PreparePlacement('default',{presentationKind='RIVAL',preparation=true,
                 cues={{type='SPAWN',team='MONSTER',unitId='M01'}}})
             assert(p.Preparing and not p.Active and kind=='RIVAL')
+            -- The ready board (not a half-built one) raises the first-placement film.
+            assert(#raised==1 and raised[1]=='NODE:PLACEMENT')
         """)
 
 if __name__=='__main__':

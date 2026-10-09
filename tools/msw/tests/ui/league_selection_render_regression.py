@@ -129,8 +129,9 @@ class EnergyIconCopyTests(unittest.TestCase):
             h.lua.execute(r'''
                 energy:Render()
                 assert(energy.DescText.Text=='1' and energy.GainText.Text=='100')
-                assert(energy.EnergyText.Text=='91 → 391')
-                assert(energy.CostText.Text:find('3',1,true) and energy.CostText.Text:find('1000',1,true))
+                -- Summary rows read "owned + gain" (green) and "owned - cost" (red).
+                assert(energy.EnergyText.Text:find('91',1,true) and energy.EnergyText.Text:find('<color=#2E9E4F>+ 300</color>',1,true))
+                assert(energy.CostText.Text:find('1000',1,true) and energy.CostText.Text:find('<color=#D24040>- 3</color>',1,true))
                 assert(energy.CostText.Text:find('Dimension',1,true)==nil)
                 assert(energy.CostText.Text:find('차원',1,true)==nil)
                 assert(energy.CostText.Text:find('次元',1,true)==nil)

@@ -359,14 +359,18 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`, 자동 탐험 창 ?) | 현재 화면에 보이는 `HelpOverlayData` callout 1개 이상, 전환·로딩 없음, 첫 진입 필름이 열려 있지 않음 | `OpenHelp(screen, false)`: 보이는 대상 최대 8개를 동시에 필름에서 뚫어 금색 테두리·제목·본문·화살표 표시(라벨끼리 40px, 강조 영역과 18px 간격). 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
-| `OPEN` | 필름 탭, 같은 버튼 재탭 | 없음 | 필름 숨김(`Close("TAP")`) | `CLOSED` |
-| `OPEN` | 화면 변경 또는 전환 시작 | 없음 | 필름 숨김(`Close("SCREEN")`) | `CLOSED` |
-| `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음(`HelpOverlayLogic.OpenPendingIntro`) | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 필름 닫힘 | 카드의 `helpKey` 필름을 `OpenHelp(helpKey, true)`로 표시, `FeatureIntroCardLogic.MarkOpened`. 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
-| `CARD_IDLE` | `RaiseTrigger("MANUAL_DUNGEON:NODE_*")` — 탐험 지도가 파티를 그 종류 노드에 처음 그림(`ManualNodeGuideLogic`) | 같은 카드가 미확인이고 대기열에 없음 | 도착 순서대로 대기열에 넣음. 호스트 화면(`MANUAL_DUNGEON`)이 안정되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
-| `CARD_IDLE` | 화면이 안정된 뒤 3초 동안 필름이 강조할 대상이 하나도 보이지 않음 | 없음 | 이번 세션만 확인 처리(`SkipForSession`, 서버 저장 없음). 튜토리얼이 막히지 않음 | `CARD_IDLE` |
-| `CARD_OPEN` | 필름 탭(`Close("TAP")`) | 없음 | `FinishCard(key, true)`: 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
-| `CARD_OPEN` | 화면 이탈(`Close("SCREEN")`) | 없음 | `FinishCard(key, false)`: 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
+| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`, 자동 탐험 창 ?) | 현재 화면에 보이는 `HelpOverlayData` callout 1개 이상, `FilmState=READY`(공지 팝업·그 필름의 COVER 대상이 보이지 않음), 전환·로딩 없음, 첫 진입 필름이 열려 있지 않음 | `OpenHelp(screen, false)`: 보이는 대상 최대 8개를 동시에 필름에서 뚫어 금색 테두리·제목·본문·화살표 표시(라벨끼리 40px, 강조 영역과 18px 간격, 글은 안전 영역 안). 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
+| `OPEN` | 필름 탭, 같은 버튼 재탭 | 없음 | 필름 숨김(`Close("TAP")`, 읽음) | `CLOSED` |
+| `OPEN` | ACTION 대상 버튼 누름(`HookAction`) | 필름에 보이는 ACTION 행이 있음(이때 `Dim` 대신 구멍 둘레 네 조각이 탭을 받음) | 누름은 그 버튼에 그대로 전달, 필름 숨김(`Close("ACTION")`, 읽음) | `CLOSED` |
+| `OPEN` | 화면 변경 또는 전환 시작 | 없음 | 필름 숨김(`Close("SCREEN")`, 읽지 않음) | `CLOSED` |
+| `OPEN` | 강조 대상이 모두 사라짐 또는 공지 팝업·COVER 대상이 뜸(`FilmState≠READY`, `OnUpdate`) | 없음 | 필름 숨김(`Close("GONE")`, 읽지 않음) | `CLOSED` |
+| `CARD_IDLE` | 화면이 안정되고 미확인 카드가 있음(`PendingCardKeys`: 화면 카드 먼저, 트리거 카드는 올린 순서. `HelpOverlayLogic.OpenPendingIntro`) | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 필름 닫힘, 그 카드 필름이 `READY` | 첫 `READY` 카드의 `helpKey` 필름을 `OpenHelp(helpKey, true)`로 표시, `FeatureIntroCardLogic.MarkOpened`. 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
+| `CARD_IDLE` | 소유 화면의 `RaiseTrigger("SCREEN:TRIGGER")` — 노드 첫 도착·첫 이동(`ManualNodeGuideLogic`), 도착 팝업(`CHOICE_*`), 이벤트 창, 조우 선택창, 전술행동 메뉴, 전투 배치, 경쟁 약탈 결산 | 같은 카드가 미확인이고 대기열에 없음 | 대기열 끝에 넣음. 호스트 화면이 안정되고 필름이 `READY`가 되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
+| `CARD_IDLE` | 트리거를 올린 팝업·창이 필름을 읽기 전에 닫힘(`WithdrawTrigger`) | 없음 | 확인 표시 없이 대기열에서 뺌. 다음에 그 장면이 뜨면 다시 올림 | `CARD_IDLE` |
+| `CARD_IDLE` | 카드 필름이 `COVERED`(팝업 뒤) | 없음 | 기다림. 3초 포기 시간을 쓰지 않음(팝업 자신의 카드는 먼저 열 수 있음) | `CARD_IDLE` |
+| `CARD_IDLE` | 화면이 안정된 뒤 3초 동안 필름이 강조할 대상이 하나도 보이지 않음(`MISSING`) | 없음 | 트리거 카드는 대기열에서 뺌(`WithdrawCard`, 서버 저장 없음), 화면 카드는 이번 세션만 확인 처리(`SkipForSession`, 서버 저장 없음). 튜토리얼이 막히지 않음 | `CARD_IDLE` |
+| `CARD_OPEN` | 필름 탭(`Close("TAP")`) 또는 ACTION 버튼 누름(`Close("ACTION")`) | 없음 | `FinishCard(key, true)`: 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
+| `CARD_OPEN` | 화면 이탈(`Close("SCREEN")`) 또는 대상 사라짐·팝업 가림(`Close("GONE")`) | 없음 | `FinishCard(key, false)`: 확인 표시 없이 숨김(다음에 다시 표시) | `CARD_IDLE` |
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다. 프레젠터는 정책만 해석하고 dim 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`이 소유한다 — 어둡기·입력 봉인·`SPOTLIGHT_DIM_IN` 페이드가 한 곳에 모여 있고, 프레젠터가 alpha를 직접 쓰는 경로는 없다.
 
@@ -947,6 +951,7 @@ SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot �
 | 최초 로딩 | 자산·계정 콘텐츠·UI warmup·전환 완료 및 viewport settle 완료 | FreezeSessionLayout으로 최초 기기 수치·화면별 배율·본부 버튼 배치 확정 후 reveal | 배치 고정 |
 | 최초 로딩 | 정상 reveal 전 TIMEOUT·자산 실패로 종료 | Cancel이 FreezeSessionLayout(true)로 같은 배치를 확정한 뒤 종료 | 배치 고정 |
 | 배치 고정 | 정비/상점에서 OPEN_PRODUCT_HOME 또는 홈 방문 복원 | 기존 소유권 전환만 실행; 본부 글꼴·아이콘·크기 재계산 생략 | 배치 고정 |
+| 배치 고정 | 기기 수치(화면 크기·안전 영역)가 바뀐 뒤 0.5초 이상 유지되고 화면 전환 없음 | WatchViewport → CommitViewport로 수치 재확정, 본부 블록 배율·배경 덮개 갱신, 본부 외 fixedFactor 환산, 현재 L 화면만 재배치 | 배치 고정 |
 | 배치 고정 | 새 게임 세션 시작 | OnBeginPlay에서 확정 상태 초기화; 최초 로딩에서 다시 계산 | 최초 로딩 |
 
 몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 보스(`SPAWN cue.boss`)는 몸을 기울이지 않고(회전 0) 돌진 거리를 일반 몬스터의 40%로 줄여 큰 몸집의 무게감을 유지한다(2026-10-07). 보스 스프라이트는 생성 시 첫 대원 앞 형제 순서로 옮겨 겹칠 때 대원이 앞에 보이며, 전투 시작 시 `ArrangeBoardLayers`가 순서를 복원한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.

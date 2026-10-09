@@ -71,6 +71,10 @@
 
 검증(2026-10-08): 신규 AI 회귀 9건을 포함한 관련 호스트 회귀·역할 경계 53건, 기존 일지 코덱 19개 검사를 통과했다. Maker의 분리된 런 DTO에서 순차 제거/매복/대기, 관측 등급·숨은 상태 독립성, 페르소나 이동, 실제 기습 전투 준비, 보스 인접 매복 종료, NPC·live/일괄 자동 명령, 구형 상태 코덱 왕복, 사라진 조우 정리의 8개 시나리오 PASS를 확인했다. 합성 v1 전략·관측 사본의 선택 필드 보충과 기존 회로·진행 정보·영수증 보존을 기존 코덱→네이티브 JSON→재로드로 검증했으며 운영 계정/DB는 변경하지 않았다. 최초 검증의 카탈로그 행 수 선언과 테스트 원본 빈 테이블 직접 JSON 인코딩 문제는 수정 후 재검증했다. 최종 Maker 빌드 오류 0건·경고 102건이며, 별도 변경의 `CombatVisualPresetData` manifest category 오류로 전체 게임 시작·실계정 재접속은 확인하지 못했다. 이 결과는 전체 프로젝트 배포 준비 완료 판정이 아니다. 재현 입력은 `tools/msw/fixtures/ai_trace_tactics_server.lua`, 회귀는 `tools/msw/tests/exploration/ai_trace_tactics_regression.py`다.
 
+후속 통합 검증(2026-10-09): 기존 Maker 테스트 계정에서 `Navigate(OPEN_AUTO)`와 실제 출정 버튼 핸들러로 `PARTY_HUNT` 자동탐험을 실행했다. 실제 P01의 36턴 흔적 제거 → 39턴 매복 → 50턴 라이벌 교전 기록과 130턴 정식 포트 탈출을 확인했다. 실행·판단 로그가 같은 행동을 각각 남기므로 로그 행 수를 행동 횟수로 세지 않는다. 09:21:13 `AUTO_TERMINAL_SETTLEMENT code=OK` 뒤 결과 확인 전 상태에서 정상 Stop/UserLeave 저장 → Play 재접속을 수행했다. 13개 영역 로드 성공 뒤 정산 전후 사본을 비교하여 PlayerCore·Characters·Squads·Inventory·PendingJobs·RunHistory·ActiveRun의 7개 영역 전체가 일치함을 확인했다. 골드 550·하급 광석 10·상급 광석 3, 이번 탐험 지급 영수증과 단일 탐험 기록이 유지됐고, 기존 생애 작업·장비·소대 편성·탐험 기록도 보존됐다. 재접속 후 `GetAuto`는 같은 완료 결과를 복원했으며, 결과 확인 버튼의 `AUTO_SETTLEMENT_ACK` 저장 성공과 `SLOT_RELEASED state=NONE saveOk=true`를 확인했다. 확인 뒤 재화·대원·장비·탐험 기록의 추가 변경은 없었다.
+
+이 추가 검증은 Maker의 실제 계정 저장 경로이며 운영 서버 검증은 아니다. Resources의 재접속 차이는 기존 비게시 환경의 에너지 자동 보충(90→100), 일반 영수증 FIFO 정리 2건과 버전 증가로 한정됐고 이번 탐험 영수증은 유지됐다. 중간 진행은 현행 RAM 전용 계약을 따르며, 이번 사이클은 진행 중 강제 종료를 재시험하지 않았다. 구현 코드는 추가 수정하지 않았다. 최종 build Error 0·Warning 0, 두 Play의 normal Error 0이며 기존 시작 smoke 성능 경고(5973ms·5446ms)는 남았다. 본부 복귀와 Stop 후 map01 EDIT를 확인하고 Maker를 해제했다. 원본 로그·8개 영역 사본·비교 결과는 시스템 임시 폴더 `de-ai-final-zvj0fn`에 보관했다.
+
 ## 트레져 헌터 지침 전용 트리
 
 `TREASURE_HUNTER`는 점수 공식 대신 고정 순서 트리로 판단합니다. 구현은

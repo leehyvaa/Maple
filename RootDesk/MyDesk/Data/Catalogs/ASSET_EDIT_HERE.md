@@ -352,6 +352,10 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 던전 안 이벤트 창은 로비의 하늘색 테마 대신 어두운 남회색 석판과 청동 테두리 스킨을 쓴다. 원본·RUID·9-slice 테두리는 `Assets/UI/DungeonEvent/manifest.json`이 정본이며 그룹 `D3vBO`에 등록했다. 적용은 `tools/msw/builders/patch_dungeon_event_window_ui.cjs`가 하고, 창 안의 이야기·선택지·확률 칩·판정 태그 배치는 `ManualExplorationEventPresentationSupportLogic.ApplyEventLayout`이 뷰마다 다시 맞춘다. 판정 태그의 개인/전체는 `HIGHEST`면 개인, `SUM`·`AVERAGE`면 전체다.
 
+### 노드 도착 팝업·탐험 포기 확인 창 스킨 (2026-10-09)
+
+노드 도착 팝업(`NodeFunctionChoiceRoot`, "채굴할까요?" 등)과 탐험 포기 확인 창(`AbandonConfirmRoot`)도 검은 상자 대신 이벤트 창과 같은 청동 부품을 쓴다. 같은 `Assets/UI/DungeonEvent/manifest.json`의 `panel-window`·`panel-inset`·`illust-frame`·`divider`·`button-primary`·`button-secondary`를 `tools/msw/builders/patch_dungeon_choice_window_ui.cjs`가 적용한다(`build_manual_exploration_ui.cjs` 뒤에 실행, 재실행해도 결과 같음). 새 이미지는 임포트하지 않았다. 도착 팝업 왼쪽 `Window/Stage/Illustration`은 그곳과 어울리는 기존 이벤트 일러스트를 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION` 키로 다시 쓴다: 몬스터·기습 `evt_predator_tracks`, 채광 `evt_collapsed_mine`, 유적 `evt_sealed_chest`, 휴식 `evt_forgotten_camp`. 매핑은 `ManualExplorationMapViewPolicyLogic.BuildNodeFunctionChoice`(`variant`별 소제목 키와 그림 키)이고, 키가 없거나 RUID가 비면 그림 칸(`Stage`)을 숨기고 질문만 보인다. 그림 오른쪽 금색 소제목은 `ui.manual.node_function_choice_kicker_*`(LocaleAdventureData)다.
+
 ### 생명의 샘 일러스트
 
 `EVENT.evt_life_spring.ILLUSTRATION`은 D3vBO 그룹 리소스 저장소의 sprite `8825b7d8eeac4fb6bc27239a5f1884e7`을 사용한다. 원본은 `GameCatalog/assets/events/images/evt_life_spring.png`(1536×1024, 3:2), 생성 문구는 같은 폴더 상위 prompts.json에 보관한다. 기존 행운의 샘·낡은 제단의 어두운 과슈 화풍을 참고했다. 선택·결과 단계는 같은 일러스트를 유지하며 `TEMP_DAMAGE_TAKEN` HUD는 STATUS.VULNERABLE.ICON 그림을 공유하고 status.shared.temp_damage_taken.* 문구로 실제 효과를 설명한다. 이벤트 자체의 저주 문구는 LocaleAdventureData에 유지한다.
@@ -460,6 +464,8 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 
 
 에너지 충전창 아이콘: patch_energy_purchase_blue_sky.cjs의 RateRow와 Summary는 본부의 기존 차원결정 HUD·에너지 아이콘 RUID를 재사용한다. 새 이미지 등록은 없다. Simple·AspectOnly·RaycastTarget=false로 표시하며 DescText/GainText 숫자 바인딩도 같은 UIBuilder 쓰기에서 주입한다. 리그 선택은 일반 던전의 기존 UI.DISPATCH_ROSTER_CARD.AVAILABLE/SELECTED 파츠와 공용 대원 카드 표시기를 그대로 재사용한다.
+
+시설 업그레이드 효과 아이콘(2026-10-09): `Assets/UI/FacilityUpgrade/manifest.json`의 time·discount·potential·slots·preference 5종(128×128, 하늘색 원형 배지+흰 글리프, Codex image_gen 원본은 `raw/`, 가공은 `process_assets.py`)을 D3vBO에 등록했다. `PresentationAssetData`의 `UI.FACILITY_UPGRADE.TIME`·`DISCOUNT`·`POTENTIAL`·`SLOTS`·`PREFERENCE`가 이 RUID를 가리킨다. 비용 타일은 새 이미지 없이 `UI.FACILITY_UPGRADE.MESO`(블루 소프트 icon-gold), `FACILITY_POINT`(시설 포인트 칩 아이콘), `EXPEDITION_LEVEL`(icon-expedition)과 기존 `UI.REWARD_ITEM.LOW_ORE`·`HIGH_ORE`·`RARE_RESOURCE`를 쓴다. 효과 아이콘은 40×40 Simple·비율 유지, 비용 아이콘은 slot-empty 틀(76×76) 안 56×56 Simple·PreserveSprite None(메이플 아이템 스프라이트 피벗 보존)이다. 그림을 바꿀 때는 같은 키의 RUID만 교체한다.
 
 오로라 날개 판매 보류(2026-10-06): `CASH_WING_AURORA`는 `enabled=false`로 카드·구매 확인 진입에서 제외하지만 `UI.SHOP.WING_AURORA_ANGEL`과 실제 착용 리소스는 보존한다.
 

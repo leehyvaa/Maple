@@ -589,6 +589,9 @@ class LayoutOwnershipRegression(unittest.TestCase):
             function Vector3(x,y,z) return {x=x,y=y,z=z} end
             -- Existing geometry fixtures model the mobile safe-area coordinate basis.
             Environment={IsMobilePlatform=function()return true end}
+            -- Runtime code reads the platform through _ApplicationService; follow each test's Environment.
+            _ApplicationService=setmetatable({},{__index=function(_,key)
+                return function(_,...) return Environment[key](...) end end})
             AlignmentType={Center=0}
             function near(actual,expected) assert(math.abs(actual-expected)<0.000001,
                 tostring(actual)..' ~= '..tostring(expected)) end
@@ -855,6 +858,7 @@ class LayoutOwnershipRegression(unittest.TestCase):
             viewport.ViewportKey='initial';viewport:FreezeLayout()
             viewport.Background.Parent.UITransformComponent.RectSize=Vector2(800,450)
             _UILogic.ScreenWidth=800;_UILogic.ScreenHeight=450
+            _UILogic.ScreenToLocalUIPosition=function(_,p)return Vector2(p.x,p.y)end
             local function unexpected()error('layout ran after freeze')end
             viewport.FitHome=unexpected;viewport.CoverScreen=unexpected
             viewport:RefreshLayout();viewport:OnUpdate(1)
@@ -865,11 +869,57 @@ class LayoutOwnershipRegression(unittest.TestCase):
             _SlicedButtonPresentationLogic={RestoreAll=unexpected,IsTransitionRetained=function()return false end}
             _UIScreenRegistryLogic={ResolvePresentationRootPath=function()return '' end}
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+            -- A geometry change while a screen transition runs never reaches the committed layout.
+            _UITransitionStatusLogic={IsIdle=function()return false end}
             for i=1,100 do
                 large:OnUpdate(1);large:PrepareCurrentLayout();large:PrepareHomeChrome()
                 large:CenterHomeNavigation(nil)
                 _UISafeContentLayoutLogic:Layout({screen='PRODUCT_HOME'},false)
             end
+            assert(large.ContentLayoutPasses==0)
+            assert(viewport:GetSafeSize().x==1600 and viewport.ViewportKey=='initial')
+        ''')
+
+    def test_settled_viewport_change_recommits_once_and_ignores_transients(self):
+        self.lua.execute('''
+            local viewport=_UIViewportLayoutLogic
+            viewport.Background={Parent={UITransformComponent={RectSize=Vector2(1600,900)}}}
+            viewport.HomeWindow={UITransformComponent={UIScale=Vector3(0.8,0.8,1)}}
+            viewport.LoadingRoot=nil;viewport.LoadingBackdrop=nil;viewport.LoadingArtwork=nil;viewport.StartupBlackout=nil
+            _UILogic={ScreenWidth=1600,ScreenHeight=900,ScreenToLocalUIPosition=function(_,p)return Vector2(p.x,p.y)end}
+            viewport.ViewportKey='initial';viewport:FreezeLayout()
+            local covers,header=0,nil
+            viewport.CoverScreen=function()covers=covers+1 end
+            viewport.FitLoadingChrome=function()end
+            viewport.PlaceHomeHeader=function(_,scale)header=scale end
+            local large=_UILargeScreenLayoutLogic
+            large.PrepareCurrent=function()error('home content must keep its committed layout')end
+            _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+            _UITransitionStatusLogic={IsIdle=function()return true end}
+            _UISafeContentLayoutLogic.Profiles={{screen='PRODUCT_HOME',fixedFactor=1.2},{screen='SHOP',fixedFactor=1.3}}
+            -- A one-poll blip (window drag) returns before it settles: nothing is committed.
+            local function resize(w,h)viewport.Background.Parent.UITransformComponent.RectSize=Vector2(w,h)
+                _UILogic.ScreenWidth=w;_UILogic.ScreenHeight=h end
+            resize(800,450);large:OnUpdate(0.3);resize(1600,900)
+            for i=1,10 do large:OnUpdate(0.3) end
+            assert(viewport.ViewportRevision==0 and covers==0 and viewport.ViewportKey=='initial')
+            -- A held change commits exactly once: HOME scales as a block, backgrounds re-cover,
+            -- L-screen factors follow the new safe width, HOME content is not re-laid out.
+            resize(800,450)
+            for i=1,10 do large:OnUpdate(0.3) end
+            assert(viewport.ViewportRevision==1, 'revision '..tostring(viewport.ViewportRevision))
+            assert(viewport:GetSafeSize().x==800 and viewport:GetScreenSize().y==450)
+            assert(viewport.ViewportKey~='initial' and covers==1)
+            near(viewport.HomeWindow.UITransformComponent.UIScale.x,0.4);near(header,0.4)
+            near(_UISafeContentLayoutLogic.Profiles[1].fixedFactor,1.2)
+            -- (800-48)/(1600-48) * fit(1600x900)/fit(800x450) = 752/1552 * 0.8333/0.4167
+            near(_UISafeContentLayoutLogic.Profiles[2].fixedFactor,1.3*752/1552*(1600/1920)/(800/1920))
+            -- Returning to the committed size restores the factor (no compounding drift).
+            resize(1600,900)
+            for i=1,10 do large:OnUpdate(0.3) end
+            assert(viewport.ViewportRevision==2)
+            near(viewport.HomeWindow.UITransformComponent.UIScale.x,0.8)
+            near(_UISafeContentLayoutLogic.Profiles[2].fixedFactor,1.3)
             assert(large.ContentLayoutPasses==0)
         ''')
 
