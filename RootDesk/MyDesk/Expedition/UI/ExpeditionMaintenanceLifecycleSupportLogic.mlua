@@ -637,6 +637,26 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		return true
 	end
 	@ExecSpace("ClientOnly")
+	method void FinishReleaseReturn(table context)
+		-- Leaves the released member's page for the gallery, or re-reads the roster where the release began.
+		if self:ReturnToGalleryAfterRelease(context) then return end
+		local temp = context.GetTemp()
+		local requestId = "ui-load-" .. _UtilLogic:NewGuid()
+		temp.maintenanceLoadId = requestId
+		context.GetBridge():RequestLoadCached(requestId, false)
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportAdvanceReleaseReturn(string sessionKey)
+		-- Runs the deferred post-release return once the reward overlay has closed.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		if temp.releaseReturnPending ~= true or _RewardAcquireOverlayLogic:IsOpen() then return end
+		temp.releaseReturnPending = false
+		log("DE-RELEASE RETURN_AFTER_REWARD")
+		self:FinishReleaseReturn(context)
+	end
+	@ExecSpace("ClientOnly")
 	method table ReleaseRewardEntries(table payload)
 		-- The transfer bonus as a meso card for the shared reward overlay. The exclusive gear sale arrives by mail
 		-- (2026-10-10); only when the server had to credit it directly does it get a second card here.
@@ -725,12 +745,14 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				.. " sale=" .. tostring(payload.saleGold or 0) .. " cards=" .. tostring(#entries))
 			self:SupportCancelRelease(sessionKey)
 			context.StatusText.Text = ""
-			if not self:ReturnToGalleryAfterRelease(context) then
-				local requestId = "ui-load-" .. _UtilLogic:NewGuid()
-				temp.maintenanceLoadId = requestId
-				context.GetBridge():RequestLoadCached(requestId, false)
+			-- The reward plays over the released member's page first. The gallery route and its roster read (one
+			-- large decode plus the card and avatar fill) wait until the overlay closes; started together they
+			-- landed mid-animation and the cards stuttered (2026-10-10).
+			if #entries > 0 and _RewardAcquireOverlayLogic:Show(entries, "MARKET_RELEASE") then
+				temp.releaseReturnPending = true
+			else
+				self:FinishReleaseReturn(context)
 			end
-			if #entries > 0 then _RewardAcquireOverlayLogic:Show(entries, "MARKET_RELEASE") end
 		else
 			context.SetSnapshot(payload)
 			context.RefreshDynamicSelections()

@@ -16,7 +16,8 @@ class ProgressPresentationRegression(unittest.TestCase):
         for name in ('CharacterGrowthPresentationLogic', 'FacilityProgressPresentationLogic'):
             self.h.load_class(name, None)
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
-                          {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext'})
+                          {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext',
+                           'SupportAdvanceReleaseReturn', 'FinishReleaseReturn'})
         self.h.load_class('ExpeditionMaintenanceInteractionSupportLogic', {'SupportSwapToFinal', 'SupportRestoreFromFinal'})
         self.h.load_class('ClinicSlotPolicyLogic')
         self.h.load_class('CharacterLifecycleCatalogLogic', {'GetLifecycleRule'})
@@ -144,7 +145,9 @@ class ProgressPresentationRegression(unittest.TestCase):
         self.h.lua.execute('''
             local shown={}
             _RewardIconStripPresenterLogic={FormatAmount=function(_,n) return 'x'..tostring(n) end}
-            _RewardAcquireOverlayLogic={Show=function(_,entries,source) table.insert(shown,{entries=entries,source=source}) end}
+            local overlayOpen=false
+            _RewardAcquireOverlayLogic={Show=function(_,entries,source) table.insert(shown,{entries=entries,source=source}); overlayOpen=true; return true end,
+                IsOpen=function() return overlayOpen end}
             local loads=0;v.Bridge.RequestLoadCached=function() loads=loads+1 end
             _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
             v.ReleaseConfirm.Enable=true;v.PendingCharacterAction='RELEASE';v.PendingReleaseVersion=7
@@ -152,7 +155,12 @@ class ProgressPresentationRegression(unittest.TestCase):
             assert(not v.ReleaseConfirm.Enable and v.PendingCharacterAction=='' and v.PendingReleaseVersion==0)
             assert(#shown==1 and shown[1].source=='MARKET_RELEASE' and #shown[1].entries==2)
             assert(shown[1].entries[1].itemId=='gold' and shown[1].entries[1].amount==2500)
-            assert(shown[1].entries[2].amount==300 and loads==1)
+            -- The roster read waits for the overlay: a large decode mid-animation made the cards stutter.
+            assert(shown[1].entries[2].amount==300 and loads==0 and v._T.releaseReturnPending==true)
+            r:SupportAdvanceReleaseReturn('default'); assert(loads==0, 'nothing reloads while the overlay plays')
+            overlayOpen=false
+            r:SupportAdvanceReleaseReturn('default'); assert(loads==1 and v._T.releaseReturnPending==false)
+            r:SupportAdvanceReleaseReturn('default'); assert(loads==1, 'the deferred return runs once')
             r:SupportConfirmRelease('default')
             assert(requests==0 and #shown==1 and v._T.releaseReceipt==nil)
         ''')
