@@ -375,6 +375,10 @@ script RewardSummaryUILogic extends Logic
 		self.EmptyText.Entity.Enable = #rows == 0
 		self:HideTooltip()
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
+		-- The first rival result explains the plunder rule and how to keep the loot (2026-10-09).
+		if plunder and not _LiveAutoExplorationHandoffLogic:HasLiveJob() then
+			_FeatureIntroCardLogic:RaiseTrigger("REWARD_SUMMARY:PLUNDER")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -796,6 +800,7 @@ script RewardSummaryUILogic extends Logic
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
 		self:HideTooltip()
+		_FeatureIntroCardLogic:WithdrawTrigger("REWARD_SUMMARY:PLUNDER")
 		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then

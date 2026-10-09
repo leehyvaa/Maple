@@ -33,6 +33,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			c.SetEncounterSceneKey("")
 			c.SetEncounterSceneReady(false)
 			c.SetEncounterChoiceButtonsVisible(false, false)
+			-- Resolved before its film was read: the choices are explained at the next encounter instead.
+			_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:ENCOUNTER")
 			return
 		end
 		if dto.encounter ~= nil and dto.encounter.memberAppearances ~= nil and #dto.encounter.memberAppearances > 0 then
@@ -54,6 +56,11 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		c.SetNodeButtonsEnabled(false)
 		log("DE-MANUAL ENCOUNTER_PRESENTED other=" .. tostring(dto.encounter.otherPartyId)
 			.. " source=" .. tostring(dto.encounter.otherSourceKind) .. " mode=" .. mode)
+		-- The first squad encounter explains each choice once the approach scene has settled (2026-10-09); an
+		-- automatic run or replay is only watched, so it teaches nothing.
+		if not _LiveAutoExplorationHandoffLogic:HasLiveJob() and c.GetAutoReplayActive() ~= true then
+			_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:ENCOUNTER")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

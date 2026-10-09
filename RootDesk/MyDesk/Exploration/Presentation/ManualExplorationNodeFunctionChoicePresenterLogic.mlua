@@ -14,6 +14,7 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		if dto.visible ~= true then
 			facadeView.GetNodeFunctionChoiceRoot().Enable = false
 			facadeView.SetNodeFunctionChoiceOpen( false)
+			self:WithdrawChoiceTutorials()
 			return
 		end
 		-- A squad encounter or pending activity presentation outranks the choice popup.
@@ -22,6 +23,7 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 				or playerParty.pendingActivity ~= nil and playerParty.pendingActivity.kind ~= "NONE") then
 			facadeView.GetNodeFunctionChoiceRoot().Enable = false
 			facadeView.SetNodeFunctionChoiceOpen( false)
+			self:WithdrawChoiceTutorials()
 			return
 		end
 		-- Title visibility is owned by Policy DTO (titleVisible); UI default may also be off.
@@ -32,17 +34,21 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			end
 		end
 		facadeView.GetNodeFunctionChoiceBody().Text = dto.body
+		self:ApplyLook(facadeView.GetNodeFunctionChoiceRoot(), dto)
 		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text(dto.singleConfirm == true and "ui.manual.node_function_choice_confirm"
 				or "ui.manual.node_function_choice_yes")
 		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
 		facadeView.GetNodeFunctionChoiceNoButton().Entity.Enable = dto.singleConfirm ~= true
-		-- The unmodified NO position supplies the responsive horizontal spacing for normal choices.
+		-- The unmodified NO position supplies the responsive horizontal spacing for normal choices; the pair
+		-- mirrors around the question's column (the window center before the 2026-10-09 picture layout).
 		local yesRect = facadeView.GetNodeFunctionChoiceYesButton().Entity.UITransformComponent
 		local noRect = facadeView.GetNodeFunctionChoiceNoButton().Entity.UITransformComponent
 		if yesRect ~= nil and noRect ~= nil then
-			yesRect.anchoredPosition = Vector2(dto.singleConfirm == true and 0 or -noRect.anchoredPosition.x,
+			local bodyRect = facadeView.GetNodeFunctionChoiceBody().Entity.UITransformComponent
+			local centerX = bodyRect ~= nil and bodyRect.anchoredPosition.x or 0
+			yesRect.anchoredPosition = Vector2(dto.singleConfirm == true and centerX or 2 * centerX - noRect.anchoredPosition.x,
 				yesRect.anchoredPosition.y)
 		end
 		facadeView.GetNodeFunctionChoiceRoot().Enable = true
@@ -54,7 +60,50 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		log("DE-MANUAL NODE_FUNCTION_CHOICE_PRESENTED party="
 			.. tostring(playerParty ~= nil and playerParty.partyId or "")
 			.. " node=" .. tostring(playerParty ~= nil and playerParty.nodeId or "")
-			.. " kind=" .. tostring(dto.kind))
+			.. " kind=" .. tostring(dto.kind) .. " variant=" .. tostring(dto.variant))
+		-- The first sight of each find explains this popup before the map behind it (2026-10-09).
+		local trigger = self:ChoiceTutorialTrigger(dto, facadeView.GetAutoReplayActive() == true)
+		if trigger ~= "" then _FeatureIntroCardLogic:RaiseTrigger(trigger) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLook(Entity root, table dto)
+		-- Writes the gold kicker and the small scene of the find; an older layout without them still renders.
+		local window = isvalid(root) and root:GetChildByName("Window") or nil
+		if not isvalid(window) then return end
+		local kicker = window:GetChildByName("Kicker")
+		if isvalid(kicker) and kicker.TextGUIRendererComponent ~= nil then
+			kicker.TextGUIRendererComponent.Text = dto.kicker or ""
+			kicker.Enable = (dto.kicker or "") ~= ""
+		end
+		local stage = window:GetChildByName("Stage")
+		if not isvalid(stage) then return end
+		local art = stage:GetChildByName("Illustration")
+		local entry = (dto.illustrationKey or "") ~= "" and _PresentationAssetCatalogLogic:Get(dto.illustrationKey) or nil
+		local ruid = entry ~= nil and (entry.ruid or "") or ""
+		if isvalid(art) and art.SpriteGUIRendererComponent ~= nil and ruid ~= "" then
+			art.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		end
+		stage.Enable = ruid ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ChoiceTutorialTrigger(table dto, boolean autoReplayActive)
+		-- The first-sight card of this popup ("" when none applies). A forced hunt has nothing to choose, and an
+		-- automatic run or replay is only watched, so neither teaches the choice.
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() or autoReplayActive then return "" end
+		if dto.variant == "FARMING" then return "MANUAL_DUNGEON:CHOICE_FARMING" end
+		if dto.variant == "REST" then return "MANUAL_DUNGEON:CHOICE_REST" end
+		if dto.variant == "MONSTER" then return "MANUAL_DUNGEON:CHOICE_MONSTER" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WithdrawChoiceTutorials()
+		-- A popup that closed before its film was read is explained the next time it appears.
+		for _, trigger in ipairs({ "MANUAL_DUNGEON:CHOICE_FARMING", "MANUAL_DUNGEON:CHOICE_REST", "MANUAL_DUNGEON:CHOICE_MONSTER" }) do
+			_FeatureIntroCardLogic:WithdrawTrigger(trigger)
+		end
 	end
 
 end

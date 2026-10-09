@@ -726,10 +726,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 				end
 			end
 		end
+		-- Rival counts no longer show on the map (2026-10-09: "경쟁 소대 · 다른 유저 0 + 생성 0" read like a debug
+		-- line); the corner only names an active weekly mutation. The counts still return for the render log.
 		if isvalid(summaryText) then
-			summaryText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.053") .. tostring(counts.userCount)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.054") .. tostring(counts.generatedCount)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.055") .. tostring(rivalDTOs.mutationName)
+			local mutation = rivalDTOs.hasMutation == true
+			summaryText.Entity.Enable = mutation
+			summaryText.Text = mutation and (string.gsub(_PresentationCopyCatalogLogic:Text("ui.manual.055"), "^%s+", "")
+				.. tostring(rivalDTOs.mutationName)) or ""
 		end
 		return counts
 	end

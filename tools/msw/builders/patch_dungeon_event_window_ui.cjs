@@ -100,4 +100,4 @@ function patchDungeonEventWindowUi() {
       EventChance2: `${W}/PassButton/Chance`, EventChance2Text: `${W}/PassButton/Chance/Text` } } });
 }
 if (require.main === module) patchDungeonEventWindowUi();
-module.exports = { patchDungeonEventWindowUi, EVENT_WINDOW_POS };
+module.exports = { patchDungeonEventWindowUi, EVENT_WINDOW_POS, loadManifest, hex };

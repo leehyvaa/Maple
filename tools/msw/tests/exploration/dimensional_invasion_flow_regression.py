@@ -108,6 +108,24 @@ class InvasionWithdrawalRegression(unittest.TestCase):
             assert(enc.state=='ENGAGED' and not r.environment.centralGateOpen)
         ''')
 
+    def test_terminal_replay_retry_keeps_invasion_withdrawal_neutral(self):
+        self.lua.execute('''
+            local p=r.parties.P01
+            local joined=shared:TryJoinFromLegacy(r,p,'MAIN',{confirmPreparation=true})
+            local enc=shared:GetEncounter(r,joined.bossInstanceId)
+            assert(shared:WithdrawMainBossForInvasion(r).ok)
+            r.environment.invasionActive=true
+            p.sharedBossReplayReady=true
+            p.sharedBossReplayInstanceId=enc.bossInstanceId
+            p.sharedBossReplayCombatId=enc.combatSerial
+            p.sharedBossReplayCursor=#enc.runtime.cues
+            local replay=shared:TakeReplayChunk(r,p)
+            assert(replay.terminal and #replay.cues==1)
+            assert(replay.cues[1].winner=='CANCELLED' and replay.cues[1].reason=='INVASION',
+                'a replay retry turned main boss withdrawal into defeat')
+            assert(enc.settlementReceipt==nil and not r.environment.bossDefeated)
+        ''')
+
     def test_preparation_is_cancelled_but_completed_legacy_rewards_are_untouched(self):
         self.lua.execute('''
             local p=r.parties.P01

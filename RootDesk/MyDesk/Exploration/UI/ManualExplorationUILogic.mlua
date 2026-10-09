@@ -1252,6 +1252,12 @@ script ManualExplorationUILogic extends Logic
 				ent.Enable = self.TacticalMenuOpen
 			end
 		end
+		-- The first time the menu opens, a film explains its three actions (2026-10-09).
+		if self.TacticalMenuOpen then
+			if not _LiveAutoExplorationHandoffLogic:HasLiveJob() then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:TACTICAL") end
+		else
+			_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:TACTICAL")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1263,6 +1269,7 @@ script ManualExplorationUILogic extends Logic
 				ent.Enable = false
 			end
 		end
+		_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:TACTICAL")
 	end
 
 	@ExecSpace("ClientOnly")

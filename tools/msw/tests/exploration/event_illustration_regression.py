@@ -38,6 +38,10 @@ _ManualExplorationActivityPresenterLogic={
  BuildEventResultView=function() return {story='R',checkTag='',choice1ChanceBp=-1,choice2ChanceBp=-1} end, ApplyEventView=noop}
 -- Landscape rendering has dedicated entry regression coverage; this fixture owns event artwork/copy.
 _ManualExplorationMapPresenterLogic={ApplyActivityLandscape=noop}
+intro={}; liveJob=false; replay=false
+_FeatureIntroCardLogic={RaiseTrigger=function(_,key) table.insert(intro,'+'..key) end,
+ WithdrawTrigger=function(_,key) table.insert(intro,'-'..key) end}
+_LiveAutoExplorationHandoffLogic={HasLiveJob=function() return liveJob end}
 local p=_ManualExplorationEventPresentationSupportLogic
 p.EventIllustration={Entity={Enable=false}}
 p.EventStageBackplate={Parent={GetChildByName=function() return {} end}}
@@ -45,6 +49,7 @@ p.EventStageFrame={} p.EventInfoHeader={} p.EventKicker={}
 p.EventCheckTag={} p.EventCheckTagText={} p.EventChance1={} p.EventChance1Text={}
 p.EventChance2={} p.EventChance2Text={}
 local c={ClearPresentationTimers=noop,SetIsShowingEventResult=noop,
+ GetAutoReplayActive=function() return replay end,
  GetRun=function() return nil end,GetSelectedDungeonId=function() return 'DUN_LOW_FOREST' end,
  SetPendingEventRewardSummary=noop,SetActiveActivity=noop,GetMapWindow=function() return {} end,
  ActivityRoot={},EventRoot={},EventEffectEntity={},EventLog={Entity={UITransformComponent={}}},EventTitle={},
@@ -61,7 +66,10 @@ for _,id in ipairs(eventIds) do
  assert(c.EventContinueButton.Entity.UITransformComponent.anchoredPosition.y==158)
  assert(c.EventContinueButton.Entity.UITransformComponent.RectSize.x==376)
  assert(p.EventStageFrame.Enable and p.EventKicker.Text=='ui.manual.event.kicker')
+ -- The open choice window raises the first-event film; its result withdraws it unread.
+ assert(intro[#intro]=='+MANUAL_DUNGEON:NODE_EVENT')
  p:SupportShowEventResultPresentation('default',{eventId=id},nil)
+ assert(intro[#intro]=='-MANUAL_DUNGEON:NODE_EVENT')
  assert(p.EventIllustration.Entity.Enable and p.EventIllustration.ImageRUID.DataId==expected)
  assert(c.EventEffectEntity.Enable==false and not c.EventPassButton.Entity.Enable)
  assert(not p.EventCheckTag.Enable and not p.EventChance1.Enable and c.EventLog.Text=='R')
@@ -69,7 +77,13 @@ for _,id in ipairs(eventIds) do
  assert(c.EventContinueButton.Entity.UITransformComponent.RectSize.x==508)
  assert(p.EventKicker.Text=='ui.manual.event.kicker.result')
 end
+-- A replay or a live automatic job is only watched; the hidden altar is not an event choice.
+local raised=#intro
+replay=true; p:SupportStartEventPresentation('default',{eventId=eventIds[1]})
+replay=false; liveJob=true; p:SupportStartEventPresentation('default',{eventId=eventIds[1]})
+liveJob=false
 p:SupportStartEventPresentation('default',{eventId='evt_altar',isAltar=true})
+assert(#intro==raised)
 assert(not p.EventIllustration.Entity.Enable)
 assert(not p.EventStageFrame.Enable and not p.EventCheckTag.Enable and not p.EventChance1.Enable and not p.EventInfoHeader.Enable)
 p:SupportStartEventPresentation('default',{eventId='missing'})

@@ -103,3 +103,36 @@ assert(invasion:Advance(restored).ok and restored.environment.erosionRevision==b
 assert(restored.environment.portOpenTick==pending.environment.portOpenTick,'REST_PORT_CLOCK_PRESERVED')
 assert(restored.environment.dimensionalBoss.defeated,'DEAD_BOSS_PRESERVED')
 log('[VRF] DE-INVASION FLOW_RUNTIME_PASS oldClock=140 spread=1 restPortsPreserved=true chance=0')
+
+-- Real native preview/join/combat initialization before withdrawal, using detached combatants.
+local live,liveParty=makeRun()
+assert(shared:TryJoinFromLegacy(live,liveParty,'MAIN',{}).code=='BOSS_PREPARATION_REQUIRED','NATIVE_MAIN_PREPARATION')
+local preview=shared:BuildPreparationReplay(live,liveParty,liveParty.snapshots)
+assert(preview.ok and preview.replay.preparation and #preview.replay.cues>=4,'NATIVE_PREVIEW_ROSTER')
+assert(not liveParty.bossEngaged,'PREVIEW_MUST_NOT_JOIN_AUTHORITY')
+local confirmed=shared:TryJoinFromLegacy(live,liveParty,'MAIN',{confirmPreparation=true})
+assert(confirmed.ok and confirmed.joined,'NATIVE_MAIN_JOIN')
+liveParty.pendingSharedBoss=nil
+local liveEncounter=shared:GetEncounter(live,confirmed.bossInstanceId)
+assert(liveEncounter.runtime~=nil and #liveEncounter.runtime.units>=4,'NATIVE_COMBAT_CONSTRUCTION')
+shared:AdvanceActiveCombats(live,5)
+assert((liveEncounter.runtime.currentTick or 0)>=5,'NATIVE_COMBAT_ADVANCE')
+liveParty.sharedBossReplayInstanceId=liveEncounter.bossInstanceId
+liveParty.sharedBossReplayCombatId=liveEncounter.combatSerial
+liveParty.sharedBossReplayReady=true
+liveParty.sharedBossReplayCursor=0
+live.elapsedTicks=1
+assert(invasion:Advance(live).ok and liveEncounter.state=='EXPIRED','NATIVE_COMBAT_WITHDRAWAL')
+local chunk=shared:TakeReplayChunk(live,liveParty)
+assert(chunk~=nil and chunk.terminal==true,'NATIVE_TERMINAL_REPLAY')
+local neutral=false
+for _,cue in ipairs(chunk.cues or {}) do
+    if cue.type=='END' then neutral=cue.winner=='CANCELLED' and cue.reason=='INVASION' end
+end
+assert(neutral and not liveParty.bossEngaged and liveEncounter.settlementReceipt==nil,'NATIVE_NEUTRAL_REPLAY')
+liveParty.sharedBossReplayInstanceId=liveEncounter.bossInstanceId
+liveParty.sharedBossReplayCursor=#liveEncounter.runtime.cues
+local retried=shared:TakeReplayChunk(live,liveParty)
+assert(retried.terminal and #retried.cues==1 and retried.cues[1].winner=='CANCELLED'
+    and retried.cues[1].reason=='INVASION','NATIVE_TERMINAL_RETRY_NEUTRAL')
+log('[VRF] DE-INVASION NATIVE_COMBAT_PASS preview=true joined=true advancedTick='..tostring(liveEncounter.runtime.currentTick)..' terminal=true neutralEnd=true neutralRetry=true noKillReward=true')

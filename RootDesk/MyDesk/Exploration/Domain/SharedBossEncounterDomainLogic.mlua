@@ -1107,8 +1107,14 @@ script SharedBossEncounterDomainLogic extends Logic
 		if terminal then
 			local hasEnd = false
 			for _,cue in ipairs(cues) do if cue.type == "END" then hasEnd = true end end
-			if not hasEnd then table.insert(cues,{type="END",tick=encounter.runtime.currentTick or 0,
-				winner=encounter.hp <= 0 and "PARTY" or "MONSTER",sequence=sourceCount+1}) end
+			if not hasEnd then
+				-- A retried terminal read must preserve withdrawal, including after the original END cursor.
+				local withdrawn = encounter.bossKind == "MAIN" and encounter.state == "EXPIRED"
+					and encounter.runtime.winner == "CANCELLED"
+				table.insert(cues,{type="END",tick=encounter.runtime.currentTick or 0,
+					winner=withdrawn and "CANCELLED" or (encounter.hp <= 0 and "PARTY" or "MONSTER"),
+					reason=withdrawn and "INVASION" or nil,sequence=sourceCount+1})
+			end
 			party.sharedBossReplayInstanceId = nil
 		end
 		party.sharedBossReplayCursor = deliveredCursor

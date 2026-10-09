@@ -47,6 +47,9 @@ class FeedbackRegression(unittest.TestCase):
             } end}
             _SkillLoadoutViewStateLogic={IsOpen=function() return false end}; _ExpeditionPresentationUILogic={}
             _PlacementCombatDragLogic={Reset=function() end}
+            intro={}
+            _FeatureIntroCardLogic={RaiseTrigger=function(_,key) table.insert(intro,'+'..key) end,
+                WithdrawTrigger=function(_,key) table.insert(intro,'-'..key) end}
             p:Install("default", {
                 GetGuardianPlacementCell=function() return 19 end,
                 GetScoutPlacementCell=function() return 27 end,
@@ -89,6 +92,8 @@ class FeedbackRegression(unittest.TestCase):
             assert(b.Enable and b.ButtonComponent.Enable)
             p:StartPreparedBattle(); p:StartPreparedBattle()
             assert(requests==1 and b.Enable and not b.ButtonComponent.Enable and b.TextGUIRendererComponent.Text=='시작 중...')
+            -- The started battle withdraws the placement film once; the rejected repeat never reaches it.
+            assert(#intro==1 and intro[1]=='-NODE:PLACEMENT')
             p.StartPending=false; p:RefreshStartButton(); assert(b.ButtonComponent.Enable)
             p.Preparing=false; p:RefreshStartButton(); assert(not b.Enable)
         ''')
