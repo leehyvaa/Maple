@@ -147,6 +147,9 @@ script UIInteractionFeedbackLogic extends Logic
 	method boolean IsBackgroundOperation(string operation)
 		-- Reads, persistence and warm-ups fail quietly; only a player's own action gets error feedback.
 		if operation == "SupportInquiryLIST" or operation == "SupportInquiryREAD" then return true end
+		-- The release quote is a read: its refusal reason is written into the quote popup, so the release
+		-- button no longer shakes the whole screen (2026-10-09).
+		if operation == "MarketReleaseQuote" then return true end
 		for _, prefix in ipairs({ "Get", "Load", "Query", "List", "Read", "Preview", "Calculate", "Notification",
 			"CharacterMetaSnapshot", "CharacterAppearance", "ScreenData", "Summary", "Persist", "StartupSmoke",
 			"Publish", "Acknowledge", "SetAudioSettings", "SetDisplaySettings", "Placement" }) do

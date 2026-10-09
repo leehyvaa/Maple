@@ -383,6 +383,9 @@ script CharacterDataComponent extends Component
 			current = capacity.current or 0, capacity = capacity.capacity or 0 }
 		end
 		local character = _CharacterDomainLogic:SanitizeTransferCharacter(marketCharacter)
+		if character == nil then
+			return { ok = false, code = "MARKET_CHARACTER_INVALID", mutated = false }
+		end
 		local compact, replacedCharacters = string.gsub(listingId, "[^%w]", "")
 		-- The 18-character suffix is a persisted MARKET_ identifier compatibility contract.
 		local marketCharacterIdSuffixLength = 18
@@ -391,10 +394,16 @@ script CharacterDataComponent extends Component
 		end
 		character.originCharacterId = marketCharacter.characterId or ""
 		character.characterId = "MARKET_" .. compact
-		data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
-		data.marketAcquisitionReceipts[clientActionId] = { listingId = listingId, characterId = character.characterId }
 		character.marketAssetId = listingId
 		character.equipmentVersion = 0
+		if not self:ValidateCharacter(character) then
+			-- Refuse before touching the roster: an invalid member would fail the Characters save codec and
+			-- block every later save of this unit. The right stays pending in the market (2026-10-10).
+			log_error("DE-MARKET ACQUISITION_CHARACTER_INVALID listing=" .. tostring(listingId))
+			return { ok = false, code = "MARKET_CHARACTER_INVALID", mutated = false }
+		end
+		data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+		data.marketAcquisitionReceipts[clientActionId] = { listingId = listingId, characterId = character.characterId }
 		table.insert(data.characters, character)
 		data.dataVersion += 1
 		data.lastActionId = clientActionId

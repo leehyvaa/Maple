@@ -93,16 +93,159 @@ class MarketStoredStateRegression(unittest.TestCase):
             end
         ''')
 
-    def test_host_memory_read_uses_same_raw_boundary_without_repair(self):
+    def test_maker_play_reads_the_same_global_aggregate_without_repair(self):
+        # 2026-10-10: Maker test plays no longer keep the market in server memory; a restart must not
+        # drop a released listing or an escrowed bid while the bidder's gold stays spent.
         self.lua.execute('''
             Environment.IsPublishedPlay = function() return false end
-            storage.MakerState = market:CreateState()
-            storage.MakerState.schemaVersion = 2
-            storage.MakerRevision = 27
-            local before = _HttpService:JSONEncode(storage.MakerState)
+            local state = market:CreateState()
+            state.schemaVersion = 2
+            globalRaw = _HttpService:JSONEncode(state)
+            local before = globalRaw
             local loaded = storage:LoadState(market:CreateState())
-            assert(not loaded.ok and loaded.code == 'MARKET_STORAGE_INVALID' and not loaded.durable)
-            assert(_HttpService:JSONEncode(storage.MakerState) == before and storage.MakerRevision == 27)
+            assert(not loaded.ok and loaded.code == 'MARKET_STORAGE_INVALID' and loaded.durable)
+            assert(globalRaw == before and globalUpdates == 0)
+            globalRaw = _HttpService:JSONEncode(market:CreateState())
+            local fresh = storage:LoadState(market:CreateState())
+            assert(fresh.ok and fresh.durable and fresh.token == globalRaw, 'the CAS token is the stored payload')
+            assert(storage.MakerState == nil and storage.MakerRetiredRecords == nil, 'no process-memory copy remains')
+        ''')
+
+    def test_maker_play_keeps_a_bid_across_a_server_restart(self):
+        self.fixture.seed_bid_listing(deadline=5000)
+        self.lua.execute('''
+            Environment.IsPublishedPlay = function() return false end
+            local fingerprint = _HttpService:JSONEncode({'bidder', 'listing:deadline', 10})
+            local placed = app:ExecuteMarketCommand('BID', {listingId='listing:deadline', bidderProfileCode='bidder',
+                bidderExpeditionName='Bidder', amount=10, expectedDebit=10, operationId='bid-op-restart',
+                fingerprint=fingerprint, expectedMarketVersion=1})
+            assert(placed.ok and placed.durable, placed.code)
+            -- A Maker restart re-creates every @Logic; only the stored payload carries the bid across it.
+            local storedAfterBid = globalRaw
+            local view = app:ExecuteMarketCommand('REFRESH', {profileCode='bidder'})
+            assert(view.ok, view.code)
+            local seen = false
+            for _, row in ipairs(view.market.listings) do
+                if row.listingId == 'listing:deadline' then seen = row.myHighestBid == true and row.currentBid == 10 end
+            end
+            assert(seen and globalState().listings['listing:deadline'].currentBidderProfileCode == 'bidder',
+                'the stored aggregate still names the bidder as the top bidder')
+            assert(#storedAfterBid > 0)
+        ''')
+
+    def test_seller_can_bid_to_win_back_its_released_member(self):
+        # 2026-10-10: releasing hands the member to the server market; the releaser may win it back by bidding.
+        self.lua.execute('''
+            _SystemTextCatalogLogic = {Get=function(_, key) return key end, Format=function(_, key) return key end}
+            DateTime.UtcNow.Elapsed = 2000
+            local state = market:CreateState()
+            setGlobalState(state)
+            seedRelease('listing:own', 'owner-profile', 'LISTED')
+            local fingerprint = _HttpService:JSONEncode({'owner-profile', 'listing:own', 100})
+            local placed = app:ExecuteMarketCommand('BID', {listingId='listing:own', bidderProfileCode='owner-profile',
+                bidderExpeditionName='Seller', amount=100, expectedDebit=100, operationId='bid-own-listing',
+                fingerprint=fingerprint, expectedMarketVersion=globalState().version})
+            assert(placed.ok, placed.code)
+            local stored = globalState().listings['listing:own']
+            assert(stored.currentBidderProfileCode == 'owner-profile' and stored.currentBid == 100)
+            local view = app:ExecuteMarketCommand('REFRESH', {profileCode='owner-profile'})
+            local row = nil
+            for _, listing in ipairs(view.market.listings) do if listing.listingId == 'listing:own' then row = listing end end
+            assert(row ~= nil and row.isOwnListing and row.myHighestBid, 'the own listing shows as the top bid')
+            -- When the auction closes the releaser is the winner and gets the member back as an acquisition.
+            DateTime.UtcNow.Elapsed = stored.auctionEndsAtUtcMs + 1
+            local closed = app:ExecuteMarketCommand('REFRESH', {profileCode='owner-profile'})
+            assert(closed.ok, closed.code)
+            local won = closed.entitlements.acquisitions[1]
+            assert(won ~= nil and won.listingId == 'listing:own' and won.character.characterId == 'C1',
+                'the releaser wins its member back')
+        ''')
+
+    def test_own_top_bids_stay_visible_past_the_public_row_cap(self):
+        # The "내 입찰 목록" tab must never lose a listing you lead because the public view is capped.
+        self.lua.execute('''
+            marketRules.PUBLIC_LISTING_MAX_ROWS = 1
+            local state = market:CreateState()
+            for _, row in ipairs({{'listing:soon', 3000, '', 0}, {'listing:late', 9000, 'bidder', 40}}) do
+                state.listings[row[1]] = {schemaVersion=1, listingId=row[1], assetId=row[1], sourceType='NPC',
+                    state=row[4] > 0 and 'BIDDING' or 'LISTED', character={characterId=row[1]}, sellerProfileCode='',
+                    sellerExpeditionName='', createdAtUtcMs=1000, acceptUntilUtcMs=row[2], auctionEndsAtUtcMs=row[2],
+                    startPrice=10, currentBid=row[4], currentBidderProfileCode=row[3],
+                    currentBidderExpeditionName='', version=1, appliedOps={schemaVersion=1}}
+                table.insert(state.listingOrder, row[1])
+            end
+            setGlobalState(state)
+            local other = app:ExecuteMarketCommand('REFRESH', {profileCode='someone-else'})
+            assert(other.ok and #other.market.listings == 1 and other.market.listings[1].listingId == 'listing:soon')
+            local mine = app:ExecuteMarketCommand('REFRESH', {profileCode='bidder'})
+            assert(mine.ok and #mine.market.listings == 2, 'the capped view still carries the top bid of the bidder')
+            assert(mine.market.listings[2].listingId == 'listing:late' and mine.market.listings[2].myHighestBid)
+        ''')
+
+    def _install_initializer(self):
+        self.lua.execute('''
+            tickets, sets, setCode = {}, 0, 0
+            _DataStorageService.GetSortableDataStorage = function(_, name)
+                assert(name == 'DE_MARKET_INIT_V1')
+                return {IncreaseAndWait=function(_, key, n) tickets[key] = (tickets[key] or 0) + n; return 0, tickets[key] end,
+                    SetAndWait=function(_, key, n) tickets[key] = n; return 0 end}
+            end
+            globalStorage.SetAndWait = function(_, key, value)
+                assert(key == storage.StateKey)
+                sets = sets + 1
+                if setCode ~= 0 then return setCode end
+                assert(globalRaw == nil, 'an elected create never overwrites a stored market')
+                globalRaw = value
+                return 0
+            end
+        ''')
+
+    def test_missing_market_is_created_once_by_the_elected_server(self):
+        # Native UpdateAndWait cannot create a missing key (Maker 1000002, 2026-10-10).
+        self._install_initializer()
+        self.lua.execute('''
+            globalRaw = nil
+            local loaded = storage:LoadState(market:CreateState())
+            assert(loaded.ok and loaded.durable and sets == 1 and globalUpdates == 0, loaded.code)
+            assert(loaded.token == globalRaw and tickets[storage.StorageName .. ':' .. storage.StateKey] == 1)
+            local again = storage:LoadState(market:CreateState())
+            assert(again.ok and sets == 1, 'a stored market is read, never re-created')
+            -- Another server that lost the election only re-reads; with nothing stored yet it retries later.
+            globalRaw = nil
+            local waiting = storage:LoadState(market:CreateState())
+            assert(not waiting.ok and waiting.retryable and sets == 1, waiting.code)
+        ''')
+
+    def test_elected_server_never_writes_over_a_market_that_predates_the_election(self):
+        # Builds before 2026-09-08 created the key with a plain Set; a first read that misses it must not let
+        # the elected server replace it.
+        self._install_initializer()
+        self.lua.execute('''
+            local legacy = market:CreateState(); legacy.version = 41
+            local reads = 0
+            local read = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function(self, key)
+                if key == storage.StateKey then
+                    reads = reads + 1
+                    if reads == 1 then return 1000002, nil end
+                    return 0, _HttpService:JSONEncode(legacy)
+                end
+                return read(self, key)
+            end
+            local loaded = storage:LoadState(market:CreateState())
+            assert(loaded.ok and loaded.state.version == 41 and sets == 0, 'the stored market wins')
+        ''')
+
+    def test_quota_rejected_create_releases_the_election(self):
+        self._install_initializer()
+        self.lua.execute('''
+            globalRaw, setCode = nil, 1000005
+            local first = storage:LoadState(market:CreateState())
+            assert(not first.ok and first.code == 'MARKET_STORAGE_INIT_1000005' and globalRaw == nil)
+            assert(tickets[storage.StorageName .. ':' .. storage.StateKey] == 0, 'proven absence releases the ticket')
+            setCode = 0
+            local retried = storage:LoadState(market:CreateState())
+            assert(retried.ok and globalRaw ~= nil and sets == 2, retried.code)
         ''')
 
     def test_future_listing_record_cannot_be_settled_as_current_schema(self):

@@ -112,10 +112,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 			["MemberChrome/Header/Tab0"] = function() self:SelectDetailTab("OVERVIEW") end,
 			["MemberChrome/Header/Tab1"] = function() self:SelectDetailTab("GROWTH") end,
 			["MemberChrome/Header/Tab2"] = function() self:SelectDetailTab("RECORD") end,
-			["MemberChrome/Footer/Promote"] = function() self:SelectDetailTab("OVERVIEW"); self:GetContext("maintenance").HandlePromotionAction() end,
+			["MemberChrome/Footer/Promote"] = function() self:ShowOverviewTab(); self:GetContext("maintenance").HandlePromotionAction() end,
 			["MemberChrome/Footer/Instructor"] = function() _MaintenanceInstructorLayoutLogic:CyclePicker(0) end,
-			["MemberChrome/Footer/Retire"] = function() self:SelectDetailTab("OVERVIEW"); self:GetContext("maintenance").OpenRetirement() end,
-			["MemberChrome/Footer/Release"] = function() self:SelectDetailTab("OVERVIEW"); self:GetContext("maintenance").OpenReleaseQuote() end,
+			["MemberChrome/Footer/Retire"] = function() self:ShowOverviewTab(); self:GetContext("maintenance").OpenRetirement() end,
+			["MemberChrome/Footer/Release"] = function() self:ShowOverviewTab(); self:GetContext("maintenance").OpenReleaseQuote() end,
 			["MemberChrome/Record/Activity/Active"] = function() _CharacterDetailUILogic:SetCareerScope("ACTIVE"); self:RenderRecord() end,
 			["MemberChrome/Record/Activity/Retired"] = function() _CharacterDetailUILogic:SetCareerScope("RETIRED"); self:RenderRecord() end,
 			["MemberChrome/Record/Personality/Rename"] = function() _CharacterDetailUILogic.RenameInput.Text = self:Control("MemberChrome/Record/Personality/RenameInput").TextGUIRendererInputComponent.Text; _CharacterDetailUILogic:Rename() end,
@@ -615,6 +615,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:SetGalleryButton(view.CharacterTabButton.Entity,true)
 		self:SetGalleryButton(view.InstructorTabButton.Entity,false)
 		for _,name in ipairs({"WarehouseHeader","Gallery","TabBar","Title","CloseButton","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
+		self:LiftConfirmPopups(window)
 		for _,path in ipairs({"CharacterTab/Surface","GrowthTab/Surface","MemberChrome/Record","MemberChrome/Record/Surface"}) do _UILogic:SetSiblingIndex(self:Control(path).UITransformComponent,1) end
 		if detail then
 			view.CharacterTab.Enable=self.DetailTab=="OVERVIEW"
@@ -622,6 +623,22 @@ script MaintenanceDetailLayoutLogic extends Logic
 			self:Control("MemberChrome/Record").Enable=self.DetailTab=="RECORD"
 		end
 		log("DE-MAINT STAGED detail="..tostring(detail).." legacyRail="..tostring(view.CharacterRail.Enable).." gallery="..tostring(gallery.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LiftConfirmPopups(Entity window)
+		-- The promotion / release confirms are authored under CharacterTab, which draws below MemberChrome, so
+		-- their backdrop left the header and footer rows bright (2026-10-09). Re-parent them to the window's
+		-- last slot; entity references and the dismiss bindings made at boot follow the entity.
+		-- Read through the installed context: naming the facade here would make it depend back on this layout.
+		local view = self:GetContext("maintenance")
+		if view == nil then return end
+		for _, popup in ipairs({ view.PromotionConfirmPopup, view.ReleaseConfirm }) do
+			if isvalid(popup) and isvalid(window) then
+				if popup.Parent ~= window then popup:AttachTo(window) end
+				_UILogic:SetSiblingIndex(popup.UITransformComponent, 1000000)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -652,6 +669,14 @@ script MaintenanceDetailLayoutLogic extends Logic
 		_CharacterDetailUILogic:Open(view.GetSelectedCharacterId())
 		_CharacterDetailUILogic.ScreenRoot.Enable = false
 		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowOverviewTab()
+		-- Footer actions present over the overview. Re-selecting it while it is already showing replayed the
+		-- tab entrance motion, so retire / promote dropped the panel 18 px and slid it back (2026-10-09).
+		if self.DetailTab ~= "OVERVIEW" then self:SelectDetailTab("OVERVIEW") return end
+		self:GetContext("maintenance").HideSkillTooltip()
 	end
 
 	@ExecSpace("ClientOnly")

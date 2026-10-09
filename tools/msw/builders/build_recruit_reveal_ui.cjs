@@ -20,6 +20,8 @@ const assetRuid = key => (assetRows.find(line => line.startsWith(key + ",")) || 
 const STAR_GOLD = assetRuid("UI.CHARACTER_ABILITY.GOLD"), STAR_OUTLINE = assetRuid("UI.CHARACTER_ABILITY.OUTLINE");
 if (!STAR_GOLD || !STAR_OUTLINE) throw new Error("character ability star RUIDs missing from PresentationAssetData.csv");
 const SQUARE = "2860136c06ab075439721c027de365af";
+// Maintenance skill-box frame and the item-detail icon placeholder (same art as the maintenance skill boxes).
+const SKILL_BOX = "59fb364bec784f429d532d04db8d221a", SKILL_ICON_PLACEHOLDER = "4f30579266774c469f4b867cecb74f10";
 const navy = "#173D67", ink = "#2B2218", blueInk = "#2F5E9E", slate = "#4A5A70";
 const RAY_PIVOT = [0.5, 64 / 1024]; // god-rays origin (512,960) in a 1024 canvas
 
@@ -199,12 +201,21 @@ label(`${I}/Unique/Desc`, { pos: [0, -60], rect_size: [380, 64], size: 17, min: 
 b.empty(`${I}/General`, { pos: [0, -290], rect_size: [820, 220] });
 label(`${I}/General/Title`, { pos: [-300, 92], rect_size: [200, 30], size: 22, min: 16, color: navy, alignment: 3 });
 label(`${I}/General/Empty`, { pos: [0, 20], rect_size: [760, 40], size: 20, min: 14, color: slate, bold: false });
-[[-270, 40], [0, 40], [270, 40], [-135, -26], [135, -26]].forEach((pos, index) => {
-  const chip = `${I}/General/Chip${index + 1}`;
-  skin(chip, "panel-row-safe", { pos, rect_size: [256, 56], enable: false });
-  art(`${chip}/Icon`, "icon-info", { pos: [-98, 0], rect_size: [42, 42] });
-  label(`${chip}/Name`, { pos: [22, 0], rect_size: [180, 40], size: 19, min: 12, color: navy, alignment: 3 });
-});
+// General skills are five square icon slots like the maintenance skill boxes (2026-10-10); the wide name chips
+// they replaced read as empty. RecruitRevealContentPresenterLogic paints the box colour and icon, and hovering
+// (tapping on mobile) opens the shared skill card below.
+for (let index = 1; index <= 5; index++) {
+  const chip = `${I}/General/Chip${index}`;
+  if (b.find(chip)) b.remove(chip);
+  const slot = `${I}/General/Slot${index}`;
+  b.sprite(slot, { anchor: "middle-center", pos: [(index - 3) * 104, 24], rect_size: [88, 88], pivot: [0.5, 0.5],
+    image_ruid: SKILL_BOX, sprite_type: 1, color: { r: 0.376, g: 0.392, b: 0.42, a: 1 }, raycast: true });
+  if (!b.hasComponent(slot, "MOD.Core.UITouchReceiveComponent")) b.addComponent(slot, "MOD.Core.UITouchReceiveComponent");
+  b.sprite(`${slot}/Inset`, { anchor: "middle-center", pos: [0, 0], rect_size: [72, 72], pivot: [0.5, 0.5],
+    image_ruid: SKILL_BOX, sprite_type: 1, color: "#FFFFFF" });
+  b.sprite(`${slot}/Icon`, { anchor: "middle-center", pos: [0, 0], rect_size: [64, 64], pivot: [0.5, 0.5],
+    image_ruid: SKILL_ICON_PLACEHOLDER, sprite_type: 0, color: "#FFFFFF" });
+}
 
 button(`${R}/Confirm`, "button-primary-safe", [470, -472], [300, 88], 30);
 canvas(`${R}/Confirm`);
@@ -215,6 +226,32 @@ b.basicParticle(`${R}/Particle`, {
   particle_type: 25, color: "#FFE9A8", pos: [-450, 60], rect_size: [400, 400], loop: false, play_on_enable: false,
   particle_size: 1.4, particle_count: 1.4,
 });
+
+// Shared skill card, copied component-for-component from the maintenance screen the first time only (re-runs keep
+// its UUIDs). It lives under the fixed 1920x1080 Reveal stage: MonsterInfoTooltipPresenterLogic.Position clamps
+// the card to its parent's RectSize, and the stretched ScreenRoot (100x100) shrank it to a speck. Siblings are
+// created in source display order with contiguous displayOrder values, or Maker drops the children.
+if (b.find("ScreenRoot/SkillTooltip")) b.remove("ScreenRoot/SkillTooltip");
+const TOOLTIP = `${R}/SkillTooltip`;
+if (!b.find(TOOLTIP)) {
+  const src = UIBuilder.read(path.join(root, "ui", "ExpeditionMaintenanceUI" + ".ui"));
+  const srcRoot = "/ui/ExpeditionMaintenanceUI/ScreenRoot/SkillTooltip";
+  const order = e => src.find(e.path).jsonString.displayOrder || 0;
+  const entities = src.listEntities().filter(e => e.path === srcRoot || e.path.startsWith(srcRoot + "/"))
+    .sort((a, c) => (a.path.split("/").length - c.path.split("/").length) || (order(a) - order(c)));
+  const nextOrder = {};
+  const revealOrder = b.listEntities().filter(e => e.path.split("/").length === b.find(R).path.split("/").length + 1
+    && e.path.startsWith(b.find(R).path + "/")).length;
+  for (const e of entities) {
+    const rel = TOOLTIP + e.path.slice(srcRoot.length);
+    const raw = src.find(e.path);
+    b.empty(rel, {});
+    for (const comp of raw.jsonString["@components"]) b.upsertComponent(rel, comp["@type"], JSON.parse(JSON.stringify(comp)));
+    const parent = rel.split("/").slice(0, -1).join("/");
+    const displayOrder = e.path === srcRoot ? revealOrder : (nextOrder[parent] = (nextOrder[parent] ?? -1) + 1);
+    b.patch(rel, { enable: raw.jsonString.enable !== false, display_order: displayOrder });
+  }
+}
 
 // The skip control sits above the intro; the logic hides it once light bursts out.
 button("ScreenRoot/Skip", "button-secondary-safe", [800, -470], [220, 88], 26);
@@ -234,7 +271,7 @@ b.write(FILE, {
       Reveal: R, Burst: `${R}/Burst`, Contract: C, Avatar: `${C}/Portrait/Avatar`, Ribbon: `${C}/Ribbon`, Lines: `${C}/Lines`,
       Signature: `${C}/Signature`, Stamp: `${C}/Stamp`, Info: I, Rating: `${I}/Rating`, Radar: `${I}/Radar`,
       Confirm: `${R}/Confirm`, HintGroup: `${R}/HintGroup`, HintText: `${R}/HintGroup/Hint`, Particle: `${R}/Particle`,
-      Skip: "ScreenRoot/Skip", ScreenFlash: "ScreenRoot/ScreenFlash",
+      Skip: "ScreenRoot/Skip", ScreenFlash: "ScreenRoot/ScreenFlash", SkillTooltip: TOOLTIP,
     },
   },
 });

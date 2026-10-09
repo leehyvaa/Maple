@@ -899,17 +899,17 @@ add(
 );
 add(
   "ui.p2.common.tutorial.close_objectives.body",
-  "灼熱の核弾は魔法使いと相性抜群です。ウィンドウを閉じて装備しに行きましょう。",
-  "灼热核弹非常适合法师。关闭窗口去装备吧。",
-  "灼熱核彈非常適合魔法師。關閉視窗去裝備吧。",
-  "Núcleo ardiente va muy bien con el mago. Cierra la ventana y ve a equiparla."
+  "灼熱の核弾のスキル石を手に入れました。隊員に装備してみましょうか？",
+  "获得了灼热核弹技能石。要装备给队员吗？",
+  "獲得了灼熱核彈技能石。要裝備給隊員嗎？",
+  "Has obtenido la piedra de habilidad Núcleo ardiente. ¿La equipamos en un miembro?"
 );
 add(
   "ui.p2.common.tutorial.close_objectives.title",
-  "魔法使いに装備する",
-  "装备给法师",
-  "裝備給魔法師",
-  "Equipar en el mago"
+  "隊員に装備する",
+  "装备给队员",
+  "裝備給隊員",
+  "Equipar en un miembro"
 );
 add(
   "ui.p2.common.tutorial.complete",
@@ -1004,17 +1004,17 @@ add(
 );
 add(
   "ui.p2.common.tutorial.open_mage_detail.body",
-  "魔法使いのカードを選択し、右側パネルの詳細情報ボタンを押してください。",
-  "选择法师卡片后，点击右侧面板的查看详情按钮。",
-  "選擇魔法師卡片後，點擊右側面板的查看詳情按鈕。",
-  "Selecciona la tarjeta del mago y pulsa Ver detalles en el panel derecho."
+  "一覧の最初の隊員カードを選択し、右側パネルの詳細情報ボタンを押してください。",
+  "选择列表中的第一张队员卡片后，点击右侧面板的查看详情按钮。",
+  "選擇列表中的第一張隊員卡片後，點擊右側面板的查看詳情按鈕。",
+  "Selecciona la primera tarjeta de miembro de la lista y pulsa Ver detalles en el panel derecho."
 );
 add(
   "ui.p2.common.tutorial.open_mage_detail.title",
-  "魔法使いを選択",
-  "选择法师",
-  "選擇魔法師",
-  "Seleccionar al mago"
+  "隊員を選択",
+  "选择队员",
+  "選擇隊員",
+  "Seleccionar un miembro"
 );
 add(
   "ui.p2.common.tutorial.open_management.body",
@@ -1116,10 +1116,10 @@ add(
 );
 add(
   "ui.p2.common.tutorial.select_skill_stone.body",
-  "魔法使いの固有スキル「火種」で火傷を与えると、「灼熱の核弾」が火傷を延長し、より大きなダメージを与えます。スキル石を選択してください。",
-  "法师的固有技能[火种]造成灼伤后，[灼热核弹]能延长灼伤并造成更高伤害。请选择技能石。",
-  "魔法師的固有技能[火種]造成灼傷後，[灼熱核彈]能延長灼傷並造成更高傷害。請選擇技能石。",
-  "Cuando la habilidad única del mago [Ascua] causa quemadura, [Núcleo ardiente] prolonga la quemadura y causa mayor daño. Selecciona la piedra de habilidad."
+  "「灼熱の核弾」は敵の火傷を延長し、より大きなダメージを与えます。スキル石を選択してください。",
+  "[灼热核弹]能延长敌人身上的灼伤并造成更高伤害。请选择技能石。",
+  "[灼熱核彈]能延長敵人身上的灼傷並造成更高傷害。請選擇技能石。",
+  "[Núcleo ardiente] prolonga las quemaduras de los enemigos y causa mayor daño. Selecciona la piedra de habilidad."
 );
 add(
   "ui.p2.common.tutorial.select_skill_stone.title",

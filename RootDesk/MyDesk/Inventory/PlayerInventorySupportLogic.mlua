@@ -118,6 +118,42 @@ script PlayerInventorySupportLogic extends Logic
 		-- Delegate the shared contract to its independent owner.
 		return _InventoryCreationEquipmentPolicyLogic:ResolveCreationEquipment(stats)
 	end
+	method table OptimizedItemsFor(table data, string characterId)
+		-- Items optimized for this member that the member's departure sells: nobody else can ever equip them.
+		-- A player-locked item and the paid package weapon are never sold this way (ordinary sale refuses them
+		-- too); they stay in the warehouse. Sorted for a stable list; the release quote shows the same list.
+		local items = {}
+		for id, item in pairs(data ~= nil and data.items or {}) do
+			if id ~= "schemaVersion" and type(item) == "table" and (item.optimizedCharacterId or "") == characterId
+				and item.locked ~= true and id ~= "starter-package-weapon" then
+				local template = _EquipmentCatalogLogic:Get(item.templateId or "")
+				table.insert(items, { itemInstanceId = id, templateId = item.templateId or "",
+					localeKey = template ~= nil and (template.localeKey or "") or "",
+					equipmentLevel = item.equipmentLevel or item.itemLevel or 0, slot = item.slot or "" })
+			end
+		end
+		table.sort(items, function(a, b) return a.itemInstanceId < b.itemInstanceId end)
+		return items
+	end
+	@ExecSpace("ServerOnly")
+	method table PriceOptimizedSale(table entries)
+		-- Prices exclusive items with the regular equipment sale table (gold only) and stores each entry's price.
+		local total = 0
+		for _, entry in ipairs(entries or {}) do
+			local rule = _InventoryOperationCatalogLogic:GetDismantleReward(entry.equipmentLevel)
+			if rule == nil or rule.rewards == nil then return { ok = false, code = "DISMANTLE_RULE_NOT_READY", gold = 0 } end
+			entry.saleGold = math.floor(tonumber(rule.rewards.gold) or 0)
+			total += entry.saleGold
+		end
+		return { ok = true, code = "OK", gold = total }
+	end
+	method boolean IsBasicGear(string itemInstanceId)
+		-- Account-start gear (`starter-<member>-<slot>`) and the recruit weapon/armor (`recruit-<id>-<slot>`)
+		-- trade like dungeon drops even though old saves mark them accountBound (2026-10-09).
+		if itemInstanceId == "starter-package-weapon" then return false end
+		local prefix = string.sub(itemInstanceId or "", 1, 8)
+		return prefix == "starter-" or prefix == "recruit-"
+	end
 	@ExecSpace("ServerOnly")
 	method table BuildRecruitWeaponGrant(table data, table character)
 		-- Grants weapon and common armor together; the legacy receipt key remains replay-safe.

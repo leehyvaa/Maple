@@ -433,7 +433,7 @@ def create_harness():
     end})
     local sequence = 0
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
-    _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
+    _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory', SquadsKey = 'Squads' }
     _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
     ''')
     # Native catalog access is a test port; use the authored mapping instead of weakening UoW ownership.

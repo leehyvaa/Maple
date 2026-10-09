@@ -151,7 +151,9 @@ script UIScreenDismissLogic extends Logic
 			return
 		end
 		if entry.action == "" then
-			local target = _EntityService:GetEntityByPath(entry.target)
+			-- Prefer the entity resolved at boot: a popup moved under another parent at runtime (the maintenance
+			-- confirm popups are lifted to Window) no longer answers to its authored path (2026-10-09).
+			local target = isvalid(entry.targetEntity) and entry.targetEntity or _EntityService:GetEntityByPath(entry.target)
 			if not isvalid(target) or not target.EnabledInHierarchy then return end
 			if target.ButtonComponent == nil or not target.ButtonComponent.Enable then return end
 			self.InputCooldown = 0.15

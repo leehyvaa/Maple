@@ -47,14 +47,23 @@ class LaunchFeatureGate(unittest.TestCase):
                 shown = {}
                 assert(gate:BlockWithNotice('ALLIANCE') and gate:BlockWithNotice('CHAMPIONS'))
                 assert(gate:BlockWithNotice('RETIREMENT') and gate:BlockWithNotice('CRYSTAL_PAYMENT'))
-                assert(gate:BlockWithNotice('TRANSFER_MARKET'))
                 assert(shown[1] == 'LAUNCH_GATE_ALLIANCE=T:ui.headquarters.launch_gate.alliance', shown[1])
                 assert(shown[2] == 'LAUNCH_GATE_CHAMPIONS=T:ui.headquarters.launch_gate.champions', shown[2])
                 assert(shown[3] == 'LAUNCH_GATE_RETIREMENT=T:ui.headquarters.launch_gate.maintenance', shown[3])
                 assert(shown[4] == 'LAUNCH_GATE_CRYSTAL_PAYMENT=T:ui.headquarters.launch_gate.maintenance', shown[4])
-                assert(shown[5] == 'LAUNCH_GATE_TRANSFER_MARKET=T:ui.headquarters.launch_gate.live_maintenance', shown[5])
-                assert(not gate:BlockWithNotice('SHOP') and #shown == 5, 'ungated feature passes silently')
+                assert(not gate:BlockWithNotice('SHOP') and #shown == 4, 'ungated feature passes silently')
             end
+        ''')
+
+    def test_transfer_market_opens_in_maker_but_stays_closed_live(self):
+        # 2026-10-09: the market is open in Maker for verification; the published world still shows the notice.
+        self.h.lua.execute('''
+            local gate = _LaunchFeatureGateLogic
+            published = false;shown = {}
+            assert(not gate:BlockWithNotice('TRANSFER_MARKET') and #shown == 0)
+            published = true
+            assert(gate:BlockWithNotice('TRANSFER_MARKET'))
+            assert(shown[1] == 'LAUNCH_GATE_TRANSFER_MARKET=T:ui.headquarters.launch_gate.live_maintenance', shown[1])
         ''')
 
     def test_maker_bypass_and_maker_only_visibility_never_reach_live(self):

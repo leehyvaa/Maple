@@ -1267,7 +1267,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ConfirmRelease()
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportConfirmRelease("default")
+		-- The quote's red button opens the final "really release?" window first (2026-10-09).
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportReleaseButton("default")
 	end
 	@ExecSpace("ClientOnly")
 	method void CancelRelease()
@@ -1716,6 +1717,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 				StartLifecycleJob = true, StartRetirement = true, ClaimLifecycleJob = true, AcceleratePromotion = true,
 				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true }
 			if envelope.ok == true and watched[operation] then self._T.maintenanceNeedsReload = true end
+			-- A sale answered after this visit ended must not pop its reward card on a later sale.
+			if operation == "DismantleEquipment" then _ExpeditionMaintenanceInteractionSupportLogic:SupportDropSaleReward() end
 			return
 		end
 		-- All mutation-specific presentation consumes only an admitted request for this visit and member.
@@ -1726,6 +1729,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 				self._T.maintenanceLoading = false
 				self._T.maintenancePreview = false
 			end
+			if operation == "DismantleEquipment" then _ExpeditionMaintenanceInteractionSupportLogic:SupportDropSaleReward() end
 			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
 				self.StatusText.Text = ""
 				return
@@ -1778,6 +1782,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 				log("DE-MAINT SWAP_RESULT code=" .. tostring(envelope.code))
 			elseif operation == "DismantleEquipment" then
 				log("DE-MAINT DISMANTLE_RESULT code=" .. tostring(envelope.code))
+				-- The sale's meso arrives through the shared reward overlay (2026-10-10).
+				_ExpeditionMaintenanceInteractionSupportLogic:SupportShowSaleReward()
 			end
 			if operation == "SwapEquipment" or operation == "DismantleEquipment" then
 				_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")

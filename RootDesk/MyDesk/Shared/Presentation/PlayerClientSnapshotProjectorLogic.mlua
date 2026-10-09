@@ -21,6 +21,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 					local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
 				item.displayName = definition ~= nil and (definition.name or "") or ""
 				item.localeKey = definition ~= nil and (definition.localeKey or "") or ""
+				-- The sale popup quotes the server's own sale price; display only, never persisted (2026-10-10).
+				if item.kind == "EQUIPMENT" then
+					local sale = _InventoryOperationCatalogLogic:GetDismantleReward(item.equipmentLevel or item.itemLevel or 0)
+					item.salePrice = sale ~= nil and sale.rewards ~= nil and math.floor(tonumber(sale.rewards.gold) or 0) or nil
+				end
 			end
 		end
 		return projected
@@ -257,14 +262,38 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ProjectScoutRevealAppearances(Entity owner, table lifecycle)
+		-- A claimed recruit's reveal shows it as created: bare-handed base costume plus the starter weapon it
+		-- was equipped with (2026-10-10). Only the projected copy changes; jobs still on the roster qualify.
+		local scouts = {}
+		for _, job in pairs(lifecycle.jobs or {}) do
+			if type(job) == "table" and job.kind == "SCOUT" and type(job.result) == "table"
+				and (job.result.characterId or "") ~= "" and job.result.appearance ~= nil then
+				scouts[job.result.characterId] = job.result
+			end
+		end
+		if next(scouts) == nil then return end
+		local inventoryData = owner:GetComponent("script.PlayerInventoryComponent"):GetData()
+		for _, character in ipairs(owner:GetComponent("script.CharacterDataComponent"):GetData().characters or {}) do
+			local result = scouts[character.characterId]
+			if result ~= nil then
+				result.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
+					character.characterId, inventoryData, character.templateId)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildScoutJson(Entity owner)
-		-- Scout reads avoid roster, inventory, combat details and static-content expansion.
+		-- Scout reads avoid combat details and static-content expansion; roster and inventory are read only
+		-- while a claimed SCOUT job still carries a reveal appearance (ProjectScoutRevealAppearances).
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pendingData = pending:GetData()
 		local resourceData = resources:GetData()
 		local lifecycle = self:CopyValue(pendingData.lifecycle or {})
 		lifecycle.appliedOps = nil
+		self:ProjectScoutRevealAppearances(owner, lifecycle)
 		local level = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
 		local rules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
 			level, lifecycle.scoutPreference or "BALANCED")

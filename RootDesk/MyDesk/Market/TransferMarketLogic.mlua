@@ -225,7 +225,8 @@ script TransferMarketLogic extends Logic
 			skillSlots = {}, growthPolicy = { kind = archetype.growthPolicyId },
 			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
 			injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
-			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false,
+			skillFailStreak = 0, skillFragments = 0 }
 		-- A newly generated promoted member already earned one independent general unique skill per stage.
 		if character.uniqueSkillId == "" then return nil end
 		local unlockedStage = _UniqueSkillEvolutionCatalogLogic:GetUnlockedLevel(character)
@@ -540,6 +541,10 @@ script TransferMarketLogic extends Logic
 		for index = 1, math.min(#rows, publicLimit) do
 			table.insert(bounded, rows[index])
 		end
+		-- The viewer's own top bids stay visible past the public cap for the "my bids" tab (2026-10-10).
+		for index = publicLimit + 1, #rows do
+			if rows[index].myHighestBid then table.insert(bounded, rows[index]) end
+		end
 		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, listings = bounded }
 	end
 
@@ -581,9 +586,9 @@ script TransferMarketLogic extends Logic
 		if listing == nil or (listing.state ~= "LISTED" and listing.state ~= "BIDDING") then
 			return { ok = false, code = "LISTING_NOT_AVAILABLE", mutated = false }
 		end
-		if listing.sellerProfileCode ~= "" and listing.sellerProfileCode == args.bidderProfileCode then
-			return { ok = false, code = "OWN_LISTING_BID_FORBIDDEN", mutated = false }
-		end
+		-- The releaser may bid to win its own member back (2026-10-10). The release payout was paid at release and
+		-- the winning bid goes to the system, never to the seller, and the opening price is twice that payout, so
+		-- buying back always costs more than the release earned. The winner gets a new MARKET_ character id.
 		local public = self:BuildPublicListing(listing, args.bidderProfileCode, nowUtcMs)
 		if public.remainingMs <= 0 then
 			return { ok = false, code = "AUCTION_CLOSED", mutated = false }

@@ -412,7 +412,14 @@ script CharacterMetaApplicationLogic extends Logic
 			local snapshot = self:BuildSnapshot(owner)
 			if snapshot.ok then
 				if reveal ~= nil then
-					snapshot.reveal = reveal
+					-- The reveal shows the recruit as created: bare-handed base costume plus the starter weapon
+					-- it was just equipped with (2026-10-10). A copy, so the persisted job result is untouched.
+					snapshot.reveal = _MasterDataValueLogic:CopyValue(reveal)
+					for _, character in ipairs(snapshot.characters or {}) do
+						if character.characterId == reveal.characterId then
+							snapshot.reveal.renderAppearance = character.renderAppearance
+						end
+					end
 				end
 				payload = _HttpService:JSONEncode(snapshot)
 			else

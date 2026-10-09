@@ -169,13 +169,13 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Authorizes one mutation, invokes its application closure, and adapts the result envelope.
 		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then
-			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=clientActionId}) or "", 0, userId)
+			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=clientActionId}) or "", 0, userId)
 			return
 		end
 		local result = invoke()
-		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
 			self:StampMailboxResponse(result, clientActionId,
-				(operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
+				(operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
 		end
 		bridge:SendApplicationResult(operation, result, userId)
 	end
@@ -185,13 +185,13 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Authorizes one read, invokes its application closure, and adapts the result envelope.
 		local authCode = self:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then
-			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=requestId}) or "", 0, userId)
+			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=requestId}) or "", 0, userId)
 			return
 		end
 		local result = invoke()
-		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
 			self:StampMailboxResponse(result, requestId,
-				(operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
+				(operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
 		end
 		bridge:SendApplicationResult(operation, result, userId)
 	end

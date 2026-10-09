@@ -95,11 +95,14 @@ class PromotionLabelRecovery(unittest.TestCase):
         h.load_class('ExpeditionMaintenanceActionControllerLogic', {'PromotionResourceLabel'})
         h.lua.execute("""
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
-            _GrowthItemCatalogLogic={GetSnapshot=function()return {items={known={}}}end,
-                ItemName=function()return 'KNOWN_LABEL' end}
+            -- Stands in for GrowthItemCatalogLogic.ItemName over {entries}: rows resolve to names, and without any
+            -- row (no prefix or fallback either) the ID comes back unchanged.
+            -- (2026-10-10: the label used to probe a nonexistent `items` map, so materials showed their codes.)
+            _GrowthItemCatalogLogic={GetSnapshot=function()return {entries={MAT_FOREST_ESSENCE={name='숲의 정수'}},prefixes={},fallback={}}end,
+                ItemName=function(_,snapshot,id)local row=snapshot.entries[id];return row~=nil and row.name or id end}
             _InventoryOperationCatalogLogic={ContainsStackable=function()error('server-only')end}
             local presenter=_ExpeditionMaintenanceActionControllerLogic
-            assert(presenter:PromotionResourceLabel('known')=='KNOWN_LABEL')
+            assert(presenter:PromotionResourceLabel('MAT_FOREST_ESSENCE')=='숲의 정수')
             assert(presenter:PromotionResourceLabel('legacy_custom')=='legacy_custom')
         """)
 

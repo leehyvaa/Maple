@@ -84,7 +84,8 @@ script AvatarEquipmentAppearanceLogic extends Logic
 	method table Build(table baseAppearance, string characterId, table inventory, string templateId)
 		-- Template visuals are an explicit legacy/failure fallback; persisted randomized
 		-- appearance fields override them one by one. Weapon slots always start empty and
-		-- are filled only from currently equipped EQUIP_AND_ICON items.
+		-- are filled only from the currently equipped weapon. Armor and accessories never
+		-- change the avatar: the member keeps its own base costume (2026-10-10).
 		local fallback = _PresentationAssetCatalogLogic:GetAvatarVisual(templateId or "")
 		local appearance = {}
 		if fallback ~= nil then
@@ -105,12 +106,9 @@ script AvatarEquipmentAppearanceLogic extends Logic
 			return appearance
 		end
 		local equipped = inventory.equippedByCharacter[characterId or ""] or {}
-		for _, field in ipairs({ "weapon", "armor", "accessory" }) do
-			local item = inventory.items[equipped[field] or ""]
-			if type(item) == "table" then
-				self:ApplyVisual(appearance,
-					_PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId or ""))
-			end
+		local weapon = inventory.items[equipped.weapon or ""]
+		if type(weapon) == "table" then
+			self:ApplyWeaponTemplate(appearance, weapon.templateId or "")
 		end
 		return appearance
 	end

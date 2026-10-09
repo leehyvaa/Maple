@@ -695,7 +695,8 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         view.SelectedCharacterId = "character-new"
         view.PendingReleaseVersion = 0
         view.PendingCharacterAction = ""
-        view.ReleaseConfirm = self.lua.table_from({"Enable": False})
+        # The release quote rows and notes live under the popup (2026-10-09); this fixture has none of them.
+        view.ReleaseConfirm = self.lua.eval("{ Enable=false, GetChildByName=function() return nil end }")
         view.PromotionConfirmPopup = self.lua.table_from({"Enable": False})
         view.ReleaseConfirmButton = self.lua.table_from({"Entity": self.lua.table_from({"Enable": True})})
         view.ReleaseCancelButton = self.lua.table_from({"Entity": self.lua.table_from({"Enable": True})})

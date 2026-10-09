@@ -56,7 +56,10 @@ script EngravingInheritanceLogic extends Logic
 		if not occupied then return { ok = false, code = "INHERIT_EMPTY", version = version } end
 		destination.engravingSockets = _MasterDataValueLogic:CopyValue(source.engravingSockets)
 		destination.engraving = nil
-		if source.accountBound == true then destination.accountBound = true destination.decomposable = false end
+		-- Basic starting / recruit gear carries no binding into the item that receives its engraving.
+		if source.accountBound == true and not _PlayerInventorySupportLogic:IsBasicGear(sourceId) then
+			destination.accountBound = true destination.decomposable = false
+		end
 		data.items[sourceId] = nil
 		data.inheritanceReceipts[operationId] = fingerprint
 		data.inheritanceReceiptOrder = data.inheritanceReceiptOrder or {}

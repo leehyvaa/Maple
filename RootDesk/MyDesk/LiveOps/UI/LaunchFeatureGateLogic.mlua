@@ -19,8 +19,12 @@ script LaunchFeatureGateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsBlocked(string feature)
-		-- Gated features stay closed in Maker too so the launch behaviour is what gets tested.
+		-- Gated features stay closed in Maker too so the launch behaviour is what gets tested, except the
+		-- makerOpen list below.
 		if self.MakerBypass and not Environment:IsPublishedPlay() then return false end
+		-- Features still closed in the published world but open in Maker for verification (2026-10-09).
+		local makerOpen = { TRANSFER_MARKET = true }
+		if makerOpen[feature or ""] == true and not Environment:IsPublishedPlay() then return false end
 		return self:NoticeKey(feature) ~= ""
 	end
 

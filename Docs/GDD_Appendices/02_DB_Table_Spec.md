@@ -268,6 +268,8 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 ### 5.1 Characters
 
 - 신규 스카우트는 생성 시 `skillFailStreak = 0`, `skillFragments = 0`을 포함한다. 일반 수령과 즉시 뽑기는 동일한 생성 정책을 사용하며, 두 값은 Characters 저장 검증의 필수 음이 아닌 정수다.
+- 이적시장 일일 NPC 대원도 생성 시 두 값을 포함한다. 시장에서 낙찰 대원을 들일 때(`SanitizeTransferCharacter`)는 누락된 수명주기 필드를 로드 백필과 같은 기본값으로 채운다(이미 있는 값은 유지). 이로써 두 값이 빠진 채 저장된 기존 매물도 받을 수 있다. 채운 뒤에도 대원 검증을 통과하지 못하면 대원 목록에 쓰지 않고 `MARKET_CHARACTER_INVALID`로 그 수령권만 보류하며(`ACQUISITION_HELD`, 미확인 상태 유지), 다른 환불·수령은 계속 진행한다.
+- 낙찰 대원은 우편함에서 받을 때만 Characters에 들어온다(2026-10-10). 대기 중인 낙찰 우편은 공유 시장 레코드의 PENDING acquisition을 응답에서 우편으로 보여 주는 것이라 Characters·시장 저장 형식, 키, 영수증(`marketAcquisitionReceipts`) 구조는 바뀌지 않는다. 중복 방지는 기존 영수증과 `marketAssetId`가 맡는다.
 
 - `characterId`는 계정 내에서 고유하다.
 - 일반 고유스킬은 `uniqueSkillsByStage.stage1`~`stage5`에 정확한 단계 ID를 저장한다. 생성 시 1차, 승급 완료마다 다음 차수를 독립 추첨하며 기존 목록과 장착 선택을 보존한다. `uniqueSkillId`는 최초 1차 ID의 호환 필드, `uniqueSkillLevel`은 최고 획득 차수, `equippedUniqueSkillId`는 실제 보유 목록 중 장착 ID다. 서버/클라이언트 스냅샷과 거래 이전도 획득 목록을 보존한다. 구형 목록 부재는 고정 이관으로 채우고, 구형의 획득·장착·전승 정의까지 사전 검사하여 누락되면 저장/이관을 차단한다.
@@ -314,7 +316,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 시설 시작 영수증이 보존된 요청은 작업 생성·비용 처리 전에 반환한다. 시작 영수증이 정리되어 신규 작업을 만드는 경우 비용은 서버 `jobId`별 `lifecycle-job-cost:<jobId>`로 차감해, 남아 있는 과거 요청의 비용 영수증이 신규 작업의 차감을 생략하지 않도록 한다. 신규 작업과 비용은 같은 트랜잭션에 저장한다.
 - 시설 업그레이드는 기존 시설·최대 레벨 검사를 유지하며, 완료 요청의 lifecycle 영수증이 남으면 비용 차감 전에 반환한다. 새 업그레이드 비용은 `facility-upgrade-cost:<facility>:<targetLevel>`로 결합해 스카우트/치료소와 각 목표 레벨을 구분하고, 시설 레벨과 함께 저장한다. 재화 영수증과 lifecycle 영수증의 정리 시점 차이로 완료 비용이 재차감되거나 다음 단계 비용이 생략되지 않도록 한다.
 - 시설 취소 환불은 서버 `jobId`별 `lifecycle-job-refund:<jobId>` 영수증으로 각 저장소에 반영한다. 다른 작업이 같은 요청 ID를 사용해도 환불이 합쳐지지 않으며, 이미 `CANCELLED`인 같은 작업은 환불 전에 반환한다. 취소 상태와 환불은 같은 트랜잭션에 저장한다.
-- 은퇴 최초 수령은 `CLAIMED` 상태·대원 제거·교관 생성·시설 포인트 지급·소대/장비 연결 정리·사실 outbox를 같은 UoW에 저장한다. 시설 포인트의 저장 키는 `retirementContributions.totalPoints`다. 완료 job의 중복 수령에서는 연결 정리를 다시 실행할 수 있지만 포인트를 다시 주지 않는다. 저장 실패로 UoW가 복원되면 미완료 job에서 최초 수령을 재시도한다.
+- 은퇴 최초 수령은 `CLAIMED` 상태·대원 제거·교관 생성·시설 포인트 지급·소대/장비 연결 정리·귀속 장비 판매와 판매 대금 우편(`GeneralMail.mails["mail:retirement-sale:<jobId>"]`, 2026-10-10)·사실 outbox를 같은 UoW에 저장한다. 시설 포인트의 저장 키는 `retirementContributions.totalPoints`다. 완료 job의 중복 수령에서는 연결 정리를 다시 실행할 수 있지만 포인트를 다시 주지 않고 장비도 팔지 않는다(판매 기능 전에 은퇴한 대원의 창고 장비가 재수령으로 팔리지 않도록, 2026-10-10). 저장 실패로 UoW가 복원되면 미완료 job에서 최초 수령을 재시도한다.
 - 신규 스카우트 수령 시 Inventory에 기본 힘·지능 기준 Lv1 검/스태프 1개와 공통 Lv1 방어구 1개 및 두 장착 연결을 생성하고 Characters·PendingJobs와 같은 트랜잭션으로 저장한다. 기존 Inventory.appliedOps의 `recruit-weapon:<characterId>` 키가 두 장비의 재지급을 막으며 장비는 canonical templateId로 저장한다. 두 칸 부족이나 어느 한 템플릿 오류는 부분 지급 없이 수령을 거절한다. 기존 지급 완료 영수증은 유지한다.
 - 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 
@@ -362,7 +364,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 공개 소대 snapshot | 익명화·만료·크기 제한, 원본 캐릭터 소유권과 분리. 단 **팀 단위 identity(`expeditionName`/`emblemId`)는 의도적으로 익명 경계를 넘는다** — 다른 계정에 보여야 하는 값이기 때문이며, 대원 개인 식별자는 계속 익명화된다 |
 | 연맹 | 구성원·공헌·공동 목표를 CAS 재시도 가능한 작은 payload로 관리 |
 | 시즌 | 등록 snapshot과 결과를 주차별 key로 분리 |
-| 이적시장 | 매물, 입찰 escrow, 마감, 낙찰, 우편 outbox를 서버 권위로 관리 |
+| 이적시장 | 매물, 입찰 escrow, 마감, 낙찰, 우편 outbox를 서버 권위로 관리. GlobalDataStorage `DungeonExplorersTransferMarket`의 `market:v1` 단일 aggregate이며 Maker도 같은 경로를 쓴다(2026-10-10 메모리 보관 제거). 최초 생성은 SortableDataStorage `DE_MARKET_INIT_V1`의 `DungeonExplorersTransferMarket:market:v1` 번호 1을 받은 서버만 비어 있음을 다시 확인한 뒤 한 번 쓴다 |
 
 방출 고정 보상은 캐릭터 육성도에 따른 시스템 지급이며 낙찰금과 연결하지 않는다.
 

@@ -30,7 +30,7 @@ class InventoryDismantleRegression(unittest.TestCase):
         self.h.load_class("PlayerInventoryComponent", {
             "DismantleEquipment", "FindEquippedOwner", "GetData", "Hydrate",
             "CreateWorkingCopy", "RestorePayload", "ReplaceData"})
-        self.h.load_class("PlayerInventorySupportLogic", {"FindEquippedOwner", "HasPendingEngravingChoice"})
+        self.h.load_class("PlayerInventorySupportLogic", {"FindEquippedOwner", "HasPendingEngravingChoice", "IsBasicGear"})
         self.h.load_class("InventoryOperationCatalogLogic", {
             "GetDismantleReward", "GetRuleInteger", "EnsureLoaded", "CopyValue"})
         self.h.load_class("ResourceLedgerCatalogLogic")
@@ -161,6 +161,24 @@ class InventoryDismantleRegression(unittest.TestCase):
                     assert(inventory.PayloadJson == beforeInventory and resources.PayloadJson == beforeResources)
                     assert(held.items.blade ~= nil and inventory:GetData().items.blade ~= nil)
                     assert(saveAttempts == 0 and characters.marker == "unchanged")
+                ''')
+
+    def test_starting_and_recruit_gear_sell_like_drops_but_package_weapon_does_not(self):
+        # 2026-10-09: basic gear keeps its stored accountBound flag yet sells; the paid package weapon stays bound.
+        for item_id, expected in (("starter-guardian-weapon", "OK"), ("recruit-SCOUT_JOB_2-armor", "OK"),
+                                  ("starter-package-weapon", "ITEM_NOT_DISMANTLABLE")):
+            with self.subTest(item=item_id):
+                self.lua.globals().basicId, self.lua.globals().expectedCode = item_id, expected
+                self.lua.execute('''
+                    fixture()
+                    local data = inventory:CreateWorkingCopy()
+                    data.items[basicId] = {kind = "EQUIPMENT", slot = "WEAPON", equipmentLevel = 4,
+                        boundCharacterId = "", decomposable = false, accountBound = true}
+                    data.items.blade = nil
+                    inventory:ReplaceData(data)
+                    local result = dismantle("basic", 7, basicId)
+                    assert(result.code == expectedCode, tostring(result.code))
+                    assert((inventory:GetData().items[basicId] == nil) == (expectedCode == "OK"))
                 ''')
 
     def test_save_rejection_rolls_back_both_owners_and_retry_pays_once(self):

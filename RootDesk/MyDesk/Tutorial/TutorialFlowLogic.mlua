@@ -148,6 +148,13 @@ script TutorialFlowLogic extends Logic
 		parameter = self:TargetParameter(targetKey, "MANAGEMENT.CARD:")
 		if parameter ~= "" then return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter) end
 		parameter = self:TargetParameter(targetKey, "MANAGEMENT.DETAIL:")
+		if parameter == "FIRST" then
+			-- The first card of the gallery as currently sorted, whoever that is (2026-10-09 skill stone lesson).
+			local first = (_MaintenanceDetailLayoutLogic.Members or {})[1]
+			if first == nil then return nil end
+			parameter = tostring(first.characterId or "")
+			if parameter == "" then return nil end
+		end
 		if parameter ~= "" then
 			local selected = _MaintenanceDetailLayoutLogic:SelectedCharacter()
 			if selected == nil or selected.characterId ~= parameter then
@@ -172,9 +179,10 @@ script TutorialFlowLogic extends Logic
 	method boolean PlaceGuidance(table step, Entity target)
 		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits on top of
 		-- its anchor (a panel the player does not need right now), so nothing interactive is covered.
-		if not self:PositionMask(target) then return false end
-		if not self:IsMessageTarget(step.targetKey) then return true end
+		if not self:IsMessageTarget(step.targetKey) then return self:PositionMask(target) end
 		self:SetMaskElementsEnabled(false)
+		if not isvalid(target) or not isvalid(self.OverlayCoordinateRoot) then return false end
+		self:CoverOverlay()
 		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
 		if rect == nil then return false end
 		local safe = self:SafeRect()
@@ -443,27 +451,29 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetMaskElementsEnabled(boolean enabled)
+		-- Writes only real changes: the layout pass runs every 0.1 s, and switching the full-width dimmers off and
+		-- on each pass made the screen flicker while a step waited (2026-10-09).
 		for _, entity in ipairs({ self.DimmerTop, self.DimmerBottom, self.DimmerLeft,
 			self.DimmerRight, self.HighlightTop, self.HighlightBottom,
 			self.HighlightLeft, self.HighlightRight }) do
-			if isvalid(entity) then entity.Enable = enabled end
+			if isvalid(entity) and entity.Enable ~= enabled then entity.Enable = enabled end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PositionMask(Entity target)
-		self:SetMaskElementsEnabled(false)
-		if not isvalid(target) or target.UITransformComponent == nil
-			or not isvalid(self.OverlayCoordinateRoot) then return false end
+		-- Every failure leaves the mask hidden; a success keeps the elements enabled across layout passes.
+		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(self.OverlayCoordinateRoot)
+			or self.OverlayCoordinateRoot.UITransformComponent == nil then
+			self:SetMaskElementsEnabled(false)
+			return false
+		end
 		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
-		if rootTransform == nil then return false end
-		-- The overlay spans the whole physical screen (2026-10-09): its UI group is only the safe area on mobile,
-		-- so the stretched root left the notch and home-bar strips undimmed and tappable.
-		_UIViewportLayoutLogic:CoverScreen(self.OverlayCoordinateRoot, 0)
+		self:CoverOverlay()
 		-- Measured through the authored transform chain like the help film: engine corners keep a pre-move rect
 		-- for chrome that a screen re-anchors on its first visit.
 		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
-		if rect == nil then return false end
+		if rect == nil then self:SetMaskElementsEnabled(false) return false end
 		local minimumX, maximumX, minimumY, maximumY = rect.minX, rect.maxX, rect.minY, rect.maxY
 		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
 		if padding <= 0 then padding = 12 end
@@ -477,13 +487,14 @@ script TutorialFlowLogic extends Logic
 		local screenHeight = rootSize.y
 		if screenWidth <= 0 or screenHeight <= 0 then
 			log_error("DE-TUTORIAL OVERLAY_SIZE_INVALID")
+			self:SetMaskElementsEnabled(false)
 			return false
 		end
 		minimumX = math.max(-screenWidth / 2, minimumX)
 		maximumX = math.min(screenWidth / 2, maximumX)
 		minimumY = math.max(-screenHeight / 2, minimumY)
 		maximumY = math.min(screenHeight / 2, maximumY)
-		if maximumX <= minimumX or maximumY <= minimumY then return false end
+		if maximumX <= minimumX or maximumY <= minimumY then self:SetMaskElementsEnabled(false) return false end
 		self:SetMaskElementsEnabled(true)
 		self:SetRect(self.DimmerTop, 0, (maximumY + screenHeight / 2) / 2,
 			screenWidth, math.max(0, screenHeight / 2 - maximumY))
@@ -520,6 +531,22 @@ script TutorialFlowLogic extends Logic
 		messageY = math.max(safe.minY + halfHeight + gap, math.min(safe.maxY - halfHeight - gap, messageY))
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(messageX, messageY)
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverOverlay()
+		-- The overlay spans the whole physical screen (2026-10-09): its UI group is only the safe area on mobile,
+		-- so the stretched root left the notch and home-bar strips undimmed and tappable. Re-anchored only when
+		-- the screen or its safe-area group changes size instead of on every layout pass (CoverScreen measures
+		-- against that parent, whose insets can settle after the first pass).
+		if not isvalid(self.OverlayCoordinateRoot) or self.OverlayCoordinateRoot.UITransformComponent == nil then return end
+		local parent = self.OverlayCoordinateRoot.Parent
+		local parentSize = isvalid(parent) and parent.UITransformComponent ~= nil and parent.UITransformComponent.RectSize or nil
+		local key = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+			.. "|" .. (parentSize ~= nil and (tostring(parentSize.x) .. "x" .. tostring(parentSize.y)) or "")
+		if self._T.coveredScreen == key and self.OverlayCoordinateRoot.UITransformComponent.AnchorsMin.x == 0.5 then return end
+		_UIViewportLayoutLogic:CoverScreen(self.OverlayCoordinateRoot, 0)
+		self._T.coveredScreen = key
 	end
 
 	@ExecSpace("ClientOnly")

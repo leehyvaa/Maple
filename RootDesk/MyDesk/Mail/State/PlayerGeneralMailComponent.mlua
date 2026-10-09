@@ -121,6 +121,42 @@ script PlayerGeneralMailComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table DeliverEquipmentSaleProceeds(string deliveryId, integer gold, string characterName)
+		-- The total for a departing member's exclusive gear (equipped or in the warehouse) arrives as one mail
+		-- (2026-10-10). The caller's unit of work has enlisted this mailbox and the Resources domain and commits
+		-- them with the sale. A full mailbox does not refuse this mail; when it cannot be kept (feature off,
+		-- mailbox not loaded, save budget) the meso is credited directly under the same once-key instead.
+		if gold <= 0 then return { ok = true, code = "OK", mailed = false } end
+		local data = _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") and self:CreateWorkingCopy() or nil
+		if data ~= nil then
+			local mailId = "mail:" .. deliveryId
+			if data.delivered[deliveryId] ~= nil or data.mails[mailId] ~= nil then
+				return { ok = true, code = "ALREADY_DELIVERED", mailed = true }
+			end
+			local now = _UtcSchedulePolicyLogic:NowUtcMs()
+			data.mails[mailId] = { mailId = mailId, templateId = "EQUIPMENT_SALE_PROCEEDS",
+				title = _SystemTextCatalogLogic:Get("equipment.sale.mail_title"),
+				message = _SystemTextCatalogLogic:Format("equipment.sale.mail_message", { characterName = characterName }),
+				sender = _SystemTextCatalogLogic:Get("equipment.sale.mail_sender"),
+				attachmentJson = _HttpService:JSONEncode({ items = { gold = gold } }), createdAtUtcMs = now,
+				expiresAtUtcMs = now + 90 * 86400000, read = false, claimed = false, revoked = false }
+			data.delivered[deliveryId] = now
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.GeneralMailKey)
+			if descriptor ~= nil and (descriptor.warnBytes or 0) > 0 and #_HttpService:JSONEncode(data) <= descriptor.warnBytes then
+				self:Store(data)
+				log("DE-MAIL EQUIPMENT_SALE_PROCEEDS delivery=" .. deliveryId .. " gold=" .. tostring(gold))
+				return { ok = true, code = "OK", mailed = true }
+			end
+			log_warning("DE-MAIL EQUIPMENT_SALE_PROCEEDS_DIRECT delivery=" .. deliveryId .. " reason=MAILBOX_STORAGE_LIMIT")
+		end
+		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then return { ok = false, code = "RESOURCE_DOMAIN_MISSING" } end
+		local credited = resources:AddGoldOnce(deliveryId, gold)
+		if not credited.ok then return credited end
+		return { ok = true, code = "OK", mailed = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end

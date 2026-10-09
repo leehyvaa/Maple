@@ -396,11 +396,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if key == "high_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore") end
 		if key == "rare_resource" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource") end
 		if key == "expedition_token" then return _PresentationCopyCatalogLogic:Text("shop.currency.expedition_token") end
-		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-		if catalog ~= nil and catalog.items ~= nil and catalog.items[key] ~= nil then
-			return _GrowthItemCatalogLogic:ItemName(catalog, key)
-		end
-		return key
+		-- ItemName resolves exact, prefix, then the catalog fallback row, and returns the ID only without a
+		-- snapshot or any row (this used to probe a nonexistent `items` map, so materials showed their codes).
+		return _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), key)
 	end
 
 	@ExecSpace("ClientOnly")

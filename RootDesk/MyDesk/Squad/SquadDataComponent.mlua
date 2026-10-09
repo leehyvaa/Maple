@@ -124,7 +124,8 @@ script SquadDataComponent extends Component
 				return false
 			end
 		end
-		-- Optional for legacy saves; references may outlive a retired character until overwritten.
+		-- Optional for legacy saves. Retirement and release drop presets naming the departing member
+		-- (RemoveCharacterFromAllSquads); presets saved before 2026-10-09 may still name a retired character.
 		if data.dispatchPresets ~= nil then
 			if type(data.dispatchPresets) ~= "table" then return false end
 			for key, preset in pairs(data.dispatchPresets) do
@@ -384,11 +385,28 @@ script SquadDataComponent extends Component
 		if specialResult.changed then
 			changed = true
 		end
+		-- A dispatch preset must hold exactly three members, so a preset naming the departing member is
+		-- dropped whole rather than left pointing at a character that no longer exists (2026-10-09).
+		local clearedPresetCount = 0
+		for _, key in ipairs({ "PRESET:1", "PRESET:2", "PRESET:3" }) do
+			local preset = data.dispatchPresets ~= nil and data.dispatchPresets[key] or nil
+			if type(preset) == "table" then
+				for _, memberId in ipairs(preset.memberIds or {}) do
+					if memberId == characterId then
+						data.dispatchPresets[key] = nil
+						clearedPresetCount += 1
+						changed = true
+						break
+					end
+				end
+			end
+		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
-		return { ok = true, code = "OK", mutated = changed, clearedSpecialCount = specialResult.clearedCount }
+		return { ok = true, code = "OK", mutated = changed, clearedSpecialCount = specialResult.clearedCount,
+			clearedPresetCount = clearedPresetCount }
 	end
 
 	@ExecSpace("ServerOnly")

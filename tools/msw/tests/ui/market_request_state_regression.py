@@ -53,7 +53,15 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui.PageText={Text='',Entity={Parent=panel}}
             ui.DetailText={Text=''};ui.BidText={Text=''}
             ui.BalanceText={Text='10000'};ui.StatusText={Text='before'}
+            function tab()return {Entity={SpriteGUIRendererComponent={ImageRUID=''},
+                TextGUIRendererComponent={Text='',FontColor=nil}}}end
+            ui.MarketTabButton=tab();ui.MyBidsTabButton=tab()
+            _PresentationAssetCatalogLogic.GetRuid=function(_,key)return key end
+            DataRef=DataRef or function(v)return v end
+            Color=Color or setmetatable({white={r=1,g=1,b=1,a=1}},
+                {__call=function(_,r,g,b,a)return {r=r,g=g,b=b,a=a}end})
             ui.GetRowButtons=function()return rows end
+            authoredRenderRow=ui.RenderListingRow
             ui.RenderListingRow=function()end
             ui.ResizeDetailContent=function()resizes=resizes+1 end
             childTexts={}
@@ -194,11 +202,16 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui:PlaceBid();assert(#bids==0)
         ''')
 
-    def test_own_listing_and_price_ceiling_are_visible_but_not_biddable(self):
+    def test_own_listing_is_biddable_and_price_ceiling_is_not(self):
+        # 2026-10-10: a member you released can be won back; only the price ceiling blocks a bid.
         self.lua.execute('''
             ui.Listings[1].isOwnListing=true
-            ui:RenderDetail();ui:PlaceBid()
-            assert(ui.BidButton.Entity.Enable and not ui.BidButton.Enable and #bids==0)
+            ui:RenderDetail()
+            assert(ui.BidButton.Enable, 'own listing keeps the bid button')
+            ui:PlaceBid()
+            assert(#bids==1, 'own listing bid is sent')
+            bids={}
+            ui.LatestMutationRequestId=''
             ui.Listings[1].isOwnListing=false
             ui.Listings[1].minimumBid=1100
             ui:RenderDetail();ui:PlaceBid();assert(#bids==0)
@@ -238,6 +251,63 @@ class MarketRequestStateRegression(unittest.TestCase):
             assert(#bids==1 and bids[1].listing=='A' and bids[1].amount==100)
         ''')
 
+
+    def test_my_bids_tab_filters_to_top_bids_and_keeps_the_selection(self):
+        # 2026-10-10: "시장 목록 | 내 입찰 목록" tabs; the second shows only listings you currently lead.
+        self.lua.execute('''
+            local mine=listing('B'); mine.myHighestBid=true
+            ui:Refresh()
+            reply('QueryTransferMarket',queries[#queries],{market={schemaVersion=1,serverNowUtcMs=900,
+                listings={listing('A'),mine,listing('C')}},gold=9000})
+            assert(#ui.Listings==3 and ui.ListFilter=='ALL')
+            ui:SelectRow(2)
+            ui:SelectListFilter('MY_BIDS')
+            assert(#ui.Listings==1 and ui.Listings[1].listingId=='B' and ui.SelectedIndex==1,
+                'only the top bid stays visible and remains selected')
+            assert(ui.MyBidsTabButton.Entity.SpriteGUIRendererComponent.ImageRUID=='UI.BLUE_BUTTON_SAFE.ACCENT'
+                and ui.MarketTabButton.Entity.SpriteGUIRendererComponent.ImageRUID=='UI.BLUE_BUTTON_SAFE.SECONDARY')
+            assert(ui.MyBidsTabButton.Entity.TextGUIRendererComponent.Text=='translated:ui.market.tab_my_bids')
+            -- A fresh read while the tab is open keeps the filter.
+            ui:Refresh()
+            reply('QueryTransferMarket',queries[#queries],{market={schemaVersion=1,serverNowUtcMs=900,
+                listings={listing('A'),mine}},gold=9000})
+            assert(ui.ListFilter=='MY_BIDS' and #ui.Listings==1 and #ui.AllListings==2)
+            ui:SelectListFilter('ALL')
+            assert(#ui.Listings==2 and ui.Listings[ui.SelectedIndex].listingId=='B')
+        ''')
+
+    def test_my_bids_tab_without_bids_says_so(self):
+        self.lua.execute('''
+            ui:SelectListFilter('MY_BIDS')
+            assert(#ui.Listings==0 and ui.SelectedIndex==0)
+            assert(ui.StatusText.Text=='translated:ui.market.my_bids_empty')
+            _UILogic={SetSiblingIndex=function()end,GetSiblingIndex=function()return 0 end}
+            ui.BalanceText.Entity={UITransformComponent={}}
+            ui.CloseButton={Entity={UITransformComponent={}}}
+            ui:Open()
+            assert(ui.ListFilter=='ALL', 'a new visit starts on the market list')
+        ''')
+
+    def test_row_badge_marks_only_the_listings_you_lead(self):
+        self.lua.execute('''
+            local function rowEntity()
+                local badge={Enable=false}
+                local stars={}
+                return {TextGUIRendererComponent={Text=''},SpriteGUIRendererComponent={},
+                    GetChildByName=function(_,name)
+                        if name=='BidBadge' then return badge end
+                        if name=='AbilityRating' then return stars end
+                    end}, badge
+            end
+            _PresentationAssetCatalogLogic.GetRuid=function(_,key)return key end
+            local entity,badge=rowEntity()
+            local mine=listing('B'); mine.myHighestBid=true
+            authoredRenderRow(ui,{Entity=entity},mine,false)
+            assert(badge.Enable and childTexts.BidBadge=='translated:ui.market.bid_badge')
+            assert(childTexts.Source=='translated:ui.market.source_user_short')
+            authoredRenderRow(ui,{Entity=entity},listing('A'),false)
+            assert(not badge.Enable, 'another listing in the same row slot drops the mark')
+        ''')
 
 if __name__ == '__main__':
     unittest.main()

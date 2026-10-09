@@ -120,6 +120,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			context.ConfirmRelease)
 		handlers.releaseCancel = context.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent,
 			context.CancelRelease)
+		-- The final "really release?" window: its red button sends the release, its X (and Esc / an outside tap,
+		-- which the dismiss catalog routes to the X) closes the whole release flow back to the member (2026-10-10).
+		local final = self:ReleaseFinalPopup(context)
+		if isvalid(final) then
+			handlers.releaseFinal = final:GetChildByName("ReleaseButton"):ConnectEvent(ButtonClickEvent, function()
+				self:SupportFinalRelease("default")
+			end)
+			handlers.releaseFinalClose = final:GetChildByName("CloseButton"):ConnectEvent(ButtonClickEvent, function()
+				self:SupportCancelRelease("default")
+			end)
+		end
 		if isvalid(context.PromotionConfirmButton) then
 			handlers.promotionConfirm = context.PromotionConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 				context.ConfirmPromotion)
@@ -461,8 +472,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		context.ReleaseCancelButton.Entity.Enable = true
 		temp.releaseCharacterId = context.GetSelectedCharacterId()
 		temp.releaseReceipt = nil
+		self:SupportCloseReleaseFinal(sessionKey)
 		context.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.asset.203")
 		context.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
+		self:ClearReleaseQuoteDetails(context)
 		context.ReleaseConfirm.Enable = true
 		context.ReleaseConfirmButton.Entity.Enable = false
 		local requestId = "market-release-quote-" .. _UtilLogic:NewGuid()
@@ -476,18 +489,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local temp = context.GetTemp()
-		if context.GetPendingCharacterAction() == "RELEASE_FAREWELL" then
-			local receipt = temp.releaseReceipt or {}
-			context.SetPendingCharacterAction("RELEASE_PAYOUT")
-				context.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_title")
-				_UIPresentationMotionLogic:Play(context.ReleaseQuoteText.Entity, "POP_IN")
-				context.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_prefix")
-					.. tostring(receipt.payout or 0)
-					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.payout_suffix")
-			log("DE-RELEASE PAYOUT_PRESENT amount=" .. tostring(receipt.payout or 0))
-			return
-		end
-		if context.GetPendingCharacterAction() == "RELEASE_PAYOUT" then self:SupportCancelRelease(sessionKey) return end
 		if _ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(sessionKey) then
 			if context.GetPendingCharacterAction() == "NOTICE" then self:SupportCancelRelease(sessionKey) end
 			return
@@ -506,6 +507,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local temp = context.GetTemp()
+		self:SupportCloseReleaseFinal(sessionKey)
 		context.ReleaseConfirm.Enable = false
 		temp.releaseReceipt = nil
 		context.ReleaseCancelButton.Entity.Enable = true
@@ -514,6 +516,150 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		context.SetPendingCharacterAction("")
 		local requestIds = temp.maintenanceRequestIds or {}
 		requestIds.MarketReleaseQuote = nil
+	end
+	@ExecSpace("ClientOnly")
+	method Entity ReleaseFinalPopup(table context)
+		-- The small "really release?" window that sits above the release quote (2026-10-09).
+		if context == nil or not isvalid(context.ReleaseConfirm) or context.ReleaseConfirm.GetChildByName == nil then return nil end
+		return context.ReleaseConfirm:GetChildByName("FinalConfirm")
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportReleaseButton(string sessionKey)
+		-- The quote's red button. A priced release asks once more; any other use of the popup keeps its old path.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local final = self:ReleaseFinalPopup(context)
+		if context.GetPendingCharacterAction() ~= "RELEASE" or context.GetPendingReleaseVersion() <= 0 or not isvalid(final) then
+			self:SupportConfirmRelease(sessionKey)
+			return
+		end
+		local copy = _PresentationCopyCatalogLogic
+		final:GetChildByName("Question").TextGUIRendererComponent.Text = copy:Text("ui.maintenance.lifecycle.release_final_question")
+		local button = final:GetChildByName("ReleaseButton")
+		button.TextGUIRendererComponent.Text = copy:Text("ui.asset.196")
+		button.ButtonComponent.Enable = true
+		final.Enable = true
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportSwapToFinal(context.ReleaseConfirm, final)
+		-- Runtime sibling order does not follow the authored order: keep the window above the quote and its
+		-- own dim film and frame beneath the question and buttons.
+		_UILogic:SetSiblingIndex(final.UITransformComponent, 1000000)
+		for index, name in ipairs({ "Backdrop", "Frame" }) do
+			local layer = final:GetChildByName(name)
+			if isvalid(layer) then _UILogic:SetSiblingIndex(layer.UITransformComponent, index) end -- 1-based
+		end
+		log("DE-RELEASE FINAL_CONFIRM_OPEN")
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportCloseReleaseFinal(string sessionKey)
+		-- Closes the final window and puts the quote's own parts back for its next opening.
+		local context = self:GetContext(sessionKey)
+		local final = self:ReleaseFinalPopup(context)
+		if isvalid(final) then final.Enable = false end
+		if context ~= nil and isvalid(context.ReleaseConfirm) then
+			_ExpeditionMaintenanceInteractionSupportLogic:SupportRestoreFromFinal(context.ReleaseConfirm)
+		end
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportFinalRelease(string sessionKey)
+		-- The final window's red button sends the release. The small window stays (button disabled) until the
+		-- server answers: success closes everything behind the reward overlay, a refusal closes it with a notice.
+		local context = self:GetContext(sessionKey)
+		local final = self:ReleaseFinalPopup(context)
+		-- Same preconditions as SupportConfirmRelease, so the disabled button never strands the window.
+		if context == nil or context.GetPendingReleaseVersion() <= 0 or context.GetBridge() == nil
+			or context.GetSelectedCharacterId() == "" then
+			self:SupportCancelRelease(sessionKey)
+			return
+		end
+		if isvalid(final) then final:GetChildByName("ReleaseButton").ButtonComponent.Enable = false end
+		self:SupportConfirmRelease(sessionKey)
+	end
+	@ExecSpace("ClientOnly")
+	method string GroupedAmount(number amount)
+		-- "13,000" with no multiplier prefix, for the meso rows beside an icon.
+		return string.sub(_RewardIconStripPresenterLogic:FormatAmount(amount), 2)
+	end
+	@ExecSpace("ClientOnly")
+	method void SetReleaseRow(table context, string rowName, number amount)
+		-- One meso row of the release quote; a negative amount hides the row.
+		local row = isvalid(context.ReleaseConfirm) and context.ReleaseConfirm:GetChildByName(rowName) or nil
+		if not isvalid(row) then return end
+		row.Enable = amount >= 0
+		if amount < 0 then return end
+		local labelKey = rowName == "SaleRow" and "release_sale_label" or "release_payout_label"
+		row:GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle." .. labelKey)
+		row:GetChildByName("Amount").TextGUIRendererComponent.Text = self:GroupedAmount(amount)
+	end
+	@ExecSpace("ClientOnly")
+	method void ClearReleaseQuoteDetails(table context)
+		-- Loading and refused quotes show only the question line.
+		self:SetReleaseRow(context, "PayoutRow", -1)
+		self:SetReleaseRow(context, "SaleRow", -1)
+		local note = isvalid(context.ReleaseConfirm) and context.ReleaseConfirm:GetChildByName("NoteText") or nil
+		if isvalid(note) then note.TextGUIRendererComponent.Text = "" end
+	end
+	@ExecSpace("ClientOnly")
+	method void RenderReleaseQuote(table context, table payload)
+		-- Question, the transfer bonus, the bound-equipment sale (only when any is bound) and two fixed notes.
+		-- The auction start price is not shown: the releaser never receives the winning bid (2026-10-09).
+		local copy = _PresentationCopyCatalogLogic
+		context.ReleaseQuoteText.Text = copy:Format("ui.facility.046", { tostring(payload.characterName) })
+		self:SetReleaseRow(context, "PayoutRow", math.max(0, math.floor(tonumber(payload.releasePayout) or 0)))
+		local saleGold = math.floor(tonumber(payload.saleGold) or 0)
+		self:SetReleaseRow(context, "SaleRow", saleGold > 0 and saleGold or -1)
+		local days = math.max(1, math.floor((tonumber(payload.retentionMs) or 0) / 86400000 + 0.5))
+		local note = isvalid(context.ReleaseConfirm) and context.ReleaseConfirm:GetChildByName("NoteText") or nil
+		if isvalid(note) then
+			note.TextGUIRendererComponent.Text = copy:Text("ui.maintenance.lifecycle.release_note_items")
+				.. "\n" .. copy:Format("ui.maintenance.lifecycle.release_note_market", { tostring(days) })
+		end
+	end
+	@ExecSpace("ClientOnly")
+	method boolean ReturnToGalleryAfterRelease(table context)
+		-- The released member no longer exists, so its detail closes onto the 정비 gallery (2026-10-10).
+		-- The detail visit is dropped from history first, so Back from the gallery never reopens it (it goes to
+		-- whatever preceded the gallery, normally HOME). Coming from the gallery, history Back restores its page
+		-- and filter; any other entry opens the gallery directly. Either route issues its own fresh roster read.
+		if _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" then return false end
+		local bridge = context.GetBridge()
+		if bridge ~= nil then bridge:InvalidateSnapshotCache("ReleaseCharacter") end
+		_UIScreenHistoryLogic:ForgetCurrent()
+		local visits = _UIScreenHistoryLogic.Visits or {}
+		local previous = visits[#visits]
+		if previous ~= nil and previous.screen == "MANAGEMENT" and _UITransitionStatusLogic:IsIdle()
+			and not _UIScreenHistoryLogic:IsRestoring() then
+			log("DE-RELEASE RETURN_GALLERY route=HISTORY_BACK")
+			_UIScreenHistoryLogic:Back()
+		else
+			log("DE-RELEASE RETURN_GALLERY route=OPEN_MANAGEMENT")
+			_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
+		end
+		return true
+	end
+	@ExecSpace("ClientOnly")
+	method table ReleaseRewardEntries(table payload)
+		-- The transfer bonus as a meso card for the shared reward overlay. The exclusive gear sale arrives by mail
+		-- (2026-10-10); only when the server had to credit it directly does it get a second card here.
+		local copy = _PresentationCopyCatalogLogic
+		local entries = {}
+		local parts = { { amount = payload.releasePayout, key = "ui.maintenance.lifecycle.release_payout_label" } }
+		if payload.saleMailed ~= true then table.insert(parts, { amount = payload.saleGold, key = "ui.maintenance.sale_reward_name" }) end
+		for _, part in ipairs(parts) do
+			local amount = math.floor(tonumber(part.amount) or 0)
+			if amount > 0 then
+				table.insert(entries, { itemId = "gold", amount = amount,
+					name = copy:Text(part.key),
+					amountText = _RewardIconStripPresenterLogic:FormatAmount(amount) })
+			end
+		end
+		return entries
+	end
+	@ExecSpace("ClientOnly")
+	method string ReleaseBlockedText(string code)
+		-- Player-facing reason for a refused release quote (TransferMarketApplicationLogic.ValidateReleaseEligibility).
+		local suffix = ({ CHARACTER_MIN_ROSTER = "roster", ITEM_LOCKED = "item",
+			CHARACTER_LEVELUP_PENDING = "busy", CHARACTER_HEAVY_INJURY = "busy", CHARACTER_JOB_LOCKED = "busy" })[code or ""] or "generic"
+		return _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.release_blocked_" .. suffix)
 	end
 	@ExecSpace("ClientOnly")
 	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
@@ -529,8 +675,24 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				context.StatusText.Text = ""
 				return true
 			end
-			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
+			if operation == "MarketReleaseQuote" then
+				-- A refused quote leaves nothing to confirm. The reason replaces the loading line inside the
+				-- popup itself, because StatusText is hidden on the member detail screen (2026-10-09).
+				context.ReleaseQuoteText.Text = self:ReleaseBlockedText(envelope.code)
+				self:ClearReleaseQuoteDetails(context)
+				context.ReleaseConfirmButton.Entity.Enable = false
+				return true
+			end
+			if operation == "ReleaseCharacter" then
 				context.ReleaseConfirmButton.Entity.Enable = true
+				local final = self:ReleaseFinalPopup(context)
+				if isvalid(final) and final.Enable then
+					-- The quote is hidden behind the final window, so the refusal closes the flow with a notice.
+					self:SupportCancelRelease(sessionKey)
+					_NoticePopupLogic:Show(self:ReleaseBlockedText(envelope.code), "MAINTENANCE_RELEASE_FAILED")
+					context.StatusText.Text = ""
+					return true
+				end
 			end
 			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
 				context.Render()
@@ -553,31 +715,22 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if operation == "MarketReleaseQuote" then
 			context.SetPendingReleaseVersion(payload.characterDataVersion or 0)
 			temp.releaseCharacterName = tostring(payload.characterName or "")
-			context.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Format("ui.facility.046", { tostring(payload.characterName) })
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(payload.releasePayout)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(payload.startPrice)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.048") .. _PresentationCopyCatalogLogic:Text("ui.facility.050")
+			self:RenderReleaseQuote(context, payload)
 			context.ReleaseConfirmButton.Entity.Enable = true
 		elseif operation == "ReleaseCharacter" then
-				temp.releaseReceipt = { name = temp.releaseCharacterName
-					or _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.member_fallback"),
-					payout = payload.releasePayout or 0 }
-			context.SetPendingCharacterAction("RELEASE_FAREWELL")
-			context.ReleaseCancelButton.Entity.Enable = false
-			_UIPresentationMotionLogic:Play(context.ReleaseQuoteText.Entity, "POP_IN")
-			context.ReleaseConfirm.Enable = true
-			context.ReleaseConfirmButton.Entity.Enable = true
-				context.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_title")
-				context.ReleaseQuoteText.Text = temp.releaseReceipt.name
-					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.farewell_suffix")
-			log("DE-RELEASE FAREWELL name=" .. temp.releaseReceipt.name)
-			context.SetPendingReleaseVersion(0)
-			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
-				.. tostring(payload.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
-			temp.maintenanceLoadId = requestId
-			context.GetBridge():RequestLoadCached(requestId, false)
+			-- The transfer bonus and the bound-equipment sale arrive together through the shared reward
+			-- overlay; the popup closes at once instead of the old farewell / payout steps (2026-10-09).
+			local entries = self:ReleaseRewardEntries(payload)
+			log("DE-RELEASE REWARD payout=" .. tostring(payload.releasePayout or 0)
+				.. " sale=" .. tostring(payload.saleGold or 0) .. " cards=" .. tostring(#entries))
+			self:SupportCancelRelease(sessionKey)
+			context.StatusText.Text = ""
+			if not self:ReturnToGalleryAfterRelease(context) then
+				local requestId = "ui-load-" .. _UtilLogic:NewGuid()
+				temp.maintenanceLoadId = requestId
+				context.GetBridge():RequestLoadCached(requestId, false)
+			end
+			if #entries > 0 then _RewardAcquireOverlayLogic:Show(entries, "MARKET_RELEASE") end
 		else
 			context.SetSnapshot(payload)
 			context.RefreshDynamicSelections()
@@ -715,8 +868,19 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton) then
 			handlers.equipmentConfirm = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_ExpeditionMaintenanceInteractionSupportLogic:SupportConfirmEquipmentAction("default")
+					-- A sale asks once more in the small final window (2026-10-10); other actions run at once.
+					_ExpeditionMaintenanceInteractionSupportLogic:SupportEquipmentConfirmButton("default")
 				end)
+		end
+		local saleFinal = _ExpeditionMaintenanceInteractionSupportLogic:EquipmentFinalPopup()
+		if isvalid(saleFinal) then
+			handlers.equipmentSaleFinal = saleFinal:GetChildByName("ReleaseButton"):ConnectEvent(ButtonClickEvent, function()
+				_ExpeditionMaintenanceInteractionSupportLogic:SupportFinalEquipmentSale("default")
+			end)
+			-- Its X (and Esc / outside tap) ends the whole sale and returns to the warehouse (2026-10-10).
+			handlers.equipmentSaleFinalClose = saleFinal:GetChildByName("CloseButton"):ConnectEvent(ButtonClickEvent, function()
+				_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+			end)
 		end
 		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton) then
 			handlers.equipmentConfirmCancel = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton.Entity:ConnectEvent(ButtonClickEvent,

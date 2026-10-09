@@ -819,6 +819,65 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string PromotionAmountText(number owned, number required)
+		-- "78,389 / 5,000": the shared reward formatter groups digits; its leading multiplier sign is dropped.
+		local strip = _RewardIconStripPresenterLogic
+		return string.sub(strip:FormatAmount(owned), 2) .. " / " .. string.sub(strip:FormatAmount(required), 2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutPromotionRows(table chips)
+		-- Places the visible condition chips in the middle of the promotion window (2026-10-09). Level and meso
+		-- take a full line; materials share lines two by two once there is more than one of them.
+		-- 680 matches the summary text width inside the 760 window; half chips then keep a two-word
+		-- material name ("바람의 정수") on one line instead of wrapping it (2026-10-10).
+		local fullWidth, height, gap, top, area = 680, 60, 12, 136, 348
+		local lines = {}
+		local pending = nil
+		local narrowCount = 0
+		for _, chip in ipairs(chips) do
+			if not chip.wide then narrowCount += 1 end
+		end
+		for _, chip in ipairs(chips) do
+			if chip.wide or narrowCount < 2 then
+				table.insert(lines, { chip })
+			elseif pending == nil then
+				pending = { chip }
+				table.insert(lines, pending)
+			else
+				table.insert(pending, chip)
+				pending = nil
+			end
+		end
+		local block = #lines * height + math.max(0, #lines - 1) * gap
+		local y = top + math.max(0, (area - block) / 2)
+		for _, line in ipairs(lines) do
+			local width = #line == 1 and fullWidth or (fullWidth - gap) / 2
+			for index, chip in ipairs(line) do
+				local x = #line == 1 and 0 or ((index == 1) and -(width + gap) / 2 or (width + gap) / 2)
+				local transform = chip.entity.UITransformComponent
+				transform.anchoredPosition = Vector2(x, -y)
+				transform.RectSize = Vector2(width, height)
+				local wide = #line == 1
+				local name = chip.entity:GetChildByName("NameText")
+				local amount = chip.entity:GetChildByName("AmountText")
+				local amountWidth = wide and 250 or 84
+				if isvalid(amount) then
+					amount.UITransformComponent.RectSize = Vector2(amountWidth, 44)
+					amount.TextGUIRendererComponent.MaxSize = wide and 28 or 24
+				end
+				if isvalid(name) then
+					-- The 44px icon spans x 22..66; the name starts just after it and ends before the right-anchored amount.
+					name.UITransformComponent.anchoredPosition = Vector2(74, 0)
+					name.UITransformComponent.RectSize = Vector2(width - 74 - amountWidth - 28, 44)
+					name.TextGUIRendererComponent.MaxSize = wide and 26 or 22
+				end
+			end
+			y += height + gap
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyPromotionPlan(table plan, table viewIn)
 		local view = viewIn
 		if view == nil or not isvalid(view.promotionConfirmPopup) then
@@ -844,16 +903,18 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if isvalid(view.promotionRequirementTitleText) then
 			view.promotionRequirementTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.167")
 		end
-		local insufficientColor = Color(1, 0.2666667, 0.2666667, 1)
-		local normalColor = Color(0.294, 0.227, 0.157, 1)
+		local insufficientColor = Color(0.86, 0.2, 0.2, 1)
+		local normalColor = Color(0.12, 0.2, 0.35, 1)
+		local chips = {}
 
 		if isvalid(view.levelRow) then
 			view.levelRow.Enable = true
+			table.insert(chips, { entity = view.levelRow, wide = true })
 			if isvalid(view.levelNameText) then
 				view.levelNameText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.168")
 			end
 			if isvalid(view.levelAmountText) then
-				view.levelAmountText.Text = string.format("%d / %d", plan.currentLevel or 1, plan.requiredLevel or 0)
+				view.levelAmountText.Text = "Lv." .. tostring(plan.currentLevel or 1) .. " / Lv." .. tostring(plan.requiredLevel or 0)
 				if plan.isLevelSufficient == false then
 					view.levelAmountText.FontColor = insufficientColor
 				else
@@ -871,11 +932,20 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			if isvalid(rowEntity) then
 				if costEntry ~= nil then
 					rowEntity.Enable = true
+					table.insert(chips, { entity = rowEntity, wide = costEntry.id == "gold" })
 					if isvalid(nameText) then
 						nameText.Text = costEntry.name or ""
 					end
+					-- Each cost row leads with its item icon (meso included), like the facility upgrade costs.
+					local icon = rowEntity:GetChildByName("Icon")
+					if isvalid(icon) then
+						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_RewardIconStripPresenterLogic:IconRuid(costEntry.id or ""))
+						icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+						-- Material art sits small inside its canvas; scale it up to read as large as the meso icon.
+						_ItemIconFitLogic:Apply(icon.SpriteGUIRendererComponent)
+					end
 					if isvalid(amountText) then
-						amountText.Text = tostring(costEntry.owned or 0) .. " / " .. tostring(costEntry.required or 0)
+						amountText.Text = self:PromotionAmountText(costEntry.owned or 0, costEntry.required or 0)
 						if costEntry.isSufficient == false then
 							amountText.FontColor = insufficientColor
 						else
@@ -886,6 +956,13 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 					rowEntity.Enable = false
 				end
 			end
+		end
+		self:LayoutPromotionRows(chips)
+		-- Every tier caps the level until the member promotes; say so with this member's current cap.
+		local capNote = view.promotionConfirmPopup:GetChildByName("CapNoteText")
+		if isvalid(capNote) then
+			capNote.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Format(
+				"ui.maintenance.lifecycle.promotion_cap_note", { tostring(plan.requiredLevel or 0) })
 		end
 		if isvalid(view.promotionConfirmButton) then
 			view.promotionConfirmButton.Entity.Enable = true

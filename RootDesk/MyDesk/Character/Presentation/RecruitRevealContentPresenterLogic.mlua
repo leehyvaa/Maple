@@ -163,37 +163,61 @@ script RecruitRevealContentPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FillGeneral(Entity info, table character)
-		-- Up to five learned general skills as chips; a fresh recruit shows the empty line instead.
+		-- Five square slots in slot order, like the maintenance skill boxes: learned skills show only their
+		-- icon (the effect is in the hover card), open slots stay as empty boxes (2026-10-10).
 		self:SetText(info, "General/Title", self:Copy("ui.recruit.info.general"))
-		local owned = {}
 		local learned = character.skillSlots or {}
+		local general = self:Child(info, "General")
+		local entries = {}
 		for index = 1, 5 do
 			local id = tostring(learned["slot" .. tostring(index)] or "")
-			if id ~= "" then table.insert(owned, id) end
+			entries[index] = id ~= "" and self:SkillEntry(id) or { skillId = "",
+				name = _PresentationCopyCatalogLogic:Text("ui.skillchoice.051"),
+				detail = _PresentationCopyCatalogLogic:Text("skill.desc.slot.empty") }
+			self:PaintSlot(self:Child(general, "Slot" .. tostring(index)), entries[index])
 		end
-		local general = self:Child(info, "General")
-		for index = 1, 5 do
-			local chip = self:Child(general, "Chip" .. tostring(index))
-			if chip ~= nil then
-				chip.Enable = owned[index] ~= nil
-				if owned[index] ~= nil then self:FillChip(chip, owned[index]) end
-			end
-		end
-		self:SetText(info, "General/Empty", #owned == 0 and self:Copy("ui.recruit.info.general_none") or "")
+		self._T.generalEntries = entries
+		self:SetText(info, "General/Empty", "")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void FillChip(Entity chip, string skillId)
+	method table SkillEntry(string skillId)
 		-- Inherited unique skills can sit in a general slot, so both catalogs are consulted.
 		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, 1)
+		if unique ~= nil then
+			return { skillId = skillId, name = tostring(unique.name or skillId), level = unique.stage,
+				iconRuid = tostring(unique.iconRuid or ""), boxClass = "UNIQUE" }
+		end
 		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(skillId)
-		local name = unique ~= nil and tostring(unique.name or skillId) or _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
-		local ruid = unique ~= nil and tostring(unique.iconRuid or "") or (visual ~= nil and tostring(visual.iconRuid or "") or "")
-		self:SetText(chip, "Name", name)
-		local icon = self:Child(chip, "Icon")
+		local rule = _MonsterSkillCatalogLogic:Get(skillId)
+		return { skillId = skillId, name = _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId),
+			grade = rule ~= nil and (rule.grade or "") or "", iconRuid = visual ~= nil and tostring(visual.iconRuid or "") or "",
+			boxClass = (rule ~= nil and rule.kind == "PASSIVE") and "PASSIVE" or "ACTIVE" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintSlot(Entity slot, table entry)
+		-- Box colour follows the maintenance palette; an open slot keeps the gray empty box.
+		if slot == nil then return end
+		slot.Enable = true
+		local filled = (entry.skillId or "") ~= ""
+		slot.SpriteGUIRendererComponent.Color = _ExpeditionMaintenancePresenterLogic:ResolveSkillBoxBackground(
+			filled and (entry.boxClass or "ACTIVE") or "LOCKED")
+		local icon = self:Child(slot, "Icon")
 		if icon == nil then return end
+		local ruid = filled and (entry.iconRuid or "") or ""
 		icon.Enable = ruid ~= ""
-		if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		if ruid ~= "" then
+			icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GeneralSkillEntry(integer index)
+		-- The tooltip entry of one general slot in the reveal on screen.
+		local entries = self._T.generalEntries
+		return entries ~= nil and entries[index] or nil
 	end
 
 	@ExecSpace("ClientOnly")

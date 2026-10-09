@@ -108,9 +108,12 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(_UIPresentationFeatureCatalogLogic:IsAllowedTutorialTarget('MANAGEMENT.DETAIL:char-mage'))
             assert(not _UIPresentationFeatureCatalogLogic:IsAllowedTutorialTarget('MANAGEMENT.DETAIL:'))
             assert(flow:ResolveTarget('MANAGEMENT.DETAIL:char-mage')==card)
+            -- FIRST follows the gallery's first card (here char-mage) through the same card -> Detail switch.
+            assert(flow:ResolveTarget('MANAGEMENT.DETAIL:FIRST')==card)
             layout:SelectCard(1)
             assert(selected=='char-mage' and selections==1 and #routes==0)
             assert(flow:ResolveTarget('MANAGEMENT.DETAIL:char-mage')==detail)
+            assert(flow:ResolveTarget('MANAGEMENT.DETAIL:FIRST')==detail)
             layout:SelectCard(1); layout:SelectCard(1); layout:SelectCard(99)
             assert(selections==1 and #routes==0, 'reselecting cards must never open details')
             -- The quick panel's actual button callback calls NavigateDetail, which retains its route.
@@ -118,6 +121,15 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(#routes==1 and routes[1].action=='OPEN_MEMBER_DETAIL')
             local payload=_HttpService:JSONDecode(routes[1].payload)
             assert(payload.characterId=='char-mage' and payload.tab=='OVERVIEW')
+            -- FIRST is the gallery order, not the mage: re-sorted with another member first, it targets that card.
+            local members=layout.Members
+            layout.Members={{characterId='char-other'},members[1]}
+            local asked=nil
+            layout.FindCardEntity=function(_, id) asked=id; return card end
+            assert(flow:ResolveTarget('MANAGEMENT.DETAIL:FIRST')==card and asked=='char-other')
+            layout.Members={}
+            assert(flow:ResolveTarget('MANAGEMENT.DETAIL:FIRST')==nil)
+            layout.Members=members
         """)
 
     def test_old_scout_saves_resume_at_first_expedition(self):

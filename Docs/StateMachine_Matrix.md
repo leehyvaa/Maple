@@ -51,7 +51,7 @@
 | `STEP_CLAIM_FIRST_EXPEDITION` | Claim success emits `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` | Claim row visible; an already `CLAIMED` row (Claim All) advances immediately | Persist next step | `STEP_CLOSE_OBJECTIVES` |
 | `STEP_CLOSE_OBJECTIVES` | `OPEN_PRODUCT_HOME` navigation is observed | Expected action matches | Persist next step | `STEP_OPEN_MANAGEMENT` |
 | `STEP_OPEN_MANAGEMENT` | `OPEN_MANAGEMENT` navigation is observed | Expected action matches | Persist next step | `STEP_OPEN_MAGE_DETAIL` |
-| `STEP_OPEN_MAGE_DETAIL` | `OPEN_MEMBER_DETAIL` navigation is observed | `char-mage` selected, then right quick-panel Detail button pressed | Persist next step | `STEP_OPEN_SKILL_LOADOUT` |
+| `STEP_OPEN_MAGE_DETAIL` | `OPEN_MEMBER_DETAIL` navigation is observed | First gallery member (`MANAGEMENT.DETAIL:FIRST`) selected, then right quick-panel Detail button pressed | Persist next step | `STEP_OPEN_SKILL_LOADOUT` |
 | `STEP_OPEN_SKILL_LOADOUT` | `OPEN_CHARACTER_SKILLS` navigation is observed | Skill loadout button visible | Persist next step | `STEP_SELECT_SKILL_SLOT` |
 | `STEP_SELECT_SKILL_SLOT` | Slot 1 clicked | Loadout loaded and no request in flight | Persist next step | `STEP_SELECT_SKILL_STONE` |
 | `STEP_SELECT_SKILL_STONE` | `작열 핵탄` stone row clicked | Stone exists in candidates (the popup turns to its page) | Persist next step | `STEP_EQUIP_SKILL_STONE` |

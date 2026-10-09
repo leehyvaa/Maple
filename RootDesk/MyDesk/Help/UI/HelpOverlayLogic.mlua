@@ -283,6 +283,9 @@ script HelpOverlayLogic extends Logic
 		while isvalid(entity) and entity.UIGroupComponent == nil and depth < 32 do
 			local parent = entity.Parent
 			if not isvalid(parent) or parent.UITransformComponent == nil then return nil end
+			-- A grid or scroll layout places its cells at runtime, so their authored anchoredPosition is not where
+			-- they render: the tutorial frame sat up-left of the first gallery card (2026-10-09).
+			if parent.GridViewComponent ~= nil or parent.ScrollLayoutGroupComponent ~= nil then return nil end
 			local ct = entity.UITransformComponent
 			local pt = parent.UITransformComponent
 			local ax = ct.AnchorsMin.x + (ct.AnchorsMax.x - ct.AnchorsMin.x) * ct.Pivot.x - pt.Pivot.x

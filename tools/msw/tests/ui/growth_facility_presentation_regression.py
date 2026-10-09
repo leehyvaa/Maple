@@ -17,6 +17,7 @@ class ProgressPresentationRegression(unittest.TestCase):
             self.h.load_class(name, None)
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
                           {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext'})
+        self.h.load_class('ExpeditionMaintenanceInteractionSupportLogic', {'SupportSwapToFinal', 'SupportRestoreFromFinal'})
         self.h.load_class('ClinicSlotPolicyLogic')
         self.h.load_class('CharacterLifecycleCatalogLogic', {'GetLifecycleRule'})
         self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult', 'TrackFacilityRequest', 'Refresh', 'ResetSession'})
@@ -136,28 +137,62 @@ class ProgressPresentationRegression(unittest.TestCase):
             f:Show('clinic',4,4,{},{});assert(not f.Running)
         ''')
 
-    def test_release_farewell_then_existing_receipt_without_second_grant(self):
+    def test_release_success_closes_popup_and_shows_both_meso_cards_once(self):
+        # Since 2026-10-09 the farewell / payout steps are gone: the popup closes and the shared reward overlay
+        # shows the transfer bonus. The bound-equipment sale is mailed since 2026-10-10; only when the mail could not
+        # be kept (saleMailed absent) was it credited directly and shown as a second meso card. Nothing is requested again.
         self.h.lua.execute('''
-            local presentationCopy={
-                ['ui.maintenance.lifecycle.farewell_title']='새로운 여정',
-                ['ui.maintenance.lifecycle.farewell_suffix']='는 새로운 여정을 떠났습니다.',
-                ['ui.maintenance.lifecycle.payout_title']='이적자금 수령',
-                ['ui.maintenance.lifecycle.payout_prefix']='이적자금으로 <color=#B17A18>',
-                ['ui.maintenance.lifecycle.payout_suffix']=' 메소</color>를 받았습니다.'
-            }
-            local fallbackText=_PresentationCopyCatalogLogic.Text
-            _PresentationCopyCatalogLogic.Text=function(self,key)
-                return presentationCopy[key] or fallbackText(self,key)
-            end
-            v._T.releaseCharacterName='루나'
-            r:SupportHandleCharacterActionResult('default','ReleaseCharacter',{ok=true,payloadJson={releasePayout=2500}})
-            assert(v.PendingCharacterAction=='RELEASE_FAREWELL')
-            assert(v.ReleaseQuoteText.Text=='루나는 새로운 여정을 떠났습니다.')
-            assert(not v.ReleaseCancelButton.Enable)
+            local shown={}
+            _RewardIconStripPresenterLogic={FormatAmount=function(_,n) return 'x'..tostring(n) end}
+            _RewardAcquireOverlayLogic={Show=function(_,entries,source) table.insert(shown,{entries=entries,source=source}) end}
+            local loads=0;v.Bridge.RequestLoadCached=function() loads=loads+1 end
+            _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
+            v.ReleaseConfirm.Enable=true;v.PendingCharacterAction='RELEASE';v.PendingReleaseVersion=7
+            r:SupportHandleCharacterActionResult('default','ReleaseCharacter',{ok=true,payloadJson={releasePayout=2500,saleGold=300}})
+            assert(not v.ReleaseConfirm.Enable and v.PendingCharacterAction=='' and v.PendingReleaseVersion==0)
+            assert(#shown==1 and shown[1].source=='MARKET_RELEASE' and #shown[1].entries==2)
+            assert(shown[1].entries[1].itemId=='gold' and shown[1].entries[1].amount==2500)
+            assert(shown[1].entries[2].amount==300 and loads==1)
             r:SupportConfirmRelease('default')
-            assert(v.PendingCharacterAction=='RELEASE_PAYOUT' and v.ReleaseQuoteText.Text:find('2500',1,true))
-            r:SupportConfirmRelease('default');r:SupportConfirmRelease('default')
-            assert(requests==0 and not v.ReleaseConfirm.Enable and v._T.releaseReceipt==nil)
+            assert(requests==0 and #shown==1 and v._T.releaseReceipt==nil)
+        ''')
+
+    def test_release_success_leaves_the_member_detail_for_the_gallery(self):
+        # 2026-10-10: the released member is gone, so its detail closes onto the 정비 gallery. Coming from the
+        # gallery, history Back restores it (page / filter, no stale detail visit); otherwise the gallery opens.
+        self.h.lua.execute('''
+            _RewardIconStripPresenterLogic={FormatAmount=function(_,n) return 'x'..tostring(n) end}
+            local shown=0
+            _RewardAcquireOverlayLogic={Show=function() shown=shown+1 end}
+            local loads,invalidated=0,0
+            v.Bridge.RequestLoadCached=function() loads=loads+1 end
+            v.Bridge.InvalidateSnapshotCache=function(_,reason) assert(reason=='ReleaseCharacter'); invalidated=invalidated+1 end
+            local routes,backs={},0
+            _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL',Navigate=function(_,action,payload) table.insert(routes,action) end}
+            _UITransitionStatusLogic={IsIdle=function() return true end}
+            -- The live stack records the detail on top; ForgetCurrent drops it before the route is chosen.
+            local forgets=0
+            _UIScreenHistoryLogic={Visits={{screen='PRODUCT_HOME'},{screen='MANAGEMENT'},{screen='MEMBER_DETAIL'}},
+                Back=function() backs=backs+1 end,
+                ForgetCurrent=function(self) forgets=forgets+1; table.remove(self.Visits) end,
+                IsRestoring=function() return false end}
+            local function release()
+                v.ReleaseConfirm.Enable=true;v.PendingCharacterAction='RELEASE';v.PendingReleaseVersion=7
+                r:SupportHandleCharacterActionResult('default','ReleaseCharacter',{ok=true,payloadJson={releasePayout=2500}})
+            end
+            release()
+            assert(backs==1 and #routes==0 and invalidated==1 and loads==0 and shown==1,
+                'gallery entry: history Back with a fresh roster read, then the payout card')
+            _UIScreenHistoryLogic.Visits={{screen='PRODUCT_HOME'},{screen='SQUAD_FORMATION'},{screen='MEMBER_DETAIL'}}
+            release()
+            assert(backs==1 and #routes==1 and routes[1]=='OPEN_MANAGEMENT' and invalidated==2 and loads==0 and shown==2,
+                'any other entry opens the gallery directly')
+            -- Back would be ignored while a history restore runs, so the gallery opens directly then.
+            _UIScreenHistoryLogic.Visits={{screen='PRODUCT_HOME'},{screen='MANAGEMENT'},{screen='MEMBER_DETAIL'}}
+            _UIScreenHistoryLogic.IsRestoring=function() return true end
+            release()
+            assert(backs==1 and #routes==2 and routes[2]=='OPEN_MANAGEMENT', 'a running restore opens the gallery directly')
+            assert(forgets==3, 'every route drops the released detail from history first')
         ''')
 
     def test_upgrade_response_requires_matching_success_and_only_plays_once(self):

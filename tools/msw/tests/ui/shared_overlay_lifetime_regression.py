@@ -783,10 +783,13 @@ class SharedOverlayLifetime(unittest.TestCase):
             _AudioCueLogic.StopLoop=function() end; _AudioCueLogic.StopGroups=function() end
             _RecruitArrivalPresentationLogic={ResetSession=function() end}
             _RecruitRevealContentPresenterLogic={ResetSession=function() end}
+            _MonsterInfoTooltipPresenterLogic={Hide=function() end}
             UITouchDownEvent={}; UITouchDragEvent={}; UITouchUpEvent={}; UITouchEndDragEvent={}
             recruit.ScreenRoot={Enable=true}; recruit.Dim=eventEntity()
             recruit.Confirm=eventEntity(); recruit.Skip=eventEntity(); recruit.TearTouch=eventEntity()
             recruit.Avatar={Enable=true}; recruit.Reveal={UITransformComponent={}}
+            -- No general-skill slots in this lifetime fixture (their hover wiring is covered by recruit_reveal_regression).
+            recruit.Info={GetChildByName=function() return nil end}
             recruit.Particle={UIBasicParticleComponent={Stop=function() stops=stops+1 end}}
             recruit.Connections=nil; recruit.IntroView=nil
             recruit:OnBeginPlay(); stops=0

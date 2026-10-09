@@ -39,6 +39,8 @@ script RecruitRevealUILogic extends Logic
 	property Entity Particle = "1a5ea5f9-2b2c-4cdd-98bc-c7f31b1d85e3"
 	property Entity Skip = "51c8f839-0225-4105-ae77-1bc3749a5f9d"
 	property Entity ScreenFlash = "1d0af19e-7675-457c-9bf8-e4a41ef12281"
+	-- Shared skill card (same design as the maintenance screen) for the general-skill slots.
+	property Entity SkillTooltip = "1467e323-1965-4e9a-972e-d9110964b694"
 
 	property table Queue = nil
 	property table Active = nil
@@ -49,6 +51,7 @@ script RecruitRevealUILogic extends Logic
 	property integer Serial = 0
 	property number DeferredLogAt = 0
 	property number SettleAt = 2.25
+	property integer HoveredSkillSlot = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -69,6 +72,19 @@ script RecruitRevealUILogic extends Logic
 			{ self.TearTouch, UITouchDragEvent, function(event) self:OnDrag(event.TouchPoint) end },
 			{ self.TearTouch, UITouchUpEvent, function(event) self:OnRelease() end },
 			{ self.TearTouch, UITouchEndDragEvent, function(event) self:OnRelease() end } }
+		-- General skills are square icon slots; their effect is read by hovering (tapping on mobile).
+		local general = isvalid(self.Info) and self.Info:GetChildByName("General") or nil
+		for index = 1, 5 do
+			local slot = isvalid(general) and general:GetChildByName("Slot" .. tostring(index)) or nil
+			if isvalid(slot) then
+				local slotIndex = index
+				table.insert(bindings, { slot, UITouchEnterEvent, function() self:ShowGeneralSkill(slotIndex) end })
+				table.insert(bindings, { slot, UITouchExitEvent, function() self:HideGeneralSkill(slotIndex) end })
+				table.insert(bindings, { slot, UITouchDownEvent, function()
+					if _ApplicationService:IsMobilePlatform() then self:ShowGeneralSkill(slotIndex) end
+				end })
+			end
+		end
 		for _, binding in ipairs(bindings) do
 			if isvalid(binding[1]) then
 				local callback = binding[3]
@@ -136,6 +152,10 @@ script RecruitRevealUILogic extends Logic
 		active.clock += step
 		if active.clock < 0.3 then self:SetSpriteAlpha(self.Dim, 0.82 * math.min(1, active.clock / 0.25)) end
 		self:TickAvatar(active)
+		-- The skill card follows the pointer like the maintenance skill boxes.
+		if self.HoveredSkillSlot > 0 and isvalid(self.SkillTooltip) and self.SkillTooltip.Enable then
+			_MonsterInfoTooltipPresenterLogic:Position(self.SkillTooltip, _InputService:GetCursorPosition())
+		end
 		local phase = active.phase
 		if phase == "ENTER" or phase == "WAIT" then self:TickIntro(active)
 		elseif phase == "AUTO" then self:TickAuto(active)
@@ -646,9 +666,30 @@ script RecruitRevealUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowGeneralSkill(integer index)
+		-- Hovered slot's skill card; empty slots explain that the slot is open.
+		if self.Active == nil or not isvalid(self.SkillTooltip) then return end
+		self.HoveredSkillSlot = index
+		_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(self.SkillTooltip,
+			_RecruitRevealContentPresenterLogic:GeneralSkillEntry(index), "")
+		-- Place it now; OnUpdate only follows the pointer from the next frame.
+		_MonsterInfoTooltipPresenterLogic:Position(self.SkillTooltip, _InputService:GetCursorPosition())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideGeneralSkill(integer index)
+		-- Leaving the slot that owns the card hides it.
+		if self.HoveredSkillSlot ~= index then return end
+		self.HoveredSkillSlot = 0
+		_MonsterInfoTooltipPresenterLogic:Hide(self.SkillTooltip)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ReleasePresentation()
 		-- Parks the current display and effects before any caller callback; leaves queued arrivals alone.
 		self.Active = nil
+		self.HoveredSkillSlot = 0
+		_MonsterInfoTooltipPresenterLogic:Hide(self.SkillTooltip)
 		_AudioCueLogic:StopLoop("recruit-reveal")
 		_AudioCueLogic:StopGroups({ RECRUIT_FX = true, RECRUIT_PAPER = true, RECRUIT_STAR = true, RECRUIT_SIGN = true })
 		local view = self.IntroView or { screen = self.ScreenRoot, avatar = self.Avatar,

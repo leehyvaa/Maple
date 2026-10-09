@@ -49,11 +49,19 @@ script TransferMarketUILogic extends Logic
 
 	property TextGUIRendererComponent StatusText = "a092cedb-cc90-42f6-9240-877c1105c86a"
 
+	property ButtonComponent MarketTabButton = "ff9dc3b1-e0b3-488c-9fda-19d44641ce04"
+
+	property ButtonComponent MyBidsTabButton = "4b66403c-c1ea-4f4e-8e70-2e541a63935c"
+
 	property any Handlers = nil
 
 	property table RemainingLabels = nil
 
 	property table Listings = nil
+
+	property table AllListings = nil
+
+	property string ListFilter = "ALL"
 
 	property table PendingAcquisitions = nil
 
@@ -124,6 +132,12 @@ script TransferMarketUILogic extends Logic
 				selected and "UI.MARKET_LISTING.SELECTED" or "UI.MARKET_LISTING.AVAILABLE"))
 		self:SetChildText(row, "Source", _PresentationCopyCatalogLogic:Text(listing.sourceType == "SYSTEM_DAILY"
 			and "ui.market.source_daily_short" or "ui.market.source_user_short"))
+		-- The yellow mark shows the listings you lead without opening their details (2026-10-10).
+		local badge = row:GetChildByName("BidBadge")
+		if isvalid(badge) then
+			badge.Enable = listing.myHighestBid == true
+			if badge.Enable then self:SetChildText(row, "BidBadge", _PresentationCopyCatalogLogic:Text("ui.market.bid_badge")) end
+		end
 		-- Let the renderer wrap/ellipsize Unicode names without slicing UTF-8 bytes.
 		self:SetChildText(row, "Name", tostring(c.displayName or c.characterId or "?"))
 		self:SetChildText(row, "Level", tostring(c.level or 1))
@@ -154,6 +168,7 @@ script TransferMarketUILogic extends Logic
 			.. _ClientDisplaySettingsLogic:StatLabel("agi") .. " / " .. _ClientDisplaySettingsLogic:StatLabel("int")
 			.. "\n" .. _ClientDisplaySettingsLogic:StatLabel("vit") .. " / "
 			.. _ClientDisplaySettingsLogic:StatLabel("sense") .. " / " .. _ClientDisplaySettingsLogic:StatLabel("luck"))
+		self:RenderListFilterTabs()
 		for slot, button in ipairs(rows) do
 			if not isvalid(button) then
 				continue
@@ -170,11 +185,78 @@ script TransferMarketUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderListFilterTabs()
+		-- The selected tab takes the yellow accent skin, the other one the blue bar skin.
+		for _, tab in ipairs({ { button = self.MarketTabButton, filter = "ALL" },
+			{ button = self.MyBidsTabButton, filter = "MY_BIDS" } }) do
+			if isvalid(tab.button) then
+				local selected = self.ListFilter == tab.filter
+				local entity = tab.button.Entity
+				entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+					selected and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+				entity.TextGUIRendererComponent.FontColor = selected and Color(0.12, 0.22, 0.38, 1) or Color.white
+			end
+		end
+		if isvalid(self.MyBidsTabButton) then
+			self.MyBidsTabButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.market.tab_my_bids")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RebuildVisibleListings(string selectedId)
+		-- Rows, pages and the bid target index the visible list; the whole snapshot stays in AllListings.
+		local visible = {}
+		for _, listing in ipairs(self.AllListings or {}) do
+			if self.ListFilter ~= "MY_BIDS" or listing.myHighestBid == true then table.insert(visible, listing) end
+		end
+		self.Listings = visible
+		local pageSize = #self:GetRowButtons()
+		self.SelectedIndex = 0
+		for index, listing in ipairs(visible) do
+			if selectedId ~= "" and listing.listingId == selectedId then
+				self.SelectedIndex = index
+				self.PageIndex = math.ceil(index / pageSize)
+				break
+			end
+		end
+		self.PageIndex = math.max(1, math.min(self.PageIndex, math.max(1, math.ceil(#visible / pageSize))))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectListFilter(string filter)
+		-- "시장 목록" shows every listing; "내 입찰 목록" only those where you are the top bidder (2026-10-10).
+		if filter ~= "MY_BIDS" then filter = "ALL" end
+		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		self.ListFilter = filter
+		self.PageIndex = 1
+		self:RebuildVisibleListings(selected ~= nil and selected.listingId or "")
+		if filter == "MY_BIDS" and #self.Listings == 0 and self._T.marketReady == true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.my_bids_empty")
+		end
+		log("DE-MARKET LIST_FILTER filter=" .. filter .. " rows=" .. tostring(#self.Listings)
+			.. " total=" .. tostring(#(self.AllListings or {})))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes transfer market ui logic and its owned runtime resources.
 		self.Handlers = {}
 		self.Listings = {}
+		self.AllListings = {}
 		self.PendingAcquisitions = {}
+		if isvalid(self.MarketTabButton) then
+			self.Handlers.marketTab = self.MarketTabButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				-- Shows every listing on the server market.
+				self:SelectListFilter("ALL")
+			end)
+		end
+		if isvalid(self.MyBidsTabButton) then
+			self.Handlers.myBidsTab = self.MyBidsTabButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				-- Shows only the listings you currently lead.
+				self:SelectListFilter("MY_BIDS")
+			end)
+		end
 		self:RefreshRemainingLabels()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenDismissLogic:Back() end)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
@@ -234,6 +316,8 @@ script TransferMarketUILogic extends Logic
 		end
 		self.PageIndex = 1
 		self.SelectedIndex = 0
+		self.ListFilter = "ALL"
+		self:RebuildVisibleListings("")
 		self:Render()
 		self:Refresh()
 	end
@@ -295,7 +379,7 @@ script TransferMarketUILogic extends Logic
 			or self._T.marketReady ~= true or self.LatestQueryRequestId ~= ""
 			or self.LatestMutationRequestId ~= "" then return false end
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
-		return listing ~= nil and listing.isOwnListing ~= true and self:ListingRemaining(listing) > 0
+		return listing ~= nil and self:ListingRemaining(listing) > 0
 			and listing.minimumBid <= (listing.maximumBid or 9007199254740991)
 	end
 
@@ -347,7 +431,7 @@ script TransferMarketUILogic extends Logic
 		end
 		self:RenderRequestControls()
 		if self._T.marketReady ~= true or self.LatestMutationRequestId ~= "" or self.LatestQueryRequestId ~= "" then return end
-		for _, listing in ipairs(self.Listings) do
+		for _, listing in ipairs(self.AllListings or self.Listings) do
 			if self:ListingRemaining(listing) <= 0 then
 				-- One expiry-driven read settles the auction; failure leaves an explicit refresh action.
 				self:RequestMarketRefresh(true)
@@ -420,15 +504,15 @@ script TransferMarketUILogic extends Logic
 			.. _PresentationCopyCatalogLogic:Text("ui.market.019") .. (#skills > 0 and table.concat(skills,
 				", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
 			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
+			-- A member you released can be won back like any other listing (2026-10-10).
+			.. (listing.isOwnListing == true and ("\n" .. _PresentationCopyCatalogLogic:Text("ui.market.own_listing")) or "")
 		self:ResizeDetailContent()
 		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.minimum_bid") .. " " .. tostring(listing.minimumBid)
 		if listing.maximumBid ~= nil then
 			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.bid_range") .. " "
 				.. tostring(listing.minimumBid) .. " – " .. tostring(listing.maximumBid)
 		end
-		if listing.isOwnListing == true then
-			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.own_listing")
-		elseif listing.minimumBid > (listing.maximumBid or 9007199254740991) then
+		if listing.minimumBid > (listing.maximumBid or 9007199254740991) then
 			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.bid_limit")
 		end
 		self.BidButton.Entity.Enable = true
@@ -586,6 +670,12 @@ script TransferMarketUILogic extends Logic
 			end
 		end
 		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
+		if isvalid(self.MarketTabButton) and self.Handlers.marketTab ~= nil then
+			self.MarketTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.marketTab)
+		end
+		if isvalid(self.MyBidsTabButton) and self.Handlers.myBidsTab ~= nil then
+			self.MyBidsTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.myBidsTab)
+		end
 		for slot, button in ipairs(self:GetRowButtons()) do
 			if isvalid(button) and self.Handlers.rows ~= nil and self.Handlers.rows[slot] ~= nil then
 				button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot])
@@ -672,7 +762,7 @@ script TransferMarketUILogic extends Logic
 		end
 		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		local selectedId = selected ~= nil and selected.listingId or ""
-		self.Listings = payload.market.listings or {}
+		self.AllListings = payload.market.listings or {}
 		self.PendingAcquisitions = payload.pendingAcquisitions or {}
 		self.BalanceText.Text = tostring(payload.gold)
 		self._T.marketObservedAt = _UtilLogic.ElapsedSeconds
@@ -689,16 +779,9 @@ script TransferMarketUILogic extends Logic
 			and _PresentationCopyCatalogLogic:Text("ui.market.029")
 			or _PresentationCopyCatalogLogic:Text("ui.market.030"))
 		self:RenderPendingAcquisitionStatus()
-		self.PageIndex = math.max(1, math.min(self.PageIndex,
-			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
-		self.SelectedIndex = 0
-		for index, listing in ipairs(self.Listings) do
-			if listing.listingId == selectedId then
-				self.SelectedIndex = index
-				self.PageIndex = math.ceil(index / #self:GetRowButtons())
-				self.BidAmount = math.max(listing.minimumBid, self.BidAmount)
-				break
-			end
+		self:RebuildVisibleListings(selectedId)
+		if self.SelectedIndex > 0 then
+			self.BidAmount = math.max(self.Listings[self.SelectedIndex].minimumBid, self.BidAmount)
 		end
 		self:Render()
 		-- PlaceBid already returns QueryMarket's reconciled snapshot; another read used to clear new selections.

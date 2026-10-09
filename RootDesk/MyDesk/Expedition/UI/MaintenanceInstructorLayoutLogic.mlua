@@ -90,6 +90,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local popupActions={
 			Previous=function() self:CyclePicker(-1) end,Next=function() self:CyclePicker(1) end,
 			Cancel=function() detail.Control("MemberChrome/InstructorPicker").Enable=false end,
+			-- A tap on the dimmed backdrop closes the picker like Cancel (2026-10-09).
+			Backdrop=function() detail.Control("MemberChrome/InstructorPicker").Enable=false end,
 			Assign=function() maintenance.AssignSelectedInstructor() end,
 			Unassign=function() maintenance.UnassignSelectedInstructor() end
 		}
@@ -300,8 +302,20 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local dto=_ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorView(maintenance.GetSnapshot(),maintenance.GetSelectedInstructorId(),index,maintenance.GetSelectedCharacterId())
 		local popup=detail.Control("MemberChrome/InstructorPicker")
 		popup.Enable=true
+		-- Runtime sibling order here does not follow the authored order, so pin the dim film and the window
+		-- frame beneath the title, card and buttons each time the picker opens (2026-10-09).
+		for index,name in ipairs({"Backdrop","PanelFrame"}) do
+			local layer=popup:GetChildByName(name)
+			if isvalid(layer) then _UILogic:SetSiblingIndex(layer.UITransformComponent,index) end -- 1-based
+		end
+		-- Name on its own line above the details, plus a page counter for the left/right cycling (2026-10-09).
+		local shown=#ids>0 and (index-1+direction)%#ids+1 or 0
+		local nameText=popup:GetChildByName("NameText")
+		if isvalid(nameText) then nameText.TextGUIRendererComponent.Text=pending~=nil and "" or dto.name end
+		local pageText=popup:GetChildByName("PageText")
+		if isvalid(pageText) then pageText.TextGUIRendererComponent.Text=#ids>1 and (tostring(shown).." / "..tostring(#ids)) or "" end
 		popup:GetChildByName("Summary").TextGUIRendererComponent.Text=pending~=nil and maintenance.StatusText.Text
-			or (dto.name.."\n"..dto.summary.."\n"..dto.assignment)
+			or (isvalid(nameText) and (dto.summary.."\n"..dto.assignment) or (dto.name.."\n"..dto.summary.."\n"..dto.assignment))
 		popup:GetChildByName("Assign").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.maintenance.199")
 		popup:GetChildByName("Unassign").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.maintenance.200")
 		popup:GetChildByName("Assign").ButtonComponent.Enable=dto.canAssign and currentOwner==""

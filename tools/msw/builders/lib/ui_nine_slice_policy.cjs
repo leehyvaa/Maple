@@ -61,7 +61,7 @@ function usesWholeImage(entity, sprite) {
   if (entity.path.startsWith("/ui/HeadquartersUI/") && /Button$/.test(entity.path)
       && blueButtons.has(sprite.ImageRUID.DataId)) return true;
   return entity.path.startsWith("/ui/ExpeditionMaintenanceUI/")
-    && /\/Gallery\/(?:RosterGrid\/Template|Cards\/Card\d+)$/.test(entity.path)
+    && /\/Gallery\/(?:RosterGrid\/Template(?:\/MotionContent)?|Cards\/Card\d+)$/.test(entity.path)
     && sprite.ImageRUID.DataId === blueWindow;
 }
 const warehouse = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/";

@@ -91,6 +91,40 @@ local failSaveReason = nil
 local portMode = nil
 local writes = 0
 local commandCount = 0
+-- The market has no Maker in-memory branch any more (2026-10-10): every play mode goes through the
+-- GlobalDataStorage CAS. This port keeps the fixture shape the cases below were written against:
+-- storage.MakerState is the stored aggregate and a conditional update compares its exact encoding.
+local archivedRecords = {}
+local function useMakerPort()
+    local function recordPort(scope)
+        return {
+            GetAndWait=function(self,key)
+                if scope=='' and key==storage.StateKey then
+                    if storage.MakerState==nil then return 1000002,nil end
+                    return 0,_HttpService:JSONEncode(storage.MakerState)
+                end
+                local value=archivedRecords[scope..'|'..key]
+                if value==nil then return 1000002,nil end
+                return 0,value
+            end,
+            UpdateAndWait=function(self,key,expected,value)
+                local current=storage.MakerState~=nil and _HttpService:JSONEncode(storage.MakerState) or ''
+                if expected~=current then return 2000000,current end
+                storage.MakerState=_HttpService:JSONDecode(value)
+                storage.MakerRevision=(storage.MakerRevision or 0)+1
+                return 0,value
+            end,
+            BatchSetAndWait=function(self,values)
+                local keys={}
+                for key,value in pairs(values) do archivedRecords[scope..'|'..key]=value; table.insert(keys,key) end
+                return 0,keys
+            end,
+        }
+    end
+    _DataStorageService={GetGlobalDataStorage=function() return recordPort('') end,
+        GetUserDataStorage=function(_,profile) return recordPort(profile) end}
+end
+useMakerPort()
 local function makeListing(id)
     return {listingId=id, sourceType='NPC', state='LISTED', sellerProfileCode='',sellerExpeditionName='',
         startPrice=100, currentBid=0, currentBidderProfileCode='',currentBidderExpeditionName='',
@@ -336,7 +370,7 @@ do
     port.raw=original
     check(app:ReconcileBids(owner).ok and money()==900,'pending bid recovers after restoring the correct global revision')
 
-    Environment.IsPublishedPlay=function() return false end
+    Environment.IsPublishedPlay=function() return false end; useMakerPort()
     local function releaseOwner()
         resetMarket()
         local pending={PayloadJson='{"outbox":[]}',Hydrate=function(self,p)self.PayloadJson=p end,
@@ -348,10 +382,20 @@ do
         local characters={PayloadJson='{"characters":["character-one"]}',Hydrate=function(self,p)self.PayloadJson=p end,
             RestorePayload=function(self,p)self.PayloadJson=p end,
             RemoveForMarket=function(self)self.PayloadJson='{"characters":[]}';return{ok=true}end}
+        -- Release also leaves squads and returns/sells gear in the same save (2026-10-09); this member has none.
+        local squads={PayloadJson='{"squads":[]}',Hydrate=function(self,p)self.PayloadJson=p end,
+            RestorePayload=function(self,p)self.PayloadJson=p end,
+            RemoveCharacterFromAllSquads=function()return{ok=true,mutated=false}end}
+        local inventory={PayloadJson='{"items":{}}',Hydrate=function(self,p)self.PayloadJson=p end,
+            RestorePayload=function(self,p)self.PayloadJson=p end,
+            DetachCharacterForMarket=function()return{ok=true,mutated=false}end,
+            SellOptimizedForCharacter=function()return{ok=true,mutated=false,sold={},saleGold=0}end}
         local originalGet=owner.GetComponent
         owner.GetComponent=function(self,name)
             if name=='script.PendingJobComponent' then return pending end
             if name=='script.CharacterDataComponent' then return characters end
+            if name=='script.SquadDataComponent' then return squads end
+            if name=='script.PlayerInventoryComponent' then return inventory end
             return originalGet(self,name)
         end
         local id='release:orphan-one'
@@ -406,7 +450,7 @@ do
     check(not app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==1,'global activation acknowledgement loss retains durable outbox')
     check(_HttpService:JSONDecode(port.raw).listings[id].state=='LISTED','lost acknowledgement may already have activated the release')
     check(app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==0,'activation replay clears outbox only after global confirmation')
-    Environment.IsPublishedPlay=function() return false end
+    Environment.IsPublishedPlay=function() return false end; useMakerPort()
     resetMarket()
 end
 
@@ -512,16 +556,30 @@ check(support._T.requestRateBuckets[owner.Id]==nil, 'account leave releases rate
 Environment.IsPublishedPlay=function() return true end
 storage.StateKey='market'
 local seeded=_HttpService:JSONEncode({schemaVersion=1,version=9,winningServer='other'})
-local reads,sets,conditional=0,0,0
-_DataStorageService={GetGlobalDataStorage=function() return {
-    GetAndWait=function() reads=reads+1; if reads==1 then return 1000002,nil end; return 0,seeded end,
-    SetAndWait=function() sets=sets+1; return 0 end,
-    UpdateAndWait=function(self,key,expected,value) conditional=conditional+1; assert(expected==''); return 2000000,seeded end
-} end}
-local initialized=storage:LoadState(market:CreateState())
-check(initialized.ok and initialized.state.winningServer=='other' and sets==0 and conditional==1, 'racing initializer preserves other server state')
+-- Creation is elected through an atomic counter (2026-10-10): only ticket 1 may Set, and only after a
+-- second read still finds nothing, so a losing or late initializer never overwrites a stored market.
+local function racingPort(ticket)
+    local port={reads=0,sets=0,conditional=0,resets=0}
+    _DataStorageService={
+        GetGlobalDataStorage=function() return {
+            GetAndWait=function() port.reads=port.reads+1; if port.reads==1 then return 1000002,nil end; return 0,seeded end,
+            SetAndWait=function() port.sets=port.sets+1; return 0 end,
+            UpdateAndWait=function() port.conditional=port.conditional+1; return 2000000,seeded end
+        } end,
+        GetSortableDataStorage=function() return {
+            IncreaseAndWait=function() return 0,ticket end,
+            SetAndWait=function() port.resets=port.resets+1; return 0 end
+        } end}
+    return port
+end
+for _,ticket in ipairs({2,1}) do
+    local port=racingPort(ticket)
+    local initialized=storage:LoadState(market:CreateState())
+    check(initialized.ok and initialized.state.winningServer=='other' and port.sets==0 and port.conditional==0 and port.resets==0,
+        'racing initializer preserves other server state (ticket '..ticket..')')
+end
 check(not actualCAS(storage,'expected',{blob=string.rep('x',50001)}).ok, 'oversized conditional update rejected before native call')
-Environment.IsPublishedPlay=function() return false end
+Environment.IsPublishedPlay=function() return false end; useMakerPort()
 
 -- Execute the authored screen/full snapshot selection with explicit unrelated domain fixtures.
 local projector = _PlayerClientSnapshotProjectorLogic

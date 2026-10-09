@@ -189,6 +189,8 @@ class InstructorJourney(unittest.TestCase):
         self.h.lua.execute('''
             v=_ExpeditionMaintenanceUILogic;support=_ExpeditionMaintenanceLifecycleSupportLogic
             layout=_MaintenanceInstructorLayoutLogic;calls={};loads={};notices={};nextId=0
+            -- The picker pins its backdrop and frame under the content when it opens (2026-10-09).
+            _UILogic={SetSiblingIndex=function() end}
             v.ScreenRoot={Enable=true};v.StatusText={Text=''};v._T={maintenanceRequestIds={}}
             v.SelectedCharacterId='C1';v.SelectedInstructorId='I1';v.SelectedItemId='';v.PolicyEditorMode='PRESET'
             v.CustomCharacterId='';v.CustomPrimaryKey='';v.CustomSecondaryKeys={}

@@ -121,7 +121,17 @@ function exterior(n,owner,target,size='S') {
 }
 exterior('ManualExplorationUI','ScreenRoot/Window/InventoryRoot','ScreenRoot/Window/InventoryRoot/CloseButton');
 exterior('ExpeditionMaintenanceUI','ScreenRoot/Window/CharacterTab/PromotionConfirmPopup','ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CancelButton');
+// The final "really release?" window above the release quote closes first (backdrop tap / Escape -> its X).
+if (ui('ExpeditionMaintenanceUI').find('ScreenRoot/Window/CharacterTab/ReleaseConfirm/FinalConfirm')) {
+  const f='ScreenRoot/Window/CharacterTab/ReleaseConfirm/FinalConfirm';
+  popups.push({screen:'*',owner:abs('ExpeditionMaintenanceUI',f),target:abs('ExpeditionMaintenanceUI',f+'/CloseButton'),size:'S',dim:abs('ExpeditionMaintenanceUI',f+'/Backdrop'),action:''});
+}
 exterior('ExpeditionMaintenanceUI','ScreenRoot/Window/CharacterTab/ReleaseConfirm','ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseCancelButton');
+// The equipment sale's final "really sell?" window closes before the sale popup (2026-10-10).
+if (ui('ExpeditionMaintenanceUI').find('ScreenRoot/Window/EquipmentTab/ConfirmPopup/FinalConfirm')) {
+  const f='ScreenRoot/Window/EquipmentTab/ConfirmPopup/FinalConfirm';
+  popups.push({screen:'*',owner:abs('ExpeditionMaintenanceUI',f),target:abs('ExpeditionMaintenanceUI',f+'/CloseButton'),size:'S',dim:abs('ExpeditionMaintenanceUI',f+'/Backdrop'),action:''});
+}
 exterior('ExpeditionMaintenanceUI','ScreenRoot/Window/EquipmentTab/ConfirmPopup','ScreenRoot/Window/EquipmentTab/ConfirmPopup/CancelButton');
 exterior('OperationsAdminUI','ScreenRoot/SafeArea/Window/ConfirmPopup','ScreenRoot/SafeArea/Window/ConfirmPopup/CancelButton');
 for(const n of ['AutoExplorationUI','FacilityManagementUI']) {

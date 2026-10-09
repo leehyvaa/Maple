@@ -161,10 +161,14 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		local encodedMails = {}
 		for _, mail in ipairs(mailbox.mails or {}) do
-			table.insert(encodedMails, _HttpService:JSONEncode({
-				mailId = mail.mailId or "", title = mail.title or "", message = mail.message or "", sender = mail.sender or "",
-				createdAtUtcMs = mail.createdAtUtcMs or 0, dueDateUtcMs = mail.dueDateUtcMs or 0, isRead = mail.isRead == true
-			}))
+			local row = { mailId = mail.mailId or "", title = mail.title or "", message = mail.message or "", sender = mail.sender or "",
+				createdAtUtcMs = mail.createdAtUtcMs or 0, dueDateUtcMs = mail.dueDateUtcMs or 0, isRead = mail.isRead == true }
+			-- Only a won-member mail carries an attachment (the member) and can be claimed.
+			if mail.claimable == true then
+				row.claimable = true
+				row.attachmentJson = mail.attachmentJson or ""
+			end
+			table.insert(encodedMails, _HttpService:JSONEncode(row))
 		end
 		local payloadJson = "{\"mailbox\":{\"schemaVersion\":1,\"serverNowUtcMs\":" .. tostring(mailbox.serverNowUtcMs or 0)
 			.. ",\"mails\":[" .. table.concat(encodedMails, ",") .. "]}}"
@@ -173,31 +177,49 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateReleasePreparationData(table squadData, table inventoryData, string characterId)
-		-- Requires explicit squad removal and three-slot unequip before a market release can proceed.
-		if squadData == nil or inventoryData == nil then
+		-- Read-only summary of what releasing this member clears (2026-10-09: no longer a precondition).
+		-- The commit removes the member from squads and presets, returns equipped items to the warehouse and
+		-- sells items optimized for this member at the regular sale price; the proceeds arrive by mail.
+		if squadData == nil or inventoryData == nil or type(inventoryData.items) ~= "table" then
 			return { ok = false, code = "LOAD_NOT_READY" }
 		end
+		local inSquad = false
 		for _, squad in ipairs(squadData.squads or {}) do
 			for _, memberId in ipairs(squad.memberIds or {}) do
-				if memberId == characterId then
-					return { ok = false, code = "CHARACTER_IN_SQUAD", squadId = squad.squadId or "" }
-				end
+				if memberId == characterId then inSquad = true end
 			end
 		end
-		local slots = inventoryData.equippedByCharacter ~= nil and inventoryData.equippedByCharacter[characterId] or nil
-		if slots ~= nil then
-			for _, field in ipairs({ "weapon", "armor", "accessory" }) do
-				if (slots[field] or "") ~= "" then
-					return { ok = false, code = "CHARACTER_EQUIPPED", slot = string.upper(field) }
-				end
+		for _, preset in pairs(squadData.dispatchPresets or {}) do
+			for _, memberId in ipairs(type(preset) == "table" and preset.memberIds or {}) do
+				if memberId == characterId then inSquad = true end
 			end
+		end
+		local equipped = {}
+		local slots = inventoryData.equippedByCharacter ~= nil and inventoryData.equippedByCharacter[characterId] or nil
+		for _, field in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots ~= nil and (slots[field] or "") or ""
+			if itemId ~= "" and inventoryData.items[itemId] ~= nil then equipped[itemId] = true end
 		end
 		for itemId, item in pairs(inventoryData.items or {}) do
 			if itemId ~= "schemaVersion" and type(item) == "table" and (item.boundCharacterId or "") == characterId then
-				return { ok = false, code = "CHARACTER_EQUIPPED", slot = item.slot or "", itemInstanceId = itemId }
+				equipped[itemId] = true
 			end
 		end
-		return { ok = true, code = "OK" }
+		local sold = _PlayerInventorySupportLogic:OptimizedItemsFor(inventoryData, characterId)
+		local returned = 0
+		for itemId, _ in pairs(equipped) do
+			local item = inventoryData.items[itemId]
+			if (item.optimizedCharacterId or "") ~= characterId then returned += 1 end
+		end
+		for _, entry in ipairs(sold) do
+			if _PlayerInventorySupportLogic:HasPendingEngravingChoice(inventoryData, entry.itemInstanceId) then
+				return { ok = false, code = "ITEM_LOCKED", itemInstanceId = entry.itemInstanceId }
+			end
+		end
+		local priced = _PlayerInventorySupportLogic:PriceOptimizedSale(sold)
+		if not priced.ok then return { ok = false, code = priced.code } end
+		return { ok = true, code = "OK", inSquad = inSquad, returnedItemCount = returned, soldItems = sold,
+			saleGold = priced.gold }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -241,7 +263,8 @@ script TransferMarketApplicationLogic extends Logic
 		if not preparation.ok then
 			return preparation
 		end
-		return { ok = true, code = "OK", character = character, characterDataVersion = data.dataVersion }
+		return { ok = true, code = "OK", character = character, characterDataVersion = data.dataVersion,
+			preparation = preparation }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -264,7 +287,10 @@ script TransferMarketApplicationLogic extends Logic
 			releasePayout = _TransferMarketLogic:ReleasePayout(snapshot),
 				startPrice = _TransferMarketLogic:AuctionStartPrice(snapshot),
 			characterDataVersion = readiness.characterDataVersion, retentionMs = _TransferMarketLogic:GetUserListingMs(),
-			auctionMs = _TransferMarketLogic:GetAuctionMs() })
+			auctionMs = _TransferMarketLogic:GetAuctionMs(),
+			-- What the release clears; the quote shows the exclusive-item sale total next to the payout (2026-10-09).
+			inSquad = readiness.preparation.inSquad, returnedItemCount = readiness.preparation.returnedItemCount,
+			soldItems = readiness.preparation.soldItems, saleGold = readiness.preparation.saleGold })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -272,46 +298,68 @@ script TransferMarketApplicationLogic extends Logic
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local releaseUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local participants = {
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		}
+		-- The exclusive gear sale total is mailed in this same save (2026-10-10).
+		local mailbox = owner:GetComponent("script.PlayerGeneralMailComponent")
+		if mailbox ~= nil then
+			table.insert(participants, { target = mailbox, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey })
+		end
+		local releaseUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not releaseUnitOfWork.ok then
 			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
 			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
 		end
+		local function abort(code)
+			-- Every later refusal restores the participants and cancels the reserved listing.
+			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = code }
+		end
+		-- The member leaves every squad / preset, equipped items return to the warehouse and items optimized
+		-- for this member are sold at the regular sale price, all in the same atomic save as the release (2026-10-09).
+		local cleanupId = "market-release-cleanup:" .. listingId
+		local leftSquads = squads:RemoveCharacterFromAllSquads(characterId, cleanupId)
+		local detached = leftSquads.ok and inventory:DetachCharacterForMarket(characterId, cleanupId) or leftSquads
+		local sold = detached.ok and inventory:SellOptimizedForCharacter(characterId, cleanupId) or detached
+		if not sold.ok then return abort(sold.code) end
 		local removed = characters:RemoveForMarket(characterId, expectedVersion, clientActionId, pending)
-		if not removed.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return { ok = false, code = removed.code }
-		end
+		if not removed.ok then return abort(removed.code) end
 		local releasedLinks = pending:ReleaseCharacterLinks(characterId, clientActionId)
-		if not releasedLinks.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return { ok = false, code = releasedLinks.code }
-		end
+		if not releasedLinks.ok then return abort(releasedLinks.code) end
 		local queued = pending:EnqueueMarketRelease(listingId, clientActionId)
-		if not queued.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return { ok = false, code = queued.code }
-		end
+		if not queued.ok then return abort(queued.code) end
 		local payout = resources:AddGoldOnce("market-release-payout:" .. listingId, reserved.listing.releasePayout)
-		if not payout.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return { ok = false, code = payout.code }
-		end
+		if not payout.ok then return abort(payout.code) end
+		-- The transfer bonus is paid now; the exclusive gear's sale total arrives as one mail (2026-10-10).
+		local saleGold = math.floor(tonumber(sold.saleGold) or 0)
+		local saleKey = "market-release-sale:" .. listingId
+		local mailed = saleGold <= 0 and { ok = true, mailed = false }
+			or (mailbox ~= nil and mailbox:DeliverEquipmentSaleProceeds(saleKey, saleGold,
+				_TransferMarketLogic:CharacterDisplayName(reserved.listing.character or {})) or resources:AddGoldOnce(saleKey, saleGold))
+		if not mailed.ok then return abort(mailed.code) end
+		if saleGold > 0 and not mailed.mailed then payout = { gold = resources:GetData().gold } end
 		local releaseCommitted = _PersistenceUnitOfWorkLogic:Commit(releaseUnitOfWork,
 			{ reason = "MARKET_RELEASE", forceSave = false })
 		if not releaseCommitted.ok then
 			-- A timeout may have committed the outbox; cancelling the listing would lose the character.
 			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
 		end
-		return { ok = true, payout = payout, releaseUnitOfWork = releaseUnitOfWork }
+		local soldIds = {}
+		for _, entry in ipairs(sold.sold or {}) do table.insert(soldIds, entry.itemInstanceId) end
+		log("DE-MARKET RELEASE_CLEANUP listing=" .. listingId .. " character=" .. characterId
+			.. " squads=" .. tostring(leftSquads.mutated) .. " presets=" .. tostring(leftSquads.clearedPresetCount or 0)
+			.. " detached=" .. tostring(detached.mutated) .. " sold=" .. table.concat(soldIds, ",")
+			.. " saleGold=" .. tostring(saleGold))
+		return { ok = true, payout = payout, saleGold = saleGold, saleMailed = mailed.mailed == true,
+			releaseUnitOfWork = releaseUnitOfWork }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -378,14 +426,24 @@ script TransferMarketApplicationLogic extends Logic
 			{ listing = _TransferMarketLogic:BuildPublicListing(activated.listing,
 			profileCode,
 			DateTime.UtcNow.Elapsed),
-			releasePayout = reserved.listing.releasePayout, gold = committed.payout.gold })
+			releasePayout = reserved.listing.releasePayout, saleGold = committed.saleGold or 0,
+			saleMailed = committed.saleMailed == true,
+			gold = committed.payout.gold })
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SyncEntitlements(Entity owner, table query)
+		-- Background sync: refunds land and half-finished imports are acknowledged, but a won member waits
+		-- in the market mailbox until the player claims it there (2026-10-10).
+		return self:SyncEntitlementsClaiming(owner, query, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SyncEntitlementsClaiming(Entity owner, table query, table claimIds)
 		-- Apply account rights and their pins atomically; never ACK a rolled-back grant.
+		-- claimIds: nil imports no new member; { ALL = true } or { [entitlementId] = true } imports those.
 		local entitlements = query.entitlements or { refunds = {}, acquisitions = {} }
-		local ids, mutated, arrived = {}, false, {}
+		local ids, mutated, arrived, held = {}, false, {}, {}
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -413,24 +471,34 @@ script TransferMarketApplicationLogic extends Logic
 		for _, acquisition in ipairs(entitlements.acquisitions or {}) do
 			local prior = characters:FindMarketAcquisitionReceipt(acquisition.entitlementId)
 			local existing = characters:FindMarketCharacterByAssetId(acquisition.listingId)
-			local capacity = (prior ~= nil or existing ~= nil) and { ok = true, code = "OK" }
-				or _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+			-- An already imported member (receipt or MARKET_ row from an older auto-import) only needs its ACK.
+			local imported = prior ~= nil or existing ~= nil
+			local requested = claimIds ~= nil and (claimIds.ALL == true or claimIds[acquisition.entitlementId] == true)
+			local capacity = imported and { ok = true, code = "OK" }
+				or (requested and _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+					or { ok = false, code = "MARKET_MAILBOX_CLAIM_PENDING" })
+			if not imported and requested and not capacity.ok then held[acquisition.entitlementId] = capacity.code end
 			if capacity.ok then
 				local result = characters:ImportFromMarket(acquisition.character, acquisition.listingId, acquisition.entitlementId)
 				local slots = result.ok and (result.consumed == true and { ok = true, mutated = false }
 					or inventory:EnsureMarketCharacterSlots(result.characterId, acquisition.entitlementId)) or result
-				if not result.ok or not slots.ok then
+				if result.code == "MARKET_CHARACTER_INVALID" then
+					-- Nothing was written: hold only this right (unacknowledged) so refunds and other arrivals land.
+					log_warning("DE-MARKET ACQUISITION_HELD listing=" .. acquisition.listingId .. " code=" .. result.code)
+					held[acquisition.entitlementId] = result.code
+				elseif not result.ok or not slots.ok then
 					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					return { ok = false, code = (not result.ok and result.code or slots.code), mutated = false, claimedIds = {} }
+				else
+					ids[acquisition.entitlementId] = true
+					mutated = result.mutated or slots.mutated or mutated
+					if result.mutated and result.duplicate ~= true then table.insert(arrived, result.characterId) end
 				end
-				ids[acquisition.entitlementId] = true
-				mutated = result.mutated or slots.mutated or mutated
-				if result.mutated and result.duplicate ~= true then table.insert(arrived, result.characterId) end
-			else
+			elseif requested then
 				log_warning("DE-MARKET ACQUISITION_HELD listing=" .. acquisition.listingId .. " code=" .. capacity.code)
 			end
 		end
-		if next(ids) == nil then return { ok = true, code = "OK", mutated = false, claimedIds = {} } end
+		if next(ids) == nil then return { ok = true, code = "OK", mutated = false, claimedIds = {}, held = held } end
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "MARKET_ENTITLEMENTS", forceSave = false })
 		if not committed.ok then return { ok = false, code = committed.code, mutated = false, claimedIds = {} } end
@@ -444,7 +512,7 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		_RecruitArrivalPresentationLogic:PushArrivals(owner, arrivals)
 		return { ok = true, code = ack.ok and "OK" or "MARKET_ACK_PENDING", mutated = mutated,
-			claimedIds = ids, ackPending = not ack.ok }
+			claimedIds = ids, ackPending = not ack.ok, held = held, arrived = #arrived }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -560,7 +628,66 @@ script TransferMarketApplicationLogic extends Logic
 		local synced = self:SyncEntitlements(owner, result)
 		if not synced.ok then return self:MailboxResult(false, synced.code, nil) end
 		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = owner.PlayerComponent.ProfileCode })
-		return self:MailboxResult(refreshed.ok, refreshed.code, refreshed.mailbox)
+		return self:MailboxResult(refreshed.ok, refreshed.code, self:WithAcquisitionMails(owner, refreshed))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WithAcquisitionMails(Entity owner, table refreshed)
+		-- Every won member still waiting in the shared market record is shown as an unread mail whose attachment
+		-- is the member itself (2026-10-10). The pending acquisition right is the mail: nothing new is stored, so
+		-- rights won before this version show up here too, and claiming the mail is the only way to import one.
+		if refreshed == nil or refreshed.mailbox == nil then return nil end
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local mails = {}
+		for _, acquisition in ipairs((refreshed.entitlements or {}).acquisitions or {}) do
+			-- An already imported member is only waiting for its shared ACK and must not be offered twice.
+			if characters:FindMarketAcquisitionReceipt(acquisition.entitlementId) == nil
+				and characters:FindMarketCharacterByAssetId(acquisition.listingId) == nil then
+				local name = _TransferMarketLogic:CharacterDisplayName(acquisition.character)
+				table.insert(mails, { mailId = acquisition.entitlementId,
+					title = _SystemTextCatalogLogic:Get("market.mail.acquire_title"),
+					message = _SystemTextCatalogLogic:Format("market.mail.acquire_message", { characterName = name }),
+					sender = _SystemTextCatalogLogic:Get("market.mail.sender"),
+					createdAtUtcMs = acquisition.awardedAtUtcMs or 0, dueDateUtcMs = 0, isRead = false, claimable = true,
+					attachmentJson = _HttpService:JSONEncode({ character = { name = name } }) })
+			end
+		end
+		table.sort(mails, function(a, b) return a.createdAtUtcMs > b.createdAtUtcMs end)
+		for _, mail in ipairs(refreshed.mailbox.mails or {}) do table.insert(mails, mail) end
+		return { schemaVersion = refreshed.mailbox.schemaVersion, serverNowUtcMs = refreshed.mailbox.serverNowUtcMs, mails = mails }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimMarketAcquisition(Entity owner, string entitlementId)
+		-- Claims one won member from its market mail ("" claims every one) and plays the recruit reveal.
+		if entitlementId ~= "" and (not _CoreSchemaLogic:IsStableId(entitlementId)
+			or string.sub(entitlementId, 1, 8) ~= "acquire:") then
+			return self:MailboxResult(false, "MARKET_ACQUISITION_INVALID", nil)
+		end
+		local recovered = self:ReconcileBids(owner)
+		if not recovered.ok then return self:MailboxResult(false, recovered.code, nil) end
+		self:ReconcileReleaseOutbox(owner)
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local query = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
+		if not query.ok then return self:MailboxResult(false, query.code, nil) end
+		local claimIds = entitlementId == "" and { ALL = true } or { [entitlementId] = true }
+		local synced = self:SyncEntitlementsClaiming(owner, query, claimIds)
+		if not synced.ok then return self:MailboxResult(false, synced.code, nil) end
+		-- A retried or stale claim finds no pending right and simply returns the current mailbox.
+		local heldCode = ""
+		for _, code in pairs(synced.held or {}) do heldCode = code break end
+		log("DE-MARKET ACQUISITION_CLAIM target=" .. (entitlementId ~= "" and entitlementId or "ALL")
+			.. " arrived=" .. tostring(synced.arrived or 0) .. " held=" .. (heldCode ~= "" and heldCode or "NONE"))
+		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
+		-- The import is already saved, so a failed follow-up refresh answers with the pre-claim listing;
+		-- WithAcquisitionMails drops the members that just arrived from it by their receipts.
+		local mailbox = self:WithAcquisitionMails(owner, refreshed.ok and refreshed or query)
+		if (synced.arrived or 0) == 0 then
+			if heldCode ~= "" then return self:MailboxResult(false, heldCode, mailbox) end
+			return self:MailboxResult(refreshed.ok, refreshed.code, mailbox)
+		end
+		-- Some members arrived; a held one keeps its mail and the code tells the client why.
+		return self:MailboxResult(true, heldCode ~= "" and heldCode or "OK", mailbox)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -568,7 +695,10 @@ script TransferMarketApplicationLogic extends Logic
 		-- Executes mark mail read and returns a stable operation result.
 		local result = self:ExecuteMarketCommand("READ_MAIL", {
 			profileCode = owner.PlayerComponent.ProfileCode, mailId = mailId })
-		return self:MailboxResult(result.ok, result.code, result.mailbox)
+		if not result.ok then return self:MailboxResult(result.ok, result.code, result.mailbox) end
+		-- The reply replaces the whole list, so it keeps the won-member mails beside the read one.
+		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = owner.PlayerComponent.ProfileCode })
+		return self:MailboxResult(true, "OK", refreshed.ok and self:WithAcquisitionMails(owner, refreshed) or result.mailbox)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -29,7 +29,8 @@ selections = {
     "PendingJobSupportLogic": {"SupportStartLifecycleJob", "SupportBuildCharacterMap",
         "SupportCommitCharacterMap", "SupportAssignLifecycleInstructor", "SupportUnassignLifecycleInstructor", "SupportStartRetirementJob", "SupportClaimLifecycleJob", "SupportApplyRetirementCleanup", "SupportCancelLifecycleJob"},
     "CharacterDataComponent": crud | {"FindCharacter"},
-    "PlayerInventoryComponent": crud | {"DetachCharacterForMarket"},
+    "PlayerInventoryComponent": crud | {"DetachCharacterForMarket", "SellOptimizedForCharacter"},
+    "PlayerInventorySupportLogic": {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"},
     "SquadDataComponent": crud | {"RemoveCharacterFromAllSquads"},
     "CharacterMetaDomainLogic": {"PrepareRetirementSnapshot", "FindCharacter"},
     "CharacterMetaDomainSupportLogic": {"ClearRetiredLoyalty"},
@@ -233,6 +234,19 @@ function fixture(skipStart)
     end
 end
 function claim(action) return app:ClaimLifecycleJob(owner, "JOB_1", action or "claim-original") end
+mailed = {}
+mailbox = {PayloadJson = "{}"}
+function mailbox:RestorePayload(raw) self.PayloadJson = raw end
+function mailbox:DeliverEquipmentSaleProceeds(deliveryId, gold, name)
+    table.insert(mailed, {deliveryId = deliveryId, gold = gold, name = name})
+    return {ok = true, mailed = true}
+end
+components["script.PlayerGeneralMailComponent"] = mailbox
+mailbox.Entity = owner
+_PersistenceDomainRegistryLogic.GeneralMailKey = "GeneralMail"
+function _CharacterDomainLogic:ResolveDisplayName(row) return row.displayName or row.characterId end
+_EquipmentCatalogLogic = {Get = function() return {localeKey = "item.x"} end}
+_InventoryOperationCatalogLogic = {GetDismantleReward = function(_, level) return {rewards = {gold = 100 * level}} end}
 function assertClaimedOnce()
     local lifecycle = pending:GetData().lifecycle
     local job = lifecycle.jobs.JOB_1
@@ -276,6 +290,69 @@ end
 import unittest
 
 class RetirementClaimRetryRegression(unittest.TestCase):
+    def test_retirement_sells_exclusive_gear_once_and_mails_the_total(self):
+        # 2026-10-10: worn gear goes back to the warehouse; every item optimized for the member (worn or
+        # stored) is sold at the regular price and the total arrives as one mail keyed by the job.
+        lua.execute("""
+            fixture()
+            mailed = {}
+            local draft = inventory:CreateWorkingCopy()
+            draft.items.weapon.optimizedCharacterId = starter.characterId
+            draft.items.weapon.equipmentLevel = 3
+            draft.items.stored = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = starter.characterId,
+                equipmentLevel = 2, boundCharacterId = ""}
+            draft.items.other = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = "reserve-1", equipmentLevel = 9}
+            inventory:Hydrate(_HttpService:JSONEncode(draft))
+            saved.Inventory = inventory.PayloadJson
+            local first = claim()
+            assert(first.ok, tostring(first.code))
+            local items = inventory:GetData().items
+            assert(items.weapon == nil and items.stored == nil and items.other ~= nil, 'only gear optimized for this member is sold')
+            assert(#mailed == 1 and mailed[1].gold == 500 and mailed[1].deliveryId == "retirement-sale:JOB_1", tostring(mailed[1] and mailed[1].gold))
+            assert(resources:GetData().gold == 0, 'the sale is mailed, not credited')
+            assert(saved.Inventory == inventory.PayloadJson, 'the sale is saved with the retirement')
+            local again = claim("claim-retry")
+            assert(again.ok and #mailed == 1, 'a repeated claim sells and mails nothing more')
+        """)
+
+    def test_duplicate_claim_never_sells_gear_kept_by_an_older_retirement(self):
+        # 2026-10-10: a job claimed before the sale existed left the member's optimized gear in the warehouse.
+        # Re-claiming it (stale client, retry) must not sell that gear now; only the first claim sells.
+        lua.execute("""
+            fixture()
+            mailed = {}
+            assert(claim().ok)
+            local draft = inventory:CreateWorkingCopy()
+            draft.items.kept = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = starter.characterId,
+                equipmentLevel = 2, boundCharacterId = ""}
+            inventory:RestorePayload(_HttpService:JSONEncode(draft))
+            mailed = {}
+            local again = claim("claim-after-update")
+            assert(again.ok, tostring(again.code))
+            assert(inventory:GetData().items.kept ~= nil and #mailed == 0, 'duplicate claim sold pre-update gear')
+        """)
+
+    def test_locked_and_paid_gear_stay_in_the_warehouse(self):
+        # Ordinary sale refuses locked items and the paid package weapon; the departure sale skips them too.
+        lua.execute("""
+            fixture()
+            mailed = {}
+            local draft = inventory:CreateWorkingCopy()
+            draft.items.weapon.optimizedCharacterId = starter.characterId
+            draft.items.weapon.equipmentLevel = 3
+            draft.items.locked = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = starter.characterId,
+                equipmentLevel = 2, boundCharacterId = "", locked = true}
+            draft.items["starter-package-weapon"] = {kind = "EQUIPMENT", slot = "WEAPON",
+                optimizedCharacterId = starter.characterId, equipmentLevel = 2, boundCharacterId = ""}
+            inventory:Hydrate(_HttpService:JSONEncode(draft))
+            saved.Inventory = inventory.PayloadJson
+            assert(claim().ok)
+            local items = inventory:GetData().items
+            assert(items.weapon == nil, 'ordinary exclusive gear is sold')
+            assert(items.locked ~= nil and items["starter-package-weapon"] ~= nil, 'locked or paid gear was sold')
+            assert(#mailed == 1, 'one sale mail for the sold gear')
+        """)
+
     def test_legacy_unassigned_instructor_survives_assignment_save_reload_and_retry(self):
         lua.execute("""
             fixture(true)

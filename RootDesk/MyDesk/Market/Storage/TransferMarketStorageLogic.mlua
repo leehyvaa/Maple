@@ -7,11 +7,6 @@ script TransferMarketStorageLogic extends Logic
 
 	property integer MaxCasRetries = 0
 
-	property any MakerState = nil
-
-	property integer MakerRevision = 0
-	property table MakerRetiredRecords = nil
-
 	@ExecSpace("ServerOnly")
 	method string RetiredReleaseKey(string profileCode, string operationId)
 		-- Keep the full operation identity in its owner's container; never truncate/hash receipt keys.
@@ -25,22 +20,17 @@ script TransferMarketStorageLogic extends Logic
 	method table ReadRetiredRecord(string profileCode, string key)
 		-- A missing archive is distinct from an unavailable archive; callers fail closed on I/O errors.
 		if not self:EnsurePolicy() or key == "" or #key > 100 then return { ok = false, code = "MARKET_ARCHIVE_KEY_INVALID" } end
-		local raw, code = nil, 0
-		if not self:IsDurableRelease() then
-			raw = (self.MakerRetiredRecords or {})[profileCode .. "|" .. key]
+		local storage = nil
+		if profileCode == "" then
+			storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		else
-			local storage = nil
-			if profileCode == "" then
-				storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
-			else
-				storage = _DataStorageService:GetUserDataStorage(profileCode)
-			end
-			local storageObservation = nil
-			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"MARKET_RECEIPT_READ", "GetAndWait", nil, 1, "", 1) end)
-			code, raw = storage:GetAndWait(key)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
+			storage = _DataStorageService:GetUserDataStorage(profileCode)
 		end
+		local storageObservation = nil
+		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_RECEIPT_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, raw = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == self:DataStorageMissingCode() or (code == 0 and (raw == nil or raw == "")) then return { ok = true, missing = true } end
 		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", retryable = true } end
 		local decoded, record = pcall(function() return _HttpService:JSONDecode(raw) end)
@@ -81,21 +71,16 @@ script TransferMarketStorageLogic extends Logic
 			end
 		end
 		for profile, values in pairs(groups) do
-			if not self:IsDurableRelease() then
-				self.MakerRetiredRecords = self.MakerRetiredRecords or {}
-				for key, value in pairs(values) do self.MakerRetiredRecords[profile .. "|" .. key] = value end
-			else
-				local keys = {}
-				for key, _ in pairs(values) do table.insert(keys, key) end
-				local storageObservation = nil
-				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-					"MARKET_RECEIPT_WRITE", "BatchSetAndWait", values, 0, "", 1) end)
-				local result = _SharedStorageBatchLogic:Write(self.StorageName, profile, values)
-				local code, saved = result.code, result.successKeys
-				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
-				if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
-					return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
-				end
+			local keys = {}
+			for key, _ in pairs(values) do table.insert(keys, key) end
+			local storageObservation = nil
+			pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"MARKET_RECEIPT_WRITE", "BatchSetAndWait", values, 0, "", 1) end)
+			local result = _SharedStorageBatchLogic:Write(self.StorageName, profile, values)
+			local code, saved = result.code, result.successKeys
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
+			if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
+				return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
 			end
 		end
 		return { ok = true }
@@ -114,18 +99,10 @@ script TransferMarketStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void OnInitialize()
-		-- Persistence owns only serialized state and its optimistic-concurrency token.
-		-- The application layer supplies the initial domain aggregate.
-		self.MakerState = nil
-		self.MakerRetiredRecords = nil
-		self.MakerRevision = 0
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean IsDurableRelease()
-		-- Returns whether the current state satisfies the durable release condition.
-		return Environment:IsPublishedPlay()
+		-- The market is one server-owned aggregate in every play mode (2026-10-10): Maker test plays use
+		-- the same GlobalDataStorage CAS, so listings, bids and refunds survive restarts like the player's gold.
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -218,21 +195,6 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = false, code = "MARKET_STORAGE_POLICY_NOT_READY", retryable = false,
 				durable = self:IsDurableRelease() }
 		end
-		if not self:IsDurableRelease() then
-			if self.MakerState == nil then
-				if initialState == nil then
-					return { ok = false, code = "MARKET_STORAGE_MISSING", durable = false }
-				end
-				self.MakerState = self:CloneJsonTable(initialState)
-				self.MakerRevision += 1
-			end
-			if not self:ValidateStoredState(self.MakerState) then
-				return { ok = false, code = "MARKET_STORAGE_INVALID", durable = false }
-			end
-			return { ok = true, code = "OK", state = self:CloneJsonTable(self.MakerState),
-				token = tostring(self.MakerRevision), durable = false }
-		end
-		
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -240,7 +202,6 @@ script TransferMarketStorageLogic extends Logic
 		local code, raw = storage:GetAndWait(self.StateKey)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		local missingCode = self:DataStorageMissingCode()
-		local conflictCode = self:DataStorageConflictCode()
 		if code ~= 0 and code ~= missingCode then
 			return { ok = false, code = "MARKET_STORAGE_LOAD_" .. tostring(code), retryable = true, durable = true }
 		end
@@ -250,16 +211,8 @@ script TransferMarketStorageLogic extends Logic
 			if initialState == nil then
 				return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true }
 			end
-			local encoded = _HttpService:JSONEncode(initialState)
-			-- Never overwrite another server's initialization after a missing-key read.
-			local initObservation = nil
-			pcall(function() initObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"MARKET_INIT", "UpdateAndWait", { encoded }, 1, "", 1) end)
-			local initCode, _ = storage:UpdateAndWait(self.StateKey, "", encoded)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(initObservation, initCode, "") end)
-			if initCode ~= 0 and initCode ~= conflictCode then
-				return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(initCode), retryable = true, durable = true }
-			end
+			local created = self:InitializeState(_HttpService:JSONEncode(initialState))
+			if not created.ok then return created end
 			local readObservation = nil
 			pcall(function() readObservation = _DiagnosticLogLogic:BeginStorageObservation(
 				"MARKET_INIT_READ", "GetAndWait", nil, 1, "", 1) end)
@@ -281,6 +234,55 @@ script TransferMarketStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table InitializeState(string encoded)
+		-- Native UpdateAndWait never creates a missing key (1000002, Maker 2026-10-10), so exactly one
+		-- server is elected by an atomic counter ticket to Set the empty aggregate once. Everyone else
+		-- re-reads; nobody ever Sets over a stored market. A quota-rejected create with fresh proof of
+		-- absence releases the ticket so a later request may elect again.
+		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local counter = _DataStorageService:GetSortableDataStorage("DE_MARKET_INIT_V1")
+		local electionKey = self.StorageName .. ":" .. self.StateKey
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "IncreaseAndWait", nil, 1, "", 1) end)
+		local electionCode, ticket = counter:IncreaseAndWait(electionKey, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, electionCode, "") end)
+		if electionCode ~= 0 then
+			return { ok = false, code = "MARKET_STORAGE_INIT_ELECTION_" .. tostring(electionCode), retryable = true, durable = true }
+		end
+		if ticket ~= 1 then return { ok = true, elected = false } end
+		-- Builds before 2026-09-08 created this key with a plain Set, so a stored market may predate the
+		-- election: only a second fresh read that also finds nothing lets the elected server write.
+		local checkCode, existing = storage:GetAndWait(self.StateKey)
+		if checkCode == 0 and existing ~= nil and existing ~= "" then return { ok = true, elected = false } end
+		if checkCode ~= 0 and checkCode ~= self:DataStorageMissingCode() then
+			-- Nothing was written, so the ticket goes back for a later request.
+			counter:SetAndWait(electionKey, 0)
+			return { ok = false, code = "MARKET_STORAGE_LOAD_" .. tostring(checkCode), retryable = true, durable = true }
+		end
+		local initObservation = nil
+		pcall(function() initObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_INIT", "SetAndWait", { encoded }, 1, "", 1) end)
+		local setCode = storage:SetAndWait(self.StateKey, encoded)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(initObservation, setCode, "") end)
+		if setCode == 0 then
+			log("DE-MARKET STATE_CREATED key=" .. self.StateKey)
+			return { ok = true, elected = true }
+		end
+		local readCode, current = storage:GetAndWait(self.StateKey)
+		if readCode == 0 and current == encoded then return { ok = true, elected = true, reconciled = true } end
+		-- Only a quota rejection is known not to have written. A timeout may still land later, so its ticket
+		-- stays taken rather than letting a second initializer race a delayed write (TDD "전역 초기화").
+		if setCode == 1000005 and (readCode == self:DataStorageMissingCode() or (readCode == 0 and (current == nil or current == ""))) then
+			local resetCode = counter:SetAndWait(electionKey, 0)
+			log_warning("DE-MARKET STATE_CREATE_REJECTED native=" .. tostring(setCode) .. " electionReset=" .. tostring(resetCode == 0))
+		else
+			log_warning("DE-MARKET STATE_CREATE_UNCONFIRMED native=" .. tostring(setCode) .. " read=" .. tostring(readCode))
+		end
+		return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(setCode), retryable = true, durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CompareAndSwapWithinLimit(string expectedToken, table nextState, integer byteLimit)
 		-- Persists an already-mutated aggregate. Domain commands and retry decisions
 		-- deliberately remain outside this lower persistence port.
@@ -292,16 +294,6 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = false, code = "MARKET_STORAGE_STATE_INVALID", durable = self:IsDurableRelease() }
 		end
 		local encoded = _HttpService:JSONEncode(nextState)
-		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true,
-			durable = self:IsDurableRelease() } end
-		if not self:IsDurableRelease() then
-			if expectedToken ~= tostring(self.MakerRevision) then
-				return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
-			end
-			self.MakerState = self:CloneJsonTable(nextState)
-			self.MakerRevision += 1
-			return { ok = true, code = "OK", token = tostring(self.MakerRevision), durable = false }
-		end
 		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
 		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
