@@ -8,6 +8,7 @@
 const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+const { safePanelFor } = require("./lib/ui_nine_slice_policy.cjs");
 
 const FILE = path.join(root, "ui", "BossVictoryUI" + ".ui");
 const MLUA = path.join(root, "RootDesk/MyDesk/Shared/UIShell/Motion/BossVictoryOverlayLogic.mlua");
@@ -63,7 +64,7 @@ b.empty("ScreenRoot/Stage/Board/Rows", { pos: [0, 0], rect_size: [1040, 420] });
 const row = "ScreenRoot/Stage/Board/Rows/RowTemplate";
 b.empty(row, { rect_size: [1040, 56], enable: false });
 canvas(row);
-b.sprite(row + "/Highlight", { image_ruid: r["panel-row"], sprite_type: 1, color: { r: 1, g: 0.86, b: 0.45, a: 0.35 }, rect_size: [1040, 56], raycast: false });
+b.sprite(row + "/Highlight", { image_ruid: safePanelFor[r["panel-row"]], sprite_type: 1, color: { r: 1, g: 0.86, b: 0.45, a: 0.35 }, rect_size: [1040, 56], raycast: false });
 label(row + "/Name", "", { anchor: "middle-left", pos: [24, 0], rect_size: [250, 44], size: 26, min: 16, alignment: 3 });
 art(row + "/BarBg", "bar-track", { pos: [-10, 0], rect_size: [460, 22] });
 b.sprite(row + "/BarBg/Fill", { anchor: "middle-left", pos: [0, 0], rect_size: [0, 22], image_ruid: SQUARE, sprite_type: 1, color: "#73B8FF", raycast: false });

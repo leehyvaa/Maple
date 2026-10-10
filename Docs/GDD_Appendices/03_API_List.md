@@ -33,6 +33,8 @@ ClientOnly UI
 
 같은 `clientActionId`와 같은 fingerprint의 요청은 기존 결과 의미를 반환한다. 같은 ID를 다른 operation에 재사용하면 거절한다.
 
+클라이언트의 `GameRequestBridgeSupportLogic.MergeSnapshotStaticContent`는 정적 catalog 파싱 한 건과 부분 payload 병합 한 건을 bridge별 세션 메모리에 보관한다. 부분 payload·`CachedStaticContentJson` 원문이 모두 같을 때만 병합 JSON을 재사용하고, 화면에는 `UIPresentationBridgeSupportLogic.RememberSnapshot`·`DecodeObject`의 복사 경계를 통해 전달한다. 전체 catalog 수신·세션 시작/종료는 두 가공 캐시를 해제하고 `GameRequestBridgeComponent.InvalidateLoadSnapshot`은 병합 결과를 해제한다. `ApplyResult`의 응답 ID·도메인 스탬프·신선도 수용과 `RequestLoadCached(requireFresh=true)`의 서버 조회 계약은 유지한다. 중첩 `ClaimResult.snapshot`은 기존 재귀 병합 경로를 따른다.
+
 ### 화면별 조회 RPC (2026-09-08 통합 기준)
 
 `GameRequestBridgeSessionLogic:RequestScreenData(bridge, scope, requestId)`는 실제 sender·소유 Bridge·입력 envelope를 검사하고 계정 FIFO와 read 인증을 거친다. 공용 입력 제한의 소유자는 `RequestPayloadCodecLogic`이며 Bridge의 검증 메서드는 호환 위임이다.
@@ -93,7 +95,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
 
-공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `TestingFixtureRunnerLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `GameRequestBridgeMakerTestingSupportLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. `TestingFixtureRunnerLogic`의 동명 메서드는 호환 호출을 위임한다. 시작 검사는 SAFE와 BOSS 각 1회(총 2회)이며 출시 환경에서는 실행하지 않는다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
 
 기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
 
@@ -138,6 +140,10 @@ Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 
 
 침식된 현재 노드에서는 `EMERGENCY_ESCAPE`, `OPEN_REST_PORTS`, `USE_CENTRAL_GATE`를 서버가 모두 거절한다. 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 중 명령보다 `REPLAY` 정지점을 우선한다.
 
+`RequestSharedBossReplayReady`는 전투 진행 요청이 아니라 수신 준비 신호다. Bridge 소유권·입력 길이·정수 combatId·기존 요청 큐/rate 정책·로드 완료 권한·run/boss/combat 일치를 모두 검증한다. 결과 채널이 없는 `AuthorizeRead` 경로는 `tools/msw/rpc_direct_auth_allowlist.csv`의 `NO_RESULT_CHANNEL`로 등록하며 인증·rate 검사 예외를 허용하지 않는다.
+
+`RETRY_SHARED_BOSS`는 기존 `RequestManualCommand`에서 같은 Run의 `pendingBattleId`를 argument로 전달한다. EPHEMERAL 수동 Run 소유권·expectedVersion·battle ID와 같은 LIVE 보스/combat을 검증하고 보관 재생과 제한된 RAM 재시도를 복구한다. 새 입장·보상 지급·저장·version 증가를 수행하지 않으며, 활성 전투의 미확정 END는 반환하지 않는다. 이미 확정된 종료 응답 유실은 terminal 보관본으로 복구한다. 복구 UI의 탐험 포기는 기존 확인 절차와 `ABANDON_RUN` 정책을 사용한다.
+
 ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐험 중이면 새 수동 시작은 거절하지만 조건을 만족하는 자동 탐험 선택은 유지한다.
 
 ### 5.3 자동 탐험
@@ -172,6 +178,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - `RequestApplyTargetedEngraving`: 호환용 요청 식별자만 유지하며 `ENGRAVING_SCROLL_RETIRED`로 거절합니다. 각인 부여는 혼돈 prepare/choice 경로를 사용합니다.
   - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. 기본 재설정은 10,000메소, `protectDowngrade=true`인 보호 재설정은 총 50,000메소를 소비합니다. 보호 재설정은 기존 수치보다 낮은 수치가 나오지 않도록 보장합니다.
   - 마법각인 및 정제는 100% 성공하며 장비 파괴가 없습니다. 혼돈 각인은 이전/신규 선택권이 주어지며, 정제석은 강등 방지 체크 시에만 하락 방지가 보장됩니다.
+  - `EngravingInheritanceUILogic.Confirm`은 첫 확인에서 검토한 inventory dataVersion을 보관하고 두 번째 확인의 `RequestInheritEngraving`에도 같은 버전을 전달한다. 대기 중 새 snapshot이 와도 다른 버전의 장비를 자동 승인하지 않으며 기존 서버 VERSION_CONFLICT로 소모·덮어쓰기를 거절한다. 닫기·다른 대상 선택·새 preview는 확인 상태를 해제하고, 원본 소모·메소/영수증·UoW 및 저장 형식은 유지한다.
 
 탐험 중인 대원은 충돌하는 변경을 거절한다.
 
@@ -214,22 +221,42 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
 - `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장, 충전 후 보유량 기준) 및 일일 충전 한도(3회)를 검증하고 그날 충전 횟수에 따른 차원 결정(1·2·3개)을 지갑에서 원자적으로 차감한 뒤 리그 진행권 5장을 추가 지급합니다.
 - `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거부하며 완료 정산의 복구·확인은 유지합니다.
-- `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
+- `RequestPickLeagueRewardChest(settlementId, slotIndex, clientActionId)`: CoreSchema 정수 검증 후 동결 상자 하나를 원자 지급한다. 확정 선택의 재요청은 재지급하지 않는다.
+- `RequestClaimResult(runId, expectedVersion, clientActionId)`: 성공·거절 모두 원래 ID로 응답한다.
+- `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 같은 settlement의 중복 ACK는 Store/commit 없이 현재 상태를 반환하며 빈 seasonRewards는 안전 JSON 변환을 거친다. 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
 
 ### 5.10 운영자 관리 워크스페이스 및 고객 문의
 
+`OperatorAuthorizationLogic.HasCapability`의 boolean 검사와 구조화된 권한 결과는 동일한 `ResolveCapability` 정책을 사용한다. `CanReadSupportCase`의 SUPPORT_READ·ACCOUNT_READ 조합은 현재 명부 한 번의 읽기에서 함께 성립해야 하며, 서로 다른 시점의 두 권한을 합치지 않는다. 호출 간 스냅샷을 캐시하지 않는다. `OperatorRosterStorageLogic.DecodeDocument`는 v2 프로필·승인 사전과 소비 필드 타입을 검사하고, `DecodeLegacyEntry`는 기존 v1 capability를 같은 `IsPermissionMap` 계약으로 검사한다. 배열을 사전으로 해석해 이관 프로필을 버리거나 잘못된 v1 권한을 v2에 저장하지 않으며, 거절한 원본은 재작성하지 않는다. 기존 boolean capability·ALL/v2 역할, 생략된 빈 승인 사전, 비활성 행과 확장 필드는 호환 유지한다.
+
 - `RequestGetOperatorCandidates(prefix, requestId)`: 운영자 권한을 검증하고 등록된 허용 명령어 키워드 및 자동완성 후보 목록을 반환합니다.
+- 운영 메뉴의 `OperatorCommandLogic.GetAccessSnapshot`·`CanOpenAdmin`·`CanOpenConsole`은 같은 `ResolveMenuAccess` 정책을 사용한다. 명부 확인 대기 뒤 현재 검증된 기능 플래그를 다시 읽으며, 단일 메뉴 확인은 다른 메뉴 때문에 명부를 추가 조회하지 않는다. 게시 콘솔 차단·명부 읽기 실패 시 미확인 상태·실제 권한 철회 시 거절의 기존 계약을 유지한다.
+- 운영 워크스페이스의 전역 감사 목록은 `OperatorAuditStorageLogic.ReadLegacyRows`/`BuildSnapshot`에서 구버전 일일 기록과 v2 append의 읽기·파싱·지원 형식·UTC를 검증하고 실패 시 부분 이력을 공개하지 않는다. `GetAdminSnapshot`→`GetAuthorizedCandidates`→GetOperatorCommands(version2)은 감사만 실패하면 `admin.auditState=UNAVAILABLE`, `admin.auditErrorCode=AUDIT_UNAVAILABLE`, audit 생략으로 전달한다. 현재 OPERATOR_READ·기능의 초기/읽기 후/최종 검증을 모두 통과한 후보·ownRole만 별도로 성공할 수 있다. 성공한 빈 이력은 FRESH/audit=[], 정상 비어 있음과 조회 불가를 구분한다. 유효 v1/무버전 기록과 v2 append의 순서·UTC 변환·행수·false 값 및 원장/인덱스의 읽기 전용 경계는 유지한다.
 - `RequestExecuteOperatorCommand(commandText, clientActionId)`: 운영자 권한을 검증하고 허용된 화이트리스트 명령어를 서버에서 실행합니다 (`tutorialreset`, `leagueticket` 등).
 - `OperationsAdminUI` (L 화면) 워크스페이스 RPC:
-  - 계정 디렉터리 및 상세: `RequestListOperatorPlayers(queryJson, requestId)`, `RequestGetOperatorPlayerDetail(targetProfileCode, requestId)`
+  - 계정 디렉터리 및 상세: `RequestListOperatorPlayers(queryJson, requestId)`, `RequestGetOperatorPlayerDetail(payloadJson, requestId)`. 기존 읽기 RPC/version1의 JSON 요청에 `refreshMode=REUSE/AUTO/FORCE`(생략은 REUSE)를 사용하며 상세는 targetProfileCode/section/snapshotId/cursor를 함께 보낸다. 응답은 `refreshState`(LOADING/FRESH/STALE/PARTIAL/UNAVAILABLE), `hasData`, `dataUpdatedAtUtcMs`, `lastAttemptAtUtcMs`, `retryAfterSeconds`, `cacheHit`, `generation`, 선택 nativeCode/failureCode와 기존 coverage/sourceConsistency/row.observedAtUtcMs를 보존한다. dataUpdatedAtUtcMs는 표시 세대의 마지막 완전 성공 시각이며 원천 계정 관찰 시각과 다르다. 첫 부분/실패에는 성공 시각이 없고, ok=false 응답도 보관된 hasData=true 자료를 전달할 수 있다. REUSE는 원래 시각을 유지한다. FORCE/AUTO가 실행 한도·진행 중 읽기에 보류되면 RATE_LIMITED/LOADING/양수 retryAfterSeconds로 표시하며 새 성공·세대를 만들지 않는다. 실제 읽기 실패의 기존 오류·성공 시각은 보류로 덮지 않는다. 파생 요약의 `OperatorPlayerSummaryStorageLogic.WriteIfNewer`는 입력·기존 기록에 동일한 v1 envelope/profile/순서 필드 검증을 적용한다. 파싱 실패·미지원 형식·읽기 실패는 기존 원문을 보존하고 쓰기를 중단한다. 갱신은 `CanReplaceSummary`의 resetEpoch 우선·동일 epoch 내 관찰 시각 순서로 결정하며, 생략된 v1 epoch/시각은 기존 0 기본값을 유지한다. 네이티브 쓰기 성공 응답에만 SUMMARY_WRITE를 기록한다. 저장 키와 계정 원본은 변경하지 않으며 이 비교가 인스턴스 간 원자 갱신을 보장하는 것은 아니다.
+  - 상세 diagnostic의 최종 공개는 `OperatorPlayerDirectoryLogic.ResolveReadAccessCode`에서 한 현재 명부 snapshot의 ACCOUNT_RAW_READ·ACCOUNT_READ(또는 ALL)와 읽기 뒤 directory feature를 함께 확인한다. 일반 `ReadAccessCode`도 같은 정책을 사용하며, 최종 읽기 중 전체 조회 권한·기능이 중단되면 diagnostic metadata를 공개하지 않고 해당 상세 snapshot을 제거한다. 일반 분류/페이지 REUSE는 같은 대상 스냅샷을 사용하고 수동 FORCE 성공은 실제 저장본을 다시 읽어 새 스냅샷/세대를 게시한다. 실패는 이전 행·성공 시각을 유지한다. 목록 AUTO는 기존 요약/확정 저장 알림과 제한된 미확인 계정 재시도이며 모든 계정의 원본 도메인을30초마다 재조회하지 않는다. 정확 ProfileCode의 차가운 조회는 해당 계정1개만 확인한다. 권한·원문·저장/영수증 경계는 유지한다.
+  - `OperatorAccountPresenterLogic.Missing`은 실제 없는 값/nil marker를 조회 미확인 문구로 표시한다. gold의 READ 표시를 다른 wallet balance의0 근거로 사용하지 않는다. summary/public row가 생략한 지갑 필드는 missing filter와 같은 의미를 유지하며, 저장된0·빈 보유 목록의 실제0 count·숫자 grouping·기존 localization key와 호출 signature는 유지한다. 표시 수정은 계정 원문이나 요약 저장 형식을 바꾸지 않는다.
   - 자산 회수 미리보기 및 실행: `RequestPreviewOperatorAssetAction(payloadJson, requestId)`, `RequestCommitOperatorAction(payloadJson, clientActionId)`
-  - 개인 보상 미리보기 및 발송: `RequestPreviewOperatorCompensation(payloadJson, requestId)`, `RequestCommitOperatorCompensation(payloadJson, clientActionId)`, `RequestGetOperatorCompensationStatus(operationId, requestId)`
+  - 개인 보상 미리보기 및 발송: `RequestPreviewOperatorCompensation(payloadJson, requestId)`, `RequestCommitOperatorCompensation(payloadJson, clientActionId)`, `RequestGetOperatorCompensationStatus(payloadJson, requestId)`. 상태 요청은 `{targetProfileCode, deliveryId}`이며 `OperatorCompensationMailLogic.StatusForActor`가 프로필 조회와 큐 읽기 뒤 `GENERAL_MAIL_WRITE`·`OPERATOR_COMPENSATION_MAIL_ENABLED`를 다시 확인한다. 권한·기능 철회 뒤에는 배달 상태를 반환하지 않고 큐·영수증도 변경하지 않는다.
   - 자산 복원 미리보기 및 실행: `RequestPreviewOperatorRestore(payloadJson, requestId)`, `RequestCommitOperatorRestore(payloadJson, clientActionId)`, `RequestRestoreOperatorAssets(payloadJson, clientActionId)`
-  - 작업 조회·취소·재개: `RequestGetOperatorOperation(operationId, requestId)`, `RequestCancelOperatorOperation(operationId, clientActionId)`, `RequestResumeOperatorOperation(operationId, clientActionId)` (재개 및 영수증 조정, RPC 158)
-  - 감사 이력 조회: `RequestListOperatorAudit(queryJson, requestId)`, `RequestGetOperatorAuditDetail(auditId, requestId)`
-  - 폼 실행 (이벤트·공지·우편·기능): `RequestExecuteOperatorForm(formId, actionType, payloadJson, clientActionId)`
-  - 계정 내보내기: `RequestBeginOperatorAccountExport(exportConfigJson, clientActionId)`, `RequestGetOperatorAccountExportPart(exportId, partIndex, requestId)`
+  - 작업 조회·취소·재개: `RequestGetOperatorOperation(operationId, requestId)`, `RequestCancelOperatorOperation(operationId, clientActionId)`, `RequestResumeOperatorOperation(operationId, clientActionId)` (재개 및 영수증 조정, RPC 158). 개별 작업·감사 상세·감사 목록은 `OperatorOperationLogic.ResolveAuditRead`의 같은 self/all 범위 판정으로 조회 전과 응답 전 현재 권한을 확인한다. 다른 행위자의 작업은 all 권한을 유지해야 한다. 참조 추가·삭제·최초 생성의 `OperatorOperationStorageLogic.ReadInbox`는 기존 `DE_OPERATOR_INBOX` v1의 대상과 연속 문자열 작업 ID 목록을 검증한다. 읽기 실패·미지원 버전·대상/목록 불일치는 원본을 보존하며 저장하지 않는다. 기존 writer가 생략한 빈 `operationIds` 분기는 호환 유지하고, 유효 v1의 나머지 필드·대기 작업·영수증 참조는 재저장 후 재조회에도 유지한다. CAS 충돌 재시도마다 최신 문서를 다시 검증한다.
+  - 인박스 소비도 같은 `ReadInbox` 경계를 사용한다. `OperatorOperationRecoveryLogic`의 로그인/원격 hint와 `OperatorAccountResetLogic.FindOpenReset`·로그인 복구는 미지원·손상·대상이 다른 참조를 작업으로 해석하지 않는다. `OperatorOperationLogic.EnsureInbox`도 기존 id가 목록에 있다는 이유로 문서 검증을 건너뛰지 않는다. 초기화 로그인은 기존 FailLoad 경로를 유지하여 잘못된 인박스 뒤 저장/게임 요청을 열지 않는다. 기존 v1/빈 분기·기능 차단·업무 Busy·영수증/작업 본문은 보존한다. 일반 복구의 LOGIN_RECOVERY completed 로그는 pcall 실행 성공 여부를 나타내며, 각 작업의 저장 완료는 별도 작업/영수증 상태로 확인한다.
+  - 작업 저장 경계의 `IsSupportedRecordForKey`는 `op:<id>`에 대해 기존 DE_OPERATOR_OPERATION v1 envelope와 저장 키/id 일치를 읽기·WriteNew·Transition에 공통 적용한다. 미지원 버전·다른 종류·키와 다른 id는 RECORD_INVALID로 거절해 원문을 작업으로 해석하거나 신규 저장/CAS하지 않는다. 유효 v1의 나머지 필드·진행 상태·영수증/보상 참조·확장 false 값과 중복 생성 확인은 유지한다. opmail·인박스 등의 문서는 기존 전용 코덱/검증 경계를 유지한다.
+  - 감사 이력 조회: `RequestListOperatorAudit(queryJson, requestId)`, `RequestGetOperatorAuditDetail(auditId, requestId)`. 저장 경계 `OperatorAccountAuditStorageLogic.ReadOperationPhase`가 미존재·실패·검증된 기록을 구분하고, `ReadOperation`은 기존 schemaVersion 1의 INTENT·EXECUTION_PREPARED·RESULT(RECLAIM/RESTORE/QUEUE/MAIL_DELIVERED/RESET)을 조립한다. 목록의 `MergeOperationRecord`와 상세는 같은 `SelectOperationResult` 규칙을 사용한다. 보상 우편은 저장된 UNCONFIRMED→QUEUE_CONFIRMED→DELIVERED 증거를 선택하므로 페이지 순서나 UTC 시각 역전으로 전달 완료가 큐 등록으로 되돌아가지 않는다. QUEUE만 있으면 접수 상태이며 수령 완료를 추정하지 않는다. 작업별 실제 결과 키를 먼저 읽고 기존 결과 키 fallback도 유지한다. 선택 단계의 실제 미존재만 허용하며 계정 초기화의 기존 RESULT:RESET도 백업·영수증 참조를 포함한 완료 기록 그대로 반환한다. 읽기 실패·손상·미지원 형식·행위자/작업/단계 불일치는 `AUDIT_UNAVAILABLE`로 반환하고 부분 상세를 성공으로 표시하지 않는다. 읽은 원본과 저장 키·영수증은 변경하지 않으며, 읽기 뒤 감사 권한을 다시 확인한다.
+  - 폼 실행 (이벤트·공지·우편·기능): `RequestExecuteOperatorForm(payloadJson, clientActionId)`. `OperatorCommandLogic.Finish`는 일괄 우편 `opsbulk list/status`의 마지막 결과 감사 대기 뒤 `GENERAL_MAIL_WRITE`를 재검증한다. 철회·인증 실패 시 작업 상세·목록을 제거하되 감사 식별자와 기록 상태는 보존하며, 이미 적용된 변경 작업의 확정 결과를 실패로 바꾸지 않는다.
+  - 일괄 우편 step의 `OperatorBulkMailLogic.ResolveFrozenPayload`는 현재 템플릿과 승인된 사본의 일치·첨부·유료/무료 재분류를 대상 예약 전에 검증한다. 실패한 재분류를 원본 첨부로 대체하지 않으며 PENDING 작업 원문과 deliveryId를 유지한다. 검증된 payload만 기존 UNKNOWN CAS 예약→현재 권한/기능 확인→QueueFrozen→결과 CAS를 진행한다. 발송 ACK와 보존 증거 reconcile은 같은 `CompleteIfQueued` 불변조건으로 모든 대상이 QUEUED일 때만 COMPLETE로 바꾼다. 불확실 결과·영수증·재시도 계약 및 QUEUED와 수령 완료의 구분은 유지한다.
+  - 문의 작업의 `OperatorCaseManagementLogic.Execute`는 저장 결과와 결과 공개권한을 구분한다. 읽기·목록은 권한 철회 후 반환하지 않는다. create/update의 저장 대기 중 권한이 철회되어도 ACK 또는 미확정 저장 결과를 권한 실패로 바꾸지 않으며, 보고는 감사 연결용 id·revision·status로 제한해 문의 원문을 공개하지 않는다. 기존 문의 v1 문서·history·CAS와 쓰기 직전 권한 검증은 유지한다.
+  - 게임 업무 제한의 `OperatorRestrictionLogic.Load`는 `IsPolicyDocument`에서 공유 v1 profiles 사전 전체·정책 버전/revision·규칙 사전/만료 시각 타입을 검증한다. 배열을 사전으로 해석하거나 다른 계정의 손상 정책을 포함한 문서를 정리·CAS하지 않는다. 미지원/손상 원문은 보존하고 저장소 실패는 미존재로 초기화하지 않는다. 생략된 빈 profiles seed, 기존 유효 정책/확장 필드, 만료 정책 정리·캐시 전파·최초 선출/CAS·현재 권한 계약은 유지한다. MSW 접속/계정 세션에 제약을 추가하지 않는다.
+  - 운영 연결 설정의 `OperatorConnectionStorageLogic.Read`는 `DecodeConfiguration`에서 빈 신규 설정과 기존 JSON 객체를 구분한다. 파싱 실패·잘못된 소비 필드 타입·명시된 미지원 버전은 CONNECTION_STORAGE_READ_FAILED로 중단하여 상태 확인·검증·저장에서 빈 설정으로 처리하지 않는다. 기존 무버전 설정을 유지하며 SAVE는 해당 객체의 소유 필드만 갱신해 확장 필드·false 값을 보존한다. 기존 고정 collector·HTTP 검증·SECURITY_ADMIN/기능 권한·감사·조건부 저장/재확인·비밀값 미공개 계약은 유지한다.
+  - 계정 내보내기: `RequestBeginOperatorAccountExport(exportConfigJson, clientActionId)`, `RequestGetOperatorAccountExportPart(exportId, partIndex, requestId)`. `OperatorDataExplorerLogic.Run`은 일반 읽기와 archive 시작 모두의 요청 권한·사용자 읽기 간격·Busy·예외 정리·최종 권한 확인을 소유한다. Busy는 최종 명부 확인이 끝난 뒤 해제한다. 직접 `StartArchive`도 같은 진입점으로 위임하며 `PrepareArchive`는 기존 설정/공용 읽기 간격·scanId/한도 검증과 진행 정보 생성만 담당한다. 권한 철회·예외에는 새 보관 진행 정보를 폐기하고 공개하지 않는다. 기존 읽기 허용 범위·고정 scanId·진행 DTO·전송 ACK·계정 원문·기능 차단은 유지한다.
   - 계정 초기화 (`ACCOUNT_RESET`, SECURITY_ADMIN 전용): `RequestPreviewOperatorAccountReset(payloadJson, clientActionId)` — `{targetProfileCode, scopes[], reason, caseId}`로 영역별 영향만 계산(RPC 167), `RequestCommitOperatorAccountReset(payloadJson, clientActionId)` — `{previewId, confirmProfileCode, acknowledgeHighRisk}`, 재입력한 ProfileCode가 검토 대상과 같아야 작업을 기록하고 대상의 다음 로그인에 적용(RPC 168). 상태 확인·취소는 위 `RequestResumeOperatorOperation`·`RequestCancelOperatorOperation`이 RESET 작업을 `OperatorAccountResetLogic`으로 넘긴다.
+  - `OperatorAccountResetPreparationLogic.RequireStoredActor`는 서버 작성 작업의 신원으로 현재 명부 권한을 확인하고, 명부 읽기 이후에도 초기화 기능 gate를 확인한다. 온라인 사전 백업·오프라인 재개·최종 계정 적용이 같은 verdict를 사용하므로 읽기 대기 중 중단된 기능으로 새 초기화를 적용하거나 실패 작업을 재개하지 않는다. 이미 저장된 영수증의 완료 복구·백업 ACK·UoW/CAS·기존 작업 형식은 유지한다.
+  - 초기화 선택의 `OperatorAccountResetScopeLogic.Resolve`는 전체 입력이 연속 배열인지 먼저 확인하여 객체 필드·sparse/fractional scope를 일부 선택으로 해석하지 않는다. 잘못된 container는 RESET_SCOPE_INVALID이며, 기존 nil/빈 선택의 RESET_SCOPE_EMPTY·unknown ID 목록·중복 제거·ROSTER/INVENTORY 의존 추가·ALL 순서는 유지한다. invalid 선택은 preview의 계정/백업 읽기 전에 거절하고 선택 원문이나 저장 기록을 변경하지 않는다.
+  - `OperatorOperationLogic.RequireStoredReclaim`은 저장된 회수 작업의 현재 기능 gate·명부 권한을 함께 확인하며 명부 읽기 뒤 gate도 재확인한다. `ApplyReserved`의 첫 검증과 실행 준비 감사 뒤 최종 검증에 같은 계약을 적용하므로 대기 중 중단된 기능으로 새 계정 효과를 적용하지 않는다. 이미 확정된 회수 영수증은 새 효과 없이 기존 완료 복구로 처리하며, 장착/작업 해제·환급 없음·UoW 롤백·감사/저장 계약은 유지한다.
+  - `RequireReclaim`도 현재 인증 명부를 한 번 읽어 모든 품목 권한을 함께 확인한다. 복원/미리보기는 서로 다른 시점의 단일 품목 권한을 합치지 않으며 읽기 뒤 기능 gate를 확인한다. `CheckReclaimCapabilities`는 로컬·저장된 행위자의 동일한 품목별 정책을 담당하고 추가 명부 읽기를 하지 않는다. 기존 ALL·역할/legacy capability·공개 OPERATOR_FORBIDDEN 응답, 복원 영수증·혼합 자산 UoW/롤백은 유지한다.
+  - `OperatorAssetMutationLogic.Apply`는 현재 detached copy에 대해 재검증한 plan의 changes로 효과를 적용하고 같은 changes를 영수증/UoW 호출자에 반환한다. 이전 plan의 다른 수량으로 효과를 적용하면서 검증 수량을 결과로 기록하지 않는다. 기존 일치하는 plan·0 수량 stack 제거·현재 잔액 shortfall 거절·실패 시 copy 보존·버전/영수증/저장/환급 정책은 유지한다.
+  - 복원의 `ReadRestoreReceipt`는 `ReadEffectReceipt`가 파싱·binding 검증한 동일 기록을 사용하고, committed changes 전체가 한도 내 연속 배열인지 확인한 뒤 각 품목을 소비한다. sparse/object 변경 목록을 일부만 복원하지 않는다. 출시된 v1 dense 목록·혼합 품목·원본/확장 false·저장 실패/미존재 구분은 유지하며 읽기 검증은 원문을 재작성하지 않는다.
 - 게임 내 고객 문의 접수 및 조회 (`SupportInquiryUI`):
   - `RequestSubmitSupportInquiry(category, content, incidentDetails, consentIntegration, clientActionId)`: 서버 유효성 및 호출 제한(계정당 30초, 분당 2회)을 검증하고 문의를 접수한다.
   - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.
@@ -265,7 +292,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 timeout 뒤 mutation을 새 action ID로 자동 반복하지 않는다. 먼저 서버 snapshot을 조회해 기존 요청의 적용 여부를 확인한다.
 
-각인·임무/업적·출정은 `UIScreenRequestSessionLogic`의 방문별 operation/actionId 매칭과 12초 만료를 사용한다. 만료 후 조회로 복구하며 정상 snapshot을 확인하기 전에는 변경 입력을 허용하지 않는다. 출정은 조회 ID 외에 `DISPATCH_OVERVIEW`/`DISPATCH_MEMBERS` 범위도 검증한다. 화면 닫기는 응답 소유권을 끝내며 이미 시작한 서버 작업을 취소하지 않는다.
+각인·임무/업적·출정은 `UIScreenRequestSessionLogic`의 방문별 operation/actionId 매칭과 12초 만료를 사용한다. 만료 후 자동 조회는 `UIScreenRequestSessionLogic.AutomaticRecoveryReadLimit`(2회)까지만 복구하며, 실패가 지속되면 오류/재진입 상태로 멈춘다. 정상 snapshot을 확인하기 전에는 변경 입력을 허용하지 않는다. 출정은 조회 ID 외에 `DISPATCH_OVERVIEW`/`DISPATCH_MEMBERS` 범위도 검증한다. 화면 닫기는 응답 소유권을 끝내며 이미 시작한 서버 작업을 취소하지 않는다.
 
 ## 7. 탐험 권위
 
@@ -273,6 +300,10 @@ timeout 뒤 mutation을 새 action ID로 자동 반복하지 않는다. 먼저 �
 - 자동 탐험은 출전 시 고정한 소대·던전·경쟁 소대 snapshot으로 전체 진행을 계산한다.
 - 다른 소대는 공개 사용자 snapshot과 생성 snapshot을 섞어 구성한다.
 - 전투와 이동 판정은 Client frame, 애니메이션 완료, UI 버튼 상태에 의존하지 않는다.
+
+### 7.1 공통 저장 진단 관측
+
+`DiagnosticLogLogic.BeginStorageObservation`의 `DIAGNOSTIC_STORAGE_BUCKET_LIMIT`는 일반·`OTHER` 버킷을 합친 총수에 적용한다(기본 128, 적용 범위 16~256). 새 버킷의 할당 경계에서 상한을 확인하므로 지원 메서드 종류가 overflow 예약 수를 넘어도 총수가 증가하지 않는다. 상한에 도달하면 새 관측은 `nil`이며 기존 버킷의 관측은 계속 누적한다. `FinishStorageObservation`은 `nil`을 허용하며 실제 저장 호출·결과·재시도·입장 정책은 바꾸지 않는다. 관측은 메모리 내 추정치로서 실제 플랫폼 잔액을 주장하지 않고, 저장 형식·키·영수증을 변경하지 않는다.
 
 ## 8. 검증 기준
 

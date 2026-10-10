@@ -21,20 +21,25 @@ script UIAudioFeedbackLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Listen(Entity entity, table entry, any eventType, any callback)
-		-- Own one native event subscription until its entity is released.
-		table.insert(entry.handlers,{event=eventType,subscription=entity:ConnectEvent(eventType,callback)})
+		-- Every callback belongs to one bound record, including queued native events after disconnect.
+		local subscription=entity:ConnectEvent(eventType,function(event)
+			if self.Bound[entry.id] == entry then callback(event) end
+		end)
+		table.insert(entry.handlers,{event=eventType,subscription=subscription})
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BindTree(Entity entity)
 		-- Bind existing and dynamically added UI controls once per entity.
-		if not isvalid(entity) or self.Bound[entity.Id] ~= nil then return end
-		local entry = {entity=entity,handlers={},hover=false,editing=false,changed=false}
-		self.Bound[entity.Id] = entry
+		if not isvalid(entity) then return end
+		local id=entity.Id
+		if self.Bound[id] ~= nil then return end
+		local entry = {id=id,entity=entity,handlers={},hover=false,editing=false,changed=false}
+		self.Bound[id] = entry
 		self:Listen(entity,entry,EntityAddChildrenEvent,function(event)
 			if isvalid(event.AddedChildren) then table.insert(self.Pending,event.AddedChildren) end
 		end)
-		self:Listen(entity,entry,EntityEndPlayEvent,function(event) self:Unbind(entity.Id) end)
+		self:Listen(entity,entry,EntityEndPlayEvent,function(event) self:Unbind(id) end)
 		if entity.ButtonComponent ~= nil then
 			-- The shell owns button press/click feedback; this adapter owns other input sounds.
 			_UIInteractionFeedbackLogic:Wire(entity)
@@ -59,8 +64,9 @@ script UIAudioFeedbackLogic extends Logic
 				if entry.editing then entry.changed=true end
 			end)
 		end
-		if entity.TextInputComponent ~= nil then
-			entry.text=entity.TextInputComponent.Text
+		local textInput=entity.TextGUIRendererInputComponent or entity.TextInputComponent
+		if textInput ~= nil then
+			entry.text=textInput.Text
 			self:Listen(entity,entry,TextInputSubmitEvent,function(event) _AudioCueLogic:Play("UI_CLICK_PRIMARY") end)
 			self:Listen(entity,entry,TextInputEndEditEvent,function(event)
 				if event.text~=entry.text then _AudioCueLogic:Play("UI_CLICK_PRIMARY") end
@@ -79,7 +85,7 @@ script UIAudioFeedbackLogic extends Logic
 			if entry.hover and isvalid(entry.entity) and entry.entity.EnabledInHierarchy then
 				local owner=entry.entity
 				while isvalid(owner) do
-					if owner.ScrollLayoutGroupComponent~=nil or owner.RecycleScrollView~=nil then
+					if owner.ScrollLayoutGroupComponent~=nil or owner:GetComponent("script.RecycleScrollView")~=nil then
 						_AudioCueLogic:Play("UI_HOVER") return
 					end
 					owner=owner.Parent
@@ -102,11 +108,11 @@ script UIAudioFeedbackLogic extends Logic
 		-- Disconnect only this audio observer’s subscriptions.
 		local entry=self.Bound[id]
 		if entry==nil then return end
+		self.Bound[id]=nil
 		_UIInteractionFeedbackLogic:Unwire(entry.entity)
 		if isvalid(entry.entity) then
 			for _,binding in ipairs(entry.handlers) do entry.entity:DisconnectEvent(binding.event,binding.subscription) end
 		end
-		self.Bound[id]=nil
 	end
 
 	@ExecSpace("ClientOnly")

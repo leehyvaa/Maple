@@ -88,6 +88,34 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             end
         ''')
 
+    def test_completed_optimization_replay_precedes_later_character_state(self):
+        self.lua.execute('''
+            local data=fixture()
+            assert(opt:Apply(data,hero,'hero','blade',7,'original-action').mutated)
+            local saved=_HttpService:JSONEncode(data)
+            -- Ownership and the completed request stay on the item across reload and roster changes.
+            for _, state in ipairs({'LOCKED','RETIRED','REMOVED'}) do
+                local loaded=_HttpService:JSONDecode(saved)
+                local loadedBefore=_HttpService:JSONEncode(loaded)
+                local current=copy(hero)
+                if state=='LOCKED' then current.runLockId='later-run'
+                elseif state=='RETIRED' then current.retired=true
+                else current=nil end
+                local replay=opt:Apply(loaded,current,'hero','blade',7,'original-action')
+                assert(replay.ok and not replay.mutated, 'completed replay rejected: '..state)
+                assert(_HttpService:JSONEncode(loaded)==loadedBefore, 'receipt replay changed data: '..state)
+                assert(equal(loaded,_HttpService:JSONDecode(saved)), 'saved fields changed: '..state)
+                local fresh=opt:Apply(loaded,current,'hero','blade',8,'new-action')
+                assert(not fresh.ok and not fresh.mutated, 'fresh request bypassed state: '..state)
+                assert(_HttpService:JSONEncode(loaded)==loadedBefore)
+            end
+            local otherRequest=opt:Apply(data,other,'other','blade',8,'original-action')
+            assert(not otherRequest.ok and not otherRequest.mutated)
+            local unbound=_HttpService:JSONDecode(saved)
+            unbound.items.blade.optimizationActionId=''
+            assert(not opt:Apply(unbound,nil,'hero','blade',7,'').ok, 'empty receipt acknowledged')
+        ''')
+
     def test_projection_is_noncompounding_and_excludes_secondary_and_engraving(self):
         self.lua.execute('''
             for _, id in ipairs({'blade','robe','ring'}) do
@@ -119,6 +147,197 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             assert(_PlayerInventoryComponent:RepairEquipmentBindings(d))
             assert(d.equippedByCharacter.other.weapon=='' and d.items.blade.boundCharacterId=='')
             assert(d.items.blade.optimizedCharacterId=='hero')
+        ''')
+
+    def test_binding_repair_preserves_owned_state_and_scales_with_inventory_once(self):
+        self.lua.execute('''
+            local policy = _InventoryEquipmentBindingPolicyLogic
+            local function repair(size)
+                local d=fixture()
+                d.items.blade.boundCharacterId='stale-owner'
+                d.items.blade.optimizedCharacterId='hero'
+                d.items.blade.optimizationActionId='retained-receipt'
+                d.items.blade.engravingSockets={{occupied=true,optionType='STAT_STR',tier='T1',value=9}}
+                d.equippedByCharacter.hero={weapon='blade',armor='missing',accessory='blade'}
+                d.equippedByCharacter.other={weapon='blade'}
+                for n=1,size do
+                    local id='stock-'..n
+                    d.items[id]={kind='EQUIPMENT',slot='WEAPON',boundCharacterId='stale-owner',
+                        optimizedCharacterId='hero',optimizationActionId='receipt-'..n,unknownOwnedField=n}
+                end
+                local traversals=0
+                setmetatable(d.equippedByCharacter,{__pairs=function(slots)
+                    traversals=traversals+1
+                    return next,slots,nil
+                end})
+                assert(policy:RepairEquipmentBindings(d))
+                local counted=traversals
+                setmetatable(d.equippedByCharacter,nil)
+                assert(d.equippedByCharacter.hero.weapon=='blade')
+                assert(d.equippedByCharacter.hero.armor=='' and d.equippedByCharacter.hero.accessory=='')
+                assert(d.equippedByCharacter.other.weapon=='')
+                assert(d.items.blade.boundCharacterId=='hero')
+                assert(d.items.blade.optimizedCharacterId=='hero'
+                    and d.items.blade.optimizationActionId=='retained-receipt')
+                assert(d.items.blade.engravingSockets[1].value==9)
+                for n=1,size do
+                    local item=d.items['stock-'..n]
+                    assert(item.boundCharacterId=='' and item.optimizedCharacterId=='hero')
+                    assert(item.optimizationActionId=='receipt-'..n and item.unknownOwnedField==n)
+                end
+                local before=_HttpService:JSONEncode(d)
+                assert(not policy:RepairEquipmentBindings(d))
+                assert(_HttpService:JSONEncode(d)==before)
+                local restored=_HttpService:JSONDecode(before)
+                local restoredBefore=_HttpService:JSONEncode(restored)
+                assert(not policy:RepairEquipmentBindings(restored))
+                assert(_HttpService:JSONEncode(restored)==restoredBefore)
+                return counted
+            end
+            -- Adding unequipped stock must not add complete roster traversals during repair.
+            assert(repair(400)==repair(200), 'binding repair rescans roster for each stock item')
+        ''')
+
+    def test_engraving_stat_and_power_queries_preserve_cached_owned_data(self):
+        self.h.load_class('PlayerInventoryComponent', {
+            'GetEquippedEngravingStats', 'GetEquippedEngravingPowerScore'})
+        self.lua.execute('''
+            -- Pure effect/power catalog port; socket normalization and cached inventory are authored methods.
+            _SkillEconomyCatalogLogic={ResolveEngravingPower=function(_,option,tier)
+                assert(option=='STAT_STR' and (tier=='T1' or tier=='T5'))
+                return 77
+            end,ResolveValue=function(_,option,tier)
+                assert(option=='STAT_STR' and tier=='T5')
+                return 21
+            end}
+            local d=fixture()
+            d.items.blade.boundCharacterId='hero'
+            d.items.blade.optimizedCharacterId='hero'
+            d.items.blade.optimizationActionId='keep-receipt'
+            -- Released sparse socket input requires optional-field supplementation for a read view.
+            d.items.blade.engravingSockets={{optionType='STAT_STR',tier='T1',value='9'}}
+            d.equippedByCharacter.hero={weapon='blade'}
+            local inventory=_PlayerInventoryComponent
+            inventory:Hydrate(_HttpService:JSONEncode(d))
+            local raw=inventory.PayloadJson
+            local cached=inventory:GetData()
+            local before=_HttpService:JSONEncode(cached)
+            for pass=1,2 do
+                assert(inventory:GetEquippedEngravingStats('hero').str==9)
+                assert(inventory:GetEquippedEngravingPowerScore('hero')==77)
+                assert(inventory.PayloadJson==raw)
+                assert(_HttpService:JSONEncode(cached)==before, 'query normalized authority in place')
+                assert(inventory:GetData()==cached and cached.dataVersion==7)
+            end
+            inventory:Hydrate(raw)
+            local reloaded=inventory:GetData()
+            local reloadedBefore=_HttpService:JSONEncode(reloaded)
+            assert(inventory:GetEquippedEngravingStats('hero').str==9)
+            assert(inventory:GetEquippedEngravingPowerScore('hero')==77)
+            assert(_HttpService:JSONEncode(reloaded)==reloadedBefore)
+            -- Legacy single-engraving projection uses the same MID->T5 rule, retaining source fields.
+            _SkillGrowthRuleCatalogLogic.IsGrowthStat=function(_,stat) assert(stat=='str'); return true end
+            d.items.blade.engravingSockets=nil
+            d.items.blade.engraving={stat='str',tier='MID',unknownLegacyField=55}
+            inventory:Hydrate(_HttpService:JSONEncode(d))
+            raw=inventory.PayloadJson;cached=inventory:GetData();before=_HttpService:JSONEncode(cached)
+            assert(inventory:GetEquippedEngravingStats('hero').str==21)
+            assert(inventory:GetEquippedEngravingPowerScore('hero')==77)
+            assert(inventory.PayloadJson==raw and _HttpService:JSONEncode(cached)==before)
+            assert(cached.items.blade.engraving.unknownLegacyField==55
+                and cached.items.blade.engravingSockets==nil and cached.dataVersion==7)
+        ''')
+
+    def test_chaos_completion_keeps_normal_and_orphan_transition_contracts(self):
+        self.h.load_class('PlayerInventoryComponent', {'ResolveChaosEngraving'})
+        self.h.load_class('PlayerInventorySupportLogic', {'BuildResolveChaosEngraving'})
+        self.lua.execute('''
+            local inventory=_PlayerInventoryComponent
+            for _,kind in ipairs({'OWNED','ORPHAN'}) do
+                for _,choice in ipairs({'APPLY_CANDIDATE','KEEP_PREVIOUS'}) do
+                    local d=fixture()
+                    d.items.blade.engravingSockets={{socketIndex=1,optionType='STAT_STR',tier='T1',value=5,occupied=true}}
+                    d.stackables.engraving_scroll_chaos_free=0
+                    d.stackables.engraving_scroll_chaos=3
+                    d.appliedOps={schemaVersion=1,['prepared-once']=true,['unrelated-receipt']=true}
+                    d.pendingEngravingChoice={schemaVersion=1,token='held-token',itemInstanceId='blade',socketIndex=1,
+                        prepareOperationId='prepared-once',costSnapshot={engraving_scroll_chaos_free=1},
+                        previousSocket=copy(d.items.blade.engravingSockets[1]),
+                        candidateSocket={socketIndex=1,optionType='STAT_STR',tier='T7',value=99,occupied=true}}
+                    if kind=='ORPHAN' then d.items.blade=nil end
+                    inventory:Hydrate(_HttpService:JSONEncode(d))
+                    local raw=inventory.PayloadJson
+                    local result=inventory:ResolveChaosEngraving('held-token',choice,7,'complete-once')
+                    if kind=='ORPHAN' and choice=='APPLY_CANDIDATE' then
+                        assert(not result.ok and result.code=='ITEM_NOT_FOUND' and not result.mutated)
+                        assert(inventory.PayloadJson==raw)
+                    else
+                        assert(result.ok and result.mutated and result.version==8 and result.choice==choice)
+                        assert(result.itemInstanceId=='blade')
+                        local saved=inventory.PayloadJson
+                        inventory:Hydrate(saved)
+                        local loaded=inventory:GetData()
+                        assert(loaded.dataVersion==8 and loaded.pendingEngravingChoice==nil)
+                        assert(loaded.appliedOps['complete-once']==true and loaded.appliedOps['prepared-once']==true)
+                        assert(loaded.appliedOps['unrelated-receipt']==true)
+                        assert(loaded.stackables.engraving_scroll_chaos_free==0 and loaded.stackables.engraving_scroll_chaos==3)
+                        if kind=='ORPHAN' then
+                            assert(result.orphanCleared and not result.itemMutated and result.socket==nil)
+                            assert(loaded.items.blade==nil)
+                        else
+                            assert(result.orphanCleared==nil and result.itemMutated==(choice=='APPLY_CANDIDATE'))
+                            local value=choice=='APPLY_CANDIDATE' and 99 or 5
+                            assert(result.socket.value==value and loaded.items.blade.engravingSockets[1].value==value)
+                        end
+                        local duplicate=inventory:ResolveChaosEngraving('held-token',choice,7,'complete-once')
+                        assert(duplicate.ok and not duplicate.mutated and inventory.PayloadJson==saved)
+                        local missing=inventory:ResolveChaosEngraving('wrong-token',choice,8,'new-completion')
+                        assert(not missing.ok and missing.code=='CHAOS_CHOICE_NOT_FOUND')
+                        assert(inventory.PayloadJson==saved)
+                    end
+                end
+            end
+        ''')
+
+    def test_sparse_equipped_slots_do_not_hide_later_slot_stats_or_power(self):
+        self.h.load_class('CombatElementKeyLogic', {'Normalize'})
+        self.h.load_class('PlayerInventoryComponent', {
+            'GetEquippedStatBonuses', 'GetEquippedEngravingStats',
+            'GetEquippedEngravingPowerScore', 'GetEquippedCombatBonuses'})
+        self.lua.execute('''
+            _SkillEconomyCatalogLogic={ResolveEngravingPower=function(_,option,tier)
+                assert(option=='STAT_STR' and tier=='T1');return 77
+            end}
+            for _,kind in ipairs({'ARMOR_ONLY','ACCESSORY_ONLY','WEAPON_AND_ACCESSORY'}) do
+                local d=fixture()
+                local id=kind=='ARMOR_ONLY' and 'robe' or 'ring'
+                d.items[id]=_EquipmentCatalogLogic:BuildInventoryItem(id,id,false)
+                d.items[id].boundCharacterId='hero'
+                d.items[id].engravingSockets={{optionType='STAT_STR',tier='T1',value=9,occupied=true}}
+                if kind=='ARMOR_ONLY' then d.equippedByCharacter.hero={armor=id}
+                elseif kind=='ACCESSORY_ONLY' then d.equippedByCharacter.hero={accessory=id}
+                else
+                    d.items.blade.boundCharacterId='hero'
+                    d.equippedByCharacter.hero={weapon='blade',accessory=id}
+                end
+                local inventory=_PlayerInventoryComponent
+                inventory:Hydrate(_HttpService:JSONEncode(d))
+                local raw=inventory.PayloadJson
+                local cached=inventory:GetData()
+                local before=_HttpService:JSONEncode(cached)
+                assert(inventory:GetEquippedStatBonuses('hero').str==9, 'sparse slot hid stat bonus: '..kind)
+                assert(inventory:GetEquippedEngravingStats('hero').str==9, 'sparse slot hid engraving stat: '..kind)
+                assert(inventory:GetEquippedEngravingPowerScore('hero')==77, 'sparse slot hid engraving power: '..kind)
+                local combat=inventory:GetEquippedCombatBonuses('hero')
+                assert(combat.engravingPowerScore==77, 'sparse slot hid combat engraving: '..kind)
+                assert(#combat.equipmentEntries==(kind=='WEAPON_AND_ACCESSORY' and 2 or 1))
+                if kind=='ARMOR_ONLY' then assert(combat.physicalReductionBp==2000)
+                else assert(combat.maxHp==100) end
+                if kind=='WEAPON_AND_ACCESSORY' then assert(combat.attack==100) end
+                assert(inventory.PayloadJson==raw and _HttpService:JSONEncode(cached)==before)
+                inventory:Hydrate(raw)
+                assert(inventory:GetEquippedEngravingPowerScore('hero')==77)
+            end
         ''')
 
     def test_atomic_save_failure_rolls_back_and_retry_persists_once(self):
@@ -204,11 +423,13 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             assert((equipment.optimizationMaxHpBp or 0)==0)
         ''')
 
-    def test_noble_aura_updates_published_status_reduction_once(self):
+    def test_noble_aura_preserves_published_status_reduction_without_retired_sense_bonus(self):
         self.h.load_class('CharacterDataSupportLogic', {'FinalizeCombatantCombatStats'})
         self.h.load_class('PersonalityPolicyLogic', {'BuildPartyAdjustedSnapshots'})
         self.h.load_class('HeadlessCombatUnitTargetLogic', {'BuildPartyUnitDerivedCombatStats'})
         self.lua.execute('''
+            -- Current authored 2026-10-06 balance: sense no longer contributes status reduction.
+            assert(_CombatRuntimeCatalogLogic:GetInteger('SENSE_STATUS_MULTIPLIER')==0)
             _CombatDefinitionRepositoryLogic={GetCombatInteger=function(_,key)
                 return _CombatRuntimeCatalogLogic:GetInteger(key) end}
             _CharacterLifecycleCatalogLogic={GetPracticalStatCap=function() return 35 end}
@@ -223,30 +444,33 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             local native=_CharacterDataSupportLogic:FinalizeCombatantCombatStats(hero,
                 {characterId='hero',stats={str=10,agi=10,int=10,vit=10,sense=10,luck=10},
                     equipmentBonuses=equipment},equipment,{},100,10000,10000)
-            assert(native.statusReductionBp==987 and native.stats.sense==10)
+            assert(native.statusReductionBp==687 and native.stats.sense==10)
             local leader=copy(native);leader.characterId='leader';leader.personalityTag='NOBLE'
             local roster=personality:BuildPartyAdjustedSnapshots({native,leader})
             local adjusted=roster[1]
-            assert(adjusted.stats.sense==11 and adjusted.statusReductionBp==1017)
-            assert(roster[2].statusReductionBp==987 and roster[2].stats.sense==10)
-            assert(native.stats.sense==10 and native.statusReductionBp==987)
+            assert(adjusted.stats.sense==11 and adjusted.statusReductionBp==687)
+            assert(roster[2].statusReductionBp==687 and roster[2].stats.sense==10)
+            assert(native.stats.sense==10 and native.statusReductionBp==687)
             local consumer=_HeadlessCombatUnitTargetLogic
             local function derived(s)
                 return consumer:BuildPartyUnitDerivedCombatStats(s,s.stats,s.equipmentBonuses,
                     {},1,10000,1,0,0,5000,30,15000).statusReductionBp
             end
-            assert(derived(adjusted)==1017,'consumer must not add equipment twice')
-            assert(personality:BuildPartyAdjustedSnapshots(roster)[1].statusReductionBp==1017)
+            assert(derived(adjusted)==687,'consumer must not add equipment twice')
+            assert(personality:BuildPartyAdjustedSnapshots(roster)[1].statusReductionBp==687)
             local leader2=copy(leader);leader2.characterId='leader2'
-            assert(personality:BuildPartyAdjustedSnapshots({native,leader,leader2})[1].statusReductionBp==1017)
+            assert(personality:BuildPartyAdjustedSnapshots({native,leader,leader2})[1].statusReductionBp==687)
             local capped=copy(native);capped.statusReductionBp=7990
+            assert(personality:BuildPartyAdjustedSnapshots({capped,leader})[1].statusReductionBp==7990)
+            capped.statusReductionBp=8010
             assert(personality:BuildPartyAdjustedSnapshots({capped,leader})[1].statusReductionBp==8000)
+            capped.statusReductionBp=7990
             capped.stats.sense=35
             assert(personality:BuildPartyAdjustedSnapshots({capped,leader})[1].statusReductionBp==7990)
             local legacy=copy(native);legacy.statusReductionBp=nil
             local legacyAdjusted=personality:BuildPartyAdjustedSnapshots({legacy,leader})[1]
-            assert(legacyAdjusted.statusReductionBp==nil and derived(legacyAdjusted)==917)
-            assert(personality:BuildPartyAdjustedSnapshots({native})[1].statusReductionBp==987)
+            assert(legacyAdjusted.statusReductionBp==nil and derived(legacyAdjusted)==587)
+            assert(personality:BuildPartyAdjustedSnapshots({native})[1].statusReductionBp==687)
         ''')
 
     def test_cancel_preserves_other_dialogs_pending_item_kind(self):

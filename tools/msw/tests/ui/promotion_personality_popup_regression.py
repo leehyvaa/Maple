@@ -13,6 +13,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.h.load_class("PersonalityTagLogic")
         self.h.load_class("PromotionPersonalityUILogic", {
             "TrackClaim", "ResetSession", "Dismiss", "CloseWithPrevious", "SetBusy", "Retry", "Resolve",
             "FindCharacter", "RenderComparison", "HandleClaimResult", "HandleMetaResult", "OnUpdate",

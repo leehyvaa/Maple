@@ -373,6 +373,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				return invisible
 			end
 		end
+		if isBossNode and environment.invasionActive == true then return invisible end
 		local health = isHiddenNode and environment.hiddenBossHealth or environment.bossHealth
 		if type(health) ~= "table" then return invisible end
 		-- The hidden boss only exists on the map once it has been awakened.
@@ -522,6 +523,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				isUser = isUser })
 		end
 		result.mutationName = self:MutationName(manual.environment)
+		result.hasMutation = manual.environment ~= nil and manual.environment.weeklyMutation ~= nil
 		return result
 	end
 
@@ -621,7 +623,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildNodeFunctionChoice(table playerParty)
 		-- Builds the yes/no node-function choice popup DTO from the server-projected party state.
-		local dto = { visible = false, titleVisible = false, title = "", body = "", kind = "", singleConfirm = false }
+		local dto = { visible = false, titleVisible = false, title = "", body = "", kind = "", singleConfirm = false,
+			variant = "", kicker = "", illustrationKey = "" }
 		if playerParty == nil then return dto end
 		if playerParty.deferredNodeFunction ~= true
 			or playerParty.deferredNodeReason ~= "NODE_FUNCTION_CHOICE"
@@ -637,18 +640,36 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		dto.title = ""
 		if dto.kind == "MONSTER" then
 			dto.singleConfirm = playerParty.nodeFunctionAmbush == true
+			dto.variant = dto.singleConfirm and "AMBUSH" or "MONSTER"
 			dto.body = _PresentationCopyCatalogLogic:Text(dto.singleConfirm and "ui.manual.monster_ambush"
 				or "ui.manual.node_function_choice_monster")
 		elseif dto.kind == "FARMING" then
 			if functionStatus ~= nil and functionStatus.siteKind == "SEALED_CHEST" then
+				dto.variant = "RUINS"
 				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_ruins")
 			else
+				dto.variant = "FARMING"
 				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_farming")
 			end
 		elseif dto.kind == "REST" then
+			dto.variant = "REST"
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest")
 		else
+			dto.variant = "FALLBACK"
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_fallback")
+		end
+		-- The dungeon-styled popup (2026-10-09) names the find in a gold kicker beside a small scene of it,
+		-- reusing the event artwork of the same place so the question reads at a glance.
+		local look = ({
+			MONSTER = { "ui.manual.node_function_choice_kicker_monster", "EVENT.evt_predator_tracks.ILLUSTRATION" },
+			AMBUSH = { "ui.manual.node_function_choice_kicker_ambush", "EVENT.evt_predator_tracks.ILLUSTRATION" },
+			FARMING = { "ui.manual.node_function_choice_kicker_farming", "EVENT.evt_collapsed_mine.ILLUSTRATION" },
+			RUINS = { "ui.manual.node_function_choice_kicker_ruins", "EVENT.evt_sealed_chest.ILLUSTRATION" },
+			REST = { "ui.manual.node_function_choice_kicker_rest", "EVENT.evt_forgotten_camp.ILLUSTRATION" },
+		})[dto.variant]
+		if look ~= nil then
+			dto.kicker = _PresentationCopyCatalogLogic:Text(look[1])
+			dto.illustrationKey = look[2]
 		end
 		return dto
 	end

@@ -6,9 +6,9 @@ import reward_settlement_presentation_regression as receipts
 class ManualSettlementRoute(unittest.TestCase):
     def setUp(self):
         receipts.RewardSettlementRegression.setUp(self)
-        self.h.load_class('ExpeditionPresentationUILogic', {'OnResultClaim', 'OnUpdate', 'ReleasePendingSettlementClaim', 'PopulateRegistryContext1', 'PopulateRegistryContext2'})
+        self.h.load_class('ExpeditionPresentationUILogic', {'OnResultClaim', 'OnUpdate', 'ReleasePendingSettlementClaim', 'PopulateRegistryContext1', 'PopulateRegistryContext2', 'BuildPresentationContext', 'AddPresentationStateAccessors', 'RegisterManualRecoveryPort'})
         self.h.load_class('ExpeditionPresentationSupportLogic', {'SupportApplyManualSettlement', 'SupportApplyExpeditionRequestEnvelope'})
-        self.h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers'})
+        self.h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers', 'InstallExplorationPresentationPorts'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'StageFinalSettlement', 'ConsumeFinalSettlement'})
         self.lua = self.h.lua
         self.lua.execute('''
@@ -164,6 +164,102 @@ class ManualSettlementRoute(unittest.TestCase):
             assert(v.PendingSettlementRemaining==0 and not v.SettlementCloseButton.Entity.Enable)
             v:OnUpdate(20);assert(v.PresentationMode=='FINAL_SETTLEMENT')
         ''')
+
+
+
+    def test_missing_dispatch_times_out_then_returns_home_without_claim_or_ack(self):
+        self.lua.execute("""
+            s.SupportApplyManualSettlement=function()end
+            begin('SUCCESS','PORT')
+            assert(#requests==0 and v.PresentationMode=='SETTLEMENT_PENDING')
+            v:OnUpdate(10);assert(v.PresentationMode=='SETTLEMENT_RETRY' and v.ConfirmButton.Enable)
+            v:OnUpdate(10)
+            assert(routes[#routes]=='OPEN_PRODUCT_HOME' and v.PendingSettlementRunId=='' and #requests==0)
+        """)
+
+    def test_automatic_return_rejects_late_reply_without_reopening_receipt(self):
+        self.lua.execute("""
+            begin('SUCCESS','PORT');local original=requests[1].id
+            v:OnUpdate(10);v:OnUpdate(10);local count=#routes
+            assert(not e.ClaimRequestPending and routes[count]=='OPEN_PRODUCT_HOME')
+            reply(true,{gold=10},original)
+            assert(#routes==count and v.CurrentSummary==nil and #requests==1)
+        """)
+
+    def test_final_callback_and_acquisition_failure_do_not_strand_receipt(self):
+        self.lua.execute("""
+            begin('SUCCESS','PORT');reply(true,{gold=10})
+            v.OnSettlementCompleted=function()error('growth display failed')end
+            _RewardAcquireOverlayLogic.Show=function()error('display failed')end
+            v:Confirm();advance(.2);v:Confirm()
+            assert(routes[#routes]=='OPEN_PRODUCT_HOME' and v.CurrentSummary==nil and #requests==1)
+        """)
+
+    def test_claim_rpc_preserves_request_correlation_for_success_and_rejection(self):
+        self.lua.globals()._GameRequestBridgeExplorationLogic = self.h.load_class('GameRequestBridgeExplorationLogic', {'RequestClaimResult'})
+        self.h.load_class('CoreSchemaLogic', {'IsFiniteNumber','IsFiniteInteger','IsRequestInteger'})
+        self.lua.execute("""
+            senderUserId='owner';sentReplies={}
+            _GameRequestBridgeSupportLogic={IsCallerBridge=function()return true end,
+                IsRequestEnvelope=function()return true end,AuthorizeMutation=function()return auth or 'OK' end,
+                RunRequest=function(_,_,_,_,invoke)invoke()end}
+            local bridge={Entity={PlayerComponent={ProfileCode='P'},GetComponent=function()
+                return {BuildClientSnapshotJson=function()return '{}'end}end},
+                EncodeJsonSafe=function(_,r)return _HttpService:JSONEncode(r)end,
+                SendTrackedResult=function(_,op,ok,code,key,payload,version,id,user)
+                    table.insert(sentReplies,{op=op,ok=ok,id=id,user=user})end,
+                SendLegacyResult=function()error('untracked claim reply')end}
+            _ExplorationSettlementApplicationLogic={ClaimManual=function()return {ok=true,code='OK',version=1}end}
+            _LeagueApplicationLogic={SettleMatch=function()return {ok=true}end}
+            _GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,'R',1,'ui-claim-a')
+            auth='DENIED'
+            _GameRequestBridgeExplorationLogic:RequestClaimResult(bridge,'R',1,'ui-claim-b')
+            assert(#sentReplies==2 and sentReplies[1].id=='ui-claim-a' and sentReplies[1].ok)
+            assert(sentReplies[2].id=='ui-claim-b' and not sentReplies[2].ok and sentReplies[2].user=='owner')
+        """)
+
+    def test_composition_recovery_ports_bind_before_or_after_context_creation(self):
+        self.lua.execute("""
+            local before=e:BuildPresentationContext()
+            _ManualExplorationUILogic={SharedBossRecovery={tag='initial'},
+                BeginSharedBossRecovery=function(self,replay)self.SharedBossRecovery={replay=replay}end,
+                CompleteSharedBossRecovery=function(self,payload)self.completed=payload end}
+            coordinator:InstallExplorationPresentationPorts()
+            assert(before.GetManualRecovery().tag=='initial')
+            local replay={runId='R',bossInstanceId='B',combatId='C'}
+            before.BeginManualRecovery(replay)
+            local after=e:BuildPresentationContext()
+            assert(before.GetManualRecovery().replay==replay and after.GetManualRecovery().replay==replay)
+            local terminal={terminal=true,bossInstanceId='B',combatId='C'}
+            after.CompleteManualRecovery(terminal)
+            assert(_ManualExplorationUILogic.completed==terminal)
+            _ManualExplorationUILogic.SharedBossRecovery={tag='replacement'}
+            coordinator:InstallExplorationPresentationPorts()
+            assert(before.GetManualRecovery().tag=='replacement' and after.GetManualRecovery().tag=='replacement')
+        """)
+
+    def test_release_port_is_run_fenced_and_survives_receipt_reset(self):
+        self.lua.execute("""
+            begin('SUCCESS','PORT')
+            e.CurrentRunId='OTHER';e.ClaimRequestId='other-request';e.ClaimRequestRemaining=8
+            v:OnUpdate(10);v:OnUpdate(10)
+            assert(e.ClaimRequestPending and e.ClaimRequestId=='other-request' and e.ClaimRequestRemaining==8)
+            e.ClaimRequestPending=false
+            begin('SUCCESS','PORT');local id=e.ClaimRequestId
+            v:OnUpdate(10)
+            assert(not e.ClaimRequestPending and e.ClaimRequestId==id and e.ClaimRequestRemaining==0)
+            v:ResetSession();local count=#routes;reply(true,{gold=999},id)
+            assert(#routes==count and v.CurrentSummary==nil)
+            begin('SUCCESS','PORT');assert(e.ClaimRequestId~=id)
+            v:OnUpdate(10);assert(not e.ClaimRequestPending)
+        """)
+
+    def test_pending_route_rejects_missing_claim_release_capability(self):
+        self.lua.execute("""
+            v._T.releaseSettlementClaim=nil
+            begin('SUCCESS','PORT')
+            assert(recovery==1 and #requests==0 and v.PendingSettlementRunId=='')
+        """)
 
 
 if __name__ == '__main__':

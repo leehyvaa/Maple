@@ -52,6 +52,58 @@ class AccountLayoutRegression(unittest.TestCase):
             self.assertEqual(json.loads(read['values'][key]), json.loads(raw), key)
         self.assertEqual(len(self.layout.MigrationKeys(self.layout, state)), 0)
 
+    def test_operator_adapter_released_legacy_and_bundle_reads_preserve_bytes_and_receipts(self):
+        h = self.m.h
+        for name in ['SharedStorageLogic', 'MasterDataValueLogic', 'OperatorAccountReadAdapterLogic',
+                     'OperatorInspectionPolicyLogic', 'OperatorAccountFieldCatalogLogic']:
+            h.load_class(name)
+        values = self.values()
+        core = {'schemaVersion': self.m.rows['PlayerCore']['schemaVersion'], 'ownerProfileCode': 'PROFILE01'}
+        values['PlayerCore'] = self.m.encode('PlayerCore', json.dumps(core))
+        values['Resources'] = self.m.encode('Resources', json.dumps({
+            'schemaVersion': self.m.rows['Resources']['schemaVersion'], 'gold': 987,
+            'financialOps': {'schemaVersion': 1, 'purchase:old': {'status': 'COMMITTED', 'amount': 200}}}))
+        values['PendingJobs'] = self.m.encode('PendingJobs', json.dumps({
+            'schemaVersion': self.m.rows['PendingJobs']['schemaVersion'],
+            'jobs': {'old-job': {'state': 'CLAIMABLE', 'result': {'gold': 31}}}}))
+        values['GeneralMail'] = self.m.encode('GeneralMail', json.dumps({
+            'schemaVersion': self.m.rows['GeneralMail']['schemaVersion'],
+            'mails': {'old-mail': {'claimed': False}}, 'claimed': {'receipt:old': True}}))
+        prepared = self.prepare(self.expand(self.table(values)).state, values, True)
+        self.assertTrue(prepared.ok)
+        self.lua.execute('''
+            inspectionReads=0; inspectionWrites=0; inspectionCode=0
+            _OperatorInspectionPolicyLogic.IsProfileCode=function(_,p)return p=='PROFILE01'end
+            _DataStorageService={GetUserDataStorage=function(_,p)
+                assert(p=='PROFILE01')
+                return setmetatable({BatchGetAndWait=function(_,keys)
+                    inspectionReads=inspectionReads+1
+                    if inspectionCode~=0 then return inspectionCode,nil end
+                    local items={};for _,key in ipairs(keys)do if physical[key]~=nil then
+                        table.insert(items,{KeyInfo={Key=key},Value=physical[key]})end end
+                    return 0,{IsLastPage=true,GetCurrentPageDatas=function()return items end}
+                end},{__index=function(_,name)inspectionWrites=inspectionWrites+1;error('Unexpected native write '..name)end})
+            end}
+        ''')
+        for physical in [values, dict(prepared['values'].items())]:
+            original = dict(physical)
+            self.lua.globals().physical = self.table(physical)
+            read = self.lua.globals()._OperatorAccountReadAdapterLogic.ReadDomains(
+                self.lua.globals()._OperatorAccountReadAdapterLogic, 'PROFILE01')
+            self.assertTrue(read.ok, read.code)
+            self.assertTrue(read.complete)
+            self.assertEqual(read.domains.Resources.data.gold, 987)
+            self.assertEqual(read.domains.Resources.data.financialOps['purchase:old'].status, 'COMMITTED')
+            self.assertEqual(read.domains.PendingJobs.data.jobs['old-job'].state, 'CLAIMABLE')
+            self.assertFalse(read.domains.GeneralMail.data.mails['old-mail'].claimed)
+            self.assertTrue(read.domains.GeneralMail.data.claimed['receipt:old'])
+            self.assertEqual(dict(self.lua.globals().physical.items()), original)
+            self.assertEqual(self.lua.globals().inspectionWrites, 0)
+        self.lua.execute('''inspectionCode=1000005
+            local read=_OperatorAccountReadAdapterLogic:ReadDomains('PROFILE01')
+            assert(not read.ok and read.nativeCode==1000005 and inspectionWrites==0)
+        ''')
+
     def test_preserves_numeric_lexemes_null_arrays_and_unknown_fields(self):
         values = self.values()
         values['PlayerCore'] = '{"schemaVersion":2,"future":[null,{},[],false,1e-27,9007199254740993]}'

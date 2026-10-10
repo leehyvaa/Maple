@@ -119,7 +119,9 @@ class LeagueTokenRewards(unittest.TestCase):
             _LeaguePromotionDomainLogic = {ResolveCompletionIfDue=function() return {ok=true,code='IN_PROGRESS'} end}
             _LeagueTeamDomainLogic = {ReconcileEmblems=function() return false end}
             local histories, nextSeasons = 0, 0
-            local domains = {league={PushSeasonHistory=function() histories=histories+1 end}}
+            local domains = {league={
+                PushSeasonHistory=function() histories=histories+1 end,
+                HasPendingSettlement=function(_,data) return _PlayerLeagueComponent:HasPendingSettlement(data) end}}
             _LeagueApplicationLogic.CreateNextSeason=function()
                 nextSeasons=nextSeasons+1
                 return {ok=true,code='OK',mutated=true}

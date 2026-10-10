@@ -190,6 +190,27 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Reconcile a missing recharge acknowledgement by bounded serialized reads, never by charging again.
+		local context = self:GetContext("default")
+		if context == nil or not isvalid(context.ScreenRoot) or not context.ScreenRoot.Enable
+			or context.GetCurrentScreen() ~= "HOME" then return end
+		local temp = context.GetTemp()
+		if (temp.hqMutationIds or {}).RechargeLeagueTicket == nil or temp.leagueRechargePaused then return end
+		temp.leagueRechargeAge = (temp.leagueRechargeAge or 0) + math.max(0, delta)
+		if temp.leagueRechargeAge < _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then return end
+		temp.leagueRechargeAge = 0
+		temp.leagueRechargeBudget = temp.leagueRechargeBudget or {}
+		if _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(temp.leagueRechargeBudget) then
+			self:RefreshLeague("default")
+		else
+			temp.leagueRechargePaused = true
+			context.SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout"))
+			log_warning("DE-LEAGUE TICKET_ACK_TIMEOUT")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RechargeTicket(string sessionKey)
 		-- Explains recharge limits on click; otherwise asks for confirmation in the purchase popup first.
 		local context = self:GetContext(sessionKey)
@@ -220,7 +241,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			code = "LEAGUE_TICKET_RECHARGE_LIMIT"
 		end
 		if code ~= "" then
-			_NoticePopupLogic:Show(_HeadquartersNavigationSupportLogic:FormatErrorMessage(code), code)
+			_NoticePopupLogic:Show(context.FormatErrorMessage(code), code)
 			return nil
 		end
 		return ticket
@@ -238,7 +259,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if self:CheckTicketRecharge(context) == nil then return end
 		local bridge = context.GetBridge()
 		if bridge == nil then
-			_NoticePopupLogic:Show(_HeadquartersNavigationSupportLogic:FormatErrorMessage("LEAGUE_TICKET_NOT_READY"),
+			_NoticePopupLogic:Show(context.FormatErrorMessage("LEAGUE_TICKET_NOT_READY"),
 				"LEAGUE_TICKET_NOT_READY")
 			return
 		end
@@ -246,6 +267,9 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local requestId = "league-recharge-" .. _UtilLogic:NewGuid()
 		temp.hqMutationIds = temp.hqMutationIds or {}
 		temp.hqMutationScreens = temp.hqMutationScreens or {}
+		temp.leagueRechargeAge = 0
+		temp.leagueRechargePaused = false
+		temp.leagueRechargeBudget = {}
 		temp.hqMutationIds.RechargeLeagueTicket = requestId
 		temp.hqMutationScreens.RechargeLeagueTicket = "HOME"
 		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge, requestId)
@@ -334,8 +358,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			roundLabel = tostring(league.playoff.currentMatch or 1)
 				.. "/" .. tostring(league.playoff.totalMatches or 0)
 		end
-		local title = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.summary_title"), "{tier}",
-			(string.gsub(tierName, "%%", "%%%%"))))
+		local title, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.summary_title"), "{tier}",
+			(string.gsub(tierName, "%%", "%%%%")))
 		return title .. "   <color=#A9BCD8>" .. _PresentationCopyCatalogLogic:Text(phaseKey) .. " " .. roundLabel .. "</color>"
 	end
 
@@ -552,7 +576,9 @@ script HeadquartersLeaguePresenterLogic extends Logic
 				rechargeTransform.anchoredPosition = Vector2(rechargeTransform.anchoredPosition.x, startTransform.anchoredPosition.y)
 			end
 			-- Keep the plus clickable so full balance/daily limits are explained rather than silent.
-			context.LeagueRechargeButton.Enable = self:IsLeagueUnlocked()
+			local unlocked = self:IsLeagueUnlocked()
+			recharge.Enable = unlocked
+			context.LeagueRechargeButton.Enable = unlocked
 		end
 	end
 
@@ -616,6 +642,14 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil or result == nil then
 			return
+		end
+		if operation == "GetLeague" and type(result.league) == "table" then
+			local temp = context.GetTemp()
+			if (temp.hqMutationIds or {}).RechargeLeagueTicket ~= nil and (temp.leagueRechargeBudget or {}).automaticRecoveryReads ~= nil then
+				temp.hqMutationIds.RechargeLeagueTicket = nil
+				temp.leagueRechargeBudget = nil
+				context.SetState("CONTENT", "")
+			end
 		end
 		self:RenderLeague(context, result.league)
 		if operation == "RechargeLeagueTicket" then

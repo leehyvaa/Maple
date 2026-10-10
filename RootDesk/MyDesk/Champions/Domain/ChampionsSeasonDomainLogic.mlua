@@ -23,40 +23,132 @@ script ChampionsSeasonDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ValidateSeasonForRepair(table season, string seasonId, integer rosterSize)
+		-- Rejects unsupported or damaged stored records before any in-memory repair or subsequent CAS.
+		if type(season) ~= "table" then
+			return { ok = false, code = "SEASON_INVALID", changed = false }
+		end
+		local version = season.schemaVersion
+		if not _CoreSchemaLogic:IsFiniteInteger(version, 1, 6) then
+			return { ok = false, code = "SEASON_SCHEMA_UNSUPPORTED", changed = false }
+		end
+		if season.seasonId ~= nil and seasonId ~= "" and season.seasonId ~= seasonId then
+			return { ok = false, code = "SEASON_ID_MISMATCH", changed = false }
+		end
+		for _, field in ipairs({ "registrations", "matches", "queues", "leagueStates", "appliedOps" }) do
+			local records = season[field]
+			if records ~= nil then
+				if type(records) ~= "table" then
+					return { ok = false, code = "SEASON_PAYLOAD_INVALID", changed = false }
+				end
+				local recordVersion = records.schemaVersion
+				if recordVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(recordVersion, 1, 6) then
+					return { ok = false, code = "SEASON_SCHEMA_UNSUPPORTED", changed = false }
+				end
+			end
+		end
+		-- Existing frozen schedules/conditions must never be regenerated from a changed catalog.
+		for _, field in ipairs({ "schedule", "conditions" }) do
+			local record = season[field]
+			local expected = field == "schedule" and 6 or 4
+			if record ~= nil then
+				if type(record) ~= "table" then
+					return { ok = false, code = "SEASON_PAYLOAD_INVALID", changed = false }
+				end
+				if record.schemaVersion ~= nil and record.schemaVersion ~= expected then
+					return { ok = false, code = "SEASON_SCHEMA_UNSUPPORTED", changed = false }
+				end
+			end
+		end
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" then
+				if type(registration) ~= "table" or (registration.schemaVersion ~= 5 and registration.schemaVersion ~= 6)
+					or registration.registrationId ~= id or type(registration.ownerToken) ~= "string" or registration.ownerToken == ""
+					or not _ChampionsLeaguePolicyLogic:IsLeague(registration.league)
+					or (registration.settledRewardTier ~= nil and type(registration.settledRewardTier) ~= "string")
+					or (registration.settledStageId ~= nil and type(registration.settledStageId) ~= "string")
+					or (registration.settledPlacement ~= nil and not _CoreSchemaLogic:IsFiniteInteger(registration.settledPlacement, 0, 9007199254740991))
+					or type(registration.roster) ~= "table" or #registration.roster ~= rosterSize
+					or not _CoreSchemaLogic:IsDenseArray(registration.roster, rosterSize) then
+					return { ok = false, code = "SEASON_REGISTRATION_INVALID", changed = false }
+				end
+				for _, combatant in ipairs(registration.roster) do
+					if type(combatant) ~= "table" then
+						return { ok = false, code = "SEASON_REGISTRATION_INVALID", changed = false }
+					end
+				end
+			end
+		end
+		for leagueId, state in pairs(season.leagueStates or {}) do
+			if leagueId ~= "schemaVersion" then
+				if type(state) ~= "table" or (state.completedStages ~= nil and type(state.completedStages) ~= "table") then
+					return { ok = false, code = "SEASON_PAYLOAD_INVALID", changed = false }
+				end
+				for _, record in ipairs({ state, state.completedStages or {} }) do
+					local recordVersion = record.schemaVersion
+					if recordVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(recordVersion, 1, 6) then
+						return { ok = false, code = "SEASON_SCHEMA_UNSUPPORTED", changed = false }
+					end
+				end
+			end
+		end
+		for matchId, match in pairs(season.matches or {}) do
+			if matchId ~= "schemaVersion" then
+				if type(match) ~= "table" or (match.plans ~= nil and type(match.plans) ~= "table") then
+					return { ok = false, code = "SEASON_MATCH_INVALID", changed = false }
+				end
+				-- Older matches can omit row metadata; declared future versions must not enter repair or CAS.
+				for _, record in ipairs({ match, match.plans or {} }) do
+					if record.schemaVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(record.schemaVersion, 1, 6) then
+						return { ok = false, code = "SEASON_SCHEMA_UNSUPPORTED", changed = false }
+					end
+				end
+			end
+		end
+		return { ok = true, code = "OK", changed = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table MigrateSeasonSchemaToV6(table season, string seasonId)
+		-- Updates compatible aggregate metadata while retaining frozen inputs and all durable history.
 		if season.schemaVersion == 6 then
 			return { migrated = false }
 		end
 		season.schemaVersion = 6
 		season.seasonId = seasonId ~= "" and seasonId or (season.seasonId or "")
-		season.schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(season.seasonId)
-		season.conditions = _ChampionsLeaguePolicyLogic:GetWeeklyConditions(season.seasonId)
-		season.registrations = season.registrations or { schemaVersion = 6 }
-		season.registrations.schemaVersion = 6
-		season.matches = season.matches or { schemaVersion = 6 }
-		season.matches.schemaVersion = 6
-		season.queues = season.queues or { schemaVersion = 6 }
-		season.queues.schemaVersion = 6
-		season.leagueStates = season.leagueStates or { schemaVersion = 6 }
-		season.leagueStates.schemaVersion = 6
-		season.appliedOps = season.appliedOps or { schemaVersion = 6 }
-		season.appliedOps.schemaVersion = 6
 		season.state = season.state or "REGISTRATION"
 		log("DE-CHAMPIONS MIGRATE_TO_V6 seasonId=" .. tostring(season.seasonId))
 		return { migrated = true, ok = true, code = "OK", changed = true, season = season }
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean RepairSeasonScheduleAndConditions(table season)
+	method boolean RepairSeasonCollectionHeaders(table season)
+		-- Owns collection creation and header upgrades after the whole stored aggregate passed validation.
 		local changed = false
-		if season.schedule == nil or season.schedule.schemaVersion ~= 6 then
+		for _, field in ipairs({ "registrations", "matches", "queues", "leagueStates", "appliedOps" }) do
+			if season[field] == nil then season[field] = {} end
+			if season[field].schemaVersion ~= 6 then
+				season[field].schemaVersion = 6
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RepairSeasonScheduleAndConditions(table season)
+		-- Supplements absent metadata without replacing persisted tournament timing or conditions.
+		local changed = false
+		if season.schedule == nil then
 			season.schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(season.seasonId)
 			changed = true
 		end
-		if season.conditions == nil or season.conditions.schemaVersion ~= 4 then
+		if season.schedule.schemaVersion == nil then season.schedule.schemaVersion = 6 changed = true end
+		if season.conditions == nil then
 			season.conditions = _ChampionsLeaguePolicyLogic:GetWeeklyConditions(season.seasonId)
 			changed = true
 		end
+		if season.conditions.schemaVersion == nil then season.conditions.schemaVersion = 4 changed = true end
 		if season.conditions.periodSeed == nil then
 			season.conditions.periodSeed = _ChampionsLeaguePolicyLogic:StableHash(season.seasonId or "")
 			changed = true
@@ -66,67 +158,44 @@ script ChampionsSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RepairSeasonRegistrations(table season, integer rosterSize)
+		-- Repairs already validated registration copies without deleting incompatible records.
 		local changed = false
-		if season.registrations == nil or season.registrations.schemaVersion ~= 6 then
-			season.registrations = { schemaVersion = 6 }
-			changed = true
-		end
+		local defaults = { prelimMatchesPlayed = 0, prelimBestPlacement = 0, qualifiedMain = false,
+			mainMatchesPlayed = 0, mainBestPlacement = 0, qualifiedFinals = false, finalsMatchesPlayed = 0,
+			finalPlacement = 0, settledStageId = "", settledPlacement = 0, lastStrategyId = "" }
 		for id, registration in pairs(season.registrations) do
 			if id ~= "schemaVersion" then
-				local valid = type(registration) == "table" and (registration.schemaVersion == 6 or registration.schemaVersion == 5)
-					and registration.registrationId == id and registration.ownerToken ~= nil and registration.ownerToken ~= ""
-					and _ChampionsLeaguePolicyLogic:IsLeague(registration.league)
-					and registration.roster ~= nil and #registration.roster == rosterSize
-				if valid then
-					registration.schemaVersion = 6
-					for slotIndex, combatant in ipairs(registration.roster) do
-						if combatant == nil or combatant.sourceCharacterId == nil or combatant.sourceCharacterId == ""
-							or combatant.maxHp == nil or combatant.attack == nil or combatant.magic == nil then
-							registration.roster[slotIndex] = _ChampionsRegistrationDomainLogic:NormalizePersistedCombatant(
-								combatant, registration.registrationId, slotIndex)
-							changed = true
-						end
-					end
-					if registration.rosterSize ~= rosterSize then
-						registration.rosterSize = rosterSize
+				if registration.schemaVersion ~= 6 then registration.schemaVersion = 6 changed = true end
+				for slotIndex, combatant in ipairs(registration.roster) do
+					if combatant == nil or combatant.sourceCharacterId == nil or combatant.sourceCharacterId == ""
+						or combatant.maxHp == nil or combatant.attack == nil or combatant.magic == nil then
+						registration.roster[slotIndex] = _ChampionsRegistrationDomainLogic:NormalizePersistedCombatant(
+							combatant, registration.registrationId, slotIndex)
 						changed = true
 					end
-					if registration.prelimMatchesPlayed == nil then registration.prelimMatchesPlayed = 0 changed = true end
-					if registration.prelimBestPlacement == nil then registration.prelimBestPlacement = 0 changed = true end
-					if registration.qualifiedMain == nil then registration.qualifiedMain = false changed = true end
-					if registration.mainMatchesPlayed == nil then registration.mainMatchesPlayed = 0 changed = true end
-					if registration.mainBestPlacement == nil then registration.mainBestPlacement = 0 changed = true end
-					if registration.qualifiedFinals == nil then registration.qualifiedFinals = false changed = true end
-					if registration.finalsMatchesPlayed == nil then registration.finalsMatchesPlayed = 0 changed = true end
-					if registration.finalPlacement == nil then registration.finalPlacement = 0 changed = true end
-					if registration.settledStageId == nil then registration.settledStageId = "" changed = true end
-					if registration.settledPlacement == nil then registration.settledPlacement = 0 changed = true end
-					if registration.lastStrategyId == nil then registration.lastStrategyId = "" changed = true end
-					if registration.lastStrategyPlan ~= nil then
-						local normPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(registration.lastStrategyPlan)
-						if normPlan ~= nil and normPlan.strategyId ~= nil and normPlan.strategyId ~= "" then
-							local hadTargets = #(normPlan.huntTokens or {}) > 0 or #(normPlan.avoidTokens or {}) > 0 or #(normPlan.cooperateTokens or {}) > 0
-							normPlan.huntTokens = {}
-							normPlan.avoidTokens = {}
-							normPlan.cooperateTokens = {}
-							registration.lastStrategyPlan = normPlan
-							if hadTargets then
-								changed = true
-							end
-						else
-							registration.lastStrategyPlan = nil
+				end
+				if registration.rosterSize ~= rosterSize then
+					registration.rosterSize = rosterSize
+					changed = true
+				end
+				for field, defaultValue in pairs(defaults) do
+					if registration[field] == nil then registration[field] = defaultValue changed = true end
+				end
+				if registration.lastStrategyPlan ~= nil then
+					local normPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(registration.lastStrategyPlan)
+					if normPlan ~= nil and normPlan.strategyId ~= nil and normPlan.strategyId ~= "" then
+						local hadTargets = #(normPlan.huntTokens or {}) > 0 or #(normPlan.avoidTokens or {}) > 0 or #(normPlan.cooperateTokens or {}) > 0
+						normPlan.huntTokens = {}
+						normPlan.avoidTokens = {}
+						normPlan.cooperateTokens = {}
+						registration.lastStrategyPlan = normPlan
+						if hadTargets then
 							changed = true
 						end
 					else
-						if registration.lastStrategyPlan ~= nil then
-							registration.lastStrategyPlan = nil
-							changed = true
-						end
+						registration.lastStrategyPlan = nil
+						changed = true
 					end
-				end
-				if not valid then
-					season.registrations[id] = nil
-					changed = true
 				end
 			end
 		end
@@ -140,19 +209,8 @@ script ChampionsSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RepairSeasonBracketsAndLeagueStates(table season)
+		-- Updates collection metadata in place so active matches, queues, and receipts remain intact.
 		local changed = false
-		if season.matches == nil or season.matches.schemaVersion ~= 6 then
-			season.matches = { schemaVersion = 6 }
-			changed = true
-		end
-		if season.queues == nil or season.queues.schemaVersion ~= 6 then
-			season.queues = { schemaVersion = 6 }
-			changed = true
-		end
-		if season.leagueStates == nil or season.leagueStates.schemaVersion ~= 6 then
-			season.leagueStates = { schemaVersion = 6 }
-			changed = true
-		end
 		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
 		for _, league in ipairs(leagueOrder) do
 			local leagueId = league.leagueId
@@ -181,21 +239,8 @@ script ChampionsSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CleanupSeasonLegacyPayload(table season)
-		-- Strips deprecated pre-v6 keys so the tournament record stays within the bounded payload limit.
-		local changed = false
-		if season.legacyRegistrations ~= nil then
-			season.legacyRegistrations = nil
-			changed = true
-		end
-		if season.legacyRankings ~= nil then
-			season.legacyRankings = nil
-			changed = true
-		end
-		if season.bracket ~= nil then
-			season.bracket = nil
-			changed = true
-		end
-		return changed
+		-- Retains legacy records for compatibility; immutable season parts already bound the CAS manifest.
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
@@ -205,18 +250,16 @@ script ChampionsSeasonDomainLogic extends Logic
 		if not _ChampionsLeaguePolicyLogic:EnsureReady() then
 			return { ok = false, code = "CHAMPIONS_CATALOG_INVALID", changed = false }
 		end
-		if season == nil then
-			return { ok = false, code = "SEASON_INVALID", changed = false }
-		end
+		local rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
+		local valid = self:ValidateSeasonForRepair(season, seasonId, rosterSize)
+		if not valid.ok then return valid end
 		local migration = self:MigrateSeasonSchemaToV6(season, seasonId)
 		local changed = migration.changed or false
-		local rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
 		season.seasonId = season.seasonId or seasonId
+		changed = self:RepairSeasonCollectionHeaders(season) or changed
 		changed = self:RepairSeasonScheduleAndConditions(season) or changed
 		changed = self:RepairSeasonRegistrations(season, rosterSize) or changed
-		changed = self:RepairSeasonRankings(season) or changed
 		changed = self:RepairSeasonBracketsAndLeagueStates(season) or changed
-		changed = self:CleanupSeasonLegacyPayload(season) or changed
 		return { ok = true, code = "OK", changed = changed, season = season }
 	end
 
@@ -240,7 +283,23 @@ script ChampionsSeasonDomainLogic extends Logic
 		if operationKey == "" then
 			return { ok = false, code = "OPERATION_ID_INVALID" }
 		end
+		-- Compact keys are addresses, not ownership proof; retain every other owner's frozen registration.
+		local occupied = season.registrations[registration.registrationId]
+		if occupied ~= nil and occupied.ownerToken ~= registration.ownerToken then
+			return { ok = false, code = "CHAMPIONS_OPERATION_KEY_COLLISION" }
+		end
+		local existingRegistration = nil
+		for id, existing in pairs(season.registrations) do
+			if id ~= "schemaVersion" and existing.ownerToken == registration.ownerToken then
+				existingRegistration = existing
+				break
+			end
+		end
 		if season.appliedOps[operationKey] == true then
+			if existingRegistration == nil or existingRegistration.registrationId ~= registration.registrationId
+				or existingRegistration.league ~= registration.league then
+				return { ok = false, code = "CHAMPIONS_OPERATION_KEY_COLLISION" }
+			end
 			return { ok = true, code = "OK", duplicate = true }
 		end
 		local seenIds = {}
@@ -255,13 +314,11 @@ script ChampionsSeasonDomainLogic extends Logic
 		if state == nil or state.state ~= "REGISTRATION" then
 			return { ok = false, code = "CHAMPIONS_REGISTRATION_CLOSED" }
 		end
-		for id, existing in pairs(season.registrations) do
-			if id ~= "schemaVersion" and existing.ownerToken == registration.ownerToken then
-				if existing.registrationId == registration.registrationId then
-					return { ok = true, code = "OK", duplicate = true, alreadyRegistered = true }
-				end
-				return { ok = false, code = "CHAMPIONS_ALREADY_REGISTERED" }
+		if existingRegistration ~= nil then
+			if existingRegistration.registrationId == registration.registrationId then
+				return { ok = true, code = "OK", duplicate = true, alreadyRegistered = true }
 			end
+			return { ok = false, code = "CHAMPIONS_ALREADY_REGISTERED" }
 		end
 		local maxEntrants = _ChampionsLeaguePolicyLogic:GetRuleInteger("REGISTRATION_CAP")
 		local currentCount = _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, registration.league)
@@ -360,6 +417,7 @@ script ChampionsSeasonDomainLogic extends Logic
 			changed = true
 		end
 		local queueResult = _ChampionsMatchDomainLogic:ProcessExpiredQueues(season, nowUtcMs)
+		if queueResult ~= nil and queueResult.ok == false then return queueResult end
 		if queueResult ~= nil and queueResult.changed == true then
 			changed = true
 		end
@@ -396,6 +454,7 @@ script ChampionsSeasonDomainLogic extends Logic
 		local conditions = _AsyncSnapshotLogic:CopyValue(season.conditions)
 		if type(conditions) == "table" then conditions.periodSeed = nil end
 		local view = { schemaVersion = 6, seasonId = season.seasonId, state = season.state,
+			serverNowUtcMs = nowUtcMs,
 			calendar = _ChampionsLeaguePolicyLogic:BuildEvent(nowUtcMs),
 			schedule = _AsyncSnapshotLogic:CopyValue(season.schedule),
 			conditions = conditions,
@@ -414,10 +473,14 @@ script ChampionsSeasonDomainLogic extends Logic
 			if id ~= "schemaVersion" and registration.ownerToken == ownerToken then
 				local stageSummary = _ChampionsBracketDomainLogic:BuildClientStageSummary(registration)
 				local memberIds = {}
+				local rosterCandidates = {}
 				for _, combatant in ipairs(registration.roster or {}) do
 					local sourceId = (combatant.sourceCharacterId ~= nil and combatant.sourceCharacterId ~= "") and combatant.sourceCharacterId or (combatant.characterId or "")
 					if sourceId ~= "" then
 						table.insert(memberIds, sourceId)
+						-- Selection follows the frozen registration even if the live character is later retired.
+						table.insert(rosterCandidates, { characterId = sourceId,
+							displayName = combatant.displayName or combatant.name or sourceId })
 					end
 				end
 				view.playerRegistration = {
@@ -425,6 +488,7 @@ script ChampionsSeasonDomainLogic extends Logic
 					league = registration.league,
 					rosterSize = #(registration.roster or {}),
 					rosterMemberIds = memberIds,
+					rosterCandidates = rosterCandidates,
 					registeredAtUtcMs = registration.registeredAtUtcMs,
 					prelimMatchesPlayed = stageSummary.prelimMatchesPlayed,
 					prelimMatchLimit = stageSummary.prelimMatchLimit,

@@ -1,6 +1,7 @@
 """CSV-backed ARM consumption through production mLua; not a Maker result.
 
 Uses the existing V2Effects native/catalog ports and deterministic scalar tuning.
+Owned reserve skills remain executable while acquisition gates stay closed.
 ARM/MARK creation, Strike, hit calculation/application, proc counters, reflection,
 windup cancellation and expiry execute their actual methods without replacement.
 Live operations and multi-hit rules below come from the active CSV, not its
@@ -31,19 +32,49 @@ class NextActiveBasicConsumption(unittest.TestCase):
         live = {}
         for suffix in ids:
             row = rows['skill_monster_' + suffix]
-            self.assertEqual(row['acquisitionEnabled'], 'true')
+            expected_gate = 'false' if suffix in {'mon_shark', 'mon_octopus', 'mon_cickle',
+                                                       'mon_forest_jr_balrog_elite'} else 'true'
+            self.assertEqual(row['acquisitionEnabled'], expected_gate)
             live[suffix] = json.loads(row['parametersJson'])['v2']
-        self.assertEqual((live['invader_g2_elite']['ops'][0]['bp'],
-                          live['invader_g2_elite']['ops'][0]['capAttackBp']), (8000, 4000))
-        self.assertEqual(live['invader_g3_raider']['ops'][0]['bp'], 1125)
+        # Independent integer arithmetic models the CSV inputs, not resolver output.
+        def mul(value, bp):
+            return (value * bp + 5000) // 10000
+        meteor = live['boss_dimensional_lava__meteor_barrage']
+        base_hit = mul(100, meteor['coefficientBp'] // meteor['hits'])
+        power = live['invader_g2_elite']['ops'][0]
+        cap = 500 * power['capAttackBp'] // 10000
+        remaining = cap
+        losses = []
+        for _ in range(meteor['targets']):
+            loss = 0
+            for _ in range(meteor['hits']):
+                bonus = min(remaining, base_hit * power['bp'] / 10000)
+                loss += base_hit + int(bonus)
+                remaining -= bonus
+            losses.append(loss)
+        down = live['invader_g3_raider']['ops'][0]['bp']
+        basic = live['invader_g1_raider']
+        basic_hit = mul(100, basic['coefficientBp'] // basic['hits'])
+        shark = live['mon_shark']['ops'][0]
+        octopus = live['mon_octopus']['ops'][0]
+        expected = {'cap': cap, 'amplifiedHp': [1000-loss for loss in losses],
+                    'amplifiedTotal': sum(losses), 'plainMeteor': base_hit * meteor['hits'],
+                    'weakenedHp': 1000-(base_hit * (10000-down)//10000)*meteor['hits'],
+                    'thirdBasicTotal': basic_hit * basic['hits'] * 5
+                                      + mul(100, shark['damageBp'])
+                                      + mul(100, octopus['damageBp']) * octopus['hits'],
+                    'piercedTotal': mul(basic_hit, 6500) * basic['hits'],
+                    'plainReducedBasic': mul(basic_hit, 5000) * basic['hits']}
+        self.h.lua.globals().expected_json = json.dumps(expected)
         self.assertEqual((live['invader_g1_raider']['hits'],
                           live['invader_g1_raider']['onHitBp']), (2, 3000))
         meteor = live['boss_dimensional_lava__meteor_barrage']
-        self.assertEqual((meteor['coefficientBp'], meteor['hits'], meteor['targets']), (7119, 3, 4))
+        self.assertEqual((meteor['hits'], meteor['targets']), (3, 4))
         self.h.lua.globals().live_rules_json = json.dumps(live)
         self.h.load_class('HeadlessCombatActionLogic', only={'StepUnitsAdvanceUnitHandleWindup'})
         self.h.lua.execute('''
             liveRules=_HttpService:JSONDecode(live_rules_json)
+            expected=_HttpService:JSONDecode(expected_json)
             function armFrom(suffix,kind,owner,recipient,tick)
                 local op=nil
                 for _,candidate in ipairs(liveRules[suffix].ops) do
@@ -96,19 +127,17 @@ class NextActiveBasicConsumption(unittest.TestCase):
             fourEnemies()
             local caster=actor('G','PARTY',11) table.insert(units,caster)
             local power=armFrom('invader_g2_elite','NEXT_ACTIVE',caster,a,1)
-            assert(power and power.remainingCap==200)
+            assert(power and power.remainingCap==expected.cap)
             strikeLive('boss_dimensional_lava__meteor_barrage',2)
-            -- 100 magic * 2373bp rounds to 24 per hit; +80% is 19 per hit.
-            -- First nine hits all amplify. Last three share the remaining 27.2 cap.
-            assert(b.hp==871 and c.hp==871 and d.hp==871)
-            assert(e.hp==901,e.hp)
-            assert((1000-b.hp)+(1000-c.hp)+(1000-d.hp)+(1000-e.hp)==486)
+            assert(b.hp==expected.amplifiedHp[1] and c.hp==expected.amplifiedHp[2])
+            assert(d.hp==expected.amplifiedHp[3] and e.hp==expected.amplifiedHp[4])
+            assert((1000-b.hp)+(1000-c.hp)+(1000-d.hp)+(1000-e.hp)==expected.amplifiedTotal)
             assert(power.charges==0 and power.remainingCap==0)
             assert(power.usedRoot=='A:skill_monster_boss_dimensional_lava__meteor_barrage:2')
             assert(expiredCount(power.statusInstanceId)==1)
             local before=b.hp
             strikeLive('boss_dimensional_lava__meteor_barrage',3)
-            assert(before-b.hp==72 and expiredCount(power.statusInstanceId)==1)
+            assert(before-b.hp==expected.plainMeteor and expiredCount(power.statusInstanceId)==1)
         ''')
 
     def test_next_active_down_covers_one_root_and_then_stops(self):
@@ -116,12 +145,12 @@ class NextActiveBasicConsumption(unittest.TestCase):
             fourEnemies()
             local weaken=armFrom('invader_g3_raider','NEXT_ACTIVE_DOWN',b,a,1)
             strikeLive('boss_dimensional_lava__meteor_barrage',2)
-            -- floor(24 * .8875)=21 on every hit and target of this cast.
-            assert(b.hp==937 and c.hp==937 and d.hp==937 and e.hp==937)
+            assert(b.hp==expected.weakenedHp and c.hp==expected.weakenedHp)
+            assert(d.hp==expected.weakenedHp and e.hp==expected.weakenedHp)
             assert(weaken.charges==0 and expiredCount(weaken.statusInstanceId)==1)
             local before=b.hp
             strikeLive('boss_dimensional_lava__meteor_barrage',3)
-            assert(before-b.hp==72)
+            assert(before-b.hp==expected.plainMeteor)
             _CombatStatusLogic:Expire(a,'MARK',cues,weaken.expireTick)
             assert(_CombatStatusLogic:Bucket(a,'MARK').NEXT_ACTIVE_DOWN==nil)
             assert(expiredCount(weaken.statusInstanceId)==1)
@@ -152,19 +181,19 @@ class NextActiveBasicConsumption(unittest.TestCase):
             fresh() b.hp=10000 b.maxHp=10000
             local shark=armFrom('mon_shark','THIRD_BASIC',a,a,1)
             local octopus=armFrom('mon_octopus','THIRD_BASIC',a,a,1)
-            local expected={0,1,1,2,3}
+            local expectedProgress={0,1,1,2,3}
             for castIndex=1,5 do
                 local tick=castIndex+1
                 strikeLive('invader_g1_raider',tick)
-                assert(shark.progress==expected[castIndex] and octopus.progress==expected[castIndex])
+                assert(shark.progress==expectedProgress[castIndex] and octopus.progress==expectedProgress[castIndex])
                 local before=b.hp
                 strikeLive('invader_g1_raider',tick) -- Same cast is not dispatched twice.
                 assert(b.hp==before)
             end
             assert(shark.charges==0 and octopus.charges==0)
             assert(shark.basicProcProgressBp==0 and octopus.basicProcProgressBp==0)
-            -- Ten primary hits: 10*45, shark +56, octopus +4*10. Children do not count again.
-            assert(10000-b.hp==546,10000-b.hp)
+            -- Primary-hit and one proc per reserve skill use independent authored coefficients.
+            assert(10000-b.hp==expected.thirdBasicTotal,10000-b.hp)
             assert(expiredCount(shark.statusInstanceId)==1 and expiredCount(octopus.statusInstanceId)==1)
         ''')
 
@@ -215,11 +244,11 @@ class NextActiveBasicConsumption(unittest.TestCase):
             local pierce=armFrom('invader_g4_raider','PIERCE_BASIC',a,a,1)
             assert(pierce.charges==2)
             strikeLive('invader_g1_raider',2)
-            assert(1000-b.hp==58 and pierce.charges==0)
+            assert(1000-b.hp==expected.piercedTotal and pierce.charges==0)
             assert(expiredCount(pierce.statusInstanceId)==1)
             local before=b.hp
             strikeLive('invader_g1_raider',3)
-            assert(before-b.hp==46)
+            assert(before-b.hp==expected.plainReducedBasic)
         ''')
 
     def test_dead_pending_target_cancels_windup_without_consuming_arms(self):

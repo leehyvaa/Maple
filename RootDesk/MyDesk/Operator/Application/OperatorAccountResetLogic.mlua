@@ -5,11 +5,19 @@ script OperatorAccountResetLogic extends Logic
 	property table Previews = {}
 	property string Action = "RESET_ACCOUNT"
 	property string EffectKind = "RESET"
+	-- start/notify/requireStoredActor of OperatorAccountResetPreparationLogic, which calls this service back.
+	property any PreparationPort = nil
 
 	method table GetPolicy()
 		-- Cache validated operational limits before processing operator requests.
 		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
 		return self.PolicyRules
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterPreparationPort(any port)
+		-- Plugged by PersistenceCompositionLogic so this service never names the preparation above it.
+		self.PreparationPort = port
 	end
 
 	@ExecSpace("ServerOnly")
@@ -41,7 +49,7 @@ script OperatorAccountResetLogic extends Logic
 	method table FindOpenReset(string profileCode)
 		-- Only one reset may wait for a target; a second would apply on top of the first.
 		local storage = _OperatorOperationStorageLogic
-		local inbox = storage:Read(storage:InboxKey(profileCode))
+		local inbox = storage:ReadInbox(profileCode)
 		if not inbox.ok then return { ok = false, code = "INBOX_READ_FAILED" } end
 		if inbox.missing or type(inbox.data) ~= "table" then return { ok = true, operationId = "" } end
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
@@ -60,7 +68,7 @@ script OperatorAccountResetLogic extends Logic
 		-- Every reset requires a durable collector copy before any account or shared deletion.
 		local config = _LiveOpsTransportStorageLogic:Configuration()
 		if config.enabled == true then return "COLLECTOR" end
-		return "UNAVAILABLE"
+		return config.status == "UNAVAILABLE" and "UNAVAILABLE" or "DISABLED"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -157,7 +165,7 @@ script OperatorAccountResetLogic extends Logic
 		local resolved = _OperatorAccountResetScopeLogic:Resolve(request.scopes or {})
 		if not resolved.ok then return resolved end
 		local backupMode = self:BackupMode()
-		if backupMode == "UNAVAILABLE" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		if backupMode ~= "COLLECTOR" then return { ok = false, code = backupMode == "UNAVAILABLE" and "BACKUP_TRANSPORT_UNAVAILABLE" or "BACKUP_TRANSPORT_DISABLED" } end
 		-- An existing job needs no account scan; show its status before reading large domains.
 		local open = self:FindOpenReset(profileCode)
 		if not open.ok then return open end
@@ -319,7 +327,7 @@ script OperatorAccountResetLogic extends Logic
 		stored[request.previewId] = nil
 		self.Previews = stored
 		log("DE-OPS RESET_COMMITTED operation=" .. operationId .. " state=BACKUP_PENDING")
-		return _OperatorAccountResetPreparationLogic:Start(job)
+		return self.PreparationPort.start(job)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -380,7 +388,7 @@ script OperatorAccountResetLogic extends Logic
 		end
 		local delivery = ""
 		if job.state == "READY" or job.state == "WAITING_TARGET" or job.state == "BACKUP_PENDING" or job.state == "BACKUP_FAILED" then
-			return _OperatorAccountResetPreparationLogic:Start(job)
+			return self.PreparationPort.start(job)
 		elseif job.state == "SHARED_CLEANUP_PENDING" or job.state == "EFFECT_COMMITTED_AUDIT_PENDING" then
 			local receipt = _OperatorOperationReceiptLogic:Read(job.targetProfileCode, _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind))
 			if receipt.ok and not receipt.missing then return self:Finish(nil, job, loaded.raw, receipt.value) end
@@ -433,19 +441,16 @@ script OperatorAccountResetLogic extends Logic
 		local profileCode = owner.PlayerComponent.ProfileCode or ""
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		local storage = _OperatorOperationStorageLogic
-		local inbox = storage:Read(storage:InboxKey(profileCode))
+		local inbox = storage:ReadInbox(profileCode)
 		if not inbox.ok then
 			log_warning("DE-OPS RESET_LOGIN_BLOCKED reason=INBOX_READ_FAILED code=" .. tostring(inbox.code))
-			if isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INBOX_UNAVAILABLE") end
+			local failureCode = inbox.code == "RECORD_INVALID" and "ACCOUNT_RESET_INBOX_INVALID" or "ACCOUNT_RESET_INBOX_UNAVAILABLE"
+			if isvalid(manager) then manager:FailLoad(failureCode) end
 			return
 		end
 		if inbox.missing then return end
 		-- CopyJsonSafe drops empty arrays, so an inbox whose last id was unlinked has no operationIds field.
-		local operationIds = type(inbox.data) == "table" and inbox.data.operationIds or nil
-		if type(inbox.data) ~= "table" or (operationIds ~= nil and type(operationIds) ~= "table") then
-			if isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INBOX_INVALID") end
-			return
-		end
+		local operationIds = inbox.data.operationIds
 		if operationIds == nil or #operationIds == 0 then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if manager == nil or manager.RequestReady or save == nil or save.Closing or save.WriteInProgress or save.OperationInProgress then
@@ -471,16 +476,16 @@ script OperatorAccountResetLogic extends Logic
 							elseif not receipt.missing and not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then committedCleanupIncomplete = true end
 						else
 							save._T.resetBackupPreparing = {}
-							_OperatorAccountResetPreparationLogic:Notify(loaded.data, "BACKUP_IN_PROGRESS", "")
-							local gate = _OperatorAccountResetPreparationLogic:RequireStoredActor(loaded.data)
+							self.PreparationPort.notify(loaded.data, "BACKUP_IN_PROGRESS", "")
+							local gate = self.PreparationPort.requireStoredActor(loaded.data)
 							local result = gate.ok and self:Execute(owner, loaded.data, loaded.raw)
 								or self:Park(loaded.data, loaded.raw, "BACKUP_FAILED", gate.code)
 							if result.accountApplied then
 								appliedJob = loaded.data
-								_OperatorAccountResetPreparationLogic:Notify(loaded.data,
+								self.PreparationPort.notify(loaded.data,
 									Environment:IsPublishedPlay() and "RESET_FINISHED" or "RESET_FINISHED_MAKER", "")
 							else
-								_OperatorAccountResetPreparationLogic:Notify(loaded.data, "BACKUP_FAILED", result.code or "RESET_FAILED")
+								self.PreparationPort.notify(loaded.data, "BACKUP_FAILED", result.code or "RESET_FAILED")
 							end
 							if not result.ok then
 								local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
@@ -561,7 +566,7 @@ script OperatorAccountResetLogic extends Logic
 		raw = prepared.raw
 		_OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "EXECUTION_PREPARED", tostring(job.revision)),
 			{ phase = "EXECUTION_PREPARED", operationId = job.id, scopes = job.plan.scopes, backup = job.backup, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
-		local gate = _OperatorAccountResetPreparationLogic:RequireStoredActor(job)
+		local gate = self.PreparationPort.requireStoredActor(job)
 		if not gate.ok then return { ok = false, code = gate.code, operationId = job.id } end
 		local applied = self:ApplyAccount(owner, job, coreData)
 		if not applied.ok then
@@ -593,7 +598,7 @@ script OperatorAccountResetLogic extends Logic
 	method table Backup(Entity owner, table job)
 		-- Sends the exact loaded payloads and the shared rows about to be removed to the operator collector.
 		local mode = self:BackupMode()
-		if mode ~= "COLLECTOR" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		if mode ~= "COLLECTOR" then return { ok = false, code = mode == "UNAVAILABLE" and "BACKUP_TRANSPORT_UNAVAILABLE" or "BACKUP_TRANSPORT_DISABLED" } end
 		local domains = {}
 		for _, descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
 			local component = owner:GetComponent(descriptor.componentType)
@@ -651,7 +656,8 @@ script OperatorAccountResetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BackupShared(table job, string phase, table shared)
-		if self:BackupMode() ~= "COLLECTOR" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		local mode = self:BackupMode()
+		if mode ~= "COLLECTOR" then return { ok = false, code = mode == "UNAVAILABLE" and "BACKUP_TRANSPORT_UNAVAILABLE" or "BACKUP_TRANSPORT_DISABLED" } end
 		local backupId = job.id .. ":" .. _UtilLogic:NewGuid()
 		local document = { kind = "DE_ACCOUNT_RESET_BACKUP", schemaVersion = 1, backupId = backupId,
 			operationId = job.id, parentBackupId = job.backup ~= nil and job.backup.id or "", phase = phase,

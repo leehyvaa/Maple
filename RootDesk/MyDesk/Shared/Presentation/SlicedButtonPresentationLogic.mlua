@@ -219,22 +219,59 @@ script SlicedButtonPresentationLogic extends Logic
     @ExecSpace("ClientOnly")
     method void NormalizeRoot(Entity root)
         -- Scan only enabled screen trees at navigation/layout completion, never on every frame.
+        self:NormalizeRootOnce(root, {})
+    end
+
+    @ExecSpace("ClientOnly")
+    method void NormalizeRootOnce(Entity root, table visited)
+        -- Aliases and nested modal roots share one pass; each renderer keeps the same adjustment once.
         if not isvalid(root) or not root.EnabledInHierarchy then return end
+        local key = tostring(root.Id)
+        if visited[key] then return end
+        visited[key] = true
         self:NormalizeEntity(root)
         for _, renderer in ipairs(root:GetChildComponentsByTypeName("MOD.Core.SpriteGUIRendererComponent", true)) do
-            if renderer.Entity.EnabledInHierarchy then self:NormalizeEntity(renderer.Entity) end
+            local entity = renderer.Entity
+            local entityKey = tostring(entity.Id)
+            if entity.EnabledInHierarchy and not visited[entityKey] then
+                visited[entityKey] = true
+                self:NormalizeEntity(entity)
+            end
         end
     end
 
     @ExecSpace("ClientOnly")
     method void NormalizeVisible()
-        -- Include the current owner, active modal underlays and shared popup/HUD groups.
-        local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
-        if path ~= "" then self:NormalizeRoot(_EntityService:GetEntityByPath(path)) end
-        for _, rootPath in pairs(_UIScreenRegistryLogic:GetModalRootMap()) do
-            self:NormalizeRoot(_EntityService:GetEntityByPath(rootPath))
+        -- Normalize outer roots first so nested compensation keeps its parent-before-child order.
+        local visited = {}
+        local roots, rootIds, paths = {}, {}, {}
+        local function addRoot(rootPath)
+            if rootPath == "" or paths[rootPath] then return end
+            paths[rootPath] = true
+            local root = _EntityService:GetEntityByPath(rootPath)
+            if not isvalid(root) or not root.EnabledInHierarchy then return end
+            local key = tostring(root.Id)
+            if rootIds[key] then return end
+            rootIds[key] = true
+            table.insert(roots, root)
         end
-        for _, name in ipairs(self.SharedGroupNames or {}) do self:NormalizeRoot(_EntityService:GetEntityByPath("/ui/" .. name)) end
+        local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
+        addRoot(path)
+        for _, rootPath in pairs(_UIScreenRegistryLogic:GetModalRootMap()) do
+            addRoot(rootPath)
+        end
+        for _, name in ipairs(self.SharedGroupNames or {}) do addRoot("/ui/" .. name) end
+        for _, root in ipairs(roots) do
+            local ancestor, covered = root.Parent, false
+            while isvalid(ancestor) do
+                if rootIds[tostring(ancestor.Id)] then covered = true; break end
+                ancestor = ancestor.Parent
+            end
+            if not covered then self:NormalizeRootOnce(root, visited) end
+        end
+        local visitedCount = 0
+        for _, _ in pairs(visited) do visitedCount += 1 end
+        self._T.normalizedEntityCount = visitedCount
         local count = 0
         for _, state in pairs(self.States or {}) do
             if isvalid(state.entity) and state.entity.EnabledInHierarchy then

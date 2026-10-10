@@ -384,21 +384,21 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 
 30초 체크포인트 단계의 문서는 역사적 J2/legacy 계약으로 보존한다. 2026-09-26 Stage3에서는 GameDesignDocument·Architecture_Guide·StateMachine_Matrix와 부록 02/10/17/18을 `EPHEMERAL_RUN_V1` 최신 정책에 맞춰 갱신하고, 기존 journal/inline/checkpoint 설명은 legacy reader/writer 호환으로 명시했다. 이번 실행 근거는 `db-set-stage3` evidence에 추가한다.
 
-[r01]: Reviews/2026-09-19/DB_Credit_Optimization_Implementation.md
-[r02]: Reviews/2026-09-19/DB_Credit_Play_Validation_Handoff.md
-[r03]: Reviews/2026-09-20/DB_Credit_v3_Candidate_Decisions.md
-[r04]: Reviews/2026-09-20/DB_Credit_v3_Resume4_Implementation.md
-[r05]: Reviews/2026-09-20/DB_Credit_v3_Resume5_Implementation.md
-[r06]: Reviews/2026-09-20/DB_Credit_v3_Platform_Contract_Ledger.md
-[r07]: Reviews/2026-09-23/Exploration_Checkpoint_Optimization.md
-[r08]: Reviews/2026-09-23/Exploration_Record_Optimization.md
-[r09]: Reviews/2026-09-24/Credit_Persistence_Redesign_Feasibility.md
-[r10]: Reviews/2026-09-24/Credit_Next_Optimization_Review.md
-[r11]: Reviews/2026-09-24/Credit_Codec_Optimization_Implementation.md
-[r12]: Reviews/2026-09-24/Credit_Halving_Structural_Review.md
-[r13]: Reviews/2026-09-24/Credit_Journal_Implementation.md
-[r14]: Reviews/2026-09-24/Credit_Below_Ten_Followup.md
-[r15]: Reviews/2026-09-24/Credit_Account_Storage_Design.md
-[r16]: Reviews/2026-09-24/Credit_Account_Storage_Implementation.md
-[r17]: Reviews/2026-09-24/Credit_Delta_Shared_Record_Prototype.md
-[r18]: Reviews/2026-09-24/Credit_Next_Storage_Review.md
+[r01]: ../../Archive/Operations/20261008/Reviews/2026-09-19/DB_Credit_Optimization_Implementation.md
+[r02]: ../../Archive/Operations/20261008/Reviews/2026-09-19/DB_Credit_Play_Validation_Handoff.md
+[r03]: ../../Archive/Operations/20261008/Reviews/2026-09-20/DB_Credit_v3_Candidate_Decisions.md
+[r04]: ../../Archive/Operations/20261008/Reviews/2026-09-20/DB_Credit_v3_Resume4_Implementation.md
+[r05]: ../../Archive/Operations/20261008/Reviews/2026-09-20/DB_Credit_v3_Resume5_Implementation.md
+[r06]: ../../Archive/Operations/20261008/Reviews/2026-09-20/DB_Credit_v3_Platform_Contract_Ledger.md
+[r07]: ../../Archive/Operations/20261008/Reviews/2026-09-23/Exploration_Checkpoint_Optimization.md
+[r08]: ../../Archive/Operations/20261008/Reviews/2026-09-23/Exploration_Record_Optimization.md
+[r09]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Persistence_Redesign_Feasibility.md
+[r10]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Next_Optimization_Review.md
+[r11]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Codec_Optimization_Implementation.md
+[r12]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Halving_Structural_Review.md
+[r13]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Journal_Implementation.md
+[r14]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Below_Ten_Followup.md
+[r15]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Account_Storage_Design.md
+[r16]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Account_Storage_Implementation.md
+[r17]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Delta_Shared_Record_Prototype.md
+[r18]: ../../Archive/Operations/20261008/Reviews/2026-09-24/Credit_Next_Storage_Review.md

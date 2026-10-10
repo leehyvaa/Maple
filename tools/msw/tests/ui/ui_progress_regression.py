@@ -9,6 +9,8 @@ from mlua_test_harness import create_harness
 class ProgressRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('SlicedButtonPresentationLogic', {'NormalizeEntity'})
+        self.h.load_class('ExplorationSupplyGaugePresenterLogic')
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
@@ -17,7 +19,7 @@ class ProgressRegression(unittest.TestCase):
             math.clamp=function(v,a,b)return math.max(a,math.min(b,v))end
             function entity(w,h)
                 local e={Enable=true,UITransformComponent={RectSize=Vector2(w,h)},children={},
-                    SpriteGUIRendererComponent={},TextGUIRendererComponent={Text=''}}
+                    SpriteGUIRendererComponent={ImageRUID={DataId='flat'}},TextGUIRendererComponent={Text=''}}
                 e.SpriteGUIRendererComponent.Entity=e
                 function e:GetChildByName(n)return self.children[n]end
                 return e
@@ -70,7 +72,9 @@ class ProgressRegression(unittest.TestCase):
         self.h.load_class('ManualExplorationUILogic', {'UpdateExplorationHudLayout'})
         self.h.lua.execute('''
             local v=_ManualExplorationUILogic
-            t=entity(572,56);f=entity(564,48);t.children.Fill=f
+            t=entity(572,56);f=entity(564,48);t.children.Fill=f;f.Parent=t;t.EnabledInHierarchy=true
+            _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) assert(key=='EXPLORATION_SUPPLY_GAUGE_SECONDS');return .2 end}
             local chip=entity(1,1);chip.children.Track=t
             local label=entity(1,1);label.Parent=chip;v.HeaderSupplyText=label.TextGUIRendererComponent
             v.HeaderSupplyText.Entity=label
@@ -79,6 +83,7 @@ class ProgressRegression(unittest.TestCase):
             _UILogic={SetSiblingIndex=function(_,transform,index) orders[#orders+1]={transform,index} end}
             for _,s in ipairs({100,0,1,50,120,-1}) do
                 v:UpdateExplorationHudLayout({supply=s,maxSupply=100})
+                _ExplorationSupplyGaugePresenterLogic:OnUpdate(.2)
                 local r=math.clamp(s/100,0,1)
                 assert(f.UITransformComponent.RectSize.x==564*r and f.Enable==(r>0))
                 assert(f.SpriteGUIRendererComponent.Color.g==(r<=0.35 and 0.41 or 0.67))
@@ -87,6 +92,7 @@ class ProgressRegression(unittest.TestCase):
             end
             t.UITransformComponent.RectSize=Vector2(328,40)
             v:UpdateExplorationHudLayout({supply=50,maxSupply=100})
+            _ExplorationSupplyGaugePresenterLogic:OnUpdate(.2)
             assert(f.UITransformComponent.RectSize.x==160 and f.UITransformComponent.RectSize.y==32)
         ''')
 

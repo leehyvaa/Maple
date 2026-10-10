@@ -26,6 +26,7 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             "RestorePayload", "ReplaceData", "CreateWorkingCopy",
             "EnqueueMarketRelease", "GetMarketReleaseOutbox", "AckMarketRelease",
         })
+        self.h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
         self.lua.execute(r'''
             app = _TransferMarketApplicationLogic
             market = _TransferMarketLogic
@@ -193,21 +194,28 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             assert(globalUpdates == 0 and archiveWrites == 0)
         ''')
 
-    def test_empty_initialization_keeps_conditional_write_and_winner(self):
+    def test_empty_initialization_elects_one_creator_and_reloads_the_winner(self):
+        # Native UpdateAndWait cannot create a missing key (Maker returned 1000002 on 2026-10-10), so one server
+        # wins an atomic counter ticket and Sets the empty aggregate once; a loser only re-reads the winner.
         self.lua.execute(r'''
+            local ticket, sets = 0, 0
+            _DataStorageService.GetSortableDataStorage = function(_, name)
+                assert(name == 'DE_MARKET_INIT_V1')
+                return {IncreaseAndWait=function(_, key, n) ticket = ticket + n; return 0, ticket end}
+            end
+            globalStorage.SetAndWait = function(_, key, value) sets = sets + 1; globalRaw = value; return 0 end
             globalRaw = ''
             local initial = market:CreateState()
             local result = storage:LoadState(initial)
-            assert(result.ok and globalUpdates == 1 and result.token == globalRaw)
+            assert(result.ok and sets == 1 and globalUpdates == 0 and result.token == globalRaw)
             globalRaw = ''
             local winner = market:CreateState(); winner.version = 27
-            globalStorage.UpdateAndWait = function(_, key, expected, replacement)
-                assert(expected == '')
-                globalRaw = _HttpService:JSONEncode(winner)
-                return 2000000, globalRaw
+            globalStorage.GetAndWait = function(_, key)
+                if globalRaw == '' then globalRaw = _HttpService:JSONEncode(winner); return 0, '' end
+                return 0, globalRaw
             end
             result = storage:LoadState(initial)
-            assert(result.ok and result.state.version == 27, 'must reload the competing writer')
+            assert(result.ok and result.state.version == 27 and sets == 1, 'must reload the competing writer')
         ''')
 
     def test_read_failures_and_nonempty_corruption_do_not_become_missing(self):
@@ -351,8 +359,18 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 self.PayloadJson=_HttpService:JSONEncode(data)
                 return {ok=true,code='OK',mutated=true}
             end
-            squads={GetData=function()return {squads={}}end}
-            inventory={GetData=function()return {equippedByCharacter={},items={}}end}
+            -- Release clears squads and equipment in its own unit of work (2026-10-09).
+            squads={PayloadJson='{"squads":[]}',GetData=function()return {squads={}}end}
+            function squads:RestorePayload(raw) self.PayloadJson=raw end
+            function squads:RemoveCharacterFromAllSquads() return {ok=true,code='OK',mutated=false,clearedPresetCount=0} end
+            inventory={PayloadJson='{"items":{}}',GetData=function()return {equippedByCharacter={},items={}}end}
+            function inventory:RestorePayload(raw) self.PayloadJson=raw end
+            function inventory:DetachCharacterForMarket() return {ok=true,code='OK',mutated=false} end
+            -- Bound (optimized) gear is sold with the release; saleGoldFake stands in for the sale table total.
+            saleGoldFake=0
+            function inventory:SellOptimizedForCharacter()
+                return {ok=true,code='OK',mutated=saleGoldFake>0,sold={},saleGold=saleGoldFake}
+            end
             resources={PayloadJson=_HttpService:JSONEncode({gold=0,applied={}})}
             function resources:RestorePayload(raw) self.PayloadJson=raw end
             payoutCalls=0
@@ -364,6 +382,14 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 return {ok=true,mutated=true,gold=data.gold}
             end
             pending.ReleaseCharacterLinks=function() return {ok=true,code='OK',mutated=false} end
+            mailedSales={}
+            mailbox={PayloadJson='{}'}
+            function mailbox:RestorePayload(raw) self.PayloadJson=raw end
+            function mailbox:DeliverEquipmentSaleProceeds(deliveryId, gold, name)
+                table.insert(mailedSales,{deliveryId=deliveryId,gold=gold,name=name})
+                return {ok=true,mailed=true}
+            end
+            _PersistenceDomainRegistryLogic.GeneralMailKey=_PersistenceDomainRegistryLogic.GeneralMailKey or 'GeneralMail'
             owner.GetComponent=function(self,name)
                 if name=='script.PendingJobComponent' then return pending end
                 if name=='script.PlayerDBManagerComponent' then return manager end
@@ -372,6 +398,7 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 if name=='script.SquadDataComponent' then return squads end
                 if name=='script.PlayerInventoryComponent' then return inventory end
                 if name=='script.PlayerResourceComponent' then return resources end
+                if name=='script.PlayerGeneralMailComponent' then return mailbox end
                 return nil
             end
         ''')
@@ -386,6 +413,25 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             assert(not second.ok and second.code=='CHARACTER_NOT_FOUND')
             assert(payoutCalls==1 and _HttpService:JSONDecode(resources.PayloadJson).gold==gold)
             assert(countListings()==1 and #pending:GetMarketReleaseOutbox()==0)
+        ''')
+
+    def test_release_pays_the_bonus_now_and_mails_the_bound_gear_sale_once(self):
+        # 2026-10-10: the transfer bonus is credited at once; the exclusive gear sale total arrives as one mail.
+        self.install_release_ports()
+        self.lua.execute(r'''
+            saleGoldFake=120
+            local before=_HttpService:JSONDecode(resources.PayloadJson).gold
+            local first=app:ReleaseCharacter(owner,'C1',1,'release-sale')
+            assert(first.ok and payoutCalls==1, 'only the transfer bonus is a direct credit: '..tostring(payoutCalls))
+            local payload=_HttpService:JSONDecode(first.payloadJson)
+            assert(payload.saleGold==120 and payload.saleMailed==true and payload.releasePayout>0)
+            local data=_HttpService:JSONDecode(resources.PayloadJson)
+            assert(data.gold==before+payload.releasePayout)
+            assert(#mailedSales==1 and mailedSales[1].gold==120 and mailedSales[1].name=='Release One'
+                and string.sub(mailedSales[1].deliveryId,1,20)=='market-release-sale:', 'one mail keyed by listing')
+            local second=app:ReleaseCharacter(owner,'C1',1,'release-sale')
+            assert(not second.ok and payoutCalls==1 and #mailedSales==1
+                and _HttpService:JSONDecode(resources.PayloadJson).gold==data.gold)
         ''')
 
     def seed_bid_listing(self, deadline=2000):

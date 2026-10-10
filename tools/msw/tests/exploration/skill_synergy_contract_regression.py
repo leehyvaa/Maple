@@ -268,7 +268,8 @@ class SkillSynergyContract(unittest.TestCase):
             self.assertEqual(haste['basicProcs'], haste['basics'])
             self.assertEqual(haste['finalStacks'], 5)
             self.assertGreater(haste['basics'], baseline['basics'])
-            self.assertEqual(haste['firstDotCap'], 74)
+            self.assertEqual(haste['firstDotCap'], haste['basicTicks'][4],
+                             'the fifth successful primary hit must apply the fifth poison stack immediately')
         host.verify()
 
     def test_resonance_does_not_consume_charge_on_ultimate_grade(self):

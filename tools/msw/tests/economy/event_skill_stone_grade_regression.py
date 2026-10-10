@@ -115,7 +115,7 @@ class EventSkillStoneGradeRegression(unittest.TestCase):
 
     def test_grade_scales_with_dungeon_tier(self):
         grades = {prefix: self.normal_grade(f"DUN_{prefix}_FOREST") for prefix in ("LOW", "MID", "UP", "TOP")}
-        self.assertEqual(grades, {"LOW": "COMMON", "MID": "COMMON", "UP": "RARE", "TOP": "EPIC"})
+        self.assertEqual(grades, {"LOW": "COMMON", "MID": "RARE", "UP": "EPIC", "TOP": "LEGENDARY"})
 
     def test_mutation_run_uses_selected_monster_tier_base_dungeon(self):
         for tier, base in (("LOWER", "DUN_LOW_LAVA"), ("HIGHEST", "DUN_TOP_LAVA")):
@@ -214,6 +214,8 @@ class EventSkillStoneGradeRegression(unittest.TestCase):
         """)
 
     def test_chest_materializes_in_bag_once_and_event_keeps_base_grade(self):
+        self.h.load_class('AsyncSnapshotLogic', {'CopyValue'})
+        self.h.load_class('InventoryOperationCatalogLogic', {'IsRetiredUnusedMaterial', 'CanonicalEngravingScrollId'})
         self.h.load_class('ManualProgressionCargoSupportLogic', {'MaterializePendingRewards',
             'StoreCarriedProgressionItems', 'AddRecoveredItem', 'EnsureRecoveredItems',
             'CreateRecoveredItems', 'BuildRecoveredItemKey'})
@@ -222,7 +224,8 @@ class EventSkillStoneGradeRegression(unittest.TestCase):
             _GrowthItemCatalogLogic = {GetSnapshot=function() return {} end}
             _SkillDefinitionCatalogLogic.GetSkill = function(self, id) return {name=id, grade=fixtureGrades[id]} end
             gradeRoll = 0
-            local run = {seed=1, dungeonId='DUN_TOP_FOREST', dungeonGrade='TOP',
+            -- Current UP normal monsters are EPIC; a chest upgrade and event base stone stay distinct.
+            local run = {seed=1, dungeonId='DUN_UP_FOREST', dungeonGrade='UP',
                 manual={carriedItemRuleVersion='manual-carried-items-v1'}}
             local party = {pendingSkillStoneRewards=1, pendingEventSkillStoneRewards=1}
             local cargo = _ManualProgressionCargoSupportLogic

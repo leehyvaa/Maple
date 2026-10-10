@@ -35,8 +35,15 @@ script DiamondLeagueRosterStorageLogic extends Logic
 			if #keys > 0 then
 				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(self.StorageName)
 				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+				local storageObservation = nil
+				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+					"SNAPSHOT_QUERY", "BatchGetAndWait", nil, #keys, "", 1) end)
 				local result = _SharedStorageBatchLogic:ReadGlobal(self.StorageName, keys)
 				local code, pages = result.code, result.pages
+				pcall(function()
+					_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
+					_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+				end)
 				if code ~= 0 or pages == nil then return { ok = false, code = "DIAMOND_QUERY_" .. tostring(code), snapshots = {} } end
 				local read = _MasterDataValueLogic:ReadStoragePages(pages)
 				if not read.ok then return { ok = false, code = "DIAMOND_PAGE_" .. tostring(read.code), snapshots = {} } end
@@ -49,12 +56,13 @@ script DiamondLeagueRosterStorageLogic extends Logic
 		local result = {}
 		local seen = {}
 		for _, snapshot in ipairs(rows) do
-			local publicOwnerId = tostring(snapshot.publicOwnerId or "")
-			if snapshot.leagueTierId == "DIAMOND" and snapshot.active == true
-				and ownerId ~= "" and publicOwnerId ~= "" and publicOwnerId ~= ownerId and (snapshot.privateUserId or "") == ""
+			local publicOwnerId = snapshot.publicOwnerId
+			-- One typed identity is used for admission, deduplication, and ordering; do not validate a coerced copy.
+			if type(publicOwnerId) == "string" and publicOwnerId ~= "" and publicOwnerId ~= ownerId
+				and snapshot.leagueTierId == "DIAMOND" and snapshot.active == true and (snapshot.privateUserId or "") == ""
 				and type(snapshot.combatants) == "table" and #snapshot.combatants == readInvocationRule1("ROSTER_SIZE")
-				and not seen[snapshot.publicOwnerId] then
-				seen[snapshot.publicOwnerId] = true
+				and not seen[publicOwnerId] then
+				seen[publicOwnerId] = true
 				table.insert(result, snapshot)
 			end
 		end

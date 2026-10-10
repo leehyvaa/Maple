@@ -156,7 +156,7 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
             _ContentBuildCatalogLogic={IsSupportedStoredPatchPolicy=function() return true end}
             _ExplorationCombatDefeatDomainLogic={MigrateLegacyCombatDefeatState=function() return {ok=true} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function() return {ok=true} end}
-            _ManualRewardSummaryDomainLogic={EnsureRunRecoveredResources=function() return {ok=true} end}
+            _ManualRewardSummaryDomainLogic={EnsureRunRecoveredResourcesForRun=function() return {ok=true} end}
             _DungeonExplorationRulesSupportLogic={BuildNodeLayoutFingerprint=function() return 'fixture' end}
             local data=_HttpService:JSONDecode(oldPayload)
             local manual=data.run.manual

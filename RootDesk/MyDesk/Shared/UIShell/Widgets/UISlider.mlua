@@ -19,8 +19,23 @@ script UISlider extends Component
 	@Description("Suffix string for display")
 	property string RenderPostfixStr = nil
 
+	@HideFromInspector
+	property table ValueBinding = nil
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseValueBinding()
+		-- Release only this instance's subscription; a spawned clone may inherit template references.
+		local binding = self.ValueBinding
+		self.ValueBinding = nil
+		if binding ~= nil and binding.owner == self.Entity and isvalid(binding.entity) then
+			binding.entity:DisconnectEvent(SliderValueChangedEvent, binding.eventHandler)
+		end
+	end
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Rebinding the value renderer must not accumulate callbacks on its current or previous sender.
+		self:ReleaseValueBinding()
 		local entity = self.Entity
 		
 		local slider = self.Slider
@@ -42,10 +57,17 @@ script UISlider extends Component
 		end
 		
 		if text ~= nil and slider ~= nil then
-			slider.Entity:ConnectEvent(SliderValueChangedEvent, self.OnSliderValueChanged)
+			local eventHandler = slider.Entity:ConnectEvent(SliderValueChangedEvent, self.OnSliderValueChanged)
+			self.ValueBinding = { owner = self.Entity, entity = slider.Entity, eventHandler = eventHandler }
 		end
 		
 		self:UpdateText()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Keep a retained slider entity from retaining this component's value callback after teardown.
+		self:ReleaseValueBinding()
 	end
 
 	@ExecSpace("ClientOnly")

@@ -321,17 +321,45 @@ script ManualRewardSummaryDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureRecoveredResources(table party)
-		-- Ensures current manual reward owners always mutate the canonical schema-v2 recovered map.
-		-- Legacy schema-v1 maps keep their known resource quantities instead of being wiped to zero.
+	method table ValidateRecoveredResources(table party)
+		-- Distinguishes absent legacy maps from corrupt or unsupported data before any normalization.
+		if type(party) ~= "table" then return { ok = false, code = "RECOVERED_RESOURCE_PARTY_INVALID" } end
 		local previous = party.recoveredResources
-		if type(previous) ~= "table" or previous.schemaVersion ~= 2 then
-			party.recoveredResources = self:CreateRecoveredResources()
-			if type(previous) == "table" then
-				for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
-					party.recoveredResources[resourceId] = math.max(0, math.floor(previous[resourceId] or 0))
-				end
+		if previous ~= nil and (type(previous) ~= "table" or (previous.schemaVersion ~= nil
+			and previous.schemaVersion ~= 1 and previous.schemaVersion ~= 2)) then
+			return { ok = false, code = "RECOVERED_RESOURCE_SCHEMA_INVALID" }
+		end
+		local validQuantity = function(quantity)
+			return quantity == nil or (type(quantity) == "number" and quantity >= 0
+				and quantity == quantity and quantity ~= math.huge)
+		end
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			if not validQuantity((previous or {})[resourceId]) then
+				return { ok = false, code = "RECOVERED_RESOURCE_QUANTITY_INVALID" }
 			end
+		end
+		if previous == nil or previous.schemaVersion ~= 2 then
+			if not validQuantity(party.resourceScore) or not validQuantity(party.rareResourceCount) then
+				return { ok = false, code = "RECOVERED_RESOURCE_LEGACY_BALANCE_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureRecoveredResources(table party)
+		-- Normalizes supported maps while preserving legacy fields and refusing failed reads as defaults.
+		local validated = self:ValidateRecoveredResources(party)
+		if not validated.ok then
+			log_error("DE-REWARD " .. validated.code)
+			error("DE-REWARD " .. validated.code)
+		end
+		local previous = party.recoveredResources
+		if previous == nil then
+			party.recoveredResources = self:CreateRecoveredResources()
+		elseif previous.schemaVersion ~= 2 then
+			party.recoveredResources = _MasterDataValueLogic:CopyValue(previous)
+			party.recoveredResources.schemaVersion = 2
 		end
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
 			party.recoveredResources[resourceId] = math.max(0,
@@ -342,19 +370,60 @@ script ManualRewardSummaryDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EnsureRunRecoveredResources(table manual)
-		-- Elevates schema-v2 cargo migration to the party-load gate so event paths cannot wipe legacy maps.
+		-- Preserves callers that already carry dungeon identity inside the manual run.
+		return self:EnsureRunRecoveredResourcesForRun(manual, { manual = manual })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRunRecoveredResources(table manual)
+		-- Checks the whole embedded resource unit without transforming a frozen settlement's source.
 		if type(manual) ~= "table" or type(manual.parties) ~= "table" then
 			return { ok = false, changed = false, code = "MANUAL_RUN_INVALID" }
 		end
-		local changed = false
 		for partyId, party in pairs(manual.parties) do
-			if partyId ~= "schemaVersion" and type(party) == "table" then
-				local previous = party.recoveredResources
-				self:EnsureRecoveredResources(party)
-				if type(previous) ~= "table" or previous.schemaVersion ~= 2 then changed = true end
+			if partyId ~= "schemaVersion" then
+				local validated = self:ValidateRecoveredResources(party)
+				if not validated.ok then return { ok = false, changed = false, code = validated.code } end
 			end
 		end
-		return { ok = true, changed = changed, code = "OK" }
+		return { ok = true, changed = false, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureRunRecoveredResourcesForRun(table manual, table run)
+		-- Elevates schema-v2 cargo migration to the party-load gate so event paths cannot wipe legacy maps.
+		-- Validate the full migration unit first; a later invalid party must not leave partial conversions.
+		local validated = self:ValidateRunRecoveredResources(manual)
+		if not validated.ok then return validated end
+		local prepared = {}
+		for partyId, party in pairs(manual.parties) do
+			if partyId ~= "schemaVersion" then
+				local previous = party.recoveredResources
+				local legacy = previous == nil or previous.schemaVersion ~= 2
+				local needsChange = legacy
+				if not legacy then
+					for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+						if previous[resourceId] == nil or previous[resourceId] ~= math.floor(previous[resourceId]) then needsChange = true end
+					end
+				end
+				if needsChange then
+					local staged = { recoveredResources = _MasterDataValueLogic:CopyValue(previous or {}) }
+					if legacy then
+						-- Freeze the old score/count interpretation before V2 defaults can hide missing balances.
+						local balances = _SettlementRewardPolicyLogic:BuildRecoveredWallet(run, party,
+							_ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS"))
+						if balances == nil then return { ok = false, changed = false, code = "SETTLEMENT_GRADE_MISSING" } end
+						for _, resourceId in ipairs({ "low_ore", "high_ore", "rare_resource" }) do
+							if staged.recoveredResources[resourceId] == nil then staged.recoveredResources[resourceId] = balances[resourceId] end
+						end
+					end
+					prepared[partyId] = self:EnsureRecoveredResources(staged)
+				end
+			end
+		end
+		-- All required rules and maps are ready; publish the prepared migration unit together.
+		for partyId, recovered in pairs(prepared) do manual.parties[partyId].recoveredResources = recovered end
+		return { ok = true, changed = next(prepared) ~= nil, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

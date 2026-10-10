@@ -18,6 +18,7 @@ script SkillEconomyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any EnsureLoaded_ParseGradeEconomy(any economyData)
+		-- Validates grade rows and their acyclic downgrade chain before publishing the catalog.
 		local gradeEconomy = {}
 		local seenEconomyPriorities = {}
 		local maximumLegacyLevel = _SkillInheritanceCatalogLogic:GetGradeLevel("ULTIMATE")
@@ -62,6 +63,17 @@ script SkillEconomyCatalogLogic extends Logic
 		for _, entry in pairs(gradeEconomy) do
 			if entry.lowerGrade ~= "" and gradeEconomy[entry.lowerGrade] == nil then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+			end
+		end
+		for grade, _ in pairs(gradeEconomy) do
+			local visited = {}
+			local current = grade
+			while current ~= "" do
+				if visited[current] then
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "SkillGradeEconomyData", 0, "lowerGrade")
+				end
+				visited[current] = true
+				current = gradeEconomy[current].lowerGrade
 			end
 		end
 		return gradeEconomy
@@ -212,7 +224,8 @@ script SkillEconomyCatalogLogic extends Logic
 		if engravingRules == nil or type(engravingRules) ~= "table" then
 			return false
 		end
-		local poolBySlot, targetedToOption = self:EnsureLoaded_ParseOptionPool(poolData)
+		local poolBySlotParts = { self:EnsureLoaded_ParseOptionPool(poolData) }
+		local poolBySlot, targetedToOption = poolBySlotParts[1], poolBySlotParts[2]
 		if type(poolBySlot) ~= "table" or type(targetedToOption) ~= "table" then
 			return false
 		end

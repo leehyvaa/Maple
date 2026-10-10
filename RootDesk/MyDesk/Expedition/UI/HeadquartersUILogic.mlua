@@ -189,6 +189,9 @@ script HeadquartersUILogic extends Logic
 
 	property boolean IsRefreshingSettingsControls = false
 
+	-- Latest accepted season DTO and its client receipt time, read by ChampionsSeasonRefreshLogic.
+	property table SeasonObservation = nil
+
 	@ExecSpace("ClientOnly")
 	method table GetScreenOrder()
 		-- Returns screen order for the current caller.
@@ -342,6 +345,7 @@ script HeadquartersUILogic extends Logic
 		local c = cIn
 		c.Navigate = function(screenId, state, pushHistory) view:Navigate(screenId, state, pushHistory) end
 		c.SetState = function(state, message) view:SetState(state, message) end
+		c.FormatErrorMessage = function(code) return view:FormatErrorMessage(code) end
 		c.ShowToast = function(message) view:ShowToast(message) end
 		c.Back = function() view:Back() end
 		c.OpenHistory = function() view:OpenHistory() end
@@ -902,7 +906,32 @@ script HeadquartersUILogic extends Logic
 		self._T.hqMutationScreens[operation] = "CHAMPIONS"
 		self._T.championsMutationStartedAt[operation] = _UtilLogic.ElapsedSeconds
 		self._T.championsNeedsRefresh = true
+		self:RefreshChampionsActionButtons()
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshChampionsActionButtons()
+		-- Keep command controls consistent with the cached DTO and outstanding request ownership.
+		local actions = _HeadquartersChampionsPresenterLogic:BuildActionState(self:GetSeason(), self.SelectedLeague)
+		local busy = self._T.championsCommandUncertain == true
+		for _, operation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
+			busy = busy or (self._T.hqMutationIds or {})[operation] ~= nil
+		end
+		if isvalid(self.RegisterSeasonButton) then self.RegisterSeasonButton.Enable = not busy and actions.canRegister end
+		if isvalid(self.JoinChampionsQueueButton) then self.JoinChampionsQueueButton.Enable = not busy and actions.canJoinQueue end
+		if isvalid(self.SubmitChampionsRoundButton) then self.SubmitChampionsRoundButton.Enable = not busy and actions.canSubmitRound end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowChampionsRequestFailure(string operation, string code)
+		-- Published StateText is hidden; explicit championship requests still report rejected or malformed replies.
+		if operation ~= "RegisterSeason" and operation ~= "GetSeason" and operation ~= "JoinChampionsQueue"
+			and operation ~= "SubmitChampionsRound" then return end
+		self:RefreshChampionsActionButtons()
+		if operation ~= "GetSeason" or self._T.championsReadBackground ~= true then
+			_NoticePopupLogic:Show(self:FormatErrorMessage(code), code)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -945,6 +974,7 @@ script HeadquartersUILogic extends Logic
 			self._T.hqReadIds.GetSeason = requestId
 			self._T.hqReadScreens.GetSeason = "CHAMPIONS"
 			self._T.championsReadAt = now
+			self._T.championsReadBackground = background
 			self._T.championsNeedsRefresh = true
 			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, requestId)
 			return true
@@ -960,6 +990,7 @@ script HeadquartersUILogic extends Logic
 		end
 		self.SelectedLeague = league
 		self:UpdateLeagueButtons()
+		self:RefreshChampionsActionButtons()
 		self:RefreshSeason()
 	end
 
@@ -1109,51 +1140,24 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersSeasonResult(string operation, table result)
 		-- Only an accepted authoritative DTO completes request reconciliation.
+		local previousSeason = self:GetSeason()
 		if type(result.season) == "table" then
 			self._T.championsNeedsRefresh = false
 			self._T.championsCommandUncertain = false
+			-- The season observer reads this receipt on its next tick; the receipt time keeps its phase deadline exact.
+			self.SeasonObservation = { season = result.season, observedAt = _UtilLogic.ElapsedSeconds }
 		end
 		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self:GetPresenterContext(), result)
 		local season = result.season or {}
 		local registration = season.playerRegistration or {}
 		local offSeason = (result.calendar ~= nil and result.calendar.state == "OFF_SEASON")
 			or (season.calendar ~= nil and season.calendar.state == "OFF_SEASON")
-		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
-		local leagueState = league.state or "REGISTRATION"
-		local isRegistered = registration.registered == true
-		local hasActiveMatch = season.playerMatch ~= nil and season.playerMatch.active == true
-
-		local canRegister = (not offSeason) and (leagueState == "REGISTRATION") and (not isRegistered)
-		local canJoinQueue = false
-		if (not offSeason) and isRegistered and (not hasActiveMatch) then
-			if leagueState == "PRELIMINARY" then
-				local prelimPlayed = registration.prelimMatchesPlayed or 0
-				local prelimLimit = registration.prelimMatchLimit or 3
-				canJoinQueue = prelimPlayed < prelimLimit
-			elseif leagueState == "MAIN_TOURNAMENT" then
-				local mainPlayed = registration.mainMatchesPlayed or 0
-				local mainLimit = registration.mainMatchLimit or 3
-				canJoinQueue = registration.qualifiedMain == true and mainPlayed < mainLimit
-			elseif leagueState == "FINALS" then
-				local finalsPlayed = registration.finalsMatchesPlayed or 0
-				local finalsLimit = registration.finalsMatchLimit or 1
-				canJoinQueue = registration.qualifiedFinals == true and finalsPlayed < finalsLimit
-			end
-		end
-		local canSubmitRound = (not offSeason) and hasActiveMatch
-
-		if isvalid(self.RegisterSeasonButton) then
-			self.RegisterSeasonButton.Enable = canRegister
-		end
-		if isvalid(self.JoinChampionsQueueButton) then
-			self.JoinChampionsQueueButton.Enable = canJoinQueue
-		end
-		if isvalid(self.SubmitChampionsRoundButton) then
-			self.SubmitChampionsRoundButton.Enable = canSubmitRound
-		end
-		if operation == "RegisterSeason" and registration.registered == true then
+		if registration.registered == true and (operation == "RegisterSeason" or previousSeason == nil
+			or previousSeason.seasonId ~= season.seasonId
+			or (previousSeason.playerRegistration or {}).registered ~= true) then
 			self.SelectedLeague = registration.league or self.SelectedLeague
 		end
+		self:RefreshChampionsActionButtons()
 		self:UpdateLeagueButtons()
 		local lines = self:BuildHeadquartersSeasonLines(season, registration, offSeason, result.calendar or season.calendar)
 		self.ChampionsBody.Text = table.concat(lines, "\n")
@@ -1257,6 +1261,7 @@ script HeadquartersUILogic extends Logic
 			if expectedScreen ~= "" and self.CurrentScreen ~= expectedScreen then return end
 		end
 		if envelope.ok ~= true then
+			self:ShowChampionsRequestFailure(operation, envelope.code or "")
 			if operation == "RechargeLeagueTicket" then
 				-- The server remains authoritative if the cached ticket or wallet changed after the click.
 				_NoticePopupLogic:Show(self:FormatErrorMessage(envelope.code or ""), envelope.code or "")
@@ -1273,6 +1278,7 @@ script HeadquartersUILogic extends Logic
 		end
 		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if result == nil then
+			self:ShowChampionsRequestFailure(operation, "INVALID_PAYLOAD")
 			self:SetState("ERROR", self:FormatErrorMessage("INVALID_PAYLOAD"))
 			return
 		end

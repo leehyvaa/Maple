@@ -26,6 +26,7 @@ class OperatorExportAuthorizationTests(unittest.TestCase):
             _ProjectReadinessLogic={EnsureReady=function() return true end}
             _PersistenceRuntimePolicyCatalogLogic={
                 GetRequestRateLimitSpec=function() return {maxCalls=100,refillPerSecond=100} end,
+                GetClientLoadPollPolicy=function() return {intervalSeconds=1} end,
                 GetInteger=function() return 100 end
             }
             _MasterDataValueLogic.CopyJsonSafe=function(_,value) return copy(value) end
@@ -65,7 +66,10 @@ class OperatorExportAuthorizationTests(unittest.TestCase):
             end
             accountReads=0
             revokeDuringRead=false
-            _SharedStorageLogic={ReadAccountInspectionKeys=function(_,profile,keys)
+            _SharedStorageLogic={Get=function(_,name,key)
+                assert(name=='DE_OPERATOR_ROSTER_V1' and key:sub(1,9)=='operator:')
+                return {ok=true,missing=true,value='',stale=false}
+            end,ReadAccountInspectionKeys=function(_,profile,keys)
                 accountReads=accountReads+1
                 local values={}
                 for _,key in ipairs(keys) do
@@ -165,7 +169,7 @@ class OperatorExportAuthorizationTests(unittest.TestCase):
         ''')
 
     def test_console_result_audit_wait_rechecks_account_read(self):
-        self.h.load_class('OperatorCommandLogic', {'BuildAuditTarget', 'Finish'})
+        self.h.load_class('OperatorCommandLogic', {'BuildAuditTarget', 'Finish', 'RequiredReadResponseCapability'})
         self.lua.execute('''
             local command={handlerId='ACCOUNT_DIRECTORY',keyword='accounts'}
             local explorer=_OperatorDataExplorerLogic

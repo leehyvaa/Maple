@@ -1,5 +1,8 @@
 """Help film (2026-10-05): every visible feature of a screen is cut out of one dark film at once, with its
-title/body written beside it; the first-entry card is the same film, marked seen only by a tap."""
+title/body written beside it; the first-entry card is the same film, marked seen only by a tap.
+2026-10-09: a popup over the screen holds that screen's film (COVER rows) while the popup's own film goes first,
+an action film keeps its feature pressable, a film whose features leave closes unread, and copy stays inside the
+device safe area."""
 import sys
 import unittest
 from pathlib import Path
@@ -13,17 +16,20 @@ class HelpOverlayFilm(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('HelpOverlayLogic', {'Open', 'OpenHelp', 'Close', 'OpenPendingIntro', 'TargetRect', 'LayoutCallouts',
                                                'BuildShade', 'FrameHole', 'FillLabel', 'PlaceLabel', 'PlaceArrow', 'SetRect',
-                                               'OverlapArea', 'Inflate'})
+                                               'OverlapArea', 'Inflate', 'FilmState', 'IsPathVisible', 'HookAction',
+                                               'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate'})
         self.lua = self.h.lua
         self.lua.execute('''
             o=_HelpOverlayLogic
             o._T={}
             Vector2=function(x,y) return {x=x,y=y} end
             TextHorizontalAlignmentOption={Left=1,Center=2,Right=4}
+            ButtonClickEvent='ButtonClickEvent'
             function ent(name, rect, visible)
                 local e={name=name,Enable=true,EnabledInHierarchy=visible~=false,VisibleInHierarchy=true,
                     rect=rect,children={},UITransformComponent={RectSize={x=10,y=10},anchoredPosition={x=0,y=0},ZRotation=0}}
                 function e:GetChildByName(n) return self.children[n] end
+                function e:ConnectEvent(_, fn) self.clicked=fn return 'connection:'..self.name end
                 return e
             end
             function child(parent, name)
@@ -55,7 +61,7 @@ class HelpOverlayFilm(unittest.TestCase):
                 ['/b']=ent('b',{minX=-500,maxX=-300,minY=-200,maxY=-100}),
                 ['/c']=ent('c',{minX=200,maxX=400,minY=0,maxY=50}),
                 ['/hidden']=ent('hidden',{minX=0,maxX=10,minY=0,maxY=10},false)}
-            o.Screens={DUNGEON_EXPEDITION={anchors={},nativeButtonPath='',callouts={
+            o.Screens={DUNGEON_EXPEDITION={anchors={},nativeButtonPath='',covers={},callouts={
                 {targetPath='/a|/b',titleKey='grade.t',bodyKey='grade.b'},
                 {targetPath='/hidden',titleKey='members.t',bodyKey='members.b'},
                 {targetPath='/c',titleKey='mutation.t',bodyKey='mutation.b'}}}}
@@ -69,15 +75,19 @@ class HelpOverlayFilm(unittest.TestCase):
             settled=true;introOpen=false
             _OnboardingPresentationGateLogic={IsScreenSettled=function() return settled end,
                 IsIntroOpen=function() return introOpen end}
-            finished={};skipped={};opened={};pending=''
-            _FeatureIntroCardLogic={PendingCardKey=function() return pending end,
-                HelpKeyOf=function(_,k) return k=='DUNGEON_SELECT' and 'DUNGEON_EXPEDITION' or 'NOPE' end,
+            _NoticePopupLogic={}
+            finished={};skipped={};withdrawn={};opened={};pending='';queue=nil;queued=false
+            helpKeys={DUNGEON_SELECT='DUNGEON_EXPEDITION'}
+            _FeatureIntroCardLogic={
+                PendingCardKeys=function() if queue~=nil then return queue end if pending=='' then return {} end return {pending} end,
+                HelpKeyOf=function(_,k) return helpKeys[k] or 'NOPE' end,
                 MarkOpened=function(_,k) table.insert(opened,k) end,
                 FinishCard=function(_,k,read) table.insert(finished,k..':'..tostring(read)) end,
+                WithdrawCard=function(_,k) table.insert(withdrawn,k) return queued end,
                 SkipForSession=function(_,k) table.insert(skipped,k) end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIViewportLayoutLogic={CoverScreen=function() end}
-            _UIPresentationMotionLogic={Play=function() end}
+            _UIPresentationMotionLogic={Play=function() end,PreparePreset=function() end}
             _PresentationCopyCatalogLogic={Text=function(_,k) return k end}
             function box(e)
                 local t=e.UITransformComponent
@@ -106,6 +116,35 @@ class HelpOverlayFilm(unittest.TestCase):
                 assert(o:OverlapArea(o:Inflate(b1,18),h)==0 and o:OverlapArea(o:Inflate(b2,18),h)==0,'labels keep clear of features')
             end
             assert(s1.children.Arrow.Enable and s2.children.Arrow.Enable,'each label points at its feature')
+        ''')
+
+    def test_film_stays_transparent_while_laid_out_and_reuses_an_unchanged_layout(self):
+        self.lua.execute('''
+            -- Layout can span frames: every label is placed while the film is invisible (2026-10-09).
+            root.CanvasGroupComponent={GroupAlpha=1}
+            local fills,seen,played=0,{},nil
+            local fill=o.FillLabel
+            o.FillLabel=function(self,...) fills=fills+1 table.insert(seen,root.CanvasGroupComponent.GroupAlpha) return fill(self,...) end
+            _UIPresentationMotionLogic={PreparePreset=function(_,t,key) assert(key=='FADE_IN') t.CanvasGroupComponent.GroupAlpha=0 end,
+                Play=function(_,t,key) played=key..':'..tostring(t.CanvasGroupComponent.GroupAlpha) end}
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            assert(fills>0 and played=='FADE_IN:0','the fade starts from its staged transparent frame')
+            for _,alpha in ipairs(seen) do assert(alpha==0,'a label moved while the film was visible') end
+            -- Reduced motion stages nothing: the film is hidden by hand and shown once laid out.
+            o:Close('TAP');o._T.layoutSignature=nil;seen={};root.CanvasGroupComponent.GroupAlpha=1
+            _UIPresentationMotionLogic.PreparePreset=function() end
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            for _,alpha in ipairs(seen) do assert(alpha==0,'reduced motion showed the layout') end
+            assert(played=='FADE_IN:1' and root.CanvasGroupComponent.GroupAlpha==1)
+            -- Reopening over an unchanged screen measures nothing; a moved feature lays out again.
+            local first=box(root.children.Callout2.children.Label)
+            o:Close('TAP');fills=0
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false) and fills==0,'unchanged film is laid out again')
+            local again=box(root.children.Callout2.children.Label)
+            assert(again.minX==first.minX and again.minY==first.minY)
+            o:Close('TAP')
+            targets['/c'].rect={minX=200,maxX=400,minY=-300,maxY=-250}
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false) and fills>0,'a moved feature keeps its old label spot')
         ''')
 
     def test_crowded_screen_spreads_labels_apart(self):
@@ -245,6 +284,131 @@ class HelpOverlayFilm(unittest.TestCase):
             assert(#skipped==0 and o.OpenScreen=='','retries while the features may still appear')
             o:OpenPendingIntro(0.1)
             assert(skipped[1]=='NODE_EVENT','gives up after 3s so the tutorial never waits on it')
+        ''')
+
+    def test_a_raised_card_with_nothing_to_point_at_leaves_the_queue_unseen(self):
+        self.lua.execute('''
+            -- A popup's card whose popup never showed returns to its owner instead of being skipped for the session.
+            pending='CHOICE_FARMING';queued=true
+            for _=1,30 do o:OpenPendingIntro(0.1) end
+            assert(withdrawn[1]=='CHOICE_FARMING' and #skipped==0,'withdrawn, not skipped')
+        ''')
+
+    def test_a_popup_over_the_screen_holds_its_film_and_its_own_film_goes_first(self):
+        self.lua.execute('''
+            -- Node arrival (2026-10-09): the arrival popup covers the map; the map film waits behind it while
+            -- the popup's own film (pointing at its Yes button) opens.
+            targets['/popup']=ent('popup',{minX=-460,maxX=460,minY=-250,maxY=250})
+            targets['/yes']=ent('yes',{minX=-100,maxX=100,minY=-150,maxY=-60})
+            targets['/yes'].ButtonComponent={}
+            o.Screens['DUNGEON_EXPEDITION:NODE']={anchors={},nativeButtonPath='',covers={'/popup'},callouts={
+                {targetPath='/c',titleKey='node.t',bodyKey='node.b'}}}
+            o.Screens['DUNGEON_EXPEDITION:CHOICE']={anchors={},nativeButtonPath='',covers={},callouts={
+                {targetPath='/yes',titleKey='yes.t',bodyKey='yes.b',action=true}}}
+            helpKeys.NODE_CARD='DUNGEON_EXPEDITION:NODE';helpKeys.CHOICE_CARD='DUNGEON_EXPEDITION:CHOICE'
+            assert(o:FilmState('DUNGEON_EXPEDITION:NODE')=='COVERED')
+            assert(not o:OpenHelp('DUNGEON_EXPEDITION:NODE', true),'never explains the screen under a popup')
+            queue={'NODE_CARD','CHOICE_CARD'}
+            o:OpenPendingIntro(0.1)
+            assert(o.IntroCardKey=='CHOICE_CARD' and o.OpenKey=='DUNGEON_EXPEDITION:CHOICE','the popup film opens first')
+            o:Close('TAP')
+            -- Still covered: the node film keeps waiting without spending its 3s give-up budget.
+            queue={'NODE_CARD'}
+            for _=1,50 do o:OpenPendingIntro(0.1) end
+            assert(o.OpenScreen=='' and #skipped==0 and #withdrawn==0,'a covered film waits for the popup')
+            targets['/popup'].EnabledInHierarchy=false
+            targets['/yes'].EnabledInHierarchy=false
+            o:OpenPendingIntro(0.1)
+            assert(o.IntroCardKey=='NODE_CARD','the screen film opens once the popup closed')
+            -- A notice popup covers every film the same way.
+            o:Close('TAP')
+            _NoticePopupLogic.PopupRoot={Enable=true}
+            assert(o:FilmState('DUNGEON_EXPEDITION:NODE')=='COVERED')
+        ''')
+
+    def test_an_action_film_keeps_its_feature_pressable(self):
+        self.lua.execute('''
+            targets['/yes']=ent('yes',{minX=-100,maxX=100,minY=-150,maxY=-60})
+            targets['/yes'].ButtonComponent={}
+            for _,side in ipairs({'CatchTop','CatchBottom','CatchLeft','CatchRight'}) do child(root,side).Enable=false end
+            o.DimButton={Entity=ent('dim')}
+            o.Screens['DUNGEON_EXPEDITION:CHOICE']={anchors={},nativeButtonPath='',covers={},callouts={
+                {targetPath='/yes',titleKey='yes.t',bodyKey='yes.b',action=true}}}
+            helpKeys.CHOICE_CARD='DUNGEON_EXPEDITION:CHOICE'
+            pending='CHOICE_CARD'
+            o:OpenPendingIntro(0.1)
+            assert(o.IntroCardKey=='CHOICE_CARD')
+            assert(not o.DimButton.Entity.Enable,'the full-screen tap catcher gives way')
+            assert(o.CloseHint.Text=='ui.p2.common.help.action_hint','asks for the press')
+            local hole={minX=-110,maxX=110,minY=-160,maxY=-50}
+            local boxes={}
+            for _,side in ipairs({'CatchTop','CatchBottom','CatchLeft','CatchRight'}) do
+                local c=root.children[side]
+                assert(c.Enable,side..' frames the hole')
+                assert(o:OverlapArea(box(c),hole)==0,side..' must not cover the pressable feature')
+                table.insert(boxes,box(c))
+            end
+            -- Every point of the screen outside the hole lands on a catcher.
+            for x=-955,955,35 do for y=-535,535,35 do
+                local inHole=x>hole.minX and x<hole.maxX and y>hole.minY and y<hole.maxY
+                if not inHole then
+                    local caught=false
+                    for _,b in ipairs(boxes) do
+                        if x>=b.minX and x<=b.maxX and y>=b.minY and y<=b.maxY then caught=true end
+                    end
+                    assert(caught,'a tap at '..x..','..y..' must still close the film')
+                end
+            end end
+            -- Pressing the feature closes the film as read; the press itself reaches the button.
+            targets['/yes'].clicked()
+            assert(o.OpenScreen=='' and o.LastCloseReason=='ACTION' and finished[1]=='CHOICE_CARD:true')
+            assert(o.DimButton.Entity.Enable,'the plain tap catcher returns for the next film')
+            -- The hook stays wired but acts only for its own open film.
+            targets['/yes'].clicked()
+            assert(#finished==1)
+            o:OpenHelp('DUNGEON_EXPEDITION', false)
+            for _,side in ipairs({'CatchTop','CatchBottom','CatchLeft','CatchRight'}) do
+                assert(not root.children[side].Enable,'a plain film hides the catchers')
+            end
+            assert(o.CloseHint.Text=='ui.p2.common.help.close_hint')
+        ''')
+
+    def test_a_film_whose_features_leave_closes_unread(self):
+        self.lua.execute('''
+            targets['/yes']=ent('yes',{minX=-100,maxX=100,minY=-150,maxY=-60})
+            targets['/yes'].ButtonComponent={}
+            o.Screens['DUNGEON_EXPEDITION:CHOICE']={anchors={},nativeButtonPath='',covers={},callouts={
+                {targetPath='/yes',titleKey='yes.t',bodyKey='yes.b',action=true}}}
+            helpKeys.CHOICE_CARD='DUNGEON_EXPEDITION:CHOICE'
+            pending='CHOICE_CARD'
+            o.PollElapsed=0
+            o:OnUpdate(0.2)
+            assert(o.IntroCardKey=='CHOICE_CARD')
+            -- The arrival popup closed some other way (a server update): the film drops, the card stays unseen.
+            targets['/yes'].EnabledInHierarchy=false
+            pending=''
+            o:OnUpdate(0.2)
+            assert(o.OpenScreen=='' and o.LastCloseReason=='GONE' and finished[1]=='CHOICE_CARD:false')
+        ''')
+
+    def test_copy_and_close_hint_stay_inside_the_safe_area(self):
+        self.lua.execute('''
+            -- A notched phone: the help group's root is the safe area, the film still covers the whole screen.
+            local group=ent('group',{minX=-860,maxX=860,minY=-480,maxY=500})
+            group.UIGroupComponent={}
+            root.Parent=group
+            o.CloseHint={Text='tap anywhere to close',GetPreferredWidth=function(t, s) return 12*#s end,Entity=ent('hint')}
+            targets['/edge']=ent('edge',{minX=-950,maxX=-880,minY=-530,maxY=-470})
+            o.Screens.DUNGEON_EXPEDITION.callouts={
+                {targetPath='/edge',titleKey='edge',bodyKey='a feature in the unsafe corner'},
+                {targetPath='/c',titleKey='c',bodyKey='a feature in the middle'}}
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            for i=1,2 do
+                local b=box(root.children['Callout'..i].children.Label)
+                assert(b.minX>=-860 and b.maxX<=860 and b.minY>=-480 and b.maxY<=500,'label '..i..' leaves the safe area')
+            end
+            local hint=o.CloseHint.Entity.UITransformComponent.anchoredPosition
+            assert(hint.x==0 and hint.y==34+(-480)+540,'close hint sits above the safe bottom')
         ''')
 
 

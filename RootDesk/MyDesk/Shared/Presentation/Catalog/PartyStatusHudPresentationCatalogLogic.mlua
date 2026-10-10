@@ -57,7 +57,7 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 	end
 
 	method table LoadScalars(any ruleData)
-		-- Validates PartyStatusHudPresentationRuleData using the Expedition scalar schema.
+		-- Validates complete, finite authored scalar intervals before the HUD catalog publishes.
 		local numberRules = {}
 		for row = 1, ruleData:GetRowCount() do
 			local enabled = self:ParseBoolean(ruleData:GetCell(row, "enabled"))
@@ -71,7 +71,8 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 				local minimum = tonumber(ruleData:GetCell(row, "minValue"))
 				local maximum = tonumber(ruleData:GetCell(row, "maxValue"))
 				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
-					or minimum > maximum or value < minimum or value > maximum
+					or not (minimum > -math.huge and minimum <= value
+						and value <= maximum and maximum < math.huge)
 					or (integerOnly and value ~= math.floor(value)) then
 					return { ok = false }
 				end
@@ -87,7 +88,7 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 	end
 
 	method table LoadStatuses(any statusData)
-		-- Loads CombatStatusPresentationData into a statusId lookup map.
+		-- Validates finite integer display orders on both sides without calling a ServerOnly helper.
 		local statusById = {}
 		for row = 1, statusData:GetRowCount() do
 			local enabled = self:ParseBoolean(statusData:GetCell(row, "enabled"))
@@ -103,7 +104,9 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 				local sortOrder = tonumber(statusData:GetCell(row, "sortOrder"))
 				if statusId == "" or statusById[statusId] ~= nil
 					or (polarity ~= "BUFF" and polarity ~= "DEBUFF")
-					or sortOrder == nil or sortOrder ~= math.floor(sortOrder) then
+					or not (type(sortOrder) == "number" and sortOrder == sortOrder
+						and sortOrder ~= math.huge and sortOrder ~= -math.huge
+						and sortOrder == math.floor(sortOrder)) then
 					return { ok = false }
 				end
 				statusById[statusId] = {

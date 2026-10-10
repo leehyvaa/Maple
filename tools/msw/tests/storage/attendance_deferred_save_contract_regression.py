@@ -140,8 +140,11 @@ class AttendanceDeferredSaveContractRegression(unittest.TestCase):
         cold, _ = self.cold(case)
         cold.lua.execute("""
             local before=resources:GetData().gold
+            local beforeTokens=resources:GetData().wallet.expedition_token or 0
+            local reward=_HttpService:JSONDecode(_ObjectiveCatalogLogic.Objectives.ACH_LOGIN_1.rewardJson).items
             local result=_ObjectiveProgressLogic:Claim(owner,'ACH_LOGIN_1','deferred-claim')
-            assert(result.ok and resources:GetData().gold==before+750)
+            assert(result.ok and resources:GetData().gold==before+reward.gold)
+            assert(resources:GetData().wallet.expedition_token==beforeTokens+reward.expedition_token)
             assert(not coordinator:IsDirty())
         """)
         again, _ = self.cold(cold)

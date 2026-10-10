@@ -10,6 +10,91 @@ from mlua_test_harness import create_harness
 
 
 class TransitionRegression(unittest.TestCase):
+    def test_preparation_exception_releases_input_and_allows_next_navigation(self):
+        self.lua.execute('''
+            local resolve=_UIMotionPresetCatalogLogic.Resolve
+            _UIMotionPresetCatalogLogic.Resolve=function() error('preset unavailable') end
+            local ok=pcall(function() view:Request('OPEN_A','') end)
+            assert(ok,'preparation exception escaped the presentation boundary')
+            settled('A')
+            assert(calls.OPEN_A==1,'failed preparation repeated the route')
+            _UIMotionPresetCatalogLogic.Resolve=resolve
+            view:Request('OPEN_B','');advance(0.3);settled('B')
+        ''')
+
+    def test_gate_probe_exception_returns_home_without_revealing_unknown_gate(self):
+        self.lua.execute('''
+            view:RegisterRoutePort('fadeGate.A',{begin=function() return true end,
+                pending=function() error('gate unavailable') end,
+                maxWaitSeconds=function() return 2 end,readyLog='ready'})
+            view:Request('OPEN_A','')
+            assert(roots.A.CanvasGroupComponent.GroupAlpha==0)
+            local ok=pcall(function() advance(0.1) end)
+            assert(ok,'gate probe left the repeating clock throwing forever')
+            advance(0.3);settled('PRODUCT_HOME')
+            assert(not roots.A.Enable and calls.OPEN_A==1 and calls.OPEN_PRODUCT_HOME==1)
+        ''')
+
+    def test_gate_begin_exception_cannot_reveal_authorization_content(self):
+        self.lua.execute('''
+            view:RegisterRoutePort('fadeGate.OPERATIONS_ADMIN',{
+                begin=function() error('authorization view unavailable') end,
+                pending=function() return false end,timeoutAction='OPEN_PRODUCT_HOME'})
+            local ok=pcall(function() view:Request('OPEN_OPERATIONS_ADMIN','') end)
+            assert(ok,'gate initialization escaped before a recovery clock existed')
+            advance(0.3);settled('PRODUCT_HOME')
+            assert(not roots.OPERATIONS_ADMIN.Enable and calls.OPEN_OPERATIONS_ADMIN==1)
+        ''')
+
+    def test_diagnostic_exception_cannot_hold_recovery_or_completion(self):
+        self.lua.execute('''
+            view:RegisterRoutePort('routeObserved',function() error('diagnostic unavailable') end)
+            _ExpeditionDispatchUILogic.RequestPhase='LOADING:REFRESH'
+            view:Request('OPEN_DUNGEON_EXPEDITION','')
+            local ok=pcall(function() advance(6) end)
+            assert(ok,'diagnostic exception interrupted timeout recovery')
+            settled('DUNGEON_EXPEDITION')
+            assert(calls.OPEN_DUNGEON_EXPEDITION==1)
+        ''')
+
+    def test_immediate_route_exception_restores_flag_and_visible_owner(self):
+        self.lua.execute('''
+            _UILargeScreenLayoutLogic.PrepareCurrentLayout=function() error('layout unavailable') end
+            local ok=pcall(function() view:Request('OPEN_REWARD_SUMMARY','LOOT') end)
+            assert(ok,'immediate presentation failed without releasing its mode')
+            assert(not _UIScreenStateLogic.ImmediatePresentation)
+            settled('REWARD_SUMMARY')
+            assert(calls.OPEN_REWARD_SUMMARY==1)
+        ''')
+
+    def test_incoming_motion_cancel_failure_recovers_prepared_opacity_and_input(self):
+        self.lua.execute('''
+            local dispatch=view.Ports.dispatch
+            view:RegisterRoutePort('dispatch',function(action,payload)
+                dispatch(action,payload)
+                if action=='OPEN_A' then
+                    roots.A.CanvasGroupComponent.GroupAlpha=0
+                    roots.A.CanvasGroupComponent.Interactable=false
+                end
+            end)
+            _UIPresentationMotionLogic.Cancel=function(_,root)
+                if root==roots.A then error('incoming preparation cancellation unavailable') end
+            end
+            view:Request('OPEN_A','');advance(0.3)
+            settled('A')
+            assert(calls.OPEN_A==1 and not roots.HOME.Enable)
+        ''')
+
+    def test_motion_cleanup_exception_cannot_leave_captured_input_locked(self):
+        self.lua.execute('''
+            view:Request('OPEN_A','')
+            _UIMotionLogic.Cancel=function() error('motion cleanup unavailable') end
+            local ok=pcall(function() advance(0.3) end)
+            assert(ok,'cleanup exception stranded transition input')
+            settled('A')
+            assert(not roots.HOME.Enable and calls.OPEN_A==1)
+        ''')
+
     def test_same_owner_refresh_releases_retention_before_final_layout(self):
         self.lua.execute('''
             _UIScreenStateLogic.CurrentScreen='A';roots.A.Enable=true

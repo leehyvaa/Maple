@@ -22,9 +22,34 @@ const PANEL_BORDER_SPAN = 80;
 const PANEL_MAX_MINIFY = 2;
 const BUTTON_SLICED_MAX_HEIGHT = 110;
 
+// Stretched entities keep RectSize as authored (often 0x0 from the builder); their on-screen size
+// is the parent span plus the offsets. Without this a full-bleed modal skin such as the
+// instructor picker PanelFrame (stretch, 0x0 inside a 760x420 window) reads as a 0px chip.
+function renderedSize(builder, entity, sizes) {
+  if (sizes.has(entity.path)) return sizes.get(entity.path);
+  const t = builder.getComponent(entity.path, TRANSFORM);
+  const size = [...entity.size];
+  const parentPath = entity.path.slice(0, entity.path.lastIndexOf("/"));
+  const parent = sizes.entities.get(parentPath);
+  if (t && parent) {
+    const parentSize = renderedSize(builder, parent, sizes);
+    for (const [i, axis] of [[0, "x"], [1, "y"]]) {
+      const span = (t.AnchorsMax?.[axis] ?? 0.5) - (t.AnchorsMin?.[axis] ?? 0.5);
+      if (Math.abs(span) < 1e-6) continue;
+      size[i] = parentSize[i] * span + ((t.OffsetMax?.[axis] ?? 0) - (t.OffsetMin?.[axis] ?? 0));
+    }
+  }
+  sizes.set(entity.path, size);
+  return size;
+}
+
 function migrate(builder) {
   const changed = [];
-  for (const entity of builder.listEntities()) {
+  const entities = builder.listEntities();
+  const sizes = new Map();
+  sizes.entities = new Map(entities.map(e => [e.path, e]));
+  for (const listed of entities) {
+    const entity = { ...listed, size: renderedSize(builder, listed, sizes) };
     const sprite = builder.getComponent(entity.path, SPRITE);
     const panel = sprite?.ImageRUID?.DataId && safePanelFor[sprite.ImageRUID.DataId];
     if (panel) {

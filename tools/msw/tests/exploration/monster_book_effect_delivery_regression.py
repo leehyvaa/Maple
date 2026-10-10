@@ -59,7 +59,8 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             })
 
         self.h.lua.globals()._DataService = self.h.lua.table_from({"GetTable": table})
-        for name in ("MonsterSkillCatalogLogic", "CombatSkillCatalogLogic", "MonsterSkillCombatLogic"):
+        for name in ("MonsterSkillCatalogLogic", "CombatSkillCatalogLogic", "MonsterSkillCombatLogic",
+                     "UniqueSkillEvolutionCatalogLogic"):
             self.h.load_class(name)
         self.h.classes.pop("HeadlessCombatUnitTargetLogic")
         self.h.load_class("HeadlessCombatUnitTargetLogic", only={
@@ -81,10 +82,19 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             _HeadlessCombatEffectLogic.ApplyEffect = function(self, effectContext)
                 local effect = effectContext.effect or {}
                 local parameters = effect.parameters or {}
-                table.insert(delivered, {kind=effect.kind or '', skillId=effect.skillId or '',
-                    coefficientBp=parameters.coefficientBp or -1, damageType=parameters.damageType or '',
-                    hits=parameters.hits or -1})
+                if effect.kind == 'MONSTER_STRIKE' then
+                    table.insert(delivered, {kind=effect.kind, skillId=effect.skillId or '',
+                        coefficientBp=parameters.coefficientBp or -1, damageType=parameters.damageType or '',
+                        hits=parameters.hits or -1})
+                end
                 return apply(self, effectContext)
+            end
+            function initializeBookBattleUnits(units)
+                -- These focused fixtures bypass InitializeBattleState; run its authored unit setup.
+                for _, unit in ipairs(units) do
+                    _MonsterSkillCombatLogic:Initialize(unit)
+                    _PlacementCombatManaLogic:Initialize(unit)
+                end
             end
             function deliver(bookId, monsterId)
                 delivered = {}
@@ -100,13 +110,23 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                 assert(_HeadlessCombatUnitTargetLogic:AppendMonsterUnits(units, {monsters={spec}},
                     'MONSTER', 1000, 500, 10000), bookId)
                 local monster = units[1]
+                initializeBookBattleUnits({monster, party})
                 monster.state = 'WINDUP'
                 monster.stateUntil = 1
                 monster.pendingSkill = monster.skill
                 monster.pendingTargetId = party.id
                 _HeadlessCombatResultLogic:ResetCueBudget()
-                _HeadlessCombatActionLogic:StepUnits({monster}, {monster, party}, {}, {}, 1,
-                    {state=12345, drawIndex=0}, {})
+                local battleUnits, projectiles, cues = {monster, party}, {}, {}
+                local rng, coverage = {state=12345, drawIndex=0}, {}
+                _HeadlessCombatActionLogic:StepUnits({monster}, battleUnits, projectiles, cues, 1,
+                    rng, coverage)
+                -- A projectile delivers its shared strike at impact, not at launch.
+                local landingTick = 1
+                for _, projectile in ipairs(projectiles) do
+                    landingTick = math.max(landingTick, projectile.landingTick)
+                end
+                _HeadlessCombatEffectLogic:LandProjectiles(battleUnits, projectiles, cues, landingTick,
+                    rng, coverage)
                 return delivered[1]
             end
         """)
@@ -155,7 +175,6 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             local legacySkill = _DungeonCombatCatalogLogic:BuildCanonicalMonsterSkill(definition, 12345)
             local function fight(spec)
                 local party = makeUnit('FIRST', 'PARTY', 19, 1, 2000)
-                party.mp, party.maxMp = 100, 100
                 party.positionMilli = 2500
                 local units = {}
                 assert(_HeadlessCombatUnitTargetLogic:AppendMonsterUnits(units, {monsters={spec}},
@@ -165,6 +184,8 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                 local point = _PlacementCombatGridLogic:Cell(monster.cell)
                 monster.gridQ, monster.gridR = point.q, point.r
                 local battleUnits = {party, monster}
+                initializeBookBattleUnits(battleUnits)
+                party.mp, party.maxMp = 100, 100
                 local cues, rng = {}, {state=12345, drawIndex=0}
                 local outcome = _HeadlessCombatLogic:RunBattleTickLoop({units=battleUnits, cues=cues,
                     projectiles={}, coverage={}, rng=rng, encounter={kind='NORMAL'}})
@@ -193,7 +214,9 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
     def test_all_legacy_patterns_versus_book_on_the_same_seed(self):
         self.h.load_class("HeadlessCombatEngagementLogic")
         self.h.load_class("MasterDataValueLogic", only={"OptionalNumber"})
-        self.h.load_class("CombatDefinitionRepositoryLogic", only={
+        # The reused liveness fixture installs a numeric-only global catalog port.
+        # Reconnect the authored repository object after loading its actual methods.
+        self.h.lua.globals()._CombatDefinitionRepositoryLogic = self.h.load_class("CombatDefinitionRepositoryLogic", only={
             "EnsureLoaded", "GetCombatInteger", "GetCombatSkill", "LoadCombatRules",
             "LoadCombatSkills", "LoadCombatEncounters", "LoadCombatEffectNodes",
             "BuildCombatEffectNode"})
@@ -242,7 +265,6 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             end
             local function fight(spec)
                 local party = makeUnit('FIRST', 'PARTY', 19, 1, 2000)
-                party.mp, party.maxMp = 100, 100
                 party.positionMilli = 2500
                 local units = {}
                 local appended = _HeadlessCombatUnitTargetLogic:AppendMonsterUnits(units, {monsters={spec}},
@@ -253,7 +275,10 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
                 local point = _PlacementCombatGridLogic:Cell(monster.cell)
                 monster.gridQ, monster.gridR = point.q, point.r
                 local cues, rng = {}, {state=12345, drawIndex=0}
-                local outcome = _HeadlessCombatLogic:RunBattleTickLoop({units={party, monster}, cues=cues,
+                local battleUnits = {party, monster}
+                initializeBookBattleUnits(battleUnits)
+                party.mp, party.maxMp = 100, 100
+                local outcome = _HeadlessCombatLogic:RunBattleTickLoop({units=battleUnits, cues=cues,
                     projectiles={}, coverage={}, rng=rng, encounter={kind='NORMAL'}})
                 local hits, uses = 0, 0
                 local skillId = (monster.skill and monster.skill.id) or ''

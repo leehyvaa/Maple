@@ -156,7 +156,8 @@ assert(jobs:Read(jobKey).data.backup.id=='backup-existing');untouchedLedger()"""
                 self.lua("""failedFirst()
 if mode=='read_failure' then readErrors[jobKey]=true
 elseif mode=='malformed' then store[jobKey]='{'
-else store[jobKey]=_HttpService:JSONEncode({id='another-id',action='RESET_ACCOUNT'}) end
+else store[jobKey]=_HttpService:JSONEncode({kind='DE_OPERATOR_OPERATION',schemaVersion=1,id='reset-bind-0001',
+ action='RECLAIM_ASSETS',state='READY',targetProfileCode='TARGET1'}) end
 local original=store[jobKey]
 rejected(mode=='read_failure' and 'STORAGE_READ_FAILED' or (mode=='malformed' and 'RECORD_INVALID' or 'PREVIEW_STALE'))
 assert(store[jobKey]==original);untouchedLedger()""")
@@ -184,13 +185,16 @@ rejected(mode=='missing' and 'INBOX_LINK_PENDING' or (mode=='read_failure' and '
 
     def test_other_pending_reset_keeps_admission_contract(self):
         self.lua("""failedFirst()
-store['op:other-reset-1']=_HttpService:JSONEncode({id='other-reset-1',action='RESET_ACCOUNT',state='BACKUP_PENDING'})
-store[jobs:InboxKey('TARGET1')]=_HttpService:JSONEncode({operationIds={'other-reset-1'}})
+store['op:other-reset-1']=_HttpService:JSONEncode({kind='DE_OPERATOR_OPERATION',schemaVersion=1,
+ id='other-reset-1',action='RESET_ACCOUNT',state='BACKUP_PENDING',targetProfileCode='TARGET1'})
+store[jobs:InboxKey('TARGET1')]=_HttpService:JSONEncode({kind='DE_OPERATOR_INBOX',schemaVersion=1,
+ profileCode='TARGET1',operationIds={'other-reset-1'}})
 rejected('RESET_ALREADY_PENDING');untouchedLedger()""")
 
     def test_body_appearing_before_write_is_not_overwritten(self):
         self.lua("""failedFirst()
-local original=_HttpService:JSONEncode({id='another-id',action='RESET_ACCOUNT',state='COMPLETED'})
+local original=_HttpService:JSONEncode({kind='DE_OPERATOR_OPERATION',schemaVersion=1,id='reset-bind-0001',
+ action='RESET_ACCOUNT',state='COMPLETED',targetProfileCode='TARGET1'})
 appearOnCreate=original
 rejected('STORAGE_CONFLICT');assert(store[jobKey]==original);untouchedLedger()""")
 

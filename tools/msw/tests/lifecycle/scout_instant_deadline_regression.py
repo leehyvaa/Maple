@@ -196,6 +196,57 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
     def tearDown(self):
         self.assertEqual([], list(self.lua.globals().security_error_logs.values()))
 
+    def test_scout_id_collision_preserves_owned_character_and_held_job_in_both_claim_paths(self):
+        self.h.load_class('FacilityJobApplicationLogic', {'ClaimLifecycleJob'})
+        self.h.load_class('CharacterMetaDomainLogic', {'PrepareRetirementSnapshot'})
+        for mode in ('natural', 'instant'):
+            with self.subTest(mode=mode):
+                self.lua.globals().claimMode = mode
+                self.lua.execute('''
+                    fixture(claimMode=='natural' and 0 or 1,'RUNNING',3)
+                    owner.PlayerComponent.ProfileCode='collision-fixture'
+                    manager.BuildClientSnapshotJson=function() return '{}' end
+                    local roster=characters:CreateWorkingCopy()
+                    roster.characters={{characterId='SCOUT_JOB_1',levelVersion=2,level=12,promotion=1,
+                        displayName='Owned',loyalty=37,ownedUnknown=41,
+                        career={schemaVersion=1,expeditionCount=17},skillSlots={slot1='owned-skill'},
+                        runLockId='',retired=false}}
+                    roster.appliedOps={schemaVersion=1,['retained-reward']=true}
+                    characters:ReplaceData(roster)
+                    local work=pending:CreateWorkingCopy()
+                    work.lifecycle.jobs.JOB_1.scoutSlotIndex=1
+                    work.lifecycle.jobs.JOB_1.costSnapshot={schemaVersion=1,scout_ticket=1}
+                    work.lifecycle.jobs.JOB_1.ownedUnknown=55
+                    pending:ReplaceData(work)
+                    initial,saved=payloads(),payloads()
+                    local result
+                    if claimMode=='instant' then result=instant('collision-claim')
+                    else result=_FacilityJobApplicationLogic:ClaimLifecycleJob(owner,'JOB_1','collision-claim') end
+                    assert(not result.ok and result.code=='SCOUT_CHARACTER_ID_CONFLICT',
+                        'scout claim overwrote an owned ID: '..tostring(result.code))
+                    assertUnchanged(initial)
+                    assert(saveAttempts==0 and prepareDrainCalls==0 and #inventory:GetData().items==0)
+                    local held=pending:GetData().lifecycle.jobs.JOB_1
+                    assert(held.state=='RUNNING' and held.ownedUnknown==55 and held.costSnapshot.scout_ticket==1)
+                    local owned=characters:GetData().characters[1]
+                    assert(owned.characterId=='SCOUT_JOB_1' and owned.displayName=='Owned'
+                        and owned.level==12 and owned.loyalty==37 and owned.career.expeditionCount==17
+                        and owned.skillSlots.slot1=='owned-skill' and owned.ownedUnknown==41)
+                    assert(characters:GetData().appliedOps['retained-reward']==true)
+                    -- A persisted completed job is still an acknowledgement, with no generation or save.
+                    work=pending:CreateWorkingCopy()
+                    work.lifecycle.jobs.JOB_1.state='CLAIMED'
+                    work.lifecycle.jobs.JOB_1.characterId='SCOUT_JOB_1'
+                    pending:ReplaceData(work)
+                    initial,saved=payloads(),payloads()
+                    local rolls=generated
+                    if claimMode=='instant' then result=instant('completed-collision-claim')
+                    else result=_FacilityJobApplicationLogic:ClaimLifecycleJob(owner,'JOB_1','completed-collision-claim') end
+                    assert(result.ok,result.code)
+                    assertUnchanged(initial)
+                    assert(generated==rolls and saveAttempts==0 and prepareDrainCalls==0)
+                ''')
+
     def test_elapsed_running_claims_without_ticket(self):
         for offset in (-1, 0):
             for tickets in (0, 3):

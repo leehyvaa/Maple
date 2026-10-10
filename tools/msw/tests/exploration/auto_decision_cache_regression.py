@@ -39,6 +39,7 @@ def build_harness():
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
     h.load_class('ExplorationRunQueryLogic',{'BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
+    h.load_class('AutoExplorationTacticsLogic')
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
     h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
     h.load_class('RivalEncounterPolicyLogic',{'GetDefeatRecoveryHpPercent','IsDefeatRecoveryRequired','GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
@@ -108,6 +109,9 @@ def build_harness():
      assert(p.supply>=99 and p.hpPercent==100 and r.environment.collapseTick-r.elapsedTicks>100)
      return {forced=false,reason='NONE'}
     end
+    -- Encounter scoring now reads the non-recursive shelter prelude. This fixture has
+    -- no discovered port and keeps the same healthy/supplied assertions on that port.
+    _AutoExplorationDecisionLogic.GetForcedShelterTarget=_AutoExplorationDecisionLogic.GetForcedSurvivalTarget
     local actualSearch=_AutoExplorationPathfindingLogic.SupportRunDijkstraSearch
     pathSearchCount=0
     _AutoExplorationPathfindingLogic.SupportRunDijkstraSearch=function(self,...)

@@ -1,6 +1,6 @@
 """Exercise the authored operator buttons, visible cells and approval lifetime.
 
-The existing read-contract fixture supplies native UI/storage/transport ports.
+The dedicated UI fixture supplies isolated UI/transport/public endpoint ports.
 These are Lua-host regressions, not Maker rendering or live account mutations.
 """
 import sys
@@ -9,12 +9,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools/msw/tests/storage"))
-import operator_player_read_contract_regression as read_contract  # noqa: E402
+import operator_ui_fixture as read_contract  # noqa: E402
 
 
 class OperatorWorkspaceTests(unittest.TestCase):
     def setUp(self):
-        fixture = read_contract.OperatorPlayerReadContractTests()
+        fixture = read_contract.OperatorUIFixture()
         fixture.setUp()
         self.h = fixture.h
         self.h.load_class("OperatorOperationPresenterLogic")
@@ -36,6 +36,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
                 return controls[path]
             end
             admin.Control = function(_, path) return control(path) end
+            -- Native DateTime formatting is a UI port; source timestamps remain exact in metadata.
+            admin.FormatDate = function(_, utcMs) return tostring(utcMs) end
             _EntityService.GetEntityByPath = function(_, full)
                 if string.sub(full, 1, #WINDOW) == WINDOW then return control(string.sub(full, #WINDOW + 1)) end
                 return control(full)
@@ -57,8 +59,11 @@ class OperatorWorkspaceTests(unittest.TestCase):
             function finish_scan()
                 for attempt = 1, 30 do
                     if ui.ListRequestId ~= "" then deliver_list() end
-                    if (workspace._T.accountScanCursor or "") == "" and (#workspace.Rows > 0 or workspace.Cursor == "") then return end
-                    click_next()
+                    local state=(workspace._T.viewMeta or {}).refreshState
+                    if (workspace._T.accountScanCursor or "") == "" and state~="LOADING" and (#workspace.Rows > 0 or workspace.Cursor == "") then return end
+                    if (workspace._T.viewMeta or {}).hasData and state=="LOADING" then
+                        workspace:RequestAccountsMode("", "AUTO")
+                    else click_next() end
                 end
                 error("scan failed to finish")
             end
@@ -69,6 +74,10 @@ class OperatorWorkspaceTests(unittest.TestCase):
                 ui._T.detailVisit = workspace.VisitId
                 ui._T.detailPage = workspace.PageId
                 ui._T.detailSection = section
+                -- This synthetic DTO is delivered under the current immutable public detail owner.
+                ui._T.detailAbandoned = false
+                ui._T.detailOwner = workspace:ReadOwner("")
+                workspace._T.viewReadKey = workspace:CurrentReadKey()
                 workspace:ApplyDetail({ targetProfileCode = "PROFILE01", section = section,
                     rows = rows, nextCursor = cursor or "", returnedCount = #rows,
                     totalKnownCount = #rows, enumerationComplete = (cursor or "") == "" }, true, "OK")
@@ -342,6 +351,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
         ''')
 
     def test_catalog_response_does_not_refresh_again_or_replace_another_form(self):
+        # OnAuthorizationResult now routes the admin payload through the authored audit projection.
+        self.h.load_class("OperationsAdminUILogic", {"ApplyAdminSnapshot", "AdminAuditWarning"})
         read_contract.bind_handlers(self.h, "OperationsAdminUILogic")
         self.h.lua.execute(r'''
             install(1, "normal")
@@ -482,6 +493,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(previewRequest.caseId == "" and previewRequest.assets[1].id == "gold" and previewRequest.assets[1].quantity == "5",
                 "legacy reclaim preview compatibility changed")
             _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "case-12345")
+            -- The native input value-change event calls this handler; the text port does not dispatch events.
+            workspace:InvalidateAssetReview()
             workspace:ReviewDraft()
             assert(previewRequest.caseId == "case-12345", "reclaim preview dropped the operator case id")
         ''')
@@ -615,8 +628,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             deliver_list()
             assert(table.concat(visible_codes(), ",") == before)
             assert(not controls['PageHost/GridPage/Empty'].Enable)
-            assert(controls['PageHost/GridPage/NextPage'].Enable)
-            workspace:NextPage()
+            assert(workspace.SnapshotId ~= "scan-new", "refresh progress changed the immutable displayed snapshot")
+            workspace:RequestAccountsMode("", "AUTO")
             assert(ui.ListRequestId ~= "")
             lastEnvelope = {ok=true, code="OK", clientActionId=ui.ListRequestId,
                 payloadJson=_HttpService:JSONEncode({provisional=false,querySnapshotId="scan-new",nextCursor="",rows={}})}

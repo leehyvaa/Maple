@@ -332,7 +332,8 @@ class AutoLeagueAckRecoveryRegression(unittest.TestCase):
             _LeagueRewardChestDomainLogic = {Roll=function()
                 chestCalls = chestCalls + 1
                 if chestFails then return nil end
-                return {slots={{slot=1,itemId="gold",amount=5}},pickedSlot=0}
+                return {schemaVersion=1,grantOperationId="league-chest:fixture",
+                    slots={{slot=1,itemId="gold",amount=5}},pickedSlot=0}
             end}
             _LeagueSeasonDomainLogic = {ApplyRegularRound=function(_, season, score)
                 season.currentRound = season.currentRound + 1

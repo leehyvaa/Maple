@@ -45,6 +45,8 @@ script LeagueSettlementFlowLogic extends Logic
 		end
 
 		self:ClearAckTracking()
+		self._T.returnRemaining = nil
+		self._T.ackCompletion = nil
 		self.ActiveFlow = {
 			settlement = settlement,
 			league = leagueData,
@@ -115,6 +117,8 @@ script LeagueSettlementFlowLogic extends Logic
 		self.AckTimerId = 0
 		self.PendingAckActionId = ""
 		self.AckTimedOut = false
+		self._T.ackRemaining = 0
+		self._T.ackRetries = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -130,8 +134,13 @@ script LeagueSettlementFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnAckTimeout(string actionId)
-		-- Keeps the request correlation alive for a late success, while allowing an explicit retry.
+		-- Replays the same ACK at most twice; exhausted or rejected requests retain an explicit retry path.
 		if self.ActiveFlow == nil or self.PendingAckActionId ~= actionId then return end
+		if (self._T.ackRetries or 0) < 2 then
+			self._T.ackRetries = (self._T.ackRetries or 0) + 1
+			self:SendSettlementAck()
+			return
+		end
 		self.AckTimerId = 0
 		self.AckTimedOut = true
 		self:RestoreAckInput()
@@ -147,43 +156,66 @@ script LeagueSettlementFlowLogic extends Logic
 		self.StagePorts = nil
 		self.RewardPresenters = nil
 		self.PresentingReward = false
+		self._T.returnRemaining = nil
+		self._T.ackCompletion = nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestSettlementAck(string returnStage)
-		-- Sends the settlement ACK RPC with clientActionId tracking and timeout recovery.
-		if self.ActiveFlow == nil or (self.PendingAckActionId ~= "" and not self.AckTimedOut) then
-			return
-		end
-
+		-- Captures one settlement ACK; an unknown outcome keeps the same request correlation on explicit retry.
+		if self.ActiveFlow == nil or (self.PendingAckActionId ~= "" and not self.AckTimedOut) then return end
 		self.AckReturnStage = returnStage
 		local player = _UserService.LocalPlayer
-		if not isvalid(player) then
+		if not isvalid(player) or player:GetComponent("script.GameRequestBridgeComponent") == nil then
 			self:RestoreAckInput()
 			return
 		end
+		if self.PendingAckActionId == "" then self.PendingAckActionId = "league-ack-" .. _UtilLogic:NewGuid() end
+		self.AckTimedOut = false
+		self._T.ackRetries = 0
+		self:SendSettlementAck()
+	end
 
+	@ExecSpace("ClientOnly")
+	method void SendSettlementAck()
+		-- Uses a frame deadline so timer registration failure cannot strand a committed settlement.
+		if self.ActiveFlow == nil or self.PendingAckActionId == "" then return end
+		self._T.ackRemaining = 5
+		local player = _UserService.LocalPlayer
 		---@type GameRequestBridgeComponent
-		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
-		if bridge == nil then
-			self:RestoreAckInput()
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge ~= nil then
+			_GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement(
+				bridge, self.ActiveFlow.settlementId, self.PendingAckActionId)
+		end
+		log("DE-LEAGUE SETTLEMENT_ACK_SENT id=" .. tostring(self.ActiveFlow.settlementId)
+			.. " retry=" .. tostring(self._T.ackRetries))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Bounds missing replies and a completed callback that never hands ownership to the next screen.
+		local step = math.max(0, delta)
+		if self.PendingAckActionId ~= "" and not self.AckTimedOut then
+			self._T.ackRemaining = math.max(0, (self._T.ackRemaining or 5) - step)
+			if self._T.ackRemaining <= 0 then self:OnAckTimeout(self.PendingAckActionId) end
+		end
+		if self._T.returnRemaining == nil then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen ~= "LEAGUE_MATCH_SETTLEMENT" and screen ~= "LEAGUE_STANDINGS_TRANSITION" then
+			self._T.returnRemaining = nil
 			return
 		end
-
-		self:ClearAckTracking()
-		self.PendingAckActionId = "league-ack-" .. _UtilLogic:NewGuid()
-		local currentActionId = self.PendingAckActionId
-		self.AckTimerId = _TimerService:SetTimerOnce(function()
-			self:OnAckTimeout(currentActionId)
-		end, 5.0)
-
-		_GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement(
-			bridge,
-			self.ActiveFlow.settlementId,
-			self.PendingAckActionId
-		)
-		log("DE-LEAGUE SETTLEMENT_ACK_SENT id=" .. tostring(self.ActiveFlow.settlementId)
-			.. " actionId=" .. tostring(self.PendingAckActionId))
+		if self.ActiveFlow ~= nil or self.PresentingReward then
+			self._T.returnRemaining = nil
+			return
+		end
+		self._T.returnRemaining = math.max(0, self._T.returnRemaining - step)
+		if self._T.returnRemaining <= 0 then
+			self._T.returnRemaining = nil
+			log_warning("DE-LEAGUE SETTLEMENT_RETURN_RECOVERED")
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -236,7 +268,9 @@ script LeagueSettlementFlowLogic extends Logic
 		if presenter == nil then
 			return false
 		end
-		return presenter(rewards, onClosed) == true
+		local presented, accepted = pcall(function() return presenter(rewards, onClosed) end)
+		if not presented then log_warning("DE-LEAGUE REWARD_PRESENTER_FAILED stage=" .. stage) end
+		return presented and accepted == true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -246,6 +280,7 @@ script LeagueSettlementFlowLogic extends Logic
 			log_warning("DE-LEAGUE REWARD_PRESENTATION_CANCELLED")
 		end
 		self.PresentingReward = false
+		self._T.ackCompletion = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -263,16 +298,23 @@ script LeagueSettlementFlowLogic extends Logic
 			end
 		end
 
+		local continued = true
 		if onFinished ~= nil then
-			onFinished()
+			continued = pcall(function() onFinished() end)
+			if not continued then log_warning("DE-LEAGUE SETTLEMENT_CONTINUATION_FAILED") end
 		end
-		if returnAction ~= "" then
+		if not continued then
+			self._T.returnRemaining = nil
+			_UIScreenStateLogic:Navigate(returnAction ~= "" and returnAction or "OPEN_PRODUCT_HOME", "")
+		elseif returnAction ~= "" then
 			log("DE-LEAGUE SETTLEMENT_RETURN action=" .. returnAction
 				.. " id=" .. tostring(finishedSettlementId))
 			_UIScreenStateLogic:Navigate(returnAction, "")
 		elseif onFinished == nil then
 			log("DE-LEAGUE SETTLEMENT_DEFAULT_RETURN id=" .. tostring(finishedSettlementId))
 			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+		else
+			self._T.returnRemaining = 10
 		end
 	end
 
@@ -310,19 +352,27 @@ script LeagueSettlementFlowLogic extends Logic
 
 		-- Paid season rewards get the stage's obtained popup and a freshly opened playoff gets its table; the flow
 		-- finishes only after the stage confirms. A stage that shows neither leaves rewards to the toast.
-		local rewards = self:DecodeSeasonRewards(envelope.payloadJson or "")
-		self.PresentingReward = true
-		local presented = self:PresentSeasonRewards(ackStage, rewards, function()
+		local decoded, rewards = pcall(function() return self:DecodeSeasonRewards(envelope.payloadJson or "") end)
+		if not decoded or type(rewards) ~= "table" then rewards = {} end
+		local completed = false
+		local completion = {}
+		self._T.ackCompletion = completion
+		local function complete()
+			if completed or self._T.ackCompletion ~= completion then return end
+			completed = true
+			self._T.ackCompletion = nil
 			self:FinishAcknowledgedFlow(finishedSettlementId, onFinished, returnAction)
-		end)
-		if presented then
+		end
+		self.PresentingReward = true
+		local presented = self:PresentSeasonRewards(ackStage, rewards, complete)
+		if presented or completed then
 			return
 		end
 		self.PresentingReward = false
 		if #rewards > 0 then
-			self:ShowSeasonRewardToast(rewards)
+			pcall(function() self:ShowSeasonRewardToast(rewards) end)
 		end
-		self:FinishAcknowledgedFlow(finishedSettlementId, onFinished, returnAction)
+		complete()
 	end
 
 	@ExecSpace("ClientOnly")

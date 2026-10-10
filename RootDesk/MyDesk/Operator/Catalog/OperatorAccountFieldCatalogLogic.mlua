@@ -62,9 +62,10 @@ script OperatorAccountFieldCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SanitizeText(string value, integer limit)
-		local cleaned = (string.gsub(tostring(value or ""), "[%c<>]", " "))
-		cleaned = (string.gsub(cleaned, "^%s+", ""))
-		cleaned = (string.gsub(cleaned, "%s+$", ""))
+		local ignoredReturnValue = nil
+		local cleaned, _ = string.gsub(tostring(value or ""), "[%c<>]", " ")
+		cleaned, ignoredReturnValue = string.gsub(cleaned, "^%s+", "")
+		cleaned, ignoredReturnValue = string.gsub(cleaned, "%s+$", "")
 		if limit == nil or limit < 1 then limit = self:GetPolicy().OPS_REASON_MAX end
 		return string.sub(cleaned, 1, limit)
 	end
@@ -175,6 +176,13 @@ script OperatorAccountFieldCatalogLogic extends Logic
 		if next(items) ~= nil then attachment.items = items end
 		if #equipment > 0 then attachment.equipment = equipment end
 		return {ok=true,code="OK",attachment=attachment}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResetReadDomains()
+		-- Reset previews may inspect these persisted domains; ordinary account reads stay narrower.
+		return { "PlayerCore", "Resources", "Characters", "Squads", "Inventory", "ActiveRun", "PendingJobs",
+			"RunHistory", "QuestProgress", "AchievementProgress", "GameplayFactOutbox", "GeneralMail", "League" }
 	end
 
 	@ExecSpace("ServerOnly")

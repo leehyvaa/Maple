@@ -550,10 +550,19 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void QueryPurchaseRecovery()
+		-- Reconcile with bounded reads, then expose only an explicit original-order recheck.
 		self.PurchaseInFlight = false
 		self.PendingPurchaseId = ""
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
+		local order = self._T.shopOrder
+		if order ~= nil and not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(order) then
+			order.retryReady = true
+			self.StatusText.Text = self:ErrorMessage("REQUEST_TIMEOUT")
+			if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = true end
+			self:Render()
+			return
+		end
 		local id = "shop-recovery-" .. _UtilLogic:NewGuid()
 		self.PendingGetShopId = id
 		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, id)
@@ -744,6 +753,15 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 		method string ProductIconRuid(table product)
+			-- Shop package art is quantity-specific; the granted crystal keeps its inventory icon.
+			if product.category == "CHARGE" then
+				local tiers = { [2] = "PAIR", [8] = "BUNDLE", [35] = "PILE", [82] = "POUCH", [125] = "CHEST", [250] = "GRAND_CHEST" }
+				local tier = tiers[math.floor(tonumber(product.quantity) or 0)]
+				if tier ~= nil then
+					local ruid = _PresentationAssetCatalogLogic:GetRuid("UI.SHOP.CRYSTAL_PACKAGE." .. tier)
+					if ruid ~= "" then return ruid end
+				end
+			end
 			if product.productId == "CASH_MONTHLY_PASS" then
 				return _PresentationAssetCatalogLogic:GetRuid("UI.SHOP.MONTHLY_SUPPORT_CONTRACT")
 			elseif product.productId == "CASH_ROSTER_SLOT" then
@@ -981,7 +999,7 @@ script ShopUILogic extends Logic
 		if order ~= nil then
 			local bridge = self:GetBridge()
 			if order.retryReady ~= true or bridge == nil then return end
-			order.retryReady = false; order.elapsed = 0
+			order.retryReady = false; order.elapsed = 0; order.automaticRecoveryReads = 0
 			self.PurchaseInFlight = true
 			self.PendingPurchaseId = order.requestId
 			self.PendingGetShopId = ""

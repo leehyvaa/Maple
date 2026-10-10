@@ -13,6 +13,8 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'RejectSkillChoice', 'IsOfferedCandidate', 'FragmentBucketForSkill'})
         self.h.load_class('SkillProjectionDomainLogic', {'GetFragmentYield', 'ConvertLegacyFragments', 'LegacyFragmentStoneRate'})
         self.h.load_class('PlayerInventoryComponent', {'ExchangeSkillFragments', 'AddStackableOnce'})
+        self.h.load_class('InventoryOperationCatalogLogic', {'CanonicalEngravingScrollId', 'IsRetiredUnusedMaterial',
+                                                         'IsDungeonOnlyItem', 'IsDungeonOnlyFlower'})
         with (ROOT/'RootDesk/MyDesk/Data/Catalogs/SkillGradeEconomyData.csv').open(encoding='utf-8-sig',newline='') as f:
             rules={r['grade']:{'fragmentId':r['fragmentId'],'dismantleYield':int(r['dismantleYield']),
                                'exchangeCost':int(r['exchangeCost'])} for r in csv.DictReader(f)}
@@ -47,9 +49,20 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.lua.execute('''
             local c=fixture("EPIC")
             assert(not _GrowthChoiceLogic:RejectSkillChoice(c,"offer","LEGENDARY").ok)
-            c.skillSlots.slot2=""
-            assert(_GrowthChoiceLogic:RejectSkillChoice(c,"offer","EPIC").code=="SKILL_SLOT_AVAILABLE")
             assert(c.pendingLevelUps.count==1 and c.pendingLevelUps.offersById.offer.state=="SKILL_CHOICE")
+            -- 1a187fe5 (Docs/GDD_Appendices/12 #7, 02_DB_Table_Spec): declining while a slot is empty
+            -- completes only this offer and grants no mastery stones (it was refused before).
+            c.skillSlots.slot2=""
+            local r=_GrowthChoiceLogic:RejectSkillChoice(c,"offer","EPIC")
+            assert(r.ok and not r.duplicate and r.code=="OK")
+            assert(r.fragmentId=="" and r.fragmentAmount==0 and r.masteryStoneAmount==0)
+            local offer=c.pendingLevelUps.offersById.offer
+            assert(offer.state=="RESOLVED" and c.pendingLevelUps.count==0)
+            assert(offer.result.declinedSkillId=="EPIC" and offer.result.masteryStoneAmount==0)
+            assert(offer.result.fragmentedSkillId=="" and offer.result.selectedSkillId=="")
+            assert(c.skillSlots.slot1=="owned1" and c.skillSlots.slot2=="")
+            local again=_GrowthChoiceLogic:RejectSkillChoice(c,"offer","EPIC")
+            assert(again.ok and again.duplicate and again.fragmentAmount==nil and c.pendingLevelUps.count==0)
         ''')
 
     def test_existing_balances_archive_and_convert_once(self):
@@ -72,8 +85,8 @@ class MasteryRewardRegression(unittest.TestCase):
         self.h.load_class('PlayerInventorySupportLogic', {'CanonicalEngravingScrollId', 'SupportAddStackablesOnce', 'IsRetiredUnusedMaterial'})
         self.h.lua.execute('''
             _ResourceLedgerCatalogLogic={AcceptsIntoStore=function() return true end,IsDynamicStackable=function() return false end}
-            _InventoryOperationCatalogLogic={ContainsStackable=function() return true end}
-            local d={stackables={},appliedOps={},dataVersion=1}
+            _InventoryOperationCatalogLogic.ContainsStackable=function() return true end
+            local d={schemaVersion=1,stackables={},appliedOps={},dataVersion=1}
             local inv=_PlayerInventoryComponent
             inv.CreateWorkingCopy=function() return d end
             inv.RestorePayload=function() end

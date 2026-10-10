@@ -14,7 +14,7 @@ class CombatOutcomeRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('ManualCombatOutcomePresenterLogic', None)
         self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'BuildPresenterContext'})
-        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects', 'ClearImpactEffects'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
         self.h.load_class('BossVictoryOverlayLogic', {'HasStaged', 'StageVictory'})
@@ -120,6 +120,20 @@ class CombatOutcomeRegression(unittest.TestCase):
 
     def test_skip_omits_sound_and_wait(self):
         self.run_lua("p:BeginOutro({winner='MONSTER',suppressAudio=true}); assert(finished==1 and sounds==0)")
+
+    def test_invasion_withdrawal_has_neutral_copy_no_defeat_audio_and_completes_once(self):
+        self.run_lua('''
+            p.Units.boss={boss=true}
+            p:BeginOutro({winner='CANCELLED',reason='INVASION'})
+            assert(p.OutcomePanel:GetChildByName('Title').TextGUIRendererComponent.Text
+                ==_PresentationCopyCatalogLogic:Text('ui.combat.placement.ended'))
+            assert(p.OutcomePanel:GetChildByName('Detail').TextGUIRendererComponent.Text
+                ==_PresentationCopyCatalogLogic:Text('ui.manual.invasion.boss_withdrawn'))
+            assert(p.OutroArmed and finished==0 and sounds==0)
+            p:OnUpdate(1.2)
+            assert(finished==1 and sounds==0)
+            p:FinishOutro();assert(finished==1)
+        ''')
 
     def test_late_cues_are_consumed_after_outro_and_skip_finishes_once(self):
         self.run_lua('''

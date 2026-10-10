@@ -24,6 +24,10 @@ script CombatReplayDirectorLogic extends Logic
 	property boolean IsPaused = false
 
 	property boolean WaitingForChunk = false
+	property number LiveIdleSeconds = 0
+	property number LiveIdleRecoverySeconds = 3
+	property integer LiveServerTick = 0
+	property boolean LiveRecoveryNotified = false
 
 	@ExecSpace("ClientOnly")
 	method void StartReplay(string payloadJson)
@@ -52,10 +56,12 @@ script CombatReplayDirectorLogic extends Logic
 			or stepSeconds <= 0
 			or normalSpeed <= 0 then
 			log_error("DE-PRESENTATION REPLAY_INVALID")
+			self:PublishLiveRecoveryRequired(replay, true)
 			return
 		end
 		
 		self.ReplayData = replay
+		self.LiveServerTick = math.max(0, replay.currentTick or 0)
 		self.ReplayStepSeconds = stepSeconds
 		self.CueIndex = 1
 		-- A late boss entrance begins at the captured shared tick, never at the fight's old origin.
@@ -125,9 +131,31 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Pause and speed changes cannot bypass startup; important text keeps a readable floor.
+		local replay = self.ReplayData
+		local stalled = replay ~= nil and replay.streamMode == "LIVE" and replay.terminal ~= true
+			and not self.IsPaused and (self.WaitingForChunk or (not self.StartupReady and not self.IntroActive))
+		if stalled then
+			self.LiveIdleSeconds += math.max(0, delta or 0)
+			if not self.LiveRecoveryNotified and self.LiveIdleSeconds >= math.max(1, self.LiveIdleRecoverySeconds) then
+				self:PublishLiveRecoveryRequired(replay, false)
+			end
+		else self.LiveIdleSeconds = 0 end
 		if not self.IntroActive or self.IsPaused or self.ReplayData == nil then return end
 		self.IntroRemaining -= delta * math.min(self.IntroMaxRate, math.max(0.01, self.Speed))
 		if self.IntroRemaining <= 0 then self:BeginReplayAfterIntro() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishLiveRecoveryRequired(table replay, boolean includeReplay)
+		-- An identifiable live fight always has the same recovery exit; no synthetic END is emitted.
+		if self.LiveRecoveryNotified or type(replay) ~= "table" or replay.streamMode ~= "LIVE"
+			or (replay.runId or "") == "" or (replay.bossInstanceId or "") == "" then return end
+		self.LiveRecoveryNotified = true
+		local payload = { runId = replay.runId, bossInstanceId = replay.bossInstanceId, combatId = replay.combatId }
+		if includeReplay then payload.replay = replay end
+		log_warning("DE-PRESENTATION LIVE_RECOVERY idleSeconds=" .. tostring(self.LiveIdleSeconds)
+			.. " startupReady=" .. tostring(self.StartupReady) .. " boss=" .. tostring(replay.bossInstanceId))
+		_UIPresentationEventBusLogic:Replay("RECOVERY_REQUIRED", _HttpService:JSONEncode(payload))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -169,20 +197,24 @@ script CombatReplayDirectorLogic extends Logic
 		self.TimerId = _TimerService:SetTimerRepeat(self.OnReplayTick, self.ReplayStepSeconds / self.Speed, 0)
 		if self.TimerId == 0 then
 			log_error("DE-PRESENTATION REPLAY_TIMER_FAILED")
+			self:PublishLiveRecoveryRequired(self.ReplayData, false)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnReplayTick()
-		-- Publishes every cue whose authoritative tick is now due.
+		-- Claims due cues before presentation yields; only this replay may advance or stop afterward.
 		if self.ReplayData == nil then
 			return
 		end
+		local generation = self.ReplayGeneration
 		self.CursorTick += 1
 		local cues = self.ReplayData.cues
 		while self.CueIndex <= #cues and cues[self.CueIndex].tick <= self.CursorTick do
-			self:PublishCue(cues[self.CueIndex])
+			local cue = cues[self.CueIndex]
 			self.CueIndex += 1
+			self:PublishCue(cue)
+			if generation ~= self.ReplayGeneration then return end
 		end
 		if self.CueIndex > #cues then
 			if self.ReplayData.streamMode == "LIVE" and self.ReplayData.terminal ~= true then
@@ -208,6 +240,20 @@ script CombatReplayDirectorLogic extends Logic
 			log_warning("DE-PRESENTATION COMBAT_ID_MISMATCH incoming=" .. tostring(payload.combatId) .. " current=" .. tostring(self.ReplayData.combatId))
 			return false
 		end
+		if payload.bossInstanceId ~= nil and self.ReplayData.bossInstanceId ~= nil
+			and payload.bossInstanceId ~= self.ReplayData.bossInstanceId then return false end
+		if payload.progressOnly == true then
+			-- Quiet authoritative progress is not a cue and cannot advance playback or finish a battle.
+			if self.ReplayData.streamMode ~= "LIVE" or payload.combatId ~= self.ReplayData.combatId
+				or payload.bossInstanceId ~= self.ReplayData.bossInstanceId then return false end
+			local tick = tonumber(payload.currentTick) or 0
+			if tick > self.LiveServerTick then
+				self.LiveServerTick = tick
+				-- Asset readiness is local: a progressing server cannot hide a stuck client startup.
+				if self.StartupReady then self.LiveIdleSeconds = 0 end
+			end
+			return true
+		end
 		local seen = {}
 		local maxSeq = 0
 		for _, cue in ipairs(self.ReplayData.cues) do
@@ -232,6 +278,7 @@ script CombatReplayDirectorLogic extends Logic
 			end
 		end
 		if payload.terminal == true then self.ReplayData.terminal = true end
+		self.LiveIdleSeconds = 0
 		self.WaitingForChunk = false
 		log("DE-PRESENTATION CHUNK_APPEND cues=" .. tostring(#self.ReplayData.cues))
 		if self.CombatStarted == true then self:ScheduleTick() end
@@ -281,11 +328,15 @@ script CombatReplayDirectorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Skip()
-		-- Publishes only terminal cues so HP, death, and settlement state remain correct.
+		-- Takes the cursor from the clock and applies terminal cues only while this replay still owns it.
 		_GameAudioPresentationLogic:StopCombatSounds()
 		if self.ReplayData == nil then
 			return
 		end
+		self.ReplayGeneration += 1
+		local generation = self.ReplayGeneration
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
 		local cues = self.ReplayData.cues
 		local damageCueCount = 0
 		_CombatInspectionPresenterLogic:ClearBursts()
@@ -293,6 +344,7 @@ script CombatReplayDirectorLogic extends Logic
 		if self.IntroActive then
 			self.IntroActive = false
 			_UIPresentationEventBusLogic:Replay("INTRO_END", "{}")
+			if generation ~= self.ReplayGeneration then return end
 		end
 		local deathCueCount = 0
 		local endCueCount = 0
@@ -318,7 +370,9 @@ script CombatReplayDirectorLogic extends Logic
 					skippedCue[key] = value
 				end
 				skippedCue.suppressAudio = true
+				self.CueIndex = index + 1
 				self:PublishCue(skippedCue)
+				if generation ~= self.ReplayGeneration then return end
 			end
 		end
 		log(
@@ -335,6 +389,10 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StopReplay()
 		-- Clears replay timing and transient cursor state.
+		self.LiveIdleSeconds = 0
+		self.LiveServerTick = 0
+		self.LiveRecoveryNotified = false
+		self.WaitingForChunk = false
 		if self.IntroActive then _UIPresentationEventBusLogic:Replay("INTRO_END", "{}") end
 		self.IntroActive, self.StartupReady = false, false
 		self.CombatStarted = false

@@ -639,6 +639,140 @@ class EquipmentOptionContract(unittest.TestCase):
         self.assertNotEqual(values[4], owned["templateId"])
         self.assertTrue(values[5])
 
+    def test_inventory_compatibility_preflight_preserves_future_markers_and_receipts(self):
+        self.h.load_class("PlayerInventorySupportLogic", {"BuildMigrateToCurrent", "EnsureItemEngravingSockets"})
+        self.h.load_class("PlayerInventoryComponent", {
+            "Hydrate", "GetData", "CreateWorkingCopy", "RestorePayload", "MigrateToCurrent", "ValidatePayload"})
+        self.h.load_class("PersistenceDomainRegistryLogic", {"HydrateLogical", "CollectPayloadsResult", "MatchesSchemaVersion"})
+        root = Path(__file__).resolve().parents[4]
+        with (root / "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            descriptor = next(row for row in csv.DictReader(stream) if row["domainKey"] == "Inventory")
+        self.h.lua.globals().inventoryDescriptor = self.h.lua.table_from({
+            "key": descriptor["domainKey"], "componentType": descriptor["componentType"],
+            "schemaVersion": int(descriptor["schemaVersion"]), "validate": descriptor["validate"] == "true"})
+        self.h.lua.globals().sameLogicalInventoryJson = lambda left, right: json.loads(left) == json.loads(right)
+        self.h.lua.execute('''
+            -- Native JSON/cache and unrelated catalog/conversion work are explicit ports.
+            -- The authored compatibility, migration control flow and binding repair run unchanged.
+            _InventoryDefaultDataDomainLogic = {
+                BuildDefaultStackables=function() return {schemaVersion=1} end,
+                BuildDefaultData=function() return {capacity=200,items={schemaVersion=1},
+                    equippedByCharacter={schemaVersion=1}} end,
+                EnsureStarterEquipment=function() end
+            }
+            _SkillProjectionDomainLogic = {NormalizeSkillStoneStackables=function() return false end,
+                ConvertLegacyFragments=function() return false end}
+            _PlayerInventorySupportLogic.ConsolidateEngravingScrolls=function() return {ok=true,changed=false} end
+            _PlayerInventorySupportLogic.ArchiveRetiredUnusedMaterials=function() return false end
+            _ResourceLedgerDomainLogic = {ReportMisfiledBalances=function() end}
+            local inventory = _PlayerInventoryComponent
+            local registry = _PersistenceDomainRegistryLogic
+            registry.EnsureLoaded=function() return true end
+            registry.CachedDescriptors={inventoryDescriptor}
+            registry.CachedDescriptorsByKey={Inventory=inventoryDescriptor}
+            registry.CachedStorageKeys={'Inventory'}
+            local owner={GetComponent=function(_,name)
+                assert(name==inventoryDescriptor.componentType)
+                return inventory
+            end}
+            local encodes=0
+            _PersistencePayloadCodecLogic={EncodePayload=function(_,raw)
+                encodes=encodes+1
+                return {ok=true,storedJson=raw}
+            end}
+            local function fixture()
+                return {schemaVersion=2,dataVersion=7,growthDataVersion=3,capacity=200,
+                    items={schemaVersion=1,owned={kind='EQUIPMENT',slot='WEAPON',boundCharacterId='',
+                        optimizedCharacterId='hero',optimizationActionId='retained-item-receipt',
+                        bonuses={str=99},engravingSockets={{occupied=true,optionType='STAT_STR',tier='T7',value=42}}}},
+                    equippedByCharacter={schemaVersion=1},stackables={schemaVersion=1,mastery_stone=17},
+                    appliedOps={schemaVersion=1,['old-grant']=true},unknownOwnedField={held=23},
+                    itemUseBindings={schemaVersion=1,['old-use']={itemId='mastery_stone',fingerprint='held-binding'}},
+                    legacyEngravingScrolls={schemaVersion=1,engraving_scroll_low_str=4},
+                    retiredUnusedMaterials={schemaVersion=1,MAT_SLIME_GEL=8},
+                    pendingEngravingChoice={schemaVersion=1,token='held-choice',itemInstanceId='owned',socketIndex=1,
+                        prepareOperationId='old-grant',costSnapshot={engraving_scroll_chaos_free=1},
+                        previousSocket={optionType='STAT_STR',tier='T7',value=42,occupied=true},
+                        candidateSocket={optionType='STAT_STR',tier='T5',value=19,occupied=true}}}
+            end
+            local function rejected(data,code)
+                local raw=_HttpService:JSONEncode(data)
+                inventory:RestorePayload(raw)
+                assert(not inventory:ValidatePayload(), 'unsupported data passed save validation')
+                local encodedBefore=encodes
+                local collected=registry:CollectPayloadsResult(owner,{'Inventory'})
+                assert(not collected.ok and collected.code=='PERSIST_PAYLOAD_INVALID')
+                assert(encodes==encodedBefore, 'invalid inventory reached save encoding')
+                assert(not registry:HydrateLogical(owner,{Inventory=raw}), 'invalid inventory opened hydrate gate')
+                local result=inventory:MigrateToCurrent()
+                assert(not result.ok and result.code==code, tostring(result.code))
+                assert(result.payloadJson==nil and inventory.PayloadJson==raw, 'failed migration published data')
+                local direct=_PlayerInventorySupportLogic:BuildMigrateToCurrent(data)
+                assert(not direct.ok and direct.code==code)
+                assert(_HttpService:JSONEncode(data)==raw, 'failed preflight mutated detached data')
+            end
+            for _,version in ipairs({4,99,'3',false,-1,0.5}) do
+                local data=fixture();data.growthDataVersion=version
+                rejected(data,'INVENTORY_GROWTH_SCHEMA_UNSUPPORTED')
+            end
+            for _,key in ipairs({'items','equippedByCharacter','stackables','appliedOps','pendingEngravingChoice',
+                    'itemUseBindings','legacyEngravingScrolls','retiredUnusedMaterials'}) do
+                local data=fixture();data[key].schemaVersion=2
+                rejected(data,'INVENTORY_NESTED_SCHEMA_UNSUPPORTED')
+                data=fixture();data[key]='preserve-malformed'
+                rejected(data,'INVENTORY_STATE_INVALID')
+            end
+            for _,version in ipairs({0,-1,1.5,'2',false}) do
+                local data=fixture();data.schemaVersion=version
+                rejected(data,'INVENTORY_SCHEMA_UNSUPPORTED')
+            end
+            local future=fixture();future.schemaVersion=3
+            rejected(future,'INVENTORY_SCHEMA_FUTURE')
+            for _,rootVersion in ipairs({1,2}) do
+                local data=fixture();data.schemaVersion=rootVersion;data.appliedOps=nil
+                inventory:RestorePayload(_HttpService:JSONEncode(data))
+                local migrated=inventory:MigrateToCurrent()
+                assert(migrated.ok and migrated.changed, 'missing operation ledger was not supplemented')
+                local restored=inventory:GetData()
+                assert(type(restored.appliedOps)=='table' and restored.appliedOps.schemaVersion==1)
+                assert(restored.itemUseBindings['old-use'].fingerprint=='held-binding')
+                assert(restored.pendingEngravingChoice.token=='held-choice' and restored.stackables.mastery_stone==17)
+                assert(restored.dataVersion==8)
+                local second=inventory:MigrateToCurrent()
+                assert(second.ok and not second.changed, 'ledger supplementation repeated')
+            end
+            -- Supported released roots and growth markers supplement once, preserving owned state.
+            for _,rootVersion in ipairs({1,2}) do
+                for _,growth in ipairs({'ABSENT',0,1,2,3}) do
+                    local data=fixture();data.schemaVersion=rootVersion
+                    if growth=='ABSENT' then data.growthDataVersion=nil else data.growthDataVersion=growth end
+                    inventory:RestorePayload(_HttpService:JSONEncode(data))
+                    local result=inventory:MigrateToCurrent()
+                    assert(result.ok, result.code)
+                    local saved=inventory.PayloadJson
+                    inventory:RestorePayload(saved)
+                    assert(inventory:ValidatePayload())
+                    local loaded=inventory:GetData()
+                    assert(loaded.items.owned.bonuses.str==99 and loaded.items.owned.engravingSockets[1].value==42)
+                    assert(loaded.items.owned.optimizationActionId=='retained-item-receipt')
+                    assert(loaded.items.owned.optimizedCharacterId=='hero')
+                    assert(loaded.stackables.mastery_stone==17 and loaded.appliedOps['old-grant']==true)
+                    assert(loaded.unknownOwnedField.held==23 and loaded.growthDataVersion==3)
+                    assert(loaded.pendingEngravingChoice.token=='held-choice')
+                    assert(loaded.pendingEngravingChoice.candidateSocket.value==19)
+                    assert(loaded.pendingEngravingChoice.costSnapshot.engraving_scroll_chaos_free==1)
+                    assert(loaded.itemUseBindings['old-use'].fingerprint=='held-binding')
+                    assert(loaded.legacyEngravingScrolls.engraving_scroll_low_str==4)
+                    assert(loaded.retiredUnusedMaterials.MAT_SLIME_GEL==8)
+                    local repeatMigration=inventory:MigrateToCurrent()
+                    assert(repeatMigration.ok and not repeatMigration.changed)
+                    -- Successful JSON reloads may reorder object keys; every saved value must remain equal.
+                    assert(sameLogicalInventoryJson(inventory.PayloadJson,saved))
+                end
+            end
+        ''')
+
     def test_saved_bonuses_survive_reload_and_migration_without_catalog_rebuild(self):
         root = Path(__file__).resolve().parents[4]
         with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(

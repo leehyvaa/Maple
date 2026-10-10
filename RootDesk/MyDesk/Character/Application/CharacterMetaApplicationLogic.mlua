@@ -412,7 +412,14 @@ script CharacterMetaApplicationLogic extends Logic
 			local snapshot = self:BuildSnapshot(owner)
 			if snapshot.ok then
 				if reveal ~= nil then
-					snapshot.reveal = reveal
+					-- The reveal shows the recruit as created: bare-handed base costume plus the starter weapon
+					-- it was just equipped with (2026-10-10). A copy, so the persisted job result is untouched.
+					snapshot.reveal = _MasterDataValueLogic:CopyValue(reveal)
+					for _, character in ipairs(snapshot.characters or {}) do
+						if character.characterId == reveal.characterId then
+							snapshot.reveal.renderAppearance = character.renderAppearance
+						end
+					end
 				end
 				payload = _HttpService:JSONEncode(snapshot)
 			else
@@ -470,10 +477,11 @@ script CharacterMetaApplicationLogic extends Logic
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
 					code = "CHARACTER_NOT_FOUND"
+				elseif data.characterMeta.appliedOps[operationId] == true then
+					-- A completed rename is an acknowledgement even after the character starts later work.
+					code = "OK"
 				elseif character.runLockId ~= nil and character.runLockId ~= "" then
 					code = "CHARACTER_BUSY"
-				elseif data.characterMeta.appliedOps[operationId] == true then
-					code = "OK"
 				else
 					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
 					code = _CharacterMetaDomainLogic:ValidateBaseName(data, characterId, trimmed)
@@ -561,12 +569,20 @@ script CharacterMetaApplicationLogic extends Logic
 						and _CommerceEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
 					local resolved = _AppearancePresetDomainLogic:Resolve(resourceData, selection,
 						owner.PlayerComponent.ProfileCode, characterId, (character.appearance or {}).appearanceStyle or "")
+					if resolved.ok then
+						resolved.appearance.wingCosmeticId = normalizedWingId
+						if normalizedWingId ~= "" then resolved.appearance.capeRuid = wingRuid end
+					end
 					if not resolved.ok then
 						code = resolved.code
 					elseif normalizedWingId ~= "" and (wingRuid == "" or resourceData.convenience == nil
 						or resourceData.convenience.cosmetics == nil
 						or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
 						code = "COSMETIC_NOT_OWNED"
+					elseif _AppearancePresetPolicyLogic:IsSameLook(resolved.appearance, character.appearance) then
+						-- A new request ID for the same visible look must never consume another ticket.
+						code = "APPEARANCE_UNCHANGED"
+						log("[VRF] APPEARANCE_UNCHANGED tokenSpent=0")
 					else
 						local spent = resources:SpendWalletOnce("appearance:" .. operationId, { appearance_token = 1 })
 						if not spent.ok then
@@ -620,7 +636,8 @@ script CharacterMetaApplicationLogic extends Logic
 		local native = {HAIR="hair", FACE="face", CAP="cap", COAT="coat", LONGCOAT="longcoat",
 			PANTS="pants", GLOVE="glove", SHOES="shoes", CAPE="cape", BODY="body",
 			EYE_ACCESSORY="eyeaccessory", FACE_ACCESSORY="faceaccessory", EAR_ACCESSORY="earaccessory", EAR="ear"}
-		local colorKey, colorIndex = string.match(category or "", "^(%u+_COLOR):(%d+)$")
+		local colorKeyParts = { string.match(category or "", "^(%u+_COLOR):(%d+)$") }
+		local colorKey, colorIndex = colorKeyParts[1], colorKeyParts[2]
 		local colorCategory = colorKey == "HAIR_COLOR" and "hair" or (colorKey == "FACE_COLOR" and "face" or nil)
 		if (native[category] == nil and category ~= "WING" and colorCategory == nil)
 			or page < 1 or page > 10000 then code = "INVALID_PAYLOAD" end
@@ -967,7 +984,11 @@ script CharacterMetaApplicationLogic extends Logic
 			end
 		end
 		local payload = {requestId=operationId, slot=slot}
-		if resources ~= nil then payload.presets = _AppearancePresetDomainLogic:Project(resources:GetData()) end
+		if resources ~= nil then
+			local resourceData = resources:GetData()
+			payload.presets = _AppearancePresetDomainLogic:Project(resourceData)
+			payload.resourceDataVersion = resourceData.dataVersion or 1
+		end
 		log("DE-CHAR PRESET_SAVE slot=" .. tostring(slot) .. " code=" .. code .. " changed=" .. tostring(mutated))
 		return {operation="SaveAppearancePreset", ok=code=="OK", code=code,
 			payloadJson=_HttpService:JSONEncode(payload)}

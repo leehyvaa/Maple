@@ -266,6 +266,11 @@ script OperationsAdminUILogic extends Logic
 		context.ValueInput = self.ValueInput
 		context.UpdateTemplateSummary = function() view:UpdateTemplateSummary() end
 		context.FormatDate = function(utcMs) return view:FormatDate(utcMs) end
+		context.ReadVisible = function() return view.ScreenRoot.Enable and view._T.authUnavailable ~= true end
+		context.ActorKey = function()
+			local player = _UserService.LocalPlayer
+			return isvalid(player) and player.PlayerComponent ~= nil and player.PlayerComponent.UserId or ""
+		end
 		return context
 	end
 
@@ -276,7 +281,9 @@ script OperationsAdminUILogic extends Logic
 		local view = self
 		local context = {}
 		context.CanInspect = function() return view.CanInspectAccount end
-		context.ScreenEnabled = function() return view.ScreenRoot.Enable end
+		context.ScreenEnabled = function() return view.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" end
+		context.AcceptReadOwner = function(owner) return _OperatorWorkspaceUILogic:AcceptReadOwner(owner) end
+		context.ReadComplete = function(payload, ok) return _OperatorWorkspaceUILogic:ReadComplete(payload, ok) end
 		context.SetStatus = function(text) if isvalid(view.StatusText) then view.StatusText.Text = text end end
 		context.Copy = function(key) return view:Copy(key) end
 		context.ParseDate = function(text) return view:ParseDate(text) end
@@ -287,7 +294,11 @@ script OperationsAdminUILogic extends Logic
 		context.ApplyList = function(payload, ok, code, visit) _OperatorWorkspaceUILogic:ApplyList(payload, ok, code, visit) end
 		context.ApplyDetail = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyDetail(payload, ok, code) end
 		context.ApplyPreview = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyPreview(payload, ok, code) end
-		context.ApplyCommit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyCommit(payload, ok, code) end
+		context.ApplyCommit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyAssetCommit(payload, ok, code) end
+		context.MarkAssetOwner = function()
+			_OperatorWorkspaceUILogic._T.assetOwnerVersion = _OperatorWorkspaceUILogic._T.pageVersion or 0
+			_OperatorWorkspaceUILogic._T.assetOwnerPage = _OperatorWorkspaceUILogic.PageId
+		end
 		context.ApplyAudit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyAudit(payload, ok, code) end
 		context.OnSnapshotExpired = function() _OperatorWorkspaceUILogic:OnSnapshotExpired() end
 		context.ResetGrid = function() _OperatorWorkspaceUILogic:ResetGrid() end
@@ -332,7 +343,9 @@ script OperationsAdminUILogic extends Logic
 				value = item.templateId, revoked = item.revoked == true,
 				detail = item.revoked and "REVOKED" or "ACTIVE" }) end
 		elseif tab == "AUDIT" then
-			for _, item in ipairs(self.AdminSnapshot.audit or {}) do table.insert(self.GridRows, {
+			local auditRows = self.AdminSnapshot.audit
+			if self.AdminSnapshot.auditState == "UNAVAILABLE" then auditRows = self._T.adminAuditRows end
+			for _, item in ipairs(auditRows or {}) do table.insert(self.GridRows, {
 				label = self:Copy(item.ok and "success" or "failed") .. " | " .. tostring(item.action), key = "", value = "",
 				detail = self:FormatDate(item.atUtcMs or 0) .. " KST\n" .. tostring(item.action) .. " | " .. tostring(item.target) .. "\n" .. tostring(item.code) }) end
 		end
@@ -340,6 +353,7 @@ script OperationsAdminUILogic extends Logic
 		self:ConfigureForm()
 		if #self.GridRows > 0 then self:SelectRow(1)
 		else self:NewEntry() self.StatusText.Text = self:Copy("empty_" .. tab) end
+		if tab == "AUDIT" and self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
 		if tab == "ACCOUNT" and self.CanInspectAccount and self.PendingSupportProfile == "" then
 			_OperatorPlayerManagementUILogic:RequestList("", "")
 		elseif tab ~= "ACCOUNT" then
@@ -378,6 +392,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer index)
+		local ignoredReturnValue = nil
 		local row = self.GridRows[index]
 		if row == nil then return end
 		if self.CurrentTab == "ACCOUNT" then
@@ -386,7 +401,7 @@ script OperationsAdminUILogic extends Logic
 				_OperatorPlayerManagementUILogic:RequestDetail(row.profileCode, _OperatorPlayerManagementUILogic.ActiveSection or "summary", "")
 			end
 			local detail = row.detail or ""
-			if string.sub(row.label or "", 1, 6) == "SERVER" then detail = string.gsub(detail, "\n", " | ") end
+			if string.sub(row.label or "", 1, 6) == "SERVER" then detail, ignoredReturnValue = string.gsub(detail, "\n", " | ") end
 			self.AccountDetail.Text = detail
 			self:RefreshSelection()
 			return
@@ -512,7 +527,8 @@ script OperationsAdminUILogic extends Logic
 				return
 			end
 			if string.sub(value, 1, 8) == "reclaim " then
-				local kind, assetId, quantity, reasonText = string.match(value, "^reclaim (%w+) (%w+) (%d+) (.+)$")
+				local kindParts = { string.match(value, "^reclaim (%w+) (%w+) (%d+) (.+)$") }
+				local kind, assetId, quantity, reasonText = kindParts[1], kindParts[2], kindParts[3], kindParts[4]
 				if kind == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
 				_OperatorPlayerManagementUILogic:RequestPreview(_OperatorPlayerManagementUILogic.SelectedProfile, kind, assetId, quantity, reasonText)
 				return
@@ -671,6 +687,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self:ClearAdminAudit()
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
 		-- Releases the operator shell close handler.
@@ -742,7 +759,9 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
 		if not envelope.ok then
-			if envelope.code == "FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+			if envelope.code == "FORBIDDEN" or envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+				self:ClearAdminAudit()
+				_OperatorWorkspaceUILogic:RevokeReadAccess()
 				_FeatureClientLogic.AdminAuthorized = false
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			else self:AuthorizationUnavailable() end
@@ -752,7 +771,7 @@ script OperationsAdminUILogic extends Logic
 		if payload == nil or payload.admin == nil then self:AuthorizationUnavailable() return end
 		self.AuthorizationRetryDelay = 0
 		self.AuthorizationRetryCount = 0
-		self.AdminSnapshot = payload.admin
+		self:ApplyAdminSnapshot(payload.admin, payload.candidates or {})
 		_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
 		if self._T.authUnavailable then
 			self._T.authUnavailable = false
@@ -765,6 +784,7 @@ script OperationsAdminUILogic extends Logic
 		self:Control("Tutorial").Enable = false
 		self:Control("Invasion").Enable = false
 		self.CanInspectAccount = allowed.accountinspect == true
+		if not self.CanInspectAccount then _OperatorWorkspaceUILogic:RevokeReadAccess() end
 		self.AccountTab.Entity.Enable = false
 		self.ScreenRoot.Enable = true
 		if self.SnapshotRefresh then
@@ -775,7 +795,57 @@ script OperationsAdminUILogic extends Logic
 				_OperatorWorkspaceUILogic:Show(page)
 			end
 		else _OperatorWorkspaceUILogic:Enter() end
+		if self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
 		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AdminAuditScope(table candidates, table ownRole)
+		-- Retained history belongs to one known actor and the exact currently verified permission projection.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) or player.PlayerComponent == nil or (player.PlayerComponent.UserId or "") == ""
+			or ownRole == nil or ownRole.verified ~= true then return "" end
+		local keywords = {} local roles = {}
+		for _, candidate in ipairs(candidates) do table.insert(keywords, tostring(candidate.keyword or "")) end
+		for _, role in ipairs(ownRole.roles or {}) do table.insert(roles, tostring(role)) end
+		table.sort(keywords) table.sort(roles)
+		return _HttpService:JSONEncode({ actor = player.PlayerComponent.UserId, candidates = keywords, roles = roles })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAdminSnapshot(table snapshot, table candidates)
+		-- Only a successful authorization envelope reaches this method. Audit failure is data state, not authority.
+		local scope = self:AdminAuditScope(candidates, snapshot.ownRole)
+		if scope == "" or scope ~= (self._T.adminAuditScope or "") then self:ClearAdminAudit() end
+		local state = snapshot.auditState or (type(snapshot.audit) == "table" and "FRESH" or "UNAVAILABLE")
+		self.AdminSnapshot = snapshot
+		self.AdminSnapshot.auditState = state
+		if state == "FRESH" and type(snapshot.audit) == "table" then
+			self._T.adminAuditRows = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(snapshot.audit)
+			self._T.adminAuditScope = scope
+		else
+			-- Never manufacture an empty successful audit, or inject retained rows into the failed server projection.
+			self.AdminSnapshot.audit = nil self.AdminSnapshot.auditState = "UNAVAILABLE"
+			self.AdminSnapshot.auditErrorCode = snapshot.auditErrorCode or "AUDIT_UNAVAILABLE"
+		end
+		log("[VRF] OPS_ADMIN_AUDIT state=" .. self.AdminSnapshot.auditState
+			.. " retained=" .. tostring(self.AdminSnapshot.auditState == "UNAVAILABLE" and self._T.adminAuditRows ~= nil)
+			.. " rows=" .. tostring(#(self._T.adminAuditRows or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAdminAudit()
+		self._T.adminAuditRows = nil self._T.adminAuditScope = ""
+		self.AdminSnapshot.audit = nil
+		if self.CurrentTab == "AUDIT" then
+			self.GridRows = {} self.SelectedIndex = 0
+			if isvalid(self.GridRecyclerEntity) then self.GridRecyclerEntity.RecycleScrollView:SetTotalCount(0, false) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AdminAuditWarning()
+		return self:Copy(self._T.adminAuditRows ~= nil and "audit_history_retained" or "audit_history_unavailable")
 	end
 
 	@ExecSpace("ClientOnly")

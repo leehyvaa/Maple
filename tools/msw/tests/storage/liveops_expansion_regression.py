@@ -296,6 +296,7 @@ class LiveOpsTests(unittest.TestCase):
 
     def test_bootstrap_owner_requires_explicit_roster_and_role_changes_require_security_admin(self):
         self.h.load_class('OperatorAuthorizationLogic')
+        self.h.load_class('OperatorRosterStorageLogic', {'Resolve', 'ResolveDocument', 'IsActiveEntry'})
         self.h.load_class('OperatorCommandLogic', {'GetPolicy','ManageRole'})
         self.lua.execute('''local auth=_OperatorAuthorizationLogic
             local owner={PlayerComponent={ProfileCode=auth.BootstrapOwnerProfileCode}}
@@ -308,24 +309,30 @@ class LiveOpsTests(unittest.TestCase):
             end}
             Environment.IsPublishedPlay=function()return true end
             local rosterActive=true
-            _OperatorRosterStorageLogic={
+            local authoredRoster=_OperatorRosterStorageLogic
+            _OperatorRosterStorageLogic=setmetatable({
                 EnsureBootstrap=function(_,profile)assert(profile==auth.BootstrapOwnerProfileCode);return {ok=true}end,
-                Load=function(_,userId,profile)
-                    if rosterActive and userId=='creator' and profile==auth.BootstrapOwnerProfileCode then
-                        return {enabled=true,roles={SECURITY_ADMIN=true,OPERATIONS=true}}
-                    end
-                    return nil
+                LoadDocument=function()
+                    return {ok=true,missing=false,data={entries={
+                        [auth.BootstrapOwnerProfileCode]={enabled=rosterActive,
+                            roles={SECURITY_ADMIN=true,OPERATIONS=true}}}}}
                 end,
                 ApplyRoleChange=function(_,actor,subject,role,reason)
                     assert(actor==auth.BootstrapOwnerProfileCode and subject==actor and reason=='reason123')
                     if role=='REVOKE' then return {ok=false,code='LAST_SECURITY_ADMIN'} end
                     return {ok=true,code='OK',securityAdminCount=1,revision=2}
-                end}
+                end}, {__index=authoredRoster})
+            -- The unlisted stranger is checked before any role command.
+            _SharedStorageLogic.Get=function(_,storage,key)
+                assert(storage==authoredRoster.StorageName and (key=='operator:creator' or key=='operator:stranger'))
+                return {ok=true,value=''}
+            end
             assert(auth:HasCapability('creator','SECURITY_ADMIN'))
             assert(auth:HasCapability('creator','GENERAL_MAIL_WRITE'))
             assert(_OperatorCommandLogic:ManageRole('stranger',{'opsrole','self','OPERATIONS','reason123'}).code=='SECURITY_ADMIN_REQUIRED')
             assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','OPERATIONS','reason123'}).ok)
             assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','REVOKE','reason123'}).code=='LAST_SECURITY_ADMIN')
+            -- A disabled canonical row must not restore authority through the empty legacy record.
             rosterActive=false
             assert(not auth:HasCapability('creator','ACCOUNT_READ'))
         ''')

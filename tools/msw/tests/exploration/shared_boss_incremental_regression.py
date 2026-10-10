@@ -63,6 +63,52 @@ class SharedBossJoinAndPolicyRegression(unittest.TestCase):
         self.harness = boot()
         self.lua = self.harness.lua
 
+    def test_invalid_member_hp_rejects_join_without_runtime_or_slot_mutation(self):
+        self.harness.load_class('ExplorationPartyHpDomainLogic')
+        self.harness.load_class('ExplorationResourceDeltaDomainLogic')
+        self.lua.execute('''
+            -- These entry failures precede combat; use an explicit boss-definition port.
+            _HeadlessCombatLogic.EmitBattleSpawnCues=function() end
+            _SharedBossEncounterDomainLogic.BuildBossCombatEncounter=function(_,r,e,p)
+                return {kind='BOSS',monsters={{id=e.bossInstanceId,boss=true,hp=e.hp,maxHp=e.maxHp}}}
+            end
+            local run=makeRun();local party=run.parties.P01
+            party.snapshots={{characterId='hero',maxHp=100,currentHpBp=10000}}
+            party.memberHpBp={schemaVersion=2,hero=-1}
+            beforeJoinJson=_HttpService:JSONEncode(run)
+            local joined=_SharedBossEncounterDomainLogic:TryJoin(run,'P01','boss:MAIN:11',
+                {bossKind='MAIN',hp=500,maxHp=500,nodeId='B1'})
+            assert(not joined.ok and not joined.joined and joined.code=='MEMBER_HP_VALUE_INVALID',
+                'invalid member HP was replaced by a fallback shared fight')
+            assert(run.parties.P01==party)
+            afterJoinJson=_HttpService:JSONEncode(run)
+        ''')
+        self.assertEqual(json.loads(self.lua.globals().beforeJoinJson),
+                         json.loads(self.lua.globals().afterJoinJson))
+
+    def test_rejected_battle_initializer_does_not_fall_back_to_a_default_boss(self):
+        self.lua.execute('''
+            _HeadlessCombatLogic.EmitBattleSpawnCues=function() end
+            _SharedBossEncounterDomainLogic.BuildBossCombatEncounter=function(_,r,e,p)
+                return {kind='BOSS',monsters={{id=e.bossInstanceId,boss=true,hp=e.hp,maxHp=e.maxHp}}}
+            end
+            local run=makeRun();local party=run.parties.P01
+            party.snapshots={{characterId='hero',maxHp=100,currentHpBp=10000}}
+            beforeJoinJson=_HttpService:JSONEncode(run)
+            local calls=0
+            _HeadlessCombatLogic.InitializeBattleState=function()
+                calls=calls+1;return {invalid=true}
+            end
+            local joined=_SharedBossEncounterDomainLogic:TryJoin(run,'P01','boss:MAIN:11',
+                {bossKind='MAIN',hp=500,maxHp=500,nodeId='B1'})
+            assert(not joined.ok and not joined.joined and joined.code=='SHARED_BOSS_RUNTIME_INVALID',
+                'invalid initialized battle was accepted as a fallback runtime')
+            assert(calls==1 and run.parties.P01==party)
+            afterJoinJson=_HttpService:JSONEncode(run)
+        ''')
+        self.assertEqual(json.loads(self.lua.globals().beforeJoinJson),
+                         json.loads(self.lua.globals().afterJoinJson))
+
     def test_authored_tuning_preserves_original_values_and_is_cached(self):
         self.lua.execute("""
             local rules = _SharedBossEncounterDomainLogic:GetTuning()
@@ -76,6 +122,39 @@ class SharedBossJoinAndPolicyRegression(unittest.TestCase):
             assert(_SharedBossEncounterDomainLogic:GetTuning() == rules)
             assert(_SharedBossCombatPolicyLogic:GetThreatRules() == threat)
         """)
+
+    def test_rejected_late_cohort_preserves_existing_boss_units_rng_and_history(self):
+        self.harness.load_class('AsyncSnapshotLogic')
+        self.harness.load_class('ExplorationPartyHpDomainLogic')
+        self.harness.load_class('ExplorationResourceDeltaDomainLogic')
+        self.lua.execute('''
+            local run=makeRun();local shared=_SharedBossEncounterDomainLogic
+            for _,id in ipairs({'P01','P02'}) do
+                run.parties[id].snapshots={{characterId=id..':hero',maxHp=100,currentHpBp=10000}}
+                run.parties[id].memberHpBp={schemaVersion=2,[id..':hero']=10000}
+            end
+            shared.BuildBossCombatEncounter=function(_,r,e,p) return {kind='BOSS',monsters={}} end
+            _HeadlessCombatLogic.InitializeBattleState=function(_,snapshots,encounter,seed)
+                return {units={{id='boss',boss=true,team='MONSTER',hp=500,maxHp=500,alive=true},
+                    {id='initial',characterId='P01:hero',team='PARTY',hp=100,maxHp=100,alive=true}},
+                    currentTick=43,cues={{type='SPAWN',tick=0}},maxTicks=2400,rng={state=99,drawIndex=7}}
+            end
+            assert(shared:TryJoin(run,'P01','boss:MAIN:11',{bossKind='MAIN',hp=500,maxHp=500}).joined)
+            local e=run.environment.bossEncounters['boss:MAIN:11']
+            local runtime,boss=e.runtime,e.bossUnit
+            local history={partyId='P02',damage=37,joinOrder=8,exited=true,disqualified=true}
+            e.contributionLedger.P02=history
+            beforeJoinJson=_HttpService:JSONEncode(run)
+            _HeadlessCombatLogic.BuildUnits=function() return nil end
+            local joined=shared:TryJoin(run,'P02','boss:MAIN:11',{bossKind='MAIN',requestId='bad-cohort'})
+            assert(not joined.ok and joined.code=='SHARED_BOSS_RUNTIME_INVALID')
+            assert(e.runtime==runtime and e.bossUnit==boss and e.contributionLedger.P02==history)
+            assert(history.exited and history.disqualified and history.damage==37)
+            assert(runtime.currentTick==43 and runtime.rng.drawIndex==7 and #runtime.units==2 and #runtime.cues==1)
+            afterJoinJson=_HttpService:JSONEncode(run)
+        ''')
+        self.assertEqual(json.loads(self.lua.globals().beforeJoinJson),
+                         json.loads(self.lua.globals().afterJoinJson))
 
     def test_authored_congestion_rule_changes_charge_without_changing_retry(self):
         self.lua.execute("""
@@ -439,9 +518,8 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
                 { bossKind = 'MAIN', hp = 40, maxHp = 40, nodeId = 'B1', failCommit = true, manageNode = true })
             assert(failed.ok == false and failed.joined == false and failed.code == 'JOIN_COMMIT_FAILED')
             assert(run.parties.P01.nodeId == 'START' and run.parties.P01.bossEngaged ~= true)
-            local encounter = run.environment.bossEncounters['boss:MAIN:11']
-            assert(encounter.state == 'IDLE' and encounter.slots[1] == '')
-            assert(encounter.participantsByParty.P01 == nil)
+            assert(run.environment.bossEncounters == nil,
+                'rejected first join must restore the original absence of encounter state')
         """)
 
     def test_other_pending_battle_is_not_replaced(self):
@@ -632,7 +710,8 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
         """)
 
     def test_catalog_drop_row_is_claimed_into_the_bag_once(self):
-        self.harness.load_class("ManualProgressionCargoSupportLogic", {"AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId"})
+        self.harness.load_class("AsyncSnapshotLogic", {"CopyValue"})
+        self.harness.load_class("ManualProgressionCargoSupportLogic", {"AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId", "MaterializeCombatRewards"})
         self.lua.execute("""
             run = makeRun()
             run.parties.P01.monsterDropSources = {}
@@ -649,14 +728,35 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
                 return authoredExplorationRules[key]
             end }
             _DungeonContentRepositoryLogic = { GetMonsterDropEntries = function()
-                return { { chanceBp = 10000, itemKind = 'SKILL_STONE', entryId = 'book' } }
+                return { { chanceBp = 10000, itemKind = 'SKILL_STONE', entryId = 'book',
+                    itemTemplateId='skill_stone.dimensional-fixture',minQuantity=1,maxQuantity=1 } }
             end }
-            local items = {}
-            _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDropsForBattle(items, run, run.parties.P01, 10000, 10000, '')
-            _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDropsForBattle(items, run, run.parties.P01, 10000, 10000, '')
+            local items, repeated = {}, {}
+            local cargo = _ManualProgressionCargoSupportLogic
+            cargo:AppendAuthoredMonsterDropsForBattle(items, run, run.parties.P01, 10000, 10000, '')
+            cargo:AppendAuthoredMonsterDropsForBattle(repeated, run, run.parties.P01, 10000, 10000, '')
             local books = 0
             for _, item in ipairs(items) do if item.skillBooksOnly == true then books = books + 1 end end
             assert(books == 1)
+            assert(#repeated == #items and run.parties.P01.sharedBossDropClaimed == nil)
+            -- Rendering candidates is a read; only the authored materializer commits bag/claim receipts.
+            _GrowthItemCatalogLogic = { GetSnapshot = function() return {} end }
+            _InventoryOperationCatalogLogic = {IsRetiredUnusedMaterial=function()return false end,
+                CanonicalEngravingScrollId=function(_,id)return id end}
+            _SkillDefinitionCatalogLogic = { GetSkill = function() return nil end }
+            _ResourceEconomyCatalogLogic = {GetSettlementGrade=function() return {normalEquipmentChanceBp=0} end,
+                GetSettlementNumber=function()return 10000 end}
+            _DungeonExplorationRulesLogic = {GetRareRewardChanceBp=function() return 0 end}
+            _SettlementRewardPolicyLogic = { NormalizeProgressionGrade = function(_,grade) return grade end,
+                ApplyThemeDropRateBp = function(_,chance) return chance end }
+            run.carriedItemRuleVersion='manual-carried-items-v1'
+            run.dungeonGrade='LOW'; run.runId='shared-catalog-test'
+            local wrapper={manual=run,dungeonGrade='LOW',runId=run.runId}
+            local first=cargo:MaterializeCombatRewards(wrapper,run.parties.P01)
+            assert(first.ok and first.added==1, tostring(first.code)..' added='..tostring(first.added))
+            local second=cargo:MaterializeCombatRewards(wrapper,run.parties.P01)
+            assert(second.ok and second.added==0)
+            assert(#run.parties.P01.recoveredItems.rows==1 and run.parties.P01.recoveredItems.rows[1].quantity==1)
         """)
 
     def test_boss_acts_once_per_tick_and_overkill_is_not_contribution(self):

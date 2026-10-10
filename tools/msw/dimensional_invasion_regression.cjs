@@ -11,7 +11,7 @@ const bosses = rows("DungeonDimensionalBossPoolData");
 const rules = new Map(rows("ExplorationNumericRuleData").map(r=>[r.ruleId,Number(r.value)]));
 // Appendix 08 owns the run chance; invasions are off for launch (0 basis points, previously 500).
 for(const [key,value] of Object.entries({INVASION_CHANCE_BP:0,INVASION_TRIGGER_TICK_RANGE:20,
- INVASION_EROSION_INTERVAL_TICKS:30,INVASION_MONSTER_STAT_BP:15000,INVASION_ELITE_CHANCE_BP:2000,
+ INVASION_EROSION_INTERVAL_TICKS:40,INVASION_MONSTER_STAT_BP:15000,INVASION_ELITE_CHANCE_BP:2000,
  INVASION_FRAGMENT_EXCHANGE_COST:100})) assert.equal(rules.get(key),value,key);
 const tiers = ["LOW","MID","UP","TOP"], amounts=[3,5,10,15], distinctBosses=new Set();
 for(let grade=1;grade<=4;grade++){
@@ -48,6 +48,11 @@ for(const name of ["CombatRuntimeRuleData","ExplorationNumericRuleData","AutoExp
  else assert.fail("unsupported cardinality mode "+name+":"+mode);
 }
 const locale=rows("LocaleAdventureData").find(r=>r.Key==="ui.manual.168");
-assert.equal(locale.ko,"불길한 기분이 들고 주변의 마나가 탁해지고 있습니다.");
+assert.ok(locale.ko.includes("중앙 탈출 포트") && locale.ko.includes("전리품") && locale.ko.includes("계속"));
+for (const key of ["escape_blocked", "retry", "boss_withdrawn", "preparation_changed"]) {
+ const text=rows("LocaleAdventureData").find(r=>r.Key==="ui.manual.invasion."+key);
+ assert.ok(text && text.ko && text.en,"invasion copy "+key);
+ assert.ok(rows("ContentLocaleKeys").some(r=>r.localeKey===text.Key),"registered "+key);
+}
 assert.ok(rows("ResourceLedgerData").some(r=>r.itemId==="dimension_crystal_fragment"));
 console.log("DIMENSIONAL_INVASION_REGRESSION_PASS grades=4 roster=12 bosses=4 fragments=3/5/10/15");

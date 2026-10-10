@@ -3,6 +3,8 @@ script UIScreenRequestSessionLogic extends Logic
 
 	property table OperationsPolicy = nil
 
+	property integer AutomaticRecoveryReadLimit = 2
+
 	method table GetOperationsPolicy()
 		-- Cache validated public operational values without storage calls.
 		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
@@ -21,6 +23,7 @@ script UIScreenRequestSessionLogic extends Logic
 		if session == nil or not session.active or session.actionId ~= ""
 			or operation == "" or actionId == "" then return false end
 		if session.recovering and string.sub(operation, 1, 3) ~= "Get" then return false end
+		if session.recovering and not self:TakeAutomaticRecoveryRead(session) then return false end
 		session.operation = operation
 		session.actionId = actionId
 		session.remaining = self:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
@@ -42,7 +45,10 @@ script UIScreenRequestSessionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ConfirmRecovery(table session)
 		-- Called only after a correlated successful snapshot has been applied.
-		if session ~= nil and session.active then session.recovering = false end
+		if session ~= nil and session.active then
+			session.recovering = false
+			session.automaticRecoveryReads = 0
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -62,6 +68,20 @@ script UIScreenRequestSessionLogic extends Logic
 		session.active = false
 		session.operation = ""
 		session.actionId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanAutomaticRecoveryRead(table state)
+		-- Automatic reads stop on persistent failure; explicit user retry can start a fresh budget.
+		return state ~= nil and (state.automaticRecoveryReads or 0) < self.AutomaticRecoveryReadLimit
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TakeAutomaticRecoveryRead(table state)
+		-- Shares only the finite read budget, never operation identity or mutation ownership.
+		if not self:CanAutomaticRecoveryRead(state) then return false end
+		state.automaticRecoveryReads = (state.automaticRecoveryReads or 0) + 1
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

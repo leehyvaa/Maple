@@ -36,10 +36,10 @@ script CharacterLifecycleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any ParseInteger(any data, integer row, string column)
-		-- Builds integer from validated input without changing authority.
+		-- Converts dataset cells through the common finite integer boundary before domain validation.
 		local dataRows = data
 		local value = tonumber(dataRows:GetCell(row, column))
-		if value == nil or value ~= math.floor(value) then
+		if not _MasterDataValueLogic:IsInteger(value) then
 			return nil
 		end
 		return value

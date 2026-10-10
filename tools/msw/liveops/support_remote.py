@@ -28,7 +28,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def load_config(path):
-    value = json.loads(Path(path).read_text(encoding='utf-8'))
+    value = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     if not isinstance(value, dict):
         raise ValueError('Support download config must be an object')
     origin = value.get('origin')
@@ -80,7 +80,8 @@ class Client:
 
     def file(self, metadata):
         export_id = metadata.get('exportId')
-        if not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,80}', export_id) is None:
+        if (not isinstance(export_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{16,256}', export_id) is None
+                or (len(export_id) > 80 and not export_id.startswith('support-auto-v1-'))):
             raise RuntimeError('Support list contains an invalid export id')
         raw, headers = self.request('/support/exports/file/' + quote(export_id, safe=''), maximum=MAX_BYTES)
         if type(metadata.get('bytes')) is not int or metadata['bytes'] != len(raw):

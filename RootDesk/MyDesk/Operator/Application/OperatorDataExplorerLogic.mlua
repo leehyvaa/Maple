@@ -28,17 +28,20 @@ script OperatorDataExplorerLogic extends Logic
 		local now=_UtilLogic.ElapsedSeconds
 		if now<(self.NextRead[userId] or 0) then return {ok=false,code="RATE_LIMITED"} end
 		local action=tokens[2] or "help"
-		if action=="archive" then return self:StartArchive(userId,tokens) end
 		if action=="list" or action=="next" or action=="export" or action=="history" or action=="scan" or action=="scan-next" then
 			if now<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN",report={retryAfterSeconds=math.ceil(self.NextStorageRead-now)}} end
 			self.NextStorageRead=now+self:GetPolicy().OPS_STORAGE_READ_INTERVAL_SECONDS
 		end
 		self.NextRead[userId]=now+self:GetPolicy().OPS_USER_READ_INTERVAL_SECONDS
 		self.Busy[userId]=true
-		local success,result=pcall(function() return self:Dispatch(userId,tokens) end)
+		local success,result=pcall(function()
+			local response=self:Dispatch(userId,tokens)
+			-- Final authority is part of this request, so another request or archive tick cannot start while it yields.
+			if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+			return response
+		end)
 		self.Busy[userId]=nil
 		if not success then self.Sessions[userId]=nil return {ok=false,code="EXPLORER_READ_FAILED"} end
-		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		return result
 	end
 
@@ -46,6 +49,7 @@ script OperatorDataExplorerLogic extends Logic
 	method table Dispatch(string userId, table tokens)
 		-- Keep native page handles server-side; a cursor is never a storage name or query.
 		local action=tokens[2] or "help"
+		if action=="archive" then return self:PrepareArchive(userId,tokens) end
 		if action=="help" then return {ok=true,code="OK",report={
 			commands={"accounts archive <storeLimit:1..1000> [scanId]","accounts list","accounts next <cursor>","accounts export <ProfileCode>","accounts part <exportId> <page>","accounts scan <storeLimit:1..1000>","accounts scan-next <scanId> <scanned>","accounts scan-more <scanId> <additionalLimit>","accounts scan-status","accounts scan-skip <scanId> <scanned>","accounts cancel","accounts health","accounts history [cursor]"},
 			note="Read-only persisted data. No atomic snapshot; Maker and published data are separate."}} end
@@ -173,7 +177,7 @@ script OperatorDataExplorerLogic extends Logic
 		-- Hex chunks preserve UTF-8 across byte boundaries and remain below the existing RPC/text limits.
 		local parts={}
 		for offset=1,#raw,4500 do
-			local hex=string.gsub(string.sub(raw,offset,offset+4499),".",function(char) return string.format("%02x",string.byte(char)) end)
+			local hex, _=string.gsub(string.sub(raw,offset,offset+4499),".",function(char) return string.format("%02x",string.byte(char)) end)
 			table.insert(parts,hex)
 		end
 		local session=self.Sessions[userId] or {}
@@ -285,8 +289,13 @@ script OperatorDataExplorerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartArchive(string userId, table tokens)
+		-- Preserve the direct entry through the same authorized request lifecycle as the archive command.
+		return self:Run(userId,{tokens[1],"archive",tokens[3],tokens[4]})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareArchive(string userId, table tokens)
 		-- Resume a caller-supplied scan ID against durable receiver checkpoints, not serialized native handles.
-		if not self:Allowed(userId) or self.Busy[userId] then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
 		if _UtilLogic.ElapsedSeconds<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN"} end
 		self.NextStorageRead=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_ARCHIVE_INTERVAL_SECONDS

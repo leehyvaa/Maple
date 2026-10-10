@@ -32,10 +32,11 @@ script LiveOpsObservationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Observe(Entity owner, string operation, boolean succeeded, string resultCode)
 		-- Bounded server response aggregates are diagnostic evidence, never economic grant receipts.
+		local ignoredReturnValue = nil
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		if self.WindowStart==0 then self.WindowStart=now end
-		operation=string.gsub(operation or "UNKNOWN","[^%w_]","_")
-		resultCode=string.gsub(resultCode or "UNKNOWN","[^%w_]","_")
+		operation, ignoredReturnValue=string.gsub(operation or "UNKNOWN","[^%w_]","_")
+		resultCode, ignoredReturnValue=string.gsub(resultCode or "UNKNOWN","[^%w_]","_")
 		operation=string.sub(operation,1,80) resultCode=string.sub(resultCode,1,80)
 		local key=operation..":"..resultCode
 		local group=self.Groups[key]
@@ -68,8 +69,8 @@ script LiveOpsObservationLogic extends Logic
 	method void ObserveTimed(Entity owner, string operation, boolean succeeded, string resultCode, number elapsedMs)
 		-- Server authorization-to-response time excludes network latency; missing measurements are not zero.
 		self:Observe(owner,operation,succeeded,resultCode)
-		local safeOperation=string.gsub(operation or "UNKNOWN","[^%w_]","_")
-		local safeCode=string.gsub(resultCode or "UNKNOWN","[^%w_]","_")
+		local safeOperation, _=string.gsub(operation or "UNKNOWN","[^%w_]","_")
+		local safeCode, _=string.gsub(resultCode or "UNKNOWN","[^%w_]","_")
 		local key=string.sub(safeOperation,1,80)..":"..string.sub(safeCode,1,80)
 		local group=self.Groups[key]
 		if group==nil or elapsedMs<0 or elapsedMs~=elapsedMs then return end
@@ -112,10 +113,10 @@ script LiveOpsObservationLogic extends Logic
 		while #_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))>25000 do
 			if result.storage.buckets~=nil and #result.storage.buckets>0 then table.remove(result.storage.buckets) result.omittedStorageBuckets=result.omittedStorageBuckets+1
 			elseif #(result.economy or {})>0 then table.remove(result.economy,1) result.economyOmitted=result.economyOmitted+1
-			elseif next(result.logins or {})~=nil then local key=next(result.logins) result.logins[key]=nil result.loginOmitted=result.loginOmitted+1
-			elseif next(result.activeProfiles or {})~=nil then local key=next(result.activeProfiles) result.activeProfiles[key]=nil result.droppedProfiles=result.droppedProfiles+1
+			elseif next(result.logins or {})~=nil then local key, _=next(result.logins) result.logins[key]=nil result.loginOmitted=result.loginOmitted+1
+			elseif next(result.activeProfiles or {})~=nil then local key, _=next(result.activeProfiles) result.activeProfiles[key]=nil result.droppedProfiles=result.droppedProfiles+1
 			elseif #(result.groups or {})>0 then table.remove(result.groups) result.droppedGroups=result.droppedGroups+1
-			elseif next(result.economyTotals or {})~=nil then local key=next(result.economyTotals) result.economyTotals[key]=nil result.economyOmitted=result.economyOmitted+1
+			elseif next(result.economyTotals or {})~=nil then local key, _=next(result.economyTotals) result.economyTotals[key]=nil result.economyOmitted=result.economyOmitted+1
 			else break end
 		end
 		return result

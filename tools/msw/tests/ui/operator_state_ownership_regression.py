@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools/msw/tests/storage"))
 sys.path.insert(0, str(ROOT / "tools/msw/tests/ui"))
-import operator_player_read_contract_regression as read_contract
+import operator_ui_fixture as read_contract
 import operator_workspace_regression as workspace_base
 
 

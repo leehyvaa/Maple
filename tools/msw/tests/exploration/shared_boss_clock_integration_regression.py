@@ -270,5 +270,108 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
         """)
 
 
+class SharedBossFrameClockRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('PlayerRunStateComponent', {'OnUpdate', 'GetData', 'CreateWorkingCopy',
+            'ReplaceData', 'RestorePayload'})
+        self.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
+        self.h.lua.execute('''
+            r=_PlayerRunStateComponent;save=_PlayerSaveCoordinatorComponent
+            save.OperationInProgress=false;save.WriteInProgress=false;save.Closing=false
+            manager={RequestReady=true,BlockUnsafeSaves=function(_,code) blockedCode=code end}
+            local owner={PlayerComponent={UserId='owner'}}
+            owner.GetComponent=function(_,name)
+                if name=='script.PlayerSaveCoordinatorComponent' then return save end
+                if name=='script.PlayerDBManagerComponent' then return manager end
+            end
+            r.Entity=owner;save.Entity=owner;r.IsServer=function() return true end
+            r.PublishSharedBossReplay=function() end
+            r.PayloadJson=_HttpService:JSONEncode({version=1,run={runId='clock',manual={
+                state='ACTIVE',elapsedTicks=0,rules={bossCombatMode='SHARED_INCREMENTAL_V1'}}}})
+            r.CachedJson='';r.CachedData=nil
+            advancedMs=0;clockCalls=0
+            _SharedBossEncounterDomainLogic={HasActiveEncounter=function() return true end}
+            _CombatRuntimeCatalogLogic={GetInteger=function() return 50 end}
+            -- Native frame delivery and battle stepping are ports; owner methods and account FIFO are real.
+            _SharedBossClockSupportLogic={AdvanceAuthority=function(_,manual,ms)
+                clockCalls=clockCalls+1;advancedMs=advancedMs+ms
+                manual.elapsedTicks=math.floor(advancedMs/1000)
+                return {ok=true,dungeonTicks=1,advancedCombatTicks=1,subTickMs=advancedMs%1000}
+            end}
+            _PersistenceHooksLogic={MarkDomainDirty=function() end}
+        ''')
+
+        # Execute the production lifecycle-state composition callback; retain only the existing dirty port.
+        old_dirty = self.h.lua.globals()._PersistenceHooksLogic.MarkDomainDirty
+        hooks = self.h.load_class("PersistenceHooksLogic", {"SaveCoordinatorState"})
+        hooks.MarkDomainDirty = old_dirty
+        self.h.lua.globals()._PersistenceHooksLogic = hooks
+
+    def test_sixty_fractional_frames_preserve_one_second_of_authority_time(self):
+        self.h.lua.execute('''
+            for i=1,60 do r:OnUpdate(1/60) end
+            assert(advancedMs>=999 and advancedMs<=1000,
+                'fractional frame milliseconds were discarded: '..tostring(advancedMs))
+            for i=1,60 do r:OnUpdate(1/60) end
+            assert(advancedMs>=1999 and advancedMs<=2000)
+        ''')
+
+    def test_account_operation_defers_frames_before_its_old_draft_can_overwrite_them(self):
+        self.h.lua.execute('''
+            local result=save:RunAccountOperation('clock-fixture',false,function()
+                local draft=r:CreateWorkingCopy()
+                r:OnUpdate(1)
+                assert(clockCalls==0,'server frame mutated the run inside an account operation')
+                draft.run.manual.operationCommitted=true
+                r:ReplaceData(draft)
+                return {ok=true}
+            end)
+            assert(result.ok and not save.OperationInProgress, 'frame mutated during account operation: '..tostring(blockedCode))
+            r:OnUpdate(.05)
+            assert(advancedMs==1050 and r:GetData().run.manual.operationCommitted)
+        ''')
+
+    def test_write_wait_retains_time_but_replacement_run_drops_old_debt(self):
+        self.h.lua.execute('''
+            save.WriteInProgress=true
+            r:OnUpdate(1)
+            assert(clockCalls==0)
+            save.WriteInProgress=false
+            r:OnUpdate(.05)
+            assert(advancedMs==1050)
+            save.OperationInProgress=true
+            r:OnUpdate(2)
+            local draft=r:CreateWorkingCopy()
+            draft.run.runId='replacement'
+            r:ReplaceData(draft)
+            save.OperationInProgress=false
+            r:OnUpdate(.05)
+            assert(advancedMs==1100,'old run time leaked into the replacement')
+        ''')
+
+    def test_closing_or_blocked_profile_neither_advances_nor_accumulates_time(self):
+        self.h.lua.execute('''
+            save.Closing=true; r:OnUpdate(5)
+            save.Closing=false; manager.RequestReady=false; r:OnUpdate(5)
+            assert(clockCalls==0)
+            manager.RequestReady=true; r:OnUpdate(.05)
+            assert(advancedMs==50)
+        ''')
+
+    def test_boundary_failure_publishes_earlier_steps_and_retry_debt_to_command_draft(self):
+        self.h.lua.execute('''
+            _SharedBossClockSupportLogic.AdvanceAuthority=function(_,manual,ms)
+                manual.elapsedTicks=1
+                manual.clock={combatDebtMs=50,subTickMs=950}
+                return {ok=false,code='BOUNDARY_RETRY',dungeonTicks=1,advancedCombatTicks=19}
+            end
+            r:OnUpdate(1)
+            local draft=r:CreateWorkingCopy()
+            assert(draft.run.manual.elapsedTicks==1)
+            assert(draft.run.manual.clock.combatDebtMs==50)
+        ''')
+
+
 if __name__ == "__main__":
     unittest.main()

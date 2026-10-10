@@ -48,6 +48,7 @@ script SkillSourceCatalogLogic extends Logic
 
 	method table GetCombatRule(string skillId, integer level)
 		-- Adapt source identities to the classless battle; this table also drives tooltip values.
+		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
 		local lv = math.max(1, math.min(5, math.floor(level or 1)))
 		local rules = {
 			["1000000"] = { kind = "REGEN", amount = lv * 3, interval = 10 },
@@ -80,7 +81,6 @@ script SkillSourceCatalogLogic extends Logic
 			["5001003"] = { kind = "DAMAGE", percent = 50 + lv, hits = 2 },
 			["5001005"] = { kind = "HASTE", percent = 10 + lv * 2, duration = 4 + math.floor((lv - 1) / 2) * 4 }
 		}
-		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
 		local rule = rules[string.sub(skillId, 18)]
 		if rule ~= nil then rule.damageType = rule.damageType or "PHYSICAL" end
 		return rule
@@ -99,9 +99,10 @@ script SkillSourceCatalogLogic extends Logic
 	end
 
 	method table GetPresentationFallback(string sourceSkillId, string sourceSkillKey)
+		-- Return a detached presentation row, matching the other catalog query contracts.
 		if not self:EnsureLoaded() then return nil end
 		local key = sourceSkillId ~= "" and sourceSkillId or sourceSkillKey
-		return self.PresentationFallbacks[key]
+		return _MasterDataValueLogic:CopyValue(self.PresentationFallbacks[key])
 	end
 
 	method table GetPresentationAnimations(string sourceSkillKey)

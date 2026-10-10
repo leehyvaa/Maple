@@ -1,6 +1,6 @@
 @Logic
 script CombatDeterminismFixtureLogic extends Logic
-	property string SourcePin = "a6e13d0f44add83e8d89dd61fc09fd71030d313c66dcce824262b02007c8fc9d"
+	property string SourcePin = "7d002e06ed9efd4f58e8bd55c9a081f198f6bc7616fee88f87691d856624d857"
 
 	@ExecSpace("ServerOnly")
 	method table BuildScenarios()
@@ -49,12 +49,22 @@ script CombatDeterminismFixtureLogic extends Logic
 		local zeroHpSnapshots = _MasterDataValueLogic:CopyValue(readiness)
 		if zeroHpSnapshots[1] ~= nil then
 			zeroHpSnapshots[1].currentHpBp = 0
-			zeroHpSnapshots[1].placementCell = 4 -- Adjacent to the first enemy, so this member really acts and dies.
+			-- Keep the nearby enemy alive until it can exercise death after the corrected member acts.
+			zeroHpSnapshots[1].attack = 50
+			zeroHpSnapshots[1].magic = 50
+			-- An extended-reach weapon lets the entry-corrected member act before enemies close the current 56-cell grid.
+			zeroHpSnapshots[1].placementCell = 20
+			zeroHpSnapshots[1].equipmentBonuses = _MasterDataValueLogic:CopyValue(zeroHpSnapshots[1].equipmentBonuses or {})
+			zeroHpSnapshots[1].equipmentBonuses.rangeBonusCells = 2
 		end
 		if zeroHpSnapshots[2] ~= nil then
-			-- One authored bow exercises the stationary ranged-party rule in a real battle,
-			-- not only by the direct StepUnits contracts.
+			-- Bow metadata exercises projectile delivery in the real battle as well as direct action contracts.
 			zeroHpSnapshots[2].combatProfile = {weaponType = "BOW"}
+			zeroHpSnapshots[2].placementCell = 1
+		end
+		if zeroHpSnapshots[3] ~= nil then
+			-- Separate the support member so healing cannot precede the isolated entry/death contract.
+			zeroHpSnapshots[3].placementCell = 9
 		end
 		return {
 			{ id = "MIXED_ATTRIBUTES", seed = 11021, snapshots = readiness,
@@ -87,14 +97,17 @@ script CombatDeterminismFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildActionFixturePair(integer archerPositionMilli, integer monsterPositionMilli, integer nextActionTick)
-		-- Build a ranged actor and an enemy for explicit placement and attack contracts.
+	method table BuildActionFixturePair(integer archerCell, integer monsterCell, integer nextActionTick)
+		-- Build consistent hex-cell actors for explicit attack, movement and cooldown contracts.
+		local archerPoint = _CombatGridGeometryLogic:Cell(archerCell)
+		local monsterPoint = _CombatGridGeometryLogic:Cell(monsterCell)
 		local skill = { id = "FIXTURE_RANGED", targetRule = "NEAREST", windupTicks = 1, recoveryTicks = 1,
 			cooldownTicks = 20,
 			targetParams = { hitType = "SINGLE", boxWidthMilli = 3000, maxTargets = 1 },
 			effect = { kind = "DAMAGE", damageType = "PHYSICAL", coefficientBp = 10000 } }
 		local archer = { id = "RC1", team = "PARTY", stableIndex = 1, alive = true,
-			positionMilli = archerPositionMilli, bodyWidthMilli = 700, hp = 100, maxHp = 100,
+			cell = archerCell, gridQ = archerPoint.q, gridR = archerPoint.r, rangeCells = 2,
+			positionMilli = math.floor(archerPoint.x * 10), bodyWidthMilli = 700, hp = 100, maxHp = 100,
 			attack = 10, magic = 0, defense = 0, resist = 0, dodgeBp = 0, vulnerableBp = 10000,
 			ranged = true, speedPerTick = _CombatRuntimeCatalogLogic:GetInteger("RANGED_SPEED_PER_TICK"),
 			rangeMilli = _CombatRuntimeCatalogLogic:GetInteger("RANGED_RANGE_MILLI"),
@@ -107,7 +120,8 @@ script CombatDeterminismFixtureLogic extends Logic
 			statuses = {}, shieldStacks = {}, cooldownUntil = {}, skills = {},
 			basicSkill = skill, modifiers = {} }
 		local monster = { id = "RM1", team = "MONSTER", stableIndex = 101, alive = true,
-			positionMilli = monsterPositionMilli, bodyWidthMilli = 700, hp = 500, maxHp = 500,
+			cell = monsterCell, gridQ = monsterPoint.q, gridR = monsterPoint.r, rangeCells = 1,
+			positionMilli = math.floor(monsterPoint.x * 10), bodyWidthMilli = 700, hp = 500, maxHp = 500,
 			attack = 5, magic = 0, defense = 0, resist = 0, dodgeBp = 0, vulnerableBp = 10000,
 			ranged = false, speedPerTick = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
 			rangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
@@ -119,13 +133,18 @@ script CombatDeterminismFixtureLogic extends Logic
 			lastChaseCueTargetId = "", lastChaseCueTick = -1000000,
 			statuses = {}, shieldStacks = {}, cooldownUntil = {}, skills = {},
 			basicSkill = skill, modifiers = {} }
-		return { skill = skill, archer = archer, monster = monster, units = { archer, monster } }
+		local units = { archer, monster }
+		for _, unit in ipairs(units) do
+			_MonsterSkillCombatLogic:Initialize(unit)
+			_PlacementCombatManaLogic:Initialize(unit)
+		end
+		return { skill = skill, archer = archer, monster = monster, units = units }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean RunZeroHpDeathContract()
 		-- D1 second half: an entry-corrected unit that reaches 0 HP dies exactly once and never acts again.
-		local pair = self:BuildActionFixturePair(0, 2000, 1)
+		local pair = self:BuildActionFixturePair(20, 21, 1)
 		local entryMinHp = math.max(1, _CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP"))
 		pair.archer.maxHp = entryMinHp
 		pair.archer.hp = 0
@@ -318,19 +337,15 @@ script CombatDeterminismFixtureLogic extends Logic
 		local units = self:BuildContractFixtureUnits()
 		local collider = self:RunContractTauntAndColliderTests(units.units, units.tank, units.nearAlly, rng)
 		local selector = self:RunContractSelectorProjectileTests(rng)
-		local ready = self:BuildActionFixturePair(0, 0, 1)
-		ready.archer.rangeCells = 2
-		_PlacementCombatGridLogic:InitializeUnits(ready.units, {{placementCell = 20}})
+		local ready = self:BuildActionFixturePair(20, 21, 1)
+		assert(_CombatColliderLogic:IsTargetInAttackBox(ready.archer, ready.monster, ready.skill), "FIXTURE_READY_OUTSIDE_RANGE")
 		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
 		_HeadlessCombatActionLogic:StepUnits({ready.archer}, ready.units, {}, {}, 1, rng, {})
 		local attackWhenReady = ready.archer.state == "WINDUP" and ready.archer.cell == 20
-		local waiting = self:BuildActionFixturePair(0, 0, 40)
-		waiting.archer.rangeCells = 2
-		_PlacementCombatGridLogic:InitializeUnits(waiting.units, {{placementCell = 20}})
+		local waiting = self:BuildActionFixturePair(20, 21, 40)
 		_HeadlessCombatActionLogic:StepUnits({waiting.archer}, waiting.units, {}, {}, 1, rng, {})
 		local partyFixedOnCooldown = waiting.archer.cell == 20 and waiting.archer.state ~= "WINDUP"
-		local far = self:BuildActionFixturePair(0, 0, 1)
-		_PlacementCombatGridLogic:InitializeUnits(far.units, {{placementCell = 1}})
+		local far = self:BuildActionFixturePair(1, 21, 1)
 		_HeadlessCombatActionLogic:StepUnits({far.archer}, far.units, {}, {}, 1, rng, {})
 		local partyApproaches = _CombatGridGeometryLogic:Distance(1, far.archer.cell) == 1 and far.archer.state ~= "WINDUP"
 		local fromCell = far.monster.cell

@@ -1,0 +1,637 @@
+@Logic
+script SkillShowcaseArtEditorLogic extends Logic
+
+	property Entity Root = nil
+	property table View = nil
+	property table Scene = nil
+	property table Catalog = nil
+	property table Choices = {}
+	property integer Choice = 1
+	property table Handlers = {}
+	property table Inputs = {}
+	property table Invalid = {}
+	property boolean Painting = false
+	property boolean Dirty = false
+	property boolean Opened = false
+	property string Revision = ""
+	property string Pending = ""
+	property integer Ticket = 0
+	property number PendingAge = 0
+	property integer EditVersion = 0
+	property integer RequestVersion = 0
+	property table SavedScene = nil
+	property string PickerKind = ""
+	property string PickerQuery = ""
+	property integer PickerPage = 1
+	property table PickerRows = {}
+	property table DirtyKeys = {}
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- All editor input is contained in the provided Art panel.
+		local entity = self.Root
+		for name in string.gmatch(suffix, "[^/]+") do
+			if not isvalid(entity) then return nil end
+			entity = entity:GetChildByName(name)
+		end
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Label(string suffix, string value)
+		-- Keep status and control labels local to this editor instance.
+		local entity = self:Find(suffix)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Copy(table value)
+		-- Copy serializable authoring state; no native entities enter a save payload.
+		return _HttpService:JSONDecode(_HttpService:JSONEncode(value))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(Entity root, table view)
+		-- Reopen committed project settings and retain pending drafts across ordinary navigation.
+		self.Root, self.View, self.Opened = root, view, true
+		_CombatVisualPresetCatalogLogic.PreviewActive = true
+		_CombatVisualPresetCatalogLogic:EnsureLoaded()
+		if self.Scene == nil then
+			self.Scene = self:Copy(_CombatVisualPresetCatalogLogic.Scene)
+		end
+		self.Scene.weaponId = self.Scene.weaponId or "wp_rust_sword"
+		self.Scene.monsterId = self.Scene.monsterId or "mon_slime"
+		self.Scene.attackSpeed = self.Scene.attackSpeed or 1
+		self.Scene.positions = self.Scene.positions or {{x=200,y=0}}
+		self.Scene.selectedTarget = self.Scene.selectedTarget or 1
+		self.Scene.monsterAttacks = self.Scene.monsterAttacks == true
+		self.Scene.basicAttack = self.Scene.basicAttack == true
+		self.Scene.showSamples = self.Scene.showSamples ~= false
+		self.Scene.skillId = self.Scene.skillId or ""
+		if self.SavedScene == nil then self.SavedScene = self:Copy(self.Scene) end
+		if _CombatVisualPresetCatalogLogic.Draft == nil then _CombatVisualPresetCatalogLogic.Draft = _CombatVisualPresetCatalogLogic:CopyPresets() end
+		self:LoadFallbackCatalog()
+		self:Bind()
+		self.View.Refresh(self.Scene,self.Catalog)
+		if self.Scene.skillId ~= "" then self.View.SelectSkill(self.Scene.skillId) end
+		self:Render()
+		_SkillShowcasePresetBridgeLogic:Install(function(payload,ticket) self:Receive(payload,ticket) end)
+		self:Request("CATALOG")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LoadFallbackCatalog()
+		-- Public presentation tables keep scene selection working even if the save helper is offline.
+		if self.Catalog ~= nil then return end
+		self.Catalog = {monsters={},weapons={},monsterIds={},weaponIds={"UNARMED"}}
+		self.Catalog.weapons.UNARMED = {name="맨손"}
+		local monsters = _DataService:GetTable("MonsterVisualData")
+		for row=1,monsters:GetRowCount() do
+			local id = monsters:GetCell(row,"monsterId")
+			self.Catalog.monsters[id] = {name=_PresentationCopyCatalogLogic:Text(_PresentationAssetCatalogLogic:GetMonsterLocaleKey(id))}
+			table.insert(self.Catalog.monsterIds,id)
+		end
+		local weapons = _DataService:GetTable("EquipmentVisualData")
+		for row=1,weapons:GetRowCount() do
+			if string.find(weapons:GetCell(row,"avatarSlot") or "","WEAPON",1,true) then
+				local id = weapons:GetCell(row,"templateId")
+				self.Catalog.weapons[id] = {name=id}
+				table.insert(self.Catalog.weaponIds,id)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Bind()
+		-- Buttons use the standard click binding, including the project's click sound.
+		if self._T.bound then return end
+		self._T.bound = true
+		local actions = {
+			["/Scene/Weapon"]=function() self:OpenPicker("weaponId") end,
+			["/Scene/Monster"]=function() self:OpenPicker("monsterId") end,
+			["/Preset/Name"]=function() self:OpenPicker("preset") end,
+			["/SceneTab"]=function() if not self:CommitBeforeAction() then return end self:Find("/Scene").Enable=true self:Find("/Preset").Enable=false end,
+			["/PresetTab"]=function() if not self:CommitBeforeAction() then return end self:Find("/Scene").Enable=false self:Find("/Preset").Enable=true self:Render() end,
+			["/Scene/WeaponPrev"]=function() self:Cycle("weaponId",-1) end,["/Scene/WeaponNext"]=function() self:Cycle("weaponId",1) end,
+			["/Scene/MonsterPrev"]=function() self:Cycle("monsterId",-1) end,["/Scene/MonsterNext"]=function() self:Cycle("monsterId",1) end,
+			["/Scene/SpeedDown"]=function() if self:CommitBeforeAction() then self:SetSpeed(self.Scene.attackSpeed-.1) end end,
+			["/Scene/SpeedUp"]=function() if self:CommitBeforeAction() then self:SetSpeed(self.Scene.attackSpeed+.1) end end,
+			["/Scene/Mode"]=function() if not self:CommitBeforeAction() then return end self.Scene.monsterAttacks=not self.Scene.monsterAttacks self:Changed() end,
+			["/Scene/Basic"]=function() if not self:CommitBeforeAction() then return end self.View.Stop() self.Scene.basicAttack=not self.Scene.basicAttack self:Changed() end,
+			["/Scene/Samples"]=function() if not self:CommitBeforeAction() then return end self.Scene.showSamples=not self.Scene.showSamples self:Changed() end,
+			["/Scene/Add"]=function() self:AddMonster() end,["/Scene/Remove"]=function() self:RemoveMonster() end,
+			["/Preset/Previous"]=function() self:SelectPreset((self.Choice-2)%#self.Choices+1) end,
+			["/Preset/Next"]=function() self:SelectPreset(self.Choice%#self.Choices+1) end,
+			["/Preset/Reset"]=function() self:ResetPreset() end,
+			["/Preset/Revert"]=function() self:Revert() end,
+			["/Save"]=function() self:Request("SAVE") end,["/Connect"]=function() self:Request("LOAD") end}
+		for path, callback in pairs(actions) do _UIScreenStateLogic:BindClick(self.Handlers,self:Find(path),callback) end
+		for _, name in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+			local field = name
+			for _, direction in ipairs({-1,1}) do
+				local sign = direction
+				_UIScreenStateLogic:BindClick(self.Handlers,self:Find("/Preset/"..field..(sign<0 and "/Down" or "/Up")),function()
+					if not self:CommitBeforeAction() then return end
+					local value = _CombatVisualPresetCatalogLogic:Get(self.Choices[self.Choice].key)
+					self:SetValue(field,tostring(value[field]+sign*(string.sub(field,1,5)=="scale" and .05 or 1)))
+				end)
+			end
+			self:BindInput("/Preset/"..field.."/Value",function(value) self:SetValue(field,value) end)
+		end
+		self:BindInput("/Scene/Speed",function(value)
+			local speed = tonumber(value)
+			if speed == nil or speed ~= speed or speed<.1 or speed>5 then self.Invalid.speed=true self:Status("공격속도: 0.1~5를 입력하세요") return end
+			self.Invalid.speed=nil self:SetSpeed(speed)
+		end)
+		self:BindPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindInput(string path, any callback)
+		-- End-edit permits negative signs and decimal typing without fighting the user's caret.
+		local entity = self:Find(path)
+		local subscription = entity:ConnectEvent(TextInputEndEditEvent,function(event)
+			if self.Opened and not self.Painting and event.text==entity.TextGUIRendererInputComponent.Text then callback(event.text or "") end
+		end)
+		local changed = entity:ConnectEvent(TextInputValueChangeEvent,function(event)
+			-- Protect in-progress text from a save/load acknowledgement before EndEdit arrives.
+			if not self.Opened or self.Painting or not entity.TextGUIRendererInputComponent.IsFocused then return end
+			if event.text==((self._T.paintedInputs or {})[path]) then return end
+			self.Dirty=true
+			self.EditVersion+=1
+			self:Status("저장하지 않은 변경사항")
+		end)
+		table.insert(self.Inputs,{entity=entity,subscription=subscription,changeSubscription=changed})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintInput(string path, string value, boolean force)
+		-- Asynchronous refreshes preserve the caret text; an explicit restore replaces it.
+		local entity=self:Find(path)
+		if not isvalid(entity) then return end
+		local input=entity.TextGUIRendererInputComponent
+		if input.IsFocused and not force then return end
+		self._T.paintedInputs=self._T.paintedInputs or {}
+		self._T.paintedInputs[path]=value
+		if input.Text~=value then input.Text=value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Status(string value)
+		-- Success appears only after a verified project write, never after a local preview update.
+		self:Label("/SaveStatus",value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Changed()
+		-- A version counter protects edits made while an asynchronous load/save is in flight.
+		self._T.sceneRefreshDelay = nil
+		self.Dirty = true self.EditVersion += 1
+		self:Status("저장하지 않은 변경사항")
+		self.View.Refresh(self.Scene,self.Catalog)
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateSelectedSkill(string skillId, boolean restored)
+		-- A manual skill choice is an edit; loading a saved selection is only a repaint.
+		if not self.Opened or self.Scene == nil then return end
+		if self.Scene.skillId ~= skillId then
+			self.Scene.skillId = skillId
+			if not restored then
+				self.Dirty = true self.EditVersion += 1
+				self:Status("저장하지 않은 변경사항")
+			end
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cycle(string field, integer direction)
+		-- Monster selection changes only the selected placement, allowing mixed monster scenes.
+		if not self:CommitBeforeAction() then return end
+		if self._T.sceneRefreshDelay == nil then self.View.Stop() end
+		local list = field == "weaponId" and self.Catalog.weaponIds or self.Catalog.monsterIds
+		local current = field == "weaponId" and self.Scene.weaponId or (self.Scene.positions[self.Scene.selectedTarget].monsterId or self.Scene.monsterId)
+		local index = 1
+		for i,id in ipairs(list) do if id == current then index=i break end end
+		self.Scene[field] = list[(index-1+direction)%#list+1]
+		if field == "monsterId" then self.Scene.positions[self.Scene.selectedTarget].monsterId=self.Scene.monsterId end
+		if field == "monsterId" then
+			-- Labels follow every click; fast browsing loads only the final selected monster.
+			self.Dirty = true self.EditVersion += 1
+			self._T.sceneRefreshDelay = .12
+			self:Status("저장하지 않은 변경사항") self:Render()
+		else self:Changed() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FlushSceneRefresh()
+		-- Commit the latest selection before previewing or saving, without losing any clicks.
+		if self._T.sceneRefreshDelay == nil then return end
+		self._T.sceneRefreshDelay = nil
+		if self.Opened then self.View.Refresh(self.Scene,self.Catalog) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpeed(number value)
+		-- Cadence is a scene control; it never edits a weapon's balance statistics.
+		local speed=math.max(.1,math.min(5,math.floor(value*100+.5)/100))
+		self:PaintInput("/Scene/Speed",tostring(speed),true)
+		if self.Scene.attackSpeed==speed then self.Invalid.speed=nil self:Render() return end
+		self.Scene.attackSpeed = speed
+		self.Invalid.speed=nil self:Changed()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddMonster()
+		-- Add a separately selectable monster around the stationary character.
+		if #self.Scene.positions >= 6 then self:Status("몬스터는 최대 6마리까지 배치할 수 있습니다") return end
+		if not self:CommitBeforeAction() then return end
+		self.View.Stop()
+		local index = #self.Scene.positions+1
+		self.Scene.monsterId=self.Scene.positions[self.Scene.selectedTarget].monsterId or self.Scene.monsterId
+		local angle = (index-1)*math.pi/3
+		table.insert(self.Scene.positions,{x=math.cos(angle)*240,y=math.sin(angle)*145,monsterId=self.Scene.monsterId})
+		self.Scene.selectedTarget=index self:Changed()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemoveMonster()
+		-- Keep one target so hit/projectile previews always have a valid recipient.
+		if #self.Scene.positions<=1 then return end
+		if not self:CommitBeforeAction() then return end
+		self.View.Stop()
+		table.remove(self.Scene.positions,self.Scene.selectedTarget)
+		self.Scene.selectedTarget=math.min(self.Scene.selectedTarget,#self.Scene.positions)
+		self:Changed()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BuildChoices()
+		-- Scope is explicit: actor, skill, weapon, and shared resource corrections remain distinct.
+		local monster = self.Scene.positions[self.Scene.selectedTarget].monsterId or self.Scene.monsterId
+		self.Choices = {{key="ACTOR:"..monster,label="선택 몬스터 크기 / 위치"},{key="ACTOR:CHARACTER",label="캐릭터 크기 / 위치"},
+			{key="HUD:CHARACTER:HP",label="캐릭터 체력바"},{key="HUD:"..monster..":HP",label="선택 몬스터 체력바"},
+			{key="HUD:CHARACTER:STATUS",label="캐릭터 상태 아이콘"},{key="HUD:"..monster..":STATUS",label="선택 몬스터 상태 아이콘"},
+			{key="HIT:CHARACTER",label="캐릭터 피격 이펙트"},{key="HIT:"..monster,label="선택 몬스터 피격 이펙트"},
+			{key="HUD:CHARACTER:DAMAGE",label="캐릭터 피해 숫자"},{key="HUD:"..monster..":DAMAGE",label="선택 몬스터 피해 숫자"},
+			{key="HUD:CHARACTER:CUE",label="캐릭터 스킬 문구"},{key="HUD:"..monster..":CUE",label="선택 몬스터 스킬 문구"}}
+		local labels = {CAST="공격 이펙트",HIT="적중 이펙트",PROJECTILE="투사체",AREA="장판 이펙트"}
+		for _, scope in ipairs({{key="BASIC:"..self.Scene.weaponId,label="장착 무기 "},{key="BASIC:"..monster,label="몬스터 기본공격 "}}) do
+			for _, part in ipairs({"CAST","HIT","PROJECTILE"}) do table.insert(self.Choices,{key=scope.key..":"..part,label=scope.label..labels[part]}) end
+		end
+		local entry = self.View.GetEntry()
+		if entry ~= nil then
+			for _, part in ipairs({"CAST","HIT","PROJECTILE","AREA"}) do table.insert(self.Choices,{key="SKILL:"..entry.sourceSkillKey..":"..part,label="선택 스킬 "..labels[part]}) end
+			local visual = _PresentationAssetCatalogLogic:GetSkillVisual(entry.sourceSkillKey) or {}
+			for _, part in ipairs({{field="casterRuid",label="시전"},{field="hitRuid",label="적중"},{field="projectileRuid",label="투사체"}}) do
+				local ruid = visual[part.field] or ""
+				if #ruid==32 then table.insert(self.Choices,{key="EFFECT:"..ruid,label="공용 리소스 · "..part.label}) end
+			end
+		end
+		local seen={}
+		for _,row in ipairs(self.Choices) do seen[row.key]=true end
+		for _,slot in ipairs({{key="PROJECTILE.ARROW.DEFAULT",label="화살"},{key="COMBAT.BASIC_PROJECTILE.FLIGHT",label="마력 투사체"},
+			{key="COMBAT.BASIC_PROJECTILE.HIT",label="마력 적중"},{key="COMBAT.BASIC_MELEE.CAST",label="기본공격"},{key="COMBAT.BASIC_MELEE.HIT",label="기본 적중"}}) do
+			local ruid=_PresentationAssetCatalogLogic:GetRuid(slot.key)
+			local key="EFFECT:"..ruid
+			if #ruid==32 and not seen[key] then table.insert(self.Choices,{key=key,label="공용 리소스 · "..slot.label}) seen[key]=true end
+		end
+		self.Choice=math.max(1,math.min(self.Choice,#self.Choices))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetValue(string field, string text)
+		-- Invalid edits remain visible and block saving instead of silently clamping the preset.
+		local choice = self.Choices[self.Choice]
+		local value = _CombatVisualPresetCatalogLogic:Get(choice.key)
+		local previous=value[field]
+		value[field] = tonumber(text)
+		if not _CombatVisualPresetCatalogLogic:Valid(value) then self.Invalid[field]=true self:Status("위치 ±2000 / 배율 0.05~10 / 회전 ±360") return end
+		value[field]=math.floor(value[field]*100+.5)/100
+		self.Invalid[field]=nil
+		self:PaintInput("/Preset/"..field.."/Value",string.format("%.2f",value[field]),true)
+		if previous==value[field] then self:Render() return end
+		_CombatVisualPresetCatalogLogic.Draft[choice.key]=value
+		self.DirtyKeys[choice.key]=true
+		self:Changed()
+		if string.sub(choice.key,1,6)~="ACTOR:" and not string.find(choice.key,":HP",1,true)
+			and not string.find(choice.key,":STATUS",1,true) then self.View.Preview() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectPreset(integer index)
+		-- Commit the old field owner before repainting the inspector for a different preset.
+		if not self:CommitBeforeAction() then return end
+		self.Choice=index
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetPreset()
+		-- Reset is an explicit discard for this preset, including text still under the caret.
+		local key=self.Choices[self.Choice].key
+		_CombatVisualPresetCatalogLogic.Draft[key]=nil
+		self.DirtyKeys[key]=true
+		local value=_CombatVisualPresetCatalogLogic:Get(key)
+		for _,field in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+			self.Invalid[field]=nil
+			self:PaintInput("/Preset/"..field.."/Value",string.format("%.2f",value[field]),true)
+		end
+		self:Changed() self.View.Preview()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Painting input values is guarded so restoring or loading cannot manufacture dirty edits.
+		if not self.Opened then return end
+		self:BuildChoices()
+		self.Painting=true
+		local monster = self.Scene.positions[self.Scene.selectedTarget].monsterId or self.Scene.monsterId
+		self:Label("/Scene/Weapon",(self.Catalog.weapons[self.Scene.weaponId] or {}).name or self.Scene.weaponId)
+		self:Label("/Scene/Monster",tostring(self.Scene.selectedTarget).." / "..tostring(#self.Scene.positions).."\n"..((self.Catalog.monsters[monster] or {}).name or monster))
+		if not self.Invalid.speed then self:PaintInput("/Scene/Speed",tostring(self.Scene.attackSpeed),self._T.forceInputPaint==true) end
+		self:Label("/Scene/Mode",self.Scene.monsterAttacks and "몬스터: 공격 모션" or "몬스터: 정지")
+		self:Label("/Scene/Basic",self.Scene.basicAttack and "재생: 무기 기본공격" or "재생: 선택 스킬")
+		self:Label("/Scene/Samples",self.Scene.showSamples and "상태 샘플: 켬" or "상태 샘플: 끔")
+		local choice = self.Choices[self.Choice]
+		local changedChoice=self._T.paintedPresetKey~=choice.key
+		self._T.paintedPresetKey=choice.key
+		self:Label("/Preset/Name",choice.label.."\n"..tostring(self.Choice).." / "..tostring(#self.Choices))
+		local value = _CombatVisualPresetCatalogLogic:Get(choice.key)
+		for _, field in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+			if changedChoice then self.Invalid[field]=nil end
+			if not self.Invalid[field] then self:PaintInput("/Preset/"..field.."/Value",string.format("%.2f",value[field]),changedChoice or self._T.forceInputPaint==true) end
+		end
+		self.Painting=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SavePayload()
+		-- Encode detached scalar data; Maker cannot infer an empty Lua table's JSON object type.
+		local presets = {}
+		for key, value in pairs(_CombatVisualPresetCatalogLogic.Draft or {}) do
+			presets[key] = {x=value.x,y=value.y,scaleX=value.scaleX,scaleY=value.scaleY,rotation=value.rotation}
+		end
+		local positions = {}
+		for _, position in ipairs(self.Scene.positions) do
+			table.insert(positions,{x=position.x,y=position.y,monsterId=position.monsterId or self.Scene.monsterId})
+		end
+		local scene = {weaponId=self.Scene.weaponId,attackSpeed=self.Scene.attackSpeed,monsterId=self.Scene.monsterId,
+			monsterAttacks=self.Scene.monsterAttacks,positions=positions,selectedTarget=self.Scene.selectedTarget,
+			skillId=self.Scene.skillId or "",basicAttack=self.Scene.basicAttack,showSamples=self.Scene.showSamples}
+		local envelope = _HttpService:JSONEncode({schema=1,revision=self.Revision,scene=scene})
+		local encodedPresets = next(presets) == nil and "{}" or _HttpService:JSONEncode(presets)
+		return string.sub(envelope,1,#envelope-1)..',"presets":'..encodedPresets..'}'
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Request(string action)
+		-- Save carries the loaded revision and a frozen snapshot, preventing lost-update overwrites.
+		if not self.Opened or self.Pending~="" then return end
+		if action=="SAVE" then self:FlushSceneRefresh() end
+		if action=="SAVE" and not self:FlushInputs() then return end
+		if action == "SAVE" and (self.Revision=="" or next(self.Invalid)~=nil) then self:Status(self.Revision=="" and "StartArtSimulator.cmd 실행 후 저장 연결" or "잘못된 입력값을 먼저 수정하세요") return end
+		local payload=""
+		if action == "SAVE" then
+			local entry=self.View.GetEntry() self.Scene.skillId=entry~=nil and entry.sourceSkillKey or ""
+			local ok, encoded = pcall(function() return self:SavePayload() end)
+			if not ok then self:Status("저장 데이터 구성 실패 · 편집값은 유지됩니다") return end
+			payload=encoded
+		end
+		self.Ticket+=1
+		self.Pending,self.PendingAge=action,0 self.RequestVersion=self.EditVersion
+		self:Status(action=="SAVE" and "프로젝트 파일에 저장 중..." or "저장 도구 연결 중...")
+		_SkillShowcasePresetBridgeLogic:Request(action,payload,self.Ticket)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Receive(string payload, integer ticket)
+		-- Failed/stale responses cannot clear drafts, claim success or re-open a closed scene.
+		if not self.Opened or ticket~=self.Ticket or self.Pending=="" then return end
+		local action=self.Pending self.Pending=""
+		local ok,result=pcall(function() return _HttpService:JSONDecode(payload) end)
+		if not ok or type(result)~="table" or result.ok~=true then
+			local conflict=ok and type(result)=="table" and result.error=="REVISION_CONFLICT"
+			local connected=ok and type(result)=="table" and result.error~=nil
+			self:Status(conflict and "파일 변경 충돌 · 저장 연결로 갱신하세요"
+				or connected and "파일 저장 실패 · 편집값은 유지됩니다" or "저장 연결 실패 · StartArtSimulator.cmd 실행")
+			return
+		end
+		if action=="CATALOG" then
+			for id,value in pairs(result.monsters or {}) do self.Catalog.monsters[id]=value end
+			for id,value in pairs(result.weapons or {}) do self.Catalog.weapons[id]=value end
+			self.View.Refresh(self.Scene,self.Catalog) self:Render() self:Request("LOAD") return
+		end
+		self.Revision=result.revision
+		if self.View.SaveLocation~=nil then self.View.SaveLocation(result.workspace or "") end
+		local edited=self.RequestVersion~=self.EditVersion
+		local draft=_CombatVisualPresetCatalogLogic.Draft
+		_CombatVisualPresetCatalogLogic:Commit(result.presets,result.scene)
+		self.SavedScene=self:Copy(result.scene)
+		if edited or action=="LOAD" and self.Dirty then
+			local merged=_CombatVisualPresetCatalogLogic:CopyPresets()
+			for key,_ in pairs(self.DirtyKeys) do merged[key]=draft[key] end
+			_CombatVisualPresetCatalogLogic.Draft=merged
+			self.View.Refresh(self.Scene,self.Catalog)
+			self:Status("연결됨 · 편집 중인 변경사항 유지")
+		else
+			self.Scene=self:Copy(result.scene) self.Dirty=false self.Invalid={} self.DirtyKeys={}
+			self.View.Stop() self.View.Refresh(self.Scene,self.Catalog)
+			if self.Scene.skillId~="" then self.View.SelectSkill(self.Scene.skillId) end
+			self:Status(action=="SAVE" and "저장 완료 · 출시 데이터에 반영됨" or "프로젝트 저장값 불러옴")
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Revert()
+		-- Explicitly discard the current draft and restore the last acknowledged project snapshot.
+		if self.Pending=="SAVE" then self:Status("저장 완료 후 복원할 수 있습니다") return end
+		self.View.Stop()
+		self.Ticket+=1
+		self.Pending=""
+		_CombatVisualPresetCatalogLogic.Draft=_CombatVisualPresetCatalogLogic:CopyPresets()
+		self.Scene=self:Copy(self.SavedScene) self.Dirty=false self.Invalid={} self.DirtyKeys={} self.EditVersion+=1
+		self._T.sceneRefreshDelay=nil
+		self._T.forceInputPaint=true
+		self.View.Refresh(self.Scene,self.Catalog)
+		if (self.Scene.skillId or "")~="" then self.View.SelectSkill(self.Scene.skillId) end
+		self:Render() self:Status("마지막 저장값 복원")
+		self._T.forceInputPaint=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update(number delta)
+		-- A disconnected local helper cannot leave Save permanently stuck in a pending state.
+		if self._T.sceneRefreshDelay ~= nil then
+			self._T.sceneRefreshDelay -= delta
+			if self._T.sceneRefreshDelay <= 0 then self:FlushSceneRefresh() end
+		end
+		if self.Pending=="" then return end
+		self.PendingAge+=delta
+		if self.PendingAge>12 then
+			self.Pending=""
+			self.Ticket+=1
+			self:Status("응답 시간 초과 · 편집값 유지됨")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Navigation keeps the draft but invalidates network replies and client callbacks.
+		if self.Opened and self._T.paintedPresetKey~=nil then self:CommitInputs(false) end
+		self._T.sceneRefreshDelay = nil
+		self.Opened=false
+		self.Ticket+=1
+		self.Pending=""
+		_CombatVisualPresetCatalogLogic.PreviewActive = false
+		local picker=self:PickFind("")
+		if isvalid(picker) then picker.Enable=false end
+		_SkillShowcasePresetBridgeLogic:Install(nil)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnect every authored control once the Maker play session ends.
+		self:Close()
+		_UIScreenStateLogic:UnbindAll(self.Handlers)
+		for _, input in ipairs(self.Inputs) do
+			if isvalid(input.entity) then
+				input.entity:DisconnectEvent(input.event or TextInputEndEditEvent,input.subscription)
+				if input.changeSubscription~=nil then input.entity:DisconnectEvent(TextInputValueChangeEvent,input.changeSubscription) end
+			end
+		end
+		self.Inputs={} self._T.bound=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FlushInputs()
+		-- Save includes the text still under the caret even if native end-edit arrives after click.
+		return self:CommitInputs(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CommitBeforeAction()
+		-- Initial opening has no painted input owner yet; later actions must finish that owner's edit.
+		if not self.Opened or self._T.paintedPresetKey==nil then return true end
+		return self:FlushInputs()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CommitInputs(boolean repaint)
+		-- Validate the whole input transaction before publishing any field or changing its owner.
+		local key=self._T.paintedPresetKey or self.Choices[self.Choice].key
+		local value=_CombatVisualPresetCatalogLogic:Get(key)
+		local previous=_CombatVisualPresetCatalogLogic:Get(key)
+		for _,field in ipairs({"x","y","scaleX","scaleY","rotation"}) do
+			local number=tonumber(self:Find("/Preset/"..field.."/Value").TextGUIRendererInputComponent.Text)
+			value[field]=number
+		end
+		local speed=tonumber(self:Find("/Scene/Speed").TextGUIRendererInputComponent.Text)
+		if not _CombatVisualPresetCatalogLogic:Valid(value) or speed==nil or speed~=speed or speed<.1 or speed>5 then
+			self:Status("잘못된 입력값을 먼저 수정하세요") return false
+		end
+		local changed=false
+		for field,number in pairs(value) do
+			value[field]=math.floor(number*100+.5)/100
+			changed=changed or previous[field]~=value[field]
+		end
+		speed=math.floor(speed*100+.5)/100
+		if changed then _CombatVisualPresetCatalogLogic.Draft[key]=value self.DirtyKeys[key]=true end
+		local sceneChanged=speed~=self.Scene.attackSpeed
+		self.Scene.attackSpeed=speed
+		self.Invalid={}
+		if changed or sceneChanged then
+			if repaint then self:Changed()
+			else self.Dirty=true self.EditVersion+=1 end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity PickFind(string suffix)
+		-- The modal is a sibling of the inspector so its input surface covers the full screen.
+		if not isvalid(self.Root) or not isvalid(self.Root.Parent) then return nil end
+		local entity=self.Root.Parent:GetChildByName("ArtPicker")
+		for part in string.gmatch(suffix,"[^/]+") do
+			if not isvalid(entity) then return nil end
+			entity=entity:GetChildByName(part)
+		end
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindPicker()
+		-- One reusable picker supports names/IDs and bounded pages for all three catalogs.
+		local bind=function(path,callback) _UIScreenStateLogic:BindClick(self.Handlers,self:PickFind("/Window/"..path),callback) end
+		bind("Close",function() self:PickFind("").Enable=false end)
+		bind("Previous",function() self.PickerPage=math.max(1,self.PickerPage-1) self:RenderPicker() end)
+		bind("Next",function() self.PickerPage=math.min(math.max(1,math.ceil(#self.PickerRows/7)),self.PickerPage+1) self:RenderPicker() end)
+		for i=1,7 do local row=i bind("Row"..tostring(i),function() self:ChoosePicker((self.PickerPage-1)*7+row) end) end
+		local input=self:PickFind("/Window/Search")
+		local subscription=input:ConnectEvent(TextInputValueChangeEvent,function(event)
+			self.PickerQuery=event.text or "" self.PickerPage=1 self:FilterPicker()
+		end)
+		table.insert(self.Inputs,{entity=input,event=TextInputValueChangeEvent,subscription=subscription})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPicker(string kind)
+		-- Opening a catalog is read-only; selecting a row commits the explicit choice.
+		if not self:CommitBeforeAction() then return end
+		self.PickerKind=kind self.PickerQuery="" self.PickerPage=1
+		self:PickFind("/Window/Search").TextGUIRendererInputComponent.Text=""
+		self:PickFind("/Window/Title").TextGUIRendererComponent.Text=kind=="preset" and "보정할 부분 선택" or kind=="weaponId" and "장착 무기 선택" or "등장 몬스터 선택"
+		self:PickFind("").Enable=true
+		_UILogic:SetSiblingIndex(self:PickFind("").UITransformComponent,1000000)
+		self:FilterPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FilterPicker()
+		-- Search includes stable IDs as well as displayed Korean names, without changing the scene.
+		self.PickerRows={}
+		local source={}
+		if self.PickerKind=="preset" then
+			for i,row in ipairs(self.Choices) do table.insert(source,{id=row.key,label=row.label,index=i}) end
+		else
+			local monster=self.PickerKind=="monsterId"
+			local ids=monster and self.Catalog.monsterIds or self.Catalog.weaponIds
+			local rows=monster and self.Catalog.monsters or self.Catalog.weapons
+			for _,id in ipairs(ids) do table.insert(source,{id=id,label=(rows[id] or {}).name or id}) end
+		end
+		local query=string.lower(self.PickerQuery)
+		for _,row in ipairs(source) do
+			if query=="" or string.find(string.lower(row.label.." "..row.id),query,1,true) then table.insert(self.PickerRows,row) end
+		end
+		self:RenderPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPicker()
+		-- Hidden rows cannot retain selection handlers for data from a previous page.
+		for i=1,7 do
+			local row=self.PickerRows[(self.PickerPage-1)*7+i]
+			local button=self:PickFind("/Window/Row"..tostring(i))
+			button.Enable=row~=nil
+			if row~=nil then button.TextGUIRendererComponent.Text=row.label.."  ·  "..row.id end
+		end
+		self:PickFind("/Window/Page").TextGUIRendererComponent.Text=tostring(self.PickerPage).." / "..tostring(math.max(1,math.ceil(#self.PickerRows/7))).."  ·  "..tostring(#self.PickerRows).."개"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChoosePicker(integer index)
+		-- Commit only the selected row; monster identity is stored on its own placement.
+		local row=self.PickerRows[index]
+		if row==nil then return end
+		if not self:CommitBeforeAction() then return end
+		self:PickFind("").Enable=false
+		if self.PickerKind=="preset" then self:SelectPreset(row.index) return end
+		self.View.Stop()
+		self.Scene[self.PickerKind]=row.id
+		if self.PickerKind=="monsterId" then self.Scene.positions[self.Scene.selectedTarget].monsterId=row.id end
+		self:Changed()
+	end
+end

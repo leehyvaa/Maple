@@ -7,7 +7,7 @@ const ROOT=path.resolve(__dirname,"../../../.."),U="MOD.Core.UITransformComponen
 test("all item borders belong to slots, stay inside bounds, and survive icon resizing/rebuild",()=>{
   const print=console.log;console.log=()=>{};
   try{
-    let count=0;
+    let count=0, rewardSummaryCount=0;
     for(const file of fs.readdirSync(path.join(ROOT,"ui")).filter(f=>f.endsWith(".ui"))){
       const b=UIBuilder.read(path.join(ROOT,"ui",file));
       const slots=b.listEntities().filter(e=>isItemGridSlot(e.path));
@@ -20,7 +20,7 @@ test("all item borders belong to slots, stay inside bounds, and survive icon res
       }
       for(const e of slots){
         const slot=e.path,p=gradeFramePath(b,slot),u=b.getComponent(p,U);
-        const bounds=b.getComponent(slot,U).RectSize;
+        const bounds=b.getComponent(p.slice(0,p.lastIndexOf("/")),U).RectSize;
         assert.equal(b.getId(e.path),ids.get(e.path));
         assert(!b.hasComponent(p,L),"faint line renderer must be removed");
         assert.equal(b.getComponent(p,'MOD.Core.CanvasGroupComponent').BlocksRaycasts,false);
@@ -38,11 +38,16 @@ test("all item borders belong to slots, stay inside bounds, and survive icon res
         if(icon)b.patch(icon.path,{rect_size:[22,32]});
         assert.equal(applyItemGradeFrames(b),0,"native icon fitting must not resize its containing frame");
         assert.equal(b.getId(p),frameId);assert.equal(JSON.stringify(b.getComponent(p,P)),before);
-        assert(!b.find(p+"/Shade1"));count++;
+        assert(!b.find(p+"/Shade1"));
+        if(slot.startsWith('/ui/RewardSummaryUI/')) {
+          assert(slot.endsWith('/ScrollViewport/Content/ItemTemplate'),"only the reward grid template has this border");
+          rewardSummaryCount++;
+        } else count++;
       }
       for(const e of b.listEntities().filter(e=>e.path.endsWith("/ExplorationGradeStrip")))assert.equal(e.enable,false);
     }
     assert.equal(count,14,"only inventory/picker/mail grids; the entire shop is excluded");
+    assert.equal(rewardSummaryCount,1,"the added reward-summary grid shares the same input-free border contract");
     const shop=UIBuilder.read(path.join(ROOT,"ui/ShopUI.ui"));
     assert(!shop.listEntities().some(e=>e.path.endsWith('/GradeFrame')),"no shop grade borders");
   }finally{console.log=print;}
@@ -52,7 +57,9 @@ test("public equipment visuals carry the same levels as authoritative equipment 
   const definitions=new Map(readCsv(path.join(base,"EquipmentCatalogData.csv")).rows.map(x=>[x.templateId,x.level]));
   const visuals=readCsv(path.join(base,"EquipmentVisualData.csv"));
   for(const row of visuals.rows)assert.equal(row.equipmentLevel,definitions.get(row.templateId),row.templateId);
-  assert.equal(visuals.rows.length,72);
+  const visualIds=visuals.rows.map(row=>row.templateId);
+  assert.equal(new Set(visualIds).size,visualIds.length,"each definition has one public visual");
+  assert.deepEqual([...visualIds].sort(),[...definitions.keys()].sort(),"visuals cover the complete authoritative equipment catalog");
 });
 test("warehouse consumable detail shares list bounds and preserves sliced button artwork",()=>{
   const b=UIBuilder.read(path.join(ROOT,"ui/ExpeditionMaintenanceUI.ui"));

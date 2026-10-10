@@ -162,6 +162,11 @@ script ExpeditionDispatchUILogic extends Logic
 		if _UIScreenRequestSessionLogic:AdvanceTimeout(self._T.dispatchSession, delta) then
 			self._T.dispatchReadId = ""
 			self._T.pendingMutationTheme = ""
+			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(self._T.dispatchSession) then
+				self.RequestPhase = "ERROR:REQUEST_TIMEOUT"
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. "REQUEST_TIMEOUT"
+				return
+			end
 			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
@@ -1024,9 +1029,7 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		self:RefreshMemberSelectionState(false)
-		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
-		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if memberRequired > 0 and #self.SelectedMemberIds == memberRequired then
+		if _ExpeditionDispatchSelectionPolicyLogic:IsMemberSelectionValid(self.Snapshot, self.SelectedMemberIds) then
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY")
 		end
 	end
@@ -1168,7 +1171,8 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if memberRequired <= 0 or #self.SelectedMemberIds ~= memberRequired or self.SelectedSquadId == "" then
+		if self.SelectedSquadId == ""
+			or not _ExpeditionDispatchSelectionPolicyLogic:IsMemberSelectionValid(self.Snapshot, self.SelectedMemberIds) then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.071")
 			return
 		end

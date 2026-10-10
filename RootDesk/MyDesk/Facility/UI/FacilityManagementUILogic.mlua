@@ -596,10 +596,17 @@ script FacilityManagementUILogic extends Logic
 		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then return end
 		local query = false
 		for slot, pending in pairs(self._T.scoutStarts or {}) do
-			pending.elapsed = (pending.elapsed or 0) + delta
-			if pending.elapsed >= readInvocationRule1().UI_REQUEST_TIMEOUT_SECONDS then
-				pending.elapsed = 0
-				query = true
+			if pending.retryReady ~= true then
+				pending.elapsed = (pending.elapsed or 0) + math.max(0, delta)
+				if pending.elapsed >= readInvocationRule1().UI_REQUEST_TIMEOUT_SECONDS then
+					pending.elapsed = 0
+					if _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(pending) then query = true
+					else
+						pending.retryReady = true
+						self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout")
+						self:Render()
+					end
+				end
 			end
 		end
 		if query then self:Refresh() end
@@ -643,7 +650,7 @@ script FacilityManagementUILogic extends Logic
 			if pending ~= nil then
 				if pending.retryReady ~= true then return end
 				requestId = pending.requestId
-				pending.retryReady = false; pending.elapsed = 0
+				pending.retryReady = false; pending.elapsed = 0; pending.automaticRecoveryReads = 0
 				self:TrackFacilityRequest("StartLifecycleJob", requestId)
 			else
 				requestId = self:NewFacilityRequest("StartLifecycleJob", "lifecycle-start-")

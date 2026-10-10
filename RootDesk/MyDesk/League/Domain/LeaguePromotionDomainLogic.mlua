@@ -50,8 +50,7 @@ script LeaguePromotionDomainLogic extends Logic
 		local playerRank = _LeagueSeasonDomainLogic:FindPlayerRank(standings)
 		local teamCount = #standings
 		local classification = self:ClassifyRank(tier, playerRank, teamCount)
-		season.finalStandings = standings
-		season.finalRank = playerRank
+		local playoffState = nil
 		if classification == "PLAYOFF" then
 			local matchCount = _LeagueCatalogLogic:GetRuleInteger("PLAYOFF_MATCH_COUNT")
 			local indexes = self:CollectPlayoffTeamIndexes(standings, tier)
@@ -59,18 +58,24 @@ script LeaguePromotionDomainLogic extends Logic
 			if not playoff.ok then
 				return { ok = false, code = playoff.code }
 			end
+			playoffState = { rounds = playoff.rounds, currentRound = 1, teamIndexes = indexes, scores = {} }
+		end
+		-- Publish the phase and its outcome only after every dependency needed by this transition succeeded.
+		season.finalStandings = standings
+		season.finalRank = playerRank
+		if playoffState ~= nil then
 			season.phase = "PLAYOFF"
-			season.playoff = { rounds = playoff.rounds, currentRound = 1, teamIndexes = indexes, scores = {} }
+			season.playoff = playoffState
 			season.outcome = nil
 			log("DE-LEAGUE SEASON_END_PLAYOFF tier=" .. tostring(season.tierId)
-				.. " rank=" .. tostring(playerRank) .. " teams=" .. tostring(#indexes))
-			return { ok = true, code = "OK", classification = classification, rank = playerRank }
+				.. " rank=" .. tostring(playerRank) .. " teams=" .. tostring(#playoffState.teamIndexes))
+		else
+			season.phase = "COMPLETE"
+			season.outcome = { classification = classification, rank = playerRank,
+				nextTierId = self:ResolveNextTierId(tier, classification) }
+			log("DE-LEAGUE SEASON_END tier=" .. tostring(season.tierId)
+				.. " rank=" .. tostring(playerRank) .. " outcome=" .. classification)
 		end
-		season.phase = "COMPLETE"
-		season.outcome = { classification = classification, rank = playerRank,
-			nextTierId = self:ResolveNextTierId(tier, classification) }
-		log("DE-LEAGUE SEASON_END tier=" .. tostring(season.tierId)
-			.. " rank=" .. tostring(playerRank) .. " outcome=" .. classification)
 		return { ok = true, code = "OK", classification = classification, rank = playerRank }
 	end
 
@@ -88,17 +93,19 @@ script LeaguePromotionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPlayoffRanking(table season)
-		-- Ranks the playoff block by total score across the consecutive playoff matches.
-		local rows = {}
-		local scores = season.playoff ~= nil and season.playoff.scores or {}
-		for _, teamIndex in ipairs(season.playoff ~= nil and season.playoff.teamIndexes or {}) do
-			local team = season.teams[teamIndex]
-			if team ~= nil then
-				table.insert(rows, { teamIndex = teamIndex, teamId = team.teamId,
-					teamNameId = team.teamNameId or "", isPlayer = team.isPlayer == true,
-					score = scores[tostring(teamIndex)] or 0 })
-			end
-		end
+		-- Keeps the table-only projection API; an invalid saved block never becomes a promotion decision.
+		local result = self:BuildPlayoffRankingResult(season)
+		return result.ok and result.rows or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlayoffRankingResult(table season)
+		-- Reads frozen participants and exact totals without defaulting a played team's missing score to zero.
+		local indexes = _LeagueScheduleDomainLogic:ResolvePlayoffTeams(season)
+		if indexes == nil then return { ok = false, code = "LEAGUE_PLAYOFF_ROSTER_INVALID" } end
+		local result = _LeagueMatchDomainLogic:ReadPlayoffTotals(season, indexes)
+		if not result.ok then return result end
+		local rows = result.rows
 		table.sort(rows, function(left, right)
 			if left.score ~= right.score then
 				return left.score > right.score
@@ -108,7 +115,7 @@ script LeaguePromotionDomainLogic extends Logic
 		for rank, row in ipairs(rows) do
 			row.rank = rank
 		end
-		return rows
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -118,7 +125,9 @@ script LeaguePromotionDomainLogic extends Logic
 		if tier == nil then
 			return { ok = false, code = "LEAGUE_TIER_MISSING" }
 		end
-		local ranking = self:BuildPlayoffRanking(season)
+		local result = self:BuildPlayoffRankingResult(season)
+		if not result.ok then return result end
+		local ranking = result.rows
 		local playerRank = 0
 		for _, row in ipairs(ranking) do
 			if row.isPlayer then
@@ -140,13 +149,13 @@ script LeaguePromotionDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveCompletionIfDue(table season)
 		-- Advances a season into playoff or completion as soon as its current phase runs out of matches.
-		if season == nil then
-			return { ok = false, code = "LEAGUE_SEASON_MISSING" }
-		end
-		if season.phase == "REGULAR" and not _LeagueSeasonDomainLogic:HasRemainingRound(season) then
+		local progress = _LeagueSeasonDomainLogic:GetMatchProgress(season)
+		if not progress.ok then return progress end
+		if progress.hasRemaining then return { ok = true, code = "IN_PROGRESS" } end
+		if progress.phase == "REGULAR" then
 			return self:ResolveRegularSeasonEnd(season)
 		end
-		if season.phase == "PLAYOFF" and not _LeagueSeasonDomainLogic:HasRemainingPlayoffMatch(season) then
+		if progress.phase == "PLAYOFF" then
 			return self:ResolvePlayoffEnd(season)
 		end
 		return { ok = true, code = "IN_PROGRESS" }

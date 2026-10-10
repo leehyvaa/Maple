@@ -6,12 +6,14 @@ script DamageNumberPresenterLogic extends Logic
 	property boolean PreloadReady = false
 	property table ActiveVisuals = {}
 	property boolean TraceEnabled = false
+	property table VisualPresets = {}
 
 	@ExecSpace("ClientOnly")
 	method void ReleaseVisual(Entity entity)
 		-- Remove the transient from its owner ledger when its animation ends or is cancelled.
 		if not isvalid(entity) then return end
 		self.ActiveVisuals[entity.Id] = nil
+		self.VisualPresets[entity.Id] = nil
 		if self.TraceEnabled then log("DE-DAMAGE VISUAL_END name=" .. entity.Name) end
 		_EntityService:Destroy(entity)
 	end
@@ -99,9 +101,12 @@ script DamageNumberPresenterLogic extends Logic
 		self.ActiveVisuals[clone.Id] = clone
 		local textRenderer = clone.TextGUIRendererComponent
 		local textColor = textRenderer ~= nil and textRenderer.FontColor or Color.white
+		local preset = self.VisualPresets[clone.Id] or {scaleX=1,scaleY=1,rotation=0}
+		clone.UITransformComponent.UIScale = Vector3(startScale*preset.scaleX,startScale*preset.scaleY,1)
+		clone.UITransformComponent.UIRotation = Vector3(0,0,preset.rotation)
 		local move = _TweenLogic:PlayTween(from, destination, duration, EaseType.QuadEaseOut,
 			function(value) if isvalid(clone) then clone.UITransformComponent.anchoredPosition = value end end)
-		local scale = _TweenLogic:PlayTween(Vector3(startScale, startScale, 1), Vector3(endScale, endScale, 1),
+		local scale = _TweenLogic:PlayTween(Vector3(startScale*preset.scaleX, startScale*preset.scaleY, 1), Vector3(endScale*preset.scaleX, endScale*preset.scaleY, 1),
 			duration, EaseType.QuadEaseIn,
 			function(value) if isvalid(clone) then clone.UITransformComponent.UIScale = value end end)
 		local fade = _TweenLogic:PlayTween(1, 0, duration, EaseType.QuadEaseIn,
@@ -141,7 +146,9 @@ script DamageNumberPresenterLogic extends Logic
 		totalWidth += math.max(0, #resources - 1) * gap
 		local spreadX = (((self.Sequence - 1) % 5) - 2) * self:Rule("DAMAGE_TEXT_SPREAD_X")
 		local center = target.UITransformComponent.anchoredPosition + Vector2(spreadX, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
-		local cursorX = center.x - totalWidth / 2
+		local preset = _CombatVisualPresetLogic:HudPreset(target,"DAMAGE")
+		center = center + Vector2(preset.x,preset.y)
+		local cursorX = -totalWidth / 2
 		local created = {}
 		for index, resource in ipairs(resources) do
 			local clone = _SpawnService:SpawnByEntity(template, "DamageNumber" .. tostring(self.Sequence) .. "_" .. tostring(index),
@@ -152,7 +159,10 @@ script DamageNumberPresenterLogic extends Logic
 				return false
 			end
 			table.insert(created, clone)
-			local position = Vector2(cursorX + resource.width / 2, center.y)
+			local offset = (cursorX+resource.width/2)*preset.scaleX
+			local angle = math.rad(preset.rotation)
+			local position = center+Vector2(offset*math.cos(angle),offset*math.sin(angle))
+			self.VisualPresets[clone.Id] = preset
 			local startScale = self:Rule("DAMAGE_TEXT_START_SCALE")
 			clone.Enable = true
 			clone.UITransformComponent.Enable = true
@@ -199,12 +209,19 @@ script DamageNumberPresenterLogic extends Logic
 		if not isvalid(target) or not isvalid(template) or not isvalid(parent) then return false end
 		local spreadX = ((self.Sequence % 5) - 2) * self:Rule("DAMAGE_TEXT_SPREAD_X")
 		local position = target.UITransformComponent.anchoredPosition + Vector2(spreadX, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
-		return self:PlayFloatingTextAt(template, parent, label, color, position)
+		local preset = _CombatVisualPresetLogic:HudPreset(target,"DAMAGE")
+		return self:PlayFloatingTextWithPreset(template,parent,label,color,position+Vector2(preset.x,preset.y),preset)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PlayFloatingTextAt(Entity template, Entity parent, string label, Color color, Vector2 position)
 		-- HUDs supply their own local anchor while reusing combat typography and rise/scale/fade.
+		return self:PlayFloatingTextWithPreset(template,parent,label,color,position,{scaleX=1,scaleY=1,rotation=0})
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayFloatingTextWithPreset(Entity template, Entity parent, string label, Color color, Vector2 position, table preset)
+		-- Carry the target's visual preset through the shared rise/scale/fade animation.
 		if not isvalid(template) or not isvalid(parent) then return false end
 		self.Sequence += 1
 		local clone = _SpawnService:SpawnByEntity(template, "DamageOutcome" .. tostring(self.Sequence), Vector3(0, 0, 0), parent, false)
@@ -213,6 +230,7 @@ script DamageNumberPresenterLogic extends Logic
 			return false
 		end
 		clone.Enable = true
+		self.VisualPresets[clone.Id] = preset
 		local transform = clone.UITransformComponent
 		transform.AnchorsMin, transform.AnchorsMax = Vector2(0.5, 0.5), Vector2(0.5, 0.5)
 		transform.Pivot = Vector2(0.5, 0.5)

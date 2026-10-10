@@ -95,11 +95,23 @@ script LeagueTicketPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean RefreshRechargeCycle(table state, integer nowUtcMs)
+		-- The paid count owns its own cycle marker; a free grant cannot erase current/later paid history.
+		if _UtcSchedulePolicyLogic:IsCurrentCycleOrLater(state.rechargeCycleId, self.DailyCycleId, nowUtcMs) then
+			return false
+		end
+		state.rechargeCycleId = _UtcSchedulePolicyLogic:GetCycleId(self.DailyCycleId, nowUtcMs)
+		state.rechargeCount = 0
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RefreshDailyGrant(table state, integer nowUtcMs)
 		-- Grants once per game day, including compatibility with an already-granted old boundary.
 		local cycleId = _UtcSchedulePolicyLogic:GetCycleId(self.DailyCycleId, nowUtcMs)
+		local rechargeChanged = self:RefreshRechargeCycle(state, nowUtcMs)
 		if _UtcSchedulePolicyLogic:IsCurrentCycleOrLater(state.grantCycleId, self.DailyCycleId, nowUtcMs) then
-			return { changed = false, granted = 0, state = state }
+			return { changed = rechargeChanged, granted = 0, state = state }
 		end
 		local grant = math.max(0, _LeagueCatalogLogic:GetRuleInteger("TICKET_DAILY_GRANT"))
 		local ceiling = self:GetTicketMax()
@@ -109,8 +121,6 @@ script LeagueTicketPolicyLogic extends Logic
 		local days = self:CountElapsedGrantDays(state.grantCycleId, nowUtcMs)
 		state.balance = math.max(state.balance, math.min(ceiling, state.balance + grant * days))
 		state.grantCycleId = cycleId
-		state.rechargeCycleId = cycleId
-		state.rechargeCount = 0
 		log("DE-LEAGUE TICKET_DAILY_GRANT before=" .. tostring(before)
 			.. " after=" .. tostring(state.balance) .. " cycle=" .. cycleId)
 		return { changed = true, granted = state.balance - before, state = state }
@@ -138,11 +148,6 @@ script LeagueTicketPolicyLogic extends Logic
 	method table EvaluateRecharge(table state, integer nowUtcMs)
 		-- Requires room for the entire paid bundle under the total hold ceiling and the daily count.
 		self:RefreshDailyGrant(state, nowUtcMs)
-		local cycleId = _UtcSchedulePolicyLogic:GetCycleId(self.DailyCycleId, nowUtcMs)
-		if not _UtcSchedulePolicyLogic:IsCurrentCycleOrLater(state.rechargeCycleId, self.DailyCycleId, nowUtcMs) then
-			state.rechargeCycleId = cycleId
-			state.rechargeCount = 0
-		end
 		if state.balance + self:GetRechargeAmount() > self:GetTicketHoldMax() then
 			-- Reject overflow before payment instead of clipping a purchased bundle.
 			return { ok = false, code = "LEAGUE_TICKET_FULL", state = state }

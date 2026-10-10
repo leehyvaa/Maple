@@ -166,7 +166,9 @@ class OperatorAssetRestoreTests(unittest.TestCase):
             busy = false
             saveCalls = 0
             _UtcSchedulePolicyLogic = { NowUtcMs = function() return now end }
-            _OperatorAuthorizationLogic = { HasCapability = function() return true end }
+            _OperatorAuthorizationLogic = { HasCapability = function() return true end,
+                ResolveCapability = function() return {ok=true,entry={capabilities={ALL=true}}} end,
+                CapabilitiesForEntry = function(_,entry) return entry.capabilities end }
             _SharedStorageLogic = { MissingCode = function() return 1000002 end }
             DataStorageKeyInfo = function(key, version, tag) return { Key = key, Tag = tag } end
             _DataStorageService = { GetUserDataStorage = function(_, profile)
@@ -378,6 +380,9 @@ class OperatorAssetRestoreTests(unittest.TestCase):
         self.h.lua.execute(r'''
             local allowed, featureAllowed = true, true
             _OperatorAuthorizationLogic.HasCapability = function() return allowed end
+            _OperatorAuthorizationLogic.ResolveCapability = function()
+                return {ok=allowed,code=allowed and 'OK' or 'FORBIDDEN',entry={capabilities={ALL=true}}}
+            end
             _OperatorFeatureGateSupportLogic = { IsEnabled = function() return featureAllowed end }
             seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
             local resourceRaw, inventoryRaw = resources.PayloadJson, inventory.PayloadJson

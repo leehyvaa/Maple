@@ -696,6 +696,23 @@ class SharedSkillArchitecture(unittest.TestCase):
                     violations.append(f'{path.name}:{line}')
         self.assertEqual(violations, [])
 
+    def test_status_peek_does_not_initialize_or_rebind_sparse_snapshots(self):
+        self.h.lua.execute('''
+            local empty={id='EMPTY'}
+            local before=_HttpService:JSONEncode(empty)
+            assert(next(_CombatStatusLogic:Peek(empty,'STATUS'))==nil)
+            assert(_HttpService:JSONEncode(empty)==before)
+            local original={SLOW={magnitudeBp=1000}}
+            local replacement={SLOW={magnitudeBp=2000}}
+            local sparse={combatStatusState={channels={STATUS=original}}}
+            before=_HttpService:JSONEncode(sparse)
+            assert(_CombatStatusLogic:Peek(sparse,'STATUS')==original and sparse.statuses==nil)
+            assert(_HttpService:JSONEncode(sparse)==before)
+            sparse.statuses=replacement
+            assert(_CombatStatusLogic:Peek(sparse,'STATUS')==replacement)
+            assert(sparse.combatStatusState.channels.STATUS==original,'projection rebound live buckets')
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()

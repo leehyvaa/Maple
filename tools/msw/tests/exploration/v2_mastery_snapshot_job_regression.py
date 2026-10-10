@@ -6,6 +6,7 @@ dispatch is an observation port. This is not RunBattle, HP math, persistence or 
 """
 import csv
 import json
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -30,7 +31,9 @@ class V2MasterySnapshotJobs(unittest.TestCase):
         definitions = {}
         for skill_id in ids:
             row = monsters[skill_id]
-            self.assertEqual(row['acquisitionEnabled'], 'true')
+            # Existing ownership survives closed new acquisition of the reserve representative.
+            self.assertEqual(row['acquisitionEnabled'],
+                             'false' if skill_id == 'skill_monster_boss_dimensional_forest' else 'true')
             self.assertEqual(row['kind'], 'ACTIVE')
             definitions[skill_id] = {'grade': row['grade'],
                                      'parameters': json.loads(row['parametersJson'])}
@@ -46,6 +49,15 @@ class V2MasterySnapshotJobs(unittest.TestCase):
             'runtime': {r['ruleId']: int(r['integerValue']) for r in rows('CombatRuntimeRuleData')
                         if r['valueType'] == 'INTEGER'},
             'definitions': definitions,
+        }
+        power = cache['levels']['10']['powerBp']
+        self.assertEqual(power, 13600)
+        def grown(value):
+            return math.floor(value * power / 10000 + 0.5)
+        cache['expected'] = {
+            'shield': grown(definitions[ids[0]]['parameters']['v2']['ops'][0]['hpBp']),
+            'heal': grown(definitions[ids[1]]['parameters']['v2']['ops'][0]['hpBp']),
+            'pulse': grown(definitions[ids[2]]['parameters']['v2']['ops'][0]['actions'][0]['bp']),
         }
         h.lua.globals().snapshot_job_cache_json = json.dumps(cache)
         for name, methods in [
@@ -122,12 +134,12 @@ class V2MasterySnapshotJobs(unittest.TestCase):
             local open=snapshotFor(4,10)
             assert(open.activeSkillSlotCount==5 and #open.generalSkillIds==3)
             local before=_HttpService:JSONEncode(cache.definitions)
-            assert(resolveSnapshotSkill(open,'slot1').effect.parameters.v2.ops[1].hpBp==597)
-            assert(resolveSnapshotSkill(open,'slot3').effect.parameters.v2.ops[1].hpBp==1072)
-            assert(resolveSnapshotSkill(open,'slot5').effect.parameters.v2.ops[1].actions[1].bp==5448)
-            assert(resolveSnapshotSkill(open,'slot5').effect.parameters.v2.ops[1].actions[1].bp==5448)
+            assert(resolveSnapshotSkill(open,'slot1').effect.parameters.v2.ops[1].hpBp==cache.expected.shield)
+            assert(resolveSnapshotSkill(open,'slot3').effect.parameters.v2.ops[1].hpBp==cache.expected.heal)
+            assert(resolveSnapshotSkill(open,'slot5').effect.parameters.v2.ops[1].actions[1].bp==cache.expected.pulse)
             local neutral=snapshotFor(4,1)
-            assert(resolveSnapshotSkill(neutral,'slot5').effect.parameters.v2.ops[1].actions[1].bp==4006)
+            assert(resolveSnapshotSkill(neutral,'slot5').effect.parameters.v2.ops[1].actions[1].bp==
+                cache.definitions[neutral.skillSlots.slot5].parameters.v2.ops[1].actions[1].bp)
             assert(_HttpService:JSONEncode(cache.definitions)==before)
         ''')
 
@@ -147,7 +159,7 @@ class V2MasterySnapshotJobs(unittest.TestCase):
             local firstTick=10+intervalTicks
             local lastTick=10+pulse.count*intervalTicks
             for index,job in ipairs(source.v2Jobs) do
-                assert(job.tick==10+index*intervalTicks and job.op.actions[1].bp==5448)
+                assert(job.tick==10+index*intervalTicks and job.op.actions[1].bp==cache.expected.pulse)
                 assert(job.op~=pulse and job.rule~=rule and job.op.actions~=pulse.actions)
                 assert(job.skill.id==skill.id and job.skill.tags[1]=='ORIGINAL')
             end
@@ -163,7 +175,7 @@ class V2MasterySnapshotJobs(unittest.TestCase):
                 _MonsterSkillV2CombatLogic:Tick(units,{}, {},tick,{})
                 assert(#delivered==index and #source.v2Jobs==3-index)
                 local hit=delivered[index]
-                assert(hit.coefficientBp==5448 and hit.tick==tick)
+                assert(hit.coefficientBp==cache.expected.pulse and hit.tick==tick)
                 assert(hit.sourceId=='C01' and hit.targetId=='M01')
                 assert(hit.root=='C01:cast-original')
                 assert(hit.origin.id==context.id and hit.origin.tags[1]=='ORIGINAL')

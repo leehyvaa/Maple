@@ -30,8 +30,11 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
         self.h.lua.execute(
             r'''
             _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
-            _OperatorAuthorizationLogic = { HasCapability = function() return true end }
+            _OperatorAuthorizationLogic = { HasCapability = function() return true end,
+                ResolveCapability = function() return {ok=true,code='OK'} end }
+            local loadPollPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
             _PersistenceRuntimePolicyCatalogLogic = {
+                GetClientLoadPollPolicy = function() return loadPollPolicy end,
                 GetRequestRateLimitSpec = function(_, name)
                     if name == "RequestListOperatorPlayers" then
                         return { maxCalls = 100, refillPerSecond = 100 }
@@ -82,6 +85,16 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
                 end
             }
 
+            -- This query/filter fixture starts with an empty persisted summary projection.
+            -- Summary schema/CAS behavior is covered by operator_projection_refresh_regression.
+            _OperatorPlayerSummaryStorageLogic = {
+                ReadPages = function() return {ok=true, missing=true} end,
+                IsSummary = function(_, summary, profile) return summary == summaries[profile] end,
+                CanReplaceSummary = function(_, previous, current)
+                    return current.observedAtUtcMs >= previous.observedAtUtcMs
+                end
+            }
+
             _SharedStorageLogic = {
                 ReadAccountDirectoryPages = function()
                     directoryReads = directoryReads + 1
@@ -122,6 +135,7 @@ class OperatorDirectoryInputRegressionTests(unittest.TestCase):
                 WriteInProgress = false,
                 Closing = false
             }, { __index = _PlayerSaveCoordinatorComponent })
+            coordinator.GetDirtyKeys = function() return {} end
             bridge = {
                 Entity = owner,
                 _T = {},

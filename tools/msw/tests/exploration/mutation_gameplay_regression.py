@@ -24,9 +24,13 @@ class MutationGameplayRegression(unittest.TestCase):
             _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
                 local values={WEEKLY_DEFAULT_STARTING_SUPPLY=100,WEEKLY_DEFAULT_TRAP_DAMAGE_BP=10000,
                     MANUAL_WEEKLY_MONSTER_POWER_PERCENT=120,MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP=1000,
-                    MANUAL_TRAP_FALLBACK_SUPPLY_LOSS=2}
+                    MANUAL_TRAP_FALLBACK_SUPPLY_LOSS=2,
+                    BASIS_POINTS_FULL=10000,PERCENT_FULL=100,
+                    MOBILITY_BASE=3,MOBILITY_AGI_OFFSET=1,MOBILITY_AGI_STEP=10,MOBILITY_STEP_GAIN=1,
+                    MOBILITY_BASE_MIN=1,MOBILITY_BASE_MAX=10,MOBILITY_RATIO_MIN_BP=0,
+                    MOBILITY_RATIO_MAX_BP=10000,MOBILITY_FINAL_MIN=1,MOBILITY_FINAL_MAX=10}
                 return values[key] or 0
-            end}
+            end,GetThemeRules=function()return {mobilityBp=10000}end}
             _SnapshotMatchCatalogLogic={
                 GetRuleInteger=function(_,key)
                     local values={COMBATANT_POWER_MIN=1,STAT_VALUE_MIN=1,GENERATED_POWER_MIN=1,
@@ -51,6 +55,22 @@ class MutationGameplayRegression(unittest.TestCase):
                 return values[key] or 0
             end}
         """)
+        # Keep the explicit uniform score catalog, but execute its authored stat-score policy.
+        score_port = self.lua.globals()._SkillGrowthRuleCatalogLogic.GetPowerScore
+        self.h.load_class("SkillGrowthRuleCatalogLogic", {"ComputeStatPowerScore"}).GetPowerScore = score_port
+        self.h.load_class("PersonalityPolicyLogic", {"BuildPartyAdjustedSnapshots", "GetDungeonPartyModifiers"})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            cap = int(next(row for row in csv.DictReader(stream) if row["enabled"] == "true")["practicalStatCap"])
+        self.lua.globals()._CharacterLifecycleCatalogLogic = self.lua.table_from({
+            "EnsureLoaded": lambda _: True, "GetPracticalStatCap": lambda _: cap})
+        # These fixtures have no personality tags; the production policy still adjusts/caps each snapshot.
+        def neutral_definition(_, tag):
+            self.assertEqual(tag, "", "This fixture supplies only personality-neutral snapshots")
+            return self.lua.table_from({"tag": ""})
+
+        self.lua.globals()._PersonalityCatalogLogic = self.lua.table_from({
+            "EnsureLoaded": lambda _: True, "GetDefinition": neutral_definition})
         self.h.load_class("FixedPointMathLogic", {"RoundHalfUp"})
         self.h.load_class("CombatFormulaLogic", {"ComputeMaxHp", "ComputeAttack", "ComputeMagic"})
         self.h.load_class("AsyncSnapshotLogic", {
@@ -94,6 +114,7 @@ class MutationGameplayRegression(unittest.TestCase):
             "BuildProgressionDropItems", "BuildRecoveredWallet", "ComputeCargoExperience",
             "BuildRewardCargo", "EnsureSettlement",
         })
+        self.h.load_class("SettlementRewardPolicyLogic", {"BuildRecoveredWallet"})
 
     def test_environment_snapshot_uses_exact_custom_contract(self):
         self.lua.execute("""
@@ -112,6 +133,15 @@ class MutationGameplayRegression(unittest.TestCase):
         self.assertEqual(self.lua.globals().none.id, "NONE")
         self.assertEqual(mutation.displayName, "MUTATION")
         self.h.load_class("ManualExplorationMapViewPolicyLogic", {"MutationName"})
+        self.h.load_class("PresentationCopyCatalogLogic", {"FormatLegacy"})
+        self.lua.execute("""
+            -- Native SmartFormat is a host port; legacy printf conversion stays authored.
+            _LocalizationService={SmartFormat=function(_,template,...)
+                local values={...}
+                return (string.gsub(template,'{(%d+)}',function(index)
+                    return tostring(values[tonumber(index)+1]) end))
+            end}
+        """)
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             translations = {row["Key"]: row for row in csv.DictReader(stream)}
@@ -219,14 +249,22 @@ class MutationGameplayRegression(unittest.TestCase):
             end
             _DimensionalInvasionDomainLogic.ChooseCornerNode=function()return 'N1' end
             _DimensionalInvasionDomainLogic.ErodeNode=function()return true end
-            _ManualExplorationDimensionalBossDomainLogic={ApplyMoveAndResolveCollision=function()return {ok=true} end}
+            -- Production collision contract returns a string code; 'NONE' means no party was on the spawn node.
+            _ManualExplorationDimensionalBossDomainLogic={ApplyMoveAndResolveCollision=function()return 'NONE' end}
+            -- The main-boss withdrawal is a shared-boss transition with its own suites; this test owns pool selection.
+            withdrawals=0
+            _SharedBossEncounterDomainLogic={WithdrawMainBossForInvasion=function(_,run)
+                withdrawals=withdrawals+1; assert(run.environment.invasionActive~=true); return {ok=true,code='OK'}
+            end}
             local tiers={'LOWER','INTERMEDIATE','UPPER','HIGHEST'}
             for _,tier in ipairs(tiers) do
                 local run={dungeonId='DUN_MUT_FOREST',elapsedTicks=1,state='ACTIVE',graph={},
                     environment={testForceInvasion=true,mutationDifficulty={monsterTier=tier}}}
-                _DimensionalInvasionDomainLogic:Advance(run)
+                local result=_DimensionalInvasionDomainLogic:Advance(run)
+                assert(result.ok==true,tostring(result.code))
                 assert(run.environment.invasionActive==true and run.environment.dimensionalBoss.monsterId=='dimensional-fixture')
             end
+            assert(withdrawals==#tiers)
         """)
         self.assertEqual(
             [self.lua.globals().capturedDimensionalPoolIds[i] for i in range(1, 5)],
@@ -491,7 +529,7 @@ class MutationGameplayRegression(unittest.TestCase):
                 baseGold=100,retainedBp=10000,quantityBase=0,quantityModulo=1,itemTemplateId='',itemKind=''} end}
             settlementParty={partyId='P01',resourceScore=0,retainedRewardBp=10000,snapshots={},
                 recoveredResources={schemaVersion=2}}
-            _SettlementRewardPolicyLogic={GetExplorationParty=function()return settlementParty end}
+            _SettlementRewardPolicyLogic.GetExplorationParty=function()return settlementParty end
             _DimensionalInvasionDomainLogic={ApplyFailureLoss=function()end}
             _PersonalityPolicyLogic={GetDungeonPartyModifiers=function()return {goldBonusBp=0} end}
             _SettlementRewardSupportLogic={SupportBuildProgressionDropItems=function()return {} end}

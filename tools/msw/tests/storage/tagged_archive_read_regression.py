@@ -14,6 +14,7 @@ class TaggedArchiveReadRegression(checkpoint.CheckpointArchiveRegression):
     def setUpClass(cls):
         super().setUpClass()
         cls.h.load_class("ExplorationCheckpointCodecLogic")
+        cls.h.load_class("ExplorationResultCodecLogic", {"PruneRetiredReportFields"})
     def setUp(self):
         super().setUp()
         self.lua.execute(r'''

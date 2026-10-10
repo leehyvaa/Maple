@@ -65,6 +65,7 @@ script OperatorAccountResetUILogic extends Logic
 	method void OnEndPlay()
 		-- The reset blocker belongs to this connection, never a later play session.
 		_UIScreenStateLogic.AccountMaintenanceBlocked = false
+		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = false
 		self.BlockedOperationId = ""
 		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = false end
 		for _, binding in pairs(self.Handlers) do
@@ -185,6 +186,7 @@ script OperatorAccountResetUILogic extends Logic
 		if self.BlockedOperationId ~= operationId then return end
 		local blocked = stage ~= "BACKUP_FAILED" and stage ~= "RESET_FINISHED_MAKER"
 		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
+		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked
 		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = blocked end
 		if isvalid(self.AccountBlockerText) then self.AccountBlockerText.Text = message end
 		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
@@ -240,7 +242,7 @@ script OperatorAccountResetUILogic extends Logic
 		local reason = self:Field("Reason")
 		if reason == "" then return self:C("need_reason") end
 		local rules = _OperationsPolicyCatalogLogic:GetRules()
-		local cleanedReason = string.gsub(reason, "[%c<>]", " ")
+		local cleanedReason, _ = string.gsub(reason, "[%c<>]", " ")
 		cleanedReason = string.match(cleanedReason, "^%s*(.-)%s*$") or ""
 		cleanedReason = string.sub(cleanedReason, 1, rules.OPS_REASON_MAX)
 		if #cleanedReason < rules.OPS_REASON_MIN then return self:ShortReasonMessage() end
@@ -538,7 +540,7 @@ script OperatorAccountResetUILogic extends Logic
 			return inputError ~= "" and inputError or self:C("request_invalid")
 		end
 		if code == "RESET_PREVIEW_FAILED" then return self:C("preview_failed") end
-		local known = { RESET_ALREADY_PENDING = true, BACKUP_TRANSPORT_DISABLED = true, PROFILE_CODE_INVALID = true, RESET_CONFIRM_MISMATCH = true,
+		local known = { RESET_ALREADY_PENDING = true, BACKUP_TRANSPORT_DISABLED = true, BACKUP_TRANSPORT_UNAVAILABLE = true, PROFILE_CODE_INVALID = true, RESET_CONFIRM_MISMATCH = true,
 			RESET_RISK_NOT_ACKNOWLEDGED = true, PREVIEW_STALE = true, RESET_SCOPE_EMPTY = true, RESET_SCOPE_INVALID = true,
 			OPERATOR_FORBIDDEN = true, ACCOUNT_NOT_FOUND = true, TARGET_NOT_VERIFIED = true, RESET_ACCOUNT_NOT_VERIFIED = true }
 		if known[code] then
@@ -576,6 +578,17 @@ script OperatorAccountResetUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", table.concat(lines, "\n"))
 		self:SetError("")
 		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResetProgress(UIPresentationEvent event)
+		-- Server progress arrives through OperatorOperationPresenterLogic:PublishResetProgress.
+		if event.Topic ~= "OPERATOR_RESET_PROGRESS" then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "OPERATOR_RESET_PROGRESS")
+		if type(payload) ~= "table" then return end
+		self:ReceiveProgress(tostring(payload.operationId or ""), tostring(payload.profileCode or ""),
+			tostring(payload.stage or ""), tostring(payload.code or ""))
 	end
 
 	@ExecSpace("ClientOnly")

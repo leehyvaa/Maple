@@ -77,38 +77,39 @@ script UIMotionPresetCatalogLogic extends Logic
 		if self:AllowedEaseKinds()[preset.easeKind] ~= true then
 			return false
 		end
-		if preset.durationSeconds == nil or preset.durationSeconds <= 0 or preset.durationSeconds > 10 then
+		if preset.durationSeconds == nil or not (preset.durationSeconds > 0 and preset.durationSeconds <= 10) then
 			return false
 		end
-		if preset.alphaDurationSeconds ~= nil and (preset.alphaDurationSeconds ~= preset.alphaDurationSeconds
-			or preset.alphaDurationSeconds <= 0 or preset.alphaDurationSeconds > preset.durationSeconds) then
+		if preset.alphaDurationSeconds ~= nil and not (preset.alphaDurationSeconds > 0
+			and preset.alphaDurationSeconds <= preset.durationSeconds) then
 			return false
 		end
-		if preset.delaySeconds == nil or preset.delaySeconds < 0
-			or preset.delaySeconds > self:MaxDelaySeconds() then
+		if preset.delaySeconds == nil or not (preset.delaySeconds >= 0
+			and preset.delaySeconds <= self:MaxDelaySeconds()) then
 			return false
 		end
-		if preset.staggerSeconds == nil or preset.staggerSeconds < 0 or preset.staggerSeconds > 2 then
+		if preset.staggerSeconds == nil or not (preset.staggerSeconds >= 0 and preset.staggerSeconds <= 2) then
 			return false
 		end
 		if preset.fromScale == nil or preset.toScale == nil
-			or preset.fromScale <= 0 or preset.toScale <= 0
-			or preset.fromScale > 10 or preset.toScale > 10 then
+			or not (preset.fromScale > 0 and preset.fromScale <= 10)
+			or not (preset.toScale > 0 and preset.toScale <= 10) then
 			return false
 		end
 		if preset.fromAlpha == nil or preset.toAlpha == nil
-			or preset.fromAlpha < 0 or preset.fromAlpha > 1
-			or preset.toAlpha < 0 or preset.toAlpha > 1 then
+			or not (preset.fromAlpha >= 0 and preset.fromAlpha <= 1)
+			or not (preset.toAlpha >= 0 and preset.toAlpha <= 1) then
 			return false
 		end
 		return self:ValidateOffsets(preset)
 	end
 
 	method boolean ValidateOffsets(table preset)
-		-- Keeps every authored offset inside twice the reference canvas so a typo cannot fling UI away.
-		local offsets = { preset.fromOffsetX, preset.fromOffsetY, preset.toOffsetX, preset.toOffsetY }
-		for _, offset in ipairs(offsets) do
-			if offset == nil or offset < -3840 or offset > 3840 then
+		-- Checks every required offset by name; missing values must not truncate an ipairs value list.
+		local offsetKeys = { "fromOffsetX", "fromOffsetY", "toOffsetX", "toOffsetY" }
+		for _, key in ipairs(offsetKeys) do
+			local offset = preset[key]
+			if offset == nil or not (offset >= -3840 and offset <= 3840) then
 				return false
 			end
 		end

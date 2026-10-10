@@ -49,9 +49,27 @@ class AllianceDonationRegression(unittest.TestCase):
         cls.limit = next(int(row["numberValue"]) for row in rows(
             "PersistenceRuntimePolicyData.csv"
         ) if row["policyKey"] == "RESOURCE_OPERATION_HISTORY_MAX")
+        cls.poll_policy = {
+            row["policyKey"]: int(row["numberValue"]) for row in rows("PersistenceRuntimePolicyData.csv")
+            if row["policyKey"] in ("CLIENT_LOAD_POLL_MAX_ATTEMPTS", "CLIENT_LOAD_POLL_DELAY_MS")
+        }
 
     def setUp(self):
         FIXTURE.LoginHookFailureRegression().setUp()
+        # Load-poll transport is outside this donation fixture; keep its policy port data-backed.
+        self.lua.globals().donation_poll_policy = self.lua.table_from(self.poll_policy)
+        self.lua.execute("""
+            _PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
+            _PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
+            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
+            _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
+            _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy=function()
+                return {maxAttempts=donation_poll_policy.CLIENT_LOAD_POLL_MAX_ATTEMPTS,
+                    delayMs=donation_poll_policy.CLIENT_LOAD_POLL_DELAY_MS,
+                    millisecondsPerSecond=authoredCombatRuntimeRules.MILLISECONDS_PER_SECOND}
+            end
+        """)
         self.lua.globals().alliance_rules = self.lua.table_from(self.rules)
         self.lua.globals().wallet_ids = self.lua.table_from(self.wallet_ids)
         self.lua.globals().probe_limit = self.limit
@@ -216,11 +234,19 @@ assert(otherAlliance and not otherAlliance.ok and otherAlliance.code=="OPERATION
 local other=donate("new-action-0002",10)
 assert(other and not other.ok and other.code=="MEMBER_NOT_FOUND")
 local retried=donate()
-assert(retried and not retried.ok and retried.code=="DONATION_COMPENSATED")
+-- This retry performs the refund and retains the domain's rejection. Only a later
+-- already-compensated debit can return DONATION_COMPENSATED; the RPC payload proves this save.
+assert(retried and not retried.ok and retried.code=="DONATION_INVALID",
+ tostring(retried and retried.code))
+assert(retried.payload and retried.payload.personalSaveOk==true)
 local personal=_HttpService:JSONDecode(durable)
 local shared=_HttpService:JSONDecode(shared_durable)
 assert(personal.gold==100 and personal.financialOps[financial_key].status=="COMPENSATED")
 assert(shared.treasury==1000 and shared.operationFingerprints["donation-action-0001"]==nil)
+local saved_writes=writes
+local repeated=donate()
+assert(repeated and not repeated.ok and repeated.code=="MEMBER_NOT_FOUND")
+assert(writes==saved_writes and _HttpService:JSONDecode(durable).gold==100,'refund paid twice')
 """)
 
     def test_second_shared_read_failure_keeps_debit_for_retry(self):

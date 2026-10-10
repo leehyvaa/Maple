@@ -69,10 +69,13 @@ script UIMotionOverlayPresenterLogic extends Logic
 		end
 		self.BannerRoot.Enable = true
 		_UIMotionLogic:Play(self.BannerRoot, "BANNER_IN")
-		self.NoticeTimerId = _TimerService:SetTimerOnce(function()
+		local timerId = 0
+		timerId = _TimerService:SetTimerOnce(function()
+			if self.NoticeTimerId ~= timerId then return end
 			self.NoticeTimerId = 0
 			self:HideNotice()
 		end, holdSeconds)
+		self.NoticeTimerId = timerId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -108,10 +111,13 @@ script UIMotionOverlayPresenterLogic extends Logic
 		self:ApplyPortrait(portraitRuid)
 		self.SkillCardRoot.Enable = true
 		_UIMotionLogic:Play(self.SkillCardRoot, "SKILL_CARD_IN")
-		self.SkillCardTimerId = _TimerService:SetTimerOnce(function()
+		local timerId = 0
+		timerId = _TimerService:SetTimerOnce(function()
+			if self.SkillCardTimerId ~= timerId then return end
 			self.SkillCardTimerId = 0
 			self:HideSkillCast()
 		end, holdSeconds)
+		self.SkillCardTimerId = timerId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -168,7 +174,7 @@ script UIMotionOverlayPresenterLogic extends Logic
 		-- not loop: the hold is operator-tunable down to a fraction of the particle lifetime, so a
 		-- short hold hides the root while the emitter is still running. Play() only restarts a stopped
 		-- particle, so skipping the Stop() here would make every burst after the first one silent.
-		if self.SparkleParticle ~= nil then
+		if isvalid(self.SparkleParticle) then
 			self.SparkleParticle:Stop()
 		end
 		if isvalid(self.RewardBurstRoot) then
@@ -198,10 +204,13 @@ script UIMotionOverlayPresenterLogic extends Logic
 		self:ParkBurst()
 		self.RewardBurstRoot.Enable = true
 		self.SparkleParticle:Play()
-		self.BurstTimerId = _TimerService:SetTimerOnce(function()
+		local timerId = 0
+		timerId = _TimerService:SetTimerOnce(function()
+			if self.BurstTimerId ~= timerId then return end
 			self.BurstTimerId = 0
 			self:ParkBurst()
 		end, burstSeconds)
+		self.BurstTimerId = timerId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -277,6 +286,8 @@ script UIMotionOverlayPresenterLogic extends Logic
 			_TimerService:ClearTimer(self.RewardDeferTimerId)
 			self.RewardDeferTimerId = 0
 		end
+		-- Stop the native emitter too; clearing its hold timer alone leaves the particle running.
+		self:HideAll()
 	end
 
 end

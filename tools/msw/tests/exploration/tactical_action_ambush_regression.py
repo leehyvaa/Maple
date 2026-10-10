@@ -279,13 +279,14 @@ class TacticalActionAmbushRegression(unittest.TestCase):
         lua.execute("""
             run = {
                 turn = 10,
+                elapsedTicks = 10,
                 traces = {
                     N02 = {
-                        { partyId = "P01", expiresTurn = 12, noticeId = "t1" },
-                        { partyId = "P02", expiresTurn = 15, noticeId = "t2" }
+                        { partyId = "P01", createdTick = 0, expiresTick = 12, noticeId = "t1" },
+                        { partyId = "P02", createdTick = 0, expiresTick = 15, noticeId = "t2" }
                     },
                     N05 = {
-                        { partyId = "P01", expiresTurn = 14, noticeId = "t3" }
+                        { partyId = "P01", createdTick = 0, expiresTick = 14, noticeId = "t3" }
                     }
                 }
             }
@@ -295,15 +296,16 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             }
             _ManualExplorationPartyDomainLogic:ReduceOwnTrace(run, party, 3)
         """)
-        # N02: P01's trace reduced from 12 to 9, which is <= 10 (turn), so removed!
+        # P01 expires at tick 9 after a three-tick reduction; elapsed tick is 10.
         n02_traces = lua.globals().run.traces.N02
         self.assertEqual(len(n02_traces), 1)
         self.assertEqual(n02_traces[1].partyId, "P02")
+        self.assertEqual(n02_traces[1].expiresTick, 15)
 
         # N05: untouched!
         n05_traces = lua.globals().run.traces.N05
         self.assertEqual(len(n05_traces), 1)
-        self.assertEqual(n05_traces[1].expiresTurn, 14)
+        self.assertEqual(n05_traces[1].expiresTick, 14)
 
     def test_node_sensing_nonstacking_symmetric_and_never_changes_member_stats(self):
         self.h.lua.execute("""
@@ -358,7 +360,8 @@ class TacticalActionAmbushRegression(unittest.TestCase):
             assert(encounter:ResolveEncounterChoice(run,p,'ATTACK')=='RIVAL_REPLAY')
             assert(run.started.ambush and run.started.attacker=='P01')
             -- Prior directional intel still counts: ambush is not guaranteed invisibility.
-            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1'}
+            q.rivalIntelByPartyId.P01.trace={tier='EXACT_AGE_AND_DIRECTION',toNodeId='N1',
+                traceCreatedTick=run.elapsedTicks or 0,expiresTick=(run.elapsedTicks or 0)+20}
             encounter:PrepareSquadEncounter(run,p,q,'NONE')
             assert(p.pendingEncounter.detectionState=='MUTUAL')
             -- An ambushing NPC uses the same detection path and can surprise the player.

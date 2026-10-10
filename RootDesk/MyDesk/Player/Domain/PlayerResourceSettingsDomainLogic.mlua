@@ -3,6 +3,7 @@ script PlayerResourceSettingsDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SetAudioSettings(table data, number masterVolume, number bgmVolume, number sfxVolume)
+		-- Change only the owned settings on the caller's detached draft; preserve saved extensions.
 		if data == nil or data.audioSettings == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local master = math.max(0, math.min(1, masterVolume))
 		local bgm = math.max(0, math.min(1, bgmVolume))
@@ -11,7 +12,8 @@ script PlayerResourceSettingsDomainLogic extends Logic
 		if current.masterVolume == master and current.bgmVolume == bgm and current.sfxVolume == sfx then
 			return { ok = true, code = "OK", mutated = false, audioSettings = current }
 		end
-		data.audioSettings = { schemaVersion = 1, masterVolume = master, bgmVolume = bgm, sfxVolume = sfx }
+		current.schemaVersion = 1
+		current.masterVolume, current.bgmVolume, current.sfxVolume = master, bgm, sfx
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, audioSettings = data.audioSettings,
 			payloadJson = _HttpService:JSONEncode(data) }
@@ -19,12 +21,14 @@ script PlayerResourceSettingsDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SetDisplaySettings(table data, boolean reducedMotion)
+		-- Change only the owned accessibility field and retain the rest of the saved structure.
 		if data == nil or data.displaySettings == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local current = data.displaySettings
 		if current.reducedMotion == reducedMotion then
 			return { ok = true, code = "OK", mutated = false, displaySettings = current }
 		end
-		data.displaySettings = { schemaVersion = 1, reducedMotion = reducedMotion == true }
+		current.schemaVersion = 1
+		current.reducedMotion = reducedMotion == true
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
 			payloadJson = _HttpService:JSONEncode(data) }

@@ -20,7 +20,7 @@ function applyItemGradeFrames(b){
     if(e.path.endsWith("/ExplorationGradeStrip")&&e.enable!==false){b.patch(e.path,{enable:false});changed++;}
   }
   for(const slot of slots){
-    const frame=gradeFramePath(b,slot.path),size=b.getComponent(slot.path,U).RectSize;
+    const frame=gradeFramePath(b,slot.path),size=b.getComponent(frame.slice(0,frame.lastIndexOf("/")),U).RectSize;
     const width=Math.max(8,size.x-4),height=Math.max(2,Math.round(size.y*0.1533168)),bottomY=-size.y/2+5+height/2;
     const current=b.getComponent(frame,U);
     if(current?.RectSize.x===width&&current?.RectSize.y===height&&current?.anchoredPosition.y===bottomY&&!b.hasComponent(frame,L)

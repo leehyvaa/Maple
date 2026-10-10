@@ -19,6 +19,47 @@ def item(name, child=None):
             'value': {'schemaVersion': 1, **({'battleReplayCheckpoint': child} if child else {})}}
 
 
+def legacy_checkpoint_case(*, inline=False):
+    # Explicit historical checkpoint input, passed through retained authored
+    # storage/codec readers. No deleted live-auto writer is restored or modeled.
+    from types import SimpleNamespace
+    sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
+    import exploration_checkpoint_archive_regression as archive
+    from checkpoint_decode_failure_regression import connect_actual_codec
+    archive.CheckpointArchiveRegression.setUpClass()
+    case = SimpleNamespace(h=archive.CheckpointArchiveRegression.h,
+                           lua=archive.CheckpointArchiveRegression.lua)
+    archive.CheckpointArchiveRegression.setUp(case)
+    connect_actual_codec(case.h)
+    case.lua.globals().inventoryInlineFixture = inline
+    case.lua.execute('''
+        local storage=_ExplorationCheckpointStorageLogic
+        local first=storage:Save(owner,{schemaVersion=1,replays={{replay={cues={}}}}})
+        local tail=storage:Save(owner,{schemaVersion=1,replays={{replay={cues={}}}}})
+        assert(first.ok and tail.ok)
+        inventoryLegacySession={schemaVersion=1,jobId='auto:inventory',steps=0,
+            run={runId='auto:inventory',playerPartyId='P01',parties={P01={partyId='P01'}}},
+            normalized={schemaVersion=1},summary={schemaVersion=1,playerMoveCount=0,rivalMoveCount=0,
+                nodeResolutionCount=0,miniGameCount=0,eventCount=0,combatCount=0,encounterCount=0,
+                cooperationCount=0,rivalBattleCount=0,obstacleRetryCount=0},
+            savedBattleReplayCount=2,battleReplaySegments={{firstReplayIndex=1,replayCount=1,
+                reference=first.reference}},battleReplayCheckpoint=tail.reference}
+        local reference=nil
+        if not inventoryInlineFixture then
+            local main=storage:Save(owner,inventoryLegacySession)
+            assert(main.ok)
+            reference=main.reference
+        end
+        pending={CreateWorkingCopy=function() return {schemaVersion=1,jobs={['AUTO:S01']={
+            jobId=inventoryLegacySession.jobId,liveCheckpoint=reference}}} end}
+        records.PendingJobs=_HttpService:JSONEncode(pending:CreateWorkingCopy())
+        cycleRecords=records
+        runState={PayloadJson=_HttpService:JSONEncode({schemaVersion=1})}
+        characters={PayloadJson=_HttpService:JSONEncode({schemaVersion=1})}
+    ''')
+    return case
+
+
 class CreditCheckpointInventoryRegression(unittest.TestCase):
     def sample(self):
         tail, old, prepared = item('tail'), item('old'), item('prepared')
@@ -128,13 +169,11 @@ class CreditCheckpointInventoryRegression(unittest.TestCase):
             self.assertEqual(report['reviewCandidatePrefixes'], [])
 
     def test_authored_checkpoint_export_keeps_live_replay_and_marks_only_unpublished_candidate(self):
-        # Real SaveSession/checkpoint/codec bodies over the cycle's documented storage
-        # ports. The ten unrelated account roots are explicitly empty host inputs.
-        import credit_exploration_cycle_probe as cycle
-        case = cycle.prepare_cycle(cycle.produce_replays(1, 2))
+        # Retained authored checkpoint storage over explicit legacy compatibility
+        # input and native-shaped storage ports; unrelated account roots are empty.
+        case = legacy_checkpoint_case()
         lua = case.lua
         lua.execute('''
-            cyclePhase='BATTLE';cycleCall('AUTO_STEP','','inventory-battle')
             inventoryCandidate=_ExplorationCheckpointStorageLogic:Save(owner,{schemaVersion=1,unused='candidate'}).reference
         ''')
         def value(expression):
@@ -169,24 +208,27 @@ class CreditCheckpointInventoryRegression(unittest.TestCase):
         export['protectedReferences'] = [candidate]
         self.assertEqual(scan_inventory(export)['reviewCandidatePrefixes'], [])
 
-    def test_authored_inline_writer_decodes_hidden_replay_refs_and_fails_closed_on_bad_wire(self):
-        # Cross-check the inventory reader against the authored mLua writer and ActiveRun codec,
-        # not a Python recreation of either wire format.
-        import credit_exploration_cycle_probe as cycle
-        case = cycle.prepare_cycle(cycle.produce_replays(1, 2))
+    def test_retained_inline_reader_decodes_hidden_replay_refs_and_fails_closed_on_bad_wire(self):
+        # Encode explicit historical input through the retained real codecs and
+        # compare product/offline readers; the removed writer is not a fixture.
+        case = legacy_checkpoint_case(inline=True)
         lua = case.lua
         lua.execute('''
-            _LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled=true
-            cyclePhase='BATTLE';cycleCall('AUTO_STEP','','inventory-inline-battle')
             inventoryInlineJob=pending:CreateWorkingCopy().jobs['AUTO:S01']
+            local current=_ExplorationCheckpointStorageLogic:EncodeValue(inventoryLegacySession)
+            assert(current.ok)
+            inventoryInlineJob.liveCheckpoint={kind='LIVE_INLINE_V1',body=current.storedJson}
             assert(inventoryInlineJob.liveCheckpoint.kind=='LIVE_INLINE_V1')
-            inventoryInlineV4PendingJson=cycleRecords.PendingJobs
+            inventoryInlineV4PendingJson=_HttpService:JSONEncode({schemaVersion=1,jobs={['AUTO:S01']=inventoryInlineJob}})
             inventoryCandidate=_ExplorationCheckpointStorageLogic:Save(owner,{schemaVersion=1,unused='candidate'}).reference
-            _PersistencePayloadCodecLogic.EnableActiveRunV4Writes=false
-            cyclePhase='ACK';cycleCall('AUTO_ACK_REPLAY',inventoryInlineJob.pendingBattleId,'inventory-inline-v3')
-            inventoryInlineV3Job=pending:CreateWorkingCopy().jobs['AUTO:S01']
+            local descriptor=_PersistencePayloadDescriptorCatalogLogic:ActiveRun()
+            local previous=_PersistenceTextKeyCodecLogic:EncodePayload(_HttpService:JSONEncode(inventoryLegacySession),
+                {domainKey='ActiveRun',codecId='ACTIVE_RUN_TEXT_KEYS_3',schemaVersion=descriptor.schemaVersion})
+            assert(previous.ok)
+            inventoryInlineV3Job=copy(inventoryInlineJob)
+            inventoryInlineV3Job.liveCheckpoint={kind='LIVE_INLINE_V1',body=previous.storedJson}
             assert(inventoryInlineV3Job.liveCheckpoint.kind=='LIVE_INLINE_V1')
-            inventoryInlineV3PendingJson=cycleRecords.PendingJobs
+            inventoryInlineV3PendingJson=_HttpService:JSONEncode({schemaVersion=1,jobs={['AUTO:S01']=inventoryInlineV3Job}})
         ''')
 
         def value(expression):
@@ -201,7 +243,7 @@ class CreditCheckpointInventoryRegression(unittest.TestCase):
         self.assertEqual(inline['kind'], INLINE_KIND)
         self.assertLessEqual(len(inline['body'].encode('utf-8')), INLINE_MAX_BODY_BYTES)
         self.assertEqual(json.loads(inline['body'])['storageCodec'], ACTIVE_RUN_CODEC)
-        lua.execute('inventoryInlineDecoded=_LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint('
+        lua.execute('inventoryInlineDecoded=_ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint('
                     'inventoryInlineJob.liveCheckpoint,inventoryInlineJob.jobId)')
         authored_decoded = value('inventoryInlineDecoded')
         self.assertTrue(authored_decoded['ok'], authored_decoded.get('code'))
@@ -259,7 +301,7 @@ class CreditCheckpointInventoryRegression(unittest.TestCase):
                 {domainKey='ActiveRun',codecId='ACTIVE_RUN_TEXT_KEYS_2',schemaVersion=currentDescriptor.schemaVersion})
             assert(v2.ok,v2.code)
             inventoryInlineV2={kind='LIVE_INLINE_V1',body=v2.storedJson}
-            inventoryInlineV2Decoded=_LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(
+            inventoryInlineV2Decoded=_ExplorationCheckpointCodecLogic:DecodeInlineCheckpoint(
                 inventoryInlineV2,inventoryInlineV3Job.jobId)
         ''')
         v2_inline = value('inventoryInlineV2')

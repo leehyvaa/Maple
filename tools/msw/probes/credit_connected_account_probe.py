@@ -77,7 +77,10 @@ def account_case(existing_case: Any = None) -> Any:
     case.descriptors = descriptors
     case.lua.execute('''
         accountComponents={}
-        accountOwner={PlayerComponent={ProfileCode='host-connected-account'}}
+        -- The engine supplies identity before component hydration. Reservation
+        -- views bind to that identity; adding it after login loses the binding.
+        accountOwner={Id='11111111-1111-4111-8111-111111111111',
+            PlayerComponent={ProfileCode='host-connected-account'}}
         function accountOwner:GetComponent(name) return accountComponents[name] end
         function accountOwner:AddComponent(name) error('undeclared account component: '..name) end
     ''')

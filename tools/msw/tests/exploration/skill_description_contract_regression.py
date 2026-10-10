@@ -207,6 +207,30 @@ class SkillDescriptionContract(unittest.TestCase):
             assert(count==13,count)
         ''')
 
+    def test_fractional_mana_theft_description_and_actual_transfer_match(self):
+        ids = ('mon_forest_curse_eye_elite', 'mon_dark_stone_golem', 'mon_ruins_samiho_elite')
+        rules = {r['monsterId']: r for r in self.rules}
+        operations = {}
+        for monster in ids:
+            rule = rules[monster]
+            op = next(op for op in rule['parameters']['v2']['ops'] if op['op'] == 'MANA_DRAIN')
+            self.assertIn(f"MP 최대 {op['amount']:g} 강탈", rule['description'])
+            operations[monster] = op
+        self.h.lua.globals().actual_drains = self.h.lua.table_from(operations, recursive=True)
+        self.runlua('''
+            for _,op in pairs(actual_drains) do
+                for _,available in ipairs({0,.4,1,2}) do
+                    fresh();a.mp=0;b.mp=available
+                    local ctx={source=a,units=units,cues=cues,tick=1,rng=rng}
+                    _MonsterSkillV2EffectLogic:Drain(ctx,b,op)
+                    local removed=math.min(available,op.amount)
+                    assert(math.abs(b.mp-(available-removed))<.000001)
+                    local received=removed>=(op.minimum or 0) and removed or 0
+                    assert(math.abs(a.mp-received)<.000001,'transfer must follow live fractional amount and threshold')
+                end
+            end
+        ''')
+
     def test_catalog_descriptions_match_current_damage_and_spatial_rules(self):
         path = ROOT / 'RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv'
         with path.open(encoding='utf-8-sig', newline='') as stream:
@@ -214,13 +238,22 @@ class SkillDescriptionContract(unittest.TestCase):
         for stage in (3, 4):
             desc = rows[f'unique_v2_venom_s{stage}']['descriptionTemplate']
             self.assertIn('주는 피해량 -{weakenBp%}%', desc)
-            self.assertNotIn('중첩당 공격력', desc)
+            # Harvest legitimately scales from attack; only the weaken rider must describe damage.
+            self.assertNotIn('중첩당 공격력 -{weakenBp%}%', desc)
         rules = {r['monsterId']: r for r in self.rules if r['skillId'] == 'skill_monster_' + r['monsterId']}
         self.assertIn('1칸 넉백', rules['mon_dark_drake']['description'])
         self.assertIn('1칸 밀치기', rules['mon_wild_boar']['description'])
-        obstacle = rules['mon_forest_mix_golem_elite']['description']
-        self.assertIn('최대 HP 10%', obstacle)
+        obstacle_rule = rules['mon_forest_mix_golem_elite']
+        obstacle = obstacle_rule['description']
+        obstacle_hp = next(op['hpBp'] for op in obstacle_rule['parameters']['v2']['ops']
+                           if op['op'] == 'OBSTACLE') / 100
+        self.assertIn(f'최대 HP {obstacle_hp:g}%', obstacle)
         self.assertIn('1칸', obstacle)
+        # The old 75% balancing note contradicts the live base coefficient and fixed critical.
+        horn = rules['mon_horned_mushroom']
+        self.assertIn(f"공격력 {horn['parameters']['coefficientBp'] / 100:g}%", horn['description'])
+        self.assertIn(f"{horn['parameters']['v2']['forcedCriticalBp'] / 10000:g}배 고정", horn['description'])
+        self.assertNotIn('최종 기본 계수', horn['description'])
 
 
 if __name__ == '__main__':

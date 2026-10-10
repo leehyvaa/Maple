@@ -56,6 +56,8 @@ function buildLink(b) {
   label(b, LINK + "/Label", 24, LINK_BLUE, { anchor: "middle-left", pivot: [0, 0.5], pos: [36, 0], rect_size: [184, 44] }, 3,
     { FontStyle: 1 });
   solid(b, LINK + "/Underline", { anchor: "bottom-left", pivot: [0, 0], pos: [36, 4], rect_size: [72, 2] }, hex(LINK_BLUE));
+  b.sprite(LINK + "/TouchArea", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0],
+    rect_size: [220, 88], alpha: 0, color: "#FFFFFF", raycast: true });
 }
 
 function buildTable(b, name, spec, captionPos) {

@@ -1,0 +1,398 @@
+@Logic
+script SkillShowcaseSceneLogic extends Logic
+
+	property Entity Root = nil
+	property table Actor = nil
+	property table Targets = {}
+	property table Settings = nil
+	property table Catalog = nil
+	property table View = nil
+	property table Units = {}
+	property table Effects = {}
+	property table Jobs = {}
+	property table Queues = {}
+	property table Timers = {}
+	property integer Generation = 0
+	property integer SceneEpoch = 0
+	property integer AttackId = 0
+	property number Clock = 0
+	property table Drag = nil
+	property boolean Running = false
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- Resolve only the isolated scene supplied by the showcase owner.
+		local entity = self.Root
+		for name in string.gmatch(suffix, "[^/]+") do
+			if not isvalid(entity) then return nil end
+			entity = entity:GetChildByName(name)
+		end
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(Entity root, table actor, table settings, table catalog, table view)
+		-- Scene state never contains a player aggregate, expedition, inventory or reward reference.
+		self.SceneEpoch += 1
+		self._T.closing,self._T.configuring=false,nil
+		self.Root, self.Actor, self.Settings, self.Catalog, self.View = root, actor, settings, catalog, view
+		self._T.depthOrder = nil
+		self._T.stage = self:Find("/Stage")
+		self.Actor.sceneHp = nil
+		self.Generation += 1
+		self.Actor.hpText = self:Find("/Stage/CasterHP")
+		self.Actor.cueText = self:Find("/Stage/CasterCue")
+		self.Actor.hp, self.Actor.maxHp, self.Actor.team = 1000, 1000, "PARTY"
+		self.Actor.entity.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.AspectOnly
+		self.Units = {CASTER=self.Actor}
+		self.Actor.unitId = "CASTER"
+		_PlacementCombatEffectsPresenterLogic.PreviewContext = self:EffectsContext()
+		_CombatVisualPresetLogic:Register(self.Actor, Vector2(122.4,159.8))
+		self:Configure(settings, catalog)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EffectsContext()
+		-- Use the dungeon's impact pool and flight code with a scene-local lifetime and result sink.
+		return {IsPreview=true,GetGeneration=function() return self.Generation end,
+			GetUnits=function() return self.Units end, GetTimers=function() return self.Timers end,
+			GetImpactEffects=function() return self.Effects end, GetImpactJobs=function() return self.Jobs end,
+			GetImpactQueues=function() return self.Queues end,GetCasterEffectHeightRatio=function() return 0 end,
+			GetBasicProjectileMinSeconds=function() return .25 end,
+			GetDropTemplate=function() return self:Find("/Stage/ImpactTemplate") end,
+			Find=function(suffix) return self:Find(suffix == "/GridSurface" and "/Stage" or suffix) end,
+			GetPendingEnd=function() return nil end,SetPendingEnd=function(value) end,
+			SetApplyingImpact=function(value) end,
+			ApplyCue=function(sessionKey,cue) self:ApplyHit(cue) end,
+			WriteActorPosition=function(actor,hp,cue,position) self:WritePosition(actor,hp,position) end}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Configure(table settings, table catalog)
+		-- Native clone/destroy can yield; publish a complete scene before the frame loop sees it.
+		if self.Actor == nil then return end
+		self._T.pendingConfiguration = {settings=settings,catalog=catalog}
+		if self._T.configuring then return end
+		local operation={epoch=self.SceneEpoch,created={}}
+		self._T.configuring = operation
+		local ok,problem=pcall(function()
+			while self._T.pendingConfiguration ~= nil and self:ConfigurationCurrent(operation) do
+				local pending = self._T.pendingConfiguration
+				self._T.pendingConfiguration = nil
+				self.Settings, self.Catalog = pending.settings, pending.catalog
+				local snapshot = {}
+				for key,value in pairs(pending.settings) do snapshot[key]=value end
+				snapshot.positions = {}
+				for _,position in ipairs(pending.settings.positions) do
+					table.insert(snapshot.positions,{x=position.x,y=position.y,monsterId=position.monsterId})
+				end
+				self:ApplyConfiguration(snapshot,pending.catalog,operation)
+			end
+		end)
+		local owned=self._T.configuring==operation
+		if owned then self._T.configuring=nil end
+		self:DiscardCreated(operation)
+		if not owned then return end
+		if not ok then self._T.pendingConfiguration=nil error(problem) end
+		self:Layout()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfigurationCurrent(table operation)
+		-- A closed/reopened scene cannot be modified by a native read from an older scene.
+		return self.Actor~=nil and not self._T.closing and self.SceneEpoch==operation.epoch and self._T.configuring==operation
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity CloneForConfiguration(Entity template, string name, table operation)
+		-- Track partial clones until their complete actor/HUD record has been published.
+		if not self:ConfigurationCurrent(operation) then return nil end
+		local entity=template:Clone(name)
+		if not self:ConfigurationCurrent(operation) then
+			if isvalid(entity) then entity:Destroy() end
+			return nil
+		end
+		if not isvalid(entity) then error("DE-ART SCENE_CLONE_FAILED name="..name) end
+		table.insert(operation.created,entity)
+		return entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DiscardCreated(table operation)
+		-- Failed/cancelled native creation leaves no orphaned actor or health-bar clones.
+		if operation==nil then return end
+		local created=operation.created
+		operation.created={}
+		for _,entity in ipairs(created) do if isvalid(entity) then entity:Destroy() end end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyConfiguration(table settings, table catalog, table operation)
+		-- Reuse authored actors and clone only the additional monsters and their sibling HUDs.
+		self.Actor.sceneLayout = nil
+		if self._T.weaponId ~= settings.weaponId then
+			local costume = self.Actor.entity.CostumeManagerComponent
+			local weapon = _PresentationAssetCatalogLogic:GetEquipmentVisual(settings.weaponId)
+			if not self:ConfigurationCurrent(operation) then return end
+			costume.CustomOneHandedWeaponEquip, costume.CustomTwoHandedWeaponEquip = "", ""
+			if weapon ~= nil then
+				if weapon.avatarSlot == "TWO_HANDED_WEAPON" then costume.CustomTwoHandedWeaponEquip = weapon.avatarItemRuid
+				else costume.CustomOneHandedWeaponEquip = weapon.avatarItemRuid end
+			end
+			self._T.weaponId=settings.weaponId
+		end
+		_CombatVisualPresetLogic:ApplyActor(self.Actor)
+		for i=#self.Targets,#settings.positions+1,-1 do
+			local record = self.Targets[i]
+			self.Units[record.unitId] = nil table.remove(self.Targets,i)
+			self:ReleaseActor(record)
+			record.entity:Destroy() record.hpText:Destroy() record.cueText:Destroy()
+			if not self:ConfigurationCurrent(operation) then return end
+		end
+		for index, position in ipairs(settings.positions) do
+			local record = self.Targets[index]
+			if record == nil then
+				local actor = self:Find("/Stage/Target")
+				if index>1 then actor=self:CloneForConfiguration(actor,"Target"..tostring(index),operation) end
+				if not self:ConfigurationCurrent(operation) then return end
+				local hp = self:Find("/Stage/TargetHP")
+				if index>1 then hp=self:CloneForConfiguration(hp,"TargetHP"..tostring(index),operation) end
+				if not self:ConfigurationCurrent(operation) then return end
+				local caption = self:Find("/Stage/TargetCue")
+				if index>1 then caption=self:CloneForConfiguration(caption,"TargetCue"..tostring(index),operation) end
+				if not self:ConfigurationCurrent(operation) then return end
+				actor.Enable, hp.Enable = true, true
+				actor.UITransformComponent.UIScale=Vector3(1,1,1)
+				record = {entity=actor,hpText=hp,cueText=caption,avatar=false,artPreview=true,dead=false,hp=1000,maxHp=1000,team="MONSTER",
+					chargeEffect=actor:GetChildByName("Charge"),skillEffect=actor:GetChildByName("Hit"),skillEffectHomePosition=Vector2(0,36),
+					unitId="TARGET"..tostring(index),nextAttack=self.Clock+.5+index*.15}
+				-- The first target's HUD may already contain its lazily created trail when cloned.
+				record.hpTrail=hp:GetChildByName("HPBar"):GetChildByName("DamageTrail")
+				-- Monster image loading can yield; initialize the cloned trail before OnUpdate sees it.
+				self.Targets[index], self.Units[record.unitId] = record, record
+				operation.created={}
+				_PlacementCombatPresenterLogic:RenderHealthTrail(record)
+				if not self:ConfigurationCurrent(operation) then return end
+			end
+			local monsterId = position.monsterId or settings.monsterId
+			record.sceneLayout = nil
+			if record.monsterId ~= monsterId then
+				_PlacementCombatEffectsPresenterLogic:ReleaseMotion(record)
+				local visual=_PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
+				if not self:ConfigurationCurrent(operation) then return end
+				record.monsterId, record.visual = monsterId, visual
+				record.monsterState = nil
+			end
+			local info = catalog.monsters[monsterId] or {}
+			record.boss, record.interval = info.boss == true, (info.attackIntervalMs or 1000)/1000
+			record.entity.UITransformComponent.Pivot = Vector2(.5,0)
+			record.entity.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+			_CombatVisualPresetLogic:Register(record, record.boss and Vector2(176,148) or Vector2(88,74))
+			if record.monsterState == nil then _PlacementCombatEffectsPresenterLogic:MonsterState(record,"stand")
+			else _PlacementCombatEffectsPresenterLogic:FitMonsterImageFrame(record,record.monsterImageFrameIndex or 0) end
+		end
+		self.View.SelectTarget(self.Targets[settings.selectedTarget] or self.Targets[1])
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WritePosition(Entity actor, Entity hp, Vector2 position)
+		-- Apply the same attack pose, actor correction and overhead anchoring as dungeon combat.
+		local point = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(actor,position)
+		point = _CombatVisualPresetLogic:ActorPosition(actor,point)
+		local record=_CombatVisualPresetLogic.Actors[actor.Id]
+		local transform = actor.UITransformComponent
+		local size, scale, rotation = transform.RectSize, transform.UIScale, transform.UIRotation
+		local sprite = actor.SpriteGUIRendererComponent
+		local localScale = sprite ~= nil and sprite.LocalScale or Vector2(1,1)
+		local localPosition = sprite ~= nil and sprite.LocalPosition or Vector2(0,0)
+		local old = record ~= nil and record.sceneLayout or nil
+		if old ~= nil and old.x==point.x and old.y==point.y and old.w==size.x and old.h==size.y
+			and old.sx==scale.x and old.sy==scale.y and old.r==rotation.z
+			and old.lsx==localScale.x and old.lsy==localScale.y and old.lx==localPosition.x and old.ly==localPosition.y then return end
+		transform.anchoredPosition = point
+		_CombatVisualPresetLogic:LayoutHud(actor,hp,record~=nil and record.cueText or nil,point)
+		if record ~= nil then record.sceneLayout={x=point.x,y=point.y,w=size.x,h=size.y,sx=scale.x,sy=scale.y,r=rotation.z,
+			lsx=localScale.x,lsy=localScale.y,lx=localPosition.x,ly=localPosition.y} end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Layout()
+		-- Keep the character at the viewport center and depth-sort monsters by their feet.
+		if self.Actor == nil or self._T.configuring or self._T.closing then return end
+		local target = self.Targets[self.Settings.selectedTarget] or self.Targets[1]
+		self:WritePosition(self.Actor.entity,self.Actor.hpText,Vector2(0,-60))
+		local ordered = {self.Actor}
+		for index, record in ipairs(self.Targets) do
+			local p = self.Settings.positions[index]
+			self:WritePosition(record.entity,record.hpText,Vector2(p.x,p.y-60))
+			record.entity.SpriteGUIRendererComponent.FlipX = self.Actor.entity.UITransformComponent.anchoredPosition.x >= record.entity.UITransformComponent.anchoredPosition.x
+			table.insert(ordered,record)
+		end
+		self.Actor.entity.AvatarGUIRendererComponent.FlipX = target ~= nil
+			and target.entity.UITransformComponent.anchoredPosition.x >= self.Actor.entity.UITransformComponent.anchoredPosition.x
+		table.sort(ordered,function(a,b) return a.entity.UITransformComponent.anchoredPosition.y>b.entity.UITransformComponent.anchoredPosition.y end)
+		local order = tostring(self._T.stage.Children.Count) .. ":"
+		for _, record in ipairs(ordered) do
+			order ..= record.entity.Id .. ":"
+			if record.sceneHp~=record.hp or record.sceneMaxHp~=record.maxHp or record.sceneMp~=record.mp or record.sceneMaxMp~=record.maxMp then
+				-- RenderBars resets native pixel sprites: never rebuild an unchanged bar every frame.
+				record.sceneHp,record.sceneMaxHp,record.sceneMp,record.sceneMaxMp=record.hp,record.maxHp,record.mp,record.maxMp
+				_PlacementCombatPresenterLogic:RenderBars(record)
+				record.hpText.TextGUIRendererComponent.Text = tostring(record.hp).."/"..tostring(record.maxHp)
+			end
+		end
+		if self._T.depthOrder ~= order then
+			self._T.depthOrder = order
+			for _, record in ipairs(ordered) do _UILogic:SetSiblingIndex(record.entity.UITransformComponent,1000000) end
+			for _, record in ipairs(ordered) do _UILogic:SetSiblingIndex(record.hpText.UITransformComponent,1000000) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Attack(table source, table target)
+		-- Admit a visual basic attack through the same weapon, projectile and impact pipeline.
+		if source == nil or target == nil then return end
+		local projectileKind, projectile = "", false
+		if source.avatar then
+			local kind = _AvatarMotionPresenterLogic:ResolveEquippedWeaponType(source.entity)
+			projectile = kind == "BOW" or kind == "WAND" or kind == "STAFF" or kind == "ROD" or kind == "FOCUS"
+			projectileKind = kind == "BOW" and "ARROW" or projectile and "MAGIC" or ""
+		else
+			local info = self.Catalog.monsters[source.monsterId] or {}
+			projectile, projectileKind = info.projectile == true, info.projectileKind or ""
+		end
+		self.AttackId += 1
+		local key = "ART_"..tostring(self.AttackId)
+		local speed = source.avatar and self.Settings.attackSpeed or 1/math.max(.1,source.interval or 1)
+		local cue = {type=projectile and "PROJECTILE" or "WINDUP",basicAttackId=key,sourceId=source.unitId,targetId=target.unitId,
+			basicProjectile=projectile,projectileKind=projectileKind,skillId=projectileKind == "MAGIC" and "BASIC_MAGIC" or "BASIC_ATTACK",
+			flightTicks=6,stepMs=50,windupTicks=2}
+		_PlacementCombatEffectsPresenterLogic:BeginBasicImpact(cue)
+		local job = self.Jobs[key]
+		if job ~= nil then
+			job.confirmed = true
+			local hit = {type="DAMAGE",sourceId=source.unitId,targetId=target.unitId,amount=70,basicAttackId=key}
+			self.Queues[target.unitId] = self.Queues[target.unitId] or {}
+			table.insert(self.Queues[target.unitId],{job=job,cue=hit,sessionKey="art"})
+		end
+		_PlacementCombatEffectsPresenterLogic:RequestMotionWithCadence(source.unitId,source,"ATTACK",target.unitId,"",job,1000/speed)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHit(table cue)
+		-- HP loops for continuous art inspection; this sink never computes or awards game results.
+		local target = self.Units[cue.targetId]
+		if target == nil then return end
+		target.hp = target.hp <= cue.amount and target.maxHp or target.hp-cue.amount
+		target.tintUntil = self.Clock+.12
+		_DamageNumberPresenterLogic:PlayAt(target.entity,self:Find("/Stage/ImpactTemplate"),self:Find("/Stage"),cue)
+		if target.avatar then target.entity.AvatarGUIRendererComponent.Color = Color(1,.65,.65,1)
+		else target.entity.SpriteGUIRendererComponent.Color = Color(1,.65,.65,1) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update(number delta)
+		-- Advance only this scene's motions, projectiles and HP feedback with bounded cadence.
+		if self.Actor == nil or self._T.configuring or self._T.closing then return end
+		self.Clock += delta
+		_PlacementCombatEffectsPresenterLogic:TrimPreviewImageResources(delta,not self.Running)
+		_PlacementCombatEffectsPresenterLogic:UpdateImpacts(delta,1)
+		_PlacementCombatEffectsPresenterLogic:UpdateMonsterPoses(delta)
+		for _, record in pairs(self.Units) do
+			_PlacementCombatEffectsPresenterLogic:UpdateMotion(record.unitId,record,delta)
+			if (record.hpTrailElapsed or .4)<.4 then _PlacementCombatPresenterLogic:UpdateHealthTrail(record,delta) end
+			if record.tintUntil ~= nil and self.Clock >= record.tintUntil then
+				record.tintUntil = nil _PlacementCombatEffectsPresenterLogic:ResetHitTint(record)
+			end
+			if not record.avatar and self.Running and self.Settings.monsterAttacks and self.Clock >= record.nextAttack then
+				record.nextAttack = self.Clock+math.max(.2,record.interval or 1)
+				self:Attack(record,self.Actor)
+			end
+		end
+		self:Layout()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginDrag(integer touchId, Vector2 screenPoint)
+		-- Select the frontmost monster; clicking empty stage space moves the selected monster.
+		if self.Actor == nil or self._T.configuring or self.Drag ~= nil or touchId < -1 then return end
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint,self:Find("/Stage").UITransformComponent)
+		local index, front = nil, math.huge
+		for i, record in ipairs(self.Targets) do
+			local transform=record.entity.UITransformComponent
+			local p,size,pivot=transform.anchoredPosition,transform.RectSize,transform.Pivot
+			local localPoint=_UILogic:ScreenToLocalUIPosition(screenPoint,transform)
+			if localPoint.x>=-size.x*pivot.x and localPoint.x<=size.x*(1-pivot.x)
+				and localPoint.y>=-size.y*pivot.y and localPoint.y<=size.y*(1-pivot.y) and p.y<front then index,front=i,p.y end
+		end
+		self.View.Stop()
+		self.Settings.selectedTarget = index or self.Settings.selectedTarget
+		local position = self.Settings.positions[self.Settings.selectedTarget]
+		self.Drag = {id=touchId,x=index~=nil and point.x-position.x or 0,y=index~=nil and point.y-(position.y-60) or 0}
+		self.View.SelectTarget(self.Targets[self.Settings.selectedTarget])
+		self:DragTo(touchId,screenPoint)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DragTo(integer touchId, Vector2 screenPoint)
+		-- Free placement spans both sides of the centered character, with finite stage bounds.
+		if self.Drag == nil or self.Drag.id ~= touchId then return end
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint,self:Find("/Stage").UITransformComponent)
+		local p = self.Settings.positions[self.Settings.selectedTarget]
+		p.x, p.y = math.max(-380,math.min(380,point.x-self.Drag.x)), math.max(-170,math.min(170,point.y-self.Drag.y+60))
+		self.View.Changed() self:Layout()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseActor(table record)
+		-- Disconnect native image/motion/effect observers before destroying or reusing an actor.
+		_PlacementCombatEffectsPresenterLogic:ReleasePassiveEffects(record)
+		_PlacementCombatEffectsPresenterLogic:ResetSkillEffect(record)
+		_PlacementCombatEffectsPresenterLogic:ReleaseMotion(record)
+		_CombatVisualPresetLogic:Unregister(record)
+		if isvalid(record.hpTrail) then record.hpTrail:Destroy() record.hpTrail=nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stop()
+		-- Stop returns every monster to idle and cancels pending flight results.
+		self.Drag = nil
+		self.Running=false
+		self.Generation += 1
+		_DamageNumberPresenterLogic:CancelParent(self:Find("/Stage"))
+		_PlacementCombatEffectsPresenterLogic:ClearImpactEffects()
+		self.Effects, self.Jobs, self.Queues = {}, {}, {}
+		for _,timer in pairs(self.Timers) do if timer>0 then _TimerService:ClearTimer(timer) end end
+		self.Timers={}
+		for _, record in pairs(self.Units) do
+			if isvalid(record.cueText) then record.cueText.Enable=false end
+			_PlacementCombatEffectsPresenterLogic:ReleaseMotion(record)
+			_PlacementCombatEffectsPresenterLogic:ResetHitTint(record)
+			record.returnIdle, record.tintUntil = nil, nil
+			if not record.avatar then _PlacementCombatEffectsPresenterLogic:MonsterState(record,"stand") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Release the preview override before the dungeon presenter can own the screen again.
+		self.SceneEpoch+=1
+		self._T.closing=true
+		local operation=self._T.configuring
+		self._T.configuring=nil
+		self._T.pendingConfiguration = nil
+		self:DiscardCreated(operation)
+		if self.Actor == nil then self._T.closing=false return end
+		self:Stop()
+		for i, record in ipairs(self.Targets) do
+			self:ReleaseActor(record)
+			if i>1 then record.entity:Destroy() record.hpText:Destroy() record.cueText:Destroy() end
+		end
+		self:ReleaseActor(self.Actor)
+		_PlacementCombatEffectsPresenterLogic.PreviewContext = nil
+		self.Root,self.Actor,self.Targets,self.Units = nil,nil,{},{}
+		self._T.weaponId=nil
+		self._T.depthOrder=nil
+		self._T.closing=false
+	end
+end

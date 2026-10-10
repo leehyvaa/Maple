@@ -91,6 +91,22 @@ script SupportCaseDiscordStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void Defer(table job, string code, boolean attempted)
+		-- Temporary configuration/destination loss retains the exact raw bytes without spending an HTTP retry.
+		if attempted then job.attempts = job.attempts + 1
+		else job.configFailures = math.min(6, (job.configFailures or 0) + 1) end
+		local failures = attempted and job.attempts or job.configFailures
+		job.code = code
+		job.nextAt = _UtilLogic.ElapsedSeconds + math.min(self:GetPolicy().CASE_BACKOFF_MAX_SECONDS,
+			self:GetPolicy().CASE_BACKOFF_BASE_SECONDS * 2 ^ math.max(0, failures - 1))
+		self._T.nextTick = math.max(self._T.nextTick or 0, job.nextAt)
+		if attempted and job.attempts >= 6 then
+			job.state = "FAILED" job.code = "ARCHIVE_SEND_FAILED" job.raw = nil
+			log_warning("DE-SUPPORT ARCHIVE_FAILED id=" .. job.id)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Process(table job)
 		-- Exact export-id ACK makes retries idempotent; only a durable Oracle commit becomes STORED.
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
@@ -98,6 +114,9 @@ script SupportCaseDiscordStorageLogic extends Logic
 			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
 		end
 		local cfg=_LiveOpsTransportStorageLogic:Configuration()
+		if cfg.enabled ~= true and cfg.status == "UNAVAILABLE" then
+			self:Defer(job, "TRANSPORT_CONFIG_UNAVAILABLE", false) return
+		end
 		if cfg.enabled~=true or not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) then
 			job.state="FAILED" job.code="ARCHIVE_NOT_CONFIGURED" job.raw=nil return
 		end
@@ -105,14 +124,22 @@ script SupportCaseDiscordStorageLogic extends Logic
 			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
 		end
 		job.state="SENDING"
-		if not job.archived then job.archived=_LiveOpsTransportStorageLogic:Send(self:Document(job)) end
+		if job.archived and job.archivedOrigin ~= cfg.url then job.archived = false job.archivedOrigin = nil end
+		local receipt = nil
+		if not job.archived then
+			receipt = _LiveOpsTransportStorageLogic:SendWithReceipt(self:Document(job))
+			if receipt.ok and type(receipt.transportOrigin) == "string" then
+				job.archived = true job.archivedOrigin = receipt.transportOrigin
+			end
+		end
 		if not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) or _UtcSchedulePolicyLogic:NowUtcMs()>=job.expires then
 			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
 		end
 		local result={}
 		if job.archived then
-			result=_LiveOpsTransportStorageLogic:Request("support/exports/link",{exportId=job.id,ticketId=job.ticketId,caseActorUserId=job.userId,expiresAtUtcMs=job.expires,
-				worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"})
+			result=_LiveOpsTransportStorageLogic:RequestBound("support/exports/link",{exportId=job.id,ticketId=job.ticketId,caseActorUserId=job.userId,expiresAtUtcMs=job.expires,
+				worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"}, job.archivedOrigin)
+		elseif receipt ~= nil then result = receipt
 		end
 		local allowed=_OperatorAuthorizationLogic:CanReadSupportCase(job.userId)
 		now=_UtcSchedulePolicyLogic:NowUtcMs()
@@ -121,21 +148,18 @@ script SupportCaseDiscordStorageLogic extends Logic
 		end
 		local token=result.downloadToken
 		local ready=result.ok==true and result.exportId==job.id and result.ticketId==job.ticketId
+			and result.transportOrigin == job.archivedOrigin
 			and type(token)=="string" and #token<=2100 and string.match(token,"^[%w_%-]+%.[%w_%-]+$")~=nil
 			and type(result.expiresAtMs)=="number" and result.expiresAtMs>now and result.expiresAtMs<=now+self:GetPolicy().UPLOAD_TTL_MS
 		if ready then
-			job.downloadUrl=cfg.url.."/support/download#"..token
+			job.downloadUrl=result.transportOrigin.."/support/download#"..token
 			job.downloadExpiresAtUtcMs=result.expiresAtMs
 			job.state="STORED" job.raw=nil job.expires=math.min(result.expiresAtMs,now+self:GetPolicy().CASE_COMPLETE_TTL_MS)
 			log("DE-SUPPORT ARCHIVE_STORED id="..job.id.." bytes="..tostring(job.bytes))
 		else
-			job.attempts=job.attempts+1
-			job.nextAt=_UtilLogic.ElapsedSeconds+math.min(self:GetPolicy().CASE_BACKOFF_MAX_SECONDS,self:GetPolicy().CASE_BACKOFF_BASE_SECONDS*2^(job.attempts-1))
-			self._T.nextTick=math.max(self._T.nextTick or 0,job.nextAt)
-			if job.attempts>=6 then
-				job.state="FAILED" job.code="ARCHIVE_SEND_FAILED" job.raw=nil
-				log_warning("DE-SUPPORT ARCHIVE_FAILED id="..job.id)
-			end
+			if result.code == "TRANSPORT_DESTINATION_CHANGED" then job.archived = false job.archivedOrigin = nil end
+			local deferred = result.code == "TRANSPORT_CONFIG_UNAVAILABLE" or result.code == "TRANSPORT_DESTINATION_CHANGED"
+			self:Defer(job, result.code or "ARCHIVE_DEFERRED", not deferred)
 		end
 	end
 

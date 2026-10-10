@@ -7,6 +7,8 @@
 //   OverlayRoot/CalloutN       gold frame (Top/Bottom/Left/Right) + soft glow ring (Glow*) around a hole,
 //                              Label (no background) with Title/Body, Arrow (Stem + Head) from text to hole
 //   OverlayRoot/CloseHint      "tap anywhere to close"
+//   OverlayRoot/Catch*         four clear tap catchers framing an action film's hole (2026-10-09): the action
+//                              feature under the hole stays pressable while a tap anywhere else still closes
 // Text carries a soft black underlay and a thin outline so it reads on any screen beneath the film.
 // Idempotent; runs after build_onboarding_ui.cjs buildHelpOverlay. Usage: node tools/msw/builders/patch_help_overlay_film.cjs
 const path = require("node:path");
@@ -93,6 +95,13 @@ function applyHelpOverlayFilm(b) {
   textNode(b, "OverlayRoot/CloseHint", { FontSize: 22, FontStyle: 0, FontColor: { r: 0.85, g: 0.87, b: 0.92, a: 1 },
     HorizontalAlignment: 2, VerticalAlignment: 512 });
   b.patch("OverlayRoot/CloseHint", { anchor: "bottom-center", pivot: [0.5, 0.5], pos: [0, 34], rect_size: [900, 40] });
+  // Action films disable Dim and frame the pressable feature with these; HelpOverlayLogic.PlaceCatchers sizes them.
+  for (const side of ["CatchTop", "CatchBottom", "CatchLeft", "CatchRight"]) {
+    const catcher = `OverlayRoot/${side}`;
+    if (!b.find(catcher)) b.button(catcher, "", { rect_size: [100, 100], bg_color: "#05080F", sprite_type: 1 });
+    b.patch(catcher, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [100, 100], enable: false, localize: false });
+    b.patchComponent(catcher, S, { ImageRUID: { DataId: SOLID_RUID }, Color: CLEAR, RaycastTarget: true, Type: 0 });
+  }
   return b;
 }
 

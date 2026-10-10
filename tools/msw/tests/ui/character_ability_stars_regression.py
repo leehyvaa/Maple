@@ -11,6 +11,7 @@ from mlua_test_harness import create_harness
 class AbilityStarsTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('PresentationCopyCatalogLogic', {'FormatLegacy'})
         self.h.load_class('CharacterAbilityStarPresenterLogic')
         self.h.load_class('ExpeditionDispatchRosterPresenterLogic', {'ApplyRosterCard', 'ApplyCharacterDetail', 'ResolveColor'})
         self.lua = self.h.lua
@@ -21,7 +22,11 @@ class AbilityStarsTests(unittest.TestCase):
             function DataRef(id) return {DataId=id} end
             ImageType={Simple=0,Filled=3};FillMethodType={Horizontal=0};PreserveSpriteType={None=0}
             _PresentationAssetCatalogLogic={GetRuid=function(_,key) return key end}
-            _PresentationCopyCatalogLogic={Text=function(_,key)
+            _LocalizationService={SmartFormat=function(_,template,...)
+                local args={...}
+                return (template:gsub('{(%d+)}',function(index) return tostring(args[tonumber(index)+1]) end))
+            end}
+            _PresentationCopyCatalogLogic={FormatLegacy=_PresentationCopyCatalogLogic.FormatLegacy,FormatText=_PresentationCopyCatalogLogic.FormatText,Text=function(_,key)
                 if key=='ui.character.rating.values' then return 'Ability %s / Potential %s' end
                 if key=='ui.character.rating.promotion' then return 'Promotion %s' end
                 return key
@@ -118,7 +123,8 @@ class AbilityStarsTests(unittest.TestCase):
             local entry={name='Member',level=12,promotion=4,selected=true,lock='',state='Selected',
                 character={ability=59,potential=90}}
             _ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(entry,card,name,state,nil)
-            assert(near(fill(3,'Current'),.95) and card.children.PromotionLabel.TextGUIRendererComponent.Text=='Promotion 4')
+            assert(near(fill(3,'Current'),.95))
+            assert(not card.children.PromotionLabel.Enable and name.TextGUIRendererComponent.Text=='Member  Lv.12', 'Level owns the promotion presentation')
             for i=1,5 do assert(not card.children['Star'..i].Enable) end
             _ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(nil,card,name,state,nil)
             assert(not card.Enable and not root.Enable)

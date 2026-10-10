@@ -30,16 +30,25 @@ script FeatureIntroCardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string PendingCardKey()
-		-- The unseen card that belongs to the current screen, or "" when nothing should open.
-		if self.Catalog == nil or not self.SnapshotReady then return "" end
+		-- The first unseen card that belongs to the current screen, or "" when nothing should open.
+		local keys = self:PendingCardKeys()
+		return keys[1] or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PendingCardKeys()
+		-- Every unseen card waiting on the current screen: the screen's own card first, then raised trigger cards
+		-- in arrival order. The film owner opens the first one whose features are on screen and not under a popup,
+		-- so a node film waiting behind the arrival popup no longer holds back the popup's own film (2026-10-09).
+		local keys = {}
+		if self.Catalog == nil or not self.SnapshotReady then return keys end
 		local screen = _UIScreenStateLogic.CurrentScreen or ""
 		local cardKey = self.Catalog.cardKeyByScreen[screen]
-		if cardKey ~= nil and self:IsShowable(cardKey, screen) then return cardKey end
-		-- Raised trigger cards wait in arrival order for their host screen.
+		if cardKey ~= nil and self:IsShowable(cardKey, screen) then table.insert(keys, cardKey) end
 		for _, triggeredKey in ipairs(self.PendingTriggers or {}) do
-			if self:IsShowable(triggeredKey, screen) then return triggeredKey end
+			if self:IsShowable(triggeredKey, screen) then table.insert(keys, triggeredKey) end
 		end
-		return ""
+		return keys
 	end
 
 	@ExecSpace("ClientOnly")
@@ -70,6 +79,32 @@ script FeatureIntroCardLogic extends Logic
 		table.insert(self.PendingTriggers, cardKey)
 		self:PublishGateState()
 		log("DE-INTRO TRIGGER card=" .. cardKey .. " trigger=" .. tostring(trigger))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WithdrawTrigger(string trigger)
+		-- The popup that raised `SCREEN:TRIGGER` closed before its film was read: the card leaves the queue unseen,
+		-- so the next time that popup appears it is raised (and explained) again.
+		if self.Catalog == nil then return end
+		local cardKey = self.Catalog.cardKeyByScreen[trigger or ""]
+		if cardKey ~= nil then self:WithdrawCard(cardKey) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean WithdrawCard(string cardKey)
+		-- Drops a queued trigger card without marking it seen; false when it was not queued (a screen's own card).
+		local removed = false
+		for index = #(self.PendingTriggers or {}), 1, -1 do
+			if self.PendingTriggers[index] == cardKey then
+				table.remove(self.PendingTriggers, index)
+				removed = true
+			end
+		end
+		if removed then
+			self:PublishGateState()
+			log("DE-INTRO WITHDRAWN card=" .. tostring(cardKey))
+		end
+		return removed
 	end
 
 	@ExecSpace("ClientOnly")

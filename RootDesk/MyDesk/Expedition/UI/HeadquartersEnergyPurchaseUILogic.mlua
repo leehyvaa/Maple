@@ -187,16 +187,15 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		-- Starts at one bundle; the status line explains why buying is not possible.
+		-- A new popup visit resets its quantity, while any in-flight purchase still owns its action id.
 		if not isvalid(self.PopupRoot) then
 			log_warning("DE-UI ENERGY_PURCHASE_OPEN_UNAVAILABLE")
 			return
 		end
 		self.Mode = "ENERGY"
 		self.LeagueTicket = nil
-		self.Bundles = 1
-		self.PendingActionId = ""
-		self.StatusKey = ""
+		self.Bundles = self._T.energyRequest ~= nil and self._T.energyRequest.bundles or 1
+		self.StatusKey = self.PendingActionId ~= "" and "SUBMITTING" or ""
 		-- Fill the content while still hidden so the popup appears with its final texts and mode set.
 		self:Render()
 		self.PopupRoot.Enable = true
@@ -281,7 +280,10 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			self:ConfirmLeagueTicket()
 			return
 		end
-		if self.PendingActionId ~= "" then return end
+		if self.PendingActionId ~= "" then
+			if self._T.energyRequest ~= nil and self._T.energyRequest.retryReady then self:DispatchEnergyRequest() end
+			return
+		end
 		if self:RoomBundles() <= 0 then self.StatusKey = "FULL" self:Render() return end
 		if self:AffordableBundles() < self.Bundles then self.StatusKey = "CRYSTAL_LOW" self:Render() return end
 		local player = _UserService.LocalPlayer
@@ -291,10 +293,34 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			return
 		end
 		self.PendingActionId = "energy-purchase-" .. _UtilLogic:NewGuid()
+		self._T.energyRequest = { bundles = self.Bundles }
+		self:DispatchEnergyRequest()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DispatchEnergyRequest()
+		-- Reuses the original receipt ID and quantity, including after the popup was dismissed.
+		local pending = self._T.energyRequest
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if pending == nil or bridge == nil or self.PendingActionId == "" then return end
+		pending.remaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		pending.retryReady = false
 		self.StatusKey = "SUBMITTING"
 		self:Render()
-		log("DE-UI ENERGY_PURCHASE_SUBMIT bundles=" .. tostring(self.Bundles) .. " action=" .. self.PendingActionId)
-		_GameRequestBridgeSessionLogic:RequestPurchaseEnergy(bridge, self.Bundles, self.PendingActionId)
+		_GameRequestBridgeSessionLogic:RequestPurchaseEnergy(bridge, pending.bundles, self.PendingActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Expiry enables an explicit receipt recheck; it never purchases automatically.
+		local pending = self._T.energyRequest
+		if pending == nil or pending.retryReady then return end
+		pending.remaining = (pending.remaining or 0) - math.max(0, delta)
+		if pending.remaining > 0 then return end
+		pending.retryReady = true
+		if self:IsOpen() and not self:IsLeagueMode() then self.StatusKey = "RETRY" self:Render() end
+		log_warning("DE-UI ENERGY_PURCHASE_RECHECK_READY")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -324,11 +350,18 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or self.PendingActionId == "" then return end
 		if tostring(envelope.clientActionId or "") ~= self.PendingActionId then return end
-		self.PendingActionId = ""
 		local result = nil
 		if (envelope.payloadJson or "") ~= "" then
 			result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "PurchaseEnergy")
 		end
+		if envelope.ok == true and type(result) ~= "table" then
+			if self._T.energyRequest ~= nil then self._T.energyRequest.retryReady = true end
+			if not self:IsLeagueMode() then self.StatusKey = "RETRY" self:Render() end
+			log_warning("DE-UI ENERGY_PURCHASE_RESPONSE_INVALID")
+			return
+		end
+		self.PendingActionId = ""
+		self._T.energyRequest = nil
 		local hud = result ~= nil and result.hud or nil
 		if type(hud) == "table" then
 			self:ApplyRule(hud.energyPurchase)
@@ -403,12 +436,10 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 				tostring(math.floor(tonumber(ticket.rechargeRemaining) or 0)), "")
 		end
 		if isvalid(self.LeagueTicketsText) then
-			self.LeagueTicketsText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.energy"),
-				tostring(balance), tostring(balance + amount))
+			self.LeagueTicketsText.Text = self:OwnedDelta(balance, amount)
 		end
 		if isvalid(self.LeagueCostSummaryText) then
-			self.LeagueCostSummaryText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.cost"),
-				tostring(cost), tostring(self.Crystals))
+			self.LeagueCostSummaryText.Text = self:OwnedDelta(self.Crystals, -cost)
 		end
 		local affordable = self.Crystals >= cost
 		if self.StatusKey == "" and not affordable then self.StatusKey = "CRYSTAL_LOW" end
@@ -431,22 +462,31 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 		if isvalid(self.GainText) then self.GainText.Text = tostring(self.BundleAmount) end
 		if isvalid(self.QuantityText) then self.QuantityText.Text = "x" .. tostring(self.Bundles) end
 		if isvalid(self.EnergyText) then
-			self.EnergyText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.energy"),
-				tostring(self.EnergyCurrent), tostring(self.EnergyCurrent + gain))
+			self.EnergyText.Text = self:OwnedDelta(self.EnergyCurrent, gain)
 		end
 		if isvalid(self.CostText) then
-			self.CostText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.cost"),
-				tostring(cost), tostring(self.Crystals))
+			self.CostText.Text = self:OwnedDelta(self.Crystals, -cost)
 		end
 		if isvalid(self.StatusText) then self.StatusText.Text = self:StatusMessage() end
 		self:SetButtonLabel(self.ConfirmButton, copy:Text("ui.headquarters.energy_purchase.confirm"))
 		self:SetButtonLabel(self.CancelButton, copy:Text("ui.headquarters.energy_purchase.cancel"))
 		local idle = self.PendingActionId == ""
+		local retry = not idle and self._T.energyRequest ~= nil and self._T.energyRequest.retryReady == true
 		local maximum = self:MaxBundles()
 		if isvalid(self.MinusButton) then self.MinusButton.Enable = idle and self.Bundles > 1 end
 		if isvalid(self.PlusButton) then self.PlusButton.Enable = idle and self.Bundles < maximum end
-		if isvalid(self.ConfirmButton) then self.ConfirmButton.Enable = idle and maximum >= self.Bundles end
+		if isvalid(self.ConfirmButton) then self.ConfirmButton.Enable = retry or (idle and maximum >= self.Bundles) end
 		if isvalid(self.CancelButton) then self.CancelButton.Enable = true end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string OwnedDelta(integer owned, integer delta)
+		-- Summary number "1000 + 5" after the authored "보유" label and icon: the gain is green, the spend red.
+		local text = tostring(owned)
+		if delta >= 0 then
+			return text .. " <color=#2E9E4F>+ " .. tostring(delta) .. "</color>"
+		end
+		return text .. " <color=#D24040>- " .. tostring(-delta) .. "</color>"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -471,6 +511,8 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 			return self:Fill(copy:Text("ui.headquarters.energy_purchase.full"), tostring(self.HoldMax), "")
 		elseif key == "CRYSTAL_LOW" then
 			return copy:Text("ui.headquarters.energy_purchase.crystal_low")
+		elseif key == "RETRY" or (self.PendingActionId ~= "" and self._T.energyRequest ~= nil and self._T.energyRequest.retryReady) then
+			return copy:Text("ui.skillchoice.request_timeout")
 		elseif key == "SUBMITTING" then
 			return copy:Text("ui.headquarters.energy_purchase.submitting")
 		elseif string.sub(key, 1, 7) == "FAILED:" then

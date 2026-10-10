@@ -17,6 +17,41 @@ import manual_claim_archive_retry_regression as fixture
 ROOT = fixture.ROOT
 
 
+def install_native_json_string_port(lua):
+    """Memoize immutable string tokens in this test's native JSON port only.
+
+    The authored codec passes scalar leaves inside a one-field holder. Inspect
+    that holder on every call; never cache its identity or a compound payload.
+    Numbers, booleans, nil and compound tables retain the original native stub.
+    """
+    lua.execute(r'''
+        local http=_HttpService
+        local native=http.JSONEncode
+        local tokens={}
+        local count,bytes=0,0
+        local header='{"value":'
+        http.JSONEncode=function(self,input)
+            if type(input)~='table' then return native(self,input) end
+            local key=next(input)
+            if key~='value' or next(input,key)~=nil or type(input.value)~='string' then
+                return native(self,input)
+            end
+            local value=input.value
+            local token=tokens[value]
+            if token~=nil then return header..token..'}' end
+            local encoded=native(self,input)
+            if string.sub(encoded,1,#header)==header and string.sub(encoded,-1)=='}' then
+                token=string.sub(encoded,#header+1,-2)
+                local size=#value+#token
+                if count<256 and bytes+size<=65536 then
+                    tokens[value]=token;count=count+1;bytes=bytes+size
+                end
+            end
+            return encoded
+        end
+    ''')
+
+
 def connect_history_codec(h, bind_storage=True):
     """Exercise current history encode/decode while keeping old logical fixtures."""
     from checkpoint_decode_failure_regression import connect_actual_codec
@@ -92,6 +127,7 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
         fixture.ClaimFixture.setUpClass()
         cls.h = fixture.ClaimFixture.harness
         cls.lua = cls.h.lua
+        cls.native_json_encode = staticmethod(cls.lua.globals()._HttpService.JSONEncode)
         selections = {name: set(methods) for name, methods in fixture.SELECTIONS.items()}
         selections["MasterDataValueLogic"].add("ContainsEveryKey")
         selections["SharedEndgameStorageLogic"].add("DeleteUserJson")
@@ -139,6 +175,8 @@ class _ManualReplayRetentionBacklogBase(unittest.TestCase):
         globals_.retentionLimit = int(rows("CharacterLifecycleRuleData.csv")[0]["historyMaxEntries"])
 
     def setUp(self):
+        self.lua.globals()._HttpService.JSONEncode = self.native_json_encode
+        install_native_json_string_port(self.lua)
         fixture.ClaimFixture.setUp(self)
         self.lua.execute("claimOwner=owner")
         fixture.ArchiveFixture.setUp(self)
@@ -191,6 +229,73 @@ class ManualReplayRetentionBacklogRegression(_ManualReplayRetentionBacklogBase):
             assert(missingDeletes==1)
             assertRetainedReplays()
         ''')
+
+
+class NativeJsonStringPortEquivalenceRegression(unittest.TestCase):
+    def test_string_tokens_preserve_native_bytes_mutation_and_errors(self):
+        fixture.ClaimFixture.setUpClass()
+        lua = fixture.ClaimFixture.lua
+        http = lua.globals()._HttpService
+        original = http.JSONEncode
+        calls = []
+
+        def delegate(self, value):
+            calls.append(True)
+            return original(self, value)
+
+        http.JSONEncode = delegate
+        install_native_json_string_port(lua)
+        adapter = http.JSONEncode
+
+        def compare(value):
+            try:
+                expected = original(http, value)
+            except Exception as error:
+                with self.assertRaises(type(error)) as observed:
+                    adapter(http, value)
+                self.assertEqual(str(observed.exception), str(error))
+            else:
+                self.assertEqual(adapter(http, value), expected)
+
+        strings = ['', 'value', '한글😀é', '"\\/\b\f\n\r\t\x00\x1f',
+                   '\u2028\u2029', '{"value":"nested-looking text"}']
+        for value in strings:
+            holder = lua.table_from({'value': value})
+            compare(holder)
+            before = len(calls)
+            compare(holder)
+            self.assertEqual(len(calls), before, 'immutable string token missed cache')
+        for value in [None, False, True, 0, -0.0, 1, -1, 1.25, 1e-20, 1e20,
+                      float('nan'), float('inf'), -float('inf')]:
+            before = len(calls)
+            compare(value)
+            compare(lua.table_from({'value': value}))
+            self.assertEqual(len(calls), before + 2, 'non-string input bypassed delegate')
+        holder = lua.table_from({'value': 'value'})
+        holder.value = False
+        compare(holder)
+        holder.value = lua.table_from({'nested': 'value'})
+        compare(holder)
+        holder.value.nested = 'changed'
+        compare(holder)
+        holder.extra = True
+        compare(holder)
+        compare(lua.table())
+        compare(lua.table_from(['value', False, 2]))
+        for index in range(300):
+            compare(lua.table_from({'value': 'capacity:' + str(index)}))
+        before = len(calls)
+        compare(lua.table_from({'value': 'capacity:299'}))
+        self.assertEqual(len(calls), before + 1, 'token-count limit exceeded')
+        http.JSONEncode = delegate
+        install_native_json_string_port(lua)
+        adapter = http.JSONEncode
+        oversized = lua.table_from({'value': 'x' * 65537})
+        compare(oversized)
+        before = len(calls)
+        compare(oversized)
+        self.assertEqual(len(calls), before + 1, 'oversized token cached')
+        compare(lua.eval("{value=string.char(255)}"))
 
 PORTS = r'''
 manager.Entity=owner;manager._T={};manager.AutosaveTimerId=0

@@ -63,6 +63,9 @@ const root = path.resolve(__dirname, "../../../..");
 const scriptFile = path.join(root, "tools/msw/builders/patch_warehouse_blue_soft_volume.cjs");
 const localRequire = createRequire(scriptFile);
 const warehouse = UIBuilder.read(path.join(root, "ui/ExpeditionMaintenanceUI.ui"));
+const detailPath = "ScreenRoot/Window/EquipmentTab/CurrentPanel";
+const detailGeometry = structuredClone(warehouse.getComponent(detailPath, TRANSFORM));
+const detailId = warehouse.getId(detailPath);
 warehouse.write = function () { applyPolicy(this); return this; };
 const source = fs.readFileSync(scriptFile, "utf8");
 const run = () => vm.runInNewContext(source, {
@@ -74,8 +77,11 @@ const previousLog = console.log;
 try {
   console.log = () => {};
   run();
+  assert.deepEqual(warehouse.getComponent(detailPath, TRANSFORM), detailGeometry, "current detail geometry must survive reauthoring");
+  assert.equal(warehouse.getId(detailPath), detailId);
   const first = JSON.stringify(warehouse.build());
   run();
+  assert.deepEqual(warehouse.getComponent(detailPath, TRANSFORM), detailGeometry);
   assert.ok(JSON.stringify(warehouse.build()) === first, "warehouse reauthoring drift");
 } finally { console.log = previousLog; }
 console.log("PASS: real warehouse authoring twice, no size/font/decoration drift");

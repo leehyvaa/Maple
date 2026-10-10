@@ -43,9 +43,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
-			if operation == "ClaimResult" and _RewardSummaryUILogic:IsPendingSettlement(view.GetCurrentRunId()) then
+			if operation == "ClaimResult" and view.IsPendingSettlement(view.GetCurrentRunId()) then
 				view.SetUiState("CONTENT", "")
-				_RewardSummaryUILogic:ShowSettlementFailure(view.GetCurrentRunId(), envelope.code or "")
+				view.ShowSettlementFailure(view.GetCurrentRunId(), envelope.code or "")
 				return
 			end
 			view.SetUiState("ERROR", envelope.code or "")
@@ -71,8 +71,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 		elseif operation == "ClaimResult" then
 			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if result == nil then
-				if _RewardSummaryUILogic:IsPendingSettlement(view.GetCurrentRunId()) then
-					_RewardSummaryUILogic:ShowSettlementFailure(view.GetCurrentRunId(), "INVALID_PAYLOAD")
+				if view.IsPendingSettlement(view.GetCurrentRunId()) then
+					view.ShowSettlementFailure(view.GetCurrentRunId(), "INVALID_PAYLOAD")
 				else view.SetUiState("ERROR", "INVALID_PAYLOAD") end
 				return
 			end
@@ -333,7 +333,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 		if view == nil then return end
 
 		-- The legacy RESULT panel is retired; the modern wait owns the automatic claim.
-		if not _RewardSummaryUILogic:IsPendingSettlement(runId) then return end
+		if not view.IsPendingSettlement(runId) then return end
 		if view.GetClaimRequestPending ~= nil and view.GetClaimRequestPending() then return end
 		view.SetCurrentRunId( runId)
 		view.SetCurrentRunVersion( version)

@@ -674,10 +674,11 @@ script ManualExplorationActivityDomainLogic extends Logic
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0
 		local resolved = _DungeonEventLogic:ResolveActivity(run, party, activity, investigate, overrideChoice)
-		if resolved.ok == false then
+		if type(resolved) ~= "table" or resolved.ok ~= true then
 			for key, _ in pairs(party) do party[key] = nil end
 			for key, value in pairs(partySnapshot or {}) do party[key] = value end
-			return resolved
+			return type(resolved) == "table" and resolved.ok == false and resolved
+				or { ok = false, code = "EVENT_RESOLUTION_INVALID" }
 		end
 		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
 		local eventResourceDelta = math.max(0, (party.resourceScore or 0) - resourceBeforeEvent)

@@ -226,6 +226,16 @@ script ExplorationSettlementServiceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string BuildNextSettlementDraftKey(string draftPrefix, string previousDraftKey)
+		-- Selects a new revision without overwriting the draft referenced by the committed header.
+		local revision = 0
+		if string.sub(previousDraftKey, 1, string.len(draftPrefix) + 2) == draftPrefix .. ":r" then
+			revision = tonumber(string.sub(previousDraftKey, string.len(draftPrefix) + 3)) or 0
+		end
+		return draftPrefix .. ":r" .. tostring(revision + 1)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ClaimManual(Entity owner, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId)
 			-- Claims rewards and character progression through one server-authoritative transaction.
 			local runState, resources = owner:GetComponent("script.PlayerRunStateComponent"), owner:GetComponent("script.PlayerResourceComponent")
@@ -317,13 +327,7 @@ script ExplorationSettlementServiceLogic extends Logic
 				if not settlement.ok then
 					if data.run.storageModel == "EPHEMERAL_RUN_V1" then
 						previousDraftKey = data.run.settlementDraftStorageKey or ""
-						local draftPrefix = "manual-settlement-draft:" .. runId
-						local revision = 0
-						if string.sub(previousDraftKey, 1, string.len(draftPrefix) + 2) == draftPrefix .. ":r" then
-							revision = tonumber(string.sub(previousDraftKey, string.len(draftPrefix) + 3)) or 0
-						end
-						-- Never overwrite the draft referenced by the currently committed account header.
-						local draftKey = draftPrefix .. ":r" .. tostring(revision + 1)
+						local draftKey = self:BuildNextSettlementDraftKey("manual-settlement-draft:" .. runId, previousDraftKey)
 						data.run.settlementDraftStorageKey = draftKey
 						local savedDraft = _SharedEndgameStorageLogic:SaveUserJson(owner, draftKey,
 							{ schemaVersion = 1, runData = data })
@@ -499,13 +503,7 @@ script ExplorationSettlementServiceLogic extends Logic
 				if settled.code == "BLOCKED_USER_CHOICE" then
 					if job.storageModel == "EPHEMERAL_RUN_V1" then
 						local previousDraftKey = job.settlementDraftStorageKey or ""
-						local draftPrefix = "auto-settlement-draft:" .. jobId
-						local revision = 0
-						if string.sub(previousDraftKey, 1, string.len(draftPrefix) + 2) == draftPrefix .. ":r" then
-							revision = tonumber(string.sub(previousDraftKey, string.len(draftPrefix) + 3)) or 0
-						end
-						-- The committed header must keep its original draft until the account save succeeds.
-						local draftKey = draftPrefix .. ":r" .. tostring(revision + 1)
+						local draftKey = self:BuildNextSettlementDraftKey("auto-settlement-draft:" .. jobId, previousDraftKey)
 						local savedDraft = _SharedEndgameStorageLogic:SaveUserJson(owner, draftKey, {
 							schemaVersion = 1, jobId = jobId, run = simulationResult.run,
 							frozenSnapshot = simulationResult.frozenSnapshot, simulation = simulationResult.simulation })

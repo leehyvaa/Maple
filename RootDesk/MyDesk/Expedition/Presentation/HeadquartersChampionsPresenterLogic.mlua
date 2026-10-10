@@ -34,22 +34,68 @@ script HeadquartersChampionsPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildActionState(table season, string selectedLeague)
+		-- Match the displayed track and the authoritative queue/submission state before enabling a command.
+		local actions = { canRegister = false, canJoinQueue = false, canSubmitRound = false }
+		if season == nil or (season.calendar or {}).state == "OFF_SEASON" then return actions end
+		local registration = season.playerRegistration or {}
+		local league = (season.leagues or {})[selectedLeague] or {}
+		local match = season.playerMatch or {}
+		actions.canRegister = league.state == "REGISTRATION" and registration.registered ~= true
+		if registration.registered ~= true or registration.league ~= selectedLeague then return actions end
+		actions.canSubmitRound = match.active == true and match.submitted ~= true
+			and (tonumber(match.roundWaitRemainingMs) or 1) > 0
+		if match.active == true or match.queued == true then return actions end
+		if league.state == "PRELIMINARY" then
+			actions.canJoinQueue = (registration.prelimMatchesPlayed or 0) < (registration.prelimMatchLimit or 3)
+		elseif league.state == "MAIN_TOURNAMENT" then
+			actions.canJoinQueue = registration.qualifiedMain == true
+				and (registration.mainMatchesPlayed or 0) < (registration.mainMatchLimit or 3)
+		elseif league.state == "FINALS" then
+			actions.canJoinQueue = registration.qualifiedFinals == true
+				and (registration.finalsMatchesPlayed or 0) < (registration.finalsMatchLimit or 1)
+		end
+		return actions
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveRosterCandidates(table registration, table availableCharacters)
+		-- Registered selection uses frozen identities; old DTOs fall back to live names without dropping a reserve.
+		if registration == nil or registration.registered ~= true then return availableCharacters or {} end
+		local names = {}
+		for _, candidate in ipairs(availableCharacters or {}) do names[candidate.characterId] = candidate.displayName end
+		for _, candidate in ipairs(registration.rosterCandidates or {}) do names[candidate.characterId] = candidate.displayName end
+		local candidates = {}
+		for _, id in ipairs(registration.rosterMemberIds or {}) do
+			table.insert(candidates, { characterId = id, displayName = names[id] or id })
+		end
+		return candidates
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshRosterButtons(table facade)
+		-- Render frozen identities and injuries; a submitted round cannot edit its roster.
 		local facadeView = facade
 		local ids = self:EnsureRosterIds(facade)
 		local candidates = facadeView.GetChampionsCandidates() or {}
 		local buttons = facadeView.GetChampionsRosterButtons()
+		local match = (facadeView.GetSeason() or {}).playerMatch or {}
+		local heavy = {}
+		for _, id in ipairs(match.heavyInjuredIds or {}) do heavy[id] = true end
 		for index, button in ipairs(buttons) do
 			if isvalid(button) then
 				local label = tostring(index) .. ". " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.006")
 				local characterId = ids[index] or ""
+				if characterId ~= "" then label = tostring(index) .. ". " .. characterId end
 				for _, candidate in ipairs(candidates) do
 					if candidate.characterId == characterId then
 						label = tostring(index) .. ". " .. self:CandidateLabel(candidate)
 						break
 					end
 				end
+				if heavy[characterId] then label = label .. " (" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.035") .. ")" end
 				button.Entity.TextGUIRendererComponent.Text = label
+				button.Enable = match.submitted ~= true
 			end
 		end
 	end
@@ -65,6 +111,7 @@ script HeadquartersChampionsPresenterLogic extends Logic
 
 		local ids = self:EnsureRosterIds(facade)
 		local seasonView = facadeView.GetSeason()
+		if ((seasonView or {}).playerMatch or {}).submitted == true then return end
 		local registration = seasonView ~= nil and seasonView.playerRegistration or nil
 		local registered = registration ~= nil and registration.registered == true
 
@@ -144,9 +191,8 @@ script HeadquartersChampionsPresenterLogic extends Logic
 			facadeView.SetTempChampionsRosterBoundary( boundary)
 			facadeView.SetChampionsRosterIds( { "", "", "", "", "", "", "", "", "" })
 		end
-		if result.availableCharacters ~= nil then
-			facadeView.SetChampionsCandidates( result.availableCharacters)
-		end
+		facadeView.SetChampionsCandidates(self:ResolveRosterCandidates(registration,
+			result.availableCharacters or facadeView.GetChampionsCandidates()))
 		local ids = self:EnsureRosterIds(facade)
 		if initial and registered and type(registration.rosterMemberIds) == "table"
 			and #registration.rosterMemberIds == 9 then
@@ -264,7 +310,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSeason(table facade)
+		-- A stale or disabled registration control cannot send a command for a closed phase.
 		local facadeView = facade
+		if not self:BuildActionState(facadeView.GetSeason(), facadeView.GetSelectedLeague()).canRegister then return end
 		local bridge = facadeView.GetBridge()
 		if bridge == nil then
 			return
@@ -282,7 +330,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void JoinQueue(table facade)
+		-- A queued or active player waits for the observer instead of joining again.
 		local facadeView = facade
+		if not self:BuildActionState(facadeView.GetSeason(), facadeView.GetSelectedLeague()).canJoinQueue then return end
 		local bridge = facadeView.GetBridge()
 		if bridge == nil then
 			return
@@ -295,7 +345,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SubmitRound(table facade)
+		-- Submitted plans are frozen; reject repeat input before request ownership or network work.
 		local facadeView = facade
+		if not self:BuildActionState(facadeView.GetSeason(), facadeView.GetSelectedLeague()).canSubmitRound then return end
 		local bridge = facadeView.GetBridge()
 		if bridge == nil then
 			return
@@ -314,7 +366,14 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		for _, id in ipairs(registration ~= nil and (registration.rosterMemberIds or {}) or {}) do frozen[id] = true end
 		for _, id in ipairs(playerMatch.heavyInjuredIds or {}) do heavy[id] = true end
 		for _, id in ipairs(memberIds) do
-			if id == "" or seen[id] or frozen[id] ~= true or heavy[id] == true then return end
+			if heavy[id] == true then
+				facadeView.ShowToast(_PresentationCopyCatalogLogic:Text("ui.auto.053"))
+				return
+			end
+			if id == "" or seen[id] or frozen[id] ~= true then
+				facadeView.ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.018"))
+				return
+			end
 			seen[id] = true
 		end
 		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(_StrategyPlanSelectionLogic:EnsureSelection(facadeView.EnsureStrategySelection()), memberIds, matchId, roundIndex)

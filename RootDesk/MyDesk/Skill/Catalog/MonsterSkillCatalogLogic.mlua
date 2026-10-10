@@ -13,8 +13,8 @@ script MonsterSkillCatalogLogic extends Logic
 		-- Match basis-point precision while keeping player-facing decimal text compact.
 		local rounded = _FixedPointMathLogic:RoundHalfUp(value*100)/100
 		local text = string.format("%.2f",rounded)
-		local trimmed = string.gsub(text,"0+$","")
-		local compact = string.gsub(trimmed,"%.$","")
+		local trimmed, _ = string.gsub(text,"0+$","")
+		local compact, _ = string.gsub(trimmed,"%.$","")
 		return compact
 	end
 
@@ -38,6 +38,7 @@ script MonsterSkillCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildMasteryPreview(table rule, integer level)
 		-- Detached preview uses exactly the active/passive scaler and cooldown rounding used in combat.
+		local ignoredReturnValue = nil
 		local original = rule.parameters
 		local scaled = nil
 		if rule.kind == "PASSIVE" then
@@ -53,7 +54,7 @@ script MonsterSkillCatalogLogic extends Logic
 		local changes = {}
 		self:CollectPreviewPercentChanges(original.v2 or original,scaled.v2 or scaled,
 			perHit[rule.id or rule.skillId] and math.max(1,original.hits or 1) or 1,changes)
-		local text = string.gsub(rule.description or "","(%d+%.?%d*)%%",function(numberText)
+		local text, _ = string.gsub(rule.description or "","(%d+%.?%d*)%%",function(numberText)
 			local value = tonumber(numberText)
 			local replacement = nil
 			for _,change in ipairs(changes) do
@@ -70,7 +71,7 @@ script MonsterSkillCatalogLogic extends Logic
 		local cooldown = 0
 		if level > 1 and (rule.previewOmitPattern or "") ~= "" then
 			-- Authored balancing notes are not an executable stat and would contradict the grown coefficient.
-			text = string.gsub(text,rule.previewOmitPattern,"")
+			text, ignoredReturnValue = string.gsub(text,rule.previewOmitPattern,"")
 		end
 		if rule.kind == "ACTIVE" then
 			local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
@@ -329,7 +330,7 @@ script MonsterSkillCatalogLogic extends Logic
 	method table GetPresentation(string id)
 		local rule = self:Get(id)
 		if rule == nil then return nil end
-		return {name=rule.name,sourceKind=rule.kind,casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,
+		return {skillId=rule.id,name=rule.name,sourceKind=rule.kind,casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,
 			projectileRuid="",casterOriginX=0,coreAction="heal",iconRuid=rule.iconRuid,iconImageRuid=rule.iconRuid}
 	end
 

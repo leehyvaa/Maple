@@ -87,12 +87,12 @@ class SoundShowcase(unittest.TestCase):
         ''')
 
     def test_catalog_keeps_all_common_sfx_in_visible_purpose_groups(self):
-        self.h.lua.execute('''
+        skill_keys = self.h.lua.execute('''
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
                 EnsureLoaded=function() return false end}
             local entries=_SoundShowcaseCatalogLogic:Build()
             local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true,RECRUIT_PREVIEW=true}
-            local counts={};local n=0;local skills=0
+            local counts={};local n=0;local skills=0;local skillKeys={}
             for _,entry in ipairs(entries) do
                 assert(entry.source~='' and entry.source~=nil)
                 if entry.category=='COMMON' then
@@ -100,15 +100,24 @@ class SoundShowcase(unittest.TestCase):
                     counts[entry.subcategory]=(counts[entry.subcategory] or 0)+1;n=n+1
                 elseif entry.category=='SKILL' then
                     assert(entry.subcategory=='CAST' or entry.subcategory=='HIT' or entry.subcategory=='PROC')
+                    assert(not skillKeys[entry.key],entry.key)
+                    skillKeys[entry.key]=true
                     skills=skills+1
                 end
             end
-            assert(n==60 and skills==603)
+            assert(n==60 and skills==717)
             for _,filter in ipairs(_SoundShowcaseCatalogLogic:Filters('COMMON')) do
                 assert(filter.key~='AMBIENT')
             end
             for key in pairs(allowed) do assert(counts[key]>0) end
+            return skillKeys
         ''')
+        ids = [row['skillId'] for row in audio_fixture.rows('MonsterSkillData')]
+        ids += [row['stageSkillId'] for row in audio_fixture.rows('UniqueSkillEvolutionData')]
+        self.assertEqual(len(ids), 239)
+        self.assertEqual(len(set(ids)), 239)
+        expected = {f'SKILL_{phase}:{skill}' for skill in ids for phase in ('CAST', 'HIT', 'PROC')}
+        self.assertEqual(set(skill_keys.keys()), expected)
 
     def test_recruitment_candidates_are_numbered_searchable_and_audition_only(self):
         self.h.lua.execute('''

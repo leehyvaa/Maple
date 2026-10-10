@@ -37,8 +37,17 @@ test("maintenance collections require real templates and reject retired cards wi
   const source = structuredClone(b.build());
   const clean = inspectUiStructure(b, "ExpeditionMaintenanceUI.ui");
   assert.equal(clean.ok, true);
-  assert.equal(clean.lists.length, 7);
-  assert.equal(clean.lists.every(l => l.authoredChildren === 1), true);
+  // The seven declared collections each keep exactly one authored template. The warehouse filter
+  // dropdown (patch_warehouse_browse_controls.cjs, UIDropdown blueprint) adds an eighth, undeclared
+  // GridView that the dropdown fills at runtime from its sibling Filter/Item, so it has no authored child
+  // and stays a LIST_BINDING_REVIEW item rather than a template contract.
+  const declared = clean.lists.filter(l => l.template);
+  assert.equal(declared.length, 7);
+  assert.equal(declared.every(l => l.authoredChildren === 1), true);
+  const dropdown = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/WarehouseBrowse/Filter/GridView";
+  assert.deepEqual(clean.lists.filter(l => !l.template).map(l => [l.path, l.authoredChildren]), [[dropdown, 0]]);
+  assert.ok(b.hasComponent(dropdown.slice(0, dropdown.lastIndexOf("/")), "script.UIDropdown"));
+  assert.ok(clean.reviewItems.some(r => r.code === "LIST_BINDING_REVIEW" && r.path === dropdown));
   assert.deepEqual(b.build(), source, "inspection must not mutate UI");
   b.remove("ScreenRoot/Window/Gallery/RosterGrid/Template");
   assert.ok(inspectUiStructure(b, "ExpeditionMaintenanceUI.ui").failures.some(f => f.includes("COLLECTION_TEMPLATE_MISSING")));

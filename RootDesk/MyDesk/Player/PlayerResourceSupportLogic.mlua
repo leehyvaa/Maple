@@ -122,6 +122,28 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportBuildReceiptOrder(table receipts, table sourceOrder)
+		-- A receipt order contains present operation IDs once; metadata and missing references never consume quota.
+		local indexed = self:SupportBuildOrderIndex(sourceOrder)
+		local order, retained = { "__ORDER_SENTINEL__" }, {}
+		for index = 2, #indexed.order do
+			local operationId = indexed.order[index]
+			if operationId ~= "schemaVersion" and receipts[operationId] ~= nil then
+				retained[operationId] = true
+				table.insert(order, operationId)
+			end
+		end
+		local missing = {}
+		for operationId, _ in pairs(receipts) do
+			if operationId ~= "schemaVersion" and operationId ~= "__ORDER_SENTINEL__"
+				and retained[operationId] ~= true then table.insert(missing, operationId) end
+		end
+		table.sort(missing)
+		for _, operationId in ipairs(missing) do table.insert(order, operationId) end
+		return order
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean SupportIsPinnedReceipt(string operationId, table data)
 		-- Returns whether a receipt is intrinsically pinned. Trusted-entitlement receipts guard real
 		-- incremental deliveries (wallet / roster slots) against duplicate grants from arbitrary
@@ -147,9 +169,8 @@ script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer SupportIndexAppliedOperation(table data, string operationId, any value, table pinSet)
-		-- Records one idempotency receipt and immediately enforces the count budget, keeping
-		-- pinned receipts intact. Trusted-entitlement receipts are intrinsically pinned regardless
-		-- of the caller-provided pinSet so mutation-time trimming never drops them.
+		-- Records a receipt and FIFO position. Count trimming requires the owner's complete pin set;
+		-- ordinary mutation writers defer it to PrepareForPersistence, which has run/job references.
 		if data == nil or type(data.appliedOps) ~= "table" then return 0 end
 		if value == nil then value = true end
 		if data.appliedOps[operationId] == nil then
@@ -159,6 +180,7 @@ script PlayerResourceSupportLogic extends Logic
 		else
 			data.appliedOps[operationId] = value
 		end
+		if pinSet == nil then return 0 end
 		local normalized = self:SupportNormalizeAppliedLedger(data, pinSet)
 		return normalized.removed or 0
 	end
@@ -177,16 +199,7 @@ script PlayerResourceSupportLogic extends Logic
 			data.appliedOps.schemaVersion = 1
 			changed = true
 		end
-		local indexed = self:SupportBuildOrderIndex(data.appliedOpOrder)
-		local order = indexed.order
-		local missing = {}
-		for operationId, _ in pairs(data.appliedOps) do
-			if operationId ~= "schemaVersion" and indexed.retained[operationId] ~= true then
-				table.insert(missing, operationId)
-			end
-		end
-		table.sort(missing)
-		for _, operationId in ipairs(missing) do table.insert(order, operationId) end
+		local order = self:SupportBuildReceiptOrder(data.appliedOps, data.appliedOpOrder)
 		local pins = {}
 		local ordinaryCount = 0
 		for _, operationId in ipairs(order) do
@@ -245,40 +258,28 @@ script PlayerResourceSupportLogic extends Logic
 		-- Trims only terminal financial receipts (COMMITTED/COMPENSATED/GRANTED) past the count
 		-- budget. DEBITED entries are left untouched so two-phase refund/retry safety survives.
 		if data == nil or type(data.financialOps) ~= "table" then return 0 end
-		local normalized = self:SupportBuildOrderIndex(data.financialOpOrder)
-		local order = normalized.order
-		local retained = normalized.retained
-		local missing = {}
-		for operationId, _ in pairs(data.financialOps) do
-			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
-				table.insert(missing, operationId)
-			end
-		end
-		table.sort(missing)
-		for _, operationId in ipairs(missing) do
-			retained[operationId] = true
-			table.insert(order, operationId)
-		end
+		local order = self:SupportBuildReceiptOrder(data.financialOps, data.financialOpOrder)
 		local limit = self:SupportGetResourceOperationLimit()
-		local removed = 0
-		if limit < 1 then
-			data.financialOpOrder = order
-			return 0
-		end
-		local cursor = 2
-		while #order > limit + 1 and cursor <= #order do
-			local candidate = order[cursor]
+		local excess = limit > 0 and math.max(0, #order - 1 - limit) or 0
+		local rebuilt, removed = { "__ORDER_SENTINEL__" }, 0
+		for index = 2, #order do
+			local candidate = order[index]
 			local entry = data.financialOps[candidate]
 			local status = type(entry) == "table" and entry.status or ""
-			if status ~= "DEBITED" and not (type(entry) == "table" and entry.marketAckPending == true) then
-				table.remove(order, cursor)
+			local terminal = status == "COMMITTED" or status == "COMPENSATED" or status == "GRANTED"
+			-- Existing shared ACK bit remains readable by old writers. Legacy shop grants lack it.
+			local sharedPending = type(entry) == "table" and (entry.marketAckPending == true
+				or (string.sub(candidate, 1, #"alliance-shop:") == "alliance-shop:" and (entry.marketAckPending ~= false
+					or (entry.schemaVersion ~= nil and entry.schemaVersion ~= 1))))
+			if excess > 0 and terminal and not sharedPending then
 				data.financialOps[candidate] = nil
 				removed += 1
+				excess -= 1
 			else
-				cursor += 1
+				table.insert(rebuilt, candidate)
 			end
 		end
-		data.financialOpOrder = order
+		data.financialOpOrder = rebuilt
 		return removed
 	end
 
@@ -295,6 +296,7 @@ script PlayerResourceSupportLogic extends Logic
 		if type(data) ~= "table" or data.schemaVersion ~= 4
 			or not self:SupportIsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or not self:SupportIsNonNegativeInteger(data.gold) or not self:SupportValidateWallet(data.wallet)
+			or not _DimensionCrystalSplitLogic:ValidateStoredPaidShare(data)
 			or not self:SupportValidateVersionedTable(data.appliedOps)
 			or not self:SupportValidateVersionedTable(data.financialOps)
 			or not self:SupportValidateVersionedTable(data.energySpendAmounts)
@@ -403,6 +405,8 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportConsumeEnergy(table data, string operationId, integer nowUtcMs)
 		-- Spends ENERGY_COST_PER_EXPEDITION for one standard manual or auto expedition start.
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, operationId)
+		if not receipt.ok then return receipt end
 		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
 		if not refresh.ok then
 			return refresh
@@ -411,7 +415,7 @@ script PlayerResourceSupportLogic extends Logic
 		if cost < 1 then
 			return { ok = false, code = "ENERGY_COST_INVALID", mutated = false }
 		end
-		if data.appliedOps[operationId] == true then
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, current = data.energy.current, cost = cost }
 		end
 		if data.energy.current < cost then
@@ -434,30 +438,47 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportRefundConsumedEnergy(table data, string consumeOperationId, string refundOperationId, integer nowUtcMs)
 		-- Refunds only a proven energy spend and binds the refund to that consume.
-		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
-		if not refresh.ok then
-			return refresh
-		end
 		if data == nil or data.energy == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
-		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
-		local cost = data.energySpendAmounts[consumeOperationId]
-			or _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
 		if refundOperationId == nil or refundOperationId == "" then
 			return { ok = false, code = "REFUND_OPERATION_INVALID", mutated = false,
 				current = data.energy.current }
 		end
-		if consumeOperationId == nil or consumeOperationId == "" or data.appliedOps[consumeOperationId] ~= true then
+		if consumeOperationId == nil or consumeOperationId == "" then
 			return { ok = false, code = "ORIGINAL_ENERGY_NOT_FOUND", mutated = false,
 				current = data.energy.current }
 		end
-		if data.energyRefunds[consumeOperationId] ~= nil or data.appliedOps[refundOperationId] == true then
+		local consumeReceipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, consumeOperationId)
+		if not consumeReceipt.ok then return consumeReceipt end
+		local refundReceipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, refundOperationId)
+		if not refundReceipt.ok then return refundReceipt end
+		if not consumeReceipt.completed then
+			return { ok = false, code = "ORIGINAL_ENERGY_NOT_FOUND", mutated = false,
+				current = data.energy.current }
+		end
+		local previousRefund = nil
+		if data.energyRefunds ~= nil then previousRefund = data.energyRefunds[consumeOperationId] end
+		if previousRefund ~= nil and (type(previousRefund) ~= "string" or previousRefund == "") then
+			return { ok = false, code = "OPERATION_RECEIPT_UNSUPPORTED", mutated = false }
+		end
+		local duplicate = previousRefund ~= nil or refundReceipt.completed
+		local cost = nil
+		if not duplicate then
+			if data.energySpendAmounts ~= nil then cost = data.energySpendAmounts[consumeOperationId] end
+			if cost == nil then cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION") end
+			if not self:SupportIsNonNegativeInteger(cost) or cost < 1 then
+				return { ok = false, code = "ENERGY_COST_INVALID", mutated = false }
+			end
+		end
+		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
+		if not refresh.ok then return refresh end
+		if duplicate then
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
 				current = data.energy.current }
 		end
+		data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
+		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
 		data.energy.current = math.min(math.max(data.energy.current, _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")),
 			data.energy.current + cost)
 		if data.energy.current >= data.energy.max then
@@ -494,12 +515,14 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportRefundRewardCharge(table data, string operationId, integer nowUtcMs)
 		-- Restores one expedition energy cost when a dispatch is cancelled as if it never started.
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, operationId)
+		if not receipt.ok then return receipt end
 		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
 		if not refresh.ok then
 			return refresh
 		end
 		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
-		if data.appliedOps[operationId] == true then
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, current = data.energy.current }
 		end
 		data.energy.current = math.min(math.max(data.energy.current, _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")),
@@ -516,6 +539,8 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportPurchaseEnergy(table data, string operationId, integer bundles, integer nowUtcMs)
 		-- Debits dimension crystals and grants energy bundles in one working copy; retries are no-ops.
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, operationId)
+		if not receipt.ok then return receipt end
 		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
 		if not refresh.ok then
 			return refresh
@@ -523,7 +548,7 @@ script PlayerResourceSupportLogic extends Logic
 		if data.wallet == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		if data.appliedOps[operationId] == true then
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, duplicate = true, current = data.energy.current }
 		end
 		local holdMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")
@@ -562,7 +587,9 @@ script PlayerResourceSupportLogic extends Logic
 		if data == nil or data.wallet == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		if data.appliedOps[operationId] == true then
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, operationId)
+		if not receipt.ok then return receipt end
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, wallet = data.wallet }
 		end
 		for key, amount in pairs(costs or {}) do
@@ -621,13 +648,16 @@ script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportAddWalletOnce(table data, string operationId, table amounts)
-		-- Performs add wallet once within the script's declared authority.
+		-- Plans canonical wallet credits as a whole before changing balances and recording completion.
 		if data == nil or data.wallet == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		if data.appliedOps[operationId] == true then
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, operationId)
+		if not receipt.ok then return receipt end
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, wallet = data.wallet }
 		end
+		local credits = {}
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
 				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
@@ -637,11 +667,23 @@ script PlayerResourceSupportLogic extends Logic
 					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
 				end
 				local walletKey = _PaidRandomConsumablePolicyLogic:StorageId(key)
-				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[walletKey] or 0, 0, 9007199254740991 - amount) then
+				local combined = (credits[walletKey] or 0) + amount
+				if not _CoreSchemaLogic:IsFiniteInteger(combined, 0, 9007199254740991) then
 					return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 				end
-				data.wallet[walletKey] = (data.wallet[walletKey] or 0) + amount
+				credits[walletKey] = combined
 			end
+		end
+		for walletKey, amount in pairs(credits) do
+			local current = data.wallet[walletKey]
+			if current == nil then current = 0 end
+			if not _CoreSchemaLogic:IsFiniteInteger(current, 0, 9007199254740991 - amount) then
+				return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
+			end
+			credits[walletKey] = current + amount
+		end
+		for walletKey, balance in pairs(credits) do
+			data.wallet[walletKey] = balance
 		end
 		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
@@ -664,8 +706,11 @@ script PlayerResourceSupportLogic extends Logic
 			if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
 				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
 			end
+			if existing.status ~= "DEBITED" and existing.status ~= "COMMITTED" and existing.status ~= "COMPENSATED" then
+				return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+			end
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				status = existing.status or "DEBITED", wallet = data.wallet }
+				status = existing.status, wallet = data.wallet }
 		end
 		for key, amount in pairs(costs or {}) do
 			if key ~= "schemaVersion" then
@@ -730,7 +775,7 @@ script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportCompensateWalletDebit(table data, string operationId, string fingerprint, table amounts)
-		-- Refunds a persisted debit exactly once when the shared mutation is permanently rejected.
+		-- Validates every refund balance before compensating one persisted debit exactly once.
 		if data == nil or data.wallet == nil or data.financialOps == nil then
 			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
 		end
@@ -756,7 +801,6 @@ script PlayerResourceSupportLogic extends Logic
 					if not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991 - amount) then
 						return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 					end
-					data.gold = data.gold + amount
 				else
 					if not self:SupportIsWalletKey(key) then
 						return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
@@ -764,6 +808,14 @@ script PlayerResourceSupportLogic extends Logic
 					if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
 						return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 					end
+				end
+			end
+		end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if self:SupportIsFinancialGoldKey(key) then
+					data.gold = data.gold + amount
+				else
 					data.wallet[key] = (data.wallet[key] or 0) + amount
 				end
 			end
@@ -792,6 +844,19 @@ script PlayerResourceSupportLogic extends Logic
 			if existing.status ~= "GRANTED" then
 				return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
 			end
+			if string.sub(operationId, 1, #"alliance-shop:") == "alliance-shop:" then
+				if (existing.schemaVersion ~= nil and existing.schemaVersion ~= 1)
+					or (existing.marketAckPending ~= nil and type(existing.marketAckPending) ~= "boolean") then
+					return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false }
+				end
+				if existing.marketAckPending == nil then
+					-- Upgrade available legacy evidence before any ACK retry; never grant its funds again.
+					existing.marketAckPending = true
+					data.dataVersion = (data.dataVersion or 0) + 1
+					return { ok = true, code = "OK", mutated = true, duplicate = true, status = "GRANTED",
+						wallet = data.wallet, payloadJson = self:SupportEncodePayload(data) }
+				end
+			end
 			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "GRANTED", wallet = data.wallet }
 		end
 		for key, amount in pairs(amounts or {}) do
@@ -808,11 +873,39 @@ script PlayerResourceSupportLogic extends Logic
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
-		data.financialOps[operationId] = { fingerprint = fingerprint, status = "GRANTED" }
+		local receipt = { fingerprint = fingerprint, status = "GRANTED" }
+		if string.sub(operationId, 1, #"alliance-shop:") == "alliance-shop:" then receipt.marketAckPending = true end
+		data.financialOps[operationId] = receipt
 		self:SupportIndexFinancialOperation(data, operationId)
 		data.dataVersion = (data.dataVersion or 0) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "GRANTED", wallet = data.wallet,
 			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAcknowledgeWalletGrantOperation(table data, string operationId, string fingerprint)
+		-- Only a confirmed shared delivery may release the same durable personal grant's ACK pin.
+		if data == nil or type(data.financialOps) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if type(operationId) ~= "string" or string.sub(operationId, 1, #"alliance-shop:") ~= "alliance-shop:"
+			or type(fingerprint) ~= "string" or fingerprint == "" then
+			return { ok = false, code = "OPERATION_INVALID", mutated = false }
+		end
+		local receipt = data.financialOps[operationId]
+		-- Shared DELIVERED is already authoritative when a completed personal receipt was trimmed.
+		if receipt == nil then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		if type(receipt) ~= "table" or receipt.fingerprint ~= fingerprint then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+		end
+		if receipt.status ~= "GRANTED" or (receipt.schemaVersion ~= nil and receipt.schemaVersion ~= 1)
+			or (receipt.marketAckPending ~= nil and type(receipt.marketAckPending) ~= "boolean") then
+			return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false }
+		end
+		if receipt.marketAckPending == false then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		receipt.marketAckPending = false
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -853,7 +946,9 @@ script PlayerResourceSupportLogic extends Logic
 		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 		end
-		if data.appliedOps[operationId] == true then
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, operationId)
+		if not receipt.ok then return receipt end
+		if receipt.completed then
 			return { ok = true, code = "OK", mutated = false, gold = data.gold }
 		end
 		if data.gold < amount then
@@ -871,7 +966,9 @@ script PlayerResourceSupportLogic extends Logic
 		if data == nil or data.wallet == nil or data.appliedOps == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if operationId == nil or operationId == "" then return { ok = false, code = "ACTION_ID_REQUIRED", mutated = false } end
 		local key = "dimension-fragment-exchange:" .. operationId
-		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
+		local receipt = _ResourceLedgerDomainLogic:ReadBooleanReceipt(data, key)
+		if not receipt.ok then return receipt end
+		if receipt.completed then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
 		local cost = _ExplorationRuleCatalogLogic:GetInteger("INVASION_FRAGMENT_EXCHANGE_COST")
 		local shards = data.wallet.dimension_crystal_fragment or 0
 		local crystals = data.wallet.dimension_crystal or 0

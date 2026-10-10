@@ -23,7 +23,10 @@ function polish(b,name){
   const title=['Title','TitleText','HeaderText'].map(n=>e.path+'/'+n).find(p=>b.hasComponent(p,T));
   if(title){b.patch(title,{anchor:'top-center',pivot:[.5,.5],pos:[0,centerY],rect_size:[Math.max(160,width-240),height-24]});b.patchComponent(title,T,{HorizontalAlignment:2,VerticalAlignment:512,FontSize:36,FontColor:{r:1,g:1,b:1,a:1},BestFit:true,MinSize:28,MaxSize:36});}
   for(const close of ['CloseButton','Close'].map(n=>e.path+'/'+n).filter(p=>b.find(p))){
-   b.patch(close,{anchor:'top-right',pivot:[.5,.5],pos:[-18-closeSize/2,centerY],rect_size:[closeSize,closeSize]});
+   // Compact visible art fits the header; a child raycast feeds the existing
+   // button owner with an 88px target kept inside the window's top/right edge.
+   const closeY=Math.min(centerY,-50);
+   b.patch(close,{anchor:'top-right',pivot:[.5,.5],pos:[-18-closeSize/2,closeY],rect_size:[closeSize,closeSize]});
    b.patchComponent(close,U,{UIScale:{x:1,y:1,z:1},Scale:{x:1,y:1,z:1}});
    b.patchComponent(close,S,{ImageRUID:{DataId:r['button-square']},Type:0,Color:{r:1,g:1,b:1,a:1},LocalScale:{x:1,y:1},LocalPosition:{x:0,y:0}});
    if(b.hasComponent(close,T))b.patchComponent(close,T,{FontColor:{r:1,g:1,b:1,a:0}});
@@ -33,6 +36,7 @@ function polish(b,name){
    b.patch(icon,{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[closeSize*.6,closeSize*.6]});
    b.patchComponent(icon,S,{ImageRUID:{DataId:r['icon-close']},Type:0,Color:{r:1,g:1,b:1,a:1},LocalScale:{x:1,y:1},LocalPosition:{x:0,y:0},RaycastTarget:false});
    for(const other of icons.slice(1))b.patchComponent(other,S,{Color:{r:1,g:1,b:1,a:0}});
+   if(closeSize<88)b.sprite(close+'/TouchArea',{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[88,88],image_ruid:r['button-square'],sprite_type:0,color:{r:1,g:1,b:1,a:0},raycast:true});
   }
  }
  if(name==='SupportInquiryUI'){

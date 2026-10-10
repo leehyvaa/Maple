@@ -13,19 +13,21 @@ script UIFlyingProjectileEmitterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CancelOwner(Entity owner)
+		-- Drops ownership before destroying visuals so callbacks cannot retain a canceled session.
 		if not isvalid(owner) or self.Sessions == nil then return end
 		local key = tostring(owner.Id)
-		local session = self.Sessions[key]
-		if session ~= nil then
-			if session.timerId ~= nil and session.timerId > 0 then
-				_TimerService:ClearTimer(session.timerId)
-			end
-			for _, p in ipairs(session.particles or {}) do
-				if isvalid(p.entity) then
-					_EntityService:Destroy(p.entity)
-				end
-			end
-			self.Sessions[key] = nil
+		self:ReleaseSession(key, self.Sessions[key])
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseSession(string key, table session)
+		-- Every exit detaches its own ledger, timer and particles in this order; replacements stay owned.
+		if session == nil then return end
+		if self.Sessions[key] == session then self.Sessions[key] = nil end
+		if session.timerId > 0 then _TimerService:ClearTimer(session.timerId) end
+		session.timerId = 0
+		for _, particle in ipairs(session.particles) do
+			if isvalid(particle.entity) then _EntityService:Destroy(particle.entity) end
 		end
 	end
 
@@ -38,6 +40,8 @@ script UIFlyingProjectileEmitterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer Emit(Entity owner, Entity source, Entity target, Entity fxRoot, Entity iconTemplate, string imageRuid, integer count, table options, any onParticleArrived, any onCompleted)
+		-- Replaces the previous owner session even when the new request settles without motion.
+		self:CancelOwner(owner)
 		if not isvalid(owner) or not isvalid(source) or not isvalid(target) or not isvalid(fxRoot) or not isvalid(iconTemplate) then
 			if type(onCompleted) == "function" then onCompleted() end
 			return 0
@@ -57,13 +61,9 @@ script UIFlyingProjectileEmitterLogic extends Logic
 		local spread = options.startSpreadPixels or _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_PROJECTILE_SPREAD_PIXELS") or 36
 		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS") or 0.016666
 
-		self:CancelOwner(owner)
 		local key = tostring(owner.Id)
 		self.NextSessionId = self.NextSessionId + 1
 		local sessionId = self.NextSessionId
-
-		local sourcePos = source.UITransformComponent.WorldPosition
-		local targetPos = target.UITransformComponent.WorldPosition
 
 		local particles = {}
 		local leadAlpha = options.leadAlpha or 1.0
@@ -125,11 +125,10 @@ script UIFlyingProjectileEmitterLogic extends Logic
 
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if self.Sessions[key] ~= session or not isvalid(owner) or not isvalid(target) then
-				_TimerService:ClearTimer(timerId)
-				for _, p in ipairs(particles) do
-					if isvalid(p.entity) then _EntityService:Destroy(p.entity) end
-				end
+			if self.Sessions[key] ~= session or not isvalid(owner) or not isvalid(source)
+				or not isvalid(target) or not isvalid(fxRoot) or not owner.EnabledInHierarchy
+				or not fxRoot.EnabledInHierarchy then
+				self:ReleaseSession(key, session)
 				return
 			end
 
@@ -161,6 +160,8 @@ script UIFlyingProjectileEmitterLogic extends Logic
 							if type(onParticleArrived) == "function" then
 								onParticleArrived(p.index, particleCount)
 							end
+							-- A callback can cancel or replace this session; stop the displaced tick immediately.
+							if self.Sessions[key] ~= session then return end
 						else
 							local eased = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", t)
 							local converge = 1.0 - eased
@@ -185,31 +186,27 @@ script UIFlyingProjectileEmitterLogic extends Logic
 			end
 
 			if arrivedCount >= #particles or session.elapsed >= session.totalDuration + 0.1 then
-				_TimerService:ClearTimer(timerId)
-				for _, p in ipairs(particles) do
-					if isvalid(p.entity) then _EntityService:Destroy(p.entity) end
-				end
-				self.Sessions[key] = nil
+				self:ReleaseSession(key, session)
 				if type(onCompleted) == "function" then
 					onCompleted()
 				end
 			end
 		end, tickSeconds)
 		session.timerId = timerId
+		if timerId <= 0 then
+			-- TimerService returns zero on reservation failure; settle the confirmed UI total immediately.
+			self:ReleaseSession(key, session)
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
 		return sessionId
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		for _, session in pairs(self.Sessions or {}) do
-			if session.timerId ~= nil and session.timerId > 0 then
-				_TimerService:ClearTimer(session.timerId)
-			end
-			for _, p in ipairs(session.particles or {}) do
-				if isvalid(p.entity) then
-					_EntityService:Destroy(p.entity)
-				end
-			end
+		-- Session teardown uses the same release path as cancellation, invalidation and completion.
+		for key, session in pairs(self.Sessions or {}) do
+			self:ReleaseSession(key, session)
 		end
 		self.Sessions = {}
 	end

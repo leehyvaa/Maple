@@ -2,6 +2,12 @@
 script AutoExplorationCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void RegisterActivityCommandPort(table ports)
+		-- Composition owns the command completion dependency; combat does not depend back on the command domain.
+		self._T.ActivityCommandPorts = ports
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer BuildMiniGameScore(table run, table party, string miniGameKind)
 		-- Derives an authoritative reproducible score from immutable run and party inputs.
 		local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(party.partyId, 1)
@@ -35,6 +41,12 @@ script AutoExplorationCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveAutoMiniGame(table run, table party, table summary)
+		-- Keeps batch/NPC callers on the same resolver without retaining player presentation data.
+		return self:ResolveAutoMiniGameWithPresentation(run, party, summary, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAutoMiniGameWithPresentation(table run, table party, table summary, table presentation)
 		-- Completes trap and site phases using deterministic bounded scores.
 		local miniGameMaxPhases = _AutoExplorationPolicyCatalogLogic:GetInteger("MINIGAME_MAX_PHASES")
 		for phase = 1, miniGameMaxPhases do
@@ -46,22 +58,43 @@ script AutoExplorationCombatLogic extends Logic
 			end
 			local kind = activity.miniGameKind or "MINING_TIMING"
 			local score = self:BuildMiniGameScore(run, party, kind)
+			local watchedPhase = presentation ~= nil and _MasterDataValueLogic:CopyValue(activity) or nil
 			if activity.kind == "FARMING" then
 				-- Chest activities mint their token at creation; only farming phases need this backfill.
 				_ManualExplorationActivityDomainLogic:EnsureActivityToken(activity)
 			end
-			local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party,
-				tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score))
+			local argument = tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score)
+			local result = nil
+			if run.liveAuto == true and party.partyId == run.playerPartyId then
+				local ports = self._T.ActivityCommandPorts
+				if ports == nil or type(ports.apply) ~= "function" then return "AUTO_ACTIVITY_COMMAND_PORT_MISSING_FAILED" end
+				result = ports.apply(run, party.partyId, "MINIGAME_COMPLETE", argument)
+				result.continueMiniGame = result.stopReason == "MINIGAME"
+			else result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party, argument) end
 			if not result.ok then
 				return "MINIGAME_FAILED"
+			end
+			if presentation ~= nil then
+				presentation.gatheringPhases = presentation.gatheringPhases or {}
+				table.insert(presentation.gatheringPhases, { activity = watchedPhase, resultKind = kind,
+					partyAfter = _MasterDataValueLogic:CopyValue(run.parties[party.partyId] or party),
+					score = party.lastMiniGameEnvelope ~= nil and party.lastMiniGameEnvelope.verifiedScore or score })
+				presentation.rewardSummaryCandidate = result.rewardSummaryCandidate or presentation.rewardSummaryCandidate
 			end
 			summary.miniGameCount += 1
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MINIGAME",
 				kind .. ":" .. tostring(score), result.continueMiniGame and "MINIGAME" or "NONE",
 				"DETERMINISTIC_SCORE")
+			if result.stopReason ~= nil and result.stopReason ~= "NONE" and result.stopReason ~= "MINIGAME" then
+				return result.stopReason
+			end
 			if not result.continueMiniGame then
 				break
 			end
+		end
+		local remaining = party.pendingActivity
+		if remaining ~= nil and (remaining.kind == "FARMING" or remaining.kind == "TREASURE_CHEST") then
+			return "MINIGAME_PHASE_LIMIT_FAILED"
 		end
 		return "NONE"
 	end

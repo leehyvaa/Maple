@@ -6,9 +6,8 @@ script ValidationResultLogic extends Logic
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH VALIDATION_RESULT_LOGIC_READY") end
 	end
 
-	@ExecSpace("ServerOnly")
 	method table Fail(string code, string dataSet, integer row, string column)
-		-- Returns a catalog/loader validation failure with diagnostic fields for operators.
+		-- Returns and logs a catalog/loader failure on the caller's side, without server state.
 		-- Callers pass codes that already carry the "DE-DATA " log prefix; strip it so the
 		-- contract's `code` field stays a pure code and the log prefix is written exactly once.
 		local normalized, replacementCount = string.gsub(code or "VALIDATION_FAILED", "^DE%-DATA ", "")
@@ -26,7 +25,6 @@ script ValidationResultLogic extends Logic
 		return result
 	end
 
-	@ExecSpace("ServerOnly")
 	method boolean FailFalse(string code, string dataSet, integer row, string column)
 		-- Logs the same DE-DATA diagnostic as Fail, but returns the boolean `false` that
 		-- guard-style callers (`if not self:EnsureLoaded() then`) require.

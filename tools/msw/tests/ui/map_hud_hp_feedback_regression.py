@@ -34,7 +34,7 @@ class MapHpFeedback(unittest.TestCase):
                 CancelParent=function()cancelled=cancelled+1 end}
             _TweenLogic={MakeTween=function(_,from,to,duration,ease,update)
                 local t={from=from,to=to,duration=duration,
-                    update=function(value)update(gauge,value)end,IsPlaying=false}
+                    update=function(value)update(value)end,IsPlaying=false}
                 function t:Stop() self.IsPlaying=false;self.stopped=true end
                 function t:Destroy() self.destroyed=true end
                 function t:SetOnEndCallback(cb)self.done=cb end

@@ -1,5 +1,6 @@
 """Production mLua/CSV checks; native data port only is mocked. Maker is verified separately."""
 import csv
+import json
 import sys
 import unittest
 from collections import Counter
@@ -30,7 +31,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
                      'MonsterSkillCatalogLogic', 'UniqueSkillEvolutionCatalogLogic',
                      'SkillCompatibilityCatalogLogic',
                      'SkillDefinitionCatalogLogic', 'SkillGrowthRuleCatalogLogic',
-                     'SkillLoadoutPolicyLogic', 'SkillSelectionPolicyLogic',
+                     'SkillLoadoutPolicyLogic', 'SkillSelectionPolicyLogic', 'SkillRulePresentationLogic',
                      'DeterministicRandomLogic', 'GrowthLogic', 'GrowthChoiceLogic', 'SkillEconomyCatalogLogic']:
             h.load_class(name)
         h.load_class('CharacterGenerationCatalogLogic', only={'StableHash'})
@@ -78,10 +79,38 @@ class LevelUpMonsterSkills(unittest.TestCase):
     def test_all_general_skills_have_one_grade_and_a_monster_drop(self):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MonsterDropData.csv').open(encoding='utf-8-sig',newline='') as stream:
             drops = {r['itemTemplateId'] for r in csv.DictReader(stream) if r['itemKind']=='SKILL_STONE'}
-        rows = [r for r in self.rows['MonsterSkillData'] if r.get('acquisitionEnabled') != 'false']
+        catalog = self.rows['MonsterSkillData']
+        master = json.loads((ROOT / 'master/monster_skills.json').read_text(encoding='utf-8'))
+        by_id = {r['skillId']: r for r in catalog}
+        master_by_id = {r['skillId']: r for r in master}
+        self.assertEqual(len(catalog), 189)
+        self.assertEqual(len(by_id), len(catalog))
+        self.assertEqual(len(master_by_id), len(master))
+        self.assertEqual(set(by_id), set(master_by_id))
+        for skill_id, row in by_id.items():
+            authored = master_by_id[skill_id]
+            self.assertEqual(row['grade'], authored['grade'], skill_id)
+            self.assertEqual(row['monsterId'], authored['monsterId'], skill_id)
+            self.assertEqual(row['acquisitionEnabled'],
+                             'false' if authored.get('acquisitionEnabled') is False else 'true', skill_id)
+        self.assertEqual(Counter(r['grade'] for r in catalog),
+                         {'COMMON':43,'RARE':44,'EPIC':38,'LEGENDARY':55,'ULTIMATE':9})
+        rows = [r for r in catalog if r.get('acquisitionEnabled') != 'false']
+        self.assertEqual(len(rows), 127)
         self.assertEqual(Counter(r['grade'] for r in rows),
-                         # 106 representatives + 45 hidden/dimensional boss skills (one per grade, 2026-10-03).
-                         {'COMMON':44,'RARE':37,'EPIC':31,'LEGENDARY':22,'ULTIMATE':17})
+                         {'COMMON':26,'RARE':27,'EPIC':27,'LEGENDARY':38,'ULTIMATE':9})
+        self.h.lua.globals().authoredAllIds = self.h.lua.table_from(sorted(by_id))
+        self.h.lua.globals().authoredEnabledIds = self.h.lua.table_from(sorted(r['skillId'] for r in rows))
+        self.runlua('''
+            local all=_MonsterSkillCatalogLogic:GetIds()
+            local enabled=_MonsterSkillCatalogLogic:GetAcquisitionIds()
+            assert(#all==189 and #enabled==127)
+            table.sort(all);table.sort(enabled)
+            for i,id in ipairs(authoredAllIds) do
+                assert(all[i]==id and _MonsterSkillCatalogLogic:Get(id)~=nil)
+            end
+            for i,id in ipairs(authoredEnabledIds) do assert(enabled[i]==id) end
+        ''')
         for row in rows:
             if row['monsterId'].startswith('boss_dimensional_') and '__' not in row['skillId']:
                 continue  # Previous representatives remain readable; only the new five drop.
@@ -170,10 +199,12 @@ class LevelUpMonsterSkills(unittest.TestCase):
             for _,id in ipairs({r.generalSkillId,r.generalSkillId2}) do
                 assert(_MonsterSkillCatalogLogic:Get(id).grade~='ULTIMATE')
             end
-            assert(r.inheritedSkillId=='unique_v2_vitality','unique inheritance must remain an exception')
+            local teacher=ch.pendingLevelUps.offersById['old:inherited']
+            assert(r.inheritedSkillId=='' and teacher.result.inheritedSkillId=='unique_v2_vitality',
+                'unique inheritance must remain independently claimable')
             assert(r.generalSkillCandidates[1]==r.generalSkillId and r.generalSkillCandidates[2]==r.generalSkillId2)
             assert(ch.pendingLevelUps.offersById.done.result.generalSkillId==top)
-            assert(ch.pendingLevelUps.count==1)
+            assert(ch.pendingLevelUps.count==2)
             assert(not _SkillSelectionPolicyLogic:MigratePendingLevelUpSkills(ch))
         ''')
 
@@ -545,7 +576,9 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(confirmations==1 and submissions==nil,'different legacy stages skipped replacement confirmation')
             v.SkillConfirmPopup={Enable=true} v.SkillPopupMode='REPLACE'
             v.PendingReplaceSlot='slot1' v.PendingReplaceOldSkillId='unique_v2_vitality' v.PendingReplaceNewSkillId='unique_v2_vitality'
-            v.DisplaySkillName=function(_,id) return id end v.SkillConfirmTitle={} v.SkillConfirmMessage={}
+            v.DisplaySkillName=function(_,id) return id end v.SkillConfirmTitle={}
+            local panel={GetChildByName=function() return nil end}
+            v.SkillConfirmMessage={Entity={Parent=panel,UITransformComponent={}}}
             v.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
             v.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
             Vector2=function(x,y) return {x=x,y=y} end
@@ -610,7 +643,9 @@ class LevelUpMonsterSkills(unittest.TestCase):
                 masterySwapRefundBp=5000,masteryStoneExp=100,probabilityBpScale=10000}
             v.SkillConfirmPopup={Enable=true} v.SkillPopupMode='REPLACE'
             v.PendingReplaceSlot='slot1' v.PendingReplaceOldSkillId=family v.PendingReplaceNewSkillId=family
-            v.SkillConfirmTitle={} v.SkillConfirmMessage={}
+            v.SkillConfirmTitle={}
+            local panel={GetChildByName=function() return nil end}
+            v.SkillConfirmMessage={Entity={Parent=panel,UITransformComponent={}}}
             v.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
             v.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
             Vector2=function(x,y) return {x=x,y=y} end

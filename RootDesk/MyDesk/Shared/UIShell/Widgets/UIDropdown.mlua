@@ -51,6 +51,8 @@ script UIDropdown extends Component
 	@Description("Initialization flag")
 	@HideFromInspector
 	property boolean IsInitialized = false
+	property any ButtonConnection = nil
+	property any ItemConnection = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -99,7 +101,7 @@ script UIDropdown extends Component
 		
 		item.Enable = false
 		gridView.Enable = false
-		outline.Enable = false
+		if isvalid(outline) then outline.Enable = false end
 		
 		local gridViewComp = gridView.GridViewComponent
 		gridViewComp.ItemEntity = item
@@ -108,16 +110,20 @@ script UIDropdown extends Component
 		
 		self.GridViewHeight = gridView.UITransformComponent.RectSize.y
 		
-		self.Btn:ConnectEvent(ButtonClickEvent, self.OnClickBtn)
-		gridView:ConnectEvent(ButtonClickEvent, self.OnClickItem)
+		self.ButtonConnection = self.Btn:ConnectEvent(ButtonClickEvent, self.OnClickBtn)
+		self.ItemConnection = gridView:ConnectEvent(ButtonClickEvent, self.OnClickItem)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnRefresh(integer index, Entity entity)
+		-- Resolve the cloned user component explicitly; native Entity has no user-component dot member.
 		index += 1
-		entity.UIDropdownItem:SetData(index, self.DataList[index])
+		---@type UIDropdownItem
+		local item = entity:GetComponent("script.UIDropdownItem")
+		item:SetData(index, self.DataList[index])
 		
-		local textComp = entity.UIDropdownItem.Text
+		local textComp = entity.TextComponent or entity.TextGUIRendererComponent
+		item.Text = textComp
 		if textComp == nil then
 			return
 		end
@@ -132,7 +138,11 @@ script UIDropdown extends Component
 
 	@ExecSpace("ClientOnly")
 	method void OnClear(integer index, Entity entity)
-		entity.UIDropdownItem:Clear()
+		-- Release presentation text when GridView recycles an item.
+		---@type UIDropdownItem
+		local item = entity:GetComponent("script.UIDropdownItem")
+		-- A late clear for a previous binding must not erase the newly rebound row's label.
+		if item ~= nil and item.Index == index + 1 then item:Clear() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -166,7 +176,7 @@ script UIDropdown extends Component
 		end
 		
 		local item = self.Item
-		if item == nil or item.UIDropdownItem == nil then
+		if item == nil or item:GetComponent("script.UIDropdownItem") == nil then
 			return false
 		end
 		
@@ -260,8 +270,11 @@ script UIDropdown extends Component
 
 	@ExecSpace("ClientOnly")
 	method void OnClickItem(ButtonClickEvent event)
-		local item = event.Entity
-		self:SetSelectedIndex(item.UIDropdownItem.Index, true)
+		-- A cloned row forwards its native button event to the list.
+		---@type UIDropdownItem
+		local item = event.Entity:GetComponent("script.UIDropdownItem")
+		if item == nil then return end
+		self:SetSelectedIndex(item.Index, true)
 		self:CloseDropdown()
 	end
 
@@ -290,17 +303,33 @@ script UIDropdown extends Component
 		self:SetGridViewPosition()
 		self:SetOutlinePosition()
 		
-		-- Reset GridView
-		gridViewComp:Refresh(true, true)
-		
 		if self.UseAnimation then
 			self:SetCanvasInteractable(false)
 			self:AnimateFading(true)
 		end
 		
 		self:SetBtnIconFlipY(true)
+		local rowsBefore = #gridView.Children:ToTable()
 		gridView.Enable = true
-		
+		-- Native GridView does not refresh disabled lists. Enable the final-size list first.
+		gridViewComp:Refresh(true, true)
+		if rowsBefore < totalCount then
+			-- The grid clones a missing row a frame after Refresh, and that row drew without its label until
+			-- the list was reopened (the sixth warehouse filter row on its first open, 2026-10-08). Once it has
+			-- arrived, do what a reopen does: cycle the list within one frame and bind every row again.
+			if self._T.rebindTimer ~= nil then _TimerService:ClearTimer(self._T.rebindTimer) end
+			self._T.rebindTimer = _TimerService:SetTimerOnce(function()
+				self._T.rebindTimer = nil
+				if isvalid(gridView) and gridView.Enable then
+					gridView.Enable = false
+					gridView.Enable = true
+					gridViewComp:Refresh(false, true)
+					log("[VRF] DROPDOWN_LATE_ROW_REBOUND rowsBefore=" .. tostring(rowsBefore)
+						.. " rows=" .. tostring(#gridView.Children:ToTable()) .. " data=" .. tostring(totalCount))
+				end
+			end, 0.1)
+		end
+
 		if outlineComp ~= nil then
 			outlineComp.Enable = true
 		end
@@ -421,7 +450,7 @@ script UIDropdown extends Component
 		gridViewTransform.RectSize.y = self.GridViewHeight
 		
 		local direction = self.DropdownDirection
-		local btnHeight = self.Btn.UITransformComponent.RectSize.y
+		local btnHeight = self.Btn.UITransformComponent.RectSize.y * self.Btn.UITransformComponent.UIScale.y
 		if direction == _UIDropdownDirectionEnum.TOP then
 			gridViewTransform.Pivot = FastVector2(0.5, 0)
 			gridViewTransform.anchoredPosition.y = btnHeight / 2
@@ -442,7 +471,7 @@ script UIDropdown extends Component
 		end
 		
 		local outlineWidth = 3
-		local btnHeight = self.Btn.UITransformComponent.RectSize.y
+		local btnHeight = self.Btn.UITransformComponent.RectSize.y * self.Btn.UITransformComponent.UIScale.y
 		local outlineTransform = outline.UITransformComponent
 		
 		outlineTransform.RectSize.y = self.GridViewHeight + btnHeight + outlineWidth * 2
@@ -462,4 +491,23 @@ script UIDropdown extends Component
 		
 	end
 
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Pair native event connections and release callbacks on play reload.
+		if self._T.rebindTimer ~= nil then _TimerService:ClearTimer(self._T.rebindTimer) end
+		self._T.rebindTimer = nil
+		if isvalid(self.Btn) and self.ButtonConnection ~= nil then
+			self.Btn:DisconnectEvent(ButtonClickEvent, self.ButtonConnection)
+		end
+		if isvalid(self.GridView) then
+			if self.ItemConnection ~= nil then self.GridView:DisconnectEvent(ButtonClickEvent, self.ItemConnection) end
+			self.GridView.GridViewComponent.OnRefresh = nil
+			self.GridView.GridViewComponent.OnClear = nil
+		end
+		self.ButtonConnection = nil
+		self.ItemConnection = nil
+		self.OnRefreshText = nil
+		self.OnRefreshButtonText = nil
+		self.IsInitialized = false
+	end
 end

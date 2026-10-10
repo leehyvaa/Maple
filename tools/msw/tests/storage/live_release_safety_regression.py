@@ -28,7 +28,10 @@ class LiveReleaseSafety(unittest.TestCase):
         self.lua.execute('''
             local manager={UnsafeSession=false,RequestReady=true,
                 LoadComplete=true,LoadSucceeded=true,IsLoading=false}
-            local owner={GetComponent=function()return manager end}
+            local owner={GetComponent=function(_,name)
+                if name=='script.PlayerDBManagerComponent' then return manager end
+                return nil
+            end}
             local coordinator=_PlayerSaveCoordinatorComponent
             coordinator.Entity=owner
             local calls=0
@@ -164,7 +167,7 @@ class LiveReleaseSafety(unittest.TestCase):
             a:RefreshCatalog(); b:RefreshCatalog()
             assert(b:IsFeatureEnabled('OBJECTIVES_ENABLED'))
             assert(a:SetValue('OBJECTIVES_ENABLED','false'))
-            b:OnUpdate(30)
+            b:OnUpdate(b:GetPolicy().FLAG_RECONCILE_SECONDS)
             assert(not b:IsFeatureEnabled('OBJECTIVES_ENABLED'))
             assert(a:SetValue('OBJECTIVES_ENABLED','true'))
             fail=true; b:RefreshCatalog()

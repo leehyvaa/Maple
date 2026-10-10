@@ -408,7 +408,7 @@ function collectMethodBlocks(text) {
     const paramText = declaration.slice(declaration.indexOf("(") + 1, declaration.lastIndexOf(")"));
     const bodyStart = cursor + 1;
     let end = bodyStart;
-    while (end < lines.length && lines[end].replace(/\s+$/, "") !== `${indent}end`) end += 1;
+    while (end < lines.length && lines[end].trimEnd() !== `${indent}end`) end += 1;
     blocks.push({
       name,
       indent,
@@ -486,7 +486,7 @@ function countSelfInjectionWrites(strippedText, onlyAnyTyped = false, options = 
 function scanMethodLineBudgets(text) {
   const lines = text.split(/\r?\n/);
   return collectMethodBlocks(text)
-    .filter((block) => lines[block.end].replace(/\s+$/, "") === `${block.indent}end`)
+    .filter((block) => lines[block.end].trimEnd() === `${block.indent}end`)
     .map((block) => ({
       name: block.name,
       startLine: block.declarationLine,

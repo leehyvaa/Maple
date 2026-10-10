@@ -4,6 +4,9 @@ script WarehousePresentationLogic extends Logic
 	property boolean PickerOpen = false
 	property table AttackBadgeBindings = nil
 	property any Context = nil
+	property table BrowseFilters = {}
+	property table BrowseDescending = {}
+	property boolean FilterOpen = false
 
 	@ExecSpace("ClientOnly")
 	method void Install(any context)
@@ -26,7 +29,38 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Reuses the single-select dropdown and owns only client-session browse preferences.
 		self.Connections = {}
+		self.BrowseFilters = {}
+		self.BrowseDescending = {}
+		self._T.dropdownCategory = nil
+		self._T.footerFontFactors = {}
+		self.FilterOpen = false
+		log("[VRF] WAREHOUSE_BROWSE_BOOT orderedRowsFastPath=true")
+		---@type UIDropdown
+		local dropdown = self:Control("WarehouseBrowse/Filter"):GetComponent("script.UIDropdown")
+		dropdown:Init()
+		local function refreshText(index, renderer)
+			local data = dropdown.DataList[index]
+			renderer.Text = data ~= nil and _PresentationCopyCatalogLogic:Text(data.label) or ""
+			if renderer.Entity ~= dropdown.Btn then self:ApplyFilterRowStyle(renderer.Entity, index == dropdown.SelectedIndex) end
+		end
+		dropdown.OnRefreshText = refreshText
+		dropdown.OnRefreshButtonText = refreshText
+		table.insert(self.Connections, {entity = dropdown.Entity, eventType = UIDropdownValueChangedEvent,
+			connection = dropdown.Entity:ConnectEvent(UIDropdownValueChangedEvent, function()
+				local data = dropdown:GetSelectedData()
+				if data ~= nil then self:SetFilterValue(data.key) end
+			end)})
+		local actions = {
+			["WarehouseBrowse/Filter/Btn"] = function() self.FilterOpen = dropdown.GridView.Enable; self:ApplyBrowseControls() end,
+			["WarehouseBrowse/Sort"] = function() self:ToggleBrowseSort() end,
+			["WarehouseFilterDismissOutside"] = function() self.FilterOpen = false; self:ApplyBrowseControls() end
+		}
+		for path, action in pairs(actions) do
+			local control = self:Control(path)
+			table.insert(self.Connections, { entity = control, connection = control:ConnectEvent(ButtonClickEvent, action) })
+		end
 		local badge = self:Control("EquipmentTab/CurrentPanel/AttackTypeBadge")
 		self.AttackBadgeBindings = {
 			enter = badge:ConnectEvent(UITouchEnterEvent,function() self:ShowAttackTypeHelp(true) end),
@@ -50,11 +84,20 @@ script WarehousePresentationLogic extends Logic
 		-- Routes a warehouse tab pick through the installed screen commands and setters.
 		local ctx = self.Context
 		self.PickerOpen = false
+		self.FilterOpen = false
 		local equipment = category == "WEAPON" or category == "ARMOR" or category == "ACCESSORY"
 		local current = ctx.getCurrentTab() == "EQUIPMENT" and ctx.getEquipmentBrowseSlot() or ctx.getStorageCategory()
-		if not self:IsWarehouse() or current ~= category then ctx.clearBrowseSelection() end
+		local changed = not self:IsWarehouse() or current ~= category
+		local serial = 0
+		if changed then
+			-- This must precede selection cleanup/history/layout: those paths can yield a frame.
+			serial = _ExpeditionMaintenanceGridPresenterLogic:BeginCategoryChange()
+			ctx.clearBrowseSelection()
+			if not _ExpeditionMaintenanceGridPresenterLogic:IsCurrentCategoryChange(serial) then return end
+		end
 		if equipment then
 			ctx.selectEquipmentCategory(category)
+			if changed and not _ExpeditionMaintenanceGridPresenterLogic:FinishCategoryChange(serial, true) then return end
 			ctx.selectTab("EQUIPMENT")
 		else
 			if ctx.getStorageCategory() ~= category then
@@ -62,6 +105,7 @@ script WarehousePresentationLogic extends Logic
 				ctx.setStorageCategory(category)
 				ctx.setSelectedGrowthSlotIndex(0)
 			end
+			if changed and not _ExpeditionMaintenanceGridPresenterLogic:FinishCategoryChange(serial, false) then return end
 			ctx.selectTab("GROWTH_ITEMS")
 		end
 		self:Apply()
@@ -82,6 +126,8 @@ script WarehousePresentationLogic extends Logic
 		if not active then
 			-- The renewed maintenance shell owns its geometry and visibility even while data loads.
 			self.PickerOpen = false
+			self.FilterOpen = false
+			self:ApplyBrowseControls()
 			self._T.layoutMode = nil
 			for _, name in ipairs({"WarehouseTabs", "WarehouseCharacterButton", "WarehousePickerDim"}) do self:Control(name).Enable = false end
 			ctx.characterRail.Enable = false
@@ -128,7 +174,8 @@ script WarehousePresentationLogic extends Logic
 		local empty = self:Control("EquipmentTab/EquipmentGridPanel/EmptyText")
 		empty.Enable = active and ctx.getCurrentTab() == "EQUIPMENT" and ctx.getMaintenanceLoading() ~= true
 			and #(_ExpeditionMaintenanceGridPresenterLogic.EquipmentGridSlots or {}) == 0
-		empty.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.warehouse.empty")
+		empty.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+			self.BrowseFilters[self:BrowseCategory()] ~= nil and "ui.warehouse.browse.empty" or "ui.warehouse.empty")
 		if active then
 			local selected = ctx.getCurrentTab() == "EQUIPMENT" and ctx.getEquipmentBrowseSlot() or ctx.getStorageCategory()
 			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
@@ -139,11 +186,263 @@ script WarehousePresentationLogic extends Logic
 						isSelected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 					tabEntity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
 					tabEntity.TextGUIRendererComponent.FontColor = isSelected and Color(0.12, 0.20, 0.35, 1) or Color(1, 1, 1, 1)
-					tabEntity.TextGUIRendererComponent.FontStyle = 1
+					tabEntity.TextGUIRendererComponent.FontStyle = FontStyleType.Bold
 				end
 			end
 		end
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
+		self:ApplyWarehouseGeometry()
+		self:ApplyBrowseControls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyWarehouseGeometry()
+		-- Both backgrounds are shared by all six tabs and follow the fixed tab layout boundaries.
+		local tabs = self:Control("WarehouseTabs").UITransformComponent
+		local factor = tabs.RectSize.x / 1480
+		local x = tabs.anchoredPosition.x
+		local left, right = x - 738 * factor, x + 242 * factor
+		local detailLeft, detailRight = x + 254 * factor, x + 738 * factor
+		local panels = self:Control("WarehousePanels")
+		panels.Enable = self:IsWarehouse()
+		if not panels.Enable then return end
+		-- Maker can retain the former container renderer when a panel becomes an empty group.
+		if panels.SpriteGUIRendererComponent ~= nil then panels.SpriteGUIRendererComponent.Enable = false end
+		-- The opaque large-screen surface must remain below these shared backgrounds and the header.
+		local surface = self:Control("LargeScreenSurface")
+		if isvalid(surface) then _UILogic:SetSiblingIndex(surface.UITransformComponent, 1) end
+		_UILogic:SetSiblingIndex(panels.UITransformComponent, 2)
+		local function place(entity, center, width, height, y)
+			entity.UITransformComponent.anchoredPosition = Vector2(center, y)
+			entity.UITransformComponent.RectSize = Vector2(width, height)
+		end
+		place(panels:GetChildByName("List"), (left + right) / 2, right - left, 760, -105)
+		place(panels:GetChildByName("Detail"), (detailLeft + detailRight) / 2, detailRight - detailLeft, 760, -105)
+		for _, tab in ipairs({"EquipmentTab", "GrowthItemsTab"}) do
+			local parent = self:Control(tab).UITransformComponent
+			local list = self:Control(tab .. (tab == "EquipmentTab" and "/EquipmentGridPanel" or "/StorageGridPanel"))
+			local detail = self:Control(tab .. (tab == "EquipmentTab" and "/CurrentPanel" or "/GrowthItemTooltip"))
+			place(list, (left + right) / 2 - parent.anchoredPosition.x, right - left, 760, -105 - parent.anchoredPosition.y)
+			place(detail, (detailLeft + detailRight) / 2 - parent.anchoredPosition.x, detailRight - detailLeft, 760, -105 - parent.anchoredPosition.y)
+			list.SpriteGUIRendererComponent.Enable = false
+			detail.SpriteGUIRendererComponent.Enable = false
+		end
+		local gridEntity = self:Control("EquipmentTab/EquipmentGridPanel/EquipmentGrid")
+		place(gridEntity, 0, right - left - 56, 704, 0)
+		self:ConfigureWarehouseGrid(gridEntity.GridViewComponent, right - left - 56)
+		local growthParent = self:Control("GrowthItemsTab").UITransformComponent
+		local growthGrid = self:Control("GrowthItemsTab/GrowthItemScroll")
+		place(growthGrid, (left + right) / 2 - growthParent.anchoredPosition.x,
+			right - left - 56, 704, -105 - growthParent.anchoredPosition.y)
+		self:ConfigureWarehouseGrid(growthGrid.GridViewComponent, right - left - 56)
+		-- Center pivots and a stable shared background keep click/render passes from moving the footer.
+		place(self:Control("WarehouseBrowse"), left + 116, 232, 44, -513)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigureWarehouseGrid(GridViewComponent grid, number width)
+		-- Both item lists start at the same left inset and hide bars while retaining vertical scrolling.
+		local columns, inset, gap = 10, 0, 10
+		local size = math.max(1, (width - inset * 2 - gap * (columns - 1)) / columns)
+		local changed = grid.FixedCount ~= columns or math.abs(grid.CellSize.x - size) > 0.01 or math.abs(grid.CellSize.y - size) > 0.01
+			or grid.Padding.left ~= inset or grid.Padding.right ~= inset or grid.Padding.top ~= inset or grid.Padding.bottom ~= inset
+			or grid.Spacing.x ~= 10 or grid.Spacing.y ~= 10
+		grid.CellSize = Vector2(size, size)
+		grid.Spacing = Vector2(gap, gap)
+		grid.FixedType = GridViewFixedType.ColumnCountFixed
+		grid.FixedCount = columns
+		grid.Padding = RectOffset(inset, inset, inset, inset)
+		-- Maker exposes ScrollBarVisible; the exported API stub uses a different field name.
+		grid.ScrollBarVisible = ScrollBarVisibility.Hide
+		-- The grid presenter owns UseScroll while its first page is hidden and restores it on reveal.
+		if changed then grid:Refresh(false, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFilterRowStyle(Entity entity, boolean selected)
+		-- A persistent light row marks the current filter, independently of hover/pressed state.
+		local sprite, text = entity.SpriteGUIRendererComponent, entity.TextGUIRendererComponent
+		entity.ButtonComponent.Transition = TransitionType.None
+		sprite.Color = selected and Color(0.85, 0.90, 0.96, 1) or Color(0.15, 0.24, 0.40, 1)
+		text.FontColor = selected and Color(0.12, 0.20, 0.35, 1) or Color(1, 1, 1, 1)
+		text.BestFit = false
+		text.SizeFit = false
+		text.FontSize = 24
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StabilizeBrowseFont(Entity entity)
+		-- Commit these fixed controls once so a yielding chrome pass cannot temporarily restore tiny text.
+		local text = entity.TextGUIRendererComponent
+		local sliced = _SlicedButtonPresentationLogic
+		local key = tostring(entity.Id)
+		local state = (sliced.States or {})[key]
+		self._T.footerFontFactors = self._T.footerFontFactors or {}
+		local factor = self._T.footerFontFactors[key] or (state ~= nil and state.factor or 1)
+		self._T.footerFontFactors[key] = factor
+		text.BestFit = false
+		text.SizeFit = false
+		text.FontSize = 24 * factor
+		sliced.FrozenEntities = sliced.FrozenEntities or {}
+		sliced.FrozenEntities[key] = true
+		if sliced.States ~= nil then sliced.States[key] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BrowseCategory()
+		-- The six tabs retain independent filters and direction for the current client session.
+		return self.Context.getCurrentTab() == "EQUIPMENT" and self.Context.getEquipmentBrowseSlot() or self.Context.getStorageCategory()
+	end
+
+	method boolean IsEquipmentCategory(string category)
+		-- Equipment and stackable views share the footer but retain their own rank projection.
+		return category == "WEAPON" or category == "ARMOR" or category == "ACCESSORY"
+	end
+
+	method table FilterKeys(string category)
+		-- Weapon types are single-select; other item tabs use the existing visual grade bands.
+		if category == "WEAPON" then return {"ALL", "SWORD", "BOW", "STAFF"} end
+		return {"ALL", "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE"}
+	end
+
+	method boolean IsFilterChecked(string category, string key)
+		-- A missing preference or ALL keeps legacy and unknown item families visible.
+		local selected = self.BrowseFilters[category]
+		return selected == nil or selected == "ALL" or selected == key
+	end
+
+	method string WeaponFilterKind(string weaponType)
+		-- Display-only grouping preserves legacy weapon records and their combat rules.
+		if weaponType == "SWORD" or weaponType == "GREATSWORD" then return "SWORD" end
+		if weaponType == "BOW" then return "BOW" end
+		if weaponType == "STAFF" or weaponType == "WAND" or weaponType == "ROD" or weaponType == "FOCUS" then return "STAFF" end
+		return weaponType or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BrowseRows(table rows, string category, boolean equipment)
+		-- Builds a separate ordered view; does not mutate inventory records, quantities or action IDs.
+		local filtered = {}
+		local ranks, ordinal = {}, {}
+		for index, row in ipairs(rows or {}) do
+			local grade = ""
+			if not equipment then
+				grade = _GrowthItemCatalogLogic:ResolveItemGrade(row.itemId or "", row.kind or "", 0)
+			elseif category ~= "WEAPON" then
+				-- Weapon filtering uses its family and sorting uses its level, so no grade is needed.
+				grade = _GrowthItemCatalogLogic:LevelGrade(row.equipmentLevel or 1)
+			end
+			local filterKey = category == "WEAPON" and self:WeaponFilterKind(row.weaponType) or grade
+			if self:IsFilterChecked(category, filterKey) then
+				table.insert(filtered, row)
+				ranks[row] = equipment and (row.equipmentLevel or 1) or _GrowthItemCatalogLogic:GradeOrder(grade)
+				ordinal[row] = index
+			end
+		end
+		local descending = self.BrowseDescending[category] == true
+		local function precedes(left, right)
+			if ranks[left] ~= ranks[right] then
+				if descending then return ranks[left] > ranks[right] end
+				return ranks[left] < ranks[right]
+			end
+			return ordinal[left] < ordinal[right]
+		end
+		-- Canonical lists are usually already ascending. Check this call's filtered rows with
+		-- the exact comparator, including equal-rank ordinals, before skipping a second sort.
+		for index = 2, #filtered do
+			if precedes(filtered[index], filtered[index - 1]) then
+				table.sort(filtered, precedes)
+				break
+			end
+		end
+		return filtered
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshBrowse(boolean clearSelection)
+		-- Filter changes dismiss hidden item details; sort changes preserve the selected item identity.
+		if clearSelection then self.Context.clearBrowseSelection() end
+		self.Context.render()
+		self:ApplyBrowseControls()
+		log("[VRF] WAREHOUSE_BROWSE_CHANGED category=" .. self:BrowseCategory()
+			.. " filter=" .. (self.BrowseFilters[self:BrowseCategory()] or "ALL")
+			.. " descending=" .. tostring(self.BrowseDescending[self:BrowseCategory()] == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetFilterValue(string key)
+		-- One menu choice replaces the previous condition and closes the upward dropdown.
+		if not self:IsWarehouse() or not self.FilterOpen then return end
+		local category = self:BrowseCategory()
+		local keys = self:FilterKeys(category)
+		local known = false
+		for _, candidate in ipairs(keys) do if candidate == key then known = true end end
+		if not known then return end
+		self.BrowseFilters[category] = key ~= "ALL" and key or nil
+		self.FilterOpen = false
+		self:RefreshBrowse(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleBrowseSort()
+		-- Toggle ascending/descending for this tab without changing other tabs' preferences.
+		if not self:IsWarehouse() then return end
+		local category = self:BrowseCategory()
+		self.FilterOpen = false
+		self.BrowseDescending[category] = not (self.BrowseDescending[category] == true)
+		self:RefreshBrowse(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBrowseControls()
+		-- Place the thin adjacent controls outside the full grid; open the list upward without dimming.
+		local toolbar = self:Control("WarehouseBrowse")
+		local outside = self:Control("WarehouseFilterDismissOutside")
+		if not isvalid(toolbar) then return end
+		---@type UIDropdown
+		local dropdown = toolbar:GetChildByName("Filter"):GetComponent("script.UIDropdown")
+		local active = self:IsWarehouse()
+		self:Control("WarehousePanels").Enable = active
+		toolbar.Enable = active
+		outside.Enable = active and self.FilterOpen
+		-- The maintenance boot can hide the warehouse before this logic's OnBeginPlay has initialised the dropdown.
+		if not active then
+			if dropdown.IsInitialized then dropdown:CloseDropdown() end
+			return
+		end
+		local category = self:BrowseCategory()
+		local equipment = self:IsEquipmentCategory(category)
+		_SlicedButtonPresentationLogic:NormalizeEntity(dropdown.Btn)
+		_SlicedButtonPresentationLogic:NormalizeEntity(toolbar:GetChildByName("Sort"))
+		self:StabilizeBrowseFont(dropdown.Btn)
+		self:StabilizeBrowseFont(toolbar:GetChildByName("Sort"))
+		if not equipment then
+			local empty = self:Control("GrowthItemsTab/StorageEmptyText")
+			if isvalid(empty) and empty.Enable and self.BrowseFilters[category] ~= nil then
+				empty.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.warehouse.browse.empty")
+			end
+		end
+		local keys = self:FilterKeys(category)
+		if self._T.dropdownCategory ~= category then
+			self._T.dropdownCategory = category
+			local data = {}
+			for _, key in ipairs(keys) do
+				table.insert(data, {key = key, label = key == "ALL" and "ui.warehouse.browse.all_types"
+					or (category == "WEAPON" and ("ui.warehouse.browse." .. string.lower(key)) or ("skill.grade." .. string.lower(key)))})
+			end
+			dropdown:SetDataList(data)
+		end
+		local selectedIndex = 1
+		for index, key in ipairs(keys) do if key == self.BrowseFilters[category] then selectedIndex = index end end
+		dropdown:SetSelectedIndex(selectedIndex, false)
+		toolbar:GetChildByName("Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.sort_grade")
+			.. (self.BrowseDescending[category] == true and " ↓" or " ↑")
+		if self.FilterOpen then
+			_UILogic:SetSiblingIndex(outside.UITransformComponent, 1000000)
+		else
+			dropdown:CloseDropdown()
+		end
+		_UILogic:SetSiblingIndex(toolbar.UITransformComponent, 1000000)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -277,7 +576,11 @@ script WarehousePresentationLogic extends Logic
 			badge:DisconnectEvent(UITouchExitEvent,self.AttackBadgeBindings.exit)
 		end
 		for _, binding in ipairs(self.Connections or {}) do
-			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(binding.eventType or ButtonClickEvent, binding.connection) end
 		end
+		self.BrowseFilters = {}
+		self.BrowseDescending = {}
+		self._T.dropdownCategory = nil
+		self.FilterOpen = false
 	end
 end

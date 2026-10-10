@@ -178,6 +178,10 @@ script MagicEngravingUILogic extends Logic
 			log_warning("DE-UI ENGRAVING_REQUEST_TIMEOUT recovery=snapshot")
 		end
 		if session.recovering and session.actionId == "" then
+			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(session) then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout")
+				return
+			end
 			session.retryDelay = (session.retryDelay or 0) - math.max(0, delta)
 			if session.retryDelay <= 0 then
 				session.retryDelay = 2
@@ -210,10 +214,13 @@ script MagicEngravingUILogic extends Logic
 		if operation == "GetEngravingData" then
 			if envelope.ok ~= true then self.StatusText.Text = self:ErrorMessage(envelope.code) return end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if payload ~= nil and type(payload) == "table" and payload.inventory ~= nil then
+			if type(payload) == "table" and type(payload.inventory) == "table" then
 				self.Snapshot = payload
 				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self:Refresh()
+			else
+				self.RequestSession.recovering = true
+				self.StatusText.Text = self:ErrorMessage("INVALID_PAYLOAD")
 			end
 			return
 		end
@@ -242,14 +249,20 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then return end
+		if type(payload) ~= "table" then
+			self.RequestSession.recovering = true
+			self.StatusText.Text = self:ErrorMessage("INVALID_PAYLOAD")
+			return
+		end
 
-		if payload.inventory ~= nil then
+		if type(payload.inventory) == "table" then
 			self.Snapshot = payload
-		elseif payload.snapshot ~= nil then
+		elseif type(payload.snapshot) == "table" and type(payload.snapshot.inventory) == "table" then
 			self.Snapshot = payload.snapshot
 		else
+			self.RequestSession.recovering = true
 			self:FetchSnapshotAndRefresh()
+			return
 		end
 
 		if operation == "PrepareChaosEngraving" then
@@ -676,7 +689,7 @@ script MagicEngravingUILogic extends Logic
 					self.SelectedScrollOwnedText.Text = _RandomConsumablePresentationLogic:CountsText(self.Snapshot, self.SelectedScrollItemId)
 				end
 				if isvalid(self.SelectedScrollIcon) then
-					self.SelectedScrollIcon.ImageRUID = scrollInfo.icon or ""
+					self.SelectedScrollIcon.ImageRUID = DataRef(scrollInfo.icon or "")
 					self.SelectedScrollIcon.Color = Color(1, 1, 1, 1)
 					self.SelectedScrollIcon.Entity.Enable = true
 				end
@@ -812,7 +825,7 @@ script MagicEngravingUILogic extends Logic
 				local entry = scrolls[i]
 				if isvalid(btn) then btn.Entity.Enable = true end
 				if isvalid(icon) and entry.info ~= nil then
-						icon.ImageRUID = entry.info.icon or ""
+						icon.ImageRUID = DataRef(entry.info.icon or "")
 					icon.Color = Color(1, 1, 1, 1)
 					_ItemGradePresentationLogic:ApplyItemStripe(icon.Entity, entry.itemId or "", "", 0)
 				end

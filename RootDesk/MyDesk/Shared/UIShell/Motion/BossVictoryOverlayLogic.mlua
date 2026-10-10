@@ -43,9 +43,11 @@ script BossVictoryOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Starts hidden; the dim layer is the single tap target that skips or closes the recap.
-		self.Connections = {}
+		self:ReleaseConnections()
+		self:ReleasePresentation()
 		self.View = { screenRoot = self.ScreenRoot, dim = self.Dim, screenFlash = self.ScreenFlash, burst = self.Burst,
-			band = self.Band, flash = self.Flash, ribbon = self.Ribbon, subtitle = self.SubtitleGroup, board = self.Board,
+			band = self.Band, flash = self.Flash, ribbon = self.Ribbon, particle = self.Particle,
+			subtitle = self.SubtitleGroup, board = self.Board,
 			rows = self.Rows, rowTemplate = self.RowTemplate, breakdown = self.BreakdownGroup, rewardsGroup = self.RewardsGroup,
 			rewards = self.Rewards, rewardTemplate = self.RewardTemplate, hint = self.HintGroup, titleText = self.TitleText,
 			bossNameText = self.BossNameText, boardTitleText = self.BoardTitleText, breakdownText = self.BreakdownText,
@@ -54,7 +56,10 @@ script BossVictoryOverlayLogic extends Logic
 		if isvalid(self.RowTemplate) then self.RowTemplate.Enable = false end
 		if isvalid(self.RewardTemplate) then self.RewardTemplate.Enable = false end
 		if isvalid(self.Dim) then
-			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function() self:OnDimClicked() end)
+			local connections = self.Connections
+			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function()
+				if self.Connections == connections then self:OnDimClicked() end
+			end)
 			table.insert(self.Connections, { entity = self.Dim, connection = connection })
 		end
 		log("DE-BOSS-VICTORY READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.RowTemplate)
@@ -190,10 +195,21 @@ script BossVictoryOverlayLogic extends Logic
 	method void Finish()
 		-- Releases the clones and hides the recap.
 		local serial = self.Active ~= nil and self.Active.serial or 0
-		_BossVictoryPresenterLogic:ClearClones(self.View)
-		self.Active = nil
-		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		self:ReleasePresentation()
 		if not Environment:IsPublishedPlay() then log("DE-BOSS-VICTORY CLOSED serial=" .. tostring(serial)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePresentation()
+		-- Returns active display ownership before stopping its bound effects and destroying clones; keeps pending recaps.
+		self.Active = nil
+		local view = self.View
+		if view == nil then return end
+		if isvalid(view.screenRoot) then view.screenRoot.Enable = false end
+		if isvalid(view.particle) and isvalid(view.particle.UIBasicParticleComponent) then
+			view.particle.UIBasicParticleComponent:Stop()
+		end
+		_BossVictoryPresenterLogic:ClearClones(view)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -207,14 +223,21 @@ script BossVictoryOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases the dim connection and any live clones.
-		for _, entry in ipairs(self.Connections or {}) do
+	method void ReleaseConnections()
+		-- Detaches this lifetime's input ledger before disconnecting its senders.
+		local connections = self.Connections
+		self.Connections = {}
+		for _, entry in ipairs(connections or {}) do
 			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
 		end
-		self.Connections = {}
-		_BossVictoryPresenterLogic:ClearClones(self.View)
-		self.Active = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the dim connection and any live clones.
+		self:ReleaseConnections()
+		self:ReleasePresentation()
+		self.View = nil
 		self.Pending = nil
 		self.Staged = nil
 	end

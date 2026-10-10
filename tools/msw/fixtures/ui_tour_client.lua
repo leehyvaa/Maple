@@ -53,8 +53,9 @@ for n = 1, math.min(4, #view.Pages-visited) do
     if page.group == "ExpeditionMaintenanceUI" and page.focus == "ScreenRoot/Window/Gallery" then
         local template = view.Entities["ScreenRoot/Window/Gallery/RosterGrid/Template"]
         local sample = isvalid(template) and template.Parent:GetChildByName("TourSample_Template_1") or nil
-        local name = isvalid(sample) and sample:GetChildByName("Band"):GetChildByName("Name") or nil
-        local level = isvalid(sample) and sample:GetChildByName("Level") or nil
+        local content = isvalid(sample) and sample:GetChildByName("MotionContent") or nil
+        local name = isvalid(content) and content:GetChildByName("Band"):GetChildByName("Name") or nil
+        local level = isvalid(content) and content:GetChildByName("Level") or nil
         local valid = isvalid(name) and isvalid(level) and name.EnabledInHierarchy and level.EnabledInHierarchy
             and name.TextGUIRendererComponent.Text ~= "" and level.TextGUIRendererComponent.Text ~= ""
         if not valid then failures=failures+1 end
@@ -86,10 +87,18 @@ for n = 1, math.min(4, #view.Pages-visited) do
         local name = isvalid(league) and league:GetChildByName("TourSample_RowNameTemplate_1") or nil
         local nextName = isvalid(league) and league:GetChildByName("TourSample_RowNameTemplate_2") or nil
         local points = isvalid(league) and league:GetChildByName("TourSample_RowPointsTemplate_1") or nil
+        local expectedName = nil
+        for _, node in ipairs(view.GroupData.nodes or {}) do
+            if node.path == "ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/RowNameTemplate" then
+                expectedName = node.sampleRows
+            end
+        end
         local valid = isvalid(name) and isvalid(nextName) and isvalid(points)
+            and expectedName ~= nil and expectedName.spacing > 0
             and math.abs(name.UITransformComponent.anchoredPosition.x-128)<0.01
             and math.abs(points.UITransformComponent.anchoredPosition.x-565)<0.01
-            and math.abs(name.UITransformComponent.anchoredPosition.y-nextName.UITransformComponent.anchoredPosition.y-54)<0.01
+            and math.abs(name.UITransformComponent.anchoredPosition.y-expectedName.position.y)<0.01
+            and math.abs(name.UITransformComponent.anchoredPosition.y-nextName.UITransformComponent.anchoredPosition.y-expectedName.spacing)<0.01
         if not valid then failures=failures+1 end
         log("TOUR_VERIFY_LEAGUE columns=" .. tostring(valid))
     end

@@ -154,10 +154,13 @@ class LifeSpringRegression(unittest.TestCase):
             local party={snapshots={{characterId='a',injurySeverity='NONE'}},eventEffectTick=10,
                 eventEffects={TEMP_DAMAGE_TAKEN={valueBp=2000,expiresTick=60}}}
             local hp={{memberIndex=1,hpBp=7000,hpPercent=70}}
-            local row=_PlayerRunStateClientProjectionSupportLogic:BuildPlayerMemberHud(party,hp).rows[1]
-            assert(row.statusRefs[1].statusId=='TEMP_DAMAGE_TAKEN' and row.statusRefs[1].remainingTicks==50)
+            local hud=_PlayerRunStateClientProjectionSupportLogic:BuildPlayerMemberHud(party,hp)
+            -- Untargeted effects belong in the current common party strip, never duplicated per member.
+            assert(hud.commonStatusRefs[1].statusId=='TEMP_DAMAGE_TAKEN' and hud.commonStatusRefs[1].remainingTicks==50)
+            assert(#hud.rows[1].statusRefs==0)
             party.eventEffectTick=60
-            assert(#_PlayerRunStateClientProjectionSupportLogic:BuildPlayerMemberHud(party,hp).rows[1].statusRefs==0)
+            hud=_PlayerRunStateClientProjectionSupportLogic:BuildPlayerMemberHud(party,hp)
+            assert(#hud.commonStatusRefs==0 and #hud.rows[1].statusRefs==0)
             assert(_DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(lifeChoices[1].success,{}))
             local invalid=copy(lifeChoices[1].success)
             invalid[1].outcomes['30']='UNKNOWN'

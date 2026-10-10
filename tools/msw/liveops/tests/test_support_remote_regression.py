@@ -39,6 +39,36 @@ class SupportProxy:
 
 
 class SupportRemoteTests(unittest.TestCase):
+    def test_bom_config_accepted_by_launcher_completes_real_archive_download(self):
+        import launch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            support = SupportArchive(root / 'support.sqlite')
+            _bundle, expected = add_case(support, 'bom-config')
+            config = root / 'support-config.json'
+            config.write_text(json.dumps(dict(origin='https://collector.example', worldId='world',
+                                              environment='MAKER', support_download_token='s' * 32)),
+                              encoding='utf-8-sig')
+            self.assertEqual(launch.ensure_config(config, 'support')['environment'], 'MAKER')
+
+            def offline_request(_client, path, body=None, maximum=1200000):
+                if path == '/support/exports/list':
+                    result = support.list(body['worldId'], body['environment'], body['after'], body['limit'])
+                    return json.dumps(result).encode(), {}
+                raw, status = support.file(path.removeprefix('/support/exports/file/'))
+                return raw, {'ETag': '"' + status['sha256'] + '"'}
+
+            # Substitute only the network boundary. Configuration, actual
+            # Archive list/file, client integrity, HTML and cursor execute.
+            output = root / 'SupportExports'
+            with patch('support_remote.Client.request', autospec=True, side_effect=offline_request):
+                self.assertEqual(len(download(config, output)), 1)
+                self.assertEqual(len(download(config, output)), 0)
+            self.assertEqual(next((output / 'MAKER').glob('*.json')).read_bytes(), expected)
+            self.assertEqual(len(list((output / 'MAKER').glob('*.html'))), 1)
+            self.assertEqual(json.loads((output / '.oracle-fetch.json').read_text())['cursor'], 1)
+
     def test_legacy_two_field_scope_resets_cursor(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / '.oracle-fetch.json'

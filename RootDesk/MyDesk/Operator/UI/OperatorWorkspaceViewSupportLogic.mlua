@@ -1,5 +1,36 @@
 @Logic
 script OperatorWorkspaceViewSupportLogic extends Logic
+	@ExecSpace("ClientOnly")
+	method table CopyDisplayTable(table source)
+		-- Plain public DTO copy only: no JSON roundtrip, engine objects, callbacks, metatables or mutable aliases.
+		local active = {}
+		local remaining = 50000
+		local function copy(current, depth)
+			if type(current) ~= "table" then error("DE-OPS DISPLAY_COPY expected table") end
+			if depth > 16 then error("DE-OPS DISPLAY_COPY depth limit") end
+			if active[current] then error("DE-OPS DISPLAY_COPY cyclic DTO") end
+			active[current] = true
+			local plain = {}
+			for key, value in pairs(current) do
+				remaining = remaining - 1
+				if remaining < 0 then error("DE-OPS DISPLAY_COPY size limit") end
+				local keyType = type(key)
+				if keyType ~= "string" and keyType ~= "number" then error("DE-OPS DISPLAY_COPY unsupported key") end
+				if keyType == "number" and (key ~= key or key == math.huge or key == -math.huge) then error("DE-OPS DISPLAY_COPY nonfinite key") end
+				local valueType = type(value)
+				if valueType == "table" then plain[key] = copy(value, depth + 1)
+				elseif valueType == "string" or valueType == "boolean" then plain[key] = value
+				elseif valueType == "number" then
+					if value ~= value or value == math.huge or value == -math.huge then error("DE-OPS DISPLAY_COPY nonfinite value") end
+					plain[key] = value
+				else error("DE-OPS DISPLAY_COPY unsupported value") end
+			end
+			active[current] = nil
+			return plain
+		end
+		return copy(source, 0)
+	end
+
 	property table OwnRole = {}
 	property string OwnRoleState = "loading"
 
@@ -111,7 +142,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 				_UILogic:SetSiblingIndex(entity.UITransformComponent, 1)
 			end
 		end
-		for _, name in ipairs({ "OpsTitle", "OpsEnv", "OpsActor", "BackButton", "NavAccounts", "NavCases", "NavEvents", "NavMail", "NavAudit", "NavTools", "CloseButton", "ConfirmPopup" }) do
+		for _, name in ipairs({ "OpsTitle", "OpsEnv", "OpsActor", "DataFreshness", "BackButton", "NavAccounts", "NavCases", "NavEvents", "NavMail", "NavAudit", "NavTools", "CloseButton", "ConfirmPopup" }) do
 			local entity = self:Control(name)
 			if isvalid(entity) and entity.UITransformComponent ~= nil then
 				_UILogic:SetSiblingIndex(entity.UITransformComponent, 1000000)
@@ -201,6 +232,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		-- Maps a server result code to localized operator copy.
 		if code == "OPERATOR_AUTH_UNAVAILABLE" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.connection.OPERATOR_AUTH_UNAVAILABLE") end
 		if code == "READ_TIMEOUT" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_timeout") end
+		if code == "OPERATOR_RESULT_UNCONFIRMED" then return _OperatorOperationPresenterLogic:Describe(nil, false, code) end
 		if code == "RATE_LIMITED" then return self:W("reason_rate_limited") end
 		if code == "CASE_REQUIRED" then return self:W("reason_case_required") end
 		if code == "RESOLUTION_REQUIRED" then return self:W("reason_resolution_required") end
@@ -220,7 +252,13 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean AdvanceReadTimeout(table ages, string key, string requestId, number delta, number timeout)
-		-- Measures one read correlation independently; a replacement request starts a fresh deadline.
+		-- Preserve the read adapter while every request uses the same correlation clock.
+		return self:AdvanceRequestTimeout(ages, key, requestId, delta, timeout)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AdvanceRequestTimeout(table ages, string key, string requestId, number delta, number timeout)
+		-- Measures one correlation independently; a replacement request starts a fresh deadline.
 		if requestId == "" then ages[key] = nil return false end
 		local clock = ages[key]
 		if clock == nil or clock.id ~= requestId then clock = { id = requestId, age = 0 } ages[key] = clock end

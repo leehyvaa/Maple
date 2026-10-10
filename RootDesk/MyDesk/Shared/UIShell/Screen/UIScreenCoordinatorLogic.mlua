@@ -72,14 +72,18 @@ script UIScreenCoordinatorLogic extends Logic
 		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
 		handlers.OPEN_MANAGEMENT = function(payloadJson)
+			local options = payloadJson ~= nil and payloadJson ~= "" and _UIPresentationEventBusLogic:DecodeObject(payloadJson, "MANAGEMENT_ROUTE") or nil
+			local instructorId = type(options) == "table" and type(options.retirementInstructorId) == "string"
+				and options.retirementInstructorId or ""
 			_ExpeditionMaintenanceUILogic:ClearBrowseSelection()
+			_ExpeditionMaintenanceUILogic:PrepareInstructorReturn(instructorId)
 			_MaintenanceDetailLayoutLogic.Mode = "GALLERY"
 			_ExpeditionMaintenanceUILogic._T.maintenanceLoading = true
 			_MaintenanceDetailLayoutLogic:PrepareShell(false)
 			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
-			_ExpeditionMaintenanceUILogic:SelectTab("CHARACTER")
+			_ExpeditionMaintenanceUILogic:SelectTab(instructorId ~= "" and "INSTRUCTOR" or "CHARACTER")
 			_ExpeditionMaintenanceUILogic:Open()
-			_ExpeditionMaintenanceUILogic:TryApplyCachedPreview()
+			if instructorId == "" then _ExpeditionMaintenanceUILogic:TryApplyCachedPreview() end
 		end
 		handlers.OPEN_MEMBER_DETAIL = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(payloadJson) end
 		handlers.OPEN_APPEARANCE = function(payloadJson) _MaintenanceAppearanceLayoutLogic:Open(payloadJson) end
@@ -179,9 +183,10 @@ script UIScreenCoordinatorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterReplayActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
 		-- Registers replay, result, and report routes that preserve active exploration state.
+		self:InstallExplorationPresentationPorts()
 		handlers.RETURN_SKILL_PARENT = function(payloadJson)
 			if payloadJson == "RETIREMENT" then
-				coordinator:Route("OPEN_LIFECYCLE", "")
+				coordinator:Route("OPEN_MANAGEMENT", "")
 			elseif payloadJson == "LEVEL_UP_SUMMARY" then
 				_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
 			elseif payloadJson == "POST_SETTLEMENT" then
@@ -256,6 +261,19 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:ResumeAfterReplay()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallExplorationPresentationPorts()
+		-- Cross-screen recovery and claim ownership are wired only at this client composition boundary.
+		_ExpeditionPresentationUILogic:RegisterManualRecoveryPort({
+			GetManualRecovery = function() return _ManualExplorationUILogic.SharedBossRecovery end,
+			BeginManualRecovery = function(replay) _ManualExplorationUILogic:BeginSharedBossRecovery(replay) end,
+			CompleteManualRecovery = function(payload) _ManualExplorationUILogic:CompleteSharedBossRecovery(payload) end
+		})
+		_RewardSummaryUILogic:RegisterSettlementClaimPort({
+			ReleasePendingClaim = function(runId) _ExpeditionPresentationUILogic:ReleasePendingSettlementClaim(runId) end
+		})
 	end
 
 	@ExecSpace("ClientOnly")

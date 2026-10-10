@@ -145,6 +145,11 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	method void SupportApplyPlanNavigation(table c, table plan)
 		-- Applies the render / animate / present branch, matching the previous inline order exactly.
 		local run = c.GetRun()
+		if c.IsSharedBossRecoveryActive ~= nil and c.IsSharedBossRecoveryActive()
+			and (plan.action == "RENDER" or plan.action == "RENDER_AND_PENDING") then
+			c.RenderSharedBossRecovery()
+			return
+		end
 		if plan.action == "RENDER" then
 			if run ~= nil and run.pendingBattleReplay ~= nil then
 				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = run.pendingBattleReplay}))
@@ -320,6 +325,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	method boolean SupportPresentCommandBranch(table c, table plan)
 		-- Handles replay/gathering/event branches; returns true when it fully owns the presentation.
 		if plan.action == "REPLAY" then
+			if c.ClearSharedBossRecovery ~= nil then c.ClearSharedBossRecovery() end
 			c.ScreenRoot.Enable = false
 			local replayBridge = c.GetBridge()
 			if replayBridge ~= nil then

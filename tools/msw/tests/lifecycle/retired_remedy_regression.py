@@ -112,40 +112,42 @@ class RetiredRemedyRegression(unittest.TestCase):
         """)
         self.assertEqual(list(h.lua.globals().counts.values()), [4, 4, 0, 4, 2])
 
-    def test_starter_grant_adds_scout_tickets_only(self):
+    def test_starter_ack_preserves_wallet_and_receipts_and_is_retry_safe(self):
         h = create_harness()
         h.load_class("TutorialProgressSupportLogic", only={"GrantStarter"})
         h.lua.execute("""
-            local resource = { PayloadJson = "{}" }
-            function resource:CreateWorkingCopy()
-                return { tutorialState = { grantGeneration = 1 }, dataVersion = 1 }
+            local initial={tutorialState={grantGeneration=1},dataVersion=4,
+                wallet={scout_ticket=7,promotion_speed_ticket=3},appliedOps={prior='preserved'}}
+            local resource={PayloadJson=_HttpService:JSONEncode(initial)}
+            function resource:CreateWorkingCopy() return _HttpService:JSONDecode(self.PayloadJson) end
+            function resource:AddWalletOnce() error('Onboarding must not grant a ticket') end
+            function resource:ApplySupportPayload(envelope) self.PayloadJson=envelope.payloadJson end
+            function resource:RestorePayload(raw) self.PayloadJson=raw end
+            local save={attempts=0,dirty=0}
+            function save:MarkDomainDirty(key) assert(key==_PersistenceDomainRegistryLogic.ResourcesKey);self.dirty=self.dirty+1 end
+            function save:SaveAtomicKeysAndWait(keys,reason)
+                assert(#keys==1 and keys[1]==_PersistenceDomainRegistryLogic.ResourcesKey and reason=='TUTORIAL_GRANT')
+                self.attempts=self.attempts+1;return not failSave
             end
-            function resource:AddWalletOnce(operationId, amounts)
-                grantOperationId = operationId
-                local names = {}
-                for key, value in pairs(amounts) do table.insert(names, key .. "=" .. tostring(value)) end
-                table.sort(names)
-                grantText = table.concat(names, ",")
-                return { ok = true }
-            end
-            function resource:ApplySupportPayload() end
-            function resource:RestorePayload() end
-            local save = {}
-            function save:MarkDomainDirty() end
-            function save:SaveAtomicKeysAndWait() return true end
-            local owner = {}
+            local owner={PlayerComponent={ProfileCode='starter-fixture'}}
             function owner:GetComponent(name)
-                if name == "script.PlayerResourceComponent" then return resource end
-                if name == "script.PlayerSaveCoordinatorComponent" then return save end
-                return nil
+                if name=='script.PlayerResourceComponent' then return resource end
+                if name=='script.PlayerSaveCoordinatorComponent' then return save end
             end
-            local result = _TutorialProgressSupportLogic:GrantStarter(owner, 1)
-            grantOk, grantCode = result.ok, result.code
+            local old=resource.PayloadJson
+            failSave=true
+            local failed=_TutorialProgressSupportLogic:GrantStarter(owner,1)
+            assert(not failed.ok and failed.code=='SAVE_FAILED' and resource.PayloadJson==old)
+            failSave=false
+            local result=_TutorialProgressSupportLogic:GrantStarter(owner,1)
+            assert(result.ok and result.code=='OK')
+            local data=resource:CreateWorkingCopy()
+            assert(data.tutorialState.rewardGranted and data.tutorialState.grantGeneration==1 and data.dataVersion==5)
+            assert(data.wallet.scout_ticket==7 and data.wallet.promotion_speed_ticket==3 and data.appliedOps.prior=='preserved')
+            local committed=resource.PayloadJson
+            assert(_TutorialProgressSupportLogic:GrantStarter(owner,1).ok and resource.PayloadJson==committed and save.attempts==2)
+            local stale=_TutorialProgressSupportLogic:GrantStarter(owner,2)
+            assert(not stale.ok and stale.code=='TUTORIAL_GRANT_STALE' and resource.PayloadJson==committed and save.attempts==2)
         """)
-        g = h.lua.globals()
-        self.assertTrue(g.grantOk)
-        self.assertEqual(g.grantCode, "OK")
-        self.assertEqual(g.grantOperationId, "tutorial-starter-grant:1")
-        self.assertEqual(g.grantText, "promotion_speed_ticket=1,scout_ticket=1")
 
 if __name__=='__main__': unittest.main(verbosity=2)

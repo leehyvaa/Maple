@@ -33,6 +33,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			c.SetEncounterSceneKey("")
 			c.SetEncounterSceneReady(false)
 			c.SetEncounterChoiceButtonsVisible(false, false)
+			-- Resolved before its film was read: the choices are explained at the next encounter instead.
+			_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:ENCOUNTER")
 			return
 		end
 		if dto.encounter ~= nil and dto.encounter.memberAppearances ~= nil and #dto.encounter.memberAppearances > 0 then
@@ -40,7 +42,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		end
 		local mode = dto.encounter.presentationMode or "APPROACH_CHOICE"
 		local sceneKey = tostring(dto.encounter.otherPartyId) .. ":" .. mode
-		if mode == "APPROACH_CHOICE" and c.GetEncounterSceneKey() ~= sceneKey then
+		if mode == "APPROACH_CHOICE" and (c.GetEncounterSceneKey() ~= sceneKey
+			or (not c.GetEncounterSceneReady() and c.GetEncounterSceneTimerId() <= 0)) then
 			self:StartSquadApproachScene(sessionKey, dto, sceneKey)
 			return
 		end
@@ -53,6 +56,11 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		c.SetNodeButtonsEnabled(false)
 		log("DE-MANUAL ENCOUNTER_PRESENTED other=" .. tostring(dto.encounter.otherPartyId)
 			.. " source=" .. tostring(dto.encounter.otherSourceKind) .. " mode=" .. mode)
+		-- The first squad encounter explains each choice once the approach scene has settled (2026-10-09); an
+		-- automatic run or replay is only watched, so it teaches nothing.
+		if not _LiveAutoExplorationHandoffLogic:HasLiveJob() and c.GetAutoReplayActive() ~= true then
+			_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:ENCOUNTER")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -181,7 +189,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function()
 			local currentGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
 			if capturedGeneration ~= currentGeneration or not c.GetSessionActive()
-				or not c.ScreenRoot.Enable or c.GetEncounterSceneKey() ~= sceneKey then
+				or c.GetEncounterSceneKey() ~= sceneKey then
 				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration=" .. tostring(capturedGeneration)
 					.. " currentGeneration=" .. tostring(currentGeneration)
 					.. " sceneKey=" .. tostring(sceneKey)
@@ -202,13 +210,14 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			table allies, table rivals, number previousElapsed)
 		local c = self:GetContext(sessionKey)
 		if c == nil then return previousElapsed end
-		if not c.GetSessionActive() or not c.ScreenRoot.Enable
-			or c.GetEncounterSceneKey() ~= sceneKey then
+		if not c.GetSessionActive() or c.GetEncounterSceneKey() ~= sceneKey then
 			_TimerService:ClearTimer(c.GetEncounterSceneTimerId())
 			c.SetEncounterSceneTimerId(0)
 			return previousElapsed
 		end
 		local now = _UtilLogic.ElapsedSeconds
+		-- Help/other temporary screens suspend the same scene instead of orphaning its unfinished key.
+		if not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then return now end
 		c.SetEncounterSceneElapsed(c.GetEncounterSceneElapsed() + now - previousElapsed)
 		local progress = math.min(1, c.GetEncounterSceneElapsed() / layout.approachDuration)
 		if progress >= 0.25 then

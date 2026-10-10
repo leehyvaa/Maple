@@ -89,7 +89,10 @@ script HubThemeLogic extends Logic
                     rect.AnchorsMin = Vector2(u.min.x,u.min.y)
                     rect.AnchorsMax = Vector2(u.max.x,u.max.y)
                     rect.Pivot = Vector2(u.pivot.x,u.pivot.y)
-                    rect.RectSize = Vector2(u.size.x,u.size.y)
+                    -- A stretched axis follows its parent; the snapshot size on that axis is the 1920x1080
+                    -- authoring canvas, so writing it would pin full-width bars on wider or narrower screens.
+                    local size = rect.RectSize
+                    rect.RectSize = Vector2(u.min.x ~= u.max.x and size.x or u.size.x, u.min.y ~= u.max.y and size.y or u.size.y)
                     rect.UIScale = Vector3(u.scale.x,u.scale.y,u.scale.z)
                     rect.anchoredPosition = Vector2(u.pos.x,u.pos.y)
                 end

@@ -11,6 +11,9 @@ script SkillShowcaseFeedbackLogic extends Logic
 	property number CooldownDuration = 0
 	property number CooldownUntil = 0
 	property boolean AwaitingImpact = false
+	property table Records = nil
+	property string TargetSide = "Target"
+	property boolean ShowSamples = false
 
 	@ExecSpace("ClientOnly")
 	method void Prepare(table entry)
@@ -108,7 +111,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Apply(table effect)
 		-- Refresh single effects; increment only authored stacks, capped by the catalog limit.
-		local side = effect.ally and "Caster" or "Target"
+		local side = effect.ally and "Caster" or self.TargetSide
 		local key = side .. ":" .. effect.key
 		local old = self.Rows[key]
 		local count = effect.count
@@ -122,15 +125,20 @@ script SkillShowcaseFeedbackLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Attach compact icons four pixels above the visible avatar head, with readable stack counts.
-		for _,side in ipairs({"Caster","Target"}) do
-			local actor = self:Find("/Stage/" .. side)
-			local strip = isvalid(actor) and actor:GetChildByName("PreviewStatus") or nil
+		local sides = self.Records or {Caster={},Target={}}
+		for side,record in pairs(sides) do
+			local actor = record.entity or self:Find("/Stage/" .. side)
+			local strip = isvalid(record.hpText) and record.hpText:GetChildByName("InspectionStrip")
+				or (isvalid(actor) and actor:GetChildByName("PreviewStatus") or nil)
 			if isvalid(strip) then
 				local rows = {}
 				for _,row in pairs(self.Rows) do if row.side==side then table.insert(rows,row) end end
 				table.sort(rows,function(a,b) return a.key<b.key end)
+				if self.ShowSamples and #rows==0 then
+					rows={{skillId="SHIELD",buff=true,count=2},{skillId="SLOW",buff=false,count=3}}
+				end
 				local size = actor.UITransformComponent.RectSize
-				strip.UITransformComponent.anchoredPosition = Vector2(0,size.y*2/3+4)
+				if self.Records == nil then strip.UITransformComponent.anchoredPosition = Vector2(0,size.y*2/3+4) end
 				strip.Enable = #rows>0
 				local width = math.min(5,#rows)*38-2
 				strip.UITransformComponent.RectSize = Vector2(math.max(36,width),36)
@@ -141,7 +149,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 						slot.Enable = row~=nil
 						if row~=nil then
 							local visual = _CombatInspectionPresenterLogic:Visual(row.skillId)
-							slot.SpriteGUIRendererComponent.Color = row.buff and Color(.15,.5,.7,1) or Color(.7,.2,.3,1)
+							slot.SpriteGUIRendererComponent.Color = _CombatInspectionPresenterLogic:StatColor(row.buff and 1 or -1)
 							slot:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID = DataRef(visual.iconRuid)
 							local count = slot:GetChildByName("Count")
 							count.TextGUIRendererComponent.Text = tostring(row.count)
@@ -151,6 +159,8 @@ script SkillShowcaseFeedbackLogic extends Logic
 						end
 					end
 				end
+				if self.Records~=nil then _CombatVisualPresetLogic:LayoutHud(actor,record.hpText,record.cueText,
+					actor.UITransformComponent.anchoredPosition) end
 			end
 		end
 	end

@@ -4,6 +4,14 @@ script PartyStatusHudPresenterLogic extends Logic
 	-- Path -> UI entity handle for the open HUD session. See GetEntity / ClearEntityCache.
 	property any EntityCache = nil
 	property table MapHpStates = {}
+	-- setSizedValue/prepareChange/stop over the HP bar widget; installed by the UI composition root.
+	property any HpGaugePort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterHpGaugePort(any port)
+		-- Plugged by UIScreenShellPortsLogic so this presenter never names the widget component.
+		self.HpGaugePort = port
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -183,13 +191,9 @@ script PartyStatusHudPresenterLogic extends Logic
 			local size = hpBar.UITransformComponent.RectSize
 			fill.SpriteGUIRendererComponent.Type = ImageType.Sliced
 			fill.SpriteGUIRendererComponent.Color = clamped <= dangerBp and Color(0.88, 0.32, 0.25, 1) or Color(0.22, 0.66, 0.48, 1)
-			---@type UIFilledProgressBar
-			local gauge = hpBar:GetComponent("script.UIFilledProgressBar")
-			if gauge ~= nil then
-				gauge.UseWidthResize = true
-				gauge.FullWidth, gauge.FullHeight = math.max(0, size.x - 8), math.max(0, size.y - 8)
-				gauge:SetValue(clamped)
-			else
+			local gaugePort = self.HpGaugePort
+			if gaugePort == nil
+				or not gaugePort.setSizedValue(hpBar, math.max(0, size.x - 8), math.max(0, size.y - 8), clamped) then
 				fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * clamped * 0.0001, math.max(0, size.y - 8))
 				fill.Enable = clamped > 0
 			end
@@ -234,15 +238,11 @@ script PartyStatusHudPresenterLogic extends Logic
 			and type(previous.currentHp) == "number" and type(row.maxHp) == "number"
 			and previous.maxHp == row.maxHp
 		local deltaHp = comparable and row.currentHp - previous.currentHp or 0
-		---@type UIFilledProgressBar
-		local gauge = bar:GetComponent("script.UIFilledProgressBar")
-		if gauge ~= nil then
-			gauge:Init()
-			gauge.UseAnimation = previous ~= nil and previous.maxHp == row.maxHp
-				and not _ClientDisplaySettingsLogic:IsReducedMotion()
-			if isvalid(gauge.Img_BackValue) then
-				gauge.Img_BackValue.Color = deltaHp > 0 and Color(0.35, 1, 0.6, 1) or Color(1, 0.64, 0.22, 1)
-			end
+		local gaugePort = self.HpGaugePort
+		if gaugePort ~= nil then
+			gaugePort.prepareChange(bar, previous ~= nil and previous.maxHp == row.maxHp
+				and not _ClientDisplaySettingsLogic:IsReducedMotion(),
+				deltaHp > 0 and Color(0.35, 1, 0.6, 1) or Color(1, 0.64, 0.22, 1))
 		end
 		self:ApplyHp("player", index, hpBp)
 		self.MapHpStates[index] = {hpBp=hpBp, currentHp=row.currentHp, maxHp=row.maxHp}
@@ -270,13 +270,7 @@ script PartyStatusHudPresenterLogic extends Logic
 			if not isvalid(card) then continue end
 			_DamageNumberPresenterLogic:CancelParent(card)
 			local bar = card:GetChildByName("HPBar")
-			---@type UIFilledProgressBar
-			local gauge = isvalid(bar) and bar:GetComponent("script.UIFilledProgressBar") or nil
-			if gauge ~= nil then
-				gauge:StopAnimation()
-				gauge.UseAnimation, gauge.UseWidthResize = false, false
-				if isvalid(gauge.Img_BackValue) then gauge.Img_BackValue.Entity.Enable = false end
-			end
+			if isvalid(bar) and self.HpGaugePort ~= nil then self.HpGaugePort.stop(bar) end
 		end
 	end
 
@@ -506,6 +500,7 @@ script PartyStatusHudPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildStatusTooltip(string statusId, table dto)
 		-- Read current projected values on hover; catalog copy never holds another slot's tick/value.
+		local ignoredReturnValue = nil
 		local catalog=dto or _PartyStatusHudPresentationCatalogLogic:ResolveStatusPresentation(statusId,nil)
 		local titleKey=catalog~=nil and (catalog.titleLocaleKey or "") or ""
 		local bodyKey=catalog~=nil and (catalog.descriptionLocaleKey or "") or ""
@@ -514,7 +509,7 @@ script PartyStatusHudPresenterLogic extends Logic
 		if dto~=nil then
 			if type(dto.magnitudeBp)=="number" and dto.magnitudeBp~=0 then
 				local value=string.format("%.2f",dto.magnitudeBp/100)
-				value=string.gsub(value,"0+$",""); value=string.gsub(value,"%.$","")
+				value, ignoredReturnValue=string.gsub(value,"0+$",""); value, ignoredReturnValue=string.gsub(value,"%.$","")
 				local line=_PresentationCopyCatalogLogic:Text("status.hud.value_percent")
 				body=body.."\n".._PresentationCopyCatalogLogic:FormatText(line,{value})
 			elseif type(dto.amount)=="number" and dto.amount~=0 then

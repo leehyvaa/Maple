@@ -1,0 +1,184 @@
+@Logic
+script CombatVisualPresetLogic extends Logic
+
+	property table Actors = {}
+
+	@ExecSpace("ClientOnly")
+	method string ActorKey(table record)
+		-- Monster identity is stable across preview actors, pool reuse and dungeon replays.
+		return record.avatar and "CHARACTER" or (record.monsterId or "CHARACTER")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BasicKey(table record)
+		-- Resolve the actual equipped costume so every weapon can own its own corrections.
+		if not record.avatar then return record.monsterId or "UNARMED" end
+		local costume = record.entity.CostumeManagerComponent
+		if costume == nil then return "UNARMED" end
+		local ruid = costume.CustomTwoHandedWeaponEquip or ""
+		if ruid == "" then ruid = costume.CustomOneHandedWeaponEquip or "" end
+		local id = _PresentationAssetCatalogLogic:GetWeaponTemplateIdByAvatarRuid(ruid)
+		return id ~= nil and id ~= "" and id or "UNARMED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Register(table record, Vector2 baseSize)
+		-- Keep immutable authored dimensions; applying a preset twice must not compound scaling.
+		if record == nil or not isvalid(record.entity) then return end
+		record.artBaseSize = baseSize
+		self.Actors[record.entity.Id] = record
+		self:ApplyActor(record)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Unregister(table record)
+		-- Do not retain a preview or pooled combat record after its owner has released it.
+		if record ~= nil and isvalid(record.entity) then self.Actors[record.entity.Id] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyActor(table record)
+		-- Monster frame fitting and avatar rendering use the same corrected base rectangle.
+		if record == nil or not isvalid(record.entity) or record.artBaseSize == nil then return end
+		local p = _CombatVisualPresetCatalogLogic:Get("ACTOR:" .. self:ActorKey(record))
+		local transform = record.entity.UITransformComponent
+		transform.RectSize = Vector2(record.artBaseSize.x * p.scaleX, record.artBaseSize.y * p.scaleY)
+		transform.UIRotation = Vector3(0, 0, p.rotation)
+		if not record.avatar then record.monsterImageBox = transform.RectSize end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 ActorPosition(Entity actor, Vector2 position)
+		-- Corrections move presentation only; authoritative positions, reach and cells stay intact.
+		local record = self.Actors[actor.Id]
+		if record == nil then return position end
+		local p = _CombatVisualPresetCatalogLogic:Get("ACTOR:" .. self:ActorKey(record))
+		return Vector2(position.x + p.x, position.y + p.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 BasePosition(Entity actor)
+		-- Remove the art-only translation before a movement or attack captures its next base.
+		local position = actor.UITransformComponent.anchoredPosition
+		local record = self.Actors[actor.Id]
+		if record == nil then return position end
+		local p = _CombatVisualPresetCatalogLogic:Get("ACTOR:" .. self:ActorKey(record))
+		return Vector2(position.x-p.x,position.y-p.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 Head(Entity actor)
+		-- Project fitted sprite/avatar corners exactly as the dungeon overhead HUD does.
+		local transform = actor.UITransformComponent
+		local size, pivot, scale = transform.RectSize, transform.Pivot, transform.UIScale
+		if size == nil or pivot == nil or scale == nil then return Vector2(0, 74) end
+		local left, right = -size.x * pivot.x, size.x * (1 - pivot.x)
+		local bottom, top = -size.y * pivot.y, size.y * (1 - pivot.y)
+		local renderer = actor.SpriteGUIRendererComponent
+		if isvalid(renderer) and actor.AvatarGUIRendererComponent == nil then
+			local s, offset = renderer.LocalScale or Vector2(1, 1), renderer.LocalPosition or Vector2(0, 0)
+			left, right = math.min(left, left*s.x+offset.x, right*s.x+offset.x), math.max(right, left*s.x+offset.x, right*s.x+offset.x)
+			bottom, top = math.min(bottom, bottom*s.y+offset.y, top*s.y+offset.y), math.max(top, bottom*s.y+offset.y, top*s.y+offset.y)
+		end
+		local angle = math.rad((transform.UIRotation or Vector3(0, 0, 0)).z)
+		local cosine, sine = math.cos(angle), math.sin(angle)
+		local minX, maxX, maxY = nil, nil, nil
+		for _, x in ipairs({left, right}) do
+			for _, y in ipairs({bottom, top}) do
+				local px, py = x*scale.x, y*scale.y
+				local rx, ry = px*cosine-py*sine, px*sine+py*cosine
+				minX = minX == nil and rx or math.min(minX, rx)
+				maxX = maxX == nil and rx or math.max(maxX, rx)
+				maxY = maxY == nil and ry or math.max(maxY, ry)
+			end
+		end
+		return Vector2((minX+maxX)/2, maxY)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutHud(Entity actor, Entity hpText, Entity cueText, Vector2 position)
+		-- HP and status transforms are independent, including when HP is rotated or resized.
+		if not isvalid(actor) then return end
+		local record = self.Actors[actor.Id]
+		local key = record ~= nil and self:ActorKey(record) or "CHARACTER"
+		local hp = _CombatVisualPresetCatalogLogic:Get("HUD:" .. key .. ":HP")
+		local status = _CombatVisualPresetCatalogLogic:Get("HUD:" .. key .. ":STATUS")
+		local head = self:Head(actor)
+		if isvalid(hpText) then
+			local transform = hpText.UITransformComponent
+			transform.anchoredPosition = Vector2(position.x+hp.x, position.y-28+hp.y)
+			transform.UIScale = Vector3(hp.scaleX, hp.scaleY, 1)
+			transform.UIRotation = Vector3(0, 0, hp.rotation)
+			local strip = hpText:GetChildByName("InspectionStrip")
+			if isvalid(strip) then
+				local st = strip.UITransformComponent
+				st.AnchorsMin, st.AnchorsMax, st.Pivot = Vector2(.5,.5), Vector2(.5,.5), Vector2(.5,0)
+				local dx, dy = head.x+status.x-hp.x, head.y+32+status.y-hp.y
+				local radians = math.rad(hp.rotation)
+				st.anchoredPosition = Vector2((dx*math.cos(radians)+dy*math.sin(radians))/hp.scaleX,
+					(-dx*math.sin(radians)+dy*math.cos(radians))/hp.scaleY)
+				-- Cancel HP scale before counter-rotating the slots; the opposite order shears icons.
+				st.UIScale = Vector3(1/hp.scaleX, 1/hp.scaleY, 1)
+				st.UIRotation = Vector3(0, 0, 0)
+				self:LayoutStatusSlots(strip,hp,status,record)
+			end
+		end
+		if isvalid(cueText) then
+			local cue = self:HudPreset(actor,"CUE")
+			cueText.UITransformComponent.anchoredPosition = Vector2(position.x+head.x+cue.x,position.y+head.y+64+cue.y)
+			cueText.UITransformComponent.UIScale = Vector3(cue.scaleX,cue.scaleY,1)
+			cueText.UITransformComponent.UIRotation = Vector3(0,0,cue.rotation)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutStatusSlots(Entity strip, table hp, table status, table record)
+		-- Preserve an independent icon row through nonuniform HP scale and arbitrary rotations.
+		local size=strip.UITransformComponent.RectSize
+		local old=record~=nil and record.artStatusLayout or nil
+		if old~=nil and old.id==strip.Id and old.w==size.x and old.h==size.y and old.hpRotation==hp.rotation
+			and old.rotation==status.rotation and old.sx==status.scaleX and old.sy==status.scaleY then return end
+		local angle=status.rotation-hp.rotation
+		local radians=math.rad(angle)
+		local cosine,sine=math.cos(radians),math.sin(radians)
+		for index=1,5 do
+			local slot=strip:GetChildByName("Slot"..tostring(index))
+			if isvalid(slot) then
+				local transform=slot.UITransformComponent
+				local x,y=((index-1)*38-size.x/2)*status.scaleX,size.y*status.scaleY
+				transform.AnchorsMin,transform.AnchorsMax=Vector2(.5,0),Vector2(.5,0)
+				transform.Pivot=Vector2(0,1)
+				transform.anchoredPosition=Vector2(x*cosine-y*sine,x*sine+y*cosine)
+				transform.UIScale=Vector3(status.scaleX,status.scaleY,1)
+				transform.UIRotation=Vector3(0,0,angle)
+			end
+		end
+		if record~=nil then record.artStatusLayout={id=strip.Id,w=size.x,h=size.y,hpRotation=hp.rotation,
+			rotation=status.rotation,sx=status.scaleX,sy=status.scaleY} end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table HudPreset(Entity actor, string part)
+		-- Numbers and transient skill captions resolve the same stable identity as HP/status rows.
+		local record = isvalid(actor) and self.Actors[actor.Id] or nil
+		return _CombatVisualPresetCatalogLogic:Get("HUD:" .. (record ~= nil and self:ActorKey(record) or "CHARACTER") .. ":" .. part)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEffect(Entity effect, string key, string ruid, table target, boolean hit)
+		-- Call after resetting a pooled effect's native transform; offsets live on the renderer.
+		if not isvalid(effect) then return end
+		local p = _CombatVisualPresetCatalogLogic:Get(key)
+		local shared = _CombatVisualPresetCatalogLogic:Get("EFFECT:" .. (ruid or ""))
+		local receiver = hit and target ~= nil and _CombatVisualPresetCatalogLogic:Get("HIT:" .. self:ActorKey(target))
+			or {x=0,y=0,scaleX=1,scaleY=1,rotation=0}
+		local renderer = effect.SpriteGUIRendererComponent
+		local scale = renderer.LocalScale or Vector2(1,1)
+		local sign = renderer.FlipX and 1 or -1
+		renderer.LocalPosition = Vector2(sign*(p.x+shared.x)+receiver.x, p.y+shared.y+receiver.y)
+		renderer.LocalScale = Vector2(scale.x*p.scaleX*shared.scaleX*receiver.scaleX,
+			scale.y*p.scaleY*shared.scaleY*receiver.scaleY)
+		local rotation = effect.UITransformComponent.UIRotation or Vector3(0,0,0)
+		effect.UITransformComponent.UIRotation = Vector3(0,0,rotation.z+sign*(p.rotation+shared.rotation)+receiver.rotation)
+	end
+end

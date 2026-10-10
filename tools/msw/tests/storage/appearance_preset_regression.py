@@ -108,6 +108,7 @@ class AppearancePresetRegression(unittest.TestCase):
             local result=_CharacterMetaApplicationLogic:HandleSaveAppearancePreset("u","c",1,0,"","NONE",true,"op")
             assert(result.ok and commits==1 and data.wallet.appearance_token==2)
             assert(_HttpService:JSONDecode(result.payloadJson).presets["1"].available)
+            assert(_HttpService:JSONDecode(result.payloadJson).resourceDataVersion==data.dataVersion)
             assert(_CharacterMetaApplicationLogic:HandleSaveAppearancePreset("u","c",1,1,"","NONE",true,"op2").ok)
             assert(commits==1)
         ''')

@@ -139,6 +139,18 @@ class ItemGradeFrameRegression(unittest.TestCase):
             assert(e.children==nil and e.frame==nil,'single-item presentation must stay undecorated')
         ''')
 
+    def test_motion_content_keeps_yesterday_stripe_dimensions_when_native_cell_is_fitted(self):
+        self.lua.execute('''
+            local e=icon()
+            e.Parent.Name='MotionContent'
+            e.Parent.Parent={Name='FittedCell',UITransformComponent={RectSize=Vector2(83.4,83.4)}}
+            grade:ApplyStripe(e,'RARE')
+            assert(e.frame.UITransformComponent.RectSize.x==108)
+            assert(e.frame.UITransformComponent.RectSize.y==17)
+            assert(e.frame.UITransformComponent.anchoredPosition.y==-42.5)
+            assert(e.frame.PixelGUIRendererComponent.Width==108)
+        ''')
+
     def test_mail_grid_hides_currency_unknown_and_empty_rows(self):
         self.h.load_class('MailboxUILogic',only={'ApplyAttachmentCell','BuildAttachmentRows'})
         self.lua.execute('''

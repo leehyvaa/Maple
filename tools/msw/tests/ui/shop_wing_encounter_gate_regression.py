@@ -80,9 +80,11 @@ class EncounterCooperationGateTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('LaunchFeatureGateLogic', {'IsMakerOnlyVisible'})
+        self.h.load_class('LiveAutoExplorationHandoffLogic', {'HasLiveJob'})
         self.h.load_class('ManualExplorationUILogic', {'SetEncounterChoiceButtonsVisible', 'ChooseSquadEncounter'})
         self.h.lua.execute('''
             published = false
+            _LiveAutoExplorationUILogic = {JobId=''}
             Environment = {IsPublishedPlay=function() return published end}
             isvalid = function(value) return type(value)=='table' and value.destroyed~=true end
             view = _ManualExplorationUILogic
@@ -149,6 +151,22 @@ class EncounterCooperationGateTests(unittest.TestCase):
                     assert(not view.EncounterRoot.Enable and not view.ActivityRoot.Enable and mapWindow.Enable)
                     assert(view.EncounterSceneKey=='' and not view.EncounterSceneReady)
                 end
+            end
+        ''')
+
+    def test_live_auto_observes_choices_without_allowing_player_commands(self):
+        self.h.lua.execute('''
+            _LiveAutoExplorationUILogic.JobId='live-auto'
+            for _, live in ipairs({false,true}) do
+                published=live
+                resetEncounter()
+                view:SetEncounterChoiceButtonsVisible(true,true)
+                assert(view.EncounterAttackButton.Entity.Enable and not view.EncounterAttackButton.Enable)
+                assert(view.EncounterCooperateButton.Entity.Enable==not live)
+                assert(not view.EncounterCooperateButton.Enable)
+                assert(view.EncounterRetreatButton.Entity.Enable and not view.EncounterRetreatButton.Enable)
+                for _, choice in ipairs({'ATTACK','COOPERATE','RETREAT'}) do view:ChooseSquadEncounter(choice) end
+                assert(#sent==0 and renders==0 and view.EncounterRoot.Enable)
             end
         ''')
 

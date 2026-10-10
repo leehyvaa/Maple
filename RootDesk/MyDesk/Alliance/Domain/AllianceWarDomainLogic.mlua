@@ -221,16 +221,22 @@ script AllianceWarDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsWarRosterLocked(table dispatch)
+		-- Any existing payout/frozen result locks the roster before simulation or legacy-version replacement.
+		if dispatch == nil then return false end
+		if dispatch.resultFrozen == true then return true end
+		for claimKey, claimValue in pairs(dispatch.personalClaims or {}) do
+			if claimKey ~= "schemaVersion" and claimValue ~= nil then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SimulateWar(table dispatchIn)
 		local dispatch = dispatchIn
 		-- Settled scores must never change after any payout has been committed.
-		if dispatch.resultFrozen == true then
+		if self:IsWarRosterLocked(dispatch) then
 			return { ok = false, code = "WAR_ROSTER_LOCKED" }
-		end
-		for claimKey, claimValue in pairs(dispatch.personalClaims or {}) do
-			if claimKey ~= "schemaVersion" and claimValue ~= nil then
-				return { ok = false, code = "WAR_ROSTER_LOCKED" }
-			end
 		end
 		-- Replays deterministic node progress and computes all score categories exclusively on the server.
 		local scoring = _AllianceCatalogLogic:GetWarScoringSnapshot()
@@ -284,23 +290,23 @@ script AllianceWarDomainLogic extends Logic
 		if not self:IsWarRecruitmentOpen(warId) then
 			return { ok = false, code = "WAR_RECRUITMENT_CLOSED" }
 		end
-		local dispatch = existing
-		if dispatch ~= nil and dispatch.resultFrozen == true then
+		if self:IsWarRosterLocked(existing) then
 			return { ok = false, code = "WAR_ROSTER_LOCKED" }
 		end
-		if dispatch == nil or (dispatch.schemaVersion or 0) < 2 then
+		if existing ~= nil and existing.schemaVersion ~= 2 then
+			-- A version marker cannot authorize erasing old participants, scores, or pending payouts.
+			return { ok = false, code = "WAR_SCHEMA_UNSUPPORTED" }
+		end
+		-- Work on a detached candidate so a scoring failure cannot publish partial shared progress.
+		local dispatch = nil
+		if existing == nil then
 			dispatch = self:CreateWarDispatch(alliance, warId, nowUtcMs)
-			alliance.warDispatches[warId] = dispatch
-			table.insert(alliance.warOrder, warId)
+		else
+			dispatch = _MasterDataValueLogic:CopyJsonSafe(existing)
 		end
 		if dispatch.partiesByMember[memberId] ~= nil then
 			_AllianceAggregatePolicyLogic:RememberOperation(alliance, operationId)
 			return { ok = true, duplicate = true, dispatch = dispatch }
-		end
-		for claimKey, claimValue in pairs(dispatch.personalClaims or {}) do
-			if claimKey ~= "schemaVersion" and claimValue ~= nil then
-				return { ok = false, code = "WAR_ROSTER_LOCKED" }
-			end
 		end
 		if #dispatch.parties >= _AllianceCatalogLogic:GetRuleInteger("WAR_PARTY_LIMIT") then
 			return { ok = false, code = "WAR_PARTY_LIMIT" }
@@ -309,7 +315,11 @@ script AllianceWarDomainLogic extends Logic
 		dispatch.partiesByMember[memberId] = party.memberPublicId
 		table.insert(dispatch.parties, party)
 		dispatch.updatedAtUtcMs = nowUtcMs
-		self:SimulateWar(dispatch)
+		local simulated = self:SimulateWar(dispatch)
+		if simulated == nil then return { ok = false, code = "ALLIANCE_SCORING_INVALID" } end
+		if simulated.ok == false then return simulated end
+		alliance.warDispatches[warId] = dispatch
+		if existing == nil then table.insert(alliance.warOrder, warId) end
 		_AllianceAggregatePolicyLogic:RememberOperation(alliance, operationId)
 		-- Retain participation and shared claims for personal-save recovery across week boundaries.
 		log("DE-ALLIANCE WAR_PREVIEW war=" .. warId .. " parties=" .. tostring(#dispatch.parties)

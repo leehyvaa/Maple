@@ -37,7 +37,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows", "BuildRecoveredItemKey",
             "EnsureRecoveredItems", "CreateRecoveredItems", "GetOrderedResourceIds", "GetEmergencyBagLimit"})
         cls.h.load_class("PlayerInventorySupportLogic", {"CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
-        cls.h.load_class("InventoryOperationCatalogLogic", {"CanonicalEngravingScrollId", "CanonicalTimeAcceleratorId", "IsRetiredUnusedMaterial"})
+        cls.h.load_class("InventoryOperationCatalogLogic", {"CanonicalEngravingScrollId", "CanonicalTimeAcceleratorId", "IsRetiredUnusedMaterial", "IsDungeonOnlyItem"})
         cls.h.load_class("PaidRandomConsumablePolicyLogic", {"IsFree", "StorageId", "FreeId"})
         cls.h.load_class("ExplorationCheckpointCodecLogic", {"PendingBattle"})
         cls.h.load_class("ExplorationResultCodecLogic")
@@ -404,6 +404,9 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 ctx.ClearPollTimer=function() v:ClearPollTimer() end
                 ctx.SetRunInteractionEnabled=function(e) v:SetRunInteractionEnabled(e) end
                 ctx.PresentPendingActivityIfNeeded=function() v:PresentPendingActivityIfNeeded() end
+                -- Combat outcome presentation is an explicit port; this fixture verifies bag refresh ownership.
+                ctx.StageCombatOutcome=function() end
+                ctx.HasPendingCombatOutcome=function() return false end
                 ctx.SendCommand=function(command,argument) v:SendCommand(command,argument) end
                 ctx.ScreenRoot=v.ScreenRoot; ctx.StatusText=v.StatusText
                 ctx.InventoryRoot=v.InventoryRoot; ctx.InventoryGridView=v.InventoryGridView
@@ -662,6 +665,29 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         rendered = self._rows_by_key(self._inventory_rows())
         self.assertEqual(rendered["dimension_crystal"]["quantity"], 3)
         self.assertEqual(self.lua.globals().activeRunReads, 0)
+
+
+    def test_node_phase_parties_use_the_real_shared_cargo_projection_and_hide_private_snapshots(self):
+        self.lua.execute('''
+            _DungeonEventLogic={BuildActivityCheckPreviews=function()return {} end}
+            local party=session.run.parties.P01
+            party.supply=20
+            local before=copy(party)
+            before.snapshots={{seed=42,privateEquipment='secret'}}
+            party.supply=12;party.recoveredResources.dimension_crystal=8
+            session.run.liveNodePresentation={sequence=1,activity={kind='EVENT',nodeId='N01'},
+                partyBefore=before,partyAfter=copy(party),eventResult={choice='AUTO'}}
+        ''')
+        _, payload = self._response()
+        before = payload['nodePresentation']['partyBefore']
+        after = payload['nodePresentation']['partyAfter']
+        self.assertEqual(before['supply'], 20)
+        self.assertEqual(after['supply'], 12)
+        self.assertEqual(self._rows_by_key(before['cargo']['rows'])['dimension_crystal']['quantity'], 3)
+        self.assertEqual(self._rows_by_key(after['cargo']['rows'])['dimension_crystal']['quantity'], 8)
+        self.assertNotIn('snapshots', before)
+        self.assertNotIn('privateEquipment', json.dumps(before))
+        self.assertEqual(self.lua.globals().session.run.parties.P01.recoveredResources.dimension_crystal, 8)
 
 
 if __name__ == "__main__":

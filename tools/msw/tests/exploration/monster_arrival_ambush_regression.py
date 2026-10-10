@@ -202,7 +202,19 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             local function button(x)return {Enable=true,Entity={Enable=true,TextGUIRendererComponent={Text=''},
                 UITransformComponent={anchoredPosition={x=x,y=-140}}}}end
             yes,no=button(-140),button(140)
-            root={Enable=false};body={Text=''};title={Entity={Enable=false},Text=''}
+            -- The dungeon-styled window: a gold kicker and a small scene beside the question column.
+            kicker={Enable=false,TextGUIRendererComponent={Text=''}};art={SpriteGUIRendererComponent={}}
+            stage={Enable=false,GetChildByName=function(_,name)return name=='Illustration' and art or nil end}
+            local window={GetChildByName=function(_,name)return ({Kicker=kicker,Stage=stage})[name] end}
+            root={Enable=false,GetChildByName=function(_,name)return name=='Window' and window or nil end}
+            body={Text='',Entity={UITransformComponent={anchoredPosition={x=0,y=0}}}}
+            title={Entity={Enable=false},Text=''}
+            DataRef=function(id)return {DataId=id}end
+            _PresentationAssetCatalogLogic={Get=function(_,key)return {ruid='ruid:'..key}end}
+            intro={}
+            _FeatureIntroCardLogic={RaiseTrigger=function(_,key)table.insert(intro,'+'..key)end,
+                WithdrawTrigger=function(_,key)table.insert(intro,'-'..key)end}
+            _LiveAutoExplorationHandoffLogic={HasLiveJob=function()return false end}
             view=_ManualExplorationUILogic
             view.NodeFunctionChoiceYesButton=yes;view.NodeFunctionChoiceNoButton=no
             view.GetPlayerParty=function()return party end
@@ -219,6 +231,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
                 GetNodeFunctionChoiceYesButton=function()return yes end,
                 GetNodeFunctionChoiceNoButton=function()return no end,
                 SetNodeFunctionChoiceOpen=function(open)view.NodeFunctionChoiceOpen=open end,
+                GetAutoReplayActive=function()return false end,
                 GetRequestPhase=function()return view.RequestPhase end}end}
         ''')
 
@@ -228,6 +241,10 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
             assert(root.Enable and body.Text=='몬스터의 기습이다!' and yes.Entity.TextGUIRendererComponent.Text=='확인')
             assert(yes.Entity.UITransformComponent.anchoredPosition.x==0 and not no.Entity.Enable and not no.Enable)
+            assert(kicker.Enable and kicker.TextGUIRendererComponent.Text=='몬스터의 기습')
+            assert(stage.Enable and art.SpriteGUIRendererComponent.ImageRUID.DataId=='ruid:EVENT.evt_predator_tracks.ILLUSTRATION')
+            -- A forced hunt has nothing to choose, so it raises no choice film.
+            assert(#intro==0)
             view:SetRunInteractionEnabled(true);assert(yes.Enable and not no.Enable)
             view:ChooseNodeFunctionChoice('SKIP');assert(sent==0 and yes.Enable)
             view:ChooseNodeFunctionChoice('USE');assert(sent==1 and lastCommand=='NODE_FUNCTION_CHOICE' and lastChoice=='USE')
@@ -236,6 +253,14 @@ class MonsterAmbushPopupTests(unittest.TestCase):
             _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
             assert(no.Entity.Enable and no.Enable and yes.Entity.UITransformComponent.anchoredPosition.x==-140)
             assert(body.Text~='몬스터의 기습이다!' and yes.Entity.TextGUIRendererComponent.Text=='예')
+            assert(kicker.TextGUIRendererComponent.Text=='몬스터의 기척' and #intro==1 and intro[1]=='+MANUAL_DUNGEON:CHOICE_MONSTER')
+            -- Beside the picture the pair mirrors around the question column, not the window center.
+            body.Entity.UITransformComponent.anchoredPosition.x=100;no.Entity.UITransformComponent.anchoredPosition.x=240
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(yes.Entity.UITransformComponent.anchoredPosition.x==-40)
+            party.nodeFunctionAmbush=true
+            _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
+            assert(yes.Entity.UITransformComponent.anchoredPosition.x==100)
         ''')
 
     def test_ambush_popup_is_localized_in_all_six_languages(self):
@@ -246,6 +271,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
                 _ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(party)
                 assert(body.Text~='' and body.Text~='ui.manual.monster_ambush')
                 assert(yes.Entity.TextGUIRendererComponent.Text~='ui.manual.node_function_choice_confirm')
+                assert(kicker.TextGUIRendererComponent.Text~='' and kicker.TextGUIRendererComponent.Text~='ui.manual.node_function_choice_kicker_ambush')
                 assert(not no.Entity.Enable)
             ''')
 

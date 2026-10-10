@@ -659,7 +659,7 @@ script PlayerRunStateComponent extends Component
 		if not defeatMigration.ok then return { ok = false, changed = changed, code = defeatMigration.code } end; changed = changed or defeatMigration.changed
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not plunderPolicy.ok then return { ok = false, changed = changed, code = plunderPolicy.code } end; changed = changed or plunderPolicy.changed
-		local cargoMigration = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResources(manual)
+		local cargoMigration = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResourcesForRun(manual, run)
 		if not cargoMigration.ok then return { ok = false, changed = changed, code = cargoMigration.code } end; changed = changed or cargoMigration.changed
 		if manual.pendingRivalBattle ~= nil then
 			local battleKey = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(
@@ -1036,9 +1036,14 @@ script PlayerRunStateComponent extends Component
 				if runtime ~= nil then data = runtime
 				elseif (persisted.run.settlementDraftStorageKey or "") ~= "" then
 					local loaded = _SharedEndgameStorageLogic:LoadUserJson(self.Entity, persisted.run.settlementDraftStorageKey)
-					local restored = loaded.ok and type(loaded.value) == "table" and loaded.value.runData or nil
-					if type(restored) ~= "table" or type(restored.run) ~= "table" or restored.run.runId ~= runId
+					-- Only the released V1 envelope and aggregate schemas may enter reward settlement.
+					-- Refuse unknown formats without replacing the header or deleting the source draft.
+					local restored = loaded.ok and type(loaded.value) == "table"
+						and loaded.value.schemaVersion == 1 and loaded.value.runData or nil
+					if type(restored) ~= "table" or restored.schemaVersion ~= 1
+						or type(restored.run) ~= "table" or restored.run.schemaVersion ~= 1 or restored.run.runId ~= runId
 						or restored.run.ownerProfileCode ~= ownerProfileCode then
+						log_warning("DE-MANUAL SETTLEMENT_DRAFT_REJECTED run=" .. tostring(runId))
 						return { ok = false, code = "SETTLEMENT_DRAFT_INVALID", version = persisted.version or 0 }
 					end
 					data = restored
@@ -1069,6 +1074,17 @@ script PlayerRunStateComponent extends Component
 				.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
 				.. " manualState=" .. tostring(manual ~= nil and manual.state or "nil"))
 			return { ok = false, code = "SETTLEMENT_NOT_TERMINAL", version = data.version }
+		end
+		-- Cold drafts and RAM claims use the same embedded-resource gate as account migration.
+		-- Frozen cargo needs validation only; its original grant must not depend on current grade rules.
+		local resourceState = nil
+		if type(data.run.settlement) == "table" and type(data.run.settlement.cargo) == "table" then
+			resourceState = _ManualRewardSummaryDomainLogic:ValidateRunRecoveredResources(manual)
+		else
+			resourceState = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResourcesForRun(manual, data.run)
+		end
+		if not resourceState.ok then
+			return { ok = false, code = resourceState.code, version = data.version }
 		end
 		return { ok = true, code = "OK", version = data.version, duplicate = false, data = data }
 	end
@@ -1165,34 +1181,73 @@ script PlayerRunStateComponent extends Component
 	method void OnUpdate(number delta)
 		-- Server frame time advances an active shared boss. Client playback does not.
 		if not self:IsServer() then return end
-		if self.PayloadJson == nil then return end
+		if self._T == nil then self._T = {} end
+		if self.PayloadJson == nil then self._T.sharedBossFrameClock = nil; return end
 		local sharedHint = string.find(self.PayloadJson, "SHARED_INCREMENTAL_V1", 1, true) ~= nil
 		local ephemeralHint = string.find(self.PayloadJson, "EPHEMERAL_RUN_V1", 1, true) ~= nil
 		if not sharedHint and not ephemeralHint then
+			self._T.sharedBossFrameClock = nil
 			return
 		end
-		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if save ~= nil and save._T.resetBackupPreparing ~= nil then return end
+		-- Save-coordinator flags come through the persistence hook (read at call time), never the component above.
+		local saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+		if not saveState.present or saveState.closing or saveState.resetBackupPreparing
+			or not saveState.requestReady then
+			self._T.sharedBossFrameClock = nil
+			return
+		end
 		if _SharedBossClockSupportLogic == nil then return end
 		local persisted = self:GetData()
 		local ephemeralRunId = self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(persisted)
 			and persisted.run.runId or ""
 		local data = ephemeralRunId ~= "" and self:GetEphemeralRuntimeData(ephemeralRunId) or persisted
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
-		if manual == nil then return end
+		if manual == nil then self._T.sharedBossFrameClock = nil; return end
 		if not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
+			self._T.sharedBossFrameClock = nil
+			self._T.sharedBossRecovery = nil
+			saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+			if saveState.operationInProgress or saveState.writeInProgress then return end
 			self:PublishSharedBossReplay(data)
 			return
 		end
-		local stepMs = math.floor((delta or 0) * 1000)
+		local recovery = self._T.sharedBossRecovery
+		local pending = data.run.pendingBattle
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if recovery ~= nil and (recovery.runId ~= data.run.runId or pending == nil
+			or recovery.battleId ~= pending.battleId or party == nil or party.bossEngaged ~= true
+			or party.sharedBossReplayInstanceId == nil) then
+			self._T.sharedBossRecovery = nil
+			recovery = nil
+		end
+		if recovery ~= nil and recovery.blocked == true then
+			-- A stuck content transition cannot keep executing or accrue catch-up time while the player chooses.
+			return
+		end
+		-- Retain fractional frames and time spent waiting for the existing account operation.
+		-- Bind the debt to this run so a replacement run cannot inherit it.
+		local frameClock = self._T.sharedBossFrameClock
+		if frameClock == nil or frameClock.runId ~= data.run.runId then
+			frameClock = { runId = data.run.runId, pendingMs = 0 }
+			self._T.sharedBossFrameClock = frameClock
+		end
+		frameClock.pendingMs += math.max(0, delta or 0) * 1000
+		saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+		if saveState.operationInProgress or saveState.writeInProgress then return end
+		local quantumMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		if quantumMs <= 0 then return end
+		local stepMs = math.floor((frameClock.pendingMs + 0.000001) / quantumMs) * quantumMs
 		if stepMs <= 0 then return end
+		frameClock.pendingMs = math.max(0, frameClock.pendingMs - stepMs)
 		local before = manual.elapsedTicks or 0
 		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
-		if advanced ~= nil and advanced.ok ~= false then
+		self:ObserveSharedBossRecovery(data, advanced)
+		if advanced ~= nil and (advanced.ok ~= false or advanced.advancedCombatTicks ~= nil) then
 			self:PublishSharedBossReplay(data)
 			local tickChanged = (advanced.dungeonTicks or 0) > 0 or manual.elapsedTicks ~= before
 			local combatProgressed = (advanced.advancedCombatTicks or 0) > 0 or tickChanged
-			if combatProgressed or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
+			-- Boundary failure keeps earlier steps and the retry debt; publish those accepted changes too.
+			if combatProgressed or advanced.ok == false or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
 				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
 				else self:ReplaceData(data) end
 				if ephemeralRunId == "" and (tickChanged or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual)) then
@@ -1205,20 +1260,127 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ObserveSharedBossRecovery(table data, table advanced)
+		-- Keeps retry exhaustion outside rollback/serialized run data and notifies only the owning pending replay.
+		local manual = data.run.manual
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		local pending = data.run.pendingBattle
+		local id = party ~= nil and party.sharedBossReplayInstanceId or nil
+		local encounter = id ~= nil and _SharedBossEncounterDomainLogic:GetEncounter(manual, id) or nil
+		if pending == nil or encounter == nil or encounter.combatSerial ~= party.sharedBossReplayCombatId then
+			self._T.sharedBossRecovery = nil
+			return
+		end
+		local failed = (advanced ~= nil and advanced.ok == false) or encounter.roundEndPending ~= nil
+			or encounter.participantDetachPending == true or encounter.settlementPending == true
+		if not failed then self._T.sharedBossRecovery = nil; return end
+		local recovery = self._T.sharedBossRecovery
+		if recovery == nil or recovery.runId ~= data.run.runId or recovery.battleId ~= pending.battleId then
+			recovery = { runId = data.run.runId, battleId = pending.battleId, attempts = 0 }
+			self._T.sharedBossRecovery = recovery
+		end
+		recovery.attempts = recovery.attempts + 1
+		if recovery.attempts < 3 then return end
+		recovery.blocked = true
+		if self._T.sharedBossFrameClock ~= nil then self._T.sharedBossFrameClock.pendingMs = 0 end
+		if manual.clock ~= nil then
+			manual.clock.combatDebtMs = math.min(manual.clock.combatDebtMs or 0, _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))
+		end
+		local notice = { bossInstanceId = id, combatId = encounter.combatSerial, recoveryRequired = true }
+		self:ReceiveSharedBossReplay(data.run.runId, _HttpService:JSONEncode(notice), self.Entity.PlayerComponent.UserId)
+		log_error("DE-BOSS RECOVERY_REQUIRED run=" .. data.run.runId .. " boss=" .. id
+			.. " code=" .. tostring(advanced ~= nil and advanced.code or "TRANSITION_PENDING"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RetrySharedBossRecovery(string runId, string battleId)
+		-- An owned retry grants another bounded attempt window without replaying damage or granting rewards.
+		local data = self:GetEphemeralRuntimeData(runId)
+		local run = data ~= nil and data.run or nil
+		local pending = run ~= nil and run.pendingBattle or nil
+		local manual = run ~= nil and run.manual or nil
+		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if pending == nil or pending.battleId ~= battleId or party == nil or party.sharedBossReplayInstanceId == nil then
+			return { ok = false, code = "BATTLE_REPLAY_ID_MISMATCH" }
+		end
+		self._T.sharedBossRecovery = nil
+		if self._T.sharedBossFrameClock ~= nil then self._T.sharedBossFrameClock.pendingMs = 0 end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void PublishSharedBossReplay(table data)
 		-- A quiet/finished boss can still have its final chunk waiting for client readiness.
 		local manual = data.run.manual
 		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		local chunk = _SharedBossEncounterDomainLogic:TakeReplayChunk(manual,party)
-		if chunk == nil then return end
+		if chunk == nil then
+			local progress = self:BuildSharedBossProgressChunk(data)
+			if progress ~= nil then
+				self:ReceiveSharedBossReplay(data.run.runId, _HttpService:JSONEncode(progress), self.Entity.PlayerComponent.UserId)
+			end
+			return
+		end
+		-- Cue delivery itself is progress; quiet progress messages are throttled independently in component RAM.
+		if self._T ~= nil then self._T.sharedBossProgress = nil end
 		local safe = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(chunk)
+		-- Live chunks may arrive after the client closes its battle view. Keep the existing RAM
+		-- replay current before transport so reopening cannot wait forever on the initial roster.
+		local retained = self._T ~= nil and self._T.ephemeralBattleReplays ~= nil
+			and self._T.ephemeralBattleReplays[data.run.runId] or nil
+		local pending = data.run.pendingBattle
+		local replay = retained ~= nil and retained.replay or nil
+		if replay ~= nil and replay.streamMode == "LIVE" and pending ~= nil
+			and retained.battleId == pending.battleId and replay.runId == data.run.runId
+			and replay.bossInstanceId == safe.bossInstanceId and replay.combatId == safe.combatId then
+			replay.cues = replay.cues or {}
+			for _, cue in ipairs(safe.cues or {}) do
+				table.insert(replay.cues, _MasterDataValueLogic:CopyValue(cue))
+			end
+			if safe.terminal == true then replay.terminal = true end
+			if safe.victory ~= nil then replay.victory = _MasterDataValueLogic:CopyValue(safe.victory) end
+		end
 		self:ReceiveSharedBossReplay(data.run.runId,_HttpService:JSONEncode(safe),self.Entity.PlayerComponent.UserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSharedBossProgressChunk(table data)
+		-- Reports a progressing quiet fight at most once per combat second; never stores, grants or changes cursors.
+		local run = data ~= nil and data.run or nil
+		local manual = run ~= nil and run.manual or nil
+		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		local id = party ~= nil and party.sharedBossReplayInstanceId or nil
+		local encounter = id ~= nil and _SharedBossEncounterDomainLogic:GetEncounter(manual, id) or nil
+		if run == nil or run.pendingBattle == nil or party == nil or party.sharedBossReplayReady ~= true
+			or party.bossEngaged ~= true or encounter == nil or encounter.state ~= "ENGAGED"
+			or encounter.combatSerial ~= party.sharedBossReplayCombatId or encounter.runtime == nil
+			or encounter.runtime.terminal == true or encounter.settlementPending == true
+			or encounter.participantDetachPending == true or encounter.roundEndPending ~= nil then return nil end
+		if self._T == nil then self._T = {} end
+		local tick = encounter.runtime.currentTick or 0
+		local previous = self._T.sharedBossProgress
+		if previous == nil or previous.runId ~= run.runId or previous.bossInstanceId ~= id
+			or previous.combatId ~= encounter.combatSerial or tick < previous.tick then
+			self._T.sharedBossProgress = { runId = run.runId, bossInstanceId = id, combatId = encounter.combatSerial, tick = tick }
+			return nil
+		end
+		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		if stepMs <= 0 or (tick - previous.tick) * stepMs < 1000 then return nil end
+		previous.tick = tick
+		return { bossInstanceId = id, combatId = encounter.combatSerial, progressOnly = true, currentTick = tick }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkSharedBossReplayReady(string runId, string bossInstanceId, integer combatId)
 		-- Readiness releases transport only; it never joins, advances or changes a fight.
 		local data = self:GetEphemeralRuntimeData(runId)
+		if data == nil then
+			-- Saved-format shared runs use the same LIVE transport; a lost ephemeral header has no fallback.
+			local persisted = self:GetData()
+			if persisted ~= nil and persisted.run ~= nil and persisted.run.runId == runId
+				and not self:IsEphemeralHeader(persisted) then data = persisted end
+		end
+		if data == nil or data.run == nil or data.run.runId ~= runId then return end
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
 		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		if party == nil or party.sharedBossReplayInstanceId ~= bossInstanceId or party.sharedBossReplayCombatId ~= combatId then return end
@@ -1229,13 +1391,12 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("Client")
 	method void ReceiveSharedBossReplay(string runId, string replayJson)
-		-- Deliver only to the local player's matching live fight; a placement preview has no replay clock.
-		local director = _CombatReplayDirectorLogic
-		local replay = director ~= nil and director.ReplayData or nil
-		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= runId then return end
-		local chunk = _HttpService:JSONDecode(replayJson)
-		if chunk.bossInstanceId ~= replay.bossInstanceId or chunk.combatId ~= replay.combatId then return end
-		_UIPresentationEventBusLogic:Replay("CHUNK",replayJson)
+		-- Transport the owning player's RPC without depending on a UI or its current replay state.
+		local event = UIPresentationEvent()
+		event.Topic = "REPLAY_TRANSPORT"
+		event.Action = "CHUNK"
+		event.PayloadJson = _HttpService:JSONEncode({ runId = runId, replayJson = replayJson })
+		self.Entity:SendEvent(event)
 	end
 
 	@ExecSpace("ServerOnly")

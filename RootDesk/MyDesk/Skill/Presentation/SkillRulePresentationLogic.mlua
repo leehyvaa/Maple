@@ -40,21 +40,23 @@ script SkillRulePresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string MasteryRefundPolicyText(table rules)
 		-- Localized tokens follow the live refund ratio and stone experience instead of hard-coding half.
+		local ignoredReturnValue = nil
 		local rate = math.max(0, rules ~= nil and rules.masterySwapRefundBp or 0)
 		local scale = math.max(1, rules ~= nil and rules.probabilityBpScale or 10000)
 		local stoneExp = math.max(1, math.floor(rules ~= nil and rules.masteryStoneExp or 1))
 		local text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.refund_notice")
-		text = string.gsub(text, "{refundPercent}", string.format("%g", rate * 100 / scale))
-		text = string.gsub(text, "{stoneExp}", tostring(stoneExp))
+		text, ignoredReturnValue = string.gsub(text, "{refundPercent}", string.format("%g", rate * 100 / scale))
+		text, ignoredReturnValue = string.gsub(text, "{stoneExp}", tostring(stoneExp))
 		return text
 	end
 
 	@ExecSpace("ClientOnly")
 	method string MasteryRefundAmountText(integer stones, boolean preview)
 		-- Distinguishes a confirm-time estimate from stones actually credited by the server.
+		local ignoredReturnValue = nil
 		local text = _PresentationCopyCatalogLogic:Text(preview
 			and "ui.skillmastery.refund_preview" or "ui.skillmastery.refund_received")
-		text = string.gsub(text, "{count}", tostring(math.max(0, math.floor(stones or 0))))
+		text, ignoredReturnValue = string.gsub(text, "{count}", tostring(math.max(0, math.floor(stones or 0))))
 		return text
 	end
 

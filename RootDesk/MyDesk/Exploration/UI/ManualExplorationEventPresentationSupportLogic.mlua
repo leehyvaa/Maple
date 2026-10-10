@@ -173,6 +173,11 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			end
 		end
 		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
+		-- The first event window explains its stat check and choices on top of itself (2026-10-09: the film used
+		-- to open on arrival and explain the map hidden behind this window).
+		if not _LiveAutoExplorationHandoffLogic:HasLiveJob() and c.GetAutoReplayActive() ~= true then
+			_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:NODE_EVENT")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -180,6 +185,8 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		-- Opens the event result view and presents the tailored story outcome.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		-- The choice view is gone; its film is not shown over the result.
+		_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:NODE_EVENT")
 		c.ClearPresentationTimers()
 		_HiddenBossAltarPresenterLogic:Hide()
 		c.EventLog.Entity.Enable = true
@@ -252,6 +259,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
 			c.EventPassButton.Entity.Enable = false
 		end
+		_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:NODE_EVENT")
 		c.SendCommand("EVENT_CHOICE", choice)
 	end
 

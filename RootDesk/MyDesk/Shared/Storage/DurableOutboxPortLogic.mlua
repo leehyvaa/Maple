@@ -17,6 +17,18 @@ script DurableOutboxPortLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveOutbox(table data, string branchKey)
+		-- Distinguishes missing legacy branches from unsupported stored evidence without changing the draft.
+		local branch = data[branchKey]
+		if branch == nil then return { ok = true, rows = self:BuildDefaultOutbox(1) } end
+		if type(branch) ~= "table" then return { ok = false, code = "OUTBOX_BRANCH_INVALID" } end
+		if branch.schemaVersion ~= nil and branch.schemaVersion ~= 1 then
+			return { ok = false, code = "OUTBOX_SCHEMA_UNSUPPORTED" }
+		end
+		return { ok = true, rows = branch }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportReserveRow(any owner, string branchKey, string rowId, table rowPayload, string clientActionId)
 		-- Reserves one durable outbox row before the owning aggregate commits.
 		local ownerComponent = owner
@@ -24,11 +36,13 @@ script DurableOutboxPortLogic extends Logic
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		data[branchKey] = data[branchKey] or self:BuildDefaultOutbox(1)
-		if data[branchKey][rowId] ~= nil then
+		local outbox = self:ResolveOutbox(data, branchKey)
+		if not outbox.ok then return { ok = false, code = outbox.code, mutated = false } end
+		if outbox.rows[rowId] ~= nil then
 			return { ok = true, code = "OK", mutated = false }
 		end
-		data[branchKey][rowId] = rowPayload
+		outbox.rows[rowId] = rowPayload
+		data[branchKey] = outbox.rows
 		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = clientActionId
 		ownerComponent:ReplaceData(data)
@@ -45,7 +59,12 @@ script DurableOutboxPortLogic extends Logic
 		if data == nil then
 			return rows
 		end
-		for id, entry in pairs(data[branchKey] or {}) do
+		local outbox = self:ResolveOutbox(data, branchKey)
+		if not outbox.ok then
+			log_warning("DE-OUTBOX BRANCH_REJECTED branch=" .. tostring(branchKey) .. " code=" .. outbox.code)
+			return rows
+		end
+		for id, entry in pairs(outbox.rows) do
 			if id ~= "schemaVersion" then
 				table.insert(rows, entry)
 			end
@@ -64,11 +83,12 @@ script DurableOutboxPortLogic extends Logic
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		data[branchKey] = data[branchKey] or self:BuildDefaultOutbox(1)
-		if data[branchKey][rowId] == nil then
+		local outbox = self:ResolveOutbox(data, branchKey)
+		if not outbox.ok then return { ok = false, code = outbox.code, mutated = false } end
+		if outbox.rows[rowId] == nil then
 			return { ok = true, code = "OK", mutated = false }
 		end
-		data[branchKey][rowId] = nil
+		outbox.rows[rowId] = nil
 		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = clientActionId
 		ownerComponent:ReplaceData(data)

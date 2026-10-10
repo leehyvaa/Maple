@@ -189,6 +189,8 @@ script LeagueMatchSettlementUILogic extends Logic
 				else
 					rowEntity.Enable = true
 					self:RenderRow(rowEntity, entry, i)
+					local pointsText = rowEntity:GetChildByName("GainedPointsText")
+					if isvalid(pointsText) then pointsText.Enable = s.phase ~= "PLAYOFF" end
 				end
 			end
 		end
@@ -262,6 +264,7 @@ script LeagueMatchSettlementUILogic extends Logic
 		end
 
 		local pointsVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText")
+		if isvalid(pointsVal) then pointsVal.Enable = s.phase ~= "PLAYOFF" end
 		if isvalid(pointsVal) and pointsVal.TextGUIRendererComponent ~= nil then
 			local pts = summary.gainedPoints or 0
 			local pointsLabel = _PresentationCopyCatalogLogic:Text("ui.league.045")
@@ -315,13 +318,25 @@ script LeagueMatchSettlementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenRewardChestPopup()
-		-- Shows the three closed chests over the settlement window.
-		self:BindRewardChestReferences()
-		if not isvalid(self.ChestPopup) or self.CachedSettlement == nil then
+		-- Missing or failed display uses the existing close-and-pick policy instead of trapping a durable settlement.
+		if self.CachedSettlement == nil then return end
+		local opened = pcall(function()
+			self:BindRewardChestReferences()
+			if not isvalid(self.ChestPopup) or not isvalid(self.ChestConfirmButton)
+				or self.ChestConfirmButton.ButtonComponent == nil then error("CHEST_CONTROLS_MISSING") end
+			for slot = 1, 3 do
+				if not isvalid(self.ChestButtons[slot]) or self.ChestButtons[slot].ButtonComponent == nil then
+					error("CHEST_CONTROLS_MISSING")
+				end
+			end
+			self:RenderRewardChest(self.CachedSettlement.rewardChest)
+			self.ChestPopup.Enable = true
+		end)
+		if not opened then
+			log_warning("DE-LEAGUE REWARD_CHEST_OPEN_RECOVERED")
+			self:OnChestConfirmClicked()
 			return
 		end
-		self:RenderRewardChest(self.CachedSettlement.rewardChest)
-		self.ChestPopup.Enable = true
 		log("DE-LEAGUE REWARD_CHEST_POPUP_OPEN id=" .. tostring(self.CachedSettlement.settlementId))
 	end
 
@@ -343,6 +358,7 @@ script LeagueMatchSettlementUILogic extends Logic
 		end
 		self.ChestTimerId = 0
 		self.PendingChestActionId = ""
+		self._T.chestRequest = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -443,41 +459,34 @@ script LeagueMatchSettlementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnChestClicked(integer slot)
-		-- Sends one pick request; the server alone decides and commits what the chest contained.
+		-- Captures one selection for bounded retries; only an authoritative committed result advances the flow.
 		local settlement = self.CachedSettlement
 		local chest = settlement ~= nil and settlement.rewardChest or nil
-		if chest == nil or chest.available ~= true or chest.picked == true or self.PendingChestActionId ~= "" then
-			return
-		end
+		if chest == nil or chest.available ~= true or chest.picked == true or self.PendingChestActionId ~= "" then return end
 		local player = _UserService.LocalPlayer
-		---@type GameRequestBridgeComponent
-		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
-		if bridge == nil then
-			return
-		end
+		if not isvalid(player) or player:GetComponent("script.GameRequestBridgeComponent") == nil then return end
 		self.PendingChestActionId = "league-chest-" .. _UtilLogic:NewGuid()
-		local actionId = self.PendingChestActionId
-		self:SetChestButtonsInteractable(false)
-		self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
-			_PresentationCopyCatalogLogic:Text("ui.league.066"))
-		self.ChestTimerId = _TimerService:SetTimerOnce(function()
-			self:OnChestRequestTimeout(actionId)
-		end, 5.0)
-		_GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest(bridge, settlement.settlementId or "", slot, actionId)
-		log("DE-LEAGUE REWARD_CHEST_PICK_SENT id=" .. tostring(settlement.settlementId) .. " slot=" .. tostring(slot))
+		self._T.chestRequest = { actionId = self.PendingChestActionId, settlementId = settlement.settlementId or "",
+			slot = slot, retries = 0, remaining = 5 }
+		self:SendChestRequest()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnChestRequestTimeout(string actionId)
-		-- Lets the player retry; a late success is still applied because the server pick is idempotent.
-		if self.PendingChestActionId ~= actionId then
+		-- Reuses the original selection twice, then restores explicit retry without inventing a picked reward.
+		local request = self._T.chestRequest
+		if self.PendingChestActionId ~= actionId or request == nil then return end
+		if request.retries < 2 then
+			request.retries += 1
+			self:SendChestRequest()
 			return
 		end
-		self.ChestTimerId = 0
-		self.PendingChestActionId = ""
-		self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
-			_PresentationCopyCatalogLogic:Text("ui.league.067"))
-		self:SetChestButtonsInteractable(true)
+		self:ClearChestRequest()
+		pcall(function()
+			self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
+				_PresentationCopyCatalogLogic:Text("ui.league.067"))
+			self:SetChestButtonsInteractable(true)
+		end)
 		log_warning("DE-LEAGUE REWARD_CHEST_PICK_TIMEOUT actionId=" .. actionId)
 	end
 
@@ -494,11 +503,9 @@ script LeagueMatchSettlementUILogic extends Logic
 			return
 		end
 		local expected = self.PendingChestActionId == envelope.clientActionId
-		if expected then
-			self:ClearChestRequest()
-		end
 		if envelope.ok ~= true then
 			if expected then
+				self:ClearChestRequest()
 				log_warning("DE-LEAGUE REWARD_CHEST_PICK_FAILED code=" .. tostring(envelope.code))
 				self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
 					_PresentationCopyCatalogLogic:Text("ui.league.067"))
@@ -512,9 +519,11 @@ script LeagueMatchSettlementUILogic extends Logic
 			or (settlement.settlementId or "") ~= (self.CachedSettlement.settlementId or "") then
 			return
 		end
+		if expected then self:ClearChestRequest() end
 		self.CachedSettlement = settlement
 		_LeagueSettlementFlowLogic:ReplaceSettlement(settlement)
-		self:RenderRewardChest(settlement.rewardChest)
+		local rendered = pcall(function() self:RenderRewardChest(settlement.rewardChest) end)
+		if not rendered then log_warning("DE-LEAGUE REWARD_CHEST_RENDER_FAILED") end
 		local chest = settlement.rewardChest or {}
 		log("DE-LEAGUE REWARD_CHEST_REVEALED id=" .. tostring(settlement.settlementId)
 			.. " picked=" .. tostring(chest.pickedSlot) .. " slots=" .. tostring(#(chest.slots or {})))
@@ -535,10 +544,39 @@ script LeagueMatchSettlementUILogic extends Logic
 					.. " errorType=" .. type(presentationError))
 			end
 		end
-		if self.CloseChestAfterPick and chest.picked == true
-			and isvalid(self.ChestPopup) and self.ChestPopup.Enable then
+		if chest.picked == true and ((not rendered and expected)
+			or self.CloseChestAfterPick) then
 			self:OnChestConfirmClicked()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendChestRequest()
+		-- Every resend uses the frozen settlement, slot and request ID, with a frame-driven deadline.
+		local request = self._T.chestRequest
+		if request == nil then return end
+		request.remaining = 5
+		local player = _UserService.LocalPlayer
+		---@type GameRequestBridgeComponent
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		pcall(function()
+			self:SetChestButtonsInteractable(false)
+			self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
+				_PresentationCopyCatalogLogic:Text("ui.league.066"))
+		end)
+		if bridge ~= nil then
+			_GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest(bridge, request.settlementId, request.slot, request.actionId)
+		end
+		log("DE-LEAGUE REWARD_CHEST_PICK_SENT id=" .. request.settlementId .. " retry=" .. tostring(request.retries))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A missing timer or network reply cannot leave chest selection disabled indefinitely.
+		local request = self._T.chestRequest
+		if request == nil then return end
+		request.remaining = math.max(0, request.remaining - math.max(0, delta))
+		if request.remaining <= 0 then self:OnChestRequestTimeout(request.actionId) end
 	end
 
 	@ExecSpace("ClientOnly")

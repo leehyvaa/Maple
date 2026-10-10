@@ -7,6 +7,27 @@ sys.path.insert(0,str(ROOT/'tools/msw'))
 from mlua_test_harness import create_harness
 
 class SlicedButtonPresentationRegression(unittest.TestCase):
+    def test_warehouse_footer_never_unwinds_font_during_shared_layout_pass(self):
+        self.h.load_class('WarehousePresentationLogic',only={'StabilizeBrowseFont'})
+        self.h.lua.execute('''
+            local b=makeButton();b.Id='warehouse-footer'
+            b.UITransformComponent.RectSize=Vector2(112,44)
+            b.TextGUIRendererComponent.FontSize=24
+            policy:NormalizeEntity(b)
+            _WarehousePresentationLogic:StabilizeBrowseFont(b)
+            local size=b.UITransformComponent.RectSize.y
+            local scale=b.UITransformComponent.UIScale.y
+            for pass=1,30 do
+                -- The yielding shared chrome calls RestoreAll before NormalizeVisible.
+                policy:RestoreAll()
+                assert(b.UITransformComponent.RectSize.y==size and b.UITransformComponent.UIScale.y==scale)
+                assert(math.abs(b.TextGUIRendererComponent.FontSize*scale-24)<0.001,'intermediate tiny font')
+                policy:NormalizeEntity(b)
+                _WarehousePresentationLogic:StabilizeBrowseFont(b)
+                assert(math.abs(b.TextGUIRendererComponent.FontSize*scale-24)<0.001)
+            end
+        ''')
+
     def test_member_detail_tabs_keep_safe_skin_and_geometry_when_skill_route_restores_all(self):
         self.h.load_class('MaintenanceDetailLayoutLogic', only={'SetDetailButton'})
         self.h.lua.execute('''

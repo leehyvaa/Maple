@@ -142,6 +142,7 @@ script RewardSummaryUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self:Render()
 		self.PresentationMode = "IMMEDIATE_REWARD"
+		self._T.AutomaticConfirmationRemaining = self.CurrentSummary.autoContinueSeconds == 3 and 3 or 0
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
 		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
@@ -374,6 +375,10 @@ script RewardSummaryUILogic extends Logic
 		self.EmptyText.Entity.Enable = #rows == 0
 		self:HideTooltip()
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
+		-- The first rival result explains the plunder rule and how to keep the loot (2026-10-09).
+		if plunder and not _LiveAutoExplorationHandoffLogic:HasLiveJob() then
+			_FeatureIntroCardLogic:RaiseTrigger("REWARD_SUMMARY:PLUNDER")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -386,11 +391,18 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RegisterSettlementClaimPort(table ports)
+		-- The client composition root supplies the run-fenced claim release capability.
+		self._T.releaseSettlementClaim = ports.ReleasePendingClaim
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean OpenPendingSettlement(string payloadJson)
 		-- The modern receipt owns the wait; no provisional loot or acquisition effects are displayed.
 		local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "") end)
 		if not ok or type(payload) ~= "table" or (payload.runId or "") == "" or type(payload.version) ~= "number"
-			or payload.version < 1 or payload.version ~= math.floor(payload.version) or not self:HasValidBindings() then return false end
+			or payload.version < 1 or payload.version ~= math.floor(payload.version) or not self:HasValidBindings()
+			or type(self._T.releaseSettlementClaim) ~= "function" then return false end
 		self:ResetSession()
 		self.PendingSettlementPayload = payloadJson
 		self.PendingSettlementRunId = payload.runId
@@ -427,7 +439,8 @@ script RewardSummaryUILogic extends Logic
 		if not self:IsPendingSettlement(runId) then return end
 		self.PresentationMode = "SETTLEMENT_RETRY"
 		self.PendingSettlementRemaining = 0
-		_ExpeditionPresentationUILogic:ReleasePendingSettlementClaim(runId)
+		self._T.pendingReturnRemaining = 10
+		self._T.releaseSettlementClaim(runId)
 		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
 		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.025") .. "\n" .. (code or "")
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
@@ -445,7 +458,7 @@ script RewardSummaryUILogic extends Logic
 		-- Dismiss only the client wait; the authoritative run and its settlement receipt stay recoverable.
 		if self.PresentationMode ~= "SETTLEMENT_RETRY" or not self:IsPendingSettlement(self.PendingSettlementRunId) then return end
 		local runId = self.PendingSettlementRunId
-		_ExpeditionPresentationUILogic:ReleasePendingSettlementClaim(runId)
+		self._T.releaseSettlementClaim(runId)
 		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 		self:ResetSession()
 		log("DE-REWARD SETTLEMENT_DISMISSED run=" .. runId .. " target=OPEN_PRODUCT_HOME")
@@ -742,12 +755,31 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Caps total presentation time independently of row count and missing effect callbacks.
+		-- Caps waits even when claim dispatch or a subscriber never starts; durable receipts remain untouched.
 		if self.PresentationMode == "SETTLEMENT_PENDING" and self:IsPendingSettlement(self.PendingSettlementRunId) then
-			self.PendingSettlementRemaining = math.max(0, self.PendingSettlementRemaining - delta)
+			self.PendingSettlementRemaining = math.max(0, self.PendingSettlementRemaining - math.max(0, delta))
 			if self.PendingSettlementRemaining <= 0 then self:ShowSettlementFailure(self.PendingSettlementRunId, "REQUEST_TIMEOUT") end
+		elseif self.PresentationMode == "SETTLEMENT_RETRY" and self._T.pendingReturnRemaining ~= nil then
+			self._T.pendingReturnRemaining = math.max(0, self._T.pendingReturnRemaining - math.max(0, delta))
+			if self._T.pendingReturnRemaining <= 0 then
+				local runId = self.PendingSettlementRunId
+				self._T.releaseSettlementClaim(runId)
+				self:ResetSession()
+				log_warning("DE-REWARD SETTLEMENT_WAIT_RELEASED run=" .. runId)
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				return
+			end
 		end
 		self.ConfirmDebounceRemaining = math.max(0, self.ConfirmDebounceRemaining - delta)
+		if self.PresentationMode == "IMMEDIATE_REWARD" and self.CurrentSummary ~= nil
+			and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable
+			and _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY" then
+			local remaining = self._T.AutomaticConfirmationRemaining or 0
+			if remaining > 0 then
+				self._T.AutomaticConfirmationRemaining = math.max(0, remaining - delta)
+				if self._T.AutomaticConfirmationRemaining == 0 then self:Confirm() end
+			end
+		end
 		if not self.SettlementSequenceRunning then return end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then self:ResetSession() return end
 		self.SettlementRemaining = math.max(0, self.SettlementRemaining - delta)
@@ -757,6 +789,8 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CloseView()
 		-- Closes visual work and invalidates every pending sequence callback.
+		self._T.pendingReturnRemaining = nil
+		self._T.AutomaticConfirmationRemaining = 0
 		self.PendingSettlementRemaining = 0
 		if self.SettlementCloseButton ~= nil and isvalid(self.SettlementCloseButton.Entity) then
 			self.SettlementCloseButton.Enable = false
@@ -766,6 +800,7 @@ script RewardSummaryUILogic extends Logic
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
 		self:HideTooltip()
+		_FeatureIntroCardLogic:WithdrawTrigger("REWARD_SUMMARY:PLUNDER")
 		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
@@ -808,11 +843,13 @@ script RewardSummaryUILogic extends Logic
 			self.PresentationMode = "IMMEDIATE_REWARD"
 			self.Confirming = false
 			log("DE-REWARD FINAL_SETTLEMENT_CONFIRMED acquired=" .. tostring(#settled))
-			if type(cb) == "function" then
-				cb()
+			local continued = type(cb) == "function" and pcall(function() cb() end)
+			if not continued then
+				log_warning("DE-REWARD SETTLEMENT_CONTINUATION_FAILED")
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			end
-			-- The overlay queues behind the post-settlement transition.
-			if #settled > 0 then _RewardAcquireOverlayLogic:Show(settled, "DUNGEON_SETTLEMENT") end
+			-- Display-only acquisition failure cannot undo the confirmed receipt or its route.
+			if #settled > 0 then pcall(function() _RewardAcquireOverlayLogic:Show(settled, "DUNGEON_SETTLEMENT") end) end
 			return
 		end
 

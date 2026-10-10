@@ -11,6 +11,7 @@ class EquipmentReservationRuntimeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self.h.load_class("ExplorationEquipmentReservationDomainLogic")
         self.support = self.h.load_class("PendingJobSupportLogic", {
             "SupportCaptureEquipmentReservation", "SupportCopyEquipmentReservation",
             "SupportPrepareEphemeralAutoRuntime", "SupportPublishEphemeralAutoRuntime",
@@ -43,9 +44,11 @@ class EquipmentReservationRuntimeRegression(unittest.TestCase):
             "script.PendingJobComponent": self.pending,
             "script.PlayerRunStateComponent": self.run_state,
         }
-        self.owner = self.lua.table()
+        self.owner = self.lua.table_from({"Id": "reservation-owner"})
         self.owner["GetComponent"] = lambda _, name: components.get(name)
         self.run_state["Entity"] = self.owner
+        self.pending["Entity"] = self.owner
+        self.run_state.EnsureEphemeralRuntimeState(self.run_state)
 
     def members(self):
         return self.lua.table_from(["A1", "A2", "A3"])

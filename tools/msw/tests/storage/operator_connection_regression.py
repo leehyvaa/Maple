@@ -68,9 +68,15 @@ for _, phase in ipairs({'read','http','audit'}) do
  assert(r.code=='OPERATOR_FORBIDDEN' and writes==0)
 end
 revokeAt='' allowed=true auditFail=true r=run('SAVE',token) assert(r.code=='CONNECTION_AUDIT_FAILED' and writes==0) auditFail=false
-_LiveOpsTransportStorageLogic._T.config={enabled=false} _LiveOpsTransportStorageLogic._T.nextConfig=99999
+-- A cached VALID configuration that would otherwise be served until nextConfig.
+local transport=_LiveOpsTransportStorageLogic._T
+transport.config={enabled=false} transport.configStatus='VALID' transport.nextConfig=99999 transport.configBackoff=7
+local generationBefore=transport.configGeneration or 0
 r=run('SAVE',token) assert(r.ok and r.code=='CONNECTION_SAVED' and r.verified and writes==1)
-assert(_LiveOpsTransportStorageLogic._T.config==nil and _LiveOpsTransportStorageLogic._T.nextConfig==0)
+-- Since 1cc6a43c invalidation is status/generation gated (Configuration() serves _T.config only while VALID):
+-- the old cache can no longer be served, the next read is immediate, and older in-flight reads cannot publish.
+assert(transport.configStatus~='VALID' and transport.nextConfig==0 and transport.configBackoff==0)
+assert(transport.configGeneration==generationBefore+1)
 local saved=_HttpService:JSONDecode(raw) assert(saved.enabled and not saved.allowMaker and saved.token==token)
 r=run('CHECK') assert(r.ok and r.verified and writes==1)
 r=run('STATUS') assert(r.configured and not r.verified)

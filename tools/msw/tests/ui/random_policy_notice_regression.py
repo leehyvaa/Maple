@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT/'tools/msw'))
 sys.path.insert(0,str(ROOT/'tools/msw/tests/storage'))
 from mlua_test_harness import create_harness
-from operator_player_read_contract_regression import bind_handlers
+from operator_ui_fixture import bind_handlers
 
 class RandomPolicyNotice(unittest.TestCase):
     def setUp(self):

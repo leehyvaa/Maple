@@ -28,7 +28,7 @@ script OperatorAccountInspectionLogic extends Logic
 		local value = data[key]
 		if type(value) ~= "string" and type(value) ~= "number" and type(value) ~= "boolean" then return "?" end
 		-- Operator text must not interpret stored rich text, control characters or unbounded values.
-		local sanitized = string.gsub(tostring(value), "[<>%c]", "_")
+		local sanitized, _ = string.gsub(tostring(value), "[<>%c]", "_")
 		local limit=(key=="id" or key=="requestId" or key=="operationId" or key=="purchaseId") and 120 or (key=="items" and 512 or 96)
 		return string.sub(sanitized, 1, limit)
 	end

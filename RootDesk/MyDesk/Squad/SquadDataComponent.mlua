@@ -25,8 +25,8 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsPositiveInteger(any value)
-		-- Returns whether the current state satisfies the positive integer condition.
-		return type(value) == "number" and value >= 1 and math.floor(value) == value
+		-- Persisted and request versions share the exact positive JSON integer boundary.
+		return _CoreSchemaLogic:IsRequestInteger(value) and value >= 1
 	end
 
 	@ExecSpace("ServerOnly")
@@ -38,21 +38,18 @@ script SquadDataComponent extends Component
 		if memberIds == nil then
 			return true
 		end
-		if type(memberIds) ~= "table"
-			or #memberIds > _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX") then
+		if not _CoreSchemaLogic:IsDenseArray(memberIds,
+			_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX")) then
 			return false
 		end
 		local seen = {}
-		local count = 0
-		for index, characterId in pairs(memberIds) do
-			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
-				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then
+		for _, characterId in ipairs(memberIds) do
+			if type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then
 				return false
 			end
 			seen[characterId] = true
-			count += 1
 		end
-		return count == #memberIds
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -73,8 +70,13 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
-		-- Validates payload before dependent work continues.
-		local data = self:GetData()
+		-- Applies the same pure data validation to the authoritative payload and migration drafts.
+		return self:ValidateData(self:GetData())
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateData(table data)
+		-- Checks a supplied draft without normalizing or publishing any aggregate state.
 		if not _SquadRuleCatalogLogic:EnsureLoaded() then
 			log_warning("DE-PERSIST SQUAD_INVALID reason=CATALOG_NOT_LOADED")
 			return false
@@ -122,7 +124,8 @@ script SquadDataComponent extends Component
 				return false
 			end
 		end
-		-- Optional for legacy saves; references may outlive a retired character until overwritten.
+		-- Optional for legacy saves. Retirement and release drop presets naming the departing member
+		-- (RemoveCharacterFromAllSquads); presets saved before 2026-10-09 may still name a retired character.
 		if data.dispatchPresets ~= nil then
 			if type(data.dispatchPresets) ~= "table" then return false end
 			for key, preset in pairs(data.dispatchPresets) do
@@ -182,15 +185,15 @@ script SquadDataComponent extends Component
 		if sourceMigration.changed then
 			changed = true
 		end
+		if changed then data.dataVersion = (data.dataVersion or 1) + 1 end
+		if not self:ValidateData(data) then
+			log_error("DE-DATA SQUAD_POST_MIGRATION_INVALID")
+			return { ok = false, changed = false, code = "SQUAD_POST_MIGRATION_INVALID" }
+		end
 		if changed then
-			data.dataVersion = (data.dataVersion or 1) + 1
 			self:RestorePayload(_HttpService:JSONEncode(data))
 			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
 				.. " regularMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")))
-		end
-		if not self:ValidatePayload() then
-			log_error("DE-DATA SQUAD_POST_MIGRATION_INVALID")
-			return { ok = false, changed = false, code = "SQUAD_POST_MIGRATION_INVALID" }
 		end
 		return { ok = true, changed = changed }
 	end
@@ -382,17 +385,34 @@ script SquadDataComponent extends Component
 		if specialResult.changed then
 			changed = true
 		end
+		-- A dispatch preset must hold exactly three members, so a preset naming the departing member is
+		-- dropped whole rather than left pointing at a character that no longer exists (2026-10-09).
+		local clearedPresetCount = 0
+		for _, key in ipairs({ "PRESET:1", "PRESET:2", "PRESET:3" }) do
+			local preset = data.dispatchPresets ~= nil and data.dispatchPresets[key] or nil
+			if type(preset) == "table" then
+				for _, memberId in ipairs(preset.memberIds or {}) do
+					if memberId == characterId then
+						data.dispatchPresets[key] = nil
+						clearedPresetCount += 1
+						changed = true
+						break
+					end
+				end
+			end
+		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
-		return { ok = true, code = "OK", mutated = changed, clearedSpecialCount = specialResult.clearedCount }
+		return { ok = true, code = "OK", mutated = changed, clearedSpecialCount = specialResult.clearedCount,
+			clearedPresetCount = clearedPresetCount }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetSpecialFormation(string formationKind)
-		-- Returns one separately persisted special-content formation after applying schema migration in memory.
-		local data = self:GetData()
+		-- Returns a normalized detached view; query backfills never alter the authoritative read cache.
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return nil
 		end

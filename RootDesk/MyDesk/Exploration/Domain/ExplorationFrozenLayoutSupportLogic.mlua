@@ -41,6 +41,7 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateFrozenLayoutNodes(table layout, table graph)
+		-- Frozen node identity and graph order must describe the same complete set exactly once.
 		local nodeSet = {}
 		local nodeById = {}
 		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
@@ -59,8 +60,15 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 				return { ok = false, code = "FROZEN_ENCOUNTER_INVALID" }
 			end
 		end
+		local orderedNodes = {}
 		for _, nodeId in ipairs(graph.nodeOrder) do
-			if nodeSet[nodeId] ~= true then return { ok = false, code = "FROZEN_NODE_REF_INVALID" } end
+			if type(nodeId) ~= "string" or nodeSet[nodeId] ~= true or orderedNodes[nodeId] == true then
+				return { ok = false, code = "FROZEN_NODE_REF_INVALID" }
+			end
+			orderedNodes[nodeId] = true
+		end
+		for nodeId, _ in pairs(nodeSet) do
+			if orderedNodes[nodeId] ~= true then return { ok = false, code = "FROZEN_NODE_REF_INVALID" } end
 		end
 		local starts = {}
 		for _, nodeId in ipairs(graph.startOrder) do
@@ -74,27 +82,46 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ValidateFrozenLayoutAdjacency(table graph, table nodeSet)
+	method string FindGraphAdjacencyFailure(table graph, table nodeSet)
+		-- Fresh and persisted graphs share one pure adjacency invariant, independent of catalog metadata.
 		for nodeId, neighbors in pairs(graph.adjacency) do
 			if nodeId ~= "schemaVersion" then
 				if nodeSet[nodeId] ~= true or type(neighbors) ~= "table" then
-					return { ok = false, code = "FROZEN_ADJACENCY_INVALID" }
+					return "ROW_INVALID"
 				end
+				local seenNeighbors = {}
 				for _, neighborId in ipairs(neighbors) do
-					if nodeSet[neighborId] ~= true or neighborId == nodeId then
-						return { ok = false, code = "FROZEN_ADJACENCY_INVALID" }
+					if type(neighborId) ~= "string" or nodeSet[neighborId] ~= true
+						or neighborId == nodeId or seenNeighbors[neighborId] == true then
+						return "EDGE_INVALID"
 					end
+					seenNeighbors[neighborId] = true
 				end
 			end
 		end
-		for _, nodeId in ipairs(graph.nodeOrder) do
-			for _, neighborId in ipairs(graph.adjacency[nodeId] or {}) do
+		for nodeId, _ in pairs(nodeSet) do
+			if type(graph.adjacency[nodeId]) ~= "table" then return "MISSING" end
+		end
+		-- Complete the row-shape preflight before reciprocal checks can traverse another row.
+		for nodeId, _ in pairs(nodeSet) do
+			for _, neighborId in ipairs(graph.adjacency[nodeId]) do
 				local reciprocal = false
 				for _, reverseId in ipairs(graph.adjacency[neighborId] or {}) do
 					if reverseId == nodeId then reciprocal = true break end
 				end
-				if not reciprocal then return { ok = false, code = "FROZEN_ADJACENCY_ASYMMETRIC" } end
+				if not reciprocal then return "ASYMMETRIC" end
 			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateFrozenLayoutAdjacency(table graph, table nodeSet)
+		-- Preserve frozen recovery codes while sharing the graph invariant with new-session validation.
+		local failure = self:FindGraphAdjacencyFailure(graph, nodeSet)
+		if failure ~= "" then
+			return { ok = false, code = failure == "ASYMMETRIC"
+				and "FROZEN_ADJACENCY_ASYMMETRIC" or "FROZEN_ADJACENCY_INVALID" }
 		end
 		return { ok = true, code = "OK" }
 	end
@@ -129,7 +156,7 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 		end
 		local graph = self:BuildGraphFromLayoutSnapshot(layout)
 		if type(graph) ~= "table" or type(graph.nodeOrder) ~= "table"
-			or type(graph.adjacency) ~= "table" or #graph.nodeOrder == 0
+			or type(graph.adjacency) ~= "table" or type(graph.startOrder) ~= "table" or #graph.nodeOrder == 0
 			or #graph.startOrder == 0 or #graph.startOrder ~= (layout.partyCount or #graph.startOrder) then
 			return { ok = false, code = "FROZEN_GRAPH_INVALID" }
 		end
@@ -265,32 +292,10 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateSessionNodeLayoutGraphEdges(table graph, table nodeSet)
-		for nodeId, neighbors in pairs(graph.adjacency) do
-			if nodeId ~= "schemaVersion" then
-				if nodeSet[nodeId] ~= true or type(neighbors) ~= "table" then
-					return { ok = false, code = "NODE_LAYOUT_ADJACENCY_ROW_INVALID" }
-				end
-				local seenNeighbors = {}
-				for _, neighborId in ipairs(neighbors) do
-					if type(neighborId) ~= "string" or nodeSet[neighborId] ~= true
-						or neighborId == nodeId or seenNeighbors[neighborId] == true then
-						return { ok = false, code = "NODE_LAYOUT_ADJACENCY_EDGE_INVALID" }
-					end
-					seenNeighbors[neighborId] = true
-				end
-			end
-		end
-		for _, nodeId in ipairs(graph.nodeOrder) do
-			if type(graph.adjacency[nodeId]) ~= "table" then
-				return { ok = false, code = "NODE_LAYOUT_ADJACENCY_MISSING" }
-			end
-			for _, neighborId in ipairs(graph.adjacency[nodeId]) do
-				local reciprocal = false
-				for _, reverseId in ipairs(graph.adjacency[neighborId] or {}) do
-					if reverseId == nodeId then reciprocal = true break end
-				end
-				if not reciprocal then return { ok = false, code = "NODE_LAYOUT_ADJACENCY_ASYMMETRIC" } end
-			end
+		-- Edge metadata remains session-specific; adjacency uses the shared pure graph invariant.
+		local failure = self:FindGraphAdjacencyFailure(graph, nodeSet)
+		if failure ~= "" then
+			return { ok = false, code = "NODE_LAYOUT_ADJACENCY_" .. failure }
 		end
 		for _, edge in ipairs(graph.edgeOrder or {}) do
 			if type(edge) ~= "table" or nodeSet[edge.fromNodeId] ~= true

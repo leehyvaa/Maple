@@ -128,6 +128,10 @@ class ContentPatchResume(unittest.TestCase):
         self.h.load_class("SettlementLogic", only={"ApplyCurrentStage"})
         self.h.load_class("SettlementRewardSupportLogic", only={
             "SupportApplyCurrentStage", "SupportUpdateHistory", "BuildHistorySummary"})
+        with (Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            self.h.lua.globals().historyMaxEntries = int(next(
+                row for row in csv.DictReader(stream) if row["enabled"] == "true")["historyMaxEntries"])
         outcome = self.h.lua.eval("""function()
             local session={schemaVersion=1, jobId="auto:v1", finished=true, steps=1, acknowledgedBattles=0,
                 summary={schemaVersion=1, playerMoveCount=0, rivalMoveCount=0, nodeResolutionCount=0,
@@ -151,10 +155,18 @@ class ContentPatchResume(unittest.TestCase):
             _MasterDataValueLogic.CopyJsonSafe=function(_, value) return value end
             local settlement={state="UPDATE_HISTORY", settlementId=handed.settlementId, settlementAtUtcMs=1,
                 reportFacts={}, cargo={gold=0}}
-            local applied=_SettlementLogic:ApplyCurrentStage(handed, settlement, {
+            local domains={
                 resources={CreateWorkingCopy=function() return {} end},
                 inventory={}, characters={},
-                history={CreateWorkingCopy=function() return historyData end, ReplaceData=function() end}})
+                history={CreateWorkingCopy=function() return historyData end, ReplaceData=function() end}}
+            local before=_HttpService:JSONEncode(historyData)
+            local rejected=_SettlementLogic:ApplyCurrentStage(handed, settlement, domains)
+            assert(not rejected.ok and rejected.code=='CHARACTER_LIFECYCLE_RULE_MISSING')
+            assert(settlement.state=='UPDATE_HISTORY' and before==_HttpService:JSONEncode(historyData))
+            -- Version retention is the success path; a required catalog outage must not masquerade as it.
+            _CharacterLifecycleCatalogLogic.GetLifecycleRule=function()return {historyMaxEntries=historyMaxEntries}end
+            local applied=_SettlementLogic:ApplyCurrentStage(handed, settlement, domains)
+            assert(applied.ok,applied.code)
             local recorded=historyData.entries[handed.settlementId]
             return {applied.ok, cold.run.contentVersion, handed.contentVersion, handed.balanceVersion,
                 handed.simRuleVersion, handed.runRulesVersion, handed.contentBundleId,
@@ -198,6 +210,55 @@ class ContentPatchResume(unittest.TestCase):
                 picked.data.eventId, liveMonsters[1]}
         end""")()
         self.assertEqual(list(outcome.values()), ["evt_v1", "mon_v1", "N1", "evt_v1", "mon_v1", "evt_v2", "mon_v2"])
+
+    def test_event_pool_fallback_preserves_eligibility_weights_and_roll_boundaries(self):
+        self.h.load_class("DungeonEventLogic", only={"SelectEvent", "IsEventCandidateEligible"})
+        self.h.lua.execute('''
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                local values={MANUAL_BP_FULL=10000,MANUAL_EVENT_POOL_TURN_SALT=1,
+                    MANUAL_EVENT_PICK_TURN_SALT=1,ROLL_PERCENT_TO_BP=100}
+                assert(values[key],key);return values[key] end}
+            local events=_DungeonEventLogic
+            events.GetGoodEventWeightRateBp=function()return 15000 end
+            _DungeonExplorationRulesLogic={HashDeterministic=function(_,seed,salt)
+                return string.sub(salt,1,11)=='EVENT_POOL:' and poolRoll or pickRoll end}
+            _ManualExplorationEnvironmentDomainLogic={IsEarthquakeActive=function()return false end,
+                SupportCollectEarthquakeEdgeCandidates=function()return {} end}
+            local good={id='good',choices={{nature='GOOD'}}}
+            local bad={id='bad',choices={{nature='BAD'}}}
+            local blocked={
+                {weight=100,data={id='seal',hiddenBossTriggerId='used',choices={{nature='GOOD'}}}},
+                {weight=100,data={id='empower',containsEmpowerBossOp=true,choices={{nature='GOOD'}}}},
+                {weight=100,data={id='quake',containsEarthquakeOp=true,choices={{nature='GOOD'}}}}}
+            local choices={{data=good,weight=2},{data=bad,weight=4}}
+            local pools={THEME=choices,COMMON=choices}
+            _DungeonContentRepositoryLogic={GetEventPoolWeights=function()return {themeWeight=50}end,
+                GetEventPool=function(_,dungeonId,kind)assert(dungeonId=='DUN_LOW_FOREST');return pools[kind]end}
+            local party={snapshots={},nodeId='N1'}
+            local run={dungeonId='DUN_LOW_FOREST',seed=5,turn=9,
+                environment={bossDefeated=true,hiddenBoss={triggerIds={used=true}}},
+                eventHistory={schemaVersion=2,consumed={schemaVersion=1,legacy=true},rows={{eventId='old'}}}}
+            for _,initial in ipairs({'THEME','COMMON'}) do
+                poolRoll=initial=='THEME' and 4999 or 5000
+                for _,fallback in ipairs({false,true}) do
+                    pools.THEME=choices;pools.COMMON=choices
+                    if fallback then pools[initial]=blocked end
+                    local expected=fallback and (initial=='THEME' and 'COMMON' or 'THEME') or initial
+                    for _,roll in ipairs({0,2,3,6}) do
+                        pickRoll=roll
+                        local picked=events:SelectEvent(run,party,'N1')
+                        assert(picked.poolKind==expected and picked.totalWeight==7 and picked.eventRoll==roll)
+                        assert(picked.poolRoll==poolRoll and picked.goodEventWeightRateBp==15000)
+                        assert(picked.data.id==(roll<3 and 'good' or 'bad'))
+                        assert(picked.selectedWeight==(roll<3 and 3 or 4))
+                        assert(choices[1].weight==2 and choices[2].weight==4)
+                        assert(run.eventHistory.consumed.legacy and #run.eventHistory.rows==1)
+                    end
+                end
+            end
+            pools.THEME=blocked;pools.COMMON=blocked
+            assert(events:SelectEvent(run,party,'N1')==nil)
+        ''')
 
     def test_missing_dungeon_start_keeps_payload_checkpoint_energy_and_reward(self):
         self.h.load_class("PlayerRunStateSupportLogic", only={"SupportStartRun"})
@@ -289,7 +350,7 @@ class ContentPatchResume(unittest.TestCase):
                 return {ok=true, changed=false} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function()
                 return {ok=true, changed=false} end}
-            _ManualRewardSummaryDomainLogic={EnsureRunRecoveredResources=function()
+            _ManualRewardSummaryDomainLogic={EnsureRunRecoveredResourcesForRun=function()
                 return {ok=true, changed=false} end}
             local function migrate(saved)
                 local cold=setmetatable({PayloadJson=_HttpService:JSONEncode(saved),CachedJson="",CachedData=nil},

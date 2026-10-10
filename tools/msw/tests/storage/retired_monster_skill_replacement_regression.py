@@ -119,9 +119,21 @@ class Replacements(unittest.TestCase):
                     local selected=_MonsterSkillCatalogLogic:Get(ch.pendingLevelUps.offersById.offer.result.generalSkillId)
                     assert(selected.grade==entry.grade and selected.skillType~="ULTIMATE")
                     assert(not _DungeonContentRepositoryLogic:IsTierBossMonster(selected.monsterId))
-                    local inherited=ch.pendingLevelUps.offersById.offer.result.inheritedSkillId
-                    assert(inherited==(entry.acquisitionEnabled and entry.targetId or entry.sourceId))
+                    -- 1a187fe5: a mixed general+inherited offer is split; the teacher right moves to a
+                    -- separate rollback-readable child offer and the parent keeps only the general choice.
+                    local expectedInherited=entry.acquisitionEnabled and entry.targetId or entry.sourceId
+                    local parent=ch.pendingLevelUps.offersById.offer
+                    local child=ch.pendingLevelUps.offersById['offer:inherited']
+                    assert(child and child.state=="SKILL_CHOICE" and child.parentOfferId=="offer"
+                        and child.skillAcquisitionSource=="INHERITED")
+                    assert(child.result.inheritedSkillId==expectedInherited)
+                    assert(child.result.generalSkillId=="" and child.result.generalSkillCandidates==nil)
+                    assert(parent.result.inheritedSkillId=="" and parent.inheritedOfferId=="offer:inherited")
+                    assert(parent.skillChoiceSplitVersion==1
+                        and parent.skillChoiceSplitOriginalResult.inheritedSkillId==expectedInherited)
+                    assert(ch.pendingLevelUps.count==1)
                     assert(not _SkillSelectionPolicyLogic:MigratePendingLevelUpSkills(ch))
+                    assert(ch.pendingLevelUps.count==1)
                 end
             end
         ''')

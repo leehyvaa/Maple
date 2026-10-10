@@ -41,33 +41,13 @@ script SharedBossClockSupportLogic extends Logic
 	end
 
 	method table CaptureBoundaryState(table run)
-		-- Captures table entries and identities so failed RAM work can restore aliases and cyclic graphs.
-		local records = {}
-		local seen = {}
-		local queue = { run }
-		local cursor = 1
-		while cursor <= #queue do
-			local current = queue[cursor]
-			cursor += 1
-			if seen[current] ~= true then
-				seen[current] = true
-				local entries = {}
-				for key, value in pairs(current) do
-					table.insert(entries, { key = key, value = value })
-					if type(value) == "table" and seen[value] ~= true then table.insert(queue, value) end
-				end
-				table.insert(records, { target = current, entries = entries })
-			end
-		end
-		return records
+		-- Clock boundaries and defeat commits share the same alias-preserving RAM rollback contract.
+		return _MasterDataValueLogic:CaptureTableState(run)
 	end
 
 	method void RestoreBoundaryState(table records)
-		-- Restores the original referenced tables instead of swapping the run underneath its callers.
-		for _, record in ipairs(records) do
-			for key, _ in pairs(record.target) do record.target[key] = nil end
-			for _, entry in ipairs(record.entries) do record.target[entry.key] = entry.value end
-		end
+		-- Restore original references without replacing aggregates held by pending callers.
+		_MasterDataValueLogic:RestoreTableState(records)
 	end
 
 	method table ResolveExternalRoutes(table run)
@@ -233,6 +213,14 @@ script SharedBossClockSupportLogic extends Logic
 					steps = guard - 1, advancedCombatTicks = guard - 1 }
 			end
 			clock.advanceSequence = (clock.advanceSequence or 0) + 1
+			local pending = _SharedBossEncounterDomainLogic.GetPendingTransitionFailure ~= nil
+				and _SharedBossEncounterDomainLogic:GetPendingTransitionFailure(run) or nil
+			if pending ~= nil then
+				-- Already accepted combat/time remains intact, but one failed commit gets only one try per call.
+				return { ok = false, code = pending.code, dungeonTicks = (run.elapsedTicks or 0) - beforeTicks,
+					elapsedTicks = run.elapsedTicks or 0, subTickMs = clock.subTickMs or 0,
+					steps = guard, advancedCombatTicks = guard }
+			end
 			if not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
 				clock.combatDebtMs = 0
 				break

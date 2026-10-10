@@ -250,6 +250,13 @@ script UIScreenStateLogic extends Logic
 		end
 		self.CurrentScreen = screen
 		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", screen == "NODE")
+		if screen == "NODE" then
+			-- The group root is only the safe area on mobile; the backdrop art must also fill notch bands.
+			local backdrop = self:Find("/ui/ExpeditionPresentationUI/Backdrop")
+			if isvalid(backdrop) then _UIViewportLayoutLogic:CoverScreen(backdrop, 64) end
+			-- The battle board is a fixed 1920x1080 stage; screens narrower than 16:9 shrink it as one block.
+			_UIViewportLayoutLogic:FitStage(self:Find("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot"))
+		end
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", false)

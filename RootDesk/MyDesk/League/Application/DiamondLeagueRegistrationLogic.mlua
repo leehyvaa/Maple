@@ -9,11 +9,8 @@ script DiamondLeagueRegistrationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasUsableMarker(table domains, table marker)
 		-- Requires three distinct, still-owned active members before exposing a Diamond roster.
-		if marker == nil or #(marker.memberIds or {}) ~= _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") then return false end
-		local seen = {}
+		if not _LeagueRivalRosterLogic:HasDiamondMemberIds(marker) then return false end
 		for _, id in ipairs(marker.memberIds) do
-			if type(id) ~= "string" or id == "" or seen[id] then return false end
-			seen[id] = true
 			local character = domains.characters:FindCharacter(id)
 			if character == nil or character.retired == true then return false end
 		end

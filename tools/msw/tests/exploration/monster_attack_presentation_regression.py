@@ -11,6 +11,9 @@ from mlua_test_harness import create_harness
 class MonsterAttackPresentation(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        self.h.lua.execute('_CombatVisualPresetCatalogLogic.Presets={}; _CombatVisualPresetCatalogLogic.Scene={}')
         self.h.load_class('PlacementCombatEffectsPresenterLogic')
         self.h.lua.execute('''
             local vector={}
@@ -131,6 +134,9 @@ class MonsterImageBaseline(unittest.TestCase):
     """Real presenter methods; resource/event/render geometry are explicit host ports."""
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        self.h.lua.execute('_CombatVisualPresetCatalogLogic.Presets={}; _CombatVisualPresetCatalogLogic.Scene={}')
         self.h.load_class('PlacementCombatEffectsPresenterLogic', only={
             'MonsterState', 'PrepareMonsterImage', 'FitMonsterImageFrame', 'ReleaseMotion'})
         self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition'})

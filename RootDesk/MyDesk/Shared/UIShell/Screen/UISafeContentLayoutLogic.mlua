@@ -91,6 +91,8 @@ script UISafeContentLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResizeTree(Entity entity, number factor, table grids, boolean gridItem)
 		-- Resize layout rectangles and offsets, never glyph or character transforms.
+		local ownsLayout = (self.Ports or {}).ownsEntityLayout
+		if ownsLayout ~= nil and ownsLayout(entity) then return end
 		if _SlicedButtonPresentationLogic:IsTransitionRetained(entity) then return end
 		local t = entity.UITransformComponent
 		if t == nil then return end

@@ -339,6 +339,7 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.install_outer_retry_ports(raw)
         self.sequence("update_codes", [1000005, 0, 0])
         self.h.load_class("PlayerGeneralMailComponent")
+        self.h.load_class("NotificationBadgeProjectionLogic", {"PushMail"})
         self.h.load_class("GeneralMailLogic", {
             "GetOperationsPolicy", "PersistenceBudgetBytes", "PayloadBytes", "RemoveTerminalMail", "CompactData",
             "CompactAcknowledgedDeliveryReceipts", "LogCompaction", "DeliverTemplate",

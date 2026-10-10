@@ -219,7 +219,7 @@ class MutationEntryContracts(unittest.TestCase):
                     appliedOps={schemaVersion=1}, energySpendAmounts={schemaVersion=1}, dataVersion=1}
             end
             local ledger = freshLedger()
-            local jobs = {jobs={}, appliedOps={schemaVersion=1, entries={schemaVersion=1}},
+            local jobs = {schemaVersion=1, dataVersion=1, jobs={}, appliedOps={schemaVersion=1, entries={schemaVersion=1}},
                 appliedOpOrder={'__ORDER_SENTINEL__'}}
             pending.CreateWorkingCopy = function() return jobs end
             pending.RestorePayload = function(_, raw) jobs = _HttpService:JSONDecode(raw) end
@@ -259,7 +259,7 @@ class MutationEntryContracts(unittest.TestCase):
             assert(not fresh.ok and fresh.code == 'ENERGY_EMPTY')
             -- A failed UOW restores both domain snapshots; the same request can spend once on retry.
             ledger = freshLedger()
-            jobs = {jobs={}, appliedOps={schemaVersion=1, entries={schemaVersion=1}},
+            jobs = {schemaVersion=1, dataVersion=1, jobs={}, appliedOps={schemaVersion=1, entries={schemaVersion=1}},
                 appliedOpOrder={'__ORDER_SENTINEL__'}}
             local retried = start('A')
             assert(retried.ok and retried.mutated and persisted == 2)
@@ -357,7 +357,7 @@ class MutationEntryContracts(unittest.TestCase):
             -- Other resource migration branches are independent; isolate the actual mutation migration block.
             migration.SupportMigrateResourceSchemaVersions=function()return {changed=false}end
             migration.SupportMigrateResourceEnergyWallet=function()return {ok=true,changed=false}end
-            migration.SupportRepairMisfiledWalletKeys=function()return {changed=false}end
+            migration.SupportRepairMisfiledWalletKeys=function()return {ok=true,changed=false}end
             _EntitlementStateDomainLogic={EnsureData=function()return {ok=true,changed=false}end}
             _ResourceEconomyCatalogLogic={EnsureLoaded=function()return true end,GetNumber=function()return 100 end}
             _PlayerResourceSupportLogic.SupportNormalizeAppliedLedger=function()return {changed=false}end

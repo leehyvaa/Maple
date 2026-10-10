@@ -60,6 +60,8 @@ script GameRequestBridgeFacilityLogic extends Logic
 			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimLifecycleJob", callerUserId, clientActionId, function()
 				return _FacilityJobApplicationLogic:ClaimLifecycleJob(s.Entity, jobId, clientActionId)
 			end)
+			-- A retirement claim can mail the exclusive gear sale total (2026-10-10); the badge push is idempotent.
+			_NotificationBadgeProjectionLogic:PushMail(s.Entity)
 		end)
 	end
 

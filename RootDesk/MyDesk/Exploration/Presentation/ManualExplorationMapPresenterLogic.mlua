@@ -27,6 +27,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 	property boolean TerrainRepeatEnabled = false
 	property Vector2 TerrainFocus = Vector2(0, 0)
 	property number TerrainTileSize = 0
+	property table NodeVisuals = nil
+	property table EdgeVisuals = nil
 
 	@ExecSpace("ClientOnly")
 	method void ApplySpriteStyleColor(SpriteGUIRendererComponent sprite, string styleId)
@@ -100,6 +102,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self.NodePoolList = {}
 		self.EdgePoolList = {}
 		self.RivalPoolList = {}
+		self.NodeVisuals = nil
+		self.EdgeVisuals = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -214,6 +218,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyTheme(table theme, Entity backdropIn, Entity badgeIn, TextGUIRendererComponent badgeTextIn, Entity activitySceneIn, Entity eventSceneIn)
+		-- A theme pass invalidates only local render snapshots, never the server projection.
+		self.NodeVisuals = nil
+		self.EdgeVisuals = nil
 		local backdrop = backdropIn
 		local badge = badgeIn
 		local badgeText = badgeTextIn
@@ -456,7 +463,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearMapGraph()
-		_ExplorationJournalPresenterLogic:ResetSession()
+		-- Callers reset the journal presenter first; it reads this presenter's node pool, never the reverse.
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		-- Blanks the whole runtime map pool so a screen without server data shows loading, never the
 		-- previous run's graph. Empty beats stale for node, edge, and rival layers alike.
@@ -466,17 +473,65 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean SameMapVisual(table previous, table current)
+		-- Compare detached scalar fields in both directions so removed fields also invalidate the cache.
+		if previous == nil then return false end
+		for key, value in pairs(current) do
+			if previous[key] ~= value then return false end
+		end
+		for key, value in pairs(previous) do
+			if current[key] ~= value then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table NodeVisual(Entity node, table dto, string locale)
+		-- Snapshot every field consumed below; vectors are detached because callers can mutate DTOs in place.
+		return { entity = node, locale = locale, nodeId = dto.nodeId, active = dto.active,
+			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited,
+			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
+			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
+			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
+			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
+			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderNodes(table nodeDTOs)
-		-- Clear the full runtime pool first so previously revealed nodes cannot survive a fog-of-war refresh.
-		self:DisableAllPooledNodes()
+		-- Reconcile disclosed keys first; unchanged nodes stay enabled instead of rebuilding their UI tree.
+		local disclosed = {}
+		for _, dto in ipairs(nodeDTOs or {}) do disclosed[tostring(dto.key or "")] = true end
+		self.NodeVisuals = self.NodeVisuals or {}
+		for key, node in pairs(self.NodeByKey or {}) do
+			if not disclosed[key] then
+				if isvalid(node) and node.Enable then node.Enable = false end
+				self.NodeVisuals[key] = nil
+			end
+		end
+		local locale = ""
+		if #(nodeDTOs or {}) > 0 then
+			locale = _PresentationCopyCatalogLogic:CurrentLocaleId()
+			local skin = _DungeonUISkinLogic:ActiveTheme() .. "|" .. _DungeonUISkinLogic:Ruid("NODE_REACHABLE")
+			if self._T.nodeVisualSkin ~= skin then self.NodeVisuals = {} end
+			self._T.nodeVisualSkin = skin
+		end
+		local written, reused = 0, 0
 		for _, dto in ipairs(nodeDTOs or {}) do
-			local node = self:AcquireNode(tostring(dto.key or ""))
+			local key = tostring(dto.key or "")
+			local node = self:AcquireNode(key)
 			if isvalid(node) then
-				node.Enable = false
+				-- Request-phase locks are owned separately and must reconcile even on a visual cache hit.
+				local canMove = dto.active and dto.canMove
+				if node.ButtonComponent.Enable ~= canMove then node.ButtonComponent.Enable = canMove end
+				local visualState = self:NodeVisual(node, dto, locale)
+				if node.Enable == dto.active and self:SameMapVisual(self.NodeVisuals[key], visualState) then
+					reused += 1
+					continue
+				end
 				if dto.active then
 					node.UITransformComponent.anchoredPosition = dto.position
 				end
-				node.ButtonComponent.Enable = dto.active and dto.canMove
 				local visual = node:GetChildByName("Visual")
 				local visited = node:GetChildByName("Visited")
 				local ready = node:GetChildByName("Ready")
@@ -523,8 +578,11 @@ script ManualExplorationMapPresenterLogic extends Logic
 				end
 				self:ApplyBossNodeMarker(node, dto)
 				node.Enable = dto.active
+				self.NodeVisuals[key] = visualState
+				written += 1
 			end
 		end
+		self._T.nodeVisualWrites, self._T.nodeVisualReuses = written, reused
 	end
 
 	@ExecSpace("ClientOnly")
@@ -602,18 +660,39 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderEdges(table edgeDTOs)
-		-- Hidden topology must be disabled even when it is absent from the current server projection.
-		self:DisableAllPooledEdges()
+		-- Hide omitted topology; keep unchanged edges enabled and update only changed geometry/palette.
+		local disclosed = {}
+		for _, dto in ipairs(edgeDTOs or {}) do disclosed[tostring(dto.key or "")] = true end
+		self.EdgeVisuals = self.EdgeVisuals or {}
+		for key, segment in pairs(self.EdgeByKey or {}) do
+			if not disclosed[key] then
+				if isvalid(segment) and segment.Enable then segment.Enable = false end
+				self.EdgeVisuals[key] = nil
+			end
+		end
+		local written, reused = 0, 0
 		for _, dto in ipairs(edgeDTOs or {}) do
-			local segment = self:AcquireEdge(tostring(dto.key or ""))
+			local key = tostring(dto.key or "")
+			local segment = self:AcquireEdge(key)
 			if isvalid(segment) then
+				local visualState = { entity = segment, active = dto.active,
+					x = dto.position.x, y = dto.position.y, rx = dto.rotation.x, ry = dto.rotation.y, rz = dto.rotation.z,
+					width = dto.size.x, height = dto.size.y,
+					r = dto.color.r, g = dto.color.g, b = dto.color.b, a = dto.color.a }
+				if segment.Enable == dto.active and self:SameMapVisual(self.EdgeVisuals[key], visualState) then
+					reused += 1
+					continue
+				end
 				segment.Enable = dto.active
 				segment.SpriteGUIRendererComponent.Color = dto.color
 				segment.UITransformComponent.anchoredPosition = dto.position
 				segment.UITransformComponent.UIRotation = dto.rotation
 				segment.UITransformComponent.RectSize = dto.size
+				self.EdgeVisuals[key] = visualState
+				written += 1
 			end
 		end
+		self._T.edgeVisualWrites, self._T.edgeVisualReuses = written, reused
 	end
 
 	@ExecSpace("ClientOnly")
@@ -647,10 +726,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 				end
 			end
 		end
+		-- Rival counts no longer show on the map (2026-10-09: "경쟁 소대 · 다른 유저 0 + 생성 0" read like a debug
+		-- line); the corner only names an active weekly mutation. The counts still return for the render log.
 		if isvalid(summaryText) then
-			summaryText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.053") .. tostring(counts.userCount)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.054") .. tostring(counts.generatedCount)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.055") .. tostring(rivalDTOs.mutationName)
+			local mutation = rivalDTOs.hasMutation == true
+			summaryText.Entity.Enable = mutation
+			summaryText.Text = mutation and (string.gsub(_PresentationCopyCatalogLogic:Text("ui.manual.055"), "^%s+", "")
+				.. tostring(rivalDTOs.mutationName)) or ""
 		end
 		return counts
 	end

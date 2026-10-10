@@ -187,7 +187,29 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method void LogBootstrapException(string context, string errorType, string detail)
+		-- Keep published logs payload-free; expose bounded error text only in Maker debugging.
+		log_error(context .. " errorType=" .. errorType
+			.. " stage=" .. tostring(self._T.bootstrapMigrationStage or "LOAD"))
+		if errorType == "string" and not Environment:IsPublishedPlay() and Environment:IsMakerPlay() then
+			local cleaned, _ = string.gsub(detail, "[%c]", " ")
+			log_error(context .. "_DETAIL error=" .. string.sub(cleaned, 1, 512))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
+		-- Unexpected stage failures terminate loading without reopening requests or saving partial account state.
+		if self.IsLoading or self.LoadComplete or self.UnsafeSession then return end
+		local ok, failure = pcall(function() self:LoadBootstrapAttempt() end)
+		if not ok and isvalid(self) then
+			self:LogBootstrapException("DE-PERSIST LOAD_STAGE_EXCEPTION", type(failure), type(failure) == "string" and failure or "")
+			self:FailLoad("BOOTSTRAP_EXCEPTION")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LoadBootstrapAttempt()
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
 		if self.UnsafeSession or _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
 		if self.IsLoading or self.LoadComplete then
@@ -195,6 +217,7 @@ script PlayerDBManagerComponent extends Component
 		end
 		pcall(function() self._T.loginStorageObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_TOTAL", "Activity", nil, 0, "", 1) end)
 		self.LoadAttempt += 1
+		self._T.bootstrapMigrationStage = "LOAD"
 		self.RequestReady = false
 		self.IsLoading = true
 		self.LoadComplete = false
@@ -254,7 +277,7 @@ script PlayerDBManagerComponent extends Component
 		local prepared, staged = pcall(function() return self:RunBootstrapMigrationStages(storageContext, payloads, keys) end)
 		if not prepared then
 			self:FailLoad("BOOTSTRAP_EXCEPTION")
-			log_error("DE-PERSIST BOOTSTRAP_EXCEPTION errorType=" .. type(staged))
+			self:LogBootstrapException("DE-PERSIST BOOTSTRAP_EXCEPTION", type(staged), type(staged) == "string" and staged or "")
 			return
 		end
 		if not staged.ok then
@@ -276,6 +299,7 @@ script PlayerDBManagerComponent extends Component
 	method table RunBootstrapMigrationStages(table storageContext, table payloads, table keys)
 		-- Runs every decode/migrate/rewrite stage against the staged write batch, then commits once.
 		local batch = storageContext.batch
+		self._T.bootstrapMigrationStage = "DECODE"
 		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(payloads, keys)
 		if not decoded.ok then
 			return { ok = false, code = "PAYLOAD_DECODE_" .. tostring(decoded.key)
@@ -287,6 +311,7 @@ script PlayerDBManagerComponent extends Component
 		local coreKey = _PersistenceDomainRegistryLogic.PlayerCoreKey
 		local coreData = _HttpService:JSONDecode(decodedPayloads[coreKey])
 		local oldResources = _HttpService:JSONDecode(decodedPayloads[_PersistenceDomainRegistryLogic.ResourcesKey])
+		self._T.bootstrapMigrationStage = "PAID_LEDGER"
 		local coreMigration = _PaidCrystalLedgerLogic:MigrateCore(coreData, oldResources, _UtcSchedulePolicyLogic:NowUtcMs())
 		if not coreMigration.ok then return { ok = false, code = coreMigration.code } end
 		if coreMigration.changed then
@@ -295,14 +320,17 @@ script PlayerDBManagerComponent extends Component
 			log("DE-PERSIST PAID_LEDGER_MIGRATED coverage=" .. coreData.paidCrystalLedger.coverage
 				.. " receipts=" .. tostring(coreData.paidCrystalLedger.receiptCount))
 		end
+		self._T.bootstrapMigrationStage = "DOMAIN_MIGRATION"
 		local schemaMigration = self:MigrateDomainPayloads(decodedPayloads, batch)
 		if not schemaMigration.ok then
 			return { ok = false, code = schemaMigration.code }
 		end
+		self._T.bootstrapMigrationStage = "CODEC_REWRITE"
 		local codecRewrite = self:RewriteStorageCodecs(decodedPayloads, batch, decoded.rewriteKeys)
 		if not codecRewrite.ok then
 			return { ok = false, code = codecRewrite.code }
 		end
+		self._T.bootstrapMigrationStage = "PUBLIC_OWNER"
 		local publicOwner = self:EnsurePublicOwnerIdPayload(decodedPayloads, batch)
 		if not publicOwner.ok then
 			return { ok = false, code = publicOwner.code }
@@ -310,12 +338,14 @@ script PlayerDBManagerComponent extends Component
 		local layoutKeys = _PersistenceAccountLayoutLogic:MigrationKeys(storageContext.layout)
 		self:StageBootstrapWrites(batch, decodedPayloads, layoutKeys, "accountLayout")
 		-- No storage write is allowed until EVERY resulting domain passed its semantic validator.
+		self._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
 		if not self:HydrateDomains(decodedPayloads) then
 			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
 		end
 		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs bootstrap
 		-- has no inline checkpoint to materialize before the atomic write.
 		batch.ownerWriteAttempted = false
+		self._T.bootstrapMigrationStage = "COLLECT_AND_COMMIT"
 		local completed, committed = pcall(function()
 			local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
 			if not validated.ok then return { ok = false, code = validated.code } end
@@ -687,6 +717,11 @@ script PlayerDBManagerComponent extends Component
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1
 		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
+		if not retryable or exhausted then
+			-- A terminal validation/storage failure must not enter another catalog validation just to exit.
+			self:HandleTerminalLoadFailure(reason)
+			return
+		end
 		local maxAttempts = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryMaxAttempts()
 		local retryDelaySeconds = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryDelaySeconds()
 		if retryable and not exhausted and self.LoadAttempt < maxAttempts and retryDelaySeconds > 0 then

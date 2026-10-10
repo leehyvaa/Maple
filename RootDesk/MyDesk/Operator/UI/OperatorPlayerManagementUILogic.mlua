@@ -59,26 +59,8 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestDirectory(string mode, string text, string cursor, table filters, string sortField, string sortDirection, integer visit)
-		-- Search mode is explicit. The workspace does not require a code: prefix.
-		local ctx = self.Context
-		if ctx == nil or not ctx.CanInspect() then return end
-		local bridge = self:Bridge()
-		if bridge == nil then return end
-		self.SortField = sortField or self.SortField
-		self.SortDirection = sortDirection or self.SortDirection
-		self.Filters = filters or {}
-		local field, compareOp, value = "", "contains", text or ""
-		if mode == "exact" and value ~= "" then field, compareOp = "profileCode", "equals" end
-		if mode ~= "exact" and value ~= "" then field = "expeditionName" end
-		self.ListRequestId = self:SafeId("player-list")
-		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		self._T.listVisit = visit or 0
-		local payload = { searchField = field, searchValue = value, pageSize = self:GetPolicy().OPS_PAGE_SIZE, cursor = cursor or "",
-			sortField = self.SortField, sortDirection = self.SortDirection }
-		payload["searchOperator"] = compareOp
-		if #self.Filters > 0 then payload.filters = self.Filters end
-		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(payload), self.ListRequestId)
-		log("DE-OPS PLAYER_LIST_REQUEST mode=" .. tostring(mode) .. " cursor=" .. tostring((cursor or "") ~= ""))
+		-- Compatibility entry: callers without an explicit mode reuse the projection.
+		self:RequestDirectoryForView(mode, text, cursor, filters, sortField, sortDirection, visit, "REUSE", nil)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -137,6 +119,8 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.DetailRequestId = ""
 		self.AuditRequestId = ""
 		self._T.readTimeouts = {}
+		self._T.listOwner = nil self._T.detailOwner = nil
+		self._T.listAbandoned = false self._T.detailAbandoned = false
 		self:ClearPresence()
 	end
 
@@ -150,7 +134,9 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Discard display correlations when the client Logic lifetime ends.
-		self:ClearPresence()
+		self:ClearRequests()
+		self:ClearDetailCache()
+		self.LastRows = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -208,18 +194,21 @@ script OperatorPlayerManagementUILogic extends Logic
 		if ctx == nil then return end
 		self:PollPresence(delta)
 		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
-		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId }
+		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId, preview = self.PreviewRequestId }
 		for key, id in pairs(reads) do
 			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, id, delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
 				if key == "list" then
 					self.ListRequestId = ""
-					ctx.ApplyList(nil, false, "READ_TIMEOUT", self._T.listVisit or 0)
+					if self:ReadOwnerCurrent("list") then ctx.ApplyList(nil, false, "READ_TIMEOUT", self._T.listVisit or 0) end
 				elseif key == "detail" then
 					self.DetailRequestId = ""
-					ctx.ApplyDetail(nil, false, "READ_TIMEOUT")
-				else
+					if self:ReadOwnerCurrent("detail") then ctx.ApplyDetail(nil, false, "READ_TIMEOUT") end
+				elseif key == "audit" then
 					self.AuditRequestId = ""
 					ctx.ApplyAudit(nil, false, "READ_TIMEOUT")
+				else
+					self:ClearApproval()
+					ctx.ApplyPreview(nil, false, "READ_TIMEOUT")
 				end
 				ctx.SetStatus(ctx.Copy("account_timeout"))
 				log_warning("DE-OPS PLAYER_READ_TIMEOUT kind=" .. key)
@@ -229,9 +218,10 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Invalidate visit-owned reads and preview approval while retaining submitted mutation ids for late-result correlation.
-		self:ClearRequests()
-		self:ClearDetailCache()
+		-- Modal navigation abandons presentation but retains pending transport ids until reply/timeout.
+		self:InvalidateReadOwner()
+		self.SnapshotId = "" self.SnapshotProfileCode = ""
+		self._T.detailRetryUsed = false
 		self:ClearApproval()
 		self.SelectedProfile = ""
 		self.NextCursor = ""
@@ -243,16 +233,15 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestDetailWithContext(string profileCode, string section, string cursor, integer visit, string pageId)
-		-- Records the owning visit/page before issuing the detail read.
-		self._T.detailVisit = visit or 0
-		self._T.detailPage = pageId or ""
-		self:RequestDetail(profileCode, section, cursor)
+		-- Legacy callers default to REUSE without changing shared RPC signatures.
+		self:RequestDetailForView(profileCode, section, cursor, visit, pageId, "REUSE", nil)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean MatchesDetailRequest(integer visitId, string pageId)
 		-- True when the stored detail visit/page matches the caller's.
 		return (self._T.detailVisit or 0) == (visitId or 0) and (self._T.detailPage or "") == (pageId or "")
+			and self:ReadOwnerCurrent("detail")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -267,6 +256,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	method void RequestDetail(string profileCode, string section, string cursor)
 		-- A user selection gets one automatic expiry recovery. The recovery itself cannot reset that budget.
 		self._T.detailRetryUsed = false
+		self._T.detailRefreshMode = "REUSE"
 		self:SendDetail(profileCode, section, cursor, false)
 	end
 
@@ -279,16 +269,19 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.ActiveSection = section or "summary"
 		local snapshotId = ""
 		local pageCursor = ""
-		if recovering ~= true and self.SnapshotId ~= "" and self.SnapshotProfileCode == profileCode then
+		local refreshMode = recovering == true and "REUSE" or (self._T.detailRefreshMode or "REUSE")
+		if recovering ~= true and refreshMode ~= "FORCE" and self.SnapshotId ~= "" and self.SnapshotProfileCode == profileCode then
 			snapshotId = self.SnapshotId
-			pageCursor = cursor or ""
+			pageCursor = refreshMode == "REUSE" and (cursor or "") or ""
 		end
 		self.DetailRequestId = "player-detail:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		self._T.detailTarget = profileCode
 		self._T.detailSection = self.ActiveSection
+		self._T.detailAbandoned = false
+		if self._T.detailOwner ~= nil then self._T.detailOwner.cursor = pageCursor end
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorPlayerDetail(bridge, self:Encode({ targetProfileCode = profileCode,
-			section = self.ActiveSection, snapshotId = snapshotId, cursor = pageCursor }), self.DetailRequestId)
+			section = self.ActiveSection, snapshotId = snapshotId, cursor = pageCursor, refreshMode = refreshMode }), self.DetailRequestId)
 		log("DE-OPS PLAYER_DETAIL_REQUEST section=" .. self.ActiveSection
 			.. " reuse=" .. tostring(snapshotId ~= "") .. " recover=" .. tostring(recovering == true))
 	end
@@ -335,12 +328,13 @@ script OperatorPlayerManagementUILogic extends Logic
 		local target = ctx ~= nil and ctx.ProfileCode() or ""
 		local actionId = ""
 		if _OperatorAssetActionUILogic ~= nil then
-			actionId = _OperatorAssetActionUILogic:PrepareActionId("RECLAIM", target)
+			actionId = _OperatorAssetActionUILogic:PrepareActionId("RECLAIM", target, previewId)
 		else
 			if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
 			actionId = self._T.commitActionId
 		end
 		self.CommitRequestId = actionId
+		if ctx ~= nil and ctx.MarkAssetOwner ~= nil then ctx.MarkAssetOwner() end
 		self._T.commitActionId = actionId
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		local payload = self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk })
@@ -492,70 +486,76 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnPlayerList(UIPresentationEvent event)
+		-- Release physical read correlation, then reject stale ownership before caching or applying metadata.
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorPlayers" or self.ListRequestId == "" then return end
-		local ctx = self.Context
-		if ctx == nil or not ctx.ScreenEnabled() then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.ListRequestId then return end
 		self.ListRequestId = ""
+		if not self:ReadOwnerCurrent("list") then return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		if not envelope.ok or payload == nil then
-			if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
-				self.NextCursor = ""
+		local ctx = self.Context
+		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
+			self.NextCursor = ""
+			if ctx.OnSnapshotExpired ~= nil then ctx.OnSnapshotExpired() end
+			if self._T.listRetryUsed ~= true and self._T.listRequestPayload ~= nil then
+				self._T.listRetryUsed = true
+				local retry = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(self._T.listRequestPayload)
+				retry.cursor = "" retry.refreshMode = "REUSE"
+				if self._T.listOwner ~= nil then
+					self._T.listOwner = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(self._T.listOwner)
+					self._T.listOwner.cursor = ""
+				end
+				local bridge = self:Bridge()
+				if bridge ~= nil then
+					self._T.listRefreshMode = "REUSE"
+					self.ListRequestId = self:SafeId("player-list") self.RequestStarted = _UtilLogic.ElapsedSeconds
+					_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(retry), self.ListRequestId)
+					return
+				end
 			end
-			ctx.ApplyList(nil, false, tostring(envelope.code), self._T.listVisit or 0)
-			log("DE-OPS PLAYER_LIST_REJECTED code=" .. tostring(envelope.code))
-			return
 		end
-		self.NextCursor = payload.nextCursor or ""
-		local scanning = payload.provisional == true
-		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
-		self.LastRows = scanning and {} or (payload.rows or {})
-		ctx.ApplyList(payload, true, "OK", self._T.listVisit or 0)
-		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#self.LastRows) .. " complete=" .. tostring(payload.globalSortComplete)
-			.. " scanning=" .. tostring(scanning))
+		local complete = payload ~= nil and envelope.ok == true and payload.hasData ~= false and payload.provisional ~= true
+			and (payload.refreshState == nil or payload.refreshState == "FRESH")
+			and (payload.coverage == nil or ((tonumber(payload.coverage.readFailures) or 0) == 0 and payload.coverage.state ~= "SCAN_IN_PROGRESS"))
+		if ctx.ReadComplete ~= nil then complete = ctx.ReadComplete(payload, envelope.ok == true) end
+		if complete then
+			self.NextCursor = payload.nextCursor or "" self.LastRows = payload.rows or {}
+		end
+		ctx.ApplyList(payload, envelope.ok == true, tostring(envelope.code), self._T.listVisit or 0)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnPlayerDetail(UIPresentationEvent event)
+		-- Validate immutable request ownership before updating the selected account snapshot.
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorPlayerDetail" or self.DetailRequestId == "" then return end
-		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.DetailRequestId then return end
 		self.DetailRequestId = ""
+		if not self:ReadOwnerCurrent("detail") then return end
+		local ctx = self.Context
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		local currentSelection = self.SelectedProfile == (self._T.detailTarget or "")
-		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" and currentSelection then
-			self.SnapshotId = ""
-			self.SnapshotProfileCode = ""
-			-- A fresh snapshot starts from its first batch, not the old grid's page history.
-			if ctx ~= nil and ctx.OnSnapshotExpired ~= nil then
-				ctx.OnSnapshotExpired()
-			elseif ctx ~= nil and ctx.ResetGrid ~= nil then
-				ctx.ResetGrid()
-			end
+		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
+			self.SnapshotId = "" self.SnapshotProfileCode = ""
+			if ctx.OnSnapshotExpired ~= nil then ctx.OnSnapshotExpired() end
 			if self._T.detailRetryUsed ~= true then
 				self._T.detailRetryUsed = true
-				log("DE-OPS PLAYER_DETAIL_SNAPSHOT_RETRY profile=" .. tostring(self.SelectedProfile))
 				self:SendDetail(self.SelectedProfile, self.ActiveSection, "", true)
 				return
 			end
-				self:ShowDetailFailure(ctx.Copy("account_failed") .. " "
-					.. ctx.Copy("account_retry_refresh"))
-			log("DE-OPS PLAYER_DETAIL_SNAPSHOT_EXHAUSTED profile=" .. tostring(self.SelectedProfile))
-			return
 		end
-		if not envelope.ok or payload == nil or payload.targetProfileCode ~= self.SelectedProfile then
-			self:ShowDetailFailure(ctx.Copy("account_failed"))
-			return
+		if payload ~= nil and (payload.targetProfileCode ~= self._T.detailTarget
+			or (payload.section ~= nil and payload.section ~= self._T.detailSection)) then
+			ctx.ApplyDetail(nil, false, "INVALID_RESPONSE") return
 		end
-		self.SnapshotId = payload.snapshotId or ""
-		self.SnapshotProfileCode = payload.targetProfileCode or ""
-		self._T.detailRetryUsed = false
-		ctx.ApplyDetail(payload, true, "OK")
-		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section)
-			.. " rows=" .. tostring(payload.returnedCount))
+		local complete = envelope.ok and payload ~= nil and payload.hasData ~= false
+			and payload.refreshState ~= "PARTIAL" and payload.refreshState ~= "LOADING" and payload.refreshState ~= "UNAVAILABLE" and payload.refreshState ~= "STALE"
+		if ctx.ReadComplete ~= nil then complete = ctx.ReadComplete(payload, envelope.ok == true) end
+		if complete then
+			self.SnapshotId = payload.snapshotId or "" self.SnapshotProfileCode = payload.targetProfileCode or ""
+			self._T.detailRetryUsed = false
+		end
+		ctx.ApplyDetail(payload, envelope.ok == true, tostring(envelope.code))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -624,10 +624,76 @@ script OperatorPlayerManagementUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
 			ctx.SetStatus(tostring(envelope.code))
+			ctx.ApplyAudit(nil, false, envelope.ok and "INVALID_RESPONSE" or tostring(envelope.code))
 			return
 		end
 		self.NextAuditCursor = payload.nextCursor or ""
 		ctx.ApplyAudit(payload, true, "OK")
 		log("DE-OPS AUDIT_READY rows=" .. tostring(payload.knownCount))
 	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DataReadPending()
+		-- Physical list/detail reads stay single-inflight even when their old view is abandoned.
+		return self.ListRequestId ~= "" or self.DetailRequestId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsCurrentRead(table owner)
+		-- Coalesce only the same active view; a different desired view waits for transport completion.
+		local current = self.ListRequestId ~= "" and self._T.listOwner or self._T.detailOwner
+		return current ~= nil and owner ~= nil and current.visit == owner.visit and current.pageVersion == owner.pageVersion
+			and current.queryKey == owner.queryKey and current.pageId == owner.pageId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateReadOwner()
+		-- Abandon presentation, retain pending transport ids until reply/timeout so no overlapping data read starts.
+		self._T.listAbandoned = true self._T.detailAbandoned = true
+		self.AuditRequestId = "" self:ClearPresence()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ReadOwnerCurrent(string kind)
+		-- Parent-injected callbacks enforce query/target/page generation without an upward facade dependency.
+		local ctx = self.Context
+		if ctx == nil or not ctx.ScreenEnabled() then return false end
+		if self._T[kind .. "Abandoned"] == true then return false end
+		local owner = self._T[kind .. "Owner"]
+		if owner ~= nil and ctx.AcceptReadOwner ~= nil and not ctx.AcceptReadOwner(owner) then return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestDirectoryForView(string mode, string text, string cursor, table filters, string sortField, string sortDirection, integer visit, string refreshMode, table owner)
+		-- Exact additive refreshMode contract; no persistence or shared bridge signature change.
+		local ctx = self.Context
+		if ctx == nil or not ctx.CanInspect() then return end
+		local bridge = self:Bridge()
+		if bridge == nil then return end
+		self.SortField = sortField or self.SortField self.SortDirection = sortDirection or self.SortDirection self.Filters = filters or {}
+		local field, compareOp, value = "", "contains", text or ""
+		if mode == "exact" and value ~= "" then field, compareOp = "profileCode", "equals" end
+		if mode ~= "exact" and value ~= "" then field = "expeditionName" end
+		self.ListRequestId = self:SafeId("player-list") self.RequestStarted = _UtilLogic.ElapsedSeconds
+		self._T.listVisit = visit or 0 self._T.listOwner = owner ~= nil and _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(owner) or nil self._T.listAbandoned = false
+		self._T.listRefreshMode = refreshMode or "REUSE"
+		local payload = { searchField = field, searchValue = value, pageSize = self:GetPolicy().OPS_PAGE_SIZE, cursor = cursor or "",
+			sortField = self.SortField, sortDirection = self.SortDirection, refreshMode = refreshMode or "REUSE" }
+		payload["searchOperator"] = compareOp
+		if #self.Filters > 0 then payload.filters = self.Filters end
+		self._T.listRequestPayload = _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(payload)
+		self._T.listRetryUsed = false
+		_GameRequestBridgeFeatureLogic:RequestListOperatorPlayers(bridge, self:Encode(self._T.listRequestPayload), self.ListRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestDetailForView(string profileCode, string section, string cursor, integer visit, string pageId, string refreshMode, table owner)
+		-- Bind mode and immutable visit/page/query identity before issuing selected-account detail.
+		self._T.detailVisit = visit or 0 self._T.detailPage = pageId or ""
+		self._T.detailOwner = owner ~= nil and _OperatorWorkspaceViewSupportLogic:CopyDisplayTable(owner) or nil self._T.detailRefreshMode = refreshMode or "REUSE"
+		self._T.detailRetryUsed = false
+		self:SendDetail(profileCode, section, cursor, false)
+	end
+
 end

@@ -57,7 +57,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
         self.h.load_class("SettlementLogic", {
             "BuildRewardCargo", "BuildRecoveredWallet", "BuildProgressionDropItems",
             "ComputeCargoExperience"})
-        self.h.load_class("SettlementRewardPolicyLogic", {"GetExplorationParty"})
+        self.h.load_class("SettlementRewardPolicyLogic", {"BuildRecoveredWallet", "GetExplorationParty"})
         self.h.load_class("ManaStoneSettlementPolicyLogic", {
             "GetExchangeRates", "BuildConversionReceipt", "RemoveConvertedManaStones"})
         self.h.load_class("ResourceEconomyCatalogLogic", {"ResolveSettlementContributionRateBp"})
@@ -143,13 +143,14 @@ class AutoManualRewardParityRegression(unittest.TestCase):
     def test_auto_emergency_is_not_a_clear_but_keeps_its_bag_and_experience(self):
         self.h.load_class("AutoExplorationSimulationLogic", {"BuildFrozenSimulationResult"})
         self.h.load_class("DungeonResultReportLogic", {"Build", "ResolveExitCode"})
+        self.h.load_class("SharedBossCombatPolicyLogic", {"ResolveCommittedPartyWins"})
         self.h.load_class("ManualProgressionCargoSupportLogic", {
             "BuildEmergencyBagSelection", "FilterEmergencyBag"})
+        self.h.load_class("InventoryOperationCatalogLogic", {"IsDungeonOnlyItem"})
         self.lua.execute("""
             _AsyncSnapshotLogic={CopyValue=function(_,value) return copy(value) end}
-            _InventoryOperationCatalogLogic={
-                CanonicalEngravingScrollId=function(_,id) return id end,
-                IsRetiredUnusedMaterial=function() return false end}
+            _InventoryOperationCatalogLogic.CanonicalEngravingScrollId=function(_,id) return id end
+            _InventoryOperationCatalogLogic.IsRetiredUnusedMaterial=function() return false end
             _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
                 assert(key=='EMERGENCY_BAG_TYPE_LIMIT',key)
                 return 10

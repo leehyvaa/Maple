@@ -9,14 +9,15 @@ script GameRequestBridgeSupportLogic extends Logic
 		return self.OperationsPolicy
 	end
 	method string JsonString(string value)
+		local ignoredReturnValue = nil
 		local encoded = value or ""
-		encoded = string.gsub(encoded, "\\", "\\\\")
-		encoded = string.gsub(encoded, "\"", "\\\"")
-		encoded = string.gsub(encoded, "\b", "\\b")
-		encoded = string.gsub(encoded, "\f", "\\f")
-		encoded = string.gsub(encoded, "\n", "\\n")
-		encoded = string.gsub(encoded, "\r", "\\r")
-		encoded = string.gsub(encoded, "\t", "\\t")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\\", "\\\\")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\"", "\\\"")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\b", "\\b")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\f", "\\f")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\n", "\\n")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\r", "\\r")
+		encoded, ignoredReturnValue = string.gsub(encoded, "\t", "\\t")
 		return "\"" .. encoded .. "\""
 	end
 
@@ -168,13 +169,13 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Authorizes one mutation, invokes its application closure, and adapts the result envelope.
 		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then
-			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=clientActionId}) or "", 0, userId)
+			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=clientActionId}) or "", 0, userId)
 			return
 		end
 		local result = invoke()
-		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
 			self:StampMailboxResponse(result, clientActionId,
-				(operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
+				(operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
 		end
 		bridge:SendApplicationResult(operation, result, userId)
 	end
@@ -184,13 +185,13 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Authorizes one read, invokes its application closure, and adapts the result envelope.
 		local authCode = self:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then
-			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=requestId}) or "", 0, userId)
+			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=requestId}) or "", 0, userId)
 			return
 		end
 		local result = invoke()
-		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
 			self:StampMailboxResponse(result, requestId,
-				(operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
+				(operation == "ClaimMarketAcquisition" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
 		end
 		bridge:SendApplicationResult(operation, result, userId)
 	end
@@ -306,6 +307,14 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Merges cacheable static snapshot sections into partial client responses without changing request identity.
 		local bridge = bridgeIn
 		if bridge.SnapshotCacheValid and bridge.CachedSnapshotJson == payloadJson then return payloadJson end
+		-- One bridge-owned memo only saves local work; every RPC still reaches ApplyResult with its own ID/stamp.
+		local mergedCache = bridge._T.snapshotStaticMerge
+		if mergedCache ~= nil and mergedCache.inputJson == payloadJson
+			and mergedCache.staticJson == bridge.CachedStaticContentJson then
+			-- RememberSnapshot copies this private DTO; consumers never receive the memo or parsed catalogue.
+			_UIPresentationBridgeSupportLogic:RememberSnapshot(mergedCache.json, mergedCache.snapshot)
+			return mergedCache.json
+		end
 		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
 		-- that still consume the unified snapshot shape.
 		local payload = _HttpService:JSONDecode(payloadJson)
@@ -327,13 +336,24 @@ script GameRequestBridgeSupportLogic extends Logic
 			bridge.CachedStaticContentJson = _HttpService:JSONEncode({ dungeons = payload.dungeons,
 				skillRules = payload.skillRules, growthPolicyRules = payload.growthPolicyRules,
 				squadRules = payload.squadRules })
+			bridge._T.snapshotStaticParse = nil
+			bridge._T.snapshotStaticMerge = nil
 				_UIPresentationBridgeSupportLogic:RememberSnapshot(payloadJson, payload)
 			return payloadJson
 		end
 		if bridge.CachedStaticContentJson == "" then
 			return payloadJson
 		end
-		local staticContent = _HttpService:JSONDecode(bridge.CachedStaticContentJson)
+		local parsedCache = bridge._T.snapshotStaticParse
+		local staticContent = nil
+		if parsedCache ~= nil and parsedCache.json == bridge.CachedStaticContentJson then
+			staticContent = parsedCache.content
+		else
+			staticContent = _HttpService:JSONDecode(bridge.CachedStaticContentJson)
+			if type(staticContent) == "table" then
+				bridge._T.snapshotStaticParse = { json = bridge.CachedStaticContentJson, content = staticContent }
+			end
+		end
 		if type(staticContent) ~= "table" then
 			return payloadJson
 		end
@@ -342,6 +362,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		payload.growthPolicyRules = staticContent.growthPolicyRules
 		payload.squadRules = staticContent.squadRules
 		local mergedJson = _HttpService:JSONEncode(payload)
+		-- Publish only a successful encode, and replace the previous entry rather than retaining a history.
+		bridge._T.snapshotStaticMerge = { inputJson = payloadJson, staticJson = bridge.CachedStaticContentJson,
+			json = mergedJson, snapshot = payload }
 			_UIPresentationBridgeSupportLogic:RememberSnapshot(mergedJson, payload)
 		return mergedJson
 	end
@@ -355,6 +378,18 @@ script GameRequestBridgeSupportLogic extends Logic
 		return isvalid(owner) and bridge.Entity == owner
 			and owner:GetComponent("script.GameRequestBridgeComponent") == bridge
 			and owner.PlayerComponent ~= nil and owner.PlayerComponent.UserId == userId
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplySupportRequest(GameRequestBridgeComponent bridge, string userId, string action, string requestId, table result, number started)
+		-- Explicit support identity/timing never consumes gameplay authorization or operator reply state.
+		if not self:IsCallerBridge(bridge,userId) then return end
+		pcall(function()
+			_OperatorAccountInspectionLogic:ObserveOperations(bridge.Entity,"SupportInquiry"..action,result.ok==true,result.code,
+				math.max(0,(_UtilLogic.ElapsedSeconds-started)*1000))
+		end)
+		bridge:ReceiveVersionedResult("SupportInquiry"..action,result.ok==true,result.code,"",bridge:EncodeJsonSafe(result),0,
+			requestId,bridge:BuildSnapshotDomainStamp(),userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -381,6 +416,23 @@ script GameRequestBridgeSupportLogic extends Logic
 		if operation == nil or operation == "" or requestId == nil or requestId == "" or not self:IsCallerBridge(bridge, userId) then return end
 		bridge:SendTrackedResult(operation, false, code, "", "", 0, requestId, userId)
 		log_warning("DE-OPS REQUEST_NOT_STARTED operation=" .. operation .. " code=" .. code)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplyOperatorUnconfirmed(GameRequestBridgeComponent bridge, string userId, string operation, string requestId)
+		-- The application may have started before failing; preserve uncertainty and reply once to its caller.
+		if (operation or "") == "" or (requestId or "") == "" or not self:IsCallerBridge(bridge, userId) then return end
+		if bridge._T.operatorReplyRequest == requestId and bridge._T.operatorReplyOperation == operation and bridge._T.operatorReplySent then return end
+		-- This emergency response is client feedback only: do not create new persisted observation groups.
+		pcall(function()
+			local timings = bridge._T.operationTimings or {}
+			timings[requestId] = nil
+			bridge:ReceiveVersionedResult(operation, false, "OPERATOR_RESULT_UNCONFIRMED", "",
+				"{\"effectState\":\"UNCONFIRMED\"}", 0, requestId, "", userId)
+			if bridge._T.operatorReplyRequest == requestId and bridge._T.operatorReplyOperation == operation then
+				bridge._T.operatorReplySent = true
+			end
+		end)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -414,6 +466,9 @@ script GameRequestBridgeSupportLogic extends Logic
 				if self:IsCallerBridge(work.bridge, work.userId) then
 					work.bridge._T.authorizedRequestId = ""
 					work.bridge._T.activeOperation = work.functionName
+					work.bridge._T.operatorReplyRequest = work.replyRequestId or ""
+					work.bridge._T.operatorReplyOperation = work.replyOperation or ""
+					work.bridge._T.operatorReplySent = false
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
@@ -435,6 +490,9 @@ script GameRequestBridgeSupportLogic extends Logic
 							self:RejectQueuedOperator(work.bridge, work.userId, work.replyOperation, work.replyRequestId,
 								type(result) == "table" and result.code or "ACCOUNT_BUSY")
 						end
+						if invoked and type(result) == "table" and result.ok ~= true then
+							self:ReplyOperatorUnconfirmed(work.bridge, work.userId, work.replyOperation, work.replyRequestId)
+						end
 						if not invoked and type(result) == "table" and result.code == "ACCOUNT_BUSY"
 							and work.loadRequestId ~= nil and work.loadRequestId ~= ""
 							and not coordinator.Closing and self:IsCallerBridge(work.bridge, work.userId) then
@@ -448,16 +506,21 @@ script GameRequestBridgeSupportLogic extends Logic
 					end
 				end
 			end)
+			local operatorReplied = isvalid(work.bridge) and work.bridge._T.operatorReplySent == true
 			-- Storage waits can outlive logout; stale handles must not interrupt queue cleanup.
 			if isvalid(work.bridge) then
 				work.bridge._T.authorizedRequestId = ""
 				work.bridge._T.activeOperation = ""
+				work.bridge._T.operatorReplyRequest = ""
+				work.bridge._T.operatorReplyOperation = ""
+				work.bridge._T.operatorReplySent = false
 			end
 			if not executed then
 				-- An application may have mutated memory before throwing; do not autosave uncertain state.
 				local owner = work.owner
 				local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
 				if manager ~= nil then manager:BlockUnsafeSaves("RPC_APPLICATION_EXCEPTION") end
+				if not operatorReplied then self:ReplyOperatorUnconfirmed(work.bridge, work.userId, work.replyOperation, work.replyRequestId) end
 				log_error("DE-SECURITY RPC_APPLICATION_EXCEPTION function=" .. work.functionName)
 			end
 		end
@@ -516,6 +579,11 @@ script GameRequestBridgeSupportLogic extends Logic
 		if self._T.requestRateBuckets ~= nil then self._T.requestRateBuckets[owner.Id] = nil end
 		local queue = self._T.requestQueues ~= nil and self._T.requestQueues[owner.Id] or nil
 		if queue ~= nil then queue.items = {} end
+		local bridge=owner:GetComponent("script.GameRequestBridgeComponent")
+		local supportQueue=isvalid(bridge) and bridge._T.supportRequestQueue or nil
+		if supportQueue~=nil then
+			supportQueue.closed=true supportQueue.items={} supportQueue.bytes=0 bridge._T.supportRequestQueue=nil
+		end
 	end
 
 end

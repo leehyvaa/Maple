@@ -389,20 +389,16 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string PromotionResourceLabel(string key)
+		-- Uses client copy and the growth snapshot; unknown resources retain their ID without server-only catalog calls.
 		if key == "gold" then return _PresentationCopyCatalogLogic:Text("ui.maintenance.159") end
 		if key == "promotion_seal" then return _PresentationCopyCatalogLogic:Text("ui.report.006") end
 		if key == "ascension_core" then return _PresentationCopyCatalogLogic:Text("ui.report.007") end
 		if key == "high_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore") end
 		if key == "rare_resource" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource") end
 		if key == "expedition_token" then return _PresentationCopyCatalogLogic:Text("shop.currency.expedition_token") end
-		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-		if catalog ~= nil and catalog.items ~= nil and catalog.items[key] ~= nil then
-			return _GrowthItemCatalogLogic:ItemName(catalog, key)
-		end
-		if _InventoryOperationCatalogLogic:ContainsStackable(key) then
-			return _InventoryOperationCatalogLogic:GetStackableDisplayName(key)
-		end
-		return key
+		-- ItemName resolves exact, prefix, then the catalog fallback row, and returns the ID only without a
+		-- snapshot or any row (this used to probe a nonexistent `items` map, so materials showed their codes).
+		return _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), key)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -494,16 +490,19 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if mode == "CLAIM" then
 			local requestId = "lifecycle-claim-" .. _UtilLogic:NewGuid()
 			if not context.TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
+			self:TrackMaintenanceRequest("ClaimLifecycleJob", requestId)
 			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId, requestId)
 			return "ui.facility.034"
 		end
 		if mode == "ACCELERATE" then
-			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, jobId,
-				"promotion-speed-" .. _UtilLogic:NewGuid())
+			local requestId = "promotion-speed-" .. _UtilLogic:NewGuid()
+			self:TrackMaintenanceRequest("AcceleratePromotion", requestId)
+			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, jobId, requestId)
 			return "ui.facility.037"
 		end
-		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, "PROMOTE", characterId,
-			"lifecycle-start-" .. _UtilLogic:NewGuid())
+		local requestId = "lifecycle-start-" .. _UtilLogic:NewGuid()
+		self:TrackMaintenanceRequest("StartLifecycleJob", requestId)
+		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, "PROMOTE", characterId, requestId)
 		return "ui.facility.029"
 	end
 
@@ -623,8 +622,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then instructorId = id break end
 		end
 		if instructorId == "" then return "ui.facility.040" end
-		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(bridge, instructorId, characterId,
-			"instructor-assign-" .. _UtilLogic:NewGuid())
+		local requestId = "instructor-assign-" .. _UtilLogic:NewGuid()
+		self:TrackMaintenanceRequest("AssignLifecycleInstructor", requestId)
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(bridge, instructorId, characterId, requestId)
 		return "ui.facility.041"
 	end
 

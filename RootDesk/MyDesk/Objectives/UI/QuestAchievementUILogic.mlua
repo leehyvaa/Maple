@@ -128,6 +128,10 @@ script QuestAchievementUILogic extends Logic
 			self:FilterRows(false)
 		end
 		if self.RequestSession ~= nil and self.RequestSession.recovering and self.PendingRequestId == "" then
+			if not _UIScreenRequestSessionLogic:CanAutomaticRecoveryRead(self.RequestSession) then
+				self.StatusText.Text = self:Copy("retry")
+				return
+			end
 			if self.RefreshElapsed >= 2 then self:Refresh() end
 		elseif self.RefreshElapsed >= 30 then self:Refresh() end
 	end
@@ -244,6 +248,16 @@ script QuestAchievementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table ListRewardEntries(table row)
+		-- Hide only the meso quantity on compact objective chips; preserve the grant itself.
+		local entries = self:RewardEntries(row)
+		for _, entry in ipairs(entries) do
+			if entry.itemId == "gold" then entry.amountText = "" end
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
 	method table AcquiredEntries(table row)
 		-- The overlay shows what a claim grants: the row bundle, or the selected choice with its skill name.
 		local entries = {}
@@ -301,7 +315,8 @@ script QuestAchievementUILogic extends Logic
 			self:FilterRows(false)
 			return
 		end
-		_NoticePopupLogic:Show(self:Localized(row.title) .. "\n\n" .. self:RewardText(row), "OBJECTIVE_REWARD_PREVIEW")
+		_NoticePopupLogic:ShowNotice({ message = self:Localized(row.title), reason = "OBJECTIVE_REWARD_PREVIEW",
+			rewardPreview = self:AcquiredEntries(row) })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -312,7 +327,7 @@ script QuestAchievementUILogic extends Logic
 		local points = preview:GetChildByName("Points")
 		if isvalid(points) then points.TextGUIRendererComponent.Text = tostring(row.targetValue) .. self:Copy("points") end
 		-- Points label sits on the left of the chip; reward icons fill its right half.
-		_RewardIconStripPresenterLogic:RenderAt(preview, self:RewardEntries(row),
+		_RewardIconStripPresenterLogic:RenderAt(preview, self:ListRewardEntries(row),
 			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_MILESTONE_ICON_SPACING"),
 			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_MILESTONE_ICON_ORIGIN_X"))
 		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
@@ -356,7 +371,7 @@ script QuestAchievementUILogic extends Logic
 		local daily = (row.activityPoints or 0) > 0
 		-- Mission points stay a "+10점" chip; item grants show icon x amount instead of names.
 		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or ""
-		_RewardIconStripPresenterLogic:Render(preview, daily and {} or self:RewardEntries(row),
+		_RewardIconStripPresenterLogic:Render(preview, daily and {} or self:ListRewardEntries(row),
 			_UIPresentationRuleCatalogLogic:GetNumber("OBJECTIVE_REWARD_ICON_SPACING"))
 		preview.ButtonComponent.Enable = not daily and (#(row.rewardChoices or {}) == 0
 			or (self.PendingClaimId == "" and self.PendingRequestId == ""
@@ -498,12 +513,12 @@ script QuestAchievementUILogic extends Logic
 		if envelope == nil then return end
 		local expected = event.Action == "GetObjectives" and self.PendingRequestId or self.PendingClaimId
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		local responseId = payload ~= nil and payload.requestId or envelope.clientActionId
+		local responseId = type(payload) == "table" and payload.requestId or envelope.clientActionId
 		if expected == "" or responseId ~= expected then return end
 		if not _UIScreenRequestSessionLogic:Accept(self.RequestSession, event.Action, responseId) then return end
 		if event.Action == "GetObjectives" then
 			self.PendingRequestId = ""
-			if envelope.ok and payload ~= nil and payload.objectives ~= nil then
+			if envelope.ok and type(payload) == "table" and type(payload.objectives) == "table" then
 				local diff = self.PendingRewardDiff
 				self.PendingRewardDiff = nil
 				if diff ~= nil then
@@ -517,7 +532,10 @@ script QuestAchievementUILogic extends Logic
 				self.Rows = payload.objectives
 				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self.StatusText.Text = self:Copy("reset_hint")
-			else self.StatusText.Text = self:Copy("retry") end
+			else
+				self.RequestSession.recovering = true
+				self.StatusText.Text = self:Copy("retry")
+			end
 			self:FilterRows(false)
 		else
 			self.PendingClaimId = ""

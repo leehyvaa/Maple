@@ -44,6 +44,7 @@ class PromotionCloseRecoveryRegression(unittest.TestCase):
                 SquadDataComponent='Squads',PendingJobComponent='PendingJobs',PlayerRunStateComponent='ActiveRun'}) do
                 components['script.'..name]={
                     Hydrate=function(self,raw) self.PayloadJson=raw end,
+                    GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end,
                     MigrateToCurrent=function() return {ok=true,changed=false} end,
                     CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end}
             end

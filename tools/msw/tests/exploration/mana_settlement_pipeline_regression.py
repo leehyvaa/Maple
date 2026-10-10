@@ -41,6 +41,8 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        # Lua hash iteration does not promise JSON object key order; compare stored values structurally.
+        self.lua.globals().sameJsonValue = lambda first, second: json.loads(first) == json.loads(second)
         rules = rows("SettlementRuleData.csv")
         numbers = {row["ruleId"]: int(row["numberValue"])
                    for row in rules if row["numberValue"]}
@@ -53,7 +55,7 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
         grades = rows("SettlementProgressionGradeData.csv")
         aliases = {row["grade"]: row["grade"] for row in grades}
         for row in grades:
-            aliases.update({alias: row["grade"] for alias in row["aliases"].split(",") if alias})
+            aliases.update({alias: row["grade"] for alias in row["aliasesCsv"].split(",") if alias})
         grade = typed(next(row for row in grades if row["grade"] == "LOW"))
         monster = typed(next(row for row in rows("MonsterFullData.csv")
                              if row["sourceGradeOrder"] == "4"))
@@ -74,8 +76,9 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
         for name, value in values.items():
             self.lua.globals()[name] = self.lua.table_from(value, recursive=True)
         for name, methods in (
+            ("AsyncSnapshotLogic", {"CopyValue"}),
             ("DeterministicRandomLogic", {"Djb2HashFromSeedV1"}),
-            ("SettlementRewardPolicyLogic", {"StableRewardRoll", "GetExplorationParty",
+            ("SettlementRewardPolicyLogic", {"BuildRecoveredWallet", "StableRewardRoll", "GetExplorationParty",
                                             "BuildBossMaterialPityContext", "AddFact", "FinishStage"}),
             ("ResourceEconomyCatalogLogic", {"ResolveSettlementContributionRateBp"}),
             ("ManualProgressionCargoSupportLogic", {"GetOrderedResourceIds", "BuildSettlementItems"}),
@@ -152,7 +155,7 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
                 assert(party.recoveredResources.mid_mana_stone>=3,'tier-five guarantee was lost')
                 local before=_HttpService:JSONEncode(party)
                 _ExplorationDefeatedMonsterRewardDomainLogic:Record(party,battle,pending,sourceRun)
-                assert(_HttpService:JSONEncode(party)==before,'combat source replay duplicated cargo')
+                assert(sameJsonValue(_HttpService:JSONEncode(party),before),'combat source replay duplicated cargo')
                 -- Guarantee positive low/high grades through actual authored mining bundles.
                 for index,grade in ipairs({1,4,4,4}) do
                     local bundle=_ManualRewardSummaryDomainLogic:BuildMiningResourceBundleWithDungeon(
@@ -261,10 +264,10 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
                 local history=account.handles.RunHistory:GetData()
                 local entry=history.entries[settlement.settlementId]
                 assert(history.nextSequence==1 and entry.summary.gold==cargo.gold)
-                assert(_HttpService:JSONEncode(entry.summary.manaSettlement)==
-                    _HttpService:JSONEncode(cargo.manaSettlement))
-                assert(_HttpService:JSONEncode(entry.summary.walletRewards)==
-                    _HttpService:JSONEncode(cargo.walletRewards))
+                assert(sameJsonValue(_HttpService:JSONEncode(entry.summary.manaSettlement),
+                    _HttpService:JSONEncode(cargo.manaSettlement)))
+                assert(sameJsonValue(_HttpService:JSONEncode(entry.summary.walletRewards),
+                    _HttpService:JSONEncode(cargo.walletRewards)))
                 local goldFacts=0
                 for _,fact in ipairs(entry.reportFacts) do
                     if fact.messageKey=='report.gold' then
@@ -283,7 +286,7 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
             assert(grant(manual).ok and grant(auto).ok)
             local left=verifyPaid(manual,10000)
             local right=verifyPaid(auto,10000)
-            assert(_HttpService:JSONEncode(left)==_HttpService:JSONEncode(right))
+            assert(sameJsonValue(_HttpService:JSONEncode(left),_HttpService:JSONEncode(right)))
         """)
 
     def test_partial_retention_converts_each_grade_after_integer_retention(self):
@@ -329,12 +332,12 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
                 local party=_SettlementRewardPolicyLogic:GetExplorationParty(data.run)
                 party.recoveredResources.low_mana_stone=99999
                 data.run.settlement.state='GRANT_RESOURCES'
-                assert(_HttpService:JSONEncode(_SettlementLogic:EnsureSettlement(data.run).cargo)==frozen)
+                assert(sameJsonValue(_HttpService:JSONEncode(_SettlementLogic:EnsureSettlement(data.run).cargo),frozen))
                 account.handles[account.domain]:ReplaceData(data)
                 assert(grant(account).ok)
-                assert(account.handles.Resources.PayloadJson==originalResource,'duplicate currency grant')
-                assert(account.handles.RunHistory.PayloadJson==originalHistory,'duplicate history entry')
-                assert(_HttpService:JSONEncode(account.handles[account.domain]:GetData().run.settlement.cargo)==frozen)
+                assert(sameJsonValue(account.handles.Resources.PayloadJson,originalResource),'duplicate currency grant')
+                assert(sameJsonValue(account.handles.RunHistory.PayloadJson,originalHistory),'duplicate history entry')
+                assert(sameJsonValue(_HttpService:JSONEncode(account.handles[account.domain]:GetData().run.settlement.cargo),frozen))
                 verifyPaid(account,10000)
             end
         """)

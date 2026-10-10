@@ -58,7 +58,7 @@ class SettlementTimeRegression(unittest.TestCase):
     def test_outbox_uses_fixed_settlement_time_and_duplicate_cannot_move_it(self):
         self.lua.execute('''
             local state = {receipts={},pending={}}
-            local outbox={CreateWorkingCopy=function() return state end,Store=function(_,s) state=s end}
+            local outbox={CreateWorkingCopy=function() return state end,Store=function(_,s) state=s return true end}
             local owner={GetComponent=function() return outbox end}
             local run={runId="fact"}
             local at=_SettlementLogic:EnsureSettlement(run).settlementAtUtcMs
@@ -100,6 +100,7 @@ class SettlementTimeRegression(unittest.TestCase):
         ''')
 
     def test_scheduled_objective_uses_fact_time_not_delivery_or_lifetime_count(self):
+        self.h.load_class("LeagueSeasonRewardDomainLogic", {"ResolveMilestones"})
         # Match the existing fact regression's syntax-only lowering for nested inline ends.
         original_read = Path.read_text
         def read_for_lua(path, *args, **kwargs):

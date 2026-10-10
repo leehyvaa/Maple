@@ -9,10 +9,16 @@ from mlua_test_harness import create_harness
 class ObjectiveProgressBar(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('GrowthItemCatalogLogic', {'GetSnapshot','ItemSortOrder'})
+        self.h.load_class('UIPresentationBridgeSupportLogic', {'DecodeObject'})
+        self.h.load_class('UIPresentationEventBusLogic', {'DecodeObject'})
+        self.h.load_class('RewardIconStripPresenterLogic', {'Render','EntriesFromRewardJson'})
         self.h.load_class('QuestAchievementUILogic', only={'UpdateProgressBar', 'UpdateCell'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
+            function DataRef(id) return {DataId=id} end
+            _PresentationAssetCatalogLogic={GetRuid=function(_,key) return key end}
             ImageType={Sliced=1}
             Color=setmetatable({white={r=1,g=1,b=1,a=1}},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
             function entity(children)

@@ -184,8 +184,10 @@ class UITourRegression(unittest.TestCase):
             for _,sample in ipairs(template.Parent.children)do
                 if sample.Name:match('^TourSample_Template_')then
                     count=count+1
-                    assert(child(child(sample,'Band'),'Name').TextGUIRendererComponent.Text=='탐험가 루나')
-                    assert(child(sample,'Level').TextGUIRendererComponent.Text=='Lv. 40')
+                    local content=child(sample,'MotionContent')
+                    assert(content.EnabledInHierarchy)
+                    assert(child(child(content,'Band'),'Name').TextGUIRendererComponent.Text=='탐험가 루나')
+                    assert(child(content,'Level').TextGUIRendererComponent.Text=='Lv. 40')
                 end
             end
             assert(count>0 and before==originalFingerprint())
@@ -232,12 +234,12 @@ class UITourRegression(unittest.TestCase):
         self.lua.execute('''
             local grid=originals.ExpeditionMaintenanceUI['ScreenRoot/Window/Gallery/RosterGrid']
             local live=newEntity('RuntimeRoster1',grid);table.insert(grid.children,live)
-            local portrait=originals.ExpeditionMaintenanceUI['ScreenRoot/Window/Gallery/RosterGrid/Template/Avatar/Portrait']
+            local portrait=originals.ExpeditionMaintenanceUI['ScreenRoot/Window/Gallery/RosterGrid/Template/MotionContent/Avatar/Portrait']
             local body=newEntity('NativeAvatarBody',portrait);table.insert(portrait.children,body)
             for i,p in ipairs(pages)do if p.group=='ExpeditionMaintenanceUI' and p.focus=='ScreenRoot/Window/Gallery'then tour:Show(i);break end end
             assert(tour.Entities['ScreenRoot/Window/Gallery/RosterGrid/RuntimeRoster1']==nil)
             assert(not live.destroyed and grid.children[#grid.children]==live)
-            assert(isvalid(tour.Entities['ScreenRoot/Window/Gallery/RosterGrid/Template/Avatar/Portrait/NativeAvatarBody']))
+            assert(isvalid(tour.Entities['ScreenRoot/Window/Gallery/RosterGrid/Template/MotionContent/Avatar/Portrait/NativeAvatarBody']))
             local samples=0
             for _,child in ipairs(tour.Entities['ScreenRoot/Window/Gallery/RosterGrid'].children)do
                 if isvalid(child)and child.Name:match('^TourSample_Template_')then samples=samples+1 end
@@ -331,20 +333,26 @@ class UITourRegression(unittest.TestCase):
             local name=child('TourSample_RowNameTemplate_1')
             local points=child('TourSample_RowPointsTemplate_1')
             local name2=child('TourSample_RowNameTemplate_2')
+            local expected={}
+            for _,node in ipairs(_UITourCatalogLogic:Group('HeadquartersUI').nodes)do
+                if node.sampleRows then expected[node.path]=node.sampleRows end
+            end
+            local nameRows=expected[base..'RowNameTemplate']
             assert(rank and name and points and name2)
             assert(rank.UITransformComponent.anchoredPosition.x==26)
             assert(name.UITransformComponent.anchoredPosition.x==128,'name column was reflowed')
             assert(points.UITransformComponent.anchoredPosition.x==565,'points column was reflowed')
             assert(name.UITransformComponent.AlignmentOption==4)
-            assert(name.UITransformComponent.anchoredPosition.y==-122)
-            assert(name2.UITransformComponent.anchoredPosition.y==-176)
+            assert(nameRows and nameRows.spacing>0)
+            assert(name.UITransformComponent.anchoredPosition.y==nameRows.position.y)
+            assert(name2.UITransformComponent.anchoredPosition.y==nameRows.position.y-nameRows.spacing)
             assert(rank.TextGUIRendererComponent.Text=='1')
             assert(before==originalFingerprint())
         ''')
 
     def test_sample_descendant_visibility_uses_authored_state_after_a_warm_source(self):
         self.lua.execute('''
-            local base='ScreenRoot/Window/Gallery/RosterGrid/Template/'
+            local base='ScreenRoot/Window/Gallery/RosterGrid/Template/MotionContent/'
             local source=originals.ExpeditionMaintenanceUI[base..'Band/Name']
             source.Enable=false
             local warmFingerprint=originalFingerprint()
@@ -355,7 +363,7 @@ class UITourRegression(unittest.TestCase):
             local function child(e,name)for _,c in ipairs(e.children)do if c.Name==name then return c end end end
             local sample=child(grid,'TourSample_Template_1')
             assert(sample)
-            assert(child(child(sample,'Band'),'Name').EnabledInHierarchy,'sample retained a hidden source descendant')
+            assert(child(child(child(sample,'MotionContent'),'Band'),'Name').EnabledInHierarchy,'sample retained a hidden source descendant')
             assert(warmFingerprint==originalFingerprint(),'warm source was changed')
         ''')
 

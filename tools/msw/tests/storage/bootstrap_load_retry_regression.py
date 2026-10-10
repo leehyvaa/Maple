@@ -83,6 +83,8 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
             end }
             test_manager = _PlayerDBManagerComponent
 
+            Environment.IsMakerPlay=function()return false end
+
             -- Session ownership is an explicit port here; exercised by live_release_safety_regression.
             test_manager.Entity = { PlayerComponent = { ProfileCode = 'stable-profile', UserId = 'legacy-user' },
                 GetComponent = function() return {Closing=false} end }
@@ -98,6 +100,76 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
     def terminal_logs(self, lua):
         return [value for _, value in lua.globals().security_error_logs.items()
                 if "LOAD_TERMINAL" in value]
+
+    def test_unhandled_load_stages_stop_loading_preserve_data_and_do_not_retry(self):
+        for stage in ('STORAGE_HANDLE', 'HYDRATE', 'FINALIZE'):
+            with self.subTest(stage=stage):
+                lua = self.make_case()
+                lua.globals().failure_stage = stage
+                lua.execute('''
+                    durable={Resources='owned-resources',Characters='owned-roster',
+                        PendingJobs='unclaimed-job-receipt',RunHistory='old-run-receipt'}
+                    local before=_HttpService:JSONEncode(durable)
+                    writes=0;kicks=0
+                    Environment.IsPublishedPlay=function() return true end
+                    KickReason={WorldError='WorldError'}
+                    _UserService.KickUser=function(_,id,reason)
+                        assert(id=='legacy-user' and reason==KickReason.WorldError);kicks=kicks+1 end
+                    if failure_stage=='STORAGE_HANDLE' then
+                        _DataStorageService.GetUserDataStorage=function() error('private source payload') end
+                    else
+                        test_manager.LoadBootstrapStoragePayloads=function()
+                            return {ok=true,payloads=durable,physicalValues=durable,physicalRoots={}} end
+                        test_manager.MigrateBootstrapPayloads=function(_,_,payloads)
+                            return {ok=true,payloads=payloads,migratedKeyCount=0} end
+                        test_manager.CountPayloads=function() return #test_keys end
+                        test_manager.RunBootstrapMigrationStages=function(_,_,payloads)
+                            return {ok=true,payloads=payloads,schemaMigration={changedCount=0}} end
+                        test_manager.HydrateDomains=function()
+                            if failure_stage=='HYDRATE' then error('private source payload') end
+                            return true end
+                        test_manager.SupportFinalizeBootstrapSuccess=function(self)
+                            self.IsLoading=false;self.LoadComplete=true;self.LoadSucceeded=true
+                            error('private source payload') end
+                    end
+                    local ok=pcall(function() test_manager:LoadAndBootstrap() end)
+                    assert(ok,'load exception left IsLoading/readiness hanging')
+                    assert(not test_manager.IsLoading and not test_manager.RequestReady)
+                    assert(not test_manager.LoadComplete and not test_manager.LoadSucceeded)
+                    assert(test_manager.UnsafeSession and #test_timers==0 and writes==0 and kicks==1)
+                    assert(_HttpService:JSONEncode(durable)==before)
+                ''')
+                self.assertEqual(len(self.terminal_logs(lua)), 1)
+                self.assertTrue(self.terminal_logs(lua)[0].endswith('BOOTSTRAP_EXCEPTION'))
+                self.assertFalse(any('private source payload' in value for _, value
+                                     in lua.globals().security_error_logs.items()))
+
+    def test_terminal_validation_failure_does_not_require_retry_catalog(self):
+        lua = self.make_case()
+        lua.execute('''
+            _PersistenceRuntimePolicyCatalogLogic.GetLoadRetryMaxAttempts=function()
+                error('retry catalog unavailable') end
+            _PersistenceRuntimePolicyCatalogLogic.GetLoadRetryDelaySeconds=function()
+                error('retry catalog unavailable') end
+            local ok=pcall(function() test_manager:FailLoad('HYDRATE_FAILED') end)
+            assert(ok,'terminal data failure depended on another validation pass')
+            assert(#test_timers==0 and not test_manager.IsLoading and not test_manager.RequestReady)
+        ''')
+        self.assertEqual(len(self.terminal_logs(lua)), 1)
+
+    def test_maker_exception_detail_is_bounded_and_published_detail_stays_private(self):
+        lua = self.make_case()
+        lua.execute('''
+            Environment.IsMakerPlay=function()return true end
+            test_manager._T.bootstrapMigrationStage='DOMAIN_MIGRATION'
+            test_manager:LogBootstrapException('fixture', 'string', 'bad\\n'..string.rep('x',600))
+            assert(security_error_logs[1]=='fixture errorType=string stage=DOMAIN_MIGRATION')
+            local detail=security_error_logs[2]
+            assert(#detail==#'fixture_DETAIL error='+512 and not string.find(detail,'\\n',1,true))
+            Environment.IsPublishedPlay=function()return true end
+            test_manager:LogBootstrapException('published', 'string', 'private source payload')
+            assert(#security_error_logs==3 and not string.find(security_error_logs[3],'private',1,true))
+        ''')
 
     def test_timeout_retries_both_storage_addresses_and_page_stages(self):
         for owner in ("current", "legacy"):
@@ -297,6 +369,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
             _AccountInitializationLogic={BuildExpansionPayloads=function() return {} end}
             _SkillProjectionDomainLogic={FoldLegacyCharacterFragmentBalances=function() return false end}
             Environment.IsPublishedPlay=function() return true end
+            Environment.IsMakerPlay=function() return false end
             KickReason={WorldError='WorldError'}
             _UserService={KickUser=function(_,id,reason)
                 assert(id=='rewrite-user' and reason==KickReason.WorldError);rewrite_kicks=rewrite_kicks+1

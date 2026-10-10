@@ -17,16 +17,19 @@ function applyAppearanceTouchLayout(b) {
       Padding: { left: 4, right: 4, top: 4, bottom: 4 }, Overflow: 1, SizeFit: false });
   }
   const style = b.getComponent(`${A}/Part0`, "MOD.Core.SpriteGUIRendererComponent");
-  b.empty(`${A}/CategoryGroups`, { pos: [-735, 308], rect_size: [272, 88] });
+  if (b.find(`${A}/CategoryGroups`)) patchAuthoredLayout(b, `${A}/CategoryGroups`, { pos: [-735, 308], rect_size: [272, 88] });
+  else b.empty(`${A}/CategoryGroups`, { pos: [-735, 308], rect_size: [272, 88] });
   for (let i = 1; i <= 3; i++) {
     const p = `${A}/CategoryGroups/Group${i}`;
-    b.button(p, ["기본", "의상", "장식"][i - 1], { pos: [(i - 2) * 92, 0], rect_size: [88, 88],
+    if (b.find(p)) patchAuthoredLayout(b, p, { pos: [(i - 2) * 92, 0], rect_size: [88, 88] });
+    else b.button(p, ["기본", "의상", "장식"][i - 1], { pos: [(i - 2) * 92, 0], rect_size: [88, 88],
       image_ruid: style.ImageRUID.DataId, bg_color: "#FFFFFF", color: "#29374E", font_size: 24, sprite_type: 0 });
     b.patchComponent(p, T, { Font: "Maple", BestFit: true, MinSize: 20, MaxSize: 24, Overflow: 1, SizeFit: false });
   }
   for (let i = 1; i <= 12; i++) {
     const card = `${A}/Cards/Card${i}`;
-    b.sprite(`${card}/ColorSwatch`, { pos: [80, 28], rect_size: [24, 24], color: "#FFFFFF", enable: false, raycast: false });
+    if (b.find(`${card}/ColorSwatch`)) b.patch(`${card}/ColorSwatch`, { enable: false });
+    else b.sprite(`${card}/ColorSwatch`, { pos: [80, 28], rect_size: [24, 24], color: "#FFFFFF", enable: false, raycast: false });
     // Avatar thumbnails draw about 1.45x the box height (AspectOnly keeps the item's own padding),
     // so the box stays small enough that hair and caps end inside the card and above the label.
     patchAuthoredLayout(b, `${card}/Icon`, { pos: [0, 14], rect_size: [84, 54] });
@@ -46,8 +49,8 @@ function applyAppearanceTouchLayout(b) {
   patchAuthoredLayout(b, `${A}/NextPage`, { pos: [760, -302], rect_size: [88, 88] });
   patchAuthoredLayout(b, `${A}/PageLabel`, { pos: [495, -302], rect_size: [408, 56] });
   patchAuthoredLayout(b, `${A}/Help`, { pos: [495, -382] });
-  require("./patch_appearance_presets.cjs").applyAppearancePresets(b);
-  require("./patch_appearance_tab_transitions.cjs").applyAppearanceTabTransitions(b);
+  // Preset content and transition authoring have independent producers; a touch
+  // layout pass must preserve their current assets, input components and bindings.
   return b;
 }
 module.exports = { applyAppearanceTouchLayout, A, CONTROLS };

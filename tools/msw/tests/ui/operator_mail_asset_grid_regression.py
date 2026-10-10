@@ -99,5 +99,25 @@ end
 assert(previewCalls==0)
 ''')
 
+    def test_notice_to_custom_mail_review_restores_visible_approved_commit(self):
+        self.h.lua.execute('''
+workspace:BeginNotice()
+assert(not controls['PageHost/ActionPage/CommitButton'].Enable)
+workspace:BeginCompensation();workspace:OpenCompensationAsset(admin.AdminSnapshot.mailAssets[2])
+local commit=controls['PageHost/ActionPage/CommitButton']
+assert(commit.Enable and not commit.ButtonComponent.Enable, 'draft final action is visible but unapproved')
+_OperatorWorkspaceViewSupportLogic:SetInput('PageHost/ActionPage/Reason','investigation')
+workspace:ReviewDraft()
+workspace:RenderDraftActions();assert(not commit.ButtonComponent.Enable)
+deliver_workspace('PreviewOperatorCompensation',previewRequestId,{targetProfileCode='PROFILE01',
+ previewId='approved-mail',attachmentJson='{}',retentionDays=7,message='review'})
+assert(workspace.PageId=='COMPENSATION_REVIEW' and commit.Enable and commit.ButtonComponent.Enable)
+local state=workspace:CaptureState()
+workspace:BeginRole();assert(not commit.Enable)
+workspace:RestorePageState(state)
+assert(workspace.PageId=='COMPENSATION_EDIT' and commit.Enable and not commit.ButtonComponent.Enable)
+assert(workspace._T.previewId=='' and commitCalls==0)
+''')
+
 
 if __name__=='__main__': unittest.main()

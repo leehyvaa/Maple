@@ -283,4 +283,18 @@ function applyBlueWorkspace(b) {
   rect(q + '/DismissOutsideLeft', [-1260, 0], [1320, 780]); rect(q + '/DismissOutsideRight', [1260, 0], [1320, 780]);
 }
 
-module.exports = { author };
+function applyDataFreshness(b) {
+  // Independent additive step runs after canonical geometry repairs; never re-author the whole live tree here.
+  const path = 'ScreenRoot/SafeArea/Window/DataFreshness';
+  if (!b.find(path)) b.text(path, '', {
+    pos: [387, 385], rect_size: [464, 44], size: 20, color: '#526985',
+    alignment: 3, bestfit: true, min_size: 18, max_size: 20, enable: false,
+  });
+  b.patch(path, { pos: [387, 385], rect_size: [464, 44] });
+  b.patchComponent(path, T, {
+    Font: 'Maple', FontSize: 20, BestFit: true, MinSize: 18, MaxSize: 20,
+    Overflow: 1, SizeFit: false, IsRichText: false, IsLocalizationKey: false,
+  });
+}
+
+module.exports = { author, applyDataFreshness };

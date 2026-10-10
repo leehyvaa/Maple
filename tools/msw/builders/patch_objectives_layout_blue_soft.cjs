@@ -51,8 +51,8 @@ function rewardSlots(p, iconSize, iconY, amountY, amountSize) {
 }
 
 // Header spans the whole window and sits flush with its top edge.
-ensureSprite(`${W}/ThemeHeader`, r["header-window-soft-blue"], [0, 348], [1480, 104]);
-place(`${W}/ThemeHeader/ThemeLeaf`, [-250, 0], [66, 66]);
+ensureSprite(`${W}/ThemeHeader`, r["header-blue"], [0, 348], [1480, 104]);
+if (b.find(`${W}/ThemeHeader/ThemeLeaf`)) b.remove(`${W}/ThemeHeader/ThemeLeaf`);
 place(`${W}/Title`, [-500, 348], [420, 64]);
 style(`${W}/Title`, 38, white, { bold: true, align: LEFT });
 place(`${W}/QuestTab`, [92, 348], [250, 84]);

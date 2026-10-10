@@ -34,7 +34,10 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		if isvalid(icon) then
 			_SkillStoneIconPresentationLogic:Clear(icon)
 			icon.Enable = (iconRuid or "") ~= ""
-			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(iconRuid) end
+			if icon.Enable then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(iconRuid)
+				_ItemIconFitLogic:Apply(icon.SpriteGUIRendererComponent)
+			end
 		end
 		local titleEntity, gradeEntity = tooltip:GetChildByName("Title"), tooltip:GetChildByName("Grade")
 		local levelEntity, bodyEntity = tooltip:GetChildByName("Level"), tooltip:GetChildByName("Description")
@@ -54,8 +57,8 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		-- Keep header ink readable on the light card; retain intentional grade colors in the body.
 		for _,name in ipairs({"Title","Grade","Level"}) do
 			local text = tooltip:GetChildByName(name).TextGUIRendererComponent
-			local withoutStart = string.gsub(text.Text or "", "<color=[^>]*>", "")
-			local plainText = string.gsub(withoutStart, "</color>", "")
+			local withoutStart, _ = string.gsub(text.Text or "", "<color=[^>]*>", "")
+			local plainText, _ = string.gsub(withoutStart, "</color>", "")
 			text.Text = plainText
 		end
 		local top = 50
@@ -147,14 +150,15 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string BaseSkillDescription(table rule)
 		-- Use the server-computed comparison preview; keep a truthful base-level fallback for older DTOs.
+		local ignoredReturnValue = nil
 		local preview = self.SkillReferenceDescriptions[rule.id or rule.skillId or ""]
 		local body = preview ~= nil and preview.description or (rule.description or "")
 		-- Cooldown is a separate spec line; remove older embedded prose without removing effect durations.
 		if (rule.previewCooldownPattern or "") ~= "" then
-			body = string.gsub(body,rule.previewCooldownPattern .. "[,%.]?%s*","")
+			body, ignoredReturnValue = string.gsub(body,rule.previewCooldownPattern .. "[,%.]?%s*","")
 		end
-		body = string.gsub(body,"%s+$","")
-		body = string.gsub(body,",$",".")
+		body, ignoredReturnValue = string.gsub(body,"%s+$","")
+		body, ignoredReturnValue = string.gsub(body,",$",".")
 		local cooldown = preview ~= nil and (preview.cooldownSec or 0)
 			or (rule.cooldown_sec or (rule.parameters ~= nil and rule.parameters.cooldownSec) or 0)
 		if cooldown > 0 then
@@ -256,7 +260,7 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 			ruid = visual ~= nil and visual.iconImageRuid or ""
 			name = _PresentationCopyCatalogLogic:ContentText("equipment", item.templateId, item.displayName or item.templateId)
 		elseif item.kind == "SKILL_STONE" then
-			local skillId = string.gsub(item.templateId or "", "^skill_stone%.", "")
+			local skillId, _ = string.gsub(item.templateId or "", "^skill_stone%.", "")
 			local skill = _MonsterSkillCatalogLogic:Get(skillId)
 			if skill ~= nil then
 				name = name .. " · " .. skill.name

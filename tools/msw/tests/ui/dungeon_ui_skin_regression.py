@@ -49,7 +49,15 @@ class DungeonUISkinRegression(unittest.TestCase):
                 } end,
             }
         ''')
-        self.h.load_class('DungeonUISkinLogic', {'ApplyTheme', 'ApplyNodeStates', 'ResolveThemeId'})
+        self.h.load_class('DungeonUISkinLogic', {'ApplyTheme', 'ApplyForDungeon', 'ApplyNodeStates', 'ResolveThemeId'})
+        self.h.load_class('ManualExplorationUILogic', {'ApplyDungeonTheme'})
+        self.h.lua.execute('''
+            _ManualExplorationMapViewPolicyLogic={BuildTheme=function() return {} end}
+            _ManualExplorationMapPresenterLogic={ApplyTheme=function() end}
+            _ExplorationJournalPresenterLogic={SetDungeonName=function(_,name) assert(name=='owned dungeon') end}
+            _ManualExplorationUILogic.SelectedDungeonName='owned dungeon'
+            _ManualExplorationUILogic.SelectedDungeonId=''
+        ''')
 
     def test_bindings_pin_order_follow_reparent_and_refresh_recycled_views(self):
         self.h.lua.execute('''
@@ -64,6 +72,9 @@ class DungeonUISkinRegression(unittest.TestCase):
             assert(label.TextGUIRendererComponent.FontColor.hex=='#eeeeee')
             assert(#orders==2 and orders[1][1]==status.UITransformComponent and orders[1][2]==0)
             assert(orders[2][1]==label.UITransformComponent and orders[2][2]==1000000)
+            assert(refreshed.party==0 and refreshed.bag==0, 'Skin catalog must not own screen refresh')
+            -- The owning manual screen applies the skin and refreshes both recycled surfaces.
+            _ManualExplorationUILogic:ApplyDungeonTheme()
             assert(refreshed.party==1 and refreshed.bag==1)
             -- An unregistered theme falls back to the forest parts instead of blank sprites.
             v:ApplyTheme('LAVA')

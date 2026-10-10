@@ -10,7 +10,7 @@ case.setUp()
 h=case.h
 lua=h.lua
 lua.globals()._MailCatalogLogic=h.classes["MailCatalogLogic"]
-for name in ("PlayerInventoryComponent","PlayerInventorySupportLogic","InventoryOperationCatalogLogic","SkillProjectionDomainLogic","OperatorAccountFieldCatalogLogic","OperatorAssetMutationLogic","PlayerSaveCoordinatorComponent","OperatorOperationRecoveryLogic","MailCatalogLogic"):
+for name in ("PlayerInventoryComponent","PlayerInventorySupportLogic","InventoryOperationCatalogLogic","SkillProjectionDomainLogic","OperatorAccountFieldCatalogLogic","OperatorAssetMutationLogic","PlayerSaveCoordinatorComponent","OperatorOperationRecoveryLogic","MailCatalogLogic","MonsterSkillCatalogLogic"):
     h.load_class(name)
 lua.execute("""
 inventory = _PlayerInventoryComponent
@@ -55,6 +55,21 @@ all_items={x["itemId"]:3 for x in active}
 skills=list(csv.DictReader((ROOT/"RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv").open(encoding="utf-8-sig",newline="")))
 stone="skill_stone."+next(x["skillId"] for x in skills if x["enabled"]=="true")
 all_items[stone]=3
+# Released scout-ticket IDs route to the same time-accelerator balances (1:1, with paid/free origin retained).
+aliases={"scout_instant_ticket":"promotion_speed_ticket", "scout_instant_ticket_free":"promotion_speed_ticket_free"}
+expected_balances={}
+for item, amount in all_items.items():
+    current=aliases.get(item,item)
+    expected_balances[current]=expected_balances.get(current,0)+amount
+for legacy in aliases:
+    expected_balances[legacy]=0
+# Since c88beb9d dungeon-only (run-scoped) identities are accepted by the claim but never enter account
+# ownership (PlayerInventoryComponent single-item writer skips IsDungeonOnlyItem ids).
+catalog=lua.globals()._InventoryOperationCatalogLogic
+dungeon_only=[item for item in all_items if catalog.IsDungeonOnlyItem(catalog, item)]
+assert dungeon_only, "fixture should still exercise at least one dungeon-only ledger id"
+for item in dungeon_only:
+    expected_balances[item]=0
 lua.globals().skillIds=lua.table_from({x["skillId"]:{"id":x["skillId"]} for x in skills if x["enabled"]=="true" and x["skillClass"]=="SLOT"},recursive=True)
 equipment=list(csv.DictReader((ROOT/"RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(encoding="utf-8-sig",newline="")))
 eqids=[x["templateId"] for x in equipment if x["enabled"]=="true"]
@@ -66,7 +81,7 @@ for shape in ["items","wallet","stackables"]:
     result=lua.globals().claimAudit()
     assert result.ok,result.code
     for k in all_items:
-        assert lua.globals().balanceOf(k)==3,(k,lua.globals().balanceOf(k))
+        assert lua.globals().balanceOf(k)==expected_balances[k],(k,lua.globals().balanceOf(k))
     retry=lua.globals().claimAudit()
     assert retry.ok and retry.code=="ALREADY_CLAIMED"
     record("all_resource_routes_"+shape,{"pass":True,"catalog_ids":len(active),"dynamic_stones":1,"repeat":"ALREADY_CLAIMED"})
@@ -88,7 +103,7 @@ assert not failed.ok and failed.code=="SAVE_FAILED"
 assert lua.eval("inventory.PayloadJson==beforeInv and resources.PayloadJson==beforeRes and mail.PayloadJson==beforeMail")
 lua.execute("saveFails=false")
 assert lua.globals().claimAudit().ok
-for k in all_items: assert lua.globals().balanceOf(k)==3
+for k in all_items: assert lua.globals().balanceOf(k)==expected_balances[k]
 record("mixed_failed_save_retry_pays_once",{"pass":True})
 lua.globals().stoneId=stone
 policy=lua.eval("_OperatorAccountFieldCatalogLogic:AssetPolicy('STACKABLE',stoneId)")
@@ -105,13 +120,15 @@ end
 for _,id in ipairs({'skill_stone.','skill_stone.NOT_REGISTERED','arbitrary.dotted','skill_stone.skill_power_strike.extra'}) do
     assert(not _OperatorAccountFieldCatalogLogic:AssetPolicy('STACKABLE',id).reclaimAllowed)
 end
-assert(not _OperatorAccountFieldCatalogLogic:AssetPolicy('WALLET','major_remedy').reclaimAllowed)
+-- Released legacy wallet balances remain reclaimable through the stored-asset boundary.
+assert(_OperatorAccountFieldCatalogLogic:AssetPolicy('WALLET','major_remedy').reclaimAllowed)
 """)
 record("skill_stone_reclaim",{"pass":True,"code":evaluation.code,"id":stone})
 # Execute the authored event body; stock harness extracts methods only.
 source=(ROOT/"RootDesk/MyDesk/Operator/Application/OperatorOperationRecoveryLogic.mlua").read_text(encoding="utf8")
 body=re.search(r"handler OnOperatorHint\(LiveOpsRevisionChangedEvent event\)\s*\n(.*?)^\tend",source,re.M|re.S).group(1)
 lua.globals().hintBody=lua.eval("function(self,event)\n"+body+"\nend")
+lua.globals().operatorInboxReader=h.load_class("OperatorOperationStorageLogic", {"ReadInbox"}).ReadInbox
 lua.execute("""
 remoteReads, remoteExecutions = 0, 0
 reservedActionEnabled = true
@@ -128,10 +145,11 @@ remoteOwner = {PlayerComponent={UserId="remote-user",ProfileCode="remote-profile
     end}
 _UserService={GetUserEntityByUserId=function() return remoteOwner end}
 _OperatorOperationStorageLogic={
+    ReadInbox=operatorInboxReader,
     InboxKey=function(_,p) return "inbox:"..p end,JobKey=function(_,id) return "op:"..id end,
     Read=function(_,key)
         remoteReads=remoteReads+1
-        if key=="inbox:remote-profile" then return {ok=true,data={operationIds={"remote-op"}}} end
+        if key=="inbox:remote-profile" then return {ok=true,data={kind="DE_OPERATOR_INBOX",schemaVersion=1,profileCode="remote-profile",operationIds={"remote-op"}}} end
         return {ok=true,data={state="WAITING_TARGET",targetProfileCode=remoteJobProfile},raw="fixture"}
     end}
 _OperatorOperationLogic={ExecuteOnline=function() remoteExecutions=remoteExecutions+1 end}

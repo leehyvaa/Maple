@@ -678,8 +678,10 @@ script CombatInspectionPresenterLogic extends Logic
 				local strip=entry.record.hpText:GetChildByName("InspectionStrip")
 				if isvalid(strip) then
 					local rows=self:Effects(entry)
-					strip.Enable=entry.record.team~="PARTY" and #rows>0 and not entry.record.dead
-					if entry.record.team~="PARTY" then self:RenderSlots(strip,id,rows,1,5,true) end
+					strip.Enable=#rows>0 and not entry.record.dead
+					self:RenderSlots(strip,id,rows,1,5,true)
+					if isvalid(entry.record.entity) then _CombatVisualPresetLogic:LayoutHud(entry.record.entity,entry.record.hpText,
+						entry.record.cueText,entry.record.entity.UITransformComponent.anchoredPosition) end
 				end
 			end
 		end

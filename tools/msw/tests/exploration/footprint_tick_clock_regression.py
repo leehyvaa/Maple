@@ -158,11 +158,12 @@ class FootprintTickClockRegression(unittest.TestCase):
             assert(#crossing==0,'fully blocked near lanes must not push footprints far from their route')
             run.graph.nodeLayout.N3.y=55
             crossing=p:FootprintPositions(run,'N1','N2')
-            assert(#crossing>=4,'reduce stamp size when a nearby node constrains the centerline')
+            assert(#crossing==0,'do not shrink full-size stamps around an obstructing third node')
             for _,pos in ipairs(crossing) do assert(pos.y==0) end
             run.graph.nodeLayout.N3=nil
             _ManualExplorationMapPresenterLogic.NodeTemplate.UITransformComponent.UIScale=Vector3(2,2,1)
             local compact=p:FootprintLayout(run,'N1','N2');local positions=compact.positions
+            assert(compact.scale==1,'nearby and resized nodes cannot shrink footprint art')
             assert(#positions>0,'scaled nodes must still have a clear side lane')
             for _,pos in ipairs(positions) do
                 for _,node in pairs(run.graph.nodeLayout) do
@@ -278,6 +279,63 @@ class FootprintTickClockRegression(unittest.TestCase):
             assert(#own==1 and own[1].fromNodeId=='N2' and own[1].toNodeId=='N3')
         ''')
 
+    def test_cleanup_uses_endpoints_preserves_old_remote_and_metadata_then_natural_expiry(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer,observer=scenario()
+            observer.sense=25
+            run.playerPartyId=observer.partyId
+            local function t(owner,a,b,created,expires)
+                return {partyId=owner,createdTick=created,expiresTick=expires,
+                    fromNodeId=a,toNodeId=b,action='MOVE',hiderSense=10}
+            end
+            local nearby=t('P01','N1','N2',70,110)
+            local remote=t('P01','N2','N3',50,110)
+            local misplaced=t('P01','N3','N9',50,110)
+            local rival=t('P02','N1','N2',70,110)
+            local expiring=t('P01','N2','N3',50,81)
+            local distant={remote,expiring,schemaVersion=1,extra={keep='yes'}}
+            local extension={schemaVersion=9,keep='future'}
+            run.traces={schemaVersion=1,N1={nearby,misplaced,rival},N2={nearby},N3=distant,extra=extension}
+            scan(run,observer,'N1')
+            local history=_HttpService:JSONEncode(observer.explorationJournal)
+            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
+            assert(#run.traces.N1==2 and run.traces.N1[1]==misplaced and run.traces.N1[2]==rival)
+            assert(run.traces.N2==nil,'erased empty buckets cannot become unencodable empty tables')
+            assert(run.traces.N3==distant and #distant==2 and distant.extra.keep=='yes')
+            assert(run.traces.extra==extension and extension.keep=='future')
+            assert(remote.expiresTick==110 and expiring.expiresTick==81 and run.elapsedTicks==80)
+            local discovered=_ExplorationJournalDomainLogic:ProjectFootprints(run,observer)
+            assert(#discovered==1 and discovered[1].segmentFromNodeId=='N3'
+                and discovered[1].segmentToNodeId=='N9','remote endpoint record was erased by its storage bucket')
+            assert(_HttpService:JSONEncode(observer.explorationJournal)==history)
+            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
+            assert(#distant==2,'repeat cleanup cannot touch distant sources')
+            run.elapsedTicks=81
+            _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+            assert(#distant==1 and distant[1]==remote,'natural expiry must remain independent of local cleanup')
+        ''')
+
+    def test_short_passage_has_one_fixed_size_stamp_and_reused_art_never_shrinks(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter();local run,viewer=scenario()
+            local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
+            run.graph.nodeLayout={N1={x=0,y=0},N2={x=145,y=0}}
+            local compact=p:FootprintLayout(run,'N1','N2')
+            assert(compact.scale==1 and #compact.positions==1)
+            p:RenderFootprints(run,viewer,{trace})
+            local marker=p.Markers['EDGE_N1:N2_1']
+            assert(marker.entity.UITransformComponent.RectSize.x==33 and marker.entity.UITransformComponent.RectSize.y==33)
+            assert(marker.backdrop.UITransformComponent.RectSize.x==24 and marker.backdrop.UITransformComponent.RectSize.y==32)
+            run.graph.nodeLayout.N2.x=240;p:RenderFootprints(run,viewer,{trace})
+            assert(p.Markers['EDGE_N1:N2_1']==marker and p.Markers['EDGE_N1:N2_2'].entity.Enable)
+            run.graph.nodeLayout.N2.x=145;p:RenderFootprints(run,viewer,{trace})
+            assert(marker.entity.Enable and marker.entity.UITransformComponent.RectSize.x==33)
+            assert(not p.Markers['EDGE_N1:N2_2'].entity.Enable)
+            assert(marker.backdrop.UITransformComponent.RectSize.x==24)
+        ''')
+
     def test_legacy_clock_conversion_preserves_source_key_original_and_history(self):
         h = footprint_harness()
         h.lua.execute('''
@@ -322,7 +380,7 @@ class FootprintTickClockRegression(unittest.TestCase):
         ''')
 
 
-    def test_actual_catalog_routes_fit_two_and_live_passages_coexist(self):
+    def test_actual_catalog_routes_fit_one_full_size_stamp_and_live_passages_coexist(self):
         h=footprint_harness()
         h.lua.execute("""
             local p=setupPresenter()
@@ -349,8 +407,8 @@ class FootprintTickClockRegression(unittest.TestCase):
             local run,viewer=scenario();run.graph=catalogGraph
             for _,edge in ipairs(catalogGraph.edgeOrder) do
                 local placement=p:FootprintLayout(run,edge.fromNodeId,edge.toNodeId)
-                assert(#placement.positions>=2,edge.edgeId..' needs two stamps')
-                assert(placement.scale>=0.5)
+                assert(#placement.positions>=1,edge.edgeId..' needs one full-size stamp')
+                assert(placement.scale==1)
             end
             local passages={{'N01','N17'},{'N17','N22'},{'N22','N23'}}
             run.traces={schemaVersion=1}
@@ -368,7 +426,7 @@ class FootprintTickClockRegression(unittest.TestCase):
                 for j=1,i do
                     local e=passages[j]
                     local key='EDGE_'..e[1]..':'..e[2]..'_'
-                    assert(p.Markers[key..'1'].entity.Enable and p.Markers[key..'2'].entity.Enable,
+                    assert(p.Markers[key..'1'].entity.Enable,
                         'new passage must not suppress earlier live own/rival trails')
                 end
             end

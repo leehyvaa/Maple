@@ -21,6 +21,14 @@ script DimensionalInvasionDomainLogic extends Logic
 		self.SpawnCollisionPort = callback
 	end
 
+	property any MainBossWithdrawPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMainBossWithdrawPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: the shared-boss encounter withdraws the main boss for the invasion.
+		self.MainBossWithdrawPort = callback
+	end
+
 	method boolean IsEroded(table run, string nodeId)
 		-- Reads the persistent erosion marker independently of the invader's life state.
 		local env = run ~= nil and run.environment or nil
@@ -32,8 +40,11 @@ script DimensionalInvasionDomainLogic extends Logic
 		-- Pauses time advancement before an invasion battle can be overwritten.
 		if run == nil or run.autoMode == true then return false end
 		local party = (run.parties or {})[run.playerPartyId or ""]
+		if party == nil or party.state ~= "ACTIVE" then return false end
+		local shared = party.pendingSharedBoss
+		if shared ~= nil and shared.bossKind == "DIMENSIONAL" then return true end
 		local pending = party ~= nil and party.pendingNodeBattle or nil
-		return party ~= nil and party.state == "ACTIVE" and pending ~= nil
+		return pending ~= nil
 			and pending.encounterKind == "DIMENSIONAL_BOSS"
 	end
 
@@ -107,7 +118,7 @@ script DimensionalInvasionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Advance(table run)
-		-- One roll per run, early deterministic reveal, then simultaneous neighbor expansion every 30 ticks.
+		-- One roll per run; paced frontier growth leaves an escape window before the regular ports open.
 		if run == nil or run.environment == nil or run.state == "TIMEOUT" then return { ok = true } end
 		local env = run.environment
 		local tick = math.max(0, run.elapsedTicks or 0)
@@ -129,6 +140,8 @@ script DimensionalInvasionDomainLogic extends Logic
 				return { ok = false, code = "INVASION_SPAWN_DATA_MISSING" }
 			end
 			local picked = pool[1]
+			local withdrawn = self.MainBossWithdrawPort(run)
+			if withdrawn.ok ~= true then return withdrawn end
 			local hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
 			env.dimensionalBoss = { schemaVersion = 1, active = true, defeated = false,
 				encounterState = "NONE", monsterId = picked.monsterId, mobility = picked.mobility or self:GetTuning().dimMobility,
@@ -136,18 +149,22 @@ script DimensionalInvasionDomainLogic extends Logic
 			env.invasionActive = true
 			env.invasionStartTick = tick
 			env.invasionStartNodeId = nodeId
+			env.invasionNextSpreadTick = tick + _ExplorationRuleCatalogLogic:GetInteger("INVASION_EROSION_INTERVAL_TICKS")
 			run.graph.dimensionalBossNodeId = nodeId
 			self:ErodeNode(run, nodeId, tick)
 			log("DE-INVASION START node=" .. nodeId .. " tick=" .. tostring(tick) .. " forced=" .. tostring(forced))
 			local spawnCollision = self.SpawnCollisionPort
 			local collision = spawnCollision(run, env.dimensionalBoss, nodeId, nodeId)
-			if collision == "BOSS_SESSION_WAITING" then
+			if collision == "BOSS_SESSION_WAITING" or collision == "REPLAY" then
 				run.stopReason = collision
 				return { ok = true, stopReason = collision }
 			end
 			if collision ~= "NONE" and collision ~= "REPLAY" then
 				return { ok = false, code = collision or "INVASION_SPAWN_COMBAT_FAILED" }
 			end
+		else
+			local withdrawn = self.MainBossWithdrawPort(run)
+			if withdrawn.ok ~= true then return withdrawn end
 		end
 		if env.erodedNodes == nil then
 			-- Migrate already-active saved events using the boss's current position.
@@ -155,6 +172,11 @@ script DimensionalInvasionDomainLogic extends Logic
 			if boss ~= nil then self:ErodeNode(run, boss.nodeId or "", tick) end
 		end
 		local interval = _ExplorationRuleCatalogLogic:GetInteger("INVASION_EROSION_INTERVAL_TICKS")
+		if env.invasionNextSpreadTick == nil then
+			-- Old active runs retain every erosion timestamp and receipt; do not replay missed spread batches.
+			env.invasionNextSpreadTick = tick + interval
+		end
+		if tick < env.invasionNextSpreadTick then return { ok = true } end
 		local pending = {}
 		for _, id in ipairs(run.graph.nodeOrder or {}) do
 			local erodedAt = (env.erodedNodes or {})[id]
@@ -165,8 +187,12 @@ script DimensionalInvasionDomainLogic extends Logic
 			end
 		end
 		for _, id in ipairs(run.graph.nodeOrder or {}) do
-			if pending[id] == true then self:ErodeNode(run, id, tick) end
+			if pending[id] == true then
+				self:ErodeNode(run, id, tick)
+				break
+			end
 		end
+		env.invasionNextSpreadTick = tick + interval
 		return { ok = true }
 	end
 

@@ -401,3 +401,30 @@ test("silent validation diagnostics include the real shared emitter but never co
   assert.match(emitter, /method table Fail\([\s\S]*?log_error\(/);
   assert.match(emitter, /method boolean FailFalse\([\s\S]*?self:Fail\(/);
 });
+
+
+test("method boundaries and budgets preserve long stripped literal lines", () => {
+  const { collectMethodBlocks, scanMethodLineBudgets } = require("../../lib/audit_mlua_extract.cjs");
+  const source = `@Logic
+script Example extends Logic
+  method table Read(any data)
+    local values = decode([=[${"x".repeat(1024 * 1024)}]=])
+    return data:GetRow(1)
+  end \t
+  handler OnChange(ChangeEvent event)
+    Apply(event)
+  end
+end`;
+  const stripped = stripMluaForScan(source);
+  assert.equal(stripped.length, source.length);
+  assert.deepEqual(collectMethodBlocks(stripped).map(block => ({
+    name: block.name, params: block.params, bodyStart: block.bodyStart, end: block.end,
+  })), [
+    { name: "Read", params: "any data", bodyStart: 3, end: 5 },
+    { name: "OnChange", params: "ChangeEvent event", bodyStart: 7, end: 8 },
+  ]);
+  assert.deepEqual(scanMethodLineBudgets(stripped), [
+    { name: "Read", startLine: 3, endLine: 6, lines: 4 },
+    { name: "OnChange", startLine: 7, endLine: 9, lines: 3 },
+  ]);
+});

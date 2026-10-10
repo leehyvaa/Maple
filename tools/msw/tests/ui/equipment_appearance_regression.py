@@ -1,0 +1,63 @@
+"""Only the weapon changes a member's avatar; armor and accessories keep the base costume (2026-10-10)."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class EquipmentAppearanceTests(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('AvatarEquipmentAppearanceLogic')
+        self.lua = self.h.lua
+        self.lua.execute('''
+            _MasterDataValueLogic={CopyValue=function(_,v) return v end}
+            local visuals={
+                wp_sword={rendererContract='EQUIP_AND_ICON',avatarSlot='ONE_HANDED_WEAPON',avatarItemRuid='sword'},
+                wp_bow={rendererContract='EQUIP_AND_ICON',avatarSlot='TWO_HANDED_WEAPON',avatarItemRuid='bow'},
+                ar_mail={rendererContract='EQUIP_AND_ICON',avatarSlot='LONGCOAT',avatarItemRuid='mail'},
+                ar_cap={rendererContract='EQUIP_AND_ICON',avatarSlot='CAP',avatarItemRuid='helmet'},
+                ac_ring={rendererContract='EQUIP_AND_ICON',avatarSlot='EYE_ACCESSORY',avatarItemRuid='glasses'}}
+            _PresentationAssetCatalogLogic={GetAvatarVisual=function() return nil end,
+                GetEquipmentVisual=function(_,id) return visuals[id] end}
+            base={bodyRuid='body',coatRuid='own-coat',pantsRuid='own-pants',longcoatRuid='',capRuid='own-cap',
+                eyeAccessoryRuid='',oneHandRuid='stale',twoHandRuid='',subWeaponRuid=''}
+            function inventory(weapon,armor,accessory)
+                return {items={w={templateId=weapon},a={templateId=armor},c={templateId=accessory}},
+                    equippedByCharacter={hero={weapon=weapon and 'w' or '',armor=armor and 'a' or '',
+                        accessory=accessory and 'c' or ''}}}
+            end
+            logic=_AvatarEquipmentAppearanceLogic
+        ''')
+
+    def test_armor_and_accessory_keep_the_base_costume(self):
+        self.lua.execute('''
+            local a=logic:Build(base,'hero',inventory(nil,'ar_mail','ac_ring'),'')
+            assert(a.coatRuid=='own-coat' and a.pantsRuid=='own-pants' and a.longcoatRuid=='', 'armor never dresses')
+            assert(a.capRuid=='own-cap' and a.eyeAccessoryRuid=='', 'accessory never dresses')
+            assert(a.oneHandRuid=='' and a.twoHandRuid=='', 'bare-handed without a weapon')
+            local cap=logic:Build(base,'hero',inventory(nil,'ar_cap',nil),'')
+            assert(cap.capRuid=='own-cap')
+        ''')
+
+    def test_equipped_weapon_is_drawn_on_the_bare_handed_base(self):
+        self.lua.execute('''
+            local a=logic:Build(base,'hero',inventory('wp_sword','ar_mail','ac_ring'),'')
+            assert(a.oneHandRuid=='sword' and a.twoHandRuid=='' and a.coatRuid=='own-coat')
+            local b=logic:Build(base,'hero',inventory('wp_bow',nil,nil),'')
+            assert(b.twoHandRuid=='bow' and b.oneHandRuid=='')
+        ''')
+
+    def test_base_costume_is_not_mutated(self):
+        self.lua.execute('''
+            _MasterDataValueLogic={CopyValue=function(_,v) if type(v)~='table' then return v end
+                local c={} for k,x in pairs(v) do c[k]=x end return c end}
+            logic:Build(base,'hero',inventory('wp_sword',nil,nil),'')
+            assert(base.oneHandRuid=='stale' and base.coatRuid=='own-coat')
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

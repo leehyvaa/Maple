@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -64,19 +65,11 @@ class MatureCommandBudgetRegression(unittest.TestCase):
 
 
 class MatureHistoryBudgetRegression(unittest.TestCase):
-    def test_actual_two_run_claim_observes_retention_without_changing_claim_or_ack(self):
-        report = probe.build_report(strategy='FAST', target_runs=2)
-        self.assertEqual(2, report['historyPolicy']['targetRuns'])
-        self.assertEqual(1, len(report['continuation']))
-        row = report['continuation'][0]
-        self.assertEqual('OK', row['claimStatus'])
-        self.assertTrue(row['ackJobRemoved'])
-        self.assertTrue(row['history']['retentionWitnesses'])
-        proof = row['history']['retentionWitnesses'][-1]
-        self.assertEqual(row['history']['count'], proof['afterCount'])
-        self.assertTrue(proof['newestRecordUnchanged'])
-        self.assertTrue(proof['minimalOldestPrefix'])
-        self.assertEqual([], report['changedInputsDuringRun'])
+    def test_retired_two_run_pair_refuses_before_account_or_codec_work(self):
+        import credit_connected_bootstrap_probe as bootstrap
+        with patch.object(bootstrap, 'bootstrap_case', side_effect=AssertionError('unexpected account work')):
+            with self.assertRaisesRegex(RuntimeError, 'LEGACY_EXPLORATION_WRITER_REMOVED'):
+                probe.build_report(strategy='FAST', target_runs=2)
 
     def test_dual_limit_witness_rejects_excess_eviction_wrong_order_and_content_changes(self):
         sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
@@ -340,150 +333,67 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
 
 
 class MatureConnectedAccountRegression(unittest.TestCase):
+    """Current same-owner entry/query, plus honest refusal of retired mature claims."""
     @classmethod
     def setUpClass(cls) -> None:
-        cls.report = probe.build_report(strategy="FAST")
+        import credit_connected_bootstrap_probe as bootstrap
+        import credit_exploration_cycle_probe as cycle
+        cls.bootstrap, cls.cycle = bootstrap, cycle
+        cls.account = bootstrap.run_dispatch_handoff_scenario()
+        cls.case = cycle.prepare_current_cycle(corpus=cls.account)
+        cls.before_load = bootstrap._collect_current_logical(cls.case)
+        cls.result = cycle.call_current_cycle(cls.case)
+        cls.after_load = bootstrap._collect_current_logical(cls.case)
 
-    def test_same_account_continues_through_second_real_run(self) -> None:
-        self.assertTrue(self.report["sameAccountContinuity"])
-        self.assertTrue(self.report["sameGuidNamespace"])
-        self.assertTrue(self.report["secondRunPositive"])
-        self.assertGreaterEqual(len(self.report["continuation"]), 1)
-        second = self.report["continuation"][0]
-        self.assertEqual(2, second["runNumber"])
-        self.assertEqual("OK", second["claimStatus"])
-        self.assertTrue(second["ackJobRemoved"])
-        self.assertTrue(second["requestActionIdsUniquePerRun"])
-        self.assertGreater(second["commandCount"], 0)
+    def test_current_ephemeral_dispatch_and_load_keep_same_account_vm_and_thin_header(self):
+        self.assertIs(self.case, self.account['_case'])
+        self.assertTrue(self.result.ok)
+        self.assertEqual('OK', str(self.result.code))
+        g = self.case.lua.globals()
+        dispatch = self.case.current_dispatch
+        header = json.loads(str(g.pending.PayloadJson))['jobs']['AUTO:' + dispatch['squadId']]
+        self.assertEqual('EPHEMERAL_RUN_V1', header['storageModel'])
+        self.assertEqual(dispatch['jobId'], header['jobId'])
+        self.assertNotIn('liveCheckpoint', header)
+        self.assertIsNotNone(g._PendingJobSupportLogic.SupportGetEphemeralAutoRuntime(
+            g._PendingJobSupportLogic, g.pending, header['jobId']))
 
-    def test_history_reaches_current_csv_cap_plus_one_and_evicts_oldest(self) -> None:
-        history = self.report["historyPolicy"]
-        current_limit = probe._history_limit_from_current_csv()
-        self.assertEqual(current_limit, history["currentCsvMaxEntries"])
-        self.assertEqual(current_limit + 1, history["targetRuns"])
-        self.assertEqual(1, history["baseCount"])
-        witness = history["finalRetentionWitness"]
-        self.assertEqual(witness["afterCount"], history["finalCount"])
-        self.assertGreaterEqual(history["finalCount"], 1)
-        self.assertLessEqual(history["finalCount"], current_limit)
-        for row in self.report["continuation"]:
-            self.assertTrue(row["history"]["retentionWitnesses"])
-            for proof in row["history"]["retentionWitnesses"]:
-                self.assertEqual(current_limit, proof["countLimit"])
-                self.assertLessEqual(proof["storedBytes"], proof["maxStoredBytes"])
-                self.assertEqual(proof["beforeCount"] - proof["evictedCount"], proof["afterCount"])
-                self.assertTrue(proof["exactNewestSuffix"])
-                self.assertTrue(proof["minimalOldestPrefix"])
-                self.assertTrue(proof["newestRecordUnchanged"])
-        self.assertGreaterEqual(history["finalNextSequence"], current_limit + 1)
-        self.assertTrue(history["oldestBaseEntryEvictedAtCapPlusOne"])
-        self.assertTrue(self.report["historyCapPlusOneComplete"])
+    def test_current_load_preserves_all13_logical_domains_and_existing_login_receipts(self):
+        self.assertEqual(set(probe.ACCOUNT_DOMAINS), set(self.before_load))
+        self.assertEqual(13, len(self.after_load))
+        self.assertEqual({key: json.loads(value) for key, value in self.before_load.items()},
+                         {key: json.loads(value) for key, value in self.after_load.items()})
+        self.assertTrue(self.account['logicalStoredEquivalent'])
+        self.assertTrue(self.account['requestReadyAfterFlush'])
+        self.assertEqual('DEFERRED_TO_NORMAL_FLUSH', self.account['loginFactCommitMode'])
+        for key in ('QuestProgress', 'AchievementProgress'):
+            self.assertEqual(1, json.loads(self.after_load[key])['facts']['LOGIN'])
+        original = json.loads(self.account['_logical']['GameplayFactOutbox'])['receipts']
+        current = json.loads(self.after_load['GameplayFactOutbox'])['receipts']
+        for key, value in original.items():
+            self.assertEqual(value, current[key])
 
-    def test_coverage_is_limited_to_history_cap_continuation(self) -> None:
-        self.assertEqual("HISTORY_CAP_CONTINUATION", self.report["maturityCoverage"])
-        self.assertTrue(self.report["notCoveredAdvancedInventoryRoster"])
-        self.assertNotIn("HIGHLY_MATURE", json.dumps(probe.public(self.report), sort_keys=True))
+    def test_retired_history_cap_continuation_refuses_without_claiming_equivalence(self):
+        import credit_connected_bootstrap_probe as bootstrap
+        with patch.object(bootstrap, 'bootstrap_case', side_effect=AssertionError('unexpected account work')):
+            with self.assertRaisesRegex(RuntimeError, 'Settlement/reconnect/mature-run equivalence is not established'):
+                probe.build_report(strategy='FAST')
 
-    def test_actual_source_account_shape_is_non_identifying_and_final_bytes_cover_all_domains(self) -> None:
-        shape = self.report["sourceAccountShape"]
-        required = {
-            "characterCount", "accountLevel", "characterLevelSum", "equipmentEntryCount",
-            "generalSkillSlotPossessionCount", "uniqueSkillPossessionCount", "skillPossessionCount",
-            "historyEntryCount", "retainedDetailReferenceCount",
-        }
-        for side in ("before", "after"):
-            self.assertEqual(required, set(shape[side]))
-            self.assertTrue(all(isinstance(value, int) for value in shape[side].values()))
-            self.assertTrue(all(value >= 0 for value in shape[side].values()))
-        final_bytes = shape["finalStoredBytesByDomain"]
-        self.assertEqual(set(probe.ACCOUNT_DOMAINS), set(final_bytes))
-        self.assertEqual(13, len(final_bytes))
-        self.assertTrue(all(isinstance(value, int) and value > 0 for value in final_bytes.values()))
-
-    def test_observed_activity_reports_zero_values_without_maturity_inference(self) -> None:
-        activity = self.report["observedActivity"]
-        self.assertEqual(self.report["historyPolicy"]["targetRuns"], activity["actualRunCount"])
-        self.assertIsInstance(activity["battleReplayCount"], int)
-        self.assertIsInstance(activity["battleReplayAckCount"], int)
-        self.assertIsInstance(activity["settlementAckCount"], int)
-        for group in ("rewardChange", "growthChange"):
-            self.assertTrue(all(isinstance(value, int) for value in activity[group].values()))
-
-    def test_energy_wait_uses_source_refresh_before_each_later_dispatch(self) -> None:
-        current_cost = probe._resource_number_from_current_csv("ENERGY_COST_PER_EXPEDITION")
-        for row in self.report["continuation"]:
-            self.assertGreaterEqual(row["waitedMs"], 3600 * 1000)
-            self.assertEqual(current_cost, row["currentCatalogEntryEnergyCost"])
-            self.assertGreaterEqual(row["energy"]["beforeDispatch"]["current"], current_cost)
-            refresh = row["energyRefresh"]
-            self.assertTrue(refresh["executedInsideActualDispatch"])
-            self.assertEqual("FacilityJobApplicationLogic.StartAutoExploration", refresh["persistenceBoundary"])
-
-    def test_any_observed_injury_is_healed_through_natural_source_action(self) -> None:
-        self.assertTrue(all(row["healing"].get("clinicLoaderInstalled")
-                            for row in self.report["continuation"]))
-        executed = [row["healing"] for row in self.report["continuation"]
-                    if row["healing"].get("executed")]
-        for healing in executed:
-            self.assertTrue(healing["naturalCompletion"])
-            self.assertEqual("NONE", healing["injuryAfter"])
-            self.assertEqual(64, len(healing["characterIdSha256"]))
-            self.assertEqual(healing["healedCount"], len(healing["patients"]))
-            self.assertGreater(healing["healedCount"], 0)
-            for patient in healing["patients"]:
-                self.assertTrue(patient["naturalCompletion"])
-                self.assertEqual("NONE", patient["injuryAfter"])
-                self.assertEqual(64, len(patient["characterIdSha256"]))
-
-    def test_final_leave_and_fresh_cold_bootstrap_preserve_all_domains(self) -> None:
-        boundary = self.report["finalLeaveAndCold"]
-        self.assertTrue(boundary["actualUserLeaveHandlerExecuted"])
-        self.assertTrue(boundary["synchronousFlushSucceeded"])
-        self.assertFalse(boundary["dirtyAfterLeave"])
-        self.assertTrue(boundary["durableAll13DecodeEqualBeforeCold"])
-        self.assertTrue(boundary["freshColdRequestReady"])
-        self.assertTrue(boundary["freshColdPreHookAll13Equal"])
-
-    def test_observed_growth_actions_and_storage_remain_in_continuation_costs(self) -> None:
-        for row in self.report["_rows"]:
-            growth = row["growth"]
-            self.assertEqual(bool(growth["actions"]), growth["executed"])
-            self.assertEqual(probe.full_flow.summarize_storage_events(growth["_events"]), growth["storage"])
-            for action in growth["actions"]:
-                self.assertIn(action["operation"], {"ResolveLevelUp", "ResolveSkillChoice", "RejectSkillChoice"})
-                self.assertEqual(64, len(action["characterIdSha256"]))
-                self.assertEqual(64, len(action["offerIdSha256"]))
-            for group in probe.GROUPS:
-                self.assertGreaterEqual(row["costs"][group], growth["storage"]["totals"].get(group, 0))
-
-    def test_ack_retention_reference_expires_via_later_normal_dispatch(self) -> None:
-        retention = self.report["retention"]
-        self.assertTrue(retention["baseAckReferencePresent"])
-        self.assertTrue(retention["cleanupTriggeredByNormalDispatch"])
-        self.assertTrue(retention["baseArchiveDeletedAfterOriginalDeadline"])
-        self.assertTrue(retention["baseReferenceRemovedAfterOriginalDeadline"])
-
-    def test_host_trace_does_not_claim_native_billing_or_operational_acceptance(self) -> None:
-        self.assertTrue(self.report["hostOnly"])
-        self.assertFalse(self.report["nativeDataStorageExecuted"])
-        self.assertFalse(self.report["operationalPassClaimed"])
-        self.assertFalse(self.report["fullFlowComplete"])
-        self.assertFalse(self.report["creditModel"]["nativeBillingClaimed"])
-        for group in ("Get", "Set", "Delete", "ListSorted"):
-            self.assertGreaterEqual(self.report["observedContinuationCosts"][group], 0)
-
-    def test_public_report_contains_no_private_account_or_raw_payloads(self) -> None:
-        public = probe.public(self.report)
-        serialized = json.dumps(public, sort_keys=True)
-        assert_public_field_boundary(public)
-        witnesses = self.report["_rawIdentityWitnesses"]
-        identities = [witnesses["profile"], witnesses["firstHistoryId"], witnesses["baseJobId"],
-                      *witnesses["historyIds"], *witnesses["retentionIds"]]
-        for raw_identity in identities:
-            if raw_identity:
-                self.assertNotIn(raw_identity, serialized, "public report exposed a raw identity")
-        self.assertEqual(64, len(public["sameProfileSha256"]))
-        self.assertTrue(capacity.source_status(serialized)["currentSourceVerified"])
+    def test_current_observer_report_is_private_and_limits_coverage_to_dispatch_load(self):
+        import credit_inline_selection_probe as selection
+        report = selection.build_report()
+        assert_public_field_boundary(report)
+        self.assertEqual('CURRENT_EPHEMERAL_DISPATCH_LOAD_DIAGNOSTIC', report['scope'])
+        self.assertEqual('EPHEMERAL_RUN_V1', report['storageModel'])
+        self.assertEqual('OK', report['loadCode'])
+        self.assertTrue(report['hostOnly'])
+        self.assertFalse(report['nativeDataStorageExecuted'])
+        self.assertFalse(report['operationalPassClaimed'])
+        self.assertFalse(report['fullFlowComplete'])
+        self.assertEqual(0, report['diagnosticExtraStorageCalls'])
+        self.assertTrue(report['selectionObservations'][0]['complete'])
+        self.assertTrue(any('settlement' in item.lower() and 'mature' in item.lower()
+                            for item in report['limitations']))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,24 @@
 @Logic
 script LeagueRivalRosterLogic extends Logic
 	@ExecSpace("ServerOnly")
+	method boolean HasDiamondMemberIds(table marker)
+		-- The persisted marker has one exact, dense, distinct member-ID contract across readiness and publication.
+		if type(marker) ~= "table" or type(marker.memberIds) ~= "table" then return false end
+		local rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		if #marker.memberIds ~= rosterSize or not _CoreSchemaLogic:IsDenseArray(marker.memberIds, rosterSize) then return false end
+		local seen = {}
+		for _, id in ipairs(marker.memberIds) do
+			if type(id) ~= "string" or id == "" or seen[id] then return false end
+			seen[id] = true
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean NeedsDiamondRegistration(table data)
 		-- Incomplete setup stays separate from a retriable public membership write.
 		return data.season ~= nil and data.season.tierId == "DIAMOND"
-			and (data.diamondRoster == nil or #(data.diamondRoster.memberIds or {}) ~= _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+			and (not self:HasDiamondMemberIds(data.diamondRoster)
 				or data.diamondRoster.setupComplete ~= true)
 	end
 
@@ -139,19 +153,12 @@ script LeagueRivalRosterLogic extends Logic
 		local pending = data ~= nil and data.pendingMatch or nil
 		if pending == nil or pending.active ~= true then return { ok = false, code = "LEAGUE_MATCH_NOT_OPEN", parties = {} } end
 		local season = data.season
-		local participants = nil
-		if pending.phase == "PLAYOFF" then
-			local round = season.playoff.rounds[pending.roundIndex]
-			participants = round ~= nil and _LeagueScheduleDomainLogic:DecodeGroup(round.groupA) or nil
-		else
-			local groups = _LeagueScheduleDomainLogic:ResolveRoundGroups(season.schedule, pending.roundIndex, season.playerTeamIndex)
-			participants = groups ~= nil and groups.playerGroup or nil
-		end
-		if participants == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING", parties = {} } end
+		local groups = _LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season, pending.roundIndex, pending.phase or "REGULAR")
+		if groups == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING", parties = {} } end
 		local parties = {}
 		local users = 0
-		for _, teamIndex in ipairs(participants) do
-			if teamIndex ~= season.playerTeamIndex then
+		for _, teamIndex in ipairs(groups.playerGroup) do
+			if teamIndex ~= groups.playerTeamIndex then
 				local team = season.teams[teamIndex]
 				if team == nil or #(team.members or {}) ~= readInvocationRule1("ROSTER_SIZE")
 					or (team.source == "USER_GHOST" and not _RivalSquadGenerationLogic:IsForeignSnapshot(team, ownerId)) then

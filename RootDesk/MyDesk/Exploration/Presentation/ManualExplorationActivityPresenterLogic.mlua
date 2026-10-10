@@ -237,6 +237,28 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PlayGatheringAction(table view)
+		-- Uses the same actor motions for manual auto-scoring and live automatic observation.
+		local rate = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE")
+		view.playCustomAction(view.guardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, rate)
+		view.playCustomAction(view.scout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, rate)
+		view.playCustomAction(view.mage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, rate)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGatheringContinuation(table activity, table view)
+		-- Continues at the same site after the trap; the approach and trap notice do not replay.
+		if isvalid(view.mapWindow) then view.mapWindow.Enable = false end
+		view.activityRoot.Enable = true
+		view.miniGamePopup.Enable = false
+		view.trapNotice.Enable = false
+		self:ApplyGatheringSite(self:BuildGatheringSite(activity), view.titleText, view.logText,
+			view.ore1, view.ore2, view.ore3, view.sealedChest)
+		view.logText.Text = (activity.siteKind == "SEALED_CHEST" or activity.siteKind == "TREASURE_CHEST")
+			and _PresentationCopyCatalogLogic:Text("ui.manual.114") or _PresentationCopyCatalogLogic:Text("ui.manual.115")
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildGatheringFrame(table activity, number elapsed, boolean trapShown)
 		-- Delegates BuildGatheringFrame while this class preserves its public compatibility boundary.
 		return _ManualExplorationActivitySupportLogic:BuildGatheringFrame(activity, elapsed, trapShown)

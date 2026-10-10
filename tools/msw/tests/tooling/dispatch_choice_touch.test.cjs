@@ -41,7 +41,8 @@ test("dispatch choice targets preserve scaled skins and recycled lists with sixt
   for (let i = 1; i < toolbar.length; i++) assert.ok(rect(toolbar[i]).x[0] - rect(toolbar[i - 1]).x[1] >= 16);
   for (let i = 0; i < 5; i++) assert.equal(rect(dungeonRows[i]).y[0], rect(gradeRows[i]).y[0]);
   const close = rect(`${D}/DropPopup/Close`), title = rect(`${D}/DropPopup/Title`), list = rect(`${D}/DropPopup/List`);
-  assert.ok(close.x[1] <= 224 && close.y[1] <= 289);
+  const popupSize=b.getComponent(`${D}/DropPopup`,'MOD.Core.UITransformComponent').RectSize;
+  assert.ok(close.x[1] <= popupSize.x/2 && close.y[1] <= popupSize.y/2);
   assert.ok(close.x[0] - title.x[1] >= 16 && close.y[0] - list.y[1] >= 16);
   assert.ok(title.y[0] - list.y[1] >= 16 && list.y[0] >= -289);
   applyDispatchChoiceTouch(b); assert.deepEqual(b.build(), result);

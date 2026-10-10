@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from lupa.lua54 import LuaRuntime, lua_type
-from tools.msw.mlua_test_harness import COMPOSITION_ROOTS, lower_compound_assignments, lower_continue, property_initializers
+from tools.msw.mlua_test_harness import COMPOSITION_ROOTS, lower_compound_assignments, lower_continue, method_bodies, property_initializers
 
 
 # Only faction-based *character capability* gates are widened. Enemy selection,
@@ -112,8 +112,7 @@ class PowerHost:
         for field, expression in property_initializers(text):
             obj[field] = self.lua.eval(expression)
         methods = {}
-        pattern = r"^([ \t]+)method\s+\w+\s+(\w+)\((.*?)\)\s*\n(.*?)^\1end\s*$"
-        for _, method, params, body in re.findall(pattern, text, re.M | re.S):
+        for method, params, body in method_bodies(text):
             methods[method] = (params, body)
 
         def get_method(_, method):

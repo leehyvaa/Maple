@@ -183,21 +183,24 @@ script TrailerReplayFixtureLogic extends Logic
 	method void PlaySoundSequence(string listCsv, number leadSeconds, number gapSeconds, number volume)
 		-- Plays "ruid:seconds" entries one after another with music and game cues held, for clean one-shot capture.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
-		_BGMStateLogic:BeginAudition()
-		_AudioCueLogic.AuditionActive = true
-		self.SoundQueue = {}
+		local queue = {}
 		local at = leadSeconds
 		for entry in string.gmatch(listCsv, "[^,]+") do
 			local ruid = string.match(entry, "^(%x+):")
-			local seconds = string.match(entry, ":([%d%.]+)$")
-			if ruid ~= nil and seconds ~= nil then
-				_SoundService:LoadSound(ruid)
-				table.insert(self.SoundQueue, { at = at, ruid = ruid })
-				at += tonumber(seconds) + gapSeconds
+			local seconds = tonumber(string.match(entry, ":([%d%.]+)$"))
+			if ruid ~= nil and seconds ~= nil and seconds >= 0 and seconds < math.huge then
+				table.insert(queue, { at = at, ruid = ruid })
+				at += seconds + gapSeconds
 			end
 		end
+		if #queue == 0 then log_warning("DE-TRAILER SFXLIB_EMPTY") return end
+		-- Prepare every entry before acquiring the shared audition; invalid input leaves the current cut intact.
+		for _, item in ipairs(queue) do _SoundService:LoadSound(item.ruid) end
 		-- An empty entry closes the list once the last tail has rung out.
-		table.insert(self.SoundQueue, { at = at + 1, ruid = "" })
+		table.insert(queue, { at = at + 1, ruid = "" })
+		_BGMStateLogic:BeginAudition()
+		_AudioCueLogic.AuditionActive = true
+		self.SoundQueue = queue
 		self.SoundClock = 0
 		self.SoundVolume = volume
 		log("DE-TRAILER SFXLIB_START count=" .. tostring(#self.SoundQueue - 1) .. " total=" .. tostring(at + 1))
@@ -206,20 +209,52 @@ script TrailerReplayFixtureLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void AdvanceSoundQueue(number delta)
 		-- Fires each due one-shot and logs its start time for the clip cutter.
-		if self.SoundQueue == nil then return end
+		local queue = self.SoundQueue
+		if queue == nil then return end
 		self.SoundClock += delta
-		while self.SoundQueue ~= nil and #self.SoundQueue > 0 and self.SoundQueue[1].at <= self.SoundClock do
-			local item = table.remove(self.SoundQueue, 1)
+		while self.SoundQueue == queue and #queue > 0 and queue[1].at <= self.SoundClock do
+			local item = table.remove(queue, 1)
 			if item.ruid == "" then
-				self.SoundQueue = nil
-				_AudioCueLogic.AuditionActive = false
-				_BGMStateLogic:EndAudition(true)
+				self:FinishSoundQueue(true)
 				log("DE-TRAILER SFXLIB_DONE")
 			else
 				_SoundService:PlaySound(item.ruid, self.SoundVolume)
 				log("DE-TRAILER SFXLIB ruid=" .. item.ruid .. " ms=" .. tostring(math.floor(_UtilLogic.ElapsedSeconds * 1000)))
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishSoundQueue(boolean resume)
+		-- Return the queue before music callbacks so an old completion cannot consume a new playlist.
+		if self.SoundQueue == nil then return end
+		self.SoundQueue = nil
+		self.SoundClock = 0
+		_AudioCueLogic.AuditionActive = false
+		_BGMStateLogic:EndAudition(resume)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseCapture()
+		-- Restore replay presentation settings only while this fixture owns a watching cut.
+		local watching = self.Watching
+		self.Watching = false
+		self.ReleasedSeconds = 0
+		if not watching then return end
+		_CombatInspectionPresenterLogic.HideBossPanel = false
+		local normalSpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
+		if self.CaptureSpeed > 0 and normalSpeed > 0 then _CombatReplayDirectorLogic:SetSpeed(normalSpeed) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Discard future capture work and release owned presentation state without restarting music at teardown.
+		self.TourSteps = nil
+		self.TourClock = 0
+		self.PendingPayloadJson, self.PendingChunkJson, self.ActiveSceneId = "", "", ""
+		self.TraceBeginMs, self.TraceLoggedAt = 0, nil
+		self:ReleaseCapture()
+		self:FinishSoundQueue(false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -235,11 +270,8 @@ script TrailerReplayFixtureLogic extends Logic
 		end
 		self.ReleasedSeconds += delta
 		if self.ReleasedSeconds < 0.5 then return end
-		self.Watching = false
-		_CombatInspectionPresenterLogic.HideBossPanel = false
 		-- The director keeps its rate for the session; hand the normal rate back after a slow capture.
-		local normalSpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
-		if self.CaptureSpeed > 0 and normalSpeed > 0 then _CombatReplayDirectorLogic:SetSpeed(normalSpeed) end
+		self:ReleaseCapture()
 		log("DE-TRAILER SCENE_DONE scene=" .. self.ActiveSceneId)
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end

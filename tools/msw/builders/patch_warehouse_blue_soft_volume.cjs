@@ -103,7 +103,9 @@ function repairWarehouseGrids(builder) {
   const windowTransform = builder.getComponent(W, UI_TRANSFORM);
   const detailTransform = builder.getComponent(E + '/CurrentPanel', UI_TRANSFORM);
   if (windowTransform?.RectSize?.x !== 1920 || windowTransform?.RectSize?.y !== 1080
-      || detailTransform?.anchoredPosition?.x !== 486 || detailTransform?.RectSize?.x !== 450) {
+      || detailTransform?.AlignmentOption !== 0 || detailTransform?.Pivot?.x !== 0.5
+      || detailTransform?.UIScale?.x !== 1 || !(detailTransform?.RectSize?.x > 0)
+      || detailTransform.anchoredPosition.x + detailTransform.RectSize.x / 2 > windowTransform.RectSize.x / 2) {
     throw new Error('Warehouse grid repair preflight geometry changed; review before applying');
   }
   const equipmentLayout = builder.getComponent(equipmentGrid, GRID_VIEW);
@@ -112,30 +114,35 @@ function repairWarehouseGrids(builder) {
     throw new Error('Warehouse grid repair scrollbar contract changed; review before applying');
   }
 
-  builder.patch(equipmentPanel, { pos: [-265, -75], rect_size: [1008, 760] });
-  builder.patch(equipmentGrid, { pos: [0, 0], rect_size: [994, 730] });
-  builder.patchComponent(equipmentGrid, GRID_VIEW, {
-    FixedCount: 8, FixedType: 0, CellSize: { x: 112, y: 112 }, Spacing: { x: 10, y: 10 },
-    Padding: { left: 8, right: 8, top: 8, bottom: 8 },
-  });
-  builder.patch(equipmentTemplate, { pos: [0, 0], rect_size: [112, 112] });
-  builder.patch(equipmentContent, { pos: [0, 0], rect_size: [112, 112] });
-  builder.patch(equipmentContent + '/Icon', { pos: [0, 0], rect_size: [84, 84] });
-
-  builder.patch(growthPanel, { pos: [-265, -75], rect_size: [1008, 760] });
-  builder.patch(growthGrid, { pos: [-265, -75], rect_size: [998, 730] });
-  builder.patchComponent(growthGrid, GRID_VIEW, {
-    FixedCount: 8, FixedType: 0, CellSize: { x: 112, y: 112 }, Spacing: { x: 10, y: 10 },
-    Padding: { left: 8, right: 8, top: 8, bottom: 8 },
-  });
-  builder.patch(growthTemplate, { pos: [0, 0], rect_size: [112, 112] });
-  builder.patch(growthContent, { pos: [0, 0], rect_size: [112, 112] });
-  builder.patch(growthContent + '/Icon', { pos: [0, 0], rect_size: [84, 84] });
+  // Current grid contract, owned by patch_warehouse_browse_controls.cjs (2026-10-09 warehouse browse layout):
+  // list panels 980x760 aligned to the WEAPON..CONSUMABLE tab edges, 924x704 viewports, ten square columns
+  // with 10 gaps and no padding, hidden scroll bars, and the 112-unit motion card scaled down to the cell.
+  // This script must not restore the retired 8x112 grid (1008-wide panel), which overlapped the new layout.
+  const cell = (924 - 9 * 10) / 10;
+  for (const panel of [equipmentPanel, growthPanel]) builder.patch(panel, { pos: [-248, -75], rect_size: [980, 760] });
+  builder.patch(equipmentGrid, { pos: [0, 0], rect_size: [924, 704] });
+  builder.patch(growthGrid, { pos: [-248, -75], rect_size: [924, 704] });
+  for (const [grid, template, content] of [[equipmentGrid, equipmentTemplate, equipmentContent],
+    [growthGrid, growthTemplate, growthContent]]) {
+    builder.patchComponent(grid, GRID_VIEW, {
+      FixedCount: 10, FixedType: 0, CellSize: { x: cell, y: cell }, Spacing: { x: 10, y: 10 },
+      Padding: { left: 0, right: 0, top: 0, bottom: 0 }, ScrollBarVisible: 2, UseScroll: true,
+    });
+    builder.patch(template, { rect_size: [cell, cell] });
+    const motionScale = builder.getComponent(content, UI_TRANSFORM).UIScale;
+    // Keep Maker's serialized float when it already matches; only repair a different scale.
+    if (Math.abs((motionScale?.x ?? 1) - cell / 112) > 1e-6 || Math.abs((motionScale?.y ?? 1) - cell / 112) > 1e-6) {
+      builder.patchComponent(content, UI_TRANSFORM, {
+        UIScale: { x: cell / 112, y: cell / 112, z: 1 }, Scale: { x: cell / 112, y: cell / 112, z: 1 } });
+    }
+  }
 
   const repairedPanel = builder.getComponent(equipmentPanel, UI_TRANSFORM);
   const panelRight = repairedPanel.anchoredPosition.x + repairedPanel.RectSize.x / 2;
   const detailLeft = detailTransform.anchoredPosition.x - detailTransform.RectSize.x / 2;
-  if (panelRight !== 239 || detailLeft !== 261 || detailLeft - panelRight !== 22) {
+  // The detail card is independently authored. Keep its current width/origin;
+  // require the browse layout's tab gutter (CONSUMABLE right edge 242 -> MATERIAL left edge 254).
+  if (panelRight !== 242 || detailLeft - panelRight < 12) {
     throw new Error(`Warehouse grid repair gap changed: panelRight=${panelRight} detailLeft=${detailLeft}`);
   }
 }
@@ -238,10 +245,10 @@ if (b.find(grTpl)) {
 }
 
 // 4. Right Item Detail Panel (CurrentPanel)
-// Extended vertically down to y = -455 (height 760), perfectly matching Left Panel
+// Preserve the independently authored detail card's current geometry.
 const D = E + '/CurrentPanel';
 skin(D, 'panel-content', 1);
-b.patch(D, { pos: [486, -75], rect_size: [450, 760], display_order: 10 });
+b.patch(D, { display_order: 10 });
 b.patchComponent(D, S, { Color: white, Enable: true });
 
 // Keep the item detail panel free of decorative marks, including behind the M/P badge.

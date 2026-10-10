@@ -128,7 +128,8 @@ script SharedStorageLogic extends Logic
 			if errorCode == 0 or errorCode == self:MissingCode() then
 				local resolved = errorCode == self:MissingCode() and "" or (value or "")
 				self:RememberLastKnownGood(storageName, key, resolved)
-				return { ok = true, code = "OK", value = resolved, missing = errorCode == self:MissingCode() }
+				return { ok = true, code = "OK", value = resolved,
+					missing = errorCode == self:MissingCode() or value == nil }
 			end
 			-- Exhaustion is not a transient transport retry; retain stale/failed evidence for the caller.
 			if errorCode == 1000005 then break end
@@ -163,7 +164,7 @@ script SharedStorageLogic extends Logic
 			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #readKeys, "", 1) end)
 		local code, pages = storage:BatchGetAndWait(readKeys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
-		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = code } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
 		local read = _MasterDataValueLogic:ReadStoragePages(pages)
 		if not read.ok then return read end
@@ -178,7 +179,7 @@ script SharedStorageLogic extends Logic
 	method table ReadAccountDirectoryPages()
 		-- Returns a native read cursor without opening any account domain or session keys.
 		local observation=nil
-		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_LIST","GetPagesAndWait",nil,0,"",1) end)
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_LIST","GetUserDataStoragePagesAndWait",nil,0,"",1) end)
 		local code,pages=_DataStorageService:GetUserDataStoragePagesAndWait()
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") _DiagnosticLogLogic:TrackStorageReadPages(observation,pages) end)
 		return {code=code,pages=pages}
@@ -246,6 +247,7 @@ script SharedStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadOperatorAuditPartition(string storageName, string day, integer maxRecords)
+		-- Distinguish a truly empty partition from a failed read; never initialize or rewrite audit history.
 		local counter = _DataStorageService:GetSortableDataStorage(storageName .. "_INDEX_V2")
 		local indexObservation = nil
 		pcall(function() indexObservation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -253,7 +255,18 @@ script SharedStorageLogic extends Logic
 		local code, count = counter:GetAndWait(day)
 		-- The Sortable integer is one scalar, not a serialized account payload.
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(indexObservation, code, "") end)
-		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
+		-- Native Sortable absence also returns success with nil; never treat other errors or malformed values as missing.
+		if code == 1000002 or (code == 0 and count == nil) then
+			return { ok = true, code = 0, nativeCode = code, missing = true, keys = {}, items = {}, values = {} }
+		end
+		if code ~= 0 then return { ok = false, code = "AUDIT_INDEX_READ_FAILED", nativeCode = code,
+			resourceExhausted = code == 1000005, retryable = false } end
+		if type(count) ~= "number" or count < 0 or count > 9007199254740991 or count % 1 ~= 0 then
+			return { ok = false, code = "AUDIT_INDEX_INVALID", nativeCode = code, retryable = false }
+		end
+		if count == 0 then
+			return { ok = true, code = 0, nativeCode = code, missing = false, keys = {}, items = {}, values = {} }
+		end
 		local keys = {}
 		local upper = math.min(count, maxRecords)
 		for sequence = upper, math.max(1, upper - self:GetOperationsPolicy().OPS_AUDIT_SNAPSHOT_MAX + 1), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
@@ -263,10 +276,14 @@ script SharedStorageLogic extends Logic
 			"AUDIT_PARTITION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
 		local readCode, pages = storage:BatchGetAndWait(keys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, readCode, "") end)
-		if readCode ~= 0 or pages == nil then return { ok = false } end
+		if readCode ~= 0 then return { ok = false, code = "AUDIT_PARTITION_READ_FAILED", nativeCode = readCode,
+			resourceExhausted = readCode == 1000005, retryable = false } end
+		if pages == nil then return { ok = false, code = "AUDIT_PARTITION_READ_INVALID", nativeCode = readCode,
+			retryable = false } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
 		local read = _MasterDataValueLogic:ReadStoragePages(pages)
 		read.keys = keys
+		read.nativeCode = read.code
 		return read
 	end
 
@@ -282,6 +299,22 @@ script SharedStorageLogic extends Logic
 		local code, ticket = storage:IncreaseAndWait(key, 1)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		return { ok = code == 0 and ticket == 1, nativeCode = code }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResetRejectedSharedInitializer(string storageName, string electionKey, table saved, table confirmed)
+		-- One reset boundary: a rejected create and fresh proof of absence, restricted to shared game documents.
+		if storageName ~= "DE_MAIL_INIT_V1" and storageName ~= "DE_LIVEOPS_INIT_V1" then
+			return { attempted = false }
+		end
+		if saved.nativeCode ~= 1000005 or not confirmed.ok or confirmed.stale == true
+			or confirmed.missing ~= true or confirmed.value ~= "" then return { attempted = false } end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+		local code = _DataStorageService:GetSortableDataStorage(storageName):SetAndWait(electionKey, 0)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		return { attempted = true, nativeCode = code }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -311,16 +344,11 @@ script SharedStorageLogic extends Logic
 		-- ResourceExhausted is a rejected request, not an in-flight target write. If a fresh read
 		-- also proves the target is still absent, release only this mail-election seed so a later
 		-- independent request may elect a creator. The current call remains non-retryable.
-		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
-			and confirmed.missing == true and confirmed.value == "" then
-			local resetObservation = nil
-			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
-			local resetCode = counter:SetAndWait(electionKey, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+		local reset = self:ResetRejectedSharedInitializer("DE_MAIL_INIT_V1", electionKey, saved, confirmed)
+		if reset.attempted then
 			return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
-				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
-				initializerResetNativeCode = resetCode }
+				resourceExhausted = true, retryable = false, initializerReset = reset.nativeCode == 0,
+				initializerResetNativeCode = reset.nativeCode }
 		end
 		return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
 			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
@@ -350,17 +378,11 @@ script SharedStorageLogic extends Logic
 		if confirmed.ok and confirmed.stale ~= true and confirmed.value ~= "" then
 			return { ok = true, code = "OK", created = false, reconciled = true }
 		end
-		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
-			and confirmed.missing == true and confirmed.value == "" then
-			local counter = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1")
-			local resetObservation = nil
-			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
-				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
-			local resetCode = counter:SetAndWait(electionKey, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+		local reset = self:ResetRejectedSharedInitializer("DE_LIVEOPS_INIT_V1", electionKey, saved, confirmed)
+		if reset.attempted then
 			return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
-				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
-				initializerResetNativeCode = resetCode }
+				resourceExhausted = true, retryable = false, initializerReset = reset.nativeCode == 0,
+				initializerResetNativeCode = reset.nativeCode }
 		end
 		return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
 			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
@@ -389,15 +411,8 @@ script SharedStorageLogic extends Logic
 		if confirmed.ok and confirmed.stale ~= true and confirmed.value == value then
 			return { ok = true, code = "OK", reconciled = true }
 		end
-		local resetCode = nil
-		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
-			and confirmed.missing == true and confirmed.value == "" then
-			local observation = nil
-			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
-			resetCode = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1"):SetAndWait(electionKey, 0)
-			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, resetCode, "") end)
-		end
+		local reset = self:ResetRejectedSharedInitializer("DE_LIVEOPS_INIT_V1", electionKey, saved, confirmed)
+		local resetCode = reset.nativeCode
 		log_warning("DE-P2 LIVEOPS_CREATE_UNCONFIRMED key=" .. key .. " native=" .. tostring(saved.nativeCode)
 			.. " initializerReset=" .. tostring(resetCode == 0))
 		return { ok = false, code = "LIVEOPS_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,

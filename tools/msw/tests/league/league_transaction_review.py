@@ -17,6 +17,8 @@ class LeagueTransactionReview(unittest.TestCase):
         cls.harness = create_harness()
         cls.lua = cls.harness.lua
         cls.harness.load_class("LeagueApplicationLogic", {"Failure", "RechargeTicket"})
+        cls.harness.load_class("LeagueApplicationSupportLogic", {"IsLeagueUnlocked"})
+        cls.harness.load_class("ExpeditionProgressionDomainLogic", {"IsLeagueUnlocked", "LeagueUnlockLevel"})
         cls.harness.load_class("LeagueTicketPolicyLogic")
         cls.harness.load_class("PlayerLeagueComponent")
 
@@ -79,7 +81,9 @@ class LeagueTransactionReview(unittest.TestCase):
             resources:Hydrate(_HttpService:JSONEncode({schemaVersion=4, dataVersion=1, gold=0,
                 wallet={schemaVersion=1, dimension_crystal=1000},
                 appliedOps={schemaVersion=1}, appliedOpOrder={'__ORDER_SENTINEL__'}}))
-            _LeagueApplicationLogic.ResolveDomains = function() return {league=league, resources=resources} end
+            -- Payment scenarios start from an account already eligible for the live level gate.
+            core = {GetExpeditionProgression=function() return {level=2} end}
+            _LeagueApplicationLogic.ResolveDomains = function() return {league=league, resources=resources, core=core} end
             _LeagueApplicationLogic.ResolveProfile = function() return {} end
             _LeagueProjectionSupportLogic.BuildLeagueView = function(self, data)
                 return {ticket=_MasterDataValueLogic:CopyValue(data.ticket)}

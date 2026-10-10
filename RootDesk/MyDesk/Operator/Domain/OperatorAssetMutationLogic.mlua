@@ -219,11 +219,11 @@ script OperatorAssetMutationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Apply(table resources, table inventory, table activeRun, table pendingJobs, table evaluated, boolean allowEquipped)
-		-- Re-checks the same safety rules, then mutates the detached copies.
+		-- Mutate with the refreshed plan that passed validation, so effects and returned changes agree.
 		if evaluated == nil or not evaluated.ok then return { ok = false, code = "PREVIEW_STALE" } end
 		local again = self:Evaluate(resources, inventory, activeRun, pendingJobs, self:AssetsFromChanges(evaluated.changes), allowEquipped)
 		if not again.ok then return again end
-		for _, change in ipairs(evaluated.changes) do
+		for _, change in ipairs(again.changes) do
 			if change.kind == "ENERGY" then resources.energy.current = resources.energy.current - change.quantity
 			elseif change.kind == "GOLD" then resources.gold = resources.gold - change.quantity
 			elseif change.kind == "WALLET" then

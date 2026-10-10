@@ -1,12 +1,25 @@
 """Server and dispatch paths for an extra dungeon in an existing grade and theme."""
+import csv
 import json
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from mlua_test_harness import create_harness, lower_compound_assignments
+from mlua_test_harness import create_harness, lower_compound_assignments, ROOT
 
+
+
+def load_neutral_personality(h):
+    # Catalog input is neutral; adjustment/cap behavior remains the authored policy.
+    h.load_class("PersonalityPolicyLogic", {"BuildPartyAdjustedSnapshots", "GetDungeonPartyModifiers"})
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv").open(encoding="utf-8-sig", newline="") as stream:
+        cap = int(next(row for row in csv.DictReader(stream) if row["enabled"] == "true")["practicalStatCap"])
+    def definition(_, tag):
+        assert tag == "", "fixture has only neutral personalities"
+        return h.lua.table_from({"tag": ""})
+    h.lua.globals()._PersonalityCatalogLogic = h.lua.table_from({"EnsureLoaded": lambda _: True, "GetDefinition": definition})
+    h.lua.globals()._CharacterLifecycleCatalogLogic = h.lua.table_from({"EnsureLoaded": lambda _: True, "GetPracticalStatCap": lambda _: cap})
 
 class DungeonCatalogExtension(unittest.TestCase):
     def test_multiline_compound_assignment_lowering_preserves_statement_boundary(self):
@@ -266,7 +279,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             view.SessionActive = true
             view.ScreenRoot = {Enable=true}
             view.GetSquadJobLockReason = function() return "" end
-            _ExpeditionDispatchBackgroundSupportLogic = {RestoreDungeonSelectionBackground=function() end}
+            _ExpeditionDispatchBackgroundSupportLogic = {RestoreDungeonSelectionBackground=function() end, RestoreDefaultBackground=function() end}
             _IllustratedLoadingLogic = {Begin=function() end}
             _UtilLogic = {NewGuid=function() return "guid" end}
             _UIScreenStateLogic = {Navigate=function(_, action, payload)
@@ -313,6 +326,7 @@ class DungeonCatalogExtension(unittest.TestCase):
         h = create_harness()
         h.load_class("PlayerRunStateSupportLogic", only={"SupportStartRun", "SupportCreateManualRunRecord"})
         h.load_class("ManualExplorationLogic", only={"ConfigureDungeonSession"})
+        load_neutral_personality(h)
         h.load_class("ManualExplorationRunDomainLogic", only={
             "ConfigureDungeonSession", "SupportApplyGeneratedNodeLayout"})
         h.lua.execute("""
@@ -350,6 +364,7 @@ class DungeonCatalogExtension(unittest.TestCase):
                 return {id="none", startingSupply=10} end}
             _ExplorationRuleCatalogLogic={
                 GetInteger=function() return 1 end,
+                GetThemeRules=function() return {mobilityBp=10000} end,
                 GetPortOpenTick=function() return 2 end,
                 GetCollapseTick=function() return 9 end
             }
@@ -445,6 +460,17 @@ class DungeonCatalogExtension(unittest.TestCase):
                 "ApplySupportPayload", "ConsumeRewardCharge", "PrepareForPersistence", "IsNonNegativeInteger"},
             "PlayerDBManagerComponent": {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"},
             "PlayerSaveCoordinatorComponent": None,
+            "GameplayFactOutboxLogic": {"EnlistExplorationAttempt", "StageExplorationAttempt", "Stage", "PrepareDrain", "GetOperationsPolicy"},
+            "PlayerGameplayFactOutboxComponent": None,
+            "PlayerQuestProgressComponent": None,
+            "PlayerAchievementProgressComponent": None,
+            "ObjectiveProgressLogic": {"ApplyFactRecord"},
+            "ObjectiveCatalogLogic": None,
+            "ObjectiveProgressPayloadPolicyLogic": None,
+            "LeagueSeasonRewardDomainLogic": {"ResolveMilestones"},
+            "UtcSchedulePolicyLogic": None,
+            "SquadRuleCatalogLogic": {"GetLeagueSquadId"},
+            "OperationsPolicyCatalogLogic": None,
             "LiveOpsJournalStorageLogic": None,
             "OperatorOperationReceiptLogic": {"Normalize", "ValidKey"},
             "PersistencePayloadCodecLogic": None,
@@ -460,6 +486,10 @@ class DungeonCatalogExtension(unittest.TestCase):
                 "CreateRunWithRivals", "ConfigureDungeonSession", "EnsureActivityToken"},
             "ManualExplorationActivityDomainLogic": None,
             "DungeonExplorationRulesSupportLogic": None,
+            "ExplorationRuleCatalogLogic": None,
+            "ExplorationRuleCatalogLoaderLogic": None,
+            "ExplorationRuleCatalogLoaderSupportLogic": None,
+            "ExplorationRuleCatalogParseLogic": None,
             "ManualExplorationRunDomainLogic": None,
             "ExplorationPartyHpDomainLogic": None,
             "ExplorationCombatDefeatDomainLogic": None,
@@ -496,6 +526,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             "SkillSelectionPolicyLogic": None,
             "CharacterLifecycleCatalogLogic": None,
             "PersonalityPolicyLogic": None,
+            "PersonalityTagLogic": None,
             "PersonalityCatalogLogic": None,
             "CombatFormulaLogic": {"ComputeMaxHp", "ComputeAttack", "ComputeMagic"},
             "CombatDefinitionRepositoryLogic": None,
@@ -562,6 +593,10 @@ class DungeonCatalogExtension(unittest.TestCase):
             _ProjectReadinessLogic.IsReady = true
             local graph = {graphId="GRAPH_EXTRA", nodeOrder={"N0", "N1"}, startOrder={"N0", "N1"},
                 adjacency={N0={"N1"}, N1={"N0"}}}
+            -- This synthetic two-node dungeon has no authored boss pool.
+            _DungeonContentRepositoryLogic={GetDungeonMonsterPool=function(_,id,tier)
+                assert(id=='DUN_LOW_FOREST_B' and tier=='BOSS');return {}
+            end}
             local dungeon = {dungeonId="DUN_LOW_FOREST_B", themeId="FOREST", grade="LOWER", enabled=true,
                 displayName="Forest B", nodeMapId="GRAPH_EXTRA", partyCount=1, recommendedPower=1}
             _DungeonCatalogLogic = {
@@ -659,11 +694,22 @@ class DungeonCatalogExtension(unittest.TestCase):
                 self.LastResultCode = code
                 self.LastPayloadJson = payloadJson
             end
+            outbox=_PlayerGameplayFactOutboxComponent
+            quests=_PlayerQuestProgressComponent
+            achievements=_PlayerAchievementProgressComponent
+            for _,component in ipairs({outbox,quests,achievements}) do
+                component:Hydrate(component:BuildDefaultPayload())
+            end
+            _OperationalFlagLogic={IsFeatureEnabled=function()return true end}
             owner = {Id="owner-1", PlayerComponent={UserId="user-1", ProfileCode="profile-1"},
                 GetComponent=function(_, name)
                     if name == "script.PlayerCoreDataComponent" then
-                        return {GetOrCreatePublicOwnerId=function() return "public-owner" end}
+                        return {GetOrCreatePublicOwnerId=function() return "public-owner" end,
+                            GetExpeditionProgression=function() return {level=1} end}
                     end
+                    if name == "script.PlayerGameplayFactOutboxComponent" then return outbox end
+                    if name == "script.PlayerQuestProgressComponent" then return quests end
+                    if name == "script.PlayerAchievementProgressComponent" then return achievements end
                     if name == "script.PlayerRunStateComponent" then return runState end
                     if name == "script.SquadDataComponent" then return squads end
                     if name == "script.CharacterDataComponent" then return characters end
@@ -680,7 +726,9 @@ class DungeonCatalogExtension(unittest.TestCase):
             bridge.Entity = owner
             coordinator.Entity = owner
             runState.Entity = owner
+            runState:EnsureEphemeralRuntimeState()
             characters.Entity = owner
+            outbox.Entity=owner;quests.Entity=owner;achievements.Entity=owner
             resources.Entity = owner
             _UserService = {LocalPlayer=nil, GetUserEntityByUserId=function(_, id)
                 return id == "user-1" and owner or nil end}
@@ -842,8 +890,10 @@ class DungeonCatalogExtension(unittest.TestCase):
         self.assertTrue(g.headerValid)
         self.assertEqual(g.headerModel, "EPHEMERAL_RUN_V1")
         self.assertFalse(g.headerHasProgress)
-        self.assertEqual(set(g.deferredKeys.split(",")), {"ActiveRun", "Characters", "Resources"})
-        self.assertEqual(len(g.dirtyKeys), 3)
+        self.assertEqual(set(g.deferredKeys.split(",")), {"ActiveRun", "Characters", "Resources", "GameplayFactOutbox", "QuestProgress", "AchievementProgress"})
+        self.assertEqual(len(g.dirtyKeys), 6)
+        self.assertEqual(g.quests.GetData(g.quests).facts.DUNGEON_ENTER, 1)
+        self.assertIsNotNone(g.outbox.GetData(g.outbox).receipts["exploration-start:MANUAL:" + g.savedRunActualId])
         self.assertTrue(g.dispatchLogged)
         self.assertTrue(g.migrateOk)
         self.assertEqual(g.coldDungeon, "DUN_LOW_FOREST_B")

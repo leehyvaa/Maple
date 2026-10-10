@@ -1,5 +1,7 @@
 # 아이템·스킬 실측 밸런싱 작업 상태
 
+> 과거 연구 진행 기록이다. 종료된 실행 폴더는 2026-10-07 정리 복구본/Git 이력에 보관하며 이 문서의 옛 결과 경로를 현재 실행 입력으로 사용하지 않는다. 현재 자료는 SimulationReports/README.md, 반영 근거는 Archive/Operations/20261008/Balance_Publication_History.md를 따른다.
+
 최신 재개 기록은 아래 **「2026-10-02 제한된 수치 반복 조정」** 절과 `SimulationReports/skill-iterative-audit/progress.json`이다. 정밀 조사 시작·전설8차 및 이전의 미완료 수·PID·4=5 임시 설계·실측 장비 수치·Lv×25 표시 정책은 당시 기록이며 현재 실행 상태로 재사용하지 않는다.
 
 ## 2026-10-02 제한된 수치 반복 조정

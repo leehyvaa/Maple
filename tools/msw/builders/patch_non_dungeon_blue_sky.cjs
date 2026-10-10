@@ -33,6 +33,10 @@ function isThemeTarget(e) {
   if (/\/ManualEmergencyConfirmRoot(?:\/|$)/.test(e.path)) return false;
   // Skill icon cooldown sweeps and stack badges are tinted flat masks (lib/skill_icon_ui.cjs), not skins.
   if (/\/(?:Cooldown|CountBackground)$/.test(e.path)) return false;
+  // Spotlight dim film (e.g. EquipmentTab/ConfirmPopup/Shade/Tile1..12) is black SOLID_RUID tiles placed at
+  // runtime around a lit hole; like Backdrop/Dim it is a film, not a skin. SOLID_RUID is also the flat
+  // divider role, so theming it would paint white tiles over the screen.
+  if (/\/Shade\/Tile\d+$/.test(e.path)) return false;
   // Headquarters also contains the approved home reference. Only these separate
   // screens may be migrated; never recolor their shared home/window ancestors.
   if (/^\/ui\/HeadquartersUI(?:\/|$)/.test(e.path)) {

@@ -200,7 +200,7 @@ class PublicPowerSeparationTests(unittest.TestCase):
     def test_public_slot_level_means_include_utility_and_all_items_fit_twenty_percent(self):
         from tools.msw.balance.equipment_value_budget import EquipmentValueModel
         from tools.msw.balance.power_display_calibration import derive_equipment_scores
-        evidence = json.loads((ROOT / "SimulationReports/item-skill-balance-20260927/theme-display-round-06/mathematical-balance.json").read_text(encoding="utf-8"))
+        evidence = json.loads((ROOT / "tools/msw/fixtures/public_power_reference.json").read_text(encoding="utf-8"))
         model = EquipmentValueModel(evidence["runtime_constants"], evidence["policy"])
         model.anchors, model.utility_price = evidence["top_budgets"], evidence["utility_price"]
         derived = derive_equipment_scores(model, self.host.rows("EquipmentCatalogData"))

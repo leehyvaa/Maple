@@ -2,6 +2,7 @@
 
 This is host Lua regression coverage, not an MSW rendering or storage integration test.
 """
+import csv
 import sys
 import unittest
 from pathlib import Path
@@ -11,14 +12,28 @@ sys.path.insert(0, str(ROOT / "tools/msw"))
 from mlua_test_harness import create_harness
 
 
+
+def load_neutral_personality(h):
+    # Catalog input is neutral; adjustment/cap behavior remains the authored policy.
+    h.load_class("PersonalityPolicyLogic", {"BuildPartyAdjustedSnapshots", "GetDungeonPartyModifiers"})
+    with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv").open(encoding="utf-8-sig", newline="") as stream:
+        cap = int(next(row for row in csv.DictReader(stream) if row["enabled"] == "true")["practicalStatCap"])
+    def definition(_, tag):
+        assert tag == "", "fixture has only neutral personalities"
+        return h.lua.table_from({"tag": ""})
+    h.lua.globals()._PersonalityCatalogLogic = h.lua.table_from({"EnsureLoaded": lambda _: True, "GetDefinition": definition})
+    h.lua.globals()._CharacterLifecycleCatalogLogic = h.lua.table_from({"EnsureLoaded": lambda _: True, "GetPracticalStatCap": lambda _: cap})
+
 class AltarRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("InventoryOperationCatalogLogic", {"IsRetiredUnusedMaterial", "CanonicalEngravingScrollId"})
         for name, methods in {
             "HiddenBossAltarDomainLogic": None,
             "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems", "EnsureRecoveredItems", "BuildRecoveredItemKey", "AddRecoveredItem"},
             "DungeonExplorationRulesLogic": {"GetTuning", "EnsureHiddenBossSpawnNode", "ShouldActivateHiddenBoss", "RegisterHiddenBossSealTrigger", "HashDeterministic"},
             "DeterministicRandomLogic": None,
+            "ExplorationJournalDomainLogic": {"GetTraceKey", "EnsureTraceClock", "SyncTraceLifetime", "BuildLiveTraceIndex"},
             "ManualExplorationRunDomainLogic": {"AdvanceDungeonTick"},
             "ManualExplorationActivityDomainLogic": {"BroadcastWorldNotification", "ResolveEventActivity", "ApplyRivalPlunderPlan"},
             "DungeonEventLogic": {"BroadcastWorldNotification"},
@@ -30,7 +45,13 @@ class AltarRegression(unittest.TestCase):
         }.items():
             self.h.load_class(name, methods)
         self.lua = self.h.lua
+        self.h.load_class("ManualExplorationEnvironmentDomainLogic", {"SupportExpireEnvironmentTraces"})
+        expire_traces = self.h.lua.globals()._ManualExplorationEnvironmentDomainLogic.SupportExpireEnvironmentTraces
+        self.h.load_class("ManualExplorationPartyDomainLogic", {"ExpireRivalIntel"})
+        expire_intel = self.h.lua.globals()._ManualExplorationPartyDomainLogic.ExpireRivalIntel
         self.lua.execute(PORTS)
+        self.lua.globals()._ManualExplorationEnvironmentDomainLogic.SupportExpireEnvironmentTraces = expire_traces
+        self.lua.globals()._ManualExplorationPartyDomainLogic.ExpireRivalIntel = expire_intel
 
     def test_one_event_quota_is_replaced_and_repeated_placement_is_stable(self):
         self.lua.execute("""
@@ -229,21 +250,26 @@ class MobilityOwnershipRegression(unittest.TestCase):
     def test_grant_expiry_and_party_queries_share_bounded_projection_and_exact_deltas(self):
         h = create_harness()
         h.load_class('ExplorationResourceDeltaDomainLogic')
+        load_neutral_personality(h)
         h.load_class('ManualExplorationPartyDomainLogic', {'GetPartySchemaMobility'})
         h.load_class('DungeonExplorationRulesSupportLogic', {'ClampInteger'})
         h.lua.execute('''
             _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                local values={BASIS_POINTS_FULL=10000,PERCENT_FULL=100,
+                    MOBILITY_BASE=8,MOBILITY_AGI_OFFSET=1,MOBILITY_AGI_STEP=10,MOBILITY_STEP_GAIN=1,
+                    MOBILITY_BASE_MIN=1,MOBILITY_BASE_MAX=10,MOBILITY_RATIO_MIN_BP=0,MOBILITY_RATIO_MAX_BP=10000}
+                if values[key]~=nil then return values[key] end
                 if key=='MOBILITY_FINAL_MIN' then return 1 end
                 if key=='MOBILITY_FINAL_MAX' then return 10 end
                 if key=='RESOURCE_DELTA_RETAINED' then return authoredExplorationRules[key] end
                 error(key)
-            end}
+            end,GetThemeRules=function(_,theme)assert(theme=='LAVA');return {mobilityBp=10000}end}
             _DungeonExplorationRulesLogic={GetPartyMobility=function(_,snapshots,theme)
                 assert(theme=='LAVA' and snapshots[1].mobility==8)
                 return snapshots[1].mobility
             end}
             local delta=_ExplorationResourceDeltaDomainLogic
-            local party={mobility=8,supply=4,snapshots={{mobility=8}}}
+            local party={mobility=8,supply=4,snapshots={{stats={agi=1}}}}
             local run={elapsedTicks=5,dungeonTheme='LAVA'}
             delta:GrantMobility(run,party,5,2)
             assert(party.mobility==10 and party.mobilityEffects[1].expiresTick==7)

@@ -336,7 +336,8 @@ script PendingJobSupportLogic extends Logic
 		-- Indexes the character aggregate for lifecycle rules without changing its stored order.
 		local characterDataHandle = characterData
 		local result = {}
-		local data = characterDataHandle:CreateWorkingCopy()
+		local data = characterDataHandle ~= nil and characterDataHandle:CreateWorkingCopy() or nil
+		if data == nil or type(data.characters) ~= "table" then return nil end
 		for _, character in ipairs(data.characters) do
 			result[character.characterId] = character
 		end
@@ -357,6 +358,16 @@ script PendingJobSupportLogic extends Logic
 		data.dataVersion += 1
 		characterDataHandle:ReplaceData(data)
 	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportPrepareLifecycleCharacters(table pendingJobs, any characterData)
+		-- One ready-draft boundary for lifecycle commands; an unavailable roster cannot trigger lifecycle backfill.
+		local characters = self:SupportBuildCharacterMap(characterData)
+		if characters == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local lifecycle = pendingJobs:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		return { ok = true, lifecycle = lifecycle, characters = characters }
+	end
 	@ExecSpace("ServerOnly")
 	method table SupportStartLifecycleJob(table dataIn, table pendingJobs,
 			string kind, string characterId, string clientActionId, any characterData, any resources, any inventory)
@@ -367,10 +378,9 @@ script PendingJobSupportLogic extends Logic
 		---@type PlayerInventoryComponent
 		local inventoryHandle = inventory
 		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=START kind=" .. tostring(kind))
-		local lifecycle = pendingJobs:EnsureLifecycle()
-		if lifecycle == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
+		local prepared = self:SupportPrepareLifecycleCharacters(pendingJobs, characterData)
+		if not prepared.ok then return prepared end
+		local lifecycle, characters = prepared.lifecycle, prepared.characters
 		-- Auto expeditions own members through PendingJobs, without a character runLockId.
 		-- Preserve completed start retries before rejecting a conflicting lifecycle job.
 		if (kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" or kind == "RETIRE" or kind == "PROMOTE")
@@ -378,7 +388,6 @@ script PendingJobSupportLogic extends Logic
 			and pendingJobs:HasActiveJobForCharacter(characterId) then
 			return { ok = false, code = "CHARACTER_BUSY", mutated = false, lifecycle = lifecycle }
 		end
-		local characters = self:SupportBuildCharacterMap(characterData)
 		local character = characters[characterId]
 		local rule = _FacilityLogic:GetJobRuleForState(kind, lifecycle, character)
 		if rule == nil then
@@ -508,10 +517,9 @@ script PendingJobSupportLogic extends Logic
 				or resourcesHandle:GetData() == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local lifecycle = pendingJobs:EnsureLifecycle()
-		if lifecycle == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
+		local prepared = self:SupportPrepareLifecycleCharacters(pendingJobs, characterData)
+		if not prepared.ok then return prepared end
+		local lifecycle, characters = prepared.lifecycle, prepared.characters
 		local requestedJob = lifecycle.jobs ~= nil and lifecycle.jobs[jobId] or nil
 		local policyCode = requestedJob ~= nil and requestedJob.kind == "SCOUT"
 			and _PaidRandomPolicyLogic:CheckScoutJob(ownerEntity, requestedJob, false) or "OK"
@@ -528,7 +536,6 @@ script PendingJobSupportLogic extends Logic
 				lifecycle = lifecycle, job = requestedJob, rosterCurrent = capacity.current, rosterCapacity = capacity.capacity }
 			end
 		end
-		local characters = self:SupportBuildCharacterMap(characterData)
 		-- A failed equipment grant must leave the recruit job claimable, including its decoded cache.
 		if scoutClaimable then lifecycle = _HttpService:JSONDecode(_HttpService:JSONEncode(lifecycle)) end
 		local result = _FacilityLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
@@ -633,55 +640,42 @@ script PendingJobSupportLogic extends Logic
 	method table SupportAssignLifecycleInstructor(table dataIn, table pendingJobs,
 			string instructorId, string characterId, string clientActionId, any characterData)
 		-- Assigns an instructor and commits both lifecycle and character aggregates together.
-		local data = dataIn
-		local lifecycle = pendingJobs:EnsureLifecycle()
-		if lifecycle == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		local characters = self:SupportBuildCharacterMap(characterData)
-		local result = _FacilityLogic:AssignInstructor(
-			lifecycle, characters, instructorId, characterId, clientActionId)
-		if result.ok and not result.duplicate then
-			self:SupportCommitCharacterMap(characterData, characters)
-		end
-		data.lifecycle = lifecycle
-		if result.ok and not result.duplicate then
-			data.dataVersion += 1
-		end
-		local payloadJson = _HttpService:JSONEncode(data)
-		if result.ok and not result.duplicate then
-			log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=ASSIGN_INSTRUCTOR")
-		end
-		return { ok = result.ok, code = result.code,
-			mutated = result.ok and not result.duplicate, lifecycle = lifecycle,
-			payloadJson = payloadJson, data = data }
+		return self:SupportChangeLifecycleInstructor(dataIn, pendingJobs,
+			instructorId, characterId, clientActionId, true, characterData)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportUnassignLifecycleInstructor(table dataIn, table pendingJobs,
 			string characterId, string clientActionId, any characterData)
 		-- Releases an instructor assignment and commits both affected aggregates.
+		return self:SupportChangeLifecycleInstructor(dataIn, pendingJobs,
+			"", characterId, clientActionId, false, characterData)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportChangeLifecycleInstructor(table dataIn, table pendingJobs,
+			string instructorId, string characterId, string clientActionId, boolean assigning, any characterData)
+		-- Owns the shared ready-draft, mutation, character publication, lifecycle version, and response sequence.
 		local data = dataIn
-		local lifecycle = pendingJobs:EnsureLifecycle()
-		if lifecycle == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		local prepared = self:SupportPrepareLifecycleCharacters(pendingJobs, characterData)
+		if not prepared.ok then return prepared end
+		local lifecycle, characters = prepared.lifecycle, prepared.characters
+		local result
+		if assigning then
+			result = _FacilityLogic:AssignInstructor(lifecycle, characters, instructorId, characterId, clientActionId)
+		else
+			result = _FacilityLogic:UnassignInstructor(lifecycle, characters, characterId, clientActionId)
 		end
-		local characters = self:SupportBuildCharacterMap(characterData)
-		local result = _FacilityLogic:UnassignInstructor(
-			lifecycle, characters, characterId, clientActionId)
-		if result.ok and not result.duplicate then
-			self:SupportCommitCharacterMap(characterData, characters)
+		if not result.ok or result.duplicate then
+			-- Publishing a newly encoded no-op draft changes bytes/key order and falsely makes the UoW dirty.
+			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, data = data }
 		end
+		self:SupportCommitCharacterMap(characterData, characters)
 		data.lifecycle = lifecycle
-		if result.ok and not result.duplicate then
-			data.dataVersion += 1
-		end
+		data.dataVersion += 1
 		local payloadJson = _HttpService:JSONEncode(data)
-		if result.ok and not result.duplicate then
-			log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=UNASSIGN_INSTRUCTOR")
-		end
-		return { ok = result.ok, code = result.code,
-			mutated = result.ok and not result.duplicate, lifecycle = lifecycle,
+		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=" .. (assigning and "ASSIGN_INSTRUCTOR" or "UNASSIGN_INSTRUCTOR"))
+		return { ok = true, code = result.code, mutated = true, lifecycle = lifecycle,
 			payloadJson = payloadJson, data = data }
 	end
 

@@ -314,8 +314,15 @@ script SharedEndgameStorageSupportLogic extends Logic
 			if #keys > 0 then
 				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(port.snapshotStorageName)
 				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+				local storageObservation = nil
+				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
+					"SNAPSHOT_QUERY", "BatchGetAndWait", nil, #keys, "", 1) end)
 				local result = _SharedStorageBatchLogic:ReadGlobal(port.snapshotStorageName, keys)
 				local code, pages = result.code, result.pages
+				pcall(function()
+					_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
+					_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
+				end)
 				if code ~= 0 or pages == nil then return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} } end
 				local read = _MasterDataValueLogic:ReadStoragePages(pages)
 				if not read.ok then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(read.code), snapshots = {} } end
@@ -429,9 +436,11 @@ script SharedEndgameStorageSupportLogic extends Logic
 	method table SupportAppendSeasonPartKeys(table ref, table keys)
 		-- Checks persisted reference shape before using it as a bounded list of fragment keys.
 		if type(ref) ~= "table" or type(ref.prefix) ~= "string" or #ref.prefix > 80
-			or string.sub(ref.prefix, 1, 3) ~= "cs:" or type(ref.count) ~= "number"
-			or type(ref.bytes) ~= "number" or ref.count < 1 or ref.count ~= math.floor(ref.count)
-			or ref.count > ref.bytes or ref.bytes < 1 then
+			or string.sub(ref.prefix, 1, 3) ~= "cs:"
+			or not _CoreSchemaLogic:IsFiniteInteger(ref.count, 1, 9007199254740991)
+			or not _CoreSchemaLogic:IsFiniteInteger(ref.bytes, 1, 9007199254740991)
+			or not _CoreSchemaLogic:IsFiniteInteger(ref.checksum, 0, 9007199254740991)
+			or ref.count > ref.bytes then
 			return { ok = false, code = "SEASON_PART_REF_INVALID" }
 		end
 		for index = 1, ref.count do table.insert(keys, ref.prefix .. ":" .. tostring(index)) end

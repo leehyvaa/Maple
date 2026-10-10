@@ -85,7 +85,7 @@ python -B -X utf8 -m tools.msw.balance.power_value --work "$env:TEMP/de-value-wo
 python -B -X utf8 -m unittest tools.msw.balance.tests.test_power_value -v
 ```
 
-기존 평균 방식의 최신 비교 실행은 `SimulationReports/combat-power-current/`에 보존한다.
+이전 평균 방식의 비교 실행은 2026-10-07 정리 복구본과 Git 이력에서 조회한다. 현재 폴더에는 이 단독·시너지 방식의 최종 결과만 보존한다.
 그 보고서의 점수를 새 70:30 평가 결과로 해석하지 않는다.
 
 제공 결과는 6개 조건·268개 평가 항목·6,951개 후보 구성에서 탐색 778,512전과 검증 608,384전,

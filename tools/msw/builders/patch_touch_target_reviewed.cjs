@@ -18,7 +18,8 @@
 // - Changes that created new overlaps with sibling text/controls.
 
 const path = require("path");
-const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { touchAreaSize, effectiveRectSize } = require("../audit_ui_qa.cjs");
 
 const TRANSFORM = "MOD.Core.UITransformComponent";
 
@@ -60,11 +61,13 @@ const TARGETS = {
     ...["Promote", "Instructor", "Retire", "Release"].map((n) => [`ScreenRoot/Window/MemberChrome/Footer/${n}`, 320, 88]),
     ["ScreenRoot/Window/MemberChrome/Record/Activity/Active", 160, 88],
     ["ScreenRoot/Window/MemberChrome/Record/Activity/Retired", 160, 88],
-    // Re-spaced left-to-right inside the 712-wide toolbar; Cancel keeps its place.
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Previous", 88, 88, -312, -130],
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Next", 88, 88, -215, -130],
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Assign", null, 88, -78, -130],
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Unassign", null, 88, 99, -130],
+    // The centred instructor modal (patch_maintenance_confirm_layouts.cjs, 2026-10-09) owns placement:
+    // arrows beside the card, Cancel/Unassign/Assign in one row. This pass only keeps the 88 minimum, so the
+    // retired toolbar positions are no longer written (they would stack the arrows on the button row).
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Previous", 88, 88],
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Next", 88, 88],
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Assign", null, 88],
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Unassign", null, 88],
     ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Previous", 88, 88],
     ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Next", 88, 88],
     ...[0, 1, 2].map((i) => [`ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Type${i}`, 176, 88]),
@@ -79,8 +82,15 @@ function applyGeometry(builder, target, width, height, x, y) {
   }
   const w = width == null ? t.RectSize.x : width;
   const h = height == null ? t.RectSize.y : height;
-  // Never shrink an authored control.
-  const size = { x: Math.max(t.RectSize.x, w), y: Math.max(t.RectSize.y, h) };
+  // This pass owns minimum input size, not a later producer's visual layout.
+  // Count both the control and a validated transparent child in physical pixels.
+  const hit = touchAreaSize(builder, { path: target });
+  const input = effectiveRectSize(builder, { path: target });
+  if (hit) for (let axis = 0; axis < 2; axis++) input[axis] = Math.max(input[axis], hit[axis]);
+  const size = {
+    x: input[0] >= 88 ? t.RectSize.x : Math.max(t.RectSize.x, w),
+    y: input[1] >= 88 ? t.RectSize.y : Math.max(t.RectSize.y, h),
+  };
   const pos = { x: x == null ? t.anchoredPosition.x : x, y: y == null ? t.anchoredPosition.y : y };
   const px = t.Pivot.x, py = t.Pivot.y;
   builder.patchComponent(target, TRANSFORM, {

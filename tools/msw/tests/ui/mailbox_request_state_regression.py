@@ -54,6 +54,7 @@ class MailboxRequestStateRegression(unittest.TestCase):
             _SupportDiagnosticLogic={ObserveTab=function() end,
                 BeginRequest=function(_,operation,id) return id end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
+            _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=10}end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)
                 return _HttpService:JSONDecode(raw)
             end,DecodeObject=function(_,raw)
@@ -147,6 +148,29 @@ class MailboxRequestStateRegression(unittest.TestCase):
         self.lua.execute('bridge=nil; ui:MarkRead()')
         self.assertTrue(self.lua.globals().ui.ReadButton.Entity.Enable)
         self.assertEqual(self.lua.globals().sends.read, 0)
+
+    def test_lost_claim_reconciles_once_without_replaying_then_tab_can_retry(self):
+        self.lua.execute('''
+            ui:ClaimAttachment();local old=pendingId('ClaimGeneralMail');ui:OnUpdate(11)
+            assert(sends.claim==1 and sends.query==1 and not ui:CanSendMailboxAction())
+            response('ClaimGeneralMail',old,true,'OK')
+            assert(not ui:CanSendMailboxAction(),'old claim bypassed the recovery read')
+            for i=1,100 do ui:OnUpdate(11)end
+            assert(sends.query==1 and sends.claim==1,'unbounded automatic recovery')
+            assert(ui.StatusText.Text:find('REQUEST_TIMEOUT',1,true))
+            ui:SelectSource('GENERAL');assert(sends.query==2)
+            response('GetGeneralMail',pendingId('GetGeneralMail'),true,'OK')
+            assert(ui:CanSendMailboxAction())
+        ''')
+
+    def test_successful_recovery_read_releases_guard_and_resets_budget(self):
+        self.lua.execute('''
+            ui:MarkRead();ui:OnUpdate(11)
+            response('GetGeneralMail',pendingId('GetGeneralMail'),true,'OK')
+            ui:SelectMail(1);assert(ui:CanSendMailboxAction())
+            ui:MarkRead();ui:OnUpdate(11)
+            assert(sends.query==2 and sends.read==2)
+        ''')
 
 
 if __name__ == "__main__":

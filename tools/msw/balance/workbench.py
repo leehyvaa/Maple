@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -51,9 +52,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--calibration", type=Path, help="good_player_report.json produced with ev_model")
+    parser.add_argument("--work-root", type=Path,
+                        default=(Path("C:/DE") if os.name == "nt"
+                                 else Path.home() / ".cache" / "DungeonExplorers") / "simulation-runs",
+                        help="External directory for new immutable input snapshots")
     args = parser.parse_args()
     snapshot = CatalogSnapshot(args.snapshot) if args.snapshot else CatalogSnapshot.capture(
-        ROOT, ROOT / "tools/msw/balance/runs" / ("workbench_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")))
+        ROOT, args.work_root / ("workbench_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")))
     publish(snapshot, ROOT / "SimulationReports",
             calibration_from_report(args.calibration) if args.calibration else None)
 

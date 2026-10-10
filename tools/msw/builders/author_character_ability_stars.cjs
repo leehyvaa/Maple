@@ -51,7 +51,8 @@ function roster(b,parent,y,place){
 }
 {
   const file='ui/ExpeditionMaintenanceUI.ui',b=UIBuilder.read(file),root='ScreenRoot/Window';
-  const card=root+'/Gallery/RosterGrid/Template';
+  const cell=root+'/Gallery/RosterGrid/Template';
+  const card=b.find(cell+'/MotionContent') ? cell+'/MotionContent' : cell;
   b.patch(card+'/Avatar',{pos:[0,30],rect_size:[158,120]});
   b.patch(card+'/Avatar/Portrait',{rect_size:[118,118]});
   b.patch(card+'/Band',{pos:[0,-68],rect_size:[164,74]});

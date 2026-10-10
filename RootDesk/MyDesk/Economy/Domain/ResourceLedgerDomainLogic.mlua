@@ -40,6 +40,22 @@ script ResourceLedgerDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadBooleanReceipt(table data, string operationId)
+		-- Judges a raw resource receipt without changing balances or interpreting structured receipt contracts.
+		if data == nil or data.appliedOps == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if type(data.appliedOps) ~= "table" or (data.appliedOps.schemaVersion ~= nil and data.appliedOps.schemaVersion ~= 1) then
+			return { ok = false, code = "OPERATION_RECEIPT_UNSUPPORTED", mutated = false }
+		end
+		local marker = data.appliedOps[operationId]
+		if marker ~= nil and marker ~= true then
+			return { ok = false, code = "OPERATION_RECEIPT_UNSUPPORTED", mutated = false }
+		end
+		return { ok = true, completed = marker == true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsDynamicStackable(string itemId)
 		-- Reports whether an id belongs to the generated skill-stone family.
 		return _ResourceLedgerCatalogLogic:IsDynamicStackable(itemId)
@@ -201,27 +217,37 @@ script ResourceLedgerDomainLogic extends Logic
 		if plan.hasStackable and (type(inventoryData) ~= "table" or type(inventoryData.stackables) ~= "table") then
 			return { ok = false, code = "INVENTORY_NOT_READY" }
 		end
-		local resourceMutated = false
-		local inventoryMutated = false
+		-- Build one destination plan; a rejected balance must leave both aggregates untouched.
+		local credits = {}
 		if plan.hasGold then
-			resourceData.gold = math.floor(resourceData.gold or 0) + plan.gold
-			resourceMutated = true
+			table.insert(credits, { target = resourceData, key = "gold", amount = plan.gold })
 		end
 		if plan.hasWallet then
 			for itemId, amount in pairs(plan.wallet) do
-				resourceData.wallet[itemId] = (resourceData.wallet[itemId] or 0) + amount
+				table.insert(credits, { target = resourceData.wallet, key = itemId, amount = amount })
 			end
-			resourceMutated = true
 		end
 		if plan.hasStackable then
 			for itemId, amount in pairs(plan.stackable) do
-				inventoryData.stackables[itemId] = (inventoryData.stackables[itemId] or 0) + amount
+				table.insert(credits, { target = inventoryData.stackables, key = itemId, amount = amount })
 			end
-			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
-			inventoryMutated = true
 		end
-		return { ok = true, code = "OK", resourceMutated = resourceMutated,
-			inventoryMutated = inventoryMutated, plan = plan }
+		for _, credit in ipairs(credits) do
+			local current = credit.target[credit.key]
+			if current == nil then current = 0 end
+			if not _CoreSchemaLogic:IsFiniteInteger(current, 0, 9007199254740991 - credit.amount) then
+				return { ok = false, code = "RESOURCE_RANGE_INVALID", resourceMutated = false, inventoryMutated = false }
+			end
+			credit.balance = current + credit.amount
+		end
+		for _, credit in ipairs(credits) do
+			credit.target[credit.key] = credit.balance
+		end
+		if plan.hasStackable then
+			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
+		end
+		return { ok = true, code = "OK", resourceMutated = plan.hasGold or plan.hasWallet,
+			inventoryMutated = plan.hasStackable, plan = plan }
 	end
 
 	@ExecSpace("ServerOnly")

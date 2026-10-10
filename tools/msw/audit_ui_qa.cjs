@@ -2,6 +2,11 @@ const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui
 const fs = require('node:fs');
 const path = require('node:path');
 
+// System overlays that UIPresentationOverlayOrderLogic.EnsureGlobalOrder() keeps ABOVE the shared
+// popup/toast pair, bottom to top: the account-reset blocker covers notices while a reset runs,
+// and the inert Maker platform-chrome mock sits above every game overlay (16_UI_Implementation_Spec
+// §MakerSystemOverlayUI, Architecture_Guide overlay order).
+const SYSTEM_TOP_OVERLAYS = ['AccountResetOverlayUI', 'MakerSystemOverlayUI'];
 function auditOverlayOrder(rows) {
   const failures = [];
   const popup = rows.find(r => r.name === 'PopupGroup');
@@ -10,9 +15,17 @@ function auditOverlayOrder(rows) {
   for (const field of ['groupOrder', 'displayOrder']) {
     if (!Number.isFinite(popup[field]) || !Number.isFinite(toast[field]) || toast[field] <= popup[field])
       failures.push('OVERLAY_ORDER:ToastGroup:' + field);
-    for (const row of rows.filter(r => !['PopupGroup','ToastGroup'].includes(r.name) && r.groupType !== 3)) {
+    for (const row of rows.filter(r => !['PopupGroup','ToastGroup', ...SYSTEM_TOP_OVERLAYS].includes(r.name) && r.groupType !== 3)) {
       if (!Number.isFinite(row[field]) || popup[field] <= row[field])
         failures.push('OVERLAY_ORDER:PopupGroup:' + field + ':' + row.name);
+    }
+    let below = toast;
+    for (const name of SYSTEM_TOP_OVERLAYS) {
+      const row = rows.find(r => r.name === name);
+      if (!row) continue;
+      if (!Number.isFinite(row[field]) || row[field] <= below[field])
+        failures.push('OVERLAY_ORDER:' + name + ':' + field);
+      below = row;
     }
   }
   return failures;
@@ -136,11 +149,16 @@ function auditDismissControl(builder, entity, entities = builder.listEntities())
     if (effectiveRectSize(builder, entity).some(size => !Number.isFinite(size) || size < 88 - 0.0001)) failures.push('CLOSE_HIT_TARGET');
     return failures;
   }
-  if (effectiveRectSize(builder, entity).some(size => !Number.isFinite(size) || size < 88 - 0.0001 || size > 96 + 0.0001)) failures.push('CLOSE_HIT_TARGET');
+  // Compact S-popup X (16_UI_Implementation_Spec: small icons keep their size, a transparent TouchArea child
+  // extends input): the 88..96 hit contract is measured on the validated TouchArea, never on a look-alike.
+  const buttonSize = effectiveRectSize(builder, entity);
+  const hitArea = touchAreaSize(builder, entity);
+  const hitSize = buttonSize.map((size, axis) => hitArea && Number.isFinite(hitArea[axis]) ? Math.max(size, hitArea[axis]) : size);
+  if (hitSize.some(size => !Number.isFinite(size) || size < 88 - 0.0001 || size > 96 + 0.0001)) failures.push('CLOSE_HIT_TARGET');
   if (!sprite || (sprite.Color?.a ?? 1) < 0.99) failures.push('CLOSE_PARENT_NOT_OPAQUE');
   const icons = entities.filter(row => row.path.startsWith(entity.path + '/')
     && row.path.slice(entity.path.length + 1).indexOf('/') < 0
-    && ['Icon', 'ThemeIcon', 'BackArrow'].includes(row.name) && row.enable !== false
+    && ['Icon', 'ThemeIcon', 'BackArrow', 'ThemeCloseIcon'].includes(row.name) && row.enable !== false
     && [SPRITE, 'MOD.Core.PolygonGUIRendererComponent'].some(type => {
       const renderer = builder.getComponent(row.path, type);
       return renderer && renderer.Enable !== false && (renderer.Color?.a ?? 1) > 0.01;
@@ -150,7 +168,10 @@ function auditDismissControl(builder, entity, entities = builder.listEntities())
     // Current M X includes transparent margins in its 88x88 image. L uses the
     // authored compact arrow/theme icon; hidden legacy Icon children do not count.
     const size = effectiveRectSize(builder, icon);
+    // ThemeCloseIcon is the compact close glyph: icon-close at 60% of the visible button (blue_sky_polish
+    // closeSize*.6, e.g. 33.6 on a 56 X). Only a TouchArea-backed compact X may use it.
     const valid = icon.name === 'Icon' ? size.every(value => Math.abs(value - 88) < 0.0001)
+      : icon.name === 'ThemeCloseIcon' ? hitArea !== null && size.every((value, axis) => Math.abs(value - buttonSize[axis] * 0.6) < 0.01)
       : size.every(value => value >= 40 - 0.0001 && value <= 56 + 0.0001);
     if (!valid) failures.push('CLOSE_ICON_SIZE');
   }
@@ -334,4 +355,4 @@ if (require.main === module) {
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.ok ? 0 : 1;
 }
-module.exports = { auditFiles, auditDismissControl, siblingRect, effectiveRectSize, touchAreaSize, hasDefaultSpriteTint, auditOverlayOrder, collectOverlayGroups, isLabeledDismissAction, isDismissBackdrop };
+module.exports = { SYSTEM_TOP_OVERLAYS, auditFiles, auditDismissControl, siblingRect, effectiveRectSize, touchAreaSize, hasDefaultSpriteTint, auditOverlayOrder, collectOverlayGroups, isLabeledDismissAction, isDismissBackdrop };

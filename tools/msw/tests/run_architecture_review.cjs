@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, "../../..");
 const review = require("../lib/incremental_review.cjs");
 
 function parseArgs(args) {
-  const options = { suite: "all", list: false, file: null, caseName: null, state: null, reportOnly: false };
+  const options = { suite: null, list: false, file: null, caseName: null, state: null, reportOnly: false };
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
@@ -143,19 +143,24 @@ function main(args, dependencies = {}) {
   const rootDir = dependencies.rootDir || root;
   const catalog = dependencies.catalog || JSON.parse(fs.readFileSync(path.join(rootDir, "tools/msw/tests/test_catalog.json"), "utf8"));
   const spawn = dependencies.spawn || spawnSync;
-  if (options.help) {
-    emit("Usage: node tools/msw/tests/run_architecture_review.cjs [--suite all|core|" + Object.keys(catalog.groups).join("|") +
-      "] [--list] [--lua-deps PATH]\nIncremental: --file REGISTERED_PATH [--case Class.test_name] [--state FILE]\nReport: --report-only --state FILE\n");
+  const profiles = catalog.profiles || {};
+  const suiteNames = [...new Set(["all", "core", ...Object.keys(profiles), ...Object.keys(catalog.groups)])];
+  if (options.help || (!options.suite && !options.file && !options.list)) {
+    emit("No checks run without an explicit --suite or --file.\n" +
+      "Usage: node tools/msw/tests/run_architecture_review.cjs --suite " + suiteNames.join("|") +
+      " [--list] [--lua-deps PATH]\nIncremental: --file REGISTERED_PATH [--case Class.test_name] [--state FILE]\nReport: --report-only --state FILE\n" +
+      "live: selected live-service protections; core: legacy broad group; all: every registered check.\n");
     return;
   }
   let { suite, list } = options;
+  if (!suite && list && !options.file) suite = "all";
   const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1" };
   if (options.luaDeps) {
     const deps = path.resolve(rootDir, options.luaDeps);
     if (!fs.statSync(deps).isDirectory()) throw new Error("--lua-deps must name a directory");
     env.PYTHONPATH = [deps, env.PYTHONPATH].filter(Boolean).join(path.delimiter);
   }
-  if (!["all", "core", ...Object.keys(catalog.groups)].includes(suite)) throw new Error("Unknown suite: " + suite);
+  if (suite && !suiteNames.includes(suite)) throw new Error("Unknown suite: " + suite);
   const seen = new Set();
   for (const test of catalog.tests) {
     if (seen.has(test.file)) throw new Error("Duplicate catalog entry: " + test.file);
@@ -197,7 +202,13 @@ function main(args, dependencies = {}) {
     }
   }
   checkDirectory(path.join(rootDir, "tools/msw/tests"));
-  const selected = catalog.tests.filter(t => options.file ? t.file === options.file : suite === "all" || (suite === "core" ? t.priority === "core" : t.group === suite));
+  const profileFiles = profiles[suite]?.files;
+  if (profileFiles && (!Array.isArray(profileFiles) || !profileFiles.length ||
+      new Set(profileFiles).size !== profileFiles.length || profileFiles.some(file => !seen.has(file)))) {
+    throw new Error("Invalid profile: " + suite);
+  }
+  const selected = catalog.tests.filter(t => options.file ? t.file === options.file : profileFiles ? profileFiles.includes(t.file)
+    : suite === "all" || (suite === "core" ? t.priority === "core" : t.group === suite));
   if (options.file && selected.length !== 1) throw new Error("Exactly one registered file required: " + options.file);
   if (!selected.length) throw new Error("Empty suite: " + suite);
   if (list) {

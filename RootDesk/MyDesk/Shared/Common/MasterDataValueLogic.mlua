@@ -1,6 +1,36 @@
 @Logic
 script MasterDataValueLogic extends Logic
 
+	method table CaptureTableState(table root)
+		-- Capture RAM entries and identities for rollback, including aliases and cyclic table graphs.
+		local records = {}
+		local seen = {}
+		local queue = { root }
+		local cursor = 1
+		while cursor <= #queue do
+			local current = queue[cursor]
+			cursor += 1
+			if seen[current] ~= true then
+				seen[current] = true
+				local entries = {}
+				for key, value in pairs(current) do
+					table.insert(entries, { key = key, value = value })
+					if type(value) == "table" and seen[value] ~= true then table.insert(queue, value) end
+				end
+				table.insert(records, { target = current, entries = entries })
+			end
+		end
+		return records
+	end
+
+	method void RestoreTableState(table records)
+		-- Restore the original tables in place so callers retain their aggregate and unit references.
+		for _, record in ipairs(records) do
+			for key, _ in pairs(record.target) do record.target[key] = nil end
+			for _, entry in ipairs(record.entries) do record.target[entry.key] = entry.value end
+		end
+	end
+
 	method any CopyValue(any value)
 		-- Master-data caches never escape by reference.
 		local function copy(current)

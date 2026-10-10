@@ -17,7 +17,37 @@ class AutoArchiveReplayReuseRegression(unittest.TestCase):
         fixture.AutoArchiveRetentionReferenceRegression.setUp(self)
         self.h.classes.pop('AutoSnapshotRetentionLogic', None)
         self.h.load_class('AutoSnapshotRetentionLogic')
+        self.h.load_class('ExplorationResultCodecLogic', {'PruneRetiredReportFields'})
         self.lua.execute('''
+            -- The reloaded authored retention class enables tagged writes. Model the native
+            -- key-info and tag page ports instead of disabling that production path.
+            tagMetadata={}
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
+            local set,delete=storage.BatchSetAndWait,storage.BatchDeleteAndWait
+            storage.BatchSetByInfoAndWait=function(self,tagged)
+                local values,infos={},{ }
+                for info,value in pairs(tagged)do
+                    assert(info.Version=='' and #info.Tag>0 and #info.Tag<=64)
+                    values[info.Key]=value;infos[info.Key]=info
+                end
+                local code,written=set(self,values);local confirmed={}
+                for _,key in ipairs(written)do
+                    tagMetadata[key]=infos[key];confirmed[#confirmed+1]=infos[key]
+                end
+                return code,confirmed
+            end
+            storage.GetPagesAndWait=function(self,tag)
+                local rows={}
+                for key,info in pairs(tagMetadata)do
+                    if info.Tag==tag and records[key]~=nil then rows[#rows+1]={KeyInfo=info,Value=records[key]}end
+                end
+                return 0,{IsLastPage=true,GetCurrentPageDatas=function()return rows end}
+            end
+            storage.BatchDeleteAndWait=function(self,keys)
+                local code,deleted=delete(self,keys)
+                for _,key in ipairs(deleted)do tagMetadata[key]=nil end
+                return code,deleted
+            end
             replay={winner='PARTY',events={{kind='HIT',damage=17}},text=string.rep('recorded',3000)}
             local saved=_ExplorationCheckpointStorageLogic:Save(owner,{schemaVersion=1,jobId=archive.explorationId,
                 replays={{partyId='P01',replay=replay}}})
@@ -66,6 +96,7 @@ class AutoArchiveReplayReuseRegression(unittest.TestCase):
             archive.detail={large=string.rep('상세',60000)}
             assert(_AutoSnapshotRetentionLogic:SaveArchive(owner,archive).ok)
             assert(manifests[archive.storageKey].schemaVersion==3)
+            assert(manifests[archive.storageKey].taggedDetail==true and next(tagMetadata)~=nil)
             local loaded=_AutoSnapshotRetentionLogic:LoadArchive(owner,archive.storageKey)
             assert(loaded and loaded.detail.large==archive.detail.large)
             assert(loaded.replay.battleReplays[1].replay.events[1].damage==17)
@@ -75,6 +106,7 @@ class AutoArchiveReplayReuseRegression(unittest.TestCase):
             failDelete=false
             assert(_AutoSnapshotRetentionLogic:DeleteArchive(owner,archive.storageKey).ok)
             assert(manifests[archive.storageKey]==nil and next(records)==nil)
+            assert(next(tagMetadata)==nil)
         ''')
 
 if __name__ == '__main__':

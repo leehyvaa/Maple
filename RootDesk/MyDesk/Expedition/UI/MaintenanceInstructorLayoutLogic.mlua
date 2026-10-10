@@ -11,6 +11,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	property table CellBindings = nil
 	property string GridKey = ""
 	property table InstalledContexts = nil
+	property integer TendencyIndex = 1
+	property string TendencyInstructorId = ""
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -41,6 +43,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Wires now when both upper contexts are installed; otherwise the first Render/CyclePicker does it.
+		log("[VRF] INSTRUCTOR_LOOKUP_WORK_READY directAssignmentQuery=true")
 		self:EnsureWired()
 	end
 
@@ -63,9 +66,11 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			["Detail/Assign"] = function() maintenance.AssignSelectedInstructor() end,
 			["Detail/Unassign"] = function() maintenance.UnassignSelectedInstructor() end,
 			["Detail/Record"] = function() self:OpenSourceRecord() end,
+			["Detail/Tendency"] = function() self:CycleTendency() end,
+			["Detail/ConfirmTendency"] = function() self:ConfirmTendency() end,
 			["Sort"] = function() self.Ascending = not self.Ascending; self:Render() end,
 			["MemberPrevious"] = function() self.MemberPage = math.max(1,self.MemberPage-1); self:Render() end,
-			["MemberNext"] = function() self.MemberPage += 1; self:Render() end
+			["MemberNext"] = function() self.MemberPage = self.MemberPage + 1; self:Render() end
 		}
 		for i=1,6 do
 			local index=i
@@ -85,8 +90,10 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local popupActions={
 			Previous=function() self:CyclePicker(-1) end,Next=function() self:CyclePicker(1) end,
 			Cancel=function() detail.Control("MemberChrome/InstructorPicker").Enable=false end,
-			Assign=function() maintenance.AssignSelectedInstructor(); detail.Control("MemberChrome/InstructorPicker").Enable=false end,
-			Unassign=function() maintenance.UnassignSelectedInstructor(); detail.Control("MemberChrome/InstructorPicker").Enable=false end
+			-- A tap on the dimmed backdrop closes the picker like Cancel (2026-10-09).
+			Backdrop=function() detail.Control("MemberChrome/InstructorPicker").Enable=false end,
+			Assign=function() maintenance.AssignSelectedInstructor() end,
+			Unassign=function() maintenance.UnassignSelectedInstructor() end
 		}
 		for name,action in pairs(popupActions) do
 			local e=detail.Control("MemberChrome/InstructorPicker/"..name)
@@ -103,15 +110,18 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local policy=_ExpeditionMaintenanceRosterPolicyLogic
 		local ids=policy:BuildInstructorSelections(snapshot,maintenance.GetSelectedInstructorId()).instructorIds
 		local list={}
+		local grades={NORMAL=1,SKILLED=2,MASTER=3,LEGEND=4}
+		local rankById={}
 		for _,id in ipairs(ids) do
 			local item=policy:FindInstructor(snapshot,id)
 			local assigned=item.assignedCharacterId or ""
-			if (picker and (assigned=="" or assigned==maintenance.GetSelectedCharacterId())) or (not picker and (self.Filter=="ALL" or (self.Filter=="FREE" and assigned=="") or (self.Filter=="ASSIGNED" and assigned~=""))) then table.insert(list,id) end
+			if (picker and (assigned=="" or assigned==maintenance.GetSelectedCharacterId())) or (not picker and (self.Filter=="ALL" or (self.Filter=="FREE" and assigned=="") or (self.Filter=="ASSIGNED" and assigned~=""))) then
+				table.insert(list,id)
+				rankById[id]=grades[item.grade] or 1
+			end
 		end
-		local grades={NORMAL=1,SKILLED=2,MASTER=3,LEGEND=4}
 		table.sort(list,function(a,b)
-			local av=grades[policy:FindInstructor(snapshot,a).grade] or 1
-			local bv=grades[policy:FindInstructor(snapshot,b).grade] or 1
+			local av,bv=rankById[a],rankById[b]
 			if av==bv then return a<b end
 			if self.Ascending then return av<bv end
 			return av>bv
@@ -145,6 +155,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local maintenance=self:GetContext("maintenance")
 		local detail=self:GetContext("detail")
 		local snapshot=maintenance.GetSnapshot()
+		local pending=maintenance.GetTemp().instructorRequest
 		local policy=_ExpeditionMaintenanceRosterPolicyLogic
 		self.Entries=self:BuildEntries(false)
 		self:Control("Empty").Enable=#self.Entries==0
@@ -171,6 +182,14 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		self:Control("Detail/Name").TextGUIRendererComponent.Text=dto.name
 		self:Control("Detail/Summary").TextGUIRendererComponent.Text=dto.summary.."\n"..dto.legacy.."\n"..dto.assignment
 		local item=policy:FindInstructor(snapshot,maintenance.GetSelectedInstructorId())
+		self:RenderTendency(item)
+		if item~=nil then
+			local skillName=_PresentationAssetCatalogLogic:GetSkillDisplayName(item.inheritedSkillId or "")
+			local summary=policy:InstructorGradeName(item.grade).." · "..policy:InstructorTendencyName(item.tendency)
+				.."\n"..skillName.." Lv."..tostring(item.inheritedSkillLevel or 0).."\n"..dto.assignment
+			if dto.canAssign then summary=summary.."\n"..policy:CharacterNameById(snapshot,maintenance.GetSelectedCharacterId()) end
+			self:Control("Detail/Summary").TextGUIRendererComponent.Text=pending~=nil and maintenance.StatusText.Text or summary
+		end
 		self:Control("Detail/Avatar").Enable=item~=nil
 		if item~=nil then self:ApplyPortrait(self:Control("Detail/Avatar"),item) end
 		self.Candidates={}
@@ -184,11 +203,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			local character=self.Candidates[(self.MemberPage-1)*6+i]
 			local chip=self:Control("Detail/Member"..tostring(i)); chip.Enable=character~=nil and item~=nil
 			if character~=nil then
-				local free=true
-				for _,id in ipairs(policy:BuildInstructorSelections(snapshot,"").instructorIds) do
-					if policy:FindInstructor(snapshot,id).assignedCharacterId==character.characterId then free=false; break end
-				end
-				chip.ButtonComponent.Enable=free and dto.canUnassign~=true
+				local free=not policy:HasInstructorAssignedTo(snapshot,character.characterId)
+				chip.ButtonComponent.Enable=free and dto.canUnassign~=true and pending==nil
 				chip.SpriteGUIRendererComponent.Color=Color.FromHexCode(character.characterId==maintenance.GetSelectedCharacterId() and "#F5C531" or "#7C879E")
 				self:ApplyPortrait(chip:GetChildByName("Avatar"),character)
 				if character.characterId==maintenance.GetSelectedCharacterId() and free then selectedAvailable=true end
@@ -198,8 +214,11 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			self:Control("Detail/Unassign").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.200")
 		self:Control("Detail/Assign").ButtonComponent.Enable=dto.canAssign and selectedAvailable
 		self:Control("Detail/Unassign").ButtonComponent.Enable=dto.canUnassign
+		self:ApplyRequestButton(self:Control("Detail/Assign"), "AssignLifecycleInstructor")
+		self:ApplyRequestButton(self:Control("Detail/Unassign"), "UnassignLifecycleInstructor")
 		local record = self:Control("Detail/Record")
 		if isvalid(record) then
+			record.Enable=item~=nil and (item.tendencyResolved==true or #(item.tendencyCandidates or {})<=1)
 			record.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.instructor.record")
 			local sourceId = item ~= nil and (item.sourceCharacterId or "") or ""
 			local career = sourceId ~= "" and _ExpeditionMaintenanceRosterPolicyLogic:FindRetiredCareer(
@@ -234,6 +253,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		end
 		binding.id=id
 		binding.index=index
+		card.ButtonComponent.Enable=maintenance.GetTemp().instructorRequest==nil
 		card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text=policy:InstructorDisplayName(item,index)
 		card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text=policy:InstructorTendencyName(item.tendency)
 		card:GetChildByName("Level").TextGUIRendererComponent.Text=policy:InstructorGradeName(item.grade)
@@ -265,15 +285,113 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		if not self:EnsureWired() then return end
 		local maintenance=self:GetContext("maintenance")
 		local detail=self:GetContext("detail")
-		local ids=self:BuildEntries(true); local index=1
-		for i,id in ipairs(ids) do if id==maintenance.GetSelectedInstructorId() then index=i end end
-		if #ids>0 then maintenance.SetSelectedInstructorId(ids[(index-1+direction)%#ids+1]) end
+		local pending=maintenance.GetTemp().instructorRequest
+		if pending~=nil and direction~=0 then return end
+		local ids=self:BuildEntries(true); local index=1; local found=false
+		local currentOwner=""
+		for _,id in ipairs(_ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorSelections(maintenance.GetSnapshot(),"").instructorIds) do
+			local item=_ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(maintenance.GetSnapshot(),id)
+			if item.assignedCharacterId==maintenance.GetSelectedCharacterId() then currentOwner=id end
+		end
+		for i,id in ipairs(ids) do if id==maintenance.GetSelectedInstructorId() then index=i; found=true end end
+		if not found and direction==0 then
+			for i,id in ipairs(ids) do if id==currentOwner then index=i end end
+		end
+		if #ids>0 then maintenance.SetSelectedInstructorId(ids[(index-1+direction)%#ids+1])
+		else maintenance.SetSelectedInstructorId("") end
 		local dto=_ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorView(maintenance.GetSnapshot(),maintenance.GetSelectedInstructorId(),index,maintenance.GetSelectedCharacterId())
 		local popup=detail.Control("MemberChrome/InstructorPicker")
 		popup.Enable=true
-		popup:GetChildByName("Summary").TextGUIRendererComponent.Text=dto.name.."\n"..dto.summary.."\n"..dto.assignment
-		popup:GetChildByName("Assign").ButtonComponent.Enable=dto.canAssign
+		-- Runtime sibling order here does not follow the authored order, so pin the dim film and the window
+		-- frame beneath the title, card and buttons each time the picker opens (2026-10-09).
+		for index,name in ipairs({"Backdrop","PanelFrame"}) do
+			local layer=popup:GetChildByName(name)
+			if isvalid(layer) then _UILogic:SetSiblingIndex(layer.UITransformComponent,index) end -- 1-based
+		end
+		-- Name on its own line above the details, plus a page counter for the left/right cycling (2026-10-09).
+		local shown=#ids>0 and (index-1+direction)%#ids+1 or 0
+		local nameText=popup:GetChildByName("NameText")
+		if isvalid(nameText) then nameText.TextGUIRendererComponent.Text=pending~=nil and "" or dto.name end
+		local pageText=popup:GetChildByName("PageText")
+		if isvalid(pageText) then pageText.TextGUIRendererComponent.Text=#ids>1 and (tostring(shown).." / "..tostring(#ids)) or "" end
+		popup:GetChildByName("Summary").TextGUIRendererComponent.Text=pending~=nil and maintenance.StatusText.Text
+			or (isvalid(nameText) and (dto.summary.."\n"..dto.assignment) or (dto.name.."\n"..dto.summary.."\n"..dto.assignment))
+		popup:GetChildByName("Assign").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.maintenance.199")
+		popup:GetChildByName("Unassign").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.maintenance.200")
+		popup:GetChildByName("Assign").ButtonComponent.Enable=dto.canAssign and currentOwner==""
 		popup:GetChildByName("Unassign").ButtonComponent.Enable=dto.canUnassign and dto.assignedCharacterId==maintenance.GetSelectedCharacterId()
+		popup:GetChildByName("Previous").ButtonComponent.Enable=pending==nil and #ids>1
+		popup:GetChildByName("Next").ButtonComponent.Enable=pending==nil and #ids>1
+		self:ApplyRequestButton(popup:GetChildByName("Assign"), "AssignLifecycleInstructor")
+		self:ApplyRequestButton(popup:GetChildByName("Unassign"), "UnassignLifecycleInstructor")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRequestButton(Entity button, string operation)
+		-- The actual visible button, including the picker, reflects the one owned pending request.
+		local maintenance=self:GetContext("maintenance")
+		local pending=maintenance.GetTemp().instructorRequest
+		if pending==nil then return end
+		button.ButtonComponent.Enable=pending.operation==operation and pending.retryReady==true
+		if pending.operation==operation and pending.retryReady then
+			button.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshRequestPresentation(boolean completed)
+		-- Keep a failed/pending picker open; close only when its assignment is confirmed.
+		local maintenance=self:GetContext("maintenance")
+		local detail=self:GetContext("detail")
+		if maintenance==nil or detail==nil then return end
+		local picker=detail.Control("MemberChrome/InstructorPicker")
+		local open=isvalid(picker) and picker.Enable
+		if completed and open then picker.Enable=false end
+		maintenance.Render()
+		if open and not completed then self:CyclePicker(0) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderTendency(table instructor)
+		-- Expose tied tendencies on the selected instructor, replacing the record shortcut until resolved.
+		local maintenance=self:GetContext("maintenance")
+		local id=maintenance.GetSelectedInstructorId()
+		local candidates=instructor~=nil and instructor.tendencyCandidates or {}
+		local unresolved=instructor~=nil and instructor.tendencyResolved~=true and #candidates>1
+		if self.TendencyInstructorId~=id then self.TendencyInstructorId=id; self.TendencyIndex=1 end
+		self.TendencyIndex=math.max(1,math.min(#candidates,self.TendencyIndex))
+		local cycle=self:Control("Detail/Tendency")
+		local confirm=self:Control("Detail/ConfirmTendency")
+		cycle.Enable=unresolved; confirm.Enable=unresolved
+		if not unresolved then return end
+		cycle.TextGUIRendererComponent.Text=_ExpeditionMaintenanceRosterPolicyLogic:InstructorTendencyName(candidates[self.TendencyIndex]).." ▸"
+		confirm.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.036")
+		cycle.ButtonComponent.Enable=maintenance.GetTemp().instructorRequest==nil
+		confirm.ButtonComponent.Enable=true
+		self:ApplyRequestButton(confirm,"InstructorTendency")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleTendency()
+		-- Preview only one of this instructor's server-provided tied candidates.
+		local maintenance=self:GetContext("maintenance")
+		if maintenance.GetTemp().instructorRequest~=nil then return end
+		local item=_ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(maintenance.GetSnapshot(),maintenance.GetSelectedInstructorId())
+		if item==nil or item.tendencyResolved==true or #(item.tendencyCandidates or {})<=1 then return end
+		self.TendencyIndex=self.TendencyIndex%#item.tendencyCandidates+1
+		self:RenderTendency(item)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmTendency()
+		-- Confirm the selected instructor's candidate through the existing persisted meta operation.
+		local maintenance=self:GetContext("maintenance")
+		if maintenance.RetryInstructorRequest() then return end
+		local item=_ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(maintenance.GetSnapshot(),maintenance.GetSelectedInstructorId())
+		if item==nil or item.tendencyResolved==true then return end
+		local tendency=(item.tendencyCandidates or {})[self.TendencyIndex]
+		if tendency==nil then return end
+		maintenance.ConfirmInstructorTendency(tendency)
 	end
 
 	@ExecSpace("ClientOnly")

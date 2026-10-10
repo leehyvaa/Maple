@@ -76,11 +76,11 @@ script OperatorPlayerPresenceLogic extends Logic
 		if self.Pending[userId] ~= query then return end
 		self.Pending[userId] = nil
 		local bridge = query.bridge
-		if not isvalid(bridge) or not isvalid(query.owner)
+		if not bridge:IsValid() or not isvalid(query.owner)
 			or _UserService:GetUserEntityByUserId(userId) ~= query.owner then return end
-		local code = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, query.requestId)
+		local code = bridge:AuthorizeRead(userId, query.requestId)
 		if code == "OK" then code = self:ReadAccessCode(userId) end
-		if not isvalid(bridge) or not isvalid(query.owner)
+		if not bridge:IsValid() or not isvalid(query.owner)
 			or _UserService:GetUserEntityByUserId(userId) ~= query.owner then return end
 		local result = code == "OK" and self:BuildResult(query) or { ok = false, code = code }
 		bridge:SendTrackedResult("GetOperatorPlayerPresence", result.ok == true, result.code, "",
@@ -90,8 +90,9 @@ script OperatorPlayerPresenceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Request(GameRequestBridgeComponent bridge, string userId, table profiles, string requestId)
+	method void Request(table bridge, string userId, table profiles, string requestId)
 		-- This is a read-only native observation; it never hydrates or writes the inspected accounts.
+		-- `bridge` is the narrow reply capability built by GameRequestBridgeOperatorLogic, not the component.
 		local targets = self:ValidateProfiles(profiles)
 		local code = targets == nil and "ARGUMENT_INVALID" or self:ReadAccessCode(userId)
 		local policy = _OperationsPolicyCatalogLogic:GetRules()
@@ -163,7 +164,7 @@ script OperatorPlayerPresenceLogic extends Logic
 		if not _CoreSchemaLogic:IsOperationId(event.QueryId)
 			or type(event.RequesterInstanceId) ~= "string" or #event.RequesterInstanceId < 1 or #event.RequesterInstanceId > 128 then return end
 		local ownId = _WorldInstanceService.WorldInstanceId or ""
-		local body = _GameRequestBridgeSupportLogic:DecodeRequestJson(event.BodyJson)
+		local body = _RequestPayloadCodecLogic:DecodeRequestJson(event.BodyJson)
 		if body == nil then return end
 		if event.IsReply then
 			if event.RequesterInstanceId ~= ownId or (event.ResponderInstanceId or "") == ""

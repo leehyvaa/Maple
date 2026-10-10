@@ -4,11 +4,12 @@ These tests measure retained entries, not Maker/native heap usage.
 """
 import sys
 import unittest
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
-from mlua_test_harness import create_harness
+from mlua_test_harness import create_harness, lower_compound_assignments
 
 
 class TransientMemoryLifecycleTests(unittest.TestCase):
@@ -20,6 +21,15 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
                      'OperatorPlayerDirectoryLogic']:
             self.h.load_class(name)
         self.lua = self.h.lua
+        # Native UserLeaveEvent now dispatches to each feature owner. Execute
+        # those authored handlers as well as bootstrap's separate leave-save.
+        for name in ['DialogFlowLogic', 'OperatorPlayerDetailLogic', 'OperatorPlayerDirectoryLogic']:
+            paths = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
+            assert len(paths) == 1
+            text = paths[0].read_text(encoding='utf-8-sig')
+            body = re.search(r'\thandler HandleUserLeave\([^\n]+\)\n(.*?)^\tend', text, re.M | re.S).group(1)
+            self.h.classes[name].HandleUserLeave = self.lua.eval(
+                'function(self,event)\n' + lower_compound_assignments(body) + '\nend')
         self.lua.execute('''
             cache = _SharedStorageLogic
             dialog = _DialogFlowLogic
@@ -27,9 +37,10 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             audit = _OperatorAccountAuditStorageLogic
             directory = _OperatorPlayerDirectoryLogic
             _UtilLogic.ElapsedSeconds = 100
-            _SharedStoragePolicyCatalogLogic = {EnsureLoaded=function() return false end,
+            _SharedStoragePolicyCatalogLogic = {EnsureLoaded=function() return true end,
                 GetInteger=function() return 30720 end, WaitBeforeCasRetry=function() end}
-            _OperatorAuthorizationLogic = {HasCapability=function() return true end}
+            _OperatorAuthorizationLogic = {HasCapability=function() return true end,
+                ResolveCapability=function() return {ok=true,code='OK',entry={capabilities={ALL=true}}} end}
             _OperatorFeatureGateSupportLogic = {IsEnabled=function() return true end}
             _UtcSchedulePolicyLogic = {NowUtcMs=function() return 100000 end}
             storageCalls, reads = 0, 0
@@ -136,7 +147,11 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             assert(detail:Get('u',{targetProfileCode='p',snapshotId=first.snapshotId}).ok and reads==1)
             _UtilLogic.ElapsedSeconds=221
             local expired=detail:Get('u',{targetProfileCode='p',snapshotId=first.snapshotId})
-            assert(expired.code=='SNAPSHOT_EXPIRED' and detail.Snapshots.u==nil and reads==1)
+            assert(expired.code=='SNAPSHOT_EXPIRED' and reads==1)
+            -- Since 1cc6a43c an expired REUSE only refuses; the periodic sweep owns reclamation
+            -- of both the per-user bucket and the shared per-profile read, without a storage read.
+            detail:OnUpdate(10)
+            assert(detail.Snapshots.u==nil and (detail._T.reads or {}).p==nil and reads==1)
             detail:Get('u',{targetProfileCode='p'})
             _UtilLogic.ElapsedSeconds=342 detail:OnUpdate(10)
             assert(detail.Snapshots.u==nil and reads==2)
@@ -186,11 +201,16 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             assert(result.ok and directory.Queries.u~=nil)
             local query=directory.Queries.u
             _UtilLogic.ElapsedSeconds=103
-            local again=directory:List('u',directoryRequest('PAGE:'..query.snapshotId..':1'))
-            assert(again.ok and reads==1)
+            -- Since 1cc6a43c a profileCode search is an exact lookup (ListExact): one row, no
+            -- pages. A repeat REUSE serves the cached observation; a page cursor is refused.
+            local again=directory:List('u',directoryRequest())
+            assert(again.ok and again.cacheHit and again.querySnapshotId==query.snapshotId and reads==1)
+            local paged=directory:List('u',directoryRequest('PAGE:'..query.snapshotId..':1'))
+            assert(paged.code=='SNAPSHOT_EXPIRED' and reads==1)
             directory.PendingSummaries.p={profileCode='p'}
             _UtilLogic.ElapsedSeconds=704 directory:SweepQueries(10)
             assert(directory.Queries.u==nil and directory.NextScanAt.u==nil)
+            assert((directory._T.deliveryTickets or {}).u==nil)
             assert(directory.PendingSummaries.p~=nil and reads==1)
         ''')
 
@@ -214,7 +234,11 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             end}
             _UserService={GetUserEntityByUserId=function() return player end}
             _PlayerRequestBridgeBootstrapSupportLogic={Release=function() end}
-            _PlayerBootstrapLogic:OnUserLeave({UserId='u'})
+            local event={UserId='u'}
+            dialog:HandleUserLeave(event)
+            detail:HandleUserLeave(event)
+            directory:HandleUserLeave(event)
+            _PlayerBootstrapLogic:OnUserLeave(event)
             assert(flushed)
             assert(dialog.SessionsByUserId.u==nil and detail.Snapshots.u==nil)
             assert(directory.Queries.u==nil and directory.NextScanAt.u==nil and audit.Queries.profile1==nil)

@@ -50,6 +50,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Cache the validated request policy once for the client session.
+		self:ClearAdvance()
 		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_TIMEOUT_SECONDS")
 		-- Initializes the data-driven tutorial and its semantic target registry.
 		self.StepsByFlow = {}
@@ -73,6 +74,7 @@ script TutorialFlowLogic extends Logic
 		else log_error("DE-TUTORIAL CATALOG_INVALID") end
 	end
 
+	@ExecSpace("ClientOnly")
 	method boolean LoadSteps()
 		local catalog = _UIPresentationFeatureCatalogLogic:BuildTutorialCatalog()
 		if catalog == nil then return false end
@@ -81,6 +83,7 @@ script TutorialFlowLogic extends Logic
 		return true
 	end
 
+	@ExecSpace("ClientOnly")
 	method integer FlowCount()
 		local count = 0
 		for _, _ in pairs(self.StepsByFlow or {}) do count += 1 end
@@ -145,6 +148,13 @@ script TutorialFlowLogic extends Logic
 		parameter = self:TargetParameter(targetKey, "MANAGEMENT.CARD:")
 		if parameter ~= "" then return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter) end
 		parameter = self:TargetParameter(targetKey, "MANAGEMENT.DETAIL:")
+		if parameter == "FIRST" then
+			-- The first card of the gallery as currently sorted, whoever that is (2026-10-09 skill stone lesson).
+			local first = (_MaintenanceDetailLayoutLogic.Members or {})[1]
+			if first == nil then return nil end
+			parameter = tostring(first.characterId or "")
+			if parameter == "" then return nil end
+		end
 		if parameter ~= "" then
 			local selected = _MaintenanceDetailLayoutLogic:SelectedCharacter()
 			if selected == nil or selected.characterId ~= parameter then
@@ -169,26 +179,33 @@ script TutorialFlowLogic extends Logic
 	method boolean PlaceGuidance(table step, Entity target)
 		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits on top of
 		-- its anchor (a panel the player does not need right now), so nothing interactive is covered.
-		if not self:PositionMask(target) then return false end
-		if not self:IsMessageTarget(step.targetKey) then return true end
+		if not self:IsMessageTarget(step.targetKey) then return self:PositionMask(target) end
 		self:SetMaskElementsEnabled(false)
-		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
-		local rootSize = self:ResolveOverlaySize(rootTransform)
-		local minimumX, maximumX, minimumY, maximumY = 100000, -100000, 100000, -100000
-		for _, corner in ipairs(target.UITransformComponent:GetWorldCorners()) do
-			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
-			minimumX = math.min(minimumX, localPoint.x)
-			maximumX = math.max(maximumX, localPoint.x)
-			minimumY = math.min(minimumY, localPoint.y)
-			maximumY = math.max(maximumY, localPoint.y)
-		end
+		if not isvalid(target) or not isvalid(self.OverlayCoordinateRoot) then return false end
+		self:CoverOverlay()
+		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		if rect == nil then return false end
+		local safe = self:SafeRect()
 		local half = self.MessagePanel.UITransformComponent.RectSize / 2
-		local limitX = math.max(0, rootSize.x / 2 - half.x)
-		local limitY = math.max(0, rootSize.y / 2 - half.y)
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(
-			math.max(-limitX, math.min(limitX, (minimumX + maximumX) / 2)),
-			math.max(-limitY, math.min(limitY, (minimumY + maximumY) / 2)))
+			math.max(safe.minX + half.x, math.min(safe.maxX - half.x, (rect.minX + rect.maxX) / 2)),
+			math.max(safe.minY + half.y, math.min(safe.maxY - half.y, (rect.minY + rect.maxY) / 2)))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SafeRect()
+		-- The device safe area in the overlay's center-origin space. The overlay itself covers the whole screen,
+		-- while the tutorial UI group's root is sized to the safe area on mobile, so the message panel stays clear
+		-- of a notch or home bar (2026-10-09). Falls back to the whole overlay.
+		local size = _HelpOverlayLogic:SpaceSize(self.OverlayCoordinateRoot)
+		local full = { minX = -size.x / 2, maxX = size.x / 2, minY = -size.y / 2, maxY = size.y / 2 }
+		local group = self.OverlayCoordinateRoot.Parent
+		if not isvalid(group) or group.UIGroupComponent == nil then return full end
+		local rect = _HelpOverlayLogic:LocalRect(group, self.OverlayCoordinateRoot)
+		if rect == nil or rect.maxX <= rect.minX or rect.maxY <= rect.minY then return full end
+		return { minX = math.max(full.minX, rect.minX), maxX = math.min(full.maxX, rect.maxX),
+			minY = math.max(full.minY, rect.minY), maxY = math.min(full.maxY, rect.maxY) }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -434,51 +451,50 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetMaskElementsEnabled(boolean enabled)
+		-- Writes only real changes: the layout pass runs every 0.1 s, and switching the full-width dimmers off and
+		-- on each pass made the screen flicker while a step waited (2026-10-09).
 		for _, entity in ipairs({ self.DimmerTop, self.DimmerBottom, self.DimmerLeft,
 			self.DimmerRight, self.HighlightTop, self.HighlightBottom,
 			self.HighlightLeft, self.HighlightRight }) do
-			if isvalid(entity) then entity.Enable = enabled end
+			if isvalid(entity) and entity.Enable ~= enabled then entity.Enable = enabled end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PositionMask(Entity target)
-		self:SetMaskElementsEnabled(false)
-		if not isvalid(target) or target.UITransformComponent == nil
-			or not isvalid(self.OverlayCoordinateRoot) then return false end
-		local corners = target.UITransformComponent:GetWorldCorners()
-		if corners == nil or #corners < 4 then return false end
-		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
-		if rootTransform == nil then return false end
-		local minimumX = 100000
-		local maximumX = -100000
-		local minimumY = 100000
-		local maximumY = -100000
-		for _, corner in ipairs(corners) do
-			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
-			minimumX = math.min(minimumX, localPoint.x)
-			maximumX = math.max(maximumX, localPoint.x)
-			minimumY = math.min(minimumY, localPoint.y)
-			maximumY = math.max(maximumY, localPoint.y)
+		-- Every failure leaves the mask hidden; a success keeps the elements enabled across layout passes.
+		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(self.OverlayCoordinateRoot)
+			or self.OverlayCoordinateRoot.UITransformComponent == nil then
+			self:SetMaskElementsEnabled(false)
+			return false
 		end
+		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
+		self:CoverOverlay()
+		-- Measured through the authored transform chain like the help film: engine corners keep a pre-move rect
+		-- for chrome that a screen re-anchors on its first visit.
+		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		if rect == nil then self:SetMaskElementsEnabled(false) return false end
+		local minimumX, maximumX, minimumY, maximumY = rect.minX, rect.maxX, rect.minY, rect.maxY
 		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
 		if padding <= 0 then padding = 12 end
 		minimumX -= padding
 		maximumX += padding
 		minimumY -= padding
 		maximumY += padding
-		local rootSize = self:ResolveOverlaySize(rootTransform)
+		local rootSize = _HelpOverlayLogic:SpaceSize(self.OverlayCoordinateRoot)
+		if rootSize.x <= 0 or rootSize.y <= 0 then rootSize = self:ResolveOverlaySize(rootTransform) end
 		local screenWidth = rootSize.x
 		local screenHeight = rootSize.y
 		if screenWidth <= 0 or screenHeight <= 0 then
 			log_error("DE-TUTORIAL OVERLAY_SIZE_INVALID")
+			self:SetMaskElementsEnabled(false)
 			return false
 		end
 		minimumX = math.max(-screenWidth / 2, minimumX)
 		maximumX = math.min(screenWidth / 2, maximumX)
 		minimumY = math.max(-screenHeight / 2, minimumY)
 		maximumY = math.min(screenHeight / 2, maximumY)
-		if maximumX <= minimumX or maximumY <= minimumY then return false end
+		if maximumX <= minimumX or maximumY <= minimumY then self:SetMaskElementsEnabled(false) return false end
 		self:SetMaskElementsEnabled(true)
 		self:SetRect(self.DimmerTop, 0, (maximumY + screenHeight / 2) / 2,
 			screenWidth, math.max(0, screenHeight / 2 - maximumY))
@@ -497,22 +513,40 @@ script TutorialFlowLogic extends Logic
 			border, maximumY - minimumY)
 		self:SetRect(self.HighlightRight, maximumX, (minimumY + maximumY) / 2,
 			border, maximumY - minimumY)
+		-- The panel goes below, above, then beside the highlight, always inside the safe area.
+		local safe = self:SafeRect()
 		local panelSize = self.MessagePanel.UITransformComponent.RectSize
 		local halfWidth, halfHeight = panelSize.x / 2, panelSize.y / 2
 		local gap = 20
-		local messageX, messageY = 0, minimumY - halfHeight - gap
-		if messageY - halfHeight < -screenHeight / 2 + gap then
+		local messageX, messageY = (safe.minX + safe.maxX) / 2, minimumY - halfHeight - gap
+		if messageY - halfHeight < safe.minY + gap then
 			messageY = maximumY + halfHeight + gap
-			if messageY + halfHeight > screenHeight / 2 - gap then
+			if messageY + halfHeight > safe.maxY - gap then
 				messageY = (minimumY + maximumY) / 2
 				messageX = maximumX + halfWidth + gap
-				if messageX + halfWidth > screenWidth / 2 - gap then messageX = minimumX - halfWidth - gap end
+				if messageX + halfWidth > safe.maxX - gap then messageX = minimumX - halfWidth - gap end
 			end
 		end
-		messageX = math.max(-screenWidth / 2 + halfWidth + gap, math.min(screenWidth / 2 - halfWidth - gap, messageX))
-		messageY = math.max(-screenHeight / 2 + halfHeight + gap, math.min(screenHeight / 2 - halfHeight - gap, messageY))
+		messageX = math.max(safe.minX + halfWidth + gap, math.min(safe.maxX - halfWidth - gap, messageX))
+		messageY = math.max(safe.minY + halfHeight + gap, math.min(safe.maxY - halfHeight - gap, messageY))
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(messageX, messageY)
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverOverlay()
+		-- The overlay spans the whole physical screen (2026-10-09): its UI group is only the safe area on mobile,
+		-- so the stretched root left the notch and home-bar strips undimmed and tappable. Re-anchored only when
+		-- the screen or its safe-area group changes size instead of on every layout pass (CoverScreen measures
+		-- against that parent, whose insets can settle after the first pass).
+		if not isvalid(self.OverlayCoordinateRoot) or self.OverlayCoordinateRoot.UITransformComponent == nil then return end
+		local parent = self.OverlayCoordinateRoot.Parent
+		local parentSize = isvalid(parent) and parent.UITransformComponent ~= nil and parent.UITransformComponent.RectSize or nil
+		local key = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+			.. "|" .. (parentSize ~= nil and (tostring(parentSize.x) .. "x" .. tostring(parentSize.y)) or "")
+		if self._T.coveredScreen == key and self.OverlayCoordinateRoot.UITransformComponent.AnchorsMin.x == 0.5 then return end
+		_UIViewportLayoutLogic:CoverScreen(self.OverlayCoordinateRoot, 0)
+		self._T.coveredScreen = key
 	end
 
 	@ExecSpace("ClientOnly")
@@ -524,17 +558,43 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnTargetClicked(string targetKey)
+		-- A delayed click completion belongs to one flow, step and reset generation.
 		local step = self:CurrentStep()
 		if step == nil or step.targetKey ~= targetKey or self.Completed or self.Skipped then return end
 		local pressedTarget = self:ResolveTarget(targetKey)
 		if isvalid(pressedTarget) then _UIPresentationMotionLogic:Play(pressedTarget, "PRESS") end
 		if step.completionMode == "TARGET_CLICK" then
-			if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
-			self.AdvanceTimerId = _TimerService:SetTimerOnce(function()
-				self.AdvanceTimerId = 0
+			self:ClearAdvance()
+			local pending = { flowId = self.ActiveFlowId, stepId = self.ActiveStepId,
+				grantGeneration = self.GrantGeneration }
+			self._T.pendingAdvance = pending
+			local finish = function()
+				if self._T.pendingAdvance ~= pending then return end
+				self:ClearAdvance()
+				if self.Completed or self.Skipped or self.ActiveFlowId ~= pending.flowId
+					or self.ActiveStepId ~= pending.stepId or self.GrantGeneration ~= pending.grantGeneration then return end
 				self:Advance(false)
-			end, 0.08)
+			end
+			local timerId = _TimerService:SetTimerOnce(finish, 0.08)
+			if self._T.pendingAdvance == pending then
+				self.AdvanceTimerId = timerId
+				if timerId == 0 then
+					log_warning("DE-TUTORIAL CLICK_TIMER_UNAVAILABLE step=" .. pending.stepId)
+					finish()
+				end
+			elseif timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAdvance()
+		-- Return completion ownership before clearing the native reservation.
+		local timerId = self.AdvanceTimerId
+		self._T.pendingAdvance = nil
+		self.AdvanceTimerId = 0
+		if timerId > 0 then _TimerService:ClearTimer(timerId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -594,6 +654,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Advance(boolean skipped)
 		-- Moves to the next catalog step and persists the resumable position.
+		self:ClearAdvance()
 		self:ClearTargetRetry()
 		self.UnavailableStepId = ""
 		local steps = self.StepsByFlow[self.ActiveFlowId]
@@ -644,9 +705,10 @@ script TutorialFlowLogic extends Logic
 		bridge:RequestLoadCached(requestId, true)
 	end
 
-	@ExecSpace("Client")
+	@ExecSpace("ClientOnly")
 	method void ReceiveResetResult(table tutorialState)
 		-- Returns the tester to the product home and starts the freshly reset tutorial cycle.
+		self:ClearAdvance()
 		self:ClearTargetRetry()
 		self.GrantRequestInFlight = false
 		self.LatestGrantRequestId = ""
@@ -775,7 +837,7 @@ script TutorialFlowLogic extends Logic
 		self.LatestGrantRequestId = ""
 		self.LatestGrantRecoveryRequestId = ""
 		self.GrantRequestElapsed = 0
-		if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
+		self:ClearAdvance()
 		if self.ReturnHomeTimerId > 0 then _TimerService:ClearTimer(self.ReturnHomeTimerId) end
 		self.ReturnHomeTimerId = 0
 		self:ClearTargetRetry()

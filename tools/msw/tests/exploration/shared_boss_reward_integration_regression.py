@@ -25,6 +25,7 @@ def boot():
         "FixedPointMathLogic",
         "AsyncSnapshotLogic",
         "ExplorationPartyHpDomainLogic",
+        "ExplorationResourceDeltaDomainLogic",
         "BossSkillLoadoutPolicyLogic",
     ):
         harness.load_class(name)
@@ -80,7 +81,8 @@ def boot():
                 partyId = id, nodeId = nodeId or 'N1', state = 'ACTIVE', bossEngaged = false,
                 supply = 20, actionGauge = 0, mobility = 10,
                 carriedItems = {},
-                snapshots = { { characterId = id .. '_c1', maxHp = 100, hp = 100 } }
+                memberHpBp = { schemaVersion = 2, [id .. '_c1'] = 10000 },
+                snapshots = { { characterId = id .. '_c1', maxHp = 100, hp = 100, currentHpBp = 10000 } }
             }
         end
 

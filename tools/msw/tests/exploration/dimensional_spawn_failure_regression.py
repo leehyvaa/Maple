@@ -24,6 +24,7 @@ class DimensionalSpawnFailureRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         selections = {
+            "SharedBossEncounterDomainLogic": None,
             "DimensionalInvasionDomainLogic": None,
             "HiddenBossAltarDomainLogic": None,
             "ManualExplorationDimensionalBossDomainLogic": None,
@@ -268,7 +269,9 @@ _ManualExplorationPartyDomainLogic.ExpireRivalIntel=function() end
 _ManualExplorationPartyDomainLogic.ApplyExhaustionIfNeeded=function() end
 _ManualExplorationEncounterDomainLogic={UpdateAlliances=function() end}
 _ManualExplorationNodeFunctionLedgerSupportLogic.SupportClearDeferredNodeFunction=function() end
-_ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(_,_,r) return r end,ExpireMobility=function() end,CaptureReplay=function() return {} end}
+_ExplorationResourceDeltaDomainLogic.ExpireMobility=function() end
+_ExplorationResourceDeltaDomainLogic.ExpireEventEffects=function() end
+_ExplorationResourceDeltaDomainLogic.CaptureReplay=function() return {} end
 _ManualExplorationEnvironmentDomainLogic.UpdateDungeonGlobalClocks=function() return {ok=true,timeout=false} end
 _ManualExplorationEnvironmentDomainLogic.UpdateEarthquake=function() end
 _ManualExplorationEnvironmentDomainLogic.UpdateFog=function() end

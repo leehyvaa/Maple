@@ -53,6 +53,7 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes mailbox ui logic and its owned runtime resources.
+		log("[VRF] MAILBOX_ICON_RECT_BIND boot=true")
 		self.Handlers = {}
 		self.Mails = {}
 		self.MailCellIndexes = {}
@@ -111,23 +112,31 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyAttachmentIcon(Entity icon, table row)
-		-- Skill stones compose their own grade stone; everything else shows the catalog icon.
+		-- Bind inside the slot rect; AspectOnly preserves Maple sprite pivots and shifts item art outside it.
 		local renderer = icon.SpriteGUIRendererComponent
 		if renderer == nil then return end
+		_SkillStoneIconPresentationLogic:Clear(icon)
+		renderer.Type = ImageType.Simple
+		renderer.PreserveSprite = PreserveSpriteType.None
+		renderer.LocalPosition = Vector2.zero
+		renderer.LocalScale = Vector2(1, 1)
 		local visual = self:ResolveAttachmentVisual(row)
 		icon.Enable = visual ~= nil and visual.icon ~= ""
 		if not icon.Enable then return end
 		if row.kind ~= "EQUIPMENT" and _SkillStoneIconPresentationLogic:Apply(icon, row.iconItemId or row.itemId or "") then return end
 		renderer.ImageRUID = DataRef(visual.icon)
 		renderer.Color = Color.white
-		renderer.Type = ImageType.Simple
-		renderer.PreserveSprite = PreserveSpriteType.AspectOnly
+		_ItemIconFitLogic:Apply(renderer)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table ResolveAttachmentVisual(table row)
 		-- Icon RUID and player-facing name for one attachment row; nil when nothing can be shown.
 		if row == nil then return nil end
+		if row.kind == "CHARACTER" then
+			-- A won market member travels as the mail's attachment; it wears the maintenance member icon.
+			return { icon = _PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_SLOT.UNLOCKED"), name = row.label or "" }
+		end
 		if row.kind == "EQUIPMENT" then
 			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(row.itemId or "")
 			return { icon = visual ~= nil and (visual.iconImageRuid or "") or "",
@@ -263,6 +272,9 @@ script MailboxUILogic extends Logic
 					.. tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) })
 			end
 		end
+		if type(attachment.character) == "table" then
+			table.insert(rows, { kind = "CHARACTER", amount = 1, label = tostring(attachment.character.name or "") })
+		end
 		for _, equipment in ipairs(attachment.equipment or {}) do
 			table.insert(rows, { itemId = equipment.templateId or "", kind = "EQUIPMENT", equipmentLevel = equipment.equipmentLevel or 0,
 				amount = 1, equipment = { templateId = equipment.templateId, localeKey = equipment.localeKey, displayName = equipment.displayName },
@@ -285,7 +297,7 @@ script MailboxUILogic extends Logic
 		self._T.mailSerial = (self._T.mailSerial or 0) + 1
 		self._T.mailRequests = self._T.mailRequests or {}
 		self._T.mailRequests[operation] = { requestId = requestId, visit = self._T.mailVisit or 0,
-			source = self.CurrentSource, serial = self._T.mailSerial }
+			source = self.CurrentSource, serial = self._T.mailSerial, elapsed = 0 }
 		self:Render()
 	end
 
@@ -356,10 +368,10 @@ script MailboxUILogic extends Logic
 		local actionReady = self:CanSendMailboxAction()
 		local claimableCount = 0
 		for _, candidate in ipairs(self.Mails) do
-			if candidate.state ~= "EXPIRED" and candidate.state ~= "REVOKED" and not candidate.claimed then claimableCount += 1 end
+			if self:IsClaimable(candidate) then claimableCount += 1 end
 		end
 		local hasClaimable = claimableCount > 0
-		self.ClaimAllButton.Entity.Enable = self.CurrentSource == "GENERAL" and hasClaimable
+		self.ClaimAllButton.Entity.Enable = hasClaimable
 		local claimAllLabel = self.ClaimAllButton.Entity.TextGUIRendererComponent
 		if claimAllLabel ~= nil then
 			claimAllLabel.Text = _PresentationCopyCatalogLogic:Text("ui.p2.mail.claim_all") .. "  (" .. tostring(claimableCount) .. ")"
@@ -424,8 +436,9 @@ script MailboxUILogic extends Logic
 			elseif #self.AttachmentRows == 0 then
 				self.MetaText.Text = self.MetaText.Text .. "  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.016")
 			end
-			self.ReadButton.Entity.Enable = not terminal and not isRead
-			self.ClaimButton.Entity.Enable = self.CurrentSource == "GENERAL" and not terminal and not mail.claimed and #self.AttachmentRows > 0
+			-- A won-member mail is settled by claiming it; it has no separate read state.
+			self.ReadButton.Entity.Enable = not terminal and not isRead and mail.claimable ~= true
+			self.ClaimButton.Entity.Enable = self:IsClaimable(mail) and #self.AttachmentRows > 0
 		end
 		if self.AttachmentGrid ~= nil then
 			self.AttachmentGrid.TotalCount = #self.AttachmentRows
@@ -506,6 +519,33 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Lost action replies reconcile once by reading; repeated failures stop until a tab/reopen retry.
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		local expired = false
+		for operation, pending in pairs(self._T.mailRequests or {}) do
+			if pending.visit == (self._T.mailVisit or 0) and pending.source == self.CurrentSource then
+				pending.elapsed = (pending.elapsed or 0) + math.max(0, delta)
+				if pending.elapsed >= _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then
+					self._T.mailRequests[operation] = nil
+					expired = true
+				end
+			end
+		end
+		if not expired then return end
+		self.PendingRequestId = ""
+		self._T.mailListReady = false
+		self:Render()
+		if self._T.mailRecoveryAttempted ~= true then
+			self._T.mailRecoveryAttempted = true
+			self:Refresh()
+		else
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. "REQUEST_TIMEOUT"
+		end
+		log_warning("DE-MAILBOX REQUEST_TIMEOUT recovery=read-only")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SelectMail(integer index)
 		-- Updates client presentation state for select mail.
 		if self.Mails[index] == nil then
@@ -544,6 +584,12 @@ script MailboxUILogic extends Logic
 		if not self:CanSendMailboxAction() then return end
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local bridge = self:GetBridge()
+		if self.CurrentSource == "MARKET" and mail ~= nil and bridge ~= nil and mail.claimable == true then
+			local id = "market-acquire-claim-" .. _UtilLogic:NewGuid()
+			self:TrackMailboxRequest("ClaimMarketAcquisition", id)
+			_GameRequestBridgeMarketLogic:RequestClaimMarketAcquisition(bridge, mail.mailId, id)
+			return
+		end
 		if self.CurrentSource == "GENERAL" and mail ~= nil and bridge ~= nil and not mail.claimed then
 			local id = _SupportDiagnosticLogic:BeginRequest("ClaimGeneralMail", "general-mail-claim-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId)
 			self:TrackMailboxRequest("ClaimGeneralMail", id)
@@ -556,6 +602,14 @@ script MailboxUILogic extends Logic
 		-- A single pending mailbox action owns the response until completion or a visit reset.
 		if not self:CanSendMailboxAction() then return end
 		local bridge = self:GetBridge()
+		if self.CurrentSource == "MARKET" and bridge ~= nil then
+			-- Several won members arrive one reveal after another, in the order they are imported.
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
+			local id = "market-acquire-claim-all-" .. _UtilLogic:NewGuid()
+			self:TrackMailboxRequest("ClaimMarketAcquisition", id)
+			_GameRequestBridgeMarketLogic:RequestClaimMarketAcquisition(bridge, "", id)
+			return
+		end
 		if self.CurrentSource == "GENERAL" and bridge ~= nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
 			local id = _SupportDiagnosticLogic:BeginRequest("ClaimAllGeneralMail", "general-mail-claim-all-" .. _UtilLogic:NewGuid(), "", "")
@@ -607,7 +661,7 @@ script MailboxUILogic extends Logic
 			return
 		end
 		local operation = event.Action
-		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail"
+		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail" and operation ~= "ClaimMarketAcquisition"
 			and operation ~= "GetGeneralMail" and operation ~= "ReadGeneralMail"
 			and operation ~= "ClaimGeneralMail" and operation ~= "ClaimAllGeneralMail" then
 			return
@@ -632,13 +686,20 @@ script MailboxUILogic extends Logic
 			return
 		end
 		self._T.mailAcceptedSerial = owner.serial
-		if envelope.ok ~= true then
-			self:Render()
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. tostring(envelope.code)
-			return
-		end
 		local selected = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local selectedId = selected ~= nil and selected.mailId or ""
+		if envelope.ok ~= true then
+			-- A held claim (full roster) still returns the current list so the mail stays claimable.
+			if operation == "ClaimMarketAcquisition" and payload.mailbox ~= nil then
+				self.Mails = payload.mailbox.mails or {}
+				self._T.mailListReady = true
+				self.SelectedIndex = 0
+				for index, mail in ipairs(self.Mails) do if mail.mailId == selectedId then self.SelectedIndex = index; break end end
+			end
+			self:Render()
+			self.StatusText.Text = self:FailureText(tostring(envelope.code))
+			return
+		end
 		local granted = (operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail")
 			and self:CollectClaimedAttachments(self.Mails, payload.mails or {}) or {}
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail"
@@ -648,6 +709,7 @@ script MailboxUILogic extends Logic
 			self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
 		end
 		self._T.mailListReady = true
+		self._T.mailRecoveryAttempted = false
 		self.SelectedIndex = 0
 		for index, mail in ipairs(self.Mails) do if mail.mailId == selectedId then self.SelectedIndex = index; break end end
 		-- An empty list already shows its own centred notice, so the status line stays quiet.
@@ -657,6 +719,11 @@ script MailboxUILogic extends Logic
 			.. tostring(#self.Mails)
 			.. _PresentationCopyCatalogLogic:Text("ui.mailbox.009"))
 			or (isvalid(listEmpty) and "" or _PresentationCopyCatalogLogic:Text("ui.mailbox.010"))
+		-- "Claim all" that imported some members but held others (full roster) explains the mails left behind.
+		local code = tostring(envelope.code or "OK")
+		if operation == "ClaimMarketAcquisition" and code ~= "OK" and code ~= "" then
+			self.StatusText.Text = self:FailureText(code)
+		end
 		self:Render()
 		if #granted > 0 then _RewardAcquireOverlayLogic:Show(granted, operation) end
 	end
@@ -680,12 +747,28 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsClaimable(table mail)
+		-- General mail: unclaimed live attachments. Market mail: only a won member waiting to be claimed.
+		if mail == nil or mail.state == "EXPIRED" or mail.state == "REVOKED" then return false end
+		if self.CurrentSource == "MARKET" then return mail.claimable == true end
+		return not mail.claimed
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FailureText(string code)
+		-- A full roster has its own explanation; other failures keep the generic prefix and code.
+		if code == "ROSTER_CAPACITY_FULL" then return _PresentationCopyCatalogLogic:Text("ui.market.pending_capacity_hint") end
+		return _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. code
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		self._T.mailVisit = (self._T.mailVisit or 0) + 1
 		self._T.mailRequests = {}
+		self._T.mailRecoveryAttempted = false
 		self.PendingRequestId = ""
 		self._T.mailListReady = false
 		self.Mails = {}

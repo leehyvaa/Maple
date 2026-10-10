@@ -18,6 +18,7 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
             self.h.load_class(name)
         self.h.load_class('PendingJobSupportLogic', {'SupportCaptureEquipmentReservation'})
         self.h.load_class('PlayerRunStateComponent', {
+            'EnsureEphemeralRuntimeState',
             'GetData', 'BuildClientData', 'BuildClientRun', 'PrepareEphemeralRuntime',
             'CheckExplorationEquipmentReservation',
             'PublishEphemeralRuntime', 'CreateEphemeralRuntimeWorkingCopy',
@@ -31,7 +32,7 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
         _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
         _UIPresentationEventBusLogic={DecodeObject=function(self,raw) return _HttpService:JSONDecode(raw) end}
         rs=_PlayerRunStateComponent
-        owner={PlayerComponent={ProfileCode='profile'}}
+        owner={Id='detail-recovery-owner',PlayerComponent={ProfileCode='profile'}}
         inventory={GetData=function() return {items={},equippedByCharacter={}} end}
         pending={_T={}}
         function owner:GetComponent(name)
@@ -40,6 +41,7 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
             if name=='script.PendingJobComponent' then return pending end
         end
         rs.Entity=owner
+        rs:EnsureEphemeralRuntimeState() -- Hydrated manual reservation view, as on the real login path.
         _PlayerDBManagerComponent.Entity=owner
         full={schemaVersion=1,dataVersion=7,version=4,state='ACTIVE_WAITING_INPUT',ownerProfileCode='profile',
           run={runId='run-1',version=4,state='ACTIVE_WAITING_INPUT',ownerProfileCode='profile',

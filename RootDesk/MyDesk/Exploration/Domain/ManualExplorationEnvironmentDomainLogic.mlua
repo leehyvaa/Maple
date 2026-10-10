@@ -216,27 +216,35 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportApplyDungeonClosureTimeout(table run)
-		if run == nil or run.state == "TIMEOUT" then return end
+	method table SupportApplyDungeonClosureTimeout(table run)
+		-- Returns a failed exit to the existing command/clock rollback boundary before accepting timeout.
+		if run == nil or run.state == "TIMEOUT" then return { ok = true, code = "OK" } end
+		local previousState = run.state
 		run.state = "TIMEOUT"
-		log("DE-MANUAL DUNGEON_CLOSED tick=" .. tostring(run.elapsedTicks or 0)
-			.. " deadline=" .. tostring(run.environment.collapseTick or run.environment.collapseTurn or 0)
-			.. " turn=" .. tostring(run.turn or 0))
 		local forcedRoutRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
 		for _, timeoutPartyId in ipairs(run.partyOrder or {}) do
 			local timeoutParty = run.parties[timeoutPartyId]
 			if timeoutParty ~= nil and timeoutParty.state == "ACTIVE" then
 				-- Dungeon closure pushes everyone out; nobody who leaves with the boss still
 				-- alive keeps a contribution share.
-				_ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, timeoutParty,
+				local exit = _ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, timeoutParty,
 					"DUNGEON_TIMEOUT", forcedRoutRetainedRewardBp, "DUNGEON_TIMEOUT")
+				if exit.ok ~= true then
+					run.state = previousState
+					return exit
+				end
 			end
 		end
+		log("DE-MANUAL DUNGEON_CLOSED tick=" .. tostring(run.elapsedTicks or 0)
+			.. " deadline=" .. tostring(run.environment.collapseTick or run.environment.collapseTurn or 0)
+			.. " turn=" .. tostring(run.turn or 0))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
-	method void UpdateClosureClock(table run)
-		if run == nil or run.environment == nil then return end
+	method table UpdateClosureClock(table run)
+		-- Carries forced-exit failure through both legacy turn and current tick clock paths.
+		if run == nil or run.environment == nil then return { ok = true, code = "OK" } end
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureClosurePacingSchema(run)
 		if run.environment.closureClockVersion == 1 or (run.environment.collapseTick == nil and run.environment.collapseTurn ~= nil) then
 			local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - (run.turn or 0))
@@ -249,9 +257,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			end
 			run.environment.unstable = remainingTurns <= unstableTurns
 			if (run.turn or 0) >= (run.environment.collapseTurn or 0) then
-				self:SupportApplyDungeonClosureTimeout(run)
+				return self:SupportApplyDungeonClosureTimeout(run)
 			end
-			return
+			return { ok = true, code = "OK" }
 		end
 
 		local remainingTicks = self:GetRemainingClosureTicks(run)
@@ -278,8 +286,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		end
 
 		if (run.elapsedTicks or 0) >= (run.environment.collapseTick or 0) then
-			self:SupportApplyDungeonClosureTimeout(run)
+			return self:SupportApplyDungeonClosureTimeout(run)
 		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -321,7 +330,8 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		if run == nil or run.environment == nil then
 			return { ok = false, timeout = false }
 		end
-		self:UpdateClosureClock(run)
+		local closure = self:UpdateClosureClock(run)
+		if closure.ok ~= true then return closure end
 		if run.state == "TIMEOUT" then
 			return { ok = true, timeout = true }
 		end
@@ -335,7 +345,8 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		-- Updates environmental events and invasion from authoritative environment state.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
-		self:UpdateDungeonGlobalClocks(run)
+		local clock = self:UpdateDungeonGlobalClocks(run)
+		if clock.ok == false then return clock end
 		self:UpdateEarthquake(run)
 		self:UpdateFog(run)
 		self:SupportExpireEnvironmentTraces(run)

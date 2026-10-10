@@ -40,9 +40,13 @@ class PlacementDragFacingRegression(unittest.TestCase):
     def test_spawned_allies_face_right_and_opponents_face_left(self):
         h = create_harness()
         h.load_class('PlacementCombatPresenterLogic', {'Spawn'})
+        # Spawn registers each actor's authored art preset (identity for unauthored monster ids).
+        h.load_class('CombatVisualPresetCatalogLogic')
+        h.load_class('CombatVisualPresetLogic')
         h.lua.execute('''
             p=_PlacementCombatPresenterLogic
             Vector2=function(x,y) return {x=x,y=y} end
+            Vector3=function(x,y,z) return {x=x,y=y,z=z} end
             Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             MapleAvatarBodyActionState={Stand='Stand'}
             PreserveSpriteType={None='None',AspectOnly='AspectOnly'}
@@ -52,6 +56,9 @@ class PlacementDragFacingRegression(unittest.TestCase):
                 local e={Enable=false,Id=tostring(math.random()),UITransformComponent={},
                     AvatarGUIRendererComponent={FlipX=flip},SpriteGUIRendererComponent={FlipX=flip}}
                 function e:GetChildByName() return nil end
+                -- HP bars clone the authored InspectionStrip template when they lack one.
+                function e:Clone(name) local c=actor(false); c.Name=name; return c end
+                function e:AttachTo(parent) self.Parent=parent end
                 return e
             end
             -- Pooled actors deliberately start with the opposite (stale) facing.

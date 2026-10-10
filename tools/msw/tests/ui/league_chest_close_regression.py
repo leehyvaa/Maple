@@ -108,7 +108,7 @@ class LeagueChestCloseTests(unittest.TestCase):
         self.h.lua.execute(r'''
             view:OnChestConfirmClicked();local action=sent[1].action
             view:OnChestRequestTimeout(action)
-            assert(advanced==0 and view.ChestPopup.Enable and view.PendingChestActionId=='')
+            assert(advanced==0 and view.ChestPopup.Enable and view.PendingChestActionId==action)
             result(true,action,'settlement-B');assert(advanced==0)
             result(true,action);assert(advanced==1 and not view.ChestPopup.Enable)
         ''')
@@ -151,6 +151,39 @@ class LeagueChestCloseTests(unittest.TestCase):
             _GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest({Entity={}},'settlement-A',1.5,'action')
             assert(called==1)
         ''')
+
+
+
+    def test_lost_reply_retries_same_choice_and_id_with_finite_limit(self):
+        self.h.lua.execute("""
+            view:OnChestClicked(3);local first=sent[1]
+            view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(5);view:OnUpdate(50)
+            assert(#sent==3 and view.PendingChestActionId=='')
+            for _,r in ipairs(sent) do assert(r.slot==3 and r.action==first.action and r.id==first.id) end
+            assert(view.ChestButtons[1].ButtonComponent.Enable and advanced==0)
+            result(true,first.action);assert(view.CachedSettlement.rewardChest.picked)
+        """)
+
+    def test_committed_pick_render_failure_still_advances_once(self):
+        self.h.lua.execute("""
+            view.RenderRewardChest=function()error('render failed')end
+            view:OnChestClicked(2);view:OnChestConfirmClicked()
+            result(true,sent[1].action)
+            assert(advanced==1 and not view.ChestPopup.Enable)
+            result(true,sent[1].action);assert(advanced==1)
+        """)
+
+
+
+    def test_missing_popup_defaults_only_through_committed_pick(self):
+        self.h.lua.execute("""
+            view.ChestPopup=nil
+            view.BindRewardChestReferences=function()error('UI binding missing')end
+            view:OpenRewardChestPopup()
+            assert(#sent==1 and sent[1].slot==1 and advanced==0)
+            result(true,sent[1].action);assert(advanced==1)
+            result(true,sent[1].action);assert(advanced==1)
+        """)
 
 
 if __name__ == '__main__':

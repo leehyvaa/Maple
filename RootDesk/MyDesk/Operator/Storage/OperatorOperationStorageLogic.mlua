@@ -40,19 +40,53 @@ script OperatorOperationStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsSupportedRecordForKey(string key, table record)
+		-- Operation keys have one released envelope; other document types retain their owning codecs.
+		if string.sub(key, 1, 3) ~= "op:" then return true end
+		return record.kind == "DE_OPERATOR_OPERATION" and record.schemaVersion == 1 and record.id == string.sub(key, 4)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Read(string key)
+		-- Preserve unreadable or unsupported originals instead of exposing them as supported operations.
 		local loaded = _SharedStorageLogic:Get(self:Name(), key)
 		if not loaded.ok or loaded.stale then return { ok = false, code = "STORAGE_READ_FAILED", stale = loaded.stale == true,
 			resourceExhausted = loaded.resourceExhausted == true } end
 		if loaded.value == "" then return { ok = true, code = "MISSING", missing = true, raw = "", data = nil } end
 		local success, data = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
 		if not success or type(data) ~= "table" then return { ok = false, code = "RECORD_INVALID" } end
+		if not self:IsSupportedRecordForKey(key, data) then return { ok = false, code = "RECORD_INVALID" } end
 		return { ok = true, code = "OK", missing = false, raw = loaded.value, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadInbox(string profileCode)
+		-- Validate one released inbox contract before linking, pruning, recovering or accepting existing membership.
+		local loaded = self:Read(self:InboxKey(profileCode))
+		if not loaded.ok or loaded.missing then return loaded end
+		local data = loaded.data
+		if data.kind ~= "DE_OPERATOR_INBOX" or data.schemaVersion ~= 1 or data.profileCode ~= profileCode then
+			return { ok = false, code = "RECORD_INVALID" }
+		end
+		-- CopyJsonSafe omits an empty optional operationIds branch in existing v1 seed documents.
+		local ids = data.operationIds
+		if ids ~= nil and type(ids) ~= "table" then return { ok = false, code = "RECORD_INVALID" } end
+		local count = 0
+		for index, id in pairs(ids or {}) do
+			if type(index) ~= "number" or index < 1 or index ~= math.floor(index)
+				or index > #ids or type(id) ~= "string" or id == "" then
+				return { ok = false, code = "RECORD_INVALID" }
+			end
+			count += 1
+		end
+		if ids ~= nil and count ~= #ids then return { ok = false, code = "RECORD_INVALID" } end
+		return loaded
 	end
 
 	@ExecSpace("ServerOnly")
 	method table WriteNew(string key, string tag, table record)
 		-- First insert only. A timeout is re-read; it is not treated as permission to mint another job.
+		if not self:IsSupportedRecordForKey(key, record) then return { ok = false, code = "RECORD_INVALID" } end
 		local existing = self:Read(key)
 		if not existing.ok then return existing end
 		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(record) or { schemaVersion = 1 })
@@ -74,6 +108,8 @@ script OperatorOperationStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Transition(string key, string expectedRaw, table record)
+		-- A CAS transition cannot change an operation's envelope or its durable key binding.
+		if not self:IsSupportedRecordForKey(key, record) then return { ok = false, code = "RECORD_INVALID" } end
 		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(record) or { schemaVersion = 1 })
 		if #raw > 30000 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 		local saved = _SharedStorageLogic:CompareAndSwap(self:Name(), key, expectedRaw, raw)
@@ -104,7 +140,7 @@ script OperatorOperationStorageLogic extends Logic
 		if not self:ProvenTerminal(profileCode, operationId) then return { ok = false, code = "INBOX_KEEP", kept = true } end
 		local key = self:InboxKey(profileCode)
 		for _ = 1, 3 do
-			local loaded = self:Read(key)
+			local loaded = self:ReadInbox(profileCode)
 			if not loaded.ok then return loaded end
 			if loaded.missing or type(loaded.data) ~= "table" or type(loaded.data.operationIds) ~= "table" then
 				return { ok = true, code = "OK", absent = true }
@@ -116,7 +152,8 @@ script OperatorOperationStorageLogic extends Logic
 				else table.insert(ids, id) end
 			end
 			if not found then return { ok = true, code = "OK", absent = true } end
-			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
+			local record = loaded.data
+			record.operationIds = ids
 			local moved = self:Transition(key, loaded.raw, record)
 			if moved.ok then
 				log("DE-OPS INBOX_UNLINK operation=" .. operationId)
@@ -132,7 +169,7 @@ script OperatorOperationStorageLogic extends Logic
 		-- This path cannot treat SetByInfoAndWait as create-if-absent. Elect one first writer so concurrent
 		-- operation links cannot overwrite each other's first inbox document.
 		local key = self:InboxKey(profileCode)
-		local current = self:Read(key)
+		local current = self:ReadInbox(profileCode)
 		if not current.ok or not current.missing then return current end
 		local election = _DataStorageService:GetSortableDataStorage(self:InboxInitializerStorageName())
 		if election == nil then return { ok = false, code = "STORAGE_UNAVAILABLE", retryable = false } end
@@ -149,7 +186,7 @@ script OperatorOperationStorageLogic extends Logic
 		if ticket ~= 1 then
 			-- The winner may still be inside its yielding Set. Never race it with another Set;
 			-- a later LinkInbox attempt will either see the seed or remain safely pending.
-			local observed = self:Read(key)
+			local observed = self:ReadInbox(profileCode)
 			if not observed.ok or not observed.missing then return observed end
 			return { ok = false, code = "INBOX_INITIALIZATION_PENDING", retryable = true }
 		end
@@ -171,7 +208,7 @@ script OperatorOperationStorageLogic extends Logic
 			"OPERATOR_INBOX_INITIALIZER", "SetByInfoAndWait", { [key] = raw }, 1, "", 1) end)
 		local setCode = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "inbox"), raw)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(seedObservation, setCode, "") end)
-		local confirmed = self:Read(key)
+		local confirmed = self:ReadInbox(profileCode)
 		if confirmed.ok and not confirmed.missing then
 			-- A lost Set response is reconciled from the fresh document. A contender may
 			-- already have CAS-appended while this winner was yielding, so return current.
@@ -204,7 +241,7 @@ script OperatorOperationStorageLogic extends Logic
 		-- Open-work references only. A duplicate link is a no-op. Terminal ids are pruned only to free a slot.
 		local key = self:InboxKey(profileCode)
 		for _ = 1, 3 do
-			local loaded = self:Read(key)
+			local loaded = self:ReadInbox(profileCode)
 			if not loaded.ok then return loaded end
 			if loaded.missing then
 				local initialized = self:InitializeInbox(profileCode)
@@ -235,7 +272,8 @@ script OperatorOperationStorageLogic extends Logic
 			end
 			if #ids >= self:GetPolicy().OPS_INBOX_MAX then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 			table.insert(ids, operationId)
-			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
+			local record = loaded.data
+			record.operationIds = ids
 			local moved = self:Transition(key, loaded.raw, record)
 			if moved.ok or not moved.conflict then return moved end
 			end

@@ -59,6 +59,7 @@ class InvasionReviewTests(unittest.TestCase):
                 SupportReleaseGlobalNodeFunction=function() end, SupportStartGlobalCooldown=function() end}
             _ManualExplorationPartyDomainLogic={RecordPartyTrace=function() end, FreezeActionGauge=function() end}
             _ManualRewardSummaryDomainLogic={BuildBattleResourceBundle=function() return {resources={}} end,
+                RollBattleManaDrop=function() return true end,
                 AddRecoveredResources=function() end}
             local run={turn=1, nodeStates={}}
             local party={partyId='P', rewardEligibleMonsterKills=2, repeatMonsterKills=1}

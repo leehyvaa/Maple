@@ -5,6 +5,11 @@
 // The root is middle-center anchored with a top-left pivot: the presenter positions it at the pointer in
 // parent-local coordinates. It never takes raycasts, so it cannot steal the hover it belongs to.
 const TOOLTIP_SKIN = "c26a3cc43a2347979a54ad4d35292271";
+const {SOLID_RUID} = require('./ui_solid_strip_policy.cjs');
+const {safePanelFor} = require('./ui_nine_slice_policy.cjs');
+const sharedPanel = require('../../../../Docs/Assets/HomeBlueSoftVolumeAssets.json').assets.find(a => a.id === 'panel-content').ruid;
+const sharedFrame = safePanelFor[sharedPanel];
+if (!sharedFrame) throw new Error('Missing slice-safe shared tooltip frame');
 const ICON_PLACEHOLDER = "4f30579266774c469f4b867cecb74f10";
 
 function authorInfoTooltip(b, path) {
@@ -48,15 +53,21 @@ function authorSkillSlot(b, path, pos, size) {
   return b;
 }
 
+// Owns only the common card skin; typography, geometry and root raycasts remain with their callers.
+function applyInfoTooltipSkin(b, path) {
+  const S='MOD.Core.SpriteGUIRendererComponent',white={r:1,g:1,b:1,a:1};
+  b.patchComponent(path,S,{ImageRUID:{DataId:sharedPanel},Type:1,Color:white,Outline:false});
+  for(const suffix of ['/IconFrame','/IconFrame/Inset'])
+    b.patchComponent(path+suffix,S,{ImageRUID:{DataId:sharedFrame},Type:1,Color:white,Outline:false,RaycastTarget:false});
+  return b;
+}
+
 // Patch the shared visual contract without replacing input components, bindings or root position.
 function standardizeInfoTooltip(b, path) {
   const S='MOD.Core.SpriteGUIRendererComponent', T='MOD.Core.TextGUIRendererComponent';
-  b.patchComponent(path,S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:1,Color:{r:.97,g:.95,b:.90,a:1},
-    Outline:true,OutlineColor:{r:.58,g:.62,b:.68,a:1},OutlineWidth:1});
-  b.patchComponent(path+'/IconFrame',S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:1,Color:{r:170/255,g:167/255,b:149/255,a:1},RaycastTarget:false});
-  b.patchComponent(path+'/IconFrame/Inset',S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:1,Color:{r:36/255,g:39/255,b:48/255,a:1},RaycastTarget:false});
+  applyInfoTooltipSkin(b, path);
   b.patchComponent(path+'/Icon',S,{Type:0,Color:{r:1,g:1,b:1,a:1},PreserveSprite:0,LocalPosition:{x:0,y:0},LocalScale:{x:1,y:1},RaycastTarget:false});
-  b.patchComponent(path+'/Divider',S,{ImageRUID:{DataId:TOOLTIP_SKIN},Type:0,Color:{r:106/255,g:111/255,b:124/255,a:1},RaycastTarget:false});
+  b.patchComponent(path+'/Divider',S,{ImageRUID:{DataId:SOLID_RUID},Type:1,Color:{r:106/255,g:111/255,b:124/255,a:1},RaycastTarget:false});
   for (const [name,y,h,size,color] of [['Title',12,38,28,'#20334F'],['Grade',50,27,22,'#38475D'],['Level',77,27,22,'#38475D'],['Description',124,80,26,'#202B3B']]) {
     const rgb=color.match(/[a-f0-9]{2}/gi).map(v=>parseInt(v,16)/255);
     b.patch(path+'/'+name,{anchor:'top-left',pivot:[0,1],pos:[name==='Description'?16:100,-y],rect_size:[name==='Description'?388:306,h]});
@@ -68,4 +79,4 @@ function standardizeInfoTooltip(b, path) {
   }
   return b;
 }
-module.exports = { authorInfoTooltip, standardizeInfoTooltip, authorSkillSlot, TOOLTIP_SKIN, ICON_PLACEHOLDER };
+module.exports = { authorInfoTooltip, standardizeInfoTooltip, applyInfoTooltipSkin, authorSkillSlot, TOOLTIP_SKIN, ICON_PLACEHOLDER };

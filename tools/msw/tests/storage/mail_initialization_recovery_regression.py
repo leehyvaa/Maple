@@ -41,7 +41,8 @@ class MailInitializationRecoveryRegression(unittest.TestCase):
                 GetInteger=function(_, key) return 30720 end,
                 GetString=function() return "" end,
                 WaitBeforeCasRetry=function() end}
-            _DiagnosticLogLogic = {}
+            -- Diagnostics are an output port; the policy catalog still installs its validated rules.
+            _DiagnosticLogLogic = {InstallPolicy=function()end}
 
             globalStorage = {
                 GetAndWait=function()

@@ -26,11 +26,18 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
                 {"BuildEphemeralHeader", "IsEphemeralHeader", "PrepareRunClaim"},
             "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua":
                 {"SupportBuildEphemeralAutoHeader"},
-            "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": {"CopyJsonSafe"},
+            "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": {"CopyJsonSafe", "CopyValue"},
             "RootDesk/MyDesk/Shared/Storage/ExplorationJournalStorageLogic.mlua": {"IsReference"},
             "RootDesk/MyDesk/Shared/Persistence/ExplorationCheckpointCodecLogic.mlua": {"IsJournalReference"},
             "RootDesk/MyDesk/Shared/Persistence/PersistenceAccountLayoutLogic.mlua": {"Expand", "Anchor", "Groups"},
             "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua": {"LoadUserJson"},
+            "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua":
+                {"BuildNextSettlementDraftKey"},
+            "RootDesk/MyDesk/Exploration/Domain/ManualProgressionCargoSupportLogic.mlua": {"GetOrderedResourceIds"},
+            "RootDesk/MyDesk/Exploration/Domain/ManualRewardSummaryDomainLogic.mlua":
+                {"GetOrderedResourceIds", "ValidateRecoveredResources", "ValidateRunRecoveredResources", "EnsureRunRecoveredResourcesForRun",
+                    "EnsureRecoveredResources", "CreateRecoveredResources"},
+            "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua": {"BuildRecoveredWallet"},
         }
         for relative, selected in sources.items():
             text = (ROOT / relative).read_text(encoding="utf-8-sig")
@@ -58,6 +65,7 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
         })
         self.lua.execute("""
             function log() end
+            function log_warning() end
             _PersistenceRecoveryLogic.ReleaseId='account-bundle-20260924'
             _ExplorationCheckpointCodecLogic.ReferenceKind='LIVE_JOURNAL_V1'
             _ExplorationCheckpointCodecLogic.JournalTailReferenceKind='LIVE_JOURNAL_TAIL_V2'
@@ -276,6 +284,57 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             end
         """)
 
+    def prepare_manual_claim(self):
+        self.lua.execute("""
+            local runState=_PlayerRunStateComponent
+            runState.CreateWorkingCopy=function()return manualHeader end
+            runState.CreateEphemeralRuntimeWorkingCopy=function()return nil end
+            runState.Entity={PlayerComponent={ProfileCode='profile-A'}}
+            _DataStorageService={GetUserDataStorage=function(_,profile)
+                assert(profile=='profile-A');return storage end}
+            _ExplorationRunQueryLogic={IsPlayerTerminalForSettlement=function()return true end}
+            claimResult=runState:PrepareRunClaim('profile-A','manual-1',manualHeader.version)
+        """)
+        return self.lua.globals().claimResult
+
+    def test_manual_claim_rejects_unknown_draft_schema_without_mutating_bytes(self):
+        for target in ('manualDraft', 'manualDraft.runData', 'manualDraft.runData.run'):
+            for version in ('2', 'nil', "'1'"):
+                with self.subTest(target=target, version=version):
+                    self.lua.execute("""
+                        mk=records(); originalHeader=roots.ActiveRun
+                    """ + target + '.schemaVersion=' + version + """
+                        db[mk]=_HttpService:JSONEncode(manualDraft);originalDraft=db[mk]
+                    """)
+                    result = self.prepare_manual_claim()
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.code, 'SETTLEMENT_DRAFT_INVALID')
+                    self.lua.execute("""
+                        assert(db[mk]==originalDraft and #writes==0)
+                        assert(_HttpService:JSONEncode(manualHeader)==originalHeader)
+                    """)
+
+    def test_manual_claim_reads_v1_revisioned_and_legacy_drafts_after_reload(self):
+        for revision in ('', ':r1', ':r2'):
+            with self.subTest(revision=revision):
+                self.lua.globals().draftRevision = revision
+                self.lua.execute("""
+                    mk=records(draftRevision)
+                    manualDraft.runData.run.manual={state='TIMEOUT',parties={}}
+                    manualDraft.runData.run.settlement={state='BLOCKED_INVENTORY',
+                        appliedStages={GRANT_GOLD=true},cargo={gold=73,items={{templateId='owned-item'}}}}
+                    db[mk]=_HttpService:JSONEncode(manualDraft);originalDraft=db[mk]
+                    manualHeader=_HttpService:JSONDecode(roots.ActiveRun)
+                """)
+                result = self.prepare_manual_claim()
+                self.assertTrue(result.ok)
+                self.lua.execute("""
+                    assert(claimResult.data.run.settlement.appliedStages.GRANT_GOLD)
+                    assert(claimResult.data.run.settlement.cargo.gold==73)
+                    assert(claimResult.data.run.settlement.cargo.items[1].templateId=='owned-item')
+                    assert(db[mk]==originalDraft and #writes==0)
+                """)
+
     def test_duplicate_nested_and_cyclic_references_are_bounded(self):
         self.lua.execute("""
             mk=records()
@@ -292,6 +351,23 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             local cycle={}; cycle.self=cycle
             local result=backup:CollectReferences(context,cycle,0)
             assert(not result.ok and result.code=='BACKUP_DEPTH_LIMIT')
+        """)
+
+    def test_next_revision_keeps_existing_draft_keys_and_values(self):
+        self.lua.execute("""
+            local service=_ExplorationSettlementServiceLogic
+            local drafts={}
+            for _,prefix in ipairs({'manual-settlement-draft:manual-1','auto-settlement-draft:auto-1',
+                'manual-settlement-draft:auto:inherited-id'}) do
+                for previous,suffix in pairs({['']=':r1',[prefix]=':r1',[prefix..':r1']=':r2',
+                    [prefix..':r2']=':r3',[prefix..':r19']=':r20',['another-run:r12']=':r1'}) do
+                    drafts[previous]='original receipt and cargo'
+                    local key=service:BuildNextSettlementDraftKey(prefix,previous)
+                    assert(key==prefix..suffix and key~=previous)
+                    assert(drafts[previous]=='original receipt and cargo' and drafts[key]==nil)
+                    drafts[previous]=nil
+                end
+            end
         """)
 
     def test_malformed_draft_blocks_graph_validation(self):
@@ -313,6 +389,45 @@ class SettlementDraftBackupReferenceRegression(unittest.TestCase):
             assert(not result.ok and result.code=='BACKUP_COPY_FAILED')
             assert(#writes==0 and db['recovery:'..backup.ReleaseId]==nil)
             assert(db[mk]~=nil and db[ak]~=nil and storageContext.originalPayloads.ActiveRun==roots.ActiveRun)
+        """)
+
+
+    def test_cold_claim_rejects_unsupported_embedded_resources_without_touching_draft(self):
+        self.lua.execute("""
+            mk=records();originalHeader=roots.ActiveRun
+            manualDraft.runData.run.manual={state='TIMEOUT',playerPartyId='p',parties={p={
+                partyId='p',state='FINISHED_PORT',resourceScore=83,
+                recoveredResources={schemaVersion=3,low_ore=113,receipt={operationId='preserve'}}}}}
+            db[mk]=_HttpService:JSONEncode(manualDraft);originalDraft=db[mk]
+        """)
+        result = self.prepare_manual_claim()
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, 'RECOVERED_RESOURCE_SCHEMA_INVALID')
+        self.lua.execute("""
+            assert(db[mk]==originalDraft and #writes==0)
+            assert(_HttpService:JSONEncode(manualHeader)==originalHeader)
+        """)
+
+    def test_cold_saved_cargo_requires_no_current_grade_and_keeps_source_balance(self):
+        self.lua.execute("""
+            mk=records()
+            manualDraft.runData.run.manual={state='TIMEOUT',playerPartyId='p',parties={p={
+                partyId='p',state='FINISHED_PORT',resourceScore=83,
+                recoveredResources={schemaVersion=1,low_ore=113,receipt={operationId='preserve'}}}}}
+            manualDraft.runData.run.settlement={state='APPLY_INJURIES',cargo={schemaVersion=1,gold=91,
+                items={{templateId='owned-item',quantity=2}}},appliedStages={GRANT_RESOURCES=true}}
+            _ResourceEconomyCatalogLogic={GetSettlementGrade=function()error('frozen cargo must not read grades')end}
+            db[mk]=_HttpService:JSONEncode(manualDraft);originalDraft=db[mk]
+        """)
+        result = self.prepare_manual_claim()
+        self.assertTrue(result.ok)
+        self.lua.execute("""
+            assert(claimResult.data.run.settlement.cargo.gold==91)
+            assert(claimResult.data.run.settlement.cargo.items[1].quantity==2)
+            assert(claimResult.data.run.settlement.appliedStages.GRANT_RESOURCES)
+            local original=claimResult.data.run.manual.parties.p.recoveredResources
+            assert(original.schemaVersion==1 and original.low_ore==113 and original.high_ore==nil)
+            assert(original.receipt.operationId=='preserve' and db[mk]==originalDraft and #writes==0)
         """)
 
 

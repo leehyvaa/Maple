@@ -85,10 +85,40 @@ script LeagueSeasonDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetMatchProgress(table season)
+		-- Resolves one authoritative phase/cursor contract; invalid schedules are never interpreted as completed seasons.
+		if season == nil then return { ok = false, code = "LEAGUE_SEASON_MISSING" } end
+		local phase = season.phase
+		if phase == "COMPLETE" then return { ok = true, phase = phase, hasRemaining = false } end
+		local progress = nil
+		local cursor = nil
+		if phase == "REGULAR" then
+			progress = season.schedule
+			cursor = season.currentRound
+		elseif phase == "PLAYOFF" then
+			progress = season.playoff
+		else
+			return { ok = false, code = "LEAGUE_PHASE_INVALID" }
+		end
+		local rounds = type(progress) == "table" and progress.rounds or nil
+		if type(rounds) ~= "table" or #rounds < 1 or not _CoreSchemaLogic:IsDenseArray(rounds, #rounds) then
+			return { ok = false, code = "LEAGUE_SCHEDULE_INVALID" }
+		end
+		if phase == "PLAYOFF" then cursor = progress.currentRound end
+		-- An absent cursor predates the first match; retain that existing default without rewriting the stored record.
+		local roundIndex = cursor == nil and 1 or tonumber(cursor)
+		if not _CoreSchemaLogic:IsFiniteInteger(roundIndex, 1, #rounds + 1) then
+			return { ok = false, code = "LEAGUE_ROUND_CURSOR_INVALID" }
+		end
+		return { ok = true, phase = phase, roundIndex = roundIndex, totalRounds = #rounds,
+			hasRemaining = roundIndex <= #rounds }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasRemainingRound(table season)
 		-- Reports whether the regular season still has a round left to play.
-		return season ~= nil and season.phase == "REGULAR"
-			and (season.currentRound or 1) <= self:TotalRoundCount(season)
+		local progress = self:GetMatchProgress(season)
+		return progress.ok and progress.phase == "REGULAR" and progress.hasRemaining
 	end
 
 	@ExecSpace("ServerOnly")
@@ -177,19 +207,20 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyRegularRoundWithOutcome(table season, integer playerScore, boolean playerForfeited)
 		-- Resolves the current regular-season round for every team and advances the season cursor.
-		if not self:HasRemainingRound(season) then
+		local progress = self:GetMatchProgress(season)
+		if not progress.ok then return progress end
+		if progress.phase ~= "REGULAR" or not progress.hasRemaining then
 			return { ok = false, code = "LEAGUE_ROUND_UNAVAILABLE" }
 		end
-		local roundIndex = season.currentRound
-		local groups = _LeagueScheduleDomainLogic:ResolveRoundGroups(season.schedule, roundIndex,
-			season.playerTeamIndex)
+		local roundIndex = progress.roundIndex
+		local groups = _LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season, roundIndex, "REGULAR")
 		if groups == nil then
 			return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" }
 		end
 		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveRound({ teams = season.teams,
 			playerGroup = groups.playerGroup, otherGroup = groups.otherGroup,
-			playerTeamIndex = season.playerTeamIndex, playerScore = playerScore,
+			playerTeamIndex = groups.playerTeamIndex, playerScore = playerScore,
 			playerForfeited = playerForfeited == true,
 			seasonSeed = season.seasonSeed, roundIndex = roundIndex })
 		if not resolved.ok then
@@ -198,7 +229,7 @@ script LeagueSeasonDomainLogic extends Logic
 		self:ApplyEntries(season, resolved.playerEntries)
 		self:ApplyEntries(season, resolved.otherEntries)
 		local afterStandings = self:BuildStandings(season)
-		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.playerEntries, season.playerTeamIndex)
+		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.playerEntries, groups.playerTeamIndex)
 		season.currentRound = roundIndex + 1
 		season.lastMatch = { roundIndex = roundIndex, phase = "REGULAR",
 			placement = playerEntry ~= nil and playerEntry.placement or 0,
@@ -236,33 +267,46 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyPlayoffMatchWithOutcome(table season, integer playerScore, boolean playerForfeited)
 		-- Resolves one promotion-playoff match and accumulates its score for the final ranking.
-		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
+		local progress = self:GetMatchProgress(season)
+		if not progress.ok then return progress end
+		if progress.phase ~= "PLAYOFF" then
 			return { ok = false, code = "LEAGUE_PLAYOFF_UNAVAILABLE" }
 		end
 		local playoff = season.playoff
-		local roundIndex = playoff.currentRound or 1
-		local round = playoff.rounds ~= nil and playoff.rounds[roundIndex] or nil
-		if round == nil then
+		local roundIndex = progress.roundIndex
+		if not progress.hasRemaining then
 			return { ok = false, code = "LEAGUE_PLAYOFF_ROUND_MISSING" }
 		end
-		local participants = _LeagueScheduleDomainLogic:DecodeGroup(round.groupA)
+		local groups = _LeagueScheduleDomainLogic:ResolveSeasonRoundGroups(season, roundIndex, "PLAYOFF")
+		if groups == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" } end
+		local indexes = _LeagueScheduleDomainLogic:ResolvePlayoffTeams(season)
+		if indexes == nil then return { ok = false, code = "LEAGUE_PLAYOFF_ROSTER_INVALID" } end
+		local totals = _LeagueMatchDomainLogic:ReadPlayoffTotals(season, indexes)
+		if not totals.ok then return totals end
 		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveMatch({ teams = season.teams,
-			participants = participants, playerTeamIndex = season.playerTeamIndex,
+			participants = groups.playerGroup, playerTeamIndex = totals.playerTeamIndex,
 			playerScore = playerScore, playerForfeited = playerForfeited == true, seasonSeed = season.seasonSeed,
 			roundIndex = 1000 + roundIndex })
 		if not resolved.ok then
 			return resolved
 		end
-		if playoff.scores == nil then
-			playoff.scores = {}
-		end
+		local nextScores = {}
+		for _, row in ipairs(totals.rows) do nextScores[tostring(row.teamIndex)] = row.score end
 		for _, entry in ipairs(resolved.entries) do
 			local key = tostring(entry.teamIndex)
-			playoff.scores[key] = (playoff.scores[key] or 0) + (entry.score or 0)
+			local previous = nextScores[key]
+			if previous == nil or not _CoreSchemaLogic:IsFiniteInteger(entry.score, 0, 9007199254740991)
+				or entry.score > 9007199254740991 - previous then
+				return { ok = false, code = "LEAGUE_PLAYOFF_SCORE_INVALID" }
+			end
+			nextScores[key] = previous + entry.score
 		end
+		-- Publish only after every total is representable; keep unknown saved score keys intact.
+		if playoff.scores == nil then playoff.scores = {} end
+		for key, score in pairs(nextScores) do playoff.scores[key] = score end
 		local afterStandings = self:BuildStandings(season)
-		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.entries, season.playerTeamIndex)
+		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.entries, totals.playerTeamIndex)
 		playoff.currentRound = roundIndex + 1
 		season.lastMatch = { roundIndex = roundIndex, phase = "PLAYOFF",
 			placement = playerEntry ~= nil and playerEntry.placement or 0,
@@ -285,17 +329,15 @@ script LeagueSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean HasRemainingPlayoffMatch(table season)
 		-- Reports whether the promotion playoff still has a match left to play.
-		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
-			return false
-		end
-		local rounds = season.playoff.rounds or {}
-		return (season.playoff.currentRound or 1) <= #rounds
+		local progress = self:GetMatchProgress(season)
+		return progress.ok and progress.phase == "PLAYOFF" and progress.hasRemaining
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsMatchAvailable(table season)
 		-- Reports whether the account can start any league match right now.
-		return self:HasRemainingRound(season) or self:HasRemainingPlayoffMatch(season)
+		local progress = self:GetMatchProgress(season)
+		return progress.ok and progress.hasRemaining
 	end
 
 end

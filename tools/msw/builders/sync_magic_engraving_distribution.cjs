@@ -14,6 +14,7 @@ const ROOT = path.resolve(__dirname, "../../..");
 const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const mode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: DATA_DIR });
 const { mergeGeneratedLocaleRow, readEnabledLocaleColumns } = require("../lib/locale_catalog.cjs");
+const { engravingDropChances } = require("../lib/engraving_drop_contract.cjs");
 
 function table(name) {
   return readCsv(path.join(DATA_DIR, `${name}.csv`));
@@ -22,16 +23,6 @@ function table(name) {
 function output(name, source, rows) {
   const target = path.join(DATA_DIR, `${name}.csv`);
   return serializeCsv(source.headers, rows, existingTextFormat(target));
-}
-
-function dropChances(monster) {
-  if (monster.monsterKind === "NORMAL") return { targeted: 20, chaos: 50, refine: 0 };
-  if (monster.monsterKind === "ELITE") return { targeted: 150, chaos: 300, refine: 50 };
-  const gradeOrder = Number(monster.sourceGradeOrder);
-  if (gradeOrder >= 4) return { targeted: 1200, chaos: 1750, refine: 750 };
-  if (gradeOrder === 3) return { targeted: 800, chaos: 1200, refine: 400 };
-  if (gradeOrder === 2) return { targeted: 650, chaos: 1000, refine: 300 };
-  return { targeted: 500, chaos: 800, refine: 200 };
 }
 
 const monsters = table("MonsterFullData");
@@ -56,7 +47,7 @@ const generatedDrops = [];
 const ordinaryMonsters = monsters.rows.filter((row) => row.dropTableId !== "dt_dimensional_invasion"
   && !row.monsterId.startsWith("boss_dimensional_"));
 for (const [index, monster] of ordinaryMonsters.entries()) {
-  const chance = dropChances(monster);
+  const chance = engravingDropChances(monster);
   const common = {
     monsterId: monster.monsterId,
     dropContext: "BASE",

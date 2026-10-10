@@ -42,9 +42,9 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             "Hydrate", "GetData", "RestorePayload", "CreateWorkingCopy",
             "AddStackableOnce", "GetStackableAmount", "ValidatePayload"})
         cls.harness.load_class("PlayerInventorySupportLogic", {
-            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
+            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial", "GetPayloadCompatibilityCode"})
         cls.harness.load_class("InventoryOperationCatalogLogic", {
-            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
+            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial", "IsDungeonOnlyItem", "IsDungeonOnlyFlower"})
         cls.harness.load_class("SkillProjectionDomainLogic", {"LegacyFragmentStoneRate"})
         cls.lua.execute("""
             production_core={ack=_LeagueApplicationLogic.AcknowledgeSettlement,

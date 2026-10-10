@@ -44,6 +44,8 @@ class SquadApproachFacing(unittest.TestCase):
                     if callback then table.insert(preloadCallbacks,callback) end end,
                 Apply=function(entity,appearance) end}
             _ManualExplorationMapPresenterLogic={ApplyEncounter=function() end}
+            -- 6ca8250e: the approach advances only while the manual dungeon owns the screen.
+            _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='MANUAL_DUNGEON'}
             presenter=_ManualExplorationEncounterScenePresenterLogic
             context={GatherGuardian=actor('ally1'),GatherScout=actor('ally2'),GatherMage=actor('ally3'),
                 EncounterRival1=actor('rival1'),EncounterRival2=actor('rival2'),EncounterRival3=actor('rival3'),

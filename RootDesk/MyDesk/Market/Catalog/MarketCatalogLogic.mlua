@@ -252,7 +252,7 @@ script MarketCatalogLogic extends Logic
 			{ name = "skillCountMax", value = entry.skillCountMax }
 		}
 		for _, field in ipairs(integerFields) do
-			if not _MasterDataValueLogic:IsInteger(field.value) then
+			if not _CoreSchemaLogic:IsRequestInteger(field.value) then
 				return false
 			end
 		end
@@ -313,7 +313,7 @@ script MarketCatalogLogic extends Logic
 				table.insert(entries, entry)
 			end
 		end
-		if #entries < 1 or totalWeight < 1 then
+		if #entries < 1 or not _CoreSchemaLogic:IsFiniteInteger(totalWeight, 1, 9007199254740991) then
 			return nil
 		end
 		table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)

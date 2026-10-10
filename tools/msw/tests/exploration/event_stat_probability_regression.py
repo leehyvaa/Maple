@@ -53,7 +53,9 @@ class EventStatProbabilityRegression(unittest.TestCase):
                 return {gimmickDifficultyBp=theme == 'HARD_THEME' and 12000 or 10000}
             end
             _DungeonExplorationRulesLogic.BasisPoints=function() return 10000 end
-            _PresentationCopyCatalogLogic={Text=function(_, key) return localeRows[key] or key end}
+            -- Catalog rows use printf templates; native SmartFormat is tested separately.
+            _PresentationCopyCatalogLogic={Text=function(_, key) return localeRows[key] or key end,
+                FormatLegacy=function(_, template, arguments) return string.format(template, table.unpack(arguments)) end}
             _ClientDisplaySettingsLogic.UsesEnglishStatLabels=function() return false end
             _DungeonEventLogic.ApplyCanonicalOperations=function() return {ok=true} end
             _DungeonContentRepositoryLogic={GetEventDefinition=function() return definition end}

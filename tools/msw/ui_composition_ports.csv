@@ -46,6 +46,7 @@ PartyStatusHudUILogic,MobilityText,ManualExplorationUILogic,Exploration header m
 SharedBossClockSupportLogic,NpcPartyStep,ManualExplorationSimulationDomainLogic,Shared-boss clock runs one NPC party AI step of the manual simulation; wired by ExplorationDomainCompositionLogic
 HiddenBossAltarDomainLogic,SummonCollision,ManualExplorationHiddenBossDomainLogic,Altar awakening moves the hidden boss and resolves its collision; wired by ExplorationDomainCompositionLogic
 DimensionalInvasionDomainLogic,SpawnCollision,ManualExplorationDimensionalBossDomainLogic,Invasion spawn places the invader and resolves its collision; wired by ExplorationDomainCompositionLogic
+DimensionalInvasionDomainLogic,MainBossWithdraw,SharedBossEncounterDomainLogic,Invasion withdraws the main boss through the shared-boss encounter without naming it; wired by ExplorationDomainCompositionLogic
 ManualProgressionCargoSupportLogic,SharedDropClaim,SharedBossEncounterDomainLogic,Cargo reads shared-boss drops rolled once per settled encounter; wired by ExplorationDomainCompositionLogic
 ManualExplorationPartyDomainLogic,ExitForfeit,BossContributionDomainLogic,Party exit forfeits the boss contribution share through the ledger enforcement point; wired by ExplorationDomainCompositionLogic
 PersistenceHooksLogic,DomainDirty,PlayerSaveCoordinatorComponent,Aggregate Store advances the domain generation; wired by PersistenceCompositionLogic
@@ -55,7 +56,7 @@ PersistenceHooksLogic,MigrateDomainPayloads,AccountMigrationLogic,DB manager boo
 PersistenceHooksLogic,ClaimFencedManual,ExplorationSettlementServiceLogic,Save coordinator leave flow settles a fenced manual run; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,ClaimFencedAuto,ExplorationSettlementServiceLogic,Save coordinator leave flow settles a fenced auto run; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,AccountChanged,OperatorPlayerDirectoryLogic,Committed atomic write refreshes the operator player summary; wired by PersistenceCompositionLogic
-PersistenceHooksLogic,SaveCoordinatorState,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SaveCoordinatorState); wired by PersistenceCompositionLogic
+PersistenceHooksLogic,SaveCoordinatorState,PlayerSaveCoordinatorComponent|PlayerDBManagerComponent,DB manager / unit of work / replay persistence reach the save coordinator (SaveCoordinatorState); wired by PersistenceCompositionLogic
 PersistenceHooksLogic,SetAccountLayout,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SetAccountLayout); wired by PersistenceCompositionLogic
 PersistenceHooksLogic,InitializeSaveGenerations,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (InitializeSaveGenerations); wired by PersistenceCompositionLogic
 PersistenceHooksLogic,BuildByteReport,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (BuildByteReport); wired by PersistenceCompositionLogic
@@ -69,13 +70,20 @@ PersistenceHooksLogic,SavePaidCrystal,PlayerSaveCoordinatorComponent,DB manager 
 PersistenceHooksLogic,SaveOperatorReceipt,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SaveOperatorReceipt); wired by PersistenceCompositionLogic
 SharedBossClockSupportLogic,ExternalBossStep,ManualExplorationHiddenBossDomainLogic|ManualExplorationDimensionalBossDomainLogic,Exploration root installs hidden and dimensional boss clock drivers
 SkillMasteryUILogic,MutationRequest,ExpeditionMaintenanceUILogic,UI root installs the maintenance visit mutation correlation callback
+PartyStatusHudPresenterLogic,HpGauge,UIFilledProgressBar,UI root drives the HP bar widget (sized value / change animation / stop) for values the HUD presenter computes
 CombatSkillPrimitiveLogic,DamageDispatch,HeadlessCombatHitPipelineLogic,Combat root installs direct and derived hit dispatch
 CombatSkillPrimitiveLogic,OperationDispatch,MonsterSkillV2EffectLogic,Combat root installs recursive child operation dispatch
 HeadlessCombatDamageResolutionLogic,DamageHooks,MonsterSkillV2PassiveLogic,Combat root installs ordered defensive passive callbacks
 PlacementCombatGridLogic,MoveEffect,MonsterSkillV2EffectLogic,Combat root installs committed voluntary movement effects
 LiveOpsJournalStorageLogic,AccountExportRead,AccountExportReadLogic,Persistence root installs allowlisted account snapshot reader
+OperatorAccountResetLogic,Preparation,OperatorAccountResetPreparationLogic,Persistence root installs the pre-disconnect backup start/progress/actor gate so the reset service never names the preparation that calls it back
 PlayerBootstrapLogic,BridgeFoundation,PlayerRequestBridgeBootstrapSupportLogic,Server application root installs bridge-specific foundation and leave release
 OperatorCommandLogic,OperatorDirectory,OperatorDataExplorerLogic,Server application root installs authenticated directory command adapter
 OperatorCommandLogic,OperatorBulkMail,OperatorBulkMailLogic,Server application root installs authenticated bulk-mail command adapter
 OperatorCommandLogic,OperatorDirectoryInvalidation,OperatorDataExplorerLogic,Server application root installs the authorized directory invalidation capability
+OperatorPlayerDetailLogic,DirectoryAccess,OperatorPlayerDirectoryLogic,Server application root installs the directory read-access verdict so the detail use case never names its peer Application
 PaidRandomPolicyLogic,Changed,CommerceShopPresentationLogic,Server policy completion requests targeted shop and scout snapshots through presentation
+AutoExplorationCombatLogic,ActivityCommand,ManualExplorationCommandDomainLogic,Automatic activity completion through shared command validation and environment updates
+AutoExplorationEncounterLogic,EncounterCommand,ManualExplorationCommandDomainLogic,Automatic encounter choice through shared command validation and environment updates
+ExpeditionPresentationUILogic,ManualRecovery,ManualExplorationUILogic,Get/Begin/Complete narrow manual recovery callbacks; stable table supports either startup order; wired by UIScreenCoordinatorLogic
+RewardSummaryUILogic,SettlementClaim,ExpeditionPresentationUILogic,run-fenced pending claim release; request ID retained for late-reply rejection; wired by UIScreenCoordinatorLogic

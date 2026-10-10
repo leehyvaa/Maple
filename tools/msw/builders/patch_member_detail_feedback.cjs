@@ -46,7 +46,8 @@ move(`${W}/MemberChrome/Footer`, [0, -376]);
 // PreserveAvatar=AspectOnly its feet reach below the portrait box, so they covered the top of the name. The
 // portrait shrinks 118 -> 100 and rises to 48; name, promotion and stars pack toward the card bottom
 // (name -62, promotion -82, stars -98 in card space) so the name starts below the feet.
-const card = `${W}/Gallery/RosterGrid/Template`;
+const cell = `${W}/Gallery/RosterGrid/Template`;
+const card = b.find(`${cell}/MotionContent`) ? `${cell}/MotionContent` : cell;
 move(`${card}/Avatar`, [0, 48]);
 move(`${card}/Avatar/Portrait`, [0, 0], [100, 100]);
 move(`${card}/Band/Name`, [0, 6]);

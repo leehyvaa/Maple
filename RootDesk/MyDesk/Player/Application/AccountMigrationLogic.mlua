@@ -3,42 +3,56 @@ script AccountMigrationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MigrateDomainPayloads(Entity owner, table payloads)
-		-- Migrates hydrated aggregates and stages only the payloads whose schema actually changed.
+		-- Hydrates every required peer, admits migrations in order, and stages changes only after all succeed.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local squads = owner:GetComponent("script.SquadDataComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local activeRun = owner:GetComponent("script.PlayerRunStateComponent")
-		if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil
-			or activeRun == nil then
-			return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
-		end
-		characters:Hydrate(payloads[_PersistenceDomainRegistryLogic.CharactersKey])
-		resources:Hydrate(payloads[_PersistenceDomainRegistryLogic.ResourcesKey])
-		inventory:Hydrate(payloads[_PersistenceDomainRegistryLogic.InventoryKey])
-		squads:Hydrate(payloads[_PersistenceDomainRegistryLogic.SquadsKey])
-		pending:Hydrate(payloads[_PersistenceDomainRegistryLogic.PendingJobsKey])
-		activeRun:Hydrate(payloads[_PersistenceDomainRegistryLogic.ActiveRunKey])
-		local charResult = characters:MigrateToCurrent()
-		if not charResult.ok then
-			local code = charResult.code == "CONTENT_REFERENCE_UNRESOLVED" and charResult.code
-				or "DOMAIN_MIGRATION_FAILED"
-			return { ok = false, code = code, changedCount = 0, skillId = charResult.skillId }
-		end
-		local resourceResult = resources:MigrateToCurrent(activeRun:GetData(), pending:GetData())
-		local inventoryResult = inventory:MigrateToCurrent()
-		local squadResult = squads:MigrateToCurrent()
-		local pendingResult = pending:MigrateToCurrent()
-		local activeRunResult = activeRun:MigrateToCurrent()
-		if not charResult.ok or not resourceResult.ok or not inventoryResult.ok
-			or not squadResult.ok or not pendingResult.ok or not activeRunResult.ok then
-			local code = "DOMAIN_MIGRATION_FAILED"
-			if charResult.ok ~= true and charResult.code == "CONTENT_REFERENCE_UNRESOLVED" then
-				code = charResult.code
+		local characterMigration = { key = _PersistenceDomainRegistryLogic.CharactersKey, target = characters,
+			migrate = function() return characters:MigrateToCurrent() end }
+		local inventoryMigration = { key = _PersistenceDomainRegistryLogic.InventoryKey, target = inventory,
+			migrate = function() return inventory:MigrateToCurrent() end }
+		local migrations = {
+			characterMigration,
+			{ key = _PersistenceDomainRegistryLogic.ResourcesKey, target = resources,
+				migrate = function() return resources:MigrateToCurrent(activeRun:GetData(), pending:GetData()) end },
+			inventoryMigration,
+			{ key = _PersistenceDomainRegistryLogic.SquadsKey, target = squads,
+				migrate = function() return squads:MigrateToCurrent() end },
+			{ key = _PersistenceDomainRegistryLogic.PendingJobsKey, target = pending,
+				migrate = function() return pending:MigrateToCurrent() end },
+			{ key = _PersistenceDomainRegistryLogic.ActiveRunKey, target = activeRun,
+				migrate = function() return activeRun:MigrateToCurrent() end }
+		}
+		for _, entry in ipairs(migrations) do
+			if entry.target == nil then
+				return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
 			end
-			return { ok = false, code = code, changedCount = 0, skillId = charResult.skillId }
 		end
+		for _, entry in ipairs(migrations) do entry.target:Hydrate(payloads[entry.key]) end
+		for _, entry in ipairs(migrations) do
+			local executed, result = pcall(function() return entry.migrate() end)
+			if not executed then
+				log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION key=" .. entry.key .. " errorType=" .. type(result))
+				if type(result) == "string" and not Environment:IsPublishedPlay() and Environment:IsMakerPlay() then
+					local cleaned, _ = string.gsub(result, "[%c]", " ")
+					log_error("DE-PERSIST DOMAIN_MIGRATION_EXCEPTION_DETAIL key=" .. entry.key
+						.. " error=" .. string.sub(cleaned, 1, 512))
+				end
+				error(result)
+			end
+			entry.result = result
+			if not result.ok then
+				local code = entry.key == _PersistenceDomainRegistryLogic.CharactersKey
+					and result.code == "CONTENT_REFERENCE_UNRESOLVED" and result.code or "DOMAIN_MIGRATION_FAILED"
+				log_warning("DE-PERSIST MIGRATION_REJECTED key=" .. entry.key .. " code=" .. tostring(result.code))
+				return { ok = false, code = code, changedCount = 0, skillId = characterMigration.result.skillId }
+			end
+		end
+		local charResult = characterMigration.result
+		local inventoryResult = inventoryMigration.result
 		local characterData = characters:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()
 		-- A comparison belongs to the connection that claimed the promotion. A crashed client cannot
@@ -58,29 +72,11 @@ script AccountMigrationLogic extends Logic
 		end
 		local values = {}
 		local keys = {}
-		if charResult.changed then
-			values[_PersistenceDomainRegistryLogic.CharactersKey] = characters.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.CharactersKey)
-		end
-		if resourceResult.changed then
-			values[_PersistenceDomainRegistryLogic.ResourcesKey] = resources.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.ResourcesKey)
-		end
-		if inventoryResult.changed then
-			values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.InventoryKey)
-		end
-		if squadResult.changed then
-			values[_PersistenceDomainRegistryLogic.SquadsKey] = squads.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.SquadsKey)
-		end
-		if pendingResult.changed then
-			values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pending.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.PendingJobsKey)
-		end
-		if activeRunResult.changed then
-			values[_PersistenceDomainRegistryLogic.ActiveRunKey] = activeRun.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.ActiveRunKey)
+		for _, entry in ipairs(migrations) do
+			if entry.result.changed then
+				values[entry.key] = entry.target.PayloadJson
+				table.insert(keys, entry.key)
+			end
 		end
 		return { ok = true, code = "OK", changedCount = #keys, keys = keys, values = values }
 	end

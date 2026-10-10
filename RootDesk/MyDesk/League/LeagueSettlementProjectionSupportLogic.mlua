@@ -79,6 +79,8 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 		else
 			return empty
 		end
+		local ranking = _LeaguePromotionDomainLogic:BuildPlayoffRankingResult(season)
+		if not ranking.ok then return empty end
 		local seedRank = {}
 		for _, row in ipairs(season.finalStandings or {}) do
 			seedRank[tostring(row.teamIndex)] = row.rank or 99
@@ -90,7 +92,7 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 			end
 		end
 		local rows = {}
-		for _, ranked in ipairs(_LeaguePromotionDomainLogic:BuildPlayoffRanking(season)) do
+		for _, ranked in ipairs(ranking.rows) do
 			local key = tostring(ranked.teamIndex)
 			local view = self:BuildEntryView({ teamIndex = ranked.teamIndex, teamId = ranked.teamId }, season, profile)
 			local gain = gained[key] or 0
@@ -101,8 +103,7 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 			view.seedRank = seedRank[key] or 99
 			table.insert(rows, view)
 		end
-		-- Ties before the first round are broken by the regular-season seed, so the opening table reads in the
-		-- order the teams qualified; the authoritative ranking keeps its own order afterwards.
+		-- Start from qualification seeds only at the opening; later ties preserve the prior playoff order.
 		local before = {}
 		for _, row in ipairs(rows) do
 			table.insert(before, row)
@@ -111,7 +112,10 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 			if left.beforeScore ~= right.beforeScore then
 				return left.beforeScore > right.beforeScore
 			end
-			return left.seedRank < right.seedRank
+			if variant == "INTRO" or (p.roundIndex or 1) == 1 then
+				return left.seedRank < right.seedRank
+			end
+			return tostring(left.teamId) < tostring(right.teamId)
 		end)
 		for rank, row in ipairs(before) do
 			row.beforeRank = rank
@@ -122,12 +126,12 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 		end
 		table.sort(rows, function(left, right) return left.afterRank < right.afterRank end)
 		local tier = _LeagueCatalogLogic:GetTier(p.tierId or "")
-		local totalMatches = season.playoff.rounds ~= nil and #season.playoff.rounds or 0
+		local totalMatches = ranking.totalRounds
 		return {
 			available = #rows > 0,
 			variant = variant,
 			matchIndex = variant == "ROUND" and (p.roundIndex or 1) or 0,
-			playedMatches = math.max(0, math.min(totalMatches, (season.playoff.currentRound or 1) - 1)),
+			playedMatches = math.max(0, math.min(totalMatches, ranking.roundIndex - 1)),
 			totalMatches = totalMatches,
 			promoteSlots = tier ~= nil and (tier.playoffPromoteSlots or 0) or 0,
 			finished = season.phase == "COMPLETE",
@@ -148,12 +152,17 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 
 		local playerEntries = {}
 		for _, entry in ipairs(p.playerEntries or {}) do
-			table.insert(playerEntries, self:BuildEntryView(entry, season, profile))
+			local view = self:BuildEntryView(entry, season, profile)
+			-- Playoffs accumulate exploration score only; preserve old stored entries without advertising their regular points.
+			if view ~= nil and p.phase == "PLAYOFF" then view.gainedPoints = 0 end
+			table.insert(playerEntries, view)
 		end
 
 		local otherEntries = {}
 		for _, entry in ipairs(p.otherEntries or {}) do
-			table.insert(otherEntries, self:BuildEntryView(entry, season, profile))
+			local view = self:BuildEntryView(entry, season, profile)
+			if view ~= nil and p.phase == "PLAYOFF" then view.gainedPoints = 0 end
+			table.insert(otherEntries, view)
 		end
 
 		local beforeStandings = self:BuildStandingsView(p.beforeStandings, season, profile)

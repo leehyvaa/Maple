@@ -20,6 +20,9 @@ def rows(name):
 class StatusIcons(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        self.h.lua.execute('_CombatVisualPresetCatalogLogic.Presets={}; _CombatVisualPresetCatalogLogic.Scene={}')
         install_native_localization(self.h)
         lua = self.h.lua
         self.assets = {r['assetKey']: r for r in rows('PresentationAssetData')}
@@ -57,7 +60,7 @@ class StatusIcons(unittest.TestCase):
             function entity()
                 sequence=sequence+1
                 local e={Id=tostring(sequence),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={},PolygonGUIRendererComponent={},SpriteGUIRendererComponent={Color={r=.1,g=.1,b=.1,a=.23},Type=1},TextGUIRendererComponent={}}
+                    UITransformComponent={RectSize=Vector2(100,100)},PolygonGUIRendererComponent={},SpriteGUIRendererComponent={Color={r=.1,g=.1,b=.1,a=.23},Type=1},TextGUIRendererComponent={}}
                 function e:GetChildByName(name) if not self.children[name] then self.children[name]=entity() end;return self.children[name] end
                 function e:ConnectEvent(kind,fn) self.events[kind]=fn;return fn end
                 function e:DisconnectEvent(kind) self.events[kind]=nil end
@@ -109,8 +112,7 @@ class StatusIcons(unittest.TestCase):
                 p.Records[team]={record={team=team,hpText=hp,dead=false},data={effects={effect(1),effect(2),effect(3),effect(4),effect(5),effect(6)}}}
             end
             p:Refresh()
-            assert(not p.Records.PARTY.record.hpText:GetChildByName('InspectionStrip').Enable,'allied effects moved to fixed HUD')
-            for _,entry in ipairs({p.Records.MONSTER}) do
+            for _,entry in pairs(p.Records) do
                 local strip=entry.record.hpText:GetChildByName('InspectionStrip')
                 assert(strip.Enable)
                 local slot=strip:GetChildByName('Slot1')
@@ -227,7 +229,7 @@ class StatusIcons(unittest.TestCase):
 
     def test_stationary_knockback_moves_overhead_and_damage_label_with_actor(self):
         self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition','StartHitNudge','UpdateNudges'})
-        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose','MonsterBasePosition'})
         self.h.lua.execute('''
             local mt={}
             Vector2=function(x,y) return setmetatable({x=x,y=y},mt) end

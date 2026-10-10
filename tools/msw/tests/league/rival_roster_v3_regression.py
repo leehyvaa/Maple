@@ -92,7 +92,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
                 HasPendingSettlement=function() return false end,
                 SetPendingMatch=function(_,data,pending) data.pendingMatch=pending end,
                 Store=function(_,value) fixtureSaved=_MasterDataValueLogic:CopyValue(value) end},
-                core={GetOrCreatePublicOwnerId=function() return 'SELF' end},
+                core={GetOrCreatePublicOwnerId=function() return 'SELF' end,
+                    GetExpeditionProgression=function() return {level=2} end},
                 runState={GetData=function() return {version=1} end}}
             _LeagueApplicationLogic.ResolveDomains=function() return fixtureDomains end
             _LeagueApplicationLogic.EnsureSeason=function() return {ok=true,mutated=true} end
@@ -149,6 +150,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
                 diamondRoster={memberIds={'1','2','3'},setupComplete=true,publicationPending=false}}
             fixtureDomains={league={GetData=function() return fixtureData end,
                 HasPendingSettlement=function() return false end},
+                core={GetExpeditionProgression=function() return {level=2} end},
                 characters={FindCharacter=function(_,id)
                     if id=='1' then if fixtureMissing then return nil end; return {retired=true} end
                     return {retired=false}
@@ -538,6 +540,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
             _UIScreenStateLogic={Navigate=function() error('registration must not navigate to exploration') end}
         ''')
         view=self.h.lua.globals()._LeagueEntryUILogic
+        self.h.call('HeadquartersLeaguePresenterLogic','ApplyExpeditionLevel',2)
         state=dict(diamondRosterRequired=True,ticket={'balance':0},candidates=[],rivalRosters=[])
         self.h.call('LeagueEntryUILogic','ApplyEntryOptions',state)
         self.assertEqual(view.HeaderText.Text,'ui.league.diamond_roster_prompt')

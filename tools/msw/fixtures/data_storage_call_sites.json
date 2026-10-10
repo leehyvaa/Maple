@@ -4,44 +4,44 @@
   "note": "Native DataStorage request sites. current must equal the live inventory (moves are reviewed as a diff); per-API totals may never exceed p0.",
   "p0": {
     "measuredAt": "2026-09-27",
-    "total": 92,
+    "total": 110,
     "byApi": {
       "BatchDeleteAndWait": 5,
       "BatchGetAndWait": 10,
       "BatchSetAndWait": 4,
       "BatchSetByInfoAndWait": 2,
       "DeleteAndWait": 5,
-      "GetAndWait": 24,
-      "GetPagesAndWait": 8,
+      "GetAndWait": 32,
+      "GetPagesAndWait": 10,
       "GetSortedAndWait": 1,
-      "IncreaseAndWait": 4,
-      "SetAndWait": 11,
+      "IncreaseAndWait": 6,
+      "SetAndWait": 16,
       "SetByInfoAndWait": 7,
       "TransactDeleteAndWait": 1,
       "TransactSetAndWait": 3,
       "TransactSetByInfoAndWait": 2,
-      "UpdateAndWait": 5
+      "UpdateAndWait": 6
     },
-    "note": "2026-09-28 raised BatchSetByInfoAndWait 1->2 (total 91->92): LiveOpsJournalStorageLogic:WriteBatch non-transactional periodic dirty flush (Stage3 credit optimization, user-approved)."
+    "note": "2026-09-28 raised BatchSetByInfoAndWait 1->2 (total 91->92): LiveOpsJournalStorageLogic:WriteBatch non-transactional periodic dirty flush (Stage3 credit optimization, user-approved). 2026-10-10 raised GetAndWait 24->32, UpdateAndWait 5->6, IncreaseAndWait 4->6, SetAndWait 11->16, GetPagesAndWait 8->10 (total 92->110): sites added by shipped features (Champions season manifest, operator connection/summary, support inquiry archive, skill showcase preset, transfer-market GlobalDataStorage initializer election) are kept as-is because consolidating live storage paths risks player data (user-approved)."
   },
   "current": {
-    "total": 92,
+    "total": 110,
     "byApi": {
       "BatchDeleteAndWait": 5,
       "BatchGetAndWait": 10,
-      "GetAndWait": 24,
-      "TransactSetAndWait": 3,
-      "SetAndWait": 11,
-      "DeleteAndWait": 5,
-      "GetPagesAndWait": 8,
       "BatchSetAndWait": 4,
       "BatchSetByInfoAndWait": 2,
-      "SetByInfoAndWait": 7,
-      "TransactSetByInfoAndWait": 2,
-      "IncreaseAndWait": 4,
+      "DeleteAndWait": 5,
+      "GetAndWait": 32,
+      "GetPagesAndWait": 10,
       "GetSortedAndWait": 1,
-      "UpdateAndWait": 5,
-      "TransactDeleteAndWait": 1
+      "IncreaseAndWait": 6,
+      "SetAndWait": 16,
+      "SetByInfoAndWait": 7,
+      "TransactDeleteAndWait": 1,
+      "TransactSetAndWait": 3,
+      "TransactSetByInfoAndWait": 2,
+      "UpdateAndWait": 6
     },
     "sites": [
       {
@@ -72,6 +72,42 @@
         "className": "ChampionsReplayArchiveStorageLogic",
         "method": "SaveChampionshipReplay",
         "api": "TransactSetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "CommitSeasonManifest",
+        "api": "UpdateAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "InitializeSeasonManifest",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "InitializeSeasonManifest",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "InitializeSeasonManifest",
+        "api": "IncreaseAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "InitializeSeasonManifest",
+        "api": "SetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "ChampionsSeasonPartStorageLogic",
+        "method": "InitializeSeasonManifest",
+        "api": "SetAndWait",
         "mode": "AndWait"
       },
       {
@@ -143,13 +179,13 @@
       {
         "className": "LiveOpsJournalStorageLogic",
         "method": "ArchivePage",
-        "api": "BatchDeleteAndWait",
+        "api": "GetPagesAndWait",
         "mode": "AndWait"
       },
       {
         "className": "LiveOpsJournalStorageLogic",
-        "method": "ArchivePage",
-        "api": "GetPagesAndWait",
+        "method": "ArchivePageStep",
+        "api": "BatchDeleteAndWait",
         "mode": "AndWait"
       },
       {
@@ -162,6 +198,12 @@
         "className": "LiveOpsJournalStorageLogic",
         "method": "ReadPages",
         "api": "GetPagesAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "LiveOpsJournalStorageLogic",
+        "method": "VerifyArchiveDeletion",
+        "api": "BatchGetAndWait",
         "mode": "AndWait"
       },
       {
@@ -198,6 +240,30 @@
         "className": "OperatorAccountAuditStorageLogic",
         "method": "ReadKey",
         "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "OperatorConnectionStorageLogic",
+        "method": "Read",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "OperatorConnectionStorageLogic",
+        "method": "Save",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "OperatorConnectionStorageLogic",
+        "method": "Save",
+        "api": "SetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "OperatorConnectionStorageLogic",
+        "method": "Save",
+        "api": "UpdateAndWait",
         "mode": "AndWait"
       },
       {
@@ -238,6 +304,12 @@
       },
       {
         "className": "OperatorPlayerSummaryStorageLogic",
+        "method": "ReadPages",
+        "api": "GetPagesAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "OperatorPlayerSummaryStorageLogic",
         "method": "WriteIfNewer",
         "api": "GetAndWait",
         "mode": "AndWait"
@@ -256,13 +328,7 @@
       },
       {
         "className": "PersistenceBootstrapWriteBatchLogic",
-        "method": "LoadBootstrapStoragePayloads",
-        "api": "BatchGetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "PersistenceBootstrapWriteBatchLogic",
-        "method": "LoadBootstrapStoragePayloads",
+        "method": "ReadStoredAccount",
         "api": "BatchGetAndWait",
         "mode": "AndWait"
       },
@@ -347,12 +413,6 @@
       {
         "className": "SharedEndgameStorageLogic",
         "method": "CompareAndSwapAlliance",
-        "api": "UpdateAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "SharedEndgameStorageLogic",
-        "method": "CompareAndSwapSeason",
         "api": "UpdateAndWait",
         "mode": "AndWait"
       },
@@ -454,18 +514,6 @@
       },
       {
         "className": "SharedStorageLogic",
-        "method": "InitializeMailDocument",
-        "api": "SetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "SharedStorageLogic",
-        "method": "InitializeOperatorRoster",
-        "api": "SetAndWait",
-        "mode": "AndWait"
-      },
-      {
-        "className": "SharedStorageLogic",
         "method": "ReadAccountInspectionKeys",
         "api": "BatchGetAndWait",
         "mode": "AndWait"
@@ -496,6 +544,12 @@
       },
       {
         "className": "SharedStorageLogic",
+        "method": "ResetRejectedSharedInitializer",
+        "api": "SetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "SharedStorageLogic",
         "method": "Set",
         "api": "SetAndWait",
         "mode": "AndWait"
@@ -513,9 +567,33 @@
         "mode": "AndWait"
       },
       {
+        "className": "SkillShowcasePresetBridgeLogic",
+        "method": "Request",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
         "className": "SupportDiscordStorageLogic",
         "method": "ReadDiscoveryPage",
         "api": "GetPagesAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "SupportInquiryArchiveStorageLogic",
+        "method": "Discover",
+        "api": "GetPagesAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "SupportInquiryArchiveStorageLogic",
+        "method": "LoadHeader",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "SupportInquiryArchiveStorageLogic",
+        "method": "UpdateHeader",
+        "api": "UpdateAndWait",
         "mode": "AndWait"
       },
       {
@@ -574,8 +652,38 @@
       },
       {
         "className": "TransferMarketStorageLogic",
-        "method": "LoadState",
+        "method": "InitializeState",
         "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
+        "method": "InitializeState",
+        "api": "GetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
+        "method": "InitializeState",
+        "api": "IncreaseAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
+        "method": "InitializeState",
+        "api": "SetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
+        "method": "InitializeState",
+        "api": "SetAndWait",
+        "mode": "AndWait"
+      },
+      {
+        "className": "TransferMarketStorageLogic",
+        "method": "InitializeState",
+        "api": "SetAndWait",
         "mode": "AndWait"
       },
       {
@@ -587,7 +695,7 @@
       {
         "className": "TransferMarketStorageLogic",
         "method": "LoadState",
-        "api": "UpdateAndWait",
+        "api": "GetAndWait",
         "mode": "AndWait"
       },
       {
@@ -598,5 +706,5 @@
       }
     ]
   },
-  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged."
+  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged. 2026-10-10: inventory refreshed to the live 110 sites (moves: LiveOpsJournal archive step/verify, PersistenceBootstrap ReadStoredAccount, SharedStorage initializer reset, market LoadState->InitializeState); request semantics unchanged."
 }

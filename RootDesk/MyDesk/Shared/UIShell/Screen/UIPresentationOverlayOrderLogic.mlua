@@ -1,6 +1,10 @@
 @Logic
 script UIPresentationOverlayOrderLogic extends Logic
 
+	-- Mirrors UIScreenStateLogic.AccountMaintenanceBlocked; the account reset UI writes both so this
+	-- shell service never reads the screen state above it.
+	property boolean AccountMaintenanceBlocked = false
+
 	@ExecSpace("ClientOnly")
 	method boolean EnsureGlobalOrder()
 		-- Preserve screen < shared notice < toast after Maker import or dynamic screen ordering.
@@ -22,7 +26,7 @@ script UIPresentationOverlayOrderLogic extends Logic
 			last -= 1
 		end
 		local maintenance = _EntityService:GetEntityByPath("/ui/AccountResetOverlayUI")
-		local blocked = _UIScreenStateLogic.AccountMaintenanceBlocked and isvalid(maintenance)
+		local blocked = self.AccountMaintenanceBlocked and isvalid(maintenance)
 			and maintenance.Parent == popup.Parent
 		local top = blocked and last - 1 or last
 		if _UILogic:GetSiblingIndex(popup.UITransformComponent) ~= top - 1

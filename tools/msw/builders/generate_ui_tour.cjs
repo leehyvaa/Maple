@@ -65,6 +65,10 @@ function scriptTypes(root) {
 }
 function inventory(root = process.cwd()) {
   const groups = [], pages = [], files = fs.readdirSync(path.join(root,'ui')).filter(f=>f.endsWith('.ui')).sort();
+  // Preview clones follow the actual presenter stride, not a second layout constant.
+  const leaguePresenter=fs.readFileSync(path.join(root,'RootDesk/MyDesk/Expedition/Presentation/HeadquartersLeaguePresenterLogic.mlua'),'utf8');
+  const leaguePitch=leaguePresenter.match(/origin\.y - \(index - 1\) \* (\d+)/);
+  if(!leaguePitch || Number(leaguePitch[1])<=0)throw new Error('League preview could not resolve the presenter row stride');
   const dismiss=fs.readFileSync(path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua'),'utf8');
   const codeOwners=[...dismiss.matchAll(/\{ screen = "([^"]+)", owner = "([^"]+)"[^\n]+size = "([SM])"/g)]
     .filter(m=>!/SUPPORT_INBOX|OPERATIONS_ADMIN|OPERATOR_COMMAND|MINIGAME_TEST|SKILL_SHOWCASE|SOUND_SHOWCASE/.test(m[1])&&!/\/Inbox(?:\/|$)/.test(m[2])).map(m=>m[2]);
@@ -82,7 +86,7 @@ function inventory(root = process.cwd()) {
       if(key==='HeadquartersUI'&&n.path.startsWith('ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/')&&/^Row(?:Emblem|Name|Played|Points|Score)?Template$/.test(e.name)){
         const t=b.getComponent(e.path,'MOD.Core.UITransformComponent');
         if(t.AlignmentOption!==4)throw new Error('League row preview requires top-left authored anchors: '+n.path);
-        n.sampleRows={position:t.anchoredPosition,pivot:t.Pivot,count:6,spacing:54};
+        n.sampleRows={position:t.anchoredPosition,pivot:t.Pivot,count:6,spacing:Number(leaguePitch[1])};
         if(leagueSampleText[e.name]!==undefined)n.sampleRows.text=leagueSampleText[e.name];
       }
       return n;

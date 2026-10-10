@@ -81,7 +81,7 @@ script PlayerInventoryComponent extends Component
 	method boolean ValidatePayload()
 		-- Validates payload before dependent work continues.
 		local data = self:GetData()
-		return data ~= nil
+		return _PlayerInventorySupportLogic:GetPayloadCompatibilityCode(data) == "OK"
 			and data.schemaVersion == 2
 			and data.items ~= nil
 			and data.equippedByCharacter ~= nil
@@ -137,7 +137,8 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
 		end
-		if not _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(stackableId) then
+		if not _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(stackableId)
+			and not _InventoryOperationCatalogLogic:IsDungeonOnlyItem(stackableId) then
 			data.stackables[stackableId] = (data.stackables[stackableId] or 0) + amount
 		end
 		data.appliedOps[operationId] = true
@@ -218,9 +219,10 @@ script PlayerInventoryComponent extends Component
 		if item == nil or item.kind ~= "EQUIPMENT" then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		local starterPrefix = "starter-"
-		if item.decomposable == false or item.accountBound == true
-			or string.sub(itemInstanceId, 1, #starterPrefix) == starterPrefix then
+		-- Starting and recruit gear sell like dungeon drops (2026-10-09); their stored accountBound flag is kept
+		-- for old saves but no longer blocks. The paid starter-package weapon stays non-dismantlable.
+		if not _PlayerInventorySupportLogic:IsBasicGear(itemInstanceId) and (item.decomposable == false or item.accountBound == true
+			or itemInstanceId == "starter-package-weapon") then
 			return { ok = false, code = "ITEM_NOT_DISMANTLABLE", mutated = false, version = data.dataVersion }
 		end
 		if item.locked == true or _PlayerInventorySupportLogic:HasPendingEngravingChoice(data, itemInstanceId) then
@@ -545,7 +547,8 @@ script PlayerInventoryComponent extends Component
 		if slots == nil then
 			return result
 		end
-		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[slot]
 			if itemId ~= nil and itemId ~= "" then
 					local item = data.items[itemId]
 					if self:IsValidEquippedItem(item, characterId) and item.bonuses ~= nil then
@@ -590,12 +593,13 @@ script PlayerInventoryComponent extends Component
 		if slots == nil then
 			return result
 		end
-		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[slot]
 			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 			if self:IsValidEquippedItem(item, characterId) then
-				_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
-				if item.engravingSockets ~= nil then
-					for _, socket in ipairs(item.engravingSockets) do
+				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item)
+				if sockets ~= nil then
+					for _, socket in ipairs(sockets) do
 						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
 							local opt = socket.optionType
 							local val = socket.value or 0
@@ -616,6 +620,7 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method integer GetEquippedEngravingPowerScore(string characterId)
+		-- Reads normalized socket power without changing the aggregate cache or persisted ownership.
 		local totalPower = 0
 		local data = self:GetData()
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then
@@ -625,12 +630,13 @@ script PlayerInventoryComponent extends Component
 		if slots == nil then
 			return 0
 		end
-		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+		for _, slot in ipairs({ "weapon", "armor", "accessory" }) do
+			local itemId = slots[slot]
 			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 			if self:IsValidEquippedItem(item, characterId) then
-				_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
-				if item.engravingSockets ~= nil then
-					for _, socket in ipairs(item.engravingSockets) do
+				local sockets = _InventoryEquipmentBindingPolicyLogic:BuildEngravingSocketView(item)
+				if sockets ~= nil then
+					for _, socket in ipairs(sockets) do
 						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
 							totalPower += _SkillEconomyCatalogLogic:ResolveEngravingPower(socket.optionType, socket.tier)
 						end
@@ -735,6 +741,44 @@ script PlayerInventoryComponent extends Component
 			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return { ok = true, code = "OK", mutated = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SellOptimizedForCharacter(string characterId, string clientActionId)
+		-- Sells the member's exclusive (optimized) items at the normal sale price when the member leaves.
+		-- Run after DetachCharacterForMarket inside the caller's unit of work; the caller credits saleGold
+		-- under its own once-key, and repeat calls find nothing left to sell.
+		local data = self:CreateWorkingCopy()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, sold = {}, saleGold = 0 }
+		end
+		-- An item waiting on an engraving choice stays in the warehouse instead of blocking the departure; the
+		-- market release already refuses such members up front (ValidateReleasePreparationData).
+		local sold = {}
+		for _, entry in ipairs(_PlayerInventorySupportLogic:OptimizedItemsFor(data, characterId)) do
+			if not _PlayerInventorySupportLogic:HasPendingEngravingChoice(data, entry.itemInstanceId) then
+				table.insert(sold, entry)
+			end
+		end
+		if #sold == 0 then return { ok = true, code = "OK", mutated = false, sold = sold, saleGold = 0 } end
+		local priced = _PlayerInventorySupportLogic:PriceOptimizedSale(sold)
+		if not priced.ok then
+			return { ok = false, code = priced.code, mutated = false, sold = {}, saleGold = 0 }
+		end
+		for _, entry in ipairs(sold) do
+			data.items[entry.itemInstanceId] = nil
+			for _, slots in pairs(data.equippedByCharacter or {}) do
+				if type(slots) == "table" then
+					for _, field in ipairs({ "weapon", "armor", "accessory" }) do
+						if slots[field] == entry.itemInstanceId then slots[field] = "" end
+					end
+				end
+			end
+		end
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		self:RestorePayload(_HttpService:JSONEncode(data))
+		return { ok = true, code = "OK", mutated = true, sold = sold, saleGold = priced.gold }
 	end
 
 	@ExecSpace("ServerOnly")

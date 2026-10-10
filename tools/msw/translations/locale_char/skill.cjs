@@ -15,10 +15,10 @@ module.exports = {
     "es": "ataque físico"
   },
   "skill.desc.basis.weapon": {
-    "ja": "装備した武器の属性攻撃力",
-    "zh-cn": "所装备武器的属性攻击力",
-    "zh-tw": "所裝備武器的屬性攻擊力",
-    "es": "ataque elemental del arma equipada"
+    "ja": "装備武器に応じた物理または魔法攻撃力",
+    "zh-cn": "与装备武器对应的物理或魔法攻击力",
+    "zh-tw": "與裝備武器對應的物理或魔法攻擊力",
+    "es": "ataque físico o mágico según el arma equipada"
   },
   "skill.desc.eff.chain_damage": {
     "ja": "{0}の{1}の順序で複数の対象に連続でダメージを与えます。",
@@ -43,6 +43,36 @@ module.exports = {
     "zh-cn": "满足条件时伤害额外增加{0}%。",
     "zh-tw": "滿足條件時傷害額外增加{0}%。",
     "es": "Si se cumple la condición, el daño aumenta un {0}% adicional."
+  },
+  "skill.desc.eff.damage_conditional_ambush": {
+    "ja": "奇襲戦闘中はダメージがさらに{0}%増加します。",
+    "zh-cn": "突袭战斗中，伤害额外增加{0}%。",
+    "zh-tw": "突襲戰鬥中，傷害額外增加{0}%。",
+    "es": "Durante una emboscada, el daño aumenta un {0}% adicional."
+  },
+  "skill.desc.eff.damage_conditional_low_hp": {
+    "ja": "対象のHPが最大HPの35%未満なら、ダメージがさらに{0}%増加します。",
+    "zh-cn": "目标HP低于最大HP的35%时，伤害额外增加{0}%。",
+    "zh-tw": "目標HP低於最大HP的35%時，傷害額外增加{0}%。",
+    "es": "Si los PS del objetivo están por debajo del 35% de sus PS máximos, el daño aumenta un {0}% adicional."
+  },
+  "skill.desc.eff.frontmost_only": {
+    "ja": "対象が同じパーティーの最前方の味方である場合のみ：{0}",
+    "zh-cn": "仅当目标是同一队伍最前方的友军时：{0}",
+    "zh-tw": "僅當目標是同一隊伍最前方的友軍時：{0}",
+    "es": "Solo si el objetivo es el aliado situado más adelante del mismo grupo: {0}"
+  },
+  "skill.desc.eff.stat_addition": {
+    "ja": "使用者の{0}の{1}%を加算します。",
+    "zh-cn": "额外增加施法者{0}数值的{1}%。",
+    "zh-tw": "額外增加施法者{0}數值的{1}%。",
+    "es": "Añade el {1}% de {0} del usuario."
+  },
+  "skill.desc.eff.party_luck_addition": {
+    "ja": "同じパーティーの生存している味方の幸運計算値の合計の{0}%を加算します。",
+    "zh-cn": "额外增加同一队伍中存活友军的幸运计算值总和的{0}%。",
+    "zh-tw": "額外增加同一隊伍中存活友軍的幸運計算值總和的{0}%。",
+    "es": "Añade el {0}% de la Suerte calculada total de los aliados vivos del mismo grupo."
   },
   "skill.desc.eff.damage_element": {
     "ja": "ダメージの一部が{0}属性として適用されます。",
@@ -261,10 +291,10 @@ module.exports = {
     "es": "Reducción de todo el daño recibido"
   },
   "skill.desc.noun.ally_damage_reduction": {
-    "ja": "近くの味方が受けるダメージ減少",
-    "zh-cn": "附近友军受到的伤害减少",
-    "zh-tw": "附近友軍受到的傷害減少",
-    "es": "Reducción de daño recibido por aliados cercanos"
+    "ja": "自分より敵に近い味方が受けるダメージ減少",
+    "zh-cn": "比自身更靠近敌人的友军受到的伤害减少",
+    "zh-tw": "比自身更靠近敵人的友軍受到的傷害減少",
+    "es": "Reducción de daño recibido por aliados más cerca de los enemigos que tú"
   },
   "skill.desc.noun.ambush_damage": {
     "ja": "奇襲ダメージ",

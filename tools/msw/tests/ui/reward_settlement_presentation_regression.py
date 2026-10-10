@@ -69,6 +69,10 @@ class RewardSettlementRegression(unittest.TestCase):
             _GrowthItemCatalogLogic={GetSnapshot=function() return nil end}
             acquired={}
             _RewardAcquireOverlayLogic={Show=function(_,entries,source) table.insert(acquired,{entries=entries,source=source}) end}
+            intro={}; liveJob=false
+            _FeatureIntroCardLogic={RaiseTrigger=function(_,key) table.insert(intro,'+'..key) end,
+                WithdrawTrigger=function(_,key) table.insert(intro,'-'..key) end}
+            _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return liveJob end}
             v=_RewardSummaryUILogic
             for _,key in ipairs({'ScreenRoot','TitleText','SubtitleText','RewardWindow','ConfirmButton','SettlementCloseButton','CombatReportButton','EmptyText',
                 'SettlementMesoPanel','SettlementMesoLabel','SettlementMesoAmount','SettlementFxRoot','FloatingCoinTemplate','FlyingCoinTemplate',
@@ -158,6 +162,17 @@ class RewardSettlementRegression(unittest.TestCase):
             reduced=true;v:OpenFinalSettlement({cargo={gold=0},previousGold=55,newGold=55})
             assert(v.SettlementMesoAmount.Text=='0' and v.SettlementHudGoldText.Text=='55')
             assert(v.EmptyText.Text=='추가 아이템 없음' and visibleRows==0)
+        ''')
+
+    def test_rival_result_raises_plunder_film_and_close_withdraws_it(self):
+        self.h.lua.execute('''
+            _CombatReportUILogic={CanOpenCapturedReport=function() return false end}
+            v.CurrentSummary={sourceKind='MONSTER',rows={}};v:Render();assert(#intro==0)
+            v.CurrentSummary={sourceKind='RIVAL',outcome='LOSS',rows={}};v:Render()
+            assert(#intro==1 and intro[1]=='+REWARD_SUMMARY:PLUNDER')
+            -- A live auto job's rival result never stops for a film.
+            liveJob=true;v:Render();assert(#intro==1)
+            v:CloseView();assert(#intro==2 and intro[2]=='-REWARD_SUMMARY:PLUNDER')
         ''')
 
     def test_terminal_loot_integrates_but_middle_loot_and_rival_loss_remain(self):

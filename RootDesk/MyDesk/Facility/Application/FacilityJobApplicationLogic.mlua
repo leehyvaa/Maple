@@ -401,10 +401,15 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		if requestedSlot > 0 then
 			local lifecycle = pending:EnsureLifecycle()
-			if lifecycle == nil then return self:SnapshotResult(owner, { ok = false, code = "LOAD_NOT_READY" }) end
+			-- EnsureLifecycle can publish a legacy backfill; a rejected start must restore every participant.
+			if lifecycle == nil then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:SnapshotResult(owner, { ok = false, code = "LOAD_NOT_READY", mutated = false })
+			end
 			if lifecycle.appliedOps[clientActionId] ~= true and (requestedSlot > _ClinicSlotPolicyLogic:GetOpenSlotCount()
 				or _ClinicSlotPolicyLogic:BuildSlots(lifecycle)[requestedSlot] ~= nil) then
-				return self:SnapshotResult(owner, { ok = false, code = "CLINIC_SLOT_OCCUPIED" })
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:SnapshotResult(owner, { ok = false, code = "CLINIC_SLOT_OCCUPIED", mutated = false })
 			end
 		end
 		local result = pending:StartLifecycleJob(kind, characterId, clientActionId,
@@ -467,6 +472,8 @@ script FacilityJobApplicationLogic extends Logic
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
+		local mailbox = currentJob ~= nil and currentJob.kind == "RETIRE" and owner:GetComponent("script.PlayerGeneralMailComponent") or nil -- sale mail (2026-10-10)
+		if mailbox ~= nil then table.insert(participants, { target = mailbox, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }) end
 		if lifecycleFactKind then
 			table.insert(participants, { target = owner:GetComponent("script.PlayerQuestProgressComponent"),
 				domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey })
@@ -514,7 +521,18 @@ script FacilityJobApplicationLogic extends Logic
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:SnapshotResult(owner, { ok = false, code = result.code, mutated = false })
 		end
+		local retirementSale = nil
 		if result.ok and result.retirementCleanup then
+			-- Only the first claim sells: a duplicate claim of a job retired before the sale existed must leave that
+			-- member's stored gear alone. The first claim is atomic with the sale, so nothing is skipped by this.
+			if not result.duplicate then
+				retirementSale = self:SellRetiredMemberGear(owner, result.job.characterId, jobId)
+				if not retirementSale.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:SnapshotResult(owner, { ok = false, code = retirementSale.code, mutated = false })
+				end
+				if retirementSale.mutated then result.mutated = true; result.cleanupMutated = true end
+			end
 			local currentCharacterData = characters:CreateWorkingCopy()
 			local currentPendingData = pending:CreateWorkingCopy()
 			local normalized = _CharacterMetaDomainLogic:NormalizeMeta(currentCharacterData,
@@ -546,6 +564,7 @@ script FacilityJobApplicationLogic extends Logic
 		})
 		if result.retirementCleanup then
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
+				.. " saleGold=" .. tostring(retirementSale ~= nil and retirementSale.saleGold or 0)
 				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
 		end
 		if result.ok and result.saveOk then
@@ -553,6 +572,23 @@ script FacilityJobApplicationLogic extends Logic
 			else _GameplayFactOutboxLogic:Drain(owner) end
 		end
 		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SellRetiredMemberGear(Entity owner, string characterId, string jobId)
+		-- Sells every item optimized for the member (worn or stored) inside the claim's unit of work and mails the
+		-- total once under a job-scoped key (2026-10-10). Only the first (non-duplicate) claim calls this.
+		local sale = owner:GetComponent("script.PlayerInventoryComponent"):SellOptimizedForCharacter(characterId, "retirement-cleanup:" .. jobId)
+		local gold = sale.ok and math.floor(tonumber(sale.saleGold) or 0) or 0
+		if not sale.ok or gold <= 0 then return sale end
+		local name = characterId
+		for _, row in ipairs(owner:GetComponent("script.CharacterDataComponent"):GetData().characters or {}) do
+			if row.characterId == characterId then name = _CharacterDomainLogic:ResolveDisplayName(row) end
+		end
+		local mailbox, key = owner:GetComponent("script.PlayerGeneralMailComponent"), "retirement-sale:" .. jobId
+		local paid = mailbox ~= nil and mailbox:DeliverEquipmentSaleProceeds(key, gold, name)
+			or owner:GetComponent("script.PlayerResourceComponent"):AddGoldOnce(key, gold)
+		return paid.ok and sale or paid
 	end
 
 	@ExecSpace("ServerOnly")

@@ -120,6 +120,19 @@ class LeagueResultFlowRegression(unittest.TestCase):
             auto:ReturnToSquad();assertMatch();openStandings()
         ''')
 
+    def test_playoff_hides_regular_points_then_restores_them_for_regular_match(self):
+        self.lua.execute(r'''
+            league.settlement.phase='PLAYOFF'
+            leagueEntity('/ui/LeagueMatchSettlementUI/ScreenRoot/Window/MatchPanel/Row01/GainedPointsText').Enable=true
+            leagueEntity('/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText').Enable=true
+            assert(flow:TryStartSettlementFlow(league,nil));assertMatch()
+            local points=match.RowEntities[1]:GetChildByName('GainedPointsText')
+            local summary=leagueEntity('/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText')
+            assert(not points.Enable and not summary.Enable,'playoff presents fictitious regular points')
+            league.settlement.phase='REGULAR';match:RenderSettlement(league.settlement)
+            assert(points.Enable and summary.Enable,'reused regular view lost its points')
+        ''')
+
     def test_failed_ack_restores_confirm_and_retry_finishes_once(self):
         self.lua.execute(r'''
             finished=0
@@ -140,6 +153,88 @@ class LeagueResultFlowRegression(unittest.TestCase):
             assert(animator.AnimState=='DONE' and #ackRequests==0)
             standings:OnActionButtonClicked();assert(#ackRequests==1)
         ''')
+
+
+
+    def test_missing_ack_retries_same_id_then_manual_retry_remains_available(self):
+        self.lua.execute("""
+            assert(flow:TryStartSettlementFlow(league,nil));openStandings()
+            standings:OnActionButtonClicked();local first=ackRequests[1]
+            flow:OnUpdate(5);flow:OnUpdate(5);flow:OnUpdate(5);flow:OnUpdate(100)
+            assert(#ackRequests==3 and flow.AckTimedOut and standings.ActionButtonEntity.ButtonComponent.Enable)
+            for _,r in ipairs(ackRequests) do assert(r.id==first.id and r.action==first.action)end
+            standings:OnActionButtonClicked();assert(#ackRequests==4 and ackRequests[4].action==first.action)
+            ack(true);assert(flow.ActiveFlow==nil)
+        """)
+
+    def test_presentation_exception_returns_after_confirmed_ack(self):
+        self.lua.execute("""
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end));openStandings()
+            flow:RegisterRewardPresenter('STAGE2',function()error('display failure')end)
+            standings:OnActionButtonClicked();ack(true)
+            assert(finished==1 and not flow.PresentingReward)
+            flow:OnUpdate(10);assert(routes[#routes]=='OPEN_PRODUCT_HOME')
+            ack(true);assert(finished==1)
+        """)
+
+    def test_continuation_exception_returns_home_without_reacknowledging(self):
+        self.lua.execute("""
+            assert(flow:TryStartSettlementFlow(league,function()error('continuation failure')end));openStandings()
+            standings:OnActionButtonClicked();ack(true)
+            assert(routes[#routes]=='OPEN_PRODUCT_HOME' and #ackRequests==1 and flow.ActiveFlow==nil)
+        """)
+
+    def test_repeated_presenter_completion_is_consumed_once(self):
+        self.lua.execute("""
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end));openStandings()
+            flow:RegisterRewardPresenter('STAGE2',function(_,done)completion=done;return true end)
+            standings:OnActionButtonClicked();ack(true)
+            assert(flow.PresentingReward and finished==0)
+            completion();completion();assert(finished==1 and not flow.PresentingReward)
+            _UIScreenStateLogic.CurrentScreen='SKILL_CHOICE'
+            flow:OnUpdate(100);assert(routes[#routes]~='OPEN_PRODUCT_HOME')
+        """)
+
+
+
+    def test_abandoned_presenter_cannot_finish_a_later_flow(self):
+        self.lua.execute("""
+            finished=0
+            assert(flow:TryStartSettlementFlow(league,function()finished=finished+1 end));openStandings()
+            flow:RegisterRewardPresenter('STAGE2',function(_,done)completion=done;return true end)
+            standings:OnActionButtonClicked();ack(true)
+            flow:CancelRewardPresentation();completion()
+            assert(finished==0 and not flow.PresentingReward)
+        """)
+
+
+
+    def test_auto_ack_waits_until_asynchronous_settlement_route_binds(self):
+        self.test_auto_report_continues_to_match_and_final_standings()
+        self.lua.execute("""
+            autoAcks={}
+            auto.GetBridge=function()return {}end
+            _GameRequestBridgeExplorationLogic.RequestAcknowledgeAutoExploration=function(_,_,squad,job,id)
+                table.insert(autoAcks,{squad=squad,job=job,id=id})end
+            local navigate=_UIScreenStateLogic.Navigate
+            _UIScreenStateLogic.Navigate=function(self,action,payload)
+                if action=='SHOW_AUTO_SETTLEMENT' then queuedAuto=payload
+                else navigate(self,action,payload)end
+            end
+            -- OpenExclusive tears down the prior automatic screen before league confirmation.
+            auto:ResetSession()
+            standings:OnActionButtonClicked();ack(true)
+            assert(queuedAuto~=nil and #autoAcks==0)
+            local payload=_HttpService:JSONDecode(queuedAuto)
+            assert(payload.returnHomeAfterAutoAck and payload.continueAfterLeagueAck)
+            _UIScreenStateLogic.CurrentScreen='AUTO_EXPLORATION'
+            auto:ShowSettlement(queuedAuto)
+            assert(#autoAcks==1 and autoAcks[1].job=='job-A' and autoAcks[1].squad=='squad-A')
+            assert(auto.PendingLeagueData==nil and auto.AutoAckInFlight and auto.ReturnHomeAfterAutoAck)
+            auto:ReturnToSquad();assert(#autoAcks==1)
+        """)
 
 
 if __name__ == '__main__':

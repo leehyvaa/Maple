@@ -1096,6 +1096,9 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local overlaysDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
+			choice = self:BtVisit(party, maxVisits) and self:BtFootprintTactics(run, party, plan) or nil
+		end
+		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtIncidentalFarming(run, party, plan) or nil
 		end
 		local incidentalDoneAt = _UtilLogic.ElapsedSeconds
@@ -1234,6 +1237,11 @@ script AutoExplorationDecisionLogic extends Logic
 		local pending = party.pendingEncounter
 		if pending ~= nil and pending.kind == "SQUAD" then
 			local other = run.parties[pending.otherPartyId]
+			if other == nil or other.state ~= "ACTIVE" then
+				-- The normal encounter resolver owns stale-prompt cleanup and deferred arrival continuation.
+				return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = "RETREAT",
+					encounterAction = "RETREAT", nodeId = "", reason = "ENCOUNTER_TARGET_GONE" }
+			end
 			local kind = _RivalEncounterPolicyLogic:ClassifyPartyListKind(run, party, other)
 			if kind == "AVOID" then
 				if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=AVOID party=" .. tostring(party.partyId)) end
@@ -1252,8 +1260,10 @@ script AutoExplorationDecisionLogic extends Logic
 				return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = "ATTACK",
 					encounterAction = "ATTACK", nodeId = "", reason = "OVERLAY_HUNT" }
 			end
-			return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = "RETREAT",
-				encounterAction = "RETREAT", nodeId = "", reason = "OVERLAY_DEFAULT_RETREAT" }
+			local detail = _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, party, other,
+				plan.strategyId, self:BuildEncounterSituation(run, party))
+			return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = detail.action,
+				encounterAction = detail.action, nodeId = "", reason = "PERSONA_" .. detail.reason }
 		end
 		local avoidChoice = self:BtOverlayPursuit(run, party, plan, "AVOID")
 		if avoidChoice ~= nil then
@@ -1689,36 +1699,26 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtPartyHunt(table run, table party, table plan)
-		-- Explore, chase a legal weak target, or hide/reapproach/camp using AMBUSH.
-		local hunt = party.autoStrategyState.partyHunt
-		local target = self:BtFindListedRival(run, party, plan.huntTokens)
-		if target ~= nil then
-			local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, target)
-			if knownNodeId ~= "" then
-				hunt.lastKnownNodeId = knownNodeId
-				hunt.lastObservedTick = run.elapsedTicks or 0
-				hunt.lastLegalIntel = _RivalEncounterPolicyLogic:EstimateLegalWin(run, party, target)
-			end
-			if _RivalEncounterPolicyLogic:PassesHuntWinGate(run, party, target) then
-				self:LogPartyHuntMode(party, hunt, "CHASE")
-				if knownNodeId ~= "" and knownNodeId ~= party.nodeId then
-					return self:BtMoveToward(run, party, knownNodeId, "PARTY_HUNT_CHASE")
-				end
-			else
-				local estimate = _RivalEncounterPolicyLogic:EstimateLegalWin(run, party, target)
-				if estimate.known == true then
-					return self:BtHideAndReapproach(run, party, hunt)
-				end
-			end
+		-- Footprint tactics already handled local leads; otherwise try one bounded known-boss ambush.
+		return self:BtBossVicinityCamp(run, party, party.autoStrategyState.partyHunt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtFootprintTactics(table run, table party, table plan)
+		-- Convert a fog-legal tactical intent into one ordinary action, preserving route legality.
+		local intent = _AutoExplorationTacticsLogic:ChooseIntent(run, party, plan)
+		if intent == nil then return nil end
+		local choice = intent
+		if intent.moveKind == "TOWARD" then
+			choice = self:BtMoveToward(run, party, intent.targetNodeId, intent.reason)
+		elseif intent.moveKind == "AWAY" then
+			choice = self:BtMoveAway(run, party, intent.targetNodeId, intent.reason)
 		end
-		if hunt.mode == "HIDE" or hunt.mode == "REAPPROACH" or hunt.mode == "BOSS_CAMP" then
-			return self:BtHideAndReapproach(run, party, hunt)
+		if choice ~= nil and not Environment:IsPublishedPlay() then
+			log("[VRF] AI_TRACE_TACTIC party=" .. tostring(party.partyId) .. " strategy=" .. tostring(plan.strategyId)
+				.. " command=" .. tostring(choice.command) .. " reason=" .. tostring(choice.reason))
 		end
-		local bossCamp = self:BtBossVicinityCamp(run, party, hunt)
-		if bossCamp ~= nil then
-			return bossCamp
-		end
-		return nil
+		return choice
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1801,28 +1801,26 @@ script AutoExplorationDecisionLogic extends Logic
 			return self:BtMoveToward(run, party, hunt.lastKnownNodeId, "PARTY_HUNT_REAPPROACH")
 		end
 		hunt.mode = "EXPLORE"
-		return self:BtExploreFrontier(run, party, plan)
+		return self:BtExploreFrontier(run, party, party.strategyPlan)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BtBossVicinityCamp(table run, table party, table hunt)
-		-- Camps a known boss neighborhood only after the boss type is discovered.
+		-- Ambush a discovered boss approach once; never oscillate among neighbors or wait on the boss forever.
 		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
-		if bossNodeId == nil or bossNodeId == "" then
+		if bossNodeId == nil or bossNodeId == "" or party.nodeId == bossNodeId
+			or run.environment.bossDefeated == true or run.environment.centralGateOpen == true
+			or (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX") then
 			return nil
 		end
-		self:LogPartyHuntMode(party, hunt, "BOSS_CAMP")
-		if party.nodeId == bossNodeId then
-			return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
-				reason = "PARTY_HUNT_BOSS_CAMP" }
-		end
-		local neighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, bossNodeId)
-		for _, neighborId in ipairs(neighbors) do
-			if party.visited ~= nil and party.visited[neighborId] == true and neighborId ~= party.nodeId then
-				return self:BtMoveToward(run, party, neighborId, "PARTY_HUNT_BOSS_CAMP_MOVE")
+		for _, neighborId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)) do
+			if neighborId == bossNodeId then
+				local choice = _AutoExplorationTacticsLogic:PrepareAmbush(run, party, "BOSS:" .. bossNodeId, "PARTY_HUNT_BOSS_CAMP")
+				if choice ~= nil then self:LogPartyHuntMode(party, hunt, "BOSS_CAMP") end
+				return choice
 			end
 		end
-		return self:BtMoveToward(run, party, bossNodeId, "PARTY_HUNT_BOSS_CAMP_APPROACH")
+		return nil
 	end
 
 	@ExecSpace("ServerOnly")

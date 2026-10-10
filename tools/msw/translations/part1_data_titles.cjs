@@ -1,6 +1,37 @@
 "use strict";
 
 const categoryTranslations = {
+  "RecruitRevealUI": {
+    "ja": "RecruitRevealUI",
+    "zh-cn": "RecruitRevealUI",
+    "zh-tw": "RecruitRevealUI",
+    "es": "RecruitRevealUI"
+  },
+  "BackgroundShowcaseUI": {
+    "ja": "BackgroundShowcaseUI",
+    "zh-cn": "BackgroundShowcaseUI",
+    "zh-tw": "BackgroundShowcaseUI",
+    "es": "BackgroundShowcaseUI"
+  },
+  "MakerSystemOverlayUI": {
+    "ja": "MakerSystemOverlayUI",
+    "zh-cn": "MakerSystemOverlayUI",
+    "zh-tw": "MakerSystemOverlayUI",
+    "es": "MakerSystemOverlayUI"
+  },
+  "AccountResetOverlayUI": {
+    "ja": "AccountResetOverlayUI",
+    "zh-cn": "AccountResetOverlayUI",
+    "zh-tw": "AccountResetOverlayUI",
+    "es": "AccountResetOverlayUI"
+  },
+  "BossVictoryUI": {
+    "ja": "BossVictoryUI",
+    "zh-cn": "BossVictoryUI",
+    "zh-tw": "BossVictoryUI",
+    "es": "BossVictoryUI"
+  },
+
   "AutoExplorationUI": {
     "ja": "AutoExplorationUI",
     "zh-cn": "AutoExplorationUI",

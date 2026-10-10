@@ -103,6 +103,97 @@ class AutoRivalDispatchRegression(unittest.TestCase):
         self.assertEqual(result['targetCount'], 7)
         self.assertEqual(len(result['parties']), 7)
 
+    def test_real_ai_frozen_runs_reach_terminal_state_without_storage_or_client_translation(self):
+        h = self.h
+        self.assertTrue(h.call('DungeonCatalogLogic', 'ReloadAndValidate').ok)
+        h.lua.execute('''
+            _UtilLogic={ElapsedSeconds=0,NewGuid=function(self)
+                self.guid=(self.guid or 0)+1;return 'auto-flow-'..self.guid end}
+        ''')
+        dungeon = h.plain(h.call('DungeonCatalogLogic', 'GetDungeon', 'DUN_LOW_FOREST'))
+        roster = self.roster(3)
+        strategies = [h.call('AutoExplorationPolicyCatalogLogic', 'GetSurvivalDirective')]
+        strategies += h.plain(h.call('AutoExplorationPolicyCatalogLogic', 'GetCanonicalStrategyIds'))
+        for live in (False, True):
+            for index, strategy in enumerate(strategies):
+                with self.subTest(live=live, strategy=strategy):
+                    seed = 77 + index
+                    layout = h.plain(h.call('PendingJobSupportLogic', 'SupportBuildAutoDungeonLayout',
+                                           seed, dungeon, 'flow:' + str(seed), roster))
+                    frozen = h.plain(h.call('PendingJobSupportLogic', 'SupportBuildAutoFrozenSnapshot',
+                        dict(squadId='squad', memberIds=[x['characterId'] for x in self.reference]),
+                        self.reference, roster, dungeon, seed, 1, dict(id='NONE'), layout,
+                        h.call('ExplorationRuleCatalogLogic', 'GetCollapseTick', dungeon['grade']), {}, 'SELF'))
+                    plan = h.plain(h.call('AutoExplorationPolicyCatalogLogic', 'TryBuildStrategyPlanFromDirective',
+                                          strategy, None))
+                    if plan is not None:
+                        frozen['strategyPlan'] = plan
+                    session = h.call('AutoExplorationSimulationLogic', 'CreateFrozenSession',
+                                     seed, self.reference, strategy, frozen['rivalRoster'], dungeon['dungeonId'], frozen)
+                    self.assertTrue(session.ok, session.code)
+                    session.run.liveAuto = live
+                    session.run.runId = 'flow:' + str(seed)
+                    session.steps = 0
+                    session.noProgressRepeat = 0
+                    max_steps = h.call('AutoExplorationPolicyCatalogLogic', 'GetInteger', 'AUTO_MAX_STEPS')
+                    job = dict(directive=strategy, dungeonId=dungeon['dungeonId'])
+                    for step_index in range(max_steps + 1):
+                        step = h.call('LiveAutoExplorationApplicationLogic', 'Advance', session, job)
+                        self.assertTrue(step.ok, step.code)
+                        player = session.run.parties[session.run.playerPartyId]
+                        if session.finished:
+                            break
+                    self.assertTrue(session.finished, 'real AI did not reach its authoritative completion boundary')
+                    if player.state == 'ACTIVE':
+                        self.assertEqual(session.steps, max_steps)
+                    else:
+                        self.assertEqual(player.pendingEncounter.kind, 'NONE')
+                        self.assertEqual(player.pendingActivity.kind, 'NONE')
+                    result = h.call('AutoExplorationSimulationLogic', 'BuildFrozenSimulationResult',
+                                    session.run, session.summary, strategy, session.normalized)
+                    self.assertTrue(result.ok, result.code)
+        h.verify()
+
+    def test_expired_alliance_removes_impossible_cooperation_from_ai_candidates(self):
+        h = self.h
+        party = dict(partyId='P01')
+        other = dict(partyId='P02')
+        context = dict(scores=dict(ATTACK=10, COOPERATE=1000, RETREAT=5),
+                       situation=dict(retreatNeighborAvailable=True), powerRatio=50)
+        for state in ('EXPIRED', 'DECLINED'):
+            with self.subTest(state=state):
+                run = dict(seed=77, turn=2, alliances={'A:P01:P02': dict(state=state)})
+                detail = h.plain(h.call('RivalEncounterPolicyLogic', 'SupportSelectEncounterActionFromScores',
+                                        run, party, other, context))
+                self.assertNotEqual(detail['action'], 'COOPERATE')
+                self.assertNotIn('COOPERATE', detail['eligibleActions'])
+                actor = dict(partyId='P01', state='ACTIVE', pendingEncounter=dict(
+                    kind='SQUAD', otherPartyId='P02', rivalChoice='COOPERATE', postStop='NONE'))
+                target = dict(partyId='P02', state='ACTIVE')
+                manual_run = h.table(dict(run, parties=dict(P01=actor, P02=target)))
+                before = h.plain(manual_run)
+                stop = h.call('ManualExplorationEncounterDomainLogic', 'ResolveEncounterChoice',
+                              manual_run, manual_run.parties.P01, 'COOPERATE')
+                self.assertEqual(stop, 'SQUAD_ENCOUNTER')
+                self.assertEqual(h.plain(manual_run), before)
+        fresh = h.call('RivalEncounterPolicyLogic', 'SupportSelectEncounterActionFromScores',
+                       dict(seed=77, turn=2, alliances={}), party, other, context)
+        self.assertEqual(fresh.action, 'COOPERATE')
+
+    def test_ai_retreat_obeys_both_frozen_manual_choice_and_current_vacancy(self):
+        h = self.h
+        other = dict(partyId='P02')
+        run = dict(seed=77, turn=2, alliances={})
+        for frozen, vacant in ((False, True), (True, False), (True, True)):
+            with self.subTest(frozen=frozen, vacant=vacant):
+                party = dict(partyId='P01', pendingEncounter=dict(
+                    kind='SQUAD', otherPartyId='P02', retreatAvailable=frozen))
+                context = dict(scores=dict(ATTACK=10, COOPERATE=0, RETREAT=1000),
+                               situation=dict(retreatNeighborAvailable=vacant), powerRatio=50)
+                detail = h.plain(h.call('RivalEncounterPolicyLogic', 'SupportSelectEncounterActionFromScores',
+                                        run, party, other, context))
+                self.assertEqual(detail['action'], 'RETREAT' if frozen and vacant else 'ATTACK')
+
     def test_layout_count_mismatch_stops_before_creating_a_run(self):
         self.h.call('AutoExplorationSimulationLogic', 'ValidateFrozenLayoutSnapshot', None)
         self.h.lua.globals()._AutoExplorationSimulationLogic.ValidateFrozenLayoutSnapshot = (

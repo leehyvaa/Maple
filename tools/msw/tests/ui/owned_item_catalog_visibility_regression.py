@@ -51,6 +51,8 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_owned_rows_keep_use_reasons_and_ignore_empty_retired_items(self):
         h = create_harness()
         h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={"AppendUnlistedOwnedSlots", "OwnedCount"})
+        h.load_class("PaidRandomConsumablePolicyLogic")
+        h.load_class("InventoryOperationCatalogLogic", only={"IsRetiredUnusedMaterial","CanonicalTimeAcceleratorId","CanonicalEngravingScrollId"})
         h.load_class("GrowthItemCatalogLogic", only={"Resolve"})
         h.load_class("SkillMasteryUILogic", only={"Confirm", "Close", "TotalSpend"})
         h.lua.execute("""
@@ -111,6 +113,7 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_new_material_and_consumable_round_trip_keeps_inventory_keys(self):
         h = create_harness()
         h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        h.load_class("PlayerInventorySupportLogic", only={"ValidatePayload","GetPayloadCompatibilityCode"})
         h.load_class("PlayerInventoryComponent", only={
             "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData", "ValidatePayload"})
         h.lua.execute("""
@@ -155,7 +158,7 @@ class OwnedItemVisibility(unittest.TestCase):
     def test_late_mastery_use_response_does_not_cover_another_screen(self):
         h = create_harness()
         h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen"})
-        h.load_class("ExpeditionMaintenanceUILogic", only=set())
+        h.load_class("ExpeditionMaintenanceUILogic", only={"HandleChildSkillMutationResult"})
         h.load_class(
             "ExpeditionMaintenanceLifecycleSupportLogic",
             only={"SupportHandleCharacterActionResult"})
@@ -210,11 +213,13 @@ class OwnedItemVisibility(unittest.TestCase):
             "Install", "GetContext", "SupportRender"})
         h.load_class("ExpeditionMaintenanceLifecycleSupportLogic", only={
             "Install", "GetContext", "SupportRenderGrowthItems"})
+        h.load_class("WarehousePresentationLogic", only={"BrowseRows", "IsFilterChecked"})
         h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={"FindCharacter", "StackableCount"})
         h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={
             "BuildGrowthItemView", "AppendUnlistedOwnedSlots", "AppendGrowthMaterialSlots",
             "AppendGrowthEngravingSlots", "DecorateGrowthSlots", "OwnedCount",
             "GetSkillRuleSnapshot", "FindOwnedSkillStone", "FindEngravingCandidate"})
+        h.load_class("SlicedButtonPresentationLogic", only={"NormalizeEntity"})
         h.load_class("ExpeditionMaintenancePresenterLogic", only={
             "ApplyGrowthItems", "ApplyGrowthItemDetailCard"})
         h.load_class("ExpeditionMaintenanceGridPresenterLogic", only={
@@ -238,6 +243,9 @@ class OwnedItemVisibility(unittest.TestCase):
                 ItemName = function(_, _, itemId) return itemId end,
                 ItemIconRuid = function() return "" end,
                 ItemSortOrder = function() return 1 end,
+                ResolveItemGrade = function() return "COMMON" end,
+                GradeOrder = function() return 1 end,
+                ItemStorageCategory = function(_, catalog, itemId) return catalog.entries[itemId].storageCategory end,
                 ItemDescription = function() return "" end,
             }
             _ItemUseCatalogLogic = { Resolve = function(_, itemId)
@@ -248,13 +256,16 @@ class OwnedItemVisibility(unittest.TestCase):
             ImageType={Simple=0}
             Vector2=function(x,y)return{x=x,y=y}end
             local button = { Enable = true, Entity = { Enable = true, TextGUIRendererComponent = { Text = "use" },
-                SpriteGUIRendererComponent={Type=1},UITransformComponent={} } }
+                SpriteGUIRendererComponent={Type=0,ImageRUID={DataId='flat'}},UITransformComponent={} } }
             local detail={Enable=false,UITransformComponent={RectSize={x=400,y=650},anchoredPosition={x=530,y=0}}}
             local list={UITransformComponent={RectSize={x=1008,y=760},anchoredPosition={x=-265,y=-75}}}
             local iconBox,desc={UITransformComponent={}},{UITransformComponent={}}
             detail.Parent={GetChildByName=function()return list end}
             function detail:GetChildByName(name)
-                return name=='UseActionButton' and button.Entity or name=='IconBox' and iconBox or desc
+                if name=='UseActionButton' then return button.Entity end
+                if name=='IconBox' then return iconBox end
+                if name=='DescText' then return desc end
+                return nil
             end
             local presenterView = {
                 tooltipRoot = detail,
@@ -416,12 +427,17 @@ class MaintenanceBrowseSelection(unittest.TestCase):
         h.lua.execute('''
             local view=_ExpeditionMaintenanceUILogic
             local quick={Enable=true}
-            local clears, cancelled=0,0
+            local clears, cancelled, hidden=0,0,0
             _UIProgressiveFillLogic={Cancel=function(_,owner) assert(owner=='MANAGEMENT_GALLERY');cancelled=cancelled+1 end}
             _MaintenanceDetailLayoutLogic={Mode='GALLERY',Control=function()return quick end,ArmGalleryReveal=function()end,
+                HideGalleryShell=function()hidden=hidden+1 end,
+                CancelMemberReveal=function()_UIProgressiveFillLogic:Cancel('MANAGEMENT_GALLERY')end,
                 SetQuickContentVisible=function(_,visible)quick.Enable=true;quick.content=visible end}
             _ExpeditionMaintenancePresenterLogic={ApplyGrowthItemDetailCard=function(_,_,slot)assert(slot==nil);clears=clears+1 end}
-            _WarehousePresentationLogic={RenderEquipmentDetail=function()end}
+            local warehouseHidden={WarehousePanels={Enable=true},WarehouseBrowse={Enable=true}}
+            _WarehousePresentationLogic={RenderEquipmentDetail=function()end,
+                Apply=function()for _,entity in pairs(warehouseHidden)do entity.Enable=false end end,
+                Control=function(_,name)return warehouseHidden[name]end}
             _ExpeditionMaintenanceGridPresenterLogic={PrepareEquipmentReveal=function()end}
             _ExpeditionMaintenanceInteractionSupportLogic={SupportCancelEquipmentConfirm=function()end}
             _SupportDiagnosticLogic={ObserveTab=function()end}
@@ -434,11 +450,12 @@ class MaintenanceBrowseSelection(unittest.TestCase):
             view.SelectedGrowthSlotIndex=2;view.GrowthSlotDtos={slots={{itemId='p'}}}
             view._T.characterRenderedSnapshot={};view._T.characterRenderedId='a'
             view:SelectTab('CHARACTER')
+            assert(not warehouseHidden.WarehousePanels.Enable and not warehouseHidden.WarehouseBrowse.Enable)
             assert(view.SelectedCharacterId=='' and view.SelectedItemId=='' and view.SelectedGrowthSlotIndex==0)
             assert(view.GrowthSlotDtos==nil and view._T.characterRenderedSnapshot==nil and quick.Enable and not quick.content)
-            assert(clears==1 and cancelled==1)
+            assert(clears==1 and cancelled==1 and hidden==1)
             view.SelectedCharacterId='b';view:SelectTab('CHARACTER')
-            assert(view.SelectedCharacterId=='b' and clears==1,'same active tab is not a new visit')
+            assert(view.SelectedCharacterId=='b' and clears==1 and hidden==1,'same active tab is not a new visit')
             view:ClearBrowseSelection()
             assert(view.SelectedCharacterId=='' and clears==2)
             view.Snapshot={inventory={items={w={slot='WEAPON'},a={slot='ARMOR'}},
@@ -452,10 +469,12 @@ class MaintenanceBrowseSelection(unittest.TestCase):
     def test_growth_list_refresh_preserves_identity_only_after_a_click(self):
         h = create_harness()
         h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'SupportRenderGrowthItems'})
+        h.load_class('WarehousePresentationLogic', {'BrowseRows', 'IsFilterChecked'})
         h.load_class('ExpeditionMaintenanceUILogic', {'SelectGrowthSlot'})
         h.lua.execute('''
             local view=_ExpeditionMaintenanceUILogic
             local selected=0
+			_GrowthItemCatalogLogic={ResolveItemGrade=function()return 'COMMON' end,GradeOrder=function()return 1 end}
             local nextSlots={{itemId='a',count=1},{itemId='b',count=1}}
             view.SelectedGrowthSlotIndex=0;view.CurrentTab='GROWTH_ITEMS'
             view.BuildGrowthItemDetailPresenterView=function()return {} end

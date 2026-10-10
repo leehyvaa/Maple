@@ -143,6 +143,45 @@ class RequestLifecycleRegression(unittest.TestCase):
             assert(replies==1 and next(support._T.requestQueues)==nil)
         """)
 
+    def test_operator_exception_returns_correlated_uncertainty_and_preserves_save_block(self):
+        self.lua.execute("""
+            local replies, calls = {}, 0
+            local observations=0
+            _OperatorAccountInspectionLogic={ObserveOperations=function() observations=observations+1 end,
+                CaseObserveResponse=function() observations=observations+1 end}
+            fields.SendTrackedResult = _GameRequestBridgeComponent.SendTrackedResult
+            fields.BuildSnapshotDomainStamp = function() return '' end
+            fields.ReceiveVersionedResult = function(self, operation, ok, code, message, payload, version, id, stamp, user)
+                table.insert(replies,{operation=operation,ok=ok,code=code,id=id,user=user,payload=payload})
+            end
+            support:RunOperatorRequest(bridge,'review-user','RequestExecuteOperatorForm','exception-1',function()
+                calls=calls+1; error('private operational input')
+            end)
+            assert(calls==1 and #replies==1 and blocked==1)
+            assert(observations==0,'emergency feedback added persisted observation work')
+            assert(replies[1].operation=='ExecuteOperatorForm' and replies[1].id=='exception-1')
+            assert(replies[1].code=='OPERATOR_RESULT_UNCONFIRMED' and not replies[1].ok)
+            assert(_HttpService:JSONDecode(replies[1].payload).effectState=='UNCONFIRMED')
+            assert(not string.find(replies[1].payload,'private',1,true))
+            assert(next(support._T.requestQueues)==nil and fields._T.operatorReplyRequest=='')
+        """)
+
+    def test_operator_exception_after_response_does_not_replace_confirmed_result(self):
+        self.lua.execute("""
+            local replies = {}
+            fields.SendTrackedResult = _GameRequestBridgeComponent.SendTrackedResult
+            fields.BuildSnapshotDomainStamp = function() return '' end
+            fields.ReceiveVersionedResult = function(self, operation, ok, code, message, payload, version, id)
+                table.insert(replies,{code=code,id=id})
+            end
+            support:RunOperatorRequest(bridge,'review-user','RequestExecuteOperatorForm','confirmed-1',function()
+                bridge:SendTrackedResult('ExecuteOperatorForm',true,'COMMITTED','','{}',1,'confirmed-1','review-user')
+                error('failure after response')
+            end)
+            assert(#replies==1 and replies[1].code=='COMMITTED' and blocked==1)
+            assert(fields._T.operatorReplyRequest=='' and not fields._T.operatorReplySent)
+        """)
+
     def test_load_busy_response_retries_same_request_id_then_succeeds(self):
         self.lua.execute("""
             senderUserId = 'review-user'

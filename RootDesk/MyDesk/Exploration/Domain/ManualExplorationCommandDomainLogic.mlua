@@ -278,8 +278,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 			stop = "SETTLEMENT"
 		elseif command == "USE_CENTRAL_GATE" then
-			-- The central gate only opens once the boss is dead, so ForfeitBossContributionOnExit
-			-- short-circuits on bossDefeated and correctly keeps an earned share.
+			-- A kill or invasion can open the central gate; preserve earned rewards through the existing exit policy.
 			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "CENTRAL_GATE")
 			party.state = "FINISHED_CENTRAL_GATE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
@@ -367,7 +366,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local run = _AsyncSnapshotLogic:CopyValue(runIn)
 		-- Validates and applies one command on a copy so any failure leaves the source aggregate untouched.
 		local result = self:SupportApplyCommandCore(run, partyId, command, argument,
-			graphSchemaVersion, runRuleVersion, runRulesVersion)
+			graphSchemaVersion, runRuleVersion, runRulesVersion, true)
 		if result.ok == true then
 			self:ReplaceTableContents(runIn, run)
 			result.run = runIn
@@ -382,11 +381,25 @@ script ManualExplorationCommandDomainLogic extends Logic
 			return self:Failure("COMMAND_NOT_ALLOWED", runIn)
 		end
 		return self:SupportApplyCommandCore(runIn, partyId, command, argument,
-			graphSchemaVersion, runRuleVersion, runRulesVersion)
+			graphSchemaVersion, runRuleVersion, runRulesVersion, true)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportApplyCommandCore(table run, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+	method table ApplyAutomaticActivityCommand(table run, string partyId, string command, string argument)
+		-- Live AI changes input ownership only; activity completion uses manual validation/environment updates.
+		-- The existing AUTO_EVENT/AUTO_MINIGAME trace remains the archive record, with no extra stored rows.
+		if run.liveAuto ~= true or partyId ~= run.playerPartyId
+			or (command ~= "EVENT_CHOICE" and command ~= "MINIGAME_COMPLETE" and command ~= "ENCOUNTER_CHOICE") then
+			return self:Failure("COMMAND_NOT_ALLOWED", run)
+		end
+		return self:SupportApplyCommandCore(run, partyId, command, argument,
+			_ExplorationRunVersionLogic.GraphSchemaVersion, _ExplorationRunVersionLogic.RunRuleVersion,
+			_ExplorationRunVersionLogic.RunRulesVersion, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyCommandCore(table run, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion, boolean appendTrace)
+		-- Applies every command through one validation, action and environment boundary.
 		local validated = self:ValidateApplyCommandPreconditions(run, partyId, command, argument,
 			graphSchemaVersion, runRuleVersion, runRulesVersion)
 		if not validated.ok then
@@ -442,7 +455,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 					party, run.dungeonTheme or "", command))
 				if not themeResult.ok then return self:Failure(themeResult.code, run) end
 			end
-			_ManualExplorationPartyDomainLogic:ApplyExhaustionIfNeeded(run, party)
+			local exhausted = _ManualExplorationPartyDomainLogic:ApplyExhaustionIfNeeded(run, party)
+			if exhausted ~= nil and exhausted.ok == false then return self:Failure(exhausted.code, run) end
 			_ManualExplorationEncounterDomainLogic:UpdateAlliances(run, party.partyId)
 		end
 		local environmentResult = _ManualExplorationEnvironmentDomainLogic:UpdateEnvironment(run)
@@ -464,10 +478,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and (party.state == "FORCED_ROUTED" or party.state == "FORCED_RETIRED") then
 			stop = "SETTLEMENT"
 		elseif isPlayerParty and party.state == "ACTIVE" and party.lastCombatDefeat ~= nil
-			and party.lastCombatDefeat.defeatKind == "BOSS" and stop == "BOSS_SESSION_WAITING" then
+			and party.bossEngaged ~= true and stop == "BOSS_SESSION_WAITING" then
 			stop = "COMBAT_DEFEAT_PUSHBACK"
 		end
-		self:AppendTrace(run, partyId, command, argument, stop)
+		if appendTrace ~= false then self:AppendTrace(run, partyId, command, argument, stop) end
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop,
 			rivalRetreated = rivalRetreated, rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
@@ -487,7 +501,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			requestedNodeId)
 		local sharedBossNode = _ExplorationRunQueryLogic:IsSharedBossNode(run, destinationNodeId)
 		local nodeCapacity = sharedBossNode
-			and (destinationNodeId == bossNodeId and run.environment.bossDefeated == true
+			and (destinationNodeId == bossNodeId and run.environment.centralGateOpen == true
 				and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_DEFEATED")
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_ACTIVE"))
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_CAPACITY_NORMAL")

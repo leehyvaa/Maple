@@ -109,21 +109,23 @@ do
     _PresentationCopyCatalogLogic={Text=function()return '' end}
     _UIPresentationEventBusLogic={DecodeObject=function(self,payload)return payload end}
     local lifecycle=_ExpeditionDispatchLifecycleSupportLogic
-    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='old',payloadJson={dispatchOverview=true}})
+    setmetatable(view,{__index=_ExpeditionDispatchUILogic})
+    lifecycle:Install('dispatch-review',view:BuildDispatchContext())
+    lifecycle:ApplyDispatchRequestResult('dispatch-review',{Action='GetDispatchData'},{ok=true,clientActionId='old',payloadJson={dispatchOverview=true}})
     check(view.Snapshot.original and view.RequestPhase=='LOADING:REFRESH','old visit cannot consume members read')
     check(view.MutationConfigs.FOREST.monsterAtk==1,'old visit cannot alter mutation config')
-    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson={dispatchOverview=true}})
+    lifecycle:ApplyDispatchRequestResult('dispatch-review',{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson={dispatchOverview=true}})
     check(view.Snapshot.original and view._T.dispatchReadId=='current','wrong projection scope ignored')
     check(view.MutationConfigs.FOREST.monsterAtk==1,'wrong projection cannot alter mutation config')
     local ownedPayload={dispatchOverview=false,inventory={},characters={1,2,3},mutationConfigs={schemaVersion=1,RUINS={monsterAtk=2}}}
-    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson=ownedPayload})
+    lifecycle:ApplyDispatchRequestResult('dispatch-review',{Action='GetDispatchData'},{ok=true,clientActionId='current',payloadJson=ownedPayload})
     check(view.CurrentStep=='MEMBERS' and #view.Snapshot.characters==3 and view._T.dispatchReadId=='','correct projection accepted once')
     check(view.MutationConfigs.FOREST==nil and view.MutationConfigs.RUINS.monsterAtk==2,'owned snapshot authoritatively replaces mutation config')
     ownedPayload.mutationConfigs.RUINS.monsterAtk=3
     check(view.MutationConfigs.RUINS.monsterAtk==2,'authored normalization detaches mutation config from payload')
     view.RequestPhase='LOADING:REFRESH'; view._T.dispatchReadId='next'; view._T.dispatchReadScope='DISPATCH_MEMBERS'
     check(_UIScreenRequestSessionLogic:Track(view._T.dispatchSession,'GetDispatchData','next'),'next dispatch read tracked')
-    lifecycle:ApplyDispatchRequestResult(view,{Action='GetDispatchData'},{ok=true,clientActionId='next',payloadJson={dispatchOverview=false,inventory={},characters={1},mutationConfigs={schemaVersion=1}}})
+    lifecycle:ApplyDispatchRequestResult('dispatch-review',{Action='GetDispatchData'},{ok=true,clientActionId='next',payloadJson={dispatchOverview=false,inventory={},characters={1},mutationConfigs={schemaVersion=1}}})
     check(view.MutationConfigs.RUINS==nil and view.MutationConfigs.schemaVersion==1,'empty authoritative map clears prior mutation theme')
 end
 

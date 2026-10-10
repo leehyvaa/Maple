@@ -1,14 +1,14 @@
 # 전투력 시뮬레이터
 
 현재 권장 도구는 [단독 70%·시너지 고점 30% 평가](POWER_VALUE.md)이다.
-기존 [다중 조합 평균 연구실](POWER_STUDY.md)은 비교 분석용으로 보존한다.
+[다중 조합 평균 방법](POWER_STUDY.md)은 지원하는 비교 분석 도구다. 예전 실행 결과는 작업 폴더에서 제거했다.
 여러 성장·분배·장착 조건의 평균, 여러 스킬 순서, 시너지, 반복 이상치와 수치 후보 재대전을 지원한다.
 아래는 첫 버전의 **단일 조건 진단** 설명이다. 첫 버전은 모든 조합의 평균이 아니며,
 전체 장착 적법성 검사는 새 `power_study`에서 추가되었다. 과거 수치 후보를 운영 확정값으로 사용하지 않는다.
 
-첫 버전 결과: [단일 조건 결과](../../../SimulationReports/combat-power/index.html).
+첫 버전의 단일 조건 결과는 2026-10-07 정리 복구본과 Git 이력에 보관한다. 현행 결과는 [단독·시너지 평가](../../../SimulationReports/combat-power-value/index.html)에서 확인한다.
 성장 연구실 `SimulationReports/index.html`에서도 들어갈 수 있다.
-`SimulationReports/전투력_시뮬레이터.cmd`는 새 다중 조합 버전을 실행한다.
+`SimulationReports/전투력_시뮬레이터.cmd`는 power_value 평가를 프로젝트 밖 작업 폴더에서 실행한다.
 새 실험은 시스템 임시 폴더에 보관하고 기존 보고서는 덮어쓰지 않는다.
 
 ## 실행
@@ -103,9 +103,9 @@ python -B -m tools.msw.balance.power_simulator --snapshot <후보_스냅샷> --s
 python -B -X utf8 -m unittest tools.msw.balance.tests.test_power_simulator -v
 ```
 
-## 제공 결과의 검증
+## 과거 제공 결과의 검증 기록
 
-`SimulationReports/combat-power/`는 기준 스탯 10, seed 1701~1704, 1v1/3v3의
+`SimulationReports/combat-power/`의 과거 결과는 기준 스탯 10, seed 1701~1704, 1v1/3v3의
 376개 구성·752개 조건행·84,224전 예비 결과다. 사용 원본 95개 파일의 보관 해시를 확인했고,
 보관 입력을 별도 호스트에 복원하여 기준·스탯·고유 스킬 5개 구성의 1,120전을 재실행한 원장이 모두 일치했다.
 회귀 11개가 통과했으며 최종 HTML의 필터·상세·초안 다운로드와 모바일 가로 넘침 없음·JavaScript 오류 없음도

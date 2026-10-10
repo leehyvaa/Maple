@@ -107,7 +107,14 @@ script ProjectReadinessLogic extends Logic
 		end
 		local validation = _ContentValidatorLogic:ValidateAll()
 		if not self:Require(validation.ok == true, validation.code or "CONTENT_VALIDATION_FAILED") then
+			log_error("DE-PH10 STARTUP_CONTENT_FAILED code=" .. tostring(validation.code)
+				.. " data=" .. tostring(validation.dataSetName or validation.id or validation.key))
 			return nil
+		end
+		-- This readiness gate is the sole automatic content-validation owner; explicit QA can rerun it.
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-PH10 STARTUP_CONTENT_OK datasets=" .. tostring(validation.dataSetCount)
+				.. " rows=" .. tostring(validation.total) .. " owner=PROJECT_READINESS batch=EXPLICIT_QA_ONLY")
 		end
 		-- Full simulations belong to the explicit QA run, not every server/player bootstrap.
 		-- Catalog and content validation above still fail closed before any player is loaded.

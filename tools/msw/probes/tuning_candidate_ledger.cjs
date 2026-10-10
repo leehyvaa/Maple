@@ -967,7 +967,7 @@ function judge(row) {
 }
 
 function inventory() {
-  const out = execFileSync(process.execPath, [path.join(ROOT, "tools", "msw", "inventory", "hardcode_inventory.cjs"), "--all"],
+  const out = execFileSync(process.execPath, [path.join(ROOT, "tools", "msw", "inventory", "hardcode_inventory.cjs"), "--all", "--tuning-details"],
     { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30 });
   return JSON.parse(out);
 }

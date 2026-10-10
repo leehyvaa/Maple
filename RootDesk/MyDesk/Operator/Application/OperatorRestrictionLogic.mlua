@@ -19,16 +19,30 @@ script OperatorRestrictionLogic extends Logic
 	}
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPolicyDocument(table data)
+		-- Validate every profile before consumers check a rule or prune and rewrite the shared document.
+		if data.schemaVersion~=1 or (data.profiles~=nil and type(data.profiles)~="table") then return false end
+		for profile,policy in pairs(data.profiles or {}) do
+			if type(profile)~="string" or profile=="" or type(policy)~="table" or policy.schemaVersion~=1
+				or type(policy.revision)~="number" or type(policy.rules)~="table" then return false end
+			for scope,rule in pairs(policy.rules) do
+				if type(scope)~="string" or scope=="" or type(rule)~="table"
+					or (rule.untilUtcMs~=nil and type(rule.untilUtcMs)~="number") then return false end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Load(string profileCode)
 		-- A restriction is game policy, not an MSW login ban, lease, session lock or forced logout.
 		local loaded=_SharedStorageLogic:Get(self.StorageName,"policies:v1")
 		if not loaded.ok or loaded.stale then return {ok=false,code="RESTRICTION_UNAVAILABLE"} end
 		if loaded.value=="" then return {ok=true,raw="",all={schemaVersion=1,profiles={}},data={schemaVersion=1,revision=0,rules={}}} end
 		local ok,data=pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not ok or type(data)~="table" or data.schemaVersion~=1 or (data.profiles~=nil and type(data.profiles)~="table") then return {ok=false,code="RESTRICTION_INVALID"} end
+		if not ok or type(data)~="table" or not self:IsPolicyDocument(data) then return {ok=false,code="RESTRICTION_INVALID"} end
 		data.profiles=data.profiles or {}
 		local policy=data.profiles[profileCode] or {schemaVersion=1,revision=0,rules={}}
-		if type(policy)~="table" or type(policy.rules)~="table" then return {ok=false,code="RESTRICTION_INVALID"} end
 		return {ok=true,raw=loaded.value,all=data,data=policy}
 	end
 

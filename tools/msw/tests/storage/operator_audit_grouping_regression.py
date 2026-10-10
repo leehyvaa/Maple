@@ -235,7 +235,7 @@ class OperatorAuditGroupingTests(unittest.TestCase):
 
 
     def install_audit_access_driver(self):
-        self.h.load_class('OperatorOperationLogic', {'ListAudit', 'GetAuditDetail'})
+        self.h.load_class('OperatorOperationLogic', {'ListAudit', 'GetAuditDetail', 'ResolveAuditRead'})
         self.h.lua.execute(r'''
             actorProfile = 'review-actor'
             auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true, OPERATOR_AUDIT_ALL_READ=true}
@@ -438,6 +438,173 @@ class OperatorAuditGroupingTests(unittest.TestCase):
             expectDeniedDetail(_OperatorOperationLogic:GetAuditDetail('reviewer', detailId),
                 'OPERATOR_FORBIDDEN')
             assert(detailReads == 0)
+        ''')
+
+    def test_audit_detail_storage_failure_never_becomes_missing_or_partial_success(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            for _, phaseName in ipairs({'INTENT', 'EXECUTION_PREPARED', 'RESULT'}) do
+                for _, nativeCode in ipairs({1000004, 1000005}) do
+                    seedDetail()
+                    local suffix = phaseName == 'EXECUTION_PREPARED' and '1'
+                        or (phaseName == 'RESULT' and 'RECLAIM' or '')
+                    local failedKey = audit:EventKey(detailId, phaseName, suffix)
+                    local before = _HttpService:JSONEncode(detailRecords)
+                    _DataStorageService.GetUserDataStorage = function(_, profile)
+                        assert(profile == 'review-actor')
+                        return {GetAndWait=function(_, key)
+                            detailReads = detailReads + 1
+                            if key == failedKey then return nativeCode, '' end
+                            local record = detailRecords[key]
+                            return record ~= nil and 0 or 1000002,
+                                record ~= nil and _HttpService:JSONEncode(record) or ''
+                        end}
+                    end
+                    local result = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+                    assert(not result.ok and result.code == 'AUDIT_UNAVAILABLE',
+                        'failed phase read was certified as missing or complete')
+                    assert(result.nativeCode == nativeCode)
+                    assert(result.resourceExhausted == (nativeCode == 1000005))
+                    assert(result.intent == nil and result.prepared == nil and result.result == nil)
+                    assert(_HttpService:JSONEncode(detailRecords) == before,
+                        'read-only inspection must preserve the stored phase copies')
+                end
+            end
+        ''')
+
+    def test_audit_detail_corrupt_future_or_misbound_phase_is_not_certified(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            for _, corruption in ipairs({'JSON', 'VERSION', 'OPERATION', 'PROFILE', 'PHASE', 'KIND'}) do
+                seedDetail()
+                local key = audit:EventKey(detailId, 'RESULT', 'RECLAIM')
+                local record = detailRecords[key]
+                if corruption == 'VERSION' then record.schemaVersion = 2 end
+                if corruption == 'OPERATION' then record.operationId = 'another-operation' end
+                if corruption == 'PROFILE' then record.profileCode = 'another-actor' end
+                if corruption == 'PHASE' then record.phase = 'INTENT' end
+                if corruption == 'KIND' then record.kind = 'OTHER' end
+                local before = _HttpService:JSONEncode(detailRecords)
+                if corruption == 'JSON' then
+                    local getStorage = _DataStorageService.GetUserDataStorage
+                    _DataStorageService.GetUserDataStorage = function(service, profile)
+                        local storage = getStorage(service, profile)
+                        local get = storage.GetAndWait
+                        storage.GetAndWait = function(native, readKey)
+                            if readKey == key then detailReads = detailReads + 1 return 0, '{invalid' end
+                            return get(native, readKey)
+                        end
+                        return storage
+                    end
+                end
+                local result = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+                assert(not result.ok and result.code == 'AUDIT_UNAVAILABLE',
+                    'invalid audit phase was discarded or returned as a confirmed operation')
+                assert(result.intent == nil and result.prepared == nil and result.result == nil)
+                assert(_HttpService:JSONEncode(detailRecords) == before)
+            end
+        ''')
+
+    def test_audit_detail_optional_phases_missing_and_legacy_result_suffixes_still_read(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            for _, suffix in ipairs({'RECLAIM', 'RESTORE', 'QUEUE'}) do
+                seedDetail()
+                local reclaimKey = audit:EventKey(detailId, 'RESULT', 'RECLAIM')
+                local result = detailRecords[reclaimKey]
+                detailRecords[reclaimKey] = nil
+                detailRecords[audit:EventKey(detailId, 'RESULT', suffix)] = result
+                detailRecords[audit:EventKey(detailId, 'EXECUTION_PREPARED', '1')] = nil
+                local loaded = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+                assert(loaded.ok and loaded.intent.phase == 'INTENT' and loaded.prepared == nil)
+                assert(loaded.result.effectState == 'COMMITTED')
+            end
+            seedDetail()
+            detailRecords = {}
+            local missing = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+            assert(not missing.ok and missing.code == 'ASSET_NOT_FOUND')
+            seedDetail()
+            detailRecords[audit:EventKey(detailId, 'RESULT', 'RECLAIM')] = nil
+            local pending = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+            assert(pending.ok and pending.intent.phase == 'INTENT' and pending.result == nil)
+        ''')
+
+    def test_existing_reset_result_remains_visible_and_failed_read_stays_unconfirmed(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            seedDetail()
+            local resetKey = audit:EventKey(detailId, 'RESULT', 'RESET')
+            detailRecords[audit:EventKey(detailId, 'RESULT', 'RECLAIM')] = nil
+            detailRecords[audit:EventKey(detailId, 'EXECUTION_PREPARED', '1')] = nil
+            detailRecords[audit:EventKey(detailId, 'INTENT', '')].action = 'RESET_ACCOUNT'
+            -- Persisted schemaVersion 1 shape emitted by OperatorAccountResetLogic.Finish.
+            detailRecords[resetKey] = {kind='DE_OPERATOR_AUDIT',schemaVersion=1,
+                profileCode='review-actor',operationId=detailId,phase='RESULT',action='RESET_ACCOUNT',
+                effectState='COMMITTED',scopes={'CURRENCY'},resetEpoch=3,
+                backup={id='retained-backup-id',mode='ACKED'},shared={},
+                targetReceiptKey='opsreceipt:v1:'..detailId..':RESET',atUtcMs=2000}
+            local before = _HttpService:JSONEncode(detailRecords)
+            local result = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+            assert(result.ok and result.result ~= nil and result.result.effectState == 'COMMITTED',
+                'existing RESET result disappeared from operation detail')
+            assert(result.result.action == 'RESET_ACCOUNT' and result.result.resetEpoch == 3)
+            assert(result.result.backup.id == 'retained-backup-id')
+            assert(result.result.targetReceiptKey == 'opsreceipt:v1:'..detailId..':RESET')
+            local open = _DataStorageService.GetUserDataStorage
+            _DataStorageService.GetUserDataStorage = function(service, profile)
+                local storage = open(service, profile)
+                local get = storage.GetAndWait
+                storage.GetAndWait = function(native, key)
+                    if key == resetKey then return 1000004, '' end
+                    return get(native, key)
+                end
+                return storage
+            end
+            local failed = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+            assert(not failed.ok and failed.code == 'AUDIT_UNAVAILABLE' and failed.nativeCode == 1000004)
+            assert(failed.intent == nil and failed.result == nil)
+            assert(_HttpService:JSONEncode(detailRecords) == before)
+        ''')
+
+    def test_compensation_group_uses_delivered_stage_regardless_of_page_or_clock_order(self):
+        self.h.lua.execute(r'''
+            for _, reverse in ipairs({false,true}) do
+                local intent=phase('mail-op', 'INTENT', 1000)
+                intent.action='COMPENSATION_MAIL'
+                local queued=phase('mail-op', 'RESULT', 3000)
+                queued.action='COMPENSATION_MAIL'; queued.effectState='QUEUE_CONFIRMED'
+                local delivered=phase('mail-op', 'RESULT', 2000)
+                delivered.action='COMPENSATION_MAIL'; delivered.effectState='DELIVERED'
+                seed(reverse and {{delivered},{queued,intent}} or {{intent,queued},{delivered}})
+                local rows=collect({groupByOperation=true,status='DELIVERED'})
+                assert(#rows==1 and rows[1].effectState=='DELIVERED',
+                    'completed mail regressed to queued because of enumeration or corrected UTC order')
+                assert(rows[1].atUtcMs==1000 and rows[1].targetProfileCode=='review-target')
+            end
+        ''')
+
+    def test_compensation_detail_reads_actual_delivery_result_and_keeps_missing_delivery_queued(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            seedDetail()
+            detailRecords[audit:EventKey(detailId,'RESULT','RECLAIM')]=nil
+            detailRecords[audit:EventKey(detailId,'EXECUTION_PREPARED','1')]=nil
+            detailRecords[audit:EventKey(detailId,'INTENT','')].action='COMPENSATION_MAIL'
+            local queued=phase(detailId,'RESULT',3000)
+            queued.action='COMPENSATION_MAIL'; queued.effectState='QUEUE_CONFIRMED'; queued.deliveryId='retained-delivery'
+            local delivered=phase(detailId,'RESULT',2000)
+            delivered.action='COMPENSATION_MAIL'; delivered.effectState='DELIVERED'; delivered.deliveryId='retained-delivery'
+            detailRecords[audit:EventKey(detailId,'RESULT','QUEUE')]=queued
+            detailRecords[audit:EventKey(detailId,'RESULT','MAIL_DELIVERED')]=delivered
+            local before=_HttpService:JSONEncode(detailRecords)
+            local result=_OperatorOperationLogic:GetAuditDetail('reviewer',detailId)
+            assert(result.ok and result.result.effectState=='DELIVERED',
+                'detail hid the stored MAIL_DELIVERED outcome behind QUEUE')
+            assert(result.result.deliveryId=='retained-delivery' and result.result.atUtcMs==2000)
+            assert(_HttpService:JSONEncode(detailRecords)==before)
+            detailRecords[audit:EventKey(detailId,'RESULT','MAIL_DELIVERED')]=nil
+            local pending=_OperatorOperationLogic:GetAuditDetail('reviewer',detailId)
+            assert(pending.ok and pending.result.effectState=='QUEUE_CONFIRMED')
         ''')
 
 if __name__ == '__main__':

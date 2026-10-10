@@ -15,7 +15,8 @@
 // are fine here because the child keeps its own fixed size.
 
 const path = require("path");
-const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+// This pass only adds hit areas; unrelated appearance policies have other owners.
+const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const TRANSFORM = "MOD.Core.UITransformComponent";
 const MIN_TOUCH = 88;
@@ -35,6 +36,12 @@ const HIT_AREAS = {
     ["ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterRecordButton", 0, -12],
     ["ScreenRoot/Window/Gallery/Instructors/Detail/Assign", 0, 0],
     ["ScreenRoot/Window/Gallery/Instructors/Detail/Unassign", 0, 0],
+    // Compact 56px close X of the release/sale confirm windows and their "really?" FinalConfirm windows
+    // (patch_maintenance_confirm_layouts.cjs). Shifted 2 down so the 88 area ends at the window's top edge.
+    ["ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseCancelButton", 0, -2],
+    ["ScreenRoot/Window/CharacterTab/ReleaseConfirm/FinalConfirm/CloseButton", 0, -2],
+    ["ScreenRoot/Window/EquipmentTab/ConfirmPopup/CancelButton", 0, -2],
+    ["ScreenRoot/Window/EquipmentTab/ConfirmPopup/FinalConfirm/CloseButton", 0, -2],
   ],
   OperationsAdminUI: [
     ["ScreenRoot/SafeArea/Window/PageHost/ActionPage/TemplatePicker", 0, 0],

@@ -35,7 +35,7 @@ script SkillMasteryScalingLogic extends Logic
 		if self.PowerFieldsByKind == nil then
 			self.PowerFieldsByKind = {
 				DAMAGE = { "coefficientBp" },
-				HEAL = { "coefficientBp", "baseHeal", "intScale", "partyLuckScaleBp" },
+				HEAL = { "coefficientBp", "partyLuckScaleBp" },
 				ADD_SHIELD = { "maxHpRateBp" },
 				TEMP_DAMAGE_DONE = { "valueBp" },
 				TEMP_HEALING_DONE = { "valueBp" }
@@ -178,6 +178,12 @@ script SkillMasteryScalingLogic extends Logic
 			scaled[key] = value
 		end
 		local kind = tostring(node.kind or "")
+		if kind == "HEAL" then
+			-- Scale the composite base/INT contribution once through its output multiplier.
+			-- Normalize the existing runtime default before scaling an implicit multiplier.
+			scaled.coefficientBp = node.coefficientBp
+				or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_HEAL_COEFFICIENT_BP")
+		end
 		if kind == "MONSTER_STRIKE" then
 			scaled.parameters = _MasterDataValueLogic:CopyValue(node.parameters)
 			self:ApplyFields(scaled.parameters,{"coefficientBp","dotBp","healBp","shieldBp"},powerBp)

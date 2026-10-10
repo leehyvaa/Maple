@@ -77,12 +77,19 @@ class UtcSettlementCreditRegression(unittest.TestCase):
             "RestorePayload", "ReplaceData", "CreateWorkingCopy", "EnsureLifecycle", "GetLifecycle",
         })
         self.h.load_class("DeterministicRandomLogic", {"LegacyFacilityJobSeedV1"})
+        self.h.load_class("CharacterLifecycleCatalogLogic", {
+            "GetLevelCap", "GetPromotionRule", "CopyValue"})
+        self.h.load_class("FacilityTrainingPolicyLogic", {"ResolveClinicJobRule"})
 
         jobs = {key: job_rule(row) for key, row in JOB_ROWS.items()}
         facilities = {level: facility_rule(row) for level, row in FACILITY_ROWS.items()}
         self.lua.globals().test_resource_rules = self.lua.table_from(RESOURCE_RULES)
         self.lua.globals().test_job_rules = self.lua.table_from(jobs, recursive=True)
         self.lua.globals().test_facility_rules = self.lua.table_from(facilities, recursive=True)
+        self.lua.globals().test_promotion_rules = self.lua.table_from({
+            int(row["promotion"]): {"levelCap": int(row["levelCap"])}
+            for row in read_csv("PromotionProgressionData.csv") if row["enabled"] == "true"
+        }, recursive=True)
         self.lua.execute(r'''
             resource = _PlayerResourceComponent
             support = _PlayerResourceSupportLogic
@@ -100,10 +107,14 @@ class UtcSettlementCreditRegression(unittest.TestCase):
                 GetMaxLevel=function() return 10 end,
                 GetGrowthPolicyCatalog=function() return {{policyId='BALANCED',scoutSelectable=true}} end,
             }
-            _CharacterLifecycleCatalogLogic = {GetProbabilityScale=function() return 10000 end,
+            local authoredLifecycle = _CharacterLifecycleCatalogLogic
+            _CharacterLifecycleCatalogLogic = setmetatable({EnsureLoaded=function() return true end,
+                Promotions=test_promotion_rules,MaxPromotion=4,
+                GetProbabilityScale=function() return 10000 end,
                 GetMaxPromotion=function() return 4 end,
-                GetLifecycleRule=function() return {clinicInstantBaseGold=1000,clinicInstantMaxGold=50000} end}
-            _FacilityTrainingPolicyLogic = {NormalizeCharacter=function(_, character) return character end}
+                GetLifecycleRule=function() return {clinicInstantBaseGold=1000,clinicInstantMaxGold=50000,
+                    clinicInstantStepGold=100,clinicInstantMinGold=600} end}, {__index=authoredLifecycle})
+            _FacilityTrainingPolicyLogic.NormalizeCharacter=function(_, character) return character end
             _ClinicSlotPolicyLogic = {FirstFree=function() return 1 end}
             _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 64 end
 

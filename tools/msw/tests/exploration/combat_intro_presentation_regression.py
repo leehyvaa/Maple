@@ -133,9 +133,11 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_prepared_presenter_releases_jobs_without_rebuilding_board(self):
         h = create_harness()
-        h.load_class('PlacementCombatPresenterLogic', {'Stop', 'ResetReplayState', 'BeginWithCompletion'})
+        h.load_class('PlacementCombatPresenterLogic', {'Stop', 'ResetReplayState', 'BeginWithCompletion', 'BuildPresenterContext'})
+        h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext', 'ClearImpactEffects'})
         h.lua.execute('''
             local p=_PlacementCombatPresenterLogic
+            _PlacementCombatEffectsPresenterLogic.InstalledContexts={default=p:BuildPresenterContext()}
             p.OutcomePanel=nil
             local themeResets,boardBuilds,bindings,cleared=0,0,0,0
             function p:Find() return nil end
@@ -167,7 +169,9 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_preparation_handoff_does_not_reopen_base_or_combat_background(self):
         h = create_harness()
-        h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers'})
+        h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers', 'InstallExplorationPresentationPorts'})
+        h.load_class('ExpeditionPresentationUILogic', {'RegisterManualRecoveryPort'})
+        h.load_class('RewardSummaryUILogic', {'RegisterSettlementClaimPort'})
         h.load_class('ExpeditionCombatSessionOrchestratorLogic', {'Install', 'GetContext', 'BeginCombatReplay'})
         h.lua.execute('''
             local routes={};local baseCalls,screenCalls,combatCalls,starts=0,0,0,0
@@ -175,7 +179,8 @@ class ReplayVersionRegression(unittest.TestCase):
             _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE',ForceBase=function()
                 baseCalls=baseCalls+1
             end}
-            _ExpeditionPresentationUILogic={PrepareReplayOwner=function() end}
+            _ExpeditionPresentationUILogic=setmetatable({_T={},PrepareReplayOwner=function() end},
+                {__index=_ExpeditionPresentationUILogic})
             _UIPresentationEventBusLogic={DecodeObject=function() return {replay={}} end}
             _PartyStatusHudUILogic={EnterManualReplay=function() end}
             _PartyStatusHudSinkLogic={EnterManualReplay=function() end}
@@ -245,7 +250,7 @@ class ReplayVersionRegression(unittest.TestCase):
 
 
 class DialogTutorialOwnershipRegression(unittest.TestCase):
-    def test_intro_signal_hides_only_tutorial_and_preserves_duplicate_guards(self):
+    def test_intro_replay_hides_only_tutorial_and_auto_intro_stays_disabled(self):
         h = create_harness()
         h.load_class('DungeonDialogUILogic', {'QueueFirstLoginIntro', 'ReceiveIntroReplay',
                                              'IsIntroBlockingTutorial'})
@@ -268,6 +273,7 @@ class DialogTutorialOwnershipRegression(unittest.TestCase):
             tutorial.TutorialRoot={Enable=true}
             tutorial.ActiveStepId='kept';tutorial.Completed=false;tutorial.Skipped=false
             events={};routes={}
+            _OnboardingPresentationGateLogic={}
             _UserService={LocalPlayer={SendEvent=function(self,event)
                 table.insert(events,event)
                 tutorial:OnTutorialSignal(event)
@@ -281,15 +287,16 @@ class DialogTutorialOwnershipRegression(unittest.TestCase):
             dialog:QueueFirstLoginIntro(false)
             assert(#events==0 and tutorial.TutorialRoot.Enable)
             dialog:QueueFirstLoginIntro(true)
-            assert(#events==1 and events[1].Topic=='DIALOG' and events[1].Action=='INTRO_QUEUED')
-            assert(not tutorial.TutorialRoot.Enable and dialog:IsIntroBlockingTutorial())
+            assert(#events==0 and tutorial.TutorialRoot.Enable and not dialog:IsIntroBlockingTutorial())
             assert(tutorial.ActiveStepId=='kept' and not tutorial.Completed and not tutorial.Skipped)
             dialog.IntroAttempted=true;tutorial.TutorialRoot.Enable=true
             dialog:QueueFirstLoginIntro(true)
-            assert(#events==1 and tutorial.TutorialRoot.Enable)
+            assert(#events==0 and tutorial.TutorialRoot.Enable)
             dialog:ReceiveIntroReplay()
-            assert(#events==2 and #routes==1 and routes[1]=='OPEN_PRODUCT_HOME')
+            assert(#events==1 and events[1].Topic=='DIALOG' and events[1].Action=='INTRO_QUEUED')
+            assert(#routes==1 and routes[1]=='OPEN_PRODUCT_HOME')
             assert(dialog.IntroReplay and not tutorial.TutorialRoot.Enable)
+            assert(tutorial.ActiveStepId=='kept' and not tutorial.Completed and not tutorial.Skipped)
         ''')
 
 

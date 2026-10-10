@@ -6,6 +6,7 @@ script UIScreenShellPortsLogic extends Logic
 		-- Part of the UI composition root: plugs screen-specific decisions into the shell services.
 		-- Every key is listed in tools/msw/ui_composition_ports.csv; the shells call only these ports.
 		self:InstallSkillMasteryUILogicPorts()
+		self:InstallPartyStatusHudPresenterLogicPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -100,6 +101,12 @@ script UIScreenShellPortsLogic extends Logic
 		-- Layout and loading shells read screen-owned widgets only through these providers.
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:PrepareDetailGeometry() end)
 		_UISafeContentLayoutLogic:RegisterSafeContentPort("dispatchMemberRecycler", function() return _ExpeditionDispatchUILogic.MemberRecycler end)
+		_UISafeContentLayoutLogic:RegisterSafeContentPort("ownsEntityLayout", function(entity)
+			-- Warehouse owns its two content subtrees; common fitting must not refresh or centre their grids.
+			if _WarehousePresentationLogic.Context == nil or not _WarehousePresentationLogic:IsWarehouse() then return false end
+			return entity.Path == "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab"
+				or entity.Path == "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab"
+		end)
 		_IllustratedLoadingLogic:RegisterLoadingPort("dispatchMemberRecycler", function() return _ExpeditionDispatchUILogic.MemberRecycler end)
 		_IllustratedLoadingLogic:RegisterLoadingPort("presentationSnapshotJson", function() return _ExpeditionPresentationUILogic.SnapshotJson end)
 		_PartyStatusHudUILogic:RegisterMobilityTextPort(function() return _ManualExplorationUILogic.HeaderMobilityText end)
@@ -135,6 +142,37 @@ script UIScreenShellPortsLogic extends Logic
 		end
 		log("DE-UI COMPOSITION_COMPLETE routes=" .. tostring(routeCount) .. " portScreens=" .. tostring(count))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallPartyStatusHudPresenterLogicPorts()
+		-- The HUD presenter computes values; only this root touches the HP bar widget component.
+		_PartyStatusHudPresenterLogic:RegisterHpGaugePort({
+			setSizedValue = function(bar, fullWidth, fullHeight, value)
+				---@type UIFilledProgressBar
+				local gauge = bar:GetComponent("script.UIFilledProgressBar")
+				if gauge == nil then return false end
+				gauge.UseWidthResize = true
+				gauge.FullWidth, gauge.FullHeight = fullWidth, fullHeight
+				gauge:SetValue(value)
+				return true
+			end,
+			prepareChange = function(bar, useAnimation, backColor)
+				---@type UIFilledProgressBar
+				local gauge = bar:GetComponent("script.UIFilledProgressBar")
+				if gauge == nil then return end
+				gauge:Init()
+				gauge.UseAnimation = useAnimation
+				if isvalid(gauge.Img_BackValue) then gauge.Img_BackValue.Color = backColor end
+			end,
+			stop = function(bar)
+				---@type UIFilledProgressBar
+				local gauge = bar:GetComponent("script.UIFilledProgressBar")
+				if gauge == nil then return end
+				gauge:StopAnimation()
+				gauge.UseAnimation, gauge.UseWidthResize = false, false
+				if isvalid(gauge.Img_BackValue) then gauge.Img_BackValue.Entity.Enable = false end
+			end })
 	end
 
 	@ExecSpace("ClientOnly")

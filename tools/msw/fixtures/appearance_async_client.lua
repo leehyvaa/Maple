@@ -97,7 +97,8 @@ probe.timer = _TimerService:SetTimerRepeat(function()
         return
     end
     if probe.phase == "RECOVERY" then
-        if not support:CanApply(view:GetAppearanceContext()) then return end
+        if not support.PreviewReady or support.ReadySelectionCode=="" then return end
+        if support:CanApply(view:GetAppearanceContext()) then finish("UNCHANGED_PREVIEW_CAN_APPLY"); return end
         log("APFIX_PREVIEW recovered=true selectionMatches="..tostring(support.ReadySelectionCode==support:AppearanceSelectionCode(view:GetAppearanceContext())))
         layout:SelectCategory(1);probe.phase="HAIR_PAGE"
         return

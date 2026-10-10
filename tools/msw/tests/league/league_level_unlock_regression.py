@@ -38,15 +38,18 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
         self.client()
         self.h.lua.execute('''
             assert(not start.Enable and not plus.Enable)
+            assert(not plus.Entity.Enable, 'locked recharge icon must be hidden')
             assert(start.Entity.TextGUIRendererComponent.Text=='원정대 Lv.2에 리그 해제')
             p:OpenLeagueEntry('default');assert(#routes==0 and context.ScreenRoot.Enable)
             assert(p:CheckTicketRecharge(context)==nil and notices[#notices]=='LEAGUE_LEVEL_LOCKED')
             p:ApplyExpeditionLevel(1);assert(not start.Enable)
             p:ApplyExpeditionLevel(2);assert(start.Enable and plus.Enable)
+            assert(plus.Entity.Enable, 'unlock must restore the recharge hit target')
             assert(not start.Entity.TextGUIRendererComponent.Text:find('해제'))
             p:OpenLeagueEntry('default');assert(routes[1]=='OPEN_LEAGUE_ENTRY')
             p:ApplyExpeditionLevel(9);assert(start.Enable)
             p:ApplyExpeditionLevel(1);assert(not start.Enable and not plus.Enable)
+            assert(not plus.Entity.Enable, 'relocking must hide the recharge icon again')
         ''')
 
     def test_unlock_preserves_ticket_and_pending_settlement_rules(self):

@@ -21,12 +21,18 @@ script UIViewportLayoutLogic extends Logic
 	property number InitialLayoutStable = 0
 	property boolean LayoutFrozen = false
 	property table FixedMetrics = nil
+	-- Startup commit (safe size and HOME scale) that later viewport commits scale HOME against.
+	property table CommittedMetrics = nil
+	-- Bumped on every committed viewport change after startup, for owners that cache geometry.
+	property integer ViewportRevision = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Capture device geometry only during initial loading; a new session starts unfrozen.
 		self.LayoutFrozen = false
 		self.FixedMetrics = nil
+		self.CommittedMetrics = nil
+		self.ViewportRevision = 0
 		self.ViewportKey = ""
 		self.PollElapsed = 0
 		self.LoadingChromeKey = ""
@@ -60,7 +66,7 @@ script UIViewportLayoutLogic extends Logic
 		if size.x <= 0 or size.y <= 0 then return end
 		local center = _UILogic:ScreenToLocalUIPosition(Vector2(width / 2, height / 2), parent)
 		local key = string.format("%d:%d:%.1f:%.1f:%.1f:%.1f:%s", width, height,
-			size.x, size.y, center.x, center.y, tostring(Environment:IsMobilePlatform()))
+			size.x, size.y, center.x, center.y, tostring(_ApplicationService:IsMobilePlatform()))
 		if key ~= self.ViewportKey then
 			if self.LoadingLayoutActive then
 				self:CoverInitialLoadingLayout()
@@ -138,7 +144,7 @@ script UIViewportLayoutLogic extends Logic
 		-- All screen/body/chrome owners share this basis, including the startup freeze.
 		if self.LayoutFrozen then return Vector2(self.FixedMetrics.safeWidth, self.FixedMetrics.safeHeight) end
 		local basis = self.Background.Parent.UITransformComponent
-		if Environment:IsMobilePlatform() then return basis.RectSize end
+		if _ApplicationService:IsMobilePlatform() then return basis.RectSize end
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)
 		return Vector2(math.max(1,upper.x-lower.x), math.max(1,upper.y-lower.y))
@@ -158,8 +164,90 @@ script UIViewportLayoutLogic extends Logic
 		local safe = self:GetSafeSize()
 		local screen = self:GetScreenSize()
 		self.FixedMetrics = {safeWidth = safe.x, safeHeight = safe.y, screenWidth = screen.x, screenHeight = screen.y}
+		local home = isvalid(self.HomeWindow) and self.HomeWindow.UITransformComponent or nil
+		self.CommittedMetrics = {safeWidth = safe.x, safeHeight = safe.y, homeScale = home ~= nil and home.UIScale.x or 1}
 		self.LayoutFrozen = true
 		log("DE-UI SESSION_LAYOUT_FROZEN viewport=" .. self.ViewportKey .. " safe=" .. tostring(safe))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table MeasureViewport()
+		-- Live device geometry in UI units, read without the session freeze; nil while the window is degenerate.
+		if not isvalid(self.Background) then return nil end
+		local width = _UILogic.ScreenWidth
+		local height = _UILogic.ScreenHeight
+		-- A minimized client reports a sliver; never commit layout to it.
+		if width < 320 or height < 180 then return nil end
+		local basis = self.Background.Parent.UITransformComponent
+		local size = basis.RectSize
+		if size.x <= 0 or size.y <= 0 then return nil end
+		local mobile = _ApplicationService:IsMobilePlatform()
+		local center = _UILogic:ScreenToLocalUIPosition(Vector2(width / 2, height / 2), basis)
+		local safeWidth, safeHeight = size.x, size.y
+		if not mobile then
+			local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), basis)
+			local upper = _UILogic:ScreenToLocalUIPosition(Vector2(width, height), basis)
+			safeWidth = math.max(1, upper.x - lower.x)
+			safeHeight = math.max(1, upper.y - lower.y)
+		end
+		return {screenWidth = width, screenHeight = height, safeWidth = safeWidth, safeHeight = safeHeight,
+			key = string.format("%d:%d:%.1f:%.1f:%.1f:%.1f:%s", width, height,
+				size.x, size.y, center.x, center.y, tostring(mobile))}
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsViewportChanged(table metrics)
+		-- Physical size or safe extent moved by more than a unit since the last commit.
+		local fixed = self.FixedMetrics
+		if not self.LayoutFrozen or fixed == nil or metrics == nil then return false end
+		return metrics.screenWidth ~= fixed.screenWidth or metrics.screenHeight ~= fixed.screenHeight
+			or math.abs(metrics.safeWidth - fixed.safeWidth) > 1 or math.abs(metrics.safeHeight - fixed.safeHeight) > 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CommitViewport(table metrics)
+		-- Adopt a settled device geometry after the startup freeze (window/fullscreen switch, fold, split screen).
+		-- HOME keeps its committed internal layout and scales as one block so nothing leaves a narrower screen;
+		-- backgrounds re-cover the physical screen. Screen owners re-read GetSafeSize on their next layout pass.
+		if not self.LayoutFrozen or metrics == nil or self.FixedMetrics == nil or self.CommittedMetrics == nil then return false end
+		local base = self.CommittedMetrics
+		self.FixedMetrics = {safeWidth = metrics.safeWidth, safeHeight = metrics.safeHeight,
+			screenWidth = metrics.screenWidth, screenHeight = metrics.screenHeight}
+		self.ViewportKey = metrics.key
+		local scale = base.homeScale * math.min(1, metrics.safeWidth / math.max(1, base.safeWidth),
+			metrics.safeHeight / math.max(1, base.safeHeight))
+		scale = math.max(0.01, scale)
+		if isvalid(self.HomeWindow) then
+			self.HomeWindow.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+			self:PlaceHomeHeader(scale)
+		end
+		if isvalid(self.LoadingRoot) then self:FitDesign(self.LoadingRoot) end
+		self.LoadingChromeKey = ""
+		self:FitLoadingChrome()
+		for _, cover in ipairs({{self.Background, 64}, {self.LoadingBackdrop, 64}, {self.LoadingArtwork, 0}, {self.StartupBlackout, 64}}) do
+			if isvalid(cover[1]) then self:CoverScreen(cover[1], cover[2]) end
+		end
+		self.ViewportRevision += 1
+		log("DE-UI VIEWPORT_RECOMMIT revision=" .. tostring(self.ViewportRevision) .. " screen=" .. tostring(metrics.screenWidth)
+			.. "x" .. tostring(metrics.screenHeight) .. " safe=" .. tostring(Vector2(metrics.safeWidth, metrics.safeHeight))
+			.. " homeScale=" .. string.format("%.3f", scale))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method number GetStageScale()
+		-- Uniform factor that keeps a 1920x1080 stage inside the session safe area (1 on 16:9 and wider).
+		local safe = self:GetSafeSize()
+		return math.max(0.01, math.min(1, safe.x / 1920, safe.y / 1080))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitStage(Entity target)
+		-- Centre-anchored full-screen stages (reveal, battle board) shrink as one block on narrow screens,
+		-- so their edge controls stay visible; their own animations scale children, never this root.
+		if not isvalid(target) then return end
+		local scale = self:GetStageScale()
+		target.UITransformComponent.UIScale = Vector3(scale, scale, 1)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -167,10 +255,6 @@ script UIViewportLayoutLogic extends Logic
 		-- PC body uses the full viewport; mobile body remains centered within its safe area.
 		-- Only the decorative header follows the physical screen bounds.
 		if self.LayoutFrozen then return end
-		local parent = self.Background.Parent.UITransformComponent
-		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
-		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
-		local centerX = (lower.x + upper.x) / 2
 		local available = self:GetSafeSize()
 		local scale = math.max(0.01, math.min(1, available.x / 1920, available.y / 1080))
 		local transform = self.HomeWindow.UITransformComponent
@@ -181,17 +265,26 @@ script UIViewportLayoutLogic extends Logic
 		transform.RectSize = Vector2(1920, 1080)
 		transform.anchoredPosition = Vector2(0, 0)
 		transform.UIScale = Vector3(scale, scale, 1)
-		if isvalid(self.HomeHeader) then
-			local header = self.HomeHeader.UITransformComponent
-			local bottom = 540 - self.HomeHeaderHeight
-			local top = math.max(540, upper.y / scale) + 32
-			header.AlignmentOption = AlignmentType.Center
-			header.AnchorsMin = Vector2(0.5, 0.5)
-			header.AnchorsMax = Vector2(0.5, 0.5)
-			header.Pivot = Vector2(0.5, 0.5)
-			header.RectSize = Vector2((upper.x - lower.x) / scale + 64, top - bottom)
-			header.anchoredPosition = Vector2(centerX / scale, (top + bottom) / 2)
-		end
+		self:PlaceHomeHeader(scale)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceHomeHeader(number scale)
+		-- The decorative top bar spans the physical screen width above HOME at the given HOME scale.
+		if not isvalid(self.HomeHeader) then return end
+		local parent = self.Background.Parent.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		local centerX = (lower.x + upper.x) / 2
+		local header = self.HomeHeader.UITransformComponent
+		local bottom = 540 - self.HomeHeaderHeight
+		local top = math.max(540, upper.y / scale) + 32
+		header.AlignmentOption = AlignmentType.Center
+		header.AnchorsMin = Vector2(0.5, 0.5)
+		header.AnchorsMax = Vector2(0.5, 0.5)
+		header.Pivot = Vector2(0.5, 0.5)
+		header.RectSize = Vector2((upper.x - lower.x) / scale + 64, top - bottom)
+		header.anchoredPosition = Vector2(centerX / scale, (top + bottom) / 2)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -201,7 +294,7 @@ script UIViewportLayoutLogic extends Logic
 		local parent = self.Background.Parent.UITransformComponent
 		local center = Vector2(0, 0)
 		local scale = 1
-		if Environment:IsMobilePlatform() then
+		if _ApplicationService:IsMobilePlatform() then
 			center = _UILogic:ScreenToLocalUIPosition(
 				Vector2(_UILogic.ScreenWidth / 2, _UILogic.ScreenHeight / 2), parent)
 			-- A physically centered rectangle must fit inside both sides of the safe area.

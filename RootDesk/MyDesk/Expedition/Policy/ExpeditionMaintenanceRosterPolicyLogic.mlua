@@ -88,6 +88,18 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean HasInstructorAssignedTo(table snapshot, string characterId)
+		-- Tests the same valid records as BuildInstructorSelections without allocating or sorting IDs.
+		local instructors = snapshot ~= nil and snapshot.lifecycle ~= nil
+			and snapshot.lifecycle.instructors or nil
+		for instructorId, instructor in pairs(instructors or {}) do
+			if instructorId ~= "schemaVersion" and type(instructor) == "table"
+				and instructor.assignedCharacterId == characterId then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method string InstructorDisplayName(table instructor, integer index)
 		if instructor == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.196")
@@ -355,6 +367,24 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildEquippedOwnerIndex(table snapshot)
+		-- Build only for this render so equip/unequip and in-place snapshot updates never leave stale owners.
+		local owners = {}
+		local inventory = snapshot ~= nil and snapshot.inventory or nil
+		local equipped = inventory ~= nil and inventory.equippedByCharacter or nil
+		if type(equipped) ~= "table" then return owners end
+		for characterId, slots in pairs(equipped) do
+			if characterId ~= "schemaVersion" and type(slots) == "table" then
+				for _, itemId in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "" }) do
+					-- Preserve the existing lookup's first owner when a legacy projection has duplicates.
+					if itemId ~= "" and owners[itemId] == nil then owners[itemId] = characterId end
+				end
+			end
+		end
+		return owners
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildEquipmentGrid(table snapshot, string selectedCharacterId, string selectedItemId, string selectedSlot, table itemIdsBySlot)
 		-- Builds the owned-only equipment grid for one category.
 		local slots = {}
@@ -365,6 +395,8 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		local equipped = inventory.equippedByCharacter ~= nil and inventory.equippedByCharacter[selectedCharacterId] or nil
 		local equippedField = category == "WEAPON" and "weapon" or (category == "ARMOR" and "armor" or "accessory")
 		local selectedEquippedId = equipped ~= nil and (equipped[equippedField] or "") or ""
+		local ownerByItem = self:BuildEquippedOwnerIndex(snapshot)
+		local ownerNames = {}
 		for index, itemId in ipairs(ids or {}) do
 			local item = itemId ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
 			local entry = { visible = item ~= nil, itemId = itemId or "", ownerName = "",
@@ -372,8 +404,14 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			if item ~= nil then
 				entry.optimized = (item.optimizedCharacterId or "") ~= ""
 				entry.equipmentLevel = item.equipmentLevel or item.minLevel or 1
-				entry.ownerName = self:EquippedOwnerName(snapshot, itemId)
-				entry.isEquipped = self:EquippedOwnerCharacterId(snapshot, itemId) ~= ""
+				entry.weaponType = (item.bonuses or {}).weaponReachType or ""
+				if entry.weaponType == "" then entry.weaponType = _CombatSpatialCatalogLogic:ResolveWeaponType(item.templateId or "", "") end
+				local ownerId = ownerByItem[itemId] or ""
+				if ownerId ~= "" then
+					if ownerNames[ownerId] == nil then ownerNames[ownerId] = self:CharacterNameById(snapshot, ownerId) end
+					entry.ownerName = ownerNames[ownerId]
+				end
+				entry.isEquipped = ownerId ~= ""
 				entry.iconRuid = self:EquipmentIconRuid(item)
 				entry.equippedBySelectedCharacter = selectedEquippedId ~= "" and selectedEquippedId == itemId
 			end

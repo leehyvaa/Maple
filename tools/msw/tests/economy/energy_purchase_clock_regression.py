@@ -4,6 +4,7 @@ Native DataStorage and Maker are not exercised here; the save port can succeed o
 """
 
 import csv
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -165,6 +166,99 @@ class EnergyPurchaseClockRegression(unittest.TestCase):
             assert(rejected.hud.energy.current == 100)
             assert(resource.PayloadJson == before and writes == 0)
         """)
+
+
+class EnergyPurchasePopupLifetimeRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('HeadquartersEnergyPurchaseUILogic')
+        self.h.load_class('UIScreenRequestSessionLogic')
+        self.h.lua.execute('_UIScreenRequestSessionLogic.OperationsPolicy={UI_REQUEST_TIMEOUT_SECONDS=10}')
+        self.lua = self.h.lua
+        source = (ROOT / 'RootDesk/MyDesk/Expedition/UI/HeadquartersEnergyPurchaseUILogic.mlua').read_text(encoding='utf-8')
+        body = re.search(r'\thandler OnPurchaseResult\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)
+        self.lua.globals()._HeadquartersEnergyPurchaseUILogic.OnPurchaseResult = self.lua.eval(
+            'function(self,event)\n' + body + '\nend')
+        self.lua.execute('''
+            purchaseView=_HeadquartersEnergyPurchaseUILogic
+            purchaseRequests={};purchaseNotices=0;purchaseSerial=0;hudApplies=0
+            local view=purchaseView
+            local function control()
+                return {Enable=true,Entity={TextGUIRendererComponent={}},TextGUIRendererComponent={}}
+            end
+            for _,key in ipairs({'HudPlusButton','MinusButton','PlusButton','ConfirmButton','CancelButton',
+                'TitleText','DescText','GainText','QuantityText','EnergyText','CostText','StatusText',
+                'LeagueCostText','LeagueGainText','RemainingText','LeagueTicketsText','LeagueCostSummaryText',
+                'EnergyRateRow','QuantityRow','EnergySummary','LeagueRoot'}) do view[key]=control() end
+            view.PopupRoot={Enable=false,UITransformComponent={}}
+            view.EnergyCurrent=50;view.Crystals=5;view.BundleAmount=100
+            view.CrystalCost=1;view.HoldMax=1000;view.PurchaseMaxBundles=10
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
+                FormatText=function(_,key,args)return key end}
+            _UILogic={SetSiblingIndex=function()end}
+            _UtilLogic={NewGuid=function()purchaseSerial=purchaseSerial+1;return tostring(purchaseSerial)end}
+            _UserService={LocalPlayer={GetComponent=function()return {} end}}
+            _GameRequestBridgeSessionLogic={RequestPurchaseEnergy=function(_,bridge,bundles,id)
+                assert(bundles==1 and view.PendingActionId==id)
+                table.insert(purchaseRequests,id)
+            end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload)return payload end,
+                DecodeObject=function(_,payload)return payload end}
+            _NoticePopupLogic={Show=function()purchaseNotices=purchaseNotices+1 end}
+            _DimensionCrystalTooltipPresenterLogic={Remember=function()end}
+            view:Install('default',{ApplyResourceHud=function()hudApplies=hudApplies+1 end})
+            function purchase_reply(id,ok,code,payload)
+                view:OnPurchaseResult({Topic='REQUEST_RESULT',Action='PurchaseEnergy',
+                    PayloadJson={clientActionId=id,ok=ok,code=code,payloadJson=payload or {granted=100}}})
+            end
+        ''')
+
+    def test_close_and_reopen_cannot_replace_an_inflight_paid_action(self):
+        self.lua.execute('''
+            local view=purchaseView
+            view:Open();view:Confirm()
+            local original=purchaseRequests[1]
+            assert(original~='' and not view.ConfirmButton.Enable and view.StatusKey=='SUBMITTING')
+            for _,mode in ipairs({'CANCEL','SESSION_RESET','OPEN_AGAIN'}) do
+                if mode=='CANCEL' then view:Cancel()
+                elseif mode=='SESSION_RESET' then view:ResetSession() end
+                view:Open()
+                assert(view.PendingActionId==original,'opening a visit erased ownership of a paid request')
+                assert(view.StatusKey=='SUBMITTING' and not view.ConfirmButton.Enable)
+                view:Confirm();view:Increase()
+                assert(#purchaseRequests==1 and view.Bundles==1,'reopening sent a second charge under a new ID')
+            end
+            purchase_reply('unrelated',true,'OK')
+            assert(view.PendingActionId==original and view.PopupRoot.Enable)
+            purchase_reply(original,true,'OK')
+            assert(view.PendingActionId=='' and not view.PopupRoot.Enable and purchaseNotices==1)
+            purchase_reply(original,true,'OK')
+            assert(purchaseNotices==1)
+            view:Open();view:Confirm()
+            assert(#purchaseRequests==2 and purchaseRequests[2]~=original)
+            local retry=purchaseRequests[2]
+            view:Cancel();view:Open()
+            purchase_reply(retry,false,'SAVE_FAILED')
+            assert(view.PendingActionId=='' and view.StatusKey=='FAILED:SAVE_FAILED')
+            assert(view.PopupRoot.Enable and view.ConfirmButton.Enable)
+        ''')
+
+    def test_late_energy_result_keeps_the_league_confirmation_and_updates_hud(self):
+        self.lua.execute('''
+            local view=purchaseView
+            view:Open();view:Confirm()
+            local original=purchaseRequests[1]
+            local ticket={balance=1,rechargeCost=2,rechargeAmount=1,rechargeRemaining=3}
+            view:Cancel();view:OpenLeagueTicket(ticket)
+            assert(view.PendingActionId==original and view:IsLeagueMode())
+            purchase_reply(original,true,'OK',{granted=100,hud={energyPurchase={
+                maxBundles=10,holdMax=1000,amount=100,crystalCost=1}}})
+            assert(hudApplies==1 and view.PendingActionId=='')
+            assert(view.PopupRoot.Enable and view:IsLeagueMode() and view.LeagueTicket==ticket)
+            assert(purchaseNotices==0 and #purchaseRequests==1)
+            view:Cancel();view:Open()
+            assert(not view:IsLeagueMode() and view.PendingActionId=='' and view.StatusKey=='')
+        ''')
 
 
 if __name__ == "__main__":

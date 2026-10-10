@@ -50,10 +50,17 @@ script DimensionCrystalSplitLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredPaidShare(table data)
+		-- Legacy accounts may omit the paid field; present storage must remain an exact nonnegative integer.
+		return type(data) == "table" and (data.paidDimensionCrystal == nil
+			or _CoreSchemaLogic:IsFiniteInteger(data.paidDimensionCrystal, 0, 9007199254740991))
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Settle(table data)
 		-- Clamps the paid share to the remaining total after a spend (free-first). Returns true when it changed.
 		-- Accounts that never received paid crystals carry no field and are left untouched.
-		if type(data) ~= "table" or data.paidDimensionCrystal == nil then
+		if not self:ValidateStoredPaidShare(data) or data.paidDimensionCrystal == nil then
 			return false
 		end
 		local settled = self:Paid(data)
@@ -149,14 +156,21 @@ script DimensionCrystalSplitLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreditGraded(table data, string assetId, integer amount)
-		-- Returns crystals to the share they were taken from (operator restore).
+		-- Validates the complete crystal credit before restoring the original paid/free share.
 		if assetId == self.PaidCurrencyKey then
 			return self:GrantPaid(data, amount)
 		end
 		if type(data) ~= "table" or type(data.wallet) ~= "table" then
 			return { ok = false, code = "LOAD_NOT_READY" }
 		end
-		data.wallet[self.WalletKey] = self:Total(data) + math.max(0, amount)
+		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
+			return { ok = false, code = "AMOUNT_INVALID" }
+		end
+		local total = self:Total(data)
+		if not _CoreSchemaLogic:IsFiniteInteger(total, 0, 9007199254740991 - amount) then
+			return { ok = false, code = "RESOURCE_RANGE_INVALID" }
+		end
+		data.wallet[self.WalletKey] = total + amount
 		return { ok = true, code = "OK" }
 	end
 

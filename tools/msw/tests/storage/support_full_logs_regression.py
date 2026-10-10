@@ -11,7 +11,7 @@ class FullLogsTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         for name in ['OperatorProfileCodeLogic', 'MasterDataValueLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic',
-                     'SupportInquiryStorageLogic', 'RequestPayloadCodecLogic']:
+                     'SupportInquiryStorageLogic', 'SupportInquiryArchiveStorageLogic', 'RequestPayloadCodecLogic']:
             self.h.load_class(name)
         self.h.load_class('SupportCaseDiscordStorageLogic', {'Checksum'})
         self.h.load_class('SupportInquiryUILogic', {'GetPolicy', 'SendSubmissionPart'})
@@ -171,6 +171,12 @@ class FullLogsTests(unittest.TestCase):
     def test_actual_client_chunk_sender(self):
         self.lua.execute('''
             local ui=_SupportInquiryUILogic
+            _UserService={LocalPlayer=owner}
+            _UIScreenStateLogic={CurrentScreen='SUPPORT'}
+            ui.ScreenRoot={Enable=true,EnabledInHierarchy=true};ui.InboxMode=false
+            ui.SubmissionId=id;ui._T.submissionOwner=ui:LocalSubmissionOwner()
+            assert(ui:IsSubmissionOwnerCurrent(ui._T.submissionOwner) and ui:VisibleSubmissionForm(),
+                'fixture must model the authenticated owner and active native inquiry form')
             ui.Control=function() return {TextGUIRendererComponent={}} end; ui.Copy=function() return "Sending" end
             header.diagnosticsCompact=capture.compact; ui.SubmissionJson=_HttpService:JSONEncode(header); header.diagnosticsCompact=nil
             ui.Request=function(_,action,raw)

@@ -30,8 +30,10 @@ script ChampionsMatchRosterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildPartyFromPlan(table registration, table plan)
 		-- Frozen championship combatants keep the submitted schema-v1 plan when present.
+		if type(registration) ~= "table" or type(registration.roster) ~= "table" then return nil end
 		local memberCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
-		if plan == nil or plan.memberIds == nil or #plan.memberIds ~= memberCount then return nil end
+		if plan == nil or not _CoreSchemaLogic:IsDenseArray(plan.memberIds, memberCount)
+			or #plan.memberIds ~= memberCount then return nil end
 		local heavy = {}
 		for _, characterId in ipairs(plan.heavyInjuredIds or {}) do heavy[characterId] = true end
 		local combatants = {}

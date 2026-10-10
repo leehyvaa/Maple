@@ -19,6 +19,15 @@ STUBS = r'''
     Color.white = Color(1,1,1,1)
     Color.FromHexCode = function(hex) return Color(0.5,0.5,0.5,1) end
     ButtonClickEvent='click'; UITouchDownEvent='down'; UITouchDragEvent='drag'; UITouchUpEvent='up'; UITouchEndDragEvent='enddrag'
+    UITouchEnterEvent='enter'; UITouchExitEvent='exit'
+    mobile=false
+    _ApplicationService={IsMobilePlatform=function() return mobile end}
+    _InputService={GetCursorPosition=function() return Vector2(0,0) end}
+    shownSkills={}; tipMoves=0
+    _MonsterInfoTooltipPresenterLogic={
+        ShowSkillEntry=function(_,tip,entry) tip.Enable=true; table.insert(shownSkills,entry) end,
+        Hide=function(_,tip) if tip then tip.Enable=false end end,
+        Position=function() tipMoves=tipMoves+1 end}
     entityCount=0
     function newEntity(name, strict)
         entityCount=entityCount+1
@@ -28,6 +37,7 @@ STUBS = r'''
             CanvasGroupComponent={GroupAlpha=1},TextGUIRendererComponent={Text=''},
             UIBasicParticleComponent={plays=0}}
         e.UIBasicParticleComponent.Play=function(self) self.plays=self.plays+1 end
+        e.UIBasicParticleComponent.Stop=function(self) self.stops=(self.stops or 0)+1 end
         e.Children={ToTable=function() local list={} for _,c in ipairs(e.order) do if not c.destroyed then table.insert(list,c) end end return list end}
         function e:AddChild(child) self.children[child.Name]=child; table.insert(self.order,child); child.Parent=self; return child end
         function e:GetChildByName(n)
@@ -48,6 +58,8 @@ STUBS = r'''
     _UtilLogic.ElapsedSeconds=100
     _UILogic={ScreenToLocalUIPosition=function(_,point) return point end, SetSiblingIndex=function() end}
     _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function() return true end}
+    stageFits=0
+    _UIViewportLayoutLogic={FitStage=function() stageFits=stageFits+1 end}
     _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
     idle=true; uncovered=true; rewardOpen=false; reduced=false; introBlocking=false
     _UITransitionStatusLogic={IsIdle=function() return idle end}
@@ -71,7 +83,8 @@ STUBS = r'''
         Fill=function(_,view,model) table.insert(filled,model) end, TintChildren=function() end,
         Tint=function(_,e,c,a) e.SpriteGUIRendererComponent.Color=Color(c.r,c.g,c.b,a) end,
         RenderRating=function(_,r,ability,potential,final) return final and 3 or 0 end, RenderRadar=function() end,
-        ResetSession=function() end}
+        ResetSession=function() end,
+        GeneralSkillEntry=function(_,i) return {skillId='s'..i, name='skill'..i} end}
 '''
 
 UI_SETUP = r'''
@@ -79,7 +92,9 @@ UI_SETUP = r'''
     for _,k in ipairs({'ScreenRoot','Dim','Intro','Envelope','EnvelopeTrail','EnvelopeRays','EnvelopeLeak','EnvelopeTorn',
         'EnvelopeStrip','EnvelopeCurl','EnvelopeSeal','EnvelopeScraps','TearTouch','EnvelopeHand','HeadlineGroup',
         'PromptGroup','Reveal','Burst','Contract','Avatar','Ribbon','Lines','Signature','Stamp','Info','Rating','Radar',
-        'Confirm','HintGroup','Particle','Skip','ScreenFlash'}) do ui[k]=newEntity(k) end
+        'Confirm','HintGroup','Particle','Skip','ScreenFlash','SkillTooltip'}) do ui[k]=newEntity(k) end
+    ui.SkillTooltip.Enable=false
+    for i=1,5 do ui.Info:GetChildByName('General'):GetChildByName('Slot'..i) end
     for i=1,6 do ui.EnvelopeScraps:GetChildByName('Scrap'..i) end
     ui.HeadlineText={Text=''}; ui.PromptText={Text=''}; ui.HintText={Text=''}
     ui:OnBeginPlay()
@@ -295,6 +310,25 @@ class RecruitRevealFlowRegression(unittest.TestCase):
             assert(framed and settled==1 and ui.Active.phase=='SETTLED')
             assert(ui:HandleBack() and ui.Active.phase=='CLOSING')
             ui:JumpToSettled(ui.Active); assert(ui.Active.phase=='CLOSING')
+        ''')
+
+    def test_general_skill_slots_show_their_card_on_hover_and_hide_on_close(self):
+        self.h.lua.execute('''
+            assert(enqueue('g5',2)); step(0.05); assert(runUntil('WAIT'))
+            assert(ui:HandleBack() and ui.Active.phase=='SETTLED')
+            local slot=ui.Info:GetChildByName('General'):GetChildByName('Slot3')
+            slot.handlers.enter()
+            assert(ui.SkillTooltip.Enable and shownSkills[#shownSkills].skillId=='s3' and ui.HoveredSkillSlot==3)
+            -- The card follows the pointer every frame while the slot stays hovered.
+            local moves=tipMoves; step(0.05); assert(tipMoves==moves+1)
+            -- Leaving another slot does not hide the card owned by the hovered one.
+            ui.Info:GetChildByName('General'):GetChildByName('Slot2').handlers.exit()
+            assert(ui.SkillTooltip.Enable)
+            slot.handlers.exit(); assert(not ui.SkillTooltip.Enable and ui.HoveredSkillSlot==0)
+            -- A desktop press does not open it; a mobile tap does.
+            slot.handlers.down(); assert(not ui.SkillTooltip.Enable)
+            mobile=true; slot.handlers.down(); assert(ui.SkillTooltip.Enable)
+            assert(ui:HandleBack() and runUntil(nil) and not ui.SkillTooltip.Enable and ui.HoveredSkillSlot==0)
         ''')
 
     def test_late_avatar_and_failing_callback_never_break_the_queue(self):

@@ -35,7 +35,14 @@ def behavior_view(observation):
         units.append({key: unit[key] for key in (
             "hp", "maxHp", "mp", "maxMp", "haste", "stealth", "weaken", "healReduction", "slow", "pressure")})
     cues = []
+    haste_owners = {cue.get('sourceId') for cue in observation['cues']
+                    if cue.get('type') == 'UNIQUE_EFFECT' and cue.get('eventKind') == 'HASTE'}
     for cue in observation["cues"]:
+        if (cue.get('type') == 'UNIQUE_EFFECT' and cue.get('eventKind') == 'PASSIVE_START'
+                and cue.get('sourceId') in haste_owners):
+            # Historical global visual throttling suppressed this startup marker after HASTE.
+            # Arithmetic comparisons ignore that extra icon; full interpreter comparisons keep it.
+            continue
         cues.append({key: value for key, value in cue.items() if key not in IDENTITY_CUE_KEYS})
     return {"units": units, "cues": cues, "rngDrawIndex": observation["rngDrawIndex"]}
 
@@ -115,6 +122,8 @@ def install_baseline_unique_skills(lua):
 
 def vitality_battle_view(lua, observation):
     """Damage, healing, HP/MP, RNG, targets, ticks, inheritance, and contribution."""
+    observation = {**observation, 'cues': [cue for cue in observation['cues']
+                   if cue.get('type') not in {'STACK_PROC', 'INSPECTION'}]}
     metrics = interpreter_metrics(observation)
     side = json.loads(lua.eval("""function()
         local rows = {}

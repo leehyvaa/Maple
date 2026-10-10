@@ -249,7 +249,7 @@ Maker Play 홈의 **배경 시연**에서 5변형×광맥/이벤트 구성을 �
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국(속이 채워진 투명 이미지, D3vBO 그룹): `Assets/UI/Exploration/footprints.png`, 등록 RUID `e4aa3b7736c741fc851b058cc88248e2`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
-- 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 발자국 크기·반투명 받침만 갱신할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --appearance-only`를 사용합니다. 받침은 기존 9-slice RUID `2860136c06ab075439721c027de365af`를 사용하며 `FootprintLayer/BackdropLayer/Template`(24×32, 남색, 알파 0.78, raycast=false)에서 복제합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
+- 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 런타임 발자국 캔버스는 33×33, 받침은 24×32로 고정하며 짧은 간선은 한 개부터 배치합니다. 간선 길이에 따라 이미지를 축소하지 않습니다. 발자국 크기·반투명 받침만 갱신할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --appearance-only`를 사용합니다. 받침은 기존 9-slice RUID `2860136c06ab075439721c027de365af`를 사용하며 `FootprintLayer/BackdropLayer/Template`(24×32, 남색, 알파 0.78, raycast=false)에서 복제합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
 
 - 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
 
@@ -352,6 +352,10 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 던전 안 이벤트 창은 로비의 하늘색 테마 대신 어두운 남회색 석판과 청동 테두리 스킨을 쓴다. 원본·RUID·9-slice 테두리는 `Assets/UI/DungeonEvent/manifest.json`이 정본이며 그룹 `D3vBO`에 등록했다. 적용은 `tools/msw/builders/patch_dungeon_event_window_ui.cjs`가 하고, 창 안의 이야기·선택지·확률 칩·판정 태그 배치는 `ManualExplorationEventPresentationSupportLogic.ApplyEventLayout`이 뷰마다 다시 맞춘다. 판정 태그의 개인/전체는 `HIGHEST`면 개인, `SUM`·`AVERAGE`면 전체다.
 
+### 노드 도착 팝업·탐험 포기 확인 창 스킨 (2026-10-09)
+
+노드 도착 팝업(`NodeFunctionChoiceRoot`, "채굴할까요?" 등)과 탐험 포기 확인 창(`AbandonConfirmRoot`)도 검은 상자 대신 이벤트 창과 같은 청동 부품을 쓴다. 같은 `Assets/UI/DungeonEvent/manifest.json`의 `panel-window`·`panel-inset`·`illust-frame`·`divider`·`button-primary`·`button-secondary`를 `tools/msw/builders/patch_dungeon_choice_window_ui.cjs`가 적용한다(`build_manual_exploration_ui.cjs` 뒤에 실행, 재실행해도 결과 같음). 새 이미지는 임포트하지 않았다. 도착 팝업 왼쪽 `Window/Stage/Illustration`은 그곳과 어울리는 기존 이벤트 일러스트를 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION` 키로 다시 쓴다: 몬스터·기습 `evt_predator_tracks`, 채광 `evt_collapsed_mine`, 유적 `evt_sealed_chest`, 휴식 `evt_forgotten_camp`. 매핑은 `ManualExplorationMapViewPolicyLogic.BuildNodeFunctionChoice`(`variant`별 소제목 키와 그림 키)이고, 키가 없거나 RUID가 비면 그림 칸(`Stage`)을 숨기고 질문만 보인다. 그림 오른쪽 금색 소제목은 `ui.manual.node_function_choice_kicker_*`(LocaleAdventureData)다.
+
 ### 생명의 샘 일러스트
 
 `EVENT.evt_life_spring.ILLUSTRATION`은 D3vBO 그룹 리소스 저장소의 sprite `8825b7d8eeac4fb6bc27239a5f1884e7`을 사용한다. 원본은 `GameCatalog/assets/events/images/evt_life_spring.png`(1536×1024, 3:2), 생성 문구는 같은 폴더 상위 prompts.json에 보관한다. 기존 행운의 샘·낡은 제단의 어두운 과슈 화풍을 참고했다. 선택·결과 단계는 같은 일러스트를 유지하며 `TEMP_DAMAGE_TAKEN` HUD는 STATUS.VULNERABLE.ICON 그림을 공유하고 status.shared.temp_damage_taken.* 문구로 실제 효과를 설명한다. 이벤트 자체의 저주 문구는 LocaleAdventureData에 유지한다.
@@ -393,7 +397,7 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 `BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5이며 나머지는 0이다. 2026-10-04부터 THEME_FOREST/SNOW/LAVA/RUINS/CANYON 5행은 기존 협곡 음원(7586bf26fa90474fa04bf5d4204c30ce)을 0초부터 공유한다. trackId와 stateKey는 테마별로 유지하며 향후 각 행의 ruid·시작 위치를 개별 교체할 수 있다. `BGMStateLogic`은 0초 곡을 SoundService.PlayBGM으로 재생하고 SetBGMVolume으로 음량을 조절한다. 오프셋 곡은 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)를 사용한다. 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
 
-`AudioCueData.csv`는 공통 UI·탐험·결과·평타·상태와 `SKILL_CAST:<skillId>`·`SKILL_HIT:<skillId>`·`SKILL_PROC:<skillId>`를 소유한다. MonsterSkillData 151개와 고유 스킬 단계 50개의 3개 phase가 등록되어 총 637행이다. 스킬 시각 RUID를 사운드에 넣지 않는다. 2026-09-30 음원 교정: 201개 스킬의 603개 phase cue는 168개 고유 음원을 사용한다. 실제 스킬 효과에 맞는 공식 원본 팩의 Use/Hit를 우선하고, 음원이 없거나 시각 팩의 의미가 다르면 같은 공격·속성의 검증된 음원을 지정한다. 난수·ID 해시 배정과 Loop/End의 타격음 전용은 사용하지 않는다. 회복·정화와 스택 발사도 해당 스킬 HIT/CAST를 우선한다. 사용/적중/발동 기본 음량은 0.32/0.36/0.48, 적중 우선순위는 60이다. `soundCategory`는 시연 세부 분류, `sourceLabel`은 실제 음원 출처 이름이며 재생 정책과 별개다. RUID별 공식 유형·초 단위 길이·원본 pack/path는 `Docs/Assets/AudioCueSources.json`에 기록한다. 음원을 교체하면 공식 API의 audioType/길이를 확인하고 occupancyMs를 길이(초×1000, 올림) 이상으로 조정한다. 동적 몬스터 음원은 MonsterVisualData의 3개 SFX 슬롯을 유지하며 COMBAT_MONSTER_* 점유 창은 3000ms이므로 더 긴 음원으로 교체할 때 정책도 조정한다.
+`AudioCueData.csv`는 공통 UI·탐험·결과·평타·상태와 `SKILL_CAST:<skillId>`·`SKILL_HIT:<skillId>`·`SKILL_PROC:<skillId>`를 소유한다. MonsterSkillData 189개와 고유 스킬 단계 50개의 3개 phase(717행)가 등록되어 총 782행이다. 스킬 시각 RUID를 사운드에 넣지 않는다. 2026-09-30 음원 교정: 201개 스킬의 603개 phase cue는 168개 고유 음원을 사용한다. 실제 스킬 효과에 맞는 공식 원본 팩의 Use/Hit를 우선하고, 음원이 없거나 시각 팩의 의미가 다르면 같은 공격·속성의 검증된 음원을 지정한다. 난수·ID 해시 배정과 Loop/End의 타격음 전용은 사용하지 않는다. 회복·정화와 스택 발사도 해당 스킬 HIT/CAST를 우선한다. 사용/적중/발동 기본 음량은 0.32/0.36/0.48, 적중 우선순위는 60이다. `soundCategory`는 시연 세부 분류, `sourceLabel`은 실제 음원 출처 이름이며 재생 정책과 별개다. RUID별 공식 유형·초 단위 길이·원본 pack/path는 `Docs/Assets/AudioCueSources.json`에 기록한다. 음원을 교체하면 공식 API의 audioType/길이를 확인하고 occupancyMs를 길이(초×1000, 올림) 이상으로 조정한다. 동적 몬스터 음원은 MonsterVisualData의 3개 SFX 슬롯을 유지하며 COMBAT_MONSTER_* 점유 창은 3000ms이므로 더 긴 음원으로 교체할 때 정책도 조정한다.
 
 `BGMTrackData.csv`는 외모 변경 APPEARANCE를 포함해 20개 상태/20행이다. EXPLORATION은 캐릭터 선택·탐험 로딩, NODE_DANGER는 침략/폐쇄 경고/보스 노드, THEME_*는 5테마 활동 장면, COMBAT/BOSS/COMBAT_LOTUS·DAMIEN·LUCID·WILL은 전투다. 배경 음악은 BGMStateLogic만 재생한다. 볼륨 설정의 master/bgm/sfx와 페이드 중 음소거를 유지한다. 프로젝트 음량과 별개로 Maker Edit > Preferences > 사운드의 배경음악·효과음 켜기가 해제되면 실제 출력은 무음이다. IsPlayBGM=true만으로 가청 출력을 판정하지 않는다. RUID 출처·용도·청취 체크는 `Docs/plan/Maple_Audio_RUID_Catalog_20260929.md`를 따른다.
 
@@ -461,6 +465,8 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 
 에너지 충전창 아이콘: patch_energy_purchase_blue_sky.cjs의 RateRow와 Summary는 본부의 기존 차원결정 HUD·에너지 아이콘 RUID를 재사용한다. 새 이미지 등록은 없다. Simple·AspectOnly·RaycastTarget=false로 표시하며 DescText/GainText 숫자 바인딩도 같은 UIBuilder 쓰기에서 주입한다. 리그 선택은 일반 던전의 기존 UI.DISPATCH_ROSTER_CARD.AVAILABLE/SELECTED 파츠와 공용 대원 카드 표시기를 그대로 재사용한다.
 
+시설 업그레이드 효과 아이콘(2026-10-09): `Assets/UI/FacilityUpgrade/manifest.json`의 time·discount·potential·slots·preference 5종(128×128, 하늘색 원형 배지+흰 글리프, Codex image_gen 원본은 `raw/`, 가공은 `process_assets.py`)을 D3vBO에 등록했다. `PresentationAssetData`의 `UI.FACILITY_UPGRADE.TIME`·`DISCOUNT`·`POTENTIAL`·`SLOTS`·`PREFERENCE`가 이 RUID를 가리킨다. 비용 타일은 새 이미지 없이 `UI.FACILITY_UPGRADE.MESO`(블루 소프트 icon-gold), `FACILITY_POINT`(시설 포인트 칩 아이콘), `EXPEDITION_LEVEL`(icon-expedition)과 기존 `UI.REWARD_ITEM.LOW_ORE`·`HIGH_ORE`·`RARE_RESOURCE`를 쓴다. 효과 아이콘은 40×40 Simple·비율 유지, 비용 아이콘은 slot-empty 틀(76×76) 안 56×56 Simple·PreserveSprite None(메이플 아이템 스프라이트 피벗 보존)이다. 그림을 바꿀 때는 같은 키의 RUID만 교체한다.
+
 오로라 날개 판매 보류(2026-10-06): `CASH_WING_AURORA`는 `enabled=false`로 카드·구매 확인 진입에서 제외하지만 `UI.SHOP.WING_AURORA_ANGEL`과 실제 착용 리소스는 보존한다.
 
 공용 조사 보물상자: 공식 Sprite `85c313c19a4e46d2995d0a4bdb95f580`(원본 140×104, 나무·금속·잠금장치)을 5개 테마에서 재사용합니다. `patch_manual_activity_landscapes.cjs`의 `patchSealedChestArtwork`가 SealedChest/Artwork를 작성하며 전체 빌더도 같은 함수를 사용합니다. Simple·AspectOnly·RaycastTarget=false, 252×187.2, 하단 중앙 정렬입니다. 새 리소스 업로드는 없습니다.
@@ -478,3 +484,11 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 ### 던전 시간 시계 (2026-10-07)
 
 `Assets/UI/Exploration/dungeon-clock.png`는 ImageGen으로 생성한 투명 배경의 금빛 시계다. 그룹 D3vBO sprite/object RUID `903bc6ffc7b34ffc9182c3b2c9b4e99a`, 등록 정보는 `dungeon-clock.json`. `tools/msw/builders/lib/dungeon_clock_ui.cjs`가 `ClosureChip/Icon`(34×34)과 `PortStatusBadge/ClockIcon`(28×28)에 적용한다. Simple·AspectOnly·Bilinear·Clamp이며 입력을 받지 않는다. 포트 시계는 기본 숨김이고 실제 틱 카운트다운일 때만 켠다. 숫자와 서버 시간 계산은 유지하고 틱 글자만 생략한다.
+
+2026-10-07 일반 대원 스킬 38개에 CAST/HIT/PROC 114행을 추가했다. 공식 원본 팩의 의미가 게임 효과와 맞는 Use/Hit 18개 음원을 상세 조회로 확인하고, 음원이 없거나 시각 원본이 다른 공격이면 기존 검증된 동일 공격·속성 음원을 명시 선택했다. 기존 668행의 값·키·정책은 보존했다. 추가 후 스킬 고유 음원은 186개다. API 유형·길이는 보관된 공식 응답으로 확인했다. owner3의 보관된 호스트 기록은 후보 출처 메타데이터를 읽기 전용으로 적용한 33개 회귀와 717회 디스패치이며, 합친 실제 체크아웃 메타데이터로 재검증해야 한다. Maker 실제 청취 검증은 수행하지 않았다.
+
+
+재료·소모품의 투명 여백에 따른 표시 크기는 tools/msw/builders/generate_item_icon_fit.py로 ItemIconFitLogic.mlua에 생성한다. GrowthItemCatalogData의 재료/소모품에 연결된 ItemIcons manifest 원본을 알파 2 이상 경계로 측정하고, 중심 기준 최대 88%까지 작은 그림만 확대한다(최대 2.5배). PNG/RUID를 추가·교체했으면 이 생성기를 다시 실행한다. 원본 이미지와 운영 저장 ID/보유량은 변경하지 않는다.
+
+
+차원결정 충전 상품 원화는 Assets/UI/Shop/CrystalPackages/manifest.json과 PNG 6종이 정본이며 그룹 D3vBO 등록본이다. 선택 경로는 SourceAssets/crystal/tier6_chest의 tier_1_a.png/tier_2_b.png/tier_3_a.png/tier_4_a.png/tier_5_a.png/tier_6_b.png이며, 적용 원본은 256×256 투명 PNG다. PresentationAssetData의 UI.SHOP.CRYSTAL_PACKAGE.* 키는 CHARGE 카드·확인창 전용이다. quantity 2/8/35/82/125/250의 그림은 천 위 두 개·그릇·두 개 주머니·네 개 주머니·흑요석 상자·앞쪽에 큰 결정이 쌓인 흑요석 상자로 대응한다. 보라빛 05 색감과 줄인 결정의 노란 테두리를 사용한다. 공용 dimension_crystal 및 기존 ShopProductData의 productId/worldProductId·수량·가격·영수증 키는 이 표시 교체에서 변경하지 않는다.

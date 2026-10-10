@@ -317,6 +317,12 @@ script UITourUILogic extends Logic
 					for n = 1, count do
 						local cell = entity:Clone("TourSample_" .. entity.Name .. "_" .. tostring(n))
 						if not isvalid(cell) then error("TOUR_SAMPLE_CLONE_FAILED " .. node.path) end
+						-- Live list templates are born hidden; only isolated tour samples bypass the reveal.
+						local content=cell:GetChildByName("MotionContent",false)
+						if isvalid(content) then
+							content.Enable=true
+							if content.CanvasGroupComponent~=nil then content.CanvasGroupComponent.GroupAlpha=1 end
+						end
 						cell.Enable = true
 						if rows ~= nil then
 							-- Compound league columns share the live presenter's 54px row spacing.
@@ -326,7 +332,7 @@ script UITourUILogic extends Logic
 							cell.UITransformComponent.Pivot = Vector2(rows.pivot.x, rows.pivot.y)
 							cell.UITransformComponent.anchoredPosition = Vector2(rows.position.x, rows.position.y - (n-1) * rows.spacing)
 							if rows.text ~= nil and cell.TextGUIRendererComponent ~= nil then
-								local rendered = string.gsub(rows.text, "{index}", tostring(n))
+								local rendered, _ = string.gsub(rows.text, "{index}", tostring(n))
 								cell.TextGUIRendererComponent.Text = rendered
 							end
 						else

@@ -1,0 +1,68 @@
+@Logic
+script ItemIconFitLogic extends Logic
+	@ExecSpace("ClientOnly")
+	method table Profiles()
+		-- Generated from existing alpha bounds; IDs and resource data are unchanged.
+		if self._T.profiles == nil then
+			self._T.profiles = {
+			["08414f98467449b29c8fe38e9b09c6df"] = 1.524199, -- mid_mana_stone
+			["097a215b206e470b9c10bfe89cf0e0aa"] = 1.112419, -- scout_ticket
+			["0e7a8d623d1e445185df82f406429c7f"] = 1.271336, -- MAT_FOREST_ESSENCE_UP
+			["0f587259aa0d4fec9f8ffdce5b64601b"] = 1.332754, -- MAT_SNOW_ESSENCE_MID
+			["12a00274e66d4b1ba2b73af4dbf52b1f"] = 1.189138, -- engraving_scroll_chaos
+			["1fb7335007854968aaee928b09cdabe8"] = 1.189138, -- rename_token
+			["2a08bb393bbe403fb6937082238760ac"] = 1.389824, -- mastery_stone
+			["4113edc69274444f958aa3910e6f2ce1"] = 1.159160, -- MAT_SNOW_ESSENCE
+			["538804ef7aa24be5aac4f7f144c3298b"] = 1.642143, -- luminous_bloom_ruins
+			["594398abe2874bd09866c82ffa973b9d"] = 1.511671, -- MAT_FOREST_ESSENCE
+			["6224fe1d4c34458cb3501dc71e1b3674"] = 1.142360, -- luminous_bloom_underwater
+			["6a64452c075b4cc5b0afed23030ba549"] = 1.708235, -- luminous_bloom_lava
+			["6eba0f9210d74330b13566a9e4955b20"] = 1.121463, -- inheritance_booster
+			["77f6bf5cb7824eca90e471183794947c"] = 1.012404, -- promotion_speed_ticket
+			["7b49a2840b5b431ab49b97d45e6d7c86"] = 1.326346, -- luminous_bloom_forest
+			["842f57a2af9f4eccb6f84fcb312b80f1"] = 1.779871, -- low_mana_stone
+			["884c86800a0f4ac5aaa8867da0fdf8f0"] = 1.393333, -- MAT_LAVA_ESSENCE_MID
+			["91e632c8ce3b45baa0cd5fedaeb24d99"] = 1.463554, -- luminous_bloom_snow
+			["9ca67006173f4059af63377982632fc5"] = 1.524199, -- resentment_crystal
+			["9cc9d0b596934bd7bd47be81ed43d192"] = 1.239910, -- high_mana_stone
+			["9d9dd65f57c642df89ac4381ad7872db"] = 1.212659, -- MAT_UNDERWATER_ESSENCE_MID
+			["aaf3f5ab871e40c4ab48afb958f52cd2"] = 1.507541, -- MAT_UNDERWATER_ESSENCE
+			["ac8051eac2554ce5a98a14305e3c6cd4"] = 1.425736, -- MAT_RUINS_ESSENCE
+			["adc6d787c7d94468a6d9b1a526e7f69d"] = 1.379400, -- MAT_RUINS_ESSENCE_MID
+			["ae38bb2e6972482581967a1335bb317d"] = 1.452000, -- MAT_LAVA_ESSENCE
+			["b164a7a380a946f28837f91ec01fb99e"] = 1.359015, -- MAT_UNDERWATER_ESSENCE_UP
+			["b45fe7d3211b45098181611996872848"] = 1.342482, -- dimension_crystal_fragment
+			["d0b60c98e88542cfacedd97a80720040"] = 1.226133, -- MAT_SNOW_ESSENCE_UP
+			["dc0bf13f3cbc4625aa3b7188d5f1087b"] = 1.207352, -- MAT_LAVA_ESSENCE_UP
+			["e15a5229724c4bf19825216177de0d4a"] = 1.536936, -- MAT_FOREST_ESSENCE_MID
+			["f1dfc2bbc3354f599a53c6407b7d069e"] = 1.086142, -- appearance_token
+			["f7a6e6bc50ec4cd4bd7e02f31e70fecb"] = 1.301321, -- MAT_RUINS_ESSENCE_UP
+			["fcf8b13fffdf4565b9f02608ae496879"] = 1.137649, -- engraving_refine_stone
+			}
+		end
+		return self._T.profiles
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ScaleForRuid(string ruid)
+		-- Only small authored material/consumable art grows; other resource types keep their size.
+		return self:Profiles()[ruid or ""] or 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(SpriteGUIRendererComponent renderer)
+		-- Fit the art inside the existing rect, and reset scale when a pooled icon changes items.
+		if not isvalid(renderer) then return end
+		local reference = renderer.ImageRUID
+		local scale = self:ScaleForRuid(reference ~= nil and reference.DataId or "")
+		renderer.LocalScale = Vector2(scale, scale)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Warm the immutable display profiles and provide a Maker boot marker.
+		local count = 0
+		for _, value in pairs(self:Profiles()) do count += 1 end
+		log("[VRF] ITEM_ICON_FIT_READY profiles=" .. tostring(count))
+	end
+end

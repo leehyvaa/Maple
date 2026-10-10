@@ -105,6 +105,43 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             assert(command:GetAuthorizedCandidateRows('operator','').code=='CONSOLE_MAKER_ONLY')
         ''')
 
+    def test_access_snapshot_uses_current_flags_after_roster_wait(self):
+        self.lua.execute('''
+            maker=true; published=false
+            local resolve=_OperatorRosterStorageLogic.Resolve
+            _OperatorRosterStorageLogic.Resolve=function(service,user,profile)
+                local result=resolve(service,user,profile)
+                flags.OPERATOR_ADMIN_ENABLED=false; flags.OPERATOR_CONSOLE_ENABLED=false
+                return result
+            end
+            local access=command:GetAccessSnapshot('operator')
+            assert(access.verified and not access.adminAuthorized and not access.consoleAuthorized,
+                'pre-read feature flags were published after both features were disabled')
+            flags.OPERATOR_ADMIN_ENABLED=true; flags.OPERATOR_CONSOLE_ENABLED=true
+            _OperatorRosterStorageLogic.Resolve=function(service,user,profile)
+                local result=resolve(service,user,profile)
+                flagVerified=false
+                return result
+            end
+            access=command:GetAccessSnapshot('operator')
+            assert(not access.verified and access.adminAuthorized~=true and access.consoleAuthorized~=true)
+        ''')
+
+    def test_single_menu_access_skips_unneeded_authorization_reads(self):
+        self.lua.execute('''
+            rosterReads=0
+            assert(not command:CanOpenConsole('operator') and rosterReads==0,
+                'published console denial must not read the roster for the separate admin menu')
+            maker=true; published=false
+            flags.OPERATOR_ADMIN_ENABLED=false; flags.OPERATOR_CONSOLE_ENABLED=true
+            assert(not command:CanOpenAdmin('operator') and rosterReads==0)
+            assert(command:CanOpenConsole('operator') and rosterReads==1)
+            flags.OPERATOR_ADMIN_ENABLED=true
+            local access=command:GetAccessSnapshot('operator')
+            assert(access.verified and access.adminAuthorized and access.consoleAuthorized and rosterReads==2,
+                'the combined snapshot needs one authority read for both features')
+        ''')
+
     def test_typed_operator_action_works_with_console_off(self):
         self.lua.execute("flags.OPERATOR_CONSOLE_ENABLED=false; assert(notice('operator').ok); assert(#notices==1 and #audits==2)")
 
@@ -327,8 +364,8 @@ class OperatorFeatureAccessTests(unittest.TestCase):
         ''')
 
     def prepare_console(self):
-        sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
-        from operator_player_read_contract_regression import bind_handlers
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+        from operator_ui_fixture import bind_handlers
         self.h.load_class('OperatorCommandConsoleUILogic')
         bind_handlers(self.h, 'OperatorCommandConsoleUILogic')
         self.lua.execute('''
@@ -441,8 +478,8 @@ class OperatorFeatureAccessTests(unittest.TestCase):
         ''')
 
     def test_operator_workspace_authorization_timeout_allows_fresh_entry(self):
-        sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
-        from operator_player_read_contract_regression import bind_handlers
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+        from operator_ui_fixture import bind_handlers
         self.h.load_class('OperationsAdminUILogic', {'Open', 'Close', 'RefreshSnapshot', 'OnUpdate', 'GetPolicy', 'AuthorizationUnavailable'})
         bind_handlers(self.h, 'OperationsAdminUILogic')
         self.lua.execute('''

@@ -4,6 +4,44 @@ script CharacterPersistencePolicyLogic extends Logic
 	property string OrderSentinel = "__ORDER_SENTINEL__"
 
 	@ExecSpace("ServerOnly")
+	method string GetMetaCompatibilityCode(table meta)
+		-- Shares the stored meta version and owned-capacity invariant across load, migration, and normalization.
+		if meta == nil then return "OK" end
+		if type(meta) ~= "table" then return "CHAR_META_STATE_INVALID" end
+		local version = meta.schemaVersion
+		if version ~= nil and version ~= 0 and version ~= 1 then
+			return "CHAR_META_SCHEMA_UNSUPPORTED"
+		end
+		for _, key in ipairs({ "rosterBaseCapacity", "rosterExtraSlots" }) do
+			local value = meta[key]
+			if value ~= nil and (type(value) ~= "number" or value < 0
+				or value >= math.huge or value ~= math.floor(value)) then
+				return "CHAR_META_STATE_INVALID"
+			end
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetPayloadCompatibilityCode(table data)
+		-- Receipts and metadata share one preflight: absent legacy branches may be filled, present unknown records stay untouched.
+		local metaCode = self:GetMetaCompatibilityCode(data.characterMeta)
+		if metaCode ~= "OK" then return metaCode end
+		local ledger = data.appliedOps
+		if ledger ~= nil then
+			if type(ledger) ~= "table" then return "CHAR_RECEIPT_STATE_INVALID" end
+			local version = ledger.schemaVersion
+			if version ~= nil and version ~= 0 and version ~= 1 then
+				return "CHAR_RECEIPT_SCHEMA_UNSUPPORTED"
+			end
+		end
+		for _, key in ipairs({ "appliedOpOrder", "resolvedOfferOrder" }) do
+			if data[key] ~= nil and type(data[key]) ~= "table" then return "CHAR_RECEIPT_STATE_INVALID" end
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes character persistence policy logic and its owned runtime resources.
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH CHARACTER_PERSISTENCE_POLICY_READY receipts=ordered-bounded") end
@@ -37,10 +75,12 @@ script CharacterPersistencePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeOperationLedger(table dataIn)
-		local data = dataIn
 		-- Builds operation ledger from validated input without changing authority.
+		local data = dataIn
+		local compatibilityCode = self:GetPayloadCompatibilityCode(data)
+		if compatibilityCode ~= "OK" then error("DE-CHAR " .. compatibilityCode) end
 		local changed = false
-		if type(data.appliedOps) ~= "table" then
+		if data.appliedOps == nil then
 			data.appliedOps = { schemaVersion = 1 }
 			changed = true
 		end
@@ -48,7 +88,7 @@ script CharacterPersistencePolicyLogic extends Logic
 			data.appliedOps.schemaVersion = 1
 			changed = true
 		end
-		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+		local sourceOrder = data.appliedOpOrder or {}
 		local normalizedOrder = { self.OrderSentinel }
 		local retained = {}
 		for _, operationId in ipairs(sourceOrder) do
@@ -87,7 +127,7 @@ script CharacterPersistencePolicyLogic extends Logic
 				changed = true
 			end
 		end
-		if type(data.appliedOpOrder) ~= "table" or not self:SameOrder(data.appliedOpOrder, normalizedOrder) then
+		if data.appliedOpOrder == nil or not self:SameOrder(data.appliedOpOrder, normalizedOrder) then
 			data.appliedOpOrder = normalizedOrder
 			changed = true
 		end
@@ -131,8 +171,10 @@ script CharacterPersistencePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeResolvedOffers(table dataIn)
-		local data = dataIn
 		-- Builds resolved offers from validated input without changing authority.
+		local data = dataIn
+		local compatibilityCode = self:GetPayloadCompatibilityCode(data)
+		if compatibilityCode ~= "OK" then error("DE-CHAR " .. compatibilityCode) end
 		local changed = false
 		local offersByReceipt = {}
 		local missing = {}
@@ -146,7 +188,7 @@ script CharacterPersistencePolicyLogic extends Logic
 				end
 			end
 		end
-		local sourceOrder = type(data.resolvedOfferOrder) == "table" and data.resolvedOfferOrder or {}
+		local sourceOrder = data.resolvedOfferOrder or {}
 		local normalizedOrder = { self.OrderSentinel }
 		local retained = {}
 		for _, receiptKey in ipairs(sourceOrder) do
@@ -188,7 +230,7 @@ script CharacterPersistencePolicyLogic extends Logic
 				changed = true
 			end
 		end
-		if type(data.resolvedOfferOrder) ~= "table"
+		if data.resolvedOfferOrder == nil
 			or not self:SameOrder(data.resolvedOfferOrder, normalizedOrder) then
 			data.resolvedOfferOrder = normalizedOrder
 			changed = true

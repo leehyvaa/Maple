@@ -1,9 +1,26 @@
 @Logic
 script OperatorPlayerSummaryStorageLogic extends Logic
 
+	method boolean IsSummary(table summary, string profileCode)
+		-- Both incoming and saved projections must obey the same released envelope and ordering types.
+		return type(summary) == "table" and summary.kind == "DE_OPERATOR_ACCOUNT_SUMMARY"
+			and summary.schemaVersion == 1 and summary.profileCode == profileCode
+			and (summary.resetEpoch == nil or type(summary.resetEpoch) == "number")
+			and (summary.observedAtUtcMs == nil or type(summary.observedAtUtcMs) == "number")
+	end
+
+	method boolean CanReplaceSummary(table previous, table candidate)
+		-- Reset epochs precede observation clocks; omitted v1 ordering fields retain their zero defaults.
+		local oldEpoch, newEpoch = previous.resetEpoch or 0, candidate.resetEpoch or 0
+		if oldEpoch ~= newEpoch then return newEpoch > oldEpoch end
+		return (candidate.observedAtUtcMs or 0) >= (previous.observedAtUtcMs or 0)
+	end
+
 	@ExecSpace("ServerOnly")
 	method void WriteIfNewer(table summary)
-		if type(summary) ~= "table" or (summary.profileCode or "") == "" then return end
+		-- Preserve an unreadable original and replace only a validated projection with a current observation.
+		if type(summary) ~= "table" or type(summary.profileCode) ~= "string" or summary.profileCode == ""
+			or not self:IsSummary(summary, summary.profileCode) then return end
 		local key = "summary:" .. summary.profileCode
 		local storage = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName())
 		local readObservation = nil
@@ -13,8 +30,11 @@ script OperatorPlayerSummaryStorageLogic extends Logic
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(readObservation, code, existing or "") end)
 		if code == 0 and type(existing) == "string" and existing ~= "" then
 			local decoded, previous = pcall(function() return _HttpService:JSONDecode(existing) end)
-			if decoded and type(previous) == "table" and previous.resetEpoch == summary.resetEpoch
-				and (previous.observedAtUtcMs or 0) > (summary.observedAtUtcMs or 0) then
+			if not decoded or type(previous) ~= "table" or not self:IsSummary(previous, summary.profileCode) then
+				log_warning("DE-OPS SUMMARY_SCHEMA_INVALID")
+				return
+			end
+			if not self:CanReplaceSummary(previous, summary) then
 				log("DE-OPS SUMMARY_STALE_SKIPPED")
 				return
 			end
@@ -28,7 +48,45 @@ script OperatorPlayerSummaryStorageLogic extends Logic
 			"LIVEOPS_STORAGE", "SetByInfoAndWait", { raw }, 1, "", 1) end)
 		local writeCode = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(writeObservation, writeCode, "") end)
+		if writeCode ~= 0 then
+			log_warning("DE-OPS SUMMARY_WRITE_FAILED code=" .. tostring(writeCode))
+			return
+		end
 		log("DE-OPS SUMMARY_WRITE bytes=" .. tostring(#raw))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadPages()
+		-- Read the released compact-summary tag without any account hydration or schema writes.
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_LIST", "GetPagesAndWait", nil, 0, "", 1) end)
+		local code, pages = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName()):GetPagesAndWait("summary")
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
+		if code == _SharedStorageLogic:MissingCode() then return { ok = true, missing = true } end
+		return { ok = code == 0 and pages ~= nil, code = "SUMMARY_READ_FAILED", nativeCode = code, pages = pages }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NextPage(DataStorageItemPages pages)
+		-- Check LoadNextPage before moving the cursor; native failure remains diagnosable.
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
+		local code = pages:LoadNextPageAndWait()
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 then return { ok = false, code = "SUMMARY_READ_FAILED", nativeCode = code } end
+		pages:MoveToNextPageAndWait()
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadItem(DataStorageItem item)
+		-- Invalid/mismatched v1 summaries are failures, never empty replacement accounts.
+		local key = item.KeyInfo.Key
+		if type(key) ~= "string" or string.sub(key, 1, 8) ~= "summary:" then return { ok = false, code = "SUMMARY_INVALID" } end
+		local profile = string.sub(key, 9)
+		local ok, data = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+		if not ok or not self:IsSummary(data, profile) then return { ok = false, code = "SUMMARY_INVALID" } end
+		return { ok = true, summary = data }
 	end
 
 end

@@ -16,7 +16,7 @@ script OperatorAccountReadAdapterLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ReadResetDomainKeys(string profileCode, table keys)
 		-- Reset impact includes squads and progress domains without widening ordinary account inspection.
-		local allowed = _OperatorAccountResetScopeLogic:DomainKeys(_OperatorAccountResetScopeLogic.ScopeOrder)
+		local allowed = _OperatorAccountFieldCatalogLogic:ResetReadDomains()
 		return self:ReadAllowedDomainKeys(profileCode, keys, allowed)
 	end
 
@@ -28,21 +28,23 @@ script OperatorAccountReadAdapterLogic extends Logic
 		for _, key in ipairs(allowedKeys) do allowed[key] = true end
 		for _, key in ipairs(keys) do if not allowed[key] then return { ok = false, code = "ARGUMENT_INVALID" } end end
 		local read = _SharedStorageLogic:ReadAccountInspectionKeys(profileCode, keys)
-		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
+		if not read.ok then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = read.nativeCode or (type(read.code) == "number" and read.code or nil), failureCode = read.code } end
 		local domains = {}
+		local complete = true
 		for _, key in ipairs(keys) do
 			local raw = read.values[key]
 			local success, result = pcall(function() return _OperatorInspectionPolicyLogic:InspectDomain(key, raw) end)
 			if not success then result = { status = "DECODE_FAILED" } end
 			result.byteCount = type(raw) == "string" and #raw or 0
 			domains[key] = result
+			if result.status ~= "READABLE" and result.status ~= "MISSING" then complete = false end
 		end
 		local core = domains.PlayerCore
 		if core == nil or core.status ~= "READABLE" or type(core.data) ~= "table" or core.data.ownerProfileCode ~= profileCode then
-			return { ok = false, code = "TARGET_NOT_VERIFIED", domains = domains }
+			return { ok = false, code = core ~= nil and core.status ~= "MISSING" and "ACCOUNT_READ_FAILED" or "TARGET_NOT_VERIFIED", domains = domains }
 		end
 		return { ok = true, code = "OK", profileCode = profileCode, domains = domains,
-			observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
+			observedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), complete = complete }
 	end
 
 	@ExecSpace("ServerOnly")

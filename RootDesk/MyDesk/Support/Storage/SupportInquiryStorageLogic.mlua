@@ -92,6 +92,7 @@ script SupportInquiryStorageLogic extends Logic
 		local ok,ticket=pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not ok or type(ticket)~="table" or ticket.ticketId~=key or ticket.schemaVersion~=1 then return {ok=false,code="INVALID_STORAGE"} end
 		ticket.discord=header.discord
+		ticket.archive=header.archive
 		return {ok=true,code="OK",ticket=ticket}
 	end
 
@@ -108,6 +109,7 @@ script SupportInquiryStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Write(table ticket)
 		-- Commit the inbox header and all evidence pieces in one native transaction.
+		local ignoredReturnValue = nil
 		local quota=self:CheckQuota(ticket.profileCode,ticket.createdAtUtcMs)
 		if not quota.ok then return quota end
 		local raw=_HttpService:JSONEncode(ticket)
@@ -142,7 +144,7 @@ script SupportInquiryStorageLogic extends Logic
 		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_WRITE",methodName,tagged,0,"",1) end)
 		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local code=0
-		code=storage:TransactSetByInfoAndWait(tagged)
+		code, ignoredReturnValue=storage:TransactSetByInfoAndWait(tagged)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
 		if code==0 then
 			log("DE-SUPPORT STORED bytes="..tostring(#raw).." parts="..tostring(manifest~=nil and manifest.total or 0))
@@ -201,6 +203,7 @@ script SupportInquiryStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Delete(string key)
+		local ignoredReturnValue = nil
 		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
 		local observation = nil
 		local header=self:ReadHeader(key)
@@ -214,7 +217,7 @@ script SupportInquiryStorageLogic extends Logic
 			for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
 			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
 				"SUPPORT_DELETE","TransactDeleteAndWait",nil,#keys,"",1) end)
-			code=storage:TransactDeleteAndWait(keys)
+			code, ignoredReturnValue=storage:TransactDeleteAndWait(keys)
 		else
 			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
 				"SUPPORT_DELETE","DeleteAndWait",nil,1,"",1) end)

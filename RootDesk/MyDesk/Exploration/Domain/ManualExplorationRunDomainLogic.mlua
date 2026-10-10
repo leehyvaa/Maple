@@ -518,6 +518,9 @@ script ManualExplorationRunDomainLogic extends Logic
 		_ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
 		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
 		local clockResult = _ManualExplorationEnvironmentDomainLogic:UpdateDungeonGlobalClocks(run)
+		if clockResult ~= nil and clockResult.ok == false then
+			return { ok = false, code = clockResult.code or "ENVIRONMENT_UPDATE_FAILED", timeout = false }
+		end
 		if run.state == "TIMEOUT" or (clockResult ~= nil and clockResult.timeout == true) then
 			return { ok = true, timeout = true }
 		end

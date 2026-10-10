@@ -73,6 +73,8 @@ for (const p of [`${C}/Icon`, ...Array.from({length:5}, (_, i) => `${B}/Slot${i+
   if (!b.hasComponent(p, "MOD.Core.UITouchReceiveComponent")) b.addComponent(p, "MOD.Core.UITouchReceiveComponent");
   if (p.endsWith("/SkillIcon") && !b.hasComponent(p, "MOD.Core.ButtonComponent"))
     b.addComponent(p, "MOD.Core.ButtonComponent", {Enable:true,Transition:0});
+  if (p.endsWith("/SkillIcon")) b.sprite(p + "/TouchArea", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0],
+    rect_size: [88, 88], alpha: 0, color: "#FFFFFF", raycast: true });
 }
 place(`${B}/GeneralButton`, [-170, -136], [300, 80]);
 place(`${B}/InheritedButton`, [170, -136], [300, 80]);

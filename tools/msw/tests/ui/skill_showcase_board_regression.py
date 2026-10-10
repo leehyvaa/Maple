@@ -20,7 +20,7 @@ class ShowcaseBoard(unittest.TestCase):
             ui.Actor={entity=entity()}; ui.Target={entity=entity()}
             _UILogic={SetSiblingIndex=function() end,ScreenToLocalUIPosition=function(self,p) return p end}
             _PlacementCombatEffectsPresenterLogic={ReleasePassiveEffects=function() end,ResetSkillEffect=function() calls.reset=calls.reset+1 end,
-                ReleaseMotion=function() end,UpdateSkillProjectile=function() end,UpdatePassiveEffects=function() end}
+                ReleaseMotion=function() end,UpdateSkillProjectile=function() end,UpdatePassiveEffects=function() end,UpdateSkillEffectLifetime=function() end}
             _AvatarMotionPresenterLogic={PlayBodyActionState=function() end}
             _SkillShowcaseFeedbackLogic={Clear=function() end,Prepare=function() end,Update=function() end,Ready=function() return true end}
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}

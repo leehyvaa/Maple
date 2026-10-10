@@ -1,5 +1,116 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 챔피언십·원정대리그 플레이오프·이적시장 — 세션 최종 Maker 검증 (2026-10-09)
+
+2026-10-08 코드 검토 수정분을 map01(`bdadf19a-cc27-4a45-99c6-7a439c858a1b`)에서 Refresh 후 Play로 검증했다. `STARTUP_CONTENT_OK datasets=203`과 실제 `Navigate`의 전환 완료·화면 소유권을 확인했다. 최종 빌드 Error 0 / Warning 0이며, 02:40:08~02:42:43 재검사 구간의 normal Error 0이다. Warning 2건은 이적시장 응답 유실을 주입해 발생시킨 `REQUEST_TIMEOUT recovery=read-only`다. 시작 단계의 기존 `STARTUP_SMOKE_WARN`은 별도 성능 지표이며 FPS 검증으로 해석하지 않는다.
+
+- 챔피언십: 실제 `GetSeason` RPC와 경계 시점 재조회 완료를 확인했다. 현재 네이티브 버튼에 분리된 표시 DTO를 적용해 대기 중 재참가·제출 완료 후 재제출·응답 대기 중 중복 요청을 차단했다. 저장된 등록 명단의 예비 대원 VC4와 부상 대원 VC1의 교체가 확인됐고, 관찰 타이머·원래 표시 상태를 복구했다. `SESSION_CHAMPIONS_UI_PASS`, `SESSION_CHAMPIONS_BOUNDARY_PASS`, `SESSION_CHAMPIONS_READBACK_PASS`가 근거다.
+- 이적시장: 실제 조회 RPC가 매물 5개를 반환했다. 비정상 숫자·상한 초과 입력, 재선택으로 처리 중 입찰을 다시 여는 경로를 차단했다. 가짜 대기 요청의 응답 유실 후 실제 조회로 복구하고 매물 ID·입력값·상세 스크롤을 유지했다. 자기 매물·상한 도달 차단과 번역된 정책 문구도 확인했다. `SESSION_MARKET_CONTROLS_PASS`, `SESSION_MARKET_RECOVERY_PASS`가 근거다.
+- 서버 분리 사본: 실제 시장 도메인으로 자기 매물 거절·동일 입찰자 차액·상위 입찰 환불·마감 거절·낙찰 권리를 확인하고 원본 Maker 시장 상태 불변을 검사했다. 플레이오프 구형 정산의 저장 승점 6은 보존하면서 공개 승점은 0으로 투영했고, 구형 문자열 커서·잘못된 커서·완료 전이를 확인했다. 챔피언십 공개 DTO의 서버 시각과 동결 명단 9명도 확인했다. `SESSION_SERVER_PASS ... storageWrites=0`의 범위다.
+- 플레이오프 화면: `OPEN_LEAGUE_MATCH_SETTLEMENT`로 진입해 두 행과 요약의 정규 승점을 숨기고 정규리그 분기에서는 다시 표시함을 확인했다. `OPEN_LEAGUE_STANDINGS_TRANSITION` 이후 점수 100·50, 진행 1/2, 순위 이동 애니메이션 DONE, 다음 버튼 활성화를 확인했다. 표시용 정산 사본이며 실제 정산 ACK나 승급 보상을 실행하지 않았다.
+
+초기 검증 스크립트의 네이티브 스크롤 설정 직후 비교와 `FinalizeListing` 인자 오류를 보정했다. 합성 챔피언십 DTO를 검사하는 동안 자동 조회가 이를 덮어쓰는 간섭은 관찰 타이머를 잠시 멈추고 원복해 분리했다. 초기 실패는 원본 로그에 남겼고, 보정된 검사들을 다시 실행한 위 최종 구간과 구분한다. 게임 런타임 코드는 추가 수정하지 않았다. 임시 표시·요청 상태를 정리하고 `SESSION_FINAL_COMPLETE home=true`와 홈 전환 완료 후 Stop했다.
+
+원본 로그·실행 스크립트: 시스템 임시 폴더 `C:/Users/k05n1/AppData/Local/Temp/de-session-final-lVUvAG/`의 `final-normal.json`, `final-build.json`, `boot-normal.json`, `pre-clean-normal.json`, `initial-normal.json` 및 Lua 파일. 운영 DB 초기화·계정 재화/대원 변경·실제 경기 제출 명령은 실행하지 않았다. 출시 환경 다중 계정 경합, 실제 저장 후 재접속, 모바일 체감 성능은 이번 Maker 검증에 포함하지 않는다.
+
+## 빌드 경고 102건 정리 — 직접 검증 완료 (2026-10-09)
+
+44개 런타임 파일의 LWA-1111 74건, LWA-1122 17건, LWA-1110 10건, LWA-1106 1건을 수정했다. 문자열 치환·검색·`next`·저장 트랜잭션의 추가 반환값을 명시적으로 받고, 다중 캡처와 옵션 풀의 두 반환값은 순서대로 보관한 뒤 꺼낸다. `void` 콜백의 불필요한 `return`을 제거하고, 플랫폼 판별을 `ApplicationService`로 교체하며 서버의 공용 에셋 조회는 `IsClient()`로 보호했다. 창고 탭 글꼴은 `FontStyleType.Bold`를 사용한다. 저장 스키마·키·ID·오류 코드 판정·트랜잭션 호출 인자는 변경하지 않았다.
+
+Maker Refresh 후 새 빌드 로그(01:14:13)와 Play 중 재확인에서 **Error 0 / Warning 0**이었다. 같은 Play에서 `WARN102_SERVER_PASS checks=55 options=37 dbWrites=0`, `WARN102_CLIENT_CATALOG_PASS skillSounds=717 variants=238 platform=PC`, `WARN102_WAREHOUSE_PASS boldTabs=6 transitions=2`, `WARN102_MANAGEMENT_PASS visibleCards=12 members=12`를 확인했다. 화면은 `Navigate`로 진입하고 전환 완료·소유권을 확인한 뒤 검사했다. 홈 복귀 완료 후 Stop, map01/EDIT 및 normal Error 0을 확인했다. 모바일 분기는 호스트 대역 검사이며 실제 모바일 기기 검증은 아니다.
+
+호스트 선택 검사 최초 실행은 231건과 subtest 36건이 통과했고 4건이 실패했다. 수정 전 44개 소스를 메모리에서 읽도록 바꿔 같은 4건의 동일 실패를 재현했다. 기존 테스트의 아카이브 ID 길이 기대값을 정확한 전체 ID 비교로 고치고, 운영 목록의 요약 저장소 대역과 은퇴 결과 처리 의존성·완료 스냅샷을 현재 계약에 맞췄다. 실패 4건을 포함한 관련 33건과 subtest 8건이 재검사에서 통과했다. 신규 `build_warning_behavior_regression.py`는 문자열 escape·구형 리그 편성·플랫폼 분기·17개 void 콜백 전달을 검증한다. 운영 DB 초기화나 검증용 쓰기는 하지 않았다.
+
+기존 Maker 전용 `STARTUP_SMOKE_WARN`은 별도 성능 항목으로 남는다. 이번 실행은 `samples=2 replayChecks=0 ok=true worstRunMs=6150.0`이며 빌드 경고에 포함되지 않는다. 원본 Maker 로그·수정 전 소스·차이는 시스템 임시 폴더 `C:/Users/k05n1/AppData/Local/Temp/de-build-warnings-oAAGFW/`에 보관했다.
+
+## 창고·정비 카드 숨김과 순차 공개 — 담당 세션 직접 검증 완료 (2026-10-09)
+
+사용자의 추가 요청에 따라 카드 표시 담당 세션이 Maker에서 직접 재검증했다. 범위는 창고 분류 전환의 즉시 숨김·아이콘 교체·순차 공개와 정비 대원 카드의 이름·초상화 준비·순차 공개다. 다른 세션의 정렬 계산 최적화나 은퇴·교관 업무 흐름의 완료 판정으로 확대하지 않는다. 게임 런타임 소스는 추가 수정하지 않았다.
+
+`Navigate(OPEN_MANAGEMENT/OPEN_WAREHOUSE/OPEN_PRODUCT_HOME)`의 전환 완료와 `MODAL/MANAGEMENT` 또는 `MODAL/PRODUCT_HOME` 소유권을 먼저 확인하고, 이후 실제 ButtonClickEvent 핸들러를 실행했다. MotionContent의 실제 EntityEnabledInHierarchyChangedEvent에서 현재 바인딩 순번과 아이콘·수량·레벨 또는 대원 이름·초상화 Costume 적용 상태를 검사했다. 화면 캡처나 렌더 완료 문구만으로 가시성을 판정하지 않았다.
+
+최종 실행은 창고 6분류, 무기↔방어구 24회 연속 전환, 대원↔교관 탭 12왕복, 대원 필터 3종·정렬 버튼 4회, 대원 선택 시 재등장 방지, HOME 경유 정비/창고 재진입을 포함했다. 무기 13개·방어구 13개·장신구 3개·소모품 4개·재료 4개·스킬석 0개, 대원 12명의 실제 클라이언트 목록을 사용했다. 스킬석은 빈 목록 경로이며 보유 데이터 추가는 하지 않았다. 별도 2회 분류 클릭에서 선택 정리 콜백 진입 전에 양쪽 카드 풀의 내용물이 모두 꺼졌다는 `CLICK_BOUNDARY hidden=true`도 확인했다.
+
+00:30:09 `CARD_FINAL_1009_R3 FINAL cases=68 events=217 boundaries=2 failures=0`을 확인했다. 68단계에는 공개가 끝나기 전에 취소하는 연속 전환 단계도 포함한다. 완료된 비어 있지 않은 목록은 1번부터 순서대로 공개됐고, 217번의 실제 활성화에서 현재 카드 내용이 일치했다. 00:31:09 관찰용 이벤트·타이머·GridView/컨텍스트 콜백을 해제·원복한 `CLEANUP cases=68 events=217 failures=0`을 확인했다. HOME 복귀 후 Stop을 실행하고 map01/EDIT를 확인했다.
+
+최초 셀 생성에서는 네이티브가 OnRefresh의 순번 배정 전에 12개 자식을 활성화했다. 이때 모든 `UNBOUND_EVENT`는 `covered=true`(목록 루트 GroupAlpha=0)였고, 실제 카드 공개는 이후 현재 바인딩의 1~12번 순서였다. 이를 단순히 잘못된 노출로 세던 초기 관찰기를 보완하고 새 Play에서 다시 검사했다. 초기 창고 관찰기의 버튼 소유 위치 가정과 새 셀 이벤트 연결 누락도 함께 수정했다. 초기 probe 오류는 게임 런타임 오류와 구분하여 별도 원본 로그에 보관했다.
+
+최종 실행 전체 normal Error 0, build Error 0·기존 Warning 102. normal에는 `STARTUP_SMOKE_WARN samples=2 replayChecks=0 ok=true worstRunMs=5489.0` 1건이 남는다. FPS·픽셀 영상·모바일 체감 성능을 측정한 결과는 아니다. 원본은 시스템 임시 폴더 `de-card-reveal-final-cwDrZ6`의 `final-normal.json`, `final-build.json`, `summary.json`에 보관했다. 초기 탐색 로그는 `initial-probe-and-r2-normal.json`, 실행 스크립트는 같은 임시 폴더에 있다.
+
+새 셀을 순번 배정 전에 활성화시키는 호스트 회귀 `maintenance_gallery_reveal_regression.py::test_native_new_cells_enabled_before_binding_remain_covered`를 추가해 목록 가림 유지→Stage 비활성화→1번부터 공개를 확인했다(1건 통과). UI 구현 문서에도 이 네이티브 초기화 경계를 반영했다. 유저 데이터·DB 스키마 변경이나 재화·대원·장비 변경 명령은 없다.
+
+## 은퇴·교관 연결 — Maker 분리 사본 검증 완료 (2026-10-09)
+
+은퇴 시작→같은 작업 수령→생성된 교관을 선택한 정비 복귀, 배정·해제의 응답 전 중복 방지/실패 시 선택 창 유지, 성향 후보 표시를 이 세션에서 직접 검증했다. 구형 미배정 교관 읽기 수정은 `16b62fb5`, 프론트 수정은 이후 통합 커밋에 포함되어 있으며 다른 세션의 조회 최적화와 MotionContent 저장 순서를 보존했다. 은퇴 기능 점검 차단은 유지한다.
+
+최종 Maker 실행은 01:50:22 `STARTUP_CONTENT_OK` 이후 등록 Navigate 경로의 전환 완료·데이터 준비를 확인하고 진행했다. 01:52:18 `RETIREMENT_INSTRUCTOR_SERVER`로 구형 누락 필드의 배정·성향 확정·중복·해제를, 01:52:21 `RETIREMENT_DETACHED_START_CLAIM`으로 실제 도메인의 은퇴 시작·수령·교관 생성·중복 재지급 방지를 확인했다. 로스터에서 복사한 분리 사본이며 원본 PayloadJson 불변을 검사했다.
+
+01:53:47 `RETIREMENT_INSTRUCTOR_CLIENT`는 교관 카드 1장·초상화·성향 후보 전환과 실제 배정 버튼의 대기/재확인을 확인했다. 캐릭터 필터 3종과 교관 전체1/미배정1/배정중0에서 빈 목록 배경의 alpha=0을 확인했다. 01:56:25 `RETIREMENT_RESUME_FAILURE_PASS`는 보존된 작업/스킬, 같은 요청의 재확인, 합성 SAVE_FAILED 응답 뒤 화면 유지 및 취소→정비 복귀를 확인했다. 02:00:00 교관 생성 완료 응답의 이벤트 전달 뒤 `OPEN_MANAGEMENT` 전환과 INSTRUCTOR 데이터 준비를 확인했고, 02:01:28 `RETIREMENT_RETURN_FOCUS_PASS`는 새 스냅샷의 교관 자동 선택을 확인했다. 02:03:53 `RETIREMENT_PICKER_PASS`는 MEMBER_DETAIL의 실제 교관 버튼으로 연 선택 창에서 배정·해제 대기 상태 및 확인된 성공 응답 후에만 닫히는 처리를 확인했다. 화면 검사에는 분리된 표시 DTO와 합성 응답을 사용했고 mutation RPC를 보내지 않았다.
+
+회귀 본문 72건(사용자 흐름17·요청 소유권12·은퇴 저장/재시도15·창고28)을 직접 실행해 통과했다. 정식 실행기의 전역 선행 검사는 다른 작업의 미분류 `build_warning_behavior_regression.py` 때문에 차단되어 실행기 전체 통과로 보고하지 않는다. 초기 native fixture의 1초 타임아웃과 성향 선택값 복원 누락을 보완한 뒤 위 최종 실행을 새로 수행했다. 최종 build Error0/Warning0, normal Error0이며 기존 시작 smoke 시간 경고1(`worstRunMs=5509`)은 FPS 측정이 아니다. 임시 선택·스냅샷·요청을 복원하고 HOME 복귀 후 Stop/EDIT를 확인했다.
+
+재사용 검사는 `tools/msw/fixtures/retirement_instructor_native_server.lua`, `retirement_instructor_native_client.lua`, 단계별 `retirement_navigation_native_client.lua`에 있다. 원본 로그는 시스템 임시 폴더 `de-retirement-final-xRI2lv`의 `final-normal.json`/`final-build.json`에 보관했다. 실제 계정의 은퇴·배정 저장·재접속 및 출시 차단 해제는 수행하지 않았다. 저장 호환성·실패 복원은 구형 형식의 사본과 호스트 저장 포트로 검증한 범위다.
+
+## 교관 조회 최적화·정비 카드 저장 순서 — 최종 검증 (2026-10-08)
+
+`MaintenanceInstructorLayoutLogic.BuildEntries`의 등급 순위를 호출 안에서 재사용하고, 배정 대상 칸마다 `HasInstructorAssignedTo`로 정렬 없는 현재 배정 존재 검사를 수행한다. 임시 원본/후보 비교에서 250명 입력의 등급 조회 4218→250회, 6칸 Render의 전체 선택 목록 생성 7→1회·정렬 8→2회를 확인했다. 본 소스 적용 후 교관 회귀 5건(48조합·버튼 상태·칸 사이 배정 변경 포함), 장비 3건·정비 15건, 카드 작성 순서/기하 6건이 통과했다. 서버 요청·DataStorage·저장 형식·연출값은 바꾸지 않았다. 이 횟수는 FPS나 시간 개선율이 아니다.
+
+첫 Maker 사이클의 build Error 0·기존 Warning 102와 16:39:01 `INSTRUCTOR_LOOKUP_WORK_READY`, 정상 STARTUP 완료를 확인했다. 16:39:28/59 네이티브 원본/ItemEntity는 모두 `5f950d61-b6a4-4c52-a7a1-ca36770956d7`였지만 그 아래 `MotionContent`가 두 개였다. `d21db2cf-512f-413a-aedc-b226521c1e6b`는 sprite/button=false·자식 6개, 작성 UUID `7d9a42ea-8754-4651-b7bb-00010529b22d`는 sprite/button=true·자식 0개였다. 파일에는 중복 경로가 없으나 Avatar/Band가 배열 index 593/595, 부모가 779로 뒤에 기록돼 있었다. 기존 `GetChildByName`이 빈 쪽을 먼저 반환하는 것이 nil 접근의 직접 원인이다.
+
+Stop/EDIT에서 프로젝트 UIBuilder의 `orderParentsBeforeChildren`과 이관 작성기 호출을 추가하고, 현재 UI는 해당 하위 트리의 저장 순서만 보정했다. 엄격한 UI lint는 Error 없이 기존 Warning 125건이며, 엔티티 780개 전체를 ID별 비교해 UUID·컴포넌트·좌표 등 레코드 값 변경 0을 확인했다. 공통 스타일 정책을 다시 적용한 임시 출력은 9개 레코드가 달라져 폐기했으며, 실제 파일에는 기본 UIBuilder의 검증·write로 저장 순서만 반영했다.
+
+초기 후속 계산 probe는 완료 로그 없이 중단했으므로 성공 근거로 사용하지 않는다. 다른 세션의 실행과 겹친 Refresh도 성공 근거에서 제외했다. 은퇴·교관 소스 병합 뒤 교관 조회 회귀의 새 요청/성향 표시 포트를 보충하고 관련 호스트 29건을 다시 통과했다. 별도 성향 버튼 2개가 추가된 UI 782개에서도 MotionContent UUID·필수 컴포넌트·하위 30개 레코드의 부모 우선 저장 순서는 보존됐다.
+
+17:10 은퇴·교관 담당 실행의 `RenderCard` band nil 12건을 인계받았다. 17:22:27/28 직접 검사에서는 원본 Template과 ItemEntity가 동일하고 MotionContent가 작성 UUID의 1개로 정리됐지만 직접 자식은 0개였다. 편집 계층의 `list_entities`에도 자식이 없었고, 저장 파일에는 30개 하위 레코드가 있었다. 전체 UI 파일의 해당 UUID 중복은 0이었다. 일반 Refresh는 이 불일치를 복구하지 못했다. 사용자가 직접 **Reimport All**을 실행한 뒤 추가 게임 소스 수정 없이 편집 계층의 자식들이 복구됐다. 부분 가져오기 후 파일과 Maker 계층이 다르면 렌더 nil guard로 내용을 생략하지 말고 원본/ItemEntity/풀을 비교하고 전체 재가져오기 후 확인한다.
+
+최종 Maker 실행에서 17:32:05 `SAFE_OPT4_ORIGINAL_PASS motionCount=1 children=6 sprite=true button=true canvas=true idsPreserved=true`, 정비 Navigate의 `MODAL/MANAGEMENT` 전환·DATA_READY·카드 12장 채움 완료를 확인했다. 17:33:17 `SAFE_OPT4_POOL_PASS visible=12`로 모든 표시 카드의 단일 MotionContent·직접 자식 6개·필수 컴포넌트·이름/레벨/선택·초상화 준비·스크롤 복구를 확인했다. HOME→정비 재진입도 17:35:03 `SAFE_OPT4_REENTRY_PASS visible=12`로 같은 검사를 통과했다. 분리 테이블의 배정 존재 검사·메타데이터 제외·같은 테이블의 배정 변경 반영도 17:33:17 양성 로그로 확인했다.
+
+실제 교관은 0명으로 갤러리/선택 목록 계산은 빈 입력에서 일치했고, 실제 버튼 핸들러와 동일한 SelectTab 경로로 17:35:36 `SAFE_OPT4_INSTRUCTOR_EMPTY_PASS`(빈 안내·배정/해제 비활성·후보 칸 숨김)를 확인했다. 비어 있지 않은 교관 정렬은 호스트 48조합으로 검증했으며 네이티브 성향/배정/은퇴 사용자 흐름 검증은 은퇴·교관 담당 범위다. HOME 복귀 후 최종 build Error 0·기존 Warning 102, normal Error 0이며 `STARTUP_SMOKE_WARN ok=true worstRunMs=5902` 1건이 남았다. FPS·실제 지연 개선율 또는 모바일 픽셀 영상 검증은 아니다. Stop 후 map01/EDIT를 확인하고 은퇴·교관 담당에게 직접 인계했다. 원본 로그는 시스템 임시 폴더 `de-gallery-native-repair-x_tn05dd`의 `final-normal.json`·`final-build.json`에 보관한다.
+
+## 창고 재정렬·무기 등급 계산 축소 (2026-10-08)
+
+`WarehousePresentationLogic.BrowseRows`는 현재 필터 결과를 기존 비교 함수(등급/레벨·동률 순번)로 검사하고 이미 정렬되어 있으면 `table.sort`를 생략한다. 무기 장비는 분류·정렬에 쓰이지 않는 `LevelGrade`를 호출하지 않는다. 호출 간 캐시·서버 요청·DB 호출·저장 형식·연출 시간 변경은 없다. 정렬된 무기 250개 회귀에서 추가 정렬 1회→0회, 등급 계산 250회→0회를 확인했다. 6분류 468가지 조합, 같은 입력의 변경, 중복 행 참조의 기존 동률 순서·수량·ID 보존을 포함해 관련 호스트 회귀 84건이 통과했다. FPS 개선율은 측정하지 않았다.
+
+Maker 15:57:08 `OPEN_WAREHOUSE`의 `MODAL/MANAGEMENT` 완료, 15:57:10 카드 13장 채움 완료 뒤 검사했다. 15:57:50 `SAFE_OPT3_BROWSE_PARITY cases=68 rows=WEAPON:13,ARMOR:13,ACCESSORY:3,CONSUMABLE:4,MATERIAL:4,SKILL_STONE:0 identitiesAndQuantities=true preferencesRestored=true`로 실제 클라이언트 스냅샷에서 기존 함수와 행 순서를 비교했다. 빈 스킬석 분류의 비어 있지 않은 입력은 호스트 회귀에서 검증했다. 실제 Sort 버튼과 같은 `ToggleBrowseSort` 경로의 내림차순(15:58:43)·오름차순 복구(15:59:30), 선택 ID 보존·본부 복귀를 확인했다. 창고 검사 구간(15:57:08 이후) normal Error 0, 최종 build Error 0·기존 Warning 102이며 Play를 종료했다.
+
+정비 갤러리의 별도 미해결 사항: 15:52:16 첫 초기화에서 `CancelMemberReveal`이 아직 없는 `MotionContent.CanvasGroupComponent`를 읽어 실패했다. 숨긴 카드·템플릿에 컴포넌트를 확보하는 최소 보완과 재현 회귀 1건을 추가했고 정비 회귀 14건·15:55:21 이후 정상 부팅을 확인했다. 이후 15:56:22 `OPEN_MANAGEMENT`에서는 `SetCardSelection`의 `MotionContent.SpriteGUIRendererComponent` 누락이 드러나 정비 화면 검증은 통과하지 못했다. 같은 파일에 다른 세션의 편집이 들어오는 것을 확인하여 사용자의 요청으로 카드 등장 순서 담당·정비 배경 담당 세션에 오류와 변경 범위를 직접 전달했다. 정비 코드/UI 템플릿의 담당 확인과 일치 상태에서 재검증이 필요하며, 창고 성공 결과를 정비 전체의 완료 근거로 사용하지 않는다.
+
+## 추가 안전 최적화: 착용자 조회·화면 경로 조회 (2026-10-08)
+
+최종 변경은 `ExpeditionMaintenanceRosterPolicyLogic.BuildEquipmentGrid`의 호출 내 착용자 인덱스/이름 재사용과 `UIScreenRegistryLogic.ResolveModalRootPath`의 직접 조회 두 가지다. 장비 250개 회귀 입력의 착용 목록 탐색은 500회에서 1회로 줄었고, 장착·해제·개명·언어 변경·중복 착용자 첫 매칭·누락 아이템·입력 불변을 확인했다. 화면 등록 변경과 종료는 즉시 반영하고 `GetModalRootMap`의 외부 사본 격리는 유지한다. 클라이언트 조회 계산만 변경했으며 DB 호출·저장 형식·서버 요청·연출 시간·UI 배치는 추가/변경하지 않았다.
+
+최종 코드의 호스트 회귀 81건(장비 조회 3·전환 18·화면 작업량 6·모달 4·즉시 전환 2·진입/로딩 23·창고 25) 통과. Maker 15:40:02 `SAFE_OPT2_FINAL_REGISTRY_PASS roots=38 detached=true`, 정비 Navigate 완료와 카드 12장 채움 완료를 확인했다. 15:40:42 `SAFE_OPT2_FINAL_EQUIPMENT_PASS items=29 categories=3 orderAndOwnerParity=true`로 실제 스냅샷의 3분류 행 순서·착용자명·E 표시를 기존 조회 메서드와 비교했다. `OPEN_WAREHOUSE` 완료와 카드 13장 채움 완료 뒤 15:41:10 `SAFE_OPT2_WAREHOUSE_FINAL_PASS count=13 tab=EQUIPMENT visible=true`, 본부 복귀 완료를 확인하고 Play를 종료했다. 최종 실행 구간 normal Error 0, build Error 0·Warning 102이며 FPS 개선율을 측정한 결과는 아니다. 아키텍처 가이드·UI 구현 계약도 갱신했다.
+
+일반 전환의 초기 레이아웃을 2회에서 1회로 줄이는 후보는 제외했다. 시험 재진입에서 탭 2개는 같았으나 CloseButton의 월드 좌표가 달랐고 원인을 확정하지 못했다. `UITransitionLogic`은 작업 시작 원문과 동일하게 복원했으며 최종 Maker의 `SAFE_OPT2_LAYOUT_RESTORED passes=2`로 기존 호출 횟수를 확인했다. 재검토에는 동일 뷰포트·입력 조건의 원본 대비 좌표·연출 검증이 필요하다. 후보 시험 중 15:34:13 운영 진단 HTTP의 `SUPPORT_IDENTITY` 오류도 별도 기록하며, 최종 UI 검사 성공 근거로 사용하지 않는다.
+
+## 창고 첫 페이지 스크롤 복구 — Maker 검증 완료 (2026-10-09)
+
+초기 2026-10-08 검사에서 분리된 표시 DTO 160개가 `alpha=0 scroll=false position=0 first=91 last=160`으로 멈췄다. 네이티브 셀은 뒤 페이지로 이동했지만 정규화 위치는 0이므로 위치값만으로 복구를 판단하면 안 된다. 실제 첫 셀 인덱스가 1보다 클 때 `SetScrollPositionByItemIndex(0)`을 요청하고, 숨긴 동안 스크롤 잠금을 레이아웃 계산이 덮어쓰지 않게 보완했다. 당시 회귀는 수정 전 실패, 수정 후 창고25·화면 진입23건 통과였으며 최종 소스는 이후 통합 커밋에 포함됐다.
+
+이 세션의 최종 Maker 검사에서 장비·소모품 각각 160개 표시 DTO의 첫 바인딩91을 재현하고 1번 셀 복구·alpha1·UseScroll=true를 확인했다(02:06:05/02:07:06 `REVIEW_SCROLL_RECOVERED`). 이후 정상 스크롤로 다시91번에 도달했고, 빈 목록도 공개·스크롤 가능 상태를 유지했다. 장비13개·소모품4개의 원래 DTO 복원 후 02:08:16 `REVIEW_SCROLL_FIX_PASS lists=2 recovery=true normalScroll=true empty=true restored=true`를 확인했다. 현행 창고 회귀28건도 통과했다. 재사용 검사는 `tools/msw/fixtures/maintenance_scroll_recovery_native_client.lua`이며 계정 인벤토리 변경이나 저장 명령을 사용하지 않는다.
+
+## 화면 전환 중복 작업 축소 (2026-10-08)
+
+`SlicedButtonPresentationLogic.NormalizeVisible`의 별칭·중첩 트리 중복 보정, `ManualExplorationMapPresenterLogic`의 전체 노드·간선 비활성화/재작성, `PlacementCombatPresenterLogic.Find`의 동일 경로 재조회를 줄였다. 클라이언트 메모리만 사용하며 서버 요청·DataStorage 호출·저장 형식·기존 정비/창고 연출 시간·순서는 변경하지 않았다. 관련 호스트 회귀 74건(신규 5·버튼 11·보스 노드 9·던전 스킨 2·전환 18·전투 배치 4·창고 25) 통과, Maker 최종 build Error 0·기존 Warning 99다.
+
+다른 작업과의 Maker 동시 사용을 중단한 뒤 15:18:21 `Navigate(OPEN_MANAGEMENT)`의 `MODAL/MANAGEMENT` 완료와 대원 카드 12장 채움 완료를 확인했다. 15:18:52 `TRANSITION_NORMALIZE_PASS tab=CHARACTER beforeVisits=963 afterVisits=429 geometrySamples=24`. `OPEN_WAREHOUSE` 완료·장비 13장 채움 완료 뒤 15:19:26 `tab=EQUIPMENT beforeVisits=504 afterVisits=276 geometrySamples=24`. 이전 순회 대상 수는 같은 네이티브 트리에 기존 순회 규칙을 적용해 계산했고 이후 수는 실제 수정 메서드의 방문 수다. 각 표본 버튼의 `GetWorldCorners` 불변을 확인했으며 이 수치를 FPS나 지연 시간 개선율로 해석하지 않는다.
+
+15:19:32 실제 노드·간선 템플릿의 임시 복제본과 격리된 표시 DTO에서 `OPT_MAP_NATIVE_PASS nodes=2 edges=1 unchangedNodeWrites=0 unchangedEdgeWrites=0 changedNodeWrites=1 fogCleared=true inputReconciled=true` 및 `OPT_MAP_RESTORED ok=true`를 확인했다. 임시 엔티티·스킨 키를 제거하고 기존 풀·표시 캐시를 복원했다. 15:20:43 같은 전투 칸의 100회 조회에서 캐시의 엔티티 동일성을 확인했다. 15:21:33 준비·15:21:59 재생을 각각 `Navigate(START_MANUAL_REPLAY)`로 열어 `BASE/NODE` 전환 완료와 `PREPARED_SCENE_REUSED`를 확인했고, 15:22:15 `OPT_COMBAT_NATIVE_PASS boardReused=true themeRetained=true cachedHandleValid=true actors=2 clockStarted=true`가 나왔다. 본부 복귀 후 Play를 종료했다.
+
+초기 동시 실행 로그는 성공 근거에서 제외했다. 최초 보정 진단은 제거된 비렌더 루트까지 방문 수가 같아야 한다고 가정해 실패했고 유효 대상 수·실제 좌표 보존으로 판정을 수정했다. 최초 합성 전투는 첫 행동이 END여서 인트로가 종료 틱으로 건너뛰었고 늦은 소유권 검사가 실패했다. 실제 이동 큐를 넣어 위 최종 전투 검사를 통과했으며 최종 전투 검사 구간(15:21:33 이후) normal Error 0이다. 실제 계정의 던전 명령·저장·보상 왕복과 출시 모바일 FPS·픽셀 영상 비교는 이번 검증 범위가 아니다.
+
+## 창고 빠른 탭 전환의 카드 선노출 방지 (2026-10-08)
+
+**후속 재현 정정:** 아래 알파 샘플 검사만으로 실제 증상이 해결됐다고 판정할 수 없었다. 사용자가 동일 현상을 재현했다. `SelectCategory`는 선택 정리를 먼저 실행했고, 순차 채움의 `FillJob`은 아이콘 교체 전에 모션을 취소하면서 알파를 복원했다. 현재는 클릭 진입의 `BeginCategoryChange`가 양쪽 풀의 `MotionContent.Enable=false`를 먼저 적용한다. 선택 정리 중 들어온 이전 셀 갱신은 표시하지 않으며, 더 최신 클릭이 있으면 이전 클릭의 후속 처리를 중단한다. 창고 전용 `StageHidden`은 카드가 비활성인 상태로 아이콘을 채우고 다음 프레임 이후 자신의 순서가 왔을 때만 활성화한다. 긴 프레임에도 한 번에 한 카드만 공개하며, 취소된 채움은 비활성을 유지한다. 아래 24회 알파 검사 기록은 이 후속 수정의 검증 근거로 재사용하지 않는다.
+
+후속 검증: 선택 정리 진입과 실제 아이콘 채움 콜백 안에서 카드가 켜져 있던 두 경계를 수정 전 회귀로 재현했다. 최종 관련 회귀 143개가 통과했다. 첫 Maker 검사는 실행 중 Play가 끝나 완료되지 않아 제외했다. 재시작 후 15:12:02 `Navigate(OPEN_WAREHOUSE)`의 MANAGEMENT 완료를 확인하고 실제 분류 버튼의 `ButtonClickEvent`를 24회 보냈다. `clearBrowseSelection` 진입의 양쪽 풀 비활성 검사와 각 카드의 `EntityEnabledInHierarchyChangedEvent`를 관측했다. 15:12:18 `WAREHOUSE_HARD_HIDE_PASS clicks=24 clearChecks=24 nativeEnableEvents=115 orderedStarts=24 samples=419 finalVisible=13 wrongIcons=0 earlyEnabled=0`을 확인했다. 켜진 각 카드의 인덱스가 해당 창에서 1부터 연속이고, 활성화 순간 Icon.ImageRUID가 현재 탭 DTO의 iconRuid와 일치했다. 임시 이벤트와 콜백은 검사 완료 시 해제·복원했다. 픽셀 영상을 판독한 결과는 아니다.
+
+`ExpeditionMaintenanceGridPresenterLogic`은 첫 셀만 Stage된 시점에 목록을 공개하던 처리를 없앴다. 목록 루트를 먼저 숨기고 캐시에서 빠진 셀까지 네이티브 풀 전체의 이전 모션을 취소한다. 새 `TotalCount`·`Refresh` 설정 완료, 첫 페이지 전체 Stage, 다음 프레임의 같은 셀 매핑을 확인한 뒤 공개하여 1번부터 펼친다. 템플릿 준비 중 갱신 전 0개를 준비 완료로 확정하지 않는다. 새 등장 창의 재진입은 처음으로 스크롤하며 일반 수량·선택 갱신은 유지한다. 상시 0.001초 임시 진단 타이머는 제거했다.
+
+부분 셀 인계 중 선공개·캐시 밖 풀의 이전 타이머·구성 전 0개 준비 완료를 호스트 회귀에서 수정 전 실패로 확인했다. 최종 관련 회귀 42개 통과. 기존 테스트 대역의 네이티브 Children·지연 재바인딩 타이머 누락도 보완해 재검사했다. 14:53:04 `Navigate(OPEN_WAREHOUSE)`의 `MODAL/MANAGEMENT` 완료 뒤 실제 버튼과 같은 `SelectCategory` 경로로 무기·장비를 24회 교대했다. 14:53:29 `WAREHOUSE_STRESS_PASS switches=24 samples=311 leaks=0 hiddenChecks=24 firstCardStarts=11 finalCount=13`을 확인했고, 시작된 각 창의 `WAREHOUSE_REVEAL` 순번은 1부터 연속이었다. 빠른 전환으로 취소된 창은 카드를 공개하지 않았다. 14:54:00 소모품 첫 진입은 `GROWTH_ITEM_GRID_READY total=4` 뒤 `WAREHOUSE_PAGE_READY ... staged=4`와 1·2·3·4 등장, 채움 완료를 확인했다.
+
+HOME 복귀 완료 뒤 `OPEN_WAREHOUSE` 재진입도 첫 페이지 준비·채움 완료와 `WAREHOUSE_REENTRY_PASS first=1 count=13 category=WEAPON`으로 확인했다. Maker 빌드 Error 0(기존 Warning 99), 이 최종 실행의 normal Error 0이다. 네이티브 셀의 알파·매핑·모션 시작 및 순서 로그 검증이며 픽셀 영상 판독은 수행하지 않았다. 이번 수정은 클라이언트 표시 순서만 바꾸며 저장 형식·저장 처리·운영 DB를 변경하지 않았다. 중간 소스·진단 스크립트는 시스템 임시 폴더에 보관한다.
+
 ## 메인화면 리그 등급 배지 (2026-10-06)
 
 브론즈·실버·골드·플래티넘·다이아의 투명 PNG 5종을 image_gen으로 생성하고 D3vBO 그룹에 등록했다. HomeBlueSoftVolumeAssets.json의 icon-league-*가 등록 RUID·원본 경로·필터 설정을 소유한다. 메인 리그 제목 왼쪽 TierBadge의 56×56 자식 중 hasSeason=true의 tierId에 맞는 하나만 표시하며, 미확인/빈 상태에서는 이전 배지를 숨긴다. 제목 Padding.left=84와 기존 순위표 열·행을 유지한다. UIBuilder 반복 적용 동일 결과 및 다른 하위 트리 보존을 검사했다. 공용 저장 정책이 자동 갱신한 설정 슬라이더 3개의 색상은 공식 UIBuilder로 이전 값에 복원했다.
@@ -751,3 +862,29 @@ MINIGAME_TEST_RUN의 Navigate 전환 완료 뒤 기존 StartGatheringPresentatio
 운영 공지 게시 코드 검토(2026-10-06): 원본 코드의 실패 주입 회귀에서 첫 쓰기 크레딧 거절 이후 초기화 선출이 막히는 경우, ACK 유실을 재조회하지 못하는 경우, 저장 ACK 뒤 Reload 실패/예외를 전체 실패로 보고하는 경우, stale 빈 읽기로 최초 쓰기를 시작하는 경우를 재현했다. 공지 저장 회귀 13개와 기존 storage_credit_exhaustion의 liveops 6개 통과, 기존 운영 폼 22개는 수정 전 정상 경로 검토에서 통과했다. Maker build Error 0. 23:42:41 NOTICE_NATIVE_GUARDS_PASS는 컴파일된 실제 초기화 API의 다른 저장 범위 차단과 schemaVersion 공지 ID 거절을 저장 없이 확인했고, 23:42:52 NOTICE_NATIVE_COPY_PASS는 저장 완료·목록 갱신 지연 문구의 실제 번역을 확인했다. OPEN_OPERATIONS_ADMIN은 23:41:52 ROUTE_BLOCKED flag=OPERATOR_ADMIN_ENABLED로 PRODUCT_HOME에 남았으므로 화면 게시 동작은 검증하지 못했다. 설정·운영 명부·공지 내용·라이브 저장소는 변경하지 않았다. 제보의 라이브 결과 코드는 미확인이다. 과거 불명확한 최초 저장 실패의 선출 값은 자동 해제하지 않으며, 라이브 원인 확정에는 해당 오류 코드와 저장 기록 확인이 필요하다.
 
 후속 확인: stale 빈 읽기로 현재 공지 목록을 덮지 않는 실제 Refresh 메서드 회귀 1개도 통과하여 변경 후 관련 검증은 공지 14개+기존 liveops 초기화/크레딧 6개다. 최종 Maker 재가져오기 뒤 23:46:00 NOTICE_NATIVE_REFRESH_CHECK ready=true error= revision=2 및 NOTICE_NATIVE_FINAL_GUARD_PASS를 확인했다. 실제 서버의 읽기 전용 공지 카탈로그 Reload와 범위 차단이 실행됐고 저장·공지 발송은 하지 않았다. 최종 build Error 0.
+
+
+## ?? ?? ?? ?? ?? ? ?? ?? (2026-10-08)
+
+???? Maker ?? ?? ??? ?? ? ????? Maker ???Refresh????Play? ???? ???. ?? ??/??? ???? ? ?? MotionContent? ???? ?? ? ? ??? ?? ??????. ? ??? ??? ??? ???? ?? ???? ??? ? ?? ???? ???????? ????, ?? ??? 1??? ???? ????. RequireOrder? ?? ?? ????? ?? ?? ???? ???? ?? ??? ???? ???. ?? ??? ?? ??? ? ??? ????, ?? ?? ? ??? ?? OnUpdate?? ?? ????.
+
+????? ?? mlua? ??? ?? ?? ?? 15?, UI ???? ?? 17?, ????? overlay??? ?????/???? ?? 156?, ?? ????? ?? ?? 7?? ????(? 195?). ??? ??/??, ? ?? ??, ?? ???, ? ???? ?? OnClear, ? ???, ?? ??, ?? ?? ??, ?? CanvasGroup ??? ????. UIBuilder ?? ?? 0??, ?? ? ???? ??? ?? ? 748? ???? ?? ??? ?? 30?? UUID?Transform? ????. ?? ?? ???? 1?? ????. ???DB ???? ???? ??? ?? ?? ???? ?? ?? 1?? ????.
+
+?? ??? ui_structure_review.test.cjs? ?? ? ?? ?? 1?? ?? 7?/?? 8?? ????. ?? ?? ? ???? ?? 8??? WarehouseBrowse/Filter/GridView? ???? ?? ?? ?? ???? ??? ?? ??? ???. ? ?? ?? ??? ?? ?? ??? ???? ???. ?? ????? ??? ??? ?? ?? maintenance-gallery-fix-E9mN0i? ????.
+
+??? ??? Maker ??? ???? ??? ???? ???. ?? ??? Navigate(OPEN_MANAGEMENT) ?? ?? ? ?? ??????? ??? ???? ????, MAINT_GALLERY_PAGE_READY? MAINT_GALLERY_REVEAL ?? ? ?? MotionContent/??? ??? ?? ????. ?? ??? ???? ?? ???? ???? ???.
+
+
+## 외형·프리셋 및 자동탐험 세션 Maker 검증 (2026-10-09)
+
+그룹 D3vBO / world ce68c2b7c6484eaa9b7651ffbf40fccb / map01(bdadf19a-cc27-4a45-99c6-7a439c858a1b)을 확인하고 Refresh → build → Play로 검증했다. 마지막 build Error 0·Warning 0. 전체 릴리스 감사의 별도 구조·데이터 실패를 해소했다는 의미는 아니다.
+
+추가 수정 2건: CharacterAppearanceSelectionSupportLogic.RequestAppearancePreview는 cold 카탈로그/화면 갱신이 끝난 후 실제 요청 전송 직전에 제한 시간을 시작한다. 갱신 중 방문/선택이 취소됐으면 요청을 보내지 않는다. ManualExplorationEncounterScenePresenterLogic.SupportTickSquadApproach는 루트 Enable뿐 아니라 MANUAL_DUNGEON 화면 소유권을 검사하여 도움말 뒤에 남은 지도에서도 접근 시간을 멈춘다. 관련 호스트 회귀 55건(외형 비동기 43, 자동 표시·중단 복구 12) 통과.
+
+외형은 Navigate(OPEN_MANAGEMENT → OPEN_APPEARANCE)의 완료 후 실제 후보 카드·현재/변경 후·프리셋·확인창 버튼 이벤트를 사용했다. 02:59:54 PRESET_SAVE slot=3 code=OK와 PRESET_RESULT ok=true, 03:00:14 PRESET_LOAD slot=3 tokenSpent=0을 확인했다. Maker 테스트 계정의 비어 있던 3번 슬롯에 미리보기를 저장했으며 기존 슬롯을 덮어쓰지 않았다. Play 종료/재시작 후 03:15:02 PRESET_RELOAD_NATIVE_PASS revision=1로 유지됨을 확인했다. 유료 변경은 구매 확인창 표시와 취소까지만 검증했으며 결제·변경권 차감은 실행하지 않았다. 수정 후 실제 카드 클릭은 03:16:06 REQUEST/RESOLVED → 03:16:07 APPLIED → 03:16:09 PREVIEW_FINAL_READY value=true로 완료했다.
+
+자동탐험은 계정 진행에 등록하지 않은 서버 메모리 Run에서 실제 Advance 94단계와 기록/발자국 fixture 19건을 실행했다. 특정 이벤트 검증은 이 분리된 Run의 노드를 지정하여 실제 이벤트 resolver와 전투 엔진을 호출한 시나리오이며, 계정의 자연 진행 전체를 완주했다는 의미는 아니다. 서버 Response로 생성한 공개 DTO를 Navigate(RESUME_MANUAL)로 진입한 공용 지도에 전달하고, 테스트 컨텍스트의 transport만 차단했다. 03:09:51 EVENT hp=100 selected=✓ 추적 → 03:09:53 EVENT hp=90 shown=true → START_MANUAL_REPLAY의 BASE/NODE 전환 → 03:10:10 RESUME_MANUAL 완료와 hp=30을 확인했다. 해당 전투의 공용 재생·지도 복귀가 실행됐다. 분리된 Run의 진행은 DB write 0이며 운영 계정·DB를 변조하거나 초기화하지 않았다.
+
+수정 후 03:16:59 APPROACH_HELP_PAUSE_PASS rootEnabled=true elapsed=0.172, 03:17:02 APPROACH_HELP_RESUME_PASS choicesVisible=true manualInput=false를 확인했다. 화면 소유권 전환 완료 뒤의 관찰이며 스크린샷 판독이 아니다. 전리품 진입 timeout을 클라이언트 보류 상태에 주입해 03:17:37 REWARD_TIMEOUT_NATIVE_PASS owner=MANUAL_DUNGEON exit=true stepPaused=true를 확인했다. 실제 네트워크 장애를 발생시켰다는 의미는 아니다.
+
+첫 검증에서 잘못된 실행 컨텍스트·고정 던전 입력 누락·빈 대원 ID를 사용한 probe assertion 실패가 있었고, 입력을 수정하여 다시 확인했다. 전체 실행 오류 0으로 보고하지 않는다. 마지막 정상 대상 진입인 03:15:53 이후 검증·정리 구간 normal Error 0이다. 03:18:18 클라이언트 컨텍스트/타이머/화면 상태와 서버 fixture를 해제하고 HOME 복귀 후 Stop했다. Maker 편집 모드로 종료했다. 저장 호출·키·주기 변경은 없으며 운영 크레딧 실측은 이번 범위가 아니다.

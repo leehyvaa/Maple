@@ -80,8 +80,19 @@ do
         refunds={buyer={{listingId='pending',state='PENDING',dueDateUtcMs=1}}},acquisitions={},mails={buyer={{dueDateUtcMs=1}}}}
     local retired=m:PlanRetiredListings(state)
     check(#retired==1 and retired[1].listingId=='old','pending and live listings excluded from cleanup')
-    local storage=setmetatable({MakerRetiredRecords={}},{__index=_TransferMarketStorageLogic})
-    storage.EnsurePolicy=function()return true end;storage.IsDurableRelease=function()return false end
+    -- Archives always go to DataStorage now (no Maker in-memory branch, 2026-10-10); this port is that storage.
+    local records={}
+    local function port(scope) return {
+        GetAndWait=function(self,key) local v=records[scope..'|'..key]; if v==nil then return 1000002,nil end; return 0,v end,
+        BatchSetAndWait=function(self,values)
+            local keys={}
+            for k,v in pairs(values) do records[scope..'|'..k]=v; table.insert(keys,k) end
+            return 0,keys
+        end} end
+    _DataStorageService={GetGlobalDataStorage=function() return port('') end,
+        GetUserDataStorage=function(_,profile) return port(profile) end}
+    local storage=setmetatable({},{__index=_TransferMarketStorageLogic})
+    storage.EnsurePolicy=function()return true end
     check(storage:ArchiveRetiredRecords(retired).ok,'terminal receipts archived first')
     check(storage:ReadRetiredRecord('seller',storage:RetiredReleaseKey('seller','release:seller:one')).record.listingId=='old','owner operation survives aggregate cleanup')
     check(storage:ReadRetiredRecord('','retired:old').record.state=='DELETED','terminal listing evidence survives')

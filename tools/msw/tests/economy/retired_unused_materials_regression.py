@@ -25,10 +25,11 @@ class RetiredMaterialsRegression(unittest.TestCase):
         h.load_class('PlayerInventorySupportLogic',{'ArchiveRetiredUnusedMaterials','IsRetiredUnusedMaterial',
                      'CanonicalEngravingScrollId','SupportAddStackablesOnce'})
         h.load_class('SkillProjectionDomainLogic',{'LegacyFragmentStoneRate'})
+        h.load_class('InventoryOperationCatalogLogic',{'CanonicalEngravingScrollId','IsRetiredUnusedMaterial','IsDungeonOnlyItem'})
         h.lua.execute('''
-            _InventoryOperationCatalogLogic={ContainsStackable=function() return true end}
+            _InventoryOperationCatalogLogic.ContainsStackable=function() return true end
             local s=_PlayerInventorySupportLogic
-            local d={stackables={MAT_SLIME_GEL=7,MAT_HIDDEN_SEAL_FRAGMENT=2,mastery_stone=3},appliedOps={}}
+            local d={schemaVersion=1,stackables={MAT_SLIME_GEL=7,MAT_HIDDEN_SEAL_FRAGMENT=2,mastery_stone=3},appliedOps={}}
             assert(s:ArchiveRetiredUnusedMaterials(d))
             assert(not s:ArchiveRetiredUnusedMaterials(d))
             assert(d.retiredUnusedMaterials.MAT_SLIME_GEL==7 and d.retiredUnusedMaterials.MAT_HIDDEN_SEAL_FRAGMENT==2)
@@ -41,6 +42,7 @@ class RetiredMaterialsRegression(unittest.TestCase):
 
     def test_bag_archive_and_frozen_drop(self):
         h=create_harness()
+        h.load_class('InventoryOperationCatalogLogic',{'CanonicalEngravingScrollId','IsRetiredUnusedMaterial'})
         h.load_class('PlayerInventorySupportLogic',{'IsRetiredUnusedMaterial','CanonicalEngravingScrollId'})
         h.load_class('MasterDataValueLogic',{'CopyValue'})
         h.load_class('AsyncSnapshotLogic',{'CopyValue'})

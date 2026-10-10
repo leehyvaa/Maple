@@ -698,6 +698,242 @@ class ExplorationJournalRegression(unittest.TestCase):
         """)
 
 
+class FootprintGeometryRegression(unittest.TestCase):
+    def test_empty_initial_and_clearing_render_skip_geometry_but_clear_all_marker_state(self):
+        h = self.geometry_harness()
+        h.lua.execute('''
+            local traces=viewer.knownFootprints
+            viewer.knownFootprints={};renderGeometry()
+            assert(reads.position==4 and reads.half==4 and reads.child==28 and reads.vectors==16)
+            assert(reads.geometry==0 and reads.scale==0 and reads.render==1 and enabledMarkerCount(p)==0)
+            viewer.knownFootprints=traces;renderGeometry()
+            local edge=p.Markers['EDGE_N1:N2_1']
+            assert(edge.entity.Enable and edge.backdrop.Enable and next(p.Flashes)~=nil)
+            p:ShowTooltip('EDGE_N1:N2_1',Vector2(0,0))
+            assert(p.Hovered~='' and p.Tooltip.Enable)
+            viewer.knownFootprints={};resetReads();renderGeometry()
+            assert(reads.position==4 and reads.half==4 and reads.child==28 and reads.vectors==16)
+            assert(reads.geometry==0 and reads.scale==0 and reads.render==1)
+            assert(enabledMarkerCount(p)==0 and not edge.backdrop.Enable)
+            assert(next(p.Flashes)==nil and p.Hovered=='' and not p.Tooltip.Enable)
+            for _,entry in pairs(p.Markers) do
+                assert(not entry.entity.Enable)
+                if entry.backdrop then assert(not entry.backdrop.Enable) end
+                assert(not entry.entity.children.Glow.Enable)
+            end
+            resetReads();p:RenderFootprints(run,viewer,{})
+            assert(reads.geometry==0 and reads.position==0 and reads.half==0 and reads.child==0
+                and reads.vectors==0 and reads.scale==0 and reads.render==1)
+        ''')
+
+    def test_malformed_metadata_trace_and_edge_preserve_safe_position_fallback(self):
+        h = footprint_harness()
+        h.lua.execute('setupPresenter()')
+        # The actual reader returns (0, 0) for scalar metadata; the generic position port does not.
+        h.load_class('ManualExplorationMapViewPolicyLogic', {'GetNodePosition', 'GetAuthoredNodePosition'})
+        h.lua.execute('''
+            local p=_ExplorationJournalPresenterLogic;local run,viewer=scenario()
+            run.graph.nodeLayout.scalar=7
+            run.graph.edgeOrder={{fromNodeId='schemaVersion',toNodeId='N2'},
+                {fromNodeId='N1',toNodeId='scalar'}}
+            local traces={
+                {nodeId='schemaVersion',fromNodeId='schemaVersion',toNodeId='N2',
+                    tier='EXACT_AGE_AND_DIRECTION',noticeId='metadata'},
+                {nodeId='scalar',fromNodeId='N1',toNodeId='scalar',
+                    tier='EXACT_AGE_AND_DIRECTION',noticeId='scalar'},
+                {nodeId='N2',fromNodeId='schemaVersion',toNodeId='N2',
+                    tier='EXACT_AGE_AND_DIRECTION',noticeId='endpoint'}}
+            local geometry=p:BuildFootprintGeometry(run)
+            assert(geometry.byId.schemaVersion==nil and geometry.byId.scalar==nil and #geometry.obstacles==4)
+            for _,id in ipairs({'schemaVersion','scalar','missing'}) do
+                local pos=p:FootprintPositionWithGeometry(run,id,geometry)
+                assert(pos.x==0 and pos.y==0)
+            end
+            p:RenderFootprints(run,viewer,traces)
+            assert(p.Markers.NODE_schemaVersion.entity.UITransformComponent.anchoredPosition.x==54)
+            assert(p.Markers.NODE_scalar.entity.UITransformComponent.anchoredPosition.y==20)
+            assert(p.Markers['EDGE_schemaVersion:N2_1'].entity.Enable)
+            assert(#p:FootprintPositionsAtScale(run,'N1','scalar',1)==0)
+            viewer.knownFootprints=traces;viewer.journalSequence=0;run.runId='metadata'
+            p:Render(run,run,viewer);local signature=p.MarkerSignature
+            p:Render(run,run,viewer);assert(signature==p.MarkerSignature)
+        ''')
+
+    def geometry_harness(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            p=setupPresenter(); run,viewer=scenario();run.runId='geometry'
+            viewer.journalSequence=0
+            viewer.knownFootprints={
+                {nodeId='N1',fromNodeId='N1',toNodeId='N2',tier='EXACT_AGE_AND_DIRECTION',noticeId='a'},
+                {nodeId='N2',fromNodeId='N2',toNodeId='N3',tier='EXACT_AGE_AND_DIRECTION',noticeId='b'}}
+            reads={position=0,half=0,child=0,render=0,scale=0,geometry=0,vectors=0}
+            local vector=Vector2
+            Vector2=function(x,y) reads.vectors=reads.vectors+1;return vector(x,y) end
+            local build=p.BuildFootprintGeometry
+            p.BuildFootprintGeometry=function(self,manual)
+                reads.geometry=reads.geometry+1;return build(self,manual)
+            end
+            local position=_ManualExplorationMapViewPolicyLogic.GetNodePosition
+            _ManualExplorationMapViewPolicyLogic.GetNodePosition=function(self,manual,id)
+                assert(id~='schemaVersion','metadata was treated as a public node')
+                reads.position=reads.position+1;return position(self,manual,id)
+            end
+            local node=_ManualExplorationMapPresenterLogic.NodeTemplate
+            local child=node.GetChildByName
+            node.GetChildByName=function(self,name)
+                reads.child=reads.child+1;return child(self,name)
+            end
+            local half=p.FootprintNodeHalfSize
+            p.FootprintNodeHalfSize=function(self,id)
+                reads.half=reads.half+1;return half(self,id)
+            end
+            local render=p.RenderFootprintsWithGeometry
+            p.RenderFootprintsWithGeometry=function(self,...)
+                reads.render=reads.render+1;return render(self,...)
+            end
+            local scale=p.FootprintPositionsAtScaleWithGeometry
+            p.FootprintPositionsAtScaleWithGeometry=function(self,...)
+                reads.scale=reads.scale+1;return scale(self,...)
+            end
+            function resetReads() reads={position=0,half=0,child=0,render=0,scale=0,geometry=0,vectors=0} end
+            function renderGeometry() p:Render(run,run,viewer) end
+        ''')
+        return h
+
+    def test_fixed_size_positions_keep_clear_long_route_coordinates(self):
+        h = self.geometry_harness()
+        # Long-route coordinates remain stable; a blocked short route no longer shrinks its stamp.
+        h.lua.execute('''
+            local cases={
+                {240,0,1,{{75,0},{105,0},{135,0},{165,0}}},
+                {160,0,1,{{65,0},{95,0}}},
+                {120,0,1,{}},
+                {0,240,1,{{0,75},{0,105},{0,135},{0,165}}},
+                {240,120,1,{{79.75077640500379,39.875388202501895},
+                    {106.58359213500127,53.291796067500634},
+                    {133.41640786499875,66.70820393249937},
+                    {160.2492235949962,80.1246117974981}}},
+                {0,0,1,{}}}
+            for _,case in ipairs(cases) do
+                run.graph.nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=case[1],y=case[2]}}
+                local result=p:FootprintLayout(run,'N1','N2')
+                assert(result.scale==case[3] and #result.positions==#case[4])
+                local reverse=p:FootprintPositions(run,'N2','N1')
+                for i,pos in ipairs(result.positions) do
+                    assert(math.abs(pos.x-case[4][i][1])<1e-12 and math.abs(pos.y-case[4][i][2])<1e-12)
+                    assert(pos.x==reverse[#reverse-i+1].x and pos.y==reverse[#reverse-i+1].y)
+                end
+            end
+        ''')
+
+    def test_changed_render_shares_geometry_and_identical_signature_skips_snapshot(self):
+        h = self.geometry_harness()
+        h.lua.execute('''
+            local weak=setmetatable({},{__mode='v'})
+            local build=p.BuildFootprintGeometry
+            p.BuildFootprintGeometry=function(self,manual)
+                local geometry=build(self,manual);weak[#weak+1]=geometry;return geometry
+            end
+            renderGeometry()
+            assert(reads.position==8 and reads.half==8 and reads.child==56 and reads.render==1)
+            local first=p.Markers['EDGE_N1:N2_1'].entity
+            assert(first.UITransformComponent.anchoredPosition.x==75)
+            resetReads();renderGeometry()
+            assert(reads.position==4 and reads.half==4 and reads.child==28 and reads.render==0)
+            assert(reads.geometry==0 and reads.scale==0 and reads.vectors==16,
+                'unchanged signatures must not allocate geometry, obstacles or margin vectors')
+            assert(p.Markers['EDGE_N1:N2_1'].entity==first)
+            assert(p.FootprintGeometry==nil and p._T.FootprintGeometry==nil)
+            collectgarbage('collect');assert(next(weak)==nil,'render retained geometry after returning')
+        ''')
+
+    def test_fixed_size_layout_uses_one_snapshot_and_standalone_calls_read_fresh(self):
+        h = self.geometry_harness()
+        h.lua.execute('''
+            run.graph.nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=120,y=0}}
+            local compact=p:FootprintLayout(run,'N1','N2')
+            assert(compact.scale==1 and #compact.positions==0 and reads.scale==1)
+            assert(reads.position==2 and reads.half==2 and reads.child==14)
+            run.graph.nodeLayout.N2.x=240;resetReads()
+            local fresh=p:FootprintPositionsAtScale(run,'N1','N2',1)
+            assert(#fresh==4 and fresh[1].x==75)
+            assert(reads.position==2 and reads.half==2 and reads.child==14)
+            run.graph.nodeLayout.N3={x=120,y=0};resetReads()
+            assert(#p:FootprintPositionsAtScale(run,'N1','N2',1)==0)
+            assert(reads.position==3 and reads.half==3 and reads.child==21)
+        ''')
+
+    def test_next_render_observes_position_art_scale_skin_and_native_resize(self):
+        h = self.geometry_harness()
+        h.lua.execute('''
+            local node=_ManualExplorationMapPresenterLogic.NodeTemplate
+            node.Id='geometry-token';local visual=uiEntity('Visual')
+            visual.UITransformComponent.RectSize=Vector2(92,88);node.children.Visual=visual
+            renderGeometry()
+            local function changed(mutate)
+                local previous=p.MarkerSignature;mutate();resetReads();renderGeometry()
+                assert(p.MarkerSignature~=previous and reads.render==1,'next render reused stale signature')
+                assert(reads.position==8 and reads.half==8 and reads.child==56)
+                local fresh=p:FootprintLayout(run,'N1','N2')
+                for i,pos in ipairs(fresh.positions) do
+                    local actual=p.Markers['EDGE_N1:N2_'..i].entity.UITransformComponent
+                    assert(actual.anchoredPosition.x==pos.x and actual.anchoredPosition.y==pos.y)
+                    assert(actual.RectSize.x==33*fresh.scale)
+                end
+            end
+            changed(function() run.graph.nodeLayout.N2.x=260 end)
+            changed(function() visual.UITransformComponent.RectSize=Vector2(96,96) end)
+            changed(function() visual.UITransformComponent.anchoredPosition=Vector2(3,4) end)
+            changed(function() visual.UITransformComponent.UIScale=Vector3(1.1,1.2,1) end)
+            changed(function() node.UITransformComponent.UIScale=Vector3(1.1,1.1,1) end)
+            changed(function() _DungeonUISkinLogic={NodeSkinKeys={['geometry-token']='FOREST'}} end)
+            -- Resolution/layout changes reach this method through the current native RectSize.
+            changed(function() visual.UITransformComponent.RectSize=Vector2(104,102) end)
+            changed(function() _DungeonUISkinLogic.NodeSkinKeys={} end)
+            viewer.knownFootprints={};renderGeometry()
+            assert(enabledMarkerCount(p)==0,'empty traces must still clear old markers')
+        ''')
+
+    def test_reentrant_layout_does_not_replace_outer_geometry(self):
+        h = self.geometry_harness()
+        h.lua.execute('''
+            local marker=p.Marker;local nested=false
+            p.Marker=function(self,...)
+                if not nested then
+                    nested=true
+                    local other={graph={nodeLayout={N1={x=1000,y=0},N2={x=1240,y=0}}}}
+                    local positions=self:FootprintPositions(other,'N1','N2')
+                    assert(positions[1].x==1075)
+                end
+                return marker(self,...)
+            end
+            renderGeometry()
+            assert(nested and reads.position==10 and reads.half==10 and reads.child==70)
+            assert(p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.anchoredPosition.x==75)
+            assert(p.Markers['EDGE_N2:N3_1'].entity.UITransformComponent.anchoredPosition.x==315)
+        ''')
+
+    def test_failed_render_retries_with_new_geometry_without_committing_signature(self):
+        h = self.geometry_harness()
+        h.lua.execute('''
+            local weak=setmetatable({},{__mode='v'});local build=p.BuildFootprintGeometry
+            p.BuildFootprintGeometry=function(self,manual)
+                local geometry=build(self,manual);weak[1]=geometry;return geometry
+            end
+            local marker=p.Marker
+            p.Marker=function() error('native marker test failure') end
+            local ok=pcall(renderGeometry)
+            assert(not ok and p.MarkerSignature=='','failed render committed its signature')
+            collectgarbage('collect');assert(weak[1]==nil,'failure retained geometry')
+            p.Marker=marker;run.graph.nodeLayout.N2.x=300;resetReads();renderGeometry()
+            assert(reads.position==8 and reads.half==8 and reads.child==56 and reads.render==1)
+            local fresh=p:FootprintPositions(run,'N1','N2')
+            assert(p.Markers['EDGE_N1:N2_1'].entity.UITransformComponent.anchoredPosition.x==fresh[1].x)
+            p:OnEndPlay();collectgarbage('collect');assert(weak[1]==nil)
+        ''')
+
+
 class FootprintContractRegression(unittest.TestCase):
     def test_client_graph_metadata_is_not_a_footprint_collision_node(self):
         h = footprint_harness()

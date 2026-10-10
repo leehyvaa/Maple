@@ -12,7 +12,25 @@ script ExplorationDomainCompositionLogic extends Logic
 		self:InstallDimensionalInvasionDomainLogicPorts()
 		self:InstallManualProgressionCargoSupportLogicPorts()
 		self:InstallManualExplorationPartyDomainLogicPorts()
+		self:InstallAutoExplorationCombatLogicPorts()
+		self:InstallAutoExplorationEncounterLogicPorts()
 		log("DE-EXPLORATION PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallAutoExplorationEncounterLogicPorts()
+		-- Encounter AI chooses the argument; validation and environment updates remain shared with manual input.
+		_AutoExplorationEncounterLogic:RegisterEncounterCommandPort({ apply = function(run, partyId, command, argument)
+			return _ManualExplorationCommandDomainLogic:ApplyAutomaticActivityCommand(run, partyId, command, argument)
+		end })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallAutoExplorationCombatLogicPorts()
+		-- Live automatic activity completion shares the command pipeline without a combat/command dependency cycle.
+		_AutoExplorationCombatLogic:RegisterActivityCommandPort({ apply = function(run, partyId, command, argument)
+			return _ManualExplorationCommandDomainLogic:ApplyAutomaticActivityCommand(run, partyId, command, argument)
+		end })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -42,6 +60,10 @@ script ExplorationDomainCompositionLogic extends Logic
 		-- The invasion spawns the invader; the dimensional-boss domain places it and resolves the collision.
 		_DimensionalInvasionDomainLogic:RegisterSpawnCollisionPort(function(run, boss, fromNodeId, toNodeId)
 			return _ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(run, boss, fromNodeId, toNodeId)
+		end)
+		-- The shared-boss encounter withdraws the main boss; it reaches combat defeat, which reaches this invasion again.
+		_DimensionalInvasionDomainLogic:RegisterMainBossWithdrawPort(function(run)
+			return _SharedBossEncounterDomainLogic:WithdrawMainBossForInvasion(run)
 		end)
 	end
 

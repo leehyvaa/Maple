@@ -10,9 +10,8 @@ script UIMotionSequenceSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Prepares ledgers for staggered reveals, card swaps, and rolling number readouts.
-		self.CountTimers = {}
-		self.CountTokens = {}
-		self.ChainTimers = {}
+		self:OnEndPlay()
+		self:EnsureLedger()
 		log("DE-UI MOTION_SEQUENCE_READY")
 	end
 
@@ -169,20 +168,31 @@ script UIMotionSequenceSupportLogic extends Logic
 		self:EnsureLedger()
 		local key = tostring(owner.Id)
 		local previous = self.ChainTimers[key]
-		if previous ~= nil and previous > 0 then
-			_TimerService:ClearTimer(previous)
+		if previous ~= nil then
+			self:ReleaseChainStep(key, previous)
+		end
+		local pending = { timerId = 0 }
+		self.ChainTimers[key] = pending
+		local function Finish()
+			-- A displaced callback has no authority over the owner's replacement step.
+			if self.ChainTimers[key] ~= pending then return end
+			self:ReleaseChainStep(key, pending)
+			if isvalid(owner) then self:RunStep(step) end
 		end
 		if delaySeconds <= 0 then
-			self.ChainTimers[key] = nil
-			self:RunStep(step)
+			Finish()
 			return
 		end
-		self.ChainTimers[key] = _TimerService:SetTimerOnce(function()
-			self.ChainTimers[key] = nil
-			if isvalid(owner) then
-				self:RunStep(step)
-			end
-		end, delaySeconds)
+		pending.timerId = _TimerService:SetTimerOnce(Finish, delaySeconds)
+		if pending.timerId <= 0 then Finish() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseChainStep(string key, table pending)
+		-- Replacement, completion, failed reservation and teardown release the same owned record.
+		if self.ChainTimers[key] == pending then self.ChainTimers[key] = nil end
+		if pending.timerId > 0 then _TimerService:ClearTimer(pending.timerId) end
+		pending.timerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -209,6 +219,7 @@ script UIMotionSequenceSupportLogic extends Logic
 		self:ScheduleStep(next, handoff, { kind = "PLAY", target = next, preset = inPreset })
 	end
 
+	@ExecSpace("ClientOnly")
 	method string FormatInteger(integer value, boolean groupDigits)
 		-- Renders a rolling readout, optionally grouping thousands so large totals stay legible.
 		local digits = tostring(math.floor(math.abs(value)))
@@ -233,8 +244,13 @@ script UIMotionSequenceSupportLogic extends Logic
 		if not isvalid(owner) then
 			return
 		end
+		self:ClearCountKey(tostring(owner.Id))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCountKey(string key)
+		-- The ledger key remains releasable after the entity is gone; all counter exits invalidate it here.
 		self:EnsureLedger()
-		local key = tostring(owner.Id)
 		self.CountTokens[key] = (self.CountTokens[key] or 0) + 1
 		local timerId = self.CountTimers[key]
 		if timerId ~= nil and timerId > 0 then
@@ -247,7 +263,7 @@ script UIMotionSequenceSupportLogic extends Logic
 	method void CountUp(TextGUIRendererComponent label, integer fromValue, integer toValue,
 		number durationSeconds, table options)
 		-- Rolls a score or settlement total from one value to another instead of snapping to it.
-		if label == nil or not isvalid(label.Entity) then
+		if not isvalid(label) or not isvalid(label.Entity) then
 			return
 		end
 		local owner = label.Entity
@@ -260,64 +276,68 @@ script UIMotionSequenceSupportLogic extends Logic
 		local duration = durationSeconds
 		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
 		local formatter = options ~= nil and type(options.formatter) == "function" and options.formatter or nil
-		if duration <= 0 or tickSeconds <= 0 or _ClientDisplaySettingsLogic:IsReducedMotion() then
-			label.Text = formatter ~= nil and formatter(toValue) or (prefix .. self:FormatInteger(toValue, groupDigits) .. suffix)
-			if options ~= nil and type(options.onCompleted) == "function" then
-				options.onCompleted()
+		local function RenderValue(value)
+			-- Formatting is an external callback boundary: a replacement owns all subsequent writes.
+			local text = formatter ~= nil and formatter(value) or (prefix .. self:FormatInteger(value, groupDigits) .. suffix)
+			if self.CountTokens[key] ~= token then return false end
+			if not isvalid(owner) or not isvalid(label) then
+				self:ClearCountKey(key)
+				return false
 			end
+			label.Text = text
+			return true
+		end
+		local function Finish()
+			-- Settle and detach before invoking the next presentation step on this label.
+			if not RenderValue(toValue) then return end
+			self:ClearCountKey(key)
+			if options ~= nil and type(options.onCompleted) == "function" then options.onCompleted() end
+		end
+		if duration <= 0 or tickSeconds <= 0 or _ClientDisplaySettingsLogic:IsReducedMotion() then
+			Finish()
 			return
 		end
 		local elapsed = 0
 		local previous = _UtilLogic.ElapsedSeconds
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
-			if self.CountTokens[key] ~= token then
-				_TimerService:ClearTimer(timerId)
+			if self.CountTokens[key] ~= token or self.CountTimers[key] ~= timerId then
 				return
 			end
-			if not isvalid(owner) then
-				-- CancelCountUp cannot help here: it early-returns on this same isvalid check, so
-				-- routing through it would leave this repeat timer spinning for the whole session.
-				-- Retire the token and clear the timer this closure owns, directly.
-				self.CountTokens[key] = (self.CountTokens[key] or 0) + 1
-				self.CountTimers[key] = nil
-				_TimerService:ClearTimer(timerId)
+			if not isvalid(owner) or not isvalid(label) or not owner.EnabledInHierarchy then
+				self:ClearCountKey(key)
+				return
+			end
+			if _ClientDisplaySettingsLogic:IsReducedMotion() then
+				Finish()
 				return
 			end
 			local now = _UtilLogic.ElapsedSeconds
 			elapsed += math.max(0, now - previous)
 			previous = now
 			local progress = math.min(1, elapsed / duration)
+			if progress >= 1 then
+				Finish()
+				return
+			end
 			local eased = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", progress)
 			local current = _FixedPointMathLogic:RoundHalfUp(fromValue + (toValue - fromValue) * eased)
-			label.Text = formatter ~= nil and formatter(current) or (prefix .. self:FormatInteger(current, groupDigits) .. suffix)
-			if progress >= 1 then
-				label.Text = formatter ~= nil and formatter(toValue) or (prefix .. self:FormatInteger(toValue, groupDigits) .. suffix)
-				self.CountTimers[key] = nil
-				_TimerService:ClearTimer(timerId)
-				if options ~= nil and type(options.onCompleted) == "function" then
-					options.onCompleted()
-				end
-			end
+			RenderValue(current)
 		end, tickSeconds)
 		self.CountTimers[key] = timerId
+		if timerId <= 0 then Finish() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every sequence timer so a later play session cannot inherit a pending step.
-		for _, timerId in pairs(self.CountTimers or {}) do
-			if timerId ~= nil and timerId > 0 then
-				_TimerService:ClearTimer(timerId)
-			end
+		for key, timerId in pairs(self.CountTimers or {}) do
+			self:ClearCountKey(key)
 		end
-		for _, timerId in pairs(self.ChainTimers or {}) do
-			if timerId ~= nil and timerId > 0 then
-				_TimerService:ClearTimer(timerId)
-			end
+		for key, pending in pairs(self.ChainTimers or {}) do
+			self:ReleaseChainStep(key, pending)
 		end
 		self.CountTimers = {}
-		self.CountTokens = {}
 		self.ChainTimers = {}
 	end
 

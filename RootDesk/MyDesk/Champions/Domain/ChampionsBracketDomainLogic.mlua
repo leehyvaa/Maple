@@ -63,7 +63,11 @@ script ChampionsBracketDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSettledReward(table registration, string league)
-		-- Resolves and permanently writes the final reward tier and placement to registration scalars.
+		-- Reads an existing earned entitlement; only an unsettled registration consults current preview policy.
+		if registration ~= nil and type(registration.settledRewardTier) == "string" and registration.settledRewardTier ~= "" then
+			return { stageId = registration.settledStageId or "", placement = registration.settledPlacement or 0,
+				rewardTier = registration.settledRewardTier }
+		end
 		local resolved = self:ResolvePreviewReward(registration, league)
 		if registration ~= nil then
 			registration.settledStageId = resolved.stageId

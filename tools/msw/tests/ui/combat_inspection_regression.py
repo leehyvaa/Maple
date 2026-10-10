@@ -53,6 +53,27 @@ class InspectionProjection(unittest.TestCase):
             assert(not find(after.effects,r.key))
         ''')
 
+    def test_snapshot_reads_work_without_the_mutating_status_manager(self):
+        self.h.lua.execute('''
+            local slow={id='SLOW',magnitudeBp=2000,expireTick=100}
+            local bonus={bonuses={attack=5},skillId='ONE',expireTick=100}
+            local channels={STATUS={SLOW=slow},BONUS={X=bonus},ARM={},MARK={}}
+            local unit={id='SPARSE',alive=true,hp=1,maxHp=1,v2MoveSpeedBp=1000,
+                combatStatusState={channels=channels}}
+            local before=_HttpService:JSONEncode(unit)
+            local manager=_CombatStatusLogic
+            _CombatStatusLogic=nil
+            local snapshot=q:Build(unit,{unit},1)
+            assert(snapshot.stats.v2MoveSpeedBp==-1000)
+            assert(find(snapshot.effects,'status:SLOW').values.magnitudeBp==2000)
+            assert(find(snapshot.effects,'bonus:X').values.attack==5)
+            assert(_HttpService:JSONEncode(unit)==before,'inspection changed sparse status storage')
+            _CombatStatusLogic=manager
+            for channel,bucket in pairs(channels) do
+                assert(manager:Peek(unit,channel)==bucket,'compatibility read changed bucket identity')
+            end
+        ''')
+
     def test_move_speed_shows_effective_slow_without_mutating_unit(self):
         # Playtest 2026-10-02: a slow changed movement but the panel kept the stat value.
         self.h.lua.execute('''
@@ -142,6 +163,11 @@ class InspectionClient(unittest.TestCase):
         install_native_localization(self.h)
         self.h.load_class('MonsterInfoTooltipPresenterLogic')
         self.h.load_class('SkillStoneIconPresentationLogic', {'Clear'})
+        # Refresh lays the HP/status HUD out through the authored art preset owner (identity when unauthored).
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        # Tooltip icons share the authored item-icon fit port.
+        self.h.load_class('ItemIconFitLogic')
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
@@ -205,7 +231,7 @@ class InspectionClient(unittest.TestCase):
             function entity()
                 serial=serial+1
                 local e={Id=tostring(serial),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={},SpriteGUIRendererComponent={},PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
+                    UITransformComponent={RectSize=Vector2(190,34),anchoredPosition=Vector2(0,0)},SpriteGUIRendererComponent={},PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
                 function e:GetChildByName(name)
                     if not self.children[name] then self.children[name]=entity() end
                     return self.children[name]

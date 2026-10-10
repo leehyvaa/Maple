@@ -18,6 +18,7 @@ class CheckpointArchiveRegression(unittest.TestCase):
         cls.h.load_class('MasterDataValueLogic', {'CopyValue', 'CopyJsonSafe', 'ContainsEveryKey'})
         cls.h.load_class('ExplorationCheckpointStorageLogic')
         cls.h.load_class('AutoSnapshotRetentionLogic', {'SaveArchive', 'LoadArchive', 'DeleteArchive'})
+        cls.h.load_class('ExplorationResultCodecLogic', {'PruneRetiredReportFields'})
 
     def setUp(self):
         # This fixture keeps the legacy writer as its control. The derived tag

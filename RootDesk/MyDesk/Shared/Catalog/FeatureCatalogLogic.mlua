@@ -6,7 +6,7 @@ script FeatureCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RefreshState(boolean reload)
-		-- Coordinates independent bounded-context catalogs without owning their data.
+		-- Reports the requested load mode while each domain owns its last-known-good data.
 		local operations = {
 			{ name = "LIVEOPS", target = _LiveOpsCatalogLogic },
 			{ name = "OBJECTIVE", target = _ObjectiveCatalogLogic },
@@ -17,7 +17,12 @@ script FeatureCatalogLogic extends Logic
 		local allReady = true
 		local revisions = 0
 		for _, operation in ipairs(operations) do
-			local ok = reload and operation.target:Reload() or operation.target:EnsureLoaded()
+			local ok = false
+			if reload then
+				ok = operation.target:Reload()
+			else
+				ok = operation.target:EnsureLoaded()
+			end
 			if ok then revisions += operation.target.Revision
 			else
 				allReady = false

@@ -13,11 +13,14 @@ script OperatorPlayerDirectoryLogic extends Logic
 	property table PendingSummaries = {}
 	property table NextScanAt = {}
 	property number CleanupAge = 0
+	property number RefreshSeconds = 30
+	property integer ProjectionMaxBytes = 8388608
 
 	@ExecSpace("ServerOnly")
 	method void ReleaseUser(string userId)
 		-- Cancel a read projection without removing queued durable summary writes.
 		self.Queries[userId], self.NextScanAt[userId] = nil, nil
+		if self._T.deliveryTickets ~= nil then self._T.deliveryTickets[userId] = nil end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -26,6 +29,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 		self.CleanupAge += math.max(0, delta)
 		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
 		self.CleanupAge = 0
+		local state = self._T.projection
+		if state ~= nil and not state.busy and (state.lastAccess or 0) + self:GetPolicy().OPS_CURSOR_TTL_SECONDS <= _UtilLogic.ElapsedSeconds then self._T.projection = nil end
 		for userId, query in pairs(self.Queries) do
 			if (query.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
 		end
@@ -39,6 +44,10 @@ script OperatorPlayerDirectoryLogic extends Logic
 		-- Release transient account-list pages at the world lifecycle boundary.
 		self.Queries, self.NextScanAt = {}, {}
 		self.CleanupAge = 0
+		self._T.projection = nil
+		self._T.deliveryTickets = nil
+		self._T.exactReads = nil
+		self._T.exactBusy = false self._T.nextExactRead = 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -49,10 +58,21 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ReadAccessCode(string userId)
-		-- A failed roster read must not masquerade as an account-read revocation.
-		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_READ")
+		-- Ordinary account reads use the same current policy as diagnostic disclosure.
+		return self:ResolveReadAccessCode(userId, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveReadAccessCode(string userId, boolean diagnostics)
+		-- One roster snapshot must satisfy the entire read scope; inspect the feature after that read.
+		local capability = diagnostics and "ACCOUNT_RAW_READ" or "ACCOUNT_READ"
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, capability)
 		if not access.ok then return access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" end
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return "FEATURE_DISABLED" end
+		if diagnostics then
+			local capabilities = access.entry.capabilities
+			if capabilities.ALL ~= true and capabilities.ACCOUNT_READ ~= true then return "OPERATOR_FORBIDDEN" end
+		end
 		return "OK"
 	end
 
@@ -81,7 +101,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if compareOp == "exists" then return true end
 		if compareOp == "isMissing" then return false end
 		if compareOp == "between" then
-			local colon = (string.find(raw or "", ":", 1, true))
+			local colon, _ = string.find(raw or "", ":", 1, true)
 			if colon == nil then return false end
 			local left = tonumber(string.sub(raw, 1, colon - 1))
 			local right = tonumber(string.sub(raw, colon + 1))
@@ -165,6 +185,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 	method void RememberSummary(table summary)
 		if summary == nil or summary.profileCode == nil then return end
 		self.PendingSummaries[summary.profileCode] = summary
+		self:Projection().notifications[summary.profileCode] = summary
 	end
 
 	@ExecSpace("ServerOnly")
@@ -240,156 +261,388 @@ script OperatorPlayerDirectoryLogic extends Logic
 		return table.concat(parts, "|")
 	end
 
+
 	@ExecSpace("ServerOnly")
-	method table ScanBudget(table query, integer budget)
-		local pages = query.pages
-		local observation = nil
-		pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
-		local consumed, steps = 0, 0
-		while consumed < budget and steps < 40 do
-			if self.Queries[query.actorUserId] ~= query then return end
-			steps = steps + 1
-			local items = pages:GetCurrentPageDatas()
-			if query.offset > #items then
-				if pages.IsLastPage then query.complete = true query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs() return end
-				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
-				local code = pages:LoadNextPageAndWait()
-				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
-				if code ~= 0 then query.failures = query.failures + 1 query.complete = false return end
-				pages:MoveToNextPageAndWait()
-				if self.Queries[query.actorUserId] ~= query then return end
-				query.offset = 1
-				items = pages:GetCurrentPageDatas()
+	method table Projection()
+		-- One instance read projection; actor permissions and pagination remain request-scoped.
+		if self._T.projection == nil then
+			self._T.projection = { rows = {}, generation = 0, hasData = false, dataUpdatedAtUtcMs = nil,
+				nextRefresh = 0, nextStep = 0, failures = 0, discovered = 0, verified = 0,
+				discoveryComplete = false, missing = {}, notifications = {} }
+		end
+		return self._T.projection
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRevoked(string code)
+		-- Unavailable authority must not authorize disclosure or erase the last confirmed view.
+		return code == "OPERATOR_FORBIDDEN" or code == "FEATURE_DISABLED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectionFailure(table state, string code, number nativeCode)
+		-- Back off the shared worker and preserve its published generation on every failure.
+		local worker = state.worker
+		if not state.hasData and worker ~= nil then state.rows = worker.rows end
+		state.lastAttemptAtUtcMs = worker and worker.attemptAt or _UtcSchedulePolicyLogic:NowUtcMs()
+		state.failureCode, state.nativeCode = code, nativeCode
+		state.failures = worker and math.max(1, worker.failures or 0) or 1
+		state.backoff = math.min(30, math.max(nativeCode == 1000005 and 30 or 5, (state.backoff or 2.5) * 2))
+		state.nextRefresh = _UtilLogic.ElapsedSeconds + state.backoff
+		state.worker = nil
+		state.refreshState = (state.hasData or next(state.rows) ~= nil) and (state.failures > 1 and "PARTIAL" or "STALE") or "UNAVAILABLE"
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StartProjectionRefresh(table state)
+		-- Compact persisted summaries feed every warm refresh; cold legacy discovery is separately bounded.
+		local candidate = {}
+		for profile, summary in pairs(state.rows) do candidate[profile] = summary end
+		state.worker = { rows = candidate, phase = "SUMMARY", offset = 1, failures = 0,
+			attemptAt = _UtcSchedulePolicyLogic:NowUtcMs(), startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), doRetry = state.discoveryComplete or next(state.missing) ~= nil }
+		state.lastAttemptAtUtcMs = state.worker.attemptAt
+		state.refreshState = "LOADING"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AcceptProjectionSummary(table state, table worker, table summary)
+		-- Never regress reset epochs or source observations; malformed candidates cannot erase rows.
+		if type(summary) ~= "table" or not _OperatorInspectionPolicyLogic:IsProfileCode(summary.profileCode)
+			or not _OperatorPlayerSummaryStorageLogic:IsSummary(summary, summary.profileCode)
+			or type(summary.resources) ~= "table" or type(summary.progression) ~= "table"
+			or type(summary.facilities) ~= "table" or type(summary.counts) ~= "table"
+			or (summary.expeditionName ~= nil and type(summary.expeditionName) ~= "string")
+			or (summary.progression.level ~= nil and type(summary.progression.level) ~= "number")
+			or (summary.resources.gold ~= nil and type(summary.resources.gold) ~= "number") then
+			worker.failures = worker.failures + 1
+			worker.failureCode = "SUMMARY_INVALID"
+			return
+		end
+		for _, values in ipairs({ summary.facilities, summary.counts, summary.resources.wallet or {} }) do
+			if type(values) ~= "table" then worker.failures = worker.failures + 1 worker.failureCode = "SUMMARY_INVALID" return end
+			for _, value in pairs(values) do
+				if type(value) ~= "number" then worker.failures = worker.failures + 1 worker.failureCode = "SUMMARY_INVALID" return end
 			end
-			if query.offset > #items then query.complete = true query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs() return end
-			local id = items[query.offset].UserId
-			query.offset = query.offset + 1
-			query.discovered = query.discovered + 1
-			if _OperatorInspectionPolicyLogic:IsProfileCode(id) then
-				consumed = consumed + 1
-				local read = _OperatorAccountReadAdapterLogic:ReadDomains(id)
-				if self.Queries[query.actorUserId] ~= query then return end
-				if not read.ok then
-					if read.code == "TARGET_NOT_VERIFIED" then query.skipped = (query.skipped or 0) + 1
-					else query.failures = query.failures + 1 end
+		end
+		local previous = worker.rows[summary.profileCode]
+		if previous ~= nil and not _OperatorPlayerSummaryStorageLogic:CanReplaceSummary(previous, summary) then return end
+		if previous == nil then
+			local count = 0
+			for _, _ in pairs(worker.rows) do count = count + 1 end
+			if count >= self:GetPolicy().OPS_DIRECTORY_MATCH_MAX then
+				worker.truncated = true worker.failures = worker.failures + 1 worker.failureCode = "PROJECTION_LIMIT" return
+			end
+		end
+		local oldBytes = previous ~= nil and #_HttpService:JSONEncode(previous) or 0
+		local candidateBytes = #_HttpService:JSONEncode(summary)
+		if worker.bytes == nil then
+			worker.bytes = 0
+			for _, row in pairs(worker.rows) do worker.bytes = worker.bytes + #_HttpService:JSONEncode(row) end
+		end
+		if worker.bytes - oldBytes + candidateBytes > self.ProjectionMaxBytes then
+			worker.failures = worker.failures + 1 worker.truncated = true worker.failureCode = "PROJECTION_LIMIT" return
+		end
+		worker.bytes = worker.bytes - oldBytes + candidateBytes
+		worker.rows[summary.profileCode] = summary
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScanBudget(table state, integer budget)
+		-- A shared worker consumes at most budget entries; query switching cannot multiply storage work.
+		local worker = state.worker
+		if worker == nil or state.busy or self._T.exactBusy or _UtilLogic.ElapsedSeconds < state.nextStep then return end
+		state.busy = true
+		state.nextStep = _UtilLogic.ElapsedSeconds + 2
+		local success, errorText = pcall(function()
+			local used, steps = 0, 0
+			while steps < 40 and state.worker == worker do
+				steps = steps + 1
+				if worker.phase == "SUMMARY" then
+					if worker.pages == nil then
+						local listing = _OperatorPlayerSummaryStorageLogic:ReadPages()
+						if not listing.ok then self:ProjectionFailure(state, listing.code, listing.nativeCode) return end
+						worker.pages = listing.pages
+						if listing.missing then worker.phase = "DISCOVERY" worker.offset = 1 continue end
+					end
+					local entries = worker.pages:GetCurrentPageDatas() or {}
+					if worker.offset > #entries then
+						if worker.pages.IsLastPage then worker.phase = "DISCOVERY" worker.pages = nil worker.offset = 1 continue end
+						local moved = _OperatorPlayerSummaryStorageLogic:NextPage(worker.pages)
+						if not moved.ok then self:ProjectionFailure(state, moved.code, moved.nativeCode) return end
+						worker.offset = 1 continue
+					end
+					if used >= budget then return end
+					local decoded = _OperatorPlayerSummaryStorageLogic:ReadItem(entries[worker.offset])
+					worker.offset = worker.offset + 1 used = used + 1
+					if decoded.ok then self:AcceptProjectionSummary(state, worker, decoded.summary)
+					else worker.failures = worker.failures + 1 worker.failureCode = decoded.code end
+				elseif worker.phase == "DISCOVERY" then
+					if state.discoveryLimited then worker.truncated = true worker.failures = worker.failures + 1 worker.failureCode = "PROJECTION_LIMIT" worker.phase = "RETRY" continue end
+					if state.discoveryComplete then worker.phase = "RETRY" continue end
+					if state.accountPages == nil then
+						local listing = _SharedStorageLogic:ReadAccountDirectoryPages()
+						if listing.code ~= 0 or listing.pages == nil then self:ProjectionFailure(state, "ACCOUNT_READ_FAILED", listing.code) return end
+						state.accountPages, state.accountOffset = listing.pages, 1
+					end
+					local pages = state.accountPages
+					local entries = pages:GetCurrentPageDatas() or {}
+					if state.accountOffset > #entries then
+						if pages.IsLastPage then state.discoveryComplete = true state.accountPages = nil worker.phase = "RETRY" continue end
+						local observation = nil
+						pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
+						local code = pages:LoadNextPageAndWait()
+						pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+						if code ~= 0 then self:ProjectionFailure(state, "ACCOUNT_READ_FAILED", code) return end
+						pages:MoveToNextPageAndWait() state.accountOffset = 1 continue
+					end
+					if state.discovered >= self:GetPolicy().OPS_DIRECTORY_MATCH_MAX then
+						state.discoveryLimited = true state.accountPages = nil worker.truncated = true
+						worker.failures = worker.failures + 1 worker.failureCode = "PROJECTION_LIMIT" worker.phase = "RETRY" continue
+					end
+					if used >= budget then return end
+					local profile = entries[state.accountOffset].UserId
+					state.accountOffset = state.accountOffset + 1 used = used + 1 state.discovered = state.discovered + 1
+					if _OperatorInspectionPolicyLogic:IsProfileCode(profile) and worker.rows[profile] == nil then
+						local read = _OperatorAccountReadAdapterLogic:ReadDomains(profile)
+						if not read.ok or read.complete == false then
+							if read.code ~= "TARGET_NOT_VERIFIED" then
+								state.missing[profile] = true worker.failures = worker.failures + 1 worker.failureCode = read.code == "OK" and "ACCOUNT_READ_FAILED" or read.code worker.nativeCode = read.nativeCode
+								if read.nativeCode == 1000005 then self:ProjectionFailure(state, read.code, read.nativeCode) return end
+							end
+						else
+							local built = _OperatorAccountReadAdapterLogic:BuildSummary(read)
+							if built.ok then self:AcceptProjectionSummary(state, worker, built.summary) state.verified = state.verified + 1
+							else worker.failures = worker.failures + 1 worker.failureCode = built.code state.missing[profile] = true end
+						end
+					end
+				elseif worker.phase == "RETRY" then
+					-- Rotate unresolved legacy accounts so one failing prefix cannot starve later profiles.
+					if not worker.doRetry then worker.phase = "DONE" continue end
+					if worker.retryProfiles == nil then
+						worker.retryProfiles = {}
+						for profile, _ in pairs(state.missing) do table.insert(worker.retryProfiles, profile) end
+						table.sort(worker.retryProfiles)
+						worker.retryCount = 0
+					end
+					local profiles = worker.retryProfiles
+					if #profiles == 0 or worker.retryCount >= math.min(budget, #profiles) then worker.phase = "DONE" continue end
+					if used >= budget then return end
+					local index = ((state.retryOffset or 0) % #profiles) + 1
+					local profile = profiles[index]
+					state.retryOffset = index worker.retryCount = worker.retryCount + 1 used = used + 1
+					local read = _OperatorAccountReadAdapterLogic:ReadDomains(profile)
+					if read.ok and read.complete ~= false then
+						local built = _OperatorAccountReadAdapterLogic:BuildSummary(read)
+						if built.ok then self:AcceptProjectionSummary(state, worker, built.summary) state.missing[profile] = nil
+						else worker.failures = worker.failures + 1 worker.failureCode = built.code end
+					else
+						worker.failures = worker.failures + 1 worker.failureCode = read.code == "OK" and "ACCOUNT_READ_FAILED" or read.code worker.nativeCode = read.nativeCode
+						if read.nativeCode == 1000005 then self:ProjectionFailure(state, read.code, read.nativeCode) return end
+					end
 				else
-					query.verified = query.verified + 1
-					local built = _OperatorAccountReadAdapterLogic:BuildSummary(read)
-					if built.ok and self:Matches(built.summary, query.request) then
-						table.insert(query.matches, built.summary)
-						self:RememberSummary(built.summary)
-					elseif not built.ok then query.failures = query.failures + 1 end
+					for _, summary in pairs(state.notifications) do self:AcceptProjectionSummary(state, worker, summary) end
+					if next(state.missing) ~= nil then worker.failures = worker.failures + 1 worker.failureCode = worker.failureCode or "ACCOUNT_READ_FAILED" end
+					if worker.failures > 0 or worker.truncated then
+						if not state.hasData then state.rows = worker.rows end
+						self:ProjectionFailure(state, worker.failureCode or "ACCOUNT_READ_FAILED", worker.nativeCode) return
+					end
+					state.rows = worker.rows state.notifications = {}
+					state.generation = state.generation + 1 state.hasData = true state.failures = 0 state.backoff = 0
+					state.dataUpdatedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+					state.finishedAt = state.dataUpdatedAtUtcMs state.startedAt = worker.startedAt
+					state.refreshState = "FRESH" state.nativeCode = nil state.failureCode = nil
+					state.nextRefresh = _UtilLogic.ElapsedSeconds + self.RefreshSeconds state.worker = nil
+					log("[VRF] OPS_DIRECTORY publication generation=" .. tostring(state.generation))
+					return
 				end
 			end
+		end)
+		state.busy = false
+		if not success then
+			log_warning("DE-OPS DIRECTORY_PROJECTION_FAILED")
+			self:ProjectionFailure(state, "ACCOUNT_READ_FAILED", nil)
 		end
 	end
 
 	@ExecSpace("ServerOnly")
-	method table List(string userId, table request)
-		-- An unfinished scan keeps its cursor and returns no confirmed rows. Pages start after one sort.
-		local accessCode = self:ReadAccessCode(userId)
-		if accessCode ~= "OK" then return { ok = false, code = accessCode } end
-		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
-		if request.filters ~= nil then
-			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
-				return { ok = false, code = "ARGUMENT_INVALID" }
+	method table ListExact(string userId, table request)
+		-- Exact lookup reaches accounts outside the bounded directory without starting a world-wide scan.
+		local profile = request.searchValue
+		local now = _UtilLogic.ElapsedSeconds
+		self._T.deliveryTickets = self._T.deliveryTickets or {}
+		local ticket = _UtilLogic:NewGuid()
+		self._T.deliveryTickets[userId] = ticket
+		self._T.exactReads = self._T.exactReads or {}
+		local entry = self._T.exactReads[profile]
+		local state = self:Projection()
+		if entry == nil then
+			local count = 0
+			for _, _ in pairs(self._T.exactReads) do count = count + 1 end
+			if count >= 32 then
+				local oldest, oldestAt = nil, math.huge
+				for key, value in pairs(self._T.exactReads) do if (value.usedAt or 0) < oldestAt then oldest, oldestAt = key, value.usedAt or 0 end end
+				if oldest ~= nil then self._T.exactReads[oldest] = nil end
 			end
-			for _, filter in ipairs(request.filters) do
-				if type(filter) ~= "table"
-					or (filter.field ~= nil and type(filter.field) ~= "string")
-					or (filter["operator"] ~= nil and type(filter["operator"]) ~= "string") then
-					return { ok = false, code = "ARGUMENT_INVALID" }
+			entry = { summary = state.rows[profile], generation = 0, fromSummary = state.rows[profile] ~= nil }
+			entry.updatedAt = entry.summary ~= nil and entry.summary.observedAtUtcMs or nil
+			self._T.exactReads[profile] = entry
+		end
+		entry.usedAt = now
+		local cacheHit = true
+		local mode = request.refreshMode or "REUSE"
+		local wanted = entry.summary == nil or mode == "FORCE" or (mode == "AUTO" and now >= (entry.nextAuto or 0))
+		if not entry.busy and not self._T.exactBusy and not state.busy and now >= (self._T.nextExactRead or 0)
+			and now >= (entry.retryAt or 0) and (entry.summary == nil or mode == "FORCE" or (mode == "AUTO" and now >= (entry.nextAuto or 0))) then
+			entry.busy = true self._T.exactBusy = true self._T.nextExactRead = now + 2 entry.attemptAt = _UtcSchedulePolicyLogic:NowUtcMs()
+			local readOk, read = pcall(function() return _OperatorAccountReadAdapterLogic:ReadDomains(profile) end)
+			entry.busy = false self._T.exactBusy = false
+			local buildOk, built = pcall(function() return readOk and read.ok and read.complete ~= false and _OperatorAccountReadAdapterLogic:BuildSummary(read) or nil end)
+			if buildOk and built ~= nil and built.ok then
+				entry.summary = built.summary entry.failureCode = nil entry.nativeCode = nil entry.backoff = 0
+				entry.fromSummary = false
+				entry.updatedAt = read.observedAtUtcMs entry.generation = entry.generation + 1 entry.nextAuto = now + self.RefreshSeconds
+				cacheHit = false
+			else
+				entry.failureCode = readOk and (read.code == "OK" and "ACCOUNT_READ_FAILED" or read.code) or "ACCOUNT_READ_FAILED"
+				entry.nativeCode = readOk and read.nativeCode or nil
+				entry.backoff = math.min(30, math.max(entry.nativeCode == 1000005 and 30 or 5, (entry.backoff or 2.5) * 2))
+				entry.retryAt = now + entry.backoff
+				if entry.nativeCode == 1000005 then
+					self._T.nextExactRead = entry.retryAt state.nextStep = entry.retryAt state.nextRefresh = math.max(state.nextRefresh, entry.retryAt)
 				end
 			end
 		end
-		local pageSize = tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit()
-		pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(pageSize)))
-		request.pageSize = pageSize
-		local now = _UtilLogic.ElapsedSeconds
-		if now < (self.NextScanAt[userId] or 0) then return { ok = false, code = "RATE_LIMITED" } end
-		local signature = self:QuerySignature(request)
+		local accessCode = self:ReadAccessCode(userId)
+		if accessCode ~= "OK" then if self:IsRevoked(accessCode) then self:ReleaseUser(userId) end return { ok = false, code = accessCode } end
+		if self._T.deliveryTickets == nil or self._T.deliveryTickets[userId] ~= ticket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		local rows = {}
+		if entry.summary ~= nil and self:Matches(entry.summary, request) then table.insert(rows, self:PublicRow(entry.summary)) end
+		local failed = entry.failureCode ~= nil
+		local loading = entry.busy or (wanted and cacheHit and not failed)
 		local query = self.Queries[userId]
-		if query ~= nil and (query.expires or 0) <= now then self:ReleaseUser(userId) query = nil end
+		local signature = self:QuerySignature(request)
+		if (request.cursor or "") ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		if query == nil or query.signature ~= signature or query.generation ~= entry.generation then
+			query = { signature = signature, generation = entry.generation, snapshotId = _UtilLogic:NewGuid(), expires = now + self:GetPolicy().OPS_CURSOR_TTL_SECONDS }
+			self.Queries[userId] = query
+		end
+		return { ok = not failed and not loading, code = failed and entry.failureCode or (loading and "RATE_LIMITED" or "OK"), rows = rows,
+			querySnapshotId = query.snapshotId, nextCursor = "", provisional = loading, hasData = entry.summary ~= nil,
+			refreshState = loading and "LOADING" or (failed and (entry.summary ~= nil and "STALE" or "UNAVAILABLE") or "FRESH"),
+			dataUpdatedAtUtcMs = entry.updatedAt, lastAttemptAtUtcMs = entry.attemptAt,
+			retryAfterSeconds = math.max(loading and 1 or 0, math.max(entry.retryAt or 0, self._T.nextExactRead or 0) - _UtilLogic.ElapsedSeconds),
+			cacheHit = cacheHit, generation = entry.generation, nativeCode = entry.nativeCode,
+			failureCode = entry.failureCode or (loading and "RATE_LIMITED" or nil),
+			knownMatchedCount = #rows, totalMatchedCount = not failed and not loading and #rows or nil,
+			globalSortComplete = not loading, exactResult = not failed and not loading,
+			coverage = { state = loading and "SCAN_IN_PROGRESS" or "SCAN_COMPLETE", enumerationComplete = not loading,
+				readFailures = failed and 1 or 0, discoveredStores = 1, verifiedAccounts = entry.summary ~= nil and 1 or 0,
+				summariesReady = #rows, atomicSnapshot = false, sourceConsistency = entry.fromSummary and "COMPACT_SUMMARY_OBSERVATION" or "EXACT_ACCOUNT_OBSERVATION" } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table List(string userId, table request)
+		-- Authorization is current on every delivery; display caches are never mutation authority.
+		local accessCode = self:ReadAccessCode(userId)
+		if accessCode ~= "OK" then
+			if self:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+			return { ok = false, code = accessCode }
+		end
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		for _, field in ipairs({ "searchField", "searchOperator", "searchValue", "sortField", "sortDirection", "cursor", "refreshMode" }) do
+			if request[field] ~= nil and type(request[field]) ~= "string" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		end
+		local mode = request.refreshMode or "REUSE"
+		if mode ~= "REUSE" and mode ~= "AUTO" and mode ~= "FORCE" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if request.filters ~= nil then
+			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then return { ok = false, code = "ARGUMENT_INVALID" } end
+			for _, filter in ipairs(request.filters) do
+				if type(filter) ~= "table" or (filter.field ~= nil and type(filter.field) ~= "string")
+					or (filter["operator"] ~= nil and type(filter["operator"]) ~= "string") then return { ok = false, code = "ARGUMENT_INVALID" } end
+			end
+		end
+		if request.searchField == "profileCode" and (request.searchValue or "") ~= ""
+			and not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit())))
+		request.pageSize = pageSize
+		if request.searchField == "profileCode" and (request.searchValue or "") ~= "" then return self:ListExact(userId, request) end
+		local signature = self:QuerySignature(request)
 		local cursor = request.cursor or ""
+		local query = self.Queries[userId]
+		local state = self:Projection()
+		local now = _UtilLogic.ElapsedSeconds
+		state.lastAccess = now
+		if query ~= nil and query.expires <= now then self:ReleaseUser(userId) query = nil end
 		local pageStart = 1
 		local continuingPage = string.sub(cursor, 1, 5) == "PAGE:"
-		local continuingScan = string.sub(cursor, 1, 5) == "SCAN:"
-		if cursor == "" or query == nil or query.signature ~= signature then
-			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			query = { snapshotId = _UtilLogic:NewGuid(), signature = signature, request = request, matches = {}, offset = 1,
-				discovered = 0, verified = 0, failures = 0, complete = false, sorted = false, truncated = false,
-				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId, expires = now + self:GetPolicy().OPS_CURSOR_TTL_SECONDS }
-			self.Queries[userId] = query
-			if request.searchField == "profileCode" and request.searchValue ~= nil and request.searchValue ~= "" then
-				if not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
-				local read = _OperatorAccountReadAdapterLogic:ReadDomains(request.searchValue)
-				if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-				query.discovered = 1
-				query.complete = true
-				query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
-				if read.ok then
-					query.verified = 1
-					local built = _OperatorAccountReadAdapterLogic:BuildSummary(read)
-					if built.ok and self:Matches(built.summary, request) then table.insert(query.matches, built.summary) end
-				elseif read.code ~= "TARGET_NOT_VERIFIED" then query.failures = 1 end
-			else
-				local listing = _SharedStorageLogic:ReadAccountDirectoryPages()
-				if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-				if listing.code ~= 0 or listing.pages == nil then
-					self:ReleaseUser(userId) return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code }
-				end
-				query.pages = listing.pages
-				self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
-			end
-		elseif continuingScan then
-			if cursor ~= query.scanCursor or query.complete then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
-		elseif continuingPage then
-			if not query.complete or not query.sorted then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			local snapshot, indexText = string.match(cursor, "^PAGE:([^:]+):(%d+)$")
-			pageStart = tonumber(indexText) or 0
-			if snapshot ~= query.snapshotId or pageStart < 1 then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-		else
-			return { ok = false, code = "SNAPSHOT_EXPIRED" }
+		if cursor ~= "" then
+			if query == nil or query.signature ~= signature then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			if continuingPage then
+				local snapshotParts = { string.match(cursor, "^PAGE:([^:]+):(%d+)$") }
+				local snapshot, indexText = snapshotParts[1], snapshotParts[2]
+				pageStart = tonumber(indexText) or 0
+				if not query.sorted or snapshot ~= query.snapshotId or pageStart < 1 then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			elseif cursor ~= query.scanCursor then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 		end
-		if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-		query.expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_CURSOR_TTL_SECONDS
-		if #query.matches >= self:GetPolicy().OPS_DIRECTORY_MATCH_MAX and not query.complete then
-			query.truncated = true
-			query.complete = true
-			query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
+		local before = state.generation
+		self._T.deliveryTickets = self._T.deliveryTickets or {}
+		local ticket = _UtilLogic:NewGuid()
+		self._T.deliveryTickets[userId] = ticket
+		-- A bounded refresh that cannot start/advance is pending, not a successful fresh observation.
+		local deferred = not continuingPage and mode ~= "REUSE" and
+			((state.worker == nil and now < state.nextRefresh)
+			or (state.worker ~= nil and (state.busy or self._T.exactBusy or now < state.nextStep)))
+		if not continuingPage then
+			if state.worker == nil and now >= state.nextRefresh and (not state.hasData or mode ~= "REUSE") then self:StartProjectionRefresh(state) end
+			if state.worker ~= nil then self:ScanBudget(state, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET) end
 		end
-		if query.complete and not query.sorted then
-			local stored = query.request or request
-			self:SortMatches(query.matches, stored.sortField or "profileCode", stored.sortDirection or "asc")
-			query.sorted = true
-		end
-		if query.complete then query.pages = nil end
-		self.NextScanAt[userId] = now + 2
 		accessCode = self:ReadAccessCode(userId)
-		if accessCode ~= "OK" then self.Queries[userId] = nil return { ok = false, code = accessCode } end
-		local rows = {}
-		local nextCursor = ""
-		local provisional = not query.complete
-		if provisional then
-			query.scanCursor = "SCAN:" .. query.snapshotId .. ":" .. tostring(query.discovered)
+		if accessCode ~= "OK" then
+			if self:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+			return { ok = false, code = accessCode }
+		end
+		if self._T.deliveryTickets == nil or self._T.deliveryTickets[userId] ~= ticket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		local failed = state.worker == nil and state.failureCode ~= nil
+		if not continuingPage and (query == nil or query.signature ~= signature or not query.sorted or not query.hasData
+			or (cursor == "" and not failed and query.generation ~= state.generation)) then
+			local matches = {}
+			for _, summary in pairs(state.rows) do if self:Matches(summary, request) then table.insert(matches, summary) end end
+			local provisional = not state.hasData and state.worker ~= nil
+			if not provisional then self:SortMatches(matches, request.sortField or "profileCode", request.sortDirection or "asc") end
+			query = { snapshotId = _UtilLogic:NewGuid(), signature = signature, matches = matches, sorted = not provisional,
+				generation = state.generation, hasData = state.hasData or (not provisional and next(state.rows) ~= nil), dataUpdatedAtUtcMs = state.dataUpdatedAtUtcMs,
+				expires = now + self:GetPolicy().OPS_CURSOR_TTL_SECONDS, complete = state.discoveryComplete,
+				discovered = state.discovered, verified = state.verified, failures = state.failures,
+				startedAt = state.startedAt, finishedAt = state.finishedAt, provisional = provisional }
+			self.Queries[userId] = query
+		end
+		query.expires = now + self:GetPolicy().OPS_CURSOR_TTL_SECONDS
+		local rows, nextCursor = {}, ""
+		if query.provisional then
+			query.scanCursor = "SCAN:" .. query.snapshotId .. ":" .. tostring(state.discovered)
 			nextCursor = query.scanCursor
 		else
 			local lastIndex = math.min(#query.matches, pageStart + pageSize - 1)
 			for index = pageStart, lastIndex do table.insert(rows, self:PublicRow(query.matches[index])) end
 			if lastIndex < #query.matches then nextCursor = "PAGE:" .. query.snapshotId .. ":" .. tostring(lastIndex + 1) end
 		end
-		local exact = query.complete == true and query.failures == 0 and query.truncated ~= true
-		local response = { ok = true, code = "OK", rows = rows, querySnapshotId = query.snapshotId, nextCursor = nextCursor,
-			provisional = provisional, coverage = self:Coverage(query), knownMatchedCount = #query.matches,
-			totalMatchedCount = exact and #query.matches or nil, globalSortComplete = query.sorted == true, exactResult = exact }
-		log("DE-OPS CREDIT operation=LIST_PLAYERS functionGroup=OPERATOR_READ nativeMethod=BatchGetAndWait keyCount="
-			.. tostring(query.verified) .. " requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit=false accountCount="
-			.. tostring(query.verified) .. " operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
-			.. tostring(query.complete))
-		log("DE-OPS PLAYER_DIRECTORY rows=" .. tostring(#rows) .. " matched=" .. tostring(#query.matches)
-			.. " complete=" .. tostring(query.complete) .. " failures=" .. tostring(query.failures)
-			.. " provisional=" .. tostring(provisional) .. " snapshot=" .. tostring(query.snapshotId))
+		local exact = state.hasData and query.hasData and query.complete and query.failures == 0
+		local response = { ok = not failed and not deferred,
+			code = failed and (state.failureCode or "ACCOUNT_READ_FAILED") or (deferred and "RATE_LIMITED" or "OK"), rows = rows,
+			querySnapshotId = query.snapshotId, nextCursor = nextCursor, provisional = query.provisional,
+			coverage = self:Coverage(query), knownMatchedCount = #query.matches, totalMatchedCount = exact and #query.matches or nil,
+			globalSortComplete = query.sorted, exactResult = exact == true,
+			refreshState = deferred and not failed and "LOADING" or (state.refreshState or "LOADING"),
+			hasData = query.hasData, dataUpdatedAtUtcMs = query.dataUpdatedAtUtcMs, lastAttemptAtUtcMs = state.lastAttemptAtUtcMs,
+			retryAfterSeconds = math.max(deferred and 1 or 0, math.max(state.nextRefresh, state.worker ~= nil and state.nextStep or 0) - _UtilLogic.ElapsedSeconds),
+			cacheHit = before == state.generation, generation = query.generation, nativeCode = state.nativeCode,
+			failureCode = state.failureCode or (deferred and "RATE_LIMITED" or nil) }
+		response.coverage.readFailures = state.failures
+		response.coverage.truncated = state.discoveryLimited == true or state.failureCode == "PROJECTION_LIMIT"
+		response.coverage.sourceConsistency = "COMPACT_SUMMARY_OBSERVATIONS_NOT_GLOBAL_ATOMIC_SNAPSHOT"
+		log("DE-OPS PLAYER_DIRECTORY rows=" .. tostring(#rows) .. " cacheHit=" .. tostring(response.cacheHit)
+			.. " state=" .. response.refreshState .. " failures=" .. tostring(state.failures))
 		return response
 	end
 

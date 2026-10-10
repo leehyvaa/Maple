@@ -459,8 +459,14 @@ script TrailerSceneFixtureLogic extends Logic
 		roster.themeId = scene.themeId
 		local cursor = #runtime.cues
 		_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
-		local outcome = _HeadlessCombatLogic:AdvanceBattleTo(runtime, encounter.limitTick or runtime.maxTicks)
+		local executed, outcome = pcall(function()
+			return _HeadlessCombatLogic:AdvanceBattleTo(runtime, encounter.limitTick or runtime.maxTicks)
+		end)
 		_SharedBossCombatPolicyLogic:PopCombatContext()
+		if not executed then
+			log_error("DE-TRAILER SHARED_SIMULATION_FAILED")
+			return nil
+		end
 		local cues = {}
 		local hasEnd = false
 		for index = cursor + 1, #runtime.cues do

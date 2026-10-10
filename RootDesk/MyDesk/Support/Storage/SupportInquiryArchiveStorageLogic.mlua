@@ -1,0 +1,404 @@
+@Logic
+script SupportInquiryArchiveStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean Eligible(table ticket, string key)
+		-- Only supported, consented frozen submissions may enter the trusted automatic path.
+		if type(ticket) ~= "table" then return false end
+		if ticket.diagnosticsCompact ~= nil then
+			if ticket.diagnosticFormat ~= 2 and ticket.diagnosticFormat ~= 3 then return false end
+		elseif type(ticket.diagnostics) ~= "table" or (ticket.diagnosticFormat ~= nil and ticket.diagnosticFormat ~= 1) then return false end
+		return type(ticket) == "table" and ticket.schemaVersion == 1 and ticket.ticketId == key
+			and _SupportInquiryPolicyLogic:IsTicketKey(key) and ticket.attached == true
+			and ticket.noticeVersion == 7
+			and type(ticket.profileCode) == "string" and _OperatorProfileCodeLogic:IsValid(ticket.profileCode)
+			and string.sub(key, 1, #ticket.profileCode + 8) == "ticket:" .. ticket.profileCode .. ":"
+			and _SupportInquiryPolicyLogic:IsCategory(ticket.category or "") and type(ticket.body) == "string"
+			and #ticket.body <= 1800 and string.match(ticket.body, "%S") ~= nil
+			and _CoreSchemaLogic:IsFiniteInteger(ticket.createdAtUtcMs, 0, 9007199254740991)
+			and _CoreSchemaLogic:IsFiniteInteger(ticket.expiresAtUtcMs, ticket.createdAtUtcMs + 1, 9007199254740991)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ExportId(string key, string worldId, string environment)
+		-- Scope-qualified identity stays unchanged across restarts/builds and cannot collide with manual GUIDs.
+		local profileParts = { string.match(key, "^ticket:([%w_%-]+):([%w%-]+)$") }
+		local profile, submission = profileParts[1], profileParts[2]
+		if profile == nil or type(worldId) ~= "string" or #worldId < 1 or #worldId > 128
+			or string.match(worldId, "^[%w_%-]+$") == nil then return "" end
+		local id = "support-auto-v1-" .. environment .. "-" .. worldId .. "-" .. profile .. "-" .. submission
+		return #id <= 256 and id or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InitialState(table ticket)
+		-- This small branch joins the original atomic receipt; legacy absence is added with header CAS.
+		if not self:Eligible(ticket, ticket.ticketId or "") then return nil end
+		local environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"
+		local id = self:ExportId(ticket.ticketId, Environment.WorldId, environment)
+		if id == "" then return nil end
+		return {schemaVersion=1,formatVersion=1,exportId=id,worldId=Environment.WorldId,environment=environment,
+			state="PENDING",attempts=0,nextAttemptAtUtcMs=0}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidState(table state, string key)
+		-- Unknown/corrupt delivery versions are preserved, never converted to a new pending export.
+		if type(state) ~= "table" or state.schemaVersion ~= 1 or state.formatVersion ~= 1
+			or state.worldId ~= Environment.WorldId or state.environment ~= (Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER")
+			or state.exportId ~= self:ExportId(key, state.worldId, state.environment)
+			or state.exportId == "" or not _CoreSchemaLogic:IsFiniteInteger(state.attempts, 0, 999999)
+			or not _CoreSchemaLogic:IsFiniteInteger(state.nextAttemptAtUtcMs, 0, 9007199254740991) then return false end
+		if state.state ~= "PENDING" and state.state ~= "SENDING" and state.state ~= "RETRY"
+			and state.state ~= "STORED" and state.state ~= "BLOCKED" then return false end
+		if state.state == "SENDING" and (type(state.claimId) ~= "string" or state.claimId == "") then return false end
+		if state.bodyBytes ~= nil and not _CoreSchemaLogic:IsFiniteInteger(state.bodyBytes, 1, 1200000) then return false end
+		if state.bodyChecksum ~= nil and not _CoreSchemaLogic:IsFiniteInteger(state.bodyChecksum, 0, 2147483646) then return false end
+		return (state.bodyBytes == nil) == (state.bodyChecksum == nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadHeader(string key)
+		-- One fresh native read; fallback bytes are never delivery authority.
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SUPPORT_ARCHIVE_READ","GetAndWait",nil,1,"",1) end)
+		local code, raw = _DataStorageService:GetGlobalDataStorage(_SupportInquiryStorageLogic.StorageName):GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw or "") end)
+		if code == 1000002 or (code == 0 and (raw == nil or raw == "")) then return {ok=false,code="NOT_FOUND"} end
+		if code ~= 0 then return {ok=false,code="STORAGE_READ_FAILED",nativeCode=code} end
+		local ok, header = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or not self:Eligible(header,key) then return {ok=false,code="ARCHIVE_INELIGIBLE"} end
+		return {ok=true,header=header,raw=raw}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpdateHeader(string key, string expected, table header)
+		-- CAS changes only small delivery metadata, preserving Discord, manifest and unknown original fields.
+		local encoded, raw = pcall(function() return _HttpService:JSONEncode(header) end)
+		if not encoded or #raw > 50000 then return {ok=false,code="ARCHIVE_HEADER_UNAVAILABLE"} end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SUPPORT_ARCHIVE_STATE","UpdateAndWait",{raw},1,"",1) end)
+		local code, value = _DataStorageService:GetGlobalDataStorage(_SupportInquiryStorageLogic.StorageName):UpdateAndWait(key,expected,raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+		return {ok=code==0,code=code==0 and "OK" or "ARCHIVE_STATE_DEFERRED",nativeCode=code,raw=raw}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Canonical(table root)
+		-- Format1 canonical bytes: retain this version's ordering/number/string rules permanently.
+		local active, remaining = {}, 100000
+		local function quote(value)
+			return '"' .. string.gsub(value, '[%z\1-\31\\"]', function(char)
+				if char == '"' then return '\\"' end
+				if char == "\\" then return "\\\\" end
+				return string.format("\\u%04x", string.byte(char))
+			end) .. '"'
+		end
+		local function encode(value, depth)
+			remaining = remaining - 1
+			if remaining < 0 or depth > 20 then error("DE-SUPPORT ARCHIVE_FORMAT_LIMIT") end
+			local kind = type(value)
+			if kind == "string" then return quote(value) end
+			if kind == "boolean" then return value and "true" or "false" end
+			if kind == "number" then
+				if value ~= value or value == math.huge or value == -math.huge then error("DE-SUPPORT ARCHIVE_FORMAT_NUMBER") end
+				if value == 0 then return "0" end
+				return value == math.floor(value) and string.format("%.0f",value) or string.format("%.17g",value)
+			end
+			if kind ~= "table" or active[value] then error("DE-SUPPORT ARCHIVE_FORMAT_VALUE") end
+			active[value] = true
+			local keys, numeric = {}, false
+			for key, _ in pairs(value) do
+				if type(key) == "number" then numeric = true end
+				table.insert(keys,key)
+			end
+			local parts = {}
+			if numeric then
+				if #keys ~= #value then error("DE-SUPPORT ARCHIVE_FORMAT_ARRAY") end
+				for index=1,#value do table.insert(parts,encode(value[index],depth+1)) end
+			else
+				for _,key in ipairs(keys) do if type(key) ~= "string" then error("DE-SUPPORT ARCHIVE_FORMAT_KEY") end end
+				table.sort(keys)
+				for _,key in ipairs(keys) do table.insert(parts,quote(key) .. ":" .. encode(value[key],depth+1)) end
+			end
+			active[value] = nil
+			return (numeric and "[" or "{") .. table.concat(parts,",") .. (numeric and "]" or "}")
+		end
+		return encode(root,0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FrozenTimeline(table ticket)
+		-- Format1 uses a fixed submitted-data vocabulary, never a changing build/policy decoder.
+		if ticket.diagnosticsCompact ~= nil and ticket.diagnosticFormat ~= 2 and ticket.diagnosticFormat ~= 3 then return {ok=false} end
+		if ticket.diagnosticsCompact == nil and ticket.diagnosticFormat ~= nil and ticket.diagnosticFormat ~= 1 then return {ok=false} end
+		local actions = {OPEN_PRODUCT_HOME=true,OPEN_MANAGEMENT=true,OPEN_MANUAL=true,OPEN_AUTO=true,
+			OPEN_SHOP=true,OPEN_MAILBOX=true,OPEN_SCOUT=true,OPEN_TRANSFER_MARKET=true,OPEN_SETTINGS=true,
+			OPEN_CHAMPIONS=true,OPEN_SUPPORT=true,OPEN_DUNGEON_EXPEDITION=true,PAYMENT_PROMPT=true,PurchaseShop=true,
+			ClaimGeneralMail=true,ClaimAllGeneralMail=true,StartRun=true,ChooseNode=true,ManualCommand=true,
+			ClaimResult=true,StartAuto=true,ClaimAuto=true,InstantCompleteClinicJob=true,ExecuteOperatorCommand=true,
+			PlaceTransferBid=true,ReleaseCharacter=true,ReadMarketMail=true}
+		local fields={"phase","code","requestId","subjectKind","subjectId","screen","tab","build","content","balance"}
+		local input = {}
+		if ticket.diagnosticsCompact ~= nil then
+			if type(ticket.diagnosticsCompact) ~= "string" or #ticket.diagnosticsCompact > 420000 then return {ok=false} end
+			for line in string.gmatch(ticket.diagnosticsCompact,"[^\n]+") do
+				if #input >= 10000 then return {ok=false} end
+				local baseParts = { string.match(line,"^(.-)~(.*)$") }
+				local base, tail = baseParts[1], baseParts[2]
+				local actionParts = { string.match(base or line,"^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$") }
+				local action, status, age, count, span = actionParts[1], actionParts[2], actionParts[3], actionParts[4], actionParts[5]
+				if action == nil then return {ok=false} end
+				local row={action=action,status=status,secondsAgo=tonumber(age),count=tonumber(count),spanSeconds=tonumber(span)}
+				if tail ~= nil then
+					local values={} for value in string.gmatch(tail,"[^|]+") do table.insert(values,value) end
+					if #values ~= 11 then return {ok=false} end
+					for index,key in ipairs(fields) do if values[index] ~= "-" then row[key]=values[index] end end
+					if values[11] ~= "-" then row.elapsedMs=tonumber(values[11]) if row.elapsedMs == nil then return {ok=false} end end
+				end
+				table.insert(input,row)
+			end
+		elseif type(ticket.diagnostics) == "table" then input=ticket.diagnostics
+		else return {ok=false} end
+		local count=0
+		for index,_ in pairs(input) do
+			if type(index) ~= "number" or index < 1 or index ~= math.floor(index) then return {ok=false} end
+			count=count+1
+		end
+		if count ~= #input then return {ok=false} end
+		local rows={}
+		for index,row in ipairs(input) do
+			if index > 10000 or type(row) ~= "table" or not actions[row.action]
+				or (row.status ~= "OPEN" and row.status ~= "REQUEST" and row.status ~= "OK" and row.status ~= "FAILED" and row.status ~= "TIMEOUT")
+				or not _CoreSchemaLogic:IsFiniteInteger(row.secondsAgo,0,86400) then return {ok=false} end
+			local count,span=row.count or 1,row.spanSeconds or 0
+			if not _CoreSchemaLogic:IsFiniteInteger(count,1,999999) or not _CoreSchemaLogic:IsFiniteInteger(span,0,60) then return {ok=false} end
+			local clean={action=row.action,status=row.status,secondsAgo=row.secondsAgo,count=count,spanSeconds=span,
+				evidenceId="C"..tostring(index),source="CLIENT_UNVERIFIED_SESSION"}
+			for _,key in ipairs(fields) do
+				local value=row[key]
+				if value ~= nil then
+					local maximum=(key=="requestId" or key=="subjectId") and 120 or 64
+					if type(value) ~= "string" or #value > maximum or string.match(value,"^[%w_:%-%.]+$") == nil then return {ok=false} end
+					clean[key]=value
+				end
+			end
+			if row.elapsedMs ~= nil then
+				if not _CoreSchemaLogic:IsFiniteInteger(row.elapsedMs,0,86400000) then return {ok=false} end
+				clean.elapsedMs=row.elapsedMs
+			end
+			table.insert(rows,clean)
+		end
+		return {ok=true,rows=rows}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FrozenBody(table ticket, table state)
+		-- Frozen submissions only: no NOW, current build, live account lookup or mutable delivery branch.
+		if state.formatVersion ~= 1 then return {ok=false,code="ARCHIVE_FORMAT_UNSUPPORTED"} end
+		local timeline=self:FrozenTimeline(ticket)
+		if not timeline.ok then return {ok=false,code="ARCHIVE_DIAGNOSTICS_INVALID"} end
+		local build=ticket.submissionBuildId
+		if build == nil then
+			local first=type(ticket.serverResponses)=="table" and (ticket.serverResponses.rows or {})[1] or nil
+			build=type(first)=="table" and first.build or "UNKNOWN"
+		end
+		local body={schemaVersion=1,kind="DE_SUPPORT_CASE",exportMode="SUBMISSION",archiveSource="AUTO_STORED_INQUIRY",
+			archiveFormatVersion=1,caseId=string.match(ticket.ticketId,"([^:]+)$"),category=ticket.category,
+			inquiry={body=ticket.body,incidentTime=ticket.incidentTime or "",source="USER_SUBMITTED_UNVERIFIED"},
+			submittedAtUtcMs=ticket.createdAtUtcMs,clientCapturedAtUtcMs=ticket.clientCapturedAtUtcMs,build=build or "UNKNOWN",
+			clientTimeline=timeline.rows,clientCoverage=ticket.diagnosticSummary,
+			submissionEvidence=ticket.serverEvidence or {status="LEGACY_NOT_CAPTURED"},
+			serverResponses=ticket.serverResponses or {status="LEGACY_NOT_CAPTURED"},
+			serverEvidence={status="CURRENT_ACCOUNT_NOT_REQUESTED"},payment={status="NOT_REQUESTED"},reproduction={status="NOT_REQUESTED"},
+			constraints={clientIsProof=false,missingReceiptIsProof=false,automaticCompensationAllowed=false,
+				platformPaymentApprovalAndRefund="MSW",profileExcluded=true,freeTextIncluded=true,fullEngineLogsIncluded=false,
+				coverage="Only frozen submitted diagnostics and captured evidence; no current account or full engine logs."}}
+		local ok,raw=pcall(function() return self:Canonical(_MasterDataValueLogic:CopyJsonSafe(body)) end)
+		if not ok or #raw > 1200000 then return {ok=false,code="ARCHIVE_FORMAT_UNAVAILABLE"} end
+		return {ok=true,raw=raw,bytes=#raw,checksum=_SupportCaseDiscordStorageLogic:Checksum(raw)}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Queue(string key)
+		-- Receipt completion prioritizes a bounded fresh hint; no DB/HTTP runs in submission.
+		self:QueueHint(key,true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void QueueHint(string key, boolean fresh)
+		-- Discovery/retry append behind fresh receipts; promotion never bypasses an existing retry deadline.
+		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return end
+		self._T.pending=self._T.pending or {} self._T.queued=self._T.queued or {}
+		if self._T.queued[key] then
+			if not fresh then return end
+			for index,value in ipairs(self._T.pending) do if value==key then table.remove(self._T.pending,index) break end end
+		elseif #self._T.pending>=100 then
+			if not fresh then return end
+			local old=table.remove(self._T.pending)
+			self._T.queued[old]=nil
+			if self._T.next~=nil then self._T.next[old]=nil end
+		end
+		if fresh then table.insert(self._T.pending,1,key) else table.insert(self._T.pending,key) end
+		self._T.queued[key]=true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finish(string key, string claimId, table state)
+		-- Refresh before CAS so concurrent Discord/other header changes are merged, never overwritten.
+		local read=self:LoadHeader(key)
+		if not read.ok or not self:ValidState(read.header.archive,key) or read.header.archive.claimId ~= claimId then return {ok=false} end
+		local current=read.header.archive
+		for _,field in ipairs({"state","attempts","nextAttemptAtUtcMs","bodyBytes","bodyChecksum","code","ackId","acknowledgedAtUtcMs"}) do
+			current[field]=state[field]
+		end
+		current.claimId=nil
+		return self:UpdateHeader(key,read.raw,read.header)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Process(string key)
+		-- Durable business-message claim plus exact immutable remote ACK; the MSW receipt is never deleted here.
+		local read=self:LoadHeader(key)
+		if not read.ok then return {retry=read.code=="STORAGE_READ_FAILED",nextAt=_UtcSchedulePolicyLogic:NowUtcMs()+60000} end
+		local header,now=read.header,_UtcSchedulePolicyLogic:NowUtcMs()
+		if header.expiresAtUtcMs <= now then return {retry=false} end
+		local state=header.archive
+		if state == nil then state=self:InitialState(header) end
+		if not self:ValidState(state,key) or state.state=="STORED" or state.state=="BLOCKED" then return {retry=false} end
+		if state.nextAttemptAtUtcMs > now then return {retry=true,nextAt=state.nextAttemptAtUtcMs} end
+		local loaded=_SupportInquiryStorageLogic:Read(key)
+		if not loaded.ok or loaded.ticket == nil then return {retry=true,nextAt=now+60000} end
+		local ticket=loaded.ticket
+		if not self:Eligible(ticket,key) then return {retry=false} end
+		local body=self:FrozenBody(ticket,state)
+		if body.ok and state.bodyBytes ~= nil and (state.bodyBytes ~= body.bytes or state.bodyChecksum ~= body.checksum) then
+			body={ok=false,code="ARCHIVE_FORMAT_DRIFT"}
+		end
+		if not body.ok then
+			state.state="BLOCKED" state.code=body.code state.claimId=nil
+			header.archive=state self:UpdateHeader(key,read.raw,header)
+			log_warning("DE-SUPPORT AUTO_ARCHIVE_BLOCKED code="..tostring(body.code))
+			return {retry=false}
+		end
+		state.state="SENDING" state.attempts=math.min(999999,state.attempts+1)
+		state.bodyBytes=body.bytes state.bodyChecksum=body.checksum state.claimId=_UtilLogic:NewGuid()
+		state.nextAttemptAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()+120000
+		header.archive=state
+		local claimed=self:UpdateHeader(key,read.raw,header)
+		if not claimed.ok then return {retry=true,nextAt=_UtcSchedulePolicyLogic:NowUtcMs()+60000} end
+		local claimId=state.claimId
+		local document={schemaVersion=1,kind="DE_SUPPORT_CASE_EXPORT",exportId=state.exportId,ticketId=key,
+			worldId=state.worldId,environment=state.environment,archiveSource="AUTO_STORED_INQUIRY",archiveFormatVersion=1,
+			expiresAtUtcMs=ticket.expiresAtUtcMs,bytes=body.bytes,checksum=body.checksum,bodyBase64=_SupportCaseDiscordStorageLogic:Base64(body.raw)}
+		local sent,result=pcall(function() return _LiveOpsTransportStorageLogic:SendStoredInquiryArchive(document) end)
+		now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if sent and type(result)=="table" and result.ok and result.ackId==state.exportId then
+			state.state="STORED" state.code="OK" state.ackId=state.exportId state.acknowledgedAtUtcMs=now
+			state.nextAttemptAtUtcMs=0
+		else
+			state.state="RETRY" state.code=sent and type(result)=="table" and result.code or "ARCHIVE_DEFERRED"
+			state.nextAttemptAtUtcMs=now+math.min(3600,60*2^math.min(6,state.attempts-1))*1000
+		end
+		local finished=self:Finish(key,claimId,state)
+		log("[VRF] SUPPORT_AUTO_ARCHIVE state="..state.state.." persisted="..tostring(finished.ok).." bytes="..tostring(body.bytes))
+		return {retry=not finished.ok or state.state=="RETRY",nextAt=finished.ok and state.nextAttemptAtUtcMs or now+120000}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Discover()
+		-- At most fifty header checks and one native list/page operation; no full payload reads during discovery.
+		self._T.pending=self._T.pending or {}
+		if #self._T.pending >= 100 then return end
+		local scan=self._T.discovery
+		local opened=false
+		if scan == nil then
+			if (self._T.discoverAfter or 0) > _UtcSchedulePolicyLogic:NowUtcMs() then return end
+			local observation=nil
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_ARCHIVE_LIST","GetPagesAndWait",nil,0,"",1) end)
+			local code,pages=_DataStorageService:GetGlobalDataStorage(_SupportInquiryStorageLogic.StorageName):GetPagesAndWait("inquiry")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,"") end)
+			if code ~= 0 or pages == nil then return end
+			scan={pages=pages,offset=1,observation=observation} self._T.discovery=scan opened=true
+		end
+		local items=scan.pages:GetCurrentPageDatas()
+		if scan.offset > #items then
+			if scan.pages.IsLastPage then self._T.discovery=nil self._T.discoverAfter=_UtcSchedulePolicyLogic:NowUtcMs()+300000 return end
+			if opened then return end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(scan.observation) end)
+			local code=scan.pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(scan.observation,code,"") end)
+			if code ~= 0 then return end
+			scan.pages:MoveToNextPageAndWait() scan.offset=1
+			return
+		end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		for index=scan.offset,math.min(#items,scan.offset+49) do
+			if #self._T.pending >= 100 then break end
+			local item=items[index]
+			local ok,header=pcall(function() return _HttpService:JSONDecode(item.Value) end)
+			if ok and self:Eligible(header,item.KeyInfo.Key) and header.expiresAtUtcMs > now then
+				local state=header.archive
+				if state == nil or (self:ValidState(state,item.KeyInfo.Key) and state.state~="STORED" and state.state~="BLOCKED"
+					and state.nextAttemptAtUtcMs <= now) then self:QueueHint(item.KeyInfo.Key,false) end
+			end
+			scan.offset=index+1
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Event hints drain on the next tick, independently of yielding minute discovery. Burst2 then one/5s.
+		if self._T.busy or #(self._T.pending or {})==0 then return end
+		local now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if now<(self._T.deliveryAfter or 0) then return end
+		self._T.next=self._T.next or {}
+		local due=nil
+		for index,key in ipairs(self._T.pending) do if (self._T.next[key] or 0)<=now then due=index break end end
+		if due==nil then return end
+		local bucket=self._T.deliveryBucket or {tokens=2,at=now}
+		bucket.tokens=math.min(2,bucket.tokens+math.max(0,now-bucket.at)/5000) bucket.at=now
+		self._T.deliveryBucket=bucket
+		if bucket.tokens<1 then return end
+		bucket.tokens=bucket.tokens-1 self._T.busy=true
+		local ok=pcall(function()
+			local config=_LiveOpsTransportStorageLogic:Configuration()
+			if config.enabled~=true then
+				-- A discovery/config read in flight must not impose a minute of latency on a fresh receipt.
+				self._T.deliveryAfter=_UtcSchedulePolicyLogic:NowUtcMs()+(config.status=="UNAVAILABLE" and 5000 or 60000)
+				return
+			end
+			local key=table.remove(self._T.pending,due) self._T.queued[key]=nil self._T.next[key]=nil
+			local result=self:Process(key)
+			if result.retry then
+				self:QueueHint(key,false)
+				if self._T.queued[key] then self._T.next[key]=result.nextAt end
+			end
+		end)
+		self._T.busy=false
+		if not ok then log_warning("DE-SUPPORT AUTO_ARCHIVE_DEFERRED") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Discovery has its own callback so a slow native page never delays fresh receipt hints.
+		if self._T.discoveryTimer~=nil then _TimerService:ClearTimer(self._T.discoveryTimer) end
+		self._T.discoveryTimer=_TimerService:SetTimerRepeat(function()
+			if self._T.discoveryBusy then return end
+			self._T.discoveryBusy=true
+			pcall(function() if _LiveOpsTransportStorageLogic:Configuration().enabled==true then self:Discover() end end)
+			self._T.discoveryBusy=false
+		end,60,1)
+		log("[VRF] SUPPORT_AUTO_ARCHIVE_BOOT")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Restart recovery uses tagged durable headers, never account sessions or a second giant payload spool.
+		if self._T.discoveryTimer~=nil then _TimerService:ClearTimer(self._T.discoveryTimer) end
+		self._T.discoveryTimer=nil self._T.discoveryBusy=false
+		self._T.pending=nil self._T.queued=nil self._T.next=nil self._T.discovery=nil self._T.busy=false
+		self._T.discoverAfter=0 self._T.deliveryAfter=0 self._T.deliveryBucket=nil
+	end
+end

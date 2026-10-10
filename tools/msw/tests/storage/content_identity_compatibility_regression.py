@@ -22,6 +22,8 @@ class IdentityCompatibility(unittest.TestCase):
             "SkillCompatibilityData": rows("SkillCompatibilityData"),
             "SkillLegacyPoolData": rows("SkillLegacyPoolData"),
             "UniqueSkillEvolutionData": rows("UniqueSkillEvolutionData"),
+            "PromotionProgressionData": rows("PromotionProgressionData"),
+            "DataSetManifestData": rows("DataSetManifestData"),
         }
         def get_table(_, name):
             source = tables.get(name)
@@ -32,9 +34,6 @@ class IdentityCompatibility(unittest.TestCase):
                 "GetCell": lambda _, index, key, source=source: source[index - 1].get(key, ""),
             })
         self.h.lua.globals()._DataService = self.h.lua.table_from({"GetTable": get_table})
-        self.h.lua.globals()._MasterDataValueLogic = self.h.lua.table_from({
-            "CopyValue": lambda _, value: value,
-        })
         self.h.lua.globals()._CharacterGenerationCatalogLogic = self.h.lua.table_from({
             "StableHash": lambda _, text: sum(text.encode("utf-8")) % 100000,
         })
@@ -70,6 +69,36 @@ class IdentityCompatibility(unittest.TestCase):
         end""")()
         self.assertEqual(list(result.values()), ["CONTENT_REFERENCE_UNRESOLVED", "CONTENT_REFERENCE_UNRESOLVED"])
 
+    def test_frozen_pool_gaps_reject_before_publishing_migration_candidates(self):
+        original = rows("SkillLegacyPoolData")
+        rules = rows("SkillCompatibilityData")
+        catalog = self.h.lua.globals()._SkillCompatibilityCatalogLogic
+        for rule_id in ("LEGACY_UNIQUE_V1", "LEGACY_SLOT_V1"):
+            selected = [row for row in original if row["ruleId"] == rule_id]
+            for orders in ((1, 3), (3, 1), (2,), (1, 1000)):
+                with self.subTest(rule_id=rule_id, orders=orders):
+                    altered = [dict(row) for row in original if row["ruleId"] != rule_id]
+                    altered.extend({**selected[index], "sortOrder": str(order)}
+                                   for index, order in enumerate(orders))
+                    before = [dict(row) for row in altered]
+                    tables = {"SkillCompatibilityData": rules, "SkillLegacyPoolData": altered}
+                    def get_table(_, name):
+                        source = tables.get(name)
+                        if source is None:
+                            return None
+                        return self.h.lua.table_from({
+                            "GetRowCount": lambda _: len(source),
+                            "GetCell": lambda _, index, key: source[index - 1].get(key, ""),
+                        })
+                    self.h.lua.globals()._DataService = self.h.lua.table_from({"GetTable": get_table})
+                    for field in ("LegacyUnique", "LegacySlot", "UniqueCandidates", "SlotCandidates"):
+                        catalog[field] = None
+                    self.assertIsNone(catalog.ReadLegacyPool(catalog, get_table(None, "SkillLegacyPoolData")))
+                    self.assertIs(catalog.EnsureLoaded(catalog), False)
+                    for field in ("LegacyUnique", "LegacySlot", "UniqueCandidates", "SlotCandidates"):
+                        self.assertIsNone(catalog[field], field)
+                    self.assertEqual(altered, before)
+
     def test_known_legacy_unique_stays_on_the_frozen_pool(self):
         first = self.h.lua.eval("""function()
             local legacy = _CharacterDomainLogic:PreflightCharacterSkills({
@@ -94,17 +123,20 @@ class IdentityCompatibility(unittest.TestCase):
         for row in unique:
             if row["familyId"] == "vitality":
                 row["generationEnabled"] = "false"
+        tables = {"UniqueSkillEvolutionData": unique,
+                  "PromotionProgressionData": rows("PromotionProgressionData"),
+                  "DataSetManifestData": rows("DataSetManifestData")}
 
         def get_table(_, name):
-            if name != "UniqueSkillEvolutionData":
+            source = tables.get(name)
+            if source is None:
                 return None
             return h.lua.table_from({
-                "GetRowCount": lambda _: len(unique),
-                "GetCell": lambda _, index, key: unique[index - 1].get(key, ""),
+                "GetRowCount": lambda _: len(source),
+                "GetCell": lambda _, index, key: source[index - 1].get(key, ""),
             })
 
         h.lua.globals()._DataService = h.lua.table_from({"GetTable": get_table})
-        h.lua.globals()._MasterDataValueLogic = h.lua.table_from({"CopyValue": lambda _, value: value})
         h.load_class("UniqueSkillEvolutionCatalogLogic", only={"EnsureLoaded", "Get", "GetIds", "GetGenerationIds"})
         result = h.lua.eval("""function()
             assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())

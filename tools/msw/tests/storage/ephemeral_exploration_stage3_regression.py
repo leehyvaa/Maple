@@ -575,7 +575,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }, recursive=True)
         session = self.lua.table_from({
             "jobId": "auto:terminal-response", "finished": False, "steps": 0,
-            "run": {"runId": "auto:terminal-response", "parties": {}},
+            "run": {"runId": "auto:terminal-response", "parties": {},
+                "liveNodePresentation": {"partyBefore": {"hpPercent": 50}}},
         }, recursive=True)
         frozen = self.lua.table_from({"schemaVersion": 1, "combatants": [1]}, recursive=True)
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
@@ -594,6 +595,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }
         _ExplorationSettlementServiceLogic = {
             ClaimAuto=function(self, owner, squadId, jobId, actionId)
+                -- Terminal preparation strips RAM-only display facts before persistence.
+                local runtime=stage3_pending_terminal:GetEphemeralAutoRuntime(jobId)
+                runtime.session.run.liveNodePresentation.partyBefore=nil
                 return {ok=true,code='OK',version=3,payloadJson=_HttpService:JSONEncode({job={jobId=jobId,state='SETTLEMENT'}})}
             end
         }
@@ -613,6 +617,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         app.ReplayReferences = self.lua.eval("function() return {} end")
         app.PendingBattle = self.lua.eval("function() return nil end")
         app.Advance = self.lua.eval("function(self, session, job) session.finished=true; return {ok=true,code='OK'} end")
+        app.ProjectNodePresentation = self.lua.eval(r'''function(self, run, runId, version)
+            return {sequence=1,partyBefore=copy(run.liveNodePresentation.partyBefore),
+                rewardSummary={version=version,runId=runId,sourceActionId=runId..':node:1'}} end''')
+        app.ProjectActivityReward = self.lua.eval(r'''function(self, session, runId, version)
+            return {version=version,runId=runId,sourceActionId=runId..':input:1',sourceKind='RIVAL',outcome='LOSS'} end''')
         app.BuildRun = self.lua.eval(r'''function(self, owner, job, session, version)
             return {runId=job.jobId,state='FINISHED_UNCLAIMED',version=version,dungeonId=job.dungeonId,
                 dungeonName=job.dungeonName,dungeonGrade=job.dungeonGrade,dungeonTheme=job.dungeonTheme,
@@ -628,6 +637,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(payload["run"]["runId"], job["jobId"])
         self.assertEqual(payload["run"]["state"], "CLAIMED")
         self.assertIn("SETTLEMENT", payload["settlementPayloadJson"])
+        self.assertEqual(payload["nodePresentation"]["partyBefore"]["hpPercent"], 50)
+        self.assertEqual(payload["nodePresentation"]["rewardSummary"]["version"], 3)
+        self.assertEqual(payload["activityRewardSummary"]["version"], 3)
+        self.assertEqual(payload["activityRewardSummary"]["outcome"], "LOSS")
 
     def test_auto_step_failure_restores_runtime_progress(self):
         pending = self.h.load_class("PendingJobComponent", {
@@ -674,6 +687,51 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertEqual(runtime["session"]["steps"], 0)
         self.assertIsNone(runtime["job"]["nextStepUtcMs"])
 
+        for fault in ("THROW", "TUNING_THROW", "INVALID_RESULT"):
+            with self.subTest(fault=fault):
+                runtime = pending.GetEphemeralAutoRuntime(pending, "auto:fail")
+                runtime["session"]["steps"] = 0
+                runtime["session"]["run"]["partialReward"] = None
+                runtime["job"]["version"] = 1
+                runtime["job"]["nextStepUtcMs"] = None
+                self.lua.globals().stage3_step_fault = fault
+                app.Advance = self.lua.eval('''function(self,session,job)
+                    session.steps=99;session.run.partialReward={quantity=7}
+                    job.nextStepUtcMs=9999;job.version=99
+                    if stage3_step_fault=='THROW' then error('catalog failed after mutation') end
+                    if stage3_step_fault=='INVALID_RESULT' then return nil end
+                    return {ok=true,code='OK'}
+                end''')
+                app.GetTuning = self.lua.eval('''function()
+                    if stage3_step_fault=='TUNING_THROW' then error('tuning failed after mutation') end
+                    return {stepInterval=1000}
+                end''')
+                protected = self.lua.eval('''function(app,owner)
+                    return pcall(function() return app:Execute(owner,'auto:fail','AUTO_STEP',
+                        '{"squadId":"squad-1"}',1,'step-exception') end)
+                end''')
+                executed, failed = protected(app, self.lua.globals().stage3_auto_fail_owner)
+                self.assertTrue(executed, str(failed))
+                self.assertFalse(failed["ok"])
+                self.assertEqual(failed["version"], 1)
+                runtime = pending.GetEphemeralAutoRuntime(pending, "auto:fail")
+                self.assertEqual(runtime["session"]["steps"], 0)
+                self.assertIsNone(runtime["session"]["run"]["partialReward"])
+                self.assertEqual(runtime["job"]["version"], 1)
+                self.assertIsNone(runtime["job"]["nextStepUtcMs"])
+
+        self.lua.globals().stage3_step_fault = "CLEARED"
+        app.Advance = self.lua.eval('''function(self,session,job)
+            session.steps=session.steps+1;session.run.partialReward={quantity=7}
+            return {ok=true,code='OK'}
+        end''')
+        retried = app.AdvanceRuntimeStep(app, runtime)
+        self.assertTrue(retried["ok"])
+        self.assertEqual(runtime["session"]["steps"], 1)
+        self.assertEqual(runtime["session"]["run"]["partialReward"]["quantity"], 7)
+        self.assertEqual(runtime["job"]["version"], 1)
+        self.assertIsNotNone(runtime["job"]["nextStepUtcMs"])
+
     def test_ephemeral_takeover_has_one_commit_and_small_header(self):
         run_state = self._run_state()
         none = self.lua.table_from({
@@ -690,7 +748,10 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             "dungeonId": "DUN_LOW_FOREST", "rewardMode": "STANDARD", "headerRevision": 1,
             "snapshot": {"squadId": "squad-1", "memberIds": ["c1", "c2", "c3"]},
         }, recursive=True)
-        session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "autoBattleReplays": [1]}}, recursive=True)
+        session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "autoBattleReplays": [1],
+            "liveNodePresentation": {"activity": {"kind": "EVENT"},
+                "partyBefore": {"privateSnapshot": "x" * 12000}, "partyAfter": {"privateSnapshot": "y" * 12000},
+                "gatheringPhases": [{"partyAfter": {"privateSnapshot": "z" * 12000}}]}}}, recursive=True)
         runtime = self.lua.table_from({"job": job, "session": session}, recursive=True)
         runtime["equipmentReservation"] = self.lua.table_from({
             "squadId": "squad-1", "memberIds": ["c1", "c2", "c3"],
@@ -737,6 +798,9 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }
         ''')
         app.BuildRun = self.lua.eval(r'''function(self, owner, job, session, version)
+            assert(session.run.liveNodePresentation.partyBefore==nil)
+            assert(session.run.liveNodePresentation.partyAfter==nil)
+            assert(session.run.liveNodePresentation.gatheringPhases==nil)
             return {schemaVersion=1,runId=job.jobId,ownerProfileCode='profile',state='ACTIVE_WAITING_INPUT',version=version,
                 dungeonId=job.dungeonId,dungeonName='Forest',dungeonGrade='LOWER',dungeonTheme='FOREST',squadId='squad-1',
                 memberIds={'c1','c2','c3'},rewardMode='STANDARD',settlementId='claim:'..job.jobId,

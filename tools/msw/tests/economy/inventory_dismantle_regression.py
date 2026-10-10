@@ -30,7 +30,7 @@ class InventoryDismantleRegression(unittest.TestCase):
         self.h.load_class("PlayerInventoryComponent", {
             "DismantleEquipment", "FindEquippedOwner", "GetData", "Hydrate",
             "CreateWorkingCopy", "RestorePayload", "ReplaceData"})
-        self.h.load_class("PlayerInventorySupportLogic", {"FindEquippedOwner", "HasPendingEngravingChoice"})
+        self.h.load_class("PlayerInventorySupportLogic", {"FindEquippedOwner", "HasPendingEngravingChoice", "IsBasicGear"})
         self.h.load_class("InventoryOperationCatalogLogic", {
             "GetDismantleReward", "GetRuleInteger", "EnsureLoaded", "CopyValue"})
         self.h.load_class("ResourceLedgerCatalogLogic")
@@ -76,6 +76,11 @@ class InventoryDismantleRegression(unittest.TestCase):
                 saveAttempts = saveAttempts + 1
                 attemptedKeys = copy(keys)
                 if saveFails then return false end
+                -- Use the real aggregate boundary; individual writers cannot
+                -- decide eviction before the owner's complete pins are known.
+                for _, key in ipairs(keys) do
+                    if key == "Resources" then assert(resources:PrepareForPersistence({}, {}).ok) end
+                end
                 local pending = {}
                 for _, key in ipairs(keys) do
                     local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
@@ -158,6 +163,24 @@ class InventoryDismantleRegression(unittest.TestCase):
                     assert(saveAttempts == 0 and characters.marker == "unchanged")
                 ''')
 
+    def test_starting_and_recruit_gear_sell_like_drops_but_package_weapon_does_not(self):
+        # 2026-10-09: basic gear keeps its stored accountBound flag yet sells; the paid package weapon stays bound.
+        for item_id, expected in (("starter-guardian-weapon", "OK"), ("recruit-SCOUT_JOB_2-armor", "OK"),
+                                  ("starter-package-weapon", "ITEM_NOT_DISMANTLABLE")):
+            with self.subTest(item=item_id):
+                self.lua.globals().basicId, self.lua.globals().expectedCode = item_id, expected
+                self.lua.execute('''
+                    fixture()
+                    local data = inventory:CreateWorkingCopy()
+                    data.items[basicId] = {kind = "EQUIPMENT", slot = "WEAPON", equipmentLevel = 4,
+                        boundCharacterId = "", decomposable = false, accountBound = true}
+                    data.items.blade = nil
+                    inventory:ReplaceData(data)
+                    local result = dismantle("basic", 7, basicId)
+                    assert(result.code == expectedCode, tostring(result.code))
+                    assert((inventory:GetData().items[basicId] == nil) == (expectedCode == "OK"))
+                ''')
+
     def test_save_rejection_rolls_back_both_owners_and_retry_pays_once(self):
         self.lua.execute('''
             fixture()
@@ -223,12 +246,12 @@ class InventoryDismantleRegression(unittest.TestCase):
                         assert(resources:AddGoldOnce("other-economy-" .. tostring(index), 1).ok)
                     end
                     expectedGold = expectedGold + resourceHistoryMax
+                    assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                     for _, key in ipairs({"equipment-dismantle-reward:dismantle-one:gold",
                             "equipment-dismantle-reward:dismantle-one:wallet"}) do
                         assert(resources:GetData().appliedOps[key] == nil, "real writer did not evict receipt " .. key)
                     end
                     assert(inventory:GetData().dismantleReceipts["dismantle-one"] ~= nil)
-                    assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                     if reloadBeforeReplay then reloadSaved() end
                     local beforeInventory, beforeResources = inventory.PayloadJson, resources.PayloadJson
                     local result = dismantle()

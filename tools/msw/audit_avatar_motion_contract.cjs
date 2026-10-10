@@ -137,7 +137,11 @@ function auditCueSupport() {
   const effects = stripMluaForScan(effectsText);
   // The branch discriminator is an authored string literal, so inspect this method on the raw source.
   // Using the stripped text here would erase "SKILL" and make the audit reject a valid branch.
-  const requestMotion = methodBody(effectsText, "RequestMotion");
+  const requestEntry = methodBody(effectsText, "RequestMotion");
+  if (!requestEntry || !/:RequestMotionWithCadence\s*\(/.test(requestEntry)) {
+    fail("placement replay legacy motion entry must delegate to its cadence owner");
+  }
+  const requestMotion = methodBody(effectsText, "RequestMotionWithCadence");
   const updateMotion = methodBody(effects, "UpdateMotion");
   if (!requestMotion || !/kind\s*==\s*"SKILL"[\s\S]*PlayManaSkill/.test(requestMotion)
     || !/elseif\s+record\.avatar[\s\S]*PlayBasicAttack/.test(requestMotion)
@@ -162,7 +166,11 @@ function auditReplayStateLifecycle() {
   const presenterPath = path.join(ROOT, "RootDesk/MyDesk/Replay/PlacementCombatPresenterLogic.mlua");
   const presenter = stripMluaForScan(fs.readFileSync(presenterPath, "utf8"));
   const spawn = methodBody(presenter, "Spawn");
-  const stop = methodBody(presenter, "Stop");
+  const stopEntry = methodBody(presenter, "Stop");
+  if (!stopEntry || !/:ResetReplayState\s*\(\s*false\s*\)/.test(stopEntry)) {
+    fail("placement replay stop must delegate a full release to ResetReplayState");
+  }
+  const stop = methodBody(presenter, "ResetReplayState");
   // Placement replay no longer keeps a second expedition replay-context/readiness map. Appearance is
   // applied to the actor at SPAWN, and Stop owns all actor/effect/timer state before clearing Units.
   if (!spawn || !/AvatarAppearanceUILogic:Apply\s*\(\s*entity\s*,\s*cue\.appearance/.test(spawn)) {

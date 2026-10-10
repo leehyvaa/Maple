@@ -3,6 +3,26 @@ script SharedBossCombatPolicyLogic extends Logic
 
 	property table ThreatRules = nil
 
+	method table ResolveCommittedPartyWins(table run, string partyId)
+		-- Share receipt-based victory facts; legacy battles keep their original reader.
+		if run == nil or run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then return nil end
+		local wins = { main = false, hidden = false, dimensional = false }
+		for _, encounter in pairs(run.environment ~= nil and (run.environment.bossEncounters or {}) or {}) do
+			if type(encounter) == "table" and encounter.state == "DEFEATED"
+				and type(encounter.settlementReceipt) == "table" then
+				for _, row in ipairs(encounter.settlementReceipt.rows or {}) do
+					if row.partyId == partyId then
+						-- Victory participation is independent of loot eligibility.
+						if encounter.bossKind == "MAIN" then wins.main = true
+						elseif encounter.bossKind == "HIDDEN" then wins.hidden = true
+						elseif encounter.bossKind == "DIMENSIONAL" then wins.dimensional = true end
+					end
+				end
+			end
+		end
+		return wins
+	end
+
 	method table GetThreatRules()
 		-- Resolve immutable dataset values once, outside subsequent hit and retarget loops.
 		if self.ThreatRules == nil then

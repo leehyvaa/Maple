@@ -188,6 +188,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- Routes replay actions onto the installed presentation context.
 		local ctx = self:GetContext(sessionKey)
 		if ctx == nil then return end
+		if event.Topic == "REPLAY_TRANSPORT" then
+			self:ReceiveSharedBossReplay(sessionKey, event)
+			return
+		end
 		if event.Topic == "REQUEST_RESULT" then
 			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 				event.Action, event.PayloadJson, "REQUEST_RESULT")
@@ -199,6 +203,26 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if payload == nil then
 			return
 		end
+		local recovery = ctx.GetManualRecovery ~= nil and ctx.GetManualRecovery() or nil
+		if recovery ~= nil and (event.Action == "CHUNK" or event.Action == "APPEND_CUES") then
+			local saved = recovery.replay
+			if saved ~= nil and payload.bossInstanceId == saved.bossInstanceId and payload.combatId == saved.combatId
+				and payload.terminal == true then
+				ctx.CompleteManualRecovery(payload)
+			end
+			return
+		end
+		if event.Action == "RECOVERY_REQUIRED" or payload.recoveryRequired == true then
+			local replay = _CombatReplayDirectorLogic.ReplayData
+				or (event.Action == "RECOVERY_REQUIRED" and payload.replay or nil)
+			if ctx.GetReplayOwner() == "MANUAL" and replay ~= nil and replay.streamMode == "LIVE"
+				and payload.bossInstanceId == replay.bossInstanceId and payload.combatId == replay.combatId
+				and ctx.BeginManualRecovery ~= nil then
+				self:ReleaseCombatPresentation(sessionKey, "SHARED_BOSS_RECOVERY")
+				ctx.BeginManualRecovery(replay)
+			end
+			return
+		end
 		if event.Action ~= "BEGIN" and _CombatReplayDirectorLogic.ReplayData == nil then
 			log("DE-PRESENTATION REPLAY_EVENT_DROPPED action=" .. tostring(event.Action)
 				.. " reason=NO_ACTIVE_REPLAY")
@@ -206,6 +230,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		if event.Action == "BEGIN" then
 			ctx.BeginCombatReplay(payload)
+			-- A recovered live replay already carries its committed recap; no further chunk will arrive.
+			if payload.terminal == true and type(payload.victory) == "table" then
+				_BossVictoryOverlayLogic:StageVictory(payload.victory)
+			end
 		elseif event.Action == "CHUNK" or event.Action == "APPEND_CUES" then
 			-- Only a chunk accepted by the current replay may stage a recap for its outro.
 			local accepted = _CombatReplayDirectorLogic:AppendReplayCues(event.PayloadJson)
@@ -217,6 +245,25 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		elseif event.Action == "CUE" then
 			self:RouteReplayCue(sessionKey, payload)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReceiveSharedBossReplay(string sessionKey, UIPresentationEvent event)
+		-- Presentation owns live/recovery replay identity; stale transport cannot release another fight.
+		local ctx = self:GetContext(sessionKey)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REPLAY_TRANSPORT")
+		if ctx == nil or envelope == nil or event.Action ~= "CHUNK" then return end
+		local director = _CombatReplayDirectorLogic
+		local replay = director ~= nil and director.ReplayData or nil
+		if replay == nil then
+			local recovery = ctx.GetManualRecovery ~= nil and ctx.GetManualRecovery() or nil
+			replay = recovery ~= nil and recovery.replay or nil
+		end
+		if replay == nil or replay.streamMode ~= "LIVE" or replay.runId ~= envelope.runId then return end
+		local chunk = _UIPresentationEventBusLogic:DecodeObject(envelope.replayJson, "SHARED_BOSS_REPLAY")
+		if chunk == nil or chunk.bossInstanceId ~= replay.bossInstanceId or chunk.combatId ~= replay.combatId then return end
+		_UIPresentationEventBusLogic:Replay("CHUNK", envelope.replayJson)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -1,10 +1,30 @@
 @Logic
 script OperatorConnectionStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
+	method table DecodeConfiguration(string raw)
+		-- An absent configuration is distinct from an unreadable original; keep the unversioned released object format.
+		if raw=="" then return {} end
+		if string.match(raw,"^%s*{")==nil then return nil end
+		local decoded,data=pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(data)~="table" or (data.schemaVersion~=nil and data.schemaVersion~=1) then return nil end
+		for field,expected in pairs({enabled="boolean",allowMaker="boolean",worldId="string",url="string",token="string"}) do
+			if data[field]~=nil and type(data[field])~=expected then return nil end
+		end
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Read()
+		-- Validate the private storage boundary before status, checks or updates can consume its body.
 		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait("config")
-		return { ok = code == 0 or code == 1000002, raw = raw or "" }
+		-- Preserve returned byte counts without passing any credentials to diagnostics.
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, string.rep("0", #(raw or ""))) end)
+		if code~=0 and code~=1000002 then return {ok=false,raw=raw or ""} end
+		local data=self:DecodeConfiguration(raw or "")
+		return {ok=data~=nil,raw=raw or "",data=data}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -12,17 +32,27 @@ script OperatorConnectionStorageLogic extends Logic
 		-- Raw secret values stay within server-only methods and are not sent through diagnostic observers.
 		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
 		local code = 0
+		local observation = nil
 		if expected == "" then
 			-- First registrations have only credentials verified against the same collector.
+			-- Only length-equivalent redacted bytes reach the observer.
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "SetAndWait", { string.rep("0", #encoded) }, 1, "", 1) end)
 			code = storage:SetAndWait("config", encoded)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		else
 			local updated = ""
+			-- Only length-equivalent redacted bytes reach the observer.
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "UpdateAndWait", { string.rep("0", #encoded) }, 1, "", 1) end)
 			code, updated = storage:UpdateAndWait("config", expected, encoded)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code == 0 and updated ~= encoded then code = -1 end
 		end
 		_LiveOpsTransportStorageLogic:InvalidateConfiguration()
 		if code ~= 0 then return false end
+		local verifyObservation = nil
+		pcall(function() verifyObservation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
 		local verifyCode, saved = storage:GetAndWait("config")
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(verifyObservation, verifyCode, string.rep("0", #(saved or ""))) end)
 		return verifyCode == 0 and saved == encoded
 	end
 end

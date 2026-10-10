@@ -249,6 +249,13 @@ script DungeonResultReportLogic extends Logic
 		local eventCount = hasAutoSummary and (autoSummary.eventCount or 0) or traceStats.eventCount
 		local combatDefeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(run, party)
 		local exitCode = self:ResolveExitCode(run, party)
+		local bossDefeated = run.environment ~= nil and run.environment.bossDefeated == true
+		local hiddenBossDefeated = run.environment ~= nil and run.environment.hiddenBossDefeated == true
+		local wins = _SharedBossCombatPolicyLogic:ResolveCommittedPartyWins(run, run.playerPartyId)
+		if wins ~= nil then
+			bossDefeated = wins.main
+			hiddenBossDefeated = wins.hidden
+		end
 		if requireTerminal == true and exitCode == "IN_PROGRESS" then
 			log_error("DE-GDD10 REPORT_INVARIANT_VIOLATION exit=IN_PROGRESS partyState="
 				.. tostring(party ~= nil and party.state or "nil")
@@ -275,8 +282,8 @@ script DungeonResultReportLogic extends Logic
 			rivalEncounterCount = hasAutoSummary and (autoSummary.encounterCount or 0) or traceStats.rivalEncounterCount,
 			cooperationCount = hasAutoSummary and (autoSummary.cooperationCount or 0) or traceStats.cooperationCount,
 			miniGameCount = hasAutoSummary and (autoSummary.miniGameCount or 0) or traceStats.miniGameCount,
-			bossDefeated = run.environment ~= nil and run.environment.bossDefeated == true,
-			hiddenBossDefeated = run.environment ~= nil and run.environment.hiddenBossDefeated == true,
+			bossDefeated = bossDefeated,
+			hiddenBossDefeated = hiddenBossDefeated,
 			invasionTriggered = run.environment ~= nil and run.environment.invasionActive == true }
 		local timeline = self:BuildTimeline(run)
 		local hints = self:BuildHints(run, party, summary)

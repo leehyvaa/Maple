@@ -6,6 +6,7 @@ script UIScreenHistoryLogic extends Logic
 	property boolean Opening = false
 	property number RestoreRemaining = 0
 	property string Location = ""
+	property string ForgottenLocation = ""
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -19,7 +20,21 @@ script UIScreenHistoryLogic extends Logic
 		self.Visits = { { screen = "PRODUCT_HOME", location = "PRODUCT_HOME:HOME", state = { section = "HOME" } } }
 		self.Pending = nil
 		self.Location = "PRODUCT_HOME:HOME"
+		self.ForgottenLocation = ""
 		self.RestoreRemaining = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ForgetCurrent()
+		-- Removes the page on screen from Back, e.g. the detail of a member who was just released
+		-- (2026-10-10): it is not recorded again while it stays on screen, so leaving it never returns to it.
+		if self.Visits == nil or self.Pending ~= nil then return end
+		local visit = _UIScreenHistoryStateLogic:Capture()
+		if visit == nil or visit.location == "PRODUCT_HOME:HOME" then return end
+		if #self.Visits > 1 and self.Visits[#self.Visits].location == visit.location then table.remove(self.Visits) end
+		self.Location = self.Visits[#self.Visits].location
+		self.ForgottenLocation = visit.location
+		log("DE-UI HISTORY_FORGET location=" .. visit.location .. " top=" .. self.Location)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -32,6 +47,8 @@ script UIScreenHistoryLogic extends Logic
 		end
 		local visit = _UIScreenHistoryStateLogic:Capture()
 		if visit == nil then return end
+		if visit.location == self.ForgottenLocation then return end
+		self.ForgottenLocation = ""
 		if visit.location == "PRODUCT_HOME:HOME" then
 			if self.Location ~= visit.location then self:Reset() end
 			return

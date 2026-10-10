@@ -26,6 +26,7 @@ script ManualExplorationUILogic extends Logic
 	property boolean Action1ContextVisible = true
 
 	property boolean HideCombatContextActions = false
+	property table SharedBossRecovery = nil
 	property boolean Action1ContextEnabled = true
 	property ButtonComponent Action2Button = "dbe1172e-d871-4bab-811d-513c8b58031c"
 	property TextGUIRendererComponent Action2CooldownText = "d2be82b4-b699-47a8-b441-42b2f0418fbb"
@@ -265,6 +266,9 @@ script ManualExplorationUILogic extends Logic
 		c.GetPlayerParty = function() return view:GetPlayerParty() end
 		c.GetArrowEntity = function(index) return view:GetArrowEntity(index) end
 		c.Render = function() view:Render() end
+		c.IsSharedBossRecoveryActive = function() return view.SharedBossRecovery ~= nil end
+		c.ClearSharedBossRecovery = function() view.SharedBossRecovery = nil end
+		c.RenderSharedBossRecovery = function() view:RenderSharedBossRecovery() end
 		c.ClearPollTimer = function() view:ClearPollTimer() end
 		c.ClearPresentationTimers = function() view:ClearPresentationTimers() end
 		c.PresentPendingActivityIfNeeded = function() view:PresentPendingActivityIfNeeded() end
@@ -325,6 +329,19 @@ script ManualExplorationUILogic extends Logic
 		end
 		c.ApplyPartyActivityAppearances = function(sessionKey, phase)
 			_ManualExplorationMapGraphPresenterLogic:SupportApplyPartyActivityAppearances(sessionKey, phase)
+		end
+		c.DispatchImmediateRewardSummary = function(summary, ownedActionId)
+			return _ManualRewardSummaryHandoffLogic:DispatchImmediate(summary, ownedActionId)
+		end
+		c.StageRewardForReplay = function(summary, ownedActionId)
+			return _ManualRewardSummaryHandoffLogic:StageForReplay(summary, ownedActionId)
+		end
+		c.StageCombatOutcome = function(sessionKey, plan, result)
+			_ManualCombatOutcomePresenterLogic:StageCommand(sessionKey, plan, result)
+		end
+		c.HasPendingCombatOutcome = function()
+			return _ManualCombatOutcomePresenterLogic.Pending ~= nil
+				or #_ManualCombatOutcomePresenterLogic.Active > 0 or _ManualCombatOutcomePresenterLogic.NoticeRemaining > 0
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -404,7 +421,12 @@ script ManualExplorationUILogic extends Logic
 	method void PopulateContextStateWriters(table c)
 		-- Write accessors for state lower classes mutate; each assigns back through this facade.
 		local view = self
-		c.SetRun = function(value) view.Run = value end
+		c.SetRun = function(value)
+			if view.SharedBossRecovery ~= nil and (value == nil or value.runId ~= view.SharedBossRecovery.replay.runId) then
+				view.SharedBossRecovery = nil
+			end
+			view.Run = value
+		end
 		c.SetManual = function(value) view.Manual = value end
 		c.SetMoveTargets = function(value) view.MoveTargets = value end
 		c.SetActiveActivity = function(value) view.ActiveActivity = value end
@@ -859,6 +881,60 @@ script ManualExplorationUILogic extends Logic
 		-- Delegates ResumeAfterReplay while this class preserves its public compatibility boundary.
 		_ManualExplorationMapGraphPresenterLogic:SupportResumeAfterReplay("default")
 	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginSharedBossRecovery(table replay)
+		-- Opens the existing map controls without acknowledging or changing an unfinished fight.
+		if not self.SessionActive or self.Run == nil or replay == nil or self.Run.runId ~= replay.runId then return end
+		self.SharedBossRecovery = { replay = replay }
+		self:CloseTacticalMenu()
+		self:ClearPresentationTimers()
+		self.InventoryOpen = false
+		self.NodeFunctionChoiceOpen = false
+		self.AbandonConfirmOpen = false
+		for _, root in ipairs({ self.InventoryRoot, self.ActivityRoot, self.EventRoot, self.EncounterRoot,
+			self.NodeFunctionChoiceRoot, self.AbandonConfirmRoot }) do
+			if isvalid(root) then root.Enable = false end
+		end
+		_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteSharedBossRecovery(table payload)
+		-- A matching committed terminal chunk alone may release recovery into the normal ACK/recap path.
+		local recovery = self.SharedBossRecovery
+		local replay = recovery ~= nil and recovery.replay or nil
+		if replay == nil or self.Run == nil or self.Run.runId ~= replay.runId or payload.terminal ~= true
+			or payload.bossInstanceId ~= replay.bossInstanceId or payload.combatId ~= replay.combatId then return end
+		self.SharedBossRecovery = nil
+		if payload.victory ~= nil then _BossVictoryOverlayLogic:StageVictory(payload.victory) end
+		_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+		if payload.victory ~= nil then _BossVictoryOverlayLogic:PresentStaged() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSharedBossRecovery()
+		-- Reuses the existing retry/action and confirmed abandon controls; gameplay remains server-owned.
+		if self.SharedBossRecovery == nil then return end
+		for _, root in ipairs({ self.InventoryRoot, self.ActivityRoot, self.EventRoot, self.EncounterRoot,
+			self.NodeFunctionChoiceRoot }) do
+			if isvalid(root) then root.Enable = false end
+		end
+		self.HideCombatContextActions = false
+		self.Action1ContextVisible = true
+		self.Action1ContextEnabled = true
+		self.Action2ContextEnabled = false
+		self.EscapeContextVisible = false
+		if isvalid(self.Action1Button) then
+			self.Action1Button.Entity.Enable = true
+			self.Action1Button.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.boss_recovery.retry")
+		end
+		if isvalid(self.Action2Button) then self.Action2Button.Entity.Enable = false end
+		if isvalid(self.Action1CooldownText) then self.Action1CooldownText.Entity.Enable = false end
+		if isvalid(self.AbandonButton) then self.AbandonButton.Entity.Enable = true end
+		if isvalid(self.StatusText) then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.boss_recovery.message") end
+		self:SetRunInteractionEnabled(self.RequestPhase == "IDLE")
+	end
 	@ExecSpace("ClientOnly")
 	method void OpenRuleCodex()
 		-- Toggles the one-screen help overlay; the run and map-node session stay untouched underneath.
@@ -1024,19 +1100,21 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
+		-- Automatic observation keeps the same choices visible while only its AI owns their selection.
+		local enabled = visible == true and not _LiveAutoExplorationHandoffLogic:HasLiveJob()
 		-- Keeps the unverified cooperation choice available only in Maker.
 		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
 			self.EncounterAttackButton.Entity.Enable = visible == true
-			self.EncounterAttackButton.Enable = visible == true
+			self.EncounterAttackButton.Enable = enabled
 		end
 		if self.EncounterCooperateButton ~= nil and isvalid(self.EncounterCooperateButton.Entity) then
 			local cooperateVisible = visible == true and _LaunchFeatureGateLogic:IsMakerOnlyVisible()
 			self.EncounterCooperateButton.Entity.Enable = cooperateVisible
-			self.EncounterCooperateButton.Enable = cooperateVisible
+			self.EncounterCooperateButton.Enable = enabled and cooperateVisible
 		end
 		if self.EncounterRetreatButton ~= nil and isvalid(self.EncounterRetreatButton.Entity) then
 			self.EncounterRetreatButton.Entity.Enable = visible == true
-			self.EncounterRetreatButton.Enable = visible == true and (retreatAvailable == true)
+			self.EncounterRetreatButton.Enable = enabled and (retreatAvailable == true)
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -1046,6 +1124,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ChooseSquadEncounter(string choice)
 		-- Updates client presentation state for choose squad encounter.
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then return end
 		if choice == "COOPERATE" and not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end
 		if self.RequestPhase ~= "IDLE" or not isvalid(self.EncounterRoot) or not self.EncounterRoot.Enable then
 			return
@@ -1108,6 +1187,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderContextActions(string nodeType)
 		-- Updates client presentation state for render context actions.
+		if self.SharedBossRecovery ~= nil then self:RenderSharedBossRecovery(); return end
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildContextActions(self.Manual, nodeType)
 		self.Action1ContextVisible = dto.firstVisible ~= false
 		self.HideCombatContextActions = dto.hideCombatActions == true
@@ -1172,6 +1252,12 @@ script ManualExplorationUILogic extends Logic
 				ent.Enable = self.TacticalMenuOpen
 			end
 		end
+		-- The first time the menu opens, a film explains its three actions (2026-10-09).
+		if self.TacticalMenuOpen then
+			if not _LiveAutoExplorationHandoffLogic:HasLiveJob() then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:TACTICAL") end
+		else
+			_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:TACTICAL")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1183,11 +1269,18 @@ script ManualExplorationUILogic extends Logic
 				ent.Enable = false
 			end
 		end
+		_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:TACTICAL")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ContextAction1()
 		-- Advances replay on demand, or executes the ordinary first context action.
+		if self.SharedBossRecovery ~= nil then
+			if self.RequestPhase == "IDLE" and self.Run ~= nil then
+				self:SendCommand("RETRY_SHARED_BOSS", self.Run.pendingBattleId or "")
+			end
+			return
+		end
 		if self.AutoReplayActive then
 			if self.AutoReplayWaitingForBattle or self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then return end
 			_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer("default")
@@ -1384,18 +1477,20 @@ script ManualExplorationUILogic extends Logic
 		enabled = enabled and _LiveAutoExplorationUILogic.JobId == ""
 		local party = self:GetPlayerParty()
 		local encounterPending = party ~= nil and party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
-		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen and not encounterPending
-		self:SetNodeButtonsEnabled(interactionEnabled)
+		local recovering = self.SharedBossRecovery ~= nil
+		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen
+			and not self.AbandonConfirmOpen and (recovering or not encounterPending)
+		self:SetNodeButtonsEnabled(interactionEnabled and not recovering)
 		if isvalid(self.Action1Button) and isvalid(self.Action1Button.Entity) then
 			self.Action1Button.Entity.Enable = not self.HideCombatContextActions
 			self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled and self.Action1ContextVisible ~= false
 		end
 		if isvalid(self.Action2Button) and isvalid(self.Action2Button.Entity) then
-			self.Action2Button.Entity.Enable = not self.HideCombatContextActions
+			self.Action2Button.Entity.Enable = not self.HideCombatContextActions and not recovering
 			self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
 		end
 		if isvalid(self.AbandonButton) and isvalid(self.AbandonButton.Entity) then
-			self.AbandonButton.Enable = interactionEnabled and not self.AutoReplayActive
+			self.AbandonButton.Enable = enabled and not self.AutoReplayActive and not self.AbandonConfirmOpen
 		end
 		if isvalid(self.AbandonConfirmYesButton) and isvalid(self.AbandonConfirmYesButton.Entity) then
 			self.AbandonConfirmYesButton.Enable = enabled
@@ -1412,7 +1507,7 @@ script ManualExplorationUILogic extends Logic
 				self.EscapeButton.Enable = interactionEnabled and self.EscapeContextVisible and self.EscapeContextEnabled
 			end
 		end
-		if self.InventoryButton ~= nil then self.InventoryButton.Enable = interactionEnabled end
+		if self.InventoryButton ~= nil then self.InventoryButton.Enable = interactionEnabled and not recovering end
 		-- Own the open node-function choice popup YES/NO here too. Render() runs before the request
 		-- phase is released to IDLE (the presenter only enables YES/NO on an IDLE-phase render), so a
 		-- stale disabled state from a previous choice would otherwise leave the popup visible but
@@ -1429,6 +1524,8 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SendCommand(string command, string argument)
+		-- The automatic job owns gameplay input until its server-authorized manual handoff succeeds.
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then return end
 		-- A composition-installed guard (the Maker-only practice fixture) can block live commands
 		-- while a practice run owns the screen; the facade never names that fixture.
 		local guard = self.TestRunningGuard
@@ -1587,11 +1684,11 @@ script ManualExplorationUILogic extends Logic
 		c.SetSupplyExhaustedPopupShown = function(value) view.SupplyExhaustedPopupShown = value end
 		c.SetWorldNotificationConsumedKeys = function(value) view.WorldNotificationConsumedKeys = value end
 		c.SetWorldNotificationConsumedRunId = function(value) view.WorldNotificationConsumedRunId = value end
-		c.ApplyDungeonTheme = function() return view:ApplyDungeonTheme() end
-		c.ApplyMapCamera = function(focusPosition) return view:ApplyMapCamera(focusPosition) end
-		c.ConfigureGatheringSite = function(activity) return view:ConfigureGatheringSite(activity) end
-		c.EnsureNodeHandlers = function() return view:EnsureNodeHandlers() end
-		c.EnsurePollTimer = function() return view:EnsurePollTimer() end
+		c.ApplyDungeonTheme = function() view:ApplyDungeonTheme() end
+		c.ApplyMapCamera = function(focusPosition) view:ApplyMapCamera(focusPosition) end
+		c.ConfigureGatheringSite = function(activity) view:ConfigureGatheringSite(activity) end
+		c.EnsureNodeHandlers = function() view:EnsureNodeHandlers() end
+		c.EnsurePollTimer = function() view:EnsurePollTimer() end
 		c.GetNodePosition = function(nodeId) return view:GetNodePosition(nodeId) end
 	end
 
@@ -1600,13 +1697,13 @@ script ManualExplorationUILogic extends Logic
 		-- Exposes only literal capabilities consumed by the installed presenters.
 		local view = self
 		c.GetPartyMarkerAvatar = function() return view:GetPartyMarkerAvatar() end
-		c.RefreshInventory = function() return view:RefreshInventory() end
-		c.RenderContextActions = function(nodeType) return view:RenderContextActions(nodeType) end
-		c.RenderNodeFunctionChoice = function(playerParty) return view:RenderNodeFunctionChoice(playerParty) end
-		c.RenderRivalParties = function() return view:RenderRivalParties() end
-		c.RenderSquadEncounter = function(playerParty) return view:RenderSquadEncounter(playerParty) end
-		c.RenderTraceIntel = function(party) return view:RenderTraceIntel(party) end
-		c.UpdateExplorationHudLayout = function(header) return view:UpdateExplorationHudLayout(header) end
+		c.RefreshInventory = function() view:RefreshInventory() end
+		c.RenderContextActions = function(nodeType) view:RenderContextActions(nodeType) end
+		c.RenderNodeFunctionChoice = function(playerParty) view:RenderNodeFunctionChoice(playerParty) end
+		c.RenderRivalParties = function() view:RenderRivalParties() end
+		c.RenderSquadEncounter = function(playerParty) view:RenderSquadEncounter(playerParty) end
+		c.RenderTraceIntel = function(party) view:RenderTraceIntel(party) end
+		c.UpdateExplorationHudLayout = function(header) view:UpdateExplorationHudLayout(header) end
 	end
 
 end

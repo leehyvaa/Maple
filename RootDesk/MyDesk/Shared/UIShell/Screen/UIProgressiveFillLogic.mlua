@@ -8,6 +8,7 @@ script UIProgressiveFillLogic extends Logic
 		-- Screens draw their frame at once and hand their cards here. Once the menu swap has finished,
 		-- every card is filled as fast as the frame budget allows, front to back, while the filled cards
 		-- pop in one after another on a steady beat, so loading never waits for the reveal.
+		self:OnEndPlay()
 		self.Owners = {}
 		log("DE-UI PROGRESSIVE_FILL_READY")
 	end
@@ -20,7 +21,7 @@ script UIProgressiveFillLogic extends Logic
 			self.Owners = {}
 		end
 		self:Cancel(owner)
-		self.Owners[owner] = { jobs = {}, reveals = {}, followers = {}, byKey = {}, filledKeys = {}, ready = ready,
+		self.Owners[owner] = { owner = owner, jobs = {}, reveals = {}, followers = {}, byKey = {}, filledKeys = {}, ready = ready,
 			revealElapsed = -1, idleElapsed = 0, staged = 0, filled = 0,
 			openedAt = _UtilLogic.ElapsedSeconds, firstAt = -1, lastAt = -1 }
 	end
@@ -51,19 +52,40 @@ script UIProgressiveFillLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Stage(string owner, Entity entity, any fill)
+		-- Standard animated cards keep the existing pose-based visibility contract.
+		self:StageInternal(owner, entity, fill, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageHidden(string owner, Entity entity, any fill)
+		-- Warehouse artwork stays inactive while icons are written; only its reveal may enable it.
+		self:StageInternal(owner, entity, fill, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageInternal(string owner, Entity entity, any fill, boolean hideUntilReveal)
 		-- Hides one card and queues its fill. Outside a reveal window the card is filled at once, so a
 		-- scroll-recycled cell or a later data refresh never shows stale content.
 		local state = self.Owners ~= nil and self.Owners[owner] or nil
 		if state == nil or not isvalid(entity) or entity.UITransformComponent == nil then
+			local owners = self.Owners
+			local serial = (self._T.fillSerials or {})[owner] or 0
+			if hideUntilReveal and isvalid(entity) then entity.Enable = false end
 			fill()
+			if hideUntilReveal and isvalid(entity) and self.Owners == owners
+				and ((self._T.fillSerials or {})[owner] or 0) == serial then entity.Enable = true end
 			return
 		end
 		local key = tostring(entity.Id)
 		if state.filledKeys[key] then
 			-- A card already revealed in this window (a layout pass refreshing it again) must not blink.
 			fill()
+			if hideUntilReveal and isvalid(entity) and self.Owners ~= nil and self.Owners[owner] == state then
+				entity.Enable = true
+			end
 			return
 		end
+		if hideUntilReveal then entity.Enable = false end
 		local job = state.byKey[key]
 		state.idleElapsed = 0
 		if job ~= nil then
@@ -71,7 +93,7 @@ script UIProgressiveFillLogic extends Logic
 			-- filled but not yet revealed is filled again while it stays hidden.
 			job.fill = fill
 			if job.filled then
-				self:FillJob(job)
+				self:FillJob(owner, state, job)
 			else
 				-- A recycled cell may have had its hidden pose cancelled; hide it again from its current pose.
 				_UIMotionRunnerSupportLogic:Prepare(entity, nil, _UIMotionPresetCatalogLogic:Resolve("CARD_FILL_IN", nil))
@@ -82,7 +104,8 @@ script UIProgressiveFillLogic extends Logic
 			entity:AddComponent(CanvasGroupComponent)
 		end
 		_UIMotionRunnerSupportLogic:Prepare(entity, nil, _UIMotionPresetCatalogLogic:Resolve("CARD_FILL_IN", nil))
-		job = { key = key, entity = entity, fill = fill, filled = false, filledAt = 0 }
+		job = { key = key, entity = entity, fill = fill, filled = false, filledAt = 0,
+			hideUntilReveal = hideUntilReveal }
 		state.byKey[key] = job
 		state.staged += 1
 		table.insert(state.jobs, job)
@@ -146,6 +169,44 @@ script UIProgressiveFillLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void WaitUntil(string owner, Entity entity, any ready)
+		-- Explicit readiness has no portrait timeout: a hidden card stays hidden until its owner finishes.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil or not isvalid(entity) then return end
+		local job = state.byKey[tostring(entity.Id)]
+		if job ~= nil then job.ready = ready end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequireOrder(string owner, integer first, integer last)
+		-- An initial page may lose a native cell after staging; do not skip its turn while it rebinds.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil or last < first then return end
+		state.nextOrder = first
+		state.lastOrder = last
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelCard(string owner, Entity entity)
+		-- Forget a recycled cell in every queue before its next identity is staged.
+		if not isvalid(entity) then return end
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil then return end
+		local key = tostring(entity.Id)
+		local job = state.byKey[key]
+		state.byKey[key] = nil
+		state.filledKeys[key] = nil
+		if job == nil then return end
+		for _, list in ipairs({state.jobs, state.reveals, state.followers}) do
+			for i = #list, 1, -1 do
+				if list[i] == job then table.remove(list, i) end
+			end
+		end
+		if job.hideUntilReveal then entity.Enable = false end
+		_UIMotionLogic:Cancel(entity)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RevealWithFirst(string owner, Entity entity)
 		-- Takes a staged side panel out of the line and shows it together with the window's first card,
 		-- so a panel that loads before the grid mounts its cells does not appear on its own.
@@ -177,14 +238,23 @@ script UIProgressiveFillLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Cancel(string owner)
 		-- Drops a screen's waiting cards and puts each back to its authored or already filled pose.
+		self._T.fillSerials = self._T.fillSerials or {}
+		self._T.fillSerials[owner] = (self._T.fillSerials[owner] or 0) + 1
 		local state = self.Owners ~= nil and self.Owners[owner] or nil
 		if state == nil then
 			return
 		end
 		self.Owners[owner] = nil
+		self:ReleaseState(state)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseState(table state)
+		-- Restores the queued poses after their window ownership has been returned.
 		for _, list in ipairs({ state.jobs, state.reveals, state.followers }) do
 			for _, job in ipairs(list) do
 				if isvalid(job.entity) then
+					if job.hideUntilReveal then job.entity.Enable = false end
 					_UIMotionLogic:Cancel(job.entity)
 				end
 			end
@@ -198,39 +268,51 @@ script UIProgressiveFillLogic extends Logic
 		if state == nil then
 			return
 		end
-		self.Owners[owner] = nil
-		for _, list in ipairs({ state.reveals, state.followers }) do
-			for _, job in ipairs(list) do
-				if isvalid(job.entity) then
-					_UIMotionLogic:Cancel(job.entity)
+		local owners = self.Owners
+		owners[owner] = nil
+		-- A detached flush owns no new window: restore its entire batch before any renderer can replace it.
+		self:ReleaseState(state)
+		local function OwnsDetachedWindow()
+			return self.Owners == owners and owners[owner] == nil
+		end
+		for _, job in ipairs(state.jobs) do
+			if not OwnsDetachedWindow() then return end
+			local entity = job.entity
+			if isvalid(entity) then
+				_SlicedButtonPresentationLogic:RestoreRoot(entity)
+				if job.hideUntilReveal or entity.EnabledInHierarchy then
+					job.fill()
+					if not OwnsDetachedWindow() then return end
+					if isvalid(entity) then
+						_SlicedButtonPresentationLogic:NormalizeRoot(entity)
+						if job.hideUntilReveal then entity.Enable = true end
+					end
 				end
 			end
 		end
-		for _, job in ipairs(state.jobs) do
-			local entity = job.entity
-			if isvalid(entity) then
-				_UIMotionLogic:Cancel(entity)
-				_SlicedButtonPresentationLogic:RestoreRoot(entity)
-				if entity.EnabledInHierarchy then
-					job.fill()
-					_SlicedButtonPresentationLogic:NormalizeRoot(entity)
-				end
+		for _, list in ipairs({ state.reveals, state.followers }) do
+			for _, job in ipairs(list) do
+				if not OwnsDetachedWindow() then return end
+				if job.hideUntilReveal and isvalid(job.entity) then job.entity.Enable = true end
 			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void FillJob(table job)
+	method boolean FillJob(string owner, table state, table job)
 		-- Fills the card from its authored pose, then hides it again from that filled pose, so the later
 		-- entrance fades up to the content's own alpha (a retired card stays dimmed).
 		local entity = job.entity
-		if not isvalid(entity) then
-			return
+		if self.Owners == nil or self.Owners[owner] ~= state or not isvalid(entity) then
+			return false
 		end
+		if job.hideUntilReveal then entity.Enable = false end
 		_UIMotionLogic:Cancel(entity)
 		_SlicedButtonPresentationLogic:RestoreRoot(entity)
-		if entity.EnabledInHierarchy then
+		if job.hideUntilReveal or entity.EnabledInHierarchy then
 			job.fill()
+			if self.Owners == nil or self.Owners[owner] ~= state or not isvalid(entity)
+				or state.byKey[job.key] ~= job then return false end
 			_SlicedButtonPresentationLogic:NormalizeRoot(entity)
 		end
 		if isvalid(entity) then
@@ -238,11 +320,14 @@ script UIProgressiveFillLogic extends Logic
 		end
 		job.filled = true
 		job.filledAt = _UtilLogic.ElapsedSeconds
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsRevealReady(table job)
 		-- A card goes on stage once its awaited part has switched on, or once it has waited long enough.
+		if job.hideUntilReveal and _UtilLogic.ElapsedSeconds <= job.filledAt then return false end
+		if job.ready ~= nil then return job.ready() == true end
 		if job.readyEntity == nil or not isvalid(job.readyEntity) or job.readyEntity.Enable then
 			return true
 		end
@@ -264,14 +349,20 @@ script UIProgressiveFillLogic extends Logic
 	method void Advance(string owner, table state, number delta)
 		-- Waits for the swap and the screen's own gate, then loads a batch per frame and reveals one
 		-- loaded card per beat.
+		local function OwnsWindow()
+			return self.Owners ~= nil and self.Owners[owner] == state
+		end
 		if not _UITransitionStatusLogic:IsIdle() then
 			return
 		end
 		if state.ready ~= nil and state.ready() ~= true then
 			return
 		end
+		if not OwnsWindow() then return end
 		local stagger = self:RevealStagger(state)
 		if #state.jobs == 0 and #state.reveals == 0 then
+			-- A native clear can temporarily remove the entire first page. Keep its sequence ownership.
+			if state.nextOrder ~= nil then return end
 			-- One long frame (the data apply itself) must not use up the grace before a grid mounts its
 			-- cells on the following frames, so each frame counts for at most one beat.
 			state.idleElapsed += math.min(delta, stagger)
@@ -292,17 +383,18 @@ script UIProgressiveFillLogic extends Logic
 		end
 		state.idleElapsed = 0
 		local budget = _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_CARDS_PER_FRAME")
-		while budget > 0 and #state.jobs > 0 and self.Owners[owner] == state do
+		while budget > 0 and #state.jobs > 0 and OwnsWindow() do
 			local job = table.remove(state.jobs, 1)
-			self:FillJob(job)
-			if job.follower then
-				table.insert(state.followers, job)
-			else
-				self:InsertOrdered(state.reveals, job)
+			if self:FillJob(owner, state, job) then
+				if job.follower then
+					table.insert(state.followers, job)
+				else
+					self:InsertOrdered(state.reveals, job)
+				end
 			end
 			budget -= 1
 		end
-		if self.Owners[owner] ~= state or #state.reveals == 0 then
+		if not OwnsWindow() or #state.reveals == 0 then
 			return
 		end
 		if state.revealElapsed < 0 then
@@ -313,7 +405,11 @@ script UIProgressiveFillLogic extends Logic
 			-- authored span; one hitch still cannot release more than a span's worth at once.
 			state.revealElapsed += math.min(delta, _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS"))
 		end
-		while state.revealElapsed >= stagger and #state.reveals > 0 and self.Owners[owner] == state do
+		while state.revealElapsed >= stagger and #state.reveals > 0 and OwnsWindow() do
+			if state.nextOrder ~= nil and (state.reveals[1].order == nil or state.reveals[1].order > state.nextOrder) then
+				state.revealElapsed = stagger
+				return
+			end
 			local ready = self:IsRevealReady(state.reveals[1])
 			for _, follower in ipairs(state.followers) do
 				-- The first card also waits for the panels that appear with it (each within its own cap).
@@ -325,21 +421,38 @@ script UIProgressiveFillLogic extends Logic
 				return
 			end
 			state.revealElapsed -= stagger
-			self:RevealJob(state, table.remove(state.reveals, 1))
+			local revealed = table.remove(state.reveals, 1)
+			self:RevealJob(state, revealed)
 			for _, follower in ipairs(state.followers) do
 				self:RevealJob(state, follower)
 			end
 			state.followers = {}
+			if revealed.hideUntilReveal then
+				-- Even a long render frame must not release several warehouse cards at once.
+				state.revealElapsed = 0
+				return
+			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RevealJob(table state, table job)
 		-- Plays one loaded card's entrance from the pose it was filled and hidden in.
+		if state.owner == "WAREHOUSE_EQUIPMENT" or state.owner == "WAREHOUSE_STORAGE" then
+			log("[VRF] WAREHOUSE_REVEAL owner=" .. state.owner .. " order=" .. tostring(job.order))
+		end
+		if state.owner == "MANAGEMENT_GALLERY" then
+			log("[VRF] MAINT_GALLERY_REVEAL order=" .. tostring(job.order))
+		end
 		state.byKey[job.key] = nil
 		state.filledKeys[job.key] = true
 		state.filled += 1
+		if state.nextOrder ~= nil and job.order == state.nextOrder then
+			state.nextOrder += 1
+			if state.nextOrder > state.lastOrder then state.nextOrder = nil end
+		end
 		local entity = job.entity
+		if isvalid(entity) and job.hideUntilReveal then entity.Enable = true end
 		if isvalid(entity) and entity.EnabledInHierarchy then
 			_UIMotionLogic:Play(entity, "CARD_FILL_IN")
 		elseif isvalid(entity) then
@@ -365,7 +478,7 @@ script UIProgressiveFillLogic extends Logic
 			return
 		end
 		for _, entry in ipairs(active) do
-			if self.Owners[entry.owner] == entry.state then
+			if self.Owners ~= nil and self.Owners[entry.owner] == entry.state then
 				self:Advance(entry.owner, entry.state, delta)
 			end
 		end
@@ -374,7 +487,9 @@ script UIProgressiveFillLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every waiting card reference when the client session ends.
+		local owners = self.Owners
 		self.Owners = nil
+		for _, state in pairs(owners or {}) do self:ReleaseState(state) end
 	end
 
 end

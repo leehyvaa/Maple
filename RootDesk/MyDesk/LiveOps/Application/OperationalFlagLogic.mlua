@@ -59,6 +59,8 @@ script OperationalFlagLogic extends Logic
 		local stored = _SharedStorageLogic:Get(self.StorageName, self.StateKey)
 		if not stored.ok or stored.stale == true then return { ok = false } end
 		local raw = stored.value or ""
+		-- An acknowledged existing document cannot become default policy because its bytes are empty.
+		if raw == "" and stored.missing == false then return { ok = false } end
 		local data = { schemaVersion = 1, revision = 0, values = {} }
 		if raw ~= "" then
 			local ok, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
@@ -92,8 +94,9 @@ script OperationalFlagLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- Consume a due reconciliation only when the reader can accept it; revision changes remain pending while busy.
 		self.AccDelta += delta
-		if self.AccDelta < self:GetPolicy().FLAG_RECONCILE_SECONDS then return end
+		if self.AccDelta < self:GetPolicy().FLAG_RECONCILE_SECONDS or self.RefreshInProgress then return end
 		self.AccDelta = 0
 		if _LiveOpsCatalogLogic:EnsureLoaded() then self:RefreshCatalog() end
 	end

@@ -3,6 +3,7 @@
 // The "+" opener that launches this popup is authored by build_expedition_maintenance_ui.cjs,
 // since it belongs to that file's entity tree and to its uiEntityMax budget.
 const path = require("node:path");
+const fs = require("node:fs");
 const { UIBuilder } = require(path.join(process.cwd(),
   "tools/msw/builders/lib/project_ui_builder.cjs"));
 
@@ -10,7 +11,9 @@ const MAX_SLOTS = 5;
 const ROW_HEIGHT = 74;
 const ROW_TOP = 118;
 
-const popup = new UIBuilder("SkillMasteryUI", 30, true);
+// Regeneration upserts existing paths so UI bindings and author-owned children survive.
+const popup = fs.existsSync("ui/SkillMasteryUI.ui")
+  ? UIBuilder.read("ui/SkillMasteryUI.ui") : new UIBuilder("SkillMasteryUI", 30, true);
 
 // Full-screen dimmer. raycast:true so a click outside the window cannot reach the tab behind it.
 popup.sprite("Backdrop", {
@@ -123,5 +126,9 @@ for (let index = 1; index <= MAX_SLOTS; index += 1) {
   bind.props[`row${index}PlusButton`] = `${row}/PlusButton`;
 }
 
+// Emit the current authored hub style; the project writer then applies the
+// explicit EXP strip policy without changing its left-pivoted width contract.
+require("./patch_non_dungeon_blue_sky.cjs").apply(popup);
+require("./lib/blue_sky_polish.cjs").polish(popup, "SkillMasteryUI");
 popup.write("ui/SkillMasteryUI.ui", { bind });
 console.log(JSON.stringify({ output: "ui/SkillMasteryUI.ui", entities: popup.listEntities().length }));

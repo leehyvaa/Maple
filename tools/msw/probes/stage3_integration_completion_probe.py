@@ -1357,101 +1357,11 @@ def _install_indented_methods(case: Any, relative_path: str, class_name: str) ->
 
 
 def _ephemeral_dispatch(corpus: dict[str, Any], *, directive: str = "FAST") -> tuple[Any, dict[str, Any]]:
-    """Run the real dispatch on the ephemeral arm and keep its single Lua VM/case.
+    """Dispatch directly on the current same-owner bootstrap, without a retired writer arm."""
+    import credit_exploration_cycle_probe as cycle
 
-    The shared authored dispatcher hard-requires the legacy `liveCheckpoint` field.
-    On the ephemeral arm the product instead publishes a thin PendingJobs header plus
-    a Player-Entity RAM runtime, so the dispatcher raises KeyError *after* the real
-    StartAutoExploration has already run. We keep that same case (same VM, owner,
-    components, RAM runtime) and continue on it rather than rebuilding the VM.
-    """
-    import credit_full_flow_probe as full_flow
-
-    pre_dispatch = {"logical": dict(corpus["_logical"]), "stored": dict(corpus["_stored"])}
-    codec = _current_codec()
-    fixture = full_flow.dispatch_fixture.AutoStartSchemaRetryRegression
-    holder: dict[str, Any] = {}
-    original_init = fixture.__init__
-
-    def captured_init(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-        holder["case"] = self
-
-    fixture.__init__ = captured_init
-    try:
-        try:
-            _measure_connected_dispatch_stage3(
-                codec, pre_dispatch["logical"].get("GameplayFactOutbox", "{}"), directive,
-                pre_dispatch_account=pre_dispatch, ephemeral_writer=True)
-            case_seen = holder.get("case")
-            flag_state: Any = "no-case"
-            header_state: Any = None
-            if case_seen is not None:
-                globals_seen = case_seen.lua.globals()
-                flag_state = bool(globals_seen._OperationalFlagLogic.IsFeatureEnabled(
-                    globals_seen._OperationalFlagLogic, WRITER_FLAG_KEY))
-                header_state = str(globals_seen.pending.PayloadJson)[:300]
-            raise AssertionError(
-                "ephemeral dispatch unexpectedly returned a legacy dispatch dict; "
-                f"flag={flag_state} writerArm={WriterArm.value} header={header_state}")
-        except KeyError as exc:
-            if "liveCheckpoint" not in str(exc):
-                raise
-    finally:
-        fixture.__init__ = original_init
-
-    case = holder.get("case")
-    if case is None:
-        raise AssertionError("ephemeral dispatch did not expose its Lua case")
-    g = case.lua.globals()
-    squad_id = str(g.authoredDispatchSquadId)
-    active_key = "AUTO:" + squad_id
-    pending_data = json.loads(str(g.pending.PayloadJson))
-    header = pending_data["jobs"][active_key]
-    job_id = header["jobId"]
-    if header.get("storageModel") != "EPHEMERAL_RUN_V1":
-        raise AssertionError("ephemeral dispatch header is not EPHEMERAL_RUN_V1")
-    if "liveCheckpoint" in header:
-        raise AssertionError("ephemeral thin header must not carry a liveCheckpoint")
-    runtime = g._PendingJobSupportLogic.SupportGetEphemeralAutoRuntime(g._PendingJobSupportLogic, g.pending, job_id)
-    if runtime is None:
-        raise AssertionError("ephemeral RAM runtime missing after real dispatch")
-    config_snapshot = _capture_effective_config(
-        case, writer_enabled=True, phase="POST_ENTRY")
-    records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
-    entry_user_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
-    entry_shared_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.dispatchPortIo))) \
-        if g.dispatchPortIo is not None else []
-    case.lua.execute('''
-        stage3ProviderJson=_HttpService:JSONEncode((function()
-            local seen={}
-            for _,n in ipairs({'DataSetManifestData','PersistenceCodecAliasData','CombatSpatialRuleData',
-                    'WeaponReachRuleData','DungeonCatalogData'}) do
-                seen[n]=_DataService:GetTable(n)~=nil
-            end
-            return seen
-        end)())
-    ''')
-    provider_at_dispatch = str(g.stage3ProviderJson)
-    return case, {
-        "_providerTablesAtDispatch": provider_at_dispatch,
-        "arm": "candidate",
-        "jobId": job_id,
-        "squadId": squad_id,
-        "storageModel": "EPHEMERAL_RUN_V1",
-        "headerKeys": sorted(header.keys()),
-        "configSnapshots": [config_snapshot],
-        "preDispatchAccountApplied": True,
-        "_preDispatchAccount": pre_dispatch,
-        "_pending": str(g.pending.PayloadJson),
-        "_resources": str(g.resources.PayloadJson),
-        "_runtimeSession": str(g._HttpService.JSONEncode(g._HttpService, runtime.session)),
-        "_dispatchRecords": records,
-        "_entryUserStorageIo": entry_user_io,
-        "_entrySharedStorageIo": entry_shared_io,
-        "_profileCode": str(g.owner.PlayerComponent.ProfileCode),
-        "_case": case,
-    }
+    case = cycle.prepare_current_cycle(corpus=corpus, directive=directive)
+    return case, dict(case.current_dispatch)
 
 
 def _legacy_dispatch(corpus: dict[str, Any], *, directive: str = "FAST") -> tuple[Any, dict[str, Any]]:

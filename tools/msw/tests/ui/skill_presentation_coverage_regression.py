@@ -16,6 +16,33 @@ def rows(name):
         return list(csv.DictReader(f))
 
 class PresentationCoverage(unittest.TestCase):
+    def test_fallback_lookup_returns_detached_catalog_values(self):
+        h = create_harness()
+        h.load_class('SkillSourceCatalogLogic', only={'GetPresentationFallback'})
+        entry = rows('SkillSourcePresentationFallbackData')[0]
+        expected = {
+            'ruid': entry['animationRuid'], 'reference': entry['presentationReference'],
+            'slot': entry['slot'], 'frameCount': int(entry['frameCount'])}
+        h.lua.globals().fallback_key = entry['fallbackKey']
+        h.lua.globals().expected_fallback = h.lua.table_from(expected)
+        h.lua.execute('''
+            local catalog=_SkillSourceCatalogLogic
+            catalog.PresentationFallbacks={[fallback_key]=expected_fallback}
+            catalog.EnsureLoaded=function() return true end
+            local first=catalog:GetPresentationFallback(fallback_key,'')
+            local second=catalog:GetPresentationFallback('',fallback_key)
+            assert(first.ruid==expected_fallback.ruid and second.ruid==first.ruid)
+            first.ruid='caller-adapted';first.frameCount=-1
+            assert(second.ruid==expected_fallback.ruid and second.frameCount>0,
+                'one presentation consumer cannot change another lookup')
+            local nextValue=catalog:GetPresentationFallback(fallback_key,'')
+            assert(nextValue.ruid~='caller-adapted' and nextValue.frameCount>0,
+                'presentation adaptation cannot change the catalog')
+            assert(catalog:GetPresentationFallback('missing','')==nil)
+            catalog.EnsureLoaded=function() return false end
+            assert(catalog:GetPresentationFallback(fallback_key,'')==nil)
+        ''')
+
     def test_all_source_rows_resolve_and_passive_kind_is_preserved(self):
         h = create_harness()
         h.load_class('SkillSourceCatalogLogic', only={
@@ -51,13 +78,13 @@ class PresentationCoverage(unittest.TestCase):
                 if original:
                     self.assertEqual(visual['casterRuid'], original['animationRuid'])
 
-    def test_new_clips_are_unique_and_exclude_existing_combat_mappings(self):
+    def test_fallback_clips_are_distinct_and_shared_monster_art_keeps_its_reference(self):
         entries = rows('SkillSourcePresentationFallbackData')
         self.assertEqual(len(entries), 172)
         self.assertEqual(len({r['animationRuid'] for r in entries}), len(entries))
         reserved = set()
         import re
-        for name in ['MonsterSkillData', 'UniqueSkillEvolutionData', 'SkillVisualData']:
+        for name in ['UniqueSkillEvolutionData', 'SkillVisualData']:
             p = DATA / (name + '.csv')
             if p.exists():
                 reserved.update(re.findall(r'\b[a-f0-9]{32}\b', p.read_text(encoding='utf-8')))
@@ -65,6 +92,11 @@ class PresentationCoverage(unittest.TestCase):
             self.assertRegex(r['animationRuid'], r'^[a-f0-9]{32}$')
             self.assertGreaterEqual(int(r['frameCount']), 2)
             self.assertNotIn(r['animationRuid'], reserved, r['fallbackKey'])
+            for monster in rows('MonsterSkillData'):
+                if r['animationRuid'] in [monster['casterRuid'], monster['hitRuid']]:
+                    # Monster definitions intentionally reuse named Maple art; this is
+                    # presentation sharing, not two unrelated fallback rows colliding.
+                    self.assertIn(r['presentationReference'], monster['visualName'])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

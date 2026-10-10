@@ -122,7 +122,7 @@ save('FacilityManagementUI');
 
 // 11 — daily rewards and reusable objective rows.
 load('QuestAchievementUI');const Q='ScreenRoot/SafeArea/Window';standard(Q);panel(Q,'panel-window');
-deco(Q+'/ThemeHeader','home-ref-facility-header',0,344,1460,104);b.patch(Q+'/ThemeHeader',{display_order:0});for(const n of ['Title','QuestTab','AchievementTab','CloseButton'])b.patch(Q+'/'+n,{display_order:40});leaf(Q+'/ThemeHeader/ThemeLeaf',-280,0,66);txt(Q+'/Title',38,white,true);
+deco(Q+'/ThemeHeader','header-blue',0,344,1460,104);b.patch(Q+'/ThemeHeader',{display_order:0});for(const n of ['Title','QuestTab','AchievementTab','CloseButton'])b.patch(Q+'/'+n,{display_order:40});if(b.find(Q+'/ThemeHeader/ThemeLeaf'))b.remove(Q+'/ThemeHeader/ThemeLeaf');txt(Q+'/Title',38,white,true);
 iconButton(Q+'/CloseButton','icon-close');panel(Q+'/DailyPanel');panel(Q+'/AchievementSummary');panel(Q+'/ObjectiveList');txt(Q+'/DailyPanel/Heading',29,ink,true);txt(Q+'/DailyPanel/Score',32,ink,true);
 for(let i=1;i<=4;i++){const p=Q+'/DailyPanel/Milestone'+i;skin(p,'panel-row',0);skin(p+'/Reward','panel-row',0);txt(p+'/Reward',22,ink,true);b.patchComponent(p+'/Reward',T,{Padding:{left:38,right:0,top:0,bottom:0}});deco(p+'/Reward/ThemeCoin','icon-gold',-48,0,38);btn(p+'/Claim','button-primary',24);}
 const O=Q+'/ObjectiveList/ItemTemplate';skin(O,'panel-row',0);deco(O+'/ThemeIcon','icon-mission',-468,0,62);

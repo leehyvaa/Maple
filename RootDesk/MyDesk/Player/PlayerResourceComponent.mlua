@@ -273,6 +273,16 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table AcknowledgeWalletGrantOperation(string operationId, string fingerprint)
+		-- Store only a verified shared-delivery ACK transition through the existing working-copy boundary.
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerResourceSupportLogic:SupportAcknowledgeWalletGrantOperation(data,
+			operationId, fingerprint)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table AddGoldOnce(string operationId, integer amount)
 		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportAddGoldOnce(data, operationId, amount)

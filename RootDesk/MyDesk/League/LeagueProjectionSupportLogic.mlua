@@ -36,10 +36,19 @@ script LeagueProjectionSupportLogic extends Logic
 	method integer ReadNumber(any value)
 		-- Reads one non-negative integer from an untrusted settlement field.
 		local number = tonumber(value)
-		if number == nil or number ~= number or number < 0 then
-			return 0
-		end
-		return math.floor(number)
+		if number == nil then return 0 end
+		local count = math.floor(number)
+		return _CoreSchemaLogic:IsFiniteInteger(count, 0, 9007199254740991) and count or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnedRunSummary(table claimResult, table sourceRun)
+		-- Manual settlements read private receipt ownership, while the HUD keeps world boss health.
+		local summary = self:BuildRunSummary(claimResult)
+		local wins = _SharedBossCombatPolicyLogic:ResolveCommittedPartyWins(sourceRun,
+			sourceRun ~= nil and sourceRun.playerPartyId or "")
+		if wins ~= nil then summary.bossDefeated = wins.main end
+		return summary
 	end
 
 	@ExecSpace("ServerOnly")
@@ -256,11 +265,14 @@ script LeagueProjectionSupportLogic extends Logic
 		if season == nil or season.playoff == nil then
 			return { active = false, currentMatch = 0, totalMatches = 0, playedMatches = 0, ranking = {} }
 		end
-		local playoff = season.playoff
-		local totalMatches = playoff.rounds ~= nil and #playoff.rounds or 0
-		local playedMatches = math.max(0, math.min(totalMatches, (playoff.currentRound or 1) - 1))
+		local ranked = _LeaguePromotionDomainLogic:BuildPlayoffRankingResult(season)
+		if not ranked.ok then
+			return { active = false, currentMatch = 0, totalMatches = 0, playedMatches = 0, ranking = {}, code = ranked.code }
+		end
+		local totalMatches = ranked.totalRounds
+		local playedMatches = math.max(0, math.min(totalMatches, ranked.roundIndex - 1))
 		local ranking = {}
-		for _, row in ipairs(_LeaguePromotionDomainLogic:BuildPlayoffRanking(season)) do
+		for _, row in ipairs(ranked.rows) do
 			local view = _LeagueSettlementProjectionSupportLogic:BuildEntryView(
 				{ teamIndex = row.teamIndex, teamId = row.teamId }, season, profile)
 			table.insert(ranking, { rank = row.rank, teamId = row.teamId, teamNameId = row.teamNameId,
@@ -268,7 +280,7 @@ script LeagueProjectionSupportLogic extends Logic
 				emblemId = view ~= nil and view.emblemId or "", played = playedMatches })
 		end
 		local tier = _LeagueCatalogLogic:GetTier(season.tierId or "")
-		return { active = season.phase == "PLAYOFF", currentMatch = playoff.currentRound or 1,
+		return { active = season.phase == "PLAYOFF", currentMatch = ranked.roundIndex,
 			totalMatches = totalMatches, playedMatches = playedMatches,
 			promoteSlots = tier ~= nil and (tier.playoffPromoteSlots or 0) or 0, ranking = ranking }
 	end

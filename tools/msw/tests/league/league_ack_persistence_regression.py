@@ -15,6 +15,7 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
         self.h.load_class('LeagueTicketPolicyLogic')
         self.h.load_class('PlayerLeagueComponent')
         self.h.load_class('LeagueRewardChestDomainLogic', {'HasUnopenedChest'})
+        self.h.load_class('LeagueSeasonRewardDomainLogic', {'HasOutbox'})
         self.h.load_class('LeagueApplicationLogic', {'AcknowledgeSettlement', 'Failure'})
         self.lua.execute('''
             _PersistenceDomainRegistryLogic.LeagueKey='League'
@@ -30,7 +31,9 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             league=setmetatable({CachedJson='',_T={}}, {__index=_PlayerLeagueComponent})
             league.Entity=owner
             league:Hydrate(_HttpService:JSONEncode({schemaVersion=1,dataVersion=1,hasSeason=true,
-                pendingSettlement={active=true,settlementId='after-chest',rewardChest={pickedSlot=2,slots={{amount=1000}}}}}))
+                season={schemaVersion=1,tierId='BRONZE',teams={},standings={},schedule={}},
+                pendingMatch={active=false,legacyReceipt='entry-original'},unknown={keep='legacy-value'},
+                pendingSettlement={active=true,settlementId='after-chest',rewardChest={schemaVersion=1,grantOperationId='chest-original',pickedSlot=2,slots={{itemId='gold',amount=300},{itemId='gold',amount=1000},{itemId='gold',amount=500}}}}}))
             resources.PayloadJson='{"gold":1000,"wallet":{}}'
             resources.RestorePayload=function(self,raw)self.PayloadJson=raw end
             inventory={PayloadJson='{}',RestorePayload=function(self,raw)self.PayloadJson=raw end}
@@ -75,6 +78,7 @@ class LeagueAckPersistenceRegression(unittest.TestCase):
             assert(replay.ok and replay.duplicate and writes==1 and league.PayloadJson==committed)
             league:Hydrate(stored.League)
             assert(ack().duplicate and writes==1)
+            assert(league:GetData().unknown.keep=='legacy-value' and league:GetData().pendingMatch.legacyReceipt=='entry-original')
         ''')
 
     def test_credit_rejection_rolls_back_without_disconnect_and_retry_commits(self):

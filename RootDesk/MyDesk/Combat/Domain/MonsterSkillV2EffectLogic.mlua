@@ -419,8 +419,9 @@ script MonsterSkillV2EffectLogic extends Logic
 			local stolen=math.max(0,(target.v2Base[field] or 0)*op.bp/10000)
 			local key=ctx.id..":STEAL:"..field..":"..target.id
 			_CombatManaStateLogic:ApplyTimedBonus(target,key,{[field]=-stolen},ctx.tick+combat:Ticks(op.sec))
-			target.uniqueTimedBonuses[key].sourceId=ctx.source.id
-			target.uniqueTimedBonuses[key].skillId=ctx.id
+			local targetBonus=_CombatStatusLogic:Bucket(target,"BONUS")[key]
+			targetBonus.sourceId=ctx.source.id
+			targetBonus.skillId=ctx.id
 			local prefix=ctx.id..":STEAL:"..field..":"
 			local selfKey=prefix..target.id
 			local accumulated=0
@@ -431,8 +432,9 @@ script MonsterSkillV2EffectLogic extends Logic
 			end
 			local amount=math.max(0,math.min((ctx.source.v2Base[field] or 0)*op.capBp/10000-accumulated,stolen))
 			_CombatManaStateLogic:ApplyTimedBonus(ctx.source,selfKey,{[field]=amount},ctx.tick+combat:Ticks(op.sec))
-			ctx.source.uniqueTimedBonuses[selfKey].sourceId=ctx.source.id
-			ctx.source.uniqueTimedBonuses[selfKey].skillId=ctx.id
+			local sourceBonus=_CombatStatusLogic:Bucket(ctx.source,"BONUS")[selfKey]
+			sourceBonus.sourceId=ctx.source.id
+			sourceBonus.skillId=ctx.id
 		end
 	end
 

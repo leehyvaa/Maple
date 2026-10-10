@@ -128,11 +128,15 @@ const expectedLevels = {
   LOW: [[1,5000],[2,3500],[3,1500]],
   MID: [[4,5000],[5,3500],[6,1500]],
   HIGH: [[7,8000],[8,2000]],
-  TOP: [[9,9000],[10,1000]]
+  TOP: [[9,9800],[10,200]]
 };
+// 2026-10-06 tier pacing curve (09a17626, economy appendix): retain exact odds,
+// including TOP's 98/2 level split, without changing the authored drop tables.
+const expectedNormalEquipmentChanceBp = { LOW: 1000, MID: 500, HIGH: 300, TOP: 200 };
 const reachable = new Set();
 for (const grade of read("SettlementProgressionGradeData")) {
-  assert.equal(Number(grade.normalEquipmentChanceBp), 1000);
+  assert.equal(Number(grade.normalEquipmentChanceBp), expectedNormalEquipmentChanceBp[grade.grade],
+    grade.grade + " normal equipment chance");
   assert.equal(Number(grade.bossEquipmentChanceBp), 10000);
   assert.deepEqual(JSON.parse(grade.equipmentLevelWeightsJson).map(x => [x.level, x.weight]), expectedLevels[grade.grade]);
   const themed = JSON.parse(grade.themeEquipmentLevelWeightsJson);
@@ -152,4 +156,4 @@ assert.equal(reachable.size, 30, "all thirty obtainable across the four grade ra
 console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size,
   balanceScope: "HISTORICAL_STATIONARY_LAUNCH_REFERENCE", balance, runtimeAttackChanges,
   currentBattleGrowthVerified: false,
-  currentBalanceEvidence: "SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md" }, null, 2));
+  currentBalanceEvidence: "Archive/Operations/20261008/Balance_Publication_History.md" }, null, 2));

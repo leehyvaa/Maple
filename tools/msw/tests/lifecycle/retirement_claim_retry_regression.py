@@ -17,7 +17,7 @@ from mlua_test_harness import create_harness
 h = create_harness()
 crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
 selections = {
-    "MasterDataValueLogic": {"CopyValue", "Count"},
+    "MasterDataValueLogic": {"CopyValue", "Count", "IsInteger"},
     "UniqueSkillEvolutionCatalogLogic": None,
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "SkillInheritancePolicyLogic": {"BuildCandidates", "SelectCandidate"},
@@ -29,7 +29,8 @@ selections = {
     "PendingJobSupportLogic": {"SupportStartLifecycleJob", "SupportBuildCharacterMap",
         "SupportCommitCharacterMap", "SupportAssignLifecycleInstructor", "SupportUnassignLifecycleInstructor", "SupportStartRetirementJob", "SupportClaimLifecycleJob", "SupportApplyRetirementCleanup", "SupportCancelLifecycleJob"},
     "CharacterDataComponent": crud | {"FindCharacter"},
-    "PlayerInventoryComponent": crud | {"DetachCharacterForMarket"},
+    "PlayerInventoryComponent": crud | {"DetachCharacterForMarket", "SellOptimizedForCharacter"},
+    "PlayerInventorySupportLogic": {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"},
     "SquadDataComponent": crud | {"RemoveCharacterFromAllSquads"},
     "CharacterMetaDomainLogic": {"PrepareRetirementSnapshot", "FindCharacter"},
     "CharacterMetaDomainSupportLogic": {"ClearRetiredLoyalty"},
@@ -233,6 +234,19 @@ function fixture(skipStart)
     end
 end
 function claim(action) return app:ClaimLifecycleJob(owner, "JOB_1", action or "claim-original") end
+mailed = {}
+mailbox = {PayloadJson = "{}"}
+function mailbox:RestorePayload(raw) self.PayloadJson = raw end
+function mailbox:DeliverEquipmentSaleProceeds(deliveryId, gold, name)
+    table.insert(mailed, {deliveryId = deliveryId, gold = gold, name = name})
+    return {ok = true, mailed = true}
+end
+components["script.PlayerGeneralMailComponent"] = mailbox
+mailbox.Entity = owner
+_PersistenceDomainRegistryLogic.GeneralMailKey = "GeneralMail"
+function _CharacterDomainLogic:ResolveDisplayName(row) return row.displayName or row.characterId end
+_EquipmentCatalogLogic = {Get = function() return {localeKey = "item.x"} end}
+_InventoryOperationCatalogLogic = {GetDismantleReward = function(_, level) return {rewards = {gold = 100 * level}} end}
 function assertClaimedOnce()
     local lifecycle = pending:GetData().lifecycle
     local job = lifecycle.jobs.JOB_1
@@ -276,6 +290,193 @@ end
 import unittest
 
 class RetirementClaimRetryRegression(unittest.TestCase):
+    def test_retirement_sells_exclusive_gear_once_and_mails_the_total(self):
+        # 2026-10-10: worn gear goes back to the warehouse; every item optimized for the member (worn or
+        # stored) is sold at the regular price and the total arrives as one mail keyed by the job.
+        lua.execute("""
+            fixture()
+            mailed = {}
+            local draft = inventory:CreateWorkingCopy()
+            draft.items.weapon.optimizedCharacterId = starter.characterId
+            draft.items.weapon.equipmentLevel = 3
+            draft.items.stored = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = starter.characterId,
+                equipmentLevel = 2, boundCharacterId = ""}
+            draft.items.other = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = "reserve-1", equipmentLevel = 9}
+            inventory:Hydrate(_HttpService:JSONEncode(draft))
+            saved.Inventory = inventory.PayloadJson
+            local first = claim()
+            assert(first.ok, tostring(first.code))
+            local items = inventory:GetData().items
+            assert(items.weapon == nil and items.stored == nil and items.other ~= nil, 'only gear optimized for this member is sold')
+            assert(#mailed == 1 and mailed[1].gold == 500 and mailed[1].deliveryId == "retirement-sale:JOB_1", tostring(mailed[1] and mailed[1].gold))
+            assert(resources:GetData().gold == 0, 'the sale is mailed, not credited')
+            assert(saved.Inventory == inventory.PayloadJson, 'the sale is saved with the retirement')
+            local again = claim("claim-retry")
+            assert(again.ok and #mailed == 1, 'a repeated claim sells and mails nothing more')
+        """)
+
+    def test_duplicate_claim_never_sells_gear_kept_by_an_older_retirement(self):
+        # 2026-10-10: a job claimed before the sale existed left the member's optimized gear in the warehouse.
+        # Re-claiming it (stale client, retry) must not sell that gear now; only the first claim sells.
+        lua.execute("""
+            fixture()
+            mailed = {}
+            assert(claim().ok)
+            local draft = inventory:CreateWorkingCopy()
+            draft.items.kept = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = starter.characterId,
+                equipmentLevel = 2, boundCharacterId = ""}
+            inventory:RestorePayload(_HttpService:JSONEncode(draft))
+            mailed = {}
+            local again = claim("claim-after-update")
+            assert(again.ok, tostring(again.code))
+            assert(inventory:GetData().items.kept ~= nil and #mailed == 0, 'duplicate claim sold pre-update gear')
+        """)
+
+    def test_locked_and_paid_gear_stay_in_the_warehouse(self):
+        # Ordinary sale refuses locked items and the paid package weapon; the departure sale skips them too.
+        lua.execute("""
+            fixture()
+            mailed = {}
+            local draft = inventory:CreateWorkingCopy()
+            draft.items.weapon.optimizedCharacterId = starter.characterId
+            draft.items.weapon.equipmentLevel = 3
+            draft.items.locked = {kind = "EQUIPMENT", slot = "ARMOR", optimizedCharacterId = starter.characterId,
+                equipmentLevel = 2, boundCharacterId = "", locked = true}
+            draft.items["starter-package-weapon"] = {kind = "EQUIPMENT", slot = "WEAPON",
+                optimizedCharacterId = starter.characterId, equipmentLevel = 2, boundCharacterId = ""}
+            inventory:Hydrate(_HttpService:JSONEncode(draft))
+            saved.Inventory = inventory.PayloadJson
+            assert(claim().ok)
+            local items = inventory:GetData().items
+            assert(items.weapon == nil, 'ordinary exclusive gear is sold')
+            assert(items.locked ~= nil and items["starter-package-weapon"] ~= nil, 'locked or paid gear was sold')
+            assert(#mailed == 1, 'one sale mail for the sold gear')
+        """)
+
+    def test_legacy_unassigned_instructor_survives_assignment_save_reload_and_retry(self):
+        lua.execute("""
+            fixture(true)
+            local draft = pending:CreateWorkingCopy()
+            draft.lifecycle.instructors.OLD = {instructorId='OLD',sourceCharacterId='old-member',grade='NORMAL',
+                tendency='str',inheritedSkillId='legacy-skill',inheritedSkillLevel=2,legacyNote='preserve'}
+            pending:ReplaceData(draft); saved = payloads()
+            assert(app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-assign').ok)
+            local state = pending:GetData().lifecycle
+            assert(state.assignments[starter.characterId]=='OLD')
+            assert(state.instructors.OLD.assignedCharacterId==starter.characterId)
+            assert(characters:FindCharacter(starter.characterId).instructorId=='OLD')
+            local persisted = payloads()
+            pending:Hydrate(persisted.PendingJobs);characters:Hydrate(persisted.Characters)
+            local before, count = payloads(), attempts
+            assert(app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-assign').ok)
+            assertUnchanged(before);assert(attempts==count)
+            assert(app:UnassignInstructor(owner,starter.characterId,'legacy-unassign').ok)
+            state = pending:GetData().lifecycle
+            assert(state.instructors.OLD.assignedCharacterId=='')
+            assert(state.instructors.OLD.legacyNote=='preserve' and state.instructors.OLD.inheritedSkillLevel==2)
+            assert(state.assignments[starter.characterId]==nil)
+            assert(characters:FindCharacter(starter.characterId).instructorId=='')
+        """)
+
+    def test_legacy_instructor_assignment_failure_restores_optional_fields_before_retry(self):
+        lua.execute("""
+            fixture(true)
+            local draft = pending:CreateWorkingCopy()
+            draft.lifecycle.instructors.OLD = {instructorId='OLD',sourceCharacterId='old-member',grade='NORMAL',
+                tendency='str',inheritedSkillId='legacy-skill',inheritedSkillLevel=2}
+            pending:ReplaceData(draft);saved=payloads()
+            local before=payloads();saveFails=true
+            local failed=app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-retry')
+            assert(not failed.ok and failed.code=='SAVE_FAILED',tostring(failed.code))
+            assertUnchanged(before)
+            assert(pending:GetData().lifecycle.instructors.OLD.assignedCharacterId==nil)
+            saveFails=false
+            assert(app:AssignInstructor(owner,'OLD',starter.characterId,'legacy-retry').ok)
+        """)
+
+    def test_facility_catalog_group_publishes_only_after_both_inputs_validate(self):
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv').open(
+                encoding='utf-8-sig', newline='') as source:
+            authored_facilities = list(csv.DictReader(source))
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv').open(
+                encoding='utf-8-sig', newline='') as source:
+            authored_jobs = list(csv.DictReader(source))
+
+        def data(entries):
+            return lua.table_from({'GetRowCount': lambda _: len(entries),
+                'GetCell': lambda _, i, column: entries[i-1].get(column, '')})
+
+        def snapshot():
+            return json.loads(lua.eval('''function() return _HttpService:JSONEncode({
+                facilities=_CharacterProgressionRepositoryLogic.LifecycleFacilities,
+                jobs=_CharacterProgressionRepositoryLogic.LifecycleJobs,
+                ready=_CharacterProgressionRepositoryLogic.IsReady}) end''')())
+
+        for failure in ('early-facility', 'late-facility', 'early-job', 'late-job'):
+            with self.subTest(failure=failure):
+                self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(authored_facilities), data(authored_jobs)))
+                before = snapshot()
+                facilities = [dict(row) for row in authored_facilities]
+                jobs = [dict(row) for row in authored_jobs]
+                facilities[0]['upgradeGold'] = str(int(facilities[0]['upgradeGold']) + 777)
+                if failure.endswith('facility'):
+                    facilities[0 if failure.startswith('early') else -1]['scoutSlots'] = ''
+                else:
+                    jobs[0 if failure.startswith('early') else -1]['ruleId'] = ''
+                try:
+                    self.assertFalse(repo.LoadLifecycleFacilityCatalog(repo, data(facilities), data(jobs)))
+                    self.assertEqual(before, snapshot(), 'failed catalog load replaced previous publication')
+                finally:
+                    self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(authored_facilities), data(authored_jobs)))
+        changed = [dict(row) for row in authored_facilities]
+        changed[0]['upgradeGold'] = str(int(changed[0]['upgradeGold']) + 777)
+        try:
+            self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(changed), data(authored_jobs)))
+            self.assertEqual(int(changed[0]['upgradeGold']), repo.LifecycleFacilities[1].upgradeGold)
+        finally:
+            self.assertTrue(repo.LoadLifecycleFacilityCatalog(repo, data(authored_facilities), data(authored_jobs)))
+
+    def test_lifecycle_numeric_boundary_rejects_nonfinite_cells_before_catalog_publication(self):
+        h.load_class('CharacterLifecycleCatalogLogic', {'LoadLifecycleRuleCatalog', 'LoadPromotionCatalog'})
+        for source_name, method, field in (
+            ('RetirementGrowthRuleData.csv', 'LoadRetirementGrowthRule', 'growthScoreMinimum'),
+            ('RetirementGrowthRuleData.csv', 'LoadRetirementGrowthRule', 'levelScoreMultiplier'),
+            ('CharacterLifecycleRuleData.csv', 'LoadLifecycleRuleCatalog', 'historyMaxEntries'),
+            ('PromotionProgressionData.csv', 'LoadPromotionCatalog', 'levelCap'),
+        ):
+            with self.subTest(catalog=source_name, field=field):
+                with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / source_name).open(
+                        encoding='utf-8-sig', newline='') as source:
+                    entries = list(csv.DictReader(source))
+                live_before = life.RetirementGrowthRule.growthScoreMinimum
+                parser = life[method]
+                original = lua.table_from({'GetRowCount': lambda _: len(entries),
+                    'GetCell': lambda _, i, column: entries[i-1].get(column, '')})
+                self.assertTrue(parser(life, original).ok)
+                entries[0][field] = '1e309'
+                malformed = lua.table_from({'GetRowCount': lambda _: len(entries),
+                    'GetCell': lambda _, i, column: entries[i-1].get(column, '')})
+                self.assertFalse(parser(life, malformed).ok, 'nonfinite catalog cell accepted')
+                self.assertEqual(live_before, life.RetirementGrowthRule.growthScoreMinimum)
+
+    def test_unknown_retained_job_kind_is_not_claimed_without_a_reward_handler(self):
+        lua.execute('''
+            fixture()
+            local data=pending:CreateWorkingCopy()
+            data.lifecycle.jobs.JOB_1.kind='FUTURE_ARCHIVE'
+            data.lifecycle.jobs.JOB_1.unknownHeldReward={owned=41}
+            pending:ReplaceData(data)
+            saved=payloads()
+            local before,count=payloads(),attempts
+            local result=claim('future-claim')
+            assert(not result.ok and result.code=='JOB_KIND_INVALID', 'unhandled job was silently claimed')
+            assertUnchanged(before)
+            assert(attempts==count)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state=='READY')
+            assert(pending:GetData().lifecycle.jobs.JOB_1.unknownHeldReward.owned==41)
+            assert(characters:FindCharacter(starter.characterId)~=nil)
+        ''')
+
     def test_real_owned_unique_candidate_start(self):
         # Keep the historical claim-retry ports intact; this case calls the real candidate policy.
         lua.execute("""
@@ -393,6 +594,25 @@ class RetirementClaimRetryRegression(unittest.TestCase):
             assertUnchanged(before)
             assert(attempts == count)
         """)
+
+    def test_duplicate_claim_does_not_reencode_pending_state_even_with_equivalent_json_bytes(self):
+        lua.execute("""
+            fixture()
+            assert(claim().ok)
+            duplicateBefore, duplicateAttempts = payloads(), attempts
+            originalJsonEncoder = _HttpService.JSONEncode
+            -- A valid codec can emit equivalent JSON with different whitespace/key order.
+            _HttpService.JSONEncode = function(self, value) return originalJsonEncoder(self, value) .. ' ' end
+        """)
+        try:
+            lua.execute("""
+                assert(claim('claim-fresh').ok)
+                assertClaimedOnce()
+                assertUnchanged(duplicateBefore)
+                assert(attempts == duplicateAttempts, 'duplicate claim requested another save')
+            """)
+        finally:
+            lua.execute("_HttpService.JSONEncode = originalJsonEncoder; originalJsonEncoder = nil")
 
     def test_first_claim_save_failure_restores_six_domains_then_retries_once(self):
         lua.execute("""

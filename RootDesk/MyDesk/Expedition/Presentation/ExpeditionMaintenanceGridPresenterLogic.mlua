@@ -26,21 +26,63 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	property string StorageCategory = ""
 
 	@ExecSpace("ClientOnly")
+	method integer BeginCategoryChange()
+		-- Hide both native pools at the click boundary, before any selection or layout work can yield.
+		local serial = (self._T.categorySwitchSerial or 0) + 1
+		self._T.categorySwitchSerial = serial
+		self._T.categorySwitching = true
+		self:SupportResetEquipmentMotion()
+		self:SupportResetStorageMotion()
+		return serial
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrentCategoryChange(integer serial)
+		-- An earlier click must not continue rendering after a newer category took ownership.
+		return self._T.categorySwitchSerial == serial
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FinishCategoryChange(integer serial, boolean equipment)
+		-- Arm the selected category only after its setters have completed; cards remain disabled.
+		if not self:IsCurrentCategoryChange(serial) then return false end
+		self._T.categorySwitching = false
+		self.EquipmentRevealPending = equipment
+		self.StorageRevealPending = not equipment
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportResetStorageMotion()
-		-- Drops waiting storage fills and returns every visible tile to its authored pose.
+		-- Cover the grid before cancel restores old poses, including cells no longer in the visible cache.
 		self.StorageRevealPending = false
-		_UIProgressiveFillLogic:Cancel("WAREHOUSE_STORAGE")
+		self._T.storageRevealReady = nil
+		self._T.storageRevealConfigured = false
 		if isvalid(self.GrowthItemGridView) then
-			-- The grid hands its cells over on a later frame, so the list stays hidden until the first
-			-- one is staged; until then the last visit's tiles would show at full content.
+			-- Native cell binding and layout finish later; keep the old list covered throughout.
 			local root = self.GrowthItemGridView.Entity
 			_UIMotionLogic:Cancel(root)
 			if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
 			root.CanvasGroupComponent.GroupAlpha = 0
 			self.StorageRootHidden = true
+			self.GrowthItemGridView.UseScroll = false
 		end
-		for _, entity in pairs(self.GrowthVisibleByIndex or {}) do
-			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
+		_UIProgressiveFillLogic:Cancel("WAREHOUSE_STORAGE")
+		if isvalid(self.GrowthItemGridView) then self:SupportHidePooledCells(self.GrowthItemGridView.Entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportHidePooledCells(Entity root)
+		-- Cache resets can leave a pooled cell unregistered while its old timer still runs. Cancel the
+		-- whole native pool before hiding it so no prior entrance can bring a middle card back on screen.
+		for _, cell in ipairs(root.Children:ToTable()) do
+			local content = cell:GetChildByName("MotionContent", false)
+			if isvalid(content) then
+				content.Enable = false
+				_UIMotionLogic:Cancel(content)
+				if content.CanvasGroupComponent == nil then content:AddComponent(CanvasGroupComponent) end
+				content.CanvasGroupComponent.GroupAlpha = 0
+			end
 		end
 	end
 
@@ -49,8 +91,13 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		-- An armed storage list opens its progressive fill right before its tiles are staged, so the
 		-- tiles pop in one small batch at a time once the menu swap has finished.
 		if not self.StorageRevealPending or self.IsStorageActive == nil or not self.IsStorageActive() then return false end
+		if self._T.categorySwitching then return false end
 		self.StorageRevealPending = false
-		_UIProgressiveFillLogic:Open("WAREHOUSE_STORAGE", nil)
+		local ready = false
+		_UIProgressiveFillLogic:Open("WAREHOUSE_STORAGE", function()
+			if not ready then ready = self:IsWarehouseRevealReady(false) end
+			return ready
+		end)
 		return true
 	end
 
@@ -62,6 +109,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		if not isvalid(template) then return end
 		local content = template:GetChildByName("MotionContent", false)
 		if not isvalid(content) then return end
+		content.Enable = false
+		-- Match the template's visual and hit size before cloning; native GridView keeps its authored rectangle.
+		self:SupportFitWarehouseCell(template)
 		if content.CanvasGroupComponent == nil then content:AddComponent(CanvasGroupComponent) end
 		content.CanvasGroupComponent.GroupAlpha = 0
 	end
@@ -81,23 +131,26 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	method void SupportStageGrowthCell(integer slotIndex, Entity entity)
 		-- Fills one storage tile now, or hands it to the open reveal; the fill reads the latest DTO.
 		local content = entity:GetChildByName("MotionContent", false)
+		if self._T.categorySwitching then
+			if isvalid(content) then content.Enable = false end
+			return
+		end
 		self:SupportRestoreBornHidden("WAREHOUSE_STORAGE", isvalid(content) and content or entity)
-		_UIProgressiveFillLogic:Stage("WAREHOUSE_STORAGE", isvalid(content) and content or entity, function()
+		_UIProgressiveFillLogic:StageHidden("WAREHOUSE_STORAGE", isvalid(content) and content or entity, function()
 			if (self.GrowthVisibleIndexByEntityId or {})[tostring(entity.Id)] ~= slotIndex then return end
 			local slots = self.GrowthDto ~= nil and self.GrowthDto.slots or {}
 			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
 				entity, slots[slotIndex], slotIndex == self.GrowthSelectedIndex)
 		end)
 		_UIProgressiveFillLogic:Order("WAREHOUSE_STORAGE", isvalid(content) and content or entity, slotIndex)
-		if self.StorageRootHidden then self:SupportShowStorageRoot() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportShowStorageRoot()
-		-- The grid hands every visible cell over in one pass, so once one is staged (hidden on its own)
-		-- the list frame can show without exposing the others.
+		-- Publish only after the first page and native layout are ready, or when the list is empty.
 		self.StorageRootHidden = false
 		if not isvalid(self.GrowthItemGridView) then return end
+		self.GrowthItemGridView.UseScroll = true
 		local canvas = self.GrowthItemGridView.Entity.CanvasGroupComponent
 		if canvas ~= nil then canvas.GroupAlpha = 1 end
 	end
@@ -106,33 +159,40 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	method void SupportResetEquipmentMotion()
 		-- Hide the old list before restoring any card pose, and drop fills still waiting for it.
 		self.EquipmentRevealPending = false
-		_UIProgressiveFillLogic:Cancel("WAREHOUSE_EQUIPMENT")
+		self._T.equipmentRevealReady = nil
+		self._T.equipmentRevealConfigured = false
 		if isvalid(self.EquipmentGridView) then
 			local root = self.EquipmentGridView.Entity
 			_UIMotionLogic:Cancel(root)
 			if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
 			root.CanvasGroupComponent.GroupAlpha = 0
 			self.EquipmentRootHidden = true
+			self.EquipmentGridView.UseScroll = false
 		end
-		for _, entity in pairs(self.EquipmentVisibleByIndex or {}) do
-			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
-		end
+		_UIProgressiveFillLogic:Cancel("WAREHOUSE_EQUIPMENT")
+		if isvalid(self.EquipmentGridView) then self:SupportHidePooledCells(self.EquipmentGridView.Entity) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean SupportBeginEquipmentReveal()
 		-- Opens the progressive fill for an armed equipment list before its cells are staged.
 		if not self.EquipmentRevealPending or not self:IsEquipmentActive() then return false end
+		if self._T.categorySwitching then return false end
 		self.EquipmentRevealPending = false
-		_UIProgressiveFillLogic:Open("WAREHOUSE_EQUIPMENT", nil)
+		local ready = false
+		_UIProgressiveFillLogic:Open("WAREHOUSE_EQUIPMENT", function()
+			if not ready then ready = self:IsWarehouseRevealReady(true) end
+			return ready
+		end)
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportShowEquipmentRoot()
-		-- Every visible cell is hidden on its own once staged, so the list frame itself can show.
+		-- Publish only after the first page and native layout are ready, or when the list is empty.
 		self.EquipmentRootHidden = false
 		if not isvalid(self.EquipmentGridView) then return end
+		self.EquipmentGridView.UseScroll = true
 		local canvas = self.EquipmentGridView.Entity.CanvasGroupComponent
 		if canvas ~= nil then canvas.GroupAlpha = 1 end
 	end
@@ -141,13 +201,16 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	method void SupportStageEquipmentCell(integer slotIndex, Entity entity)
 		-- Fills one equipment cell now, or hands it to the open reveal; the fill reads the latest slot.
 		local content = entity:GetChildByName("MotionContent", false)
+		if self._T.categorySwitching then
+			if isvalid(content) then content.Enable = false end
+			return
+		end
 		self:SupportRestoreBornHidden("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity)
-		_UIProgressiveFillLogic:Stage("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, function()
+		_UIProgressiveFillLogic:StageHidden("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, function()
 			if (self.EquipmentVisibleIndexByEntityId or {})[tostring(entity.Id)] ~= slotIndex then return end
 			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, (self.EquipmentGridSlots or {})[slotIndex])
 		end)
 		_UIProgressiveFillLogic:Order("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, slotIndex)
-		if self.EquipmentRootHidden then self:SupportShowEquipmentRoot() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -157,7 +220,62 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsWarehouseRevealReady(boolean equipment)
+		-- Native callbacks and layout finish on different frames. Keep the whole pool covered until
+		-- the first page is staged and has survived a layout frame, then reveal from index one.
+		local grid = equipment and self.EquipmentGridView or self.GrowthItemGridView
+		if not isvalid(grid) then return false end
+		if self._T.categorySwitching then return false end
+		-- Template preparation can yield before TotalCount/Refresh changes. Its old zero count is
+		-- not an empty new page and must never permanently open this reveal's readiness latch.
+		local configuredKey = equipment and "equipmentRevealConfigured" or "storageRevealConfigured"
+		if self._T[configuredKey] ~= true then return false end
+		if equipment and not self:IsEquipmentActive() then return false end
+		if not equipment and (self.IsStorageActive == nil or not self.IsStorageActive()) then return false end
+		local rows = math.max(1, math.ceil((grid.Entity.UITransformComponent.RectSize.y - grid.Padding.top
+			- grid.Padding.bottom + grid.Spacing.y) / math.max(1, grid.CellSize.y + grid.Spacing.y)))
+		local expected = math.min(grid.TotalCount, rows * grid.FixedCount)
+		local cells = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local owner = equipment and "WAREHOUSE_EQUIPMENT" or "WAREHOUSE_STORAGE"
+		local readyKey = equipment and "equipmentRevealReady" or "storageRevealReady"
+		-- A queued native scroll can recycle away the first page while the normalized position still
+		-- reports zero. Inspect the actual bindings and request index zero to bring that page back.
+		local firstBound = 0
+		for index, cell in pairs(cells or {}) do
+			if isvalid(cell) and (firstBound == 0 or index < firstBound) then firstBound = index end
+		end
+		if expected > 0 and firstBound > 1 then
+			self._T[readyKey] = nil
+			grid:SetScrollPositionByItemIndex(0)
+			log("[VRF] WAREHOUSE_REVEAL_SCROLL_RESET owner=" .. owner .. " firstBound=" .. tostring(firstBound))
+			return false
+		end
+		local page = {}
+		for index = 1, expected do
+			local cell = (cells or {})[index]
+			if not isvalid(cell) then self._T[readyKey] = nil; return false end
+			local content = cell:GetChildByName("MotionContent", false)
+			if not _UIProgressiveFillLogic:IsStaged(owner, isvalid(content) and content or cell) then
+				self._T[readyKey] = nil
+				return false
+			end
+			page[index] = tostring(cell.Id)
+		end
+		local signature = table.concat(page, ",")
+		local candidate = self._T[readyKey]
+		if expected > 0 and (candidate == nil or candidate.signature ~= signature) then
+			self._T[readyKey] = { signature = signature, at = _UtilLogic.ElapsedSeconds }
+			return false
+		end
+		if expected > 0 and _UtilLogic.ElapsedSeconds <= candidate.at then return false end
+		if equipment then self:SupportShowEquipmentRoot() else self:SupportShowStorageRoot() end
+		log("[VRF] WAREHOUSE_PAGE_READY owner=" .. owner .. " first=1 staged=" .. tostring(expected))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PrepareEquipmentReveal()
+		-- Restart the presentation for a new category or a return visit.
 		self:SupportResetEquipmentMotion()
 		self.EquipmentRevealPending = true
 	end
@@ -243,6 +361,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		integer slotIndex, Entity entity, boolean equipment)
 		-- Registers a recycled entity while removing stale forward and reverse mappings.
 		if not isvalid(entity) then return end
+		self:SupportFitWarehouseCell(entity)
 		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
 		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
 		local entityId = tostring(entity.Id)
@@ -257,6 +376,28 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		end
 		byIndex[slotIndex] = entity
 		byEntity[entityId] = slotIndex
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportFitWarehouseCell(Entity entity)
+		-- Fit the complete artwork to the native cell width before entrance motion captures its pose.
+		local content = entity:GetChildByName("MotionContent", false)
+		if not isvalid(content) then return end
+		local grid = isvalid(entity.Parent) and entity.Parent.GridViewComponent or nil
+		if grid == nil then return end
+		local size = grid.CellSize.x
+		local root = entity.UITransformComponent
+		local authored = root.RectSize
+		local sx, sy = size / math.max(1, authored.x), size / math.max(1, authored.y)
+		self._T.warehouseCellFits = self._T.warehouseCellFits or {}
+		local id = tostring(entity.Id)
+		if self._T.warehouseCellFits[id] == size and math.abs(root.UIScale.x - sx) < 0.001
+			and math.abs(root.UIScale.y - sy) < 0.001 then return end
+		_UIMotionLogic:Cancel(content)
+		root.UIScale = Vector3(sx, sy, 1)
+		content.UITransformComponent.RectSize = Vector2(112, 112)
+		content.UITransformComponent.UIScale = Vector3(authored.x / 112, authored.y / 112, 1)
+		self._T.warehouseCellFits[id] = size
 	end
 
 	@ExecSpace("ClientOnly")
@@ -308,8 +449,8 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		end
 		local sameCategory = self.EquipmentGridSlots ~= nil and self.EquipmentGridCategory == (category or "")
 		local sameLayout = sameCategory and self:SupportGrowthSlotLayoutEquals(self.EquipmentGridSlots, slots or {})
-		self:SupportBeginEquipmentReveal()
-		if sameLayout and self.EquipmentGridView.TotalCount == #(slots or {}) then
+		local revealing = self:SupportBeginEquipmentReveal()
+		if not revealing and sameLayout and self.EquipmentGridView.TotalCount == #(slots or {}) then
 			-- Keep the native recycled cells and scroll offset for count/stat/selection-only updates.
 			self.OnEquipmentSelected = onSelected
 			self.EquipmentGridSlots = _MasterDataValueLogic:CopyValue(slots or {})
@@ -320,12 +461,14 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 					visibleCount += 1
 				end
 			end
-			-- Staging a cell shows the list; an empty list has nothing to stage, so show its frame now.
-			if visibleCount == 0 then self:SupportShowEquipmentRoot() end
+			-- An empty list has no cells to wait for. A pending nonempty refresh stays covered.
+			if #self.EquipmentGridSlots == 0 then self:SupportShowEquipmentRoot() end
+			self._T.equipmentRevealConfigured = true
 			log("DE-MAINT EQUIPMENT_GRID_UPDATED total=" .. tostring(#self.EquipmentGridSlots)
 				.. " visible=" .. tostring(visibleCount) .. " fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
 			return
 		end
+		self._T.equipmentRevealConfigured = false
 		self:SupportResetVisibleCache(true)
 		self.OnEquipmentSelected = onSelected
 		self.EquipmentGridSlots = _MasterDataValueLogic:CopyValue(slots or {})
@@ -357,9 +500,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		end
 		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots
 		self.EquipmentFullRefreshCount += 1
-		self.EquipmentGridView:Refresh(not sameCategory, true)
-		-- The grid stages its cells on a later frame and the first staged cell shows the list; showing it
-		-- here would expose the last visit's cells for that frame. An empty list shows its frame now.
+		self.EquipmentGridView:Refresh(revealing or not sameCategory, true)
+		self._T.equipmentRevealConfigured = true
+		-- Nonempty lists stay covered until the entire first page and its native layout are ready.
 		if #self.EquipmentGridSlots == 0 then self:SupportShowEquipmentRoot() end
 		log("DE-MAINT EQUIPMENT_GRID_READY total=" .. tostring(#self.EquipmentGridSlots)
 			.. " virtualized=true fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
@@ -371,6 +514,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		if dto == nil or not isvalid(self.GrowthItemGridView) or not isvalid(template) then
 			return
 		end
+		self._T.storageRevealConfigured = false
 		self:SupportResetVisibleCache(false)
 		self.GrowthDto = dto
 		self.GrowthSelectedIndex = dto.selectedSlotIndex or 0
@@ -401,6 +545,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.GrowthItemGridView.TotalCount = #(dto.slots or {})
 		self.GrowthFullRefreshCount += 1
 		self.GrowthItemGridView:Refresh(true, true)
+		self._T.storageRevealConfigured = true
 		if self.GrowthItemGridView.TotalCount == 0 then self:SupportShowStorageRoot() end
 		local cell = self.GrowthItemGridView.CellSize
 		local spacing = self.GrowthItemGridView.Spacing
@@ -498,10 +643,12 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.OnGrowthSelected = onSelected
 		self.IsStorageActive = isActive
 		self.StorageCategory = category or ""
-		self:SupportBeginStorageReveal()
+		local revealing = self:SupportBeginStorageReveal()
+		inPlace = inPlace and not revealing
 		if inPlace then
 			self:SupportApplyVisibleGrowthTiles(dto)
-			-- Visible tiles show the list as they are staged; with none there is only the frame to show.
+			self._T.storageRevealConfigured = true
+			-- Empty lists have no cells or layout to wait for.
 			if #(dto.slots or {}) == 0 then self:SupportShowStorageRoot() end
 		else
 			self:SupportConfigureGrowthGrid(template, dto, onSelected, isActive, category)
@@ -512,6 +659,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Releases every clone binding, callback and delayed reveal from this screen visit.
+		self._T.categorySwitchSerial = (self._T.categorySwitchSerial or 0) + 1
+		self._T.categorySwitching = false
+		self._T.warehouseCellFits = {}
 		self:SupportResetEquipmentMotion()
 		self:SupportResetStorageMotion()
 		self:SupportResetVisibleCache(true)

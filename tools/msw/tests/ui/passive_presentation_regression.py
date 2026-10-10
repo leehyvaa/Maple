@@ -11,8 +11,10 @@ class PassivePresentation(unittest.TestCase):
         self.h = create_harness()
         for name, methods in {
             'PlacementCombatManaLogic': {'PushPassiveCue', 'SecondsToTicks'},
-            'CombatManaStateLogic': {'PushPassiveCue'},
+            'CombatManaStateLogic': {'PushPassiveCue', 'SecondsToTicks'},
             'MonsterSkillCombatLogic': {'Cue', 'Buff'},
+            'MonsterSkillPassiveLogic': {'Cue', 'Buff', 'Ticks'},
+            'CombatDamageCalculationLogic': {'CaptureSkillMetadata'},
             'UniqueSkillEvolutionCombatLogic': {'Cue', 'Heal', 'ExecutionContext'},
             'PlacementCombatEffectsPresenterLogic': {'GetContext', 'PlayPassiveEffect', 'AcquireSkillEffectLayer',
                 'RequestMotion', 'PresentIndependentSkill', 'UpdatePassiveEffects', 'ReleasePassiveEffects', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'},

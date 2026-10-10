@@ -125,7 +125,7 @@ class GimmickExtension(unittest.TestCase):
         h = create_harness()
         bind_event_ports(h)
         result = h.lua.eval("""function()
-            local party={supply=3, maxSupply=10, trace=1, resourceScore=0,
+            local party={partyId='P',supply=3, maxSupply=10, trace=1, resourceScore=0,
                 pendingActivity={kind="EVENT", eventId="evt_fixture", nodeId="N", choices={}}}
             local result={appliedOps={}}
             _DungeonEventLogic:ApplyCanonicalOperation({}, party, {}, {op="NOT_A_REAL_OP"}, result, "S")
@@ -136,7 +136,7 @@ class GimmickExtension(unittest.TestCase):
                 seenChoice=choice
                 return {ok=false, code="UNSUPPORTED_EVENT_OPERATION"}
             end
-            local auto=_AutoExplorationSimulationLogic:ResolveAutoStop({parties={}}, party, "EVENT_PRESENTATION",
+            local auto=_AutoExplorationSimulationLogic:ResolveAutoStop({parties={P=party}}, party, "EVENT_PRESENTATION",
                 "SAFE", "DUN_LOW_FOREST", {eventCount=0, nodeResolutionCount=0})
             local restored=_ManualExplorationActivityDomainLogic
             return {rejected, auto, calls, seenChoice, party.supply}

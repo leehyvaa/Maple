@@ -1814,6 +1814,10 @@ def build_actual_lifecycle_report(*, strategy: str = 'BOSS', max_commands: int |
     invented completion fixture. All 13 domains and detached keys are carried.
     The in-memory storage/clock/JSON/entity ports are not native MSW billing.
     """
+    raise RuntimeError('LEGACY_EXPLORATION_WRITER_REMOVED: paired external/inline lifecycle measurements '
+                       'are unsupported by current EPHEMERAL_RUN_V1; current dispatch/load diagnostic: '
+                       'tools/msw/probes/credit_inline_selection_probe.py. '
+                       'Settlement/reconnect/mature-run equivalence is not established by that diagnostic.')
     import copy
     import credit_authored_exploration_flow_probe as authored
     import credit_connected_bootstrap_probe as bootstrap

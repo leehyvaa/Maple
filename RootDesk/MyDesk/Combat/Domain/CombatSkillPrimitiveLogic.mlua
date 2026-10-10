@@ -112,9 +112,15 @@ script CombatSkillPrimitiveLogic extends Logic
 		if _CombatStatusSemanticsLogic:StatKind(actual,value) ~= "" and _MonsterSkillImpactPolicyLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return nil end
 		local key=ctx.id..":"..actual..":"..(suffix or "")
 		local previous=(_CombatStatusLogic:Bucket(target,"BONUS") or {})[key]
-		_CombatStatusLogic:ApplyBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
+		local expireTick=ctx.areaExpireTick or (ctx.tick+self:Ticks(seconds))
+		-- A persistent zone changes membership, not the same delta on every simulation step.
+		if ctx.areaKey ~= nil and previous ~= nil and previous.areaKey == ctx.areaKey
+			and previous.expireTick == expireTick and expireTick > ctx.tick
+			and (previous.bonuses or {})[actual] == value then return previous end
+		_CombatStatusLogic:ApplyBonus(target,key,{[actual]=value},expireTick)
 		local buff=_CombatStatusLogic:Bucket(target,"BONUS")[key]
 		buff.sourceId=ctx.source.id buff.skillId=ctx.id
+		buff.areaKey=ctx.areaKey
 		 buff.startedTick=ctx.tick buff.originalExpireTick=buff.expireTick
 		buff.debuffKind=_CombatStatusSemanticsLogic:StatKind(actual,value)
 		self:Cue(ctx,"STATUS_ADD",target,{statusId=key,sourceSkillId=ctx.id,
@@ -128,7 +134,8 @@ script CombatSkillPrimitiveLogic extends Logic
 		-- Use the shared healing pipeline, including healing reductions and effective credit.
 		if target.hp <= 0 or not target.alive or amount <= 0 then return end
 		_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(ctx.source,target,{kind="HEAL",baseHeal=amount,intScale=0,
-			coefficientBp=10000},ctx.units,ctx.cues,ctx.tick,10000)
+			coefficientBp=10000,actionSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(
+				ctx.skill or ctx.actionSkill or ctx.source.resolvingSkill)},ctx.units,ctx.cues,ctx.tick,10000)
 	end
 
 

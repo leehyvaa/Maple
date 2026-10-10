@@ -82,6 +82,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		-- Closes the reusable confirmation overlay and clears its pending action.
 		local action = self.PendingEquipmentAction
 		self._T.equipmentConfirmSerial = (self._T.equipmentConfirmSerial or 0) + 1
+		self:SupportCloseEquipmentFinal()
 		if isvalid(self.EquipmentConfirmPopup) then
 			self.EquipmentConfirmPopup.Enable = false
 		end
@@ -107,8 +108,11 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		self._T.equipmentConfirmSerial = (self._T.equipmentConfirmSerial or 0) + 1
 		self.PendingEquipmentAction = action
 		self.PendingEquipmentItemId = context.GetSelectedItemId()
-		-- Member detail hides EquipmentTab; use the existing global two-button dialog instead.
-		if not self.EquipmentConfirmPopup.Parent.EnabledInHierarchy then
+		-- Member detail hides EquipmentTab; use the existing global two-button dialog instead. The popup itself
+		-- is re-parented to the window when shown, so ask the tab, not the popup's current parent.
+		local equipmentTab = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab")
+		if not isvalid(equipmentTab) then equipmentTab = self.EquipmentConfirmPopup.Parent end
+		if not equipmentTab.EnabledInHierarchy then
 			local serial = self._T.equipmentConfirmSerial
 			local itemId = self.PendingEquipmentItemId
 			local screen = _UIScreenStateLogic.CurrentScreen
@@ -133,7 +137,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(self.EquipmentConfirmButton) then
 			self.EquipmentConfirmButton.Entity.Enable = true
 		end
+		self:PresentEquipmentConfirm(context, action, message)
 		self.EquipmentConfirmPopup.Enable = true
+		self:LayoutConfirmSpotlight(context)
 		log("DE-MAINT EQUIPMENT_CONFIRM_OPEN action=" .. tostring(action)
 			.. " item=" .. tostring(context.GetSelectedItemId()))
 	end
@@ -151,11 +157,23 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(self.EquipmentConfirmButton) then
 			self.EquipmentConfirmButton.Entity.Enable = false
 		end
+		self:SupportCloseEquipmentFinal()
 		if isvalid(self.EquipmentConfirmPopup) then
 			self.EquipmentConfirmPopup.Enable = false
 		end
 		self.PendingEquipmentAction = ""
 		self.PendingEquipmentItemId = ""
+		-- The quoted price becomes the reward card once the server confirms this sale (2026-10-10). It is read
+		-- here for the exact item so the member-detail notice path, which skips PresentEquipmentConfirm, never
+		-- reuses another item's quote.
+		local saleGold = 0
+		if action == "DISMANTLE" then
+			local snapshot = context.GetSnapshot()
+			local item = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.items ~= nil
+				and snapshot.inventory.items[itemId] or nil
+			saleGold = item ~= nil and math.floor(tonumber(item.salePrice) or 0) or 0
+		end
+		self._T.saleReward = saleGold > 0 and { itemId = itemId, gold = saleGold } or nil
 		log("DE-MAINT EQUIPMENT_CONFIRM_ACCEPT action=" .. tostring(action)
 			.. " item=" .. tostring(itemId))
 		if action == "SWAP" then
@@ -168,9 +186,253 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PresentEquipmentConfirm(table context, string action, string message)
+		-- A sale shows its title, the item and the server's sale price with one red sell button; the question
+		-- moves to the final window. Other actions keep the authored title and confirm text (2026-10-10).
+		local popup = self.EquipmentConfirmPopup
+		local copy = _PresentationCopyCatalogLogic
+		local title = popup:GetChildByName("Title")
+		local priceRow = popup:GetChildByName("PriceRow")
+		local confirmText = self.EquipmentConfirmButton.Entity.TextGUIRendererComponent
+		if self._T.confirmDefaultTitle == nil and isvalid(title) then
+			self._T.confirmDefaultTitle = title.TextGUIRendererComponent.Text
+			self._T.confirmDefaultButton = confirmText.Text
+		end
+		self._T.saleQuestion = message
+		local sale = action == "DISMANTLE"
+		if isvalid(priceRow) then priceRow.Enable = false end
+		if isvalid(title) then title.TextGUIRendererComponent.Text = sale and copy:Text("ui.asset.082") or (self._T.confirmDefaultTitle or "") end
+		confirmText.Text = sale and copy:Text("ui.maintenance.sale_sell_button") or (self._T.confirmDefaultButton or "")
+		if sale then
+			local snapshot = context.GetSnapshot()
+			local item = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.items ~= nil
+				and snapshot.inventory.items[context.GetSelectedItemId()] or nil
+			local nameEntity = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/CurrentPanel/Title")
+			local name = isvalid(nameEntity) and nameEntity.TextGUIRendererComponent ~= nil and nameEntity.TextGUIRendererComponent.Text or ""
+			if name == "" and item ~= nil then name = tostring(item.displayName or "") end
+			self.EquipmentConfirmMessageText.Text = copy:Format("ui.maintenance.sale_item_line", { name })
+			local gold = item ~= nil and math.floor(tonumber(item.salePrice) or 0) or 0
+			if isvalid(priceRow) and gold > 0 then
+				priceRow.Enable = true
+				priceRow:GetChildByName("Label").TextGUIRendererComponent.Text = copy:Text("ui.maintenance.sale_price_label")
+				priceRow:GetChildByName("Amount").TextGUIRendererComponent.Text =
+					string.sub(_RewardIconStripPresenterLogic:FormatAmount(gold), 2)
+			end
+		end
+		-- The popup is authored under EquipmentTab, below the grid and the detail panel, which drew over its
+		-- film and swallowed its buttons. Lift it to the window's last slot like the member-detail confirms.
+		local window = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window")
+		if isvalid(window) then
+			if popup.Parent ~= window then popup:AttachTo(window) end
+			_UILogic:SetSiblingIndex(popup.UITransformComponent, 1000000)
+		end
+		for index, name in ipairs({ "Backdrop", "Shade", "PanelFrame" }) do
+			local layer = popup:GetChildByName(name)
+			if isvalid(layer) then _UILogic:SetSiblingIndex(layer.UITransformComponent, index) end -- 1-based
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectedCellRect(table context, Entity space)
+		-- The selected card's rect in `space`. GridView places its recycled cells itself (their transforms read
+		-- (0,0) and their corners are stale), so the rect comes from the grid frame, cell size, spacing and
+		-- scroll position. Clipped to the grid; nil when the card is scrolled out of view.
+		local presenter = _ExpeditionMaintenanceGridPresenterLogic
+		local index = presenter.EquipmentIndexByItemId ~= nil and presenter.EquipmentIndexByItemId[context.GetSelectedItemId()] or nil
+		local view = presenter.EquipmentGridView
+		if index == nil or view == nil or not isvalid(view.Entity) or not view.Entity.EnabledInHierarchy then return nil end
+		local frame = _HelpOverlayLogic:LocalRect(view.Entity, space)
+		local size = view.Entity.UITransformComponent.RectSize
+		if frame == nil or size.x <= 0 or size.y <= 0 then return nil end
+		local sx, sy = (frame.maxX - frame.minX) / size.x, (frame.maxY - frame.minY) / size.y
+		local columns = math.max(1, view.FixedCount)
+		local cell, gap, pad = view.CellSize, view.Spacing, view.Padding
+		local row, column = (index - 1) // columns, (index - 1) % columns
+		local rows = math.ceil(math.max(1, view.TotalCount) / columns)
+		local content = pad.top + pad.bottom + rows * cell.y + math.max(0, rows - 1) * gap.y
+		-- Normalized 0 is the top of the list (TransferMarketUILogic scrolls down by raising it).
+		local offset = view:GetScrollNormalizedPosition(UITransformAxis.Vertical) * math.max(0, content - size.y)
+		local left = frame.minX + (pad.left + column * (cell.x + gap.x)) * sx
+		local top = frame.maxY - (pad.top + row * (cell.y + gap.y) - offset) * sy
+		local rect = { minX = math.max(frame.minX, left), maxX = math.min(frame.maxX, left + cell.x * sx),
+			minY = math.max(frame.minY, top - cell.y * sy), maxY = math.min(frame.maxY, top) }
+		if rect.maxX <= rect.minX or rect.maxY <= rect.minY then return nil end
+		return rect
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutConfirmSpotlight(table context)
+		-- Cuts the film around the selected item card and the detail panel so only those two stay lit
+		-- (2026-10-10). Falls back to the full backdrop when neither can be measured.
+		local popup = self.EquipmentConfirmPopup
+		local shade = popup:GetChildByName("Shade")
+		local backdrop = popup:GetChildByName("Backdrop")
+		local holes = {}
+		local detail = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/CurrentPanel")
+		-- The panel rect includes the skin's transparent rim, so the hole sits a little inside it.
+		local detailRect = isvalid(detail) and detail.EnabledInHierarchy and _HelpOverlayLogic:LocalRect(detail, popup) or nil
+		for _, entry in ipairs({ { rect = self:SelectedCellRect(context, popup), pad = 4 }, { rect = detailRect, pad = -6 } }) do
+			local rect = entry.rect
+			if rect ~= nil and rect.maxX - rect.minX > 4 and rect.maxY - rect.minY > 4 then
+				table.insert(holes, { minX = rect.minX - entry.pad, maxX = rect.maxX + entry.pad,
+					minY = rect.minY - entry.pad, maxY = rect.maxY + entry.pad })
+			end
+		end
+		local tiles = #holes > 0 and self:ShadeTiles(holes, 4000, 4000) or {}
+		local tileCount = 12
+		local cut = isvalid(shade) and #tiles > 0 and #tiles <= tileCount
+		for index = 1, tileCount do
+			local tile = isvalid(shade) and shade:GetChildByName("Tile" .. tostring(index)) or nil
+			local rect = cut and tiles[index] or nil
+			if isvalid(tile) then
+				tile.Enable = rect ~= nil
+				if rect ~= nil then
+					tile.UITransformComponent.anchoredPosition = Vector2((rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2)
+					tile.UITransformComponent.RectSize = Vector2(rect.maxX - rect.minX, rect.maxY - rect.minY)
+				end
+			end
+		end
+		if isvalid(backdrop) then
+			local color = backdrop.SpriteGUIRendererComponent.Color
+			backdrop.SpriteGUIRendererComponent.Color = Color(color.r, color.g, color.b, cut and 0 or 0.65)
+		end
+		log("DE-MAINT CONFIRM_SPOTLIGHT holes=" .. tostring(#holes) .. " tiles=" .. tostring(cut and #tiles or 0))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ShadeTiles(table holes, number halfW, number halfH)
+		-- Rectangles covering the film minus the holes: horizontal bands between hole edges, filled where no
+		-- hole covers them (same tiling as the help film).
+		local ys = { -halfH, halfH }
+		for _, hole in ipairs(holes) do
+			table.insert(ys, hole.minY)
+			table.insert(ys, hole.maxY)
+		end
+		table.sort(ys)
+		local tiles = {}
+		for index = 1, #ys - 1 do
+			local y0, y1 = ys[index], ys[index + 1]
+			if y1 - y0 > 0.5 then
+				local mid = (y0 + y1) / 2
+				local covered = {}
+				for _, hole in ipairs(holes) do
+					if hole.minY < mid and hole.maxY > mid then table.insert(covered, { hole.minX, hole.maxX }) end
+				end
+				table.sort(covered, function(a, b) return a[1] < b[1] end)
+				local cursor = -halfW
+				for _, span in ipairs(covered) do
+					if span[1] > cursor then table.insert(tiles, { minX = cursor, maxX = span[1], minY = y0, maxY = y1 }) end
+					cursor = math.max(cursor, span[2])
+				end
+				if cursor < halfW then table.insert(tiles, { minX = cursor, maxX = halfW, minY = y0, maxY = y1 }) end
+			end
+		end
+		return tiles
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity EquipmentFinalPopup()
+		-- The small "really sell?" window above the equipment confirm.
+		if not isvalid(self.EquipmentConfirmPopup) or self.EquipmentConfirmPopup.GetChildByName == nil then return nil end
+		return self.EquipmentConfirmPopup:GetChildByName("FinalConfirm")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportEquipmentConfirmButton(string sessionKey)
+		-- The confirm popup's main button: a sale asks once more, other actions run at once.
+		local final = self:EquipmentFinalPopup()
+		if self.PendingEquipmentAction ~= "DISMANTLE" or not isvalid(final) then
+			self:SupportConfirmEquipmentAction(sessionKey)
+			return
+		end
+		final:GetChildByName("Question").TextGUIRendererComponent.Text = self._T.saleQuestion
+			or _PresentationCopyCatalogLogic:Text("ui.maintenance.141")
+		final:GetChildByName("ReleaseButton").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.sale_sell_button")
+		final.Enable = true
+		_UILogic:SetSiblingIndex(final.UITransformComponent, 1000000)
+		for index, name in ipairs({ "Backdrop", "Frame" }) do
+			local layer = final:GetChildByName(name)
+			if isvalid(layer) then _UILogic:SetSiblingIndex(layer.UITransformComponent, index) end -- 1-based
+		end
+		-- The small window replaces the sale popup rather than stacking on it (2026-10-10).
+		self:SupportSwapToFinal(self.EquipmentConfirmPopup, final)
+		log("DE-MAINT EQUIPMENT_SALE_FINAL_OPEN item=" .. tostring(self.PendingEquipmentItemId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCloseEquipmentFinal()
+		-- Closes the final window and puts the sale popup's own parts back for its next opening.
+		local final = self:EquipmentFinalPopup()
+		if isvalid(final) then final.Enable = false end
+		if isvalid(self.EquipmentConfirmPopup) then self:SupportRestoreFromFinal(self.EquipmentConfirmPopup) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSwapToFinal(Entity popup, Entity final)
+		-- The small "really ...?" window replaces its popup instead of stacking on it (2026-10-10): the popup's
+		-- content hides until the flow closes; its film (Backdrop / spotlight Shade) and outside-tap strips stay.
+		-- The popup's own film already dims the screen, so the window never adds a second dim: the release
+		-- quote's final step stays exactly as dark as its first step, like the equipment sale (2026-10-10).
+		-- Shared by the equipment sale and the release quote.
+		if not isvalid(popup) or not isvalid(final) then return end
+		self._T.finalSwaps = self._T.finalSwaps or {}
+		if self._T.finalSwaps[popup.Name] ~= nil then return end
+		local hidden = {}
+		for _, child in ipairs(popup.Children:ToTable()) do
+			local film = string.sub(child.Name, 1, 14) == "DismissOutside" or child.Name == "Backdrop" or child.Name == "Shade"
+			if child ~= final and child.Enable and not film then
+				child.Enable = false
+				table.insert(hidden, child)
+			end
+		end
+		self._T.finalSwaps[popup.Name] = hidden
+		local dim = final:GetChildByName("Backdrop")
+		if isvalid(dim) and dim.SpriteGUIRendererComponent ~= nil then
+			dim.SpriteGUIRendererComponent.Color = Color(0, 0, 0, 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRestoreFromFinal(Entity popup)
+		-- Shows again exactly the parts SupportSwapToFinal hid, so the popup opens complete next time.
+		local swaps = self._T.finalSwaps
+		if not isvalid(popup) or swaps == nil or swaps[popup.Name] == nil then return end
+		for _, child in ipairs(swaps[popup.Name]) do
+			if isvalid(child) then child.Enable = true end
+		end
+		swaps[popup.Name] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportFinalEquipmentSale(string sessionKey)
+		-- The final window's sell button sends the sale.
+		self:SupportCloseEquipmentFinal()
+		self:SupportConfirmEquipmentAction(sessionKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportShowSaleReward()
+		-- Shows the confirmed sale's meso through the shared reward overlay, once.
+		local reward = self._T.saleReward
+		self._T.saleReward = nil
+		if reward == nil or (reward.gold or 0) <= 0 then return end
+		log("DE-MAINT EQUIPMENT_SALE_REWARD item=" .. tostring(reward.itemId) .. " gold=" .. tostring(reward.gold))
+		_RewardAcquireOverlayLogic:Show({ { itemId = "gold", amount = reward.gold,
+			name = _PresentationCopyCatalogLogic:Text("ui.maintenance.sale_reward_name"),
+			amountText = _RewardIconStripPresenterLogic:FormatAmount(reward.gold) } }, "EQUIPMENT_SALE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDropSaleReward()
+		-- A refused sale pays nothing; forget its quoted price.
+		self._T.saleReward = nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Invalidates queued equipment confirmations when this screen visit ends.
 		self:SupportCancelEquipmentConfirm(sessionKey)
+		self._T.saleReward = nil
 		_ExpeditionMaintenanceGridPresenterLogic:ResetSession()
 		-- Releases the session timer when another screen takes over presentation.
 		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
@@ -180,6 +442,8 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			return
 		end
 		local temp = context.GetTemp()
+		-- A screen left behind the release reward no longer needs its post-release return.
+		temp.releaseReturnPending = false
 		temp.maintenanceLoadId = ""
 		temp.maintenanceLoadQueued = false
 		temp.maintenancePendingPayload = nil
@@ -270,6 +534,13 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(self.EquipmentConfirmButton) and handlers.equipmentConfirm ~= nil then
 			self.EquipmentConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.equipmentConfirm)
 		end
+		local saleFinal = self:EquipmentFinalPopup()
+		if isvalid(saleFinal) and handlers.equipmentSaleFinal ~= nil then
+			saleFinal:GetChildByName("ReleaseButton"):DisconnectEvent(ButtonClickEvent, handlers.equipmentSaleFinal)
+		end
+		if isvalid(saleFinal) and handlers.equipmentSaleFinalClose ~= nil then
+			saleFinal:GetChildByName("CloseButton"):DisconnectEvent(ButtonClickEvent, handlers.equipmentSaleFinalClose)
+		end
 		if isvalid(self.EquipmentConfirmCancelButton) and handlers.equipmentConfirmCancel ~= nil then
 			self.EquipmentConfirmCancelButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.equipmentConfirmCancel)
 		end
@@ -301,6 +572,13 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		end
 		if isvalid(context.ReleaseCancelButton) and handlers.releaseCancel ~= nil then
 			context.ReleaseCancelButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.releaseCancel)
+		end
+		local final = isvalid(context.ReleaseConfirm) and context.ReleaseConfirm:GetChildByName("FinalConfirm") or nil
+		if isvalid(final) and handlers.releaseFinal ~= nil then
+			final:GetChildByName("ReleaseButton"):DisconnectEvent(ButtonClickEvent, handlers.releaseFinal)
+		end
+		if isvalid(final) and handlers.releaseFinalClose ~= nil then
+			final:GetChildByName("CloseButton"):DisconnectEvent(ButtonClickEvent, handlers.releaseFinalClose)
 		end
 		if isvalid(context.PromotionConfirmButton) and handlers.promotionConfirm ~= nil then
 			context.PromotionConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.promotionConfirm)
@@ -392,6 +670,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if tab == "EQUIPMENT" then
 			local category = context.GetEquipmentBrowseSlot() ~= "" and context.GetEquipmentBrowseSlot() or "WEAPON"
 			local rows = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(snapshot,context.GetSelectedCharacterId(),context.GetSelectedItemId(),category,context.GetItemIdsBySlot())
+			rows = _WarehousePresentationLogic:BrowseRows(rows, category, true)
 			_ExpeditionMaintenanceGridPresenterLogic:SupportConfigureEquipmentGrid(rows,category,
 				function(itemId, slot) context.SelectItem(itemId, slot) end,
 				function() return isvalid(context.ScreenRoot) and context.ScreenRoot.Enable and context.GetCurrentTab() == "EQUIPMENT" end)

@@ -141,31 +141,27 @@ script CharacterMetaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EnsureCharacterMetaEnvelope(table data, integer baseCapacity, integer maxExtraSlots)
+		-- Backfills absent metadata while preserving stored ownership independently of current catalog caps.
+		local compatibilityCode = _CharacterPersistencePolicyLogic:GetMetaCompatibilityCode(data.characterMeta)
+		if compatibilityCode ~= "OK" then error("DE-CHAR " .. compatibilityCode) end
 		local changed = false
 		local createdMeta = data.characterMeta == nil
-		if data.characterMeta == nil then
-			data.characterMeta = { schemaVersion = 1, rosterBaseCapacity = baseCapacity, rosterExtraSlots = 0,
-				processedRuns = { schemaVersion = 1 }, processedRunOrder = { "__ORDER_SENTINEL__" },
-				lastClaimedManualRunId = "", lastSettledAutoRunIds = { schemaVersion = 1 },
-				retiredCareers = { schemaVersion = 1, entries = { schemaVersion = 1 },
-					order = { "__ORDER_SENTINEL__" } },
-				retirementSnapshots = { schemaVersion = 1 },
-					appliedOps = { schemaVersion = 1 },
-					appliedOpOrder = { "__ORDER_SENTINEL__" } }
-			changed = true
-		end
+		if createdMeta then data.characterMeta = {} changed = true end
 		local meta = data.characterMeta
-		meta.schemaVersion = 1
-		meta.rosterBaseCapacity = meta.rosterBaseCapacity or baseCapacity
-		meta.rosterExtraSlots = math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
-		meta.processedRuns = meta.processedRuns or { schemaVersion = 1 }
-		meta.processedRunOrder = meta.processedRunOrder or { "__ORDER_SENTINEL__" }
+		local backfill = function(key, value)
+			if meta[key] == nil then meta[key] = value changed = true end
+		end
+		if meta.schemaVersion ~= 1 then meta.schemaVersion = 1 changed = true end
+		backfill("rosterBaseCapacity", baseCapacity)
+		backfill("rosterExtraSlots", 0)
+		backfill("processedRuns", { schemaVersion = 1 })
+		backfill("processedRunOrder", { "__ORDER_SENTINEL__" })
 		if meta.processedRunOrder[1] ~= "__ORDER_SENTINEL__" then
 			table.insert(meta.processedRunOrder, 1, "__ORDER_SENTINEL__")
 			changed = true
 		end
-		meta.lastClaimedManualRunId = meta.lastClaimedManualRunId or ""
-		meta.lastSettledAutoRunIds = meta.lastSettledAutoRunIds or { schemaVersion = 1 }
+		backfill("lastClaimedManualRunId", "")
+		backfill("lastSettledAutoRunIds", { schemaVersion = 1 })
 		-- Discard retired pair-progression fields from older saves; never recreate them.
 		if meta.bonds ~= nil or meta.lastSpecialBondDialogues ~= nil then
 			meta.bonds = nil
@@ -175,9 +171,9 @@ script CharacterMetaDomainLogic extends Logic
 		if self:NormalizeCareerArchive(meta) then
 			changed = true
 		end
-		meta.retirementSnapshots = meta.retirementSnapshots or { schemaVersion = 1 }
-		meta.appliedOps = meta.appliedOps or { schemaVersion = 1 }
-		meta.appliedOpOrder = meta.appliedOpOrder or { "__ORDER_SENTINEL__" }
+		backfill("retirementSnapshots", { schemaVersion = 1 })
+		backfill("appliedOps", { schemaVersion = 1 })
+		backfill("appliedOpOrder", { "__ORDER_SENTINEL__" })
 		if meta.appliedOpOrder[1] ~= "__ORDER_SENTINEL__" then
 			table.insert(meta.appliedOpOrder, 1, "__ORDER_SENTINEL__")
 			changed = true
@@ -294,17 +290,8 @@ script CharacterMetaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void MarkRunProcessed(table meta, string runId)
-		-- Records a bounded idempotency key after all career and loyalty changes are applied.
-		meta.processedRuns[runId] = true
-		table.insert(meta.processedRunOrder, runId)
-		local historyLimit = _CharacterRelationshipCatalogLogic:GetInteger("PROCESSED_RUN_HISTORY_LIMIT")
-		while #meta.processedRunOrder > historyLimit + 1 do
-			local expired = meta.processedRunOrder[2]
-			table.remove(meta.processedRunOrder, 2)
-			if expired ~= nil then
-				meta.processedRuns[expired] = nil
-			end
-		end
+		-- Preserves the public adapter while one policy owns the receipt and its retention order.
+		_CharacterMetaDomainPolicyLogic:MarkRunProcessed(meta, runId)
 	end
 
 	@ExecSpace("ServerOnly")

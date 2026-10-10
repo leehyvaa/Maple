@@ -18,7 +18,7 @@ class SharedBossPreparation(unittest.TestCase):
         h.lua.execute('''
             local ready=_PlayerRunStateComponent
             local party={sharedBossReplayInstanceId='boss',sharedBossReplayCombatId=2,sharedBossReplayReady=false}
-            local data={run={manual={playerPartyId='P01',parties={P01=party}}}}
+            local data={run={runId='run',manual={playerPartyId='P01',parties={P01=party}}}}
             ready.GetEphemeralRuntimeData=function(_,runId)return runId=='run' and data or nil end
             local owner={PlayerComponent={UserId='owner'}}
             local bridge={Entity=owner}
@@ -73,6 +73,48 @@ class SharedBossPreparation(unittest.TestCase):
             assert(d.CursorTick==900 and d.CombatStarted,'quiet late join rewound to zero')
         ''')
 
+    def test_saved_shared_run_can_release_live_transport_without_rejoining_or_rewriting(self):
+        h = create_harness()
+        h.load_class('PlayerRunStateComponent', {'GetData', 'IsEphemeralHeader', 'MarkSharedBossReplayReady'})
+        h.load_class('SharedBossEncounterDomainLogic', {'GetEncounter', 'TakeReplayChunk'})
+        h.lua.execute('''
+            local r=_PlayerRunStateComponent
+            r.GetEphemeralRuntimeData=function() return nil end
+            local saved={version=9,run={runId='saved-run',state='ACTIVE',manual={
+                playerPartyId='P01',rules={bossCombatMode='SHARED_INCREMENTAL_V1'},
+                parties={P01={partyId='P01',bossEngaged=true,sharedBossReplayReady=false,
+                    sharedBossReplayInstanceId='boss',sharedBossReplayCombatId=2,sharedBossReplayCursor=0}},
+                environment={bossEncounters={boss={bossInstanceId='boss',state='ENGAGED',
+                    combatSerial=2,hp=77,maxHp=100,contributionLedger={P01={damage=23}},
+                    runtime={currentTick=40,terminal=false,rng={state=11,drawIndex=3},
+                        cues={{type='DAMAGE',tick=40,unitId='boss',amount=23}}}}}}}}}
+            r.PayloadJson=_HttpService:JSONEncode(saved)
+            local raw=r.PayloadJson
+            local data=r:GetData();local manual=data.run.manual;local party=manual.parties.P01
+            assert(_SharedBossEncounterDomainLogic:TakeReplayChunk(manual,party)==nil)
+            r:MarkSharedBossReplayReady('another-run','boss',2)
+            r:MarkSharedBossReplayReady('saved-run','another-boss',2)
+            r:MarkSharedBossReplayReady('saved-run','boss',3)
+            assert(not party.sharedBossReplayReady,'stale readiness changed the saved fight')
+            r:MarkSharedBossReplayReady('saved-run','boss',2)
+            assert(party.sharedBossReplayReady,'saved-format shared boss transport stayed locked')
+            local chunk=_SharedBossEncounterDomainLogic:TakeReplayChunk(manual,party)
+            assert(chunk and #chunk.cues==1 and chunk.cues[1].sequence==1)
+            assert(_SharedBossEncounterDomainLogic:TakeReplayChunk(manual,party)==nil)
+            r:MarkSharedBossReplayReady('saved-run','boss',2)
+            local encounter=manual.environment.bossEncounters.boss
+            assert(encounter.hp==77 and encounter.runtime.currentTick==40 and encounter.runtime.rng.drawIndex==3)
+            assert(encounter.contributionLedger.P01.damage==23 and r.PayloadJson==raw)
+            assert(r:GetData()==data,'readiness discarded the authoritative cache')
+            r.PayloadJson=_HttpService:JSONEncode({version=9,run={runId='saved-run',
+                storageModel='EPHEMERAL_RUN_V1',manual=manual}})
+            r.CachedJson='';r.CachedData=nil
+            local header=r:GetData();header.run.manual.parties.P01.sharedBossReplayReady=false
+            r:MarkSharedBossReplayReady('saved-run','boss',2)
+            assert(not header.run.manual.parties.P01.sharedBossReplayReady,
+                'missing ephemeral RAM was treated as a saved-format fight')
+        ''')
+
     def test_produced_live_roster_enters_current_replay_instead_of_legacy_result_only(self):
         h = boot()
         h.load_class('ExpeditionCombatSessionOrchestratorLogic',{'BeginCombatReplay'})
@@ -105,29 +147,39 @@ class SharedBossPreparation(unittest.TestCase):
         h = create_harness()
         h.load_class('PlacementCombatDragLogic',{'IsReservedCell'})
         h.load_class('PlayerRunStateComponent',{'ReceiveSharedBossReplay'})
+        h.load_class('ExpeditionCombatSessionOrchestratorLogic',{'HandleReplayPresentationEvent'})
         h.lua.execute('''
             local drag=_PlacementCombatDragLogic
             drag.GetContext=function() return {IsReservedCell=function(cell) return cell==29 end} end
             _PlacementCombatGridLogic={IsReserved=function() return true end}
             assert(not drag:IsReservedCell(37) and drag:IsReservedCell(29),'false fell back to ordinary enemy half')
             local deliveries=0
-            _UIPresentationEventBusLogic={Replay=function(self,action,json) assert(action=='CHUNK');deliveries=deliveries+1 end}
+            _UIPresentationEventBusLogic={Replay=function(self,action,json) assert(action=='CHUNK');deliveries=deliveries+1 end,
+                DecodePresentationEnvelope=function(self,topic,action,raw,expectedTopic)
+                    assert(topic==expectedTopic);return _HttpService:JSONDecode(raw) end,
+                DecodeObject=function(self,raw) return _HttpService:JSONDecode(raw) end}
             _CombatReplayDirectorLogic={ReplayData={streamMode='LIVE',runId='run',bossInstanceId='boss',combatId=2}}
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=2} end
+            function UIPresentationEvent() return {} end
             local receiver=_PlayerRunStateComponent
-            receiver:ReceiveSharedBossReplay('other-run','chunk')
+            local orchestrator=_ExpeditionCombatSessionOrchestratorLogic
+            orchestrator.InstalledContexts={default={}}
+            receiver.Entity={SendEvent=function(self,event)
+                assert(event.Topic=='REPLAY_TRANSPORT' and event.Action=='CHUNK')
+                orchestrator:HandleReplayPresentationEvent('default',event)
+            end}
+            local function receive(run,boss,serial)
+                receiver:ReceiveSharedBossReplay(run,_HttpService:JSONEncode({bossInstanceId=boss,combatId=serial}))
+            end
+            receive('other-run','boss',2)
             assert(deliveries==0)
-            _HttpService.JSONDecode=function() return {bossInstanceId='other-boss',combatId=2} end
-            receiver:ReceiveSharedBossReplay('run','chunk')
+            receive('run','other-boss',2)
             assert(deliveries==0)
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=1} end
-            receiver:ReceiveSharedBossReplay('run','chunk')
+            receive('run','boss',1)
             assert(deliveries==0,'prior combat round reached the current replay event bus')
-            _HttpService.JSONDecode=function() return {bossInstanceId='boss',combatId=2} end
-            receiver:ReceiveSharedBossReplay('run','chunk')
+            receive('run','boss',2)
             assert(deliveries==1)
             _CombatReplayDirectorLogic.ReplayData.streamMode=nil
-            receiver:ReceiveSharedBossReplay('run','chunk')
+            receive('run','boss',2)
             assert(deliveries==1,'preparation accepted a live fight update')
         ''')
 

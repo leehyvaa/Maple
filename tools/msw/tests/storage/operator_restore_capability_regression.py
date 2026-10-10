@@ -26,6 +26,10 @@ class OperatorRestoreCapabilityRegression(unittest.TestCase):
                 if capability == 'ASSET_RECLAIM_CURRENCY' then return allowCurrency end
                 return false
             end
+            _OperatorAuthorizationLogic.ResolveCapability = function()
+                return {ok=true,entry={capabilities={
+                    ASSET_RECLAIM_ITEM=allowItem, ASSET_RECLAIM_CURRENCY=allowCurrency}}}
+            end
         ''')
 
     def test_item_only_cannot_restore_currency_from_committed_receipt(self):

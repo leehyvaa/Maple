@@ -269,7 +269,7 @@ def html_report(result):
 
 
 def fetch_package(config_path, output_dir):
-    config = json.loads(Path(config_path).read_text(encoding='utf-8'))
+    config = json.loads(Path(config_path).read_text(encoding='utf-8-sig'))
     origin = config.get('origin') or ''
     parsed = urlsplit(origin)
     if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None
@@ -309,7 +309,15 @@ def fetch_package(config_path, output_dir):
     destination = output_dir / 'analytics.zip.part'
     _download_range(origin + '/exports/file/' + file_id, token, destination, status.get('sha256'))
     final = output_dir / 'analytics.zip'
-    verify_package(destination)
+    manifest = verify_package(destination)
+    if (manifest.get('world_id'), manifest.get('environment'), manifest.get('export_profile')) != (
+            selection['worldId'], selection['environment'], selection['profile']):
+        # A manual retry must create a fresh request rather than repeatedly
+        # reusing a wrong-selection job. Keep the last verified ZIP/SQLite.
+        destination.unlink(missing_ok=True)
+        _download_identity_path(destination).unlink(missing_ok=True)
+        state_path.unlink(missing_ok=True)
+        raise ContractError('FETCH_SELECTION_MISMATCH')
     os.replace(destination, final)
     _download_identity_path(destination).unlink(missing_ok=True)
     state_path.unlink(missing_ok=True)

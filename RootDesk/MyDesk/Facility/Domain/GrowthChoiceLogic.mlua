@@ -56,10 +56,9 @@ script GrowthChoiceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveSkillChoice(table characterIn, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
-		-- Performs resolve skill choice within the script's declared authority.
-		local character = characterIn
-		character = _FacilityTrainingDomainLogic:NormalizeCharacter(character)
+	method table PrepareSkillChoice(table characterIn, string offerId)
+		-- Both choice commands share one normalized offer lookup and completed-retry result.
+		local character = _FacilityTrainingDomainLogic:NormalizeCharacter(characterIn)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then
 			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
 		end
@@ -70,6 +69,24 @@ script GrowthChoiceLogic extends Logic
 		if offer.state == "RESOLVED" then
 			return { ok = true, code = "OK", duplicate = true, offer = offer }
 		end
+		return { ok = true, code = "OK", character = character, offer = offer }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompleteSkillChoice(table character, table offer)
+		-- Validated selection and rejection share one resolved-state/count transition on the application-owned draft.
+		offer.state = "RESOLVED"
+		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
+		log("[VRF] GROWTH_SKILL_DECIDED offer=" .. tostring(offer.offerId)
+			.. " remaining=" .. tostring(character.pendingLevelUps.count))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillChoice(table characterIn, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
+		-- Performs resolve skill choice within the script's declared authority.
+		local prepared = self:PrepareSkillChoice(characterIn, offerId)
+		if not prepared.ok or prepared.duplicate then return prepared end
+		local character, offer = prepared.character, prepared.offer
 		if offer.state ~= "SKILL_CHOICE" or offer.result == nil then
 			return { ok = false, code = "SKILL_CHOICE_NOT_READY" }
 		end
@@ -159,34 +176,30 @@ script GrowthChoiceLogic extends Logic
 		offer.result.selectedSkillId = selectedSkillId
 		offer.result.replacedSkillId = replacedSkillId
 		offer.result.fragmentedSkillId = ""
-		offer.state = "RESOLVED"
-		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
+		self:CompleteSkillChoice(character, offer)
 		return { ok = true, code = "OK", duplicate = false, offer = offer,
 			masteryRefundStones = masteryRefundStones, masteryPreserved = sameSkill, skillFragments = character.skillFragments }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RejectSkillChoice(table characterIn, string offerId, string rejectedSkillId)
-		local character = characterIn
 		-- Performs reject skill choice within the script's declared authority.
-		character = _FacilityTrainingDomainLogic:NormalizeCharacter(character)
-		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then
-			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
-		end
-		local offer = character.pendingLevelUps.offersById[offerId]
-		if offer == nil then
-			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
-		end
-		if offer.state == "RESOLVED" then
-			return { ok = true, code = "OK", duplicate = true, offer = offer }
-		end
+		local prepared = self:PrepareSkillChoice(characterIn, offerId)
+		if not prepared.ok or prepared.duplicate then return prepared end
+		local character, offer = prepared.character, prepared.offer
 		if offer.state ~= "SKILL_CHOICE" or not self:IsOfferedCandidate(offer.result, rejectedSkillId) then
 			return { ok = false, code = "SKILL_CANDIDATE_INVALID" }
 		end
 		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.promotion or 0)
 		for index = 1, unlocked do
 			if (character.skillSlots["slot" .. tostring(index)] or "") == "" then
-				return { ok = false, code = "SKILL_SLOT_AVAILABLE" }
+				-- Declining with room left completes only this acquisition and grants no stones.
+				offer.result.selectedSkillId, offer.result.replacedSkillId = "", ""
+				offer.result.declinedSkillId, offer.result.fragmentedSkillId = rejectedSkillId, ""
+				offer.result.masteryStoneAmount = 0
+				self:CompleteSkillChoice(character, offer)
+				return { ok = true, code = "OK", duplicate = false, offer = offer,
+					fragmentId = "", fragmentAmount = 0, masteryStoneAmount = 0 }
 			end
 		end
 		local bucket = self:FragmentBucketForSkill(offer.result, rejectedSkillId)
@@ -213,8 +226,7 @@ script GrowthChoiceLogic extends Logic
 		offer.result.rewardItemId = fragmentId
 		offer.result.rewardGrade = rewardGrade
 		offer.result.masteryStoneAmount = amount
-		offer.state = "RESOLVED"
-		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
+		self:CompleteSkillChoice(character, offer)
 		return { ok = true,
 			code = "OK",
 			duplicate = false,

@@ -64,6 +64,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
                 DecodeObject = function(_, payload, action) return payload end
             }
             _UIScreenStateLogic = { Navigate = function() navigations = navigations + 1 end }
+            _ToastPresenterLogic = {ShowLocalized=function() end}
             _HttpService = { JSONEncode = function(_, value) return "{}" end }
             function log(_) end
             function log_warning(_) end
@@ -110,6 +111,60 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             }
             """
         )
+
+    def test_level_notice_acknowledgement_retains_a_newer_confirmed_target(self):
+        self.h.load_class('PostSettlementGrowthQueueLogic', {'ShowLevelUp', 'SendAcknowledgement', 'OnEndPlay'})
+        source = (ROOT / 'RootDesk/MyDesk/Expedition/Presentation/PostSettlementGrowthQueueLogic.mlua').read_text(encoding='utf-8')
+        body = re.search(r'\thandler OnExpeditionLevelAcknowledged\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)
+        self.g._PostSettlementGrowthQueueLogic.OnExpeditionLevelAcknowledged = self.lua.eval(
+            'function(self,event)\n' + body + '\nend')
+        self.lua.execute('''
+            local queue=_PostSettlementGrowthQueueLogic
+            local requests, confirms={},{}
+            queue.BuildLevelRewards=function() return {} end
+            _HttpService.JSONDecode=function(_,payload)return payload end
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            _NoticePopupLogic={ShowNotice=function(_,options)
+                table.insert(confirms,options.onConfirm);return true
+            end}
+            _RewardAcquireOverlayLogic={Show=function()end}
+            _UserService={LocalPlayer={GetComponent=function()return bridge end}}
+            _GameRequestBridgeProfileLogic={RequestAcknowledgeExpeditionLevel=function(_,actualBridge,level,id)
+                assert(actualBridge==bridge and queue.PendingAckRequest==id)
+                table.insert(requests,{level=level,id=id})
+            end}
+            local function response(id,ok)
+                queue:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='AcknowledgeExpeditionLevel',
+                    PayloadJson={clientActionId=id,ok=ok}})
+            end
+            queue:ShowLevelUp({level=2});confirms[1]()
+            assert(#requests==1 and requests[1].level==2 and queue.PendingAckLevel==2)
+            queue:ShowLevelUp({level=4});confirms[2]()
+            assert(#requests==1 and queue.PendingAckLevel==4,'only one confirmation request may be in flight')
+            response(requests[1].id,true)
+            assert(queue.PendingAckLevel==4 and #requests==2 and requests[2].level==4,
+                'older acknowledgement discarded the later level instead of sending it next')
+            local newerId=requests[2].id
+            response(requests[1].id,true)
+            assert(queue.PendingAckRequest==newerId and queue.PendingAckLevel==4 and #requests==2)
+            queue:ShowLevelUp({level=3});confirms[3]()
+            assert(queue.PendingAckLevel==4,'a lower late confirmation must not lower the queued target')
+            response(newerId,false)
+            assert(queue.PendingAckRequest=='' and queue.PendingAckLevel==4 and #requests==2,
+                'failure must retain target without recursively retrying')
+            queue:OnExpeditionLevelAcknowledged({Topic='REQUEST_RESULT',Action='GetResourceHud',PayloadJson={ok=true}})
+            assert(#requests==3 and requests[3].level==4)
+            response(requests[3].id,true)
+            assert(queue.PendingAckLevel==0 and queue.PendingAckRequest=='' and #requests==3)
+            response('',true)
+            assert(queue.PendingAckLevel==0 and #requests==3)
+            queue:ShowLevelUp({level=5});confirms[4]()
+            local endedId=requests[4].id
+            queue:OnEndPlay()
+            assert(queue.PendingAckRequest=='','engine session end must invalidate its acknowledgement reply')
+            response(endedId,true)
+            assert(queue.PendingAckLevel==5,'ended request must not consume a retained target')
+        ''')
 
     def event(self, action, request_id, payload=None, ok=True, code="OK"):
         return self.lua.table_from(
@@ -475,7 +530,9 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             self.g._PostSettlementGrowthQueueLogic,
             self.event("ResolveLevelUp", "failure-owned", ok=False, code="SAVE_FAILED"),
         )
-        self.assertEqual(self.g.finishCalls, 1)
+        self.assertEqual(self.g.finishCalls, 0)
+        self.assertEqual(self.g.navigations, 2)
+        self.assertEqual(self.g._PostSettlementGrowthQueueLogic.Phase, "ERROR")
         self.assertEqual(self.g._PostSettlementGrowthQueueLogic.PendingResolveRequest, "")
         self.assertFalse(self.g._PostSettlementGrowthQueueLogic.WaitingResolve)
 
