@@ -118,7 +118,7 @@ function exclusiveOperatorLayouts(mine, other) {
   const prefix = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/";
   if (!mine.startsWith(prefix) || !other.startsWith(prefix)) return false;
   const a = mine.slice(prefix.length).split("/")[0], c = other.slice(prefix.length).split("/")[0];
-  const legacy = ["Content", "OpsCanvas", "LargeScreenSurface", "Intro", "Tutorial", "Invasion", "QuickTitle", "PrimaryAction"];
+  const legacy = ["Content", "OpsCanvas", "LargeScreenSurface", "PrimaryAction"];
   const current = ['PageHost','CategoryBar'];
   const hidden = current.includes(a) && legacy.includes(c) ? c : current.includes(c) && legacy.includes(a) ? a : "";
   if (hidden === "") return false;

@@ -82,7 +82,8 @@ function repairOperator(b){
   const w='ScreenRoot/SafeArea/Window', g=w+'/PageHost/GridPage', e=w+'/Content/Editor';
   // Match EnsureChromeOrder's runtime ownership: confirmation intercepts every workspace control.
   b.patch(w+'/ConfirmPopup',{display_order:1000000});
-  for(const n of ['AccountsButton','ExportAllButton','SupportInboxButton','PrimaryAction'])hit(b,w+'/'+n);
+  // AccountsButton/ExportAllButton/SupportInboxButton were removed on 2026-10-10 (workspace navigation replaced them).
+  for(const n of ['PrimaryAction'])hit(b,w+'/'+n);
   layout(b,e,{rect_size:[1050,748]}); move(b,e+'/Field6',126,-238); move(b,e+'/Label6',-372,-238);
   move(b,e+'/ApplyButton',167,-330); move(b,e+'/DeleteButton',-299,-330); hit(b,e+'/Toggle');
   layout(b,w+'/Content/Grid/ItemTemplate',{rect_size:[304,88]});

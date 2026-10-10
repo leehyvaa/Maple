@@ -65,7 +65,7 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             assert(select.targetKey == "DISPATCH.DUNGEON:DUN_LOW_FOREST", select.targetKey)
             assert(select.expectedAction == "DISPATCH_DUNGEON_SELECTED:DUN_LOW_FOREST", select.expectedAction)
             local move = byId.MOVE_NODE
-            assert(move.requiredScreen == "MANUAL_DUNGEON" and move.targetKey == "MESSAGE:MANUAL.JOURNAL")
+            assert(move.requiredScreen == "MANUAL_DUNGEON" and move.targetKey == "MESSAGE:MANUAL.NODE_ACTIONS")
             assert(move.completionMode == "SIGNAL" and move.expectedAction == "MANUAL_PARTY_MOVED")
             assert(catalog.stepIndexById["FLOW_MAIN:MOVE_NODE"] + 1 == catalog.stepIndexById["FLOW_MAIN:FINISH_FIRST_RUN"])
             assert(catalog.stepIndexById["FLOW_MAIN:CONFIRM_MEMBERS"] + 1 == catalog.stepIndexById["FLOW_MAIN:MOVE_NODE"])
@@ -110,6 +110,34 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             for key, film in pairs(films) do assert(#film.callouts <= 8, key .. " exceeds the 8 callout slots") end
         """)
 
+    def test_grouped_and_tagged_film_parts(self):
+        # 2026-10-10: the three tactical buttons share one frame with an arrowed note each; the scout ticket chips
+        # carry a one-line name; footprint and rival films frame a runtime marker through its hidden template.
+        self.lua.execute("""
+            local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
+            local kinds = {}
+            for _, callout in ipairs(films["MANUAL_DUNGEON:TACTICAL"].callouts) do table.insert(kinds, callout.kind) end
+            assert(table.concat(kinds, ",") == "FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
+            local tags = 0
+            for _, callout in ipairs(films.SCOUT.callouts) do
+                if callout.kind == "TAG" then tags = tags + 1 assert(callout.bodyKey == "") end
+            end
+            assert(tags == 2)
+            for _, key in ipairs({ "FOOTPRINT", "RIVAL_SPOTTED" }) do
+                assert(_FeatureIntroCardLogic.Catalog.cardsByKey[key].hostScreen == "MANUAL_DUNGEON", key)
+                assert(#films["MANUAL_DUNGEON:" .. key].covers == 5, key)
+            end
+        """)
+        rows = self.tables["HelpOverlayData"]
+        callout = next(row for row in rows if row["rowKind"] == "CALLOUT")
+        original = dict(callout)
+        # A tag is a title only; a light or frame carries no copy.
+        for bad in ({"rowKind": "TAG"}, {"rowKind": "LIGHT"}, {"rowKind": "FRAME"}):
+            callout.update(original)
+            callout.update(bad)
+            self.lua.execute("assert(_UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog() == nil)")
+        callout.update(original)
+
     def test_popup_and_battle_cards_are_hosted_where_their_popup_opens(self):
         self.lua.execute("""
             local catalog = _FeatureIntroCardLogic.Catalog
@@ -121,11 +149,14 @@ class TutorialNodeGuideRegression(unittest.TestCase):
                 local card = catalog.cardsByKey[key]
                 assert(card ~= nil and card.hostScreen == host and #card.pages == 1, key)
             end
-            -- Arrival popups point at their Yes button and keep it pressable (one ACTION per film).
+            -- Arrival popups point at their Yes button and keep it pressable (one ACTION per film); the whole popup
+            -- stays lit around it so its text reads through the film (LIGHT, 2026-10-10).
             for _, key in ipairs({ "CHOICE_FARMING", "CHOICE_REST", "CHOICE_MONSTER" }) do
                 local film = films["MANUAL_DUNGEON:" .. key]
-                assert(#film.callouts == 1 and film.callouts[1].action == true, key)
+                assert(#film.callouts == 2 and film.callouts[1].action == true, key)
                 assert(string.find(film.callouts[1].targetPath, "NodeFunctionChoiceRoot/Window/YesButton", 1, true), key)
+                assert(film.callouts[2].kind == "LIGHT"
+                    and string.find(film.callouts[2].targetPath, "NodeFunctionChoiceRoot/Window", 1, true), key)
             end
             -- Map films wait while any dungeon popup covers the map; films on a popup do not cover themselves.
             for _, key in ipairs({ "MANUAL_DUNGEON", "MANUAL_DUNGEON:NODE_FARMING", "MANUAL_DUNGEON:NODE_REST",

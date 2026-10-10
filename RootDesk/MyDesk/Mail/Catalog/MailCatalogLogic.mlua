@@ -54,6 +54,10 @@ script MailCatalogLogic extends Logic
 			if paidCrystal ~= nil and (not _CoreSchemaLogic:IsRequestInteger(paidCrystal) or paidCrystal < 0) then
 				return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":paidDimensionCrystal#amount" }
 			end
+			-- League passes pay only on an operator-issued delivery, so a template carrying them would be unclaimable.
+			if attachment.leagueTicket ~= nil then
+				return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":leagueTicket#operatorOnly" }
+			end
 			local badEquipment = self:FindInvalidEquipmentAttachment(attachment)
 			if badEquipment ~= "" then return { ok = false, code = "MAIL_ATTACHMENT_EQUIPMENT_INVALID:" .. id .. ":" .. badEquipment } end
 			templates[id] = item

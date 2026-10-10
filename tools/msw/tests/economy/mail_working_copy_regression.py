@@ -264,6 +264,139 @@ class MailWorkingCopyRegression(unittest.TestCase):
             assert(not rejected.ok and resources.PayloadJson==before)
         ''')
 
+    def prepare_league(self):
+        # League passes live on the League aggregate; the claim must enlist it so both writes commit together.
+        self.h.load_class('OperatorOperationReceiptLogic')
+        self.h.load_class('PlayerLeagueComponent')
+        self.h.load_class('LeagueTicketPolicyLogic')
+        self.lua.execute('''
+            league = _PlayerLeagueComponent
+            league.Entity = owner
+            _PersistenceDomainRegistryLogic.LeagueKey = "League"
+            local describe = _PersistenceDomainRegistryLogic.GetDescriptor
+            _PersistenceDomainRegistryLogic.GetDescriptor = function(self, key)
+                if key == "League" then return { componentType = "script.PlayerLeagueComponent" } end
+                return describe(self, key)
+            end
+            local previous = owner.GetComponent
+            owner.GetComponent = function(self, name)
+                if name == "script.PlayerLeagueComponent" then return league end
+                return previous(self, name)
+            end
+            owner.PlayerComponent = {ProfileCode='recipient-profile'}
+            manager.SaveOperatorReceiptAndWait = function(self, keys, reason, receipt)
+                return self:SaveDomainsAtomicAndWait(keys, reason)
+            end
+            function leagueFixture(balance)
+                local data = _HttpService:JSONDecode(league:BuildDefaultPayload())
+                data.ticket = { balance = balance, grantCycleId = "", rechargeCycleId = "", rechargeCount = 0 }
+                league:Hydrate(_HttpService:JSONEncode(data))
+                saved.League = league.PayloadJson
+            end
+            function passes() return league:GetData().ticket.balance end
+            function passMail(id, amount, operator)
+                local reward = entry(id, now + 1000, false)
+                reward.attachmentJson = '{"leagueTicket":' .. tostring(amount) .. ',"items":{"gold":25}}'
+                if operator then reward.payloadKind = 'FROZEN' reward.operatorOperationId = 'operator-' .. id end
+                return reward
+            end
+        ''')
+
+    def test_operator_league_ticket_claim_commits_with_league_and_retry_is_once_only(self):
+        self.prepare_league()
+        self.lua.execute('''
+            fixture({passMail('pass-mail', 3, true)})
+            leagueFixture(4)
+            local before = league.PayloadJson
+            saveFails = true
+            local failed = _GeneralMailLogic:Claim(owner, 'pass-mail', 'pass-claim')
+            assert(not failed.ok and league.PayloadJson == before and balance() == 0, 'a failed save must restore the League aggregate')
+            saveFails = false
+            assert(_GeneralMailLogic:Claim(owner, 'pass-mail', 'pass-claim').ok)
+            assert(passes() == 7 and balance() == 25)
+            assert(saved.League ~= before, 'the League aggregate must be saved in the claim transaction')
+            mail:Hydrate(saved.GeneralMail) resources:Hydrate(saved.Resources) league:Hydrate(saved.League)
+            assert(_GeneralMailLogic:Claim(owner, 'pass-mail', 'another-action').code == 'ALREADY_CLAIMED')
+            assert(passes() == 7 and balance() == 25)
+        ''')
+
+    def test_claim_all_enlists_league_only_when_a_mail_pays_passes(self):
+        self.prepare_league()
+        self.lua.execute('''
+            fixture({passMail('pass-a', 2, true), passMail('pass-b', 5, true), entry('gold-only', now + 1000, false)})
+            leagueFixture(1)
+            local result = _GeneralMailLogic:ClaimAll(owner, 'claim-all')
+            assert(result.ok and result.claimedCount == 3, tostring(result.code))
+            assert(passes() == 8 and balance() == 75)
+            league:Hydrate(saved.League)
+            assert(passes() == 8, 'claim all must persist the League aggregate')
+        ''')
+
+    def test_claim_all_enlists_league_for_a_pass_mail_that_arrives_during_the_campaign_read(self):
+        self.prepare_league()
+        self.lua.execute('''
+            fixture({['mail:campaign:spring'] = entry('mail:campaign:spring', now + 1000, false)})
+            leagueFixture(1)
+            local arrived = passMail('late-pass', 4, true)
+            _GlobalMailCampaignStateStorageLogic = { LoadClaimableCampaigns = function()
+                -- The storage read yields; an operator delivery commits meanwhile.
+                local data = mail:GetData()
+                local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(data))
+                copy.mails['late-pass'] = arrived
+                mail:Hydrate(_HttpService:JSONEncode(copy))
+                saved.GeneralMail = mail.PayloadJson
+                return { ok = true, active = { ['mail:campaign:spring'] = true } }
+            end }
+            local result = _GeneralMailLogic:ClaimAll(owner, 'claim-all')
+            assert(result.ok and result.claimedCount == 2, tostring(result.code) .. ' ' .. tostring(result.claimedCount))
+            assert(passes() == 5 and balance() == 50)
+            league:Hydrate(saved.League)
+            assert(passes() == 5, 'the late pass mail must be saved with the League aggregate')
+        ''')
+
+    def test_claim_all_refuses_a_pass_mail_that_appears_after_league_enlistment(self):
+        self.prepare_league()
+        self.lua.execute('''
+            fixture({entry('gold-only', now + 1000, false)})
+            leagueFixture(2)
+            local begin = _PersistenceUnitOfWorkLogic.Begin
+            _PersistenceUnitOfWorkLogic.Begin = function(self, target, participants)
+                local data = _HttpService:JSONDecode(mail.PayloadJson)
+                data.mails['late-pass'] = passMail('late-pass', 3, true)
+                mail:Hydrate(_HttpService:JSONEncode(data))
+                return begin(self, target, participants)
+            end
+            local resourcesBefore, leagueBefore = resources.PayloadJson, league.PayloadJson
+            local result = _GeneralMailLogic:ClaimAll(owner, 'claim-all')
+            _PersistenceUnitOfWorkLogic.Begin = begin
+            assert(not result.ok and result.code == 'MAIL_STATE_CHANGED', tostring(result.code))
+            assert(resources.PayloadJson == resourcesBefore and league.PayloadJson == leagueBefore and passes() == 2)
+        ''')
+
+    def test_league_ticket_claim_keeps_unknown_ticket_fields(self):
+        self.prepare_league()
+        self.lua.execute('''
+            fixture({passMail('pass-mail', 2, true)})
+            local data = _HttpService:JSONDecode(league:BuildDefaultPayload())
+            data.ticket = { balance = 1, grantCycleId = "", rechargeCycleId = "", rechargeCount = 0, futureField = "kept" }
+            league:Hydrate(_HttpService:JSONEncode(data))
+            saved.League = league.PayloadJson
+            assert(_GeneralMailLogic:Claim(owner, 'pass-mail', 'claim').ok)
+            league:Hydrate(saved.League)
+            assert(passes() == 3 and league:GetData().ticket.futureField == "kept", 'a newer ticket field must survive the grant')
+        ''')
+
+    def test_non_operator_league_ticket_is_rejected_before_any_grant(self):
+        self.prepare_league()
+        self.lua.execute('''
+            fixture({passMail('forged', 3, false)})
+            leagueFixture(2)
+            local resourcesBefore, leagueBefore = resources.PayloadJson, league.PayloadJson
+            local rejected = _GeneralMailLogic:GrantAttachment(owner, {leagueTicket = 3, items = {gold = 25}}, 'forged', false)
+            assert(not rejected.ok and resources.PayloadJson == resourcesBefore and league.PayloadJson == leagueBefore)
+            assert(not _GeneralMailLogic:Claim(owner, 'forged', 'forged-claim').ok and passes() == 2 and balance() == 0)
+        ''')
+
     def test_terminal_history_and_acknowledged_receipts_are_compacted_without_regrant_gap(self):
         self.lua.execute("""
             local rows = { schemaVersion = 1,

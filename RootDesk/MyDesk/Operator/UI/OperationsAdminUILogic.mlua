@@ -12,26 +12,8 @@ script OperationsAdminUILogic extends Logic
 
 	property Entity ScreenRoot = "7d5a5bb0-7a96-41f9-b173-4317321c8882"
 	property ButtonComponent CloseButton = "0e04c904-0ec4-48db-b712-a8978612ebe6"
-	property ButtonComponent EventTab = "d5b8a593-8688-4c8d-9986-c3a8d798cb0c"
-	property ButtonComponent MessageTab = "8e02cc8f-dcbe-43ef-82c4-262196d7fd21"
-	property ButtonComponent FlagTab = "65b160d7-6d1b-4fb5-8f77-5585d0d65b1f"
-	property ButtonComponent MailTab = "2bf7a48b-65b5-4c67-a316-2f17ecf1e2a1"
-	property ButtonComponent AuditTab = "4856decb-7b9b-40c9-943d-ee2952f9c169"
-	property ButtonComponent AccountTab = "a764f5b1-3af6-463a-9c0c-cc5c79c0f012"
-	property Entity AccountTabSelected = "70b866b1-f835-46b4-8df3-ffc9876b6e77"
-	property TextGUIRendererComponent AccountDetail = "323ce214-0238-45ea-b5a0-def24330425b"
-	property string AccountRequestId = ""
-	property number AccountRequestStarted = 0
-	property string AccountProfileCode = ""
 	property boolean CanInspectAccount = false
 	property string PendingSupportProfile = ""
-	property ButtonComponent SupportInboxButton = "0e3ceb68-3c82-478a-b9d9-7a6617558ff0"
-	property Entity EventTabSelected = "ed279096-3913-4481-932b-c03e226f7cb8"
-	property Entity MessageTabSelected = "09649352-668f-4fe7-a5dd-54bc24d581ff"
-	property Entity FlagTabSelected = "088c4c7e-3206-4ade-9827-0dc175f99946"
-	property Entity MailTabSelected = "7dde2063-8c5b-430c-8044-a3fd7bc12045"
-	property Entity AuditTabSelected = "d9d20171-6275-4919-9ba6-bf05ab3313e7"
-	property ButtonComponent OpenCommandButton = "fddd5475-18c2-4eba-b25f-5d51965c9887"
 	property Entity GridRecyclerEntity = "91f45508-db3f-4ea1-80cf-075841115e17"
 	property TextGUIRendererInputComponent KeyInput = "915183dc-7c41-4636-8fc2-c31b8e0f17bd"
 	property TextGUIRendererInputComponent ValueInput = "4f295c37-b586-4df4-ad0f-7e25685252d1"
@@ -115,10 +97,9 @@ script OperationsAdminUILogic extends Logic
 		if tab == "EVENT" then labels = {"event_id", "preview", "start", "end", "close", "enabled"}
 		elseif tab == "MESSAGE" then labels = {"message_id", "start", "end", "interval", "duration", "priority", "message_text"}
 		elseif tab == "FLAG" then labels = {"flag_id", "enabled"}
-		elseif tab == "MAIL" then labels = {"campaign_id", "template_id"}
-		elseif tab == "ACCOUNT" then labels = {"profile_code","purchase_id_optional"} end
+		elseif tab == "MAIL" then labels = {"campaign_id", "template_id"} end
 		self.FieldLabels = labels
-		self:Field(1).CharacterLimit = tab == "ACCOUNT" and 120 or 80
+		self:Field(1).CharacterLimit = 80
 		for i = 0, 6 do
 			local label = labels[i + 1]
 			self:Field(i).Entity.Enable = label ~= nil and label ~= "enabled"
@@ -135,15 +116,6 @@ script OperationsAdminUILogic extends Logic
 			self.StatusText.Text = self:Copy("steps_review")
 		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
-		self.AccountDetail.Entity.Enable = tab == "ACCOUNT"
-		if tab == "ACCOUNT" then
-			self.AccountDetail.Text = self:Copy("account_note")
-			-- Reuse the second editor field for an optional immutable receipt lookup.
-			self.AccountDetail.Entity.UITransformComponent.anchoredPosition = Vector2(0,-100)
-			self.AccountDetail.Entity.UITransformComponent.RectSize = Vector2(1060,250)
-			self.ApplyButton.Entity.Enable = self.CanInspectAccount
-			self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("lookup")
-		end
 		self.DeleteButton.Entity.Enable = false
 		self:Control("New").Enable = tab == "EVENT" or tab == "MESSAGE" or tab == "MAIL"
 		self:Control("New").TextGUIRendererComponent.Text = self:Copy("new_" .. tab)
@@ -198,9 +170,9 @@ script OperationsAdminUILogic extends Logic
 	method void WireExtra(string path, string action)
 		local entity = self:Control(path)
 		local connection = entity:ConnectEvent(ButtonClickEvent, function()
+			-- Maker test tools moved to the workspace TEST_TOOLS page (RunTool); only editor controls remain here.
 			if action == "NEW" then self:NewEntry()
-			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue)
-			else self:ReviewCommand(action, self:Copy("test_" .. action)) end
+			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue) end
 		end)
 		table.insert(self.ExtraBindings, { entity = entity, connection = connection })
 	end
@@ -215,17 +187,6 @@ script OperationsAdminUILogic extends Logic
 	method void OnBeginPlay()
 		-- Wires the operator tool shell close action once.
 		self.CloseHandler = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.event = self.EventTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("EVENT") end)
-		self.Handlers.message = self.MessageTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("MESSAGE") end)
-		self.Handlers.flag = self.FlagTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("FLAG") end)
-		self.Handlers.mail = self.MailTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("MAIL") end)
-		self.Handlers.audit = self.AuditTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("AUDIT") end)
-		self.Handlers.account = self.AccountTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("ACCOUNT") end)
-		self.Handlers.supportInbox = self.SupportInboxButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenStateLogic:Navigate("OPEN_SUPPORT_INBOX","") end)
-		self.Handlers.accounts = self:Control("AccountsButton"):ConnectEvent(ButtonClickEvent, function() self:OpenCommandConsole("accounts list") end)
-		self.Handlers.exportAll = self:Control("ExportAllButton"):ConnectEvent(ButtonClickEvent, function() self:OpenCommandConsole("accounts archive 1000") end)
-		self.Handlers.command = self.OpenCommandButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() self:OpenCommandConsole("") end)
 		self.Handlers.apply = self.ApplyButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareApply)
 		self.Handlers.delete = self.DeleteButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareDelete)
 		self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmApply)
@@ -237,9 +198,6 @@ script OperationsAdminUILogic extends Logic
 		self.GridRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateGridCell(index, entity) end
 		self:WireExtra("New", "NEW")
 		self:WireExtra("Content/Editor/Toggle", "TOGGLE")
-		self:WireExtra("Intro", "intro")
-		self:WireExtra("Tutorial", "tutorialreset")
-		self:WireExtra("Invasion", "invasion")
 		_OperatorWorkspaceUILogic:Install(self:BuildWorkspaceContext())
 		_OperatorPlayerManagementUILogic:Install(self:BuildPlayerContext())
 	end
@@ -309,16 +267,6 @@ script OperationsAdminUILogic extends Logic
 	method void SelectTab(string tab)
 		-- Uses the official GM-tool tab/grid/editor pattern while every mutation still flows through the command audit boundary.
 		self.CurrentTab = tab
-		self.AccountRequestId = ""
-		self.AccountProfileCode = ""
-		self.AccountDetail.Text = ""
-		self.AccountTabSelected.Enable = tab == "ACCOUNT"
-		self.AccountTab.Entity.TextGUIRendererComponent.Text = self:Copy("tab_ACCOUNT")
-		self.EventTabSelected.Enable = tab == "EVENT"
-		self.MessageTabSelected.Enable = tab == "MESSAGE"
-		self.FlagTabSelected.Enable = tab == "FLAG"
-		self.MailTabSelected.Enable = tab == "MAIL"
-		self.AuditTabSelected.Enable = tab == "AUDIT"
 		self.SelectedIndex = 0
 		self.GridRows = {}
 		if tab == "EVENT" then
@@ -354,11 +302,7 @@ script OperationsAdminUILogic extends Logic
 		if #self.GridRows > 0 then self:SelectRow(1)
 		else self:NewEntry() self.StatusText.Text = self:Copy("empty_" .. tab) end
 		if tab == "AUDIT" and self.AdminSnapshot.auditState == "UNAVAILABLE" then self.StatusText.Text = self:AdminAuditWarning() end
-		if tab == "ACCOUNT" and self.CanInspectAccount and self.PendingSupportProfile == "" then
-			_OperatorPlayerManagementUILogic:RequestList("", "")
-		elseif tab ~= "ACCOUNT" then
-			_OperatorPlayerManagementUILogic:HideTable()
-		end
+		_OperatorPlayerManagementUILogic:HideTable()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -392,20 +336,8 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer index)
-		local ignoredReturnValue = nil
 		local row = self.GridRows[index]
 		if row == nil then return end
-		if self.CurrentTab == "ACCOUNT" then
-			self.SelectedIndex = index
-			if row.profileCode ~= nil and row.profileCode ~= "" then
-				_OperatorPlayerManagementUILogic:RequestDetail(row.profileCode, _OperatorPlayerManagementUILogic.ActiveSection or "summary", "")
-			end
-			local detail = row.detail or ""
-			if string.sub(row.label or "", 1, 6) == "SERVER" then detail, ignoredReturnValue = string.gsub(detail, "\n", " | ") end
-			self.AccountDetail.Text = detail
-			self:RefreshSelection()
-			return
-		end
 		self:ConfigureForm()
 		self.SelectedIndex = index
 		self.KeyInput.Text = row.key or ""
@@ -472,75 +404,6 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareApply()
-		if self.CurrentTab == "ACCOUNT" then
-			local text = self.KeyInput.Text or ""
-			local value = self.ValueInput.Text or ""
-			if value == "diag" then self:RequestAccount() return end
-			if text == "audit" or text == "next-audit" or string.sub(text, 1, 6) == "audit " then
-				_OperatorPlayerManagementUILogic:RequestAudit(text, "")
-				return
-			end
-			if text == "filter clear" then
-				_OperatorPlayerManagementUILogic.Filters = {}
-				_OperatorPlayerManagementUILogic.NextCursor = ""
-				_OperatorPlayerManagementUILogic:RequestList("", "")
-				return
-			end
-			if string.sub(text, 1, 7) == "filter " then
-				local field = string.match(text, "^filter (%S+)")
-				local compareOp = string.match(text, "^filter %S+ (%S+)")
-				local filterValue = string.match(text, "^filter %S+ %S+ (.+)$")
-				if field == nil or compareOp == nil or filterValue == nil or #_OperatorPlayerManagementUILogic.Filters >= self:GetPolicy().OPS_FILTER_MAX then self.StatusText.Text = self:Copy("invalid_profile") return end
-				local row = { field = field, value = filterValue }
-				row["operator"] = compareOp
-				table.insert(_OperatorPlayerManagementUILogic.Filters, row)
-				_OperatorPlayerManagementUILogic.NextCursor = ""
-				_OperatorPlayerManagementUILogic:RequestList("", "")
-				return
-			end
-			if string.sub(text, 1, 5) == "cols " then
-				for name in string.gmatch(string.sub(text, 6), "[^, ]+") do
-					_OperatorPlayerManagementUILogic:ToggleColumn(name)
-				end
-				_OperatorPlayerManagementUILogic:ShowTable(_OperatorPlayerManagementUILogic.LastRows or {})
-				return
-			end
-			if string.sub(text, 1, 5) == "sort " then
-				local field = string.match(text, "^sort (%S+)")
-				local direction = string.match(text, "^sort %S+ (%S+)$")
-				if field == nil or direction == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
-				_OperatorPlayerManagementUILogic.SortField = field
-				_OperatorPlayerManagementUILogic.SortDirection = direction
-				_OperatorPlayerManagementUILogic.NextCursor = ""
-				_OperatorPlayerManagementUILogic:RequestList("", "")
-				return
-			end
-			if text == "commit" then
-				_OperatorPlayerManagementUILogic:RequestCommit(_OperatorPlayerManagementUILogic._T.previewId or "", true)
-				return
-			end
-			if string.sub(value, 1, 8) == "restore " then
-				local operationId = string.match(value, "^restore (%S+)")
-				local reasonText = string.match(value, "^restore %S+ (.+)$")
-				if operationId == nil or reasonText == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
-				_OperatorPlayerManagementUILogic:RequestRestore(operationId, reasonText)
-				return
-			end
-			if string.sub(value, 1, 8) == "reclaim " then
-				local kindParts = { string.match(value, "^reclaim (%w+) (%w+) (%d+) (.+)$") }
-				local kind, assetId, quantity, reasonText = kindParts[1], kindParts[2], kindParts[3], kindParts[4]
-				if kind == nil then self.StatusText.Text = self:Copy("invalid_profile") return end
-				_OperatorPlayerManagementUILogic:RequestPreview(_OperatorPlayerManagementUILogic.SelectedProfile, kind, assetId, quantity, reasonText)
-				return
-			end
-			local sections = { summary = true, characters = true, instructors = true, equipment = true, stackables = true, facilities = true, mail = true }
-			if sections[text] and _OperatorPlayerManagementUILogic.SelectedProfile ~= "" then
-				_OperatorPlayerManagementUILogic:RequestDetail(_OperatorPlayerManagementUILogic.SelectedProfile, text, "")
-				return
-			end
-			_OperatorPlayerManagementUILogic:RequestList(text, "")
-			return
-		end
 		self.PendingCommand = self:BuildCommandDraft()
 		self.PendingFormAction = ""
 		self.PendingFormFields = {}
@@ -674,14 +537,11 @@ script OperationsAdminUILogic extends Logic
 		self.PendingPlayerCommit = false
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
-		self.AccountRequestId = ""
-		self.AccountProfileCode = ""
 		self.CanInspectAccount = false
 		self.PendingSupportProfile = ""
 		_OperatorWorkspaceUILogic:ResetSession()
 		_OperatorPlayerManagementUILogic:ResetSession()
 		self.GridRows = {}
-		self.AccountDetail.Text = ""
 		self.KeyInput.Text = ""
 	end
 
@@ -692,16 +552,6 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizationRetryCount = 0
 		-- Releases the operator shell close handler.
 		if self.CloseHandler ~= nil then self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.CloseHandler) end
-		self.EventTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.event)
-		self.MessageTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.message)
-		self.FlagTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.flag)
-		self.MailTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.mail)
-		self.AuditTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.audit)
-		self.AccountTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.account)
-		self.SupportInboxButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.supportInbox)
-		self:Control("AccountsButton"):DisconnectEvent(ButtonClickEvent, self.Handlers.accounts)
-		self:Control("ExportAllButton"):DisconnectEvent(ButtonClickEvent, self.Handlers.exportAll)
-		self.OpenCommandButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.command)
 		self.ApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.apply)
 		self.DeleteButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.delete)
 		self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirm)
@@ -780,12 +630,8 @@ script OperationsAdminUILogic extends Logic
 		self.AuthorizedCommandCandidates = payload.candidates or {}
 		local allowed = {}
 		for _, candidate in ipairs(self.AuthorizedCommandCandidates) do allowed[candidate.keyword] = true end
-		self:Control("Intro").Enable = false
-		self:Control("Tutorial").Enable = false
-		self:Control("Invasion").Enable = false
 		self.CanInspectAccount = allowed.accountinspect == true
 		if not self.CanInspectAccount then _OperatorWorkspaceUILogic:RevokeReadAccess() end
-		self.AccountTab.Entity.Enable = false
 		self.ScreenRoot.Enable = true
 		if self.SnapshotRefresh then
 			self.SnapshotRefresh = false
@@ -849,32 +695,6 @@ script OperationsAdminUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RequestAccount()
-		if not self.CanInspectAccount or self.AccountRequestId ~= "" then return end
-		local target = self.KeyInput.Text or ""
-		if #target == 0 or #target > 64 or string.match(target, "^[%w_%-]+$") == nil then
-			self.StatusText.Text = self:Copy("invalid_profile") return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = self:Copy("account_failed") return end
-		local purchaseId=self.ValueInput.Text or ""
-		if #purchaseId>120 or (purchaseId~="" and string.match(purchaseId,"^[%w_:%-%.]+$")==nil) then
-			self.StatusText.Text=self:Copy("invalid_purchase_id") return
-		end
-		self.AccountProfileCode = target
-		self.AccountRequestId = "account-read:" .. _UtilLogic:NewGuid()
-		self.AccountRequestStarted = _UtilLogic.ElapsedSeconds
-		self.GridRows = {}
-		self.SelectedIndex = 0
-		self.GridRecyclerEntity.RecycleScrollView:SetTotalCount(0, false)
-		self.AccountDetail.Text = ""
-		self.StatusText.Text = self:Copy("account_loading")
-		local command="accountinspect "..target
-		if purchaseId~="" then command=command.." "..purchaseId end
-		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorCommand(bridge,command,self.AccountRequestId)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Bound authorization reads so lost replies cannot leave a hidden or stale workspace pending forever.
 		if self.AuthorizationRetryDelay > 0 then
@@ -895,10 +715,6 @@ script OperationsAdminUILogic extends Logic
 				return
 			end
 		end
-		if self.AccountRequestId ~= "" and _UtilLogic.ElapsedSeconds - self.AccountRequestStarted > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
-			self.AccountRequestId = ""
-			self.StatusText.Text = self:Copy("account_timeout")
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -906,45 +722,10 @@ script OperationsAdminUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.ScreenRoot.Enable then return end
 		-- Preserve drafts, target identity and in-flight request correlation while updating controls.
-		self.AccountTab.Entity.TextGUIRendererComponent.Text = self:Copy("tab_ACCOUNT")
 		for i, label in ipairs(self.FieldLabels) do
 			self:Control("Content/Editor/Label" .. tostring(i - 1)).TextGUIRendererComponent.Text = self:Copy(label)
 		end
-		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy(self.CurrentTab == "ACCOUNT" and "lookup" or "review")
+		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self:SetToggle(self.ToggleValue)
-		if self.CurrentTab == "ACCOUNT" then
-			self.BodyText.Text = self:Copy("guide_ACCOUNT")
-			if #self.GridRows == 0 then self.AccountDetail.Text = self:Copy("account_note") end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnAccountResult(UIPresentationEvent event)
-		self:HandleAccountResult(event)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void HandleAccountResult(UIPresentationEvent event)
-		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ExecuteOperatorCommand"
-			or self.AccountRequestId == "" or self.CurrentTab ~= "ACCOUNT" or not self.ScreenRoot.Enable then return end
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or envelope.clientActionId ~= self.AccountRequestId then return end
-		self.AccountRequestId = ""
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		local account = payload ~= nil and payload.account or nil
-		if not envelope.ok or account == nil or account.profileCode ~= self.AccountProfileCode then
-			self.StatusText.Text = self:Copy("account_failed") .. " : " .. tostring(envelope.code)
-			return
-		end
-		self.GridRows = { { label = self:Copy("account_summary"), detail = self:Copy("account_note") .. "\nProfileCode=" .. account.profileCode
-			.. "\n" .. self:FormatDate(account.observedAtUtcMs) .. " KST | reportVersion=" .. tostring(account.reportVersion)
-			.. "\naudit=" .. tostring(payload.auditId) .. " [" .. tostring(payload.auditState) .. "]" } }
-		for _, row in ipairs(account.rows or {}) do table.insert(self.GridRows, row) end
-		self.KeyInput.Text = account.profileCode
-		self.StatusText.Text = self:Copy("account_stored") .. " : " .. tostring(envelope.code)
-		self.GridRecyclerEntity.RecycleScrollView:SetTotalCount(#self.GridRows, false)
-		self:SelectRow(1)
-		log("DE-OPS ACCOUNT_READ_READY rows=" .. tostring(#self.GridRows) .. " code=" .. tostring(envelope.code))
 	end
 end

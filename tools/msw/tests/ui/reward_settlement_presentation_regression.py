@@ -33,7 +33,8 @@ class RewardSettlementRegression(unittest.TestCase):
             function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             Vector3=setmetatable({one={x=1,y=1,z=1}},{__call=function(_,x,y,z) return {x=x,y=y,z=z} end})
             function entity()
-                local e={Enable=true,UITransformComponent={anchoredPosition=Vector2(0,0)},CanvasGroupComponent={},children={}}
+                local e={Enable=true,EnabledInHierarchy=true,UITransformComponent={anchoredPosition=Vector2(0,0)},CanvasGroupComponent={},children={},
+                    FontColor=Color(1,1,1,1),OutlineColor=Color(0,0,0,1),Children={ToTable=function() return {} end}}
                 e.Entity=e; e.TextGUIRendererComponent=e
                 function e:GetChildByName(name) self.children[name]=self.children[name] or entity();return self.children[name] end
                 return e
@@ -58,6 +59,8 @@ class RewardSettlementRegression(unittest.TestCase):
             _ResourceHudPresentationLogic={BuildText=function(_,v) return tostring(v) end,ApplyAnimatedGold=function(_,label,v) label.Text=tostring(v) end,
                 BuildGoldOnlyText=function(_,v)return tostring(v)end,ApplyGoldOnly=function(_,label,v)label.Text=tostring(v)end}
             _UIMotionOverlayPresenterLogic={PlayReward=function() rewardSounds=rewardSounds+1 end}
+            -- The sequence waits for the screen hand-over (2026-10-10); tests run with the transition already idle.
+            _UITransitionStatusLogic={IsIdle=function() return transitionBusy~=true end}
             _UIPresentationMotionLogic={Play=function() end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced==true end}
             _PresentationCopyCatalogLogic={Text=function(_,key) return localized[key] or key end}
@@ -113,29 +116,38 @@ class RewardSettlementRegression(unittest.TestCase):
             assert(#acquired==1 and acquired[1].source=='DUNGEON_SETTLEMENT' and #acquired[1].entries==2)
         ''')
 
-    def test_many_rows_finish_under_two_seconds(self):
+    def test_many_rows_finish_within_three_seconds(self):
+        # 0.45 s hand-over settle, then every stone fades at once: the length does not grow with the row count.
         self.h.lua.execute('''
-            v:OpenFinalSettlement(receipt(100,300));advance(1.9)
+            v:OpenFinalSettlement(receipt(100,300));advance(2.9)
             assert(not v.SettlementSequenceRunning and #v.CurrentSummary.rows==1)
             assert(v.SettlementMesoAmount.Text=='10500' and complete==0 and rewardSounds==1)
         ''')
 
     def test_late_callbacks_cannot_reopen_or_mutate_new_receipt(self):
         self.h.lua.execute('''
-            v:OpenFinalSettlement(receipt(0));advance(0.2)
+            v:OpenFinalSettlement(receipt(0));advance(0.6)
             local old=callbacks[1];assert(old)
             v:Confirm();v:OpenFinalSettlement(receipt(3,400));local generation=v.SettlementGeneration
             old();assert(v.SettlementGeneration==generation and v.AccumulatedConvertedMeso==0)
-            advance(2.1);assert(v.SettlementMesoAmount.Text=='900' and complete==0)
+            advance(2.6);assert(v.SettlementMesoAmount.Text=='900' and complete==0)
         ''')
 
     def test_missing_callback_and_screen_exit_release_work(self):
         self.h.lua.execute('''
             _UIFlyingProjectileEmitterLogic.Emit=function() end
-            v:OpenFinalSettlement(receipt(3));advance(2.05)
+            v:OpenFinalSettlement(receipt(3));advance(4.6)
             assert(not v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='500')
             v:OpenFinalSettlement(receipt(2));v.ScreenRoot.Enable=false;advance(0.1)
             assert(not v.SettlementSequenceRunning and v.CurrentSummary==nil and v.OnSettlementCompleted==nil)
+        ''')
+
+    def test_sequence_waits_for_the_screen_hand_over(self):
+        self.h.lua.execute('''
+            transitionBusy=true;v:OpenFinalSettlement(receipt(3));advance(1.5)
+            assert(v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='0' and #v.CurrentSummary.rows==4)
+            transitionBusy=false;advance(0.3);assert(v.SettlementMesoAmount.Text=='0')
+            advance(2.6);assert(not v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='500')
         ''')
 
     def test_zero_and_reduced_motion_receipts_keep_final_state(self):
@@ -150,7 +162,7 @@ class RewardSettlementRegression(unittest.TestCase):
             v:OpenFinalSettlement(receipt(3));local row=entity()
             row.UITransformComponent.anchoredPosition=Vector2(12,34)
             v.RowEntityByIndex[1]=row;v.SettlementRowOrigins[row]=Vector2(12,34)
-            advance(0.2);assert(row.UITransformComponent.anchoredPosition.x==700)
+            advance(0.8);assert(row.UITransformComponent.anchoredPosition.x==12 and row.UITransformComponent.anchoredPosition.y>34)
             v:ResetSession();assert(row.UITransformComponent.anchoredPosition.x==12)
             assert(row.UITransformComponent.anchoredPosition.y==34)
             v:OpenFinalSettlement(receipt(1));advance(2.1)

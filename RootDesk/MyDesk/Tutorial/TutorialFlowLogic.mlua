@@ -113,10 +113,12 @@ script TutorialFlowLogic extends Logic
 		if isvalid(staticTarget) then return staticTarget end
 		if targetKey == "HQ.SCOUT_BUTTON" then
 			return _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton")
-		elseif targetKey == "SCOUT.SLOT_1_ACTION" then
-			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/ActionButton")
-		elseif targetKey == "SCOUT.SLOT_1_INSTANT" then
-			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/InstantButton")
+		elseif targetKey == "SCOUT.SLOT_1_ACTION" or targetKey == "SCOUT.SLOT_1_INSTANT" then
+			-- Both scout buttons ask for a one-ticket confirmation first; while it is open the lesson points at its Yes.
+			local confirm = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/FacilityDialog/ScoutPanel/Confirm")
+			if isvalid(confirm) and confirm.EnabledInHierarchy and confirm.VisibleInHierarchy then return confirm end
+			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/"
+				.. (targetKey == "SCOUT.SLOT_1_ACTION" and "ActionButton" or "InstantButton"))
 		elseif targetKey == "SCOUT.REVEAL_DISMISS" then
 			return _EntityService:GetEntityByPath("/ui/RecruitRevealUI/ScreenRoot/Reveal/Confirm")
 		elseif targetKey == "DISPATCH.DUNGEON_1" then
@@ -142,6 +144,9 @@ script TutorialFlowLogic extends Logic
 			return _SkillLoadoutUILogic:FindTutorialTarget("Apply")
 		elseif targetKey == "MANUAL.JOURNAL" then
 			return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/Journal")
+		elseif targetKey == "MANUAL.NODE_ACTIONS" then
+			-- The node action row: 전술행동 is always shown; MeasureTarget spans the node-function button beside it too.
+			return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/Action2Button")
 		end
 		local parameter = self:TargetParameter(targetKey, "OBJECTIVES.CLAIM:")
 		if parameter ~= "" then return _QuestAchievementUILogic:FindClaimButton(parameter) end
@@ -176,20 +181,70 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table MeasureTarget(string targetKey, Entity target)
+		-- The highlighted rect of a semantic target in the overlay's space. Most targets are one entity; the
+		-- dispatch roster frames only its visible member cards (its viewport is stretched to the screen width
+		-- while the cards stay centered, so the frame ran from the screen edge into the analysis panel,
+		-- 2026-10-10), and the node action row spans both of its buttons.
+		local root = self.OverlayCoordinateRoot
+		local key = self:IsMessageTarget(targetKey) and string.sub(targetKey, 9) or targetKey
+		local rect = _HelpOverlayLogic:LocalRect(target, root)
+		if rect == nil then return nil end
+		local parts = {}
+		if key == "DISPATCH.MEMBER_LIST" then
+			---@type RecycleScrollView
+			local scroll = target:GetComponent("script.RecycleScrollView")
+			local viewport = scroll ~= nil and isvalid(scroll.ViewPort) and scroll.ViewPort or target
+			for _, child in ipairs(viewport.Children:ToTable()) do
+				if string.sub(child.Name, 1, 4) == "Item" and child.EnabledInHierarchy and child.VisibleInHierarchy then
+					table.insert(parts, child)
+				end
+			end
+		elseif key == "MANUAL.NODE_ACTIONS" then
+			local first = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/Action1Button")
+			if isvalid(first) and first.EnabledInHierarchy and first.VisibleInHierarchy then table.insert(parts, first) end
+		end
+		if #parts == 0 then return rect end
+		local union = key == "MANUAL.NODE_ACTIONS" and rect or nil
+		for _, part in ipairs(parts) do
+			local partRect = _HelpOverlayLogic:LocalRect(part, root)
+			if partRect ~= nil then
+				if key == "DISPATCH.MEMBER_LIST" then
+					-- Cards scrolled past the viewport edge count only where they show.
+					partRect.minX, partRect.maxX = math.max(partRect.minX, rect.minX), math.min(partRect.maxX, rect.maxX)
+					partRect.minY, partRect.maxY = math.max(partRect.minY, rect.minY), math.min(partRect.maxY, rect.maxY)
+				end
+				if partRect.maxX > partRect.minX and partRect.maxY > partRect.minY then
+					if union == nil then union = partRect
+					else
+						union.minX, union.maxX = math.min(union.minX, partRect.minX), math.max(union.maxX, partRect.maxX)
+						union.minY, union.maxY = math.min(union.minY, partRect.minY), math.max(union.maxY, partRect.maxY)
+					end
+				end
+			end
+		end
+		return union or rect
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean PlaceGuidance(table step, Entity target)
-		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits on top of
-		-- its anchor (a panel the player does not need right now), so nothing interactive is covered.
-		if not self:IsMessageTarget(step.targetKey) then return self:PositionMask(target) end
+		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits just above
+		-- its anchor (2026-10-10: the first move's message sits over the node action row, not over the journal),
+		-- or on top of it when there is no room above.
+		if not self:IsMessageTarget(step.targetKey) then return self:PositionMask(step, target) end
 		self:SetMaskElementsEnabled(false)
 		if not isvalid(target) or not isvalid(self.OverlayCoordinateRoot) then return false end
 		self:CoverOverlay()
-		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		local rect = self:MeasureTarget(step.targetKey, target)
 		if rect == nil then return false end
 		local safe = self:SafeRect()
 		local half = self.MessagePanel.UITransformComponent.RectSize / 2
+		local gap = 16
+		local y = rect.maxY + gap + half.y
+		if y + half.y > safe.maxY then y = (rect.minY + rect.maxY) / 2 end
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(
 			math.max(safe.minX + half.x, math.min(safe.maxX - half.x, (rect.minX + rect.maxX) / 2)),
-			math.max(safe.minY + half.y, math.min(safe.maxY - half.y, (rect.minY + rect.maxY) / 2)))
+			math.max(safe.minY + half.y, math.min(safe.maxY - half.y, y)))
 		return true
 	end
 
@@ -288,6 +343,22 @@ script TutorialFlowLogic extends Logic
 			self:Advance(false)
 			return
 		end
+		if self:IsScoutLessonDone(step.targetKey) then
+			-- A slot already scouting skips the start lesson; no ticket left for the step means nothing to teach.
+			log("DE-TUTORIAL SCOUT_LESSON_SKIPPED step=" .. tostring(step.stepId))
+			self:Advance(false)
+			return
+		end
+		if self:IsStoneLessonMissing(step.targetKey) then
+			-- A tutorial-only operator reset keeps the earlier equip, so no stone is left: skip the select and apply lessons.
+			log("DE-TUTORIAL STONE_LESSON_SKIPPED step=" .. tostring(step.stepId))
+			local steps = self.StepsByFlow[self.ActiveFlowId]
+			local index = self.StepIndexById[self.ActiveFlowId .. ":" .. step.stepId]
+			local following = steps ~= nil and index ~= nil and steps[index + 1] or nil
+			if following ~= nil and following.targetKey == "LOADOUT.APPLY" then self.ActiveStepId = following.stepId end
+			self:Advance(false)
+			return
+		end
 		local target = self:ResolveTarget(step.targetKey)
 		if not isvalid(target) or not target.EnabledInHierarchy or not target.VisibleInHierarchy then
 			if self.UnavailableStepId ~= step.stepId then
@@ -319,6 +390,40 @@ script TutorialFlowLogic extends Logic
 		if not wasVisible then _UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN") end
 		log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId
 			.. " target=" .. step.targetKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScoutLessonDone(string targetKey)
+		-- The closing scout lessons (2026-10-10) teach sending a scout and finishing it with a time accelerator.
+		-- Decided only from the rendered slot once the screen is settled and no confirmation is open.
+		if targetKey ~= "SCOUT.SLOT_1_ACTION" and targetKey ~= "SCOUT.SLOT_1_INSTANT" then return false end
+		if _FacilityManagementUILogic.Snapshot == nil or not _UITransitionStatusLogic:IsIdle() then return false end
+		local base = "/ui/FacilityManagementUI/ScreenRoot/Window/"
+		local confirm = _EntityService:GetEntityByPath(base .. "FacilityDialog/ScoutPanel/Confirm")
+		if isvalid(confirm) and confirm.EnabledInHierarchy then return false end
+		local action = _EntityService:GetEntityByPath(base .. "ScoutFocusPanel/Slot1/ActionButton")
+		local instant = _EntityService:GetEntityByPath(base .. "ScoutFocusPanel/Slot1/InstantButton")
+		if not isvalid(action) or not isvalid(instant) then return false end
+		local running = instant.EnabledInHierarchy
+		if targetKey == "SCOUT.SLOT_1_ACTION" then
+			-- Any job in the slot (running or awaiting its 수령 claim) means the slot button is not the send button.
+			local occupied = (_FacilityManagementUILogic.ScoutJobsBySlot or {})[1] ~= nil
+			return running or occupied or (action.EnabledInHierarchy and action.ButtonComponent ~= nil and not action.ButtonComponent.Enable)
+		end
+		return not running or (instant.ButtonComponent ~= nil and not instant.ButtonComponent.Enable)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsStoneLessonMissing(string targetKey)
+		-- True only once the loadout has listed a selected slot's stones and none teaches the step's skill.
+		local skillId = self:TargetParameter(targetKey, "LOADOUT.STONE:")
+		if skillId == "" then return false end
+		local loadout = _SkillLoadoutUILogic
+		if not loadout.IsOpen or loadout.PendingId ~= "" or loadout.Character == nil or loadout.SelectedSlot == 6 then return false end
+		for _, candidate in ipairs(loadout.Candidates or {}) do
+			if candidate.isOwnedUnique ~= true and candidate.rule.skillId == skillId then return false end
+		end
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -461,7 +566,7 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean PositionMask(Entity target)
+	method boolean PositionMask(table step, Entity target)
 		-- Every failure leaves the mask hidden; a success keeps the elements enabled across layout passes.
 		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(self.OverlayCoordinateRoot)
 			or self.OverlayCoordinateRoot.UITransformComponent == nil then
@@ -472,7 +577,7 @@ script TutorialFlowLogic extends Logic
 		self:CoverOverlay()
 		-- Measured through the authored transform chain like the help film: engine corners keep a pre-move rect
 		-- for chrome that a screen re-anchors on its first visit.
-		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		local rect = self:MeasureTarget(step.targetKey, target)
 		if rect == nil then self:SetMaskElementsEnabled(false) return false end
 		local minimumX, maximumX, minimumY, maximumY = rect.minX, rect.maxX, rect.minY, rect.maxY
 		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
@@ -518,9 +623,24 @@ script TutorialFlowLogic extends Logic
 		local panelSize = self.MessagePanel.UITransformComponent.RectSize
 		local halfWidth, halfHeight = panelSize.x / 2, panelSize.y / 2
 		local gap = 20
-		local messageX, messageY = (safe.minX + safe.maxX) / 2, minimumY - halfHeight - gap
+		local avoidMinY, avoidMaxY = minimumY, maximumY
+		local claimRow = self:TargetParameter(step.targetKey, "OBJECTIVES.CLAIM:") ~= "" and target.Parent or nil
+		if isvalid(claimRow) then
+			-- A claim button is only the right end of its achievement row: the panel keeps clear of the whole row
+			-- and sits above it, so the achievement's name stays readable (2026-10-10).
+			local rowRect = _HelpOverlayLogic:LocalRect(claimRow, self.OverlayCoordinateRoot)
+			if rowRect ~= nil then
+				avoidMinY, avoidMaxY = math.min(avoidMinY, rowRect.minY), math.max(avoidMaxY, rowRect.maxY)
+				local aboveY = avoidMaxY + halfHeight + gap
+				if aboveY + halfHeight <= safe.maxY - gap then
+					self.MessagePanel.UITransformComponent.anchoredPosition = Vector2((safe.minX + safe.maxX) / 2, aboveY)
+					return true
+				end
+			end
+		end
+		local messageX, messageY = (safe.minX + safe.maxX) / 2, avoidMinY - halfHeight - gap
 		if messageY - halfHeight < safe.minY + gap then
-			messageY = maximumY + halfHeight + gap
+			messageY = avoidMaxY + halfHeight + gap
 			if messageY + halfHeight > safe.maxY - gap then
 				messageY = (minimumY + maximumY) / 2
 				messageX = maximumX + halfWidth + gap
@@ -703,30 +823,6 @@ script TutorialFlowLogic extends Logic
 		self.LatestGrantRecoveryRequestId = requestId
 		log_warning("DE-TUTORIAL GRANT_RECONCILE generation=" .. tostring(self.GrantGeneration))
 		bridge:RequestLoadCached(requestId, true)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ReceiveResetResult(table tutorialState)
-		-- Returns the tester to the product home and starts the freshly reset tutorial cycle.
-		self:ClearAdvance()
-		self:ClearTargetRetry()
-		self.GrantRequestInFlight = false
-		self.LatestGrantRequestId = ""
-		self.LatestGrantRecoveryRequestId = ""
-		self.GrantRequestElapsed = 0
-		self.CompletionNoticePending = false
-		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
-		self:ApplySnapshot(tutorialState)
-		log("DE-TUTORIAL RESET_APPLIED generation=" .. tostring(self.GrantGeneration))
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnResetPresentation(UIPresentationEvent event)
-		if event.Topic ~= "TUTORIAL" or event.Action ~= "RESET_APPLY" then return end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
-		if payload == nil or type(payload.tutorialState) ~= "table" then return end
-		self:ReceiveResetResult(payload.tutorialState)
 	end
 
 	@ExecSpace("ClientOnly")

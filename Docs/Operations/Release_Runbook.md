@@ -119,7 +119,7 @@
 
 진단이 필요하면 해당 실행 공간에서 `DiagnosticLogLogic.ConfigureServer/ConfigureClient`로 대상 채널만 켜고, 검증 뒤 기본 설정으로 복구한다. 화면 소유권 실패·저장 실패를 상세 채널에 숨기지 않는다.
 
-Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시설 영역 아래의 `운영` 버튼에서 `운영 관리 → 운영자 콘솔`로 들어가 입력칸에 `tutorialreset`을 쓰고 Enter 또는 `실행` 버튼을 누른다. 이 명령은 출시 환경에서 차단되며, 현재 플레이어의 다른 저장 도메인은 보존한 채 `Resources.tutorialState`의 진행·지급 세대만 초기화한다. 새 세대에는 스카우트권 1장과 즉시완료권 1장을 다시 지급한다. 성공 증거는 `DE-TUTORIAL RESET_OK`, `RESET_AUDIT_BYPASS`, `RESET_APPLIED`, `GRANT_OK`, `STEP ... step=OPEN_SCOUT` 순서다.
+온보딩을 처음부터 재검증할 때는 Maker·라이브 모두 운영자 메뉴의 계정 초기화에서 자기 계정에 TUTORIAL 범위를 적용한 뒤 재접속한다. 캐릭터와 다른 진행은 보존한 채 `Resources.tutorialState`(진행·지급 세대·확인한 첫 진입 카드)를 초기화한다. 첫 탐험 업적 보상까지 다시 받으려면 PROGRESS·CURRENCY·INVENTORY·ROSTER 범위를 함께 초기화해야 하며, 그때만 수령 기록·자격이 다시 열린다. 성공 증거는 재접속 뒤 `GRANT_OK`(아이템 없는 시작 확인), `STEP ... step=ENTER_EXPEDITION` 순서다. Maker 전용 `tutorialreset` 명령은 2026-10-10에 폐기되어 이제 `COMMAND_NOT_ALLOWED`로 거부된다. TUTORIAL만 초기화해 보유 스킬석이 없으면(이전에 장착해 대원 스킬이 됨) 스킬석 선택·장착 단계는 `STONE_LESSON_SKIPPED`로 건너뛰고, 1번 스카우트 슬롯에 진행 중이거나 수령 대기 중인 작업이 있으면 스카우트 보내기 단계도 건너뛴다. 롤백 주의: 2026-10-10 이전 빌드로 되돌리면 `SEND_FIRST_SCOUT`·`FINISH_FIRST_SCOUT` 단계에 저장된 유저는 구 카탈로그에 그 단계가 없어 온보딩이 표시되지 않은 채 멈춘다. 저장 데이터는 보존되며 신버전 재배포 시 그 단계부터 이어진다.
 
 리그 진행권을 즉시 충전하여 원정대 리그 루프를 반복 검증할 때는 운영자 콘솔에서 `leagueticket` (또는 수량을 지정하여 `leagueticket 10`)을 입력하고 실행한다. 이 명령은 출시 환경에서 차단되며, 차원 결정 소모 없이 지정한 수량(기본 10장)만큼 진행권을 원자적으로 충전하고 당일 충전 횟수를 0으로 리셋하여 즉시 새 경기를 진행할 수 있게 한다. 성공 증거는 `DE-LEAGUE TICKET_RECHARGE_COMMAND before=... after=...` 로그다.
 
@@ -245,7 +245,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 
 PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간 Private Release soak를 출시 전 확인한다.
 
-인트로만 다시 확인하려면 같은 콘솔에서 `intro`(별칭 `intro.play`, `introreset`)를 실행한다. 메인 안내 버튼은 제거되었다. 이 명령은 `tutorialreset`과 달리 튜토리얼 단계나 지급 세대를 바꾸지 않는다. 성공 로그는 `DE-INTRO REPLAY_COMMAND → QUEUED source=COMMAND → START → NODE script=INTRO_1`과 `TRANSITION_DONE action=OPEN_DIALOG ... screen=DIALOG`다. 신규 계정 자동 재생은 `QUEUED source=FIRST_LOGIN`, `PRESENTED_SAVED`로 구별한다.
+인트로만 다시 확인하려면 같은 콘솔에서 `intro`(별칭 `intro.play`, `introreset`)를 실행한다. 메인 안내 버튼은 제거되었다. 이 명령은 튜토리얼 단계나 지급 세대를 바꾸지 않는다. 성공 로그는 `DE-INTRO REPLAY_COMMAND → QUEUED source=COMMAND → START → NODE script=INTRO_1`과 `TRANSITION_DONE action=OPEN_DIALOG ... screen=DIALOG`다. 신규 계정 자동 재생은 `QUEUED source=FIRST_LOGIN`, `PRESENTED_SAVED`로 구별한다.
 
 ### 세션 기능 검증 — 화면 종료·치료소·테스트 도구 (2026-09-14)
 
@@ -263,7 +263,7 @@ PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간
 
 Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·등급·테마 설정→설정 적용→테스트 시작 순서다. 채광은 힘·감각, 자물쇠는 감각, 쇠창살 경로·화살 회피는 민첩·감각을 설정한다. `DE-MINIGAME_TEST CALCULATED/PREVIEW/START/COMPLETE`로 요청·실행을 구분한다. 설정 변경 시 이전 미리보기를 무효화하며, 실행 중 ESC는 테스트 타이머 정리 후 선택창으로 돌아간다. 실제 대원·보상·탐험은 변경하지 않는다.
 
-운영자 콘솔에서 `invasion`(별칭 `invasionnext`, `invasion.next`)을 입력하면 `DE-INVASION TEST_ARMED remaining=1`이 남는다. 이후 정상 출발한 수동 또는 자동 탐험 한 번에 `TEST_ATTACHED firstTick=1`과 `DE-INVASION START ... tick=1 forced=true`를 확인한다. 신규 자동 탐험은 `RUNNING` 진입 후 정상 `AUTO_STEP`으로 첫 진행 틱까지 진행한다. 출발 응답만으로 침략 시작을 확인했다고 하지 않는다. 반복 명령은 예약을 누적하지 않고 출발 실패·중복 요청은 예약을 추가 소비하지 않는다. 다음 탐험부터 기본 확률로 돌아간다. `intro`·`tutorialreset`·`invasion`은 FEATURE_ADMIN 권한과 Maker 전용 제한을 사용한다.
+운영자 콘솔에서 `invasion`(별칭 `invasionnext`, `invasion.next`)을 입력하면 `DE-INVASION TEST_ARMED remaining=1`이 남는다. 이후 정상 출발한 수동 또는 자동 탐험 한 번에 `TEST_ATTACHED firstTick=1`과 `DE-INVASION START ... tick=1 forced=true`를 확인한다. 신규 자동 탐험은 `RUNNING` 진입 후 정상 `AUTO_STEP`으로 첫 진행 틱까지 진행한다. 출발 응답만으로 침략 시작을 확인했다고 하지 않는다. 반복 명령은 예약을 누적하지 않고 출발 실패·중복 요청은 예약을 추가 소비하지 않는다. 다음 탐험부터 기본 확률로 돌아간다. `intro`·`invasion`·`leagueticket`·`reloadcatalog`는 FEATURE_ADMIN 권한과 Maker 전용 제한을 사용한다.
 
 ## 라이브 운영 확장 도구 (2026-09-21)
 

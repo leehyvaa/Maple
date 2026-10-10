@@ -128,16 +128,6 @@ class OperatorPlayerManagementTests(unittest.TestCase):
             assert(plain.endedRunId == "" and plain.wouldUnequip == false)
         ''')
 
-    def test_personal_mail_command_does_not_use_the_live_template_path_when_disabled(self):
-        self.h.load_class('OperatorCompensationMailLogic')
-        self.h.lua.execute('''
-            queued = false
-            _PersonalMailDeliveryLogic = { Queue = function() queued = true return { ok = true, code = "OK" } end }
-            _OperatorAccountFieldCatalogLogic.FeatureOn = function(_, flag) return false end
-            local result = _OperatorCompensationMailLogic:QueueFromCommand("operator", { "mailuser", "user", "TEMPLATE", "delivery-id" })
-            assert(result.ok == false and result.code == "FEATURE_DISABLED" and queued == false)
-        ''')
-
 
 class OperatorAssetRestoreTests(unittest.TestCase):
     """Real restore/audit/receipt/UoW bodies; native IO and account scheduling are ports."""

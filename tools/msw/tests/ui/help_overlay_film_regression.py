@@ -84,7 +84,8 @@ class HelpOverlayFilm(unittest.TestCase):
                 MarkOpened=function(_,k) table.insert(opened,k) end,
                 FinishCard=function(_,k,read) table.insert(finished,k..':'..tostring(read)) end,
                 WithdrawCard=function(_,k) table.insert(withdrawn,k) return queued end,
-                SkipForSession=function(_,k) table.insert(skipped,k) end}
+                SkipForSession=function(_,k) table.insert(skipped,k) end,
+                DynamicTarget=function(_,path) return (dynamicTargets or {})[path] end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIViewportLayoutLogic={CoverScreen=function() end}
             _UIPresentationMotionLogic={Play=function() end,PreparePreset=function() end}

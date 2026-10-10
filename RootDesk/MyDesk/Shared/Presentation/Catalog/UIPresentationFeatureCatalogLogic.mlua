@@ -100,7 +100,8 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			["DISPATCH.MEMBER_LIST"] = true, ["HQ.OBJECTIVES_BUTTON"] = true,
 			["HQ.MANAGEMENT_BUTTON"] = true, ["OBJECTIVES.ACHIEVEMENT_TAB"] = true,
 			["OBJECTIVES.CLOSE"] = true, ["MEMBER.SKILL_LOADOUT"] = true,
-			["LOADOUT.SLOT_1"] = true, ["LOADOUT.APPLY"] = true, ["MANUAL.JOURNAL"] = true, NONE = true }
+			["LOADOUT.SLOT_1"] = true, ["LOADOUT.APPLY"] = true, ["MANUAL.JOURNAL"] = true,
+			["MANUAL.NODE_ACTIONS"] = true, NONE = true }
 		if fixedTargets[targetKey] == true then return true end
 		-- `MESSAGE:<target>` shows only the message beside that target: no dimmer, no forced click.
 		if string.sub(targetKey, 1, 8) == "MESSAGE:" then
@@ -202,6 +203,10 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		-- COVER rows name popups that hide the screen's features: while one is visible the film waits instead of
 		-- explaining the screen behind it (2026-10-09). An ACTION row is a callout whose feature stays pressable
 		-- through the film; pressing it closes the film. A screen has at most one ACTION row.
+		-- 2026-10-10 film parts: LIGHT keeps an area unshaded with no frame or copy (a popup read around its
+		-- pressable button), FRAME draws one frame with no copy, NOTE writes copy with an arrow to its target
+		-- inside another hole (several features under one frame), TAG writes a one-line name right under its
+		-- target (no arrow, no frame).
 		local dataSet = _DataService:GetTable("HelpOverlayData")
 		if dataSet == nil then return nil end
 		local screens = {}
@@ -212,10 +217,13 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			local targetPath = dataSet:GetCell(row, "targetPath") or ""
 			local titleKey = dataSet:GetCell(row, "titleKey") or ""
 			local bodyKey = dataSet:GetCell(row, "bodyKey") or ""
-			local explains = rowKind == "CALLOUT" or rowKind == "ACTION"
+			local explains = rowKind == "CALLOUT" or rowKind == "ACTION" or rowKind == "NOTE"
+			local filmPart = explains or rowKind == "LIGHT" or rowKind == "FRAME" or rowKind == "TAG"
 			if screenKey == "" or order < 1 or string.sub(targetPath, 1, 4) ~= "/ui/" then return nil end
 			if explains and (titleKey == "" or bodyKey == "") then return nil end
-			if not explains and rowKind ~= "ANCHOR" and rowKind ~= "NATIVE_BUTTON" and rowKind ~= "COVER" then return nil end
+			if rowKind == "TAG" and (titleKey == "" or bodyKey ~= "") then return nil end
+			if (rowKind == "LIGHT" or rowKind == "FRAME") and (titleKey ~= "" or bodyKey ~= "") then return nil end
+			if not filmPart and rowKind ~= "ANCHOR" and rowKind ~= "NATIVE_BUTTON" and rowKind ~= "COVER" then return nil end
 			-- A pressable feature is one entity, so the click-through hole and its press hook match exactly.
 			if rowKind == "ACTION" and string.find(targetPath, "|", 1, true) ~= nil then return nil end
 			local screen = screens[screenKey]
@@ -230,9 +238,9 @@ script UIPresentationFeatureCatalogLogic extends Logic
 				screen.hasAction = true
 			end
 			if dataSet:GetCell(row, "enabled") == "true" then
-				if explains then
+				if filmPart then
 					table.insert(screen.callouts, { targetPath = targetPath, titleKey = titleKey, bodyKey = bodyKey,
-						action = rowKind == "ACTION" })
+						action = rowKind == "ACTION", kind = rowKind })
 				elseif rowKind == "ANCHOR" then
 					table.insert(screen.anchors, targetPath)
 				elseif rowKind == "COVER" then

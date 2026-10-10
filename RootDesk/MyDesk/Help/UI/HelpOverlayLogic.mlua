@@ -100,9 +100,13 @@ script HelpOverlayLogic extends Logic
 		if self:FilmState(helpKey) == "COVERED" then return false end
 		local shown = {}
 		local action = nil
+		local slots = 0
 		for _, callout in ipairs(screen.callouts) do
-			if #shown < self.MaxCallouts and self:TargetRect(callout.targetPath) ~= nil then
+			-- A LIGHT part is only a cut-out: it takes no frame/label slot.
+			local usesSlot = callout.kind ~= "LIGHT"
+			if (not usesSlot or slots < self.MaxCallouts) and self:TargetRect(callout.targetPath) ~= nil then
 				table.insert(shown, callout)
+				if usesSlot then slots += 1 end
 				if callout.action == true then action = callout end
 			end
 		end
@@ -173,7 +177,7 @@ script HelpOverlayLogic extends Logic
 		-- Pressing the highlighted feature closes its film as read; the press still reaches the feature itself.
 		-- Each pressable feature is hooked once and stays hooked; the hook acts only while its film is open.
 		if targetPath == "" or self.Handlers["action:" .. targetPath] ~= nil then return end
-		local entity = _EntityService:GetEntityByPath(targetPath)
+		local entity = self:ResolvePath(targetPath)
 		if not isvalid(entity) or entity.ButtonComponent == nil then return end
 		local connection = entity:ConnectEvent(ButtonClickEvent, function()
 			if self.OpenScreen ~= "" and self._T.actionPath == targetPath then self:Close("ACTION") end
@@ -199,10 +203,19 @@ script HelpOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity ResolvePath(string path)
+		-- A runtime feature registered for this path (FeatureIntroCardLogic.RaiseTriggerAt) first, otherwise the
+		-- authored entity. The authored entity of such a path is a hidden template, so the row is skipped then.
+		local dynamic = _FeatureIntroCardLogic:DynamicTarget(path)
+		if dynamic ~= nil then return dynamic end
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsPathVisible(string targetPath)
 		-- True when any entity named by a "/ui/a|/ui/b" path is shown.
 		for path in string.gmatch(targetPath or "", "[^|]+") do
-			local entity = _EntityService:GetEntityByPath(path)
+			local entity = self:ResolvePath(path)
 			if isvalid(entity) and entity.EnabledInHierarchy and entity.VisibleInHierarchy then return true end
 		end
 		return false
@@ -250,7 +263,7 @@ script HelpOverlayLogic extends Logic
 		-- One callout may frame several entities ("/ui/a|/ui/b"): the rect spans every visible one.
 		local union = nil
 		for path in string.gmatch(targetPath or "", "[^|]+") do
-			local entity = _EntityService:GetEntityByPath(path)
+			local entity = self:ResolvePath(path)
 			if isvalid(entity) and entity.EnabledInHierarchy and entity.VisibleInHierarchy then
 				local rect = self:LocalRect(entity, self.OverlayRoot)
 				if rect ~= nil then
@@ -291,8 +304,16 @@ script HelpOverlayLogic extends Logic
 			local ax = ct.AnchorsMin.x + (ct.AnchorsMax.x - ct.AnchorsMin.x) * ct.Pivot.x - pt.Pivot.x
 			local ay = ct.AnchorsMin.y + (ct.AnchorsMax.y - ct.AnchorsMin.y) * ct.Pivot.y - pt.Pivot.y
 			local stretchParent = pt.AnchorsMin.x ~= pt.AnchorsMax.x or pt.AnchorsMin.y ~= pt.AnchorsMax.y
-			if stretchParent and (math.abs(ax) > 0.0001 or math.abs(ay) > 0.0001) then return nil end
-			local refX, refY = ax * pt.RectSize.x + ct.anchoredPosition.x, ay * pt.RectSize.y + ct.anchoredPosition.y
+			local parentW, parentH = pt.RectSize.x, pt.RectSize.y
+			if stretchParent and (math.abs(ax) > 0.0001 or math.abs(ay) > 0.0001) then
+				-- A corner-anchored child of a stretch container (the exploration party HUD's mobility chip) used to
+				-- fall back to the child's engine corners, which still held its pre-reparent rect: "기동력과 행동"
+				-- framed 탐험 포기 (2026-10-10). The static container's own rendered extent replaces its RectSize.
+				local measured = self:RenderedSize(parent)
+				if measured == nil then return nil end
+				parentW, parentH = measured.x, measured.y
+			end
+			local refX, refY = ax * parentW + ct.anchoredPosition.x, ay * parentH + ct.anchoredPosition.y
 			for index, point in ipairs(points) do
 				points[index] = Vector2(refX + point.x * ct.UIScale.x, refY + point.y * ct.UIScale.y)
 			end
@@ -305,6 +326,22 @@ script HelpOverlayLogic extends Logic
 			table.insert(corners, entity.UITransformComponent:ToWorldPoint(Vector3(point.x, point.y, 0)))
 		end
 		return corners
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 RenderedSize(Entity container)
+		-- Engine-measured size of a container in its own local units (nil when not measurable).
+		local transform = container.UITransformComponent
+		local corners = transform ~= nil and transform:GetWorldCorners() or nil
+		if corners == nil or #corners < 4 then return nil end
+		local minX, maxX, minY, maxY = 100000, -100000, 100000, -100000
+		for _, corner in ipairs(corners) do
+			local point = transform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+			minX, maxX = math.min(minX, point.x), math.max(maxX, point.x)
+			minY, maxY = math.min(minY, point.y), math.max(maxY, point.y)
+		end
+		if maxX - minX < 1 or maxY - minY < 1 then return nil end
+		return Vector2(maxX - minX, maxY - minY)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -350,19 +387,22 @@ script HelpOverlayLogic extends Logic
 		local size = self:SpaceSize(self.OverlayRoot)
 		local halfW, halfH = size.x / 2, size.y / 2
 		local padding, margin = 10, 16
+		local measured = {}
+		for _, callout in ipairs(callouts) do
+			local raw = self:TargetRect(callout.targetPath)
+			if raw ~= nil and halfW > 0 then table.insert(measured, { callout = callout, raw = raw, kind = callout.kind or "CALLOUT" }) end
+		end
+		local pads = self:HolePaddings(measured, padding)
 		local holes = {}
 		local actionHole = nil
-		for _, callout in ipairs(callouts) do
-			local rect = self:TargetRect(callout.targetPath)
-			if rect ~= nil and halfW > 0 then
-				rect.minX = math.max(-halfW + 4, rect.minX - padding)
-				rect.maxX = math.min(halfW - 4, rect.maxX + padding)
-				rect.minY = math.max(-halfH + 4, rect.minY - padding)
-				rect.maxY = math.min(halfH - 4, rect.maxY + padding)
-				if rect.maxX > rect.minX and rect.maxY > rect.minY then
-					table.insert(holes, { rect = rect, callout = callout })
-					if callout.action == true then actionHole = rect end
-				end
+		for index, entry in ipairs(measured) do
+			local pad = pads[index]
+			local raw = entry.raw
+			local rect = { minX = math.max(-halfW + 4, raw.minX - pad.l), maxX = math.min(halfW - 4, raw.maxX + pad.r),
+				minY = math.max(-halfH + 4, raw.minY - pad.b), maxY = math.min(halfH - 4, raw.maxY + pad.t) }
+			if rect.maxX > rect.minX and rect.maxY > rect.minY then
+				table.insert(holes, { rect = rect, raw = raw, callout = entry.callout, kind = entry.kind })
+				if entry.callout.action == true then actionHole = rect end
 			end
 		end
 		-- Reopening the same film over an unchanged screen reuses the last placement: labels, frames, catchers and
@@ -370,15 +410,18 @@ script HelpOverlayLogic extends Logic
 		local parts = { string.format("%.0f:%.0f:%s", halfW, halfH, self.CloseHint ~= nil and self.CloseHint.Text or "") }
 		for _, hole in ipairs(holes) do
 			local r = hole.rect
-			table.insert(parts, string.format("%s|%s|%s|%.0f:%.0f:%.0f:%.0f", tostring(hole.callout.titleKey),
+			table.insert(parts, string.format("%s|%s|%s|%s|%.0f:%.0f:%.0f:%.0f", hole.kind, tostring(hole.callout.titleKey),
 				tostring(hole.callout.bodyKey), tostring(hole.callout.action == true), r.minX, r.maxX, r.minY, r.maxY))
 		end
 		local signature = table.concat(parts, ";")
 		if signature == self._T.layoutSignature then return #holes end
 		self._T.layoutSignature = nil
 		self:PlaceCatchers(actionHole, halfW, halfH)
+		-- Only cut-out parts open the film; NOTE and TAG copy points at a feature inside another hole.
 		local rects = {}
-		for _, hole in ipairs(holes) do table.insert(rects, hole.rect) end
+		for _, hole in ipairs(holes) do
+			if hole.kind ~= "NOTE" and hole.kind ~= "TAG" then table.insert(rects, hole.rect) end
+		end
 		-- The film covers the whole screen, but copy and the close hint stay inside the device safe area so a
 		-- phone's notch or home bar never cuts them (2026-10-09).
 		local safe = self:SafeBounds(halfW, halfH)
@@ -395,21 +438,40 @@ script HelpOverlayLogic extends Logic
 		local placed = { { minX = hintX - hintHalf, maxX = hintX + hintHalf, minY = safe.minY + 14, maxY = safe.minY + 54, gap = 12 } }
 		-- Copy written inside its own (large) feature gets a strip of film behind it so it stays readable.
 		local bands = {}
+		-- Slot owners: tags first (they hug their feature, so the longer copy flows around them), then the rest.
+		local owners = {}
+		for _, hole in ipairs(holes) do if hole.kind == "TAG" then table.insert(owners, hole) end end
+		for _, hole in ipairs(holes) do
+			if hole.kind ~= "TAG" and hole.kind ~= "LIGHT" then table.insert(owners, hole) end
+		end
 		for index = 1, self.MaxCallouts do
 			local slot = self.OverlayRoot:GetChildByName("Callout" .. tostring(index))
-			local entry = holes[index]
+			local entry = owners[index]
 			if isvalid(slot) then slot.Enable = entry ~= nil end
 			if isvalid(slot) and entry ~= nil then
-				self:FrameHole(slot, entry.rect)
-				local box = self:PlaceLabel(slot, entry.callout, entry.rect, rects, placed, safe, margin)
-				table.insert(placed, box)
-				if box.inside == true then
-					local band = self:Inflate(box, 14)
-					band.minX, band.maxX = math.max(band.minX, entry.rect.minX), math.min(band.maxX, entry.rect.maxX)
-					band.minY, band.maxY = math.max(band.minY, entry.rect.minY), math.min(band.maxY, entry.rect.maxY)
-					table.insert(bands, band)
+				local framed = entry.kind ~= "NOTE" and entry.kind ~= "TAG"
+				self:SetFrameVisible(slot, framed)
+				if framed then self:FrameHole(slot, entry.rect) end
+				local label = slot:GetChildByName("Label")
+				local arrow = slot:GetChildByName("Arrow")
+				if entry.kind == "FRAME" then
+					if isvalid(label) then label.Enable = false end
+					if isvalid(arrow) then arrow.Enable = false end
+				elseif entry.kind == "TAG" then
+					if isvalid(arrow) then arrow.Enable = false end
+					table.insert(placed, self:PlaceTag(slot, entry.callout, entry.raw, safe, margin))
+				else
+					if isvalid(label) then label.Enable = true end
+					local box = self:PlaceLabel(slot, entry.callout, entry.rect, rects, placed, safe, margin)
+					table.insert(placed, box)
+					if box.inside == true then
+						local band = self:Inflate(box, 14)
+						band.minX, band.maxX = math.max(band.minX, entry.rect.minX), math.min(band.maxX, entry.rect.maxX)
+						band.minY, band.maxY = math.max(band.minY, entry.rect.minY), math.min(band.maxY, entry.rect.maxY)
+						table.insert(bands, band)
+					end
+					self:PlaceArrow(slot, box, entry.rect)
 				end
-				self:PlaceArrow(slot, box, entry.rect)
 			end
 		end
 		self:BuildShade(rects, bands, halfW, halfH)
@@ -540,11 +602,80 @@ script HelpOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table HolePaddings(table measured, number padding)
+		-- Per-side padding of every hole. Two framed features closer than both paddings (rest node's action button
+		-- over the supply bar, the scout ticket chips beside the facility points) used to draw overlapping frames
+		-- (2026-10-10); each facing side now takes half of the real gap, minus the frame edges.
+		local pads = {}
+		local framed = {}
+		for index, entry in ipairs(measured) do
+			pads[index] = { l = padding, r = padding, b = padding, t = padding }
+			framed[index] = entry.kind == "CALLOUT" or entry.kind == "ACTION" or entry.kind == "FRAME"
+		end
+		local edge = 4
+		local function share(gap) return math.max(-2, math.min(padding, (gap - edge * 2) / 2)) end
+		for i = 1, #measured do
+			for j = i + 1, #measured do
+				if framed[i] and framed[j] then
+					local a, b = measured[i].raw, measured[j].raw
+					local verticalTouch = a.minY - padding < b.maxY + padding and b.minY - padding < a.maxY + padding
+					local horizontalTouch = a.minX - padding < b.maxX + padding and b.minX - padding < a.maxX + padding
+					if verticalTouch and b.minX >= a.maxX and b.minX - a.maxX < padding * 2 + edge * 2 then
+						local s = share(b.minX - a.maxX)
+						pads[i].r, pads[j].l = math.min(pads[i].r, s), math.min(pads[j].l, s)
+					elseif verticalTouch and a.minX >= b.maxX and a.minX - b.maxX < padding * 2 + edge * 2 then
+						local s = share(a.minX - b.maxX)
+						pads[j].r, pads[i].l = math.min(pads[j].r, s), math.min(pads[i].l, s)
+					elseif horizontalTouch and b.minY >= a.maxY and b.minY - a.maxY < padding * 2 + edge * 2 then
+						local s = share(b.minY - a.maxY)
+						pads[i].t, pads[j].b = math.min(pads[i].t, s), math.min(pads[j].b, s)
+					elseif horizontalTouch and a.minY >= b.maxY and a.minY - b.maxY < padding * 2 + edge * 2 then
+						local s = share(a.minY - b.maxY)
+						pads[j].t, pads[i].b = math.min(pads[j].t, s), math.min(pads[i].b, s)
+					end
+				end
+			end
+		end
+		return pads
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetFrameVisible(Entity slot, boolean visible)
+		-- Copy-only parts (NOTE, TAG) reuse a callout slot without its gold frame.
+		for _, name in ipairs({ "Top", "Bottom", "Left", "Right", "GlowTop", "GlowBottom", "GlowLeft", "GlowRight" }) do
+			local bar = slot:GetChildByName(name)
+			if isvalid(bar) and bar.Enable ~= visible then bar.Enable = visible end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PlaceTag(Entity slot, table callout, table target, table bounds, number margin)
+		-- A one-line name centered right under its feature (the scout ticket chips), title style, no arrow.
+		local label = slot:GetChildByName("Label")
+		label.Enable = true
+		local title = label:GetChildByName("Title").TextGUIRendererComponent
+		local body = label:GetChildByName("Body")
+		title.Text = _PresentationCopyCatalogLogic:Text(callout.titleKey)
+		if isvalid(body) then body.Enable = false end
+		local width = math.max(80, title:GetPreferredWidth(title.Text) + 12)
+		local height = 38
+		label.UITransformComponent.RectSize = Vector2(width, height)
+		self:SetRect(title.Entity, 0, 0, width, height)
+		title.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+		local x = math.max(bounds.minX + margin + width / 2, math.min(bounds.maxX - margin - width / 2, (target.minX + target.maxX) / 2))
+		-- Clear of the feature's frame (10 padding + its edge) so the name reads on the film, not over the chip.
+		local y = math.max(bounds.minY + margin + height / 2, target.minY - 16 - height / 2)
+		label.UITransformComponent.anchoredPosition = Vector2(x, y)
+		return { minX = x - width / 2, maxX = x + width / 2, minY = y - height / 2, maxY = y + height / 2, gap = 12 }
+	end
+
+	@ExecSpace("ClientOnly")
 	method Entity FillLabel(Entity slot, table callout, number maxWidth)
 		-- Writes the copy and sizes the layout box to the text: up to maxWidth wide, body wrapped to its real height.
 		local label = slot:GetChildByName("Label")
 		local title = label:GetChildByName("Title").TextGUIRendererComponent
 		local body = label:GetChildByName("Body").TextGUIRendererComponent
+		if not body.Entity.Enable then body.Entity.Enable = true end
 		title.Text = _PresentationCopyCatalogLogic:Text(callout.titleKey)
 		body.Text = _PresentationCopyCatalogLogic:Text(callout.bodyKey)
 		local width = math.max(240, math.min(maxWidth, math.max(title:GetPreferredWidth(title.Text), body:GetPreferredWidth(body.Text)) + 12))

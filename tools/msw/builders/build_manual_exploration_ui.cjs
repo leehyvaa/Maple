@@ -154,7 +154,13 @@ text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중
 // does not survive a builder re-run - change the sizes here.
 button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{anchor:"bottom-center",pos:[0,290],rect_size:[386,92],image_ruid:R.ok,font_size:26,enable:false});
 button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{anchor:"bottom-center",pos:[-100,200],rect_size:[186,92],image_ruid:R.ok,font_size:26});
-text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{anchor:"bottom-center",pos:[-100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
+// "남은 시간" label: centered just above Action1Button (x=-386, top y=-110) and below the tactical row
+// (bottom y=-74) in the current full-screen CommandPanel space. A faint dark 9-slice chip (the HeaderStatus
+// chip skin) backs it; the chip is authored off and ManualExplorationMapPresenterLogic.ApplyContextActions
+// enables entity + chip only while the label has text.
+text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{anchor:"middle-center",pos:[-386,-92],rect_size:[190,30],size:19,bold:true,color:"#F6EED6",alignment:4,bestfit:true,min_font_size:14,max_size:20,overflow:1});
+b.patchComponent("ScreenRoot/Window/CommandPanel/Action1CooldownText","MOD.Core.TextGUIRendererComponent",{OutlineColor:{r:0.039215688,g:0.07058824,b:0.07450981,a:1},OutlineWidth:0.2,MaxSize:20,Padding:{left:10,right:10,top:0,bottom:0}});
+b.patchComponent("ScreenRoot/Window/CommandPanel/Action1CooldownText","MOD.Core.SpriteGUIRendererComponent",{ImageRUID:{DataId:"2860136c06ab075439721c027de365af"},Type:1,Color:{r:0.129411772,g:0.08627451,b:0.05882353,a:0.5},Enable:false});
 button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{anchor:"bottom-center",pos:[100,200],rect_size:[186,92],font_size:26});
 text("ScreenRoot/Window/CommandPanel/Action2CooldownText","",{anchor:"bottom-center",pos:[100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
 button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,92],font_size:26});

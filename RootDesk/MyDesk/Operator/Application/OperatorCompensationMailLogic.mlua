@@ -209,27 +209,26 @@ script OperatorCompensationMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table QueueFromCommand(string operatorUserId, table tokens)
-		-- Personal operator mail always uses the frozen payload. A disabled flag blocks the send.
-		local targetUserId = tokens[2] or ""
-		local templateId = tokens[3] or ""
-		local deliveryId = tokens[4] or ""
-		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
-			return { ok = false, code = "FEATURE_DISABLED" }
-		end
-		local snapshot = self:SnapshotTemplate(templateId)
-		if not snapshot.ok then return snapshot end
-		if not _OperatorAccountFieldCatalogLogic:IsOperationId(deliveryId) then return { ok = false, code = "ARGUMENT_INVALID" } end
-		return self:QueueFrozen(operatorUserId, targetUserId, "", snapshot.payload, deliveryId)
+	method table StageFrozen(Entity owner, table mailData, table delivery)
+		local loaded = self:LoadFrozenPayload(owner, delivery)
+		if not loaded.ok then return loaded end
+		return self:StageFrozenPayload(owner, mailData, delivery, loaded.payload)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StageFrozen(Entity owner, table mailData, table delivery)
+	method table LoadFrozenPayload(Entity owner, table delivery)
+		-- The only yielding step; callers take their mailbox working copy after it so a claim committed meanwhile is kept.
 		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:MailKey(delivery.operationId or ""))
 		if not loaded.ok or loaded.missing then return { ok = false, code = "MAIL_PAYLOAD_UNAVAILABLE" } end
 		local payload = loaded.data
 		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
 		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
+		return { ok = true, code = "OK", payload = payload }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StageFrozenPayload(Entity owner, table mailData, table delivery, table payload)
+		-- Synchronous: adds the frozen mail and its delivery receipt to the caller's working copy.
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		_GeneralMailLogic:CompactData(mailData, now)
 		-- An already committed delivery needs only its queue ACK, not another mailbox slot.

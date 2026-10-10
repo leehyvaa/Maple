@@ -215,8 +215,7 @@ script RewardSummaryUILogic extends Logic
 		icon.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
 		icon.Enable = true
 		_SkillStoneIconPresentationLogic:Apply(icon, data.templateId or "")
-		log("DE-REWARD ICON_BOUND kind=" .. tostring(data.kind) .. " id="
-			.. tostring(data.resourceId or data.templateId or "") .. " ruid=" .. ruid)
+		-- No per-cell log: a full grid bind logged dozens of lines in one frame during the settlement (2026-10-10).
 	end
 
 	property string PresentationMode = "IMMEDIATE_REWARD"
@@ -291,6 +290,9 @@ script RewardSummaryUILogic extends Logic
 	method void BindCellHover(Entity cell)
 		-- Once per recycled slot: the handlers read the slot's current row, so reuse never rebinds.
 		-- The slot is a Button (not a touch receiver), so the recycler keeps the drag; touch devices tap.
+		-- Every bind warms the equipment spec cache so the first hover usually already has its spec lines.
+		local bound = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {})[self.CellRowIndex[cell] or 0] or nil
+		if bound ~= nil and bound.kind == "EQUIPMENT" then _EquipmentSpecPresenterLogic:Prefetch(tostring(bound.templateId or "")) end
 		if self.CellHoverHandlers[cell] ~= nil then return end
 		local show = function() self:ShowCellTooltip(cell) end
 		local hide = function() self:ScheduleTooltipHide() end
@@ -307,20 +309,41 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowCellTooltip(Entity cell)
-		-- Name, grade, kind and description of the hovered slot in the shared item card.
+		-- Name, grade, kind and description of the hovered slot in the shared item card; equipment adds the
+		-- warehouse spec lines once the server catalog specs reach the session cache.
 		local index = self.CellRowIndex[cell] or 0
-		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
+		local summary = self.CurrentSummary
+		local rows = summary ~= nil and (summary.rows or {}) or {}
 		local data = rows[index]
 		local tooltip = self:ItemTooltip()
 		if data == nil or not isvalid(tooltip) or not cell.EnabledInHierarchy then return end
 		self.TooltipHideSerial += 1
 		if self.HoveredRowIndex == index and tooltip.Enable then return end
 		self.HoveredRowIndex = index
-		local card = _RewardRowPresenterLogic:DetailCard(data)
-		_MonsterInfoTooltipPresenterLogic:Apply(tooltip, card.iconRuid, card.title, card.grade, card.kind, card.body)
-		_SkillStoneIconPresentationLogic:Apply(tooltip:GetChildByName("Icon"), data.templateId or "")
-		_MonsterInfoTooltipPresenterLogic:Show(tooltip)
+		local paint = function()
+			local card = _RewardRowPresenterLogic:DetailCard(data)
+			_MonsterInfoTooltipPresenterLogic:Apply(tooltip, card.iconRuid, card.title, card.grade, card.kind, card.body)
+			_SkillStoneIconPresentationLogic:Apply(tooltip:GetChildByName("Icon"), data.templateId or "")
+			_MonsterInfoTooltipPresenterLogic:Show(tooltip)
+		end
+		paint()
 		log("DE-REWARD TOOLTIP_SHOW index=" .. tostring(index) .. " id=" .. tostring(data.resourceId or data.templateId or data.kind))
+		local templateId = tostring(data.templateId or "")
+		if data.kind ~= "EQUIPMENT" or _EquipmentSpecPresenterLogic:Get(templateId) ~= nil then return end
+		-- DetailCard queued the fetch. Re-check only the local cache (no request) and repaint while this exact
+		-- slot of this exact summary stays hovered; give up quietly after a few seconds.
+		local checks, recheck = 0, nil
+		recheck = function()
+			checks += 1
+			if self.CurrentSummary ~= summary or self.HoveredRowIndex ~= index or not isvalid(tooltip) or not tooltip.Enable then return end
+			if _EquipmentSpecPresenterLogic:Get(templateId) == nil then
+				if checks < 40 then _TimerService:SetTimerOnce(recheck, 0.2) end
+				return
+			end
+			paint()
+			log("DE-REWARD TOOLTIP_SPECS index=" .. tostring(index) .. " id=" .. templateId)
+		end
+		_TimerService:SetTimerOnce(recheck, 0.2)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -582,77 +605,167 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartManaSettlementSequence()
-		-- The first row explains conversion; remaining rows share one bounded batch.
+		-- Arms the sequence; OnUpdate starts it once the screen is really shown (TickSettlementWait).
+		-- 2026-10-10: it used to start on open, so the conversion had finished behind the screen transition.
 		self.SettlementGeneration += 1
 		local generation = self.SettlementGeneration
 		self.SettlementSequenceRunning = true
-		self.SettlementRemaining = 2
+		self.SettlementRemaining = 0
 		self.AccumulatedConvertedMeso = 0
+		self._T.settlementPhase = "WAIT"
+		self._T.settlementWaited = 0
+		self._T.settlementSettled = 0
+		self._T.manaFade = nil
+		self._T.manaRowsRemoved = false
 		self.ConfirmButton.Enable = true
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_skip")
 		log("DE-REWARD SETTLEMENT_BEGIN generation=" .. tostring(generation))
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:CompleteFinalSettlementPresentation() return end
-		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-			if self:IsCurrentSettlement(generation) then self:StepConsumeNextManaStone() end
-		end, 0.18)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickSettlementWait(number delta)
+		-- Holds the sequence until the transition hands the screen over and the window pop has settled,
+		-- bounded so a stuck transition still plays it.
+		self._T.settlementWaited = (self._T.settlementWaited or 0) + delta
+		local shown = _UITransitionStatusLogic:IsIdle() and self.ScreenRoot.EnabledInHierarchy
+		if shown then self._T.settlementSettled = (self._T.settlementSettled or 0) + delta end
+		if (shown and self._T.settlementSettled >= 0.45) or self._T.settlementWaited >= 4 then
+			self._T.settlementPhase = "MANA"
+			-- The safety deadline counts only the visible part of the sequence.
+			self.SettlementRemaining = 4
+			log("DE-REWARD SETTLEMENT_VISIBLE waited=" .. string.format("%.2f", self._T.settlementWaited))
+			self:StepConsumeNextManaStone()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StepConsumeNextManaStone()
-		-- Shows one row leaving, then folds all mana rows into the authoritative total together.
+		-- Every mana stone leaves at once: each slot fades while drifting up, and one meso coin rises from the
+		-- middle of them as the converted total counts up (2026-10-10).
 		local generation = self.SettlementGeneration
 		if not self:IsCurrentSettlement(generation) then return end
 		local rows = self.CurrentSummary.rows or {}
-		local firstIndex = 0
+		local fading = {}
+		local converted = 0
+		local hasMana = false
 		for index, row in ipairs(rows) do
-			if row.isManaStone == true then firstIndex = index break end
-		end
-		if firstIndex == 0 then self:StartMonthlyMesoBonus() return end
-		local first = rows[firstIndex]
-		self.AccumulatedConvertedMeso = first.mesoAmount or 0
-		local entity = (self.RowEntityByIndex or {})[firstIndex]
-		if isvalid(entity) then
-			_UISequentialItemConsumerLogic:SlideOut(entity, 750, 0.28, nil)
-				_UIFloatingIconFxLogic:Play(self.ScreenRoot, entity, self.SettlementFxRoot,
-					self.FloatingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"),
-				{ risePixels = 90, durationSeconds = 0.35 }, nil)
-		end
-		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
-			self.AccumulatedConvertedMeso, 0.24, { groupDigits = true })
-		-- Grid slots have no row below to lift; the other mana slots leave with the first, then the grid rebuilds.
-		for index = firstIndex + 1, #rows do
-			local other = (self.RowEntityByIndex or {})[index]
-			if rows[index].isManaStone == true and isvalid(other) then
-				_UISequentialItemConsumerLogic:SlideOut(other, 750, 0.28, nil)
+			if row.isManaStone == true then
+				hasMana = true
+				converted += row.mesoAmount or 0
+				local entity = (self.RowEntityByIndex or {})[index]
+				if isvalid(entity) and entity.Enable then
+					table.insert(fading, { entity = entity, start = entity.UITransformComponent.anchoredPosition,
+						colors = self:CaptureCellColors(entity) })
+				end
 			end
 		end
-		if not self:IsCurrentSettlement(generation) then return end
-		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-			if not self:IsCurrentSettlement(generation) then return end
-			self:RemoveConvertedRows()
-			self:StartMonthlyMesoBonus()
-		end, 0.3)
+		if not hasMana then self:StartMonthlyMesoBonus() return end
+		local committed = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso
+		self.AccumulatedConvertedMeso = committed or converted
+		local source = fading[math.max(1, math.ceil(#fading / 2))]
+		if source ~= nil then
+			_UIFloatingIconFxLogic:Play(self.ScreenRoot, source.entity, self.SettlementFxRoot,
+				self.FloatingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"),
+				{ risePixels = 120, durationSeconds = 0.7 }, nil)
+		end
+		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
+			self.AccumulatedConvertedMeso, 0.5, { groupDigits = true })
+		self._T.manaFade = { items = fading, elapsed = 0, duration = 0.5, generation = generation }
+		self._T.settlementPhase = "MANA_FADE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickManaFade(number delta)
+		-- Frame-time driven, so a slow frame shortens the motion instead of stretching it.
+		local fade = self._T.manaFade
+		if fade == nil or fade.generation ~= self.SettlementGeneration then return end
+		fade.elapsed += delta
+		local t = math.min(1, fade.elapsed / fade.duration)
+		local ease = t * (2 - t)
+		for _, item in ipairs(fade.items) do
+			if isvalid(item.entity) then
+				item.entity.UITransformComponent.anchoredPosition = Vector2(item.start.x, item.start.y + 54 * ease)
+				self:ApplyCellAlpha(item.colors, 1 - t)
+			end
+		end
+		if t < 1 then return end
+		self._T.settlementPhase = "MESO"
+		self:RemoveConvertedRows()
+		self:StartMonthlyMesoBonus()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CaptureCellColors(Entity cell)
+		-- Every sprite and text tint under one slot, so a fade can scale and later restore their alpha.
+		local colors = {}
+		local function visit(entity)
+			if entity.SpriteGUIRendererComponent ~= nil then
+				table.insert(colors, { sprite = entity.SpriteGUIRendererComponent, color = entity.SpriteGUIRendererComponent.Color })
+			end
+			if entity.TextGUIRendererComponent ~= nil then
+				local text = entity.TextGUIRendererComponent
+				table.insert(colors, { text = text, color = text.FontColor, outline = text.OutlineColor })
+			end
+			for _, child in ipairs(entity.Children:ToTable()) do visit(child) end
+		end
+		visit(cell)
+		return colors
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCellAlpha(table colors, number alpha)
+		-- Scales captured tints; alpha 1 restores them exactly.
+		for _, entry in ipairs(colors or {}) do
+			local c = entry.color
+			if entry.sprite ~= nil then
+				entry.sprite.Color = Color(c.r, c.g, c.b, c.a * alpha)
+			elseif entry.text ~= nil then
+				entry.text.FontColor = Color(c.r, c.g, c.b, c.a * alpha)
+				local o = entry.outline
+				entry.text.OutlineColor = Color(o.r, o.g, o.b, o.a * alpha)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreFadedCells()
+		-- Recycled slots get their authored tint and place back before the grid reuses them.
+		local fade = self._T.manaFade
+		self._T.manaFade = nil
+		for _, item in ipairs(fade ~= nil and fade.items or {}) do
+			if isvalid(item.entity) then
+				item.entity.UITransformComponent.anchoredPosition = item.start
+				self:ApplyCellAlpha(item.colors, 1)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RemoveConvertedRows()
-		-- Restores recycled transforms before rebuilding the retained non-mana item list.
+		-- Restores recycled transforms before rebuilding the retained non-mana item list; rebuilds only once.
 		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
+		self:RestoreFadedCells()
 		for entity, position in pairs(self.SettlementRowOrigins or {}) do
 			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
 		end
 		self.SettlementRowOrigins = {}
+		if self._T.manaRowsRemoved == true then return end
+		self._T.manaRowsRemoved = true
 		local remaining = {}
 		for _, row in ipairs(self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}) do
 			if row.isManaStone ~= true then table.insert(remaining, row) end
 		end
+		local removedAny = self.CurrentSummary ~= nil and #remaining ~= #(self.CurrentSummary.rows or {})
 		if self.CurrentSummary ~= nil then self.CurrentSummary.rows = remaining end
-		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
-		self:HideTooltip()
 		self.EmptyText.Entity.Enable = #remaining == 0
 		local converted = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso or 0
 			self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(converted > 0
 				and "ui.reward_summary.settlement_conversion_complete" or "ui.reward_summary.settlement_no_extra")
+		-- A haul without mana stones keeps its grid as bound on open instead of rebuilding it.
+		if not removedAny then return end
+		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
+		self:HideTooltip()
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#remaining, true)
 	end
 
@@ -714,6 +827,7 @@ script RewardSummaryUILogic extends Logic
 		_UIFlyingProjectileEmitterLogic:CancelOwner(self.ScreenRoot)
 		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount)
 		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementHudGoldText)
+		self:RestoreFadedCells()
 		for entity, position in pairs(self.SettlementRowOrigins or {}) do
 			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
 		end
@@ -782,6 +896,9 @@ script RewardSummaryUILogic extends Logic
 		end
 		if not self.SettlementSequenceRunning then return end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then self:ResetSession() return end
+		if self._T.settlementPhase == "WAIT" then self:TickSettlementWait(delta) return end
+		if self._T.settlementPhase == "MANA_FADE" then self:TickManaFade(delta) end
+		if not self.SettlementSequenceRunning then return end
 		self.SettlementRemaining = math.max(0, self.SettlementRemaining - delta)
 		if self.SettlementRemaining == 0 then self:CompleteFinalSettlementPresentation() end
 	end

@@ -134,6 +134,17 @@ script OperatorAccountResetScopeLogic extends Logic
 			data.tutorialState = tutorial
 			data.introPending = true
 		end
+		if set.PROGRESS and set.CURRENCY and set.INVENTORY and set.ROSTER then
+			-- The first-expedition achievement is re-projected as CLAIMED from this resource-owned receipt, so a
+			-- progress reset alone left it claimed while the stone, gold and tokens it paid were wiped (2026-10-10).
+			-- The receipt reopens only when every asset it granted was reset as well, like `rewardGranted` above:
+			-- ROSTER too, because the onboarding spends the stone as a learned skill and the ticket on a recruit.
+			if type(data.rewardClaims) == "table" then
+				data.rewardClaims.FIRST_NORMAL_ESCAPE = nil
+				data.rewardClaims.firstNormalEscapeSkillId = nil
+			end
+			if type(data.objectiveEligibility) == "table" then data.objectiveEligibility.FIRST_NORMAL_ESCAPE = nil end
+		end
 		data.dataVersion = math.floor(tonumber(old.dataVersion) or 1) + 1
 		return data
 	end

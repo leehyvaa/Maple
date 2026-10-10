@@ -61,7 +61,9 @@ script OperatorDataExplorerLogic extends Logic
 		if action=="scan-status" then return self:ScanStatus(userId) end
 		if action=="scan-skip" or action=="scan-more" then return self:ChangeScan(userId,tokens) end
 		if action=="export" then
-			if self.Sessions[userId]~=nil then self.Sessions[userId].scan=nil end
+			-- A manual scan is abandoned by a direct export; a server archive keeps running on its own buffer.
+			local current=self.Sessions[userId]
+			if current~=nil and current.scan~=nil and not current.scan.archive then current.scan=nil end
 			return self:ExportAccount(userId,tokens[3] or "")
 		end
 		if action=="part" then return self:ExportPart(userId,tokens[3] or "",tonumber(tokens[4]) or 0) end
@@ -161,19 +163,27 @@ script OperatorDataExplorerLogic extends Logic
 		return _AccountExportReadLogic:BuildAccountExport(profileCode)
 	end
 	@ExecSpace("ServerOnly")
-	method table ExportAccount(string userId, string profileCode)
-		-- Enforce the same roster capability for commands, direct UI RPCs and archive jobs.
+	method table EncodeAccountExport(string userId, string profileCode, boolean forArchive)
+		-- Builds one export document; only the caller's own scan kind tags it, so a direct export never claims an archive's scan.
 		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		local built=self:BuildAccountExport(profileCode)
 		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if not built.ok then return built end
 		local report=built.report
-		local id=report.exportId
 		report.trigger="OPERATOR"
 		local active=self.Sessions[userId]
-		if active~=nil and active.scan~=nil then report.scanId=active.scan.id report.scanIndex=active.scan.scanned+1 end
+		if active~=nil and active.scan~=nil and (active.scan.archive==true)==forArchive then report.scanId=active.scan.id report.scanIndex=active.scan.scanned+1 end
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(report))
 		if #raw>2000000 then return {ok=false,code="EXPORT_TOO_LARGE"} end
+		return {ok=true,code="OK",raw=raw,exportId=report.exportId}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExportAccount(string userId, string profileCode)
+		-- Enforce the same roster capability for commands, direct UI RPCs and manual scans; archives use their own buffer.
+		local encoded=self:EncodeAccountExport(userId,profileCode,false)
+		if not encoded.ok then return encoded end
+		local raw,id=encoded.raw,encoded.exportId
 		-- Hex chunks preserve UTF-8 across byte boundaries and remain below the existing RPC/text limits.
 		local parts={}
 		for offset=1,#raw,4500 do
@@ -297,14 +307,28 @@ script OperatorDataExplorerLogic extends Logic
 	method table PrepareArchive(string userId, table tokens)
 		-- Resume a caller-supplied scan ID against durable receiver checkpoints, not serialized native handles.
 		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
+		-- A repeated start must not replace a running worker's scan; paused or expired archives may restart.
+		local active=self.Sessions[userId]
+		local live=active~=nil and active.scan~=nil and active.scan.archive and (active.expires or 0)>=_UtilLogic.ElapsedSeconds
+		if live and active.scan.status=="READY" then
+			return {ok=false,code="AUTOMATIC_ARCHIVE_ACTIVE",report=self:ScanStatus(userId).report}
+		end
+		-- A fresh start (no scan ID) reports an unfinished archive instead of silently rescanning from the first account;
+		-- its retry, continue and skip actions carry the scan ID.
+		if live and tokens[4]==nil and (active.scan.status=="PAUSED" or active.scan.status=="LIMIT_REACHED") then
+			return {ok=false,code="ARCHIVE_UNFINISHED",report=self:ScanStatus(userId).report}
+		end
 		if _UtilLogic.ElapsedSeconds<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN"} end
 		self.NextStorageRead=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_ARCHIVE_INTERVAL_SECONDS
 		local id=tokens[4] or _UtilLogic:NewGuid()
 		if #id<8 or #id>64 or string.match(id,"^[%w%-]+$")==nil then return {ok=false,code="SCAN_ID_INVALID"} end
+		-- Restarting the same scan keeps any range already extended with scan-more; checkpoints keep counting from it.
+		local previousLimit=active~=nil and active.scan~=nil and active.scan.archive and active.scan.id==id and active.scan.limit or 0
 		local result=self:StartScan(userId,tonumber(tokens[3]) or 0)
 		if not result.ok then return result end
 		local scan=self.Sessions[userId].scan
 		scan.id=id scan.archive=true
+		if previousLimit>scan.limit then scan.limit=previousLimit end
 		return self:ScanStatus(userId)
 	end
 
@@ -349,8 +373,9 @@ script OperatorDataExplorerLogic extends Logic
 		if scan.exported+scan.failed>=scan.limit then scan.status="LIMIT_REACHED" return end
 		if not self:Allowed(userId) then scan.status="PAUSED" return end
 		if not checkpoint.present then
-			if session.pendingArchiveProfile~=profile then
-				local result=self:ExportAccount(userId,profile)
+			if session.pendingArchiveProfile~=profile or session.archiveRaw==nil then
+				-- The archive document has its own buffer: an operator's single-account export cannot replace it.
+				local result=self:EncodeAccountExport(userId,profile,true)
 				if not result.ok then
 					if result.code=="CAPABILITY_FORBIDDEN" then self.Sessions[userId]=nil return end
 					scan.lastFailure={profileCode=profile,code=result.code}
@@ -362,7 +387,7 @@ script OperatorDataExplorerLogic extends Logic
 					scan.failed=scan.failed+1 scan.offset=scan.offset+1 scan.scanned=scan.scanned+1
 					session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS return
 				end
-				session.pendingArchiveProfile=profile
+				session.pendingArchiveProfile=profile session.archiveRaw=result.raw
 			end
 			if not self:Allowed(userId) then scan.status="PAUSED" return end
 			local journal=_LiveOpsJournalStorageLogic:ArchivePage(profile,"opsjournal")
@@ -370,11 +395,11 @@ script OperatorDataExplorerLogic extends Logic
 			local activity=_LiveOpsJournalStorageLogic:ArchivePage(profile,"opsactivity")
 			if not activity.ok or not activity.complete then scan.lastFailure={code="ACTIVITY_ARCHIVE_PENDING"} return end
 			if not self:Allowed(userId) then self.Sessions[userId]=nil return end
-			local document=_HttpService:JSONDecode(session.exportRaw)
+			local document=_HttpService:JSONDecode(session.archiveRaw)
 			if not _LiveOpsTransportStorageLogic:Send(document) then scan.lastFailure={code="ARCHIVE_DEFERRED"} return end
 			scan.exported=scan.exported+1
 		end
-		session.pendingArchiveProfile=nil session.exportRaw=nil session.parts=nil session.exportId=nil
+		session.pendingArchiveProfile=nil session.archiveRaw=nil
 		scan.offset=scan.offset+1 scan.scanned=scan.scanned+1 scan.lastFailure=nil
 		session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS
 		log("DE-OPS ARCHIVE_PROGRESS scan="..scan.id.." exported="..tostring(scan.exported))

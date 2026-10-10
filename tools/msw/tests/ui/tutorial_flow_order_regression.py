@@ -1,4 +1,4 @@
-"""Onboarding order: first expedition first, scout visit last.
+"""Onboarding order: first expedition first, the scout lesson (visit, dispatch, instant finish) last.
 
 Runs the authored TutorialStepData catalog and TutorialFlowLogic step machine in Lua 5.4.
 Screen rendering, dimmer geometry and server persistence are outside this fixture.
@@ -75,11 +75,15 @@ class TutorialFlowOrderRegression(unittest.TestCase):
         self.lua.execute("""
             local steps = _TutorialFlowLogic.StepsByFlow.FLOW_MAIN
             assert(steps[1].stepId == "ENTER_EXPEDITION", steps[1].stepId)
-            assert(steps[#steps].stepId == "VISIT_SCOUT" and steps[#steps].expectedAction == "OPEN_SCOUT")
-            assert(steps[#steps - 1].stepId == "RETURN_HOME_AFTER_EQUIP")
-            assert(steps[#steps - 2].stepId == "EQUIP_SKILL_STONE")
+            -- 2026-10-10: the scout lesson continues past the visit through one dispatch and its instant finish.
+            assert(steps[#steps].stepId == "FINISH_FIRST_SCOUT" and steps[#steps].expectedAction == "SCOUT_RECRUITED")
+            assert(steps[#steps - 1].stepId == "SEND_FIRST_SCOUT" and steps[#steps - 1].expectedAction == "SCOUT_STARTED")
+            assert(steps[#steps - 2].stepId == "VISIT_SCOUT" and steps[#steps - 2].expectedAction == "OPEN_SCOUT")
+            assert(steps[#steps - 3].stepId == "RETURN_HOME_AFTER_EQUIP")
+            assert(steps[#steps - 4].stepId == "EQUIP_SKILL_STONE")
+            local scoutSteps = { VISIT_SCOUT = true, SEND_FIRST_SCOUT = true, FINISH_FIRST_SCOUT = true }
             for _, step in ipairs(steps) do
-                assert(step.requiredScreen ~= "SCOUT" or step.stepId == "VISIT_SCOUT", "scout step before the end")
+                assert(step.requiredScreen ~= "SCOUT" or scoutSteps[step.stepId], "scout step before the end")
             end
         """)
 
@@ -163,6 +167,12 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             _UIScreenStateLogic.CurrentScreen = "SCOUT"
             cardBlocking = true
             flow:ObserveNavigation("OPEN_SCOUT", "SCOUT")
+            assert(flow.ActiveStepId == "SEND_FIRST_SCOUT" and not flow.Completed, flow.ActiveStepId)
+            flow:ObserveSignal("SCOUT_RECRUITED")
+            assert(flow.ActiveStepId == "SEND_FIRST_SCOUT", "the instant finish cannot skip the dispatch step")
+            flow:ObserveSignal("SCOUT_STARTED")
+            assert(flow.ActiveStepId == "FINISH_FIRST_SCOUT" and not flow.Completed, flow.ActiveStepId)
+            flow:ObserveSignal("SCOUT_RECRUITED")
             assert(flow.Completed and not flow.Skipped)
             flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
             assert(#notices == 0, "completion notice must wait for the scout card")
@@ -171,6 +181,48 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(#notices == 1 and notices[1] == "TUTORIAL_COMPLETE")
             flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
             assert(#notices == 1, "notice shown once")
+        """)
+
+    def test_missing_skill_stone_skips_the_select_and_apply_lessons(self):
+        # 2026-10-10: a tutorial-only operator reset keeps the stone already learned, so its button never appears.
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = "MEMBER_DETAIL"
+            local loadout = _SkillLoadoutUILogic
+            loadout.IsOpen, loadout.PendingId, loadout.Character, loadout.SelectedSlot = true, "", {}, 6
+            loadout.Candidates = {}
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "SELECT_SKILL_STONE", grantGeneration = 1, rewardGranted = true })
+            assert(flow.ActiveStepId == "SELECT_SKILL_STONE", "the unique-skill slot does not list stones")
+            loadout.SelectedSlot = 1
+            loadout.Candidates = { { rule = { skillId = "skill_monster_mon_lava_fire_stone_ball" }, count = 1 } }
+            flow:ShowIfScreenMatches()
+            assert(flow.ActiveStepId == "SELECT_SKILL_STONE", "an owned stone keeps the lesson")
+            loadout.Candidates = { { rule = { skillId = "other_stone" }, count = 2 } }
+            flow:ShowIfScreenMatches()
+            assert(flow.ActiveStepId == "RETURN_HOME_AFTER_EQUIP", flow.ActiveStepId)
+            assert(flow.ReturnHomeTimerId > 0, "the hidden return step still takes the player home")
+        """)
+
+    def test_occupied_first_scout_slot_skips_the_send_lesson(self):
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = "SCOUT"
+            local function node(enabled, buttonEnabled)
+                return { EnabledInHierarchy = enabled, VisibleInHierarchy = enabled, ButtonComponent = { Enable = buttonEnabled } }
+            end
+            local base = "/ui/FacilityManagementUI/ScreenRoot/Window/"
+            local entities = { [base .. "FacilityDialog/ScoutPanel/Confirm"] = node(false, true),
+                [base .. "ScoutFocusPanel/Slot1/ActionButton"] = node(true, true),
+                [base .. "ScoutFocusPanel/Slot1/InstantButton"] = node(false, true) }
+            _EntityService = { GetEntityByPath = function(_, path) return entities[path] end }
+            isvalid = function(value) return value ~= nil end
+            _FacilityManagementUILogic = { Snapshot = {}, ScoutJobsBySlot = {} }
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "SEND_FIRST_SCOUT", grantGeneration = 1, rewardGranted = true })
+            assert(flow.ActiveStepId == "SEND_FIRST_SCOUT", "an empty slot keeps the send lesson")
+            -- A finished scout waits for 수령 in slot 1: the slot button is the claim button, not the send button.
+            _FacilityManagementUILogic.ScoutJobsBySlot = { [1] = { jobId = "job-ready" } }
+            flow:ShowIfScreenMatches()
+            assert(flow.ActiveStepId ~= "SEND_FIRST_SCOUT", "the send lesson pointed at the claim button")
         """)
 
     def test_run_ending_before_the_first_move_passes_the_message_step(self):
@@ -200,7 +252,7 @@ class TutorialFlowOrderRegression(unittest.TestCase):
         """)
 
     def prepare_click(self):
-        self.h.load_class("TutorialFlowLogic", {"OnTargetClicked", "OnEndPlay", "ReceiveResetResult", "Skip"})
+        self.h.load_class("TutorialFlowLogic", {"OnTargetClicked", "OnEndPlay", "Skip"})
         self.lua.execute("""
             _UIPresentationMotionLogic = { Play = function() end }
             local flow = _TutorialFlowLogic
@@ -234,7 +286,8 @@ class TutorialFlowOrderRegression(unittest.TestCase):
         self.prepare_click()
         self.lua.execute("""
             local flow=_TutorialFlowLogic
-            flow:ReceiveResetResult({flowId='FLOW_MAIN', stepId='SELECT_SKILL_SLOT',
+            -- An operator account reset arrives as a newer-generation account snapshot.
+            flow:ApplySnapshot({flowId='FLOW_MAIN', stepId='SELECT_SKILL_SLOT',
                 grantGeneration=2, rewardGranted=true})
             oldClick()
             assert(flow.GrantGeneration==2 and flow.ActiveStepId=='SELECT_SKILL_SLOT')

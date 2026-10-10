@@ -87,6 +87,13 @@ script RewardRowPresenterLogic extends Logic
 		end
 		card.kind = _MonsterInfoTooltipPresenterLogic:ItemKindLabel(kind)
 		if kind == "EQUIPMENT" and level > 0 then card.kind = card.kind .. " · Lv. " .. tostring(level) end
+		if kind == "EQUIPMENT" then
+			-- Below the divider: the warehouse detail's spec lines, joined the same way. The catalog is
+			-- server-only, so the first hover queues a fetch and the body stays empty until it arrives.
+			local lines = _EquipmentSpecPresenterLogic:StatLines(itemId)
+			if _EquipmentSpecPresenterLogic:Get(itemId) == nil then _EquipmentSpecPresenterLogic:Prefetch(itemId) end
+			card.body = table.concat(lines, "\n")
+		end
 		return card
 	end
 

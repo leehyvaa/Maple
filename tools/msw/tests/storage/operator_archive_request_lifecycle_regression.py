@@ -108,8 +108,53 @@ class OperatorArchiveRequestLifecycleTests(unittest.TestCase):
             assert(result.report.status=='READY' and not result.report.enumerationComplete)
             assert(explorer.NextStorageRead==163 and reads==1 and sends==0)
             _UtilLogic.ElapsedSeconds=106
-            assert(start().code=='EXPLORER_STORAGE_COOLDOWN' and reads==1)
+            -- 2026-10-10: a repeated start reports the running job instead of replacing it.
+            local again=start()
+            assert(again.code=='AUTOMATIC_ARCHIVE_ACTIVE' and again.report.scanId=='archive-copy-1234' and reads==1)
             assert(explorer.Sessions.operator.scan.id=='archive-copy-1234')
+            explorer.Sessions.operator.scan.status='PAUSED';_UtilLogic.ElapsedSeconds=109
+            assert(start().code=='EXPLORER_STORAGE_COOLDOWN' and reads==1, 'a paused job may restart after the storage interval')
+        ''')
+
+    def test_fresh_start_reports_an_unfinished_job_and_a_restart_keeps_its_extended_range(self):
+        self.h.lua.execute(r'''
+            assert(start().ok and reads==1)
+            for _,status in ipairs({'PAUSED','LIMIT_REACHED'}) do
+                explorer.Sessions.operator.scan.status=status;explorer.Sessions.operator.scan.limit=2000
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+3
+                local fresh=explorer:Run('operator',{'accounts','archive','1000'})
+                assert(fresh.code=='ARCHIVE_UNFINISHED' and fresh.report.scanId=='archive-copy-1234' and fresh.report.status==status)
+                assert(reads==1 and explorer.Sessions.operator.scan.id=='archive-copy-1234', 'a fresh start replaced the unfinished job')
+            end
+            explorer.Sessions.operator.scan.status='PAUSED';_UtilLogic.ElapsedSeconds=200
+            local retried=explorer:Run('operator',{'accounts','archive','1000','archive-copy-1234'})
+            assert(retried.ok and retried.report.limit==2000 and reads==2, 'retry shrank the range extended with scan-more')
+            explorer.Sessions.operator.scan.status='COMPLETE';_UtilLogic.ElapsedSeconds=300
+            local next=explorer:Run('operator',{'accounts','archive','1000'})
+            assert(next.ok and next.report.scanId~='archive-copy-1234' and next.report.limit==1000, 'a finished job must not block a new one')
+        ''')
+
+    def test_single_account_export_cannot_replace_the_archive_document_in_flight(self):
+        self.h.lua.execute(r'''
+            assert(start().ok)
+            local session=explorer.Sessions.operator
+            _MasterDataValueLogic={CopyJsonSafe=function(_,value) return value end}
+            explorer.BuildAccountExport=function(_,profile) return {ok=true,report={exportId='export-'..profile,profileCode=profile}} end
+            local journalReady,sent=false,{}
+            _LiveOpsTransportStorageLogic.Request=function() return {ok=true,present=false,count=0,failed=0} end
+            _LiveOpsTransportStorageLogic.Send=function(_,document) table.insert(sent,document) return true end
+            _LiveOpsJournalStorageLogic={ArchivePage=function() return {ok=true,complete=journalReady} end}
+            explorer:ArchiveAccount('operator',session)
+            assert(#sent==0 and session.pendingArchiveProfile=='profile-copy','the journal page should keep the account pending')
+            local single=explorer:ExportAccount('operator','profile-other')
+            assert(single.ok and single.report.exportId=='export-profile-other' and single.report.scanId==nil,
+                'a direct export must not be tagged as part of the archive scan')
+            journalReady=true
+            explorer:ArchiveAccount('operator',session)
+            assert(#sent==1 and sent[1].profileCode=='profile-copy' and sent[1].scanId=='archive-copy-1234', 'the archive sent another account')
+            assert(session.scan.exported==1 and session.archiveRaw==nil)
+            assert(session.exportId=='export-profile-other' and explorer:ExportPart('operator','export-profile-other',1).ok,
+                'archive progress expired the operator export pages')
         ''')
 
 

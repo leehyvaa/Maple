@@ -68,10 +68,17 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             assert(workspace.PageId == "CASE_LIST" and caseRequests == 1,
                 "case-management button did not open the case list")
 
+            -- 2026-10-10: full-account export uses the form path so it works in live, not a Maker-only console draft.
+            local forms = {}
+            local submit = workspace.SubmitForm
+            workspace.SubmitForm = function(_, actionId, fields) table.insert(forms, { actionId = actionId, verb = fields.verb }) end
+            local drafts = #consoleDrafts
             workspace:NavigatePage("TOOLS")
             workspace:OnAction("PageHost/ToolsPage/Tests")
-            assert(consoleDrafts[#consoleDrafts] == "accounts archive 1000",
-                "full-account export did not prepare the documented archive command")
+            workspace.SubmitForm = submit
+            assert(#forms == 1 and forms[1].actionId == "accountarchive" and forms[1].verb == "start",
+                "full-account export did not start the archive form")
+            assert(#consoleDrafts == drafts, "full-account export still opened the console")
 
             workspace:NavigatePage("ACCOUNTS")
             workspace:OnAction("NavEvents")
@@ -107,6 +114,8 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             assert(not controls["CategoryBar/Item3"].Enable, "Maker tools category leaked into live")
             assert(not controls["CategoryBar/Item4"].Enable)
             assert(controls["PageHost/ToolsPage/Console"].Enable, "connection settings depend on advanced console flag")
+            assert(controls["PageHost/ToolsPage/Tests"].Enable, "live full-account export depends on the console flag")
+            assert(not controls["PageHost/ToolsPage/Flags"].Enable, "advanced console button stayed enabled with its flag off")
             workspace:OnAction("PageHost/ToolsPage/NoticeNow")
             assert(workspace.PageId=="TOOLS", "live entered Maker tools via its button handler")
             workspace:OnAction("CATEGORY3")

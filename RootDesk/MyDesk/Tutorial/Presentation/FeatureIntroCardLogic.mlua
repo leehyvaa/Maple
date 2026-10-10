@@ -82,6 +82,29 @@ script FeatureIntroCardLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RaiseTriggerAt(string trigger, string targetPath, Entity target)
+		-- Runtime-spawned features (a hovered footprint, a rival marker) have no stable entity path: the film's row
+		-- names the hidden authored template, and this points that path at the live entity before queueing.
+		if targetPath ~= nil and targetPath ~= "" then
+			self._T.dynamicTargets = self._T.dynamicTargets or {}
+			self._T.dynamicTargets[targetPath] = isvalid(target) and target or nil
+		end
+		self:RaiseTrigger(trigger)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity DynamicTarget(string targetPath)
+		-- The live entity registered for a film path, or nil (the film then resolves the authored entity).
+		local targets = self._T.dynamicTargets
+		local target = targets ~= nil and targets[targetPath or ""] or nil
+		if target ~= nil and not isvalid(target) then
+			targets[targetPath] = nil
+			return nil
+		end
+		return target
+	end
+
+	@ExecSpace("ClientOnly")
 	method void WithdrawTrigger(string trigger)
 		-- The popup that raised `SCREEN:TRIGGER` closed before its film was read: the card leaves the queue unseen,
 		-- so the next time that popup appears it is raised (and explained) again.
@@ -184,17 +207,7 @@ script FeatureIntroCardLogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnSnapshotResult(UIPresentationEvent event)
-		-- Account loads carry tutorialState.seenCards; an operator reset clears them.
-		if event.Topic == "TUTORIAL" and event.Action == "RESET_APPLY" then
-			local reset = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
-			if reset ~= nil and type(reset.tutorialState) == "table" then
-				self.SeenCards = {}
-				self.PendingTriggers = {}
-				self:PublishGateState()
-				self:ApplyTutorialState(reset.tutorialState)
-			end
-			return
-		end
+		-- Account loads carry tutorialState.seenCards; an operator account reset clears them before the next login.
 		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "Load" and event.Action ~= "TutorialIntroCard") then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end

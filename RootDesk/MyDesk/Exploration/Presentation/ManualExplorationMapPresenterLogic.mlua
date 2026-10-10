@@ -704,11 +704,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 			return counts
 		end
 		self:DisableAllPooledRivals()
+		local firstSeen = nil
 		for _, dto in ipairs(rivalDTOs.markers or {}) do
 			local marker = self:AcquireRival(tostring(dto.partyId or ""))
 			if isvalid(marker) then
 				marker.Enable = dto.visible
 				if dto.visible then
+					if firstSeen == nil then firstSeen = marker end
 					if dto.isUser then
 						counts.userCount += 1
 					else
@@ -725,6 +727,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 					end
 				end
 			end
+		end
+		if firstSeen ~= nil then
+			-- The first expedition ever sighted on the map explains rivals once per account (2026-10-10); the film
+			-- frames that marker through the hidden prefab's authored path.
+			_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:RIVAL_SPOTTED",
+				"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/RivalLayer/RivalPrefab", firstSeen)
 		end
 		-- Rival counts no longer show on the map (2026-10-09: "경쟁 소대 · 다른 유저 0 + 생성 0" read like a debug
 		-- line); the corner only names an active weekly mutation. The counts still return for the render log.
@@ -780,7 +788,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 			self:ApplyTextStyleColor(secondButton.Entity.TextGUIRendererComponent, "ACTION_SECOND_TEXT")
 		end
 		if isvalid(firstCooldownText) and isvalid(firstCooldownText.Entity) then
-			firstCooldownText.Text = dto.firstCooldownText or ""
+			local cooldownLabel = dto.firstCooldownText or ""
+			firstCooldownText.Text = cooldownLabel
+			-- The "남은 시간" label carries a dark chip above the node-function button; with no text (or a hidden
+			-- button) the whole entity and its chip hide so no empty box shows. The chip sprite is authored off.
+			local showCooldown = cooldownLabel ~= "" and dto.hideCombatActions ~= true
+			firstCooldownText.Entity.Enable = showCooldown
+			local chip = firstCooldownText.Entity.SpriteGUIRendererComponent
+			if chip ~= nil then chip.Enable = showCooldown end
 		end
 		if isvalid(secondCooldownText) and isvalid(secondCooldownText.Entity) then
 			secondCooldownText.Text = dto.secondCooldownText or ""

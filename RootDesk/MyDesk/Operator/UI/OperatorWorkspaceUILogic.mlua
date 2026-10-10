@@ -248,10 +248,6 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("Content", false)
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("OpsCanvas", false)
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("LargeScreenSurface", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("Intro", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("Tutorial", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("Invasion", false)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("QuickTitle", false)
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost", true)
 		-- Confirmation remains above the workspace; do not raise PageHost over it.
 		local admin = self.AdminContext local profile = admin.GetPendingSupportProfile() or ""
@@ -387,6 +383,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if pageId == "TEST_TOOLS" and not Environment:IsMakerPlay() then pageId = "TOOLS" end
 		self.PageId = pageId
 		self._T.operationResumeVisible = false
+		self._T.archiveResult = false
 		local editorTabs = { EVENTS = "EVENT", ANNOUNCEMENTS = "MESSAGE", FLAGS = "FLAG", GLOBAL_MAIL = "MAIL" }
 		local editor = editorTabs[pageId] ~= nil
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("Content", editor)
@@ -466,9 +463,9 @@ script OperatorWorkspaceUILogic extends Logic
 		if pageId == "TOOLS" and not Environment:IsMakerPlay() then
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/NoticeNow", false)
 		end
+		-- Bulk export (Tests) uses the form path, so only the advanced console button follows the console switch.
 		if pageId == "TOOLS" and not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Flags", false)
-			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Tests", false)
 		end
 		_OperatorWorkspaceViewSupportLogic:PlaceGrid(self.PageId, self.VisibleRows, account)
 		self:ApplyCategories(pageId)
@@ -536,10 +533,18 @@ script OperatorWorkspaceUILogic extends Logic
 			return
 		end
 		if action == "PageHost/ResultPage/BulkRun" then
-			if self._T.operationResumeVisible == true then self:ResumeOperation() else self:BulkAction("run") end
+			local archiveNext = self._T.archiveResult == true and self._T.archiveNext or nil
+			if archiveNext ~= nil then self:SubmitForm("accountarchive", { verb = archiveNext.verb, scanId = archiveNext.scanId })
+			elseif self._T.operationResumeVisible == true then self:ResumeOperation() else self:BulkAction("run") end
 			return
 		end
-		if action == "PageHost/ResultPage/BulkPause" then self:BulkAction("pause") return end
+		if action == "PageHost/ResultPage/BulkPause" then
+			-- On an archive result this button skips the account whose read paused the job.
+			local skip = self._T.archiveResult == true and self._T.archiveSkip or nil
+			if skip ~= nil then self:SubmitForm("accountarchive", { verb = "skip", scanId = skip.scanId, scanned = skip.scanned })
+			else self:BulkAction("pause") end
+			return
+		end
 		if action == "PageHost/ResultPage/BulkStatus" then self:BulkAction("status") return end
 		if action == "BackButton" then _UIScreenHistoryLogic:Back() return end
 		if action == "NavAccounts" then
@@ -568,7 +573,12 @@ script OperatorWorkspaceUILogic extends Logic
 			if action == "PageHost/ToolsPage/NoticeNow" then self:NavigatePage("TEST_TOOLS") return end
 			if action == "PageHost/ToolsPage/Flags" then self.AdminContext.OpenCommandConsole("") return end
 			if action == "PageHost/ToolsPage/GlobalMail" then self:NavigatePage("CASE_LIST") self:RequestCases("") return end
-			if action == "PageHost/ToolsPage/Tests" then self.AdminContext.OpenCommandConsole("accounts archive 1000") return end
+			if action == "PageHost/ToolsPage/Tests" then
+				-- A fresh start forgets the previous job's actions; the server reports an unfinished job instead of replacing it.
+				self._T.archiveNext = nil self._T.archiveSkip = nil self._T.archiveKnown = false
+				self:SubmitForm("accountarchive", { verb = "start" })
+				return
+			end
 			if action == "PageHost/ToolsPage/Roles" then self:NavigatePage(_OperatorAccountResetUILogic.PageId) return end
 		end
 		if action == "PageHost/GridPage/SearchExact" then self.SearchMode = "exact" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _OperatorWorkspaceViewSupportLogic:W("search_exact_hint")) return end
@@ -1509,6 +1519,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method string MailAssetName(table row)
 		-- Resolve names on the client using the same presentation catalogs as the player's inventory.
 		if row.kind=="ENERGY" then return _OperatorWorkspaceViewSupportLogic:W("asset_energy") end
+		if row.kind=="LEAGUE_TICKET" then return _OperatorWorkspaceViewSupportLogic:W("asset_league_ticket") end
 		if row.category=="SKILL" then
 			local name=_PresentationAssetCatalogLogic:GetSkillDisplayName(string.sub(row.id,13))
 			return name ~= "" and name or (row.name or row.id)
@@ -1523,8 +1534,9 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string MailAssetIcon(table row)
-		-- Equipment templates and energy have separate visual catalogs from stackable items.
+		-- Equipment templates, energy and league passes have separate visual catalogs from stackable items.
 		if row.kind=="ENERGY" then return _PresentationAssetCatalogLogic:GetRuid("UI.RESOURCE.ENERGY") end
+		if row.kind=="LEAGUE_TICKET" then return _PresentationAssetCatalogLogic:GetRuid("UI.RESOURCE.LEAGUE_TICKET") end
 		if row.kind=="EQUIPMENT" then
 			local visual=_PresentationAssetCatalogLogic:GetEquipmentVisual(row.id)
 			if visual ~= nil and visual.iconImageRuid ~= nil and visual.iconImageRuid ~= "" then return visual.iconImageRuid end
@@ -2010,6 +2022,8 @@ script OperatorWorkspaceUILogic extends Logic
 		self:NavigatePage("OPERATION_RESULT")
 		self._T.operationResumeVisible = false
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/BulkRun", _OperatorWorkspaceViewSupportLogic:W("bulk_execute"))
+		-- An archive result may have relabelled this button as its skip action.
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/BulkPause", _OperatorWorkspaceViewSupportLogic:W("bulk_paused"))
 		self._T.bulkJob = report
 		local queued, pending, unknown = 0, 0, 0
 		for _, target in ipairs(report.targets or {}) do
@@ -2031,6 +2045,50 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowArchiveResult(table payload, boolean ok, string code)
+		-- The bulk archive runs on the server worker; this page shows its last report and the status button rereads it.
+		local view = _OperatorWorkspaceViewSupportLogic
+		local report = payload ~= nil and type(payload.report) == "table" and payload.report.kind == "DE_ACCOUNT_SCAN" and payload.report or nil
+		local reasons = { AUTOMATIC_ARCHIVE_ACTIVE = "archive_already_running", TRANSPORT_DISABLED = "archive_transport_disabled",
+			EXPLORER_STORAGE_COOLDOWN = "archive_cooldown", SCAN_EXPIRED = "archive_none", ARCHIVE_UNFINISHED = "archive_unfinished" }
+		local lines = {}
+		if not ok then table.insert(lines, reasons[code] ~= nil and view:W(reasons[code]) or view:Reason(code)) end
+		if report ~= nil then
+			local states = { READY = "archive_state_ready", PAUSED = "archive_state_paused", COMPLETE = "archive_state_complete", LIMIT_REACHED = "archive_state_limit" }
+			table.insert(lines, string.format(view:W("archive_progress"), states[report.status] ~= nil and view:W(states[report.status]) or tostring(report.status),
+				tostring(report.scanned or 0), tostring(report.exported or 0), tostring(report.failed or 0), tostring(report.limit or 0)))
+			if type(report.lastFailure) == "table" and report.lastFailure.code ~= nil then
+				table.insert(lines, string.format(view:W("archive_last_failure"), tostring(report.lastFailure.code)))
+			end
+			table.insert(lines, string.format(view:W("archive_scan_id"), tostring(report.scanId)))
+		end
+		if #lines == 0 then table.insert(lines, _OperatorOperationPresenterLogic:Describe(payload, ok, code)) end
+		self._T.operationId = "" self._T.deliveryId = "" self._T.resultEffect = ""
+		view:SetText("PageHost/ResultPage/Body", table.concat(lines, "\n"))
+		self:ShowOperationControls()
+		-- A capped scan continues under its ID; a paused read retries it, skipping receiver-confirmed accounts.
+		-- A transient refusal (cooldown, rate limit, busy worker) carries no report, so the last job's actions stay usable.
+		local transient = code == "EXPLORER_STORAGE_COOLDOWN" or code == "RATE_LIMITED" or code == "EXPLORER_BUSY"
+		if report ~= nil then
+			local nextVerb = report.status == "LIMIT_REACHED" and "more" or report.status == "PAUSED" and "start" or nil
+			self._T.archiveNext = nextVerb ~= nil and { verb = nextVerb, scanId = tostring(report.scanId or "") } or nil
+			-- A read that keeps failing would pause every retry; the operator may skip exactly that account.
+			local paused = report.status == "PAUSED" and report.pendingReadFailure ~= nil
+			self._T.archiveSkip = paused and { scanId = tostring(report.scanId or ""), scanned = tonumber(report.scanned) or 0 } or nil
+			self._T.archiveKnown = true
+		elseif not transient then self._T.archiveNext = nil self._T.archiveSkip = nil self._T.archiveKnown = false end
+		self._T.archiveResult = report ~= nil or self._T.archiveKnown == true
+		view:SetEnabled("PageHost/ResultPage/StatusButton", self._T.archiveResult)
+		local archiveNext = self._T.archiveResult and self._T.archiveNext or nil
+		view:SetEnabled("PageHost/ResultPage/BulkRun", archiveNext ~= nil)
+		if archiveNext ~= nil then view:SetText("PageHost/ResultPage/BulkRun", view:W(archiveNext.verb == "more" and "archive_continue" or "archive_retry")) end
+		local archiveSkip = self._T.archiveResult and self._T.archiveSkip or nil
+		view:SetEnabled("PageHost/ResultPage/BulkPause", archiveSkip ~= nil)
+		if archiveSkip ~= nil then view:SetText("PageHost/ResultPage/BulkPause", view:W("archive_skip")) end
+		log("DE-OPS ARCHIVE_RESULT code=" .. tostring(code) .. " status=" .. tostring(report ~= nil and report.status or ""))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BulkAction(string verb)
 		local job = self._T.bulkJob
 		if self.PageId ~= "OPERATION_RESULT" or job == nil then return end
@@ -2042,6 +2100,7 @@ script OperatorWorkspaceUILogic extends Logic
 		-- One status request owns this result; repeated clicks do not add DB reads.
 		if self.PageId ~= "OPERATION_RESULT" then return end
 		if (self._T.statusRequest or "") ~= "" or (self._T.deliveryRequest or "") ~= "" then return end
+		if self._T.archiveResult == true then self:SubmitForm("accountarchive", { verb = "status" }) return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		if (self._T.deliveryId or "") ~= "" then
@@ -2057,13 +2116,13 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RunTool(string action)
-		if action == "PageHost/ToolsPage/Tests" then self:NavigatePage("TOOLS") return end
+		-- Button order matches OperatorWorkspaceViewSupportLogic:ApplyToolLabels("TEST_TOOLS").
+		if action == "PageHost/ToolsPage/GlobalMail" then self:NavigatePage("TOOLS") return end
 		local command = ""
 		if action == "PageHost/ToolsPage/Events" then command = "intro"
-		elseif action == "PageHost/ToolsPage/Notices" then command = "tutorialreset"
-		elseif action == "PageHost/ToolsPage/NoticeNow" then command = "invasion"
-		elseif action == "PageHost/ToolsPage/Flags" then command = "leagueticket"
-		elseif action == "PageHost/ToolsPage/GlobalMail" then command = "reloadcatalog"
+		elseif action == "PageHost/ToolsPage/Notices" then command = "invasion"
+		elseif action == "PageHost/ToolsPage/NoticeNow" then command = "leagueticket"
+		elseif action == "PageHost/ToolsPage/Flags" then command = "reloadcatalog"
 		else
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ToolsPage/Hint", _OperatorWorkspaceViewSupportLogic:W("tool_button_scope"))
 			return
@@ -2227,6 +2286,7 @@ script OperatorWorkspaceUILogic extends Logic
 				if record ~= nil then self:ShowCase(record) else self:RequestCase(payload.report.id) end
 			elseif self._T.formAction == "opsbulk" and payload ~= nil and type(payload.report) == "table" and payload.report.id ~= nil then
 				self:ShowBulkResult(payload.report, envelope.ok, envelope.code)
+			elseif self._T.formAction == "accountarchive" then self:ShowArchiveResult(payload, envelope.ok, envelope.code)
 			else self:ApplyCommit(payload, envelope.ok, envelope.code) end
 		elseif event.Action == "GetOperatorAuditDetail" and envelope.clientActionId == self._T.auditDetailRequest then
 			self._T.auditDetailRequest = ""

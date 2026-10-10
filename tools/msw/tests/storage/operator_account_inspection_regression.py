@@ -265,20 +265,6 @@ class AccountInspectionTests(unittest.TestCase):
             assert(audit:Record('op','READ','target',true,'OK').code=='OPERATOR_AUDIT_PARTITION_FULL')
         ''')
 
-    def test_ui_ignores_stale_and_closed_responses(self):
-        self.h.load_class('OperationsAdminUILogic', {'HandleAccountResult'})
-        self.lua.execute('''
-            ui=_OperationsAdminUILogic
-            ui.AccountRequestId='current';ui.CurrentTab='ACCOUNT';ui.ScreenRoot={Enable=true}
-            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return {clientActionId='old'} end,
-                DecodeObject=function() error('Stale result was decoded') end}
-            ui:HandleAccountResult({Topic='REQUEST_RESULT',Action='ExecuteOperatorCommand'})
-            assert(ui.AccountRequestId=='current')
-            ui.ScreenRoot.Enable=false
-            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function() error('Closed screen accepted result') end
-            ui:HandleAccountResult({Topic='REQUEST_RESULT',Action='ExecuteOperatorCommand'})
-        ''')
-
 
 if __name__ == '__main__':
     unittest.main()

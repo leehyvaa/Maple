@@ -117,7 +117,7 @@ require('./lib/home_support_button.cjs').applyHomeSupportButton(home);
 home.write('ui/HeadquartersUI.ui');
 const admin=UIBuilder.read('ui/OperationsAdminUI.ui');
 const ap='ScreenRoot/SafeArea/Window/';
-admin.button(ap+'SupportInboxButton','ui.support.inbox',{pos:[660,353],rect_size:[260,64],font_size:26,image_ruid:R.button,is_localization_key:true});
+// The Window-level SupportInboxButton was retired on 2026-10-10; the workspace CASES menu opens OPEN_SUPPORT_INBOX.
 admin.patch(ap+'StatusText',{pos:[-150,353],rect_size:[1140,36]});
 require('./lib/support_screen_shells.cjs').operationsShell(admin);
-admin.write('ui/OperationsAdminUI.ui',{bind:{mlua:'RootDesk/MyDesk/Operator/UI/OperationsAdminUILogic.mlua',props:{SupportInboxButton:ap+'SupportInboxButton'}}});
+admin.write('ui/OperationsAdminUI.ui');

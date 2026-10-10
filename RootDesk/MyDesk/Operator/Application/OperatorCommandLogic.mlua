@@ -53,37 +53,8 @@ script OperatorCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ExecuteTutorialReset(Entity owner)
-		-- Resets only tutorial progress, preserving every other player aggregate and recruited character.
-		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
-		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
-		local resource = owner:GetComponent("script.PlayerResourceComponent")
-		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING" } end
-		local previousPayload = resource.PayloadJson
-		local data = resource:CreateWorkingCopy()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
-		local previousState = data.tutorialState or {}
-		local generation = math.max(1, math.floor(tonumber(previousState.grantGeneration) or 1)) + 1
-		local state = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "ENTER_EXPEDITION",
-			completed = false, skipped = false, grantGeneration = generation, rewardGranted = false }
-		data.tutorialState = state
-		data.dataVersion = (data.dataVersion or 0) + 1
-		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
-		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
-		local saved = save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_RESET")
-		if not saved then
-			resource:RestorePayload(previousPayload)
-			return { ok = false, code = "SAVE_FAILED" }
-		end
-			_TutorialResetPresentationLogic:ApplyReset(state, owner.PlayerComponent.UserId)
-		log("DE-TUTORIAL RESET_OK generation=" .. tostring(generation))
-		return { ok = true, code = "OK", generation = generation }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ExecuteIntroReplay(Entity owner)
-		-- Uses the tutorial command's Maker-only owner authorization without changing progression.
+		-- Maker-only owner authorization; replays the intro without changing progression.
 		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
@@ -148,15 +119,11 @@ script OperatorCommandLogic extends Logic
 		self.ServerHandlers.FLAG_SET = function(tokens) local ok = _OperationalFlagLogic:SetValue(tokens[2] or "", tokens[3] or "") return { ok = ok, code = ok and "OK" or "FLAG_INVALID" } end
 		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "") end
 		self.ServerHandlers.MAIL_REVOKE = function(tokens) return _GlobalMailCampaignLogic:Revoke(tokens[2] or "") end
-		self.ServerHandlers.MAIL_USER = function(tokens, forUserId) return _OperatorCompensationMailLogic:QueueFromCommand(forUserId, tokens) end
 		self.ServerHandlers.RELOAD_FEATURE_CATALOG = function(tokens) local ok = _FeatureCatalogLogic:Reload() return { ok = ok, code = ok and "OK" or _FeatureCatalogLogic.LastErrorCode } end
 		self.ServerHandlers.EVENT_UPSERT = function(tokens) return self:ExecuteEventUpsert(tokens) end
 			self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteEventSchedule(tokens[2] or "") end
 		self.ServerHandlers.MESSAGE_UPSERT = function(tokens) return self:ExecuteAnnouncementUpsert(tokens) end
 			self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteAnnouncement(tokens[2] or "") end
-			self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
-				return self:ExecuteTutorialReset(self:FindOwner(forUserId))
-			end
 			self.ServerHandlers.INTRO_REPLAY = function(tokens, forUserId)
 				return self:ExecuteIntroReplay(self:FindOwner(forUserId))
 			end
@@ -397,8 +364,21 @@ script OperatorCommandLogic extends Logic
 		elseif action == "opsrestrict" then tokens = { action, tostring(fields.profileCode or ""), tostring(fields.scope or ""), tostring(fields.hours or ""), tostring(fields.caseId or "") }
 		elseif action == "opsrole" then tokens = { action, tostring(fields.target or ""), tostring(fields.role or ""), tostring(fields.reason or "") }
 		elseif action == "opsbulk" then tokens = { action, tostring(fields.verb or "help"), tostring(fields.arg1 or ""), tostring(fields.arg2 or ""), tostring(fields.arg3 or ""), tostring(fields.arg4 or "") }
-		elseif action == "intro" or action == "tutorialreset" or action == "invasion" or action == "reloadcatalog" then tokens = { action }
+		elseif action == "intro" or action == "invasion" or action == "reloadcatalog" then tokens = { action }
 		elseif action == "leagueticket" then tokens = { action }
+		elseif action == "accountarchive" then
+			-- Workspace bulk export: the scan cap is server policy, never a client number. A scan ID resumes against
+			-- receiver checkpoints (start) or extends a scan that reached its cap (more).
+			local limit, scanId = tostring(self:GetPolicy().OPS_SCAN_LIMIT_MAX), tostring(fields.scanId or "")
+			if fields.verb == "start" then tokens = { "accounts", "archive", limit, scanId }
+			elseif fields.verb == "more" then tokens = { "accounts", "scan-more", scanId, limit }
+			elseif fields.verb == "status" then tokens = { "accounts", "scan-status" }
+		elseif fields.verb == "skip" then
+			-- The scanned count is only a position check: the explorer skips nothing unless it matches its paused read.
+			local scanned = tonumber(fields.scanned)
+			if scanned == nil or scanned < 0 or scanned ~= math.floor(scanned) then return { ok = false, code = "ARGUMENT_INVALID" } end
+			tokens = { "accounts", "scan-skip", scanId, tostring(math.floor(scanned)) }
+			else return { ok = false, code = "ARGUMENT_INVALID" } end
 		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
 		-- Omitted trailing arguments stay optional; a missing interior field must not shift its neighbor.
 		while #tokens > 1 and tokens[#tokens] == "" do table.remove(tokens) end
@@ -432,7 +412,7 @@ script OperatorCommandLogic extends Logic
 		if not self:ValidateArguments(command, tokens) then return self:Finish(userId, command, tokens, { ok = false, code = "ARGUMENT_INVALID" }) end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then return self:Finish(userId, command, tokens, { ok = false, code = "CAPABILITY_FORBIDDEN" }) end
 		local executor = self.ServerHandlers[command.handlerId]
-		if (command.handlerId == "TUTORIAL_RESET" or command.handlerId == "INTRO_REPLAY" or command.handlerId == "INVASION_NEXT"
+		if (command.handlerId == "INTRO_REPLAY" or command.handlerId == "INVASION_NEXT"
 			or command.handlerId == "LEAGUE_TICKET_RECHARGE") and Environment:IsMakerPlay() then
 			local makerResult = executor ~= nil and executor(tokens, userId)
 				or { ok = false, code = "COMMAND_HANDLER_MISSING" }

@@ -44,6 +44,9 @@ const action = { x: anchor.anchoredPosition.x, y: anchor.anchoredPosition.y, h: 
 const skin = b.getComponent(`${PANEL}/Action2Button`, S).ImageRUID.DataId;
 const caption = b.getComponent(`${PANEL}/Action2CooldownText`, U);
 const rowY = caption.anchoredPosition.y + caption.RectSize.y / 2 + GAP_ABOVE_CAPTION + SIZE[1] / 2;
+// The node-function "남은 시간" chip (Action1CooldownText, 30px tall over Action1Button) shares this gap; the row must stay above it.
+const nodeCaption = b.getComponent(`${PANEL}/Action1CooldownText`, U);
+if (nodeCaption.anchoredPosition.y + nodeCaption.RectSize.y / 2 > rowY - SIZE[1] / 2) throw new Error("Tactical row would overlap Action1CooldownText");
 
 choices.forEach(([name, label, iconId], index) => {
   const button = `${PANEL}/${name}`;

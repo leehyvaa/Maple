@@ -155,6 +155,9 @@ def footprint_harness():
             return e
         end
         function setupPresenter(deferBind)
+            -- The first footprint hover raises the trail film (2026-10-10); onboarding ports are inert here.
+            helpRaised={}
+            _FeatureIntroCardLogic={RaiseTriggerAt=function(_,trigger) table.insert(helpRaised,trigger) end}
             local p=_ExplorationJournalPresenterLogic
             local root='/ui/ManualExplorationUI/ScreenRoot/Window'
             local paths={}

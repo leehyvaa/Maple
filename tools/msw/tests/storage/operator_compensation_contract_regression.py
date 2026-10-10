@@ -130,8 +130,11 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             function seedPayload(operationId, payload)
                 memory["DE_OPERATOR_OPERATIONS_V1/" .. operations:MailKey(operationId)] = _HttpService:JSONEncode(payload)
             end
+            -- The template-to-frozen-mail steps the retired `mailuser` command ran (2026-10-10); QueueFrozen is the contract.
             function command(operatorId, userId, templateId, deliveryId)
-                return compensation:QueueFromCommand(operatorId, {"mailuser", userId, templateId, deliveryId})
+                local snapshot = compensation:SnapshotTemplate(templateId)
+                if not snapshot.ok then return snapshot end
+                return compensation:QueueFrozen(operatorId, userId, "", snapshot.payload, deliveryId)
             end
         """)
 
@@ -370,7 +373,8 @@ class OperatorCompensationContractRegression(unittest.TestCase):
                 table.insert(flagReads, flag)
                 if flag == "OPERATOR_COMPENSATION_MAIL_ENABLED" then
                     checks = checks + 1
-                    if checks >= 3 then return false end
+                    -- QueueFrozen's own recheck (the retired command used to add one check in front of it).
+                    if checks >= 2 then return false end
                 end
                 return flags[flag] == true
             end
