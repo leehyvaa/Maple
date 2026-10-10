@@ -103,6 +103,23 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             assert(controls["PageHost/ConnectionPage/Token"].TextGUIRendererInputComponent.Text=='')
         ''')
 
+    def test_result_page_reopening_itself_records_one_history_visit(self):
+        # Status/continue/retry reopen OPERATION_RESULT; Back must return to the page that started the job.
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            local captures = {}
+            _UIScreenStateLogic.CurrentScreen = "OPERATIONS_ADMIN"
+            _UIScreenHistoryLogic.CaptureCurrent = function() table.insert(captures, workspace.PageId) end
+            workspace:NavigatePage("TOOLS")
+            captures = {}
+            workspace:NavigatePage("OPERATION_RESULT")
+            workspace:NavigatePage("OPERATION_RESULT")
+            workspace:NavigatePage("OPERATION_RESULT")
+            assert(#captures == 1 and captures[1] == "TOOLS", "a repeated result page was recorded as another visit")
+            workspace:NavigatePage("ACCOUNTS")
+            assert(#captures == 2 and captures[2] == "OPERATION_RESULT", "leaving the result page must still record it")
+        ''')
+
     def test_live_hides_maker_tools_but_retains_operating_settings(self):
         self.h.lua.execute(r'''
             install(1, "normal")

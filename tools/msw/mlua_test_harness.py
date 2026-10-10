@@ -416,6 +416,13 @@ def create_harness():
     -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
     -- replace it with the authored flag implementation and failing storage responses.
     _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+    -- Progressive dungeon unlock (2026-10-11) is a port for unrelated start/settlement/dispatch fixtures:
+    -- every start passes, no clear is recorded, the client locks nothing. dungeon_unlock_regression.py
+    -- loads the authored DungeonUnlockPolicyLogic, which replaces this global.
+    _DungeonUnlockPolicyLogic = {
+        EvaluateStartGate = function() return { ok = true, code = 'OK' } end,
+        EvaluateBossClear = function() return { qualifying = false, code = 'NOT_GATED' } end,
+        BuildClientUnlockSnapshot = function() return { schemaVersion = 1, unlockedCount = 0 } end }
     -- Regional policy is an explicit permission port for unrelated fixtures. Dedicated policy tests
     -- replace this with the authored cache and a controlled native PolicyService callback.
     _PaidRandomPolicyLogic = {

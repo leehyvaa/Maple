@@ -145,6 +145,8 @@
 | `hidden` | ×1.75 | ×1.30 | 각각 +8%p | +3%p | ×0.90 | ×1.60 | 각각 +25%p |
 | `dimensional` | ×2.50 | ×1.60 | 각각 +12%p | +5%p | ×0.80 | 차원 결정 1개 확정 | 스킬북은 BASE/DIMENSIONAL 별도 데이터 판정 |
 
+- 2026-10-11 보스 강도 점검: 실전에서 보스가 일반 노드보다 약했던 원인은 배율이 아니라 수동 탐험 공유 보스전이 메인·히든 보스를 자리표시 HP 600과 1등급 능력치로 만들던 버그였습니다(`SharedBossEncounterDomainLogic`, 상세는 10_Dungeon_Exploration_Details 보스 HP 절). 버그만 고치고 `DUNGEON_ROLE_STAT_BP_JSON`의 BOSS 배율과 히든·차원 공용 배율은 그대로 두었습니다. 수정 후 권장 전투력 대표 소대 1회 풀피 도전의 보스 HP 감소는 시뮬레이션 기준 약 34~42%입니다.
+
 #### 1.3.0 일반 보스 추가 스킬·2페이즈
 
 - 일반 보스는 자기 대표 스킬과 무작위 추가 스킬 하나, 총 2개를 보유합니다. 추가 등급은 하급 희귀·중급 영웅·상급 전설·최상급 전설입니다. **최상급은 자기 전설 1개 + 다른 전설 1개**이며 궁극을 사용하지 않습니다.
@@ -541,4 +543,4 @@ graph TD
 
 공용 이벤트 `evt_life_spring`(생명의 샘)은 `쉬었다 간다`와 `지나간다`를 제시한다. 쉬면 스탯·행운 보정 없이 70% 확률로 파티 전원의 경상·중상과 체력을 완전히 회복한다. 나머지 30%는 파티 전원에게 최대 체력의 30% 즉시 피해를 준 뒤, 50던전 틱 동안 받는 피해 +20%를 적용한다. 지나가기는 파티 상태를 변경하지 않는다.
 
-확률은 `EventEffectData`의 `WEIGHTED_REWARD` 가중치 70/30이며 부모 `extraJson.outcomes`로 성공/실패와 공개 성공률을 함께 기록한다. 성공은 `PARTY_FULL_RECOVERY`, 실패는 `PARTY_MAX_HP_DAMAGE_RATE(value=0.3, ignore_damage_taken=true)` 다음 `TIMED_COMBAT_STATUS(status=TEMP_DAMAGE_TAKEN, magnitude_bp=2000, duration_ticks=50)` 순서다. 상황·결과 문구는 `event.life_spring.*`, 선택지는 `event.choice.evt_life_spring.*`다.
+확률은 `EventEffectData`의 `WEIGHTED_REWARD` 가중치 70/30이며 부모 `extraJson.outcomes`로 성공/실패와 공개 성공률을 함께 기록한다. 성공은 `PARTY_FULL_RECOVERY`, 실패는 `PARTY_MAX_HP_DAMAGE_RATE(value=0.3, ignore_damage_taken=true)` 다음 `TIMED_COMBAT_STATUS(status=TEMP_DAMAGE_TAKEN, magnitude_bp=2000, duration_ticks=50)` 순서다. 상황·결과 문구는 `event.life_spring.*`, 선택지는 `event.choice.evt_life_spring.*`다. 2026-10-11부터 상황 문구(`event.life_spring.prompt`)는 다른 이벤트처럼 짧은 장면 설명과 "잠시 쉬었다 갈까요?" 질문만 두고 확률·효과를 적지 않는다. 대신 서버가 `DungeonEventLogic.BuildChoiceCheckPreview`에서 스탯 판정이 없는 선택지의 `WEIGHTED_REWARD` SUCCESS 가중치 비율을 `hasFixedOdds=true, successChanceBp`로 투영하고, 클라이언트는 이를 선택지 옆 확률 칩(70%)으로만 표시한다. 스탯 판정 태그·스탯 힌트 문구는 만들지 않는다. 규칙 도감 설명도 같은 짧은 문구를 사용한다.

@@ -366,7 +366,9 @@ script OperatorWorkspaceUILogic extends Logic
 		-- Maker testing pages cannot be entered by live button or category routes.
 		self._T.pageVersion = (self._T.pageVersion or 0) + 1
 		if pageId == "TEST_TOOLS" and not Environment:IsMakerPlay() then pageId = "TOOLS" end
-		if _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" then _UIScreenHistoryLogic:CaptureCurrent() end
+		-- A result page reopening itself (status, continue, retry) is the same visit: Back returns to the page that started it.
+		local sameResult = pageId == "OPERATION_RESULT" and self.PageId == "OPERATION_RESULT"
+		if _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" and not sameResult then _UIScreenHistoryLogic:CaptureCurrent() end
 		if pageId ~= "RECLAIM_EDIT" and pageId ~= "RECLAIM_REVIEW" and pageId ~= "COMPENSATION_EDIT"
 			and pageId ~= "COMPENSATION_REVIEW" and pageId ~= "COMPENSATION_PICK" and pageId ~= "RESTORE_REVIEW"
 			and pageId ~= "RESTRICT_EDIT" and pageId ~= "FLAG_EDIT" and pageId ~= "ROLE_EDIT"
@@ -2054,7 +2056,8 @@ script OperatorWorkspaceUILogic extends Logic
 		local lines = {}
 		if not ok then table.insert(lines, reasons[code] ~= nil and view:W(reasons[code]) or view:Reason(code)) end
 		if report ~= nil then
-			local states = { READY = "archive_state_ready", PAUSED = "archive_state_paused", COMPLETE = "archive_state_complete", LIMIT_REACHED = "archive_state_limit" }
+			local states = { READY = report.stalled == true and "archive_state_stalled" or "archive_state_ready", PAUSED = "archive_state_paused",
+				COMPLETE = "archive_state_complete", LIMIT_REACHED = "archive_state_limit" }
 			table.insert(lines, string.format(view:W("archive_progress"), states[report.status] ~= nil and view:W(states[report.status]) or tostring(report.status),
 				tostring(report.scanned or 0), tostring(report.exported or 0), tostring(report.failed or 0), tostring(report.limit or 0)))
 			if type(report.lastFailure) == "table" and report.lastFailure.code ~= nil then
@@ -2070,7 +2073,9 @@ script OperatorWorkspaceUILogic extends Logic
 		-- A transient refusal (cooldown, rate limit, busy worker) carries no report, so the last job's actions stay usable.
 		local transient = code == "EXPLORER_STORAGE_COOLDOWN" or code == "RATE_LIMITED" or code == "EXPLORER_BUSY"
 		if report ~= nil then
-			local nextVerb = report.status == "LIMIT_REACHED" and "more" or report.status == "PAUSED" and "start" or nil
+			-- A READY job the server reports as stalled (same error, no progress) may be restarted under its scan ID.
+			local retry = report.status == "PAUSED" or (report.status == "READY" and report.stalled == true)
+			local nextVerb = report.status == "LIMIT_REACHED" and "more" or retry and "start" or nil
 			self._T.archiveNext = nextVerb ~= nil and { verb = nextVerb, scanId = tostring(report.scanId or "") } or nil
 			-- A read that keeps failing would pause every retry; the operator may skip exactly that account.
 			local paused = report.status == "PAUSED" and report.pendingReadFailure ~= nil

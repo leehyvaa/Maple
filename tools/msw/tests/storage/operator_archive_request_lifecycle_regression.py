@@ -134,6 +134,30 @@ class OperatorArchiveRequestLifecycleTests(unittest.TestCase):
             assert(next.ok and next.report.scanId~='archive-copy-1234' and next.report.limit==1000, 'a finished job must not block a new one')
         ''')
 
+    def test_stalled_running_archive_restarts_only_under_its_own_scan_id(self):
+        # A READY job whose error repeats with no progress used to block every restart until the 600 s TTL.
+        self.h.lua.execute(r'''
+            assert(start().ok and reads==1)
+            local session=explorer.Sessions.operator
+            session.scan.lastFailure={code='ACCOUNT_LIST_FAILED'}
+            _UtilLogic.ElapsedSeconds=200 -- one 60 s tick without progress: still working
+            assert(not explorer:ScanStatus('operator').report.stalled)
+            local early=explorer:Run('operator',{'accounts','archive','1000','archive-copy-1234'})
+            assert(early.code=='AUTOMATIC_ARCHIVE_ACTIVE' and reads==1)
+            _UtilLogic.ElapsedSeconds=230 -- two ticks (120 s) since the last progress
+            assert(explorer:ScanStatus('operator').report.stalled==true)
+            _UtilLogic.ElapsedSeconds=233
+            local fresh=explorer:Run('operator',{'accounts','archive','1000'})
+            assert(fresh.code=='AUTOMATIC_ARCHIVE_ACTIVE' and reads==1, 'a fresh start replaced the stalled job')
+            _UtilLogic.ElapsedSeconds=236
+            local other=explorer:Run('operator',{'accounts','archive','1000','another-scan-0001'})
+            assert(other.code=='AUTOMATIC_ARCHIVE_ACTIVE' and reads==1, 'another scan ID replaced the stalled job')
+            _UtilLogic.ElapsedSeconds=239
+            local retried=explorer:Run('operator',{'accounts','archive','1000','archive-copy-1234'})
+            assert(retried.ok and retried.report.scanId=='archive-copy-1234' and retried.report.status=='READY' and reads==2)
+            assert(not retried.report.stalled and explorer.Sessions.operator.scan.lastFailure==nil)
+        ''')
+
     def test_single_account_export_cannot_replace_the_archive_document_in_flight(self):
         self.h.lua.execute(r'''
             assert(start().ok)

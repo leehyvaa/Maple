@@ -607,6 +607,6 @@ DAILY_ECONOMY_TARGETS
 
 ## 던전·리그 라이벌 전투력
 
-`SnapshotMatchRuleData`의 `DUNGEON_LOW_POWER_PERCENT=88`, `DUNGEON_SIMILAR_POWER_PERCENT=97`, `DUNGEON_HIGH_POWER_PERCENT=106`, `DUNGEON_USER_TOLERANCE_BP=200`이 일반 탐험의 권위 값이다. 밴드 구분은 약함·비슷함·강함을 유지한다. 비슷함은 권장 전투력 소대 상대 라이벌 승률 약 50%, 회복 없는 일반 노드 2연승·3연승 아슬아슬(평균 돌파 2.7)에 맞춘 값이다(약함 승률 약 18%, 강함 약 78%). AI 소대는 기준 소대의 장비·슬롯 스킬 지출 비율을 따르고 획득 가능(`dropEnabled`) 장비만 쓴다. DB 소대는 비슷함·강함 각 1팀만 실제 합계 기준 ±2%에서 사용하며 나머지는 AI다.
+`SnapshotMatchRuleData`의 `DUNGEON_LOW_POWER_PERCENT=97`, `DUNGEON_SIMILAR_POWER_PERCENT=107`, `DUNGEON_HIGH_POWER_PERCENT=117`, `DUNGEON_USER_TOLERANCE_BP=200`이 일반 탐험의 권위 값이다. 밴드 구분은 약함·비슷함·강함을 유지한다. 2026-10-11에 이전 88·97·106(비슷함 = 권장 전투력 소대 상대 라이벌 승률 약 50%, 약함 약 18%, 강함 약 78% 기준)에서 라이벌을 약 10% 강하게 올렸다. 정수 퍼센트라 실제 상승폭은 +10.2~10.4%이며, 상향 후 승률은 다시 측정하지 않았다. AI 소대는 기준 소대의 장비·슬롯 스킬 지출 비율을 따르고 획득 가능(`dropEnabled`) 장비만 쓴다. DB 소대는 비슷함·강함 각 1팀만 실제 합계 기준 ±2%에서 사용하며 나머지는 AI다.
 
 리그 AI는 활성 등급별 던전 권장 전투력 평균 100%를 사용한다(현재 하급 2260·중급 3620·상급 4870·최상급 6330). `LeagueTierData.opponentPowerPercent`는 호환 열로 100을 기록하며 생성 배율로 사용하지 않는다. `MEMBER_POWER_VARIANCE_BP`도 기존 카탈로그 호환 값이며 V3 AI 목표에 편차를 주지 않는다. 챔피언스의 기존 매칭 밴드 데이터는 별도 경로에서 유지한다.

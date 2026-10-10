@@ -238,8 +238,19 @@ script OperatorDataExplorerLogic extends Logic
 			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
 			atomicSnapshot=false,enumerationComplete=scan.status=="COMPLETE"}
 		report.automaticArchive=scan.archive==true
+		report.stalled=self:IsArchiveStalled(session)
 		if scan.status=="READY" and not scan.archive then report.nextCommand="accounts scan-next "..scan.id.." "..tostring(scan.scanned) end
 		return {ok=true,code="OK",report=report}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsArchiveStalled(table session)
+		-- Progress refreshes `expires`; an archive still READY with an error and two worker ticks without progress is stalled.
+		local scan=session~=nil and session.scan or nil
+		if scan==nil or not scan.archive or scan.status~="READY" or scan.lastFailure==nil then return false end
+		local policy=self:GetPolicy()
+		local progressAt=(session.expires or 0)-policy.OPS_SCAN_TTL_SECONDS
+		return _UtilLogic.ElapsedSeconds-progressAt>=policy.OPS_ARCHIVE_INTERVAL_SECONDS*2
 	end
 
 	@ExecSpace("ServerOnly")
@@ -310,7 +321,9 @@ script OperatorDataExplorerLogic extends Logic
 		-- A repeated start must not replace a running worker's scan; paused or expired archives may restart.
 		local active=self.Sessions[userId]
 		local live=active~=nil and active.scan~=nil and active.scan.archive and (active.expires or 0)>=_UtilLogic.ElapsedSeconds
-		if live and active.scan.status=="READY" then
+		-- A running job is not replaced, except a stalled one (its error repeating with no progress), which the
+		-- operator may restart under its own scan ID: receiver checkpoints keep the archived accounts skipped.
+		if live and active.scan.status=="READY" and not (self:IsArchiveStalled(active) and tokens[4]==active.scan.id) then
 			return {ok=false,code="AUTOMATIC_ARCHIVE_ACTIVE",report=self:ScanStatus(userId).report}
 		end
 		-- A fresh start (no scan ID) reports an unfinished archive instead of silently rescanning from the first account;

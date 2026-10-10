@@ -101,12 +101,14 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			["HQ.MANAGEMENT_BUTTON"] = true, ["OBJECTIVES.ACHIEVEMENT_TAB"] = true,
 			["OBJECTIVES.CLOSE"] = true, ["MEMBER.SKILL_LOADOUT"] = true,
 			["LOADOUT.SLOT_1"] = true, ["LOADOUT.APPLY"] = true, ["MANUAL.JOURNAL"] = true,
-			["MANUAL.NODE_ACTIONS"] = true, NONE = true }
+			["MANUAL.NODE_ACTIONS"] = true, NONE = true, CONFIRM = true }
 		if fixedTargets[targetKey] == true then return true end
+		-- `FILM:<HelpOverlayData screenKey>` hands the step to that help film; reading it sends HELP_READ:<key> (2026-10-11).
+		if string.sub(targetKey, 1, 5) == "FILM:" then return string.len(targetKey) > 5 end
 		-- `MESSAGE:<target>` shows only the message beside that target: no dimmer, no forced click.
 		if string.sub(targetKey, 1, 8) == "MESSAGE:" then
 			local anchor = string.sub(targetKey, 9)
-			return anchor ~= "NONE" and fixedTargets[anchor] == true
+			return anchor ~= "NONE" and anchor ~= "CONFIRM" and fixedTargets[anchor] == true
 		end
 		for _, prefix in ipairs({ "OBJECTIVES.CLAIM:", "MANAGEMENT.CARD:", "MANAGEMENT.DETAIL:", "LOADOUT.STONE:", "DISPATCH.DUNGEON:" }) do
 			if string.sub(targetKey, 1, string.len(prefix)) == prefix and string.len(targetKey) > string.len(prefix) then
@@ -119,6 +121,8 @@ script UIPresentationFeatureCatalogLogic extends Logic
 	method table BuildTutorialCatalog()
 		-- Builds ordered tutorial flows with navigation, target-click, and domain-success completion modes.
 		-- A `NONE` target is a hidden waiting step: it never shows the overlay and only completes by navigation.
+		-- A `CONFIRM` step is a centered message with a confirm button; pressing it advances and takes the
+		-- expectedAction route (2026-10-11). requiredScreen may list several screens joined by "|".
 		local dataSet = _DataService:GetTable("TutorialStepData")
 		if dataSet == nil then return nil end
 		local allowedScreens = { PRODUCT_HOME = true, SCOUT = true, DUNGEON_EXPEDITION = true,
@@ -137,11 +141,16 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			local enabled = dataSet:GetCell(row, "enabled") == "true"
 			if flowId == "" or stepId == "" or stepOrder < 1 or requiredScreen == "" or targetKey == ""
 				or (completionMode ~= "NAVIGATION" and completionMode ~= "TARGET_CLICK"
-					and completionMode ~= "SIGNAL") then return nil end
+					and completionMode ~= "SIGNAL" and completionMode ~= "CONFIRM") then return nil end
 			if completionMode == "TARGET_CLICK" and expectedAction ~= "" then return nil end
 			if completionMode ~= "TARGET_CLICK" and expectedAction == "" then return nil end
-			if allowedScreens[requiredScreen] ~= true or not self:IsAllowedTutorialTarget(targetKey) then return nil end
+			for screen in string.gmatch(requiredScreen, "[^|]+") do
+				if allowedScreens[screen] ~= true then return nil end
+			end
+			if not self:IsAllowedTutorialTarget(targetKey) then return nil end
 			if targetKey == "NONE" and completionMode ~= "NAVIGATION" then return nil end
+			if (targetKey == "CONFIRM") ~= (completionMode == "CONFIRM") then return nil end
+			if string.sub(targetKey, 1, 5) == "FILM:" and completionMode ~= "SIGNAL" then return nil end
 			if string.sub(targetKey, 1, 8) == "MESSAGE:" and completionMode == "TARGET_CLICK" then return nil end
 			if stepIndexById[flowId .. ":" .. stepId] ~= nil then return nil end
 			if lastOrderByFlow[flowId] ~= nil and stepOrder <= lastOrderByFlow[flowId] then return nil end
@@ -164,6 +173,13 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		for _, retired in ipairs({ "OPEN_SCOUT", "RETURN_HOME", "START_SCOUT_1", "INSTANT_SCOUT_1", "DISMISS_SCOUT_1" }) do
 			if stepIndexById["FLOW_MAIN:" .. retired] == nil then
 				stepIndexById["FLOW_MAIN:" .. retired] = stepIndexById["FLOW_MAIN:ENTER_EXPEDITION"]
+			end
+		end
+		-- The trip home after the equip and the scout button lesson became one confirm message that opens the
+		-- scout screen (2026-10-11); saves parked on either resume at that message.
+		for _, retired in ipairs({ "RETURN_HOME_AFTER_EQUIP", "VISIT_SCOUT" }) do
+			if stepIndexById["FLOW_MAIN:" .. retired] == nil then
+				stepIndexById["FLOW_MAIN:" .. retired] = stepIndexById["FLOW_MAIN:SKILL_SYNERGY"]
 			end
 		end
 		return { stepsByFlow = stepsByFlow, stepIndexById = stepIndexById }

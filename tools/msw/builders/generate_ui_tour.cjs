@@ -23,7 +23,7 @@ const labels = {
   TutorialGroup:'튜토리얼', MotionOverlayGroup:'획득·스킬 연출',
 };
 // Retained legacy geometry, purely decorative pieces and admin branches are not visits.
-const ignored = /(?:^|\/)(?:ItemTemplate|RowTemplate|Template|\w*Template|Dim|Dimmer|Backdrop|StartupBlackout|TestControls|Dismiss\w*|LargeScreen\w*|WarehousePickerDim|CharacterRail|InstructorTab|SpecialTab|Left|Center|Right|MainWindow|LoadingSpinner|HeaderContentGrid)(?:\/|$)|\/Inbox(?:\/|$)/;
+const ignored = /(?:^|\/)(?:ItemTemplate|RowTemplate|Template|\w*Template|Dim|Dimmer|Backdrop|StartupBlackout|TestControls|Dismiss\w*|LargeScreen\w*|WarehousePickerDim|CharacterRail|InstructorTab|SpecialTab|Left|Center|Right|MainWindow|LoadingSpinner|HeaderContentGrid|EventOutcomeFx)(?:\/|$)|\/Inbox(?:\/|$)/;
 const noise = /(?:Icon|Theme|Badge|Arrow\d|Telegraph\d|HitFlash|Impact|Crack|Selected|SelectionMark|CostRow\d|LevelRow|StatusText|Footer|Cards|CheckTag|Chance|Shade|Forest|Illustration|Rival\d|Slash|SealedChest|DragGhost|LossEffects|Content$)/;
 const defaults = {
   ExpeditionMaintenanceUI:['ScreenRoot/Window/Gallery'],

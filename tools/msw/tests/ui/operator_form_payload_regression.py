@@ -466,6 +466,15 @@ class OperatorFormPayloadTests(unittest.TestCase):
             workspace:ShowArchiveResult({ report = paused }, true, "OK")
             assert(controls["PageHost/ResultPage/BulkPause"].Enable == false and workspace._T.archiveSkip == nil,
                 "a pause without a failed read must not offer a skip")
+            -- A running job offers no action until the server reports it stalled; then [Retry] restarts it under its ID.
+            local running = { kind = "DE_ACCOUNT_SCAN", status = "READY", scanId = "scan-2", scanned = 9, exported = 9,
+                failed = 0, limit = 1000, lastFailure = { code = "ACCOUNT_LIST_FAILED" } }
+            workspace:ShowArchiveResult({ report = running }, true, "OK")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == false and workspace._T.archiveNext == nil)
+            running.stalled = true
+            workspace:ShowArchiveResult({ report = running }, true, "OK")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == true and workspace._T.archiveNext.verb == "start"
+                and workspace._T.archiveNext.scanId == "scan-2", "a stalled job had no way to restart")
         ''')
 
     def test_advanced_console_keeps_its_existing_quoting_and_alias_contract(self):
