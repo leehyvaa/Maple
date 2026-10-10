@@ -113,8 +113,19 @@ script CombatVisualPresetLogic extends Logic
 			if isvalid(strip) then
 				local st = strip.UITransformComponent
 				st.AnchorsMin, st.AnchorsMax, st.Pivot = Vector2(.5,.5), Vector2(.5,.5), Vector2(.5,0)
-				local dx, dy = head.x+status.x-hp.x, head.y+32+status.y-hp.y
 				local radians = math.rad(hp.rotation)
+				local dx, dy = head.x+status.x-hp.x, head.y+32+status.y-hp.y
+				if record ~= nil and not record.avatar then
+					-- Monster art heights differ, so the icon row hangs a fixed gap under the HP bar instead of the head.
+					local below = self:HpBarBottom(hpText) * hp.scaleY
+					dx = -below*math.sin(radians) + status.x
+					dy = below*math.cos(radians) - 4 - strip.UITransformComponent.RectSize.y + status.y
+					if not record.hudLayoutLogged then
+						record.hudLayoutLogged = true
+						log("[VRF] monster hud key=" .. key .. " head=" .. tostring(head.y) .. " barBottom=" .. tostring(below)
+							.. " stripDy=" .. tostring(dy))
+					end
+				end
 				st.anchoredPosition = Vector2((dx*math.cos(radians)+dy*math.sin(radians))/hp.scaleX,
 					(-dx*math.sin(radians)+dy*math.cos(radians))/hp.scaleY)
 				-- Cancel HP scale before counter-rotating the slots; the opposite order shears icons.
@@ -129,6 +140,15 @@ script CombatVisualPresetLogic extends Logic
 			cueText.UITransformComponent.UIScale = Vector3(cue.scaleX,cue.scaleY,1)
 			cueText.UITransformComponent.UIRotation = Vector3(0,0,cue.rotation)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number HpBarBottom(Entity hpText)
+		-- Bottom edge of the HP gauge in the HP label's local space; the label edge stands in when no gauge exists.
+		local bar = hpText:GetChildByName("HPBar")
+		if not isvalid(bar) then return -hpText.UITransformComponent.RectSize.y / 2 end
+		local t = bar.UITransformComponent
+		return t.anchoredPosition.y - t.RectSize.y * t.Pivot.y
 	end
 
 	@ExecSpace("ClientOnly")
