@@ -138,6 +138,20 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             end
         """)
 
+    def test_recipient_leaving_during_payload_read_returns_without_staging(self):
+        self.lua.execute("""
+            local owner=users["recipient-user"]
+            local valid=isvalid
+            isvalid=function(entity) return entity==owner and owner.PlayerComponent~=nil or entity~=owner and valid(entity) end
+            operations.Read=function()
+                owner.PlayerComponent=nil
+                return {ok=true,data={targetUserId="recipient-user",targetProfileCode="recipient-profile"}}
+            end
+            local ok,result=pcall(function() return compensation:LoadFrozenPayload(owner,{operationId="departing-user"}) end)
+            assert(ok, "disconnected owner was dereferenced after storage yield")
+            assert(not result.ok and result.code=="OWNER_NOT_FOUND")
+        """)
+
     def test_custom_quantity_is_frozen_and_commit_does_not_accept_replacement(self):
         self.h.load_class('DimensionCrystalSplitLogic', {'AttachmentCrystal','RegradeAttachment'})
         self.lua.execute('''

@@ -144,6 +144,17 @@ class DungeonUnlockRecordRegression(unittest.TestCase):
         self.h.load_class('SettlementRewardSupportLogic', {'SupportRecordDungeonBossClearOnce'})
         self.h.lua.execute(SHARED_RUN)
 
+    def test_unreadable_existing_clear_is_preserved_by_settlement(self):
+        self.h.lua.execute("""
+            local data={dataVersion=9,dungeonProgress={schemaVersion=1,
+                bossClears={schemaVersion=1,DUN_LOW_FOREST="unreadable-original"}}}
+            local result=_SettlementRewardSupportLogic:SupportRecordDungeonBossClearOnce(
+                data,sharedRun('DUN_LOW_FOREST','FINISHED_PORT',4000))
+            assert(not result.mutated and result.code=="PROGRESS_UNREADABLE")
+            assert(data.dungeonProgress.bossClears.DUN_LOW_FOREST=="unreadable-original")
+            assert(data.dataVersion==9)
+        """)
+
     def test_records_only_main_boss_at_threshold_with_successful_exit(self):
         self.h.lua.execute('''
             local support = _SettlementRewardSupportLogic
@@ -283,7 +294,8 @@ class DungeonUnlockMigrationRegression(unittest.TestCase):
             assert(third.ok and not third.changed and _HttpService:JSONEncode(cold.dungeonProgress) == kept)
             -- Unreadable or future-versioned progress blocks the load instead of being replaced.
             for _, bad in ipairs({'x', {schemaVersion = 2, bossClears = {schemaVersion = 1}},
-                {schemaVersion = 1, bossClears = 'x'}, {schemaVersion = 1, bossClears = {schemaVersion = 9}}}) do
+                {schemaVersion = 1, bossClears = 'x'}, {schemaVersion = 1, bossClears = {schemaVersion = 9}},
+                {schemaVersion = 1, bossClears = {schemaVersion = 1, DUN_LOW_FOREST = 'broken'}}}) do
                 local data = {schemaVersion = 4, dungeonProgress = bad}
                 local before = _HttpService:JSONEncode(data)
                 assert(not logic:SupportValidateStoredSettings(data).ok, before)

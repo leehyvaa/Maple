@@ -121,18 +121,24 @@ class ContextActionTests(unittest.TestCase):
             assert(rest.portEscapeVisible and rest.portEscapeText=='ui.manual.093' and not rest.portEscapeEnabled)
         ''')
 
-    def test_boss_node_keeps_challenge_gate_and_retreat(self):
+    def test_boss_node_camps_retreats_and_puts_the_gate_on_the_escape_slot(self):
+        # 2026-10-11: arriving already joins the boss battle, so there is no boss-challenge button; the opened
+        # central gate uses the rest-port escape slot.
         h = policy_harness()
         h.lua.execute('''
             for _,nodeType in ipairs({'BOSS','BOSS_GATE'}) do
                 local manual=manualAt(nodeType)
                 local dto=policy:BuildContextActions(manual,nodeType)
-                assert(dto.first=='ui.manual.097' and dto.firstKind=='BOSS' and dto.second=='ui.manual.098')
-                assert(policy:ResolveContextCommand(manual,1).command=='USE_NODE')
+                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP' and dto.second=='ui.manual.098')
+                assert(not dto.portEscapeVisible, 'a closed gate shows no escape button')
+                assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
                 assert(policy:ResolveContextCommand(manual,2).command=='ROUT')
                 manual.environment.centralGateOpen=true
                 dto=policy:BuildContextActions(manual,nodeType)
-                assert(dto.first=='ui.manual.096' and policy:ResolveContextCommand(manual,1).command=='USE_CENTRAL_GATE')
+                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP')
+                assert(dto.portEscapeVisible and dto.portEscapeEnabled and dto.portEscapeText=='ui.manual.096')
+                assert(dto.portEscapeStyle=='PORT_ESCAPE')
+                assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
             end
             local engaged=manualAt('BOSS',{bossEngaged=true})
             local hidden=policy:BuildContextActions(engaged,'BOSS')
@@ -163,6 +169,14 @@ class TacticalMenuSourceTests(unittest.TestCase):
             encoding='utf-8')
         self.assertIn('GetChildByName("CampIcon", false)', presenter)
         self.assertIn('dto.firstKind == "CAMP"', presenter)
+
+    def test_escape_button_sends_the_central_gate_on_boss_nodes(self):
+        source = (ROOT / 'RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua').read_text(encoding='utf-8')
+        start = source.index('method void HandleEscapeAction()')
+        body = source[start:source.index('REPLAY_SKIPPED', start)]
+        self.assertIn('self:SendCommand("USE_CENTRAL_GATE", "")', body)
+        self.assertIn('centralGateOpen == true', body)
+        self.assertIn('"BOSS_GATE"', body)
 
 
 if __name__ == '__main__':

@@ -68,6 +68,20 @@ class InvasionStorageRegression(unittest.TestCase):
                         reloaded=_HttpService:JSONEncode(restored.value)
                     ''')
                     self.assertEqual(json.loads(str(self.lua.globals().reloaded)), expected)
+                    # Additive display state must survive the released wire/checkpoint path without touching receipts.
+                    self.lua.execute("""
+                        local restored={value=_HttpService:JSONDecode(reloaded)}
+                        restored.value.run.manual.environment.latestDungeonIncident='HIDDEN_BOSS_UNSEALED'
+                        local payload=_PlayerRunStateComponent:EncodeData(restored.value,'MANUAL_COMMAND')
+                        local savedAgain=_ExplorationCheckpointStorageLogic:Save(owner,_HttpService:JSONDecode(payload))
+                        assert(savedAgain.ok)
+                        local loadedAgain=_ExplorationCheckpointStorageLogic:Load(owner,savedAgain.reference)
+                        assert(loadedAgain.ok)
+                        incidentReloaded=_HttpService:JSONEncode(loadedAgain.value)
+                    """)
+                    with_incident = copy.deepcopy(expected)
+                    with_incident['run']['manual']['environment']['latestDungeonIncident'] = 'HIDDEN_BOSS_UNSEALED'
+                    self.assertEqual(json.loads(str(self.lua.globals().incidentReloaded)), with_incident)
                     self.assertEqual(json.loads(str(self.fixture.decode_current(stored).logicalJson)), legacy,
                                      'reading and upgrading rewrote the original record')
 

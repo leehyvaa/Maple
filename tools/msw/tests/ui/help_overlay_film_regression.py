@@ -107,6 +107,23 @@ class HelpOverlayFilm(unittest.TestCase):
             end
         ''')
 
+    def test_action_hook_follows_replaced_dynamic_target(self):
+        self.lua.execute("""
+            local first=ent('first');first.ButtonComponent={}
+            local second=ent('second');second.ButtonComponent={}
+            local disconnected=0
+            function first:DisconnectEvent(event,connection) disconnected=disconnected+1 self.clicked=nil end
+            dynamicTargets={['/action']=first}
+            o:HookAction('/action')
+            dynamicTargets['/action']=second
+            o:HookAction('/action')
+            assert(disconnected==1, 'stale dynamic target retained its handler')
+            assert(type(second.clicked)=='function', 'replacement target is not wired')
+            o.OpenScreen='DUNGEON_EXPEDITION';o.OpenKey='DYNAMIC';o._T.actionPath='/action'
+            second.clicked()
+            assert(o.LastCloseReason=='ACTION')
+        """)
+
     def test_every_visible_feature_is_explained_at_once(self):
         self.lua.execute('''
             assert(o:OpenHelp('DUNGEON_EXPEDITION', false))

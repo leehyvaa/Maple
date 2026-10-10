@@ -62,6 +62,54 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             assert(#selectedIds==3 and snapshot.characters[1].runLockId=='R1')
         ''')
 
+    def test_roster_lists_strongest_members_first(self):
+        # 2026-10-11: the member cards show combat power, so the roster is ordered by it (ties: name, then id).
+        h = self.selection_harness()
+        h.lua.execute('''
+            local snapshot={characters={
+                {characterId='C1',name='하엘',power=120},{characterId='C2',name='샤인',power=480},
+                {characterId='C3',name='피오',power=120},{characterId='C4',name='가람'},
+                {characterId='C5',name='나비',power=900,retired=true},{characterId='C6',name='피오',power=120}}}
+            selectionPolicy.CharacterName=function(_,c) return c.name end
+            local order={}
+            for _,c in ipairs(selectionPolicy:BuildRosterCharacters(snapshot)) do table.insert(order,c.characterId) end
+            assert(table.concat(order,',')=='C2,C3,C6,C1,C4', table.concat(order,','))
+        ''')
+
+    def test_member_grid_fits_four_cards_and_keeps_its_authored_width(self):
+        h = create_harness()
+        h.load_class('UISafeContentLayoutLogic', {'ResizeTree'})
+        h.lua.execute('''
+            local logic=_UISafeContentLayoutLogic
+            logic.Geometry={}
+            Vector2=function(x,y) return {x=x,y=y} end
+            Vector3=function(x,y,z) return {x=x,y=y,z=z} end
+            isvalid=function(v) return v~=nil end
+            log=function() end
+            _SlicedButtonPresentationLogic={FrozenEntities={},IsTransitionRetained=function() return false end}
+            local refreshed=0
+            local item={UITransformComponent={RectSize=Vector2(232,230)}}
+            local scroll
+            local recycler={Item=item,Padding={x=0,y=0,z=0,w=0},Spacing=Vector2(0,0),CrossAxisItemCount=3,
+                Refresh=function() refreshed=refreshed+1 end}
+            recycler.SetViewportRectSize=function(_,size) scroll.UITransformComponent.RectSize=size end
+            scroll={Id='scroll',Name='MemberScroll',Parent={Name='MembersStep'},RecycleScrollView=recycler,
+                UITransformComponent={anchoredPosition=Vector2(-238,-70),RectSize=Vector2(944,460),
+                    AnchorsMin=Vector2(0.5,0.5),AnchorsMax=Vector2(0.5,0.5)},
+                Children={ToTable=function() return {item} end}}
+            recycler.ViewPort=scroll
+            logic.Ports={dispatchMemberRecycler=function() return recycler end}
+            logic:ResizeTree(scroll,1.0952,{},false)
+            local t=scroll.UITransformComponent
+            assert(math.abs(t.RectSize.x-944*1.0952)<0.01 and recycler.CrossAxisItemCount==4, tostring(t.RectSize.x))
+            -- A foreign write (seen live: 944 -> 1167) must not become the authored width of the next pass.
+            t.RectSize=Vector2(1167,460)
+            logic:ResizeTree(scroll,1.0952,{},false)
+            assert(math.abs(t.RectSize.x-944*1.0952)<0.01, 'drifted roster width was adopted: ' .. tostring(t.RectSize.x))
+            assert(math.abs(t.anchoredPosition.x+238*1.0952)<0.01 and recycler.CrossAxisItemCount==4)
+            assert(item.UITransformComponent.RectSize.x==232, 'pooled cells keep their own size')
+        ''')
+
     def test_locked_selected_member_can_be_removed_but_not_added(self):
         h = self.selection_harness()
         h.lua.execute('''

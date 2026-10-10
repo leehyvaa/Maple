@@ -60,7 +60,7 @@ function apply(b, skin = maintenanceSkin()) {
   if (b.find(`${B}/NewSkillCard/Desc`)) b.patch(`${B}/NewSkillCard/Desc`, { enable: false });
   // Without the description line the name/meta pair is centred vertically. Authored here (not only in
   // SkillChoiceUILogic) so HubThemeCatalogLogic, which re-applies its snapshot rect on every navigation, keeps it.
-  for (const [name, pos, size] of [["Name", [-60, 19], [700, 44]], ["Meta", [-10, -24], [800, 30]]]) {
+  for (const [name, pos, size] of [["Name", [35, 8], [840, 44]], ["Meta", [35, -35], [840, 30]]]) {
     const p = `${B}/NewSkillCard/${name}`;
     if (b.find(p)) b.patch(p, { pos, rect_size: size });
   }

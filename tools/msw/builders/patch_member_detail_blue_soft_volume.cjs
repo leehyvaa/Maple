@@ -64,7 +64,9 @@ txt(D+'/Radar/ScaleLabel',17);
 require('./patch_maintenance_radar_geometry.cjs').applyMaintenanceRadarGeometry(b);
 for(let i=1;i<=10;i++){
  const p=D+'/DetailedStats/Row'+i;skin(p,'panel-row',0);txt(p+'/Label',20);txt(p+'/Value',22);
- b.patch(p+'/Value',{pos:[82,0],rect_size:[64,40]});
+ b.patch(p+'/Value',{pos:[72,0],rect_size:[84,40]});
+ b.patch(p+'/Label',{pos:[-32,0],rect_size:[120,40]});
+ b.patchComponent(p+'/Value',T,{BestFit:true,MinSize:16,MaxSize:22,Overflow:2,Padding:{left:0,right:0,top:0,bottom:0}});
 }
 
 // Growth: presets and custom priorities keep existing handlers and state machine.
