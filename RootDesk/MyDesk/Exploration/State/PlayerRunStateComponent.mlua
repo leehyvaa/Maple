@@ -769,6 +769,12 @@ script PlayerRunStateComponent extends Component
 		if dungeon == nil or not dungeon.enabled then
 			return { ok = false, code = "DUNGEON_INVALID", version = data.version }
 		end
+		local unlockResources = manualStartRequest.resources
+		local unlockGate = _DungeonUnlockPolicyLogic:EvaluateStartGate(dungeon.dungeonId,
+			manualStartRequest.squadId or "", unlockResources ~= nil and unlockResources:GetData() or nil)
+		if not unlockGate.ok then
+			return { ok = false, code = unlockGate.code, version = data.version }
+		end
 		if dungeon.grade == "MUTATION" or manualStartRequest.mutationDifficulty ~= nil then
 			local entry = _MutationDifficultyPolicyLogic:ResolveEntryConfig(dungeon,
 				manualStartRequest.mutationDifficulty, nil, DateTime.UtcNow.Elapsed)

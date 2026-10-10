@@ -100,6 +100,58 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsHunterParty(table party)
+		-- True when the party already acts on the PARTY_HUNT persona (own strategy or published plan).
+		if party == nil then return false end
+		if (party.directive or "") == "PARTY_HUNT" then return true end
+		return party.strategyPlan ~= nil and party.strategyPlan.strategyId == "PARTY_HUNT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StampHunterQuota(integer seed, table parties, table partyOrder)
+		-- At least half of the rivals hunt other expeditions. Only generated squads are converted, chosen
+		-- deterministically from the run seed; user squads keep their own published strategy.
+		local count = #(partyOrder or {})
+		if count < 2 then return end
+		local quota = math.ceil((count - 1) / 2)
+		local hunters = 0
+		local candidates = {}
+		for index = 2, count do
+			local party = parties[partyOrder[index]]
+			if party ~= nil then
+				if self:IsHunterParty(party) then
+					hunters += 1
+				elseif (party.sourceKind or "GENERATED") ~= "USER_SNAPSHOT" then
+					table.insert(candidates, { party = party,
+						rank = _DeterministicRandomLogic:HashV1(seed, "RIVAL_HUNTER:" .. tostring(party.partyId)) })
+				end
+			end
+		end
+		table.sort(candidates, function(a, b)
+			if a.rank ~= b.rank then return a.rank < b.rank end
+			return a.party.partyId < b.party.partyId
+		end)
+		local stamped = 0
+		for _, candidate in ipairs(candidates) do
+			if hunters >= quota then break end
+			local party = candidate.party
+			local targets = {}
+			for _, otherId in ipairs(partyOrder) do
+				if otherId ~= party.partyId then table.insert(targets, otherId) end
+			end
+			party.directive = "PARTY_HUNT"
+			party.strategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan({ schemaVersion = 1,
+				strategyId = "PARTY_HUNT", huntTokens = targets, avoidTokens = {}, cooperateTokens = {} })
+			party.autoStrategyState = nil
+			_AutoExplorationDecisionLogic:EnsureAutoStrategyState(party)
+			hunters += 1
+			stamped += 1
+		end
+		log("[VRF] DE-RIVAL HUNTER_QUOTA rivals=" .. tostring(count - 1) .. " quota=" .. tostring(quota)
+			.. " hunters=" .. tostring(hunters) .. " stamped=" .. tostring(stamped))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildInitialEnvironmentState()
 		-- Environment DTO contract: closure, boss, port, weekly/gimmick, hazard, hidden-boss, and boss-session fields.
 		local defaultDungeonId = "DUN_LOW_FOREST"
@@ -309,6 +361,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			table.insert(partyOrder, partyId)
 		end
 		self:StampDefaultHuntAvoid(parties, partyOrder)
+		self:StampHunterQuota(seed, parties, partyOrder)
 		return { ok = true, code = "OK", built = { parties = parties, partyOrder = partyOrder,
 			userRivalCount = userRivalCount, generatedRivalCount = generatedRivalCount } }
 	end

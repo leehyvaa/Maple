@@ -364,6 +364,11 @@ script PlayerRunStateSupportLogic extends Logic
 		result.payloadJson = payloadJson
 		result.stopReason = applied.stopReason
 		result.rivalRetreated = applied.rivalRetreated == true
+		if type(applied.rivalRouted) == "table" and (applied.rivalRouted.partyId or "") ~= "" then
+			-- Optional field: older clients ignore it; the map plays the rival retirement ghost once.
+			result.rivalRouted = { partyId = tostring(applied.rivalRouted.partyId),
+				nodeId = tostring(applied.rivalRouted.nodeId or "") }
+		end
 		if replay ~= nil then
 			result.replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(replay)
 		end
@@ -503,6 +508,10 @@ script PlayerRunStateSupportLogic extends Logic
 		if dungeon == nil or not dungeon.enabled then
 			return runStateHandle:Failure("DUNGEON_INVALID", data.version)
 		end
+		-- Progressive unlock is re-checked at mutation time; the preflight is only an optimization.
+		local unlockGate = _DungeonUnlockPolicyLogic:EvaluateStartGate(dungeon.dungeonId, squadId or "",
+			resourcesHandle ~= nil and resourcesHandle:GetData() or nil)
+		if not unlockGate.ok then return runStateHandle:Failure(unlockGate.code, data.version) end
 		local frozenMutationConfig = nil
 		if dungeon.grade == "MUTATION" or mutationDifficulty ~= nil then
 			local savedResources = resourcesHandle ~= nil and resourcesHandle:GetData() or nil
@@ -1178,6 +1187,14 @@ script PlayerRunStateSupportLogic extends Logic
 			local rivalDefeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
 				manual, rivalParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
 			if not rivalDefeat.ok then return rivalDefeat end
+			if type(rivalDefeat.outcome) == "table" and rivalDefeat.outcome.routed == true then
+				-- One-off presentation fact: the routed rival leaves the client projection, so the map
+				-- needs its id and contact node to play the retirement ghost. Never persisted.
+				applied.rivalRouted = { partyId = tostring(rivalParty.partyId or ""),
+					nodeId = tostring(rivalDefeat.outcome.defeatNodeId or rivalParty.nodeId or "") }
+				log("[VRF] DE-RIVAL ROUTED_FLAG party=" .. applied.rivalRouted.partyId
+					.. " node=" .. applied.rivalRouted.nodeId)
+			end
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 			_ManualExplorationPartyDomainLogic:FreezeActionGauge(manual, playerParty, "RIVAL", "RIVAL_WIN")

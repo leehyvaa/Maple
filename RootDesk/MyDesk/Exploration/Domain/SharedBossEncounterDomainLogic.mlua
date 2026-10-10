@@ -154,6 +154,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		if encounter.bossKind == "HIDDEN" and run.environment.hiddenBoss ~= nil then
 			run.environment.hiddenBoss.hp = hp
 			run.environment.hiddenBoss.maxHp = encounter.maxHp
+			run.environment.hiddenBoss.hpCanonical = encounter.hpCanonical == true
 		elseif encounter.bossKind == "DIMENSIONAL" and run.environment.dimensionalBoss ~= nil then
 			run.environment.dimensionalBoss.hp = hp
 			run.environment.dimensionalBoss.maxHp = encounter.maxHp
@@ -161,6 +162,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		else
 			run.environment.bossHp = hp
 			run.environment.bossMaxHp = encounter.maxHp
+			run.environment.bossHpCanonical = encounter.hpCanonical == true
 		end
 	end
 
@@ -294,7 +296,17 @@ script SharedBossEncounterDomainLogic extends Logic
 	method table BuildBossCombatEncounter(table run, table encounter, table party)
 		-- Constructs the authentic boss combat encounter with full skills, stats, and tier scaling.
 		local dungeonId = run ~= nil and (run.dungeonId or (run.manual ~= nil and run.manual.dungeonId)) or "DUN_LOW_FOREST"
-		local gradeOrder = run ~= nil and (run.dungeonGradeOrder or (run.manual ~= nil and run.manual.dungeonGradeOrder)) or 1
+		local gradeOrder = run ~= nil and (run.dungeonGradeOrder or (run.manual ~= nil and run.manual.dungeonGradeOrder)) or nil
+		if (gradeOrder == nil or gradeOrder < 1) and run ~= nil then
+			-- Manual runs carry the grade only on the frozen definition or the catalog row.
+			local frozen = run.frozenDungeonDefinition
+			gradeOrder = frozen ~= nil and frozen.gradeOrder or nil
+			if (gradeOrder == nil or gradeOrder < 1) and _DungeonCatalogLogic ~= nil then
+				local catalogDungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+				gradeOrder = catalogDungeon ~= nil and catalogDungeon.gradeOrder or nil
+			end
+		end
+		if gradeOrder == nil or gradeOrder < 1 then gradeOrder = 1 end
 		local themeId = run ~= nil and (run.dungeonTheme or (run.manual ~= nil and run.manual.dungeonTheme)) or "THEME_FOREST"
 		local encounterKind = encounter.bossKind == "DIMENSIONAL" and "DIMENSIONAL_BOSS"
 			or (encounter.bossKind == "HIDDEN" and "HIDDEN_BOSS" or "BOSS")
@@ -969,6 +981,9 @@ script SharedBossEncounterDomainLogic extends Logic
 			local fixedNode = _ExplorationRunQueryLogic:GetBossNodeId(run)
 			if fixedNode ~= "" and party.nodeId ~= fixedNode then return {ok=false,code="BOSS_NODE_MISMATCH"} end
 			actionContext.tier = run.environment ~= nil and (run.environment.bossTier or "STANDARD") or "STANDARD"
+			-- The exploration pool starts as the MANUAL_BOSS_INITIAL_HP placeholder; the first real
+			-- battle converts it to the catalog/tier HP while keeping the damage ratio.
+			actionContext.hpIsProxy = run.environment == nil or run.environment.bossHpCanonical ~= true
 			actionContext.hp = run.environment ~= nil and run.environment.bossHp or nil
 			actionContext.maxHp = run.environment ~= nil and run.environment.bossMaxHp or nil
 			actionContext.nodeId = fixedNode ~= "" and fixedNode or party.nodeId
@@ -979,6 +994,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 		elseif actionContext.bossKind == "HIDDEN" and run.environment ~= nil and run.environment.hiddenBoss ~= nil then
 			local hidden = run.environment.hiddenBoss
+			actionContext.hpIsProxy = hidden.hpCanonical ~= true
 			actionContext.hp = hidden.hp
 			actionContext.maxHp = hidden.maxHp
 			actionContext.nodeId = hidden.nodeId

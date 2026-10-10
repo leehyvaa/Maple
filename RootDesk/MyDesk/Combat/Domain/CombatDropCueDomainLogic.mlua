@@ -54,9 +54,45 @@ script CombatDropCueDomainLogic extends Logic
 				extraIndex += 1
 			end
 		end
-		local count = 0
-		for _, death in ipairs(deaths) do count += #(death.drops or {}) end
-		log("DE-DROP REPLAY_ATTACHED monsters=" .. tostring(#deaths) .. " icons=" .. tostring(count))
+		-- Drops at the rarest grade this dungeon's monsters can drop flash on the board (2026-10-11). A dungeon whose
+		-- best drop is COMMON marks nothing, so ordinary loot never flashes.
+		local dungeonId = run ~= nil and (run.dungeonId or "") or ""
+		local dungeonEntry = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		local top = self:TopDropGradeOrder(dungeonId, dungeonEntry ~= nil and (dungeonEntry.gradeOrder or 1) or 1)
+		local count, marked = 0, 0
+		for _, death in ipairs(deaths) do
+			for _, row in ipairs(death.drops or {}) do
+				count += 1
+				local grade = _GrowthItemCatalogLogic:ResolveItemGrade(row.templateId or row.resourceId or "", row.kind or "", 0)
+				if top > 1 and _GrowthItemCatalogLogic:GradeOrder(grade) >= top then
+					row.topGrade = true
+					marked += 1
+				end
+			end
+		end
+		log("DE-DROP REPLAY_ATTACHED monsters=" .. tostring(#deaths) .. " icons=" .. tostring(count)
+			.. " topGrade=" .. tostring(top) .. " marked=" .. tostring(marked))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer TopDropGradeOrder(string dungeonId, integer dungeonGradeOrder)
+		-- The rarest item grade the dungeon's monster pool drops from its authored BASE tables (rows gated by the
+		-- dungeon grade), cached per dungeon; 1 when nothing is known.
+		self._T.topDropGrade = self._T.topDropGrade or {}
+		local key = dungeonId .. ":" .. tostring(dungeonGradeOrder)
+		local cached = self._T.topDropGrade[key]
+		if cached ~= nil then return cached end
+		local top = 1
+		for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "")) do
+			for _, drop in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(entry.monsterId or "", "BASE")) do
+				if (drop.minGradeOrder or 1) <= dungeonGradeOrder then
+					local grade = _GrowthItemCatalogLogic:ResolveItemGrade(drop.itemTemplateId or "", drop.itemKind or "", 0)
+					top = math.max(top, _GrowthItemCatalogLogic:GradeOrder(grade))
+				end
+			end
+		end
+		self._T.topDropGrade[key] = top
+		return top
 	end
 
 end

@@ -12,6 +12,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	property Entity EffectTemplate = "6e1e268a-f9ef-44b3-8638-6c9106173290"
 	property Entity Notice = "6c608e82-3f1c-4b80-be98-4cb0a08a947a"
 	property table InstalledContexts = nil
+	property table RivalGhost = nil
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -84,9 +85,10 @@ script ManualCombatOutcomePresenterLogic extends Logic
 		-- Attaches presentation-only injury facts to this replay; no replay persistence or extra RPC.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
-		if result.replay == nil or plan.action ~= "REPLAY" then return end
 		local run = c.GetRun()
 		local runId = run ~= nil and (run.runId or "") or ""
+		self:StageRivalRout(c, runId, result)
+		if result.replay == nil or plan.action ~= "REPLAY" then return end
 		self:UseRun(runId)
 		self:CaptureOrigins(c)
 		self.Pending = nil
@@ -111,6 +113,34 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void StageRivalRout(table c, string runId, table result)
+		-- Pins a server-confirmed retiring rival's marker before the replay hides the map; the ghost plays on return.
+		local routed = result ~= nil and result.rivalRouted or nil
+		if type(routed) ~= "table" then return end
+		local partyId = tostring(routed.partyId or "")
+		if partyId == "" or runId == "" then return end
+		self:UseRun(runId)
+		local key = "rival-rout:" .. partyId
+		if self.Seen[key] == true then return end
+		self:FinishRivalGhost("RESTAGED")
+		if not _ManualExplorationMapPresenterLogic:HoldRivalMarker(partyId, c.GetManual(), tostring(routed.nodeId or "")) then
+			log_warning("DE-MAP RIVAL_GHOST_SKIPPED party=" .. partyId .. " reason=MARKER_UNAVAILABLE")
+			return
+		end
+		self.RivalGhost = { key = key, runId = runId, partyId = partyId, ready = false, started = false }
+		log("DE-MAP RIVAL_GHOST_STAGED party=" .. partyId .. " node=" .. tostring(routed.nodeId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishRivalGhost(string reason)
+		-- Releases the pinned marker immediately (run change, screen left, session end).
+		local ghost = self.RivalGhost
+		if ghost == nil then return end
+		self.RivalGhost = nil
+		_ManualExplorationMapPresenterLogic:ReleaseRivalMarker(ghost.partyId, reason)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResolveReplayOutcome(table cue)
 		-- Confirms feedback only from the final END consumed by the current combat outro.
 		local pending = self.Pending
@@ -129,6 +159,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	method void ArmReturn()
 		-- Only the completed replay handoff releases the pending map feedback.
 		if self.Pending ~= nil and self.Pending.confirmed == true then self.Pending.ready = true end
+		if self.RivalGhost ~= nil then self.RivalGhost.ready = true end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -165,6 +196,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	method void UseRun(string runId)
 		-- Retains duplicate protection across map/replay reopening, but never across runs.
 		if self.RunId == runId then return end
+		self:FinishRivalGhost("RUN_CHANGED")
 		self:ClearVisuals()
 		self.Pending = nil self.Origins = {} self.Seen = {} self.RunId = runId self.AwaitSettlement = false
 	end
@@ -210,6 +242,7 @@ script ManualCombatOutcomePresenterLogic extends Logic
 		local c = self:GetContext("default")
 		if c == nil then
 			if #self.Active > 0 or self.NoticeRemaining > 0 then self:ClearVisuals() end
+			self:FinishRivalGhost("CONTEXT_MISSING")
 			return
 		end
 		local run = c.GetRun()
@@ -220,8 +253,11 @@ script ManualCombatOutcomePresenterLogic extends Logic
 		if run ~= nil and self.RunId ~= "" and run.runId ~= self.RunId then self:UseRun(run.runId) end
 		if not visible then
 			if #self.Active > 0 or self.NoticeRemaining > 0 then self:ClearVisuals() end
+			-- A started ghost never resumes off-screen; a staged one waits for the map to return.
+			if self.RivalGhost ~= nil and self.RivalGhost.started then self:FinishRivalGhost("MAP_HIDDEN") end
 			return
 		end
+		self:UpdateRivalGhost(run, delta)
 		local pending = self.Pending
 		if pending ~= nil and pending.ready and run ~= nil and pending.runId == run.runId then
 			self.Pending = nil
@@ -232,6 +268,9 @@ script ManualCombatOutcomePresenterLogic extends Logic
 					local manual = c.GetManual()
 					pending.defeat = manual ~= nil and manual.combatDefeat ~= nil and manual.combatDefeat.latest or nil
 				end
+				-- The first defeat the run survives explains injuries and the forced retire once per account; the
+				-- film waits until the defeat notice has faded (2026-10-11).
+				self._T.defeatFilmDue = pending.defeat ~= nil and pending.defeat.routed ~= true
 				if isvalid(self.Notice) then
 					local text = pending.defeat ~= nil and self:InjuryText(pending.defeat)
 						or _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.loss_log")
@@ -263,6 +302,10 @@ script ManualCombatOutcomePresenterLogic extends Logic
 			self.Notice.CanvasGroupComponent.GroupAlpha = math.min(1, self.NoticeRemaining / 0.4)
 			if self.NoticeRemaining == 0 then self.Notice.Enable = false end
 		end
+		if self._T.defeatFilmDue == true and self.NoticeRemaining == 0 then
+			self._T.defeatFilmDue = false
+			_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:DEFEAT")
+		end
 		if self.AwaitSettlement and self.Pending == nil and #self.Active == 0 then
 			self.AwaitSettlement = false
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
@@ -270,8 +313,36 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void UpdateRivalGhost(table run, number delta)
+		-- Starts the staged retirement ghost once the map is visible again, then advances it to completion.
+		local ghost = self.RivalGhost
+		if ghost == nil then return end
+		if run == nil or ghost.runId ~= run.runId then
+			self:FinishRivalGhost("RUN_MISMATCH")
+			return
+		end
+		if not ghost.started then
+			if not ghost.ready then
+				-- The map only becomes visible after the replay handed control back; never strand the pin.
+				ghost.ready = true
+				log("DE-MAP RIVAL_GHOST_READY party=" .. ghost.partyId .. " source=MAP_VISIBLE")
+			end
+			ghost.started = true
+			self.Seen[ghost.key] = true
+			if not _ManualExplorationMapPresenterLogic:BeginRivalGhost(ghost.partyId) then
+				self:FinishRivalGhost("BEGIN_FAILED")
+				return
+			end
+		end
+		if _ManualExplorationMapPresenterLogic:UpdateRivalGhosts(delta) == 0 then
+			self.RivalGhost = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Retires queued work and duplicate history with the client session.
+		self:FinishRivalGhost("END_PLAY")
 		self:ClearVisuals() self.Pending = nil self.Seen = {} self.Origins = {} self.RunId = "" self.AwaitSettlement = false
 	end
 end

@@ -593,8 +593,9 @@ script ManualExplorationActivityPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer GetEventChanceBp(table preview)
-		-- Server-projected success chance for one choice, or -1 when that choice has no stat check.
-		if preview == nil or preview.hasStatCheck ~= true or preview.successChanceBp == nil then return -1 end
+		-- Server-projected success chance for one choice (stat check or fixed weighted odds), or -1 when none.
+		if preview == nil or preview.successChanceBp == nil then return -1 end
+		if preview.hasStatCheck ~= true and preview.hasFixedOdds ~= true then return -1 end
 		return math.floor(preview.successChanceBp)
 	end
 

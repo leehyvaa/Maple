@@ -136,6 +136,10 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING", mutated = false }
 		end
+		-- Progressive unlock gates only this new start; existing jobs and retries returned above.
+		local unlockGate = _DungeonUnlockPolicyLogic:EvaluateStartGate(dungeon.dungeonId, squadId or "",
+			resourcesHandle:GetData())
+		if not unlockGate.ok then return { ok = false, code = unlockGate.code, mutated = false } end
 		local requestedMutationConfig = nil
 		if type(strategyPlan) == "table" then requestedMutationConfig = strategyPlan.mutationDifficulty end
 		if requestedMutationConfig ~= nil and type(requestedMutationConfig) ~= "table" then
@@ -766,6 +770,9 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING" }
 		end
+		local unlockGate = _DungeonUnlockPolicyLogic:EvaluateStartGate(dungeon.dungeonId, squadId or "",
+			resourcesHandle:GetData())
+		if not unlockGate.ok then return { ok = false, code = unlockGate.code } end
 		local requestedMutationConfig = nil
 		if type(strategyPlan) == "table" then requestedMutationConfig = strategyPlan.mutationDifficulty end
 		if requestedMutationConfig ~= nil and type(requestedMutationConfig) ~= "table" then

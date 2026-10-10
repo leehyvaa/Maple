@@ -12,6 +12,12 @@ script LowHealthVignettePresenterLogic extends Logic
 	property number CurrentAlpha = 0
 	property number AppliedAlpha = 0
 	property number PulseClock = 0
+	-- One-shot hit flash (event damage) layered over the tier alpha with max(); -1 means idle.
+	-- Presentation-only shape: a fast rise to the caller's peak, then a quadratic fall.
+	property number FlashClock = -1
+	property number FlashPeakAlpha = 0
+	property number FlashRiseSeconds = 0.06
+	property number FlashDecaySeconds = 0.6
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -43,6 +49,8 @@ script LowHealthVignettePresenterLogic extends Logic
 		self.TargetAlpha = 0
 		self.CurrentAlpha = 0
 		self.PulseClock = 0
+		self.FlashClock = -1
+		self.FlashPeakAlpha = 0
 		self:Apply(0)
 		if not Environment:IsPublishedPlay() then log("DE-VIGNETTE CLEAR reason=" .. tostring(reason)) end
 	end
@@ -81,10 +89,41 @@ script LowHealthVignettePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Flash(number peakAlpha)
+		-- Strikes the red edge once (event damage): ramps fast to peakAlpha, then falls back to the tier alpha.
+		local peak = math.max(0, math.min(1, peakAlpha or 0))
+		if peak <= 0 then return end
+		-- A second hit while the first is still visible restarts from the stronger of the two.
+		self.FlashPeakAlpha = math.max(peak, self:FlashValue())
+		self.FlashClock = 0
+		if not Environment:IsPublishedPlay() then
+			local renderer = self.Vignette
+			local visible = renderer ~= nil and isvalid(renderer.Entity) and renderer.Entity.Parent ~= nil
+				and renderer.Entity.Parent.EnabledInHierarchy
+			log("[VRF] DE-VIGNETTE FLASH peak=" .. tostring(self.FlashPeakAlpha) .. " tier=" .. self.Tier
+				.. " hudVisible=" .. tostring(visible == true))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number FlashValue()
+		-- Current flash contribution: linear rise, quadratic fall, 0 when idle or finished.
+		if self.FlashClock < 0 then return 0 end
+		local rise = math.max(0, self.FlashRiseSeconds)
+		if self.FlashClock < rise then return self.FlashPeakAlpha * self.FlashClock / rise end
+		local decay = math.max(0, self.FlashDecaySeconds)
+		if decay <= 0 then return 0 end
+		local remaining = 1 - math.min(1, (self.FlashClock - rise) / decay)
+		return self.FlashPeakAlpha * remaining * remaining
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Eases toward the tier alpha; the critical tier breathes slowly unless motion is reduced.
 		local pulsing = self.Tier == "CRITICAL" and not _ClientDisplaySettingsLogic:IsReducedMotion()
-		if not pulsing and self.CurrentAlpha == self.TargetAlpha and self.AppliedAlpha == self.CurrentAlpha then return end
+		local flashing = self.FlashClock >= 0
+		if not pulsing and not flashing and self.CurrentAlpha == self.TargetAlpha
+			and self.AppliedAlpha == self.CurrentAlpha then return end
 		local rules = _UIPresentationRuleCatalogLogic
 		local fade = rules:GetNumber("LOW_HP_VIGNETTE_FADE_SECONDS")
 		local step = fade > 0 and delta / fade or 1
@@ -100,6 +139,15 @@ script LowHealthVignettePresenterLogic extends Logic
 			self.PulseClock = period > 0 and (self.PulseClock + delta) % period or 0
 			local wave = period > 0 and (1 - math.cos(self.PulseClock / period * math.pi * 2)) * 0.5 or 0
 			alpha += wave * rules:GetNumber("LOW_HP_VIGNETTE_PULSE_ALPHA")
+		end
+		if flashing then
+			self.FlashClock += delta
+			alpha = math.max(alpha, self:FlashValue())
+			if self.FlashClock >= math.max(0, self.FlashRiseSeconds) + math.max(0, self.FlashDecaySeconds) then
+				self.FlashClock = -1
+				self.FlashPeakAlpha = 0
+				if not Environment:IsPublishedPlay() then log("[VRF] DE-VIGNETTE FLASH_DONE tier=" .. self.Tier) end
+			end
 		end
 		self:Apply(alpha)
 	end
