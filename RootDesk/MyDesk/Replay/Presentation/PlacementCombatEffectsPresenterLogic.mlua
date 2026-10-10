@@ -5,6 +5,14 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	property table MonsterPoses = {}
 	property number MaxBodyMotionsPerSecond = 2
 	property table PreviewContext = nil
+	-- Native-size growth: a 58px reference clip draws at 75px; larger clips grow by size^0.85 until the tier cap.
+	property number MonsterArtReferencePx = 58
+	property number MonsterArtReferenceDrawn = 75
+	property number MonsterArtGrowth = 0.85
+	property number MonsterArtMaxWidth = 190
+	property number MonsterArtMaxHeight = 150
+	property number BossArtMaxWidth = 320
+	property number BossArtMaxHeight = 260
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -374,6 +382,19 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method number MonsterArtScale(table record, table frames, Vector2 fitBox)
+		-- Never smaller than the legacy box fit, so small monsters keep their size while large art stops shrinking to slime size.
+		local fit = math.min(fitBox.x / frames.width, fitBox.y / frames.height)
+		local characteristic = math.sqrt(frames.width * frames.height)
+		local natural = self.MonsterArtReferenceDrawn / self.MonsterArtReferencePx
+			* (characteristic / self.MonsterArtReferencePx) ^ (self.MonsterArtGrowth - 1)
+		local maxW = record.boss and self.BossArtMaxWidth or self.MonsterArtMaxWidth
+		local maxH = record.boss and self.BossArtMaxHeight or self.MonsterArtMaxHeight
+		local cap = math.min(maxW / frames.width, maxH / frames.height)
+		return math.max(fit, math.min(natural, cap))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void FitMonsterImageFrame(table record, integer frameIndex)
 		-- One uniform pixel scale per clip keeps frame proportions and places every lower edge at the HP baseline.
 		local frames, box = record.monsterImageFrames, record.monsterImageBox
@@ -381,7 +402,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if box.x <= 0 or box.y <= 0 or frames.width <= 0 or frames.height <= 0 then return end
 		local size = frames.sizes[frameIndex] or frames.first
 		local fitBox = record.artBaseSize or box
-		local scale = math.min(fitBox.x / frames.width, fitBox.y / frames.height)
+		local scale = self:MonsterArtScale(record, frames, fitBox)
 		local renderer = record.entity.SpriteGUIRendererComponent
 		renderer.PreserveSprite = PreserveSpriteType.None
 		renderer.LocalPosition = Vector2(0, 0)
