@@ -46,6 +46,8 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
         self.fixture = fixture
         self.h, self.lua = fixture.h, fixture.lua
         self.h.load_class("OperatorRestrictionLogic", {"Check"})
+        # AddStackableOnce drops dungeon-only identities through the authored catalog predicate.
+        self.h.load_class("InventoryOperationCatalogLogic", {"IsDungeonOnlyItem", "IsDungeonOnlyFlower"})
         self.h.load_class("SettlementRewardSupportLogic", {
             "SupportResolveBossMaterialPityOnce",
             "SupportMarkFirstNormalEscapeEligibilityOnce",

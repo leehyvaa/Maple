@@ -10,6 +10,9 @@ class HealingPresentation(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('DamageNumberPresenterLogic',{'PlayHealAt','PlayOutcomeText','PlayFloatingText','PlayFloatingTextAt','Animate','ReleaseVisual','CancelParent','ResolveOutcome'})
+        # Floating text resolves the target's authored DAMAGE HUD preset (identity when unregistered).
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
         self.lua=self.h.lua
         self.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end

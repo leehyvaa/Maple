@@ -106,8 +106,10 @@ class GameplayArchitectureTests(unittest.TestCase):
             local state = {Failure=function(self,code,version) return {ok=false,code=code} end}
             for _, cells in ipairs({{[1]=1,[3]=3}, {1,2,3,extra=4}, {1,1,3}, {1,2,5}, {1,2,57}, {1,2,1.5}}) do
                 _HttpService.JSONDecode = function() return cells end
+                -- a6922cad: the reserved-cell rule depends on the preparation kind (shared bosses may use
+                -- reserved cells), so a regular prepared battle must exist before cells are judged.
                 local result = _PlayerRunStateSupportLogic:SupportStartPreparedCombat(
-                    {version=1}, nil, state, 'invalid', 'action')
+                    {version=1, run={manual={preparedCombat={confirmed=false}}}}, nil, state, 'invalid', 'action')
                 assert(result.ok == false and result.code == 'PLACEMENT_INVALID')
             end
         """)

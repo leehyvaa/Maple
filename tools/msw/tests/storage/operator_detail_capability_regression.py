@@ -12,7 +12,7 @@ class OperatorDetailCapabilityRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('OperatorPlayerDetailLogic')
-        self.h.load_class('OperatorPlayerDirectoryLogic', {'ReadAccessCode'})
+        self.h.load_class('OperatorPlayerDirectoryLogic', {'ReadAccessCode', 'ResolveReadAccessCode', 'IsRevoked'})
         self.h.lua.execute(r'''
             allowAccount, allowRaw, authUnavailable, directoryEnabled = true, true, false, true
             afterRead, afterAuth, reads, sections = nil, nil, 0, 0
@@ -69,7 +69,9 @@ class OperatorDetailCapabilityRegression(unittest.TestCase):
             allowRaw=false
             local result=query()
             assert(result.ok and result.section=='summary' and result.rows[1].Resources==nil)
-            assert(sections==1 and reads==1)
+            -- Since 1cc6a43c a fresh shared read is projected once as a candidate (validated before it is
+            -- adopted into the snapshot) and once for the published page; both are pure projections of one read.
+            assert(sections==2 and reads==1)
         ''')
 
     def test_raw_authority_removed_during_account_read_cannot_publish_diagnostic(self):
@@ -88,7 +90,9 @@ class OperatorDetailCapabilityRegression(unittest.TestCase):
             afterRead=function() authUnavailable=true end
             local denied=query()
             assert(not denied.ok and denied.code=='OPERATOR_AUTH_UNAVAILABLE' and denied.rows==nil)
-            assert(detail.Snapshots.operator==nil and sections==0)
+            -- Unavailable (not revoked) authority keeps the selection (IsRevoked contract) but adopts no read.
+            local kept=detail.Snapshots.operator
+            assert(kept~=nil and kept.read==nil and sections==0)
         ''')
 
     def test_complete_account_authority_removal_during_read_rejects_request(self):

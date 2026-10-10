@@ -113,7 +113,18 @@ script GameRequestBridgeOperatorLogic extends Logic
 		local request = code == "OK" and _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson) or nil
 		if code == "OK" and request == nil then code = "ARGUMENT_INVALID" end
 		if code ~= "OK" then bridge:SendTrackedResult("GetOperatorPlayerPresence", false, code, "", "", 0, requestId, userId) return end
-		_OperatorPlayerPresenceLogic:Request(bridge, userId, request.profiles, requestId)
+		-- The application answers later through this narrow reply capability, never the bridge component itself.
+		local reply = {
+			Entity = bridge.Entity,
+			IsValid = function(_) return isvalid(bridge) end,
+			AuthorizeRead = function(_, readerUserId, readRequestId)
+				return _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, readerUserId, readRequestId)
+			end,
+			EncodeJsonSafe = function(_, value) return bridge:EncodeJsonSafe(value) end,
+			SendTrackedResult = function(_, operation, ok, code, message, payloadJson, version, replyRequestId, replyUserId)
+				bridge:SendTrackedResult(operation, ok, code, message, payloadJson, version, replyRequestId, replyUserId)
+			end }
+		_OperatorPlayerPresenceLogic:Request(reply, userId, request.profiles, requestId)
 	end
 
 	@ExecSpace("ServerOnly")

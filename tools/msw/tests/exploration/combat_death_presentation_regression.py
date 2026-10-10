@@ -16,6 +16,9 @@ class DeathPresentationRegression(unittest.TestCase):
         self.h.load_class("PlacementCombatEffectsPresenterLogic", {
             "Install", "GetContext", "ResetHitTint", "QueueImpact", "DrainImpacts", "MonsterState", "ReleasePassiveEffects",
             "MonsterBasePosition"})
+        # Board base positions strip art-only offsets through the authored preset owner (identity when unregistered).
+        self.h.load_class("CombatVisualPresetCatalogLogic")
+        self.h.load_class("CombatVisualPresetLogic")
         self.lua = self.h.lua
         self.lua.execute("""
             function isvalid(e) return e ~= nil end

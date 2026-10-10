@@ -5,6 +5,7 @@ script ServerApplicationCompositionLogic extends Logic
 	method void OnBeginPlay()
 		-- Wire server lifecycle/request adapters; no lower class references this root.
 		self:InstallOperatorCommandLogicPorts()
+		self:InstallOperatorPlayerDetailLogicPorts()
 		self:InstallPlayerBootstrapLogicPorts()
 		self:InstallPaidRandomPolicyPorts()
 		log("DE-ARCH SERVER_APPLICATION_PORTS_READY")
@@ -24,6 +25,15 @@ script ServerApplicationCompositionLogic extends Logic
 		_OperatorCommandLogic:RegisterOperatorDirectoryPort(function(tokens, forUserId) return _OperatorDataExplorerLogic:Run(forUserId, tokens) end)
 		_OperatorCommandLogic:RegisterOperatorDirectoryInvalidationPort(function(forUserId) _OperatorDataExplorerLogic.Sessions[forUserId] = nil end)
 		_OperatorCommandLogic:RegisterOperatorBulkMailPort(function(tokens, forUserId) return _OperatorBulkMailLogic:Execute(forUserId, tokens) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallOperatorPlayerDetailLogicPorts()
+		-- The detail use case shares the directory's read-access verdict without naming its peer Application.
+		_OperatorPlayerDetailLogic:RegisterDirectoryAccessPort({
+			readAccessCode = function(userId) return _OperatorPlayerDirectoryLogic:ReadAccessCode(userId) end,
+			resolveReadAccessCode = function(userId, diagnostics) return _OperatorPlayerDirectoryLogic:ResolveReadAccessCode(userId, diagnostics) end,
+			isRevoked = function(code) return _OperatorPlayerDirectoryLogic:IsRevoked(code) end })
 	end
 
 	@ExecSpace("ServerOnly")

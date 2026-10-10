@@ -63,6 +63,13 @@ for item, amount in all_items.items():
     expected_balances[current]=expected_balances.get(current,0)+amount
 for legacy in aliases:
     expected_balances[legacy]=0
+# Since c88beb9d dungeon-only (run-scoped) identities are accepted by the claim but never enter account
+# ownership (PlayerInventoryComponent single-item writer skips IsDungeonOnlyItem ids).
+catalog=lua.globals()._InventoryOperationCatalogLogic
+dungeon_only=[item for item in all_items if catalog.IsDungeonOnlyItem(catalog, item)]
+assert dungeon_only, "fixture should still exercise at least one dungeon-only ledger id"
+for item in dungeon_only:
+    expected_balances[item]=0
 lua.globals().skillIds=lua.table_from({x["skillId"]:{"id":x["skillId"]} for x in skills if x["enabled"]=="true" and x["skillClass"]=="SLOT"},recursive=True)
 equipment=list(csv.DictReader((ROOT/"RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(encoding="utf-8-sig",newline="")))
 eqids=[x["templateId"] for x in equipment if x["enabled"]=="true"]

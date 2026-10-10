@@ -249,14 +249,22 @@ class MutationGameplayRegression(unittest.TestCase):
             end
             _DimensionalInvasionDomainLogic.ChooseCornerNode=function()return 'N1' end
             _DimensionalInvasionDomainLogic.ErodeNode=function()return true end
-            _ManualExplorationDimensionalBossDomainLogic={ApplyMoveAndResolveCollision=function()return {ok=true} end}
+            -- Production collision contract returns a string code; 'NONE' means no party was on the spawn node.
+            _ManualExplorationDimensionalBossDomainLogic={ApplyMoveAndResolveCollision=function()return 'NONE' end}
+            -- The main-boss withdrawal is a shared-boss transition with its own suites; this test owns pool selection.
+            withdrawals=0
+            _SharedBossEncounterDomainLogic={WithdrawMainBossForInvasion=function(_,run)
+                withdrawals=withdrawals+1; assert(run.environment.invasionActive~=true); return {ok=true,code='OK'}
+            end}
             local tiers={'LOWER','INTERMEDIATE','UPPER','HIGHEST'}
             for _,tier in ipairs(tiers) do
                 local run={dungeonId='DUN_MUT_FOREST',elapsedTicks=1,state='ACTIVE',graph={},
                     environment={testForceInvasion=true,mutationDifficulty={monsterTier=tier}}}
-                _DimensionalInvasionDomainLogic:Advance(run)
+                local result=_DimensionalInvasionDomainLogic:Advance(run)
+                assert(result.ok==true,tostring(result.code))
                 assert(run.environment.invasionActive==true and run.environment.dimensionalBoss.monsterId=='dimensional-fixture')
             end
+            assert(withdrawals==#tiers)
         """)
         self.assertEqual(
             [self.lua.globals().capturedDimensionalPoolIds[i] for i in range(1, 5)],

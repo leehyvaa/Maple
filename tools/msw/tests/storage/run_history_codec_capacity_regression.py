@@ -20,8 +20,12 @@ class RunHistoryCodecCapacityRegression(unittest.TestCase):
     def setUp(self):
         self.h = prepare(authored_names=True, current_codec=True)
         self.lua = self.h.lua
+        # The reused claim fixture already loads the catalog's dungeon-only predicate while the
+        # probe's observer stub owns the global; install one authored catalog object here.
+        self.h.classes.pop("InventoryOperationCatalogLogic", None)
         self.h.load_class("InventoryOperationCatalogLogic", {
-            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial", "ContainsStackable"})
+            "CanonicalEngravingScrollId", "IsRetiredUnusedMaterial", "ContainsStackable",
+            "IsDungeonOnlyItem", "IsDungeonOnlyFlower"})
         self.h.load_class("PaidRandomConsumablePolicyLogic", {"IsFree"})
         self.h.load_class("ManualProgressionCargoSupportLogic", {"AddRecoveredItem"})
         # Explicit catalog delivery port; membership/normalization remain authored.

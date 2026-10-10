@@ -22,7 +22,8 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             'FacilityClinicUILogic': {'OnUpdate', 'RetryRecoveryRequest'},
             'ShopUILogic': {'OnUpdate', 'QueryPurchaseRecovery'},
             'PostSettlementGrowthQueueLogic': {'OnUpdate', 'RequestRecoverySnapshot', 'StopUnconfirmedRecovery', 'FindCharacter'},
-            'HeadquartersLeaguePresenterLogic': {'OnUpdate', 'Install', 'GetContext', 'RefreshLeague', 'RenderLeagueResult'},
+            'HeadquartersLeaguePresenterLogic': {'OnUpdate', 'Install', 'GetContext', 'RefreshLeague', 'RenderLeagueResult',
+                                                 'RenderButtons'},
             'FacilityManagementUILogic': {'OnUpdate', 'StartJob', 'TrackFacilityRequest'},
         }.items():
             cls.h.load_class(name, methods)
@@ -176,6 +177,7 @@ class ContentRecoveryBudgetRegression(unittest.TestCase):
             local temp={hqMutationIds={RechargeLeagueTicket='original'}}
             local ctx={ScreenRoot={Enable=true},GetCurrentScreen=function()return 'HOME'end,
                 GetTemp=function()return temp end,GetBridge=function()return bridge end,
+                GetLatestLeague=function()return nil end,
                 SetState=function(_,message)leagueMessage=message end}
             _GameRequestBridgeLeagueLogic={RequestGetLeague=function()reads=reads+1 end}
             v.RenderLeague=function()end;v:Install('default',ctx);repeatTick(v)

@@ -7,6 +7,7 @@
 // - InstructorPicker: the instructor card sits between the left/right arrows with its name on top and a
 //   page counter; cancel / unassign / assign line up underneath with assign (primary) on the right.
 // Run patch_popup_backdrop_film.cjs afterwards so the backdrop frame and dismiss strips follow the size.
+// The 56px close X buttons get their 88 touch area from patch_touch_hit_area.cjs (TouchArea children).
 // Reapply-safe: creators upsert by path and every geometry value is absolute.
 const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
@@ -209,7 +210,8 @@ for (const [name, x] of [["Previous", -322], ["Next", 322]]) {
 }
 const buttons = [["Cancel", -232, RUID.neutral], ["Unassign", 0, RUID.neutral], ["Assign", 232, RUID.primary]];
 for (const [name, x, ruid] of buttons) {
-  b.patch(I + "/" + name, { pos: [x, -150], rect_size: [208, 84] });
+  // 88 tall: the shared touch minimum (16_UI_Implementation_Spec, audit_ui_qa TOUCH_TARGET); 84 regressed it.
+  b.patch(I + "/" + name, { pos: [x, -150], rect_size: [208, 88] });
   skin(I + "/" + name, ruid, WHITE);
   b.patchComponent(I + "/" + name, X, { FontSize: 28, BestFit: true, MaxSize: 28, Overflow: 0 });
 }

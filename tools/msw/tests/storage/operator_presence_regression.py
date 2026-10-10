@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools/msw"))
 sys.path.insert(0, str(ROOT / "tools/msw/tests/ui"))
 from mlua_test_harness import create_harness
-from operator_player_read_contract_regression import bind_handlers
+from operator_ui_fixture import bind_handlers
 import operator_workspace_regression as workspace_fixture
 
 
@@ -35,7 +35,10 @@ class OperatorPresenceServerTests(unittest.TestCase):
             end
             _UtcSchedulePolicyLogic = { NowUtcMs = function() return 100000 end }
             owner = {}
+            -- Narrow reply capability shape built by GameRequestBridgeOperatorLogic:GetPlayerPresence.
             bridge = { Entity = owner, EncodeJsonSafe = function(_, v) return _HttpService:JSONEncode(v) end,
+                IsValid = function(self) return isvalid(self) end,
+                AuthorizeRead = function(_, user, id) return _GameRequestBridgeSupportLogic:AuthorizeRead(nil, user, id) end,
                 SendTrackedResult = function(_, action, ok, code, message, raw, version, id, user)
                     last = { action = action, ok = ok, code = code, id = id, user = user,
                         body = raw ~= "" and _HttpService:JSONDecode(raw) or nil }
@@ -228,6 +231,8 @@ class OperatorPresenceUITests(unittest.TestCase):
         self.h.lua.execute(r'''
             install(8, "normal"); workspace:RequestAccounts(""); finish_scan()
             admin.ScreenRoot = { Enable = true }; admin.CanInspectAccount = true
+            -- The authored ScreenEnabled context also requires the admin screen to own the UI state (since 1cc6a43c).
+            _UIScreenStateLogic.CurrentScreen = "OPERATIONS_ADMIN"
             ui:Install(admin:BuildPlayerContext())
             presenceCalls = 0
             _GameRequestBridgeFeatureLogic.RequestOperatorPlayerPresence = function(_, b, raw, id)

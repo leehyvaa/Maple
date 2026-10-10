@@ -8,7 +8,17 @@ script PersistenceCompositionLogic extends Logic
 		-- the DB manager call only its ports. This root is the one place that knows the components and
 		-- applications behind them, and nothing calls it.
 		self:InstallPersistenceHooksLogicPorts()
+		self:InstallOperatorAccountResetLogicPorts()
 		log("DE-PERSIST PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallOperatorAccountResetLogicPorts()
+		-- The account reset service starts the pre-disconnect backup, which calls the reset service back.
+		_OperatorAccountResetLogic:RegisterPreparationPort({
+			start = function(job) return _OperatorAccountResetPreparationLogic:Start(job) end,
+			notify = function(job, stage, code) _OperatorAccountResetPreparationLogic:Notify(job, stage, code) end,
+			requireStoredActor = function(job) return _OperatorAccountResetPreparationLogic:RequireStoredActor(job) end })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -42,6 +52,8 @@ script PersistenceCompositionLogic extends Logic
 			return { requestReady = manager ~= nil and manager.RequestReady == true,
 				present = save ~= nil, closing = save ~= nil and save.Closing == true,
 				writeInProgress = save ~= nil and save.WriteInProgress == true,
+				operationInProgress = save ~= nil and save.OperationInProgress == true,
+				resetBackupPreparing = save ~= nil and save._T ~= nil and save._T.resetBackupPreparing ~= nil,
 				bufferExploration = save ~= nil and save.BufferExplorationEnabled == true }
 		end)
 		_PersistenceHooksLogic:RegisterSetAccountLayoutPort(function(owner, layout)

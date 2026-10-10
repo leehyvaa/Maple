@@ -212,6 +212,19 @@ test("TouchArea: never takes taps from another control", () => {
   }
 });
 
+test("TouchArea: a compact close X passes the dismiss contract only through a valid TouchArea", () => {
+  const { auditDismissControl } = require("../../audit_ui_qa.cjs");
+  const b = load(path.join(ROOT, "ui", "ExpeditionMaintenanceUI.ui"));
+  const close = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/ReleaseConfirm/FinalConfirm/CloseButton";
+  const audit = () => auditDismissControl(b, b.listEntities().find((e) => e.path === close), b.listEntities());
+  assert.deepEqual(audit(), []);
+  quiet(() => b.patchComponent(`${close}/TouchArea`, SPRITE, { Color: { r: 1, g: 1, b: 1, a: 0.5 } }));
+  assert.ok(audit().includes("CLOSE_HIT_TARGET"), "visible look-alike must not count");
+  assert.ok(audit().includes("CLOSE_ICON_SIZE"), "compact glyph is only valid with a TouchArea");
+  quiet(() => b.remove(`${close}/TouchArea`));
+  assert.ok(audit().includes("CLOSE_HIT_TARGET"));
+});
+
 test("TouchArea: detector residual bounded, no non-touch failures", () => {
   const r = quiet(() => auditFiles());
   assert.deepEqual(r.failures.filter((f) => !f.includes(":TOUCH_TARGET:")), []);

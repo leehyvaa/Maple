@@ -26,6 +26,8 @@ class FeedbackRegression(unittest.TestCase):
             reduced=false; mobile=false; clones=0; requests=0; shakes=0
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced end}
             Environment={IsMobilePlatform=function() return mobile end}
+            -- Production now reads the platform from the native application service port.
+            _ApplicationService={IsMobilePlatform=function() return mobile end}
             _UtilLogic={ElapsedSeconds=10}
             _UILogic={SetSiblingIndex=function() end}
             function fill()

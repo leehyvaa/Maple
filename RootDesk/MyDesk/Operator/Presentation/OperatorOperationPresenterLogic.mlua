@@ -1,6 +1,14 @@
 @Logic
 script OperatorOperationPresenterLogic extends Logic
 
+	@ExecSpace("Client")
+	method void PublishResetProgress(string operationId, string profileCode, string stage, string code)
+		-- Server reset progress crosses to the addressed client here, then reaches the reset page through the
+		-- presentation bus so server services never name a concrete UI. Labels only, never account payloads.
+		_UIPresentationEventBusLogic:Publish("OPERATOR_RESET_PROGRESS", stage or "", _HttpService:JSONEncode({
+			operationId = operationId or "", profileCode = profileCode or "", stage = stage or "", code = code or "" }))
+	end
+
 	method string O(string key)
 		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter." .. key)
 	end

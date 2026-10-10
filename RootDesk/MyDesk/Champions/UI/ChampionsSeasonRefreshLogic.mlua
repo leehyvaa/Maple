@@ -29,6 +29,11 @@ script ChampionsSeasonRefreshLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ObserveSeason(table season)
+		self:ObserveSeasonAt(season, _UtilLogic.ElapsedSeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveSeasonAt(table season, number observedAt)
 		-- Schedule one read at the next server-authored phase boundary, including an idle off-season.
 		self._T.phaseRefreshAt = nil
 		self._T.phaseSeasonId = season.seasonId
@@ -47,13 +52,19 @@ script ChampionsSeasonRefreshLogic extends Logic
 			end
 		end
 		if deadline ~= nil and deadline > 0 then
-			self._T.phaseRefreshAt = _UtilLogic.ElapsedSeconds + math.max(0, deadline - nowUtcMs) / 1000
+			self._T.phaseRefreshAt = observedAt + math.max(0, deadline - nowUtcMs) / 1000
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Tick()
 		-- Refresh at most once per five seconds; fifteen-second reconciliation covers dropped hints and deadlines.
+		-- Observe each accepted season receipt once, even while hidden, at the time it was received.
+		local observation = _HeadquartersUILogic.SeasonObservation
+		if observation ~= nil and observation ~= self._T.observedSeasonReceipt then
+			self._T.observedSeasonReceipt = observation
+			self:ObserveSeasonAt(observation.season, observation.observedAt)
+		end
 		if _UIScreenStateLogic.CurrentLayer ~= "MODAL" or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
 			or _HeadquartersUILogic.CurrentScreen ~= "CHAMPIONS" then
 			self.IdleSeconds = 0

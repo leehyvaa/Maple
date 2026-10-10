@@ -1189,10 +1189,10 @@ script PlayerRunStateComponent extends Component
 			self._T.sharedBossFrameClock = nil
 			return
 		end
-		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if save == nil or save.Closing
-			or (save._T ~= nil and save._T.resetBackupPreparing ~= nil)
-			or not _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).requestReady then
+		-- Save-coordinator flags come through the persistence hook (read at call time), never the component above.
+		local saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+		if not saveState.present or saveState.closing or saveState.resetBackupPreparing
+			or not saveState.requestReady then
 			self._T.sharedBossFrameClock = nil
 			return
 		end
@@ -1206,7 +1206,8 @@ script PlayerRunStateComponent extends Component
 		if not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
 			self._T.sharedBossFrameClock = nil
 			self._T.sharedBossRecovery = nil
-			if save.OperationInProgress or save.WriteInProgress then return end
+			saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+			if saveState.operationInProgress or saveState.writeInProgress then return end
 			self:PublishSharedBossReplay(data)
 			return
 		end
@@ -1231,7 +1232,8 @@ script PlayerRunStateComponent extends Component
 			self._T.sharedBossFrameClock = frameClock
 		end
 		frameClock.pendingMs += math.max(0, delta or 0) * 1000
-		if save.OperationInProgress or save.WriteInProgress then return end
+		saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
+		if saveState.operationInProgress or saveState.writeInProgress then return end
 		local quantumMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
 		if quantumMs <= 0 then return end
 		local stepMs = math.floor((frameClock.pendingMs + 0.000001) / quantumMs) * quantumMs

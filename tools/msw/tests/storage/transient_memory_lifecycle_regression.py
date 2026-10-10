@@ -147,7 +147,11 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             assert(detail:Get('u',{targetProfileCode='p',snapshotId=first.snapshotId}).ok and reads==1)
             _UtilLogic.ElapsedSeconds=221
             local expired=detail:Get('u',{targetProfileCode='p',snapshotId=first.snapshotId})
-            assert(expired.code=='SNAPSHOT_EXPIRED' and detail.Snapshots.u==nil and reads==1)
+            assert(expired.code=='SNAPSHOT_EXPIRED' and reads==1)
+            -- Since 1cc6a43c an expired REUSE only refuses; the periodic sweep owns reclamation
+            -- of both the per-user bucket and the shared per-profile read, without a storage read.
+            detail:OnUpdate(10)
+            assert(detail.Snapshots.u==nil and (detail._T.reads or {}).p==nil and reads==1)
             detail:Get('u',{targetProfileCode='p'})
             _UtilLogic.ElapsedSeconds=342 detail:OnUpdate(10)
             assert(detail.Snapshots.u==nil and reads==2)
@@ -197,11 +201,16 @@ class TransientMemoryLifecycleTests(unittest.TestCase):
             assert(result.ok and directory.Queries.u~=nil)
             local query=directory.Queries.u
             _UtilLogic.ElapsedSeconds=103
-            local again=directory:List('u',directoryRequest('PAGE:'..query.snapshotId..':1'))
-            assert(again.ok and reads==1)
+            -- Since 1cc6a43c a profileCode search is an exact lookup (ListExact): one row, no
+            -- pages. A repeat REUSE serves the cached observation; a page cursor is refused.
+            local again=directory:List('u',directoryRequest())
+            assert(again.ok and again.cacheHit and again.querySnapshotId==query.snapshotId and reads==1)
+            local paged=directory:List('u',directoryRequest('PAGE:'..query.snapshotId..':1'))
+            assert(paged.code=='SNAPSHOT_EXPIRED' and reads==1)
             directory.PendingSummaries.p={profileCode='p'}
             _UtilLogic.ElapsedSeconds=704 directory:SweepQueries(10)
             assert(directory.Queries.u==nil and directory.NextScanAt.u==nil)
+            assert((directory._T.deliveryTickets or {}).u==nil)
             assert(directory.PendingSummaries.p~=nil and reads==1)
         ''')
 

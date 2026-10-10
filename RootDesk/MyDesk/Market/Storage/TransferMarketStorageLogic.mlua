@@ -253,11 +253,19 @@ script TransferMarketStorageLogic extends Logic
 		if ticket ~= 1 then return { ok = true, elected = false } end
 		-- Builds before 2026-09-08 created this key with a plain Set, so a stored market may predate the
 		-- election: only a second fresh read that also finds nothing lets the elected server write.
+		local checkObservation = nil
+		pcall(function() checkObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_INIT_READ", "GetAndWait", nil, 1, "", 1) end)
 		local checkCode, existing = storage:GetAndWait(self.StateKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(checkObservation, checkCode, existing) end)
 		if checkCode == 0 and existing ~= nil and existing ~= "" then return { ok = true, elected = false } end
 		if checkCode ~= 0 and checkCode ~= self:DataStorageMissingCode() then
 			-- Nothing was written, so the ticket goes back for a later request.
-			counter:SetAndWait(electionKey, 0)
+			local releaseObservation = nil
+			pcall(function() releaseObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", { "0" }, 1, "", 1) end)
+			local releaseCode = counter:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(releaseObservation, releaseCode, "") end)
 			return { ok = false, code = "MARKET_STORAGE_LOAD_" .. tostring(checkCode), retryable = true, durable = true }
 		end
 		local initObservation = nil
@@ -269,12 +277,20 @@ script TransferMarketStorageLogic extends Logic
 			log("DE-MARKET STATE_CREATED key=" .. self.StateKey)
 			return { ok = true, elected = true }
 		end
+		local confirmObservation = nil
+		pcall(function() confirmObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_INIT_READ", "GetAndWait", nil, 1, "", 1) end)
 		local readCode, current = storage:GetAndWait(self.StateKey)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(confirmObservation, readCode, current) end)
 		if readCode == 0 and current == encoded then return { ok = true, elected = true, reconciled = true } end
 		-- Only a quota rejection is known not to have written. A timeout may still land later, so its ticket
 		-- stays taken rather than letting a second initializer race a delayed write (TDD "전역 초기화").
 		if setCode == 1000005 and (readCode == self:DataStorageMissingCode() or (readCode == 0 and (current == nil or current == ""))) then
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", { "0" }, 1, "", 1) end)
 			local resetCode = counter:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
 			log_warning("DE-MARKET STATE_CREATE_REJECTED native=" .. tostring(setCode) .. " electionReset=" .. tostring(resetCode == 0))
 		else
 			log_warning("DE-MARKET STATE_CREATE_UNCONFIRMED native=" .. tostring(setCode) .. " read=" .. tostring(readCode))

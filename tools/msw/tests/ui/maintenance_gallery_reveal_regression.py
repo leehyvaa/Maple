@@ -1,7 +1,7 @@
 """Execute gallery, avatar cache and progressive reveal with deferred native/resource callbacks."""
 import unittest
 
-from tools.msw.tests.ui import warehouse_browse_regression as warehouse
+import warehouse_browse_regression as warehouse
 
 
 class MaintenanceGalleryReveal(unittest.TestCase):

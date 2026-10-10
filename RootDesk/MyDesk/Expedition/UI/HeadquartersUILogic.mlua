@@ -189,6 +189,9 @@ script HeadquartersUILogic extends Logic
 
 	property boolean IsRefreshingSettingsControls = false
 
+	-- Latest accepted season DTO and its client receipt time, read by ChampionsSeasonRefreshLogic.
+	property table SeasonObservation = nil
+
 	@ExecSpace("ClientOnly")
 	method table GetScreenOrder()
 		-- Returns screen order for the current caller.
@@ -1141,7 +1144,8 @@ script HeadquartersUILogic extends Logic
 		if type(result.season) == "table" then
 			self._T.championsNeedsRefresh = false
 			self._T.championsCommandUncertain = false
-			_ChampionsSeasonRefreshLogic:ObserveSeason(result.season)
+			-- The season observer reads this receipt on its next tick; the receipt time keeps its phase deadline exact.
+			self.SeasonObservation = { season = result.season, observedAt = _UtilLogic.ElapsedSeconds }
 		end
 		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self:GetPresenterContext(), result)
 		local season = result.season or {}

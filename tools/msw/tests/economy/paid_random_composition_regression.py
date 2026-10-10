@@ -26,6 +26,9 @@ class PaidRandomCompositionRegression(unittest.TestCase):
                 RegisterOperatorDirectoryPort=function() registrations=registrations+1 end,
                 RegisterOperatorDirectoryInvalidationPort=function() registrations=registrations+1 end,
                 RegisterOperatorBulkMailPort=function() registrations=registrations+1 end}
+            _OperatorPlayerDetailLogic={RegisterDirectoryAccessPort=function(_,port)
+                assert(type(port.readAccessCode)=='function' and type(port.resolveReadAccessCode)=='function'
+                    and type(port.isRevoked)=='function');registrations=registrations+1 end}
             _PlayerBootstrapLogic={RegisterBridgeFoundationPort=function(_,port)
                 assert(type(port.Ensure)=='function' and type(port.Release)=='function')
                 registrations=registrations+1 end}
@@ -62,7 +65,7 @@ class PaidRandomCompositionRegression(unittest.TestCase):
                 _PaidRandomPolicyLogic:OnEndPlay()
                 _PaidRandomPolicyLogic:OnBeginPlay()
                 _ServerApplicationCompositionLogic:OnBeginPlay()
-                assert(registrations==4 and type(hooks.PAID_RANDOM_POLICY)=='function')
+                assert(registrations==5 and type(hooks.PAID_RANDOM_POLICY)=='function')
                 assert(type(_PaidRandomPolicyLogic._T.changedPort)=='function')
             end
         ''')

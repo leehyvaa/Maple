@@ -44,6 +44,8 @@ SELECTIONS = {
     "ExpeditionPresentationUILogic": {"OnResultClaim", "BuildPresentationContext", "AddPresentationStateAccessors", "PopulateRegistryContext1", "PopulateRegistryContext2"}, "RunHistoryPresenterLogic": {"SetEntries"},
     "PlayerClientSnapshotProjectorLogic": {"CopyValue", "BuildRunHistoryJson"},
     "LiveAutoExplorationApplicationLogic": {"BuildRun"},
+    # Settlement inventory grants skip dungeon-only identities through the authored predicate.
+    "InventoryOperationCatalogLogic": {"IsDungeonOnlyItem", "IsDungeonOnlyFlower"},
 }
 
 SETUP = r'''

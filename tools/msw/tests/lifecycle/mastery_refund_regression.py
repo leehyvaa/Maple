@@ -169,9 +169,22 @@ class MasteryRefundRegression(unittest.TestCase):
                     next={state='PENDING',level=12}}}}
             local blocked=_HttpService:JSONDecode(_HttpService:JSONEncode(character))
             blocked.skillSlots.slot2=''
-            local before=_HttpService:JSONEncode(blocked)
-            assert(_GrowthChoiceLogic:RejectSkillChoice(blocked,'offer','new').code=='SKILL_SLOT_AVAILABLE')
-            assert(_HttpService:JSONEncode(blocked)==before)
+            -- 1a187fe5 (Docs/StateMachine_Matrix.md level-up note): declining while a slot is empty
+            -- completes only this offer without stones; it no longer refuses with SKILL_SLOT_AVAILABLE.
+            local blockedSlots=_HttpService:JSONEncode(blocked.skillSlots)
+            local blockedMetadata=_HttpService:JSONEncode(blocked.skillSlotMetadata)
+            local declined=_GrowthChoiceLogic:RejectSkillChoice(blocked,'offer','new')
+            assert(declined.ok and not declined.duplicate and declined.fragmentId==''
+                and declined.fragmentAmount==0 and declined.masteryStoneAmount==0)
+            assert(blocked.pendingLevelUps.count==1 and blocked.pendingLevelUps.offersById.offer.state=='RESOLVED')
+            assert(blocked.pendingLevelUps.offersById.next.state=='PENDING' and blocked.skillFragments==23)
+            assert(blocked.pendingLevelUps.offersById.offer.result.declinedSkillId=='new')
+            assert(blocked.pendingLevelUps.offersById.offer.result.masteryStoneAmount==0)
+            assert(_HttpService:JSONEncode(blocked.skillSlots)==blockedSlots)
+            assert(_HttpService:JSONEncode(blocked.skillSlotMetadata)==blockedMetadata)
+            local declinedSaved=_HttpService:JSONEncode(blocked)
+            local declinedRetry=_GrowthChoiceLogic:RejectSkillChoice(blocked,'offer','new')
+            assert(declinedRetry.ok and declinedRetry.duplicate and _HttpService:JSONEncode(blocked)==declinedSaved)
             local slotsBefore=_HttpService:JSONEncode(character.skillSlots)
             local metadataBefore=_HttpService:JSONEncode(character.skillSlotMetadata)
             local result=_GrowthChoiceLogic:RejectSkillChoice(character,'offer','new')

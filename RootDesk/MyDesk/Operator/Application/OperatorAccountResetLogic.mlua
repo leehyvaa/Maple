@@ -5,11 +5,19 @@ script OperatorAccountResetLogic extends Logic
 	property table Previews = {}
 	property string Action = "RESET_ACCOUNT"
 	property string EffectKind = "RESET"
+	-- start/notify/requireStoredActor of OperatorAccountResetPreparationLogic, which calls this service back.
+	property any PreparationPort = nil
 
 	method table GetPolicy()
 		-- Cache validated operational limits before processing operator requests.
 		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
 		return self.PolicyRules
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterPreparationPort(any port)
+		-- Plugged by PersistenceCompositionLogic so this service never names the preparation above it.
+		self.PreparationPort = port
 	end
 
 	@ExecSpace("ServerOnly")
@@ -319,7 +327,7 @@ script OperatorAccountResetLogic extends Logic
 		stored[request.previewId] = nil
 		self.Previews = stored
 		log("DE-OPS RESET_COMMITTED operation=" .. operationId .. " state=BACKUP_PENDING")
-		return _OperatorAccountResetPreparationLogic:Start(job)
+		return self.PreparationPort.start(job)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -380,7 +388,7 @@ script OperatorAccountResetLogic extends Logic
 		end
 		local delivery = ""
 		if job.state == "READY" or job.state == "WAITING_TARGET" or job.state == "BACKUP_PENDING" or job.state == "BACKUP_FAILED" then
-			return _OperatorAccountResetPreparationLogic:Start(job)
+			return self.PreparationPort.start(job)
 		elseif job.state == "SHARED_CLEANUP_PENDING" or job.state == "EFFECT_COMMITTED_AUDIT_PENDING" then
 			local receipt = _OperatorOperationReceiptLogic:Read(job.targetProfileCode, _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind))
 			if receipt.ok and not receipt.missing then return self:Finish(nil, job, loaded.raw, receipt.value) end
@@ -468,16 +476,16 @@ script OperatorAccountResetLogic extends Logic
 							elseif not receipt.missing and not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then committedCleanupIncomplete = true end
 						else
 							save._T.resetBackupPreparing = {}
-							_OperatorAccountResetPreparationLogic:Notify(loaded.data, "BACKUP_IN_PROGRESS", "")
-							local gate = _OperatorAccountResetPreparationLogic:RequireStoredActor(loaded.data)
+							self.PreparationPort.notify(loaded.data, "BACKUP_IN_PROGRESS", "")
+							local gate = self.PreparationPort.requireStoredActor(loaded.data)
 							local result = gate.ok and self:Execute(owner, loaded.data, loaded.raw)
 								or self:Park(loaded.data, loaded.raw, "BACKUP_FAILED", gate.code)
 							if result.accountApplied then
 								appliedJob = loaded.data
-								_OperatorAccountResetPreparationLogic:Notify(loaded.data,
+								self.PreparationPort.notify(loaded.data,
 									Environment:IsPublishedPlay() and "RESET_FINISHED" or "RESET_FINISHED_MAKER", "")
 							else
-								_OperatorAccountResetPreparationLogic:Notify(loaded.data, "BACKUP_FAILED", result.code or "RESET_FAILED")
+								self.PreparationPort.notify(loaded.data, "BACKUP_FAILED", result.code or "RESET_FAILED")
 							end
 							if not result.ok then
 								local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
@@ -558,7 +566,7 @@ script OperatorAccountResetLogic extends Logic
 		raw = prepared.raw
 		_OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "EXECUTION_PREPARED", tostring(job.revision)),
 			{ phase = "EXECUTION_PREPARED", operationId = job.id, scopes = job.plan.scopes, backup = job.backup, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
-		local gate = _OperatorAccountResetPreparationLogic:RequireStoredActor(job)
+		local gate = self.PreparationPort.requireStoredActor(job)
 		if not gate.ok then return { ok = false, code = gate.code, operationId = job.id } end
 		local applied = self:ApplyAccount(owner, job, coreData)
 		if not applied.ok then

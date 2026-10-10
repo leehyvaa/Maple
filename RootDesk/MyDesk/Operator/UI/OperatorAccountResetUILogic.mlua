@@ -65,6 +65,7 @@ script OperatorAccountResetUILogic extends Logic
 	method void OnEndPlay()
 		-- The reset blocker belongs to this connection, never a later play session.
 		_UIScreenStateLogic.AccountMaintenanceBlocked = false
+		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = false
 		self.BlockedOperationId = ""
 		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = false end
 		for _, binding in pairs(self.Handlers) do
@@ -185,6 +186,7 @@ script OperatorAccountResetUILogic extends Logic
 		if self.BlockedOperationId ~= operationId then return end
 		local blocked = stage ~= "BACKUP_FAILED" and stage ~= "RESET_FINISHED_MAKER"
 		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
+		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked
 		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = blocked end
 		if isvalid(self.AccountBlockerText) then self.AccountBlockerText.Text = message end
 		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
@@ -576,6 +578,17 @@ script OperatorAccountResetUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", table.concat(lines, "\n"))
 		self:SetError("")
 		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResetProgress(UIPresentationEvent event)
+		-- Server progress arrives through OperatorOperationPresenterLogic:PublishResetProgress.
+		if event.Topic ~= "OPERATOR_RESET_PROGRESS" then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "OPERATOR_RESET_PROGRESS")
+		if type(payload) ~= "table" then return end
+		self:ReceiveProgress(tostring(payload.operationId or ""), tostring(payload.profileCode or ""),
+			tostring(payload.stage or ""), tostring(payload.code or ""))
 	end
 
 	@ExecSpace("ClientOnly")

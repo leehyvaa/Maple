@@ -13,6 +13,14 @@ script OperatorPlayerDetailLogic extends Logic
 	property number CleanupAge = 0
 	property number RefreshSeconds = 30
 	property integer ReadCacheLimit = 32
+	-- readAccessCode/resolveReadAccessCode/isRevoked of the peer directory application.
+	property any DirectoryAccessPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterDirectoryAccessPort(any port)
+		-- Plugged by ServerApplicationCompositionLogic so this application never names its peer directory.
+		self.DirectoryAccessPort = port
+	end
 
 	@ExecSpace("ServerOnly")
 	method void ReleaseUser(string userId)
@@ -46,9 +54,9 @@ script OperatorPlayerDetailLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Get(string userId, table request)
 		-- A force refresh stages a new read; failures retain the selected actor's immutable last-good bucket.
-		local accessCode = _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
+		local accessCode = self.DirectoryAccessPort.readAccessCode(userId)
 		if accessCode ~= "OK" then
-			if _OperatorPlayerDirectoryLogic:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+			if self.DirectoryAccessPort.isRevoked(accessCode) then self:ReleaseUser(userId) end
 			return { ok = false, code = accessCode }
 		end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
@@ -96,9 +104,9 @@ script OperatorPlayerDetailLogic extends Logic
 			shared.busy = true shared.lastAttemptAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 			local readOk, read = pcall(function() return _OperatorAccountReadAdapterLogic:ReadDomains(profileCode) end)
 			shared.busy = false
-			accessCode = _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
+			accessCode = self.DirectoryAccessPort.readAccessCode(userId)
 			if accessCode ~= "OK" then
-				if _OperatorPlayerDirectoryLogic:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+				if self.DirectoryAccessPort.isRevoked(accessCode) then self:ReleaseUser(userId) end
 				return { ok = false, code = accessCode }
 			end
 			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
@@ -130,10 +138,10 @@ script OperatorPlayerDetailLogic extends Logic
 			bucket.read, bucket.generation = shared.read, shared.generation
 			bucket.dataUpdatedAtUtcMs = shared.dataUpdatedAtUtcMs bucket.expires = shared.expires
 		end
-		accessCode = section == "diagnostic" and _OperatorPlayerDirectoryLogic:ResolveReadAccessCode(userId, true)
-			or _OperatorPlayerDirectoryLogic:ReadAccessCode(userId)
+		accessCode = section == "diagnostic" and self.DirectoryAccessPort.resolveReadAccessCode(userId, true)
+			or self.DirectoryAccessPort.readAccessCode(userId)
 		if accessCode ~= "OK" then
-			if _OperatorPlayerDirectoryLogic:IsRevoked(accessCode) then self:ReleaseUser(userId) end
+			if self.DirectoryAccessPort.isRevoked(accessCode) then self:ReleaseUser(userId) end
 			return { ok = false, code = accessCode }
 		end
 		if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end

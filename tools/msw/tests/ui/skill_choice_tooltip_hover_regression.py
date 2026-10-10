@@ -19,9 +19,12 @@ class SkillChoiceTooltipHover(unittest.TestCase):
             'ShowLearningSkillTooltip', 'HideLearningSkillTooltip', 'Close', 'ResetSession'})
         self.h.load_class('MonsterInfoTooltipPresenterLogic', {
             'ShowSkillEntry', 'ShowSkill', 'BaseSkillDescription', 'Apply', 'Show', 'Hide', 'GradeLine', 'SkillIconRuid'})
+        # Tooltip icons are fitted by the shared item-icon profile since c88beb9d.
+        self.h.load_class('ItemIconFitLogic')
         self.lua.execute('''
         UITouchEnterEvent,UITouchExitEvent,ButtonClickEvent='ENTER','EXIT','CLICK'
         DataRef=function(id)return {DataId=id}end
+        Vector2=function(x,y)return {x=x,y=y}end
         local function entity()
             local e={Enable=true,events={},children={},UITransformComponent={},
                 SpriteGUIRendererComponent={},TextGUIRendererComponent={Text=''}}
@@ -96,6 +99,9 @@ class SkillChoiceTooltipHover(unittest.TestCase):
         assert(tip.children.Level.TextGUIRendererComponent.Text=='ui.monster_info.kind_active')
         local body=tip.children.Description.TextGUIRendererComponent.Text
         assert(body:find('89.37',1,true) and body:find('7.4',1,true) and body:find(':10',1,true))
+        local art=tip.children.Icon.SpriteGUIRendererComponent
+        assert(tip.children.Icon.Enable and art.ImageRUID.DataId=='monster-roll-icon')
+        assert(art.LocalScale.x==1 and art.LocalScale.y==1,'unprofiled skill art keeps its authored scale')
         icon('NEW').events.EXIT();assert(not tip.Enable)
         ''')
 

@@ -31,7 +31,8 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 		party.supply = math.max(0, math.floor(value))
 		if before == 0 and party.supply > 0 then
 			party.exhaustionCount = 0
-			party.exhaustionPenalty = _DungeonExplorationRulesLogic:GetExhaustionPenalty(0)
+			-- Read the catalog directly; the rules policy above delegates to the same row.
+			party.exhaustionPenalty = _ExplorationRuleCatalogLogic:GetExhaustionPenalty(0)
 			party.exhaustionInjuryPending = false
 		end
 		self:Record(party, "SUPPLY", before, party.supply)

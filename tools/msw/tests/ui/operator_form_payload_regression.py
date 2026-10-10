@@ -117,6 +117,8 @@ class OperatorFormPayloadTests(unittest.TestCase):
             _OperatorPlayerManagementUILogic = {
                 _T = {}, CommitRequestId = "", PreviewRequestId = "",
                 Bridge = function() return bridge end,
+                -- Port of the authored pending query RenderDraftActions calls since 1cc6a43c.
+                IsCommitPending = function(self) return self.CommitRequestId ~= "" end,
             }
             workspace, controls = _OperatorWorkspaceUILogic, {}
             _OperatorWorkspaceViewSupportLogic.Bridge = function() return bridge end

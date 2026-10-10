@@ -3,8 +3,8 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mlua_test_harness import create_harness
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from operator_player_read_contract_regression import bind_handlers
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ui'))
+from operator_ui_fixture import bind_handlers
 
 h = create_harness()
 h.load_class('OperatorAccountResetPreparationLogic')
@@ -121,7 +121,7 @@ r=prep:Start(job);assert(not r.ok and r.code=='STORAGE_CONFLICT');absent('hint')
 -- Stale cross-instance failure and progress messages must not overwrite durable success/terminal states.
 setup();local progress=0
 _OperatorAccountFieldCatalogLogic={IsOperationId=function()return true end}
-_OperatorAccountResetUILogic={ReceiveProgress=function()progress=progress+1 end}
+_OperatorOperationPresenterLogic={PublishResetProgress=function()progress=progress+1 end}
 local hint={TargetUserId='operator',OperationId='operation',ProgressStage='BACKUP_FAILED',ProgressCode='old'}
 job.state='WAITING_TARGET';job.preDisconnectBackup={id='confirmed-copy'}
 prep:ReceiveHint(hint);assert(progress==0)

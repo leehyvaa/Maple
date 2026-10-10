@@ -61,11 +61,13 @@ const TARGETS = {
     ...["Promote", "Instructor", "Retire", "Release"].map((n) => [`ScreenRoot/Window/MemberChrome/Footer/${n}`, 320, 88]),
     ["ScreenRoot/Window/MemberChrome/Record/Activity/Active", 160, 88],
     ["ScreenRoot/Window/MemberChrome/Record/Activity/Retired", 160, 88],
-    // Re-spaced left-to-right inside the 712-wide toolbar; Cancel keeps its place.
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Previous", 88, 88, -312, -130],
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Next", 88, 88, -215, -130],
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Assign", null, 88, -78, -130],
-    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Unassign", null, 88, 99, -130],
+    // The centred instructor modal (patch_maintenance_confirm_layouts.cjs, 2026-10-09) owns placement:
+    // arrows beside the card, Cancel/Unassign/Assign in one row. This pass only keeps the 88 minimum, so the
+    // retired toolbar positions are no longer written (they would stack the arrows on the button row).
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Previous", 88, 88],
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Next", 88, 88],
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Assign", null, 88],
+    ["ScreenRoot/Window/MemberChrome/InstructorPicker/Unassign", null, 88],
     ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Previous", 88, 88],
     ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Next", 88, 88],
     ...[0, 1, 2].map((i) => [`ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Type${i}`, 176, 88]),

@@ -7,7 +7,7 @@ script OperatorAccountResetPreparationLogic extends Logic
 		local reset = _OperatorAccountResetLogic
 		local actor = _UserService:GetUserEntityByUserId(job.actorUserId or "")
 		if isvalid(actor) then
-			_OperatorAccountResetUILogic:ReceiveProgress(job.id, job.targetProfileCode, stage, code, job.actorUserId)
+			_OperatorOperationPresenterLogic:PublishResetProgress(job.id, job.targetProfileCode, stage, code, job.actorUserId)
 		else
 			pcall(function()
 				local event = LiveOpsRevisionChangedEvent()
@@ -20,7 +20,7 @@ script OperatorAccountResetPreparationLogic extends Logic
 		end
 		local target = reset:FindOwner(job.targetProfileCode)
 		if isvalid(target) and target.PlayerComponent.UserId ~= job.actorUserId then
-			_OperatorAccountResetUILogic:ReceiveProgress(job.id, job.targetProfileCode, stage, code, target.PlayerComponent.UserId)
+			_OperatorOperationPresenterLogic:PublishResetProgress(job.id, job.targetProfileCode, stage, code, target.PlayerComponent.UserId)
 		end
 	end
 
@@ -45,7 +45,7 @@ script OperatorAccountResetPreparationLogic extends Logic
 			or ((stage == "RESET_FINISHED" or stage == "RESET_FINISHED_MAKER") and
 				(state == "COMPLETED" or state == "SHARED_CLEANUP_PENDING" or state == "EFFECT_COMMITTED_AUDIT_PENDING"))
 		if not allowed then return end
-		_OperatorAccountResetUILogic:ReceiveProgress(event.OperationId, loaded.data.targetProfileCode,
+		_OperatorOperationPresenterLogic:PublishResetProgress(event.OperationId, loaded.data.targetProfileCode,
 			stage, stage == "BACKUP_FAILED" and (loaded.data.lastError or "") or event.ProgressCode, event.TargetUserId)
 	end
 

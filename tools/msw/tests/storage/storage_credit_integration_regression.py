@@ -848,6 +848,8 @@ class StorageCreditCoverageRegression(unittest.TestCase):
             for call in call_pattern.finditer(masked):
                 if path == primitive and call.group(1) in delegated.values():
                     continue  # Exact one-native-call methods and all callers checked above.
+                if re.search(r"\b_HttpService\s*$", masked[max(0, call.start()-40):call.start()]):
+                    continue  # HTTP requests share method names but spend no DataStorage credit.
                 before, after = text[max(0, call.start()-550):call.start()], text[call.end():call.end()+500]
                 begin = "BeginStoragePageObservation" if call.group(1)=="LoadNextPageAndWait" else "BeginStorageObservation"
                 location = f"{path}:{text.count(chr(10),0,call.start())+1}"

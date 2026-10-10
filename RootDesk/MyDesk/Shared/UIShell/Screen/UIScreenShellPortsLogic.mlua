@@ -6,6 +6,7 @@ script UIScreenShellPortsLogic extends Logic
 		-- Part of the UI composition root: plugs screen-specific decisions into the shell services.
 		-- Every key is listed in tools/msw/ui_composition_ports.csv; the shells call only these ports.
 		self:InstallSkillMasteryUILogicPorts()
+		self:InstallPartyStatusHudPresenterLogicPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -141,6 +142,37 @@ script UIScreenShellPortsLogic extends Logic
 		end
 		log("DE-UI COMPOSITION_COMPLETE routes=" .. tostring(routeCount) .. " portScreens=" .. tostring(count))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallPartyStatusHudPresenterLogicPorts()
+		-- The HUD presenter computes values; only this root touches the HP bar widget component.
+		_PartyStatusHudPresenterLogic:RegisterHpGaugePort({
+			setSizedValue = function(bar, fullWidth, fullHeight, value)
+				---@type UIFilledProgressBar
+				local gauge = bar:GetComponent("script.UIFilledProgressBar")
+				if gauge == nil then return false end
+				gauge.UseWidthResize = true
+				gauge.FullWidth, gauge.FullHeight = fullWidth, fullHeight
+				gauge:SetValue(value)
+				return true
+			end,
+			prepareChange = function(bar, useAnimation, backColor)
+				---@type UIFilledProgressBar
+				local gauge = bar:GetComponent("script.UIFilledProgressBar")
+				if gauge == nil then return end
+				gauge:Init()
+				gauge.UseAnimation = useAnimation
+				if isvalid(gauge.Img_BackValue) then gauge.Img_BackValue.Color = backColor end
+			end,
+			stop = function(bar)
+				---@type UIFilledProgressBar
+				local gauge = bar:GetComponent("script.UIFilledProgressBar")
+				if gauge == nil then return end
+				gauge:StopAnimation()
+				gauge.UseAnimation, gauge.UseWidthResize = false, false
+				if isvalid(gauge.Img_BackValue) then gauge.Img_BackValue.Entity.Enable = false end
+			end })
 	end
 
 	@ExecSpace("ClientOnly")

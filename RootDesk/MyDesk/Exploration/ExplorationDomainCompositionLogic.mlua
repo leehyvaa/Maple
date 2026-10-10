@@ -61,6 +61,10 @@ script ExplorationDomainCompositionLogic extends Logic
 		_DimensionalInvasionDomainLogic:RegisterSpawnCollisionPort(function(run, boss, fromNodeId, toNodeId)
 			return _ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(run, boss, fromNodeId, toNodeId)
 		end)
+		-- The shared-boss encounter withdraws the main boss; it reaches combat defeat, which reaches this invasion again.
+		_DimensionalInvasionDomainLogic:RegisterMainBossWithdrawPort(function(run)
+			return _SharedBossEncounterDomainLogic:WithdrawMainBossForInvasion(run)
+		end)
 	end
 
 	@ExecSpace("ServerOnly")

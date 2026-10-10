@@ -21,6 +21,14 @@ script DimensionalInvasionDomainLogic extends Logic
 		self.SpawnCollisionPort = callback
 	end
 
+	property any MainBossWithdrawPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMainBossWithdrawPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: the shared-boss encounter withdraws the main boss for the invasion.
+		self.MainBossWithdrawPort = callback
+	end
+
 	method boolean IsEroded(table run, string nodeId)
 		-- Reads the persistent erosion marker independently of the invader's life state.
 		local env = run ~= nil and run.environment or nil
@@ -132,7 +140,7 @@ script DimensionalInvasionDomainLogic extends Logic
 				return { ok = false, code = "INVASION_SPAWN_DATA_MISSING" }
 			end
 			local picked = pool[1]
-			local withdrawn = _SharedBossEncounterDomainLogic:WithdrawMainBossForInvasion(run)
+			local withdrawn = self.MainBossWithdrawPort(run)
 			if withdrawn.ok ~= true then return withdrawn end
 			local hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
 			env.dimensionalBoss = { schemaVersion = 1, active = true, defeated = false,
@@ -155,7 +163,7 @@ script DimensionalInvasionDomainLogic extends Logic
 				return { ok = false, code = collision or "INVASION_SPAWN_COMBAT_FAILED" }
 			end
 		else
-			local withdrawn = _SharedBossEncounterDomainLogic:WithdrawMainBossForInvasion(run)
+			local withdrawn = self.MainBossWithdrawPort(run)
 			if withdrawn.ok ~= true then return withdrawn end
 		end
 		if env.erodedNodes == nil then

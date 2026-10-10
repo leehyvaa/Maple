@@ -434,8 +434,12 @@ class SharedAuditPartitionBoundaryRegression(_ObservationCase):
                 local result=auditRead()
                 assert(not result.ok and result.code=='AUDIT_INDEX_INVALID' and batchReads==0)
             end
+            -- c88beb9d (Docs/Operations/LiveOps_Console.md 2026-10-08): native Sortable absence is
+            -- success 0 with a nil counter, so it is a missing partition, not an invalid index.
             indexCount=nil
-            assert(auditRead().code=='AUDIT_INDEX_INVALID' and batchReads==0)
+            local absent=auditRead()
+            assert(absent.ok and absent.missing and #absent.keys==0 and next(absent.values)==nil)
+            assert(batchReads==0)
         ''')
 
     def test_batch_and_page_failures_remain_failures_with_native_codes(self):

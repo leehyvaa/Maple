@@ -393,50 +393,6 @@ script GameRequestBridgeSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RunSupportRequest(GameRequestBridgeComponent bridge, string userId, string action, string input, string requestId)
-		-- Only these three authenticated support endpoints serialize together, independently of gameplay saves/FIFO.
-		local names={SUBMIT="RequestSubmitSupportInquiry",LIST="RequestListSupportInquiries",READ="RequestReadSupportInquiry"}
-		local functionName=names[action]
-		if functionName==nil or not self:IsCallerBridge(bridge,userId) or not self:IsRequestEnvelope({input,requestId}) then return end
-		local started=_UtilLogic.ElapsedSeconds
-		local auth=bridge:ValidateCaller(userId,requestId,true)
-		if auth~="OK" then self:ReplySupportRequest(bridge,userId,action,requestId,{ok=false,code=auth},started) return end
-		if not self:AdmitRequest(bridge.Entity,functionName) then
-			self:ReplySupportRequest(bridge,userId,action,requestId,{ok=false,code="RATE_LIMITED"},started) return
-		end
-		local queue=bridge._T.supportRequestQueue
-		local entry={action=action,input=input,requestId=requestId,started=started}
-		if queue~=nil then
-			if #queue.items>=math.min(8,self:GetOperationsPolicy().REQUEST_QUEUE_MAX) or queue.bytes+#input>100000 then
-				self:ReplySupportRequest(bridge,userId,action,requestId,{ok=false,code="SUPPORT_BUSY"},started) return
-			end
-			table.insert(queue.items,entry) queue.bytes=queue.bytes+#input
-			return
-		end
-		queue={items={entry},bytes=#input}
-		bridge._T.supportRequestQueue=queue
-		while #queue.items>0 and not queue.closed do
-			local work=table.remove(queue.items,1) queue.bytes=queue.bytes-#work.input
-			local ran,result=pcall(function()
-				if not self:IsCallerBridge(bridge,userId) then return nil end
-				local code=bridge:ValidateCaller(userId,work.requestId,true)
-				if code~="OK" then return {ok=false,code=code} end
-				local coordinator=bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-				if coordinator~=nil and coordinator.Closing then return {ok=false,code="LOAD_NOT_READY"} end
-				return _GameRequestBridgeSupportInquiryLogic:Process(bridge,work.action,work.input,work.requestId)
-			end)
-			if not ran or (result~=nil and (type(result)~="table" or type(result.ok)~="boolean" or type(result.code)~="string")) then
-				result={ok=false,code="SUPPORT_UNAVAILABLE"}
-			end
-			-- A detached support exception cannot poison a gameplay save. A departed owner receives no late reply.
-			if result~=nil and not queue.closed then
-				pcall(function() self:ReplySupportRequest(bridge,userId,work.action,work.requestId,result,work.started) end)
-			end
-		end
-		if isvalid(bridge) and bridge._T.supportRequestQueue==queue then bridge._T.supportRequestQueue=nil end
-	end
-
-	@ExecSpace("ServerOnly")
 	method void RunRequest(GameRequestBridgeComponent bridge, string userId, string functionName, any invoke)
 		self:RunRequestWithLoadId(bridge, userId, functionName, invoke, "")
 	end

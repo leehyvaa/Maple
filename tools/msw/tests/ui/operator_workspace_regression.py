@@ -351,6 +351,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
         ''')
 
     def test_catalog_response_does_not_refresh_again_or_replace_another_form(self):
+        # OnAuthorizationResult now routes the admin payload through the authored audit projection.
+        self.h.load_class("OperationsAdminUILogic", {"ApplyAdminSnapshot", "AdminAuditWarning"})
         read_contract.bind_handlers(self.h, "OperationsAdminUILogic")
         self.h.lua.execute(r'''
             install(1, "normal")

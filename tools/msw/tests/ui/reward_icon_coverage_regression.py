@@ -20,6 +20,8 @@ class RewardIcons(unittest.TestCase):
         self.h.load_class('ManualExplorationPresentationCatalogLogic', only={'GetRecoveredResourcePresentation'})
         self.h.load_class('GrowthItemCatalogLogic', only={'Resolve', 'ItemIconRuid', 'GetSkillStoneVisual', 'ItemName'})
         self.h.load_class('SkillStoneIconPresentationLogic', only={'Clear', 'Apply'})
+        # Non-stone reward art is fitted by the shared item-icon profile since c88beb9d.
+        self.h.load_class('ItemIconFitLogic')
         self.assets = {r['assetKey']: r['ruid'] for r in rows('PresentationAssetData')}
         growth = rows('GrowthItemCatalogData')
         catalog = {'entries': {r['itemId']: {'itemId': r['itemId'], 'iconRuid': r['iconImageRuid'], 'titleKey': r['titleKey']} for r in growth if r['matchMode'] == 'EXACT'},
@@ -67,6 +69,9 @@ class RewardIcons(unittest.TestCase):
             assert(icon.SpriteGUIRendererComponent.Type==ImageType.Simple)
             assert(icon.SpriteGUIRendererComponent.PreserveSprite==PreserveSpriteType.None)
             assert(_RewardRowPresenterLogic:LabelText(row)~='')
+            local art=icon.SpriteGUIRendererComponent
+            local fit=_ItemIconFitLogic:ScaleForRuid(art.ImageRUID.DataId)
+            assert(art.LocalScale.x==fit and art.LocalScale.y==fit,'reward art uses the shared icon fit')
         ''')
         return self.h.lua.eval('icon.SpriteGUIRendererComponent.ImageRUID.DataId')
 
@@ -91,6 +96,8 @@ class RewardIcons(unittest.TestCase):
             entry = next(r for r in self.growth if r['itemId'] == item)
             row = {'kind': kind, 'quantity': 2, 'resourceId' if kind == 'RESOURCE_ITEM' else 'templateId': item}
             self.assertEqual(self.bind(row), entry['iconImageRuid'])
+            if item == 'MAT_FOREST_ESSENCE':
+                self.assertGreater(self.h.lua.eval('icon.SpriteGUIRendererComponent.LocalScale.x'), 1)
         # Final receipts may omit the item kind; every active exact item keeps its catalog icon.
         for entry in self.growth:
             if entry['enabled'] == 'true' and entry['matchMode'] == 'EXACT':

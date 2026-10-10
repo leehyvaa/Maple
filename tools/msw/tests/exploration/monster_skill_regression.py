@@ -169,8 +169,11 @@ class MonsterSkills(unittest.TestCase):
             ui.Find=function() return mock end
             ui.ResetSession=function() end;ui.Filter=function() end
             ui.InitializeBoardVisuals=function() end; ui.ResetPlacement=function() end -- Board input is covered by skill_showcase_board_regression.py.
+            -- Maker-only art editor port; its transforms/ownership are covered by art_simulator_regression.py.
+            artOpens=0
+            _SkillShowcaseArtEditorLogic={Open=function(_,root,ports) assert(root==mock and type(ports.Refresh)=='function'); artOpens=artOpens+1 end}
             ui.Query='old';ui:Open()
-            assert(#ui.Entries==SKILL_COUNT and #sourceRows==0)
+            assert(#ui.Entries==SKILL_COUNT and #sourceRows==0 and artOpens==1)
             assert(ui.FamilyIndex==2 and ui.Tier==0 and ui.Query=='' and mock.TextGUIRendererInputComponent.Text=='')
             ui:Open();assert(#ui.Entries==SKILL_COUNT and #sourceRows==0,'reopen duplicated cached source rows')
         ''')
@@ -796,6 +799,8 @@ class MonsterSkills(unittest.TestCase):
         self.test_production_catalog_registration_uses_monster_reward_pools()
         for name in ['SettlementRewardSupportLogic','PlayerInventorySupportLogic','SkillLoadoutPolicyLogic']:
             self.h.load_class(name)
+        # Settlement grants now filter dungeon-only identities through the authored catalog predicate.
+        self.h.load_class('InventoryOperationCatalogLogic', {'IsDungeonOnlyItem', 'IsDungeonOnlyFlower'})
         self.runlua('''
             for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
                 local inv={items={},stackables={},appliedOps={},dataVersion=1,capacity=10}

@@ -364,8 +364,8 @@ class OperatorFeatureAccessTests(unittest.TestCase):
         ''')
 
     def prepare_console(self):
-        sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
-        from operator_player_read_contract_regression import bind_handlers
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+        from operator_ui_fixture import bind_handlers
         self.h.load_class('OperatorCommandConsoleUILogic')
         bind_handlers(self.h, 'OperatorCommandConsoleUILogic')
         self.lua.execute('''
@@ -478,8 +478,8 @@ class OperatorFeatureAccessTests(unittest.TestCase):
         ''')
 
     def test_operator_workspace_authorization_timeout_allows_fresh_entry(self):
-        sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
-        from operator_player_read_contract_regression import bind_handlers
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+        from operator_ui_fixture import bind_handlers
         self.h.load_class('OperationsAdminUILogic', {'Open', 'Close', 'RefreshSnapshot', 'OnUpdate', 'GetPolicy', 'AuthorizationUnavailable'})
         bind_handlers(self.h, 'OperationsAdminUILogic')
         self.lua.execute('''

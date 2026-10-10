@@ -18,7 +18,9 @@ try {
   apply(b);
   assert.equal(JSON.stringify(b.build()),first,"repeated patch keeps UUIDs, bindings and layout");
   const changed=[...before].filter(([p,text])=>JSON.stringify(b.find(p))!==text).map(([p])=>p)
-    .filter(p=>!p.includes('/WarehouseBrowse')&&!p.includes('/WarehouseFilterPopup')&&!p.includes('/WarehouseFilterDismissOutside')&&!p.includes('/WarehousePanels'));
+    .filter(p=>!p.includes('/WarehouseBrowse')&&!p.includes('/WarehouseFilterPopup')&&!p.includes('/WarehouseFilterDismissOutside')&&!p.includes('/WarehousePanels')
+      // Created by this builder (b.text upsert), so re-authoring it is ownership, not drift.
+      &&!p.endsWith('/GrowthItemsTab/GrowthItemTooltip/OwnedCount'));
   const allowed=new Set([
     "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid",
     "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll",

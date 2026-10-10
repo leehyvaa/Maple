@@ -6,7 +6,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({payloadJson,requestId}) then return end
 		local userId=senderUserId
-		_GameRequestBridgeSupportLogic:RunSupportRequest(s,userId,"SUBMIT",payloadJson,requestId)
+		self:RunSupportRequest(s,userId,"SUBMIT",payloadJson,requestId)
 	end
 
 	@ExecSpace("Server")
@@ -15,7 +15,7 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({cursor,requestId}) then return end
 		local userId=senderUserId
-		_GameRequestBridgeSupportLogic:RunSupportRequest(s,userId,"LIST",cursor,requestId)
+		self:RunSupportRequest(s,userId,"LIST",cursor,requestId)
 	end
 
 	@ExecSpace("Server")
@@ -24,7 +24,52 @@ script GameRequestBridgeSupportInquiryLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s,senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ticketId,requestId}) then return end
 		local userId=senderUserId
-		_GameRequestBridgeSupportLogic:RunSupportRequest(s,userId,"READ",ticketId,requestId)
+		self:RunSupportRequest(s,userId,"READ",ticketId,requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunSupportRequest(GameRequestBridgeComponent bridge, string userId, string action, string input, string requestId)
+		-- Only these three authenticated support endpoints serialize together, independently of gameplay saves/FIFO.
+		-- Owned by the inquiry bridge so the shared bridge support never names this endpoint family.
+		local names={SUBMIT="RequestSubmitSupportInquiry",LIST="RequestListSupportInquiries",READ="RequestReadSupportInquiry"}
+		local functionName=names[action]
+		if functionName==nil or not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,userId) or not _GameRequestBridgeSupportLogic:IsRequestEnvelope({input,requestId}) then return end
+		local started=_UtilLogic.ElapsedSeconds
+		local auth=bridge:ValidateCaller(userId,requestId,true)
+		if auth~="OK" then _GameRequestBridgeSupportLogic:ReplySupportRequest(bridge,userId,action,requestId,{ok=false,code=auth},started) return end
+		if not _GameRequestBridgeSupportLogic:AdmitRequest(bridge.Entity,functionName) then
+			_GameRequestBridgeSupportLogic:ReplySupportRequest(bridge,userId,action,requestId,{ok=false,code="RATE_LIMITED"},started) return
+		end
+		local queue=bridge._T.supportRequestQueue
+		local entry={action=action,input=input,requestId=requestId,started=started}
+		if queue~=nil then
+			if #queue.items>=math.min(8,_GameRequestBridgeSupportLogic:GetOperationsPolicy().REQUEST_QUEUE_MAX) or queue.bytes+#input>100000 then
+				_GameRequestBridgeSupportLogic:ReplySupportRequest(bridge,userId,action,requestId,{ok=false,code="SUPPORT_BUSY"},started) return
+			end
+			table.insert(queue.items,entry) queue.bytes=queue.bytes+#input
+			return
+		end
+		queue={items={entry},bytes=#input}
+		bridge._T.supportRequestQueue=queue
+		while #queue.items>0 and not queue.closed do
+			local work=table.remove(queue.items,1) queue.bytes=queue.bytes-#work.input
+			local ran,result=pcall(function()
+				if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge,userId) then return nil end
+				local code=bridge:ValidateCaller(userId,work.requestId,true)
+				if code~="OK" then return {ok=false,code=code} end
+				local coordinator=bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+				if coordinator~=nil and coordinator.Closing then return {ok=false,code="LOAD_NOT_READY"} end
+				return self:Process(bridge,work.action,work.input,work.requestId)
+			end)
+			if not ran or (result~=nil and (type(result)~="table" or type(result.ok)~="boolean" or type(result.code)~="string")) then
+				result={ok=false,code="SUPPORT_UNAVAILABLE"}
+			end
+			-- A detached support exception cannot poison a gameplay save. A departed owner receives no late reply.
+			if result~=nil and not queue.closed then
+				pcall(function() _GameRequestBridgeSupportLogic:ReplySupportRequest(bridge,userId,work.action,work.requestId,result,work.started) end)
+			end
+		end
+		if isvalid(bridge) and bridge._T.supportRequestQueue==queue then bridge._T.supportRequestQueue=nil end
 	end
 
 	@ExecSpace("ServerOnly")

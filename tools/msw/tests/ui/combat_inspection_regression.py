@@ -163,6 +163,11 @@ class InspectionClient(unittest.TestCase):
         install_native_localization(self.h)
         self.h.load_class('MonsterInfoTooltipPresenterLogic')
         self.h.load_class('SkillStoneIconPresentationLogic', {'Clear'})
+        # Refresh lays the HP/status HUD out through the authored art preset owner (identity when unauthored).
+        self.h.load_class('CombatVisualPresetCatalogLogic')
+        self.h.load_class('CombatVisualPresetLogic')
+        # Tooltip icons share the authored item-icon fit port.
+        self.h.load_class('ItemIconFitLogic')
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
@@ -226,7 +231,7 @@ class InspectionClient(unittest.TestCase):
             function entity()
                 serial=serial+1
                 local e={Id=tostring(serial),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={},SpriteGUIRendererComponent={},PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
+                    UITransformComponent={RectSize=Vector2(190,34),anchoredPosition=Vector2(0,0)},SpriteGUIRendererComponent={},PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
                 function e:GetChildByName(name)
                     if not self.children[name] then self.children[name]=entity() end
                     return self.children[name]

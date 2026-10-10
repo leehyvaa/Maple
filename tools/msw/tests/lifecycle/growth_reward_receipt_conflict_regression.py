@@ -38,6 +38,9 @@ class GrowthRewardReceiptConflictRegression(unittest.TestCase):
              {"ResolveSkillChoice", "RejectSkillChoice", "ResolveLevelUpMode", "FindCharacterInData", "Result",
                  "LoadCharacterDraft", "GrantPendingChoiceReward", "CommitChoice", "SetCustomPolicy"})
         load("PlayerInventoryComponent", "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua", {"AddStackableOnce"})
+        # AddStackableOnce drops dungeon-only identities through the authored catalog predicate.
+        load("InventoryOperationCatalogLogic", "RootDesk/MyDesk/Inventory/Catalog/InventoryOperationCatalogLogic.mlua",
+             {"IsDungeonOnlyItem", "IsDungeonOnlyFlower"})
         load("CharacterPersistencePolicyLogic", "RootDesk/MyDesk/Character/Policy/CharacterPersistencePolicyLogic.mlua")
         load("PersistenceUnitOfWorkLogic", "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
              {"Begin", "Rollback", "ChangedEntries", "Commit", "CanBufferExploration"})

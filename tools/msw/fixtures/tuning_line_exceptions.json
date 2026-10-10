@@ -2468,17 +2468,6 @@
     {
       "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMakerTestingSupportLogic.mlua",
       "method": "RunStartupSmokeStep",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeStep >= 3 then return end",
-      "judgement": "J5",
-      "reason": "fixture-or-maker-test",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMakerTestingSupportLogic.mlua",
-      "method": "RunStartupSmokeStep",
       "value": "7",
       "occurrence": 1,
       "sourceOccurrence": 1,
@@ -2516,28 +2505,6 @@
       "occurrence": 1,
       "sourceOccurrence": 1,
       "source": "{ characterId = \"C003\", power = 90 } }",
-      "judgement": "J5",
-      "reason": "fixture-or-maker-test",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMakerTestingSupportLogic.mlua",
-      "method": "RunStartupSmokeStep",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if step == 3 then",
-      "judgement": "J5",
-      "reason": "fixture-or-maker-test",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMakerTestingSupportLogic.mlua",
-      "method": "RunStartupSmokeStep",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "if step < 3 then",
       "judgement": "J5",
       "reason": "fixture-or-maker-test",
       "registeredAt": "2026-09-29"
@@ -4935,7 +4902,7 @@
       "value": "440000",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if #self.SubmissionJson>440000 then self.SubmissionJson=\"\" self.SubmissionId=\"\" self:Status(\"invalid\") return end",
+      "source": "if #self.SubmissionJson>440000 then self:ClearSubmission() self:Status(\"invalid\") return end",
       "judgement": "J4",
       "reason": "Outer serialized request envelope safety limit.",
       "registeredAt": "2026-09-29"
@@ -4957,7 +4924,7 @@
       "value": "16384",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if #raw>16384 then self:Status(\"invalid\") return end",
+      "source": "if #raw>16384 then self:SubmissionStatus(\"invalid\") return end",
       "judgement": "J4",
       "reason": "RPC frame byte limit; content uses separate authored attachment/chunk policy.",
       "registeredAt": "2026-09-29"
@@ -4968,7 +4935,7 @@
       "value": "16384",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if action==\"SUBMIT\" and #self.SubmissionJson<=16384 then requestId=self.SubmissionId end",
+      "source": "if #self.SubmissionJson<=16384 then requestId=self.SubmissionId end",
       "judgement": "J4",
       "reason": "RPC frame byte limit.",
       "registeredAt": "2026-09-29"
@@ -5107,11 +5074,11 @@
     },
     {
       "file": "RootDesk/MyDesk/LiveOps/Storage/LiveOpsJournalStorageLogic.mlua",
-      "method": "ArchivePage",
+      "method": "ArchivePageStep",
       "value": "1800000",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if #documents>=self:GetPolicy().JOURNAL_ARCHIVE_BATCH_MAX or bytes+#item.Value>1800000 then allIncluded=false break end",
+      "source": "if bytes+#item.Value>1800000 then break end",
       "judgement": "J4",
       "reason": "Reviewed bounded encoding, payload, cache or native-I/O safety limit; no same-purpose row in PersistenceDomainData/SharedStoragePolicyData. Values remain unchanged.",
       "registeredAt": "2026-09-29"
@@ -6914,7 +6881,7 @@
       "value": "40",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "while consumed < budget and steps < 40 do",
+      "source": "while steps < 40 and state.worker == worker do",
       "file": "RootDesk/MyDesk/Operator/Application/OperatorPlayerDirectoryLogic.mlua",
       "judgement": "J4",
       "reason": "Guard against excessive cursor iterations independently of configured read budget.",
@@ -8494,28 +8461,6 @@
       "registeredAt": "2026-09-29"
     },
     {
-      "method": "HandleHeadquartersSeasonResult",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local prelimLimit = registration.prelimMatchLimit or 3",
-      "file": "RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua",
-      "judgement": "J1",
-      "reason": "Display-only stage match counter fallback; authoritative match limits come from registration rules.",
-      "registeredAt": "2026-09-29"
-    },
-    {
-      "method": "HandleHeadquartersSeasonResult",
-      "value": "3",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "local mainLimit = registration.mainMatchLimit or 3",
-      "file": "RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua",
-      "judgement": "J1",
-      "reason": "Display-only stage match counter fallback; authoritative match limits come from registration rules.",
-      "registeredAt": "2026-09-29"
-    },
-    {
       "method": "ResolveSharedAutoBoss",
       "value": "2400",
       "occurrence": 1,
@@ -10006,7 +9951,7 @@
       "value": "05",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*readInvocationRule1(\"STEP_MS\")/1000)",
+      "source": "math.max(.05,(cue.expireTick-cue.tick)*readInvocationRule1(\"STEP_MS\")/1000),cue.skillId or \"\")",
       "judgement": "J1",
       "reason": "Legacy cue step defaults and minimum area visibility duration affect replay presentation only; gameplay simulation uses CombatRuntimeRuleData STEP_MS.",
       "registeredAt": "2026-10-01"
@@ -10017,7 +9962,7 @@
       "value": "1000",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*readInvocationRule1(\"STEP_MS\")/1000)",
+      "source": "math.max(.05,(cue.expireTick-cue.tick)*readInvocationRule1(\"STEP_MS\")/1000),cue.skillId or \"\")",
       "judgement": "J1",
       "reason": "Legacy cue step defaults and minimum area visibility duration affect replay presentation only; gameplay simulation uses CombatRuntimeRuleData STEP_MS.",
       "registeredAt": "2026-10-01"
@@ -11959,17 +11904,6 @@
       "registeredAt": "2026-10-03"
     },
     {
-      "method": "WriteActorPosition",
-      "value": "28",
-      "occurrence": 1,
-      "sourceOccurrence": 1,
-      "source": "hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28)",
-      "file": "RootDesk/MyDesk/Replay/PlacementCombatPresenterLogic.mlua",
-      "judgement": "J1",
-      "reason": "작성된 아군 배치 UI 세 슬롯, HP 라벨 화면 오프셋, 재생 애니메이션의 최소 속도. 권위 전투 판정의 속도·사거리를 바꾸지 않는다.",
-      "registeredAt": "2026-10-03"
-    },
-    {
       "method": "OnUpdate",
       "value": "0.01",
       "occurrence": 1,
@@ -12095,7 +12029,7 @@
       "value": "5",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if entry.record.team~=\"PARTY\" then self:RenderSlots(strip,id,rows,1,5,true) end",
+      "source": "self:RenderSlots(strip,id,rows,1,5,true)",
       "file": "RootDesk/MyDesk/Replay/Presentation/CombatInspectionPresenterLogic.mlua",
       "judgement": "J1",
       "reason": "상세 패널의 12 효과/6 스킬 페이지와 머리 위 5 슬롯·8 시각 burst 상한, 배속 버튼 이름과 단위 표시. 스냅샷 원본 수치·cue 지급은 바꾸지 않는다.",
@@ -12557,7 +12491,7 @@
       "value": "4",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if self.MotionAge >= 4 then self:ReleasePlayback() end",
+      "source": "if self.MotionAge >= 4 then self:FinishBodyMotion() end",
       "file": "RootDesk/MyDesk/Skill/Testing/SkillShowcaseUILogic.mlua",
       "judgement": "J5",
       "reason": "Maker 스킬 시연의 재생 종료와 자동 순회 간격. 실전 스킬 쿨다운에 쓰지 않는다.",
@@ -12568,7 +12502,7 @@
       "value": "5",
       "occurrence": 1,
       "sourceOccurrence": 1,
-      "source": "if self.CycleMode > 0 and self.Elapsed >= 5 and not self._T.pending then",
+      "source": "local interval=5",
       "file": "RootDesk/MyDesk/Skill/Testing/SkillShowcaseUILogic.mlua",
       "judgement": "J5",
       "reason": "Maker 스킬 시연의 재생 종료와 자동 순회 간격. 실전 스킬 쿨다운에 쓰지 않는다.",
