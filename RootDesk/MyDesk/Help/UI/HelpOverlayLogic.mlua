@@ -114,6 +114,7 @@ script HelpOverlayLogic extends Logic
 		-- Laying out the callouts can span several frames; the film stays transparent until it is finished, so the
 		-- player never watches labels travel in from the center (2026-10-09). FADE_IN continues the staged first
 		-- frame; with reduced motion nothing is staged, so the film is hidden by hand and shown when laid out.
+		self:RaiseFilmToFront()
 		_UIPresentationMotionLogic:PreparePreset(self.OverlayRoot, "FADE_IN")
 		local canvas = self.OverlayRoot.CanvasGroupComponent
 		local hiddenByHand = canvas ~= nil and canvas.GroupAlpha > 0
@@ -146,6 +147,17 @@ script HelpOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RaiseFilmToFront()
+		-- Sibling order beats GroupOrder: an overlay raised to the front (the recruit reveal, 2026-10-11 recruit film)
+		-- would otherwise draw over the film explaining it. Shared notices and toasts stay above the film.
+		local group = self.OverlayRoot
+		while isvalid(group) and group.UIGroupComponent == nil do group = group.Parent end
+		if not isvalid(group) or not isvalid(group.Parent) then return end
+		_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+	end
+
+	@ExecSpace("ClientOnly")
 	method string CloseHintKey()
 		-- An action film asks for the press; every other film closes on a tap anywhere.
 		if (self._T.actionPath or "") ~= "" then return "ui.p2.common.help.action_hint" end
@@ -157,6 +169,7 @@ script HelpOverlayLogic extends Logic
 		-- Removes the film; the screen underneath keeps every selection it had. A tap on the film (TAP) or a press of
 		-- its highlighted feature (ACTION) means the player read it; SCREEN and GONE leave the card unseen.
 		if self.OpenScreen == "" then return end
+		local closedKey = self.OpenKey
 		self.OpenScreen = ""
 		self.OpenKey = ""
 		self.LastCloseReason = reason or ""
@@ -170,6 +183,8 @@ script HelpOverlayLogic extends Logic
 		local read = self.LastCloseReason == "TAP" or self.LastCloseReason == "ACTION"
 		if introKey ~= "" then _FeatureIntroCardLogic:FinishCard(introKey, read) end
 		log("DE-HELP OVERLAY_CLOSE reason=" .. self.LastCloseReason .. " intro=" .. introKey)
+		-- A tutorial film step (TutorialStepData `FILM:<key>`) completes when its film is read (2026-10-11).
+		if read then _UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "HELP_READ:" .. tostring(closedKey)) end
 	end
 
 	@ExecSpace("ClientOnly")

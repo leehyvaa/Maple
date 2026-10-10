@@ -1,4 +1,5 @@
-"""Onboarding order: first expedition first, the scout lesson (visit, dispatch, instant finish) last.
+"""Onboarding order: first expedition first, the scout lesson (synergy confirm, dispatch, instant finish,
+recruit film) last.
 
 Runs the authored TutorialStepData catalog and TutorialFlowLogic step machine in Lua 5.4.
 Screen rendering, dimmer geometry and server persistence are outside this fixture.
@@ -27,7 +28,8 @@ class TutorialFlowOrderRegression(unittest.TestCase):
         self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
         self.h.load_class("UIPresentationFeatureCatalogLogic", {"BuildTutorialCatalog"})
         self.h.load_class("TutorialFlowLogic", {
-            "ApplySnapshot", "ObserveNavigation", "ObserveSignal", "OnUpdate", "ScheduleReturnHome"})
+            "ApplySnapshot", "ObserveNavigation", "ObserveSignal", "OnUpdate", "ScheduleReturnHome",
+            "IsOnRequiredScreen", "ShowConfirm", "Confirm", "ShowFilm"})
         self.lua.execute("""
             log = log or function() end
             log_warning = log_warning or function() end
@@ -51,7 +53,14 @@ class TutorialFlowOrderRegression(unittest.TestCase):
                 IsIntroBlocking = function() return cardBlocking end, HelpOpen = false,
                 LocalizedOrRaw = function(_, v) return v end }
             _FeatureIntroCardLogic = { IsBlockingTutorial = function() return cardBlocking end }
-            _HelpOverlayLogic = { IsOpen = function() return false end }
+            films = {}
+            filmState = "READY"
+            _HelpOverlayLogic = { IsOpen = function() return false end,
+                FilmState = function() return filmState end,
+                OpenHelp = function(_, key, fromIntro) table.insert(films, key); return true end }
+            _RecruitRevealUILogic = { Active = nil, Queue = {},
+                IsOpen = function(self) return self.Active ~= nil or #self.Queue > 0 end }
+            _UIPresentationMotionLogic = { Play = function() end }
             _NoticePopupLogic = { Show = function(_, text, reason) table.insert(notices, reason) end }
             _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }
             _UIPresentationRuleCatalogLogic = { GetNumber = function() return 0.2 end }
@@ -69,19 +78,26 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             flow.ResolveTarget = function() return nil end
             flow.ScheduleTargetRetry = function() end
             flow.ClearTargetRetry = function() end
+            confirmShown = 0
+            flow.LayoutConfirm = function() end
+            flow.TitleText, flow.BodyText, flow.MessagePanel = { Text = "" }, { Text = "" }, {}
+            flow.SetConfirmMode = function(self, confirm) if confirm then confirmShown = confirmShown + 1 end end
         """)
 
     def test_flow_starts_with_first_expedition_and_ends_at_scout(self):
         self.lua.execute("""
             local steps = _TutorialFlowLogic.StepsByFlow.FLOW_MAIN
             assert(steps[1].stepId == "ENTER_EXPEDITION", steps[1].stepId)
-            -- 2026-10-10: the scout lesson continues past the visit through one dispatch and its instant finish.
-            assert(steps[#steps].stepId == "FINISH_FIRST_SCOUT" and steps[#steps].expectedAction == "SCOUT_RECRUITED")
-            assert(steps[#steps - 1].stepId == "SEND_FIRST_SCOUT" and steps[#steps - 1].expectedAction == "SCOUT_STARTED")
-            assert(steps[#steps - 2].stepId == "VISIT_SCOUT" and steps[#steps - 2].expectedAction == "OPEN_SCOUT")
-            assert(steps[#steps - 3].stepId == "RETURN_HOME_AFTER_EQUIP")
+            -- 2026-10-11: the equip ends on a synergy message whose confirm opens scout; the recruit's contract
+            -- film closes the flow after the instant finish.
+            assert(steps[#steps].stepId == "EXPLAIN_RECRUIT" and steps[#steps].targetKey == "FILM:SCOUT:RECRUIT_INFO"
+                and steps[#steps].expectedAction == "HELP_READ:SCOUT:RECRUIT_INFO")
+            assert(steps[#steps - 1].stepId == "FINISH_FIRST_SCOUT" and steps[#steps - 1].expectedAction == "SCOUT_RECRUITED")
+            assert(steps[#steps - 2].stepId == "SEND_FIRST_SCOUT" and steps[#steps - 2].expectedAction == "SCOUT_STARTED")
+            assert(steps[#steps - 3].stepId == "SKILL_SYNERGY" and steps[#steps - 3].completionMode == "CONFIRM"
+                and steps[#steps - 3].expectedAction == "OPEN_SCOUT")
             assert(steps[#steps - 4].stepId == "EQUIP_SKILL_STONE")
-            local scoutSteps = { VISIT_SCOUT = true, SEND_FIRST_SCOUT = true, FINISH_FIRST_SCOUT = true }
+            local scoutSteps = { SEND_FIRST_SCOUT = true, FINISH_FIRST_SCOUT = true, EXPLAIN_RECRUIT = true }
             for _, step in ipairs(steps) do
                 assert(step.requiredScreen ~= "SCOUT" or scoutSteps[step.stepId], "scout step before the end")
             end
@@ -145,25 +161,28 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             end
         """)
 
-    def test_equip_returns_home_then_scout_completes_after_card(self):
+    def test_equip_confirms_synergy_then_scout_completes_after_recruit_film(self):
         self.lua.execute("""
             local flow = _TutorialFlowLogic
             _UIScreenStateLogic.CurrentScreen = "MEMBER_DETAIL"
             flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "EQUIP_SKILL_STONE",
                 grantGeneration = 1, rewardGranted = true })
-            flow:ObserveSignal("SKILL_STONE_EQUIPPED")
-            assert(flow.ActiveStepId == "RETURN_HOME_AFTER_EQUIP", flow.ActiveStepId)
-            assert(flow.ReturnHomeTimerId > 0 and #navigations == 0, "return must wait a beat")
-            -- A loadout request in flight postpones the automatic return.
+            -- A loadout request in flight holds the synergy message back.
             _SkillLoadoutUILogic.PendingId = "req"
-            fireTimers()
-            assert(#navigations == 0 and flow.ReturnHomeTimerId > 0)
+            flow:ObserveSignal("SKILL_STONE_EQUIPPED")
+            assert(flow.ActiveStepId == "SKILL_SYNERGY", flow.ActiveStepId)
+            assert(not flow.TutorialRoot.Enable and confirmShown == 0, "message waits for the apply answer")
             _SkillLoadoutUILogic.PendingId = ""
-            fireTimers()
-            assert(closed == 1 and navigations[1] == "OPEN_PRODUCT_HOME")
-            _UIScreenStateLogic.CurrentScreen = "PRODUCT_HOME"
-            flow:ObserveNavigation("OPEN_PRODUCT_HOME", "PRODUCT_HOME")
-            assert(flow.ActiveStepId == "VISIT_SCOUT", flow.ActiveStepId)
+            flow:ShowIfScreenMatches()
+            assert(flow.TutorialRoot.Enable and confirmShown == 1 and #navigations == 0, "no automatic route")
+            -- A signal never passes the confirm step; only its button does.
+            flow:ObserveSignal("SCOUT_STARTED")
+            assert(flow.ActiveStepId == "SKILL_SYNERGY")
+            flow:Confirm()
+            assert(closed == 1 and navigations[1] == "OPEN_SCOUT", tostring(navigations[1]))
+            assert(flow.ActiveStepId == "SEND_FIRST_SCOUT" and not flow.Completed, flow.ActiveStepId)
+            flow:Confirm()
+            assert(#navigations == 1, "a second press on another step does nothing")
             _UIScreenStateLogic.CurrentScreen = "SCOUT"
             cardBlocking = true
             flow:ObserveNavigation("OPEN_SCOUT", "SCOUT")
@@ -172,7 +191,18 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(flow.ActiveStepId == "SEND_FIRST_SCOUT", "the instant finish cannot skip the dispatch step")
             flow:ObserveSignal("SCOUT_STARTED")
             assert(flow.ActiveStepId == "FINISH_FIRST_SCOUT" and not flow.Completed, flow.ActiveStepId)
+            cardBlocking = false
+            _RecruitRevealUILogic.Active = { phase = "REVEAL" }
             flow:ObserveSignal("SCOUT_RECRUITED")
+            assert(flow.ActiveStepId == "EXPLAIN_RECRUIT" and not flow.Completed, flow.ActiveStepId)
+            assert(#films == 0, "the film waits for the settled contract")
+            _RecruitRevealUILogic.Active.phase = "SETTLED"
+            flow:ShowIfScreenMatches()
+            assert(#films == 1 and films[1] == "SCOUT:RECRUIT_INFO" and not flow.TutorialRoot.Enable)
+            flow:ObserveSignal("HELP_READ:MANAGEMENT")
+            assert(not flow.Completed, "another film does not finish the step")
+            cardBlocking = true
+            flow:ObserveSignal("HELP_READ:SCOUT:RECRUIT_INFO")
             assert(flow.Completed and not flow.Skipped)
             flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
             assert(#notices == 0, "completion notice must wait for the scout card")
@@ -199,8 +229,41 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(flow.ActiveStepId == "SELECT_SKILL_STONE", "an owned stone keeps the lesson")
             loadout.Candidates = { { rule = { skillId = "other_stone" }, count = 2 } }
             flow:ShowIfScreenMatches()
-            assert(flow.ActiveStepId == "RETURN_HOME_AFTER_EQUIP", flow.ActiveStepId)
-            assert(flow.ReturnHomeTimerId > 0, "the hidden return step still takes the player home")
+            assert(flow.ActiveStepId == "SKILL_SYNERGY", flow.ActiveStepId)
+            assert(flow.TutorialRoot.Enable and confirmShown == 1, "the synergy message still shows")
+        """)
+
+    def test_catalog_pairs_confirm_and_film_targets_with_their_modes(self):
+        self.lua.execute("""
+            local catalog = _UIPresentationFeatureCatalogLogic
+            assert(catalog:IsAllowedTutorialTarget("CONFIRM") and catalog:IsAllowedTutorialTarget("FILM:SCOUT:RECRUIT_INFO"))
+            assert(not catalog:IsAllowedTutorialTarget("FILM:") and not catalog:IsAllowedTutorialTarget("MESSAGE:CONFIRM"))
+            local base = { flowId = "FLOW_MAIN", stepId = "A", stepOrder = "1", requiredScreen = "SCOUT|PRODUCT_HOME",
+                targetKey = "CONFIRM", completionMode = "CONFIRM", expectedAction = "OPEN_SCOUT", title = "", body = "", enabled = "true" }
+            local function build(overrides)
+                local row = {}
+                for key, value in pairs(base) do row[key] = value end
+                for key, value in pairs(overrides) do row[key] = value end
+                _DataService = { GetTable = function() return { GetRowCount = function() return 1 end,
+                    GetCell = function(_, _, column) return row[column] or "" end } end }
+                return catalog:BuildTutorialCatalog()
+            end
+            assert(build({}) ~= nil, "a multi-screen confirm step is valid")
+            assert(build({ completionMode = "SIGNAL" }) == nil, "CONFIRM target needs CONFIRM mode")
+            assert(build({ targetKey = "LOADOUT.APPLY" }) == nil, "CONFIRM mode needs the CONFIRM target")
+            assert(build({ requiredScreen = "SCOUT|NOWHERE" }) == nil, "every listed screen is checked")
+            assert(build({ targetKey = "FILM:SCOUT:RECRUIT_INFO", completionMode = "NAVIGATION" }) == nil)
+            assert(build({ targetKey = "FILM:SCOUT:RECRUIT_INFO", completionMode = "SIGNAL",
+                expectedAction = "HELP_READ:SCOUT:RECRUIT_INFO" }) ~= nil)
+        """)
+
+    def test_recruit_film_passes_when_no_reveal_remains(self):
+        # A reconnect after the recruit has no contract on screen: there is nothing left to explain.
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = "SCOUT"
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "EXPLAIN_RECRUIT", grantGeneration = 1, rewardGranted = true })
+            assert(flow.Completed and #films == 0, flow.ActiveStepId)
         """)
 
     def test_occupied_first_scout_slot_skips_the_send_lesson(self):
@@ -242,13 +305,19 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(#persisted == 1 and persisted[1] == after, "only the final position is saved")
         """)
 
-    def test_hidden_return_step_from_home_just_advances(self):
+    def test_retired_return_and_visit_saves_resume_at_the_synergy_message(self):
+        # Live saves at the retired hidden return / scout visit steps (2026-10-11) map onto SKILL_SYNERGY.
         self.lua.execute("""
             local flow = _TutorialFlowLogic
             _UIScreenStateLogic.CurrentScreen = "PRODUCT_HOME"
-            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "RETURN_HOME_AFTER_EQUIP",
-                grantGeneration = 1, rewardGranted = true })
-            assert(flow.ActiveStepId == "VISIT_SCOUT" and #navigations == 0)
+            for _, saved in ipairs({ "RETURN_HOME_AFTER_EQUIP", "VISIT_SCOUT" }) do
+                flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = saved, grantGeneration = 1, rewardGranted = true })
+                assert(flow.ActiveStepId == "SKILL_SYNERGY", saved .. " -> " .. flow.ActiveStepId)
+                assert(flow.TutorialRoot.Enable and #navigations == 0)
+            end
+            _UIScreenStateLogic.CurrentScreen = "MANUAL_DUNGEON"
+            flow:ShowIfScreenMatches()
+            assert(not flow.TutorialRoot.Enable, "the message shows only on its screens")
         """)
 
     def prepare_click(self):

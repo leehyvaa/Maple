@@ -313,7 +313,7 @@ class GuidedFirstRunGateRegression(unittest.TestCase):
             assert(guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE" }))
             assert(guided({ flowId = "FLOW_MAIN", stepId = "FINISH_FIRST_RUN" }))
             assert(guided({ stepId = "" }), "an unstarted tutorial is still the guided run")
-            assert(not guided({ flowId = "FLOW_MAIN", stepId = "VISIT_SCOUT" }))
+            assert(not guided({ flowId = "FLOW_MAIN", stepId = "SKILL_SYNERGY" }))
             assert(not guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE", completed = true }))
             assert(not guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE", skipped = true }))
             assert(not gate:SupportIsGuidedFirstRun({}), "accounts without tutorial state play normal layouts")
