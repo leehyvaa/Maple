@@ -44,7 +44,7 @@
 | `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
 | `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
 | `STEP_CONFIRM_MEMBERS` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds; the server rigs this guided run so one PORT rest node lies within `ExplorationNumericRuleData.TUTORIAL_REST_MAX_START_HOPS` (2) of the start | Persist next step | `STEP_MOVE_NODE` |
-| `STEP_MOVE_NODE` | The map renders the party on a new node of the same run (`MANUAL_PARTY_MOVED`) | Message-only step (`MESSAGE:MANUAL.NODE_ACTIONS`, union of `CommandPanel/Action1Button` and `Action2Button`; 2026-10-10, was `MANUAL.JOURNAL`): the panel hangs from the action row's top edge over the node action buttons and the food bar so the map nodes stay clickable (2026-10-11, previously above the row), no dimmer and no forced click | Persist next step | `STEP_FINISH_FIRST_RUN` |
+| `STEP_MOVE_NODE` | The map renders the party on a new node of the same run (`MANUAL_PARTY_MOVED`) | Message-only step (`MESSAGE:MANUAL.NODE_ACTIONS`, union of `CommandPanel/Action1Button` and `Action2Button`; 2026-10-10, was `MANUAL.JOURNAL`): the panel hangs from the action row's top edge over the camp (node-function until 2026-10-11) and tactics buttons and the food bar so the map nodes stay clickable (2026-10-11, previously above the row), no dimmer and no forced click | Persist next step | `STEP_FINISH_FIRST_RUN` |
 | `STEP_FINISH_FIRST_RUN` | `SHOW_MANUAL_SETTLEMENT` navigation, or the client is back on `PRODUCT_HOME` | Hidden waiting step (`targetKey=NONE`): never dims the screen | Persist next step | `STEP_OPEN_OBJECTIVES` |
 | `STEP_OPEN_OBJECTIVES` | `OPEN_OBJECTIVES` navigation is observed | Objectives button visible | Persist next step | `STEP_OPEN_ACHIEVEMENTS` |
 | `STEP_OPEN_ACHIEVEMENTS` | Achievement tab clicked | Target handler generation matches | Persist next step | `STEP_CLAIM_FIRST_EXPEDITION` |
@@ -159,7 +159,8 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 시연하기 (`OPEN_SHOWCASE_MENU`) | Maker Play·비배포·서버 운영 권한 검사 | SHOWCASE_MENU |
+| SHOWCASE_MENU | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 스킬 사용·클립 선택 | 현재 배치에서 공용 모션·이펙트 재생 | SKILL_SHOWCASE |
@@ -171,7 +172,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
+| SHOWCASE_MENU | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
 | BACKGROUND_SHOWCASE | 배경 5종 또는 광맥·이벤트 선택 | 공용 배경·발판 구성 적용, 광맥 3개 또는 이벤트 예시 표시 | BACKGROUND_SHOWCASE |
 | BACKGROUND_SHOWCASE | 홈 또는 화면 이탈 | ResetSession으로 미리보기 숨김, 저장·보상 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
 | 배포 플레이 | OPEN_BACKGROUND_SHOWCASE | 진입 거부, 홈 버튼 숨김 | 현재 화면 유지 |
@@ -180,7 +181,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| OPERATIONS_ADMIN | 제목바 UI 둘러보기 | Maker 검사, 원본 UI의 표시용 복제와 예시 구성 | UI_TOUR |
+| SHOWCASE_MENU | UI 둘러보기 | Maker·운영 권한 검사, 원본 UI의 표시용 복제와 예시 구성 | UI_TOUR |
 | UI_TOUR | 이전·다음 | 화면 상태 순환; 양 끝 순환, 실제 게임 명령 없음 | UI_TOUR |
 | UI_TOUR | 미리보기 구성 실패 | 부분 복제·그룹 캐시 정리, 실패 안내 표시; 다음 방문에서 재시도 | UI_TOUR |
 | UI_TOUR | 운영으로 | 복제 루트 제거 후 등록된 운영 진입 경로로 복귀 | OPERATIONS_ADMIN |
