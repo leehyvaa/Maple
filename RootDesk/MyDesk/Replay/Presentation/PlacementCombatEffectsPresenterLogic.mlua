@@ -13,6 +13,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	property number MonsterArtMaxHeight = 150
 	property number BossArtMaxWidth = 320
 	property number BossArtMaxHeight = 260
+	-- Bosses draw this much larger than the capped size so every boss reads as a boss.
+	property number BossArtBoost = 1.4
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -391,7 +393,9 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local maxW = record.boss and self.BossArtMaxWidth or self.MonsterArtMaxWidth
 		local maxH = record.boss and self.BossArtMaxHeight or self.MonsterArtMaxHeight
 		local cap = math.min(maxW / frames.width, maxH / frames.height)
-		return math.max(fit, math.min(natural, cap))
+		local scale = math.max(fit, math.min(natural, cap))
+		if record.boss then scale = scale * self.BossArtBoost end
+		return scale
 	end
 
 	@ExecSpace("ClientOnly")
