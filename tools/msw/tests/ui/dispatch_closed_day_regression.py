@@ -11,7 +11,7 @@ class DispatchClosedDayRegression(unittest.TestCase):
     def test_closed_row_hides_details_blocks_selection_and_recovers(self):
         h = create_harness()
         h.load_class("ExpeditionDispatchUILogic", {
-            "RenderDungeonButton", "IsDungeonAvailable", "SelectDungeon"})
+            "RenderDungeonButton", "IsDungeonAvailable", "IsDungeonLocked", "SelectDungeon"})
         h.lua.execute('''
             TextHorizontalAlignmentOption={Center=2}
             DateTime={UtcNow={Elapsed=0}}

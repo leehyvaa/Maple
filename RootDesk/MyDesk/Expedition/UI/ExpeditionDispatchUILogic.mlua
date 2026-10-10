@@ -697,24 +697,55 @@ script ExpeditionDispatchUILogic extends Logic
 			RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"),
 			CANYON = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
 		local available = self:IsDungeonAvailable(dungeon)
+		local locked = self:IsDungeonLocked(dungeon)
 		local name = button.Entity:GetChildByName("DungeonName")
 		local summary = button.Entity:GetChildByName("DungeonSummary")
-		name.Enable = available
+		-- A locked row keeps its name so the next goal stays readable; the padlock replaces the summary.
+		name.Enable = available or locked
 		summary.Enable = available
-		name.TextGUIRendererComponent.Text = available and dungeon.dungeonName or ""
+		name.TextGUIRendererComponent.Text = (available or locked) and dungeon.dungeonName or ""
 		summary.TextGUIRendererComponent.Text = available and (tostring(themes[dungeon.themeId] or dungeon.themeId)
 			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
 			.. tostring(dungeon.recommendedPower)) or ""
-		self:SetButtonText(button, available and "" or _PresentationCopyCatalogLogic:Text("ui.dispatch.closed_day"))
+		self:SetButtonText(button, (available or locked) and ""
+			or _PresentationCopyCatalogLogic:Text("ui.dispatch.closed_day"))
 		button.Entity.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+		local lockIcon = button.Entity:GetChildByName("LockIcon")
+		if isvalid(lockIcon) then
+			lockIcon.Enable = locked
+			if locked then
+				lockIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(
+					_PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_SLOT.LOCKED"))
+			end
+		end
+		local lockLabel = button.Entity:GetChildByName("LockLabel")
+		if isvalid(lockLabel) then
+			lockLabel.Enable = locked
+			lockLabel.TextGUIRendererComponent.Text = locked
+				and _PresentationCopyCatalogLogic:Text("ui.dispatch.locked") or ""
+		end
 		button.Enable = available
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsDungeonLocked(table dungeon)
+		-- Progressive unlock (2026-10-11): the server lists locked ids per player. A payload without that
+		-- field (older server) locks nothing here; the server start gate is the authority either way.
+		if dungeon == nil or self.DispatchPurpose == "ALLIANCE_WAR" then return false end
+		local unlocks = self.Snapshot ~= nil and self.Snapshot.dungeonUnlocks or nil
+		if type(unlocks) ~= "table" then return false end
+		for _, dungeonId in ipairs(unlocks.lockedDungeonIds or {}) do
+			if dungeonId == dungeon.dungeonId then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsDungeonAvailable(table dungeon)
-		-- Uses the existing schedule for both rendering and click handling.
-		return dungeon ~= nil and (dungeon.grade ~= "MUTATION"
-			or _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed))
+		-- Uses the existing schedule and the progressive unlock for both rendering and click handling.
+		if dungeon == nil or self:IsDungeonLocked(dungeon) then return false end
+		return dungeon.grade ~= "MUTATION"
+			or _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -850,9 +881,19 @@ script ExpeditionDispatchUILogic extends Logic
 		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview("default")
 		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
+		if self.SelectedDungeon ~= nil and self:IsDungeonLocked(self.SelectedDungeon) then
+			-- A selection can never point at a locked dungeon, even after a snapshot refresh.
+			self.SelectedDungeon = nil
+		end
+		local unlockedRows, lockedRows = 0, 0
 		for index, button in ipairs(buttons) do
 			local marker = button.Entity:GetChildByName("SelectionMark")
 			local row = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
+			if row ~= nil and self:IsDungeonLocked(row) then
+				lockedRows = lockedRows + 1
+			elseif row ~= nil then
+				unlockedRows = unlockedRows + 1
+			end
 			local selected = self.SelectedDungeon ~= nil and row ~= nil
 				and row.dungeonId == self.SelectedDungeon.dungeonId
 			self:SetChoiceButtonVisual(button, selected)
@@ -870,11 +911,21 @@ script ExpeditionDispatchUILogic extends Logic
 				button.Entity:GetChildByName(childName).TextGUIRendererComponent.FontColor =
 					selected and Color(0.12, 0.20, 0.35, 1) or Color.white
 			end
+			if row ~= nil and self:IsDungeonLocked(row) then
+				-- Locked names read on the gray disabled surface in the same tone as the closed-day label.
+				button.Entity:GetChildByName("DungeonName").TextGUIRendererComponent.FontColor = Color(0.3, 0.32, 0.36, 1)
+			end
 			local leaf = button.Entity:GetChildByName("ThemeLeaf")
 			if isvalid(leaf) then leaf.Enable = false end
 			if isvalid(marker) then
 				marker.Enable = selected and available
 			end
+		end
+		local lockSignature = tostring(self.SelectedGrade) .. ":" .. tostring(unlockedRows) .. ":" .. tostring(lockedRows)
+		if self._T.lockRenderSignature ~= lockSignature then
+			self._T.lockRenderSignature = lockSignature
+			log("[VRF] DE-DISPATCH LOCK_RENDER grade=" .. tostring(self.SelectedGrade)
+				.. " unlocked=" .. tostring(unlockedRows) .. " locked=" .. tostring(lockedRows))
 		end
 		local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
 		local isOpenToday = true
@@ -1066,7 +1117,7 @@ script ExpeditionDispatchUILogic extends Logic
 				local index = self.MemberCellIndexes[entityKey]
 				local entity = binding.entity
 				if index ~= nil and isvalid(entity) and entity.Enable then
-					_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(self.MemberEntries[index], entity,
+					_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard(self.MemberEntries[index], entity,
 						entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), nil)
 				end
 			end

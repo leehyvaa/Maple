@@ -205,12 +205,17 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		end
 		local legacyMapKeys = {}
 		for _, key in ipairs({ "wallet", "mutationConfigs", "tutorialState",
-			"progressionPity", "appliedOps", "financialOps", "energySpendAmounts", "energyRefunds" }) do
+			"progressionPity", "appliedOps", "financialOps", "energySpendAmounts", "energyRefunds", "dungeonProgress" }) do
 			local code = self:SupportStoredMapError(data, key)
 			if code ~= "" then return { ok = false, code = code } end
 			if type(data[key]) == "table" and data[key].schemaVersion == nil then
 				table.insert(legacyMapKeys, key)
 			end
+		end
+		-- Dungeon unlock facts: a present clear map must be a readable version-1 map; it is never replaced here.
+		if type(data.dungeonProgress) == "table" then
+			local code = self:SupportStoredMapError(data.dungeonProgress, "bossClears")
+			if code ~= "" then return { ok = false, code = code } end
 		end
 		-- Stored per-theme headers must be readable before the runtime DTO normalizer can interpret them.
 		if type(data.mutationConfigs) == "table" then
@@ -365,6 +370,15 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				data.displaySettings = { schemaVersion = 1, reducedMotion = false }
 				changed = true
 			end
+		end
+		-- Dungeon unlock facts (2026-10-11): fill only when absent. Existing accounts start from the first
+		-- dungeon by design; a present map (validated above) and its recorded clears are never rewritten.
+		if data.dungeonProgress == nil then
+			data.dungeonProgress = { schemaVersion = 1, bossClears = { schemaVersion = 1 } }
+			changed = true
+		elseif type(data.dungeonProgress) == "table" and data.dungeonProgress.bossClears == nil then
+			data.dungeonProgress.bossClears = { schemaVersion = 1 }
+			changed = true
 		end
 		local priorMutationConfigs = data.mutationConfigs
 		local migratedMutationConfigs = _MutationDifficultyPolicyLogic:NormalizeConfigMap(priorMutationConfigs)

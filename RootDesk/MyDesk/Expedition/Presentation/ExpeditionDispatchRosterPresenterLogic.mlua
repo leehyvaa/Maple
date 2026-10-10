@@ -53,6 +53,24 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyDispatchRosterCard(table entry, Entity entity, Entity nameEntity, Entity stateEntity, table starEntities)
+		-- 탐험하기 member cards (2026-10-11) show combat power instead of potential stars. The shared card body
+		-- is unchanged, so league entry and other callers of ApplyRosterCard keep their stars.
+		self:ApplyRosterCard(entry, entity, nameEntity, stateEntity, starEntities)
+		if not isvalid(entity) then return end
+		local rating = entity:GetChildByName("AbilityRating")
+		if isvalid(rating) then rating.Enable = false end
+		local power = entity:GetChildByName("PowerText")
+		if not isvalid(power) then return end
+		local character = entry ~= nil and entry.character or nil
+		power.Enable = character ~= nil
+		if character == nil then return end
+		power.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.member_power")
+			.. " " .. tostring(math.floor(tonumber(character.power) or 0))
+		power.TextGUIRendererComponent.FontColor = entry.selected and Color(0.12, 0.20, 0.35, 1) or Color.white
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplySelectionSummary(table dto, table viewIn)
 		local view = viewIn
 		-- Updates client presentation state for apply selection summary.
