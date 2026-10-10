@@ -253,6 +253,7 @@ script ManualExplorationUILogic extends Logic
 		c.GetSessionActive = function() return view.SessionActive end
 		c.GetTemp = function() return view._T end
 		c.GetPlayerParty = function() return view:GetPlayerParty() end
+		c.GetPartyMarkerAvatar = function() return view:GetPartyMarkerAvatar() end
 		c.ScreenRoot = view.ScreenRoot
 		c.IsPlacementCombatActive = function() return _PlacementCombatPresenterLogic.Active end
 		return c
@@ -928,6 +929,9 @@ script ManualExplorationUILogic extends Logic
 		if isvalid(self.Action1Button) then
 			self.Action1Button.Entity.Enable = true
 			self.Action1Button.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.boss_recovery.retry")
+			-- Retry reuses the camp slot; its tent icon belongs to 야영하기 only.
+			local campIcon = self.Action1Button.Entity:GetChildByName("CampIcon", false)
+			if isvalid(campIcon) then campIcon.Enable = false end
 		end
 		if isvalid(self.Action2Button) then self.Action2Button.Entity.Enable = false end
 		if isvalid(self.Action1CooldownText) then self.Action1CooldownText.Entity.Enable = false end
@@ -1217,10 +1221,9 @@ script ManualExplorationUILogic extends Logic
 		if not isvalid(parent) then return end
 
 		-- The row is authored beside Action2Button (patch_tactical_menu_ui.cjs: size, icons, dungeon skin);
-		-- this only binds the labels and commands once.
+		-- this only binds the labels and commands once. 야영하기 moved to Action1Button (2026-10-11).
 		self.TacticalEntities = {}
 		local configs = {
-				{ name = "TacticalCampBtn", label = "ui.manual.tactical_camp", cmd = "WAIT" },
 				{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
 				{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
 		}
@@ -1257,7 +1260,7 @@ script ManualExplorationUILogic extends Logic
 				ent.Enable = self.TacticalMenuOpen
 			end
 		end
-		-- The first time the menu opens, a film explains its three actions (2026-10-09).
+		-- The first time the menu opens, a film explains its actions (2026-10-09).
 		if self.TacticalMenuOpen then
 			if not _LiveAutoExplorationHandoffLogic:HasLiveJob() then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:TACTICAL") end
 		else

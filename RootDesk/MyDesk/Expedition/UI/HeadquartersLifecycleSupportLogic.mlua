@@ -100,10 +100,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		local handlers = handlersIn
 		local featureRouteActions = {
 			SupportButton = { action = "OPEN_SUPPORT" },
-			SkillShowcaseButton = { action = "OPEN_SKILL_SHOWCASE", developerOnly = true },
-			SoundShowcaseButton = { action = "OPEN_SOUND_SHOWCASE", developerOnly = true },
-			BackgroundShowcaseButton = { action = "OPEN_BACKGROUND_SHOWCASE", developerOnly = true },
-			MiniGameTestButton = { action = "OPEN_MINIGAME_TEST", developerOnly = true },
+			ShowcaseMenuButton = { action = "OPEN_SHOWCASE_MENU", developerOnly = true, flagId = "OPERATOR_ADMIN_ENABLED" },
 			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
 			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_ADMIN_ENABLED" }
@@ -112,7 +109,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		for buttonName, route in pairs(featureRouteActions) do
 			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/" .. buttonName)
 			if isvalid(entity) then
-				entity.Enable = route.developerOnly ~= true or not Environment:IsPublishedPlay()
+				entity.Enable = route.developerOnly ~= true or _ShowcaseMenuUILogic:CanAccess()
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_UIScreenStateLogic:Navigate(route.action, "")
 				end)
@@ -326,7 +323,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				local operatorAuthorized = binding.flagId ~= "OPERATOR_ADMIN_ENABLED"
 					or _FeatureClientLogic:IsEnabled("OPERATOR_ADMIN_ENABLED")
 				binding.entity.Enable = visible and operatorAuthorized
-					and (binding.developerOnly ~= true or not Environment:IsPublishedPlay())
+					and (binding.developerOnly ~= true or _ShowcaseMenuUILogic:CanAccess())
 				if binding.entity.Enable then visibleCount += 1 end
 			end
 		end

@@ -9,6 +9,8 @@ script ManualNodeGuideLogic extends Logic
 		-- Groups dungeon node kinds under the first-arrival card that explains them ("" when none does).
 		-- Events explain their own window when it opens (ManualExplorationEventPresentationSupportLogic), so an
 		-- event or altar arrival raises nothing here (2026-10-09: the map film used to show behind the window).
+		-- Monster/mining/event seats became RANDOM nodes (2026-10-11); their film explains the draw and the "!" mark.
+		if nodeType == "RANDOM" then return "NODE_RANDOM" end
 		if nodeType == "FARMING" or nodeType == "RESOURCE" then return "NODE_FARMING" end
 		if nodeType == "MONSTER" or nodeType == "ELITE" or nodeType == "BOSS" then return "NODE_MONSTER" end
 		if nodeType == "PORT" or nodeType == "REST" then return "NODE_REST" end
@@ -25,8 +27,8 @@ script ManualNodeGuideLogic extends Logic
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "MANUAL_PARTY_MOVED")
 		end
 		local trigger = self:TriggerForNodeType(nodeType)
-		-- Each node film also explains the shared cooldown rule on its action button (no separate film since 2026-10-05).
-		-- The film waits while the arrival popup covers the map (HelpOverlayData COVER rows).
+		-- Node functions fire on arrival (no node-function button since 2026-10-11), so the film waits while the
+		-- arrival popup covers the map (HelpOverlayData COVER rows).
 		if trigger ~= "" then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:" .. trigger) end
 		-- The first move also explains the dungeon clock and mobility; queued after the node film, so it follows it.
 		if moved then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:DUNGEON_TIME") end
