@@ -21,8 +21,8 @@ class RewardReceiptGoldOnlyRegression(unittest.TestCase):
                 assert(not v.SettlementHudGoldText.Text:find('차원',1,true))
                 assert(not v.SettlementHudGoldText.Text:find('90/100',1,true))
             end
-            -- 2026-10-10: the conversion first waits for the shown screen to settle, so it ends within 2.9 s.
-            assertGoldOnly(1000);advance(2.9);assertGoldOnly(1500)
+            -- 2026-10-11: lowered entrance, card deal and a 1 s hold come first, so it ends within 4 s.
+            assertGoldOnly(1000);advance(4.0);assertGoldOnly(1500)
             assert(#v.CurrentSummary.rows==3 and not v.EmptyText.Entity.Enable)
             assert(v.CurrentSummary.rows[2].templateId=='boss-sword')
             assert(v.CurrentSummary.rows[3].templateId=='skill_stone.boss')

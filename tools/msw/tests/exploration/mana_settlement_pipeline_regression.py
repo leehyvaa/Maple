@@ -298,6 +298,49 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
             end
         """)
 
+    def test_lost_rows_list_only_the_uncredited_share_and_stay_out_of_history(self):
+        # 2026-10-11: optional display-only cargo.lostRows. Built from the same pure projections as the
+        # grant; full retention has no field at all, so older cargo and a full escape render the same way.
+        self.lua.execute("""
+            for _,kind in ipairs({'MANUAL','AUTO'}) do
+                local full=setupAccount(kind,10000)
+                local fullRun=full.handles[full.domain]:GetData().run
+                assert(fullRun.settlement.cargo.lostRows==nil,'full retention must not list losses')
+                local account=setupAccount(kind,5000)
+                local run=account.handles[account.domain]:GetData().run
+                local cargo=run.settlement.cargo
+                assert(type(cargo.lostRows)=='table' and #cargo.lostRows>0,'partial retention lost rows missing')
+                local listed={}
+                for index,row in ipairs(cargo.lostRows) do
+                    assert(row.kind=='RESOURCE_ITEM' and row.quantity>0 and listed[row.resourceId]==nil)
+                    if index>1 then assert(cargo.lostRows[index-1].resourceId<row.resourceId,'rows not sorted') end
+                    listed[row.resourceId]=row.quantity
+                end
+                for id,carried in pairs(account.bag) do
+                    if id~='schemaVersion' and type(carried)=='number' then
+                        local lost=carried-math.floor(carried*5000/10000)
+                        assert((listed[id] or 0)==lost,id..' lost '..tostring(listed[id])..' expected '..lost)
+                    end
+                end
+                assert(listed.low_mana_stone and listed.mid_mana_stone and listed.high_mana_stone,
+                    'lost mana stones must be listed (they crumble instead of converting)')
+                -- Display only: credited fields equal a cargo built without the loss list.
+                assert(cargo.walletRewards.low_mana_stone==0 and cargo.manaSettlement.totalMeso>0)
+                local summary=_SettlementRewardSupportLogic:BuildHistorySummary(run,run.settlement)
+                assert(summary.lostRows==nil,'history must not copy the display-only loss list')
+            end
+        """)
+
+    def test_lost_rows_failure_only_drops_the_display_field(self):
+        self.lua.execute("""
+            local original=_SettlementLogic.BuildLostLootRows
+            _SettlementLogic.BuildLostLootRows=function() error('fixture failure') end
+            local account=setupAccount('MANUAL',5000)
+            _SettlementLogic.BuildLostLootRows=original
+            local cargo=account.handles[account.domain]:GetData().run.settlement.cargo
+            assert(cargo.lostRows==nil and cargo.manaSettlement.totalMeso>0 and cargo.gold>0)
+        """)
+
     def test_atomic_save_rejection_restores_currency_cursor_and_history_then_retry_pays_once(self):
         self.lua.execute("""
             for _,kind in ipairs({'MANUAL','AUTO'}) do

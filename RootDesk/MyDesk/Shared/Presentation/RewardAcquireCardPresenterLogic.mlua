@@ -39,6 +39,10 @@ script RewardAcquireCardPresenterLogic extends Logic
 					if icon == "" and itemId ~= "" then icon = _RewardIconStripPresenterLogic:IconRuid(itemId) end
 					local name = tostring(entry.name or "")
 					if name == "" and tostring(entry.localeKey or "") ~= "" then name = _PresentationCopyCatalogLogic:Text(entry.localeKey) end
+					-- A skill stone is named by its skill, not the generic "스킬석" catalog row (2026-10-11).
+					local stone = _GrowthItemCatalogLogic:GetSkillStoneVisual(itemId)
+					local stoneName = stone ~= nil and _PresentationAssetCatalogLogic:GetSkillDisplayName(stone.skillId) or ""
+					if stoneName ~= "" then name = stoneName end
 					if name == "" and itemId ~= "" and catalog ~= nil then
 						local catalogName = _GrowthItemCatalogLogic:ItemName(catalog, itemId)
 						if catalogName ~= itemId then name = catalogName end

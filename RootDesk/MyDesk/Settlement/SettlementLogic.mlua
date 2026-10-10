@@ -37,6 +37,7 @@ script SettlementLogic extends Logic
 		local retainedBp = party ~= nil and party.invasionCargoLost == true and 0
 			or (party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp)
 		local explorationScore = party ~= nil and (party.resourceScore or 0) or 0
+		local carriedParty = party -- unfiltered; feeds only the display-only loss list (AttachLostLootRows)
 		local emergencyBag = nil
 		if party ~= nil and party.exitCause == "EMERGENCY_ESCAPE" and party.invasionCargoLost ~= true then
 			retainedBp = 10000
@@ -96,7 +97,88 @@ script SettlementLogic extends Logic
 		cargo.experienceSettlement = _DungeonExperienceLogic:BuildSettlementReceipt(party, retainedBp)
 		if emergencyBag ~= nil then cargo.emergencyBag = emergencyBag.receipt end
 		cargo.expPerCharacter = self:ComputeCargoExperience(run, cargo, party)
+		self:AttachLostLootRows(cargo, { run = run, party = carriedParty, basisPoints = basisPoints,
+			walletRewards = walletRewards, items = items, emergency = emergencyBag ~= nil, reward = reward, baseQuantity = quantity })
 		return cargo
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AttachLostLootRows(table cargo, table lossInput)
+		-- Optional display-only field (2026-10-11): what the run carried but this cargo does not credit.
+		-- Grants never read it; a failure only drops the field, and older cargo simply has none.
+		local lossOk, lostRows = pcall(function() return self:BuildLostLootRows(lossInput) end)
+		if not lossOk then
+			log_warning("DE-SETTLEMENT LOST_ROWS_SKIPPED run=" .. tostring(lossInput.run ~= nil and lossInput.run.runId or "")
+				.. " error=" .. tostring(lostRows))
+		elseif type(lostRows) == "table" and #lostRows > 0 then
+			cargo.lostRows = lostRows
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCarriedItemRun(table run)
+		-- Same predicate as SupportBuildProgressionDropItems: carried-bag runs settle their persisted bag rows.
+		local carriedRun = run.manual
+		if carriedRun == nil and run.autoSimulation ~= nil and run.autoSimulation.run ~= nil
+			and run.autoSimulation.run.carriedRewardsMaterializedVersion == 1 then carriedRun = run.autoSimulation.run end
+		return carriedRun ~= nil and carriedRun.carriedItemRuleVersion == "manual-carried-items-v1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLostLootRows(table lossInput)
+		-- Display rows for the final receipt: the carried amount at full retention minus the credited amount.
+		-- Uses the same pure projections as the grant (no roll, no party mutation); legacy rolled drops are not
+		-- re-rolled, so only resources, carried-bag items and the outcome item can appear here.
+		local rows = {}
+		local run = lossInput.run
+		local party = lossInput.party
+		local fullBp = lossInput.basisPoints
+		if run == nil or party == nil then return rows end
+		local fullWallet = self:BuildRecoveredWallet(run, party, fullBp) or {}
+		local keptWallet = lossInput.walletRewards or {}
+		local resourceIds = {}
+		for resourceId, carried in pairs(fullWallet) do
+			if resourceId ~= "schemaVersion" and type(carried) == "number" then table.insert(resourceIds, resourceId) end
+		end
+		table.sort(resourceIds)
+		for _, resourceId in ipairs(resourceIds) do
+			local lost = fullWallet[resourceId] - (keptWallet[resourceId] or 0)
+			if lost > 0 then table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId, quantity = lost }) end
+		end
+		local keptByKey = {}
+		local keyOf = function(item)
+			return tostring(item.kind or "") .. "|" .. tostring(item.templateId or "") .. "|"
+				.. tostring(item.itemLevel or item.equipmentLevel or 0) .. "|" .. tostring(item.grade or "")
+		end
+		for _, item in ipairs(lossInput.items or {}) do
+			local key = keyOf(item)
+			keptByKey[key] = (keptByKey[key] or 0) + math.max(0, item.quantity or 0)
+		end
+		local reward = lossInput.reward or {}
+		if not lossInput.emergency and (reward.itemTemplateId or "") ~= "" then
+			-- The outcome item is not part of the carried bag: settle its own share before the bag comparison.
+			local baseKept = math.max(0, lossInput.baseQuantity or 0)
+			local baseKey = keyOf({ kind = reward.itemKind, templateId = reward.itemTemplateId })
+			if baseKept > 0 then keptByKey[baseKey] = math.max(0, (keptByKey[baseKey] or 0) - baseKept) end
+			local lostBase = reward.quantityBase + (run.seed % reward.quantityModulo) - baseKept
+			if lostBase > 0 then
+				table.insert(rows, { kind = reward.itemKind, templateId = reward.itemTemplateId, quantity = lostBase })
+			end
+		end
+		if lossInput.emergency or self:IsCarriedItemRun(run) then
+			local fullItems = _ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, fullBp) or {}
+			for _, item in ipairs(fullItems) do
+				local key = keyOf(item)
+				local kept = keptByKey[key] or 0
+				local carried = math.max(0, item.quantity or 0)
+				keptByKey[key] = math.max(0, kept - carried)
+				if carried > kept then
+					table.insert(rows, { kind = item.kind, templateId = item.templateId, quantity = carried - kept,
+						itemLevel = item.itemLevel, grade = item.grade })
+				end
+			end
+		end
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")

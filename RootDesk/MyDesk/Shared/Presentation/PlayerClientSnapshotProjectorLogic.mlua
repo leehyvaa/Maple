@@ -194,6 +194,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot(),
 			monsterSkillMasteryPreviews = _MonsterSkillCatalogLogic:GetMasteryReferenceDescriptions(),
 			mutationConfigs = self:CopyValue((owner:GetComponent("script.PlayerResourceComponent") ~= nil and owner:GetComponent("script.PlayerResourceComponent"):GetData() ~= nil) and owner:GetComponent("script.PlayerResourceComponent"):GetData().mutationConfigs or { schemaVersion = 1 }) }
+		-- Per-player unlock state stays outside the session-cached static dungeon rows.
+		local unlockResources = owner:GetComponent("script.PlayerResourceComponent")
+		result.dungeonUnlocks = _DungeonUnlockPolicyLogic:BuildClientUnlockSnapshot(
+			unlockResources ~= nil and unlockResources:GetData() or nil)
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
 		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
