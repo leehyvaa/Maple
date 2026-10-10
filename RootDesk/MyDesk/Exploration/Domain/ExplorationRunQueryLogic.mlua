@@ -41,9 +41,71 @@ script ExplorationRunQueryLogic extends Logic
 				gate.encounterId = ""
 				return gate
 			end
+			if node ~= nil and node.nodeType == "RANDOM" then
+				-- An in-progress roll lends the node its drawn role until that function resolves.
+				local reveal = self:GetRandomNodeReveal(run, nodeId)
+				if reveal ~= nil then
+					local revealed = _AsyncSnapshotLogic:CopyValue(node)
+					revealed.randomBase = true
+					revealed.nodeType = reveal.kind
+					revealed.encounterId = reveal.encounterId or ""
+					revealed.resourceSiteKind = reveal.resourceSiteKind or "NONE"
+					return revealed
+				end
+			end
 			return node
 		end
 		return _DungeonCatalogLogic:GetNode(nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRandomNode(table run, string nodeId)
+		-- True for a frozen RANDOM seat, regardless of any in-progress roll on it.
+		local node = run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+		return node ~= nil and node.nodeType == "RANDOM"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasRandomNodes(table run)
+		-- True for runs frozen with the folded RANDOM layout; older runs keep their fixed monster/ore seats.
+		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			if self:IsRandomNode(run, nodeId) then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRandomNodeReveal(table run, string nodeId)
+		-- Returns the live roll on a RANDOM node, or nil. A roll lives only while its squad still stands
+		-- on the node and the drawn function is unresolved (arrival handler running, yes/no choice open,
+		-- battle or activity pending). Once that ends the node reads RANDOM again, so an old record can
+		-- never decide a later visit: every new arrival rolls afresh.
+		if run == nil or run.randomNodeReveals == nil or nodeId == nil or nodeId == "" then return nil end
+		local reveal = run.randomNodeReveals[nodeId]
+		if type(reveal) ~= "table" then return nil end
+		local owner = run.parties ~= nil and run.parties[reveal.partyId or ""] or nil
+		if owner == nil or owner.state ~= "ACTIVE" or owner.nodeId ~= nodeId then return nil end
+		if reveal.resolving == true then return reveal end
+		if owner.deferredNodeFunction == true and owner.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+			and owner.deferredNodeId == nodeId then
+			return reveal
+		end
+		if owner.pendingNodeBattle ~= nil and owner.pendingNodeBattle.nodeId == nodeId then return reveal end
+		local activity = owner.pendingActivity
+		if activity ~= nil and (activity.kind or "NONE") ~= "NONE" and activity.nodeId == nodeId then
+			return reveal
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetDiscoveryNodeType(table run, string nodeId)
+		-- The node type a squad may remember: a RANDOM seat is always remembered as RANDOM, never as the
+		-- role it happened to roll during one visit.
+		local node = self:GetNodeForRun(run, nodeId)
+		if node == nil then return "UNKNOWN" end
+		if node.eroded ~= true and self:IsRandomNode(run, nodeId) then return "RANDOM" end
+		return node.nodeType or "UNKNOWN"
 	end
 
 	@ExecSpace("ServerOnly")

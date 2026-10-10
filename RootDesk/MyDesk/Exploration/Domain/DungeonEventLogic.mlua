@@ -341,7 +341,7 @@ script DungeonEventLogic extends Logic
 		party.eventRevealedNodes = party.eventRevealedNodes or {}
 		party.discoveredNodeTypes = party.discoveredNodeTypes or {}
 		party.eventRevealedNodes[nodeId] = true
-		party.discoveredNodeTypes[nodeId] = node.nodeType or "UNKNOWN"
+		party.discoveredNodeTypes[nodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -354,7 +354,10 @@ script DungeonEventLogic extends Logic
 			local nodeId = queue[cursor]
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 			local encounter = node ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "") or nil
-			if nodeId ~= startNodeId and node ~= nil and (node.nodeType == "ELITE"
+			-- Random seats folded from an elite node keep that seat as the elite target.
+			local randomOrigin = node ~= nil and node.randomOrigin or nil
+			local eliteSeat = type(randomOrigin) == "table" and randomOrigin.kind == "ELITE"
+			if nodeId ~= startNodeId and node ~= nil and (node.nodeType == "ELITE" or eliteSeat
 				or (encounter ~= nil and encounter.mobTier == "ELITE")) then
 				local pathNodeId = nodeId
 				while pathNodeId ~= "" do

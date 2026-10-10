@@ -336,14 +336,15 @@ script AutoExplorationSimulationLogic extends Logic
 		for _, nodeId in ipairs(generated.graph.nodeOrder or {}) do
 			local node = generated.nodeLayout[nodeId]
 			table.insert(nodes, _AsyncSnapshotLogic:CopyValue(node))
-			local encounterId = node ~= nil and (node.encounterId or "") or ""
-			if encounterId ~= "" and encounters[encounterId] == nil then
-				local encounter = _DungeonCatalogLogic:GetEncounter(encounterId)
-				if encounter == nil or not _DungeonCatalogLogic:ValidateNodeHandler(node, encounter) then
-					return { schemaVersion = 3, invalid = true, code = "NODE_LAYOUT_HANDLER_INVALID",
-						nodes = {}, edges = {}, startOrder = {} }
+			for _, ref in ipairs(_ExplorationFrozenLayoutSupportLogic:CollectNodeEncounterRefs(node)) do
+				if encounters[ref.encounterId] == nil then
+					local encounter = _DungeonCatalogLogic:GetEncounter(ref.encounterId)
+					if encounter == nil or not _DungeonCatalogLogic:ValidateNodeHandler(ref.handlerNode, encounter) then
+						return { schemaVersion = 3, invalid = true, code = "NODE_LAYOUT_HANDLER_INVALID",
+							nodes = {}, edges = {}, startOrder = {} }
+					end
+					encounters[ref.encounterId] = encounter
 				end
-				encounters[encounterId] = encounter
 			end
 		end
 		return { schemaVersion = 3, layoutRuleVersion = _ExplorationRunVersionLogic.RunRuleVersion,
@@ -548,9 +549,11 @@ script AutoExplorationSimulationLogic extends Logic
 			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId) then
 			party.deferredNodeReason = "ARRIVAL_WINDOW"
 		end
+		-- A RANDOM seat fires on arrival for every squad, strategy plans included: there is no later
+		-- "use the node" moment for it.
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
 			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId)
-			and useStrategyPlan ~= true then
+			and (useStrategyPlan ~= true or _ExplorationRunQueryLogic:IsRandomNode(run, party.nodeId)) then
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""

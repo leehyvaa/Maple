@@ -538,7 +538,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			end
 			activeRun.run.pendingBattleReplay = loaded.replay
 		end
-		return _HttpService:JSONEncode({ activeRun = activeRun })
+		-- Same normalization as command responses (ExplorationResultCodecLogic.Result): CopyJsonSafe drops empty
+		-- `{}` branches (e.g. moveTargets when every edge is closed) that native JSONEncode rejects with LEA-3001
+		-- UnknownType. Without it one empty list failed the detail read and blocked the account's saves.
+		return _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({ activeRun = activeRun }))
 	end
 
 	@ExecSpace("ServerOnly")

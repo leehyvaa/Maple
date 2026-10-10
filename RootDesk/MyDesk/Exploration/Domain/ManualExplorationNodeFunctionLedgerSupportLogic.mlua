@@ -3,8 +3,15 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsManualChoiceNodeFunctionKind(string kind)
-		-- MONSTER, FARMING, and REST nodes present the manual arrival choice; EVENT stays automatic.
+		-- Kinds a yes/no choice may hold. REST stays accepted so a choice saved before rest became automatic
+		-- (2026-10-11) can still be answered; new arrivals only open MONSTER/FARMING choices.
 		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsArrivalChoiceNodeFunctionKind(string kind)
+		-- Kinds that open the yes/no popup on a player's arrival. REST maintains itself on arrival instead.
+		return kind == "MONSTER" or kind == "FARMING"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -70,6 +77,13 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		if node == nil then return status end
+		if node.eroded ~= true and (node.nodeType == "RANDOM" or node.randomBase == true) then
+			local reveal = node.randomBase == true and _ExplorationRunQueryLogic:GetRandomNodeReveal(run, nodeId) or nil
+			if reveal == nil or party == nil or reveal.partyId ~= party.partyId then
+				-- Unrolled seat, or another squad's roll in progress: the seat reads as one RANDOM function.
+				return self:ResolveRandomNodeStatus(run, party, nodeId, status, nowTick, reveal ~= nil)
+			end
+		end
 		if node.nodeType == "ALTAR" then
 			status.kind = "ALTAR"
 			status.scope = "GLOBAL"
@@ -141,6 +155,73 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		return status
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRandomNodeStatus(table run, table party, string nodeId, table status, integer nowTick,
+			boolean otherRollActive)
+		-- A RANDOM seat has one readiness for each squad: no claim or foreign roll in progress, the
+		-- seat's global cooldown elapsed (monster/ore use or decline), and this squad's own event cooldown
+		-- elapsed. Pure read view, like the rest of this query.
+		status.applicable = true
+		status.kind = "RANDOM"
+		status.scope = "GLOBAL"
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
+		if otherRollActive or (state.activeClaimPartyId ~= nil and state.activeClaimPartyId ~= "") then
+			status.statusCode = "NODE_FUNCTION_BUSY"
+			status.available = false
+			status.busy = true
+			return status
+		end
+		local readyTick = state.cooldownReadyTick or 0
+		local eventCooldown = party ~= nil and party.eventNodeCooldowns ~= nil and party.eventNodeCooldowns[nodeId] or nil
+		if eventCooldown ~= nil then
+			readyTick = math.max(readyTick, eventCooldown.readyTick or 0)
+		end
+		status.readyTick = readyTick
+		status.readyTurn = readyTick
+		status.remainingTicks = math.max(0, readyTick - nowTick)
+		status.available = status.remainingTicks == 0
+		if not status.available then
+			status.statusCode = "NODE_FUNCTION_COOLDOWN"
+			return status
+		end
+		if #self:BuildRandomNodeRoles(run, nodeId) == 0 then
+			status.statusCode = "NODE_CONSUMED"
+			status.available = false
+			status.permanentlyUnavailable = true
+		end
+		return status
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRandomNodeRoles(table run, string nodeId)
+		-- Frozen draw table for one RANDOM seat: each distinct origin role weighted by how many seats it
+		-- held before the fold, so the draw keeps the authored role ratio. Roles this seat can no longer
+		-- serve (its ore mined out, a one-shot event spent here) drop out of its table.
+		local rows = {}
+		local rowIndex = {}
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
+		local oreStage = run.resourceStages ~= nil and (run.resourceStages[nodeId] or 0) or 0
+		local oreDepleted = oreStage >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
+		for _, seatId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			local seat = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[seatId] or nil
+			local origin = seat ~= nil and seat.randomOrigin or nil
+			if type(origin) == "table" then
+				local kind = origin.kind or ""
+				local excluded = (kind == "FARMING" and oreDepleted) or (kind == "EVENT" and state.consumed == true)
+				if not excluded and kind ~= "" then
+					local key = kind .. ":" .. tostring(origin.encounterId or "") .. ":" .. tostring(origin.resourceSiteKind or "")
+					if rowIndex[key] == nil then
+						table.insert(rows, { kind = kind, encounterId = origin.encounterId or "",
+							resourceSiteKind = origin.resourceSiteKind or "NONE", weight = 0 })
+						rowIndex[key] = #rows
+					end
+					rows[rowIndex[key]].weight += 1
+				end
+			end
+		end
+		return rows
+	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetNodeFunctionCooldownTicks(string kind)

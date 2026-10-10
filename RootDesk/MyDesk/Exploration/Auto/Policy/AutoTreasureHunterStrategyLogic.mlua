@@ -38,10 +38,12 @@ script AutoTreasureHunterStrategyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CollectKnownEventNodes(table run, table party)
-		-- Discovered EVENT nodes whose per-party cooldown has expired, in stable node order.
+		-- Discovered nodes that can still roll the key event, in stable node order: EVENT nodes on older
+		-- layouts, RANDOM nodes (which may draw an event on arrival) on the folded layout.
 		local result = {}
+		local keyNodeType = _ExplorationRunQueryLogic:HasRandomNodes(run) and "RANDOM" or "EVENT"
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
-			if nodeId ~= "schemaVersion" and nodeType == "EVENT" then
+			if nodeId ~= "schemaVersion" and nodeType == keyNodeType then
 				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
 				if status.applicable == true and status.permanentlyUnavailable ~= true then
 					table.insert(result, nodeId)
@@ -128,11 +130,13 @@ script AutoTreasureHunterStrategyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StepSeekKey(table run, table party, table state)
-		-- Chest located, no key yet: tour discovered EVENT nodes to roll the key event. Event nodes
-		-- carry a per-party cooldown, so the tour naturally rotates instead of farming one node.
+		-- Chest located, no key yet: tour discovered EVENT nodes (RANDOM nodes on the folded layout) to
+		-- roll the key event. Both cool down after use, so the tour naturally rotates instead of farming
+		-- one node. A RANDOM node fires on arrival, so there is nothing to use while standing on one.
 		self:LogPhase(party, state, "SEEK_KEY")
 		local currentStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)
-		if currentStatus.kind == "EVENT" and currentStatus.available == true then
+		if currentStatus.kind == "EVENT" and currentStatus.available == true
+			and not _ExplorationRunQueryLogic:IsRandomNode(run, party.nodeId) then
 			state.lastEventNodeId = party.nodeId
 			return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
 				reason = "TREASURE_HUNTER_KEY_EVENT" }

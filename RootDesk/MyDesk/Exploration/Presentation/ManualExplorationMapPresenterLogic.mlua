@@ -635,6 +635,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
+			randomReady = dto.randomReady == true,
 			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
 			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
 			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
@@ -697,11 +698,17 @@ script ManualExplorationMapPresenterLogic extends Logic
 					label.TextGUIRendererComponent.Text = dto.nodeId
 				end
 				if isvalid(typeBadge) then
+					-- A bare RANDOM seat carries no badge: an empty label hides the badge entirely.
 					typeBadge.Enable = dto.discoveredType ~= nil and dto.discoveredType ~= "" and (dto.wasVisited or dto.isCurrent)
+						and (dto.typeLabel or "") ~= ""
 					local typeText = typeBadge:GetChildByName("TypeText")
 					if isvalid(typeText) then
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
+				end
+				local readyMark = node:GetChildByName("RandomReadyMark")
+				if isvalid(readyMark) then
+					readyMark.Enable = dto.randomReady == true
 				end
 				_DungeonUISkinLogic:ApplyNodeStates(node, dto.bossVisible == true and dto.bossTier ~= "DIMENSIONAL" and dto.bossDefeated ~= true)
 				-- Tint every state sprite so selection and movement readiness preserve erosion.
@@ -924,6 +931,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 				firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false
 					and _PresentationCopyCatalogLogic:Text("ui.manual.node_function_none") or (dto.first or "")
 			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true and dto.firstVisible ~= false end
+			-- The camp icon (authored by patch_tactical_menu_ui.cjs) only shows while slot 1 is 야영하기.
+			local campIcon = firstButton.Entity:GetChildByName("CampIcon", false)
+			if isvalid(campIcon) then campIcon.Enable = dto.firstKind == "CAMP" end
 		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then
 			secondButton.Entity.Enable = dto.secondVisible ~= false

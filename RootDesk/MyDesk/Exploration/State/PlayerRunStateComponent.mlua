@@ -629,8 +629,9 @@ script PlayerRunStateComponent extends Component
 			if (manual.nodeLayoutVersion or 1) >= 2 and type(node.deterministicSalt) ~= "number" then
 				return false
 			end
-			local encounterId = node.encounterId or ""
-			if encounterId ~= "" and type(manual.frozenEncounterLayout[encounterId]) ~= "table" then return false end
+			for _, ref in ipairs(_ExplorationFrozenLayoutSupportLogic:CollectNodeEncounterRefs(node)) do
+				if type(manual.frozenEncounterLayout[ref.encounterId]) ~= "table" then return false end
+			end
 		end
 		return type(manual.graph.adjacency) == "table" and type(manual.graph.startOrder) == "table"
 	end

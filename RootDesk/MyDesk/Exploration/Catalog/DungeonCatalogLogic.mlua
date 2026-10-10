@@ -339,7 +339,10 @@ script DungeonCatalogLogic extends Logic
 		local obstacleNodes = {}
 		for _, nodeId in ipairs(graph.nodeOrder or {}) do
 			local node = nodeLayout[nodeId]
-			if node ~= nil and (node.nodeType == "EVENT" or node.nodeType == "FARMING")
+			-- RANDOM seats keep the obstacle seats they would have had as event/ore roles.
+			local origin = node ~= nil and node.nodeType == "RANDOM" and node.randomOrigin or nil
+			local seatType = origin ~= nil and (origin.kind or "") or (node ~= nil and node.nodeType or "")
+			if node ~= nil and (seatType == "EVENT" or seatType == "FARMING")
 				and #obstacleNodes < rule.obstacleNodeCount then
 				table.insert(obstacleNodes, { nodeId = nodeId, kind = rule.obstacleKind, retryAllowed = true,
 					failureDamageBp = rule.failureDamageBp, rewardPenaltyBp = rule.rewardPenaltyBp })

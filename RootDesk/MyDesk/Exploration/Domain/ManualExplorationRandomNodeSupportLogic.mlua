@@ -1,0 +1,92 @@
+@Logic
+script ManualExplorationRandomNodeSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table RollRandomNode(table run, table party, string nodeId)
+		-- Draws this arrival's function for a RANDOM seat from the frozen origin-role table and records it
+		-- as the seat's live roll. Every arrival draws afresh; the previous visit's role is never reused.
+		local rows = _ManualExplorationNodeFunctionLedgerSupportLogic:BuildRandomNodeRoles(run, nodeId)
+		local totalWeight = 0
+		for _, row in ipairs(rows) do
+			totalWeight += row.weight
+		end
+		if totalWeight <= 0 then
+			return nil
+		end
+		local roll = _DeterministicRandomLogic:HashV1(run.seed or 0, "RANDOM_NODE:" .. tostring(nodeId)
+			.. ":" .. tostring(party.partyId) .. ":" .. tostring(run.turn or 0)
+			.. ":" .. tostring(math.floor(run.elapsedTicks or 0)) .. ":" .. tostring(party.commandIndex or 0)) % totalWeight
+		local picked = rows[#rows]
+		local cursor = 0
+		local index = 1
+		while index <= #rows do
+			cursor += rows[index].weight
+			if roll < cursor then
+				picked = rows[index]
+				index = #rows + 1
+			else
+				index += 1
+			end
+		end
+		run.randomNodeReveals = run.randomNodeReveals or { schemaVersion = 1 }
+		local reveal = { schemaVersion = 1, partyId = party.partyId, kind = picked.kind,
+			encounterId = picked.encounterId, resourceSiteKind = picked.resourceSiteKind,
+			rolledTurn = run.turn or 0, rolledTick = math.floor(run.elapsedTicks or 0),
+			roll = roll, totalWeight = totalWeight, resolving = true }
+		run.randomNodeReveals[nodeId] = reveal
+		if not Environment:IsPublishedPlay() then
+			log("DE-RANDOM-NODE ROLLED party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+				.. " kind=" .. tostring(picked.kind) .. " encounter=" .. tostring(picked.encounterId)
+				.. " roll=" .. tostring(roll) .. "/" .. tostring(totalWeight))
+		end
+		return reveal
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinishRandomNodeHandling(table run, table party, string nodeId)
+		-- Ends the arrival handler's hold on the roll. The roll survives only while the drawn function is
+		-- still open (choice popup, battle, activity); otherwise the seat reads RANDOM again at once.
+		local reveal = run.randomNodeReveals ~= nil and run.randomNodeReveals[nodeId] or nil
+		if type(reveal) ~= "table" or reveal.partyId ~= party.partyId then
+			return
+		end
+		reveal.resolving = false
+		if _ExplorationRunQueryLogic:GetRandomNodeReveal(run, nodeId) == nil then
+			run.randomNodeReveals[nodeId] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HoldRandomNodeRoll(table run, table party, string nodeId)
+		-- Keeps this squad's roll alive while the accepted choice is handed to the node handler, which
+		-- releases the hold through FinishRandomNodeHandling.
+		local reveal = run.randomNodeReveals ~= nil and run.randomNodeReveals[nodeId] or nil
+		if type(reveal) == "table" and reveal.partyId == party.partyId
+			and _ExplorationRunQueryLogic:GetRandomNodeReveal(run, nodeId) ~= nil then
+			reveal.resolving = true
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DeclineRandomNode(table run, table party, string nodeId)
+		-- "Do not use" on a rolled seat still spends the seat: the drawn function starts the same cooldown
+		-- its use would have started, and the roll is discarded. Returns the declined kind, or "".
+		local reveal = run.randomNodeReveals ~= nil and run.randomNodeReveals[nodeId] or nil
+		if type(reveal) ~= "table" or reveal.partyId ~= party.partyId then
+			return ""
+		end
+		local kind = reveal.kind or ""
+		if kind == "MONSTER" or kind == "ELITE" then
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartGlobalCooldown(run, party, nodeId, "MONSTER")
+		elseif kind == "FARMING" then
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartGlobalCooldown(run, party, nodeId, "FARMING")
+		elseif kind == "EVENT" then
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartEventCooldown(run, party, nodeId, "")
+		end
+		run.randomNodeReveals[nodeId] = nil
+		log("DE-RANDOM-NODE DECLINED party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " kind=" .. tostring(kind))
+		return kind
+	end
+
+end

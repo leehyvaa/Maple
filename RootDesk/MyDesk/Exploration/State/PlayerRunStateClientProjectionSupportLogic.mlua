@@ -707,9 +707,25 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			dungeonGrade = manual.dungeonGrade or "",
 			environment = environment,
 			combatDefeat = combatDefeat,
+			routedRivalNotices = self:ProjectRoutedRivalNotices(manual),
 			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectRoutedRivalNotices(table manual)
+		-- Whitelists the saved retirement notices; each row was only written while the player could see that rival.
+		local rows = {}
+		for _, row in ipairs(type(manual.routedRivalNotices) == "table" and manual.routedRivalNotices or {}) do
+			if type(row) == "table" and (row.partyId or "") ~= "" and (row.nodeId or "") ~= "" then
+				table.insert(rows, { partyId = tostring(row.partyId), nodeId = tostring(row.nodeId) })
+			end
+		end
+		-- Native JSONEncode rejects a nested empty table (LEA-3001 UnknownType), which would fail the whole
+		-- manual-run detail request; no notice is sent as an absent field.
+		if #rows == 0 then return nil end
+		return rows
 	end
 
 	@ExecSpace("ServerOnly")
@@ -745,6 +761,11 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		local clientAdjacency = { schemaVersion = 1 }
 		local clientPresentationNodes = {}
 		local nodeLayout = { schemaVersion = 1 }
+		local playerNodeId = playerParty ~= nil and (playerParty.nodeId or "") or ""
+		local adjacentToPlayer = {}
+		for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[playerNodeId] or {}) or {}) do
+			adjacentToPlayer[neighborId] = true
+		end
 		for _, nodeId in ipairs(graph.nodeOrder or {}) do
 			if visibleNodes[nodeId] == true then
 				table.insert(clientNodeOrder, nodeId)
@@ -759,9 +780,33 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				end
 				local source = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
 				if source ~= nil then
+					local projectedType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN"
+					local projectedSite = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE"
+					local randomSeat = source.eroded ~= true and _ExplorationRunQueryLogic:IsRandomNode(manual, nodeId)
+					local randomReady = false
+					if randomSeat then
+						-- Only the player's own live roll on its current node may surface the drawn role
+						-- (it drives the action buttons and choice popup); every other RANDOM seat stays RANDOM.
+						local ownRoll = nodeId == playerNodeId and playerParty ~= nil
+							and source.randomBase == true
+							and (_ExplorationRunQueryLogic:GetRandomNodeReveal(manual, nodeId) or {}).partyId == playerParty.partyId
+						if visitedNodes[nodeId] == true and not ownRoll then
+							projectedType = "RANDOM"
+							projectedSite = "NONE"
+						end
+						-- "!" marks a known RANDOM seat right next to the player that would fire on arrival now.
+						local known = visitedNodes[nodeId] == true or (playerParty ~= nil
+							and playerParty.discoveredNodeTypes ~= nil and playerParty.discoveredNodeTypes[nodeId] == "RANDOM")
+						if known and adjacentToPlayer[nodeId] == true then
+							randomReady = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
+								manual, playerParty, nodeId).available == true
+						end
+					end
 					nodeLayout[nodeId] = { nodeId = nodeId,
-						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",
-						resourceSiteKind = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE",
+						nodeType = projectedType,
+						resourceSiteKind = projectedSite,
+						randomNode = randomSeat and visitedNodes[nodeId] == true,
+						randomReady = randomReady,
 						x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
 						presentationKey = source.presentationKey or nodeId }
 				end

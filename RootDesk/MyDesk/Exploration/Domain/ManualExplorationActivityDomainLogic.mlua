@@ -292,7 +292,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		-- site stays permanently unavailable (its authoritative status check wins on the next
 		-- arrival) so we skip the redundant cooldown at the final stage.
 		local finalStage = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
-		if (run.resourceStages[activity.nodeId] or 0) < finalStage then
+		-- A RANDOM seat still serves its other roles after its ore runs out, so it always cools down.
+		if (run.resourceStages[activity.nodeId] or 0) < finalStage
+			or _ExplorationRunQueryLogic:IsRandomNode(run, activity.nodeId) then
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(
 				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_COMPLETE")
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartGlobalCooldown(

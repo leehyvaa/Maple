@@ -228,7 +228,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 			if moverParty.discoveredNodeTypes == nil then
 				moverParty.discoveredNodeTypes = { schemaVersion = 1 }
 			end
-			moverParty.discoveredNodeTypes[targetNodeId] = currentNode.nodeType or "UNKNOWN"
+			moverParty.discoveredNodeTypes[targetNodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, targetNodeId)
 			if currentNode.nodeType == "PORT" then
 				if moverParty.knownPortNodes == nil then
 					moverParty.knownPortNodes = { schemaVersion = 1 }
@@ -666,8 +666,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		for nodeId, wasVisited in pairs(party.visited) do
 			if nodeId ~= "schemaVersion" and wasVisited == true and party.discoveredNodeTypes[nodeId] == nil then
-				local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-				party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
+				party.discoveredNodeTypes[nodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, nodeId)
 			end
 		end
 	end

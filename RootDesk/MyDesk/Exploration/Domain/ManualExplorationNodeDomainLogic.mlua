@@ -17,7 +17,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 	method string HandleNode(table runIn, table partyIn)
 		-- Immediate node-function entry shared by NPCs, AUTO, the right-side USE_NODE button, and
 		-- the popup YES. No arrival-choice gate: the function fires right away.
-		return self:SupportHandleNode(runIn, partyIn, "IMMEDIATE")
+		local nodeId = partyIn.nodeId or ""
+		local stop = self:SupportHandleNode(runIn, partyIn, "IMMEDIATE")
+		_ManualExplorationRandomNodeSupportLogic:FinishRandomNodeHandling(runIn, partyIn, nodeId)
+		return stop
 	end
 
 	@ExecSpace("ServerOnly")
@@ -26,7 +29,34 @@ script ManualExplorationNodeDomainLogic extends Logic
 		-- firing immediately; monster arrivals may require an ambush acknowledgement instead.
 		-- EVENT nodes and everything else behave as before. Cooldown/BUSY
 		-- arrivals produce no choice state at all.
-		return self:SupportHandleNode(runIn, partyIn, "PLAYER_ARRIVAL")
+		local nodeId = partyIn.nodeId or ""
+		local stop = self:SupportHandleNode(runIn, partyIn, "PLAYER_ARRIVAL")
+		_ManualExplorationRandomNodeSupportLogic:FinishRandomNodeHandling(runIn, partyIn, nodeId)
+		return stop
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportPrepareRandomNode(table run, table party)
+		-- A RANDOM seat fires only on arrival: once its obstacle is passed and it is ready for this squad,
+		-- one role is drawn and the ordinary handler for that role takes over. A seat that is not ready
+		-- is simply passed through: no choice, no wait defer, no roll. Returns "" once a role is drawn.
+		local obstacleResult = _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, party.nodeId)
+		if not obstacleResult.ok then return "FAILURE:" .. tostring(obstacleResult.code) end
+		if obstacleResult.stop ~= "" then
+			return obstacleResult.stop
+		end
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+		if status.available ~= true then
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+			if not Environment:IsPublishedPlay() then log("DE-RANDOM-NODE PASS party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(party.nodeId) .. " reason=" .. tostring(status.statusCode)
+				.. " remaining=" .. tostring(status.remainingTicks)) end
+			return status.statusCode
+		end
+		if _ManualExplorationRandomNodeSupportLogic:RollRandomNode(run, party, party.nodeId) == nil then
+			return "NODE_CONSUMED"
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -65,6 +95,22 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if node.nodeType == "ALTAR" then
 			return _HiddenBossAltarDomainLogic:OpenAltar(run, party, node)
 		end
+		-- Only this squad's own live roll lends the seat a role here; another squad's roll in progress
+		-- still makes it a RANDOM seat for this squad (which then reads BUSY and passes through).
+		local randomSeat = node.eroded ~= true and (node.nodeType == "RANDOM" or node.randomBase == true)
+		local liveRoll = randomSeat and node.randomBase == true
+			and _ExplorationRunQueryLogic:GetRandomNodeReveal(run, party.nodeId) or nil
+		if randomSeat and (liveRoll == nil or liveRoll.partyId ~= party.partyId) then
+			local randomStop = self:SupportPrepareRandomNode(run, party)
+			if randomStop ~= "" then
+				return randomStop
+			end
+			-- From here the drawn role is the node for this visit.
+			node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
+			if node == nil then
+				return "NONE"
+			end
+		end
 		if node.encounterId == nil or node.encounterId == "" then
 			return "NONE"
 		end
@@ -79,10 +125,26 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return obstacleResult.stop
 		end
 		local functionStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, node.nodeId)
-		local isArrivalChoice = mode == "PLAYER_ARRIVAL"
+		local playerArrival = mode == "PLAYER_ARRIVAL"
 			and run.autoMode ~= true
 			and party.partyId == run.playerPartyId
-			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsManualChoiceNodeFunctionKind(functionStatus.kind)
+		local isArrivalChoice = playerArrival
+			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalChoiceNodeFunctionKind(functionStatus.kind)
+		if playerArrival and functionStatus.kind == "REST" then
+			-- A player's rest node maintains itself on arrival (no yes/no popup). With no button left to
+			-- resume it, a cooling rest node is simply passed through: no choice and no wait defer.
+			if functionStatus.available ~= true then
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+				if not Environment:IsPublishedPlay() then log("DE-MANUAL REST_ON_ARRIVAL_SKIPPED party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(node.nodeId) .. " reason=" .. tostring(functionStatus.statusCode)
+					.. " remaining=" .. tostring(functionStatus.remainingTicks)) end
+				return functionStatus.statusCode
+			end
+			-- A rest choice saved by an older build for this node is answered by this maintenance, so it closes.
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+			if not Environment:IsPublishedPlay() then log("DE-MANUAL REST_ON_ARRIVAL party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(node.nodeId)) end
+		end
 		if isArrivalChoice then
 			if functionStatus.available == true then
 				-- A repeated snapshot/recovery entry must keep the already-decided arrival outcome.

@@ -199,6 +199,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			BOSS_GATE = _PresentationCopyCatalogLogic:Text("ui.manual.080"),
 				BOSS = _PresentationCopyCatalogLogic:Text("ui.manual.081"),
 				TREASURE = _PresentationCopyCatalogLogic:Text("ui.manual.treasure_chest_node"),
+				-- A RANDOM seat is drawn bare: what it holds is only learned on arrival.
+				RANDOM = "",
 				UNKNOWN = _PresentationCopyCatalogLogic:Text("ui.manual.082") }
 		return labels[nodeType] or _PresentationCopyCatalogLogic:Text("ui.manual.082")
 	end
@@ -406,13 +408,20 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				if neighborId == nodeId then isAdjacent = true break end
 			end
 			local bossVisible = active and bossHealth.visible == true and bossHealth.defeated ~= true
+			local layoutNode = manual.graph ~= nil and manual.graph.nodeLayout ~= nil and manual.graph.nodeLayout[nodeId] or nil
+			local randomNode = discoveredType == "RANDOM" or (layoutNode ~= nil and layoutNode.randomNode == true)
+			local typeLabel = randomNode and "" or self:BuildNodeDisplayTypeLabel(manual, nodeId, discoveredType)
+			if (party.eventRevealedTraps or {})[nodeId] == true then
+				local trapText = _PresentationCopyCatalogLogic:Text("ui.manual.075")
+				typeLabel = typeLabel == "" and trapText or (typeLabel .. " · " .. trapText)
+			end
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
 				wasVisited = wasVisited, discoveredType = discoveredType,
 				eroded = _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId),
-				typeLabel = self:BuildNodeDisplayTypeLabel(manual, nodeId, discoveredType)
-					.. ((party.eventRevealedTraps or {})[nodeId] == true
-						and (" · " .. _PresentationCopyCatalogLogic:Text("ui.manual.075")) or ""),
+				typeLabel = typeLabel,
+				-- Server-decided "!" (adjacent known RANDOM seat that would fire on arrival right now).
+				randomReady = active and not isCurrent and layoutNode ~= nil and layoutNode.randomReady == true,
 				altarFlashTick = manual.environment ~= nil and manual.environment.hiddenBossHealth ~= nil
 					and manual.environment.hiddenBossHealth.summonNodeId == nodeId
 					and (manual.environment.hiddenBossHealth.spawnFlashTick or 0) or 0,
@@ -699,11 +708,15 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildContextActions(table manual, string nodeType)
 		-- Builds context actions from validated input without changing authority.
+		-- The first slot is 야영하기 (2026-10-11): node functions fire on arrival (choice popup, event window,
+		-- altar, chest, automatic rest), so no node-function button remains. Only the boss node keeps its own
+		-- first action (boss challenge / central gate) because nothing else offers them.
 		local party = self:GetPlayerParty(manual)
-		local first = ""
+		local first = _PresentationCopyCatalogLogic:Text("ui.manual.tactical_camp")
+		local firstKind = "CAMP"
 		local second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-		local firstVisible = false
-		local firstEnabled = false
+		local firstVisible = true
+		local firstEnabled = true
 		local secondEnabled = true
 		local firstCooldownText = ""
 		local secondCooldownText = ""
@@ -714,47 +727,18 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
+			firstKind = "RECOVERY"
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_discard_confirm")
-			firstVisible = true
-			firstEnabled = true
 		elseif party ~= nil and party.bossEngaged == true then
 			-- Shared combat is played on the battle screen; there are no manual combat-tick buttons.
 			return {first="",second="",firstVisible=false,firstEnabled=false,secondVisible=false,
 				secondEnabled=false,hideCombatActions=true,portEscapeVisible=false,portEscapeEnabled=false}
-		elseif nodeType == "PORT" or nodeType == "REST" then
-			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-			firstVisible = true
-			firstEnabled = true
-		elseif nodeType == "ALTAR" then
-			local altarStatus = party ~= nil and party.currentNodeFunction or nil
-			if altarStatus ~= nil and altarStatus.available == true then
-				first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
-				firstVisible = true
-				firstEnabled = true
-			end
-		elseif nodeType == "EVENT" and not self:IsCurrentNodeConsumed(manual) then
-			first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-			firstVisible = true
-			firstEnabled = true
-		elseif nodeType == "TREASURE" then
-			first = self:BuildTreasureChestActionLabel(party)
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-			firstVisible = true
-			firstEnabled = true
 		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
 			first = manual.environment.centralGateOpen == true
 				and _PresentationCopyCatalogLogic:Text("ui.manual.096")
 				or _PresentationCopyCatalogLogic:Text("ui.manual.097")
+			firstKind = "BOSS"
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
-			firstVisible = true
-			firstEnabled = true
-		elseif party ~= nil and (party.deferredNodeFunction == true or self:IsManualNodeFunctionKind(party.currentNodeFunction)) then
-			first = self:BuildNodeFunctionActionLabel(party.currentNodeFunction)
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-			firstVisible = true
-			firstEnabled = true
 		end
 
 		-- Rest/port escape status follows the current node; only opened ports accept escape.
@@ -777,26 +761,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			end
 		end
 
-		-- Reflect server-computed node-function cooldown below the action button (clean label on button)
-		if party ~= nil and manual ~= nil and firstVisible == true then
-			local functionStatus = party.currentNodeFunction
-			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
-				firstEnabled = false
-				local kind = functionStatus.kind or ""
-				if functionStatus.busy == true then
-					firstCooldownText = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_busy")
-				elseif functionStatus.permanentlyUnavailable == true then
-					firstCooldownText = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_unavailable")
-				else
-					local remaining = functionStatus.remainingTicks or 0
-					firstCooldownText = _PresentationCopyCatalogLogic:Text("ui.manual.cooldown_remaining_prefix")
-						.. tostring(remaining)
-				end
-			end
-		end
-
 		return {
-			first = first, second = second,
+			first = first, firstKind = firstKind, second = second,
 			firstVisible = firstVisible,
 			firstEnabled = firstEnabled, secondEnabled = secondEnabled,
 			firstCooldownText = firstCooldownText, secondCooldownText = secondCooldownText,
@@ -808,57 +774,22 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table ResolveContextCommand(table manual, integer actionIndex)
 		-- Evaluates resolve context command without presentation side effects.
+		-- Slot 1 camps (WAIT) and slot 2 opens the tactical menu (WAIT is the toggle); node functions are never
+		-- sent from here any more. The boss node keeps boss challenge / central gate and retreat.
 		local party = self:GetPlayerParty(manual)
 		local nodeType = manual ~= nil and manual.currentNodeType or "START"
-		if actionIndex == 1 and party ~= nil and party.deferredNodeFunction == true then
-			local functionStatus = party.currentNodeFunction
-			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
-				-- The node function is on cooldown / busy: never send USE_NODE for it.
-				return { enabled = false, command = "WAIT", argument = "" }
-			end
-		end
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			return actionIndex == 2 and { command = "CANCEL_RUN", argument = "" }
 				or { command = "WAIT", argument = "" }
 		end
-		if actionIndex == 1 then
-			if party ~= nil and party.bossEngaged == true then
-				return { enabled=false,command="",argument="" }
-			end
-			if party ~= nil and party.deferredNodeFunction == true then
-				return { command = "USE_NODE", argument = "" }
-			end
-			if party ~= nil and self:IsManualNodeFunctionKind(party.currentNodeFunction) then
-				return { command = "USE_NODE", argument = "" }
-			end
-			if nodeType == "REST" or nodeType == "PORT" then
-				return { command = "REST", argument = "" }
-			end
-			if nodeType == "EVENT" and self:IsCurrentEventPending(manual) then
-				return { command = "EVENT_CHOICE", argument = "INVESTIGATE" }
-			end
-			if nodeType == "EVENT" or nodeType == "ALTAR" then
-				return { command = "USE_NODE", argument = "" }
-			end
-			if nodeType == "TREASURE" then
-				return self:ResolveTreasureChestCommand(party)
-			end
-			if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
-				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }
-			end
-			return { command = "WAIT", argument = "" }
-		end
 		if party ~= nil and party.bossEngaged == true then
 			return { enabled=false,command="",argument="" }
 		end
-		if party ~= nil and party.deferredNodeFunction == true then
-			return { command = "SKIP_NODE", argument = "" }
-		end
 		if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
+			if actionIndex == 1 then
+				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }
+			end
 			return { command = "ROUT", argument = "" }
-		end
-		if nodeType == "EVENT" and self:IsCurrentEventPending(manual) then
-			return { command = "EVENT_CHOICE", argument = "PASS" }
 		end
 		return { command = "WAIT", argument = "" }
 	end
