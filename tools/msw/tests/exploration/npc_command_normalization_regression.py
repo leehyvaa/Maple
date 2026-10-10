@@ -27,7 +27,7 @@ def build_harness():
             'ChooseNextNode', 'BtPartyListOverlays', 'BtHideAndReapproach'},
         'ExplorationRunQueryLogic': {
             'AreAdjacentForRun', 'IsAvailableMove', 'BuildAvailableMoves',
-            'IsPlayerTerminalForSettlement'},
+            'IsPlayerTerminalForSettlement', 'GetDiscoveryNodeType'},
         'ExplorationRunVersionLogic': {'IsRivalSymmetryEnabled'},
         'ManualExplorationRunDomainLogic': {
             'BuildInitialPartyState', 'EnsureRunPartySchema', 'EnsureGraphSchema'},

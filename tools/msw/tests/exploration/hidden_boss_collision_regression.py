@@ -40,6 +40,8 @@ class HiddenBossCollisionRegression(unittest.TestCase):
             "ManualRewardSummaryDomainLogic": None,
             "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds", "CreateRecoveredItems", "MaterializeAutomaticRewards"},
             "DimensionalInvasionDomainLogic": {"ApplyFailureLoss", "IsEroded"},
+            # Fixed boss seats never hold a RANDOM roll; the actual post-handler hook stays a no-op.
+            "ManualExplorationRandomNodeSupportLogic": {"FinishRandomNodeHandling"},
         }.items():
             cls.h.load_class(name, methods)
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/AutoExplorationScalarRuleData.csv").open(

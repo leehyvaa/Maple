@@ -130,6 +130,12 @@ function buildNodePrefab(path){
   text(`${path}/Label`,"",{pos:[0,9],rect_size:[78,32],size:24,bold:true,color:"#FFFFFF",outline:true,outline_color:"#241308",outline_width:3,bestfit:true,min_font_size:20,overflow:1});
   b.panel(`${path}/TypeBadge`,{pos:[0,-20],rect_size:[78,28],color:"#21160F",alpha:0.95,raycast:false,enable:false,display_order:7});
   text(`${path}/TypeBadge/TypeText`,"",{rect_size:[76,27],size:19,bold:true,color:"#FFFFFF",outline:true,outline_color:"#000000",outline_width:2,bestfit:true,min_font_size:16,overflow:1});
+  buildRandomReadyMark(path);
+}
+// "!" over an adjacent RANDOM node that would fire on arrival right now; the presenter toggles Enable.
+function buildRandomReadyMark(path){
+  b.sprite(`${path}/RandomReadyMark`,{pos:[0,50],rect_size:[34,34],image_ruid:R.ok,color:"#FFB020",raycast:false,enable:false,display_order:8});
+  text(`${path}/RandomReadyMark/Text`,"!",{rect_size:[34,34],size:28,bold:true,color:"#3A1E0A",outline:true,outline_color:"#FFF1C8",outline_width:2,overflow:0});
 }
 function buildEdgePrefab(path){
   b.panel(path,{pos:[0,0],rect_size:[100,5],color:"#8F744A",alpha:0.92,raycast:false,enable:false,display_order:1});

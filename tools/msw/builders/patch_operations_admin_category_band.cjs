@@ -44,7 +44,7 @@ function applyOperationsAdminCategoryBand(b) {
   // The tour button stays just before the close button; the right-aligned status labels slide left to make room.
   // The published client's friends/menu buttons own the screen's top-right ~224px (UILargeScreenLayoutLogic
   // SystemMenuReserve), so the close button ends at window x 710 (screen 1670) and the tour button follows it.
-  layout(b, W + "/OpsHeader/UITourButton", { pos: [410, 0] });
+  if (b.find(W + "/OpsHeader/UITourButton")) b.remove(W + "/OpsHeader/UITourButton");
   layout(b, W + "/CloseButton", { pos: [640, 452] });
   layout(b, W + "/OpsEnv", { pos: [-130, 452] });
   layout(b, W + "/OpsActor", { pos: [215, 452] });

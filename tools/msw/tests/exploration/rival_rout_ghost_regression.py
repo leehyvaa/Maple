@@ -79,7 +79,7 @@ class RivalRoutGhostRegression(unittest.TestCase):
             'ReleaseRivalMarker', 'RenderRivals', 'ReleaseMapPool'})
         self.h.load_class('ManualCombatOutcomePresenterLogic', {
             'Install', 'GetContext', 'StageCommand', 'StageRivalRout', 'FinishRivalGhost', 'ArmReturn',
-            'UseRun', 'ClearVisuals', 'OnUpdate', 'UpdateRivalGhost', 'OnEndPlay'})
+            'UseRun', 'ClearVisuals', 'OnUpdate', 'UpdateRivalGhost', 'OnEndPlay', 'DeferSettlement'})
         self.lua.execute('''
         function isvalid(e) return type(e)=='table' and not e.destroyed end
         function Vector2(x,y) return {x=x,y=y} end
@@ -112,9 +112,12 @@ class RivalRoutGhostRegression(unittest.TestCase):
         co.EffectLayer=nil; co.Notice={Enable=false,CanvasGroupComponent={GroupAlpha=0}}
         screen={Enable=true}
         run={runId='RUN'}
-        co:Install('default',{GetRun=function() return run end, GetManual=function() return {} end,
+        clientManual={}
+        partyAvatar=nil
+        co:Install('default',{GetRun=function() return run end, GetManual=function() return clientManual end,
             GetSessionActive=function() return true end, GetTemp=function() return {} end,
             GetPlayerParty=function() return nil end, ScreenRoot=screen,
+            GetPartyMarkerAvatar=function() return partyAvatar end,
             IsPlacementCombatActive=function() return false end})
         function rivals(list) return {markers=list} end
         function contact() return rivals({{partyId='P02',visible=true,position=Vector2(10,20),
@@ -128,7 +131,7 @@ class RivalRoutGhostRegression(unittest.TestCase):
         local marker=mp:GetRivalMarker('P02'); assert(marker.Enable)
         local avatar=marker.children.Avatar
         co:StageCommand('default',{action='REPLAY'},{replay={winner='PARTY'},rivalRouted={partyId='P02',nodeId='N5'}})
-        assert(mp:IsRivalMarkerHeld('P02') and co.RivalGhost~=nil)
+        assert(mp:IsRivalMarkerHeld('P02') and co.RivalGhosts~=nil and co.RivalGhosts.P02~=nil)
         -- Replay owns the screen: nothing starts while the map is hidden.
         screen.Enable=false; co:OnUpdate(0.2); assert(avatar.state==nil)
         -- RESUME_MANUAL re-renders without the routed party: the pin keeps its marker at the contact point.
@@ -146,12 +149,12 @@ class RivalRoutGhostRegression(unittest.TestCase):
         assert(a>0 and a<1 and marker.Enable)
         assert(math.abs(marker.children.TagBackground.SpriteGUIRendererComponent.Color.a-0.88*a)<1e-6)
         co:OnUpdate(fade)
-        assert(not marker.Enable and not mp:IsRivalMarkerHeld('P02') and co.RivalGhost==nil)
+        assert(not marker.Enable and not mp:IsRivalMarkerHeld('P02') and co.RivalGhosts==nil)
         assert(avatar.AvatarGUIRendererComponent.Color.a==1 and marker.children.Badge.SpriteGUIRendererComponent.Color.a==1)
         assert(avatar.state=='stand','pooled avatar must not stay dead')
         -- The same command result delivered again never replays the ghost.
         co:StageCommand('default',{action='REPLAY'},{replay={winner='PARTY'},rivalRouted={partyId='P02',nodeId='N5'}})
-        assert(co.RivalGhost==nil and not mp:IsRivalMarkerHeld('P02'))
+        assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P02'))
         ''')
 
     def test_normal_defeat_has_no_ghost_and_hidden_marker_uses_contact_node(self):
@@ -160,7 +163,7 @@ class RivalRoutGhostRegression(unittest.TestCase):
         mp:RenderRivals(contact(),nil)
         local marker=mp:GetRivalMarker('P02')
         co:StageCommand('default',{action='REPLAY'},{replay={winner='PARTY'}})
-        assert(co.RivalGhost==nil and not mp:IsRivalMarkerHeld('P02'))
+        assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P02'))
         co:ArmReturn(); co:OnUpdate(0.5)
         assert(marker.children.Avatar.state==nil)
         -- Pushed back and still ACTIVE: the projection moves the same marker, no pin interferes.
@@ -183,14 +186,14 @@ class RivalRoutGhostRegression(unittest.TestCase):
         assert(marker.children.Avatar.state==nil,'reduced motion skips the rise')
         local fade=_UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_FADE_SECONDS')
         co:OnUpdate(fade/2); assert(marker.Enable)
-        co:OnUpdate(fade); assert(not marker.Enable and co.RivalGhost==nil)
+        co:OnUpdate(fade); assert(not marker.Enable and co.RivalGhosts==nil)
         -- Leaving the map mid-ghost finishes it at once.
         reduced=false; run={runId='RUN2'}
         mp:RenderRivals(contact(),nil)
         co:StageCommand('default',{action='REPLAY'},{replay={winner='PARTY'},rivalRouted={partyId='P02',nodeId='N5'}})
         co:OnUpdate(0.01); assert(marker.children.Avatar.state=='dead')
         screen.Enable=false; co:OnUpdate(0.01)
-        assert(not marker.Enable and not mp:IsRivalMarkerHeld('P02') and co.RivalGhost==nil)
+        assert(not marker.Enable and not mp:IsRivalMarkerHeld('P02') and co.RivalGhosts==nil)
         -- A run change releases a staged pin that never got to play.
         screen.Enable=true; run={runId='RUN3'}
         mp:RenderRivals(contact(),nil)
@@ -198,6 +201,81 @@ class RivalRoutGhostRegression(unittest.TestCase):
         assert(mp:IsRivalMarkerHeld('P02'))
         co:UseRun('RUN4')
         assert(not mp:IsRivalMarkerHeld('P02') and not marker.Enable)
+        ''')
+
+    def test_saved_notices_ghost_each_visible_rout_once_and_history_never_replays(self):
+        self.load_client()
+        self.lua.execute('''
+        clientManual={graph={nodeLayout={schemaVersion=1,N5={x=0,y=0},N7={x=10,y=0}}},
+            routedRivalNotices={{partyId='P09',nodeId='N5'}}}
+        -- First sight of the run (reconnect / map reopen): an older retirement is history.
+        co:OnUpdate(0.01)
+        assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P09'))
+        mp:RenderRivals(rivals({{partyId='P02',visible=true,position=Vector2(10,20),color=Color(1,0,0,1),tag='A'},
+            {partyId='P03',visible=true,position=Vector2(30,40),color=Color(1,0,0,1),tag='B'}}),nil)
+        local a,b=mp:GetRivalMarker('P02'),mp:GetRivalMarker('P03')
+        -- A poll reports two rivals routed by monsters/bosses; the projection no longer carries either.
+        table.insert(clientManual.routedRivalNotices,{partyId='P02',nodeId='N5'})
+        table.insert(clientManual.routedRivalNotices,{partyId='P03',nodeId='N7'})
+        table.insert(clientManual.routedRivalNotices,{partyId='P04',nodeId='N99'})
+        mp:RenderRivals(rivals({}),nil)
+        co:OnUpdate(0.01)
+        assert(co.RivalGhosts.P02.started and co.RivalGhosts.P03.started, 'every routed rival ghosts at once')
+        assert(a.Enable and b.Enable and a.children.Avatar.state=='dead' and b.children.Avatar.state=='dead')
+        assert(a.UITransformComponent.anchoredPosition.x==500, 'pinned at the notice node')
+        assert(co.RivalGhosts.P04==nil and not mp:IsRivalMarkerHeld('P04'), 'node outside the map is skipped')
+        local hold=_UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_HOLD_SECONDS')
+        local fade=_UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_FADE_SECONDS')
+        co:OnUpdate(hold+fade+0.01)
+        assert(co.RivalGhosts==nil and not a.Enable and not b.Enable)
+        co:OnUpdate(0.01)
+        assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P02'), 'a notice never replays')
+        -- The player's own win stages the same rival from the command result; the saved notice must not double it.
+        mp:RenderRivals(rivals({{partyId='P05',visible=true,position=Vector2(70,80),color=Color(1,0,0,1),tag='C'}}),nil)
+        screen.Enable=false
+        co:StageCommand('default',{action='REPLAY'},{replay={winner='PARTY'},rivalRouted={partyId='P05',nodeId='N5'}})
+        table.insert(clientManual.routedRivalNotices,{partyId='P05',nodeId='N5'})
+        co:OnUpdate(0.01)
+        co:ArmReturn(); screen.Enable=true
+        co:OnUpdate(0.01)
+        local held=0
+        for _ in pairs(co.RivalGhosts) do held=held+1 end
+        assert(held==1 and co.RivalGhosts.P05.started)
+        co:OnUpdate(hold+fade+0.01); co:OnUpdate(0.01)
+        assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P05'))
+        ''')
+
+    def test_player_rout_plays_own_ghost_before_settlement(self):
+        self.load_client()
+        self.lua.execute('''
+        co.Notice=nil
+        _UIScreenStateLogic.Navigate=function(_,action) navigation=action end
+        partyAvatar={AvatarGUIRendererComponent={Color=Color(1,1,1,1)}}
+        clientManual={combatDefeat={latest={kind='MONSTER',routed=true}}}
+        co:StageCommand('default',{action='REPLAY',payloadJson='{}'},{replay={winner='MONSTER'}})
+        co:ArmReturn()
+        assert(co:DeferSettlement(), 'a routed defeat with no cargo loss still waits for its ghost')
+        co:OnUpdate(0.01)
+        assert(partyAvatar.state=='dead' and co.PlayerGhost~=nil and navigation==nil)
+        local hold=_UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_HOLD_SECONDS')
+        local fade=_UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_FADE_SECONDS')
+        co:OnUpdate(hold+fade/2)
+        local alpha=partyAvatar.AvatarGUIRendererComponent.Color.a
+        assert(alpha>0 and alpha<1 and navigation==nil)
+        co:OnUpdate(fade)
+        assert(navigation=='RESUME_MANUAL' and partyAvatar.AvatarGUIRendererComponent.Color.a==0,
+            'settlement follows the fade and the marker stays hidden through the transition')
+        assert(not co:DeferSettlement())
+        screen.Enable=false; co:OnUpdate(0.01)
+        assert(co.PlayerGhost==nil and partyAvatar.AvatarGUIRendererComponent.Color.a==1 and partyAvatar.state=='stand')
+        -- A surviving defeat neither defers settlement nor touches the party marker.
+        screen.Enable=true; navigation=nil; run={runId='RUN2'}; partyAvatar.state=nil
+        clientManual={combatDefeat={latest={kind='MONSTER',routed=false}}}
+        co:StageCommand('default',{action='REPLAY',payloadJson='{}'},{replay={winner='MONSTER'}})
+        co:ArmReturn()
+        assert(not co:DeferSettlement())
+        co:OnUpdate(0.01)
+        assert(partyAvatar.state==nil and co.PlayerGhost==nil)
         ''')
 
 

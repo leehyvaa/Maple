@@ -17,7 +17,8 @@ class HelpOverlayFilm(unittest.TestCase):
         self.h.load_class('HelpOverlayLogic', {'Open', 'OpenHelp', 'Close', 'OpenPendingIntro', 'TargetRect', 'LayoutCallouts',
                                                'BuildShade', 'FrameHole', 'FillLabel', 'PlaceLabel', 'PlaceArrow', 'SetRect',
                                                'OverlapArea', 'Inflate', 'FilmState', 'IsPathVisible', 'HookAction',
-                                               'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate'})
+                                               'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate',
+                                               'RaiseFilmToFront'})
         self.lua = self.h.lua
         self.lua.execute('''
             o=_HelpOverlayLogic
@@ -53,6 +54,15 @@ class HelpOverlayFilm(unittest.TestCase):
                 child(arrow,'Stem');child(arrow,'Head')
             end
             o.OverlayRoot=root
+            -- 2026-10-11: the film's UI group moves to the last sibling so a raised overlay cannot cover it.
+            uiRoot={Children={ToTable=function() return {1,2,3,4,5} end}}
+            filmGroup={name='HelpOverlayUI',UIGroupComponent={},UITransformComponent={},Parent=uiRoot,
+                rect={minX=-960,maxX=960,minY=-540,maxY=540}}
+            root.Parent=filmGroup
+            siblingMoves={};orderChecks=0;published={}
+            _UILogic={SetSiblingIndex=function(_,t,i) table.insert(siblingMoves,i) end}
+            _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function() orderChecks=orderChecks+1 return true end}
+            _UIPresentationEventBusLogic={Publish=function(_,ch,kind,payload) table.insert(published,ch..'/'..kind..'/'..payload) end}
             o.CloseHint={Text=''}
             o.HelpButton=nil;o.DimButton=nil
             o.OpenScreen='';o.OpenKey='';o.IntroCardKey='';o.Shown={};o.MaxCallouts=8;o.ShadeTiles=48
@@ -260,9 +270,11 @@ class HelpOverlayFilm(unittest.TestCase):
         self.lua.execute('''
             o:Open()
             assert(o.OpenKey=='DUNGEON_EXPEDITION')
+            assert(siblingMoves[1]==5 and orderChecks==1,'the film group is raised above every sibling, notices kept on top')
             o:Close('TAP')
             assert(o.OpenScreen=='' and not root.Enable and o.LastCloseReason=='TAP')
             assert(#finished==0,'a plain replay never touches first-entry state')
+            assert(published[1]=='TUTORIAL/SIGNAL/HELP_READ:DUNGEON_EXPEDITION' and #published==1,'a read film tells the tutorial')
         ''')
 
     def test_first_entry_film_is_marked_seen_only_by_a_tap(self):
@@ -390,6 +402,7 @@ class HelpOverlayFilm(unittest.TestCase):
             pending=''
             o:OnUpdate(0.2)
             assert(o.OpenScreen=='' and o.LastCloseReason=='GONE' and finished[1]=='CHOICE_CARD:false')
+            assert(#published==0,'an unread film never counts as read')
         ''')
 
     def test_copy_and_close_hint_stay_inside_the_safe_area(self):

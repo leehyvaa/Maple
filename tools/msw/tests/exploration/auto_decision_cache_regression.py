@@ -37,7 +37,7 @@ def build_harness():
     P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors'})
     h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable'})
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
-    h.load_class('ExplorationRunQueryLogic',{'BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
+    h.load_class('ExplorationRunQueryLogic',{'GetDiscoveryNodeType','BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
     h.load_class('AutoExplorationTacticsLogic')
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})

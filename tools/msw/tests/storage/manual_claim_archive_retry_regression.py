@@ -26,6 +26,7 @@ SELECTIONS = {
     "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds"},
     "ExplorationRunVersionLogic": set(), "DeterministicRandomLogic": {"HashV1"},
     "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
+    "ExplorationFrozenLayoutSupportLogic": {"CollectNodeEncounterRefs"},
     "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
     "SettlementLogic": {"EnsureSettlement", "ResumeAll", "ApplyCurrentStage"},
     "SettlementRewardSupportLogic": {"SupportApplyCurrentStage", "SupportUpdateHistory", "BuildHistorySummary", "SupportGrantInventory", "SupportGrantInventoryData", "SupportResolveBossMaterialPityOnce", "SupportMarkFirstNormalEscapeEligibilityOnce"},

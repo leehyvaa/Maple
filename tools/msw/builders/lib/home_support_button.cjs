@@ -30,7 +30,13 @@ function applyHomeSupportButton(b) {
     image_ruid: manifest.ruid, sprite_type: 0, color: "#FFFFFF", raycast: false,
   });
   b.patchComponent(button + "/ThemeIcon", SPRITE, { PreserveSprite: 1 });
-  // Maker-only showcases share this row; keep them clear of the wider support button.
+  if (b.find("ScreenRoot/Window/ShowcaseMenuButton")) {
+    for (const [name, x] of [["ShowcaseMenuButton", facility.anchoredPosition.x - facility.RectSize.x - 12], ["AdminButton", facility.anchoredPosition.x]]) {
+      b.patch("ScreenRoot/Window/" + name, { pos: [x, -155], rect_size: [facility.RectSize.x, facility.RectSize.y] });
+    }
+    return b;
+  }
+  // Legacy layout only, before the showcase menu migration.
   const leftFacility = b.getComponent("ScreenRoot/Window/ContentRoot/HOME/AllianceButton", TR);
   const left = leftFacility.anchoredPosition.x - leftFacility.RectSize.x / 2;
   const supportLeft = facility.anchoredPosition.x - facility.RectSize.x / 2;

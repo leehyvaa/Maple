@@ -25,6 +25,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "ExplorationRunVersionLogic": set(),
             "DeterministicRandomLogic": {"HashV1"},
 	            "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
+	            "ExplorationFrozenLayoutSupportLogic": {"CollectNodeEncounterRefs"},
 	            "PersistenceTextKeyCodecLogic": None,
             "PersistenceRecordShapeCodecLogic": None,
             "ExplorationCheckpointCodecLogic": {"SameTableValue"},

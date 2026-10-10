@@ -20,8 +20,11 @@ def server_harness():
     h.load_class('AsyncSnapshotLogic', {'CopyValue'})
     h.load_class('ManualExplorationNodeFunctionLedgerSupportLogic', {
         'SupportSetNodeFunctionChoice', 'SupportClearDeferredNodeFunction', 'GetNodeFunctionStatus',
-        'SupportClaimGlobalNodeFunction', 'IsManualChoiceNodeFunctionKind'})
+        'SupportClaimGlobalNodeFunction', 'IsManualChoiceNodeFunctionKind', 'IsArrivalChoiceNodeFunctionKind'})
     h.load_class('ManualExplorationCommandDomainLogic', {'ApplyCommand'})
+    # Fixed (non-RANDOM) seats never hold a roll, so the actual random-seat hooks stay no-ops here.
+    h.load_class('ManualExplorationRandomNodeSupportLogic', {
+        'FinishRandomNodeHandling', 'HoldRandomNodeRoll', 'DeclineRandomNode'})
     h.lua.execute('''
         Environment = {IsPublishedPlay=function() return true end}
         statusNode = {nodeId='N1',nodeType='NORMAL',encounterId='monster'}
@@ -121,10 +124,16 @@ class MonsterArrivalAmbushTests(unittest.TestCase):
             assert(arrive(r)=='NODE_FUNCTION_BUSY' and hashCalls==0 and not r.parties.P.nodeFunctionAmbush)
             r=newRun();r.nodeStates.N1={cooldownReadyTick=31}
             assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and hashCalls==0)
+            -- REST maintains itself on arrival since 2026-10-11 (no popup), still without an ambush roll.
+            local rested=0
+            _ManualExplorationPartyDomainLogic.ApplyRest=function() rested=rested+1;return {ok=true} end
+            _ManualExplorationNodeFunctionLedgerSupportLogic.SupportStartRestCooldown=function() end
             for _,kind in ipairs({'FARMING','REST'}) do
                 r=newRun();encounter.handlerKind=kind
                 assert(arrive(r)=='USER_CHOICE' and hashCalls==0 and not r.parties.P.nodeFunctionAmbush)
+                assert((r.parties.P.deferredNodeReason=='NODE_FUNCTION_CHOICE')==(kind=='FARMING'), kind)
             end
+            assert(rested==1)
             encounter.handlerKind='MONSTER'
             for _,isAuto in ipairs({true,false}) do
                 r=newRun();r.autoMode=isAuto;r.playerPartyId=isAuto and 'P' or 'OTHER'

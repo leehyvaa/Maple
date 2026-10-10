@@ -329,6 +329,7 @@ class DungeonCatalogExtension(unittest.TestCase):
         load_neutral_personality(h)
         h.load_class("ManualExplorationRunDomainLogic", only={
             "ConfigureDungeonSession", "SupportApplyGeneratedNodeLayout"})
+        h.load_class("ExplorationFrozenLayoutSupportLogic", only={"CollectNodeEncounterRefs"})
         h.lua.execute("""
             local support=_PlayerRunStateSupportLogic
             local graph={graphId="GRAPH_EXTRA", nodeOrder={"N0"}, startOrder={"N0"}}
@@ -486,6 +487,7 @@ class DungeonCatalogExtension(unittest.TestCase):
                 "CreateRunWithRivals", "ConfigureDungeonSession", "EnsureActivityToken"},
             "ManualExplorationActivityDomainLogic": None,
             "DungeonExplorationRulesSupportLogic": None,
+            "ExplorationFrozenLayoutSupportLogic": None,
             "ExplorationRuleCatalogLogic": None,
             "ExplorationRuleCatalogLoaderLogic": None,
             "ExplorationRuleCatalogLoaderSupportLogic": None,

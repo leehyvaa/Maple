@@ -279,6 +279,24 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string DungeonIncidentText(table environment)
+		-- The server records actual event order; legacy snapshots fall back to existing public state.
+		local env = environment or {}
+		local incident = env.latestDungeonIncident or ""
+		if incident == "" then
+			local hidden = env.hiddenBossHealth or {}
+			if env.invasionActive == true and (hidden.awakened ~= true
+				or (env.invasionStartTick or 0) >= (hidden.spawnFlashTick or 0)) then
+				incident = "DIMENSIONAL_INVASION"
+			elseif hidden.awakened == true then incident = "HIDDEN_BOSS_UNSEALED"
+			elseif env.bossEmpowered == true then incident = "BOSS_RAMPAGE" end
+		end
+		local labels = { BOSS_RAMPAGE = "던전 지배자 폭주", HIDDEN_BOSS_UNSEALED = "봉인 풀린 옛 지배자",
+			DIMENSIONAL_INVASION = "차원 침략 발생" }
+		return labels[incident] or "특이사항 없음"
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildHeader(table run, table manual, string selectedDungeonName)
 		-- Builds header from validated input without changing authority.
 		local party = self:GetPlayerParty(manual)
@@ -310,10 +328,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				.. tostring(portRemaining) .. (isTickPort and "" or portUnit))
 		local headerStatusVisible = not (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
 
-		local status = tostring(party.nodeId) .. _PresentationCopyCatalogLogic:Text("ui.manual.173") .. tostring(manual.turn) .. _PresentationCopyCatalogLogic:Text("ui.manual.174")
-		if (party.ambushSenseBonus or 0) > 0 then
-			status ..= " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.ambush.active"), { party.ambushSenseBonus })
-		end
+		local status = self:DungeonIncidentText(env)
 		local gauge = ""
 
 		return {

@@ -45,7 +45,7 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun"})
+        self.h.load_class("ExplorationRunQueryLogic", {"GetNodeForRun", "IsRandomNode", "GetRandomNodeReveal"})
         self.h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientManual"})
         self.h.load_class("PlayerRunStateComponent", {"BuildClientRun"})
         self.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
@@ -110,6 +110,36 @@ class ResourceSiteFogProjectionRegression(unittest.TestCase):
             fogNode(graph.nodeLayout.N04, 'UNKNOWN', 'NONE')
             assert(run.parties.P01.visited.N03 == nil)
             assert(run.parties.P01.eventRevealedNodes.N03 == true)
+        """)
+
+    def test_manual_projection_has_no_nested_empty_table(self):
+        # Maker's JSONEncode rejects any nested empty table (LEA-3001 UnknownType). On 2026-10-11 an empty
+        # routedRivalNotices list failed RequestGetManualRunDetail and blocked the account's saves.
+        self.h.lua.execute("""
+            _ExplorationRunQueryLogic.BuildAvailableMoves = function() return { 'N02' } end
+            _PlayerRunStateClientProjectionSupportLogic.BuildClientPartyProjection = function()
+                return { schemaVersion = 1, P01 = { partyId = 'P01' } }
+            end
+            local function noEmpty(value, path, depth)
+                if type(value) ~= 'table' then return end
+                assert(depth == 0 or next(value) ~= nil, 'LuaTableToJsonType.UnknownType at ' .. path)
+                for key, child in pairs(value) do noEmpty(child, path .. '.' .. tostring(key), depth + 1) end
+            end
+            -- The synthetic fog graph has no presentation edges (a real frozen graph always does), so the
+            -- graph subtree is left to the fog tests above; every other manual field is checked.
+            local function noEmptyOutsideGraph(manual)
+                for key, child in pairs(manual) do
+                    if key ~= 'graph' then noEmpty(child, 'manual.' .. tostring(key), 1) end
+                end
+            end
+            local run = fogRun()
+            run.matchSummary = { partyCount = 1 }
+            noEmptyOutsideGraph(_PlayerRunStateClientProjectionSupportLogic:ProjectClientManual(run))
+            run.routedRivalNotices = {}
+            noEmptyOutsideGraph(_PlayerRunStateClientProjectionSupportLogic:ProjectClientManual(run))
+            run.routedRivalNotices = { { partyId = 'P02', nodeId = 'N02', tick = 3 } }
+            local notices = _PlayerRunStateClientProjectionSupportLogic:ProjectClientManual(run).routedRivalNotices
+            assert(#notices == 1 and notices[1].partyId == 'P02' and notices[1].tick == nil)
         """)
 
     def test_live_auto_response_uses_same_disclosure_gate(self):

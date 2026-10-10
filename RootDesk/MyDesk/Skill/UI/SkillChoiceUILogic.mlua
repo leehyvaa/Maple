@@ -708,8 +708,21 @@ script SkillChoiceUILogic extends Logic
 		if not card.Enable then return end
 		local id = self.SelectedSkillId
 		local name, meta = card:GetChildByName("Name", false), card:GetChildByName("Meta", false)
-		if isvalid(name) then name.TextGUIRendererComponent.Text = self:DisplaySkillName(id) end
-		if isvalid(meta) then meta.TextGUIRendererComponent.Text = self:SkillMetaText(id) end
+		local grade = self:GetSkillGrade(id)
+		if isvalid(name) then
+			name.TextGUIRendererComponent.Text = self:DisplaySkillName(id)
+				.. (grade ~= "" and (" (" .. _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade)) .. ")") or "")
+		end
+		if isvalid(meta) then
+			local eligible = self:EligibleSlotText(id)
+			meta.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.075")
+				.. (eligible ~= "" and eligible or _PresentationCopyCatalogLogic:Text("ui.skillchoice.078"))
+		end
+		local kind = card:GetChildByName("Kind", false)
+		if isvalid(kind) then
+			kind.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				self:GetSkillKind(id) == "PASSIVE" and "skill.kind.passive_short" or "skill.kind.active_short")
+		end
 		self:RenderSkillIcon(card:GetChildByName("Icon", false), self:StageSkillId(id))
 	end
 
@@ -1500,7 +1513,7 @@ script SkillChoiceUILogic extends Logic
 		local cardParts = {}
 		if isvalid(card) then
 			table.insert(targets, card)
-			for _, name in ipairs({"Icon", "Name", "Meta"}) do
+			for _, name in ipairs({"Icon", "Name", "Meta", "Kind"}) do
 				local part = card:GetChildByName(name, false)
 				if isvalid(part) then
 					cardParts[name] = part
@@ -1537,7 +1550,7 @@ script SkillChoiceUILogic extends Logic
 		place(body,230,-35,720,610)
 		if isvalid(card) then
 			place(card,0,232,680,128)
-			local parts = {Icon={-282,0,92,92}, Name={40,17,560,38}, Meta={40,-23,560,26}}
+			local parts = {Icon={-282,0,92,92}, Name={50,0,500,38}, Meta={50,-35,500,26}, Kind={265,43,110,26}}
 			for name, part in pairs(cardParts) do
 				local p = parts[name]
 				place(part,p[1],p[2],p[3],p[4])

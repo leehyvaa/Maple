@@ -91,6 +91,9 @@ def footprint_harness():
             IsSharedBossNode=function() return false end, -- This fixture only authors EMPTY nodes.
             GetBestSense=function(self,party) return party.sense end,
             GetNodeForRun=function(self,run,id) return {nodeId=id,nodeType='EMPTY'} end,
+            -- Fixed-seat fixture: no RANDOM seats, so discovery records the seat's own type.
+            IsRandomNode=function() return false end,
+            GetDiscoveryNodeType=function(self,run,id) return self:GetNodeForRun(run,id).nodeType end,
             GetRunNeighbors=function(self,run,id) return {} end,
             CountActivePartiesAtNode=function(self,run,id,except)
                 local count=0
@@ -681,7 +684,8 @@ class ExplorationJournalRegression(unittest.TestCase):
     def test_command_kinds_preserve_valid_skip_and_rest_protocol(self):
         h = journal_harness()
         h.lua.execute("""
-            _ExplorationRunQueryLogic={GetNodeForRun=function(self,run,nodeId) return run.nodes[nodeId] end}
+            _ExplorationRunQueryLogic={GetNodeForRun=function(self,run,nodeId) return run.nodes[nodeId] end,
+                IsRandomNode=function() return false end}
             local run={nodes={N1={nodeType='REST'},N2={nodeType='FARMING'}}}
             local party={nodeId='N1'}
             local journal=_ExplorationJournalDomainLogic

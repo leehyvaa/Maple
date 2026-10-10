@@ -1,0 +1,256 @@
+"""RANDOM seats: actual arrival draw, decline cooldown, fresh re-draw, foreign-roll BUSY, and USE_NODE gate.
+
+Actual methods: node arrival/immediate handlers, random-seat support, node-function ledger and status
+classification, run queries (frozen layout, live roll, discovery type), and command validation/choice.
+Encounter definitions, obstacle gate, hashing, and environment are host ports. No Maker or published
+DB verification is performed by these tests.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+def server_harness():
+    h = create_harness()
+    h.load_class('AsyncSnapshotLogic', {'CopyValue'})
+    h.load_class('ExplorationRunQueryLogic', {
+        'GetNodeForRun', 'IsRandomNode', 'HasRandomNodes', 'GetRandomNodeReveal', 'GetDiscoveryNodeType',
+        'GetResourceSiteKind'})
+    h.load_class('ManualExplorationNodeDomainLogic', {'HandlePlayerArrivalNode', 'HandleNode', 'SupportHandleCombatNode'})
+    h.load_class('ManualExplorationNodeStatusSupportLogic', {'ClassifyNodeFunctionKind', 'ResolveExhaustionStatus'})
+    h.load_class('ManualExplorationNodeFunctionLedgerSupportLogic')
+    h.load_class('ManualExplorationRandomNodeSupportLogic')
+    h.load_class('ManualExplorationCommandDomainLogic', {'ApplyCommand', 'ValidateApplyCommandPreconditions'})
+    h.lua.execute('''
+        Environment = {IsPublishedPlay=function() return true end}
+        encounters = {
+            monster={handlerKind='MONSTER',supplyDelta=-2,traceDelta=3},
+            elite={handlerKind='MONSTER',mobTier='ELITE',supplyDelta=-2,traceDelta=3},
+            event={handlerKind='EVENT'}, ore={handlerKind='FARMING'},
+            DIMENSIONAL_INVASION_MONSTER={handlerKind='MONSTER',supplyDelta=-2,traceDelta=3}}
+        randomRoll, randomKeys = 0, {}
+        _DeterministicRandomLogic = {HashV1=function(_,seed,key) table.insert(randomKeys,key);return randomRoll end}
+        _DungeonExplorationRulesLogic = {HashDeterministic=function() return 9999 end}
+        local query=_ExplorationRunQueryLogic
+        query.GetEncounterForRun=function(_,run,id) return encounters[id] end
+        query.GetBossNodeId=function() return 'BOSS' end
+        query.AreAdjacentForRun=function() return true end
+        query.IsAvailableMove=function() return true end
+        _ManualExplorationActivityDomainLogic = {ResolveObstacleGate=function() return {ok=true,stop=''} end}
+        _DungeonEventLogic = {CreateActivity=function(_,r,p,nodeId) return {kind='EVENT',nodeId=nodeId,eventId='evt'} end}
+        _ManualExplorationRunDomainLogic = {EnsureGraphSchema=function() return true end,
+            PrepareActionGauge=function() error('validation fixtures never consume an action') end}
+        _ManualExplorationPartyDomainLogic = {EnsureDiscoveredNodeTypes=function() end}
+        _ManualExplorationEnvironmentDomainLogic = {UpdateEarthquake=function() end,
+            UpdateEnvironment=function() return {ok=true} end}
+        _DimensionalInvasionDomainLogic = {IsEroded=function(_,r,id)
+            return r.environment.erodedNodes~=nil and r.environment.erodedNodes[id]~=nil end,
+            ApplyFailureLoss=function() end,HasPendingPlayerBattle=function() return false end}
+        _AutoExplorationPartyIdentityLogic = {TreatAsPlayerParty=function(_,r,p) return r.playerPartyId==p.partyId end}
+        _ExplorationResourceDeltaDomainLogic = {SetSupply=function(_,p,value)p.supply=value end}
+        _ExplorationRunVersionLogic = {BuildMonsterBattleKeyV1=function(_,r,p,battle)
+            return 'battle:'..p.partyId..':'..battle.nodeId..':'..r.turn end}
+        local function seat(id,kind,enc,site)
+            return {nodeId=id,nodeType='RANDOM',encounterId='',resourceSiteKind='NONE',
+                randomOrigin={schemaVersion=1,kind=kind,encounterId=enc,resourceSiteKind=site}}
+        end
+        local function party(id,node)
+            return {partyId=id,nodeId=node,state='ACTIVE',supply=50,maxSupply=100,trace=10,actionGauge=7,
+                commandIndex=4,pendingEncounter={kind='NONE'},pendingActivity={kind='NONE'},
+                snapshots={{characterId='hero'..id,hp=38}},discoveredNodeTypes={}}
+        end
+        function newRun()
+            -- One seat per folded role, so the draw table is MONSTER, ELITE, EVENT, FARMING (weight 1 each).
+            return {seed=777,turn=5,elapsedTicks=30,playerPartyId='P',
+                graph={nodeOrder={'S','N1','N2','N3','N4'}},
+                frozenNodeLayout={S={nodeId='S',nodeType='START',encounterId=''},
+                    N1=seat('N1','MONSTER','monster','NONE'),N2=seat('N2','ELITE','elite','NONE'),
+                    N3=seat('N3','EVENT','event','NONE'),N4=seat('N4','FARMING','ore','ORE')},
+                parties={P=party('P','N1'),Q=party('Q','N1')},environment={},nodeStates={schemaVersion=3},
+                resourceStages={},decisionTrace={},state='ACTIVE',stopReason='USER_CHOICE'}
+        end
+        function arrive(r,id) return _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(r,r.parties[id or 'P']) end
+        function status(r,id) return _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
+            r,r.parties[id or 'P'],r.parties[id or 'P'].nodeId) end
+        function command(r,cmd,arg) return _ManualExplorationCommandDomainLogic:ApplyCommand(r,'P',cmd,arg or '',1,'','') end
+        monsterCooldown=authoredExplorationRules.MANUAL_MONSTER_NODE_COOLDOWN_TICKS
+        oreCooldown=authoredExplorationRules.MANUAL_RESOURCE_NODE_COOLDOWN_TICKS
+        eventCooldown=authoredExplorationRules.MANUAL_NODE_COOLDOWN_TICKS
+    ''')
+    return h
+
+
+class RandomNodeArrivalTests(unittest.TestCase):
+    def test_draw_follows_origin_role_ratio_and_records_only_random(self):
+        h = server_harness()
+        h.lua.execute('''
+            local expected={'MONSTER','MONSTER','EVENT','FARMING'}
+            for roll=0,3 do
+                local r=newRun();randomRoll=roll
+                local stop=arrive(r)
+                local reveal=r.randomNodeReveals.N1
+                -- ELITE draws resolve through the monster handler (MONSTER function kind).
+                local drawn=({[0]='MONSTER',[1]='ELITE',[2]='EVENT',[3]='FARMING'})[roll]
+                assert(reveal.kind==drawn and reveal.totalWeight==4 and reveal.resolving==false, drawn)
+                if drawn=='EVENT' then
+                    -- Events fire at once; the open activity keeps the drawn role readable.
+                    assert(stop=='EVENT_PRESENTATION' and r.parties.P.pendingActivity.nodeId=='N1')
+                    assert(_ExplorationRunQueryLogic:GetNodeForRun(r,'N1').nodeType=='EVENT')
+                else
+                    assert(stop=='USER_CHOICE' and status(r).kind==expected[roll+1])
+                end
+                assert(_ExplorationRunQueryLogic:GetDiscoveryNodeType(r,'N1')=='RANDOM')
+            end
+            assert(randomKeys[1]=='RANDOM_NODE:N1:P:5:30:4', randomKeys[1])
+            local r=newRun();r.resourceStages.N1=authoredExplorationRules.MANUAL_RESOURCE_FINAL_STAGE
+            r.nodeStates.N1={consumed=true}
+            local kinds={}
+            for _,row in ipairs(_ManualExplorationNodeFunctionLedgerSupportLogic:BuildRandomNodeRoles(r,'N1')) do
+                kinds[#kinds+1]=row.kind
+            end
+            assert(table.concat(kinds,',')=='MONSTER,ELITE', table.concat(kinds,','))
+        ''')
+
+    def test_decline_spends_seat_and_next_arrival_draws_again(self):
+        h = server_harness()
+        h.lua.execute('''
+            local r=newRun();randomRoll=0
+            assert(arrive(r)=='USER_CHOICE')
+            local skipped=command(r,'NODE_FUNCTION_CHOICE','SKIP')
+            assert(skipped.ok, tostring(skipped.code))
+            local p=r.parties.P
+            assert(r.randomNodeReveals.N1==nil and not p.deferredNodeFunction and p.pendingNodeBattle==nil)
+            assert(r.nodeStates.N1.cooldownReadyTick==30+monsterCooldown)
+            local s=status(r);assert(s.kind=='RANDOM' and s.statusCode=='NODE_FUNCTION_COOLDOWN')
+            local rejected=command(r,'USE_NODE')
+            assert(not rejected.ok and rejected.code=='NODE_FUNCTION_COOLDOWN', tostring(rejected.code))
+            -- Arriving again while cooling passes through without a draw or a wait defer.
+            local draws=#randomKeys
+            assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and #randomKeys==draws and not p.deferredNodeFunction)
+            -- Ready again: standing on the seat cannot fire it; only a fresh arrival draws.
+            r.elapsedTicks=30+monsterCooldown
+            rejected=command(r,'USE_NODE')
+            assert(not rejected.ok and rejected.code=='RANDOM_NODE_ARRIVAL_ONLY', tostring(rejected.code))
+            p.commandIndex=9;randomRoll=3
+            assert(arrive(r)=='USER_CHOICE' and #randomKeys==draws+1)
+            assert(r.randomNodeReveals.N1.kind=='FARMING' and status(r).kind=='FARMING')
+            assert(command(r,'NODE_FUNCTION_CHOICE','SKIP').ok)
+            assert(r.nodeStates.N1.cooldownReadyTick==30+monsterCooldown+oreCooldown)
+        ''')
+
+    def test_accepted_monster_draw_fires_the_ordinary_hunt(self):
+        h = server_harness()
+        h.lua.execute('''
+            local r=newRun();randomRoll=1
+            assert(arrive(r)=='USER_CHOICE')
+            local used=command(r,'NODE_FUNCTION_CHOICE','USE')
+            assert(used.ok and used.stopReason=='REPLAY', tostring(used.code))
+            local p=r.parties.P
+            assert(p.pendingNodeBattle.encounterKind=='MONSTER' and p.pendingNodeBattle.battleKey=='battle:P:N1:5')
+            assert(r.nodeStates.N1.activeClaimPartyId=='P' and #randomKeys==1)
+            -- The pending battle keeps the drawn role readable; the seat stays RANDOM in memory.
+            local node=_ExplorationRunQueryLogic:GetNodeForRun(r,'N1')
+            assert(node.nodeType=='ELITE' and node.encounterId=='elite' and node.randomBase)
+            assert(r.frozenNodeLayout.N1.nodeType=='RANDOM' and r.frozenNodeLayout.N1.encounterId=='')
+            p.pendingNodeBattle=nil;r.nodeStates.N1.activeClaimPartyId=''
+            assert(_ExplorationRunQueryLogic:GetNodeForRun(r,'N1').nodeType=='RANDOM')
+        ''')
+
+    def test_foreign_roll_reads_busy_without_wait_defer_or_second_draw(self):
+        h = server_harness()
+        h.lua.execute('''
+            local r=newRun();randomRoll=0
+            assert(arrive(r)=='USER_CHOICE')
+            local q=r.parties.Q
+            assert(arrive(r,'Q')=='NODE_FUNCTION_BUSY' and #randomKeys==1)
+            assert(not q.deferredNodeFunction and q.deferredNodeReason=='')
+            assert(status(r,'Q').kind=='RANDOM' and status(r,'Q').busy)
+            assert(r.randomNodeReveals.N1.partyId=='P' and status(r).kind=='MONSTER')
+        ''')
+
+    def test_saved_open_choice_survives_json_and_does_not_redraw(self):
+        h = server_harness()
+        h.lua.execute('''
+            local r=newRun();randomRoll=3
+            assert(arrive(r)=='USER_CHOICE')
+            r=_HttpService:JSONDecode(_HttpService:JSONEncode(r))
+            randomRoll=0
+            assert(arrive(r)=='USER_CHOICE' and #randomKeys==1)
+            assert(r.randomNodeReveals.N1.kind=='FARMING' and status(r).kind=='FARMING')
+        ''')
+
+    def test_held_arrival_may_use_node_and_event_decline_is_party_scoped(self):
+        h = server_harness()
+        h.lua.execute('''
+            local r=newRun();local p=r.parties.P
+            local function validate() return _ManualExplorationCommandDomainLogic:ValidateApplyCommandPreconditions(
+                r,'P','USE_NODE','',1,'','') end
+            local plain=validate()
+            assert(not plain.ok and plain.failure.code=='RANDOM_NODE_ARRIVAL_ONLY')
+            for _,reason in ipairs({'SQUAD_ENCOUNTER','ARRIVAL_WINDOW','OBSTACLE_RETRY'}) do
+                p.deferredNodeFunction=true;p.deferredNodeId='N1';p.deferredNodeReason=reason
+                assert(validate().ok, reason)
+            end
+            p.deferredNodeId='OLD'
+            assert(not validate().ok)
+            p.deferredNodeFunction=false;p.deferredNodeId='';p.deferredNodeReason=''
+            r.randomNodeReveals={schemaVersion=1,N1={schemaVersion=1,partyId='P',kind='EVENT',
+                encounterId='event',resourceSiteKind='NONE',resolving=true}}
+            assert(_ManualExplorationRandomNodeSupportLogic:DeclineRandomNode(r,p,'N1')=='EVENT')
+            assert(p.eventNodeCooldowns.N1.readyTick==30+eventCooldown and r.randomNodeReveals.N1==nil)
+            assert(status(r).statusCode=='NODE_FUNCTION_COOLDOWN' and status(r,'Q').available)
+        ''')
+
+    def test_eroded_random_seat_never_draws(self):
+        h = server_harness()
+        h.lua.execute('''
+            local r=newRun();r.environment.erodedNodes={N1={tick=1}}
+            assert(arrive(r)=='USER_CHOICE' and #randomKeys==0 and r.randomNodeReveals==nil)
+            assert(status(r).kind=='MONSTER')
+            assert(_ExplorationRunQueryLogic:GetDiscoveryNodeType(r,'N1')=='MONSTER')
+        ''')
+
+
+    def test_elite_path_event_targets_folded_elite_seat(self):
+        h = server_harness()
+        h.load_class('DungeonEventLogic', {'RevealNearestElitePath', 'RevealEventNode'})
+        h.lua.execute('''
+            local adjacency={S={'N1'},N1={'N2','S'},N2={'N1','N3'},N3={'N2'}}
+            _ExplorationRunQueryLogic.BuildAvailableMoves=function(_,r,id) return adjacency[id] or {} end
+            local r=newRun();local p=r.parties.P;p.nodeId='S'
+            local target=_DungeonEventLogic:RevealNearestElitePath(r,p,'S')
+            assert(target=='N2', tostring(target))
+            assert(p.eventRevealedNodes.N1 and p.eventRevealedNodes.N2)
+            assert(p.discoveredNodeTypes.N2=='RANDOM' and p.discoveredNodeTypes.N1=='RANDOM')
+        ''')
+
+    def test_projection_hides_role_and_marks_only_adjacent_ready_seats(self):
+        h = server_harness()
+        h.load_class('PlayerRunStateClientProjectionSupportLogic', {'BuildClientGraphProjection'})
+        h.lua.execute('''
+            local r=newRun();local p=r.parties.P
+            r.graph.adjacency={S={'N1','N2'},N1={'S'},N2={'S','N3'},N3={'N2','N4'},N4={'N3'}}
+            r.graph.edgeOrder={}
+            p.nodeId='S';p.visited={S=true,N1=true,N2=true,N3=true}
+            r.nodeStates.N1={cooldownReadyTick=999}
+            local support=_PlayerRunStateClientProjectionSupportLogic
+            local layout=support:BuildClientGraphProjection(r,p).graph.nodeLayout
+            assert(layout.N1.nodeType=='RANDOM' and layout.N1.randomNode and not layout.N1.randomReady)
+            assert(layout.N2.nodeType=='RANDOM' and layout.N2.randomReady, 'adjacent ready seat lost its mark')
+            assert(layout.N3.nodeType=='RANDOM' and not layout.N3.randomReady, 'distant seat must not be marked')
+            assert(layout.S.nodeType=='START' and not layout.S.randomReady)
+            -- The player's own live roll surfaces on its current node; another squad's roll never does.
+            p.nodeId='N2';randomRoll=3;assert(arrive(r)=='USER_CHOICE')
+            layout=support:BuildClientGraphProjection(r,p).graph.nodeLayout
+            assert(layout.N2.nodeType=='FARMING' and layout.N2.randomNode)
+            local q=r.parties.Q;q.nodeId='S';q.visited={S=true,N2=true}
+            layout=support:BuildClientGraphProjection(r,q).graph.nodeLayout
+            assert(layout.N2.nodeType=='RANDOM' and not layout.N2.randomReady, 'foreign roll leaked or read ready')
+        ''')
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

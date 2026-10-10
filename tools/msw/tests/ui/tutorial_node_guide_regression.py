@@ -83,7 +83,7 @@ class TutorialNodeGuideRegression(unittest.TestCase):
     def test_node_cards_are_hosted_by_the_dungeon_and_never_open_on_entry(self):
         self.lua.execute("""
             local catalog = _FeatureIntroCardLogic.Catalog
-            for _, key in ipairs({ "NODE_RESOURCE", "NODE_REST", "NODE_MONSTER", "NODE_EVENT" }) do
+            for _, key in ipairs({ "NODE_RANDOM", "NODE_RESOURCE", "NODE_REST", "NODE_MONSTER", "NODE_EVENT" }) do
                 local card = catalog.cardsByKey[key]
                 assert(card ~= nil, key)
                 assert(card.hostScreen == "MANUAL_DUNGEON", key .. " host " .. tostring(card.hostScreen))
@@ -111,13 +111,17 @@ class TutorialNodeGuideRegression(unittest.TestCase):
         """)
 
     def test_grouped_and_tagged_film_parts(self):
-        # 2026-10-10: the three tactical buttons share one frame with an arrowed note each; the scout ticket chips
+        # 2026-10-10: the tactical buttons share one frame with an arrowed note each (2026-10-11: 야영하기 left the
+        # menu for Action1Button, so its note points there and the frame holds ambush/trace); the scout ticket chips
         # carry a one-line name; footprint and rival films frame a runtime marker through its hidden template.
         self.lua.execute("""
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             local kinds = {}
             for _, callout in ipairs(films["MANUAL_DUNGEON:TACTICAL"].callouts) do table.insert(kinds, callout.kind) end
             assert(table.concat(kinds, ",") == "FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
+            local tactical = films["MANUAL_DUNGEON:TACTICAL"].callouts
+            assert(not string.find(tactical[1].targetPath, "TacticalCampBtn", 1, true), tactical[1].targetPath)
+            assert(string.find(tactical[2].targetPath, "CommandPanel/Action1Button", 1, true), tactical[2].targetPath)
             local tags = 0
             for _, callout in ipairs(films.SCOUT.callouts) do
                 if callout.kind == "TAG" then tags = tags + 1 assert(callout.bodyKey == "") end
@@ -159,7 +163,7 @@ class TutorialNodeGuideRegression(unittest.TestCase):
                     and string.find(film.callouts[2].targetPath, "NodeFunctionChoiceRoot/Window", 1, true), key)
             end
             -- Map films wait while any dungeon popup covers the map; films on a popup do not cover themselves.
-            for _, key in ipairs({ "MANUAL_DUNGEON", "MANUAL_DUNGEON:NODE_FARMING", "MANUAL_DUNGEON:NODE_REST",
+            for _, key in ipairs({ "MANUAL_DUNGEON", "MANUAL_DUNGEON:NODE_RANDOM", "MANUAL_DUNGEON:NODE_FARMING", "MANUAL_DUNGEON:NODE_REST",
                 "MANUAL_DUNGEON:NODE_MONSTER", "MANUAL_DUNGEON:DUNGEON_TIME", "MANUAL_DUNGEON:TACTICAL" }) do
                 local covered = {}
                 for _, path in ipairs(films[key].covers) do covered[string.match(path, "([^/]+)$")] = true end
@@ -174,6 +178,24 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             for _, callout in ipairs(films["MANUAL_DUNGEON:NODE_REST"].callouts) do
                 assert(string.find(callout.targetPath, "|", 1, true) == nil, callout.titleKey)
             end
+        """)
+
+    def test_node_films_no_longer_point_at_a_node_function_button(self):
+        # 2026-10-11: node functions fire on arrival and Action1Button became 야영하기. Only the actions row, the
+        # rest film (camping there heals more) and the tactical camp note may still point at it.
+        self.lua.execute("""
+            local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
+            local allowed = { MANUAL_DUNGEON = true, ["MANUAL_DUNGEON:NODE_REST"] = true, ["MANUAL_DUNGEON:TACTICAL"] = true }
+            for key, film in pairs(films) do
+                for _, callout in ipairs(film.callouts) do
+                    if string.find(callout.targetPath, "CommandPanel/Action1Button", 1, true) then
+                        assert(allowed[key], key .. " still points at the old node-function button")
+                    end
+                end
+            end
+            local random = films["MANUAL_DUNGEON:NODE_RANDOM"].callouts
+            assert(random[1].titleKey == "ui.p2.common.help.node_random.map.title"
+                and string.find(random[1].targetPath, "Window/MapPanel", 1, true))
         """)
 
     def test_card_rows_need_a_help_key_and_one_row_each(self):
@@ -214,7 +236,7 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             cards.PendingTriggers = {}
             arrive("N36", "MONSTER")
             assert(#cards.PendingTriggers == 0, "a seen kind stays quiet")
-            for kind, card in pairs({ PORT = "NODE_REST", FARMING = "NODE_RESOURCE" }) do
+            for kind, card in pairs({ PORT = "NODE_REST", FARMING = "NODE_RESOURCE", RANDOM = "NODE_RANDOM" }) do
                 cards.PendingTriggers = {}
                 arrive("N-" .. kind, kind)
                 assert(cards.PendingTriggers[1] == card and #cards.PendingTriggers == 1, kind)

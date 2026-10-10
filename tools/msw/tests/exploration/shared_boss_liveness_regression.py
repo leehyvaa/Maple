@@ -280,7 +280,7 @@ class SharedBossClientLiveness(unittest.TestCase):
                 DecodePresentationEnvelope=function(self,topic,action,raw) return _HttpService:JSONDecode(raw) end,
                 DecodeObject=function(self,raw) return _HttpService:JSONDecode(raw) end}
             _UIScreenStateLogic={Navigate=function(self,action,raw) table.insert(routes,action) end}
-            function entity() return {Enable=false,TextGUIRendererComponent={Text=''}} end
+            function entity() return {Enable=false,TextGUIRendererComponent={Text=''},GetChildByName=function() return nil end} end
             function button() return {Enable=false,Entity=entity()} end
             ui=_ManualExplorationUILogic
             ui._T={};ui.SessionActive=true;ui.Run={runId='r1',pendingBattleId='b1',state='ACTIVE_WAITING_INPUT'}
