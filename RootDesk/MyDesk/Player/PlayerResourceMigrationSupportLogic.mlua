@@ -216,6 +216,11 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		if type(data.dungeonProgress) == "table" then
 			local code = self:SupportStoredMapError(data.dungeonProgress, "bossClears")
 			if code ~= "" then return { ok = false, code = code } end
+			for dungeonId, fact in pairs(data.dungeonProgress.bossClears or {}) do
+				if dungeonId ~= "schemaVersion" and type(fact) ~= "table" then
+					return { ok = false, code = "RESOURCE_DUNGEON_CLEAR_INVALID" }
+				end
+			end
 		end
 		-- Stored per-theme headers must be readable before the runtime DTO normalizer can interpret them.
 		if type(data.mutationConfigs) == "table" then

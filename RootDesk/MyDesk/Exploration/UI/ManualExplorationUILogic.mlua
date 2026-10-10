@@ -758,6 +758,11 @@ script ManualExplorationUILogic extends Logic
 				elseif opened then
 					self:SendCommand("OPEN_REST_PORTS", "")
 				end
+			elseif manual ~= nil and party ~= nil and ((manual.currentNodeType or "") == "BOSS"
+				or (manual.currentNodeType or "") == "BOSS_GATE")
+				and manual.environment ~= nil and manual.environment.centralGateOpen == true then
+				-- The opened central gate shares the rest-port escape slot (2026-10-11).
+				self:SendCommand("USE_CENTRAL_GATE", "")
 			end
 			return
 		end

@@ -191,8 +191,17 @@ script HelpOverlayLogic extends Logic
 	method void HookAction(string targetPath)
 		-- Pressing the highlighted feature closes its film as read; the press still reaches the feature itself.
 		-- Each pressable feature is hooked once and stays hooked; the hook acts only while its film is open.
-		if targetPath == "" or self.Handlers["action:" .. targetPath] ~= nil then return end
+		if targetPath == "" then return end
 		local entity = self:ResolvePath(targetPath)
+		local key = "action:" .. targetPath
+		local previous = self.Handlers[key]
+		if previous ~= nil then
+			if isvalid(entity) and previous.entity == entity then return end
+			if isvalid(previous.entity) then
+				previous.entity:DisconnectEvent(ButtonClickEvent, previous.connection)
+			end
+			self.Handlers[key] = nil
+		end
 		if not isvalid(entity) or entity.ButtonComponent == nil then return end
 		local connection = entity:ConnectEvent(ButtonClickEvent, function()
 			if self.OpenScreen ~= "" and self._T.actionPath == targetPath then self:Close("ACTION") end

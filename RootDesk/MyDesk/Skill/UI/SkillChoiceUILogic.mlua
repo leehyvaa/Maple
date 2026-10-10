@@ -1202,6 +1202,35 @@ script SkillChoiceUILogic extends Logic
 				self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request")
 			end
 		end
+		self:ApplySubmittingVisibility()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySubmittingVisibility()
+		-- The ask and slot steps already settled the choice, so the window is hidden while the server confirms
+		-- the learned skill instead of lingering for the round trip. The dim keeps blocking input underneath
+		-- (alpha only), and a failure, timeout recheck or new visit renders the window again.
+		local submitting = self.Mode == "SKILL" and self.PendingOperation == "ResolveSkillChoice"
+			and self.PendingRequestId ~= "" and not self.PendingRetryReady
+		local window = self.ScreenRoot:GetChildByName("Window")
+		if isvalid(window) then window.Enable = not submitting end
+		if (self._T.submitHidden == true) == submitting then return end
+		self._T.submitHidden = submitting
+		-- Theme and dim layout code own the dim colour, so only the colour at the moment of hiding is kept.
+		local dim = self.ScreenRoot:GetChildByName("Dim")
+		local renderer = isvalid(dim) and dim.SpriteGUIRendererComponent or nil
+		if renderer ~= nil then
+			local current = renderer.Color
+			if submitting then
+				self._T.dimAlphaBeforeSubmit = current.a
+				renderer.Color = Color(current.r, current.g, current.b, 0)
+			elseif self._T.dimAlphaBeforeSubmit ~= nil then
+				-- A theme pass that already repainted the dim keeps its own alpha.
+				if current.a == 0 then renderer.Color = Color(current.r, current.g, current.b, self._T.dimAlphaBeforeSubmit) end
+				self._T.dimAlphaBeforeSubmit = nil
+			end
+		end
+		log("DE-UI SKILL_CHOICE_SUBMIT_HIDDEN hidden=" .. tostring(submitting) .. " request=" .. self.PendingRequestId)
 	end
 
 	@ExecSpace("ClientOnly")

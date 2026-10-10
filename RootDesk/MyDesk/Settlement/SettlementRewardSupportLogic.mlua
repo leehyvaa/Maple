@@ -513,7 +513,12 @@ script SettlementRewardSupportLogic extends Logic
 			progress = { schemaVersion = 1, bossClears = { schemaVersion = 1 } }
 			resourceData.dungeonProgress = progress
 		end
-		if type(progress.bossClears[verdict.dungeonId]) == "table" then
+		local previous = progress.bossClears[verdict.dungeonId]
+		if previous ~= nil then
+			if type(previous) ~= "table" then
+				log_warning("DE-UNLOCK PROGRESS_UNREADABLE dungeon=" .. tostring(verdict.dungeonId))
+				return { ok = true, code = "PROGRESS_UNREADABLE", mutated = false }
+			end
 			return { ok = true, code = "ALREADY_RECORDED", mutated = false }
 		end
 		progress.bossClears[verdict.dungeonId] = { atUtcMs = DateTime.UtcNow.Elapsed,

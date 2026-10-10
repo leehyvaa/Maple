@@ -121,7 +121,9 @@ script UISafeContentLayoutLogic extends Logic
 			self.Geometry[key] = rec
 		end
 		if math.abs(t.anchoredPosition.x-rec.lastX)>0.1 then rec.x=t.anchoredPosition.x end
-		if math.abs(t.RectSize.x-rec.lastWidth)>0.1 then rec.width=t.RectSize.x end
+		-- The roster viewport is sized only by this pass. Adopting a foreign width compounded the factor
+		-- (944 -> 1167 -> 1278) and pushed the list past its panel and under SquadAnalysis.
+		if name ~= "MemberScroll" and math.abs(t.RectSize.x-rec.lastWidth)>0.1 then rec.width=t.RectSize.x end
 		local avatar = entity.AvatarGUIRendererComponent ~= nil or entity.SkeletonGUIRendererComponent ~= nil
 		local sprite = entity.SpriteGUIRendererComponent
 		local icon = sprite ~= nil and entity.TextGUIRendererComponent == nil and entity.ButtonComponent == nil
@@ -151,7 +153,7 @@ script UISafeContentLayoutLogic extends Logic
 			-- The recycler owns pooled card positions and sizes; never stretch its live cells.
 			local recycler = (self.Ports or {}).dispatchMemberRecycler ~= nil and self.Ports.dispatchMemberRecycler() or nil
 			if recycler ~= nil and isvalid(recycler.Item) and isvalid(recycler.ViewPort) then
-				local columns = math.min(3,math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
+				local columns = math.min(4,math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
 					/math.max(1,recycler.Item.UITransformComponent.RectSize.x+recycler.Spacing.x))))
 				if rec.viewportWidth ~= t.RectSize.x or recycler.CrossAxisItemCount ~= columns then
 					rec.viewportWidth=t.RectSize.x

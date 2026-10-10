@@ -724,8 +724,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	method table BuildContextActions(table manual, string nodeType)
 		-- Builds context actions from validated input without changing authority.
 		-- The first slot is 야영하기 (2026-10-11): node functions fire on arrival (choice popup, event window,
-		-- altar, chest, automatic rest), so no node-function button remains. Only the boss node keeps its own
-		-- first action (boss challenge / central gate) because nothing else offers them.
+		-- altar, chest, automatic rest), so no node-function button remains. The boss node camps too: arriving
+		-- already joins the boss battle, and the opened central gate uses the escape slot like a rest port.
+		-- Its second slot stays 탐험 철수 (ROUT is only accepted on boss nodes).
 		local party = self:GetPlayerParty(manual)
 		local first = _PresentationCopyCatalogLogic:Text("ui.manual.tactical_camp")
 		local firstKind = "CAMP"
@@ -749,11 +750,13 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			return {first="",second="",firstVisible=false,firstEnabled=false,secondVisible=false,
 				secondEnabled=false,hideCombatActions=true,portEscapeVisible=false,portEscapeEnabled=false}
 		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
-			first = manual.environment.centralGateOpen == true
-				and _PresentationCopyCatalogLogic:Text("ui.manual.096")
-				or _PresentationCopyCatalogLogic:Text("ui.manual.097")
-			firstKind = "BOSS"
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
+			if manual.environment ~= nil and manual.environment.centralGateOpen == true then
+				portEscapeVisible = true
+				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.096")
+				portEscapeStyle = "PORT_ESCAPE"
+				portEscapeEnabled = true
+			end
 		end
 
 		-- Rest/port escape status follows the current node; only opened ports accept escape.
@@ -790,7 +793,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	method table ResolveContextCommand(table manual, integer actionIndex)
 		-- Evaluates resolve context command without presentation side effects.
 		-- Slot 1 camps (WAIT) and slot 2 opens the tactical menu (WAIT is the toggle); node functions are never
-		-- sent from here any more. The boss node keeps boss challenge / central gate and retreat.
+		-- sent from here any more. On the boss node slot 2 is retreat; the central gate is the escape button.
 		local party = self:GetPlayerParty(manual)
 		local nodeType = manual ~= nil and manual.currentNodeType or "START"
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
@@ -800,10 +803,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if party ~= nil and party.bossEngaged == true then
 			return { enabled=false,command="",argument="" }
 		end
-		if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
-			if actionIndex == 1 then
-				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }
-			end
+		if (nodeType == "BOSS_GATE" or nodeType == "BOSS") and actionIndex == 2 then
 			return { command = "ROUT", argument = "" }
 		end
 		return { command = "WAIT", argument = "" }

@@ -22,7 +22,13 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 				table.insert(result, character)
 			end
 		end
+		-- Strongest first (the card shows this power); ties fall back to name, then id, for a stable order.
 		table.sort(result, function(a, b)
+			local leftPower = tonumber(a.power) or 0
+			local rightPower = tonumber(b.power) or 0
+			if leftPower ~= rightPower then
+				return leftPower > rightPower
+			end
 			local left = self:CharacterName(a)
 			local right = self:CharacterName(b)
 			if left == right then

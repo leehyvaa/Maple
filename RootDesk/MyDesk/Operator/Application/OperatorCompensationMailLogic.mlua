@@ -221,6 +221,8 @@ script OperatorCompensationMailLogic extends Logic
 		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:MailKey(delivery.operationId or ""))
 		if not loaded.ok or loaded.missing then return { ok = false, code = "MAIL_PAYLOAD_UNAVAILABLE" } end
 		local payload = loaded.data
+		-- The storage read can resume after the recipient entity has left the world.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
 		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
 		return { ok = true, code = "OK", payload = payload }
