@@ -148,10 +148,12 @@ script ManualCombatOutcomePresenterLogic extends Logic
 		local manual = c.GetManual()
 		local rows = manual ~= nil and manual.routedRivalNotices or nil
 		local runId = run ~= nil and (run.runId or "") or ""
-		if runId == "" or type(rows) ~= "table" then return end
+		if runId == "" or manual == nil then return end
 		self:UseRun(runId)
 		local baseline = self.NoticeRunId ~= runId
 		self.NoticeRunId = runId
+		-- Empty lists are omitted in the server projection; observing one still establishes this run's baseline.
+		if type(rows) ~= "table" then return end
 		local layout = manual.graph ~= nil and manual.graph.nodeLayout or nil
 		for _, row in ipairs(rows) do
 			local partyId = type(row) == "table" and tostring(row.partyId or "") or ""

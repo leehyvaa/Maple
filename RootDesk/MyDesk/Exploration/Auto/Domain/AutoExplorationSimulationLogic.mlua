@@ -549,11 +549,10 @@ script AutoExplorationSimulationLogic extends Logic
 			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId) then
 			party.deferredNodeReason = "ARRIVAL_WINDOW"
 		end
-		-- A RANDOM seat fires on arrival for every squad, strategy plans included: there is no later
-		-- "use the node" moment for it.
+		-- Every destination uses the shared arrival rules before the AI chooses another action.
+		-- A strategy cannot defer rest, events, or a RANDOM draw for a later USE_NODE command.
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
-			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId)
-			and (useStrategyPlan ~= true or _ExplorationRunQueryLogic:IsRandomNode(run, party.nodeId)) then
+			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId) then
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
@@ -570,12 +569,6 @@ script AutoExplorationSimulationLogic extends Logic
 			end
 			return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
 				"ARRIVAL_WINDOW", tostring(arrivalStop or "NONE"))
-		end
-		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
-			and useStrategyPlan == true then
-			party.deferredNodeFunction = false
-			party.deferredNodeId = ""
-			party.deferredNodeReason = ""
 		end
 		local choice = nil
 		if party.bossEngaged == true then

@@ -291,9 +291,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			elseif hidden.awakened == true then incident = "HIDDEN_BOSS_UNSEALED"
 			elseif env.bossEmpowered == true then incident = "BOSS_RAMPAGE" end
 		end
-		local labels = { BOSS_RAMPAGE = "던전 지배자 폭주", HIDDEN_BOSS_UNSEALED = "봉인 풀린 옛 지배자",
-			DIMENSIONAL_INVASION = "차원 침략 발생" }
-		return labels[incident] or "특이사항 없음"
+		local labels = { BOSS_RAMPAGE = "ui.manual.incident.boss_rampage",
+			HIDDEN_BOSS_UNSEALED = "ui.manual.incident.hidden_boss_unsealed",
+			DIMENSIONAL_INVASION = "ui.manual.incident.dimensional_invasion" }
+		return _PresentationCopyCatalogLogic:Text(labels[incident] or "ui.manual.incident.none")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -676,12 +677,31 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_farming")
 			end
 		elseif dto.kind == "REST" then
+			-- Rest maintains itself on arrival, so a rest choice saved by an older build has only 확인 (USE).
 			dto.variant = "REST"
+			dto.singleConfirm = true
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest")
 		else
 			dto.variant = "FALLBACK"
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_fallback")
 		end
+		self:ApplyNodeFunctionChoiceLook(dto)
+		return dto
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildRestArrivalNotice()
+		-- The rest node arrival notice (2026-10-11): rest runs on arrival without a server choice, so this
+		-- client-only notice reuses the node-function popup with one 확인, the rest copy and the camp scene.
+		local dto = { visible = true, titleVisible = false, title = "", kind = "REST", singleConfirm = true,
+			variant = "REST", kicker = "", illustrationKey = "",
+			body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest") }
+		self:ApplyNodeFunctionChoiceLook(dto)
+		return dto
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNodeFunctionChoiceLook(table dto)
 		-- The dungeon-styled popup (2026-10-09) names the find in a gold kicker beside a small scene of it,
 		-- reusing the event artwork of the same place so the question reads at a glance.
 		local look = ({
@@ -695,7 +715,6 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			dto.kicker = _PresentationCopyCatalogLogic:Text(look[1])
 			dto.illustrationKey = look[2]
 		end
-		return dto
 	end
 
 	@ExecSpace("ClientOnly")
@@ -726,7 +745,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		-- The first slot is 야영하기 (2026-10-11): node functions fire on arrival (choice popup, event window,
 		-- altar, chest, automatic rest), so no node-function button remains. The boss node camps too: arriving
 		-- already joins the boss battle, and the opened central gate uses the escape slot like a rest port.
-		-- Its second slot stays 탐험 철수 (ROUT is only accepted on boss nodes).
+		-- Its second slot is 전술행동 like every other node (2026-10-11): the old 탐험 철수 (ROUT) kept only the
+		-- defeat share (25%) and was visible only after the fight, where the central gate keeps 100%.
 		local party = self:GetPlayerParty(manual)
 		local first = _PresentationCopyCatalogLogic:Text("ui.manual.tactical_camp")
 		local firstKind = "CAMP"
@@ -750,7 +770,6 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			return {first="",second="",firstVisible=false,firstEnabled=false,secondVisible=false,
 				secondEnabled=false,hideCombatActions=true,portEscapeVisible=false,portEscapeEnabled=false}
 		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
 			if manual.environment ~= nil and manual.environment.centralGateOpen == true then
 				portEscapeVisible = true
 				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.096")
@@ -793,18 +812,14 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	method table ResolveContextCommand(table manual, integer actionIndex)
 		-- Evaluates resolve context command without presentation side effects.
 		-- Slot 1 camps (WAIT) and slot 2 opens the tactical menu (WAIT is the toggle); node functions are never
-		-- sent from here any more. On the boss node slot 2 is retreat; the central gate is the escape button.
+		-- sent from here any more. The boss node is no exception; its central gate is the escape button.
 		local party = self:GetPlayerParty(manual)
-		local nodeType = manual ~= nil and manual.currentNodeType or "START"
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			return actionIndex == 2 and { command = "CANCEL_RUN", argument = "" }
 				or { command = "WAIT", argument = "" }
 		end
 		if party ~= nil and party.bossEngaged == true then
 			return { enabled=false,command="",argument="" }
-		end
-		if (nodeType == "BOSS_GATE" or nodeType == "BOSS") and actionIndex == 2 then
-			return { command = "ROUT", argument = "" }
 		end
 		return { command = "WAIT", argument = "" }
 	end

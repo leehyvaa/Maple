@@ -186,6 +186,22 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table MoveTargetNodes()
+		-- The rendered node entities the party can move to right now (the server's move targets around its
+		-- node); only nodes that are drawn on the map count. The first-move tutorial frames these, since every
+		-- entry lays the graph out anew (2026-10-11).
+		local result = {}
+		for _, visual in pairs(self.NodeVisuals or {}) do
+			local node = visual.entity
+			if visual.canMove == true and visual.isCurrent ~= true and visual.active == true and isvalid(node)
+				and node.Enable and node.EnabledInHierarchy and node.VisibleInHierarchy then
+				table.insert(result, node)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
 	method Entity GetRivalMarker(string partyId)
 		-- Returns an existing pooled rival marker without creating a new clone.
 		return self.RivalByPartyId ~= nil and self.RivalByPartyId[partyId] or nil
@@ -733,6 +749,24 @@ script ManualExplorationMapPresenterLogic extends Logic
 			end
 		end
 		self._T.nodeVisualWrites, self._T.nodeVisualReuses = written, reused
+		self:RaiseBossSighting(nodeDTOs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseBossSighting(table nodeDTOs)
+		-- The first time the dungeon boss's node shows on the map, its film frames that node (2026-10-11: the boss
+		-- copy left the first monster-node film, which often opened on the very first move). The film row names the
+		-- hidden node prefab; the live node takes its place, since every entry lays the graph out anew.
+		for _, dto in ipairs(nodeDTOs or {}) do
+			if dto.active == true and dto.bossVisible == true and dto.bossTier == "MAIN" and dto.bossDefeated ~= true then
+				local node = self:GetNodeEntity(tostring(dto.key or ""))
+				if isvalid(node) and node.Enable then
+					_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:BOSS_SIGHTED",
+						"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab", node)
+				end
+				return
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

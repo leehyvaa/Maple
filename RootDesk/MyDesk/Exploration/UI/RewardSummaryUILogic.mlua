@@ -145,7 +145,7 @@ script RewardSummaryUILogic extends Logic
 		self._T.AutomaticConfirmationRemaining = self.CurrentSummary.autoContinueSeconds == 3 and 3 or 0
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
-		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
+		self:SetWindowPresentation(true)
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
 		log("DE-REWARD POPUP_OPEN run=" .. tostring(self.CurrentSummary.runId)
 			.. " source=" .. tostring(self.CurrentSummary.sourceKind)
@@ -435,8 +435,16 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetWindowPresentation(boolean shown)
+		-- Keeps layout and request handling alive while the receipt is hidden and cannot accept input.
+		if not isvalid(self.RewardWindow) or self.RewardWindow.CanvasGroupComponent == nil then return end
+		self.RewardWindow.CanvasGroupComponent.GroupAlpha = shown and 1 or 0
+		self.RewardWindow.CanvasGroupComponent.Interactable = shown
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean OpenPendingSettlement(string payloadJson)
-		-- The modern receipt owns the wait; no provisional loot or acquisition effects are displayed.
+		-- Retains modal/request ownership while hiding the receipt until the committed entrance is ready.
 		local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "") end)
 		if not ok or type(payload) ~= "table" or (payload.runId or "") == "" or type(payload.version) ~= "number"
 			or payload.version < 1 or payload.version ~= math.floor(payload.version) or not self:HasValidBindings()
@@ -449,7 +457,7 @@ script RewardSummaryUILogic extends Logic
 		self.PendingSettlementRemaining = 10
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
-		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
+		self:SetWindowPresentation(false)
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
 		self.ScreenRoot.Enable = true
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.022")
@@ -460,7 +468,7 @@ script RewardSummaryUILogic extends Logic
 		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.013")
 		self.ConfirmButton.Enable = false
-		log("DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId)
+		log("[VRF] DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId .. " windowHidden=true")
 		return true
 	end
 
@@ -488,6 +496,7 @@ script RewardSummaryUILogic extends Logic
 			self.SettlementCloseButton.Enable = true
 			self.SettlementCloseButton.Entity.Enable = true
 		end
+		self:SetWindowPresentation(true)
 		log_warning("DE-REWARD SETTLEMENT_RECOVERY run=" .. runId .. " code=" .. tostring(code))
 	end
 
@@ -517,7 +526,10 @@ script RewardSummaryUILogic extends Logic
 		self.OnSettlementCompleted = payload.onCompleted
 
 		local cargo = payload.cargo or {}
-		local rows = self:BuildSettlementRows(cargo)
+		-- League score-only receipt (2026-10-11): the loot was converted into the match score, so the cards
+		-- come from the display-only leagueConversion rows and nothing turns into meso.
+		local league = self:IsLeagueScoreMode()
+		local rows = league and self:BuildLeagueScoreRows(cargo) or self:BuildSettlementRows(cargo)
 
 		self.CurrentSummary = {
 			sourceKind = "SETTLEMENT",
@@ -530,6 +542,8 @@ script RewardSummaryUILogic extends Logic
 			return false
 		end
 
+		-- Keep the receipt hidden through data binding and the transition until its lowered entrance begins.
+		self:SetWindowPresentation(false)
 		self.ScreenRoot.Enable = true
 		self.ConfirmButton.Enable = true
 		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
@@ -547,14 +561,17 @@ script RewardSummaryUILogic extends Logic
 
 		local prevGold = payload.previousGold or 0
 		if isvalid(self.SettlementHudProxy) then
-			self.SettlementHudProxy.Enable = true
+			-- A league receipt credits no meso, so the HUD gold stand-in stays hidden.
+			self.SettlementHudProxy.Enable = not league and payload.previousGold ~= nil
 		end
 		if isvalid(self.SettlementHudGoldText) then
 			_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText, prevGold)
 		end
 
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_title")
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_subtitle")
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_title"
+			or "ui.reward_summary.settlement_title")
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_subtitle"
+			or "ui.reward_summary.settlement_subtitle")
 		if (payload.statusLine or "") ~= "" then self.SubtitleText.Text = payload.statusLine end
 		self.SubtitleText.FontColor = payload.failed == true and Color(0.78, 0.12, 0.12, 1)
 			or Color(0.28, 0.38, 0.52, 1)
@@ -619,6 +636,122 @@ script RewardSummaryUILogic extends Logic
 		-- Identity used to seat a lost card beside the kept stack of the same resource or item.
 		if (row.resourceId or "") ~= "" then return "R:" .. row.resourceId end
 		return "I:" .. tostring(row.kind or "") .. ":" .. tostring(row.templateId or "") .. ":" .. tostring(row.itemLevel or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsLeagueScoreMode()
+		-- True for a pinned league match receipt: the server moved every credited row into leagueConversion.
+		-- Older league receipts and every exploration receipt have no such field and keep the meso sequence.
+		local cargo = (self.SettlementPayload or {}).cargo or {}
+		return self.PresentationMode == "FINAL_SETTLEMENT" and type(cargo.leagueConversion) == "table"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildLeagueScoreRows(table cargo)
+		-- Display-only cards of what the match carried home; none of them is credited.
+		local rows = {}
+		for _, row in ipairs(type(cargo.leagueConversion.rows) == "table" and cargo.leagueConversion.rows or {}) do
+			if type(row) == "table" and type(row.quantity) == "number" and row.quantity > 0 then
+				table.insert(rows, { kind = row.kind or "ITEM", resourceId = row.resourceId, templateId = row.templateId,
+					displayName = row.displayName, itemLevel = row.itemLevel or row.equipmentLevel or 0,
+					quantity = row.quantity, isManaStone = false, leagueScored = true, consumed = false })
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method number LeagueFinalScore()
+		-- The committed match score from the league settlement view; -1 when the claim reply carried none.
+		local score = (self.SettlementPayload or {}).leagueScore
+		if type(score) ~= "table" or type(score.total) ~= "number" then return -1 end
+		return math.max(0, math.floor(score.total))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number LeagueVanishStepSeconds(integer count)
+		-- Gap between vanishing cards, shortened so the whole staggered vanish stays inside the authored cap.
+		if count <= 1 then return 0 end
+		local step = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_STEP_SECONDS")
+		local span = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_MAX_SPAN_SECONDS")
+		return math.min(step, span / (count - 1))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginLeagueVanish()
+		-- Every shown card leaves one by one (the mana stone fade: drift up and fade, plus a shrink) while the
+		-- final score counts up over the same span. Cards below the viewport simply leave with the grid.
+		local capacity = self:VisibleCellCapacity()
+		local cards = {}
+		for index, _ in ipairs(self.CurrentSummary.rows or {}) do
+			local cell = (self.RowEntityByIndex or {})[index]
+			if index <= capacity and isvalid(cell) and cell.Enable then
+				self:TrackCellFx(cell)
+				table.insert(cards, { cell = cell, started = false })
+			end
+		end
+		local fade = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_FADE_SECONDS")
+		local step = self:LeagueVanishStepSeconds(#cards)
+		local span = #cards > 0 and (#cards - 1) * step + fade or 0
+		local countSeconds = math.max(span, _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_COUNT_MIN_SECONDS"))
+		local total = self:LeagueFinalScore()
+		if total >= 0 then
+			_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0, total, countSeconds,
+				{ groupDigits = true })
+		end
+		self._T.leagueVanish = { cards = cards, elapsed = 0, step = step, fade = math.max(0.01, fade),
+			duration = countSeconds }
+		self._T.settlementPhase = "LEAGUE_VANISH"
+		log("[VRF] DE-REWARD LEAGUE_VANISH n=" .. tostring(#cards) .. " rows=" .. tostring(#(self.CurrentSummary.rows or {}))
+			.. " score=" .. tostring(total) .. " seconds=" .. string.format("%.2f", countSeconds))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickLeagueVanish(number delta)
+		-- Frame-time driven; each card ends fully transparent, then the emptied grid closes with the score set.
+		local vanish = self._T.leagueVanish
+		if vanish == nil then return end
+		vanish.elapsed += delta
+		for order, card in ipairs(vanish.cards) do
+			local t = math.min(1, (vanish.elapsed - (order - 1) * vanish.step) / vanish.fade)
+			if t > 0 and isvalid(card.cell) then
+				if not card.started then
+					card.started = true
+					_AudioCueLogic:Play("REWARD_ITEM_POP")
+				end
+				local fx = self:TrackCellFx(card.cell)
+				local ease = t * (2 - t)
+				local transform = card.cell.UITransformComponent
+				transform.anchoredPosition = Vector2(fx.home.x, fx.home.y + 54 * ease)
+				transform.UIScale = Vector3(1 - 0.3 * ease, 1 - 0.3 * ease, 1)
+				self:ApplyCellAlpha(fx.colors, 1 - t)
+			end
+		end
+		if vanish.elapsed < vanish.duration then return end
+		self._T.leagueVanish = nil
+		log("[VRF] DE-REWARD LEAGUE_VANISH_DONE n=" .. tostring(#vanish.cards))
+		self._T.settlementPhase = "LEAGUE_SCORE"
+		self:CompleteFinalSettlementPresentation()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemoveLeagueScoredRows()
+		-- Final league state shared by natural completion and every fast-forward: every card has been scored.
+		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
+		self._T.leagueVanish = nil
+		self:ReleaseAllCellFx()
+		for entity, position in pairs(self.SettlementRowOrigins or {}) do
+			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
+		end
+		self.SettlementRowOrigins = {}
+		local hadRows = self.CurrentSummary ~= nil and #(self.CurrentSummary.rows or {}) > 0
+		if self.CurrentSummary ~= nil then self.CurrentSummary.rows = {} end
+		self.EmptyText.Entity.Enable = true
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(hadRows and "ui.reward_summary.league_scored"
+			or "ui.reward_summary.settlement_no_extra")
+		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
+		self:HideTooltip()
+		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -753,6 +886,7 @@ script RewardSummaryUILogic extends Logic
 			self.SettlementRemaining = self:PlannedSequenceSeconds() + slack
 			self._T.settlementPhase = "ENTRANCE"
 			self._T.phaseElapsed = 0
+			self:SetWindowPresentation(true)
 			log("DE-REWARD SETTLEMENT_VISIBLE waited=" .. string.format("%.2f", self._T.settlementWaited)
 				.. " deadline=" .. string.format("%.2f", self.SettlementRemaining))
 		end
@@ -770,6 +904,13 @@ script RewardSummaryUILogic extends Logic
 			end
 		end
 		local planned = self.EntranceSeconds + self.DealSpanSeconds + self.CardFlipSeconds + self.DealtHoldSeconds
+		if self:IsLeagueScoreMode() then
+			-- League: the staggered vanish (capped) or the shortest score count, whichever is longer.
+			local count = #(self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {})
+			local vanish = count > 0 and (count - 1) * self:LeagueVanishStepSeconds(count)
+				+ _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_FADE_SECONDS") or 0
+			return planned + math.max(vanish, _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_COUNT_MIN_SECONDS")) + 1
+		end
 		if lostCount > 0 then planned += self.CrumbleSeconds + self.ReflowSeconds end
 		if manaCount > 0 then planned += self.ConvertFadeSeconds + self.ReflowSeconds end
 		local tail = 1.5
@@ -890,6 +1031,7 @@ script RewardSummaryUILogic extends Logic
 		-- The whole haul stays readable for a moment; then lost cards crumble, or mana stones convert directly.
 		self._T.holdRemaining = (self._T.holdRemaining or 0) - delta
 		if self._T.holdRemaining > 0 then return end
+		if self:IsLeagueScoreMode() then self:BeginLeagueVanish() return end
 		local hasLost = false
 		for _, row in ipairs(self.CurrentSummary.rows or {}) do
 			if row.lost == true then hasLost = true end
@@ -1335,6 +1477,7 @@ script RewardSummaryUILogic extends Logic
 		self._T.deal = nil
 		self._T.crumble = nil
 		self._T.reflow = nil
+		self._T.leagueVanish = nil
 		for entity, position in pairs(self.SettlementRowOrigins or {}) do
 			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
 		end
@@ -1346,6 +1489,11 @@ script RewardSummaryUILogic extends Logic
 	method void RenderSettlementTotals()
 		-- Retains the exact credited total and its conversion/bonus breakdown after a skip.
 		local cargo = (self.SettlementPayload or {}).cargo or {}
+		-- The meso coin beside the total only belongs to a meso receipt; the league total is a score.
+		local panel = isvalid(self.SettlementMesoLabel) and self.SettlementMesoLabel.Entity.Parent or nil
+		local coin = isvalid(panel) and panel:GetChildByName("GoldIcon") or nil
+		if isvalid(coin) then coin.Enable = not self:IsLeagueScoreMode() end
+		if self:IsLeagueScoreMode() then self:RenderLeagueScoreTotals() return end
 		local conversion = (cargo.manaSettlement or {}).totalMeso or 0
 		local total = cargo.gold or 0
 		local bonus = (cargo.mesoBonus or {}).bonusMeso or 0
@@ -1357,6 +1505,23 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderLeagueScoreTotals()
+		-- League receipt: the bottom total is the committed final score (최종점수) and its scoring parts.
+		local score = (self.SettlementPayload or {}).leagueScore
+		local total = self:LeagueFinalScore()
+		local format = function(value) return _UIMotionSequenceSupportLogic:FormatInteger(math.floor(value or 0), true) end
+		self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.league_final_score")
+		self.SettlementMesoAmount.Text = total >= 0 and format(total) or "-"
+		if type(score) == "table" and total >= 0 then
+			self.SettlementBreakdown.Text = _PresentationCopyCatalogLogic:FormatLegacy(
+				_PresentationCopyCatalogLogic:Text("ui.reward_summary.league_breakdown"),
+				{ format(score.base), format(score.resource), format(score.rivalDefeat), format(score.bossBonus), format(total) })
+		else
+			self.SettlementBreakdown.Text = ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CompleteFinalSettlementPresentation()
 		-- Natural completion and fast-forward converge on one idempotent final state.
 		if not self.SettlementSequenceRunning then return end
@@ -1364,9 +1529,10 @@ script RewardSummaryUILogic extends Logic
 		self.SettlementSequenceRunning = false
 		self.SettlementRemaining = 0
 		self:StopSettlementAnimations()
-		self:RemoveConvertedRows()
+		if self:IsLeagueScoreMode() then self:RemoveLeagueScoredRows() else self:RemoveConvertedRows() end
 		self:RenderSettlementTotals()
-		-- phase=MESO is the natural end; any other phase means skip, reduced motion or the safety deadline.
+		-- phase=MESO (exploration) or LEAGUE_SCORE (league) is the natural end; any other phase means skip,
+		-- reduced motion or the safety deadline.
 		log("[VRF] DE-REWARD COMPLETE phase=" .. endedPhase .. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
 		local payload = self.SettlementPayload or {}
 		_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText,
@@ -1375,6 +1541,7 @@ script RewardSummaryUILogic extends Logic
 		self.ConfirmButton.Enable = true
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
 		self.ConfirmDebounceRemaining = 0.18
+		self:SetWindowPresentation(true)
 		log("DE-REWARD SETTLEMENT_SETTLED gold=" .. tostring(payload.newGold) .. " rows=" .. tostring(#self.CurrentSummary.rows))
 	end
 
@@ -1414,7 +1581,8 @@ script RewardSummaryUILogic extends Logic
 		elseif phase == "HOLD" then self:TickDealtHold(delta)
 		elseif phase == "CRUMBLE" then self:TickCrumble(delta)
 		elseif phase == "REFLOW" then self:TickReflow(delta)
-		elseif phase == "MANA_FADE" then self:TickManaFade(delta) end
+		elseif phase == "MANA_FADE" then self:TickManaFade(delta)
+		elseif phase == "LEAGUE_VANISH" then self:TickLeagueVanish(delta) end
 		if not self.SettlementSequenceRunning then return end
 		self.SettlementRemaining = math.max(0, self.SettlementRemaining - delta)
 		if self.SettlementRemaining == 0 then self:CompleteFinalSettlementPresentation() end
@@ -1455,6 +1623,7 @@ script RewardSummaryUILogic extends Logic
 		if self.PresentationMode == "SETTLEMENT_RETRY" then
 			self.ConfirmButton.Enable = false
 			self.PresentationMode = "SETTLEMENT_PENDING"
+			self:SetWindowPresentation(false)
 			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", self.PendingSettlementPayload)
 			return
 		end

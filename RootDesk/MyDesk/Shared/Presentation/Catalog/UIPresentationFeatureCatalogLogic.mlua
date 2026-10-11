@@ -188,7 +188,8 @@ script UIPresentationFeatureCatalogLogic extends Logic
 	method table BuildIntroCardCatalog()
 		-- First-entry cards: one row per card and screen. Each card shows the help film named by helpKey
 		-- (a HelpOverlayData screenKey), so the first visit and the "?" replay explain the same way (2026-10-05).
-		-- `pages` keeps the old shape: one entry when enabled, none when disabled.
+		-- `pages` holds one film per page when enabled, none when disabled. A helpKey of several films joined by
+		-- "|" is a paged card: each tap turns one page and the card is seen after its last (2026-10-11 league welcome).
 		local dataSet = _DataService:GetTable("FeatureIntroCardData")
 		if dataSet == nil then return nil end
 		local cardsByKey, cardKeyByScreen = {}, {}
@@ -207,7 +208,12 @@ script UIPresentationFeatureCatalogLogic extends Logic
 				hostScreen = host
 			end
 			local card = { cardKey = cardKey, screen = screen, hostScreen = hostScreen, pages = {} }
-			if dataSet:GetCell(row, "enabled") == "true" then table.insert(card.pages, { helpKey = helpKey }) end
+			local pages = {}
+			for part in string.gmatch(helpKey .. "|", "([^|]*)|") do
+				if part == "" then return nil end
+				table.insert(pages, { helpKey = part })
+			end
+			if dataSet:GetCell(row, "enabled") == "true" then card.pages = pages end
 			cardsByKey[cardKey] = card
 			cardKeyByScreen[screen] = cardKey
 		end

@@ -196,11 +196,79 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 		-- The injury parenthetical is tinted with the same red as the HEAVY lock state (DISPATCH_LOCKED_STATE)
 		-- via a rich-text color tag, so only the (경상) part is red while "출정 가능" keeps its normal color.
 		local base = _PresentationCopyCatalogLogic:Text("ui.dispatch.047")
-		if character ~= nil and character.injury ~= nil
-			and character.injury.severity == "LIGHT" then
+		-- Dispatch snapshots carry `injury.severity`; league candidates carry the flat `injurySeverity`.
+		local severity = character ~= nil and ((character.injury ~= nil and character.injury.severity)
+			or character.injurySeverity) or nil
+		if severity == "LIGHT" then
 			return base .. "<color=#FF946B>(" .. self:InjuryLabel("LIGHT") .. ")</color>"
 		end
 		return base
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BlockedCodeLabel(string code)
+		-- Shared member-card wording for a server eligibility code (2026-10-11). An injured member reads "중상"
+		-- on every member-selection screen; other codes return "" so the caller keeps its own unavailable label.
+		if code == "CHARACTER_HEAVY_INJURY" then
+			return self:InjuryLabel("HEAVY")
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildMemberCardEntry(table character, string name, string lock, boolean selected)
+		-- One member-card row (name, Lv, lock, state badge) shared by the dispatch member step and league lineup.
+		-- `lock` is the screen's unavailable label ("" = selectable); the badge shows it, else 선택됨 / 출정 가능.
+		local lockLabel = lock or ""
+		return {
+			character = character,
+			name = name,
+			level = character ~= nil and (character.level or 1) or 1,
+			promotion = character ~= nil and (character.promotion or 0) or 0,
+			lock = lockLabel,
+			selected = selected == true,
+			state = lockLabel ~= "" and lockLabel or (selected == true and _PresentationCopyCatalogLogic:Text("ui.dispatch.068")
+				or self:EligibleMemberLabel(character))
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatSelectionText(integer count, integer required, table names)
+		-- "선택 n / N · 이름, 이름" line shared by the dispatch member step and the league lineup screen.
+		return _PresentationCopyCatalogLogic:Text("ui.dispatch.069")
+			.. tostring(count) .. " / " .. tostring(required)
+			.. (#(names or {}) > 0 and (" · " .. table.concat(names, ", ")) or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RecommendMemberIds(table eligibleCharacters, integer required)
+		-- Strongest eligible members first (ties by id) up to the squad size; shared by every 추천 선택 button.
+		local candidates = {}
+		for _, character in ipairs(eligibleCharacters or {}) do table.insert(candidates, character) end
+		table.sort(candidates, function(a, b)
+			if (a.power or 0) == (b.power or 0) then return a.characterId < b.characterId end
+			return (a.power or 0) > (b.power or 0)
+		end)
+		local ids = {}
+		for index = 1, math.min(required, #candidates) do table.insert(ids, candidates[index].characterId) end
+		return ids
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolvePresetMembers(table presetMemberIds, table rosterLookup)
+		-- Keeps the preset members that are still usable; `rosterLookup[id]` is { usable, name } or nil when unowned.
+		local selected = {}
+		local skipped = {}
+		for _, id in ipairs(presetMemberIds or {}) do
+			local row = rosterLookup ~= nil and rosterLookup[id] or nil
+			if row ~= nil and row.usable == true then
+				table.insert(selected, id)
+			else
+				table.insert(skipped, row ~= nil and tostring(row.name or id)
+					or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.unowned_member"))
+			end
+		end
+		return { memberIds = selected, skipped = skipped }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -294,16 +362,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 		for _, character in ipairs(rosterCharacters or {}) do
 			local lock = self:CharacterLockLabel(snapshot, character)
 			local selected = self:ContainsMember(selectedMemberIds, character.characterId)
-			table.insert(entries, {
-				character = character,
-				name = self:CharacterName(character),
-				level = character.level or 1,
-				promotion = character.promotion or 0,
-				lock = lock,
-				selected = selected,
-				state = lock ~= "" and lock or (selected and _PresentationCopyCatalogLogic:Text("ui.dispatch.068")
-					or self:EligibleMemberLabel(character))
-			})
+			table.insert(entries, self:BuildMemberCardEntry(character, self:CharacterName(character), lock, selected))
 		end
 		local detailCharacter = self:FindRosterCharacter(snapshot, selectedDetailCharacterId)
 		if detailCharacter == nil and rosterCharacters ~= nil and rosterCharacters[1] ~= nil then
@@ -317,12 +376,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 			entries = entries,
 			detailCharacter = detailCharacter,
 			selectedDetailCharacterId = detailCharacter ~= nil and detailCharacter.characterId or selectedDetailCharacterId,
-			selectionText = _PresentationCopyCatalogLogic:Text("ui.dispatch.069")
-				.. tostring(#(selectedMemberIds
-				or {}))
-				.. " / "
-				.. tostring(memberRequired)
-				.. (#selectedNames > 0 and (" · " .. table.concat(selectedNames, ", ")) or ""),
+			selectionText = self:FormatSelectionText(#(selectedMemberIds or {}), memberRequired, selectedNames),
 			confirmEnabled = self:IsMemberSelectionValid(snapshot, selectedMemberIds),
 			detailText = _PresentationCopyCatalogLogic:Text("ui.dispatch.070")
 		}

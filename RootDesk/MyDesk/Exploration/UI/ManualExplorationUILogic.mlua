@@ -863,6 +863,13 @@ script ManualExplorationUILogic extends Logic
 			self.AbandonConfirmRoot, self.ActivityRoot }) do
 			if isvalid(root) and root.EnabledInHierarchy then open = true end
 		end
+		-- A choice film dims the screen itself and frames the supply gauge under the arrival popup, so the popup's
+		-- own dim steps aside while that film is open and returns when it closes (2026-10-11).
+		local dim = isvalid(self.NodeFunctionChoiceRoot) and self.NodeFunctionChoiceRoot:GetChildByName("Dim") or nil
+		if isvalid(dim) then
+			local film = string.find(_HelpOverlayLogic.OpenKey or "", "MANUAL_DUNGEON:CHOICE_", 1, true) == 1
+			if dim.Enable == film then dim.Enable = not film end
+		end
 		local eventOpen = isvalid(self.EventRoot) and self.EventRoot.EnabledInHierarchy
 		_PartyStatusHudUILogic:SetMapEventLayout(eventOpen)
 		_PartyStatusHudUILogic:SetMapHudSuppressed(open)
@@ -1187,7 +1194,8 @@ script ManualExplorationUILogic extends Logic
 	method void ChooseNodeFunctionChoice(string choice)
 		-- Sends the node-function choice to the server. Locks the buttons until the request settles
 		-- so a double-click cannot double-submit; if SendCommand fails to start a request (still
-		-- IDLE), the buttons are restored immediately.
+		-- IDLE), the buttons are restored immediately. The client-only rest arrival notice closes locally.
+		if _ManualExplorationNodeFunctionChoicePresenterLogic:AcknowledgeRestNotice() then return end
 		local party = self:GetPlayerParty()
 		if choice == "SKIP" and party ~= nil and party.nodeFunctionAmbush == true then return end
 		self.NodeFunctionChoiceYesButton.Enable = false

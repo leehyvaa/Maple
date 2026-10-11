@@ -554,6 +554,9 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
 		manualRun.leagueMatch = matched.matchingRule == "LEAGUE_LOADOUT_V3"
+		-- Pinned at start so a settlement only applies the league score-only payout to runs begun under it.
+		local leagueRewardRule = _SquadRuleCatalogLogic:ResolveLeagueRewardRule(activeSquad.squadId, rewardMode)
+		if leagueRewardRule ~= "" then manualRun.leagueRewardRule = leagueRewardRule end
 		manualRun.runId = runId
 		manualRun.carriedRewardsMaterializedVersion = 1
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manualRun)

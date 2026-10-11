@@ -3,6 +3,8 @@ script ExplorationSettlementServiceLogic extends Logic
 
 	property boolean CombineAutoFactsEnabled = true
 
+	property string ManualReplayCheckpointCodec = "MANUAL_REPLAY_CHECKPOINT_1"
+
 	@ExecSpace("ServerOnly")
 	method table AutoEnvelope(table result, string payloadJson)
 		-- Projects the auto-settlement response without exposing its persistence unit of work.
@@ -152,8 +154,13 @@ script ExplorationSettlementServiceLogic extends Logic
 				end
 			end
 		end
-		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner,
-			"manual-replay:" .. tostring(run.runId), storedValue)
+		local saved = nil
+		if #_HttpService:JSONEncode(storedValue) > 300000 then
+			saved = self:SaveLargeManualReplay(owner, run.runId, storedValue)
+		else
+			saved = _SharedEndgameStorageLogic:SaveUserJson(owner,
+				"manual-replay:" .. tostring(run.runId), storedValue)
+		end
 		if not saved.ok then
 			-- A prior claim attempt may have saved this run before its aggregate commit failed.
 			local readOk, retained = pcall(function() return self:LoadManualReplay(owner, run.runId) end)
@@ -163,6 +170,74 @@ script ExplorationSettlementServiceLogic extends Logic
 			log("DE-MANUAL REPLAY_ARCHIVE_REUSED run=" .. tostring(run.runId))
 		end
 		return { ok = true, code = "OK", storageKey = "manual-replay:" .. tostring(run.runId), byteCount = byteCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveLargeManualReplay(Entity owner, string runId, table archive)
+		-- Keep the frozen body intact in the existing immutable checkpoint store, then publish its small owner record.
+		local key = "manual-replay:" .. runId
+		local previous = _SharedEndgameStorageLogic:LoadUserJson(owner, key)
+		if previous.ok then
+			-- A failed aggregate claim may already have retained this run. Never replace its committed chunks.
+			local retained = self:LoadManualReplay(owner, runId)
+			return { ok = retained.ok, code = retained.ok and "OK" or "MANUAL_REPLAY_EXISTING_INVALID" }
+		end
+		if previous.missing ~= true then return previous end
+		local detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = archive })
+		if not detail.ok then return detail end
+		local manifest = { schemaVersion = 1, storageCodec = self.ManualReplayCheckpointCodec,
+			replayKind = "MANUAL", runId = runId, detailCheckpoint = detail.reference }
+		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, key, manifest)
+		-- A timed-out owner write can still have committed. Retain these chunks on uncertainty;
+		-- SaveManualReplayArchive reads back the owner before reporting archive availability.
+		return saved
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExpandManualReplayArchive(Entity owner, string runId, table archive)
+		-- Old plain/packed values remain unchanged; only the explicitly versioned envelope owns checkpoints.
+		if archive.storageCodec ~= self.ManualReplayCheckpointCodec then return { ok = true, value = archive } end
+		if archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL" or archive.runId ~= runId then
+			return { ok = false, code = "MANUAL_REPLAY_MANIFEST_INVALID" }
+		end
+		local loaded = _ExplorationCheckpointStorageLogic:Load(owner, archive.detailCheckpoint)
+		if not loaded.ok then return loaded end
+		local body = loaded.value
+		if type(body) ~= "table" or body.schemaVersion ~= 1 or type(body.archive) ~= "table" then
+			return { ok = false, code = "MANUAL_REPLAY_CHECKPOINT_INVALID" }
+		end
+		return { ok = true, value = body.archive }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteManualReplayArchive(Entity owner, string runId)
+		-- Retention keeps its owner record until all dependent chunks are deleted, allowing partial cleanup retries.
+		local key = "manual-replay:" .. runId
+		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, key)
+		if not loaded.ok then
+			if loaded.missing == true then return { ok = true, code = "OK" } end
+			return loaded
+		end
+		local archive = loaded.value
+		if archive.storageCodec == self.ManualReplayCheckpointCodec then
+			if archive.schemaVersion ~= 1 or archive.replayKind ~= "MANUAL" or archive.runId ~= runId
+				or type(archive.detailCheckpoint) ~= "table" then
+				return { ok = false, code = "MANUAL_REPLAY_MANIFEST_INVALID" }
+			end
+			if not _ExplorationCheckpointStorageLogic:Delete(owner, archive.detailCheckpoint) then
+				return { ok = false, code = "MANUAL_REPLAY_CHUNK_DELETE_FAILED" }
+			end
+		else
+			if archive.storageCodec ~= nil then
+				local decoded = _PersistenceRecordShapeCodecLogic:DecodeManualReplay(archive)
+				if not decoded.ok then return decoded end
+				archive = decoded.value
+			end
+			if archive.runId ~= runId or not self:ValidateManualReplayArchive(archive).ok then
+				return { ok = false, code = "MANUAL_REPLAY_DELETE_INVALID" }
+			end
+		end
+		return _SharedEndgameStorageLogic:DeleteUserJson(owner, key)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -205,7 +280,9 @@ script ExplorationSettlementServiceLogic extends Logic
 		if not loaded.ok or type(loaded.value) ~= "table" then
 			return { ok = false, code = "MANUAL_REPLAY_LOAD_FAILED" }
 		end
-		local archive = loaded.value
+		local expanded = self:ExpandManualReplayArchive(owner, runId, loaded.value)
+		if not expanded.ok then return expanded end
+		local archive = expanded.value
 		if archive.storageCodec ~= nil then
 			local decoded = _PersistenceRecordShapeCodecLogic:DecodeManualReplay(archive)
 			if not decoded.ok then return { ok = false, code = "MANUAL_REPLAY_CODEC_" .. tostring(decoded.code) } end
@@ -772,8 +849,10 @@ script ExplorationSettlementServiceLogic extends Logic
 		if result.saveOk == false then
 			responseJob = nil
 		end
-		local payloadJson = responseJob ~= nil and _HttpService:JSONEncode({ job = responseJob })
-			or (result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or "")
+		-- Current balance is presentation-only; the persisted job and settlement receipt stay unchanged.
+		local currentGold = result.ok and domains.resources:GetData().gold or nil
+		local payloadJson = responseJob ~= nil and _HttpService:JSONEncode({ job = responseJob, gold = currentGold })
+			or (result.job ~= nil and _HttpService:JSONEncode({ job = result.job, gold = currentGold }) or "")
 		log("DE-APP EXPLORATION_SETTLEMENT_AUTO job=" .. jobId .. " code=" .. result.code)
 		return self:AutoEnvelope(result, payloadJson)
 	end

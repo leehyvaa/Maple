@@ -8,7 +8,8 @@ script UISafeContentLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSafeContentPort(string key, any callback)
-		-- "dispatchMemberRecycler" returns the dispatch roster recycler; installed by the UI composition root.
+		-- "dispatchMemberRecycler" / "leagueMemberRecycler" return the two member-grid recyclers; installed by the
+		-- UI composition root.
 		if self.Ports == nil then self.Ports = {} end
 		self.Ports[key] = callback
 	end
@@ -24,7 +25,7 @@ script UISafeContentLayoutLogic extends Logic
 			{screen="SHOP",group="ShopUI",root="ScreenRoot/Window",width=1440,names="TopBar|InnerFill|ProductCard1|ProductCard2|ProductCard3|ProductCard4|ProductCard5|ProductCard6|BottomBar"},
 			{screen="TRANSFER_MARKET",group="TransferMarketUI",root="ScreenRoot/Window",width=1440,names="ListPanel|DetailPanel|RosterBar|RefreshButton|StatusText"},
 			{screen="LIFECYCLE",group="FacilityManagementUI",root="ScreenRoot/Window",width=1480,names="Clinic|FacilityPanel|JobPanel"},
-			{screen="LEAGUE_ENTRY",group="LeagueEntryUI",root="ScreenRoot/Window",width=1740,names="ContentRoot"},
+			{screen="LEAGUE_ENTRY",group="LeagueEntryUI",root="ScreenRoot/Window",width=1460,names="ContentRoot"},
 			{screen="LEAGUE_MATCH_SETTLEMENT",group="LeagueMatchSettlementUI",root="ScreenRoot/Window",width=1640,names="MatchPanel|PlayerSummary|NextButton"},
 			{screen="LEAGUE_STANDINGS_TRANSITION",group="LeagueStandingsTransitionUI",root="ScreenRoot/Window",width=1620,names="StandingsPanel|ActionButton|StatusText|SeasonRewardStrip"},
 			{screen="MANUAL_DUNGEON|AUTO_REPLAY|MINIGAME_TEST_RUN",group="ManualExplorationUI",root="ScreenRoot/Window",width=1872,names="MapPanel|Journal|InventoryRoot|CommandPanel|HeaderStatus|AbandonButton|RuleCodexButton|AutoProgress"},
@@ -86,6 +87,48 @@ script UISafeContentLayoutLogic extends Logic
 				.. " factor=" .. tostring(factor) .. " bodyWidth=" .. tostring(profile.width*factor*t.UIScale.x)
 				.. " safeWidth=" .. tostring(safeWidth) .. " restore=" .. tostring(restore))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitMemberGrid(Entity entity, number width, table rec)
+		-- A fixed column count fills the live width: cards widen with the screen instead of leaving side gaps.
+		-- Only card widths change; the recycler still owns every cell position.
+		-- 2026-10-11: the league lineup screen reuses the dispatch member grid, so both registered rosters are
+		-- fitted; a MemberScroll that no port owns is left untouched.
+		local recycler = nil
+		local owner = ""
+		for _, key in ipairs({ "dispatchMemberRecycler", "leagueMemberRecycler" }) do
+			local port = (self.Ports or {})[key]
+			local candidate = port ~= nil and port() or nil
+			if candidate ~= nil and candidate.Entity == entity then
+				recycler = candidate
+				owner = key
+				break
+			end
+		end
+		if recycler == nil or not isvalid(recycler.Item) or not isvalid(recycler.ViewPort) then
+			return
+		end
+		local columns = math.max(1, _UIPresentationRuleCatalogLogic:GetInteger("DISPATCH_MEMBER_GRID_COLUMNS"))
+		local inner = width - recycler.Padding.x - recycler.Padding.z - recycler.Spacing.x * (columns - 1)
+		local cardWidth = inner / columns
+		if cardWidth <= 0 then return end
+		local item = recycler.Item.UITransformComponent
+		if rec.viewportWidth == width and recycler.CrossAxisItemCount == columns
+			and math.abs(item.RectSize.x - cardWidth) <= 0.01 then return end
+		rec.viewportWidth = width
+		recycler.CrossAxisItemCount = columns
+		item.RectSize = Vector2(cardWidth, item.RectSize.y)
+		-- Pooled cells were cloned at the old width; Refresh moves them but never resizes them.
+		for _, cell in ipairs(recycler.ViewPort.Children:ToTable()) do
+			if cell ~= recycler.Item and cell.UITransformComponent ~= nil and string.sub(cell.Name, 1, 4) == "Item" then
+				cell.UITransformComponent.RectSize = Vector2(cardWidth, item.RectSize.y)
+			end
+		end
+		recycler:SetViewportRectSize(Vector2(width, recycler.ViewPort.UITransformComponent.RectSize.y))
+		recycler:Refresh(false)
+		log("DE-UI DISPATCH_GRID_LAYOUT columns=" .. tostring(columns) .. " width=" .. tostring(width)
+			.. " card=" .. tostring(cardWidth) .. " owner=" .. owner)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -151,18 +194,7 @@ script UISafeContentLayoutLogic extends Logic
 		if name == "GraphHost" then return end
 		if name == "MemberScroll" then
 			-- The recycler owns pooled card positions and sizes; never stretch its live cells.
-			local recycler = (self.Ports or {}).dispatchMemberRecycler ~= nil and self.Ports.dispatchMemberRecycler() or nil
-			if recycler ~= nil and isvalid(recycler.Item) and isvalid(recycler.ViewPort) then
-				local columns = math.min(4,math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
-					/math.max(1,recycler.Item.UITransformComponent.RectSize.x+recycler.Spacing.x))))
-				if rec.viewportWidth ~= t.RectSize.x or recycler.CrossAxisItemCount ~= columns then
-					rec.viewportWidth=t.RectSize.x
-					recycler.CrossAxisItemCount=columns
-					recycler:SetViewportRectSize(Vector2(t.RectSize.x,recycler.ViewPort.UITransformComponent.RectSize.y))
-					recycler:Refresh(false)
-					log("DE-UI DISPATCH_GRID_LAYOUT columns=" .. tostring(columns) .. " width=" .. tostring(t.RectSize.x))
-				end
-			end
+			self:FitMemberGrid(entity, t.RectSize.x, rec)
 			return
 		end
 		local grid=entity.GridViewComponent

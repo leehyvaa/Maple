@@ -1,0 +1,161 @@
+@Logic
+script MemberSelectionPanelPresenterLogic extends Logic
+	-- Shared member-selection panel (2026-10-11). The 탐험하기 member step and the league lineup screen ("리그 출전
+	-- 편성") paint the same toolbar (추천 선택 / 프리셋 1-3 / 저장하기), the "선택 n / N" line, the five-column member
+	-- cards and the 소대 분석 panel through this presenter. Each caller passes its own entity handles and plain DTOs;
+	-- no screen path or screen state is named here.
+
+	@ExecSpace("ClientOnly")
+	method void ApplyChoiceButtonVisual(ButtonComponent buttonIn, boolean selected)
+		-- Applies the persistent selection palette independently from transient button focus.
+		if buttonIn == nil or not isvalid(buttonIn.Entity) then
+			return
+		end
+		local colors = buttonIn.Colors
+		colors.NormalColor = Color.white
+		colors.HighlightedColor = Color(0.96, 0.98, 1, 1)
+		colors.PressedColor = Color(0.78, 0.84, 0.94, 1)
+		colors.SelectedColor = colors.NormalColor
+		buttonIn.Colors = colors
+		buttonIn.Selectable = false
+		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
+			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
+			buttonIn.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.DISPATCH_CHOICE.SELECTED" or "UI.DISPATCH_CHOICE.AVAILABLE"))
+			buttonIn.Entity.SpriteGUIRendererComponent.Type = ImageType.Sliced
+		end
+		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
+			buttonIn.Entity.TextGUIRendererComponent.FontColor =
+				selected and Color(0.12, 0.20, 0.35, 1) or Color.white
+		end
+		if _SlicedButtonPresentationLogic ~= nil then _SlicedButtonPresentationLogic:NormalizeEntity(buttonIn.Entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPresetToolbar(Entity toolbar, table dto)
+		-- Repaints Preset1..PresetN and SavePreset. dto: presets (PRESET:n map), selectedSlot, idle, saving,
+		-- selectedCount, required. Slots are discovered by name so the toolbar owns how many it shows.
+		if not isvalid(toolbar) or dto == nil then return end
+		local presets = dto.presets or {}
+		local slot = 1
+		local button = toolbar:GetChildByName("Preset1")
+		while isvalid(button) do
+			local preset = presets["PRESET:" .. tostring(slot)]
+			button.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(slot)
+				.. _PresentationCopyCatalogLogic:Text(preset ~= nil
+					and "ui.dispatch.roster.preset_saved_suffix" or "ui.dispatch.roster.preset_empty_suffix")
+			button.ButtonComponent.Enable = dto.idle == true
+			self:ApplyChoiceButtonVisual(button.ButtonComponent, dto.selectedSlot == slot)
+			slot += 1
+			button = toolbar:GetChildByName("Preset" .. tostring(slot))
+		end
+		local save = toolbar:GetChildByName("SavePreset")
+		if isvalid(save) then
+			save.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(dto.saving == true
+				and "ui.dispatch.roster.save_in_progress" or "ui.dispatch.roster.save_action")
+			save.ButtonComponent.Enable = dto.idle == true and (dto.required or 0) > 0
+				and dto.selectedCount == dto.required
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildSquadAnalysis(table members, table statsById)
+		-- Sums selected power and the six stats; `statsById[id]` (equipment-applied stats) wins over member.stats.
+		local power = 0
+		local stats = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		for _, pick in ipairs(members or {}) do
+			power += tonumber(pick.power) or 0
+			local values = statsById ~= nil and statsById[pick.characterId] or nil
+			if values == nil then values = pick.stats or {} end
+			for key, value in pairs(stats) do stats[key] = value + (tonumber(values[key]) or 0) end
+		end
+		return { power = power, stats = stats }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySquadAnalysis(Entity root, table dto)
+		-- Paints the 소대 분석 card: selected power vs recommended, gauge, six stat bars, equipment button and hint.
+		-- A recommended power of 0 (no reference value) hides the "/ 권장" part and the gauge instead of showing 0.
+		if not isvalid(root) or dto == nil then return end
+		local power = tonumber(dto.power) or 0
+		local recommended = tonumber(dto.recommended) or 0
+		local stats = dto.stats or {}
+		local powerText = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.selected_power_prefix")
+			.. tostring(math.floor(power))
+		if recommended > 0 then
+			powerText = powerText .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_separator")
+				.. tostring(recommended)
+		end
+		root:GetChildByName("Power").TextGUIRendererComponent.Text = powerText
+		local bar = root:GetChildByName("PowerBar")
+		if isvalid(bar) then
+			bar.Enable = recommended > 0
+			self:SetGauge(bar, math.min(1, power / math.max(1, recommended)))
+			bar:GetChildByName("Fill").SpriteGUIRendererComponent.Color = power >= recommended
+				and Color(0.17, 0.67, 0.57, 1) or Color(0.78, 0.39, 0.32, 1)
+		end
+		local maximum = _UIPresentationRuleCatalogLogic:GetNumber("MEMBER_ANALYSIS_STAT_SCALE_MIN")
+		local step = math.max(1, _UIPresentationRuleCatalogLogic:GetNumber("MEMBER_ANALYSIS_STAT_SCALE_STEP"))
+		for _, value in pairs(stats) do maximum = math.max(maximum, math.ceil(value / step) * step) end
+		for index, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			local row = root:GetChildByName("Stat" .. tostring(index))
+			if isvalid(row) then
+				local value = tonumber(stats[key]) or 0
+				row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
+				row:GetChildByName("Value").TextGUIRendererComponent.Text = tostring(math.floor(value))
+				self:SetGauge(row:GetChildByName("Bar"), value / math.max(1, maximum))
+				row:GetChildByName("Bar"):GetChildByName("Fill").SpriteGUIRendererComponent.Color = Color(0.21, 0.67, 0.61, 1)
+			end
+		end
+		local selected = root:GetChildByName("Selected")
+		if isvalid(selected) then selected.Enable = false end
+		local equipment = root:GetChildByName("Equipment")
+		if isvalid(equipment) then
+			equipment.ButtonComponent.Enable = dto.equipmentEnabled == true
+			equipment.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.061")
+		end
+		local hint = root:GetChildByName("Hint")
+		if isvalid(hint) then
+			hint.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				(recommended > 0 and power < recommended) and "ui.dispatch.roster.below_recommended"
+				or "ui.dispatch.roster.applied_stats_total")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetGauge(Entity bar, number ratio)
+		-- Stretch the sliced fill within its own track, preserving the ratio across safe-area resizing.
+		if not isvalid(bar) then return end
+		local fill = bar:GetChildByName("Fill")
+		local t = fill.UITransformComponent
+		fill.Enable = ratio > 0
+		t.AnchorsMin = Vector2(0, 0)
+		t.AnchorsMax = Vector2(math.max(0, math.min(1, ratio)), 1)
+		t.OffsetMin = Vector2(0, 0)
+		t.OffsetMax = Vector2(0, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMemberCell(table entry, Entity entity, table character, boolean avatarsReady)
+		-- One recycled member card: name·Lv, 전투력, state badge (출정 가능 / 선택됨 / 중상 …) and the lazy avatar.
+		if not isvalid(entity) then return end
+		local stars = { entity:GetChildByName("Star1"), entity:GetChildByName("Star2"), entity:GetChildByName("Star3"),
+			entity:GetChildByName("Star4"), entity:GetChildByName("Star5") }
+		_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard(entry, entity,
+			entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), stars)
+		-- RecycleScrollView disables cells before rebinding; mount before ApplyVisible
+		-- so an already warmed costume is reused instead of being treated as hidden.
+		entity.Enable = true
+		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(entity:GetChildByName("Avatar"), character, avatarsReady)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshMemberCard(table entry, Entity entity)
+		-- Selection-only repaint of a mounted card; keeps its avatar and recycler position.
+		if not isvalid(entity) or not entity.Enable then return end
+		_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard(entry, entity,
+			entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), nil)
+	end
+
+end

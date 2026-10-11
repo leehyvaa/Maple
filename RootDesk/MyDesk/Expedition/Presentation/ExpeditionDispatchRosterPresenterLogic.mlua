@@ -54,10 +54,19 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyDispatchRosterCard(table entry, Entity entity, Entity nameEntity, Entity stateEntity, table starEntities)
-		-- 탐험하기 member cards (2026-10-11) show combat power instead of potential stars. The shared card body
-		-- is unchanged, so league entry and other callers of ApplyRosterCard keep their stars.
+		-- 탐험하기 member cards (2026-10-11) show combat power instead of potential stars. The league lineup screen
+		-- reuses this card through MemberSelectionPanelPresenterLogic; the plain ApplyRosterCard body keeps its stars.
 		self:ApplyRosterCard(entry, entity, nameEntity, stateEntity, starEntities)
 		if not isvalid(entity) then return end
+		-- The 232x222 card (2026-10-11) uses its own surface: the HQ clinic/championship button art, registered with
+		-- 18px slice borders so the bevel stays even on every side (Simple stretching thickened top/bottom only).
+		-- The plain ApplyRosterCard body keeps the shared DISPATCH_ROSTER_CARD parts.
+		local sprite = entity.SpriteGUIRendererComponent
+		if entry ~= nil and sprite ~= nil then
+			sprite.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(entry.selected
+				and "UI.DISPATCH_MEMBER_CARD.SELECTED" or "UI.DISPATCH_MEMBER_CARD.AVAILABLE"))
+			sprite.Type = ImageType.Sliced
+		end
 		local rating = entity:GetChildByName("AbilityRating")
 		if isvalid(rating) then rating.Enable = false end
 		local power = entity:GetChildByName("PowerText")

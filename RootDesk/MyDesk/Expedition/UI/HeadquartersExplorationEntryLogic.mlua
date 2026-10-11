@@ -33,7 +33,6 @@ script HeadquartersExplorationEntryLogic extends Logic
 	method void OnBeginPlay()
 		-- Dungeon sessions are not resumable: the HOME exploration button always leads to dungeon selection.
 		self:ResetSession()
-		self._T.disconnectNoticeShown = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -138,16 +137,29 @@ script HeadquartersExplorationEntryLogic extends Logic
 		end
 		local closure = overview.explorationClosure
 		self:ResetSession()
-		if type(closure) == "table" and closure.kind == "DISCONNECT_ABANDON" and self._T.disconnectNoticeShown ~= true then
-			self._T.disconnectNoticeShown = true
+		if type(closure) == "table" and closure.kind == "DISCONNECT_ABANDON" then
+			-- The modal owns input until confirmation. Escape may dismiss it without confirming.
 			_NoticePopupLogic:ShowNotice({
 				message = _PresentationCopyCatalogLogic:Text("ui.expedition.entry.disconnected_abandon"),
 				reason = "EPHEMERAL_DISCONNECT_ABANDON",
-				onConfirm = function() _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "") end
+				onConfirm = function() self:AcknowledgeDisconnectNotice(closure) end
 			})
 			return
 		end
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AcknowledgeDisconnectNotice(table closure)
+		-- Do not advance or suppress another notice before the server confirms a durable acknowledgement.
+		if self.Phase ~= "IDLE" or not self:IsHome() then return end
+		local context = self:GetContext("default")
+		local bridge = context ~= nil and context.GetBridge() or nil
+		if bridge == nil then self:Fail("LOAD_NOT_READY"); return end
+		context.ManualButton.Enable = false
+		self:BeginRequest("ACK_CLOSURE")
+		_GameRequestBridgeExplorationLogic:RequestAcknowledgeExplorationClosure(bridge,
+			closure.manualToken or "", closure.autoToken or "", self.RequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -232,7 +244,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
 		local expected = { READ = "GetDispatchData", ABANDON = "ManualCommand", ACK_REPLAY = "ManualCommand",
-			CLAIM = "ClaimResult", CLAIM_AUTO = "ClaimAuto", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData", RECOVERY_LOAD = "Load" }
+			CLAIM = "ClaimResult", CLAIM_AUTO = "ClaimAuto", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData", RECOVERY_LOAD = "Load", ACK_CLOSURE = "AcknowledgeExplorationClosure" }
 		if event.Action ~= expected[self.Phase] then return end
 		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
 		self.TimeoutId = 0
@@ -257,6 +269,10 @@ script HeadquartersExplorationEntryLogic extends Logic
 				return
 			end
 			self:Fail(envelope.code)
+			return
+		end
+		if self.Phase == "ACK_CLOSURE" then
+			self:CompleteExit()
 			return
 		end
 		if self.Phase == "RECOVERY_LOAD" then

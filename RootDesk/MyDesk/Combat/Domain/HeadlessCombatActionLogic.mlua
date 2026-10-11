@@ -299,6 +299,10 @@ script HeadlessCombatActionLogic extends Logic
 		-- Action priority contract (8th pass, fixed): attack-ready in-range -> WINDUP; out-of-range -> approach;
 		if unit.isSkillObstacle then return end
 		-- cooldown ranged party -> retreat; otherwise wait. Melee never retreats.
+		if unit.sharedBossAnchored == true then
+			-- The anchored shared boss cannot approach; refresh the reach to its engaged party member first.
+			_SharedBossCombatPolicyLogic:RefreshAnchoredReach(ctx.units, unit, ctx.tick)
+		end
 		if self:StepUnitsAdvanceUnitHandleStun(ctx, unit) then
 			return
 		end

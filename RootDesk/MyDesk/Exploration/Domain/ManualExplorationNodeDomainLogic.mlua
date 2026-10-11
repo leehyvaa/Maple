@@ -130,7 +130,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			and party.partyId == run.playerPartyId
 		local isArrivalChoice = playerArrival
 			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalChoiceNodeFunctionKind(functionStatus.kind)
-		if playerArrival and functionStatus.kind == "REST" then
+		if mode == "PLAYER_ARRIVAL" and functionStatus.kind == "REST" then
 			-- A player's rest node maintains itself on arrival (no yes/no popup). With no button left to
 			-- resume it, a cooling rest node is simply passed through: no choice and no wait defer.
 			if functionStatus.available ~= true then
@@ -180,6 +180,11 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return functionStatus.statusCode
 		end
 		if functionStatus.applicable and not functionStatus.available then
+			if mode == "PLAYER_ARRIVAL" then
+				-- Automatic observation has the same arrival-only cooldown gate as manual play.
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+				return functionStatus.statusCode
+			end
 			if not functionStatus.permanentlyUnavailable then
 				party.deferredNodeFunction = true
 				party.deferredNodeId = party.nodeId

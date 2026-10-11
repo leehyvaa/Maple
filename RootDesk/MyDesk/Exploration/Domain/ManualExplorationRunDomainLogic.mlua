@@ -652,6 +652,10 @@ script ManualExplorationRunDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED", ready = false }
 			end
+			if advanceResult ~= nil and advanceResult.deferred == true then
+				-- The shared boss server clock owns time. Retrying this no-op cannot fill a gauge.
+				return { ok = false, code = "ACTION_GAUGE_DEFERRED", ready = false }
+			end
 			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
 				or advanceResult.stopReason == "REPLAY") then
 				run.stopReason = advanceResult.stopReason
@@ -668,7 +672,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			end
 		end
 		local isReady = (actingParty.actionGauge or 0) >= gaugeReady
-		return { ok = isReady, code = "OK", ready = isReady }
+			and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, actingParty)
+		return { ok = isReady, code = isReady and "OK" or "ACTION_GAUGE_NOT_READY", ready = isReady }
 	end
 
 	@ExecSpace("ServerOnly")

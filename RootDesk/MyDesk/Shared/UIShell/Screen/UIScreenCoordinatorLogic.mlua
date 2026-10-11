@@ -129,7 +129,8 @@ script UIScreenCoordinatorLogic extends Logic
 			_ManualExplorationUILogic:ResumeAutoReplayAfterBattle()
 		end
 		handlers.SHOW_AUTO_SETTLEMENT = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			if not _RewardSummaryUILogic:HasValidBindings() then coordinator:RecoverRewardSummaryFailure("AUTO_SETTLEMENT_BINDINGS") return end
+			_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
 			_AutoExplorationUILogic:ShowSettlement(payloadJson)
 		end
 		handlers.OPEN_LIFECYCLE = function(payloadJson)

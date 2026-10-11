@@ -831,28 +831,8 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetChoiceButtonVisual(ButtonComponent buttonIn, boolean selected)
 		-- Applies the persistent domain selection palette independently from transient button focus.
-		if buttonIn == nil or not isvalid(buttonIn.Entity) then
-			return
-		end
-		local colors = buttonIn.Colors
-		local state = selected and "SELECTED" or "IDLE"
-		colors.NormalColor = Color.white
-		colors.HighlightedColor = Color(0.96, 0.98, 1, 1)
-		colors.PressedColor = Color(0.78, 0.84, 0.94, 1)
-		colors.SelectedColor = colors.NormalColor
-		buttonIn.Colors = colors
-		buttonIn.Selectable = false
-		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
-			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
-			buttonIn.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
-				selected and "UI.DISPATCH_CHOICE.SELECTED" or "UI.DISPATCH_CHOICE.AVAILABLE"))
-			buttonIn.Entity.SpriteGUIRendererComponent.Type = ImageType.Sliced
-		end
-		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
-			buttonIn.Entity.TextGUIRendererComponent.FontColor =
-				selected and Color(0.12, 0.20, 0.35, 1) or Color.white
-		end
-		if _SlicedButtonPresentationLogic ~= nil then _SlicedButtonPresentationLogic:NormalizeEntity(buttonIn.Entity) end
+		-- The palette is shared with the league lineup screen through the member-selection presenter.
+		_MemberSelectionPanelPresenterLogic:ApplyChoiceButtonVisual(buttonIn, selected)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1115,10 +1095,8 @@ script ExpeditionDispatchUILogic extends Logic
 		else
 			for entityKey, binding in pairs(self.MemberCellBindings or {}) do
 				local index = self.MemberCellIndexes[entityKey]
-				local entity = binding.entity
-				if index ~= nil and isvalid(entity) and entity.Enable then
-					_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard(self.MemberEntries[index], entity,
-						entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), nil)
+				if index ~= nil then
+					_MemberSelectionPanelPresenterLogic:RefreshMemberCard(self.MemberEntries[index], binding.entity)
 				end
 			end
 		end
@@ -1385,11 +1363,12 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		self.DetailText.Entity.Enable = false
 		_ExpeditionDispatchRosterViewSupportLogic:HideMonsterDrops()
+		-- Loading status belongs only in the centered footer; the header describes completed steps.
 		self.StepText.Text = step == "DUNGEON"
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.077")
 				or step == "MEMBERS"
 				and _PresentationCopyCatalogLogic:Text("ui.dispatch.078")
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
+				or ""
 		if step == "DUNGEON" then
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.080")
 			self:RefreshDungeonSelection()

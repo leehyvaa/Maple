@@ -159,8 +159,11 @@ script HelpOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string CloseHintKey()
-		-- An action film asks for the press; every other film closes on a tap anywhere.
+		-- An action film asks for the press; every other film closes on a tap anywhere. A paged first-entry card
+		-- says the tap continues until its last page (2026-10-11 league welcome).
 		if (self._T.actionPath or "") ~= "" then return "ui.p2.common.help.action_hint" end
+		local cardKey = self.IntroCardKey ~= "" and self.IntroCardKey or (self._T.introCandidate or "")
+		if cardKey ~= "" and _FeatureIntroCardLogic:HasNextPage(cardKey) then return "ui.p2.common.help.next_hint" end
 		return "ui.p2.common.help.close_hint"
 	end
 
@@ -264,7 +267,11 @@ script HelpOverlayLogic extends Logic
 		for _, cardKey in ipairs(keys) do
 			local helpKey = _FeatureIntroCardLogic:HelpKeyOf(cardKey)
 			local state = self:FilmState(helpKey)
-			if state == "READY" and self:OpenHelp(helpKey, true) then
+			-- The card is known while its film lays out, so a paged card's close hint already reads "continue".
+			self._T.introCandidate = state == "READY" and cardKey or nil
+			local opened = state == "READY" and self:OpenHelp(helpKey, true)
+			self._T.introCandidate = nil
+			if opened then
 				self.IntroCardKey = cardKey
 				self._T.introWait = nil
 				_FeatureIntroCardLogic:MarkOpened(cardKey)
@@ -704,7 +711,8 @@ script HelpOverlayLogic extends Logic
 		body.Text = _PresentationCopyCatalogLogic:Text(callout.bodyKey)
 		local width = math.max(240, math.min(maxWidth, math.max(title:GetPreferredWidth(title.Text), body:GetPreferredWidth(body.Text)) + 12))
 		local titleHeight = 38
-		local bodyHeight = math.min(180, math.max(28, body:GetPreferredHeight(body.Text, width) + 6))
+		-- 240 fits a paged card's longest page (league welcome) in every language; short copy is unaffected.
+		local bodyHeight = math.min(240, math.max(28, body:GetPreferredHeight(body.Text, width) + 6))
 		local height = titleHeight + 4 + bodyHeight
 		label.UITransformComponent.RectSize = Vector2(width, height)
 		self:SetRect(title.Entity, 0, height / 2 - titleHeight / 2, width, titleHeight)
@@ -851,7 +859,10 @@ script HelpOverlayLogic extends Logic
 		if self.OpenScreen ~= "" or _OnboardingPresentationGateLogic:IsIntroBlocking(_UIScreenStateLogic.CurrentScreen) then return false end
 		if isvalid(_NoticePopupLogic.PopupRoot) and _NoticePopupLogic.PopupRoot.Enable then return false end
 		-- A COVER popup of the screen itself (a facility upgrade dialog) keeps the button, dimmed under it: see CoverDim.
-		if _OnboardingPresentationGateLogic:IsTutorialVisible() then return false end
+		-- The tutorial overlay hides it, except while the closing message frames this very button (2026-10-11).
+		if _OnboardingPresentationGateLogic:IsTutorialVisible() and not _OnboardingPresentationGateLogic.HelpButtonSpotlight then
+			return false
+		end
 		-- A running menu swap is fine: the button arrives with the screen at the screen's own opacity.
 		return _OnboardingPresentationGateLogic:IsScreenUncovered()
 	end

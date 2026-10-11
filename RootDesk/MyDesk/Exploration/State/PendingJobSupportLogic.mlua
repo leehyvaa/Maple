@@ -84,6 +84,9 @@ script PendingJobSupportLogic extends Logic
 		local jsonSafeJob = _MasterDataValueLogic:CopyJsonSafe(job)
 		local session = _AutoExplorationSimulationLogic:CreateInitialLiveSession(jsonSafeJob, jsonSafeFrozenSnapshot)
 		if not session.ok then return { ok = false, code = session.code, mutated = false } end
+		-- The live run carries the pin into its terminal draft and into a manual takeover unchanged.
+		local leagueRewardRule = _SquadRuleCatalogLogic:ResolveLeagueRewardRule(active.squadId, rewardMode)
+		if leagueRewardRule ~= "" then session.run.leagueRewardRule = leagueRewardRule end
 		jsonSafeJob.liveAuto = true
 		jsonSafeJob.squadId = jsonSafeJob.snapshot ~= nil and jsonSafeJob.snapshot.squadId or ""
 		jsonSafeJob.state = "RUNNING"
@@ -1145,7 +1148,7 @@ script PendingJobSupportLogic extends Logic
 			end
 		end
 		if #removed == 0 then return { ok = true, changed = false, removed = removed } end
-		data.lastEphemeralClosure = { kind = "DISCONNECT_ABANDON", count = #removed }
+		data.lastEphemeralClosure = { kind = "DISCONNECT_ABANDON", count = #removed, noticeId = _UtilLogic:NewGuid() }
 		data.dataVersion += 1
 		pendingJobs:ReplaceData(data)
 		return { ok = true, changed = true, removed = removed }

@@ -135,7 +135,12 @@ script ExpeditionPresentationSupportLogic extends Logic
 			local statusLine = pending ~= nil and pending.runId == view.GetCurrentRunId() and pending.statusLine or ""
 			local failed = pending ~= nil and pending.runId == view.GetCurrentRunId() and pending.failed == true
 			self.PendingManualSettlement = nil
+			-- League score-only runs (cargo.leagueConversion) show the committed match score instead of meso.
+			local leagueSettlement = result.league ~= nil and result.league.settlement or nil
+			local leagueSummary = leagueSettlement ~= nil and leagueSettlement.available == true
+				and leagueSettlement.playerSummary or nil
 				_ManualRewardSummaryHandoffLogic:StageFinalSettlement({
+					leagueScore = leagueSummary ~= nil and leagueSummary.scoreBreakdown or nil,
 					cargo = result.cargo or {}, statusLine = statusLine, failed = failed,
 					previousGold = prevGold,
 					newGold = newGold,

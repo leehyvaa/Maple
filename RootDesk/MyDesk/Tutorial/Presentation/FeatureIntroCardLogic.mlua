@@ -8,6 +8,8 @@ script FeatureIntroCardLogic extends Logic
 	property boolean SnapshotReady = false
 	property string OpenCardKey = ""
 	property string LatestRequestId = ""
+	-- Page each paged card shows next (cardKey -> 1-based index); a missing entry is page 1. Session-only.
+	property table PageByCard = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -16,6 +18,7 @@ script FeatureIntroCardLogic extends Logic
 		-- card UI stays hidden.
 		self.SeenCards = {}
 		self.PendingTriggers = {}
+		self.PageByCard = {}
 		self.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
 		self:PublishGateState()
 		if isvalid(self.CardRoot) then self.CardRoot.Enable = false end
@@ -61,10 +64,48 @@ script FeatureIntroCardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string HelpKeyOf(string cardKey)
-		-- The HelpOverlayData screen key whose film this card shows ("" when the card is unknown or disabled).
+		-- The HelpOverlayData screen key whose film this card shows now ("" when the card is unknown or disabled).
+		-- A paged card names the film of the page it is on.
 		local card = self.Catalog ~= nil and self.Catalog.cardsByKey[cardKey or ""] or nil
 		if card == nil or #card.pages == 0 then return "" end
-		return card.pages[1].helpKey
+		return card.pages[self:PageIndex(cardKey)].helpKey
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PageIndex(string cardKey)
+		-- The 1-based page a card shows next, 0 when the card is unknown or disabled.
+		local card = self.Catalog ~= nil and self.Catalog.cardsByKey[cardKey or ""] or nil
+		if card == nil or #card.pages == 0 then return 0 end
+		local index = (self.PageByCard or {})[cardKey] or 1
+		return math.max(1, math.min(#card.pages, index))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasNextPage(string cardKey)
+		-- True while a paged card has another page after the one it shows (its film then says "tap to continue").
+		local card = self.Catalog ~= nil and self.Catalog.cardsByKey[cardKey or ""] or nil
+		return card ~= nil and self:PageIndex(cardKey) < #card.pages
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCardUnseen(string cardKey)
+		-- True only when the account's seen state is known (snapshot arrived) and this enabled card is unread.
+		-- Unknown state answers false, so a caller that gates on the card never waits for the snapshot.
+		if self.Catalog == nil or not self.SnapshotReady then return false end
+		local card = self.Catalog.cardsByKey[cardKey or ""]
+		return card ~= nil and #card.pages > 0 and self.SeenCards[cardKey] ~= true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CardStatus(string cardKey)
+		-- OPEN while its film shows, SEEN once read, QUEUED while a raised trigger waits (also between pages),
+		-- IDLE otherwise (never raised, withdrawn, or skipped for the session).
+		if self.OpenCardKey ~= "" and self.OpenCardKey == cardKey then return "OPEN" end
+		if self.SeenCards ~= nil and self.SeenCards[cardKey or ""] == true then return "SEEN" end
+		for _, queued in ipairs(self.PendingTriggers or {}) do
+			if queued == cardKey then return "QUEUED" end
+		end
+		return "IDLE"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -124,6 +165,8 @@ script FeatureIntroCardLogic extends Logic
 			end
 		end
 		if removed then
+			-- A withdrawn paged card starts again from its first page when it is raised next time.
+			if self.PageByCard ~= nil then self.PageByCard[cardKey] = nil end
 			self:PublishGateState()
 			log("DE-INTRO WITHDRAWN card=" .. tostring(cardKey))
 		end
@@ -153,6 +196,16 @@ script FeatureIntroCardLogic extends Logic
 		-- A tap on the film marks the card seen for this account; leaving the screen early shows it again next visit.
 		if cardKey == nil or cardKey == "" then return end
 		if self.OpenCardKey == cardKey then self.OpenCardKey = "" end
+		if read and self:HasNextPage(cardKey) then
+			-- A paged card turns one page: it stays unseen and pending, so the next page's film opens on the next
+			-- poll. Only the last page marks it seen and saves it, so one card costs one save.
+			self.PageByCard = self.PageByCard or {}
+			self.PageByCard[cardKey] = self:PageIndex(cardKey) + 1
+			self:PublishGateState()
+			log("DE-INTRO PAGE card=" .. cardKey .. " page=" .. tostring(self.PageByCard[cardKey]) .. "/"
+				.. tostring(#self.Catalog.cardsByKey[cardKey].pages))
+			return
+		end
 		if read then self:Forget(cardKey) end
 		self:PublishGateState()
 		if not read then return end
@@ -175,6 +228,7 @@ script FeatureIntroCardLogic extends Logic
 	method void Forget(string cardKey)
 		-- Marks the card seen locally and drops it from the trigger queue.
 		self.SeenCards[cardKey] = true
+		if self.PageByCard ~= nil then self.PageByCard[cardKey] = nil end
 		for index = #self.PendingTriggers, 1, -1 do
 			if self.PendingTriggers[index] == cardKey then table.remove(self.PendingTriggers, index) end
 		end

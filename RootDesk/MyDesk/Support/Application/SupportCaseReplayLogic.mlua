@@ -35,6 +35,25 @@ script SupportCaseReplayLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadCheckpoint(string profileCode, table reference)
+		-- Uses the same bounded references and decoder for manual and auto inspection, without writes.
+		local keys=_ExplorationCheckpointStorageLogic:CollectReferenceKeys({reference})
+		if not keys.ok or #keys.keys==0 then return {ok=false,code="CHECKPOINT_REFERENCE_INVALID"} end
+		local chunks=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,keys.keys)
+		if not chunks.ok then return {ok=false,code="READ_FAILED"} end
+		local parts={}
+		for _,key in ipairs(keys.keys) do
+			if type(chunks.values[key])~="string" then return {ok=false,code="CHECKPOINT_CHUNK_MISSING"} end
+			table.insert(parts,chunks.values[key])
+		end
+		local decoded=_ExplorationCheckpointStorageLogic:DecodeValue(table.concat(parts),reference)
+		if decoded.ok and (type(decoded.value)~="table" or decoded.value.schemaVersion~=1) then
+			return {ok=false,code="CHECKPOINT_SCHEMA_INVALID"}
+		end
+		return decoded
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Read(string profileCode, table records)
 		-- Read one retained archive and its bounded native chunks without modifying the target account.
 		local selected=self:Select(records)
@@ -51,17 +70,7 @@ script SupportCaseReplayLogic extends Logic
 		if selected.kind=="AUTO" then
 			if value.explorationId~=selected.id or value.storageKey~=selected.key then out.status="IDENTITY_MISMATCH" return out end
 			if value.schemaVersion==3 then
-				local reference=value.detailCheckpoint
-				local keys=_ExplorationCheckpointStorageLogic:CollectReferenceKeys({reference})
-				if not keys.ok or #keys.keys==0 then out.status="CHECKPOINT_REFERENCE_INVALID" return out end
-				local chunks=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,keys.keys)
-				if not chunks.ok then return out end
-				local parts={}
-				for _,key in ipairs(keys.keys) do
-					if type(chunks.values[key])~="string" then out.status="CHECKPOINT_CHUNK_MISSING" return out end
-					table.insert(parts,chunks.values[key])
-				end
-				local decoded=_ExplorationCheckpointStorageLogic:DecodeValue(table.concat(parts),reference)
+				local decoded=self:ReadCheckpoint(profileCode,value.detailCheckpoint)
 				if not decoded.ok then out.status=decoded.code return out end
 				value=decoded.value.archive
 			end
@@ -69,6 +78,15 @@ script SupportCaseReplayLogic extends Logic
 				or value.storageKey~=selected.key or type(value.replay)~="table" then out.status="ARCHIVE_INVALID" return out end
 			out.validation="IDENTITY_SCHEMA_AND_CHUNK_SIZE_CHECKED"
 		else
+			if value.storageCodec==_ExplorationSettlementServiceLogic.ManualReplayCheckpointCodec then
+				if value.schemaVersion~=1 or value.replayKind~="MANUAL" or value.runId~=selected.id then
+					out.status="IDENTITY_MISMATCH" return out
+				end
+				local decoded=self:ReadCheckpoint(profileCode,value.detailCheckpoint)
+				if not decoded.ok then out.status=decoded.code return out end
+				value=decoded.value.archive
+				if type(value)~="table" then out.status="ARCHIVE_INVALID" return out end
+			end
 			-- Retained archives above one credit tier are stored packed; expand before binding checks.
 			if value.storageCodec~=nil then
 				local expanded=_PersistenceRecordShapeCodecLogic:DecodeManualReplay(value)

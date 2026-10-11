@@ -24,6 +24,7 @@ script NoticePopupLogic extends Logic
 	property integer MaxQueueSize = 10
 
 	property integer TransitionTimerId = 0
+	property number AutoCloseRemaining = 0
 
 	property integer SessionGeneration = 0
 
@@ -132,6 +133,7 @@ script NoticePopupLogic extends Logic
 	method void PresentNotice(table notice)
 		-- Renders the active notice record onto the shared PopupGroup UI elements.
 		self.CurrentNotice = notice
+		self.AutoCloseRemaining = notice.autoCloseSeconds or 0
 		self.IsShowing = true
 		self.IsTransitioning = false
 		if not isvalid(self.PopupRoot) then self:Initialize() end
@@ -277,7 +279,7 @@ script NoticePopupLogic extends Logic
 		local receipt = not levelUp and string.sub(notice.reason or "", 1, 17) == "SUPPORT_RECEIVED_" and (notice.title or "") ~= ""
 		if isvalid(levelUpCard) then levelUpCard.Enable = levelUp end
 		if isvalid(regular) then regular.Enable = not receipt and not levelUp end
-		if levelUp then self:RenderLevelUp(levelUpCard, card, notice) end
+		if levelUp then self:RenderLevelUp(notice) end
 		if not isvalid(card) then return end
 		card.Enable = receipt
 		if not receipt then return end
@@ -296,7 +298,7 @@ script NoticePopupLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderLevelUp(Entity card, Entity themeSource, table notice)
+	method void RenderLevelUp(table notice)
 		-- Level header plus a mailbox-style row of up to three reward slots; the claim button confirms the notice.
 		local info = notice.levelUp
 		local function child(path) return _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/LevelUpCard/" .. path) end
@@ -304,11 +306,7 @@ script NoticePopupLogic extends Logic
 			local entity = child(path)
 			if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = text end
 		end
-		-- Follow the receipt card's live theme so both shared cards share one paper skin.
-		if isvalid(themeSource) and themeSource.SpriteGUIRendererComponent ~= nil and card.SpriteGUIRendererComponent ~= nil then
-			card.SpriteGUIRendererComponent.ImageRUID = themeSource.SpriteGUIRendererComponent.ImageRUID
-			card.SpriteGUIRendererComponent.Color = themeSource.SpriteGUIRendererComponent.Color
-		end
+		-- HubThemeLogic keeps this entire card blue-sky, including after dungeon settlement.
 		setText("Title", tostring(notice.message or ""))
 		setText("Level", _PresentationCopyCatalogLogic:Text("ui.expeditionheader.006") .. " " .. tostring(info.level or 1))
 		setText("RewardLabel", _PresentationCopyCatalogLogic:Text("ui.expeditionheader.003"))
@@ -372,6 +370,17 @@ script NoticePopupLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Start the lifetime only once the queued notice is actually visible.
+		if not self.IsShowing or self.IsTransitioning or self.AutoCloseRemaining <= 0 then return end
+		self.AutoCloseRemaining = math.max(0, self.AutoCloseRemaining - math.max(0, delta))
+		if self.AutoCloseRemaining == 0 then
+			log("[VRF] DE-UI NOTICE_AUTO_CLOSED reason=" .. tostring(self.CurrentNotice.reason))
+			self:CompleteCurrent("CONFIRM")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CompleteCurrent(string outcome)
 		-- Locks inputs, plays transition alpha gap, and schedules notice callback and queue advance.
 		if not self.IsShowing or self.IsTransitioning or self.CurrentNotice == nil then return end
@@ -408,6 +417,11 @@ script NoticePopupLogic extends Logic
 			or completion.outcome ~= outcome or capturedGeneration ~= self.SessionGeneration then return end
 		self._T.completion = nil
 		self.TransitionTimerId = 0
+		-- A callback can Navigate and reset this queue. Retire the consumed notice first,
+		-- otherwise KEEP_ONCE re-presents it and its reward callback can run twice.
+		self.CurrentNotice = nil
+		self.IsShowing = false
+		self:HideRoot()
 		if completedNotice ~= nil then
 			local callback = completedNotice.onCancel
 			if outcome == "CONFIRM" then callback = completedNotice.onConfirm end
@@ -448,6 +462,7 @@ script NoticePopupLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideRoot()
 		-- Clear preview clones as the shared popup leaves the screen.
+		self.AutoCloseRemaining = 0
 		self:ClearRewardPreview()
 		if isvalid(self.PopupRoot) then
 			_UIMotionLogic:Cancel(self.PopupRoot)
