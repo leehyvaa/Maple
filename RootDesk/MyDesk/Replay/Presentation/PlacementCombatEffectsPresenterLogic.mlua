@@ -58,6 +58,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			record.entity:DisconnectEvent(SpriteGUIAnimPlayerChangeFrameEvent, record.monsterImageConnection)
 		end
 		record.monsterImageConnection, record.monsterImageFrames = nil, nil
+		record.monsterImagePivotShift, record.monsterImagePivotFlip = nil, nil
 		self:ResetMonsterPose(record)
 		if isvalid(record.entity) then
 			if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = 1
@@ -238,6 +239,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = actorRate
 		else record.entity.SpriteGUIRendererComponent.PlayRate = (record.dead and deathRate or actorRate) * motionRate
 			* self:MonsterClipRate(record) end
+		-- Facing can change between frames; re-mirror the pivot shift on the same per-frame pass.
+		self:ApplyMonsterImageOffset(record)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -300,7 +303,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		_ResourceService:PreloadAsync({ruid}, function()
 			-- Browsing may have moved on while native loading yielded; do not parse obsolete clips.
 			if not self:HasMonsterImageWaiter(loading) then self:FinishMonsterImageRead(ruid,loading,nil) return end
-			local frames = {sizes = {}, width = 0, height = 0}
+			local frames = {sizes = {}, pivots = {}, width = 0, height = 0}
 			local kind = _ResourceService:GetTypeAndWait(ruid)
 			if not self:HasMonsterImageWaiter(loading) then self:FinishMonsterImageRead(ruid,loading,nil) return end
 			if kind == ResourceType.AnimationClip then
@@ -312,6 +315,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 						if sprite ~= nil and sprite.Width > 0 and sprite.Height > 0 then
 							local size = Vector2(sprite.Width, sprite.Height)
 							frames.sizes[frame.FrameIndex] = size
+							frames.pivots[frame.FrameIndex] = sprite.Pivot.x
 							frames.first = frames.first or size
 							frames.width = math.max(frames.width, size.x)
 							frames.height = math.max(frames.height, size.y)
@@ -324,6 +328,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 				if sprite ~= nil and sprite.IsLoadComplete and sprite.Width > 0 and sprite.Height > 0 then
 					frames.first = Vector2(sprite.Width, sprite.Height)
 					frames.sizes[0], frames.width, frames.height = frames.first, sprite.Width, sprite.Height
+					frames.pivots[0] = sprite.Pivot.x
 				end
 			end
 			if frames.first == nil then
@@ -417,8 +422,27 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local scale = self:MonsterArtScale(record, frames, fitBox)
 		local renderer = record.entity.SpriteGUIRendererComponent
 		renderer.PreserveSprite = PreserveSpriteType.None
-		renderer.LocalPosition = Vector2(0, 0)
 		renderer.LocalScale = Vector2(size.x * scale / fitBox.x, size.y * scale / fitBox.y)
+		-- Native art centers the frame box, but the body sits on the sprite pivot; spears/wings/tails push it sideways.
+		local pivotX = frames.pivots ~= nil and frames.pivots[frameIndex] or nil
+		record.monsterImagePivotShift = pivotX ~= nil and (0.5 - pivotX) * size.x * scale * box.x / fitBox.x or 0
+		record.monsterImagePivotFlip = nil
+		self:ApplyMonsterImageOffset(record)
+		if record.monsterPivotLogged ~= record.monsterId and not Environment:IsPublishedPlay() then
+			record.monsterPivotLogged = record.monsterId
+			log("[VRF] monster pivot id=" .. tostring(record.monsterId) .. " pivotX=" .. tostring(pivotX)
+				.. " shift=" .. tostring(record.monsterImagePivotShift) .. " localX=" .. tostring(renderer.LocalPosition.x))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMonsterImageOffset(table record)
+		-- Keeps the sprite pivot under the actor anchor (HP bar and status row) for both facings.
+		if record.avatar or record.monsterImagePivotShift == nil or not isvalid(record.entity) then return end
+		local renderer = record.entity.SpriteGUIRendererComponent
+		if record.monsterImagePivotFlip == renderer.FlipX then return end
+		record.monsterImagePivotFlip = renderer.FlipX
+		renderer.LocalPosition = Vector2(renderer.FlipX and -record.monsterImagePivotShift or record.monsterImagePivotShift, 0)
 	end
 
 
