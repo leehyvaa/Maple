@@ -22,7 +22,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			miningSpeed = catalog:GetNumber("MINING_ARC_DEGREES_PER_SECOND"),
 			miningTimeout = catalog:GetNumber("MINING_CHECK_TIMEOUT_SECONDS"),
 			lockSpeed = catalog:GetNumber("LOCK_DEGREES_PER_SECOND"),
-			lockLead = catalog:GetNumber("LOCK_ZONE_LEAD_DEGREES")
+			lockLead = catalog:GetNumber("LOCK_ZONE_LEAD_DEGREES"),
+			lockStroke = catalog:GetNumber("LOCK_ZONE_STROKE_WIDTH"),
+			miningStroke = catalog:GetNumber("MINING_ZONE_STROKE_WIDTH")
 		}
 		return self.Tuning
 	end
@@ -106,10 +108,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method table Layout(string kind)
 		-- Authored geometry of the two zone gauges; paths match patch_exploration_minigames_ui.cjs.
 		if kind == "LOCKPICK" then
-			return { span = 360, radius = 146, width = 16, red = "LockPanel/Track/ZoneRed",
+			return { span = 360, radius = 146, width = self:GetTuning().lockStroke, red = "LockPanel/Track/ZoneRed",
 				yellow = "LockPanel/Track/ZoneYellow", green = "LockPanel/Track/TargetArc", blue = "LockPanel/Track/PerfectArc" }
 		end
-		return { span = self:GetTuning().miningSpan, radius = 250, width = 24, red = "MiningPanel/Arc/ZoneRed",
+		return { span = self:GetTuning().miningSpan, radius = 250, width = self:GetTuning().miningStroke, red = "MiningPanel/Arc/ZoneRed",
 			yellow = "MiningPanel/Arc/ZoneYellow", green = "MiningPanel/Arc/ZoneGreen", blue = "MiningPanel/Arc/ZoneBlue",
 			needle = "MiningPanel/Arc/Needle" }
 	end
