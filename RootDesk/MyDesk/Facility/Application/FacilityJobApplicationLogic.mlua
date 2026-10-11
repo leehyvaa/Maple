@@ -215,7 +215,8 @@ script FacilityJobApplicationLogic extends Logic
 						local clientJob = pending:ProjectAutoJobForClient(currentHeader, { includeReplay = false })
 						clientJob.squadId = squadId
 						if clientJob.snapshot ~= nil then clientJob.snapshot.squadId = squadId end
-						local payload = { job = clientJob, serverNowUtcMs = nowUtcMs }
+						local payload = { job = clientJob, serverNowUtcMs = nowUtcMs,
+						gold = owner:GetComponent("script.PlayerResourceComponent"):GetData().gold }
 						return self:Result({ ok = true, code = "OK", mutated = false },
 							_HttpService:JSONEncode(payload), currentHeader.version or 0)
 					end
@@ -257,7 +258,7 @@ script FacilityJobApplicationLogic extends Logic
 			end
 		end
 		local payload = _MasterDataValueLogic:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs,
-			rivalTokens = rivalTokens })
+			rivalTokens = rivalTokens, gold = owner:GetComponent("script.PlayerResourceComponent"):GetData().gold })
 		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 	end

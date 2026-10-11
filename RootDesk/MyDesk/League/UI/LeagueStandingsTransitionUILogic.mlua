@@ -210,19 +210,13 @@ script LeagueStandingsTransitionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildRegularStatus()
-		-- Footer once the board has settled: a final round states the season verdict in its band colour, any
-		-- other round repeats the tier's cut-offs ("Top 2 promoted · #11 and below relegated").
+		-- Only a season-final verdict is shown below the settled regular standings.
 		local settlement = self.CachedSettlement
 		local verdict = _LeagueZonePresentationLogic:BuildVerdict(settlement)
 		if verdict ~= nil then
 			return _LeagueZonePresentationLogic:BuildVerdictLine(verdict, self.PromoteHex, self.RelegateHex)
 		end
-		local rule = _LeagueZonePresentationLogic:BuildRuleText(settlement ~= nil and settlement.standingsTransition or nil,
-			self.PromoteHex, self.RelegateHex)
-		if rule ~= "" then
-			return rule
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.league.043")
+		return ""
 	end
 
 	@ExecSpace("ClientOnly")

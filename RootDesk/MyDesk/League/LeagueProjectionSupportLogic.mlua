@@ -218,6 +218,8 @@ script LeagueProjectionSupportLogic extends Logic
 					level = character.level or 1,
 					power = combatant ~= nil and combatant.power or 0,
 					stats = character.stats or {},
+					-- Equipment-applied stats feed the shared 소대 분석 card, matching dispatch's practicalStats.
+					practicalStats = combatant ~= nil and combatant.stats or nil,
 					injurySeverity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE",
 					equipment = self:BuildCandidateEquipmentView(inventoryData, character.characterId),
 					available = eligibility.ok == true,
@@ -236,6 +238,32 @@ script LeagueProjectionSupportLogic extends Logic
 			return left.characterId < right.characterId
 		end)
 		return candidates
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRewardTableView()
+		-- Read-only 리그보상 card data (2026-10-11): the per-match chest odds and the season-end tier × rank rewards,
+		-- both read from the same catalogs settlement pays from. Values are never authored on the client.
+		return { match = _LeagueRewardChestDomainLogic:BuildOddsView(),
+			season = _LeagueSeasonRewardDomainLogic:BuildTableView() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDispatchPresetView(table squadData)
+		-- The lineup screen shares the 탐험하기 preset slots (squads.dispatchPresets PRESET:1..3); read-only copy.
+		local presets = {}
+		local source = type(squadData) == "table" and type(squadData.dispatchPresets) == "table"
+			and squadData.dispatchPresets or {}
+		for key, preset in pairs(source) do
+			if type(preset) == "table" then
+				local memberIds = {}
+				for _, memberId in ipairs(type(preset.memberIds) == "table" and preset.memberIds or {}) do
+					table.insert(memberIds, tostring(memberId))
+				end
+				presets[tostring(key)] = { memberIds = memberIds, version = tonumber(preset.version) or 1 }
+			end
+		end
+		return presets
 	end
 
 	@ExecSpace("ServerOnly")

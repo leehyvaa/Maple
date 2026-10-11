@@ -1,0 +1,88 @@
+@Logic
+script CostConfirmPopupPresenterLogic extends Logic
+
+	-- Shared S cost-confirm popup body (tools/msw/builders/lib/cost_confirm_panel_ui.cjs): Title, Cost/Row1..N
+	-- (Icon · Label · Amount), Question, Yes, No, Close. Owners keep their own dim, dismiss routes, click
+	-- bindings and request ownership; this presenter only paints the copy, the meso rows and the Yes state.
+	-- A short row paints its amount red and an optional warning replaces the question in red, like the
+	-- promotion and facility upgrade cost rows.
+
+	property string InkColor = "#1F3359"
+
+	property string ShortColor = "#D24040"
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity panel, string path, string value)
+		-- Writes one authored label under the panel when it exists.
+		local node = self:Child(panel, path)
+		if isvalid(node) and node.TextGUIRendererComponent ~= nil then node.TextGUIRendererComponent.Text = value or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Child(Entity panel, string path)
+		-- Resolves a slash-separated child path without global entity lookups.
+		local node = panel
+		for name in string.gmatch(path, "[^/]+") do
+			if not isvalid(node) then return nil end
+			node = node:GetChildByName(name)
+		end
+		return node
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Render(Entity panel, table model)
+		-- model = {title, rows={{label, amount, iconRuid, short}}, question, warning, yesText, noText, canConfirm}.
+		-- Returns the number of short rows painted red. Owners may re-render on every clock tick, so the owner logs.
+		if not isvalid(panel) or model == nil then return 0 end
+		self:SetText(panel, "Title", model.title)
+		local rows = model.rows or {}
+		local index = 1
+		local shortRows = 0
+		while isvalid(self:Child(panel, "Cost/Row" .. tostring(index))) do
+			local row = self:Child(panel, "Cost/Row" .. tostring(index))
+			local data = rows[index]
+			row.Enable = data ~= nil
+			if data ~= nil then
+				self:SetText(row, "Label", data.label)
+				self:SetText(row, "Amount", data.amount)
+				local amount = row:GetChildByName("Amount")
+				if isvalid(amount) and amount.TextGUIRendererComponent ~= nil then
+					amount.TextGUIRendererComponent.FontColor = Color.FromHexCode(data.short == true and self.ShortColor or self.InkColor)
+				end
+				local icon = row:GetChildByName("Icon")
+				if isvalid(icon) and icon.SpriteGUIRendererComponent ~= nil and (data.iconRuid or "") ~= "" then
+					icon.SpriteGUIRendererComponent.ImageRUID = DataRef(data.iconRuid)
+					icon.SpriteGUIRendererComponent.Color = Color.white
+				end
+				if data.short == true then shortRows += 1 end
+			end
+			index += 1
+		end
+		local warning = model.warning or ""
+		self:PaintQuestion(panel, warning ~= "" and warning or model.question, warning ~= "")
+		self:SetText(panel, "Yes", model.yesText)
+		self:SetText(panel, "No", model.noText)
+		local yes = panel:GetChildByName("Yes")
+		if isvalid(yes) and yes.ButtonComponent ~= nil then yes.ButtonComponent.Enable = model.canConfirm == true end
+		return shortRows
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowMessage(Entity panel, string message)
+		-- A failed request reports on the question line in red; the next Render restores the question.
+		if not isvalid(panel) or (message or "") == "" then return end
+		self:PaintQuestion(panel, message, true)
+		log("DE-UI COST_CONFIRM_MESSAGE panel=" .. tostring(panel.Name))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintQuestion(Entity panel, string text, boolean warning)
+		-- The question line doubles as the warning line so the S popup keeps one fixed layout.
+		self:SetText(panel, "Question", text)
+		local question = panel:GetChildByName("Question")
+		if isvalid(question) and question.TextGUIRendererComponent ~= nil then
+			question.TextGUIRendererComponent.FontColor = Color.FromHexCode(warning and self.ShortColor or self.InkColor)
+		end
+	end
+
+end
