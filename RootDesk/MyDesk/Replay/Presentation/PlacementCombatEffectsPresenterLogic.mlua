@@ -236,7 +236,15 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			and not record.dead and record.hp > 0 and (record.motionPlayRate or 1) or 1
 		-- Custom avatar actions capture cadence/replay at start; keep existing GUI pause/rate controls.
 		if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = actorRate
-		else record.entity.SpriteGUIRendererComponent.PlayRate = (record.dead and deathRate or actorRate) * motionRate end
+		else record.entity.SpriteGUIRendererComponent.PlayRate = (record.dead and deathRate or actorRate) * motionRate
+			* self:MonsterClipRate(record) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number MonsterClipRate(table record)
+		-- Some native clips are authored too fast for the combat board; slow only those monsters' sprite playback.
+		local rates = {boss_crimson_balrog = 0.6, mon_ruins_crimson_balrog_elite = 0.6}
+		return rates[record.monsterId or ""] or 1
 	end
 
 
