@@ -554,7 +554,9 @@ RunHistory의 summary는 빈 보상 하위 테이블을 생략하는 JSON-safe �
 
 순수 수동 실행의 콜론 없는 ID와 자동→수동 인계에서 유지된 `auto:<guid>` ID를 모두 조회한다. `auto:` 뒤 식별자는 비어 있거나 추가 콜론을 포함할 수 없고, 다른 콜론 접두사는 기존처럼 거절한다. 인계 시 ID를 다시 발급하거나 기존 `manual-replay:auto:<guid>` 저장 키를 바꾸지 않는다.
 
-`SaveManualReplayArchive`의 저장 호출이 실패 결과를 반환하면 같은 실행 ID를 `LoadManualReplay`로 한 번 확인한다. 선행 정산 시도의 아카이브가 남아 있고 기존 스키마·배치 지문·실행 ID 검증을 통과하면 그 키를 사용해 `replayAvailable=true`를 유지한다. 본문이 없거나 조회·검증에 실패하면 원래 저장 오류를 유지하고 `ClaimManual`은 `replayAvailable=false`와 빈 `replayStorageKey`를 기록한다. 확인 중 해석 예외도 원래 저장 실패로 처리한다. 정상 저장에는 추가 조회가 없으며, 저장 전 스키마 거절이나 이미 완료된 정산의 중복 요청에는 이 재확인을 추가하지 않는다.
+`SaveManualReplayArchive`의 저장 호출이 실패 결과를 반환하면 같은 실행 ID를 `LoadManualReplay`로 한 번 확인한다. 선행 정산 시도의 아카이브가 남아 있고 기존 스키마·배치 지문·실행 ID 검증을 통과하면 그 키를 사용해 `replayAvailable=true`를 유지한다. 본문이 없거나 조회·검증에 실패하면 원래 저장 오류를 유지하고 `ClaimManual`은 `replayAvailable=false`와 빈 `replayStorageKey`를 기록한다. 확인 중 해석 예외도 원래 저장 실패로 처리한다. 단일 값 정상 저장에는 추가 조회가 없으며, 저장 전 스키마 거절이나 이미 완료된 정산의 중복 요청에는 이 재확인을 추가하지 않는다.
+
+압축 후보 선택 뒤에도 UTF-8 300,000바이트를 넘으면 `SaveLargeManualReplay`가 기존 `ExplorationCheckpointStorageLogic`에 완전한 본문을 분할 저장한다(조각당 280,000바이트 이하, 최대 8조각). 모든 조각의 저장 성공 뒤 같은 `manual-replay:<runId>` 키에 `schemaVersion=1`, `storageCodec=MANUAL_REPLAY_CHECKPOINT_1`, `replayKind=MANUAL`, `runId`, `detailCheckpoint={prefix,count,bytes}`를 기록한다. 큰 기록의 재시도는 먼저 기존 기록을 조회·검증해 재사용하며, 오류·미지원 형식은 덮어쓰지 않는다. 조각 누락·길이 불일치·본문 식별자 불일치는 실패로 닫는다. 소유 기록의 저장 결과가 불확실하면 조각을 보존한다. 응답 유실 뒤 늦게 확정될 수 있는 기록의 의존성을 지우지 않으며, 소유 기록이 끝내 게시되지 않은 조각의 자동 정리는 추가하지 않는다. `DeleteManualReplayArchive`는 삭제 예약의 조각 정리가 성공한 뒤에만 소유 기록을 지우며, 실패한 예약은 재시도한다. 문의 진단과 마이그레이션 백업도 같은 분할 참조를 읽는다. 기존 평문·Packed8191·구조 사전 기록을 재작성하거나 보상·영수증을 변경하지 않는다. 구버전 서버는 새 코덱을 읽을 수 없으므로 롤백 때 이 읽기·삭제 호환 코드를 유지해야 한다.
 
 `RunHistory.pendingReplayDeletes`는 최근 기록에서 퇴거된 수동 리플레이의 삭제 예약이다. 수동 비중복 정산은 새 기록 추가 전에 이전에 저장된 예약을 처리하고, 성공한 삭제의 예약 해제를 같은 정산 commit에 포함한다. 삭제 실패 예약은 유지하며 정리 예외는 정리 전 payload로 복원한다. 후속 정산 저장 실패로 복원된 예약은 이미 없는 본문에도 멱등 재시도한다. 현재 정산이 새로 만든 예약은 commit 전에 실행하지 않는다. 기존 기록 조회도 예약을 처리한다. 저장 코덱은 `RUN_HISTORY_ROWS_1`이며 최대 30720바이트 한도를 유지한다. 계속 실패하는 삭제 예약의 폐기·유실 보정 정책은 추가하지 않는다.
 
