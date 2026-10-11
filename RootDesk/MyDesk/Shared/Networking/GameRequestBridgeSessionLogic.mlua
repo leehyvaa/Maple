@@ -86,7 +86,12 @@ script GameRequestBridgeSessionLogic extends Logic
 			_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCalculateMiniGameTest", function()
 				local authRequestId = "minigame-test-" .. tostring(requestId)
 				if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, authRequestId) ~= "OK" then return end
-				if Environment:IsPublishedPlay() or not _OperatorBridgeAuthorizationValidatorLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
+				-- Read-only synthetic preview: Maker play only. Maker test accounts are not on the operator roster,
+				-- so an operator capability check silently dropped every request and the menu timed out.
+				if Environment:IsPublishedPlay() or not Environment:IsMakerPlay() then
+					log_warning("DE-MINIGAME_TEST REJECTED reason=NOT_MAKER_PLAY")
+					return
+				end
 			if requestId < 1 or requestId > 2147483647 or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
 			if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "SPIKE_PATH" and kind ~= "ARROW_DODGE" then return end
 			if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
