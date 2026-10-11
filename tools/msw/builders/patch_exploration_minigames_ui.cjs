@@ -155,16 +155,16 @@ function patchMinigames(b) {
   box('MiningPanel/Gauge/Needle',[-330,0],[7,82],C.warning,10);
   poly('MiningPanel/Gauge/Needle/Head',[[-9,8],[0,-7],[9,8]],C.cream,11,{pos:[0,49],rect_size:[24,24]});
   label('MiningPanel/Hint','MAX에 가깝게 타격할수록 채광 점수가 높아집니다',[0,-165],[900,44],23,C.muted,{enable:false});
-  // Mining zone gauge: a 90 degree arc (radius 250) whose center sits below the panel; only the rim is drawn.
-  b.empty(p('MiningPanel/Arc'),{pos:[0,-330],rect_size:[600,600]});layer(p('MiningPanel/Arc'),12);
-  line('MiningPanel/Arc/Frame',circle(282,24,-47,47),'#203139',8,1,{rect_size:[600,600]});
-  line('MiningPanel/Arc/ZoneRed',circle(250,24,-45,45),'#DB4D45',52,2,{rect_size:[600,600]});
-  line('MiningPanel/Arc/ZoneYellow',circle(250,12,-17,17),'#FACC45',52,3,{rect_size:[600,600]});
-  line('MiningPanel/Arc/ZoneGreen',circle(250,8,-8,8),'#54D16B',52,4,{rect_size:[600,600]});
-  line('MiningPanel/Arc/ZoneBlue',circle(250,4,-1.5,1.5),'#4D9EFF',52,5,{rect_size:[600,600]});
+  // Mining zone gauge: a 90 degree arc (radius 250, 260px band spanning radius 120-380) whose outer edge sits just under the ore art.
+  b.empty(p('MiningPanel/Arc'),{pos:[0,-400],rect_size:[800,800]});layer(p('MiningPanel/Arc'),12);
+  line('MiningPanel/Arc/Frame',circle(392,24,-46,46),'#203139',8,1,{rect_size:[800,800]});
+  line('MiningPanel/Arc/ZoneRed',circle(250,24,-45,45),'#DB4D45',260,2,{rect_size:[800,800]});
+  line('MiningPanel/Arc/ZoneYellow',circle(250,12,-17,17),'#FACC45',260,3,{rect_size:[800,800]});
+  line('MiningPanel/Arc/ZoneGreen',circle(250,8,-8,8),'#54D16B',260,4,{rect_size:[800,800]});
+  line('MiningPanel/Arc/ZoneBlue',circle(250,4,-1.5,1.5),'#4D9EFF',260,5,{rect_size:[800,800]});
   b.empty(p('MiningPanel/Arc/Needle'),{pos:[0,0],rect_size:[20,20]});layer(p('MiningPanel/Arc/Needle'),10);
-  box('MiningPanel/Arc/Needle/Bar',[0,250],[12,92],C.warning,1);
-  poly('MiningPanel/Arc/Needle/Head',[[-14,10],[0,-10],[14,10]],C.cream,2,{pos:[0,306],rect_size:[30,30]});
+  box('MiningPanel/Arc/Needle/Bar',[0,250],[12,280],C.warning,1);
+  poly('MiningPanel/Arc/Needle/Head',[[-14,10],[0,-10],[14,10]],C.cream,2,{pos:[0,402],rect_size:[30,30]});
   b.empty(p('MiningPanel/Impact'),{pos:[0,75],rect_size:[310,240],enable:false});layer(p('MiningPanel/Impact'),30);
   for(let i=0;i<10;i++) {const a=i*Math.PI/5;line(`MiningPanel/Impact/Ray${i+1}`,[[Math.cos(a)*100,Math.sin(a)*65],[Math.cos(a)*142,Math.sin(a)*100]],i%2?C.cream:C.cyan,3,1,{rect_size:[310,240]});}
   const cracks=[[[0,38],[-12,21],[4,4],[-7,-19]],[[4,4],[32,-8],[48,-29]],[[-7,-19],[-38,-26],[-49,-44]],[[32,-8],[57,5],[81,-3]]];

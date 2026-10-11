@@ -1671,7 +1671,7 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
 
 ### 7.4 채광하기
 
-> **2026-10-11 구현:** `ManualExplorationMiniGameTimingLogic`의 색 구간 판정으로 동작합니다. 색 비율·진행도·최대 타격 수·피드백 시간은 `ManualPresentationRuleData`의 `ZONE_*`, 원호 각도·바늘 속도는 `MINING_ARC_DEGREES`(90°)·`MINING_ARC_DEGREES_PER_SECOND`(75°/s, 감각 보정 0.6~1.4배)입니다. 색 구간 띠 두께는 `MINING_ZONE_STROKE_WIDTH`(52px), 자물쇠 링 두께는 `LOCK_ZONE_STROKE_WIDTH`(30px)입니다.
+> **2026-10-11 구현:** `ManualExplorationMiniGameTimingLogic`의 색 구간 판정으로 동작합니다. 색 비율·진행도·최대 타격 수·피드백 시간은 `ManualPresentationRuleData`의 `ZONE_*`, 원호 각도·바늘 속도는 `MINING_ARC_DEGREES`(90°)·`MINING_ARC_DEGREES_PER_SECOND`(75°/s, 감각 보정 0.6~1.4배)입니다. 색 구간 띠 두께는 `MINING_ZONE_STROKE_WIDTH`(260px, 반지름 120~380 부채꼴 띠), 자물쇠 링 두께는 `LOCK_ZONE_STROKE_WIDTH`(30px)입니다.
 
 | 항목 | 내용 |
 |------|------|
