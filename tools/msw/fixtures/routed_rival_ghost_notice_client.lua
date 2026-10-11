@@ -26,14 +26,10 @@ assert(nodeId ~= "" and manual.graph ~= nil and manual.graph.nodeLayout ~= nil
 local presenter = _ManualCombatOutcomePresenterLogic
 local map = _ManualExplorationMapPresenterLogic
 -- The session must already have seen this run once, otherwise the row would be treated as history.
-if manual.routedRivalNotices == nil then manual.routedRivalNotices = {} end
 local baseline = presenter.NoticeRunId == run.runId
-if not baseline then
-    -- Same history rule as the presenter: rows already present never replay.
-    presenter:UseRun(run.runId)
-    for _, old in ipairs(manual.routedRivalNotices) do presenter.Seen["rival-rout:" .. tostring(old.partyId)] = true end
-    presenter.NoticeRunId = run.runId
-end
+assert(baseline, "the presenter must establish a baseline even when the server omits empty notices")
+local originalNotices = manual.routedRivalNotices
+if manual.routedRivalNotices == nil then manual.routedRivalNotices = {} end
 local row = { partyId = "QA_GHOST", nodeId = nodeId }
 table.insert(manual.routedRivalNotices, row)
 log("[VRF] ROUT_NOTICE_CLIENT staged node=" .. nodeId .. " baseline=" .. tostring(baseline))
@@ -54,6 +50,7 @@ _TimerService:SetTimerOnce(function()
     for index = #(manual.routedRivalNotices or {}), 1, -1 do
         if manual.routedRivalNotices[index] == row then table.remove(manual.routedRivalNotices, index) end
     end
+    if originalNotices == nil and #(manual.routedRivalNotices or {}) == 0 then manual.routedRivalNotices = nil end
     log((released and not replayed and "[VRF] ROUT_NOTICE_CLIENT PASS" or "[VRF] ROUT_NOTICE_CLIENT FAIL")
         .. " released=" .. tostring(released) .. " replayed=" .. tostring(replayed))
 end, hold + fade + 1)

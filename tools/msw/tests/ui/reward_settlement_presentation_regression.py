@@ -160,6 +160,7 @@ class RewardSettlementRegression(unittest.TestCase):
             assert(v.ConfirmButton.Text=='결과 바로 보기')
             advance(0.2);v:Confirm()
             assert(not v.SettlementSequenceRunning and v.ScreenRoot.Enable and complete==0)
+            assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==1 and v.RewardWindow.CanvasGroupComponent.Interactable)
             assert(v.SettlementMesoAmount.Text=='900' and v.SettlementHudGoldText.Text=='1900')
             assert(#v.CurrentSummary.rows==1 and v.CurrentSummary.rows[1].quantity==5)
             assert(v.SettlementBreakdown.Text:find('기본 200 + 마나석 변환 400',1,true))
@@ -215,6 +216,7 @@ class RewardSettlementRegression(unittest.TestCase):
         self.h.lua.execute('''
             reduced=true;v:OpenFinalSettlement(receipt(0))
             assert(not v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='200')
+            assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==1 and v.RewardWindow.CanvasGroupComponent.Interactable)
             assert(v.ConfirmButton.Text=='확인' and complete==0)
         ''')
 
@@ -323,6 +325,69 @@ class RewardSettlementRegression(unittest.TestCase):
             _ManualCombatOutcomePresenterLogic={StageLoss=function() loss=true;return true end}
             run.state='FINISHED_UNCLAIMED';h.PendingSummary={sourceKind='RIVAL',outcome='LOSS',runId='R',version=7,rows={}}
             assert(h:PresentStaged() and lastAction=='RESUME_MANUAL' and loss)
+        ''')
+
+    # League score-only receipt (2026-10-11): cards come from cargo.leagueConversion, vanish one by one and
+    # the bottom total counts up to the committed final score; nothing converts to meso or reaches the overlay.
+    def league_ports(self):
+        self.h.lua.execute('''
+            leagueRules={LEAGUE_SCORE_VANISH_STEP_SECONDS=0.14,LEAGUE_SCORE_VANISH_FADE_SECONDS=0.45,
+                LEAGUE_SCORE_VANISH_MAX_SPAN_SECONDS=2.4,LEAGUE_SCORE_COUNT_MIN_SECONDS=0.8}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,id) local value=leagueRules[id];assert(value,id);return value end}
+            function leagueReceipt(n,score)
+                local rows={}
+                for i=1,n do rows[i]={kind='RESOURCE_ITEM',resourceId=i%2==0 and 'low_mana_stone' or 'low_ore',
+                    quantity=i,isManaStone=i%2==0} end
+                return {cargo={gold=0,manaSettlement={rows={},totalMeso=0},mesoBonus={baseMeso=0,bonusMeso=0,totalMeso=0},
+                    walletRewards={schemaVersion=1,low_ore=0},explorationScore=40,
+                    leagueConversion={schemaVersion=1,rule='LEAGUE_SCORE_ONLY_V1',rows=rows,forfeitedGold=900}},
+                    leagueScore=score,previousGold=1000,newGold=1000,onCompleted=function() complete=complete+1 end}
+            end
+        ''')
+
+    def test_league_receipt_vanishes_cards_one_by_one_and_counts_final_score(self):
+        self.league_ports()
+        self.h.lua.execute('''
+            bindCells()
+            v:OpenFinalSettlement(leagueReceipt(5,{base=100,resource=400,rivalDefeat=50,bossBonus=0,total=550}))
+            assert(#v.CurrentSummary.rows==5 and not v.SettlementHudProxy.Enable)
+            assert(v.SettlementMesoLabel.Text=='최종점수' and v.TitleText.Text=='리그 경기 정산')
+            assert(advanceUntil('LEAGUE_VANISH n=5',5))
+            local cells={};for i=1,5 do cells[i]=v.RowEntityByIndex[i] end
+            advance(0.2)
+            -- Staggered: the first cards are fading while the later ones are still whole.
+            assert(cells[1].FontColor.a<1 and cells[2].FontColor.a<1 and cells[5].FontColor.a==1)
+            assert(v.SettlementMesoAmount.Text=='0')
+            assert(advanceUntil('COMPLETE phase=LEAGUE_SCORE',5))
+            assert(v.SettlementMesoAmount.Text=='550' and #v.CurrentSummary.rows==0 and visibleRows==0)
+            assert(v.EmptyText.Text=='모든 획득물이 리그 점수로 환산되었습니다')
+            assert(v.SettlementBreakdown.Text:find('기본 100 + 탐험 400',1,true))
+            assert(not vrfIndex('MANA_CONVERT') and not vrfIndex('CRUMBLE') and not vrfIndex('REFLOW_DONE'))
+            advance(0.3);v:Confirm();assert(complete==1 and #acquired==0)
+        ''')
+
+    def test_league_skip_and_reduced_motion_land_on_final_score(self):
+        self.league_ports()
+        self.h.lua.execute('''
+            bindCells()
+            v:OpenFinalSettlement(leagueReceipt(3,{base=100,resource=0,rivalDefeat=0,bossBonus=0,total=100}))
+            advance(0.3);v:Confirm()
+            assert(not v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='100' and #v.CurrentSummary.rows==0)
+            reduced=true
+            -- A claim reply without the league view still never shows meso; the score reads as unknown.
+            v:OpenFinalSettlement(leagueReceipt(2,nil))
+            assert(not v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='-' and v.SettlementBreakdown.Text=='')
+            assert(v.SettlementMesoLabel.Text=='최종점수')
+        ''')
+
+    def test_league_receipt_without_conversion_keeps_meso_sequence(self):
+        # Pre-rule (unpinned) league matches and every exploration receipt still convert mana stones to meso.
+        self.league_ports()
+        self.h.lua.execute('''
+            local r=receipt(2);r.leagueScore={total=999}
+            v:OpenFinalSettlement(r);assert(v.SettlementHudProxy.Enable and v.SettlementMesoLabel.Text~='최종점수')
+            advance(4.5);assert(vrfIndex('COMPLETE phase=MESO') and v.SettlementMesoAmount.Text=='400')
+            assert(not vrfIndex('LEAGUE_VANISH'))
         ''')
 
 if __name__=='__main__': unittest.main(verbosity=2)

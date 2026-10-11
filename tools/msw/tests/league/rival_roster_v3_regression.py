@@ -538,6 +538,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
             fixtureRefreshes=0
             view.Refresh=function() fixtureRefreshes=fixtureRefreshes+1 end
             _UIScreenStateLogic={Navigate=function() error('registration must not navigate to exploration') end}
+            fixtureMakerOnly=true
+            _LaunchFeatureGateLogic={IsMakerOnlyVisible=function() return fixtureMakerOnly end}
         ''')
         view=self.h.lua.globals()._LeagueEntryUILogic
         self.h.call('HeadquartersLeaguePresenterLogic','ApplyExpeditionLevel',2)
@@ -552,6 +554,11 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.h.call('LeagueEntryUILogic','ApplyEntryOptions',dict(state,diamondRosterRequired=False))
         self.assertTrue(view.AutoProgressButton.Entity.Enable)
         self.assertEqual(view.StartButton.Entity.TextGUIRendererComponent.Text,'ui.league.007')
+        # Live (published) play hides auto progress like the dispatch auto-explore toggle (2026-10-12).
+        self.h.lua.execute('fixtureMakerOnly=false')
+        self.h.call('LeagueEntryUILogic','ApplyEntryOptions',dict(state,diamondRosterRequired=False))
+        self.assertFalse(view.AutoProgressButton.Entity.Enable)
+        self.h.lua.execute('fixtureMakerOnly=true')
         self.h.lua.execute("_GameRequestBridgeLeagueLogic={RequestStartLeagueMatch=function() error('entry read must not create or resume a match') end}")
         self.h.call('LeagueEntryUILogic','ApplyEntryOptions',dict(state,pendingMatchOpen=True,diamondRosterRequired=False))
         self.assertEqual(view.State,'CONTENT')

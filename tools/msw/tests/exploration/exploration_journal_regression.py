@@ -246,6 +246,7 @@ def resume_harness():
     """
     h = footprint_harness()
     for name, methods in (
+        ("UITransitionStatusLogic", None),
         ("ManualExplorationMapGraphPresenterLogic", None),
         ("ManualExplorationMapGraphRequestPresenterLogic", None),
         ("ManualExplorationRequestViewPolicyLogic", None),
@@ -368,6 +369,7 @@ def resume_harness():
             ctx.GetPlayerParty=function() return v:GetPlayerParty() end
             ctx.GetNodeFunctionChoiceOpen=function() return v.NodeFunctionChoiceOpen end
             ctx.GetAbandonConfirmOpen=function() return v.AbandonConfirmOpen end
+            ctx.IsSharedBossRecoveryActive=function() return v.SharedBossRecovery~=nil end
             ctx.Render=function() v:Render() end
             ctx.PresentPendingActivityIfNeeded=function() v:PresentPendingActivityIfNeeded() end
             ctx.AnimatePartyMarker=function(a,b) v:AnimatePartyMarker(a,b) end
@@ -403,6 +405,42 @@ def resume_harness():
 
 
 class JournalResumeRegression(unittest.TestCase):
+    def test_replay_transition_keeps_its_deliberate_input_lock(self):
+        h = resume_harness()
+        h.lua.execute('''
+            deliverResume()
+            resumeView:SetRunInteractionEnabled(false)
+            _UITransitionStatusLogic:SetBusy('fixture-replay-transition',true)
+            for i=1,20 do _ManualExplorationRequestPollSupportLogic:SupportPoll('default') end
+            assert(not resumeView.InventoryButton.Enable and #observed.warnings==0)
+            _UITransitionStatusLogic:SetBusy('fixture-replay-transition',false)
+            _ManualExplorationRequestPollSupportLogic:SupportPoll('default')
+            assert(resumeView.InventoryButton.Enable and #observed.warnings==1)
+        ''')
+
+    def test_boss_recovery_and_pending_replay_locks_are_not_recovered_by_poll(self):
+        h = resume_harness()
+        h.lua.execute('''
+            deliverResume()
+            local view=resumeView
+            view.Manual.currentNodeType='BOSS'
+            view.SharedBossRecovery={replay={runId=view.Run.runId}}
+            view:SetRunInteractionEnabled(true)
+            for i=1,20 do _ManualExplorationRequestPollSupportLogic:SupportPoll('default') end
+            assert(not view.InventoryButton.Enable and #observed.warnings==0,
+                'boss recovery is an intentional lock, not a repeated recovery failure')
+            view.SharedBossRecovery=nil
+            view.Run.pendingBattleId='unfinished-boss'
+            view:SetRunInteractionEnabled(false)
+            for i=1,20 do _ManualExplorationRequestPollSupportLogic:SupportPoll('default') end
+            assert(not view.InventoryButton.Enable and #observed.warnings==0,
+                'an owned pending replay must keep map commands locked')
+            view.Run.pendingBattleId=''
+            _ManualExplorationRequestPollSupportLogic:SupportPoll('default')
+            assert(view.InventoryButton.Enable and #observed.warnings==1,
+                'an orphan lock must still recover after the actual replay is cleared')
+        ''')
+
     def test_encounter_and_live_auto_locks_do_not_trigger_repeated_recovery(self):
         h = resume_harness()
         h.lua.execute('''

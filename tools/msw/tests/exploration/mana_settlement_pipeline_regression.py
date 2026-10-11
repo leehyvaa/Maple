@@ -385,6 +385,74 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
             end
         """)
 
+    def test_pinned_league_run_freezes_score_only_cargo_and_credits_nothing(self):
+        # 2026-10-11 league reward rule: a league run pinned at start (manual run / live-auto session run)
+        # freezes a cargo that credits no meso, mana stones, resources or items. The league score input
+        # (explorationScore), character XP (switch on) and every receipt key stay; unpinned runs pay as before.
+        self.h.load_class("SquadRuleCatalogLogic", {"GetLeagueSquadId", "GetLeagueScoreOnlyRewardRule",
+                                                    "ResolveLeagueRewardRule"})
+        self.h.load_class("ManaStoneSettlementPolicyLogic", {"IsManaStone"})
+        self.lua.execute("""
+            local squads=_SquadRuleCatalogLogic
+            local pin=squads:ResolveLeagueRewardRule('squad-league','STANDARD')
+            assert(pin=='LEAGUE_SCORE_ONLY_V1')
+            assert(squads:ResolveLeagueRewardRule('squad-a','STANDARD')=='')
+            assert(squads:ResolveLeagueRewardRule('squad-league','PRACTICE')=='')
+            local original=acquire
+            local pinNext=''
+            acquire=function(kind,retainedBp)
+                local envelope,bag=original(kind,retainedBp)
+                local inner=envelope.manual or envelope.autoSimulation.run
+                if pinNext~='' then inner.leagueRewardRule=pinNext end
+                return envelope,bag
+            end
+            for _,kind in ipairs({'MANUAL','AUTO'}) do
+                pinNext=''
+                local legacy=setupAccount(kind,10000)
+                local legacyCargo=legacy.handles[legacy.domain]:GetData().run.settlement.cargo
+                assert(legacyCargo.leagueConversion==nil and legacyCargo.gold>0,'unpinned run must keep paying')
+                pinNext=pin
+                local account=setupAccount(kind,10000)
+                local cargo=account.handles[account.domain]:GetData().run.settlement.cargo
+                assert(cargo.gold==0 and cargo.manaSettlement.totalMeso==0 and #cargo.manaSettlement.rows==0)
+                assert(cargo.mesoBonus.baseMeso==0 and cargo.mesoBonus.bonusMeso==0 and cargo.mesoBonus.totalMeso==0)
+                assert(cargo.items==nil and cargo.lostRows==nil)
+                for id,quantity in pairs(cargo.walletRewards) do
+                    if id~='schemaVersion' then assert(quantity==0,id..' still credited') end
+                end
+                assert(cargo.explorationScore==legacyCargo.explorationScore,'league score input changed')
+                assert(cargo.expPerCharacter==legacyCargo.expPerCharacter,'character XP switch defaults to granting')
+                assert(cargo.retainedBp==legacyCargo.retainedBp and cargo.cargoId==legacyCargo.cargoId)
+                local conversion=cargo.leagueConversion
+                assert(conversion.rule==pin and conversion.forfeitedGold==legacyCargo.gold and #conversion.rows>0)
+                assert(conversion.grantsExperience==true)
+                assert(cargo.settlementRuleVersion==legacyCargo.settlementRuleVersion..'+league-score-only-v1')
+                assert(grant(account).ok)
+                local resources=account.handles.Resources:GetData()
+                assert(resources.gold==7,'league match credited meso')
+                assert(resources.wallet.low_mana_stone==2 and resources.wallet.mid_mana_stone==3
+                    and resources.wallet.high_mana_stone==4 and resources.wallet.low_ore==11
+                    and resources.wallet.high_ore==13,'league match credited resources')
+                local settlement=account.handles[account.domain]:GetData().run.settlement
+                local entry=account.handles.RunHistory:GetData().entries[settlement.settlementId]
+                assert(entry~=nil and entry.summary.gold==0,'history must record the zero credit once')
+                -- A reloaded duplicate stage replays the same frozen zero credit.
+                for key,raw in pairs(account.saved) do account.handles[key]:RestorePayload(raw) end
+                local data=account.handles[account.domain]:GetData()
+                data.run.settlement.state='GRANT_RESOURCES'
+                account.handles[account.domain]:ReplaceData(data)
+                assert(grant(account).ok and account.handles.Resources:GetData().gold==7)
+            end
+            -- The one named switch: off zeroes character XP only for newly frozen league cargo.
+            _SettlementLogic.LeagueScoreOnlyGrantsExperience=false
+            pinNext=pin
+            local account=setupAccount('MANUAL',10000)
+            local cargo=account.handles[account.domain]:GetData().run.settlement.cargo
+            assert(cargo.expPerCharacter==0 and cargo.leagueConversion.grantsExperience==false)
+            _SettlementLogic.LeagueScoreOnlyGrantsExperience=true
+            acquire=original
+        """)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

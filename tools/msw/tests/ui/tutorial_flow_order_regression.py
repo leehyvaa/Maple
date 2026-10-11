@@ -82,6 +82,14 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             flow.LayoutConfirm = function() end
             flow.TitleText, flow.BodyText, flow.MessagePanel = { Text = "" }, { Text = "" }, {}
             flow.SetConfirmMode = function(self, confirm) if confirm then confirmShown = confirmShown + 1 end end
+            -- The closing message frames the current screen's "?" (2026-10-11); mask geometry is outside.
+            helpButton = { EnabledInHierarchy = true, VisibleInHierarchy = true }
+            _HelpOverlayLogic.NativeButtonPath = function() return "" end
+            _HelpOverlayLogic.HelpButton = { Entity = helpButton }
+            _HelpOverlayLogic.IntroCardKey = ""
+            maskTarget = nil
+            flow.PositionMask = function(self, step, target) maskTarget = target; return true end
+            flow.FitClosingMessage = function() end
         """)
 
     def test_flow_starts_with_first_expedition_and_ends_at_scout(self):
@@ -201,16 +209,69 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(#films == 1 and films[1] == "SCOUT:RECRUIT_INFO" and not flow.TutorialRoot.Enable)
             flow:ObserveSignal("HELP_READ:MANAGEMENT")
             assert(not flow.Completed, "another film does not finish the step")
-            cardBlocking = true
             flow:ObserveSignal("HELP_READ:SCOUT:RECRUIT_INFO")
-            assert(flow.Completed and not flow.Skipped)
-            flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
-            assert(#notices == 0, "completion notice must wait for the scout card")
+            assert(flow.Completed and not flow.Skipped and flow.CompletionNoticePending)
+            assert(_OnboardingPresentationGateLogic.HelpButtonSpotlight == true, "the ? stays shown for the closing frame")
+            local function tick() flow.LayoutElapsed = 1; flow:OnUpdate(0.1) end
+            -- 2026-10-11: nothing shows over the recruit contract any more.
+            tick()
+            assert(not flow.ClosingVisible and not flow.TutorialRoot.Enable, "closing waits for the contract to close")
+            -- Its 확인 closes the contract; a first-entry card, a popup or a level-up notice still goes first.
+            _RecruitRevealUILogic.Active = nil
+            cardBlocking = true
+            tick()
+            assert(not flow.ClosingVisible, "a first-entry card goes first")
             cardBlocking = false
+            filmState = "COVERED"
+            tick()
+            assert(not flow.ClosingVisible, "a popup or notice over the screen goes first")
+            filmState = "READY"
+            helpButton.EnabledInHierarchy = false
+            tick()
+            assert(not flow.ClosingVisible, "only a shown ? is framed")
+            helpButton.EnabledInHierarchy = true
+            tick()
+            assert(flow.ClosingVisible and flow.TutorialRoot.Enable and maskTarget == helpButton)
+            assert(flow.BodyText.Text == "ui.p2.common.tutorial.complete"
+                and flow.TitleText.Text == "ui.p2.common.tutorial.complete.title" and confirmShown == 2)
+            flow:Confirm()
+            assert(not flow.ClosingVisible and not flow.CompletionNoticePending and not flow.TutorialRoot.Enable)
+            assert(_OnboardingPresentationGateLogic.HelpButtonSpotlight == false and #navigations == 1)
+            tick()
+            assert(not flow.TutorialRoot.Enable and confirmShown == 2, "shown once")
+            assert(#notices == 0, "the shared notice popup is no longer used")
+        """)
+
+    def test_closing_message_ends_when_the_framed_help_button_is_pressed(self):
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = "SCOUT"
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "EXPLAIN_RECRUIT", grantGeneration = 1, rewardGranted = true })
+            assert(flow.Completed and flow.CompletionNoticePending, "a mid-step save still finishes with the message")
             flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
-            assert(#notices == 1 and notices[1] == "TUTORIAL_COMPLETE")
+            assert(flow.ClosingVisible)
+            -- Pressing the framed "?" opens the help film: that is what the message pointed at.
+            local open = true
+            _HelpOverlayLogic.IsOpen = function() return open end
             flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
-            assert(#notices == 1, "notice shown once")
+            assert(not flow.ClosingVisible and not flow.CompletionNoticePending)
+            open = false
+            flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
+            assert(not flow.TutorialRoot.Enable)
+        """)
+
+    def test_completed_saves_never_show_the_closing_message(self):
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = "SCOUT"
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "EXPLAIN_RECRUIT", completed = true,
+                grantGeneration = 1, rewardGranted = true })
+            flow.LayoutElapsed = 1; flow:OnUpdate(0.1)
+            assert(not flow.CompletionNoticePending and not flow.ClosingVisible and not flow.TutorialRoot.Enable)
+            -- A pending message from this session is dropped by a reset generation.
+            flow.CompletionNoticePending = true
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "ENTER_EXPEDITION", grantGeneration = 2, rewardGranted = true })
+            assert(not flow.CompletionNoticePending and _OnboardingPresentationGateLogic.HelpButtonSpotlight == false)
         """)
 
     def test_missing_skill_stone_skips_the_select_and_apply_lessons(self):

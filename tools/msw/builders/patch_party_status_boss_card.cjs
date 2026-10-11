@@ -2,8 +2,10 @@
 
 // In-dungeon boss card on the party-status HUD, top right where the rival strip sits in PvP battles.
 // BossCard: portrait, role, name, HP. BossDetail (directly under the card): stats + six skill slots.
-// BossSkillTooltip: shared info card for a hovered skill icon. Card, panel and slots are Buttons so
-// ButtonStateChangeEvent(Hover/Normal) drives them. Runtime: BossStatusCardPresenterLogic.
+// BossSkillTooltip: shared info card for a hovered skill icon. Card and panel are Buttons so
+// ButtonStateChangeEvent(Hover/Normal) drives them; skill slots also take UITouchEnter/Exit on the slot
+// and its TouchArea (final grid: patch_remaining_ui_qa repairBoss -> patch_boss_detail_skill_hover).
+// Runtime: BossStatusCardPresenterLogic.
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const { authorInfoTooltip, authorSkillSlot, TOOLTIP_SKIN } = require("./lib/monster_info_tooltip_layout.cjs");
 

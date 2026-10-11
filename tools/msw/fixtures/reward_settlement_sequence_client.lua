@@ -11,6 +11,10 @@
 -- (DROP_DONE seconds may read a little above 0.70 on slow frames; the motion is frame-time driven.)
 -- Final counters: SUCCESS meso 1,450 / HUD 2,450; LOST meso 450 / HUD 1,450.
 -- Pressing "결과 바로 보기" mid-way logs COMPLETE phase=<current phase> with the same final rows.
+--   LEAGUE (2026-10-11 league score-only receipt): DROP_DONE -> CARDS_DEALT n=5 rows=5 lost=0
+--            -> LEAGUE_VANISH n=5 rows=5 score=1230 seconds=1.01 -> LEAGUE_VANISH_DONE n=5
+--            -> COMPLETE phase=LEAGUE_SCORE rows=0. Bottom label 최종점수 counts 0 -> 1,230; no HUD meso,
+--            no acquired overlay on confirm.
 local CASE = "SUCCESS"
 
 local kept = {
@@ -18,7 +22,23 @@ local kept = {
     items = {{kind = "EQUIPMENT", templateId = "wp_rust_sword", quantity = 1}},
 }
 local cargo
-if CASE == "LOST" then
+local leagueScore = nil
+if CASE == "LEAGUE" then
+    -- Shape written by SettlementLogic.ApplyLeagueScoreOnlyRule: every grant field zeroed, display rows kept.
+    cargo = {gold = 0, explorationScore = 61,
+        manaSettlement = {schemaVersion = 1, totalMeso = 0, rows = {}},
+        mesoBonus = {schemaVersion = 1, baseMeso = 0, bonusMeso = 0, totalMeso = 0, multiplierBp = 10000},
+        walletRewards = {schemaVersion = 1, low_ore = 0, high_ore = 0},
+        leagueConversion = {schemaVersion = 1, rule = "LEAGUE_SCORE_ONLY_V1", forfeitedGold = 1450, grantsExperience = true,
+            rows = {
+                {kind = "RESOURCE_ITEM", resourceId = "low_mana_stone", quantity = 2, isManaStone = true},
+                {kind = "RESOURCE_ITEM", resourceId = "mid_mana_stone", quantity = 1, isManaStone = true},
+                {kind = "RESOURCE_ITEM", resourceId = "high_ore", quantity = 2, isManaStone = false},
+                {kind = "RESOURCE_ITEM", resourceId = "low_ore", quantity = 6, isManaStone = false},
+                {kind = "EQUIPMENT", templateId = "wp_rust_sword", quantity = 1},
+            }}}
+    leagueScore = {base = 300, resource = 610, token = 0, rivalDefeat = 120, bossBonus = 200, total = 1230}
+elseif CASE == "LOST" then
     cargo = {gold = 450,
         manaSettlement = {totalMeso = 200, rows = {
             {resourceId = "low_mana_stone", quantity = 2, mesoPerUnit = 100, mesoAmount = 200}}},
@@ -39,5 +59,6 @@ else
         mesoBonus = {baseMeso = 1450, bonusMeso = 0, totalMeso = 1450, multiplierBp = 10000},
         walletRewards = {low_ore = 6, high_ore = 2, expedition_token = 1}, items = kept.items}
 end
-_ManualRewardSummaryHandoffLogic:StageFinalSettlement({cargo = cargo, previousGold = 1000, newGold = 1000 + cargo.gold})
+_ManualRewardSummaryHandoffLogic:StageFinalSettlement({cargo = cargo, leagueScore = leagueScore,
+    previousGold = 1000, newGold = 1000 + cargo.gold})
 _UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", "FINAL_SETTLEMENT")

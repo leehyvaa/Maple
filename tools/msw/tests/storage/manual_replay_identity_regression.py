@@ -33,7 +33,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "LiveAutoExplorationApplicationLogic": {"BuildRun"},
             "ExplorationSettlementServiceLogic": {
                 "SaveManualReplayArchive", "BuildCompactManualReplay", "ValidateManualReplayArchive",
-                "LoadManualReplay"},
+                "LoadManualReplay", "ExpandManualReplayArchive", "SaveLargeManualReplay", "DeleteManualReplayArchive"},
         }.items():
             cls.h.load_class(name, methods)
 

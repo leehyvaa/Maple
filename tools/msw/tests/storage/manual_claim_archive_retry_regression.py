@@ -19,7 +19,7 @@ from manual_replay_identity_regression import ManualReplayIdentityRegression as 
 SELECTIONS = {
     "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
     "GameRequestBridgeClientCompositionLogic": {"OnUpdate"},
-    "ExplorationSettlementServiceLogic": {"ClaimManual", "BuildNextSettlementDraftKey", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+    "ExplorationSettlementServiceLogic": {"ClaimManual", "BuildNextSettlementDraftKey", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay", "ExpandManualReplayArchive", "SaveLargeManualReplay", "DeleteManualReplayArchive"},
     "ManualExplorationLogic": {"EnsureActivityToken"},
     "ManualExplorationActivityDomainLogic": {"EnsureActivityToken"},
     "ManualRewardSummaryDomainLogic": {"ValidateRunRecoveredResources", "EnsureRunRecoveredResourcesForRun"},

@@ -1362,15 +1362,28 @@ def _expedition_level_rules(snapshot: CatalogSnapshot) -> dict[str, int | str]:
     if base is None:
         return {"mode": "LEGACY_LEVEL_TIMES_STEP", "step": step}
     return {"mode": "BASE_PLUS_STEP_SOFT_CAP", "base": base, "step": step,
+            "early": _expedition_early_xp(snapshot),
             "soft_cap": _optional_rule(snapshot, "SettlementRuleData", "EXPEDITION_LEVEL_SOFT_CAP") or 0,
             "multiplier_bp": _optional_rule(snapshot, "SettlementRuleData",
                                             "EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP") or 10000,
             "basis_points": _optional_rule(snapshot, "SettlementRuleData", "BASIS_POINTS") or 10000}
 
 
+def _expedition_early_xp(snapshot: CatalogSnapshot) -> list[int]:
+    """EXPEDITION_LEVEL_EARLY_XP (2026-10-11): XP to leave levels 1..N; older catalogs have none."""
+    for row in snapshot.rows("SettlementRuleData"):
+        if row.get("ruleId") == "EXPEDITION_LEVEL_EARLY_XP" and str(row.get("enabled", "true")).strip() != "false":
+            raw = str(row.get("jsonValue", "")).strip()
+            return [int(value) for value in json.loads(raw)] if raw else []
+    return []
+
+
 def _expedition_required_xp(level: int, rules: dict[str, int | str]) -> int:
     if rules["mode"] == "LEGACY_LEVEL_TIMES_STEP":
         return max(1, level * int(rules["step"]))
+    early = rules.get("early") or []
+    if 1 <= level <= len(early):
+        return max(1, int(early[level - 1]))
     required = int(rules["base"]) + int(rules["step"]) * level
     if int(rules["soft_cap"]) > 0 and level >= int(rules["soft_cap"]):
         required = required * int(rules["multiplier_bp"]) // max(1, int(rules["basis_points"]))

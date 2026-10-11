@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
 const { R } = require('./lib/dungeon_explorers_theme.cjs');
+const { applyWindowBackgroundInput } = require('./lib/window_background_input.cjs');
 const root = path.resolve(__dirname, '../../..');
 const assets = require('../../../Docs/Assets/HomeBlueSoftVolumeAssets.json');
 const r = Object.fromEntries(assets.assets.map(a => [a.id, a.ruid]));
@@ -45,6 +46,8 @@ function isThemeTarget(e) {
   return true;
 }
 function apply(b, scope = () => true, residual = false) {
+  // Decorative windows block the dimmer without receiving button skins or feedback.
+  applyWindowBackgroundInput(b);
   const entities = b.listEntities().filter(e => isThemeTarget(e) && scope(e));
   const changed = new Set();
   for (const e of entities) {

@@ -553,6 +553,7 @@ def create_harness():
     load_class('SkillLoadoutPolicyLogic')
     # Bridge fixtures retain the public entry API while scenarios load/patch the shared implementation.
     load_class('ExplorationSettlementApplicationLogic')
+    load_class('ExplorationClosureNoticePolicyLogic')
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')

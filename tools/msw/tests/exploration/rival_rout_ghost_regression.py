@@ -245,6 +245,28 @@ class RivalRoutGhostRegression(unittest.TestCase):
         assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P05'))
         ''')
 
+    def test_first_notice_after_omitted_empty_list_is_a_new_rout(self):
+        self.load_client()
+        self.lua.execute('''
+        -- The server omits routedRivalNotices entirely until a visible rival retires.
+        clientManual={graph={nodeLayout={schemaVersion=1,N5={x=0,y=0}}}}
+        co:OnUpdate(0.01)
+        mp:RenderRivals(contact(),nil)
+        clientManual.routedRivalNotices={{partyId='P02',nodeId='N5'}}
+        co:OnUpdate(0.01)
+        assert(co.RivalGhosts~=nil and co.RivalGhosts.P02.started,
+            'the first live retirement must not be mistaken for reconnect history')
+        local duration=_UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_HOLD_SECONDS')
+            + _UIPresentationRuleCatalogLogic:GetNumber('MAP_RIVAL_GHOST_FADE_SECONDS')
+        co:OnUpdate(duration+0.01)
+        co:OnUpdate(0.01)
+        assert(co.RivalGhosts==nil, 'a notice is presented only once')
+        -- Entering another run with pre-existing notices still skips its history.
+        run={runId='RUN2'}
+        co:OnUpdate(0.01)
+        assert(co.RivalGhosts==nil and not mp:IsRivalMarkerHeld('P02'))
+        ''')
+
     def test_player_rout_plays_own_ghost_before_settlement(self):
         self.load_client()
         self.lua.execute('''

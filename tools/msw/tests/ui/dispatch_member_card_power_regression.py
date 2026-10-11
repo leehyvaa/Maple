@@ -1,8 +1,9 @@
-"""탐험하기 member cards show combat power; league entry and maintenance cards keep potential stars (2026-10-11).
+"""탐험하기 and league lineup member cards show combat power; maintenance cards keep potential stars (2026-10-11).
 
 Runs the authored ExpeditionDispatchRosterPresenterLogic, CharacterAbilityStarPresenterLogic and the maintenance
-gallery card renderer (MaintenanceDetailLayoutLogic.RenderCard) in Lua 5.4 over stub entities, and checks that
-both dispatch call sites use the dispatch-only card method. Maker rendering is outside this fixture.
+gallery card renderer (MaintenanceDetailLayoutLogic.RenderCard) in Lua 5.4 over stub entities, and checks that the
+dispatch member step and the league lineup paint their cards only through the shared
+MemberSelectionPanelPresenterLogic. Maker rendering is outside this fixture.
 """
 import re
 import sys
@@ -14,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
 
 STUB_WORLD = r'''
-ImageType = {Simple = 0, Filled = 3}
+ImageType = {Simple = 0, Sliced = 1, Filled = 3}
 FillMethodType = {Horizontal = 0}
 PreserveSpriteType = {None = 0}
 function DataRef(id) return {DataId = id} end
@@ -64,21 +65,30 @@ class DispatchMemberCardPowerRegression(unittest.TestCase):
             local power = card:GetChildByName('PowerText')
             assert(power.Enable and power.TextGUIRendererComponent.Text == '전투력 1234', power.TextGUIRendererComponent.Text)
             assert(not card:GetChildByName('AbilityRating').Enable, 'dispatch card still shows potential stars')
+            -- The 232x222 card 9-slices the 459x156 button art; Simple squashed the side bevel (2026-10-11).
+            assert(card.SpriteGUIRendererComponent.Type == ImageType.Sliced, 'dispatch card art is stretched as Simple')
+            -- The member card uses its own HQ-button surface, not the shared roster/button parts.
+            assert(card.SpriteGUIRendererComponent.ImageRUID.DataId == 'ruid:UI.DISPATCH_MEMBER_CARD.AVAILABLE')
             entry.selected = true
             _ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard(entry, card, nil, nil, nil)
             assert(power.TextGUIRendererComponent.FontColor ~= Color.white, 'selected card keeps the dark selected text')
+            assert(card.SpriteGUIRendererComponent.Type == ImageType.Sliced, 'selected rebind returned to Simple')
+            assert(card.SpriteGUIRendererComponent.ImageRUID.DataId == 'ruid:UI.DISPATCH_MEMBER_CARD.SELECTED')
             -- A recycled empty cell clears the value instead of keeping the previous member's power.
             _ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard(nil, card, nil, nil, nil)
             assert(not power.Enable and not card:GetChildByName('AbilityRating').Enable)
         ''')
 
-    def test_shared_card_for_league_entry_keeps_potential_stars(self):
+    def test_shared_card_body_keeps_potential_stars(self):
+        # The plain roster body (ApplyRosterCard) still draws stars; only the member-grid wrapper swaps them for power.
         self.lua.execute('''
-            local card = stubEntity('LeagueCell')
+            local card = stubEntity('RosterCell')
             local entry = {character = CHARACTER, name = '대원', level = 7, lock = '', selected = false, state = ''}
             _ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(entry, card, nil, nil, nil)
-            assert(starsShown(card:GetChildByName('AbilityRating')), 'league entry lost its stars')
-            assert(card.children.PowerText == nil, 'shared card touched the dispatch power label')
+            assert(starsShown(card:GetChildByName('AbilityRating')), 'shared card body lost its stars')
+            assert(card.SpriteGUIRendererComponent.ImageRUID.DataId == 'ruid:UI.DISPATCH_ROSTER_CARD.AVAILABLE',
+                'shared card body must keep the shared roster card parts')
+            assert(card.children.PowerText == nil, 'shared card body touched the power label')
         ''')
 
     def test_maintenance_gallery_card_keeps_potential_stars(self):
@@ -101,19 +111,23 @@ class DispatchMemberCardPowerRegression(unittest.TestCase):
             assert(content.children.PowerText == nil, 'maintenance card shows the dispatch power label')
         ''')
 
-    def test_both_dispatch_call_sites_use_the_dispatch_card(self):
+    def test_member_grids_paint_cards_only_through_the_shared_panel(self):
+        # 2026-10-11: the league lineup reuses the dispatch member grid, so both screens go through one presenter.
+        shared = (ROOT / 'RootDesk/MyDesk/Expedition/Presentation/MemberSelectionPanelPresenterLogic.mlua').read_text(
+            encoding='utf-8-sig')
+        self.assertEqual(len(re.findall(r'_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard\(', shared)), 2)
         sites = {
-            'RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua': 1,
-            'RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchRosterViewSupportLogic.mlua': 1,
+            'RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua': r'_MemberSelectionPanelPresenterLogic:RefreshMemberCard\(',
+            'RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchRosterViewSupportLogic.mlua': r'_MemberSelectionPanelPresenterLogic:ApplyMemberCell\(',
+            'RootDesk/MyDesk/League/UI/LeagueEntryUILogic.mlua': r'_MemberSelectionPanelPresenterLogic:ApplyMemberCell\(',
         }
-        for relative, expected in sites.items():
+        for relative, pattern in sites.items():
             text = (ROOT / relative).read_text(encoding='utf-8-sig')
-            self.assertEqual(len(re.findall(r'_ExpeditionDispatchRosterPresenterLogic:ApplyDispatchRosterCard\(', text)),
-                             expected, relative)
+            self.assertRegex(text, pattern, relative)
+            self.assertNotIn('ApplyDispatchRosterCard', text, relative)
             self.assertNotRegex(text, r'_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard\(', relative)
         league = (ROOT / 'RootDesk/MyDesk/League/UI/LeagueEntryUILogic.mlua').read_text(encoding='utf-8-sig')
-        self.assertNotIn('ApplyDispatchRosterCard', league)
-
+        self.assertIn('_MemberSelectionPanelPresenterLogic:RefreshMemberCard(', league)
 
 if __name__ == '__main__':
     unittest.main()

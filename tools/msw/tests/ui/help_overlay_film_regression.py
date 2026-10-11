@@ -95,6 +95,7 @@ class HelpOverlayFilm(unittest.TestCase):
                 FinishCard=function(_,k,read) table.insert(finished,k..':'..tostring(read)) end,
                 WithdrawCard=function(_,k) table.insert(withdrawn,k) return queued end,
                 SkipForSession=function(_,k) table.insert(skipped,k) end,
+                HasNextPage=function(_,k) return (nextPages or {})[k]==true end,
                 DynamicTarget=function(_,path) return (dynamicTargets or {})[path] end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIViewportLayoutLogic={CoverScreen=function() end}

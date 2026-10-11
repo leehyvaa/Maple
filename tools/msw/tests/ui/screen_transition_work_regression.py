@@ -98,6 +98,7 @@ class ScreenTransitionWorkRegression(unittest.TestCase):
             _DungeonUISkinLogic={ApplyNodeStates=function() paints=paints+1 end,
                 ActiveTheme=function() return skin end,Ruid=function() return skinRuid end}
             p.ApplyBossNodeMarker=function() bossPaints=bossPaints+1 end
+            bossSightings=0;_FeatureIntroCardLogic={RaiseTriggerAt=function() bossSightings=bossSightings+1 end}
             function makeNode(id)
                 local children={}
                 for _,name in ipairs({'Visual','Visited','Ready','Current','Label','TypeBadge','TypeText'}) do

@@ -112,22 +112,26 @@ class TutorialNodeGuideRegression(unittest.TestCase):
 
     def test_grouped_and_tagged_film_parts(self):
         # 2026-10-10: the tactical buttons share one frame with an arrowed note each (2026-10-11: 야영하기 left the
-        # menu for Action1Button, so its note points there and the frame holds ambush/trace); the scout ticket chips
-        # carry a one-line name; footprint and rival films frame a runtime marker through its hidden template.
+        # menu for Action1Button, so its note points there and the frame holds ambush/trace; 야영하기 has its own
+        # frame since its note pointed into the shade); the scout ticket chips carry a one-line name; footprint,
+        # rival and boss films frame a runtime marker through its hidden template.
         self.lua.execute("""
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             local kinds = {}
             for _, callout in ipairs(films["MANUAL_DUNGEON:TACTICAL"].callouts) do table.insert(kinds, callout.kind) end
-            assert(table.concat(kinds, ",") == "FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
+            assert(table.concat(kinds, ",") == "FRAME,FRAME,NOTE,NOTE,NOTE", table.concat(kinds, ","))
             local tactical = films["MANUAL_DUNGEON:TACTICAL"].callouts
             assert(not string.find(tactical[1].targetPath, "TacticalCampBtn", 1, true), tactical[1].targetPath)
-            assert(string.find(tactical[2].targetPath, "CommandPanel/Action1Button", 1, true), tactical[2].targetPath)
+            assert(not string.find(tactical[1].targetPath, "Action1Button", 1, true), "the camp frame is its own hole")
+            assert(string.match(tactical[2].targetPath, "CommandPanel/Action1Button$"), tactical[2].targetPath)
+            assert(string.find(tactical[3].targetPath, "CommandPanel/Action1Button", 1, true)
+                and tactical[3].titleKey == "ui.p2.common.help.tactical.camp.title", tactical[3].targetPath)
             local tags = 0
             for _, callout in ipairs(films.SCOUT.callouts) do
                 if callout.kind == "TAG" then tags = tags + 1 assert(callout.bodyKey == "") end
             end
             assert(tags == 2)
-            for _, key in ipairs({ "FOOTPRINT", "RIVAL_SPOTTED" }) do
+            for _, key in ipairs({ "FOOTPRINT", "RIVAL_SPOTTED", "BOSS_SIGHTED" }) do
                 assert(_FeatureIntroCardLogic.Catalog.cardsByKey[key].hostScreen == "MANUAL_DUNGEON", key)
                 assert(#films["MANUAL_DUNGEON:" .. key].covers == 5, key)
             end
@@ -148,7 +152,7 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
             local hosts = { CHOICE_FARMING = "MANUAL_DUNGEON", CHOICE_REST = "MANUAL_DUNGEON", CHOICE_MONSTER = "MANUAL_DUNGEON",
                 DUNGEON_TIME = "MANUAL_DUNGEON", ENCOUNTER = "MANUAL_DUNGEON", TACTICAL = "MANUAL_DUNGEON",
-                PLACEMENT = "NODE", PLUNDER = "REWARD_SUMMARY" }
+                BOSS_SIGHTED = "MANUAL_DUNGEON", PLACEMENT = "NODE", PLUNDER = "REWARD_SUMMARY" }
             for key, host in pairs(hosts) do
                 local card = catalog.cardsByKey[key]
                 assert(card ~= nil and card.hostScreen == host and #card.pages == 1, key)
@@ -157,14 +161,21 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             -- stays lit around it so its text reads through the film (LIGHT, 2026-10-10).
             for _, key in ipairs({ "CHOICE_FARMING", "CHOICE_REST", "CHOICE_MONSTER" }) do
                 local film = films["MANUAL_DUNGEON:" .. key]
-                assert(#film.callouts == 2 and film.callouts[1].action == true, key)
+                assert(film.callouts[1].action == true, key)
                 assert(string.find(film.callouts[1].targetPath, "NodeFunctionChoiceRoot/Window/YesButton", 1, true), key)
-                assert(film.callouts[2].kind == "LIGHT"
-                    and string.find(film.callouts[2].targetPath, "NodeFunctionChoiceRoot/Window", 1, true), key)
+                assert(string.find(film.callouts[2].targetPath, "NodeFunctionChoiceRoot/Window", 1, true), key)
+                if key == "CHOICE_REST" then
+                    -- 2026-10-11 first rest arrival: the popup and the food gauge are both framed.
+                    assert(#film.callouts == 3 and film.callouts[2].kind == "FRAME" and film.callouts[3].kind == "FRAME", key)
+                    assert(string.match(film.callouts[3].targetPath, "HeaderStatus/SupplyChip$"), film.callouts[3].targetPath)
+                else
+                    assert(#film.callouts == 2 and film.callouts[2].kind == "LIGHT", key)
+                end
             end
             -- Map films wait while any dungeon popup covers the map; films on a popup do not cover themselves.
             for _, key in ipairs({ "MANUAL_DUNGEON", "MANUAL_DUNGEON:NODE_RANDOM", "MANUAL_DUNGEON:NODE_FARMING", "MANUAL_DUNGEON:NODE_REST",
-                "MANUAL_DUNGEON:NODE_MONSTER", "MANUAL_DUNGEON:DUNGEON_TIME", "MANUAL_DUNGEON:TACTICAL" }) do
+                "MANUAL_DUNGEON:NODE_MONSTER", "MANUAL_DUNGEON:DUNGEON_TIME", "MANUAL_DUNGEON:TACTICAL",
+                "MANUAL_DUNGEON:BOSS_SIGHTED" }) do
                 local covered = {}
                 for _, path in ipairs(films[key].covers) do covered[string.match(path, "([^/]+)$")] = true end
                 for _, popup in ipairs({ "NodeFunctionChoiceRoot", "EncounterRoot", "EventRoot", "ActivityRoot", "AbandonConfirmRoot" }) do
@@ -197,6 +208,24 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             assert(random[1].titleKey == "ui.p2.common.help.node_random.map.title"
                 and string.find(random[1].targetPath, "Window/MapPanel", 1, true))
         """)
+
+    def test_boss_copy_waits_for_the_boss_node_sighting(self):
+        # 2026-10-11: the boss copy left the first monster-node film (often the first move) and opens when the boss
+        # node first shows, framing that node through the hidden node prefab.
+        self.lua.execute("""
+            local films = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
+            for _, callout in ipairs(films["MANUAL_DUNGEON:NODE_MONSTER"].callouts) do
+                assert(not string.find(callout.titleKey, "boss", 1, true), "boss copy still in the monster-node film")
+            end
+            local boss = films["MANUAL_DUNGEON:BOSS_SIGHTED"].callouts
+            assert(#boss == 1 and boss[1].kind == "CALLOUT" and boss[1].bodyKey == "ui.p2.common.help.node_monster.boss.body")
+            assert(string.match(boss[1].targetPath, "GraphHost/NodeLayer/NodePrefab$"), boss[1].targetPath)
+            assert(_FeatureIntroCardLogic.Catalog.cardKeyByScreen["MANUAL_DUNGEON:BOSS_SIGHTED"] == "BOSS_SIGHTED")
+        """)
+        body = next(row for row in read_rows("LocaleCoreExperienceData.csv")
+                    if row["Key"] == "ui.p2.common.help.node_monster.boss.body")
+        self.assertIn("난입", body["ko"])
+        self.assertTrue(all(body[column] for column in ("en", "zh-cn", "zh-tw", "ja", "es")))
 
     def test_card_rows_need_a_help_key_and_one_row_each(self):
         rows = self.tables["FeatureIntroCardData"]
@@ -339,6 +368,190 @@ class GuidedFirstRunGateRegression(unittest.TestCase):
             assert(not guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE", completed = true }))
             assert(not guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE", skipped = true }))
             assert(not gate:SupportIsGuidedFirstRun({}), "accounts without tutorial state play normal layouts")
+        """)
+
+
+class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
+    """2026-10-11 runtime-resolved map guidance: first-move frames, boss sighting, rest arrival notice."""
+
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.lua.execute("""
+            Vector2 = function(x, y) return { x = x, y = y } end
+            function mapNode(name, x)
+                local entity = { Name = name, Enable = true, EnabledInHierarchy = true, VisibleInHierarchy = true }
+                entity.ring = { Enable = true, x = x }
+                entity.GetChildByName = function(self, child) if child == "Ready" then return self.ring end end
+                return entity
+            end
+        """)
+
+    def test_first_move_frames_every_rendered_move_target(self):
+        self.h.load_class("ManualExplorationMapPresenterLogic", {"MoveTargetNodes"})
+        self.h.load_class("TutorialFlowLogic", {"FrameMoveTargets", "HideMoveFrames", "MoveFrame", "SetRect"})
+        self.lua.execute("""
+            local presenter, flow = _ManualExplorationMapPresenterLogic, _TutorialFlowLogic
+            local a, b, c, current, hidden = mapNode("A", -200), mapNode("B", 240), mapNode("C", 0), mapNode("S", 20), mapNode("H", 60)
+            hidden.Enable = false
+            -- Move targets come from the rendered graph: reachable, not the party's node, drawn on the map.
+            presenter.NodeVisuals = {
+                A = { entity = a, canMove = true, active = true }, B = { entity = b, canMove = true, active = true },
+                C = { entity = c, canMove = false, active = true }, S = { entity = current, isCurrent = true, active = true },
+                H = { entity = hidden, canMove = true, active = true } }
+            local clip = { clip = true }
+            _EntityService = { GetEntityByPath = function(_, path)
+                assert(path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip", path) return clip end }
+            _HelpOverlayLogic = { LocalRect = function(_, target)
+                if target.clip then return { minX = -500, maxX = 500, minY = -300, maxY = 300 } end
+                return { minX = target.x - 40, maxX = target.x + 40, minY = -30, maxY = 30 } end }
+            _UIPresentationRuleCatalogLogic = { GetNumber = function() return 12 end }
+            _UILogic = { GetSiblingIndex = function() return 9 end, SetSiblingIndex = function() end }
+            local clones = 0
+            local function bar(name)
+                return { Name = name, Enable = true, UITransformComponent = {}, Clone = function(self, cloneName)
+                    clones = clones + 1
+                    return { Name = cloneName, Enable = true, UITransformComponent = {} } end }
+            end
+            flow.HighlightTop, flow.HighlightBottom = bar("HighlightTop"), bar("HighlightBottom")
+            flow.HighlightLeft, flow.HighlightRight = bar("HighlightLeft"), bar("HighlightRight")
+            flow.MessagePanel = { UITransformComponent = {} }
+            flow.OverlayCoordinateRoot = {}
+            local function framedCenters()
+                local centers = {}
+                for _, frame in ipairs(flow._T.moveFrames or {}) do
+                    if frame[1].Enable then table.insert(centers, frame[1].UITransformComponent.anchoredPosition.x) end
+                end
+                table.sort(centers)
+                return centers
+            end
+            assert(#presenter:MoveTargetNodes() == 2)
+            assert(flow:FrameMoveTargets())
+            local centers = framedCenters()
+            assert(#centers == 2 and centers[1] == -200 and centers[2] == 240, table.concat(centers, ","))
+            assert(clones == 8, "one four-bar frame per target")
+            local top = flow._T.moveFrames[1][1].UITransformComponent
+            assert(top.RectSize.x == 80 + 24 and top.anchoredPosition.y == 30 + 12, "frame hugs the ring plus padding")
+            -- A target scrolled out of the map window is not framed; the spare frame hides.
+            b.ring.x = 900
+            assert(flow:FrameMoveTargets())
+            centers = framedCenters()
+            assert(#centers == 1 and centers[1] == -200 and clones == 8)
+            -- Nothing to frame yet (graph still building): false, so the step hides and retries.
+            presenter.NodeVisuals = {}
+            assert(not flow:FrameMoveTargets())
+            assert(#framedCenters() == 0)
+        """)
+
+    def test_boss_sighting_registers_the_live_boss_node(self):
+        self.h.load_class("ManualExplorationMapPresenterLogic", {"RaiseBossSighting", "GetNodeEntity"})
+        self.lua.execute("""
+            local presenter = _ManualExplorationMapPresenterLogic
+            local boss, other = mapNode("Boss", 0), mapNode("Other", 0)
+            presenter.NodeByKey = { N05 = boss, N01 = other }
+            raised = {}
+            _FeatureIntroCardLogic = { RaiseTriggerAt = function(_, trigger, path, target)
+                table.insert(raised, { trigger = trigger, path = path, target = target }) end }
+            presenter:RaiseBossSighting({ { key = "N01", active = true }, { key = "N05", active = true, bossVisible = false } })
+            assert(#raised == 0, "a fogged boss node is not a sighting")
+            presenter:RaiseBossSighting({ { key = "N05", active = true, bossVisible = true, bossTier = "HIDDEN" } })
+            assert(#raised == 0, "the hidden boss is not the dungeon boss")
+            presenter:RaiseBossSighting({ { key = "N01", active = true },
+                { key = "N05", active = true, bossVisible = true, bossTier = "MAIN" } })
+            assert(#raised == 1 and raised[1].trigger == "MANUAL_DUNGEON:BOSS_SIGHTED" and raised[1].target == boss)
+            assert(raised[1].path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab")
+        """)
+
+    def test_rest_arrival_notice_follows_a_fresh_rest_cooldown(self):
+        self.h.load_class("ManualExplorationNodeFunctionChoicePresenterLogic", {"ObserveRestArrival", "AcknowledgeRestNotice"})
+        self.lua.execute("""
+            local presenter = _ManualExplorationNodeFunctionChoicePresenterLogic
+            local root, open = { Enable = true }, true
+            local replay = false
+            local view = { GetRun = function() return { runId = "run-1" } end,
+                GetAutoReplayActive = function() return replay end,
+                GetNodeFunctionChoiceRoot = function() return root end,
+                SetNodeFunctionChoiceOpen = function(value) open = value end }
+            _ManualExplorationViewRegistryLogic = { GetContext = function() return view end }
+            local liveJob = false
+            _LiveAutoExplorationHandoffLogic = { HasLiveJob = function() return liveJob end }
+            local function at(nodeId, readyTick)
+                local status = readyTick ~= nil and { kind = "REST", available = false, readyTick = readyTick }
+                    or { kind = "NONE", available = true, readyTick = 0 }
+                return presenter:ObserveRestArrival(view, { nodeId = nodeId, currentNodeFunction = status })
+            end
+            assert(not at("S"), "the first render is not an arrival")
+            assert(at("R", 120), "arriving maintains the rest node")
+            assert(at("R", 120), "the notice stays until acknowledged")
+            assert(not presenter:AcknowledgeRestNotice(), "only an open notice is acknowledged")
+            presenter.RestNoticeOpen = true
+            assert(presenter:AcknowledgeRestNotice() and not root.Enable and not open)
+            assert(not at("R", 120), "acknowledged once")
+            assert(not at("A") and not at("R", 120), "passing a rest node that is still cooling shows nothing")
+            assert(not at("A") and at("R", 300), "a later maintenance shows it again")
+            presenter.RestNoticeOpen = true; presenter:AcknowledgeRestNotice()
+            -- The arrival snapshot can trail the move render: the notice waits for the restarted cooldown.
+            assert(not at("R2", 0) and at("R2", 50))
+            presenter.RestNoticeOpen = true; presenter:AcknowledgeRestNotice()
+            liveJob = true
+            assert(not at("B") and not at("R3", 70), "a live automatic run is only watched")
+            liveJob, replay = false, true
+            assert(not at("B") and not at("R4", 80), "a replay is only watched")
+        """)
+
+    def test_rest_notice_reuses_the_choice_popup_with_one_confirm(self):
+        self.h.load_class("ManualExplorationMapViewPolicyLogic", {"BuildRestArrivalNotice", "BuildNodeFunctionChoice"})
+        self.lua.execute("""
+            _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }
+            local policy = _ManualExplorationMapViewPolicyLogic
+            local notice = policy:BuildRestArrivalNotice()
+            assert(notice.visible and notice.singleConfirm and notice.variant == "REST" and notice.kind == "REST")
+            assert(notice.body == "ui.manual.node_function_choice_rest")
+            assert(notice.kicker == "ui.manual.node_function_choice_kicker_rest")
+            assert(notice.illustrationKey == "EVENT.evt_forgotten_camp.ILLUSTRATION")
+            -- A rest choice saved by an older build shows the same single confirm.
+            local legacy = policy:BuildNodeFunctionChoice({ nodeId = "R", deferredNodeFunction = true,
+                deferredNodeReason = "NODE_FUNCTION_CHOICE", deferredNodeId = "R",
+                currentNodeFunction = { applicable = true, kind = "REST" } })
+            assert(legacy.visible and legacy.singleConfirm and legacy.illustrationKey == notice.illustrationKey)
+            local monster = policy:BuildNodeFunctionChoice({ nodeId = "M", deferredNodeFunction = true,
+                deferredNodeReason = "NODE_FUNCTION_CHOICE", deferredNodeId = "M",
+                currentNodeFunction = { applicable = true, kind = "MONSTER" } })
+            assert(monster.visible and not monster.singleConfirm and monster.variant == "MONSTER")
+        """)
+
+    def test_rest_notice_clears_the_supply_gauge_and_choice_film_replaces_the_popup_dim(self):
+        self.h.load_class("ManualExplorationNodeFunctionChoicePresenterLogic", {"PlaceWindow"})
+        self.h.load_class("ManualExplorationUILogic", {"SyncPartyHudForModals"})
+        self.lua.execute("""
+            local presenter = _ManualExplorationNodeFunctionChoicePresenterLogic
+            Vector3 = Vector3 or function(x, y, z) return { x = x, y = y, z = z } end
+            -- Authored layout: centered 1040x560 window, 640x56 supply gauge at y=-232 (top -204).
+            local transform = { anchoredPosition = Vector2(0, 0), RectSize = Vector2(1040, 560), Pivot = Vector2(0.5, 0.5) }
+            local window = { UITransformComponent = transform }
+            local chip = { UITransformComponent = { GetWorldCorners = function()
+                return { Vector3(-548, -260, 0), Vector3(-548, -204, 0), Vector3(92, -204, 0), Vector3(92, -260, 0) } end } }
+            local root = { UITransformComponent = { ToLocalPoint = function(_, point) return point end } }
+            _EntityService = { GetEntityByPath = function() return chip end }
+            _UIPresentationRuleCatalogLogic = { GetNumber = function() return 12 end }
+            presenter:PlaceWindow(root, window, true)
+            assert(transform.anchoredPosition.y == 100, "the rest notice sits 24 above the gauge top")
+            presenter:PlaceWindow(root, window, true)
+            assert(transform.anchoredPosition.y == 100, "placing again does not stack the lift")
+            presenter:PlaceWindow(root, window, false)
+            assert(transform.anchoredPosition.y == 0, "every other popup returns to the center")
+            local dim = { Enable = true }
+            local popup = { Enable = true, EnabledInHierarchy = true,
+                GetChildByName = function(_, name) return name == "Dim" and dim or nil end }
+            local ui = _ManualExplorationUILogic
+            ui.NodeFunctionChoiceRoot = popup
+            _PartyStatusHudUILogic = { SetMapEventLayout = function() end, SetMapHudSuppressed = function() end }
+            _HelpOverlayLogic = { OpenKey = "MANUAL_DUNGEON:CHOICE_REST" }
+            ui:SyncPartyHudForModals()
+            assert(not dim.Enable, "the film dims the screen while it frames the gauge")
+            _HelpOverlayLogic.OpenKey = "MANUAL_DUNGEON:TACTICAL"
+            ui:SyncPartyHudForModals()
+            assert(dim.Enable, "the popup dim returns once the choice film closes")
         """)
 
 

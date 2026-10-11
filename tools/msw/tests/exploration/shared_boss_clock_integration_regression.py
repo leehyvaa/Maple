@@ -188,6 +188,75 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
             assert(stepped == 0, 'Engaged or pending parties must not be chosen for external routing')
         """)
 
+    def test_prior_npc_action_invalidates_later_candidates_before_they_execute(self):
+        self.harness.load_class('ManualExplorationPartyDomainLogic', {'IsGaugeFrozen'})
+        self.lua.execute('''
+            local changes={
+                function(p) p.actionGauge=99 end,
+                function(p) p.gaugeFrozenUntilTick=168 end,
+                function(p) p.frozen=true end,
+                function(p) p.pendingNodeBattle={id='new-battle'} end,
+                function(p) p.pendingChoice={kind='EVENT'} end,
+                function(p) p.bossEngaged=true end,
+                function(p) p.state='ROUTED' end
+            }
+            for index,change in ipairs(changes) do
+                local run=makeRun();run.elapsedTicks=158
+                local old=run.parties.P02
+                local order={}
+                _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                    table.insert(order,p.partyId)
+                    assert(p.partyId=='P03','stale NPC candidate executed after an earlier action: '..index)
+                    -- Production ApplyCommand replaces nested tables after a successful command.
+                    r.parties=_MasterDataValueLogic:CopyValue(r.parties)
+                    r.parties.P03.actionGauge=0
+                    change(r.parties.P02)
+                    return {ok=true,code='OK'}
+                end}
+                local result=_SharedBossClockSupportLogic:ResolveExternalRoutes(run)
+                assert(result.ok and #order==1 and order[1]=='P03')
+                assert(run.parties.P02~=old and old.actionGauge==100)
+                assert(run.parties.P02.externalActionCount==nil and run.parties.P03.externalActionCount==1)
+            end
+        ''')
+
+    def test_spent_external_boss_gauge_is_rechecked_before_its_queued_step(self):
+        self.lua.execute('''
+            local run=makeRun()
+            run.environment.hiddenBoss={active=true,defeated=false,actionGauge=100,mobility=1}
+            local bossSteps=0
+            _SharedBossClockSupportLogic:RegisterExternalBossStepPort(function()
+                bossSteps=bossSteps+1;return {ok=true} end)
+            _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                p.actionGauge=0;r.environment.hiddenBoss.actionGauge=0
+                return {ok=true,code='OK'} end}
+            assert(_SharedBossClockSupportLogic:ResolveExternalRoutes(run).ok)
+            assert(bossSteps==0,'external boss acted using a consumed queued gauge')
+        ''')
+
+    def test_rival_fight_freeze_cannot_roll_back_an_active_boss_clock_boundary(self):
+        self.harness.load_class('ManualExplorationPartyDomainLogic', {'IsGaugeFrozen', 'FreezeActionGauge'})
+        self.lua.execute('''
+            local run=makeRun();run.elapsedTicks=157
+            local joined=_SharedBossEncounterDomainLogic:TryJoin(run,'P01','boss:MAIN:1',
+                {bossKind='MAIN',hp=10000,maxHp=10000})
+            assert(joined.ok)
+            local order={}
+            _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                table.insert(order,p.partyId)
+                assert(p.partyId=='P03','the rival fight already consumed/froze the later NPC')
+                p.actionGauge=0
+                _ManualExplorationPartyDomainLogic:FreezeActionGauge(r,r.parties.P02,'RIVAL','RIVAL_WIN')
+                return {ok=true,code='OK'}
+            end}
+            local first=_SharedBossClockSupportLogic:AdvanceAuthority(run,1000)
+            assert(first.ok and first.dungeonTicks==1 and run.elapsedTicks==158)
+            assert(#order==1 and run.parties.P02.externalActionCount==nil)
+            local second=_SharedBossClockSupportLogic:AdvanceAuthority(run,1000)
+            assert(second.ok and second.dungeonTicks==1 and run.elapsedTicks==159)
+            assert(#order==1 and run.environment.bossEncounters['boss:MAIN:1'].state=='ENGAGED')
+        ''')
+
     def test_t05_boss_defeat_at_350ms_stops_clock_without_burning_remaining_delta(self):
         self.lua.execute("""
             local run = makeRun()

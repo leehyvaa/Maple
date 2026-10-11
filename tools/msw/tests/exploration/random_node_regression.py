@@ -85,6 +85,54 @@ def server_harness():
 
 
 class RandomNodeArrivalTests(unittest.TestCase):
+    def test_rest_arrival_auto_and_manual_recover_once_then_pass_cooldown(self):
+        h = server_harness()
+        h.lua.execute('''
+            encounters.rest={handlerKind='REST',supplyDelta=0,traceDelta=0}
+            rests=0
+            _ManualExplorationPartyDomainLogic.ApplyRest=function(_,r,p)
+                rests=rests+1;p.supply=p.maxSupply;return {ok=true}end
+            for _,automatic in ipairs({false,true})do
+                local r=newRun();r.autoMode=automatic
+                r.frozenNodeLayout.N1={nodeId='N1',nodeType='PORT',encounterId='rest'}
+                local p=r.parties.P;p.supply=1
+                local before=rests
+                assert(arrive(r)=='USER_CHOICE' and rests==before+1 and p.supply==100)
+                assert(p.restNodeCooldowns.N1.readyTick==30+authoredExplorationRules.MANUAL_NODE_COOLDOWN_TICKS)
+                p.supply=40;p.deferredNodeFunction=true;p.deferredNodeId='N1';p.deferredNodeReason='ARRIVAL_WINDOW'
+                assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and rests==before+1 and p.supply==40)
+                assert(not p.deferredNodeFunction,'cooling rest kept an automatic squad waiting')
+                assert(arrive(r,'Q')=='USER_CHOICE' and rests==before+2,'rest cooldown leaked to another squad')
+            end
+        ''')
+
+    def test_manual_and_auto_share_draw_claim_and_completed_cooldown(self):
+        h = server_harness()
+        h.lua.execute('''
+            for _,automatic in ipairs({false,true})do
+                local r=newRun();r.autoMode=automatic;randomRoll=1
+                local stop=arrive(r)
+                if not automatic then
+                    assert(stop=='USER_CHOICE')
+                    stop=command(r,'NODE_FUNCTION_CHOICE','USE').stopReason
+                end
+                assert(stop=='REPLAY' and r.parties.P.pendingNodeBattle.encounterKind=='MONSTER')
+                assert(_ExplorationRunQueryLogic:GetNodeForRun(r,'N1').encounterId=='elite')
+                assert(r.nodeStates.N1.activeClaimPartyId=='P')
+                assert(r.nodeStates.N1.cooldownReadyTick==0,'arrival must not start completion cooldown')
+                r.elapsedTicks=37
+                _ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartGlobalCooldown(r,r.parties.P,'N1','MONSTER')
+                _ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(r,r.parties.P,'N1','','DONE')
+                r.parties.P.pendingNodeBattle=nil
+                assert(r.nodeStates.N1.cooldownReadyTick==37+monsterCooldown)
+                local draws=#randomKeys
+                assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and #randomKeys==draws)
+                r.elapsedTicks=37+monsterCooldown;randomRoll=2
+                assert(arrive(r)=='EVENT_PRESENTATION' and #randomKeys==draws+1)
+                assert(r.randomNodeReveals.N1.kind=='EVENT')
+            end
+        ''')
+
     def test_draw_follows_origin_role_ratio_and_records_only_random(self):
         h = server_harness()
         h.lua.execute('''

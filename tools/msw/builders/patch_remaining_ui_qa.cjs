@@ -61,9 +61,11 @@ function repairBoss(b){
   }
   for(let i=1;i<=6;i++){
     const p=`ScreenRoot/BossDetail/Skills/Slot${i}`;
-    move(b,p,((i-1)%3-1)*104,i<=3?52:-52); hit(b,p);
+    hit(b,p);
     b.patchComponent(p,S,{Color:{r:0.09,g:0.14,b:0.2,a:1}});
   }
+  // Left-aligned 3x2 grid + hover receivers on slot and TouchArea (patch_boss_detail_skill_hover).
+  require('./patch_boss_detail_skill_hover.cjs').applyBossSkillRow(b);
 }
 function repairDropSkills(b){
   const p='ScreenRoot/Window/Content/DungeonStep/DropPopup';
@@ -137,6 +139,11 @@ function apply(){
       const p='ScreenRoot/Window/HeaderBar/CrystalChip/HoverArea';
       b.patchComponent(p,T,{OffsetMin:{x:0,y:0},OffsetMax:{x:0,y:0}});
       b.sprite(p+'/TouchArea',{anchor:'middle-center',pivot:[0.5,0.5],pos:[0,0],rect_size:[248,88],alpha:0,raycast:true});
+    }
+    if(n==='ManualExplorationUI'){
+      // Centre the outcome in the whole screen and leave the portrait strip outside its bounds.
+      layout(b,'ScreenRoot/Window/CombatDefeatNotice',{anchor:'middle-center',pivot:[0.5,0.5],pos:[0,0],rect_size:[1080,162]});
+      layout(b,'ScreenRoot/Window/CombatDefeatNotice/Text',{rect_size:[1036,138]});
     }
     if(n==='ManualExplorationUI')for(const side of ['Left','Right','Top','Bottom']){
       const p='ScreenRoot/Window/InventoryRoot/DismissOutside'+side;

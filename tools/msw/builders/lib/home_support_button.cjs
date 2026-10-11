@@ -31,6 +31,9 @@ function applyHomeSupportButton(b) {
   });
   b.patchComponent(button + "/ThemeIcon", SPRITE, { PreserveSprite: 1 });
   if (b.find("ScreenRoot/Window/ShowcaseMenuButton")) {
+    b.patchComponent("ScreenRoot/Window/ShowcaseMenuButton", TEXT, {
+      Text: "ui.home.showcase_menu", IsLocalizationKey: true, AllowAutomaticTranslation: true,
+    });
     for (const [name, x] of [["ShowcaseMenuButton", facility.anchoredPosition.x - facility.RectSize.x - 12], ["AdminButton", facility.anchoredPosition.x]]) {
       b.patch("ScreenRoot/Window/" + name, { pos: [x, -155], rect_size: [facility.RectSize.x, facility.RectSize.y] });
     }

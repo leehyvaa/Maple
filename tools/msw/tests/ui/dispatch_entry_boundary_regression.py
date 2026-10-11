@@ -76,9 +76,11 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             assert(table.concat(order,',')=='C2,C3,C6,C1,C4', table.concat(order,','))
         ''')
 
-    def test_member_grid_fits_four_cards_and_keeps_its_authored_width(self):
+    def test_member_grid_fills_five_columns_and_keeps_its_authored_width(self):
+        # Playtest 2026-10-11: four fixed-width cards left both sides of the list empty. Five columns now share the
+        # live width between the side paddings, and pooled cells follow the template width.
         h = create_harness()
-        h.load_class('UISafeContentLayoutLogic', {'ResizeTree'})
+        h.load_class('UISafeContentLayoutLogic', {'ResizeTree', 'FitMemberGrid'})
         h.lua.execute('''
             local logic=_UISafeContentLayoutLogic
             logic.Geometry={}
@@ -87,27 +89,58 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             isvalid=function(v) return v~=nil end
             log=function() end
             _SlicedButtonPresentationLogic={FrozenEntities={},IsTransitionRetained=function() return false end}
+            _UIPresentationRuleCatalogLogic={GetInteger=function(_,id) assert(id=='DISPATCH_MEMBER_GRID_COLUMNS') return 5 end}
             local refreshed=0
-            local item={UITransformComponent={RectSize=Vector2(232,230)}}
+            local item={Name='ItemTemplate',UITransformComponent={RectSize=Vector2(178,206)}}
+            local pooled={Name='Item1',UITransformComponent={RectSize=Vector2(178,206)}}
             local scroll
-            local recycler={Item=item,Padding={x=0,y=0,z=0,w=0},Spacing=Vector2(0,0),CrossAxisItemCount=3,
+            local recycler={Item=item,Padding={x=14,y=20,z=14,w=14},Spacing=Vector2(0,0),CrossAxisItemCount=4,
                 Refresh=function() refreshed=refreshed+1 end}
             recycler.SetViewportRectSize=function(_,size) scroll.UITransformComponent.RectSize=size end
             scroll={Id='scroll',Name='MemberScroll',Parent={Name='MembersStep'},RecycleScrollView=recycler,
                 UITransformComponent={anchoredPosition=Vector2(-238,-70),RectSize=Vector2(944,460),
                     AnchorsMin=Vector2(0.5,0.5),AnchorsMax=Vector2(0.5,0.5)},
-                Children={ToTable=function() return {item} end}}
-            recycler.ViewPort=scroll
+                Children={ToTable=function() return {item,pooled} end}}
+            recycler.ViewPort=scroll; recycler.Entity=scroll
             logic.Ports={dispatchMemberRecycler=function() return recycler end}
             logic:ResizeTree(scroll,1.0952,{},false)
             local t=scroll.UITransformComponent
-            assert(math.abs(t.RectSize.x-944*1.0952)<0.01 and recycler.CrossAxisItemCount==4, tostring(t.RectSize.x))
+            local width=944*1.0952
+            local card=(width-28)/5
+            assert(math.abs(t.RectSize.x-width)<0.01 and recycler.CrossAxisItemCount==5, tostring(t.RectSize.x))
+            assert(math.abs(item.UITransformComponent.RectSize.x-card)<0.01, 'cards fill the row: ' .. tostring(item.UITransformComponent.RectSize.x))
+            assert(math.abs(pooled.UITransformComponent.RectSize.x-card)<0.01, 'pooled cells follow the template width')
+            assert(item.UITransformComponent.RectSize.y==206 and refreshed==1)
             -- A foreign write (seen live: 944 -> 1167) must not become the authored width of the next pass.
             t.RectSize=Vector2(1167,460)
             logic:ResizeTree(scroll,1.0952,{},false)
-            assert(math.abs(t.RectSize.x-944*1.0952)<0.01, 'drifted roster width was adopted: ' .. tostring(t.RectSize.x))
-            assert(math.abs(t.anchoredPosition.x+238*1.0952)<0.01 and recycler.CrossAxisItemCount==4)
-            assert(item.UITransformComponent.RectSize.x==232, 'pooled cells keep their own size')
+            assert(math.abs(t.RectSize.x-width)<0.01, 'drifted roster width was adopted: ' .. tostring(t.RectSize.x))
+            assert(math.abs(t.anchoredPosition.x+238*1.0952)<0.01 and recycler.CrossAxisItemCount==5)
+            assert(math.abs(item.UITransformComponent.RectSize.x-card)<0.01)
+            -- A MemberScroll no port owns is never fitted, and the dispatch recycler is not fitted to it.
+            local stray={Id='stray',Name='MemberScroll',Parent={Name='MyPanel'},
+                UITransformComponent={anchoredPosition=Vector2(0,0),RectSize=Vector2(600,400),
+                    AnchorsMin=Vector2(0.5,0.5),AnchorsMax=Vector2(0.5,0.5)}}
+            local before=refreshed
+            logic:ResizeTree(stray,1.0,{},false)
+            assert(refreshed==before and math.abs(item.UITransformComponent.RectSize.x-card)<0.01)
+            -- 2026-10-11: the league lineup reuses the dispatch grid; its own recycler gets the same five columns.
+            local leagueItem={Name='ItemTemplate',UITransformComponent={RectSize=Vector2(178,206)}}
+            local leagueScroll
+            local leagueRecycler={Item=leagueItem,Padding={x=14,y=20,z=14,w=14},Spacing=Vector2(0,0),CrossAxisItemCount=4,
+                Refresh=function() refreshed=refreshed+1 end}
+            leagueRecycler.SetViewportRectSize=function(_,size) leagueScroll.UITransformComponent.RectSize=size end
+            leagueScroll={Id='league',Name='MemberScroll',Parent={Name='MembersStep'},RecycleScrollView=leagueRecycler,
+                UITransformComponent={anchoredPosition=Vector2(-238,-70),RectSize=Vector2(944,460),
+                    AnchorsMin=Vector2(0.5,0.5),AnchorsMax=Vector2(0.5,0.5)},
+                Children={ToTable=function() return {leagueItem} end}}
+            leagueRecycler.ViewPort=leagueScroll; leagueRecycler.Entity=leagueScroll
+            logic.Ports.leagueMemberRecycler=function() return leagueRecycler end
+            before=refreshed
+            logic:ResizeTree(leagueScroll,1.0952,{},false)
+            assert(refreshed==before+1 and leagueRecycler.CrossAxisItemCount==5)
+            assert(math.abs(leagueItem.UITransformComponent.RectSize.x-card)<0.01, 'league cards match dispatch width')
+            assert(math.abs(item.UITransformComponent.RectSize.x-card)<0.01, 'dispatch grid untouched by the league pass')
         ''')
 
     def test_locked_selected_member_can_be_removed_but_not_added(self):

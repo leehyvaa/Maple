@@ -74,13 +74,8 @@ function roster(b,parent,y,place){
   rating(b,detail+'/AbilityRating',{pos:[0,-96],size:24,gap:3,details:true});
   b.write(file);
 }
-{
-  const file='ui/LeagueEntryUI.ui',b=UIBuilder.read(file),root='ScreenRoot/Window/ContentRoot/MyPanel';
-  roster(b,root+'/MemberScroll/ItemTemplate',5);
-  const detail=root+'/SelectedDetailPanel';
-  rating(b,detail+'/AbilityRating',{pos:[0,-100],size:24,gap:3,details:true});
-  b.write(file);
-}
+// LeagueEntryUI (2026-10-11) copies the dispatch member step through rebuild_league_entry_lineup.cjs; its
+// cards show combat power and there is no detail panel, so the old MyPanel star authoring is gone.
 {
   const file='ui/TransferMarketUI.ui',b=UIBuilder.read(file),root='ScreenRoot/Window';
   for(let i=1;i<=6;i++){

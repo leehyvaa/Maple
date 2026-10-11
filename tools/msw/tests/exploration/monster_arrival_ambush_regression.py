@@ -200,7 +200,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('ManualExplorationMapViewPolicyLogic', {'BuildNodeFunctionChoice'})
-        self.h.load_class('ManualExplorationNodeFunctionChoicePresenterLogic', {'RenderNodeFunctionChoice'})
+        self.h.load_class('ManualExplorationNodeFunctionChoicePresenterLogic', {'RenderNodeFunctionChoice', 'AcknowledgeRestNotice'})
         self.h.load_class('ManualExplorationUILogic', {'ChooseNodeFunctionChoice', 'SetRunInteractionEnabled'})
         self.locale = install_native_localization(self.h)
         self.h.lua.execute('''
@@ -241,6 +241,7 @@ class MonsterAmbushPopupTests(unittest.TestCase):
                 GetNodeFunctionChoiceNoButton=function()return no end,
                 SetNodeFunctionChoiceOpen=function(open)view.NodeFunctionChoiceOpen=open end,
                 GetAutoReplayActive=function()return false end,
+                GetRun=function()return {runId='run-ambush'} end,
                 GetRequestPhase=function()return view.RequestPhase end}end}
         ''')
 

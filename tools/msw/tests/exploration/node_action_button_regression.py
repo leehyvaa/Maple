@@ -121,23 +121,24 @@ class ContextActionTests(unittest.TestCase):
             assert(rest.portEscapeVisible and rest.portEscapeText=='ui.manual.093' and not rest.portEscapeEnabled)
         ''')
 
-    def test_boss_node_camps_retreats_and_puts_the_gate_on_the_escape_slot(self):
+    def test_boss_node_camps_opens_tactics_and_puts_the_gate_on_the_escape_slot(self):
         # 2026-10-11: arriving already joins the boss battle, so there is no boss-challenge button; the opened
-        # central gate uses the rest-port escape slot.
+        # central gate uses the rest-port escape slot, and slot 2 is 전술행동 like every node (no 탐험 철수/ROUT).
         h = policy_harness()
         h.lua.execute('''
             for _,nodeType in ipairs({'BOSS','BOSS_GATE'}) do
                 local manual=manualAt(nodeType)
                 local dto=policy:BuildContextActions(manual,nodeType)
-                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP' and dto.second=='ui.manual.098')
+                assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP' and dto.second=='ui.manual.089')
                 assert(not dto.portEscapeVisible, 'a closed gate shows no escape button')
                 assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
-                assert(policy:ResolveContextCommand(manual,2).command=='ROUT')
+                assert(policy:ResolveContextCommand(manual,2).command=='WAIT', 'slot 2 toggles the tactical menu')
                 manual.environment.centralGateOpen=true
                 dto=policy:BuildContextActions(manual,nodeType)
                 assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP')
                 assert(dto.portEscapeVisible and dto.portEscapeEnabled and dto.portEscapeText=='ui.manual.096')
                 assert(dto.portEscapeStyle=='PORT_ESCAPE')
+                assert(dto.second=='ui.manual.089' and policy:ResolveContextCommand(manual,2).command=='WAIT')
                 assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
             end
             local engaged=manualAt('BOSS',{bossEngaged=true})

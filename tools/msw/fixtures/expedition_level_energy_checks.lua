@@ -9,7 +9,7 @@ local function resourcesAt(amount)
     return value
 end
 local resources = resourcesAt(30)
-local core = {dataVersion = 1, expeditionProgression = {level = 1, xp = 90, acknowledgedLevel = 1}}
+local core = {dataVersion = 1, expeditionProgression = {level = 1, xp = 10, acknowledgedLevel = 1}}
 local receipt = {state = "COMPLETE"}
 local progress = _ExpeditionProgressionDomainLogic:ApplySettlement(core, receipt, "STANDARD")
 assert(progress.level == 2)
@@ -46,7 +46,7 @@ _PlayerResourceSupportLogic:SupportRefundConsumedEnergy(refund, "level-energy-re
 assert(refund.energy.current == 130)
 _PlayerResourceSupportLogic:SupportRefundConsumedEnergy(refund, "level-energy-refund-spend", "level-energy-refund", now)
 assert(refund.energy.current == 130)
-local multi = {expeditionProgression = {level = 1, xp = 290}}
+local multi = {expeditionProgression = {level = 1, xp = 50}}
 local multiResult = _ExpeditionProgressionDomainLogic:ApplySettlement(multi, {state = "COMPLETE"}, "STANDARD")
 local multiEnergy = resourcesAt(130)
 assert(_ExpeditionProgressionDomainLogic:ApplyLevelEnergy(multiEnergy, multiResult, now) == 200)

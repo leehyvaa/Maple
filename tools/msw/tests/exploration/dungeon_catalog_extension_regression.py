@@ -63,6 +63,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             _UtilLogic={NewGuid=function()return "run-1" end}
             _CommerceEntitlementLogic={GetDungeonModifiers=function()return {} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function()return {ok=true} end}
+            _SquadRuleCatalogLogic={ResolveLeagueRewardRule=function()return "" end}
             _ManualExplorationLogic={
                 CreateRunWithRivals=function() return {environment={}} end,
                 ConfigureDungeonSession=function(_,run,id,theme,grade)
@@ -153,6 +154,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             _ManualExplorationRivalPlunderPolicyLogic = {EnsureRivalPlunderPolicy=function()
                 return {ok=true}
             end}
+            _SquadRuleCatalogLogic = {ResolveLeagueRewardRule=function() return "" end}
             _ManualExplorationLogic = {
                 CreateRunWithRivals=function() return {environment={}} end,
                 ConfigureDungeonSession=function() return {ok=true} end,
@@ -389,6 +391,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             end
             _CommerceEntitlementLogic={GetDungeonModifiers=function() return {} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function() return {ok=true} end}
+            _SquadRuleCatalogLogic={ResolveLeagueRewardRule=function() return "" end}
             _ExplorationTestOverrideLogic={ConsumeInvasion=function() end}
             _UtilLogic={NewGuid=function() return "run-extra" end}
             _ManualExplorationLogic.CreateRunWithRivals=function()
@@ -470,7 +473,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             "ObjectiveProgressPayloadPolicyLogic": None,
             "LeagueSeasonRewardDomainLogic": {"ResolveMilestones"},
             "UtcSchedulePolicyLogic": None,
-            "SquadRuleCatalogLogic": {"GetLeagueSquadId"},
+            "SquadRuleCatalogLogic": {"GetLeagueSquadId", "ResolveLeagueRewardRule"},
             "OperationsPolicyCatalogLogic": None,
             "LiveOpsJournalStorageLogic": None,
             "OperatorOperationReceiptLogic": {"Normalize", "ValidKey"},

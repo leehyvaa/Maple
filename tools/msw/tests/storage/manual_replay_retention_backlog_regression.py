@@ -225,8 +225,8 @@ class ManualReplayRetentionBacklogRegression(_ManualReplayRetentionBacklogBase):
             assert(#deleteAttempts==1 and records['manual-owner'][deleteAttempts[1].key]==nil)
             throwAfterDelete=false
             assertReply(claimNext(23),true,'OK')
-            assert(reservationCount(durable.RunHistory)==1 and #deleteAttempts==3)
-            assert(missingDeletes==1)
+            assert(reservationCount(durable.RunHistory)==1 and #deleteAttempts==2)
+            assert(missingDeletes==0) -- the retry confirms absence by reading before deletion
             assertRetainedReplays()
         ''')
 
