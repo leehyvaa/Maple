@@ -23,6 +23,8 @@ class MiniGameTimingRegression(unittest.TestCase):
             function LinePoint(p,c,w) return {Position=p,Color=c,Width=w} end
             _UtilLogic.ElapsedSeconds=0
             _UtilLogic.RandomIntegerRange=function() return 180 end
+            rollValue=0.5
+            _UtilLogic.RandomDouble=function() return rollValue end
             _ManualExplorationPresentationCatalogLogic={
                 GetNumber=function(self,k) assert(rules[k],k); return rules[k] end,
                 GetInteger=function(self,k) return rules[k] end,
@@ -123,27 +125,6 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(calls==1 and state.onCompleted==nil)
         ''')
 
-    def test_lock_wrap_and_target_boundaries(self):
-        self.lua.execute('''
-            local g=_ManualExplorationMiniGameTimingLogic
-            assert(g:ScoreLock(359,1,22,6,100)==100)
-            assert(g:ScoreLock(186,180,22,6,100)==100)
-            assert(g:ScoreLock(202,180,22,6,100)==72)
-            assert(g:ScoreLock(202.01,180,22,6,100)==0)
-        ''')
-
-    def test_authored_lock_coefficients_drive_score_and_cache_once(self):
-        self.lua.execute('''
-            rules.LOCK_NORMAL_SCORE_BASE=0.5
-            rules.LOCK_NORMAL_SCORE_ACCURACY_GAIN=0.25
-            local g=_ManualExplorationMiniGameTimingLogic
-            assert(g:ScoreLock(202,180,22,6,100)==50)
-            assert(g:ScoreLock(194,180,22,6,100)==62)
-            assert(g:ScoreLock(186,180,22,6,100)==100)
-            _ManualExplorationPresentationCatalogLogic.GetNumber=function() error('uncached lookup') end
-            assert(g:ScoreLock(202,180,22,6,100)==50)
-        ''')
-
     def test_mechanic_catalog_rejects_missing_rows_and_invalid_relationships(self):
         self.h.load_class('ManualExplorationPresentationCatalogLogic', {
             'LoadPresentationNumberRules', 'ParseBoolean', 'Upper'
@@ -178,47 +159,83 @@ class MiniGameTimingRegression(unittest.TestCase):
                 rows = [dict(row, value=value) if row['ruleId'] == key else row for row in authored]
                 self.assertFalse(validate(rows))
 
-    def test_five_lock_checks_submit_once_and_ignore_double_press(self):
+    def test_hit_count_score_curve(self):
         self.lua.execute('''
-            local v=fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
-            g:Press(); assert(g._T.round.completed==0)
-            for i=1,5 do
-                advance(0.651)
-                advance(180/210)
-                g:Press(); g:Press()
-                assert(g._T.round.completed==i)
-                assert(#completed==0)
-                advance(0.551)
-            end
+            local g=_ManualExplorationMiniGameTimingLogic
+            assert(g:ScoreForHits(1,100)==100)
+            assert(g:ScoreForHits(4,100)==79)
+            assert(g:ScoreForHits(7,100)==57)
+            assert(g:ScoreForHits(15,100)==0)
+            assert(g:ScoreForHits(30,100)==0)
+        ''')
+
+    def test_mining_blue_hit_finishes_immediately_with_full_score(self):
+        self.lua.execute('''
+            local v=fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
+            local r=g._T.round
+            assert(math.abs(r.center)<0.0001 and r.angle==-45 and r.direction==1)
+            g:Press(); assert(r.hits==0)
+            advance(0.651); assert(r.phase=='ACTIVE')
+            advance(45/75); assert(math.abs(r.angle)<0.0001)
+            g:Press(); g:Press()
+            assert(r.hits==1 and r.progress==420 and #completed==0)
+            advance(0.31)
             assert(#completed==1 and completed[1]==100)
             assert(v.MiniGameTimerId==0 and next(timers)==nil)
-            g:Press(); assert(#completed==1)
         ''')
 
-    def test_four_mining_attempts_average_actual_scores(self):
+    def test_mining_needle_reflects_at_arc_ends(self):
         self.lua.execute('''
             fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
-            local sum=0
-            for i=1,4 do
-                advance(0.651)
-                advance(i*0.25)
-                g:Press()
-                sum=sum+g._T.round.scores[i]
-                assert(#completed==0)
-                advance(0.551)
-            end
-            assert(#completed==1 and completed[1]==math.floor(sum/4))
+            local r=g._T.round
+            advance(0.651)
+            for i=1,200 do advance(0.137); assert(r.angle<=45.0001 and r.angle>=-45.0001) end
         ''')
 
-    def test_timeout_counts_all_checks_without_input(self):
+    def test_mixed_colors_sum_progress_and_score_by_hits(self):
         self.lua.execute('''
+            fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
+            local r=g._T.round
+            advance(0.651)
+            -- 2 green (+105 each) then yellow (+60) until 420: 105*2 + 60*4 = 450 -> 6 hits.
+            local plan={4.5,4.5,12,12,12,12}
+            for i,a in ipairs(plan) do
+                assert(r.phase=='ACTIVE')
+                r.angle=a; g:Press()
+                assert(r.hits==i)
+                advance(0.31)
+            end
+            assert(#completed==1 and completed[1]==64)
+        ''')
+
+    def test_lock_zone_starts_ahead_and_timeouts_count_red(self):
+        self.lua.execute('''
+            rollValue=0
             fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
-            for i=1,5 do
-                advance(0.651); advance(2)
-                assert(g._T.round.completed==i and g._T.round.scores[i]==0)
-                advance(0.551)
+            local r=g._T.round
+            -- roll 0 picks counter-clockwise and the nearest legal band: 30 deg lead + 18.5% of 360.
+            assert(r.direction==-1)
+            assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+66.6))<0.001)
+            advance(0.651)
+            for i=1,15 do
+                advance(360/210+0.01)
+                assert(r.hits==i and r.phase=='FEEDBACK')
+                advance(0.31)
             end
             assert(#completed==1 and completed[1]==0)
+        ''')
+
+    def test_lock_direction_rerolls_after_each_hit(self):
+        self.lua.execute('''
+            rollValue=0.9
+            fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
+            local r=g._T.round
+            assert(r.direction==1)
+            advance(0.651)
+            rollValue=0.1
+            r.angle=(r.center+180)%360; g:Press()
+            assert(r.hits==1 and r.direction==-1)
+            assert(g:ClassifyZone(r, r.center)=='BLUE')
         ''')
 
     def test_changed_activity_cancels_old_sequence(self):
@@ -236,18 +253,9 @@ class MiniGameTimingRegression(unittest.TestCase):
             advance(0.651)
             v.MiniGamePopup.EnabledInHierarchy=false
             g:Press()
-            assert(g._T.round.completed==0)
+            assert(g._T.round.hits==0)
             advance(1)
             assert(g._T.round==nil and #completed==0 and next(timers)==nil)
-        ''')
-
-    def test_reflection_survives_late_frames(self):
-        self.lua.execute('''
-            local g=_ManualExplorationMiniGameTimingLogic
-            assert(g:MiningValue(0,1)==-330)
-            assert(math.abs(g:MiningValue(660/430,1)-330)<0.0001)
-            assert(math.abs(g:MiningValue(1320/430,1)+330)<0.0001)
-            for t=0,100 do assert(math.abs(g:MiningValue(t,1.4))<=330) end
         ''')
 
     def load_result_controller(self):

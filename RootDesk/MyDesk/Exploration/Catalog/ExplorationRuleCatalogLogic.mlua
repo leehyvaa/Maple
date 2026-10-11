@@ -156,6 +156,15 @@ script ExplorationRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsManualMiniGameAutoResolved(string miniGameKind)
+		-- The global switch forces every kind to the stat score; otherwise each kind owns its own switch.
+		if self:GetInteger("MANUAL_MINIGAME_AUTO_RESOLVE") == 1 then return true end
+		local kind = miniGameKind == "MINING_TIMING" and "MINING" or (miniGameKind or "")
+		if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "ARROW_DODGE" and kind ~= "SPIKE_PATH" then return true end
+		return self:GetInteger("MANUAL_MINIGAME_AUTO_" .. kind) == 1
+	end
+
+	@ExecSpace("ServerOnly")
 	method string NormalizeTheme(string themeId)
 		-- Preserves legacy substring alias matching in data-authored priority order.
 		if not self:EnsureLoaded() then

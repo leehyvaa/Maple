@@ -345,11 +345,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportAutoMiniGameArgument(table run, table party, string argument)
-		-- While manual minigames are off, the server scores the activity exactly like auto exploration (party
-		-- stats set the envelope threshold) and ignores any client score. The client token still has to match.
+		-- While this kind's manual minigame is off, the server scores the activity exactly like auto exploration
+		-- (party stats set the envelope threshold) and ignores any client score. The client token still has to match.
 		local activity = party ~= nil and party.pendingActivity or nil
-		if _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MINIGAME_AUTO_RESOLVE") ~= 1 or activity == nil
-			or (activity.kind ~= "FARMING" and activity.kind ~= "TREASURE_CHEST") then
+		if activity == nil or (activity.kind ~= "FARMING" and activity.kind ~= "TREASURE_CHEST")
+			or not _ExplorationRuleCatalogLogic:IsManualMiniGameAutoResolved(activity.miniGameKind or "MINING_TIMING") then
 			return argument
 		end
 		local separator, _ = string.find(argument or "", ":", 1, true)

@@ -1618,7 +1618,9 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
 
 ## 7. 미니게임 시스템
 
-> **출시 시점 운영값:** `ExplorationNumericRuleData.MANUAL_MINIGAME_AUTO_RESOLVE=1`이면 수동 탐험의 미니게임(채광·자물쇠·쇠창살 경로·화살 회피)도 조작 화면을 띄우지 않습니다. 서버가 자동 탐험과 같은 `AutoExplorationCombatLogic.BuildMiniGameScore`로 점수를 정하고 클라이언트 점수는 무시합니다. 클라이언트는 채집 휘두르기를 `ManualPresentationRuleData.MINIGAME_AUTO_SITE_SECONDS`(2.4초, 약 3회)·함정은 `MINIGAME_AUTO_TRAP_SECONDS`(1초) 동안만 보여 준 뒤 결과를 제출하고, 곧바로 채집 결산으로 넘어갑니다. 값을 0으로 바꾸면 아래 수동 조작 규칙이 다시 적용됩니다.
+> **운영값(2026-10-11):** 전체 스위치 `ExplorationNumericRuleData.MANUAL_MINIGAME_AUTO_RESOLVE=0`이고, 종류별 스위치 `MANUAL_MINIGAME_AUTO_MINING=0`·`_LOCKPICK=0`·`_ARROW_DODGE=0`·`_SPIKE_PATH=1`이라 채광·자물쇠·화살 피하기는 수동 조작, 쇠창살 경로만 아래 자동 판정을 씁니다. 판정은 `ExplorationRuleCatalogLogic.IsManualMiniGameAutoResolved`가 서버 명령 처리와 클라이언트 투영(`autoResolve`)에 똑같이 적용합니다. 전체 스위치를 1로 바꾸면 네 종류 모두 자동 판정으로 돌아갑니다.
+>
+> 자동 판정되는 종류는 조작 화면을 띄우지 않습니다. 서버가 자동 탐험과 같은 `AutoExplorationCombatLogic.BuildMiniGameScore`로 점수를 정하고 클라이언트 점수는 무시합니다. 클라이언트는 채집 휘두르기를 `ManualPresentationRuleData.MINIGAME_AUTO_SITE_SECONDS`(2.4초, 약 3회)·함정은 `MINIGAME_AUTO_TRAP_SECONDS`(1초) 동안만 보여 준 뒤 결과를 제출하고, 곧바로 채집 결산으로 넘어갑니다. 값을 0으로 바꾸면 아래 수동 조작 규칙이 다시 적용됩니다.
 >
 > 자동 탐험 중 미니게임은 실제 조작 없이 **관련 스탯 기반 축약 판정**으로 처리합니다. 수동 탐험에서도 자동 처리 선택이 가능하나, 스탯에 따른 확률로 실패할 수 있습니다.
 > 수동 미니게임은 플레이어 입력으로 성패를 결정하고, 스탯은 제한시간·안전 구간·사전 표시 같은 난이도 파라미터를 보정합니다.
@@ -1647,7 +1649,7 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
 
 ### 7.2 자물쇠 열기
 
-> **구현 대기(2026-10-11 기획 변경):** 아래는 새 자물쇠 규칙입니다. 현재 코드는 이전 방식(시계 방향 바늘 5회 판정·평균 점수)으로 동작하며, 구현 전까지 런타임과 다릅니다. 색 구간·진행도·점수는 §7.4 채광과 같은 규칙을 쓰고, 게이지 모양과 회전 방향만 다릅니다.
+> **2026-10-11 구현:** `ManualExplorationMiniGameTimingLogic`의 색 구간 판정으로 동작합니다. 색 구간·진행도·점수는 §7.4 채광과 같은 규칙을 쓰고, 게이지 모양과 회전 방향만 다릅니다. 회전 속도는 `ManualPresentationRuleData.LOCK_DEGREES_PER_SECOND`(210°/s), 바늘 앞 간격은 `LOCK_ZONE_LEAD_DEGREES`(30°)입니다.
 
 | 항목 | 내용 |
 |------|------|
@@ -1669,7 +1671,7 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
 
 ### 7.4 채광하기
 
-> **구현 대기(2026-10-11 기획 변경):** 아래는 새 채광 규칙입니다. 현재 코드는 이전 방식(가로 게이지 오른쪽 MAX 구간 4회 타격·평균 점수)으로 동작하며, 구현 전까지 런타임과 다릅니다.
+> **2026-10-11 구현:** `ManualExplorationMiniGameTimingLogic`의 색 구간 판정으로 동작합니다. 색 비율·진행도·최대 타격 수·피드백 시간은 `ManualPresentationRuleData`의 `ZONE_*`, 원호 각도·바늘 속도는 `MINING_ARC_DEGREES`(90°)·`MINING_ARC_DEGREES_PER_SECOND`(75°/s, 감각 보정 0.6~1.4배)입니다.
 
 | 항목 | 내용 |
 |------|------|

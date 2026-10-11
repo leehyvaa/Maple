@@ -7,13 +7,22 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method table GetTuning()
 		-- Cache authored mechanics once; timer and gesture loops reuse the parsed values.
 		if self.Tuning ~= nil then return self.Tuning end
+		local catalog = _ManualExplorationPresentationCatalogLogic
 		self.Tuning = {
-			scoreBase = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_SCORE_BASE"),
-			scoreGain = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_SCORE_ACCURACY_GAIN"),
-			targetMin = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_TARGET_MIN_DEGREES"),
-			targetMax = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_TARGET_MAX_DEGREES"),
-			goodRatio = _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_GOOD_SCORE_RATIO"),
-			perfectRatio = _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_PERFECT_SCORE_RATIO")
+			blueHalf = catalog:GetNumber("ZONE_BLUE_HALF_PERCENT"),
+			greenEdge = catalog:GetNumber("ZONE_GREEN_EDGE_PERCENT"),
+			yellowEdge = catalog:GetNumber("ZONE_YELLOW_EDGE_PERCENT"),
+			goal = catalog:GetInteger("ZONE_PROGRESS_GOAL"),
+			gains = { BLUE = catalog:GetInteger("ZONE_PROGRESS_BLUE"), GREEN = catalog:GetInteger("ZONE_PROGRESS_GREEN"),
+				YELLOW = catalog:GetInteger("ZONE_PROGRESS_YELLOW"), RED = catalog:GetInteger("ZONE_PROGRESS_RED") },
+			maxHits = catalog:GetInteger("ZONE_MAX_HITS"),
+			feedbackSeconds = catalog:GetNumber("ZONE_FEEDBACK_SECONDS"),
+			readySeconds = catalog:GetNumber("TIMING_READY_SECONDS"),
+			miningSpan = catalog:GetNumber("MINING_ARC_DEGREES"),
+			miningSpeed = catalog:GetNumber("MINING_ARC_DEGREES_PER_SECOND"),
+			miningTimeout = catalog:GetNumber("MINING_CHECK_TIMEOUT_SECONDS"),
+			lockSpeed = catalog:GetNumber("LOCK_DEGREES_PER_SECOND"),
+			lockLead = catalog:GetNumber("LOCK_ZONE_LEAD_DEGREES")
 		}
 		return self.Tuning
 	end
@@ -80,121 +89,132 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void DrawArc(string path, number center, number halfWidth, Color colorValue, number width)
+	method void DrawArc(string path, number center, number halfWidth, Color colorValue, number width, number radius)
 		-- Uses the same clockwise angle convention as the input judge: zero points upward.
 		local part = self:FindPart(path)
 		if not isvalid(part) or part.LineGUIRendererComponent == nil then return end
 		local points = part.LineGUIRendererComponent.Points
 		points:Clear()
-		for index = 0, 24 do
-			local radians = (center - halfWidth + halfWidth * 2 * index / 24) * math.pi / 180
-			points:Add(LinePoint(Vector2(math.sin(radians) * 146, math.cos(radians) * 146), colorValue, width))
+		local segments = math.max(4, math.ceil(halfWidth / 3))
+		for index = 0, segments do
+			local radians = (center - halfWidth + halfWidth * 2 * index / segments) * math.pi / 180
+			points:Add(LinePoint(Vector2(math.sin(radians) * radius, math.cos(radians) * radius), colorValue, width))
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method integer ScoreLock(number angle, number target, number normalWidth, number perfectWidth, integer scoreMax)
-		-- Scores a circular target without a discontinuity at zero degrees.
-		local distance = math.abs((angle - target + 180) % 360 - 180)
-		if distance <= perfectWidth then return scoreMax end
-		if distance > normalWidth then return 0 end
-		local accuracy = 1 - (distance - perfectWidth) / math.max(0.01, normalWidth - perfectWidth)
-		return math.floor(scoreMax * (self:GetTuning().scoreBase + self:GetTuning().scoreGain * accuracy))
+	method table Layout(string kind)
+		-- Authored geometry of the two zone gauges; paths match patch_exploration_minigames_ui.cjs.
+		if kind == "LOCKPICK" then
+			return { span = 360, radius = 146, width = 16, red = "LockPanel/Track/ZoneRed",
+				yellow = "LockPanel/Track/ZoneYellow", green = "LockPanel/Track/TargetArc", blue = "LockPanel/Track/PerfectArc" }
+		end
+		return { span = self:GetTuning().miningSpan, radius = 250, width = 24, red = "MiningPanel/Arc/ZoneRed",
+			yellow = "MiningPanel/Arc/ZoneYellow", green = "MiningPanel/Arc/ZoneGreen", blue = "MiningPanel/Arc/ZoneBlue",
+			needle = "MiningPanel/Arc/Needle" }
 	end
 
 	@ExecSpace("ClientOnly")
-	method number MiningValue(number elapsed, number speedRate)
-		-- Computes a reflected sweep from elapsed time, including late timer frames.
-		local bound = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
-		local speed = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_UNITS_PER_SECOND") * speedRate
-		local phase = (math.max(0, elapsed) * speed) % (bound * 4)
-		return phase <= bound * 2 and (phase - bound) or (bound * 3 - phase)
+	method number AngleDistance(table round, number angle, number center)
+		-- Circular distance on the lock dial, plain distance on the mining arc.
+		if round.kind == "LOCKPICK" then return math.abs((angle - center + 180) % 360 - 180) end
+		return math.abs(angle - center)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ClassifyZone(table round, number angle)
+		-- Bands are measured from the zone center as a percentage of the whole gauge span.
+		local tuning = self:GetTuning()
+		local percent = self:AngleDistance(round, angle, round.center) * 100 / round.layout.span
+		if percent <= tuning.blueHalf then return "BLUE" end
+		if percent <= tuning.greenEdge then return "GREEN" end
+		if percent <= tuning.yellowEdge then return "YELLOW" end
+		return "RED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ScoreForHits(integer hits, integer scoreMax)
+		-- Fewer hits to fill the progress means a higher score: 1 hit is the maximum, the red-only count is zero.
+		local maxHits = self:GetTuning().maxHits
+		local ratio = math.max(0, math.min(1, (maxHits - hits) / math.max(1, maxHits - 1)))
+		return math.floor(scoreMax * ratio + 0.5)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceZone(table round)
+		-- Re-rolls the color band for every hit; the lock band always starts ahead of the needle.
+		local tuning = self:GetTuning()
+		local span = round.layout.span
+		local bandHalf = span * tuning.yellowEdge / 100
+		local roll = _UtilLogic:RandomDouble()
+		if round.kind == "LOCKPICK" then
+			local minOffset = tuning.lockLead + bandHalf
+			local offset = minOffset + roll * math.max(0, span - bandHalf - minOffset)
+			round.center = (round.angle + round.direction * offset) % 360
+		else
+			round.center = 0 - span / 2 + bandHalf + roll * (span - bandHalf * 2)
+		end
+		self:DrawZone(round)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DrawZone(table round)
+		-- Red fills the whole gauge, then yellow, green and blue narrow toward the zone center.
+		local tuning = self:GetTuning()
+		local layout = round.layout
+		local span = layout.span
+		self:DrawArc(layout.red, 0, span / 2, Color(0.86, 0.3, 0.27, 1), layout.width, layout.radius)
+		self:DrawArc(layout.yellow, round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), layout.width, layout.radius)
+		self:DrawArc(layout.green, round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), layout.width, layout.radius)
+		self:DrawArc(layout.blue, round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), layout.width, layout.radius)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Begin(any onCompleted)
-		-- Starts one client-owned sequence; only its final average crosses the server boundary.
+		-- Starts one client-owned sequence; only its final hit-count score crosses the server boundary.
 		local ctx = self:GetContext()
 		if ctx == nil then return end
 		local kind = ctx.GetMiniGameKind()
 		local activity = ctx.GetActiveActivity()
 		if activity == nil or (kind ~= "MINING" and kind ~= "LOCKPICK") then return end
 		self:Cancel()
-		local totalKey = kind == "LOCKPICK" and "LOCK_CHECK_COUNT" or "MINING_STRIKE_COUNT"
+		local tuning = self:GetTuning()
 		local sense = kind == "LOCKPICK" and 0 or (activity.senseModifierBp or 0)
 		local speedRate = math.max(_ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN"),
 			math.min(_ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX"),
 			1 - sense / _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")))
-		local round = { kind = kind, activityToken = activity.activityToken, index = 1, completed = 0, onCompleted = onCompleted,
-			total = _ManualExplorationPresentationCatalogLogic:GetInteger(totalKey), sum = 0, scores = {},
+		local layout = self:Layout(kind)
+		local now = _UtilLogic.ElapsedSeconds
+		local round = { kind = kind, activityToken = activity.activityToken, onCompleted = onCompleted, layout = layout,
 			scoreMax = math.max(0, math.floor(activity.displayUnits ~= nil and (activity.displayUnits.minigameScoreMax or 0) or 0)),
-			speedRate = speedRate, phase = "READY", phaseAt = _UtilLogic.ElapsedSeconds }
+			speedRate = speedRate, speed = (kind == "LOCKPICK" and tuning.lockSpeed or tuning.miningSpeed) * speedRate,
+			angle = kind == "LOCKPICK" and 0 or 0 - layout.span / 2,
+			direction = kind == "LOCKPICK" and self:RandomDirection() or 1,
+			hits = 0, progress = 0, swept = 0, phase = "READY", phaseAt = now, lastTick = now }
 		self._T.round = round
 		for index = 1, 4 do
 			local crack = self:FindPart("MiningPanel/OreArt/Crack" .. tostring(index))
 			if isvalid(crack) then crack.Enable = false end
 		end
+		ctx.MiniGameActionButton.Enable = false
 		self:SetProgress(0)
-		self:UpdateSteps(round)
-		self:PrepareCheck(round)
+		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  0%")
+		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.ready"), true)
+		self:PlaceZone(round)
+		self:Sample(round)
 		local timerId = _TimerService:SetTimerRepeat(function()
 			self:Tick()
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
 		ctx.SetMiniGameTimerId(timerId)
 		self._T.timerId = timerId
-		log("DE-MINIGAME SEQUENCE_BEGIN kind=" .. kind .. " rounds=" .. tostring(round.total)
-			.. " token=" .. tostring(round.activityToken))
+		log("DE-MINIGAME SEQUENCE_BEGIN kind=" .. kind .. " mode=ZONE speed=" .. tostring(round.speed)
+			.. " dir=" .. tostring(round.direction) .. " token=" .. tostring(round.activityToken))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PrepareCheck(table round)
-		-- Gives every check a short cue and a fresh lock target before accepting input.
-		local ctx = self:GetContext()
-		if ctx == nil then return end
-		round.phase = "READY"
-		round.phaseAt = _UtilLogic.ElapsedSeconds
-		round.target = _UtilLogic:RandomIntegerRange(self:GetTuning().targetMin, self:GetTuning().targetMax)
-		round.normalWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_HALF_ANGLE")
-		round.perfectWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_PERFECT_HALF_ANGLE")
-		ctx.MiniGameActionButton.Enable = false
-		local label = _PresentationCopyCatalogLogic:Text(round.kind == "LOCKPICK" and "ui.minigame.check" or "ui.minigame.strike")
-		self:SetLabel("RoundText", label .. "  " .. tostring(round.index) .. " / " .. tostring(round.total))
-		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.ready"), true)
-		if round.kind == "LOCKPICK" then
-			ctx.LockNeedle.UITransformComponent.anchoredPosition = Vector2(0, 0)
-			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0)
-			self:DrawArc("LockPanel/Track/TargetArc", round.target, round.normalWidth, Color(0.25, 0.77, 1, 1), 18)
-			self:DrawArc("LockPanel/Track/PerfectArc", round.target, round.perfectWidth, Color(1, 0.84, 0.4, 1), 20)
-		else
-			ctx.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(self:MiningValue(0, round.speedRate), 0)
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UpdateSteps(table round)
-		-- Shows each judged attempt independently so a miss never looks like an unplayed step.
-		for index = 1, 5 do
-			local score = round.scores[index]
-			local tint = Color(0.25, 0.3, 0.36, 1)
-			if score ~= nil then
-				tint = score >= round.scoreMax * self:GetTuning().goodRatio and Color(1, 0.79, 0.3, 1) or Color(0.75, 0.32, 0.28, 1)
-			end
-			local part = self:FindPart("Steps/Step" .. tostring(index))
-			if isvalid(part) then
-				part.Enable = index <= round.total
-				if part.SpriteGUIRendererComponent ~= nil then
-					part.SpriteGUIRendererComponent.Color = tint
-				end
-			end
-			if round.kind == "LOCKPICK" then
-				-- These pins mirror local check quality; they do not claim the server unlocked the chest.
-				local pin = self:FindPart("LockPanel/Track/Pin" .. tostring(index))
-				if isvalid(pin) and pin.SpriteGUIRendererComponent ~= nil then
-					pin.SpriteGUIRendererComponent.Color = tint
-				end
-			end
-		end
-		self:SetProgress(round.completed / math.max(1, round.total))
+	method integer RandomDirection()
+		-- The lock needle picks clockwise or counter-clockwise with equal chance.
+		return _UtilLogic:RandomDouble() < 0.5 and -1 or 1
 	end
 
 	@ExecSpace("ClientOnly")
@@ -209,64 +229,91 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Activate(table round, number now)
+		-- Opens the input window; the timeout clock and lock sweep restart for each hit.
+		local ctx = self:GetContext()
+		round.phase = "ACTIVE"
+		round.phaseAt = now
+		round.swept = 0
+		if ctx ~= nil then ctx.MiniGameActionButton.Enable = true end
+		self:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.input"))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Tick()
-		-- Advances cue, sweep, and impact phases without accepting duplicate input during feedback.
+		-- Advances cue, sweep, and feedback phases without accepting duplicate input during feedback.
 		local round = self._T.round
 		if not self:IsCurrent(round) then self:Cancel() return end
-		local ctx = self:GetContext()
 		local now = _UtilLogic.ElapsedSeconds
+		local delta = math.max(0, now - round.lastTick)
+		round.lastTick = now
 		local elapsed = math.max(0, now - round.phaseAt)
+		local tuning = self:GetTuning()
 		if round.phase == "READY" then
-			if elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_READY_SECONDS") then
-				round.phase = "ACTIVE"
-				round.phaseAt = now
-				ctx.MiniGameActionButton.Enable = true
-				self:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.input"))
+			if elapsed >= tuning.readySeconds then
+				self:Activate(round, now)
 				_AudioCueLogic:Play("UI_PANEL_SLIDE")
 			end
 			return
 		end
 		if round.phase == "FEEDBACK" then
 			self:AnimateImpact(round, elapsed)
-			if elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_FEEDBACK_SECONDS") then
-				if round.completed >= round.total then
-					local finalScore = math.floor(round.sum / math.max(1, round.total))
-					log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " rounds=" .. tostring(round.completed)
-						.. " score=" .. tostring(finalScore))
-					local onCompleted = round.onCompleted
-					self:Cancel()
-					if onCompleted ~= nil then onCompleted(finalScore) end
-				else
-					round.index += 1
-					self:PrepareCheck(round)
-				end
+			if elapsed < tuning.feedbackSeconds then return end
+			if round.progress >= tuning.goal then
+				self:Finish(round)
+			else
+				self:PlaceZone(round)
+				self:Activate(round, now)
 			end
 			return
 		end
-		self:Sample(round, elapsed)
-		if self:IsExpired(round, elapsed) then self:Judge(round, 0, true) end
+		self:Advance(round, delta)
+		if self:IsExpired(round, elapsed) then self:Judge(round, "RED", true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance(table round, number delta)
+		-- Lock needle keeps circling; the mining needle bounces between the arc ends.
+		local step = round.speed * delta
+		if round.kind == "LOCKPICK" then
+			round.angle = (round.angle + round.direction * step) % 360
+			round.swept += step
+		else
+			local half = round.layout.span / 2
+			local angle = round.angle + round.direction * step
+			while angle > half or angle < 0 - half do
+				if angle > half then
+					angle = half * 2 - angle
+					round.direction = -1
+				else
+					angle = 0 - half * 2 - angle
+					round.direction = 1
+				end
+			end
+			round.angle = angle
+		end
+		self:Sample(round)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsExpired(table round, number elapsed)
-		-- A missed sweep is a real attempt; inactivity cannot stall a gathering activity forever.
-		if round.kind == "LOCKPICK" then return round.value >= 360 end
-		return elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("MINING_CHECK_TIMEOUT_SECONDS")
+		-- A missed sweep counts as a red hit so inactivity cannot stall a gathering activity forever.
+		if round.kind == "LOCKPICK" then return round.swept >= 360 end
+		return elapsed >= self:GetTuning().miningTimeout
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Sample(table round, number elapsed)
-		-- Rendering and button judgment share this clock-based value, independent of frame rate.
+	method void Sample(table round)
+		-- Rendering and button judgment share this clock-integrated angle, independent of frame rate.
 		local ctx = self:GetContext()
 		if ctx == nil then return end
 		if round.kind == "LOCKPICK" then
-			round.value = math.min(360, elapsed * _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_DEGREES_PER_SECOND"))
-			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.value)
+			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle)
 		else
-			round.value = self:MiningValue(elapsed, round.speedRate)
-			ctx.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(round.value, 0)
+			local needle = self:FindPart(round.layout.needle)
+			if isvalid(needle) then needle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle) end
 		end
-		ctx.SetMiniGameValue(round.value)
+		ctx.SetMiniGameValue(round.angle)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -278,51 +325,55 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Press()
-		-- Resolves one attempt on the button/space edge and freezes it before the next input can fire.
+		-- Resolves one hit on the button/space edge and freezes it before the next input can fire.
 		local round = self._T.round
 		if not self:IsCurrent(round) or round.phase ~= "ACTIVE" then return end
-		local ctx = self:GetContext()
-		if ctx == nil then self:Cancel() return end
-		local elapsed = math.max(0, _UtilLogic.ElapsedSeconds - round.phaseAt)
-		self:Sample(round, elapsed)
-		if self:IsExpired(round, elapsed) then self:Judge(round, 0, true) return end
-		local score = 0
-		if round.kind == "LOCKPICK" then
-			score = self:ScoreLock(round.value, round.target, round.normalWidth, round.perfectWidth, round.scoreMax)
-		else
-			score = _ManualExplorationMiniGameMotionLogic:ScoreNeedle("MINING", round.value, ctx.GetActiveActivity())
-		end
-		self:Judge(round, score, false)
+		local now = _UtilLogic.ElapsedSeconds
+		self:Advance(round, math.max(0, now - round.lastTick))
+		round.lastTick = now
+		if self:IsExpired(round, math.max(0, now - round.phaseAt)) then self:Judge(round, "RED", true) return end
+		self:Judge(round, self:ClassifyZone(round, round.angle), false)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Judge(table round, integer score, boolean timeout)
-		-- Accumulates bounded attempts and shows their quality before final submission.
+	method void Judge(table round, string zone, boolean timeout)
+		-- Adds the zone's progress and shows its color before the next band is rolled.
 		if round.phase ~= "ACTIVE" then return end
+		local tuning = self:GetTuning()
 		round.phase = "FEEDBACK"
 		round.phaseAt = _UtilLogic.ElapsedSeconds
-		round.completed += 1
-		round.scores[round.completed] = math.max(0, math.min(round.scoreMax, score))
-		round.sum += round.scores[round.completed]
+		round.hits += 1
+		round.progress = math.min(tuning.goal, round.progress + (tuning.gains[zone] or tuning.gains.RED))
+		if round.hits >= tuning.maxHits then round.progress = tuning.goal end
 		local ctx = self:GetContext()
 		if ctx == nil then self:Cancel() return end
 		ctx.MiniGameActionButton.Enable = false
-		local good = score >= round.scoreMax * self:GetTuning().goodRatio and not timeout
-		local key = timeout and "ui.minigame.timeout" or (score >= round.scoreMax * self:GetTuning().perfectRatio and "ui.minigame.perfect"
-			or (good and "ui.minigame.good" or "ui.minigame.miss"))
-		self:Feedback(_PresentationCopyCatalogLogic:Text(key) .. "  " .. tostring(score), good)
-		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.score")
-			.. " " .. tostring(math.floor(round.sum / round.completed))
-		self:UpdateSteps(round)
-		_AudioCueLogic:Play(good and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
-		log("DE-MINIGAME CHECK kind=" .. round.kind .. " index=" .. tostring(round.completed)
-			.. " score=" .. tostring(score) .. " timeout=" .. tostring(timeout)
-			.. " value=" .. tostring(round.value) .. " target=" .. tostring(round.target))
+		local key = timeout and "ui.minigame.timeout" or ("ui.minigame.zone." .. string.lower(zone))
+		self:Feedback(_PresentationCopyCatalogLogic:Text(key), zone == "BLUE" or zone == "GREEN")
+		local percent = math.floor(round.progress * 100 / math.max(1, tuning.goal))
+		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  " .. tostring(percent) .. "%")
+		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.hits") .. " " .. tostring(round.hits)
+		self:SetProgress(round.progress / math.max(1, tuning.goal))
+		_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
+		log("DE-MINIGAME ZONE kind=" .. round.kind .. " zone=" .. zone .. " timeout=" .. tostring(timeout)
+			.. " hits=" .. tostring(round.hits) .. " progress=" .. tostring(round.progress)
+			.. " angle=" .. tostring(round.angle) .. " center=" .. tostring(round.center))
+		if round.kind == "LOCKPICK" then round.direction = self:RandomDirection() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table round)
+		-- Submits once: the score depends only on how many hits filled the progress.
+		local score = self:ScoreForHits(round.hits, round.scoreMax)
+		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score))
+		local onCompleted = round.onCompleted
+		self:Cancel()
+		if onCompleted ~= nil then onCompleted(score) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void AnimateImpact(table round, number elapsed)
-		-- Pulses the mechanism/ore and reveals cumulative mining cracks after each strike.
+		-- Pulses the mechanism/ore and reveals mining cracks as the progress fills.
 		local path = round.kind == "LOCKPICK" and "LockPanel/Track/Mechanism" or "MiningPanel/OreArt"
 		local part = self:FindPart(path)
 		if isvalid(part) then
@@ -330,9 +381,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			part.UITransformComponent.UIScale = Vector3(1 + pulse, 1 + pulse, 1)
 		end
 		if round.kind == "MINING" then
+			local shown = math.ceil(4 * round.progress / math.max(1, self:GetTuning().goal))
 			for index = 1, 4 do
 				local crack = self:FindPart("MiningPanel/OreArt/Crack" .. tostring(index))
-				if isvalid(crack) then crack.Enable = index <= round.completed end
+				if isvalid(crack) then crack.Enable = index <= shown end
 			end
 		end
 	end

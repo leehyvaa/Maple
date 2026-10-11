@@ -97,20 +97,24 @@ function patchMinigames(b) {
     const a=i*Math.PI/24,r0=i%4===0?161:165;
     line(`${lock}/Tick${i+1}`,[[Math.sin(a)*r0,Math.cos(a)*r0],[Math.sin(a)*169,Math.cos(a)*169]],i%4===0?C.cream:'#779091',i%4===0?2:1,5,{rect_size:[350,350]});
   }
-  // Legacy target UUID stays available; arc geometry is driven by the minigame motion logic.
+  // Legacy target UUID stays available; arc geometry is driven by the minigame timing logic.
+  // Zone dial: red ring, then yellow/green(TargetArc)/blue(PerfectArc) bands around a random center.
   box(`${lock}/Target`,[0,0],[1,1],C.cyan,6,{enable:false});
-  line(`${lock}/TargetArc`,circle(146,20,50,92),C.cyan,15,6,{rect_size:[330,330]});
-  line(`${lock}/PerfectArc`,circle(146,12,65,76),C.cream,16,7,{rect_size:[330,330]});
-  box(`${lock}/Needle`,[0,0],[7,143],C.warning,8,{pivot:[.5,0]});
+  line(`${lock}/ZoneRed`,circle(146),'#DB4D45',16,6,{rect_size:[330,330]});
+  line(`${lock}/ZoneYellow`,circle(146,20,113,247),'#FACC45',17,7,{rect_size:[330,330]});
+  line(`${lock}/TargetArc`,circle(146,20,149,211),'#54D16B',18,8,{rect_size:[330,330]});
+  line(`${lock}/PerfectArc`,circle(146,12,175,185),'#4D9EFF',20,9,{rect_size:[330,330]});
+  box(`${lock}/Needle`,[0,0],[7,143],C.warning,10,{pivot:[.5,0]});
   poly(`${lock}/Needle/Tip`,[[-9,0],[0,18],[9,0]],'#FFF1C8',9,{anchor:'bottom-center',pivot:[.5,.5],pos:[0,143],rect_size:[18,18]});
-  poly(`${lock}/Mechanism`,circle(101),C.deep,10,{rect_size:[210,210]});
+  poly(`${lock}/Mechanism`,circle(101),C.deep,11,{rect_size:[210,210]});
   ring(`${lock}/Mechanism/Edge`,94,'#3B555B',1,11,{rect_size:[200,200]});
   line(`${lock}/Mechanism/Shackle`,[[-30,10],[-30,42],[-22,57],[0,64],[22,57],[30,42],[30,10]],C.gold,10,12,{rect_size:[110,140]});
   poly(`${lock}/Mechanism/Body`,[[-43,-35],[-43,19],[-33,29],[33,29],[43,19],[43,-35],[33,-44],[-33,-44]],'#9C7544',13,{rect_size:[100,100]});
   poly(`${lock}/Mechanism/Face`,[[-34,-29],[-34,15],[-27,22],[27,22],[34,15],[34,-29],[27,-36],[-27,-36]],'#D7B676',14,{rect_size:[90,90]});
   poly(`${lock}/Mechanism/Keyhole`,circle(9,20),C.deep,15,{pos:[0,4],rect_size:[20,20]});
   poly(`${lock}/Mechanism/KeySlot`,[[-4,0],[-6,-22],[6,-22],[4,0]],C.deep,15,{pos:[0,0],rect_size:[20,30]});
-  for(let i=1;i<=5;i++) box(`${lock}/Pin${i}`,[-44+(i-1)*22,-70],[13,9],'#4E6266',16);
+  // Pins mirrored the old five fixed checks; the zone dial reports progress on the shared track instead.
+  for(let i=1;i<=5;i++) box(`${lock}/Pin${i}`,[-44+(i-1)*22,-70],[13,9],'#4E6266',16,{enable:false});
   label('LockPanel/Hint','원형 바늘이 밝은 구간을 지날 때 입력',[0,-187],[900,34],22,C.muted,{enable:false});
   label('LockPanel/LegendGood','성공',[-303,38],[130,34],24,C.cyan,{bold:true});
   box('LockPanel/LegendGood/Swatch',[0,-29],[60,6],C.cyan,10);
@@ -140,7 +144,8 @@ function patchMinigames(b) {
   label('MiningPanel/OreSubLabel','4회 연속 채광',[-292,57],[220,40],22,C.muted);
   label('MiningPanel/QualityLabel','정확한 타격', [292,99],[220,45],26,C.cyan,{bold:true});
   label('MiningPanel/QualitySubLabel','4번의 타격을\n차분하게 이어가세요',[292,38],[235,66],22,C.muted);
-  box('MiningPanel/Gauge',[0,-85],[700,62],'#35464C',10);
+  // The horizontal rail is retired (its needle UUID stays bound); the 90 degree arc below replaces it.
+  box('MiningPanel/Gauge',[0,-85],[700,62],'#35464C',10,{enable:false});
   box('MiningPanel/Gauge/Inset',[0,0],[684,46],'#182930',1);
   for(let i=0;i<=20;i++) box(`MiningPanel/Gauge/Tick${i+1}`,[-330+i*33,0],[2,36],'#627A80',2,{alpha:i%5===0?1:.4});
   box('MiningPanel/Gauge/Target',[285,0],[90,54],'#359985',3);
@@ -149,7 +154,17 @@ function patchMinigames(b) {
   label('MiningPanel/Gauge/Target/Max','MAX',[-15,0],[58,42],20,C.deep,{bold:true,enable:true});
   box('MiningPanel/Gauge/Needle',[-330,0],[7,82],C.warning,10);
   poly('MiningPanel/Gauge/Needle/Head',[[-9,8],[0,-7],[9,8]],C.cream,11,{pos:[0,49],rect_size:[24,24]});
-  label('MiningPanel/Hint','MAX에 가깝게 타격할수록 채광 점수가 높아집니다',[0,-165],[900,44],23,C.muted);
+  label('MiningPanel/Hint','MAX에 가깝게 타격할수록 채광 점수가 높아집니다',[0,-165],[900,44],23,C.muted,{enable:false});
+  // Mining zone gauge: a 90 degree arc (radius 250) whose center sits below the panel; only the rim is drawn.
+  b.empty(p('MiningPanel/Arc'),{pos:[0,-330],rect_size:[600,600]});layer(p('MiningPanel/Arc'),12);
+  line('MiningPanel/Arc/Frame',circle(266,24,-47,47),'#203139',6,1,{rect_size:[600,600]});
+  line('MiningPanel/Arc/ZoneRed',circle(250,24,-45,45),'#DB4D45',24,2,{rect_size:[600,600]});
+  line('MiningPanel/Arc/ZoneYellow',circle(250,12,-17,17),'#FACC45',25,3,{rect_size:[600,600]});
+  line('MiningPanel/Arc/ZoneGreen',circle(250,8,-8,8),'#54D16B',26,4,{rect_size:[600,600]});
+  line('MiningPanel/Arc/ZoneBlue',circle(250,4,-1.5,1.5),'#4D9EFF',28,5,{rect_size:[600,600]});
+  b.empty(p('MiningPanel/Arc/Needle'),{pos:[0,0],rect_size:[20,20]});layer(p('MiningPanel/Arc/Needle'),10);
+  box('MiningPanel/Arc/Needle/Bar',[0,250],[7,72],C.warning,1);
+  poly('MiningPanel/Arc/Needle/Head',[[-10,8],[0,-8],[10,8]],C.cream,2,{pos:[0,295],rect_size:[24,24]});
   b.empty(p('MiningPanel/Impact'),{pos:[0,75],rect_size:[310,240],enable:false});layer(p('MiningPanel/Impact'),30);
   for(let i=0;i<10;i++) {const a=i*Math.PI/5;line(`MiningPanel/Impact/Ray${i+1}`,[[Math.cos(a)*100,Math.sin(a)*65],[Math.cos(a)*142,Math.sin(a)*100]],i%2?C.cream:C.cyan,3,1,{rect_size:[310,240]});}
   const cracks=[[[0,38],[-12,21],[4,4],[-7,-19]],[[4,4],[32,-8],[48,-29]],[[-7,-19],[-38,-26],[-49,-44]],[[32,-8],[57,5],[81,-3]]];

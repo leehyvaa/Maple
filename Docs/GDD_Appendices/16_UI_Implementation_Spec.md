@@ -472,7 +472,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 7. 미니게임
 
-출시 시점에는 `MANUAL_MINIGAME_AUTO_RESOLVE=1`이라 수동 탐험에서 미니게임 팝업을 열지 않는다. 투영 활동의 `autoResolve=true`를 받으면 `ManualExplorationMiniGameControllerLogic.RunAutoResolve`가 채집 대원 휘두르기만 재생하고 시간이 지나면 `MINIGAME_COMPLETE`를 보낸다(로그 `DE-MINIGAME AUTO_OPEN`/`AUTO_SUBMIT`, 서버 `AUTO_RESOLVE`). Maker 전용 `미니게임 테스트` 화면은 이 분기를 타지 않고 계속 직접 조작한다.
+2026-10-11부터 `MANUAL_MINIGAME_AUTO_RESOLVE=0`과 종류별 `MANUAL_MINIGAME_AUTO_<KIND>` 스위치로 채광·자물쇠·화살 피하기는 팝업을 열고, 쇠창살 경로(`_SPIKE_PATH=1`)만 자동 판정한다. 투영 활동의 `autoResolve=true`를 받으면 `ManualExplorationMiniGameControllerLogic.RunAutoResolve`가 채집 대원 휘두르기만 재생하고 시간이 지나면 `MINIGAME_COMPLETE`를 보낸다(로그 `DE-MINIGAME AUTO_OPEN`/`AUTO_SUBMIT`, 서버 `AUTO_RESOLVE`). Maker 전용 `미니게임 테스트` 화면은 이 분기를 타지 않고 계속 직접 조작한다.
 
 ### 출시 기능 게이트
 
@@ -518,8 +518,8 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 | 상황 | 미니게임 |
 |---|---|
-| 광맥 채굴 | 90° 원호 게이지에 무작위 색 구간(파랑 3%·초록 7%×2·노랑 10%×2·나머지 빨강)을 표시하고 타격마다 재배치, 맞힌 색·진행도 막대 표시, 100% 도달 시 타격 수 기반 점수(부록 10 §7.4, 구현 대기) |
-| 유적·상자 | 360° 원형 다이얼에 무작위 색 구간(파랑 3%·초록 7%×2·노랑 10%×2·나머지 빨강)을 표시하고, 바늘이 타격마다 무작위로 시계/반시계 방향을 바꿔 회전. 맞힌 색·진행도 막대 표시, 100% 도달 시 타격 수 기반 점수(부록 10 §7.2, 구현 대기) |
+| 광맥 채굴 | 90° 원호 게이지에 무작위 색 구간(파랑 3%·초록 7%×2·노랑 10%×2·나머지 빨강)을 표시하고 타격마다 재배치, 맞힌 색·진행도 막대 표시, 100% 도달 시 타격 수 기반 점수(부록 10 §7.4) |
+| 유적·상자 | 360° 원형 다이얼에 무작위 색 구간(파랑 3%·초록 7%×2·노랑 10%×2·나머지 빨강)을 표시하고, 바늘이 타격마다 무작위로 시계/반시계 방향을 바꿔 회전. 맞힌 색·진행도 막대 표시, 100% 도달 시 타격 수 기반 점수(부록 10 §7.2) |
 | 감각 판정에 실패한 함정 | 쇠창살 피하기 또는 화살 피하기 |
 
 - 채광·자물쇠는 버튼을 누르는 순간(`ButtonPressedEvent`) 또는 실제 SPACE의 `InputService.KeyDownEvent`에 판정한다. 버튼 `KeyCode`는 `None`으로 두며, 활성 팝업·현재 활동·`ACTIVE` 회차에서만 입력을 받는다. 준비·판정·피드백 단계를 구분하고 마지막에 평균 점수를 한 번 제출한다. 서버 결과 전 자물쇠 문구는 조작 평가만 표시한다.
