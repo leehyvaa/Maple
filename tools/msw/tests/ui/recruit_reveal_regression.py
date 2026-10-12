@@ -438,7 +438,9 @@ class RewardAcquireOverlayRegression(unittest.TestCase):
         self.h.lua.execute('''
             _RewardIconStripPresenterLogic={FormatAmount=function(_,n) return 'x'..n end, IconRuid=function() return 'icon' end,
                 FallbackIconRuid='fallback', EntriesFromRewardJson=function() return {} end}
-            _GrowthItemCatalogLogic={GetSnapshot=function() return {} end, ItemName=function(_,c,id) return id..'-name' end}
+            _GrowthItemCatalogLogic={GetSnapshot=function() return {} end, ItemName=function(_,c,id) return id..'-name' end,
+                GetSkillStoneVisual=function(_,id) if id=='skill_stone.fire' then return {skillId='skill_fire'} end end}
+            _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id=='skill_fire' and 'Fireball' or '' end}
             _ItemGradePresentationLogic={ResolveGrade=function() return 'RARE' end, GradeColorHex=function() return '#FFFFFF' end}
             _SkillStoneIconPresentationLogic={Clear=function() end, Apply=function() end}
             ImageType={Simple=0}; PreserveSpriteType={None=0}
@@ -475,6 +477,15 @@ class RewardAcquireOverlayRegression(unittest.TestCase):
             o.Dim.handlers.click(); assert(o.Active.closing)
             for i=1,10 do o:OnUpdate(0.05) end
             assert(o.Active==nil and not o.ScreenRoot.Enable and destroyed==3 and not o.Template.destroyed)
+        ''')
+
+    def test_skill_stone_card_is_named_by_its_skill(self):
+        self.h.lua.execute('''
+            local cards=_RewardAcquireCardPresenterLogic:BuildCards({{itemId='skill_stone.fire',amount=1},{itemId='potion',amount=1}})
+            local names={}
+            for _,c in ipairs(cards) do names[c.itemId]=c.name end
+            assert(names['skill_stone.fire']=='Fireball', tostring(names['skill_stone.fire']))
+            assert(names['potion']=='potion-name', tostring(names['potion']))
         ''')
 
     def test_overflow_folds_into_a_summary_card(self):

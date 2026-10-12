@@ -17,7 +17,8 @@ class HelpOverlayFilm(unittest.TestCase):
         self.h.load_class('HelpOverlayLogic', {'Open', 'OpenHelp', 'Close', 'OpenPendingIntro', 'TargetRect', 'LayoutCallouts',
                                                'BuildShade', 'FrameHole', 'FillLabel', 'PlaceLabel', 'PlaceArrow', 'SetRect',
                                                'OverlapArea', 'Inflate', 'FilmState', 'IsPathVisible', 'HookAction',
-                                               'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate'})
+                                               'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate',
+                                               'RaiseFilmToFront', 'HolePaddings', 'IsPopupWindowHole'})
         self.lua = self.h.lua
         self.lua.execute('''
             o=_HelpOverlayLogic
@@ -53,6 +54,15 @@ class HelpOverlayFilm(unittest.TestCase):
                 child(arrow,'Stem');child(arrow,'Head')
             end
             o.OverlayRoot=root
+            -- 2026-10-11: the film's UI group moves to the last sibling so a raised overlay cannot cover it.
+            uiRoot={Children={ToTable=function() return {1,2,3,4,5} end}}
+            filmGroup={name='HelpOverlayUI',UIGroupComponent={},UITransformComponent={},Parent=uiRoot,
+                rect={minX=-960,maxX=960,minY=-540,maxY=540}}
+            root.Parent=filmGroup
+            siblingMoves={};orderChecks=0;published={}
+            _UILogic={SetSiblingIndex=function(_,t,i) table.insert(siblingMoves,i) end}
+            _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function() orderChecks=orderChecks+1 return true end}
+            _UIPresentationEventBusLogic={Publish=function(_,ch,kind,payload) table.insert(published,ch..'/'..kind..'/'..payload) end}
             o.CloseHint={Text=''}
             o.HelpButton=nil;o.DimButton=nil
             o.OpenScreen='';o.OpenKey='';o.IntroCardKey='';o.Shown={};o.MaxCallouts=8;o.ShadeTiles=48
@@ -84,7 +94,9 @@ class HelpOverlayFilm(unittest.TestCase):
                 MarkOpened=function(_,k) table.insert(opened,k) end,
                 FinishCard=function(_,k,read) table.insert(finished,k..':'..tostring(read)) end,
                 WithdrawCard=function(_,k) table.insert(withdrawn,k) return queued end,
-                SkipForSession=function(_,k) table.insert(skipped,k) end}
+                SkipForSession=function(_,k) table.insert(skipped,k) end,
+                HasNextPage=function(_,k) return (nextPages or {})[k]==true end,
+                DynamicTarget=function(_,path) return (dynamicTargets or {})[path] end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIViewportLayoutLogic={CoverScreen=function() end}
             _UIPresentationMotionLogic={Play=function() end,PreparePreset=function() end}
@@ -95,6 +107,40 @@ class HelpOverlayFilm(unittest.TestCase):
                     minY=t.anchoredPosition.y-t.RectSize.y/2,maxY=t.anchoredPosition.y+t.RectSize.y/2}
             end
         ''')
+
+    def test_a_dungeon_popup_window_is_lit_exactly_at_its_edge(self):
+        # 2026-10-12: the 10px hole margin left a strip of the screen lit around the event/choice window.
+        self.lua.execute("""
+            local measured={
+                {kind='LIGHT',callout={targetPath='/ui/M/ScreenRoot/NodeFunctionChoiceRoot/Window'},raw={minX=-520,maxX=520,minY=-280,maxY=280}},
+                {kind='FRAME',callout={targetPath='/ui/M/ScreenRoot/EventRoot/Window'},raw={minX=-730,maxX=730,minY=-460,maxY=340}},
+                {kind='ACTION',callout={targetPath='/ui/M/ScreenRoot/NodeFunctionChoiceRoot/Window/YesButton'},raw={minX=10,maxX=230,minY=-216,maxY=-128}},
+                {kind='CALLOUT',callout={targetPath='/ui/M/ScreenRoot/Window'},raw={minX=-900,maxX=-800,minY=400,maxY=500}}}
+            local pads=o:HolePaddings(measured,10)
+            for i=1,2 do
+                local p=pads[i]
+                assert(p.l==0 and p.r==0 and p.t==0 and p.b==0, 'popup window keeps a margin: '..i)
+            end
+            assert(pads[3].l==10 and pads[3].t==10, 'a button inside the window lost its margin')
+            assert(pads[4].l==10, 'a screen window is not a popup window')
+        """)
+
+    def test_action_hook_follows_replaced_dynamic_target(self):
+        self.lua.execute("""
+            local first=ent('first');first.ButtonComponent={}
+            local second=ent('second');second.ButtonComponent={}
+            local disconnected=0
+            function first:DisconnectEvent(event,connection) disconnected=disconnected+1 self.clicked=nil end
+            dynamicTargets={['/action']=first}
+            o:HookAction('/action')
+            dynamicTargets['/action']=second
+            o:HookAction('/action')
+            assert(disconnected==1, 'stale dynamic target retained its handler')
+            assert(type(second.clicked)=='function', 'replacement target is not wired')
+            o.OpenScreen='DUNGEON_EXPEDITION';o.OpenKey='DYNAMIC';o._T.actionPath='/action'
+            second.clicked()
+            assert(o.LastCloseReason=='ACTION')
+        """)
 
     def test_every_visible_feature_is_explained_at_once(self):
         self.lua.execute('''
@@ -259,9 +305,11 @@ class HelpOverlayFilm(unittest.TestCase):
         self.lua.execute('''
             o:Open()
             assert(o.OpenKey=='DUNGEON_EXPEDITION')
+            assert(siblingMoves[1]==5 and orderChecks==1,'the film group is raised above every sibling, notices kept on top')
             o:Close('TAP')
             assert(o.OpenScreen=='' and not root.Enable and o.LastCloseReason=='TAP')
             assert(#finished==0,'a plain replay never touches first-entry state')
+            assert(published[1]=='TUTORIAL/SIGNAL/HELP_READ:DUNGEON_EXPEDITION' and #published==1,'a read film tells the tutorial')
         ''')
 
     def test_first_entry_film_is_marked_seen_only_by_a_tap(self):
@@ -389,6 +437,29 @@ class HelpOverlayFilm(unittest.TestCase):
             pending=''
             o:OnUpdate(0.2)
             assert(o.OpenScreen=='' and o.LastCloseReason=='GONE' and finished[1]=='CHOICE_CARD:false')
+            assert(#published==0,'an unread film never counts as read')
+        ''')
+
+    def test_a_film_shown_long_enough_counts_as_seen_when_taken_down(self):
+        # 2026-10-12: a film that stayed up for seconds and was then taken down by a popup or transition returned on
+        # the next node of the same kind; past SeenAfterSeconds it is finished as read (no HELP_READ signal).
+        self.lua.execute('''
+            targets['/yes']=ent('yes',{minX=-100,maxX=100,minY=-150,maxY=-60})
+            targets['/yes'].ButtonComponent={}
+            o.Screens['DUNGEON_EXPEDITION:CHOICE']={anchors={},nativeButtonPath='',covers={},callouts={
+                {targetPath='/yes',titleKey='yes.t',bodyKey='yes.b',action=true}}}
+            helpKeys.CHOICE_CARD='DUNGEON_EXPEDITION:CHOICE'
+            pending='CHOICE_CARD'
+            o.PollElapsed=0
+            o:OnUpdate(0.2)
+            assert(o.IntroCardKey=='CHOICE_CARD' and o.OpenSeconds==0)
+            for _=1,30 do o:OnUpdate(0.1) end
+            assert(o.OpenSeconds>=o.SeenAfterSeconds)
+            targets['/yes'].EnabledInHierarchy=false
+            pending=''
+            o:OnUpdate(0.2)
+            assert(o.LastCloseReason=='GONE' and finished[1]=='CHOICE_CARD:true', tostring(finished[1]))
+            assert(#published==0,'only a tap or the action publishes HELP_READ')
         ''')
 
     def test_copy_and_close_hint_stay_inside_the_safe_area(self):

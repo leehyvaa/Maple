@@ -263,6 +263,30 @@ class PersonalMailAckRegression(unittest.TestCase):
             assert(mailCount() == 1 and saveAttempts == 1 and persistedMail == original)
         """)
 
+    def test_frozen_delivery_keeps_a_claim_committed_during_its_payload_read(self):
+        # 2026-10-10: the mailbox working copy is taken after the yielding payload read, so a claim
+        # committed meanwhile is not overwritten (which would reopen that mail for a second payout).
+        self.install_frozen_delivery()
+        self.lua.execute("""
+            local first, second = frozenDelivery('frozen-first'), frozenDelivery('frozen-second')
+            assert(personal:DeliverFrozen(owner, first).ok)
+            local payloadGet = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function(self, key)
+                if key == 'opmail:operation-frozen-second' then
+                    local data = _HttpService:JSONDecode(mail.PayloadJson)
+                    data.mails['mail:frozen-first'].claimed, data.mails['mail:frozen-first'].read = true, true
+                    data.claimed['mail:frozen-first'] = now
+                    mail:Hydrate(_HttpService:JSONEncode(data))
+                end
+                return payloadGet(self, key)
+            end
+            assert(personal:DeliverFrozen(owner, second).ok)
+            local saved = _HttpService:JSONDecode(persistedMail)
+            assert(saved.mails['mail:frozen-second'] ~= nil)
+            assert(saved.mails['mail:frozen-first'].claimed == true and saved.claimed['mail:frozen-first'] == now,
+                'the delivery overwrote a claim committed during its payload read')
+        """)
+
     def test_frozen_mixed_batch_acknowledges_only_durable_due_deliveries(self):
         self.install_frozen_delivery()
         self.lua.execute("""

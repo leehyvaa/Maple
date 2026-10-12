@@ -120,6 +120,10 @@ script LeagueMatchSettlementUILogic extends Logic
 		self.CachedSettlement = settlement
 		self:HideRewardChestPopup()
 		self:RenderSettlement(settlement)
+		-- The previous acknowledged flow locks both stages until they leave the screen.
+		if isvalid(self.NextButtonEntity) and self.NextButtonEntity.ButtonComponent ~= nil then
+			self.NextButtonEntity.ButtonComponent.Enable = true
+		end
 		self.ScreenRoot.Enable = true
 	end
 
@@ -343,6 +347,8 @@ script LeagueMatchSettlementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideRewardChestPopup()
 		-- Hides the chest popup and drops any pick request correlation for this screen session.
+		-- An opening still on screen jumps to its end first, so the picked reward overlay is never skipped.
+		if _LeagueChestOpeningPresenterLogic:IsRunning() then _LeagueChestOpeningPresenterLogic:Finish() end
 		self:ClearChestRequest()
 		self.CloseChestAfterPick = false
 		if isvalid(self.ChestPopup) then
@@ -417,7 +423,7 @@ script LeagueMatchSettlementUILogic extends Logic
 		self:SetChestText(_EntityService:GetEntityByPath(panelPath .. "/HeaderBackground/Title"),
 			_PresentationCopyCatalogLogic:Text("ui.league.061"))
 		self:SetChestText(self.ChestConfirmButton, _PresentationCopyCatalogLogic:Text("ui.profile.015"))
-		self:SetChestText(status, picked and _PresentationCopyCatalogLogic:Text("ui.league.068") or "")
+		self:SetChestText(status, "")
 		local revealed = {}
 		for _, entry in ipairs(picked and (chest.slots or {}) or {}) do
 			revealed[entry.slot or 0] = entry
@@ -425,12 +431,16 @@ script LeagueMatchSettlementUILogic extends Logic
 		for slot = 1, 3 do
 			local button = self.ChestButtons[slot]
 			if isvalid(button) then
-				button.Enable = slot <= count
+				button.Enable = slot <= count and _LeagueChestOpeningPresenterLogic:IsCardVisible(slot)
+				-- A revealed slot still waiting for its turn in the opening stays a closed, unlabeled chest.
 				local entry = revealed[slot]
+				if entry ~= nil and not _LeagueChestOpeningPresenterLogic:HasBurst(slot) then entry = nil end
 				local closedIcon = self:ChestChild(slot, "ClosedIcon")
+				local openIcon = self:ChestChild(slot, "OpenIcon")
 				local rewardIcon = self:ChestChild(slot, "RewardIcon")
 				local highlight = self:ChestChild(slot, "PickedHighlight")
 				if isvalid(closedIcon) then closedIcon.Enable = entry == nil end
+				if isvalid(openIcon) then openIcon.Enable = entry ~= nil end
 				if isvalid(highlight) then highlight.Enable = entry ~= nil and entry.picked == true end
 				if isvalid(rewardIcon) then
 					rewardIcon.Enable = entry ~= nil and (entry.iconRuid or "") ~= ""
@@ -438,23 +448,90 @@ script LeagueMatchSettlementUILogic extends Logic
 						rewardIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
 					end
 				end
+				if not _LeagueChestOpeningPresenterLogic:IsRunning() then
+					self:ApplyChestRestingFx(slot, entry ~= nil and entry.picked == true)
+				end
 				if entry ~= nil then
 					local label = (entry.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(entry.labelKey)
 						or tostring(entry.itemId or "")
 					self:SetChestText(self:ChestChild(slot, "AmountText"), label .. " " .. self:FormatAmount(entry.amount or 0))
-					self:SetChestText(self:ChestChild(slot, "StateText"), entry.picked == true
-						and _PresentationCopyCatalogLogic:Text("ui.league.064")
-						or _PresentationCopyCatalogLogic:Text("ui.league.065"))
 				else
-					self:SetChestText(self:ChestChild(slot, "AmountText"), _PresentationCopyCatalogLogic:Text("ui.league.062"))
-					self:SetChestText(self:ChestChild(slot, "StateText"), "")
+					self:SetChestText(self:ChestChild(slot, "AmountText"), "")
 				end
+				self:SetChestText(self:ChestChild(slot, "StateText"), "")
 			end
 		end
 		self:SetChestButtonsInteractable(not picked and self.PendingChestActionId == "")
 		if isvalid(self.ChestConfirmButton) and self.ChestConfirmButton.ButtonComponent ~= nil then
 			self.ChestConfirmButton.ButtonComponent.Enable = true
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyChestRestingFx(integer slot, boolean pickedOpen)
+		-- Outside an opening only the picked, open chest keeps its warm glow and rays; the burst flash is off.
+		local glowAlpha = pickedOpen and _LeagueChestOpeningPresenterLogic:Rule("LEAGUE_CHEST_PICKED_GLOW_ALPHA") or 0
+		for _, part in ipairs({ { name = "Glow", alpha = glowAlpha }, { name = "Rays", alpha = glowAlpha },
+			{ name = "Flash", alpha = 0 } }) do
+			local entity = self:ChestChild(slot, part.name)
+			local sprite = isvalid(entity) and entity.SpriteGUIRendererComponent or nil
+			if sprite ~= nil and sprite.Color ~= nil then
+				local c = sprite.Color
+				sprite.Color = Color(c.r, c.g, c.b, part.alpha)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPickedRewards(table entries, number delaySeconds)
+		-- The acquired-items overlay for the picked chest only; display failure never blocks the committed pick.
+		local presented, presentationError = pcall(function()
+			for _, entry in ipairs(entries or {}) do
+				local label = (entry.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(entry.labelKey) or ""
+				local rows = { { itemId = entry.itemId or "", amount = entry.amount or 0,
+					iconRuid = entry.iconRuid or "", name = label } }
+				if delaySeconds > 0 then
+					_RewardAcquireOverlayLogic:ShowDelayed(rows, "LEAGUE_CHEST", delaySeconds)
+				else
+					_RewardAcquireOverlayLogic:Show(rows, "LEAGUE_CHEST")
+				end
+			end
+		end)
+		if not presented then
+			log_warning("DE-LEAGUE REWARD_CHEST_PRESENTATION_FAILED id=" .. tostring(self.CachedSettlement ~= nil
+				and self.CachedSettlement.settlementId or "") .. " errorType=" .. type(presentationError))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginChestOpening(table chest)
+		-- Reveal left to right, hold, then move the chosen card to center before presenting its reward.
+		local picked, ordered = {}, {}
+		for _, entry in ipairs(chest.slots or {}) do
+			table.insert(ordered, entry)
+			if entry.picked == true then table.insert(picked, entry) end
+		end
+		table.sort(ordered, function(a, b) return (a.slot or 0) < (b.slot or 0) end)
+		local cards = {}
+		for _, entry in ipairs(ordered) do
+			local slot = entry.slot or 0
+			if isvalid(self.ChestButtons[slot]) then
+				table.insert(cards, { slot = slot, picked = entry.picked == true, entity = self.ChestButtons[slot],
+					closed = self:ChestChild(slot, "ClosedIcon"), open = self:ChestChild(slot, "OpenIcon"),
+					glow = self:ChestChild(slot, "Glow"), rays = self:ChestChild(slot, "Rays"),
+					flash = self:ChestChild(slot, "Flash"), sparkle = self:ChestChild(slot, "Sparkle"),
+					reward = self:ChestChild(slot, "RewardIcon") })
+			end
+		end
+		local settlementId = self.CachedSettlement ~= nil and (self.CachedSettlement.settlementId or "") or ""
+		_LeagueChestOpeningPresenterLogic:Begin(cards, {
+			onBurst = function(slot)
+				local current = self.CachedSettlement
+				if current ~= nil and (current.settlementId or "") == settlementId then
+					self:RenderRewardChest(current.rewardChest)
+				end
+			end,
+			onAllOpened = function() self:ShowPickedRewards(picked, 0) end })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -522,27 +599,29 @@ script LeagueMatchSettlementUILogic extends Logic
 		if expected then self:ClearChestRequest() end
 		self.CachedSettlement = settlement
 		_LeagueSettlementFlowLogic:ReplaceSettlement(settlement)
+		local chest = settlement.rewardChest or {}
+		-- A pick made on screen plays the chest opening; a close-and-pick skips it and only shows the overlay.
+		local opening = false
+		if expected and chest.picked == true and not self.CloseChestAfterPick then
+			opening = pcall(function() self:BeginChestOpening(chest) end)
+			if not opening then
+				log_warning("DE-LEAGUE REWARD_CHEST_OPENING_FAILED id=" .. tostring(settlement.settlementId))
+				pcall(function() _LeagueChestOpeningPresenterLogic:Cancel() end)
+			end
+		end
 		local rendered = pcall(function() self:RenderRewardChest(settlement.rewardChest) end)
 		if not rendered then log_warning("DE-LEAGUE REWARD_CHEST_RENDER_FAILED") end
-		local chest = settlement.rewardChest or {}
 		log("DE-LEAGUE REWARD_CHEST_REVEALED id=" .. tostring(settlement.settlementId)
-			.. " picked=" .. tostring(chest.pickedSlot) .. " slots=" .. tostring(#(chest.slots or {})))
-		if expected then
-			-- Let the in-place chest reveal read first, then celebrate only the picked chest.
+			.. " picked=" .. tostring(chest.pickedSlot) .. " slots=" .. tostring(#(chest.slots or {}))
+			.. " opening=" .. tostring(opening))
+		if expected and not opening then
+			-- No opening to wait for: celebrate only the picked chest after the same authored hold.
 			-- Display-only failure must not interrupt an already committed pick or an automatic close.
-			local presented, presentationError = pcall(function()
-				for _, entry in ipairs(chest.slots or {}) do
-					if entry.picked == true then
-						local label = (entry.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(entry.labelKey) or ""
-						_RewardAcquireOverlayLogic:ShowDelayed({ { itemId = entry.itemId or "", amount = entry.amount or 0,
-							iconRuid = entry.iconRuid or "", name = label } }, "LEAGUE_CHEST", 0.6)
-					end
-				end
-			end)
-			if not presented then
-				log_warning("DE-LEAGUE REWARD_CHEST_PRESENTATION_FAILED id=" .. tostring(settlement.settlementId)
-					.. " errorType=" .. type(presentationError))
+			local pickedEntries = {}
+			for _, entry in ipairs(chest.slots or {}) do
+				if entry.picked == true then table.insert(pickedEntries, entry) end
 			end
+			self:ShowPickedRewards(pickedEntries, _LeagueChestOpeningPresenterLogic:Rule("LEAGUE_CHEST_REWARD_DELAY_SECONDS"))
 		end
 		if chest.picked == true and ((not rendered and expected)
 			or self.CloseChestAfterPick) then

@@ -6,11 +6,33 @@ script CombatSkillRangePolicyLogic extends Logic
 		-- Approach distance belongs to the skill; basic attacks retain equipment reach.
 		local rule=(((skill or {}).effect or {}).parameters or {}).v2
 		local reach=source.rangeCells or 1
-		if rule == nil then return reach end
-		if rule.range ~= nil then return rule.range end
-		for _,op in ipairs(rule.ops or {}) do
-			if op.op == "MOVE" and op.kind ~= "BACKSTEP" then reach=math.max(reach,op.cells) end
+		if rule ~= nil then
+			if rule.range ~= nil then
+				reach=rule.range
+			else
+				for _,op in ipairs(rule.ops or {}) do
+					if op.op == "MOVE" and op.kind ~= "BACKSTEP" then reach=math.max(reach,op.cells) end
+				end
+			end
 		end
+		-- An anchored shared boss cannot approach; it reaches the party member it engages instead.
+		-- Inlined (hot per-tick path); same rule as AnchoredReachCells.
+		if source.sharedBossAnchored == true then reach=math.max(reach,source.anchoredReachCells or 0) end
+		return reach
+	end
+
+	@ExecSpace("ServerOnly")
+	method number AnchoredReachCells(table source)
+		-- Reach extension published by SharedBossCombatPolicyLogic.RefreshAnchoredReach; zero for movable units.
+		if source == nil or source.sharedBossAnchored ~= true then return 0 end
+		return source.anchoredReachCells or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method number EquippedReach(table source)
+		-- Equipped cell range used by attack candidate filters, including the anchored-boss extension.
+		local reach=source.rangeCells or 1
+		if source.sharedBossAnchored == true then reach=math.max(reach,source.anchoredReachCells or 0) end
 		return reach
 	end
 

@@ -57,6 +57,7 @@
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 전투 배경·테마 조명 | 던전별 `COMBAT_BACKDROP` 사용. 숲은 `A_claude/02_forest.png`(`cd4c79afc9174f04bd8c54215ce5ccc6`), 협곡은 모서리 낭떠러지·넓은 중앙 암반 배경 `Assets/Backgrounds/combat-canyon-20261006.png`(`becc6a6b19f04bfd9950a498b9da2fc0`), 용암은 검은 화산암·용암 균열 배경 `Assets/Backgrounds/combat-lava-20261006.png`(`839b97f3e817445d8daaa51b9801ec22`), 설원은 `Assets/Backgrounds/combat-snow-20261006.png`(`731ff485aa6b4b079296b20b803cb078`), 유적은 `Assets/Backgrounds/combat-ruins-20261006.png`(`f39f5781cc044b2f9c0faa50b0f05a0c`), 모두 D3vBO 그룹 등록. 현재 5테마 모두 전투 전용 배경을 사용하며 PC·모바일과 모든 등급이 같은 테마 이미지를 공유. 정확한 행이 없으면 같은 테마 DUN_LOW 행을 쓰고 COMBAT_BACKDROP가 없으면 기존 MAP_BACKDROP로 대체. 노드 탐험 배경은 별도 유지. 색은 `ManualThemeColorData.csv`, 조명 UI는 `patch_dungeon_theme.cjs`로 수정. [테마별 전투 배경 이미지 갤러리](../../../../Docs/Assets/Combat_Background_Theme_Gallery.md)에서 현재 이미지·RUID·테마별 전투 연결 규칙 확인 |
 | 던전 저체력 붉은 화면 | 가운데가 투명한 흰색 비네트 480×270 PNG, 그룹 `D3vBO` RUID `cee34171458d430ab7b3da27189d5c78`(Bilinear·Clamp). 원본과 생성 스크립트는 `SourceAssets/UI/LowHealthVignette/`(`make_vignette.cjs`의 INNER·OUTER·POWER로 가장자리 폭 조절). 색·투명도는 그림이 아니라 `UIPresentationRuleData`의 `LOW_HP_VIGNETTE_*`로 바꾸며, RUID는 `tools/msw/builders/lib/low_health_vignette_ui.cjs`에서 `PartyStatusHudUI`에 저작한다 |
+| 던전 이벤트 결과 좋고 나쁨 연출 | 6개 이미지가 모두 `PresentationAssetData.csv`의 `UI.EVENT_FEEDBACK.*` 행에 있다. 새로 가져온 이미지는 없다.<br>• 성스러운 빛: `HOLY_GLOW`는 D3vBO `reward-flash` `e36c1c7a05d943a8a62a28e34268c34f`, `HOLY_RAYS`는 `reward-burst` `e7f3456c1436409692f11c1a3d3454ab`<br>• 금빛: `GOLD_GLOW`는 `reward-flash`, `GOLD_STAR`는 `reward-sparkle` `e9dc50f843f94c56bb68ee6efbf393ab`<br>• 저주: `SKULL_HAZE`는 `reward-flash`, `SKULL`은 MSW 공개 리소스로 보라 해골 스킬 애니메이션 `3c279d785875440a99e57cdfd5732882`의 정지 프레임 `b2b2128f78f74a839ba688a3592acd03`이다.<br>그림은 흰색 원본이고 색은 `tools/msw/builders/patch_event_outcome_fx_ui.cjs`(`MotionOverlayGroup/EventOutcomeFx`)에서 칠한다.<br>바꾸는 방법: RUID는 CSV 행만 바꾸면 런타임이 첫 재생 때 다시 적용한다. 빌더를 다시 실행하면 저작값도 맞춘다. 타이밍·투명도는 `EventOutcomeFeedbackPresenterLogic` 속성에서 바꾼다. |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 채광은 팝업 그림·GameWell·큰 프레임을 숨겨 뒤의 UI.SCENE_* 배경과 발판을 노출하고 다른 미니게임에서는 창을 복원한다. 플레이어·커서·예고선·바늘 끝·범례는 게임 정보이므로 엔티티 수를 줄이기 위해 삭제하지 않는다. `patch_manual_exploration_entity_budget.cjs`는 시각 요소를 보존하고 안내 16개의 로케일 연결만 적용한다. 채광 광물은 `patch_mining_ore_sprites.cjs`가 등록된 PNG 4장을 `OreArt/Stage1~4`의 390×390 Simple·비율 유지 스프라이트로 적용한다. 원본·프롬프트·D3vBO 등록 RUID는 `output/imagegen/ore-break-stages-20261012/manifest.json` 및 같은 폴더에서 관리한다. `SetOreProgress`가 온전함(0%)→잔금(0% 초과~50% 미만)→큰 균열(50% 이상~100% 미만)→파편(100%)을 선택하고 완료·취소 시 1단계로 복원한다. 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`을 사용하며 테마 배경 리소스는 아래 UI.SCENE_* 항목에서 따로 관리 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
@@ -66,6 +67,7 @@
 | 짧은 사각 블루 버튼(9분할 안전 축소본) 교체 | `SourceAssets/redesign/ui-parts-v1/build-slice-safe-buttons.py`로 64×72 PNG(경계 28px)를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `button-*-safe`(원본 `replaces` 포함)와 `PresentationAssetData.csv`의 `UI.BLUE_BUTTON_SAFE.*` RUID를 함께 바꾼다. 사용처 전환·검사는 `node tools/msw/builders/migrate_slice_safe_buttons.cjs [--check]` |
 | 새 대원 계약 연출 그림(봉투·찢김 띠·밀랍 봉인·계약서·초상 틀·등급 리본·도장·서명·손 안내·종이 조각·방사광·속도선 등 17종) 교체 | `SourceAssets/redesign/ui-parts-v1/assets/recruit/src/render_recruit.py`로 `recruit-*.png`를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `recruit-*` RUID를 바꾸고 `node tools/msw/builders/build_recruit_reveal_ui.cjs`를 실행한다. 17종 모두 Bilinear·Clamp·중앙 피벗이며 9분할이 없다. 소리 RUID는 `AudioCueData.csv`의 `RECRUIT_*` 행 |
 | 아이템 획득 오버레이 그림(광채 띠·방사광·섬광·카드·카드 후광·리본·반짝임·광택) 교체 | `SourceAssets/redesign/ui-parts-v1/assets/reward/src/render_reward.py`로 `reward-*.png`를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `reward-*` RUID를 바꾸고 `node tools/msw/builders/build_reward_acquire_ui.cjs`를 실행한다. `reward-card`만 9분할 경계 48, 나머지는 Bilinear·중앙 피벗 |
+| 리그 경기 보물상자 그림(닫힘·열림) 교체 | 2026-10-12 선택 시안 5번(매끈한 금장·나무·파란 보석 방패)의 닫힘·열림 한 쌍. 원본·프롬프트는 `Assets/UI/LeagueChest/raw/`, 가공은 `Assets/UI/LeagueChest/process_assets.py`(열림 하단 정렬 후 공통 크롭, 400×368 투명 PNG), 등록 정보는 `Assets/UI/LeagueChest/manifest.json`. 그룹 `D3vBO` sprite: 닫힘 `league_chest_shield_closed` `b6913d1e5a794c1baaa72bc6d58dd749`, 열림 `league_chest_shield_open` `a43a20b4e5054562a3c46aae21c8b169`. `PresentationAssetData.csv`의 `UI.LEAGUE_CHEST.CLOSED`·`OPEN`을 바꾼 뒤 `node tools/msw/builders/patch_league_chest_opening_ui.cjs`를 실행하면 `LeagueMatchSettlementUI` 상자 3개가 다시 저작된다. 개봉 빛·광선은 새 이미지 없이 기존 `reward-flash`(`UI.LEAGUE_CHEST.GLOW`)·`reward-burst`(`UI.LEAGUE_CHEST.RAYS`)를 재사용한다. 연출 시간은 `UIPresentationRuleData`의 `LEAGUE_CHEST_*` |
 
 ## 던전 UI 스킨 (2026-10-02)
 
@@ -323,7 +325,9 @@ UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱�
 - ??? ??? `PresentationAssetData.csv`? `EVENT.<eventId>.ILLUSTRATION`???. `ManualExplorationEventPresentationSupportLogic.ApplyIllustration`? ?? ??? ??? ?? ???? ???? ?? ????? ?? ???? ????.
 - UI ???? `patch_event_illustrations_ui.cjs`? ?????. ?? ?? ? ???? ????? RUID? ??? CSV? ?? ?????.
 
-UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면이다. 선택/일반 버튼과 별도로 PresentationAssetData에서 관리한다.
+UI.DISPATCH_CHOICE.DISABLED는 잠긴 던전·비개방 변이 던전의 회색 버튼 표면이다. 선택/일반 버튼과 별도로 PresentationAssetData에서 관리한다. 2026-10-11부터 `button-secondary`를 회색으로 바꾼 사본(9분할 40px, `0cfff054…`)이다.
+
+UI.DISPATCH_MEMBER_CARD.AVAILABLE/SELECTED는 탐험하기 대원 카드 전용 바탕이다. 본부 치료소·챔피언십 버튼 그림을 0.4배로 줄인 것과 그 금색판이며, 9분할 경계는 좌우·위 18, 아래 20이다. 원본 PNG는 `SourceAssets/redesign/ui-parts-v1/assets/dispatch/`에 있고 `python tools/msw/builders/generate_dispatch_card_parts.py`로 다시 만든다. 리그 출전 카드는 공용 UI.DISPATCH_ROSTER_CARD.*를 그대로 쓴다. 이 공용 키의 RUID는 HubThemeLogic·SlicedButtonPresentationLogic이 공용 버튼의 9분할 판정에 쓰므로 바꾸지 않는다.
 
 ## 기본 공격 이펙트 (2026-09-22)
 
@@ -354,7 +358,7 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 ### 노드 도착 팝업·탐험 포기 확인 창 스킨 (2026-10-09)
 
-노드 도착 팝업(`NodeFunctionChoiceRoot`, "채굴할까요?" 등)과 탐험 포기 확인 창(`AbandonConfirmRoot`)도 검은 상자 대신 이벤트 창과 같은 청동 부품을 쓴다. 같은 `Assets/UI/DungeonEvent/manifest.json`의 `panel-window`·`panel-inset`·`illust-frame`·`divider`·`button-primary`·`button-secondary`를 `tools/msw/builders/patch_dungeon_choice_window_ui.cjs`가 적용한다(`build_manual_exploration_ui.cjs` 뒤에 실행, 재실행해도 결과 같음). 새 이미지는 임포트하지 않았다. 도착 팝업 왼쪽 `Window/Stage/Illustration`은 그곳과 어울리는 기존 이벤트 일러스트를 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION` 키로 다시 쓴다: 몬스터·기습 `evt_predator_tracks`, 채광 `evt_collapsed_mine`, 유적 `evt_sealed_chest`, 휴식 `evt_forgotten_camp`. 매핑은 `ManualExplorationMapViewPolicyLogic.BuildNodeFunctionChoice`(`variant`별 소제목 키와 그림 키)이고, 키가 없거나 RUID가 비면 그림 칸(`Stage`)을 숨기고 질문만 보인다. 그림 오른쪽 금색 소제목은 `ui.manual.node_function_choice_kicker_*`(LocaleAdventureData)다.
+노드 도착 팝업(`NodeFunctionChoiceRoot`, "채굴할까요?" 등)과 탐험 포기 확인 창(`AbandonConfirmRoot`)도 검은 상자 대신 이벤트 창과 같은 청동 부품을 쓴다. 같은 `Assets/UI/DungeonEvent/manifest.json`의 `panel-window`·`panel-inset`·`illust-frame`·`divider`·`button-primary`·`button-secondary`를 `tools/msw/builders/patch_dungeon_choice_window_ui.cjs`가 적용한다(`build_manual_exploration_ui.cjs` 뒤에 실행, 재실행해도 결과 같음). 새 이미지는 임포트하지 않았다. 도착 팝업 왼쪽 `Window/Stage/Illustration`은 그곳과 어울리는 기존 이벤트 일러스트를 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION` 키로 다시 쓴다: 몬스터·기습 `evt_predator_tracks`, 채광 `evt_collapsed_mine`, 유적 `evt_sealed_chest`, 휴식 `evt_forgotten_camp`. 매핑은 `ManualExplorationMapViewPolicyLogic.ApplyNodeFunctionChoiceLook`(`variant`별 소제목 키와 그림 키, `BuildNodeFunctionChoice`와 2026-10-11 휴식 도착 안내 `BuildRestArrivalNotice`가 함께 씀)이고, 키가 없거나 RUID가 비면 그림 칸(`Stage`)을 숨기고 질문만 보인다. 그림 오른쪽 금색 소제목은 `ui.manual.node_function_choice_kicker_*`(LocaleAdventureData)다.
 
 ### 생명의 샘 일러스트
 
@@ -458,7 +462,7 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 
 전술행동 매복·흔적 지우기 아이콘(2026-10-06): `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 `icon-ambush`(바위 뒤 단검)·`icon-erase-tracks`(쓸려 사라지는 발자국)는 그룹 D3vBO에 등록한 투명 PNG다. 원본과 생성 프롬프트는 `SourceAssets/redesign/ui-parts-v1/assets/icons/icon-ambush.png`·`icon-erase-tracks.png` 및 같은 이름의 `-prompt.txt`에 둔다. `node tools/msw/builders/patch_tactical_menu_ui.cjs --icons-only`는 현재 버튼 위치·크기를 유지하고 두 이미지 참조만 갱신한다.
 
-리그 등급 배지(2026-10-06): Docs/Assets/HomeBlueSoftVolumeAssets.json의 icon-league-bronze/silver/gold/platinum/diamond 5종은 그룹 D3vBO 투명 PNG다. 원본과 생성 프롬프트는 SourceAssets/redesign/ui-parts-v1/assets/icons/icon-league-<tier>.png 및 같은 이름의 -prompt.txt에 보관한다. node tools/msw/builders/patch_home_league_tier_badges.cjs는 현재 메인화면을 유지하면서 LeaguePanel/TierBadge와 제목 왼쪽 여백만 적용한다. 기본 본부·리그 패널·HOME 테마 빌더에서도 같은 함수를 호출한다. 배지는 56×56, Simple/AspectOnly, Bilinear/Clamp, RaycastTarget=false이며 서버 tierId로 표시할 등급을 선택한다.
+리그 등급 배지(2026-10-06): Docs/Assets/HomeBlueSoftVolumeAssets.json의 icon-league-bronze/silver/gold/platinum/diamond 5종은 그룹 D3vBO 투명 PNG다. 원본과 생성 프롬프트는 SourceAssets/redesign/ui-parts-v1/assets/icons/icon-league-<tier>.png 및 같은 이름의 -prompt.txt에 보관한다. node tools/msw/builders/patch_home_league_tier_badges.cjs는 현재 메인화면을 유지하면서 LeaguePanel/TierBadge와 제목 왼쪽 여백만 적용한다. 기본 본부·리그 패널·HOME 테마 빌더에서도 같은 함수를 호출한다. 본부 배지는 56×56, Simple/AspectOnly, Bilinear/Clamp, RaycastTarget=false이며 서버 tierId로 표시할 등급을 선택한다. 리그보상 카드도 같은 5종을 48×48로 재사용한다(`league_reward_card_ui.cjs`의 `applyLeagueRewardTierBadges`). 각 리그명 왼쪽에 배지를 두고 이름 150px, 보상 시작 240px로 배치한다.
 
 운영자 개인 우편 선택 그리드는 기존 GrowthItem 아이콘·스킬석 바탕/스킬 삽입 아이콘·EquipmentVisualData 장비 아이콘과 `UI.RESOURCE.ENERGY`를 재사용한다. `patch_operator_mail_asset_grid.cjs`가 14열 가상 그리드와 선택 품목 아이콘을 작성한다.
 
@@ -466,6 +470,8 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 에너지 충전창 아이콘: patch_energy_purchase_blue_sky.cjs의 RateRow와 Summary는 본부의 기존 차원결정 HUD·에너지 아이콘 RUID를 재사용한다. 새 이미지 등록은 없다. Simple·AspectOnly·RaycastTarget=false로 표시하며 DescText/GainText 숫자 바인딩도 같은 UIBuilder 쓰기에서 주입한다. 리그 선택은 일반 던전의 기존 UI.DISPATCH_ROSTER_CARD.AVAILABLE/SELECTED 파츠와 공용 대원 카드 표시기를 그대로 재사용한다.
 
 시설 업그레이드 효과 아이콘(2026-10-09): `Assets/UI/FacilityUpgrade/manifest.json`의 time·discount·potential·slots·preference 5종(128×128, 하늘색 원형 배지+흰 글리프, Codex image_gen 원본은 `raw/`, 가공은 `process_assets.py`)을 D3vBO에 등록했다. `PresentationAssetData`의 `UI.FACILITY_UPGRADE.TIME`·`DISCOUNT`·`POTENTIAL`·`SLOTS`·`PREFERENCE`가 이 RUID를 가리킨다. 비용 타일은 새 이미지 없이 `UI.FACILITY_UPGRADE.MESO`(블루 소프트 icon-gold), `FACILITY_POINT`(시설 포인트 칩 아이콘), `EXPEDITION_LEVEL`(icon-expedition)과 기존 `UI.REWARD_ITEM.LOW_ORE`·`HIGH_ORE`·`RARE_RESOURCE`를 쓴다. 효과 아이콘은 40×40 Simple·비율 유지, 비용 아이콘은 slot-empty 틀(76×76) 안 56×56 Simple·PreserveSprite None(메이플 아이템 스프라이트 피벗 보존)이다. 그림을 바꿀 때는 같은 키의 RUID만 교체한다.
+
+치료 즉시완료 S 비용 확인 팝업(2026-10-11, `FacilityDialog/CostConfirmPanel` 760×480)은 새 이미지 없이 기존 블루 소프트 파츠를 쓴다: 몸체 `panel-content`, 메소 행 `panel-row-safe`(=`UI.BLUE_PANEL_SAFE.ROW`, 600×64 Sliced), 행 아이콘 `UI.FACILITY_UPGRADE.MESO`(icon-gold 44×44 Simple·PreserveSprite None), [예] `button-accent-safe`, [아니오] `button-secondary-safe`, 닫기 `button-square`+`icon-close`. 저작은 `tools/msw/builders/lib/cost_confirm_panel_ui.cjs`(다른 화면도 쓰는 S 비용 확인 틀), 런타임 아이콘은 `PresentationAssetData`의 같은 키로 다시 칠한다.
 
 오로라 날개 판매 보류(2026-10-06): `CASH_WING_AURORA`는 `enabled=false`로 카드·구매 확인 진입에서 제외하지만 `UI.SHOP.WING_AURORA_ANGEL`과 실제 착용 리소스는 보존한다.
 
@@ -478,7 +484,9 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 
 ### 보급품 부족 경고 아이콘 (2026-10-07)
 
-`Assets/UI/Exploration/supply-warning.png`는 ImageGen으로 새로 생성한 투명 배경의 노란 삼각형·검은 느낌표다. 그룹 `D3vBO`에 sprite/object로 등록했으며 RUID는 `1064c8e209184601affb9108e484b7d0`, 등록 정보는 같은 폴더의 `supply-warning.json`에 있다. `tools/msw/builders/lib/supply_warning_ui.cjs`가 `SupplyChip/Icon/SupplyWarning`을 기본 숨김으로 생성한다. 런타임은 보급품 20 이하에서만 표시한다. Simple·AspectOnly·Bilinear·Clamp, 입력 수신 없음.
+`Assets/UI/Exploration/supply-warning.png`는 ImageGen으로 새로 생성한 투명 배경의 노란 삼각형·검은 느낌표다. 그룹 `D3vBO`에 sprite/object로 등록했으며 RUID는 `1064c8e209184601affb9108e484b7d0`, 등록 정보는 같은 폴더의 `supply-warning.json`에 있다. `tools/msw/builders/lib/supply_warning_ui.cjs`가 식량 바 오른쪽 끝 안쪽의 `SupplyChip/SupplyWarning`(52×52, 2026-10-11 이전 `Icon/SupplyWarning`)과 툴팁 `SupplyChip/SupplyWarningTip`을 기본 숨김으로 생성한다. 런타임은 보급품 20 이하에서만 표시한다. Simple·AspectOnly·Bilinear·Clamp, 마우스 올림·탭으로 툴팁을 여는 `UITouchReceiveComponent`를 가진다.
+
+최고 등급 드롭 빛 `UI.DROP_TOP_GRADE_GLOW`(2026-10-11)는 보스 승리 보상 Glow와 같은 부드러운 원형 빛 RUID `f784228cfe914c1d836a19bd25738655`를 재사용한다(`PresentationAssetData`·`PresentationAssetVariantData`, 둘 다 같은 RUID). `UIFloatingIconFxLogic.HighlightDrop`이 런타임에 노란색으로 칠하고 아이콘 크기의 `DropGlowScale`(2.4)배로 깐다. `.ui`에는 박지 않는다.
 
 
 ### 던전 시간 시계 (2026-10-07)
@@ -492,3 +500,5 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 
 
 차원결정 충전 상품 원화는 Assets/UI/Shop/CrystalPackages/manifest.json과 PNG 6종이 정본이며 그룹 D3vBO 등록본이다. 선택 경로는 SourceAssets/crystal/tier6_chest의 tier_1_a.png/tier_2_b.png/tier_3_a.png/tier_4_a.png/tier_5_a.png/tier_6_b.png이며, 적용 원본은 256×256 투명 PNG다. PresentationAssetData의 UI.SHOP.CRYSTAL_PACKAGE.* 키는 CHARGE 카드·확인창 전용이다. quantity 2/8/35/82/125/250의 그림은 천 위 두 개·그릇·두 개 주머니·네 개 주머니·흑요석 상자·앞쪽에 큰 결정이 쌓인 흑요석 상자로 대응한다. 보라빛 05 색감과 줄인 결정의 노란 테두리를 사용한다. 공용 dimension_crystal 및 기존 ShopProductData의 productId/worldProductId·수량·가격·영수증 키는 이 표시 교체에서 변경하지 않는다.
+
+리그 상자 시안 5번 교체 검증(2026-10-12): Maker OPEN_LEAGUE_MATCH_SETTLEMENT 전환 완료 후 새 이미지 2종 로드, 3슬롯 닫힘/열림 RUID·계층 활성, 순차 개봉과 중앙 이동·보상 표시를 확인했다(CHEST5_CLOSED_PASS / CHEST5_OPEN_PASS / CHEST5_SEQUENCE_PASS). build Error 0 / Warning 0. 표시 사본만 사용했으며 지급·ACK·저장 명령은 실행하지 않았다. 최초 probe JSONEncode 타입 오류는 JSON 문자열 입력으로 보정했고 정상 진입 이후 오류는 없었다. 기존 STARTUP_SMOKE_WARN은 별도다. 선별 원본 로그와 교체 전 이미지는 시스템 임시 폴더 de-chest5-bHeHqZ에 보관한다.

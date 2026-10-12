@@ -68,7 +68,8 @@ h.lua.execute("""
  _ExplorationPartyHpDomainLogic={BuildMemberHpFloorPlan=function() return {ok=true,commitPlan={}} end,
    CommitPartyHpPlan=function() return {ok=true} end}
  _DungeonExplorationRulesLogic={ApplyPartyHpDeltaBp=function() return {ok=true} end}
- _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId='prev'} end}
+ _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId='prev'} end,
+   ChooseDefeatRetreatNode=function() return {nodeId='prev',viaNodeId=''} end}
  _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,simulation,p) return p.partyId==simulation.playerPartyId end}
  _ManualExplorationPartyDomainLogic={AfterPartyRelocated=function(_,simulation,p,node) p.nodeId=node end}
  local domain=_ExplorationCombatDefeatDomainLogic

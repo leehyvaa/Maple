@@ -184,6 +184,7 @@ script PlacementCombatGridLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean Approach(table ctx, table unit, table target)
 		-- Both teams advance at most one unoccupied cell per decision interval.
+		-- The shared boss stays on its center-top anchor; RefreshAnchoredReach extends its reach instead.
 		if unit.sharedBossAnchored == true then return false end
 		if not _CombatStatusLogic:CanMove(unit) then return false end
 		local reach = _CombatSkillRangePolicyLogic:Reach(unit, unit.decisionSkill or unit.pendingSkill or unit.basicSkill)
@@ -228,6 +229,7 @@ script PlacementCombatGridLogic extends Logic
 		local result = {}
 		if team ~= source.team then self:EnsureGeometry() end
 		local distances = self.Distances ~= nil and self.Distances[source.cell] or nil
+		local reach = _CombatSkillRangePolicyLogic:EquippedReach(source)
 		for _, candidate in ipairs(units) do
 			local accept = candidate.alive and candidate.team == team
 			if accept and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
@@ -238,7 +240,7 @@ script PlacementCombatGridLogic extends Logic
 				end
 			end
 			if accept
-				and (team == source.team or (distances ~= nil and (distances[candidate.cell] or 1000) <= (source.rangeCells or 1))) then
+				and (team == source.team or (distances ~= nil and (distances[candidate.cell] or 1000) <= reach)) then
 				table.insert(result, candidate)
 			end
 		end

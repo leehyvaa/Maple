@@ -188,12 +188,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				dispatchPresets = squadData.dispatchPresets or {},
 				activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
 				activeRun = activeRunSummary,
-				explorationClosure = activeRunSummary ~= nil and activeRunSummary.lastEphemeralClosure
-					or self:CopyValue(pending.lastEphemeralClosure),
+				explorationClosure = _ExplorationClosureNoticePolicyLogic:BuildNotice(activeRunSummary, pending),
 				pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
 			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot(),
 			monsterSkillMasteryPreviews = _MonsterSkillCatalogLogic:GetMasteryReferenceDescriptions(),
 			mutationConfigs = self:CopyValue((owner:GetComponent("script.PlayerResourceComponent") ~= nil and owner:GetComponent("script.PlayerResourceComponent"):GetData() ~= nil) and owner:GetComponent("script.PlayerResourceComponent"):GetData().mutationConfigs or { schemaVersion = 1 }) }
+		-- Per-player unlock state stays outside the session-cached static dungeon rows.
+		local unlockResources = owner:GetComponent("script.PlayerResourceComponent")
+		result.dungeonUnlocks = _DungeonUnlockPolicyLogic:BuildClientUnlockSnapshot(
+			unlockResources ~= nil and unlockResources:GetData() or nil)
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
 		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
@@ -534,7 +537,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			end
 			activeRun.run.pendingBattleReplay = loaded.replay
 		end
-		return _HttpService:JSONEncode({ activeRun = activeRun })
+		-- Same normalization as command responses (ExplorationResultCodecLogic.Result): CopyJsonSafe drops empty
+		-- `{}` branches (e.g. moveTargets when every edge is closed) that native JSONEncode rejects with LEA-3001
+		-- UnknownType. Without it one empty list failed the detail read and blocked the account's saves.
+		return _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({ activeRun = activeRun }))
 	end
 
 	@ExecSpace("ServerOnly")

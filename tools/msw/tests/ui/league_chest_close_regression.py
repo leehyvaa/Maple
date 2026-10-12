@@ -47,6 +47,12 @@ class LeagueChestCloseTests(unittest.TestCase):
                 OnStage1NextClicked=function()advanced=advanced+1 end}
             celebrated=0
             _RewardAcquireOverlayLogic={ShowDelayed=function()celebrated=celebrated+1 end}
+            -- The chest opening presenter has its own regression (league_chest_opening_regression.py);
+            -- these close-path tests only need it idle.
+            Color=function(r,g,b,a)return {r=r,g=g,b=b,a=a}end
+            _LeagueChestOpeningPresenterLogic={IsRunning=function()return false end,
+                HasBurst=function()return true end,IsCardVisible=function()return true end,Rule=function()return 2 end,
+                Begin=function()end,Finish=function()end,Cancel=function()end}
             view=_LeagueMatchSettlementUILogic
             view.ChestPopup=uiEntity();view.ChestConfirmButton=uiEntity()
             view.ChestButtons={uiEntity(),uiEntity(),uiEntity()}

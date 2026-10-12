@@ -1,0 +1,410 @@
+"""Progressive dungeon unlock (2026-10-11).
+
+Runs the authored DungeonUnlockPolicyLogic, the settlement GRANT_RESOURCES record helper, the resource
+migration, the manual/auto start gates and the dispatch row renderer in Lua 5.4. The dungeon order is read
+from the authored DungeonCatalogData.csv and the contribution threshold from ExplorationNumericRuleData.csv.
+Native DataStorage, Maker rendering and button events are outside this fixture.
+"""
+import csv
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+CATALOGS = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
+
+
+def _rows(name):
+    with (CATALOGS / name).open(encoding='utf-8-sig', newline='') as handle:
+        return list(csv.DictReader(handle))
+
+
+def _lua_string(value):
+    return "'" + value.replace('\\', '\\\\').replace("'", "\\'") + "'"
+
+
+def _catalog_lua():
+    entries = []
+    for row in _rows('DungeonCatalogData.csv'):
+        if row['enabled'] != 'true':
+            continue
+        entries.append('{dungeonId=%s,grade=%s,gradeOrder=%s,recommendedPower=%s,enabled=true}' % (
+            _lua_string(row['dungeonId']), _lua_string(row['grade']), row['gradeOrder'], row['recommendedPower']))
+    # A mutation rotation appears in GetDungeons() but must never join the chain.
+    entries.append("{dungeonId='DUN_MUT_RUINS',grade='MUTATION',gradeOrder=5,recommendedPower=1,enabled=true}")
+    return '{' + ','.join(entries) + '}'
+
+
+def _threshold():
+    for row in _rows('ExplorationNumericRuleData.csv'):
+        if row['ruleId'] == 'DUNGEON_UNLOCK_BOSS_CONTRIBUTION_BP':
+            return int(row['value'])
+    raise AssertionError('DUNGEON_UNLOCK_BOSS_CONTRIBUTION_BP row missing')
+
+
+def _base_harness():
+    h = create_harness()
+    h.lua.execute('''
+        CATALOG_ROWS = %s
+        _DungeonCatalogLogic = {DungeonOrder = {'order-token'},
+            GetDungeons = function(self) return copy(CATALOG_ROWS) end,
+            GetDungeon = function(self, id)
+                for _, row in ipairs(CATALOG_ROWS) do if row.dungeonId == id then return copy(row) end end
+                return nil
+            end}
+        _SquadRuleCatalogLogic = {GetLeagueSquadId = function() return 'LEAGUE' end}
+        _ExplorationRuleCatalogLogic = {GetInteger = function(self, key)
+            assert(key == 'DUNGEON_UNLOCK_BOSS_CONTRIBUTION_BP', key)
+            return %d
+        end}
+        vrf = {}
+        function log(message) table.insert(vrf, tostring(message)) end
+    ''' % (_catalog_lua(), _threshold()))
+    h.load_class('DungeonUnlockPolicyLogic')
+    return h
+
+
+SHARED_RUN = '''
+    function sharedRun(dungeonId, state, displayBp, opts)
+        opts = opts or {}
+        local rows = {}
+        if displayBp ~= nil then
+            table.insert(rows, {partyId = 'P1', displayBp = displayBp, eligible = true, score = 1})
+        end
+        table.insert(rows, {partyId = 'NPC1', displayBp = 9000, eligible = true, score = 9})
+        local manual = {playerPartyId = 'P1', rules = {bossCombatMode = 'SHARED_INCREMENTAL_V1'},
+            parties = {P1 = {partyId = 'P1', state = state, bossContributionBp = opts.lastBossBp or 0,
+                bossContributionForfeited = opts.forfeited == true}},
+            environment = {bossEncounters = {
+                ['boss-main'] = {bossKind = opts.kind or 'MAIN', state = 'DEFEATED',
+                    settlementReceipt = {bossInstanceId = 'boss-main', bossKind = opts.kind or 'MAIN', rows = rows}}}}}
+        local run = {runId = 'run-' .. dungeonId, dungeonId = dungeonId, rewardMode = opts.rewardMode or 'STANDARD',
+            squadId = opts.squadId or 'SQ1'}
+        if opts.auto then run.autoSimulation = {run = manual} else run.manual = manual end
+        return run
+    end
+'''
+
+
+class DungeonUnlockOrderRegression(unittest.TestCase):
+    def test_linear_order_spans_all_grades_and_only_previous_clear_opens_next(self):
+        h = _base_harness()
+        h.lua.execute('''
+            local policy = _DungeonUnlockPolicyLogic
+            local order = policy:GetServerChainOrder()
+            assert(#order == 20, 'all 20 ordinary dungeons form one chain: ' .. #order)
+            assert(order[1] == 'DUN_LOW_FOREST' and order[2] == 'DUN_LOW_SNOW' and order[5] == 'DUN_LOW_RUINS')
+            for _, id in ipairs(order) do assert(string.sub(id, 1, 8) ~= 'DUN_MUT_', 'mutation joined the chain') end
+            -- The chain crosses grade boundaries: the last LOWER dungeon opens the first INTERMEDIATE one.
+            local firstIntermediate = order[6]
+            assert(string.sub(firstIntermediate, 1, 7) == 'DUN_MID', firstIntermediate)
+            local empty = policy:ComputeUnlockedSet(order, {})
+            local openCount = 0
+            for _ in pairs(empty) do openCount = openCount + 1 end
+            assert(openCount == 1 and empty.DUN_LOW_FOREST, 'a fresh account opens only the first dungeon')
+            local one = policy:ComputeUnlockedSet(order, {schemaVersion = 1, DUN_LOW_FOREST = {atUtcMs = 1}})
+            assert(one.DUN_LOW_SNOW and not one.DUN_LOW_LAVA)
+            local cross = policy:ComputeUnlockedSet(order, {[order[5]] = {atUtcMs = 1}})
+            assert(cross[firstIntermediate] and not cross[order[7]])
+            -- Unknown ids and the schemaVersion sentinel never open or lock anything.
+            local noise = policy:ComputeUnlockedSet(order, {schemaVersion = 1, DUN_REMOVED = {atUtcMs = 1}})
+            assert(noise.DUN_LOW_FOREST and not noise.DUN_LOW_SNOW)
+            local snapshot = policy:BuildClientUnlockSnapshot({dungeonProgress = {schemaVersion = 1,
+                bossClears = {schemaVersion = 1, DUN_LOW_FOREST = {atUtcMs = 1}}}})
+            assert(snapshot.schemaVersion == 1 and snapshot.unlockedCount == 2 and #snapshot.lockedDungeonIds == 18)
+            local legacy = policy:BuildClientUnlockSnapshot({})
+            assert(legacy.unlockedCount == 1 and legacy.lockedDungeonIds[1] == 'DUN_LOW_SNOW')
+        ''')
+
+    def test_start_gate_rejects_locked_and_exempts_league_mutation_and_open_rows(self):
+        h = _base_harness()
+        h.lua.execute('''
+            local policy = _DungeonUnlockPolicyLogic
+            local fresh = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}}
+            assert(policy:EvaluateStartGate('DUN_LOW_FOREST', 'SQ1', fresh).ok)
+            local locked = policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', fresh)
+            assert(not locked.ok and locked.code == 'DUNGEON_LOCKED')
+            assert(vrf[#vrf] == '[VRF] DE-UNLOCK START_REJECTED dungeon=DUN_LOW_SNOW')
+            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
+            assert(policy:EvaluateStartGate('DUN_MUT_RUINS', 'SQ1', fresh).code == 'NOT_GATED')
+            -- A pre-migration payload without the field still opens only the first dungeon (never "all").
+            assert(not policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', {}).ok)
+            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', nil).code == 'LOAD_NOT_READY')
+            fresh.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 5, contributionBp = 3000}
+            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', fresh).ok)
+        ''')
+
+
+class DungeonUnlockRecordRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = _base_harness()
+        self.h.load_class('SettlementRewardSupportLogic', {'SupportRecordDungeonBossClearOnce'})
+        self.h.lua.execute(SHARED_RUN)
+
+    def test_unreadable_existing_clear_is_preserved_by_settlement(self):
+        self.h.lua.execute("""
+            local data={dataVersion=9,dungeonProgress={schemaVersion=1,
+                bossClears={schemaVersion=1,DUN_LOW_FOREST="unreadable-original"}}}
+            local result=_SettlementRewardSupportLogic:SupportRecordDungeonBossClearOnce(
+                data,sharedRun('DUN_LOW_FOREST','FINISHED_PORT',4000))
+            assert(not result.mutated and result.code=="PROGRESS_UNREADABLE")
+            assert(data.dungeonProgress.bossClears.DUN_LOW_FOREST=="unreadable-original")
+            assert(data.dataVersion==9)
+        """)
+
+    def test_records_only_main_boss_at_threshold_with_successful_exit(self):
+        self.h.lua.execute('''
+            local support = _SettlementRewardSupportLogic
+            local function fresh() return {schemaVersion = 4, dataVersion = 7, gold = 10,
+                dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}} end
+            local cases = {
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 2999), 'CONTRIBUTION_LOW'},
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_ESCAPE', 9000), 'NOT_ESCAPED'},
+                {sharedRun('DUN_LOW_FOREST', 'DEFEATED', 9000), 'NOT_ESCAPED'},
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 9000, {forfeited = true}), 'FORFEITED'},
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 9000, {squadId = 'LEAGUE'}), 'LEAGUE_EXCLUDED'},
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 9000, {rewardMode = 'PRACTICE'}), 'NOT_STANDARD'},
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 9000, {kind = 'HIDDEN'}), 'CONTRIBUTION_LOW'},
+                -- The last boss value on the party is not the MAIN receipt (shared mode ignores it).
+                {sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', nil, {lastBossBp = 9000}), 'CONTRIBUTION_LOW'},
+                {sharedRun('DUN_MUT_RUINS', 'FINISHED_PORT', 9000), 'NOT_GATED'},
+            }
+            for index, case in ipairs(cases) do
+                local data = fresh()
+                local before = _HttpService:JSONEncode(data)
+                local result = support:SupportRecordDungeonBossClearOnce(data, case[1])
+                assert(result.ok and not result.mutated and result.code == case[2],
+                    'case ' .. index .. ' expected ' .. case[2] .. ' got ' .. tostring(result.code))
+                assert(_HttpService:JSONEncode(data) == before, 'case ' .. index .. ' mutated resources')
+            end
+            for _, state in ipairs({'FINISHED_PORT', 'FINISHED_CENTRAL_GATE', 'FINISHED_BOSS'}) do
+                local data = fresh()
+                vrf = {}
+                local result = support:SupportRecordDungeonBossClearOnce(data, sharedRun('DUN_LOW_FOREST', state, 3000))
+                assert(result.ok and result.mutated and result.code == 'OK', state)
+                local fact = data.dungeonProgress.bossClears.DUN_LOW_FOREST
+                assert(fact.contributionBp == 3000 and fact.atUtcMs == DateTime.UtcNow.Elapsed)
+                assert(data.dataVersion == 8 and data.gold == 10)
+                assert(vrf[1] == '[VRF] DE-UNLOCK RECORD dungeon=DUN_LOW_FOREST bp=3000', vrf[1])
+            end
+            -- Auto settlement layout (autoSimulation.run) is judged the same way.
+            local auto = fresh()
+            assert(support:SupportRecordDungeonBossClearOnce(auto,
+                sharedRun('DUN_LOW_FOREST', 'FINISHED_BOSS', 5000, {auto = true})).mutated)
+        ''')
+
+    def test_duplicate_claim_and_stage_retry_are_idempotent_and_legacy_payload_gets_field(self):
+        self.h.lua.execute('''
+            local support = _SettlementRewardSupportLogic
+            local data = {schemaVersion = 4, dataVersion = 3}
+            local run = sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 4000)
+            assert(support:SupportRecordDungeonBossClearOnce(data, run).mutated)
+            assert(data.dungeonProgress.schemaVersion == 1 and data.dungeonProgress.bossClears.schemaVersion == 1)
+            local first = _HttpService:JSONEncode(data)
+            local again = support:SupportRecordDungeonBossClearOnce(data, run)
+            assert(again.ok and not again.mutated and again.code == 'ALREADY_RECORDED')
+            assert(_HttpService:JSONEncode(data) == first, 'retry rewrote the stored fact or bumped dataVersion')
+            -- A later, higher clear never overwrites the first recorded fact.
+            DateTime.UtcNow.Elapsed = 999999
+            assert(support:SupportRecordDungeonBossClearOnce(data, sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 9000)).code
+                == 'ALREADY_RECORDED')
+            assert(data.dungeonProgress.bossClears.DUN_LOW_FOREST.contributionBp == 4000)
+            -- An unreadable stored value is preserved for operators and never blocks the reward.
+            local odd = {dungeonProgress = 'corrupt'}
+            local result = support:SupportRecordDungeonBossClearOnce(odd, run)
+            assert(result.ok and not result.mutated and odd.dungeonProgress == 'corrupt')
+            assert(not support:SupportRecordDungeonBossClearOnce(nil, run).ok)
+        ''')
+
+    def test_grant_resources_stage_commits_clear_in_the_same_resource_payload(self):
+        self.h.load_class('SettlementRewardSupportLogic', {'SupportApplyCurrentStage'})
+        self.h.lua.execute('''
+            -- Pity, wallet, gold and first-escape are unrelated ports; the stage and the record helper run as authored.
+            _SettlementRewardPolicyLogic = {BuildBossMaterialPityContext = function() return {eligible = false, grade = 'LOW'} end,
+                AddFact = function() end, FinishStage = function(_, s, current, nextStage) s.state = nextStage end}
+            _PlayerResourceSupportLogic = {SupportAddWalletOnce = function() return {ok = true} end,
+                SupportAddGoldOnce = function() return {ok = true} end}
+            local support = _SettlementRewardSupportLogic
+            support.SupportResolveBossMaterialPityOnce = function() return {ok = true} end
+            support.SupportMarkFirstNormalEscapeEligibilityOnce = function() return {ok = true} end
+            local resourceData = {schemaVersion = 4, dataVersion = 1}
+            local settlement = {settlementId = 'unlock-stage', state = 'GRANT_RESOURCES', cargo = {gold = 1}}
+            local result = support:SupportApplyCurrentStage(sharedRun('DUN_LOW_FOREST', 'FINISHED_PORT', 3000),
+                settlement, resourceData, nil, nil, nil)
+            assert(result.ok and result.settlement.state == 'GRANT_EXPERIENCE')
+            local persisted = _HttpService:JSONDecode(result.resourcePayloadJson)
+            assert(persisted.dungeonProgress.bossClears.DUN_LOW_FOREST.contributionBp == 3000)
+        ''')
+
+    def test_legacy_single_boss_run_uses_party_contribution(self):
+        self.h.lua.execute('''
+            local run = {dungeonId = 'DUN_LOW_FOREST', rewardMode = 'STANDARD', squadId = 'SQ1',
+                manual = {playerPartyId = 'P1', rules = {}, environment = {bossDefeated = true},
+                    parties = {P1 = {state = 'FINISHED_PORT', bossContributionBp = 3500}}}}
+            local data = {}
+            assert(_SettlementRewardSupportLogic:SupportRecordDungeonBossClearOnce(data, run).mutated)
+            run.manual.environment.bossDefeated = false
+            local other = {}
+            assert(_SettlementRewardSupportLogic:SupportRecordDungeonBossClearOnce(other, run).code == 'CONTRIBUTION_LOW')
+        ''')
+
+
+class DungeonUnlockMigrationRegression(unittest.TestCase):
+    def test_old_save_gets_empty_progress_without_touching_other_fields(self):
+        h = create_harness()
+        h.load_class('PlayerResourceMigrationSupportLogic')
+        h.lua.execute('''
+            Environment.IsPublishedPlay = function() return true end
+            _ResourceLedgerCatalogLogic = {GetStore = function() return 'WALLET' end}
+            _ResourceEconomyCatalogLogic = {EnsureLoaded = function() return true end,
+                BuildInitialWallet = function() return {schemaVersion = 1, ore = 0} end,
+                GetNumber = function(_, key) return ({ENERGY_MAX = 100, ENERGY_RECHARGE_INTERVAL_MS = 1000,
+                    ENERGY_COST_PER_EXPEDITION = 10})[key] end}
+            _EntitlementStateDomainLogic = {EnsureData = function() return {ok = true, changed = false} end}
+            local logic = _PlayerResourceMigrationSupportLogic
+            -- Representative released resource payload (schema 4) written before this feature.
+            local released = {schemaVersion = 4, dataVersion = 41, gold = 12345,
+                wallet = {schemaVersion = 1, ore = 77, dimension_crystal = 5},
+                appliedOps = {schemaVersion = 1, ['op-1'] = true},
+                financialOps = {schemaVersion = 1, pending = {status = 'DEBITED', fingerprint = 'keep'}},
+                tutorialState = {schemaVersion = 1, step = 'DONE', seenCards = {DUNGEON_SELECT = true}},
+                objectiveEligibility = {schemaVersion = 1, FIRST_NORMAL_ESCAPE = true},
+                unknownFuture = {keep = true}}
+            local first = logic:SupportMigrateToCurrent(released, {})
+            assert(first.ok and first.changed)
+            local cold = _HttpService:JSONDecode(first.payloadJson)
+            assert(cold.dungeonProgress.schemaVersion == 1 and cold.dungeonProgress.bossClears.schemaVersion == 1)
+            local clears = 0
+            for key in pairs(cold.dungeonProgress.bossClears) do if key ~= 'schemaVersion' then clears = clears + 1 end end
+            assert(clears == 0, 'existing accounts start from the first dungeon (no grandfathered clears)')
+            assert(cold.gold == 12345 and cold.wallet.ore == 77 and cold.wallet.dimension_crystal == 5)
+            assert(cold.appliedOps['op-1'] and cold.financialOps.pending.fingerprint == 'keep')
+            assert(cold.tutorialState.seenCards.DUNGEON_SELECT and cold.objectiveEligibility.FIRST_NORMAL_ESCAPE)
+            assert(cold.unknownFuture.keep and cold.dataVersion == 42)
+            -- Save -> reload -> migrate again is a no-op (re-run safe).
+            local second = logic:SupportMigrateToCurrent(cold, {})
+            assert(second.ok and not second.changed)
+            -- A recorded clear survives every later migration untouched.
+            cold.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 9, contributionBp = 3100}
+            local kept = _HttpService:JSONEncode(cold.dungeonProgress)
+            local third = logic:SupportMigrateToCurrent(cold, {})
+            assert(third.ok and not third.changed and _HttpService:JSONEncode(cold.dungeonProgress) == kept)
+            -- Unreadable or future-versioned progress blocks the load instead of being replaced.
+            for _, bad in ipairs({'x', {schemaVersion = 2, bossClears = {schemaVersion = 1}},
+                {schemaVersion = 1, bossClears = 'x'}, {schemaVersion = 1, bossClears = {schemaVersion = 9}},
+                {schemaVersion = 1, bossClears = {schemaVersion = 1, DUN_LOW_FOREST = 'broken'}}}) do
+                local data = {schemaVersion = 4, dungeonProgress = bad}
+                local before = _HttpService:JSONEncode(data)
+                assert(not logic:SupportValidateStoredSettings(data).ok, before)
+                assert(_HttpService:JSONEncode(data) == before)
+            end
+        ''')
+
+
+class DungeonUnlockStartGateRegression(unittest.TestCase):
+    def test_manual_and_auto_gates_reject_new_locked_starts_but_allow_duplicates_and_resume(self):
+        h = _base_harness()
+        h.load_class('PlayerRunStateComponent', {'PreflightStartRun'})
+        h.load_class('PendingJobSupportLogic', {'SupportPreflightAutoExploration'})
+        h.lua.execute('''
+            local fresh = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}}
+            local resources = {GetData = function() return fresh end}
+            local runState = _PlayerRunStateComponent
+            runState.GetData = function() return runData end
+            runData = {version = 4, lastActionId = 'act-old', state = 'NONE'}
+            local rejected = runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-new',
+                dungeonId = 'DUN_LOW_SNOW', squadId = 'SQ1', resources = resources})
+            assert(not rejected.ok and rejected.code == 'DUNGEON_LOCKED', tostring(rejected.code))
+            -- A retried start of an already-accepted action returns before the gate.
+            local duplicate = runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-old',
+                dungeonId = 'DUN_LOW_SNOW', squadId = 'SQ1', resources = resources})
+            assert(duplicate.ok and duplicate.duplicate)
+            -- An in-progress run is never re-gated: it keeps its STATE_INVALID path (resume is a different request).
+            runData.state = 'IN_PROGRESS'
+            assert(runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-new',
+                dungeonId = 'DUN_LOW_SNOW', squadId = 'SQ1', resources = resources}).code == 'STATE_INVALID')
+            -- League squads pass the gate (they then fail later on the stubbed squad, not on the lock).
+            runData.state = 'NONE'
+            local league = runState:PreflightStartRun({expectedVersion = 4, clientActionId = 'act-new',
+                dungeonId = 'DUN_LOW_SNOW', squadId = 'LEAGUE', resources = resources})
+            assert(league.code ~= 'DUNGEON_LOCKED')
+            _AutoExplorationPolicyCatalogLogic = {IsAcceptedSimulationDirective = function() return true end}
+            local pending = {AutoJobKey = function(_, squadId) return 'AUTO:' .. squadId end,
+                HasAppliedOperation = function(_, data, id) return id == 'auto-old' end}
+            local jobs = {jobs = {}}
+            local autoRejected = _PendingJobSupportLogic:SupportPreflightAutoExploration(jobs, nil, pending, 'SQ1',
+                'DUN_LOW_SNOW', 'BALANCED', 'auto-new', nil, nil, nil, resources, nil)
+            assert(not autoRejected.ok and autoRejected.code == 'DUNGEON_LOCKED')
+            assert(_PendingJobSupportLogic:SupportPreflightAutoExploration(jobs, nil, pending, 'SQ1',
+                'DUN_LOW_SNOW', 'BALANCED', 'auto-old', nil, nil, nil, resources, nil).duplicate)
+            -- An existing (pending/active) job for the squad is reported as before, never as a lock.
+            jobs.jobs['AUTO:SQ1'] = {state = 'RUNNING', jobId = 'job-1'}
+            assert(_PendingJobSupportLogic:SupportPreflightAutoExploration(jobs, nil, pending, 'SQ1',
+                'DUN_LOW_SNOW', 'BALANCED', 'auto-new', nil, nil, nil, resources, nil).code == 'AUTO_JOB_ACTIVE')
+        ''')
+
+
+class DungeonUnlockDispatchRowRegression(unittest.TestCase):
+    def test_locked_rows_render_disabled_with_padlock_and_never_select(self):
+        h = create_harness()
+        h.load_class('ExpeditionDispatchUILogic', {
+            'RenderDungeonButton', 'IsDungeonAvailable', 'IsDungeonLocked', 'SelectDungeon'})
+        h.lua.execute('''
+            TextHorizontalAlignmentOption = {Center = 2}
+            function DataRef(id) return {DataId = id} end
+            _MutationSchedulePolicyLogic = {IsDungeonOpenToday = function() return true end}
+            _PresentationAssetCatalogLogic = {GetRuid = function(_, key)
+                assert(key == 'UI.FACILITY_SLOT.LOCKED') return 'lock-ruid' end}
+            _PresentationCopyCatalogLogic = {Text = function(_, key)
+                if key == 'ui.dispatch.locked' then return '잠김' end
+                if key == 'ui.dispatch.closed_day' then return '비개방 요일' end
+                return '' end}
+            selected = 0
+            _ExpeditionDispatchBackgroundSupportLogic = {ApplyDungeonSelectionBackground = function() end}
+            _UIPresentationEventBusLogic = {Publish = function() selected = selected + 1 end}
+            local function row()
+                local children = {DungeonName = {TextGUIRendererComponent = {}}, DungeonSummary = {TextGUIRendererComponent = {}},
+                    LockIcon = {SpriteGUIRendererComponent = {}}, LockLabel = {TextGUIRendererComponent = {}}}
+                local entity = {TextGUIRendererComponent = {}, GetChildByName = function(_, k) return children[k] end}
+                return {Entity = entity}, children
+            end
+            local view = _ExpeditionDispatchUILogic
+            view.SetButtonText = function(_, b, text) b.Entity.TextGUIRendererComponent.Text = text end
+            view.RefreshDungeonSelection = function() end
+            view.Snapshot = {dungeonUnlocks = {schemaVersion = 1, lockedDungeonIds = {'DUN_LOW_SNOW'}, unlockedCount = 1}}
+            view.VisibleDungeons = {
+                {grade = 'LOWER', dungeonId = 'DUN_LOW_FOREST', dungeonName = '숲', themeId = 'FOREST', recommendedPower = 1900},
+                {grade = 'LOWER', dungeonId = 'DUN_LOW_SNOW', dungeonName = '설원', themeId = 'SNOW', recommendedPower = 2300}}
+            local open, openChildren = row()
+            view:RenderDungeonButton(open, 1)
+            assert(open.Enable and not openChildren.LockIcon.Enable and not openChildren.LockLabel.Enable)
+            local locked, lockedChildren = row()
+            view:RenderDungeonButton(locked, 2)
+            assert(locked.Enable == false, 'locked row stays pressable')
+            assert(lockedChildren.LockIcon.Enable and lockedChildren.LockIcon.SpriteGUIRendererComponent.ImageRUID.DataId == 'lock-ruid')
+            assert(lockedChildren.LockLabel.Enable and lockedChildren.LockLabel.TextGUIRendererComponent.Text == '잠김')
+            assert(lockedChildren.DungeonName.TextGUIRendererComponent.Text == '설원' and not lockedChildren.DungeonSummary.Enable)
+            assert(locked.Entity.TextGUIRendererComponent.Text == '', 'locked row must not read as a closed weekday')
+            view.SelectedDungeon = nil
+            view:SelectDungeon(2)
+            assert(view.SelectedDungeon == nil and selected == 0, 'a locked row was selected')
+            view:SelectDungeon(1)
+            assert(view.SelectedDungeon.dungeonId == 'DUN_LOW_FOREST')
+            -- Alliance war dispatch and an older payload without the field lock nothing.
+            view.DispatchPurpose = 'ALLIANCE_WAR'
+            assert(not view:IsDungeonLocked(view.VisibleDungeons[2]))
+            view.DispatchPurpose = ''
+            view.Snapshot = {}
+            assert(not view:IsDungeonLocked(view.VisibleDungeons[2]))
+            -- After the server unlocks it (fresh dispatch snapshot) the row renders open again.
+            view.Snapshot = {dungeonUnlocks = {schemaVersion = 1, unlockedCount = 20}}
+            view:RenderDungeonButton(locked, 2)
+            assert(locked.Enable and not lockedChildren.LockIcon.Enable and lockedChildren.DungeonSummary.Enable)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

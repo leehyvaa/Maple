@@ -11,6 +11,8 @@ class DispatchStatBarRegression(unittest.TestCase):
     def test_practical_stats_numbers_and_gauges_refresh_together(self):
         h = create_harness()
         h.load_class("ExpeditionDispatchRosterViewSupportLogic", {"RenderSquadPower", "SetAnalysisGauge"})
+        # 2026-10-11: the 소대 분석 card is painted by the panel shared with the league lineup screen.
+        h.load_class("MemberSelectionPanelPresenterLogic", {"BuildSquadAnalysis", "ApplySquadAnalysis", "SetGauge"})
         h.lua.execute('''
             function Vector2(x,y) return {x=x,y=y} end
             function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
@@ -28,6 +30,8 @@ class DispatchStatBarRegression(unittest.TestCase):
             _EntityService={GetEntityByPath=function() return root end}
             _ClientDisplaySettingsLogic={StatLabel=function(self,key) return key end}
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,id)
+                return ({MEMBER_ANALYSIS_STAT_SCALE_MIN=40,MEMBER_ANALYSIS_STAT_SCALE_STEP=20})[id] end}
             selected={'one','two'}
             local roster={one={power=10,stats={str=999}},two={power=20,stats={str=8,agi=4}}}
             local ctx={GetSnapshot=function() return {combatDetails={one={practicalStats={str=12,agi=6}}}} end,

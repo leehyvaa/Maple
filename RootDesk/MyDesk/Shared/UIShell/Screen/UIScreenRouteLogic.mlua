@@ -3,19 +3,24 @@ script UIScreenRouteLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
-		-- Register user-facing screens and Maker-only inspection tools.
+		-- Register user-facing screens and authorized Maker inspection tools.
+		handlers.OPEN_SHOWCASE_MENU = function(payloadJson)
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
+			_UIScreenStateLogic:OpenExclusive("SHOWCASE_MENU")
+			log("[VRF] SHOWCASE_MENU_OPEN choices=5")
+		end
 		handlers.OPEN_BACKGROUND_SHOWCASE = function(payloadJson)
-			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
 			_UIScreenStateLogic:OpenExclusive("BACKGROUND_SHOWCASE")
 			_BackgroundShowcaseUILogic:Open()
 		end
 		handlers.OPEN_SOUND_SHOWCASE = function(payloadJson)
-			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
 			_UIScreenStateLogic:OpenExclusive("SOUND_SHOWCASE")
 			_SoundShowcaseUILogic:Open()
 		end
 		handlers.OPEN_UI_TOUR = function(payloadJson)
-			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
 			_UIScreenStateLogic:OpenExclusive("UI_TOUR")
 			_UITourUILogic:Open()
 		end
@@ -28,21 +33,21 @@ script UIScreenRouteLogic extends Logic
 			_SupportInquiryUILogic:Open(true)
 		end
 		handlers.OPEN_SKILL_SHOWCASE = function(payloadJson)
-			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
 			_UIScreenStateLogic:OpenExclusive("SKILL_SHOWCASE")
 			_SkillShowcaseUILogic:Open()
 		end
 		handlers.START_TRAILER_REPLAY = function(payloadJson)
-			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
 			_TrailerReplayFixtureLogic:Begin()
 		end
 		handlers.OPEN_MINIGAME_TEST = function(payloadJson)
-			if Environment:IsPublishedPlay() then return end
+			if not _ShowcaseMenuUILogic:CanAccess() then return end
 			_UIScreenStateLogic:OpenExclusive("MINIGAME_TEST")
 			_MiniGameTestUILogic:Open()
 		end
 		handlers.START_MINIGAME_TEST = function(payloadJson)
-			if Environment:IsPublishedPlay() or _MiniGameTestUILogic.Preview == nil then return end
+			if not _ShowcaseMenuUILogic:CanAccess() or _MiniGameTestUILogic.Preview == nil then return end
 			_UIScreenStateLogic:OpenExclusive("MINIGAME_TEST_RUN")
 			_MiniGameTestUILogic:StartPractice()
 		end

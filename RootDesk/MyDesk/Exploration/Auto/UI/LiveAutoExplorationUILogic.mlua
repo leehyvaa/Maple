@@ -273,7 +273,6 @@ script LiveAutoExplorationUILogic extends Logic
 		c.SetRequestPhase("IDLE")
 		c.SetPendingRequestId("")
 		c.SetRequestDeadline(0)
-		self.NextStepAt = _UtilLogic.ElapsedSeconds + 1.25
 		if not envelope.ok then
 			if envelope.code == "ACTIVE_RUN_EXISTS" then self.DeferredTakeover = false end
 			self:ScheduleRecovery(sessionKey, envelope.code or "")
@@ -293,6 +292,10 @@ script LiveAutoExplorationUILogic extends Logic
 			self:ScheduleRecovery(sessionKey, "INVALID_PAYLOAD")
 			return true
 		end
+		-- The server paces player actions only. Loads, acknowledgements and NPC-only batches
+		-- preserve the remaining delay instead of starting another 1.25-second wait.
+		local delay = tonumber(result.liveAutoStepDelaySeconds)
+		self.NextStepAt = _UtilLogic.ElapsedSeconds + math.max(0, math.min(1.25, delay or 1.25))
 		return self:ApplyLiveResult(sessionKey, command, result)
 	end
 

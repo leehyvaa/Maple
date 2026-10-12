@@ -15,6 +15,7 @@ script TutorialFlowLogic extends Logic
 	property TextGUIRendererComponent TitleText = "25d650e0-3be6-4f57-b588-c9b6181620b6"
 	property TextGUIRendererComponent BodyText = "1f4cc409-50cc-4933-b6a0-96addd9e6364"
 	property ButtonComponent SkipButton = "53805b5a-ac46-4b3d-a679-1e6ae9206c3a"
+	property ButtonComponent ConfirmButton = "dd4a0e23-a349-41f6-a579-d430e945b31f"
 
 	property Entity TargetHeadquartersManual = "d203b603-5f38-43c3-aba6-43012a5e4022"
 	property Entity TargetScoutClose = "ba891b05-8f19-477d-b28c-6cfd9e6397e7"
@@ -46,6 +47,7 @@ script TutorialFlowLogic extends Logic
 	property number LayoutElapsed = 0
 	property integer ReturnHomeTimerId = 0
 	property boolean CompletionNoticePending = false
+	property boolean ClosingVisible = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -69,6 +71,11 @@ script TutorialFlowLogic extends Logic
 		if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then
 			self.TargetHandlers.__skip = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent,
 				function() self:Skip() end)
+		end
+		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
+			self.ConfirmButton.Entity.Enable = false
+			self.TargetHandlers.__confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+				function() self:Confirm() end)
 		end
 		if self.Ready then log("DE-TUTORIAL READY flows=" .. tostring(self:FlowCount()))
 		else log_error("DE-TUTORIAL CATALOG_INVALID") end
@@ -113,10 +120,12 @@ script TutorialFlowLogic extends Logic
 		if isvalid(staticTarget) then return staticTarget end
 		if targetKey == "HQ.SCOUT_BUTTON" then
 			return _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton")
-		elseif targetKey == "SCOUT.SLOT_1_ACTION" then
-			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/ActionButton")
-		elseif targetKey == "SCOUT.SLOT_1_INSTANT" then
-			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/InstantButton")
+		elseif targetKey == "SCOUT.SLOT_1_ACTION" or targetKey == "SCOUT.SLOT_1_INSTANT" then
+			-- Both scout buttons ask for a one-ticket confirmation first; while it is open the lesson points at its Yes.
+			local confirm = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/FacilityDialog/ScoutPanel/Confirm")
+			if isvalid(confirm) and confirm.EnabledInHierarchy and confirm.VisibleInHierarchy then return confirm end
+			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/"
+				.. (targetKey == "SCOUT.SLOT_1_ACTION" and "ActionButton" or "InstantButton"))
 		elseif targetKey == "SCOUT.REVEAL_DISMISS" then
 			return _EntityService:GetEntityByPath("/ui/RecruitRevealUI/ScreenRoot/Reveal/Confirm")
 		elseif targetKey == "DISPATCH.DUNGEON_1" then
@@ -142,6 +151,9 @@ script TutorialFlowLogic extends Logic
 			return _SkillLoadoutUILogic:FindTutorialTarget("Apply")
 		elseif targetKey == "MANUAL.JOURNAL" then
 			return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/Journal")
+		elseif targetKey == "MANUAL.NODE_ACTIONS" then
+			-- The node action row: 전술행동 is always shown; MeasureTarget spans the 야영하기 button beside it too.
+			return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/Action2Button")
 		end
 		local parameter = self:TargetParameter(targetKey, "OBJECTIVES.CLAIM:")
 		if parameter ~= "" then return _QuestAchievementUILogic:FindClaimButton(parameter) end
@@ -176,21 +188,169 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table MeasureTarget(string targetKey, Entity target)
+		-- The highlighted rect of a semantic target in the overlay's space. Most targets are one entity; the
+		-- dispatch roster frames only its visible member cards (its viewport is stretched to the screen width
+		-- while the cards stay centered, so the frame ran from the screen edge into the analysis panel,
+		-- 2026-10-10), and the node action row spans both of its buttons.
+		local root = self.OverlayCoordinateRoot
+		local key = self:IsMessageTarget(targetKey) and string.sub(targetKey, 9) or targetKey
+		local rect = _HelpOverlayLogic:LocalRect(target, root)
+		if rect == nil then return nil end
+		local parts = {}
+		if key == "DISPATCH.MEMBER_LIST" then
+			---@type RecycleScrollView
+			local scroll = target:GetComponent("script.RecycleScrollView")
+			local viewport = scroll ~= nil and isvalid(scroll.ViewPort) and scroll.ViewPort or target
+			for _, child in ipairs(viewport.Children:ToTable()) do
+				if string.sub(child.Name, 1, 4) == "Item" and child.EnabledInHierarchy and child.VisibleInHierarchy then
+					table.insert(parts, child)
+				end
+			end
+		elseif key == "MANUAL.NODE_ACTIONS" then
+			local first = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/Action1Button")
+			if isvalid(first) and first.EnabledInHierarchy and first.VisibleInHierarchy then table.insert(parts, first) end
+		end
+		if #parts == 0 then return rect end
+		local union = key == "MANUAL.NODE_ACTIONS" and rect or nil
+		for _, part in ipairs(parts) do
+			local partRect = _HelpOverlayLogic:LocalRect(part, root)
+			if partRect ~= nil then
+				if key == "DISPATCH.MEMBER_LIST" then
+					-- Cards scrolled past the viewport edge count only where they show.
+					partRect.minX, partRect.maxX = math.max(partRect.minX, rect.minX), math.min(partRect.maxX, rect.maxX)
+					partRect.minY, partRect.maxY = math.max(partRect.minY, rect.minY), math.min(partRect.maxY, rect.maxY)
+				end
+				if partRect.maxX > partRect.minX and partRect.maxY > partRect.minY then
+					if union == nil then union = partRect
+					else
+						union.minX, union.maxX = math.min(union.minX, partRect.minX), math.max(union.maxX, partRect.maxX)
+						union.minY, union.maxY = math.min(union.minY, partRect.minY), math.max(union.maxY, partRect.maxY)
+					end
+				end
+			end
+		end
+		return union or rect
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean PlaceGuidance(table step, Entity target)
-		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits on top of
-		-- its anchor (a panel the player does not need right now), so nothing interactive is covered.
-		if not self:IsMessageTarget(step.targetKey) then return self:PositionMask(target) end
+		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits just above
+		-- its anchor (2026-10-10: the first move's message sits over the node action row, not over the journal),
+		-- or on top of it when there is no room above.
+		if not self:IsMessageTarget(step.targetKey) then return self:PositionMask(step, target) end
 		self:SetMaskElementsEnabled(false)
 		if not isvalid(target) or not isvalid(self.OverlayCoordinateRoot) then return false end
 		self:CoverOverlay()
-		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		local rect = self:MeasureTarget(step.targetKey, target)
 		if rect == nil then return false end
 		local safe = self:SafeRect()
 		local half = self.MessagePanel.UITransformComponent.RectSize / 2
+		local gap = 16
+		local y = rect.maxY + gap + half.y
+		if y + half.y > safe.maxY then y = (rect.minY + rect.maxY) / 2 end
+		if step.targetKey == "MESSAGE:MANUAL.NODE_ACTIONS" then
+			-- 2026-10-11: above the row the message hid the nodes it asks to click; it now hangs from the row's top
+			-- edge over the node action row and the food bar below it.
+			y = rect.maxY - half.y
+		end
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(
 			math.max(safe.minX + half.x, math.min(safe.maxX - half.x, (rect.minX + rect.maxX) / 2)),
-			math.max(safe.minY + half.y, math.min(safe.maxY - half.y, (rect.minY + rect.maxY) / 2)))
+			math.max(safe.minY + half.y, math.min(safe.maxY - half.y, y)))
+		if step.targetKey == "MESSAGE:MANUAL.NODE_ACTIONS" then
+			-- 2026-10-11: the first move also frames every node the party can move to right now. The layout is
+			-- random per entry, so the frames follow the rendered map; until it has drawn them the step waits.
+			return self:FrameMoveTargets()
+		end
+		self:HideMoveFrames(1)
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FrameMoveTargets()
+		-- Draws one gold frame around each node the map currently offers as a move target (the nodes connected to
+		-- the party's node, read from the rendered graph). Nodes scrolled out of the map window are skipped;
+		-- false while none is on screen, so the caller hides the message and retries.
+		local root = self.OverlayCoordinateRoot
+		local clip = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip")
+		local clipRect = isvalid(clip) and _HelpOverlayLogic:LocalRect(clip, root) or nil
+		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
+		if padding <= 0 then padding = 12 end
+		local rects = {}
+		for _, node in ipairs(_ManualExplorationMapPresenterLogic:MoveTargetNodes()) do
+			-- The reachable ring is the visible node; the node root also spans its label and badges.
+			local ring = node:GetChildByName("Ready")
+			local part = isvalid(ring) and ring.Enable and ring or node
+			local rect = _HelpOverlayLogic:LocalRect(part, root)
+			if rect ~= nil then
+				rect.minX, rect.maxX = rect.minX - padding, rect.maxX + padding
+				rect.minY, rect.maxY = rect.minY - padding, rect.maxY + padding
+				if clipRect ~= nil then
+					rect.minX, rect.maxX = math.max(rect.minX, clipRect.minX), math.min(rect.maxX, clipRect.maxX)
+					rect.minY, rect.maxY = math.max(rect.minY, clipRect.minY), math.min(rect.maxY, clipRect.maxY)
+				end
+				if rect.maxX > rect.minX and rect.maxY > rect.minY then table.insert(rects, rect) end
+			end
+		end
+		if #rects == 0 then
+			self:HideMoveFrames(1)
+			return false
+		end
+		local border = 5
+		for index, rect in ipairs(rects) do
+			local frame = self:MoveFrame(index)
+			if frame == nil then break end
+			local cx, cy = (rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2
+			local width, height = rect.maxX - rect.minX, rect.maxY - rect.minY
+			self:SetRect(frame[1], cx, rect.maxY, width, border)
+			self:SetRect(frame[2], cx, rect.minY, width, border)
+			self:SetRect(frame[3], rect.minX, cy, border, height)
+			self:SetRect(frame[4], rect.maxX, cy, border, height)
+			for _, bar in ipairs(frame) do
+				if isvalid(bar) and not bar.Enable then bar.Enable = true end
+			end
+		end
+		self:HideMoveFrames(#rects + 1)
+		if self._T.moveFrameCount ~= #rects then
+			self._T.moveFrameCount = #rects
+			log("DE-TUTORIAL MOVE_TARGETS framed=" .. tostring(#rects))
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table MoveFrame(integer index)
+		-- The index-th move-target frame (top, bottom, left, right bars). Frames are copies of the forced-click
+		-- highlight bars, made on first use and kept under the message panel for the session.
+		self._T.moveFrames = self._T.moveFrames or {}
+		local frame = self._T.moveFrames[index]
+		if frame ~= nil then return frame end
+		frame = {}
+		for _, source in ipairs({ self.HighlightTop, self.HighlightBottom, self.HighlightLeft, self.HighlightRight }) do
+			if not isvalid(source) then return nil end
+			local bar = source:Clone(source.Name .. "Move" .. tostring(index))
+			if not isvalid(bar) then return nil end
+			bar.Enable = false
+			if isvalid(self.MessagePanel) then
+				_UILogic:SetSiblingIndex(bar.UITransformComponent, _UILogic:GetSiblingIndex(self.MessagePanel.UITransformComponent))
+			end
+			table.insert(frame, bar)
+		end
+		self._T.moveFrames[index] = frame
+		return frame
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideMoveFrames(integer fromIndex)
+		-- Hides the move-target frames from the given index on (1 hides all of them).
+		for index, frame in ipairs(self._T.moveFrames or {}) do
+			if index >= fromIndex then
+				for _, bar in ipairs(frame) do
+					if isvalid(bar) and bar.Enable then bar.Enable = false end
+				end
+			end
+		end
+		if fromIndex <= 1 then self._T.moveFrameCount = 0 end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -250,6 +410,12 @@ script TutorialFlowLogic extends Logic
 		if canonicalIndex ~= nil and steps ~= nil then self.ActiveStepId = steps[canonicalIndex].stepId end
 		self.Completed = state.completed == true
 		self.Skipped = state.skipped == true
+		if not self.Completed or self.Skipped then
+			-- A reset generation or skip drops a closing message this session had not shown yet.
+			self.CompletionNoticePending = false
+			self.ClosingVisible = false
+			_OnboardingPresentationGateLogic.HelpButtonSpotlight = false
+		end
 		self.StarterReady = state.rewardGranted == true
 		self.GrantGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
 		if self.Completed or self.Skipped then
@@ -274,17 +440,36 @@ script TutorialFlowLogic extends Logic
 			self:ClearTargetRetry()
 			local here = _UIScreenStateLogic.CurrentScreen
 			if here == "PRODUCT_HOME" then self:Advance(false) return end
-			if step.expectedAction == "OPEN_PRODUCT_HOME" and here == step.requiredScreen then self:ScheduleReturnHome() end
+			if step.expectedAction == "OPEN_PRODUCT_HOME" and self:IsOnRequiredScreen(step) then self:ScheduleReturnHome() end
 			return
 		end
-		if step == nil or not step.enabled or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen then
+		if step == nil or not step.enabled or not self:IsOnRequiredScreen(step) then
 			self:Hide()
 			return
 		end
+		if step.targetKey == "CONFIRM" then self:ShowConfirm(step) return end
+		local filmKey = self:TargetParameter(step.targetKey, "FILM:")
+		if filmKey ~= "" then self:ShowFilm(step, filmKey) return end
 		local claimId = self:TargetParameter(step.targetKey, "OBJECTIVES.CLAIM:")
 		if claimId ~= "" and _QuestAchievementUILogic:IsObjectiveClaimed(claimId) then
 			-- The reward was already taken (Claim All or an earlier visit); its claim step has nothing to teach.
 			log("DE-TUTORIAL CLAIM_ALREADY_DONE step=" .. tostring(step.stepId))
+			self:Advance(false)
+			return
+		end
+		if self:IsScoutLessonDone(step.targetKey) then
+			-- A slot already scouting skips the start lesson; no ticket left for the step means nothing to teach.
+			log("DE-TUTORIAL SCOUT_LESSON_SKIPPED step=" .. tostring(step.stepId))
+			self:Advance(false)
+			return
+		end
+		if self:IsStoneLessonMissing(step.targetKey) then
+			-- A tutorial-only operator reset keeps the earlier equip, so no stone is left: skip the select and apply lessons.
+			log("DE-TUTORIAL STONE_LESSON_SKIPPED step=" .. tostring(step.stepId))
+			local steps = self.StepsByFlow[self.ActiveFlowId]
+			local index = self.StepIndexById[self.ActiveFlowId .. ":" .. step.stepId]
+			local following = steps ~= nil and index ~= nil and steps[index + 1] or nil
+			if following ~= nil and following.targetKey == "LOADOUT.APPLY" then self.ActiveStepId = following.stepId end
 			self:Advance(false)
 			return
 		end
@@ -307,6 +492,7 @@ script TutorialFlowLogic extends Logic
 		self:ClearTargetRetry()
 		self.UnavailableStepId = ""
 		self:BindTarget(step.targetKey, target)
+		self:SetConfirmMode(false)
 		self.TitleText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.title)
 		self.BodyText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.body)
 		local wasVisible = self.TutorialRoot.Enable
@@ -322,6 +508,251 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsOnRequiredScreen(table step)
+		-- requiredScreen names one screen or several joined by "|" (the skill synergy message shows at home too).
+		local here = _UIScreenStateLogic.CurrentScreen or ""
+		for screen in string.gmatch(step.requiredScreen or "", "[^|]+") do
+			if screen == here then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowConfirm(table step)
+		-- A confirm step centers its message over a full dimmer once the screen is settled and the loadout's apply
+		-- request has answered (2026-10-11: the skill synergy message after the first equip).
+		if not _UITransitionStatusLogic:IsIdle() or _SkillLoadoutUILogic.PendingId ~= "" then
+			self:Hide()
+			self:ScheduleTargetRetry()
+			return
+		end
+		self:ClearTargetRetry()
+		self.UnavailableStepId = ""
+		self:SetConfirmMode(true)
+		self.TitleText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.title)
+		self.BodyText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.body)
+		local wasVisible = self.TutorialRoot.Enable
+		self.TutorialRoot.Enable = true
+		self:LayoutConfirm()
+		if not wasVisible then _UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN") end
+		log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId .. " target=CONFIRM")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutConfirm()
+		-- The whole screen dims behind the centered message; only its confirm (and nothing underneath) is pressable.
+		self:HideMoveFrames(1)
+		self:CoverOverlay()
+		local size = _HelpOverlayLogic:SpaceSize(self.OverlayCoordinateRoot)
+		self:SetMaskElementsEnabled(true)
+		self:SetRect(self.DimmerTop, 0, 0, size.x, size.y)
+		for _, entity in ipairs({ self.DimmerBottom, self.DimmerLeft, self.DimmerRight, self.HighlightTop,
+			self.HighlightBottom, self.HighlightLeft, self.HighlightRight }) do
+			self:SetRect(entity, 0, 0, 0, 0)
+		end
+		local safe = self:SafeRect()
+		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2((safe.minX + safe.maxX) / 2, (safe.minY + safe.maxY) / 2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetConfirmMode(boolean confirm)
+		-- A confirm step replaces the skip button with its confirm button; every other step keeps skip.
+		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
+			self.ConfirmButton.Entity.Enable = confirm
+			if confirm then
+				self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.tutorial.confirm")
+			end
+		end
+		if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then self.SkipButton.Entity.Enable = not confirm end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm()
+		-- The confirm button advances its step, then takes the step's route; the loadout popup is not owned by the
+		-- screen route, so it closes the way its Close button does.
+		if self.ClosingVisible then self:FinishClosing("CONFIRM") return end
+		local step = self:CurrentStep()
+		if step == nil or step.completionMode ~= "CONFIRM" or self.Completed or self.Skipped or not self.TutorialRoot.Enable then return end
+		local route = step.expectedAction
+		log("DE-TUTORIAL CONFIRM step=" .. step.stepId .. " route=" .. route)
+		self:Advance(false)
+		if _SkillLoadoutUILogic.IsOpen then _SkillLoadoutUILogic:Close() end
+		_UIScreenStateLogic:Navigate(route, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowFilm(table step, string filmKey)
+		-- A film step hands the screen to that help film: the panel stays hidden and reading the film sends
+		-- HELP_READ:<key> (2026-10-11). The recruit film opens on the settled contract; with no reveal open or
+		-- queued (a reconnect after the recruit) there is nothing left to explain, so the step passes.
+		-- The retry keeps polling while the subject settles and reopens a film that closed unread (screen change).
+		self:Hide()
+		self:ScheduleTargetRetry()
+		if filmKey == "SCOUT:RECRUIT_INFO" then
+			if not _RecruitRevealUILogic:IsOpen() then
+				log("DE-TUTORIAL FILM_SUBJECT_GONE step=" .. step.stepId)
+				self:Advance(false)
+				return
+			end
+			local active = _RecruitRevealUILogic.Active
+			if active == nil or active.phase ~= "SETTLED" then return end
+		end
+		if _HelpOverlayLogic:IsOpen() or _HelpOverlayLogic:FilmState(filmKey) ~= "READY" then return end
+		if _HelpOverlayLogic:OpenHelp(filmKey, true) then
+			log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId .. " target=" .. step.targetKey)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ResolveHelpButton()
+		-- The current screen's "?": its own help button when it has one, otherwise the shared button.
+		local nativePath = _HelpOverlayLogic:NativeButtonPath(_UIScreenStateLogic.CurrentScreen or "")
+		if nativePath ~= "" then return _EntityService:GetEntityByPath(nativePath) end
+		local button = _HelpOverlayLogic.HelpButton
+		if button == nil or not isvalid(button.Entity) then return nil end
+		return button.Entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsClosingReady(Entity button)
+		-- The closing message waits until the recruit contract (and any queued reveal) has closed, the screen
+		-- underneath has settled with no popup, notice or first-entry film over it, and its "?" is shown.
+		if self:IsPresentationBlocked() or not _UITransitionStatusLogic:IsIdle() then return false end
+		if _RecruitRevealUILogic:IsOpen() then return false end
+		if _HelpOverlayLogic:FilmState(_UIScreenStateLogic.CurrentScreen or "") ~= "READY" then return false end
+		return isvalid(button) and button.EnabledInHierarchy and button.VisibleInHierarchy
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateClosingGuidance()
+		-- 2026-10-11: the closing message no longer sits on the recruit contract. After its 확인 closes the
+		-- contract, the screen underneath dims around its "?" and the message says where every explanation lives.
+		-- Its confirm, or pressing the framed "?" itself, ends it once.
+		if self.ClosingVisible and _HelpOverlayLogic:IsOpen() and _HelpOverlayLogic.IntroCardKey == "" then
+			self:FinishClosing("HELP")
+			return
+		end
+		-- The overlay hides the "?" unless it is spotlit; a pending message always spotlights it, so showing the
+		-- message can never hide its own target.
+		_OnboardingPresentationGateLogic.HelpButtonSpotlight = true
+		local button = self:ResolveHelpButton()
+		if not self:IsClosingReady(button) then
+			if self.ClosingVisible then
+				self.ClosingVisible = false
+				self:Hide()
+			end
+			return
+		end
+		self:SetConfirmMode(true)
+		local title = _PresentationCopyCatalogLogic:Text("ui.p2.common.tutorial.complete.title")
+		local body = _PresentationCopyCatalogLogic:Text("ui.p2.common.tutorial.complete")
+		if self.TitleText.Text ~= title then self.TitleText.Text = title end
+		if self.BodyText.Text ~= body then self.BodyText.Text = body end
+		local wasVisible = self.TutorialRoot.Enable and self.ClosingVisible
+		self.TutorialRoot.Enable = true
+		self:FitClosingMessage(body)
+		if not self:PositionMask({ targetKey = "HELP.BUTTON" }, button) then
+			self.ClosingVisible = false
+			self:Hide()
+			return
+		end
+		self.ClosingVisible = true
+		if not wasVisible then
+			_UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN")
+			log("DE-TUTORIAL CLOSING_SHOWN screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitClosingMessage(string body)
+		-- The closing message's last sentence stays on one line: the body font steps down until that line fits
+		-- the body width, and the body and panel grow to the wrapped height. RestoreMessageLayout puts back the
+		-- authored layout every other step uses.
+		local text = self.BodyText
+		local bodyTransform = text.Entity.UITransformComponent
+		local panelTransform = self.MessagePanel.UITransformComponent
+		local titleTransform = self.TitleText.Entity.UITransformComponent
+		if self._T.messageLayout == nil then
+			self._T.messageLayout = { font = text.FontSize, bodySize = bodyTransform.RectSize,
+				panelSize = panelTransform.RectSize, titlePosition = titleTransform.anchoredPosition }
+		end
+		local base = self._T.messageLayout
+		if self._T.closingFitText == body then return end
+		local lastLine = string.match(body, "([^\n]*)$") or body
+		local font = base.font
+		text.FontSize = font
+		while font > 14 and text:GetPreferredWidth(lastLine) > base.bodySize.x do
+			font -= 1
+			text.FontSize = font
+		end
+		local height = math.max(base.bodySize.y, math.ceil(text:GetPreferredHeight(body, base.bodySize.x)) + 4)
+		local grow = height - base.bodySize.y
+		bodyTransform.RectSize = Vector2(base.bodySize.x, height)
+		panelTransform.RectSize = Vector2(base.panelSize.x, base.panelSize.y + grow)
+		titleTransform.anchoredPosition = Vector2(base.titlePosition.x, base.titlePosition.y + grow / 2)
+		self._T.closingFitText = body
+		log("DE-TUTORIAL CLOSING_FIT font=" .. tostring(font) .. " height=" .. tostring(height))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreMessageLayout()
+		-- Returns the message panel to its authored font and sizes after the closing message.
+		local base = self._T.messageLayout
+		self._T.closingFitText = nil
+		if base == nil then return end
+		self.BodyText.FontSize = base.font
+		self.BodyText.Entity.UITransformComponent.RectSize = base.bodySize
+		self.MessagePanel.UITransformComponent.RectSize = base.panelSize
+		self.TitleText.Entity.UITransformComponent.anchoredPosition = base.titlePosition
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishClosing(string reason)
+		-- Ends the closing message for good; nothing persists, so it shows at most once per completion.
+		self.CompletionNoticePending = false
+		self.ClosingVisible = false
+		_OnboardingPresentationGateLogic.HelpButtonSpotlight = false
+		self:RestoreMessageLayout()
+		self:SetConfirmMode(false)
+		self:Hide()
+		log("DE-TUTORIAL CLOSING_DONE reason=" .. tostring(reason))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScoutLessonDone(string targetKey)
+		-- The closing scout lessons (2026-10-10) teach sending a scout and finishing it with a time accelerator.
+		-- Decided only from the rendered slot once the screen is settled and no confirmation is open.
+		if targetKey ~= "SCOUT.SLOT_1_ACTION" and targetKey ~= "SCOUT.SLOT_1_INSTANT" then return false end
+		if _FacilityManagementUILogic.Snapshot == nil or not _UITransitionStatusLogic:IsIdle() then return false end
+		local base = "/ui/FacilityManagementUI/ScreenRoot/Window/"
+		local confirm = _EntityService:GetEntityByPath(base .. "FacilityDialog/ScoutPanel/Confirm")
+		if isvalid(confirm) and confirm.EnabledInHierarchy then return false end
+		local action = _EntityService:GetEntityByPath(base .. "ScoutFocusPanel/Slot1/ActionButton")
+		local instant = _EntityService:GetEntityByPath(base .. "ScoutFocusPanel/Slot1/InstantButton")
+		if not isvalid(action) or not isvalid(instant) then return false end
+		local running = instant.EnabledInHierarchy
+		if targetKey == "SCOUT.SLOT_1_ACTION" then
+			-- Any job in the slot (running or awaiting its 수령 claim) means the slot button is not the send button.
+			local occupied = (_FacilityManagementUILogic.ScoutJobsBySlot or {})[1] ~= nil
+			return running or occupied or (action.EnabledInHierarchy and action.ButtonComponent ~= nil and not action.ButtonComponent.Enable)
+		end
+		return not running or (instant.ButtonComponent ~= nil and not instant.ButtonComponent.Enable)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsStoneLessonMissing(string targetKey)
+		-- True only once the loadout has listed a selected slot's stones and none teaches the step's skill.
+		local skillId = self:TargetParameter(targetKey, "LOADOUT.STONE:")
+		if skillId == "" then return false end
+		local loadout = _SkillLoadoutUILogic
+		if not loadout.IsOpen or loadout.PendingId ~= "" or loadout.Character == nil or loadout.SelectedSlot == 6 then return false end
+		for _, candidate in ipairs(loadout.Candidates or {}) do
+			if candidate.isOwnedUnique ~= true and candidate.rule.skillId == skillId then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ScheduleReturnHome()
 		-- Leaves a short beat to see the finished action, then takes the canonical HOME route once.
 		if self.ReturnHomeTimerId > 0 then return end
@@ -330,7 +761,7 @@ script TutorialFlowLogic extends Logic
 			self.ReturnHomeTimerId = 0
 			local step = self:CurrentStep()
 			if self.Completed or self.Skipped or step == nil or step.stepId ~= stepId
-				or _UIScreenStateLogic.CurrentScreen ~= step.requiredScreen then return end
+				or not self:IsOnRequiredScreen(step) then return end
 			if not _UITransitionStatusLogic:IsIdle() or _SkillLoadoutUILogic.PendingId ~= "" then
 				self:ScheduleReturnHome()
 				return
@@ -384,16 +815,17 @@ script TutorialFlowLogic extends Logic
 		self.LayoutElapsed += delta
 		if self.LayoutElapsed < 0.1 then return end
 		self.LayoutElapsed = 0
-		if self.CompletionNoticePending and not self:IsPresentationBlocked() then
-			self.CompletionNoticePending = false
-			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.p2.common.tutorial.complete"), "TUTORIAL_COMPLETE")
-		end
+		if self.CompletionNoticePending then self:UpdateClosingGuidance() end
 		if not self.Ready or self.Completed or self.Skipped then return end
 		if self:IsPresentationBlocked() then self:Hide() return end
 		if self.TutorialRoot.Enable then
 			local step = self:CurrentStep()
+			if step ~= nil and step.targetKey == "CONFIRM" then
+				if self:IsOnRequiredScreen(step) then self:LayoutConfirm() else self:Hide() end
+				return
+			end
 			local target = step ~= nil and self:ResolveTarget(step.targetKey) or nil
-			if step == nil or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen
+			if step == nil or not self:IsOnRequiredScreen(step)
 				or not isvalid(target) or not target.EnabledInHierarchy or not target.VisibleInHierarchy then
 				self:Hide()
 				return
@@ -461,8 +893,9 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean PositionMask(Entity target)
+	method boolean PositionMask(table step, Entity target)
 		-- Every failure leaves the mask hidden; a success keeps the elements enabled across layout passes.
+		self:HideMoveFrames(1)
 		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(self.OverlayCoordinateRoot)
 			or self.OverlayCoordinateRoot.UITransformComponent == nil then
 			self:SetMaskElementsEnabled(false)
@@ -472,7 +905,7 @@ script TutorialFlowLogic extends Logic
 		self:CoverOverlay()
 		-- Measured through the authored transform chain like the help film: engine corners keep a pre-move rect
 		-- for chrome that a screen re-anchors on its first visit.
-		local rect = _HelpOverlayLogic:LocalRect(target, self.OverlayCoordinateRoot)
+		local rect = self:MeasureTarget(step.targetKey, target)
 		if rect == nil then self:SetMaskElementsEnabled(false) return false end
 		local minimumX, maximumX, minimumY, maximumY = rect.minX, rect.maxX, rect.minY, rect.maxY
 		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
@@ -518,9 +951,24 @@ script TutorialFlowLogic extends Logic
 		local panelSize = self.MessagePanel.UITransformComponent.RectSize
 		local halfWidth, halfHeight = panelSize.x / 2, panelSize.y / 2
 		local gap = 20
-		local messageX, messageY = (safe.minX + safe.maxX) / 2, minimumY - halfHeight - gap
+		local avoidMinY, avoidMaxY = minimumY, maximumY
+		local claimRow = self:TargetParameter(step.targetKey, "OBJECTIVES.CLAIM:") ~= "" and target.Parent or nil
+		if isvalid(claimRow) then
+			-- A claim button is only the right end of its achievement row: the panel keeps clear of the whole row
+			-- and sits above it, so the achievement's name stays readable (2026-10-10).
+			local rowRect = _HelpOverlayLogic:LocalRect(claimRow, self.OverlayCoordinateRoot)
+			if rowRect ~= nil then
+				avoidMinY, avoidMaxY = math.min(avoidMinY, rowRect.minY), math.max(avoidMaxY, rowRect.maxY)
+				local aboveY = avoidMaxY + halfHeight + gap
+				if aboveY + halfHeight <= safe.maxY - gap then
+					self.MessagePanel.UITransformComponent.anchoredPosition = Vector2((safe.minX + safe.maxX) / 2, aboveY)
+					return true
+				end
+			end
+		end
+		local messageX, messageY = (safe.minX + safe.maxX) / 2, avoidMinY - halfHeight - gap
 		if messageY - halfHeight < safe.minY + gap then
-			messageY = maximumY + halfHeight + gap
+			messageY = avoidMaxY + halfHeight + gap
 			if messageY + halfHeight > safe.maxY - gap then
 				messageY = (minimumY + maximumY) / 2
 				messageX = maximumX + halfWidth + gap
@@ -666,8 +1114,10 @@ script TutorialFlowLogic extends Logic
 			self:Persist()
 			self:Hide()
 			log("DE-TUTORIAL COMPLETE flow=" .. self.ActiveFlowId .. " skipped=" .. tostring(skipped))
-			-- One closing line names the core loop; it waits until the final screen's first-entry card is read.
+			-- One closing message points at the "?" once the recruit contract has closed (UpdateClosingGuidance).
+			-- It lives only in this session: a reconnect after the save never shows it, and it never repeats.
 			self.CompletionNoticePending = not skipped
+			_OnboardingPresentationGateLogic.HelpButtonSpotlight = not skipped
 			return
 		end
 		self.ActiveStepId = steps[index + 1].stepId
@@ -706,30 +1156,6 @@ script TutorialFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ReceiveResetResult(table tutorialState)
-		-- Returns the tester to the product home and starts the freshly reset tutorial cycle.
-		self:ClearAdvance()
-		self:ClearTargetRetry()
-		self.GrantRequestInFlight = false
-		self.LatestGrantRequestId = ""
-		self.LatestGrantRecoveryRequestId = ""
-		self.GrantRequestElapsed = 0
-		self.CompletionNoticePending = false
-		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
-		self:ApplySnapshot(tutorialState)
-		log("DE-TUTORIAL RESET_APPLIED generation=" .. tostring(self.GrantGeneration))
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnResetPresentation(UIPresentationEvent event)
-		if event.Topic ~= "TUTORIAL" or event.Action ~= "RESET_APPLY" then return end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
-		if payload == nil or type(payload.tutorialState) ~= "table" then return end
-		self:ReceiveResetResult(payload.tutorialState)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void Skip()
 		if not self.Completed then self:Advance(true) end
 	end
@@ -751,6 +1177,7 @@ script TutorialFlowLogic extends Logic
 	method void Hide()
 		-- Hides only the tutorial overlay without changing persisted progress.
 		if isvalid(self.TutorialRoot) then self.TutorialRoot.Enable = false end
+		self:HideMoveFrames(1)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -845,6 +1272,10 @@ script TutorialFlowLogic extends Logic
 			if targetKey == "__skip" then
 				if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then
 					self.SkipButton.Entity:DisconnectEvent(ButtonClickEvent, connection)
+				end
+			elseif targetKey == "__confirm" then
+				if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
+					self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, connection)
 				end
 			else
 				local entity = self.TargetEntities[targetKey]

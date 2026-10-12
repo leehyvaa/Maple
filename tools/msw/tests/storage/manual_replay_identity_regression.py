@@ -25,6 +25,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "ExplorationRunVersionLogic": set(),
             "DeterministicRandomLogic": {"HashV1"},
 	            "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
+	            "ExplorationFrozenLayoutSupportLogic": {"CollectNodeEncounterRefs"},
 	            "PersistenceTextKeyCodecLogic": None,
             "PersistenceRecordShapeCodecLogic": None,
             "ExplorationCheckpointCodecLogic": {"SameTableValue"},
@@ -32,7 +33,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "LiveAutoExplorationApplicationLogic": {"BuildRun"},
             "ExplorationSettlementServiceLogic": {
                 "SaveManualReplayArchive", "BuildCompactManualReplay", "ValidateManualReplayArchive",
-                "LoadManualReplay"},
+                "LoadManualReplay", "ExpandManualReplayArchive", "SaveLargeManualReplay", "DeleteManualReplayArchive"},
         }.items():
             cls.h.load_class(name, methods)
 

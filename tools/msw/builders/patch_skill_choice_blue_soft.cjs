@@ -1,7 +1,9 @@
 "use strict";
-// Skill learning (SkillChoiceUI SKILL mode): a new-skill card with icon, kind/grade and
-// effect, icon slot cards with the current skill, the yes/no pair under the slots, and an
-// old → new icon comparison in the replace confirmation.
+// Skill learning (SkillChoiceUI SKILL mode): a new-skill card with icon, name and
+// kind/grade/slot line (effect only in the icon hover), icon slot cards with the current skill,
+// the yes/no pair under the slots, and an old → new icon comparison in the replace confirmation.
+// The decision-step loadout icon row and the hidden card description come from
+// patch_skill_choice_slot_icon_row.cjs, chained before write so a rerun reproduces them.
 // SkillChoiceUI is a shared group: rerun
 //   node tools/msw/builders/complete_non_dungeon_blue_sky.cjs --shared-only
 // afterwards so HubThemeCatalogLogic carries the new geometry. Bound UUIDs are kept.
@@ -89,6 +91,7 @@ place(`${P}/MessageText`, [0, -24], [660, 190]);
 
 // Explicit sibling order: card backdrop first.
 b.patch(C, { display_order: 0 });
+require("./patch_skill_choice_slot_icon_row.cjs").apply(b);
 
 b.write(FILE, { lint: true, strict: true });
 console.log(JSON.stringify({ output: "ui/SkillChoiceUI.ui", entities: b.listEntities().length }));

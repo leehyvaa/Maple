@@ -22,6 +22,10 @@ EPHEMERAL_PENDING_SUPPORT_METHODS = {
 def create_harness():
     """Adapt legacy regression calls to the current PendingJobSupportLogic ownership."""
     h = _create_harness()
+    # Dispatch now pins the current league reward rule; execute that authored rule as well.
+    integer_port = h.lua.globals()._SquadRuleCatalogLogic.GetInteger
+    squad_rules = h.load_class("SquadRuleCatalogLogic", {"ResolveLeagueRewardRule"})
+    squad_rules.GetInteger = integer_port
     original_load = h.load_class
 
     def empty_equipment_reservation(job):
@@ -443,7 +447,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         app.MaterializeDeferredCargo = self.lua.eval("function() return {ok=true,mutated=false} end")
         app.ReplayReferences = self.lua.eval("function() return {} end")
         app.PendingBattle = self.lua.eval("function() return nil end")
-        app.Advance = self.lua.eval("function(self, session, job) session.steps=(session.steps or 0)+1; return {ok=true,code='OK'} end")
+        app.Advance = self.lua.eval("function(self, session, job) session.steps=(session.steps or 0)+1; return {ok=true,code='OK',playerActed=true} end")
         app.Response = self.lua.eval("function(self, owner, job, session) return {ok=true,code='OK',version=job.version,job=job,steps=session.steps} end")
         owner = self.lua.globals().stage3_owner_auto
         result = app.Execute(app, owner, "auto:1", "AUTO_STEP", '{"squadId":"squad-1"}', 1, "step-1")
@@ -704,7 +708,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
                 end''')
                 app.GetTuning = self.lua.eval('''function()
                     if stage3_step_fault=='TUNING_THROW' then error('tuning failed after mutation') end
-                    return {stepInterval=1000}
+                    return {stepInterval=1250,stepBudget=64}
                 end''')
                 protected = self.lua.eval('''function(app,owner)
                     return pcall(function() return app:Execute(owner,'auto:fail','AUTO_STEP',
@@ -723,7 +727,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.lua.globals().stage3_step_fault = "CLEARED"
         app.Advance = self.lua.eval('''function(self,session,job)
             session.steps=session.steps+1;session.run.partialReward={quantity=7}
-            return {ok=true,code='OK'}
+            return {ok=true,code='OK',playerActed=true}
         end''')
         retried = app.AdvanceRuntimeStep(app, runtime)
         self.assertTrue(retried["ok"])

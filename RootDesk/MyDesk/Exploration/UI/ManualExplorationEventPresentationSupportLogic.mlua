@@ -212,6 +212,9 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			c.EventPassButton.Entity.Enable = false
 		end
 		log("DE-EVENT RESULT_PRESENTATION eventId=" .. tostring(eventResult ~= nil and eventResult.eventId or ""))
+		-- Feeling-level good/bad cue over the result (holy light, gold, purple skull, red edge flash); also
+		-- plays while a live automatic run is watched because this is the only result view path.
+		_EventOutcomeFeedbackPresenterLogic:Play(eventResult, pendingRewardSummary)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -280,6 +283,9 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		local action2Text = c.Action2Button.Entity.TextGUIRendererComponent
 		local escapeText = c.EscapeButton.Entity.TextGUIRendererComponent
 		if action1Text ~= nil then action1Text.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002") end
+		-- Replay's Next reuses the camp slot; its tent icon belongs to 야영하기 only.
+		local campIcon = c.Action1Button.Entity:GetChildByName("CampIcon", false)
+		if isvalid(campIcon) then campIcon.Enable = false end
 		if action2Text ~= nil then action2Text.Text = _PresentationCopyCatalogLogic:Text("ui.auto.064")
 			.. " " .. tostring(c.GetAutoReplaySpeed()) .. "x" end
 		if escapeText ~= nil then escapeText.Text = _PresentationCopyCatalogLogic:Text(

@@ -347,6 +347,12 @@ script ExplorationJournalPresenterLogic extends Logic
 		local marker = self.Markers[key]
 		if marker == nil or not isvalid(marker.entity) or not marker.entity.Enable
 			or not isvalid(self.Tooltip) or not isvalid(self.TooltipText) then return end
+		if self.Hovered ~= key then
+			-- The first footprint ever hovered explains trails once per account (2026-10-10). The film frames this
+			-- marker through the authored template's path, which is hidden (so skipped) whenever no marker is set.
+			_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:FOOTPRINT",
+				"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/FootprintLayer/Template", marker.entity)
+		end
 		local changedTarget = self.Hovered ~= key
 		self.Hovered = key
 		self.HoverPosition = screenPosition

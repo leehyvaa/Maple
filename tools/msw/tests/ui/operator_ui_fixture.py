@@ -131,12 +131,10 @@ class OperatorUIFixture(unittest.TestCase):
             presenter = _OperatorAccountPresenterLogic
             admin.ScreenRoot = { Enable = true }
             admin.StatusText = { Text = "" }
-            admin.AccountDetail = { Text = "" }
             admin.ConfirmPopup = { Enable = false }
             admin.KeyInput = { Text = "" }
             admin.ValueInput = { Text = "" }
             admin.CanInspectAccount = true
-            admin.CurrentTab = "ACCOUNT"
             admin.RefreshSelection = function() end
             admin.Control = function() return nil end
             workspace.PageId = "ACCOUNTS"

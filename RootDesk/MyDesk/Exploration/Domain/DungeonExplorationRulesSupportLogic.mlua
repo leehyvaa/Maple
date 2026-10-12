@@ -425,9 +425,16 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		for _, nodeId in ipairs(graph.startOrder or {}) do table.insert(parts, "S=" .. tostring(nodeId)) end
 		for _, nodeId in ipairs(graph.nodeOrder or {}) do
 			local node = nodeLayout[nodeId] or {}
-			table.insert(parts, table.concat({ tostring(nodeId), tostring(node.nodeType or ""),
+			local row = table.concat({ tostring(nodeId), tostring(node.nodeType or ""),
 				tostring(node.encounterId or ""), tostring(node.resourceSiteKind or ""),
-				tostring(node.restDistance or 0) }, "|"))
+				tostring(node.restDistance or 0) }, "|")
+			-- Random-node origins only exist on v4+ layouts, so older archives hash exactly as before.
+			local origin = node.randomOrigin
+			if type(origin) == "table" then
+				row = row .. "|R=" .. tostring(origin.kind or "") .. ":" .. tostring(origin.encounterId or "")
+					.. ":" .. tostring(origin.resourceSiteKind or "")
+			end
+			table.insert(parts, row)
 		end
 		return "layout-v" .. tostring(metadata.nodeLayoutVersion or 0) .. ":"
 			.. tostring(_DeterministicRandomLogic:HashV1(
@@ -454,6 +461,40 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			counts.ALTAR = 1
 		end
 		return nodeId
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRandomNodeOriginRole(table node)
+		-- Monster, elite, event and ore roles fold into one random node; ruins, rest, boss, altar and
+		-- the chest keep their fixed seats.
+		if node == nil then return false end
+		local nodeType = node.nodeType or ""
+		if nodeType == "MONSTER" or nodeType == "ELITE" or nodeType == "EVENT" then return true end
+		return nodeType == "FARMING" and (node.resourceSiteKind or "") ~= "SEALED_CHEST"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ConvertLayoutRandomNodes(table graph, table nodes, table counts)
+		-- Turns every shuffled monster/elite/event/ore seat into a RANDOM node. The role that landed on the
+		-- seat is kept as randomOrigin: the set of origins is the frozen draw weight table, so a frozen run
+		-- never re-reads the mutable catalog to know the original role ratio.
+		local converted = 0
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodes[nodeId]
+			if self:IsRandomNodeOriginRole(node) then
+				node.randomOrigin = { schemaVersion = 1, kind = node.nodeType, encounterId = node.encounterId or "",
+					resourceSiteKind = node.resourceSiteKind or "NONE" }
+				if counts ~= nil then
+					counts[node.nodeType] = math.max(0, (counts[node.nodeType] or 1) - 1)
+					counts.RANDOM = (counts.RANDOM or 0) + 1
+				end
+				node.nodeType = "RANDOM"
+				node.encounterId = ""
+				node.resourceSiteKind = "NONE"
+				converted += 1
+			end
+		end
+		return converted
 	end
 
 	@ExecSpace("ServerOnly")
@@ -505,6 +546,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		for index, nodeId in ipairs(ports.nodeIds) do for key, value in pairs(portBundles[((index - 1) % #portBundles) + 1]) do nodeLayout[nodeId][key] = value end end
 		for index, nodeId in ipairs(remainingIds) do for key, value in pairs(movableBundles[index]) do nodeLayout[nodeId][key] = value end end
 		self:PlaceLayoutAltar(frozenGraph, nodeLayout, roleCounts, layoutSeed)
+		self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts)
 		local metadata = { nodeLayoutVersion = _ExplorationRunVersionLogic.NodeLayoutVersion,
 			nodeLayoutAlgorithmVersion = _ExplorationRunVersionLogic.NodeLayoutAlgorithmVersion,
 			layoutSeed = layoutSeed, selectedStartNodeId = frozenGraph.startOrder[1], roleCounts = roleCounts,
@@ -532,7 +574,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 				table.insert(portIds, nodeId)
 			elseif node ~= nil and hops ~= nil and hops >= 1 and hops <= maxHops and node.hiddenBossAnchor ~= true
 				and (node.nodeType == "MONSTER" or node.nodeType == "ELITE" or node.nodeType == "FARMING"
-					or node.nodeType == "EVENT" or node.nodeType == "TREASURE") then
+					or node.nodeType == "EVENT" or node.nodeType == "TREASURE" or node.nodeType == "RANDOM") then
 				candidatesByHop[hops] = candidatesByHop[hops] or {}
 				table.insert(candidatesByHop[hops], nodeId)
 			end
@@ -545,7 +587,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		end
 		if targetId == "" then return "" end
 		local portId = portIds[1]
-		for _, key in ipairs({ "nodeType", "encounterId", "resourceSiteKind", "restDistance" }) do
+		for _, key in ipairs({ "nodeType", "encounterId", "resourceSiteKind", "restDistance", "randomOrigin" }) do
 			nodeLayout[portId][key], nodeLayout[targetId][key] = nodeLayout[targetId][key], nodeLayout[portId][key]
 		end
 		generated.metadata.tutorialRestNodeId = targetId
@@ -615,9 +657,10 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		for _, nodeId in ipairs(archive.graph.nodeOrder or {}) do
 			local node = archive.frozenNodeLayout[nodeId]
 			if type(node) ~= "table" then return { ok = false, code = "MANUAL_REPLAY_NODE_MISSING" } end
-			if (node.encounterId or "") ~= ""
-				and type(archive.frozenEncounterLayout[node.encounterId]) ~= "table" then
-				return { ok = false, code = "MANUAL_REPLAY_ENCOUNTER_MISSING" }
+			for _, ref in ipairs(_ExplorationFrozenLayoutSupportLogic:CollectNodeEncounterRefs(node)) do
+				if type(archive.frozenEncounterLayout[ref.encounterId]) ~= "table" then
+					return { ok = false, code = "MANUAL_REPLAY_ENCOUNTER_MISSING" }
+				end
 			end
 		end
 		local metadata = { nodeLayoutVersion = archive.nodeLayoutVersion,

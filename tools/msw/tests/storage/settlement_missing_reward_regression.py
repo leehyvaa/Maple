@@ -19,7 +19,8 @@ class SettlementMissingRewardRegression(unittest.TestCase):
         self.lua.globals()._SettlementLogic = obj
         source = ROOT / 'RootDesk/MyDesk/Settlement/SettlementLogic.mlua'
         for name, params, body in method_bodies(source.read_text(encoding='utf-8-sig')):
-            if name in {'BuildRewardCargo', 'BuildProgressionDropItems', 'BuildRecoveredWallet', 'EnsureSettlement', 'ResumeAll'}:
+            if name in {'BuildRewardCargo', 'BuildProgressionDropItems', 'BuildRecoveredWallet', 'EnsureSettlement', 'ResumeAll',
+                        'BuildLostLootRows', 'IsCarriedItemRun', 'AttachLostLootRows'}:
                 names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
                 obj[name] = self.lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n'
                     + lower_continue(lower_compound_assignments(body)) + '\nend')
@@ -42,6 +43,8 @@ class SettlementMissingRewardRegression(unittest.TestCase):
         self.lua.execute('''
             function log() end
             function log_error() end
+            lostRowWarnings=0
+            function log_warning() lostRowWarnings=lostRowWarnings+1 end
             function copy(value)
                 if type(value)~='table' then return value end
                 local result={} for key,item in pairs(value) do result[key]=copy(item) end return result

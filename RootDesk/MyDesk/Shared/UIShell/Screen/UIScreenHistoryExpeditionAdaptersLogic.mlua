@@ -58,7 +58,11 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 				end
 				view.SelectedDungeon = nil
 				for _, dungeon in ipairs(view.VisibleDungeons or {}) do
-					if dungeon.dungeonId == state.dungeonId then view.SelectedDungeon = dungeon break end
+					-- A locked dungeon is never restored as the selection (progressive unlock, 2026-10-11).
+					if dungeon.dungeonId == state.dungeonId and not view:IsDungeonLocked(dungeon) then
+						view.SelectedDungeon = dungeon
+						break
+					end
 				end
 				view.SelectedMemberIds = history:Copy(state.members)
 				view.SelectedDetailCharacterId = state.detail

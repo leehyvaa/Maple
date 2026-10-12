@@ -298,6 +298,49 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
             end
         """)
 
+    def test_lost_rows_list_only_the_uncredited_share_and_stay_out_of_history(self):
+        # 2026-10-11: optional display-only cargo.lostRows. Built from the same pure projections as the
+        # grant; full retention has no field at all, so older cargo and a full escape render the same way.
+        self.lua.execute("""
+            for _,kind in ipairs({'MANUAL','AUTO'}) do
+                local full=setupAccount(kind,10000)
+                local fullRun=full.handles[full.domain]:GetData().run
+                assert(fullRun.settlement.cargo.lostRows==nil,'full retention must not list losses')
+                local account=setupAccount(kind,5000)
+                local run=account.handles[account.domain]:GetData().run
+                local cargo=run.settlement.cargo
+                assert(type(cargo.lostRows)=='table' and #cargo.lostRows>0,'partial retention lost rows missing')
+                local listed={}
+                for index,row in ipairs(cargo.lostRows) do
+                    assert(row.kind=='RESOURCE_ITEM' and row.quantity>0 and listed[row.resourceId]==nil)
+                    if index>1 then assert(cargo.lostRows[index-1].resourceId<row.resourceId,'rows not sorted') end
+                    listed[row.resourceId]=row.quantity
+                end
+                for id,carried in pairs(account.bag) do
+                    if id~='schemaVersion' and type(carried)=='number' then
+                        local lost=carried-math.floor(carried*5000/10000)
+                        assert((listed[id] or 0)==lost,id..' lost '..tostring(listed[id])..' expected '..lost)
+                    end
+                end
+                assert(listed.low_mana_stone and listed.mid_mana_stone and listed.high_mana_stone,
+                    'lost mana stones must be listed (they crumble instead of converting)')
+                -- Display only: credited fields equal a cargo built without the loss list.
+                assert(cargo.walletRewards.low_mana_stone==0 and cargo.manaSettlement.totalMeso>0)
+                local summary=_SettlementRewardSupportLogic:BuildHistorySummary(run,run.settlement)
+                assert(summary.lostRows==nil,'history must not copy the display-only loss list')
+            end
+        """)
+
+    def test_lost_rows_failure_only_drops_the_display_field(self):
+        self.lua.execute("""
+            local original=_SettlementLogic.BuildLostLootRows
+            _SettlementLogic.BuildLostLootRows=function() error('fixture failure') end
+            local account=setupAccount('MANUAL',5000)
+            _SettlementLogic.BuildLostLootRows=original
+            local cargo=account.handles[account.domain]:GetData().run.settlement.cargo
+            assert(cargo.lostRows==nil and cargo.manaSettlement.totalMeso>0 and cargo.gold>0)
+        """)
+
     def test_atomic_save_rejection_restores_currency_cursor_and_history_then_retry_pays_once(self):
         self.lua.execute("""
             for _,kind in ipairs({'MANUAL','AUTO'}) do
@@ -340,6 +383,74 @@ class ManaSettlementPipelineRegression(unittest.TestCase):
                 assert(sameJsonValue(_HttpService:JSONEncode(account.handles[account.domain]:GetData().run.settlement.cargo),frozen))
                 verifyPaid(account,10000)
             end
+        """)
+
+    def test_pinned_league_run_freezes_score_only_cargo_and_credits_nothing(self):
+        # 2026-10-11 league reward rule: a league run pinned at start (manual run / live-auto session run)
+        # freezes a cargo that credits no meso, mana stones, resources or items. The league score input
+        # (explorationScore), character XP (switch on) and every receipt key stay; unpinned runs pay as before.
+        self.h.load_class("SquadRuleCatalogLogic", {"GetLeagueSquadId", "GetLeagueScoreOnlyRewardRule",
+                                                    "ResolveLeagueRewardRule"})
+        self.h.load_class("ManaStoneSettlementPolicyLogic", {"IsManaStone"})
+        self.lua.execute("""
+            local squads=_SquadRuleCatalogLogic
+            local pin=squads:ResolveLeagueRewardRule('squad-league','STANDARD')
+            assert(pin=='LEAGUE_SCORE_ONLY_V1')
+            assert(squads:ResolveLeagueRewardRule('squad-a','STANDARD')=='')
+            assert(squads:ResolveLeagueRewardRule('squad-league','PRACTICE')=='')
+            local original=acquire
+            local pinNext=''
+            acquire=function(kind,retainedBp)
+                local envelope,bag=original(kind,retainedBp)
+                local inner=envelope.manual or envelope.autoSimulation.run
+                if pinNext~='' then inner.leagueRewardRule=pinNext end
+                return envelope,bag
+            end
+            for _,kind in ipairs({'MANUAL','AUTO'}) do
+                pinNext=''
+                local legacy=setupAccount(kind,10000)
+                local legacyCargo=legacy.handles[legacy.domain]:GetData().run.settlement.cargo
+                assert(legacyCargo.leagueConversion==nil and legacyCargo.gold>0,'unpinned run must keep paying')
+                pinNext=pin
+                local account=setupAccount(kind,10000)
+                local cargo=account.handles[account.domain]:GetData().run.settlement.cargo
+                assert(cargo.gold==0 and cargo.manaSettlement.totalMeso==0 and #cargo.manaSettlement.rows==0)
+                assert(cargo.mesoBonus.baseMeso==0 and cargo.mesoBonus.bonusMeso==0 and cargo.mesoBonus.totalMeso==0)
+                assert(cargo.items==nil and cargo.lostRows==nil)
+                for id,quantity in pairs(cargo.walletRewards) do
+                    if id~='schemaVersion' then assert(quantity==0,id..' still credited') end
+                end
+                assert(cargo.explorationScore==legacyCargo.explorationScore,'league score input changed')
+                assert(cargo.expPerCharacter==legacyCargo.expPerCharacter,'character XP switch defaults to granting')
+                assert(cargo.retainedBp==legacyCargo.retainedBp and cargo.cargoId==legacyCargo.cargoId)
+                local conversion=cargo.leagueConversion
+                assert(conversion.rule==pin and conversion.forfeitedGold==legacyCargo.gold and #conversion.rows>0)
+                assert(conversion.grantsExperience==true)
+                assert(cargo.settlementRuleVersion==legacyCargo.settlementRuleVersion..'+league-score-only-v1')
+                assert(grant(account).ok)
+                local resources=account.handles.Resources:GetData()
+                assert(resources.gold==7,'league match credited meso')
+                assert(resources.wallet.low_mana_stone==2 and resources.wallet.mid_mana_stone==3
+                    and resources.wallet.high_mana_stone==4 and resources.wallet.low_ore==11
+                    and resources.wallet.high_ore==13,'league match credited resources')
+                local settlement=account.handles[account.domain]:GetData().run.settlement
+                local entry=account.handles.RunHistory:GetData().entries[settlement.settlementId]
+                assert(entry~=nil and entry.summary.gold==0,'history must record the zero credit once')
+                -- A reloaded duplicate stage replays the same frozen zero credit.
+                for key,raw in pairs(account.saved) do account.handles[key]:RestorePayload(raw) end
+                local data=account.handles[account.domain]:GetData()
+                data.run.settlement.state='GRANT_RESOURCES'
+                account.handles[account.domain]:ReplaceData(data)
+                assert(grant(account).ok and account.handles.Resources:GetData().gold==7)
+            end
+            -- The one named switch: off zeroes character XP only for newly frozen league cargo.
+            _SettlementLogic.LeagueScoreOnlyGrantsExperience=false
+            pinNext=pin
+            local account=setupAccount('MANUAL',10000)
+            local cargo=account.handles[account.domain]:GetData().run.settlement.cargo
+            assert(cargo.expPerCharacter==0 and cargo.leagueConversion.grantsExperience==false)
+            _SettlementLogic.LeagueScoreOnlyGrantsExperience=true
+            acquire=original
         """)
 
 

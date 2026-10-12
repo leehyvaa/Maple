@@ -50,16 +50,21 @@ script SharedBossClockSupportLogic extends Logic
 		_MasterDataValueLogic:RestoreTableState(records)
 	end
 
+	method boolean IsPartyReady(table run, table party, integer ready)
+		-- Earlier actors may replace, freeze or spend another candidate before its queued turn.
+		return party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
+			and party.frozen ~= true and party.pendingNodeBattle == nil and party.pendingChoice == nil
+			and (_ManualExplorationPartyDomainLogic == nil or not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, party))
+			and (party.actionGauge or 0) >= ready
+	end
+
 	method table ResolveExternalRoutes(table run)
 		-- Spends gauges in the existing party/boss tie order; only an actor's own fight freezes it.
 		local ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local candidates = {}
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties ~= nil and run.parties[partyId] or nil
-			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
-				and party.frozen ~= true and party.pendingNodeBattle == nil and party.pendingChoice == nil
-				and (_ManualExplorationPartyDomainLogic == nil or not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, party))
-				and (party.actionGauge or 0) >= ready then
+			if self:IsPartyReady(run, party, ready) then
 				table.insert(candidates, { kind = "PARTY", actor = party, tie = 0,
 					id = party.partyId or "", mobility = party.mobility or 0, gauge = party.actionGauge or 0 })
 			end
@@ -89,7 +94,8 @@ script SharedBossClockSupportLogic extends Logic
 			if party == nil then return { ok = false, code = "EXTERNAL_ACTOR_MISSING" } end
 			if candidate.kind ~= "PARTY" then
 				-- A previous candidate may have started this actor's shared fight.
-				if party.active == true and party.defeated ~= true and party.encounterState ~= "ENGAGED" then
+				if party.active == true and party.defeated ~= true and party.encounterState ~= "ENGAGED"
+					and (party.actionGauge or 0) >= ready then
 					local stepBoss = self.ExternalBossStepPort
 					if stepBoss == nil then return { ok = false, code = "EXTERNAL_BOSS_DRIVER_UNWIRED" } end
 					local stepped = stepBoss(run, candidate.kind)
@@ -97,7 +103,7 @@ script SharedBossClockSupportLogic extends Logic
 						return { ok = false, code = stepped ~= nil and stepped.code or "EXTERNAL_BOSS_STEP_FAILED" }
 					end
 				end
-			elseif party.state == "ACTIVE" and party.bossEngaged ~= true then
+			elseif self:IsPartyReady(run, party, ready) then
 				local route = party.sharedBossRoute
 				if route ~= nil and #route > 0 then
 					local step = table.remove(route, 1)
@@ -134,6 +140,9 @@ script SharedBossClockSupportLogic extends Logic
 					party.externalActionCount = (party.externalActionCount or 0) + 1
 					log("DE-BOSS EXTERNAL_AI party=" .. party.partyId .. " tick=" .. tostring(run.elapsedTicks or 0))
 				end
+			elseif not Environment:IsPublishedPlay() then
+				log("[VRF] BOSS_CANDIDATE_SKIPPED party=" .. candidate.id
+					.. " tick=" .. tostring(run.elapsedTicks or 0) .. " reason=READINESS_CHANGED")
 			end
 		end
 		return { ok = true, code = "OK" }

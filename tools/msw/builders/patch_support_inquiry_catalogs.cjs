@@ -57,12 +57,9 @@ lines=lines.filter(x=>!x.startsWith('ui.support.'));
 for(const [key,[ko,en]] of Object.entries(copy)) lines.push(['ui.support.'+key,'UI_SUPPORT_'+key.toUpperCase(),'Support inquiry',ko,en].map(csv).join(','));
 lines.sort((a,b)=>a.split(',')[0].localeCompare(b.split(',')[0],'en'));fs.writeFileSync(file,header+'\n'+lines.join('\n')+'\n');
 const keysFile=root+'ContentLocaleKeys.csv';let keys=fs.readFileSync(keysFile,'utf8').trimEnd().split(/\r?\n/);const kh=keys.shift();keys=[...new Set([...keys,...Object.keys(copy).map(k=>'ui.support.'+k)])];keys.sort((a,b)=>a.localeCompare(b,'en'));fs.writeFileSync(keysFile,kh+'\n'+keys.join('\n')+'\n');
+// The legacy ACCOUNT tab copy (purchase ID input, guide, note) was retired on 2026-10-10 with the tab itself.
 const opsCopy={
  'command.help.accountinspect':['ProfileCode로 서버 저장 기록을 조회합니다. 구매 ID로 지급 영수증, ref:요청ID 또는 ref:업무ID로 보관 중인 기록을 대조합니다.','Inspects persisted server records by ProfileCode, with an optional purchase ID, or ref:requestId / ref:taskId for retained evidence.'],
- 'ui.p2.admin2.purchase_id_optional':['구매 ID 또는 ref:요청/업무ID','Purchase ID or ref:request/task ID'],
- 'ui.p2.admin2.invalid_purchase_id':['구매 ID는 120자 이내의 영문·숫자·_ : - . 만 입력하세요.','Purchase ID: up to 120 letters, digits, underscore, colon, hyphen or dot.'],
- 'ui.p2.admin2.guide_ACCOUNT':['ProfileCode로 서버 저장 기록을 조회합니다. 구매 ID 또는 ref:요청ID / ref:업무ID를 입력하면 관련 기록을 대조합니다.','Inspect server records by ProfileCode. Enter a purchase ID or ref:requestId / ref:taskId to locate retained evidence.'],
- 'ui.p2.admin2.account_note':['서버 지급·거래 기록과 현재 저장 상태를 조회합니다.\\n컬렉션별 최대 20건이며 전체 이력은 아닙니다.\\n선택한 구매 ID의 영수증은 별도로 확인합니다.','Server grant/trade records and persisted state.\\nUp to 20 entries per collection; not full history.\\nAn optional purchase ID reads one receipt separately.']
 };
 const opsFile=root+'LocaleOperationsData.csv';let ops=fs.readFileSync(opsFile,'utf8').trimEnd().split(/\r?\n/);const oh=ops.shift();
 ops=ops.filter(l=>!Object.hasOwn(opsCopy,l.split(',')[0]));

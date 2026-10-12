@@ -25,12 +25,13 @@ const GAP = 8;
 const PAD_X = 8, PAD_Y = 10;
 const ICON = 66;
 const ICON_Y = 4;
-// Horizontal centre / vertical top (RecycleScrollView.GetStartOffset): a short haul sits centred.
-const ALIGN_TOP_CENTER = 1;
+// Left / top (RecycleScrollView.GetStartOffset): a short haul starts at the left edge like the bag and the mailbox
+// attachments (2026-10-10; the centred row of two or three icons read as a layout mistake).
+const ALIGN_TOP_LEFT = 0;
 
 function applyRewardSummaryGrid(b) {
   b.patchComponent(CONTENT, "script.RecycleScrollView", {
-    CrossAxisItemCount: COLUMNS, ChildAlignmentType: ALIGN_TOP_CENTER,
+    CrossAxisItemCount: COLUMNS, ChildAlignmentType: ALIGN_TOP_LEFT,
     Padding: { x: PAD_X, y: PAD_Y, z: PAD_X, w: PAD_Y },
   });
   // Spacing is a Vector2 script field the builder validator rejects; RewardSummaryUILogic.OnBeginPlay sets

@@ -774,5 +774,127 @@ class WarehouseFittedGrid(unittest.TestCase):
             assert(e.SpriteGUIRendererComponent.Color.r<0.2 and e.TextGUIRendererComponent.FontColor.r==1)
         ''')
 
+
+
+class WarehouseBackNavigation(unittest.TestCase):
+    """The tutorial can leave the shared member detail directly for scout/home."""
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('WarehousePresentationLogic', only={'ApplyHeader'})
+        self.h.load_class('MaintenanceDetailLayoutLogic', only={'PrepareShell'})
+        self.h.load_class('ExpeditionMaintenanceUILogic', only={'Back'})
+        self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', only={'SupportWireOpenCloseButtons'})
+        self.h.load_class('UIScreenDismissLogic', only={'Back'})
+        self.h.load_class('UIScreenHistoryLogic')
+        self.h.lua.execute('''
+            function isvalid(value)return value~=nil end
+            Vector2=function(x,y)return{x=x,y=y}end
+            Vector3=function(x,y,z)return{x=x,y=y,z=z}end
+            controls={}
+            function control(name)
+                if controls[name] then return controls[name] end
+                local e={Name=name,Enable=true,UITransformComponent={RectSize={x=1920,y=1080}},
+                    TextGUIRendererComponent={Text='title'},CanvasGroupComponent={},
+                    ButtonComponent={Enable=true},callbacks={}}
+                e.ButtonComponent.Entity=e
+                e.ConnectEvent=function(self,_,fn)self.callbacks[#self.callbacks+1]=fn;return fn end
+                e.SendEvent=function(self,event)for _,fn in ipairs(self.callbacks)do fn(event)end end
+                setmetatable(e,{__index=function(self,key)
+                    if key=='EnabledInHierarchy' then return self.Enable end
+                end})
+                controls[name]=e
+                return e
+            end
+            control('Gallery').Parent=control('Window')
+            _UILogic={SetSiblingIndex=function(_,t,index)t.index=index end,
+                GetSiblingIndex=function(_,t)return t.index or 1 end}
+            _UILargeScreenLayoutLogic={PrepareScreenTitle=function()end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            routes={}
+            _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME',CurrentProductSection='HOME',
+                Navigate=function(_,action)routes[#routes+1]=action end}
+            _UITransitionStatusLogic={IsIdle=function()return true end}
+            _LeagueSettlementFlowLogic={PendingAckActionId=''}
+            _UIScreenHistoryStateLogic={Capture=function()
+                local screen=_UIScreenStateLogic.CurrentScreen
+                return {screen=screen,location=screen..(screen=='PRODUCT_HOME' and ':HOME' or ':page')}
+            end}
+            _UIScreenHistoryLogic:Reset()
+            back=control('CloseButton')
+            local context={GetHandlers=function()return{}end,CloseButton=back.ButtonComponent,
+                Back=function()_ExpeditionMaintenanceUILogic:Back()end}
+            for _,name in ipairs({'GrowthTabButton','SpecialTabButton','EquipmentTabButton',
+                'GrowthItemsTabButton','CharacterTabButton','InstructorTabButton'})do
+                context[name]=control(name).ButtonComponent
+            end
+            for _,name in ipairs({'CharacterRail','CharacterTab','GrowthTab'})do context[name]=control(name)end
+            local detail=_MaintenanceDetailLayoutLogic
+            detail.GetContext=function()return context end
+            detail.Control=function(_,name)return control(name)end
+            detail.PrepareDetailGeometry=function()end
+            detail.SetGalleryButton=function()end
+            detail.LiftConfirmPopups=function()end
+            _ExpeditionMaintenanceLifecycleSupportLogic:SupportWireOpenCloseButtons(context)
+            v=_WarehousePresentationLogic
+            v.Control=function(_,name)return control(name)end
+            v.Context={closeButton=back.ButtonComponent,characterRail=context.CharacterRail}
+            _EntityService={GetEntityByPath=function(_,name)return control(name)end}
+            _UIScreenDismissLogic.Entries={{screen='MANAGEMENT',owner='Window',target='CloseButton',size='L'}}
+            function visit(screen)
+                _UIScreenStateLogic.CurrentScreen=screen
+                _UIScreenHistoryLogic:CaptureCurrent()
+            end
+            function leaveDetailForWarehouse()
+                detail:PrepareShell(true)
+                assert(not back.Enable,'member detail must use its own close control')
+                visit('SCOUT');visit('PRODUCT_HOME');visit('MANAGEMENT')
+                v:ApplyHeader(true)
+            end
+        ''')
+
+    def test_back_button_returns_home_after_detail_scout_home_warehouse(self):
+        self.h.lua.execute('''
+            leaveDetailForWarehouse()
+            assert(back.EnabledInHierarchy and back.ButtonComponent.Enable,'warehouse back stayed hidden')
+            assert(_UIScreenHistoryLogic:Depth()==1)
+            back:SendEvent({})
+            assert(#routes==1 and routes[1]=='RESTORE_L_HISTORY')
+            assert(_UIScreenHistoryLogic.Pending.visit.location=='PRODUCT_HOME:HOME')
+        ''')
+
+    def test_escape_uses_the_same_restored_back_target(self):
+        self.h.lua.execute('''
+            leaveDetailForWarehouse()
+            _UIScreenDismissLogic:Back() -- the Escape handler delegates directly here
+            assert(#routes==1,'Escape was blocked by the hidden shared button')
+            assert(_UIScreenHistoryLogic.Pending.visit.location=='PRODUCT_HOME:HOME')
+        ''')
+
+    def test_inactive_header_keeps_detail_close_policy_and_active_keeps_input_lock(self):
+        self.h.lua.execute('''
+            _MaintenanceDetailLayoutLogic:PrepareShell(true)
+            v:ApplyHeader(false)
+            assert(not back.Enable,'inactive warehouse changed the member detail close policy')
+            back.ButtonComponent.Enable=false
+            visit('MANAGEMENT');v:ApplyHeader(true)
+            assert(back.Enable and not back.ButtonComponent.Enable,'header must not remove submission locks')
+            _UIScreenDismissLogic:Back()
+            assert(#routes==0 and _UIScreenHistoryLogic.Pending==nil)
+        ''')
+
+    def test_escape_closes_child_before_restoring_the_warehouse_visit(self):
+        self.h.lua.execute('''
+            leaveDetailForWarehouse()
+            local childOpen=true
+            _UIScreenDismissLogic.Ports={['back.*']=function()
+                if not childOpen then return false end
+                childOpen=false;return true
+            end}
+            _UIScreenDismissLogic:Back()
+            assert(not childOpen and #routes==0)
+            _UIScreenDismissLogic:Back()
+            assert(#routes==1 and _UIScreenHistoryLogic.Pending.visit.location=='PRODUCT_HOME:HOME')
+        ''')
+
 if __name__ == '__main__':
     unittest.main()

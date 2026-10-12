@@ -240,6 +240,8 @@ script SkillChoiceUILogic extends Logic
 		local bindings = { { path = "NewSkillCard/Icon", source = "NEW" } }
 		for index = 1, 5 do
 			table.insert(bindings, { path = "Slot" .. tostring(index) .. "Button/SkillIcon", source = "slot" .. tostring(index), index = index })
+			-- The decision-step loadout row is hover-only; picking a slot stays on the slot buttons.
+			table.insert(bindings, { path = "SkillIconRow/Box" .. tostring(index), source = "slot" .. tostring(index) })
 		end
 		for _, binding in ipairs(bindings) do
 			local icon = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/Window/Body/" .. binding.path)
@@ -698,35 +700,59 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string SkillSummaryText(string skillId)
-		-- First two effect lines of the shared tooltip body; its headline repeats the meta line.
-		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 0
-		local body = _SkillDescriptionPresenterLogic:BuildDescription(self:FindProjectedSkillRule(skillId) or { skillId = skillId }, level)
-		local lines = {}
-		for line in string.gmatch(body or "", "[^\n]+") do table.insert(lines, line) end
-		if #lines > 2 then table.remove(lines, 1) end
-		return (lines[1] or "") .. (lines[2] ~= nil and ("\n" .. lines[2]) or "")
-	end
-
-	@ExecSpace("ClientOnly")
 	method void RenderNewSkillCard()
-		-- The skill being learned: icon, name, kind/grade/eligible slots and what it does.
+		-- The skill being learned: icon, name and kind/grade/eligible slots; the effect text lives in the icon hover.
 		local card = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/Window/Body/NewSkillCard")
 		if not isvalid(card) then return end
 		card.Enable = self.Mode == "SKILL" and self.SelectedSkillId ~= ""
 		if not card.Enable then return end
 		local id = self.SelectedSkillId
-		local name, meta, desc = card:GetChildByName("Name", false), card:GetChildByName("Meta", false), card:GetChildByName("Desc", false)
-		if isvalid(name) then name.TextGUIRendererComponent.Text = self:DisplaySkillName(id) end
-		if isvalid(meta) then meta.TextGUIRendererComponent.Text = self:SkillMetaText(id) end
-		if isvalid(desc) then desc.TextGUIRendererComponent.Text = self:SkillSummaryText(id) end
+		local name, meta = card:GetChildByName("Name", false), card:GetChildByName("Meta", false)
+		local grade = self:GetSkillGrade(id)
+		if isvalid(name) then
+			name.TextGUIRendererComponent.Text = self:DisplaySkillName(id)
+				.. (grade ~= "" and (" (" .. _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade)) .. ")") or "")
+		end
+		if isvalid(meta) then
+			local eligible = self:EligibleSlotText(id)
+			meta.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.075")
+				.. (eligible ~= "" and eligible or _PresentationCopyCatalogLogic:Text("ui.skillchoice.078"))
+		end
+		local kind = card:GetChildByName("Kind", false)
+		if isvalid(kind) then
+			kind.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				self:GetSkillKind(id) == "PASSIVE" and "skill.kind.passive_short" or "skill.kind.active_short")
+		end
 		self:RenderSkillIcon(card:GetChildByName("Icon", false), self:StageSkillId(id))
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderSlotIconRow(boolean visible)
+		-- Decision-step loadout preview: the maintenance skill box look, tinted by slot permission or lock.
+		local row = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/Window/Body/SkillIconRow")
+		if not isvalid(row) then return end
+		row.Enable = visible
+		if not visible then return end
+		local classes = {}
+		for index = 1, #self:GetSlotButtons() do
+			local box = row:GetChildByName("Box" .. tostring(index), false)
+			if isvalid(box) then
+				local unlocked = index <= self.UnlockedSlotCount
+				local permission = _SkillLoadoutPolicyLogic:FindProjectedSlotPermission(self.SkillRules, index) or {}
+				local boxClass = _ExpeditionMaintenancePresenterLogic:ResolveSkillBoxClass({ locked = not unlocked,
+					activeAllowed = permission.activeAllowed, topAllowed = permission.topAllowed })
+				box.SpriteGUIRendererComponent.Color = _ExpeditionMaintenancePresenterLogic:ResolveSkillBoxBackground(boxClass)
+				self:RenderSkillIcon(box:GetChildByName("Icon", false), unlocked and self:SlotSkillId(index) or "")
+				table.insert(classes, tostring(index) .. ":" .. boxClass)
+			end
+		end
+		log("DE-SKILL_CHOICE SLOT_ROW unlocked=" .. tostring(self.UnlockedSlotCount) .. " classes=" .. table.concat(classes, ","))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderSlotCards(boolean choosing)
-		-- Current loadout stays visible while deciding; while choosing, slots that reject the
-		-- new skill are dimmed but still clickable so the alert explains the rule.
+		-- The clickable slot buttons appear only while choosing; slots that reject the new skill
+		-- are dimmed but still clickable so the alert explains the rule.
 		local eligible = {}
 		if choosing then
 			for number in string.gmatch(self:EligibleSlotText(self.SelectedSkillId), "%d+") do eligible[tonumber(number)] = true end
@@ -734,7 +760,10 @@ script SkillChoiceUILogic extends Logic
 		for i, button in ipairs(self:GetSlotButtons()) do
 			local unlocked = i <= self.UnlockedSlotCount
 			local entity = button.Entity
-			entity.Enable = true
+			entity.Enable = choosing
+			-- Wide-layout number labels belong to the buttons; the decision step shows the icon row instead.
+			local label = entity.Parent:GetChildByName("Slot" .. tostring(i) .. "Label", false)
+			if isvalid(label) then label.Enable = choosing and not self.GrowthLayout end
 			entity.TextGUIRendererComponent.Text = unlocked and self:SlotSkillLabel(i)
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
 			self:RenderSkillIcon(entity:GetChildByName("SkillIcon", false), unlocked and self:SlotSkillId(i) or "")
@@ -1146,6 +1175,7 @@ script SkillChoiceUILogic extends Logic
 		if isvalid(retirement) then retirement.Enable = self.Mode == "RETIREMENT" end
 		self:DispatchModeAction("render", nil)
 		self:RenderNewSkillCard()
+		self:RenderSlotIconRow(self.Mode == "SKILL" and self.SkillStep ~= "SLOT")
 		if not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI") then
 			-- The primary decision (예 / 계속 / 다시 시도) is the yellow call to action in the hub;
 			-- dungeon routes restore the authored skin from HubThemeCatalogLogic.
@@ -1172,6 +1202,35 @@ script SkillChoiceUILogic extends Logic
 				self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request")
 			end
 		end
+		self:ApplySubmittingVisibility()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySubmittingVisibility()
+		-- The ask and slot steps already settled the choice, so the window is hidden while the server confirms
+		-- the learned skill instead of lingering for the round trip. The dim keeps blocking input underneath
+		-- (alpha only), and a failure, timeout recheck or new visit renders the window again.
+		local submitting = self.Mode == "SKILL" and self.PendingOperation == "ResolveSkillChoice"
+			and self.PendingRequestId ~= "" and not self.PendingRetryReady
+		local window = self.ScreenRoot:GetChildByName("Window")
+		if isvalid(window) then window.Enable = not submitting end
+		if (self._T.submitHidden == true) == submitting then return end
+		self._T.submitHidden = submitting
+		-- Theme and dim layout code own the dim colour, so only the colour at the moment of hiding is kept.
+		local dim = self.ScreenRoot:GetChildByName("Dim")
+		local renderer = isvalid(dim) and dim.SpriteGUIRendererComponent or nil
+		if renderer ~= nil then
+			local current = renderer.Color
+			if submitting then
+				self._T.dimAlphaBeforeSubmit = current.a
+				renderer.Color = Color(current.r, current.g, current.b, 0)
+			elseif self._T.dimAlphaBeforeSubmit ~= nil then
+				-- A theme pass that already repainted the dim keeps its own alpha.
+				if current.a == 0 then renderer.Color = Color(current.r, current.g, current.b, self._T.dimAlphaBeforeSubmit) end
+				self._T.dimAlphaBeforeSubmit = nil
+			end
+		end
+		log("DE-UI SKILL_CHOICE_SUBMIT_HIDDEN hidden=" .. tostring(submitting) .. " request=" .. self.PendingRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1477,11 +1536,13 @@ script SkillChoiceUILogic extends Logic
 		local targets = {body, self.GuideText.Entity, self.GeneralButton.Entity, self.InheritedButton.Entity,
 			self.RejectButton.Entity, self.SelectedText.Entity, self.StatusText.Entity}
 		for _, button in ipairs(self:GetSlotButtons()) do table.insert(targets, button.Entity) end
+		local iconRow = body:GetChildByName("SkillIconRow", false)
+		if isvalid(iconRow) then table.insert(targets, iconRow) end
 		local card = body:GetChildByName("NewSkillCard", false)
 		local cardParts = {}
 		if isvalid(card) then
 			table.insert(targets, card)
-			for _, name in ipairs({"Icon", "Name", "Meta", "Desc"}) do
+			for _, name in ipairs({"Icon", "Name", "Meta", "Kind"}) do
 				local part = card:GetChildByName(name, false)
 				if isvalid(part) then
 					cardParts[name] = part
@@ -1508,28 +1569,36 @@ script SkillChoiceUILogic extends Logic
 			local label=body:GetChildByName("Slot"..tostring(i).."Label",false)
 			if isvalid(label) then label.Enable=not enabled end
 		end
-		if not enabled then return end
 		local place=function(entity,x,y,w,h)
 			local t=entity.UITransformComponent
 			t.AnchorsMin=Vector2(0.5,0.5) t.AnchorsMax=Vector2(0.5,0.5) t.Pivot=Vector2(0.5,0.5)
 			t.RectSize=Vector2(w,h) t.anchoredPosition=Vector2(x,y)
 		end
+		-- The wide layout keeps the authored rects (name/meta centred by patch_skill_choice_slot_icon_row.cjs).
+		if not enabled then return end
 		place(body,230,-35,720,610)
 		if isvalid(card) then
 			place(card,0,232,680,128)
-			local parts = {Icon={-282,0,92,92}, Name={40,30,560,38}, Meta={40,-2,560,26}, Desc={40,-38,560,40}}
+			local parts = {Icon={-282,0,92,92}, Name={50,0,500,38}, Meta={50,-35,500,26}, Kind={265,43,110,26}}
 			for name, part in pairs(cardParts) do
 				local p = parts[name]
 				place(part,p[1],p[2],p[3],p[4])
 			end
 		end
+		if isvalid(iconRow) then place(iconRow,0,0,504,116) end
 		place(self.SelectedText.Entity,250,280,160,24)
 		place(self.GuideText.Entity,0,140,680,40)
 		place(self.GeneralButton.Entity,-170,-170,300,76)
 		place(self.InheritedButton.Entity,170,-170,300,76)
 		place(self.RejectButton.Entity,0,-246,340,64)
 		place(self.StatusText.Entity,0,-292,680,26)
-		for i, button in ipairs(self:GetSlotButtons()) do place(button.Entity,(i-1)%3*220-220,58-math.floor((i-1)/3)*118,210,110) end
+		-- Three slots per row; a partial last row (the two locked slots of five) is centred, not left-aligned.
+		local slotButtons = self:GetSlotButtons()
+		for i, button in ipairs(slotButtons) do
+			local row, column = math.floor((i-1)/3), (i-1)%3
+			local rowCount = math.min(3, #slotButtons - row*3)
+			place(button.Entity,(column-(rowCount-1)/2)*220,58-row*118,210,110)
+		end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -25,9 +25,6 @@ script RecycleScrollView extends Component
 	@Description("Sets the sensitivity of the scroll wheel.")
 	property number ScrollSensitivity = 1
 
-	@Description("Minimum UI units moved per wheel notch; authored sensitivities below it (the sample's 1) crawl.")
-	property number MinWheelStep = 96
-
 	@Description("Sets the horizontal scroll bar.")
 	property any HorizontalBar = nil
 
@@ -107,6 +104,8 @@ script RecycleScrollView extends Component
 		self:SetItem(self.Item)
 		
 		self:Initialize()
+		-- The wheel is routed by ScrollLogic, which picks the list under the cursor (cards no longer hide it).
+		_ScrollLogic:RegisterWheelRecycler(self.Entity)
 		if _DiagnosticLogLogic:ShouldLogClient("UI") then log("DE-RECYCLE READY path=" .. tostring(self.Entity.Path)) end
 	end
 
@@ -254,7 +253,9 @@ script RecycleScrollView extends Component
 		local verticalStartOffset = self:GetStartOffset((visibleItemsInCrossAxis)* itemRectSize.y + self.Spacing.y * (visibleItemsInCrossAxis - 1), _ScrollingType.Vertical)
 		
 		local totalSize = self.TotalContentSize - self.ViewportContentBoundsMax
-		local previousNormalizedPosition = (-self.ScrolledContentBoundsMin) / totalSize
+		local previousScroll = -self.ScrolledContentBoundsMin
+		local previousNormalizedPosition = Vector2(self:NormalizeScroll(previousScroll.x, totalSize.x),
+			self:NormalizeScroll(previousScroll.y, totalSize.y))
 		
 		-- Sets the minimum and maximum bounds for scrollable content based on direction.
 		if isHorizontal then
@@ -316,6 +317,19 @@ script RecycleScrollView extends Component
 		if not isResetPosition then
 			self:OnDrag(-nextPosition)	
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number NormalizeScroll(number offset, number extent)
+		-- A list that exactly fitted its viewport had no scroll extent; 0/0 would write NaN into every cell.
+		if math.abs(extent) <= self.EPSILON_POSITION then
+			return 0
+		end
+		local value = offset / extent
+		if value ~= value or value == math.huge or value == -math.huge then
+			return 0
+		end
+		return value
 	end
 
 	@ExecSpace("ClientOnly")
@@ -824,37 +838,6 @@ script RecycleScrollView extends Component
 		end
 		
 		self.IsPointerOver = false
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("Service", "InputService")
-	handler HandleMouseScrollEvent(MouseScrollEvent event)
-		--------------- Native Event Sender Info ----------------
-		-- Sender: InputService
-		-- Space: Client
-		---------------------------------------------------------
-		
-		-- Parameters
-		local ScrollDelta = event.ScrollDelta
-		---------------------------------------------------------
-		if not self.IsPointerOver then
-			return
-		end
-		
-		if self.IsPressed then
-			return
-		end
-		
-		-- A wheel notch reports about 1, so the step is clamped up to roughly one list row (playtest: lists scrolled far too slowly).
-		local step = math.max(self.ScrollSensitivity, self.MinWheelStep)
-		local dir = Vector2.zero
-		if self.ScrollingType == _ScrollingType.Horizontal then
-			dir.x = ScrollDelta * step
-		elseif self.ScrollingType == _ScrollingType.Vertical then
-			dir.y = -ScrollDelta * step
-		end
-		
-		self:OnDrag(dir)
 	end
 
 end

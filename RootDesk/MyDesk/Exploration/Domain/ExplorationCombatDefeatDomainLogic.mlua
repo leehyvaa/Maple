@@ -35,7 +35,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			totalResistCapBp = lifecycle.totalResistanceCapBp or 6000,
 			exhaustionTriggerCount = lifecycle.exhaustionTriggerCount or 2,
 			exhaustionBonusBp = lifecycle.exhaustionBonusBp or 1000,
-			baseRiskBp = { RIVAL_DEFEAT = rival.injuryRiskBp or 5000,
+			-- Ordinary-loss retreat hops; absent on older frozen policies, which keep the one-node pushback.
+			defeatPushbackHops = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFEAT_PUSHBACK_HOPS"),
+			baseRiskBp ={ RIVAL_DEFEAT = rival.injuryRiskBp or 5000,
 				MONSTER_DEFEAT = monster.injuryRiskBp or 5000,
 				BOSS_FAILURE = boss.injuryRiskBp or 5000,
 				HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000,
@@ -68,6 +70,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			or policy.retainedRewardBp ~= math.floor(policy.retainedRewardBp)
 			or type(policy.baseRiskBp) ~= "table" then
 			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+		end
+		if policy.defeatPushbackHops ~= nil then
+			-- Optional since the two-node ordinary retreat; the selector supports one or two hops only.
+			local hops = policy.defeatPushbackHops
+			if type(hops) ~= "number" or hops ~= math.floor(hops) or hops < 1 or hops > 2 then
+				return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+			end
 		end
 		for _, value in ipairs({ policy.vitBaseline, policy.vitPointResistBp, policy.vitResistCapBp,
 			policy.luckBaseline, policy.luckPointResistBp, policy.luckResistCapBp, policy.totalResistCapBp,
@@ -279,13 +288,24 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ChooseDefeatPushback(table run, table party, string defeatKind)
-		-- Boss losses use a wider, crowd-aware retreat; ordinary losses keep their previous-node rule.
+	method table ChooseDefeatPushback(table run, table party, string defeatKind, table policy)
+		-- Boss losses use a wider, crowd-aware retreat. Ordinary losses use the same two-node retreat only
+		-- when the run froze MANUAL_DEFEAT_PUSHBACK_HOPS above one; older runs keep the previous-node rule.
 		if defeatKind == "BOSS" or defeatKind == "HIDDEN_BOSS" or defeatKind == "DIMENSIONAL_BOSS" then
 			return _AutoExplorationPathfindingLogic:ChooseBossRetreatNode(run, party, party.nodeId)
 		end
+		local hops = type(policy) == "table" and policy.defeatPushbackHops or nil
+		if type(hops) == "number" and hops > 1 then
+			return _AutoExplorationPathfindingLogic:ChooseDefeatRetreatNode(run, party, party.nodeId)
+		end
 		return _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
 			party.nodeId, party.lastNodeId or "", "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean UsesPerHopRetreat(table policy)
+		-- Runs frozen with the retreat-hop rule walk each hop, so a two-node retreat leaves adjacent footprints.
+		return type(policy) == "table" and policy.defeatPushbackHops ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -295,8 +315,6 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local hpFloorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.hpFloorBp)
 		if not hpFloorPlan.ok then return hpFloorPlan end
 		local defeatNodeId = party.nodeId or ""
-		local pushback = self:ChooseDefeatPushback(run, party, defeatKind)
-		local destination = pushback.nodeId
 		local preExistingCount = 0
 		local newLight = {}
 		local newHeavy = {}
@@ -340,11 +358,22 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				end
 			end
 		end
+		-- A retiring squad leaves the dungeon from the defeat node, so it is never assigned a retreat node.
+		local routed = preExistingCount > 0
+		local destination = defeatNodeId
+		local viaNodeId = ""
+		local pushbackBlocked = false
+		if not routed then
+			local pushback = self:ChooseDefeatPushback(run, party, defeatKind, policy)
+			destination = pushback.nodeId
+			pushbackBlocked = destination == defeatNodeId
+			if self:UsesPerHopRetreat(policy) and not pushbackBlocked then viaNodeId = pushback.viaNodeId or "" end
+		end
 		return { ok = true, code = "OK", plan = { schemaVersion = policy.schemaVersion, algorithm = policy.algorithm,
 			battleKey = battleKey, defeatKind = defeatKind, injuryCause = injuryCause,
-			defeatNodeId = defeatNodeId, destinationNodeId = destination,
-			pushbackBlocked = destination == defeatNodeId, preExistingCount = preExistingCount,
-			newLightCharacterIds = newLight, newHeavyCharacterIds = newHeavy, riskRows = riskRows, routed = preExistingCount > 0,
+			defeatNodeId = defeatNodeId, destinationNodeId = destination, viaNodeId = viaNodeId,
+			pushbackBlocked = pushbackBlocked, preExistingCount = preExistingCount,
+			newLightCharacterIds = newLight, newHeavyCharacterIds = newHeavy, riskRows = riskRows, routed = routed,
 			hpFloorBp = policy.hpFloorBp, hpFloorPlan = hpFloorPlan,
 			plunder = plunderSummary or { schemaVersion = 1, applied = false } } }
 	end
@@ -400,7 +429,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
 		local routed = count >= policy.defeatLimit
 		local defeatNodeId = party.nodeId or ""
-		local legacyPushback = self:ChooseDefeatPushback(run, party, defeatKind)
+		local legacyPushback = self:ChooseDefeatPushback(run, party, defeatKind, policy)
 		local destination = routed and defeatNodeId or legacyPushback.nodeId
 		local floorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.recoveryHpBp)
 		if not floorPlan.ok then return floorPlan end
@@ -420,6 +449,52 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
 		end
 		return self:BuildRegularCombatDefeatPlan(run, party, battleKey, defeatKind, injuryCause, plunderSummary)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RelocateDefeatedParty(table run, table party, table plan)
+		-- Walks a two-node retreat one edge at a time so each hop leaves an adjacent, drawable footprint.
+		-- The crossed node is only passed through: nothing there resolved, so it does not become visited.
+		local viaNodeId = plan.viaNodeId or ""
+		if viaNodeId == "" or viaNodeId == plan.defeatNodeId or viaNodeId == plan.destinationNodeId then
+			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, plan.destinationNodeId, plan.defeatNodeId)
+			return
+		end
+		local viaWasVisited = type(party.visited) == "table" and party.visited[viaNodeId] == true
+		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, viaNodeId, plan.defeatNodeId)
+		party.lastNodeId = viaNodeId
+		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, plan.destinationNodeId, viaNodeId)
+		if not viaWasVisited and type(party.visited) == "table" then party.visited[viaNodeId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRoutedRivalNotice(table run, table party)
+		-- Captures where the player currently sees a retiring rival, with the same contact / known-node rule
+		-- as the client party projection. A rival the player cannot see retires silently.
+		local playerParty = type(run.parties) == "table" and run.parties[run.playerPartyId or ""] or nil
+		if playerParty == nil or playerParty.state ~= "ACTIVE" or playerParty.partyId == party.partyId then return nil end
+		local nodeId = ""
+		if (party.nodeId or "") ~= "" and playerParty.nodeId == party.nodeId then
+			nodeId = party.nodeId
+		else
+			nodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, playerParty, party)
+		end
+		if nodeId == nil or nodeId == "" then return nil end
+		return { partyId = tostring(party.partyId or ""), nodeId = nodeId, tick = run.elapsedTicks or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendRoutedRivalNotice(table run, table notice)
+		-- Saved because NPC routs also happen in simulation ticks and polls; a rout is terminal, so one row
+		-- per squad bounds the list by the run's rival count.
+		if run.routedRivalNotices == nil then run.routedRivalNotices = {} end
+		if type(run.routedRivalNotices) ~= "table" then return end
+		for _, row in ipairs(run.routedRivalNotices) do
+			if type(row) == "table" and row.partyId == notice.partyId then return end
+		end
+		table.insert(run.routedRivalNotices, notice)
+		log("[VRF] DE-RIVAL ROUT_NOTICE party=" .. notice.partyId .. " node=" .. notice.nodeId
+			.. " tick=" .. tostring(notice.tick))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -468,7 +543,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			outcome = { schemaVersion = built.version, algorithm = built.policy.algorithm,
 				battleKey = plan.battleKey, defeatKind = plan.defeatKind, injuryCause = plan.injuryCause,
 				hpFloorBp = plan.hpFloorBp, defeatNodeId = plan.defeatNodeId,
-				destinationNodeId = plan.destinationNodeId, pushbackBlocked = plan.pushbackBlocked,
+				destinationNodeId = plan.destinationNodeId, viaNodeId = plan.viaNodeId or "",
+				pushbackBlocked = plan.pushbackBlocked,
 				routed = plan.routed, stopReason = stopReason,
 				preExistingInjuryCount = plan.preExistingCount,
 				newLightCount = #plan.newLightCharacterIds, newHeavyCount = #(plan.newHeavyCharacterIds or {}),
@@ -494,15 +570,18 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		end
 		if plan.routed then
 			-- Step 17 (R-1, mutual 3/9): same handoff as the v2 injury path above.
+			-- Visibility is read before the exit so the retiring squad's last known position is still current.
+			local notice = not isPlayer and self:BuildRoutedRivalNotice(run, party) or nil
 			local exit = _ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, party,
 				"FORCED_ROUT", built.policy.retainedRewardBp, "")
 			if not exit.ok then return { ok = false, code = exit.code or "FORCED_ROUT_EXIT_FAILED" } end
+			if notice ~= nil then self:AppendRoutedRivalNotice(run, notice) end
 			if isPlayer then
 				run.stopReason = "SETTLEMENT"
 			end
 		else
 			party.lastNodeId = plan.defeatNodeId
-			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, plan.destinationNodeId, plan.defeatNodeId)
+			self:RelocateDefeatedParty(run, party, plan)
 			party.pushbackBlocked = plan.pushbackBlocked
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
@@ -517,6 +596,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		end
 		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		log("DE-COMBAT DEFEAT_RELOCATION kind=" .. plan.defeatKind .. " from=" .. plan.defeatNodeId
+			.. " via=" .. tostring(plan.viaNodeId or "")
 			.. " to=" .. tostring(party.nodeId) .. " routed=" .. tostring(plan.routed)
 			.. " blocked=" .. tostring(plan.pushbackBlocked))
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,

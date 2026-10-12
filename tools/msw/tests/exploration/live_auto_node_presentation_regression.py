@@ -237,6 +237,33 @@ class LiveAutoNodePresentation(unittest.TestCase):
             assert(arrived==2 and summary.eventCount==2)
         ''')
 
+    def test_strategy_cannot_skip_any_deferred_destination_arrival(self):
+        self.h.load_class('AutoExplorationSimulationLogic', {'SimulateFrozenSnapshotStep'})
+        self.lua.execute('''
+            run.liveAuto=false;run.turn=7;run.elapsedTicks=110
+            _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function()return party end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _AutoExplorationPolicyCatalogLogic={HasStrategyPlan=function()return useStrategyPlan end}
+            _AutoExplorationEncounterLogic={ResolveActingDirective=function()return 'SAFE'end}
+            _AutoExplorationDecisionLogic={TickStrategyPlan=function()error('AI skipped arrival')end}
+            arrived=0
+            _ManualExplorationNodeDomainLogic={HandlePlayerArrivalNode=function(_,r,p)
+                arrived=arrived+1;return 'NONE'end}
+            for _,strategy in ipairs({false,true})do
+              useStrategyPlan=strategy
+              for _,id in ipairs({'P01','P02'})do
+                party.partyId=id;run.parties[id]=party
+                party.pendingActivity={kind='NONE'};party.deferredNodeFunction=true
+                party.deferredNodeReason='ARRIVAL_WINDOW';party.deferredNodeId='N01'
+                party.actionGauge=17;party.commandIndex=3
+                local step=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run,summary,'SAFE','d')
+                assert(step.ok and step.command=='ARRIVAL_WINDOW' and not party.deferredNodeFunction,id)
+                assert(run.turn==7 and run.elapsedTicks==110 and party.actionGauge==17 and party.commandIndex==3)
+              end
+            end
+            assert(arrived==4)
+        ''')
+
     def test_node_presentation_is_inside_serialized_rpc_payload(self):
         self.lua.execute('''
             _AutoExplorationSimulationLogic:ResolveAutoStop(run,party,'EVENT_PRESENTATION','SAFE','d',summary)

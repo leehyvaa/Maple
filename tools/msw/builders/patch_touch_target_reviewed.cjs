@@ -38,7 +38,7 @@ const TARGETS = {
     ["ScreenRoot/Window/ContextHelpPanel/Card/DismissButton", 160, 88],
   ],
   OperationsAdminUI: [
-    ...[1, 2, 3, 4, 5, 6].map((i) => [`ScreenRoot/SafeArea/Window/Tab${i}`, 248, 88]),
+    // The pre-workspace Tab1-6 strip was removed on 2026-10-10 (sidebar navigation replaced it).
     ["ScreenRoot/SafeArea/Window/Content/Editor/TemplatePicker", 678, 88],
     ["ScreenRoot/SafeArea/Window/New", 302, 88],
     // CategoryBar items are 64-tall tabs with a TouchArea, owned by patch_operations_admin_category_band.cjs.

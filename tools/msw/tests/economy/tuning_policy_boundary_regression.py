@@ -200,6 +200,48 @@ class TuningPolicyBoundaryRegression(unittest.TestCase):
             assert(resources.wallet.scout_ticket_free==4 and resources.dataVersion==2)
         """)
 
+    def test_early_expedition_levels_follow_the_authored_table(self):
+        # Playtest 2026-10-11: Lv1 -> 2 after about two runs and a faster 1..10 band; Lv10+ keeps BASE + STEP x L.
+        self.h.load_class("ResourceEconomyCatalogSupportLogic",
+                          {"SupportLoadSettlementRules", "ValidateSettlementJsonShapes", "IsNonNegativeInteger"})
+        c=self.lua.globals()._ResourceEconomyCatalogSupportLogic
+        result=c.SupportLoadSettlementRules(c,self.dataset("SettlementRuleData"))
+        self.assertTrue(result.ok, (result.code, result.column))
+        early=list(result.jsonRules.EXPEDITION_LEVEL_EARLY_XP.values())
+        self.assertEqual(early, [20,40,60,80,100,120,145,170,200])
+        def broken(value):
+            def edit(rows):
+                for row in rows:
+                    if row["ruleId"]=="EXPEDITION_LEVEL_EARLY_XP":
+                        row["jsonValue"]=value
+                return rows
+            return edit
+        for value in ("[20,0,60]", "[20,1.5]", '{"1":20}'):
+            bad=c.SupportLoadSettlementRules(c,self.dataset("SettlementRuleData",broken(value)))
+            self.assertFalse(bad.ok, value)
+            self.assertEqual(bad.column, "EXPEDITION_LEVEL_EARLY_XP")
+        self.lua.globals()._ResourceEconomyCatalogLogic=self.lua.table_from({
+            "GetSettlementNumber":lambda _,key:result.numberRules[key],
+            "GetSettlementJson":lambda _,key:result.jsonRules[key]})
+        self.h.load_class("ExpeditionProgressionDomainLogic", {"RequiredXp","Project","ApplySettlement"})
+        self.lua.execute("""
+            local p=_ExpeditionProgressionDomainLogic
+            local function run(core) return p:ApplySettlement(core,{state="COMPLETE"},"STANDARD") end
+            local core={dataVersion=1}
+            assert(run(core).level==1 and run(core).level==2, "two standard runs reach Lv2")
+            local runs=2
+            while core.expeditionProgression.level<10 do run(core); runs=runs+1 end
+            assert(runs==94, "runs to Lv10: " .. runs)
+            -- Lv10 onward still follows BASE + STEP x L, continuous with the table end.
+            assert(p:RequiredXp(9)==200 and p:RequiredXp(10)==230 and p:RequiredXp(11)==245)
+            -- A live account saved under the old curve keeps its XP and catches up on its next run,
+            -- crossing several levels at once with the remainder carried (never on load).
+            local legacy={dataVersion=1,expeditionProgression={level=1,xp=90,acknowledgedLevel=1}}
+            assert(p:Project(legacy).level==1)
+            local result=run(legacy)
+            assert(result.fromLevel==1 and result.level==3 and legacy.expeditionProgression.xp==40)
+        """)
+
     def test_unique_stage_feature_flags_preserve_previous_activation_stages(self):
         import json
         with (ROOT/"RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv").open(encoding="utf-8-sig",newline="") as stream:

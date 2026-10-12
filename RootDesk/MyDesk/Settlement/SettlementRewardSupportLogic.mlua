@@ -451,7 +451,7 @@ script SettlementRewardSupportLogic extends Logic
 		local failed = 0
 		for runId, pending in pairs(data.pendingReplayDeletes) do
 			if runId ~= "schemaVersion" and pending == true then
-				local result = _SharedEndgameStorageLogic:DeleteUserJson(owner, "manual-replay:" .. tostring(runId))
+				local result = _ExplorationSettlementServiceLogic:DeleteManualReplayArchive(owner, tostring(runId))
 				if result.ok then
 					data.pendingReplayDeletes[runId] = nil
 					changed = true
@@ -490,6 +490,42 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		resourceData.objectiveEligibility.FIRST_NORMAL_ESCAPE = true
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRecordDungeonBossClearOnce(table resourceData, table run)
+		-- Stores the first qualifying MAIN-boss clear per dungeon as an account fact (dungeon unlock source).
+		-- Runs inside GRANT_RESOURCES on the same working copy as the gold/wallet grant, so it commits or rolls
+		-- back with them. An existing fact is never overwritten: stage retries and duplicate claims add nothing.
+		if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local verdict = _DungeonUnlockPolicyLogic:EvaluateBossClear(run)
+		if verdict.qualifying ~= true then
+			return { ok = true, code = verdict.code, mutated = false }
+		end
+		local progress = resourceData.dungeonProgress
+		if progress ~= nil and (type(progress) ~= "table" or type(progress.bossClears) ~= "table") then
+			-- An unreadable stored value is left untouched for operators; the reward itself is never blocked.
+			log_warning("DE-UNLOCK PROGRESS_UNREADABLE dungeon=" .. tostring(verdict.dungeonId))
+			return { ok = true, code = "PROGRESS_UNREADABLE", mutated = false }
+		end
+		if progress == nil then
+			progress = { schemaVersion = 1, bossClears = { schemaVersion = 1 } }
+			resourceData.dungeonProgress = progress
+		end
+		local previous = progress.bossClears[verdict.dungeonId]
+		if previous ~= nil then
+			if type(previous) ~= "table" then
+				log_warning("DE-UNLOCK PROGRESS_UNREADABLE dungeon=" .. tostring(verdict.dungeonId))
+				return { ok = true, code = "PROGRESS_UNREADABLE", mutated = false }
+			end
+			return { ok = true, code = "ALREADY_RECORDED", mutated = false }
+		end
+		progress.bossClears[verdict.dungeonId] = { atUtcMs = DateTime.UtcNow.Elapsed,
+			contributionBp = verdict.contributionBp }
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		log("[VRF] DE-UNLOCK RECORD dungeon=" .. tostring(verdict.dungeonId)
+			.. " bp=" .. tostring(verdict.contributionBp))
 		return { ok = true, code = "OK", mutated = true }
 	end
 
@@ -539,6 +575,10 @@ script SettlementRewardSupportLogic extends Logic
 			local firstEscape = self:SupportMarkFirstNormalEscapeEligibilityOnce(resourceData, run)
 			if not firstEscape.ok then
 				return { ok = false, code = firstEscape.code, settlement = settlement }
+			end
+			local bossClear = self:SupportRecordDungeonBossClearOnce(resourceData, run)
+			if not bossClear.ok then
+				return { ok = false, code = bossClear.code, settlement = settlement }
 			end
 			if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
 				_SettlementRewardPolicyLogic:AddFact(settlement, "report.boss_pity_guaranteed", { itemId = pityResult.guaranteed })

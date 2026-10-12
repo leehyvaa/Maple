@@ -1,7 +1,7 @@
 "use strict";
 // League standings transition (LeagueStandingsTransitionUI): the season-end tier change card shown after the
-// season reward popup ("승격!" Bronze ▶ Silver / "강등" / "잔류"), plus a wider rich-text StatusText that carries
-// the zone rule ("상위 2위 승격 · 11위 이하 강등") and the season verdict. The card reuses the reward popup's
+// season reward popup ("승격!" Bronze ▶ Silver / "강등" / "잔류"), plus a wider rich-text StatusText for
+// the season verdict. Ordinary rounds leave this footer empty. The card reuses the reward popup's
 // window, header, dim and confirm-button skins so both season-end popups read as one sequence.
 // Usage: node tools/msw/builders/patch_league_tier_change_card.cjs
 const path = require("node:path");
@@ -87,7 +87,7 @@ function patchTierChangeCard(b) {
     bg_color: "#FFFFFF" });
   b.patchComponent(`${PANEL}/ConfirmButton`, T, { Font: "Maple", IsLocalizationKey: true, AllowAutomaticTranslation: true });
 
-  // Status line under the table: wide enough for "시즌 종료 · 실버 리그 승격 확정!" and coloured zone rules.
+  // Status line under the table: wide enough for the season verdict (ordinary rounds leave it empty).
   b.patch("ScreenRoot/Window/StatusText", { rect_size: [1000, 34] });
   b.patchComponent("ScreenRoot/Window/StatusText", T, { IsRichText: true });
   return b;

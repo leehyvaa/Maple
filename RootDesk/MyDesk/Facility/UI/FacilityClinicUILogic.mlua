@@ -68,16 +68,20 @@ script FacilityClinicUILogic extends Logic
 		_UIScreenStateLogic:BindClick(handlers, self:Node("Clinic/SelectPatients"), function() self:OpenPicker() end)
 		_UIScreenStateLogic:BindClick(handlers, self:Node("ScoutFocusPanel/Upgrade"), function() self:OpenUpgrade("scout") end)
 		_UIScreenStateLogic:BindClick(handlers, self:Node("ScoutFocusPanel/Preference"), self.Context.CycleScoutPreference)
-		for _, path in ipairs({ "Dim", "Panel/Close", "Panel/Cancel", "ScoutPanel/Close", "ScoutPanel/Cancel" }) do
+		for _, path in ipairs({ "Dim", "Panel/Close", "Panel/Cancel", "ScoutPanel/Close", "ScoutPanel/Cancel",
+			"CostConfirmPanel/Close", "CostConfirmPanel/No" }) do
 			_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/" .. path), function() self:CloseDialog() end)
 		end
 		_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/Panel/Confirm"), function() self:Confirm() end)
 		_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/ScoutPanel/Confirm"), function() self:Confirm() end)
+		_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/CostConfirmPanel/Yes"), function() self:Confirm() end)
 		self.CellBindings = {}
 		local grid = self:Node("FacilityDialog/Panel/RosterGrid").GridViewComponent
 		grid.ItemEntity = self:Node("FacilityDialog/Panel/RosterGrid/Template")
 		grid.OnRefresh = function(index, card) self:RenderCandidate(index + 1, card) end
 		grid.OnClear = function(index, card)
+			local binding = self.CellBindings[tostring(card.Id)]
+			if binding ~= nil then binding.characterId = nil end
 			_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"), nil)
 		end
 	end
@@ -124,8 +128,9 @@ script FacilityClinicUILogic extends Logic
 		if self._T.recoveryElapsed < _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then return end
 		self._T.recoveryElapsed = 0
 		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.recoveryRequest) then
-			self.Busy = false
+			self.Busy = self._T.batch ~= nil
 			self._T.recoveryRetryReady = true
+			if self._T.batch ~= nil then self:RenderPickerButton() end
 			if self.DialogMode ~= "" then self:RenderDialog() end
 			log_warning("DE-CLINIC RECOVERY_RECHECK_READY")
 			return
@@ -153,8 +158,9 @@ script FacilityClinicUILogic extends Logic
 		else complete = job == nil or job.state == "CLAIMED" or job.state == "CANCELLED" end
 		if complete then self:OnResult(true); return end
 		-- The original job still needs the operation; permit only the frozen ID to be retried explicitly.
-		self.Busy = false
+		self.Busy = self._T.batch ~= nil
 		self._T.recoveryRetryReady = true
+		if self._T.batch ~= nil then self:RenderPickerButton() end
 		if self.DialogMode ~= "" then self:RenderDialog() end
 	end
 
@@ -179,6 +185,7 @@ script FacilityClinicUILogic extends Logic
 		elseif request.operation == "CancelLifecycleJob" then
 			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, request.jobId, request.requestId)
 		end
+		if self._T.batch ~= nil then self:RenderPickerButton() end
 		if self.DialogMode ~= "" then self:RenderDialog() end
 	end
 
@@ -214,12 +221,15 @@ script FacilityClinicUILogic extends Logic
 		local key = tostring(card.Id)
 		local binding = self.CellBindings[key]
 		if binding == nil then
-			binding = { index = index }
+			binding = { index = index, card = card }
 			self.CellBindings[key] = binding
 			_UIScreenStateLogic:BindClick(self.Context.GetHandlers(), card, function() self:SelectCandidate(binding.index) end)
 		end
 		binding.index = index
+		binding.characterId = character.characterId
+		binding.card = card
 		local available = self:Eligible(character)
+		binding.available = available
 		local injury = (character.injury or {}).severity or "NONE"
 		card.ButtonComponent.Enable = available and not self.Busy
 		card.CanvasGroupComponent.GroupAlpha = available and 1 or 0.6
@@ -234,6 +244,19 @@ script FacilityClinicUILogic extends Logic
 		badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury == "LIGHT" and "#E6B94A" or "#D94838")
 		badge:GetChildByName("Label").TextGUIRendererComponent.Text = _FacilityManagementPresentationPolicyLogic:InjuryLabel(injury)
 		_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"), character.renderAppearance or character.appearance)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshCandidateSelection()
+		-- Repaint mounted cards only: selection never recycles cells or reloads their avatars.
+		for _, binding in pairs(self.CellBindings or {}) do
+			local card = binding.card
+			if binding.characterId ~= nil and isvalid(card) and card.Enable then
+				card.ButtonComponent.Enable = binding.available and not self.Busy
+				card.SpriteGUIRendererComponent.Color = Color.FromHexCode(
+					self:SelectionIndex(binding.characterId) > 0 and "#FFD45A" or "#FFFFFF")
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -283,7 +306,11 @@ script FacilityClinicUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenPicker()
-		-- One roster picker for every free bed; confirmed members fill beds in order.
+		-- A submitted selection stays closed; only the original uncertain request may be retried.
+		if self._T.batch ~= nil then
+			if self._T.recoveryRetryReady == true then self:RetryRecoveryRequest() end
+			return
+		end
 		if self.Busy or self.Context.GetSnapshot() == nil or #self:FreeSlots() == 0 then return end
 		self:ClearRequestOwnership()
 		self._T.batch = nil
@@ -291,9 +318,9 @@ script FacilityClinicUILogic extends Logic
 		self.SelectedCharacter = ""
 		self.SelectedCharacters = {}
 		self.DialogMode = "SELECT"
+		self._T.pickerSnapshot = nil
 		self:ShowDialog()
 		self:RenderDialog()
-		self:Node("FacilityDialog/Panel/RosterGrid").GridViewComponent:Refresh(true, true)
 		log("DE-CLINIC PICKER free=" .. tostring(#self:FreeSlots()) .. " candidates=" .. tostring(#self.Candidates))
 	end
 
@@ -375,12 +402,18 @@ script FacilityClinicUILogic extends Logic
 				self:Node(path .. "/Action").ButtonComponent.Enable = true
 			end
 		end
-		local free = #self:FreeSlots()
-		self:Text("Clinic/SelectPatients", self:T("select"))
-		local picker = self:Node("Clinic/SelectPatients")
-		if isvalid(picker) then picker.ButtonComponent.Enable = free > 0 and not self.Busy end
+		self:RenderPickerButton()
 		if self.DialogMode == "SELECT" and self._T.pickerSnapshot ~= snapshot then self:RenderDialog() end
 		if (self.DialogMode == "INSTANT" or self.DialogMode == "SCOUT_CONFIRM") and not self.Busy then self:RenderDialog() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPickerButton()
+		-- Keep the hidden batch guarded and expose its immutable-ID recheck on the clinic screen.
+		local retry = self._T.batch ~= nil and self._T.recoveryRetryReady == true
+		self:Text("Clinic/SelectPatients", retry and _PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request") or self:T("select"))
+		local picker = self:Node("Clinic/SelectPatients")
+		if isvalid(picker) then picker.ButtonComponent.Enable = retry or (#self:FreeSlots() > 0 and not self.Busy) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -403,6 +436,7 @@ script FacilityClinicUILogic extends Logic
 			else
 				self:ClearRequestOwnership()
 				self.SelectedJob = job.jobId
+				self._T.instantLogKey = nil
 				self.DialogMode = "INSTANT"
 				self:ShowDialog()
 				self:RenderDialog()
@@ -648,12 +682,66 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderInstantConfirmation()
+		-- Prices the selected job from the latest snapshot exactly as before: running/ready jobs only, ready costs 0.
+		local snapshot = self.Context.GetSnapshot() or {}
+		local job = ((snapshot.lifecycle or {}).jobs or {})[self.SelectedJob]
+		local price = job ~= nil and (job.state == "RUNNING" or job.state == "READY") and job.instantGoldCost or nil
+		local ready = price ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
+		if ready then price = 0 end
+		self:RenderInstantQuote(price ~= nil, price or 0, snapshot.gold or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderInstantQuote(boolean known, number price, number gold)
+		-- Paints the S cost-confirm popup: 보유 메소 (red when short) / 소모 메소, the question and [예] [아니오].
+		-- Display only; Confirm re-reads nothing from here and the server still re-prices and re-checks the wallet.
+		local short = known and gold < price
+		local allowed = known and not short
+		local meso = _PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_UPGRADE.MESO")
+		local rows = {}
+		if known then
+			rows = {
+				{ label = self:T("instant_owned"), amount = self:Amount(gold), iconRuid = meso, short = short },
+				{ label = self:T("instant_cost"), amount = self:Amount(price), iconRuid = meso, short = false },
+			}
+		end
+		local canConfirm = allowed and not self.Busy
+		_CostConfirmPopupPresenterLogic:Render(self:Node("FacilityDialog/CostConfirmPanel"), {
+			title = self:T("instant_title"), rows = rows,
+			question = known and self:T("instant_question") or self:T("instant_reload"),
+			warning = short and self:T("instant_short") or "",
+			yesText = self:T("instant_yes"), noText = self:T("instant_no"), canConfirm = canConfirm })
+		local key = tostring(self.SelectedJob) .. "|" .. tostring(known) .. "|" .. tostring(price) .. "|" .. tostring(gold) .. "|" .. tostring(canConfirm)
+		-- The 0.5 s clinic clock re-renders this popup; log only real changes and never in published play.
+		if self._T.instantLogKey ~= key and not Environment:IsPublishedPlay() then
+			self._T.instantLogKey = key
+			log("DE-CLINIC INSTANT_CONFIRM job=" .. tostring(self.SelectedJob) .. " known=" .. tostring(known)
+				.. " price=" .. tostring(price) .. " gold=" .. tostring(gold) .. " short=" .. tostring(short) .. " canConfirm=" .. tostring(canConfirm))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowDialogMessage(string message)
+		-- Request failures report inside the open dialog: the S cost popup's question line, else the M summary.
+		if self.DialogMode == "INSTANT" then
+			_CostConfirmPopupPresenterLogic:ShowMessage(self:Node("FacilityDialog/CostConfirmPanel"), message)
+			return
+		end
+		self:Text("FacilityDialog/Panel/Summary", message)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderDialog()
-		-- Draws the current selection, upgrade quote, or cancellation confirmation.
+		-- Draws only an open dialog; submitted selections never rebuild their hidden roster.
+		if self.DialogMode == "" then return end
 		local scout = self.DialogMode == "SCOUT_CONFIRM"
+		local instant = self.DialogMode == "INSTANT"
 		self:Show("FacilityDialog/ScoutPanel", scout)
-		self:Show("FacilityDialog/Panel", not scout)
+		self:Show("FacilityDialog/CostConfirmPanel", instant)
+		self:Show("FacilityDialog/Panel", not scout and not instant)
 		if scout then self:RenderScoutConfirmation(); return end
+		if instant then self:RenderInstantConfirmation(); return end
 		local snapshot = self.Context.GetSnapshot() or {}
 		local select = self.DialogMode == "SELECT"
 		local d = "FacilityDialog/Panel/"
@@ -666,10 +754,15 @@ script FacilityClinicUILogic extends Logic
 		local allowed = false
 		self:Show(d .. "Empty", false)
 		if select then
-			self:RebuildCandidates()
-			local grid = self:Node(d .. "RosterGrid").GridViewComponent
-			grid.TotalCount = #self.Candidates
-			grid:Refresh(false, true)
+			if self.Candidates == nil or self._T.pickerSnapshot ~= snapshot then
+				local resetPosition = self._T.pickerSnapshot == nil
+				self:RebuildCandidates()
+				local grid = self:Node(d .. "RosterGrid").GridViewComponent
+				grid.TotalCount = #self.Candidates
+				grid:Refresh(resetPosition, true)
+			else
+				self:RefreshCandidateSelection()
+			end
 			self:Show(d .. "Empty", #self.Candidates == 0)
 			self:Text(d .. "Title", self:T("select") .. "  " .. tostring(#self.SelectedCharacters) .. " / " .. tostring(#self:FreeSlots()))
 			local character = self:Character(self.SelectedCharacter)
@@ -684,15 +777,6 @@ script FacilityClinicUILogic extends Logic
 					if patient == nil or patientRule == nil or not self:Eligible(patient) or not self:Affordable(patientRule.costs or {}) then allowed = false end
 				end
 				else self:Text(d .. "Summary", self:T("select")) end
-		elseif self.DialogMode == "INSTANT" then
-			local job = ((snapshot.lifecycle or {}).jobs or {})[self.SelectedJob]
-			local price = job ~= nil and (job.state == "RUNNING" or job.state == "READY") and job.instantGoldCost or nil
-			local ready = price ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
-			if ready then price = 0 end
-				self:Text(d .. "Title", self:T("instant_title"))
-				self:Text(d .. "Details", price ~= nil and string.format(self:T("instant_details"), tostring(price), tostring(snapshot.gold or 0))
-					or self:T("instant_reload"))
-			allowed = price ~= nil and (snapshot.gold or 0) >= price
 		elseif self.DialogMode == "UPGRADE" then
 			local level = snapshot.lifecycle.facilities[self.UpgradeFacility] or 1
 			local costs = (((snapshot.facilityRules or {}).facilityUpgrades or {})[self.UpgradeFacility] or {})[tostring(level)]
@@ -732,8 +816,13 @@ script FacilityClinicUILogic extends Logic
 			end
 			if #batch == 0 then return end
 			self._T.batch = batch
+			-- Hide before dispatch, without clearing the queue or its request ownership.
+			self.DialogMode = ""
+			self:Show("FacilityDialog", false)
 			log("DE-CLINIC BATCH_START count=" .. tostring(#batch))
-			sent = self:SendNextBatch()
+			self:SendNextBatch()
+			self:RenderPickerButton()
+			return
 		elseif self.DialogMode == "INSTANT" then
 			local actionId = _SupportDiagnosticLogic:BeginRequest("InstantCompleteClinicJob",
 				"clinic-instant-" .. _UtilLogic:NewGuid(), "JOB", self.SelectedJob)
@@ -777,8 +866,8 @@ script FacilityClinicUILogic extends Logic
 		-- Shared X, outside-click and Escape behavior for the local medium dialog.
 		local hadDialog = self.DialogMode ~= ""
 		self:ClearRequestOwnership()
-		if not hadDialog then return false end
 		self._T.batch = nil
+		if not hadDialog then return false end
 		self.DialogMode = ""
 		self._T.scoutConfirmation = nil
 		self:Show("FacilityDialog", false)
@@ -806,11 +895,12 @@ script FacilityClinicUILogic extends Logic
 	method void OnResult(boolean success)
 		-- Releases submission lock only on the corresponding lifecycle response.
 		self:ClearRequestOwnership()
-		-- A confirmed multi-bed assignment continues with the next queued member.
-		if success and self.DialogMode == "SELECT" and self._T.batch ~= nil and #self._T.batch > 0 then
-			if self:SendNextBatch() then self:RenderDialog() return end
+		-- The batch owns registration independently of the already-dismissed picker.
+		if self._T.batch ~= nil then
+			if success then self:SendNextBatch() else self._T.batch = nil end
+			self:RenderPickerButton()
+			return
 		end
-		self._T.batch = nil
 		if success then self:CloseDialog() else self:RenderDialog() end
 	end
 end

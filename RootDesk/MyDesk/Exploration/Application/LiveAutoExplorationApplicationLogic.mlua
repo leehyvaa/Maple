@@ -8,7 +8,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Cache validated exploration policy values for subsequent run decisions.
 		if self.Tuning ~= nil then return self.Tuning end
 		self.Tuning = {
-			stepInterval = _ExplorationRuleCatalogLogic:GetInteger("LIVE_AUTO_STEP_INTERVAL_MS")
+			stepInterval = _ExplorationRuleCatalogLogic:GetInteger("LIVE_AUTO_STEP_INTERVAL_MS"),
+			stepBudget = _ExplorationRuleCatalogLogic:GetInteger("LIVE_AUTO_STEPS_PER_REQUEST")
 		}
 		return self.Tuning
 	end
@@ -57,6 +58,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local battle = self:PendingBattle(session)
 		run.pendingBattleId = battle ~= nil and battle.battleId or ""
 		local result = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = run,
+			liveAutoStepDelaySeconds = math.max(0, (job.nextStepUtcMs or 0) - DateTime.UtcNow.Elapsed) / 1000,
 			version = job.version, liveAuto = true, takeoverRequested = job.takeoverRequested == true,
 			replayNodeId = battle ~= nil and battle.nodeId or "",
 			autoFinished = session.finished == true and battle == nil,
@@ -175,7 +177,11 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		player = run.parties[run.playerPartyId]
 		session.finished = session.steps >= maxSteps or not step.shouldContinue
 			or run.state == "TIMEOUT" or player.state ~= "ACTIVE"
-		return { ok = true, code = "OK" }
+		return { ok = true, code = "OK", playerActed = step.partyId == run.playerPartyId,
+			playerBoundary = (run.livePresentationSequence or 0) > presentationBefore
+				or (player.pendingEncounter ~= nil and player.pendingEncounter.kind == "SQUAD")
+				or (player.pendingActivity ~= nil and player.pendingActivity.kind ~= nil
+					and player.pendingActivity.kind ~= "NONE" and player.pendingActivity.kind ~= "") }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -215,11 +221,25 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local beforeJob = _MasterDataValueLogic:CopyValue(job)
 		local beforeSession = _MasterDataValueLogic:CopyValue(session)
 		local executed, advanced = pcall(function()
-			local result = self:Advance(session, job)
-			if type(result) == "table" and result.ok == true then
-				job.nextStepUtcMs = DateTime.UtcNow.Elapsed + self:GetTuning().stepInterval
+			-- NPC turns consume simulation ticks, never one wall-clock delay per expedition.
+			-- Stop at the first player action/presentation boundary; keep the entire batch atomic.
+			local tuning = self:GetTuning()
+			for index = 1, tuning.stepBudget do
+				local result = self:Advance(session, job)
+				if type(result) ~= "table" or result.ok ~= true then return result end
+				if result.playerActed == true then
+					job.nextStepUtcMs = DateTime.UtcNow.Elapsed + tuning.stepInterval
+				end
+				if result.playerActed == true or result.playerBoundary == true
+					or session.finished or self:PendingBattle(session) ~= nil then
+					if not Environment:IsPublishedPlay() then
+						log("[VRF] DE-AUTO STEP_BATCH steps=" .. tostring(index)
+							.. " playerActed=" .. tostring(result.playerActed == true))
+					end
+					return result
+				end
 			end
-			return result
+			return { ok = true, code = "OK" }
 		end)
 		if executed and type(advanced) == "table" and advanced.ok == true then return advanced end
 		runtime.job, runtime.session = beforeJob, beforeSession

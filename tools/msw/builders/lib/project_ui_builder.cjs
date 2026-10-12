@@ -9,7 +9,7 @@ const { applyItemGradeFrames } = require("./item_grade_frame_policy.cjs");
 const { applyWarehouseDetailLayout } = require("./warehouse_detail_layout.cjs");
 const { applyHomeEnergyButton, applyLeagueRechargeButton } = require("./home_energy_button.cjs");
 const { applyModalFilmPolicy } = require("./ui_modal_film_policy.cjs");
-const { applyObjectiveBackgroundInput } = require("./objective_background_input.cjs");
+const { applyWindowBackgroundInput } = require("./window_background_input.cjs");
 const { applyObjectiveHeader } = require("./objective_header.cjs");
 const { applyScoutConfirmationUI } = require("./scout_confirmation_ui.cjs");
 const { ensureScoutSkillOdds } = require("./scout_skill_odds_ui.cjs");
@@ -58,7 +58,7 @@ class UIBuilder extends native.UIBuilder {
     applyWarehouseDetailLayout(this);
     applyHomeEnergyButton(this);
     applyLeagueRechargeButton(this);
-    applyObjectiveBackgroundInput(this);
+    applyWindowBackgroundInput(this);
     applyObjectiveHeader(this);
     return super.write(filepath, options);
   }

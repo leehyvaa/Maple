@@ -13,7 +13,7 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        for name in ('PlayerRunStateClientProjectionSupportLogic',
+        for name in ('PlayerRunStateClientProjectionSupportLogic', 'MasterDataValueLogic',
                       'ManualExplorationProjectionPolicyLogic', 'CharacterLifecycleCatalogLogic'):
             self.h.load_class(name)
         self.h.load_class('PendingJobSupportLogic', {'SupportCaptureEquipmentReservation'})
@@ -105,6 +105,34 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
         self.assertIsNone(self.detail())
         self.lua.execute("rs._T.ephemeralRuns['run-1']=nil")
         self.assertIsNone(self.detail())
+
+    def test_detail_survives_native_nested_empty_table_rejection(self):
+        # Maker JSONEncode throws LEA-3001 UnknownType on an empty table nested in another table (top-level
+        # {} is accepted). Measured 2026-10-11: an empty list in the manual projection failed
+        # RequestGetManualRunDetail and the account blocked its saves (LOAD_TERMINAL). This fixture run has
+        # no party, so moveTargets/partyOrder/matchSummary project as empty tables.
+        original = self.lua.globals()._HttpService.JSONEncode
+        lua_type = self.lua.globals().type
+
+        def reject_nested_empty(value, depth=0):
+            if lua_type(value) != "table":
+                return
+            entries = list(value.items())
+            if depth > 0 and not entries:
+                raise ValueError("LEA-3001 LuaTableToJsonType.UnknownType")
+            for _, child in entries:
+                reject_nested_empty(child, depth + 1)
+
+        def strict(http, value):
+            reject_nested_empty(value)
+            return original(http, value)
+
+        self.lua.execute("assert(#rs:BuildClientData().run.manual.moveTargets == 0)")
+        self.lua.globals()._HttpService.JSONEncode = strict
+        detail = self.detail()
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail['version'], 4)
+        self.assertNotIn('moveTargets', detail['run']['manual'])
 
     def test_legacy_signature_and_detached_replay_remain_compatible(self):
         self.stage()

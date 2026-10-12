@@ -74,8 +74,10 @@ script SharedEndgameStorageLogic extends Logic
 		if profileCode == "" or storageKey == "" or safeValue == nil then
 			return { ok = false, code = "USER_JSON_INPUT_INVALID" }
 		end
-		local storage = _DataStorageService:GetUserDataStorage(profileCode)
 		local encoded = _HttpService:JSONEncode(safeValue)
+		-- The native Set limit is UTF-8 bytes. Archive owners must split larger values before this boundary.
+		if #encoded > 300000 then return { ok = false, code = "USER_JSON_TOO_LARGE", byteCount = #encoded } end
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"USER_JSON_WRITE", "SetAndWait", { encoded }, 1, "", 1) end)
@@ -104,9 +106,9 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = false, code = "USER_JSON_LOAD_" .. tostring(code),
 				missing = code == 1000002 or (code == 0 and raw == nil) }
 		end
-		local value = _HttpService:JSONDecode(raw)
-		return { ok = type(value) == "table", code = type(value) == "table" and "OK" or "USER_JSON_INVALID",
-			value = value }
+		local decoded, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(value) ~= "table" then return { ok = false, code = "USER_JSON_INVALID" } end
+		return { ok = true, code = "OK", value = value }
 	end
 
 	@ExecSpace("ServerOnly")

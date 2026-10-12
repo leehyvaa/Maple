@@ -420,6 +420,42 @@ class SharedBossCatalogLifecycleRegression(unittest.TestCase):
             assert(hidden.hp == 888, 'Environment hiddenBoss HP must reflect preserved HP')
         """)
 
+    def test_b05_main_and_hidden_proxy_pool_converts_to_catalog_hp_and_dungeon_grade(self):
+        # 2026-10-11: MAIN/HIDDEN encounters used the 600-HP exploration placeholder as real HP and grade 1.
+        self.lua.execute("""
+            local grades = {}
+            local build = _DungeonCombatCatalogLogic.BuildDungeonCombatEncounter
+            _DungeonCombatCatalogLogic.BuildDungeonCombatEncounter = function(self, did, kind, seed, gradeOrder, theme, monsterId, eroded)
+                table.insert(grades, gradeOrder)
+                return build(self, did, kind, seed, gradeOrder, theme, monsterId, eroded)
+            end
+            _ExplorationRunQueryLogic = { GetBossNodeId = function(self, run) return 'N2' end }
+            _DungeonContentRepositoryLogic = { GetDungeonMonsterPool = function(self, did, role)
+                return { { monsterId = 'MON_MAIN_BOSS_01' } } end }
+            local run = makeRun()
+            run.dungeonId = 'DUN_MID_FOREST'
+            run.frozenDungeonDefinition = { schemaVersion = 1, dungeonId = 'DUN_MID_FOREST', gradeOrder = 2 }
+            run.environment.bossHp = 300
+            run.environment.bossMaxHp = 600
+            run.environment.hiddenBoss.hp = 600
+            run.environment.hiddenBoss.maxHp = 600
+            run.environment.hiddenBoss.nodeId = 'N3'
+            local res = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, run.parties.P02, 'MAIN', {})
+            assert(res.joined == true, 'MAIN join failed: ' .. tostring(res.code))
+            local enc = run.environment.bossEncounters['boss:MAIN:11']
+            assert(enc.maxHp == 1000 and enc.hp == 500, 'MAIN must convert 300/600 to 500/1000, got '
+                .. tostring(enc.hp) .. '/' .. tostring(enc.maxHp))
+            assert(enc.hpCanonical == true and run.environment.bossHpCanonical == true)
+            assert(run.environment.bossMaxHp == 1000)
+            assert(grades[1] == 2, 'boss must use the frozen dungeon grade, got ' .. tostring(grades[1]))
+            local res2 = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, run.parties.P03, 'HIDDEN', {})
+            assert(res2.joined == true, 'HIDDEN join failed: ' .. tostring(res2.code))
+            local hidden = run.environment.bossEncounters['boss:HIDDEN:11']
+            assert(hidden.maxHp == 1500 and hidden.hp == 1500, 'HIDDEN must use catalog HP, got '
+                .. tostring(hidden.hp) .. '/' .. tostring(hidden.maxHp))
+            assert(run.environment.hiddenBoss.hpCanonical == true)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

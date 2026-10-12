@@ -123,6 +123,8 @@ script OperatorAccountFieldCatalogLogic extends Logic
 			end
 		end
 		table.insert(rows, {id="energy",kind="ENERGY",category="CURRENCY",maxQuantity=self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX})
+		-- League passes live on the League aggregate, not in the ledger; mail pays them like energy (2026-10-10).
+		table.insert(rows, {id="league_ticket",kind="LEAGUE_TICKET",category="TICKET",maxQuantity=self:GetPolicy().OPS_RECLAIM_ITEM_MAX})
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local skill = _MonsterSkillCatalogLogic:Get(id)
 			table.insert(rows, {id=_ResourceLedgerCatalogLogic.DynamicStackablePrefix .. id,kind="STACKABLE",category="SKILL",
@@ -157,6 +159,7 @@ script OperatorAccountFieldCatalogLogic extends Logic
 			local quantity = self:ParseQuantity(tostring(asset.quantity or ""))
 			local limit = self:AssetPolicy(kind,id).maxPerOperation
 			if kind == "EQUIPMENT" then limit = self:MaxAssetsPerOperation() end
+			if kind == "LEAGUE_TICKET" and id == "league_ticket" then limit = self:GetPolicy().OPS_RECLAIM_ITEM_MAX end
 			if seen[key] or quantity < 1 or quantity > limit then return {ok=false,code="ARGUMENT_INVALID"} end
 			seen[key] = true
 			if kind == "EQUIPMENT" then
@@ -165,6 +168,7 @@ script OperatorAccountFieldCatalogLogic extends Logic
 				end
 				for index=1,quantity do table.insert(equipment,{templateId=id}) end
 			elseif kind == "ENERGY" and id == "energy" then attachment.energy = quantity
+			elseif kind == "LEAGUE_TICKET" and id == "league_ticket" then attachment.leagueTicket = quantity
 			elseif kind == "WALLET" and id == "paid_dimension_crystal" then attachment.paidDimensionCrystal = quantity
 			else
 				if _ResourceLedgerCatalogLogic:GetStore(id) ~= kind then return {ok=false,code="MAIL_ATTACHMENT_ITEM_INVALID"} end

@@ -120,6 +120,16 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure(
 					functionStatus.statusCode, run), nodeFunctionStatus = functionStatus }
 			end
+			-- A RANDOM seat only fires on arrival; standing on it cannot draw again. The exceptions are
+			-- this very arrival still being held: an obstacle retry, or a squad encounter / arrival window
+			-- whose defer the explicit USE_NODE resolves. Those still have to reach the draw.
+			local heldReason = party.deferredNodeReason or ""
+			local arrivalHeld = party.deferredNodeFunction == true and party.deferredNodeId == party.nodeId
+				and (heldReason == "OBSTACLE_RETRY" or heldReason == "SQUAD_ENCOUNTER" or heldReason == "ARRIVAL_WINDOW")
+			if command == "USE_NODE" and functionStatus.kind == "RANDOM" and not arrivalHeld then
+				return { ok = false, failure = self:Failure("RANDOM_NODE_ARRIVAL_ONLY", run),
+					nodeFunctionStatus = functionStatus }
+			end
 		end
 		if command == "NODE_FUNCTION_CHOICE" then
 			if party.partyId ~= run.playerPartyId or run.autoMode == true then
@@ -203,6 +213,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "NODE_FUNCTION_CHOICE" then
 			if argument == "USE" then
 				party.nodeFunctionAmbush = nil
+				-- A rolled RANDOM seat keeps its drawn role across the hand-off below; clearing the
+				-- choice defer alone would otherwise end the roll before the handler reads it.
+				_ManualExplorationRandomNodeSupportLogic:HoldRandomNodeRoll(run, party, party.nodeId)
 				-- The player chose to use the node function: clear the choice defer and fire it
 				-- through the same immediate path as the right-side button (claim/cooldown lifecycle
 				-- is reused). No extra turn is consumed — the arrival action covers it.
@@ -214,8 +227,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 					.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(stop))
 			else
 				-- The player chose to skip: only the choice defer is cleared. No claim, activity,
-				-- battle, cooldown, turn, or gauge is consumed; the right-side USE_NODE stays
-				-- available for a later manual trigger.
+				-- battle, turn, or gauge is consumed; the right-side USE_NODE stays available for a
+				-- later manual trigger. A rolled RANDOM seat is the exception: declining still spends
+				-- it, starting the drawn role's cooldown (DeclineRandomNode).
+				_ManualExplorationRandomNodeSupportLogic:DeclineRandomNode(run, party, party.nodeId)
 				party.nodeFunctionAmbush = nil
 				party.deferredNodeFunction = false
 				party.deferredNodeId = ""
@@ -227,7 +242,6 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return restResult end
-			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			stop = "USER_CHOICE"
 		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" then
 			local ambushResult = _ManualExplorationPartyDomainLogic:ApplyAmbush(run, party)
@@ -533,8 +547,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		party.lastNodeId = party.nodeId
 		party.lastMoveRequestedNodeId = requestedNodeId
 		party.lastMoveActualNodeId = destinationNodeId
-		local arrivedNode = _ExplorationRunQueryLogic:GetNodeForRun(run, destinationNodeId)
-		party.discoveredNodeTypes[destinationNodeId] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
+		party.discoveredNodeTypes[destinationNodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, destinationNodeId)
 		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId)
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 		if other ~= nil then
@@ -552,8 +565,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 			return "NPC_SQUAD_COLLISION"
 		end
-		if party.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then
-			-- A recovery move must not start farming, an event, or a fresh node battle on arrival.
+		local destination = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
+		local restArrival = destination ~= nil and (destination.nodeType == "REST" or destination.nodeType == "PORT")
+		if not restArrival and party.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then
+			-- Recovery moves skip hostile/optional functions; safe rest still maintains immediately.
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""

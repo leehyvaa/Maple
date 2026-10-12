@@ -592,6 +592,8 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 치료소의 슬롯 선택·업그레이드·취소 팝업은 FacilityManagementUI 내부 FacilityDialog이며 별도 Navigate 액션이 없다. FacilityClinicUILogic.Bind가 연결한 SlotAction·OpenUpgrade·CancelSlot·Confirm 경로를 확인한 뒤 내부 조작을 수행한다. X·바깥·ESC로 이 팝업을 닫아도 치료소 또는 스카우트 소유권은 유지된다. 소유권 로그와 실제 대원·작업·재료 상태를 각각 확인한다.
 
+치료 즉시완료 S 팝업(`FacilityDialog/CostConfirmPanel`, 2026-10-11)은 진행 슬롯의 [즉시완료] 버튼 핸들러가 부르는 `_FacilityClinicUILogic:SlotAction(n)`으로 연다(열기만으로는 메소를 쓰지 않는다. 차감은 [예]=`Confirm`뿐). 실제 진행 작업 없이 화면만 볼 때는 `OPEN_LIFECYCLE` 전환 완료 뒤 별도 실행에서 `DialogMode="INSTANT"`로 두고 `ShowDialog()`·`RenderDialog()`를 불러 패널 전환을 만든 다음 `RenderInstantQuote(true, 가격, 보유)`로 가짜 견적을 칠한다. 0.5초 시계 갱신(`Render`→`RenderDialog`)이 실제 스냅샷으로 다시 칠하므로, 화면을 유지하려면 칠한 직후 `Busy=true`로 두어 갱신을 멈추고 확인 뒤 `CloseDialog()`로 닫는다(Busy 해제 포함). 이 경로에서는 [예]를 누르지 않는다. 증거는 normal 로그의 `DE-CLINIC INSTANT_CONFIRM job=… known=… price=… gold=… short=… canConfirm=…`다.
+
 ### 탐험 기록 버튼 검증
 
 `OPEN_DUNGEON_EXPEDITION` 전환 완료 후 `ExpeditionDispatchUI/ScreenRoot/Window/HistoryButton`의 ButtonClickEvent를 전달한다. `OPEN_RUN_HISTORY` 전환 완료 및 `CurrentScreen=PRODUCT_HOME`, `CurrentProductSection=REPORT`를 확인하고 GetRunHistory 응답 후 내용 상태를 확인한다. 메인 HOME에는 기존 HistoryButton 엔티티가 없다.
@@ -917,3 +919,13 @@ MINIGAME_TEST_RUN의 Navigate 전환 완료 뒤 기존 StartGatheringPresentatio
 Maker Refresh→빌드→Play 후 Navigate(`OPEN_MINIGAME_TEST`→`START_MINIGAME_TEST`)로 실제 연습 화면에 진입했다. 12:34:04 `ORE_RESOURCES_PASS loaded=4 size=1254x1254`로 실제 리소스 로딩을 확인했다. 12:35:21~23의 네이티브 타이머 검사는 준비·이동 시계를 앞당기고 초록 구간 각도를 지정한 뒤 입력 핸들러와 같은 `Press()`를 호출했다. 진행도 0→105→210→315→420에서 단계 1→2→3→3→4, 각 RUID 일치, 활성 이미지의 `EnabledInHierarchy`, 중복 입력 차단, 부서진 이미지의 피드백 유지, 완료·재시도 초기화를 검사했다. 최종 근거는 `ORE_NATIVE_PASS stages=1,2,3,3,4 exclusive=true rubbleFeedback=true completed=true retry=1`이다. 이는 네이티브 리소스·표시 상태 검사이며 스크린샷 판독이나 실제 탐험 보상 저장 검사는 아니다.
 
 호스트 타이밍 회귀 21개 통과. UIBuilder strict lint, 광물 영역 밖 변경 0개, 광물 패치 재적용 동일성, `git diff --check`를 확인했다. 최종 빌드 Error 0 / Warning 0, normal Error 0. normal Warning 10개는 운영 전송 설정 미지정과 시작 smoke 지연 경고였으며 광물 관련 경고는 없었다. Stop으로 편집 모드에 복귀했다. 선별 원본 로그·빌드 집계·검증 스크립트는 `C:/Users/djthe/AppData/Local/Temp/mining-ore-AW0u8F/verification.json`에 보관했다. 상세 기획·UI 명세·아키텍처·상태표·자산 편집 안내도 현재 구현과 맞췄다.
+
+### develop 우선 병합 검증 (2026-10-12)
+
+`origin/develop`의 `585b07d38`을 `feature/Monster`의 `c1fab19de`에 병합했다. 충돌은 `ManualExplorationUI.ui`와 `LocaleAdventureData.csv`였다. UIBuilder로 세 버전의 엔티티를 비교하니 develop의 변경 35개와 Monster의 변경 391개는 실제 경로가 겹치지 않았다. develop UI를 기준으로 Monster의 미니게임 빌더를 적용하고 기존 저장본의 게이지 스프라이트 설정 4개를 복원했다. develop의 UI 변경·삭제를 모두 보존했고 미니게임 밖 추가 변경은 0개다. 최종 엔티티는 931개이며 새로 생성된 미니게임 자식 UUID를 하드코딩한 mLua 참조는 없었다.
+
+번역 충돌의 기존 `ui.manual.117`·`.118`은 develop 값을 유지했다. 색 구간 방식의 채광 안내·버튼은 Monster 이력에서 복원한 별도 키 `ui.minigame.mining_instruction`·`ui.minigame.mining_action`으로 연결했다. 개발 브랜치에서만 변경된 파일 중 이 키 연결 때문에 수정한 ActivityPresenter를 제외한 423개 파일은 develop 그대로다. 공용 CSV 4개의 develop 변경 셀·행 추가·삭제, 번역 JSON의 develop 변경값도 보존 검사에 통과했다. 데이터 편집 안내를 새 키에 맞춰 갱신했으며 기획 의도 변경은 없다.
+
+호스트 회귀 72개 통과: 타이밍 21, 위험 미니게임 1(내부 단언 28), 채집·함정 소비 6, 자동 탐험 표현 26, 미니게임 투영 6, 파티 JSON 투영 4, 기능 개방 8. UIBuilder strict lint 및 `git diff --check` 통과. Maker 26.10.0.0 Refresh→빌드→Play에서 빌드 Error 0 / Warning 0, normal Error 0을 확인했다. 12:55:15 `STARTUP_CONTENT_OK datasets=203 rows=40515`, 12:56:53 `MERGE_BINDINGS_PASS oreSprites=4 localeKeys=2 developAccessGate=preserved`가 기동·광물 RUID 바인딩·한국어 문구의 근거다.
+
+develop의 `ShowcaseMenuUILogic.CanAccess`는 Maker Play와 서버의 `OPERATOR_ADMIN_ENABLED`를 요구한다. 현재 계정에서는 Navigate(`OPEN_MINIGAME_TEST`)가 정책에 따라 차단되어 현재 화면이 PRODUCT_HOME으로 유지됐으므로 이번 병합에서 타격·단계 전환의 네이티브 시연을 통과했다고 보고하지 않는다. 권한 검사는 변경하지 않았다. 운영 전송 설정 미지정·시작 smoke 지연 경고는 있었고, 편집 모드로 Stop하여 대기하던 검증 타이머도 종료했다. 선별 로그·보존 검사 스크립트는 `C:/Users/djthe/AppData/Local/Temp/monster-develop-merge-vh4d57/`에 보관했다.

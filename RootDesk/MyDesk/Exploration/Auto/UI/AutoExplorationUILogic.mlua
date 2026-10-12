@@ -437,7 +437,7 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Reconcile uncertain outcomes by reads; never replay a paid start with a new ID.
-		if not self.ScreenRoot.Enable then return end
+		if not self:IsPresentationActive() then return end
 		local cancel = self._T.leagueCancel
 		if cancel ~= nil then
 			cancel.elapsed += math.max(0, delta)
@@ -720,6 +720,7 @@ script AutoExplorationUILogic extends Logic
 			self._T.autoRecoveryPaused = true
 			self.DirectiveText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
 			self.WaitingText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
+			self:ShowFinalSettlementRetry("REQUEST_TIMEOUT")
 			return
 		end
 		self:Refresh()
@@ -803,6 +804,8 @@ script AutoExplorationUILogic extends Logic
 				return _PresentationCopyCatalogLogic:Text("ui.auto.072")
 		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
+		elseif code == "DUNGEON_LOCKED" then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.locked_error")
 		end
 		return _PresentationCopyCatalogLogic:Text("ui.auto.058") .. tostring(code) .. ")"
 	end
@@ -1029,40 +1032,76 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean OwnsFinalSettlement()
+		-- Keep the job ACK bound to this receipt visit even after the receipt closes for its callback.
+		return self.Job ~= nil and self._T.finalSettlementJobId == self.Job.jobId
+			and self._T.finalSettlementGeneration == _UITransitionLogic.Generation
+			and _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPresentationActive()
+		-- The legacy dispatch controller also owns requests while the common receipt is visible.
+		return self.ScreenRoot.Enable or self:OwnsFinalSettlement()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowFinalSettlementRetry(string code)
+		-- Retry only the existing job ACK/read; never replay its rewards or create another claim.
+		if not self:OwnsFinalSettlement() then return end
+		local jobId = self.Job.jobId
+		local generation = self._T.finalSettlementGeneration
+		_NoticePopupLogic:ShowNotice({ message = self:FormatRequestError(code),
+			confirmText = _PresentationCopyCatalogLogic:Text("ui.expedition.003"),
+			reason = "AUTO_SETTLEMENT_ACK_RETRY", dedupKey = "AUTO_SETTLEMENT_ACK_RETRY:" .. jobId,
+			resetPolicy = "DROP", onConfirm = function()
+				if not self:OwnsFinalSettlement() or self.Job.jobId ~= jobId
+					or self._T.finalSettlementGeneration ~= generation then return end
+				if self._T.autoRecovery ~= nil then self:Refresh() else self:ReturnToSquad() end
+			end })
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowSettlement(string payloadJson)
-		-- Renders settlement only after the automatic observation replay ends.
+		-- The committed automatic receipt uses the same drop, conversion and confirmation as manual play.
 		self:ResetSession()
 		self._T.autoHandoff = nil
-		self.SettlementHandoffInFlight = false
-		self.AutoAckInFlight = false
-		local payload = _HttpService:JSONDecode(payloadJson)
-		if payload == nil or payload.job == nil then
+		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "AUTO_SETTLEMENT")
+		if payload == nil or type(payload.job) ~= "table" or payload.job.state ~= "SETTLEMENT"
+			or type(payload.job.result) ~= "table" or type(payload.job.result.settlement) ~= "table" then
+			log_error("DE-AUTO SETTLEMENT_RECEIPT_INVALID")
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 			return
 		end
-		self.ReturnHomeAfterAutoAck = payload.returnHomeAfterAutoAck == true
 		self.Job = payload.job
-		if self.Job.snapshot ~= nil then
-			self.SelectedSquadId = self.Job.snapshot.squadId or self.SelectedSquadId
-		end
+		local squadId = tostring(self.Job.squadId or "")
+		if squadId == "" then squadId = tostring((self.Job.snapshot or {}).squadId or "") end
+		if squadId ~= "" then self.SelectedSquadId = squadId end
+		self.SelectedDungeonId = self.Job.dungeonId or self.SelectedDungeonId
+		self.ReturnHomeAfterAutoAck = payload.returnHomeAfterAutoAck == true
+		self.PendingLeagueData = payload.league
 		self.ReplayActive = false
-		self.ScreenRoot.Enable = true
-		self:Render()
-		if payload.league ~= nil and payload.league.settlement ~= nil and payload.league.settlement.available == true then
-			self.PendingLeagueData = payload.league
-			log("DE-LEAGUE AUTO_SETTLEMENT_DEFERRED settlementId="
-				.. tostring(payload.league.settlement.settlementId or ""))
-		else
-			self.PendingLeagueData = nil
-			if self.ReturnHomeAfterAutoAck then
-				log("DE-AUTO ACK_RETRY_PRESENTED squad=" .. tostring(self.SelectedSquadId))
-			else
-				-- Keep the completed job here until ReturnToSquad receives a successful ACK.
-				-- Growth starts after that ACK, so its return cannot bypass slot release.
-			end
-			if payload.continueAfterLeagueAck == true and self.ReturnHomeAfterAutoAck then
-				self:ReturnToSquad()
-			end
-		end
+		self.ScreenRoot.Enable = false
+		self._T.finalSettlementJobId = self.Job.jobId
+		self._T.finalSettlementGeneration = _UITransitionLogic.Generation
+		if payload.continueAfterLeagueAck == true then self:ReturnToSquad(); return end
+		local jobId, generation = self.Job.jobId, self._T.finalSettlementGeneration
+		local cargo = self.Job.result.settlement.cargo or {}
+		local summary = (self.Job.result.report or {}).summary or {}
+		local league = payload.league ~= nil and payload.league.settlement or nil
+		local score = league ~= nil and league.available == true and league.playerSummary or nil
+		local newGold = tonumber(payload.gold)
+		local opened = _RewardSummaryUILogic:OpenFinalSettlement({
+			cargo = cargo, failed = summary.outcomeCode == "FAILED",
+			statusLine = self:ReportCodeLabel(summary.outcomeCode) .. " · " .. self:ReportCodeLabel(summary.exitCode),
+			leagueScore = score ~= nil and score.scoreBreakdown or nil,
+			previousGold = newGold ~= nil and math.max(0, newGold - (cargo.gold or 0)) or nil,
+			newGold = newGold, onCompleted = function()
+				if self:OwnsFinalSettlement() and self.Job.jobId == jobId
+					and self._T.finalSettlementGeneration == generation then self:ReturnToSquad() end
+			end })
+		if not opened then _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", ""); return end
+		log("[VRF] DE-AUTO COMMON_SETTLEMENT job=" .. jobId .. " failed=" .. tostring(summary.outcomeCode == "FAILED"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1084,7 +1123,7 @@ script AutoExplorationUILogic extends Logic
 		local owner = (self._T.autoRequests or {})[operation]
 		if owner == nil or tostring(envelope.clientActionId or "") ~= owner.requestId
 			or owner.visit ~= (self._T.autoVisit or 0) or owner.squadId ~= self.SelectedSquadId
-			or owner.dungeonId ~= self.SelectedDungeonId or not self.ScreenRoot.Enable then return end
+			or owner.dungeonId ~= self.SelectedDungeonId or not self:IsPresentationActive() then return end
 		if owner.jobId ~= "" and (self.Job == nil or self.Job.jobId ~= owner.jobId) then return end
 		if _IllustratedLoadingLogic.Mode ~= "" and (_IllustratedLoadingLogic.Mode ~= "AUTO"
 			or _IllustratedLoadingLogic.Ticket ~= owner.ticket) then return end
@@ -1098,6 +1137,12 @@ script AutoExplorationUILogic extends Logic
 				and _IllustratedLoadingLogic.Ticket == owner.ticket then _IllustratedLoadingLogic:Cancel("START_FAILED") end
 			if operation == "StartAuto" and isvalid(self.DispatchButton) then
 				self.DispatchButton.Enable = true
+			end
+			if operation == "AcknowledgeAuto" and self:OwnsFinalSettlement() then
+				self.AutoAckInFlight = false
+				self.SettlementHandoffInFlight = false
+				self:ShowFinalSettlementRetry(envelope.code or "REQUEST_TIMEOUT")
+				return
 			end
 			if operation == "AcknowledgeAuto" then
 				self.AutoAckInFlight = false
@@ -1136,7 +1181,7 @@ script AutoExplorationUILogic extends Logic
 		if operation == "GetAuto" then
 			local jobSquadId = payload.job ~= nil and (payload.job.squadId
 				or (payload.job.snapshot ~= nil and payload.job.snapshot.squadId)) or ""
-			if not self.ScreenRoot.Enable or jobSquadId ~= self.SelectedSquadId then
+			if not self:IsPresentationActive() or jobSquadId ~= self.SelectedSquadId then
 				return
 			end
 			self._T.autoRecoveryBudget = {}
@@ -1159,7 +1204,11 @@ script AutoExplorationUILogic extends Logic
 		end
 		self.Job = payload.job
 		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.liveAuto == true then return end
-		if operation == "GetAuto" and self.Job ~= nil and self.Job.liveAuto == true and self.Job.state == "SETTLEMENT" then
+		if operation == "GetAuto" and self.Job ~= nil and self.Job.state == "SETTLEMENT" then
+			if self:OwnsFinalSettlement() then
+				self:ShowFinalSettlementRetry("REQUEST_TIMEOUT")
+				return
+			end
 			self:ClearTimer()
 			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", envelope.payloadJson)
 			return
@@ -1261,6 +1310,8 @@ script AutoExplorationUILogic extends Logic
 		-- Invalidates ordinary request ownership without disconnecting persistent buttons.
 		self:ClearTimer()
 		self._T.leagueCancel = nil
+		self._T.finalSettlementJobId = nil
+		self._T.finalSettlementGeneration = nil
 		self._T.autoVisit = (self._T.autoVisit or 0) + 1
 		self._T.autoRequests = {}
 		self._T.autoRecovery = nil

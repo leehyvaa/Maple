@@ -1,0 +1,42 @@
+@Logic
+script ExplorationClosureNoticeApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Acknowledge(Entity owner, string manualToken, string autoToken)
+		-- Persist only confirmation metadata through the existing account transaction boundary.
+		if manualToken == "" and autoToken == "" then return { ok = false, code = "INVALID_REQUEST" } end
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		if runState == nil or pendingJobs == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local sources = {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey, source = "MANUAL", token = manualToken },
+			{ target = pendingJobs, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey, source = "AUTO", token = autoToken }
+		}
+		local participants = {}
+		for _, entry in ipairs(sources) do
+			if entry.token ~= "" then
+				local data = entry.target:CreateWorkingCopy()
+				if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+				local current = _ExplorationClosureNoticePolicyLogic:PendingToken(data, entry.source)
+				if current ~= "" and current ~= entry.token then
+					return { ok = false, code = "VERSION_CONFLICT" }
+				end
+				if current ~= "" then
+					data.lastEphemeralClosure.acknowledged = true
+					data.dataVersion = (data.dataVersion or 1) + 1
+					entry.updatedJson = _HttpService:JSONEncode(data)
+					table.insert(participants, entry)
+				end
+			end
+		end
+		if #participants == 0 then return { ok = true, code = "OK" } end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code } end
+		for _, entry in ipairs(participants) do entry.target:RestorePayload(entry.updatedJson) end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "EXPLORATION_CLOSURE_ACK", forceSave = false })
+		if not committed.ok then return { ok = false, code = committed.code } end
+		log("[VRF] EXPLORATION_CLOSURE_ACK saved=true changed=" .. tostring(committed.mutated))
+		return { ok = true, code = "OK" }
+	end
+end

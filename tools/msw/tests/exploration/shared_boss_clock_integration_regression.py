@@ -188,6 +188,75 @@ class SharedBossClockIntegrationRegression(unittest.TestCase):
             assert(stepped == 0, 'Engaged or pending parties must not be chosen for external routing')
         """)
 
+    def test_prior_npc_action_invalidates_later_candidates_before_they_execute(self):
+        self.harness.load_class('ManualExplorationPartyDomainLogic', {'IsGaugeFrozen'})
+        self.lua.execute('''
+            local changes={
+                function(p) p.actionGauge=99 end,
+                function(p) p.gaugeFrozenUntilTick=168 end,
+                function(p) p.frozen=true end,
+                function(p) p.pendingNodeBattle={id='new-battle'} end,
+                function(p) p.pendingChoice={kind='EVENT'} end,
+                function(p) p.bossEngaged=true end,
+                function(p) p.state='ROUTED' end
+            }
+            for index,change in ipairs(changes) do
+                local run=makeRun();run.elapsedTicks=158
+                local old=run.parties.P02
+                local order={}
+                _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                    table.insert(order,p.partyId)
+                    assert(p.partyId=='P03','stale NPC candidate executed after an earlier action: '..index)
+                    -- Production ApplyCommand replaces nested tables after a successful command.
+                    r.parties=_MasterDataValueLogic:CopyValue(r.parties)
+                    r.parties.P03.actionGauge=0
+                    change(r.parties.P02)
+                    return {ok=true,code='OK'}
+                end}
+                local result=_SharedBossClockSupportLogic:ResolveExternalRoutes(run)
+                assert(result.ok and #order==1 and order[1]=='P03')
+                assert(run.parties.P02~=old and old.actionGauge==100)
+                assert(run.parties.P02.externalActionCount==nil and run.parties.P03.externalActionCount==1)
+            end
+        ''')
+
+    def test_spent_external_boss_gauge_is_rechecked_before_its_queued_step(self):
+        self.lua.execute('''
+            local run=makeRun()
+            run.environment.hiddenBoss={active=true,defeated=false,actionGauge=100,mobility=1}
+            local bossSteps=0
+            _SharedBossClockSupportLogic:RegisterExternalBossStepPort(function()
+                bossSteps=bossSteps+1;return {ok=true} end)
+            _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                p.actionGauge=0;r.environment.hiddenBoss.actionGauge=0
+                return {ok=true,code='OK'} end}
+            assert(_SharedBossClockSupportLogic:ResolveExternalRoutes(run).ok)
+            assert(bossSteps==0,'external boss acted using a consumed queued gauge')
+        ''')
+
+    def test_rival_fight_freeze_cannot_roll_back_an_active_boss_clock_boundary(self):
+        self.harness.load_class('ManualExplorationPartyDomainLogic', {'IsGaugeFrozen', 'FreezeActionGauge'})
+        self.lua.execute('''
+            local run=makeRun();run.elapsedTicks=157
+            local joined=_SharedBossEncounterDomainLogic:TryJoin(run,'P01','boss:MAIN:1',
+                {bossKind='MAIN',hp=10000,maxHp=10000})
+            assert(joined.ok)
+            local order={}
+            _ManualExplorationSimulationDomainLogic={SupportAdvanceNpcPartyStep=function(_,r,p)
+                table.insert(order,p.partyId)
+                assert(p.partyId=='P03','the rival fight already consumed/froze the later NPC')
+                p.actionGauge=0
+                _ManualExplorationPartyDomainLogic:FreezeActionGauge(r,r.parties.P02,'RIVAL','RIVAL_WIN')
+                return {ok=true,code='OK'}
+            end}
+            local first=_SharedBossClockSupportLogic:AdvanceAuthority(run,1000)
+            assert(first.ok and first.dungeonTicks==1 and run.elapsedTicks==158)
+            assert(#order==1 and run.parties.P02.externalActionCount==nil)
+            local second=_SharedBossClockSupportLogic:AdvanceAuthority(run,1000)
+            assert(second.ok and second.dungeonTicks==1 and run.elapsedTicks==159)
+            assert(#order==1 and run.environment.bossEncounters['boss:MAIN:1'].state=='ENGAGED')
+        ''')
+
     def test_t05_boss_defeat_at_350ms_stops_clock_without_burning_remaining_delta(self):
         self.lua.execute("""
             local run = makeRun()
@@ -276,6 +345,7 @@ class SharedBossFrameClockRegression(unittest.TestCase):
         self.h.load_class('PlayerRunStateComponent', {'OnUpdate', 'GetData', 'CreateWorkingCopy',
             'ReplaceData', 'RestorePayload'})
         self.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
+        self.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
         self.h.lua.execute('''
             r=_PlayerRunStateComponent;save=_PlayerSaveCoordinatorComponent
             save.OperationInProgress=false;save.WriteInProgress=false;save.Closing=false
@@ -370,6 +440,76 @@ class SharedBossFrameClockRegression(unittest.TestCase):
             local draft=r:CreateWorkingCopy()
             assert(draft.run.manual.elapsedTicks==1)
             assert(draft.run.manual.clock.combatDebtMs==50)
+        ''')
+
+
+    def test_claimed_run_with_pruned_boss_status_never_reenters_combat(self):
+        self.h.load_class('PlayerRunStateComponent', {'CommitRunClaim', 'FinalizeEphemeralSettlement',
+            'GetEphemeralRuntimeData', 'OnUpdate', 'GetData', 'RestorePayload'})
+        self.h.lua.execute('''
+            local unit={id='hidden',alive=true,hp=99,combatStatusState={channels={},owned={},instanceSequence=3}}
+            local manual={state='ACTIVE',elapsedTicks=185,playerPartyId='P01',
+                parties={P01={state='FORCED_ROUTED',injuryCause='SUPPLY_EXHAUSTION'}},
+                environment={bossEncounters={hidden={state='ENGAGED',runtime={units={unit},currentTick=27,
+                    rng={state=44,drawIndex=18},cues={{type='DAMAGE',tick=27}}}}}}}
+            local data={version=32,state='FINISHED_UNCLAIMED',run={runId='clock',manual=manual,
+                state='FINISHED_UNCLAIMED',storageModel='EPHEMERAL_RUN_V1',
+                settlement={phase='COMPLETE',receipt='existing-receipt',cargo={gold=10}},
+                resultReport={outcome='FAILED',exitCode='SUPPLY_EXHAUSTION'}}}
+            local memory={ephemeralRuns={},ephemeralSettlementDrafts={}}
+            r.EnsureEphemeralRuntimeState=function() return memory end
+            r.BuildEphemeralHeader=function(_,d) return {version=d.version,state=d.state,
+                run={runId='clock',storageModel='EPHEMERAL_RUN_V1',state=d.run.state}} end
+            r.IsEphemeralHeader=function() return true end
+            r.Success=function(_,run,version) return {ok=true,run=run,version=version} end
+            local result=r:CommitRunClaim(data,'claim-once',{ok=true,settlement={cargo={gold=10}}})
+            assert(result.ok and data.state=='CLAIMED')
+            r:FinalizeEphemeralSettlement('clock')
+            local retained=r:GetEphemeralRuntimeData('clock')
+            local encounter=retained.run.manual.environment.bossEncounters.hidden
+            assert(encounter.runtime.units[1].combatStatusState.channels==nil,'fixture must follow actual settlement pruning')
+            local original=_HttpService:JSONEncode(retained)
+            r._T.sharedBossFrameClock={runId='clock',pendingMs=999}
+            r._T.sharedBossRecovery={runId='clock',blocked=true}
+            r.PublishSharedBossReplay=function() error('claimed replay must stay immutable') end
+            for frame=1,600 do r:OnUpdate(1/60) end
+            assert(clockCalls==0,'settled hidden boss resumed after player left')
+            assert(r._T.sharedBossFrameClock==nil and r._T.sharedBossRecovery==nil)
+            assert(_HttpService:JSONEncode(retained)==original,'terminal archive or receipt changed')
+        ''')
+
+    def test_terminal_outer_and_player_states_stop_without_waiting_for_claim(self):
+        self.h.lua.execute('''
+            local cases={
+                {'FINISHED_UNCLAIMED','ACTIVE','ACTIVE'},
+                {'CLAIMED','ACTIVE','ACTIVE'},
+                {'ACTIVE_WAITING_INPUT','FORCED_ROUTED','ACTIVE'},
+                {'ACTIVE_WAITING_INPUT','FINISHED_PORT','ACTIVE'},
+                {'ACTIVE_WAITING_INPUT','FINISHED_ESCAPE','ACTIVE'},
+                {'ACTIVE_WAITING_INPUT','ACTIVE','TIMEOUT'}
+            }
+            for _,case in ipairs(cases) do
+                local data={version=1,state=case[1],run={runId='clock',state=case[1],manual={
+                    state=case[3],elapsedTicks=185,playerPartyId='P01',parties={P01={state=case[2]}},
+                    rules={bossCombatMode='SHARED_INCREMENTAL_V1'}}}}
+                r:RestorePayload(_HttpService:JSONEncode(data))
+                r._T.sharedBossFrameClock={runId='clock',pendingMs=1000}
+                r:OnUpdate(1)
+                assert(clockCalls==0,'terminal state advanced: '..case[1]..'/'..case[2]..'/'..case[3])
+                assert(r._T.sharedBossFrameClock==nil)
+            end
+        ''')
+
+    def test_active_player_and_pending_replay_keep_advancing(self):
+        self.h.lua.execute('''
+            local data=r:GetData()
+            data.state='ACTIVE_WAITING_INPUT';data.run.state='ACTIVE_WAITING_INPUT'
+            data.run.pendingBattle={battleId='rival-replay'}
+            data.run.manual.playerPartyId='P01'
+            data.run.manual.parties={P01={state='ACTIVE',injuryCause='OLD_NONTERMINAL_MARKER'}}
+            r:RestorePayload(_HttpService:JSONEncode(data))
+            r:OnUpdate(.05)
+            assert(clockCalls==1 and advancedMs==50,'active run or pending replay incorrectly frozen')
         ''')
 
 

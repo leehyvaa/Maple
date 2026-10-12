@@ -758,10 +758,10 @@ module.exports = {
     "es": "Presagio del sello roto"
   },
   "event.life_spring.prompt": {
-    "ja": "暗闇の中で神秘的な光を放つ泉を発見した。澄んだ水面を見つめていると、傷や疲労が洗い流されるようだ。ここで少し休んでいこうか？\n\n70%の確率でパーティ全員の軽傷・重傷とHPを完全に回復する。30%の確率でパーティ全員が最大HPの30%のダメージを受け、50ティックの間受けるダメージが20%増加する。",
-    "zh-cn": "在黑暗中发现了一处散发着神秘光芒的泉水。凝视清澈的水波，伤痛与疲惫仿佛都将被洗涤一空。要在这里稍作休息吗？\n\n70%概率完全恢复全队队员的轻伤、重伤和生命值。30%概率全队队员受到相当于最大生命值30%的伤害，并在50嘀嗒内受到的伤害增加20%。",
-    "zh-tw": "在黑暗中發現了一處散發著神秘光芒的泉水。凝視清澈的水波，傷痛與疲憊彷彿都將被洗滌一空。要在這裡稍作休息嗎？\n\n70%機率完全恢復全隊隊員的輕傷、重傷和生命值。30%機率全隊隊員受到相當於最大生命值30%的傷害，並在50嘀嗒內受到的傷害增加20%。",
-    "es": "Descubriste un manantial que emite una luz mística en la oscuridad. Al contemplar sus aguas cristalinas, parece que las heridas y el cansancio se desvanecerán. ¿Descansamos un momento aquí?\n\n70% de probabilidad de curar completamente las heridas leves y graves y los PS de todo el grupo. 30% de probabilidad de que todos los miembros del grupo reciban un daño equivalente al 30% de sus PS máximos y sufran un 20% más de daño durante 50 pulsos."
+    "ja": "暗闇の中で神秘的な光を放つ泉を発見しました。少し休んでいきますか？",
+    "zh-cn": "在黑暗中发现了一处散发着神秘光芒的泉水。要在这里稍作休息吗？",
+    "zh-tw": "在黑暗中發現了一處散發著神秘光芒的泉水。要在這裡稍作休息嗎？",
+    "es": "Descubrieron un manantial que brilla con una luz mística en la oscuridad. ¿Descansamos aquí un momento?"
   },
   "event.life_spring.result.failure": {
     "ja": "水に触れた瞬間、冷たい呪いが体を貫いた。汚染された泉だった！パーティ全員が最大HPの30%のダメージを受けた。これから50ティックの間、受けるダメージが20%増加する。",

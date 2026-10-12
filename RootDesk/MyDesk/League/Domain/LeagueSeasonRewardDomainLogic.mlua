@@ -186,6 +186,25 @@ script LeagueSeasonRewardDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildTableView()
+		-- Read-only season-end reward table (tier ladder × rank band) for the entry screen's 리그보상 card (2026-10-11).
+		-- Same bands GetSeasonItems pays from; nothing is enqueued or granted here.
+		if not self:EnsureLoaded() then
+			return { available = false, tiers = {} }
+		end
+		local tiers = {}
+		for _, tier in ipairs(_LeagueCatalogLogic:GetTiers()) do
+			local bands = {}
+			for _, band in ipairs(self.CachedSeasonBands[tier.tierId] or {}) do
+				table.insert(bands, { minRank = band.minRank, maxRank = band.maxRank,
+					items = self:BuildItemViews(band.items) })
+			end
+			table.insert(tiers, { tierId = tier.tierId, tierOrder = tier.tierOrder or 0, bands = bands })
+		end
+		return { available = #tiers > 0, tiers = tiers }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildPreview(table settlement)
 		-- Previews the regular-season rank reward on the settlement that ends the regular rounds (whether the
 		-- season completes or moves on to the playoff); every other settlement carries none.

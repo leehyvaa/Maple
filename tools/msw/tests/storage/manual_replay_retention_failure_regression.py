@@ -62,7 +62,7 @@ class ManualReplayRetentionFailureRegression(base._ManualReplayRetentionBacklogB
             restoreDomains();manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true
             coordinator:Initialize();commitFails=false
             assertReply(sendClaim(requestFrames[#requestFrames].requestId),true,'OK')
-            assert(#deleteAttempts==2 and missingDeletes==1)
+            assert(#deleteAttempts==1 and missingDeletes==0) -- confirmed absence completes the retry without another Delete
             assert(reservationCount(durable.RunHistory)==1)
             assertRetainedReplays()
         ''')

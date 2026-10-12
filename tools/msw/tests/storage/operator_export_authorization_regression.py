@@ -197,7 +197,7 @@ class OperatorExportAuthorizationTests(unittest.TestCase):
             local explorer=_OperatorDataExplorerLogic
             local session={scan={id='scan-1',offset=1,limit=1,exported=0,failed=0,
                 pages={GetCurrentPageDatas=function() return {{UserId='synthetic-other-account'}} end}},
-                pendingArchiveProfile='synthetic-other-account',exportRaw='{"kind":"synthetic-export"}'}
+                pendingArchiveProfile='synthetic-other-account',archiveRaw='{"kind":"synthetic-export"}'}
             explorer.Sessions.delegated=session
             local sends=0
             _LiveOpsTransportStorageLogic={
@@ -222,7 +222,7 @@ class OperatorExportAuthorizationTests(unittest.TestCase):
             _LiveOpsTransportStorageLogic={
                 Request=function() return {ok=true,present=false,count=0,failed=0} end,
                 Send=function() sends=sends+1 return true end}
-            explorer.ExportAccount=function()
+            explorer.EncodeAccountExport=function()
                 roster.entries.delegated.enabled=false
                 return {ok=false,code='CAPABILITY_FORBIDDEN'}
             end

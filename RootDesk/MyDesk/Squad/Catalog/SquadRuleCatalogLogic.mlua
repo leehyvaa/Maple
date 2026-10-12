@@ -168,6 +168,22 @@ script SquadRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string GetLeagueScoreOnlyRewardRule()
+		-- Pinned on a league run when it starts (2026-10-11): only the league score and the match chest are earned.
+		-- Runs and jobs without the pin (started by older builds) keep the legacy exploration payout.
+		return "LEAGUE_SCORE_ONLY_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveLeagueRewardRule(string squadId, string rewardMode)
+		-- The rule a new run of this squad pins at start; "" means the ordinary exploration payout.
+		if rewardMode == "STANDARD" and squadId ~= nil and squadId ~= "" and squadId == self:GetLeagueSquadId() then
+			return self:GetLeagueScoreOnlyRewardRule()
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method string GetPrototypeDefaultSquadId()
 		-- Kept only as a read-time alias so saves created by the prototype remain loadable.
 		return "squad-" .. "m" .. "1-default"

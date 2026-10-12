@@ -1,6 +1,10 @@
 @Logic
 script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 
+	property string RestNoticeKey = ""
+	property boolean RestNoticeOpen = false
+	property number RestNoticeAutoCloseRemaining = 0
+
 	@ExecSpace("ClientOnly")
 	method void RenderNodeFunctionChoice(table playerParty)
 		-- Shows or hides the yes/no node-function choice popup based solely on the server-projected
@@ -11,6 +15,10 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			return
 		end
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildNodeFunctionChoice(playerParty)
+		-- Observed on every pass so the move tracking never skips a node; a server choice outranks the notice.
+		local restNotice = playerParty ~= nil and self:ObserveRestArrival(facadeView, playerParty) and dto.visible ~= true
+		if restNotice then dto = _ManualExplorationMapViewPolicyLogic:BuildRestArrivalNotice() end
+		self.RestNoticeOpen = false
 		if dto.visible ~= true then
 			facadeView.GetNodeFunctionChoiceRoot().Enable = false
 			facadeView.SetNodeFunctionChoiceOpen( false)
@@ -53,6 +61,7 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		end
 		facadeView.GetNodeFunctionChoiceRoot().Enable = true
 		facadeView.SetNodeFunctionChoiceOpen( true)
+		self.RestNoticeOpen = restNotice
 		if facadeView.GetRequestPhase() == "IDLE" then
 			facadeView.GetNodeFunctionChoiceYesButton().Enable = true
 			facadeView.GetNodeFunctionChoiceNoButton().Enable = dto.singleConfirm ~= true
@@ -67,10 +76,74 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ObserveRestArrival(table facadeView, table playerParty)
+		-- The server publishes successful rest arrivals, independent of cooldowns or intermediate move renders.
+		local run = facadeView.GetRun()
+		local runId = run ~= nil and tostring(run.runId or "") or ""
+		local nodeId = tostring(playerParty.nodeId or "")
+		if runId ~= self._T.restRunId then
+			self._T.restRunId = runId
+			self._T.restSequence = 0
+			self.RestNoticeKey = ""
+			self.RestNoticeAutoCloseRemaining = 0
+		end
+		local status = playerParty.currentNodeFunction
+		local sequence = status ~= nil and status.kind == "REST" and (status.restArrivalSequence or 0) or 0
+		local key = runId .. "|" .. nodeId .. "|" .. tostring(sequence)
+		if runId ~= "" and sequence > (self._T.restSequence or 0) then
+			self._T.restSequence = sequence
+			local live = _LiveAutoExplorationHandoffLogic:HasLiveJob()
+			-- Live automatic exploration shows the same notice and closes it itself; archived replays do not.
+			if live or facadeView.GetAutoReplayActive() ~= true then
+				self.RestNoticeKey = key
+				self.RestNoticeAutoCloseRemaining = live and 3 or 0
+				log("DE-MANUAL REST_ARRIVAL_NOTICE node=" .. nodeId .. " sequence=" .. tostring(sequence))
+			end
+		end
+		return sequence > 0 and self.RestNoticeKey == key
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcknowledgeRestNotice()
+		-- The notice's 확인 (or the dismiss route) closes it locally; no command reaches the server. False when
+		-- the popup is a server node-function choice, which still answers through its command.
+		if not self.RestNoticeOpen then return false end
+		self.RestNoticeOpen = false
+		self.RestNoticeKey = ""
+		self.RestNoticeAutoCloseRemaining = 0
+		local facadeView = _ManualExplorationViewRegistryLogic:GetContext("default")
+		if facadeView ~= nil and isvalid(facadeView.GetNodeFunctionChoiceRoot()) then
+			facadeView.GetNodeFunctionChoiceRoot().Enable = false
+			facadeView.SetNodeFunctionChoiceOpen(false)
+		end
+		log("DE-MANUAL REST_ARRIVAL_NOTICE_CLOSED")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Automatic exploration never waits for the viewer to acknowledge an informational rest notice.
+		if not self.RestNoticeOpen or self.RestNoticeAutoCloseRemaining <= 0 then return end
+		self.RestNoticeAutoCloseRemaining = math.max(0, self.RestNoticeAutoCloseRemaining - delta)
+		if self.RestNoticeAutoCloseRemaining == 0 then self:AcknowledgeRestNotice() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Notice ownership and arrival observations belong only to this client session.
+		self.RestNoticeKey = ""
+		self.RestNoticeOpen = false
+		self.RestNoticeAutoCloseRemaining = 0
+		self._T.restRunId = nil
+		self._T.restSequence = nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyLook(Entity root, table dto)
 		-- Writes the gold kicker and the small scene of the find; an older layout without them still renders.
 		local window = isvalid(root) and root:GetChildByName("Window") or nil
 		if not isvalid(window) then return end
+		self:PlaceWindow(root, window, dto.variant == "REST")
 		local kicker = window:GetChildByName("Kicker")
 		if isvalid(kicker) and kicker.TextGUIRendererComponent ~= nil then
 			kicker.TextGUIRendererComponent.Text = dto.kicker or ""
@@ -85,6 +158,31 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			art.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 		end
 		stage.Enable = ruid ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceWindow(Entity root, Entity window, boolean clearSupply)
+		-- The rest notice is about the supply gauge, which the centered window covers at the bottom of the map
+		-- (2026-10-11): that notice lifts the window just above the gauge; every other popup stays centered.
+		local transform = window.UITransformComponent
+		if transform == nil then return end
+		if self._T.windowBaseY == nil then self._T.windowBaseY = transform.anchoredPosition.y end
+		local baseY = self._T.windowBaseY
+		local lift = 0
+		local chip = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/HeaderStatus/SupplyChip")
+		local corners = clearSupply and isvalid(chip) and isvalid(root) and root.UITransformComponent ~= nil
+			and chip.UITransformComponent:GetWorldCorners() or nil
+		if corners ~= nil and #corners >= 4 then
+			-- The gauge top in the popup root's center-origin space; the window hangs from that same center.
+			local chipTop = -math.huge
+			for _, corner in ipairs(corners) do
+				chipTop = math.max(chipTop, root.UITransformComponent:ToLocalPoint(Vector3(corner.x, corner.y, 0)).y)
+			end
+			local windowBottom = baseY - transform.RectSize.y * transform.Pivot.y
+			local gap = 2 * _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
+			lift = math.max(0, chipTop + gap - windowBottom)
+		end
+		transform.anchoredPosition = Vector2(transform.anchoredPosition.x, baseY + lift)
 	end
 
 	@ExecSpace("ClientOnly")

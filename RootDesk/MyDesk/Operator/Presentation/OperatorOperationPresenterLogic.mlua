@@ -93,6 +93,7 @@ script OperatorOperationPresenterLogic extends Logic
 		local names = { gold = self:O("asset_gold"), dimension_crystal = self:O("asset_crystal"),
 			expedition_token = self:O("asset_token"), dimension_crystal_fragment = self:O("asset_fragment") }
 		if id == "energy" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.workspace.asset_energy") end
+		if id == "league_ticket" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.workspace.asset_league_ticket") end
 		if names[id] ~= nil then return names[id] end
 		if self:IsClient() then
 			if string.sub(id,1,12)=="skill_stone." then
@@ -119,6 +120,9 @@ script OperatorOperationPresenterLogic extends Logic
 		if not ok or type(data) ~= "table" then return "\n" .. self:O("attachments_unreadable") end
 		local rows = {}
 		if type(data.energy) == "number" and data.energy > 0 then table.insert(rows,self:AssetName("energy") .. " × " .. tostring(data.energy)) end
+		if type(data.leagueTicket) == "number" and data.leagueTicket > 0 then
+			table.insert(rows, self:AssetName("league_ticket") .. " × " .. tostring(data.leagueTicket))
+		end
 		for _, group in ipairs({ "items", "wallet", "stackables" }) do
 			for id, amount in pairs(data[group] or {}) do
 				if id == "dimension_crystal" then

@@ -299,6 +299,24 @@ class SharedOverlayLifetime(unittest.TestCase):
             assert(notice:ShowNotice({message='first',reason='FIRST',onConfirm=function() confirmed=confirmed+1 end}))
         ''')
 
+    def test_informational_auto_close_starts_when_presented_and_never_accepts_choices(self):
+        self.prepare_notice()
+        self.check('''
+            assert(_NoticeQueuePolicyLogic:Normalize({message='choice',autoCloseSeconds=3,
+                onConfirm=function()end}).autoCloseSeconds==0)
+            notice:ShowNotice({message='food',reason='FOOD',autoCloseSeconds=3})
+            notice:OnUpdate(100)
+            assert(notice.CurrentNotice.reason=='FIRST' and confirmed==0)
+            notice:HandleConfirm();_TimerService.callbacks[notice.TransitionTimerId]()
+            assert(notice.CurrentNotice.reason=='FOOD' and notice.AutoCloseRemaining==3)
+            notice:OnUpdate(2.9);assert(not notice.IsTransitioning)
+            notice:OnUpdate(.2);assert(notice.IsTransitioning)
+            _TimerService.callbacks[notice.TransitionTimerId]()
+            assert(notice.CurrentNotice==nil and not notice.PopupRoot.Enable and confirmed==1)
+            notice:ShowNotice({message='later',reason='LATER'})
+            notice:OnUpdate(100);assert(notice.IsShowing and not notice.IsTransitioning)
+        ''')
+
     def test_notice_failed_timer_reservation_completes_and_advances_fifo(self):
         self.prepare_notice()
         self.check('''
@@ -367,6 +385,23 @@ class SharedOverlayLifetime(unittest.TestCase):
             notice:HandleConfirm(); _TimerService.callbacks[notice.TransitionTimerId]()
             assert(confirmed==1 and notice.CurrentNotice.reason=='FOLLOWUP' and #notice.NoticeQueue==0)
             assert(not notice.IsTransitioning and notice.PopupRoot.Enable)
+        ''')
+
+    def test_confirmed_keep_once_notice_is_retired_before_return_navigation(self):
+        self.prepare_notice()
+        self.check('''
+            notice.CurrentNotice.resetPolicy='KEEP_ONCE'
+            rewardOverlays=0
+            notice.CurrentNotice.onConfirm=function()
+                rewardOverlays=rewardOverlays+1
+                assert(notice.CurrentNotice==nil and not notice.IsShowing)
+                notice:ResetSession('OPEN_PRODUCT_HOME')
+            end
+            notice:HandleConfirm()
+            local complete=_TimerService.callbacks[notice.TransitionTimerId]
+            complete();complete();notice:HandleConfirm()
+            assert(rewardOverlays==1 and notice.CurrentNotice==nil)
+            assert(not notice.PopupRoot.Enable and #notice.NoticeQueue==0)
         ''')
 
     def test_notice_route_reset_inside_callback_retains_keep_once_without_old_advance(self):

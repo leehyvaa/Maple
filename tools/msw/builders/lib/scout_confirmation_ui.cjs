@@ -4,6 +4,7 @@ const skins = Object.fromEntries(assets.assets.map(a => [a.id, a.ruid]));
 const W = "ScreenRoot/Window", P = W + "/FacilityDialog/ScoutPanel";
 const T = "MOD.Core.TextGUIRendererComponent";
 const S = "MOD.Core.SpriteGUIRendererComponent";
+const { applyClinicCostConfirmUI } = require("./cost_confirm_panel_ui.cjs");
 
 function ensureScoutTicketTooltips(b) {
   const chips = [W+"/ScoutTicketChip", W+"/ScoutInstantChip"];
@@ -71,5 +72,7 @@ function applyScoutConfirmationUI(b) {
     b.patchComponent(slot+"/InstantButton",S,{ImageRUID:{DataId:skins["button-danger-safe"]},Type:1});
     if (b.find(slot+"/InstantButton/TouchArea")) b.patch(slot+"/InstantButton/TouchArea",{rect_size:[300,88]});
   }
+  // The clinic instant-complete confirmation is the sibling S panel of ScoutPanel (lib/cost_confirm_panel_ui.cjs).
+  applyClinicCostConfirmUI(b);
 }
 module.exports = {applyScoutConfirmationUI, P};

@@ -524,7 +524,7 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, item in ipairs(cue.drops) do
 					local ruid = _PlacementCombatEffectsPresenterLogic:ResolveDropIcon(item, catalog)
 					if ruid ~= "" and (item.quantity or 0) > 0 then
-						table.insert(icons, { ruid = ruid, itemId = item.resourceId or item.templateId or "" })
+						table.insert(icons, { ruid = ruid, itemId = item.resourceId or item.templateId or "", topGrade = item.topGrade == true })
 						if not seen[ruid] then seen[ruid] = true table.insert(preload, ruid) end
 						local stone = _GrowthItemCatalogLogic:GetSkillStoneVisual(item.templateId or "")
 						if stone ~= nil and stone.iconRuid ~= "" and not seen[stone.iconRuid] then
@@ -545,13 +545,15 @@ script PlacementCombatPresenterLogic extends Logic
 		local icons = self.DropIcons[unitId] or {}
 		local point = record.deathPosition or _CombatGridGeometryLogic:Cell(record.cell)
 		local origin = Vector2(point.x, point.y + 22)
+		local pitch = _UIFloatingIconFxLogic.DropIconPixels + 2
 		for index, item in ipairs(icons) do
-			-- 32px icons land almost touching (2px gap), with a narrow shared-origin fan.
-			local offset = (index - (#icons + 1) / 2) * 34
+			-- Icons land almost touching (2px gap), with a narrow shared-origin fan.
+			local offset = (index - (#icons + 1) / 2) * pitch
 			local landing = Vector2(point.x + offset, point.y + 16)
 			local sequenceId = _UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, item.ruid,
 				origin, landing, 3 + index % 2)
 			_UIFloatingIconFxLogic:ApplyDropItemIcon(self.DropRoot, sequenceId, item.itemId)
+			if item.topGrade then _UIFloatingIconFxLogic:HighlightDrop(self.DropRoot, sequenceId) end
 		end
 	end
 
