@@ -202,11 +202,14 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| Timing inactive | Open `MINING` or `LOCKPICK` | Active activity token and matching mini-game kind | Reset prior timer, create 4-strike or 5-check sequence, disable action input | `READY` |
+| Timing inactive | Open `MINING` or `LOCKPICK` | Active activity token and matching mini-game kind | Reset prior timer, progress 0/420 and hit count 0; mining places one actor NE of the central ore and centers the footer | `READY` |
 | `READY` | 0.65 seconds elapse | Same activity token, screen session, and mini-game kind | Enable button/SPACE and start the round clock | `ACTIVE` |
-| `ACTIVE` | Button pressed / SPACE key-down or round timeout | Same sequence still owns input and mini-game popup is enabled in hierarchy | Freeze input, score once, update feedback/progress and cumulative cracks or lock pins | `FEEDBACK` |
-| `FEEDBACK` | 0.55 seconds elapse | More attempts remain | Advance the attempt and randomize the next lock target when applicable | `READY` |
-| `FEEDBACK` | 0.55 seconds elapse | All attempts judged | Floor the attempt average and stage one result | Result presentation |
+| `ACTIVE` | Timer tick for `MINING` | Same activity and screen owner | Sample the updated angle into both needle and pickaxe in the same frame; bounce together and keep the gauge above the pickaxe | `ACTIVE` |
+| `ACTIVE` | Button pressed / SPACE key-down or round timeout | Same sequence still owns input and mini-game popup is enabled in hierarchy | Freeze input; add blue/green/yellow/red progress 420/105/60/28 once, update hit count and feedback; mining swings the pickaxe and selects one ore sprite (0% intact, >0–<50% light cracks, 50–<100% deep cracks, 100% rubble) | `FEEDBACK` |
+| `FEEDBACK` | 0.3 seconds elapse | Progress below 420 and kind `MINING` | Walk clockwise NE → SE → SW → NW → NE; keep input locked and the gauge above the moving pickaxe | `MOVING` |
+| `MOVING` | 0.48 seconds elapse | Same activity and screen owner | Arrive at the next diagonal, randomize the color band and resume button/SPACE input | `ACTIVE` |
+| `FEEDBACK` | 0.3 seconds elapse | Progress below 420 and kind `LOCKPICK` | Randomize the next color band ahead of the needle and resume input | `ACTIVE` |
+| `FEEDBACK` | 0.3 seconds elapse | Progress 420 (at most 15 hits) | Stage one bounded hit-count score, clear timer, and restore mining's shared UI layout | Result presentation |
 | Spike `MEMORIZE` | Reveal time elapses | Same screen session and `SPIKE_PATH` owner | Hide the six-cell route and require input on the start cell | Spike `READY` |
 | Spike `READY` | Drag crosses the next safe segment | Captured touch, valid continuous segment | Advance progress; a rejected segment stops at the last valid point until the pointer returns | Spike `READY` or result presentation |
 | Spike `READY` | Captured drag is released | The attempt started on the start cell | Stage the existing partial score; a completed route stages the score maximum | Result presentation |

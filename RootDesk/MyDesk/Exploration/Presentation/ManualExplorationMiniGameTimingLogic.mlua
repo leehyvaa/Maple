@@ -95,6 +95,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Uses the same clockwise angle convention as the input judge: zero points upward.
 		local part = self:FindPart(path)
 		if not isvalid(part) or part.LineGUIRendererComponent == nil then return end
+		if string.sub(path, 1, 12) == "MiningPanel/" then
+			_ManualExplorationMiningArtLogic:DrawArc(part, center, halfWidth, colorValue, width, radius)
+			return
+		end
 		local points = part.LineGUIRendererComponent.Points
 		points:Clear()
 		local segments = math.max(4, math.ceil(halfWidth / 3))
@@ -111,7 +115,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			return { span = 360, radius = 146, width = self:GetTuning().lockStroke, red = "LockPanel/Track/ZoneRed",
 				yellow = "LockPanel/Track/ZoneYellow", green = "LockPanel/Track/TargetArc", blue = "LockPanel/Track/PerfectArc" }
 		end
-		return { span = self:GetTuning().miningSpan, radius = 250, width = self:GetTuning().miningStroke, red = "MiningPanel/Arc/ZoneRed",
+		return { span = self:GetTuning().miningSpan, radius = 105, width = self:GetTuning().miningStroke, red = "MiningPanel/Arc/ZoneRed",
 			yellow = "MiningPanel/Arc/ZoneYellow", green = "MiningPanel/Arc/ZoneGreen", blue = "MiningPanel/Arc/ZoneBlue",
 			needle = "MiningPanel/Arc/Needle" }
 	end
@@ -194,12 +198,13 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			direction = kind == "LOCKPICK" and self:RandomDirection() or 1,
 			hits = 0, progress = 0, swept = 0, phase = "READY", phaseAt = now, lastTick = now }
 		self._T.round = round
-		for index = 1, 4 do
-			local crack = self:FindPart("MiningPanel/OreArt/Crack" .. tostring(index))
-			if isvalid(crack) then crack.Enable = false end
+		if kind == "MINING" then
+			_ManualExplorationMiningPresenterLogic:Begin(round, ctx)
+			_ManualExplorationMiningArtLogic:SetOreProgress(0, tuning.goal)
 		end
 		ctx.MiniGameActionButton.Enable = false
 		self:SetProgress(0)
+		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.hits") .. " 0"
 		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  0%")
 		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.ready"), true)
 		self:PlaceZone(round)
@@ -251,6 +256,16 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		round.lastTick = now
 		local elapsed = math.max(0, now - round.phaseAt)
 		local tuning = self:GetTuning()
+		if round.kind == "MINING" and round.phase ~= "ACTIVE" and round.phase ~= "MOVING" then
+			_ManualExplorationMiningPresenterLogic:Frame(round, elapsed)
+		end
+		if round.phase == "MOVING" then
+			if _ManualExplorationMiningPresenterLogic:Move(round, elapsed) then
+				self:PlaceZone(round)
+				self:Activate(round, now)
+			end
+			return
+		end
 		if round.phase == "READY" then
 			if elapsed >= tuning.readySeconds then
 				self:Activate(round, now)
@@ -263,6 +278,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			if elapsed < tuning.feedbackSeconds then return end
 			if round.progress >= tuning.goal then
 				self:Finish(round)
+			elseif round.kind == "MINING" then
+				_ManualExplorationMiningPresenterLogic:StartMove(round, now)
 			else
 				self:PlaceZone(round)
 				self:Activate(round, now)
@@ -314,6 +331,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		else
 			local needle = self:FindPart(round.layout.needle)
 			if isvalid(needle) then needle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle) end
+			_ManualExplorationMiningPresenterLogic:Frame(round, 0)
 		end
 		ctx.SetMiniGameValue(round.angle)
 	end
@@ -361,6 +379,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			.. " hits=" .. tostring(round.hits) .. " progress=" .. tostring(round.progress)
 			.. " angle=" .. tostring(round.angle) .. " center=" .. tostring(round.center))
 		if round.kind == "LOCKPICK" then round.direction = self:RandomDirection() end
+		if round.kind == "MINING" then
+			_ManualExplorationMiningArtLogic:SetOreProgress(round.progress, tuning.goal)
+			_ManualExplorationMiningPresenterLogic:Frame(round, 0)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -375,25 +397,19 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AnimateImpact(table round, number elapsed)
-		-- Pulses the mechanism/ore and reveals mining cracks as the progress fills.
+		-- Pulses the mechanism or current ore stage throughout the hit feedback.
 		local path = round.kind == "LOCKPICK" and "LockPanel/Track/Mechanism" or "MiningPanel/OreArt"
 		local part = self:FindPart(path)
 		if isvalid(part) then
 			local pulse = math.sin(math.min(1, elapsed / 0.25) * math.pi) * 0.09
 			part.UITransformComponent.UIScale = Vector3(1 + pulse, 1 + pulse, 1)
 		end
-		if round.kind == "MINING" then
-			local shown = math.ceil(4 * round.progress / math.max(1, self:GetTuning().goal))
-			for index = 1, 4 do
-				local crack = self:FindPart("MiningPanel/OreArt/Crack" .. tostring(index))
-				if isvalid(crack) then crack.Enable = index <= shown end
-			end
-		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Cancel()
 		-- Releases sequence timers; the facade still owns other minigame and result timers.
+		_ManualExplorationMiningPresenterLogic:Cancel()
 		local timerId = self._T.timerId or 0
 		if timerId > 0 then
 			_TimerService:ClearTimer(timerId)
