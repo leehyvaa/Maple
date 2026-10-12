@@ -26,12 +26,28 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		    end
 		end
 		self:Prepare()
+		self:ApplyRepresentativeAvatar()
 		log("[VRF] ARROW_UI_READY theme=bamboo arena=940x424 controls=arrows_wasd_drag")
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyRepresentativeAvatar()
+		-- Each round resolves the logged-in account's representative avatar, including its full costume.
+		local avatar = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel/Player/Avatar")
+		local player = _UserService.LocalPlayer
+		if not isvalid(avatar) or not isvalid(player) then return end
+		local costume = avatar.CostumeManagerComponent
+		local account = player.PlayerComponent
+		if costume == nil or account == nil or account.UserId == "" then return end
+		costume.UseCustomEquipOnly = false
+		costume.DefaultEquipUserId = account.UserId
+		avatar.Enable = true
+		log("[VRF] ARROW_REPRESENTATIVE_AVATAR source=local_account customOverrides=false")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Prepare()
-		-- Rasterizes the authored forest, character, arrows and hit feedback once per UI session.
+		-- Rasterizes the authored forest, arrows and hit feedback once per UI session.
 		local root = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel")
 		if not isvalid(root) or self._T.ready == root then return end
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)

@@ -54,10 +54,15 @@ function apply(b) {
  }
  b.patch(p('Player'),{pos:[0,0],display_order:40});
  b.patchComponent(p('Player'),TYPE+'UITransformComponent',{UIScale:{x:.7,y:.7,z:1}});
- b.patchComponent(p('Player/Cloak'),TYPE+'PolygonGUIRendererComponent',{Color:hex('#203D45')});
- poly('Player/Hood',[[-26,8],[0,29],[26,8],[15,5],[-15,5]],'#C7A462',8);
- b.line(p('Player/HatBand'),{points:[{pos:[-18,8],color:'#785B31',width:3},{pos:[18,8],color:'#785B31',width:3}],rect_size:[60,60],is_flexible:false});b.patch(p('Player/HatBand'),{display_order:9});
- b.patch(p('Player/Halo'),{enable:false});
+ // Keep the collision anchor; the native avatar inherits this player's movement.
+ for(const name of ['Cloak','Hood','Face','Eyes','Buckle','Halo','HatBand']) {
+   if(b.find(p('Player/'+name)))b.patch(p('Player/'+name),{enable:false});
+ }
+ b.avatar(p('Player/Avatar'),{pos:[0,2],rect_size:[72,84],preserve_avatar:1,raycast:false});
+ b.patch(p('Player/Avatar'),{display_order:10});
+ const costume={Enable:true,UseCustomEquipOnly:false,DefaultEquipUserId:''};
+ for(const slot of ['Body','Cap','Cape','Coat','EarAccessory','Ear','EyeAccessory','FaceAccessory','Face','Glove','Hair','Longcoat','OneHandedWeapon','Pants','Shoes','SubWeapon','TwoHandedWeapon'])costume['Custom'+slot+'Equip']='';
+ b.upsertComponent(p('Player/Avatar'),TYPE+'CostumeManagerComponent',costume);
  b.patch(p('HitFlash'),{display_order:50});
  b.setComponentEnabled(p('HitFlash'),TYPE+'SpriteGUIRendererComponent',false);
  // This world uses the shared vector-to-pixel presentation path for visible shapes.
