@@ -242,7 +242,6 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return restResult end
-			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			stop = "USER_CHOICE"
 		elseif command == "AMBUSH" or command == "AMBUSH_DEFEND" then
 			local ambushResult = _ManualExplorationPartyDomainLogic:ApplyAmbush(run, party)
@@ -566,8 +565,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 			return "NPC_SQUAD_COLLISION"
 		end
-		if party.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then
-			-- A recovery move must not start farming, an event, or a fresh node battle on arrival.
+		local destination = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
+		local restArrival = destination ~= nil and (destination.nodeType == "REST" or destination.nodeType == "PORT")
+		if not restArrival and party.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then
+			-- Recovery moves skip hostile/optional functions; safe rest still maintains immediately.
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""

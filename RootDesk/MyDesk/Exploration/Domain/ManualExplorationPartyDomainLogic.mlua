@@ -462,6 +462,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		if previousNodeId ~= targetNodeId then
 			moverParty.collapseLastRelocationTick = run.elapsedTicks or 0
+			-- A new physical arrival may rest again, even at the same node in the same dungeon tick.
+			if moverParty.restArrival ~= nil then moverParty.restArrival.nodeId = "" end
 		end
 		self:ResolveArrivalTraceIntel(run, moverParty, targetNodeId, previousNodeId)
 		self:RefreshProximityIntelAfterRelocation(run, moverParty)
@@ -564,7 +566,13 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyRest(table run, table partyIn, string restKind)
+		-- Applies one rest recovery; node rest is owned by the current physical arrival.
 		local party = partyIn
+		-- A repeated handler/legacy command for this arrival must not heal twice; relocation clears nodeId.
+		local arrival = party.restArrival
+		if restKind == "REST_NODE" and arrival ~= nil and arrival.nodeId == party.nodeId then
+			return { ok = true, code = "OK", alreadyApplied = true }
+		end
 		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
 		-- Returns a structured HP envelope so the caller can propagate member-HP failures.
 		local restMode = restKind == "FULL" and "FULL_REST" or "REST_NODE"
@@ -573,12 +581,13 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
 		if not hpResult.ok then return hpResult end
 		if restKind == "REST_NODE" then
-			if party.restSupplyClaimed[party.nodeId] ~= true then
-				_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.min(party.maxSupply
-					or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply
-					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN")))
-				party.restSupplyClaimed[party.nodeId] = true
-			end
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.min(party.maxSupply
+				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN")))
+			-- Retain the legacy history for old readers; it no longer limits future arrivals.
+			party.restSupplyClaimed = party.restSupplyClaimed or { schemaVersion = 1 }
+			party.restSupplyClaimed[party.nodeId] = true
+			party.restArrival = { nodeId = party.nodeId, sequence = (arrival ~= nil and arrival.sequence or 0) + 1 }
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_TRACE_REDUCTION"))
 		else

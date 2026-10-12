@@ -1210,6 +1210,19 @@ script PlayerRunStateComponent extends Component
 		local data = ephemeralRunId ~= "" and self:GetEphemeralRuntimeData(ephemeralRunId) or persisted
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
 		if manual == nil then self._T.sharedBossFrameClock = nil; return end
+		-- Retained settlement/replay data can still contain ENGAGED rivals; it is no longer a live dungeon.
+		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if data.state == "FINISHED_UNCLAIMED" or data.state == "CLAIMED"
+			or data.run.state == "FINISHED_UNCLAIMED" or data.run.state == "CLAIMED"
+			or _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, manual) then
+			if self._T.sharedBossFrameClock ~= nil and not Environment:IsPublishedPlay() then
+				log("[VRF] BOSS_CLOCK_STOPPED_TERMINAL run=" .. tostring(data.run.runId)
+					.. " state=" .. tostring(data.run.state))
+			end
+			self._T.sharedBossFrameClock = nil
+			self._T.sharedBossRecovery = nil
+			return
+		end
 		if not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
 			self._T.sharedBossFrameClock = nil
 			self._T.sharedBossRecovery = nil

@@ -130,20 +130,11 @@ script ManualExplorationNodeDomainLogic extends Logic
 			and party.partyId == run.playerPartyId
 		local isArrivalChoice = playerArrival
 			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalChoiceNodeFunctionKind(functionStatus.kind)
-		if mode == "PLAYER_ARRIVAL" and functionStatus.kind == "REST" then
-			-- A player's rest node maintains itself on arrival (no yes/no popup). With no button left to
-			-- resume it, a cooling rest node is simply passed through: no choice and no wait defer.
-			if functionStatus.available ~= true then
-				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
-				if not Environment:IsPublishedPlay() then log("DE-MANUAL REST_ON_ARRIVAL_SKIPPED party=" .. tostring(party.partyId)
-					.. " node=" .. tostring(node.nodeId) .. " reason=" .. tostring(functionStatus.statusCode)
-					.. " remaining=" .. tostring(functionStatus.remainingTicks)) end
-				return functionStatus.statusCode
-			end
-			-- A rest choice saved by an older build for this node is answered by this maintenance, so it closes.
+		if functionStatus.kind == "REST" then
+			-- Every physical arrival maintains immediately; repeated resolution of it is idempotent in ApplyRest.
+			-- Clear old saved choices/waits without consulting their legacy cooldowns.
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
-			if not Environment:IsPublishedPlay() then log("DE-MANUAL REST_ON_ARRIVAL party=" .. tostring(party.partyId)
-				.. " node=" .. tostring(node.nodeId)) end
+			return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
 		end
 		if isArrivalChoice then
 			if functionStatus.available == true then
@@ -471,7 +462,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if encounter.handlerKind == "REST" or encounter.handlerKind == "PORT" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return "FAILURE:" .. tostring(restResult.code) end
-			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
+			if restResult.alreadyApplied ~= true and not Environment:IsPublishedPlay() then
+				log("[VRF] DE-MANUAL REST_ON_ARRIVAL party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId))
+			end
 			return "USER_CHOICE"
 		end
 		if encounter.handlerKind == "BOSS_GATE" then

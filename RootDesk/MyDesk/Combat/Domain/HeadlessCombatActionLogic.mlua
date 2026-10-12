@@ -298,6 +298,13 @@ script HeadlessCombatActionLogic extends Logic
 	method void StepUnitsAdvanceUnit(table ctx, table unit)
 		-- Action priority contract (8th pass, fixed): attack-ready in-range -> WINDUP; out-of-range -> approach;
 		if unit.isSkillObstacle then return end
+		-- A JSON-restored battle can omit the empty skill cooldown map; both selection and windup write it.
+		if unit.cooldownUntil == nil then
+			unit.cooldownUntil = {}
+			if not Environment:IsPublishedPlay() then
+				log("[VRF] COMBAT_COOLDOWNS_RESTORED unit=" .. tostring(unit.id))
+			end
+		end
 		-- cooldown ranged party -> retreat; otherwise wait. Melee never retreats.
 		if unit.sharedBossAnchored == true then
 			-- The anchored shared boss cannot approach; refresh the reach to its engaged party member first.

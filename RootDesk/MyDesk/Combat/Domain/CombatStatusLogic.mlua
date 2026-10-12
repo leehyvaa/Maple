@@ -6,6 +6,14 @@ script CombatStatusLogic extends Logic
 		-- Battle-local buckets own the rows; older field names are aliases of those same objects.
 		local state=unit.combatStatusState
 		if state == nil then state={channels={},owned={}} unit.combatStatusState=state end
+		-- JSON projections omit empty branches even when owned rows or instanceSequence retain the parent.
+		-- Restore only missing containers; keep live effects, ownership and the instance sequence intact.
+		local restored = state.channels == nil or state.owned == nil
+		state.channels = state.channels or {}
+		state.owned = state.owned or {}
+		if restored and not Environment:IsPublishedPlay() then
+			log("[VRF] COMBAT_STATUS_CONTAINERS_RESTORED unit=" .. tostring(unit.id))
+		end
 		for channel,field in pairs(_CombatStatusSemanticsLogic.ChannelFields) do
 			local current=unit[field]
 			if current ~= nil and current ~= state.channels[channel] then state.channels[channel]=current end
