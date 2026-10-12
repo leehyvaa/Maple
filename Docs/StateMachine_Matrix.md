@@ -159,7 +159,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 시연하기 (`OPEN_SHOWCASE_MENU`) | Maker Play·비배포·서버 운영 권한 검사 | SHOWCASE_MENU |
+| PRODUCT_HOME | 시연하기 (`OPEN_SHOWCASE_MENU`) | Maker Play·비배포 검사 (운영 권한과 독립) | SHOWCASE_MENU |
 | SHOWCASE_MENU | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |

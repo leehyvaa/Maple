@@ -929,3 +929,20 @@ Maker Refresh→빌드→Play 후 Navigate(`OPEN_MINIGAME_TEST`→`START_MINIGAM
 호스트 회귀 72개 통과: 타이밍 21, 위험 미니게임 1(내부 단언 28), 채집·함정 소비 6, 자동 탐험 표현 26, 미니게임 투영 6, 파티 JSON 투영 4, 기능 개방 8. UIBuilder strict lint 및 `git diff --check` 통과. Maker 26.10.0.0 Refresh→빌드→Play에서 빌드 Error 0 / Warning 0, normal Error 0을 확인했다. 12:55:15 `STARTUP_CONTENT_OK datasets=203 rows=40515`, 12:56:53 `MERGE_BINDINGS_PASS oreSprites=4 localeKeys=2 developAccessGate=preserved`가 기동·광물 RUID 바인딩·한국어 문구의 근거다.
 
 develop의 `ShowcaseMenuUILogic.CanAccess`는 Maker Play와 서버의 `OPERATOR_ADMIN_ENABLED`를 요구한다. 현재 계정에서는 Navigate(`OPEN_MINIGAME_TEST`)가 정책에 따라 차단되어 현재 화면이 PRODUCT_HOME으로 유지됐으므로 이번 병합에서 타격·단계 전환의 네이티브 시연을 통과했다고 보고하지 않는다. 권한 검사는 변경하지 않았다. 운영 전송 설정 미지정·시작 smoke 지연 경고는 있었고, 편집 모드로 Stop하여 대기하던 검증 타이머도 종료했다. 선별 로그·보존 검사 스크립트는 `C:/Users/djthe/AppData/Local/Temp/monster-develop-merge-vh4d57/`에 보관했다.
+
+
+### Maker 시연 메뉴 복구 (2026-10-12)
+
+develop 병합으로 들어온 시연 접근 조건이 운영자 권한이 없는 Maker 계정의 본부 버튼과 모든 시연 경로를 숨기고 있었다. ShowcaseMenuUILogic.CanAccess는 Maker Play·비배포 환경만 검사하고, HeadquartersLifecycleSupportLogic의 ShowcaseMenuButton에서는 OPERATOR_ADMIN_ENABLED 의존성을 제거했다. 운영 관리 버튼·운영 명령과 서버 권한 검사는 유지한다. UI 투어 카탈로그는 현재 UI에서 재생성했으며 43개 그룹·192개 페이지다.
+
+Maker map01, CoreVersion 26.10.0.0에서 Refresh 후 build Error 0·Warning 0. 실제 본부/시연 메뉴의 ButtonClickEvent가 호출하는 Navigate 경로로 스킬·사운드·배경·미니게임·UI 둘러보기 진입, 대상 루트 EnabledInHierarchy/VisibleInHierarchy, 이전 메뉴의 숨김과 본부 복귀를 확인했다. 운영 권한은 false였고 운영 버튼은 숨김을 유지했다. UI 투어 전체 192개 페이지 순환은 호스트 회귀로 검사했으며, 네이티브에서는 진입 페이지와 시연 메뉴 복귀를 확인했다.
+
+- 13:07:19 `[VRF] DEMO_HOME_PASS entryVisible=true operator=false`
+- 13:07:25 `[VRF] DEMO_RESTORE_PASS demos=5 homeReturn=true`
+- 13:06:26 `[VRF] DEMO_MINING_PASS stages=1,2,3,3,4 progress=420 feedback=true retry=1`
+- 13:06:28 `[VRF] DEMO_RUNTIME_PASS mining=true lock=true cleanup=true home=true`
+- 13:07:54 `[VRF] DEMO_ART_CONNECTION_PASS actors=true workspace=D:\NexonMaple\Maple`
+
+초기 스킬 시연 진입 때 로컬 아트 저장 도구가 꺼져 있어 13:06:00에 GET /v1/presets ClientRetryExceeded가 1회 발생했다. 현재 체크아웃의 preset-service.cjs를 시작한 뒤 같은 Play에서 다섯 메뉴를 다시 검증했고, 13:07:19~13:07:54 최종 구간의 runtime Error는 0이다. 실제 아트 저장 위치와 캐릭터·표적 생성도 확인했다. 보정값 저장 요청은 보내지 않았다. 운영 전송 설정 미지정 경고는 별도로 남아 있다.
+
+호스트 검사 31개 통과: ui_tour.test.cjs 6개, ui_tour_runtime_regression.py 17개, launch_feature_gate_regression.py 8개. 배포·비Maker 차단과 버튼 이벤트 해제는 호스트에서 검사했으며 실제 출시 실행은 하지 않았다. Maker는 Stop하여 편집 모드로 반환했다.
