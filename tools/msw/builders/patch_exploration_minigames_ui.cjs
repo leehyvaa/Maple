@@ -225,6 +225,7 @@ function patchMinigames(b) {
   require('./patch_manual_exploration_entity_budget.cjs').apply(b);
   patchMiningBackdrop(b);
   require('./patch_mining_orbit_ui.cjs').apply(b);
+  require('./patch_lockpick_polish_ui.cjs').apply(b);
   return b;
 }
 

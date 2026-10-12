@@ -84,10 +84,13 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.h.load_class("ManualExplorationViewRegistryLogic")
         self.h.load_class("ManualExplorationMiniGameTimingLogic")
         self.h.load_class("ManualExplorationMiningPresenterLogic")
+        self.h.load_class("ManualExplorationLockPresenterLogic")
         self.h.load_class("ManualExplorationMiningArtLogic", {"SetOreProgress"})
         self.lua.execute('''
             _ManualExplorationMiningArtLogic.Prepare=function() end
             _ManualExplorationMiningArtLogic.DrawArc=function() end
+            _ManualExplorationLockPresenterLogic.Prepare=function() end
+            _ManualExplorationLockPresenterLogic.DrawDial=function() end
             function assertOreStage(expected)
                 local g=_ManualExplorationMiniGameTimingLogic
                 for i=1,4 do
@@ -348,6 +351,8 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition.x>0)
             g:Cancel(); fixture('LOCKPICK')
             assert(not g:FindPart('MiningPanel/Miner').Enable)
+            assert(score.UITransformComponent.anchoredPosition.x==-346)
+            g:Cancel()
             assert(score.UITransformComponent.anchoredPosition.x==-385)
         ''')
 
@@ -406,6 +411,58 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(next(timers)==nil and _ManualExplorationMiningPresenterLogic._T.saved==nil)
             assert(not g:FindPart('MiningPanel/Miner').Enable)
             assert(score.UITransformComponent.anchoredPosition.x==-385)
+        ''')
+
+    def test_lock_dial_pixels_match_judge_across_circular_seam(self):
+        self.lua.execute('_ManualExplorationLockPresenterLogic.DrawDial=nil')
+        self.h.load_class('ManualExplorationLockPresenterLogic', {'DrawDial', 'PrepareRing'})
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            local art=_ManualExplorationLockPresenterLogic
+            local part=g:FindPart('LockPanel/Track/ZoneRed/Pixels')
+            local raster={ResetWithColors=function(self,w,h,pixels)
+                self.Width=w; self.Height=h; self.pixels=pixels; assert(#pixels==w*h)
+            end}
+            part.PixelGUIRendererComponent=raster
+            local round={kind='LOCKPICK',layout=g:Layout('LOCKPICK')}
+            assert(round.layout.width==60)
+            local expected={BLUE=Color(.3,.62,1,1),GREEN=Color(.33,.82,.42,1),
+                YELLOW=Color(.98,.8,.27,1),RED=Color(.86,.3,.27,1)}
+            for _,center in ipairs({0,359,90,180,270}) do
+                round.center=center; art:DrawDial(round)
+                local counts={BLUE=0,GREEN=0,YELLOW=0,RED=0}
+                for row=1,raster.Height do for col=1,raster.Width do
+                    local x,y=col-.5-raster.Width/2,row-.5-raster.Height/2
+                    local distance=x*x+y*y
+                    local actual=raster.pixels[(row-1)*raster.Width+col]
+                    if distance>=116*116 and distance<=176*176 then
+                        local zone=g:ClassifyZone(round,math.atan(x,y)*180/math.pi)
+                        local wanted=expected[zone]; counts[zone]=counts[zone]+1
+                        assert(actual.r==wanted.r and actual.g==wanted.g and actual.b==wanted.b and actual.a==1)
+                    else assert(actual.a==0) end
+                end end
+                for _,count in pairs(counts) do assert(count>1500) end
+            end
+        ''')
+
+    def test_lock_layout_restores_shared_controls_on_cancel_and_reentry(self):
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            local part=g:FindPart('Instruction')
+            part.UITransformComponent.anchoredPosition=Vector2(0,259)
+            part.UITransformComponent.RectSize=Vector2(940,52)
+            local label=part.TextGUIRendererComponent
+            label.FontSize=25; label.MinSize=23; label.MaxSize=40; label.HorizontalAlignment=1
+            for i=1,3 do
+                fixture('LOCKPICK')
+                assert(part.UITransformComponent.RectSize.y==60 and label.MaxSize==24)
+                assert(g:FindPart('ProgressTrack').UITransformComponent.RectSize.x==880)
+                assert(g:FindPart('ActionButton').UITransformComponent.RectSize.y==88)
+                g:Cancel()
+                assert(part.UITransformComponent.anchoredPosition.y==259 and part.UITransformComponent.RectSize.y==52)
+                assert(label.FontSize==25 and label.MinSize==23 and label.MaxSize==40 and label.HorizontalAlignment==1)
+                assert(next(timers)==nil)
+            end
         ''')
 
     def test_lock_zone_starts_ahead_and_timeouts_count_red(self):

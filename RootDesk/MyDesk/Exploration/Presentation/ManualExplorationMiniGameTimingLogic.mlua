@@ -166,6 +166,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DrawZone(table round)
 		-- Red fills the whole gauge, then yellow, green and blue narrow toward the zone center.
+		if round.kind == "LOCKPICK" then
+			_ManualExplorationLockPresenterLogic:DrawDial(round)
+			return
+		end
 		local tuning = self:GetTuning()
 		local layout = round.layout
 		local span = layout.span
@@ -201,6 +205,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		if kind == "MINING" then
 			_ManualExplorationMiningPresenterLogic:Begin(round, ctx)
 			_ManualExplorationMiningArtLogic:SetOreProgress(0, tuning.goal)
+		else
+			_ManualExplorationLockPresenterLogic:Begin()
 		end
 		ctx.MiniGameActionButton.Enable = false
 		self:SetProgress(0)
@@ -410,6 +416,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method void Cancel()
 		-- Releases sequence timers; the facade still owns other minigame and result timers.
 		_ManualExplorationMiningPresenterLogic:Cancel()
+		_ManualExplorationLockPresenterLogic:Cancel()
 		local timerId = self._T.timerId or 0
 		if timerId > 0 then
 			_TimerService:ClearTimer(timerId)

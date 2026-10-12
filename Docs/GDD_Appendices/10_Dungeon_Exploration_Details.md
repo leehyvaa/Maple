@@ -1696,7 +1696,7 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
 
 **광물 이미지(2026-10-12):** 중앙 광물은 투명 PNG 4장을 사용한다. 진행도 0%는 온전함, 0% 초과~50% 미만은 잔금, 50% 이상~100% 미만은 큰 균열, 100%는 파편이다. 마지막 타격 피드백 0.3초 동안 파편을 표시하고 완료·취소·재도전 시 온전한 모습으로 복원한다. 파랑 한 번으로 100%를 채우면 바로 파편으로 전환한다. 원본과 등록 RUID는 `output/imagegen/ore-break-stages-20261012/manifest.json`, UI 적용은 `patch_mining_ore_sprites.cjs`가 관리하며 기존 채광 빌더 재실행에도 유지된다.
 
-> **2026-10-11 구현:** `ManualExplorationMiniGameTimingLogic`의 색 구간 판정으로 동작합니다. 색 비율·진행도·최대 타격 수·피드백 시간은 `ManualPresentationRuleData`의 `ZONE_*`, 원호 각도·바늘 속도는 `MINING_ARC_DEGREES`(90°)·`MINING_ARC_DEGREES_PER_SECOND`(75°/s, 감각 보정 0.6~1.4배)입니다. 색 구간 띠 두께는 `MINING_ZONE_STROKE_WIDTH`(26 UI 픽셀, 중심 반지름 105의 원호 띠), 자물쇠 링 두께는 `LOCK_ZONE_STROKE_WIDTH`(30px)입니다.
+> **2026-10-11 구현:** `ManualExplorationMiniGameTimingLogic`의 색 구간 판정으로 동작합니다. 색 비율·진행도·최대 타격 수·피드백 시간은 `ManualPresentationRuleData`의 `ZONE_*`, 원호 각도·바늘 속도는 `MINING_ARC_DEGREES`(90°)·`MINING_ARC_DEGREES_PER_SECOND`(75°/s, 감각 보정 0.6~1.4배)입니다. 색 구간 띠 두께는 `MINING_ZONE_STROKE_WIDTH`(26 UI 픽셀, 중심 반지름 105의 원호 띠), 자물쇠 링 두께는 `LOCK_ZONE_STROKE_WIDTH`(60px, 중심 반지름 146)입니다. 2026-10-12 자물쇠는 116~176 반지름 영역을 하나의 픽셀 표면에 채워 네 색을 표시하며, 0° 경계에서도 색 경계와 실제 판정을 일치시킵니다.
 
 | 항목 | 내용 |
 |------|------|
