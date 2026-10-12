@@ -345,5 +345,92 @@ class SharedBossEmptyRuntimeCollections(unittest.TestCase):
         ''')
 
 
+class SharedCombatStatusRestoreRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('HeadlessCombatEffectLogic', {'TickStatuses'})
+
+    def test_pruned_channels_with_owned_instance_survive_actual_status_tick(self):
+        self.h.lua.execute('''
+            local unit={id='hidden-participant',alive=true,hp=90,maxHp=100}
+            local state=_CombatStatusLogic:State(unit)
+            state.instanceSequence=7
+            state.owned.keep={ownerId='caster',row={expire=20},field='expire',kinds={POISON=true}}
+            local restored=_HttpService:JSONDecode(_HttpService:JSONEncode(
+                _MasterDataValueLogic:CopyJsonSafe(unit)))
+            assert(restored.combatStatusState.channels==nil,'fixture must exercise pruned channels')
+            local owned=restored.combatStatusState.owned
+            _HeadlessCombatEffectLogic:TickStatuses({restored},{},1,{})
+            assert(restored.combatStatusState.owned==owned and owned.keep.row.expire==20)
+            assert(_CombatStatusLogic:NewInstanceId(restored,'caster','skill')=='OWNED:caster:skill:hidden-participant:8')
+            for channel,field in pairs(_CombatStatusSemanticsLogic.ChannelFields) do
+                assert(restored[field]==restored.combatStatusState.channels[channel])
+            end
+            assert(restored.hp==90,'normalization must not heal')
+        ''')
+
+    def test_pruned_owned_map_keeps_live_status_and_bonus_expiry(self):
+        self.h.lua.execute('''
+            local unit={id='active',alive=true,hp=90,maxHp=100,attack=10}
+            _CombatStatusLogic:Put(unit,'STATUS','STUN',{id='STUN',expireTick=5,tickInterval=0})
+            _CombatStatusLogic:ApplyBonus(unit,'buff',{attack=20},8)
+            local restored=_HttpService:JSONDecode(_HttpService:JSONEncode(
+                _MasterDataValueLogic:CopyJsonSafe(unit)))
+            assert(restored.combatStatusState.owned==nil)
+            local status=restored.statuses.STUN
+            assert(_CombatStatusLogic:CanAttack(restored)==false)
+            assert(#_CombatStatusLogic:Entries(restored,1)==2)
+            assert(restored.statuses.STUN==status and restored.attack==30)
+            _HeadlessCombatEffectLogic:TickStatuses({restored},{},5,{})
+            assert(_CombatStatusLogic:CanAttack(restored))
+            _CombatStatusLogic:Expire(restored,'BONUS',{},8)
+            _CombatStatusLogic:Expire(restored,'BONUS',{},8)
+            assert(restored.attack==10,'bonus removed twice or not removed')
+        ''')
+
+    def test_pruned_skill_cooldowns_restore_and_existing_deadlines_still_gate_selection(self):
+        self.h.load_class('HeadlessCombatActionLogic')
+        self.h.lua.execute('''
+            _PlacementCombatManaLogic={TryCast=function() return false end}
+            _HeadlessCombatEngagementLogic={IsEnemyRule=function() return false end}
+            _HeadlessCombatUnitTargetLogic={SelectTarget=function() return nil end}
+            local unit={id='legacy-action',state='IDLE',alive=true,hp=90,maxHp=100,cooldownUntil={},
+                skills={{id='active',targetRule='SELF'}},basicSkill={id='basic',targetRule='SELF'}}
+            local restored=_HttpService:JSONDecode(_HttpService:JSONEncode(
+                _MasterDataValueLogic:CopyJsonSafe(unit)))
+            assert(restored.cooldownUntil==nil)
+            local ctx={units={restored},tick=2,basisPoints=10000,decisionIntervalTicks=1}
+            _HeadlessCombatActionLogic:StepUnitsBindStateHelpers(ctx)
+            _HeadlessCombatActionLogic:StepUnitsBindSelectionHelpers(ctx)
+            _HeadlessCombatActionLogic:StepUnitsAdvanceUnit(ctx,restored)
+            assert(restored.decisionSkill.id=='active','restored empty map must allow a ready skill')
+            restored.cooldownUntil.active=10
+            local existing=restored.cooldownUntil
+            ctx.tick=3
+            _HeadlessCombatActionLogic:StepUnitsAdvanceUnit(ctx,restored)
+            assert(restored.cooldownUntil==existing and existing.active==10)
+            assert(restored.decisionSkill.id=='basic','existing cooldown was erased')
+            ctx.tick=10
+            _HeadlessCombatActionLogic:StepUnitsAdvanceUnit(ctx,restored)
+            assert(restored.decisionSkill.id=='active','cooldown should expire at its original tick')
+        ''')
+
+    def test_sparse_legacy_shapes_and_current_aliases_are_not_replaced(self):
+        self.h.lua.execute('''
+            for _,unit in ipairs({{id='legacy'},{id='empty',combatStatusState={}},
+                {id='sequence',combatStatusState={instanceSequence=9}},
+                {id='channel-only',combatStatusState={channels={STATUS={STUN={expireTick=5}}}}}}) do
+                local state=_CombatStatusLogic:State(unit)
+                assert(type(state.channels)=='table' and type(state.owned)=='table')
+                assert(_CombatStatusLogic:State(unit)==state)
+            end
+            local statuses={STUN={expireTick=8}}
+            local owned={keep={row={expire=9},field='expire'}}
+            local unit={id='current',statuses=statuses,combatStatusState={channels={},owned=owned,instanceSequence=19}}
+            local state=_CombatStatusLogic:State(unit)
+            assert(state.channels.STATUS==statuses and state.owned==owned and state.instanceSequence==19)
+        ''')
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -141,7 +141,7 @@ class DurableTests(unittest.TestCase):
             local session={scan={id='scan-1234',archive=true,status='READY',limit=10,offset=1,scanned=0,
                 pages={IsLastPage=true,GetCurrentPageDatas=function()return {{UserId='profile'}}end}}}
             _LiveOpsTransportStorageLogic.Request=function()return {ok=true,present=true,count=1}end
-            e.ExportAccount=function()error('completed profile must not be reread')end
+            e.EncodeAccountExport=function()error('completed profile must not be reread')end
             e:ArchiveAccount('operator',session)
             assert(session.scan.offset==2 and session.scan.exported==1)
             e:ArchiveAccount('operator',session);assert(session.scan.status=='COMPLETE')
@@ -152,7 +152,7 @@ class DurableTests(unittest.TestCase):
             local session={scan={id='scan-1234',archive=true,status='READY',limit=10,offset=1,scanned=0,
                 pages={IsLastPage=true,GetCurrentPageDatas=function()return {{UserId='profile'}}end}}}
             _LiveOpsTransportStorageLogic.Request=function()return {ok=true,present=false,count=0}end
-            local reads=0;e.ExportAccount=function()reads=reads+1;session.exportRaw='{"exportId":"stable"}';return {ok=true}end
+            local reads=0;e.EncodeAccountExport=function()reads=reads+1;return {ok=true,raw='{"exportId":"stable"}',exportId='stable'}end
             _LiveOpsJournalStorageLogic.ArchivePage=function()return {ok=true,complete=true}end
             _LiveOpsTransportStorageLogic.Send=function(_,doc)assert(doc.exportId=='stable');return false end
             e:ArchiveAccount('operator',session);assert(session.scan.offset==1 and reads==1)
@@ -165,7 +165,7 @@ class DurableTests(unittest.TestCase):
             local session={scan={id='scan-1234',archive=true,status='READY',limit=10,offset=1,scanned=0,
                 pages={IsLastPage=true,GetCurrentPageDatas=function()return {{UserId='profile'}}end}}}
             _LiveOpsTransportStorageLogic.Request=function()return {ok=true,present=false,count=0}end
-            e.ExportAccount=function()return {ok=false,code='OWNER_UNVERIFIED'}end
+            e.EncodeAccountExport=function()return {ok=false,code='OWNER_UNVERIFIED'}end
             _LiveOpsTransportStorageLogic.Send=function(_,doc)assert(doc.kind=='DE_ACCOUNT_EXPORT_FAILURE');return true end
             e:ArchiveAccount('operator',session)
             assert(session.scan.offset==2 and session.scan.exported==0 and session.scan.failed==1)

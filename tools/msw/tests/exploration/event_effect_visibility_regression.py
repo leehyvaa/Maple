@@ -12,7 +12,7 @@ class EventEffects(unittest.TestCase):
   for name,methods in {
    'DungeonEventLogic': {'RevealEventNode','RevealNearestElitePath','RevealNearby','RevealAll','ApplyCanonicalOperation','SupportApplyCanonicalResourceOp','SupportApplyCanonicalPartyEffectOp','SupportApplyCanonicalRevealOp','SupportApplyCanonicalEncounterOp'},
    'ExplorationResourceDeltaDomainLogic': None,
-   'ExplorationRunQueryLogic': {'GetNodeForRun','GetEncounterForRun','GetRunNeighbors','BuildAvailableMoves','IsEdgeClosed'},
+   'ExplorationRunQueryLogic': {'GetNodeForRun','GetEncounterForRun','GetRunNeighbors','BuildAvailableMoves','IsEdgeClosed','GetDiscoveryNodeType','IsRandomNode'},
    'PlayerRunStateClientProjectionSupportLogic': {'ProjectClientDiscoveredNodeTypes','BuildClientVisitedNodeSet','BuildClientVisibleNodeSet','BuildClientGraphProjection','CopyClientSafe','BuildPlayerMemberHud','IsPartyWideEventEffect','BuildExplorationStatusRefs'},
    'HeadlessCombatUnitTargetLogic': {'BuildEventCombatStatuses'},
    'HeadlessCombatEffectLogic': {'TickStatuses'},

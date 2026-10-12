@@ -111,6 +111,21 @@ script LeagueRewardChestDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildOddsView()
+		-- Read-only chance table for the entry screen's 리그보상 card (2026-10-11). Each chest slot rolls one enabled
+		-- row by weight (RollOneReward), so a row's chance per chest is weight / totalWeight. Nothing is rolled here.
+		if not self:EnsureLoaded() then
+			return { available = false, slotCount = 0, totalWeight = 0, rows = {} }
+		end
+		local rows = {}
+		for _, reward in ipairs(self.CachedRewards) do
+			table.insert(rows, { rewardId = reward.rewardId, itemId = reward.itemId, amount = reward.amount,
+				weight = reward.weight, labelKey = reward.labelKey, iconRuid = reward.iconRuid })
+		end
+		return { available = true, slotCount = self:GetSlotCount(), totalWeight = self.CachedTotalWeight, rows = rows }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetMaxExpeditionTokenReward()
 		-- Shared reward validation limit; consumers never depend on another Logic's startup ordering.
 		return _LeagueCatalogLogic:GetRuleInteger("REWARD_CHEST_MAX_TOKEN_REWARD")

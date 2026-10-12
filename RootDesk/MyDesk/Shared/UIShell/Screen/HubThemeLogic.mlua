@@ -82,7 +82,11 @@ script HubThemeLogic extends Logic
                 if self:IsSharedSkillTooltipPath(row.p) then continue end
                 local entity = _EntityService:GetEntityByPath(row.p)
                 if not isvalid(entity) then continue end
-                local style = dungeon and row.old or row.hub
+                -- Expedition level-up is a hub card even while a dungeon return is pending.
+                local levelUpCard = group.name == "PopupGroup"
+                    and (row.p == "/ui/PopupGroup/PopupBack/LevelUpCard"
+                        or string.find(row.p, "/ui/PopupGroup/PopupBack/LevelUpCard/", 1, true) == 1)
+                local style = dungeon and not levelUpCard and row.old or row.hub
                 local rect = entity.UITransformComponent
                 if style.u ~= nil and rect ~= nil then
                     local u = style.u

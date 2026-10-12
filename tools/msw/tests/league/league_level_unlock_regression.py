@@ -23,6 +23,8 @@ class LeagueLevelUnlockRegression(unittest.TestCase):
             notices={};routes={}
             _NoticePopupLogic={Show=function(_,text,code) table.insert(notices,code) end}
             _UIScreenStateLogic={Navigate=function(_,action) table.insert(routes,action) end}
+            -- The league welcome film is already read here (its own flow: league_welcome_film_regression.py).
+            _FeatureIntroCardLogic={IsCardUnseen=function() return false end}
             function button() return {Enable=true,Entity={TextGUIRendererComponent={},
                 UITransformComponent={anchoredPosition=Vector2(0,0)}}} end
             start=button();plus=button()

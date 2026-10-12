@@ -40,18 +40,27 @@ test('preview serialization preserves scale and leaves the whole canvas above th
   assert.ok(p.anchoredPosition.y+p.RectSize.y*p.UIScale.y/2<=540);
   assert.ok(p.anchoredPosition.y-p.RectSize.y*p.UIScale.y/2>=toolbar.anchoredPosition.y+toolbar.RectSize.y/2);
 });
-test('operations entry and tour navigation controls are wired; preview blocks input',()=>{
+test('operator-only showcase menu owns the five demos and tour return; preview blocks input',()=>{
   const ops=UIBuilder.read('ui/OperationsAdminUI.ui'),ui=UIBuilder.read('ui/UITourUI.ui');
-  assert.ok(ops.hasComponent('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton','MOD.Core.ButtonComponent'));
+  assert.equal(ops.find('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton'),null);
+  const menu=UIBuilder.read('ui/ShowcaseMenuUI.ui');
+  for(const name of ['Skill','Sound','Background','MiniGame','UITour'])
+    assert.ok(menu.hasComponent('ScreenRoot/Window/'+name,'MOD.Core.ButtonComponent'),name);
+  assert.ok(excluded.ShowcaseMenuUI);
+  const menuRuntime=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Testing/ShowcaseMenuUILogic.mlua','utf8');
+  assert.match(menuRuntime,/Environment:IsMakerPlay\(\)/);
+  assert.match(menuRuntime,/IsEnabled\("OPERATOR_ADMIN_ENABLED"\)/);
   for(const name of ['Previous','Next','Close'])assert.ok(ui.hasComponent('ScreenRoot/Toolbar/'+name,'MOD.Core.ButtonComponent'));
   assert.equal(ui.getComponent('ScreenRoot/PreviewHost','MOD.Core.CanvasGroupComponent').Interactable,false);
   const runtime=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Testing/UITourUILogic.mlua','utf8');
   assert.ok(!/GetBridge|Request[A-Z]|SaveAtomic|DataStorage/.test(runtime));
-  assert.match(runtime,/Navigate\("OPEN_UI_TOUR"/);
-  assert.match(runtime,/Navigate\("OPEN_OPERATIONS_ADMIN"/);
+  assert.match(menuRuntime,/UITour\s*=\s*"OPEN_UI_TOUR"/);
+  assert.match(runtime,/Navigate\("OPEN_SHOWCASE_MENU"/);
   assert.match(runtime,/DisconnectEvent/);
   const route=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenRouteLogic.mlua','utf8');
-  assert.match(route,/handlers.OPEN_UI_TOUR[\s\S]*?not Environment:IsMakerPlay\(\) or Environment:IsPublishedPlay\(\)/);
+  for(const action of ['OPEN_SHOWCASE_MENU','OPEN_SKILL_SHOWCASE','OPEN_SOUND_SHOWCASE',
+    'OPEN_BACKGROUND_SHOWCASE','OPEN_MINIGAME_TEST','OPEN_UI_TOUR'])
+    assert.ok(route.includes('handlers.'+action+' = function(payloadJson)\n\t\t\tif not _ShowcaseMenuUILogic:CanAccess() then return end'),action);
 });
 
 test('league compound row samples retain column origins and the presenter row stride',()=>{

@@ -21,13 +21,8 @@ script UITourUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Wire actual previous/next/close controls and the requested operations title-bar entry.
+		-- Wire actual previous/next/close controls and the tour navigation controls.
 		self.Bindings = {}
-		local entry = _EntityService:GetEntityByPath("/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/OpsHeader/UITourButton")
-		if isvalid(entry) then
-			entry.Enable = Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
-			self:Wire(entry, function() _UIScreenStateLogic:Navigate("OPEN_UI_TOUR", "") end)
-		end
 		self:Wire(self:Control("Toolbar/Previous"), function() self:Move(-1) end)
 		self:Wire(self:Control("Toolbar/Next"), function() self:Move(1) end)
 		self:Wire(self:Control("Toolbar/PreviousGroup"), function() self:MoveGroup(-1) end)
@@ -388,8 +383,8 @@ script UITourUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Return through the same registered route used by the main operations button.
-		_UIScreenStateLogic:Navigate("OPEN_OPERATIONS_ADMIN", "")
+		-- Return to the authorized Maker showcase menu.
+		_UIScreenStateLogic:Navigate("OPEN_SHOWCASE_MENU", "")
 	end
 
 	@ExecSpace("ClientOnly")

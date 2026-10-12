@@ -5,6 +5,8 @@ script UIFloatingIconFxLogic extends Logic
 	property table ActiveByOwner = {}
 	property number DropFlightSeconds = 0.85
 	property number DropRisePixels = 105
+	property number DropIconPixels = 54
+	property number DropGlowScale = 2.4
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -162,7 +164,8 @@ script UIFloatingIconFxLogic extends Logic
 		visual.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
 		visual.SpriteGUIRendererComponent:SetNativeSize()
 		local nativeSize = visual.UITransformComponent.RectSize
-		local fit = 32 / math.max(1, nativeSize.x, nativeSize.y)
+		-- 2026-10-11: drops were 32px and read as specks; they now fit DropIconPixels (1.7x).
+		local fit = self.DropIconPixels / math.max(1, nativeSize.x, nativeSize.y)
 		visual.UITransformComponent.RectSize = Vector2(nativeSize.x * fit, nativeSize.y * fit)
 		visual.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
 		visual.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
@@ -197,6 +200,54 @@ script UIFloatingIconFxLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void HighlightDrop(Entity owner, integer sequenceId)
+		-- A drop at the dungeon's top drop grade carries a yellow glow behind its spinning icon: soft in flight, a bright
+		-- flash on landing, then a slow pulse while it lies on the board (2026-10-11).
+		if not isvalid(owner) or sequenceId <= 0 then return end
+		for _, record in ipairs(self.ActiveByOwner[tostring(owner.Id)] or {}) do
+			if record.sequenceId == sequenceId and isvalid(record.visual) and record.glow == nil then
+				local glow = _SpawnService:SpawnByEntity(record.visual, "TopGradeGlow", Vector3.zero, record.clone)
+				if not isvalid(glow) then return end
+				_SkillStoneIconPresentationLogic:Clear(glow)
+				local renderer = glow.SpriteGUIRendererComponent
+				renderer.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.DROP_TOP_GRADE_GLOW"))
+				renderer.Type = ImageType.Simple
+				renderer.PreserveSprite = PreserveSpriteType.None
+				renderer.RaycastTarget = false
+				local side = self.DropIconPixels * self.DropGlowScale
+				glow.UITransformComponent.RectSize = Vector2(side, side)
+				glow.UITransformComponent.UIRotation = Vector3.zero
+				_UILogic:SetSiblingIndex(glow.UITransformComponent, 0)
+				record.glow = glow
+				record.glowAge = 0
+				self:ApplyDropGlow(record)
+				log("DE-UI DROP_TOP_GRADE id=" .. tostring(sequenceId))
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDropGlow(table record)
+		-- Glow alpha and scale for the record's phase; reduced motion keeps one steady glow.
+		local glow = record.glow
+		if not isvalid(glow) then return end
+		local alpha, scale = 0.45, 1
+		if record.landed and not _ClientDisplaySettingsLogic:IsReducedMotion() then
+			local t = record.glowAge or 0
+			if t < 0.6 then
+				local fade = t / 0.6
+				alpha = 1 - 0.6 * fade
+				scale = 1.7 - 0.7 * fade
+			else
+				alpha = 0.32 + 0.12 * math.sin((t - 0.6) * 5)
+			end
+		end
+		glow.SpriteGUIRendererComponent.Color = Color(1, 0.86, 0.25, alpha)
+		glow.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Analytic arc avoids frame-rate drift; exact full turns land upright with no snap-back.
 		for key, list in pairs(self.ActiveByOwner or {}) do
@@ -224,6 +275,10 @@ script UIFloatingIconFxLogic extends Logic
 							log("DE-UI DROP_LANDED name=" .. item.clone.Name .. " rotation=" .. tostring(item.visual.UITransformComponent.UIRotation.z)
 								.. " position=" .. tostring(transform.anchoredPosition))
 						end
+					end
+					if item.glow ~= nil and isvalid(item.clone) then
+						if item.landed then item.glowAge = (item.glowAge or 0) + math.max(0, delta) end
+						self:ApplyDropGlow(item)
 					end
 				end
 			end

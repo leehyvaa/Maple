@@ -102,6 +102,31 @@ script SharedBossCombatPolicyLogic extends Logic
 		end
 	end
 
+	method void RefreshAnchoredReach(table units, table boss, integer tick)
+		-- The anchored boss never steps toward a target, so its reach must cover whom it engages.
+		-- Without this, a committed party whose only survivors stand beyond the boss range was never
+		-- attacked (2026-10-11 forest boss playtest). The extension is the distance to the nearest
+		-- living committed member (plus the boss's own pending/decision/taunt target), so it changes
+		-- nothing while any committed member is already inside the boss's equipped range.
+		if boss == nil or boss.sharedBossAnchored ~= true or boss.cell == nil then return end
+		local lockId = ""
+		if (boss.aggroLockSourceId or "") ~= "" and (boss.aggroLockUntilTick or 0) >= (tick or 0) then
+			lockId = boss.aggroLockSourceId
+		end
+		local nearest, engaged = nil, 0
+		for _, unit in ipairs(units or {}) do
+			if unit.alive and (unit.hp or 0) > 0 and unit.cell ~= nil and self:IsHostile(boss, unit) then
+				local distance = math.ceil(math.max(_CombatSkillRangePolicyLogic:Distance(boss, unit),
+					_CombatGridGeometryLogic:Distance(boss.cell, unit.cell)))
+				if nearest == nil or distance < nearest then nearest = distance end
+				if unit.id == boss.pendingTargetId or unit.id == boss.decisionTargetId or unit.id == lockId then
+					engaged = math.max(engaged, distance)
+				end
+			end
+		end
+		boss.anchoredReachCells = math.max(nearest or 0, engaged)
+	end
+
 	method boolean IsAlly(table source, table target)
 		-- Allies are the same expedition. Other expeditions are not allies in a shared boss fight.
 		if source == nil or target == nil then return false end

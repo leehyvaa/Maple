@@ -1,0 +1,291 @@
+@Logic
+script EventOutcomeFeedbackPresenterLogic extends Logic
+	-- Feeling-level feedback over the dungeon event result window: a blessing glows white-gold, equipment or
+	-- skill stones burst gold, a curse raises a purple skull and damage strikes the red low-HP screen edge.
+	-- Cues combine (a failed spring is damage + skull); a pass or a neutral outcome shows nothing.
+	-- Display only: reads the already resolved event result and never changes run, reward or account state.
+	-- The pieces live in the shared MotionOverlayGroup (above every screen, BlocksRaycasts=false) so the event
+	-- window file is not touched; a cue ends as soon as the event window root closes.
+	property Entity EventRoot = "894fd54f-65b7-47ac-a7fc-4d4518c576dc"
+	property Entity FxRoot = "9487a96f-142f-4037-8852-f23ee35a9e50"
+	property SpriteGUIRendererComponent HolyGlow = "8946d7a7-1b04-453b-99f9-77f696159140"
+	property SpriteGUIRendererComponent HolyRays = "c40557fc-ad5e-4add-a527-a019285cf850"
+	property UIBasicParticleComponent HolyParticle = "b465f7a0-c229-43c4-8122-2b7c3b9879fe"
+	property SpriteGUIRendererComponent GoldGlow = "f591321d-5d72-4bf4-b604-ef52a92f2fc3"
+	property SpriteGUIRendererComponent GoldStar = "f950c8cf-d3cf-48df-a724-c2e584093d72"
+	property UIBasicParticleComponent GoldParticle = "7e39428b-aa94-43d5-9d73-62cf0931e844"
+	property SpriteGUIRendererComponent SkullHaze = "3b615276-f329-4d7d-ba7b-bb010b433206"
+	property SpriteGUIRendererComponent Skull = "5bfe42d0-6918-4f82-9c1c-c1d147fcf924"
+	-- Presentation-only timeline lengths (seconds) and peak opacities; layout lives in patch_event_outcome_fx_ui.cjs.
+	property number HolySeconds = 1.5
+	property number GoldSeconds = 1.3
+	property number SkullSeconds = 1.7
+	property number ReducedSeconds = 0.9
+	property number DamageFlashAlpha = 0.85
+	property number HolyGlowAlpha = 0.8
+	property number GoldGlowAlpha = 0.7
+	property number SkullHazeAlpha = 0.7
+	property number SkullRisePixels = 46
+	property table Active = nil
+	property boolean TexturesBound = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts parked so only a resolved event result can reveal a cue.
+		self:Park("BEGIN_PLAY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Stops the native emitters and hides every cue so a later session never inherits one.
+		self:Park("END_PLAY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Classify(table eventResult, table pendingRewardSummary)
+		-- Pure good/bad reading of one resolved event. Choice costs never count: a blessing needs a success,
+		-- curse and damage need a failure, and gold needs an item that actually arrived.
+		local feedback = { holy = false, gold = false, skull = false, damage = false }
+		local resolution = eventResult ~= nil and eventResult.resolution or nil
+		if resolution == nil or resolution.passed == true or resolution.summaryCode == "EVENT_PASSED" then
+			return self:Describe(feedback)
+		end
+		local applied = {}
+		for _, op in ipairs(resolution.appliedOps or {}) do applied[tostring(op)] = true end
+		local function hasOp(names)
+			for _, name in ipairs(names) do
+				if applied[name] == true then return true end
+			end
+			return false
+		end
+		-- ROLL_EQUIPMENT_DROP is listed even when the roll misses, so gold reads the delivered reward rows.
+		local hasRewardRows = false
+		local hasItem = (resolution.grantedItemId or "") ~= ""
+		local rows = pendingRewardSummary ~= nil and pendingRewardSummary.rows or nil
+		for _, row in ipairs(rows or {}) do
+			if (row.quantity or 1) > 0 then
+				hasRewardRows = true
+				if row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" then hasItem = true end
+			end
+		end
+		feedback.gold = hasItem
+		if resolution.success == true then
+			feedback.holy = resolution.fullRecovery == true or hasOp({ "PARTY_FULL_RECOVERY", "PARTY_HEAL_MAX_HP_RATE",
+				"TIMED_COMBAT_STATUS", "NEXT_COMBAT_START_STATUS", "RUN_MODIFIER", "ELITE_DROP_RATE",
+				"NEXT_ELITE_DROP_RATE", "GRANT_FARM_PROFILE_RATE", "ENVIRONMENT_DAMAGE_IMMUNITY", "MOBILITY_FLAT",
+				"IGNORE_THEME_MOBILITY_PENALTY", "MOVE_ALONG_SELECTED_PATH", "IGNORE_POST_COMBAT_SUPPLY_COST",
+				"REVEAL_NODES", "REVEAL_MAP_FIELDS", "REVEAL_NEXT_NODE_TYPE", "REMOVE_ALL_TRACES",
+				"GRANT_TREASURE_KEY" }) or (hasRewardRows and not hasItem)
+		else
+			feedback.damage = hasOp({ "PARTY_MAX_HP_DAMAGE_RATE", "TARGET_MAX_HP_DAMAGE_RATE" })
+			feedback.skull = resolution.majorFail == true or hasOp({ "TIMED_COMBAT_STATUS",
+				"NEXT_COMBAT_START_STATUS", "ROLL_INJURY", "RESOURCE_RATE_LOSS" })
+		end
+		return self:Describe(feedback)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Describe(table feedback)
+		-- Adds the stable comma-joined kind list (HOLY,GOLD,SKULL,DAMAGE order) used by logs and tests.
+		local kinds = {}
+		if feedback.holy then table.insert(kinds, "HOLY") end
+		if feedback.gold then table.insert(kinds, "GOLD") end
+		if feedback.skull then table.insert(kinds, "SKULL") end
+		if feedback.damage then table.insert(kinds, "DAMAGE") end
+		feedback.kinds = table.concat(kinds, ",")
+		return feedback
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Play(table eventResult, table pendingRewardSummary)
+		-- Starts every classified cue together and returns the kind list ("" when nothing plays).
+		local feedback = self:Classify(eventResult, pendingRewardSummary)
+		local eventId = eventResult ~= nil and tostring(eventResult.eventId or "") or ""
+		self:Park("REPLACED")
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-EVENT FEEDBACK kinds=" .. feedback.kinds .. " event=" .. eventId)
+		end
+		if feedback.kinds == "" then return "" end
+		if feedback.damage then
+			_LowHealthVignettePresenterLogic:Flash(self.DamageFlashAlpha)
+			_AudioCueLogic:Play("COMBAT_ALLY_HIT")
+		end
+		if feedback.holy then _AudioCueLogic:Play("HEAL_BUFF") end
+		if feedback.gold then _AudioCueLogic:Play("REWARD_ITEM_POP") end
+		if feedback.skull then _AudioCueLogic:Play("DEBUFF_APPLY") end
+		if (feedback.holy or feedback.gold or feedback.skull) and isvalid(self.FxRoot) then
+			self:BindTextures()
+			self:Start(feedback)
+		end
+		return feedback.kinds
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindTextures()
+		-- Applies the catalog RUIDs once so PresentationAssetData stays the replaceable source of each cue image.
+		if self.TexturesBound then return end
+		self.TexturesBound = true
+		local bindings = {
+			{ self.HolyGlow, "UI.EVENT_FEEDBACK.HOLY_GLOW" }, { self.HolyRays, "UI.EVENT_FEEDBACK.HOLY_RAYS" },
+			{ self.GoldGlow, "UI.EVENT_FEEDBACK.GOLD_GLOW" }, { self.GoldStar, "UI.EVENT_FEEDBACK.GOLD_STAR" },
+			{ self.SkullHaze, "UI.EVENT_FEEDBACK.SKULL_HAZE" }, { self.Skull, "UI.EVENT_FEEDBACK.SKULL" } }
+		for _, pair in ipairs(bindings) do
+			local ruid = _PresentationAssetCatalogLogic:GetRuid(pair[2])
+			if pair[1] ~= nil and ruid ~= nil and ruid ~= "" then
+				pair[1].ImageRUID = DataRef(ruid)
+			elseif ruid == nil or ruid == "" then
+				log_warning("DE-EVENT FEEDBACK_ASSET_MISSING key=" .. pair[2])
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Start(table feedback)
+		-- Shows only the requested cue pieces; reduced motion keeps a short static tint and no particles.
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		local duration = 0
+		if feedback.holy then duration = math.max(duration, self.HolySeconds) end
+		if feedback.gold then duration = math.max(duration, self.GoldSeconds) end
+		if feedback.skull then duration = math.max(duration, self.SkullSeconds) end
+		if reduced then duration = math.min(duration, self.ReducedSeconds) end
+		local skullY = 0
+		if self.Skull ~= nil and isvalid(self.Skull.Entity) then
+			skullY = self.Skull.Entity.UITransformComponent.anchoredPosition.y
+		end
+		self.Active = { holy = feedback.holy, gold = feedback.gold, skull = feedback.skull, kinds = feedback.kinds,
+			reduced = reduced, t = 0, duration = math.max(0.1, duration), skullY = skullY }
+		self.FxRoot.Enable = true
+		self:ShowPiece(self.HolyGlow, feedback.holy)
+		self:ShowPiece(self.HolyRays, feedback.holy and not reduced)
+		self:ShowPiece(self.GoldGlow, feedback.gold)
+		self:ShowPiece(self.GoldStar, feedback.gold)
+		self:ShowPiece(self.SkullHaze, feedback.skull)
+		self:ShowPiece(self.Skull, feedback.skull)
+		self:StartParticle(self.HolyParticle, feedback.holy and not reduced)
+		self:StartParticle(self.GoldParticle, feedback.gold and not reduced)
+		self:ApplyFrame(self.Active)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Advances the active cue and parks it when it ends or the event window closes underneath it.
+		local active = self.Active
+		if active == nil then return end
+		if not isvalid(self.FxRoot) or not self.FxRoot.EnabledInHierarchy
+			or not isvalid(self.EventRoot) or not self.EventRoot.EnabledInHierarchy then
+			self:Park("WINDOW_CLOSED")
+			return
+		end
+		active.t += delta
+		if active.t >= active.duration then
+			self:Park("DONE")
+			return
+		end
+		self:ApplyFrame(active)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFrame(table active)
+		-- Draws one frame: glows swell and fade, rays turn, the star pops, the skull pops up and drifts upward.
+		local t = active.t
+		local d = active.duration
+		local ease = _UIMotionRunnerSupportLogic
+		if active.holy then
+			local glow = self.HolyGlowAlpha * ease:Ease("OUT_QUAD", self:Window(t, 0, 0.18)) * (1 - self:Window(t, d * 0.35, d * 0.65))
+			self:SetAlpha(self.HolyGlow, glow)
+			if not active.reduced then
+				self:SetAlpha(self.HolyRays, 0.65 * self:Window(t, 0.05, 0.25) * (1 - self:Window(t, d * 0.4, d * 0.6)))
+				self:SetTransform(self.HolyRays, 0.7 + 0.45 * ease:Ease("OUT_QUAD", self:Window(t, 0, 0.6)), -t * 18, 0)
+			end
+		end
+		if active.gold then
+			self:SetAlpha(self.GoldGlow, self.GoldGlowAlpha * self:Window(t, 0, 0.12) * (1 - self:Window(t, d * 0.3, d * 0.7)))
+			self:SetAlpha(self.GoldStar, self:Window(t, 0, 0.1) * (1 - self:Window(t, d * 0.5, d * 0.5)))
+			if not active.reduced then
+				self:SetTransform(self.GoldStar, 0.2 + 1.1 * ease:Ease("OUT_BACK", self:Window(t, 0, 0.35)), t * 60, 0)
+			end
+		end
+		if active.skull then
+			self:SetAlpha(self.SkullHaze, self.SkullHazeAlpha * self:Window(t, 0, 0.25) * (1 - self:Window(t, d * 0.65, d * 0.35)))
+			self:SetAlpha(self.Skull, self:Window(t, 0.05, 0.15) * (1 - self:Window(t, d * 0.7, d * 0.3)))
+			if not active.reduced then
+				self:SetTransform(self.Skull, 0.4 + 0.7 * ease:Ease("OUT_BACK", self:Window(t, 0.05, 0.35)), 0,
+					self.SkullRisePixels * ease:Ease("OUT_QUAD", self:Window(t, 0.4, d * 0.6)))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Window(number t, number startAt, number seconds)
+		-- Normalised 0..1 progress of one timeline segment.
+		if seconds <= 0 then return t >= startAt and 1 or 0 end
+		return math.max(0, math.min(1, (t - startAt) / seconds))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPiece(SpriteGUIRendererComponent renderer, boolean visible)
+		-- Enables one cue sprite at zero opacity, or hides it; never touches its authored tint.
+		if renderer == nil or not isvalid(renderer.Entity) then return end
+		self:SetAlpha(renderer, 0)
+		renderer.Entity.Enable = visible
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartParticle(UIBasicParticleComponent particle, boolean play)
+		-- Restarts a stopped one-shot emitter; Play() is ignored on an emitter that is still running.
+		if particle == nil or not isvalid(particle.Entity) then return end
+		particle:Stop()
+		particle.Entity.Enable = play
+		if play then particle:Play() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetAlpha(SpriteGUIRendererComponent renderer, number alpha)
+		-- Alpha-only write that keeps the authored tint.
+		if renderer == nil or not isvalid(renderer.Entity) then return end
+		local c = renderer.Color
+		renderer.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetTransform(SpriteGUIRendererComponent renderer, number scale, number rotation, number rise)
+		-- Uniform scale, z rotation and upward drift relative to the piece's authored height.
+		if renderer == nil or not isvalid(renderer.Entity) then return end
+		local transform = renderer.Entity.UITransformComponent
+		transform.UIScale = Vector3(scale, scale, 1)
+		transform.UIRotation = Vector3(0, 0, rotation)
+		if renderer == self.Skull and self.Active ~= nil then
+			transform.anchoredPosition = Vector2(transform.anchoredPosition.x, self.Active.skullY + rise)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Park(string reason)
+		-- Stops emitters, hides every piece and restores authored scale, rotation and skull height.
+		local active = self.Active
+		if active ~= nil and self.Skull ~= nil and isvalid(self.Skull.Entity) then
+			local transform = self.Skull.Entity.UITransformComponent
+			transform.anchoredPosition = Vector2(transform.anchoredPosition.x, active.skullY)
+		end
+		self.Active = nil
+		for _, renderer in ipairs({ self.HolyGlow, self.HolyRays, self.GoldGlow, self.GoldStar, self.SkullHaze, self.Skull }) do
+			if renderer ~= nil and isvalid(renderer.Entity) then
+				self:SetAlpha(renderer, 0)
+				renderer.Entity.UITransformComponent.UIScale = Vector3(1, 1, 1)
+				renderer.Entity.UITransformComponent.UIRotation = Vector3(0, 0, 0)
+				renderer.Entity.Enable = false
+			end
+		end
+		for _, particle in ipairs({ self.HolyParticle, self.GoldParticle }) do
+			if particle ~= nil and isvalid(particle.Entity) then
+				particle:Stop()
+				particle.Entity.Enable = false
+			end
+		end
+		if isvalid(self.FxRoot) then self.FxRoot.Enable = false end
+		if active ~= nil and not Environment:IsPublishedPlay() then
+			log("[VRF] DE-EVENT FEEDBACK_DONE kinds=" .. tostring(active.kinds) .. " reason=" .. tostring(reason)
+				.. " t=" .. string.format("%.2f", active.t))
+		end
+	end
+end

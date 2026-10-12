@@ -239,8 +239,10 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
                 encoding="utf-8-sig", newline="") as source:
             row = next(r for r in csv.DictReader(source) if r["objectiveId"] == OBJECTIVE_ID)
         self.assertEqual(json.loads(row["rewardChoicesJson"]), [])
+        # 2026-10-10: one free time accelerator joins the reward so the scout lesson can teach instant completion.
         self.assertEqual(json.loads(row["rewardJson"]), {"items": {
-            f"skill_stone.{STONE}": 1, "gold": 1000, "expedition_token": 100}})
+            f"skill_stone.{STONE}": 1, "gold": 1000, "expedition_token": 100,
+            "promotion_speed_ticket_free": 1}})
 
     def test_settlement_marks_any_standard_settlement_once(self):
         self.lua.execute("""

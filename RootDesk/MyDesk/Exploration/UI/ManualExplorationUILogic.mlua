@@ -253,6 +253,7 @@ script ManualExplorationUILogic extends Logic
 		c.GetSessionActive = function() return view.SessionActive end
 		c.GetTemp = function() return view._T end
 		c.GetPlayerParty = function() return view:GetPlayerParty() end
+		c.GetPartyMarkerAvatar = function() return view:GetPartyMarkerAvatar() end
 		c.ScreenRoot = view.ScreenRoot
 		c.IsPlacementCombatActive = function() return _PlacementCombatPresenterLogic.Active end
 		return c
@@ -757,6 +758,11 @@ script ManualExplorationUILogic extends Logic
 				elseif opened then
 					self:SendCommand("OPEN_REST_PORTS", "")
 				end
+			elseif manual ~= nil and party ~= nil and ((manual.currentNodeType or "") == "BOSS"
+				or (manual.currentNodeType or "") == "BOSS_GATE")
+				and manual.environment ~= nil and manual.environment.centralGateOpen == true then
+				-- The opened central gate shares the rest-port escape slot (2026-10-11).
+				self:SendCommand("USE_CENTRAL_GATE", "")
 			end
 			return
 		end
@@ -857,6 +863,13 @@ script ManualExplorationUILogic extends Logic
 			self.AbandonConfirmRoot, self.ActivityRoot }) do
 			if isvalid(root) and root.EnabledInHierarchy then open = true end
 		end
+		-- A choice film dims the screen itself and frames the supply gauge under the arrival popup, so the popup's
+		-- own dim steps aside while that film is open and returns when it closes (2026-10-11).
+		local dim = isvalid(self.NodeFunctionChoiceRoot) and self.NodeFunctionChoiceRoot:GetChildByName("Dim") or nil
+		if isvalid(dim) then
+			local film = string.find(_HelpOverlayLogic.OpenKey or "", "MANUAL_DUNGEON:CHOICE_", 1, true) == 1
+			if dim.Enable == film then dim.Enable = not film end
+		end
 		local eventOpen = isvalid(self.EventRoot) and self.EventRoot.EnabledInHierarchy
 		_PartyStatusHudUILogic:SetMapEventLayout(eventOpen)
 		_PartyStatusHudUILogic:SetMapHudSuppressed(open)
@@ -928,6 +941,9 @@ script ManualExplorationUILogic extends Logic
 		if isvalid(self.Action1Button) then
 			self.Action1Button.Entity.Enable = true
 			self.Action1Button.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.boss_recovery.retry")
+			-- Retry reuses the camp slot; its tent icon belongs to 야영하기 only.
+			local campIcon = self.Action1Button.Entity:GetChildByName("CampIcon", false)
+			if isvalid(campIcon) then campIcon.Enable = false end
 		end
 		if isvalid(self.Action2Button) then self.Action2Button.Entity.Enable = false end
 		if isvalid(self.Action1CooldownText) then self.Action1CooldownText.Entity.Enable = false end
@@ -970,12 +986,14 @@ script ManualExplorationUILogic extends Logic
 		-- Updates the food gauge and its <=20 supply warning; escape stays beside the camp controls.
 		if isvalid(self.HeaderSupplyText) then
 			local chip = self.HeaderSupplyText.Entity.Parent
-			local icon = chip:GetChildByName("Icon")
-			local warning = isvalid(icon) and icon:GetChildByName("SupplyWarning") or nil
+			-- 2026-10-11: the warning sign sits at the bar's right end and explains itself on hover (or tap).
+			local warning = chip:GetChildByName("SupplyWarning")
+			local low = type(header.supply) == "number" and header.supply <= 20
 			if isvalid(warning) then
-				warning.UITransformComponent.RectSize = icon.UITransformComponent.RectSize
-				warning.Enable = type(header.supply) == "number" and header.supply <= 20
+				self:WireSupplyWarningTip(chip, warning)
+				warning.Enable = low
 			end
+			if not low then self:SetSupplyWarningTip(chip, false) end
 			local track = chip:GetChildByName("Track")
 			local fill = isvalid(track) and track:GetChildByName("Fill") or nil
 			local maximum = math.max(1, header.maxSupply or 1)
@@ -987,6 +1005,9 @@ script ManualExplorationUILogic extends Logic
 			end
 			-- The track is reordered above its siblings at runtime; keep the food count readable on top of the gauge.
 			_UILogic:SetSiblingIndex(self.HeaderSupplyText.Entity.UITransformComponent, 1000000)
+			if isvalid(warning) then _UILogic:SetSiblingIndex(warning.UITransformComponent, 1000000) end
+			local tip = chip:GetChildByName("SupplyWarningTip")
+			if isvalid(tip) then _UILogic:SetSiblingIndex(tip.UITransformComponent, 1000000) end
 		end
 		if isvalid(self.EscapeButton) then
 			if self.NodeFunctionChoiceOpen or (isvalid(self.EncounterRoot) and self.EncounterRoot.Enable) then self.EscapeButton.Entity.Enable = false end
@@ -1173,7 +1194,8 @@ script ManualExplorationUILogic extends Logic
 	method void ChooseNodeFunctionChoice(string choice)
 		-- Sends the node-function choice to the server. Locks the buttons until the request settles
 		-- so a double-click cannot double-submit; if SendCommand fails to start a request (still
-		-- IDLE), the buttons are restored immediately.
+		-- IDLE), the buttons are restored immediately. The client-only rest arrival notice closes locally.
+		if _ManualExplorationNodeFunctionChoicePresenterLogic:AcknowledgeRestNotice() then return end
 		local party = self:GetPlayerParty()
 		if choice == "SKIP" and party ~= nil and party.nodeFunctionAmbush == true then return end
 		self.NodeFunctionChoiceYesButton.Enable = false
@@ -1212,10 +1234,9 @@ script ManualExplorationUILogic extends Logic
 		if not isvalid(parent) then return end
 
 		-- The row is authored beside Action2Button (patch_tactical_menu_ui.cjs: size, icons, dungeon skin);
-		-- this only binds the labels and commands once.
+		-- this only binds the labels and commands once. 야영하기 moved to Action1Button (2026-10-11).
 		self.TacticalEntities = {}
 		local configs = {
-				{ name = "TacticalCampBtn", label = "ui.manual.tactical_camp", cmd = "WAIT" },
 				{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
 				{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
 		}
@@ -1252,7 +1273,7 @@ script ManualExplorationUILogic extends Logic
 				ent.Enable = self.TacticalMenuOpen
 			end
 		end
-		-- The first time the menu opens, a film explains its three actions (2026-10-09).
+		-- The first time the menu opens, a film explains its actions (2026-10-09).
 		if self.TacticalMenuOpen then
 			if not _LiveAutoExplorationHandoffLogic:HasLiveJob() then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:TACTICAL") end
 		else
@@ -1546,6 +1567,7 @@ script ManualExplorationUILogic extends Logic
 	method void OnEndPlay()
 			-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 			_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
+			self:UnwireSupplyWarningTip()
 			_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
 			_ManualExplorationViewRegistryLogic:ClearContext("default")
 			_ManualExplorationMapGraphPresenterLogic:Install("default", nil)
@@ -1573,12 +1595,60 @@ script ManualExplorationUILogic extends Logic
 		end
 	end
 	@ExecSpace("ClientOnly")
+	method void WireSupplyWarningTip(Entity chip, Entity warning)
+		-- Connects the warning sign's hover (PC) and tap (mobile) to its tooltip once per session entity.
+		if self._T.supplyTipWarning == warning then return end
+		self:UnwireSupplyWarningTip()
+		self._T.supplyTipWarning = warning
+		self._T.supplyTipHandlers = {
+			enter = warning:ConnectEvent(UITouchEnterEvent, function() self:SetSupplyWarningTip(chip, true) end),
+			exit = warning:ConnectEvent(UITouchExitEvent, function() self:SetSupplyWarningTip(chip, false) end),
+			down = warning:ConnectEvent(UITouchDownEvent, function()
+				local tip = chip:GetChildByName("SupplyWarningTip")
+				self:SetSupplyWarningTip(chip, not (isvalid(tip) and tip.Enable))
+			end),
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireSupplyWarningTip()
+		-- Releases the warning sign's tooltip handlers.
+		local warning = self._T.supplyTipWarning
+		local handlers = self._T.supplyTipHandlers
+		self._T.supplyTipWarning = nil
+		self._T.supplyTipHandlers = nil
+		if handlers == nil or not isvalid(warning) then return end
+		if handlers.enter ~= nil then warning:DisconnectEvent(UITouchEnterEvent, handlers.enter) end
+		if handlers.exit ~= nil then warning:DisconnectEvent(UITouchExitEvent, handlers.exit) end
+		if handlers.down ~= nil then warning:DisconnectEvent(UITouchDownEvent, handlers.down) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSupplyWarningTip(Entity chip, boolean visible)
+		-- Shows or hides the low-food tooltip above the bar; it only opens while the sign itself is showing.
+		local tip = isvalid(chip) and chip:GetChildByName("SupplyWarningTip") or nil
+		if not isvalid(tip) then return end
+		local warning = chip:GetChildByName("SupplyWarning")
+		local show = visible and isvalid(warning) and warning.Enable
+		if tip.Enable == show then return end
+		if show then
+			local label = tip:GetChildByName("Text")
+			if isvalid(label) then
+				label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.supply_warning.tooltip")
+			end
+		end
+		tip.Enable = show
+		log("DE-HUD SUPPLY_WARNING_TIP visible=" .. tostring(show))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Releases the run UI and hides its supply warning before a new session can appear.
 		if isvalid(self.HeaderSupplyText) then
-			local icon = self.HeaderSupplyText.Entity.Parent:GetChildByName("Icon")
-			local warning = isvalid(icon) and icon:GetChildByName("SupplyWarning") or nil
+			local chip = self.HeaderSupplyText.Entity.Parent
+			local warning = chip:GetChildByName("SupplyWarning")
 			if isvalid(warning) then warning.Enable = false end
+			self:SetSupplyWarningTip(chip, false)
 		end
 		_ExplorationJournalPresenterLogic:ResetSession()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()

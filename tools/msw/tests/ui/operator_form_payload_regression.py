@@ -28,7 +28,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
         self.h.load_class("OperatorWorkspaceUILogic", {
             "OnAction", "BeginNotice", "BeginRestriction", "Input", "SetInput",
             "ReviewDraft", "ClearApproval", "ResetDraft", "SubmitForm", "SetFieldLabels", "SetEnabled",
-            "GetPolicy",
+            "GetPolicy", "ShowArchiveResult", "ShowOperationControls", "RefreshResult",
         })
         self.h.load_class("OperationsAdminUILogic", {"BuildCommandDraft", "PrepareApply", "ConfirmApply",
             "ReviewCommand", "PrepareDelete", "FindMailTemplate", "GetPolicy"})
@@ -321,16 +321,16 @@ class OperatorFormPayloadTests(unittest.TestCase):
         self.lua.execute(r'''
             published=false; Environment.IsMakerPlay=function()return false end
             local effects=0
-            for _, id in ipairs({'TUTORIAL_RESET','INTRO_REPLAY','INVASION_NEXT','LEAGUE_TICKET_RECHARGE','RELOAD_FEATURE_CATALOG'}) do
+            for _, id in ipairs({'INTRO_REPLAY','INVASION_NEXT','LEAGUE_TICKET_RECHARGE','RELOAD_FEATURE_CATALOG'}) do
                 command.ServerHandlers[id]=function()effects=effects+1; return {ok=true,code='OK'}end
             end
-            for _, action in ipairs({'tutorialreset','intro','invasion','leagueticket','reloadcatalog'}) do
+            for _, action in ipairs({'intro','invasion','leagueticket','reloadcatalog'}) do
                 local result=command:ExecuteStructured('operator',{actionId=action})
                 assert(not result.ok and result.code=='MAKER_COMMAND_FORBIDDEN', 'Maker-only tool ran outside Maker')
             end
             assert(effects==0)
             for _, row in ipairs(command:GetCandidateRows('operator','')) do
-                assert(row.keyword~='intro' and row.keyword~='tutorialreset' and row.keyword~='invasion'
+                assert(row.keyword~='intro' and row.keyword~='invasion'
                     and row.keyword~='leagueticket' and row.keyword~='reloadcatalog', 'Maker-only metadata leaked outside Maker')
             end
             Environment.IsMakerPlay=function()return true end
@@ -341,7 +341,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
     def test_maker_tool_leaf_methods_also_enforce_the_environment(self):
         self.lua.execute(r'''
             published=false; Environment.IsMakerPlay=function()return false end
-            for _, method in ipairs({'ExecuteTutorialReset','ExecuteIntroReplay','ExecuteLeagueTicketRecharge','ExecuteInvasionNext'}) do
+            for _, method in ipairs({'ExecuteIntroReplay','ExecuteLeagueTicketRecharge','ExecuteInvasionNext'}) do
                 local result=command[method](command,nil,{})
                 assert(result.code=='MAKER_COMMAND_FORBIDDEN', 'leaf execution bypassed the Maker guard')
             end
@@ -388,10 +388,93 @@ class OperatorFormPayloadTests(unittest.TestCase):
 
     def test_published_maker_command_and_unknown_action_remain_blocked(self):
         self.lua.execute(r'''
-            assert(command:ExecuteStructured("operator", { actionId = "tutorialreset" }).code == "PUBLISHED_COMMAND_FORBIDDEN")
+            assert(command:ExecuteStructured("operator", { actionId = "intro" }).code == "PUBLISHED_COMMAND_FORBIDDEN")
+            -- 2026-10-10: the tutorial reset tool was retired; operator account reset (TUTORIAL scope) replaces it.
+            assert(command:ExecuteStructured("operator", { actionId = "tutorialreset" }).code == "COMMAND_NOT_ALLOWED")
             assert(command:ExecuteStructured("operator", { actionId = "not-allowed" }).code == "COMMAND_NOT_ALLOWED")
             assert(command:ExecuteStructured("operator", { actionId = 'notice other', fields = {} }).code == "COMMAND_NOT_ALLOWED")
             assert(writes == 0 and #announcements == 0)
+        ''')
+
+    def test_bulk_archive_button_uses_the_published_form_path_with_server_policy_limit(self):
+        # 2026-10-10: the tools-page bulk export left the Maker-only console; live operators start it here.
+        self.lua.execute(r'''
+            calls = {}
+            command.GetPolicy = function() return { OPS_SCAN_LIMIT_MAX = 1000 } end
+            command.ServerHandlers.ACCOUNT_DIRECTORY = function(tokens, user)
+                assert(user == "operator")
+                table.insert(calls, table.concat(tokens, " "))
+                return { ok = true, code = "OK", report = { kind = "DE_ACCOUNT_SCAN", status = "READY", scanId = "scan-1" } }
+            end
+            workspace.PageId = "TOOLS"
+            workspace:OnAction("PageHost/ToolsPage/Tests")
+            assert(response.ok, response.code)
+            assert(calls[1] == "accounts archive 1000", calls[1])
+            local function run(fields) return command:ExecuteStructured("operator", { actionId = "accountarchive", fields = fields }) end
+            assert(run({ verb = "status" }).ok and calls[2] == "accounts scan-status")
+            assert(run({ verb = "more", scanId = "scan-1" }).ok and calls[3] == "accounts scan-more scan-1 1000")
+            assert(run({ verb = "start", scanId = "scan-1" }).ok and calls[4] == "accounts archive 1000 scan-1")
+            assert(run({ verb = "more" }).code == "ARGUMENT_INVALID")
+            assert(run({ verb = "archive" }).code == "ARGUMENT_INVALID")
+            assert(run({ verb = "status", storeLimit = 5000 }).ok and calls[5] == "accounts scan-status")
+            assert(run({ verb = "skip", scanId = "scan-1", scanned = 7 }).ok and calls[6] == "accounts scan-skip scan-1 7")
+            assert(run({ verb = "skip", scanId = "scan-1", scanned = 1.5 }).code == "ARGUMENT_INVALID")
+            assert(run({ verb = "skip", scanId = "scan-1" }).code == "ARGUMENT_INVALID")
+            assert(run({ verb = "skip", scanned = 7 }).code == "ARGUMENT_INVALID")
+            assert(#calls == 6, "an invalid archive form reached the explorer")
+            for _, line in ipairs(calls) do assert(not string.find(line, "5000"), "a client number reached the scan limit") end
+        ''')
+
+    def test_archive_result_keeps_the_job_actions_through_a_transient_refusal(self):
+        self.lua.execute(r'''
+            local function report(status) return { kind = "DE_ACCOUNT_SCAN", status = status, scanId = "scan-1",
+                scanned = 3, exported = 2, failed = 1, limit = 1000 } end
+            workspace._T = workspace._T or {}
+            workspace:ShowArchiveResult({ report = report("PAUSED") }, true, "OK")
+            assert(controls["PageHost/ResultPage/StatusButton"].Enable == true)
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == true and workspace._T.archiveNext.verb == "start"
+                and workspace._T.archiveNext.scanId == "scan-1")
+            workspace._T.archiveResult = false -- Show() clears it when the next request opens the page
+            workspace:ShowArchiveResult(nil, false, "EXPLORER_STORAGE_COOLDOWN")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == true, "a cooldown stranded the retry action")
+            assert(controls["PageHost/ResultPage/StatusButton"].Enable == true)
+            workspace:ShowArchiveResult({ report = report("LIMIT_REACHED") }, true, "OK")
+            assert(workspace._T.archiveNext.verb == "more")
+            workspace:ShowArchiveResult({ report = report("COMPLETE") }, true, "OK")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == false and workspace._T.archiveNext == nil)
+            workspace:ShowArchiveResult(nil, false, "TRANSPORT_DISABLED")
+            assert(controls["PageHost/ResultPage/StatusButton"].Enable == false and controls["PageHost/ResultPage/BulkRun"].Enable == false)
+        ''')
+
+    def test_paused_read_failure_offers_a_skip_and_an_unfinished_job_keeps_its_actions(self):
+        self.lua.execute(r'''
+            workspace._T = workspace._T or {}
+            local paused = { kind = "DE_ACCOUNT_SCAN", status = "PAUSED", scanId = "scan-1", scanned = 4,
+                exported = 3, failed = 0, limit = 1000, pendingReadFailure = "profile-x" }
+            workspace:ShowArchiveResult({ report = paused }, false, "ARCHIVE_UNFINISHED")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == true and workspace._T.archiveNext.verb == "start")
+            assert(controls["PageHost/ResultPage/BulkPause"].Enable == true, "a repeatable read failure had no way past it")
+            assert(workspace._T.archiveSkip.scanId == "scan-1" and workspace._T.archiveSkip.scanned == 4)
+            local submitted = nil
+            local submit = workspace.SubmitForm
+            workspace.SubmitForm = function(self, actionId, fields) submitted = { actionId = actionId, fields = fields } end
+            workspace:OnAction("PageHost/ResultPage/BulkPause")
+            workspace.SubmitForm = submit
+            assert(submitted.actionId == "accountarchive" and submitted.fields.verb == "skip"
+                and submitted.fields.scanId == "scan-1" and submitted.fields.scanned == 4)
+            paused.pendingReadFailure = nil
+            workspace:ShowArchiveResult({ report = paused }, true, "OK")
+            assert(controls["PageHost/ResultPage/BulkPause"].Enable == false and workspace._T.archiveSkip == nil,
+                "a pause without a failed read must not offer a skip")
+            -- A running job offers no action until the server reports it stalled; then [Retry] restarts it under its ID.
+            local running = { kind = "DE_ACCOUNT_SCAN", status = "READY", scanId = "scan-2", scanned = 9, exported = 9,
+                failed = 0, limit = 1000, lastFailure = { code = "ACCOUNT_LIST_FAILED" } }
+            workspace:ShowArchiveResult({ report = running }, true, "OK")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == false and workspace._T.archiveNext == nil)
+            running.stalled = true
+            workspace:ShowArchiveResult({ report = running }, true, "OK")
+            assert(controls["PageHost/ResultPage/BulkRun"].Enable == true and workspace._T.archiveNext.verb == "start"
+                and workspace._T.archiveNext.scanId == "scan-2", "a stalled job had no way to restart")
         ''')
 
     def test_advanced_console_keeps_its_existing_quoting_and_alias_contract(self):

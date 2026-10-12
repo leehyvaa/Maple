@@ -1395,11 +1395,14 @@ script AutoExplorationDecisionLogic extends Logic
 		if plan.strategyId == "BOSS" then
 			return self:BtBoss(run, party, plan)
 		end
+		-- With the folded RANDOM layout the monster-hunt and resource-farm trees become one loop over
+		-- known RANDOM nodes and rest nodes; runs frozen on the older layout keep their own circuits.
+		local randomLayout = _ExplorationRunQueryLogic:HasRandomNodes(run)
 		if plan.strategyId == "MONSTER_HUNT" then
-			return self:BtCircuitStrategy(run, party, plan, "MONSTER")
+			return self:BtCircuitStrategy(run, party, plan, randomLayout and "RANDOM" or "MONSTER")
 		end
 		if plan.strategyId == "TREASURE" then
-			return self:BtCircuitStrategy(run, party, plan, "FARMING")
+			return self:BtCircuitStrategy(run, party, plan, randomLayout and "RANDOM" or "FARMING")
 		end
 		if plan.strategyId == "TREASURE_HUNTER" then
 			return _AutoTreasureHunterStrategyLogic:Tick(run, party, plan)
@@ -1440,6 +1443,9 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BtCircuitStrategy(table run, table party, table plan, string kind)
 		-- Builds or follows a visited MONSTER/FARMING circuit with bounded wait and rebuild.
+		if kind == "RANDOM" then
+			return self:BtRandomCircuitStrategy(run, party, plan)
+		end
 		local circuit = party.autoStrategyState.circuit
 		local ready = self:BtCircuitReady(run, party, kind)
 		if ready == "INSUFFICIENT" then
@@ -1534,12 +1540,136 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BtRandomCircuitStrategy(table run, table party, table plan)
+		-- Loops over the visited RANDOM nodes and known rest nodes in nearest-first order. A RANDOM node
+		-- fires by itself on arrival, so the loop just keeps walking; a rest node is used once per pass
+		-- when its rest is ready. An adjacent RANDOM node that is visibly not ready (the same "!" fact the
+		-- player sees) is skipped for this pass instead of being walked into for nothing.
+		local ready = self:BtCircuitReady(run, party, "RANDOM")
+		if ready == "INSUFFICIENT" then
+			return nil
+		end
+		if ready == "NEED_BUILD" or ready == "REBUILD" then
+			self:BtBuildCircuit(run, party, "RANDOM", ready)
+		end
+		local circuit = party.autoStrategyState.circuit
+		if circuit == nil or circuit.nodeIds == nil or #circuit.nodeIds < 1 then
+			return nil
+		end
+		local count = #circuit.nodeIds
+		local cursor = math.max(0, circuit.cursor or 0) % count
+		local adjacent = {}
+		for _, neighborId in ipairs(_ExplorationRunQueryLogic:BuildAvailableMoves(run, party.nodeId)) do
+			adjacent[neighborId] = true
+		end
+		local offset = 0
+		while offset < count do
+			local index = (cursor + offset) % count
+			local targetId = circuit.nodeIds[index + 1]
+			local randomTarget = _ExplorationRunQueryLogic:IsRandomNode(run, targetId)
+			if targetId == party.nodeId then
+				if not randomTarget and (circuit.pendingUseNodeId or "") ~= targetId then
+					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, targetId)
+					if status.applicable == true and status.available == true then
+						circuit.cursor = index
+						circuit.pendingUseNodeId = targetId
+						return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
+							reason = "CIRCUIT_REST_RANDOM" }
+					end
+				end
+			else
+				local skip = false
+				if randomTarget and adjacent[targetId] == true and count > 1 then
+					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, targetId)
+					skip = status.available ~= true
+				end
+				if not skip then
+					local step = self:BtMoveToward(run, party, targetId, "CIRCUIT_MOVE_RANDOM")
+					if step == nil then
+						self:BtInvalidateCircuit(party, "BROKEN")
+						return nil
+					end
+					circuit.cursor = index
+					circuit.pendingUseNodeId = ""
+					if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_STEP kind=RANDOM node=" .. tostring(targetId)
+						.. " cursor=" .. tostring(index) .. " party=" .. tostring(party.partyId)) end
+					return step
+				end
+			end
+			offset += 1
+		end
+		-- Every other stop on the loop is visibly cooling down right next to us: hold one action.
+		return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
+			reason = "CIRCUIT_WAIT_RANDOM" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtOrderRandomCircuit(table run, table party, table nodes)
+		-- Nearest-first loop starting from the party, measured in hops over links the party has walked
+		-- (edges out of visited nodes), so the loop never leans on unseen topology. Ties keep node order.
+		local remaining = {}
+		for _, nodeId in ipairs(nodes) do remaining[nodeId] = true end
+		local ordered = {}
+		local fromId = party.nodeId or ""
+		local guard = #nodes
+		while guard > 0 do
+			guard -= 1
+			local distances = { [fromId] = 0 }
+			local queue = { fromId }
+			local head = 1
+			while head <= #queue do
+				local currentId = queue[head]
+				head += 1
+				if party.visited ~= nil and party.visited[currentId] == true then
+					for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, currentId)) do
+						if distances[neighborId] == nil then
+							distances[neighborId] = distances[currentId] + 1
+							table.insert(queue, neighborId)
+						end
+					end
+				end
+			end
+			local bestId = ""
+			local bestDistance = 0
+			for _, nodeId in ipairs(nodes) do
+				local distance = distances[nodeId]
+				if remaining[nodeId] == true and distance ~= nil
+					and (bestId == "" or distance < bestDistance) then
+					bestId = nodeId
+					bestDistance = distance
+				end
+			end
+			if bestId == "" then
+				guard = 0
+			else
+				table.insert(ordered, bestId)
+				remaining[bestId] = nil
+				fromId = bestId
+			end
+		end
+		for _, nodeId in ipairs(nodes) do
+			if remaining[nodeId] == true then table.insert(ordered, nodeId) end
+		end
+		return ordered
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BtCircuitReady(table run, table party, string kind)
 		-- NEED_BUILD when too few known nodes exist; REBUILD on interval or broken routes.
 		local known = self:CollectKnownCircuitNodes(run, party, kind)
 		local circuit = party.autoStrategyState.circuit
 		if #known < 2 then
 			return "INSUFFICIENT"
+		end
+		if kind == "RANDOM" then
+			-- Rest nodes alone are no hunting loop: at least one RANDOM node has to be known.
+			local randomCount = 0
+			for _, nodeId in ipairs(known) do
+				if _ExplorationRunQueryLogic:IsRandomNode(run, nodeId) then randomCount += 1 end
+			end
+			if randomCount < 1 then
+				return "INSUFFICIENT"
+			end
 		end
 		if circuit == nil or circuit.kind ~= kind or circuit.nodeIds == nil or #circuit.nodeIds < 2 then
 			return "NEED_BUILD"
@@ -1564,6 +1694,8 @@ script AutoExplorationDecisionLogic extends Logic
 					match = nodeType == "MONSTER" or nodeType == "ELITE"
 				elseif kind == "FARMING" then
 					match = nodeType == "FARMING" or nodeType == "RESOURCE" or nodeType == "TRAP"
+				elseif kind == "RANDOM" then
+					match = nodeType == "RANDOM" or nodeType == "PORT" or nodeType == "REST"
 				end
 				if match == true and party.visited ~= nil and party.visited[nodeId] == true then
 					table.insert(result, nodeId)
@@ -1578,6 +1710,9 @@ script AutoExplorationDecisionLogic extends Logic
 	method void BtBuildCircuit(table run, table party, string kind, string reason)
 		-- Stores a stable visited-node loop. Soft rebuilds honor CIRCUIT_MIN_REBUILD_TICKS.
 		local nodes = self:CollectKnownCircuitNodes(run, party, kind)
+		if kind == "RANDOM" then
+			nodes = self:BtOrderRandomCircuit(run, party, nodes)
+		end
 		local previousObserved = party.autoStrategyState.circuit ~= nil
 			and party.autoStrategyState.circuit.observedReadyTickByNode
 			or { schemaVersion = 1 }
@@ -1685,6 +1820,10 @@ script AutoExplorationDecisionLogic extends Logic
 		local hunt = self:BtOverlayPursuit(run, party, plan, "HUNT")
 		if hunt ~= nil then
 			return hunt
+		end
+		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
+			-- Folded layout: the hunt-or-farm fallback is the one RANDOM/rest loop.
+			return self:BtCircuitStrategy(run, party, plan, "RANDOM")
 		end
 		local monsters = self:CollectKnownCircuitNodes(run, party, "MONSTER")
 		if #monsters >= 2 then

@@ -40,24 +40,44 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CollectNodeEncounterRefs(table node)
+		-- Every encounter a frozen node can resolve: its own, plus the role a RANDOM seat may draw. Each
+		-- ref carries the node shape its handler is validated against.
+		local refs = {}
+		if node == nil then return refs end
+		if (node.encounterId or "") ~= "" then
+			table.insert(refs, { encounterId = node.encounterId, handlerNode = node })
+		end
+		local origin = node.randomOrigin
+		if node.nodeType == "RANDOM" and type(origin) == "table" and (origin.encounterId or "") ~= "" then
+			table.insert(refs, { encounterId = origin.encounterId, handlerNode = { nodeId = node.nodeId,
+				nodeType = origin.kind or "", encounterId = origin.encounterId,
+				resourceSiteKind = origin.resourceSiteKind or "NONE" } })
+		end
+		return refs
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ValidateFrozenLayoutNodes(table layout, table graph)
 		-- Frozen node identity and graph order must describe the same complete set exactly once.
 		local nodeSet = {}
 		local nodeById = {}
 		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
-			EVENT = true, ALTAR = true, PORT = true, BOSS = true, TREASURE = true }
+			EVENT = true, ALTAR = true, PORT = true, BOSS = true, TREASURE = true, RANDOM = true }
 		for _, node in ipairs(layout.nodes) do
 			if type(node) ~= "table" or type(node.nodeId) ~= "string" or node.nodeId == ""
 				or nodeSet[node.nodeId] == true or not validTypes[node.nodeType]
-				or (layout.nodeLayoutVersion or 1) >= 2 and type(node.deterministicSalt) ~= "number" then
+				or (layout.nodeLayoutVersion or 1) >= 2 and type(node.deterministicSalt) ~= "number"
+				or node.nodeType == "RANDOM" and (type(node.randomOrigin) ~= "table"
+					or (node.randomOrigin.encounterId or "") == "") then
 				return { ok = false, code = "FROZEN_NODE_INVALID" }
 			end
 			nodeSet[node.nodeId] = true
 			nodeById[node.nodeId] = node
-			local encounterId = node.encounterId or ""
-			if encounterId ~= "" and type(layout.encounters) ~= "table"
-				or encounterId ~= "" and type(layout.encounters[encounterId]) ~= "table" then
-				return { ok = false, code = "FROZEN_ENCOUNTER_INVALID" }
+			for _, ref in ipairs(self:CollectNodeEncounterRefs(node)) do
+				if type(layout.encounters) ~= "table" or type(layout.encounters[ref.encounterId]) ~= "table" then
+					return { ok = false, code = "FROZEN_ENCOUNTER_INVALID" }
+				end
 			end
 		end
 		local orderedNodes = {}

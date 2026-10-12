@@ -61,9 +61,11 @@ function repairBoss(b){
   }
   for(let i=1;i<=6;i++){
     const p=`ScreenRoot/BossDetail/Skills/Slot${i}`;
-    move(b,p,((i-1)%3-1)*104,i<=3?52:-52); hit(b,p);
+    hit(b,p);
     b.patchComponent(p,S,{Color:{r:0.09,g:0.14,b:0.2,a:1}});
   }
+  // Left-aligned 3x2 grid + hover receivers on slot and TouchArea (patch_boss_detail_skill_hover).
+  require('./patch_boss_detail_skill_hover.cjs').applyBossSkillRow(b);
 }
 function repairDropSkills(b){
   const p='ScreenRoot/Window/Content/DungeonStep/DropPopup';
@@ -82,7 +84,8 @@ function repairOperator(b){
   const w='ScreenRoot/SafeArea/Window', g=w+'/PageHost/GridPage', e=w+'/Content/Editor';
   // Match EnsureChromeOrder's runtime ownership: confirmation intercepts every workspace control.
   b.patch(w+'/ConfirmPopup',{display_order:1000000});
-  for(const n of ['AccountsButton','ExportAllButton','SupportInboxButton','PrimaryAction'])hit(b,w+'/'+n);
+  // AccountsButton/ExportAllButton/SupportInboxButton were removed on 2026-10-10 (workspace navigation replaced them).
+  for(const n of ['PrimaryAction'])hit(b,w+'/'+n);
   layout(b,e,{rect_size:[1050,748]}); move(b,e+'/Field6',126,-238); move(b,e+'/Label6',-372,-238);
   move(b,e+'/ApplyButton',167,-330); move(b,e+'/DeleteButton',-299,-330); hit(b,e+'/Toggle');
   layout(b,w+'/Content/Grid/ItemTemplate',{rect_size:[304,88]});
@@ -136,6 +139,11 @@ function apply(){
       const p='ScreenRoot/Window/HeaderBar/CrystalChip/HoverArea';
       b.patchComponent(p,T,{OffsetMin:{x:0,y:0},OffsetMax:{x:0,y:0}});
       b.sprite(p+'/TouchArea',{anchor:'middle-center',pivot:[0.5,0.5],pos:[0,0],rect_size:[248,88],alpha:0,raycast:true});
+    }
+    if(n==='ManualExplorationUI'){
+      // Centre the outcome in the whole screen and leave the portrait strip outside its bounds.
+      layout(b,'ScreenRoot/Window/CombatDefeatNotice',{anchor:'middle-center',pivot:[0.5,0.5],pos:[0,0],rect_size:[1080,162]});
+      layout(b,'ScreenRoot/Window/CombatDefeatNotice/Text',{rect_size:[1036,138]});
     }
     if(n==='ManualExplorationUI')for(const side of ['Left','Right','Top','Bottom']){
       const p='ScreenRoot/Window/InventoryRoot/DismissOutside'+side;

@@ -78,6 +78,22 @@ class ManualPartyProjectionJsonRegression(unittest.TestCase):
         self.assertIn('"eventRevealedTraps":{"N03":true}', raw)
         self.assertTrue(projected.eventRevealedNodes.N04)
 
+    def test_successful_rest_arrival_sequence_crosses_json_with_zero_cooldown(self):
+        self.lua.execute("""
+            _ManualExplorationNodeFunctionLedgerSupportLogic={GetNodeFunctionStatus=function()
+                return {kind='REST',scope='PARTY',applicable=true,available=false,statusCode='NODE_CONSUMED',
+                    readyTick=0,remainingTicks=0,restArrivalSequence=3}
+            end}
+            _ManualExplorationPartyDomainLogic={IsGaugeFrozen=function()return false end,
+                GetGaugeFreezeRemainingTicks=function()return 0 end}
+            local p={partyId='P01',nodeId='R',restSupplyClaimed={R=true},restNodeCooldowns={R={readyTick=99999}}}
+            local dto=_PlayerRunStateClientProjectionSupportLogic:ProjectClientPlayerParty({},p)
+            dto=_HttpService:JSONDecode(_HttpService:JSONEncode(dto))
+            assert(dto.currentNodeFunction.restArrivalSequence==3 and dto.currentNodeFunction.readyTick==0)
+            assert(dto.restNodeCooldowns==nil and dto.restSupplyClaimed==nil)
+            assert(p.restNodeCooldowns.R.readyTick==99999 and p.restSupplyClaimed.R)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

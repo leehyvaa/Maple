@@ -36,6 +36,15 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	-- profile would reopen the screen forever and the player could never decline.
 	property boolean ProfilePrompted = false
 
+	-- The first allowed press of 리그 진행하기 shows the league welcome film over HOME (a paged first-entry card,
+	-- seen once per account through tutorialState.seenCards); closing it continues to league entry.
+	property string WelcomeCardKey = "LEAGUE_WELCOME"
+	property string WelcomeTrigger = "PRODUCT_HOME:LEAGUE_WELCOME"
+	property boolean WelcomeWaiting = false
+	property number WelcomeWaitAge = 0
+	-- A queued film that never opens (the panel is covered, the screen never settles) gives way to entry.
+	property number WelcomeWaitSeconds = 5
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that the product-home league panel presenter is available on the client.
@@ -128,33 +137,116 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenLeagueEntry(string sessionKey)
-		-- Hands ownership to the league entry screen where the round's three members are chosen.
+		-- Hands ownership to the league entry screen where the round's three members are chosen. The first
+		-- allowed press per account shows the league welcome film on HOME instead; closing it continues here.
 		local context = self:GetContext(sessionKey)
 		if context == nil then
 			return
 		end
-		if not self:IsLeagueUnlocked() then
-			context.ShowToast(self:LeagueLockedMessage())
+		if self.WelcomeWaiting then
+			-- The welcome film (or the gap between its pages) is up; entry follows when it ends, so a repeat
+			-- press must not navigate a second time.
+			log("DE-LEAGUE WELCOME_BUSY")
 			return
 		end
+		if not self:CheckLeagueEntry(context, true) then
+			return
+		end
+		if self:StartLeagueWelcome() then
+			return
+		end
+		self:EnterLeagueEntry(context)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CheckLeagueEntry(table contextIn, boolean announce)
+		-- The level lock and the pass/match gate; a refused entry explains itself with a toast. A blocked press
+		-- never shows the welcome film, because the film ends by entering the league.
+		local context = contextIn
+		if not self:IsLeagueUnlocked() then
+			context.ShowToast(self:LeagueLockedMessage())
+			return false
+		end
 		local league = context.GetLatestLeague()
-		log("DE-LEAGUE HOME_START_CLICK matchAvailable="
-			.. tostring(league ~= nil and league.matchAvailable)
-			.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
-			.. " settlement=" .. tostring(league ~= nil and league.settlement ~= nil
-				and league.settlement.available == true)
-			.. " tickets=" .. tostring(league ~= nil and league.ticket ~= nil
-				and (league.ticket.balance or 0) or 0))
+		if announce then
+			log("DE-LEAGUE HOME_START_CLICK matchAvailable="
+				.. tostring(league ~= nil and league.matchAvailable)
+				.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
+				.. " settlement=" .. tostring(league ~= nil and league.settlement ~= nil
+					and league.settlement.available == true)
+				.. " tickets=" .. tostring(league ~= nil and league.ticket ~= nil
+					and (league.ticket.balance or 0) or 0))
+		end
 		if league ~= nil and not self:CanEnterFromHome(league) then
 			if league.matchAvailable ~= true then
 				context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
-				return
+				return false
 			end
 			context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
-			return
+			return false
 		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnterLeagueEntry(table contextIn)
+		-- The button's navigation itself: HOME gives up ownership and the lineup screen opens.
+		local context = contextIn
 		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StartLeagueWelcome()
+		-- Queues the league welcome film over HOME when this account has not read it. An unknown seen state (the
+		-- account snapshot has not arrived), a read card or a catalog without it lets the press go straight on.
+		if not _FeatureIntroCardLogic:IsCardUnseen(self.WelcomeCardKey) then
+			return false
+		end
+		_FeatureIntroCardLogic:RaiseTrigger(self.WelcomeTrigger)
+		if _FeatureIntroCardLogic:CardStatus(self.WelcomeCardKey) ~= "QUEUED" then
+			return false
+		end
+		self.WelcomeWaiting = true
+		self.WelcomeWaitAge = 0
+		log("DE-LEAGUE WELCOME_QUEUED card=" .. self.WelcomeCardKey)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateLeagueWelcome(number delta)
+		-- Follows the queued welcome film and continues to league entry once it is over: read to the last page
+		-- (SEEN; the seen flag saves in the background and a failed save never holds entry), or given up by the
+		-- film owner (IDLE) or by the wait limit. Leaving HOME another way drops the pending entry and the card,
+		-- so it is explained on the next press instead.
+		if not self.WelcomeWaiting then
+			return
+		end
+		local status = _FeatureIntroCardLogic:CardStatus(self.WelcomeCardKey)
+		if status == "OPEN" then
+			self.WelcomeWaitAge = 0
+			return
+		end
+		if _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME" then
+			self.WelcomeWaiting = false
+			_FeatureIntroCardLogic:WithdrawCard(self.WelcomeCardKey)
+			log("DE-LEAGUE WELCOME_CANCELLED screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+			return
+		end
+		if status == "QUEUED" then
+			self.WelcomeWaitAge = self.WelcomeWaitAge + math.max(0, delta)
+			if self.WelcomeWaitAge < self.WelcomeWaitSeconds then
+				return
+			end
+			_FeatureIntroCardLogic:WithdrawCard(self.WelcomeCardKey)
+			log_warning("DE-LEAGUE WELCOME_TIMEOUT")
+		end
+		self.WelcomeWaiting = false
+		log("DE-LEAGUE WELCOME_DONE status=" .. status)
+		local context = self:GetContext("default")
+		if context ~= nil and self:CheckLeagueEntry(context, false) then
+			self:EnterLeagueEntry(context)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -192,6 +284,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Reconcile a missing recharge acknowledgement by bounded serialized reads, never by charging again.
+		-- The league welcome film's continuation to entry is followed first (no-op unless it is pending).
+		self:UpdateLeagueWelcome(delta)
 		local context = self:GetContext("default")
 		if context == nil or not isvalid(context.ScreenRoot) or not context.ScreenRoot.Enable
 			or context.GetCurrentScreen() ~= "HOME" then return end

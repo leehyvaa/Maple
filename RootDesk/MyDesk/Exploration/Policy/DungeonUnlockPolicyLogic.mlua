@@ -1,0 +1,196 @@
+@Logic
+script DungeonUnlockPolicyLogic extends Logic
+	-- Progressive dungeon unlock rule (2026-10-11).
+	-- Saved data holds only facts: resources.dungeonProgress.bossClears[dungeonId] = { atUtcMs, contributionBp }.
+	-- Which dungeons are open is always derived from those facts and the catalog order, so a catalog change
+	-- never needs a save rewrite and an unknown/extra fact can never lock anything.
+
+	method boolean IsChainDungeon(table dungeon)
+		-- Only enabled ordinary-grade dungeons form the chain; mutation rotations keep their own weekday gate.
+		if type(dungeon) ~= "table" or type(dungeon.dungeonId) ~= "string" or dungeon.dungeonId == "" then
+			return false
+		end
+		return dungeon.enabled == true and dungeon.grade ~= "MUTATION"
+			and string.sub(dungeon.dungeonId, 1, 8) ~= "DUN_MUT_"
+	end
+
+	method table BuildChainOrder(table dungeons)
+		-- Linear unlock order across every grade: the dispatch list order (grade, recommended power, dungeon id).
+		local chain = {}
+		for _, dungeon in ipairs(dungeons or {}) do
+			if self:IsChainDungeon(dungeon) then
+				table.insert(chain, { dungeonId = dungeon.dungeonId,
+					gradeOrder = tonumber(dungeon.gradeOrder) or 0,
+					recommendedPower = tonumber(dungeon.recommendedPower) or 0 })
+			end
+		end
+		table.sort(chain, function(left, right)
+			if left.gradeOrder ~= right.gradeOrder then return left.gradeOrder < right.gradeOrder end
+			if left.recommendedPower ~= right.recommendedPower then
+				return left.recommendedPower < right.recommendedPower
+			end
+			return left.dungeonId < right.dungeonId
+		end)
+		local order = {}
+		for _, row in ipairs(chain) do table.insert(order, row.dungeonId) end
+		return order
+	end
+
+	method table ReadBossClears(table resourceData)
+		-- Read-only view of the stored clear facts; a missing or unreadable map reads as "no clears".
+		local progress = type(resourceData) == "table" and resourceData.dungeonProgress or nil
+		local clears = type(progress) == "table" and progress.bossClears or nil
+		if type(clears) ~= "table" then return {} end
+		return clears
+	end
+
+	method table ComputeUnlockedSet(table order, table bossClears)
+		-- The first dungeon is always open. Dungeon N opens once a dungeon at position N-1 or later has a
+		-- recorded qualifying clear (equal to "previous dungeon cleared" under normal progression, and
+		-- tolerant of a dungeon later inserted into the middle of the catalog).
+		local unlocked = {}
+		local highestCleared = 0
+		local clears = bossClears or {}
+		for index, dungeonId in ipairs(order or {}) do
+			if type(clears[dungeonId]) == "table" then highestCleared = index end
+		end
+		for index, dungeonId in ipairs(order or {}) do
+			if index == 1 or index <= highestCleared + 1 then unlocked[dungeonId] = true end
+		end
+		return unlocked
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetServerChainOrder()
+		-- The loaded catalog is static; the order is cached per loaded catalog table.
+		local source = _DungeonCatalogLogic.DungeonOrder
+		if source ~= nil and self._T.chainSource == source and self._T.chainOrder ~= nil then
+			return self._T.chainOrder
+		end
+		local order = self:BuildChainOrder(_DungeonCatalogLogic:GetDungeons())
+		if source ~= nil then
+			self._T.chainSource = source
+			self._T.chainOrder = order
+		end
+		return order
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientUnlockSnapshot(table resourceData)
+		-- Per-player dispatch projection. Lists locked ids: a client that receives an older payload without
+		-- this field locks nothing locally, while the server start gate stays authoritative.
+		local order = self:GetServerChainOrder()
+		local unlocked = self:ComputeUnlockedSet(order, self:ReadBossClears(resourceData))
+		local locked = {}
+		for _, dungeonId in ipairs(order) do
+			if unlocked[dungeonId] ~= true then table.insert(locked, dungeonId) end
+		end
+		return { schemaVersion = 1, lockedDungeonIds = locked, unlockedCount = #order - #locked }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateStartGate(string dungeonId, string squadId, table resourceData)
+		-- Authoritative gate for NEW manual/auto/practice starts only. Resumes, duplicate start retries,
+		-- claims and settlements never call it. League squads and non-chain dungeons are exempt.
+		if squadId ~= nil and squadId ~= "" and squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			return { ok = true, code = "LEAGUE_EXEMPT" }
+		end
+		local order = self:GetServerChainOrder()
+		local inChain = false
+		for _, candidate in ipairs(order) do
+			if candidate == dungeonId then
+				inChain = true
+				break
+			end
+		end
+		if not inChain then return { ok = true, code = "NOT_GATED" } end
+		if type(resourceData) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
+		local unlocked = self:ComputeUnlockedSet(order, self:ReadBossClears(resourceData))
+		if unlocked[dungeonId] == true then return { ok = true, code = "OK" } end
+		log("[VRF] DE-UNLOCK START_REJECTED dungeon=" .. tostring(dungeonId))
+		return { ok = false, code = "DUNGEON_LOCKED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSuccessfulExitState(string state)
+		-- Port, central gate and boss-clear exits count; emergency escape, abandon, rout and timeout do not.
+		return state == "FINISHED_PORT" or state == "FINISHED_CENTRAL_GATE" or state == "FINISHED_BOSS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadMainBossContributionBp(table manual, string partyId, table party)
+		-- Shared-boss runs read the MAIN encounter receipt row for this party (party.bossContributionBp is
+		-- overwritten by whichever boss settled last). Legacy single-boss runs keep their party value.
+		if type(manual) ~= "table" then return 0 end
+		local environment = manual.environment
+		if type(environment) ~= "table" then return 0 end
+		local rules = manual.rules
+		if type(rules) == "table" and rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			local best = 0
+			for _, encounter in pairs(environment.bossEncounters or {}) do
+				if type(encounter) == "table" and encounter.bossKind == "MAIN" and encounter.state == "DEFEATED"
+					and type(encounter.settlementReceipt) == "table" then
+					for _, row in ipairs(encounter.settlementReceipt.rows or {}) do
+						if type(row) == "table" and row.partyId == partyId then
+							best = math.max(best, math.floor(tonumber(row.displayBp) or 0))
+						end
+					end
+				end
+			end
+			return best
+		end
+		if environment.bossDefeated ~= true or type(party) ~= "table" then return 0 end
+		return math.floor(tonumber(party.bossContributionBp) or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateBossClear(table run)
+		-- Judges one settled run against the unlock rule. Pure: reads the run, never mutates it.
+		local verdict = { qualifying = false, code = "NOT_STANDARD", dungeonId = "", contributionBp = 0 }
+		if type(run) ~= "table" or run.rewardMode ~= "STANDARD" then return verdict end
+		local squadId = tostring(run.squadId or "")
+		if squadId ~= "" and squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			verdict.code = "LEAGUE_EXCLUDED"
+			return verdict
+		end
+		local dungeonId = tostring(run.dungeonId or "")
+		verdict.dungeonId = dungeonId
+		local inChain = false
+		for _, candidate in ipairs(self:GetServerChainOrder()) do
+			if candidate == dungeonId then
+				inChain = true
+				break
+			end
+		end
+		if not inChain then
+			verdict.code = "NOT_GATED"
+			return verdict
+		end
+		local manual = run.manual
+		if manual == nil and type(run.autoSimulation) == "table" then manual = run.autoSimulation.run end
+		if type(manual) ~= "table" or type(manual.parties) ~= "table" then
+			verdict.code = "RUN_LAYOUT_MISSING"
+			return verdict
+		end
+		local partyId = tostring(manual.playerPartyId or "")
+		local party = manual.parties[partyId]
+		if type(party) ~= "table" or not self:IsSuccessfulExitState(tostring(party.state or "")) then
+			verdict.code = "NOT_ESCAPED"
+			return verdict
+		end
+		if party.bossContributionForfeited == true then
+			verdict.code = "FORFEITED"
+			return verdict
+		end
+		local contributionBp = self:ReadMainBossContributionBp(manual, partyId, party)
+		verdict.contributionBp = contributionBp
+		if contributionBp < _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_UNLOCK_BOSS_CONTRIBUTION_BP") then
+			verdict.code = "CONTRIBUTION_LOW"
+			return verdict
+		end
+		verdict.qualifying = true
+		verdict.code = "OK"
+		return verdict
+	end
+
+end

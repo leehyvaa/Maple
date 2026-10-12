@@ -566,6 +566,38 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestGetEquipmentSpecs(GameRequestBridgeComponent s, string templateIdsCsv, string requestId)
+		-- Read-only base catalog specs for reward hover cards; reads and writes no account data.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ templateIdsCsv, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetEquipmentSpecs", function()
+			_GameRequestBridgeSupportLogic:DispatchTrackedRead(s, "GetEquipmentSpecs", callerUserId, requestId, function()
+				return self:BuildEquipmentSpecs(templateIdsCsv)
+			end)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEquipmentSpecs(string templateIdsCsv)
+		-- Slot and base bonuses per requested template (no instance data); unknown ids are omitted, malformed lists rejected.
+		local invalid = { ok = false, code = "INVALID_PAYLOAD", payloadJson = "", version = 0 }
+		-- IsRequestEnvelope already bounded the string; the id count and id shape are checked below.
+		if type(templateIdsCsv) ~= "string" or templateIdsCsv == "" then return invalid end
+		local specs, count = {}, 0
+		for templateId in string.gmatch(templateIdsCsv, "[^,]+") do
+			count += 1
+			if count > 32 or #templateId > 64 or string.match(templateId, "^[%w_%-]+$") == nil then return invalid end
+			if specs[templateId] == nil then
+				local item = _EquipmentCatalogLogic:BuildInventoryItem("", templateId, false)
+				if item ~= nil then specs[templateId] = { slot = item.slot, bonuses = item.bonuses } end
+			end
+		end
+		local specsJson = next(specs) == nil and "{}" or _HttpService:JSONEncode(specs)
+		return { ok = true, code = "OK", payloadJson = "{\"specs\":" .. specsJson .. "}", version = 1 }
+	end
+
+	@ExecSpace("Server")
 	method void RequestSaveAppearancePreset(GameRequestBridgeComponent s, string characterId, integer slot,
 		integer expectedRevision, string selectionCode, string wingCosmeticId, boolean useCurrent, string clientActionId)
 		-- Authenticate and serialize account preset changes with the existing character-meta mutation queue.

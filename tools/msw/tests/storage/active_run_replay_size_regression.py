@@ -151,6 +151,7 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
         h = responses.create_harness()
         h.load_class('PlayerRunStateComponent', {'MigrateToCurrent', 'HasCompleteFrozenManualLayout',
             'BuildPersistenceData', 'CreateWorkingCopy', 'RestorePayload', 'EncodeData'})
+        h.load_class('ExplorationFrozenLayoutSupportLogic', {'CollectNodeEncounterRefs'})
         h.lua.globals().oldPayload = self.lua.globals().before_payload
         h.lua.execute('''
             _ContentBuildCatalogLogic={IsSupportedStoredPatchPolicy=function() return true end}

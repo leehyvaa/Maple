@@ -150,6 +150,17 @@ assert(tutorialOnly.introPending == true and tutorialOnly.appliedOps.op1 == true
 local assetsToo = scope:ApplyResources(oldResources, freshResources, {'TUTORIAL', 'CURRENCY', 'INVENTORY'})
 assert(assetsToo.gold == 100 and assetsToo.paidDimensionCrystal == nil and assetsToo.tutorialState.rewardGranted == false)
 assert(assetsToo.appliedOps.op1 == true, 'duplicate-grant receipts survive a currency reset')
+-- The first-expedition claim reopens only when every asset it paid was reset: the stone becomes a learned
+-- skill and the instant ticket a recruit, so ROSTER is required alongside PROGRESS, CURRENCY and INVENTORY.
+local claimed = {gold=900, dataVersion=3, rewardClaims={FIRST_NORMAL_ESCAPE=true, firstNormalEscapeSkillId='stone-a', OTHER=true},
+  objectiveEligibility={FIRST_NORMAL_ESCAPE=true}}
+local withoutRoster = scope:ApplyResources(claimed, freshResources, {'PROGRESS', 'CURRENCY', 'INVENTORY', 'RUNS'})
+assert(withoutRoster.rewardClaims.FIRST_NORMAL_ESCAPE == true and withoutRoster.objectiveEligibility.FIRST_NORMAL_ESCAPE == true,
+  'a reset that kept the roster reopened the first-expedition reward')
+local allAssets = scope:ApplyResources(claimed, freshResources, {'PROGRESS', 'CURRENCY', 'INVENTORY', 'ROSTER', 'RUNS', 'FACILITY'})
+assert(allAssets.rewardClaims.FIRST_NORMAL_ESCAPE == nil and allAssets.rewardClaims.firstNormalEscapeSkillId == nil)
+assert(allAssets.rewardClaims.OTHER == true and allAssets.objectiveEligibility.FIRST_NORMAL_ESCAPE == nil)
+assert(claimed.rewardClaims.FIRST_NORMAL_ESCAPE == true, 'source must not be mutated')
 
 -- 4. Inventory: roster-only keeps items, adds starter gear, clears equips -------------
 local oldInventory = {items={old1={itemId='sword'}}, equippedByCharacter={c9={weapon='old1'}}, appliedOps={g1=true}, dataVersion=4}

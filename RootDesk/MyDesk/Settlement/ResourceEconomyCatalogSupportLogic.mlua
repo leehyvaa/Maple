@@ -282,7 +282,7 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		end
 		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS",
 			"THEME_DROP_RATE_BP", "EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER", "BOSS_ESSENCE_DROP",
-			"BOSS_TIER_SKILL_STONE_CHANCE_BP", "MONSTER_MANA_DROP_BY_TIER" }) do
+			"BOSS_TIER_SKILL_STONE_CHANCE_BP", "MONSTER_MANA_DROP_BY_TIER", "EXPEDITION_LEVEL_EARLY_XP" }) do
 			if jsonRules[ruleId] == nil then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }
@@ -333,6 +333,14 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 					return "MONSTER_MANA_DROP_BY_TIER"
 				end
 			end
+		end
+		-- Early account levels: a gapless list of positive integer XP requirements indexed by level.
+		local earlyXp = jsonRules.EXPEDITION_LEVEL_EARLY_XP
+		local earlyCount = 0
+		for _ in pairs(earlyXp) do earlyCount += 1 end
+		if earlyCount ~= #earlyXp then return "EXPEDITION_LEVEL_EARLY_XP" end
+		for _, required in ipairs(earlyXp) do
+			if not self:IsNonNegativeInteger(required) or required < 1 then return "EXPEDITION_LEVEL_EARLY_XP" end
 		end
 		-- Theme drop rates and boss top-level multipliers are integer maps keyed by upper-case ids.
 		for _, ruleId in ipairs({ "THEME_DROP_RATE_BP", "EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER" }) do

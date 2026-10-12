@@ -592,6 +592,8 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 치료소의 슬롯 선택·업그레이드·취소 팝업은 FacilityManagementUI 내부 FacilityDialog이며 별도 Navigate 액션이 없다. FacilityClinicUILogic.Bind가 연결한 SlotAction·OpenUpgrade·CancelSlot·Confirm 경로를 확인한 뒤 내부 조작을 수행한다. X·바깥·ESC로 이 팝업을 닫아도 치료소 또는 스카우트 소유권은 유지된다. 소유권 로그와 실제 대원·작업·재료 상태를 각각 확인한다.
 
+치료 즉시완료 S 팝업(`FacilityDialog/CostConfirmPanel`, 2026-10-11)은 진행 슬롯의 [즉시완료] 버튼 핸들러가 부르는 `_FacilityClinicUILogic:SlotAction(n)`으로 연다(열기만으로는 메소를 쓰지 않는다. 차감은 [예]=`Confirm`뿐). 실제 진행 작업 없이 화면만 볼 때는 `OPEN_LIFECYCLE` 전환 완료 뒤 별도 실행에서 `DialogMode="INSTANT"`로 두고 `ShowDialog()`·`RenderDialog()`를 불러 패널 전환을 만든 다음 `RenderInstantQuote(true, 가격, 보유)`로 가짜 견적을 칠한다. 0.5초 시계 갱신(`Render`→`RenderDialog`)이 실제 스냅샷으로 다시 칠하므로, 화면을 유지하려면 칠한 직후 `Busy=true`로 두어 갱신을 멈추고 확인 뒤 `CloseDialog()`로 닫는다(Busy 해제 포함). 이 경로에서는 [예]를 누르지 않는다. 증거는 normal 로그의 `DE-CLINIC INSTANT_CONFIRM job=… known=… price=… gold=… short=… canConfirm=…`다.
+
 ### 탐험 기록 버튼 검증
 
 `OPEN_DUNGEON_EXPEDITION` 전환 완료 후 `ExpeditionDispatchUI/ScreenRoot/Window/HistoryButton`의 ButtonClickEvent를 전달한다. `OPEN_RUN_HISTORY` 전환 완료 및 `CurrentScreen=PRODUCT_HOME`, `CurrentProductSection=REPORT`를 확인하고 GetRunHistory 응답 후 내용 상태를 확인한다. 메인 HOME에는 기존 HistoryButton 엔티티가 없다.

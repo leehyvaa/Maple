@@ -26,6 +26,7 @@ class BGMGrowthRouteRegression(unittest.TestCase):
             music.CurrentState = 'APPEARANCE'
             assert(music:ResolveState('OPEN_MEMBER_DETAIL', 'MEMBER_DETAIL') == 'MANAGEMENT')
             assert(music:ResolveState('OPEN_MANAGEMENT', 'MANAGEMENT') == 'MANAGEMENT')
+            assert(music:ResolveState('OPEN_SHOWCASE_MENU', 'SHOWCASE_MENU') == 'HOME')
             music.CurrentState = 'MANAGEMENT'
             assert(music:ResolveState('OPEN_RULE_CODEX', 'RULE_CODEX') == 'MANAGEMENT')
             assert(#warnings == 0)

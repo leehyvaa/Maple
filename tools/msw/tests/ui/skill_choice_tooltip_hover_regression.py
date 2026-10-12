@@ -176,5 +176,48 @@ class SkillChoiceTooltipHover(unittest.TestCase):
                 self.assertEqual(row['transform']['RectSize'], {'x': 108, 'y': 108})
 
 
+class SkillChoiceSubmitHidden(unittest.TestCase):
+    """2026-10-11: after the ask and slot steps the level-up window no longer lingers while the server confirms."""
+
+    def test_window_hides_while_confirming_and_returns_on_retry(self):
+        h = create_harness()
+        h.load_class('SkillChoiceUILogic', {'ApplySubmittingVisibility'})
+        h.lua.execute('''
+            Color=function(r,g,b,a)return {r=r,g=g,b=b,a=a}end
+            isvalid=function(v)return v~=nil end
+            local logs={};log=function(m)table.insert(logs,m)end
+            local window={Enable=true}
+            local dim={Enable=true,SpriteGUIRendererComponent={Color=Color(0,0,0,0.6)}}
+            local view=_SkillChoiceUILogic
+            view.ScreenRoot={Enable=true,GetChildByName=function(_,name)return ({Window=window,Dim=dim})[name]end}
+            view.Mode='SKILL';view.PendingOperation='ResolveSkillChoice';view.PendingRequestId='req-1'
+            view.PendingRetryReady=false
+            view:ApplySubmittingVisibility()
+            assert(not window.Enable and dim.Enable and dim.SpriteGUIRendererComponent.Color.a==0,
+                'the confirming window must hide while the dim keeps blocking input')
+            assert(view.ScreenRoot.Enable,'the result handler needs the screen root enabled')
+            view:ApplySubmittingVisibility()
+            assert(not window.Enable and #logs==1,'a repeated render must not re-capture the hidden alpha')
+            view.PendingRetryReady=true
+            view:ApplySubmittingVisibility()
+            assert(window.Enable and dim.SpriteGUIRendererComponent.Color.a==0.6 and #logs==2)
+            -- Other operations (decline, retirement) never hide the window.
+            for _,state in ipairs({{Mode='RETIREMENT',op='ResolveSkillChoice'},{Mode='SKILL',op='DeclineSkillChoice'},
+                    {Mode='SKILL',op='ResolveSkillChoice',id=''}}) do
+                view.Mode=state.Mode;view.PendingOperation=state.op;view.PendingRequestId=state.id or 'req-2'
+                view.PendingRetryReady=false
+                view:ApplySubmittingVisibility()
+                assert(window.Enable,state.Mode .. state.op)
+            end
+            -- A theme pass that repainted the dim while hidden keeps its own alpha on restore.
+            view.Mode='SKILL';view.PendingOperation='ResolveSkillChoice';view.PendingRequestId='req-3'
+            view:ApplySubmittingVisibility()
+            dim.SpriteGUIRendererComponent.Color=Color(0,0,0,0.75)
+            view.PendingRequestId=''
+            view:ApplySubmittingVisibility()
+            assert(window.Enable and dim.SpriteGUIRendererComponent.Color.a==0.75)
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

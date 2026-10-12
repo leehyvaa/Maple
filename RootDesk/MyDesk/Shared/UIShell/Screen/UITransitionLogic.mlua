@@ -402,7 +402,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Request(string action, string payloadJson)
-		-- Exploration rewards open and resume immediately; final settlement retains its animation.
+		-- Exploration rewards open immediately; league returns first cover the route change in black.
 		if action == "OPEN_CHARACTER_SKILLS" then
 			if self.State ~= "IDLE" then return end
 			self:DispatchRoute(action, payloadJson)
@@ -412,7 +412,12 @@ script UITransitionLogic extends Logic
 		local immediateHelp = action == "OPEN_RULE_CODEX" and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON"
 		local immediateReturn = action == "RESUME_MANUAL" and (_UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
 			or (_UIScreenStateLogic.CurrentScreen == "RULE_CODEX" and _UIScreenStateLogic.ManualRewardUnderlay))
-		if immediateReward or immediateHelp or immediateReturn then
+		-- The loading owner covers a completed league return before allowing this immediate dispatch.
+		local immediateLeagueHome = action == "OPEN_PRODUCT_HOME"
+			and (_UIScreenStateLogic.CurrentScreen == "LEAGUE_MATCH_SETTLEMENT"
+				or _UIScreenStateLogic.CurrentScreen == "LEAGUE_STANDINGS_TRANSITION")
+		if immediateLeagueHome and _IllustratedLoadingLogic:BeginCoveredReturn(action, payloadJson or "") then return end
+		if immediateReward or immediateHelp or immediateReturn or immediateLeagueHome then
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
 			local ok, failure = pcall(function()

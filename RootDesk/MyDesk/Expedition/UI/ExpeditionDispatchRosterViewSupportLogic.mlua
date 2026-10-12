@@ -119,14 +119,10 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		for _, character in ipairs(context.GetRosterCharacters() or {}) do
 			if context.CharacterLockLabel(character) == "" then table.insert(candidates, character) end
 		end
-		table.sort(candidates, function(a, b)
-			if (a.power or 0) == (b.power or 0) then return a.characterId < b.characterId end
-			return (a.power or 0) > (b.power or 0)
-		end)
-		local selectedMemberIds = {}
 		local snapshot = context.GetSnapshot()
 		local required = snapshot.squadRules.regularMemberRequired or 3
-		for index = 1, math.min(required, #candidates) do table.insert(selectedMemberIds, candidates[index].characterId) end
+		-- The league lineup screen shares this exact ordering through the selection policy.
+		local selectedMemberIds = _ExpeditionDispatchSelectionPolicyLogic:RecommendMemberIds(candidates, required)
 		context.SetSelectedMemberIds(selectedMemberIds)
 		context.RefreshMemberSelectionState(false)
 		if #selectedMemberIds == required then
@@ -140,27 +136,17 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local snapshot = context.GetSnapshot()
-		local base = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/Toolbar/"
-		local presets = snapshot ~= nil and snapshot.dispatchPresets or {}
-			for slot = 1, 3 do
-				local button = _EntityService:GetEntityByPath(base .. "Preset" .. tostring(slot))
-				if isvalid(button) then
-					local preset = presets ~= nil and presets["PRESET:" .. tostring(slot)] or nil
-					button.TextGUIRendererComponent.Text =
-						_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(slot)
-						.. _PresentationCopyCatalogLogic:Text(preset ~= nil
-							and "ui.dispatch.roster.preset_saved_suffix" or "ui.dispatch.roster.preset_empty_suffix")
-				button.ButtonComponent.Enable = context.GetRequestPhase() == "IDLE"
-				context.SetChoiceButtonVisual(button.ButtonComponent, context.GetSelectedPresetSlot() == slot)
-			end
-		end
-		local save = _EntityService:GetEntityByPath(base .. "SavePreset")
-		if isvalid(save) then
-				save.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
-					context.GetRequestPhase() == "COMMAND:SAVE_PRESET"
-						and "ui.dispatch.roster.save_in_progress" or "ui.dispatch.roster.save_action")
-			save.ButtonComponent.Enable = context.GetRequestPhase() == "IDLE" and #context.GetSelectedMemberIds() == 3
-		end
+		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
+		-- The shared member-selection presenter paints the same toolbar on the league lineup screen.
+		_MemberSelectionPanelPresenterLogic:ApplyPresetToolbar(
+			_EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/Toolbar"), {
+				presets = snapshot ~= nil and snapshot.dispatchPresets or {},
+				selectedSlot = context.GetSelectedPresetSlot(),
+				idle = context.GetRequestPhase() == "IDLE",
+				saving = context.GetRequestPhase() == "COMMAND:SAVE_PRESET",
+				selectedCount = #(context.GetSelectedMemberIds() or {}),
+				required = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+			})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -177,17 +163,16 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 					.. tostring(slot) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_empty_hint_suffix")
 			return
 		end
-		local selectedMemberIds = {}
-		local skipped = {}
+		local lookup = {}
 		for _, id in ipairs(preset.memberIds or {}) do
 			local character = context.FindRosterCharacter(id)
-			if character ~= nil and context.CharacterLockLabel(character) == "" then
-				table.insert(selectedMemberIds, id)
-			else
-					table.insert(skipped, character ~= nil and context.CharacterName(character)
-						or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.unowned_member"))
+			if character ~= nil then
+				lookup[id] = { usable = context.CharacterLockLabel(character) == "", name = context.CharacterName(character) }
 			end
 		end
+		local resolved = _ExpeditionDispatchSelectionPolicyLogic:ResolvePresetMembers(preset.memberIds, lookup)
+		local selectedMemberIds = resolved.memberIds
+		local skipped = resolved.skipped
 		context.SetSelectedMemberIds(selectedMemberIds)
 		context.RefreshMemberSelectionState(false)
 			context.StatusText.Text = #skipped == 0
@@ -504,57 +489,32 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local snapshot = context.GetSnapshot()
-		local power = 0
-		local stats = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		local members = {}
 		for _, id in ipairs(context.GetSelectedMemberIds() or {}) do
 			local character = context.FindRosterCharacter(id)
 			if character ~= nil then
-				power += character.power or 0
 				local detail = (snapshot.combatDetails or {})[id]
-				local values = detail ~= nil and detail.practicalStats or character.stats or {}
-				for key, value in pairs(stats) do stats[key] = value + (values[key] or 0) end
+				table.insert(members, { characterId = id, power = character.power,
+					stats = detail ~= nil and detail.practicalStats or character.stats or {} })
 			end
 		end
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SquadAnalysis")
 		if not isvalid(root) then return end
 		local selectedDungeon = context.GetSelectedDungeon()
-		local recommended = selectedDungeon ~= nil and selectedDungeon.recommendedPower or 0
-			root:GetChildByName("Power").TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.selected_power_prefix")
-				.. tostring(math.floor(power))
-				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_separator")
-				.. tostring(recommended)
-		local bar = root:GetChildByName("PowerBar")
-		local fill = bar:GetChildByName("Fill")
-		self:SetAnalysisGauge(bar, math.min(1, power / math.max(1, recommended)))
-		fill.SpriteGUIRendererComponent.Color = power >= recommended and Color(0.17, 0.67, 0.57, 1) or Color(0.78, 0.39, 0.32, 1)
-			local maximum = 40
-		for _, value in pairs(stats) do maximum = math.max(maximum, math.ceil(value / 20) * 20) end
-		for index, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
-			local row = root:GetChildByName("Stat" .. tostring(index))
-			row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
-			row:GetChildByName("Value").TextGUIRendererComponent.Text = tostring(math.floor(stats[key]))
-			self:SetAnalysisGauge(row:GetChildByName("Bar"), stats[key] / maximum)
-			row:GetChildByName("Bar"):GetChildByName("Fill").SpriteGUIRendererComponent.Color = Color(0.21, 0.67, 0.61, 1)
-		end
-		root:GetChildByName("Selected").Enable = false
-		root:GetChildByName("Equipment").ButtonComponent.Enable = context.GetRequestPhase() == "IDLE"
-			root:GetChildByName("Equipment").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.061")
-			root:GetChildByName("Hint").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
-				power < recommended and "ui.dispatch.roster.below_recommended" or "ui.dispatch.roster.applied_stats_total")
-
+		-- The league lineup screen paints its 소대 분석 card through the same shared presenter.
+		local analysis = _MemberSelectionPanelPresenterLogic:BuildSquadAnalysis(members, nil)
+		_MemberSelectionPanelPresenterLogic:ApplySquadAnalysis(root, {
+			power = analysis.power,
+			stats = analysis.stats,
+			recommended = selectedDungeon ~= nil and selectedDungeon.recommendedPower or 0,
+			equipmentEnabled = context.GetRequestPhase() == "IDLE"
+		})
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetAnalysisGauge(Entity bar, number ratio)
-		-- Stretch the sliced fill within its own track, preserving the ratio across safe-area resizing.
-		local fill = bar:GetChildByName("Fill")
-		local t = fill.UITransformComponent
-		fill.Enable = ratio > 0
-		t.AnchorsMin = Vector2(0, 0)
-		t.AnchorsMax = Vector2(math.max(0, math.min(1, ratio)), 1)
-		t.OffsetMin = Vector2(0, 0)
-		t.OffsetMax = Vector2(0, 0)
+		-- Kept for existing callers; the gauge geometry lives in the shared member-selection presenter.
+		_MemberSelectionPanelPresenterLogic:SetGauge(bar, ratio)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -678,15 +638,6 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		end
 		memberCellIndexes[entityKey] = index
 		memberAvatarEntities[index] = entity:GetChildByName("Avatar")
-		local nameEntity = entity:GetChildByName("NameLevelText")
-		local stateEntity = entity:GetChildByName("StateBadge")
-		local starEntities = {
-			entity:GetChildByName("Star1"),
-			entity:GetChildByName("Star2"),
-			entity:GetChildByName("Star3"),
-			entity:GetChildByName("Star4"),
-			entity:GetChildByName("Star5")
-		}
 		if memberCellBindings[entityKey] == nil then
 			local connection = entity:ConnectEvent(ButtonClickEvent, function()
 				-- Toggles the member currently mapped to this recycled cell.
@@ -695,16 +646,10 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			end)
 			memberCellBindings[entityKey] = { entity = entity, connection = connection }
 		end
-		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(
-			context.GetMemberEntries()[index], entity, nameEntity, stateEntity, starEntities)
-		-- RecycleScrollView disables cells before rebinding; mount before ApplyVisible
-		-- so an already warmed costume is reused instead of being treated as hidden.
-		entity.Enable = true
+		-- Card paint (power card, state badge, lazy avatar) is shared with the league lineup screen.
 		local rosterCharacters = context.GetRosterCharacters()
-		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
-			memberAvatarEntities[index],
-			rosterCharacters ~= nil and rosterCharacters[index] or nil,
-			context.GetRosterAvatarsReady())
+		_MemberSelectionPanelPresenterLogic:ApplyMemberCell(context.GetMemberEntries()[index], entity,
+			rosterCharacters ~= nil and rosterCharacters[index] or nil, context.GetRosterAvatarsReady())
 	end
 
 end

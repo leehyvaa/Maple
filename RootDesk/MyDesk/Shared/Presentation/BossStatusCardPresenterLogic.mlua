@@ -120,12 +120,25 @@ script BossStatusCardPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsPointerInside(Entity entity)
+		-- Whole-rectangle pointer test, so child enter/exit ordering cannot close a hovered card or panel.
+		if not isvalid(entity) or not entity.Enable then return false end
+		local transform = entity.UITransformComponent
+		local point = _UILogic:ScreenToLocalUIPosition(_InputService:GetCursorPosition(), transform)
+		local size, pivot = transform.RectSize, transform.Pivot
+		return point.x >= -size.x * pivot.x and point.x <= size.x * (1 - pivot.x)
+			and point.y >= -size.y * pivot.y and point.y <= size.y * (1 - pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ScheduleHideDetail()
 		-- Closes the panel shortly after the pointer leaves the card/panel unless it comes back.
 		self._T.hideSerial = (self._T.hideSerial or 0) + 1
 		local serial = self._T.hideSerial
 		_TimerService:SetTimerOnce(function()
-			if serial == self._T.hideSerial then self:HideDetail() end
+			if serial ~= self._T.hideSerial then return end
+			if self:IsPointerInside(self:Control("BossCard")) or self:IsPointerInside(self:Control("BossDetail")) then return end
+			self:HideDetail()
 		end, 0.25)
 	end
 
@@ -134,57 +147,114 @@ script BossStatusCardPresenterLogic extends Logic
 		-- Hides the detail panel and the skill tooltip.
 		local panel = self:Control("BossDetail")
 		if isvalid(panel) then panel.Enable = false end
+		self:HideSkill()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideSkill()
+		-- Hides the shared skill card and forgets which icon owned it.
+		self._T.skillSerial = (self._T.skillSerial or 0) + 1
+		self._T.skillHover = nil
 		_MonsterInfoTooltipPresenterLogic:Hide(self:Control("BossSkillTooltip"))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowSkill(integer index)
-		-- Skill tooltip for one detail icon; the phase-two extra skill carries its usage note.
+		-- Shared skill card (same content builder as the HUD party skills and the dispatch preview) for one
+		-- detail icon; the phase-two extra skill carries its usage note. Only an open panel owns the card.
 		local boss = self._T.boss
 		local skillId = self:SkillIds()[index or 0]
-		if boss == nil or skillId == nil then return end
+		local panel = self:Control("BossDetail")
+		if boss == nil or skillId == nil or not isvalid(panel) or not panel.Enable then return end
 		self._T.hideSerial = (self._T.hideSerial or 0) + 1
+		self._T.skillHover = index
 		local note = skillId == (boss.detail.extraSkillId or "")
 			and _MonsterInfoTooltipPresenterLogic:PhaseTwoNote(boss.detail.phaseTwoHpBp or 0) or ""
-		_MonsterInfoTooltipPresenterLogic:ShowSkill(self:Control("BossSkillTooltip"), skillId, note)
+		local tooltip = self:Control("BossSkillTooltip")
+		_MonsterInfoTooltipPresenterLogic:ShowSkillEntry(tooltip, { skillId = skillId }, note)
+		if not Environment:IsPublishedPlay() then
+			log("DE-HUD BOSS_SKILL_TOOLTIP index=" .. tostring(index) .. " skill=" .. skillId
+				.. " shown=" .. tostring(isvalid(tooltip) and tooltip.Enable))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnHoverState(string target, integer index, ButtonState state)
-		-- One hover router for the card, the panel and the six skill slots.
-		if state == ButtonState.Hover then
-			if target == "SLOT" then self:ShowSkill(index) else self:ShowDetail() end
-		elseif state == ButtonState.Normal then
-			if target == "SLOT" then
-				_MonsterInfoTooltipPresenterLogic:Hide(self:Control("BossSkillTooltip"))
-			else
-				self:ScheduleHideDetail()
-			end
+	method void EnterSkill(integer index)
+		-- Pointer entered a skill slot or its TouchArea: cancel pending hides; an already open card stays put.
+		self._T.skillSerial = (self._T.skillSerial or 0) + 1
+		self._T.hideSerial = (self._T.hideSerial or 0) + 1
+		local tooltip = self:Control("BossSkillTooltip")
+		if self._T.skillHover == index and isvalid(tooltip) and tooltip.Enable then return end
+		self:ShowSkill(index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ExitSkill(integer index)
+		-- Pointer left a skill slot: hide its card unless the pointer is still on that slot's hit area or
+		-- another slot took it, and close the panel too when the pointer left the panel through the slot.
+		self._T.skillSerial = (self._T.skillSerial or 0) + 1
+		local serial = self._T.skillSerial
+		local slot = self:Control("BossDetail/Skills/Slot" .. tostring(index))
+		_TimerService:SetTimerOnce(function()
+			if serial ~= self._T.skillSerial or self._T.skillHover ~= index then return end
+			local touch = isvalid(slot) and slot:GetChildByName("TouchArea") or nil
+			if self:IsPointerInside(slot) or self:IsPointerInside(touch) then return end
+			self:HideSkill()
+		end, 0.1)
+		self:ScheduleHideDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnHoverState(string target, integer index, string state)
+		-- One hover router for the card, the panel and the six skill slots ("HOVER" / "NORMAL"; engine enums
+		-- are not method parameter types).
+		if state == "HOVER" then
+			if target == "SLOT" then self:EnterSkill(index) else self:ShowDetail() end
+		elseif state == "NORMAL" then
+			if target == "SLOT" then self:ExitSkill(index) else self:ScheduleHideDetail() end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void EnsureBindings()
 		-- Connects hover handlers once per session; tap on the card toggles the panel on touch devices.
+		-- Skill slots follow the dispatch-preview/maintenance pattern: the 88px TouchArea is the topmost raycast
+		-- graphic over the 56px slot, so UITouchEnter/Exit are wired on both (2026-10-11: no tooltip on hover).
 		if self.Bindings ~= nil then return end
 		self.Bindings = {}
-		local targets = { { path = "BossCard", target = "CARD", index = 0 }, { path = "BossDetail", target = "PANEL", index = 0 } }
-		for index = 1, 6 do
-			table.insert(targets, { path = "BossDetail/Skills/Slot" .. tostring(index), target = "SLOT", index = index })
+		local bind = function(entity, eventType, callback)
+			local subscription = entity:ConnectEvent(eventType, callback)
+			table.insert(self.Bindings, { entity = entity, eventType = eventType, callback = subscription })
 		end
-		for _, entry in ipairs(targets) do
+		local stateName = function(event)
+			if event.state == ButtonState.Hover then return "HOVER" end
+			if event.state == ButtonState.Normal then return "NORMAL" end
+			return ""
+		end
+		for _, entry in ipairs({ { path = "BossCard", target = "CARD" }, { path = "BossDetail", target = "PANEL" } }) do
 			local entity = self:Control(entry.path)
 			if isvalid(entity) then
-				local target, index = entry.target, entry.index
-				local callback = entity:ConnectEvent(ButtonStateChangeEvent, function(event)
-					self:OnHoverState(target, index, event.state)
-				end)
-				table.insert(self.Bindings, { entity = entity, eventType = ButtonStateChangeEvent, callback = callback })
-				if target ~= "PANEL" then
-					local click = entity:ConnectEvent(ButtonClickEvent, function()
-						if target == "SLOT" then self:ShowSkill(index) else self:ToggleDetail() end
-					end)
-					table.insert(self.Bindings, { entity = entity, eventType = ButtonClickEvent, callback = click })
+				local target = entry.target
+				bind(entity, ButtonStateChangeEvent, function(event) self:OnHoverState(target, 0, stateName(event)) end)
+				if target == "CARD" then bind(entity, ButtonClickEvent, function() self:ToggleDetail() end) end
+			end
+		end
+		for slotIndex = 1, 6 do
+			local index = slotIndex
+			local slot = self:Control("BossDetail/Skills/Slot" .. tostring(index))
+			if isvalid(slot) then
+				bind(slot, ButtonStateChangeEvent, function(event) self:OnHoverState("SLOT", index, stateName(event)) end)
+				bind(slot, ButtonClickEvent, function() self:ShowSkill(index) end)
+				local touch = slot:GetChildByName("TouchArea")
+				for _, entity in ipairs({ slot, touch }) do
+					if isvalid(entity) then
+						bind(entity, UITouchEnterEvent, function() self:EnterSkill(index) end)
+						bind(entity, UITouchExitEvent, function() self:ExitSkill(index) end)
+					end
+				end
+				-- Touch devices have no hover; a tap on the hit area opens the card (mouse ids are negative).
+				if isvalid(touch) then
+					bind(touch, UITouchUpEvent, function(event) if event.TouchId >= 1 then self:ShowSkill(index) end end)
 				end
 			end
 		end

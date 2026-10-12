@@ -137,6 +137,14 @@ script MailboxUILogic extends Logic
 			-- A won market member travels as the mail's attachment; it wears the maintenance member icon.
 			return { icon = _PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_SLOT.UNLOCKED"), name = row.label or "" }
 		end
+		if row.kind == "ENERGY" then
+			return { icon = _PresentationAssetCatalogLogic:GetRuid("UI.RESOURCE.ENERGY"),
+				name = _PresentationCopyCatalogLogic:Text("ui.mailbox.attachment_energy") }
+		end
+		if row.kind == "LEAGUE_TICKET" then
+			return { icon = _PresentationAssetCatalogLogic:GetRuid("UI.RESOURCE.LEAGUE_TICKET"),
+				name = _PresentationCopyCatalogLogic:Text("ui.mailbox.attachment_league_ticket") }
+		end
 		if row.kind == "EQUIPMENT" then
 			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(row.itemId or "")
 			return { icon = visual ~= nil and (visual.iconImageRuid or "") or "",
@@ -227,8 +235,16 @@ script MailboxUILogic extends Logic
 					local equipment = row.equipment or {}
 					local name = (equipment.localeKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(equipment.localeKey)
 						or tostring(equipment.displayName or "")
-					table.insert(entries, { itemId = row.itemId or row.iconItemId or "", amount = row.amount,
-						kind = row.kind or "", equipmentLevel = row.equipmentLevel or 0, name = name })
+					local entry = { itemId = row.itemId or row.iconItemId or "", amount = row.amount,
+						kind = row.kind or "", equipmentLevel = row.equipmentLevel or 0, name = name }
+					if row.kind == "ENERGY" or row.kind == "LEAGUE_TICKET" then
+						-- No item id resolves these counts, so the card takes the slot's own icon and name.
+						-- The fixed id only lets Claim All fold several such mails into one card.
+						local visual = self:ResolveAttachmentVisual(row)
+						entry.iconRuid, entry.name = visual.icon, visual.name
+						entry.itemId = row.kind == "ENERGY" and "energy" or "league_ticket"
+					end
+					table.insert(entries, entry)
 				end
 			end
 		end
@@ -280,6 +296,13 @@ script MailboxUILogic extends Logic
 				amount = 1, equipment = { templateId = equipment.templateId, localeKey = equipment.localeKey, displayName = equipment.displayName },
 				label = _PresentationCopyCatalogLogic:Text("ui.mailbox.019")
 				.. tostring(equipment.templateId or "") })
+		end
+		-- Operator-only counts that live outside the ledger. Energy used to be paid but never listed here.
+		for _, special in ipairs({ { field = "energy", kind = "ENERGY" }, { field = "leagueTicket", kind = "LEAGUE_TICKET" } }) do
+			local amount = math.floor(tonumber(attachment[special.field]) or 0)
+			if amount > 0 then
+				table.insert(rows, { kind = special.kind, amount = amount, label = special.field .. " x" .. tostring(amount) })
+			end
 		end
 		local crystal = math.floor(tonumber(attachment.paidDimensionCrystal) or 0)
 		if crystal > 0 then

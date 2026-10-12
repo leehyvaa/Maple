@@ -39,6 +39,7 @@ class ChampionsReplayReview(unittest.TestCase):
     def test_raw_replay_uses_array_frozen_session_roles(self):
         h = create_harness()
         h.load_class("AsyncSnapshotLogic")
+        h.load_class("ExplorationFrozenLayoutSupportLogic")
         h.load_class("AutoExplorationSimulationLogic", {"BuildDungeonLayoutSnapshotForSession"})
         h.load_class("ChampionsSimulationDomainLogic", {"BuildChampionshipRawReplay"})
         h.lua.execute("""

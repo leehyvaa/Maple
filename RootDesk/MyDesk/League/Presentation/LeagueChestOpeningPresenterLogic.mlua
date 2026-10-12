@@ -1,0 +1,286 @@
+@Logic
+script LeagueChestOpeningPresenterLogic extends Logic
+	-- League match reward chests (2026-10-11): each chest wobbles while its glow and rays build up, then
+	-- bursts open with a flash and sparkles; the three chests open one after another. Frame-time driven,
+	-- display only: the committed pick and its rewards are already final when this starts. The owning view
+	-- passes entity handles and two callbacks, so this presenter never calls back into a UI class.
+
+	property table Sequence = nil
+	-- Motion shape constants (timings and amplitudes live in UIPresentationRuleData).
+	property number MinPhaseSeconds = 0.01
+	property number ShakeFrequencyRamp = 6
+	property number RewardRisePixels = 36
+
+	@ExecSpace("ClientOnly")
+	method number Rule(string ruleId)
+		-- Every timing and amplitude is authored in UIPresentationRuleData.
+		return _UIPresentationRuleCatalogLogic:GetNumber(ruleId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRunning()
+		return self.Sequence ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasBurst(integer slot)
+		-- True once this slot's chest is open (or when no opening is running at all).
+		local sequence = self.Sequence
+		if sequence == nil then return true end
+		for _, card in ipairs(sequence.cards) do
+			if card.slot == slot then return card.burst == true end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCardVisible(integer slot)
+		-- Localized repaint must not bring discarded cards back after the focus starts.
+		local sequence = self.Sequence
+		if sequence == nil or not sequence.focusStarted then return true end
+		for _, card in ipairs(sequence.cards) do
+			if card.slot == slot then return card.picked end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method number OpenedSeconds(integer cardCount)
+		-- Time from the start until the last chest has burst open.
+		local stagger = self:Rule("LEAGUE_CHEST_OPEN_STAGGER_SECONDS")
+		return math.max(0, cardCount - 1) * stagger + self:Rule("LEAGUE_CHEST_ANTICIPATION_SECONDS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CaptureSprite(Entity entity)
+		-- Remembers an authored tint and pose so every stop restores the art exactly.
+		if not isvalid(entity) then return nil end
+		local sprite = entity.SpriteGUIRendererComponent
+		local transform = entity.UITransformComponent
+		local place = transform.anchoredPosition
+		return { entity = entity, sprite = sprite, transform = transform,
+			color = sprite ~= nil and sprite.Color or Color.white, home = Vector2(place.x, place.y) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetAlpha(table part, number alpha)
+		-- Scales only the alpha of a captured tint; the art color stays as authored.
+		if part == nil or part.sprite == nil or not isvalid(part.entity) then return end
+		local c = part.color
+		part.sprite.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPose(table part, number scale, number degrees)
+		if part == nil or not isvalid(part.entity) then return end
+		part.transform.UIScale = Vector3(scale, scale, 1)
+		part.transform.UIRotation = Vector3(0, 0, degrees)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table cards, table ports)
+		-- Cards arrive in left-to-right slot order. The final callback follows the hold and center slide.
+		self:Cancel()
+		local tracked = {}
+		for order, card in ipairs(cards or {}) do
+			local entry = { slot = card.slot, picked = card.picked == true, order = order, burst = false,
+				card = self:CaptureSprite(card.entity),
+				closed = self:CaptureSprite(card.closed), open = self:CaptureSprite(card.open),
+				glow = self:CaptureSprite(card.glow), rays = self:CaptureSprite(card.rays),
+				flash = self:CaptureSprite(card.flash), reward = self:CaptureSprite(card.reward),
+				sparkle = card.sparkle }
+			if entry.closed ~= nil then entry.closed.entity.Enable = true end
+			if entry.open ~= nil then entry.open.entity.Enable = false end
+			for _, part in ipairs({ entry.glow, entry.rays, entry.flash }) do
+				if part ~= nil then
+					part.entity.Enable = true
+					self:SetAlpha(part, 0)
+				end
+			end
+			table.insert(tracked, entry)
+		end
+		self.Sequence = { cards = tracked, ports = ports or {}, elapsed = 0, notified = false, focusStarted = false,
+			openedAt = self:OpenedSeconds(#tracked) }
+		log("[VRF] DE-LEAGUE CHEST_OPENING_BEGIN cards=" .. tostring(#tracked)
+			.. " openedAt=" .. string.format("%.2f", self.Sequence.openedAt))
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			-- Reduced motion: every chest is open at once; the reward still waits for the same hold.
+			self.Sequence.elapsed = self.Sequence.openedAt
+			for _, card in ipairs(tracked) do self:BurstCard(card) self:ApplySettled(card) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FocusPickedCard(number progress)
+		-- Hide both unchosen card trees, then ease the whole chosen card toward its parent's center.
+		local sequence = self.Sequence
+		if sequence == nil then return end
+		if not sequence.focusStarted then
+			sequence.focusStarted = true
+			log("[VRF] DE-LEAGUE CHEST_FOCUS_BEGIN elapsed=" .. string.format("%.2f", sequence.elapsed))
+		end
+		local eased = _UIMotionRunnerSupportLogic:Ease("OUT_CUBIC", math.max(0, math.min(1, progress)))
+		for _, card in ipairs(sequence.cards) do
+			local part = card.card
+			if part ~= nil and isvalid(part.entity) then
+				part.entity.Enable = card.picked
+				if card.picked then
+					part.transform.anchoredPosition = Vector2(part.home.x * (1 - eased), part.home.y)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BurstCard(table card)
+		-- The moment a chest opens: the art swaps, sparkles fire and the owner reveals that slot.
+		if card.burst then return end
+		card.burst = true
+		if card.closed ~= nil then card.closed.entity.Enable = false end
+		if card.open ~= nil then card.open.entity.Enable = true end
+		if isvalid(card.sparkle) and card.sparkle.UIBasicParticleComponent ~= nil
+			and not _ClientDisplaySettingsLogic:IsReducedMotion() then
+			card.sparkle.Enable = true
+			card.sparkle.UIBasicParticleComponent:Play()
+		end
+		_AudioCueLogic:Play(card.picked and "UI_REWARD_FANFARE" or "RECRUIT_BURST")
+		local onBurst = self.Sequence ~= nil and self.Sequence.ports.onBurst or nil
+		if type(onBurst) == "function" then
+			local ok = pcall(function() onBurst(card.slot) end)
+			if not ok then log_warning("DE-LEAGUE CHEST_BURST_PORT_FAILED slot=" .. tostring(card.slot)) end
+		end
+		log("[VRF] DE-LEAGUE CHEST_BURST slot=" .. tostring(card.slot) .. " picked=" .. tostring(card.picked))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySettled(table card)
+		-- Resting pose after the burst: the picked chest keeps a warm glow and slow rays, the others dim.
+		self:SetPose(card.open, 1, 0)
+		self:SetPose(card.closed, 1, 0)
+		self:SetAlpha(card.flash, 0)
+		self:SetAlpha(card.glow, card.picked and self:Rule("LEAGUE_CHEST_PICKED_GLOW_ALPHA") or 0)
+		self:SetAlpha(card.rays, card.picked and self:Rule("LEAGUE_CHEST_PICKED_GLOW_ALPHA") or 0)
+		if card.reward ~= nil and isvalid(card.reward.entity) then
+			card.reward.transform.UIScale = Vector3.one
+			card.reward.transform.anchoredPosition = card.reward.home
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickCard(table card, number elapsed)
+		-- One chest: idle, then a wobble with growing glow, then the burst and its settle.
+		local stagger = self:Rule("LEAGUE_CHEST_OPEN_STAGGER_SECONDS")
+		local anticipation = math.max(self.MinPhaseSeconds, self:Rule("LEAGUE_CHEST_ANTICIPATION_SECONDS"))
+		local burstSeconds = math.max(self.MinPhaseSeconds, self:Rule("LEAGUE_CHEST_BURST_SECONDS"))
+		local t = elapsed - (card.order - 1) * stagger
+		if t <= 0 then return end
+		if t < anticipation then
+			local u = t / anticipation
+			local ramp = u * u
+			-- The wobble quickens and widens toward the burst; a tiny breathing scale sells the pressure.
+			local wobble = self:Rule("LEAGUE_CHEST_SHAKE_DEGREES") * ramp * math.sin(t * (2 * math.pi) * (2 + self.ShakeFrequencyRamp * u))
+			self:SetPose(card.closed, 1 + 0.08 * ramp + 0.02 * math.sin(t * 50) * ramp, wobble)
+			self:SetAlpha(card.glow, ramp)
+			self:SetPose(card.glow, 0.5 + 0.6 * u, 0)
+			self:SetAlpha(card.rays, 0.7 * ramp)
+			self:SetPose(card.rays, 0.6 + 0.5 * u, t * 90)
+			return
+		end
+		self:BurstCard(card)
+		local b = math.min(1, (t - anticipation) / burstSeconds)
+		local out = _UIMotionRunnerSupportLogic:Ease("OUT_CUBIC", b)
+		local pop = _UIMotionRunnerSupportLogic:Ease("OUT_BACK", b)
+		self:SetAlpha(card.flash, (1 - b) * (1 - b))
+		self:SetPose(card.flash, 0.6 + 1.1 * out, 0)
+		self:SetPose(card.open, 0.82 + 0.18 * pop, 0)
+		local settledGlow = card.picked and self:Rule("LEAGUE_CHEST_PICKED_GLOW_ALPHA") or 0
+		self:SetAlpha(card.glow, 1 + (settledGlow - 1) * out)
+		self:SetPose(card.glow, 1.1 + 0.15 * (1 - out), 0)
+		self:SetAlpha(card.rays, 0.7 + (settledGlow - 0.7) * out)
+		self:SetPose(card.rays, 1.1, t * 90)
+		if card.reward ~= nil and isvalid(card.reward.entity) then
+			card.reward.transform.UIScale = Vector3(math.max(0, pop), math.max(0, pop), 1)
+			card.reward.transform.anchoredPosition = Vector2(card.reward.home.x,
+				card.reward.home.y - self.RewardRisePixels * (1 - out))
+		end
+		if b >= 1 and card.picked then
+			-- The picked chest's rays keep turning slowly while the popup stays open.
+			self:SetPose(card.rays, 1.1, t * 30)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NotifyAllOpened()
+		-- One reward handoff after the selected card is centered, including explicit skip/close.
+		local sequence = self.Sequence
+		if sequence == nil or sequence.notified then return end
+		sequence.notified = true
+		local onAllOpened = sequence.ports.onAllOpened
+		log("[VRF] DE-LEAGUE CHEST_REWARD_READY elapsed=" .. string.format("%.2f", sequence.elapsed))
+		if type(onAllOpened) == "function" then
+			local ok = pcall(function() onAllOpened() end)
+			if not ok then log_warning("DE-LEAGUE CHEST_ALL_OPENED_PORT_FAILED") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		-- Jumps to the settled frame: every chest open, its reveal and the reward handoff delivered now.
+		local sequence = self.Sequence
+		if sequence == nil then return end
+		for _, card in ipairs(sequence.cards) do
+			self:BurstCard(card)
+			self:ApplySettled(card)
+		end
+		self:FocusPickedCard(1)
+		self:NotifyAllOpened()
+		self:Cancel()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		-- Restores every captured pose without any callback; used on teardown and before a new sequence.
+		local sequence = self.Sequence
+		self.Sequence = nil
+		if sequence == nil then return end
+		for _, card in ipairs(sequence.cards) do
+			if card.card ~= nil and isvalid(card.card.entity) then
+				card.card.entity.Enable = true
+				card.card.transform.anchoredPosition = card.card.home
+			end
+			self:SetPose(card.closed, 1, 0)
+			self:SetPose(card.open, 1, 0)
+			for _, part in ipairs({ card.glow, card.rays, card.flash }) do
+				self:SetAlpha(part, 0)
+				self:SetPose(part, 1, 0)
+			end
+			if card.reward ~= nil and isvalid(card.reward.entity) then
+				card.reward.transform.UIScale = Vector3.one
+				card.reward.transform.anchoredPosition = card.reward.home
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Open left-to-right, hold the revealed cards, then center the chosen card before reward handoff.
+		local sequence = self.Sequence
+		if sequence == nil then return end
+		sequence.elapsed += math.max(0, delta)
+		for _, card in ipairs(sequence.cards) do self:TickCard(card, sequence.elapsed) end
+		local focusAt = sequence.openedAt + self:Rule("LEAGUE_CHEST_REWARD_DELAY_SECONDS")
+		if sequence.elapsed >= focusAt then
+			local duration = math.max(self.MinPhaseSeconds, self:Rule("LEAGUE_CHEST_FOCUS_SECONDS"))
+			local progress = _ClientDisplaySettingsLogic:IsReducedMotion() and 1
+				or math.min(1, (sequence.elapsed - focusAt) / duration)
+			self:FocusPickedCard(progress)
+			if progress >= 1 then self:NotifyAllOpened() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Cancel()
+	end
+
+end

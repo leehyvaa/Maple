@@ -63,6 +63,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             _UtilLogic={NewGuid=function()return "run-1" end}
             _CommerceEntitlementLogic={GetDungeonModifiers=function()return {} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function()return {ok=true} end}
+            _SquadRuleCatalogLogic={ResolveLeagueRewardRule=function()return "" end}
             _ManualExplorationLogic={
                 CreateRunWithRivals=function() return {environment={}} end,
                 ConfigureDungeonSession=function(_,run,id,theme,grade)
@@ -153,6 +154,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             _ManualExplorationRivalPlunderPolicyLogic = {EnsureRivalPlunderPolicy=function()
                 return {ok=true}
             end}
+            _SquadRuleCatalogLogic = {ResolveLeagueRewardRule=function() return "" end}
             _ManualExplorationLogic = {
                 CreateRunWithRivals=function() return {environment={}} end,
                 ConfigureDungeonSession=function() return {ok=true} end,
@@ -329,6 +331,7 @@ class DungeonCatalogExtension(unittest.TestCase):
         load_neutral_personality(h)
         h.load_class("ManualExplorationRunDomainLogic", only={
             "ConfigureDungeonSession", "SupportApplyGeneratedNodeLayout"})
+        h.load_class("ExplorationFrozenLayoutSupportLogic", only={"CollectNodeEncounterRefs"})
         h.lua.execute("""
             local support=_PlayerRunStateSupportLogic
             local graph={graphId="GRAPH_EXTRA", nodeOrder={"N0"}, startOrder={"N0"}}
@@ -388,6 +391,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             end
             _CommerceEntitlementLogic={GetDungeonModifiers=function() return {} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function() return {ok=true} end}
+            _SquadRuleCatalogLogic={ResolveLeagueRewardRule=function() return "" end}
             _ExplorationTestOverrideLogic={ConsumeInvasion=function() end}
             _UtilLogic={NewGuid=function() return "run-extra" end}
             _ManualExplorationLogic.CreateRunWithRivals=function()
@@ -469,7 +473,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             "ObjectiveProgressPayloadPolicyLogic": None,
             "LeagueSeasonRewardDomainLogic": {"ResolveMilestones"},
             "UtcSchedulePolicyLogic": None,
-            "SquadRuleCatalogLogic": {"GetLeagueSquadId"},
+            "SquadRuleCatalogLogic": {"GetLeagueSquadId", "ResolveLeagueRewardRule"},
             "OperationsPolicyCatalogLogic": None,
             "LiveOpsJournalStorageLogic": None,
             "OperatorOperationReceiptLogic": {"Normalize", "ValidKey"},
@@ -486,6 +490,7 @@ class DungeonCatalogExtension(unittest.TestCase):
                 "CreateRunWithRivals", "ConfigureDungeonSession", "EnsureActivityToken"},
             "ManualExplorationActivityDomainLogic": None,
             "DungeonExplorationRulesSupportLogic": None,
+            "ExplorationFrozenLayoutSupportLogic": None,
             "ExplorationRuleCatalogLogic": None,
             "ExplorationRuleCatalogLoaderLogic": None,
             "ExplorationRuleCatalogLoaderSupportLogic": None,

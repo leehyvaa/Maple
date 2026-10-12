@@ -21,18 +21,16 @@ class OperatorAdminAuditStatusTests(unittest.TestCase):
         bind_handlers(self.h,'OperationsAdminUILogic')
         self.h.lua.execute(r'''
 v=_OperationsAdminUILogic
-v.ScreenRoot={Enable=false};v.StatusText={Text=''};v.AccountDetail={Text='',Entity={Enable=true}}
+v.ScreenRoot={Enable=false};v.StatusText={Text=''}
 v.PolicyRules={OPS_UI_ACCOUNT_TIMEOUT_SECONDS=10};v.GetBridge=function()return {}end
 v.Copy=function(_,key)return key end
 v.FormatDate=function(_,stamp)return tostring(stamp)end
 v.ConfigureForm=function()end;v.NewEntry=function()end
 v.SelectRow=function(self,index)self.SelectedIndex=index end
 v.GridRecyclerEntity={RecycleScrollView={SetTotalCount=function(_,n)gridCount=n end}}
-v.AccountTab={Entity={Enable=false,TextGUIRendererComponent={}}}
-for _,name in ipairs({'AccountTab','EventTab','MessageTab','FlagTab','MailTab','AuditTab','SupportInboxButton','OpenCommandButton','ApplyButton','DeleteButton','ConfirmButton','CancelButton'})do
+for _,name in ipairs({'ApplyButton','DeleteButton','ConfirmButton','CancelButton'})do
  v[name]={Entity={Enable=false,TextGUIRendererComponent={},DisconnectEvent=function()end}}
 end
-for _,name in ipairs({'AccountTabSelected','EventTabSelected','MessageTabSelected','FlagTabSelected','MailTabSelected','AuditTabSelected'})do v[name]={Enable=false} end
 controls={};v.Control=function(_,path)controls[path]=controls[path] or {Enable=false,DisconnectEvent=function()end};return controls[path]end
 actor='operator';_UserService.LocalPlayer={PlayerComponent={UserId=actor}}
 _FeatureClientLogic={AdminAuthorized=true}

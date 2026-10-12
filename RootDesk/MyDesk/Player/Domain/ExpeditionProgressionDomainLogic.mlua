@@ -13,7 +13,12 @@ script ExpeditionProgressionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer RequiredXp(integer level)
-		-- XP needed to leave `level`: BASE + STEP x level, multiplied at and above the soft cap.
+		-- XP needed to leave `level`: the early table for the first levels (playtest 2026-10-11: Lv1 -> 2 in about
+		-- two runs), otherwise BASE + STEP x level, multiplied at and above the soft cap.
+		local early = _ResourceEconomyCatalogLogic:GetSettlementJson("EXPEDITION_LEVEL_EARLY_XP")
+		if early ~= nil and level >= 1 and level <= #early then
+			return math.max(1, math.floor(early[level]))
+		end
 		local base = math.max(0, _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_BASE"))
 		local step = math.max(0, _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_STEP"))
 		local softCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_SOFT_CAP")

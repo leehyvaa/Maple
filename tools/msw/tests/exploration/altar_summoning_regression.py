@@ -152,6 +152,10 @@ class AltarRegression(unittest.TestCase):
         assert(run.elapsedTicks==115 and hidden.active and hidden.nodeId=='A' and hidden.spawnFlashTick==115)
         assert(party.nodeId=='M' and collisions==1 and hidden.monsterId=='ancient-fixture')
         assert(altar:AdvanceSummon(run).ok and collisions==1)
+        assert(run.environment.latestDungeonIncident=="HIDDEN_BOSS_UNSEALED")
+        run.environment.latestDungeonIncident="BOSS_RAMPAGE"
+        assert(altar:AdvanceSummon(run).ok and collisions==1)
+        assert(run.environment.latestDungeonIncident=="BOSS_RAMPAGE")
         """)
 
     def test_auto_prefers_flower_and_uses_the_same_offer_resolution(self):

@@ -313,6 +313,20 @@ script GameRequestBridgeExplorationLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestAcknowledgeExplorationClosure(GameRequestBridgeComponent bridge, string manualToken, string autoToken, string clientActionId)
+		-- Only the owner may confirm the exact closures shown by the dispatch overview.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ manualToken, autoToken, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestAcknowledgeExplorationClosure", function()
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(bridge, "AcknowledgeExplorationClosure", callerUserId,
+				clientActionId, function()
+					return _ExplorationClosureNoticeApplicationLogic:Acknowledge(bridge.Entity, manualToken, autoToken)
+				end)
+		end)
+	end
+
 
 	@ExecSpace("Server")
 	method void RequestGetRunHistory(GameRequestBridgeComponent bridge, string requestId)

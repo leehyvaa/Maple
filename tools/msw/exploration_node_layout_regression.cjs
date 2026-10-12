@@ -68,6 +68,9 @@ marker(loader, "AUTHORED_NODE_COORDINATE_MUTATED", "AUTHORED_NODE_COORDINATE_INV
 const altar = read("RootDesk/MyDesk/Exploration/Domain/HiddenBossAltarDomainLogic.mlua");
 marker(altar, "_DeterministicRandomLogic:HashV1(seed, \"ALTAR_ROLE\") % #candidates", "ALTAR_ROLE_SELECTION");
 marker(altar, "node.nodeType == \"EVENT\" then table.insert(candidates, nodeId)", "ALTAR_EVENT_CANDIDATES");
+// The mirrored RANDOM fold (convertRandomNodes below) must match the owner's role rule and run after the altar.
+marker(support, "return nodeType == \"FARMING\" and (node.resourceSiteKind or \"\") ~= \"SEALED_CHEST\"", "RANDOM_FOLD_ROLES");
+marker(support, "self:ConvertLayoutRandomNodes(frozenGraph, nodeLayout, roleCounts)", "RANDOM_FOLD_AFTER_ALTAR");
 
 // Negative markers for removed procedural generators
 assertThat(!parser.includes("AddRuntimeExplorationNodes"), "NO_PARSER_ADD_RUNTIME_NODES");
@@ -247,6 +250,23 @@ function placeAltar(graph, nodeLayout, layoutSeed) {
   return id;
 }
 
+// Mirrors DungeonExplorationRulesSupportLogic:ConvertLayoutRandomNodes: after the altar exchange every
+// MONSTER/ELITE/EVENT seat and every non-ruins FARMING seat (fixed N20/N59 included) becomes RANDOM and
+// keeps the landed role as randomOrigin; ruins, rest, boss, altar and the chest keep their seats.
+function convertRandomNodes(graph, nodeLayout) {
+  for (const id of graph.nodeOrder) {
+    const node = nodeLayout[id];
+    const role = node.nodeType;
+    const folds = role === "MONSTER" || role === "ELITE" || role === "EVENT"
+      || (role === "FARMING" && node.resourceSiteKind !== "SEALED_CHEST");
+    if (!folds) continue;
+    node.randomOrigin = { kind: role, encounterId: node.encounterId, resourceSiteKind: node.resourceSiteKind };
+    node.nodeType = "RANDOM";
+    node.encounterId = "";
+    node.resourceSiteKind = "NONE";
+  }
+}
+
 function buildLayout(graph, identity, seed) {
   // Same domain string as DungeonExplorationRulesSupportLogic:BuildNodeLayoutSeed, read from the pin.
   const layoutSeed = hashV1(seed, `${identity}:DUNGEON:${expected.versions.nodeLayoutVersion}:${expected.versions.nodeLayoutAlgorithmVersion}`);
@@ -269,6 +289,7 @@ function buildLayout(graph, identity, seed) {
   portIds.forEach((id, index) => Object.assign(nodeLayout[id], portBundles[index % portBundles.length]));
   remaining.forEach((id, index) => Object.assign(nodeLayout[id], shuffledBundles[index]));
   const altarNodeId = placeAltar(graph, nodeLayout, layoutSeed);
+  convertRandomNodes(graph, nodeLayout);
   return { starts, nodeLayout, altarNodeId };
 }
 
@@ -292,11 +313,14 @@ for (const [count, roleCounts] of Object.entries(expected.counts)) {
   Object.values(layoutA.nodeLayout).forEach(node => { actual[node.nodeType] = (actual[node.nodeType] || 0) + 1; });
   assertThat(Object.keys(roleCounts).every(role => actual[role] === roleCounts[role])
     && Object.keys(actual).every(role => roleCounts[role] === actual[role]), `ROLE_COUNTS_${count}`);
-  // N20 is excluded from the role shuffle; the altar exchange may still pick it as one of the EVENT roles.
-  assertThat(["EVENT", "ALTAR"].includes(layoutA.nodeLayout.N20.nodeType), `FIXED_N20_${count}`);
+  // N20 is excluded from the role shuffle; the altar exchange may still pick it, otherwise it folds to RANDOM.
+  assertThat(["RANDOM", "ALTAR"].includes(layoutA.nodeLayout.N20.nodeType), `FIXED_N20_${count}`);
+  assertThat(Object.values(layoutA.nodeLayout).every(node => node.nodeType !== "RANDOM"
+    || (node.encounterId === "" && node.randomOrigin && node.randomOrigin.encounterId !== "")), `RANDOM_ORIGIN_${count}`);
   assertThat(layoutA.altarNodeId !== "" && actual.ALTAR === 1, `SINGLE_ALTAR_${count}`);
   assertThat(layoutA.nodeLayout.N21.nodeType === "BOSS", `FIXED_N21_${count}`);
-  if (numericCount >= 59) assertThat(layoutA.nodeLayout.N59.nodeType === "FARMING", "FIXED_N59_59");
+  if (numericCount >= 59) assertThat(layoutA.nodeLayout.N59.nodeType === "RANDOM"
+    && layoutA.nodeLayout.N59.randomOrigin.kind === "FARMING", "FIXED_N59_59");
   const restIds = Object.entries(layoutA.nodeLayout).filter(([, node]) => node.nodeType === "PORT").map(([id]) => id);
   const portDistances = restIds.map(source => distances(graph, source));
   for (let i = 0; i < portDistances.length; i += 1) {

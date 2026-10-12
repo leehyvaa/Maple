@@ -123,6 +123,8 @@ class TransitionRegression(unittest.TestCase):
                 nextId=nextId+1; timers[nextId]=cb; return nextId end,
                 ClearTimer=function(_,id) timers[id]=nil end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function()return reduced end}
+            -- Covered-return timing has its own real-controller regression; this fixture tests dispatch cleanup.
+            _IllustratedLoadingLogic={BeginCoveredReturn=function()return false end}
             _UIPresentationRuleCatalogLogic={GetNumber=function()return 5 end}
             _UIMotionPresetCatalogLogic={Resolve=function()return {durationSeconds=0.2,delaySeconds=0,fromScale=1,toScale=1}end}
             _UIMotionLogic={Cancel=function()end}

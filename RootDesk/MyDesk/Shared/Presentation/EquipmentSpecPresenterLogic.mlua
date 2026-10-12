@@ -1,0 +1,114 @@
+@Logic
+script EquipmentSpecPresenterLogic extends Logic
+	-- Session cache of base equipment specs (slot + catalog bonuses) for reward hover cards. The equipment
+	-- catalog is server-only, so unknown templates are fetched in small batches through the read-only
+	-- RequestGetEquipmentSpecs. Display only: nothing here is persisted or sent back as authority.
+
+	property table Specs = {}
+	property table PendingIds = {}
+	property table QueuedIds = {}
+	property table RequestBatches = {}
+	property table FailureCounts = {}
+	property boolean FlushScheduled = false
+	property integer Revision = 0
+
+	@ExecSpace("ClientOnly")
+	method table Get(string templateId)
+		-- Cached spec of one template, or nil while it is unknown or still loading.
+		return self.Specs[templateId or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method table StatLines(string templateId)
+		-- The warehouse detail's slot-specific spec lines for a cached template; empty while loading.
+		local spec = self:Get(templateId)
+		if spec == nil then return {} end
+		local item = { slot = spec.slot, bonuses = spec.bonuses }
+		local policy = _ExpeditionMaintenanceRosterPolicyLogic
+		return spec.slot == "WEAPON" and policy:WeaponStatLines(item) or policy:NonWeaponStatLines(item)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Prefetch(string templateId)
+		-- Queues one unknown template; a short deferred flush batches every cell bound in the same frame.
+		local id = templateId or ""
+		if string.match(id, "^[%w_%-]+$") == nil then return end
+		if self.Specs[id] ~= nil or self.QueuedIds[id] ~= nil then return end
+		local pending = self.PendingIds[id]
+		-- A dropped call (rate limit, queue overflow) never answers; let a later hover ask again.
+		if pending ~= nil and _UtilLogic.ElapsedSeconds - pending.started < 8 then return end
+		if (self.FailureCounts[id] or 0) >= 2 then return end
+		if pending ~= nil then self.FailureCounts[id] = (self.FailureCounts[id] or 0) + 1 end
+		self.QueuedIds[id] = true
+		if self.FlushScheduled then return end
+		self.FlushScheduled = true
+		_TimerService:SetTimerOnce(function() self:Flush() end, 0.05)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Flush()
+		-- Sends the queued templates in batches of at most 32 ids (the server cap); without a bridge they stay retryable.
+		self.FlushScheduled = false
+		local player = _UserService.LocalPlayer
+		---@type GameRequestBridgeComponent
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		local ids = {}
+		for id, _ in pairs(self.QueuedIds) do table.insert(ids, id) end
+		self.QueuedIds = {}
+		if bridge == nil or #ids == 0 then return end
+		table.sort(ids)
+		local first = 1
+		while first <= #ids do
+			local batch = {}
+			for cursor = first, math.min(#ids, first + 31) do table.insert(batch, ids[cursor]) end
+			first += #batch
+			local requestId = "eqspec-" .. _UtilLogic:NewGuid()
+			self.RequestBatches[requestId] = batch
+			for _, id in ipairs(batch) do self.PendingIds[id] = { requestId = requestId, started = _UtilLogic.ElapsedSeconds } end
+			_GameRequestBridgeCharacterLogic:RequestGetEquipmentSpecs(bridge, table.concat(batch, ","), requestId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnEquipmentSpecsResult(UIPresentationEvent event)
+		-- Stores only answers to this cache's own requests; foreign, repeated or malformed results are ignored.
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetEquipmentSpecs" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action,
+			event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local requestId = tostring(envelope.clientActionId or "")
+		local batch = self.RequestBatches[requestId]
+		if batch == nil then return end
+		self.RequestBatches[requestId] = nil
+		local payload = envelope.ok == true and _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) or nil
+		local specs = payload ~= nil and type(payload.specs) == "table" and payload.specs or nil
+		local stored = 0
+		for _, id in ipairs(batch) do
+			local pending = self.PendingIds[id]
+			if pending ~= nil and pending.requestId == requestId then self.PendingIds[id] = nil end
+			local spec = specs ~= nil and specs[id] or nil
+			local slot = type(spec) == "table" and spec.slot or ""
+			if (slot == "WEAPON" or slot == "ARMOR" or slot == "ACCESSORY") and type(spec.bonuses) == "table" then
+				self.Specs[id] = { slot = slot, bonuses = spec.bonuses }
+				stored += 1
+			elseif self.Specs[id] == nil then
+				self.FailureCounts[id] = (self.FailureCounts[id] or 0) + 1
+			end
+		end
+		self.Revision += 1
+		log("DE-REWARD EQUIPMENT_SPECS ok=" .. tostring(envelope.ok == true) .. " code=" .. tostring(envelope.code)
+			.. " stored=" .. tostring(stored) .. "/" .. tostring(#batch))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Drops the session cache and every outstanding request record.
+		self.Specs = {}
+		self.PendingIds = {}
+		self.QueuedIds = {}
+		self.RequestBatches = {}
+		self.FailureCounts = {}
+		self.FlushScheduled = false
+	end
+end

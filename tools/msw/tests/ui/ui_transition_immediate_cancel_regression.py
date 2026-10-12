@@ -40,6 +40,55 @@ class ImmediateCancelRegression(unittest.TestCase):
             assert(not _UIScreenStateLogic.ImmediatePresentation)
         """)
 
+    def test_completed_league_returns_reveal_home_without_a_fade_frame(self):
+        for origin in ('LEAGUE_MATCH_SETTLEMENT', 'LEAGUE_STANDINGS_TRANSITION'):
+            with self.subTest(origin=origin):
+                self.lua.globals().origin = origin
+                self.lua.execute('''
+                    _UIScreenStateLogic.CurrentScreen=origin
+                    _UIScreenStateLogic.ProductHomeUnderlay=false
+                    roots.PRODUCT_HOME.CanvasGroupComponent.GroupAlpha=0
+                    roots.PRODUCT_HOME.CanvasGroupComponent.Interactable=false
+                    view.RestingFadeAlphas={PRODUCT_HOME=1}
+                    local before=calls.OPEN_PRODUCT_HOME or 0
+                    view:Request('OPEN_PRODUCT_HOME','')
+                    settled('PRODUCT_HOME')
+                    assert(calls.OPEN_PRODUCT_HOME==before+1)
+                    assert(not _UIScreenStateLogic.ImmediatePresentation)
+                    assert(view.CrossFade==nil and view.RestingFadeAlphas.PRODUCT_HOME==nil)
+                ''')
+
+    def test_league_home_return_cancels_earlier_fade_without_stale_replay(self):
+        self.lua.execute('''
+            view:Request('OPEN_A','');local stale=timers[1]
+            advance(0.05)
+            _UIScreenStateLogic.CurrentScreen='LEAGUE_STANDINGS_TRANSITION'
+            roots.LEAGUE_STANDINGS_TRANSITION={Id='LEAGUE_STANDINGS_TRANSITION',Enable=true,
+                CanvasGroupComponent={GroupAlpha=1,Interactable=true}}
+            view:Request('OPEN_PRODUCT_HOME','')
+            settled('PRODUCT_HOME');stale()
+            settled('PRODUCT_HOME');assert(calls.OPEN_PRODUCT_HOME==1 and not roots.A.Enable)
+        ''')
+
+    def test_non_league_home_return_keeps_its_existing_transition(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='A';roots.A.Enable=true
+            view:Request('OPEN_PRODUCT_HOME','')
+            assert(view.State=='CROSS_FADING' and busy and next(timers)~=nil)
+            advance(0.3);settled('PRODUCT_HOME')
+        ''')
+
+    def test_league_home_cancel_failure_still_restores_ready_owner(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='LEAGUE_STANDINGS_TRANSITION'
+            roots.PRODUCT_HOME.CanvasGroupComponent.GroupAlpha=0
+            roots.PRODUCT_HOME.CanvasGroupComponent.Interactable=false
+            _UIPresentationMotionLogic.Cancel=function() error('motion cancel unavailable') end
+            view:Request('OPEN_PRODUCT_HOME','')
+            settled('PRODUCT_HOME');assert(calls.OPEN_PRODUCT_HOME==1)
+            assert(not _UIScreenStateLogic.ImmediatePresentation)
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

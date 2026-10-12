@@ -16,9 +16,10 @@ function rgba(hex, alpha = 1) {
 
 function author(b) {
   const w = 'ScreenRoot/SafeArea/Window';
-  const legacy = ['QuickTitle', 'Intro', 'Tutorial', 'Invasion', 'Content', 'New', 'SupportInboxButton', 'AccountsButton', 'ExportAllButton'];
-  for (let index = 1; index <= 6; index += 1) legacy.push('Tab' + index);
-  for (const name of legacy) if (b.find(w + '/' + name)) b.patch(w + '/' + name, { enable: false });
+  // Pre-workspace controls retired on 2026-10-10 are removed, not hidden; Content and New still host the catalog editor.
+  for (const name of ['QuickTitle', 'Intro', 'Tutorial', 'Invasion', 'SupportInboxButton', 'AccountsButton', 'ExportAllButton',
+    'Tab1', 'Tab2', 'Tab3', 'Tab4', 'Tab5', 'Tab6']) if (b.find(w + '/' + name)) b.remove(w + '/' + name);
+  for (const name of ['Content', 'New']) if (b.find(w + '/' + name)) b.patch(w + '/' + name, { enable: false });
   for (const name of ['PlayerIdentity', 'PlayerScroll']) {
     if (b.find(w + '/Content/' + name)) b.patch(w + '/Content/' + name, { enable: false });
   }
@@ -256,8 +257,8 @@ function applyBlueWorkspace(b) {
   button(e + '/TemplatePicker', '우편 템플릿 선택', [126, 51], [678, 64], 'primary'); hide(e + '/TemplatePicker');
   text(e + '/TemplateSummary', '', [0, -74], [966, 154], 24, '#526985'); hide(e + '/TemplateSummary');
   button(e + '/DeleteButton', '삭제', [-299, -254], [272, 68], 'danger');
-  button(e + '/ApplyButton', '변경 내용 확인', [167, -254], [450, 68], 'primary'); hide(e + '/OpenCommandButton');
-  button(w + '/New', '+ 새로 작성', [-407, -375], [302, 68], 'primary'); hide(w + '/New'); hide(e + '/AccountDetail');
+  button(e + '/ApplyButton', '변경 내용 확인', [167, -254], [450, 68], 'primary'); if (b.find(e + '/OpenCommandButton')) b.remove(e + '/OpenCommandButton');
+  button(w + '/New', '+ 새로 작성', [-407, -375], [302, 68], 'primary'); hide(w + '/New'); if (b.find(e + '/AccountDetail')) b.remove(e + '/AccountDetail');
   rect(w + '/StatusText', [128, -472], [1430, 50]); font(w + '/StatusText', 21, '#526985');
   const q = w + '/ConfirmPopup'; rect(q, [0, -5], [1200, 780]); skin(q, 'panel-window'); b.patch(q, { display_order: 1000 });
   text(q + '/Heading', '실행 전 최종 확인', [0, 319], [1080, 64], 32);

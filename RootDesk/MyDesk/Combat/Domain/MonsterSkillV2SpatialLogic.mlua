@@ -68,7 +68,10 @@ script MonsterSkillV2SpatialLogic extends Logic
 	method table LineTargets(table ctx, table primary)
 		-- A finite straight corridor, ordered nearest first, never wraps around the board.
 		local origin=ctx.origin or ctx.source
-		local candidates=_CombatSkillPrimitiveLogic:Targets(ctx.source,origin,ctx.units,_CombatGridGeometryLogic.CellCount,ctx.rule.range or math.max(ctx.source.rangeCells or 1,_CombatSkillRangePolicyLogic:Distance(origin,ctx.source)+1),false,false)
+		-- An anchored shared boss's corridor reaches the member it engages (zero extension otherwise).
+		local corridor=math.max(ctx.rule.range or math.max(ctx.source.rangeCells or 1,_CombatSkillRangePolicyLogic:Distance(origin,ctx.source)+1),
+			_CombatSkillRangePolicyLogic:AnchoredReachCells(ctx.source))
+		local candidates=_CombatSkillPrimitiveLogic:Targets(ctx.source,origin,ctx.units,_CombatGridGeometryLogic.CellCount,corridor,false,false)
 		local result={}
 		local dq,dr=(primary.gridQ or 0)-(origin.gridQ or 0),(primary.gridR or 0)-(origin.gridR or 0)
 		for _,target in ipairs(candidates) do

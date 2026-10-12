@@ -1,0 +1,25 @@
+@Logic
+script ExplorationClosureNoticePolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string PendingToken(table data, string source)
+		-- Old closure records remain readable without a load-time rewrite or a schema change.
+		local closure = type(data) == "table" and data.lastEphemeralClosure or nil
+		if type(closure) ~= "table" or closure.kind ~= "DISCONNECT_ABANDON"
+			or closure.acknowledged == true then return "" end
+		local identity = closure.noticeId or closure.runId
+		if type(identity) == "string" and identity ~= "" then return source .. ":" .. identity end
+		-- Legacy auto closures only stored a count. A version match prevents acknowledging a newer one.
+		return source .. ":legacy:" .. tostring(math.floor(tonumber(data.dataVersion) or 1))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildNotice(table activeRun, table pendingJobs)
+		-- One notice acknowledges the exact manual/auto closures represented by this read.
+		local manualToken = self:PendingToken(activeRun, "MANUAL")
+		local autoToken = self:PendingToken(pendingJobs, "AUTO")
+		if manualToken == "" and autoToken == "" then return nil end
+		return { kind = "DISCONNECT_ABANDON", manualToken = manualToken, autoToken = autoToken }
+	end
+
+end

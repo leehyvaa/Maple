@@ -29,6 +29,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	property number TerrainTileSize = 0
 	property table NodeVisuals = nil
 	property table EdgeVisuals = nil
+	property table HeldRivalMarkers = nil
 
 	@ExecSpace("ClientOnly")
 	method void ApplySpriteStyleColor(SpriteGUIRendererComponent sprite, string styleId)
@@ -102,6 +103,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self.NodePoolList = {}
 		self.EdgePoolList = {}
 		self.RivalPoolList = {}
+		self.HeldRivalMarkers = {}
 		self.NodeVisuals = nil
 		self.EdgeVisuals = nil
 	end
@@ -184,6 +186,22 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table MoveTargetNodes()
+		-- The rendered node entities the party can move to right now (the server's move targets around its
+		-- node); only nodes that are drawn on the map count. The first-move tutorial frames these, since every
+		-- entry lays the graph out anew (2026-10-11).
+		local result = {}
+		for _, visual in pairs(self.NodeVisuals or {}) do
+			local node = visual.entity
+			if visual.canMove == true and visual.isCurrent ~= true and visual.active == true and isvalid(node)
+				and node.Enable and node.EnabledInHierarchy and node.VisibleInHierarchy then
+				table.insert(result, node)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
 	method Entity GetRivalMarker(string partyId)
 		-- Returns an existing pooled rival marker without creating a new clone.
 		return self.RivalByPartyId ~= nil and self.RivalByPartyId[partyId] or nil
@@ -209,11 +227,152 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DisableAllPooledRivals()
+		-- Hides every pooled rival marker except one pinned for a retirement ghost.
+		local held = {}
+		for partyId, _ in pairs(self.HeldRivalMarkers or {}) do
+			local marker = self:GetRivalMarker(partyId)
+			if isvalid(marker) then held[marker] = true end
+		end
 		for _, entity in ipairs(self.RivalPoolList or {}) do
-			if isvalid(entity) then
+			if isvalid(entity) and held[entity] ~= true then
 				entity.Enable = false
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRivalMarkerHeld(string partyId)
+		-- True while a routed rival's marker stays pinned on the map for its retirement ghost.
+		return self.HeldRivalMarkers ~= nil and partyId ~= nil and self.HeldRivalMarkers[partyId] ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HoldRivalMarker(string partyId, table manual, string nodeId)
+		-- Pins a routed rival's marker where it was last seen; the projection no longer carries that party.
+		if partyId == nil or partyId == "" then return false end
+		local existing = self:GetRivalMarker(partyId)
+		local position = nil
+		if isvalid(existing) and existing.Enable then
+			position = existing.UITransformComponent.anchoredPosition
+		elseif manual ~= nil and nodeId ~= nil and nodeId ~= "" then
+			position = _ManualExplorationMapViewPolicyLogic:GetRivalMarkerPosition(manual, partyId, nodeId)
+		end
+		if position == nil then return false end
+		local marker = self:AcquireRival(partyId)
+		if not isvalid(marker) then return false end
+		self.HeldRivalMarkers = self.HeldRivalMarkers or {}
+		self.HeldRivalMarkers[partyId] = { position = position, elapsed = -1, hold = 0, fade = 0,
+			parts = nil, deadPlayed = false }
+		marker.UITransformComponent.anchoredPosition = position
+		marker.Enable = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CaptureRivalMarkerParts(Entity marker)
+		-- Records each tinted marker part with its authored color so the fade can restore it on release.
+		local parts = {}
+		local avatar = marker:GetChildByName("Avatar")
+		if isvalid(avatar) and isvalid(avatar.AvatarGUIRendererComponent) then
+			table.insert(parts, { avatar = avatar.AvatarGUIRendererComponent, color = avatar.AvatarGUIRendererComponent.Color })
+		end
+		for _, name in ipairs({ "Badge", "TagBackground" }) do
+			local child = marker:GetChildByName(name)
+			if isvalid(child) and isvalid(child.SpriteGUIRendererComponent) then
+				table.insert(parts, { sprite = child.SpriteGUIRendererComponent, color = child.SpriteGUIRendererComponent.Color })
+			end
+		end
+		local tag = marker:GetChildByName("Tag")
+		if isvalid(tag) and isvalid(tag.TextGUIRendererComponent) then
+			table.insert(parts, { text = tag.TextGUIRendererComponent, color = tag.TextGUIRendererComponent.FontColor })
+		end
+		return parts
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRivalMarkerAlpha(table parts, number alpha)
+		-- Scales each part's captured alpha; alpha 1 restores the captured colors exactly.
+		for _, part in ipairs(parts or {}) do
+			local c = part.color
+			local tinted = Color(c.r, c.g, c.b, c.a * alpha)
+			if part.avatar ~= nil and isvalid(part.avatar) then
+				part.avatar.Color = tinted
+			elseif part.sprite ~= nil and isvalid(part.sprite) then
+				part.sprite.Color = tinted
+			elseif part.text ~= nil and isvalid(part.text) then
+				part.text.FontColor = tinted
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginRivalGhost(string partyId)
+		-- Plays the combat death body action (Maple ghost rising) on the pinned marker, then fades it out.
+		local held = self.HeldRivalMarkers ~= nil and self.HeldRivalMarkers[partyId] or nil
+		if held == nil or held.elapsed >= 0 then return false end
+		local marker = self:GetRivalMarker(partyId)
+		if not isvalid(marker) then
+			self:ReleaseRivalMarker(partyId, "MARKER_MISSING")
+			return false
+		end
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		held.hold = reduced and 0 or _UIPresentationRuleCatalogLogic:GetNumber("MAP_RIVAL_GHOST_HOLD_SECONDS")
+		held.fade = _UIPresentationRuleCatalogLogic:GetNumber("MAP_RIVAL_GHOST_FADE_SECONDS")
+		held.parts = self:CaptureRivalMarkerParts(marker)
+		held.elapsed = 0
+		marker.UITransformComponent.anchoredPosition = held.position
+		marker.Enable = true
+		if not reduced then
+			-- Same native Dead preset as the combat death: the avatar drops and its ghost flies up.
+			held.deadPlayed = _AvatarMotionPresenterLogic:PlayBodyActionState(marker:GetChildByName("Avatar"),
+				MapleAvatarBodyActionState.Dead, true, 1)
+		end
+		log("[VRF] DE-MAP RIVAL_GHOST_START party=" .. tostring(partyId) .. " reduced=" .. tostring(reduced)
+			.. " dead=" .. tostring(held.deadPlayed) .. " hold=" .. tostring(held.hold) .. " fade=" .. tostring(held.fade))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer UpdateRivalGhosts(number delta)
+		-- Advances every started ghost and releases finished ones; returns how many are still playing.
+		local finished = {}
+		local playing = 0
+		for partyId, held in pairs(self.HeldRivalMarkers or {}) do
+			if held.elapsed >= 0 then
+				held.elapsed += delta
+				local marker = self:GetRivalMarker(partyId)
+				if not isvalid(marker) or held.elapsed >= held.hold + held.fade then
+					table.insert(finished, partyId)
+				else
+					local alpha = held.fade > 0 and 1 - math.max(0, held.elapsed - held.hold) / held.fade or 0
+					self:ApplyRivalMarkerAlpha(held.parts, math.max(0, math.min(1, alpha)))
+					playing += 1
+				end
+			end
+		end
+		for _, partyId in ipairs(finished) do
+			self:ReleaseRivalMarker(partyId, "DONE")
+		end
+		return playing
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseRivalMarker(string partyId, string reason)
+		-- Ends the pin: hides the marker and restores its pooled colors and standing pose.
+		local held = self.HeldRivalMarkers ~= nil and self.HeldRivalMarkers[partyId] or nil
+		if held == nil then return end
+		self.HeldRivalMarkers[partyId] = nil
+		self:ApplyRivalMarkerAlpha(held.parts, 1)
+		local marker = self:GetRivalMarker(partyId)
+		if isvalid(marker) then
+			if held.deadPlayed then
+				_AvatarMotionPresenterLogic:PlayBodyActionState(marker:GetChildByName("Avatar"),
+					MapleAvatarBodyActionState.Stand, true, 1)
+			end
+			marker.Enable = false
+		end
+		log((held.elapsed >= 0 and "[VRF] DE-MAP RIVAL_GHOST_DONE" or "DE-MAP RIVAL_GHOST_RELEASED")
+			.. " party=" .. tostring(partyId) .. " reason=" .. tostring(reason))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -492,6 +651,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
+			randomReady = dto.randomReady == true,
 			altarFlashTick = dto.altarFlashTick, bossVisible = dto.bossVisible, bossTier = dto.bossTier,
 			bossDefeated = dto.bossDefeated, bossEngaged = dto.bossEngaged,
 			bossMonsterId = dto.bossMonsterId, bossHpPercent = dto.bossHpPercent, bossHpText = dto.bossHpText }
@@ -554,11 +714,17 @@ script ManualExplorationMapPresenterLogic extends Logic
 					label.TextGUIRendererComponent.Text = dto.nodeId
 				end
 				if isvalid(typeBadge) then
+					-- A bare RANDOM seat carries no badge: an empty label hides the badge entirely.
 					typeBadge.Enable = dto.discoveredType ~= nil and dto.discoveredType ~= "" and (dto.wasVisited or dto.isCurrent)
+						and (dto.typeLabel or "") ~= ""
 					local typeText = typeBadge:GetChildByName("TypeText")
 					if isvalid(typeText) then
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
+				end
+				local readyMark = node:GetChildByName("RandomReadyMark")
+				if isvalid(readyMark) then
+					readyMark.Enable = dto.randomReady == true
 				end
 				_DungeonUISkinLogic:ApplyNodeStates(node, dto.bossVisible == true and dto.bossTier ~= "DIMENSIONAL" and dto.bossDefeated ~= true)
 				-- Tint every state sprite so selection and movement readiness preserve erosion.
@@ -583,6 +749,24 @@ script ManualExplorationMapPresenterLogic extends Logic
 			end
 		end
 		self._T.nodeVisualWrites, self._T.nodeVisualReuses = written, reused
+		self:RaiseBossSighting(nodeDTOs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseBossSighting(table nodeDTOs)
+		-- The first time the dungeon boss's node shows on the map, its film frames that node (2026-10-11: the boss
+		-- copy left the first monster-node film, which often opened on the very first move). The film row names the
+		-- hidden node prefab; the live node takes its place, since every entry lays the graph out anew.
+		for _, dto in ipairs(nodeDTOs or {}) do
+			if dto.active == true and dto.bossVisible == true and dto.bossTier == "MAIN" and dto.bossDefeated ~= true then
+				local node = self:GetNodeEntity(tostring(dto.key or ""))
+				if isvalid(node) and node.Enable then
+					_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:BOSS_SIGHTED",
+						"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab", node)
+				end
+				return
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -704,11 +888,15 @@ script ManualExplorationMapPresenterLogic extends Logic
 			return counts
 		end
 		self:DisableAllPooledRivals()
+		local firstSeen = nil
 		for _, dto in ipairs(rivalDTOs.markers or {}) do
-			local marker = self:AcquireRival(tostring(dto.partyId or ""))
+			local dtoPartyId = tostring(dto.partyId or "")
+			-- A pinned retirement ghost keeps its last pose; the projection no longer owns that marker.
+			local marker = not self:IsRivalMarkerHeld(dtoPartyId) and self:AcquireRival(dtoPartyId) or nil
 			if isvalid(marker) then
 				marker.Enable = dto.visible
 				if dto.visible then
+					if firstSeen == nil then firstSeen = marker end
 					if dto.isUser then
 						counts.userCount += 1
 					else
@@ -726,13 +914,17 @@ script ManualExplorationMapPresenterLogic extends Logic
 				end
 			end
 		end
+		if firstSeen ~= nil then
+			-- The first expedition ever sighted on the map explains rivals once per account (2026-10-10); the film
+			-- frames that marker through the hidden prefab's authored path.
+			_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:RIVAL_SPOTTED",
+				"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/RivalLayer/RivalPrefab", firstSeen)
+		end
 		-- Rival counts no longer show on the map (2026-10-09: "경쟁 소대 · 다른 유저 0 + 생성 0" read like a debug
 		-- line); the corner only names an active weekly mutation. The counts still return for the render log.
 		if isvalid(summaryText) then
-			local mutation = rivalDTOs.hasMutation == true
-			summaryText.Entity.Enable = mutation
-			summaryText.Text = mutation and (string.gsub(_PresentationCopyCatalogLogic:Text("ui.manual.055"), "^%s+", "")
-				.. tostring(rivalDTOs.mutationName)) or ""
+			summaryText.Entity.Enable = false
+			summaryText.Text = ""
 		end
 		return counts
 	end
@@ -771,6 +963,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 				firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false
 					and _PresentationCopyCatalogLogic:Text("ui.manual.node_function_none") or (dto.first or "")
 			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true and dto.firstVisible ~= false end
+			-- The camp icon (authored by patch_tactical_menu_ui.cjs) only shows while slot 1 is 야영하기.
+			local campIcon = firstButton.Entity:GetChildByName("CampIcon", false)
+			if isvalid(campIcon) then campIcon.Enable = dto.firstKind == "CAMP" end
 		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then
 			secondButton.Entity.Enable = dto.secondVisible ~= false
@@ -780,7 +975,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 			self:ApplyTextStyleColor(secondButton.Entity.TextGUIRendererComponent, "ACTION_SECOND_TEXT")
 		end
 		if isvalid(firstCooldownText) and isvalid(firstCooldownText.Entity) then
-			firstCooldownText.Text = dto.firstCooldownText or ""
+			local cooldownLabel = dto.firstCooldownText or ""
+			firstCooldownText.Text = cooldownLabel
+			-- The "남은 시간" label carries a dark chip above the node-function button; with no text (or a hidden
+			-- button) the whole entity and its chip hide so no empty box shows. The chip sprite is authored off.
+			local showCooldown = cooldownLabel ~= "" and dto.hideCombatActions ~= true
+			firstCooldownText.Entity.Enable = showCooldown
+			local chip = firstCooldownText.Entity.SpriteGUIRendererComponent
+			if chip ~= nil then chip.Enable = showCooldown end
 		end
 		if isvalid(secondCooldownText) and isvalid(secondCooldownText.Entity) then
 			secondCooldownText.Text = dto.secondCooldownText or ""

@@ -1,0 +1,44 @@
+@Logic
+script ShowcaseMenuUILogic extends Logic
+
+ property table Bindings = {}
+
+ @ExecSpace("ClientOnly")
+ method boolean CanAccess()
+  -- Require Maker Play and the server-provided operator access decision.
+  return Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
+   and _FeatureClientLogic:IsEnabled("OPERATOR_ADMIN_ENABLED")
+ end
+
+ @ExecSpace("ClientOnly")
+ method void OnBeginPlay()
+  -- Wire each menu choice once for this world session.
+  self.Bindings = {}
+  local routes = {
+   Skill = "OPEN_SKILL_SHOWCASE", Sound = "OPEN_SOUND_SHOWCASE",
+   Background = "OPEN_BACKGROUND_SHOWCASE", MiniGame = "OPEN_MINIGAME_TEST",
+   UITour = "OPEN_UI_TOUR", Close = "OPEN_PRODUCT_HOME"
+  }
+  for name, action in pairs(routes) do
+   local route = action
+   local entity = _EntityService:GetEntityByPath("/ui/ShowcaseMenuUI/ScreenRoot/Window/" .. name)
+   if isvalid(entity) then
+    local connection = entity:ConnectEvent(ButtonClickEvent, function()
+     if route ~= "OPEN_PRODUCT_HOME" and not self:CanAccess() then return end
+     _UIScreenStateLogic:Navigate(route, "")
+    end)
+    table.insert(self.Bindings, { entity = entity, connection = connection })
+   end
+  end
+  log("[VRF] SHOWCASE_MENU_READY bindings=" .. tostring(#self.Bindings))
+ end
+
+ @ExecSpace("ClientOnly")
+ method void OnEndPlay()
+  -- Disconnect controls before Maker starts another session.
+  for _, binding in ipairs(self.Bindings) do
+   if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+  end
+  self.Bindings = {}
+ end
+end

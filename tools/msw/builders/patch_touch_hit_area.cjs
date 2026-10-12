@@ -46,10 +46,7 @@ const HIT_AREAS = {
   OperationsAdminUI: [
     ["ScreenRoot/SafeArea/Window/PageHost/ActionPage/TemplatePicker", 0, 0],
     ["ScreenRoot/SafeArea/Window/PageHost/ActionPage/ReadRestriction", 0, 0],
-    // Shifted 3 px down so the area stops below AccountsButton's bottom edge.
-    ["ScreenRoot/SafeArea/Window/Intro", 0, -3],
-    ["ScreenRoot/SafeArea/Window/Tutorial", 0, -3],
-    ["ScreenRoot/SafeArea/Window/Invasion", 0, -3],
+    // Intro/Tutorial/Invasion (pre-workspace buttons) were removed on 2026-10-10.
   ],
 };
 

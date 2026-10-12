@@ -16,6 +16,10 @@ script NoticeQueuePolicyLogic extends Logic
 			onCancel = noticeIn.onCancel,
 			levelUp = type(noticeIn.levelUp) == "table" and noticeIn.levelUp or nil,
 			rewardPreview = type(noticeIn.rewardPreview) == "table" and noticeIn.rewardPreview or nil,
+			-- Only informational notices may expire; never auto-accept a choice or reward.
+			autoCloseSeconds = noticeIn.onConfirm == nil and noticeIn.onCancel == nil
+				and noticeIn.levelUp == nil and noticeIn.rewardPreview == nil
+				and math.max(0, math.min(10, tonumber(noticeIn.autoCloseSeconds) or 0)) or 0,
 			priority = tonumber(noticeIn.priority) or 0,
 			timestamp = tonumber(noticeIn.timestamp) or _UtilLogic.ElapsedSeconds,
 			dedupKey = noticeIn.dedupKey ~= nil and tostring(noticeIn.dedupKey) or nil,

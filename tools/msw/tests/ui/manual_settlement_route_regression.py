@@ -133,6 +133,26 @@ class ManualSettlementRoute(unittest.TestCase):
             reply(true,{gold=0});assert(v.PresentationMode=='FINAL_SETTLEMENT')
         ''')
 
+    def test_report_stays_hidden_through_claim_and_reveals_at_entrance(self):
+        self.lua.execute('''
+            begin('SUCCESS','PORT')
+            local canvas=v.RewardWindow.CanvasGroupComponent
+            assert(v.ScreenRoot.Enable and v:IsPendingSettlement('R'))
+            assert(canvas.GroupAlpha==0 and canvas.Interactable==false,'pending receipt was shown at the center')
+            v:OnUpdate(1);assert(canvas.GroupAlpha==0 and #requests==1)
+            reply(true,{gold=0})
+            assert(v.PresentationMode=='FINAL_SETTLEMENT' and v._T.settlementPhase=='WAIT')
+            assert(canvas.GroupAlpha==0 and canvas.Interactable==false,'final binding flashed before its entrance')
+            transitionBusy=true;v:OnUpdate(.5);assert(canvas.GroupAlpha==0)
+            transitionBusy=false;v:OnUpdate(.01)
+            assert(v._T.settlementPhase=='ENTRANCE' and canvas.GroupAlpha==1 and canvas.Interactable)
+            local home=v:WindowHome();local above=v.RewardWindow.UITransformComponent.anchoredPosition.y
+            assert(above>home.y)
+            v:OnUpdate(.2);assert(v.RewardWindow.UITransformComponent.anchoredPosition.y<above)
+            v:OnUpdate(.6);assert(v.RewardWindow.UITransformComponent.anchoredPosition.y==home.y)
+            assert(#requests==1 and #acquired==0)
+        ''')
+
     def test_screen_deadline_releases_claim_and_close_returns_home_without_mutation(self):
         self.lua.execute('''
             begin('SUCCESS','PORT');local first=requests[1].id
@@ -140,6 +160,7 @@ class ManualSettlementRoute(unittest.TestCase):
             v:OnUpdate(9.9);assert(v.PresentationMode=='SETTLEMENT_PENDING' and not v.SettlementCloseButton.Enable)
             v:OnUpdate(.2)
             assert(v.PresentationMode=='SETTLEMENT_RETRY' and v.ConfirmButton.Enable)
+            assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==1 and v.RewardWindow.CanvasGroupComponent.Interactable)
             assert(v.SettlementCloseButton.Entity.Enable and not e.ClaimRequestPending)
             v:ClosePendingSettlement();assert(routes[#routes]=='OPEN_PRODUCT_HOME' and not v.ScreenRoot.Enable)
             local n=#routes;v:ClosePendingSettlement();reply(true,{gold=999},first)
@@ -158,6 +179,7 @@ class ManualSettlementRoute(unittest.TestCase):
         self.lua.execute('''
             begin('SUCCESS','PORT');local first=requests[1].id;v:OnUpdate(10.1);v:Confirm()
             assert(#requests==2 and e.ClaimRequestPending and v.PendingSettlementRemaining==10)
+            assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==0 and v.RewardWindow.CanvasGroupComponent.Interactable==false)
             assert(not v.SettlementCloseButton.Entity.Enable)
             reply(true,{gold=99},first);assert(v.PresentationMode=='SETTLEMENT_PENDING')
             reply(true,{gold=10});assert(v.PresentationMode=='FINAL_SETTLEMENT')

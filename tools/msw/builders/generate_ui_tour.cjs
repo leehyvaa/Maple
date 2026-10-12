@@ -7,7 +7,8 @@ const {localizeTourInventory,resolverMlua}=require('./lib/tour_locale_refs.cjs')
 const excluded = {
   OperationsAdminUI: '운영자 관리', OperatorCommandConsoleUI: '운영자 명령',
   ReferenceUI: '사용되지 않는 스타일 예제', MiniGameTestUI: '개발용 설정 도구',
-  SkillShowcaseUI: '개발용 스킬 도구', SoundShowcaseUI: '개발용 사운드 도구', UITourUI: '둘러보기 도구 자체',
+  SkillShowcaseUI: '개발용 스킬 도구', SoundShowcaseUI: '개발용 사운드 도구',
+  ShowcaseMenuUI: '운영자 전용 시연 메뉴', UITourUI: '둘러보기 도구 자체',
   NotificationBadgeGroup: '빈 배지 호스트; 배지는 본부 화면에서 표시',
 };
 const labels = {
@@ -23,7 +24,7 @@ const labels = {
   TutorialGroup:'튜토리얼', MotionOverlayGroup:'획득·스킬 연출',
 };
 // Retained legacy geometry, purely decorative pieces and admin branches are not visits.
-const ignored = /(?:^|\/)(?:ItemTemplate|RowTemplate|Template|\w*Template|Dim|Dimmer|Backdrop|StartupBlackout|TestControls|Dismiss\w*|LargeScreen\w*|WarehousePickerDim|CharacterRail|InstructorTab|SpecialTab|Left|Center|Right|MainWindow|LoadingSpinner|HeaderContentGrid)(?:\/|$)|\/Inbox(?:\/|$)/;
+const ignored = /(?:^|\/)(?:ItemTemplate|RowTemplate|Template|\w*Template|Dim|Dimmer|Backdrop|StartupBlackout|TestControls|Dismiss\w*|LargeScreen\w*|WarehousePickerDim|CharacterRail|InstructorTab|SpecialTab|Left|Center|Right|MainWindow|LoadingSpinner|HeaderContentGrid|EventOutcomeFx)(?:\/|$)|\/Inbox(?:\/|$)/;
 const noise = /(?:Icon|Theme|Badge|Arrow\d|Telegraph\d|HitFlash|Impact|Crack|Selected|SelectionMark|CostRow\d|LevelRow|StatusText|Footer|Cards|CheckTag|Chance|Shade|Forest|Illustration|Rival\d|Slash|SealedChest|DragGhost|LossEffects|Content$)/;
 const defaults = {
   ExpeditionMaintenanceUI:['ScreenRoot/Window/Gallery'],
@@ -111,7 +112,7 @@ function generate(options = {}) {
   atomicReplace(folder+'/UITourCatalogLogic.mlua',Buffer.from(catalog,'utf8'));
   if(options.catalogOnly) return data;
   const ops=UIBuilder.read('ui/OperationsAdminUI.ui');
-  ops.button('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton','UI 둘러보기',{pos:[450,0],rect_size:[300,88],font_size:30,image_ruid:'ec1990ab72944d96b7d52caa2424fe24',color:'#FFFFFF',bg_color:'#FFFFFF'});
+  if (ops.find('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton')) ops.remove('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton');
   ops.write('ui/OperationsAdminUI.ui');
   const b=fs.existsSync('ui/UITourUI.ui')?UIBuilder.read('ui/UITourUI.ui'):new UIBuilder('UITourUI',90,true);
   b.group('UITourUI',{group_order:90,group_type:2,default_show:true});
@@ -126,7 +127,7 @@ function generate(options = {}) {
   b.text('ScreenRoot/Toolbar/Hint','표시 전용 · 이전/다음 페이지 · 화면 묶음 이동 · 처음/끝에서 순환',{pos:[-365,-48],rect_size:[930,32],size:22,color:'#C6DCEC',alignment:3});
   // One row: screen-group jumps around the page steps, so 150 pages are reachable in a few presses.
   // patch_ui_tour_toolbar.cjs restyles these with the blue-soft button art after regeneration.
-  for(const [name,label,x]of[['PreviousGroup','◀◀ 화면',180],['Previous','◀ 이전',332],['Next','다음 ▶',484],['NextGroup','화면 ▶▶',636],['Close','운영으로',788]])b.button('ScreenRoot/Toolbar/'+name,label,{pos:[x,18],rect_size:[140,88],font_size:24,image_ruid:'ec1990ab72944d96b7d52caa2424fe24',color:'#FFFFFF',bg_color:'#FFFFFF'});
+  for(const [name,label,x]of[['PreviousGroup','◀◀ 화면',180],['Previous','◀ 이전',332],['Next','다음 ▶',484],['NextGroup','화면 ▶▶',636],['Close','시연 메뉴',788]])b.button('ScreenRoot/Toolbar/'+name,label,{pos:[x,18],rect_size:[140,88],font_size:24,image_ruid:'ec1990ab72944d96b7d52caa2424fe24',color:'#FFFFFF',bg_color:'#FFFFFF'});
   b.patch('ScreenRoot/Toolbar',{display_order:10000});
   b.write('ui/UITourUI.ui');
   console.log(JSON.stringify({groups:data.groups.length,pages:data.pages.length,excluded:data.excluded}));

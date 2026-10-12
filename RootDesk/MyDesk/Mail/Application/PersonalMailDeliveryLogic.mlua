@@ -165,6 +165,11 @@ script PersonalMailDeliveryLogic extends Logic
 		-- One frozen operator mail and its delivery receipt commit together. Template mail stays on its own path.
 		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
 		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		-- Read the frozen payload before the working copy: a claim committing during this yield must not be
+		-- overwritten by a stale mailbox, which would reopen that mail and pay it twice.
+		local loaded = _OperatorCompensationMailLogic:LoadFrozenPayload(owner, delivery)
+		if not loaded.ok then return loaded end
+		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
 		})
@@ -174,7 +179,7 @@ script PersonalMailDeliveryLogic extends Logic
 			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return { ok = false, code = "MAIL_DOMAIN_MISSING" }
 		end
-		local staged = _OperatorCompensationMailLogic:StageFrozen(owner, data, delivery)
+		local staged = _OperatorCompensationMailLogic:StageFrozenPayload(owner, data, delivery, loaded.payload)
 		if not staged.ok or staged.duplicate then
 			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return staged

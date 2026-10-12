@@ -44,7 +44,9 @@ class BossRetreatRegression(unittest.TestCase):
             run.environment.bossEncounters={boss=enc}
             _SharedBossEncounterDomainLogic:SweepDeadParties(run,enc)
             assert(not party.bossEngaged and not info.active)
-            assert(party.nodeId=='X' and party.lastNodeId=='B' and enc.hp==500)
+            -- The run froze the retreat-hop rule, so the two-node retreat walks B->A->X.
+            assert(party.nodeId=='X' and party.lastNodeId=='A' and enc.hp==500)
+            assert(party.lastCombatDefeat.viaNodeId=='A')
             assert(party.lastCombatDefeat.defeatKind=='BOSS' and party.lastCombatDefeat.destinationNodeId=='X')
             assert(run.stopReason=='COMBAT_DEFEAT_PUSHBACK')
             local again=_SharedBossEncounterDomainLogic:DetachParty(run,party.partyId,'boss','DEFEATED',false)
@@ -67,10 +69,16 @@ class BossRetreatRegression(unittest.TestCase):
                     elseif version==2 then
                         run.combatDefeatPolicy.schemaVersion=2
                         run.combatDefeatPolicy.algorithm='player-combat-injury-v2'
+                        -- Saved v2 policies predate the frozen retreat-hop rule.
+                        run.combatDefeatPolicy.defeatPushbackHops=nil
                     end
                     local result=domain:ApplyRegularCombatDefeat(run,party,'first',kind,cause,{})
                     assert(result.ok and not result.outcome.routed and party.nodeId=='X')
-                    assert(result.outcome.destinationNodeId=='X' and party.lastNodeId=='B')
+                    -- Policies frozen with the hop rule walk B->A->X one edge at a time; older ones jump B->X.
+                    local perHop=version==3
+                    assert(result.outcome.destinationNodeId=='X'
+                        and party.lastNodeId==(perHop and 'A' or 'B'))
+                    assert((result.outcome.viaNodeId or '')==(perHop and 'A' or ''))
                     local duplicate=domain:ApplyRegularCombatDefeat(run,party,'first',kind,cause,{})
                     assert(duplicate.ok and duplicate.duplicate and party.nodeId=='X')
                     party.nodeId='B'; party.snapshots[1].injurySeverity='HEAVY'

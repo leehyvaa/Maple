@@ -44,30 +44,32 @@
 | `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
 | `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
 | `STEP_CONFIRM_MEMBERS` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds; the server rigs this guided run so one PORT rest node lies within `ExplorationNumericRuleData.TUTORIAL_REST_MAX_START_HOPS` (2) of the start | Persist next step | `STEP_MOVE_NODE` |
-| `STEP_MOVE_NODE` | The map renders the party on a new node of the same run (`MANUAL_PARTY_MOVED`) | Message-only step (`MESSAGE:MANUAL.JOURNAL`): the panel sits on the journal, no dimmer and no forced click | Persist next step | `STEP_FINISH_FIRST_RUN` |
+| `STEP_MOVE_NODE` | The map renders the party on a new node of the same run (`MANUAL_PARTY_MOVED`) | Message-only step (`MESSAGE:MANUAL.NODE_ACTIONS`, union of `CommandPanel/Action1Button` and `Action2Button`; 2026-10-10, was `MANUAL.JOURNAL`): the panel hangs from the action row's top edge over the camp (node-function until 2026-10-11) and tactics buttons and the food bar so the map nodes stay clickable (2026-10-11, previously above the row), no dimmer and no forced click; since 2026-10-11 every node the party can move to now gets a gold frame resolved from the rendered map (`ManualExplorationMapPresenterLogic.MoveTargetNodes` → `TutorialFlowLogic.FrameMoveTargets`), and the step waits (target retry) while none is drawn | Persist next step | `STEP_FINISH_FIRST_RUN` |
 | `STEP_FINISH_FIRST_RUN` | `SHOW_MANUAL_SETTLEMENT` navigation, or the client is back on `PRODUCT_HOME` | Hidden waiting step (`targetKey=NONE`): never dims the screen | Persist next step | `STEP_OPEN_OBJECTIVES` |
 | `STEP_OPEN_OBJECTIVES` | `OPEN_OBJECTIVES` navigation is observed | Objectives button visible | Persist next step | `STEP_OPEN_ACHIEVEMENTS` |
 | `STEP_OPEN_ACHIEVEMENTS` | Achievement tab clicked | Target handler generation matches | Persist next step | `STEP_CLAIM_FIRST_EXPEDITION` |
-| `STEP_CLAIM_FIRST_EXPEDITION` | Claim success emits `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` | Claim row visible; an already `CLAIMED` row (Claim All) advances immediately | Persist next step | `STEP_CLOSE_OBJECTIVES` |
+| `STEP_CLAIM_FIRST_EXPEDITION` | Claim success emits `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` | Claim row visible; an already `CLAIMED` row (Claim All) advances immediately; the message panel is placed above the whole achievement row so its name stays readable | Persist next step | `STEP_CLOSE_OBJECTIVES` |
 | `STEP_CLOSE_OBJECTIVES` | `OPEN_PRODUCT_HOME` navigation is observed | Expected action matches | Persist next step | `STEP_OPEN_MANAGEMENT` |
 | `STEP_OPEN_MANAGEMENT` | `OPEN_MANAGEMENT` navigation is observed | Expected action matches | Persist next step | `STEP_OPEN_MAGE_DETAIL` |
 | `STEP_OPEN_MAGE_DETAIL` | `OPEN_MEMBER_DETAIL` navigation is observed | First gallery member (`MANAGEMENT.DETAIL:FIRST`) selected, then right quick-panel Detail button pressed | Persist next step | `STEP_OPEN_SKILL_LOADOUT` |
 | `STEP_OPEN_SKILL_LOADOUT` | `OPEN_CHARACTER_SKILLS` navigation is observed | Skill loadout button visible | Persist next step | `STEP_SELECT_SKILL_SLOT` |
 | `STEP_SELECT_SKILL_SLOT` | Slot 1 clicked | Loadout loaded and no request in flight | Persist next step | `STEP_SELECT_SKILL_STONE` |
-| `STEP_SELECT_SKILL_STONE` | `작열 핵탄` stone row clicked | Stone exists in candidates (the popup turns to its page) | Persist next step | `STEP_EQUIP_SKILL_STONE` |
-| `STEP_EQUIP_SKILL_STONE` | `UseSkillStone` success emits `SKILL_STONE_EQUIPPED` | Apply pressed twice (confirm) | Persist next step | `STEP_RETURN_HOME_AFTER_EQUIP` |
-| `STEP_RETURN_HOME_AFTER_EQUIP` | `OPEN_PRODUCT_HOME` navigation is observed | Hidden step (`targetKey=NONE`); after 1.2 s on `MEMBER_DETAIL` with an idle transition and no loadout request, the tutorial closes the loadout popup and navigates home itself | Persist next step | `STEP_VISIT_SCOUT` |
-| `STEP_VISIT_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match (recruiting is not forced) | Persist completed state, hide overlay; the `ui.p2.common.tutorial.complete` notice waits until the SCOUT first-entry card is closed | `COMPLETED` |
+| `STEP_SELECT_SKILL_STONE` | `작열 핵탄` stone row clicked | Stone exists in candidates (the popup turns to its page). When the selected slot lists no such stone (e.g. a TUTORIAL-only operator reset after it was already learned), `IsStoneLessonMissing` skips this step and `STEP_EQUIP_SKILL_STONE` together (2026-10-10) | Persist next step | `STEP_EQUIP_SKILL_STONE` (or `STEP_SKILL_SYNERGY` when skipped) |
+| `STEP_EQUIP_SKILL_STONE` | `UseSkillStone` success emits `SKILL_STONE_EQUIPPED` | Apply pressed twice (confirm) | Persist next step | `STEP_SKILL_SYNERGY` |
+| `STEP_SKILL_SYNERGY` | Its confirm button (`TutorialRoot/MessagePanel/ConfirmButton`) is pressed | `targetKey=CONFIRM` / `completionMode=CONFIRM` (2026-10-11): on `MEMBER_DETAIL` or `PRODUCT_HOME`, once the transition is idle and no loadout request is in flight, a centered message over a full dimmer replaces the skip button with a confirm button. Signals and other navigation never pass it | Persist next step, close the loadout popup if open, then `Navigate("OPEN_SCOUT")`. Saves at the retired `RETURN_HOME_AFTER_EQUIP` / `VISIT_SCOUT` resume here | `STEP_SEND_FIRST_SCOUT` |
+| `STEP_SEND_FIRST_SCOUT` | Scout start emits `SCOUT_STARTED` | Runs after the SCOUT first-entry help film closes; target `SCOUT.SLOT_1_ACTION` (resolves to the Yes button of `FacilityDialog/ScoutPanel/Confirm` while the one-ticket confirmation is open). `TutorialFlowLogic.IsScoutLessonDone` skips the step when slot 1 already holds a job (running, or finished and awaiting its claim) or the start button is disabled (no ticket) | Persist next step | `STEP_FINISH_FIRST_SCOUT` |
+| `STEP_FINISH_FIRST_SCOUT` | Instant completion emits `SCOUT_RECRUITED` | Target `SCOUT.SLOT_1_INSTANT` (resolves to the confirmation Yes button while it is open). `IsScoutLessonDone` skips the step when slot 1 is not scouting or the instant button is disabled (no Time Accelerator). The accelerator for this step is the free `promotion_speed_ticket_free` from the first-run achievement (`ACH_FIRST_NORMAL_ESCAPE`, added 2026-10-10 and not retroactive); accounts that claimed it earlier, or a TUTORIAL-only reset that keeps the achievement claimed, skip the step unless they hold another accelerator | Persist next step | `STEP_EXPLAIN_RECRUIT` |
+| `STEP_EXPLAIN_RECRUIT` | Reading the `SCOUT:RECRUIT_INFO` help film emits `HELP_READ:SCOUT:RECRUIT_INFO` | `targetKey=FILM:SCOUT:RECRUIT_INFO` (2026-10-11): the tutorial panel stays hidden; once the recruit contract (`RecruitRevealUILogic.Active.phase=SETTLED`) is on screen, `HelpOverlayLogic.OpenHelp` explains potential, unique skills and the five general slots. `HelpOverlayLogic.Close` publishes `HELP_READ:<key>` only for TAP/ACTION; a film closed unread reopens. With no reveal open or queued (reconnect after the recruit) the step passes | Persist completed state; the closing message (`ui.p2.common.tutorial.complete`) waits until the recruit reveal has closed and the screen underneath is clear, then dims around that screen's "?" with a confirm panel once (session-only `CompletionNoticePending`, 2026-10-11; previously a shared notice over the contract) | `COMPLETED` |
 | Any active step | First-entry help film open/pending (including a raised dungeon node film), help film open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Target wait reaches 10 seconds | Target is still unavailable | Log `TARGET_WAITING`; keep waiting without marking completed or skipped | Same step |
 | Any active step | Layout changes or a transition starts | Target and ancestors must be enabled and visible | Track world corners every 0.1 seconds; hide during transitions; place the message within screen bounds | Same step |
 | Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
-| Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState` (including `seenCards`, so first-entry cards show again), navigate home | `STEP_ENTER_EXPEDITION` |
+| Any tutorial state | Operator account reset with the TUTORIAL scope (the Maker-only `tutorialreset` command was retired on 2026-10-10) | Operator-approved reset of the account | Increment `grantGeneration`, reset `Resources.tutorialState` (including `seenCards`, so first-entry cards show again); the first-expedition receipt reopens only when PROGRESS, CURRENCY and INVENTORY are reset too; the next login snapshot applies it | `STEP_ENTER_EXPEDITION` |
 | Any league state | Maker-only `leagueticket [count]` | Non-published runtime and valid player owner | Grant `count` (default 10) league tickets to `PlayerLeagueComponent`, reset recharge count, commit atomic save, notify client | Same state with recharged balance |
 
-The three characters created by account bootstrap remain intact. The tutorial introduces the scout tab without requiring an additional recruit or paying starter items/tickets. `tutorialreset` resets only tutorialState/seenCards and increments grantGeneration; it never deletes characters or other progression. TARGET_CLICK completion consumes one current flow/step/grantGeneration record; replacement clicks, Advance, Skip, reset and End/Begin invalidate the previous reservation through ClearAdvance. Reservation0 completes through the same path. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
+The three characters created by account bootstrap remain intact. Since 2026-10-10 the tutorial ends by having the player send one scout from slot 1 and instant-complete it, using tickets the player already holds (the first-expedition achievement now includes one `promotion_speed_ticket_free`); it still pays no starter items/tickets, and each scout step is skipped when its button is disabled. The account reset TUTORIAL scope resets tutorialState/seenCards and increments grantGeneration without deleting characters or other progression; the first-expedition achievement reopens only when PROGRESS, CURRENCY and INVENTORY are reset in the same operation. TARGET_CLICK completion consumes one current flow/step/grantGeneration record; replacement clicks, Advance, Skip, reset and End/Begin invalidate the previous reservation through ClearAdvance. Reservation0 completes through the same path. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
 
 ## 탐험 발자국 관측·표시
 
@@ -119,7 +121,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
 |---|---|---|---|---|
 | PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 없음 (`activeRun == nil` and `job == nil`) | `DISPATCH_OVERVIEW` 확인 후 `OPEN_DUNGEON_EXPEDITION` 라우팅 | DISPATCH (던전 선택) |
-| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 존재 | 자동 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK·CANCEL), 접속 종료 폐기 판이면 `DISCONNECT_ABANDON` 안내 세션당 1회 후 던전 선택 이동 | DISPATCH (던전 선택) |
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 존재 | 자동 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK·CANCEL), 접속 종료 폐기 판이면 미확인 `DISCONNECT_ABANDON` 안내 → `ACK_CLOSURE` 저장 성공 후 던전 선택 이동(종료 건당 1회, 재접속 유지; 실패 시 재시도) | DISPATCH (던전 선택) |
 
 ## Skill Loadout Flow
 
@@ -157,7 +159,8 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 시연하기 (`OPEN_SHOWCASE_MENU`) | Maker Play·비배포·서버 운영 권한 검사 | SHOWCASE_MENU |
+| SHOWCASE_MENU | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 스킬 사용·클립 선택 | 현재 배치에서 공용 모션·이펙트 재생 | SKILL_SHOWCASE |
@@ -169,7 +172,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
+| SHOWCASE_MENU | 배경 시연 (`OPEN_BACKGROUND_SHOWCASE`) | Maker Play·비배포 검사, 숲·광맥 기본값으로 독립 미리보기 표시 | BACKGROUND_SHOWCASE |
 | BACKGROUND_SHOWCASE | 배경 5종 또는 광맥·이벤트 선택 | 공용 배경·발판 구성 적용, 광맥 3개 또는 이벤트 예시 표시 | BACKGROUND_SHOWCASE |
 | BACKGROUND_SHOWCASE | 홈 또는 화면 이탈 | ResetSession으로 미리보기 숨김, 저장·보상 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
 | 배포 플레이 | OPEN_BACKGROUND_SHOWCASE | 진입 거부, 홈 버튼 숨김 | 현재 화면 유지 |
@@ -178,7 +181,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| OPERATIONS_ADMIN | 제목바 UI 둘러보기 | Maker 검사, 원본 UI의 표시용 복제와 예시 구성 | UI_TOUR |
+| SHOWCASE_MENU | UI 둘러보기 | Maker·운영 권한 검사, 원본 UI의 표시용 복제와 예시 구성 | UI_TOUR |
 | UI_TOUR | 이전·다음 | 화면 상태 순환; 양 끝 순환, 실제 게임 명령 없음 | UI_TOUR |
 | UI_TOUR | 미리보기 구성 실패 | 부분 복제·그룹 캐시 정리, 실패 안내 표시; 다음 방문에서 재시도 | UI_TOUR |
 | UI_TOUR | 운영으로 | 복제 루트 제거 후 등록된 운영 진입 경로로 복귀 | OPERATIONS_ADMIN |
@@ -341,7 +344,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 ### 전환 실행·정리 계약
 
-`UITransitionRouteData`는 실제 사용하는 `CROSS_FADE`·`NONE`만 허용한다. 페이지·커튼 실행부와 `TransitionGroup`은 제거했다. 일반 전환은 `SCREEN_SWAP_OUT`으로 이전 루트를 먼저 물리고 `SCREEN_SWAP_IN`의 delay 뒤 새 루트를 들인다(알파·크기, 크기는 루트의 원래 UIScale에 곱하고 완료·취소 시 복원). 시작 로그는 `CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`이다. 즉시 전리품·도감·수동 탐험 복귀뿐 아니라 전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)도 `UITransitionLogic.FinishImmediate`로 현재 화면의 준비 모션을 취소하고 저장된 알파(없으면 1)와 입력을 복원한다. 복원 후 소유권 불변식과 `TRANSITION_DONE ... immediate=true`를 기록한다. 미등록 액션은 `ROUTE_UNKNOWN`으로 남기며 완료로 기록하지 않는다.
+`UITransitionRouteData`는 실제 사용하는 `CROSS_FADE`·`NONE`만 허용한다. 페이지·커튼 실행부와 `TransitionGroup`은 제거했다. 일반 전환은 `SCREEN_SWAP_OUT`으로 이전 루트를 먼저 물리고 `SCREEN_SWAP_IN`의 delay 뒤 새 루트를 들인다(알파·크기, 크기는 루트의 원래 UIScale에 곱하고 완료·취소 시 복원). 시작 로그는 `CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`이다. 즉시 전리품·도감·수동 탐험 복귀뿐 아니라 전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)도 `UITransitionLogic.FinishImmediate`로 현재 화면의 준비 모션을 취소하고 저장된 알파(없으면 1)와 입력을 복원한다. 복원 후 소유권 불변식과 `TRANSITION_DONE ... immediate=true`를 기록한다. 미등록 액션은 `ROUTE_UNKNOWN`으로 남기며 완료로 기록하지 않는다. 리그 결산 두 화면의 `OPEN_PRODUCT_HOME` 복귀는 `IllustratedLoadingLogic`의 RETURN 모드가 OUT → COVERED → SETTLE → IN으로 처리한다. 검은 막이 완전히 덮인 다음 갱신에서 기존 즉시 route를 실행해 내부 메인을 복원한다. 최소 2회 갱신·0.15초의 정착 후 검은 막만 페이드인하며, 그동안 ILLUSTRATED 입력 소유권을 유지한다. 다른 내비게이션·오류·5초 상한·세션 종료는 가림과 입력 소유권을 해제한다.
 
 같은 action/payload가 진행 중이면 중복 요청을 무시한다. 다른 요청은 세대를 교체하고, 늦게 도착한 타이머는 무시한다. 본부 배경 복귀는 전면 창 페이드 뒤 route를 한 번 실행하며, 타이머 실패·timeout 복구도 재실행하지 않는다. Reduced Motion은 데이터 준비를 생략하지 않고 준비된 화면을 최종 상태로 정착시킨다. 보상 폭죽은 `UITransitionStatusLogic:IsIdle()` 뒤에 재생하며, 그 전에 대상 화면이 숨겨지거나 삭제되면 재생하지 않는다.
 
@@ -370,6 +373,7 @@ Recovered resources use the shared validation and normalization boundary during 
 | `CARD_IDLE` | 카드 필름이 `COVERED`(팝업 뒤) | 없음 | 기다림. 3초 포기 시간을 쓰지 않음(팝업 자신의 카드는 먼저 열 수 있음) | `CARD_IDLE` |
 | `CARD_IDLE` | 화면이 안정된 뒤 3초 동안 필름이 강조할 대상이 하나도 보이지 않음(`MISSING`) | 없음 | 트리거 카드는 대기열에서 뺌(`WithdrawCard`, 서버 저장 없음), 화면 카드는 이번 세션만 확인 처리(`SkipForSession`, 서버 저장 없음). 튜토리얼이 막히지 않음 | `CARD_IDLE` |
 | `CARD_OPEN` | 필름 탭(`Close("TAP")`) 또는 ACTION 버튼 누름(`Close("ACTION")`) | 없음 | `FinishCard(key, true)`: 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
+| `CARD_OPEN` | 여러 쪽 카드(`helpKey`가 `A\|B…`)의 마지막이 아닌 쪽을 탭(2026-10-11) | `HasNextPage(key)` | 확인 표시·저장 없이 `PageByCard[key]`+1(`DE-INTRO PAGE`), 카드는 대기 그대로 → 다음 갱신에 다음 쪽 필름 | `CARD_IDLE` → `CARD_OPEN` |
 | `CARD_OPEN` | 화면 이탈(`Close("SCREEN")`) 또는 대상 사라짐·팝업 가림(`Close("GONE")`) | 없음 | `FinishCard(key, false)`: 확인 표시 없이 숨김(다음에 다시 표시) | `CARD_IDLE` |
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다. 프레젠터는 정책만 해석하고 dim 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`이 소유한다 — 어둡기·입력 봉인·`SPOTLIGHT_DIM_IN` 페이드가 한 곳에 모여 있고, 프레젠터가 alpha를 직접 쓰는 경로는 없다.
@@ -514,13 +518,15 @@ Recovered resources use the shared validation and normalization boundary during 
 
 상태 제한의 공통 판정은 `CombatStatusLogic:CanMove`·`CanAttack`·`CanUseSkill`이다. 기절은 모든 행동을 막고, 속박은 자발적 이동만 막으며, 마나봉인은 스킬만 막는다. 일반 상태·스탯 보정·몬스터 표식은 같은 관리자에서 교체·만료·해제하고, 고유스킬의 독·둔화 등은 `UniqueSkillStatusAdapterLogic`이 수명·종류·보정을 연결한다. 기존 이벤트 상태의 전투 진입 수명과 예약 DOT의 마지막 틱 처리 순서는 유지한다.
 
-상태 행 조회/순회는 `CombatStatusLogic.Get`·`Bucket`을 사용한다. `RegisterTarget`은 스택 추가·수확·둔화·종류 조회 시 수신자만 갱신하며 다른 대상의 상태 인덱스를 교체하지 않는다. 시간 경과·이동·시전자 사망 때는 전체 갱신으로 만료 및 장판 출입을 반영한다. 고유 시전 선택/조건 → 마나 지불 → 시전 효과 → 행동 후 훅 → RECOVERY 순서는 등록 함수로 나누어도 유지한다. 효과 필드 검증은 전투 진입 전 Catalog 단계에서 실행한다. 종류별 허용 필드 및 활성화 조건을 반영한 중첩/발동/용량 관계도 같은 스키마로 거절한다. PASSIVE 단계의 미발동 수확 값은 활성 단계의 조건으로 검사하지 않는다.
+서버 프레임의 공유 보스 시계는 `FINISHED_UNCLAIMED`·`CLAIMED` 또는 `IsPlayerTerminalForSettlement=true`에서 중단하고 누적 프레임·복구 대기를 비운다. 보관본 안의 `ENGAGED` 기록은 전투 재개 조건이 아니며 결과·정산 영수증은 그대로 보존한다.
+
+상태 행 조회/순회는 `CombatStatusLogic.Get`·`Bucket`을 사용한다. JSON에서 빈 `combatStatusState.channels`·`owned`가 생략된 경우 `State`가 누락된 컨테이너만 복구하고 기존 효과·소유자·만료·인스턴스 번호를 보존한다. 행동 경계의 `StepUnitsAdvanceUnit`은 누락된 빈 `cooldownUntil`을 복구하고, 존재하는 쿨타임은 원래 종료 틱까지 적용한다. `RegisterTarget`은 스택 추가·수확·둔화·종류 조회 시 수신자만 갱신하며 다른 대상의 상태 인덱스를 교체하지 않는다. 시간 경과·이동·시전자 사망 때는 전체 갱신으로 만료 및 장판 출입을 반영한다. 고유 시전 선택/조건 → 마나 지불 → 시전 효과 → 행동 후 훅 → RECOVERY 순서는 등록 함수로 나누어도 유지한다. 효과 필드 검증은 전투 진입 전 Catalog 단계에서 실행한다. 종류별 허용 필드 및 활성화 조건을 반영한 중첩/발동/용량 관계도 같은 스키마로 거절한다. PASSIVE 단계의 미발동 수확 값은 활성 단계의 조건으로 검사하지 않는다.
 
 냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다. 장착 인스턴스 순회는 `ForState`의 `state`·`skill`을 명시 전달한다. 중첩 호출·훅 오류가 발생해도 캐릭터의 native `evolution`·`resolvingSkill` 참조를 복원할 필요가 없도록 임시 교체를 제거했다. 예약/주기 피해는 `CaptureDeferred`/`ForDeferred`로 공통 실행 정보를 생성·복원하며 실제 시전자 수치를 교체하지 않는다. 몬스터 예약 큐도 같은 `CaptureDeferredMetadata`/`BuildDeferredContext`를 사용해 재예약 시 원본 태그·행동 ID를 이어받는다. 메타데이터 없는 기존 큐는 빈 태그를 사용하며 기존 root는 보존한다. 투사체는 발사 시 행동·착탄 효과를 복사하고 착탄 전 큐를 소비한다. `LandProjectile`에서 명시적인 `actionSkill`이 피해·평타·마나·온힛·반사·연출 판정을 연결하며 현재 `resolvingSkill`은 교체하지 않는다. 착탄 오류는 로그 후 전파하고 실패 투사체는 재시도하지 않으며 미래 투사체는 유지한다. 부분 적용된 피해의 롤백을 뜻하지 않는다. `RunQueuedItem`의 실패 전이는 고유 이벤트/몬스터 예약 작업의 현재 시도를 소비하고 미시도 꼬리·미래 항목·새 자식 작업을 유지한 뒤 오류를 전파한다. 고유 지속 장판은 피해 전에 `nextTick`을 진행하며 오류 후 남은 수명은 유지하고 최종 피해 틱은 소비한다. 구형 `ExecuteDamage`도 명시 `actionSkill`을 사용한다. `CaptureOffense`와 계산 투영은 같은 `OffenseFields` 목록을 사용한다. 행동·예약·DOT·장판·연결·오라·낙인은 `CaptureSkillMetadata`로 원본 ID·태그를 소유하고 파생 피해의 `originSkill`에 전달한다. 다음 행동으로 태그가 바뀌어도 기존 효과의 성격 판정은 바뀌지 않으며 화상 전파도 기존 화상의 태그를 유지한다. 첫 타격 보너스 소비·방어 훅·피해/보호막 기여도는 실제 객체에 기록한다. 생성 단계는 검증 스키마의 필드/조건/비교 참조와 종류별 목록 모순을 먼저 검사한다. 처리 도중 오류가 난 스킬의 이미 소비한 MP·부분 효과를 롤백한다는 의미는 아니다.
 
 전투 상세 오버레이(2026-09-29): `Begin`은 선택/보스/툴팁/발동 중복 기록과 아군 스킬 페이지를 초기화하고, SPAWN으로 표시 유닛을 등록한다. 아군 스킬은 왼쪽 상단에 등록 순서로 3명씩 표시하며 페이지 변경은 정보 표시만 바꾸고 전투를 멈추지 않는다. 아군 효과도 스킬 행 아래로 옮기고 머리 위 아이콘은 제거한다. 오른쪽 상세는 보스·일반 몬스터·라이벌을 클릭한 뒤에만 표시하고 닫으면 숨긴다. Begin·SPAWN·사망·Refresh로 보스 상세를 자동 표시하거나 복원하지 않는다. 준비/재생 단계의 PC 좌클릭·모바일 첫 터치는 ScreenTouchEvent(TouchId=1)로 활성 상대 배우 영역을 판정하고, 기존 Mouse1 우클릭·UITouchUp 탭도 지원한다. 모달·전환·스킬 창·시작 요청·승패 마감 중에는 입력을 무시한다. 상대 클릭·우클릭·탭은 `SelectedId`만 변경한다. `BossId`와 `HideBossPanel`은 기존 호환 필드이며 상세 가시성을 소유하지 않는다. `INSPECTION`은 상태 전체를 교체하고 만료 tick은 재생 CursorTick으로 판정한다. `STACK_PROC`는 발동 ID당 한 번 `FLIGHT → IMPACT → RELEASE`를 실행하며 0.32초에 도착, 0.95초에 제거한다. Pause는 이동과 클립을 함께 정지하고 배속은 동일 delta에 적용한다. Skip은 남은 INSPECTION·MP를 포함해 최종 상태를 반영하고 발동 연출을 지운다. Stop은 구독·툴팁·아이콘·투사체·초상화 캐시를 정리한다. 보드의 0.5/1/2배속 선택은 클라이언트 재생 시계만 바꾸며 준비 → 재생/다음 전투에서 선택값을 유지한다. 일시정지 상태에서 배속을 바꿔도 재생을 시작하지 않는다. 독립 게임 상태 전이는 없고 기존 전투 표시 수명을 따른다. Maker 실기 검증은 대기 상태다.
 
-`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 현재 행동의 `CombatSkillRangePolicyLogic.Reach` 밖에 있으면 PARTY와 MONSTER(라이벌 대원 포함) 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 선택 중인 스킬 → 예약 스킬 → 일반 공격 순서로 사거리를 해석하고 경로 탐색도 같은 거리 안에 도달해야 멈춥니다. 무기 사거리 안이라는 이유로 더 짧은 스킬의 접근을 중단하지 않으며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
+`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 현재 행동의 `CombatSkillRangePolicyLogic.Reach` 밖에 있으면 PARTY와 MONSTER(라이벌 대원 포함) 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 선택 중인 스킬 → 예약 스킬 → 일반 공격 순서로 사거리를 해석하고 경로 탐색도 같은 거리 안에 도달해야 멈춥니다. 무기 사거리 안이라는 이유로 더 짧은 스킬의 접근을 중단하지 않으며 자동 후퇴는 하지 않습니다. 공유 보스는 중앙 상단 고정이라 이동하지 않고, 대상 파티의 가장 가까운 생존 대원까지 사거리를 넓혀(`SharedBossCombatPolicyLogic.RefreshAnchoredReach`) 사거리 밖 원거리 생존자 앞에서 정지하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
 
 드롭 아이콘은 몬스터 DEATH에서 `AIRBORNE → LANDED`로 진행합니다. 0.85초 동안 최대 105 UI px 높이의 포물선과 3~4회 회전을 재생하고 착지 좌표·회전 0도로 고정합니다. 이동 루트와 중앙 Visual의 회전을 분리하며, 동일 출발점에서 바깥쪽일수록 낮은 좁은 부채꼴 궤적으로 퍼져 중심 간 34 UI px 간격으로 착지합니다. Visual은 원본 스프라이트 피벗 보존을 끄고 그림 자체 중앙에서 회전합니다. 착지한 아이콘은 전투 표시가 끝날 때까지 유지하며 Release/재시작에서 소유자 단위로 제거합니다. 중복 DEATH 및 건너뛰기 cue는 새 연출을 만들지 않고, 모션 감소 설정에서는 즉시 정방향으로 착지합니다.
@@ -568,9 +574,9 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 | 현재 상태 | 사건 | 조건 | 처리 | 다음 상태 |
 |---|---|---|---|---|
-| Lv N / XP x | 수동·자동 결산 COMPLETE | 일반 보상이며 해당 결산 XP 영수증 없음 | PlayerCore·Resources·결산 영수증을 같은 보상 UoW에 저장; +10 XP(임시), N×100 도달마다 승급 및 잔여 XP 이월; 상승한 레벨마다 에너지 +100(초과 보유 허용)·무료 스카우트권 +1·무료 차원결정 +1 | 갱신된 레벨·XP·에너지 |
+| Lv N / XP x | 수동·자동 결산 COMPLETE | 일반 보상이며 해당 결산 XP 영수증 없음 | PlayerCore·Resources·결산 영수증을 같은 보상 UoW에 저장; +10 XP(임시), 필요 XP(Lv1~9는 `EXPEDITION_LEVEL_EARLY_XP` 표, 이후 80+15×N) 도달마다 승급 및 잔여 XP 이월(한 번에 여러 레벨 가능, 로드 시에는 승급하지 않음); 상승한 레벨마다 에너지 +100(초과 보유 허용)·무료 스카우트권 +1·무료 차원결정 +1 | 갱신된 레벨·XP·에너지 |
 | 결산 연출 / 캐릭터 성장 선택 | 성장 큐 종료 | 미해결 성장 없음, 현재 레벨 > 확인 레벨·이번 세션 표시 레벨 | SHOW_EXPEDITION_LEVEL_UP Navigate → 레벨업 보상 카드(에너지·스카우트권·차원결정 슬롯) | 안내 대기 |
-| 안내 대기 | 확인 | 현재 서버 레벨 이하의 유효한 정수 | `획득하기`: RequestAcknowledgeExpeditionLevel로 확인 레벨 단조 증가 저장; 지정된 복귀 경로 실행; 공용 획득 연출(표시 전용) | 정상 화면 |
+| 안내 대기 | 확인 | 현재 서버 레벨 이하의 유효한 정수 | `획득하기`: 확인한 알림을 현재 알림에서 먼저 해제; RequestAcknowledgeExpeditionLevel로 확인 레벨 단조 증가 저장; 지정된 복귀 경로 실행; 공용 획득 연출 1회(표시 전용). 복귀 중 KEEP_ONCE 재표시 금지 | 정상 화면 |
 | 임의 상태 | 중복 결산 / 연습 / 취소 / 미완료 | XP 지급 대상 아님 | 원정대 XP 유지 | 기존 상태 |
 
 ### 임무·업적 상태 (2026-09-10)
@@ -582,8 +588,9 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
 | 첫 탐험 업적 | IN_PROGRESS → COMPLETABLE | 첫 STANDARD 탐험 정산(결과 무관)에서 수령 자격 저장; 기존 미수령 첫 탈출 offer도 같은 자격으로 투영 |
-| 첫 탐험 업적 | COMPLETABLE → CLAIMED | 개별 수령 또는 모두 받기로 고정 스킬석 `작열 핵탄` 1개·메소 1,000·원정대 토큰 100개와 수령 기록을 원자 저장. 성공 시 클라이언트가 튜토리얼 신호 `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` 발행 |
+| 첫 탐험 업적 | COMPLETABLE → CLAIMED | 개별 수령 또는 모두 받기로 고정 스킬석 `작열 핵탄` 1개·메소 1,000·원정대 토큰 100개·즉시완료권(`promotion_speed_ticket_free`, 무료 출처) 1장(2026-10-10 추가, 이미 수령한 계정에 소급 지급 없음)과 수령 기록을 원자 저장. 성공 시 클라이언트가 튜토리얼 신호 `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` 발행 |
 | 기존 첫 탈출 수령 기록 | CLAIMED 유지 | 과거 수령 증거와 새 업적을 같은 계정 1회 보상으로 해석, 재접속·새 요청에 중복 지급 없음 |
+| 첫 탐험 업적(운영 초기화) | CLAIMED → 미달성 | 운영자 계정 초기화는 PROGRESS·CURRENCY·INVENTORY·ROSTER 범위를 모두 초기화할 때만 수령 기록·자격을 함께 지운다(2026-10-10; Maker 전용 `tutorialreset`은 같은 날 폐기) |
 | 일일 초기화 | 지난 게임일 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 해당 도메인의 cycleReset.DAY가 지난 경우만 초기화. 다른 도메인의 오래된 marker는 현재 진행·수령 상태에 영향 없음. 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
 
@@ -614,6 +621,8 @@ AI 라이벌은 `ACTIVE + lastCombatDefeat.routed != true + 최소 대원 HP < C
 탈진·던전 폐쇄의 강제퇴장 실패도 명령/환경/던전 틱으로 반환합니다. 실패한 명령은 작업 복사본을 게시하지 않으며, 폐쇄의 두 번째 소대 처리 실패는 기존 권위 시계 경계가 앞선 소대·HP·장부를 함께 복원합니다. 실패를 `TIMEOUT`·`SETTLEMENT` 성공으로 소비하거나 폐쇄 완료 로그를 먼저 남기지 않습니다.
 
 지속 공유 전이 실패: `LIVE 대기 → 3회 서버 실패 관측 또는 3초 클라이언트 무진행 → 지도 복구 선택 → RETRY_SHARED_BOSS / 기존 확인 ABANDON_RUN`입니다. 준비 완료 후 정상 무연출 전투의 증가하는 동일 서버 틱은 전투 시간 1초 간격으로 무응답 시계를 초기화하며, 중복/역행/다른 전투 신호와 준비 미완료는 감시를 늦추지 않습니다. 진행 신호는 재생 cursor·완료·보상을 변경하지 않습니다. 복구 중 pendingBattle·HP·화물·영수증은 보존하고 ACK/일반 이동은 허용하지 않습니다. 다시 시도는 같은 전투와 보관 재생을 사용하며 성공한 종료 또는 이미 확정된 보관 END만 정상 ACK로 이어집니다. 포기 확인은 기존 탐험 결과 포기/UoW 경로로 기지 진행을 엽니다. 정지 중 delta/debt를 무한 축적하지 않으며 복구 상태는 컴포넌트/클라이언트 RAM에만 둡니다. 사용자 pause와 다른 전투의 늦은 응답은 복구/완료 판정에 섞지 않습니다.
+
+`ManualExplorationRequestPollSupportLogic.SupportPoll`의 고아 입력 잠금 복구는 공유 보스 복구 선택·미확인 전투 재생(`pendingBattleId`)·화면 전환 중의 의도된 잠금을 해제하지 않는다. 일반 IDLE 지도에서 조건이 모두 해제된 잠금만 복구하며, 인벤토리 버튼이 실제 활성화된 경우에만 `INTERACTION_LOCK_RECOVERED`를 남긴다.
 
 LIVE 전송은 같은 식별자의 RAM 리플레이 기록 갱신 후 수행합니다. 화면 이탈 중 소비된 END도 같은 접속 세션의 재진입 BEGIN에서 복구되며 확정 승리 요약을 예약합니다. 다른 소대의 다음 라운드가 시작되면 이탈한 소대의 이전 combat ID에 대응하는 END까지 전달하고 새 라운드의 cue·victory는 전달하지 않습니다.
 
@@ -657,7 +666,8 @@ LIVE 전송은 같은 식별자의 RAM 리플레이 기록 갱신 후 수행합�
 | 현재 상태 | 입력·조건 | 결과 |
 |---|---|---|
 | LIFECYCLE 빈 슬롯 있음 | 치료할 대원 선택 또는 빈 슬롯 | 같은 화면 내부 FacilityDialog SELECT, 경상·중상 대원만 아바타 5열 스크롤 그리드 표시(경상은 자연 회복 안내, 중상만 빈 슬롯 수까지 다중 선택) |
-| SELECT | 중상 대원 선택·무료 등록 확인 | 선택 순서대로 빈 슬롯에 짝지어 한 명씩 요청. 각 요청은 서버 검증·비용 차감 없이 슬롯 저장 후 RUNNING, 성공 시 다음 대원 요청, 실패 시 남은 배정 중단 |
+| SELECT | 중상 대원 선택·무료 등록 확인 | 요청 전송 전에 선택창을 즉시 닫고 치료소 화면에서 순차 배정 대기. 빈 슬롯에 짝지어 한 명씩 요청하고, 서버 검증·비용 차감 없이 슬롯 저장 후 RUNNING. 성공 시 다음 대원 요청, 실패 시 남은 배정 중단·상태 문구 표시 |
+| 치료 등록 대기 | 응답 유실·자동 조회 한도 도달 | 선택창을 다시 열지 않음. 새 배정은 잠그고 치료소 `같은 요청 재확인` 버튼으로 원래 요청 ID만 재시도 |
 | RUNNING | 완료 시각 도달 후 조회 갱신 | READY, 수령 전까지 슬롯 점유 |
 | RUNNING | 메소 즉시완료 확인 | 서버 견적 차감·치료 수령을 같은 UoW로 확정, CLAIMED·슬롯 해제. 이미 자연 완료되었으면 무료 |
 | READY | 해당 슬롯 완료 수령 | 부상 회복·CLAIMED, 슬롯 해제 |
@@ -678,7 +688,11 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
 | RUNNING 자동 작업 | AUTO_STEP | 서버 메모리의 다음 행동·가방·버전·공개 노드 연출을 함께 반영. 미확인 전투가 있으면 대기. 정상 도착 이동 → 활동 선택지(2초) → 이벤트 결과(최소 3초) 순으로 감상. 패배 후 후퇴·이벤트 강제 이동을 전투·이벤트보다 먼저 걷기 연출로 보여주지 않음 |
+| Stage3 자동 STEP | NPC 행동 | 기존 틱·게이지 순서로 즉시 연속 처리. 플레이어 행동·표시 경계·미확인 전투·종료 또는 최대 64회에서 응답; 내 행동만 1.25초 대기 |
 | Stage3 자동 STEP 실행 중 | 실패 반환·비정상 결과·Lua 예외 | 이전 job/session·버전·다음 실행 시각으로 RAM 복원 후 실패 반환. 진행 저장·성공 정산으로 대체하지 않음 |
+| 자동 탐험 완료 | SHOW_AUTO_SETTLEMENT | 확정 cargo로 공용 REWARD_SUMMARY 결산 연출 → 확인 → 기존 리그 흐름·job ACK·성장 큐. 별도 자동 완료 요약 없음. ACK 오류는 확인만 재시도하며 보상 연출을 재생하지 않음 |
+| 자동 도착 보류 | ARRIVAL_WINDOW | 전략 여부와 관계없이 공통 도착 처리. RANDOM은 도착 추첨, 휴식은 쿨타임·횟수 제한 없이 매 진입 정비. 같은 도착 중복 회복 방지. 다른 노드의 쿨타임·점유 통과 및 완료·거절 기준은 유지 |
+| 자동 식량 고갈 안내 | 실제 표시 후 3초 | 정보 안내만 자동 닫힘. 보상 수령·선택 확인에는 자동 닫힘 적용 안 함 |
 | 자동 조우 후 보존된 도착 | 상대 이동·종료·소실 / 라이벌 전투 완료 | 수동 공통 도착과 이벤트·채집·전투 후속 처리로 연결. 선택지 없는 SQUAD_ENCOUNTER 보류는 ARRIVAL_WINDOW로 정규화하여 WAIT 고착 방지 |
 | 만료·거절된 동맹 상대와 재조우 | AI 선택 / 수동 COOPERATE 제출 | AI는 불가능한 협력을 후보에서 제외. 수동은 성공 해산 없이 다른 선택을 기다림. 이전 동맹 이력 보존 |
 | 자동 조우 선택 대기 | 공통 접근 완료 + 선택지 2초 표시 | 수동 조우 UI의 선택지는 표시하되 입력 비활성. 다음 AUTO_STEP에서 공통 명령 경로로 AI 선택; 새 행동 턴·게이지 소비 없음. 숨겨진 화면은 표시 시간과 다음 STEP을 대기 |
@@ -892,7 +906,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
-라이벌 결과 반영은 아군 `partyStates`와 상대 `rivalStates`의 멤버 HP를 같은 결과 트랜잭션 사본에 적용한 뒤 약탈·패배 부상·회복 하한으로 진행한다. 상대의 잔여 HP를 전투 전 값으로 되돌리지 않는다. `ApplyRivalBattleResult`의 ID·HP 검증이 실패하면 양쪽 HP와 후속 전리품·부상 상태를 게시하지 않는다. 기존 저장 결과에 상대 HP 목록이 없거나 NPC 프록시 결과이면 기존 경로를 유지한다.
+라이벌 결과 반영은 아군 `partyStates`와 상대 `rivalStates`의 멤버 HP를 같은 결과 트랜잭션 사본에 적용한 뒤 약탈·패배 부상·회복 하한으로 진행한다. 상대의 잔여 HP를 전투 전 값으로 되돌리지 않는다. `ApplyRivalBattleResult`의 ID·HP 검증이 실패하면 양쪽 HP와 후속 전리품·부상 상태를 게시하지 않는다. 기존 저장 결과에 상대 HP 목록이 없거나 NPC 프록시 결과이면 기존 경로를 유지한다. 플레이어 승리로 상대의 정규 패배가 `routed=true`(강제 리타이어)이면 `SupportApplyRivalReplayOutcome`이 일회성 `applied.rivalRouted`를 만들고 `SupportBuildManualCommandResult`가 응답 선택 필드 `rivalRouted`로만 전달한다(run 저장 없음). 클라이언트는 이를 지도 마커 유령 연출에만 쓴다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하고 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
 
@@ -991,7 +1005,7 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 
 수동 몬스터 진입의 `NODE_FUNCTION_CHOICE` 중 선택적 `nodeFunctionAmbush=true`이면 USER_CHOICE 상태에서 [확인]만 허용하고 `NODE_FUNCTION_CHOICE/USE` 뒤 기존 REPLAY·전투배치 준비 경로로 이어진다. SKIP·이동·대기·직접 USE_NODE 우회는 거절한다. 기존 선택 대기의 스케줄러 정지·보스/상대 소대 우선순위·전투 결과/정산은 유지한다. 이전 저장 선택에는 기습 표시값을 소급 추가하지 않는다.
 
-수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Confirm 비활성)·coordinator에서 기존 claim 1회 시작 → ACK 성공 시 실제 cargo의 신형 최종 정산, ACK 실패 또는 화면 자체의 10초 대기 제한 초과 시 같은 화면의 재시도·오른쪽 위 닫기 → 재시도는 새 요청과 10초 제한을 시작하고, 닫기는 서버 정산 상태를 유지한 채 `OPEN_PRODUCT_HOME`으로 본부 복귀 → 최종 정산 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도·닫기 후 이전 요청 ACK는 화면을 다시 열지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
+수동 정산 화면(구형 RESULT 제거): 성공/실패 종료 → `SHOW_MANUAL_SETTLEMENT` → 신형 정산 대기(Window 숨김·입력 비활성, 모달 소유권 유지)·coordinator에서 기존 claim 1회 시작 → ACK 성공 시 실제 cargo를 준비한 뒤 위에서 내려오는 연출로 신형 최종 정산 표시, ACK 실패 또는 화면 자체의 10초 대기 제한 초과 시 같은 화면의 재시도·오른쪽 위 닫기 → 재시도는 새 요청과 10초 제한을 시작하고, 닫기는 서버 정산 상태를 유지한 채 `OPEN_PRODUCT_HOME`으로 본부 복귀 → 최종 정산 확인 후 기존 성장/리그 결산. 대기 중 입력과 같은 요청의 중복 ACK는 무시하고, 재시도·닫기 후 이전 요청 ACK는 화면을 다시 열지 않는다. 빈 cargo도 최종 화면을 거치며 서버 보상 계산은 유지한다.
 
 `CLAIMED`·`COMPLETE` 후 claim 재요청은 보상 지급 없이 기존 cargo를 반환한다. 최소 헤더 복구에서는 같은 settlement ID와 runId를 가진 기존 탐험 기록 요약에서 표시용 영수증을 읽는다. 다른 run의 요약을 사용하거나 드롭을 재생성하지 않는다. 최종 정산 HUD는 초기·변환·완료·스킵 모든 단계에서 메소만 표시한다.
 요청 대기는 기존 `REQUEST_TIMEOUT_SECONDS` 이후 재시도로 전환한다. BASE/RESULT는 등록 해제되어 명시적인 SHOW_BASE/ForceBase 호출도 현재 화면을 해제하지 않는다.
@@ -1013,3 +1027,5 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 | 원정대 Lv.2 미만 | 직접 서버 편성·시작·충전 요청 | 변경 전 LEAGUE_LEVEL_LOCKED | 비용·편성 변경 없음 |
 
 기존 온보딩 진행도는 이 잠금을 해제하지 않는다. 후속 튜토리얼의 자동 시작·완료 상태는 이번 구현에 포함하지 않는다.
+
+던전 지도 사건 표시: 기본 NONE → “특이사항 없음”. 일반 보스 강화 성공 → BOSS_RAMPAGE, 제단 소환 완료 → HIDDEN_BOSS_UNSEALED, 침략 시작 성공 → DIMENSIONAL_INVASION. 최신 성공 사건 하나가 이전 표시를 대체하며 게임 진행 상태·타이머·보상 처리는 바꾸지 않는다.

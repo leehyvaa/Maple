@@ -73,6 +73,7 @@ move(`${M}/SquadPower`, [485, 262]);
 
 // Footer: 80-tall buttons, 16 units above the window's bottom edge.
 move(F, [0, -364]);
+move(`${F}/StatusText`, [0, 0]);
 for (const name of ["HistoryButton", "AutoExploreToggle", "ConfirmMembersButton"]) {
   const p = `${F}/${name}`;
   const t = b.getComponent(abs(p), U);

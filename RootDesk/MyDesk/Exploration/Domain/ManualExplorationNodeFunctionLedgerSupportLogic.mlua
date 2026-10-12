@@ -3,8 +3,15 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsManualChoiceNodeFunctionKind(string kind)
-		-- MONSTER, FARMING, and REST nodes present the manual arrival choice; EVENT stays automatic.
+		-- Kinds a yes/no choice may hold. REST stays accepted so a choice saved before rest became automatic
+		-- (2026-10-11) can still be answered; new arrivals only open MONSTER/FARMING choices.
 		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsArrivalChoiceNodeFunctionKind(string kind)
+		-- Kinds that open the yes/no popup on a player's arrival. REST maintains itself on arrival instead.
+		return kind == "MONSTER" or kind == "FARMING"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -62,14 +69,21 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 	method table GetNodeFunctionStatus(table run, table party, string nodeId)
 		-- Single authoritative node-function availability check shared by HandleNode, command
 		-- validation, the scheduler, AUTO, and the client DTO. Returns scope GLOBAL for
-		-- MONSTER/FARMING (first-come claim + global cooldown), PARTY for EVENT (per-party
-		-- cooldown), and NONE for REST/PORT/BOSS and non-applicable nodes.
+		-- MONSTER/FARMING (claim + cooldown), PARTY for EVENT (cooldown) and REST (arrival
+		-- completion only), and NONE for BOSS and non-applicable nodes.
 		local status = { schemaVersion = 2, applicable = false, kind = "NONE", scope = "NONE",
 			available = true, statusCode = "AVAILABLE", readyTick = 0, readyTurn = 0, remainingTicks = 0,
 			busy = false, permanentlyUnavailable = false, siteKind = "NONE" }
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		if node == nil then return status end
+		if node.eroded ~= true and (node.nodeType == "RANDOM" or node.randomBase == true) then
+			local reveal = node.randomBase == true and _ExplorationRunQueryLogic:GetRandomNodeReveal(run, nodeId) or nil
+			if reveal == nil or party == nil or reveal.partyId ~= party.partyId then
+				-- Unrolled seat, or another squad's roll in progress: the seat reads as one RANDOM function.
+				return self:ResolveRandomNodeStatus(run, party, nodeId, status, nowTick, reveal ~= nil)
+			end
+		end
 		if node.nodeType == "ALTAR" then
 			status.kind = "ALTAR"
 			status.scope = "GLOBAL"
@@ -87,7 +101,7 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 		local classified = _ManualExplorationNodeStatusSupportLogic:ClassifyNodeFunctionKind(
 			encounter.handlerKind or "")
 		if classified.kind == "NONE" then
-			-- BOSS / REST / PORT / BOSS_GATE and anything else are not gated by node cooldowns.
+			-- BOSS / BOSS_GATE and other unclassified handlers have no node-function gate.
 			return status
 		end
 		local kind = classified.kind
@@ -102,14 +116,23 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 				run, party, node, nodeId, kind, state, status)
 			if exhausted ~= nil then return exhausted end
 		end
-		if kind == "EVENT" or kind == "REST" then
+		if kind == "REST" then
+			-- No reuse delay or per-node quota. Only the already-serviced current arrival is complete.
+			local arrival = party ~= nil and party.restArrival or nil
+			local applied = arrival ~= nil and arrival.nodeId == nodeId and party.nodeId == nodeId
+			status.restArrivalSequence = applied and (arrival.sequence or 0) or 0
+			status.available = not applied
+			status.statusCode = applied and "NODE_CONSUMED" or "AVAILABLE"
+			return status
+		end
+		if kind == "EVENT" then
 			if kind == "EVENT" and state.consumed == true then
 				status.statusCode = "NODE_CONSUMED"
 				status.available = false
 				status.permanentlyUnavailable = true
 				return status
 			end
-			local cooldownMap = kind == "EVENT" and (party ~= nil and party.eventNodeCooldowns) or (party ~= nil and party.restNodeCooldowns)
+			local cooldownMap = party ~= nil and party.eventNodeCooldowns
 			local cooldown = cooldownMap ~= nil and cooldownMap[nodeId] or nil
 			if cooldown ~= nil then
 				status.readyTick = cooldown.readyTick or cooldown.readyActionCount
@@ -143,12 +166,80 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
+	method table ResolveRandomNodeStatus(table run, table party, string nodeId, table status, integer nowTick,
+			boolean otherRollActive)
+		-- A RANDOM seat has one readiness for each squad: no claim or foreign roll in progress, the
+		-- seat's global cooldown elapsed (monster/ore use or decline), and this squad's own event cooldown
+		-- elapsed. Pure read view, like the rest of this query.
+		status.applicable = true
+		status.kind = "RANDOM"
+		status.scope = "GLOBAL"
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
+		if otherRollActive or (state.activeClaimPartyId ~= nil and state.activeClaimPartyId ~= "") then
+			status.statusCode = "NODE_FUNCTION_BUSY"
+			status.available = false
+			status.busy = true
+			return status
+		end
+		local readyTick = state.cooldownReadyTick or 0
+		local eventCooldown = party ~= nil and party.eventNodeCooldowns ~= nil and party.eventNodeCooldowns[nodeId] or nil
+		if eventCooldown ~= nil then
+			readyTick = math.max(readyTick, eventCooldown.readyTick or 0)
+		end
+		status.readyTick = readyTick
+		status.readyTurn = readyTick
+		status.remainingTicks = math.max(0, readyTick - nowTick)
+		status.available = status.remainingTicks == 0
+		if not status.available then
+			status.statusCode = "NODE_FUNCTION_COOLDOWN"
+			return status
+		end
+		if #self:BuildRandomNodeRoles(run, nodeId) == 0 then
+			status.statusCode = "NODE_CONSUMED"
+			status.available = false
+			status.permanentlyUnavailable = true
+		end
+		return status
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRandomNodeRoles(table run, string nodeId)
+		-- Frozen draw table for one RANDOM seat: each distinct origin role weighted by how many seats it
+		-- held before the fold, so the draw keeps the authored role ratio. Roles this seat can no longer
+		-- serve (its ore mined out, a one-shot event spent here) drop out of its table.
+		local rows = {}
+		local rowIndex = {}
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
+		local oreStage = run.resourceStages ~= nil and (run.resourceStages[nodeId] or 0) or 0
+		local oreDepleted = oreStage >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
+		for _, seatId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			local seat = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[seatId] or nil
+			local origin = seat ~= nil and seat.randomOrigin or nil
+			if type(origin) == "table" then
+				local kind = origin.kind or ""
+				local excluded = (kind == "FARMING" and oreDepleted) or (kind == "EVENT" and state.consumed == true)
+				if not excluded and kind ~= "" then
+					local key = kind .. ":" .. tostring(origin.encounterId or "") .. ":" .. tostring(origin.resourceSiteKind or "")
+					if rowIndex[key] == nil then
+						table.insert(rows, { kind = kind, encounterId = origin.encounterId or "",
+							resourceSiteKind = origin.resourceSiteKind or "NONE", weight = 0 })
+						rowIndex[key] = #rows
+					end
+					rows[rowIndex[key]].weight += 1
+				end
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetNodeFunctionCooldownTicks(string kind)
 		-- Returns the node-function cooldown in dungeon-global elapsed ticks, per function kind.
 		-- The gauge loop charges each party's action gauge by its mobility every tick, so a
 		-- faster party acts more often inside the same tick window (mobility 14 ≈ 5 actions
-		-- per 40 ticks). MONSTER/FARMING get their own longer locks; everything else (event
-		-- nodes included) uses the default constant.
+		-- per 40 ticks). REST has no cooldown, MONSTER/FARMING get their own longer locks,
+		-- and other functions (including EVENT) use the default constant.
+		if kind == "REST" then return 0 end
 		if kind == "MONSTER" then
 			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_NODE_COOLDOWN_TICKS"))
 		end
@@ -238,17 +329,5 @@ script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
 			.. " readyTick=" .. tostring(party.eventNodeCooldowns[nodeId].readyTick))
 	end
 
-	@ExecSpace("ServerOnly")
-	method void SupportStartRestCooldown(table run, table party, string nodeId)
-		-- Starts a per-party REST cooldown; other parties are unaffected.
-		party.restNodeCooldowns = party.restNodeCooldowns or { schemaVersion = 1 }
-		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local durationTicks = self:GetNodeFunctionCooldownTicks("REST")
-		party.restNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
-			lastUsedTurn = run.turn }
-		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
-			.. " kind=REST scope=PARTY tick=" .. tostring(nowTick)
-			.. " readyTick=" .. tostring(party.restNodeCooldowns[nodeId].readyTick))
-	end
 
 end

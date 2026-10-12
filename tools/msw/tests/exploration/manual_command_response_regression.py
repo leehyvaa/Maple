@@ -87,7 +87,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
             _ExplorationRunQueryLogic = {
                 IsPlayerTerminalForSettlement = terminalSettlementPredicate,
                 BuildAvailableMoves = function() return { { nodeId = "N02" } } end,
-                GetNodeForRun = function(self, manual, nodeId) return manual.graph.nodeLayout[nodeId] end
+                GetNodeForRun = function(self, manual, nodeId) return manual.graph.nodeLayout[nodeId] end,
+                -- Fixed-seat fixture: no RANDOM seats in this layout.
+                IsRandomNode = function() return false end
             }
             _AsyncSnapshotLogic = { CopyValue = function(self, value) return copy(value) end }
             owner = { Id = "manual-response-owner", PlayerComponent = { ProfileCode = "private-owner-profile" } }

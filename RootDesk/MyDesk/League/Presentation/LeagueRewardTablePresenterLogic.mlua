@@ -1,0 +1,361 @@
+@Logic
+script LeagueRewardTablePresenterLogic extends Logic
+
+	-- 리그보상 disclosure on the league lineup screen (2026-10-11). A small link at the bottom left of the footer opens,
+	-- on click or tap (2026-10-12: hover was dropped, every platform toggles by click), a card styled like the scout skill-odds card: the per-match chest odds (each chest
+	-- rolls one LeagueRewardChestData row by weight) and the season-end reward of every tier by final rank
+	-- (LeagueSeasonRewardData). Every value comes from the server projection `league.rewardTable`; nothing is
+	-- authored here, so retiring a chest row on the server changes this card with no client edit.
+
+	property string LinkPath = "/ui/LeagueEntryUI/ScreenRoot/Window/ContentRoot/Footer/RewardLink"
+
+	property string CardPath = "/ui/LeagueEntryUI/ScreenRoot/Window/RewardPopup"
+
+	property table Handlers = nil
+
+	property table Table = nil
+
+	property string CurrentTierId = ""
+
+	property number CardTopY = 0
+
+	property boolean CardTopKnown = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Nothing is disclosed until the entry options arrive with the reward projection.
+		self.Handlers = {}
+		self.Table = nil
+		self:EnsureBound()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureBound()
+		-- Wires the link, the card and its close button once the UI exists; safe to repeat.
+		if self.Handlers == nil or self.Handlers.connections ~= nil then
+			return
+		end
+		local link = _EntityService:GetEntityByPath(self.LinkPath)
+		local card = _EntityService:GetEntityByPath(self.CardPath)
+		if not isvalid(link) or not isvalid(card) then
+			return
+		end
+		self.Handlers.connections = {}
+		local connections = self.Handlers.connections
+		local connect = function(entity, eventType, callback)
+			table.insert(connections, { entity = entity, eventType = eventType, connection = entity:ConnectEvent(eventType, callback) })
+		end
+		link.Enable = false
+		card.Enable = false
+		-- A click (tap on touch) toggles the card on every platform; the header button also closes it.
+		connect(link, ButtonClickEvent, function() self:Toggle() end)
+		local header = card:GetChildByName("Header")
+		local close = isvalid(header) and header:GetChildByName("Close") or nil
+		if isvalid(close) then
+			connect(close, ButtonClickEvent, function() self:Hide() end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(table rewardTable, string currentTierId)
+		-- Shows the link only when the server sent at least one of the two reward tables.
+		self:EnsureBound()
+		local link = _EntityService:GetEntityByPath(self.LinkPath)
+		if not isvalid(link) then
+			return
+		end
+		local matchView = type(rewardTable) == "table" and rewardTable.match or nil
+		local seasonView = type(rewardTable) == "table" and rewardTable.season or nil
+		local available = (type(matchView) == "table" and matchView.available == true)
+			or (type(seasonView) == "table" and seasonView.available == true)
+		link.Enable = available
+		self.CurrentTierId = currentTierId or ""
+		if not available then
+			self.Table = nil
+			self:Hide()
+			return
+		end
+		self.Table = rewardTable
+		self:ApplyLinkLabel(link)
+		local card = _EntityService:GetEntityByPath(self.CardPath)
+		if isvalid(card) and card.Enable then
+			self:Render(card)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLinkLabel(Entity link)
+		-- Localized link copy; the underline and hover area end at the rendered text.
+		local labelEntity = link:GetChildByName("Label")
+		if not isvalid(labelEntity) then
+			return
+		end
+		local labelText = labelEntity.TextGUIRendererComponent
+		labelText.Text = _PresentationCopyCatalogLogic:Text("ui.league.reward.link")
+		local labelTransform = labelEntity.UITransformComponent
+		local width = labelText:GetPreferredWidth(labelText.Text)
+		if width <= 0 or width > labelTransform.RectSize.x then width = labelTransform.RectSize.x end
+		local underline = link:GetChildByName("Underline")
+		if isvalid(underline) then
+			local transform = underline.UITransformComponent
+			transform.RectSize = Vector2(width, transform.RectSize.y)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show()
+		-- Fills and reveals the card.
+		local card = _EntityService:GetEntityByPath(self.CardPath)
+		if self.Table == nil or not isvalid(card) then
+			return
+		end
+		if not card.Enable then
+			self:Render(card)
+			card.Enable = true
+			self:FitToViewport(card)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitToViewport(Entity card)
+		-- Same fitting as the scout odds card: shrink to the parent-local viewport, keep the authored top.
+		local transform = card.UITransformComponent
+		if not self.CardTopKnown then
+			self.CardTopY = transform.anchoredPosition.y
+			self._T.cardRestingX = transform.anchoredPosition.x
+			local scale = transform.UIScale
+			self._T.cardRestingScale = Vector3(scale.x, scale.y, scale.z)
+			self.CardTopKnown = true
+		end
+		local lower = self:LocalPoint(card.Parent, Vector2.zero)
+		local upper = self:LocalPoint(card.Parent, Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight))
+		local rest = self._T.cardRestingScale
+		local width = transform.RectSize.x * rest.x
+		local height = transform.RectSize.y * rest.y
+		local factor = math.min(1, math.max(1, upper.x - lower.x - 24) / width,
+			math.max(1, upper.y - lower.y - 24) / height)
+		transform.UIScale = Vector3(rest.x * factor, rest.y * factor, rest.z)
+		width = width * factor
+		height = height * factor
+		local x = math.max(lower.x + 12 + width / 2, self._T.cardRestingX)
+		x = math.min(x, upper.x - 12 - width / 2)
+		local top = math.min(math.max(self.CardTopY, lower.y + 12 + height), upper.y - 12)
+		transform.anchoredPosition = Vector2(x, top)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 LocalPoint(Entity entity, Vector2 screenPoint)
+		-- ScreenToLocalUIPosition ignores ancestor UIScale, so divide by the accumulated scale.
+		local raw = _UILogic:ScreenToLocalUIPosition(screenPoint, entity.UITransformComponent)
+		local scaleX, scaleY = 1, 1
+		local node = entity
+		while isvalid(node) and node.UITransformComponent ~= nil do
+			scaleX = scaleX * node.UITransformComponent.UIScale.x
+			scaleY = scaleY * node.UITransformComponent.UIScale.y
+			node = node.Parent
+		end
+		if scaleX <= 0 then scaleX = 1 end
+		if scaleY <= 0 then scaleY = 1 end
+		return Vector2(raw.x / scaleX, raw.y / scaleY)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle()
+		-- Link click: opens a closed card and closes an open one.
+		local card = _EntityService:GetEntityByPath(self.CardPath)
+		if isvalid(card) and card.Enable then
+			self:Hide()
+		else
+			self:Show()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Closes the card; also called when the lineup screen closes or the data disappears.
+		local card = _EntityService:GetEntityByPath(self.CardPath)
+		if isvalid(card) then
+			card.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatPercent(number part, number whole)
+		-- Exact share to two decimals with trailing zeros dropped (24%, 3.13%).
+		if whole <= 0 then
+			return "-"
+		end
+		local trimmed, _ = string.gsub(string.format("%.2f", part * 100 / whole), "%.?0+$", "")
+		if trimmed == "" then trimmed = "0" end
+		return trimmed .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAmount(integer amount)
+		-- "x1,234" so meso and token counts read the same way as the season reward strip.
+		local digits = tostring(math.max(0, math.floor(amount or 0)))
+		local grouped = digits
+		while true do
+			local replaced, count = string.gsub(grouped, "^(%d+)(%d%d%d)", "%1,%2")
+			grouped = replaced
+			if count == 0 then
+				break
+			end
+		end
+		return "x" .. grouped
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRankBand(integer minRank, integer maxRank)
+		-- "1위" or "2~3위" using the league rank suffix.
+		local suffix = _PresentationCopyCatalogLogic:Text("ui.league.035")
+		if minRank == maxRank then
+			return tostring(minRank) .. suffix
+		end
+		return tostring(minRank) .. "~" .. tostring(maxRank) .. suffix
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyIcon(Entity icon, string ruid)
+		-- Shows an item icon only when the server resolved an authored image for it.
+		if not isvalid(icon) then
+			return
+		end
+		local hasIcon = ruid ~= nil and ruid ~= ""
+		if hasIcon and icon.SpriteGUIRendererComponent ~= nil then
+			icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		end
+		icon.Enable = hasIcon
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(Entity card)
+		-- Header, the per-match chest odds row and one season row per tier.
+		self:SetText(card, "Header/Title", _PresentationCopyCatalogLogic:Text("ui.league.reward.title"))
+		local data = self.Table or {}
+		local shownMatch = self:RenderMatch(card, data.match)
+		local shownSeason = self:RenderSeason(card, data.season)
+		log("DE-LEAGUE REWARD_TABLE_RENDER matchRows=" .. tostring(shownMatch) .. " tiers=" .. tostring(shownSeason)
+			.. " currentTier=" .. tostring(self.CurrentTierId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderMatch(Entity card, table matchView)
+		-- One cell per enabled chest row: icon, amount and its chance per chest.
+		local available = type(matchView) == "table" and matchView.available == true
+		local rows = available and (matchView.rows or {}) or {}
+		local whole = available and (tonumber(matchView.totalWeight) or 0) or 0
+		self:SetText(card, "MatchTitle", available
+			and _PresentationCopyCatalogLogic:Format("ui.league.reward.match_title", { tostring(matchView.slotCount or 0) })
+			or _PresentationCopyCatalogLogic:Text("ui.league.reward.unavailable"))
+		local index = 1
+		local cell = card:GetChildByName("MatchSlot1")
+		while isvalid(cell) do
+			local entry = rows[index]
+			cell.Enable = entry ~= nil
+			if entry ~= nil then
+				local frame = cell:GetChildByName("Frame")
+				self:ApplyIcon(isvalid(frame) and frame:GetChildByName("Icon") or nil, entry.iconRuid)
+				self:SetText(cell, "Amount", self:FormatAmount(entry.amount))
+				self:SetText(cell, "Chance/Text", self:FormatPercent(tonumber(entry.weight) or 0, whole))
+			end
+			index += 1
+			cell = card:GetChildByName("MatchSlot" .. tostring(index))
+		end
+		if #rows > index - 1 then
+			log_error("DE-LEAGUE REWARD_TABLE_MATCH_OVERFLOW rows=" .. tostring(#rows) .. " cells=" .. tostring(index - 1))
+		end
+		return math.min(#rows, index - 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderSeason(Entity card, table seasonView)
+		-- One row per tier (current tier highlighted), one cell per rank band, up to the authored item slots.
+		local available = type(seasonView) == "table" and seasonView.available == true
+		local tiers = available and (seasonView.tiers or {}) or {}
+		self:SetText(card, "SeasonTitle", _PresentationCopyCatalogLogic:Text("ui.league.reward.season_title"))
+		local index = 1
+		local row = card:GetChildByName("Tier1")
+		while isvalid(row) do
+			local tier = tiers[index]
+			row.Enable = tier ~= nil
+			if tier ~= nil then self:RenderTierRow(row, tier) end
+			index += 1
+			row = card:GetChildByName("Tier" .. tostring(index))
+		end
+		if #tiers > index - 1 then
+			log_error("DE-LEAGUE REWARD_TABLE_TIER_OVERFLOW tiers=" .. tostring(#tiers) .. " rows=" .. tostring(index - 1))
+		end
+		return math.min(#tiers, index - 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderTierRow(Entity row, table tier)
+		-- Match the badge to the projected tier id, independently of the row's ordering.
+		local tierId = tostring(tier.tierId or "")
+		self:SetText(row, "Name", _PresentationCopyCatalogLogic:ContentText("league_tier", tierId, tierId))
+		local badge = row:GetChildByName("TierBadge")
+		if isvalid(badge) then
+			for _, icon in ipairs(badge.Children:ToTable()) do icon.Enable = icon.Name == tierId end
+		end
+		local current = row:GetChildByName("Current")
+		if isvalid(current) then current.Enable = tierId ~= "" and tierId == self.CurrentTierId end
+		local bands = tier.bands or {}
+		local bandIndex = 1
+		local cell = row:GetChildByName("Band1")
+		while isvalid(cell) do
+			local band = bands[bandIndex]
+			cell.Enable = band ~= nil
+			if band ~= nil then
+				self:SetText(cell, "Rank", self:FormatRankBand(math.floor(tonumber(band.minRank) or 0),
+					math.floor(tonumber(band.maxRank) or 0)))
+				local items = band.items or {}
+				local itemIndex = 1
+				local slot = cell:GetChildByName("Item1")
+				while isvalid(slot) do
+					local item = items[itemIndex]
+					slot.Enable = item ~= nil
+					if item ~= nil then
+						self:ApplyIcon(slot:GetChildByName("Icon"), item.iconRuid)
+						self:SetText(slot, "Amount", self:FormatAmount(item.amount))
+					end
+					itemIndex += 1
+					slot = cell:GetChildByName("Item" .. tostring(itemIndex))
+				end
+				if #items > itemIndex - 1 then
+					log_error("DE-LEAGUE REWARD_TABLE_ITEM_OVERFLOW tier=" .. tierId .. " items=" .. tostring(#items))
+				end
+			end
+			bandIndex += 1
+			cell = row:GetChildByName("Band" .. tostring(bandIndex))
+		end
+		if #bands > bandIndex - 1 then
+			log_error("DE-LEAGUE REWARD_TABLE_BAND_OVERFLOW tier=" .. tierId .. " bands=" .. tostring(#bands))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity parent, string childPath, string text)
+		-- Writes one text by a slash path below `parent`, ignoring slots this layout does not have.
+		local node = parent
+		for name in string.gmatch(childPath, "[^/]+") do
+			if not isvalid(node) then return end
+			node = node:GetChildByName(name)
+		end
+		if isvalid(node) and node.TextGUIRendererComponent ~= nil then
+			node.TextGUIRendererComponent.Text = text or ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every handler wired in EnsureBound.
+		for _, wired in ipairs((self.Handlers or {}).connections or {}) do
+			if isvalid(wired.entity) then
+				wired.entity:DisconnectEvent(wired.eventType, wired.connection)
+			end
+		end
+		self.Handlers = {}
+	end
+
+end

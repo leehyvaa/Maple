@@ -42,6 +42,9 @@ intro={}; liveJob=false; replay=false
 _FeatureIntroCardLogic={RaiseTrigger=function(_,key) table.insert(intro,'+'..key) end,
  WithdrawTrigger=function(_,key) table.insert(intro,'-'..key) end}
 _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return liveJob end}
+-- The result view hands every outcome to the good/bad feedback cue (covered by event_outcome_feedback_regression).
+feedback={}
+_EventOutcomeFeedbackPresenterLogic={Play=function(_,result,summary) table.insert(feedback,result.eventId) return "" end}
 local p=_ManualExplorationEventPresentationSupportLogic
 p.EventIllustration={Entity={Enable=false}}
 p.EventStageBackplate={Parent={GetChildByName=function() return {} end}}
@@ -76,7 +79,9 @@ for _,id in ipairs(eventIds) do
  assert(c.EventContinueButton.Entity.UITransformComponent.anchoredPosition.y==58)
  assert(c.EventContinueButton.Entity.UITransformComponent.RectSize.x==508)
  assert(p.EventKicker.Text=='ui.manual.event.kicker.result')
+ assert(feedback[#feedback]==id)
 end
+assert(#feedback==#eventIds)
 -- A replay or a live automatic job is only watched; the hidden altar is not an event choice.
 local raised=#intro
 replay=true; p:SupportStartEventPresentation('default',{eventId=eventIds[1]})

@@ -717,8 +717,16 @@ script LeagueApplicationLogic extends Logic
 		view.entryVersion = current ~= nil and current.dataVersion or data.dataVersion
 		view.candidates = candidates
 		view.rivalRosters = _LeagueProjectionSupportLogic:BuildRivalRosters(data.season)
+		-- Lineup screen (2026-10-11): shared dispatch presets, the tier's reference power and the 리그보상 card.
+		-- All read-only projections; the League save schema is untouched.
+		view.dispatchPresets = _LeagueProjectionSupportLogic:BuildDispatchPresetView(domains.squads:GetData())
+		view.recommendedPower = view.dungeonGrade ~= "" and _LeagueRivalRosterLogic:GradeAnchor(view.dungeonGrade) or 0
+		view.rewardTable = _LeagueProjectionSupportLogic:BuildRewardTableView()
 		log("DE-LEAGUE ENTRY_OPTIONS candidates=" .. tostring(#candidates)
-			.. " rivals=" .. tostring(#view.rivalRosters))
+			.. " rivals=" .. tostring(#view.rivalRosters) .. " presets=" .. tostring(view.dispatchPresets ~= nil)
+			.. " recommended=" .. tostring(view.recommendedPower)
+			.. " rewardMatch=" .. tostring(view.rewardTable.match.available)
+			.. " rewardSeason=" .. tostring(view.rewardTable.season.available))
 		return { ok = true, code = "OK", league = view }
 	end
 

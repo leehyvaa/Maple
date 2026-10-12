@@ -145,7 +145,7 @@ script RewardSummaryUILogic extends Logic
 		self._T.AutomaticConfirmationRemaining = self.CurrentSummary.autoContinueSeconds == 3 and 3 or 0
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
-		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
+		self:SetWindowPresentation(true)
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
 		log("DE-REWARD POPUP_OPEN run=" .. tostring(self.CurrentSummary.runId)
 			.. " source=" .. tostring(self.CurrentSummary.sourceKind)
@@ -215,8 +215,7 @@ script RewardSummaryUILogic extends Logic
 		icon.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
 		icon.Enable = true
 		_SkillStoneIconPresentationLogic:Apply(icon, data.templateId or "")
-		log("DE-REWARD ICON_BOUND kind=" .. tostring(data.kind) .. " id="
-			.. tostring(data.resourceId or data.templateId or "") .. " ruid=" .. ruid)
+		-- No per-cell log: a full grid bind logged dozens of lines in one frame during the settlement (2026-10-10).
 	end
 
 	property string PresentationMode = "IMMEDIATE_REWARD"
@@ -240,11 +239,26 @@ script RewardSummaryUILogic extends Logic
 	property table CellHoverHandlers = {}
 	property integer HoveredRowIndex = 0
 	property integer TooltipHideSerial = 0
+	-- Final receipt sequence (2026-10-11): the window is lowered in, cards are dealt, lost cards crumble,
+	-- the rest slide together, then mana stones convert. Frame-time driven; values are presentation only.
+	property number EntranceSeconds = 0.7
+	property number DealGapSeconds = 0.07
+	property number DealSpanSeconds = 0.9
+	property number CardFlipSeconds = 0.26
+	property number DealtHoldSeconds = 1
+	property number CrumbleSeconds = 0.62
+	property number ReflowSeconds = 0.45
+	property number ConvertFadeSeconds = 0.6
+	property integer CrumbleChipBudget = 64
+	property integer CrumbleChipsFloor = 3
+	property integer CrumbleChipsCeiling = 8
 
 	@ExecSpace("ClientOnly")
 	method void UpdateRewardCell(integer index, Entity row)
 		-- Retains the recycler's original positions for interrupted slide animations.
 		if not isvalid(row) then return end
+		-- A rebound slot gives back any settlement effect first; the recycler then owns its place.
+		if self._T.cellFx ~= nil and self._T.cellFx[row] ~= nil then self:ReleaseCellFx(row, false) end
 		if self.PresentationMode == "FINAL_SETTLEMENT" then
 			self.SettlementRowOrigins[row] = row.UITransformComponent.anchoredPosition
 		end
@@ -291,6 +305,9 @@ script RewardSummaryUILogic extends Logic
 	method void BindCellHover(Entity cell)
 		-- Once per recycled slot: the handlers read the slot's current row, so reuse never rebinds.
 		-- The slot is a Button (not a touch receiver), so the recycler keeps the drag; touch devices tap.
+		-- Every bind warms the equipment spec cache so the first hover usually already has its spec lines.
+		local bound = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {})[self.CellRowIndex[cell] or 0] or nil
+		if bound ~= nil and bound.kind == "EQUIPMENT" then _EquipmentSpecPresenterLogic:Prefetch(tostring(bound.templateId or "")) end
 		if self.CellHoverHandlers[cell] ~= nil then return end
 		local show = function() self:ShowCellTooltip(cell) end
 		local hide = function() self:ScheduleTooltipHide() end
@@ -307,20 +324,41 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowCellTooltip(Entity cell)
-		-- Name, grade, kind and description of the hovered slot in the shared item card.
+		-- Name, grade, kind and description of the hovered slot in the shared item card; equipment adds the
+		-- warehouse spec lines once the server catalog specs reach the session cache.
 		local index = self.CellRowIndex[cell] or 0
-		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
+		local summary = self.CurrentSummary
+		local rows = summary ~= nil and (summary.rows or {}) or {}
 		local data = rows[index]
 		local tooltip = self:ItemTooltip()
 		if data == nil or not isvalid(tooltip) or not cell.EnabledInHierarchy then return end
 		self.TooltipHideSerial += 1
 		if self.HoveredRowIndex == index and tooltip.Enable then return end
 		self.HoveredRowIndex = index
-		local card = _RewardRowPresenterLogic:DetailCard(data)
-		_MonsterInfoTooltipPresenterLogic:Apply(tooltip, card.iconRuid, card.title, card.grade, card.kind, card.body)
-		_SkillStoneIconPresentationLogic:Apply(tooltip:GetChildByName("Icon"), data.templateId or "")
-		_MonsterInfoTooltipPresenterLogic:Show(tooltip)
+		local paint = function()
+			local card = _RewardRowPresenterLogic:DetailCard(data)
+			_MonsterInfoTooltipPresenterLogic:Apply(tooltip, card.iconRuid, card.title, card.grade, card.kind, card.body)
+			_SkillStoneIconPresentationLogic:Apply(tooltip:GetChildByName("Icon"), data.templateId or "")
+			_MonsterInfoTooltipPresenterLogic:Show(tooltip)
+		end
+		paint()
 		log("DE-REWARD TOOLTIP_SHOW index=" .. tostring(index) .. " id=" .. tostring(data.resourceId or data.templateId or data.kind))
+		local templateId = tostring(data.templateId or "")
+		if data.kind ~= "EQUIPMENT" or _EquipmentSpecPresenterLogic:Get(templateId) ~= nil then return end
+		-- DetailCard queued the fetch. Re-check only the local cache (no request) and repaint while this exact
+		-- slot of this exact summary stays hovered; give up quietly after a few seconds.
+		local checks, recheck = 0, nil
+		recheck = function()
+			checks += 1
+			if self.CurrentSummary ~= summary or self.HoveredRowIndex ~= index or not isvalid(tooltip) or not tooltip.Enable then return end
+			if _EquipmentSpecPresenterLogic:Get(templateId) == nil then
+				if checks < 40 then _TimerService:SetTimerOnce(recheck, 0.2) end
+				return
+			end
+			paint()
+			log("DE-REWARD TOOLTIP_SPECS index=" .. tostring(index) .. " id=" .. templateId)
+		end
+		_TimerService:SetTimerOnce(recheck, 0.2)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -397,8 +435,16 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetWindowPresentation(boolean shown)
+		-- Keeps layout and request handling alive while the receipt is hidden and cannot accept input.
+		if not isvalid(self.RewardWindow) or self.RewardWindow.CanvasGroupComponent == nil then return end
+		self.RewardWindow.CanvasGroupComponent.GroupAlpha = shown and 1 or 0
+		self.RewardWindow.CanvasGroupComponent.Interactable = shown
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean OpenPendingSettlement(string payloadJson)
-		-- The modern receipt owns the wait; no provisional loot or acquisition effects are displayed.
+		-- Retains modal/request ownership while hiding the receipt until the committed entrance is ready.
 		local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "") end)
 		if not ok or type(payload) ~= "table" or (payload.runId or "") == "" or type(payload.version) ~= "number"
 			or payload.version < 1 or payload.version ~= math.floor(payload.version) or not self:HasValidBindings()
@@ -411,7 +457,7 @@ script RewardSummaryUILogic extends Logic
 		self.PendingSettlementRemaining = 10
 		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
-		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
+		self:SetWindowPresentation(false)
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
 		self.ScreenRoot.Enable = true
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.022")
@@ -422,7 +468,7 @@ script RewardSummaryUILogic extends Logic
 		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.013")
 		self.ConfirmButton.Enable = false
-		log("DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId)
+		log("[VRF] DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId .. " windowHidden=true")
 		return true
 	end
 
@@ -450,6 +496,7 @@ script RewardSummaryUILogic extends Logic
 			self.SettlementCloseButton.Enable = true
 			self.SettlementCloseButton.Entity.Enable = true
 		end
+		self:SetWindowPresentation(true)
 		log_warning("DE-REWARD SETTLEMENT_RECOVERY run=" .. runId .. " code=" .. tostring(code))
 	end
 
@@ -479,47 +526,10 @@ script RewardSummaryUILogic extends Logic
 		self.OnSettlementCompleted = payload.onCompleted
 
 		local cargo = payload.cargo or {}
-		local rows = {}
-
-		if cargo.manaSettlement ~= nil and cargo.manaSettlement.rows ~= nil then
-			for _, mRow in ipairs(cargo.manaSettlement.rows) do
-				table.insert(rows, {
-					kind = "RESOURCE_ITEM",
-					resourceId = mRow.resourceId,
-					quantity = mRow.quantity,
-					mesoAmount = mRow.mesoAmount or 0,
-					mesoPerUnit = mRow.mesoPerUnit or 0,
-					isManaStone = true,
-					consumed = false
-				})
-			end
-		end
-
-		local wallet = cargo.walletRewards or {}
-		for resId, qty in pairs(wallet) do
-			if resId ~= "schemaVersion" and type(qty) == "number" and qty > 0
-				and not _ManaStoneSettlementPolicyLogic:IsManaStone(resId) then
-				table.insert(rows, {
-					kind = "RESOURCE_ITEM",
-					resourceId = resId,
-					quantity = qty,
-					isManaStone = false,
-					consumed = false
-				})
-			end
-		end
-
-		for _, item in ipairs(cargo.items or {}) do
-			table.insert(rows, {
-				kind = item.kind or "ITEM",
-				templateId = item.templateId,
-				displayName = item.displayName,
-				itemLevel = item.itemLevel or item.equipmentLevel or 0,
-				quantity = item.quantity or 1,
-				isManaStone = false,
-				consumed = false
-			})
-		end
+		-- League score-only receipt (2026-10-11): the loot was converted into the match score, so the cards
+		-- come from the display-only leagueConversion rows and nothing turns into meso.
+		local league = self:IsLeagueScoreMode()
+		local rows = league and self:BuildLeagueScoreRows(cargo) or self:BuildSettlementRows(cargo)
 
 		self.CurrentSummary = {
 			sourceKind = "SETTLEMENT",
@@ -532,6 +542,8 @@ script RewardSummaryUILogic extends Logic
 			return false
 		end
 
+		-- Keep the receipt hidden through data binding and the transition until its lowered entrance begins.
+		self:SetWindowPresentation(false)
 		self.ScreenRoot.Enable = true
 		self.ConfirmButton.Enable = true
 		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
@@ -549,14 +561,17 @@ script RewardSummaryUILogic extends Logic
 
 		local prevGold = payload.previousGold or 0
 		if isvalid(self.SettlementHudProxy) then
-			self.SettlementHudProxy.Enable = true
+			-- A league receipt credits no meso, so the HUD gold stand-in stays hidden.
+			self.SettlementHudProxy.Enable = not league and payload.previousGold ~= nil
 		end
 		if isvalid(self.SettlementHudGoldText) then
 			_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText, prevGold)
 		end
 
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_title")
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_subtitle")
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_title"
+			or "ui.reward_summary.settlement_title")
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_subtitle"
+			or "ui.reward_summary.settlement_subtitle")
 		if (payload.statusLine or "") ~= "" then self.SubtitleText.Text = payload.statusLine end
 		self.SubtitleText.FontColor = payload.failed == true and Color(0.78, 0.12, 0.12, 1)
 			or Color(0.28, 0.38, 0.52, 1)
@@ -568,9 +583,175 @@ script RewardSummaryUILogic extends Logic
 		self.EmptyText.Entity.Enable = #rows == 0
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
 
-		_UIMotionOverlayPresenterLogic:PlayReward(self.RewardWindow)
+		-- The window's own lowered entrance replaces the shared REWARD_POP burst (2026-10-11).
 		self:StartManaSettlementSequence()
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildSettlementRows(table cargo)
+		-- Credited mana stones, other resources and items, then each optional lost row right after its kept
+		-- stack. Cargo without `lostRows` (older receipts, duplicate claims) renders the full-escape sequence.
+		local rows = {}
+		for _, mRow in ipairs(cargo.manaSettlement ~= nil and (cargo.manaSettlement.rows or {}) or {}) do
+			table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = mRow.resourceId, quantity = mRow.quantity,
+				mesoAmount = mRow.mesoAmount or 0, mesoPerUnit = mRow.mesoPerUnit or 0, isManaStone = true, consumed = false })
+		end
+		local wallet = cargo.walletRewards or {}
+		local walletIds = {}
+		for resId, qty in pairs(wallet) do
+			if resId ~= "schemaVersion" and type(qty) == "number" and qty > 0
+				and not _ManaStoneSettlementPolicyLogic:IsManaStone(resId) then
+				table.insert(walletIds, resId)
+			end
+		end
+		table.sort(walletIds)
+		for _, resId in ipairs(walletIds) do
+			table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resId, quantity = wallet[resId],
+				isManaStone = false, consumed = false })
+		end
+		for _, item in ipairs(cargo.items or {}) do
+			table.insert(rows, { kind = item.kind or "ITEM", templateId = item.templateId, displayName = item.displayName,
+				itemLevel = item.itemLevel or item.equipmentLevel or 0, quantity = item.quantity or 1,
+				isManaStone = false, consumed = false })
+		end
+		for _, lost in ipairs(type(cargo.lostRows) == "table" and cargo.lostRows or {}) do
+			if type(lost) == "table" and type(lost.quantity) == "number" and lost.quantity > 0 then
+				local row = { kind = lost.kind or "ITEM", resourceId = lost.resourceId, templateId = lost.templateId,
+					displayName = lost.displayName, itemLevel = lost.itemLevel or lost.equipmentLevel or 0,
+					quantity = lost.quantity, isManaStone = false, lost = true, consumed = false }
+				local key = self:SettlementRowKey(row)
+				local at = #rows + 1
+				for index, existing in ipairs(rows) do
+					if self:SettlementRowKey(existing) == key then at = index + 1 end
+				end
+				table.insert(rows, at, row)
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SettlementRowKey(table row)
+		-- Identity used to seat a lost card beside the kept stack of the same resource or item.
+		if (row.resourceId or "") ~= "" then return "R:" .. row.resourceId end
+		return "I:" .. tostring(row.kind or "") .. ":" .. tostring(row.templateId or "") .. ":" .. tostring(row.itemLevel or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsLeagueScoreMode()
+		-- True for a pinned league match receipt: the server moved every credited row into leagueConversion.
+		-- Older league receipts and every exploration receipt have no such field and keep the meso sequence.
+		local cargo = (self.SettlementPayload or {}).cargo or {}
+		return self.PresentationMode == "FINAL_SETTLEMENT" and type(cargo.leagueConversion) == "table"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildLeagueScoreRows(table cargo)
+		-- Display-only cards of what the match carried home; none of them is credited.
+		local rows = {}
+		for _, row in ipairs(type(cargo.leagueConversion.rows) == "table" and cargo.leagueConversion.rows or {}) do
+			if type(row) == "table" and type(row.quantity) == "number" and row.quantity > 0 then
+				table.insert(rows, { kind = row.kind or "ITEM", resourceId = row.resourceId, templateId = row.templateId,
+					displayName = row.displayName, itemLevel = row.itemLevel or row.equipmentLevel or 0,
+					quantity = row.quantity, isManaStone = false, leagueScored = true, consumed = false })
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method number LeagueFinalScore()
+		-- The committed match score from the league settlement view; -1 when the claim reply carried none.
+		local score = (self.SettlementPayload or {}).leagueScore
+		if type(score) ~= "table" or type(score.total) ~= "number" then return -1 end
+		return math.max(0, math.floor(score.total))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number LeagueVanishStepSeconds(integer count)
+		-- Gap between vanishing cards, shortened so the whole staggered vanish stays inside the authored cap.
+		if count <= 1 then return 0 end
+		local step = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_STEP_SECONDS")
+		local span = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_MAX_SPAN_SECONDS")
+		return math.min(step, span / (count - 1))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginLeagueVanish()
+		-- Every shown card leaves one by one (the mana stone fade: drift up and fade, plus a shrink) while the
+		-- final score counts up over the same span. Cards below the viewport simply leave with the grid.
+		local capacity = self:VisibleCellCapacity()
+		local cards = {}
+		for index, _ in ipairs(self.CurrentSummary.rows or {}) do
+			local cell = (self.RowEntityByIndex or {})[index]
+			if index <= capacity and isvalid(cell) and cell.Enable then
+				self:TrackCellFx(cell)
+				table.insert(cards, { cell = cell, started = false })
+			end
+		end
+		local fade = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_FADE_SECONDS")
+		local step = self:LeagueVanishStepSeconds(#cards)
+		local span = #cards > 0 and (#cards - 1) * step + fade or 0
+		local countSeconds = math.max(span, _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_COUNT_MIN_SECONDS"))
+		local total = self:LeagueFinalScore()
+		if total >= 0 then
+			_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0, total, countSeconds,
+				{ groupDigits = true })
+		end
+		self._T.leagueVanish = { cards = cards, elapsed = 0, step = step, fade = math.max(0.01, fade),
+			duration = countSeconds }
+		self._T.settlementPhase = "LEAGUE_VANISH"
+		log("[VRF] DE-REWARD LEAGUE_VANISH n=" .. tostring(#cards) .. " rows=" .. tostring(#(self.CurrentSummary.rows or {}))
+			.. " score=" .. tostring(total) .. " seconds=" .. string.format("%.2f", countSeconds))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickLeagueVanish(number delta)
+		-- Frame-time driven; each card ends fully transparent, then the emptied grid closes with the score set.
+		local vanish = self._T.leagueVanish
+		if vanish == nil then return end
+		vanish.elapsed += delta
+		for order, card in ipairs(vanish.cards) do
+			local t = math.min(1, (vanish.elapsed - (order - 1) * vanish.step) / vanish.fade)
+			if t > 0 and isvalid(card.cell) then
+				if not card.started then
+					card.started = true
+					_AudioCueLogic:Play("REWARD_ITEM_POP")
+				end
+				local fx = self:TrackCellFx(card.cell)
+				local ease = t * (2 - t)
+				local transform = card.cell.UITransformComponent
+				transform.anchoredPosition = Vector2(fx.home.x, fx.home.y + 54 * ease)
+				transform.UIScale = Vector3(1 - 0.3 * ease, 1 - 0.3 * ease, 1)
+				self:ApplyCellAlpha(fx.colors, 1 - t)
+			end
+		end
+		if vanish.elapsed < vanish.duration then return end
+		self._T.leagueVanish = nil
+		log("[VRF] DE-REWARD LEAGUE_VANISH_DONE n=" .. tostring(#vanish.cards))
+		self._T.settlementPhase = "LEAGUE_SCORE"
+		self:CompleteFinalSettlementPresentation()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemoveLeagueScoredRows()
+		-- Final league state shared by natural completion and every fast-forward: every card has been scored.
+		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
+		self._T.leagueVanish = nil
+		self:ReleaseAllCellFx()
+		for entity, position in pairs(self.SettlementRowOrigins or {}) do
+			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
+		end
+		self.SettlementRowOrigins = {}
+		local hadRows = self.CurrentSummary ~= nil and #(self.CurrentSummary.rows or {}) > 0
+		if self.CurrentSummary ~= nil then self.CurrentSummary.rows = {} end
+		self.EmptyText.Entity.Enable = true
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(hadRows and "ui.reward_summary.league_scored"
+			or "ui.reward_summary.settlement_no_extra")
+		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
+		self:HideTooltip()
+		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -582,78 +763,653 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartManaSettlementSequence()
-		-- The first row explains conversion; remaining rows share one bounded batch.
+		-- Arms the sequence; OnUpdate starts it once the screen is really shown (TickSettlementWait).
+		-- 2026-10-10: it used to start on open, so the conversion had finished behind the screen transition.
+		-- 2026-10-11: the window waits above the screen and every bound card waits face-down until then.
 		self.SettlementGeneration += 1
 		local generation = self.SettlementGeneration
 		self.SettlementSequenceRunning = true
-		self.SettlementRemaining = 2
+		self.SettlementRemaining = 0
 		self.AccumulatedConvertedMeso = 0
+		self._T.settlementPhase = "WAIT"
+		self._T.settlementWaited = 0
+		self._T.phaseElapsed = 0
+		self._T.manaFade = nil
+		self._T.manaRowsRemoved = false
+		self._T.lostRowsRemoved = false
+		self._T.deal = nil
+		self._T.crumble = nil
+		self._T.reflow = nil
 		self.ConfirmButton.Enable = true
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_skip")
 		log("DE-REWARD SETTLEMENT_BEGIN generation=" .. tostring(generation))
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:CompleteFinalSettlementPresentation() return end
-		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-			if self:IsCurrentSettlement(generation) then self:StepConsumeNextManaStone() end
-		end, 0.18)
+		self:StageSettlementEntrance()
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 WindowHome()
+		-- The authored window place, captured once before any entrance moves it; every stop restores it.
+		if self._T.windowHome == nil then
+			local place = self.RewardWindow.UITransformComponent.anchoredPosition
+			self._T.windowHome = Vector2(place.x, place.y)
+		end
+		return self._T.windowHome
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreWindowPose()
+		-- Puts the window back in its authored place and upright after a finished or interrupted entrance.
+		if self._T.windowHome == nil or not isvalid(self.RewardWindow) then return end
+		local transform = self.RewardWindow.UITransformComponent
+		transform.anchoredPosition = Vector2(self._T.windowHome.x, self._T.windowHome.y)
+		transform.UIRotation = Vector3.zero
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageSettlementEntrance()
+		-- Parks the window just above the screen and hides each bound card; the dim stays as authored.
+		local transform = self.RewardWindow.UITransformComponent
+		local home = self:WindowHome()
+		local rootTransform = isvalid(self.ScreenRoot) and self.ScreenRoot.UITransformComponent or nil
+		local rootHeight = rootTransform ~= nil and rootTransform.RectSize.y or 0
+		local lift = math.max(rootHeight, 1080) * 0.5 + transform.RectSize.y * 0.5 + 40
+		self._T.windowLift = lift
+		transform.anchoredPosition = Vector2(home.x, home.y + lift)
+		transform.UIRotation = Vector3.zero
+		self:LockGridScroll(true)
+		for _, cell in pairs(self.RowEntityByIndex or {}) do
+			if isvalid(cell) and cell.Enable then self:HideCellForDeal(cell) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LockGridScroll(boolean locked)
+		-- Cards are animated from their slot places, so dragging the grid waits until the sequence ends.
+		if not isvalid(self.RewardRecyclerEntity) then return end
+		local view = self.RewardRecyclerEntity.RecycleScrollView
+		if view == nil then return end
+		if locked then view.IsScrollable = false else view:ChangedScroll() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table TrackCellFx(Entity cell)
+		-- Registers one bound slot for a settlement effect, capturing its authored tint and place once.
+		self._T.cellFx = self._T.cellFx or {}
+		local fx = self._T.cellFx[cell]
+		if fx == nil then
+			local place = cell.UITransformComponent.anchoredPosition
+			fx = { colors = self:CaptureCellColors(cell), home = Vector2(place.x, place.y) }
+			self._T.cellFx[cell] = fx
+		end
+		return fx
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseCellFx(Entity cell, boolean restorePlace)
+		-- Gives one slot back its authored tint, scale and tilt; a rebinding recycler keeps its own place.
+		local fx = self._T.cellFx ~= nil and self._T.cellFx[cell] or nil
+		if fx == nil then return end
+		self._T.cellFx[cell] = nil
+		if not isvalid(cell) then return end
+		self:ApplyCellAlpha(fx.colors, 1)
+		local transform = cell.UITransformComponent
+		if restorePlace then transform.anchoredPosition = Vector2(fx.home.x, fx.home.y) end
+		transform.UIScale = Vector3.one
+		transform.UIRotation = Vector3.zero
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseAllCellFx()
+		-- Restores every slot borrowed by the deal, crumble or reflow motion.
+		for cell, _ in pairs(self._T.cellFx or {}) do self:ReleaseCellFx(cell, true) end
+		self._T.cellFx = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideCellForDeal(Entity cell)
+		-- A card waits edge-on and transparent until its turn in the deal.
+		local fx = self:TrackCellFx(cell)
+		self:ApplyCellAlpha(fx.colors, 0)
+		cell.UITransformComponent.UIScale = Vector3(0, 0.7, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickSettlementWait(number delta)
+		-- Holds the sequence until the transition hands the screen over, bounded so a stuck transition still
+		-- plays it. The window is parked above the screen meanwhile, so nothing plays behind the transition.
+		self._T.settlementWaited = (self._T.settlementWaited or 0) + delta
+		local shown = _UITransitionStatusLogic:IsIdle() and self.ScreenRoot.EnabledInHierarchy
+		if shown or self._T.settlementWaited >= 4 then
+			-- The safety deadline counts only the visible part and scales with what this receipt shows.
+			local slack = 2
+			self.SettlementRemaining = self:PlannedSequenceSeconds() + slack
+			self._T.settlementPhase = "ENTRANCE"
+			self._T.phaseElapsed = 0
+			self:SetWindowPresentation(true)
+			log("DE-REWARD SETTLEMENT_VISIBLE waited=" .. string.format("%.2f", self._T.settlementWaited)
+				.. " deadline=" .. string.format("%.2f", self.SettlementRemaining))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number PlannedSequenceSeconds()
+		-- Sum of the phases this receipt will play; the tail covers the bonus count, coin flight and HUD count.
+		local lostCount, manaCount = 0, 0
+		for _, row in ipairs(self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}) do
+			if row.lost == true then
+				lostCount += 1
+			elseif row.isManaStone == true then
+				manaCount += 1
+			end
+		end
+		local planned = self.EntranceSeconds + self.DealSpanSeconds + self.CardFlipSeconds + self.DealtHoldSeconds
+		if self:IsLeagueScoreMode() then
+			-- League: the staggered vanish (capped) or the shortest score count, whichever is longer.
+			local count = #(self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {})
+			local vanish = count > 0 and (count - 1) * self:LeagueVanishStepSeconds(count)
+				+ _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_VANISH_FADE_SECONDS") or 0
+			return planned + math.max(vanish, _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_SCORE_COUNT_MIN_SECONDS")) + 1
+		end
+		if lostCount > 0 then planned += self.CrumbleSeconds + self.ReflowSeconds end
+		if manaCount > 0 then planned += self.ConvertFadeSeconds + self.ReflowSeconds end
+		local tail = 1.5
+		return planned + tail
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickWindowEntrance(number delta)
+		-- Lowered on a rope: a smooth descent from above the screen, a small dip-and-recover at the stop and
+		-- a fading side swing. Ends exactly at the authored place and upright.
+		self._T.phaseElapsed = (self._T.phaseElapsed or 0) + delta
+		local u = math.min(1, self._T.phaseElapsed / math.max(0.01, self.EntranceSeconds))
+		local home = self:WindowHome()
+		local lift = self._T.windowLift or 0
+		local descent = 0.62
+		local offset = 0
+		if u < descent then
+			offset = lift * (1 - _UIMotionRunnerSupportLogic:Ease("OUT_CUBIC", u / descent))
+		else
+			local w = (u - descent) / (1 - descent)
+			offset = -34 * math.sin(2 * math.pi * w) * (1 - w) * (1 - w)
+		end
+		local swing = 2.4 * math.sin(2 * math.pi * 1.4 * u) * (1 - u) * (1 - u)
+		local transform = self.RewardWindow.UITransformComponent
+		if u < 1 then
+			transform.anchoredPosition = Vector2(home.x, home.y + offset)
+			transform.UIRotation = Vector3(0, 0, swing)
+			return
+		end
+		self:RestoreWindowPose()
+		log("[VRF] DE-REWARD DROP_DONE seconds=" .. string.format("%.2f", self._T.phaseElapsed))
+		self:BeginCardDeal()
+	end
+
+	@ExecSpace("ClientOnly")
+	method number VisibleCellCapacity()
+		-- Cards in rows the list viewport shows (a partly shown row counts); buffer rows below are not dealt.
+		local view = self.RewardRecyclerEntity.RecycleScrollView
+		local template = view ~= nil and view.Item or nil
+		if not isvalid(template) or template.UITransformComponent == nil then return math.huge end
+		local pitch = template.UITransformComponent.RectSize.y + view.Spacing.y
+		if pitch <= 0 then return math.huge end
+		-- The masked viewport, not the content entity (its height follows the row count), bounds what is seen.
+		local frame = isvalid(view.ViewPort) and view.ViewPort or self.RewardRecyclerEntity
+		local height = frame.UITransformComponent.RectSize.y
+		return math.ceil(height / pitch) * math.max(1, view.CrossAxisItemCount)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginCardDeal()
+		-- Deals bound cards in list order with a short stagger whose total span is capped for long hauls.
+		local capacity = self:VisibleCellCapacity()
+		local indices = {}
+		for index, cell in pairs(self.RowEntityByIndex or {}) do
+			if isvalid(cell) and cell.Enable then table.insert(indices, index) end
+		end
+		table.sort(indices)
+		local cards = {}
+		for _, index in ipairs(indices) do
+			local cell = self.RowEntityByIndex[index]
+			if index <= capacity then
+				table.insert(cards, { cell = cell, index = index, started = false })
+			else
+				self:ReleaseCellFx(cell, true)
+			end
+		end
+		local gap = #cards > 1 and math.min(self.DealGapSeconds, self.DealSpanSeconds / (#cards - 1)) or 0
+		self._T.deal = { cards = cards, gap = gap, elapsed = 0 }
+		self._T.settlementPhase = "DEAL"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCardFlip(Entity cell, number t)
+		-- One dealt card: flips open past flat and back, settles down from a slight lift and tilt, fades in.
+		local fx = self:TrackCellFx(cell)
+		local flip = _UIMotionRunnerSupportLogic:Ease("OUT_BACK", t)
+		local settle = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", t)
+		local transform = cell.UITransformComponent
+		transform.UIScale = Vector3(math.max(0, flip), 0.7 + 0.3 * settle, 1)
+		transform.anchoredPosition = Vector2(fx.home.x, fx.home.y + 18 * (1 - settle))
+		transform.UIRotation = Vector3(0, 0, 9 * (1 - settle))
+		self:ApplyCellAlpha(fx.colors, math.min(1, t * 2.5))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickCardDeal(number delta)
+		-- Frame-time driven deal; every card ends exactly in its authored pose before the hold starts.
+		local deal = self._T.deal
+		if deal == nil then return end
+		deal.elapsed += delta
+		local done = true
+		for order, card in ipairs(deal.cards) do
+			local t = (deal.elapsed - (order - 1) * deal.gap) / math.max(0.01, self.CardFlipSeconds)
+			if t < 1 then done = false end
+			if t > 0 and isvalid(card.cell) then
+				if not card.started then
+					card.started = true
+					_AudioCueLogic:Play("REWARD_ITEM_POP")
+				end
+				self:ApplyCardFlip(card.cell, math.min(1, t))
+			end
+		end
+		if not done then return end
+		self._T.deal = nil
+		self:ReleaseAllCellFx()
+		local lostCount = 0
+		for _, row in ipairs(self.CurrentSummary.rows or {}) do
+			if row.lost == true then lostCount += 1 end
+		end
+		log("[VRF] DE-REWARD CARDS_DEALT n=" .. tostring(#deal.cards) .. " rows=" .. tostring(#(self.CurrentSummary.rows or {}))
+			.. " lost=" .. tostring(lostCount))
+		self._T.holdRemaining = self.DealtHoldSeconds
+		self._T.settlementPhase = "HOLD"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickDealtHold(number delta)
+		-- The whole haul stays readable for a moment; then lost cards crumble, or mana stones convert directly.
+		self._T.holdRemaining = (self._T.holdRemaining or 0) - delta
+		if self._T.holdRemaining > 0 then return end
+		if self:IsLeagueScoreMode() then self:BeginLeagueVanish() return end
+		local hasLost = false
+		for _, row in ipairs(self.CurrentSummary.rows or {}) do
+			if row.lost == true then hasLost = true end
+		end
+		if hasLost then self:BeginCrumble() else self:BeginManaConversion() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginCrumble()
+		-- Every lost card shown in the viewport cracks and crumbles at the same time.
+		local capacity = self:VisibleCellCapacity()
+		local victims = {}
+		for index, row in ipairs(self.CurrentSummary.rows or {}) do
+			local cell = row.lost == true and (self.RowEntityByIndex or {})[index] or nil
+			if index <= capacity and isvalid(cell) and cell.Enable then
+				self:TrackCellFx(cell)
+				table.insert(victims, { cell = cell, index = index })
+			end
+		end
+		-- Chips per card shrink as more cards crumble together, so one frame never spawns too many entities.
+		local perCard = 0
+		if #victims > 0 then
+			perCard = math.max(self.CrumbleChipsFloor, math.min(self.CrumbleChipsCeiling,
+				math.floor(self.CrumbleChipBudget / #victims)))
+		end
+		self._T.crumble = { victims = victims, elapsed = 0, perCard = perCard, burst = false, chips = {} }
+		self._T.settlementPhase = "CRUMBLE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method number CrumbleNoise(number n)
+		-- Deterministic 0..1 scatter for debris, so no random service is needed on the client.
+		local x = math.sin(n * 12.9898) * 43758.5453
+		return x - math.floor(x)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SpawnCrumbleChips(table crumble)
+		-- Small dusty chips burst from each lost card into the effect layer above the window (never clipped).
+		local template = self.FloatingCoinTemplate
+		local root = self.SettlementFxRoot
+		if not isvalid(template) or not isvalid(root) then return end
+		local ruid = _PresentationAssetCatalogLogic:GetRuid("UI.SOLID_STRIP.RECT") or ""
+		for victimOrder, victim in ipairs(crumble.victims) do
+			if isvalid(victim.cell) then
+				local source = victim.cell.UITransformComponent.WorldPosition
+				for chip = 1, crumble.perCard do
+					local seed = victimOrder * 31 + chip * 7
+					local chip = _SpawnService:SpawnByEntity(template, "CrumbleChip_" .. tostring(#crumble.chips + 1),
+						Vector3.zero, root)
+					if isvalid(chip) then
+						chip.Enable = true
+						local sprite = chip.SpriteGUIRendererComponent
+						if ruid ~= "" then sprite.ImageRUID = DataRef(ruid) end
+						sprite.Type = ImageType.Simple
+						local tone = 0.78 + 0.3 * self:CrumbleNoise(seed + 3)
+						local tint = Color(0.56 * tone, 0.47 * tone, 0.38 * tone, 1)
+						sprite.Color = tint
+						local transform = chip.UITransformComponent
+						local size = 7 + 11 * self:CrumbleNoise(seed + 5)
+						transform.RectSize = Vector2(size, size * (0.6 + 0.5 * self:CrumbleNoise(seed + 9)))
+						transform.WorldPosition = Vector3(source.x, source.y, transform.WorldPosition.z)
+						local base = transform.anchoredPosition
+						local start = Vector2(base.x + (self:CrumbleNoise(seed + 11) - 0.5) * 70,
+							base.y + (self:CrumbleNoise(seed + 13) - 0.5) * 70)
+						transform.anchoredPosition = start
+						table.insert(crumble.chips, { entity = chip, sprite = sprite, transform = transform, start = start,
+							tint = tint, age = 0, life = 0.36 + 0.12 * self:CrumbleNoise(seed + 29),
+							vx = (self:CrumbleNoise(seed + 17) - 0.5) * 300, vy = 60 + 170 * self:CrumbleNoise(seed + 19),
+							spin = (self:CrumbleNoise(seed + 23) - 0.5) * 1100 })
+					end
+				end
+			end
+		end
+		self._T.crumbleChips = crumble.chips
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickCrumbleChips(table crumble, number delta)
+		-- Ballistic fall with spin; each chip shrinks and fades out within its short life.
+		local gravity = 900
+		for _, chip in ipairs(crumble.chips) do
+			if isvalid(chip.entity) and chip.entity.Enable then
+				chip.age += delta
+				local t = chip.age / chip.life
+				if t >= 1 then
+					chip.entity.Enable = false
+				else
+					local age = chip.age
+					chip.transform.anchoredPosition = Vector2(chip.start.x + chip.vx * age,
+						chip.start.y + chip.vy * age - 0.5 * gravity * age * age)
+					chip.transform.UIRotation = Vector3(0, 0, chip.spin * age)
+					chip.transform.UIScale = Vector3(1 - 0.4 * t, 1 - 0.4 * t, 1)
+					chip.sprite.Color = Color(chip.tint.r, chip.tint.g, chip.tint.b, 1 - t * t)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCrumbleChips()
+		-- Destroys every debris chip of this receipt; called at the end of the crumble and on every stop.
+		for _, chip in ipairs(self._T.crumbleChips or {}) do
+			if isvalid(chip.entity) then _EntityService:Destroy(chip.entity) end
+		end
+		self._T.crumbleChips = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickCrumble(number delta)
+		-- Lost cards shake and darken, then burst into dust and vanish, leaving their slots empty.
+		local crumble = self._T.crumble
+		if crumble == nil then return end
+		crumble.elapsed += delta
+		local crack = 0.14
+		local vanish = math.max(0.01, (self.CrumbleSeconds - crack) * 0.45)
+		for _, victim in ipairs(crumble.victims) do
+			if isvalid(victim.cell) then
+				local fx = self:TrackCellFx(victim.cell)
+				local transform = victim.cell.UITransformComponent
+				if crumble.elapsed < crack then
+					local k = crumble.elapsed / crack
+					local jitter = 5 * math.sin(crumble.elapsed * 95 + victim.index) * (1 - 0.4 * k)
+					transform.anchoredPosition = Vector2(fx.home.x + jitter, fx.home.y)
+					self:ApplyCellShade(fx.colors, 1, k)
+				else
+					local k = math.min(1, (crumble.elapsed - crack) / vanish)
+					transform.anchoredPosition = Vector2(fx.home.x, fx.home.y)
+					transform.UIScale = Vector3(1 - 0.18 * k, 1 - 0.18 * k, 1)
+					self:ApplyCellShade(fx.colors, 1 - k, 1)
+				end
+			end
+		end
+		if not crumble.burst and crumble.elapsed >= crack then
+			crumble.burst = true
+			self:SpawnCrumbleChips(crumble)
+		end
+		self:TickCrumbleChips(crumble, delta)
+		if crumble.elapsed < self.CrumbleSeconds then return end
+		self:ClearCrumbleChips()
+		self._T.crumble = nil
+		log("[VRF] DE-REWARD CRUMBLE n=" .. tostring(#crumble.victims) .. " chips=" .. tostring(#crumble.chips))
+		self:BeginReflow("LOST")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCellShade(table colors, number alpha, number shade)
+		-- Like ApplyCellAlpha, but also pulls every tint toward dust brown as a lost card cracks.
+		local mix = math.max(0, math.min(1, shade)) * 0.75
+		local dustR, dustG, dustB = 0.52, 0.44, 0.36
+		for _, entry in ipairs(colors or {}) do
+			local c = entry.color
+			local tinted = Color(c.r + (dustR - c.r) * mix, c.g + (dustG - c.g) * mix, c.b + (dustB - c.b) * mix, c.a * alpha)
+			if entry.sprite ~= nil then
+				entry.sprite.Color = tinted
+			elseif entry.text ~= nil then
+				entry.text.FontColor = tinted
+				local o = entry.outline
+				entry.text.OutlineColor = Color(o.r, o.g, o.b, o.a * alpha)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 CellPitch()
+		-- Slot-to-slot distance of the recycler grid, the same extent its Refresh lays cells out with.
+		local view = self.RewardRecyclerEntity.RecycleScrollView
+		local template = view ~= nil and view.Item or nil
+		if not isvalid(template) or template.UITransformComponent == nil then return Vector2(0, 0) end
+		local size = template.UITransformComponent.RectSize
+		return Vector2(size.x + view.Spacing.x, size.y + view.Spacing.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginReflow(string reason)
+		-- Remaining cards slide from their old slots into the gaps (LOST: crumbled cards, CONVERT: mana stones).
+		local rows = self.CurrentSummary.rows or {}
+		local view = self.RewardRecyclerEntity.RecycleScrollView
+		local cross = math.max(1, view ~= nil and (view.CrossAxisItemCount or 1) or 1)
+		local pitch = self:CellPitch()
+		local kept, moves = 0, {}
+		for index, row in ipairs(rows) do
+			local leaving = (reason == "LOST" and row.lost == true) or (reason == "CONVERT" and row.isManaStone == true)
+			if not leaving then
+				kept += 1
+				local cell = (self.RowEntityByIndex or {})[index]
+				if kept ~= index and pitch.x > 0 and isvalid(cell) and cell.Enable then
+					local fx = self:TrackCellFx(cell)
+					local dx = ((kept - 1) % cross - (index - 1) % cross) * pitch.x
+					local dy = (math.floor((index - 1) / cross) - math.floor((kept - 1) / cross)) * pitch.y
+					table.insert(moves, { cell = cell, from = fx.home, to = Vector2(fx.home.x + dx, fx.home.y + dy) })
+				end
+			end
+		end
+		self._T.reflow = { reason = reason, moves = moves, elapsed = 0,
+			duration = #moves > 0 and self.ReflowSeconds or 0, removed = #rows - kept }
+		self._T.settlementPhase = "REFLOW"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickReflow(number delta)
+		-- Eased slide; the final frame rebuilds the grid at exactly the slots the cards slid into.
+		local reflow = self._T.reflow
+		if reflow == nil then return end
+		reflow.elapsed += delta
+		local t = reflow.duration > 0 and math.min(1, reflow.elapsed / reflow.duration) or 1
+		local eased = _UIMotionRunnerSupportLogic:Ease("IN_OUT_CUBIC", t)
+		for _, move in ipairs(reflow.moves) do
+			if isvalid(move.cell) then
+				move.cell.UITransformComponent.anchoredPosition = Vector2(move.from.x + (move.to.x - move.from.x) * eased,
+					move.from.y + (move.to.y - move.from.y) * eased)
+			end
+		end
+		if t < 1 then return end
+		self._T.reflow = nil
+		self:RemoveSettlementRows(reflow.reason == "LOST", reflow.reason == "CONVERT")
+		log("[VRF] DE-REWARD REFLOW_DONE reason=" .. reflow.reason .. " moved=" .. tostring(#reflow.moves)
+			.. " removed=" .. tostring(reflow.removed) .. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
+		if reflow.reason == "LOST" then
+			self:BeginManaConversion()
+		else
+			self._T.settlementPhase = "MESO"
+			self:StartMonthlyMesoBonus()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginManaConversion()
+		-- Kept mana stones turn into meso; a haul without them goes straight to the bonus count.
+		self._T.settlementPhase = "MANA"
+		self:StepConsumeNextManaStone()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StepConsumeNextManaStone()
-		-- Shows one row leaving, then folds all mana rows into the authoritative total together.
+		-- Every mana stone leaves at once: each slot fades while drifting up, and one meso coin rises from the
+		-- middle of them as the converted total counts up (2026-10-10). Lost stones crumbled earlier instead.
 		local generation = self.SettlementGeneration
 		if not self:IsCurrentSettlement(generation) then return end
 		local rows = self.CurrentSummary.rows or {}
-		local firstIndex = 0
+		local fading = {}
+		local converted = 0
+		local hasMana = false
 		for index, row in ipairs(rows) do
-			if row.isManaStone == true then firstIndex = index break end
-		end
-		if firstIndex == 0 then self:StartMonthlyMesoBonus() return end
-		local first = rows[firstIndex]
-		self.AccumulatedConvertedMeso = first.mesoAmount or 0
-		local entity = (self.RowEntityByIndex or {})[firstIndex]
-		if isvalid(entity) then
-			_UISequentialItemConsumerLogic:SlideOut(entity, 750, 0.28, nil)
-				_UIFloatingIconFxLogic:Play(self.ScreenRoot, entity, self.SettlementFxRoot,
-					self.FloatingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"),
-				{ risePixels = 90, durationSeconds = 0.35 }, nil)
-		end
-		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
-			self.AccumulatedConvertedMeso, 0.24, { groupDigits = true })
-		-- Grid slots have no row below to lift; the other mana slots leave with the first, then the grid rebuilds.
-		for index = firstIndex + 1, #rows do
-			local other = (self.RowEntityByIndex or {})[index]
-			if rows[index].isManaStone == true and isvalid(other) then
-				_UISequentialItemConsumerLogic:SlideOut(other, 750, 0.28, nil)
+			if row.isManaStone == true then
+				hasMana = true
+				converted += row.mesoAmount or 0
+				local entity = (self.RowEntityByIndex or {})[index]
+				if isvalid(entity) and entity.Enable then
+					table.insert(fading, { entity = entity, start = entity.UITransformComponent.anchoredPosition,
+						colors = self:CaptureCellColors(entity) })
+				end
 			end
 		end
-		if not self:IsCurrentSettlement(generation) then return end
-		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
-			if not self:IsCurrentSettlement(generation) then return end
-			self:RemoveConvertedRows()
+		if not hasMana then
+			self._T.settlementPhase = "MESO"
 			self:StartMonthlyMesoBonus()
-		end, 0.3)
+			return
+		end
+		local committed = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso
+		self.AccumulatedConvertedMeso = committed or converted
+		local source = fading[math.max(1, math.ceil(#fading / 2))]
+		if source ~= nil then
+			_UIFloatingIconFxLogic:Play(self.ScreenRoot, source.entity, self.SettlementFxRoot,
+				self.FloatingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"),
+				{ risePixels = 120, durationSeconds = 0.7 }, nil)
+		end
+		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
+			self.AccumulatedConvertedMeso, self.ConvertFadeSeconds, { groupDigits = true })
+		self._T.manaFade = { items = fading, elapsed = 0, duration = self.ConvertFadeSeconds, generation = generation }
+		self._T.settlementPhase = "MANA_FADE"
+		log("[VRF] DE-REWARD MANA_CONVERT n=" .. tostring(#fading) .. " meso=" .. tostring(self.AccumulatedConvertedMeso))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickManaFade(number delta)
+		-- Frame-time driven, so a slow frame shortens the motion instead of stretching it.
+		local fade = self._T.manaFade
+		if fade == nil or fade.generation ~= self.SettlementGeneration then return end
+		fade.elapsed += delta
+		local t = math.min(1, fade.elapsed / fade.duration)
+		local ease = t * (2 - t)
+		for _, item in ipairs(fade.items) do
+			if isvalid(item.entity) then
+				item.entity.UITransformComponent.anchoredPosition = Vector2(item.start.x, item.start.y + 54 * ease)
+				self:ApplyCellAlpha(item.colors, 1 - t)
+			end
+		end
+		if t < 1 then return end
+		-- The emptied mana slots close up with the same slide as lost cards, then the bonus count runs.
+		self:BeginReflow("CONVERT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CaptureCellColors(Entity cell)
+		-- Every sprite and text tint under one slot, so a fade can scale and later restore their alpha.
+		local colors = {}
+		local function visit(entity)
+			if entity.SpriteGUIRendererComponent ~= nil then
+				table.insert(colors, { sprite = entity.SpriteGUIRendererComponent, color = entity.SpriteGUIRendererComponent.Color })
+			end
+			if entity.TextGUIRendererComponent ~= nil then
+				local text = entity.TextGUIRendererComponent
+				table.insert(colors, { text = text, color = text.FontColor, outline = text.OutlineColor })
+			end
+			for _, child in ipairs(entity.Children:ToTable()) do visit(child) end
+		end
+		visit(cell)
+		return colors
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCellAlpha(table colors, number alpha)
+		-- Scales captured tints; alpha 1 restores them exactly.
+		for _, entry in ipairs(colors or {}) do
+			local c = entry.color
+			if entry.sprite ~= nil then
+				entry.sprite.Color = Color(c.r, c.g, c.b, c.a * alpha)
+			elseif entry.text ~= nil then
+				entry.text.FontColor = Color(c.r, c.g, c.b, c.a * alpha)
+				local o = entry.outline
+				entry.text.OutlineColor = Color(o.r, o.g, o.b, o.a * alpha)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreFadedCells()
+		-- Recycled slots get their authored tint and place back before the grid reuses them.
+		local fade = self._T.manaFade
+		self._T.manaFade = nil
+		for _, item in ipairs(fade ~= nil and fade.items or {}) do
+			if isvalid(item.entity) then
+				item.entity.UITransformComponent.anchoredPosition = item.start
+				self:ApplyCellAlpha(item.colors, 1)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RemoveConvertedRows()
-		-- Restores recycled transforms before rebuilding the retained non-mana item list.
+		-- Final state shared by natural completion and every fast-forward: no mana stone or lost card remains.
+		self:RemoveSettlementRows(true, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemoveSettlementRows(boolean dropLost, boolean dropMana)
+		-- Restores recycled transforms before rebuilding the retained item list; each kind is removed only once.
 		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
+		self:RestoreFadedCells()
+		self:ReleaseAllCellFx()
 		for entity, position in pairs(self.SettlementRowOrigins or {}) do
 			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
 		end
 		self.SettlementRowOrigins = {}
+		local removeLost = dropLost and self._T.lostRowsRemoved ~= true
+		local removeMana = dropMana and self._T.manaRowsRemoved ~= true
+		if removeLost then self._T.lostRowsRemoved = true end
+		if removeMana then self._T.manaRowsRemoved = true end
+		local summaryRows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
 		local remaining = {}
-		for _, row in ipairs(self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}) do
-			if row.isManaStone ~= true then table.insert(remaining, row) end
+		for _, row in ipairs(summaryRows) do
+			if not ((removeLost and row.lost == true) or (removeMana and row.isManaStone == true)) then
+				table.insert(remaining, row)
+			end
 		end
+		local removedAny = #remaining ~= #summaryRows
 		if self.CurrentSummary ~= nil then self.CurrentSummary.rows = remaining end
-		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
-		self:HideTooltip()
 		self.EmptyText.Entity.Enable = #remaining == 0
 		local converted = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso or 0
 			self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(converted > 0
 				and "ui.reward_summary.settlement_conversion_complete" or "ui.reward_summary.settlement_no_extra")
+		-- A haul without mana stones or lost cards keeps its grid as bound on open instead of rebuilding it.
+		if not removedAny then return end
+		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
+		self:HideTooltip()
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#remaining, true)
+		if self.SettlementSequenceRunning then self:LockGridScroll(true) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -714,16 +1470,30 @@ script RewardSummaryUILogic extends Logic
 		_UIFlyingProjectileEmitterLogic:CancelOwner(self.ScreenRoot)
 		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount)
 		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementHudGoldText)
+		self:RestoreFadedCells()
+		self:ClearCrumbleChips()
+		self:ReleaseAllCellFx()
+		self:RestoreWindowPose()
+		self._T.deal = nil
+		self._T.crumble = nil
+		self._T.reflow = nil
+		self._T.leagueVanish = nil
 		for entity, position in pairs(self.SettlementRowOrigins or {}) do
 			if isvalid(entity) then entity.UITransformComponent.anchoredPosition = position end
 		end
 		self.SettlementRowOrigins = {}
+		self:LockGridScroll(false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderSettlementTotals()
 		-- Retains the exact credited total and its conversion/bonus breakdown after a skip.
 		local cargo = (self.SettlementPayload or {}).cargo or {}
+		-- The meso coin beside the total only belongs to a meso receipt; the league total is a score.
+		local panel = isvalid(self.SettlementMesoLabel) and self.SettlementMesoLabel.Entity.Parent or nil
+		local coin = isvalid(panel) and panel:GetChildByName("GoldIcon") or nil
+		if isvalid(coin) then coin.Enable = not self:IsLeagueScoreMode() end
+		if self:IsLeagueScoreMode() then self:RenderLeagueScoreTotals() return end
 		local conversion = (cargo.manaSettlement or {}).totalMeso or 0
 		local total = cargo.gold or 0
 		local bonus = (cargo.mesoBonus or {}).bonusMeso or 0
@@ -735,14 +1505,35 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderLeagueScoreTotals()
+		-- League receipt: the bottom total is the committed final score (최종점수) and its scoring parts.
+		local score = (self.SettlementPayload or {}).leagueScore
+		local total = self:LeagueFinalScore()
+		local format = function(value) return _UIMotionSequenceSupportLogic:FormatInteger(math.floor(value or 0), true) end
+		self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.league_final_score")
+		self.SettlementMesoAmount.Text = total >= 0 and format(total) or "-"
+		if type(score) == "table" and total >= 0 then
+			self.SettlementBreakdown.Text = _PresentationCopyCatalogLogic:FormatLegacy(
+				_PresentationCopyCatalogLogic:Text("ui.reward_summary.league_breakdown"),
+				{ format(score.base), format(score.resource), format(score.rivalDefeat), format(score.bossBonus), format(total) })
+		else
+			self.SettlementBreakdown.Text = ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CompleteFinalSettlementPresentation()
 		-- Natural completion and fast-forward converge on one idempotent final state.
 		if not self.SettlementSequenceRunning then return end
+		local endedPhase = tostring(self._T.settlementPhase)
 		self.SettlementSequenceRunning = false
 		self.SettlementRemaining = 0
 		self:StopSettlementAnimations()
-		self:RemoveConvertedRows()
+		if self:IsLeagueScoreMode() then self:RemoveLeagueScoredRows() else self:RemoveConvertedRows() end
 		self:RenderSettlementTotals()
+		-- phase=MESO (exploration) or LEAGUE_SCORE (league) is the natural end; any other phase means skip,
+		-- reduced motion or the safety deadline.
+		log("[VRF] DE-REWARD COMPLETE phase=" .. endedPhase .. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
 		local payload = self.SettlementPayload or {}
 		_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText,
 			payload.newGold or payload.previousGold or 0)
@@ -750,6 +1541,7 @@ script RewardSummaryUILogic extends Logic
 		self.ConfirmButton.Enable = true
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
 		self.ConfirmDebounceRemaining = 0.18
+		self:SetWindowPresentation(true)
 		log("DE-REWARD SETTLEMENT_SETTLED gold=" .. tostring(payload.newGold) .. " rows=" .. tostring(#self.CurrentSummary.rows))
 	end
 
@@ -782,6 +1574,16 @@ script RewardSummaryUILogic extends Logic
 		end
 		if not self.SettlementSequenceRunning then return end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then self:ResetSession() return end
+		local phase = self._T.settlementPhase
+		if phase == "WAIT" then self:TickSettlementWait(delta) return end
+		if phase == "ENTRANCE" then self:TickWindowEntrance(delta)
+		elseif phase == "DEAL" then self:TickCardDeal(delta)
+		elseif phase == "HOLD" then self:TickDealtHold(delta)
+		elseif phase == "CRUMBLE" then self:TickCrumble(delta)
+		elseif phase == "REFLOW" then self:TickReflow(delta)
+		elseif phase == "MANA_FADE" then self:TickManaFade(delta)
+		elseif phase == "LEAGUE_VANISH" then self:TickLeagueVanish(delta) end
+		if not self.SettlementSequenceRunning then return end
 		self.SettlementRemaining = math.max(0, self.SettlementRemaining - delta)
 		if self.SettlementRemaining == 0 then self:CompleteFinalSettlementPresentation() end
 	end
@@ -821,6 +1623,7 @@ script RewardSummaryUILogic extends Logic
 		if self.PresentationMode == "SETTLEMENT_RETRY" then
 			self.ConfirmButton.Enable = false
 			self.PresentationMode = "SETTLEMENT_PENDING"
+			self:SetWindowPresentation(false)
 			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", self.PendingSettlementPayload)
 			return
 		end

@@ -120,6 +120,102 @@ class RecycleScrollGeometry(unittest.TestCase):
             assert(cells[1].UITransformComponent.anchoredPosition.y==origin)
         ''')
 
+    def test_growing_an_exactly_fitting_list_keeps_finite_positions(self):
+        # Dispatch roster (2026-10-11): two 222-high rows plus 8/8 padding fill the 460 viewport exactly, so the
+        # previous scroll extent was 0. Scouting a ninth member then divided 0/0 and wrote NaN cell positions.
+        self.h.lua.execute('''
+            r.CrossAxisItemCount=4; r.TotalCount=8; r.Padding=Vector4(0,8,0,8)
+            r.ViewPort.UITransformComponent.RectSize=Vector2(1033.9,460)
+            r.Item.UITransformComponent.RectSize=Vector2(232,222)
+            r:SetViewportBounds(); r:Refresh(true)
+            r.TotalCount=12; r:Refresh(false)
+            local function finite(value) return value==value and value~=math.huge and value~=-math.huge end
+            assert(finite(r.ScrolledContentBoundsMin.y) and finite(r.ScrolledContentBoundsMax.y))
+            for index, cell in pairs(cells) do
+                local p=cell.UITransformComponent.anchoredPosition
+                assert(finite(p.x) and finite(p.y), 'cell ' .. index .. ' y=' .. tostring(p.y))
+            end
+            assert(cells[1].UITransformComponent.anchoredPosition.y==-8-111)
+        ''')
+
+    def test_wheel_router_scrolls_the_list_under_the_cursor(self):
+        # Playtest 2026-10-11: cards took the pointer, so the roster wheel worked only between cards, and engine
+        # ScrollLayoutGroup/GridView lists never reacted to the wheel. ScrollLogic routes every notch to the list whose
+        # rectangle holds the cursor (highest UIGroup, then the smallest list), UI_WHEEL_SCROLL_STEP units per notch.
+        self.h.load_class('ScrollLogic', {'ScrollAt', 'RegisterWheelRecycler'})
+        self.h.lua.execute('''
+            local s=_ScrollLogic
+            s.WheelRecyclers=nil
+            UITransformAxis={Horizontal=0,Vertical=1}
+            GridViewFixedType={ColumnCountFixed=0,RowCountFixed=1}
+            LayoutGroupType={Horizontal=0,Vertical=1,Grid=2}
+            isvalid=function(v) return v~=nil end
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,id) assert(id=='UI_WHEEL_SCROLL_STEP') return 480 end}
+            _UILogic={ScreenToLocalUIPosition=function(_,p,t) return Vector2(p.x-t.center.x,p.y-t.center.y) end,
+                GetSiblingIndex=function(_,t) return t.sibling end}
+            local function children(list) return {ToTable=function() return list end} end
+            local function rect(cx,cy,w,h) return {center=Vector2(cx,cy),RectSize=Vector2(w,h),Pivot=Vector2(.5,.5)} end
+            local function group(order) return {UIGroupComponent={GroupOrder=order},UITransformComponent={sibling=order}} end
+            local base, modal = group(1), group(5)
+            dragged={}
+            local recyclerEntity={Id='r',Path='/ui/Base/List',EnabledInHierarchy=true,Parent=base,UITransformComponent=rect(0,0,400,400),
+                RecycleScrollView={IsScrollable=true,IsPressed=false,ScrollSensitivity=1,ScrollingType=_ScrollingType.Vertical,
+                    OnDrag=function(_,dir) table.insert(dragged,dir.y) end}}
+            normalized=0.25
+            local function scroller() return {Enable=true,UseScroll=true,
+                GetScrollNormalizedPosition=function() return normalized end,
+                SetScrollNormalizedPosition=function(_,axis,value) assert(axis==UITransformAxis.Vertical) normalized=value end} end
+            local grid=scroller(); grid.TotalCount=12; grid.FixedCount=2; grid.FixedType=GridViewFixedType.ColumnCountFixed
+            grid.CellSize=Vector2(100,100); grid.Spacing=Vector2(0,0); grid.Padding={top=0,bottom=0,left=0,right=0}
+            local gridEntity={Id='g',Path='/ui/Modal/Grid',EnabledInHierarchy=true,Parent=modal,UITransformComponent=rect(500,0,200,240),
+                GridViewComponent=grid}
+            local layout=scroller(); layout.Type=LayoutGroupType.Vertical; layout.Spacing=0; layout.Padding={top=0,bottom=0,left=0,right=0}
+            local text={Enable=true,UITransformComponent={RectSize=Vector2(300,1000)}}
+            local layoutEntity={Id='l',Path='/ui/Base/Info',EnabledInHierarchy=true,Parent=base,UITransformComponent=rect(0,0,300,200),
+                ScrollLayoutGroupComponent=layout,Children=children({text})}
+            _EntityService={GetEntityByPath=function() return {Children=children({{GetChildComponentsByTypeName=function(_,name)
+                if name=='GridViewComponent' then return {{Entity=gridEntity}} end
+                return {{Entity=layoutEntity}} end}})} end}
+            s.WheelNatives=nil
+            s:RegisterWheelRecycler(recyclerEntity)
+            -- Over a card of the base list but inside the smaller native panel: the smaller list takes the notch.
+            assert(s:ScrollAt(Vector2(0,0),-1)=='/ui/Base/Info')
+            assert(math.abs(normalized-(0.25+480/800))<1e-9, tostring(normalized))
+            -- Outside the native panel, the recycler under the cursor moves 480 units down.
+            assert(s:ScrollAt(Vector2(0,150),-1)=='/ui/Base/List' and dragged[1]==480)
+            -- The modal grid (higher UIGroup) wins wherever it overlaps; normalized clamps at the end.
+            normalized=0.9
+            assert(s:ScrollAt(Vector2(500,0),-1)=='/ui/Modal/Grid' and normalized==1)
+            -- Native input locks apply to wheel routing too: a background screen must not scroll under a modal.
+            base.CanvasGroupComponent={Enable=true,Interactable=false,BlocksRaycasts=true}
+            local before=normalized
+            assert(s:ScrollAt(Vector2(0,150),-1)=='', 'wheel bypassed parent input lock')
+            assert(normalized==before and #dragged==1)
+            base.CanvasGroupComponent.Interactable=true
+            base.CanvasGroupComponent.BlocksRaycasts=false
+            assert(s:ScrollAt(Vector2(0,150),-1)=='', 'wheel bypassed parent raycast gate')
+            base.CanvasGroupComponent.BlocksRaycasts=true
+            recyclerEntity.VisibleInHierarchy=false
+            assert(s:ScrollAt(Vector2(0,150),-1)=='', 'invisible list consumed the wheel')
+            recyclerEntity.VisibleInHierarchy=true
+            recyclerEntity.RecycleScrollView.Enable=false
+            assert(s:ScrollAt(Vector2(0,150),-1)=='', 'disabled recycler consumed the wheel')
+            recyclerEntity.RecycleScrollView.Enable=true
+            -- Maker can reorder UI groups without updating GroupOrder; never cache their visual rank.
+            gridEntity.UITransformComponent.center=Vector2(0,150)
+            assert(s:ScrollAt(Vector2(0,150),-1)=='/ui/Modal/Grid')
+            base.UITransformComponent.sibling=6
+            assert(s:ScrollAt(Vector2(0,150),-1)=='/ui/Base/List', 'wheel ignored live sibling order')
+            gridEntity.UITransformComponent.center=Vector2(500,0)
+            -- Hidden, non-overflowing or unpointed lists ignore the wheel.
+            gridEntity.EnabledInHierarchy=false
+            assert(s:ScrollAt(Vector2(500,0),-1)=='')
+            text.UITransformComponent.RectSize=Vector2(300,150)
+            recyclerEntity.RecycleScrollView.IsScrollable=false
+            assert(s:ScrollAt(Vector2(0,0),-1)=='')
+            assert(s:ScrollAt(Vector2(2000,0),-1)=='' and s:ScrollAt(Vector2(0,0),0)=='')
+        ''')
+
     def test_cell_renderer_reentrant_refresh_owns_the_final_cell_set(self):
         self.h.lua.execute('''
             r.TotalCount=40; replaced=false

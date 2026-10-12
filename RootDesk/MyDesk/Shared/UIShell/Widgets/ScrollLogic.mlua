@@ -1,6 +1,170 @@
 @Logic
 script ScrollLogic extends Logic
 
+	@Description("Recycler entities that registered for wheel routing.")
+	property table WheelRecyclers = nil
+
+	@Description("Authored native scroll components (ScrollLayoutGroup/GridView), collected on the first wheel event.")
+	property table WheelNatives = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterWheelRecycler(Entity entity)
+		-- RecycleScrollView registers itself; the wheel router below is the only wheel consumer for lists.
+		if self.WheelRecyclers == nil then self.WheelRecyclers = {} end
+		self.WheelRecyclers[tostring(entity.Id)] = entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CollectWheelNatives()
+		-- Engine scroll components never react to the wheel (playtest 2026-10-11), so authored ones are found once.
+		local result = {}
+		local uiRoot = _EntityService:GetEntityByPath("/ui")
+		if not isvalid(uiRoot) then return result end
+		for _, group in ipairs(uiRoot.Children:ToTable()) do
+			for _, typeName in ipairs({"ScrollLayoutGroupComponent", "GridViewComponent"}) do
+				for _, component in ipairs(group:GetChildComponentsByTypeName(typeName, true) or {}) do
+					table.insert(result, component.Entity)
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer WheelGroupOrder(Entity entity)
+		-- Screen transitions raise UI groups by sibling index; authored GroupOrder and cached ranks go stale.
+		local node = entity
+		while isvalid(node) do
+			if node.UIGroupComponent ~= nil then
+				return _UILogic:GetSiblingIndex(node.UITransformComponent)
+			end
+			node = node.Parent
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanReceiveWheel(Entity entity)
+		-- Service-level wheel events bypass native pointer dispatch, so honor the same ancestor input gates.
+		if not isvalid(entity) or not entity.EnabledInHierarchy or entity.VisibleInHierarchy == false then return false end
+		local node = entity
+		while isvalid(node) do
+			local canvas = node.CanvasGroupComponent
+			if canvas ~= nil and canvas.Enable ~= false
+				and (not canvas.Interactable or not canvas.BlocksRaycasts) then return false end
+			node = node.Parent
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenPointInside(Entity entity, Vector2 screenPoint)
+		-- Tests the cursor against the list rectangle; card buttons over the list do not hide it.
+		local transform = entity.UITransformComponent
+		if transform == nil then return false end
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, transform)
+		local size = transform.RectSize
+		local pivot = transform.Pivot
+		return point.x >= -pivot.x * size.x and point.x <= (1 - pivot.x) * size.x
+			and point.y >= -pivot.y * size.y and point.y <= (1 - pivot.y) * size.y
+	end
+
+	@ExecSpace("ClientOnly")
+	method number NativeOverflow(Entity entity)
+		-- Content length minus viewport length along the scroll axis; 0 when nothing is hidden.
+		local size = entity.UITransformComponent.RectSize
+		local grid = entity.GridViewComponent
+		if grid ~= nil then
+			if not grid.Enable or not grid.UseScroll then return 0 end
+			local lines = math.ceil(grid.TotalCount / math.max(1, grid.FixedCount))
+			if grid.FixedType == GridViewFixedType.ColumnCountFixed then
+				return grid.Padding.top + grid.Padding.bottom + lines * grid.CellSize.y
+					+ math.max(0, lines - 1) * grid.Spacing.y - size.y
+			end
+			return grid.Padding.left + grid.Padding.right + lines * grid.CellSize.x
+				+ math.max(0, lines - 1) * grid.Spacing.x - size.x
+		end
+		local layout = entity.ScrollLayoutGroupComponent
+		if layout == nil or not layout.Enable or not layout.UseScroll or layout.Type == LayoutGroupType.Grid then return 0 end
+		local vertical = layout.Type == LayoutGroupType.Vertical
+		local total = vertical and (layout.Padding.top + layout.Padding.bottom) or (layout.Padding.left + layout.Padding.right)
+		local count = 0
+		for _, child in ipairs(entity.Children:ToTable()) do
+			if child.Enable and child.UITransformComponent ~= nil then
+				total += vertical and child.UITransformComponent.RectSize.y or child.UITransformComponent.RectSize.x
+				count += 1
+			end
+		end
+		total += math.max(0, count - 1) * layout.Spacing
+		return total - (vertical and size.y or size.x)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean NativeScrollsVertically(Entity entity)
+		-- Column-fixed grids and vertical layouts scroll up/down; the rest scroll sideways.
+		local grid = entity.GridViewComponent
+		if grid ~= nil then return grid.FixedType == GridViewFixedType.ColumnCountFixed end
+		return entity.ScrollLayoutGroupComponent.Type == LayoutGroupType.Vertical
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ScrollAt(Vector2 screenPoint, number delta)
+		-- Scrolls the topmost scrollable list under the point; returns its path ("" when none takes the wheel).
+		if delta == 0 then return "" end
+		if self.WheelNatives == nil then self.WheelNatives = self:CollectWheelNatives() end
+		---@type Entity
+		local best = nil
+		local bestOrder = 0
+		local bestArea = 0
+		local function consider(entity, scrollable)
+			if not self:CanReceiveWheel(entity) or not scrollable(entity) then return end
+			if not self:IsScreenPointInside(entity, screenPoint) then return end
+			local order = self:WheelGroupOrder(entity)
+			local size = entity.UITransformComponent.RectSize
+			local area = size.x * size.y
+			if best == nil or order > bestOrder or (order == bestOrder and area < bestArea) then
+				best = entity
+				bestOrder = order
+				bestArea = area
+			end
+		end
+		for _, entity in pairs(self.WheelRecyclers or {}) do
+			consider(entity, function(e) return e.RecycleScrollView ~= nil and e.RecycleScrollView.Enable ~= false and e.RecycleScrollView.IsScrollable
+				and not e.RecycleScrollView.IsPressed end)
+		end
+		for _, entity in ipairs(self.WheelNatives) do
+			-- A list driven by RecycleScrollView is routed through the recycler, never twice.
+			consider(entity, function(e) return e.RecycleScrollView == nil and self:NativeOverflow(e) > 0 end)
+		end
+		if best == nil then return "" end
+		local step = _UIPresentationRuleCatalogLogic:GetNumber("UI_WHEEL_SCROLL_STEP")
+		local recycler = best.RecycleScrollView
+		if recycler ~= nil then
+			local move = math.max(recycler.ScrollSensitivity, step) * delta
+			if recycler.ScrollingType == _ScrollingType.Horizontal then
+				recycler:OnDrag(Vector2(move, 0))
+			else
+				recycler:OnDrag(Vector2(0, -move))
+			end
+			return best.Path
+		end
+		-- Normalized 0 is the top (or left) after ResetScrollPosition; a downward notch (delta < 0) moves toward 1.
+		local vertical = self:NativeScrollsVertically(best)
+		local axis = vertical and UITransformAxis.Vertical or UITransformAxis.Horizontal
+		local scroller = best.GridViewComponent or best.ScrollLayoutGroupComponent
+		local current = scroller:GetScrollNormalizedPosition(axis)
+		local nextValue = math.max(0, math.min(1, current - delta * step / self:NativeOverflow(best)))
+		scroller:SetScrollNormalizedPosition(axis, nextValue)
+		return best.Path
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleWheelScroll(MouseScrollEvent event)
+		-- One router for every list: the cursor rectangle decides, so cards and buttons over a list never eat the wheel.
+		self:ScrollAt(_InputService:GetCursorPosition(), event.ScrollDelta)
+	end
+
 	@ExecSpace("ClientOnly")
 	method Vector2 GetTouchPoint(Vector2 touchPoint)
 		local baseRes = Vector2(1920, 1080)

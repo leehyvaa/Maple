@@ -13,7 +13,7 @@ class LeagueResultFlowRegression(unittest.TestCase):
         manual_routes.ManualSettlementRoute.setUp(self)
         for name in ('LeagueSettlementFlowLogic', 'LeagueMatchSettlementUILogic',
                      'LeagueStandingsTransitionUILogic', 'LeagueStandingsTransitionAnimatorLogic',
-                     'UIScreenRouteLogic', 'AutoExplorationUILogic'):
+                     'UIScreenRouteLogic', 'AutoExplorationUILogic', 'LeagueChestOpeningPresenterLogic'):
             self.h.load_class(name)
         source = (ROOT / 'RootDesk/MyDesk/League/Presentation/LeagueSettlementFlowLogic.mlua').read_text(encoding='utf-8-sig')
         source = source.replace('handler OnLeagueSettlementAckResult(', 'method void OnLeagueSettlementAckResult(')
@@ -103,6 +103,24 @@ class LeagueResultFlowRegression(unittest.TestCase):
             ack(true);assert(flow.ActiveFlow==nil and growth==1)
         ''')
 
+    def test_second_match_reenables_next_after_previous_settlement_ack(self):
+        self.lua.execute(r'''
+            assert(flow:TryStartSettlementFlowWithReturn(league,nil,'OPEN_LEAGUE_ENTRY'))
+            openStandings()
+            standings:OnActionButtonClicked();ack(true)
+            assert(flow.ActiveFlow==nil and #ackRequests==1)
+            assert(not match.NextButtonEntity.ButtonComponent.Enable,'completed stage must stay locked while leaving')
+            local nextLeague=_MasterDataValueLogic:CopyValue(league)
+            nextLeague.settlement.settlementId='next-match'
+            nextLeague.settlement.roundIndex=2
+            assert(flow:TryStartSettlementFlowWithReturn(nextLeague,nil,'OPEN_LEAGUE_ENTRY'))
+            assert(_UIScreenStateLogic.CurrentScreen=='LEAGUE_MATCH_SETTLEMENT')
+            assert(match.NextButtonEntity.ButtonComponent.Enable,'previous ACK left the next match button disabled')
+            match.NextButtonHandler()
+            assert(_UIScreenStateLogic.CurrentScreen=='LEAGUE_STANDINGS_TRANSITION')
+            assert(standings.CachedSettlement.settlementId=='next-match' and #ackRequests==1)
+        ''')
+
     def test_auto_report_continues_to_match_and_final_standings(self):
         self.lua.execute(r'''
             for _,key in ipairs({'ScreenRoot','DispatchPanel','WaitingPanel','CompletePanel','ReplayPanel'})do
@@ -113,11 +131,14 @@ class LeagueResultFlowRegression(unittest.TestCase):
             end
             auto.CompleteText={Text=''};auto.WaitingText={Text=''}
             auto.DirectiveLabels={BOSS='Boss',default='Boss'};auto.ResultLabels={COMPLETE='Complete',default='Complete'}
+            _UITransitionLogic={Generation=1};_UIScreenStateLogic.CurrentScreen='REWARD_SUMMARY'
+            _RewardSummaryUILogic={OpenFinalSettlement=function(_,receipt)autoReceipt=receipt;return true end}
             auto:ShowSettlement(_HttpService:JSONEncode({league=league,job={jobId='job-A',state='SETTLEMENT',
                 dungeonId='forest',directive='BOSS',snapshot={squadId='squad-A'},
-                result={status='COMPLETE',traceCount=5,report={summary={outcomeCode='SUCCESS',resourceScore=9960}}}}}))
-            assert(auto.CompletePanel.Enable and auto.CompleteText.Text:find('9960',1,true))
-            auto:ReturnToSquad();assertMatch();openStandings()
+                result={status='COMPLETE',traceCount=5,settlement={cargo={gold=0,explorationScore=9960}},
+                    report={summary={outcomeCode='SUCCESS',exitCode='FORMAL_PORT',resourceScore=9960}}}}}))
+            assert(not auto.ScreenRoot.Enable and autoReceipt.cargo.explorationScore==9960)
+            autoReceipt.onCompleted();assertMatch();openStandings()
         ''')
 
     def test_playoff_hides_regular_points_then_restores_them_for_regular_match(self):
@@ -229,7 +250,8 @@ class LeagueResultFlowRegression(unittest.TestCase):
             assert(queuedAuto~=nil and #autoAcks==0)
             local payload=_HttpService:JSONDecode(queuedAuto)
             assert(payload.returnHomeAfterAutoAck and payload.continueAfterLeagueAck)
-            _UIScreenStateLogic.CurrentScreen='AUTO_EXPLORATION'
+            _UIScreenStateLogic.CurrentScreen='REWARD_SUMMARY'
+            _UITransitionLogic.Generation=2
             auto:ShowSettlement(queuedAuto)
             assert(#autoAcks==1 and autoAcks[1].job=='job-A' and autoAcks[1].squad=='squad-A')
             assert(auto.PendingLeagueData==nil and auto.AutoAckInFlight and auto.ReturnHomeAfterAutoAck)

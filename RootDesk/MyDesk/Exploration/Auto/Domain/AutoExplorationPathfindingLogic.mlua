@@ -100,20 +100,59 @@ script AutoExplorationPathfindingLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ChooseBossRetreatNode(table run, table party, string nodeId)
-		-- Prefer two open-edge hops from the defeated boss, then minimize nearby active squads.
+		-- Boss losses keep their authored two-hop retreat; another shared boss node may still be crossed.
+		return self:RankTwoHopRetreat(run, party, nodeId, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseDefeatRetreatNode(table run, table party, string nodeId)
+		-- Ordinary monster/rival losses retreat as far as a boss loss, but never onto or through a shared boss node.
+		return self:RankTwoHopRetreat(run, party, nodeId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsOpenRetreatHop(table run, table party, string nodeId, boolean avoidSharedBoss)
+		-- A forced retreat may cross or land only where no non-allied squad stands.
+		if avoidSharedBoss and _ExplorationRunQueryLogic:IsSharedBossNode(run, nodeId) then return false end
+		return not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseRetreatViaNode(table run, table party, table hops)
+		-- Picks the crossed node deterministically: the node the squad came from, then the emptier node, then id order.
+		local ranked = {}
+		for _, hop in ipairs(hops or {}) do
+			table.insert(ranked, { nodeId = hop, cameFrom = hop == party.lastNodeId,
+				occupants = _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, hop, party.partyId or "") })
+		end
+		table.sort(ranked, function(a, b)
+			if a.cameFrom ~= b.cameFrom then return a.cameFrom end
+			if a.occupants ~= b.occupants then return a.occupants < b.occupants end
+			return a.nodeId < b.nodeId
+		end)
+		return ranked[1] ~= nil and ranked[1].nodeId or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RankTwoHopRetreat(table run, table party, string nodeId, boolean avoidSharedBoss)
+		-- Prefer two open-edge hops from the defeat node, then minimize nearby active squads.
 		-- This is forced relocation, not AI perception: authoritative occupancy includes hidden squads.
+		-- A blocked first hop also blocks every second hop behind it; viaNodeId names the crossed node.
 		local firstRing = self:GetAvailableNeighbors(run, nodeId)
 		local distance = { [nodeId] = 0 }
 		local candidates = {}
+		local vias = {}
 		for _, neighbor in ipairs(firstRing) do distance[neighbor] = 1 end
 		for _, neighbor in ipairs(firstRing) do
-			if not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, neighbor) then
+			if self:IsOpenRetreatHop(run, party, neighbor, avoidSharedBoss) then
 				candidates[neighbor] = true
 				for _, destination in ipairs(self:GetAvailableNeighbors(run, neighbor)) do
 					if distance[destination] == nil then distance[destination] = 2 end
 					if distance[destination] == 2
-						and not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, destination) then
+						and self:IsOpenRetreatHop(run, party, destination, avoidSharedBoss) then
 						candidates[destination] = true
+						vias[destination] = vias[destination] or {}
+						table.insert(vias[destination], neighbor)
 					end
 				end
 			end
@@ -145,8 +184,10 @@ script AutoExplorationPathfindingLogic extends Logic
 			if a.familiar ~= b.familiar then return a.familiar > b.familiar end
 			return a.nodeId < b.nodeId
 		end)
-		if #ranked == 0 then return { nodeId = nodeId, blocked = true } end
-		return { nodeId = ranked[1].nodeId, blocked = false }
+		if #ranked == 0 then return { nodeId = nodeId, viaNodeId = "", distance = 0, blocked = true } end
+		local chosen = ranked[1]
+		return { nodeId = chosen.nodeId, viaNodeId = self:ChooseRetreatViaNode(run, party, vias[chosen.nodeId] or {}),
+			distance = chosen.distance, blocked = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -454,7 +495,8 @@ script AutoExplorationPathfindingLogic extends Logic
 				end
 			end
 		end
-		if knownType == "MONSTER" or knownType == "ELITE" then
+		-- A RANDOM node may draw a monster on arrival, so it carries the normal monster entry risk.
+		if knownType == "MONSTER" or knownType == "ELITE" or knownType == "RANDOM" then
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 			local encounter = node ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "") or nil
 			local normalRatio = _AutoExplorationPolicyCatalogLogic:GetInteger("ENTRY_NORMAL_POWER_RATIO_PERCENT")

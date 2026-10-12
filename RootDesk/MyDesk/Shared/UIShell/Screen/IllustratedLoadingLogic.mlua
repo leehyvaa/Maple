@@ -20,6 +20,7 @@ script IllustratedLoadingLogic extends Logic
 	property string TipPool = ""
 	property string TipKey = ""
 	property string QueuedAction = ""
+	property string RoutedAction = ""
 	property string QueuedPayload = ""
 	property integer Generation = 0
 	property number Elapsed = 0
@@ -211,6 +212,7 @@ script IllustratedLoadingLogic extends Logic
 		self.Revealing = false
 		self.RoutePending = false
 		self.QueuedAction = ""
+		self.RoutedAction = ""
 		self.QueuedPayload = ""
 		self:SelectTip(math.random(), math.random())
 		self.ArtworkTier = self:ResolveArtworkTier(_UILogic.ScreenWidth, _UILogic.ScreenHeight, "")
@@ -395,8 +397,102 @@ script IllustratedLoadingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean BeginCoveredReturn(string action, string payloadJson)
+		-- Reuse the loading owner's full-screen black cover; its own covered Navigate passes through once.
+		if self.Mode == "RETURN" then return not self.RoutePending end
+		if self.Mode ~= "" or not isvalid(self.StartupBlackout) or self.StartupBlackoutCanvas == nil then return false end
+		self.Generation += 1
+		self.Mode = "RETURN"
+		self.Elapsed = 0
+		self.FadeElapsed = 0
+		self.RoutePending = false
+		self.QueuedAction = action
+		self.QueuedPayload = payloadJson or ""
+		self.RoutedAction = ""
+		self._T.returnPhase = "OUT"
+		self._T.returnFrames = 0
+		self.Root.Enable = false
+		self.StartupBlackoutCanvas.GroupAlpha = 0
+		self.StartupBlackoutCanvas.BlocksRaycasts = true
+		self:RaiseReturnCover()
+		self.StartupBlackout.Enable = true
+		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", true)
+		log("DE-UI BLACK_RETURN_BEGIN action=" .. action)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseReturnCover()
+		-- Cover the physical viewport and stay above screens reordered during destination preparation.
+		_UIViewportLayoutLogic:CoverScreen(self.StartupBlackout, 64)
+		local group = self.StartupBlackout.Parent
+		group.Enable = true
+		_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
+		_UILogic:SetSiblingIndex(self.StartupBlackout.UITransformComponent, #group.Children:ToTable())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickCoveredReturn(number delta)
+		-- Render one fully black frame before routing, then let native layout settle before revealing HOME.
+		if self.Elapsed >= 5 then self:Cancel("RETURN_TIMEOUT"); return end
+		local duration = _ClientDisplaySettingsLogic:IsReducedMotion() and 0 or 0.25
+		local phase = self._T.returnPhase
+		self.FadeElapsed += delta
+		if phase == "OUT" then
+			self.StartupBlackoutCanvas.GroupAlpha = math.min(1, self.FadeElapsed / math.max(0.001, duration))
+			if self.FadeElapsed >= duration then
+				self.StartupBlackoutCanvas.GroupAlpha = 1
+				self._T.returnPhase = "COVERED"
+				self.FadeElapsed = 0
+				log("DE-UI BLACK_RETURN_COVERED alpha=1")
+			end
+			return
+		end
+		if phase == "COVERED" then
+			self.RoutePending = true
+			self.RoutedAction = self.QueuedAction
+			self.QueuedAction = ""
+			_UIScreenStateLogic:Navigate(self.RoutedAction, self.QueuedPayload)
+			if self.Mode ~= "RETURN" then return end
+			self:RaiseReturnCover()
+			self.FadeElapsed = 0
+			self._T.returnFrames = 0
+			self._T.returnPhase = "SETTLE"
+			log("DE-UI BLACK_RETURN_ROUTED alpha=" .. tostring(self.StartupBlackoutCanvas.GroupAlpha))
+			return
+		end
+		if phase == "SETTLE" then
+			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then
+				self.FadeElapsed = 0
+				self._T.returnFrames = 0
+				return
+			end
+			self._T.returnFrames += 1
+			if self._T.returnFrames >= 2 and self.FadeElapsed >= 0.15 then
+				self._T.returnPhase = "IN"
+				self.FadeElapsed = 0
+				log("DE-UI BLACK_RETURN_REVEAL frames=" .. tostring(self._T.returnFrames))
+			end
+			return
+		end
+		self.StartupBlackoutCanvas.GroupAlpha = math.max(0, 1 - self.FadeElapsed / math.max(0.001, duration))
+		if self.FadeElapsed >= duration then self:Cancel("DONE") end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Advance only the active loading mode; covered returns do not enter illustration warmup.
 		if self.Mode == "" then return end
+		if self.Mode == "RETURN" then
+			local step = math.max(0, delta)
+			self.Elapsed += step
+			local ok = pcall(function() self:TickCoveredReturn(step) end)
+			if not ok then
+				log_warning("DE-UI BLACK_RETURN_FAILED")
+				self:Cancel("RETURN_ERROR")
+			end
+			return
+		end
 		self.Elapsed += delta
 		self:TickStartupWarmup()
 		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
@@ -423,6 +519,7 @@ script IllustratedLoadingLogic extends Logic
 			if self.QueuedAction ~= "" then
 				local action = self.QueuedAction
 				self.QueuedAction = ""
+				self.RoutedAction = action
 				self.RoutePending = true
 				_UIScreenStateLogic:Navigate(action, self.QueuedPayload)
 				return
@@ -476,6 +573,8 @@ script IllustratedLoadingLogic extends Logic
 		end
 		self.Generation += 1
 		self.Mode = ""
+		self._T.returnPhase = nil
+		self._T.returnFrames = 0
 		self.Ticket = ""
 		_UIViewportLayoutLogic:StopLoadingLayout()
 		self.Root.Enable = false
@@ -494,8 +593,15 @@ script IllustratedLoadingLogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnNavigation(UIPresentationEvent event)
 		if event.Topic ~= "NAVIGATION" or self.Mode == "" then return end
+		if self.Mode == "RETURN" then
+			local expectedReturn = self.RoutePending and self.RoutedAction or self.QueuedAction
+			if event.Action ~= expectedReturn then self:Cancel("NAVIGATION") end
+			return
+		end
 		local expected = self.Mode == "STARTUP" and "OPEN_PRODUCT_HOME"
 			or (self.Mode == "MANUAL" and "OPEN_MANUAL" or "OPEN_AUTO_REPLAY")
+		-- Live auto enters the shared manual map; retain the overlay through its owned transition.
+		if self.RoutePending and self.RoutedAction ~= "" then expected = self.RoutedAction end
 		if event.Action ~= expected then self:Cancel("NAVIGATION") end
 	end
 
