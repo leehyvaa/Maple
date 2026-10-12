@@ -17,16 +17,19 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		local label = entity.TextGUIRendererComponent
 		table.insert(self._T.saved, { entity = entity, enabled = entity.Enable,
 			position = transform.anchoredPosition, size = transform.RectSize,
-			alignment = label ~= nil and label.HorizontalAlignment or nil })
+			alignment = label ~= nil and label.HorizontalAlignment or nil,
+			fontSize = label ~= nil and label.FontSize or nil,
+			minSize = label ~= nil and label.MinSize or nil,
+			maxSize = label ~= nil and label.MaxSize or nil })
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PlaceStatus(string path, number y, number width, number height)
-		-- Centers shared controls for mining; Cancel restores the other games' layout.
+	method void PlaceStatus(string path, number x, number y, number width, number height)
+		-- Places shared controls inside mining's status cards; Cancel restores the other games' layout.
 		local part = self:Part(path)
 		if not isvalid(part) then return end
 		self:Remember(part)
-		part.UITransformComponent.anchoredPosition = Vector2(0, y)
+		part.UITransformComponent.anchoredPosition = Vector2(x, y)
 		part.UITransformComponent.RectSize = Vector2(width, height)
 		if part.TextGUIRendererComponent ~= nil then
 			part.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Center
@@ -44,16 +47,21 @@ script ManualExplorationMiningPresenterLogic extends Logic
 			local entity = ctx[key]
 			if isvalid(entity) then self:Remember(entity) entity.Enable = false end
 		end
-		self:PlaceStatus("FeedbackText", -196, 760, 36)
-		self:PlaceStatus("ProgressTrack", -230, 560, 16)
-		self:PlaceStatus("RoundText", -257, 700, 30)
-		self:PlaceStatus("ScoreText", -287, 360, 28)
-		self:PlaceStatus("ActionButton", -351, 340, 96)
-		local hint = self:Part("InputHint")
-		self:Remember(hint)
-		if isvalid(hint) then hint.Enable = false end
+		self:PlaceStatus("FeedbackText", 0, -211, 900, 38)
+		self:PlaceStatus("ProgressTrack", 0, -278, 880, 12)
+		self:PlaceStatus("RoundText", 0, -247, 880, 30)
+		self:PlaceStatus("ScoreText", -346, -350, 246, 64)
+		self:PlaceStatus("ActionButton", 0, -348, 340, 88)
+		self:PlaceStatus("InputHint", 346, -350, 246, 64)
+		self:PlaceStatus("Instruction", 0, 251, 920, 60)
+		local instruction = self:Part("Instruction")
+		if isvalid(instruction) then
+			instruction.TextGUIRendererComponent.FontSize = 24
+			instruction.TextGUIRendererComponent.MinSize = 22
+			instruction.TextGUIRendererComponent.MaxSize = 24
+		end
 		local action = self:Part("ActionButton")
-		if isvalid(action) then action.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.mining_action") .. "\nSPACE" end
+		if isvalid(action) then action.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.mining_action") end
 		local miner = self:Part("MiningPanel/Miner")
 		if isvalid(miner) then miner.Enable = true end
 		round.quadrant = 1
@@ -61,6 +69,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		self:SyncCostume()
 		self:Frame(round, 0)
 		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=pickaxe_above footer=center")
+		log("[VRF] MINING_UI_POLISH_READY theme=brass_teal progressWidth=880 actionHeight=88 inputHint=visible")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -160,6 +169,11 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				row.entity.UITransformComponent.anchoredPosition = row.position
 				row.entity.UITransformComponent.RectSize = row.size
 				if row.alignment ~= nil then row.entity.TextGUIRendererComponent.HorizontalAlignment = row.alignment end
+				if row.fontSize ~= nil then
+					row.entity.TextGUIRendererComponent.FontSize = row.fontSize
+					row.entity.TextGUIRendererComponent.MinSize = row.minSize
+					row.entity.TextGUIRendererComponent.MaxSize = row.maxSize
+				end
 			end
 		end
 		local miner = self:Part("MiningPanel/Miner")
