@@ -1,0 +1,97 @@
+@Logic
+script PersistenceWriteRecoveryLogic extends Logic
+
+	method string CompareSnapshot(table expected, table before, string journalKey, table actual)
+		-- A matching marker and every exact value prove this immutable transaction landed.
+		local matched = actual[journalKey] == expected[journalKey]
+		if matched then
+			for key, raw in pairs(expected) do
+				if actual[key] ~= raw then return "CONFLICT" end
+			end
+			return "COMMITTED"
+		end
+		if actual[journalKey] ~= nil then return "CONFLICT" end
+		for key, _ in pairs(expected) do
+			if key ~= journalKey and (type(before[key]) ~= "string" or actual[key] ~= before[key]) then
+				return "UNKNOWN"
+			end
+		end
+		return "UNCHANGED"
+	end
+
+	method boolean CompleteAck(table keys, table saved)
+		-- Native ACKs must contain every submitted key; a zero code alone is insufficient.
+		if saved == nil then return false end
+		local found = {}
+		for _, key in ipairs(saved) do found[key] = true end
+		for _, key in ipairs(keys) do if not found[key] then return false end end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(table request, table ports)
+		-- Keep the caller's operation/write gate held. Never re-run the business command or recollect data.
+		local result = { ok = false, code = request.code, reads = 0, retries = 0, resolution = "UNRESOLVED" }
+		if request.code ~= 1000001 and request.code ~= 1000004 and request.code ~= 0 then return result end
+		local expected, before, keys = {}, {}, {}
+		for key, raw in pairs(request.values or {}) do
+			if type(key) ~= "string" or type(raw) ~= "string" then return result end
+			expected[key] = raw
+			table.insert(keys, key)
+			before[key] = (request.before or {})[key]
+		end
+		local journalKey = request.journalKey or ""
+		if #keys < 2 or #keys > 20 or expected[journalKey] == nil then return result end
+		table.sort(keys)
+		local currentCode = request.code
+		for attempt = 1, 3 do
+			if not ports.alive() then result.resolution = "CLOSING"; return result end
+			ports.pause(2)
+			if not ports.alive() then result.resolution = "CLOSING"; return result end
+			local readOk, snapshot = pcall(function() return ports.read(keys) end)
+			result.reads += 1
+			if not ports.alive() then result.resolution = "CLOSING"; return result end
+			if not readOk or type(snapshot) ~= "table" then
+				result.resolution = "READ_EXCEPTION"
+			elseif snapshot.code ~= 0 then
+				result.readCode = snapshot.code
+				result.resolution = "READ_FAILED"
+				if snapshot.code ~= 1000001 and snapshot.code ~= 1000004 then return result end
+			elseif type(snapshot.values) ~= "table" then
+				result.resolution = "READ_INVALID"; return result
+			else
+				local state = self:CompareSnapshot(expected, before, journalKey, snapshot.values)
+				result.resolution = state
+				if state == "COMMITTED" then
+					result.ok, result.code, result.keys = true, 0, keys
+					log("[VRF] PERSIST_RECOVERY_CONFIRMED reads=" .. tostring(result.reads) .. " retries=" .. tostring(result.retries))
+					return result
+				end
+				if state == "CONFLICT" then return result end
+				-- Only a completed InternalError plus an exact unchanged baseline permits a retry.
+				-- Timeout/exception/absent receipt alone never proves that a write did not land.
+				local tutorial = request.reason == "TUTORIAL_PROGRESS" or request.reason == "TUTORIAL_INTRO_CARD"
+				if state == "UNCHANGED" and currentCode == 1000001 and tutorial and attempt < 3 then
+					local wrote, ack = pcall(function() return ports.write(expected) end)
+					result.retries += 1
+					if not ports.alive() then result.resolution = "CLOSING"; return result end
+					if not wrote or type(ack) ~= "table" then
+						currentCode = -1
+						result.resolution = "WRITE_EXCEPTION"
+					else
+						currentCode, result.code = ack.code, ack.code
+						if ack.code == 0 and self:CompleteAck(keys, ack.keys) then
+							result.ok, result.keys, result.resolution = true, keys, "RETRIED"
+							log("[VRF] PERSIST_RECOVERY_RETRIED reads=" .. tostring(result.reads) .. " retries=" .. tostring(result.retries))
+							return result
+						end
+						if ack.code ~= 0 and ack.code ~= 1000001 and ack.code ~= 1000004 then return result end
+					end
+				end
+			end
+		end
+		log("[VRF] PERSIST_RECOVERY_UNRESOLVED resolution=" .. result.resolution)
+		return result
+	end
+
+end

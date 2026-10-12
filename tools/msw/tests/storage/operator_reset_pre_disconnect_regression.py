@@ -159,11 +159,14 @@ hint.TargetUserId='';hint.TargetProfileCode='target'
 _OperatorOperationRecoveryLogic:OnOperatorHint(hint);assert(calls==2,'profile-routed remote targets need no actor-local UserId')
 ''')
 h.load_class('OperatorAccountResetUILogic', {'ReceiveProgress', 'ShowOperation'})
+h.load_class('AccountMaintenanceOverlayLogic')
 h.lua.execute(r'''
 local ui=_OperatorAccountResetUILogic
 _UIScreenStateLogic={AccountMaintenanceBlocked=false}
 _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function()return true end}
 ui.AccountBlocker={Enable=false};ui.AccountBlockerText={Text=''}
+_AccountMaintenanceOverlayLogic.Blocker=ui.AccountBlocker
+_AccountMaintenanceOverlayLogic.Message=ui.AccountBlockerText
 local text=''
 ui.C=function(_,key)return key end
 ui.IsVisible=function()return true end

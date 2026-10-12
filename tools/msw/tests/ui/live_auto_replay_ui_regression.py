@@ -14,6 +14,7 @@ class LiveReplayUIRegression(unittest.TestCase):
         self.h.load_class('SupportDiagnosticLogic')
         self.h.load_class('LiveAutoExplorationUILogic')
         self.h.load_class('MasterDataValueLogic')
+        self.h.load_class('ManualExplorationMapViewPolicyLogic', {'CaptureBossObservation'})
         self.lua.execute('''
             live=_LiveAutoExplorationUILogic
             live._T={};live.JobId='job';live.PlayingBattleId='job:1'
@@ -45,6 +46,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 GetRequestDeadline=function() return view.RequestDeadline end,
                 SetRequestDeadline=function(value) view.RequestDeadline=value end,
                 GetRun=function() return view.Run end,
+                GetManual=function() return view.Manual end,
                 GetPlayerParty=function() return view.Manual and view.Manual.parties.P01 end,
                 SetRun=function(value) view.Run=value end,
                 SetManual=function(value) view.Manual=value end,

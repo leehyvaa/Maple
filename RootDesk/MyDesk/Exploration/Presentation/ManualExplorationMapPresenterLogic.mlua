@@ -30,6 +30,22 @@ script ManualExplorationMapPresenterLogic extends Logic
 	property table NodeVisuals = nil
 	property table EdgeVisuals = nil
 	property table HeldRivalMarkers = nil
+	property table BossMarkerStates = {}
+	property table BossMarkerMotions = {}
+	property integer BossMarkerTimerId = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Start each client session with no retained marker motion or pooled offsets.
+		self:ResetBossMarkerMotion()
+		log("[VRF] BOSS_MARKER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- A Logic outlives UI roots, so its animation timer must be released explicitly.
+		self:ResetBossMarkerMotion()
+	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplySpriteStyleColor(SpriteGUIRendererComponent sprite, string styleId)
@@ -80,6 +96,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReleaseMapPool()
 		-- Destroys runtime clones so a stale graph cannot survive screen reset.
+		self:ResetBossMarkerMotion()
 		self:ResetTerrainBackdrop()
 		for _, entity in ipairs(self.NodePoolList or {}) do
 			if isvalid(entity) then
@@ -556,6 +573,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RefreshTerrainLayout()
+		-- The shell calls this after fitting GraphClip, before reveal; no player movement is required.
+		if not self.TerrainRepeatEnabled or not isvalid(self.TerrainLayer) then return end
+		self:ApplyTerrainCamera(self.TerrainFocus)
+		log("[VRF] TERRAIN_LAYOUT size=" .. tostring(self.TerrainTileSize) .. " tiles=" .. tostring(#self.TerrainTiles))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyTerrainCamera(Vector2 focusPosition)
 		-- Wraps absolute graph coordinates without changing their speed, direction or return position.
 		self.TerrainFocus = focusPosition
@@ -572,8 +597,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 		for index, tile in ipairs(self.TerrainTiles) do
 			local column = (index - 1) % 3 - 1
 			local row = math.floor((index - 1) / 3) - 1
-			tile.UITransformComponent.anchoredPosition = Vector2(x + column * size, y + row * size)
-			if resize then tile.UITransformComponent.RectSize = Vector2(size, size) end
+			local transform = tile.UITransformComponent
+			transform.anchoredPosition = Vector2(x + column * size, y + row * size)
+			-- A cached viewport size cannot prove the live tile rectangle survived another layout owner.
+			if resize or math.abs(transform.RectSize.x - size) > 0.01 or math.abs(transform.RectSize.y - size) > 0.01 then
+				transform.RectSize = Vector2(size, size)
+			end
 		end
 	end
 
@@ -623,6 +652,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearMapGraph()
 		-- Callers reset the journal presenter first; it reads this presenter's node pool, never the reverse.
+		self:ResetBossMarkerMotion()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		-- Blanks the whole runtime map pool so a screen without server data shows loading, never the
 		-- previous run's graph. Empty beats stale for node, edge, and rival layers alike.
@@ -749,7 +779,115 @@ script ManualExplorationMapPresenterLogic extends Logic
 			end
 		end
 		self._T.nodeVisualWrites, self._T.nodeVisualReuses = written, reused
+		self:ReconcileBossMarkerMotion(nodeDTOs)
 		self:RaiseBossSighting(nodeDTOs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishBossMarkerMotion(string tier)
+		-- Restore the authored local anchor before the pooled marker is reused or hidden.
+		local motion = (self.BossMarkerMotions or {})[tier]
+		if motion ~= nil and isvalid(motion.marker) and isvalid(motion.marker.UITransformComponent) then
+			motion.marker.UITransformComponent.anchoredPosition = Vector2(motion.baseX, motion.baseY)
+		end
+		self.BossMarkerMotions[tier] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetBossMarkerMotion()
+		-- Cancel motion on close, replay handoff and pool release; invalidate any queued old callback.
+		if self.BossMarkerTimerId > 0 then _TimerService:ClearTimer(self.BossMarkerTimerId) end
+		self.BossMarkerTimerId = 0
+		self._T.bossMarkerGeneration = (self._T.bossMarkerGeneration or 0) + 1
+		for tier, _ in pairs(self.BossMarkerMotions or {}) do self:FinishBossMarkerMotion(tier) end
+		self.BossMarkerMotions = {}
+		self.BossMarkerStates = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReconcileBossMarkerMotion(table nodeDTOs)
+		-- Only a previously seen mobile boss may travel between two currently observable nodes.
+		-- New sightings appear at their disclosed node; remote, dead and missing bosses never animate.
+		local current, observable, starts = {}, {}, {}
+		for _, dto in ipairs(nodeDTOs or {}) do
+			if dto.active == true then
+				observable[dto.nodeId] = dto.bossObservable == true
+				if dto.bossVisible == true and dto.bossDefeated ~= true
+					and (dto.bossTier == "HIDDEN" or dto.bossTier == "DIMENSIONAL") then
+					current[dto.bossTier] = { key = tostring(dto.key or ""), nodeId = dto.nodeId,
+						monsterId = dto.bossMonsterId or "", x = dto.position.x, y = dto.position.y }
+				end
+			end
+		end
+		self.BossMarkerMotions = self.BossMarkerMotions or {}
+		for _, tier in ipairs({ "HIDDEN", "DIMENSIONAL" }) do
+			local previous = (self.BossMarkerStates or {})[tier]
+			local target = current[tier]
+			local motion = self.BossMarkerMotions[tier]
+			local node = target ~= nil and self:GetNodeEntity(target.key) or nil
+			local marker = isvalid(node) and node:GetChildByName("BossMarker") or nil
+			local changed = previous == nil or target == nil or previous.key ~= target.key
+				or previous.monsterId ~= target.monsterId or previous.x ~= target.x or previous.y ~= target.y
+			local fromX, fromY = previous ~= nil and previous.x or 0, previous ~= nil and previous.y or 0
+			if motion ~= nil then
+				if isvalid(motion.marker) and isvalid(motion.marker.UITransformComponent) then
+					local position = motion.marker.UITransformComponent.anchoredPosition
+					fromX = fromX + position.x - motion.baseX
+					fromY = fromY + position.y - motion.baseY
+				end
+				if changed or marker ~= motion.marker or observable[motion.fromNodeId] ~= true then
+					self:FinishBossMarkerMotion(tier)
+				end
+			end
+			if changed and previous ~= nil and target ~= nil and previous.nodeId ~= target.nodeId
+				and previous.monsterId ~= "" and previous.monsterId == target.monsterId
+				and observable[previous.nodeId] == true and observable[target.nodeId] == true
+				and isvalid(marker) and isvalid(marker.UITransformComponent) then
+				table.insert(starts, { tier = tier, marker = marker, fromNodeId = previous.nodeId,
+					toNodeId = target.nodeId, dx = fromX - target.x, dy = fromY - target.y })
+			end
+		end
+		-- Restore every previous offset before reusing any destination (two mobile bosses can swap nodes).
+		for _, motion in ipairs(starts) do
+			local base = motion.marker.UITransformComponent.anchoredPosition
+			motion.baseX, motion.baseY, motion.startedAt = base.x, base.y, _UtilLogic.ElapsedSeconds
+			self.BossMarkerMotions[motion.tier] = motion
+			motion.marker.UITransformComponent.anchoredPosition = Vector2(base.x + motion.dx, base.y + motion.dy)
+			log("[VRF] BOSS_MARKER_MOVE tier=" .. motion.tier .. " from=" .. motion.fromNodeId .. " to=" .. motion.toNodeId)
+		end
+		self.BossMarkerStates = current
+		if next(self.BossMarkerMotions) == nil then
+			if self.BossMarkerTimerId > 0 then _TimerService:ClearTimer(self.BossMarkerTimerId) end
+			self.BossMarkerTimerId = 0
+		elseif self.BossMarkerTimerId == 0 then
+			self._T.bossMarkerGeneration = (self._T.bossMarkerGeneration or 0) + 1
+			local generation = self._T.bossMarkerGeneration
+			self.BossMarkerTimerId = _TimerService:SetTimerRepeat(function()
+				if generation == self._T.bossMarkerGeneration then self:TickBossMarkerMotion() end
+			end, _ManualExplorationPresentationCatalogLogic:GetNumber("RIVAL_MOVE_TICK_SECONDS"), 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickBossMarkerMotion()
+		-- Move portrait, HP and combat badge together, with the same duration as rival map markers.
+		local duration = math.max(0.01, _ManualExplorationPresentationCatalogLogic:GetNumber("RIVAL_MOVE_DURATION_SECONDS"))
+		for tier, motion in pairs(self.BossMarkerMotions or {}) do
+			local marker = motion.marker
+			local progress = math.min(1, math.max(0, (_UtilLogic.ElapsedSeconds - motion.startedAt) / duration))
+			if not isvalid(marker) or not marker.EnabledInHierarchy or not isvalid(marker.UITransformComponent) or progress >= 1 then
+				self:FinishBossMarkerMotion(tier)
+				log("[VRF] BOSS_MARKER_MOVE_END tier=" .. tier .. " progress=" .. tostring(progress))
+			else
+				local remaining = 1 - progress * progress * (3 - 2 * progress)
+				marker.UITransformComponent.anchoredPosition = Vector2(motion.baseX + motion.dx * remaining,
+					motion.baseY + motion.dy * remaining)
+			end
+		end
+		if next(self.BossMarkerMotions) == nil and self.BossMarkerTimerId > 0 then
+			_TimerService:ClearTimer(self.BossMarkerTimerId)
+			self.BossMarkerTimerId = 0
+		end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -52,6 +52,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Cache the validated request policy once for the client session.
+		self:ClearPersistQueue()
 		self:ClearAdvance()
 		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_TIMEOUT_SECONDS")
 		-- Initializes the data-driven tutorial and its semantic target registry.
@@ -417,7 +418,9 @@ script TutorialFlowLogic extends Logic
 			_OnboardingPresentationGateLogic.HelpButtonSpotlight = false
 		end
 		self.StarterReady = state.rewardGranted == true
-		self.GrantGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
+		local incomingGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
+		if incomingGeneration ~= self.GrantGeneration then self:ClearPersistQueue() end
+		self.GrantGeneration = incomingGeneration
 		if self.Completed or self.Skipped then
 			self:Hide()
 		elseif state.rewardGranted ~= true then
@@ -795,6 +798,8 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Coalesce tutorial-only progress while retaining the latest unacknowledged step.
+		self:PumpPersist(delta)
 		-- A lost grant is reconciled by a fresh server snapshot, never by assuming payment.
 		if self.GrantRequestInFlight then
 			self.GrantRequestElapsed += delta
@@ -1162,15 +1167,65 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Persist()
+		-- Keep one request in flight; newer progress replaces only the unsent request.
+		local signature = self.ActiveFlowId .. ":" .. self.ActiveStepId .. ":" .. tostring(self.GrantGeneration)
+			.. ":" .. tostring(self.Completed) .. ":" .. tostring(self.Skipped)
+		if signature == self._T.persistConfirmed then return end
+		if self._T.persistSubmitted ~= nil and self._T.persistSubmitted.signature == signature then return end
+		self._T.persistPending = { flowId = self.ActiveFlowId, stepId = self.ActiveStepId, completed = self.Completed,
+			skipped = self.Skipped, generation = self.GrantGeneration, signature = signature, attempts = 0 }
+		self:PumpPersist(0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPersistQueue()
+		-- Retire all delayed work on reset/reconnect; a prior grant generation must never be resent.
+		self.LatestPersistRequestId = ""
+		self._T.persistPending, self._T.persistSubmitted, self._T.persistConfirmed = nil, nil, nil
+		self._T.persistElapsed, self._T.persistDelay = 0, 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PumpPersist(number delta)
+		-- Only monotonic tutorial progress retries here, never grants, currency or other game commands.
+		if _UIScreenStateLogic.AccountMaintenanceBlocked then return end
+		if self.LatestPersistRequestId ~= "" then
+			self._T.persistElapsed = (self._T.persistElapsed or 0) + delta
+			if self._T.persistElapsed < (self._T.requestTimeoutSeconds or 30) then return end
+			self:CompletePersist(false)
+		end
+		self._T.persistDelay = math.max(0, (self._T.persistDelay or 0) - delta)
+		if self._T.persistDelay > 0 then return end
+		local pending = self._T.persistPending
+		if pending == nil then return end
+		if pending.generation ~= self.GrantGeneration or pending.attempts >= 3 then self._T.persistPending = nil; return end
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
+		pending.attempts += 1
+		self._T.persistPending, self._T.persistSubmitted = nil, pending
+		self._T.persistElapsed = 0
 		self.PersistGeneration += 1
 		local requestId = "tutorial-save-" .. tostring(self.PersistGeneration) .. ":" .. _UtilLogic:NewGuid()
 		self.LatestPersistRequestId = requestId
 		bridge:InvalidateSnapshotCache("TutorialProgress")
-		_GameRequestBridgeTutorialLogic:RequestPersist(bridge, self.ActiveFlowId, self.ActiveStepId,
-			self.Completed, self.Skipped, self.GrantGeneration, requestId)
+		_GameRequestBridgeTutorialLogic:RequestPersist(bridge, pending.flowId, pending.stepId,
+			pending.completed, pending.skipped, pending.generation, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompletePersist(boolean succeeded)
+		-- Late responses are filtered by the request ID before this method is entered.
+		local submitted = self._T.persistSubmitted
+		self.LatestPersistRequestId, self._T.persistSubmitted, self._T.persistElapsed = "", nil, 0
+		if submitted == nil or submitted.generation ~= self.GrantGeneration then return end
+		if succeeded then
+			self._T.persistConfirmed = submitted.signature
+		else
+			if self._T.persistPending == nil and submitted.attempts < 3 then self._T.persistPending = submitted end
+			self._T.persistDelay = 2
+			if submitted.attempts >= 3 then log_warning("DE-TUTORIAL SAVE_RETRY_EXHAUSTED") end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1237,9 +1292,9 @@ script TutorialFlowLogic extends Logic
 		end
 		if event.Action == "TutorialPersist" then
 			if envelope == nil or envelope.clientActionId ~= self.LatestPersistRequestId then return end
-			self.LatestPersistRequestId = ""
 			if envelope.ok then log("DE-TUTORIAL SAVE_OK request=" .. tostring(envelope.clientActionId))
 			else log_warning("DE-TUTORIAL SAVE_FAILED code=" .. tostring(envelope.code)) end
+			self:CompletePersist(envelope.ok == true)
 			return
 		end
 		if event.Action ~= "Load" then return end
@@ -1259,6 +1314,8 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Retire request IDs before releasing tutorial presentation resources.
+		self:ClearPersistQueue()
 		-- Releases tutorial timers and all semantic target event bindings.
 		self.GrantRequestInFlight = false
 		self.LatestGrantRequestId = ""

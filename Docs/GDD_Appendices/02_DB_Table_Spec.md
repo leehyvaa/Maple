@@ -77,6 +77,8 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 
 부분 원자 저장이 QuestProgress·AchievementProgress·GameplayFactOutbox 중 하나를 선택하면 PlayerSaveCoordinatorComponent.IncludeBufferedExploration이 나머지 dirty 사실 도메인도 선택해 진행과 ACK를 함께 확정한다. 그 밖의 선택하지 않은 멤버는 마지막 저장 성공본으로 채운다. 관련 없는 미확정 메모리를 같이 저장하지 않는다. 물리 키 성공 ACK는 그 요청에서 선택한 논리 도메인에만 매핑하고, generation이 같은 경우만 dirty를 해제한다. 영수증·opsjournal은 묶음 밖에서 기존 원자 저장에 참여한다.
 
+2026-10-12 저장 응답 복구의 `state.physicalConfirmed`는 로드/ACK에서 얻은 고정 계정 물리 키 원문을 보관하는 서버 메모리다. 영구 필드·스키마·키를 추가하지 않고 영수증/저널을 누적 캐시하지 않는다. 확정 실패 시 이 원문과 같은 요청의 기존 opsjournal을 재조회로 대조하며, 신규 계정이나 손상된 값을 추정해 채우지 않는다. `DE_LIVEOPS_HEALTH` v1에는 선택 진단 목록 `incidents`(사건 ID·작업·네이티브 오류·단계·결과·프로필·시각·읽기/재시도 횟수)를 동봉할 수 있다. 기존 수집기와 `DE_LIVEOPS_OBSERVATIONS_V1`의 `sample:<sampleId>`·`sample` 태그를 유지하며 계정 데이터 본문은 넣지 않는다.
+
 `EnableBundleMigrations=true`인 bootstrap은 모든 도메인을 검증한 뒤 기존 물리 원본과 참조 본문을 `account-bundle-20260924` 복구 사본에 보관하고, 두 묶음을 같은 bootstrap 트랜잭션으로 확정한다. 구형 잔존 키는 삭제하지 않지만 묶음이 있으면 읽기 근거로 사용하지 않는다. 손상·알 수 없는 포맷·멤버 누락 시 이전 개별 키로 되돌아가지 않고 로드·저장을 차단한다. 로그인은 호환용 13주소 일괄 조회를 유지하므로 이 변경을 Get 절감으로 계산하지 않는다.
 
 운영 조회·내보내기는 같은 확장 reader를 사용하며 조회 중 변환/저장은 하지 않는다. 원본 보관은 묶음을 풀어 다시 직렬화하지 않고 물리 바이트 그대로 복사한다. writer 플래그를 꺼도 기존 묶음의 reader와 writer는 유지한다. 배포·롤백 서버 모두 이 reader를 포함해야 하며 이전 개별 키를 읽는 구버전으로 되돌리지 않는다.

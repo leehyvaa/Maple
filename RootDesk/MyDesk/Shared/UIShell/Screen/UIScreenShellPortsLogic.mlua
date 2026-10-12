@@ -100,9 +100,14 @@ script UIScreenShellPortsLogic extends Logic
 	method void RegisterLayoutPorts()
 		-- Layout and loading shells read screen-owned widgets only through these providers.
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:PrepareDetailGeometry() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MANUAL_DUNGEON", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.AUTO_REPLAY", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MINIGAME_TEST_RUN", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
 		_UISafeContentLayoutLogic:RegisterSafeContentPort("dispatchMemberRecycler", function() return _ExpeditionDispatchUILogic.MemberRecycler end)
 		_UISafeContentLayoutLogic:RegisterSafeContentPort("leagueMemberRecycler", function() return _LeagueEntryUILogic.MemberRecycler end)
 		_UISafeContentLayoutLogic:RegisterSafeContentPort("ownsEntityLayout", function(entity)
+			-- The terrain presenter owns tile sizes and camera offsets, including during viewport refits.
+			if entity.Path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/TerrainLayer" then return true end
 			-- Warehouse owns its two content subtrees; common fitting must not refresh or centre their grids.
 			if _WarehousePresentationLogic.Context == nil or not _WarehousePresentationLogic:IsWarehouse() then return false end
 			return entity.Path == "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab"

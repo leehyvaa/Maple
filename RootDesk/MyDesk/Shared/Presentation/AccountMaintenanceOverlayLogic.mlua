@@ -1,0 +1,73 @@
+@Logic
+script AccountMaintenanceOverlayLogic extends Logic
+
+	property Entity Blocker = "140552b5-db30-40e7-a2a9-3a93e8f267f6"
+	property TextGUIRendererComponent Message = "cf4b96de-1eca-4b8b-b633-f7c17889ae88"
+	property table Claims = {}
+	property table Retired = {}
+	property table RetiredOrder = {}
+
+	@ExecSpace("ClientOnly")
+	method void SetClaim(string source, string claimId, string message, integer priority)
+		-- Reset and persistence own separate claims; one completion cannot dismiss the other barrier.
+		if claimId == "" or self.Retired[source .. ":" .. claimId] then return end
+		local previous = self.Claims[source]
+		if previous ~= nil and previous.id == claimId and previous.priority > priority then return end
+		if previous ~= nil and previous.id ~= claimId then self:Retire(source, previous.id) end
+		self.Claims[source] = { id = claimId, message = message, priority = priority }
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Retire(string source, string claimId)
+		-- Bound late-RPC suppression to this client play session.
+		if source ~= "PERSISTENCE" then return end
+		local key = source .. ":" .. claimId
+		if self.Retired[key] then return end
+		self.Retired[key] = true
+		table.insert(self.RetiredOrder, key)
+		if #self.RetiredOrder > 64 then self.Retired[table.remove(self.RetiredOrder, 1)] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release(string source, string claimId)
+		-- A late success only releases its matching claim, never a newer incident or account reset.
+		self:Retire(source, claimId)
+		if self.Claims[source] ~= nil and self.Claims[source].id == claimId then self.Claims[source] = nil end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Reuse the existing full-screen maintenance asset and its topmost input-blocking order.
+		local selected = nil
+		for _, claim in pairs(self.Claims) do
+			if selected == nil or claim.priority > selected.priority then selected = claim end
+		end
+		local blocked = selected ~= nil
+		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
+		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked
+		if isvalid(self.Blocker) then self.Blocker.Enable = blocked end
+		if isvalid(self.Message) and selected ~= nil then self.Message.Text = selected.message end
+		if blocked then _UIPresentationOverlayOrderLogic:EnsureGlobalOrder() end
+		log("[VRF] ACCOUNT_STATUS_OVERLAY blocked=" .. tostring(blocked) .. " id=" .. tostring(selected ~= nil and selected.id or ""))
+	end
+
+	@ExecSpace("Client")
+	method void ReceivePersistence(string incidentId, string state)
+		-- Targeted server notification, independent of gameplay request readiness and modal navigation.
+		if state == "DONE" then self:Release("PERSISTENCE", incidentId); return end
+		local key = state == "TERMINAL" and "ui.support.persistence_reconnect" or "ui.support.persistence_checking"
+		local message = _PresentationCopyCatalogLogic:Text(key) .. "\n"
+			.. _PresentationCopyCatalogLogic:Text("ui.support.persistence_incident") .. " " .. incidentId
+		self:SetClaim("PERSISTENCE", incidentId, message, state == "TERMINAL" and 200 or 100)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- A barrier never carries into a later client session.
+		self.Claims, self.Retired, self.RetiredOrder = {}, {}, {}
+		self:Render()
+	end
+
+end

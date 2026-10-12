@@ -526,6 +526,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		-- Applies one MOVE_PARTY replay row to either the player squad or a rival marker.
 		if row.partyId == party.partyId then
 			local fromNodeId = party.nodeId
+			manual.presentationBossObservation = _ManualExplorationMapViewPolicyLogic:CaptureBossObservation(manual)
+			manual.presentationObservationNodeId = fromNodeId
 			party.nodeId = row.argument
 			party.visited[row.argument] = true
 			party.discoveredNodeTypes[row.argument] = _ManualExplorationMapViewPolicyLogic:GetCanonicalNodeType(manual, row.argument)
@@ -1024,6 +1026,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if c == nil then return end
 
 		-- Stops presentation timers and releases its owned runtime state.
+		local manual = c.GetManual ~= nil and c.GetManual() or nil
+		if manual ~= nil then
+			manual.presentationObservationNodeId = nil
+			manual.presentationBossObservation = nil
+		end
+		_ManualExplorationMapPresenterLogic:ResetBossMarkerMotion()
 		if c.GetMarkerTimerId() > 0 then
 			_TimerService:ClearTimer(c.GetMarkerTimerId())
 		end

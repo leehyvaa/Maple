@@ -535,6 +535,10 @@ UserLeaveEvent
 
 위 로그인 성공 경로는 훅이 로드 상태를 실패로 바꾸면 즉시 중단한다. `RunLogin(owner, canContinue)`의 조건 함수는 DBManager가 제공하므로 Registry는 저장 Component나 개별 Application에 의존하지 않는다. `BlockUnsafeSaves` 이후에는 원래 terminal 실패를 유지하고 뒤 훅·autosave 등록·LOAD_OK를 실행하지 않는다.
 
+2026-10-12: 준비된 계정의 journal 원자 저장은 `BlockUnsafeSaves`에 앞서 기존 쓰기 점유를 유지한 채 최대 3회(각 2초 간격) 원문 재조회를 할 수 있다. 이미 전부 반영된 동일 transaction은 성공으로 인정하고, InternalError와 정확한 미변경 원문이 확인된 튜토리얼 진행만 동일 문자열을 최대 2회 재전송한다. timeout·충돌·증거 부족은 재쓰기하지 않는다. 해결되지 않으면 요청/저장 차단을 유지하고 사건 ID 안내 후 5초 뒤 기존 `KickUser(WorldError)`로 종료한다(타이머 예약 불가 시 즉시 종료). 새 접속은 MSW 수명주기에 따라 처음부터 로드하며 계정 lease/수동 잠금 해제는 없다.
+
+읽기 재시도의 네이티브 오류 허용 목록은 `1000001`·`1000004`·`1000006`이다. `CATALOG_NOT_READY`의 기존 제한 재시도는 유지한다. 오류별 사건 ID와 종료 플래그는 서버 메모리에만 두고, 실패 후 도착한 로드 타이머가 계정 준비 상태를 다시 열지 못하게 한다.
+
 `FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다. `LoadAndBootstrap`는 전체 `LoadBootstrapAttempt`를 예외 경계 안에서 실행한다. 저장소 핸들 준비·hydrate·성공 후처리 등에서 예상하지 못한 예외가 나면 기존 `BOOTSTRAP_EXCEPTION` 종료로 로드/요청 플래그를 내리고 불확실한 상태의 저장을 차단한다. 예외 객체를 문자열로 바꾸거나 원문을 로그에 넣지 않는다. 재시도 대상이 아닌 종료는 재시도 카탈로그를 다시 읽지 않으며, 게시 환경은 기존 `KickUser(WorldError)` 경로를 유지한다.
 
 `BufferExplorationEnabled=true`에서 탐험 진행은 Ephemeral RAM이 권위이며 ActiveRun/PendingJobs에는 작은 헤더만 dirty로 남는다. 30초 탐험 체크포인트 타이머는 제거했고(2026-09-28), 헤더는 10분 주기 dirty flush·UserLeaveEvent에서 저장하며 업무 원자 저장에도 dirty ActiveRun/PendingJobs를 포함한다. 출정·정산의 defer 범위는 부록 02 Unit of Work 절을 따르고, 계정 영수증은 지연하지 않는다. 아래 단일 키 Batch 규칙은 실제 영속화할 때 적용한다. 원자 저장의 검증·소유권·실패 처리는 유지하되, 최종 키 하나/영수증 없음 조건의 설정 4종(AUDIO_SETTINGS, DISPLAY_SETTINGS, MUTATION_CONFIG, SCOUT_PREFERENCE)과 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER 및 ActiveRun의 MANUAL_COMMAND를 coordinator의 키별 allowlist에 따라 단일 Batch로 저장한다. 경제 이력 changeCount=0과 운영 영수증 없음도 검사하며 수동 취소·환불·정산은 제외한다. AUTO_TAKEOVER의 한 키 저장은 미확인 전투 중의 예약이며, ACK 후 실제 인계는 PendingJobs·ActiveRun·Characters(+League)를 Transact로 확정한다. 현재 버전/ActiveRun 검증 뒤 같은 전투의 이미 켜진 예약은 반복 변경·저장을 생략한다. 다른 키·여러 참여자·미검토 이유·결제는 Transact다.

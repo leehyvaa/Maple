@@ -364,6 +364,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		-- so scouting the boss stays a real decision.
 		local invisible = { visible = false, hpPercent = 0, defeated = false, engaged = false, tier = "" }
 		if manual == nil or party == nil or nodeId == nil or nodeId == "" then return invisible end
+		-- A walk holds the already disclosed pre-command bosses, not new positions around the old party node.
+		if manual.presentationBossObservation ~= nil then
+			return manual.presentationBossObservation[nodeId] or invisible
+		end
 		local graph = manual.graph or {}
 		local environment = manual.environment or {}
 		-- Discovery remains remembered; the boss portrait is only disclosed at the observation node.
@@ -402,6 +406,22 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table CaptureBossObservation(table manual)
+		-- Detaches only the visible boss DTOs; this client-only hold never changes the authoritative run.
+		local observed = {}
+		local party = manual ~= nil and manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil then return observed end
+		for _, dto in ipairs(self:BuildNodeDTOs(manual, party, {})) do
+			if dto.bossVisible == true then
+				observed[dto.nodeId] = { visible = true, hpPercent = dto.bossHpPercent,
+					defeated = dto.bossDefeated, engaged = dto.bossEngaged,
+					tier = dto.bossTier, monsterId = dto.bossMonsterId }
+			end
+		end
+		return observed
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildNodeDTOs(table manual, table party, table moveSet)
 		-- Builds node dt os from validated input without changing authority.
 		local result = {}
@@ -418,9 +438,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			end
 			local bossHealth = self:BuildBossNodeHealth(manual, party, nodeId, discoveredType)
 			-- Seeing an adjacent boss is independent of whether its edge currently permits movement.
+			local observationNodeId = manual.presentationObservationNodeId or party.nodeId
 			local isAdjacent = false
 			for _, neighborId in ipairs(manual.graph ~= nil and manual.graph.adjacency ~= nil
-				and (manual.graph.adjacency[party.nodeId] or {}) or {}) do
+				and (manual.graph.adjacency[observationNodeId] or {}) or {}) do
 				if neighborId == nodeId then isAdjacent = true break end
 			end
 			local bossVisible = active and bossHealth.visible == true and bossHealth.defeated ~= true
@@ -442,6 +463,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					and manual.environment.hiddenBossHealth.summonNodeId == nodeId
 					and (manual.environment.hiddenBossHealth.spawnFlashTick or 0) or 0,
 				bossVisible = bossVisible, bossTier = bossHealth.tier,
+				bossObservable = active and (observationNodeId == nodeId or isAdjacent),
 				bossMonsterId = bossVisible and (bossHealth.monsterId or "") or "",
 				bossEngaged = bossVisible and bossHealth.engaged == true,
 				bossHpPercent = bossHealth.hpPercent, bossDefeated = bossHealth.defeated,

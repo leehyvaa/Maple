@@ -104,7 +104,10 @@ script PersistenceAccountLayoutLogic extends Logic
 		end
 		local confirmed = {}
 		for key, raw in pairs(values) do confirmed[key] = raw end
-		return { ok = true, values = values, roots = roots, state = { bundles = bundles, confirmed = confirmed } }
+		local physicalConfirmed = {}
+		for key, raw in pairs(physical) do physicalConfirmed[key] = raw end
+		return { ok = true, values = values, roots = roots,
+			state = { bundles = bundles, confirmed = confirmed, physicalConfirmed = physicalConfirmed } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -183,6 +186,11 @@ script PersistenceAccountLayoutLogic extends Logic
 		-- Translate native physical ACKs to only the selected logical generations of this exact write.
 		local succeeded, logical = {}, {}
 		if successKeys ~= nil then for index = 1, #successKeys do succeeded[successKeys[index]] = true end end
+		state.physicalConfirmed = state.physicalConfirmed or {}
+		for key, raw in pairs(prepared.values or {}) do
+			-- Cache only fixed account roots, never the unbounded receipt/journal key space.
+			if succeeded[key] and _PersistenceDomainRegistryLogic:GetDescriptor(key) ~= nil then state.physicalConfirmed[key] = raw end
+		end
 		for key, raw in pairs(prepared.selected) do
 			local target = prepared.mapping[key]
 			if succeeded[target] and _PersistenceDomainRegistryLogic:GetDescriptor(key) ~= nil then

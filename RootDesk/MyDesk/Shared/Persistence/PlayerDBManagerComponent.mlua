@@ -27,6 +27,7 @@ script PlayerDBManagerComponent extends Component
 	property integer LoadRetryTimerId = 0
 
 	property integer AutosaveTimerId = 0
+	property integer TerminalNoticeTimerId = 0
 
 	property integer LoginBootstrapWriteCalls = 0
 
@@ -66,6 +67,8 @@ script PlayerDBManagerComponent extends Component
 		end
 		self.LoadRetryTimerId = 0
 		self.AutosaveTimerId = 0
+		if self.TerminalNoticeTimerId > 0 then _TimerService:ClearTimer(self.TerminalNoticeTimerId) end
+		self.TerminalNoticeTimerId = 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -200,7 +203,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
 		-- Unexpected stage failures terminate loading without reopening requests or saving partial account state.
-		if self.IsLoading or self.LoadComplete or self.UnsafeSession then return end
+		if self.IsLoading or self.LoadComplete or self.UnsafeSession or self._T.persistenceTerminal then return end
 		local ok, failure = pcall(function() self:LoadBootstrapAttempt() end)
 		if not ok and isvalid(self) then
 			self:LogBootstrapException("DE-PERSIST LOAD_STAGE_EXCEPTION", type(failure), type(failure) == "string" and failure or "")
@@ -211,7 +214,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LoadBootstrapAttempt()
 		-- Coordinates idempotent account load, staged migration, hydration, and post-load activation.
-		if self.UnsafeSession or _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
+		if self.UnsafeSession or self._T.persistenceTerminal or _PersistenceHooksLogic:SaveCoordinatorState(self.Entity).closing then return end
 		if self.IsLoading or self.LoadComplete then
 			return
 		end
@@ -409,6 +412,13 @@ script PlayerDBManagerComponent extends Component
 		end
 		self:EnsureAutosaveTimer()
 		self.RequestReady = true
+		pcall(function()
+			if self._T.persistenceIncidentId ~= nil then
+				_PersistenceIncidentLogic:Finish(self.Entity, self._T.persistenceIncidentId, "ACCOUNT_LOAD",
+					self._T.persistenceNativeCode or -1, { ok = true, stage = "READ", reads = self.LoadAttempt, resolution = "RELOADED" })
+				self._T.persistenceIncidentId = nil
+			end
+		end)
 		pcall(function()
 			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()
 			_LiveOpsObservationLogic:ObserveLogin(self.Entity,tonumber(core.createdAtUtcMs) or 0)
@@ -711,12 +721,17 @@ script PlayerDBManagerComponent extends Component
 		self.LoadSucceeded = false
 		log_error("DE-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
 		pcall(function()
-			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", "", { outcome = "FAILED", stage = string.sub(reason or "UNKNOWN", 1, 64) })
+			local profile = self.Entity.PlayerComponent ~= nil and self.Entity.PlayerComponent.ProfileCode or ""
+			_LiveOpsAnalyticsLogic:RecordCommitted("account_load_result", profile, { outcome = "FAILED", stage = string.sub(reason or "UNKNOWN", 1, 64) })
 		end)
-		local retryable = reason == "CATALOG_NOT_READY"
-			or string.find(reason, "BATCH_GET_", 1, true) == 1
+		local nativeCode = tonumber(string.match(reason, "(%d%d%d%d%d%d%d)$")) or -1
+		local readFailure = string.find(reason, "BATCH_GET_", 1, true) == 1
 			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1
-		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
+		local retryable = reason == "CATALOG_NOT_READY"
+			or (readFailure and (nativeCode == 1000001 or nativeCode == 1000004 or nativeCode == 1000006))
+		self._T.persistenceNativeCode = nativeCode
+		self._T.persistenceOperation = reason
+		local exhausted = nativeCode == 1000005
 		if not retryable or exhausted then
 			-- A terminal validation/storage failure must not enter another catalog validation just to exit.
 			self:HandleTerminalLoadFailure(reason)
@@ -725,6 +740,11 @@ script PlayerDBManagerComponent extends Component
 		local maxAttempts = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryMaxAttempts()
 		local retryDelaySeconds = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryDelaySeconds()
 		if retryable and not exhausted and self.LoadAttempt < maxAttempts and retryDelaySeconds > 0 then
+			pcall(function()
+				if self._T.persistenceIncidentId == nil then
+					self._T.persistenceIncidentId = _PersistenceIncidentLogic:Begin(self.Entity, reason, nativeCode, "READ")
+				end
+			end)
 			-- C-6: jittered spacing so sessions that failed on the same storage fault do not all
 			-- retry on the same tick. Gated on retryDelaySeconds > 0 above, so a disabled retry
 			-- policy still disables the retry; the jitter only spreads an already-scheduled one.
@@ -743,10 +763,28 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void HandleTerminalLoadFailure(string reason)
-		-- Logs the terminal reason and removes the user from published play to prevent unsafe partial state.
+		-- Keep saves closed, correlate the failure and allow a brief visible notice before platform expulsion.
+		if self._T.persistenceTerminal then return end
+		self._T.persistenceTerminal = true
 		log_error("DE-PH3 LOAD_TERMINAL reason=" .. reason)
+		local incidentId = self._T.persistenceIncidentId or _UtilLogic:NewGuid()
+		self._T.persistenceIncidentId = incidentId
+		pcall(function()
+			_PersistenceIncidentLogic:Notify(self.Entity, incidentId, "TERMINAL")
+			_PersistenceIncidentLogic:Record(self.Entity, incidentId, self._T.persistenceOperation or reason,
+				self._T.persistenceNativeCode or -1, "TERMINAL", "TERMINAL", { resolution = reason })
+		end)
 		if Environment:IsPublishedPlay() and self.Entity.PlayerComponent ~= nil then
-			_UserService:KickUser(self.Entity.PlayerComponent.UserId, KickReason.WorldError)
+			local userId = self.Entity.PlayerComponent.UserId
+			local scheduled, timerId = pcall(function()
+				return _TimerService:SetTimerOnce(function()
+					if not isvalid(self) or not isvalid(self.Entity) or not self._T.persistenceTerminal then return end
+					self.TerminalNoticeTimerId = 0
+					_UserService:KickUser(userId, KickReason.WorldError)
+				end, 5)
+			end)
+			if scheduled and type(timerId) == "number" and timerId > 0 then self.TerminalNoticeTimerId = timerId
+			else _UserService:KickUser(userId, KickReason.WorldError) end
 		end
 	end
 

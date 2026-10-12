@@ -107,8 +107,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true),
 			tostring(hiddenHealth ~= nil and hiddenHealth.engaged == true),
 			tostring(hiddenHealth ~= nil and (hiddenHealth.monsterId or "") or ""),
+			tostring(graph ~= nil and (graph.bossNodeId or "") or ""),
 			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or ""),
+			tostring(environment ~= nil and environment.invasionActive == true),
 			tostring(environment ~= nil and (environment.erosionRevision or 0) or 0),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and environment.dimensionalInvader.active == true),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and environment.dimensionalInvader.defeated == true),
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
 				and environment.dimensionalInvader.nodeId or ""),
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
@@ -646,6 +652,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local manual = view.GetManual ~= nil and view.GetManual() or nil
 		if manual ~= nil then
 			manual.presentationObservationNodeId = fromNodeId
+			-- Callers capture before replacing/mutating the snapshot. Missing history must disclose nothing.
+			manual.presentationBossObservation = manual.presentationBossObservation or {}
 			local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 			if party ~= nil then
 				_ManualExplorationMapPresenterLogic:RenderNodes(_ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(manual,party,{}))
@@ -666,7 +674,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
 			view.ApplyMapCamera(focusPosition)
 			if progress >= 1 then
-				if manual ~= nil then manual.presentationObservationNodeId = nil end
+				if manual ~= nil then
+					manual.presentationObservationNodeId = nil
+					manual.presentationBossObservation = nil
+				end
 				_TimerService:ClearTimer(view.GetMarkerTimerId())
 				view.SetMarkerTimerId( 0)
 				view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Stand, false,
@@ -675,6 +686,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				view.SetPendingCommandResult( nil)
 				if result ~= nil then
 					view.PresentCommandResult(result, _HttpService:JSONEncode(result))
+				elseif view.Render ~= nil then
+					view.Render()
 				end
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0))

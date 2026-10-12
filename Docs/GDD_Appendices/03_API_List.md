@@ -101,6 +101,8 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 준비된 계정의 RPC 실행은 `PlayerSaveCoordinatorComponent.RunAccountOperation`을 통과한다. 월정액·출석 타이머와 유료 구매 콜백도 같은 계정 작업 경계를 사용하며 외부 저장 대기와 롤백이 끝날 때까지 점유한다. 로그인 훅은 `RequestReady=false`인 bootstrap 구간에서 완료한다. 자동 저장은 작업 점유 중 실행하지 않는다.
 
+저장 결과 재조회도 이 점유 안에서 수행하며 다른 경제 명령을 재전송하지 않는다. 튜토리얼 `RequestPersist`는 클라이언트에서 1개만 전송 중으로 두고 미전송 최신 진행만 합친다. 같은 확정 진행은 서버가 `ALREADY_SAVED`로 반환해 버전/저장을 추가하지 않는다. 실패/응답 유실은 같은 grantGeneration에서 최대 3회이며 초기화 세대 변경·종료 시 폐기한다. `AccountMaintenanceOverlayLogic.ReceivePersistence(incidentId, state)`는 서버→당사자 Client RPC로 CHECKING/TERMINAL/DONE을 전달하며 게임 요청 준비 여부와 독립적으로 안내한다.
+
 ## 4. 공통 결과
 
 모든 기능 결과는 다음 의미를 제공한다.
