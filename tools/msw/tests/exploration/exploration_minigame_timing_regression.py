@@ -32,6 +32,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             }
             _PresentationCopyCatalogLogic={Text=function(self,k) return k end}
             _AudioCueLogic={Play=function() end}
+            _ManualExplorationArrowPresenterLogic={Cancel=function() end}
             _ManualExplorationMiningArtLogic={Prepare=function() end,DrawArc=function() end}
             TextHorizontalAlignmentOption={Center=2}
             MapleAvatarBodyActionState={Stand='Stand',Walk='Walk'}

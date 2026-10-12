@@ -91,7 +91,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return false end
 		return c.GetSessionActive() and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable
-			and c.GetMiniGameKind() == kind and c.GetTemp().MiniGameHazard == state
+			and c.GetMiniGameKind() == kind and c.GetTemp().MiniGameHazard == state and not state.finished
 	end
 
 	@ExecSpace("ClientOnly")
@@ -212,6 +212,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		if c == nil then return end
 		local start = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("ARROW_PLAYER_START", "PLAYER")
 		c.ArrowPlayer.UITransformComponent.anchoredPosition = start ~= nil and Vector2(start.x, start.y) or Vector2(0, 0)
+		_ManualExplorationArrowPresenterLogic:Begin()
 		self:StartArrowTimer(sessionKey, onCompleted)
 	end
 
@@ -230,19 +231,16 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		c.SetMiniGameElapsed(0)
 		c.SetMiniGameHits(0)
 		for index = 1, round.arrowCount do
-			local arrow = c.GetArrowEntity(index)
-			local position = _ManualExplorationMiniGameMotionLogic:ArrowInitialPosition(index)
-			state.arrows[index] = { entity = arrow, warning = c.ArrowPanel:GetChildByName("Telegraph" .. tostring(index)),
-				position = position, delay = self:GetTuning().telegraph + (index - 1) * self:GetTuning().stagger }
-			arrow.UITransformComponent.anchoredPosition = position
-			arrow.Enable = false
-			self:UpdateArrowWarning(state.arrows[index], 0)
+			state.arrows[index] = { entity = c.GetArrowEntity(index),
+				warning = c.ArrowPanel:GetChildByName("Telegraph" .. tostring(index)), cycle = -1 }
+			self:QueueArrow(sessionKey, state, index)
+			state.arrows[index].delay += (index - 1) * self:GetTuning().stagger
 		end
 		if isvalid(state.hitFlash) then state.hitFlash.Enable = false end
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_ready"), true)
 		self:UpdateArrowHud(sessionKey, state)
 		self:RunArrowTimer(sessionKey, state, round)
-		log("DE-MINIGAME ARROW_READY arrows=" .. tostring(round.arrowCount) .. " telegraph=" .. tostring(self:GetTuning().telegraph) .. " invulnerability=" .. tostring(self:GetTuning().invulnerable) .. " duration=" .. tostring(round.duration))
+		log("[VRF] DE-MINIGAME ARROW_READY mode=bamboo_four_edges tipOnly=true arrows=" .. tostring(round.arrowCount) .. " telegraph=" .. tostring(self:GetTuning().telegraph) .. " invulnerability=" .. tostring(self:GetTuning().invulnerable) .. " duration=" .. tostring(round.duration))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -263,26 +261,15 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 			previous = now
 			state.elapsed += delta
 			c.SetMiniGameElapsed(state.elapsed)
-			local player = c.ArrowPlayer.UITransformComponent.anchoredPosition
+			local playerFrom = c.ArrowPlayer.UITransformComponent.anchoredPosition
+			local player = _ManualExplorationMiniGameMotionLogic:StepArrowPlayer(playerFrom, self:ArrowKeyDirection(), delta)
+			c.ArrowPlayer.UITransformComponent.anchoredPosition = player
+			if (player.x ~= playerFrom.x or player.y ~= playerFrom.y) and not state.keyboardLogged then
+				state.keyboardLogged = true
+				log("[VRF] ARROW_KEYBOARD_MOVE x=" .. tostring(player.x) .. " y=" .. tostring(player.y))
+			end
 			for index, arrow in ipairs(state.arrows) do
-				if arrow.delay > 0 then
-					arrow.delay = math.max(0, arrow.delay - delta)
-					if arrow.delay <= 0 then
-						arrow.entity.Enable = true
-						log("DE-MINIGAME ARROW_FIRE index=" .. tostring(index) .. " time=" .. tostring(state.elapsed) .. " lane=" .. tostring(arrow.position.y))
-					end
-				else
-					local frame = _ManualExplorationMiniGameMotionLogic:StepArrow(index, arrow.position, state.elapsed, round.speedRate, delta, player)
-					arrow.position = frame.position
-					if frame.hit and state.elapsed >= state.invulnerableUntil then
-						self:ApplyArrowHit(sessionKey, state, index)
-					elseif frame.wrapped then
-						arrow.delay = self:GetTuning().telegraph
-						arrow.entity.Enable = false
-					end
-				end
-				arrow.entity.UITransformComponent.anchoredPosition = arrow.position
-				self:UpdateArrowWarning(arrow, state.elapsed)
+				self:TickArrow(sessionKey, state, index, delta, playerFrom, player)
 			end
 			if isvalid(state.hitFlash) then
 				state.hitFlash.UITransformComponent.anchoredPosition = player
@@ -293,7 +280,11 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 			end
 			self:UpdateArrowHud(sessionKey, state)
 			if state.elapsed >= round.duration then
+				state.finished = true
+				_TimerService:ClearTimer(timerId)
+				c.SetMiniGameTimerId(0)
 				for _, arrow in ipairs(state.arrows) do
+					arrow.entity.Enable = false
 					if isvalid(arrow.warning) then arrow.warning.Enable = false end
 				end
 				if isvalid(state.hitFlash) then state.hitFlash.Enable = false end
@@ -307,9 +298,10 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateArrowWarning(table arrow, number elapsed)
-		-- Warning geometry follows the exact future collision lane and never overlaps the flight phase.
+		-- Edge chevrons face the locked shot direction and blink only before launch.
 		if not isvalid(arrow.warning) then return end
-		arrow.warning.UITransformComponent.anchoredPosition = Vector2(0, arrow.position.y)
+		arrow.warning.UITransformComponent.anchoredPosition = arrow.position
+		arrow.warning.UITransformComponent.UIRotation = Vector3(0, 0, arrow.rotation)
 		arrow.warning.Enable = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2
 	end
 
@@ -322,10 +314,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		c.SetMiniGameHits(c.GetMiniGameHits() + 1)
 		state.invulnerableUntil = state.elapsed + self:GetTuning().invulnerable
 		state.feedbackUntil = state.elapsed + 0.8
-		local arrow = state.arrows[index]
-		arrow.delay = self:GetTuning().telegraph
-		arrow.position = Vector2(_ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X"), arrow.position.y)
-		arrow.entity.Enable = false
+		self:QueueArrow(sessionKey, state, index)
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_hit")
 			.. "  -" .. tostring(state.round.hitPenalty), false)
 		_AudioCueLogic:Play("UI_NOTICE_BANNER")
@@ -339,7 +328,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		if c == nil then return end
 		local remaining = math.max(0, state.round.duration - state.elapsed)
 		_ManualExplorationMiniGameTimingLogic:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_time")
-			.. "  " .. string.format("%.1f", remaining) .. "s")
+			.. "  " .. string.format("%.2f", remaining) .. "s")
 		_ManualExplorationMiniGameTimingLogic:SetProgress(state.elapsed / math.max(0.1, state.round.duration))
 		c.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_score") .. "  "
 			.. tostring(math.max(0, self:ScoreMaximum(c.GetActiveActivity()) - c.GetMiniGameHits() * state.round.hitPenalty))
@@ -397,6 +386,61 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		if state ~= nil and self:IsActive(sessionKey, state, "ARROW_DODGE") and state.touchId == event.TouchId then
 			state.touchId = nil
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueueArrow(string sessionKey, table state, integer index)
+		-- A new warning starts from a different edge and aims at the current player location.
+		local c = self:GetContext(sessionKey)
+		local arrow = state.arrows[index]
+		arrow.cycle += 1
+		local shot = _ManualExplorationMiniGameMotionLogic:AimArrow(index, arrow.cycle,
+		    c.ArrowPlayer.UITransformComponent.anchoredPosition, state.elapsed / state.round.duration, state.round.speedRate)
+		arrow.position, arrow.velocity, arrow.rotation, arrow.edge = shot.position, shot.velocity, shot.rotation, shot.edge
+		arrow.delay = self:GetTuning().telegraph
+		arrow.entity.Enable = false
+		arrow.entity.UITransformComponent.anchoredPosition = arrow.position
+		arrow.entity.UITransformComponent.UIRotation = Vector3(0, 0, arrow.rotation)
+		self:UpdateArrowWarning(arrow, state.elapsed)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickArrow(string sessionKey, table state, integer index, number delta, Vector2 playerFrom, Vector2 playerTo)
+		-- Sweeps the locked arrow tip over the post-warning frame and relative player motion.
+		local arrow = state.arrows[index]
+		local movingDelta = delta
+		if arrow.delay > 0 then
+		    movingDelta = math.max(0, delta - arrow.delay)
+		    arrow.delay = math.max(0, arrow.delay - delta)
+		    if arrow.delay <= 0 then
+		        arrow.entity.Enable = true
+		        log("[VRF] ARROW_FIRE index=" .. tostring(index) .. " edge=" .. tostring(arrow.edge) .. " time=" .. tostring(state.elapsed))
+		    end
+		end
+		if movingDelta > 0 then
+		    local fraction = delta > 0 and (delta - movingDelta) / delta or 0
+		    local start = Vector2(playerFrom.x + (playerTo.x - playerFrom.x) * fraction, playerFrom.y + (playerTo.y - playerFrom.y) * fraction)
+		    local frame = _ManualExplorationMiniGameMotionLogic:StepArrow(arrow, movingDelta, start, playerTo, state.halfWidth, state.halfHeight)
+		    arrow.position = frame.position
+		    if frame.hit and state.elapsed >= state.invulnerableUntil then
+		        self:ApplyArrowHit(sessionKey, state, index)
+		    elseif frame.outside then
+		        self:QueueArrow(sessionKey, state, index)
+		    end
+		end
+		arrow.entity.UITransformComponent.anchoredPosition = arrow.position
+		self:UpdateArrowWarning(arrow, state.elapsed)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 ArrowKeyDirection()
+		-- Polls only during an active round; no global key subscriptions survive closing the UI.
+		local x, y = 0, 0
+		if _InputService:IsKeyPressed(KeyboardKey.LeftArrow) or _InputService:IsKeyPressed(KeyboardKey.A) then x -= 1 end
+		if _InputService:IsKeyPressed(KeyboardKey.RightArrow) or _InputService:IsKeyPressed(KeyboardKey.D) then x += 1 end
+		if _InputService:IsKeyPressed(KeyboardKey.UpArrow) or _InputService:IsKeyPressed(KeyboardKey.W) then y += 1 end
+		if _InputService:IsKeyPressed(KeyboardKey.DownArrow) or _InputService:IsKeyPressed(KeyboardKey.S) then y -= 1 end
+		return Vector2(x, y)
 	end
 
 end
