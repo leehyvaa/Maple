@@ -13,6 +13,10 @@ script HelpOverlayLogic extends Logic
 	property string LastCloseReason = ""
 	property string IntroCardKey = ""
 	property number PollElapsed = 0
+	-- Seconds the open film has been on screen; a first-entry film shown this long counts as seen even when a
+	-- popup or transition takes it down (2026-10-12: such films returned on a later node of the same kind).
+	property number OpenSeconds = 0
+	property number SeenAfterSeconds = 2.5
 	property table Shown = {}
 	property integer MaxCallouts = 8
 	property integer ShadeTiles = 48
@@ -131,6 +135,7 @@ script HelpOverlayLogic extends Logic
 		self.OpenScreen = _UIScreenStateLogic.CurrentScreen or ""
 		self.OpenKey = helpKey
 		self.LastCloseReason = ""
+		self.OpenSeconds = 0
 		self.Shown = shown
 		self._T.actionPath = action ~= nil and action.targetPath or ""
 		_OnboardingPresentationGateLogic.HelpOpen = true
@@ -184,8 +189,11 @@ script HelpOverlayLogic extends Logic
 		local introKey = self.IntroCardKey
 		self.IntroCardKey = ""
 		local read = self.LastCloseReason == "TAP" or self.LastCloseReason == "ACTION"
-		if introKey ~= "" then _FeatureIntroCardLogic:FinishCard(introKey, read) end
-		log("DE-HELP OVERLAY_CLOSE reason=" .. self.LastCloseReason .. " intro=" .. introKey)
+		-- Taken down after it was on screen long enough: the player saw it, so its card is not raised again.
+		local seenLong = not read and (self.OpenSeconds or 0) >= self.SeenAfterSeconds
+		if introKey ~= "" then _FeatureIntroCardLogic:FinishCard(introKey, read or seenLong) end
+		log("DE-HELP OVERLAY_CLOSE reason=" .. self.LastCloseReason .. " intro=" .. introKey
+			.. " seconds=" .. string.format("%.1f", self.OpenSeconds or 0) .. " seenLong=" .. tostring(seenLong))
 		-- A tutorial film step (TutorialStepData `FILM:<key>`) completes when its film is read (2026-10-11).
 		if read then _UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "HELP_READ:" .. tostring(closedKey)) end
 	end
@@ -640,7 +648,10 @@ script HelpOverlayLogic extends Logic
 		local pads = {}
 		local framed = {}
 		for index, entry in ipairs(measured) do
-			pads[index] = { l = padding, r = padding, b = padding, t = padding }
+			-- A whole popup window (LIGHT cut-outs and a frame around a dungeon popup's Window) is lit exactly at its
+			-- edge: the 10px margin left a strip of the screen behind lit around the window (2026-10-12).
+			local own = self:IsPopupWindowHole(entry) and 0 or padding
+			pads[index] = { l = own, r = own, b = own, t = own }
 			framed[index] = entry.kind == "CALLOUT" or entry.kind == "ACTION" or entry.kind == "FRAME"
 		end
 		local edge = 4
@@ -668,6 +679,15 @@ script HelpOverlayLogic extends Logic
 			end
 		end
 		return pads
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPopupWindowHole(table entry)
+		-- True for a LIGHT cut-out or a part whose target is a popup's Window under the screen root
+		-- (".../ScreenRoot/EventRoot/Window", ".../ScreenRoot/NodeFunctionChoiceRoot/Window").
+		if entry.kind == "LIGHT" then return true end
+		local path = entry.callout ~= nil and entry.callout.targetPath or ""
+		return string.find(path, "|", 1, true) == nil and string.match(path, "/ScreenRoot/%w+Root/Window$") ~= nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -947,6 +967,7 @@ script HelpOverlayLogic extends Logic
 		-- Follows the current screen: shows or places the button and drops the film when the screen changes.
 		-- Every frame during a menu swap (the button follows the arriving screen's fade and scale) and until a
 		-- pending reveal lands; otherwise a 0.1s poll is enough.
+		if self.OpenScreen ~= "" then self.OpenSeconds = (self.OpenSeconds or 0) + delta end
 		local swapping = not _UITransitionStatusLogic:IsIdle()
 		local swapEnded = self._T.swapping == true and not swapping
 		self._T.swapping = swapping

@@ -10,6 +10,15 @@ script FeatureIntroCardLogic extends Logic
 	property string LatestRequestId = ""
 	-- Page each paged card shows next (cardKey -> 1-based index); a missing entry is page 1. Session-only.
 	property table PageByCard = nil
+	-- Cards read this session whose seen flag the server has not confirmed yet (cardKey -> true). A save the
+	-- request queue dropped (rate limit or a full queue send no reply) is sent again, so a read card never
+	-- returns at the next login (2026-10-12). Session-only; the server's seenCards stays the record.
+	property table UnconfirmedSeen = nil
+	property number SeenSendAge = 0
+	property number SeenSendWait = 0
+	property string SeenSendKey = ""
+	-- Sends per card this session; a card the server keeps refusing stops after SEEN_SEND_LIMIT (no endless loop).
+	property table SeenSendCount = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -236,13 +245,58 @@ script FeatureIntroCardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PersistSeen(string cardKey)
-		-- Saves the seen card on the server so it stays dismissed on every device.
+		-- Saves the seen card on the server so it stays dismissed on every device; kept until the server confirms.
+		if self.UnconfirmedSeen == nil then self.UnconfirmedSeen = {} end
+		self.UnconfirmedSeen[cardKey] = true
+		self:SendNextSeen()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendNextSeen()
+		-- One save in flight at a time, at most one every SEEN_SEND_GAP seconds: the server admits 4 at once and
+		-- refills one per 2s, and a refused save gets no reply.
+		if self.LatestRequestId ~= "" or (self.SeenSendWait or 0) > 0 then return end
+		if self.SeenSendCount == nil then self.SeenSendCount = {} end
+		local keys = {}
+		for key, waiting in pairs(self.UnconfirmedSeen or {}) do
+			if waiting == true and (self.SeenSendCount[key] or 0) < 5 then table.insert(keys, key) end
+		end
+		if #keys == 0 then return end
+		table.sort(keys)
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
 		self.LatestRequestId = "intro-card:" .. _UtilLogic:NewGuid()
+		self.SeenSendAge = 0
+		self.SeenSendWait = 2.1
+		self.SeenSendKey = keys[1]
+		self.SeenSendCount[keys[1]] = (self.SeenSendCount[keys[1]] or 0) + 1
 		bridge:InvalidateSnapshotCache("TutorialIntroCard")
-		_GameRequestBridgeTutorialLogic:RequestMarkIntroCardSeen(bridge, cardKey, self.LatestRequestId)
+		_GameRequestBridgeTutorialLogic:RequestMarkIntroCardSeen(bridge, keys[1], self.LatestRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmSeen(table tutorialState)
+		-- Drops every card the server reports as seen from the resend set.
+		local seen = tutorialState ~= nil and tutorialState.seenCards or nil
+		if type(seen) ~= "table" or self.UnconfirmedSeen == nil then return end
+		for cardKey, value in pairs(seen) do
+			if value == true then self.UnconfirmedSeen[cardKey] = nil end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Paces and retries unconfirmed seen saves. A save with no reply for 8s was dropped by the request queue.
+		if self.UnconfirmedSeen == nil then return end
+		if (self.SeenSendWait or 0) > 0 then self.SeenSendWait = math.max(0, self.SeenSendWait - delta) end
+		if self.LatestRequestId ~= "" then
+			self.SeenSendAge = (self.SeenSendAge or 0) + delta
+			if self.SeenSendAge < 8 then return end
+			log_warning("DE-INTRO SAVE_NO_REPLY request=" .. self.LatestRequestId)
+			self.LatestRequestId = ""
+		end
+		self:SendNextSeen()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -268,7 +322,9 @@ script FeatureIntroCardLogic extends Logic
 		if event.Action == "TutorialIntroCard" then
 			if envelope.clientActionId ~= self.LatestRequestId then return end
 			self.LatestRequestId = ""
+			-- A refused save stays unconfirmed and is sent again after the pacing gap.
 			if not envelope.ok then log_warning("DE-INTRO SAVE_FAILED code=" .. tostring(envelope.code)) return end
+			if self.UnconfirmedSeen ~= nil and self.SeenSendKey ~= "" then self.UnconfirmedSeen[self.SeenSendKey] = nil end
 		elseif envelope.ok ~= true then
 			return
 		end
@@ -276,7 +332,9 @@ script FeatureIntroCardLogic extends Logic
 		-- A decoded snapshot without tutorialState means nothing was seen yet; never leave cards blocking forever.
 		if payload ~= nil then
 			self:ApplyTutorialState(type(payload.tutorialState) == "table" and payload.tutorialState or nil)
+			self:ConfirmSeen(type(payload.tutorialState) == "table" and payload.tutorialState or nil)
 		end
+		if event.Action == "TutorialIntroCard" then self:SendNextSeen() end
 	end
 
 	@ExecSpace("ClientOnly")
