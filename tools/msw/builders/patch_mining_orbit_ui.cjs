@@ -39,6 +39,7 @@ function apply(b) {
   order(p('Footer'),1);
   require('./patch_mining_ore_sprites.cjs').apply(b);
   require('./patch_mining_polish_ui.cjs').apply(b);
+  require('./patch_mining_variant_b_ui.cjs').apply(b);
   // Retain the pickaxe/gauge vector source; draw it through the proven HUD pixel renderer.
   for (const entry of b.listEntities().filter(e => e.path.includes(`/${BASE}/MiningPanel/`))) {
     const type = b.hasComponent(entry.path, 'MOD.Core.PolygonGUIRendererComponent') ? 'MOD.Core.PolygonGUIRendererComponent'

@@ -2,6 +2,8 @@
 script ManualExplorationMiningPresenterLogic extends Logic
 
 	property number MoveSeconds = 0.48
+	-- Mining chrome design candidate: "A" brass/teal, "B" ember forge. Read at each Begin, so it can be flipped between rounds.
+	property string MiningUIVariant = "A"
 
 	@ExecSpace("ClientOnly")
 	method Entity Part(string path)
@@ -42,17 +44,36 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		self:Cancel()
 		_ManualExplorationMiningArtLogic:Prepare()
 		self._T.saved = {}
+		self._T.tints = {}
 		self._T.source = ctx.GatherGuardian
 		for _, key in ipairs({ "GatherGuardian", "GatherScout", "GatherMage", "Ore1", "Ore2", "Ore3", "SealedChest" }) do
 			local entity = ctx[key]
 			if isvalid(entity) then self:Remember(entity) entity.Enable = false end
 		end
-		self:PlaceStatus("FeedbackText", 0, -211, 900, 38)
-		self:PlaceStatus("ProgressTrack", 0, -278, 880, 12)
-		self:PlaceStatus("RoundText", 0, -247, 880, 30)
-		self:PlaceStatus("ScoreText", -346, -350, 246, 64)
-		self:PlaceStatus("ActionButton", 0, -348, 340, 88)
-		self:PlaceStatus("InputHint", 346, -350, 246, 64)
+		local variantB = self.MiningUIVariant == "B"
+		self:ApplyChrome(variantB)
+		local layout = {
+			{ "FeedbackText", 0, -211, 900, 38 }, { "ProgressTrack", 0, -278, 880, 12 }, { "RoundText", 0, -247, 880, 30 },
+			{ "ScoreText", -346, -350, 246, 64 }, { "ActionButton", 0, -348, 340, 88 }, { "InputHint", 346, -350, 246, 64 } }
+		if variantB then
+			-- Split footer: wide strike button left; round, progress and the two status chips on the right.
+			layout = {
+				{ "FeedbackText", 0, -208, 900, 34 }, { "ProgressTrack", 265, -274, 420, 14 }, { "RoundText", 265, -244, 430, 28 },
+				{ "ScoreText", 160, -350, 196, 56 }, { "ActionButton", -250, -318, 440, 100 }, { "InputHint", 380, -350, 196, 56 } }
+		end
+		for _, row in ipairs(layout) do self:PlaceStatus(row[1], row[2], row[3], row[4], row[5]) end
+		if variantB then
+			-- B's chips are narrower than A's cards; Cancel restores the authored sizes captured by PlaceStatus.
+			for _, row in ipairs({ { "ScoreText", 28 }, { "InputHint", 24 } }) do
+				local label = self:Part(row[1])
+				if isvalid(label) then
+					-- Pin the best-fit range too, otherwise the label collapses toward its authored minimum.
+					label.TextGUIRendererComponent.FontSize = row[2]
+					label.TextGUIRendererComponent.MinSize = row[2]
+					label.TextGUIRendererComponent.MaxSize = row[2]
+				end
+			end
+		end
 		self:PlaceStatus("Instruction", 0, 251, 920, 60)
 		local instruction = self:Part("Instruction")
 		if isvalid(instruction) then
@@ -69,7 +90,50 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		self:SyncCostume()
 		self:Frame(round, 0)
 		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=pickaxe_above footer=center")
-		log("[VRF] MINING_UI_POLISH_READY theme=brass_teal progressWidth=880 actionHeight=88 inputHint=visible")
+		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
+			.. " progressWidth=" .. tostring(variantB and 420 or 880) .. " actionHeight=" .. tostring(variantB and 100 or 88))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyChrome(boolean variantB)
+		-- Shows one decor/footer set; B also hides the shared brass header pieces and retints the shared controls.
+		for _, name in ipairs({ "Decor", "Footer", "DecorB", "FooterB" }) do
+			local part = self:Part("MiningPanel/" .. name)
+			if isvalid(part) then
+				self:Remember(part)
+				part.Enable = variantB == (string.sub(name, -1) == "B")
+			end
+		end
+		if not variantB then return end
+		for _, name in ipairs({ "HeaderPlate", "HeaderRule", "HeaderRuleRight", "HeaderGem", "Rivet1", "Rivet2", "Rivet3", "Rivet4" }) do
+			local part = self:Part(name)
+			if isvalid(part) then
+				self:Remember(part)
+				part.Enable = false
+			end
+		end
+		self:Tint("GameTitle", "#FFE6C2", nil)
+		self:Tint("Eyebrow", "#F08A3C", nil)
+		self:Tint("Instruction", "#D9C3A8", nil)
+		self:Tint("RoundText", "#FFE6C2", nil)
+		self:Tint("ScoreText", "#FFC66B", nil)
+		self:Tint("InputHint", "#BFA88E", nil)
+		self:Tint("ActionButton", "#2B1406", "#F08A3C")
+		self:Tint("ProgressTrack", nil, "#2A211B")
+		self:Tint("ProgressTrack/Fill", nil, "#FF9A45")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tint(string path, string fontHex, string spriteHex)
+		-- Recolors a shared control for this sequence; Cancel puts the authored colors back.
+		local part = self:Part(path)
+		if not isvalid(part) then return end
+		local label = part.TextGUIRendererComponent
+		local sprite = part.SpriteGUIRendererComponent
+		table.insert(self._T.tints, { entity = part,
+			fontColor = label ~= nil and label.FontColor or nil, spriteColor = sprite ~= nil and sprite.Color or nil })
+		if fontHex ~= nil and label ~= nil then label.FontColor = Color.FromHexCode(fontHex) end
+		if spriteHex ~= nil and sprite ~= nil then sprite.Color = Color.FromHexCode(spriteHex) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -176,6 +240,13 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				end
 			end
 		end
+		for _, row in ipairs(self._T.tints or {}) do
+			if isvalid(row.entity) then
+				if row.fontColor ~= nil then row.entity.TextGUIRendererComponent.FontColor = row.fontColor end
+				if row.spriteColor ~= nil then row.entity.SpriteGUIRendererComponent.Color = row.spriteColor end
+			end
+		end
+		self._T.tints = nil
 		local miner = self:Part("MiningPanel/Miner")
 		if isvalid(miner) then miner.Enable = false end
 		local ore = self:Part("MiningPanel/OreArt")
