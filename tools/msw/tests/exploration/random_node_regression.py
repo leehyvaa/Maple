@@ -85,23 +85,24 @@ def server_harness():
 
 
 class RandomNodeArrivalTests(unittest.TestCase):
-    def test_rest_arrival_auto_and_manual_recover_once_then_pass_cooldown(self):
+    def test_rest_arrival_auto_and_manual_ignore_legacy_cooldown(self):
         h = server_harness()
         h.lua.execute('''
             encounters.rest={handlerKind='REST',supplyDelta=0,traceDelta=0}
             rests=0
             _ManualExplorationPartyDomainLogic.ApplyRest=function(_,r,p)
-                rests=rests+1;p.supply=p.maxSupply;return {ok=true}end
+                if p.restArrival~=nil and p.restArrival.nodeId==p.nodeId then return {ok=true,alreadyApplied=true}end
+                rests=rests+1;p.supply=p.maxSupply;p.restArrival={nodeId=p.nodeId,sequence=1};return {ok=true}end
             for _,automatic in ipairs({false,true})do
                 local r=newRun();r.autoMode=automatic
                 r.frozenNodeLayout.N1={nodeId='N1',nodeType='PORT',encounterId='rest'}
-                local p=r.parties.P;p.supply=1
+                local p=r.parties.P;p.supply=1;p.restNodeCooldowns={N1={readyTick=99999}}
                 local before=rests
                 assert(arrive(r)=='USER_CHOICE' and rests==before+1 and p.supply==100)
-                assert(p.restNodeCooldowns.N1.readyTick==30+authoredExplorationRules.MANUAL_NODE_COOLDOWN_TICKS)
+                assert(p.restNodeCooldowns.N1.readyTick==99999 and status(r).remainingTicks==0)
                 p.supply=40;p.deferredNodeFunction=true;p.deferredNodeId='N1';p.deferredNodeReason='ARRIVAL_WINDOW'
-                assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and rests==before+1 and p.supply==40)
-                assert(not p.deferredNodeFunction,'cooling rest kept an automatic squad waiting')
+                assert(arrive(r)=='USER_CHOICE' and rests==before+1 and p.supply==40)
+                assert(not p.deferredNodeFunction,'resolved arrival kept an automatic squad waiting')
                 assert(arrive(r,'Q')=='USER_CHOICE' and rests==before+2,'rest cooldown leaked to another squad')
             end
         ''')

@@ -1,6 +1,6 @@
 """2026-10-11 node-function button removal: rest maintains itself on arrival, slot 1 camps, slot 2 opens tactics.
 
-Actual methods: node arrival handlers, node-function ledger (REST cooldown, choice kinds), the map view
+Actual methods: node arrival handlers, node-function ledger (per-arrival REST completion, choice kinds), the map view
 policy's context actions/commands and ManualNodeGuideLogic's node-kind grouping. ApplyRest, encounters and
 hashing are host ports (see random_node_regression.server_harness). No Maker or published DB verification.
 """
@@ -17,54 +17,110 @@ from random_node_regression import server_harness
 
 def rest_harness():
     h = server_harness()
+    h.load_class('ManualExplorationPartyDomainLogic', {'ApplyRest', 'AfterPartyRelocated'})
+    h.load_class('PlayerRunStateComponent', {'EncodeData'})
+    h.load_class('MasterDataValueLogic', {'CopyJsonSafe'})
     h.lua.execute('''
         encounters.rest={handlerKind='REST',supplyDelta=0,traceDelta=0}
         rests=0
-        _ManualExplorationPartyDomainLogic.ApplyRest=function(_,r,p,source)
-            assert(source=='REST_NODE');rests=rests+1;p.supply=p.maxSupply;return {ok=true} end
+        local domain=_ManualExplorationPartyDomainLogic
+        _DungeonExplorationRulesLogic.GetThemeRestHealingBp=function()return 3000 end
+        _DungeonExplorationRulesLogic.ApplyPartyHpDeltaBp=function(_,p,bp)
+            if failHp then return {ok=false,code='HP_FAILED'}end
+            rests=rests+1
+            for _,member in ipairs(p.snapshots)do member.hp=math.min(100,member.hp+bp/100)end
+            return {ok=true}
+        end
+        domain.RecordPartyTrace=function()end;domain.ResolveDepartureTrace=function()end
+        domain.ResolveArrivalTraceIntel=function()end;domain.RefreshProximityIntelAfterRelocation=function()end
+        function relocate(r,p,node)
+            domain:AfterPartyRelocated(r,p,node,p.nodeId)
+        end
         function restRun()
-            local r=newRun()
+            local r=newRun();r.environment.schemaVersion=1
             r.frozenNodeLayout.R={nodeId='R',nodeType='REST',encounterId='rest'}
             r.parties.P.nodeId='R';r.parties.Q.nodeId='R'
             return r
         end
-        restCooldown=authoredExplorationRules.MANUAL_REST_NODE_COOLDOWN_TICKS
-            or authoredExplorationRules.MANUAL_NODE_COOLDOWN_TICKS
     ''')
     return h
 
 
 class RestOnArrivalTests(unittest.TestCase):
-    def test_player_rest_node_maintains_without_a_choice_and_passes_while_cooling(self):
+    def test_each_manual_auto_and_rival_reentry_restores_without_waiting(self):
         h = rest_harness()
         h.lua.execute('''
-            local r=restRun();local p=r.parties.P
-            assert(_ManualExplorationNodeFunctionLedgerSupportLogic:IsManualChoiceNodeFunctionKind('REST'),
-                'saved rest choices must stay answerable')
-            assert(not _ManualExplorationNodeFunctionLedgerSupportLogic:IsArrivalChoiceNodeFunctionKind('REST'))
-            assert(arrive(r)=='USER_CHOICE' and rests==1 and p.supply==p.maxSupply)
-            assert(not p.deferredNodeFunction and p.deferredNodeReason=='')
-            assert(p.restNodeCooldowns.R.readyTick>r.elapsedTicks)
-            -- Arriving again while cooling passes through: no rest, no choice, no wait defer.
-            p.supply=10
-            local stop=arrive(r)
-            assert(stop=='NODE_FUNCTION_COOLDOWN' and rests==1 and p.supply==10, stop)
-            assert(not p.deferredNodeFunction and p.deferredNodeReason=='')
-            -- Once ready, the next arrival maintains again.
-            r.elapsedTicks=p.restNodeCooldowns.R.readyTick
-            assert(arrive(r)=='USER_CHOICE' and rests==2)
+            for _,automatic in ipairs({false,true})do
+              for _,id in ipairs({'P','Q'})do
+                local r=restRun();r.autoMode=automatic;local p=r.parties[id]
+                for visit=1,3 do
+                    if visit>1 then relocate(r,p,'S');relocate(r,p,'R')end
+                    p.supply=1;p.snapshots[1].hp=20
+                    local before=rests
+                    assert(arrive(r,id)=='USER_CHOICE' and rests==before+1 and p.supply==p.maxSupply)
+                    assert(p.snapshots[1].hp==50 and p.restArrival.sequence==visit)
+                    assert(not p.deferredNodeFunction and status(r,id).remainingTicks==0)
+                    assert(_ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionCooldownTicks('REST')==0)
+                    -- Same arrival delivered again cannot refill/heal again, even after a wait/command.
+                    p.supply=5;p.commandIndex=p.commandIndex+1;r.elapsedTicks=r.elapsedTicks+1
+                    relocate(r,p,'R') -- failed/no-op relocation does not count as a new entry
+                    assert(arrive(r,id)=='USER_CHOICE' and rests==before+1 and p.supply==5)
+                    assert(p.snapshots[1].hp==50)
+                end
+              end
+            end
         ''')
 
-    def test_rest_choice_saved_by_an_older_build_is_closed_by_the_maintenance(self):
+    def test_legacy_cooldown_claim_choice_and_unrelated_save_data_are_preserved(self):
         h = rest_harness()
         h.lua.execute('''
             local r=restRun();local p=r.parties.P
+            p.restNodeCooldowns={schemaVersion=1,R={readyTick=99999,lastUsedTurn=4}}
+            p.restSupplyClaimed={schemaVersion=1,R=true};p.receipts={reward='claimed'}
+            p.cargo={items={sword=3}};p.eventNodeCooldowns={schemaVersion=2,S={readyTick=900}}
             p.deferredNodeFunction=true;p.deferredNodeId='R';p.deferredNodeReason='NODE_FUNCTION_CHOICE'
+            local legacy=_HttpService:JSONEncode({p.restNodeCooldowns,p.restSupplyClaimed,p.receipts,p.cargo,p.eventNodeCooldowns})
             r=_HttpService:JSONDecode(_HttpService:JSONEncode(r));p=r.parties.P
-            assert(arrive(r)=='USER_CHOICE' and rests==1)
+            assert(status(r).available and status(r).readyTick==0)
+            assert(arrive(r)=='USER_CHOICE' and p.supply==p.maxSupply and rests==1)
             assert(not p.deferredNodeFunction and p.deferredNodeId=='' and p.deferredNodeReason=='')
-            -- A replayed arrival cannot rest twice.
-            assert(arrive(r)=='NODE_FUNCTION_COOLDOWN' and rests==1)
+            local encoded=_PlayerRunStateComponent:EncodeData({schemaVersion=1,run={manual=r}},'MANUAL_COMMAND')
+            r=_HttpService:JSONDecode(encoded).run.manual;p=r.parties.P
+            assert(arrive(r)=='USER_CHOICE' and rests==1,'reload repeated the serviced arrival')
+            relocate(r,p,'S');relocate(r,p,'R');p.supply=1
+            assert(arrive(r)=='USER_CHOICE' and rests==2 and p.supply==p.maxSupply)
+            assert(_HttpService:JSONEncode({p.restNodeCooldowns,p.restSupplyClaimed,p.receipts,p.cargo,p.eventNodeCooldowns})==legacy)
+        ''')
+
+    def test_defeated_squads_still_resolve_rest_at_the_move_arrival_boundary(self):
+        h=rest_harness()
+        h.load_class('ManualExplorationCommandDomainLogic', {'ApplyMovePartyCommand'})
+        h.lua.execute('''
+            local query=_ExplorationRunQueryLogic
+            query.IsSharedBossNode=function()return false end
+            query.CountActivePartiesAtNode=function()return 0 end
+            query.FindOtherPartyAtNode=function()return nil end
+            _ManualExplorationEnvironmentDomainLogic.ResolveMoveDestination=function(_,r,p,id)return id end
+            _DungeonExplorationRulesLogic.GetMoveSupplyCost=function()return 0 end
+            _RivalEncounterPolicyLogic={IsDefeatRecoveryRequired=function()return true end}
+            for _,automatic in ipairs({false,true})do
+                local r=restRun();r.autoMode=automatic;local p=r.parties.P
+                p.nodeId='S';p.lastCombatDefeat={cause='MONSTER'};p.supply=1
+                assert(_ManualExplorationCommandDomainLogic:ApplyMovePartyCommand(r,p,'R',100,'BOSS')=='NONE')
+                assert(p.deferredNodeReason=='ARRIVAL_WINDOW','defeat recovery bypassed rest arrival')
+                assert(arrive(r)=='USER_CHOICE' and p.supply==p.maxSupply and p.restArrival.sequence==1)
+            end
+        ''')
+
+    def test_failed_healing_does_not_consume_an_arrival_or_grant_supplies(self):
+        h=rest_harness()
+        h.lua.execute('''
+            local r=restRun();local p=r.parties.P;p.supply=1
+            failHp=true
+            assert(arrive(r)=='FAILURE:HP_FAILED' and p.supply==1 and p.restArrival==nil)
+            failHp=false
+            assert(arrive(r)=='USER_CHOICE' and p.supply==p.maxSupply and p.restArrival.sequence==1)
+            assert(arrive(r)=='USER_CHOICE' and rests==1)
         ''')
 
     def test_monster_and_mining_still_ask_on_arrival(self):

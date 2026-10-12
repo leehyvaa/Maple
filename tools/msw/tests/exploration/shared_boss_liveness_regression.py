@@ -13,6 +13,7 @@ class SharedBossServerLiveness(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = fixture.boot_experiment(ROOT, 'baseline')
+        cls.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
         cls.lua = cls.h.lua
         cls.h.load_class('PlayerRunStateComponent', {
             'OnUpdate', 'RetrySharedBossRecovery', 'PrepareEphemeralAbandon', 'FinalizeEphemeralAbandon',

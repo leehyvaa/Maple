@@ -141,3 +141,26 @@ SHOW_AUTO_SETTLEMENT는 확정 cargo를 공용 RewardSummaryUI로 전달한다. 
 즉시 복귀 수정의 상태값 확인만으로는 실제 렌더링 순간의 배경 노출을 배제하지 못했고, 사용자 관찰에서도 노출이 남았다. 앞선 wait(0) 반복을 20개 렌더 프레임의 증거로 해석한 기록은 정정한다. 사용자 요청에 따라 기존 StartupBlackout을 재사용하는 IllustratedLoadingLogic RETURN 모드로 교체했다. 0.25초 페이드아웃 → 완전히 검은 프레임 → 기존 Navigate/즉시 route로 내부 본부 구성 → 최소 2회 OnUpdate·0.15초 정착 → 0.25초 페이드인 순서다. 중복 요청은 합치며 다른 내비게이션·예외·5초 상한·세션 종료는 전환막과 입력 소유권을 해제한다. 기존 정산 ACK·보상·성장·시작/던전 로딩은 유지한다.
 
 검은 복귀 8건·기존 로딩 38건·전환 30건, 총 76건 회귀 통과. Maker map01에서 Navigate로 순위 화면 소유권을 확인하고, 메인이 열린 뒤 alpha=1 검은 막이 화면 전체를 덮는 실제 렌더 캡처와 최종 메인 캡처를 확인했다. 캡처 때만 기존 STYLE 대기 포트로 검은 구간을 유지하고 즉시 해제했다. 별도 정상 속도 검증은 양수 wait(0.016) 관측에서 coveredRoute=true·settledUpdates=7·0.685초·inputReleased=true로 종료했다. 초기에 wait(0)을 쓴 검증 스크립트 assertion 1건은 프레임 양보를 보장하지 못한 probe 문제로 교정했으며, 교정 후 런타임 로그 오류 0·최종 빌드 1307건 중 오류/경고 0을 확인했다. 표시용 정산 입력을 사용했으며 실제 리그 ACK·보상 지급·DB 변경은 실행하지 않았다. UI 부록 16·Architecture_Guide·StateMachine_Matrix를 갱신했다. 사본·선별 로그·캡처 경로: 시스템 임시 폴더 de-league-black-return-2aciqK.
+
+
+## 튜토리얼 후 창고 뒤로가기 복구
+
+대원 상세가 숨긴 공용 CloseButton을 창고가 다시 활성화하지 않아 뒤로가기와 같은 대상의 활성 상태를 검사하는 ESC가 함께 막혔다. WarehousePresentationLogic.ApplyHeader의 창고 활성 분기에서 Entity.Enable을 복구한다. 비창고 표시 정책·ButtonComponent 입력 제한·하위 창 우선 닫기는 유지한다. 원본 로그의 튜토리얼 완료와 창고 방문 깊이 1은 정상이며, 별도의 경고 로그가 이 차단의 직접 원인은 아니다.
+
+창고 32건·기존 방문 이력 4건 회귀 통과. Maker map01에서 등록 Navigate로 대원 상세 → 스카우트 → HOME → 창고를 거쳐 숨김 상태가 true로 복구되는 것을 확인했다. 실제 연결된 ButtonClickEvent와 별도 네이티브 Escape 입력 모두 RESTORE_L_HISTORY → PRODUCT_HOME, 깊이 0을 확인했다(WAREHOUSE_BACK_BUTTON_PASS / WAREHOUSE_BACK_ESCAPE_PASS). 최종 빌드 오류·경고 0, 교정 후 검증 구간 런타임 오류 0이다. 최초 probe는 구형 BackArrow 자식명을 가정해 assertion 1건이 났으며 실제 ThemeIcon으로 교정했다. 6탭 반복 probe는 완료 전 중단하여 전체 통과 근거에서 제외했다. 계정 초기화·검증용 영입/아이템 변경 명령은 없고 저장 형식·서버 로직은 변경하지 않았다. UI 부록 16·Architecture_Guide를 갱신했다. 수정 전 사본과 선별 로그: 시스템 임시 폴더 de-warehouse-back-5jcwio.
+
+
+## 휴식 노드 매 진입 정비
+
+휴식 쿨타임과 파티·노드별 보급 1회 제한을 제거했다. 실제 이동 후 재진입마다 HP·보급품·흔적 회복을 적용한다. 선택 필드 restArrival(nodeId·sequence)는 같은 도착의 반복 처리를 막고 다음 실제 이동 때 해제된다. 구 restNodeCooldowns/restSupplyClaimed는 보존하고 제한으로 읽지 않는다. 패배 후 안전 복귀 이동도 휴식은 도착 즉시 처리하며 다른 위험 노드의 생략은 유지한다. 안내는 restArrivalSequence에 따라 다시 표시하고, 수동 확인은 로컬 닫기·실시간 자동은 3초 자동 닫기를 사용한다. 다른 노드 쿨타임과 탈출 포트 규칙은 유지한다.
+
+관련 Python 회귀 84건(재진입·중복/실패·구형 필드 보존·실제 EncodeData 재로드·수동/자동 도착·투영·안내/자동 닫기), 로케일 카탈로그 9건과 변경 행 6언어 열 검사를 통과했다. Maker map01에서 분리 Run의 수동·자동 반복 6회 보급 100·쿨타임 0·HP 20→50%, 중복 회복 방지·구 필드 보존·작성 EncodeData 후 재로드를 확인했다(REST_EVERY_ARRIVAL_SERVER_PASS / CODEC_PASS). Navigate RESUME_MANUAL 소유권 후 표시용 입력으로 같은 휴식 노드 안내 재표시와 확인 후 반복 응답 무시, 자동 안내의 실제 3초 닫기를 확인하고 컨텍스트·임시 job ID를 원복했다(MANUAL_UI_PASS / AUTO_UI_PASS). 최종 빌드 오류/경고 0·런타임 오류 0이며 기존 STARTUP_SMOKE_WARN(ok=true) 1건은 별도다. 처음 저장 회귀의 빈 환경 fixture가 CopyJsonSafe에서 생략되는 문제는 실제 형식처럼 schemaVersion을 보충해 재검증했다. 실제 운영 계정 사본·DataStorage 쓰기/재접속은 미실행이며 계정 초기화·보유품 변경 명령은 없다. GDD·부록 02/06/10/16·Architecture·상태표·DATA_EDIT_HERE와 도움말/재생성 번역을 갱신했다. 근거·원본 사본: 시스템 임시 폴더 de-rest-every-arrival-quNahe.
+
+
+## 패퇴·정산 후 공유 보스 상태 오류 반복
+
+08:54:03 정산 완료 직후 보관된 ENGAGED 공유 보스를 PlayerRunStateComponent.OnUpdate가 계속 진행해 channels=nil 오류가 155회 반복됐다. CommitRunClaim/FinalizeEphemeralSettlement의 JSON 사본은 빈 channels/owned를 생략하지만 기존 State가 부모 테이블 존재만 검사했다. OnUpdate는 FINISHED_UNCLAIMED·CLAIMED 또는 기존 IsPlayerTerminalForSettlement 판정에서 프레임 누적·복구 대기를 해제하고 정산 보관본을 변경하지 않는다. CombatStatusLogic.State는 누락된 빈 channels/owned를 보충하며 기존 효과·소유 행·instanceSequence를 보존한다. 실제 공유 전투 재개 검증에서 추가 재현된 빈 cooldownUntil 누락은 HeadlessCombatActionLogic.StepUnitsAdvanceUnit에서 복구하고 기존 종료 틱은 유지한다. 저장 키·스키마·지급/영수증 정책은 바꾸지 않았다.
+
+호스트 회귀 136건 통과(런타임/JSON 호환 12, 프레임 시계 20, 상태·스킬 49, 준비 11, 전이 21, 복구 23). 수정 전 channels·owned 오류와 정산 후 프레임 실행, 쿨타임 누락을 먼저 재현했다. 실제 정산 메서드의 보관 사본을 600프레임 처리해 결과·영수증 불변을 확인했고, 구형 생략 필드의 JSON 로드·복구·효과 만료·쿨타임 선택을 확인했다. Maker map01의 두 번째 검증 사이클에서 실제 상태 처리와 네이티브 JSON 코덱, 카탈로그/파티 생성기를 거친 분리 히든 보스 참가·복구 후 5틱을 통과했다(COMBAT_CHANNELS_CODEC_PASS / HIDDEN_BOSS_PRUNED_RUNTIME_PASS). 프레임 본문은 현재 작성 소스 그대로 격리 facade에서 6종 종료 상태·600회 실행했고, 실제 계정 Entity는 저장 준비 여부의 읽기 출처로만 사용했다(BOSS_TERMINAL_FRAME_BODY_PASS). 계정 컴포넌트나 Payload를 바꾸지 않았다. 최종 빌드 오류/경고 0·런타임 오류 0이며 기존 STARTUP_SMOKE_WARN(ok=true, 6970ms) 1건은 별도다.
+
+첫 Maker 입력의 괄호·HP 원본 누락·잘못된 테마는 fixture 오류로 교정했고, 생성된 아바타 대신 기존 고정 fixture 외형을 사용했다. 첫 실제 틱에서 발견한 cooldownUntil 오류는 제품 코드와 회귀를 추가한 뒤 새 사이클로 재검증했다. 실제 튜토리얼 전체 재주행·운영 계정 사본/DB 저장·재접속은 검증하지 않았다. 검증용 계정 초기화·보상 지급은 실행하지 않았다. Architecture_Guide·StateMachine_Matrix·던전 부록 10을 갱신했다. 선별 로그·원본·분리 probe: 시스템 임시 폴더 de-combat-channels-wiK8PN.

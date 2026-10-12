@@ -653,10 +653,10 @@ add(
 );
 add(
   "ui.p2.common.help.node_rest.action.body",
-  "ここで休息すると補給品を補充できます。一度使用するとクールダウンが発生し、残り時間はボタンの上に表示されます。",
-  "在此休息可补充补给品。使用一次后进入冷却，剩余时间显示在按钮上方。",
-  "在此休息可補充補給品。使用一次後進入冷卻，剩餘時間顯示在按鈕上方。",
-  "Descansa aquí para reponer suministros. Entra en tiempo de recarga tras usarse, indicado sobre el botón."
+  "入るたびに隊員の体力と補給品が回復し、回数制限や待機時間はありません。ここで野営すると体力をより多く回復します。",
+  "每次进入都会恢复队员体力和补给品，没有次数限制或冷却时间。在此露营可恢复更多体力。",
+  "每次進入都會恢復隊員體力和補給品，沒有次數限制或冷卻時間。在此露營可恢復更多體力。",
+  "Cada entrada recupera la salud de tus miembros y los suministros, sin límite de usos ni tiempo de recarga. Acampar aquí recupera más salud."
 );
 add(
   "ui.p2.common.help.node_rest.action.title",

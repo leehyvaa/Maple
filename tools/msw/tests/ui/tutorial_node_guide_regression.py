@@ -462,41 +462,47 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
             assert(raised[1].path == "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab")
         """)
 
-    def test_rest_arrival_notice_follows_a_fresh_rest_cooldown(self):
-        self.h.load_class("ManualExplorationNodeFunctionChoicePresenterLogic", {"ObserveRestArrival", "AcknowledgeRestNotice"})
+    def test_rest_notice_uses_arrival_sequence_and_live_auto_closes_without_input(self):
+        self.h.load_class("ManualExplorationNodeFunctionChoicePresenterLogic",
+                          {"ObserveRestArrival", "AcknowledgeRestNotice", "OnUpdate", "OnEndPlay"})
         self.lua.execute("""
             local presenter = _ManualExplorationNodeFunctionChoicePresenterLogic
             local root, open = { Enable = true }, true
-            local replay = false
-            local view = { GetRun = function() return { runId = "run-1" } end,
+            local replay, liveJob, runId = false, false, 'run-1'
+            local view = { GetRun = function() return { runId = runId } end,
                 GetAutoReplayActive = function() return replay end,
                 GetNodeFunctionChoiceRoot = function() return root end,
                 SetNodeFunctionChoiceOpen = function(value) open = value end }
             _ManualExplorationViewRegistryLogic = { GetContext = function() return view end }
-            local liveJob = false
             _LiveAutoExplorationHandoffLogic = { HasLiveJob = function() return liveJob end }
-            local function at(nodeId, readyTick)
-                local status = readyTick ~= nil and { kind = "REST", available = false, readyTick = readyTick }
-                    or { kind = "NONE", available = true, readyTick = 0 }
-                return presenter:ObserveRestArrival(view, { nodeId = nodeId, currentNodeFunction = status })
+            local function at(nodeId, sequence)
+                return presenter:ObserveRestArrival(view, { nodeId = nodeId, currentNodeFunction = {
+                    kind = sequence ~= nil and 'REST' or 'NONE', restArrivalSequence = sequence or 0,
+                    readyTick = 0, remainingTicks = 0 } })
             end
-            assert(not at("S"), "the first render is not an arrival")
-            assert(at("R", 120), "arriving maintains the rest node")
-            assert(at("R", 120), "the notice stays until acknowledged")
-            assert(not presenter:AcknowledgeRestNotice(), "only an open notice is acknowledged")
-            presenter.RestNoticeOpen = true
+            assert(not at('S') and at('R',1),'completed arrival opens without a cooldown')
+            assert(at('R',1))
+            assert(not presenter:AcknowledgeRestNotice(),'only the open notice acknowledges')
+            presenter.RestNoticeOpen=true
+            presenter:OnUpdate(10)
+            assert(presenter.RestNoticeOpen,'manual notice still requires confirmation')
             assert(presenter:AcknowledgeRestNotice() and not root.Enable and not open)
-            assert(not at("R", 120), "acknowledged once")
-            assert(not at("A") and not at("R", 120), "passing a rest node that is still cooling shows nothing")
-            assert(not at("A") and at("R", 300), "a later maintenance shows it again")
-            presenter.RestNoticeOpen = true; presenter:AcknowledgeRestNotice()
-            -- The arrival snapshot can trail the move render: the notice waits for the restarted cooldown.
-            assert(not at("R2", 0) and at("R2", 50))
-            presenter.RestNoticeOpen = true; presenter:AcknowledgeRestNotice()
-            liveJob = true
-            assert(not at("B") and not at("R3", 70), "a live automatic run is only watched")
-            liveJob, replay = false, true
-            assert(not at("B") and not at("R4", 80), "a replay is only watched")
+            assert(not at('R',1) and not at('A') and not at('R',1),'old snapshot must not reopen')
+            assert(at('R',2),'same node reentry works even if no intervening render was observed')
+            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
+            assert(not at('R2',0) and at('R2',3),'wait for server recovery acknowledgement')
+            presenter.RestNoticeOpen=true;presenter:AcknowledgeRestNotice()
+            liveJob,replay=true,true
+            assert(at('R3',4),'live auto must show rest')
+            presenter.RestNoticeOpen=true;root.Enable=true;open=true
+            presenter:OnUpdate(2.9);assert(root.Enable and open)
+            assert(at('R3',4),'repeated render does not restart the auto-close clock')
+            presenter:OnUpdate(0.2)
+            assert(not root.Enable and not open and not at('R3',4))
+            liveJob=false
+            assert(not at('R4',5),'archived replay must not show a live arrival prompt')
+            presenter:OnEndPlay();runId='run-2';replay=false
+            assert(at('R',1),'a new run has its own arrival sequence')
         """)
 
     def test_rest_notice_reuses_the_choice_popup_with_one_confirm(self):

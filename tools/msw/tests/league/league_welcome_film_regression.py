@@ -43,7 +43,8 @@ class LeagueWelcomeFilm(unittest.TestCase):
         self.h.load_class("UIPresentationFeatureCatalogLogic", {"BuildIntroCardCatalog", "BuildHelpOverlayCatalog"})
         self.h.load_class("FeatureIntroCardLogic", {
             "PendingCardKeys", "PendingCardKey", "RaiseTrigger", "HelpKeyOf", "HasNextPage", "IsCardUnseen",
-            "CardStatus", "MarkOpened", "FinishCard", "WithdrawCard", "SkipForSession", "ApplyTutorialState"})
+            "CardStatus", "MarkOpened", "FinishCard", "WithdrawCard", "SkipForSession", "ApplyTutorialState",
+            "OnUpdate", "PersistSeen", "SendNextSeen", "ConfirmSeen"})
         self.load_snapshot_handler()
         self.h.load_class("ExpeditionProgressionDomainLogic", {"IsLeagueUnlocked", "LeagueUnlockLevel"})
         self.h.load_class("HeadquartersLeaguePresenterLogic", {
@@ -217,6 +218,39 @@ class LeagueWelcomeFilm(unittest.TestCase):
             for page = 1, 4 do filmOpen() filmTap() end
             tick()
             assert(#routes == 3 and #saves == 1)
+        """)
+
+    def test_a_dropped_or_refused_seen_save_is_sent_again_until_confirmed(self):
+        # 2026-10-12: the request queue drops saves past its rate limit with no reply, so a read card returned at the
+        # next login. The save is now re-sent (paced, one in flight) until the server reports the card seen.
+        self.lua.execute("""
+            press()
+            for page = 1, 4 do filmOpen() filmTap() end
+            assert(#saves == 1 and cards.UnconfirmedSeen.LEAGUE_WELCOME == true)
+            cards:OnUpdate(1)
+            assert(#saves == 1, "one save in flight at a time")
+            cards:OnUpdate(8)
+            assert(#saves == 2 and logged("W:DE-INTRO SAVE_NO_REPLY") == 1, "no reply in 8s means it was dropped")
+            -- The server confirms: the card leaves the resend set and nothing more is sent.
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
+                return { ok = true, code = "OK", clientActionId = cards.LatestRequestId, payloadJson = "{}" } end
+            _UIPresentationEventBusLogic.DecodeObject = function()
+                return { tutorialState = { seenCards = { LEAGUE_WELCOME = true } } } end
+            cards:OnSnapshotResult({ Topic = "REQUEST_RESULT", Action = "TutorialIntroCard", PayloadJson = "{}" })
+            assert(cards.UnconfirmedSeen.LEAGUE_WELCOME == nil and cards.LatestRequestId == "")
+            cards:OnUpdate(10); cards:OnUpdate(10)
+            assert(#saves == 2)
+            -- A card the server keeps refusing is retried a bounded number of times.
+            cards:PersistSeen("DUNGEON_BASICS")
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
+                return { ok = false, code = "SAVE_FAILED", clientActionId = cards.LatestRequestId } end
+            for _ = 1, 10 do
+                cards:OnSnapshotResult({ Topic = "REQUEST_RESULT", Action = "TutorialIntroCard", PayloadJson = "{}" })
+                cards:OnUpdate(3)
+            end
+            local refused = 0
+            for _, entry in ipairs(saves) do if string.find(entry, "DUNGEON_BASICS@", 1, true) == 1 then refused = refused + 1 end end
+            assert(refused == 5, "retries stop after 5 sends: " .. refused)
         """)
 
     def test_blocked_or_unknown_presses_keep_the_existing_behavior(self):
