@@ -2,8 +2,10 @@
 // In-battle live combat analysis (2026-10-13): a [전투 분석] toggle on the left edge under the party
 // portraits and a dark HUD panel that slides out from the left. Each of the three rows carries the
 // member's own portrait flush against the left edge, the name, and damage dealt / damage taken /
-// support bars (support = healing + shield segments, like CombatReportUI). Labels and values are
-// written at runtime by CombatLiveAnalysisUILogic; the panel's authored spot is its open position.
+// support bars (support = healing + shield segments, like CombatReportUI). Each metric is a sword /
+// shield / lime-plus icon (hover shows a one-line tooltip) with a square bar right beside it and the
+// value right after the bar, which keeps the panel narrow (2026-10-13 feedback). Values are written at
+// runtime by CombatLiveAnalysisUILogic; the panel's authored spot is its open position.
 // Idempotent: creators upsert, so re-running keeps entity ids and rebinds the same properties.
 // Usage: node tools/msw/builders/patch_party_status_live_analysis.cjs
 const path = require("node:path");
@@ -18,6 +20,9 @@ const BAR = "de1380bc4dda462a81801d6c31f252ba";         // report / HP bar track
 // Battle-screen blue sky parts: the toggle uses the [전투 시작] skin, the panel the combat report's ice-blue card.
 const BLUE = Object.fromEntries(require(path.join(root, "Docs/Assets/HomeBlueSoftVolumeAssets.json")).assets.map(a => [a.id, a.ruid]));
 const { R: THEME } = require("./lib/dungeon_explorers_theme.cjs"); // arrowRight / dropdown chevrons (shop)
+// Metric icons (group D3vBO, Assets/UI/LiveAnalysis): blue sword, blue shield, thick lime plus.
+const ICON = { Damage: "ee09c463cab54a19b805121539efb38a", Taken: "6f6740e34eba49c695e794b764c0277e",
+  Support: "37ad4506782340f492f7ce8dda95509b" };
 const LOOK = {                                          // placeholder look; runtime applies each member's appearance
   CustomBodyEquip: "3cf4cb29ae344577b9eed37e531688a4",
   CustomHairEquip: "0cc2f40189c541e386db182b4cb81350",
@@ -34,14 +39,17 @@ const COLORS = {
   healing: { r: 0.349, g: 0.7451, b: 0.4706, a: 1 },
   shield: { r: 0.3333, g: 0.6627, b: 0.9098, a: 1 },
   white: { r: 1, g: 1, b: 1, a: 1 },
+  track: { r: 0.2, g: 0.29, b: 0.45, a: 1 },   // square empty track (the rounded bar-track caps were dropped)
 };
 
 // Layout (UI px, top-left anchored): HUD portraits end at y=-228, so the toggle sits just below.
 const ROOT = "ScreenRoot/LiveAnalysis";
-const PANEL_W = 556, ROW_H = 128, ROW_GAP = 8, PAD = 12, ROW_INSET = 8;
+const ROW_H = 128, ROW_GAP = 8, PAD = 12, ROW_INSET = 8;
 const PORTRAIT = 104, MASK = 96;
-const TEXT_X = PAD + PORTRAIT + 12, LABEL_W = 92, BAR_X = TEXT_X + LABEL_W + 4, BAR_W = 224, BAR_H = 14;
-const VALUE_X = BAR_X + BAR_W + 8, VALUE_W = PANEL_W - 2 * ROW_INSET - VALUE_X - PAD;
+const TEXT_X = PAD + PORTRAIT + 12, ICON_SIZE = 26, BAR_X = TEXT_X + ICON_SIZE + 6, BAR_W = 170, BAR_H = 16;
+const VALUE_X = BAR_X + BAR_W + 6, VALUE_W = 64;
+const PANEL_W = 2 * ROW_INSET + VALUE_X + VALUE_W + PAD;
+const TIP_W = 150, TIP_H = 34;
 
 const b = UIBuilder.read(FILE);
 
@@ -95,17 +103,26 @@ for (let i = 1; i <= 3; i += 1) {
     ["Support", ["HealingFill", COLORS.healing], ["ShieldFill", COLORS.shield]]];
   metrics.forEach(([name, ...fills], k) => {
     const y = -40 - k * 28;
-    text(`${row}/${name}Label`, { pos: [TEXT_X, y], rect_size: [LABEL_W, 24] });
+    if (b.find(`${row}/${name}Label`)) b.remove(`${row}/${name}Label`);
+    // Hover target: the icon itself raycasts so UITouchEnter/Exit can show the tooltip.
+    b.sprite(`${row}/${name}Icon`, { anchor: "top-left", pivot: [0, 1], pos: [TEXT_X, y + 1], rect_size: [ICON_SIZE, ICON_SIZE],
+      image_ruid: ICON[name], color: COLORS.white, sprite_type: 0, raycast: true });
     const bar = `${row}/${name}Bar`;
     b.sprite(bar, { anchor: "top-left", pivot: [0, 1], pos: [BAR_X, y - (24 - BAR_H) / 2], rect_size: [BAR_W, BAR_H],
-      image_ruid: BLUE["bar-track"], color: COLORS.white, sprite_type: 1, raycast: false });
+      image_ruid: BAR, color: COLORS.track, sprite_type: 1, raycast: false });
     for (const [fillName, color] of fills) {
       b.sprite(`${bar}/${fillName}`, { anchor: "middle-left", pivot: [0, 0.5], pos: [0, 0], rect_size: [0, BAR_H],
         image_ruid: BAR, color, sprite_type: 1, raycast: false, enable: false });
     }
-    text(`${row}/${name}Value`, { anchor: "top-right", pivot: [1, 1], pos: [-PAD, y], rect_size: [VALUE_W, 24], color: COLORS.navy, alignment: 5 });
+    text(`${row}/${name}Value`, { pos: [VALUE_X, y], rect_size: [VALUE_W, 24], color: COLORS.navy, alignment: 3 });
   });
 }
+
+// One-line hover tooltip; authored last so it draws above the rows. Runtime moves it over the hovered icon.
+b.panel(`${ROOT}/Panel/Tooltip`, { anchor: "top-left", pivot: [0, 0], pos: [TEXT_X, -40], rect_size: [TIP_W, TIP_H],
+  image_ruid: BLUE["panel-dark"], color: COLORS.white, sprite_type: 1, raycast: false, enable: false });
+text(`${ROOT}/Panel/Tooltip/Label`, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [TIP_W - 16, TIP_H - 6],
+  size: 16, color: COLORS.white, alignment: 4 });
 
 b.write(FILE, {
   lint: true, strict: true,
@@ -121,6 +138,8 @@ b.write(FILE, {
       Row1: `${ROOT}/Panel/Row1`,
       Row2: `${ROOT}/Panel/Row2`,
       Row3: `${ROOT}/Panel/Row3`,
+      Tooltip: `${ROOT}/Panel/Tooltip`,
+      TooltipLabel: `${ROOT}/Panel/Tooltip/Label`,
     },
   },
 });

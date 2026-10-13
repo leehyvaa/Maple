@@ -104,6 +104,8 @@ script CombatReplayDirectorLogic extends Logic
 			if generation ~= self.ReplayGeneration then return end
 			self.CueIndex += 1
 		end
+		_CombatInspectionPresenterLogic:Flush()
+		if generation ~= self.ReplayGeneration then return end
 		local intro = self:BuildIntro(replay)
 		self.IntroActive = true
 		self.IntroRemaining = intro.seconds
@@ -226,6 +228,8 @@ script CombatReplayDirectorLogic extends Logic
 			self:PublishCue(cue)
 			if generation ~= self.ReplayGeneration then return end
 		end
+		_CombatInspectionPresenterLogic:Flush()
+		if generation ~= self.ReplayGeneration then return end
 		if self.CueIndex > #cues then
 			if self.ReplayData.streamMode == "LIVE" and self.ReplayData.terminal ~= true then
 				self.WaitingForChunk = true
@@ -439,6 +443,8 @@ script CombatReplayDirectorLogic extends Logic
 				if generation ~= self.ReplayGeneration then return end
 			end
 		end
+		_CombatInspectionPresenterLogic:Flush()
+		if generation ~= self.ReplayGeneration then return end
 		log(
 			"DE-PRESENTATION REPLAY_SKIP_APPLIED damage="
 				.. tostring(damageCueCount)

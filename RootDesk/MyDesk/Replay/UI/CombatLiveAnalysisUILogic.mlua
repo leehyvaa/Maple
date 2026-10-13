@@ -4,6 +4,7 @@ script CombatLiveAnalysisUILogic extends Logic
 	-- panel with one row per local party slot (own portrait + damage dealt / damage taken / support share bars).
 	-- Totals accumulate from the replay cues as they play and snap to the authoritative partyStates at END.
 	-- Display only: nothing here is saved or sent to the server.
+	-- Each metric is an icon (sword / shield / lime plus); hovering it shows a one-line tooltip.
 
 	property Entity Root = "98150165-bb38-4452-9aec-35d63ea5ad96"
 	property ButtonComponent ToggleButton = "dc3aa8df-dd77-4068-9915-ea613873f6d4"
@@ -14,6 +15,8 @@ script CombatLiveAnalysisUILogic extends Logic
 	property Entity Row1 = "2de542b7-15f1-4eb3-a60c-94f9c57a8b9e"
 	property Entity Row2 = "ef020572-afbd-48d3-8f5d-7b0d99688165"
 	property Entity Row3 = "598712e0-e0d0-43e2-bea1-546585dfe512"
+	property Entity Tooltip = "1e5055cc-4ab1-4742-9f5a-0bf242a3345e"
+	property TextGUIRendererComponent TooltipLabel = "f6c94a79-8ea6-4ca7-9946-f21a068d450a"
 	property table Handlers = {}
 	property table Members = {}
 	property table ByUnit = {}
@@ -36,6 +39,21 @@ script CombatLiveAnalysisUILogic extends Logic
 		if self.ToggleButton ~= nil then
 			self.Handlers.toggle = self.ToggleButton.Entity:ConnectEvent(ButtonClickEvent, self.Toggle)
 		end
+		self.Handlers.icons = {}
+		for index = 1, 3 do
+			local row = self:GetRow(index)
+			if isvalid(row) then
+				for _, metric in ipairs({ "Damage", "Taken", "Support" }) do
+					local icon = row:GetChildByName(metric .. "Icon", false)
+					if isvalid(icon) then
+						local capturedRow, capturedIcon, key = row, icon, metric
+						local enter = icon:ConnectEvent(UITouchEnterEvent, function(event) self:ShowTip(capturedRow, capturedIcon, key) end)
+						local exit = icon:ConnectEvent(UITouchExitEvent, function(event) self:HideTip() end)
+						table.insert(self.Handlers.icons, { entity = icon, enter = enter, exit = exit })
+					end
+				end
+			end
+		end
 		-- The placement presenter reaches this screen only through the HUD sink (no PRESENTATION -> UI edge).
 		_PartyStatusHudSinkLogic:RegisterLiveAnalysisHandlers({
 			begin = function(replay) self:Begin(replay) end,
@@ -56,12 +74,7 @@ script CombatLiveAnalysisUILogic extends Logic
 		if self.ToggleLabel ~= nil then self.ToggleLabel.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.title") end
 		for index = 1, 3 do
 			local row = self:GetRow(index)
-			if isvalid(row) then
-				row.Enable = false
-				self:SetText(row, "DamageLabel", _PresentationCopyCatalogLogic:Text("ui.autobattler.report.damage"))
-				self:SetText(row, "TakenLabel", _PresentationCopyCatalogLogic:Text("ui.autobattler.report.taken"))
-				self:SetText(row, "SupportLabel", _PresentationCopyCatalogLogic:Text("ui.autobattler.report.support"))
-			end
+			if isvalid(row) then row.Enable = false end
 		end
 		-- The open/closed choice carries over between battles of the session.
 		self.SlideProgress = self.PanelOpen and 1 or 0
@@ -171,6 +184,7 @@ script CombatLiveAnalysisUILogic extends Logic
 		if not self.Running then return end
 		self.PanelOpen = not self.PanelOpen
 		self:RefreshArrow()
+		if not self.PanelOpen then self:HideTip() end
 		if self.PanelOpen then
 			_AudioCueLogic:Play("UI_REPORT_OPEN")
 			self.Dirty = true
@@ -284,6 +298,26 @@ script CombatLiveAnalysisUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowTip(Entity row, Entity icon, string metric)
+		-- One-line name of the hovered metric, placed just above its icon in panel space.
+		if not self.Running or not isvalid(self.Tooltip) or not isvalid(row) or not isvalid(icon) then return end
+		local keys = { Damage = "ui.autobattler.report.tip_damage", Taken = "ui.autobattler.report.tip_taken",
+			Support = "ui.autobattler.report.tip_support" }
+		if self.TooltipLabel ~= nil then self.TooltipLabel.Text = _PresentationCopyCatalogLogic:Text(keys[metric] or "") end
+		local rowPos = row.UITransformComponent.anchoredPosition
+		local iconPos = icon.UITransformComponent.anchoredPosition
+		self.Tooltip.UITransformComponent.anchoredPosition = Vector2(rowPos.x + iconPos.x, rowPos.y + iconPos.y + 4)
+		self.Tooltip.Enable = true
+		log("[VRF] DE-LIVE-ANALYSIS TIP metric=" .. metric)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTip()
+		-- Pointer left the icon.
+		if isvalid(self.Tooltip) then self.Tooltip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
 	method Entity GetRow(integer index)
 		-- Resolves the three authored rows.
 		if index == 1 then return self.Row1 end
@@ -307,6 +341,7 @@ script CombatLiveAnalysisUILogic extends Logic
 		self.Members, self.ByUnit, self.Shields = {}, {}, {}
 		self.PartyStates = nil
 		self.Dirty = false
+		self:HideTip()
 		if isvalid(self.Panel) then self.Panel.Enable = false end
 		if isvalid(self.Root) then self.Root.Enable = false end
 		if wasRunning then log("DE-LIVE-ANALYSIS END reason=" .. tostring(reason)) end
@@ -317,6 +352,12 @@ script CombatLiveAnalysisUILogic extends Logic
 		-- Releases the toggle handler.
 		if self.Handlers.toggle ~= nil and self.ToggleButton ~= nil then
 			self.ToggleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.toggle)
+		end
+		for _, entry in ipairs(self.Handlers.icons or {}) do
+			if isvalid(entry.entity) then
+				entry.entity:DisconnectEvent(UITouchEnterEvent, entry.enter)
+				entry.entity:DisconnectEvent(UITouchExitEvent, entry.exit)
+			end
 		end
 		self.Handlers = {}
 	end

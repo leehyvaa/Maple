@@ -85,7 +85,14 @@ script PlacementCombatPresenterLogic extends Logic
 			presenter:WriteActorPosition(actor, hpText, cueText, position) end
 		p.StartHitNudge = function(record, direction, pixels, seconds)
 			presenter:StartHitNudge(record, direction, pixels, seconds) end
-		p.ApplyCue = function(sessionKey, cue) presenter:ApplyCue(sessionKey, cue) end
+		p.ApplyCue = function(sessionKey, cue)
+			local generation = presenter.Generation
+			presenter:ApplyCue(sessionKey, cue)
+			-- Delayed impact results paint in the same frame as HP, outside the director's cue batch.
+			if generation == presenter.Generation and presenter.ApplyingImpact then
+				_CombatInspectionPresenterLogic:Flush()
+			end
+		end
 		p.FinishDeath = function(unitId, record) presenter:FinishDeath(unitId, record) end
 		p.FinishOutro = function() presenter:FinishOutro() end
 		p.GetUnits = function() return presenter.Units end
@@ -762,6 +769,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if self.OutroArmed and not self.OutroFinished and rate > 0 then
 					self.OutroRemaining = math.max(0, self.OutroRemaining - delta * math.min(rate, 1.5))
 					local banner = self._T.resultBanner
+					if banner ~= nil and banner.pickupAllowed then self:UpdateVictoryPickup(banner) end
 					if banner ~= nil and not banner.shown and self.OutroRemaining <= banner.hold then
 						banner.shown = true
 						_BattleTransitionOverlayLogic:ShowResult(banner.won)
@@ -1177,7 +1185,11 @@ script PlacementCombatPresenterLogic extends Logic
 			-- loot, then the full-screen victory/defeat banner plays; the slow black exit follows the hold.
 			local delay = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_RESULT_DELAY_SECONDS")
 			local hold = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_RESULT_HOLD_SECONDS")
-			self._T.resultBanner = { won = won, hold = hold > 0 and hold or 1.8, shown = false }
+			local ctx = self:GetFacadeContext()
+			local kind = ctx ~= nil and ctx.GetCombatPresentationKind() or "MONSTER"
+			self._T.resultBanner = { won = won, hold = hold > 0 and hold or 1.8, shown = false,
+				delay = math.max(0, delay), pickupAllowed = won and self._T.sharedBossBoard ~= true
+					and (kind == "MONSTER" or kind == "RIVAL") }
 			self.OutroRemaining = math.max(0, delay) + self._T.resultBanner.hold
 			self.OutroArmed = true
 			log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=false banner=true delay=" .. tostring(delay))
@@ -1201,11 +1213,45 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void UpdateVictoryPickup(table banner)
+		-- Halfway through the regular victory delay, draw retained loot to living local members before the banner.
+		local elapsed = math.max(0, banner.delay + banner.hold - self.OutroRemaining)
+		local startAt = banner.delay * 0.5
+		if elapsed < startAt then return end
+		if not banner.pickupStarted then
+			banner.pickupStarted = true
+			local targets, ids = {}, {}
+			for unitId, record in pairs(self.Units or {}) do
+				if record.team == "PARTY" and not record.dead and (record.hp or 0) > 0
+					and not record.isSkillObstacle and record.sharedBossActorSlot == nil
+					and isvalid(record.entity) and record.entity.EnabledInHierarchy then
+					table.insert(ids, unitId)
+				end
+			end
+			table.sort(ids)
+			if isvalid(self.DropRoot) then
+				for _, unitId in ipairs(ids) do
+					local actor = self.Units[unitId].entity.UITransformComponent
+					-- Convert through the real transforms so parent scaling/resolution changes do not offset the destination.
+					local point = self.DropRoot.UITransformComponent:ToLocalPoint(actor:ToWorldPoint(Vector3(0, 32, 0)))
+					table.insert(targets, Vector2(point.x, point.y))
+				end
+			end
+			_UIFloatingIconFxLogic:BeginDropPickup(self.DropRoot, targets, math.min(0.65, banner.delay * 0.4))
+		end
+		_UIFloatingIconFxLogic:UpdateDropPickup(self.DropRoot, elapsed - startAt)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void FinishOutro()
 		-- Claims completion before invoking code that can navigate or replace this replay.
 		if self.OutroFinished then return end
 		self.OutroFinished = true
 		self.OutroRemaining = 0
+		-- Skip/navigation must also release a pickup already in flight; no delayed callback may touch the next board.
+		if self._T.resultBanner ~= nil and self._T.resultBanner.pickupStarted then
+			_UIFloatingIconFxLogic:CancelOwner(self.DropRoot)
+		end
 		local completed = self.CompletionCallback
 		self.CompletionCallback = nil
 		log("DE-OUTRO COMPLETE")

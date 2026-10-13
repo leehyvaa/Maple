@@ -24,7 +24,7 @@ class ReplayGenerationLifetimeRegression(unittest.TestCase):
             d=_CombatReplayDirectorLogic
             _HttpService={JSONEncode=function(_,v) return v end,JSONDecode=function(_,v) return v end}
             _GameAudioPresentationLogic={StopCombatSounds=function() end,CombatPaused=false}
-            _CombatInspectionPresenterLogic={ClearBursts=function() end,ClearSkillCasts=function() end}
+            _CombatInspectionPresenterLogic={ClearBursts=function() end,ClearSkillCasts=function() end,Flush=function() end}
             _ExpeditionPresentationRuleCatalogLogic={GetNumber=function(_,key) return key=='REPLAY_SPEED_NORMAL' and 1 or .1 end,
                 IsReplaySpeedSupported=function(_,speed) return speed==1 or speed==2 or speed==4 end}
             _UserService={LocalPlayer=nil}
@@ -116,6 +116,31 @@ class ReplayGenerationLifetimeRegression(unittest.TestCase):
             assert(not d.WaitingForChunk and d.TimerId==101 and schedules==1)
             d:OnReplayTick();assert(d.ReplayData==nil and #events==3)
         ''')
+
+    def test_render_flush_stop_cannot_resume_old_clock(self):
+        self.h.lua.execute('''
+            _CombatInspectionPresenterLogic.Flush=function() d:StopReplay() end
+            d:OnReplayTick()
+            assert(d.ReplayData==nil and d.CursorTick==0 and d.TimerId==0)
+            assert(#events==2 and #cleared==1)
+        ''')
+
+    def test_render_flush_replacement_survives_tick_skip_and_startup(self):
+        for operation in ('OnReplayTick', 'Skip', 'ContinueStartupAfterReady'):
+            with self.subTest(operation=operation):
+                self.setUp()
+                self.h.lua.execute('''
+                    _CombatInspectionPresenterLogic.Flush=function()
+                        d:StartReplay({replay=replacement})
+                    end
+                    d.StartupReady=false
+                ''')
+                self.h.lua.execute(f'd:{operation}()')
+                self.h.lua.execute('''
+                    assert(d.ReplayData==replacement and d.CueIndex==1 and d.CursorTick==0)
+                    assert(not d.IntroActive and not d.StartupReady and not d.CombatStarted)
+                    assert(d.TimerId==0 and events[#events].action=='BEGIN')
+                ''')
 
 
 if __name__ == '__main__':
