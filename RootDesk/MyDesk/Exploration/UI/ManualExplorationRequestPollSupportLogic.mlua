@@ -614,6 +614,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if isvalid(c.ActivityRoot) then
 			c.ActivityRoot.Enable = false
 		end
+		-- Encounter and gathering scenes hide the map window while ActivityRoot plays; tearing them down returns
+		-- the window to its base state. A battle started from a rival encounter otherwise came back from the
+		-- covered return to an empty screen, because nothing on that path re-enabled the window (2026-10-13).
+		local mapWindow = c.GetMapWindow ~= nil and c.GetMapWindow() or nil
+		if isvalid(mapWindow) then
+			mapWindow.Enable = true
+		end
 		if isvalid(c.EventRoot) then
 			c.EventRoot.Enable = false
 		end
@@ -680,6 +687,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		local miniEnabled = isvalid(c.MiniGamePopup) and c.MiniGamePopup.Enable or false
 		log("DE-MANUAL TRANSIENT_RESET reason=" .. tostring(reason)
 			.. " screen=" .. tostring(screenEnabled)
+			.. " window=" .. tostring(isvalid(mapWindow) and mapWindow.Enable or false)
 			.. " activity=" .. tostring(activityEnabled)
 			.. " mini=" .. tostring(miniEnabled)
 			.. " actors=" .. tostring(actorsDisabled)

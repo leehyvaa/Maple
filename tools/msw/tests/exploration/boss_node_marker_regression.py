@@ -33,6 +33,9 @@ class BossNodeMarkerRegression(unittest.TestCase):
         Color=setmetatable({white={r=1,g=1,b=1,a=1}},
             {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
         _SystemTextCatalogLogic={Get=function(_,key) return key end}
+        _ManualExplorationFogPresenterLogic={BeginWalk=function() end,EndWalk=function() end,
+            ApplyCamera=function() end,Hide=function() end,Release=function() end,
+            IsShowing=function() return true end,Sync=function() end}
         _DimensionalInvasionDomainLogic={IsEroded=function(_,r,id)
             return (r.environment.erodedNodes or {})[id]~=nil end}
         _PresentationCopyCatalogLogic={Text=function(_,key)

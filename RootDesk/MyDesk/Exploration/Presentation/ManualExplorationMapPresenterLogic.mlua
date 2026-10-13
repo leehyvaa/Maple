@@ -98,6 +98,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		-- Destroys runtime clones so a stale graph cannot survive screen reset.
 		self:ResetBossMarkerMotion()
 		self:ResetTerrainBackdrop()
+		_ManualExplorationFogPresenterLogic:Release()
+		_ManualExplorationBrawlPresenterLogic:Release()
 		for _, entity in ipairs(self.NodePoolList or {}) do
 			if isvalid(entity) then
 				entity:Destroy()
@@ -655,7 +657,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyHeader(table header, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent statusTextIn, Entity headerStatusRootIn, TextGUIRendererComponent headerSupplyTextIn, TextGUIRendererComponent headerMobilityTextIn, TextGUIRendererComponent headerClosureTextIn, TextGUIRendererComponent headerPortTextIn)
-		-- Applies localized header values and shows the port clock only while its tick countdown is active.
+		-- Applies localized header values; the closure clock chip sits at the top center of the map.
 		if header == nil then
 			return
 		end
@@ -680,19 +682,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if isvalid(headerClosureTextIn) then
 			headerClosureTextIn.Text = header.headerClosureText or ""
 		end
-		if isvalid(headerPortTextIn) then
-			headerPortTextIn.Text = header.headerPortText or ""
-			local badgeEntity = headerPortTextIn.Entity
-			local clockIcon = isvalid(badgeEntity) and badgeEntity:GetChildByName("ClockIcon") or nil
-			if isvalid(clockIcon) then
-				clockIcon.Enable = header.portOpen ~= true and header.portClockUnit == "TICK"
-			end
-			if isvalid(badgeEntity) and badgeEntity.SpriteGUIRendererComponent ~= nil then
-				local badgeStyle = header.portOpen == true and "PORT_BADGE_OPEN" or "PORT_BADGE_CLOSED"
-				local labelStyle = header.portOpen == true and "PORT_TEXT_OPEN" or "PORT_TEXT_CLOSED"
-				self:ApplySpriteStyleColor(badgeEntity.SpriteGUIRendererComponent, badgeStyle)
-				self:ApplyTextStyleColor(headerPortTextIn, labelStyle)
-			end
+		if isvalid(headerPortTextIn) and isvalid(headerPortTextIn.Entity) then
+			-- 2026-10-13: the port clock moved to the escape slot (ApplyPortStatus); the old header badge stays off.
+			headerPortTextIn.Entity.Enable = false
 		end
 	end
 
@@ -706,6 +698,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self:RenderNodes({})
 		self:RenderEdges({})
 		self:DisableAllPooledRivals()
+		_ManualExplorationFogPresenterLogic:Hide()
+		_ManualExplorationBrawlPresenterLogic:Hide()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -725,7 +719,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	method table NodeVisual(Entity node, table dto, string locale)
 		-- Snapshot every field consumed below; vectors are detached because callers can mutate DTOs in place.
 		return { entity = node, locale = locale, nodeId = dto.nodeId, active = dto.active,
-			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited,
+			canMove = dto.canMove, isCurrent = dto.isCurrent, wasVisited = dto.wasVisited, fogTier = dto.fogTier,
 			x = dto.position ~= nil and dto.position.x or 0, y = dto.position ~= nil and dto.position.y or 0,
 			discoveredType = dto.discoveredType, typeLabel = dto.typeLabel, eroded = dto.eroded,
 			randomReady = dto.randomReady == true,
@@ -820,6 +814,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 					log("DE-ALTAR FLASH node=" .. tostring(dto.nodeId) .. " tick=" .. tostring(flashTick))
 				end
 				self:ApplyBossNodeMarker(node, dto)
+				-- Remembered nodes outside the party's light fade back into the map darkness.
+				local group = node.CanvasGroupComponent
+				if isvalid(group) then
+					group.GroupAlpha = dto.fogTier == "DIM"
+						and _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_NODE_DIM_ALPHA") or 1
+				end
 				node.Enable = dto.active
 				self.NodeVisuals[key] = visualState
 				written += 1
@@ -1178,8 +1178,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 				escapeButton.Enable = dto.portEscapeEnabled == true and dto.portEscapeVisible == true
 			end
 			local escapeText = escapeButton.Entity.TextGUIRendererComponent
+			local statusMode = dto.portStatusMode or ""
 			if isvalid(escapeText) then
-				escapeText.Text = dto.portEscapeText or ""
+				escapeText.Text = statusMode == "" and (dto.portEscapeText or "") or ""
 			end
 			local sprite = escapeButton.Entity.SpriteGUIRendererComponent
 			local style = dto.portEscapeStyle or "DEFAULT"
@@ -1188,7 +1189,30 @@ script ManualExplorationMapPresenterLogic extends Logic
 				or (style == "EMERGENCY_ESCAPE" and "ESCAPE_EMERGENCY" or "ESCAPE_DEFAULT")
 			self:ApplySpriteStyleColor(sprite, escapeStyle .. "_CARD")
 			self:ApplyTextStyleColor(escapeText, escapeStyle .. "_TEXT")
+			self:ApplyPortStatus(escapeButton.Entity:GetChildByName("PortStatus", false), dto, escapeStyle .. "_TEXT")
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPortStatus(Entity status, table dto, string textStyle)
+		-- "탈출 포트" over the clock icon + remaining ticks (or "개방"); authored by patch_manual_port_clock_layout.cjs.
+		if not isvalid(status) then return end
+		local mode = dto.portStatusMode or ""
+		status.Enable = mode ~= ""
+		if mode == "" then return end
+		local clock = dto.portStatusIcon == true
+		for _, row in ipairs({ { name = "Title", text = dto.portStatusTitle or "", show = true },
+			{ name = "Value", text = dto.portStatusValue or "", show = clock },
+			{ name = "State", text = dto.portStatusValue or "", show = not clock } }) do
+			local child = status:GetChildByName(row.name, false)
+			if isvalid(child) then
+				child.Enable = row.show
+				child.TextGUIRendererComponent.Text = row.text
+				self:ApplyTextStyleColor(child.TextGUIRendererComponent, textStyle)
+			end
+		end
+		local icon = status:GetChildByName("Icon", false)
+		if isvalid(icon) then icon.Enable = clock end
 	end
 
 	@ExecSpace("ClientOnly")

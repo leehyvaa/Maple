@@ -267,6 +267,13 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
 			_ManualExplorationMapPresenterLogic:RenderEdges(edgeDTOs)
 		end
+		-- The fog follows the same disclosure; a reopened screen (fog hidden by ClearMapGraph) syncs again.
+		if graphDirty or not _ManualExplorationFogPresenterLogic:IsShowing() then
+			_ManualExplorationFogPresenterLogic:Sync(view.GetRun() ~= nil and tostring(view.GetRun().runId or "") or "",
+				view.GetManual(), party)
+		end
+		-- Brawl clouds follow rival clashes and boss engagement, which neither render signature tracks.
+		_ManualExplorationBrawlPresenterLogic:Sync(view.GetManual(), party)
 		local detailSignature = self:BuildDetailRenderSignature(view.GetManual(), party,
 			view.GetRun() ~= nil and (view.GetRun().runId or "") or "")
 		local detailDirty = detailSignature ~= view.GetMapDetailRenderSignature()
@@ -653,6 +660,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			markerAvatar.AvatarGUIRendererComponent.FlipX = horizontalDelta > 0
 		end
 		view.ApplyMapCamera(fromPosition)
+		_ManualExplorationFogPresenterLogic:BeginWalk(fromPosition)
 		-- A received destination is not an arrived scouting position during the walk animation.
 		local manual = view.GetManual ~= nil and view.GetManual() or nil
 		if manual ~= nil then
@@ -685,6 +693,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				end
 				_TimerService:ClearTimer(view.GetMarkerTimerId())
 				view.SetMarkerTimerId( 0)
+				_ManualExplorationFogPresenterLogic:EndWalk()
 				view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Stand, false,
 					_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
 				local result = view.GetPendingCommandResult()
@@ -727,6 +736,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		beginHop(1)
 		view.ApplyMapCamera(points[1])
+		_ManualExplorationFogPresenterLogic:BeginWalk(points[1])
 		view.PlayAvatarBodyState(markerAvatar, MapleAvatarBodyActionState.Walk, true,
 			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
 		log("[VRF] DE-MANUAL RETREAT_WALK_START hops=" .. tostring(#path - 1) .. " path=" .. table.concat(path, ">"))
@@ -742,6 +752,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			end
 			_TimerService:ClearTimer(view.GetMarkerTimerId())
 			view.SetMarkerTimerId(0)
+			_ManualExplorationFogPresenterLogic:EndWalk()
 			view.PlayAvatarBodyState(markerAvatar, MapleAvatarBodyActionState.Stand, false,
 				_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
 			log("[VRF] DE-MANUAL RETREAT_WALK_DONE to=" .. tostring(path[#path]))

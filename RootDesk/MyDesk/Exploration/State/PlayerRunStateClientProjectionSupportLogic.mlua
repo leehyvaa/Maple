@@ -293,16 +293,22 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientRivalParty(table party, string knownNodeId)
+	method table ProjectClientRivalParty(table party, string knownNodeId, table manual)
 		-- Exposes only the rival marker identity and movement state required by the dungeon map.
 		if party == nil then
 			return nil
 		end
 		local projectedNodeId = (knownNodeId ~= nil and knownNodeId ~= "") and knownNodeId or (party.nodeId or "")
+		-- A squad still catching its breath after beating another squad shows a brawl cloud (2026-10-13). Only a
+		-- marker drawn at the squad's real node gets it, so stale trace intel never discloses a live fight.
+		local clash = manual ~= nil and party.gaugeFrozenReason == "RIVAL_CLASH"
+			and projectedNodeId == (party.nodeId or "")
+			and _ManualExplorationPartyDomainLogic:IsGaugeFrozen(manual, party)
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "GENERATED",
 			sourceKind = party.sourceKind or "GENERATED",
-			nodeId = projectedNodeId, state = party.state or "ACTIVE", allianceId = party.allianceId or ""
+			nodeId = projectedNodeId, state = party.state or "ACTIVE", allianceId = party.allianceId or "",
+			clash = clash == true
 		}
 	end
 
@@ -738,7 +744,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				local knownNodeId = playerParty ~= nil and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, party) or ""
 				if isContact or knownNodeId ~= "" then
 					local displayNodeId = isContact and party.nodeId or knownNodeId
-					parties[partyId] = self:ProjectClientRivalParty(party, displayNodeId)
+					parties[partyId] = self:ProjectClientRivalParty(party, displayNodeId, manual)
 				end
 			end
 		end

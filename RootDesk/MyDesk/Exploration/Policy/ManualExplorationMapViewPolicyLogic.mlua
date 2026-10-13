@@ -313,10 +313,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local remainingClosure = isTickClock
 			and math.max(0, (env.collapseTick or 0) - (manual.elapsedTicks or 0))
 			or math.max(0, (env.collapseTurn or 0) - (manual.turn or 0))
-		local isTickPort = env.portClockVersion == 2 or (env.portOpenTick ~= nil and env.portOpenTick > 0)
-		local portRemaining = isTickPort
-			and math.max(0, (env.portOpenTick or 0) - (manual.elapsedTicks or 0))
-			or math.max(0, (env.portOpenTurn or 0) - (manual.turn or 0))
+		local portClock = self:PortClock(manual)
+		local isTickPort = portClock.tick
+		local portRemaining = portClock.remaining
 		local closureUnit = isTickClock and _PresentationCopyCatalogLogic:Text("ui.manual.038") or _PresentationCopyCatalogLogic:Text("ui.manual.172")
 		local portUnit = isTickPort and _PresentationCopyCatalogLogic:Text("ui.manual.038") or _PresentationCopyCatalogLogic:Text("ui.manual.172")
 		local headerSupplyText = tostring(party.supply or 0) .. "/" .. tostring(party.maxSupply or 0)
@@ -422,6 +421,36 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string NodeFogTier(table manual, table party, string nodeId, table moveSet, string discoveredType)
+		-- Map darkness (2026-10-13): the node in view and every node joined to it are BRIGHT; nodes the party
+		-- has been to (or learned the kind of) stay as DIM memory; any other disclosed node waits in the dark.
+		local focus = manual.presentationObservationNodeId or party.nodeId
+		if nodeId == focus or nodeId == party.nodeId or (moveSet ~= nil and moveSet[nodeId] == true) then return "BRIGHT" end
+		for _, neighborId in ipairs(manual.graph ~= nil and manual.graph.adjacency ~= nil
+			and (manual.graph.adjacency[focus] or {}) or {}) do
+			if neighborId == nodeId then return "BRIGHT" end
+		end
+		if (party.visited ~= nil and party.visited[nodeId] == true)
+			or (party.eventRevealedNodes ~= nil and party.eventRevealedNodes[nodeId] == true)
+			or (discoveredType ~= nil and discoveredType ~= "" and discoveredType ~= "UNKNOWN") then
+			return "DIM"
+		end
+		-- A node seen from a node the party stood on is remembered too (2026-10-13); during a walk the
+		-- destination has not been stood on yet, so its neighbors stay dark until arrival.
+		local adjacency = manual.graph ~= nil and manual.graph.adjacency or nil
+		if adjacency ~= nil then
+			for visitedId, flag in pairs(party.visited or {}) do
+				if flag == true and not (focus ~= party.nodeId and visitedId == party.nodeId) then
+					for _, neighborId in ipairs(adjacency[visitedId] or {}) do
+						if neighborId == nodeId then return "DIM" end
+					end
+				end
+			end
+		end
+		return "HIDDEN"
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildNodeDTOs(table manual, table party, table moveSet)
 		-- Builds node dt os from validated input without changing authority.
 		local result = {}
@@ -436,6 +465,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			if wasVisited or isCurrent then
 				discoveredType = self:GetCanonicalNodeType(manual, nodeId)
 			end
+			local fogTier = self:NodeFogTier(manual, party, nodeId, moveSet, discoveredType)
+			active = active and fogTier ~= "HIDDEN"
+			-- A remembered node the party never stood on shows only that it exists: the unknown token, no
+			-- kind badge, no RANDOM "!" and no altar flash.
+			local rememberedOnly = fogTier == "DIM" and not wasVisited and not isCurrent
 			local bossHealth = self:BuildBossNodeHealth(manual, party, nodeId, discoveredType)
 			-- Seeing an adjacent boss is independent of whether its edge currently permits movement.
 			local observationNodeId = manual.presentationObservationNodeId or party.nodeId
@@ -454,12 +488,12 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			end
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
-				wasVisited = wasVisited, discoveredType = discoveredType,
+				wasVisited = wasVisited, discoveredType = discoveredType, fogTier = fogTier,
 				eroded = _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId),
 				typeLabel = typeLabel,
 				-- Server-decided "!" (adjacent known RANDOM seat that would fire on arrival right now).
-				randomReady = active and not isCurrent and layoutNode ~= nil and layoutNode.randomReady == true,
-				altarFlashTick = manual.environment ~= nil and manual.environment.hiddenBossHealth ~= nil
+				randomReady = active and not isCurrent and not rememberedOnly and layoutNode ~= nil and layoutNode.randomReady == true,
+				altarFlashTick = not rememberedOnly and manual.environment ~= nil and manual.environment.hiddenBossHealth ~= nil
 					and manual.environment.hiddenBossHealth.summonNodeId == nodeId
 					and (manual.environment.hiddenBossHealth.spawnFlashTick or 0) or 0,
 				bossVisible = bossVisible, bossTier = bossHealth.tier,
@@ -487,8 +521,20 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local riskRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_REVEALED_RISK")
 		local unavailableRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_UNAVAILABLE")
 		local defaultRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_DEFAULT")
-		if connectedRgba == nil or riskRgba == nil or unavailableRgba == nil or defaultRgba == nil then
+		local exploredRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_EXPLORED")
+		if connectedRgba == nil or riskRgba == nil or unavailableRgba == nil or defaultRgba == nil or exploredRgba == nil then
 			return result
+		end
+		-- Map darkness: edges at the node in view keep their route colors; an edge between two remembered
+		-- nodes is a dim trail, and an edge leading into the dark is not drawn.
+		local exploredColor = Color(exploredRgba.r, exploredRgba.g, exploredRgba.b, exploredRgba.a)
+		local tiers = {}
+		local function tierOf(nodeId)
+			if tiers[nodeId] == nil then
+				tiers[nodeId] = party ~= nil and self:NodeFogTier(manual, party, nodeId, moveSet,
+					party.discoveredNodeTypes ~= nil and party.discoveredNodeTypes[nodeId] or nil) or "BRIGHT"
+			end
+			return tiers[nodeId]
 		end
 		local connectedColor = Color(connectedRgba.r, connectedRgba.g, connectedRgba.b, connectedRgba.a)
 		local riskColor = Color(riskRgba.r, riskRgba.g, riskRgba.b, riskRgba.a)
@@ -508,6 +554,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			local revealedRisk = revealRisk and unavailable
 			local edgeColor = defaultColor
 			local edgeWidth = defaultWidth
+			local shown = incident or (tierOf(fromNodeId) ~= "HIDDEN" and tierOf(toNodeId) ~= "HIDDEN")
+			if not incident then edgeColor = exploredColor end
 			if connected then
 				edgeColor = connectedColor
 				edgeWidth = connectedWidth
@@ -523,7 +571,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			local direction = toPosition - fromPosition
 			table.insert(result,
 				{ key = tostring(presentation.presentationKey or ""),
-				active = activeEdges[presentation.edgeId] == true,
+				active = activeEdges[presentation.edgeId] == true and shown,
 				color = edgeColor,
 				position = (fromPosition + toPosition) / 2,
 				rotation = Vector3(0, 0, Vector2.SignedAngle(Vector2.right, direction)),
@@ -572,6 +620,39 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		result.mutationName = self:MutationName(manual.environment)
 		result.hasMutation = manual.environment ~= nil and manual.environment.weeklyMutation ~= nil
 		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildBrawlSites(table manual, table party)
+		-- Nodes that get a brawl cloud (2026-10-13): a visible squad still busy after beating another squad
+		-- (server `clash`), and a disclosed boss someone other than this squad is fighting. Sites follow the same
+		-- disclosure as the rival marker and the boss portrait, so the cloud never reveals more than they do.
+		local sites = {}
+		if manual == nil or party == nil or manual.graph == nil then return sites end
+		local layout = manual.graph.nodeLayout or {}
+		local seen = {}
+		local function add(nodeId, kind)
+			if nodeId == nil or nodeId == "" or seen[nodeId] or type(layout[nodeId]) ~= "table" then return end
+			seen[nodeId] = true
+			table.insert(sites, { nodeId = nodeId, kind = kind, position = self:GetNodePosition(manual, nodeId) })
+		end
+		local partyCountMin = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
+		local partyCountMax = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
+		for index = partyCountMin, partyCountMax do
+			local partyId = "P" .. string.format("%02d", index)
+			local rival = partyId ~= manual.playerPartyId and manual.parties ~= nil and manual.parties[partyId] or nil
+			if rival ~= nil and rival.state == "ACTIVE" and rival.clash == true then add(rival.nodeId, "RIVAL") end
+		end
+		local graph, environment = manual.graph, manual.environment or {}
+		local invader = environment.dimensionalInvader
+		for _, nodeId in ipairs({ graph.bossNodeId or "", graph.hiddenBossNodeId or "",
+			invader ~= nil and (invader.nodeId or "") or "" }) do
+			if nodeId ~= "" and not (party.bossEngaged == true and party.nodeId == nodeId) then
+				local health = self:BuildBossNodeHealth(manual, party, nodeId, (party.discoveredNodeTypes or {})[nodeId])
+				if health.visible == true and health.engaged == true and health.defeated ~= true then add(nodeId, "BOSS") end
+			end
+		end
+		return sites
 	end
 
 	@ExecSpace("ClientOnly")
@@ -782,6 +863,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local portEscapeText = ""
 		local portEscapeEnabled = false
 		local portEscapeStyle = "DEFAULT"
+		local portStatusMode = ""
 
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
@@ -817,7 +899,26 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.093")
 				portEscapeStyle = "DEFAULT"
 				portEscapeEnabled = false
+				portStatusMode = opened and "OPEN" or "CLOCK"
 			end
+		end
+		-- 2026-10-13: the port clock left the top-right header for this slot, so away from a port it stays
+		-- visible as a disabled "탈출 포트 / clock N" (or "개방") card on every node.
+		if not portEscapeVisible and manual ~= nil and party ~= nil and manual.layoutRecoveryRequired ~= true then
+			portEscapeVisible = true
+			portEscapeEnabled = false
+			portEscapeStyle = "DEFAULT"
+			portStatusMode = self:IsPortOpened(manual) and "OPEN" or "CLOCK"
+		end
+		local portStatusValue = ""
+		local portStatusIcon = false
+		if portStatusMode == "CLOCK" then
+			local clock = self:PortClock(manual)
+			portStatusIcon = clock.tick
+			portStatusValue = tostring(clock.remaining)
+				.. (clock.tick and "" or _PresentationCopyCatalogLogic:Text("ui.manual.172"))
+		elseif portStatusMode == "OPEN" then
+			portStatusValue = _PresentationCopyCatalogLogic:Text("ui.manual.port_opened")
 		end
 
 		return {
@@ -826,7 +927,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			firstEnabled = firstEnabled, secondEnabled = secondEnabled,
 			firstCooldownText = firstCooldownText, secondCooldownText = secondCooldownText,
 			portEscapeVisible = portEscapeVisible, portEscapeText = portEscapeText,
-			portEscapeEnabled = portEscapeEnabled, portEscapeStyle = portEscapeStyle
+			portEscapeEnabled = portEscapeEnabled, portEscapeStyle = portEscapeStyle,
+			portStatusMode = portStatusMode, portStatusValue = portStatusValue, portStatusIcon = portStatusIcon,
+			portStatusTitle = portStatusMode ~= "" and _PresentationCopyCatalogLogic:Text("ui.manual.port_title") or ""
 		}
 	end
 
@@ -864,6 +967,16 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		return { accepted = false,
 			status = _PresentationCopyCatalogLogic:Text("ui.manual.101"),
 			reason = "TARGET_NOT_AVAILABLE" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PortClock(table manual)
+		-- Remaining port ticks (legacy runs count actions) shared by the header and the escape slot.
+		local env = manual ~= nil and manual.environment or {}
+		local tick = env.portClockVersion == 2 or (env.portOpenTick ~= nil and env.portOpenTick > 0)
+		local remaining = tick and math.max(0, (env.portOpenTick or 0) - (manual.elapsedTicks or 0))
+			or math.max(0, (env.portOpenTurn or 0) - ((manual or {}).turn or 0))
+		return { tick = tick, remaining = remaining }
 	end
 
 	@ExecSpace("ClientOnly")

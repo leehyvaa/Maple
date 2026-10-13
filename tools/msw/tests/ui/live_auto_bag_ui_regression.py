@@ -361,6 +361,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             }
             _ExplorationJournalPresenterLogic = { Render=function() end, SetDungeonName=function() end }
             _ExplorationResourceDeltaPresenterLogic = { Observe=function() end }
+            _ManualExplorationFogPresenterLogic = { IsShowing=function() return true end, Sync=function() end }
+            _ManualExplorationBrawlPresenterLogic = { Sync=function() end, Hide=function() end, Release=function() end, ApplyCamera=function() end }
             _ManualExplorationMapPresenterLogic = { ApplyHeader=function() end }
             _PartyStatusHudSinkLogic = { PresentManual=function() end }
             _ClientDisplaySettingsLogic = { ShouldLogHotPath=function() return false end }
@@ -398,6 +400,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 local ctx = {}
                 ctx.GetTemp=function() return v._T end
                 ctx.GetPlayerParty=function() return v:GetPlayerParty() end
+                ctx.GetManual=function() return v.Manual end
                 ctx.GetBridge=function() return v:GetBridge() end
                 ctx.GetMapWindow=function() return v:GetMapWindow() end
                 ctx.Render=function() v:Render() end

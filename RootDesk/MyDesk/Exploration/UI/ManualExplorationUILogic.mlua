@@ -1012,6 +1012,7 @@ script ManualExplorationUILogic extends Logic
 			local tip = chip:GetChildByName("SupplyWarningTip")
 			if isvalid(tip) then _UILogic:SetSiblingIndex(tip.UITransformComponent, 1000000) end
 		end
+		if isvalid(self.HeaderClosureText) then self:WireClosureTip(self.HeaderClosureText.Entity.Parent) end
 		if isvalid(self.EscapeButton) then
 			if self.NodeFunctionChoiceOpen or (isvalid(self.EncounterRoot) and self.EncounterRoot.Enable) then self.EscapeButton.Entity.Enable = false end
 		end
@@ -1080,6 +1081,8 @@ script ManualExplorationUILogic extends Logic
 		-- Slides the authored graph beneath the clipped MapPanel viewport while the party stays centered.
 		local offset = Vector2(-focusPosition.x, -focusPosition.y)
 		_ManualExplorationMapPresenterLogic:ApplyTerrainCamera(focusPosition)
+		_ManualExplorationFogPresenterLogic:ApplyCamera(focusPosition)
+		_ManualExplorationBrawlPresenterLogic:ApplyCamera(offset)
 		_ExplorationJournalPresenterLogic:ApplyCamera(offset)
 		if not isvalid(self.CachedEdgeLayer)
 			or not isvalid(self.CachedNodeLayer)
@@ -1610,6 +1613,7 @@ script ManualExplorationUILogic extends Logic
 			-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 			_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
 			self:UnwireSupplyWarningTip()
+			self:UnwireClosureTip()
 			_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
 			_ManualExplorationViewRegistryLogic:ClearContext("default")
 			_ManualExplorationMapGraphPresenterLogic:Install("default", nil)
@@ -1684,6 +1688,51 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void WireClosureTip(Entity chip)
+		-- The top-center closure clock explains itself on hover (PC) or tap (mobile); wired once per chip.
+		local hover = isvalid(chip) and chip:GetChildByName("HoverArea", false) or nil
+		if not isvalid(hover) or self._T.closureTipHover == hover then return end
+		self:UnwireClosureTip()
+		self._T.closureTipHover = hover
+		self._T.closureTipHandlers = {
+			enter = hover:ConnectEvent(UITouchEnterEvent, function() self:SetClosureTip(chip, true) end),
+			exit = hover:ConnectEvent(UITouchExitEvent, function() self:SetClosureTip(chip, false) end),
+			down = hover:ConnectEvent(UITouchDownEvent, function()
+				local tip = chip:GetChildByName("Tip", false)
+				self:SetClosureTip(chip, not (isvalid(tip) and tip.Enable))
+			end),
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireClosureTip()
+		-- Releases the closure clock's tooltip handlers.
+		local hover = self._T.closureTipHover
+		local handlers = self._T.closureTipHandlers
+		self._T.closureTipHover = nil
+		self._T.closureTipHandlers = nil
+		if handlers == nil or not isvalid(hover) then return end
+		hover:DisconnectEvent(UITouchEnterEvent, handlers.enter)
+		hover:DisconnectEvent(UITouchExitEvent, handlers.exit)
+		hover:DisconnectEvent(UITouchDownEvent, handlers.down)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetClosureTip(Entity chip, boolean visible)
+		-- Shows "던전 폐쇄까지 남은 시간" just below the closure clock chip.
+		local tip = isvalid(chip) and chip:GetChildByName("Tip", false) or nil
+		if not isvalid(tip) or tip.Enable == visible then return end
+		if visible then
+			local label = tip:GetChildByName("Label", false)
+			if isvalid(label) then
+				label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.closure_tooltip")
+			end
+		end
+		tip.Enable = visible
+		log("DE-HUD CLOSURE_TIP visible=" .. tostring(visible))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Releases the run UI and hides its supply warning before a new session can appear.
 		if isvalid(self.HeaderSupplyText) then
@@ -1692,6 +1741,7 @@ script ManualExplorationUILogic extends Logic
 			if isvalid(warning) then warning.Enable = false end
 			self:SetSupplyWarningTip(chip, false)
 		end
+		if isvalid(self.HeaderClosureText) then self:SetClosureTip(self.HeaderClosureText.Entity.Parent, false) end
 		_ExplorationJournalPresenterLogic:ResetSession()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		_ManualExplorationBagUILogic:ResetSession("default")
