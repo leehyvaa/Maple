@@ -250,7 +250,14 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		self:SupportStageRewardSummary(plan, result)
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
 			or plan.rewardSummaryDispatched == true
-		if leavesMapScreen then
+		-- A battle intro started by the confirm press keeps the current screen under it; the intro clears
+		-- it once fully black. Any other result gives the screen back right away.
+		local introHeld = plan.action == "REPLAY" and _BattleTransitionOverlayLogic:IsIntroActive()
+		if not introHeld then _BattleTransitionOverlayLogic:Abort("RESULT_" .. tostring(plan.action)) end
+		if leavesMapScreen and introHeld then
+			log("DE-MANUAL REPLAY_STAGE_HANDOFF heldByIntro=true")
+			c.SetPendingRivalOrigins(nil)
+		elseif leavesMapScreen then
 			c.ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
 			if plan.action == "REPLAY" then
 				-- Replay startup owns replacing a fresh stage or reusing its prepared board.
@@ -326,7 +333,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		-- Handles replay/gathering/event branches; returns true when it fully owns the presentation.
 		if plan.action == "REPLAY" then
 			if c.ClearSharedBossRecovery ~= nil then c.ClearSharedBossRecovery() end
-			c.ScreenRoot.Enable = false
+			if not _BattleTransitionOverlayLogic:IsIntroActive() then c.ScreenRoot.Enable = false end
 			local replayBridge = c.GetBridge()
 			if replayBridge ~= nil then
 				replayBridge:InvalidateSnapshotCache("MonsterNodeEnter")

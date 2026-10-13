@@ -350,6 +350,42 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean BeginRivalWalk(string partyId, Vector2 target)
+		-- A pushed-back rival (2026-10-13) walks from the battle node to its first retreat hop, then fades out
+		-- there; past that hop it is out of sight, like a boss icon seen only from an adjacent node.
+		local held = self.HeldRivalMarkers ~= nil and self.HeldRivalMarkers[partyId] or nil
+		if held == nil or held.elapsed >= 0 then return false end
+		local marker = self:GetRivalMarker(partyId)
+		if not isvalid(marker) then
+			self:ReleaseRivalMarker(partyId, "MARKER_MISSING")
+			return false
+		end
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		held.walkFrom = held.position
+		held.walkTo = target
+		held.walk = reduced and 0 or _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		held.hold = held.walk
+		held.fade = 0.4
+		held.parts = self:CaptureRivalMarkerParts(marker)
+		held.elapsed = 0
+		marker.UITransformComponent.anchoredPosition = held.position
+		marker.Enable = true
+		local avatar = marker:GetChildByName("Avatar")
+		local dx = target.x - held.position.x
+		if isvalid(avatar) and isvalid(avatar.AvatarGUIRendererComponent) and math.abs(dx) > 0.000001 then
+			-- UI avatars face left by default, as with the party marker walk.
+			held.flipX = avatar.AvatarGUIRendererComponent.FlipX
+			avatar.AvatarGUIRendererComponent.FlipX = dx > 0
+		end
+		if not reduced then
+			held.deadPlayed = _AvatarMotionPresenterLogic:PlayBodyActionState(avatar, MapleAvatarBodyActionState.Walk, true,
+				_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
+		end
+		log("[VRF] DE-MAP RIVAL_RETREAT_WALK_START party=" .. tostring(partyId) .. " walk=" .. tostring(held.walk))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer UpdateRivalGhosts(number delta)
 		-- Advances every started ghost and releases finished ones; returns how many are still playing.
 		local finished = {}
@@ -358,6 +394,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 			if held.elapsed >= 0 then
 				held.elapsed += delta
 				local marker = self:GetRivalMarker(partyId)
+				if held.walkTo ~= nil and isvalid(marker) then
+					local p = held.walk > 0 and math.min(1, held.elapsed / held.walk) or 1
+					local eased = p * p * (3 - 2 * p)
+					marker.UITransformComponent.anchoredPosition = Vector2(
+						held.walkFrom.x + (held.walkTo.x - held.walkFrom.x) * eased,
+						held.walkFrom.y + (held.walkTo.y - held.walkFrom.y) * eased)
+				end
 				if not isvalid(marker) or held.elapsed >= held.hold + held.fade then
 					table.insert(finished, partyId)
 				else
@@ -385,6 +428,10 @@ script ManualExplorationMapPresenterLogic extends Logic
 			if held.deadPlayed then
 				_AvatarMotionPresenterLogic:PlayBodyActionState(marker:GetChildByName("Avatar"),
 					MapleAvatarBodyActionState.Stand, true, 1)
+			end
+			local avatar = marker:GetChildByName("Avatar")
+			if held.flipX ~= nil and isvalid(avatar) and isvalid(avatar.AvatarGUIRendererComponent) then
+				avatar.AvatarGUIRendererComponent.FlipX = held.flipX
 			end
 			marker.Enable = false
 		end

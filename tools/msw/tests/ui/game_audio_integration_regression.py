@@ -531,6 +531,7 @@ class GameAudio(unittest.TestCase):
             _PlacementCombatEffectsPresenterLogic={QueueImpact=function() return blocked end,
                 BeginBasicImpact=function() end}
             _CombatInspectionPresenterLogic.Apply=function() end
+            _PartyStatusHudSinkLogic={ApplyLiveAnalysisCue=function() end}
             local hit={type='DAMAGE',targetId='m',sourceId='p',amount=10,tick=3}
             view:ApplyCue('test',hit);assert(#played==0)
             blocked=false;view:ApplyCue('test',hit);assert(lastId()==ruid('BASIC_HIT'))

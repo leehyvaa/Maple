@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[4]
 def journal_harness():
     h = create_harness()
     h.lua.execute("""
+        -- No lost-battle pushback walk is pending in these fixtures (2026-10-13).
+        _ManualCombatOutcomePresenterLogic={GetRetreatCameraNodeId=function() return '' end}
         function Vector2(x,y) return {x=x,y=y,__type='Vector2'} end
         function Vector3(x,y,z) return {x=x,y=y,z=z,__type='Vector3'} end
         function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end

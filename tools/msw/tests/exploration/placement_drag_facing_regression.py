@@ -73,6 +73,7 @@ class PlacementDragFacingRegression(unittest.TestCase):
             _PlacementCombatEffectsPresenterLogic={ResetSkillEffect=function() end,MonsterState=function() end}
             _PresentationAssetCatalogLogic={GetMonsterVisual=function() return {} end}
             _AvatarAppearanceUILogic={Apply=function() end}
+            _PartyStatusHudSinkLogic={RegisterLiveAnalysisMember=function() end}
             _AvatarMotionPresenterLogic={PlayBodyActionState=function() end}
             _CombatInspectionPresenterLogic={Spawn=function() end}
             _PlacementCombatManaLogic={MaxMp=3}

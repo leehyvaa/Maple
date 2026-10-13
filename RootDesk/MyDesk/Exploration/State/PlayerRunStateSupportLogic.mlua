@@ -369,6 +369,13 @@ script PlayerRunStateSupportLogic extends Logic
 			result.rivalRouted = { partyId = tostring(applied.rivalRouted.partyId),
 				nodeId = tostring(applied.rivalRouted.nodeId or "") }
 		end
+		if type(applied.rivalRetreat) == "table" and (applied.rivalRetreat.partyId or "") ~= "" then
+			-- Optional field: older clients ignore it; the map walks the pushed-back rival one hop out.
+			result.rivalRetreat = { partyId = tostring(applied.rivalRetreat.partyId),
+				fromNodeId = tostring(applied.rivalRetreat.fromNodeId or ""),
+				viaNodeId = tostring(applied.rivalRetreat.viaNodeId or ""),
+				toNodeId = tostring(applied.rivalRetreat.toNodeId or "") }
+		end
 		if replay ~= nil then
 			result.replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(replay)
 		end
@@ -1197,6 +1204,18 @@ script PlayerRunStateSupportLogic extends Logic
 					nodeId = tostring(rivalDefeat.outcome.defeatNodeId or rivalParty.nodeId or "") }
 				log("[VRF] DE-RIVAL ROUTED_FLAG party=" .. applied.rivalRouted.partyId
 					.. " node=" .. applied.rivalRouted.nodeId)
+			elseif type(rivalDefeat.outcome) == "table" and rivalDefeat.outcome.pushbackBlocked ~= true
+				and (rivalDefeat.outcome.destinationNodeId or "") ~= ""
+				and rivalDefeat.outcome.destinationNodeId ~= rivalDefeat.outcome.defeatNodeId then
+				-- One-off presentation fact (2026-10-13): the map walks the pushed-back rival out of the battle
+				-- node toward its first hop, then lets it vanish. Never persisted.
+				applied.rivalRetreat = { partyId = tostring(rivalParty.partyId or ""),
+					fromNodeId = tostring(rivalDefeat.outcome.defeatNodeId or ""),
+					viaNodeId = tostring(rivalDefeat.outcome.viaNodeId or ""),
+					toNodeId = tostring(rivalDefeat.outcome.destinationNodeId or "") }
+				log("[VRF] DE-RIVAL RETREAT_FLAG party=" .. applied.rivalRetreat.partyId
+					.. " from=" .. applied.rivalRetreat.fromNodeId .. " via=" .. applied.rivalRetreat.viaNodeId
+					.. " to=" .. applied.rivalRetreat.toNodeId)
 			end
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")

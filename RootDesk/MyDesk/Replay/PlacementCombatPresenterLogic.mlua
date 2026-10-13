@@ -378,6 +378,11 @@ script PlacementCombatPresenterLogic extends Logic
 		self.OutroStarted, self.OutroFinished = false, false
 		self.OutroArmed = false
 		self.OutroRemaining = 0
+		self._T.resultBanner = nil
+		self._T.rivalScatterDone = false
+		-- A banner never outlives the board it was shown over.
+		_BattleTransitionOverlayLogic:HideResult("BOARD_RESET")
+		_PartyStatusHudSinkLogic:EndLiveAnalysis("BOARD_RESET")
 		self.DefeatPresentation = nil
 		if isvalid(self.OutcomePanel) then self.OutcomePanel.Enable = false end
 		_PlacementCombatEffectsPresenterLogic:ClearImpactEffects()
@@ -433,6 +438,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self:ResetReplayState(keepPreparedScene)
 		self.Active = true
 		_CombatInspectionPresenterLogic:Begin(replay)
+		_PartyStatusHudSinkLogic:BeginLiveAnalysis(replay)
 		self.CompletionCallback = onCompleted
 		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
@@ -555,6 +561,48 @@ script PlacementCombatPresenterLogic extends Logic
 			_UIFloatingIconFxLogic:ApplyDropItemIcon(self.DropRoot, sequenceId, item.itemId)
 			if item.topGrade then _UIFloatingIconFxLogic:HighlightDrop(self.DropRoot, sequenceId) end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowRivalScatter(table record, boolean skipped)
+		-- Expedition battles (2026-10-13): when the losing squad's last member falls, the cargo that squad lost
+		-- bursts out of that spot with the monster drop motion. Display only; the server already moved it.
+		if skipped or self._T.rivalScatterDone == true then return end
+		local ctx = self:GetFacadeContext()
+		if ctx == nil or ctx.GetCombatPresentationKind() ~= "RIVAL" then return end
+		for _, other in pairs(self.Units or {}) do
+			if other.team == record.team and other.dead ~= true then return end
+		end
+		self._T.rivalScatterDone = true
+		local summary = _ManualRewardSummaryHandoffLogic:PeekStaged()
+		if summary == nil or summary.sourceKind ~= "RIVAL" then
+			log("[VRF] DE-PLACEMENT RIVAL_SCATTER items=0 reason=NO_SUMMARY")
+			return
+		end
+		-- The local squad gains what the rival lost, or loses its own cargo; both scatter from the fallen side.
+		local sign = record.team == "PARTY" and -1 or 1
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		local icons = {}
+		for _, row in ipairs(summary.rows or {}) do
+			local quantity = (row.quantity or 0) * sign
+			if row.kind ~= "SUPPLY" and quantity > 0 then
+				local ruid = _PlacementCombatEffectsPresenterLogic:ResolveDropIcon(row, catalog)
+				if ruid ~= "" then
+					table.insert(icons, { ruid = ruid, itemId = row.resourceId or row.templateId or "" })
+				end
+			end
+			if #icons >= 8 then break end
+		end
+		local point = record.deathPosition or _CombatGridGeometryLogic:Cell(record.cell)
+		local origin = Vector2(point.x, point.y + 22)
+		local pitch = _UIFloatingIconFxLogic.DropIconPixels + 2
+		for index, item in ipairs(icons) do
+			local offset = (index - (#icons + 1) / 2) * pitch
+			local sequenceId = _UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, item.ruid,
+				origin, Vector2(point.x + offset, point.y + 16), 3 + index % 2)
+			_UIFloatingIconFxLogic:ApplyDropItemIcon(self.DropRoot, sequenceId, item.itemId)
+		end
+		log("[VRF] DE-PLACEMENT RIVAL_SCATTER items=" .. tostring(#icons) .. " fallen=" .. tostring(record.team))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -714,6 +762,11 @@ script PlacementCombatPresenterLogic extends Logic
 			if self.OutroStarted then
 				if self.OutroArmed and not self.OutroFinished and rate > 0 then
 					self.OutroRemaining = math.max(0, self.OutroRemaining - delta * math.min(rate, 1.5))
+					local banner = self._T.resultBanner
+					if banner ~= nil and not banner.shown and self.OutroRemaining <= banner.hold then
+						banner.shown = true
+						_BattleTransitionOverlayLogic:ShowResult(banner.won)
+					end
 					if self.OutroRemaining == 0 then self:FinishOutro() end
 				end
 				return
@@ -853,6 +906,8 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
 		self.Units[cue.unitId] = record
+		-- The live analysis panel follows the local party's three placement slots only.
+		if party and visualSlot ~= 2 and visualSlot ~= 3 and index <= 3 then _PartyStatusHudSinkLogic:RegisterLiveAnalysisMember(index, cue) end
 		-- Reuse the authored overhead template for party actors as well as monsters.
 		if isvalid(record.hpText) and not isvalid(record.hpText:GetChildByName("InspectionStrip")) then
 			local template = self:Find("/GridSurface/MonsterHPTemplate/InspectionStrip")
@@ -932,6 +987,8 @@ script PlacementCombatPresenterLogic extends Logic
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and _PlacementCombatEffectsPresenterLogic:QueueImpact(sessionKey, cue) then return end
+		-- Tallies at the moment the cue is shown, so the live bars move with the hits on screen.
+		_PartyStatusHudSinkLogic:ApplyLiveAnalysisCue(cue)
 		_GameAudioPresentationLogic:OnCue(cue,self.Units,
 			(_CombatInspectionPresenterLogic.Records[cue.unitId or ""] or {}).data)
 		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
@@ -1105,6 +1162,17 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		local guide = self:Find("/Guide")
 		if isvalid(guide) then guide.TextGUIRendererComponent.Text = title end
+		if not boss and (won or lost) and cue.reason ~= "INVASION" and cue.suppressAudio ~= true then
+			-- Regular monster/expedition battles (2026-10-13): the board rests on the fallen and their scattered
+			-- loot, then the full-screen victory/defeat banner plays; the slow black exit follows the hold.
+			local delay = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_RESULT_DELAY_SECONDS")
+			local hold = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_RESULT_HOLD_SECONDS")
+			self._T.resultBanner = { won = won, hold = hold > 0 and hold or 1.8, shown = false }
+			self.OutroRemaining = math.max(0, delay) + self._T.resultBanner.hold
+			self.OutroArmed = true
+			log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=false banner=true delay=" .. tostring(delay))
+			return
+		end
 		if isvalid(self.OutcomePanel) then
 			self.OutcomePanel:GetChildByName("Title").TextGUIRendererComponent.Text = title
 			self.OutcomePanel:GetChildByName("Title").TextGUIRendererComponent.FontColor = won and Color(1, 0.84, 0.38, 1) or Color(1, 0.42, 0.4, 1)
@@ -1151,6 +1219,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if isvalid(record.cueText) then record.cueText.Enable = false end
 		-- Rewards were already decided by the server; launch their existing layer once, now.
 		self:ShowDeathDrops(unitId, record, skipped)
+		self:ShowRivalScatter(record, skipped)
 		if generation ~= self.Generation or not record.deathPending then return end
 		if skipped or not isvalid(record.entity) then self:FinishDeath(unitId, record) return end
 		local bossCollapse = record.boss == true and not record.avatar

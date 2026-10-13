@@ -20,7 +20,9 @@ class RivalCombatHpRegression(unittest.TestCase):
             values={};bossUpdates=0;kind='RIVAL'
             _PartyStatusHudPresenterLogic={ApplyHp=function(_,side,index,bp) values[side..index]=bp end}
             _PartyStatusHudSinkLogic={ApplyReplayHpCue=function(_,id,hp,max,presentation) hud:ApplyReplayHpCue(id,hp,max,presentation) end,
-                ApplyBossHpCue=function()bossUpdates=bossUpdates+1 end}
+                ApplyBossHpCue=function()bossUpdates=bossUpdates+1 end,
+                ApplyLiveAnalysisCue=function()end,RegisterLiveAnalysisMember=function()end,
+                BeginLiveAnalysis=function()end,EndLiveAnalysis=function()end}
             _LowHealthVignettePresenterLogic={ReportMemberHp=function()end}
             _GameAudioPresentationLogic={OnCue=function()end}
             _CombatInspectionPresenterLogic={Records={},Apply=function()end}

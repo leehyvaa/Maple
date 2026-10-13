@@ -166,6 +166,8 @@ script BGMStateLogic extends Logic
 		if stateKey == self.CurrentState and (self.PlaybackRuid ~= "" or self.TimerId > 0) then return end
 		local selected = self:SelectTrack(stateKey)
 		if selected == nil then return end
+		-- A routed state supersedes an unfinished stinger hush (its timer stops on the generation bump).
+		self._T.hushing = false
 		self.Generation += 1
 		local generation = self.Generation
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
@@ -225,6 +227,60 @@ script BGMStateLogic extends Logic
 			end
 		end, 1 / 60)
 		self.TimerId = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hush(number seconds)
+		-- Fades the playing track out for a stinger (battle start/result); the next routed state starts fresh.
+		if self.AuditionActive or self.CurrentRuid == "" then return end
+		self.Generation += 1
+		local generation = self.Generation
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		local fromVolume = self.FadeOutputVolume > 0 and self.FadeOutputVolume or self:OutputVolume(self.CurrentBaseVolume)
+		local duration = math.max(0.01, seconds)
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local timerId = 0
+		self._T.hushing = true
+		local finish = function()
+			self._T.hushing = false
+			self:StopPlayback()
+			self.CurrentState = ""
+			self.CurrentRuid = ""
+			self.FadeOutputVolume = 0
+			log("DE-AUDIO BGM_HUSHED seconds=" .. tostring(duration))
+		end
+		timerId = _TimerService:SetTimerRepeat(function()
+			if generation ~= self.Generation then _TimerService:ClearTimer(timerId) return end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			self.FadeOutputVolume = fromVolume * (1 - math.min(1, elapsed / duration))
+			self:SetPlaybackVolume(self.FadeOutputVolume)
+			if elapsed >= duration then
+				_TimerService:ClearTimer(timerId)
+				self.TimerId = 0
+				finish()
+			end
+		end, 1 / 60)
+		self.TimerId = timerId
+		if timerId <= 0 then finish() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Unhush()
+		-- Restores the current screen's music after a stinger whose route never happened.
+		if self._T.hushing == true then
+			-- Still fading: bring the same track straight back instead of restarting it.
+			self._T.hushing = false
+			self.Generation += 1
+			if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+			self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
+			self:SetPlaybackVolume(self.FadeOutputVolume)
+			return
+		end
+		if self.CurrentRuid ~= "" or self.TimerId > 0 or self.NavigationScreen == "" then return end
+		self:ApplyNavigation("", self.NavigationScreen)
 	end
 
 	@ExecSpace("ClientOnly")

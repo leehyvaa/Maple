@@ -256,6 +256,9 @@ script ManualExplorationUILogic extends Logic
 		c.GetPartyMarkerAvatar = function() return view:GetPartyMarkerAvatar() end
 		c.ScreenRoot = view.ScreenRoot
 		c.IsPlacementCombatActive = function() return _PlacementCombatPresenterLogic.Active end
+		c.AnimatePartyPath = function(path)
+			return _ManualExplorationMapGraphPresenterLogic:SupportAnimatePartyPath("default", path)
+		end
 		return c
 	end
 	@ExecSpace("ClientOnly")
@@ -1150,6 +1153,26 @@ script ManualExplorationUILogic extends Logic
 		if self.RequestPhase ~= "IDLE" or not isvalid(self.EncounterRoot) or not self.EncounterRoot.Enable then
 			return
 		end
+		-- A rejected request must rebuild the still-pending chooser from the authoritative snapshot.
+		self.MapDetailRenderSignature = ""
+		if choice == "ATTACK" then
+			-- 전투 개시 keeps the encounter scene under the battle intro; the intro clears it behind black.
+			self:SendCommand("ENCOUNTER_CHOICE", choice)
+			if self.RequestPhase ~= "IDLE" and self:BeginBattleIntro("RIVAL_ATTACK") then
+				self:SetEncounterChoiceButtonsVisible(false, false)
+				return
+			end
+			self:CloseEncounterScene()
+			if self.RequestPhase == "IDLE" then self:Render() end
+			return
+		end
+		self:CloseEncounterScene()
+		self:SendCommand("ENCOUNTER_CHOICE", choice)
+		if self.RequestPhase == "IDLE" then self:Render() end
+	end
+	@ExecSpace("ClientOnly")
+	method void CloseEncounterScene()
+		-- Hides the encounter chooser and its scene, returning the map window.
 		self.EncounterRoot.Enable = false
 		if self.ActivityRoot.Enable and self.EncounterSceneKey ~= "" then
 			self.ActivityRoot.Enable = false
@@ -1160,10 +1183,23 @@ script ManualExplorationUILogic extends Logic
 		end
 		self.EncounterSceneKey = ""
 		self.EncounterSceneReady = false
-		-- A rejected request must rebuild the still-pending chooser from the authoritative snapshot.
-		self.MapDetailRenderSignature = ""
-		self:SendCommand("ENCOUNTER_CHOICE", choice)
-		if self.RequestPhase == "IDLE" then self:Render() end
+	end
+	@ExecSpace("ClientOnly")
+	method boolean BeginBattleIntro(string source)
+		-- A confirm press that starts a battle plays the encounter intro while its request runs. The screen it
+		-- came from stays under the intro and is cleared only once the intro has covered everything in black.
+		local view = self
+		return _BattleTransitionOverlayLogic:BeginIntro(source, {
+			pending = function() return view.RequestPhase ~= "IDLE" end,
+			covered = function()
+				view:ResetTransientPresentation("BATTLE_INTRO")
+				if isvalid(view.ScreenRoot) then view.ScreenRoot.Enable = false end
+			end,
+			aborted = function()
+				if source ~= "RIVAL_ATTACK" or not isvalid(view.EncounterRoot) or not view.EncounterRoot.Enable then return end
+				view:CloseEncounterScene()
+				if view.RequestPhase == "IDLE" then view:Render() end
+			end })
 	end
 	@ExecSpace("ClientOnly")
 	method string NodeTypeLabel(string nodeType)
@@ -1204,6 +1240,12 @@ script ManualExplorationUILogic extends Logic
 		if self.RequestPhase == "IDLE" then
 			self.NodeFunctionChoiceYesButton.Enable = true
 			self.NodeFunctionChoiceNoButton.Enable = party == nil or party.nodeFunctionAmbush ~= true
+			return
+		end
+		-- Fighting the monster (or confirming an ambush) opens the battle intro at the press.
+		local nodeFunction = party ~= nil and party.currentNodeFunction or nil
+		if choice == "USE" and nodeFunction ~= nil and nodeFunction.kind == "MONSTER" then
+			self:BeginBattleIntro(party.nodeFunctionAmbush == true and "MONSTER_AMBUSH" or "MONSTER")
 		end
 	end
 	@ExecSpace("ClientOnly")
