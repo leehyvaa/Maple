@@ -1186,14 +1186,15 @@ script PlayerRunStateComponent extends Component
 	end
 
 	method void OnUpdate(number delta)
-		-- Server frame time advances an active shared boss. Client playback does not.
+		-- Server frames drive the player's LIVE boss fight; map actions own all offscreen fight time.
 		if not self:IsServer() then return end
 		if self._T == nil then self._T = {} end
-		if self.PayloadJson == nil then self._T.sharedBossFrameClock = nil; return end
+		if self.PayloadJson == nil then self._T.sharedBossFrameClock = nil; self._T.sharedBossPlaybackSpeed = nil; return end
 		local sharedHint = string.find(self.PayloadJson, "SHARED_INCREMENTAL_V1", 1, true) ~= nil
 		local ephemeralHint = string.find(self.PayloadJson, "EPHEMERAL_RUN_V1", 1, true) ~= nil
 		if not sharedHint and not ephemeralHint then
 			self._T.sharedBossFrameClock = nil
+			self._T.sharedBossPlaybackSpeed = nil
 			return
 		end
 		-- Save-coordinator flags come through the persistence hook (read at call time), never the component above.
@@ -1209,7 +1210,8 @@ script PlayerRunStateComponent extends Component
 			and persisted.run.runId or ""
 		local data = ephemeralRunId ~= "" and self:GetEphemeralRuntimeData(ephemeralRunId) or persisted
 		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
-		if manual == nil then self._T.sharedBossFrameClock = nil; return end
+		if manual == nil then self._T.sharedBossFrameClock = nil; self._T.sharedBossPlaybackSpeed = nil; return end
+		local playbackSpeed = self:GetSharedBossPlaybackSpeed(data)
 		-- Retained settlement/replay data can still contain ENGAGED rivals; it is no longer a live dungeon.
 		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		if data.state == "FINISHED_UNCLAIMED" or data.state == "CLAIMED"
@@ -1223,11 +1225,54 @@ script PlayerRunStateComponent extends Component
 			self._T.sharedBossRecovery = nil
 			return
 		end
+		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(manual) ~= "" then
+			-- Placement freezes every dungeon clock; do not collect frame time behind its input gate.
+			if self._T.sharedBossFrameClock ~= nil then
+				log("[VRF] DE-BOSS FRAME_PAUSED_PREPARATION run=" .. tostring(data.run.runId))
+			end
+			self._T.sharedBossFrameClock = nil
+			if saveState.operationInProgress or saveState.writeInProgress then return end
+			local recovered = _PlayerRunStateSupportLogic:SupportRecoverFinishedBossPreparation(data)
+			local discardedDebt = manual.clock ~= nil and (manual.clock.combatDebtMs or 0) > 0
+			if discardedDebt then manual.clock.combatDebtMs = 0 end
+			if recovered or discardedDebt then
+				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
+				else
+					self:ReplaceData(data)
+					_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.ActiveRunKey)
+				end
+			end
+			return
+		end
 		if not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
 			self._T.sharedBossFrameClock = nil
 			self._T.sharedBossRecovery = nil
 			saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
 			if saveState.operationInProgress or saveState.writeInProgress then return end
+			if _PlayerRunStateSupportLogic:SupportRecoverFinishedBossPreparation(data) then
+				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
+				else
+					self:ReplaceData(data)
+					_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.ActiveRunKey)
+				end
+			end
+			self:PublishSharedBossReplay(data)
+			return
+		end
+		if manual.autoMode ~= true and not _SharedBossEncounterDomainLogic:IsPlayerCombatActive(manual) then
+			-- Map input, ordinary replay and choices do not accrue wall-time or catch-up debt.
+			self._T.sharedBossFrameClock = nil
+			self._T.sharedBossRecovery = nil
+			if saveState.operationInProgress or saveState.writeInProgress then return end
+			if manual.clock ~= nil and (manual.clock.combatDebtMs or 0) > 0 then
+				manual.clock.combatDebtMs = 0
+				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
+				else
+					self:ReplaceData(data)
+					_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.ActiveRunKey)
+				end
+			end
+			-- A detached player can still need the final END cue from a round that NPCs continue.
 			self:PublishSharedBossReplay(data)
 			return
 		end
@@ -1251,7 +1296,8 @@ script PlayerRunStateComponent extends Component
 			frameClock = { runId = data.run.runId, pendingMs = 0 }
 			self._T.sharedBossFrameClock = frameClock
 		end
-		frameClock.pendingMs += math.max(0, delta or 0) * 1000
+		-- Pending time is already simulated milliseconds; a rate change scales only newly arriving frames.
+		frameClock.pendingMs += math.max(0, delta or 0) * 1000 * playbackSpeed
 		saveState = _PersistenceHooksLogic:SaveCoordinatorState(self.Entity)
 		if saveState.operationInProgress or saveState.writeInProgress then return end
 		local quantumMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
@@ -1263,20 +1309,76 @@ script PlayerRunStateComponent extends Component
 		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
 		self:ObserveSharedBossRecovery(data, advanced)
 		if advanced ~= nil and (advanced.ok ~= false or advanced.advancedCombatTicks ~= nil) then
+			local preparationRecovered = _PlayerRunStateSupportLogic:SupportRecoverFinishedBossPreparation(data)
 			self:PublishSharedBossReplay(data)
 			local tickChanged = (advanced.dungeonTicks or 0) > 0 or manual.elapsedTicks ~= before
 			local combatProgressed = (advanced.advancedCombatTicks or 0) > 0 or tickChanged
 			-- Boundary failure keeps earlier steps and the retry debt; publish those accepted changes too.
-			if combatProgressed or advanced.ok == false or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
+			if preparationRecovered or combatProgressed or advanced.ok == false or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
 				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
 				else self:ReplaceData(data) end
-				if ephemeralRunId == "" and (tickChanged or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual)) then
+				if ephemeralRunId == "" and (preparationRecovered or tickChanged or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual)) then
 					_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.ActiveRunKey)
 				end
 				log("DE-BOSS SERVER_CLOCK elapsed=" .. tostring(manual.elapsedTicks or 0)
 					.. " subMs=" .. tostring(advanced.subTickMs or 0))
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSharedBossPlaybackOwner(table data, string runId, string bossInstanceId, integer combatId)
+		-- Bind transient speed to the player's active round, never an offscreen, preparing or finished fight.
+		local run = data ~= nil and data.run or nil
+		local manual = run ~= nil and run.manual or nil
+		if run == nil or run.runId ~= runId or manual == nil
+			or data.state == "FINISHED_UNCLAIMED" or data.state == "CLAIMED"
+			or run.state == "FINISHED_UNCLAIMED" or run.state == "CLAIMED"
+			or not _SharedBossEncounterDomainLogic:IsEnabled(manual)
+			or _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(manual) ~= "" then return false end
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(party, manual)
+			or party.bossEngaged ~= true or party.sharedBossReplayInstanceId ~= bossInstanceId
+			or party.sharedBossReplayCombatId ~= combatId then return false end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounterForParty(manual, manual.playerPartyId)
+		return encounter ~= nil and encounter.bossInstanceId == bossInstanceId
+			and encounter.combatSerial == combatId and encounter.state == "ENGAGED"
+			and encounter.runtime ~= nil and encounter.runtime.terminal ~= true
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetSharedBossPlaybackSpeed(table data)
+		-- Legacy clients and a different round use 1x; the rate never enters a saved payload.
+		local setting = self._T ~= nil and self._T.sharedBossPlaybackSpeed or nil
+		if setting == nil then return 1 end
+		if not self:IsSharedBossPlaybackOwner(data, setting.runId, setting.bossInstanceId, setting.combatId) then
+			self._T.sharedBossPlaybackSpeed = nil
+			return 1
+		end
+		return setting.speed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetSharedBossPlaybackSpeed(string runId, string bossInstanceId, integer combatId, number speed, integer requestSequence)
+		-- Changes only the future frame conversion, idempotently, after the queued request rechecks ownership.
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(speed)
+			or not _CoreSchemaLogic:IsRequestInteger(requestSequence) or requestSequence < 1 then return false end
+		local persisted = self:GetData()
+		if persisted == nil or persisted.run == nil or persisted.run.runId ~= runId then return false end
+		local data = self:IsEphemeralHeader(persisted) and self:GetEphemeralRuntimeData(runId) or persisted
+		if not self:IsSharedBossPlaybackOwner(data, runId, bossInstanceId, combatId) then return false end
+		if self._T == nil then self._T = {} end
+		local previous = self._T.sharedBossPlaybackSpeed
+		if previous ~= nil and previous.runId == runId and previous.bossInstanceId == bossInstanceId
+			and previous.combatId == combatId and requestSequence <= previous.requestSequence then
+			return requestSequence == previous.requestSequence and speed == previous.speed
+		end
+		self._T.sharedBossPlaybackSpeed = { runId = runId, bossInstanceId = bossInstanceId,
+			combatId = combatId, speed = speed, requestSequence = requestSequence }
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-BOSS PLAYBACK_SPEED run=" .. runId .. " speed=" .. tostring(speed))
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

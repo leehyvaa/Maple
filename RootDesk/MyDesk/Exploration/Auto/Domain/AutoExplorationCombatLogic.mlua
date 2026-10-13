@@ -139,6 +139,10 @@ script AutoExplorationCombatLogic extends Logic
 		if joined.joined ~= true and joined.code ~= "ALREADY_JOINED" then
 			return joined.code or "SHARED_BOSS_JOIN_FAILED"
 		end
+		if run.autoMode ~= true and party.partyId ~= run.playerPartyId then
+			-- NPC strategy is automatic inside manual play, but cannot spend the player's next map interval here.
+			return "BOSS_SESSION_WAITING"
+		end
 		local guard = 0
 		while guard < 2400 do
 			guard += 1

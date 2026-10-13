@@ -47,6 +47,14 @@ script SharedBossEncounterDomainLogic extends Logic
 		return false
 	end
 
+	method boolean IsPlayerCombatActive(table run)
+		-- Frame time belongs to the player's joined round, not an unrelated NPC boss fight.
+		local party = run ~= nil and run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
+		if party == nil or party.bossEngaged ~= true then return false end
+		local encounter = self:GetEncounterForParty(run, party.partyId)
+		return encounter ~= nil and encounter.state == "ENGAGED"
+	end
+
 	method table GetPendingTransitionFailure(table run)
 		-- An unfinished commit stops this authority call before repeated catch-up quanta can retry it.
 		local encounters = run ~= nil and run.environment ~= nil and run.environment.bossEncounters or nil
@@ -749,6 +757,10 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		self:FreezeMovement(run, encounter)
 		self:ProjectHp(run, encounter)
+		if partyId == run.playerPartyId and run.autoMode ~= true and run.clock ~= nil then
+			-- First local join resumes accepted combat phase only, never old map/placement wall-time debt.
+			run.clock.combatDebtMs = 0
+		end
 		if _SharedBossCombatPolicyLogic ~= nil and encounter.bossUnit ~= nil and encounter.runtime ~= nil then
 			_SharedBossCombatPolicyLogic:RefreshBossTarget(encounter.runtime.units, encounter.bossUnit, encounter.runtime.currentTick or 0)
 		end
@@ -974,6 +986,26 @@ script SharedBossEncounterDomainLogic extends Logic
 		actionContext.chargeCongestion = false
 		actionContext.chargeAction = false
 		actionContext.manageNode = false
+		local bossInstanceId = self:InstanceId(run, actionContext.bossKind)
+		if run.autoMode ~= true and party.partyId == run.playerPartyId and party.bossEngaged ~= true
+			and actionContext.confirmPreparation ~= true then
+			-- A roaming collision cannot replace an already open placement or another pending boss.
+			local pending = party.pendingSharedBoss
+			local prepared = run.preparedCombat
+			if (pending ~= nil and pending.bossInstanceId ~= bossInstanceId)
+				or (prepared ~= nil and (prepared.sharedBoss == nil or prepared.sharedBoss.bossInstanceId ~= bossInstanceId)) then
+				return {ok=true,code="OTHER_BATTLE_ACTIVE",joined=false}
+			end
+		end
+		if actionContext.bossKind == "HIDDEN" or actionContext.bossKind == "DIMENSIONAL" then
+			local actor = run.environment ~= nil and run.environment[actionContext.bossKind == "HIDDEN" and "hiddenBoss" or "dimensionalBoss"] or nil
+			if actor == nil or actor.active ~= true or actor.defeated == true then
+				return {ok=true,code="BOSS_NOT_JOINABLE",joined=false}
+			end
+			if actor.nodeId == nil or actor.nodeId == "" or party.nodeId ~= actor.nodeId then
+				return {ok=false,code="BOSS_NODE_MISMATCH",joined=false}
+			end
+		end
 		if actionContext.bossKind == "MAIN" then
 			if run.environment ~= nil and run.environment.invasionActive == true then
 				return {ok=true,code="BOSS_REMOVED_BY_INVASION",joined=false}
@@ -1009,7 +1041,6 @@ script SharedBossEncounterDomainLogic extends Logic
 			actionContext.monsterId = dimensional.monsterId or "DIMENSIONAL_BOSS"
 			actionContext.tier = "DIMENSIONAL"
 		end
-		local bossInstanceId = self:InstanceId(run, actionContext.bossKind)
 		local encounter = self:GetEncounter(run, bossInstanceId)
 		local roundSerial = encounter ~= nil and (encounter.combatSerial or 0) or 0
 		if encounter == nil or encounter.state ~= "ENGAGED" then roundSerial += 1 end
@@ -1900,13 +1931,13 @@ script SharedBossEncounterDomainLogic extends Logic
 		}
 
 		local materializeFailed = false
-		if encounter.bossKind ~= "DIMENSIONAL" and _ManualProgressionCargoSupportLogic ~= nil and run.manual == nil then
+		if _ManualProgressionCargoSupportLogic ~= nil and run.manual == nil then
 			local wrapper = { manual = run, dungeonGrade = run.dungeonGrade, dungeonId = run.dungeonId, seed = run.seed, runId = run.runId }
 			local mat = _ManualProgressionCargoSupportLogic:MaterializeBossRewards(wrapper)
 			if mat ~= nil and mat.ok == false then
 				materializeFailed = true
 			end
-			-- Claim receipts and authored cargo share the existing settlement rollback boundary.
+			-- Every boss kind, including dimensional skill stones, commits cargo before publishing its receipt.
 			if not materializeFailed then
 				for _, row in ipairs(rows) do
 					local party = run.parties ~= nil and run.parties[row.partyId] or nil
@@ -1951,9 +1982,15 @@ script SharedBossEncounterDomainLogic extends Logic
 
 	method void AdvanceActiveCombats(table run, integer steps)
 		-- Steps every living shared battle once per authority step. It does not add dungeon ticks.
+		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then return end
 		local encounters = run.environment ~= nil and run.environment.bossEncounters or nil
 		if encounters == nil or _HeadlessCombatLogic == nil then return end
-		for _, encounter in pairs(encounters) do
+		-- Simultaneous defeats share retreat occupancy; reload/hash order must not pick who resolves first.
+		local encounterIds = {}
+		for bossInstanceId in pairs(encounters) do table.insert(encounterIds, bossInstanceId) end
+		table.sort(encounterIds)
+		for _, bossInstanceId in ipairs(encounterIds) do
+			local encounter = encounters[bossInstanceId]
 			if encounter.state == "ENGAGED" and encounter.roundEndPending ~= nil then
 				-- A failed timeout commit retries without advancing a terminal runtime or its RNG.
 				self:EndRound(run, encounter, encounter.roundEndPending)
@@ -1969,10 +2006,11 @@ script SharedBossEncounterDomainLogic extends Logic
 					if _SharedBossCombatPolicyLogic ~= nil then
 						_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
 					end
-					_HeadlessCombatLogic:AdvanceBattleTo(encounter.runtime, target)
+					local called, outcome = pcall(function() return _HeadlessCombatLogic:AdvanceBattleTo(encounter.runtime, target) end)
 					if _SharedBossCombatPolicyLogic ~= nil then
 						_SharedBossCombatPolicyLogic:PopCombatContext()
 					end
+					if not called then error(outcome) end
 				end
 				self:ProjectHp(run, encounter)
 				local swept = self:SweepDeadParties(run, encounter)

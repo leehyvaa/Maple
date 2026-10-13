@@ -202,9 +202,11 @@ script HeadlessCombatLogic extends Logic
 			and _HeadlessCombatActionLogic.PushCombatConsts ~= nil then
 			constsFrame = _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts)
 		end
-		local outcome = self:AdvanceBattleToBody(state, targetCombatTick)
+		local called, outcome = pcall(function() return self:AdvanceBattleToBody(state, targetCombatTick) end)
 		if constsFrame ~= nil then _HeadlessCombatActionLogic:PopCombatConsts(constsFrame) end
 		if budgetFrame ~= nil then _HeadlessCombatResultLogic:PopCueBudget(budgetFrame) end
+		-- A failed skill must not leave this battle's counters or frozen constants bound to another fight.
+		if not called then error(outcome) end
 		return outcome
 	end
 

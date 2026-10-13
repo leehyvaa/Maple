@@ -61,6 +61,7 @@ script CombatReplayDirectorLogic extends Logic
 		end
 		
 		self.ReplayData = replay
+		self:GetCueSequenceIndex()
 		self.LiveServerTick = math.max(0, replay.currentTick or 0)
 		self.ReplayStepSeconds = stepSeconds
 		self.CueIndex = 1
@@ -82,6 +83,7 @@ script CombatReplayDirectorLogic extends Logic
 					replay.bossInstanceId or "", replay.combatId or 0)
 			end
 		end
+		self:QueueLivePlaybackSpeed()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -132,6 +134,14 @@ script CombatReplayDirectorLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Pause and speed changes cannot bypass startup; important text keeps a readable floor.
 		local replay = self.ReplayData
+		local pendingSpeed = self._T.pendingLiveSpeed
+		if pendingSpeed ~= nil then
+			if replay == nil or replay.terminal == true then self._T.pendingLiveSpeed = nil
+			else
+				pendingSpeed.elapsed += math.max(0, delta or 0)
+				if pendingSpeed.elapsed >= 1 then self:SendLivePlaybackSpeed() end
+			end
+		end
 		local stalled = replay ~= nil and replay.streamMode == "LIVE" and replay.terminal ~= true
 			and not self.IsPaused and (self.WaitingForChunk or (not self.StartupReady and not self.IntroActive))
 		if stalled then
@@ -231,6 +241,23 @@ script CombatReplayDirectorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table GetCueSequenceIndex()
+		-- The current cue list owns this transient index; replacement or external growth rebuilds it once.
+		local cues = self.ReplayData.cues
+		local index = self._T.cueSequenceIndex
+		if index ~= nil and index.cues == cues and index.count == #cues then return index end
+		index = { cues = cues, count = #cues, seen = {}, maxSequence = 0 }
+		for _, cue in ipairs(cues) do
+			if cue.sequence ~= nil then
+				index.seen[cue.sequence] = true
+				if cue.sequence > index.maxSequence then index.maxSequence = cue.sequence end
+			end
+		end
+		self._T.cueSequenceIndex = index
+		return index
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean AppendReplayCues(string payloadJson)
 		-- Returns whether the current replay accepted the chunk, so rejected data cannot stage its victory recap.
 		local payload = _HttpService:JSONDecode(payloadJson)
@@ -242,6 +269,16 @@ script CombatReplayDirectorLogic extends Logic
 		end
 		if payload.bossInstanceId ~= nil and self.ReplayData.bossInstanceId ~= nil
 			and payload.bossInstanceId ~= self.ReplayData.bossInstanceId then return false end
+		if payload.speedControl == true then
+			-- A rate acknowledgement is not combat progress and must not reset the stall watchdog or cue cursor.
+			local pending = self._T.pendingLiveSpeed
+			if self.ReplayData.streamMode ~= "LIVE" or pending == nil
+				or payload.runId ~= pending.runId or payload.bossInstanceId ~= pending.bossInstanceId
+				or payload.combatId ~= pending.combatId or payload.speedRequestSequence ~= pending.requestSequence
+				or type(payload.speedAccepted) ~= "boolean" then return false end
+			self._T.pendingLiveSpeed = nil
+			return true
+		end
 		if payload.progressOnly == true then
 			-- Quiet authoritative progress is not a cue and cannot advance playback or finish a battle.
 			if self.ReplayData.streamMode ~= "LIVE" or payload.combatId ~= self.ReplayData.combatId
@@ -254,14 +291,8 @@ script CombatReplayDirectorLogic extends Logic
 			end
 			return true
 		end
-		local seen = {}
-		local maxSeq = 0
-		for _, cue in ipairs(self.ReplayData.cues) do
-			if cue.sequence ~= nil then
-				seen[cue.sequence] = true
-				if cue.sequence > maxSeq then maxSeq = cue.sequence end
-			end
-		end
+		local index = self:GetCueSequenceIndex()
+		local seen, maxSeq = index.seen, index.maxSequence
 		local firstIncomingSeq = nil
 		for _, cue in ipairs(incoming) do
 			if cue.sequence ~= nil and firstIncomingSeq == nil then
@@ -274,9 +305,13 @@ script CombatReplayDirectorLogic extends Logic
 		for _, cue in ipairs(incoming) do
 			if cue.sequence == nil or seen[cue.sequence] ~= true then
 				table.insert(self.ReplayData.cues, cue)
-				if cue.sequence ~= nil then seen[cue.sequence] = true end
+				if cue.sequence ~= nil then
+					seen[cue.sequence] = true
+					if cue.sequence > index.maxSequence then index.maxSequence = cue.sequence end
+				end
 			end
 		end
+		index.count = #self.ReplayData.cues
 		if payload.terminal == true then self.ReplayData.terminal = true end
 		self.LiveIdleSeconds = 0
 		self.WaitingForChunk = false
@@ -296,17 +331,46 @@ script CombatReplayDirectorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetSpeed(number speed)
-		-- Restarts the timer with one of the supported replay rates.
+		-- Live bosses share this rate with their dungeon; completed ordinary replays remain presentation-only.
 		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(speed) then
 			return
 		end
 		self.Speed = speed
+		self:QueueLivePlaybackSpeed()
 		if self.ReplayData ~= nil and not self.IsPaused then
 			if self.TimerId > 0 then
 				_TimerService:ClearTimer(self.TimerId)
 			end
 			self.TimerId = 0
 			self:ScheduleTick()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueueLivePlaybackSpeed()
+		-- Coalesce rapid choices and retain a monotonic sequence across replay reopenings in this client session.
+		local replay = self.ReplayData
+		if replay == nil or replay.streamMode ~= "LIVE" or replay.terminal == true
+			or (replay.runId or "") == "" or (replay.bossInstanceId or "") == ""
+			or (replay.combatId or 0) < 1 then return end
+		self._T.liveSpeedSequence = (self._T.liveSpeedSequence or 0) + 1
+		self._T.pendingLiveSpeed = { runId = replay.runId, bossInstanceId = replay.bossInstanceId,
+			combatId = replay.combatId, speed = self.Speed, requestSequence = self._T.liveSpeedSequence, elapsed = 0 }
+		self:SendLivePlaybackSpeed()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendLivePlaybackSpeed()
+		-- Retry an unacknowledged choice at most once per second through the normal owned request ingress.
+		local pending = self._T.pendingLiveSpeed
+		if pending == nil then return end
+		pending.elapsed = 0
+		local player = _UserService.LocalPlayer
+		---@type GameRequestBridgeComponent
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge ~= nil then
+			_GameRequestBridgeExplorationLogic:RequestSharedBossPlaybackSpeed(bridge, pending.runId,
+				pending.bossInstanceId, pending.combatId, pending.speed, pending.requestSequence)
 		end
 	end
 
@@ -389,6 +453,8 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StopReplay()
 		-- Clears replay timing and transient cursor state.
+		self._T.pendingLiveSpeed = nil
+		self._T.cueSequenceIndex = nil
 		self.LiveIdleSeconds = 0
 		self.LiveServerTick = 0
 		self.LiveRecoveryNotified = false

@@ -71,14 +71,17 @@ script ManualExplorationHiddenBossDomainLogic extends Logic
 				end
 				if reason == "NODE_CONSUMED" then return "NONE" end
 				if reason == "BOSS_SESSION_WAITING" then
-					stopReason = reason
-					run.stopReason = reason
+					if stopReason ~= "REPLAY" then
+						stopReason = reason
+						run.stopReason = reason
+					end
 				elseif reason == "REPLAY" and party.partyId == run.playerPartyId then
 					stopReason = "REPLAY"
 					run.stopReason = "REPLAY"
 					if not Environment:IsPublishedPlay() then log("DE-HIDDEN-BOSS COLLISION_PLAYER party=" .. tostring(party.partyId)
 						.. " node=" .. tostring(targetNodeId)) end
-					break
+					-- Shared preparation reserves no participation; visit the remaining co-located NPCs.
+					if run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then break end
 				elseif reason == "REPLAY" then
 					local combat = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party,
 						run.dungeonId or "", { combatCount = 0 })
@@ -102,7 +105,7 @@ script ManualExplorationHiddenBossDomainLogic extends Logic
 		-- Steps the dynamic hidden boss actor along connected nodes with adjacent expedition perception & pursuit.
 		local hidden = run ~= nil and run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden == nil or hidden.active ~= true or hidden.defeated == true
-			or hidden.encounterState == "ENGAGED" then
+			or _ExplorationRunQueryLogic:IsBossMovementLocked(run, "HIDDEN") then
 			return { ok = true, stopReason = "NONE" }
 		end
 

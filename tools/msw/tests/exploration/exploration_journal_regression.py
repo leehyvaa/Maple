@@ -1345,11 +1345,11 @@ class FootprintContractRegression(unittest.TestCase):
             local p=setupPresenter()
             assert(p:TraceText({isOwn=true,freshness='RECENT'})=='내 탐험대의 흔적입니다.')
             assert(p:TraceText({isOwn=true,freshness='OLD'})=='내 탐험대의 흔적입니다.')
-            local unknown='\\n이동 방향은 알 수 없습니다.'
-            assert(p:TraceText({freshness='RECENT'})=='다른 탐험대가 지나간 선명한 흔적입니다.'..unknown)
-            assert(p:TraceText({freshness='OLD'})=='다른 탐험대가 지나간 흐릿한 흔적입니다.'..unknown)
-            assert(p:TraceText({freshness='UNKNOWN'})=='다른 탐험대가 지나간 흔적입니다.'..unknown)
-            assert(p:TraceText({})=='다른 탐험대가 지나간 흔적입니다.'..unknown)
+            assert(p:TraceText({freshness='RECENT'})=='다른 탐험대가 지나간 선명한 흔적입니다.')
+            assert(p:TraceText({freshness='OLD'})=='다른 탐험대가 지나간 흐릿한 흔적입니다.')
+            assert(p:TraceText({freshness='UNKNOWN'})=='다른 탐험대가 지나간 흔적입니다.')
+            assert(p:TraceText({fromNodeId='N2',toNodeId='N1'})=='다른 탐험대가 지나간 흔적입니다.')
+            assert(p:TraceText({})=='다른 탐험대가 지나간 흔적입니다.')
         ''')
 
     def test_long_tooltip_can_be_entered_scrolled_and_closed(self):

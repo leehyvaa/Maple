@@ -108,16 +108,11 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string TraceText(table trace)
-		-- Condition describes the time of passage; strength and exact HP remain undisclosed.
+		-- Travel direction is expressed by the edge artwork, not journal or tooltip text.
 		local freshness = trace.freshness == "RECENT" and "recent" or (trace.freshness == "OLD" and "old" or "unknown")
 		local text = self:Copy(trace.isOwn == true and "trace.own" or ("trace." .. freshness))
 		local age = trace.ageTicks ~= nil and trace.ageTicks or trace.age
 		if age ~= nil then text = text .. " · " .. tostring(age) .. self:Copy(trace.ageTicks ~= nil and "ticksAgo" or "turnsAgo") end
-		if trace.fromNodeId ~= nil and trace.fromNodeId ~= "" and trace.toNodeId ~= nil and trace.toNodeId ~= "" then
-			text = text .. "\n" .. trace.fromNodeId .. " → " .. trace.toNodeId
-		elseif trace.isOwn ~= true then
-			text = text .. "\n" .. self:Copy("trace.direction_unknown")
-		end
 		if trace.tier == "DIRECTION_AGE_AND_INJURY" then
 			if trace.health ~= nil and trace.health ~= "UNKNOWN" then text = text .. "\n" .. self:Copy("health." .. string.lower(trace.health)) end
 			if trace.injuryEvidence == true then text = text .. "\n" .. self:Copy("injury") end
@@ -602,10 +597,8 @@ script ExplorationJournalPresenterLogic extends Logic
 					if nodes[trace.nodeId] == nil then nodes[trace.nodeId] = {} table.insert(nodeOrder, trace.nodeId) end
 					table.insert(nodes[trace.nodeId], trace)
 				end
-				-- A canonical undirected segment is authorized for every discovered trace.
-				-- Ordered from/to stays empty until the sensing tier actually knows travel direction.
-				local fromId = trace.fromNodeId ~= nil and trace.fromNodeId ~= "" and trace.fromNodeId or (trace.segmentFromNodeId or "")
-				local toId = trace.toNodeId ~= nil and trace.toNodeId ~= "" and trace.toNodeId or (trace.segmentToNodeId or "")
+				-- Every detected passage carries its actual order; canonical endpoints cannot establish direction.
+				local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
 				local edgeKey = fromId .. ":" .. toId
 				local knownEdge = knownEdges[edgeKey]
 				local canonical = fromId < toId and edgeKey or (toId .. ":" .. fromId)
@@ -620,13 +613,12 @@ script ExplorationJournalPresenterLogic extends Logic
 			local key, group = "NODE_" .. nodeId, nodes[nodeId]
 			local position = self:FootprintPositionWithGeometry(manual, nodeId, geometry)
 			-- A node badge summarizes discoveries; align it with the latest disclosed passage.
-			-- No direction is inferred when its tier or public graph does not expose the segment.
+			-- Missing endpoints or a hidden graph edge never imply a direction.
 			local rotation = 0
 			for i = #group, 1, -1 do
 				local trace = group[i]
 				local a, b = trace.fromNodeId or "", trace.toNodeId or ""
-				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
-				if direction and a ~= b and layout[a] ~= nil and layout[b] ~= nil and knownEdges[a .. ":" .. b] then
+				if a ~= b and layout[a] ~= nil and layout[b] ~= nil and knownEdges[a .. ":" .. b] then
 					local delta = self:FootprintPositionWithGeometry(manual, b, geometry)
 						- self:FootprintPositionWithGeometry(manual, a, geometry)
 					rotation = math.deg(math.atan(delta.y,delta.x)) - 90
@@ -654,8 +646,7 @@ script ExplorationJournalPresenterLogic extends Logic
 					representative = trace
 				end
 			end
-			local fromId = representative.fromNodeId ~= nil and representative.fromNodeId ~= "" and representative.fromNodeId or (representative.segmentFromNodeId or "")
-			local toId = representative.toNodeId ~= nil and representative.toNodeId ~= "" and representative.toNodeId or (representative.segmentToNodeId or "")
+			local fromId, toId = representative.fromNodeId or "", representative.toNodeId or ""
 			local from = self:FootprintPositionWithGeometry(manual, fromId, geometry)
 			local to = self:FootprintPositionWithGeometry(manual, toId, geometry)
 			local delta = to - from

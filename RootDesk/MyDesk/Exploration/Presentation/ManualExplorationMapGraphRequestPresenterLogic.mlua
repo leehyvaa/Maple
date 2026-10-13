@@ -249,6 +249,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		_ManualCombatOutcomePresenterLogic:StageCommand(sessionKey, plan, result)
 		self:SupportStageRewardSummary(plan, result)
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
+			or plan.action == "PREPARATION_CANCELLED"
 			or plan.rewardSummaryDispatched == true
 		-- A battle intro started by the confirm press keeps the current screen under it; the intro clears
 		-- it once fully black. Any other result gives the screen back right away.
@@ -331,6 +332,10 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean SupportPresentCommandBranch(table c, table plan)
 		-- Handles replay/gathering/event branches; returns true when it fully owns the presentation.
+		if plan.action == "PREPARATION_CANCELLED" then
+			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+			return true
+		end
 		if plan.action == "REPLAY" then
 			if c.ClearSharedBossRecovery ~= nil then c.ClearSharedBossRecovery() end
 			if not _BattleTransitionOverlayLogic:IsIntroActive() then c.ScreenRoot.Enable = false end

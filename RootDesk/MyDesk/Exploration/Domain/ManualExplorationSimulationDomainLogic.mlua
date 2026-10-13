@@ -40,7 +40,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				if stepResult.ok ~= true then
 					return stepResult
 				end
-				if run.stopReason == "BOSS_SESSION_WAITING" then break end
+				if run.stopReason == "BOSS_SESSION_WAITING" and localParty.bossEngaged == true then break end
 				if run.stopReason == "REPLAY" or run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" then
 					if not Environment:IsPublishedPlay() then log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
 						.. " actor=DIMENSIONAL_BOSS turn=" .. tostring(run.turn)) end
@@ -457,10 +457,11 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNextSimulationActor(table runIn, integer maxAdvanceSteps)
-		-- Selects an actor only while no invasion battle awaits player presentation.
+		-- Selects an actor only while no player combat placement is waiting.
 		local run = runIn
-		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-			run.stopReason = "REPLAY"
+		local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+		if preparation ~= "" then
+			run.stopReason = preparation
 			return nil
 		end
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
@@ -471,6 +472,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				local candidate = run.parties[partyId]
 				if candidate ~= nil and candidate.state == "ACTIVE"
 					and candidate.bossEngaged ~= true
+					and candidate.pendingSharedBoss == nil
 					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, candidate)
 					and ((candidate.actionGauge or 0) >= gaugeReady or (candidate.freeMoveCredits or 0) > 0) then
 					if bestParty == nil or candidate.actionGauge > bestParty.actionGauge
@@ -485,11 +487,11 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 			local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 			local hiddenReady = hidden ~= nil and hidden.active == true and hidden.defeated ~= true
-				and hidden.encounterState ~= "ENGAGED" and (hidden.actionGauge or 0) >= gaugeReady
+				and not _ExplorationRunQueryLogic:IsBossMovementLocked(run, "HIDDEN") and (hidden.actionGauge or 0) >= gaugeReady
 
 			local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 			local dimensionalReady = dimensional ~= nil and dimensional.active == true and dimensional.defeated ~= true
-				and dimensional.encounterState ~= "ENGAGED" and (dimensional.actionGauge or 0) >= gaugeReady
+				and not _ExplorationRunQueryLogic:IsBossMovementLocked(run, "DIMENSIONAL") and (dimensional.actionGauge or 0) >= gaugeReady
 
 			local bestBoss = nil
 			if hiddenReady and not dimensionalReady then
@@ -548,12 +550,13 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
 			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
-				or advanceResult.stopReason == "REPLAY") then
+				or advanceResult.stopReason == "REPLAY" or advanceResult.stopReason == "RIVAL_REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return nil
 			end
-			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-				run.stopReason = "REPLAY"
+			local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+			if preparation ~= "" then
+				run.stopReason = preparation
 				return nil
 			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
@@ -565,10 +568,11 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNextActingParty(table runIn, integer maxAdvanceSteps)
-		-- Selects an actor only while no invasion battle awaits player presentation.
+		-- Selects an actor only while no player combat placement is waiting.
 		local run = runIn
-		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-			run.stopReason = "REPLAY"
+		local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+		if preparation ~= "" then
+			run.stopReason = preparation
 			return nil
 		end
 		-- Implements the SelectNextActingParty responsibility behind the manual exploration facade.
@@ -585,6 +589,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				-- A boss-engaged party is in shared boss combat and cannot act on the map.
 				if candidate ~= nil and candidate.state == "ACTIVE"
 					and candidate.bossEngaged ~= true
+					and candidate.pendingSharedBoss == nil
 					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, candidate)
 					and ((candidate.actionGauge or 0) >= gaugeReady or (candidate.freeMoveCredits or 0) > 0) then
 					if best == nil or candidate.actionGauge > best.actionGauge
@@ -605,12 +610,13 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
 			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
-				or advanceResult.stopReason == "REPLAY") then
+				or advanceResult.stopReason == "REPLAY" or advanceResult.stopReason == "RIVAL_REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return nil
 			end
-			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-				run.stopReason = "REPLAY"
+			local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+			if preparation ~= "" then
+				run.stopReason = preparation
 				return nil
 			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
@@ -622,10 +628,11 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNextRivalParty(table runIn)
-		-- Selects an actor only while no invasion battle awaits player presentation.
+		-- Selects an actor only while no player combat placement is waiting.
 		local run = runIn
-		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-			run.stopReason = "REPLAY"
+		local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+		if preparation ~= "" then
+			run.stopReason = preparation
 			return nil
 		end
 		-- Implements the SelectNextRivalParty responsibility behind the manual exploration facade.
@@ -639,6 +646,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				local candidate = run.parties[run.partyOrder[index]]
 				if candidate ~= nil and candidate.state == "ACTIVE"
 					and candidate.bossEngaged ~= true
+					and candidate.pendingSharedBoss == nil
 					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, candidate)
 					and ((candidate.actionGauge or 0) >= gaugeReady or (candidate.freeMoveCredits or 0) > 0) then
 					if best == nil or candidate.actionGauge > best.actionGauge
@@ -659,12 +667,13 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
 			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
-				or advanceResult.stopReason == "REPLAY") then
+				or advanceResult.stopReason == "REPLAY" or advanceResult.stopReason == "RIVAL_REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return nil
 			end
-			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-				run.stopReason = "REPLAY"
+			local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+			if preparation ~= "" then
+				run.stopReason = preparation
 				return nil
 			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
@@ -691,7 +700,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE" then
 			return false
 		end
-		if party.pendingNodeBattle ~= nil then
+		if party.pendingNodeBattle ~= nil or party.pendingSharedBoss ~= nil then
 			return false
 		end
 		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)

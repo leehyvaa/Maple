@@ -451,7 +451,11 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				clearPendingCommand = true }
 		end
 		local plan = { action = "NONE", clearPendingCommand = true }
-		if pendingCommand == "MINIGAME_COMPLETE" then
+		if pendingCommand == "START_COMBAT" and result.run ~= nil
+			and result.run.pendingBattleReplay == nil and result.run.combatPreparation == nil then
+			-- A successful repair commits the stale preparation without starting another battle.
+			plan.action = "PREPARATION_CANCELLED"
+		elseif pendingCommand == "MINIGAME_COMPLETE" then
 			plan.hideActivity = true
 			plan.hideMiniGame = true
 			plan.showMap = true

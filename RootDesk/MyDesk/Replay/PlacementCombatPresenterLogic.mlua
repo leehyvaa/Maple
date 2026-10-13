@@ -449,8 +449,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if cue.type == "SPAWN" and cue.boss == true then self._T.sharedBossAnchorCell = cue.cell or 0 break end
 			end
 		end
-		self._T.sharedBossVisualParties = {}
-		self._T.sharedBossRightCount,self._T.sharedBossBottomCount = 0,0
+		self._T.sharedBossActorSlots = {}
 		ctx.SetReplayComplete(false)
 		if not keepPreparedScene then
 			self:PrepareBoardGraphics()
@@ -843,9 +842,31 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer FindSharedBossActorSlot()
+		-- Six remote actors are leased by live unit identity, independent of entry order or participation count.
+		local slots = self._T.sharedBossActorSlots or {}
+		self._T.sharedBossActorSlots = slots
+		for index = 1, 6 do
+			if slots[index] == nil then return index end
+		end
+		-- A replacement may arrive before the previous cohort's short death fade finishes.
+		for index = 1, 6 do
+			local unitId = slots[index]
+			local record = self.Units[unitId]
+			if record ~= nil and record.dead == true then
+				self:FinishDeath(unitId, record)
+				return index
+			end
+		end
+		log_warning("DE-PLACEMENT BOSS_ACTOR_POOL_FULL livingActors=6")
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Spawn(string sessionKey, table cue)
 		-- Creates the actor and binds shared-boss party identity before status cues are consumed.
 		local ctx = self:GetContext(sessionKey); if ctx == nil then return end
+		if self.Units[cue.unitId] ~= nil then return end
 		if cue.team == "PARTY" and (cue.partyId or "") ~= "" then
 			local memberIndex = tonumber(string.match(cue.unitId or "", ":(%d+)$")) or 0
 			_PartyStatusHudSinkLogic:BindReplayUnit(cue.unitId or "", cue.partyId, memberIndex)
@@ -855,25 +876,12 @@ script PlacementCombatPresenterLogic extends Logic
 		if slotId > 0 then party = true end
 		-- The local cohort always owns the three draggable actors, regardless of its entrance slot.
 		-- Other cohorts use separate pools and cannot overwrite placement cells or local HP bars.
-		local visualSlot = slotId
-		if cue.isLocalParty == true then visualSlot = 1
-		elseif party and cue.isLocalParty == false then
-			local pools = self._T.sharedBossVisualParties
-			local key = cue.partyId or ""
-			if pools[key] == nil then
-				local count = 0
-				for _,_ in pairs(pools) do count += 1 end
-				pools[key] = count == 0 and 2 or 3
-			end
-			visualSlot = pools[key]
-		end
+		local remoteSharedParty = party and (cue.isLocalParty == false
+			or (cue.isLocalParty == nil and slotId > 1))
 		local index = 0
-		if visualSlot == 2 then
-			self._T.sharedBossRightCount = (self._T.sharedBossRightCount or 0) + 1
-			index = self._T.sharedBossRightCount
-		elseif visualSlot == 3 then
-			self._T.sharedBossBottomCount = (self._T.sharedBossBottomCount or 0) + 1
-			index = self._T.sharedBossBottomCount
+		if remoteSharedParty then
+			index = self:FindSharedBossActorSlot()
+			if index == 0 then return end
 		elseif party then
 			self.PartyCount += 1
 			index = self.PartyCount
@@ -883,10 +891,8 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		local avatar = party or cue.appearance ~= nil
 		local entity = nil
-		if visualSlot == 2 then
+		if remoteSharedParty then
 			entity = self:Find("/GridSurface/RivalAvatar" .. tostring(index))
-		elseif visualSlot == 3 then
-			entity = self:Find("/GridSurface/RivalAvatar" .. tostring(3 + index))
 		elseif party then
 			entity = index <= 3 and ctx.GetPlacementAvatar(index) or self:Find("/GridSurface/PartyAvatar" .. tostring(index))
 		else
@@ -895,8 +901,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local barIndex = index
-		if visualSlot == 2 then barIndex = 3 + index end
-		if visualSlot == 3 then barIndex = 6 + index end
+		if remoteSharedParty then barIndex = 3 + index end
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
 				displayName = cue.displayName or cue.unitId or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback"),
 			basicMotion = cue.basicMotion or "swingO1",
@@ -906,8 +911,13 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}
 		self.Units[cue.unitId] = record
+		if remoteSharedParty then
+			record.sharedBossActorSlot = index
+			self._T.sharedBossActorSlots[index] = cue.unitId
+			log("[VRF] DE-PLACEMENT BOSS_ACTOR_ASSIGNED unit=" .. cue.unitId .. " actor=" .. tostring(index))
+		end
 		-- The live analysis panel follows the local party's three placement slots only.
-		if party and visualSlot ~= 2 and visualSlot ~= 3 and index <= 3 then _PartyStatusHudSinkLogic:RegisterLiveAnalysisMember(index, cue) end
+		if party and not remoteSharedParty and index <= 3 then _PartyStatusHudSinkLogic:RegisterLiveAnalysisMember(index, cue) end
 		-- Reuse the authored overhead template for party actors as well as monsters.
 		if isvalid(record.hpText) and not isvalid(record.hpText:GetChildByName("InspectionStrip")) then
 			local template = self:Find("/GridSurface/MonsterHPTemplate/InspectionStrip")
@@ -1266,12 +1276,34 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FinishDeath(string unitId, table record)
+		-- Release remote actor handles after death so late cues or cleanup cannot affect the next owner.
 		record.deathPending = false
 		record.deathElapsed = nil
 		_PlacementBossDeathPresenterLogic:Finish(record)
 		record.visualGone = true
 		if isvalid(record.hpText) then record.hpText.Enable = false end
 		if isvalid(record.entity) then record.entity.Enable = false end
+		local slot = record.sharedBossActorSlot
+		if slot ~= nil then
+			if isvalid(record.hpTrail) then _EntityService:Destroy(record.hpTrail) end
+			record.hpTrail = nil
+			_PlacementCombatEffectsPresenterLogic:ReleaseMotion(record)
+			_PlacementCombatEffectsPresenterLogic:ReleasePassiveEffects(record)
+			_PlacementCombatEffectsPresenterLogic:ResetSkillEffect(record)
+			_CombatVisualPresetLogic:Unregister(record)
+			if isvalid(record.entity) then
+				self.Moves[record.entity.Id] = nil
+				self.Nudges[record.entity.Id] = nil
+			end
+			if isvalid(record.cueText) then record.cueText.Enable = false end
+			if (self._T.sharedBossActorSlots or {})[slot] == unitId then
+				self._T.sharedBossActorSlots[slot] = nil
+			end
+			record.entity, record.hpText, record.cueText = nil, nil, nil
+			record.skillEffect, record.chargeEffect = nil, nil
+			record.sharedBossActorSlot = nil
+			log("[VRF] DE-PLACEMENT BOSS_ACTOR_RELEASED unit=" .. unitId .. " actor=" .. tostring(slot))
+		end
 		log("DE-DEATH FINISH unit=" .. unitId)
 	end
 

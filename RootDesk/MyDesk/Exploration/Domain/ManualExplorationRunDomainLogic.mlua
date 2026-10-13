@@ -2,6 +2,13 @@
 script ManualExplorationRunDomainLogic extends Logic
 
 	property table Tuning = nil
+	property table SharedBossDungeonTickPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSharedBossDungeonTickPort(table port)
+		-- The composition root links accepted map ticks to shared combat without a domain dependency cycle.
+		self.SharedBossDungeonTickPort = port
+	end
 
 	@ExecSpace("ServerOnly")
 	method table GetTuning()
@@ -559,11 +566,23 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table AdvanceDungeonTick(table run)
 		-- Advances dungeon-global elapsed ticks by 1, updating closure and boss session clocks,
 		-- and charging action gauges for active non-frozen non-boss-engaged parties.
-		if run ~= nil and run.clock ~= nil and run.clock.drive == true and run.clock.inAuthorityAdvance ~= true then
-			return { ok = true, timeout = false, deferred = true }
+		local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+		if preparation ~= "" then return { ok = true, timeout = false, paused = true, stopReason = preparation } end
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and (run.clock == nil or run.clock.inAuthorityAdvance ~= true)
+			and self.SharedBossDungeonTickPort ~= nil then
+			local advance = self.SharedBossDungeonTickPort.advance
+			local shared = advance(run)
+			if shared ~= nil then return shared end
 		end
 		if run == nil or run.environment == nil then
 			return { ok = false, timeout = false }
+		end
+		if run.clock ~= nil and run.clock.inAuthorityAdvance ~= true then
+			-- A map tick without active shared combat also consumes the previous LIVE fractional boundary.
+			run.clock.subTickMs = 0
+			run.clock.combatDebtMs = 0
+			run.clock.drive = false
 		end
 		if run.elapsedTicks == nil then
 			run.elapsedTicks = 0
@@ -589,6 +608,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			local gaugeParty = run.parties[gaugePartyId]
 			if gaugeParty ~= nil and gaugeParty.state == "ACTIVE"
 				and gaugeParty.bossEngaged ~= true
+				and gaugeParty.pendingSharedBoss == nil
 				and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, gaugeParty) then
 				gaugeParty.actionGauge = math.min(gaugeMax,
 					(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
@@ -603,13 +623,13 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
-			and hidden.encounterState ~= "ENGAGED" then
+			and not _ExplorationRunQueryLogic:IsBossMovementLocked(run, "HIDDEN") then
 			local bossMobility = hidden.mobility or self:GetTuning().hiddenMobility
 			hidden.actionGauge = math.min(gaugeMax, (hidden.actionGauge or 0) + bossMobility)
 		end
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional ~= nil and dimensional.active == true and dimensional.defeated ~= true
-			and dimensional.encounterState ~= "ENGAGED" then
+			and not _ExplorationRunQueryLogic:IsBossMovementLocked(run, "DIMENSIONAL") then
 			local dimMobility = dimensional.mobility or self:GetTuning().dimMobility
 			dimensional.actionGauge = math.min(gaugeMax, (dimensional.actionGauge or 0) + dimMobility)
 		end
@@ -621,6 +641,9 @@ script ManualExplorationRunDomainLogic extends Logic
 		if stopReason == nil or stopReason == "NONE" then
 			stopReason = invasion ~= nil and invasion.stopReason or "NONE"
 		end
+		local player = run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
+		if stopReason == "BOSS_SESSION_WAITING" and run.autoMode ~= true
+			and player ~= nil and player.bossEngaged ~= true then stopReason = "NONE" end
 		return { ok = true, timeout = false, stopReason = stopReason }
 	end
 
@@ -629,6 +652,11 @@ script ManualExplorationRunDomainLogic extends Logic
 		-- Fast-forwards deterministic dungeon ticks until the chosen party owns one action.
 		local run = runIn
 		local actingParty = actingPartyIn
+		local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+		if preparation ~= "" then
+			run.stopReason = preparation
+			return { ok = true, code = "OK", ready = false, interrupted = true }
+		end
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local guardMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_GUARD")
 		if run.elapsedTicks == nil then
@@ -636,10 +664,6 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		if actingParty.actionGauge == nil then
 			actingParty.actionGauge = gaugeReady
-		end
-		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-			run.stopReason = "REPLAY"
-			return { ok = true, code = "OK", ready = false, interrupted = true }
 		end
 		local guard = 0
 		-- A frozen acting party cannot charge, so the plain "until gauge is ready" loop would only burn
@@ -657,7 +681,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				return { ok = false, code = "ACTION_GAUGE_DEFERRED", ready = false }
 			end
 			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
-				or advanceResult.stopReason == "REPLAY") then
+				or advanceResult.stopReason == "REPLAY" or advanceResult.stopReason == "RIVAL_REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return { ok = true, code = "OK", ready = false, interrupted = true }
 			end
@@ -666,8 +690,9 @@ script ManualExplorationRunDomainLogic extends Logic
 					.. " tick=" .. tostring(run.elapsedTicks)) end
 				return { ok = false, code = "DUNGEON_TIMEOUT", ready = false }
 			end
-			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
-				run.stopReason = "REPLAY"
+			preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+			if preparation ~= "" then
+				run.stopReason = preparation
 				return { ok = true, code = "OK", ready = false, interrupted = true }
 			end
 		end

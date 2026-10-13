@@ -50,6 +50,11 @@ script PlayerRunStateSupportLogic extends Logic
 			local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
 			if not carriedRecovery.ok then return runStateHandle:Failure(carriedRecovery.code, data.version) end
 		end
+		local preparationRecovered = self:SupportRecoverFinishedBossPreparation(data)
+		if preparationRecovered and command == "START_COMBAT" then
+			return self:SupportBuildManualCommandResult(data, runStateHandle,
+				{ stopReason = "USER_CHOICE" }, nil, command, clientActionId)
+		end
 		if data.run.manual.preparedCombat ~= nil and command ~= "ABANDON_RUN" then
 			if command ~= "START_COMBAT" then return runStateHandle:Failure("COMBAT_PREPARATION_REQUIRED", data.version) end
 			return self:SupportStartPreparedCombat(data, ownerEntity, runStateHandle, argument, clientActionId)
@@ -974,8 +979,45 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SupportRecoverFinishedBossPreparation(table data)
+		-- Release an unjoined preparation after a committed boss end or roaming departure, including old saved runs.
+		local run = data ~= nil and data.run or nil
+		local manual = run ~= nil and run.manual or nil
+		local prepared = manual ~= nil and manual.preparedCombat or nil
+		local pending = prepared ~= nil and prepared.sharedBoss or nil
+		if pending == nil or run.pendingBattle ~= nil or manual.state == "TIMEOUT" then return false end
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.bossEngaged == true then return false end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(manual, pending.bossInstanceId or "")
+		if encounter == nil or encounter.settlementPending == true or encounter.roundEndPending ~= nil
+			or encounter.participantDetachPending == true then return false end
+		local unavailable = encounter.state == "DEFEATED" or encounter.state == "EXPIRED"
+		if not unavailable and (encounter.bossKind == "HIDDEN" or encounter.bossKind == "DIMENSIONAL") then
+			local actor = manual.environment[encounter.bossKind == "HIDDEN" and "hiddenBoss" or "dimensionalBoss"]
+			unavailable = actor ~= nil and (actor.active ~= true or actor.defeated == true or actor.nodeId ~= party.nodeId)
+		end
+		if not unavailable then return false end
+		-- A different queued encounter must never be erased by this preparation's recovery.
+		if party.pendingSharedBoss ~= nil
+			and party.pendingSharedBoss.bossInstanceId ~= pending.bossInstanceId then return false end
+		party.pendingSharedBoss = nil
+		manual.preparedCombat = nil
+		manual.stopReason = "USER_CHOICE"
+		if run.combat ~= nil and run.combat.status == "PREPARING" then
+			run.combat.status, run.combat.winner = "PENDING", ""
+		end
+		log("[VRF] DE-BOSS PREPARATION_RELEASED id=" .. tostring(pending.bossInstanceId)
+			.. " state=" .. encounter.state .. " party=" .. tostring(party.partyId))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportStartPreparedCombat(table data, Entity ownerEntity, table runStateHandle, string argument, string clientActionId)
 		-- Validate final formation and resolve the persisted encounter once inside the existing transaction.
+		if self:SupportRecoverFinishedBossPreparation(data) then
+			return self:SupportBuildManualCommandResult(data, runStateHandle,
+				{ stopReason = "USER_CHOICE" }, nil, "START_COMBAT", clientActionId)
+		end
 		local decoded, cells = pcall(function() return _HttpService:JSONDecode(argument) end)
 		if not decoded or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(cells, 3)
 			or #cells ~= 3 then return runStateHandle:Failure("PLACEMENT_INVALID", data.version) end
