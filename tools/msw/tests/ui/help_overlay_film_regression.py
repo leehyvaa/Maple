@@ -2,7 +2,9 @@
 title/body written beside it; the first-entry card is the same film, marked seen only by a tap.
 2026-10-09: a popup over the screen holds that screen's film (COVER rows) while the popup's own film goes first,
 an action film keeps its feature pressable, a film whose features leave closes unread, and copy stays inside the
-device safe area."""
+device safe area.
+2026-10-13: an open film follows a resolution change, copy keeps clear of the platform system buttons, and the
+dungeon films point at the escape button that now carries the port clock."""
 import sys
 import unittest
 from pathlib import Path
@@ -18,7 +20,8 @@ class HelpOverlayFilm(unittest.TestCase):
                                                'BuildShade', 'FrameHole', 'FillLabel', 'PlaceLabel', 'PlaceArrow', 'SetRect',
                                                'OverlapArea', 'Inflate', 'FilmState', 'IsPathVisible', 'HookAction',
                                                'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate',
-                                               'RaiseFilmToFront', 'HolePaddings', 'IsPopupWindowHole'})
+                                               'RaiseFilmToFront', 'HolePaddings', 'IsPopupWindowHole',
+                                               'FollowLayout', 'CoverFilm'})
         self.lua = self.h.lua
         self.lua.execute('''
             o=_HelpOverlayLogic
@@ -482,6 +485,55 @@ class HelpOverlayFilm(unittest.TestCase):
             assert(hint.x==0 and hint.y==34+(-480)+540,'close hint sits above the safe bottom')
         ''')
 
+    def test_an_open_film_follows_a_resolution_change(self):
+        self.lua.execute('''
+            covers=0
+            _UIViewportLayoutLogic={CoverScreen=function() covers=covers+1 end}
+            _UILogic.ScreenWidth=1920;_UILogic.ScreenHeight=1080
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            local opened=covers
+            assert(opened>=1,'opening covers the screen')
+            local function top() return root.children.Callout2.children.Top.UITransformComponent.anchoredPosition.y end
+            local before=top()
+            o:FollowLayout()
+            assert(covers==opened,'an unchanged screen is not re-covered')
+            -- The window grows and the screen under the film re-lays out: the hole moves with its feature.
+            _UILogic.ScreenWidth=2560
+            targets['/c'].rect={minX=200,maxX=400,minY=-300,maxY=-250}
+            o:FollowLayout()
+            assert(covers>opened,'a new screen size re-covers the film and its tap catcher')
+            assert(top()~=before,'the highlight frame follows its feature')
+        ''')
+
+    def test_copy_keeps_clear_of_the_platform_system_buttons(self):
+        self.lua.execute('''
+            -- The platform buttons are placed exactly where this feature's copy lands by default.
+            local chrome={minX=800,maxX=950,minY=100,maxY=210}
+            targets['/corner']=ent('corner',{minX=600,maxX=900,minY=250,maxY=400})
+            o.Screens.DUNGEON_EXPEDITION.callouts={{targetPath='/corner',titleKey='bag',bodyKey='everything found in the dungeon'}}
+            local function overlaps()
+                local b=box(root.children.Callout1.children.Label)
+                return b.maxX>chrome.minX and b.minX<chrome.maxX and b.maxY>chrome.minY and b.minY<chrome.maxY
+            end
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            assert(overlaps(),'fixture: without the buttons the copy would sit in that corner')
+            o:Close('TEST');o._T.layoutSignature=nil
+            targets['/ui/MakerSystemOverlayUI/SystemIcons']=ent('chrome',chrome)
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            assert(not overlaps(),'copy moves out from under the system buttons')
+        ''')
+
+    def test_dungeon_films_point_at_the_escape_button_port_clock(self):
+        import csv
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/HelpOverlayData.csv').open(encoding='utf-8-sig', newline='') as f:
+            rows = [r for r in csv.DictReader(f) if r['enabled'] == 'true']
+        self.assertFalse([r for r in rows if 'PortStatusBadge' in r['targetPath']],
+                         'the header port badge is always hidden; no live film row may point at it')
+        escape = '/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/EscapeButton'
+        for key in ('MANUAL_DUNGEON', 'MANUAL_DUNGEON:DUNGEON_TIME', 'MANUAL_DUNGEON:NODE_REST'):
+            self.assertTrue([r for r in rows if r['screenKey'] == key and escape in r['targetPath'].split('|')], key)
+        clock = [r for r in rows if r['screenKey'] == 'MANUAL_DUNGEON' and r['targetPath'].endswith('HeaderStatus/ClosureChip')]
+        self.assertEqual(1, len(clock), 'the "?" film explains the closure clock at the top of the map')
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -1,0 +1,114 @@
+@Logic
+script ItemDetailPopupLogic extends Logic
+	-- The one item detail popup (2026-10-13). Any screen whose item icon is tapped calls Open(row) with a
+	-- reward-row shaped table ({kind, resourceId | templateId, displayName?, itemLevel | equipmentLevel?}); the
+	-- popup shows that item centred over every screen with the same card and the same text everywhere
+	-- (RewardRowPresenterLogic.DetailCard). Screens never author their own detail card. A tap anywhere or
+	-- Back closes it. Client-only presentation; reads catalogs only.
+	property Entity Root = nil
+	property Entity Back = nil
+	property Entity Card = nil
+	property table Connection = nil
+	property integer Serial = 0
+	property number CardScale = 1.2
+
+	@ExecSpace("ClientOnly")
+	method boolean Bind()
+		-- Resolves ItemDetailPopupUI (build_item_detail_popup.cjs) and wires the tap-to-close dim once.
+		if isvalid(self.Root) and isvalid(self.Back) and isvalid(self.Card) then return true end
+		self.Root = _EntityService:GetEntityByPath("/ui/ItemDetailPopupUI/ScreenRoot")
+		self.Back = isvalid(self.Root) and self.Root:GetChildByName("Dim") or nil
+		self.Card = isvalid(self.Back) and self.Back:GetChildByName("Card") or nil
+		if not isvalid(self.Card) then
+			log_error("DE-ITEM-DETAIL BINDING_MISSING")
+			return false
+		end
+		self.Connection = { connection = self.Back:ConnectEvent(ButtonClickEvent, function() self:Close() end) }
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Open(table row)
+		-- Fills the shared card for one item and shows it in the middle of the screen.
+		if row == nil or not self:Bind() then return false end
+		self.Serial += 1
+		local serial = self.Serial
+		local card = self.Card
+		self:Paint(row)
+		self.Root.Enable = true
+		-- Its own group goes above every screen; the shared order then lifts notices and toasts back over it.
+		local group = self.Root.Parent
+		_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+		_AudioCueLogic:Play("UI_PANEL_SLIDE")
+		log("DE-ITEM-DETAIL OPEN kind=" .. tostring(row.kind) .. " id=" .. tostring(row.resourceId or row.templateId or ""))
+		-- Equipment specs come from the server catalog; repaint once they reach the session cache.
+		local templateId = tostring(row.templateId or "")
+		if row.kind ~= "EQUIPMENT" or _EquipmentSpecPresenterLogic:Get(templateId) ~= nil then return true end
+		local checks, recheck = 0, nil
+		recheck = function()
+			checks += 1
+			if self.Serial ~= serial or not isvalid(card) or not self:IsOpen() then return end
+			if _EquipmentSpecPresenterLogic:Get(templateId) == nil then
+				if checks < 40 then _TimerService:SetTimerOnce(recheck, 0.2) end
+				return
+			end
+			self:Paint(row)
+			log("DE-ITEM-DETAIL SPECS id=" .. templateId)
+		end
+		_TimerService:SetTimerOnce(recheck, 0.2)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Paint(table row)
+		-- Same fields and sources as every item card, then centred: the card's pivot is its top-left corner.
+		local card = self.Card
+		local detail = _RewardRowPresenterLogic:DetailCard(row)
+		_MonsterInfoTooltipPresenterLogic:Apply(card, detail.iconRuid, detail.title, detail.grade, detail.kind, detail.body)
+		_SkillStoneIconPresentationLogic:Apply(card:GetChildByName("Icon"), row.templateId or "")
+		local transform = card.UITransformComponent
+		local size = transform.RectSize
+		local scale = self.CardScale
+		transform.AnchorsMin = Vector2(0.5, 0.5)
+		transform.AnchorsMax = Vector2(0.5, 0.5)
+		transform.Pivot = Vector2(0, 1)
+		transform.UIScale = Vector3(scale, scale, 1)
+		transform.anchoredPosition = Vector2(-size.x * scale / 2, size.y * scale / 2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while the popup is on screen.
+		return isvalid(self.Root) and self.Root.Enable
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Hides the popup; a pending equipment repaint sees the serial change and stops.
+		if not self:IsOpen() then return end
+		self.Serial += 1
+		self.Root.Enable = false
+		log("DE-ITEM-DETAIL CLOSE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleBack()
+		-- Escape/back closes the popup before anything underneath it.
+		if not self:IsOpen() then return false end
+		self:Close()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Drops the dim connection with the bindings.
+		if isvalid(self.Back) and self.Connection ~= nil then
+			self.Back:DisconnectEvent(ButtonClickEvent, self.Connection.connection)
+		end
+		self.Connection = nil
+		self.Root = nil
+		self.Back = nil
+		self.Card = nil
+	end
+end

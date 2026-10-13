@@ -125,12 +125,11 @@ script HelpOverlayLogic extends Logic
 		if hiddenByHand then canvas.GroupAlpha = 0 end
 		self.OverlayRoot.Enable = true
 		-- Nested stretch roots can stay at their authored 100x100; size the film to the real screen first.
-		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
+		self:CoverFilm()
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
 			-- An action film leaves its feature pressable, so the full-screen tap catcher gives way to the four
 			-- catchers placed around that hole.
 			self.DimButton.Entity.Enable = action == nil
-			_UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64)
 		end
 		self.OpenScreen = _UIScreenStateLogic.CurrentScreen or ""
 		self.OpenKey = helpKey
@@ -149,6 +148,31 @@ script HelpOverlayLogic extends Logic
 		log("DE-HELP OVERLAY_OPEN key=" .. helpKey .. " screen=" .. self.OpenScreen .. " callouts=" .. tostring(laid)
 			.. " intro=" .. tostring(fromIntro) .. " action=" .. tostring(action ~= nil))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverFilm()
+		-- Sizes the film and its full-screen tap catcher to the current screen and remembers that screen size.
+		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
+		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
+			_UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64)
+		end
+		self._T.coveredScreen = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FollowLayout()
+		-- 2026-10-13: an open film follows the screen under it. A resolution change re-covers the whole screen, and
+		-- every poll re-measures the explained features (the screen's own refit moves them a pass later); the
+		-- placement signature in LayoutCallouts leaves an unchanged film untouched.
+		if self.OpenScreen == "" or not isvalid(self.OverlayRoot) then return end
+		local key = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+		if self._T.coveredScreen ~= key then
+			self:CoverFilm()
+			self._T.layoutSignature = nil
+			log("DE-HELP OVERLAY_VIEWPORT key=" .. tostring(self.OpenKey) .. " screen=" .. key)
+		end
+		self:LayoutCallouts(self.Shown)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -475,6 +499,15 @@ script HelpOverlayLogic extends Logic
 			self.CloseHint.Entity.UITransformComponent.anchoredPosition = Vector2(hintX, 34 + safe.minY + halfH)
 		end
 		local placed = { { minX = hintX - hintHalf, maxX = hintX + hintHalf, minY = safe.minY + 14, maxY = safe.minY + 54, gap = 12 } }
+		-- The platform's own system buttons own the top-right corner in every build (MakerSystemOverlayUI mirrors
+		-- them in Maker, hidden in published play); copy keeps clear of them (2026-10-13: the dungeon bag label ran
+		-- under them once the bag grew upward).
+		local chrome = _EntityService:GetEntityByPath("/ui/MakerSystemOverlayUI/SystemIcons")
+		local chromeRect = isvalid(chrome) and self:LocalRect(chrome, self.OverlayRoot) or nil
+		if chromeRect ~= nil and chromeRect.maxX > chromeRect.minX then
+			chromeRect.gap = 16
+			table.insert(placed, chromeRect)
+		end
 		-- Copy written inside its own (large) feature gets a strip of film behind it so it stays readable.
 		local bands = {}
 		-- Slot owners: tags first (they hug their feature, so the longer copy flows around them), then the rest.
@@ -981,6 +1014,7 @@ script HelpOverlayLogic extends Logic
 		-- A popup arriving over the film, or the explained popup closing, takes the film down unread; its card
 		-- opens again once its features are back (2026-10-09).
 		if self.OpenScreen ~= "" and self:FilmState(self.OpenKey) ~= "READY" then self:Close("GONE") end
+		self:FollowLayout()
 		self:OpenPendingIntro(elapsed)
 		if self.HelpButton == nil or not isvalid(self.HelpButton.Entity) then return end
 		local screen = self.Screens[_UIScreenStateLogic.CurrentScreen or ""]

@@ -46,7 +46,8 @@ script UIScreenShellPortsLogic extends Logic
 	method void RegisterDismissBackPorts()
 		-- Back/Escape: a nested dialog of any screen first, then the current screen's own rule.
 		_UIScreenDismissLogic:RegisterDismissPort("back.overlay", function()
-			return _RecruitRevealUILogic:HandleBack() or _RewardAcquireOverlayLogic:HandleBack()
+			-- The shared item detail popup sits above every overlay, so it closes first.
+			return _ItemDetailPopupLogic:HandleBack() or _RecruitRevealUILogic:HandleBack() or _RewardAcquireOverlayLogic:HandleBack()
 				or _BossVictoryOverlayLogic:HandleBack() end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.*", function() return _WarehouseItemDialogLogic:Back() end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:Back() return true end)
@@ -100,6 +101,13 @@ script UIScreenShellPortsLogic extends Logic
 	method void RegisterLayoutPorts()
 		-- Layout and loading shells read screen-owned widgets only through these providers.
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:PrepareDetailGeometry() end)
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MANAGEMENT", function()
+			-- A viewport refit skips the warehouse-owned subtrees, so the warehouse re-derives its panels and
+			-- fixed-column grids from the resized tab bar in the same pass.
+			if _WarehousePresentationLogic.Context ~= nil and _WarehousePresentationLogic:IsWarehouse() then
+				_WarehousePresentationLogic:ApplyWarehouseGeometry()
+			end
+		end)
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MANUAL_DUNGEON", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.AUTO_REPLAY", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)
 		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MINIGAME_TEST_RUN", function() _ManualExplorationMapPresenterLogic:RefreshTerrainLayout() end)

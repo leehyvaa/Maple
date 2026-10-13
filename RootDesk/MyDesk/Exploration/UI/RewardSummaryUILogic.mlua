@@ -317,7 +317,8 @@ script RewardSummaryUILogic extends Logic
 			end) },
 			{ eventType = UITouchEnterEvent, callback = cell:ConnectEvent(UITouchEnterEvent, show) },
 			{ eventType = UITouchExitEvent, callback = cell:ConnectEvent(UITouchExitEvent, hide) },
-			{ eventType = ButtonClickEvent, callback = cell:ConnectEvent(ButtonClickEvent, show) },
+			-- A tap opens the shared item detail popup; hover keeps the light card next to the pointer.
+			{ eventType = ButtonClickEvent, callback = cell:ConnectEvent(ButtonClickEvent, function() self:OpenCellDetail(cell) end) },
 		}
 		self.CellHoverHandlers[cell] = handlers
 	end
@@ -359,6 +360,16 @@ script RewardSummaryUILogic extends Logic
 			log("DE-REWARD TOOLTIP_SPECS index=" .. tostring(index) .. " id=" .. templateId)
 		end
 		_TimerService:SetTimerOnce(recheck, 0.2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCellDetail(Entity cell)
+		-- The slot's item in the shared centred popup (2026-10-13); the hover card yields to it.
+		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
+		local data = rows[self.CellRowIndex[cell] or 0]
+		if data == nil or not cell.EnabledInHierarchy then return end
+		self:HideTooltip()
+		_ItemDetailPopupLogic:Open(data)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1602,6 +1613,8 @@ script RewardSummaryUILogic extends Logic
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
 		self:HideTooltip()
+		-- An item opened from this screen does not outlive it.
+		_ItemDetailPopupLogic:Close()
 		_FeatureIntroCardLogic:WithdrawTrigger("REWARD_SUMMARY:PLUNDER")
 		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
