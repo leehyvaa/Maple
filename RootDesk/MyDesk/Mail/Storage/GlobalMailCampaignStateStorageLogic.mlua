@@ -2,9 +2,75 @@
 script GlobalMailCampaignStateStorageLogic extends Logic
 	property string StorageName = "DE_GLOBAL_MAIL_V1"
 	property string StorageKey = "campaigns"
+	property table ImmutableHistoryByKey = {}
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidTemplateSnapshot(table snapshot)
+		-- Additive v1 snapshots are immutable mail content, not a live catalog reference.
+		if snapshot == nil or snapshot.schemaVersion ~= 1
+			or type(snapshot.templateId) ~= "string" or snapshot.templateId == ""
+			or type(snapshot.title) ~= "string" or snapshot.title == ""
+			or type(snapshot.message) ~= "string" or type(snapshot.sender) ~= "string" or snapshot.sender == ""
+			or type(snapshot.retentionDays) ~= "number" or snapshot.retentionDays < 1 or snapshot.retentionDays > 365
+			or snapshot.retentionDays ~= math.floor(snapshot.retentionDays)
+			or type(snapshot.attachmentJson) ~= "string" then return false end
+		local ok, attachment = pcall(function() return _HttpService:JSONDecode(snapshot.attachmentJson) end)
+		return ok and type(attachment) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasValidSnapshots(table data)
+		-- Missing legacy optional fields retain their meaning; present fields must have the shipped types.
+		if not _CoreSchemaLogic:IsDenseArray(data.campaigns, 9007199254740991) then return false end
+		local seen = {}
+		for _, campaign in ipairs(data.campaigns) do
+			if type(campaign) ~= "table" or type(campaign.campaignId) ~= "string" or campaign.campaignId == ""
+				or seen[campaign.campaignId] or type(campaign.templateId) ~= "string" or campaign.templateId == ""
+				or (campaign.revoked ~= nil and type(campaign.revoked) ~= "boolean")
+				or (campaign.createdAtUtcMs ~= nil and not _CoreSchemaLogic:IsFiniteInteger(campaign.createdAtUtcMs, 0, 9007199254740991)) then return false end
+			seen[campaign.campaignId] = true
+			if campaign.templateSnapshot ~= nil then
+				if type(campaign.templateSnapshot) ~= "table" or not self:IsValidTemplateSnapshot(campaign.templateSnapshot)
+					or campaign.templateSnapshot.templateId ~= campaign.templateId then return false end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateStoredState(table data)
+		-- v2 is a bounded head plus immutable prior heads; old v1-only writers reject it before any write.
+		if type(data) ~= "table" or (data.schemaVersion ~= 1 and data.schemaVersion ~= 2)
+			or (data.revision ~= nil and not _CoreSchemaLogic:IsFiniteInteger(data.revision, 0, 9007199254740991))
+			or not self:HasValidSnapshots(data) then return false end
+		if data.schemaVersion == 1 then return data.historyPageKey == nil end
+		return type(data.historyPageKey) == "string" and #data.historyPageKey == 40
+			and string.match(data.historyPageKey, "^history:%x+$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadHistoryPage(string key)
+		-- Only confirmed immutable pages are cached; caller decodes a separate copy before projecting revocations.
+		local raw = self.ImmutableHistoryByKey[key]
+		if raw == nil then
+			local loaded = _SharedStorageLogic:Get(self.StorageName, key)
+			if not loaded.ok or loaded.stale or loaded.resourceExhausted then return { ok = false,
+				code = "MAIL_CAMPAIGN_ARCHIVE_UNAVAILABLE", nativeCode = loaded.nativeCode,
+				resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
+			raw = loaded.value
+		end
+		local ok, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(decoded) ~= "table" or not self:ValidateStoredState(decoded) then
+			_SharedStorageLogic:RecordCorrupt(self.StorageName, key, raw, "MAIL_CAMPAIGN_ARCHIVE_INVALID")
+			return { ok = false, code = "MAIL_CAMPAIGN_ARCHIVE_INVALID" }
+		end
+		self.ImmutableHistoryByKey[key] = raw
+		return { ok = true, data = decoded }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table LoadCampaignState()
-		-- Loads the bounded global-mail campaign registry through the project storage adapter.
+		-- Preserve v1 bytes on reads and merge sealed history only after every required page validates.
 		local loaded = _SharedStorageLogic:Get(self.StorageName, self.StorageKey)
 		if not loaded.ok then return { ok = false, code = loaded.code, raw = "", data = nil,
 			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
@@ -12,13 +78,101 @@ script GlobalMailCampaignStateStorageLogic extends Logic
 			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable,
 			data = { schemaVersion = 1, revision = 0, campaigns = {} } } end
 		local ok, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not ok or type(decoded) ~= "table" or decoded.schemaVersion ~= 1 or type(decoded.campaigns) ~= "table" then
+		if not ok or type(decoded) ~= "table" or not self:ValidateStoredState(decoded) then
 			_SharedStorageLogic:RecordCorrupt(self.StorageName, self.StorageKey, loaded.value, "MAIL_CAMPAIGN_SCHEMA_INVALID")
 			return { ok = false, code = "MAIL_CAMPAIGN_SCHEMA_INVALID", raw = loaded.value, data = nil }
 		end
 		decoded.revision = decoded.revision or 0
+		local headIds, seen = {}, {}
+		for _, campaign in ipairs(decoded.campaigns) do headIds[campaign.campaignId] = true seen[campaign.campaignId] = true end
+		local key, parentRevision, visited = decoded.historyPageKey, decoded.revision, {}
+		while key ~= nil do
+			if visited[key] then return { ok = false, code = "MAIL_CAMPAIGN_ARCHIVE_INVALID" } end
+			visited[key] = true
+			local page = self:ReadHistoryPage(key)
+			if not page.ok then return page end
+			local revision = page.data.revision or 0
+			if revision >= parentRevision then return { ok = false, code = "MAIL_CAMPAIGN_ARCHIVE_INVALID" } end
+			for _, campaign in ipairs(page.data.campaigns) do
+				if not seen[campaign.campaignId] then
+					-- Every active campaign remains in the head. Absence there is a durable revocation.
+					campaign.revoked = true
+					table.insert(decoded.campaigns, campaign)
+					seen[campaign.campaignId] = true
+				end
+			end
+			key, parentRevision = page.data.historyPageKey, revision
+		end
 		return { ok = true, code = "OK", raw = loaded.value, stale = loaded.stale == true, data = decoded,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable }
+			headCampaignIds = headIds, nativeCode = loaded.nativeCode,
+			resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeState(table data)
+		-- Keep all envelope fields and encode an empty campaign list as an array on the native JSON port.
+		local envelope = {}
+		for key, value in pairs(data) do if key ~= "campaigns" then envelope[key] = value end end
+		local rows = #data.campaigns > 0 and _HttpService:JSONEncode(data.campaigns) or "[]"
+		local encoded = _HttpService:JSONEncode(envelope)
+		return string.sub(encoded, 1, -2) .. ',"campaigns":' .. rows .. '}'
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCampaignWrite(table state, table data)
+		-- Plan a bounded head and optional exact-original archive without performing storage I/O.
+		if state.stale or state.resourceExhausted then return { ok = false, code = "STORAGE_READ_FAILED", retryable = false } end
+		if not self:ValidateStoredState(data) then return { ok = false, code = "MAIL_CAMPAIGN_SCHEMA_INVALID", retryable = false } end
+		local head = {}
+		for key, value in pairs(data) do if key ~= "campaigns" then head[key] = value end end
+		head.campaigns = {}
+		for _, campaign in ipairs(data.campaigns) do
+			if not campaign.revoked or state.headCampaignIds == nil or state.headCampaignIds[campaign.campaignId] then
+				table.insert(head.campaigns, campaign)
+			end
+		end
+		local encoded = self:EncodeState(head)
+		local archiveKey = nil
+		local maximum = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		if #encoded > maximum then
+			local active = {}
+			for _, campaign in ipairs(head.campaigns) do if not campaign.revoked then table.insert(active, campaign) end end
+			if #active == #head.campaigns or state.raw == "" then return { ok = false, code = "PAYLOAD_TOO_LARGE", retryable = false } end
+			head.schemaVersion, head.campaigns = 2, active
+			head.historyPageKey = "history:" .. _UtilLogic:NewGuid()
+			archiveKey = head.historyPageKey
+			encoded = self:EncodeState(head)
+			if #encoded > maximum or #state.raw > maximum then return { ok = false, code = "PAYLOAD_TOO_LARGE", retryable = false } end
+		end
+		return { ok = true, value = encoded, historyPageKey = archiveKey, historyValue = state.raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveCampaignState(table state, table data)
+		-- Seal the exact previous root BEFORE publishing a smaller head. Failed CAS never loses old evidence.
+		local planned = self:BuildCampaignWrite(state, data)
+		if not planned.ok then return planned end
+		if planned.historyPageKey ~= nil then
+			-- The fresh GUID belongs to this immutable page only; an ambiguous write is never repeated.
+			local saved = _SharedStorageLogic:SetOnce(self.StorageName, planned.historyPageKey, planned.historyValue)
+			if not saved.ok then
+				local confirmed = _SharedStorageLogic:Get(self.StorageName, planned.historyPageKey)
+				if not confirmed.ok or confirmed.stale or confirmed.value ~= planned.historyValue then
+					return { ok = false, code = "MAIL_CAMPAIGN_ARCHIVE_UNCONFIRMED", nativeCode = saved.nativeCode,
+						resourceExhausted = saved.nativeCode == 1000005, retryable = false }
+				end
+			end
+			self.ImmutableHistoryByKey[planned.historyPageKey] = planned.historyValue
+			log("[VRF] DE-MAIL CAMPAIGN_HISTORY_SEALED revision=" .. tostring(data.revision))
+		end
+		if state.raw == "" then return _SharedStorageLogic:InitializeMailDocument(self.StorageName, self.StorageKey, planned.value) end
+		return _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, planned.value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Immutable page caches belong to this world session, never to an account save.
+		self.ImmutableHistoryByKey = {}
 	end
 
 	@ExecSpace("ServerOnly")

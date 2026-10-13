@@ -189,6 +189,9 @@ script OperatorCompensationMailLogic extends Logic
 					atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
 		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId
 				.. " delivery=" .. deliveryId .. " audit=" .. tostring(result.ok))
+			-- A delivery hint follows durable queue confirmation and cannot undo a successful enqueue.
+			local notified = pcall(function() _PersonalMailDeliveryLogic:NotifyDeliveryRevision(recipientUserId, queued.revision) end)
+			if not notified then log_warning("DE-P2 PERSONAL_MAIL_NOTIFY_FAILED code=EXCEPTION") end
 			return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
 				auditState = result.ok and "RESULT_COMMITTED" or "RESULT_PENDING", deliveryId = deliveryId }
 		end

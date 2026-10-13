@@ -85,6 +85,24 @@ class MailboxRequestStateRegression(unittest.TestCase):
         self.assertEqual(self.lua.globals().ui.SelectedIndex, 0)
         self.assertFalse(self.lua.globals().ui.ClaimAllButton.Entity.Enable)
 
+    def test_paid_attachment_uses_server_grade_and_keeps_legacy_frozen_compatibility(self):
+        self.lua.execute('''
+            _GrowthItemCatalogLogic={GetSnapshot=function()return {}end,
+                ItemIconRuid=function()return 'fixture-icon'end,ItemName=function(_,_,id)return id end}
+            local mail={mailId='mail:campaign:example',attachmentJson='{"paidDimensionCrystal":10}',paidCrystalAttachment=true}
+            local rows=ui:BuildAllAttachmentRows(mail)
+            assert(#rows==1 and rows[1].amount==10 and rows[1].label:find('paid:dimension_crystal',1,true))
+            assert(ui:AttachmentSummary(rows):find('asset_paid_crystal',1,true))
+            local overlay=ui:CollectClaimedAttachments({mail},{})
+            assert(#overlay==1 and overlay[1].itemId=='paid:dimension_crystal' and overlay[1].name:find('asset_paid_crystal',1,true))
+            mail.claimed=true;mail.paidCrystalAttachment=false
+            rows=ui:BuildAllAttachmentRows(mail)
+            assert(not rows[1].label:find('paid:',1,true),'legacy free claim was relabeled as paid')
+            assert(ui:AttachmentSummary(rows):find('asset_free_crystal',1,true))
+            mail.paidCrystalAttachment=nil;mail.payloadKind='FROZEN';mail.operatorOperationId='approved'
+            assert(ui:BuildAllAttachmentRows(mail)[1].label:find('paid:dimension_crystal',1,true))
+        ''')
+
     def test_reopen_and_failed_query_do_not_restore_old_mail(self):
         self.lua.execute('ui:Open(); response("GetGeneralMail",pendingId("GetGeneralMail"),false,"FEATURE_DISABLED")')
         self.assertEqual(len(self.lua.globals().ui.Mails), 0)
@@ -170,6 +188,63 @@ class MailboxRequestStateRegression(unittest.TestCase):
             ui:SelectMail(1);assert(ui:CanSendMailboxAction())
             ui:MarkRead();ui:OnUpdate(11)
             assert(sends.query==2 and sends.read==2)
+        ''')
+
+    def prepare_market_refund_mail(self):
+        self.lua.execute('''
+            ui.CurrentSource='MARKET'
+            ui.Mails={{mailId='refund:listing:operation',title='Refund',message='Outbid',sender='Market',
+                claimable=true,attachmentJson='{"items":{"gold":3000}}'}}
+            ui.SelectedIndex=1
+            _GameRequestBridgeMarketLogic.RequestClaimMarketAcquisition=function(_,_,entitlementId)
+                sends.claim=sends.claim+1;sends.entitlementId=entitlementId
+            end
+            overlays={}
+            _RewardAcquireOverlayLogic={Show=function(_,entries,operation)
+                table.insert(overlays,{entries=entries,operation=operation})
+            end}
+            function marketResponse(operation,id,mails)
+                ui:OnMailboxRequestResult({Topic='REQUEST_RESULT',Action=operation,
+                    PayloadJson=_HttpService:JSONEncode({ok=true,code='OK',payloadJson=
+                        _HttpService:JSONEncode({requestId=id,mailbox={mails=mails}})})})
+            end
+            ui:Render()
+        ''')
+
+    def test_refund_mail_claim_uses_entitlement_and_shows_gold_once(self):
+        self.prepare_market_refund_mail()
+        self.lua.execute('''
+            assert(ui.ClaimButton.Entity.Enable and not ui.ReadButton.Entity.Enable)
+            ui:ClaimAttachment();ui:ClaimAttachment()
+            assert(sends.claim==1 and sends.entitlementId=='refund:listing:operation')
+            local id=pendingId('ClaimMarketAcquisition')
+            marketResponse('ClaimMarketAcquisition',id,{})
+            marketResponse('ClaimMarketAcquisition',id,{})
+            assert(#ui.Mails==0 and #overlays==1)
+            local entries=overlays[1].entries
+            assert(#entries==1 and entries[1].itemId=='gold' and entries[1].amount==3000)
+        ''')
+
+    def test_mixed_claim_all_does_not_duplicate_member_reveal_in_item_overlay(self):
+        self.prepare_market_refund_mail()
+        self.lua.execute('''
+            table.insert(ui.Mails,{mailId='acquire:member',claimable=true,
+                attachmentJson='{"character":{"name":"Won member"}}'})
+            ui:ClaimAllAttachments()
+            assert(sends.claim==1 and sends.entitlementId=='')
+            marketResponse('ClaimMarketAcquisition',pendingId('ClaimMarketAcquisition'),{})
+            assert(#overlays==1 and #overlays[1].entries==1)
+            assert(overlays[1].entries[1].itemId=='gold')
+        ''')
+
+    def test_refresh_after_lost_refund_claim_does_not_replay_reward_animation(self):
+        self.prepare_market_refund_mail()
+        self.lua.execute('''
+            ui:ClaimAttachment();local id=pendingId('ClaimMarketAcquisition');ui:OnUpdate(11)
+            assert(sends.claim==1 and sends.query==1)
+            marketResponse('GetMarketMailbox',pendingId('GetMarketMailbox'),{})
+            marketResponse('ClaimMarketAcquisition',id,{})
+            assert(#ui.Mails==0 and #overlays==0 and ui:CanSendMailboxAction())
         ''')
 
 

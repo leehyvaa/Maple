@@ -32,6 +32,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             hideQueueReads, dropQueueAck = 0, false
             flags = {OPERATOR_COMPENSATION_MAIL_ENABLED=true, GENERAL_MAIL_ENABLED=true}
             compensation = _OperatorCompensationMailLogic
+			_PersonalMailDeliveryLogic={NotifyDeliveryRevision=function()end}
             queue = _PersonalMailQueueStorageLogic
             operations = _OperatorOperationStorageLogic
             _OperationalFlagLogic = {IsFeatureEnabled=function(_, flag)
@@ -151,6 +152,38 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             assert(ok, "disconnected owner was dereferenced after storage yield")
             assert(not result.ok and result.code=="OWNER_NOT_FOUND")
         """)
+
+    def test_confirmed_queue_notifies_recipient_with_durable_revision(self):
+        self.lua.execute('''
+            local hints={}
+            _PersonalMailDeliveryLogic.NotifyDeliveryRevision=function(_,userId,revision)
+                local state=queueState(userId)
+                assert(state.ok and state.data.revision==revision and #state.data.deliveries==1)
+                table.insert(hints,{userId=userId,revision=revision})
+            end
+            local result=command('operator-user','recipient-user','FIXTURE_A','notify-confirmed')
+            assert(result.ok and #hints==1 and hints[1].userId=='recipient-user')
+            assert(command('operator-user','recipient-user','FIXTURE_A','notify-confirmed').ok)
+            assert(#queueState('recipient-user').data.deliveries==1)
+        ''')
+
+    def test_notification_failure_does_not_turn_committed_queue_into_failed_send(self):
+        self.lua.execute('''
+            _PersonalMailDeliveryLogic.NotifyDeliveryRevision=function()error('unavailable hint port')end
+            local result=command('operator-user','recipient-user','FIXTURE_A','notify-lost')
+            assert(result.ok and result.code=='QUEUE_CONFIRMED')
+            assert(#queueState('recipient-user').data.deliveries==1)
+        ''')
+
+    def test_rejected_queue_emits_no_recipient_hint(self):
+        self.lua.execute('''
+            local hints=0
+            _PersonalMailDeliveryLogic.NotifyDeliveryRevision=function()hints=hints+1 end
+            queue.QueueFrozen=function()return {ok=false,code='STORAGE_WRITE_FAILED',retryable=false}end
+            local result=command('operator-user','recipient-user','FIXTURE_A','notify-rejected')
+            assert(not result.ok and result.code=='STORAGE_WRITE_FAILED')
+            assert(#queueState('recipient-user').data.deliveries==0 and hints==0)
+        ''')
 
     def test_custom_quantity_is_frozen_and_commit_does_not_accept_replacement(self):
         self.h.load_class('DimensionCrystalSplitLogic', {'AttachmentCrystal','RegradeAttachment'})

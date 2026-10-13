@@ -286,7 +286,8 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
             end
             _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
             _MailCatalogLogic = {
-                MailTemplates = { tpl = { enabled = true } },
+                MailTemplates = { tpl = { enabled = true, title = 'Test', message = 'Body',
+                    sender = 'System', retentionDays = 7, attachmentJson = '{}' } },
                 EnsureLoaded = function() return true end
             }
             _UtcSchedulePolicyLogic = {
