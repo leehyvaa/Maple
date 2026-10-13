@@ -44,9 +44,7 @@ script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportEnforceByteWatermark(table data, integer warnBytes, table pinSet)
-		-- Second line of defense: removes the oldest evictable unpinned applied receipt until the
-		-- encoded payload drops under the stored-domain warning watermark. If no unpinned receipt
-		-- can be evicted, it emits a single LEDGER_PINNED_OVER_LIMIT warning and stops immediately.
+		-- One byte budget covers both receipt collections; pending financial work is never evictable.
 		if data == nil or type(data.appliedOps) ~= "table" or warnBytes == nil or warnBytes < 1 then
 			return { ok = true, changed = false }
 		end
@@ -58,32 +56,51 @@ script PlayerResourceSupportLogic extends Logic
 			if string.len(encoded) < warnBytes then
 				break
 			end
-			-- Find the first evictable (unpinned) receipt in FIFO order.
-			local evictIndex = nil
-			local order = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
-			for index = 2, #order do
-				local candidate = order[index]
-				if candidate ~= "__ORDER_SENTINEL__" and data.appliedOps[candidate] ~= nil
-					and not ((pinSet ~= nil and pinSet[candidate] == true)
-						or self:SupportIsPinnedReceipt(candidate, data)) then
-					evictIndex = index
-					break
-				end
-			end
-			if evictIndex == nil then
+			if not self:SupportEvictOldestReceipt(data, pinSet) then
 				log_warning("DE-RESOURCE LEDGER_PINNED_OVER_LIMIT bytes="
 					.. tostring(string.len(self:SupportEncodePayload(data)))
 					.. " warn=" .. tostring(warnBytes))
 				break
 			end
-			local expired = table.remove(order, evictIndex)
-			if expired ~= nil then
-				self:SupportEvictAppliedReceipt(data, expired)
-				data.appliedOpOrder = order
-				trimmed = true
-			end
+			trimmed = true
 		end
 		return { ok = true, changed = trimmed, payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportCanEvictFinancialReceipt(string operationId, table entry)
+		-- Count and byte retention use the same terminal/ACK rule; unknown states remain protected.
+		local terminal = entry.status == "COMMITTED" or entry.status == "COMPENSATED" or entry.status == "GRANTED"
+		local sharedPending = entry.marketAckPending == true
+			or (string.sub(operationId, 1, #"alliance-shop:") == "alliance-shop:" and (entry.marketAckPending ~= false
+				or (entry.schemaVersion ~= nil and entry.schemaVersion ~= 1)))
+		return terminal and not sharedPending
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportEvictOldestReceipt(table data, table pinSet)
+		-- Preserve owner-derived applied pins; completed financial receipts share the remaining byte budget.
+		local order = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+		for index = 2, #order do
+			local id = order[index]
+			if id ~= "__ORDER_SENTINEL__" and data.appliedOps[id] ~= nil
+				and not ((pinSet ~= nil and pinSet[id] == true) or self:SupportIsPinnedReceipt(id, data)) then
+				self:SupportEvictAppliedReceipt(data, id)
+				table.remove(order, index)
+				return true
+			end
+		end
+		local financialOrder = type(data.financialOpOrder) == "table" and data.financialOpOrder or {}
+		for index = 2, #financialOrder do
+			local id = financialOrder[index]
+			local entry = (data.financialOps or {})[id]
+			if type(entry) == "table" and self:SupportCanEvictFinancialReceipt(id, entry) then
+				data.financialOps[id] = nil
+				table.remove(financialOrder, index)
+				return true
+			end
+		end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
@@ -265,13 +282,7 @@ script PlayerResourceSupportLogic extends Logic
 		for index = 2, #order do
 			local candidate = order[index]
 			local entry = data.financialOps[candidate]
-			local status = type(entry) == "table" and entry.status or ""
-			local terminal = status == "COMMITTED" or status == "COMPENSATED" or status == "GRANTED"
-			-- Existing shared ACK bit remains readable by old writers. Legacy shop grants lack it.
-			local sharedPending = type(entry) == "table" and (entry.marketAckPending == true
-				or (string.sub(candidate, 1, #"alliance-shop:") == "alliance-shop:" and (entry.marketAckPending ~= false
-					or (entry.schemaVersion ~= nil and entry.schemaVersion ~= 1))))
-			if excess > 0 and terminal and not sharedPending then
+			if excess > 0 and type(entry) == "table" and self:SupportCanEvictFinancialReceipt(candidate, entry) then
 				data.financialOps[candidate] = nil
 				removed += 1
 				excess -= 1

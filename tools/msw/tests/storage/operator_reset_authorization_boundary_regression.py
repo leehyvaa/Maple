@@ -10,6 +10,7 @@ class OperatorResetAuthorizationBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("OperatorAccountResetLogic", {"Execute"})
+        self.h.load_class("OperatorAccountResetScopeLogic", {"ScopeSet"})
         self.h.load_class("OperatorAccountResetPreparationLogic", {"RequireStoredActor", "ResumeOffline"})
         self.h.load_class("OperatorAuthorizationLogic", {"CapabilitiesForEntry"})
         self.h.lua.execute(r'''

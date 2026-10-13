@@ -74,7 +74,11 @@ class MarketDailyRolloverRegression(unittest.TestCase):
                     surviving = surviving + 1
                 end
             end
-            assert(surviving == 2)
+            assert(surviving == 0, 'all due paid listings settle in the first refresh')
+            for index=1,3 do
+                local rights=first.state.acquisitions['bidder:'..index]
+                assert(#rights==1 and rights[1].character.characterId=='paid:'..index)
+            end
             assert(#first.market.listings == 2)
             for _, listing in ipairs(first.market.listings) do
                 assert(string.sub(listing.listingId, 1, 8) == 'daily:2:')
@@ -83,8 +87,8 @@ class MarketDailyRolloverRegression(unittest.TestCase):
             assert(second.ok)
             local third = market:ApplyAction(second.state, 'REFRESH', {profileCode='bidder:1'}, 3000)
             assert(third.ok and third.state.dailyDayId == 3)
-            assert(third.state.listings['daily:1:3'].state == 'BIDDING')
-            assert(third.state.listings['daily:1:3'].character.characterId == 'paid:3')
+            assert(third.state.listings['daily:1:3'].state == 'AWARDED')
+            assert(third.state.listings['daily:1:3'].character == nil)
             for _, listing in ipairs(third.market.listings) do
                 assert(string.sub(listing.listingId, 1, 8) == 'daily:3:')
             end

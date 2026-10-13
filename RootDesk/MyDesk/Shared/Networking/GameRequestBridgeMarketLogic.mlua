@@ -57,6 +57,20 @@ script GameRequestBridgeMarketLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestQueryTransferMarketPage(GameRequestBridgeComponent s, integer pageIndex, integer pageSize, string filter, string requestId)
+		-- The server owns the complete market; clients request one bounded page and retain request correlation.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ pageIndex, pageSize, filter, requestId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(pageIndex) or not _CoreSchemaLogic:IsRequestInteger(pageSize) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestQueryTransferMarketPage", function()
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "QueryTransferMarket", callerUserId, requestId, function()
+				return _TransferMarketApplicationLogic:QueryMarketPage(s.Entity, pageIndex, pageSize, filter)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestPlaceTransferBid(GameRequestBridgeComponent s, string listingId, integer amount, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
