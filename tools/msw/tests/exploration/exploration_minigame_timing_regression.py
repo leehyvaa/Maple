@@ -19,7 +19,14 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.lua.execute('''
             function Vector2(x,y) return {x=x,y=y} end
             function Vector3(x,y,z) return {x=x,y=y,z=z} end
-            function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+            Color=setmetatable({FromHexCode=function(hex)
+                return {r=tonumber(hex:sub(2,3),16)/255,g=tonumber(hex:sub(4,5),16)/255,
+                    b=tonumber(hex:sub(6,7),16)/255,a=1}
+            end},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
+            function RectOffset(l,r,t,b) return {left=l,right=r,top=t,bottom=b} end
+            _ApplicationService={IsPCPlatform=function() return true end}
+            _UILogic={GetSiblingIndex=function(_,t) return t.siblingIndex or 5 end,
+                SetSiblingIndex=function(_,t,index) t.siblingIndex=index end}
             function LinePoint(p,c,w) return {Position=p,Color=c,Width=w} end
             _UtilLogic.ElapsedSeconds=0
             _UtilLogic.RandomIntegerRange=function() return 180 end
@@ -34,17 +41,19 @@ class MiniGameTimingRegression(unittest.TestCase):
             _AudioCueLogic={Play=function() end}
             _ManualExplorationArrowPresenterLogic={Cancel=function() end}
             _ManualExplorationMiningArtLogic={Prepare=function() end,DrawArc=function() end}
-            TextHorizontalAlignmentOption={Center=2}
+            TextHorizontalAlignmentOption={Left=1,Center=2,Right=4}
             MapleAvatarBodyActionState={Stand='Stand',Walk='Walk'}
             SpriteAnimClipPlayType={Onetime='Onetime'}
             _AvatarMotionPresenterLogic={PlayCustomAction=function() return true end,
                 PlayBodyActionState=function() return true end}
             local parts={}
             _EntityService={GetEntityByPath=function(self,p)
-                if not parts[p] then parts[p]={Enable=true,TextGUIRendererComponent={},
+                if not parts[p] then parts[p]={Enable=true,TextGUIRendererComponent={Padding=RectOffset(0,0,0,0)},
                     SpriteGUIRendererComponent={},UITransformComponent={RectSize=Vector2(680,12),anchoredPosition=Vector2(0,0)},
                     AvatarGUIRendererComponent={GetBodyEntity=function() return {} end},CostumeManagerComponent={},
-                    LineGUIRendererComponent={Points={Clear=function() end,Add=function() end}}} end
+                    LineGUIRendererComponent={Points={Clear=function() end,Add=function() end}}}
+                    if p:match('/MiningKeycap$') then parts[p].Enable=false end
+                end
                 return parts[p]
             end}
             timers={}; nextTimer=0; completed={}
@@ -399,6 +408,62 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(score.UITransformComponent.anchoredPosition.x==-346)
             g:Cancel()
             assert(score.UITransformComponent.anchoredPosition.x==-385)
+        ''')
+
+    def test_mining_footer_progress_stays_in_front_and_restores_shared_controls(self):
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            local track=g:FindPart('ProgressTrack').UITransformComponent
+            local fill=g:FindPart('ProgressTrack/Fill')
+            local hint=g:FindPart('InputHint')
+            local key=g:FindPart('ActionButton/MiningKeycap')
+            local button=g:FindPart('ActionButton').TextGUIRendererComponent
+            track.siblingIndex=7
+            button.Padding=RectOffset(3,4,5,6)
+            fixture('MINING'); advance(0.651)
+            assert(not hint.Enable and key.Enable)
+            assert(button.Padding.right==144 and track.siblingIndex==1000000)
+            assert(g:FindPart('FeedbackText').TextGUIRendererComponent.Text=='')
+            g._T.round.angle=g._T.round.center+4.5; g:Press()
+            assert(fill.Enable and fill.UITransformComponent.RectSize.x==864/4)
+            assert(fill.UITransformComponent.RectSize.y==18)
+            assert(g:FindPart('FeedbackText').TextGUIRendererComponent.Text=='ui.minigame.zone.green')
+            g:Cancel()
+            assert(hint.Enable and not key.Enable and track.siblingIndex==7)
+            assert(fill.UITransformComponent.RectSize.y==12 and button.Padding.right==4)
+            _ApplicationService.IsPCPlatform=function() return false end
+            fixture('MINING')
+            assert(button.Padding.left==0 and button.Padding.right==0)
+            g:Cancel(); fixture('LOCKPICK'); advance(0.651)
+            assert(hint.Enable and not key.Enable and track.siblingIndex==7)
+            assert(g:FindPart('FeedbackText').TextGUIRendererComponent.Text=='ui.minigame.input')
+        ''')
+
+    def test_ore_shadow_is_sent_behind_stage_sprites_after_rasterization(self):
+        self.lua.execute('_ManualExplorationMiningArtLogic.Prepare=nil')
+        self.h.load_class('ManualExplorationMiningArtLogic', {'Prepare'})
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            local root=g:FindPart('MiningPanel')
+            local shadow=g:FindPart('MiningPanel/OreArt/Shadow')
+            local art=_ManualExplorationMiningArtLogic
+            local rasterized,preloads=0,0
+            root.GetChildComponentsByTypeName=function()
+                return {{Entity={Parent=shadow}}}
+            end
+            art.Rasterize=function(_,part)
+                assert(part==shadow); rasterized=rasterized+1
+                part.UITransformComponent.siblingIndex=9
+            end
+            for i=1,4 do
+                g:FindPart('MiningPanel/OreArt/Stage'..i).SpriteGUIRendererComponent.ImageRUID={DataId='ore'..i}
+            end
+            _ResourceService={PreloadAsync=function(_,ruids)
+                assert(#ruids==4); preloads=preloads+1
+                assert(shadow.UITransformComponent.siblingIndex==1)
+            end}
+            art:Prepare(); art:Prepare()
+            assert(rasterized==1 and preloads==1)
         ''')
 
     def test_mining_pixels_preserve_shape_origin_and_exact_blue_band(self):

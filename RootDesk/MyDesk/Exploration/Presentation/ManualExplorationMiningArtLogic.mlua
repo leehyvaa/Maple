@@ -8,6 +8,8 @@ script ManualExplorationMiningArtLogic extends Logic
 		if not isvalid(root) or self._T.ready == root then return end
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
 		for _, renderer in ipairs(renderers) do self:Rasterize(renderer.Entity.Parent) end
+		local shadow = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Shadow")
+		if isvalid(shadow) then _UILogic:SetSiblingIndex(shadow.UITransformComponent, 1) end
 		local ruids = {}
 		for index = 1, 4 do
 			local part = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
@@ -17,7 +19,7 @@ script ManualExplorationMiningArtLogic extends Logic
 		end
 		_ResourceService:PreloadAsync(ruids, function() end)
 		self._T.ready = root
-		log("[VRF] MINING_ART_READY renderers=" .. tostring(#renderers) .. " oreSprites=" .. tostring(#ruids))
+		log("[VRF] MINING_ART_READY renderers=" .. tostring(#renderers) .. " oreSprites=" .. tostring(#ruids) .. " shadow=behind_ore alpha=0.22")
 	end
 
 	@ExecSpace("ClientOnly")

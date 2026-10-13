@@ -21,6 +21,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 			position = transform.anchoredPosition, size = transform.RectSize,
 			rotation = transform.UIRotation,
 			scale = transform.UIScale,
+			padding = label ~= nil and label.Padding or nil,
 			alignment = label ~= nil and label.HorizontalAlignment or nil,
 			fontSize = label ~= nil and label.FontSize or nil,
 			minSize = label ~= nil and label.MinSize or nil,
@@ -56,8 +57,8 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		local variantB = self.MiningUIVariant == "B"
 		self:ApplyChrome(variantB)
 		local layout = {
-			{ "FeedbackText", 0, -211, 900, 38 }, { "ProgressTrack", 0, -278, 880, 12 }, { "RoundText", 0, -247, 880, 30 },
-			{ "ScoreText", -346, -350, 246, 64 }, { "ActionButton", 0, -348, 340, 88 }, { "InputHint", 346, -350, 246, 64 } }
+			{ "FeedbackText", 0, -174, 900, 34 }, { "ProgressTrack", 0, -270, 864, 18 }, { "RoundText", -230, -234, 400, 34 },
+			{ "ScoreText", 328, -234, 210, 34 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
 		if variantB then
 			-- Split footer: wide strike button left; round, progress and the two status chips on the right.
 			layout = {
@@ -65,6 +66,40 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				{ "ScoreText", 160, -350, 196, 56 }, { "ActionButton", -250, -318, 440, 100 }, { "InputHint", 380, -350, 196, 56 } }
 		end
 		for _, row in ipairs(layout) do self:PlaceStatus(row[1], row[2], row[3], row[4], row[5]) end
+		local track = self:Part("ProgressTrack")
+		if isvalid(track) then
+			self._T.progressIndex = _UILogic:GetSiblingIndex(track.UITransformComponent)
+			_UILogic:SetSiblingIndex(track.UITransformComponent, 1000000)
+		end
+		self:PlaceStatus("ProgressTrack/Fill", 0, 0, 1, variantB and 14 or 18)
+		local keycap = self:Part("ActionButton/MiningKeycap")
+		if isvalid(keycap) then self:Remember(keycap) keycap.Enable = not variantB end
+		if not variantB then
+			local hint = self:Part("InputHint")
+			if isvalid(hint) then hint.Enable = false end
+			local shine = self:Part("ActionButton/TopShine")
+			if isvalid(shine) then self:Remember(shine) shine.Enable = false end
+			for _, row in ipairs({ { "RoundText", 26 }, { "ScoreText", 26 }, { "ActionButton", 32 }, { "FeedbackText", 26 } }) do
+				local part = self:Part(row[1])
+				if isvalid(part) then
+					part.TextGUIRendererComponent.FontSize = row[2]
+					part.TextGUIRendererComponent.MinSize = row[2]
+					part.TextGUIRendererComponent.MaxSize = row[2]
+				end
+			end
+			local progress = self:Part("RoundText")
+			if isvalid(progress) then progress.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Left end
+			local score = self:Part("ScoreText")
+			if isvalid(score) then score.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Right end
+			local button = self:Part("ActionButton")
+			if isvalid(button) then
+				button.TextGUIRendererComponent.Padding = _ApplicationService:IsPCPlatform() and RectOffset(20, 144, 0, 0) or RectOffset(0, 0, 0, 0)
+			end
+			self:Tint("RoundText", "#E8F5EE", nil)
+			self:Tint("ScoreText", "#ACC5C5", nil)
+			self:Tint("ProgressTrack", nil, "#183B41")
+			self:Tint("ProgressTrack/Fill", nil, "#71DDCC")
+		end
 		if variantB then
 			-- B's chips are narrower than A's cards; Cancel restores the authored sizes captured by PlaceStatus.
 			for _, row in ipairs({ { "ScoreText", 28 }, { "InputHint", 24 } }) do
@@ -94,7 +129,8 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		self:Frame(round, 0)
 		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=quarter_donut corner=90 mirror=horizontal axe=needle footer=center")
 		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
-			.. " progressWidth=" .. tostring(variantB and 420 or 880) .. " actionHeight=" .. tostring(variantB and 100 or 88))
+			.. " progressWidth=" .. tostring(variantB and 420 or 864) .. " actionHeight=" .. tostring(variantB and 100 or 88)
+			.. " progressFront=true input=" .. (variantB and "chip" or "button_keycap"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -239,6 +275,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				row.entity.UITransformComponent.RectSize = row.size
 				if row.rotation ~= nil then row.entity.UITransformComponent.UIRotation = row.rotation end
 				if row.scale ~= nil then row.entity.UITransformComponent.UIScale = row.scale end
+				if row.padding ~= nil then row.entity.TextGUIRendererComponent.Padding = row.padding end
 				if row.alignment ~= nil then row.entity.TextGUIRendererComponent.HorizontalAlignment = row.alignment end
 				if row.fontSize ~= nil then
 					row.entity.TextGUIRendererComponent.FontSize = row.fontSize
@@ -247,6 +284,11 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				end
 			end
 		end
+		local track = self:Part("ProgressTrack")
+		if self._T.progressIndex ~= nil and isvalid(track) then
+			_UILogic:SetSiblingIndex(track.UITransformComponent, self._T.progressIndex)
+		end
+		self._T.progressIndex = nil
 		for _, row in ipairs(self._T.tints or {}) do
 			if isvalid(row.entity) then
 				if row.fontColor ~= nil then row.entity.TextGUIRendererComponent.FontColor = row.fontColor end

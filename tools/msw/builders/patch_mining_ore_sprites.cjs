@@ -6,7 +6,7 @@ const ORE = 'ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/OreArt';
 function apply(b) {
   // Preserve the pulse anchor and stage UUIDs across repeated UI builds.
   const prefix = `${b.find(ORE).path}/`;
-  const names = new Set(manifest.stages.map(stage => `Stage${stage.stage}`));
+  const names = new Set(['Shadow', ...manifest.stages.map(stage => `Stage${stage.stage}`)]);
   for (const entry of b.listEntities()) {
     if (!entry.path.startsWith(prefix)) continue;
     const child = entry.path.slice(prefix.length);

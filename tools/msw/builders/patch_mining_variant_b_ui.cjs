@@ -44,13 +44,7 @@ function apply(b) {
       plate(`DecorB/Rail${i}/Notch${j}`, [-x*6,y], [j % 3 === 0 ? 18 : 10,3], EMBER, 0, j % 3 === 0 ? 1 : .6);
     }
   }
-  // Warmer grounding shadow; ManualExplorationMiningArtLogic rasterizes it with A's once per session.
-  const ellipse=Array.from({length:48},(_,i)=>{const a=i*Math.PI/24;return [Math.cos(a)*160,Math.sin(a)*28];});
-  b.polygon(p('DecorB/OreShadow'), {pos:[0,-108],rect_size:[324,58],points:ellipse,color:'#0A0705'});
-  b.patch(p('DecorB/OreShadow'), {display_order:3});
-  b.setComponentEnabled(p('DecorB/OreShadow'), 'MOD.Core.PolygonGUIRendererComponent', false);
-  b.empty(p('DecorB/OreShadow/Pixels'), {pos:[0,0],rect_size:[1,1]});
-  b.upsertComponent(p('DecorB/OreShadow/Pixels'), 'MOD.Core.PixelGUIRendererComponent', {Enable:true,Width:1,Height:1,RaycastTarget:false});
+  require('./patch_mining_polish_ui.cjs').applyOreShadow(b);
 
   // Split footer: strike button on the left, round/progress and the two status chips stacked on the right.
   inset('FooterB', [0,-296], [1022,232], IRON, SOOT, 1, .97);
