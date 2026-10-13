@@ -98,6 +98,18 @@ class MiniGameTimingRegression(unittest.TestCase):
                     assert(g:FindPart('MiningPanel/OreArt/Stage'..i).Enable==(i==expected))
                 end
             end
+            function assertMiningGaugeFacesOre()
+                local g=_ManualExplorationMiniGameTimingLogic
+                local gauge=g:FindPart('MiningPanel/Arc')
+                local transform=gauge.UITransformComponent
+                local target=g:FindPart('MiningPanel/OreArt').UITransformComponent.anchoredPosition
+                local dx,dy=target.x-transform.anchoredPosition.x,target.y-transform.anchoredPosition.y
+                local rotation=transform.UIRotation.z*math.pi/180
+                local nx,ny=-math.sin(rotation),math.cos(rotation)
+                assert(math.abs(nx*dy-ny*dx)<0.0001, 'gauge does not face ore')
+                assert(nx*dx+ny*dy>132, 'quarter donut must sit between hand and ore')
+                assert(gauge.Enable, 'gauge must be visible during input and impact')
+            end
         ''')
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
 
@@ -271,22 +283,20 @@ class MiniGameTimingRegression(unittest.TestCase):
                 r.orbitAngle=orbit; r.angle=-45; r.direction=1
                 r.phaseAt=_UtilLogic.ElapsedSeconds; g:Sample(r)
                 local initialAxe,initialNeedle=axe.UIRotation.z,needle.UIRotation.z
+                local frame=g:FindPart('MiningPanel/Arc').UITransformComponent
+                local frameX,frameY,frameAngle=frame.anchoredPosition.x,frame.anchoredPosition.y,frame.UIRotation.z
                 for _,dt in ipairs({0.2,0.3,0.4,0.29}) do
                     advance(dt)
                     assert(math.abs(axe.UIRotation.z-initialAxe-(needle.UIRotation.z-initialNeedle))<0.0001)
                     assert(axe.UIRotation.z<initialAxe and r.hits==0)
+                    assert(frame.anchoredPosition.x==frameX and frame.anchoredPosition.y==frameY)
+                    assert(frame.UIRotation.z==frameAngle, 'gauge must stay still while the needle swings')
                 end
                 local beforeBounce=axe.UIRotation.z
                 advance(0.11)
                 assert(r.direction==-1 and axe.UIRotation.z>beforeBounce)
                 assert(math.abs(axe.UIRotation.z-initialAxe-(needle.UIRotation.z-initialNeedle))<0.0001)
-                local miner=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
-                local gauge=g:FindPart('MiningPanel/Arc').UITransformComponent.anchoredPosition
-                local a=axe.UIRotation.z*math.pi/180
-                for _,point in ipairs({{-39,46},{-31,62},{-12,73},{12,73},{31,62},{39,46}}) do
-                    local top=miner.y+axe.anchoredPosition.y+point[1]*math.sin(a)+point[2]*math.cos(a)
-                    assert(gauge.y+105*math.cos(math.pi/4)-13>top)
-                end
+                assertMiningGaugeFacesOre()
             end
         ''')
 
@@ -322,18 +332,14 @@ class MiniGameTimingRegression(unittest.TestCase):
                 if i<5 then
                     r.angle=-45; g:Press(); local hits=r.hits
                     advance(0.15)
-                    local gauge=g:FindPart('MiningPanel/Arc').UITransformComponent.anchoredPosition
-                    local axe=g:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
-                    local a=axe.UIRotation.z*math.pi/180
-                    for _,point in ipairs({{-39,46},{-31,62},{-12,73},{12,73},{31,62},{39,46}}) do
-                        local top=miner.y+axe.anchoredPosition.y+point[1]*math.sin(a)+point[2]*math.cos(a)
-                        assert(gauge.y+105*math.cos(math.pi/4)-13>top)
-                    end
+                    assertMiningGaugeFacesOre()
                     advance(0.16); assert(r.phase=='MOVING' and not v.MiniGameActionButton.Enable)
+                    assert(not g:FindPart('MiningPanel/Arc').Enable, 'hide the gauge during relocation')
                     g:Press(); advance(0.24); g:Press(); assert(r.hits==hits)
                     local moving=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
                     assert(math.abs(moving.x)>250 or math.abs(moving.y+40)>65)
                     advance(0.25); assert(v.MiniGameActionButton.Enable)
+                    assertMiningGaugeFacesOre()
                 end
             end
         ''')
@@ -343,11 +349,16 @@ class MiniGameTimingRegression(unittest.TestCase):
             local g=_ManualExplorationMiniGameTimingLogic
             local score=g:FindPart('ScoreText')
             score.UITransformComponent.anchoredPosition=Vector2(-385,-340)
+            local gauge=g:FindPart('MiningPanel/Arc')
+            gauge.UITransformComponent.anchoredPosition=Vector2(178,24)
+            gauge.UITransformComponent.UIRotation=Vector3(0,0,97.68)
             fixture('MINING'); advance(0.651)
             local r=g._T.round; r.angle=-45; g:Press(); advance(0.31); advance(0.24)
             g:Cancel()
             assert(next(timers)==nil and not g:FindPart('MiningPanel/Miner').Enable)
             assert(score.UITransformComponent.anchoredPosition.x==-385)
+            assert(gauge.Enable and gauge.UITransformComponent.UIRotation.z==97.68)
+            assert(gauge.UITransformComponent.anchoredPosition.x==178 and gauge.UITransformComponent.anchoredPosition.y==24)
             fixture('MINING'); assert(g._T.round.quadrant==1)
             assert(g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition.x>0)
             g:Cancel(); fixture('LOCKPICK')
@@ -377,7 +388,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             local r=target.PixelGUIRendererComponent
             assert(r.pixels[1].a==0 and r.pixels[12*r.Width+12].a==1)
             for _,center in ipairs({-28,0,28}) do
-                art:DrawArc(shape,center,1.35,Color(0,0,1,1),26,105)
+                art:DrawArc(shape,center,1.35,Color(0,0,1,1),44,105)
                 local visible=0; local pos=target.UITransformComponent.anchoredPosition
                 for row=1,r.Height do for col=1,r.Width do
                     if r.pixels[(row-1)*r.Width+col].a>0 then
@@ -386,10 +397,10 @@ class MiniGameTimingRegression(unittest.TestCase):
                         local y=pos.y-r.Height/2+row-0.5
                         local angle=math.atan(x/y)*180/math.pi
                         assert(math.abs(angle-center)<=1.350001)
-                        assert(x*x+y*y>=92*92 and x*x+y*y<=118*118)
+                        assert(x*x+y*y>=83*83 and x*x+y*y<=127*127)
                     end
                 end end
-                assert(visible>80 and visible<160)
+                assert(visible>180 and visible<260)
             end
         ''')
 

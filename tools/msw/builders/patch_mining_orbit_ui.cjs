@@ -4,10 +4,6 @@ const BASE = 'ScreenRoot/ActivityRoot/MiniGamePopup';
 function apply(b) {
   const p = name => `${BASE}/MiningPanel/${name}`;
   const order = (path, value) => b.patch(path, {display_order:value});
-  const arc = (radius, start, end, color, width) => Array.from({length:33}, (_,i) => {
-    const a=(start+(end-start)*i/32)*Math.PI/180;
-    return {pos:[Math.sin(a)*radius,Math.cos(a)*radius],color,width};
-  });
   // Keep the footer behind the shared progress track (sibling order 5).
   b.patch(`${BASE}/MiningPanel`, {pos:[0,0],display_order:4});
   b.patch(p('OreArt'), {pos:[0,0]});
@@ -25,15 +21,7 @@ function apply(b) {
   b.line(p('Miner/Pickaxe/HandleLight'), {points:[{pos:[-2,-8],color:'#E4C894',width:2},{pos:[-2,57],color:'#E4C894',width:2}],is_flexible:false,rect_size:[100,150]});
   b.polygon(p('Miner/Pickaxe/Head'), {points:[[-39,46],[-31,62],[-12,73],[12,73],[31,62],[39,46],[14,61],[-14,61]].reverse(),color:'#9FCBD3',rect_size:[100,150]});
   b.line(p('Miner/Pickaxe/HeadEdge'), {points:[[-39,46],[-31,62],[-12,73],[12,73],[31,62],[39,46]].map(pos=>({pos,color:'#E1F5EF',width:2})),is_flexible:false,rect_size:[100,150]});
-  b.patch(p('Arc'), {pos:[194,30],rect_size:[280,280],display_order:40});
-  for (const [name,start,end,color,width,radius] of [
-    ['Frame',-47,47,'#13232C',34,105],['ZoneRed',-45,45,'#DB4D45',26,105],
-    ['ZoneYellow',-17,17,'#FACC45',26,105],['ZoneGreen',-8,8,'#54D16B',26,105],['ZoneBlue',-1.5,1.5,'#4D9EFF',26,105]]) {
-    b.line(p(`Arc/${name}`), {points:arc(radius,start,end,color,width),is_flexible:false,is_smooth:true,rect_size:[280,280]});
-  }
-  b.patch(p('Arc/Needle/Bar'), {pos:[0,105],rect_size:[4,34]});
-  b.patch(p('Arc/Needle/Head'), {pos:[0,128],rect_size:[18,14]});
-  b.patchComponent(p('Arc/Needle/Head'),'MOD.Core.UITransformComponent',{UIScale:{x:.6,y:.6,z:1}});
+  applyGauge(b);
   b.patch(p('Impact'), {pos:[0,0],enable:false});
   b.panel(p('Footer'), {pos:[0,-300],rect_size:[820,222],color:'#10232B',alpha:.94,raycast:false});
   order(p('Footer'),1);
@@ -54,7 +42,34 @@ function apply(b) {
   }
   return b;
 }
-module.exports={apply};
+
+function applyGauge(b) {
+  const p = name => `${BASE}/MiningPanel/${name}`;
+  const arc = (radius, start, end, color, width) => Array.from({length:33}, (_,i) => {
+    const a=(start+(end-start)*i/32)*Math.PI/180;
+    return {pos:[Math.sin(a)*radius,Math.cos(a)*radius],color,width};
+  });
+  // A flat-cut quarter annulus faces the ore from the miner's hand.
+  b.patch(p('Arc'), {pos:[178,24],rect_size:[300,300],display_order:40});
+  b.patchComponent(p('Arc'),'MOD.Core.UITransformComponent',{UIRotation:{x:0,y:0,z:97.68}});
+  const sector = (inner, outer) => [
+    ...arc(outer,-45,45,'#13232C',1).map(point=>point.pos),
+    ...arc(inner,45,-45,'#13232C',1).map(point=>point.pos)
+  ].reverse();
+  b.polygon(p('Arc/Frame'), {points:sector(78,132),color:'#13232C',rect_size:[300,300]});
+  b.setComponentEnabled(p('Arc/Frame'),'MOD.Core.PolygonGUIRendererComponent',false);
+  for (const [name,start,end,color,width,radius] of [
+    ['ZoneRed',-45,45,'#DB4D45',44,105],
+    ['ZoneYellow',-17,17,'#FACC45',44,105],['ZoneGreen',-8,8,'#54D16B',44,105],['ZoneBlue',-1.5,1.5,'#4D9EFF',44,105]]) {
+    b.line(p(`Arc/${name}`), {points:arc(radius,start,end,color,width),is_flexible:false,is_smooth:true,rect_size:[280,280]});
+    b.setComponentEnabled(p(`Arc/${name}`),'MOD.Core.LineGUIRendererComponent',false);
+  }
+  b.patch(p('Arc/Needle/Bar'), {pos:[0,105],rect_size:[5,54]});
+  b.patch(p('Arc/Needle/Head'), {pos:[0,139],rect_size:[18,14]});
+  b.patchComponent(p('Arc/Needle/Head'),'MOD.Core.UITransformComponent',{UIScale:{x:.6,y:.6,z:1}});
+  return b;
+}
+module.exports={apply,applyGauge};
 if(require.main===module) {
   const {UIBuilder}=require('./lib/project_ui_builder.cjs');
   const b=UIBuilder.read('ui/ManualExplorationUI.ui');
