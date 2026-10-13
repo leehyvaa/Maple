@@ -49,9 +49,11 @@ function applyGauge(b) {
     const a=(start+(end-start)*i/32)*Math.PI/180;
     return {pos:[Math.sin(a)*radius,Math.cos(a)*radius],color,width};
   });
-  // A flat-cut quarter annulus faces the ore from the miner's hand.
+  // Upright 90-degree corner above the hand; runtime mirrors this gauge on the ore's left.
   b.patch(p('Arc'), {pos:[178,24],rect_size:[300,300],display_order:40});
-  b.patchComponent(p('Arc'),'MOD.Core.UITransformComponent',{UIRotation:{x:0,y:0,z:97.68}});
+  b.patchComponent(p('Arc'),'MOD.Core.UITransformComponent',{
+    UIRotation:{x:0,y:0,z:45},UIScale:{x:1,y:1,z:1}
+  });
   const sector = (inner, outer) => [
     ...arc(outer,-45,45,'#13232C',1).map(point=>point.pos),
     ...arc(inner,45,-45,'#13232C',1).map(point=>point.pos)

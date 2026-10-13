@@ -98,17 +98,40 @@ class MiniGameTimingRegression(unittest.TestCase):
                     assert(g:FindPart('MiningPanel/OreArt/Stage'..i).Enable==(i==expected))
                 end
             end
-            function assertMiningGaugeFacesOre()
+            function assertMiningGaugeCorner()
                 local g=_ManualExplorationMiniGameTimingLogic
                 local gauge=g:FindPart('MiningPanel/Arc')
                 local transform=gauge.UITransformComponent
-                local target=g:FindPart('MiningPanel/OreArt').UITransformComponent.anchoredPosition
-                local dx,dy=target.x-transform.anchoredPosition.x,target.y-transform.anchoredPosition.y
+                local miner=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
+                local side=miner.x>=0 and 1 or -1
+                assert(transform.anchoredPosition.x==miner.x-side*16 and transform.anchoredPosition.y==miner.y-10)
+                assert(transform.UIScale.y==1 and transform.UIScale.z==1, 'do not flip the gauge vertically')
                 local rotation=transform.UIRotation.z*math.pi/180
-                local nx,ny=-math.sin(rotation),math.cos(rotation)
-                assert(math.abs(nx*dy-ny*dx)<0.0001, 'gauge does not face ore')
-                assert(nx*dx+ny*dy>132, 'quarter donut must sit between hand and ore')
+                local endpoints={}
+                for _,angle in ipairs({-45,45}) do
+                    local a=angle*math.pi/180
+                    local x,y=math.sin(a)*105*transform.UIScale.x,math.cos(a)*105
+                    table.insert(endpoints,{x=x*math.cos(rotation)-y*math.sin(rotation),
+                        y=x*math.sin(rotation)+y*math.cos(rotation)})
+                end
+                assert(math.abs(endpoints[1].x+side*105)<0.0001 and math.abs(endpoints[1].y)<0.0001,
+                    'lower cut must lie horizontally toward the ore')
+                assert(math.abs(endpoints[2].x)<0.0001 and math.abs(endpoints[2].y-105)<0.0001,
+                    'upper cut must lie vertically above the hand')
                 assert(gauge.Enable, 'gauge must be visible during input and impact')
+            end
+            function assertMiningNeedleMatchesPickaxe()
+                local g=_ManualExplorationMiniGameTimingLogic
+                local frame=g:FindPart('MiningPanel/Arc').UITransformComponent
+                local needle=g:FindPart('MiningPanel/Arc/Needle').UITransformComponent
+                local axe=g:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
+                local n=needle.UIRotation.z*math.pi/180
+                local a=frame.UIRotation.z*math.pi/180
+                local x,y=-math.sin(n)*frame.UIScale.x,math.cos(n)
+                local nx,ny=x*math.cos(a)-y*math.sin(a),x*math.sin(a)+y*math.cos(a)
+                local p=axe.UIRotation.z*math.pi/180
+                assert(math.abs(nx+math.sin(p))<0.0001 and math.abs(ny-math.cos(p))<0.0001,
+                    'pickaxe must point in the rendered needle direction after mirroring')
             end
         ''')
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
@@ -282,42 +305,48 @@ class MiniGameTimingRegression(unittest.TestCase):
             for _,orbit in ipairs({45,-45,-135,-225}) do
                 r.orbitAngle=orbit; r.angle=-45; r.direction=1
                 r.phaseAt=_UtilLogic.ElapsedSeconds; g:Sample(r)
-                local initialAxe,initialNeedle=axe.UIRotation.z,needle.UIRotation.z
+                local initialAxe=axe.UIRotation.z
                 local frame=g:FindPart('MiningPanel/Arc').UITransformComponent
+                local side=frame.UIScale.x
                 local frameX,frameY,frameAngle=frame.anchoredPosition.x,frame.anchoredPosition.y,frame.UIRotation.z
+                assertMiningGaugeCorner(); assertMiningNeedleMatchesPickaxe()
                 for _,dt in ipairs({0.2,0.3,0.4,0.29}) do
                     advance(dt)
-                    assert(math.abs(axe.UIRotation.z-initialAxe-(needle.UIRotation.z-initialNeedle))<0.0001)
-                    assert(axe.UIRotation.z<initialAxe and r.hits==0)
+                    assertMiningNeedleMatchesPickaxe()
+                    assert((axe.UIRotation.z-initialAxe)*side<0 and r.hits==0)
                     assert(frame.anchoredPosition.x==frameX and frame.anchoredPosition.y==frameY)
                     assert(frame.UIRotation.z==frameAngle, 'gauge must stay still while the needle swings')
                 end
                 local beforeBounce=axe.UIRotation.z
                 advance(0.11)
-                assert(r.direction==-1 and axe.UIRotation.z>beforeBounce)
-                assert(math.abs(axe.UIRotation.z-initialAxe-(needle.UIRotation.z-initialNeedle))<0.0001)
-                assertMiningGaugeFacesOre()
+                assert(r.direction==-1 and (axe.UIRotation.z-beforeBounce)*side>0)
+                assertMiningNeedleMatchesPickaxe(); assertMiningGaugeCorner()
             end
         ''')
 
     def test_pickaxe_strike_starts_at_pressed_angle_without_pose_jump(self):
         self.lua.execute('''
-            fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
-            local r=g._T.round; advance(0.651); advance(0.2)
+            local g=_ManualExplorationMiniGameTimingLogic
             local axe=g:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
-            local needle=g:FindPart(r.layout.needle).UITransformComponent
-            local before=axe.UIRotation.z
-            -- Press between render ticks: both visuals must first consume the same remaining delta.
-            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
-            g:Press(); g:Press()
-            local pressed=axe.UIRotation.z; local angle=r.angle
-            assert(r.phase=='FEEDBACK' and r.hits==1)
-            assert(math.abs(pressed-before+75*0.05)<0.0001)
-            assert(math.abs(pressed-needle.UIRotation.z+25)<0.0001)
-            advance(0.15)
-            assert(r.angle==angle and axe.UIRotation.z>pressed+50)
-            advance(0.15)
-            assert(math.abs(axe.UIRotation.z-pressed)<0.0001)
+            for _,orbit in ipairs({45,-45,-135,-225}) do
+                fixture('MINING'); local r=g._T.round; r.orbitAngle=orbit
+                advance(0.651); advance(0.2)
+                local miner=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
+                local side=miner.x>=0 and 1 or -1
+                local before=axe.UIRotation.z
+                -- Press between render ticks: both visuals consume the same remaining delta.
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
+                g:Press(); g:Press()
+                local pressed=axe.UIRotation.z; local angle=r.angle
+                assert(r.phase=='FEEDBACK' and r.hits==1)
+                assert(math.abs(pressed-before+side*75*0.05)<0.0001)
+                assertMiningNeedleMatchesPickaxe()
+                advance(0.15)
+                local strike=side*(miner.y>-40 and 110 or 65)
+                assert(r.angle==angle and math.abs(axe.UIRotation.z-strike)<0.0001)
+                advance(0.15)
+                assert(math.abs(axe.UIRotation.z-pressed)<0.0001)
+            end
         ''')
 
     def test_miner_circles_clockwise_and_blocks_input_until_arrival(self):
@@ -332,14 +361,14 @@ class MiniGameTimingRegression(unittest.TestCase):
                 if i<5 then
                     r.angle=-45; g:Press(); local hits=r.hits
                     advance(0.15)
-                    assertMiningGaugeFacesOre()
+                    assertMiningGaugeCorner()
                     advance(0.16); assert(r.phase=='MOVING' and not v.MiniGameActionButton.Enable)
                     assert(not g:FindPart('MiningPanel/Arc').Enable, 'hide the gauge during relocation')
                     g:Press(); advance(0.24); g:Press(); assert(r.hits==hits)
                     local moving=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
                     assert(math.abs(moving.x)>250 or math.abs(moving.y+40)>65)
                     advance(0.25); assert(v.MiniGameActionButton.Enable)
-                    assertMiningGaugeFacesOre()
+                    assertMiningGaugeCorner(); assertMiningNeedleMatchesPickaxe()
                 end
             end
         ''')
@@ -351,13 +380,17 @@ class MiniGameTimingRegression(unittest.TestCase):
             score.UITransformComponent.anchoredPosition=Vector2(-385,-340)
             local gauge=g:FindPart('MiningPanel/Arc')
             gauge.UITransformComponent.anchoredPosition=Vector2(178,24)
-            gauge.UITransformComponent.UIRotation=Vector3(0,0,97.68)
+            gauge.UITransformComponent.UIRotation=Vector3(0,0,45)
+            gauge.UITransformComponent.UIScale=Vector3(1,1,1)
             fixture('MINING'); advance(0.651)
-            local r=g._T.round; r.angle=-45; g:Press(); advance(0.31); advance(0.24)
+            local r=g._T.round; r.orbitAngle=-135; r.angle=-45; g:Sample(r)
+            assert(gauge.UITransformComponent.UIScale.x==-1)
+            g:Press(); advance(0.31); advance(0.24)
             g:Cancel()
             assert(next(timers)==nil and not g:FindPart('MiningPanel/Miner').Enable)
             assert(score.UITransformComponent.anchoredPosition.x==-385)
-            assert(gauge.Enable and gauge.UITransformComponent.UIRotation.z==97.68)
+            assert(gauge.Enable and gauge.UITransformComponent.UIRotation.z==45)
+            assert(gauge.UITransformComponent.UIScale.x==1 and gauge.UITransformComponent.UIScale.y==1)
             assert(gauge.UITransformComponent.anchoredPosition.x==178 and gauge.UITransformComponent.anchoredPosition.y==24)
             fixture('MINING'); assert(g._T.round.quadrant==1)
             assert(g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition.x>0)

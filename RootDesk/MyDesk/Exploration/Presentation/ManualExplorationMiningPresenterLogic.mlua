@@ -20,6 +20,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		table.insert(self._T.saved, { entity = entity, enabled = entity.Enable,
 			position = transform.anchoredPosition, size = transform.RectSize,
 			rotation = transform.UIRotation,
+			scale = transform.UIScale,
 			alignment = label ~= nil and label.HorizontalAlignment or nil,
 			fontSize = label ~= nil and label.FontSize or nil,
 			minSize = label ~= nil and label.MinSize or nil,
@@ -91,7 +92,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		round.orbitAngle = 45
 		self:SyncCostume()
 		self:Frame(round, 0)
-		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=quarter_donut facing=ore footer=center")
+		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=quarter_donut corner=90 mirror=horizontal axe=needle footer=center")
 		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
 			.. " progressWidth=" .. tostring(variantB and 420 or 880) .. " actionHeight=" .. tostring(variantB and 100 or 88))
 	end
@@ -172,7 +173,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Frame(table round, number elapsed)
-		-- The pickaxe shares the needle angle; the quarter-donut gauge faces the ore from the hand.
+		-- Keeps an upright quarter-donut above the hand; only the gauge mirrors across the ore.
 		local miner = self:Part("MiningPanel/Miner")
 		local pickaxe = self:Part("MiningPanel/Miner/Pickaxe")
 		local gauge = self:Part("MiningPanel/Arc")
@@ -188,22 +189,17 @@ script ManualExplorationMiningPresenterLogic extends Logic
 			swing = math.sin(math.min(1, elapsed / 0.3) * math.pi)
 		end
 		local strike = y > -40 and 110 or 65
-		-- Keep the needle's rotation direction on both sides of the ore. Feedback starts at this pose.
-		local windup = 0 - side * 25 - round.angle
+		-- Match the needle after its parent's rotation and horizontal mirror. Feedback starts here.
+		local windup = side * (45 - round.angle)
 		local rotation = windup + (side * strike - windup) * swing
 		local gripX, gripY = 0 - side * 16, -10
 		pickaxe.UITransformComponent.anchoredPosition = Vector2(gripX, gripY)
 		pickaxe.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
 		local originX, originY = x + gripX, y + gripY
-		local ore = self:Part("MiningPanel/OreArt")
-		local target = isvalid(ore) and ore.UITransformComponent.anchoredPosition or Vector2(0, 0)
-		local dx, dy = target.x - originX, target.y - originY
-		local distance = math.max(0.001, math.sqrt(dx * dx + dy * dy))
-		-- Zero points up. Rotating the parent keeps every color boundary and the needle aligned.
-		local facing = math.acos(math.max(-1, math.min(1, dy / distance))) * 180 / math.pi
-		if dx >= 0 then facing = 0 - facing end
+		-- A fixed 45-degree offset makes the arc ends horizontal/vertical. Mirror only left/right.
 		gauge.UITransformComponent.anchoredPosition = Vector2(originX, originY)
-		gauge.UITransformComponent.UIRotation = Vector3(0, 0, facing)
+		gauge.UITransformComponent.UIRotation = Vector3(0, 0, side * 45)
+		gauge.UITransformComponent.UIScale = Vector3(side, 1, 1)
 		gauge.Enable = round.phase ~= "MOVING"
 		self:Pose(round)
 	end
@@ -242,6 +238,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				row.entity.UITransformComponent.anchoredPosition = row.position
 				row.entity.UITransformComponent.RectSize = row.size
 				if row.rotation ~= nil then row.entity.UITransformComponent.UIRotation = row.rotation end
+				if row.scale ~= nil then row.entity.UITransformComponent.UIScale = row.scale end
 				if row.alignment ~= nil then row.entity.TextGUIRendererComponent.HorizontalAlignment = row.alignment end
 				if row.fontSize ~= nil then
 					row.entity.TextGUIRendererComponent.FontSize = row.fontSize
