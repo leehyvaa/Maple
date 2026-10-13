@@ -113,19 +113,21 @@ localizedText(`${WINDOW}/Title`, "ui.profile.001", {
   alignment: 1,
 });
 
+// First-setup guidance sits below the status line and above the confirm button.
 // Visible only after the server identifies an account awaiting its first setup.
 localizedText(`${WINDOW}/Notice`, "ui.profile.002", {
-  anchor: "top-center",
-  pos: [0, -88],
+  anchor: "bottom-center",
+  pivot: [0.5, 0],
+  pos: [0, 136],
   rect_size: [900, 30],
   size: 20,
   color: C.muted,
-  alignment: 1,
+  alignment: 4,
 });
 
 localizedText(`${WINDOW}/NameLabel`, "ui.profile.011", {
   anchor: "top-left",
-  pos: [56, -140],
+  pos: [56, -180],
   rect_size: [200, 32],
   size: 24,
   alignment: 0,
@@ -133,7 +135,7 @@ localizedText(`${WINDOW}/NameLabel`, "ui.profile.011", {
 
 b.textInput(`${WINDOW}/NameInput`, {
   anchor: "top-left",
-  pos: [56, -180],
+  pos: [56, -220],
   rect_size: [520, 64],
   placeholder: "원정대 이름을 입력하세요",
   font_size: 26,
@@ -150,7 +152,7 @@ b.patchComponent(`${WINDOW}/NameInput`, "MOD.Core.TextGUIRendererInputComponent"
 
 localizedText(`${WINDOW}/NameHint`, "ui.profile.012", {
   anchor: "top-left",
-  pos: [596, -180],
+  pos: [596, -220],
   rect_size: [300, 64],
   size: 20,
   color: C.muted,
@@ -159,7 +161,7 @@ localizedText(`${WINDOW}/NameHint`, "ui.profile.012", {
 
 localizedText(`${WINDOW}/EmblemLabel`, "ui.profile.013", {
   anchor: "top-left",
-  pos: [56, -262],
+  pos: [56, -342],
   rect_size: [300, 32],
   size: 24,
   alignment: 0,
@@ -167,7 +169,7 @@ localizedText(`${WINDOW}/EmblemLabel`, "ui.profile.013", {
 
 b.empty(GRID, {
   anchor: "top-left",
-  pos: [56, -302],
+  pos: [56, -382],
   rect_size: [COLUMNS * SLOT + (COLUMNS - 1) * SLOT_GAP, 4 * SLOT + 3 * SLOT_GAP],
 });
 
@@ -189,18 +191,18 @@ for (let slot = 1; slot <= SLOT_COUNT; slot += 1) {
 }
 
 const COST = `${WINDOW}/RenameCost`;
-b.empty(COST, { anchor: "bottom-left", pos: [56, 180], rect_size: [888, 84], enable: false });
+b.empty(COST, { anchor: "bottom-left", pos: [56, 228], rect_size: [888, 84], enable: false });
 b.sprite(`${COST}/Icon`, { anchor: "left-center", pos: [0, 0], rect_size: [64, 64], image_ruid: "0bc052c88b2d4ed0ae084a994f966747", color: C.white });
 localizedText(`${COST}/Name`, "ui.profile.022", { anchor: "top-left", pos: [80, 0], rect_size: [500, 32], size: 24, bold: true });
 text(`${COST}/Count`, "", { anchor: "top-right", pos: [0, 0], rect_size: [280, 32], size: 21, alignment: 2 });
 localizedText(`${COST}/Description`, "ui.profile.023", { anchor: "bottom-left", pos: [80, 0], rect_size: [804, 42], size: 20 });
 b.patch(`${WINDOW}/Notice`, { enable: false });
 
-// Sits above the confirm row (button top edge is at y=128) so the status line never overlaps it,
+// Leaves a separate footer line for the first-setup notice (y=136..166; button top is y=128),
 // and uses middle-left so the glyphs hug the anchor side rather than the rect's top edge.
 text(`${WINDOW}/StatusText`, "", {
   anchor: "bottom-left",
-  pos: [56, 136],
+  pos: [56, 180],
   rect_size: [880, 30],
   size: 20,
   color: C.muted,

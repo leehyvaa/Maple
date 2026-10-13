@@ -272,8 +272,9 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 계정의 원정대 이름과 마크를 정하는 화면이다. 첫 플레이 지정과 이후 변경이 **같은 화면·같은 서버 경로**를 쓴다.
 
-- 구성: `Window/Title` + `Notice`(최초 미설정 프로필에서만 표시) + `NameLabel`·`NameInput`·`NameHint`(2~12자) + `EmblemLabel` + `EmblemGrid/Plate1`~`Plate22`·`Slot1`~`Slot22` + `StatusText` + `ConfirmButton` + `CloseButton` + `RenameCost`(아이콘·아이템명·보유/필요 수량·소모 설명) = 62엔티티(판 22개 포함). 창은 1000×880이며 밝은 본문 배경에는 짙은 글자, 남색 제목·버튼에는 밝은 글자를 쓴다.
+- 구성: `Window/Title` + `Notice`(최초 미설정 프로필에서만 표시) + `NameLabel`·`NameInput`·`NameHint`(2~12자) + `EmblemLabel` + `EmblemGrid/Plate1`~`Plate22`·`Slot1`~`Slot22` + `StatusText` + `ConfirmButton` + `CloseButton` + `RenameCost`(아이콘·아이템명·보유/필요 수량·소모 설명). 제목 띠·Dim·루트까지 총 66엔티티(판 22개 포함)이며 창은 1720×900이다. 밝은 본문 배경에는 짙은 글자, 남색 제목·버튼에는 밝은 글자를 쓴다.
 - 1720폭 창의 본문 열(888폭)에 이름 입력(600)·글자 수 안내를 채우고, 8열 마크 격자를 열 가운데에 둔다. 변경권 아이콘은 `RenameCost` 줄의 왼쪽 끝에 놓아 아이템명·설명을 가리지 않는다(`patch_profile_layout_blue_soft.cjs`).
+- 이름 영역은 기존보다 40 UI 단위, 마크 영역은 80 UI 단위 아래로 내린다. 하단 `StatusText`는 창 바닥 기준 y=180으로 올리고, 그 아래 y=136에 `Notice`("이름과 마크는 나중에 언제든지 다시 바꿀 수 있습니다.")를 둔다. 이후 변경 화면의 `RenameCost`는 y=228로 옮겨 하단 안내와 구분한다. 확정 버튼은 y=40을 유지한다.
 - 마크 슬롯은 카탈로그의 **활성** 문장 전체를 보여 준다(현재 13종). 미보유(이벤트 지급 전용) 문장도 흐리게 노출해 목표로 보이게 하고, 누르면 무반응이 아니라 미보유 문구를 띄운다. 각 슬롯 아래에는 96px 판(`EmblemGrid/Plate1`~`Plate22`, 슬롯보다 먼저 그림)을 두며, 현재 마크는 노란 카드 파츠(`UI.BLUE_SOFT_CARD.SELECTED`), 나머지는 밝은 파란 파츠(`AVAILABLE`)다(2026-10-03, `patch_profile_emblem_plates.cjs`). 문장 알파는 선택 1.0 / 보유 0.8 / 미보유 0.2이고, 미보유 판도 같은 알파로 흐린다. 이전처럼 알파만으로 선택을 구분하면 보유 마크가 모두 비활성처럼 보였다.
 - 슬롯 엔티티는 **22개를 저작**하고 남는 슬롯은 런타임에 `Enable=false`가 된다. 활성 문장 수가 아니라 CSV 행 수에 맞춘 것이며(`build_expedition_profile_ui.cjs`의 `SLOT_COUNT`), 현재 비활성 9종은 저장 FK와 검토 기록을 보존하고 이후 새 활성 마크를 추가할 때 화면을 다시 빌드하지 않아도 되게 남겨 둔 여유다. `EMB_JUSTICEEVENT`는 6개 프레임 모두 파란 공지 막대가 포함되어 프레임 교체로 복구할 수 없다. 행이 22개를 넘어가면 `SLOT_COUNT`를 함께 올린다.
 - 저장된 `emblemId`가 비활성 행을 가리키게 되면 화면과 순위표는 폴백 문장으로 그린다(`IsKnownEmblemId`가 false → `ResolveDisplay`/`GetEmblemRuid` 폴백). 빈 칸이나 오류로 남지 않는다.
