@@ -143,12 +143,32 @@ script CombatInspectionProjectionLogic extends Logic
 
 	method string Signature(table snapshot)
 		-- Stable scalar traversal avoids JSON/hash iteration order causing redundant snapshots.
-		local keys, parts = {}, {}
-		for key,_ in pairs(snapshot) do table.insert(keys,key) end
-		table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
-		for _,key in ipairs(keys) do
-			local value=snapshot[key]
-			table.insert(parts,tostring(key).."="..(type(value)=="table" and self:Signature(value) or tostring(value)))
+		-- Keys keep the tostring order (saved shared-boss units carry this string); string keys sort
+		-- natively and a dense list of at most nine entries is already in that order.
+		local keys, parts, count, stringKeys = {}, {}, 0, true
+		for key,_ in pairs(snapshot) do
+			count += 1
+			keys[count] = key
+			if stringKeys and type(key) ~= "string" then stringKeys = false end
+		end
+		if stringKeys then
+			table.sort(keys)
+		else
+			local dense = count <= 9
+			for index = 1, count do
+				if not dense then break end
+				if snapshot[index] == nil then dense = false end
+			end
+			if dense then
+				for index = 1, count do keys[index] = index end
+			else
+				table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+			end
+		end
+		for index = 1, count do
+			local key = keys[index]
+			local value = snapshot[key]
+			parts[index] = tostring(key).."="..(type(value)=="table" and self:Signature(value) or tostring(value))
 		end
 		return "{"..table.concat(parts,"|").."}"
 	end

@@ -1,4 +1,4 @@
-"""Allocation-safe RAM rollback, replay lifetime and request-local fog projection."""
+"""Owned RAM updates, query-local routes, rollback, replay lifetime and fog projection."""
 import json
 import sys
 import unittest
@@ -9,6 +9,7 @@ sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/"tools/msw"))
 from mlua_test_harness import create_harness
 from tools.msw.balance.power_host import PowerHost
+from tools.msw.tests.exploration import shared_boss_dual_clock_regression as dual_fixture
 
 
 class RamSnapshotContract(unittest.TestCase):
@@ -188,6 +189,147 @@ class ProjectionKnowledgeContract(unittest.TestCase):
             assert(_HttpService:JSONEncode(single)==_HttpService:JSONEncode(full))
             assert(single.discoveredNodeTypes.F04=='REST' and single.discoveredNodeTypes.F05==nil)
             assert(q:ProjectClientPlayerParty(run,nil)==nil)
+        """)
+
+
+class SharedBossOwnedFrameContract(unittest.TestCase):
+    tearDown=dual_fixture.SharedBossDualClockTests.tearDown
+
+    def setUp(self):
+        dual_fixture.SharedBossDualClockTests.setUp(self)
+        self.h.lua.execute("""
+            function ownedFrameData()
+                local data=dualBossData(6030);local c=startDualPlayer(data,true)
+                local current=c:GetEphemeralRuntimeData(data.run.runId)
+                for _,enc in pairs(current.run.manual.environment.bossEncounters) do
+                    for _,unit in ipairs(enc.runtime.units) do unit.hp=1000000;unit.maxHp=1000000 end
+                end
+                return c,current,data.run.runId
+            end
+        """)
+
+    def test_owned_frames_keep_identity_without_recopying_and_preserve_every_cue(self):
+        self.h.lua.execute("""
+            local previous
+            for _,republish in ipairs({true,false}) do
+                local c,data,id=ownedFrameData();local header=c.PayloadJson
+                local replace=c.ReplaceEphemeralRuntimeData;local copies=0
+                c.ReplaceEphemeralRuntimeData=function(self,...)
+                    copies=copies+1;return replace(self,...) end
+                for i=1,40 do
+                    c:OnUpdate(.05)
+                    if republish then c:ReplaceEphemeralRuntimeData(id,c:GetEphemeralRuntimeData(id))
+                    else assert(c:GetEphemeralRuntimeData(id)==data,'owned record was replaced') end
+                end
+                c.ReplaceEphemeralRuntimeData=replace
+                assert(copies==(republish and 40 or 0),'frame copied the complete owned run')
+                local current=c:GetEphemeralRuntimeData(id)
+                assertDualTicks(current.run.manual,40,40)
+                assert(current.run.manual.elapsedTicks==2 and c.PayloadJson==header and frameDirty==0)
+                local value=_HttpService:JSONEncode({data=current,replay=c._T.ephemeralBattleReplays})
+                if previous then assertJsonSame(value,previous) end
+                previous=value
+            end
+        """)
+
+    def test_failed_second_boss_restores_owned_graph_before_retry(self):
+        self.h.lua.execute("""
+            local c,data,id=ownedFrameData();c:OnUpdate(.35)
+            local before=_HttpService:JSONEncode(data)
+            local advance=_HeadlessCombatLogic.AdvanceBattleToBody;local calls=0
+            _HeadlessCombatLogic.AdvanceBattleToBody=function(self,state,tick)
+                calls=calls+1;if calls==4 then error('OWNED_FRAME_SECOND_BOSS_FAULT') end
+                return advance(self,state,tick)
+            end
+            c:OnUpdate(.2);_HeadlessCombatLogic.AdvanceBattleToBody=advance
+            assert(c:GetEphemeralRuntimeData(id)==data)
+            assertJsonSame(_HttpService:JSONEncode(data),before)
+            assertDualTicks(data.run.manual,7,7)
+            c:OnUpdate(.2);assertDualTicks(data.run.manual,11,11)
+        """)
+        self.assertEqual(len(self.h.errors),1,self.h.errors)
+        self.assertIn('OWNED_FRAME_SECOND_BOSS_FAULT',self.h.errors[0])
+        self.h.errors.clear()
+
+    def test_detached_commands_still_copy_on_prepare_and_publication(self):
+        self.h.lua.execute("""
+            local c,data,id=ownedFrameData();c:OnUpdate(.05)
+            local supply=data.run.manual.parties.P01.supply
+            local work=c:CreateEphemeralRuntimeWorkingCopy(id)
+            work.run.manual.parties.P01.supply=supply-1
+            assert(data.run.manual.parties.P01.supply==supply)
+            assert(c:ReplaceEphemeralRuntimeData(id,work))
+            work.run.manual.parties.P01.supply=0
+            assert(c:GetEphemeralRuntimeData(id).run.manual.parties.P01.supply==supply-1)
+            local committed=c:GetEphemeralRuntimeData(id);c:OnUpdate(.05)
+            assert(c:GetEphemeralRuntimeData(id)==committed)
+            assert(committed.run.currentMode=='MANUAL' and committed.run.originMode=='MANUAL')
+        """)
+
+
+class EscapeRouteQueryContract(unittest.TestCase):
+    def setUp(self):
+        self.h=PowerHost(ROOT,gates={},verify_each_snapshot=False)
+        self.h.lua.globals().assertJsonSame=lambda a,b:self.assertEqual(json.loads(a),json.loads(b))
+        self.h.lua.execute("""
+            run=_TestingFixtureRunnerLogic:BuildPathfindingFixtureRun({turn=30})
+            party=run.parties.P01;p=_AutoExplorationPathfindingLogic
+            for _,id in ipairs({'F02','F03'}) do
+                run.frozenNodeLayout[id].nodeType='PORT'
+                party.discoveredNodeTypes[id]='PORT';party.knownPortNodes[id]=true
+            end
+            function compareEscape(start,rest,expected)
+                local actual=p:FindNearestEscapeRoute(run,party,start,rest)
+                assert(actual.nodeId==expected,tostring(actual.nodeId)..' ~= '..expected)
+                if actual.ok then
+                    local direct=p:DijkstraWeightedForParty(run,party,start,actual.nodeId)
+                    assertJsonSame(_HttpService:JSONEncode(actual.path),_HttpService:JSONEncode(direct))
+                end
+                return actual
+            end
+        """)
+
+    def tearDown(self):
+        self.h.verify();self.assertEqual(self.h.adaptations,[])
+
+    def test_multiple_exits_share_one_search_and_keep_tie_and_full_route(self):
+        self.h.lua.execute("""
+            local search=p.SupportRunDijkstraSearch;local calls=0
+            p.SupportRunDijkstraSearch=function(self,...)calls=calls+1;return search(self,...)end
+            local result=p:FindNearestEscapeRoute(run,party,'F01',false)
+            p.SupportRunDijkstraSearch=search
+            assert(calls==1 and result.nodeId=='F02')
+            assert(result.path.nextNodeId=='F02' and #result.path.route==2)
+            compareEscape('F01',false,'F02');compareEscape('F02',false,'F02')
+        """)
+
+    def test_next_query_observes_closed_edges_knowledge_and_port_availability(self):
+        self.h.lua.execute("""
+            compareEscape('F01',false,'F02')
+            run.environment.closedEdges.E1=true
+            compareEscape('F01',false,'F03')
+            run.environment.closedEdges={schemaVersion=1}
+            party.knownPortNodes.F02=nil;party.discoveredNodeTypes.F02=nil
+            compareEscape('F01',false,'F03')
+            party.knownPortNodes.F02=true;party.discoveredNodeTypes.F02='PORT'
+            run.turn=1;run.environment.portsUsed.F03=true
+            local result=compareEscape('F01',true,'F03')
+            assert(result.usable and result.exitKind=='EMERGENCY_ESCAPE')
+            run.environment.portsUsed.F03=nil
+            assert(not compareEscape('F01',true,'F02').usable)
+            compareEscape('F01',false,'')
+        """)
+
+    def test_unreachable_and_empty_candidates_keep_fallback_without_extra_search(self):
+        self.h.lua.execute("""
+            run.environment.closedEdges={E1=true,E2=true}
+            assert(not compareEscape('F01',false,'').ok)
+            party.knownPortNodes={};party.discoveredNodeTypes={}
+            local search=p.SupportRunDijkstraSearch;local calls=0
+            p.SupportRunDijkstraSearch=function(self,...)calls=calls+1;return search(self,...)end
+            local result=p:FindNearestEscapeRoute(run,party,'F01',false)
+            p.SupportRunDijkstraSearch=search
+            assert(not result.ok and result.nodeId=='' and calls==0)
         """)
 
 

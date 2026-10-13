@@ -270,6 +270,9 @@ script AutoExplorationCombatLogic extends Logic
 		if pendingBattle.eventEliteDropBonusBp == nil then
 			pendingBattle.eventEliteDropBonusBp = snapshotResult.eventEliteDropBonusBp or 0
 		end
+		-- Only captured battles are ever played back; the others skip per-tick inspection snapshots
+		-- (presentation-only, never part of the outcome). The encounter is per battle and never saved.
+		encounter.skipInspection = not _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party)
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
 		local dropBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)

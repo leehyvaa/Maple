@@ -155,11 +155,15 @@ script HeadlessCombatResultLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string EvaluateWinner(table units, table cues, integer tick)
+	method string EvaluateWinner(table units, table cues, integer tick, boolean skipInspection)
 		-- Resolve deaths first so the winner reflects effects applied on this simulation tick.
 		self:MarkDeaths(units, cues, tick)
-		for _, inspectionCue in ipairs(_CombatInspectionProjectionLogic:Publish(units, cues, tick)) do
-			self:PushCue(cues, inspectionCue)
+		-- Inspection snapshots are presentation-only and never feed the outcome; a battle whose cue
+		-- stream is never played back skips them (they were most of an auto run's server time).
+		if skipInspection ~= true then
+			for _, inspectionCue in ipairs(_CombatInspectionProjectionLogic:Publish(units, cues, tick)) do
+				self:PushCue(cues, inspectionCue)
+			end
 		end
 		local partyAlive = 0
 		local monsterAlive = 0
