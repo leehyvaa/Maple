@@ -1,10 +1,13 @@
 @Logic
 script CombatLiveAnalysisUILogic extends Logic
-	-- In-battle live combat analysis (2026-10-13): a left-edge toggle under the party portraits slides out a
+	-- In-battle live combat analysis (2026-10-13): a top-left toggle slides out a
 	-- panel with one row per local party slot (own portrait + damage dealt / damage taken / support share bars).
 	-- Totals accumulate from the replay cues as they play and snap to the authoritative partyStates at END.
 	-- Display only: nothing here is saved or sent to the server.
 	-- Each metric is an icon (sword / shield / lime plus); hovering it shows a one-line tooltip.
+	-- Since the battle screen dropped the top-left portrait cards (2026-10-13), the toggle sits in their spot and
+	-- each row's Skills strip (below the card) carries that member's active skill icons and cooldowns; the
+	-- inspection presenter fills it through PartyStatusHudSinkLogic.LiveAnalysisSkillRow.
 
 	property Entity Root = "98150165-bb38-4452-9aec-35d63ea5ad96"
 	property ButtonComponent ToggleButton = "dc3aa8df-dd77-4068-9915-ea613873f6d4"
@@ -59,6 +62,7 @@ script CombatLiveAnalysisUILogic extends Logic
 			begin = function(replay) self:Begin(replay) end,
 			slot = function(index, cue) self:RegisterMember(index, cue) end,
 			cue = function(cue) self:ApplyCue(cue) end,
+			skillRow = function(unitId) return self:SkillRow(unitId) end,
 			finish = function(reason) self:End(reason) end })
 		log("DE-LIVE-ANALYSIS UI_READY")
 	end
@@ -315,6 +319,14 @@ script CombatLiveAnalysisUILogic extends Logic
 	method void HideTip()
 		-- Pointer left the icon.
 		if isvalid(self.Tooltip) then self.Tooltip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity SkillRow(string unitId)
+		-- The Skills strip under the row bound to this local party unit, while a battle is running.
+		local index = self.Running and self.ByUnit[unitId or ""] or nil
+		local row = index ~= nil and self:GetRow(index) or nil
+		return isvalid(row) and row:GetChildByName("Skills", false) or nil
 	end
 
 	@ExecSpace("ClientOnly")

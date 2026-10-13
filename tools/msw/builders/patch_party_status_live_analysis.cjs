@@ -6,11 +6,15 @@
 // shield / lime-plus icon (hover shows a one-line tooltip) with a square bar right beside it and the
 // value right after the bar, which keeps the panel narrow (2026-10-13 feedback). Values are written at
 // runtime by CombatLiveAnalysisUILogic; the panel's authored spot is its open position.
+// 2026-10-13 (2): the battle screen no longer shows the top-left portrait/HP cards, so the toggle moves up to
+// their spot, and each member's active skill icons (clockwise cooldown, CombatInspectionPresenterLogic.HudSkills)
+// sit in a row in the gap below that member's card instead of under the HUD portrait.
 // Idempotent: creators upsert, so re-running keeps entity ids and rebinds the same properties.
 // Usage: node tools/msw/builders/patch_party_status_live_analysis.cjs
 const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+const { cooldown } = require("./lib/skill_icon_ui.cjs");
 
 const FILE = path.join(root, "ui", "PartyStatusHudUI" + ".ui");
 const MLUA = "RootDesk/MyDesk/Replay/UI/CombatLiveAnalysisUILogic.mlua";
@@ -42,7 +46,7 @@ const COLORS = {
   track: { r: 0.2, g: 0.29, b: 0.45, a: 1 },   // square empty track (the rounded bar-track caps were dropped)
 };
 
-// Layout (UI px, top-left anchored): HUD portraits end at y=-228, so the toggle sits just below.
+// Layout (UI px, top-left anchored): the toggle takes the old HUD portrait spot at the top-left.
 const ROOT = "ScreenRoot/LiveAnalysis";
 const ROW_H = 128, ROW_GAP = 8, PAD = 12, ROW_INSET = 8;
 const PORTRAIT = 104, MASK = 96;
@@ -50,6 +54,10 @@ const TEXT_X = PAD + PORTRAIT + 12, ICON_SIZE = 26, BAR_X = TEXT_X + ICON_SIZE +
 const VALUE_X = BAR_X + BAR_W + 6, VALUE_W = 64;
 const PANEL_W = 2 * ROW_INSET + VALUE_X + VALUE_W + PAD;
 const TIP_W = 150, TIP_H = 34;
+// Skill row in the gap under each card: up to six 40px icons side by side (same slot art as the old HUD row).
+const SKILL = 40, SKILL_GAP_X = 6, SKILL_TOP = 6, SKILL_ROW_H = SKILL_TOP + SKILL + 6;
+const FLAT = "c26a3cc43a2347979a54ad4d35292271";
+const S = "MOD.Core.SpriteGUIRendererComponent";
 
 const b = UIBuilder.read(FILE);
 
@@ -59,7 +67,9 @@ function text(p, opts) {
   b.patchComponent(p, T, { Font: "Maple" });
 }
 
-b.empty(ROOT, { anchor: "top-left", pivot: [0, 1], pos: [0, -240], rect_size: [PANEL_W + 16, 560], enable: false });
+const ROW_STEP = ROW_H + SKILL_ROW_H + ROW_GAP;
+const panelHeight = PAD + 3 * ROW_H + 3 * SKILL_ROW_H + 2 * ROW_GAP + PAD;
+b.empty(ROOT, { anchor: "top-left", pivot: [0, 1], pos: [0, -24], rect_size: [PANEL_W + 16, 100 + panelHeight], enable: false });
 // Blue primary button like [전투 시작] with a white label on the left and a chevron on the right shows the state (">" closed, down arrow open).
 const toggle = `${ROOT}/ToggleButton`;
 b.button(toggle, "", {
@@ -74,7 +84,6 @@ for (const [name, ruid, enable] of [["ArrowClosed", THEME.arrowRight, true], ["A
     image_ruid: ruid, color: COLORS.white, sprite_type: 0, raycast: false, enable });
 }
 
-const panelHeight = PAD + 3 * ROW_H + 2 * ROW_GAP + PAD;
 b.panel(`${ROOT}/Panel`, {
   anchor: "top-left", pivot: [0, 1], pos: [0, -100], rect_size: [PANEL_W, panelHeight],
   image_ruid: BLUE["panel-content"], color: COLORS.white, sprite_type: 1, raycast: false, enable: false,
@@ -83,7 +92,7 @@ b.panel(`${ROOT}/Panel`, {
 for (let i = 1; i <= 3; i += 1) {
   const row = `${ROOT}/Panel/Row${i}`;
   // The row entity carries the report's row card itself, so it draws beneath its children.
-  b.panel(row, { anchor: "top-left", pivot: [0, 1], pos: [ROW_INSET, -(PAD + (i - 1) * (ROW_H + ROW_GAP))], rect_size: [PANEL_W - 2 * ROW_INSET, ROW_H],
+  b.panel(row, { anchor: "top-left", pivot: [0, 1], pos: [ROW_INSET, -(PAD + (i - 1) * ROW_STEP)], rect_size: [PANEL_W - 2 * ROW_INSET, ROW_H],
     image_ruid: BLUE["panel-row"], color: COLORS.white, sprite_type: 1, raycast: false });
   b.panel(`${row}/Frame`, {
     anchor: "top-left", pivot: [0, 1], pos: [PAD, -(ROW_H - PORTRAIT) / 2], rect_size: [PORTRAIT, PORTRAIT],
@@ -116,6 +125,22 @@ for (let i = 1; i <= 3; i += 1) {
     }
     text(`${row}/${name}Value`, { pos: [VALUE_X, y], rect_size: [VALUE_W, 24], color: COLORS.navy, alignment: 3 });
   });
+  // Active skills in the gap below the card (a row child so it hides with the row).
+  const skills = `${row}/Skills`;
+  b.empty(skills, { anchor: "top-left", pivot: [0, 1], pos: [PAD, -(ROW_H + SKILL_TOP)],
+    rect_size: [6 * SKILL + 5 * SKILL_GAP_X, SKILL], enable: false });
+  for (let index = 1; index <= 6; index += 1) {
+    const slot = `${skills}/Skill${index}`;
+    b.panel(slot, { anchor: "top-left", pivot: [0, 1], pos: [(index - 1) * (SKILL + SKILL_GAP_X), 0],
+      rect_size: [SKILL, SKILL], image_ruid: FLAT, sprite_type: 1,
+      color: { r: 0.11, g: 0.16, b: 0.23, a: 0.92 }, raycast: true, enable: false });
+    if (!b.hasComponent(slot, "MOD.Core.UITouchReceiveComponent")) b.addComponent(slot, "MOD.Core.UITouchReceiveComponent");
+    b.sprite(`${slot}/Icon`, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [SKILL - 4, SKILL - 4],
+      sprite_type: 0, color: "#FFFFFF", raycast: false });
+    // Square skill sprites have an authored corner pivot; use the UI rect, not the source pivot.
+    b.patchComponent(`${slot}/Icon`, S, { PreserveSprite: 0, LocalPosition: { x: 0, y: 0 } });
+    cooldown(b, slot, SKILL);
+  }
 }
 
 // One-line hover tooltip; authored last so it draws above the rows. Runtime moves it over the hovered icon.

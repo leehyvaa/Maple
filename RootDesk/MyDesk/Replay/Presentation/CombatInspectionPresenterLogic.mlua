@@ -525,10 +525,18 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HudSkills()
-		-- Active skills sit under each HUD portrait (three per row); the status strip moves below the rows.
+		-- Local members' active skills sit in a row under their card in the live analysis panel (the battle
+		-- screen has no top-left portrait cards since 2026-10-13); rival expedition skills stay under the rival
+		-- HUD portraits (three per row), whose status strip moves below the rows.
 		for id,entry in pairs(self.Records) do
-			local card=self:HudCard(id)
-			local row=isvalid(card) and card:GetChildByName("Skills") or nil
+			local analysis=entry.record.team=="PARTY" and _PartyStatusHudSinkLogic:LiveAnalysisSkillRow(id) or nil
+			local card=not isvalid(analysis) and self:HudCard(id) or nil
+			local row=isvalid(analysis) and analysis or (isvalid(card) and card:GetChildByName("Skills") or nil)
+			if entry.record.team=="PARTY" and not isvalid(analysis) and isvalid(row) then
+				-- Own members without an analysis row must not light the hidden HUD portrait card.
+				row.Enable=false
+				row=nil
+			end
 			if isvalid(row) then
 				self.HudRows[row.Id]=row
 				local skills={}
@@ -543,7 +551,7 @@ script CombatInspectionPresenterLogic extends Logic
 					if slot~=nil then slot.hud=true end
 				end
 				local lines=math.min(2,math.ceil(#skills/3))
-				local strip=card:GetChildByName("StatusStrip")
+				local strip=isvalid(card) and card:GetChildByName("StatusStrip") or nil
 				if isvalid(strip) then
 					local transform=strip.UITransformComponent
 					transform.anchoredPosition=Vector2(transform.anchoredPosition.x,lines>0 and (-166-lines*46) or -164)

@@ -46,6 +46,14 @@ script PartyStatusHudSinkLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity LiveAnalysisSkillRow(string unitId)
+		-- The local member's active-skill row inside the analysis panel (nil for other units or no panel).
+		local handlers = self.LiveAnalysisHandlers
+		if handlers == nil or handlers.skillRow == nil then return nil end
+		return handlers.skillRow(unitId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyLiveAnalysisCue(table cue)
 		-- Hot path: one closure call per shown replay cue.
 		local handlers = self.LiveAnalysisHandlers
