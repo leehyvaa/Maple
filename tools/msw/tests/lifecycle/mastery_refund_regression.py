@@ -257,7 +257,22 @@ class MasteryRefundRegression(unittest.TestCase):
             view.SelectedSlot=6 assert(view:MasteryRefundConfirmation()=='')
         ''')
 
-    def test_growth_plan_projects_mastery_and_popup_shows_amount_and_actual_toast(self):
+    def install_refund_overlay(self):
+        """Use the production reward queue/card builder with catalog lookup ports."""
+        self.h.load_class('RewardAcquireOverlayLogic', {'Show', 'ShowDelayed'})
+        self.h.load_class('RewardAcquireCardPresenterLogic', {'BuildCards', 'TierRank'})
+        self.lua.execute('''
+            _GrowthItemCatalogLogic={GetSnapshot=function() return {} end,
+                GetSkillStoneVisual=function() return nil end,ItemName=function(_,_,id) return id end}
+            _RewardIconStripPresenterLogic={IconRuid=function() return 'stone-icon' end,
+                FormatAmount=function(_,n) return tostring(n) end}
+            _ItemGradePresentationLogic={ResolveGrade=function() return 'COMMON' end}
+            _UtilLogic.ElapsedSeconds=100
+            _ToastPresenterLogic={ShowText=function() error('unexpected refund toast') end}
+        ''')
+
+    def test_growth_plan_projects_mastery_and_popup_shows_amount_and_reward(self):
+        self.install_refund_overlay()
         self.h.load_class('ExpeditionMaintenanceGrowthPolicyLogic', {'BuildPendingGrowthPlan'})
         self.h.load_class('SkillChoiceUILogic', {'RenderSkillConfirmPopup', 'InvalidatePendingRequest',
             'BeginOwnedRequest', 'OwnsRequestResult'})
@@ -283,16 +298,18 @@ class MasteryRefundRegression(unittest.TestCase):
             local response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false}})
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return {ok=true,payloadJson=response,clientActionId='one'} end,
                 DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end}
-            _ToastPresenterLogic={ShowText=function(_,text) toast=text end}
             _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() end}
             view.Render=function() end
             view:BeginOwnedRequest('ResolveSkillChoice','')
             view.PendingRequestId='one'
             view:OnSkillChoiceRequestResult({Action='ResolveSkillChoice'})
-            assert(string.find(toast,'10개') and not view.ScreenRoot.Enable)
+            local queued=_RewardAcquireOverlayLogic.Queue
+            assert(#queued==1 and queued[1].source=='SKILL_MASTERY_REFUND' and not view.ScreenRoot.Enable)
+            assert(#queued[1].cards==1 and queued[1].cards[1].itemId=='mastery_stone' and queued[1].cards[1].count==10)
         ''')
 
     def test_loadout_receives_actual_refund_and_ignores_foreign_and_duplicate_feedback(self):
+        self.install_refund_overlay()
         self.h.load_class('SkillLoadoutUILogic', set())
         self.handler('_SkillLoadoutUILogic','RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua','OnResult')
         self.lua.execute('''
@@ -308,12 +325,40 @@ class MasteryRefundRegression(unittest.TestCase):
             view:OnResult({Action='EquipFifthSlotUniqueSkill'})
             assert(view.PendingId=='ours' and feedback==nil)
             requestId='ours' view:OnResult({Action='EquipFifthSlotUniqueSkill'})
-            assert(view.PendingId=='' and string.find(feedback,'10개'))
+            assert(view.PendingId=='' and not string.find(feedback,'10개'))
+            local queued=_RewardAcquireOverlayLogic.Queue
+            assert(#queued==1 and queued[1].cards[1].itemId=='mastery_stone' and queued[1].cards[1].count==10)
             view.PendingId='ours'
             view.PendingOperation='UseSkillStone'
             response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false,duplicate=true}})
             view:OnResult({Action='UseSkillStone'})
-            assert(not string.find(feedback,'10개'))
+            assert(not string.find(feedback,'10개') and #_RewardAcquireOverlayLogic.Queue==1)
+        ''')
+
+    def test_zero_missing_preserved_and_duplicate_refunds_never_queue_rewards(self):
+        self.install_refund_overlay()
+        self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest', 'BeginOwnedRequest', 'OwnsRequestResult'})
+        self.h.load_class('SkillLoadoutUILogic', set())
+        self.handler('_SkillChoiceUILogic','RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua','OnSkillChoiceRequestResult')
+        self.handler('_SkillLoadoutUILogic','RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua','OnResult')
+        self.lua.execute('''
+            local choice,loadout=_SkillChoiceUILogic,_SkillLoadoutUILogic
+            choice.Mode='SKILL' choice.CloseSkillConfirmPopup=function() end choice.Render=function() end
+            loadout.IsOpen=true loadout.AcceptSnapshot=function() return true end loadout.Status=function() end
+            _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,_,_,raw) return raw end,
+                DecodeObject=function(_,raw) return raw end}
+            for _,refund in ipairs({false,{}, {stones=0}, {stones=-4}, {stones='bad'},
+                    {stones=0,preserved=true}, {stones=10,preserved=true}, {stones=10,duplicate=true}}) do
+                choice.ScreenRoot={Enable=true}
+                choice:BeginOwnedRequest('ResolveSkillChoice','') choice.PendingRequestId='ours'
+                local envelope={ok=true,code='OK',clientActionId='ours',payloadJson={masteryRefund=refund}}
+                choice:OnSkillChoiceRequestResult({Action='ResolveSkillChoice',PayloadJson=envelope})
+                assert(not choice.ScreenRoot.Enable)
+                loadout.PendingId='ours' loadout.PendingOperation='EquipFifthSlotUniqueSkill'
+                loadout:OnResult({Action='EquipFifthSlotUniqueSkill',PayloadJson=envelope})
+                assert(loadout.PendingId=='' and #(_RewardAcquireOverlayLogic.Queue or {})==0)
+            end
         ''')
 
 

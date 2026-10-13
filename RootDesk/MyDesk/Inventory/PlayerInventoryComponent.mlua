@@ -281,9 +281,9 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseAwakeningStone(table characterIn, string tier, integer expectedVersion, string operationId)
+	method table UseAwakeningStone(table characterIn, string tier, integer expectedVersion, string operationId, table lifecycle)
+		-- Consume one stone and grant potential plus one weighted stat under the same persisted receipt.
 		local character = characterIn
-		-- Performs use awakening stone within the script's declared authority.
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
@@ -304,23 +304,31 @@ script PlayerInventoryComponent extends Component
 		tier = string.upper(tier or "")
 		local awakeningRule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(tier)
 		local cap = awakeningRule ~= nil and (awakeningRule.awakeningPotentialCap or 0) or 0
-		if awakeningRule == nil or cap <= 0 or awakeningRule.awakeningStoneId == "" then
+		local minimum = awakeningRule ~= nil and (awakeningRule.awakeningPotentialMin or -1) or -1
+		if awakeningRule == nil or minimum < 0 or cap <= minimum or awakeningRule.awakeningStoneId == "" then
 			return { ok = false, code = "AWAKENING_TIER_INVALID", mutated = false, version = data.dataVersion }
 		end
-		if (character.potential or 0) >= cap then
+		if not _SkillEconomyCatalogLogic:IsAwakeningPotentialInRange(character.potential or 0, minimum, cap) then
 			return { ok = false,
-				code = "AWAKENING_CAP_REACHED",
+				code = (character.potential or 0) < minimum and "AWAKENING_POTENTIAL_TOO_LOW" or "AWAKENING_CAP_REACHED",
 				mutated = false,
 				version = data.dataVersion,
 				potential = character.potential,
+				minimum = minimum,
 				cap = cap }
 		end
 		local stoneId = awakeningRule.awakeningStoneId
 		if (data.stackables[stoneId] or 0) < 1 then
 			return { ok = false, code = "AWAKENING_STONE_LOW", mutated = false, version = data.dataVersion }
 		end
+		local gainedStat = _GrowthLogic:RollAwakeningStat(character, lifecycle)
+		if gainedStat == "" then
+			return { ok = false, code = "AWAKENING_GROWTH_INVALID", mutated = false, version = data.dataVersion }
+		end
 		data.stackables[stoneId] -= 1
 		character.potential = math.min(cap, (character.potential or 0) + 1)
+		character.stats[gainedStat] += 1
+		character.ability += 1
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
@@ -331,7 +339,9 @@ script PlayerInventoryComponent extends Component
 			version = data.dataVersion,
 			potential = character.potential,
 			cap = cap,
-			stoneId = stoneId }
+			stoneId = stoneId,
+			gainedStat = gainedStat,
+			ability = character.ability }
 	end
 
 	@ExecSpace("ServerOnly")

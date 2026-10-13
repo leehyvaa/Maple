@@ -322,6 +322,67 @@ class LeagueSeasonRewardOutboxRollover(unittest.TestCase):
             assert(inventory:GetStackableAmount('engraving_refine_stone_free')==stoneTotal)
         """)
 
+    def test_all_gold_and_higher_rank_bands_add_one_epic_awakening_stone(self):
+        self.lua.execute("""
+            local catalog=_LeagueSeasonRewardDomainLogic
+            for _,tier in ipairs({'BRONZE','SILVER','GOLD','PLATINUM','DIAMOND'}) do
+                for rank=1,12 do
+                    local items=catalog:GetSeasonItems(tier,rank).items
+                    local expected=(tier=='GOLD' or tier=='PLATINUM' or tier=='DIAMOND') and 1 or 0
+                    assert((items.awakening_stone_low or 0)==expected,tier..':'..rank)
+                    assert(items.awakening_stone_mid==nil and items.awakening_stone_high==nil)
+                    assert((items.expedition_token or 0)>0)
+                end
+            end
+            local data={}
+            assert(catalog:EnqueueRegularSeasonReward(data,{phase='REGULAR',tierId='GOLD',seasonIndex=1,finalRank=1})==0)
+            assert(data.seasonRewards==nil,'regular rounds must finish before paying')
+        """)
+
+    def test_gold_reward_save_failure_reload_and_duplicate_ack_preserve_one_stone(self):
+        self.lua.execute("""
+            assert(ack('settlement-1').ok)
+            complete(2,'SILVER','GOLD','settlement-2');assert(ack('settlement-2').ok)
+            complete(3,'GOLD','PLATINUM','settlement-3')
+            local beforeLeague,beforeResources,beforeInventory=league.PayloadJson,resources.PayloadJson,inventory.PayloadJson
+            save_ok=false
+            assert(ack('settlement-3').code=='SAVE_FAILED')
+            assert(league.PayloadJson==beforeLeague and resources.PayloadJson==beforeResources and inventory.PayloadJson==beforeInventory)
+            assert(inventory:GetStackableAmount('awakening_stone_low')==0)
+            save_ok=true
+            local paid=ack('settlement-3')
+            assert(paid.ok and #paid.league.seasonRewards==1)
+            assert(#paid.league.seasonRewards[1].items==4)
+            assert(inventory:GetStackableAmount('awakening_stone_low')==1)
+            reload()
+            assert(ack('settlement-3').ok)
+            assert(inventory:GetStackableAmount('awakening_stone_low')==1)
+            assert(not _LeagueSeasonRewardDomainLogic:HasOutbox(league:GetData()))
+        """)
+
+    def test_already_enqueued_gold_reward_keeps_original_items_and_receipts(self):
+        self.lua.execute("""
+            assert(ack('settlement-1').ok)
+            complete(2,'SILVER','GOLD','settlement-2');assert(ack('settlement-2').ok)
+            complete(3,'GOLD','PLATINUM','settlement-3')
+            local data=league:GetData()
+            assert(_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data,data.season)==1)
+            local old=assert(data.seasonRewards.outbox['S3:SEASON'])
+            old.items.awakening_stone_low=nil -- released pre-update outbox: three original rewards
+            local original=_HttpService:JSONEncode(old)
+            assert(_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data,data.season)==0)
+            assert(_HttpService:JSONEncode(data.seasonRewards.outbox['S3:SEASON'])==original)
+            league:Store(data)
+            league:Hydrate(league.PayloadJson)
+            local paid=ack('settlement-3')
+            assert(paid.ok and #paid.league.seasonRewards[1].items==3)
+            assert(inventory:GetStackableAmount('awakening_stone_low')==0)
+            local receipts=_HttpService:JSONEncode(inventory:GetData().appliedOps)
+            reload();assert(ack('settlement-3').ok)
+            assert(inventory:GetStackableAmount('awakening_stone_low')==0)
+            assert(_HttpService:JSONEncode(inventory:GetData().appliedOps)==receipts)
+        """)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

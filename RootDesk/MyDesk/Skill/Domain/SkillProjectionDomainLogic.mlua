@@ -14,6 +14,17 @@ script SkillProjectionDomainLogic extends Logic
 		return _HttpService:JSONEncode(snapshot)
 	end
 
+	@ExecSpace("ServerOnly")
+	method string AttachAwakeningResult(string payloadJson, table result)
+		-- Presentation-only before/after stats exist solely on a newly committed use response.
+		if result == nil or result.ok ~= true or result.mutated ~= true or result.awakeningResult == nil then
+			return payloadJson
+		end
+		local snapshot = _HttpService:JSONDecode(payloadJson)
+		snapshot.awakeningResult = result.awakeningResult
+		return _HttpService:JSONEncode(snapshot)
+	end
+
 
 
 
@@ -266,6 +277,20 @@ script SkillProjectionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildAwakeningRules(table gradeEconomy)
+		-- Project the full allowed range, keeping the saved item IDs and request tier keys unchanged.
+		local rules = {}
+		for grade, rule in pairs(gradeEconomy) do
+			if rule.awakeningPotentialCap > 0 then
+				table.insert(rules, { grade = grade, stoneId = rule.awakeningStoneId,
+					potentialMin = rule.awakeningPotentialMin, potentialCap = rule.awakeningPotentialCap, priority = rule.uiPriority })
+			end
+		end
+		table.sort(rules, function(a, b) return a.priority < b.priority end)
+		return rules
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientRuleSnapshot()
 		-- Projects only client-safe rules and excludes server-only dataset handles.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
@@ -281,7 +306,7 @@ script SkillProjectionDomainLogic extends Logic
 		end
 		local gradeEconomy = _SkillEconomyCatalogLogic:GetAllGradeRules()
 		local fragmentExchangeRules = {}
-		local awakeningRules = {}
+		local awakeningRules = self:BuildAwakeningRules(gradeEconomy)
 		local skillOptions = self:BuildClientSkillOptions(gradeEconomy)
 		for grade, rule in pairs(gradeEconomy) do
 			if rule.exchangeCost > 0 then
@@ -289,13 +314,8 @@ script SkillProjectionDomainLogic extends Logic
 					characterBalanceKey = rule.characterBalanceKey, cost = rule.exchangeCost,
 					targetSkillId = rule.exchangeSkillId, priority = rule.uiPriority })
 			end
-			if rule.awakeningPotentialCap > 0 then
-				table.insert(awakeningRules, { grade = grade, stoneId = rule.awakeningStoneId,
-					potentialCap = rule.awakeningPotentialCap, priority = rule.uiPriority })
-			end
 		end
 		table.sort(fragmentExchangeRules, function(a, b) return a.priority < b.priority end)
-		table.sort(awakeningRules, function(a, b) return a.priority < b.priority end)
 		
 		local engravingTiers = {}
 		local engravingTierRules = {}

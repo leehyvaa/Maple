@@ -84,7 +84,7 @@ class LeagueLineupRewardTable(unittest.TestCase):
             assert(view.season.available and #view.season.tiers == 5)
             local gold = view.season.tiers[3]
             assert(gold.tierId == 'GOLD' and #gold.bands == 5 and gold.bands[1].minRank == 1 and gold.bands[1].maxRank == 1)
-            assert(#gold.bands[1].items == 3, 'GOLD 1st place pays refine stones, a chaos scroll and tokens')
+            assert(#gold.bands[1].items == 4, 'GOLD 1st place also pays one epic awakening stone')
             for _, band in ipairs(view.season.tiers[1].bands) do assert(#band.items >= 1) end
         ''')
 
@@ -126,7 +126,7 @@ class LeagueLineupRewardTable(unittest.TestCase):
                 row.children.TierBadge=badges
                 for band = 1, 5 do
                     local cell = slot('Band' .. band, {Rank=slot('Rank')})
-                    for item = 1, 3 do cell.children['Item' .. item] = slot('Item' .. item, {Icon=slot('Icon'), Amount=slot('Amount')}) end
+                    for item = 1, 4 do cell.children['Item' .. item] = slot('Item' .. item, {Icon=slot('Icon'), Amount=slot('Amount')}) end
                     row.children['Band' .. band] = cell
                 end
                 card.children['Tier' .. tier] = row
@@ -155,7 +155,8 @@ class LeagueLineupRewardTable(unittest.TestCase):
             local goldFirst = card.children.Tier3.children.Band1
             assert(goldFirst.children.Rank.TextGUIRendererComponent.Text == '1위', goldFirst.children.Rank.TextGUIRendererComponent.Text)
             assert(card.children.Tier1.children.Band2.children.Rank.TextGUIRendererComponent.Text == '2~3위')
-            assert(goldFirst.children.Item3.Enable and goldFirst.children.Item1.children.Amount.TextGUIRendererComponent.Text:sub(1, 1) == 'x')
+            assert(goldFirst.children.Item4.Enable and goldFirst.children.Item1.children.Amount.TextGUIRendererComponent.Text:sub(1, 1) == 'x')
+            assert(goldFirst.children.Item4.children.Icon.Enable, 'fourth reward must be visible')
             assert(presenter:FormatPercent(2400, 10000) == '24%' and presenter:FormatPercent(1, 3) == '33.33%')
         ''')
 

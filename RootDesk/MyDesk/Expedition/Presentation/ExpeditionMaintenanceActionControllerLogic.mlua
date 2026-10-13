@@ -29,6 +29,29 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ShowAwakeningResult(string payloadJson)
+		-- Called only after the current visit consumes request ownership and confirms success.
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", "AWAKENING_RESULT")
+		local result = snapshot ~= nil and snapshot.awakeningResult or nil
+		if result == nil or result.previousStats == nil or result.stats == nil then return false end
+		for _, character in ipairs(snapshot.characters or {}) do
+			if character.characterId == result.characterId then
+				local payload = { characterId = character.characterId,
+					displayName = _ExpeditionMaintenanceRosterPolicyLogic:CharacterDisplayName(character),
+					level = character.level, previousLevel = character.level, returnMode = "AWAKENING",
+					previousStats = result.previousStats, stats = result.stats,
+					appearance = character.renderAppearance or character.appearance,
+					gainedStatsText = _PostSettlementGrowthQueueLogic:FormatStatDifference(result.previousStats, result.stats)
+						.. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.character.growth.awakening_gain"),
+					hasSkillChoice = false }
+				_UIScreenStateLogic:Navigate("OPEN_LEVEL_UP_SUMMARY", _HttpService:JSONEncode(payload))
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method table SaveSpecialFormation(any bridge, table snapshot, table selections, string formationKind, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
 		-- Performs save special formation within the script's declared authority.
