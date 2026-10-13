@@ -1,0 +1,163 @@
+@Logic
+script ManualExplorationMiningArtLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Prepare()
+		-- Preloads the ore stages and rasterizes the pickaxe/gauge once per UI session.
+		local root = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel")
+		if not isvalid(root) or self._T.ready == root then return end
+		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
+		for _, renderer in ipairs(renderers) do self:Rasterize(renderer.Entity.Parent) end
+		local shadow = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Shadow")
+		if isvalid(shadow) then _UILogic:SetSiblingIndex(shadow.UITransformComponent, 1) end
+		local ruids = {}
+		for index = 1, 4 do
+			local part = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
+			if isvalid(part) and part.SpriteGUIRendererComponent ~= nil then
+				ruids[#ruids + 1] = part.SpriteGUIRendererComponent.ImageRUID.DataId
+			end
+		end
+		_ResourceService:PreloadAsync(ruids, function() end)
+		self._T.ready = root
+		log("[VRF] MINING_ART_READY renderers=" .. tostring(#renderers) .. " oreSprites=" .. tostring(#ruids) .. " shadow=behind_ore alpha=0.22")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetOreProgress(number progress, number goal)
+		-- Shows exactly one ore sprite: intact, light cracks, deep cracks, then rubble at completion.
+		local ratio = progress / math.max(1, goal)
+		local stage = 1
+		if ratio >= 1 then stage = 4
+		elseif ratio >= 0.5 then stage = 3
+		elseif ratio > 0 then stage = 2 end
+		for index = 1, 4 do
+			local part = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
+			if isvalid(part) then part.Enable = index == stage end
+		end
+		if self._T.oreStage ~= stage then
+			log("[VRF] MINING_ORE_STAGE stage=" .. tostring(stage) .. " progress=" .. tostring(progress))
+		end
+		self._T.oreStage = stage
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Rasterize(Entity part)
+		-- Crops the raster child while keeping the source shape and its facet children in place.
+		local target = part:GetChildByName("Pixels", false)
+		if not isvalid(target) then return end
+		local raster = target.PixelGUIRendererComponent
+		if raster == nil then return end
+		local polygon = part.PolygonGUIRendererComponent
+		local line = part.LineGUIRendererComponent
+		if polygon == nil and line == nil then return end
+		local source = polygon ~= nil and polygon.Points:ToTable() or line.Points:ToTable()
+		if #source < 2 then return end
+		local vertices = {}
+		local left, bottom, right, top = math.huge, math.huge, -math.huge, -math.huge
+		for _, point in ipairs(source) do
+			local pos = polygon ~= nil and point or point.Position
+			local half = polygon ~= nil and 0 or point.Width / 2
+			vertices[#vertices + 1] = { x = pos.x, y = pos.y, half = half, color = polygon ~= nil and polygon.Color or point.Color }
+			left, bottom = math.min(left, pos.x - half), math.min(bottom, pos.y - half)
+			right, top = math.max(right, pos.x + half), math.max(top, pos.y + half)
+		end
+		left, bottom, right, top = math.floor(left - 1), math.floor(bottom - 1), math.ceil(right + 1), math.ceil(top + 1)
+		local width, height = right - left, top - bottom
+		local cols, rows = math.min(192, math.max(1, math.ceil(width))), math.min(192, math.max(1, math.ceil(height)))
+		local pixels = {}
+		local clear = Color(0, 0, 0, 0)
+		for index = 1, cols * rows do pixels[index] = clear end
+		if polygon ~= nil then
+			self:FillPolygon(pixels, vertices, cols, rows, left, bottom, width, height)
+		else
+			self:FillLine(pixels, vertices, cols, rows, left, bottom, width, height, line.Loop)
+		end
+		target.UITransformComponent.anchoredPosition = Vector2((left + right) / 2, (bottom + top) / 2)
+		target.UITransformComponent.RectSize = Vector2(width, height)
+		raster:ResetWithColors(cols, rows, pixels)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillPolygon(table pixels, table vertices, integer cols, integer rows, number left, number bottom, number width, number height)
+		-- Scanline filling keeps initialization bounded for the pickaxe geometry.
+		local color = vertices[1].color
+		for row = 1, rows do
+			local y = bottom + (row - 0.5) * height / rows
+			local crossings = {}
+			local previous = vertices[#vertices]
+			for _, point in ipairs(vertices) do
+				if (point.y > y) ~= (previous.y > y) then
+					crossings[#crossings + 1] = previous.x + (y - previous.y) * (point.x - previous.x) / (point.y - previous.y)
+				end
+				previous = point
+			end
+			table.sort(crossings)
+			for index = 1, #crossings - 1, 2 do
+				local first = math.max(1, math.ceil((crossings[index] - left) * cols / width + 0.5))
+				local last = math.min(cols, math.floor((crossings[index + 1] - left) * cols / width + 0.5))
+				for col = first, last do pixels[(row - 1) * cols + col] = color end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillLine(table pixels, table vertices, integer cols, integer rows, number left, number bottom, number width, number height, boolean loop)
+		-- Draws round-capped segments only inside their bounding boxes; gauges redraw only after a hit.
+		local count = loop and #vertices or #vertices - 1
+		for index = 1, count do
+			local a, b = vertices[index], vertices[index % #vertices + 1]
+			local dx, dy = b.x - a.x, b.y - a.y
+			local lengthSquared = math.max(0.0001, dx * dx + dy * dy)
+			local half = math.max(a.half, b.half)
+			local firstX = math.max(1, math.floor((math.min(a.x, b.x) - half - left) * cols / width))
+			local lastX = math.min(cols, math.ceil((math.max(a.x, b.x) + half - left) * cols / width))
+			local firstY = math.max(1, math.floor((math.min(a.y, b.y) - half - bottom) * rows / height))
+			local lastY = math.min(rows, math.ceil((math.max(a.y, b.y) + half - bottom) * rows / height))
+			for row = firstY, lastY do
+				local y = bottom + (row - 0.5) * height / rows
+				for col = firstX, lastX do
+					local x = left + (col - 0.5) * width / cols
+					local t = math.max(0, math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared))
+					local ox, oy = x - a.x - t * dx, y - a.y - t * dy
+					local radius = a.half + (b.half - a.half) * t
+					if ox * ox + oy * oy <= radius * radius then pixels[(row - 1) * cols + col] = a.color end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DrawArc(Entity part, number center, number halfWidth, Color colorValue, number width, number radius)
+		-- Flat angular edges match the judge exactly, including the narrow three-percent blue zone.
+		local start = (center - halfWidth) * math.pi / 180
+		local finish = (center + halfWidth) * math.pi / 180
+		local inner, outer = radius - width / 2, radius + width / 2
+		local left = math.floor(math.min(math.sin(start) * inner, math.sin(start) * outer)) - 1
+		local right = math.ceil(math.max(math.sin(finish) * inner, math.sin(finish) * outer)) + 1
+		local bottom = math.floor(inner * math.min(math.cos(start), math.cos(finish))) - 1
+		local top = math.ceil(outer * ((start <= 0 and finish >= 0) and 1 or math.max(math.cos(start), math.cos(finish)))) + 1
+		local cols, rows = right - left, top - bottom
+		local pixels, clear = {}, Color(0, 0, 0, 0)
+		for row = 1, rows do
+			local y = bottom + row - 0.5
+			for col = 1, cols do
+				local x = left + col - 0.5
+				local distance = x * x + y * y
+				local angle = math.atan(x / y)
+				pixels[#pixels + 1] = distance >= inner * inner and distance <= outer * outer and angle >= start and angle <= finish and colorValue or clear
+			end
+		end
+		local target = part:GetChildByName("Pixels", false)
+		if not isvalid(target) then return end
+		target.UITransformComponent.anchoredPosition = Vector2((left + right) / 2, (bottom + top) / 2)
+		target.UITransformComponent.RectSize = Vector2(cols, rows)
+		target.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Discards session-only anchors when Maker or the world releases its UI entities.
+		self._T.ready = nil
+		self._T.oreStage = nil
+	end
+end

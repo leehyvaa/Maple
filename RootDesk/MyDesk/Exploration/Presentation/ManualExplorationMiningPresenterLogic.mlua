@@ -1,0 +1,314 @@
+@Logic
+script ManualExplorationMiningPresenterLogic extends Logic
+
+	property number MoveSeconds = 0.48
+	-- Mining chrome design candidate: "A" brass/teal, "B" ember forge. Read at each Begin, so it can be flipped between rounds.
+	property string MiningUIVariant = "A"
+
+	@ExecSpace("ClientOnly")
+	method Entity Part(string path)
+		-- Shares the timing presenter's session-local cache and authored popup paths.
+		return _ManualExplorationMiniGameTimingLogic:FindPart(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Remember(Entity entity)
+		-- Captures only the presentation fields this sequence temporarily owns.
+		if not isvalid(entity) then return end
+		local transform = entity.UITransformComponent
+		local label = entity.TextGUIRendererComponent
+		table.insert(self._T.saved, { entity = entity, enabled = entity.Enable,
+			position = transform.anchoredPosition, size = transform.RectSize,
+			rotation = transform.UIRotation,
+			scale = transform.UIScale,
+			padding = label ~= nil and label.Padding or nil,
+			alignment = label ~= nil and label.HorizontalAlignment or nil,
+			fontSize = label ~= nil and label.FontSize or nil,
+			minSize = label ~= nil and label.MinSize or nil,
+			maxSize = label ~= nil and label.MaxSize or nil })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceStatus(string path, number x, number y, number width, number height)
+		-- Places shared controls inside mining's status cards; Cancel restores the other games' layout.
+		local part = self:Part(path)
+		if not isvalid(part) then return end
+		self:Remember(part)
+		part.UITransformComponent.anchoredPosition = Vector2(x, y)
+		part.UITransformComponent.RectSize = Vector2(width, height)
+		if part.TextGUIRendererComponent ~= nil then
+			part.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table round, table ctx)
+		-- Owns one ore and one avatar throughout the manual or isolated practice sequence.
+		self:Cancel()
+		_ManualExplorationMiningArtLogic:Prepare()
+		self._T.saved = {}
+		self._T.tints = {}
+		self:Remember(self:Part("MiningPanel/Arc"))
+		self._T.source = ctx.GatherGuardian
+		for _, key in ipairs({ "GatherGuardian", "GatherScout", "GatherMage", "Ore1", "Ore2", "Ore3", "SealedChest" }) do
+			local entity = ctx[key]
+			if isvalid(entity) then self:Remember(entity) entity.Enable = false end
+		end
+		local variantB = self.MiningUIVariant == "B"
+		self:ApplyChrome(variantB)
+		local layout = {
+			{ "FeedbackText", 0, -174, 900, 34 }, { "ProgressTrack", 0, -270, 864, 18 }, { "RoundText", -230, -234, 400, 34 },
+			{ "ScoreText", 328, -234, 210, 34 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
+		if variantB then
+			-- Split footer: wide strike button left; round, progress and the two status chips on the right.
+			layout = {
+				{ "FeedbackText", 0, -208, 900, 34 }, { "ProgressTrack", 265, -274, 420, 14 }, { "RoundText", 265, -244, 430, 28 },
+				{ "ScoreText", 160, -350, 196, 56 }, { "ActionButton", -250, -318, 440, 100 }, { "InputHint", 380, -350, 196, 56 } }
+		end
+		for _, row in ipairs(layout) do self:PlaceStatus(row[1], row[2], row[3], row[4], row[5]) end
+		local track = self:Part("ProgressTrack")
+		if isvalid(track) then
+			self._T.progressIndex = _UILogic:GetSiblingIndex(track.UITransformComponent)
+			_UILogic:SetSiblingIndex(track.UITransformComponent, 1000000)
+		end
+		self:PlaceStatus("ProgressTrack/Fill", 0, 0, 1, variantB and 14 or 18)
+		local keycap = self:Part("ActionButton/MiningKeycap")
+		if isvalid(keycap) then self:Remember(keycap) keycap.Enable = not variantB end
+		if not variantB then
+			local hint = self:Part("InputHint")
+			if isvalid(hint) then hint.Enable = false end
+			local shine = self:Part("ActionButton/TopShine")
+			if isvalid(shine) then self:Remember(shine) shine.Enable = false end
+			for _, row in ipairs({ { "RoundText", 26 }, { "ScoreText", 26 }, { "ActionButton", 32 }, { "FeedbackText", 26 } }) do
+				local part = self:Part(row[1])
+				if isvalid(part) then
+					part.TextGUIRendererComponent.FontSize = row[2]
+					part.TextGUIRendererComponent.MinSize = row[2]
+					part.TextGUIRendererComponent.MaxSize = row[2]
+				end
+			end
+			local progress = self:Part("RoundText")
+			if isvalid(progress) then progress.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Left end
+			local score = self:Part("ScoreText")
+			if isvalid(score) then score.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Right end
+			local button = self:Part("ActionButton")
+			if isvalid(button) then
+				button.TextGUIRendererComponent.Padding = _ApplicationService:IsPCPlatform() and RectOffset(20, 144, 0, 0) or RectOffset(0, 0, 0, 0)
+			end
+			self:Tint("RoundText", "#E8F5EE", nil)
+			self:Tint("ScoreText", "#ACC5C5", nil)
+			self:Tint("ProgressTrack", nil, "#183B41")
+			self:Tint("ProgressTrack/Fill", nil, "#71DDCC")
+		end
+		if variantB then
+			-- B's chips are narrower than A's cards; Cancel restores the authored sizes captured by PlaceStatus.
+			for _, row in ipairs({ { "ScoreText", 28 }, { "InputHint", 24 } }) do
+				local label = self:Part(row[1])
+				if isvalid(label) then
+					-- Pin the best-fit range too, otherwise the label collapses toward its authored minimum.
+					label.TextGUIRendererComponent.FontSize = row[2]
+					label.TextGUIRendererComponent.MinSize = row[2]
+					label.TextGUIRendererComponent.MaxSize = row[2]
+				end
+			end
+		end
+		self:PlaceStatus("Instruction", 0, 251, 920, 60)
+		local instruction = self:Part("Instruction")
+		if isvalid(instruction) then
+			instruction.TextGUIRendererComponent.FontSize = 24
+			instruction.TextGUIRendererComponent.MinSize = 22
+			instruction.TextGUIRendererComponent.MaxSize = 24
+		end
+		local action = self:Part("ActionButton")
+		if isvalid(action) then action.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.mining_action") end
+		local miner = self:Part("MiningPanel/Miner")
+		if isvalid(miner) then miner.Enable = true end
+		round.quadrant = 1
+		round.orbitAngle = 45
+		self:SyncCostume()
+		self:Frame(round, 0)
+		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=quarter_donut corner=90 mirror=horizontal axe=needle footer=center")
+		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
+			.. " progressWidth=" .. tostring(variantB and 420 or 864) .. " actionHeight=" .. tostring(variantB and 100 or 88)
+			.. " progressFront=true input=" .. (variantB and "chip" or "button_keycap"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyChrome(boolean variantB)
+		-- Shows one decor/footer set; B also hides the shared brass header pieces and retints the shared controls.
+		for _, name in ipairs({ "Decor", "Footer", "DecorB", "FooterB" }) do
+			local part = self:Part("MiningPanel/" .. name)
+			if isvalid(part) then
+				self:Remember(part)
+				part.Enable = variantB == (string.sub(name, -1) == "B")
+			end
+		end
+		if not variantB then return end
+		for _, name in ipairs({ "HeaderPlate", "HeaderRule", "HeaderRuleRight", "HeaderGem", "Rivet1", "Rivet2", "Rivet3", "Rivet4" }) do
+			local part = self:Part(name)
+			if isvalid(part) then
+				self:Remember(part)
+				part.Enable = false
+			end
+		end
+		self:Tint("GameTitle", "#FFE6C2", nil)
+		self:Tint("Eyebrow", "#F08A3C", nil)
+		self:Tint("Instruction", "#D9C3A8", nil)
+		self:Tint("RoundText", "#FFE6C2", nil)
+		self:Tint("ScoreText", "#FFC66B", nil)
+		self:Tint("InputHint", "#BFA88E", nil)
+		self:Tint("ActionButton", "#2B1406", "#F08A3C")
+		self:Tint("ProgressTrack", nil, "#2A211B")
+		self:Tint("ProgressTrack/Fill", nil, "#FF9A45")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tint(string path, string fontHex, string spriteHex)
+		-- Recolors a shared control for this sequence; Cancel puts the authored colors back.
+		local part = self:Part(path)
+		if not isvalid(part) then return end
+		local label = part.TextGUIRendererComponent
+		local sprite = part.SpriteGUIRendererComponent
+		table.insert(self._T.tints, { entity = part,
+			fontColor = label ~= nil and label.FontColor or nil, spriteColor = sprite ~= nil and sprite.Color or nil })
+		if fontHex ~= nil and label ~= nil then label.FontColor = Color.FromHexCode(fontHex) end
+		if spriteHex ~= nil and sprite ~= nil then sprite.Color = Color.FromHexCode(spriteHex) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SyncCostume()
+		-- Uses the current expedition member's clothes while reserving the hands for the pickaxe.
+		local source = self._T.source
+		local avatar = self:Part("MiningPanel/Miner/Avatar")
+		if not isvalid(source) or not isvalid(avatar) then return end
+		local from = source.CostumeManagerComponent
+		local into = avatar.CostumeManagerComponent
+		if from == nil or into == nil then return end
+		for _, slot in ipairs({ "Body", "Cap", "Cape", "Coat", "EarAccessory", "Ear", "EyeAccessory", "FaceAccessory", "Face", "Glove", "Hair", "Longcoat", "Pants", "Shoes" }) do
+			local key = "Custom" .. slot .. "Equip"
+			if into[key] ~= from[key] then into[key] = from[key] end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Pose(table round)
+		-- Retries a pose until the native avatar body is ready; never loops a completed strike.
+		local avatar = self:Part("MiningPanel/Miner/Avatar")
+		if not isvalid(avatar) or round.miningPose == round.phase then return end
+		local body = avatar.AvatarGUIRendererComponent:GetBodyEntity()
+		if not isvalid(body) then return end
+		local ok = false
+		if round.phase == "FEEDBACK" then
+			ok = _AvatarMotionPresenterLogic:PlayCustomAction(avatar, "swingO1", "swingO1", SpriteAnimClipPlayType.Onetime, 2.4)
+		else
+			local state = round.phase == "MOVING" and MapleAvatarBodyActionState.Walk or MapleAvatarBodyActionState.Stand
+			ok = _AvatarMotionPresenterLogic:PlayBodyActionState(avatar, state, true, 1)
+		end
+		if ok then round.miningPose = round.phase end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Frame(table round, number elapsed)
+		-- Keeps an upright quarter-donut above the hand; only the gauge mirrors across the ore.
+		local miner = self:Part("MiningPanel/Miner")
+		local pickaxe = self:Part("MiningPanel/Miner/Pickaxe")
+		local gauge = self:Part("MiningPanel/Arc")
+		local avatar = self:Part("MiningPanel/Miner/Avatar")
+		if not isvalid(miner) or not isvalid(pickaxe) or not isvalid(gauge) or not isvalid(avatar) then return end
+		local radians = (round.orbitAngle or 45) * math.pi / 180
+		local x, y = math.cos(radians) * 275, math.sin(radians) * 70 - 40
+		local side = x >= 0 and 1 or -1
+		miner.UITransformComponent.anchoredPosition = Vector2(x, y)
+		avatar.AvatarGUIRendererComponent.FlipX = side < 0
+		local swing = 0
+		if round.phase == "FEEDBACK" then
+			swing = math.sin(math.min(1, elapsed / 0.3) * math.pi)
+		end
+		local strike = y > -40 and 110 or 65
+		-- Match the needle after its parent's rotation and horizontal mirror. Feedback starts here.
+		local windup = side * (45 - round.angle)
+		local rotation = windup + (side * strike - windup) * swing
+		local gripX, gripY = 0 - side * 16, -10
+		pickaxe.UITransformComponent.anchoredPosition = Vector2(gripX, gripY)
+		pickaxe.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
+		local originX, originY = x + gripX, y + gripY
+		-- A fixed 45-degree offset makes the arc ends horizontal/vertical. Mirror only left/right.
+		gauge.UITransformComponent.anchoredPosition = Vector2(originX, originY)
+		gauge.UITransformComponent.UIRotation = Vector3(0, 0, side * 45)
+		gauge.UITransformComponent.UIScale = Vector3(side, 1, 1)
+		gauge.Enable = round.phase ~= "MOVING"
+		self:Pose(round)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartMove(table round, number now)
+		-- Advances clockwise NE -> SE -> SW -> NW, with the input still locked.
+		round.phase = "MOVING"
+		round.phaseAt = now
+		round.orbitFrom = round.orbitAngle
+		round.quadrant = round.quadrant % 4 + 1
+		self:Frame(round, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Move(table round, number elapsed)
+		-- Eases around the ore instead of crossing through its center.
+		local progress = math.max(0, math.min(1, elapsed / self.MoveSeconds))
+		local eased = progress * progress * (3 - 2 * progress)
+		round.orbitAngle = round.orbitFrom - 90 * eased
+		self:Frame(round, elapsed)
+		if progress < 1 then return false end
+		self:SyncCostume()
+		local names = { "NE", "SE", "SW", "NW" }
+		log("[VRF] MINING_ORBIT_ARRIVE quadrant=" .. names[round.quadrant] .. " hits=" .. tostring(round.hits))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		-- Restores the shared scene and control layout on completion, exit, or retry.
+		if self._T.saved == nil then return end
+		for _, row in ipairs(self._T.saved) do
+			if isvalid(row.entity) then
+				row.entity.Enable = row.enabled
+				row.entity.UITransformComponent.anchoredPosition = row.position
+				row.entity.UITransformComponent.RectSize = row.size
+				if row.rotation ~= nil then row.entity.UITransformComponent.UIRotation = row.rotation end
+				if row.scale ~= nil then row.entity.UITransformComponent.UIScale = row.scale end
+				if row.padding ~= nil then row.entity.TextGUIRendererComponent.Padding = row.padding end
+				if row.alignment ~= nil then row.entity.TextGUIRendererComponent.HorizontalAlignment = row.alignment end
+				if row.fontSize ~= nil then
+					row.entity.TextGUIRendererComponent.FontSize = row.fontSize
+					row.entity.TextGUIRendererComponent.MinSize = row.minSize
+					row.entity.TextGUIRendererComponent.MaxSize = row.maxSize
+				end
+			end
+		end
+		local track = self:Part("ProgressTrack")
+		if self._T.progressIndex ~= nil and isvalid(track) then
+			_UILogic:SetSiblingIndex(track.UITransformComponent, self._T.progressIndex)
+		end
+		self._T.progressIndex = nil
+		for _, row in ipairs(self._T.tints or {}) do
+			if isvalid(row.entity) then
+				if row.fontColor ~= nil then row.entity.TextGUIRendererComponent.FontColor = row.fontColor end
+				if row.spriteColor ~= nil then row.entity.SpriteGUIRendererComponent.Color = row.spriteColor end
+			end
+		end
+		self._T.tints = nil
+		local miner = self:Part("MiningPanel/Miner")
+		if isvalid(miner) then miner.Enable = false end
+		local ore = self:Part("MiningPanel/OreArt")
+		if isvalid(ore) then ore.UITransformComponent.UIScale = Vector3(1, 1, 1) end
+		_ManualExplorationMiningArtLogic:SetOreProgress(0, 1)
+		self._T.saved = nil
+		self._T.source = nil
+		log("[VRF] MINING_ORBIT_END restored=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases all temporary ownership when play ends.
+		self:Cancel()
+	end
+end

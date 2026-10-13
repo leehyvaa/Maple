@@ -5,6 +5,16 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	property table MonsterPoses = {}
 	property number MaxBodyMotionsPerSecond = 2
 	property table PreviewContext = nil
+	-- Native-size growth: a 58px reference clip draws at 75px; larger clips grow by size^0.85 until the tier cap.
+	property number MonsterArtReferencePx = 58
+	property number MonsterArtReferenceDrawn = 75
+	property number MonsterArtGrowth = 0.85
+	property number MonsterArtMaxWidth = 190
+	property number MonsterArtMaxHeight = 150
+	property number BossArtMaxWidth = 320
+	property number BossArtMaxHeight = 260
+	-- Bosses draw this much larger than the capped size so every boss reads as a boss.
+	property number BossArtBoost = 1.4
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -48,6 +58,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			record.entity:DisconnectEvent(SpriteGUIAnimPlayerChangeFrameEvent, record.monsterImageConnection)
 		end
 		record.monsterImageConnection, record.monsterImageFrames = nil, nil
+		record.monsterImagePivotShift, record.monsterImagePivotFlip = nil, nil
 		self:ResetMonsterPose(record)
 		if isvalid(record.entity) then
 			if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = 1
@@ -226,7 +237,17 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			and not record.dead and record.hp > 0 and (record.motionPlayRate or 1) or 1
 		-- Custom avatar actions capture cadence/replay at start; keep existing GUI pause/rate controls.
 		if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = actorRate
-		else record.entity.SpriteGUIRendererComponent.PlayRate = (record.dead and deathRate or actorRate) * motionRate end
+		else record.entity.SpriteGUIRendererComponent.PlayRate = (record.dead and deathRate or actorRate) * motionRate
+			* self:MonsterClipRate(record) end
+		-- Facing can change between frames; re-mirror the pivot shift on the same per-frame pass.
+		self:ApplyMonsterImageOffset(record)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number MonsterClipRate(table record)
+		-- Some native clips are authored too fast for the combat board; slow only those monsters' sprite playback.
+		local rates = {boss_crimson_balrog = 0.6, mon_ruins_crimson_balrog_elite = 0.6}
+		return rates[record.monsterId or ""] or 1
 	end
 
 
@@ -282,7 +303,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		_ResourceService:PreloadAsync({ruid}, function()
 			-- Browsing may have moved on while native loading yielded; do not parse obsolete clips.
 			if not self:HasMonsterImageWaiter(loading) then self:FinishMonsterImageRead(ruid,loading,nil) return end
-			local frames = {sizes = {}, width = 0, height = 0}
+			local frames = {sizes = {}, pivots = {}, width = 0, height = 0}
 			local kind = _ResourceService:GetTypeAndWait(ruid)
 			if not self:HasMonsterImageWaiter(loading) then self:FinishMonsterImageRead(ruid,loading,nil) return end
 			if kind == ResourceType.AnimationClip then
@@ -294,6 +315,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 						if sprite ~= nil and sprite.Width > 0 and sprite.Height > 0 then
 							local size = Vector2(sprite.Width, sprite.Height)
 							frames.sizes[frame.FrameIndex] = size
+							frames.pivots[frame.FrameIndex] = sprite.Pivot.x
 							frames.first = frames.first or size
 							frames.width = math.max(frames.width, size.x)
 							frames.height = math.max(frames.height, size.y)
@@ -306,6 +328,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 				if sprite ~= nil and sprite.IsLoadComplete and sprite.Width > 0 and sprite.Height > 0 then
 					frames.first = Vector2(sprite.Width, sprite.Height)
 					frames.sizes[0], frames.width, frames.height = frames.first, sprite.Width, sprite.Height
+					frames.pivots[0] = sprite.Pivot.x
 				end
 			end
 			if frames.first == nil then
@@ -374,6 +397,21 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method number MonsterArtScale(table record, table frames, Vector2 fitBox)
+		-- Never smaller than the legacy box fit, so small monsters keep their size while large art stops shrinking to slime size.
+		local fit = math.min(fitBox.x / frames.width, fitBox.y / frames.height)
+		local characteristic = math.sqrt(frames.width * frames.height)
+		local natural = self.MonsterArtReferenceDrawn / self.MonsterArtReferencePx
+			* (characteristic / self.MonsterArtReferencePx) ^ (self.MonsterArtGrowth - 1)
+		local maxW = record.boss and self.BossArtMaxWidth or self.MonsterArtMaxWidth
+		local maxH = record.boss and self.BossArtMaxHeight or self.MonsterArtMaxHeight
+		local cap = math.min(maxW / frames.width, maxH / frames.height)
+		local scale = math.max(fit, math.min(natural, cap))
+		if record.boss then scale = scale * self.BossArtBoost end
+		return scale
+	end
+
+	@ExecSpace("ClientOnly")
 	method void FitMonsterImageFrame(table record, integer frameIndex)
 		-- One uniform pixel scale per clip keeps frame proportions and places every lower edge at the HP baseline.
 		local frames, box = record.monsterImageFrames, record.monsterImageBox
@@ -381,11 +419,30 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if box.x <= 0 or box.y <= 0 or frames.width <= 0 or frames.height <= 0 then return end
 		local size = frames.sizes[frameIndex] or frames.first
 		local fitBox = record.artBaseSize or box
-		local scale = math.min(fitBox.x / frames.width, fitBox.y / frames.height)
+		local scale = self:MonsterArtScale(record, frames, fitBox)
 		local renderer = record.entity.SpriteGUIRendererComponent
 		renderer.PreserveSprite = PreserveSpriteType.None
-		renderer.LocalPosition = Vector2(0, 0)
 		renderer.LocalScale = Vector2(size.x * scale / fitBox.x, size.y * scale / fitBox.y)
+		-- Native art centers the frame box, but the body sits on the sprite pivot; spears/wings/tails push it sideways.
+		local pivotX = frames.pivots ~= nil and frames.pivots[frameIndex] or nil
+		record.monsterImagePivotShift = pivotX ~= nil and (0.5 - pivotX) * size.x * scale * box.x / fitBox.x or 0
+		record.monsterImagePivotFlip = nil
+		self:ApplyMonsterImageOffset(record)
+		if record.monsterPivotLogged ~= record.monsterId and not Environment:IsPublishedPlay() then
+			record.monsterPivotLogged = record.monsterId
+			log("[VRF] monster pivot id=" .. tostring(record.monsterId) .. " pivotX=" .. tostring(pivotX)
+				.. " shift=" .. tostring(record.monsterImagePivotShift) .. " localX=" .. tostring(renderer.LocalPosition.x))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMonsterImageOffset(table record)
+		-- Keeps the sprite pivot under the actor anchor (HP bar and status row) for both facings.
+		if record.avatar or record.monsterImagePivotShift == nil or not isvalid(record.entity) then return end
+		local renderer = record.entity.SpriteGUIRendererComponent
+		if record.monsterImagePivotFlip == renderer.FlipX then return end
+		record.monsterImagePivotFlip = renderer.FlipX
+		renderer.LocalPosition = Vector2(renderer.FlipX and -record.monsterImagePivotShift or record.monsterImagePivotShift, 0)
 	end
 
 

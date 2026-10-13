@@ -147,7 +147,7 @@ class LiveAutoNodePresentation(unittest.TestCase):
             run.liveAuto=false;party.pendingActivity={kind='NONE'}
             party.pendingEncounter={kind='SQUAD',otherPartyId='P02'}
             _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function()return party end}
-            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end,IsManualMiniGameAutoResolved=ManualMiniGameAutoResolvedByRules}
             _AutoExplorationPolicyCatalogLogic={HasStrategyPlan=function()return true end}
             _AutoExplorationEncounterLogic={ResolveActingDirective=function()return 'SAFE'end,
                 ResolveAutoEncounter=function()return 'RIVAL_PLUNDER_PARTY_INVALID'end}
@@ -179,7 +179,7 @@ class LiveAutoNodePresentation(unittest.TestCase):
         self.lua.execute('''
             run.liveAuto=false;party.pendingEncounter={kind='SQUAD'}
             _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function()return party end}
-            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end,IsManualMiniGameAutoResolved=ManualMiniGameAutoResolvedByRules}
             _AutoExplorationPolicyCatalogLogic={HasStrategyPlan=function()return true end}
             _AutoExplorationEncounterLogic={ResolveActingDirective=function()return 'SAFE'end,
                 ResolveAutoEncounter=function(_,r,p)p.pendingEncounter={kind='NONE'};return 'EVENT_PRESENTATION'end}
@@ -214,7 +214,7 @@ class LiveAutoNodePresentation(unittest.TestCase):
         self.lua.execute('''
             run.liveAuto=false;run.turn=7;run.elapsedTicks=110
             _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function()return party end}
-            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end,IsManualMiniGameAutoResolved=ManualMiniGameAutoResolvedByRules}
             _AutoExplorationPolicyCatalogLogic={HasStrategyPlan=function()return false end,GetInteger=function()return 100 end}
             _AutoExplorationEncounterLogic={ResolveActingDirective=function()return 'SAFE'end}
             _ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation=function()
@@ -399,7 +399,7 @@ class AutoMiniGamePresentationBoundary(unittest.TestCase):
             _ExplorationRunVersionLogic={GraphSchemaVersion=1,RunRuleVersion='v',RunRulesVersion='v'}
             _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
                 if key=='MANUAL_MINIGAME_AUTO_RESOLVE' then return 1 end
-                return 100 end}
+                return 100 end,IsManualMiniGameAutoResolved=ManualMiniGameAutoResolvedByRules}
             _ManualExplorationRunDomainLogic={EnsureGraphSchema=function()return true end}
             _ManualExplorationPartyDomainLogic={EnsureDiscoveredNodeTypes=function()end}
             _ExplorationRunQueryLogic={GetNodeForRun=function()return {nodeType='FARMING'}end,GetBossNodeId=function()return 'B'end}

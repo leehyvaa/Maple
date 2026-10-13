@@ -890,3 +890,59 @@ MINIGAME_TEST_RUN의 Navigate 전환 완료 뒤 기존 StartGatheringPresentatio
 수정 후 03:16:59 APPROACH_HELP_PAUSE_PASS rootEnabled=true elapsed=0.172, 03:17:02 APPROACH_HELP_RESUME_PASS choicesVisible=true manualInput=false를 확인했다. 화면 소유권 전환 완료 뒤의 관찰이며 스크린샷 판독이 아니다. 전리품 진입 timeout을 클라이언트 보류 상태에 주입해 03:17:37 REWARD_TIMEOUT_NATIVE_PASS owner=MANUAL_DUNGEON exit=true stepPaused=true를 확인했다. 실제 네트워크 장애를 발생시켰다는 의미는 아니다.
 
 첫 검증에서 잘못된 실행 컨텍스트·고정 던전 입력 누락·빈 대원 ID를 사용한 probe assertion 실패가 있었고, 입력을 수정하여 다시 확인했다. 전체 실행 오류 0으로 보고하지 않는다. 마지막 정상 대상 진입인 03:15:53 이후 검증·정리 구간 normal Error 0이다. 03:18:18 클라이언트 컨텍스트/타이머/화면 상태와 서버 fixture를 해제하고 HOME 복귀 후 Stop했다. Maker 편집 모드로 종료했다. 저장 호출·키·주기 변경은 없으며 운영 크레딧 실측은 이번 범위가 아니다.
+
+
+## 채광 중앙 광물·순환 캐릭터 UI (2026-10-11)
+
+사용자 승인 엔진 26.10.0.0에서 기획을 먼저 갱신하고 구현했다. 중앙 광물, 북동→남동→남서→북서 순환 아바타, 곡괭이 타격과 상단 추적 원호, 중앙 하단 진행도·타격 횟수·내려치기/SPACE를 적용했다. MiningPanel 밖의 기존 UI 엔티티 변경은 0개이며 색 판정·진행도·점수 공식은 유지한다. 정적 광물과 곡괭이는 편집용 선·다각형을 PixelGUIRenderer 자식으로 그린다. 색 띠는 판정 각도와 같은 직선 끝단을 사용한다. 부모 면을 그리는 Pixels는 자식 밝은 면보다 뒤에 두고, 하단 배경은 공용 진행 막대보다 뒤에 배치한다.
+
+공용 `SupportClearPresentationTimers`에서 Timing.Cancel을 먼저 호출하여, 화면을 닫을 때 공유 타이머만 없어지고 캐릭터·컨트롤 배치가 남던 문제도 수정했다. 채광 진행 중의 재도전·메뉴 복귀·자물쇠 진입을 검사했다.
+
+최종 Maker Refresh→빌드→Play에서 빌드 Error 0 / Warning 0, normal Error 0. 화면 진입은 Navigate(OPEN_MINIGAME_TEST→START_MINIGAME_TEST), 종료는 Navigate(OPEN_MINIGAME_TEST→OPEN_PRODUCT_HOME)를 사용하고 전환 완료·현재 화면·idle을 확인했다. `MINING_NATIVE_PASS quadrants=NE,SE,SW,NW,NE swings=4 gaugeAbove=true progress=112 pixels=true inputLock=true`, 실제 keyboard_input(Space)의 `zone=GREEN timeout=false hits=5 progress=217`, `MINING_EXIT_PASS timer=0 restored=true scoreX=-385`, `LOCK_AFTER_MINING_PASS layoutRestored=true miningActor=false kind=LOCKPICK`가 근거다. 네이티브 통합 검사는 클라이언트 타이머 콜백에서 준비·피드백·이동의 시계만 앞당겼으며, 실제 body의 swingO1 이벤트 4회, 도형 픽셀, UI 좌표, 중복 입력 차단을 검사했다. SPACE는 Maker 입력 도구로 별도 확인했다. 홈 복귀 완료 후 Stop했다.
+
+호스트 회귀 25개 통과(타이밍·연출·해제 18, 위험 미니게임 1/내부 단언 28개, 서버 공개 DTO 6). UIBuilder strict lint 통과(기존 경고 164), git diff --check 통과. 초기 도형 렌더 미표시와 검증 스크립트의 직접 실행 중단·조기 상태 단언 실패를 수정·분리한 뒤 위 최종 검사 구간을 다시 실행했다. 실제 탐험의 보상 저장은 실행하지 않았고 모바일 실기기 검증은 포함하지 않는다.
+
+최종 원본 로그와 검사 스크립트: `C:/Users/djthe/AppData/Local/Temp/mining-orbit-tN8ZLM/`의 `final-normal.json`, `final-build.json`, `native-scheduled.json`, `exit-lock-check.json`, `lock-check.json`.
+
+### 바늘·곡괭이 동시 왕복 보완 (2026-10-11)
+
+입력 대기 중 곡괭이가 고정되던 동작을 수정했다. Timing.Sample에서 바늘과 곡괭이를 갱신하고, Presenter.Frame은 같은 round.angle로 곡괭이를 회전시킨다. 네 대각 위치 모두 바늘과 회전 변화량이 같으며, 타격은 누른 순간의 각도에서 이어진다. 게이지는 움직이는 곡괭이 위를 계속 따라간다.
+
+26.10.0.0 Maker Refresh→빌드→Play에서 `MINING_NEEDLE_SYNC_PASS quadrants=4 samples=20 sameFrame=true bounce=true strikeContinuous=true`를 확인했다. 실제 반복 타이머의 연속 관측도 `MINING_LIVE_SYNC_PASS samples=16 changed=15 reversed=true`로 통과했다. 전자는 검증 콜백에서 시간 차이를 주입해 네 방향을 검사했고, 후자는 정상 타이머가 진행되는 동안 네이티브 UI 각도를 관측했다. 실제 keyboard_input(Space)는 `zone=RED timeout=false hits=1 progress=28` 한 번으로 판정됐다. Navigate 메뉴 복귀 후 `MINING_EXIT_PASS timer=0 restored=true scoreX=-385.0`, 자물쇠 재진입 후 `LOCK_AFTER_MINING_PASS`를 확인하고 홈 복귀·Stop했다.
+
+호스트 타이밍 회귀 20개 통과, 최종 빌드 Error 0 / Warning 0 및 normal Error 0. 원본 근거는 같은 임시 폴더의 `needle-sync.json`, `needle-sync-normal.json`, `needle-sync-build.json`이다. 기획 상세·UI 명세·아키텍처·상태표도 동기화 규칙에 맞춰 갱신했다.
+
+### 광물 파괴 이미지 4단계 적용 (2026-10-12)
+
+사용자가 현재 엔진 26.10.0.0 유지를 승인했다. 생성한 투명 PNG 4개를 sprite로 등록하고 기존 도형 광물·균열을 `OreArt/Stage1`~`Stage4`로 교체했다. 원본·RUID는 `output/imagegen/ore-break-stages-20261012/manifest.json`, 재생성 경로는 `patch_mining_orbit_ui.cjs` → `patch_mining_ore_sprites.cjs`다. 진행도 0%는 온전함, 0% 초과~50% 미만은 잔금, 50% 이상~100% 미만은 큰 균열, 100%는 부서짐이며 항상 한 장만 활성화한다. 파란 판정은 즉시 마지막 단계로 넘어가고 0.3초 타격 피드백 후 종료한다. 시작·재시도·취소 시 첫 이미지와 기본 크기를 복원한다.
+
+Maker Refresh→빌드→Play 후 Navigate(`OPEN_MINIGAME_TEST`→`START_MINIGAME_TEST`)로 실제 연습 화면에 진입했다. 12:34:04 `ORE_RESOURCES_PASS loaded=4 size=1254x1254`로 실제 리소스 로딩을 확인했다. 12:35:21~23의 네이티브 타이머 검사는 준비·이동 시계를 앞당기고 초록 구간 각도를 지정한 뒤 입력 핸들러와 같은 `Press()`를 호출했다. 진행도 0→105→210→315→420에서 단계 1→2→3→3→4, 각 RUID 일치, 활성 이미지의 `EnabledInHierarchy`, 중복 입력 차단, 부서진 이미지의 피드백 유지, 완료·재시도 초기화를 검사했다. 최종 근거는 `ORE_NATIVE_PASS stages=1,2,3,3,4 exclusive=true rubbleFeedback=true completed=true retry=1`이다. 이는 네이티브 리소스·표시 상태 검사이며 스크린샷 판독이나 실제 탐험 보상 저장 검사는 아니다.
+
+호스트 타이밍 회귀 21개 통과. UIBuilder strict lint, 광물 영역 밖 변경 0개, 광물 패치 재적용 동일성, `git diff --check`를 확인했다. 최종 빌드 Error 0 / Warning 0, normal Error 0. normal Warning 10개는 운영 전송 설정 미지정과 시작 smoke 지연 경고였으며 광물 관련 경고는 없었다. Stop으로 편집 모드에 복귀했다. 선별 원본 로그·빌드 집계·검증 스크립트는 `C:/Users/djthe/AppData/Local/Temp/mining-ore-AW0u8F/verification.json`에 보관했다. 상세 기획·UI 명세·아키텍처·상태표·자산 편집 안내도 현재 구현과 맞췄다.
+
+### develop 우선 병합 검증 (2026-10-12)
+
+`origin/develop`의 `585b07d38`을 `feature/Monster`의 `c1fab19de`에 병합했다. 충돌은 `ManualExplorationUI.ui`와 `LocaleAdventureData.csv`였다. UIBuilder로 세 버전의 엔티티를 비교하니 develop의 변경 35개와 Monster의 변경 391개는 실제 경로가 겹치지 않았다. develop UI를 기준으로 Monster의 미니게임 빌더를 적용하고 기존 저장본의 게이지 스프라이트 설정 4개를 복원했다. develop의 UI 변경·삭제를 모두 보존했고 미니게임 밖 추가 변경은 0개다. 최종 엔티티는 931개이며 새로 생성된 미니게임 자식 UUID를 하드코딩한 mLua 참조는 없었다.
+
+번역 충돌의 기존 `ui.manual.117`·`.118`은 develop 값을 유지했다. 색 구간 방식의 채광 안내·버튼은 Monster 이력에서 복원한 별도 키 `ui.minigame.mining_instruction`·`ui.minigame.mining_action`으로 연결했다. 개발 브랜치에서만 변경된 파일 중 이 키 연결 때문에 수정한 ActivityPresenter를 제외한 423개 파일은 develop 그대로다. 공용 CSV 4개의 develop 변경 셀·행 추가·삭제, 번역 JSON의 develop 변경값도 보존 검사에 통과했다. 데이터 편집 안내를 새 키에 맞춰 갱신했으며 기획 의도 변경은 없다.
+
+호스트 회귀 72개 통과: 타이밍 21, 위험 미니게임 1(내부 단언 28), 채집·함정 소비 6, 자동 탐험 표현 26, 미니게임 투영 6, 파티 JSON 투영 4, 기능 개방 8. UIBuilder strict lint 및 `git diff --check` 통과. Maker 26.10.0.0 Refresh→빌드→Play에서 빌드 Error 0 / Warning 0, normal Error 0을 확인했다. 12:55:15 `STARTUP_CONTENT_OK datasets=203 rows=40515`, 12:56:53 `MERGE_BINDINGS_PASS oreSprites=4 localeKeys=2 developAccessGate=preserved`가 기동·광물 RUID 바인딩·한국어 문구의 근거다.
+
+develop의 `ShowcaseMenuUILogic.CanAccess`는 Maker Play와 서버의 `OPERATOR_ADMIN_ENABLED`를 요구한다. 현재 계정에서는 Navigate(`OPEN_MINIGAME_TEST`)가 정책에 따라 차단되어 현재 화면이 PRODUCT_HOME으로 유지됐으므로 이번 병합에서 타격·단계 전환의 네이티브 시연을 통과했다고 보고하지 않는다. 권한 검사는 변경하지 않았다. 운영 전송 설정 미지정·시작 smoke 지연 경고는 있었고, 편집 모드로 Stop하여 대기하던 검증 타이머도 종료했다. 선별 로그·보존 검사 스크립트는 `C:/Users/djthe/AppData/Local/Temp/monster-develop-merge-vh4d57/`에 보관했다.
+
+
+### Maker 시연 메뉴 복구 (2026-10-12)
+
+develop 병합으로 들어온 시연 접근 조건이 운영자 권한이 없는 Maker 계정의 본부 버튼과 모든 시연 경로를 숨기고 있었다. ShowcaseMenuUILogic.CanAccess는 Maker Play·비배포 환경만 검사하고, HeadquartersLifecycleSupportLogic의 ShowcaseMenuButton에서는 OPERATOR_ADMIN_ENABLED 의존성을 제거했다. 운영 관리 버튼·운영 명령과 서버 권한 검사는 유지한다. UI 투어 카탈로그는 현재 UI에서 재생성했으며 43개 그룹·192개 페이지다.
+
+Maker map01, CoreVersion 26.10.0.0에서 Refresh 후 build Error 0·Warning 0. 실제 본부/시연 메뉴의 ButtonClickEvent가 호출하는 Navigate 경로로 스킬·사운드·배경·미니게임·UI 둘러보기 진입, 대상 루트 EnabledInHierarchy/VisibleInHierarchy, 이전 메뉴의 숨김과 본부 복귀를 확인했다. 운영 권한은 false였고 운영 버튼은 숨김을 유지했다. UI 투어 전체 192개 페이지 순환은 호스트 회귀로 검사했으며, 네이티브에서는 진입 페이지와 시연 메뉴 복귀를 확인했다.
+
+- 13:07:19 `[VRF] DEMO_HOME_PASS entryVisible=true operator=false`
+- 13:07:25 `[VRF] DEMO_RESTORE_PASS demos=5 homeReturn=true`
+- 13:06:26 `[VRF] DEMO_MINING_PASS stages=1,2,3,3,4 progress=420 feedback=true retry=1`
+- 13:06:28 `[VRF] DEMO_RUNTIME_PASS mining=true lock=true cleanup=true home=true`
+- 13:07:54 `[VRF] DEMO_ART_CONNECTION_PASS actors=true workspace=D:\NexonMaple\Maple`
+
+초기 스킬 시연 진입 때 로컬 아트 저장 도구가 꺼져 있어 13:06:00에 GET /v1/presets ClientRetryExceeded가 1회 발생했다. 현재 체크아웃의 preset-service.cjs를 시작한 뒤 같은 Play에서 다섯 메뉴를 다시 검증했고, 13:07:19~13:07:54 최종 구간의 runtime Error는 0이다. 실제 아트 저장 위치와 캐릭터·표적 생성도 확인했다. 보정값 저장 요청은 보내지 않았다. 운영 전송 설정 미지정 경고는 별도로 남아 있다.
+
+호스트 검사 31개 통과: ui_tour.test.cjs 6개, ui_tour_runtime_regression.py 17개, launch_feature_gate_regression.py 8개. 배포·비Maker 차단과 버튼 이벤트 해제는 호스트에서 검사했으며 실제 출시 실행은 하지 않았다. Maker는 Stop하여 편집 모드로 반환했다.

@@ -16,6 +16,7 @@ class UITourRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('UITourUILogic')
         self.h.load_class('UITourCatalogLogic')
+        self.h.load_class('ShowcaseMenuUILogic')
         install_native_localization(self.h)
         self.lua = self.h.lua
         copies = {}
@@ -97,7 +98,11 @@ class UITourRegression(unittest.TestCase):
             for _,path in ipairs({'PreviewHost','Toolbar','Toolbar/Title','Toolbar/Source','Toolbar/Previous','Toolbar/Next','Toolbar/Close'})do
                 local e=newEntity(path,nil);e.TextGUIRendererComponent={Text=''};e.CanvasGroupComponent={Interactable=false,GroupAlpha=1};world[shell..path]=e
             end
-            world['/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/OpsHeader/UITourButton']=newEntity('Entry',nil)
+            for _,name in ipairs({'Skill','Sound','Background','MiniGame','UITour','Close'})do
+                world['/ui/ShowcaseMenuUI/ScreenRoot/Window/'..name]=newEntity(name,nil)
+            end
+            _FeatureClientLogic={IsEnabled=function()error('Maker demos must not require operator flags')end}
+            menu=_ShowcaseMenuUILogic;menu:OnBeginPlay()
             tour=_UITourUILogic;pages=_UITourCatalogLogic:Pages()
             for _,page in ipairs(pages)do
                 if not originals[page.group]then
@@ -145,20 +150,37 @@ class UITourRegression(unittest.TestCase):
 
     def test_entry_close_and_cleanup_use_real_button_callbacks(self):
         self.lua.execute('''
-            world['/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/OpsHeader/UITourButton']:SendEvent(ButtonClickEvent)
-            assert(routes[#routes]=='OPEN_UI_TOUR')
+            assert(menu:CanAccess() and #menu.Bindings==6)
+            for _,choice in ipairs({
+                {'Skill','OPEN_SKILL_SHOWCASE'},{'Sound','OPEN_SOUND_SHOWCASE'},
+                {'Background','OPEN_BACKGROUND_SHOWCASE'},{'MiniGame','OPEN_MINIGAME_TEST'},
+                {'UITour','OPEN_UI_TOUR'},{'Close','OPEN_PRODUCT_HOME'}
+            })do
+                world['/ui/ShowcaseMenuUI/ScreenRoot/Window/'..choice[1]]:SendEvent(ButtonClickEvent)
+                assert(routes[#routes]==choice[2])
+            end
             tour:Control('Toolbar/Close'):SendEvent(ButtonClickEvent)
-            assert(routes[#routes]=='OPEN_OPERATIONS_ADMIN')
+            assert(routes[#routes]=='OPEN_SHOWCASE_MENU')
             local old=tour.Roots[1];tour:OnEndPlay()
             assert(old.destroyed and #tour.Roots==0 and #tour.Bindings==0 and not tour.IsOpen)
+            menu:OnEndPlay();assert(#menu.Bindings==0)
+            for _,name in ipairs({'Skill','Sound','Background','MiniGame','UITour','Close'})do
+                assert(#world['/ui/ShowcaseMenuUI/ScreenRoot/Window/'..name].connections==0)
+            end
             assert(before==originalFingerprint())
         ''')
 
-    def test_published_environment_hides_entry_and_rejects_open(self):
+    def test_published_and_non_maker_environments_reject_demo_access(self):
         self.lua.execute('''
             tour:OnEndPlay();published=true;tour:OnBeginPlay();tour:Open()
             assert(not tour.IsOpen)
-            assert(not world['/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/OpsHeader/UITourButton'].Enable)
+            assert(not menu:CanAccess())
+            world['/ui/ShowcaseMenuUI/ScreenRoot/Window/UITour']:SendEvent(ButtonClickEvent)
+            assert(#routes==0)
+            published=false;maker=false
+            assert(not menu:CanAccess())
+            world['/ui/ShowcaseMenuUI/ScreenRoot/Window/MiniGame']:SendEvent(ButtonClickEvent)
+            assert(#routes==0)
         ''')
 
     def test_failed_preview_does_not_trap_the_next_button(self):

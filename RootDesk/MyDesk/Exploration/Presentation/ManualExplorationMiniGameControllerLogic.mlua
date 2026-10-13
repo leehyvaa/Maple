@@ -71,15 +71,18 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			c.LockPanel, c.SpikePanel, c.ArrowPanel, c.MiniGameActionButton,
 			c.MiniGameTitle, c.MiniGameInstruction, c.MiniGameScore)
 		local steps = _ManualExplorationMiniGameTimingLogic:FindPart("Steps")
-		if isvalid(steps) then steps.Enable = miniGameKind == "MINING" or miniGameKind == "LOCKPICK" end
+		-- Zone gauges report a variable hit count through the progress bar, so the fixed step dots stay hidden.
+		if isvalid(steps) then steps.Enable = false end
 		_ManualExplorationMiniGameTimingLogic:SetProgress(0)
 		_ManualExplorationMiniGameTimingLogic:SetLabel("RoundText", "")
 		_ManualExplorationMiniGameTimingLogic:SetLabel("FeedbackText", "")
 		_ManualExplorationMiniGameTimingLogic:SetLabel("InputHint", _PresentationCopyCatalogLogic:Text(
 			(miniGameKind == "MINING" or miniGameKind == "LOCKPICK")
-				and "ui.minigame.input_hint_timing" or "ui.minigame.input_hint_drag"))
-		_ManualExplorationActivityPresenterLogic:PlayGatheringAction({ guardian = c.GatherGuardian,
-			scout = c.GatherScout, mage = c.GatherMage, playCustomAction = c.PlayAvatarCustomAction })
+				and "ui.minigame.input_hint_timing" or miniGameKind == "ARROW_DODGE" and "ui.minigame.visual.arrow_hint" or "ui.minigame.input_hint_drag"))
+		if miniGameKind ~= "MINING" then
+			_ManualExplorationActivityPresenterLogic:PlayGatheringAction({ guardian = c.GatherGuardian,
+				scout = c.GatherScout, mage = c.GatherMage, playCustomAction = c.PlayAvatarCustomAction })
+		end
 		if miniGameKind == "MINING" or miniGameKind == "LOCKPICK" then
 			_ManualExplorationMiniGameTimingLogic:Begin(self:CreateCompletionCallback(sessionKey))
 		elseif miniGameKind == "SPIKE_PATH" then

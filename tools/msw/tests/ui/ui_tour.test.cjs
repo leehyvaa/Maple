@@ -40,7 +40,7 @@ test('preview serialization preserves scale and leaves the whole canvas above th
   assert.ok(p.anchoredPosition.y+p.RectSize.y*p.UIScale.y/2<=540);
   assert.ok(p.anchoredPosition.y-p.RectSize.y*p.UIScale.y/2>=toolbar.anchoredPosition.y+toolbar.RectSize.y/2);
 });
-test('operator-only showcase menu owns the five demos and tour return; preview blocks input',()=>{
+test('Maker-only showcase menu owns the five demos and tour return; preview blocks input',()=>{
   const ops=UIBuilder.read('ui/OperationsAdminUI.ui'),ui=UIBuilder.read('ui/UITourUI.ui');
   assert.equal(ops.find('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton'),null);
   const menu=UIBuilder.read('ui/ShowcaseMenuUI.ui');
@@ -49,7 +49,11 @@ test('operator-only showcase menu owns the five demos and tour return; preview b
   assert.ok(excluded.ShowcaseMenuUI);
   const menuRuntime=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Testing/ShowcaseMenuUILogic.mlua','utf8');
   assert.match(menuRuntime,/Environment:IsMakerPlay\(\)/);
-  assert.match(menuRuntime,/IsEnabled\("OPERATOR_ADMIN_ENABLED"\)/);
+  assert.match(menuRuntime,/not Environment:IsPublishedPlay\(\)/);
+  assert.doesNotMatch(menuRuntime,/OPERATOR_ADMIN_ENABLED/);
+  const home=fs.readFileSync('RootDesk/MyDesk/Expedition/UI/HeadquartersLifecycleSupportLogic.mlua','utf8');
+  assert.match(home,/ShowcaseMenuButton = \{ action = "OPEN_SHOWCASE_MENU", developerOnly = true \}/);
+  assert.match(home,/AdminButton = \{ action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_ADMIN_ENABLED" \}/);
   for(const name of ['Previous','Next','Close'])assert.ok(ui.hasComponent('ScreenRoot/Toolbar/'+name,'MOD.Core.ButtonComponent'));
   assert.equal(ui.getComponent('ScreenRoot/PreviewHost','MOD.Core.CanvasGroupComponent').Interactable,false);
   const runtime=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Testing/UITourUILogic.mlua','utf8');

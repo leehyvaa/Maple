@@ -70,12 +70,13 @@ script MiniGameTestUILogic extends Logic
 			table.insert(self.Connections, { entity = entity, eventType = "INPUT",
 				connection = entity:ConnectEvent(TextInputValueChangeEvent, function() self:Invalidate() end) })
 		end
-		for _, name in ipairs({ "Back", "Retry" }) do
+		for _, name in ipairs({ "Back", "Retry", "MiningVariant" }) do
 			local entity = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/" .. name)
 			local action = name
 			table.insert(self.Connections, { entity = entity, eventType = "BUTTON",
 				connection = entity:ConnectEvent(ButtonClickEvent, function()
 					if action == "Back" then self:Back()
+					elseif action == "MiningVariant" then self:ToggleMiningVariant()
 					elseif self.IsRunning and _UITransitionStatusLogic:IsIdle() then self:StartPractice() end
 				end) })
 		end
@@ -185,7 +186,9 @@ script MiniGameTestUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
-		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.ScreenRoot.Enable then return end
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
+		if self.IsRunning then self:RefreshMiningVariantButton() end
+		if not self.ScreenRoot.Enable then return end
 		self:RefreshLabels()
 		if self.Preview ~= nil then self:RenderPreview()
 		else self:SetText("Preview", self:Copy(self.PendingRequest > 0 and "loading" or "unapplied")) end
@@ -241,7 +244,29 @@ script MiniGameTestUILogic extends Logic
 		result.TextGUIRendererComponent.Text = self:Copy("threshold") .. " " .. tostring(self.Preview.inputThreshold)
 			.. " / " .. tostring(self.Preview.scoreCeiling) .. "    |    " .. self:Copy("isolated")
 		_ManualExplorationMiniGameControllerLogic:OpenMiniGame("default", self.Preview.kind)
+		self:RefreshMiningVariantButton()
 		log("DE-MINIGAME_TEST START kind=" .. self.Preview.kind .. " token=" .. view.ActiveActivity.activityToken)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleMiningVariant()
+		-- Flips the mining chrome design candidate and restarts the round so the other layout shows at once.
+		if not self.IsRunning or self.Preview == nil or self.Preview.kind ~= "MINING" or not _UITransitionStatusLogic:IsIdle() then return end
+		local presenter = _ManualExplorationMiningPresenterLogic
+		_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+		presenter.MiningUIVariant = presenter.MiningUIVariant == "B" and "A" or "B"
+		log("[VRF] DE-MINIGAME_TEST MINING_UI_TOGGLE variant=" .. presenter.MiningUIVariant)
+		self:StartPractice()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshMiningVariantButton()
+		-- Shown only for mining practice; the label names the layout currently on screen.
+		local button = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/MiningVariant")
+		if not isvalid(button) then return end
+		button.Enable = self.Preview ~= nil and self.Preview.kind == "MINING"
+		local isB = _ManualExplorationMiningPresenterLogic.MiningUIVariant == "B"
+		button.TextGUIRendererComponent.Text = self:Copy(isB and "mining_ui_b" or "mining_ui_a")
 	end
 
 	@ExecSpace("ClientOnly")

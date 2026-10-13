@@ -456,6 +456,16 @@ def create_harness():
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
     lua.globals().authoredExplorationRules = lua.table_from(exploration_values)
+    # Mirrors ExplorationRuleCatalogLogic.IsManualMiniGameAutoResolved through the (possibly faked) GetInteger port.
+    lua.execute('''
+        function ManualMiniGameAutoResolvedByRules(self, miniGameKind)
+            if self:GetInteger('MANUAL_MINIGAME_AUTO_RESOLVE') == 1 then return true end
+            local kind = miniGameKind == 'MINING_TIMING' and 'MINING' or (miniGameKind or '')
+            if kind ~= 'MINING' and kind ~= 'LOCKPICK' and kind ~= 'ARROW_DODGE' and kind ~= 'SPIKE_PATH' then return true end
+            return self:GetInteger('MANUAL_MINIGAME_AUTO_' .. kind) == 1
+        end
+        _ExplorationRuleCatalogLogic.IsManualMiniGameAutoResolved = ManualMiniGameAutoResolvedByRules
+    ''')
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
         combat_runtime_values = {row['ruleId']: int(row['integerValue'])
                                  for row in csv.DictReader(rows) if row['valueType'] == 'INTEGER'}
