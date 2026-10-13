@@ -332,7 +332,7 @@ class ArtSimulator(unittest.TestCase):
             end
             s.View={SelectTarget=function() end};s.ReleaseActor=function() end
             p.Register=function() end;p.ApplyActor=function() end
-            _PlacementCombatEffectsPresenterLogic={FitMonsterImageFrame=function() end}
+            _PlacementCombatEffectsPresenterLogic={FitMonsterImageFrame=function() end,ApplyMonsterImageOffset=function() end}
             _UILogic={SetSiblingIndex=function() end}
             s.WritePosition=function() renders=renders+1 end
             -- A native Destroy/Clone can yield back to the frame loop.
@@ -379,7 +379,8 @@ class ArtSimulator(unittest.TestCase):
             local s=_SkillShowcaseSceneLogic
             local bars,huds,reorders=0,0,0
             _PlacementCombatPresenterLogic={RenderBars=function() bars=bars+1 end}
-            _PlacementCombatEffectsPresenterLogic={ApplyMonsterPose=function(_,actor,point) return point end}
+            _PlacementCombatEffectsPresenterLogic={ApplyMonsterPose=function(_,actor,point) return point end,
+                ApplyMonsterImageOffset=function() end}
             _UILogic={SetSiblingIndex=function() reorders=reorders+1 end}
             p.LayoutHud=function() huds=huds+1 end
             local hero=entity('hero');hero.AvatarGUIRendererComponent={}
@@ -415,11 +416,11 @@ class ArtSimulator(unittest.TestCase):
                 GetTypeAndWait=function() reads=reads+1;return 1 end,
                 LoadAnimationClipAndWait=function()
                     return {IsLoadComplete=true,Frames={ToTable=function()
-                        parses=parses+1;return {{FrameIndex=0,FrameSprite={Width=50,Height=100}}} end}} end,
+                        parses=parses+1;return {{FrameIndex=0,FrameSprite={Width=50,Height=100,Pivot=Vector2(.5,0)}}} end}} end,
                 RemoveCaches=function(_,ruids) assert(#ruids==1);releases=releases+1 end,
                 UnloadUnusedResources=function() unloads=unloads+1 end}
             function imageRecord(id)
-                local actor=entity(id);actor.SpriteGUIRendererComponent={}
+                local actor=entity(id);actor.SpriteGUIRendererComponent={FlipX=false,LocalPosition=Vector2(0,0)}
                 return {entity=actor,artPreview=true,monsterImageBox=Vector2(88,74),monsterImageConnection=true}
             end
         ''')
@@ -653,16 +654,20 @@ class ArtSimulator(unittest.TestCase):
     def test_monster_frame_fit_preserves_independent_axis_calibration(self):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'FitMonsterImageFrame'})
         self.runlua('''
-            c.Draft['ACTOR:mon_slime']=preset(0,0,1.5,2,0)
             local record={entity=entity('slime'),avatar=false,monsterId='mon_slime'}
-            record.entity.SpriteGUIRendererComponent={}
+            record.entity.SpriteGUIRendererComponent={FlipX=false,LocalPosition=Vector2(0,0)}
             record.monsterImageFrames={width=50,height=100,first=Vector2(50,100),sizes={}}
             p:Register(record,Vector2(88,74))
             PreserveSpriteType={None=0}
             _PlacementCombatEffectsPresenterLogic:FitMonsterImageFrame(record,0)
             local t,r=record.entity.UITransformComponent,record.entity.SpriteGUIRendererComponent
-            assert(math.abs(t.RectSize.x*r.LocalScale.x-55.5)<.0001)
-            assert(math.abs(t.RectSize.y*r.LocalScale.y-148)<.0001)
+            local baseWidth,baseHeight=t.RectSize.x*r.LocalScale.x,t.RectSize.y*r.LocalScale.y
+            assert(baseWidth>=37 and baseHeight>=74)
+            c.Draft['ACTOR:mon_slime']=preset(0,0,1.5,2,0)
+            p:ApplyActor(record)
+            _PlacementCombatEffectsPresenterLogic:FitMonsterImageFrame(record,0)
+            assert(math.abs(t.RectSize.x*r.LocalScale.x-baseWidth*1.5)<.0001)
+            assert(math.abs(t.RectSize.y*r.LocalScale.y-baseHeight*2)<.0001)
         ''')
 
     def test_damage_number_tween_keeps_calibration_and_releases_ownership(self):

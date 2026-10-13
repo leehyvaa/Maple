@@ -1,6 +1,13 @@
 "use strict";
 
 const categoryTranslations = {
+  "아이템 상세": {
+    "en": "Item Details",
+    "ja": "アイテム詳細",
+    "zh-cn": "物品详情",
+    "zh-tw": "物品詳情",
+    "es": "Detalles del objeto"
+  },
   "RecruitRevealUI": {
     "ja": "RecruitRevealUI",
     "zh-cn": "RecruitRevealUI",

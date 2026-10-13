@@ -12,7 +12,11 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 			spikeHalfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_TARGET_HALF_HEIGHT"),
 			samplePixels = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_SWEEP_SAMPLE_PIXELS"),
 			arenaHalfWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_ARENA_HALF_WIDTH"),
-			arenaHalfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_ARENA_HALF_HEIGHT")
+			arenaHalfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_ARENA_HALF_HEIGHT"),
+			playerBoundX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X"),
+			playerBoundY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y"),
+			playerSpeed = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_SPEED"),
+			pressureGain = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PRESSURE_SPEED_GAIN")
 		}
 		return self.Tuning
 	end
@@ -173,20 +177,21 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 ProjectArrowPlayer(Vector2 touchPoint, UITransformComponent panelTransform)
-		-- Constrains the player's whole marker within the authored arrow arena.
-		local position = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
-		local boundX = math.min(self:GetTuning().arenaHalfWidth, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X"))
-		local boundY = math.min(self:GetTuning().arenaHalfHeight, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y"))
-		return Vector2(math.max(0 - boundX, math.min(boundX, position.x)),
-			math.max(0 - boundY, math.min(boundY, position.y)))
+		-- Converts pointer coordinates before applying the same bounds as keyboard movement.
+		return self:ClampArrowPlayer(_UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform))
 	end
 
 	@ExecSpace("ClientOnly")
-	method Vector2 ArrowInitialPosition(integer index)
-		-- Arrows enter from the right edge only, after a separately timed lane warning.
+	method Vector2 ArrowInitialPosition(integer index, integer cycle)
+		-- Rotates through all four edges; deterministic lane seeds remain reproducible in practice.
 		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
-		return Vector2(_ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X"),
-			row ~= nil and math.max(0 - self:GetTuning().arenaHalfHeight, math.min(self:GetTuning().arenaHalfHeight, row.initialY)) or 0)
+		local tuning = self:GetTuning()
+		local lane = ((row.respawnPhase + cycle * 73) % 220) / 110 - 1
+		local edge = (index - 1 + cycle) % 4
+		if edge == 0 then return Vector2(tuning.arenaHalfWidth, lane * (tuning.arenaHalfHeight - 32)) end
+		if edge == 1 then return Vector2(lane * (tuning.arenaHalfWidth - 32), tuning.arenaHalfHeight) end
+		if edge == 2 then return Vector2(0 - tuning.arenaHalfWidth, lane * (tuning.arenaHalfHeight - 32)) end
+		return Vector2(lane * (tuning.arenaHalfWidth - 32), 0 - tuning.arenaHalfHeight)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -203,27 +208,14 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table StepArrow(integer index, Vector2 current, number elapsed, number speedRate, number delta, Vector2 playerPosition)
-		-- Wraps only after swept collision is tested; a wrap is never treated as a cross-arena hit.
-		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
-		if row == nil then
-			return { position = current, hit = false }
-		end
-		local wrapMin = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_WRAP_MIN_X")
-		local respawnX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X")
-		local baseY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_BASE_Y")
-		local laneModulus = _ManualExplorationPresentationCatalogLogic:GetInteger("ARROW_LANE_MODULUS")
-		local phaseRate = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_FRAMES_PER_SECOND")
-		local hitWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_WIDTH")
-		local hitHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_HEIGHT")
-		local position = Vector2(current.x - row.speedPerSecond * speedRate * math.max(0, delta), current.y)
-		local hit = self:SweptArrowHit(current, position, playerPosition, playerPosition, hitWidth, hitHeight)
-		local wrapped = position.x < wrapMin
-		if wrapped then
-			position = Vector2(respawnX, math.max(0 - self:GetTuning().arenaHalfHeight, math.min(self:GetTuning().arenaHalfHeight,
-				baseY + ((row.respawnPhase + math.floor(elapsed * phaseRate)) % math.max(1, laneModulus)))))
-		end
-		return { position = position, hit = hit, wrapped = wrapped }
+	method table StepArrow(table arrow, number delta, Vector2 playerFrom, Vector2 playerTo, number halfWidth, number halfHeight)
+		-- The entity origin is the arrow tip. Only its swept path can score a hit, never the shaft.
+		local current = arrow.position
+		local position = Vector2(current.x + arrow.velocity.x * math.max(0, delta), current.y + arrow.velocity.y * math.max(0, delta))
+		local hit = self:SweptArrowHit(current, position, playerFrom, playerTo, halfWidth, halfHeight)
+		local tuning = self:GetTuning()
+		local outside = math.abs(position.x) > tuning.arenaHalfWidth + 20 or math.abs(position.y) > tuning.arenaHalfHeight + 20
+		return { position = position, hit = hit, outside = outside }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -250,6 +242,35 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 			end
 		end
 		return enter < leave
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 ClampArrowPlayer(Vector2 position)
+		-- Keeps the complete hat and cloak inside the clearing.
+		local tuning = self:GetTuning()
+		return Vector2(math.max(-tuning.playerBoundX, math.min(tuning.playerBoundX, position.x)),
+		    math.max(-tuning.playerBoundY, math.min(tuning.playerBoundY, position.y)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 StepArrowPlayer(Vector2 origin, Vector2 direction, number delta)
+		-- Normalizes diagonals so keyboard movement has the same speed in every direction.
+		local length = math.sqrt(direction.x * direction.x + direction.y * direction.y)
+		if length <= 0 then return origin end
+		local distance = self:GetTuning().playerSpeed * math.max(0, delta) / length
+		return self:ClampArrowPlayer(Vector2(origin.x + direction.x * distance, origin.y + direction.y * distance))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table AimArrow(integer index, integer cycle, Vector2 target, number progress, number speedRate)
+		-- Locks a straight shot at warning time. Later player movement never bends the arrow.
+		local position = self:ArrowInitialPosition(index, cycle)
+		local dx, dy = target.x - position.x, target.y - position.y
+		local length = math.max(0.001, math.sqrt(dx * dx + dy * dy))
+		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
+		local speed = row.speedPerSecond * speedRate * (1 + self:GetTuning().pressureGain * math.max(0, math.min(1, progress)))
+		return { position = position, velocity = Vector2(dx / length * speed, dy / length * speed),
+		    rotation = math.atan(dy, dx) * 180 / math.pi, edge = (index - 1 + cycle) % 4 }
 	end
 
 end

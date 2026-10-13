@@ -111,9 +111,12 @@ class LaunchFeatureGate(unittest.TestCase):
                 self.assertIsNone(re.search('[가-힣]', rows[key][lang]), f'{key}:{lang}')
         self.assertIn('현재 개최되지 않았습니다', rows['ui.headquarters.launch_gate.champions']['ko'])
 
-    def test_invasion_off_and_minigames_auto_resolve(self):
+    def test_invasion_off_and_minigame_auto_resolve_per_kind(self):
         self.assertEqual(rule_value('ExplorationNumericRuleData.csv', 'INVASION_CHANCE_BP')['value'], '0')
-        self.assertEqual(rule_value('ExplorationNumericRuleData.csv', 'MANUAL_MINIGAME_AUTO_RESOLVE')['value'], '1')
+        # 2026-10-11: mining, lockpick and arrow dodge are interactive; only the spike path stays server-scored.
+        self.assertEqual(rule_value('ExplorationNumericRuleData.csv', 'MANUAL_MINIGAME_AUTO_RESOLVE')['value'], '0')
+        for kind, value in (('MINING', '0'), ('LOCKPICK', '0'), ('ARROW_DODGE', '0'), ('SPIKE_PATH', '1')):
+            self.assertEqual(rule_value('ExplorationNumericRuleData.csv', f'MANUAL_MINIGAME_AUTO_{kind}')['value'], value)
         self.assertEqual(rule_value('ManualPresentationRuleData.csv', 'MINIGAME_AUTO_SITE_SECONDS')['value'], '2.4')
         command = source('Exploration/Domain/ManualExplorationCommandDomainLogic.mlua')
         self.assertIn('self:SupportAutoMiniGameArgument(run, party, argument)', command)
@@ -128,8 +131,11 @@ class AutoMiniGameArgument(unittest.TestCase):
         h.load_class('ManualExplorationCommandDomainLogic', {'SupportAutoMiniGameArgument'})
         h.lua.execute('''
             autoRule = 1
+            perKind = {}
             _ExplorationRuleCatalogLogic = {GetInteger=function(_, id)
-                assert(id == 'MANUAL_MINIGAME_AUTO_RESOLVE') return autoRule end}
+                if id == 'MANUAL_MINIGAME_AUTO_RESOLVE' then return autoRule end
+                assert(string.sub(id, 1, 21) == 'MANUAL_MINIGAME_AUTO_') return perKind[id] or 0 end,
+                IsManualMiniGameAutoResolved=ManualMiniGameAutoResolvedByRules}
             _AutoExplorationCombatLogic = {BuildMiniGameScore=function(_, run, party, kind) return 50 + #kind end}
         ''')
 
@@ -145,6 +151,12 @@ class AutoMiniGameArgument(unittest.TestCase):
             autoRule = 0
             party.pendingActivity = {kind='FARMING', miniGameKind='MINING_TIMING'}
             assert(cmd:SupportAutoMiniGameArgument({}, party, 'tok:MINING_TIMING:100') == 'tok:MINING_TIMING:100')
+            -- Per-kind switch: a server-scored trap kind still replaces the score while the global switch is off.
+            perKind.MANUAL_MINIGAME_AUTO_SPIKE_PATH = 1
+            party.pendingActivity = {kind='FARMING', miniGameKind='SPIKE_PATH', phase='TRAP'}
+            assert(cmd:SupportAutoMiniGameArgument({}, party, 't:SPIKE_PATH:100') == 't:SPIKE_PATH:60')
+            party.pendingActivity = {kind='FARMING', miniGameKind='ARROW_DODGE', phase='TRAP'}
+            assert(cmd:SupportAutoMiniGameArgument({}, party, 't:ARROW_DODGE:100') == 't:ARROW_DODGE:100')
         ''')
 
 

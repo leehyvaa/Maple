@@ -38,7 +38,7 @@ class FarmingTrapConsumptionRegression(unittest.TestCase):
         self.lua.execute("""
             local getInteger=_ExplorationRuleCatalogLogic.GetInteger
             _ExplorationRuleCatalogLogic.GetInteger=function(self,key)
-                if key=='MANUAL_MINIGAME_AUTO_RESOLVE' then return autoResolveScore and 1 or 0 end
+                if string.sub(key,1,20)=='MANUAL_MINIGAME_AUTO' then return autoResolveScore and 1 or 0 end
                 return getInteger(self,key)
             end
         """)

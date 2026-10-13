@@ -159,7 +159,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 시연하기 (`OPEN_SHOWCASE_MENU`) | Maker Play·비배포·서버 운영 권한 검사 | SHOWCASE_MENU |
+| PRODUCT_HOME | 시연하기 (`OPEN_SHOWCASE_MENU`) | Maker Play·비배포 검사 (운영 권한과 독립) | SHOWCASE_MENU |
 | SHOWCASE_MENU | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 189종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
@@ -205,15 +205,18 @@ Recovered resources use the shared validation and normalization boundary during 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| Timing inactive | Open `MINING` or `LOCKPICK` | Active activity token and matching mini-game kind | Reset prior timer, create 4-strike or 5-check sequence, disable action input | `READY` |
+| Timing inactive | Open `MINING` or `LOCKPICK` | Active activity token and matching mini-game kind | Reset prior timer, progress 0/420 and hit count 0; mining places one actor NE of the central ore and centers the footer | `READY` |
 | `READY` | 0.65 seconds elapse | Same activity token, screen session, and mini-game kind | Enable button/SPACE and start the round clock | `ACTIVE` |
-| `ACTIVE` | Button pressed / SPACE key-down or round timeout | Same sequence still owns input and mini-game popup is enabled in hierarchy | Freeze input, score once, update feedback/progress and cumulative cracks or lock pins | `FEEDBACK` |
-| `FEEDBACK` | 0.55 seconds elapse | More attempts remain | Advance the attempt and randomize the next lock target when applicable | `READY` |
-| `FEEDBACK` | 0.55 seconds elapse | All attempts judged | Floor the attempt average and stage one result | Result presentation |
+| `ACTIVE` | Timer tick for `MINING` | Same activity and screen owner | Sample the updated angle into both needle and pickaxe in the same frame; keep the pickaxe aligned with the rendered needle; the upright 90° quarter-donut keeps horizontal/vertical ends and mirrors only horizontally on the ore’s left (44px band, same four actor directions) | `ACTIVE` |
+| `ACTIVE` | Button pressed / SPACE key-down or round timeout | Same sequence still owns input and mini-game popup is enabled in hierarchy | Freeze input; add blue/green/yellow/red progress 420/105/60/28 once, update hit count and feedback; mining swings the pickaxe and selects one ore sprite (0% intact, >0–<50% light cracks, 50–<100% deep cracks, 100% rubble) | `FEEDBACK` |
+| `FEEDBACK` | 0.3 seconds elapse | Progress below 420 and kind `MINING` | Walk clockwise NE → SE → SW → NW → NE; keep input locked and hide the gauge during relocation | `MOVING` |
+| `MOVING` | 0.48 seconds elapse | Same activity and screen owner | Arrive at the next diagonal, randomize the color band, resume button/SPACE input and sample the needle to show the upright, horizontally mirrored gauge in that same frame | `ACTIVE` |
+| `FEEDBACK` | 0.3 seconds elapse | Progress below 420 and kind `LOCKPICK` | Randomize the next color band ahead of the needle and resume input | `ACTIVE` |
+| `FEEDBACK` | 0.3 seconds elapse | Progress 420 (at most 15 hits) | Stage one bounded hit-count score, clear timer, and restore mining's shared UI layout | Result presentation |
 | Spike `MEMORIZE` | Reveal time elapses | Same screen session and `SPIKE_PATH` owner | Hide the six-cell route and require input on the start cell | Spike `READY` |
 | Spike `READY` | Drag crosses the next safe segment | Captured touch, valid continuous segment | Advance progress; a rejected segment stops at the last valid point until the pointer returns | Spike `READY` or result presentation |
 | Spike `READY` | Captured drag is released | The attempt started on the start cell | Stage the existing partial score; a completed route stages the score maximum | Result presentation |
-| Arrow active | 1/60-second timer tick during the 6-second round | Same screen session and `ARROW_DODGE` owner | Update six warned arrows, swept collision, remaining time and provisional score | Arrow active |
+| Arrow active | 1/60-second timer tick during the 6-second round | Same screen session and `ARROW_DODGE` owner | Poll arrow keys/WASD, move within the bamboo clearing, advance six straight shots from four edges with arrow-tip relative swept collision, update remaining time and provisional score | Arrow active |
 | Arrow active | Valid collision outside protection | Protection time elapsed | Deduct 20 points, respawn that arrow behind a 0.7-second warning, protect for 0.65 seconds | Arrow active |
 | Arrow active | 6 seconds elapse | Same owner | Stage score maximum minus accumulated hit penalties | Result presentation |
 | Result presentation | Result-specific submit delay elapses | `ActivityTimerId` still owns this callback, session remains active, and activity token matches | Send one bounded `MINIGAME_COMPLETE` command; a stale replaced callback clears only itself | Command pending |

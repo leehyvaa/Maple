@@ -5,9 +5,8 @@ script ShowcaseMenuUILogic extends Logic
 
  @ExecSpace("ClientOnly")
  method boolean CanAccess()
-  -- Require Maker Play and the server-provided operator access decision.
+  -- Allow local Maker demos independently of the live operator permissions.
   return Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
-   and _FeatureClientLogic:IsEnabled("OPERATOR_ADMIN_ENABLED")
  end
 
  @ExecSpace("ClientOnly")
@@ -30,7 +29,7 @@ script ShowcaseMenuUILogic extends Logic
     table.insert(self.Bindings, { entity = entity, connection = connection })
    end
   end
-  log("[VRF] SHOWCASE_MENU_READY bindings=" .. tostring(#self.Bindings))
+  log("[VRF] SHOWCASE_MENU_READY bindings=" .. tostring(#self.Bindings) .. " accessible=" .. tostring(self:CanAccess()))
  end
 
  @ExecSpace("ClientOnly")

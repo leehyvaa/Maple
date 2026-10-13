@@ -1030,8 +1030,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportClearPresentationTimers(string sessionKey)
+		-- Release the sequence's UI ownership before clearing the shared timer handle.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		_ManualExplorationMiniGameTimingLogic:Cancel()
 
 		-- Stops presentation timers and releases its owned runtime state.
 		local manual = c.GetManual ~= nil and c.GetManual() or nil

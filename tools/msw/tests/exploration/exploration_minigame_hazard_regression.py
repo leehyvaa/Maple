@@ -1,4 +1,4 @@
-"""Run 28 hazard assertions against authored mLua with explicit UI and clock test ports.
+"""Run hazard assertions against authored mLua with explicit UI and clock test ports.
 
 These checks do not replace Maker type checking or runtime UI verification.
 """
@@ -22,6 +22,9 @@ class MiniGameHazardRegression(unittest.TestCase):
         function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
         _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
         _UILogic={ScreenToLocalUIPosition=function(self,point,transform) return point end}
+        _InputService={pressed={},IsKeyPressed=function(self,key) return self.pressed[key]==true end}
+        KeyboardKey={LeftArrow=276,RightArrow=275,UpArrow=273,DownArrow=274,A=97,D=100,W=119,S=115}
+        _ManualExplorationArrowPresenterLogic={Begin=function()end}
         ''')
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ManualPresentationRuleData.csv').open( encoding='utf-8-sig', newline='') as f:
             data=list(csv.DictReader(f))
@@ -70,13 +73,26 @@ class MiniGameHazardRegression(unittest.TestCase):
          step=frame.step
         end
         check(step==6,'valid route complete')
-        check(m:SweptArrowHit(Vector2(150,0),Vector2(-150,0),Vector2(0,0),Vector2(0,0),48,46),'fast arrow crossing hit')
-        check(not m:SweptArrowHit(Vector2(150,60),Vector2(-150,60),Vector2(0,0),Vector2(0,0),48,46),'other lane no hit')
-        check(m:SweptArrowHit(Vector2(0,0),Vector2(0,0),Vector2(-150,0),Vector2(150,0),48,46),'fast pointer crossing hit')
-        check(not m:SweptArrowHit(Vector2(0,46),Vector2(0,46),Vector2(0,0),Vector2(0,0),48,46),'edge tangent excluded')
-        check(m:ArrowInitialPosition(1).x==360 and m:ArrowInitialPosition(4).x==360,'all arrows enter right edge')
-        local wrapped=m:StepArrow(1,Vector2(-355,0),1,1,0.1,Vector2(0,0))
-        check(wrapped.wrapped and not wrapped.hit,'wrap is not cross-arena collision')
+        check(m:SweptArrowHit(Vector2(150,0),Vector2(-150,0),Vector2(0,0),Vector2(0,0),13,18),'fast arrow crossing hit')
+        check(not m:SweptArrowHit(Vector2(150,60),Vector2(-150,60),Vector2(0,0),Vector2(0,0),13,18),'other lane no hit')
+        check(m:SweptArrowHit(Vector2(0,0),Vector2(0,0),Vector2(-150,0),Vector2(150,0),13,18),'fast pointer crossing hit')
+        check(not m:SweptArrowHit(Vector2(0,18),Vector2(0,46),Vector2(0,0),Vector2(0,0),13,18),'edge tangent excluded')
+        check(m:ArrowInitialPosition(1,0).x==430 and m:ArrowInitialPosition(2,0).y==185
+          and m:ArrowInitialPosition(3,0).x==-430 and m:ArrowInitialPosition(4,0).y==-185,'arrows enter all four edges')
+        check(m:ArrowInitialPosition(1,1).y==185,'respawn rotates edge')
+        local shot=m:AimArrow(1,0,Vector2(0,0),0,1)
+        local late=m:AimArrow(1,0,Vector2(0,0),1,1)
+        check(math.abs(late.velocity.x)>math.abs(shot.velocity.x),'pressure raises later shot speed')
+        check(math.abs(shot.position.x*shot.velocity.y-shot.position.y*shot.velocity.x)<0.0001,'shot aims at captured target')
+        local turned=m:StepArrow(shot,0.1,Vector2(0,100),Vector2(0,100),13,18)
+        check(math.abs(turned.position.y-shot.position.y-shot.velocity.y*0.1)<0.0001,'fired arrow does not home')
+        local outside=m:StepArrow({position=Vector2(-499,0),velocity=Vector2(-300,0)},0.1,Vector2(0,0),Vector2(0,0),13,18)
+        check(outside.outside and not outside.hit,'offscreen retirement never sweeps across arena')
+        check(not m:SweptArrowHit(Vector2(50,0),Vector2(50,0),Vector2(0,0),Vector2(0,0),13,18),'shaft overlap does not count as tip hit')
+        local diagonalMove=m:StepArrowPlayer(Vector2(0,0),Vector2(1,1),0.1)
+        check(math.abs(math.sqrt(diagonalMove.x^2+diagonalMove.y^2)-36)<0.0001,'diagonal speed normalized')
+        local clamp=m:StepArrowPlayer(Vector2(390,150),Vector2(1,1),10)
+        check(clamp.x==400 and clamp.y==155,'player stays inside clearing')
 
         function entity()
          local e={Enable=true,UITransformComponent={anchoredPosition=Vector2(0,0),UIScale=Vector3(1,1,1)},SpriteGUIRendererComponent={},TextGUIRendererComponent={},children={}}
@@ -160,6 +176,27 @@ class MiniGameHazardRegression(unittest.TestCase):
         tick(ar,0.64)
         check(ar.MiniGameHits==1,'protection lasts full interval')
         check(ar._T.MiniGameHazard.arrows[1].delay>0,'hit arrow reenters warning')
+        for _,arrow in ipairs(ar._T.MiniGameHazard.arrows)do arrow.delay=100 end
+        _InputService.pressed[KeyboardKey.D]=true
+        tick(ar,0.1)
+        _InputService.pressed={}
+        check(math.abs(ar.ArrowPlayer.UITransformComponent.anchoredPosition.x-36)<0.0001,'timer consumes real keyboard direction')
+        hz:OnArrowTouchDown('default',{TouchId=1,TouchPoint=Vector2(20,20)})
+        hz:OnArrowDrag('default',{TouchId=2,TouchPoint=Vector2(100,100)})
+        check(ar.ArrowPlayer.UITransformComponent.anchoredPosition.x==20,'second pointer cannot take control')
+        hz:OnArrowTouchUp('default',{TouchId=1,TouchPoint=Vector2(20,20)})
+        check(ar._T.MiniGameHazard.touchId==nil,'touch releases while keyboard timer continues')
+        tick(ar,10)
+        check(ar.MiniGameElapsed==6 and ar.result==80,'six seconds and twenty point penalty preserved')
+        check(ar.MiniGameTimerId==0 and ar._T.MiniGameHazard.finished,'completion clears timer exactly once')
+        local count=ar.MiniGameHits
+        hz:OnArrowTouchDown('default',{TouchId=1,TouchPoint=Vector2(-200,0)})
+        check(ar.MiniGameHits==count and ar.ArrowPlayer.UITransformComponent.anchoredPosition.x==20,'finished round ignores late input')
+        local cancelled=facade('ARROW_DODGE');hz:InitializeArrow('default',completion(cancelled))
+        local timer=cancelled.MiniGameTimerId
+        cancelled.SessionActive=false
+        tick(cancelled,1)
+        check(_TimerService.timers[timer]==nil and cancelled.result==nil,'leaving screen cancels stale round')
         print('HAZARD_CHECKS='..checks)
         ''')
 

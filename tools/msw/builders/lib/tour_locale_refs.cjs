@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {readCsv, serializeCsv, existingTextFormat} = require('../dataset_generation_support.cjs');
 const {mergeGeneratedLocaleRow, readEnabledLocaleColumns} = require('../../lib/locale_catalog.cjs');
-const {translateTitle} = require('../../translations/part1_data_titles.cjs');
+const {translateTitle, categoryTranslations} = require('../../translations/part1_data_titles.cjs');
 const titleTranslations = require('../../translations/LocaleOperationsData.json');
 const TITLE_FILE = 'LocaleOperationsData.csv';
 // New preview visits get `ui.ops.tour.title.<sha256-12>` rows; the English screen label is
@@ -19,8 +19,9 @@ function appendMissingTitles(folder, titles, rows) {
     const label = split ? split[1] : ko;
     const sibling = rows.find(r => r.ko.startsWith(label + ' / ') && r.en.includes(' / '));
     const title = split && split[2] === '기본 화면' ? 'Main Screen' : split?.[2];
+    const englishLabel = categoryTranslations[label]?.en || label;
     const en = sibling && split ? sibling.en.slice(0, sibling.en.indexOf(' / ')) + ' / ' + title
-      : split ? label + ' / ' + title : ko;
+      : split ? englishLabel + ' / ' + title : englishLabel;
     if (/[가-힣]/.test(en)) throw new Error('UI tour title needs an English translation: ' + ko);
     const key = 'ui.ops.tour.title.' + crypto.createHash('sha256').update(ko, 'utf8').digest('hex').slice(0, 12);
     additions.push(mergeGeneratedLocaleRow(null, {
