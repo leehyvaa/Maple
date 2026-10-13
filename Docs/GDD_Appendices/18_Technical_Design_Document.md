@@ -1492,7 +1492,7 @@ TestRunner는 Maker play에서만 실행되도록 guard한다.
 
 전체 콘텐츠 검증의 자동 호출은 ProjectReadinessLogic:EnsureReady()가 단독으로 소유한다. ContentValidatorLogic의 별도 OnBeginPlay 타이머를 제거해 시작 시 중복 검증을 없앴으며, 성공한 readiness는 캐시한다. 검증 실패는 계속 준비 완료를 차단하고, 명시적 ContentValidatorLogic:RunValidationSuite()는 최신 콘텐츠를 다시 검증한다.
 
-Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적용 이후 브리지 조립 지점의 결과 포트가 호출하는 GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)가 소유권·rate 정책을 검증하고 ServerOnly GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), 이어서 0.5초 간격으로 BOSS(seed=7)를 각 1회씩 실행한다(총 2회). 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용한다. 동일 시드 재실행 비교는 자동 시작 검사에서 제외하고 기존 명시적 전체 QA에서 유지한다. 완료 로그는 samples=2 replayChecks=0이며, 실패 또는 1회 240ms 초과는 STARTUP_SMOKE_WARN으로 기록한다. 플레이어 저장·재화·보상을 변경하지 않고, 클라이언트와 서버 모두 Maker 환경을 확인하여 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적용 이후 브리지 조립 지점의 결과 포트가 호출하는 GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)가 소유권·rate 정책을 검증하고 ServerOnly GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), 이어서 0.5초 간격으로 BOSS(seed=7)를 각 1회씩 실행한다(총 2회). 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용한다. 동일 시드 재실행 비교는 자동 시작 검사에서 제외하고 기존 명시적 전체 QA에서 유지한다. 완료 로그는 samples=2 replayChecks=0이며, 실패 또는 1회 240ms 초과는 STARTUP_SMOKE_WARN으로 기록한다. 플레이어 저장·재화·보상을 변경하지 않고, 클라이언트와 서버 모두 Maker 환경을 확인하여 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다. 2026-10-13 실측: 전투 상세 투영이 모든 NPC 전투의 매 틱마다 만들어져 BOSS 표본이 10초 서버 제한을 넘어 Play가 종료됐다. 재생되지 않는 전투의 투영 생략 후 Maker에서 SAFE 1,724ms·BOSS 3,329ms(`STARTUP_SMOKE_WARN`, 기준 240ms 초과는 남음)이다.
 
 
 ### 22.2 필수 루프

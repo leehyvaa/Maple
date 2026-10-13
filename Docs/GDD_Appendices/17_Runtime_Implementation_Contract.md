@@ -161,6 +161,8 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 `PlayerRunStateComponent.OnUpdate`는 새 프레임 밀리초에 검증된 LIVE 배속을 한 번 곱해 RAM에 누적하고 `STEP_MS` 단위로 공통 서버 시계에 전달한다. 이미 쌓인 소수 시간·저장 대기 시간·combatDebtMs를 배속 변경 때 다시 환산하지 않는다. 기존 계정 작업·저장 쓰기 중에는 같은 Run의 시간만 대기시켰다가 반영하며, Run 교체·퇴장·프로필 저장 차단 시에는 넘기지 않는다. 경계 실패 전 성공한 전투 단계와 재시도 부채도 다음 작업 사본에 반영한다. 전멸 소대의 후퇴는 저장된 `partyOrder`를 따르며, 목록에 없는 기존 참가자는 ID 정렬 순서로 처리한다. 이 프레임 누적 상태는 저장 키·세션 소유권·영수증을 추가하지 않는다.
 
+EPHEMERAL의 프레임 진행 결과는 이미 소유한 `record.data`에 반영되므로 마지막 진행 분기에서 본문 전체를 다시 복사하지 않는다. 별도 명령의 작업 사본 생성·검증 후 분리 게시와 기존 저장형의 직렬화는 유지한다. 전체 RAM 원복 범위와 cue·전송 커서·보관 다시보기는 같은 시간 경계에서 갱신한다.
+
 공유 보스 `TryJoin`은 분리된 참가 변경 경계를 갖는다. `EnsureRuntime`·`AppendPartyUnits`의 HP 스냅샷 오류와 실제 전투 초기화/대원 생성의 invalid 반환은 기존 기본값 전투로 진행하지 않고 원래 오류를 반환한다. 참가 거절 시 HP·노드·슬롯·역사적 참가/기여도·기존 전투 틱/RNG·재생 큐를 같은 객체 그래프로 복원한다. 이미 살아 있는 전투에는 실패한 난입 소대가 일부 추가되지 않는다.
 
 공유 LIVE 보스의 수신 준비는 새 Entity RAM 형식과 기존 전체 저장 Run 형식에 동일하게 적용한다. `MarkSharedBossReplayReady`는 Run·보스·전투 ID가 모두 일치할 때만 수신을 열며 기존 형식에서는 해당 `GetData` 캐시를 사용한다. 준비 확인만으로 저장 payload·전투 틱·HP·기여도·보상을 바꾸지 않는다. `EPHEMERAL_RUN_V1`의 RAM이 없을 때는 저장 헤더로 대신 진행하지 않는다.
@@ -283,7 +285,7 @@ maker_stop
 
 전체 콘텐츠 검증의 자동 호출은 ProjectReadinessLogic:EnsureReady()가 단독으로 소유한다. ContentValidatorLogic의 별도 OnBeginPlay 타이머를 제거해 시작 시 중복 검증을 없앴으며, 성공한 readiness는 캐시한다. 검증 실패는 계속 준비 완료를 차단하고, 명시적 ContentValidatorLogic:RunValidationSuite()는 최신 콘텐츠를 다시 검증한다.
 
-Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적용 이후 브리지 조립 지점의 결과 포트가 호출하는 GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)가 소유권·rate 정책을 검증하고 ServerOnly GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), 이어서 0.5초 간격으로 BOSS(seed=7)를 각 1회씩 실행한다(총 2회). 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용한다. 동일 시드 재실행 비교는 자동 시작 검사에서 제외하고 기존 명시적 전체 QA에서 유지한다. 완료 로그는 samples=2 replayChecks=0이며, 실패 또는 1회 240ms 초과는 STARTUP_SMOKE_WARN으로 기록한다. 플레이어 저장·재화·보상을 변경하지 않고, 클라이언트와 서버 모두 Maker 환경을 확인하여 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적용 이후 브리지 조립 지점의 결과 포트가 호출하는 GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)가 소유권·rate 정책을 검증하고 ServerOnly GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), 이어서 0.5초 간격으로 BOSS(seed=7)를 각 1회씩 실행한다(총 2회). 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용한다. 동일 시드 재실행 비교는 자동 시작 검사에서 제외하고 기존 명시적 전체 QA에서 유지한다. 완료 로그는 samples=2 replayChecks=0이며, 실패 또는 1회 240ms 초과는 STARTUP_SMOKE_WARN으로 기록한다. 플레이어 저장·재화·보상을 변경하지 않고, 클라이언트와 서버 모두 Maker 환경을 확인하여 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다. 2026-10-13 실측: 전투 상세 투영이 모든 NPC 전투의 매 틱마다 만들어져 BOSS 표본이 10초 서버 제한을 넘어 Play가 종료됐다. 재생되지 않는 전투의 투영 생략 후 Maker에서 SAFE 1,724ms·BOSS 3,329ms(`STARTUP_SMOKE_WARN`, 기준 240ms 초과는 남음)이다.
 
 
 필수 확인:
@@ -456,7 +458,7 @@ Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적�
 
 ### 전투 정보 투영과 장비 최적화 책임
 
-`CombatInspectionProjectionLogic.Build`는 전투 유닛의 공개 수치·효과·스킬 마감시각을 복사한 DTO를 만들고 변경된 투영만 기존 재생 경로에 게시한다. RNG나 원본 상태를 변경하지 않는다. 장비 귀속 허용·최적화 보너스 투영·최대 HP 적용은 `EquipmentOptimizationPolicyLogic.CanEquip`·`ApplyConfiguredProjectionBonus`·`ApplyMaxHp`의 공통 정책을 따른다. 읽기/표시 정책은 저장된 최적화 귀속·수량·영수증을 변경하지 않는다. 손상된 이전 문구에서 네이티브 실행 성공을 추정하지 않는다.
+`CombatInspectionProjectionLogic.Build`는 전투 유닛의 공개 수치·효과·스킬 마감시각을 복사한 DTO를 만들고 변경된 투영만 기존 재생 경로에 게시한다. RNG나 원본 상태를 변경하지 않는다. 장비 귀속 허용·최적화 보너스 투영·최대 HP 적용은 `EquipmentOptimizationPolicyLogic.CanEquip`·`ApplyConfiguredProjectionBonus`·`ApplyMaxHp`의 공통 정책을 따른다. 읽기/표시 정책은 저장된 최적화 귀속·수량·영수증을 변경하지 않는다. 손상된 이전 문구에서 네이티브 실행 성공을 추정하지 않는다. 다시보기가 저장되지 않는 자동탐험 전투(`encounter.skipInspection=true`)는 틱별 투영 게시를 생략한다(2026-10-13). 결과·저장 다시보기는 동일하다.
 
 탐험 표시 보완: 테마 육각 노드는 투명한 사각 여백 대신 육각형 분리축으로 발자국과 충돌 검사합니다. 채광 배경 Forest는 정적 displayOrder=0 및 PrepareActivityLandscape의 sibling index=1로 광석·대원 뒤에 유지합니다. 활동 외형 적용 콜백은 같은 활동이 아직 활성일 때 현재 걷기/작업 모션을 복원합니다. 조우 후 상대가 실제 도망에 성공하면 명령 응답의 rivalRetreated만 SupportBuildManualCommandResult로 전달하고 SupportPresentRivalRetreatNotice가 “적이 도망갔다!”를 1회 팝업으로 표시합니다. 도착 노드의 후속 활동·후퇴 목적지 공개 범위는 유지하며 알림 플래그를 Run에 저장하지 않습니다.
 

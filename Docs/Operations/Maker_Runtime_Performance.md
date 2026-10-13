@@ -438,3 +438,107 @@ Maker 한 Play 회차(map01, 17:49~17:58 KST)에서 빌드 Error/Warning=0(Info 
 검증 중 최초 UI fixture는 첫 비-SPAWN을 100,000틱에 두어 기존 인트로가 99,999틱으로 이동하고 다음 틱에 재생을 종료했다. 따라서 probe의 시작 준비 assert 1건이 실패했고, 입력에 1틱 cue를 추가한 뒤 같은 Play에서 성공했다. 제품 코드 오류로 집계하지 않으며 수정된 probe 이후 runtime Error는 0건이다. 정상 실행된 시작 smoke의 시간 경고 1건(worstRunMs=6,716)과 구형 appearance=1을 넣은 분리 서버 fixture의 스키마 경고 6건은 별도로 기록한다. 출시 환경 성능 향상률은 측정하지 않았다.
 
 원본 로그·직전 소스·검증 입력·회귀 결과는 시스템 임시 폴더 C:/Users/k05n1/AppData/Local/Temp/de-dungeon-optimization-apply-1_qlda_q/에 보관한다. 지속 회귀는 tools/msw/tests와 tools/msw/fixtures/combat_inspection_client_ui.lua에만 추가했다.
+
+## 15. 비표시 전투 개선 이후의 추가 성능 검토 (2026-10-13)
+
+검토 조건은 **기존 연출 데이터의 내용·순서·틱, 피해·효과 표시 시점, 배속·일시정지, 실패 복구·저장 호환성을 유지하면서 구조를 단순하게 유지하는 것**이다. 이번 검토에서는 제품 코드·CSV·UI를 추가 변경하지 않았다. 후보는 시스템 임시 사본의 호스트 메모리에만 설치했다.
+
+### 15.1 이미 적용된 변경 확인
+
+AutoExplorationCombatLogic은 기존 ShouldCaptureAutoBattleReplay 판정으로 skipInspection을 설정한다. 플레이어 파티와 저장 대상으로 지정된 경쟁 소대는 상세 cue를 유지하고, 기록되지 않는 일회성 자동 전투만 EvaluateWinner의 Publish를 생략한다. 일반·수동·공유 보스의 재생 경로는 이 플래그를 설정하지 않는다. Signature의 문자열 키 정렬과 9개 이하의 연속 정수 키 최적화는 기존 tostring 순서·문자열 형식을 보존한다. 신규 unpresented_battle_inspection_regression.py 3개를 현재 코드에서 재실행하여 통과했다.
+
+기존 Maker normal 로그를 읽어 21:41:38 SAFE(seed=1) 1,724ms, 21:41:41 BOSS(seed=7) 3,329ms와 두 결과 ok=true를 확인했다. 이것은 GameRequestBridgeMakerTestingSupportLogic.RunStartupSmokeStep이 호출하는 **AutoExplorationLogic.Simulate 전체 탐험 1회 시간**이다. 전투 한 프레임이나 한 번의 공격 지연 측정이 아니다. 이번 검토에서 Maker Play·Refresh를 새로 실행하지 않았고, 아래 추가 후보의 Maker 성능으로 이 숫자를 사용하지 않는다.
+
+### 15.2 현재 병목과 후보 비교
+
+다른 세션의 외형 생성 코드가 비교 중 변경된 것을 PowerHost.verify가 탐지하여 최초 비교를 확정 근거에서 제외했다. 이후 mLua·CSV·fixture 1,051개를 시스템 임시 폴더에 고정하고 원본 해시가 복사 중 변하지 않았음을 확인했다. PowerHost(gates={})에서 실제 작성된 전투/탐험 코드를 실행했다. 자동 BOSS(seed=7)와 일반·히든 보스 동시 10틱(각 200단계)을 분리해 측정했다.
+
+메서드별 호출 계측을 넣은 호스트 표본에서 자동 BOSS의 CombatInspectionProjectionLogic 전체 자체 시간 비중은 약 5.9%였고 CombatStatusLogic.State는 247,047회 호출됐다. 두 공유 보스 입력은 CaptureTableState가 222회(초기 참가와 중첩 원복 포함), 자체 시간 약 59.5%였다. 함수 호출 계측 비용·호스트/native 차이가 있으므로 이 비중을 실제 Maker 프레임 점유율이나 보장된 개선율로 해석하지 않는다.
+
+| 후보 | 같은 입력의 결과 | 판단 |
+|---|---|---|
+| CombatStatusLogic.State의 이미 일치하는 상태 테이블 참조 대입 생략 | 7개 초기/누락/구형/참조 교체 입력을 반복 검사하고, SAFE/BOSS 4개 시드의 전체 결과와 cue 배열 해시가 일치했다. 20만 호출×5묶음 중앙값 130→108ms(함수 약 17% 감소). 예열 후 BOSS 전체를 순서 교대 5회씩 비교한 중앙값은 1,339→1,318ms(약 1.5%); 표본 변동도 있어 전체 개선 확정으로 보지 않는다. | 작은 추가 후보. 기존 State 내부만 수정 가능하고 새 캐시·갱신 표식·저장 필드는 필요 없다. 효과가 작아 최우선 대규모 성능 개선으로 제시하지 않는다. 적용 시 상태 회귀·공유 체크포인트 복원 및 Maker 검증 필요. |
+| Signature를 지역 재귀 함수로 변경 | 실제 snapshot 13,811개의 문자열과 4개 탐험 결과가 같지만, 400개 snapshot×10회×5묶음 중앙값 122→136ms | 이득이 없어 제외 |
+| Signature를 단일 문자열 버퍼로 평탄화 | 위 snapshot·결과 동일성 통과, 같은 측정 122→135ms | 더 복잡하고 느려 제외 |
+| CaptureTableState에서 큐 삽입 시 중복 참조 제거 | 487개 테이블·2,628개 항목의 대상 참조·캡처 순서·값 일치. 큐는 494→487개, 30회×5묶음 중앙값 26→28ms | 이득이 없어 제외 |
+
+최초 전체 실행의 카탈로그/스크립트 로딩 시간을 개선 효과로 계산하지 않았다. 다른 프로파일 실행과 겹친 중간 성능 표본도 제외하고, 최종 전체 BOSS 중앙값은 해당 측정 프로세스만 실행한 회차를 사용했다. CPU·GC와 다른 세션 작업의 일반적인 변동은 여전히 남는다.
+
+### 15.3 보존 경계와 후속 판단
+
+- 상세 snapshot의 Publish는 상태 시간 갱신 후와 행동 처리 후에 각각 실행될 수 있다. 사이에 스킬·버프·사망·스택이 달라지므로 같은 tick이라는 이유로 두 번째 호출을 생략하거나 갱신 간격을 늘리지 않는다.
+- 공유 보스에는 중도 참가·관찰자가 있으므로 현재 플레이어가 전투에 없다는 이유로 상세 cue를 생략하지 않는다. 비표시 일회성 자동 전투의 생략 플래그를 확대 적용하지 않는다.
+- 가장 큰 공유 보스 비용은 RAM 원복 캡처지만, 범위 축소·중첩 경계 제거·과거 cue를 무조건 불변으로 취급하는 캐시는 이번 검토에서 안전성이 입증되지 않았다. 캡처/복원을 유지하며 이후 별도 설계·실패 주입 비교 대상으로 남긴다.
+- 넓은 변경 표식/캐시 무효화 체계를 추가해 snapshot을 생략하는 방식은 모든 스킬·상태 변경 경로와 시간 만료·난입·복원 연결을 요구한다. 현재 유지보수 기준에서는 우선 권하지 않는다.
+
+결론: 기존 비표시 자동 전투 개선을 유지하고, 추가로는 상태 참조의 불필요한 재대입을 줄이는 작은 변경만 후보로 남긴다. 큰 추가 성능 개선을 검증한 상태는 아니다. 이번 검토는 구현/저장 형식 변경이 없어 게임 기획문서 영향 없음. 사용자 제공 기존 실패 2건(storage_credit_integration, combat_party_skill_hud)은 이번에 수정하거나 재검증하지 않았으며 전체 회귀 통과로 보고하지 않는다.
+
+근거: C:/Users/k05n1/AppData/Local/Temp/de-combat-performance-review-lf624sqv/의 profile_current.json, candidate_comparison.json, status_comparison.json, maker-existing-performance.json, frozen-inputs.json 및 같은 폴더의 재현 스크립트. 고정 소스와 일회성 조사 자료는 프로젝트 밖에만 보관한다.
+
+## 16. 던전·전투 재검토 — 실제 프레임 소유자의 중복 복사 (2026-10-13)
+
+§15 이후 범위를 실제 `PlayerRunStateComponent.OnUpdate`와 던전 경로 탐색까지 넓힌 **적용 전 연구**다. 게임 소스·CSV·저장 형식은 수정하지 않았다. 현재 소스/CSV/fixture 1,180개를 시스템 임시 폴더에 고정하고 실제 mLua 메서드를 호스트에서 실행했다. 후보는 호스트 메모리에서만 교체했다. 아래 시간은 예열 후 순서 교대 측정의 중앙값이며, Maker/게시 환경의 프레임 시간·FPS 또는 제품 적용 완료 수치가 아니다.
+
+### 16.1 우선 제안: 공유 보스 OnUpdate의 권위 RAM 재복사 제거
+
+`OnUpdate`는 `GetEphemeralRuntimeData`로 `record.data` 자체를 빌려 전투·던전 시간·전송 커서를 갱신한다. 마지막 진행 결과 처리에서 같은 데이터를 `ReplaceEphemeralRuntimeData`로 다시 깊은 복사한다. §15의 직접 `AdvanceAuthority` 측정에는 이 컴포넌트의 후속 복사 비용이 포함되지 않았다.
+
+제안 범위는 **OnUpdate 마지막 진행 결과 분기의 EPHEMERAL 재복사 호출 한 곳**이다. 이미 소유한 RAM을 갱신한다는 주석을 남기고, 기존 저장형의 `ReplaceData` 처리는 유지한다. 외부 명령이 사용하는 `CreateEphemeralRuntimeWorkingCopy`와 `ReplaceEphemeralRuntimeData`의 분리·검증·정규화 계약, 준비/복구 분기의 처리, 전체 원복 캡처·전송·대기·배속 로직은 유지한다. 새 캐시·유효성 표식·저장 필드는 필요 없다.
+
+| 일반·히든 보스 동시 전투 10초분량 처리 | 현재 | 후보 |
+|---|---:|---:|
+| 각 보스 전투 단계 / 던전 틱 | 200 / 10 | 200 / 10 |
+| 해당 RAM 전체 재복사 | 200회 | 0회 |
+| 전체 원복 캡처 | 220회 | 220회 |
+| 연출/진행 전송 메시지 | 124개 | 124개 |
+| 호스트 총 처리 시간, 순서 교대 6회씩 중앙값 | 2,162.5ms | 1,286.2ms |
+
+이 입력에서 CPU 처리 시간은 약 **40.5% 감소**했다. 두 보스의 10초분량을 처리하는 누적 비용이며, 전투 재생 시간을 줄이거나 전체 게임이 40.5% 빨라졌다는 뜻이 아니다. 두 보스가 충분히 오래 생존하도록 HP를 높인 fixture이고 JSON/RPC는 호스트 포트를 사용한다.
+
+동일성·경계 검증:
+
+- 7개 시드의 EPHEMERAL 입력(0.5/1/2배속 포함)과 기존 저장형 1개 입력에서, 각각 종료를 포함한 8개 진행 지점의 전체 상태·전송 메시지·보관 다시보기 해시가 일치했다. cue의 종류·순서·tick·내용을 제외하지 않았다.
+- 기존 map clock / dual clock / playback speed / preparation pause 회귀 50개가 현재 코드와 후보 각각에서 통과했다. 입력 대기·배치 정지·동시 보스·구형 저장 재로드·부분 시간·보상/영수증·실패 복구 검사를 포함한다.
+- 별도 8개 비교에서 작은 프레임 누적/저장 작업 대기, 두 번째 보스 예외 후 재시도, 던전 경계 실패 후 재시도, 플레이어 전멸 뒤 정지, 명령 작업 사본과 공개 후 사본 분리, 두 보스 동시 처치의 단일 보상, 일반/히든 보스의 실제 공격에 의한 처치를 확인했다. 전체 상태와 전송/보관 cue가 일치했다. 실패 주입은 양쪽 같은 오류를 발생시키고 원복·재시도 결과를 비교했다.
+- `PrepareEphemeralRuntime`가 RAM의 storageModel/currentMode/originMode를 설정하고, 분리 명령의 재공개가 같은 규칙을 유지하는 경계를 확인했다. 공개 교체 함수 전체를 빠른 경로로 바꾸는 제안이 아니다. 제품 적용 시 이 소유권 계약을 주석과 회귀로 남겨야 한다.
+
+판단: **호스트에서 유의미한 개선과 결과 동일성이 확인된 우선 후보**다. 적용 후 Maker 네이티브 실행·연출/전송 경로 확인은 별도로 필요하다. 이번 연구에서 실사용 계정·DB를 조작하거나 Maker 후보 구현을 실행하지 않았다.
+
+### 16.2 보조 후보와 제외안
+
+| 후보 | 검증·작업량 | 전체 처리 시간과 판단 |
+|---|---|---|
+| `FindNearestEscapeRoute`에서 탈출구가 2개 이상일 때 호출 안에서 경로표를 한 번 만들고 기존 `BuildPartyRouteTable`/`ReadRouteFromTable` 재사용 | SAFE/BOSS 6개 시드의 전체 탐험 결과·cue 해시 일치. BOSS 시드 7의 호출 334회 중 복수 탈출구 98회; 해당 경로 검색 180→99회. 출발점·지식·폐쇄 간선·위험도·동률 규칙 유지. 호출 밖 캐시는 추가하지 않는다. | 순서 교대 5회씩 중앙값 SAFE 1,386.1→1,371.4ms, BOSS 1,396.3→1,340.6ms. 전체 차이는 약 1.1%/4.0%이고 표본 변동과 겹친다. 반복 탐색 감소는 확인됐으나 체감 개선은 미확정인 낮은 우선순위 후보. |
+| `ClampPracticalStats`에서 상한 조회를 1회로 합치고 단일/묶음 계산이 같은 순수 clamp 메서드 사용 | 경계 입력 15개와 전체 탐험 4개 입력 동일 | 순서 교대 7회씩 BOSS 중앙값 1,389.9→1,406.6ms. 개선이 없어 제외. |
+
+기존 프레젠터의 구조/시간 갱신 분리, replay 순서 인덱스, 지도 투영의 조회 집합, 비표시 자동 전투의 inspection 생략은 이미 적용된 범위이므로 신규 성과로 세지 않았다. 상세 연출 갱신 간격 축소, 공유 보스 inspection 생략, 원복 범위 축소, 장기 상태 캐시는 제안하지 않는다. 이번 연구는 구현 변경이 없어 게임 기획문서 영향 없음.
+
+재현 근거는 `C:/Users/k05n1/AppData/Local/Temp/de-dungeon-battle-research-9h7cbyjk/`의 고정 입력과 `frame-results.json`, `frame-regressions.json`, `frame-boundaries.json`, `work-counts.json`, `route-results.json`, `stat-batch-results.json` 및 동명 재현 스크립트다. 조사 대상 핵심 6개 mLua는 연구 종료 시 고정 사본과 해시가 같았다. 일회성 자료는 프로젝트 밖에 보관한다.
+
+### 16.3 사용자 승인 후 두 개선안 적용·검증
+
+- `PlayerRunStateComponent.OnUpdate`의 마지막 진행 결과 분기에서 EPHEMERAL 권위 RAM의 재복사만 제거했다. 외부 명령의 사본/게시, 준비/복구 분기, 구형 저장형, 전송·원복·시간 처리는 유지했다.
+- `FindNearestEscapeRoute`는 같은 클래스의 기존 검색과 경로 지표 조회를 재사용한다. 복수 후보를 한 번 전개하고 선택된 후보의 전체 경로만 조립한다. `AutoExplorationRouteTableSupportLogic`를 다시 호출하는 의존을 추가하지 않았고 새 캐시·전역 상태·저장 필드도 만들지 않았다. 단일/빈 후보와 반환 형식은 유지했다.
+- 구조 설명은 `Architecture_Guide.md`와 `GDD_Appendices/17_Runtime_Implementation_Contract.md`에 반영했다. 기획 의도·밸런스·CSV·저장 키/버전/스키마 변경은 없다.
+
+호스트 검증은 관련 10개 파일 **112개 회귀 통과**다. `dungeon_internal_optimization_regression.py`에 6개 검사를 추가하여 소유한 RAM 참조 유지/전체 복사 방지, 두 번째 보스 예외의 전체 원복, 외부 작업 사본 분리, 복수 출구의 단일 검색/동률/전체 경로, 다음 조회의 지식·폐쇄·포트 상태 재평가, 도달 불가/빈 후보를 확인했다. 구조 계약 검사도 839개 스크립트에서 통과했다.
+
+최종 제품 코드와 적용 전 고정 사본을 따로 실행한 비교에서 SAFE/BOSS 6개 시드의 전체 탐험 결과 및 cue가 일치했다. 일반·히든 동시 전투는 0.5/1/2배속 각각 8개 진행 지점의 전체 상태·전송 데이터·보관 다시보기 해시가 일치했다. 기존 저장형·진행 중 보스·영수증·보관 데이터의 재로드 회귀는 포함했으며, 실제 운영 DB를 변경하거나 마이그레이션하지 않았다.
+
+Maker `map01`의 실제 메서드 검증도 완료했다. 스크립트 입력기의 직접 실행 비용은 성능 근거에서 제외하고 **네이티브 타이머 콜백**에서 호출했다. 비교용 탐험은 비어 있는 Maker 계정의 RAM에 짧게 설치하고 매 묶음 뒤 원래 PayloadJson·캐시·예약 참조·Enable을 복원했다. 저장 세대도 같음을 확인했다. 게시 월드나 실제 운영 계정에서 실행하지 않았다. 검증 메서드/후보 분기를 제품 코드에 추가하지 않았다.
+
+| Maker 확인 | 결과 |
+|---|---|
+| 일반·히든 동시 전투 10초분량 | 각 200단계 / 던전 10틱 |
+| 매 단계 후 기존 공개 교체 함수를 추가 호출한 대조군 | 추가 전체 복사 200회 / 처리 누적 4,299ms |
+| 적용본 | 추가 전체 복사 0회 / 처리 누적 2,593ms |
+| 두 실행의 전체 상태·보관 replay 서명 | 동일 |
+| 배치 입력 대기 | 두 보스 0단계, 프레임 부채 미누적 |
+| 2배속에서 0.5초 delta | 두 보스 각 20단계 / 던전 1틱 |
+| 소수 프레임·작업 사본 분리 | 통과 |
+| 탈출 경로 8개 입력의 지표·경로·동률·재조회 | 통과 |
+| 빌드/해당 검증 로그 오류 | 0 / 0 |
+
+Maker 시간은 **한 쌍의 참고 측정**이며 과거 빌드를 다시 배포한 A/B나 전체 FPS 개선율이 아니다. 대조군은 동일한 적용본 실행 뒤 제거했던 깊은 복사를 명시적으로 다시 수행했다. 연출 변경 여부는 전체 cue/상태 동일성과 기존 클라이언트 경로 보존을 근거로 하며, 이번 작업에서 화면을 새로 열어 픽셀 단위 비교를 했다고 주장하지 않는다.
+
+주요 로그: `[VRF] DUNGEON_OPT_DONE stateAndCuesEqual=true routes=true restored=true`, `[VRF] DUNGEON_OPT_OWNERSHIP frameIdentity=true fraction=true commandCopies=true`, `[VRF] DUNGEON_OPT_SPEED rate=2 main=20 hidden=20 dungeon=1`. 검증 후 원래 계정 상태 복원을 확인하고 Maker stop을 호출했다. 이후 공유 Maker에서 별도 UI 검사가 진행 중인 Play 상태를 관찰하여 재종료하지 않았다. 근거는 `C:/Users/k05n1/AppData/Local/Temp/de-dungeon-battle-apply-zdm8v10e/`의 `regressions.json`, `applied-comparison.json`, `maker-native-verification.json`, `maker-build-summary.json`, `applied-file-hashes.json` 및 재현 스크립트다.
