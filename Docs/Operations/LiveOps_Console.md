@@ -163,6 +163,8 @@ READ는 기본 조회, SUPPORT는 문의 변경, OPERATIONS는 문의·우편·�
 
 ## 계정 초기화 (2026-10-03)
 
+MARKET 범위를 선택하면 실행 직전 저장된 작업의 현재 권한을 확인하고 차감/ACK 대기 입찰부터 정산한다. 그 뒤 최종 백업과 계정 초기화·공유 시장 정리를 수행한다. `MARKET_RESET_RECONCILE_PENDING`은 초기화 전 보류이며, 입찰 결과를 확인하지 못한 상태에서 의도/영수증을 지워 진행하지 않는다. MARKET을 선택하지 않은 범위는 이 시장 정산 단계를 추가하지 않는다.
+
 출시판 빈 시장 처리: `TransferMarketStorageLogic.LoadState`는 네이티브 읽기의 NotFound와 성공 코드 + 빈 값(nil/빈 문자열)을 `MARKET_STORAGE_MISSING`으로 통일한다. 초기화 백업은 시장을 생성하지 않고 `shared.marketMissing=true`로 기록한 뒤 수집기의 정확한 ACK를 요구한다. 읽기 오류·비어 있지 않은 손상 데이터는 그대로 백업/초기화를 중단한다. `RequireReset`과 영향 확인 후 권한 재검사는 `ResolveCapability`로 실제 권한 거절과 조회 실패를 구분한다. 조회 실패는 `OPERATOR_AUTH_UNAVAILABLE`로 안내하며 이전 역할 표시만으로 실행 권한을 인정하지 않는다.
 
 검증: 호스트 회귀에서 빈 값·NotFound·읽기 실패·손상값·초기화 충돌과 실제 Backup 호출의 marketMissing 기록/ACK 불일치 차단을 확인했다. Maker 네이티브 미존재 키 조회는 `code=0, nil=true`, 현재 계정 RequireReset은 `ok=true, code=OK`였고 권한 조회 실패 안내 문구도 확인했다. 게시 환경에서 이 수정본으로 실제 초기화를 완료하는 검증은 별도다.

@@ -144,6 +144,8 @@ Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 
 
 `RequestSharedBossReplayReady`는 전투 진행 요청이 아니라 수신 준비 신호다. Bridge 소유권·입력 길이·정수 combatId·기존 요청 큐/rate 정책·로드 완료 권한·run/boss/combat 일치를 모두 검증한다. 결과 채널이 없는 `AuthorizeRead` 경로는 `tools/msw/rpc_direct_auth_allowlist.csv`의 `NO_RESULT_CHANNEL`로 등록하며 인증·rate 검사 예외를 허용하지 않는다.
 
+`RequestSharedBossPlaybackSpeed(bridge, runId, bossInstanceId, combatId, speed, requestSequence)`는 현재 참가 중인 LIVE 보스전의 배속 선택이다. 기존 Bridge 인증·계정 큐·rate 제한 뒤 같은 Run/보스/combat과 활성 참가를 재검증하고 카탈로그의 0.5/1/2만 허용한다. 서버 프레임의 새 경과 시간에만 배속을 적용하며 클라이언트 틱 수·피해·보상은 받지 않는다. 순서가 뒤처진 요청은 거절하고 중복은 멱등 처리한다. 결과는 기존 CHUNK의 `speedControl`, `speedRequestSequence`, `speedAccepted`로 돌려주며 이 ACK는 전투 진행으로 세지 않는다. 성공은 기존 수신 준비 신호도 해제한다. 클라이언트는 최신 미응답 선택만 1초 간격 재시도하고 해당 재생 종료 시 폐기한다. 기존 ready RPC 서명·저장 형식은 유지하며 배속 요청이 없는 구형 클라이언트는 서버 1배속을 사용한다.
+
 `RETRY_SHARED_BOSS`는 기존 `RequestManualCommand`에서 같은 Run의 `pendingBattleId`를 argument로 전달한다. EPHEMERAL 수동 Run 소유권·expectedVersion·battle ID와 같은 LIVE 보스/combat을 검증하고 보관 재생과 제한된 RAM 재시도를 복구한다. 새 입장·보상 지급·저장·version 증가를 수행하지 않으며, 활성 전투의 미확정 END는 반환하지 않는다. 이미 확정된 종료 응답 유실은 terminal 보관본으로 복구한다. 복구 UI의 탐험 포기는 기존 확인 절차와 `ABANDON_RUN` 정책을 사용한다.
 
 ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐험 중이면 새 수동 시작은 거절하지만 조건을 만족하는 자동 탐험 선택은 유지한다.

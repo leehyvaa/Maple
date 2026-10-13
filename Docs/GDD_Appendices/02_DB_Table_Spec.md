@@ -1,6 +1,6 @@
 # 부록 02. 플레이어 데이터 모델과 저장 계약
 
-레벨업 스킬 독립 기록(2026-10-08): Characters schema 1/2와 `pendingLevelUps={schemaVersion=1,count,offersById}`를 유지한다. 일반·전승 동시 성공은 기존 offerId의 일반 `SKILL_CHOICE`와 `<offerId>:inherited`의 전승 `SKILL_CHOICE`를 각각 저장한다. 두 오퍼는 같은 level을 가지므로 `count`는 레벨업 횟수가 아닌 미결 처리 건수다. 장착·거절·재시도 영수증은 각 offerId를 구분한다. 빈 슬롯에서의 거절은 `declinedSkillId`와 보상 0을 기록한다. 전승 오퍼의 빈 `generalSkillCandidates`는 필드를 생략하여 MSW 빈 Lua 테이블 직렬화 오류를 피한다. reader의 누락 필드 기본값은 빈 목록이며 두 획득권·일반 후보·분리 전 원본은 보존한다.
+레벨업 스킬 저장 계약(2026-10-13): Characters schema 1/2와 `pendingLevelUps={schemaVersion=1,count,offersById}`를 유지한다. 신규 `PENDING` 오퍼는 교관 전승에 성공할 때만 기존 offerId의 `SKILL_CHOICE`가 되며 `skillAcquisitionSource=INHERITED`를 기록한다. 무작위 몬스터 후보를 새로 만들지 않는다. 기존 미결 일반·전승 혼합 오퍼는 이전 호환 처리대로 분리하여 두 획득권을 보존하므로 `count`는 미결 처리 건수다. 장착·거절·재시도 영수증은 기존 offerId를 구분한다. 전승 오퍼의 빈 `generalSkillCandidates`는 생략하고 구형 reader의 빈 목록 기본값을 유지한다. `generalSkillId`·`generalSkillId2`는 신규 결과에서 빈 문자열이며, 기존 `skillFailStreak`는 삭제·재사용·초기화하지 않고 보존한다. 저장 키·코덱·스키마 버전은 바꾸지 않는다.
 
 구형 미결 오퍼의 일반 후보 둘은 택일 권리를 보존하고 전승만 분리한다. 일반 오퍼의 `skillChoiceSplitOriginalResult`는 분리 직전 결과 원본, `skillChoiceSplitVersion=1`·`inheritedOfferId`는 분리 표식이며 자식의 `parentOfferId`·`skillAcquisitionSource=INHERITED`가 출처를 기록한다. 완료 기록·기존 장착·경험치·업무 영수증은 바꾸지 않는다. 재실행은 무변경이고 미지원 분리 버전·자식 ID 충돌은 저장을 진행하지 않는다. 텍스트 키 코덱 2/3은 미등록 추가 필드도 보존한다. 롤백은 표준 오퍼를 유지하며 완료된 일반 오퍼와 미결 전승 오퍼를 다시 합치지 않는다.
 
@@ -145,7 +145,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 기존 ProfileCode UserDataStorage의 13개 논리 도메인을 유지하며 물리 묶음 변환 뒤에는 10개 루트로 저장한다. PlayerCore의 결제 원장은 schema 1 → 2 이관으로 도입했다.
 - `PlayerCore.resetEpoch`는 신규 계정에서 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며, 이를 올리는 유일한 실행 경로는 운영자 계정 초기화(`OperatorAccountResetLogic`, 실행마다 +1)다. 초기화 전에 계획된 운영자 작업은 epoch 불일치로 실행되지 않는다. 계약은 [운영 콘솔 §계정 초기화](../Operations/LiveOps_Console.md#계정-초기화-2026-10-03)에 있다.
 - `paidCrystalLedger`는 schema 1이다. `receiptCount`, `totalBaseQuantity`, `totalBonusQuantity`, `totalGrantedQuantity`에 구매 당시 확정된 수량을 누적한다. 초회 2배의 추가 지급량도 bonus/total에 포함된다. 무료 보상·현재 잔액·재지급 보상은 이 구매 누계에 합산하지 않는다.
-- `Resources.paidDimensionCrystal`(정수, 없으면 0)은 `wallet.dimension_crystal` 총량 중 유료분이다. 무료 = 총량 − 유료이며 별도 저장하지 않는다. 모든 차감 경로와 저장 직전(`PrepareForPersistence`)에 `DimensionCrystalSplitLogic:Settle`이 유료분을 총량 이하로 맞추므로 일반 소비는 무료분부터 줄어든다. 유료분은 월드코인 충전·운영자 FROZEN 우편의 `GrantPaid`로만 늘고, 월정액·스타터 및 유료 전용 상품은 `SpendPaid`로 직접 차감한다. 스타터는 차원결정을 지급하지 않으며 `PlayerCore.starterPackage`에 구매 ID·구매 시각·지불한 유료 가격(`paidPrice`)·무기 수령 여부를 기록한다. 이 값은 구매 누계(`paidCrystalLedger`)와 별개이며, 운영자 유료 보상 우편은 누계에 더하지 않는다. 이 필드 도입 전 잔액은 모두 무료로 취급된다.
+- `Resources.paidDimensionCrystal`(정수, 없으면 0)은 `wallet.dimension_crystal` 총량 중 유료분이다. 무료 = 총량 − 유료이며 별도 저장하지 않는다. 모든 차감 경로와 저장 직전(`PrepareForPersistence`)에 `DimensionCrystalSplitLogic:Settle`이 유료분을 총량 이하로 맞추므로 일반 소비는 무료분부터 줄어든다. 유료분은 월드코인 충전·운영자 FROZEN 우편·현재 발송 기록에서 승인된 활성 전체 우편의 `GrantPaid`로만 늘고, 월정액·스타터 및 유료 전용 상품은 `SpendPaid`로 직접 차감한다. 스타터는 차원결정을 지급하지 않으며 `PlayerCore.starterPackage`에 구매 ID·구매 시각·지불한 유료 가격(`paidPrice`)·무기 수령 여부를 기록한다. 이 값은 구매 누계(`paidCrystalLedger`)와 별개이며, 운영자 유료 보상 우편은 누계에 더하지 않는다. 이 필드 도입 전 잔액은 모두 무료로 취급된다.
 - 운영 회수/복원 자산 행에서 WALLET `dimension_crystal`은 무료분, `paid_dimension_crystal`은 유료분을 뜻한다(`DimensionCrystalSplitLogic:GradedBalance/DebitGraded/CreditGraded`). 유료 회수는 총량·유료분을 함께 줄이고, 무료 회수는 총량만 줄인다(무료분 이하만 허용). 운영 조회 요약 `resources.paidDimensionCrystal`도 함께 내려간다. 대량 우편 작업 데이터에는 `crystalGrade`(PAID/FREE/빈 값)와 `crystalAmount`가 저장된다.
 
 - `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 신규 계정의 epoch는 0이며 운영자 계정 초기화에서 `결제 혜택` 영역을 고를 때만 +1 된다. 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
@@ -226,6 +226,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 
 정규 시즌 종료 전이도 필요한 플레이오프 일정 생성이 성공한 뒤 `finalStandings`·`finalRank`·`phase`·`outcome`을 함께 반영한다. 일정 생성 실패는 진행 중 시즌의 최종 순위 필드까지 바꾸지 않으며, 같은 종료 요청을 안전하게 재시도한다. 해당 실패→재시도 경로는 위 진행 회귀에 포함한다.
 
+리그 순위 보상은 새로 확정하는 골드 이상 시즌의 모든 순위 구간에 영웅 각성석 1개를 추가한다. 기존 `seasonRewards.outbox.items`와 operationId·지급 영수증은 재계산하지 않는다. 각성석 최소 잠재력은 서버 정적 `SkillGradeEconomyData.awakeningPotentialMin`과 클라이언트 DTO `awakeningRules.potentialMin`에만 추가하며, 인벤토리/대원 저장 스키마·아이템 ID·기존 요청 grade 키와 보유량은 유지한다. 신규 각성 사용은 기존 potential/stats/ability와 인벤토리 사용 영수증을 원자 저장하며 기존 영수증에 소급 지급하지 않는다. 응답의 awakeningResult(이전/이후 스탯)는 새 성공 건의 연출 전용이며 DB와 캐시 스냅샷에 저장하지 않는다.
+
 동결 일정의 참가자 해석은 `LeagueScheduleDomainLogic.ResolveSeasonRoundGroups`가 소유한다. 정규·플레이오프 점수 반영과 실제 던전 상대 주입은 같은 결과를 사용하며, 잘못된 토큰을 버리거나 소수 인덱스를 내림해 다른 팀으로 바꾸지 않는다. 정규 두 조는 저장된 팀 배열 전체를 중복 없이 나누고, 플레이오프 조는 플레이어를 포함한 동결 `teamIndexes`와 일치해야 한다. 과거 playoff teamIndexes 누락은 기존 인코딩된 조로 읽으며, `ResolvePlayoffTeams`가 모든 경기의 동결 참가자 일치를 확인해 점수표·최종 승격 판정에도 같은 명단을 공급한다. `playerTeamIndex`가 없으면 유일한 동결 `isPlayer` 행에서 읽기만 복원한다. `LeagueMatchDomainLogic.ReadPlayoffTotals`는 실제 플레이어 식별과 이미 진행한 경기의 완전한 비음수 정수 합산 점수를 검증한다. 누적 범위를 넘는 점수는 전체 반영 전에 거절하고, 실패 시 기존 원문·커서·미수령 보상·영수증을 보존한다. 현재 TEAM_COUNT·MATCH_TEAM_COUNT로 과거 동결 명단을 재해석하지 않으며, 손상된 조는 경기·순위·커서·보상 기록을 바꾸기 전에 거절한다. `league_round_membership_regression.py`가 schema 1 사본의 상대 주입/정산 일치, 중복·누락·손상 토큰의 원 상태 보존과 재로드를 검사한다. 저장 스키마·인코딩·경기 시드·feature gate는 유지한다.
 
 `DiamondLeagueRosterStorageLogic.Query`의 공유 명단은 문자열 `publicOwnerId` 하나를 필터·중복 제거·정렬에 일관되게 사용한다. 강제 문자열 변환으로 검사만 통과하고 원래 숫자/boolean/table ID가 정렬에 남는 경로를 허용하지 않는다. 손상된 공개 명단은 후보에서 제외하고 저장 원문은 변경하지 않는다. `diamond_query_identity_regression.py`는 정상 문자열 ID의 순서·자기 제외·비공개/비활성 제외와 잘못된 타입의 공개 ID 처리를 호스트 I/O 대역으로 검사한다. 게시 저장소 이름·키·기존 문자열 ID와 명단 게시 순서는 유지한다.
@@ -252,6 +254,14 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 | Squads / RunHistory / QuestProgress / AchievementProgress / GeneralMail / League | REVIEW | 정책 확정 전 자동 삭제 불가 |
 
 GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경계는 별도로 고정되어 있다. 활성 우편과 welcome/global campaign 배송 증거는 보존하고, 수령·만료·철회된 표시용 본문은 30일·최대 32건·GeneralMail 24,576바이트 경고 한도 안에서 가장 오래된 항목부터 정리한다. personal/frozen 로컬 배송 영수증은 공유 배송 큐에서 ACK되어 pending 목록에서 빠진 뒤에만 제거한다. 신규 우편이 표시 이력을 정리한 뒤에도 경고 한도를 넘으면 저장 전에 `MAILBOX_STORAGE_LIMIT`로 거절한다. 첨부 JSON의 최상위 `energy`·`leagueTicket`(0 이상 정수)은 운영자 발송 우편(FROZEN + 운영 작업 ID)에서만 지급하며, 그 밖의 우편에 있으면 수령을 `MAIL_ATTACHMENT_ITEM_INVALID`로 거절한다. `leagueTicket`은 League의 `ticket.balance`에 더하고, 수령 시 GeneralMail·Resources·League를 한 작업 단위로 저장한다(2026-10-10 추가, 저장 키·스키마 버전 변경 없음). 진행권 기록의 알 수 없는 필드는 보존한다. 전체 수령은 캠페인 상태 읽기 뒤 우편함을 다시 읽어 League 포함 여부를 정하고, 그 뒤 진행권 우편이 새로 보이면 `MAIL_STATE_CHANGED`로 전체를 되돌린다. 운영자 우편 배달은 보관 payload를 읽은 뒤 우편함 작업 사본을 만들어, 그 사이 확정된 수령 기록을 덮어쓰지 않는다. 우편 템플릿 CSV에 `leagueTicket`을 넣으면 카탈로그 로드가 실패한다.
+
+GeneralMail의 v1 우편 행에는 유료 전체 우편을 새로 수령할 때만 `campaignPaidCrystalGranted`(양의 정수)를 보상·claimed 영수증과 같은 UoW에 추가한다. 기존 행은 읽기만으로 바꾸지 않는다. 이 필드가 없는 기수령 전체 우편은 과거 무료 지급 표시를 유지하며 잔액을 소급 보정하거나 재지급하지 않는다. 클라이언트용 `paidCrystalAttachment`는 서버 투영 필드로만 계산하고 DB에 저장하지 않는다. 우편함 요약과 보상 카드의 유료/무료 이름은 이 투영과 기존 FROZEN 승인 정보를 따른다.
+
+전역 우편은 기존 `DE_GLOBAL_MAIL_V1/campaigns`의 v1 문서를 계속 읽고, 신규 행의 `templateSnapshot={schemaVersion:1, templateId, title, message, sender, retentionDays, attachmentJson}`으로 발송 내용을 고정한다. snapshot 없는 출시 행은 종전 템플릿 경로를 유지한다. 캠페인 배열·중복 ID·필드 타입·revision·사본을 검증하고 손상/미지원 문서의 배송·변경을 차단한다. 활성 캠페인 최대 64건 계산에서 회수된 행은 제외하며 해당 ID·본문·미지 필드를 삭제하거나 재사용하지 않는다.
+
+회수 이력 때문에 다음 쓰기가 32,768바이트를 넘으면 직전 루트 원문 전체를 같은 저장소의 `history:<32자리 GUID>`에 먼저 보관하고, ACK 또는 정확한 최신 읽기 확인 후에만 루트를 CAS한다. 새 루트는 `schemaVersion=2`, 활성 행과 `historyPageKey`를 가진다. 이후 쓰기도 최근 행을 한도 내에서 유지하고 필요할 때 이전 루트를 연결하므로 루트의 참조 목록 자체가 누적되지 않는다. v2 루트에 없는 과거 행은 회수 상태로 투영한다. 이력 페이지는 불변이고 버전·배열·연결 revision을 검증하며, 읽기 실패·손상·순환은 변경/지급을 차단한다. 원문 페이지는 복구 근거로 남고 CAS 경합에서 참조되지 않은 페이지도 삭제하지 않는다. 계정 우편·배송/수령 영수증은 이 분할 대상이 아니다.
+
+배포 경계: v1 문서는 조회만으로 변환하지 않는다. 분할 전에는 기존 선택 필드 보존 계약을 유지하지만, 구버전 배송은 사본/유료 지급 수정 동작과 다를 수 있다. 분할 후 v1 전용 reader/writer는 v2를 거절하며 로그인 `GLOBAL_MAIL` 훅도 실패하므로 정상 혼합 운영을 지원하지 않는다. 전체 우편 변경을 재개하기 전에 모든 서버에 v1/v2 호환 코드를 배포해야 한다. 롤백도 이 reader/writer를 포함한 버전으로만 수행한다. 과거 루트 원문을 덮어써 롤백하면 이후 발송/회수 기록이 소실되므로 금지한다.
 
 ### 4.7 향후 리셋 구현 과제 (미구현)
 
@@ -366,24 +376,26 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 공개 소대 snapshot | 익명화·만료·크기 제한, 원본 캐릭터 소유권과 분리. 단 **팀 단위 identity(`expeditionName`/`emblemId`)는 의도적으로 익명 경계를 넘는다** — 다른 계정에 보여야 하는 값이기 때문이며, 대원 개인 식별자는 계속 익명화된다 |
 | 연맹 | 구성원·공헌·공동 목표를 CAS 재시도 가능한 작은 payload로 관리 |
 | 시즌 | 등록 snapshot과 결과를 주차별 key로 분리 |
-| 이적시장 | 매물, 입찰 escrow, 마감, 낙찰, 우편 outbox를 서버 권위로 관리. GlobalDataStorage `DungeonExplorersTransferMarket`의 `market:v1` 단일 aggregate이며 Maker도 같은 경로를 쓴다(2026-10-10 메모리 보관 제거). 최초 생성은 SortableDataStorage `DE_MARKET_INIT_V1`의 `DungeonExplorersTransferMarket:market:v1` 번호 1을 받은 서버만 비어 있음을 다시 확인한 뒤 한 번 쓴다 |
+| 이적시장 | 매물, 입찰 escrow, 마감, 낙찰, 우편 outbox를 서버 권위로 관리. GlobalDataStorage `DungeonExplorersTransferMarket`의 `market:v1` 논리 aggregate이며 Maker도 같은 경로를 쓴다. 작은 상태는 기존 v1 문서로 저장하고 한도를 넘으면 같은 key를 `MARKET_PARTS_1` CAS head와 불변 조각으로 전환한다(2026-10-13). 최초 생성은 SortableDataStorage `DE_MARKET_INIT_V1`의 `DungeonExplorersTransferMarket:market:v1` 번호 1을 받은 서버만 비어 있음을 다시 확인한 뒤 한 번 쓴다 |
 
 방출 고정 보상은 캐릭터 육성도에 따른 시스템 지급이며 낙찰금과 연결하지 않는다.
 
-이적시장 재시도 기록은 다음과 같이 보존한다. 기존 저장 schema 번호는 유지하고 해당 상태 필드를 선택적으로 이관한다.
+이적시장 재시도 기록은 다음과 같이 보존한다. 기존 논리 schema 1은 유지하고 해당 상태 필드를 선택적으로 보충한다. 분할 저장의 물리 envelope만 schema 2이다.
 
-`TransferMarketStorageLogic.LoadState`는 도메인의 `NormalizeState` 기본값 보충 전에 루트·컬렉션·매물/입찰/계정별 레코드의 헤더와 타입, 시장 revision·일자 정수, dense 문자열 `listingOrder` 및 계정별 환불·영입·우편 배열을 검증한다. 미지원 버전·손상된 컬렉션은 `MARKET_STORAGE_INVALID`로 반환하여 CAS·보관·정산에 전달하지 않고 원문을 보존한다. 구형 누락 헤더·선택 컬렉션은 계속 보충할 수 있으며 기존 미수령 권리·입찰/방출 영수증·알 수 없는 확장 필드는 재해석하거나 삭제하지 않는다. 개별 매물·환불·영입 레코드의 업무 상태 검증과는 별도 경계다.
+`TransferMarketStorageLogic.LoadState`는 도메인의 `NormalizeState` 기본값 보충 전에 루트·컬렉션·매물/입찰/계정별 레코드의 헤더와 타입, 시장 revision·일자 정수, dense 문자열 `listingOrder` 및 계정별 환불·영입·우편 배열을 검증한다. 미지원 버전·손상된 컬렉션은 `MARKET_STORAGE_INVALID`로 반환하여 CAS·보관·정산에 전달하지 않고 원문을 보존한다. 구형 누락 헤더·선택 컬렉션은 계속 보충할 수 있으며 기존 미수령 권리·입찰/방출 영수증·알 수 없는 확장 필드는 재해석하거나 삭제하지 않는다. 개별 매물·환불·영입 레코드의 업무 상태 검증과는 별도 경계다. 분할 reader는 알려진 코덱·8개 필드 참조·바이트 길이·체크섬과 논리 version 일치를 검사한다. 조각 누락/손상 시 head가 실제로 바뀐 경우만 새 head로 재시도하고, 현재 head의 실패를 빈 시장으로 저장하지 않는다. 최초 전환 전 원본 v1 문자열을 바이트 그대로 별도 조각에 보관하며 백업과 새 조각 전체의 ACK 뒤에만 head CAS를 실행한다. 부분 저장·CAS 불확실 결과는 원본과 거래 의도를 보존한다. 확정된 CAS 충돌은 해당 시도의 미게시 새 조각만 회수하며 재사용 조각·원본 백업은 지우지 않는다. 분할 후 구형 writer는 schema 2를 거절하므로 롤백에도 새 reader를 유지한다. 원본 백업은 복구 조사용이며, 이후 성립한 거래를 버리고 과거 원장으로 자동 복원하지 않는다.
 
 `MarketCatalogLogic`의 NPC 생성 정수 필드와 선택 가중치 총합은 기존 `CoreSchemaLogic`의 정확한 JSON 정수 범위에서만 승인한다. 개별 값이 정수여도 합계가 표현 범위를 넘으면 readiness를 게시하지 않는다. 현재 CSV 값·가격·성장 정책과 저장된 매물의 확정 값은 바꾸지 않는다.
 
 | 소유 위치 | 기록 | 보존 조건 |
 |---|---|---|
-| Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 차감 전 확인한 marketVersion, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 일반 최근 64건 정리에서 제외 |
+| Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 차감 전 확인한 marketVersion 및 새 의도의 listingVersion, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 개수·바이트 정리에서 제외; 완료·ACK된 이력만 최근 64건 및 Resources 바이트 예산에 맞춰 FIFO 정리 |
 | Global 시장 bidOperations | 서버 operationId별 계정·지문·성공/거절 결과 | 로컬 terminal 상태 저장 후 ACK_BID까지 유지; 매물 삭제와 독립 |
 | Resources.appliedOps | refund:<entitlementId> → amount, marketAckPending | 전역 환불 ACK 전 개수/바이트 정리에서 제외; ACK 후 pin 해제 |
 | PendingJobs.marketReleaseOutbox | 제거 저장과 함께 기록한 활성화 의도 | 전역 활성화와 로컬 정리 저장이 확인될 때까지 유지 |
 
-구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다. marketVersion은 구형 MARKET_BID 의도에는 없을 수 있으며 새 의도에는 양의 안전 정수로 저장한다. 용량 부족의 환불은 확인된 CAS 버전 변경으로 과거 요청을 차단한 뒤에만 허용한다. outbox에 없는 자기 RELEASE_PENDING 예약은 저장 상태가 확정된 계정의 복구에서 매물·순서·operation 인덱스를 함께 제거한다.
+`publishedAtUtcMs`는 유저 매물이 처음 공개될 때 기록하는 선택 필드다. 신규/미공개 예약만 그 시점부터 `acceptUntilUtcMs` 7일을 계산한다. 이미 LISTED/BIDDING인 구형 매물의 기한·가격·입찰은 그대로 유지하며 스키마 버전을 바꾸지 않는다. 다른 유저의 REFRESH도 저장된 PendingJobs의 평문/압축 outbox 증거로 공개를 복구하지만 해당 계정 원본을 수정하지 않는다. MARKET 초기화는 미완료 입찰을 먼저 확정하여 공유 purge가 그 결과까지 처리하도록 한다.
+
+구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다. marketVersion은 구형 MARKET_BID 의도에는 없을 수 있으며 새 의도에는 양의 안전 정수로 저장한다. listingVersion도 선택 필드이며 새 의도에만 추가한다. 기존 의도는 원래 전역 버전 비교로 복구하고, 새 의도는 대상 매물 변경을 비교하되 전역 버전 역행 차단도 유지한다. 용량 부족의 환불은 확인된 CAS 버전 변경으로 과거 요청을 차단한 뒤에만 허용한다. outbox에 없는 자기 RELEASE_PENDING 예약은 저장 상태가 확정된 계정의 복구에서 매물·순서·operation 인덱스를 함께 제거한다. 공용 Characters.lastActionId는 방출 중복 증거가 아니며 실제 제거와 기존 전역 releaseFingerprint/outbox로 판정한다. 환불 일괄 수령은 기존 Resources 바이트 정책에 맞춘 여러 저장/ACK로 실행하고 새 스키마·영구 ID를 추가하지 않는다. 실패한 묶음만 되돌리고 앞서 확정된 지급은 보존한다.
 
 ### 6.1 연맹 정적 DB 유지보수
 
@@ -413,7 +425,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
 | 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `CommerceRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
-| 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
+| 스킬 정의·구형 등급표(신규 추첨 미사용)·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
 | 자동 탐험 결정 | `AutoExplorationScalarRuleData`, `AutoExplorationBandRuleData`, `AutoExplorationScoreRuleData` | `AutoExplorationPolicyCatalogLogic` |
 | 비동기 상대 매칭·생성형 소대 | `SnapshotMatchRuleData`, `SnapshotBandScaleData`, `SnapshotBandSlotData`, `SnapshotNpcMemberData` | `SnapshotMatchCatalogLogic` → `AsyncSnapshotLogic` |
@@ -532,9 +544,11 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 ### 수동 탐험 기록과 발자국 관측
 
-플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 틱/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `ageTicks / fromNodeId / toNodeId`를 투영합니다. 발견한 모든 흔적에는 노드 ID 순으로 정렬한 `segmentFromNodeId / segmentToNodeId`와 `directionKnown`을 전달해 간선 표시와 실제 이동 방향 공개를 분리합니다. 상대 식별자는 전달하지 않습니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
+플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 틱/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 감지한 통과 구간의 실제 `fromNodeId / toNodeId / directionKnown`, 허용 등급의 `ageTicks`를 투영합니다. 기존 `segmentFromNodeId / segmentToNodeId`는 호환용으로 유지하지만 방향 추정에 사용하지 않습니다. 방향이 비어 있는 구형 관측은 동일 키의 살아 있는 원본 흔적에서 방향만 읽어 투영하고 관측·과거 기록을 다시 쓰지 않습니다. 원본이 없거나 끝점이 없는 흔적의 방향은 추정하지 않습니다. 상대 식별자는 전달하지 않습니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
 
 복수 흔적 발견은 한 노드 해석당 기록 하나의 `details.traces`에 공개 정보의 스냅샷을 저장합니다. 단일 흔적과 기존 기록은 평평한 `details` 형태를 유지합니다. `footprintSequence`는 묶음 기록의 `journalSequence`와 독립적으로 `noticeId`를 발급하며, 기존 저장본에서는 현재 `journalSequence` 이상에서 시작하고 등급 상승 시 기존 ID를 유지합니다. 새 원본 흔적은 createdTick/expiresTick을 사용하고 합성 키의 생성 시점은 T<틱>으로 구분합니다. 구형 원본은 최초 처리 시 남은 턴과 경과 턴을 10틱 단위로 한 번 환산하되 legacyKeyBirth/createdTurn/expiresTurn 원본을 보존해 기존 관측 키를 유지합니다. 정확한 구형 생성 틱을 복원하는 것은 아니며 legacyTickEstimate로 구분합니다. 표식의 존재·수명은 원본 `run.traces`와 합성 키로 대조하므로 예전 저장본의 만료 복사값이 낡았어도 삭제된 흔적을 재표시하지 않습니다. 관측 당시 체력·부상 및 기록은 재계산하지 않습니다. `rivalIntelByPartyId[*].trace.sourceTraceKey`와 `lastTraceIntel.sourceTraceKey`는 수명 동기화를 위한 서버 전용 참조이며 클라이언트에 보내지 않습니다. 선택적 `multipleParties` 불리언만 발견된 유효 흔적들이 여러 탐험대에서 왔는지 전달하고 탐험대 식별자·대원·정확한 전력은 추가 공개하지 않습니다.
+
+2026-10-13 방향 조건 폐지 검증: 기존 tick 형식과 createdTurn/expiresTurn 형식의 합성 저장 사본을 실제 ExplorationJournalCodecLogic의 Pack→JSON→Unpack→Apply로 재로드하고 두 번 재저장했다. 원래 관측 키·noticeId·journalSequence·과거 일지·진행 중 작업·영수증과 기존 등급 ID를 보존했다. 빈 방향은 동일 원본에서 읽기 전용으로 보충하며, 구형 시각만 같은 서로 다른 구간은 방향을 추정하지 않는다. 저장 스키마·압축 별칭·키 변경이나 일괄 마이그레이션은 없다. 호스트 회귀 82건 통과, Maker 서버에서 감지 경계 8개·실제 관측/투영·구형 2형식/4회 재로드를 확인했고 운영 DB 쓰기는 0건이다. Maker 네이티브 UI에서 8방향/66개 이미지와 정·역방향 구분·표식 정리를 확인했다. 최종 build Error 0 / Warning 0, 최종 서버 검증 구간 normal Error 0이다. 운영 서버의 실제 계정 저장·재접속 및 모바일 픽셀 검증은 포함하지 않는다. 임시 실행 코드와 로그 발췌는 시스템 임시 폴더의 de-footprint-direction-server.lua, de-footprint-direction-client.lua, de-footprint-direction-evidence.json에 보관한다.
 
 ### 발자국의 과거 체력·부상 정보
 
