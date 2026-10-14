@@ -215,11 +215,25 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		local gauge = self:Part("MiningPanel/Arc")
 		local avatar = self:Part("MiningPanel/Miner/Avatar")
 		if not isvalid(miner) or not isvalid(pickaxe) or not isvalid(gauge) or not isvalid(avatar) then return end
-		local radians = (round.orbitAngle or 45) * math.pi / 180
-		local x, y = math.cos(radians) * 275, math.sin(radians) * 70 - 40
-		local side = x >= 0 and 1 or -1
-		miner.UITransformComponent.anchoredPosition = Vector2(x, y)
-		avatar.AvatarGUIRendererComponent.FlipX = side < 0
+		local orbit = round.miningOrbit
+		local angle = round.orbitAngle or 45
+		if orbit == nil or orbit.angle ~= angle or orbit.miner ~= miner or orbit.gauge ~= gauge
+			or orbit.avatar ~= avatar or orbit.pickaxe ~= pickaxe then
+			local radians = angle * math.pi / 180
+			local x, y = math.cos(radians) * 275, math.sin(radians) * 70 - 40
+			local side = x >= 0 and 1 or -1
+			orbit = { angle = angle, side = side, y = y, miner = miner, gauge = gauge, avatar = avatar, pickaxe = pickaxe }
+			round.miningOrbit = orbit
+			miner.UITransformComponent.anchoredPosition = Vector2(x, y)
+			if avatar.AvatarGUIRendererComponent.FlipX ~= (side < 0) then avatar.AvatarGUIRendererComponent.FlipX = side < 0 end
+			local gripX, gripY = 0 - side * 16, -10
+			local grip = pickaxe.UITransformComponent.anchoredPosition
+			if grip.x ~= gripX or grip.y ~= gripY then pickaxe.UITransformComponent.anchoredPosition = Vector2(gripX, gripY) end
+			gauge.UITransformComponent.anchoredPosition = Vector2(x + gripX, y + gripY)
+			gauge.UITransformComponent.UIRotation = Vector3(0, 0, side * 45)
+			gauge.UITransformComponent.UIScale = Vector3(side, 1, 1)
+		end
+		local side, y = orbit.side, orbit.y
 		local swing = 0
 		if round.phase == "FEEDBACK" then
 			swing = math.sin(math.min(1, elapsed / 0.3) * math.pi)
@@ -228,15 +242,9 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		-- Match the needle after its parent's rotation and horizontal mirror. Feedback starts here.
 		local windup = side * (45 - round.angle)
 		local rotation = windup + (side * strike - windup) * swing
-		local gripX, gripY = 0 - side * 16, -10
-		pickaxe.UITransformComponent.anchoredPosition = Vector2(gripX, gripY)
-		pickaxe.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
-		local originX, originY = x + gripX, y + gripY
-		-- A fixed 45-degree offset makes the arc ends horizontal/vertical. Mirror only left/right.
-		gauge.UITransformComponent.anchoredPosition = Vector2(originX, originY)
-		gauge.UITransformComponent.UIRotation = Vector3(0, 0, side * 45)
-		gauge.UITransformComponent.UIScale = Vector3(side, 1, 1)
-		gauge.Enable = round.phase ~= "MOVING"
+		local currentRotation = pickaxe.UITransformComponent.UIRotation
+		if currentRotation == nil or currentRotation.z ~= rotation then pickaxe.UITransformComponent.UIRotation = Vector3(0, 0, rotation) end
+		if gauge.Enable ~= (round.phase ~= "MOVING") then gauge.Enable = round.phase ~= "MOVING" end
 		self:Pose(round)
 	end
 

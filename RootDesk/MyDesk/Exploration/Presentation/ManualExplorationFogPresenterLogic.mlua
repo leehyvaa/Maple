@@ -23,6 +23,8 @@ script ManualExplorationFogPresenterLogic extends Logic
 	property table DirtyRows = nil
 	property table BuiltRows = nil
 	property table Bands = nil
+	property table Spares = nil
+	property integer FreshTaken = 0
 	property table LightParts = nil
 	property integer MinJ = 0
 	property integer MaxJ = 0
@@ -74,10 +76,8 @@ script ManualExplorationFogPresenterLogic extends Logic
 		local dark = self:StyleColor("MAP_FOG_DARK")
 		self.CellTemplate.SpriteGUIRendererComponent.Color = dark
 		self.CellTemplate.SpriteGUIRendererComponent.Type = ImageType.Simple
-		-- 2026-10-14: a renderer keeps drawing its previous sprite until a new ImageRUID loads, so a pooled cell
-		-- that switched shape showed a soft edge tile stretched over a screen-wide dark run for a frame. While a
-		-- walk re-laid rows every few steps those frames flickered as grey stripes over the dark. Each shape now
-		-- has its own template and pool, and a cell keeps the sprite it was cloned with.
+		-- A pooled renderer must keep its shape while a replacement ImageRUID could still be loading.
+		-- Shape-specific templates/pools avoid stretching a previous soft tile across a solid dark run.
 		for _, stale in pairs(self.ShapeTemplates or {}) do
 			if isvalid(stale) then stale:Destroy() end
 		end
@@ -115,17 +115,15 @@ script ManualExplorationFogPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetGrid()
-		-- Forgets the explored vertices and destroys pooled cells; a new run starts fully dark.
+		-- Forgets the explored vertices; laid cells go back to the parked spares so a new run starts fully dark
+		-- on cells that are already drawing.
+		self.Spares = self.Spares or {}
 		for _, pool in pairs(self.RowPools or {}) do
-			for _, slots in pairs(pool) do
-				for _, slot in ipairs(slots) do
-					if isvalid(slot.entity) then slot.entity:Destroy() end
-				end
+			for shape, slots in pairs(pool) do
+				for _, slot in ipairs(slots) do self:Spare(shape, slot.entity) end
 			end
 		end
-		for _, slot in pairs(self.Bands or {}) do
-			if isvalid(slot.entity) then slot.entity:Destroy() end
-		end
+		for _, slot in pairs(self.Bands or {}) do self:Spare("Solid", slot.entity) end
 		self.Explored = {}
 		self.RowSpan = {}
 		self.RowPools = {}
@@ -162,6 +160,12 @@ script ManualExplorationFogPresenterLogic extends Logic
 		-- The map pool is being rebuilt; clones are destroyed with it and bindings resolve again on open.
 		self:Hide()
 		self:ResetGrid()
+		for _, list in pairs(self.Spares or {}) do
+			for _, cell in ipairs(list) do
+				if isvalid(cell) then cell:Destroy() end
+			end
+		end
+		self.Spares = {}
 		self.RunKey = ""
 		self.FogLayer = nil
 		self.LightLayer = nil
@@ -218,7 +222,8 @@ script ManualExplorationFogPresenterLogic extends Logic
 		self:Flush()
 		self:ApplyLight(false)
 		log("[VRF] DE-MANUAL FOG_SYNC focus=" .. tostring(focus) .. " walking=" .. tostring(walking)
-			.. " vertices=" .. tostring(self.CellCount) .. " rows=" .. tostring(self.MaxJ - self.MinJ + 2))
+			.. " vertices=" .. tostring(self.CellCount) .. " rows=" .. tostring(self.MaxJ - self.MinJ + 2)
+			.. " rowBleed=" .. tostring(_ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_ROW_BLEED")))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -330,18 +335,22 @@ script ManualExplorationFogPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Flush()
 		-- Cell rows run from MinJ-1 to MaxJ; everything beyond them is one dark band above and one below.
-		if not self.HasExplored then
-			self:ApplyBands()
-			return
-		end
-		for j = self.MinJ - 1, self.MaxJ do
-			if self.DirtyRows[j] == true or self.BuiltRows[j] ~= true then
-				self:RebuildRow(j)
-				self.BuiltRows[j] = true
+		self.FreshTaken = 0
+		if self.HasExplored then
+			for j = self.MinJ - 1, self.MaxJ do
+				if self.DirtyRows[j] == true or self.BuiltRows[j] ~= true then
+					self:RebuildRow(j)
+					self.BuiltRows[j] = true
+				end
 			end
+			self.DirtyRows = {}
 		end
-		self.DirtyRows = {}
 		self:ApplyBands()
+		-- A walk that lays a fresh clone shows the background there for a frame; the opening sync is expected to.
+		if self.FreshTaken > 0 and self.Walking then
+			log("[VRF] DE-MANUAL FOG_SPARE_SHORT fresh=" .. tostring(self.FreshTaken))
+		end
+		self:TopUpSpares()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -384,18 +393,11 @@ script ManualExplorationFogPresenterLogic extends Logic
 			pool[op.shape] = slots
 			local index = (used[op.shape] or 0) + 1
 			used[op.shape] = index
-			if slots[index] == nil then
-				slots[index] = { entity = self:NewCell(op.shape,
-					"FogCell_" .. tostring(j) .. "_" .. op.shape .. "_" .. tostring(index)) }
-			end
+			if slots[index] == nil then slots[index] = { entity = self:TakeCell(op.shape) } end
 			self:ApplyCell(slots[index], op, y, size)
 		end
 		for shape, slots in pairs(pool) do
-			for index = (used[shape] or 0) + 1, #slots do
-				local slot = slots[index]
-				if isvalid(slot.entity) and slot.entity.Enable then slot.entity.Enable = false end
-				slot.signature = ""
-			end
+			for index = (used[shape] or 0) + 1, #slots do self:Park(slots[index]) end
 		end
 	end
 
@@ -408,17 +410,76 @@ script ManualExplorationFogPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity TakeCell(string shape)
+		-- 2026-10-14: a freshly cloned cell draws nothing for its first frames (measured in Maker: clones laid
+		-- 0-1 ticks after cloning never showed, 2-3 ticks only sometimes). Rows laid while walking into the dark
+		-- used fresh clones, so the outer edge of the darkness flashed the background before turning dark.
+		-- Laid cells come from parked spares, oldest first, so each has waited several stamps; a clone is only
+		-- the fallback.
+		local list = self.Spares ~= nil and self.Spares[shape] or nil
+		while list ~= nil and #list > 0 do
+			local cell = table.remove(list, 1)
+			if isvalid(cell) then return cell end
+		end
+		self.FreshTaken += 1
+		return self:NewCell(shape, "FogCell_" .. shape)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Park(table slot)
+		-- Keeps an unused cell enabled and drawing, one pixel wide at the far corner beyond any camera.
+		slot.signature = ""
+		local cell = slot.entity
+		if not isvalid(cell) then return end
+		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		cell.UITransformComponent.anchoredPosition = Vector2(far, far)
+		cell.UITransformComponent.RectSize = Vector2(1, 1)
+		cell.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Spare(string shape, Entity cell)
+		-- Returns a cell to its shape's parked spares.
+		if not isvalid(cell) then return end
+		self:Park({ entity = cell })
+		self.Spares[shape] = self.Spares[shape] or {}
+		table.insert(self.Spares[shape], cell)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TopUpSpares()
+		-- Clones ahead of need: a spare made now is drawing by the time a later stamp lays it.
+		local reserve = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_SPARE_CELLS")
+		self.Spares = self.Spares or {}
+		for shape, _ in pairs(self.ShapeTemplates or {}) do
+			local list = self.Spares[shape] or {}
+			self.Spares[shape] = list
+			for _ = #list + 1, reserve do
+				local cell = self:NewCell(shape, "FogSpare_" .. shape)
+				self:Park({ entity = cell })
+				table.insert(list, cell)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCell(table slot, table op, number y, number height)
 		-- Writes one fog sprite only when its shape or rectangle changed.
+		-- Solid rows can expose a one-pixel seam while their shared edge crosses a fractional screen pixel.
+		-- Bleed only solid rows/bands vertically; soft tiles keep their original alpha profile and size.
+		local drawHeight = height
+		if op.shape == "Solid" then
+			drawHeight += 2 * _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_ROW_BLEED")
+		end
 		local signature = op.shape .. ":" .. tostring(op.x0) .. ":" .. tostring(op.x1) .. ":" .. tostring(y)
-			.. ":" .. tostring(op.turn) .. ":" .. tostring(height)
+			.. ":" .. tostring(op.turn) .. ":" .. tostring(drawHeight)
 		local cell = slot.entity
 		if not isvalid(cell) then return end
 		if slot.signature == signature and cell.Enable then return end
 		slot.signature = signature
 		local transform = cell.UITransformComponent
 		transform.anchoredPosition = Vector2((op.x0 + op.x1) / 2, y)
-		transform.RectSize = Vector2(op.x1 - op.x0, height)
+		transform.RectSize = Vector2(op.x1 - op.x0, drawHeight)
 		transform.UIRotation = Vector3(0, 0, 90 * op.turn)
 		cell.Enable = true
 	end
@@ -439,13 +500,12 @@ script ManualExplorationFogPresenterLogic extends Logic
 		-- One full-width dark band between y0 and y1.
 		local slot = self.Bands[name]
 		if slot == nil then
-			slot = { entity = self:NewCell("Solid", "FogBand_" .. name) }
+			slot = { entity = self:TakeCell("Solid") }
 			self.Bands[name] = slot
 		end
 		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
 		if y1 <= y0 then
-			if isvalid(slot.entity) then slot.entity.Enable = false end
-			slot.signature = ""
+			self:Park(slot)
 			return
 		end
 		self:ApplyCell(slot, { shape = "Solid", x0 = -far, x1 = far, turn = 0 }, (y0 + y1) / 2, y1 - y0)

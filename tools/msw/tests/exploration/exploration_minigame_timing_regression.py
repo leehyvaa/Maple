@@ -446,6 +446,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             local g=_ManualExplorationMiniGameTimingLogic
             local root=g:FindPart('MiningPanel')
             local shadow=g:FindPart('MiningPanel/OreArt/Shadow')
+            shadow.Name='Shadow'; shadow.Parent={Name='OreArt'}
             local art=_ManualExplorationMiningArtLogic
             local rasterized,preloads=0,0
             root.GetChildComponentsByTypeName=function()
@@ -476,11 +477,14 @@ class MiniGameTimingRegression(unittest.TestCase):
                 self.Width=w; self.Height=h; self.pixels=pixels
                 assert(#pixels==w*h)
             end
+            target.PixelGUIRendererComponent.SetPixels=function(self,pixels)
+                assert(#pixels==self.Width*self.Height); self.pixels=pixels
+            end
             local shape={UITransformComponent={anchoredPosition=Vector2(22,33)},
                 GetChildByName=function() return target end,
                 PolygonGUIRendererComponent={Color=Color(0,1,1,1),Points={ToTable=function()
                     return {Vector2(-10,-10),Vector2(10,-10),Vector2(10,10),Vector2(-10,10)} end}}}
-            art:Rasterize(shape)
+            art:Rasterize(shape,{})
             assert(shape.UITransformComponent.anchoredPosition.x==22)
             assert(shape.UITransformComponent.anchoredPosition.y==33)
             local r=target.PixelGUIRendererComponent
@@ -536,6 +540,8 @@ class MiniGameTimingRegression(unittest.TestCase):
             local part=g:FindPart('LockPanel/Track/ZoneRed/Pixels')
             local raster={ResetWithColors=function(self,w,h,pixels)
                 self.Width=w; self.Height=h; self.pixels=pixels; assert(#pixels==w*h)
+            end,SetPixels=function(self,pixels)
+                assert(#pixels==self.Width*self.Height); self.pixels=pixels
             end}
             part.PixelGUIRendererComponent=raster
             local round={kind='LOCKPICK',layout=g:Layout('LOCKPICK')}

@@ -79,7 +79,12 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 					log("DE-MINIGAME SPIKE_READY route=" .. tostring(#route) .. " reveal=" .. tostring(state.revealSeconds))
 				end
 			end
-			c.SpikeCursor.UITransformComponent.UIScale = state.flashRemaining > 0 and Vector3(1.2, 1.2, 1) or Vector3(1, 1, 1)
+			local flashing = state.flashRemaining > 0
+			if state.cursorFlashing ~= flashing then
+				local scale = flashing and 1.2 or 1
+				c.SpikeCursor.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+				state.cursorFlashing = flashing
+			end
 		end, 1/60, 0)
 		c.SetMiniGameTimerId(timerId)
 		log("DE-MINIGAME SPIKE_PREVIEW route=" .. tostring(#route) .. " seconds=" .. tostring(state.revealSeconds))
@@ -263,7 +268,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 			c.SetMiniGameElapsed(state.elapsed)
 			local playerFrom = c.ArrowPlayer.UITransformComponent.anchoredPosition
 			local player = _ManualExplorationMiniGameMotionLogic:StepArrowPlayer(playerFrom, self:ArrowKeyDirection(), delta)
-			c.ArrowPlayer.UITransformComponent.anchoredPosition = player
+			if player.x ~= playerFrom.x or player.y ~= playerFrom.y then c.ArrowPlayer.UITransformComponent.anchoredPosition = player end
 			if (player.x ~= playerFrom.x or player.y ~= playerFrom.y) and not state.keyboardLogged then
 				state.keyboardLogged = true
 				log("[VRF] ARROW_KEYBOARD_MOVE x=" .. tostring(player.x) .. " y=" .. tostring(player.y))
@@ -272,11 +277,19 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 				self:TickArrow(sessionKey, state, index, delta, playerFrom, player)
 			end
 			if isvalid(state.hitFlash) then
-				state.hitFlash.UITransformComponent.anchoredPosition = player
-				state.hitFlash.Enable = state.elapsed < state.invulnerableUntil and math.floor(state.elapsed * 16) % 2 == 0
+				local visible = state.elapsed < state.invulnerableUntil and math.floor(state.elapsed * 16) % 2 == 0
+				if visible then
+					local position = state.hitFlash.UITransformComponent.anchoredPosition
+					if position.x ~= player.x or position.y ~= player.y then state.hitFlash.UITransformComponent.anchoredPosition = player end
+				end
+				if state.hitFlash.Enable ~= visible then state.hitFlash.Enable = visible end
 			end
 			if state.elapsed >= state.feedbackUntil and state.elapsed > 0.8 then
-				_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_dodge"), true)
+				local textValue = _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_dodge")
+				if state.dodgeFeedback ~= textValue then
+					_ManualExplorationMiniGameTimingLogic:Feedback(textValue, true)
+					state.dodgeFeedback = textValue
+				end
 			end
 			self:UpdateArrowHud(sessionKey, state)
 			if state.elapsed >= round.duration then
@@ -300,9 +313,17 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 	method void UpdateArrowWarning(table arrow, number elapsed)
 		-- Edge chevrons face the locked shot direction and blink only before launch.
 		if not isvalid(arrow.warning) then return end
-		arrow.warning.UITransformComponent.anchoredPosition = arrow.position
-		arrow.warning.UITransformComponent.UIRotation = Vector3(0, 0, arrow.rotation)
-		arrow.warning.Enable = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2
+		local visible = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2
+		if visible then
+			local transform = arrow.warning.UITransformComponent
+			local position = transform.anchoredPosition
+			if position.x ~= arrow.position.x or position.y ~= arrow.position.y then transform.anchoredPosition = arrow.position end
+			if arrow.warningRotation ~= arrow.rotation or arrow.warningEntity ~= arrow.warning then
+				transform.UIRotation = Vector3(0, 0, arrow.rotation)
+				arrow.warningRotation, arrow.warningEntity = arrow.rotation, arrow.warning
+			end
+		end
+		if arrow.warning.Enable ~= visible then arrow.warning.Enable = visible end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -314,6 +335,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		c.SetMiniGameHits(c.GetMiniGameHits() + 1)
 		state.invulnerableUntil = state.elapsed + self:GetTuning().invulnerable
 		state.feedbackUntil = state.elapsed + 0.8
+		state.dodgeFeedback = nil
 		self:QueueArrow(sessionKey, state, index)
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_hit")
 			.. "  -" .. tostring(state.round.hitPenalty), false)
@@ -323,15 +345,20 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateArrowHud(string sessionKey, table state)
-		-- Shows remaining duration and the actual provisional score on every frame.
+		-- Keeps the original hundredth-second timer/progress cadence; score text changes only with its value or locale.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		local remaining = math.max(0, state.round.duration - state.elapsed)
 		_ManualExplorationMiniGameTimingLogic:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_time")
 			.. "  " .. string.format("%.2f", remaining) .. "s")
 		_ManualExplorationMiniGameTimingLogic:SetProgress(state.elapsed / math.max(0.1, state.round.duration))
-		c.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_score") .. "  "
-			.. tostring(math.max(0, self:ScoreMaximum(c.GetActiveActivity()) - c.GetMiniGameHits() * state.round.hitPenalty))
+		local label = _PresentationCopyCatalogLogic:Text("ui.minigame.arrow_score")
+		local score = math.max(0, self:ScoreMaximum(c.GetActiveActivity()) - c.GetMiniGameHits() * state.round.hitPenalty)
+		if state.scoreLabel ~= label or state.scoreValue ~= score then
+			state.scoreLabel, state.scoreValue = label, score
+			state.scoreText = label .. "  " .. tostring(score)
+		end
+		if c.MiniGameScore.Text ~= state.scoreText then c.MiniGameScore.Text = state.scoreText end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -428,7 +455,8 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		        self:QueueArrow(sessionKey, state, index)
 		    end
 		end
-		arrow.entity.UITransformComponent.anchoredPosition = arrow.position
+		local position = arrow.entity.UITransformComponent.anchoredPosition
+		if position.x ~= arrow.position.x or position.y ~= arrow.position.y then arrow.entity.UITransformComponent.anchoredPosition = arrow.position end
 		self:UpdateArrowWarning(arrow, state.elapsed)
 	end
 
