@@ -1638,6 +1638,8 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `ManaStoneGradeUpDropPolicyLogic`과 `ManualRewardSummaryDomainLogic`의 등급별 마나석 확률/기본 묶음은 `ExplorationNumericRuleData.MANA_DROP_*`를 캐시한다. 기존 `StableRewardRoll` salt·추첨 순서·감쇠 계산은 유지하며, 이전 단일 등급 상승 확률과 구분한다.
 
+`SettlementRewardPolicyLogic:StableRewardRoll`은 run 사실(`runId`·`seed`·salt)의 DJB2 해시로 모든 런 내 보상을 결정적으로 굴린다. DJB2는 salt 끝자리만 바뀌면 해시가 정확히 1씩 움직여 `normal-equipment:1..60` 같은 처치별 판정이 거의 연속값이 되었고, 한 런에서 처치마다 장비가 나오거나 전혀 안 나오는 편차가 생겼다(평균 확률은 정상, 2026-10-14 확인). 새 런은 `BuildInitialRunState`가 `rewardRollRuleVersion = "reward-roll-mixed-v2"`(`ExplorationRunVersionLogic.RewardRollRuleVersion`)를 찍고, 이 표식이 있는 런만 해시를 `DeterministicRandomLogic:MixHashV2`(소수 모듈러 제곱 3회)로 섞는다. 표식은 `run`·`run.manual`·`run.autoSimulation.run` 어디서든 읽는다. 표식 없이 저장된 진행 중 런은 로드에서 보충하지 않고 기존 굴림을 끝까지 유지해 재시도·재접속·정산이 같은 cargo를 재구성한다. 새 필드는 ActiveRun 별칭 카탈로그에 없지만 텍스트 키 codec이 미등록 키를 그대로 보존한다.
+
 문의 운영 정책은 공개 `SupportPolicyData`를 `SupportPolicyCatalogLogic`이 원자 로드하며 양쪽 소비자가 캐시한다. 누락 시 GetRules는 중단하여 제한을 0으로 완화하지 않는다. 진단/첨부/목록/보관/재시도 수치만 옮겼으며 DataStorage 호출·키·분할·원자 저장 구조는 동일하다.
 
 LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `OperationsPolicyData`를 `OperationsPolicyCatalogLogic`이 원자 검증한다. 소비자 GetPolicy는 로컬 캐시를 재사용하며 데이터 오류는 제한 없는 처리로 대체하지 않는다. 기존 DataStorage/전송 호출 경로는 그대로다.
