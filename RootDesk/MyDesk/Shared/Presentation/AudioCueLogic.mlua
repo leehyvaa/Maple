@@ -2,9 +2,9 @@
 script AudioCueLogic extends Logic
 	property string NavigationScreen = ""
 	property boolean AuditionActive = false
-	-- Temporary battle presentation gates; authored cues and user volume settings stay intact.
-	property boolean BattleIntroSoundEnabled = false
-	property boolean BattleVictorySoundEnabled = false
+	-- Battle intro and victory use the authored cues and the shared per-sound volume mix.
+	property boolean BattleIntroSoundEnabled = true
+	property boolean BattleVictorySoundEnabled = true
 
 	property table LastPlayedAtMsByCue = nil
 	property table ActiveWindowsByGroup = nil
@@ -123,7 +123,8 @@ script AudioCueLogic extends Logic
 				active = kept
 			end
 		end
-		local volume = self:OutputVolume(cue.volumeScale * math.max(0, math.min(1, localScale or 1)))
+		local volume = self:OutputVolume(_SoundVolumeCatalogLogic:Scale(ruid, cue.volumeScale) * math.max(0, math.min(1, localScale or 1)))
+		self._T.lastSoundRuid, self._T.lastOutputVolume = ruid, volume
 		if volume <= 0 then return false end
 		_SoundService:PlaySound(ruid, volume)
 		self.LastPlayedAtMsByCue[cueKey] = nowMs
@@ -205,7 +206,7 @@ script AudioCueLogic extends Logic
 				self.ActiveWindowsByGroup[group] = kept
 			end
 		end
-		local volume = self:OutputVolume(cue.volumeScale)
+		local volume = self:OutputVolume(_SoundVolumeCatalogLogic:Scale(ruid, cue.volumeScale))
 		if self.LoopByOwner[ownerKey] ~= nil then self:StopLoop(ownerKey) end
 		self.LoopByOwner[ownerKey] = { cueKey = cueKey, ruid = ruid, playing = false,
 			concurrencyGroup = group, priority = cue.priority }
@@ -263,7 +264,7 @@ script AudioCueLogic extends Logic
 			if loop.playing == true then _SoundService:StopSound(loop.ruid) end
 			loop.playing = false
 			local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(loop.cueKey)
-			local volume = cue ~= nil and self:OutputVolume(cue.volumeScale) or 0
+			local volume = cue ~= nil and self:OutputVolume(_SoundVolumeCatalogLogic:Scale(loop.ruid, cue.volumeScale)) or 0
 			if self.SettingsReady and volume > 0 then
 				_SoundService:PlayLoopSound(loop.ruid, volume)
 				loop.playing = true

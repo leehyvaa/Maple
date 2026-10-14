@@ -13,10 +13,11 @@ script SoundShowcaseUILogic extends Logic
 	property integer Selected = 0
 	property string State = "STOPPED"
 	property boolean Repeat = false
-	property number PreviewVolume = 1
+	property number PreviewVolume = 50
+	property integer VolumeVersion = -1
 	property number Age = 0
 	property SoundComponent Speaker = nil
-	property table DetailControls = {Name=true,Details=true,Playback=true,VolumeLabel=true,Volume=true,Play=true,Stop=true}
+	property table DetailControls = {Name=true,Details=true,Playback=true,VolumeLabel=true,Volume=true,Play=true,Stop=true,VolumeDown=true,VolumeUp=true,VolumeReset=true,Save=true,Connect=true}
 
 	@ExecSpace("ClientOnly")
 	method Entity Find(string suffix)
@@ -52,6 +53,11 @@ script SoundShowcaseUILogic extends Logic
 		local actions = {
 			Close=function() _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end,
 			Play=function() self:Play() end, Stop=function() self:Stop() end,
+			Save=function() _SoundVolumeEditorLogic:Save() end,
+			Connect=function() _SoundVolumeEditorLogic:Connect() end,
+			VolumeDown=function() self:SetSelectedVolume(self.PreviewVolume-1) end,
+			VolumeUp=function() self:SetSelectedVolume(self.PreviewVolume+1) end,
+			VolumeReset=function() self:SetSelectedVolume(50) end,
 			Previous=function() self:Select(self.Selected-1) end, Next=function() self:Select(self.Selected+1) end,
 			Repeat=function()
 				self.Repeat = not self.Repeat
@@ -74,8 +80,7 @@ script SoundShowcaseUILogic extends Logic
 			self.Query=event.text or "" if self.IsOpen then self:Filter() end
 		end)
 		self._T.volume = self:Find("/Volume"):ConnectEvent(SliderValueChangedEvent,function(event)
-			self.PreviewVolume=math.max(0,math.min(1,event.Value))
-			self:Label("/VolumeLabel",_PresentationCopyCatalogLogic:Text("ui.asset.native.b523f108b825")..tostring(math.floor(self.PreviewVolume*100+0.5)).."%")
+			if self._T.syncingVolume ~= true then self:SetSelectedVolume(event.Value) end
 		end)
 		local grid = self:Find("/List").GridViewComponent
 		grid.ItemEntity = self:Find("/List/Template")
@@ -102,6 +107,7 @@ script SoundShowcaseUILogic extends Logic
 		_AudioCueLogic:StopGroups(groups)
 		_AudioCueLogic.PendingUI=nil
 		self:Filter()
+		_SoundVolumeEditorLogic:Connect()
 		log("DE-SOUND-SHOWCASE OPEN count="..tostring(#self.Entries))
 	end
 
@@ -139,7 +145,7 @@ script SoundShowcaseUILogic extends Logic
 			self:SkinChoice(self:Find("/Tab"..key),key==self.Category)
 		end
 		if #self.Filtered>0 then self:Select(1)
-		else self:Label("/Name",_PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase.no_results")) self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.c3c3a094799d")) end
+		else self:Label("/Name",_PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase.no_results")) self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.c3c3a094799d")) self:RenderVolumeControls() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -166,6 +172,7 @@ script SoundShowcaseUILogic extends Logic
 		self.Selected=(index-1)%#self.Filtered+1
 		local entry=self.Filtered[self.Selected]
 		self:Label("/Name",entry.name)
+		self:RenderVolumeControls()
 		self:RenderSelectionDetails()
 	end
 
@@ -177,8 +184,7 @@ script SoundShowcaseUILogic extends Logic
 		self:Label("/Name",entry.name)
 		local role=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")
 		for _,option in ipairs(self.FilterOptions) do if option.key==entry.subcategory then role=option.label end end
-		self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.2749188409d2")..(entry.source or entry.name).."\n"..role.._PresentationCopyCatalogLogic:Text("ui.asset.native.ec82157d84e7")
-			..tostring(math.floor(entry.volume*100+0.5)).."%\n\n"..entry.key)
+		self:Label("/Details",(entry.source or entry.name).."\n"..role.." · 50% = 기존 게임 음량 · 같은 음원 공유\n"..entry.key)
 		self:Find("/List").GridViewComponent:Refresh(false,true)
 	end
 
@@ -195,7 +201,7 @@ script SoundShowcaseUILogic extends Logic
 		for index,option in ipairs(self.FilterOptions) do self:Label("/Sub"..tostring(index),option.label) end
 		self:Label("/Count",_PresentationCopyCatalogLogic:Format("ui.asset.native.9b499481917e", {#self.Filtered}))
 		self:Label("/Repeat", self.Repeat and _PresentationCopyCatalogLogic:Text("ui.asset.native.902a9d46f49e") or _PresentationCopyCatalogLogic:Text("ui.asset.native.7565f6e1cb96"))
-		self:Label("/VolumeLabel",_PresentationCopyCatalogLogic:Text("ui.asset.native.b523f108b825")..tostring(math.floor(self.PreviewVolume*100+0.5)).."%")
+		self:RenderVolumeControls()
 		if #self.Filtered==0 then
 			self:Label("/Name",_PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase.no_results"))
 			self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.c3c3a094799d"))
@@ -215,11 +221,11 @@ script SoundShowcaseUILogic extends Logic
 		end
 		self.Age=0
 		if entry.bgm then
-			if not _BGMStateLogic:PlayAudition(entry.ruid,entry.volume*self.PreviewVolume) then return end
+			if not _BGMStateLogic:PlayAudition(entry.ruid,entry.volume*self.PreviewVolume/50) then return end
 			self.State="PLAYING"
 		else
 			self.Speaker.AudioClipRUID=entry.ruid
-			self.Speaker.Volume=_AudioCueLogic:OutputVolume(entry.volume*self.PreviewVolume)
+			self.Speaker.Volume=_AudioCueLogic:OutputVolume(entry.volume*self.PreviewVolume/50)
 			self.Speaker.Loop=self.Repeat
 			_SoundService:LoadSound(entry.ruid)
 			self.State="LOADING"
@@ -244,10 +250,11 @@ script SoundShowcaseUILogic extends Logic
 		if not self.IsOpen then return end
 		local root=self:Find("")
 		if not isvalid(root) or not root.EnabledInHierarchy then self:ResetSession() return end
+		if self.VolumeVersion ~= _SoundVolumeEditorLogic.Version then self:RenderVolumeControls() end
 		local entry=self.Filtered[self.Selected]
 		if entry==nil or self.State=="STOPPED" then return end
 		self.Age+=delta
-		local volume=entry.volume*self.PreviewVolume
+		local volume=entry.volume*self.PreviewVolume/50
 		local output=entry.bgm and _BGMStateLogic:OutputVolume(volume) or _AudioCueLogic:OutputVolume(volume)
 		if entry.bgm then
 			_BGMStateLogic:SetAuditionVolume(volume)
@@ -265,6 +272,33 @@ script SoundShowcaseUILogic extends Logic
 		end
 		self:Label("/Playback",output<=0 and _PresentationCopyCatalogLogic:Text("ui.asset.native.c407468cdf75")
 			or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.asset.native.e6a8da0c9ef3"), { self.Age, entry.bgm and _PresentationCopyCatalogLogic:Text("ui.asset.native.b0a70e5cbdb4") or self.Repeat and _PresentationCopyCatalogLogic:Text("ui.asset.native.9bc10d7301fd") or "" }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSelectedVolume(number percent)
+		-- Slider and one-percent buttons share the same per-sound draft path.
+		local entry = self.Filtered[self.Selected]
+		if not self.IsOpen or entry == nil then return end
+		_SoundVolumeEditorLogic:SetPercent(entry.ruid, percent)
+		self:RenderVolumeControls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderVolumeControls()
+		-- Selecting a sound shows its own saved/draft percentage rather than a shared preview gain.
+		local editor = _SoundVolumeEditorLogic
+		local entry = self.Filtered[self.Selected]
+		self.VolumeVersion = editor.Version
+		self.PreviewVolume = entry ~= nil and editor:GetPercent(entry.ruid) or 50
+		self._T.syncingVolume = true
+		self:Find("/Volume").SliderComponent.Value = self.PreviewVolume
+		self._T.syncingVolume = false
+		local saved = entry ~= nil and _SoundVolumeCatalogLogic:GetPercent(entry.ruid) or 50
+		self:Label("/VolumeLabel", string.format("개별 음량 %d%% · 저장값 %d%%", self.PreviewVolume, saved))
+		self:Label("/Save", editor.Busy and "처리 중" or "음량 저장 ("..tostring(editor:DirtyCount())..")")
+		self:Label("/Footnote", editor.Status)
+		self:Find("/Save").ButtonComponent.Enable = not editor.Busy
+		self:Find("/Connect").ButtonComponent.Enable = not editor.Busy
 	end
 
 	@ExecSpace("ClientOnly")

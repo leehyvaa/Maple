@@ -23,23 +23,26 @@ class GameAudio(unittest.TestCase):
         self.h=create_harness()
         lua=self.h.lua
         tables={}
-        for name in ['AudioCueData','BGMTrackData']:
+        for name in ['AudioCueData','BGMTrackData','SoundVolumeData']:
             data=rows(name)
             tables[name]=lua.table_from({'GetRowCount':lambda _,r=data:len(r),
                 'GetCell':lambda _,i,c,r=data:r[int(i)-1][c]})
         lua.globals()._DataService=lua.table_from({'GetTable':lambda _,n:tables.get(n)})
-        for name in ['AutoBattlerAdoptionCatalogLogic','AudioCueLogic','GameAudioPresentationLogic','BGMStateLogic','UIAudioFeedbackLogic']:
+        for name in ['SoundVolumeCatalogLogic','AutoBattlerAdoptionCatalogLogic','AudioCueLogic','GameAudioPresentationLogic','BGMStateLogic','UIAudioFeedbackLogic']:
             self.h.load_class(name)
         self.h.load_class('UIPresentationFeatureCatalogLogic',{'BuildBGMTracks'})
         lua.execute('''
-            played={}; stopped={}; music={}; timers={};volume=0
+            -- Routing scenarios use the neutral mix; authoring gains have separate save/reload cases.
+            _SoundVolumeCatalogLogic.PercentByKey={}
+            played={}; stopped={}; music={}; serviceMusic={}; serviceBgm=false; timers={};volume=0
             _UtilLogic.ElapsedSeconds=10
             _SoundService={LoadSound=function() end,
                 PlaySound=function(_,id,v) table.insert(played,{id=id,volume=v}) end,
                 StopSound=function(_,id) table.insert(stopped,id) end,
-                PlayBGM=function(_,id,v) table.insert(music,id);volume=v end,
+                PlayBGM=function(_,id,v) table.insert(music,id);table.insert(serviceMusic,id);serviceBgm=true;volume=v end,
                 SetBGMVolume=function(_,v) volume=v end,
-                StopBGM=function() volume=0 end}
+                IsPlayBGM=function() return serviceBgm end,
+                StopBGM=function() serviceBgm=false;volume=0 end}
             _TimerService={SetTimerRepeat=function(_,fn) table.insert(timers,fn);return #timers end,
                 ClearTimer=function(_,id) timers[id]=false end}
             _UIPresentationRuleCatalogLogic={GetNumber=function() return .5 end}
@@ -111,6 +114,69 @@ class GameAudio(unittest.TestCase):
             assert(b.CurrentState=='HOME' and b.CurrentRuid=='8d329b0f7c38425ea3865dd805facea9')
             count=#music
             b:ApplyNavigation('OPEN_MANAGEMENT','MANAGEMENT');assert(#music==count)
+        ''')
+
+    def test_regular_placement_to_battle_keeps_music_position_and_boss_music_stays_separate(self):
+        self.h.lua.execute('''
+            for _,kind in ipairs({'MONSTER','RIVAL'}) do
+                b:ApplyNavigation('OPEN_PRODUCT_HOME','PRODUCT_HOME');advance(.3);advance(.3)
+                g:BeginCombat({preparation=true,presentationKind=kind,cues={{type='SPAWN',boss=false}}})
+                b:ApplyNavigation('START_MANUAL_REPLAY','NODE');advance(.3);advance(.3)
+                assert(b.CurrentRuid=='bc730b6f06c7434880ff08cd1d112634')
+                local plays=speakerState.plays;local musicCount=#music
+                speakerState.position=17.25
+                -- BeginWithCompletion resets the prior presentation, then begins the real replay.
+                g:EndCombat()
+                g:BeginCombat({presentationKind=kind,cues={{type='SPAWN',boss=false}}})
+                b:ApplyNavigation('START_MANUAL_REPLAY','NODE');advance(.3)
+                assert(speakerState.plays==plays and #music==musicCount and speakerState.position==17.25)
+                assert(a.BattleIntroSoundEnabled)
+            end
+            g:BeginCombat({cues={{type='SPAWN',boss=true,monsterId='boss_dimensional_forest'}}})
+            b:ApplyNavigation('START_MANUAL_REPLAY','NODE');advance(.3);advance(.3)
+            assert(b.CurrentState=='COMBAT_LOTUS' and b.CurrentRuid=='82a6606e1a074934be368b8e4a642b45')
+        ''')
+
+    def test_battle_intro_and_victory_use_enabled_authored_sounds(self):
+        from mlua_test_harness import method_bodies, lower_compound_assignments
+        # Exercise the actual audio decisions with native animation ports isolated.
+        self.h.lua.execute('_BattleTransitionOverlayLogic={Mode=""};_BossVictoryOverlayLogic={Serial=0}')
+        for name, method, param in [('BattleTransitionOverlayLogic', 'ShowResult', 'won'), ('BossVictoryOverlayLogic', 'Begin', 'victory'), ('BattleTransitionOverlayLogic', 'BeginIntro', 'source,hooks')]:
+            source=(ROOT/'RootDesk/MyDesk/Shared/UIShell/Motion'/f'{name}.mlua').read_text(encoding='utf-8')
+            body=next(body for member, _, body in method_bodies(source) if member==method)
+            self.h.lua.globals()['_'+name][method]=self.h.lua.eval('function(self,'+param+')\n'+lower_compound_assignments(body)+'\nend')
+        self.h.lua.execute('''
+            assert(a.BattleVictorySoundEnabled)
+            local cue=_AutoBattlerAdoptionCatalogLogic:GetAudioCue('BATTLE_RESULT_VICTORY')
+            assert(cue.ruid=='18316ad4461f4f4ea3c85f92ac69e2b0' and cue.occupancyMs>=4000)
+            local f=_BattleTransitionOverlayLogic
+            f.Root={};f.ResultLabel=nil
+            f.ResetParts=function()end;f.Show=function()end;f.TickResult=function()end
+            f:ShowResult(true)
+            assert(lastId()==cue.ruid)
+            advance(5)
+            local boss=_BossVictoryOverlayLogic
+            Vector3={one={x=1,y=1,z=1}}
+            boss.ScreenRoot={CanvasGroupComponent={}};boss.RowTemplate={};boss.RewardTemplate={}
+            boss.Stage={UITransformComponent={}};boss.Particle=nil
+            boss.RaiseToFront=function()end
+            _BossVictoryPresenterLogic={ClearClones=function()end,ApplyFrame=function()end,
+                Prepare=function()return {interactiveAt=1,rewardAt=.5,rows={},rewards={}}end}
+            _RewardRowPresenterLogic={SummaryRowEntries=function()return {}end}
+            _ClientDisplaySettingsLogic={IsReducedMotion=function()return false end}
+            Environment={IsPublishedPlay=function()return false end}
+            boss:Begin({rewardRows={},bossInstanceId='fixture',bossKind='BOSS'})
+            assert(lastId()==cue.ruid and #played==2)
+            assert(ruid('UI_REWARD_FANFARE')~=cue.ruid,'non-battle reward cue stays independent')
+            advance(5)
+            f.Mode='';f.TickIntro=function()end
+            _IllustratedLoadingLogic.IsCoveredRouteActive=function()return false end
+            _UITransitionStatusLogic={SetBusy=function()end}
+            assert(a.BattleIntroSoundEnabled)
+            assert(f:BeginIntro('MONSTER',{}))
+            assert(lastId()=='b1c44a5a98194b809e33ee7e55bf4135' and #played==3,
+                'the supplied sword/shield clip plays once without the legacy slash layered over it')
+            assert(not f:BeginIntro('MONSTER',{}) and #played==3,'duplicate intro guard')
         ''')
 
     def test_skill_healing_proc_launch_and_element_impacts_keep_their_identity(self):
@@ -255,6 +321,19 @@ class GameAudio(unittest.TestCase):
             assert(b.CurrentState=='SHOP' and b.CurrentRuid~=homeRuid)
         ''')
 
+    def test_route_switches_use_speaker_not_late_native_bgm_bus(self):
+        # Playtest 2026-10-14: shop/combat/boss/dungeon music started audibly late via PlayBGM switches.
+        self.h.lua.execute('''
+            serviceBgm=true
+            b:ApplyState('HOME');assert(b.PlaybackBackend=='SPEAKER' and not serviceBgm,'map BGM channel must be silenced')
+            for _,state in ipairs({'SHOP','COMBAT','BOSS','THEME_FOREST','HOME'}) do
+                b:ApplyState(state);advance(.3);advance(.3)
+                assert(b.CurrentState==state and b.PlaybackBackend=='SPEAKER' and b.Speaker.Loop)
+                assert(speakerState.playing and #speakerState.seeks==0 and math.abs(volume-b:OutputVolume(b.CurrentBaseVolume))<.0001)
+            end
+            assert(#serviceMusic==0)
+        ''')
+
     def test_offset_tracks_start_and_repeat_from_requested_position(self):
         self.h.lua.execute('''
             -- Keep verifying future per-theme seek support with an explicit fixture override.
@@ -316,7 +395,8 @@ class GameAudio(unittest.TestCase):
     def test_home_music_does_not_depend_on_ui_speaker_loading(self):
         self.h.lua.execute('''
             b.Speaker=nil;speakerState.loaded=false
-            b:ApplyState('HOME');assert(#music==1 and volume==.25)
+            _EntityService={GetEntityByPath=function() return nil end}
+            b:ApplyState('HOME');assert(#music==1 and volume==.25 and b.PlaybackBackend=='SERVICE')
             b:OnVolumeSettingsChanged(.8,.5,true);assert(math.abs(volume-.1)<.0001)
             b:ApplyState('DIALOG');b:ApplyState('MANAGEMENT');b:ApplyState('SHOP');b:ApplyState('SOCIAL')
             assert(#music==1 and b.CurrentState=='HOME')
@@ -417,6 +497,23 @@ class GameAudio(unittest.TestCase):
             g:ObserveManual({environment={}},'RUINS',false)
             loading:Cancel('DONE');advance(.3);advance(.3)
             assert(b.CurrentState=='THEME_RUINS' and b.PlaybackStartSeconds==0)
+        ''')
+
+    def test_immediate_reward_over_dungeon_keeps_dungeon_track(self):
+        # Mining/chest rewards pop over the dungeon map; only a receipt away from it plays RESULT (2026-10-14).
+        self.h.lua.execute('''
+            b:SetSceneMusic('', 'THEME_FOREST')
+            b:ApplyNavigation('RESUME_MANUAL', 'MANUAL_DUNGEON');advance(.3);advance(.3)
+            assert(b.CurrentState=='THEME_FOREST')
+            local ruid=b.CurrentRuid
+            _UIScreenStateLogic.ManualRewardUnderlay=true
+            b:ApplyNavigation('OPEN_REWARD_SUMMARY', 'REWARD_SUMMARY');advance(.3);advance(.3)
+            assert(b.CurrentState=='THEME_FOREST' and b.CurrentRuid==ruid)
+            b:SetSceneMusic('', 'THEME_FOREST')
+            assert(b.CurrentState=='THEME_FOREST','scene refresh under the popup keeps the dungeon track')
+            _UIScreenStateLogic.ManualRewardUnderlay=false
+            assert(b:ResolveState('OPEN_REWARD_SUMMARY','REWARD_SUMMARY')=='RESULT')
+            assert(b:ResolveState('SHOW_MANUAL_SETTLEMENT','REWARD_SUMMARY')=='RESULT')
         ''')
 
     def test_mute_during_fade_and_restore_use_live_music_bus(self):

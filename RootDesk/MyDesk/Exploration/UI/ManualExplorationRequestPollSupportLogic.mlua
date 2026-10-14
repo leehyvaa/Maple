@@ -606,6 +606,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if manual ~= nil then manual.presentationObservationNodeId = nil end
 		_ManualExplorationBagUILogic:CancelDrag("default")
 		c.GetTemp().BagDiscard = nil
+		c.GetTemp().RewardHeldScene = nil
 		if isvalid(c.AbandonConfirmRoot) then c.AbandonConfirmRoot.Enable = false end
 		c.SetAbandonConfirmOpen(false)
 		if isvalid(c.ScreenRoot) then
@@ -845,6 +846,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				and not c.GetAbandonConfirmOpen()
 				and not encounterPending and not recovering and not replayPending
 				and _LiveAutoExplorationUILogic.JobId == ""
+				-- A reward popup over a held activity scene keeps the map locked until its confirm.
+				and c.GetTemp().RewardHeldScene ~= true
 				and run ~= nil and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable
 				and isvalid(c.InventoryButton) and not c.InventoryButton.Enable then
 				c.SetRunInteractionEnabled(true)

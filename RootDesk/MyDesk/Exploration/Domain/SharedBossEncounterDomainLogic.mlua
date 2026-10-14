@@ -280,6 +280,9 @@ script SharedBossEncounterDomainLogic extends Logic
 	method void BindRuntime(table encounter)
 		-- Binds runtime pointers in memory for the active session without cyclic self-references.
 		if encounter == nil or encounter.runtime == nil then return end
+		-- Old checkpoints have no stream flag. Preserve their counters and enable lossless chunks.
+		encounter.runtime.cueBudget = encounter.runtime.cueBudget or {}
+		encounter.runtime.cueBudget.streamed = true
 		-- Detached copies duplicate this alias; resolve the actual unit in runtime.units every time.
 		encounter.bossUnit = nil
 		local boss = self:GetBossUnit(encounter)
@@ -486,6 +489,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		-- Adds only the arriving expedition. Boss HP, RNG, and existing units stay.
 		local runtime = runtimeOverride or encounter.runtime
 		if runtime == nil then return { ok = false, code = "SHARED_BOSS_RUNTIME_MISSING" } end
+		runtime.cues = runtime.cues or {}
 		local info = encounter.participantsByParty[party.partyId]
 		if info == nil then return { ok = false, code = "SHARED_BOSS_PARTICIPATION_MISSING" } end
 		-- A retry of this participation must not initialize or spawn its members twice.
@@ -568,7 +572,11 @@ script SharedBossEncounterDomainLogic extends Logic
 				_SharedBossCombatPolicyLogic:PlaceUnit(unit, info.slotId, memberIndex, self:GridCellResolver())
 				table.insert(runtime.units, unit)
 				if _HeadlessCombatLogic ~= nil then
-					_HeadlessCombatLogic:EmitBattleSpawnCues({ unit }, runtime.cues)
+					-- A late join can follow more than a finite replay's cue budget. Build this
+					-- small roster batch separately, then append it to the lossless shared stream.
+					local spawnCues = {}
+					_HeadlessCombatLogic:EmitBattleSpawnCues({ unit }, spawnCues)
+					for _, cue in ipairs(spawnCues) do table.insert(runtime.cues, cue) end
 				end
 			end
 		end
@@ -1169,7 +1177,27 @@ script SharedBossEncounterDomainLogic extends Logic
 		if terminal and replayCombatId == encounter.combatSerial and encounter.settlementReceipt ~= nil then
 			chunk.victory = self:BuildVictoryPresentation(run, encounter, party.partyId)
 		end
+		if terminal then self:ReleaseUnobservedReplayCues(run, encounter) end
 		return chunk
+	end
+
+	method void ReleaseUnobservedReplayCues(table run, table encounter)
+		-- Keep the full current stream while any reader can still need it, including a delayed
+		-- previous-round END or a client still opening its board. Late entrants get a fresh roster.
+		if run == nil or run.parties == nil then return end
+		local runtime = encounter ~= nil and encounter.runtime or nil
+		if runtime == nil or #(runtime.cues or {}) == 0 then return end
+		for partyId, party in pairs(run.parties) do
+			-- The party map also carries schemaVersion metadata.
+			if type(party) == "table" then
+				if party.sharedBossReplayInstanceId == encounter.bossInstanceId then return end
+				local info = (encounter.participantsByParty or {})[partyId]
+				if partyId == run.playerPartyId and party.bossEngaged == true
+					and info ~= nil and info.active == true then return end
+			end
+		end
+		-- No active cursor is rebased: sequences and legacy checkpoint fields keep their meaning.
+		runtime.cues = {}
 	end
 
 	method table BuildVictoryPresentation(table run, table encounter, string partyId)
@@ -1448,7 +1476,8 @@ script SharedBossEncounterDomainLogic extends Logic
 					if cue.type == "END" and cue.combatSerial == encounter.combatSerial then already = true end
 				end
 				if not already then
-					_HeadlessCombatResultLogic:PushCue(encounter.runtime.cues, {
+					-- The shared stream keeps its terminal marker even after a long live round.
+					table.insert(encounter.runtime.cues, {
 						type = "END", tick = endTick, winner = encounter.runtime.winner,
 						combatSerial = encounter.combatSerial, reason = reason
 					})
@@ -1577,8 +1606,11 @@ script SharedBossEncounterDomainLogic extends Logic
 		-- Forfeits every ledger and detaches the participant as one synchronous RAM transition.
 		local encounters = run ~= nil and run.environment ~= nil and run.environment.bossEncounters or nil
 		if encounters == nil then return { ok = true, code = "NO_ENCOUNTERS" } end
+		local forfeitedCount = 0
 		for _, encounter in pairs(encounters) do
 			if encounter.state ~= "DEFEATED" and encounter.contributionLedger[partyId] ~= nil then
+				local row = encounter.contributionLedger[partyId]
+				if row.exited ~= true or row.disqualified ~= true then forfeitedCount += 1 end
 				encounter.contributionLedger[partyId].exited = true
 				encounter.contributionLedger[partyId].disqualified = true
 			end
@@ -1588,7 +1620,7 @@ script SharedBossEncounterDomainLogic extends Logic
 				if detached.ok ~= true then return detached end
 			end
 		end
-		return { ok = true, code = "OK" }
+		return { ok = true, code = "OK", forfeitedCount = forfeitedCount }
 	end
 
 	method table ScoreLedger(table encounter)
@@ -1977,6 +2009,13 @@ script SharedBossEncounterDomainLogic extends Logic
 		encounter.receipt = encounter.settlementReceipt
 		log("DE-BOSS SETTLED id=" .. bossInstanceId .. " kind=" .. tostring(encounter.bossKind)
 			.. " parties=" .. tostring(#rows))
+		for partyId, row in pairs(encounter.contributionLedger or {}) do
+			local excluded = row.exited == true or row.disqualified == true
+			log("[VRF] DE-BOSS SETTLED_CONTRIBUTION party=" .. tostring(partyId) .. " id=" .. bossInstanceId
+				.. " damage=" .. tostring(row.damage or 0) .. " tanking=" .. tostring(row.tanking or 0)
+				.. " healing=" .. tostring(row.healing or 0) .. " excluded="
+				.. tostring(excluded) .. " displayBp=" .. tostring(not excluded and row.displayBp or 0))
+		end
 		return { ok = true, code = "OK", receipt = encounter.settlementReceipt }
 	end
 
@@ -2026,6 +2065,7 @@ script SharedBossEncounterDomainLogic extends Logic
 					self:EndRound(run, encounter, "NO_PARTICIPANTS")
 				end
 			end
+			self:ReleaseUnobservedReplayCues(run, encounter)
 		end
 	end
 

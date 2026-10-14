@@ -17,6 +17,11 @@ script BossContributionDomainLogic extends Logic
 			if sharedForfeit.ok ~= true then
 				return { ok = false, code = sharedForfeit.code or "BOSS_CONTRIBUTION_FORFEIT_FAILED", forfeited = false }
 			end
+			if (sharedForfeit.forfeitedCount or 0) > 0 then
+				log("[VRF] DE-BOSS SHARED_CONTRIBUTION_FORFEITED party=" .. tostring(party.partyId)
+					.. " reason=" .. tostring(reason or "EXIT_BEFORE_BOSS_DEFEAT")
+					.. " encounters=" .. tostring(sharedForfeit.forfeitedCount))
+			end
 		end
 		local environment = run.environment
 		local session = environment ~= nil and environment.bossSession or nil

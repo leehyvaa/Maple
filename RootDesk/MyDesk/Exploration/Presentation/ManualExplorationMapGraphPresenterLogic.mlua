@@ -892,6 +892,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				.. tostring(view.GetSessionActive()) .. " hasRun=" .. tostring(view.GetRun() ~= nil))
 			return
 		end
+		-- The activity scene stayed behind its reward popup; it ends here, before the map comes back (2026-10-14).
+		if view.GetTemp ~= nil and view.GetTemp().RewardHeldScene == true then
+			view.ResetTransientPresentation("REWARD_SCENE_RELEASED")
+			log("DE-MANUAL REWARD_SCENE_RELEASED")
+		end
 		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then
 			_LiveAutoExplorationHandoffLogic:Resume(sessionKey)
 			return

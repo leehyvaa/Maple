@@ -139,6 +139,7 @@ script HelpOverlayLogic extends Logic
 		self._T.actionPath = action ~= nil and action.targetPath or ""
 		_OnboardingPresentationGateLogic.HelpOpen = true
 		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text(self:CloseHintKey())
+		self:PreparePageCopies(shown)
 		local laid = self:LayoutCallouts(shown)
 		if action ~= nil then self:HookAction(action.targetPath) end
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then self.HelpButton.Entity.Enable = false end
@@ -148,6 +149,37 @@ script HelpOverlayLogic extends Logic
 		log("DE-HELP OVERLAY_OPEN key=" .. helpKey .. " screen=" .. self.OpenScreen .. " callouts=" .. tostring(laid)
 			.. " intro=" .. tostring(fromIntro) .. " action=" .. tostring(action ~= nil))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreparePageCopies(table shown)
+		-- A paged first-entry card (league welcome) writes every page in one spot (2026-10-14: the same highlight
+		-- with copy jumping around between pages read badly). Each label collects the matching copy of all pages,
+		-- so FillLabel sizes it for the longest page and PlaceLabel reuses the first page's placement.
+		self._T.pageCopies = nil
+		self._T.pageCard = ""
+		local cardKey = self._T.introCandidate or ""
+		if cardKey == "" then return end
+		local pageKeys = _FeatureIntroCardLogic:PageHelpKeys(cardKey)
+		if #pageKeys < 2 then return end
+		local copies = {}
+		for _, callout in ipairs(shown) do
+			if callout.kind ~= "FRAME" and callout.kind ~= "TAG" and callout.kind ~= "LIGHT" then
+				local list = {}
+				for _, pageKey in ipairs(pageKeys) do
+					local page = self.Screens[pageKey]
+					for _, other in ipairs(page ~= nil and page.callouts or {}) do
+						if other.targetPath == callout.targetPath and other.kind == callout.kind then
+							table.insert(list, { titleKey = other.titleKey, bodyKey = other.bodyKey })
+							break
+						end
+					end
+				end
+				copies[callout] = list
+			end
+		end
+		self._T.pageCopies = copies
+		self._T.pageCard = cardKey
 	end
 
 	@ExecSpace("ClientOnly")
@@ -166,6 +198,8 @@ script HelpOverlayLogic extends Logic
 		-- every poll re-measures the explained features (the screen's own refit moves them a pass later); the
 		-- placement signature in LayoutCallouts leaves an unchanged film untouched.
 		if self.OpenScreen == "" or not isvalid(self.OverlayRoot) then return end
+		-- A pass still running (OpenHelp's own included) finishes first; the next poll re-measures after it.
+		if self._T.layoutBusy == true then return end
 		local key = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
 		if self._T.coveredScreen ~= key then
 			self:CoverFilm()
@@ -478,6 +512,10 @@ script HelpOverlayLogic extends Logic
 		end
 		local signature = table.concat(parts, ";")
 		if signature == self._T.layoutSignature then return #holes end
+		-- One pass spans several frames (measuring copy yields), and the signature stays empty until it ends.
+		-- FollowLayout waits on this flag: polling meanwhile started up to 19 overlapping passes per open that kept
+		-- moving the labels after the film faded in (2026-10-14).
+		self._T.layoutBusy = true
 		self._T.layoutSignature = nil
 		self:PlaceCatchers(actionHole, halfW, halfH)
 		-- Only cut-out parts open the film; NOTE and TAG copy points at a feature inside another hole.
@@ -548,6 +586,8 @@ script HelpOverlayLogic extends Logic
 		end
 		self:BuildShade(rects, bands, halfW, halfH)
 		self._T.layoutSignature = signature
+		self._T.layoutBusy = false
+		log("[VRF] DE-HELP LAYOUT_DONE key=" .. tostring(self.OpenKey) .. " holes=" .. tostring(#holes))
 		return #holes
 	end
 
@@ -762,10 +802,26 @@ script HelpOverlayLogic extends Logic
 		if not body.Entity.Enable then body.Entity.Enable = true end
 		title.Text = _PresentationCopyCatalogLogic:Text(callout.titleKey)
 		body.Text = _PresentationCopyCatalogLogic:Text(callout.bodyKey)
-		local width = math.max(240, math.min(maxWidth, math.max(title:GetPreferredWidth(title.Text), body:GetPreferredWidth(body.Text)) + 12))
+		-- A paged card's label is sized for its longest page, so every page fills the same box.
+		local copies = self._T.pageCopies ~= nil and self._T.pageCopies[callout] or nil
+		local widest = math.max(title:GetPreferredWidth(title.Text), body:GetPreferredWidth(body.Text))
+		local bodies = { body.Text }
+		for _, copy in ipairs(copies or {}) do
+			local pageBody = _PresentationCopyCatalogLogic:Text(copy.bodyKey)
+			widest = math.max(widest, title:GetPreferredWidth(_PresentationCopyCatalogLogic:Text(copy.titleKey)), body:GetPreferredWidth(pageBody))
+			table.insert(bodies, pageBody)
+		end
+		local width = math.max(240, math.min(maxWidth, widest + 12))
 		local titleHeight = 38
+		local textHeight = 0
+		for _, text in ipairs(bodies) do textHeight = math.max(textHeight, body:GetPreferredHeight(text, width)) end
 		-- 240 fits a paged card's longest page (league welcome) in every language; short copy is unaffected.
-		local bodyHeight = math.min(240, math.max(28, body:GetPreferredHeight(body.Text, width) + 6))
+		local bodyHeight = math.min(240, math.max(28, textHeight + 6))
+		-- A shorter page starts right under its title instead of floating in the middle of the shared box.
+		local slotKey = tostring(slot.Name)
+		self._T.bodyAligns = self._T.bodyAligns or {}
+		if self._T.bodyAligns[slotKey] == nil then self._T.bodyAligns[slotKey] = body.VerticalAlignment end
+		body.VerticalAlignment = copies ~= nil and TextVerticalAlignmentOption.Top or self._T.bodyAligns[slotKey]
 		local height = titleHeight + 4 + bodyHeight
 		label.UITransformComponent.RectSize = Vector2(width, height)
 		self:SetRect(title.Entity, 0, height / 2 - titleHeight / 2, width, titleHeight)
@@ -798,6 +854,31 @@ script HelpOverlayLogic extends Logic
 		end
 		local function grown(rect, by)
 			return { minX = rect.minX - by, maxX = rect.maxX + by, minY = rect.minY - by, maxY = rect.maxY + by }
+		end
+		-- A paged card's later pages keep the first page's spot while the feature has not moved and that spot is
+		-- still clear of earlier labels and the close hint (its text changes on the last page).
+		local lockKey = nil
+		if self._T.pageCopies ~= nil and self._T.pageCopies[callout] ~= nil then
+			lockKey = tostring(self._T.pageCard) .. "|" .. tostring(callout.targetPath) .. "|" .. tostring(callout.kind)
+		end
+		self._T.pageLocks = self._T.pageLocks or {}
+		local lock = lockKey ~= nil and self._T.pageLocks[lockKey] or nil
+		if lock ~= nil and math.abs(lock.hole.minX - hole.minX) < 1 and math.abs(lock.hole.maxX - hole.maxX) < 1
+			and math.abs(lock.hole.minY - hole.minY) < 1 and math.abs(lock.hole.maxY - hole.maxY) < 1 then
+			local label = self:FillLabel(slot, callout, lock.width)
+			local size = label.UITransformComponent.RectSize
+			local box = { minX = lock.x - size.x / 2, maxX = lock.x + size.x / 2, minY = lock.y - size.y / 2, maxY = lock.y + size.y / 2,
+				inside = lock.inside }
+			local clear = true
+			for _, other in ipairs(placed) do
+				if overlap(box, grown(other, other.gap or labelGap)) > 0 then clear = false break end
+			end
+			if clear then
+				label.UITransformComponent.anchoredPosition = Vector2(lock.x, lock.y)
+				label:GetChildByName("Title").TextGUIRendererComponent.HorizontalAlignment = lock.align
+				label:GetChildByName("Body").TextGUIRendererComponent.HorizontalAlignment = lock.align
+				return box
+			end
 		end
 		-- Grow the obstacles once instead of every candidate box.
 		local blockers = {}
@@ -864,6 +945,10 @@ script HelpOverlayLogic extends Logic
 		label:GetChildByName("Title").TextGUIRendererComponent.HorizontalAlignment = bestAlign
 		label:GetChildByName("Body").TextGUIRendererComponent.HorizontalAlignment = bestAlign
 		if bestCost >= 1000000 then log_warning("DE-HELP LABEL_CROWDED title=" .. tostring(callout.titleKey)) end
+		if lockKey ~= nil then
+			self._T.pageLocks[lockKey] = { hole = { minX = hole.minX, maxX = hole.maxX, minY = hole.minY, maxY = hole.maxY },
+				x = (best.minX + best.maxX) / 2, y = (best.minY + best.maxY) / 2, width = bestWidth, align = bestAlign, inside = best.inside }
+		end
 		return best
 	end
 
@@ -1049,7 +1134,7 @@ script HelpOverlayLogic extends Logic
 			self.CloseHint.Text = _PresentationCopyCatalogLogic:Text(self:CloseHintKey())
 			-- New copy means new label sizes, even where the close hint text happens to match.
 			self._T.layoutSignature = nil
-			self:LayoutCallouts(self.Shown)
+			if self._T.layoutBusy ~= true then self:LayoutCallouts(self.Shown) end
 		end
 	end
 

@@ -28,6 +28,7 @@ class HelpOverlayFilm(unittest.TestCase):
             o._T={}
             Vector2=function(x,y) return {x=x,y=y} end
             TextHorizontalAlignmentOption={Left=1,Center=2,Right=4}
+            TextVerticalAlignmentOption={Top=256,Middle=512}
             ButtonClickEvent='ButtonClickEvent'
             function ent(name, rect, visible)
                 local e={name=name,Enable=true,EnabledInHierarchy=visible~=false,VisibleInHierarchy=true,
@@ -38,7 +39,7 @@ class HelpOverlayFilm(unittest.TestCase):
             end
             function child(parent, name)
                 local c=ent(name)
-                c.TextGUIRendererComponent={Text='',HorizontalAlignment=2,Entity=c,
+                c.TextGUIRendererComponent={Text='',HorizontalAlignment=2,VerticalAlignment=512,Entity=c,
                     GetPreferredWidth=function(t, text) return 12*#text end,
                     GetPreferredHeight=function(t, text, width) return 30*math.ceil(12*#text/width) end}
                 parent.children[name]=c
@@ -99,6 +100,7 @@ class HelpOverlayFilm(unittest.TestCase):
                 WithdrawCard=function(_,k) table.insert(withdrawn,k) return queued end,
                 SkipForSession=function(_,k) table.insert(skipped,k) end,
                 HasNextPage=function(_,k) return (nextPages or {})[k]==true end,
+                PageHelpKeys=function(_,k) return (pageKeys or {})[k] or {} end,
                 DynamicTarget=function(_,path) return (dynamicTargets or {})[path] end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIViewportLayoutLogic={CoverScreen=function() end}
@@ -194,6 +196,52 @@ class HelpOverlayFilm(unittest.TestCase):
             o:Close('TAP')
             targets['/c'].rect={minX=200,maxX=400,minY=-300,maxY=-250}
             assert(o:OpenHelp('DUNGEON_EXPEDITION', false) and fills>0,'a moved feature keeps its old label spot')
+        ''')
+
+    def test_paged_card_writes_every_page_in_the_same_spot(self):
+        # 2026-10-14 playtest: league welcome's 4 pages framed the same panel but each page's copy moved around.
+        self.lua.execute('''
+            targets['/panel']=ent('panel',{minX=-200,maxX=200,minY=-150,maxY=150})
+            local bodies={'short.body','a.much.longer.page.two.body.that.wraps.over.several.lines.of.the.label.box.x','mid.length.page.three.body'}
+            local keys={}
+            for i,body in ipairs(bodies) do
+                local key='LW_'..i
+                table.insert(keys,key)
+                o.Screens[key]={anchors={},nativeButtonPath='',covers={},callouts={
+                    {targetPath='/panel',kind='FRAME'},
+                    {targetPath='/panel',kind='NOTE',titleKey='page'..i..'.title',bodyKey=body}}}
+            end
+            local function openPage(i, paged)
+                nextPages={LW=i<#keys}
+                o._T.introCandidate=paged and 'LW' or nil
+                assert(o:OpenHelp('LW_'..i, paged))
+                o._T.introCandidate=nil
+                local label=root.children.Callout2.children.Label
+                local result={box=box(label),align=label.children.Body.TextGUIRendererComponent.HorizontalAlignment,
+                    valign=label.children.Body.TextGUIRendererComponent.VerticalAlignment,
+                    title=label.children.Title.TextGUIRendererComponent.Text}
+                o:Close('TAP')
+                return result
+            end
+            -- Unpaged, the copy is sized to each page and so moves (the reported behavior).
+            local plainA,plainB=openPage(1,false),openPage(2,false)
+            assert(plainA.box.minY~=plainB.box.minY or plainA.box.maxY~=plainB.box.maxY,'fixture does not reproduce the jump')
+            pageKeys={LW=keys}
+            local first=openPage(1,true)
+            assert(first.valign==TextVerticalAlignmentOption.Top,'a shorter page starts under its title')
+            for i=2,#keys do
+                local page=openPage(i,true)
+                assert(page.title=='page'..i..'.title','page copy is written')
+                for _,edge in ipairs({'minX','maxX','minY','maxY'}) do
+                    assert(page.box[edge]==first.box[edge],'page '..i..' moved its copy: '..edge)
+                end
+                assert(page.align==first.align)
+            end
+            -- The shared box fits the longest page.
+            assert(first.box.maxY-first.box.minY>=plainB.box.maxY-plainB.box.minY)
+            -- A single-page help afterwards keeps its fitted size and authored alignment.
+            local plain=openPage(1,false)
+            assert(plain.valign==TextVerticalAlignmentOption.Middle and plain.box.maxY-plain.box.minY==plainA.box.maxY-plainA.box.minY)
         ''')
 
     def test_crowded_screen_spreads_labels_apart(self):
@@ -503,6 +551,24 @@ class HelpOverlayFilm(unittest.TestCase):
             o:FollowLayout()
             assert(covers>opened,'a new screen size re-covers the film and its tap catcher')
             assert(top()~=before,'the highlight frame follows its feature')
+        ''')
+
+    def test_polling_never_starts_a_pass_over_one_still_running(self):
+        # 2026-10-14: one pass spans several frames (measuring copy yields) with the signature empty meanwhile; the
+        # 0.1s poll started up to 19 overlapping passes per open, so the labels kept jumping after the fade-in.
+        self.lua.execute('''
+            _UILogic.ScreenWidth=1920;_UILogic.ScreenHeight=1080
+            assert(o:OpenHelp('DUNGEON_EXPEDITION', false))
+            assert(o._T.layoutBusy==false,'a finished pass releases the film')
+            local function top() return root.children.Callout2.children.Top.UITransformComponent.anchoredPosition.y end
+            local before=top()
+            targets['/c'].rect={minX=200,maxX=400,minY=-300,maxY=-250}
+            o._T.layoutBusy=true
+            o:FollowLayout()
+            assert(top()==before,'a poll during a running pass leaves its placement alone')
+            o._T.layoutBusy=false
+            o:FollowLayout()
+            assert(top()~=before,'the next poll after the pass re-measures the moved feature')
         ''')
 
     def test_copy_keeps_clear_of_the_platform_system_buttons(self):

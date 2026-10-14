@@ -238,13 +238,20 @@ script HeadlessCombatResultLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PushCue(table cues, table cue)
-		-- Every cue writer routes here so a dropped authoritative event can never stay silent.
+		-- Combat events share this writer; finite replays account for every dropped event.
 		if cue.type == "DAMAGE" then
 			self:NoteDamageEvent()
 		end
 		if self:IsEvidenceOnlyCue(cue.type or "")
 			and _CombatRuntimeCatalogLogic:GetInteger("EMIT_EVIDENCE_CUES") == 0 then
 			-- Never requested, so this is not a drop or a degrade: it simply is not part of the payload.
+			return
+		end
+		local budget = self._T ~= nil and self._T.boundCueBudget or nil
+		if budget ~= nil and budget.streamed == true then
+			-- Shared bosses deliver incremental chunks; a finite replay's lifetime cap must not
+			-- drop their damage or visual events. The encounter releases unobserved stream history.
+			table.insert(cues, cue)
 			return
 		end
 		local maxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
