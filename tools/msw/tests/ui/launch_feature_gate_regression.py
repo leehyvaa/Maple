@@ -111,10 +111,10 @@ class LaunchFeatureGate(unittest.TestCase):
                 self.assertIsNone(re.search('[가-힣]', rows[key][lang]), f'{key}:{lang}')
         self.assertIn('현재 개최되지 않았습니다', rows['ui.headquarters.launch_gate.champions']['ko'])
 
-    def test_invasion_off_and_minigame_auto_resolve_per_kind(self):
+    def test_invasion_off_and_all_ingame_minigames_auto_resolve(self):
         self.assertEqual(rule_value('ExplorationNumericRuleData.csv', 'INVASION_CHANCE_BP')['value'], '0')
-        # 2026-10-11: mining, lockpick and arrow dodge are interactive; only the spike path stays server-scored.
-        self.assertEqual(rule_value('ExplorationNumericRuleData.csv', 'MANUAL_MINIGAME_AUTO_RESOLVE')['value'], '0')
+        # All in-game kinds use server scoring; practice and per-kind authoring settings stay intact.
+        self.assertEqual(rule_value('ExplorationNumericRuleData.csv', 'MANUAL_MINIGAME_AUTO_RESOLVE')['value'], '1')
         for kind, value in (('MINING', '0'), ('LOCKPICK', '0'), ('ARROW_DODGE', '0'), ('SPIKE_PATH', '1')):
             self.assertEqual(rule_value('ExplorationNumericRuleData.csv', f'MANUAL_MINIGAME_AUTO_{kind}')['value'], value)
         self.assertEqual(rule_value('ManualPresentationRuleData.csv', 'MINIGAME_AUTO_SITE_SECONDS')['value'], '2.4')

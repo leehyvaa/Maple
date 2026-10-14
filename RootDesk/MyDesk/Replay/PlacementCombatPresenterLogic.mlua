@@ -1209,7 +1209,9 @@ script PlacementCombatPresenterLogic extends Logic
 		-- A staged boss recap opens right after this outro and owns the fanfare.
 		if won and boss and _BossVictoryOverlayLogic:HasStaged() then return end
 		if cue.reason == "INVASION" then return end
-		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "DEFEAT")
+		if not won or _AudioCueLogic.BattleVictorySoundEnabled then
+			_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "DEFEAT")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

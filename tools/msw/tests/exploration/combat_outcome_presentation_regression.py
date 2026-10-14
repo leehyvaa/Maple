@@ -94,7 +94,7 @@ class CombatOutcomeRegression(unittest.TestCase):
             p.Units.boss={boss=true}
             p:BeginOutro({winner='PARTY'})
             local seconds=_UIPresentationRuleCatalogLogic:GetNumber('BOSS_VICTORY_OUTRO_SECONDS')
-            assert(p.OutroRemaining==seconds and finished==0 and sounds==1)
+            assert(p.OutroRemaining==seconds and finished==0 and sounds==0)
             _CombatReplayDirectorLogic.IsPaused=true
             p:OnUpdate(2); assert(finished==0)
             _CombatReplayDirectorLogic.IsPaused=false
@@ -102,7 +102,7 @@ class CombatOutcomeRegression(unittest.TestCase):
             -- Outro playback is deliberately capped at 1.5x even when the replay runs at 4x.
             p:OnUpdate(seconds/1.5-0.01); assert(finished==0)
             p:OnUpdate(0.02); assert(finished==1)
-            p:FinishOutro(); p:BeginOutro({winner='PARTY'}); assert(finished==1 and sounds==1)
+            p:FinishOutro(); p:BeginOutro({winner='PARTY'}); assert(finished==1 and sounds==0)
         ''')
 
     def test_staged_boss_recap_owns_fanfare_without_skipping_outro(self):

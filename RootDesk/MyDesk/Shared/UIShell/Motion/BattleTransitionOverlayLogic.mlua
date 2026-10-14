@@ -71,9 +71,11 @@ script BattleTransitionOverlayLogic extends Logic
 		end
 		self:Show()
 		_UITransitionStatusLogic:SetBusy("BATTLE_FX", true)
-		_BGMStateLogic:Hush(0.25)
-		_AudioCueLogic:Play("BATTLE_INTRO_STING")
-		_AudioCueLogic:Play("BATTLE_INTRO_SLASH")
+		if _AudioCueLogic.BattleIntroSoundEnabled then
+			_BGMStateLogic:Hush(0.25)
+			_AudioCueLogic:Play("BATTLE_INTRO_STING")
+			_AudioCueLogic:Play("BATTLE_INTRO_SLASH")
+		end
 		self:TickIntro(0)
 		log("[VRF] DE-BATTLE_FX INTRO_BEGIN source=" .. self.Source .. " seconds=" .. tostring(self.IntroSeconds))
 		return true
@@ -153,8 +155,10 @@ script BattleTransitionOverlayLogic extends Logic
 			text.FontColor = won and Color(1, 0.88, 0.5, 1) or Color(0.8, 0.84, 0.92, 1)
 		end
 		self:Show()
-		_BGMStateLogic:Hush(0.35)
-		_AudioCueLogic:Play(won and "BATTLE_RESULT_VICTORY" or "BATTLE_RESULT_DEFEAT")
+		if not won or _AudioCueLogic.BattleVictorySoundEnabled then
+			_BGMStateLogic:Hush(0.35)
+			_AudioCueLogic:Play(won and "BATTLE_RESULT_VICTORY" or "BATTLE_RESULT_DEFEAT")
+		end
 		self:TickResult(0)
 		log("[VRF] DE-BATTLE_FX RESULT_SHOW won=" .. tostring(won))
 	end
