@@ -2,6 +2,10 @@
 script ManualExplorationEventPresentationSupportLogic extends Logic
 	property table InstalledContexts = nil
 	property SpriteGUIRendererComponent EventIllustration = "df32057c-39a6-4369-bcba-f7767afc0dbd"
+	property integer IllustrationRequest = 0
+	property string IllustrationRuid = ""
+	property boolean IllustrationPending = false
+	property boolean IllustrationReady = false
 	property Entity EventStageBackplate = "89a56e92-0da0-423e-bb65-56a0732a61b4"
 	property Entity EventStageFrame = "8d7f67f6-e1cb-46f7-b41b-95e889aff12b"
 	property Entity EventInfoHeader = "e063e252-6aa4-4577-be7d-7d149e41b131"
@@ -85,16 +89,48 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean ApplyIllustration(string eventId, boolean isAltar)
-		-- Replaces event artwork for both choice and result views; never retain another event's image.
+		-- Keep the previous sprite hidden until the requested artwork is loaded; reuse it for its result view.
 		if not isvalid(self.EventIllustration) then return false end
-		self.EventIllustration.Entity.Enable = false
-		if isAltar or eventId == "" then return false end
-		local entry = _PresentationAssetCatalogLogic:Get("EVENT." .. eventId .. ".ILLUSTRATION")
-		if entry == nil or entry.ruid == "" then return false end
-		self.EventIllustration.ImageRUID = DataRef(entry.ruid)
-		self.EventIllustration.Entity.Enable = true
-		log("DE-EVENT ILLUSTRATION eventId=" .. eventId .. " ruid=" .. entry.ruid)
+		local entry = not isAltar and eventId ~= "" and _PresentationAssetCatalogLogic:Get("EVENT." .. eventId .. ".ILLUSTRATION") or nil
+		local ruid = entry ~= nil and (entry.ruid or "") or ""
+		if ruid ~= "" and ruid == self.IllustrationRuid and (self.IllustrationReady or self.IllustrationPending) then
+			return true
+		end
+		self:ResetIllustration()
+		if ruid == "" then return false end
+		self.IllustrationRuid = ruid
+		self.IllustrationPending = true
+		local request = self.IllustrationRequest
+		_ResourceService:PreloadAsync({ ruid }, function(statuses)
+			if request ~= self.IllustrationRequest or not isvalid(self.EventIllustration) then return end
+			self.IllustrationPending = false
+			if statuses == nil or statuses[1] ~= PreloadResultStatus.Success then
+				log_warning("DE-EVENT ILLUSTRATION_LOAD_FAILED eventId=" .. eventId .. " ruid=" .. ruid)
+				return
+			end
+			self.EventIllustration.ImageRUID = DataRef(ruid)
+			self.IllustrationReady = true
+			self.EventIllustration.Entity.Enable = true
+			log("[VRF] DE-EVENT ILLUSTRATION_READY eventId=" .. eventId .. " ruid=" .. ruid)
+		end)
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetIllustration()
+		-- Invalidate late loads and clear the renderer's authored or previous image while it is hidden.
+		self.IllustrationRequest += 1
+		self.IllustrationRuid = ""
+		self.IllustrationPending, self.IllustrationReady = false, false
+		if not isvalid(self.EventIllustration) then return end
+		self.EventIllustration.Entity.Enable = false
+		self.EventIllustration.ImageRUID = DataRef("")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- A resource callback from the previous play session must never reveal artwork in the next one.
+		self:ResetIllustration()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -119,6 +155,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Announces readiness so a missing installation is visible in the play log.
+		self:ResetIllustration()
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH MANUAL_EXPLORATION_EVENT_PRESENTATION_SUPPORT_READY") end
 	end
 
@@ -127,6 +164,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		-- Opens the event view and restarts its catalog-backed visual effect.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		c.EventRoot.Enable = false
 		c.ClearPresentationTimers()
 		c.SetIsShowingEventResult(false)
 		c.SetPendingEventRewardSummary(nil)
@@ -136,7 +174,6 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			mapWindow.Enable = true
 		end
 		c.ActivityRoot.Enable = false
-		c.EventRoot.Enable = true
 		_GameAudioPresentationLogic:SetActivity(true)
 		_PresentationEffectPlayerLogic:RestartStaticEffect(c.EventEffectEntity, "MANUAL.EVENT")
 		_HiddenBossAltarPresenterLogic:Hide()
@@ -148,6 +185,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			c.EventTitle.Text = "event.altar.title"
 			c.EventContinueButton.Entity.Enable = false
 			c.EventPassButton.Entity.Enable = false
+			c.EventRoot.Enable = true
 			_HiddenBossAltarPresenterLogic:Show(activity)
 			return
 		end
@@ -172,6 +210,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 				c.EventPassButton.Entity.Enable = false
 			end
 		end
+		c.EventRoot.Enable = true
 		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
 		-- The first event window explains its stat check and choices on top of itself (2026-10-09: the film used
 		-- to open on arrival and explain the map hidden behind this window).
@@ -185,6 +224,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		-- Opens the event result view and presents the tailored story outcome.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		c.EventRoot.Enable = false
 		-- The choice view is gone; its film is not shown over the result.
 		_FeatureIntroCardLogic:WithdrawTrigger("MANUAL_DUNGEON:NODE_EVENT")
 		c.ClearPresentationTimers()
@@ -199,7 +239,6 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 			mapWindow.Enable = true
 		end
 		c.ActivityRoot.Enable = false
-		c.EventRoot.Enable = true
 		_GameAudioPresentationLogic:SetActivity(true)
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventResultView(eventResult)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, c.EventTitle, c.EventLog)
@@ -211,6 +250,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
 			c.EventPassButton.Entity.Enable = false
 		end
+		c.EventRoot.Enable = true
 		log("DE-EVENT RESULT_PRESENTATION eventId=" .. tostring(eventResult ~= nil and eventResult.eventId or ""))
 		-- Feeling-level good/bad cue over the result (holy light, gold, purple skull, red edge flash); also
 		-- plays while a live automatic run is watched because this is the only result view path.

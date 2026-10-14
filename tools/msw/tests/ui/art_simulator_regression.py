@@ -671,22 +671,23 @@ class ArtSimulator(unittest.TestCase):
         ''')
 
     def test_damage_number_tween_keeps_calibration_and_releases_ownership(self):
+        fixture=Path(__file__).resolve().parents[2]/'fixtures/damage_visual_native_ports.lua'
+        self.runlua(fixture.read_text(encoding='utf-8'))
         self.runlua('''
-            local fx=entity('damage');fx.SpriteGUIRendererComponent={}
-            Color={white={r=1,g=1,b=1,a=1}};EaseType={QuadEaseOut=1,QuadEaseIn=2}
-            local tracks={}
-            _TweenLogic={PlayTween=function(_,from,to,duration,ease,callback)
-                table.insert(tracks,{from=from,to=to})
-                return {SetOnEndCallback=function() end}
-            end}
-            _EntityService={Destroy=function(_,target) target.destroyed=true end}
             local d=_DamageNumberPresenterLogic
-            d.VisualPresets.damage=preset(0,0,2,3,15)
-            d:Animate(fx,Vector2(1,2),Vector2(1,22),1.2,.8,.5)
-            assert(math.abs(tracks[2].from.x-2.4)<.000001 and math.abs(tracks[2].to.y-2.4)<.000001)
+            local parent=entity('board')
+            local entry=d:AcquireVisual(visualTemplate('digit-template',false),parent,'digit','damage')
+            local fx=entry.entity
+            d.VisualPresets[fx.Id]=preset(0,0,2,3,15)
+            assert(d:Animate(entry,Vector2(1,2),Vector2(1,22),1.2,.8,.5))
+            assert(math.abs(fx.UITransformComponent.UIScale.x-2.4)<.000001)
+            tweens[1]:Sample(1)
+            assert(math.abs(fx.UITransformComponent.UIScale.y-2.4)<.000001)
             assert(fx.UITransformComponent.UIRotation.z==15)
             d:ReleaseVisual(fx)
-            assert(fx.destroyed and d.VisualPresets.damage==nil and d.ActiveVisuals.damage==nil)
+            assert(not fx.Enable and not fx.destroyed and tweens[1].destroyed)
+            assert(d.VisualPresets[fx.Id]==nil and d.ActiveVisuals[fx.Id]==nil)
+            d:CancelParent(parent); assert(fx.destroyed and next(d.VisualEntries)==nil)
         ''')
 
     def test_preset_dataset_passes_the_real_startup_manifest_validator(self):

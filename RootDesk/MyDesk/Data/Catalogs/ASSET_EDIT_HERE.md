@@ -517,3 +517,5 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 `SoundVolumeData.csv`는 RUID별 `volumePercent`를 저장하며 누락값은 50이다. 50%는 기존 음량 그대로, 51%는 1.02배, 0%는 음소거이며 같은 RUID는 조절값을 공유한다. 기존 cue/track 기준 음량과 개인 master/bgm/sfx는 유지하고 `volumePercent / 50`을 추가로 곱한 뒤 최종 출력을 0~1로 제한한다. `StartSoundSimulator.cmd` 또는 기존 아트 저장 도구 실행 → Maker 사운드 시연 → 음량 조절 → **음량 저장** 순서로 사용한다. 저장 연결 실패 시 도구를 실행한 뒤 **저장 연결**을 누른다. `SoundVolumeData.csv`와 `.userdataset`을 함께 배포하며 기존 `AudioCueData.volumeScale`·`BGMTrackData.volume`은 50% 기준값이다. 저장 전 변경은 시연에만 적용되고 성공 ACK 뒤 현재 게임·다음 실행에 적용된다. 기존 개인 음량이나 계정 DB는 바뀌지 않는다.
 
 검증: Maker에서 사운드 1,158개(고유 RUID 533개)의 기본 조절값 50%, 클릭음 50→51% 출력 0.300→0.306, 공유 음원 3개 항목 동시 반영, BGM·스킬·몬스터 재실행 후 저장 음량 로드, 슬라이더 음소거·50% 복원 및 저장값 라벨 일치를 확인했다. 검증 후 전 항목은 50%이며 계정 음량은 유지했다. 관련 호스트 검사 54건 통과; 전체 구조 검사는 사운드와 무관한 탐험 스크립트 4개의 역할 등록 누락으로 별도 실패했다.
+
+이벤트 일러스트 표시(2026-10-14): `ManualExplorationEventPresentationSupportLogic.ApplyIllustration`은 기존/기본 그림을 숨기고 비운 뒤 해당 RUID의 선로딩 성공 후 표시한다. 이벤트 변경·제단·Play 종료는 이전 로딩 요청을 무효화하며, 같은 이벤트의 선택→결과 전환에서는 준비된 그림을 재사용한다. 로딩 실패 시 이전 그림을 다시 보여 주지 않는다.
