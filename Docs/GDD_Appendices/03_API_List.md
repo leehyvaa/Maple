@@ -181,7 +181,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
   - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.
   - `RequestApplyTargetedEngraving`: 호환용 요청 식별자만 유지하며 `ENGRAVING_SCROLL_RETIRED`로 거절합니다. 각인 부여는 혼돈 prepare/choice 경로를 사용합니다.
-  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. 기본 재설정은 10,000메소, `protectDowngrade=true`인 보호 재설정은 총 50,000메소를 소비합니다. 보호 재설정은 기존 수치보다 낮은 수치가 나오지 않도록 보장합니다.
+  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. 기본 재설정은 10,000메소, `protectDowngrade=true`인 보호 재설정은 총 50,000메소를 소비합니다. 보호 재설정은 기존 수치보다 낮은 수치가 나오지 않도록 보장합니다.
   - 마법각인 및 정제는 100% 성공하며 장비 파괴가 없습니다. 혼돈 각인은 이전/신규 선택권이 주어지며, 정제석은 강등 방지 체크 시에만 하락 방지가 보장됩니다.
   - `EngravingInheritanceUILogic.Confirm`은 첫 확인에서 검토한 inventory dataVersion을 보관하고 두 번째 확인의 `RequestInheritEngraving`에도 같은 버전을 전달한다. 대기 중 새 snapshot이 와도 다른 버전의 장비를 자동 승인하지 않으며 기존 서버 VERSION_CONFLICT로 소모·덮어쓰기를 거절한다. 닫기·다른 대상 선택·새 preview는 확인 상태를 해제하고, 원본 소모·메소/영수증·UoW 및 저장 형식은 유지한다.
 

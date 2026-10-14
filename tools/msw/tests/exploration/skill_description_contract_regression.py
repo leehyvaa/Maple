@@ -4,6 +4,7 @@ Native dataset transport/logging use the existing host fixture; Maker is checked
 """
 import csv
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -214,7 +215,9 @@ class SkillDescriptionContract(unittest.TestCase):
         for monster in ids:
             rule = rules[monster]
             op = next(op for op in rule['parameters']['v2']['ops'] if op['op'] == 'MANA_DRAIN')
-            self.assertIn(f"MP 최대 {op['amount']:g} 강탈", rule['description'])
+            amount_text = re.search(r"MP(?:를)? 최대 (\d+(?:\.\d+)?)", rule['description'])
+            self.assertIsNotNone(amount_text, rule['description'])
+            self.assertEqual(float(amount_text.group(1)), op['amount'])
             operations[monster] = op
         self.h.lua.globals().actual_drains = self.h.lua.table_from(operations, recursive=True)
         self.runlua('''

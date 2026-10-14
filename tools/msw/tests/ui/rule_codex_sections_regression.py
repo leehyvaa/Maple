@@ -33,7 +33,7 @@ class RuleCodexSections(unittest.TestCase):
             _PresentationCopyCatalogLogic={Text=function(_,k) return '<'..k..'>' end}
             _SkillDescriptionPresenterLogic={
                 BuildDescription=function(_,rule,level) return 'skill '..rule.skillId..' lv'..level end,
-                DescribeEffect=function(_,e,level) if e.op=='HIDDEN' then return '' end return 'effect '..e.op end}
+                DescribeEffect=function(_,e,level) if e.op=='HIDDEN' then return '' end return '· effect '..e.op end}
             totals={}
             text=function() return {Text=''} end
             o=_RuleCodexUILogic
