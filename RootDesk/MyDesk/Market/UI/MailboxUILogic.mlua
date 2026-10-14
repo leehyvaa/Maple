@@ -153,6 +153,11 @@ script MailboxUILogic extends Logic
 		local id = row.iconItemId or row.itemId or ""
 		if id == "" then return { icon = "", name = row.label or "" } end
 		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		if id == "dimension_crystal" and (row.crystalGrade == "PAID" or row.crystalGrade == "FREE") then
+			local key = row.crystalGrade == "PAID" and "ui.p2.admin2.operation_presenter.asset_paid_crystal"
+				or "ui.p2.admin2.operation_presenter.asset_free_crystal"
+			return { icon = _GrowthItemCatalogLogic:ItemIconRuid(snapshot, id), name = _PresentationCopyCatalogLogic:Text(key) }
+		end
 		return { icon = _GrowthItemCatalogLogic:ItemIconRuid(snapshot, id), name = _GrowthItemCatalogLogic:ItemName(snapshot, id) }
 	end
 
@@ -244,6 +249,11 @@ script MailboxUILogic extends Logic
 						entry.iconRuid, entry.name = visual.icon, visual.name
 						entry.itemId = row.kind == "ENERGY" and "energy" or "league_ticket"
 					end
+					if row.crystalGrade == "PAID" or row.crystalGrade == "FREE" then
+						local visual = self:ResolveAttachmentVisual(row)
+						entry.iconRuid, entry.name = visual.icon, visual.name
+						entry.itemId = row.crystalGrade == "PAID" and "paid:dimension_crystal" or "dimension_crystal"
+					end
 					table.insert(entries, entry)
 				end
 			end
@@ -306,8 +316,9 @@ script MailboxUILogic extends Logic
 		end
 		local crystal = math.floor(tonumber(attachment.paidDimensionCrystal) or 0)
 		if crystal > 0 then
-			local paid = mail.payloadKind == "FROZEN" and type(mail.operatorOperationId) == "string" and mail.operatorOperationId ~= ""
-			table.insert(rows, 1, { iconItemId = "dimension_crystal", amount = crystal,
+			local paid = mail.paidCrystalAttachment == true
+				or (mail.payloadKind == "FROZEN" and type(mail.operatorOperationId) == "string" and mail.operatorOperationId ~= "")
+			table.insert(rows, 1, { iconItemId = "dimension_crystal", amount = crystal, crystalGrade = paid and "PAID" or "FREE",
 				label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
 				.. (paid and "paid:dimension_crystal" or "dimension_crystal") .. " x" .. tostring(crystal) })
 		end
@@ -459,7 +470,7 @@ script MailboxUILogic extends Logic
 			elseif #self.AttachmentRows == 0 then
 				self.MetaText.Text = self.MetaText.Text .. "  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.016")
 			end
-			-- A won-member mail is settled by claiming it; it has no separate read state.
+			-- A market attachment is settled by claiming it; it has no separate read state.
 			self.ReadButton.Entity.Enable = not terminal and not isRead and mail.claimable ~= true
 			self.ClaimButton.Entity.Enable = self:IsClaimable(mail) and #self.AttachmentRows > 0
 		end
@@ -603,7 +614,7 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClaimAttachment()
-		-- Claims the selected general-mail attachment through the project transaction boundary.
+		-- Claims the selected general or market attachment through its project transaction boundary.
 		if not self:CanSendMailboxAction() then return end
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local bridge = self:GetBridge()
@@ -725,6 +736,11 @@ script MailboxUILogic extends Logic
 		end
 		local granted = (operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail")
 			and self:CollectClaimedAttachments(self.Mails, payload.mails or {}) or {}
+		if operation == "ClaimMarketAcquisition" then
+			-- Member arrivals have their own reveal; refund currency uses the existing attachment reward cards.
+			local attachments = self:CollectClaimedAttachments(self.Mails, (payload.mailbox or {}).mails or {})
+			for _, entry in ipairs(attachments) do if entry.kind ~= "CHARACTER" then table.insert(granted, entry) end end
+		end
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail"
 			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" then
 			self.Mails = payload.mails or {}
@@ -771,7 +787,7 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsClaimable(table mail)
-		-- General mail: unclaimed live attachments. Market mail: only a won member waiting to be claimed.
+		-- General mail: unclaimed live attachments. Market mail: pending refund or won-member rights.
 		if mail == nil or mail.state == "EXPIRED" or mail.state == "REVOKED" then return false end
 		if self.CurrentSource == "MARKET" then return mail.claimable == true end
 		return not mail.claimed

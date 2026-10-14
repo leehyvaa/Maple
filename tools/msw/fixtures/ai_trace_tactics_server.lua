@@ -57,7 +57,8 @@ local function makeRun(strategy, actorId)
 end
 local function observe(run, actor, other, destination, wounded)
     if wounded then check(_ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(other, -7500).ok, "wound fixture") end
-    _ManualExplorationPartyDomainLogic:RecordPartyTraceAt(run, other, actor.nodeId, "F02", destination, "MOVE")
+    local origin = destination == "F02" and "F01" or "F02"
+    _ManualExplorationPartyDomainLogic:RecordPartyTraceAt(run, other, actor.nodeId, origin, destination, "MOVE")
     _ManualExplorationPartyDomainLogic:ResolveArrivalTraceIntel(run, actor, actor.nodeId, "")
 end
 local function apply(run, actorId, choice)
@@ -114,7 +115,7 @@ executeCase("observation", function()
         local trace = actor.rivalIntelByPartyId[other.partyId].trace
         trace.tier = "PRESENCE_ONLY"
         evidence = _RivalEncounterPolicyLogic:GetObservedTraceEvidence(run, actor, other.partyId)
-        check(evidence.health == "UNKNOWN" and not evidence.directionKnown and evidence.age == nil, "tier gates all hidden fields")
+        check(evidence.health == "UNKNOWN" and evidence.directionKnown and evidence.age == nil, "detection reveals direction while age and condition remain gated")
         trace.tier = "DIRECTION_AGE_AND_INJURY"; trace.health = nil; trace.injuryEvidence = nil
         evidence = _RivalEncounterPolicyLogic:GetObservedTraceEvidence(run, actor, other.partyId)
         check(evidence.health == "UNKNOWN" and not evidence.injuryEvidence, "legacy missing condition stays unknown")

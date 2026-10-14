@@ -65,7 +65,7 @@ class InvasionWithdrawalRegression(unittest.TestCase):
         self.lua = self.h.lua
         self.lua.execute('''
             r=makeRun();shared=_SharedBossEncounterDomainLogic
-            _ExplorationRunQueryLogic={GetBossNodeId=function() return 'N1' end}
+            _ExplorationRunQueryLogic.GetBossNodeId=function() return 'N1' end
         ''')
 
     def test_live_main_battle_ends_neutrally_preserving_hp_loot_and_receipts(self):

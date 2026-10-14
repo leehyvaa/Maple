@@ -167,6 +167,7 @@ class MonsterImageBaseline(unittest.TestCase):
                 local frames={}
                 for index,size in ipairs(sizes) do
                     table.insert(frames,{FrameIndex=index-1,FrameSprite={Width=size[1],Height=size[2],
+                        Pivot=Vector2(size[3] or .5,0),
                         PivotPixel=Vector2(size[1]/2,-1000)},Offset=Vector2(0,999)})
                 end
                 resources[ruid]={Type=ResourceType.AnimationClip,IsLoadComplete=true,
@@ -178,14 +179,14 @@ class MonsterImageBaseline(unittest.TestCase):
                 {196,248},{216,248},{212,248},{220,248}})
             function record(ruid,boss)
                 local e={Id=ruid,Enable=true,events={},SpriteGUIRendererComponent={
-                    PreserveSprite=1,LocalPosition=Vector2(0,500),LocalScale=Vector2(3,3)},
+                    PreserveSprite=1,FlipX=false,LocalPosition=Vector2(0,500),LocalScale=Vector2(3,3)},
                     UITransformComponent={RectSize=Vector2(boss and 176 or 88,boss and 148 or 74),
                         Pivot=Vector2(.5,0),UIScale=Vector3(1,1,1),UIRotation=Vector3(0,0,0)}}
                 function e:ConnectEvent(kind,fn) self.events[kind]=fn;return fn end
                 function e:DisconnectEvent(kind) self.events[kind]=nil end
                 local hp={UITransformComponent={}}
                 function hp:GetChildByName() return nil end
-                return {entity=e,avatar=false,monsterImageBox=e.UITransformComponent.RectSize,hpText=hp,
+                return {entity=e,avatar=false,boss=boss,monsterImageBox=e.UITransformComponent.RectSize,hpText=hp,
                     visual={stand=ruid,move=ruid,attack=ruid,die=ruid}}
             end
             function checkFrame(r,index,width,height)
@@ -194,7 +195,11 @@ class MonsterImageBaseline(unittest.TestCase):
                 local box=r.monsterImageBox
                 local actualW,actualH=box.x*s.LocalScale.x,box.y*s.LocalScale.y
                 assert(math.abs(actualW/actualH-width/height)<1e-9)
-                assert(actualW<=box.x+.0001 and actualH<=box.y+.0001)
+                -- Native art can grow beyond the actor box; tier caps bound the artwork, not the combat cell.
+                assert(actualW<=(r.boss and 448 or 190)+.0001 and actualH<=(r.boss and 364 or 150)+.0001)
+                local frames=r.monsterImageFrames
+                local oldFit=math.min(box.x/frames.width,box.y/frames.height)
+                assert(actualW>=width*oldFit-.0001 and actualH>=height*oldFit-.0001)
                 assert(s.PreserveSprite==0 and s.LocalPosition.x==0 and s.LocalPosition.y==0)
                 _PlacementCombatPresenterLogic:WriteActorPosition(r.entity,r.hpText,nil,Vector2(200,100))
                 local bottom=r.entity.UITransformComponent.anchoredPosition.y
@@ -262,7 +267,7 @@ class MonsterImageBaseline(unittest.TestCase):
 
     def test_static_sprite_and_unavailable_frames_have_finite_safe_layout(self):
         self.h.lua.execute('''
-            resources.static={Type=ResourceType.Sprite,IsLoadComplete=true,Width=50,Height=100}
+            resources.static={Type=ResourceType.Sprite,IsLoadComplete=true,Width=50,Height=100,Pivot=Vector2(.5,0)}
             local r=record('static',false);p:MonsterState(r,'stand');flush();checkFrame(r,0,50,100)
             clip('empty',{{0,0}})
             local empty=record('empty',false);p:MonsterState(empty,'stand');flush()
@@ -270,6 +275,26 @@ class MonsterImageBaseline(unittest.TestCase):
             local before=r.entity.SpriteGUIRendererComponent.LocalScale.x
             r.monsterImageBox=Vector2(0,0);p:FitMonsterImageFrame(r,0)
             assert(r.entity.SpriteGUIRendererComponent.LocalScale.x==before)
+        ''')
+
+    def test_native_pivot_stays_on_actor_anchor_across_facing_and_frame_changes(self):
+        self.h.lua.execute('''
+            clip('offset',{{80,100,.25},{120,100,.75}})
+            local r=record('offset',false);p:MonsterState(r,'stand');flush()
+            local sprite=r.entity.SpriteGUIRendererComponent
+            local function centered(pivot)
+                local drawnWidth=r.monsterImageBox.x*sprite.LocalScale.x
+                local body=(pivot-.5)*drawnWidth
+                if sprite.FlipX then body=-body end
+                assert(math.abs(sprite.LocalPosition.x+body)<.000001)
+                assert(sprite.LocalPosition.y==0)
+            end
+            centered(.25)
+            sprite.FlipX=true;p:ApplyMonsterImageOffset(r);centered(.25)
+            r.entity.events.frame({FrameIndex=1});centered(.75)
+            sprite.FlipX=false;p:ApplyMonsterImageOffset(r);centered(.75)
+            p:ReleaseMotion(r)
+            assert(r.monsterImagePivotShift==nil and r.monsterImagePivotFlip==nil)
         ''')
 
 

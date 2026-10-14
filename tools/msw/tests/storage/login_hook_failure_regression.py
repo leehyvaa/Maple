@@ -123,6 +123,7 @@ class LoginHookFailureRegression(unittest.TestCase):
                 WriteInProgress=false, OperationInProgress=false, Closing=false
             }, {__index=_PlayerSaveCoordinatorComponent})
             manager = setmetatable({
+                _T={},
                 RequestReady=false, LoadComplete=false, LoadSucceeded=false,
                 IsLoading=true, LoadAttempt=1, AutosaveTimerId=0,
                 LoginBootstrapWriteCalls=0, LoginReconcileWriteCalls=0

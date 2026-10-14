@@ -64,10 +64,8 @@ script OperatorAccountResetUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- The reset blocker belongs to this connection, never a later play session.
-		_UIScreenStateLogic.AccountMaintenanceBlocked = false
-		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = false
+		_AccountMaintenanceOverlayLogic:Release("RESET", self.BlockedOperationId)
 		self.BlockedOperationId = ""
-		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = false end
 		for _, binding in pairs(self.Handlers) do
 			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end
@@ -185,11 +183,8 @@ script OperatorAccountResetUILogic extends Logic
 		if stage == "BACKUP_IN_PROGRESS" then self.BlockedOperationId = operationId end
 		if self.BlockedOperationId ~= operationId then return end
 		local blocked = stage ~= "BACKUP_FAILED" and stage ~= "RESET_FINISHED_MAKER"
-		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
-		_UIPresentationOverlayOrderLogic.AccountMaintenanceBlocked = blocked
-		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = blocked end
-		if isvalid(self.AccountBlockerText) then self.AccountBlockerText.Text = message end
-		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+		if blocked then _AccountMaintenanceOverlayLogic:SetClaim("RESET", operationId, message, 150)
+		else _AccountMaintenanceOverlayLogic:Release("RESET", operationId) end
 		if not blocked then self.BlockedOperationId = "" end
 		log("DE-OPS RESET_INPUT_BLOCK active=" .. tostring(blocked) .. " stage=" .. stage)
 	end

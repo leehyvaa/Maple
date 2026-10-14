@@ -112,6 +112,32 @@ class AnnouncementWriteRegression(unittest.TestCase):
         assert(not result.ok and sets==0 and election==0)
         ''')
 
+    def test_existing_empty_document_is_corrupt_and_never_reinitialized(self):
+        self.lua.execute('''
+        local storage=_DataStorageService:GetGlobalDataStorage('notice-test')
+        storage.GetAndWait=function()return 0,'' end
+        _DataStorageService.GetGlobalDataStorage=function()return storage end
+        local state=_LiveOpsOverrideSupportLogic:Load('LIVEOPS_ANNOUNCEMENT_STORAGE_NAME','announcements')
+        assert(not state.ok and state.code=='LIVEOPS_OVERRIDE_INVALID')
+        local result=writeNotice()
+        assert(not result.ok and result.code=='LIVEOPS_OVERRIDE_INVALID')
+        assert(raw=='' and sets==0 and updates==0 and election==0)
+        assert(_SharedStorageLogic.Quarantine['notice-test|announcements']~=nil)
+        ''')
+
+    def test_unsupported_envelope_and_revision_preserve_original(self):
+        self.lua.execute('''
+        for _,value in ipairs({'false','1','"text"',
+            '{"schemaVersion":1,"revision":"7","items":{}}',
+            '{"schemaVersion":1,"revision":-1,"items":{}}',
+            '{"schemaVersion":1,"items":{"schemaVersion":2}}'})do
+            raw=value
+            local ok,result=pcall(writeNotice)
+            assert(ok and not result.ok and result.code=='LIVEOPS_OVERRIDE_INVALID')
+            assert(raw==value and sets==0 and updates==0 and election==0)
+        end
+        ''')
+
     def test_edit_and_delete_use_cas_and_preserve_other_notices(self):
         self.lua.execute('''
         assert(writeNotice().ok);assert(writeNotice('other-notice').ok)

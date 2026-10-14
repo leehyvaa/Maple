@@ -30,6 +30,7 @@ script ManualRewardSummaryHandoffLogic extends Logic
 	method boolean Stage(table summary, string ownedActionId)
 		-- Replaces stale state only with a summary owned by the exact completed request.
 		self.PendingSummary = nil
+		self._T.replayStaged = false
 		local validated = self:Validate(summary, ownedActionId)
 		if not validated.ok then
 			log_warning("DE-REWARD HANDOFF_REJECTED code=" .. tostring(validated.code))
@@ -53,6 +54,12 @@ script ManualRewardSummaryHandoffLogic extends Logic
 			log("DE-REWARD HANDOFF_CONSUMED action=" .. tostring(pending.sourceActionId))
 		end
 		return pending
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PeekStaged()
+		-- Reads the staged summary without consuming it (the battle board scatters a rival's lost cargo).
+		return self.PendingSummary
 	end
 
 	@ExecSpace("ClientOnly")
@@ -83,17 +90,31 @@ script ManualRewardSummaryHandoffLogic extends Logic
 		if summary == nil then
 			return false
 		end
-		return self:Stage(summary, ownedActionId)
+		local staged = self:Stage(summary, ownedActionId)
+		self._T.replayStaged = staged
+		return staged
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PresentStaged()
 		-- Opens RewardSummary only from a previously Stage'd pending summary.
+		local fromReplay = self._T.replayStaged == true
+		self._T.replayStaged = false
 		local pending = self:Consume()
 		if pending == nil then
 			return false
 		end
-		if pending.sourceKind == "RIVAL" and pending.outcome == "LOSS" then
+		-- Live auto exploration keeps its timed reward screen (its replay state machine waits for that screen).
+		if pending.autoContinueSeconds == 3 then fromReplay = false end
+		local rivalLoss = pending.sourceKind == "RIVAL" and pending.outcome == "LOSS"
+		if rivalLoss and fromReplay then
+			-- Regular battles (2026-10-13): the fallen squad's last member scattered its lost cargo on the
+			-- board, so the map no longer flies loss icons. Injury notice and retirement still follow.
+			self:LogPopupSkipped(pending)
+			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+			return true
+		end
+		if rivalLoss then
 			if _ManualCombatOutcomePresenterLogic:StageLoss(pending) then
 				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 				return true
@@ -110,10 +131,25 @@ script ManualRewardSummaryHandoffLogic extends Logic
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 			return true
 		end
+		if fromReplay and (pending.sourceKind == "MONSTER" or pending.sourceKind == "RIVAL") then
+			-- Regular battles (2026-10-13) show their loot as drops on the board and the result banner; the
+			-- exploration log lists the items, so no item-list popup opens. Display-only: cargo is already
+			-- committed by the server and the popup never claimed anything.
+			self:LogPopupSkipped(pending)
+			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+			return true
+		end
 		log("DE-REWARD PRESENT_STAGED source=" .. tostring(pending.sourceKind)
 			.. " rows=" .. tostring(#(pending.rows or {})))
 		_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(pending))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LogPopupSkipped(table pending)
+		-- Evidence that a regular battle returned to the map without the item-list popup.
+		log("[VRF] DE-REWARD REGULAR_BATTLE_POPUP_SKIPPED source=" .. tostring(pending.sourceKind)
+			.. " outcome=" .. tostring(pending.outcome or "") .. " rows=" .. tostring(#(pending.rows or {})))
 	end
 
 	@ExecSpace("ClientOnly")

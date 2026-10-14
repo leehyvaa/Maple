@@ -498,9 +498,17 @@ script SkillLoadoutUILogic extends Logic
 					and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved")
 				local response = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SKILL_REFUND_RESULT")
 				local refund = response ~= nil and response.masteryRefund or nil
-				if refund ~= nil and refund.duplicate ~= true then
-					feedback = feedback .. "\n" .. (refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
-						or _SkillRulePresentationLogic:MasteryRefundAmountText(refund.stones or 0, false))
+				if type(refund) == "table" and refund.duplicate ~= true then
+					if refund.preserved == true then
+						feedback = feedback .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+					else
+						local stones = math.max(0, math.floor(tonumber(refund.stones) or 0))
+						local queued = false
+						if stones > 0 then
+							queued = _RewardAcquireOverlayLogic:Show({{ itemId = "mastery_stone", amount = stones }}, "SKILL_MASTERY_REFUND")
+						end
+						log("[VRF] SKILL_MASTERY_REFUND source=LOADOUT stones=" .. tostring(stones) .. " queued=" .. tostring(queued))
+					end
 				end
 				self:Status(feedback)
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)

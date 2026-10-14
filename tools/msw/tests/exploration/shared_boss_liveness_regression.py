@@ -14,6 +14,7 @@ class SharedBossServerLiveness(unittest.TestCase):
     def setUpClass(cls):
         cls.h = fixture.boot_experiment(ROOT, 'baseline')
         cls.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
+        cls.h.load_class('PlayerRunStateSupportLogic', {'SupportRecoverFinishedBossPreparation'})
         cls.lua = cls.h.lua
         cls.h.load_class('PlayerRunStateComponent', {
             'OnUpdate', 'RetrySharedBossRecovery', 'PrepareEphemeralAbandon', 'FinalizeEphemeralAbandon',
@@ -124,7 +125,7 @@ class SharedBossServerLiveness(unittest.TestCase):
             assert(live.run.manual.parties.P01.recoveredResources.dimension_crystal==2 and storageCalls==0)
         ''')
 
-    def test_old_block_cannot_freeze_other_bosses_after_pending_battle_clears(self):
+    def test_old_block_clears_on_map_return_without_advancing_other_bosses(self):
         self.lua.execute('''
             frames(100)
             local live=rs:GetEphemeralRuntimeData('ram-1')
@@ -140,7 +141,7 @@ class SharedBossServerLiveness(unittest.TestCase):
             frames(1)
             _SharedBossEncounterDomainLogic.HasActiveEncounter=originalActive
             _SharedBossClockSupportLogic.AdvanceAuthority=originalAdvance
-            assert(advancedCalls==1 and rs._T.sharedBossRecovery==nil and #notices==1)
+            assert(advancedCalls==0 and rs._T.sharedBossRecovery==nil and #notices==1)
         ''')
 
     def test_retry_application_checks_owner_version_and_pending_id(self):

@@ -10,6 +10,7 @@ import {buildSkills, buildEquipment, buildDungeons} from './lib/catalog.mjs';
 import {buildShop, buildObjectives, buildCompetitive} from './lib/liveops.mjs';
 import {buildItems} from './lib/items.mjs';
 import {buildSounds, attachSoundMeta} from './lib/sounds.mjs';
+import {buildBgmCandidates} from './lib/bgm-candidates.mjs';
 
 const args = new Set(process.argv.slice(2));
 const warnings = [];
@@ -30,10 +31,11 @@ const objectives = guard('objectives', () => buildObjectives(warn, skills), {mis
 const items = guard('items', () => buildItems(warn, skills), {items: [], groups: []});
 const soundsEmpty = {catalogOk: false, cuesOk: false, states: [], keepScreens: [], mapBgm: [], cues: [], excluded: [], widgets: [], assetSounds: [], problems: [], meta: {}};
 let sounds = guard('sounds', () => buildSounds(warn), soundsEmpty);
+const bgmCandidates = guard('bgm-candidates', () => buildBgmCandidates(), {groups: [], tracks: [], uniqueCount: 0});
 
 const generatedAt = new Date().toISOString();
 sounds = await attachSoundMeta(sounds, [...soundRuids], {offline: args.has('--offline'), cacheFile: path.join(cacheDir, 'sound-meta.json')}).catch(() => sounds);
-const {payload: resolved, stats, missing} = await resolveImages({skills, equipment, dungeons, shop, objectives, competitive, items, sounds, events}, {offline: args.has('--offline')});
+const {payload: resolved, stats, missing} = await resolveImages({skills, equipment, dungeons, shop, objectives, competitive, items, sounds, bgmCandidates, events}, {offline: args.has('--offline')});
 for (const ruid of missing) warn(soundRuids.has(ruid) ? `사운드: 공개 리소스 서버에서 받을 수 없는 RUID ${ruid} (재생 불가로 표시)` : `이미지: 공개 리소스 서버에서 찾을 수 없는 RUID ${ruid} (빈 칸으로 표시)`);
 const {events: eventsResolved, ...payload} = resolved;
 
@@ -77,6 +79,7 @@ else fs.writeFileSync(path.join(catalogDir, 'events.html'), `<!doctype html><met
 console.log(JSON.stringify({
   events: events?.eventCount ?? 0, skills: skills.skills.length, equipment: equipment.items.length,
   dungeons: dungeons.dungeons.length, shopProducts: shop.products.length, items: items.items.length,
+  bgmCandidates: {entries: bgmCandidates.tracks.length, uniqueTracks: bgmCandidates.uniqueCount},
   sounds: {bgmTracks: sounds.states.reduce((s, x) => s + x.tracks.length, 0), mapBgm: sounds.mapBgm.length, uiCues: sounds.cues.length, widgetSounds: sounds.widgets.length}, missions: objectives.missions.length, achievements: objectives.achievementGroups.reduce((s, g) => s + g.items.length, 0), monsters: Object.keys(dungeons.monsters).length, reserveMonsters: dungeons.reserve.length,
   images: stats, linkProblems: data.linkProblems, warnings: warnings.length, failedTabs: Object.keys(errors),
 }, null, 2));

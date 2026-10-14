@@ -126,65 +126,8 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(total==50)
         ''')
 
-    def test_exact_grade_unique_draws_owned_exclusion_and_no_fallback(self):
-        self.runlua('''
-            local ch=character(4)
-            local pool=_SkillDefinitionCatalogLogic:GetSkillIdsByGrade('LEGENDARY')
-            local ids=_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',{},42,99)
-            local expected=levelUpPool('LEGENDARY')
-            assert(#expected>0 and #ids==#expected, tostring(#ids)..' vs '..tostring(#expected))
-            for _,id in ipairs(ids) do
-                local s=_MonsterSkillCatalogLogic:Get(id)
-                assert(s.tierGrade==nil and not _DungeonContentRepositoryLogic:IsTierBossMonster(s.monsterId), id)
-            end
-            local seen={}
-            for _,id in ipairs(ids) do
-                assert(not seen[id]);seen[id]=true
-                assert(_MonsterSkillCatalogLogic:Get(id).grade=='LEGENDARY')
-            end
-            ch.skillSlots.slot1=ids[1]
-            for _,id in ipairs(_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',{},42,99)) do
-                assert(id~=ids[1])
-            end
-            assert(#_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'ULTIMATE',{},42,2)==0)
-            local saved=_MonsterSkillCatalogLogic.Rules
-            _MonsterSkillCatalogLogic.GetIds=function() return {} end
-            _MonsterSkillCatalogLogic.GetAcquisitionIds=function() return {} end
-            assert(#_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',{},42,2)==0)
-        ''')
 
-    def test_grade_roll_is_not_biased_by_success_roll(self):
-        # Exercise the actual two RNG streams under the unchanged 45% success gate.
-        counts = self.runlua('''
-            local counts={COMMON=0,RARE=0,EPIC=0,total=0}
-            for seed=1,30000 do
-                if _GrowthLogic:Roll(seed,100)<45 then
-                    local grade=_GrowthLogic:ResolveGeneralSkillGrade(character(0),seed)
-                    counts[grade]=counts[grade]+1;counts.total=counts.total+1
-                end
-            end
-            return counts
-        ''')
-        for grade, probability in [('COMMON',.64),('RARE',.26),('EPIC',.10)]:
-            self.assertAlmostEqual(counts[grade]/counts['total'], probability, delta=.015)
 
-    def test_uniform_candidates_ignore_weapon_and_growth_affinity(self):
-        self.runlua('''
-            local ch=character(4)
-            local counts={};local n=2100
-            for seed=1,n do
-                local a=_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',
-                    {weaponDamageType='physical',primaryStats={'str'}},seed,1)[1]
-                local b=_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',
-                    {weaponDamageType='magic',primaryStats={'int'}},seed,1)[1]
-                assert(a==b,'affinity changed a uniform draw')
-                counts[a]=(counts[a] or 0)+1
-            end
-            local pool=levelUpPool('LEGENDARY')
-            for _,id in ipairs(pool) do
-                assert(math.abs((counts[id] or 0)-n/#pool)<90,id)
-            end
-        ''')
 
     def test_old_pending_candidates_migrate_once_without_changing_resolved_history(self):
         self.runlua('''
@@ -210,7 +153,6 @@ class LevelUpMonsterSkills(unittest.TestCase):
 
     def test_instructor_preserves_unique_and_monster_skills_but_forbids_top_grade(self):
         self.runlua('''
-            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
             _GrowthLogic.InheritedSkillChance=function() return 10000 end
             local top=_SkillDefinitionCatalogLogic:GetSkillIdsByGrade('ULTIMATE')[1]
             for _,old in ipairs({'unique_v2_vitality','skill_guard',top}) do
@@ -368,7 +310,6 @@ class LevelUpMonsterSkills(unittest.TestCase):
     def test_instructor_offer_excludes_exact_stage_not_all_legacy_family_stages(self):
         self.h.load_class('GrowthApplicationLogic', {'ResolveLevelUpMode_ValidateBooster'})
         self.runlua('''
-            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
             _GrowthLogic.InheritedSkillChance=function() return 10000 end
             for _,candidate in ipairs({{'unique_v2_vitality',2,4,true},{'unique_v2_vitality_s4',4,4,false}}) do
                 local ch=character(4) ch.instructorId='i' ch.skillSlots.slot1='unique_v2_vitality'
@@ -390,7 +331,6 @@ class LevelUpMonsterSkills(unittest.TestCase):
     def test_equipped_native_unique_blocks_same_stage_offer_and_booster(self):
         self.h.load_class('GrowthApplicationLogic', {'ResolveLevelUpMode_ValidateBooster'})
         self.runlua('''
-            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
             _GrowthLogic.InheritedSkillChance=function() return 10000 end
             function nativeOwner(selected)
                 local ch=character(1)
@@ -479,7 +419,6 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(_SkillEconomyCatalogLogic:EnsureLoaded())
             assert(_SkillInheritanceCatalogLogic:EnsureLoaded())
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,ch) return ch end}
-            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
             _GrowthLogic.InheritedSkillChance=function() return 10000 end
             _GrowthLogic.Roll=function() return 0 end
             local catalog=_UniqueSkillEvolutionCatalogLogic

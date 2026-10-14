@@ -155,11 +155,15 @@ script HeadlessCombatResultLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string EvaluateWinner(table units, table cues, integer tick)
+	method string EvaluateWinner(table units, table cues, integer tick, boolean skipInspection)
 		-- Resolve deaths first so the winner reflects effects applied on this simulation tick.
 		self:MarkDeaths(units, cues, tick)
-		for _, inspectionCue in ipairs(_CombatInspectionProjectionLogic:Publish(units, cues, tick)) do
-			self:PushCue(cues, inspectionCue)
+		-- Inspection snapshots are presentation-only and never feed the outcome; a battle whose cue
+		-- stream is never played back skips them (they were most of an auto run's server time).
+		if skipInspection ~= true then
+			for _, inspectionCue in ipairs(_CombatInspectionProjectionLogic:Publish(units, cues, tick)) do
+				self:PushCue(cues, inspectionCue)
+			end
 		end
 		local partyAlive = 0
 		local monsterAlive = 0
@@ -234,13 +238,20 @@ script HeadlessCombatResultLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PushCue(table cues, table cue)
-		-- Every cue writer routes here so a dropped authoritative event can never stay silent.
+		-- Combat events share this writer; finite replays account for every dropped event.
 		if cue.type == "DAMAGE" then
 			self:NoteDamageEvent()
 		end
 		if self:IsEvidenceOnlyCue(cue.type or "")
 			and _CombatRuntimeCatalogLogic:GetInteger("EMIT_EVIDENCE_CUES") == 0 then
 			-- Never requested, so this is not a drop or a degrade: it simply is not part of the payload.
+			return
+		end
+		local budget = self._T ~= nil and self._T.boundCueBudget or nil
+		if budget ~= nil and budget.streamed == true then
+			-- Shared bosses deliver incremental chunks; a finite replay's lifetime cap must not
+			-- drop their damage or visual events. The encounter releases unobserved stream history.
+			table.insert(cues, cue)
 			return
 		end
 		local maxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")

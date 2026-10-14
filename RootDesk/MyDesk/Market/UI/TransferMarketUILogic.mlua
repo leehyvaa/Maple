@@ -75,6 +75,10 @@ script TransferMarketUILogic extends Logic
 
 	property integer PageIndex = 1
 
+	property boolean ServerPaged = false
+
+	property integer ServerPageCount = 1
+
 	property integer SelectedIndex = 0
 
 	property integer BidAmount = 0
@@ -155,8 +159,8 @@ script TransferMarketUILogic extends Logic
 		-- Updates client presentation state for render.
 		local rows = self:GetRowButtons()
 		local pageSize = #rows
-		local start = (self.PageIndex - 1) * pageSize + 1
-		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
+		local start = self.ServerPaged and 1 or (self.PageIndex - 1) * pageSize + 1
+		local pages = self.ServerPaged and self.ServerPageCount or math.max(1, math.ceil(#self.Listings / pageSize))
 		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
 		self.PreviousButton.Enable = self.PageIndex > 1
 		self.NextButton.Enable = self.PageIndex < pages
@@ -215,17 +219,27 @@ script TransferMarketUILogic extends Logic
 		for index, listing in ipairs(visible) do
 			if selectedId ~= "" and listing.listingId == selectedId then
 				self.SelectedIndex = index
-				self.PageIndex = math.ceil(index / pageSize)
+				if not self.ServerPaged then self.PageIndex = math.ceil(index / pageSize) end
 				break
 			end
 		end
-		self.PageIndex = math.max(1, math.min(self.PageIndex, math.max(1, math.ceil(#visible / pageSize))))
+		if not self.ServerPaged then
+			self.PageIndex = math.max(1, math.min(self.PageIndex, math.max(1, math.ceil(#visible / pageSize))))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectListFilter(string filter)
 		-- "시장 목록" shows every listing; "내 입찰 목록" only those where you are the top bidder (2026-10-10).
 		if filter ~= "MY_BIDS" then filter = "ALL" end
+		if self.LatestMutationRequestId ~= "" then return end
+		if self.ServerPaged then
+			-- A tab owns a separate server query; an older tab's response cannot replace it.
+			self.ListFilter, self.PageIndex, self.SelectedIndex = filter, 1, 0
+			self.LatestQueryRequestId = ""
+			self:RequestMarketRefresh(false)
+			return
+		end
 		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		self.ListFilter = filter
 		self.PageIndex = 1
@@ -362,7 +376,12 @@ script TransferMarketUILogic extends Logic
 		self.LatestQueryRequestId = "market-query-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid()
 		self._T.marketRequestElapsed = 0
 		self:RenderRequestControls()
-		_GameRequestBridgeMarketLogic:RequestQueryTransferMarket(bridge, self.LatestQueryRequestId)
+		if _GameRequestBridgeMarketLogic.RequestQueryTransferMarketPage ~= nil then
+			_GameRequestBridgeMarketLogic:RequestQueryTransferMarketPage(bridge, self.PageIndex,
+				#self:GetRowButtons(), self.ListFilter, self.LatestQueryRequestId)
+		else
+			_GameRequestBridgeMarketLogic:RequestQueryTransferMarket(bridge, self.LatestQueryRequestId)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -559,7 +578,7 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer slot)
 		-- Updates client presentation state for select row.
-		local index = (self.PageIndex - 1) * #self:GetRowButtons() + slot
+		local index = self.ServerPaged and slot or (self.PageIndex - 1) * #self:GetRowButtons() + slot
 		if self.Listings[index] == nil then
 			return
 		end
@@ -572,6 +591,14 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ChangePage(integer direction)
 		-- Updates client presentation state for change page.
+		if self.ServerPaged then
+			if self.LatestQueryRequestId ~= "" or self.LatestMutationRequestId ~= "" then return end
+			local page = math.max(1, math.min(self.ServerPageCount, self.PageIndex + direction))
+			if page == self.PageIndex then return end
+			self.PageIndex, self.SelectedIndex = page, 0
+			self:RequestMarketRefresh(false)
+			return
+		end
 		local pages = math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))
 		self.PageIndex = math.max(1, math.min(pages, self.PageIndex + direction))
 		self.SelectedIndex = 0
@@ -680,6 +707,14 @@ script TransferMarketUILogic extends Logic
 		if listings == nil then listings = {} end
 		if type(listings) ~= "table"
 			or (payload.pendingAcquisitions ~= nil and type(payload.pendingAcquisitions) ~= "table") then return false end
+		if payload.market.pageIndex ~= nil then
+			local page = payload.market
+			if not integerInRange(page.pageIndex, 1) or not integerInRange(page.pageCount, 1)
+				or page.pageIndex > page.pageCount or not integerInRange(page.pageSize, 1)
+				or page.pageSize ~= #self:GetRowButtons() or not integerInRange(page.totalCount, 0)
+				or #listings > page.pageSize or #listings > page.totalCount
+				or (page.filter ~= "ALL" and page.filter ~= "MY_BIDS") then return false end
+		end
 		local count, ids = 0, {}
 		for index, listing in pairs(listings) do
 			if not integerInRange(index, 1) or type(listing) ~= "table" or type(listing.listingId) ~= "string"
@@ -745,6 +780,21 @@ script TransferMarketUILogic extends Logic
 		end
 		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		local selectedId = selected ~= nil and selected.listingId or ""
+		if operation == "PlaceTransferBid" and self.ServerPaged then
+			-- The released mutation response is a legacy first page; reload the current page without moving selection.
+			self.BalanceText.Text = tostring(payload.gold)
+			self._T.marketReady = false
+			self:RequestMarketRefresh(false)
+			return
+		end
+		if payload.market.pageIndex ~= nil then
+			if payload.market.filter ~= self.ListFilter then self:RequestMarketRefresh(false) return end
+			self.ServerPaged = true
+			self.PageIndex = payload.market.pageIndex
+			self.ServerPageCount = payload.market.pageCount
+		else
+			self.ServerPaged = false
+		end
 		self.AllListings = payload.market.listings or {}
 		self.PendingAcquisitions = payload.pendingAcquisitions or {}
 		self.BalanceText.Text = tostring(payload.gold)

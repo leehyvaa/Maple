@@ -547,6 +547,12 @@ script OperatorAccountResetLogic extends Logic
 		if coreData == nil or coreData.resetEpoch ~= job.plan.resetEpoch then
 			return self:Park(job, raw, "REVIEW_REQUIRED", "TARGET_RESET_EPOCH_CHANGED")
 		end
+		if _OperatorAccountResetScopeLogic:ScopeSet(job.plan.scopes).MARKET then
+			local resetGate = self.PreparationPort.requireStoredActor(job)
+			if not resetGate.ok then return { ok = false, code = resetGate.code, operationId = job.id } end
+			local marketReady = self:PrepareMarketReset(owner, job.plan.scopes)
+			if not marketReady.ok then return self:Park(job, raw, "WAITING_TARGET", marketReady.code) end
+		end
 		local league = owner:GetComponent("script.PlayerLeagueComponent")
 		local leagueData = league ~= nil and league:GetData() or nil
 		local marker = type(leagueData) == "table" and type(leagueData.diamondRoster) == "table" and leagueData.diamondRoster or nil
@@ -693,11 +699,28 @@ script OperatorAccountResetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PrepareMarketReset(Entity owner, table scopes)
+		-- Settle old intents BEFORE backup/reset. The shared purge must see every accepted bid, including a lost reply.
+		if not _OperatorAccountResetScopeLogic:ScopeSet(scopes).MARKET then return { ok = true } end
+		local recovered = _TransferMarketApplicationLogic:ReconcileBids(owner)
+		if not recovered.ok then return { ok = false, code = "MARKET_RESET_RECONCILE_PENDING" } end
+		log("[VRF] DE-MARKET RESET_BIDS_RECONCILED")
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyAccount(Entity owner, table job, table coreData)
 		-- Rebuilds the checked domains from the first-login defaults and the real migrations, then commits once.
 		local scopeLogic = _OperatorAccountResetScopeLogic
 		local scopes = job.plan.scopes
 		local set = scopeLogic:ScopeSet(scopes)
+		if set.MARKET then
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			if resources == nil or resources:GetData() == nil
+				or #_PlayerResourceMarketDomainLogic:PendingBids(resources:GetData()) > 0 then
+				return { ok = false, code = "MARKET_RESET_RECONCILE_PENDING" }
+			end
+		end
 		local registry = _PersistenceDomainRegistryLogic
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local components = {}

@@ -12,7 +12,8 @@ script ExplorationJournalFixtureLogic extends Logic
 		local failed = 0
 		domain:ObserveTrace(run, party, trace, "PRESENCE_ONLY", "N17")
 		local known = domain:ProjectFootprints(run, party)
-		if #known ~= 1 or known[1].fromNodeId ~= "" or known[1].toNodeId ~= "" or known[1].age ~= nil then failed += 1 end
+		if #known ~= 1 or known[1].fromNodeId ~= "N16" or known[1].toNodeId ~= "N17"
+			or known[1].directionKnown ~= true or known[1].age ~= nil then failed += 1 end
 		domain:ObserveTrace(run, party, trace, "PRESENCE_ONLY", "N17")
 		if #party.explorationJournal ~= 1 then failed += 1 end
 		domain:ObserveTrace(run, party, trace, "EXACT_AGE_AND_DIRECTION", "N17")
@@ -69,7 +70,7 @@ script ExplorationJournalFixtureLogic extends Logic
 		run.traces.N02 = { historical }
 		domain:ObserveTrace(run, observer, historical, "DIRECTION_AGE_AND_INJURY", "N02")
 		if domain:ProjectFootprints(run, observer)[2].health ~= nil then failed += 1 end
-		log("DE-JOURNAL FIXTURE cases=19 failed=" .. tostring(failed))
+		log("[VRF] DE-JOURNAL FIXTURE cases=19 directionOnDetection=true failed=" .. tostring(failed))
 		return { cases = 19, failed = failed }
 	end
 end

@@ -345,7 +345,9 @@ class SharedBossFrameClockRegression(unittest.TestCase):
         self.h.load_class('PlayerRunStateComponent', {'OnUpdate', 'GetData', 'CreateWorkingCopy',
             'ReplaceData', 'RestorePayload'})
         self.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
+        self.h.load_class('PlayerRunStateSupportLogic', {'SupportRecoverFinishedBossPreparation'})
         self.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
+        self.h.load_class('SharedBossEncounterDomainLogic', {'HasActiveEncounter', 'IsPlayerCombatActive'})
         self.h.lua.execute('''
             r=_PlayerRunStateComponent;save=_PlayerSaveCoordinatorComponent
             save.OperationInProgress=false;save.WriteInProgress=false;save.Closing=false
@@ -358,10 +360,11 @@ class SharedBossFrameClockRegression(unittest.TestCase):
             r.Entity=owner;save.Entity=owner;r.IsServer=function() return true end
             r.PublishSharedBossReplay=function() end
             r.PayloadJson=_HttpService:JSONEncode({version=1,run={runId='clock',manual={
-                state='ACTIVE',elapsedTicks=0,rules={bossCombatMode='SHARED_INCREMENTAL_V1'}}}})
+                state='ACTIVE',elapsedTicks=0,rules={bossCombatMode='SHARED_INCREMENTAL_V1'},playerPartyId='P01',
+                parties={P01={partyId='P01',state='ACTIVE',bossEngaged=true}},
+                environment={bossEncounters={main={state='ENGAGED',participantsByParty={P01={active=true}}}}}}}})
             r.CachedJson='';r.CachedData=nil
             advancedMs=0;clockCalls=0
-            _SharedBossEncounterDomainLogic={HasActiveEncounter=function() return true end}
             _CombatRuntimeCatalogLogic={GetInteger=function() return 50 end}
             -- Native frame delivery and battle stepping are ports; owner methods and account FIFO are real.
             _SharedBossClockSupportLogic={AdvanceAuthority=function(_,manual,ms)
@@ -500,13 +503,13 @@ class SharedBossFrameClockRegression(unittest.TestCase):
             end
         ''')
 
-    def test_active_player_and_pending_replay_keep_advancing(self):
+    def test_active_player_and_pending_live_boss_replay_keep_advancing(self):
         self.h.lua.execute('''
             local data=r:GetData()
             data.state='ACTIVE_WAITING_INPUT';data.run.state='ACTIVE_WAITING_INPUT'
-            data.run.pendingBattle={battleId='rival-replay'}
+            data.run.pendingBattle={battleId='live-boss-replay'}
             data.run.manual.playerPartyId='P01'
-            data.run.manual.parties={P01={state='ACTIVE',injuryCause='OLD_NONTERMINAL_MARKER'}}
+            data.run.manual.parties.P01.injuryCause='OLD_NONTERMINAL_MARKER'
             r:RestorePayload(_HttpService:JSONEncode(data))
             r:OnUpdate(.05)
             assert(clockCalls==1 and advancedMs==50,'active run or pending replay incorrectly frozen')

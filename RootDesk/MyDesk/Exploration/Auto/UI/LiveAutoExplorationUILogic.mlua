@@ -308,6 +308,7 @@ script LiveAutoExplorationUILogic extends Logic
 		self.EncounterReadyAt = 0
 		self.EncounterWaitStartedAt = 0
 		local previous = c.GetPlayerParty()
+		local previousManual = c.GetManual()
 		local fromNode = previous ~= nil and (previous.nodeId or "") or ""
 		local origins = self:CaptureRivalOrigins(c.GetRun(), result.run)
 		local entry = result.nodePresentation
@@ -323,6 +324,11 @@ script LiveAutoExplorationUILogic extends Logic
 		if result.liveAuto == true and fromNode ~= "" and toNode ~= "" and fromNode ~= toNode
 			and self:ShouldAnimateMovement(result, fromNode, toNode) then
 			self:CloseNodePresentation(sessionKey)
+			local manual = c.GetManual()
+			if manual ~= nil then
+				manual.presentationBossObservation = _ManualExplorationMapViewPolicyLogic:CaptureBossObservation(previousManual)
+				manual.presentationObservationNodeId = fromNode
+			end
 			c.Render()
 			if c.AnimateRivalMarkers ~= nil then c.AnimateRivalMarkers(origins) end
 			c.AnimatePartyMarker(fromNode, toNode)

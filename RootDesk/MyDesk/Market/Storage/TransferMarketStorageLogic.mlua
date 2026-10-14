@@ -226,11 +226,19 @@ script TransferMarketStorageLogic extends Logic
 		if raw == nil or raw == "" then
 			return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true }
 		end
-		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not decodedOk or type(decoded) ~= "table" or not self:ValidateStoredState(decoded) then
-			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
+		for attempt = 1, self:GetMaxCasRetries() do
+			local decoded = self:DecodeStorageHead(raw)
+			if decoded.ok then
+				return { ok = true, code = "OK", state = decoded.state, token = raw, durable = true }
+			end
+			if decoded.partFailure ~= true then return decoded end
+			-- A concurrent successful CAS may retire the fragments this reader was loading. Retry ONLY
+			-- against a different confirmed head; a missing/corrupt fragment of the current head is fatal.
+			local retryCode, current = storage:GetAndWait(self.StateKey)
+			if retryCode ~= 0 or type(current) ~= "string" or current == "" or current == raw then return decoded end
+			raw = current
 		end
-		return { ok = true, code = "OK", state = decoded, token = raw, durable = true }
+		return { ok = false, code = "MARKET_STORAGE_READ_CONFLICT", retryable = true, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -309,9 +317,16 @@ script TransferMarketStorageLogic extends Logic
 		if nextState == nil then
 			return { ok = false, code = "MARKET_STORAGE_STATE_INVALID", durable = self:IsDurableRelease() }
 		end
-		local encoded = _HttpService:JSONEncode(nextState)
-		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
-		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
+		local plan = self:BuildStoragePlan(expectedToken, nextState, byteLimit)
+		if not plan.ok then return plan end
+		local staged = self:WriteParts(plan.values)
+		if not staged.ok then
+			-- The head was never submitted. Confirmed partial writes belong only to this abandoned plan.
+			pcall(function() self:DiscardUnpublishedParts(staged.writtenValues or {}) end)
+			staged.writtenValues = nil
+			return staged
+		end
+		local encoded = plan.raw
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -321,9 +336,16 @@ script TransferMarketStorageLogic extends Logic
 			encoded)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, updateCode, "") end)
 		if updateCode == 0 then
+			-- Only confirmed replacement makes old fragments collectible. The original v1 backup is permanent.
+			pcall(function() self:RetireReplacedParts(plan.previous, plan.manifest) end)
+			if plan.manifest ~= nil and plan.previous == nil then
+				log("[VRF] DE-MARKET STORAGE_PARTS_ACTIVATED backupBytes=" .. tostring(plan.manifest.legacyBackup.bytes))
+			end
 			return { ok = true, code = "OK", durable = true }
 		end
 		if updateCode == self:DataStorageConflictCode() then
+			-- A confirmed rejected CAS cannot publish this attempt's fresh keys later; reused keys are absent here.
+			pcall(function() self:DiscardUnpublishedParts(plan.values) end)
 			return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
 		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true, uncertain = true, retryable = true }
@@ -331,9 +353,11 @@ script TransferMarketStorageLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
-	method boolean CanStoreBidState(table state, integer reservedBytes)
-		-- Leave 32 bytes for a recovery-only revision fence at the native 50,000-byte limit.
-		return #_HttpService:JSONEncode(state) + (reservedBytes or 0) <= 49968
+	method boolean CanStoreBidState(table state)
+		-- Aggregate size no longer consumes one Update value. Admission checks encodability, not a global cap.
+		if type(state) ~= "table" or not self:ValidateStoredState(state) then return false end
+		local encoded, raw = pcall(function() return self:EncodePart(state) end)
+		return encoded and type(raw) == "string" and raw ~= ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -346,6 +370,284 @@ script TransferMarketStorageLogic extends Logic
 	method table CompareAndSwapRecovery(string expectedToken, table nextState)
 		-- Cleanup and cancellation fences may use the native limit; they never admit a new bid.
 		return self:CompareAndSwapWithinLimit(expectedToken, nextState, 50000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PartFields()
+		-- Fixed descriptors keep the CAS head small even when listings or offline claim rights keep growing.
+		return { "listings", "listingOrder", "refunds", "acquisitions", "mails", "appliedOps", "bidOperations", "metadata" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PartChecksum(string raw)
+		-- Integrity check only; exact bytes, never this checksum alone, decide whether a part may be reused.
+		local value = 0
+		for index = 1, #raw do value = (value * 131 + string.byte(raw, index)) % 4294967291 end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodePart(table data)
+		-- Stable key order permits exact-byte reuse; a nonempty scalar holder preserves native JSON escaping.
+		local active = {}
+		local encode
+		encode = function(value, depth)
+			if depth > 64 then error("MARKET_VALUE_DEPTH") end
+			if type(value) ~= "table" then
+				if type(value) ~= "string" and type(value) ~= "number" and type(value) ~= "boolean" then error("MARKET_VALUE_TYPE") end
+				local encoded = _HttpService:JSONEncode({ value = value })
+				local scalar = string.match(encoded, "^%s*{%s*\"value\"%s*:%s*(.-)%s*}%s*$")
+				assert(scalar ~= nil and scalar ~= "", "MARKET_JSON_SCALAR")
+				return scalar
+			end
+			if active[value] then error("MARKET_VALUE_CYCLE") end
+			active[value] = true
+			local rows, keys, array = {}, {}, #value > 0
+			for key, _ in pairs(value) do
+				table.insert(keys, key)
+				if type(key) ~= "number" or key < 1 or key > #value or key % 1 ~= 0 then array = false end
+			end
+			if array and #keys == #value then
+				for _, child in ipairs(value) do table.insert(rows, encode(child, depth + 1)) end
+			else
+				for _, key in ipairs(keys) do if type(key) ~= "string" then error("MARKET_VALUE_KEY") end end
+				table.sort(keys)
+				for _, key in ipairs(keys) do table.insert(rows, encode(key, depth + 1) .. ":" .. encode(value[key], depth + 1)) end
+			end
+			active[value] = nil
+			return (array and "[" or "{") .. table.concat(rows, ",") .. (array and "]" or "}")
+		end
+		return encode(data, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePartReference(table ref)
+		-- Accept only this codec's immutable namespace, bounded UTF-8 fragments and complete reference metadata.
+		return type(ref) == "table" and type(ref.prefix) == "string" and #ref.prefix <= 80
+			and string.match(ref.prefix, "^mp:[%w%-]+:[%a]+$") ~= nil
+			and _CoreSchemaLogic:IsFiniteInteger(ref.count, 1, 9007199254740991)
+			and _CoreSchemaLogic:IsFiniteInteger(ref.bytes, 1, 9007199254740991)
+			and ref.count <= math.ceil(ref.bytes / 3997)
+			and _CoreSchemaLogic:IsFiniteInteger(ref.checksum, 0, 4294967290)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PackPart(string raw, string field, table values)
+		-- Each unpublished revision owns fresh keys. A late or partial Set can never overwrite a live fragment.
+		local prefix = "mp:" .. _UtilLogic:NewGuid() .. ":" .. field
+		local first, count = 1, 0
+		while first <= #raw do
+			local last = math.min(#raw, first + 3999)
+			while last < #raw and string.byte(raw, last + 1) >= 128 and string.byte(raw, last + 1) < 192 do last -= 1 end
+			count += 1
+			values[prefix .. ":" .. tostring(count)] = string.sub(raw, first, last)
+			first = last + 1
+		end
+		return { prefix = prefix, count = count, bytes = #raw, checksum = self:PartChecksum(raw) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WriteParts(table values)
+		-- Never publish the head unless every immutable fragment, including the legacy backup, was acknowledged.
+		local keys = {}
+		for key, _ in pairs(values or {}) do table.insert(keys, key) end
+		if #keys == 0 then return { ok = true } end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("MARKET_PART_WRITE", "BatchSetAndWait", values, #keys, "", 1) end)
+		local result = _SharedStorageBatchLogic:Write(self.StorageName, "", values)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, result.code, "") end)
+		if result.code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(result.successKeys, keys) then
+			local written = {}
+			if result.successKeys ~= nil then
+				for index = 1, #result.successKeys do
+					local key = result.successKeys[index]
+					if values[key] ~= nil then written[key] = values[key] end
+				end
+			end
+			return { ok = false, code = "MARKET_PART_SAVE_FAILED", retryable = true, durable = true,
+				writtenValues = written }
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadReleaseOutbox(string profileCode)
+		-- A persisted outbox is atomic evidence of member removal and payout. Never read another account's live memory.
+		local key = _PersistenceDomainRegistryLogic.PendingJobsKey
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+		if descriptor == nil or profileCode == "" then return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" } end
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"MARKET_RELEASE_PROOF_READ", "GetAndWait", nil, 1, "", 1) end)
+		local code, raw = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
+		if code == self:DataStorageMissingCode() then return { ok = true, ids = {} } end
+		if code ~= 0 then return { ok = false, code = "MARKET_RELEASE_PROOF_LOAD_FAILED" } end
+		local parsed, data = pcall(function()
+			local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
+			if not decoded.ok then return nil end
+			return _HttpService:JSONDecode(decoded.logicalJson)
+		end)
+		if not parsed or type(data) ~= "table" or data.schemaVersion ~= 1 then
+			return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" }
+		end
+		local outbox = _DurableOutboxPortLogic:ResolveOutbox(data, "marketReleaseOutbox")
+		if not outbox.ok then return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" } end
+		local ids = {}
+		for id, row in pairs(outbox.rows) do
+			if id ~= "schemaVersion" then
+				if type(row) ~= "table" or row.listingId ~= id or row.state ~= "ACTIVATE_PENDING" then
+					return { ok = false, code = "MARKET_RELEASE_PROOF_INVALID" }
+				end
+				ids[id] = true
+			end
+		end
+		return { ok = true, ids = ids }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadParts(table references)
+		-- Drain all native BatchGet pages. Missing/corrupt data never becomes a new or empty market.
+		local keys = {}
+		for _, ref in pairs(references) do
+			if not self:ValidatePartReference(ref) then return { ok = false, code = "MARKET_PART_REFERENCE_INVALID", durable = true } end
+			for index = 1, ref.count do table.insert(keys, ref.prefix .. ":" .. tostring(index)) end
+		end
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("MARKET_PART_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
+		local loaded = _SharedStorageBatchLogic:ReadGlobal(self.StorageName, keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, loaded.code, "") end)
+		if loaded.code ~= 0 or loaded.pages == nil then
+			return { ok = false, code = "MARKET_PART_LOAD_FAILED", partFailure = true, retryable = true, durable = true }
+		end
+		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, loaded.pages) end)
+		local read = _MasterDataValueLogic:ReadStoragePages(loaded.pages)
+		if not read.ok then return { ok = false, code = "MARKET_PART_PAGE_FAILED", partFailure = true, retryable = true, durable = true } end
+		local values, texts = {}, {}
+		for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
+		for field, ref in pairs(references) do
+			local chunks = {}
+			for index = 1, ref.count do
+				local chunk = values[ref.prefix .. ":" .. tostring(index)]
+				if type(chunk) ~= "string" then return { ok = false, code = "MARKET_PART_MISSING", partFailure = true, durable = true } end
+				table.insert(chunks, chunk)
+			end
+			local raw = table.concat(chunks)
+			if #raw ~= ref.bytes or self:PartChecksum(raw) ~= ref.checksum then
+				return { ok = false, code = "MARKET_PART_CORRUPT", partFailure = true, durable = true }
+			end
+			texts[field] = raw
+		end
+		return { ok = true, texts = texts }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeStorageHead(string raw)
+		-- Flat v1 stays readable. The v2 physical envelope deliberately makes old writers fail closed.
+		local decodedOk, head = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decodedOk or type(head) ~= "table" then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+		if head.storageCodec == nil then
+			if not self:ValidateStoredState(head) then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+			return { ok = true, state = head }
+		end
+		if head.storageCodec ~= "MARKET_PARTS_1" or head.schemaVersion ~= 2 or head.stateKey ~= self.StateKey
+			or type(head.parts) ~= "table" or not self:ValidatePartReference(head.legacyBackup) then
+			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
+		end
+		for _, field in ipairs(self:PartFields()) do
+			if not self:ValidatePartReference(head.parts[field]) then return { ok = false, code = "MARKET_PART_REFERENCE_INVALID", durable = true } end
+		end
+		local allowed = {}
+		for _, field in ipairs(self:PartFields()) do allowed[field] = true end
+		for field, _ in pairs(head.parts) do
+			if not allowed[field] then return { ok = false, code = "MARKET_PART_REFERENCE_INVALID", durable = true } end
+		end
+		local loaded = self:ReadParts(head.parts)
+		if not loaded.ok then return loaded end
+		local unpacked, state = pcall(function()
+			local value = _HttpService:JSONDecode(loaded.texts.metadata)
+			for _, field in ipairs(self:PartFields()) do
+				if field ~= "metadata" then value[field] = _HttpService:JSONDecode(loaded.texts[field]) end
+			end
+			return value
+		end)
+		if not unpacked or type(state) ~= "table" or not self:ValidateStoredState(state) or state.version ~= head.version then
+			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
+		end
+		-- A last-read optimization only: losing this cache to another request merely rewrites more fragments.
+		self._T.marketPartRead = { token = raw, texts = loaded.texts }
+		return { ok = true, state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildStoragePlan(string expectedToken, table state, integer byteLimit)
+		-- Keep small released v1 records readable by prior builds; cross the wire limit with an atomic pointer switch.
+		if not self:ValidateStoredState(state) then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+		local decoded, prior = pcall(function() return _HttpService:JSONDecode(expectedToken) end)
+		if not decoded or type(prior) ~= "table" then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+		local previous = prior.storageCodec ~= nil and prior or nil
+		if previous == nil and not self:ValidateStoredState(prior) then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+		if previous == nil then
+			local raw = self:EncodePart(state)
+			if #raw <= byteLimit then return { ok = true, raw = raw, values = {} } end
+		end
+		if previous ~= nil and (previous.schemaVersion ~= 2 or previous.storageCodec ~= "MARKET_PARTS_1"
+			or previous.stateKey ~= self.StateKey) then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+		local values, parts = {}, {}
+		local backup = previous ~= nil and previous.legacyBackup or self:PackPart(expectedToken, "legacy", values)
+		-- Only the metadata table is edited below; its children and domain fields remain read-only.
+		local metadata = {}
+		for key, value in pairs(state) do metadata[key] = value end
+		local cache = self._T.marketPartRead
+		for _, field in ipairs(self:PartFields()) do
+			local content = nil
+			if field == "metadata" then content = metadata else
+				content = state[field] or { schemaVersion = 1 }
+				metadata[field] = nil
+			end
+			local text = self:EncodePart(content)
+			if previous ~= nil and cache ~= nil and cache.token == expectedToken and cache.texts[field] == text then
+				parts[field] = previous.parts[field]
+			else parts[field] = self:PackPart(text, field, values) end
+		end
+		local manifest = { schemaVersion = 2, storageCodec = "MARKET_PARTS_1", stateKey = self.StateKey,
+			version = state.version, parts = parts, legacyBackup = backup }
+		local encoded = _HttpService:JSONEncode(manifest)
+		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
+		return { ok = true, raw = encoded, values = values, manifest = manifest, previous = previous }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardUnpublishedParts(table values)
+		-- Reclaims confirmed unpublished keys after failed staging or a definitively rejected head CAS.
+		local keys = {}
+		for key, _ in pairs(values or {}) do table.insert(keys, key) end
+		if #keys == 0 then return end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code, deleted = storage:BatchDeleteAndWait(keys)
+		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(deleted, keys) then
+			log_warning("DE-MARKET UNPUBLISHED_PARTS_PENDING code=" .. tostring(code))
+		else
+			log("[VRF] DE-MARKET UNPUBLISHED_PARTS_DISCARDED count=" .. tostring(#keys))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RetireReplacedParts(table previous, table current)
+		-- Retain reused fragments and the original migration backup. Active readers retry a changed head.
+		if previous == nil or current == nil then return end
+		local keys = {}
+		for field, ref in pairs(previous.parts or {}) do
+			local retained = current.parts[field]
+			if self:ValidatePartReference(ref) and (retained == nil or retained.prefix ~= ref.prefix) then
+				for index = 1, ref.count do table.insert(keys, ref.prefix .. ":" .. tostring(index)) end
+			end
+		end
+		if #keys == 0 then return end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code, deleted = storage:BatchDeleteAndWait(keys)
+		if code ~= 0 then log_warning("DE-MARKET RETIRED_PARTS_PENDING code=" .. tostring(code)) end
 	end
 
 end

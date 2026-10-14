@@ -5,6 +5,7 @@ script UISafeContentLayoutLogic extends Logic
 	property table Geometry = nil
 	property number Elapsed = 0
 	property table Ports = nil
+	property table FitGridNames = nil
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSafeContentPort(string key, any callback)
@@ -17,10 +18,11 @@ script UISafeContentLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Each width describes the authored body, excluding decorative fullscreen layers.
+		-- fitGrids name GridViews that keep their authored column count and resize their cells instead.
 		self.Geometry = {}
 		self.Profiles = {
 			{screen="PRODUCT_HOME",group="HeadquartersUI",root="ScreenRoot/Window",width=1488,names="ContentRoot|ObjectivesButton|ShowcaseMenuButton|AdminButton|SupportButton"},
-			{screen="MANAGEMENT",group="ExpeditionMaintenanceUI",root="ScreenRoot/Window",width=1480,names="Gallery|TabBar|WarehouseTabs|EquipmentTab|GrowthItemsTab|SpecialTab|InstructorTab|WarehouseCharacterButton"},
+			{screen="MANAGEMENT",group="ExpeditionMaintenanceUI",root="ScreenRoot/Window",width=1480,names="Gallery|TabBar|WarehouseTabs|EquipmentTab|GrowthItemsTab|SpecialTab|InstructorTab|WarehouseCharacterButton",fitGrids="RosterGrid"},
 			{screen="DUNGEON_EXPEDITION",group="ExpeditionDispatchUI",root="ScreenRoot/Window",width=1460,names="Content"},
 			{screen="SHOP",group="ShopUI",root="ScreenRoot/Window",width=1440,names="TopBar|InnerFill|ProductCard1|ProductCard2|ProductCard3|ProductCard4|ProductCard5|ProductCard6|BottomBar"},
 			{screen="TRANSFER_MARKET",group="TransferMarketUI",root="ScreenRoot/Window",width=1440,names="ListPanel|DetailPanel|RosterBar|RefreshButton|StatusText"},
@@ -69,6 +71,8 @@ script UISafeContentLayoutLogic extends Logic
 		-- HOME dock buttons on every pass, so such a pass restores first and re-normalizes afterwards.
 		local normalized = next(_SlicedButtonPresentationLogic.States or {}) ~= nil
 		local resized = {}
+		self.FitGridNames = {}
+		for name in string.gmatch(profile.fitGrids or "","[^|]+") do self.FitGridNames[name] = true end
 		for name in string.gmatch(profile.names,"[^|]+") do
 			local entity = root:GetChildByName(name)
 			if isvalid(entity) then
@@ -129,6 +133,39 @@ script UISafeContentLayoutLogic extends Logic
 		recycler:Refresh(false)
 		log("DE-UI DISPATCH_GRID_LAYOUT columns=" .. tostring(columns) .. " width=" .. tostring(width)
 			.. " card=" .. tostring(cardWidth) .. " owner=" .. owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FitFixedColumnGrid(Entity entity, table rec)
+		-- The authored column count fills the panel edge to edge at any width: padding stays authored and
+		-- each cell keeps its authored aspect, growing or shrinking with the panel instead of adding columns.
+		local grid = entity.GridViewComponent
+		if rec.cell == nil then rec.cell = Vector2(grid.CellSize.x, grid.CellSize.y) end
+		local columns = math.max(1, rec.columns)
+		local base = rec.padding
+		local width = (entity.UITransformComponent.RectSize.x - base.left - base.right
+			- grid.Spacing.x * (columns - 1)) / columns
+		if width <= 0 or rec.cell.x <= 0 then return false end
+		local cell = Vector2(width, rec.cell.y * width / rec.cell.x)
+		local changed = grid.FixedCount ~= columns or grid.Padding.left ~= base.left or grid.Padding.right ~= base.right
+			or math.abs(grid.CellSize.x - cell.x) > 0.01 or math.abs(grid.CellSize.y - cell.y) > 0.01
+		if not changed then return false end
+		grid.FixedCount = columns
+		grid.Padding = RectOffset(base.left, base.right, base.top, base.bottom)
+		grid.CellSize = cell
+		-- Native GridView keeps each clone's authored rectangle, so the template and pooled cells are scaled
+		-- onto the new slot; later clones inherit the template's scale.
+		local cells = entity.Children:ToTable()
+		if isvalid(grid.ItemEntity) then table.insert(cells, grid.ItemEntity) end
+		for _, cellEntity in ipairs(cells) do
+			local ct = cellEntity.UITransformComponent
+			if ct ~= nil and ct.RectSize.x > 0 and ct.RectSize.y > 0 then
+				ct.UIScale = Vector3(cell.x / ct.RectSize.x, cell.y / ct.RectSize.y, 1)
+			end
+		end
+		log("DE-UI FIXED_COLUMN_GRID name=" .. entity.Name .. " columns=" .. tostring(columns)
+			.. " width=" .. tostring(entity.UITransformComponent.RectSize.x) .. " cell=" .. tostring(cell))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -203,6 +240,10 @@ script UISafeContentLayoutLogic extends Logic
 			if rec.columns == nil then rec.columns=grid.FixedCount end
 			if rec.padding == nil then
 				rec.padding={left=grid.Padding.left,right=grid.Padding.right,top=grid.Padding.top,bottom=grid.Padding.bottom}
+			end
+			if (self.FitGridNames or {})[name] and grid.FixedType == GridViewFixedType.ColumnCountFixed then
+				if self:FitFixedColumnGrid(entity, rec) then table.insert(grids,entity) end
+				return
 			end
 			local columns = rec.columns
 			local changed = false

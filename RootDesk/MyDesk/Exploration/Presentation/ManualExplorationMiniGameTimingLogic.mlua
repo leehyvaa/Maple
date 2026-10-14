@@ -63,7 +63,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Writes an optional authored status label without creating runtime UI.
 		local part = self:FindPart(path)
 		if isvalid(part) and part.TextGUIRendererComponent ~= nil then
-			part.TextGUIRendererComponent.Text = textValue
+			if part.TextGUIRendererComponent.Text ~= textValue then part.TextGUIRendererComponent.Text = textValue end
 		end
 	end
 
@@ -74,9 +74,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local fill = self:FindPart("ProgressTrack/Fill")
 		if isvalid(track) and isvalid(fill) then
 			local clamped = math.max(0, math.min(1, ratio))
-			fill.Enable = clamped > 0
-			fill.UITransformComponent.RectSize = Vector2(track.UITransformComponent.RectSize.x * clamped,
-				fill.UITransformComponent.RectSize.y)
+			if fill.Enable ~= (clamped > 0) then fill.Enable = clamped > 0 end
+			local size = fill.UITransformComponent.RectSize
+			local width = track.UITransformComponent.RectSize.x * clamped
+			if size.x ~= width then fill.UITransformComponent.RectSize = Vector2(width, size.y) end
 		end
 	end
 
@@ -86,7 +87,14 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		self:SetLabel("FeedbackText", textValue)
 		local part = self:FindPart("FeedbackText")
 		if isvalid(part) then
-			part.TextGUIRendererComponent.FontColor = good and Color(1, 0.83, 0.42, 1) or Color(1, 0.42, 0.38, 1)
+			if self._T.feedbackColors == nil then
+				self._T.feedbackColors = { good = Color(1, 0.83, 0.42, 1), bad = Color(1, 0.42, 0.38, 1) }
+			end
+			local color = part.TextGUIRendererComponent.FontColor
+			local wanted = good and self._T.feedbackColors.good or self._T.feedbackColors.bad
+			if color == nil or color.r ~= wanted.r or color.g ~= wanted.g or color.b ~= wanted.b or color.a ~= wanted.a then
+				part.TextGUIRendererComponent.FontColor = wanted
+			end
 		end
 	end
 
@@ -437,6 +445,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Drops cached UI references and callbacks when the world session ends.
 		self:Cancel()
 		self._T.parts = nil
+		self._T.feedbackColors = nil
 	end
 
 end

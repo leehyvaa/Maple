@@ -25,6 +25,7 @@ class MarketOutboxCreditRegression(unittest.TestCase):
         self.h.load_class("PendingJobComponent", {
             "RestorePayload", "ReplaceData", "CreateWorkingCopy",
             "EnqueueMarketRelease", "GetMarketReleaseOutbox", "AckMarketRelease",
+            "HasActiveJobForCharacter",
         })
         self.h.load_class("PlayerInventorySupportLogic", {"OptimizedItemsFor", "HasPendingEngravingChoice", "PriceOptimizedSale"})
         self.lua.execute(r'''
@@ -332,6 +333,8 @@ class MarketOutboxCreditRegression(unittest.TestCase):
         ''')
 
     def install_release_ports(self):
+        self.h.load_class("CharacterDataComponent", {
+            "RemoveForMarket", "SetGrowthPolicy", "GetMinimumActiveRoster", "CreateWorkingCopy"})
         self.lua.execute(r'''
             characters = {PayloadJson=_HttpService:JSONEncode({dataVersion=1,characters={
                 {characterId='C1',retired=false},{characterId='C2',retired=false},
@@ -347,18 +350,11 @@ class MarketOutboxCreditRegression(unittest.TestCase):
                 return {characterId=id,displayName='Release One',level=1,promotion=0,ability=0,potential=0,
                     uniqueSkillLevel=1,skillSlots={},stats={str=0,agi=0,int=0,vit=0,sense=0,luck=0}}
             end
-            function characters:RemoveForMarket(id, expectedVersion)
-                local data=self:GetData()
-                if data.dataVersion~=expectedVersion then return {ok=false,code='VERSION_CONFLICT'} end
-                local nextRows, found={},false
-                for _, row in ipairs(data.characters or {}) do
-                    if row.characterId==id then found=true else table.insert(nextRows,row) end
-                end
-                if not found then return {ok=false,code='CHARACTER_NOT_FOUND'} end
-                data.characters=nextRows;data.dataVersion=data.dataVersion+1
-                self.PayloadJson=_HttpService:JSONEncode(data)
-                return {ok=true,code='OK',mutated=true}
-            end
+            characters.MinimumActiveRoster=0
+            characters.RemoveForMarket=_CharacterDataComponent.RemoveForMarket
+            characters.SetGrowthPolicy=_CharacterDataComponent.SetGrowthPolicy
+            characters.GetMinimumActiveRoster=_CharacterDataComponent.GetMinimumActiveRoster
+            characters.CreateWorkingCopy=_CharacterDataComponent.CreateWorkingCopy
             -- Release clears squads and equipment in its own unit of work (2026-10-09).
             squads={PayloadJson='{"squads":[]}',GetData=function()return {squads={}}end}
             function squads:RestorePayload(raw) self.PayloadJson=raw end

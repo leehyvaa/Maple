@@ -60,46 +60,46 @@ class IndependentLevelUpSkills(unittest.TestCase):
         self.runlua("data=_HttpService:JSONDecode(legacyRaw); ch=data.characters[1]; oid='settlement-old:experience:legacy-growth-member:6'")
         return data
 
-    def test_new_general_acquisition_is_exactly_one(self):
+    def test_new_levelups_never_roll_monster_skills_or_change_saved_failure_streak(self):
         self.runlua('''
-            assert(_SkillGrowthRuleCatalogLogic:GetSystemNumber('OFFER_CANDIDATE_COUNT')==1)
-            _GrowthLogic.GetAdjustedGeneralSkillChance=function()return 100 end
-            for seed=1,200 do
-                local ch=growthCharacter()
-                local r=_GrowthLogic:ResolvePendingOffer(ch,{},'one','BALANCED',seed)
-                assert(r.ok and #r.result.generalSkillCandidates==1)
-                assert(r.result.generalSkillId2=='' and r.result.inheritedSkillId=='')
-                assert(ch.pendingLevelUps.count==1)
+            for promotion=0,4 do
+                for level=2,50 do
+                    for _,streak in ipairs({0,2,3,100}) do
+                        local ch=growthCharacter();ch.promotion=promotion;ch.level=level
+                        ch.skillFailStreak=streak;ch.pendingLevelUps.offersById.one.level=level
+                        local r=_GrowthLogic:ResolvePendingOffer(ch,{},'one','BALANCED',level*97+streak)
+                        assert(r.ok and #(r.result.generalSkillCandidates or {})==0)
+                        assert(r.result.generalSkillId=='' and r.result.generalSkillId2=='' and r.result.inheritedSkillId=='')
+                        assert(not r.result.requiresSkillChoice and ch.pendingLevelUps.count==0)
+                        assert(ch.pendingLevelUps.offersById.one.state=='RESOLVED' and ch.skillFailStreak==streak)
+                    end
+                end
             end
         ''')
 
-    def test_general_and_teacher_can_both_be_equipped(self):
+    def test_teacher_is_the_only_new_skill_offer_and_can_be_equipped(self):
         self.runlua('''
             local ch=growthCharacter();ch.instructorId='teacher'
-            _GrowthLogic.GetAdjustedGeneralSkillChance=function()return 100 end
             _GrowthLogic.InheritedSkillChance=function()return 10000 end
             local life={instructors={teacher={inheritedSkillId='unique_v2_vitality',inheritedSkillLevel=4}}}
             local r=_GrowthLogic:ResolvePendingOffer(ch,life,'one','BALANCED',33)
-            assert(r.ok and ch.pendingLevelUps.count==2)
+            assert(r.ok and ch.pendingLevelUps.count==1)
             local offer=ch.pendingLevelUps.offersById.one
-            local teacher=ch.pendingLevelUps.offersById['one:inherited']
-            assert(teacher.level==offer.level and teacher.state=='SKILL_CHOICE')
-            local skill=offer.result.generalSkillId
-            assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'one',skill,'slot1',false).ok)
-            assert(ch.pendingLevelUps.count==1 and teacher.state=='SKILL_CHOICE')
+            assert(offer.state=='SKILL_CHOICE' and offer.skillAcquisitionSource=='INHERITED')
+            assert(offer.result.generalSkillId=='' and offer.result.generalSkillCandidates==nil)
+            assert(ch.pendingLevelUps.offersById['one:inherited']==nil)
             local slot='slot3'
-            local accepted=_GrowthChoiceLogic:ResolveSkillChoice(ch,'one:inherited','unique_v2_vitality',slot,false)
+            local accepted=_GrowthChoiceLogic:ResolveSkillChoice(ch,'one','unique_v2_vitality',slot,false)
             assert(accepted.ok,accepted.code)
-            assert(ch.pendingLevelUps.count==0 and ch.skillSlots.slot1==skill)
+            assert(ch.pendingLevelUps.count==0 and ch.skillSlots.slot1=='')
             assert(ch.skillSlots[slot]=='unique_v2_vitality')
             assert(ch.skillSlotMetadata[slot].source=='INHERITED')
         ''')
 
-    def test_new_teacher_split_publishes_and_reloads_with_strict_msw_json(self):
+    def test_new_inheritance_publishes_and_reloads_with_strict_msw_json(self):
         self.h.load_class('CharacterDataComponent', {'ReplaceData', 'RestorePayload'})
         self.require_msw_serializable_tables()
         self.runlua('''
-            _GrowthLogic.GetAdjustedGeneralSkillChance=function()return 100 end
             _GrowthLogic.InheritedSkillChance=function()return 10000 end
             _GrowthPolicyRulesLogic.BuildProbabilityTable=function()return {str=10000}end
             local ch=growthCharacter();ch.instructorId='teacher'
@@ -112,19 +112,15 @@ class IndependentLevelUpSkills(unittest.TestCase):
             local component=_CharacterDataComponent
             component:ReplaceData(data)
             data=_HttpService:JSONDecode(component.PayloadJson);ch=data.characters[1]
-            assert(ch.pendingLevelUps.count==2)
-            local child=ch.pendingLevelUps.offersById['one:inherited']
-            assert(child.result.generalSkillCandidates==nil and child.result.inheritedSkillId=='unique_v2_vitality')
+            assert(ch.pendingLevelUps.count==1)
+            local offer=ch.pendingLevelUps.offersById.one
+            assert(offer.result.generalSkillCandidates==nil and offer.result.inheritedSkillId=='unique_v2_vitality')
+            assert(offer.skillAcquisitionSource=='INHERITED')
             assert(not _SkillSelectionPolicyLogic:SplitInheritedSkillOffers(ch))
-            local general=ch.pendingLevelUps.offersById.one.result.generalSkillId
-            assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'one',general,'slot1',false).ok)
+            assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'one','unique_v2_vitality','slot3',false).ok)
             component:ReplaceData(data)
             data=_HttpService:JSONDecode(component.PayloadJson);ch=data.characters[1]
-            assert(ch.pendingLevelUps.count==1 and data.appliedOps.oldReceipt)
-            assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'one:inherited','unique_v2_vitality','slot3',false).ok)
-            component:ReplaceData(data)
-            data=_HttpService:JSONDecode(component.PayloadJson);ch=data.characters[1]
-            assert(ch.pendingLevelUps.count==0 and ch.skillSlots.slot1==general)
+            assert(ch.pendingLevelUps.count==0 and ch.skillSlots.slot1=='')
             assert(ch.skillSlots.slot3=='unique_v2_vitality' and data.appliedOps.oldReceipt)
         ''')
 
@@ -154,7 +150,6 @@ class IndependentLevelUpSkills(unittest.TestCase):
 
     def test_teacher_only_and_no_skill_do_not_create_extra_rights(self):
         self.runlua('''
-            _GrowthLogic.GetAdjustedGeneralSkillChance=function()return 0 end
             _GrowthLogic.InheritedSkillChance=function()return 10000 end
             local ch=growthCharacter();ch.instructorId='teacher'
             local life={instructors={teacher={inheritedSkillId='unique_v2_vitality',inheritedSkillLevel=4}}}
@@ -164,6 +159,33 @@ class IndependentLevelUpSkills(unittest.TestCase):
             local none=growthCharacter()
             assert(_GrowthLogic:ResolvePendingOffer(none,{},'one','BALANCED',42).ok)
             assert(none.pendingLevelUps.count==0 and none.pendingLevelUps.offersById.one.state=='RESOLVED')
+            _GrowthLogic.InheritedSkillChance=function()return 0 end
+            local failed=growthCharacter();failed.instructorId='teacher'
+            assert(_GrowthLogic:ResolvePendingOffer(failed,life,'one','BALANCED',42).ok)
+            assert(failed.pendingLevelUps.count==0 and failed.pendingLevelUps.offersById.one.state=='RESOLVED')
+        ''')
+
+    def test_new_inheritance_reuses_learning_ui_with_one_teacher_skill(self):
+        self.h.load_class('ExpeditionMaintenanceGrowthPolicyLogic', {'BuildPendingGrowthPlan'})
+        self.h.load_class('SkillChoiceUILogic', {'Open', 'BuildPendingSkillQueue'})
+        self.runlua('''
+            local ch=growthCharacter();ch.instructorId='teacher'
+            _GrowthLogic.InheritedSkillChance=function()return 10000 end
+            local life={instructors={teacher={inheritedSkillId='unique_v2_vitality',inheritedSkillLevel=4}}}
+            assert(_GrowthLogic:ResolvePendingOffer(ch,life,'one','BALANCED',33).ok)
+            _ExpeditionMaintenanceGrowthItemPolicyLogic={GetSkillRuleSnapshot=function()return {maxSkillSlots=5}end}
+            local plan=_ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan({characters={ch}},ch,ch.characterId,false)
+            assert(plan.kind=='SKILL_CHOICE')
+            local view=_SkillChoiceUILogic
+            view.ScreenRoot={Enable=false};view.StatusText={}
+            view.GetSlotButtons=function()return {{},{},{},{},{}}end
+            view.InvalidatePendingRequest=function()end;view.CloseSkillConfirmPopup=function()end
+            view.ConfigureGrowthLayout=function()end;view.Render=function()end
+            _CharacterGrowthPresentationLogic={Clear=function()end}
+            view:Open(plan.payload)
+            assert(view.ScreenRoot.Enable and view.Mode=='SKILL' and view.SkillStep=='ASK')
+            assert(#view.GeneralSkillIds==0 and #view.PendingSkillQueue==1)
+            assert(view.SelectedSkillId=='unique_v2_vitality' and view._T.inheritedSkillLevel==4)
         ''')
 
     def test_legacy_v1_v2_migration_roundtrip_and_original_backup(self):

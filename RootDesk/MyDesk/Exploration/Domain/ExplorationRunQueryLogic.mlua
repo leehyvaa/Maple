@@ -2,6 +2,50 @@
 script ExplorationRunQueryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method string GetPlayerPreparationStopReason(table run)
+		-- Derive placement's dungeon-wide pause from existing pending records, including the entry before its preview is built.
+		if run == nil or run.autoMode == true then return "" end
+		local party = run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
+		if party == nil or party.state ~= "ACTIVE" then return "" end
+		local prepared = run.preparedCombat
+		local rival = run.pendingRivalBattle
+		local pendingRival = rival ~= nil and rival.resolution == nil
+			and (rival.attackerPartyId == party.partyId or rival.defenderPartyId == party.partyId)
+		if prepared ~= nil then
+			if prepared.confirmed == true then return "" end
+			local reason = prepared.applied ~= nil and prepared.applied.stopReason or ""
+			return (reason == "RIVAL_REPLAY" or pendingRival) and "RIVAL_REPLAY" or "REPLAY"
+		end
+		if party.bossEngaged == true then return "" end
+		if pendingRival then return "RIVAL_REPLAY" end
+		if party.pendingSharedBoss ~= nil then return "REPLAY" end
+		if party.pendingNodeBattle ~= nil and party.pendingNodeBattle.replay == nil then return "REPLAY" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBossMovementLocked(table run, string bossKind)
+		-- Preparation locks its target without joining or granting contribution; committed combat owns the lock until it ends.
+		if run == nil then return false end
+		if self:GetPlayerPreparationStopReason(run) ~= "" then return true end
+		local env = run.environment or {}
+		local actor = bossKind == "HIDDEN" and env.hiddenBoss or env.dimensionalBoss
+		if actor ~= nil and (actor.encounterState == "ENGAGED" or actor.movementFrozenByCombat == true) then return true end
+		for _, encounter in pairs(env.bossEncounters or {}) do
+			if encounter.bossKind == bossKind and encounter.state == "ENGAGED" then return true end
+		end
+		local encounterKind = bossKind == "HIDDEN" and "HIDDEN_BOSS" or "DIMENSIONAL_BOSS"
+		for _, party in pairs(run.parties or {}) do
+			if type(party) == "table" and party.state == "ACTIVE" then
+				if party.pendingSharedBoss ~= nil and party.pendingSharedBoss.bossKind == bossKind then return true end
+				if party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == encounterKind
+					and party.pendingNodeBattle.replay == nil then return true end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetBestSense(table party)
 		-- Effective exploration sensing; never changes member stats or combat snapshots.
 		local bestSense = 0

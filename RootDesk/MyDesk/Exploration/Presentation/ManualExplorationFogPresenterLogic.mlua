@@ -1,0 +1,560 @@
+@Logic
+script ManualExplorationFogPresenterLogic extends Logic
+
+	-- Darkness over the map-node background (2026-10-13). Three layers, all client presentation:
+	--   * FogLayer scrolls with the graph. A grid of vertices is either explored or dark, and each grid
+	--     cell draws one marching-square tile (solid, or a soft edge rotated into place), so the
+	--     background shows only around the expedition's path. Fully dark runs of a row share one sprite.
+	--   * LightLayer is fixed on the party (the camera keeps the party centred): a clear circle fading
+	--     to a shadow tint, so explored background outside the circle reads as dim, remembered ground.
+	--   * Nodes and edges draw above both layers; the map view policy hides or dims them by distance.
+	-- What is explored is rebuilt from the run (visited nodes and the edges between them), so a reopened
+	-- screen shows the same map. The current node only gets the light radius: on entry the party sees just
+	-- its circle, and a walk uncovers its path progressively.
+	property Entity FogLayer = nil
+	property Entity LightLayer = nil
+	property Entity CellTemplate = nil
+	property table ShapeRuids = nil
+	property table ShapeTemplates = nil
+	property table ShapeByMask = nil
+	property table Explored = nil
+	property table RowSpan = nil
+	property table RowPools = nil
+	property table DirtyRows = nil
+	property table BuiltRows = nil
+	property table Bands = nil
+	property table Spares = nil
+	property integer FreshTaken = 0
+	property table LightParts = nil
+	property integer MinJ = 0
+	property integer MaxJ = 0
+	property boolean HasExplored = false
+	property integer CellCount = 0
+	property string RunKey = ""
+	property number CellSize = 0
+	property boolean Walking = false
+	property Vector2 LastStamp = Vector2(0, 0)
+	property Vector2 CameraFocus = Vector2(0, 0)
+	property number LightRadius = 0
+	property number LightShown = 0
+	property number LightElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method boolean Bind()
+		-- Resolves the authored layers once per open session; the Cell template and Shapes hold the art.
+		if isvalid(self.FogLayer) and isvalid(self.LightLayer) and isvalid(self.CellTemplate)
+			and self.ShapeTemplates ~= nil then return true end
+		local host = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/"
+		self.FogLayer = _EntityService:GetEntityByPath(host .. "FogLayer")
+		self.LightLayer = _EntityService:GetEntityByPath(host .. "LightLayer")
+		if not isvalid(self.FogLayer) or not isvalid(self.LightLayer) then
+			log_error("DE-MANUAL FOG_LAYER_MISSING")
+			return false
+		end
+		self.CellTemplate = self.FogLayer:GetChildByName("Cell")
+		local shapes = self.FogLayer:GetChildByName("Shapes")
+		if not isvalid(self.CellTemplate) or not isvalid(shapes) then
+			log_error("DE-MANUAL FOG_TEMPLATE_MISSING")
+			return false
+		end
+		self.CellTemplate.Enable = false
+		shapes.Enable = false
+		self.ShapeRuids = {}
+		for _, name in ipairs({ "Solid", "One", "Edge", "Diag", "Three" }) do
+			local shape = shapes:GetChildByName(name)
+			if isvalid(shape) then self.ShapeRuids[name] = shape.SpriteGUIRendererComponent.ImageRUID end
+		end
+		-- Corner bits run counter-clockwise (BL=1, BR=2, TR=4, TL=8); a 90-degree counter-clockwise turn
+		-- moves every corner one bit up, so four canonical tiles cover all fourteen edge cases.
+		self.ShapeByMask = {}
+		for name, mask in pairs({ One = 1, Edge = 3, Diag = 5, Three = 7 }) do
+			for turn = 0, 3 do
+				local rotated = ((mask << turn) | (mask >> (4 - turn))) & 15
+				self.ShapeByMask[rotated] = { name = name, turn = turn }
+			end
+		end
+		local dark = self:StyleColor("MAP_FOG_DARK")
+		self.CellTemplate.SpriteGUIRendererComponent.Color = dark
+		self.CellTemplate.SpriteGUIRendererComponent.Type = ImageType.Simple
+		-- A pooled renderer must keep its shape while a replacement ImageRUID could still be loading.
+		-- Shape-specific templates/pools avoid stretching a previous soft tile across a solid dark run.
+		for _, stale in pairs(self.ShapeTemplates or {}) do
+			if isvalid(stale) then stale:Destroy() end
+		end
+		self.ShapeTemplates = {}
+		for name, ruid in pairs(self.ShapeRuids) do
+			local template = self.CellTemplate:Clone("FogShape_" .. name)
+			template.Enable = false
+			template.SpriteGUIRendererComponent.ImageRUID = ruid
+			self.ShapeTemplates[name] = template
+		end
+		local shadow = self:StyleColor("MAP_FOG_SHADOW")
+		self.LightShown = 0
+		self.LightParts = {}
+		for _, name in ipairs({ "Glow", "Hole", "Left", "Right", "Top", "Bottom" }) do
+			local part = self.LightLayer:GetChildByName(name)
+			if isvalid(part) then
+				self.LightParts[name] = part
+				part.SpriteGUIRendererComponent.Type = ImageType.Simple
+				part.SpriteGUIRendererComponent.Color = name == "Glow" and self:StyleColor("MAP_FOG_TORCH") or shadow
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color StyleColor(string styleId)
+		-- Reads one authored palette row; a missing row falls back to clear so the map is never blacked out.
+		local rgba = _ManualExplorationPresentationCatalogLogic:GetColor(styleId)
+		if rgba == nil then
+			log_error("DE-MANUAL MAP_STYLE_COLOR_MISSING styleId=" .. styleId)
+			return Color(0, 0, 0, 0)
+		end
+		return Color(rgba.r, rgba.g, rgba.b, rgba.a)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetGrid()
+		-- Forgets the explored vertices; laid cells go back to the parked spares so a new run starts fully dark
+		-- on cells that are already drawing.
+		self.Spares = self.Spares or {}
+		for _, pool in pairs(self.RowPools or {}) do
+			for shape, slots in pairs(pool) do
+				for _, slot in ipairs(slots) do self:Spare(shape, slot.entity) end
+			end
+		end
+		for _, slot in pairs(self.Bands or {}) do self:Spare("Solid", slot.entity) end
+		self.Explored = {}
+		self.RowSpan = {}
+		self.RowPools = {}
+		self.DirtyRows = {}
+		self.BuiltRows = {}
+		self.Bands = {}
+		self.HasExplored = false
+		self.CellCount = 0
+		self.MinJ = 0
+		self.MaxJ = 0
+		self.Walking = false
+		self.CellSize = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_CELL_SIZE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Screens without a run (loading, practice, showcase) never draw darkness over the map.
+		if isvalid(self.FogLayer) then self.FogLayer.Enable = false end
+		if isvalid(self.LightLayer) then self.LightLayer.Enable = false end
+		self.Walking = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsShowing()
+		-- True once a run has synced the fog onto the open map.
+		if not isvalid(self.FogLayer) then
+			return false
+		end
+		return self.FogLayer.Enable
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release()
+		-- The map pool is being rebuilt; clones are destroyed with it and bindings resolve again on open.
+		self:Hide()
+		self:ResetGrid()
+		for _, list in pairs(self.Spares or {}) do
+			for _, cell in ipairs(list) do
+				if isvalid(cell) then cell:Destroy() end
+			end
+		end
+		self.Spares = {}
+		self.RunKey = ""
+		self.FogLayer = nil
+		self.LightLayer = nil
+		self.CellTemplate = nil
+		for _, template in pairs(self.ShapeTemplates or {}) do
+			if isvalid(template) then template:Destroy() end
+		end
+		self.ShapeTemplates = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Sync(string runId, table manual, table party)
+		-- Adds what the run has explored: visited nodes and the edges walked between them at the explored
+		-- radius, and the node in view at the light radius. During a walk (observation node set) the
+		-- destination is withheld; the walk itself uncovers it.
+		if manual == nil or party == nil or manual.graph == nil or not self:Bind() then return end
+		local runKey = tostring(runId or "") .. "|" .. tostring(manual.graph.graphId or "")
+		if runKey ~= self.RunKey or self.Explored == nil then
+			self:ResetGrid()
+			self.RunKey = runKey
+		end
+		self.FogLayer.Enable = true
+		self.LightLayer.Enable = true
+		self.FogLayer.UITransformComponent.anchoredPosition = Vector2(-self.CameraFocus.x, -self.CameraFocus.y)
+		local layout = manual.graph.nodeLayout or {}
+		local destination = party.nodeId or ""
+		local focus = manual.presentationObservationNodeId or destination
+		local walking = focus ~= destination
+		local explored = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_EXPLORED_RADIUS")
+		local visited = {}
+		for nodeId, flag in pairs(party.visited or {}) do
+			if flag == true and type(layout[nodeId]) == "table" and not (walking and nodeId == destination) then
+				visited[nodeId] = true
+			end
+		end
+		for nodeId, _ in pairs(visited) do
+			if nodeId ~= focus then self:RevealCircle(self:NodePoint(layout, nodeId), explored) end
+		end
+		-- A map event that shows a remote node also shows the ground around it.
+		for nodeId, flag in pairs(party.eventRevealedNodes or {}) do
+			if flag == true and type(layout[nodeId]) == "table" then
+				self:RevealCircle(self:NodePoint(layout, nodeId), explored)
+			end
+		end
+		for _, edge in ipairs(manual.graph.edgeOrder or {}) do
+			if visited[edge.fromNodeId] == true and visited[edge.toNodeId] == true then
+				self:RevealCapsule(self:NodePoint(layout, edge.fromNodeId), self:NodePoint(layout, edge.toNodeId), explored)
+			end
+		end
+		if type(layout[focus]) == "table" then
+			self:RevealCircle(self:NodePoint(layout, focus),
+				_ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_CURRENT_RADIUS"))
+		end
+		self:Flush()
+		self:ApplyLight(false)
+		log("[VRF] DE-MANUAL FOG_SYNC focus=" .. tostring(focus) .. " walking=" .. tostring(walking)
+			.. " vertices=" .. tostring(self.CellCount) .. " rows=" .. tostring(self.MaxJ - self.MinJ + 2)
+			.. " rowBleed=" .. tostring(_ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_ROW_BLEED")))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 NodePoint(table layout, string nodeId)
+		-- Absolute graph position, the same space the node layer draws in.
+		local node = layout[nodeId]
+		return Vector2(node.x or 0, node.y or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginWalk(Vector2 from)
+		-- The party marker starts walking; the camera path now uncovers the ground it passes.
+		if not isvalid(self.FogLayer) or not self.FogLayer.Enable or self.Explored == nil then return end
+		self.Walking = true
+		self:Stamp(from)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndWalk()
+		-- The walk arrived; the following render reveals the destination from run state.
+		self.Walking = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCamera(Vector2 focusPosition)
+		-- Scrolls with the node layers; while walking, every step of the camera uncovers ground.
+		-- The camera can move before the first sync binds the layer, so the focus is kept for Sync.
+		self.CameraFocus = focusPosition
+		if not isvalid(self.FogLayer) then return end
+		self.FogLayer.UITransformComponent.anchoredPosition = Vector2(-focusPosition.x, -focusPosition.y)
+		if self.Walking and Vector2.Distance(focusPosition, self.LastStamp)
+			>= _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_WALK_STAMP_STEP") then
+			self:Stamp(focusPosition)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stamp(Vector2 point)
+		-- One explored circle at the camera focus.
+		self.LastStamp = point
+		self:RevealCircle(point, _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_EXPLORED_RADIUS"))
+		self:Flush()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealCircle(Vector2 center, number radius)
+		-- Marks every grid vertex inside the circle as explored.
+		local size = self.CellSize
+		if size <= 0 or radius <= 0 then return end
+		local limit = radius * radius
+		for j = math.floor((center.y - radius) / size), math.ceil((center.y + radius) / size) do
+			local dy = j * size - center.y
+			for i = math.floor((center.x - radius) / size), math.ceil((center.x + radius) / size) do
+				local dx = i * size - center.x
+				if dx * dx + dy * dy <= limit then self:Mark(i, j) end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealCapsule(Vector2 a, Vector2 b, number radius)
+		-- Marks every grid vertex within `radius` of the segment a-b (an edge the party walked).
+		local size = self.CellSize
+		if size <= 0 or radius <= 0 then return end
+		local abx, aby = b.x - a.x, b.y - a.y
+		local lengthSq = abx * abx + aby * aby
+		local limit = radius * radius
+		for j = math.floor((math.min(a.y, b.y) - radius) / size), math.ceil((math.max(a.y, b.y) + radius) / size) do
+			for i = math.floor((math.min(a.x, b.x) - radius) / size), math.ceil((math.max(a.x, b.x) + radius) / size) do
+				local px, py = i * size - a.x, j * size - a.y
+				local t = lengthSq > 0 and math.max(0, math.min(1, (px * abx + py * aby) / lengthSq)) or 0
+				local dx, dy = px - abx * t, py - aby * t
+				if dx * dx + dy * dy <= limit then self:Mark(i, j) end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Mark(integer i, integer j)
+		-- Records one explored vertex; the two cell rows sharing it are rebuilt on the next flush.
+		local key = i * 65536 + j
+		if self.Explored[key] == true then return end
+		self.Explored[key] = true
+		self.CellCount += 1
+		local span = self.RowSpan[j]
+		if span == nil then
+			self.RowSpan[j] = { min = i, max = i }
+		else
+			if i < span.min then span.min = i end
+			if i > span.max then span.max = i end
+		end
+		if not self.HasExplored then
+			self.HasExplored = true
+			self.MinJ, self.MaxJ = j, j
+		else
+			if j < self.MinJ then self.MinJ = j end
+			if j > self.MaxJ then self.MaxJ = j end
+		end
+		self.DirtyRows[j - 1] = true
+		self.DirtyRows[j] = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsExplored(integer i, integer j)
+		-- Whether grid vertex (i, j) has been explored.
+		return self.Explored[i * 65536 + j] == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Flush()
+		-- Cell rows run from MinJ-1 to MaxJ; everything beyond them is one dark band above and one below.
+		self.FreshTaken = 0
+		if self.HasExplored then
+			for j = self.MinJ - 1, self.MaxJ do
+				if self.DirtyRows[j] == true or self.BuiltRows[j] ~= true then
+					self:RebuildRow(j)
+					self.BuiltRows[j] = true
+				end
+			end
+			self.DirtyRows = {}
+		end
+		self:ApplyBands()
+		-- A walk that lays a fresh clone shows the background there for a frame; the opening sync is expected to.
+		if self.FreshTaken > 0 and self.Walking then
+			log("[VRF] DE-MANUAL FOG_SPARE_SHORT fresh=" .. tostring(self.FreshTaken))
+		end
+		self:TopUpSpares()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RebuildRow(integer j)
+		-- Lays one cell row: dark runs merged into single sprites, soft tiles on the explored boundary.
+		local size = self.CellSize
+		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		local below, above = self.RowSpan[j], self.RowSpan[j + 1]
+		local ops = {}
+		local runStart = -far
+		if below ~= nil or above ~= nil then
+			local first = math.min(below ~= nil and below.min or above.min, above ~= nil and above.min or below.min) - 1
+			local last = math.max(below ~= nil and below.max or above.max, above ~= nil and above.max or below.max)
+			for i = first, last do
+				local mask = (self:IsExplored(i, j) and 1 or 0) | (self:IsExplored(i + 1, j) and 2 or 0)
+					| (self:IsExplored(i + 1, j + 1) and 4 or 0) | (self:IsExplored(i, j + 1) and 8 or 0)
+				if mask == 0 then
+					if runStart == nil then runStart = i * size end
+				else
+					if runStart ~= nil then
+						table.insert(ops, { shape = "Solid", x0 = runStart, x1 = i * size, turn = 0 })
+						runStart = nil
+					end
+					if mask ~= 15 then
+						local tile = self.ShapeByMask[mask]
+						table.insert(ops, { shape = tile.name, x0 = i * size, x1 = (i + 1) * size, turn = tile.turn })
+					end
+				end
+			end
+			if runStart == nil then runStart = (last + 1) * size end
+		end
+		table.insert(ops, { shape = "Solid", x0 = runStart, x1 = far, turn = 0 })
+		-- One pool per shape: a cell only ever moves, resizes or turns, never swaps its sprite.
+		local pool = self.RowPools[j] or {}
+		self.RowPools[j] = pool
+		local used = {}
+		local y = (j + 0.5) * size
+		for _, op in ipairs(ops) do
+			local slots = pool[op.shape] or {}
+			pool[op.shape] = slots
+			local index = (used[op.shape] or 0) + 1
+			used[op.shape] = index
+			if slots[index] == nil then slots[index] = { entity = self:TakeCell(op.shape) } end
+			self:ApplyCell(slots[index], op, y, size)
+		end
+		for shape, slots in pairs(pool) do
+			for index = (used[shape] or 0) + 1, #slots do self:Park(slots[index]) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity NewCell(string shape, string name)
+		-- Clones the shape's template next to it so it scrolls with the fog layer and starts on its own art.
+		local cell = self.ShapeTemplates[shape]:Clone(name)
+		cell.Enable = false
+		return cell
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity TakeCell(string shape)
+		-- 2026-10-14: a freshly cloned cell draws nothing for its first frames (measured in Maker: clones laid
+		-- 0-1 ticks after cloning never showed, 2-3 ticks only sometimes). Rows laid while walking into the dark
+		-- used fresh clones, so the outer edge of the darkness flashed the background before turning dark.
+		-- Laid cells come from parked spares, oldest first, so each has waited several stamps; a clone is only
+		-- the fallback.
+		local list = self.Spares ~= nil and self.Spares[shape] or nil
+		while list ~= nil and #list > 0 do
+			local cell = table.remove(list, 1)
+			if isvalid(cell) then return cell end
+		end
+		self.FreshTaken += 1
+		return self:NewCell(shape, "FogCell_" .. shape)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Park(table slot)
+		-- Keeps an unused cell enabled and drawing, one pixel wide at the far corner beyond any camera.
+		slot.signature = ""
+		local cell = slot.entity
+		if not isvalid(cell) then return end
+		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		cell.UITransformComponent.anchoredPosition = Vector2(far, far)
+		cell.UITransformComponent.RectSize = Vector2(1, 1)
+		cell.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Spare(string shape, Entity cell)
+		-- Returns a cell to its shape's parked spares.
+		if not isvalid(cell) then return end
+		self:Park({ entity = cell })
+		self.Spares[shape] = self.Spares[shape] or {}
+		table.insert(self.Spares[shape], cell)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TopUpSpares()
+		-- Clones ahead of need: a spare made now is drawing by the time a later stamp lays it.
+		local reserve = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_SPARE_CELLS")
+		self.Spares = self.Spares or {}
+		for shape, _ in pairs(self.ShapeTemplates or {}) do
+			local list = self.Spares[shape] or {}
+			self.Spares[shape] = list
+			for _ = #list + 1, reserve do
+				local cell = self:NewCell(shape, "FogSpare_" .. shape)
+				self:Park({ entity = cell })
+				table.insert(list, cell)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCell(table slot, table op, number y, number height)
+		-- Writes one fog sprite only when its shape or rectangle changed.
+		-- Solid rows can expose a one-pixel seam while their shared edge crosses a fractional screen pixel.
+		-- Bleed only solid rows/bands vertically; soft tiles keep their original alpha profile and size.
+		local drawHeight = height
+		if op.shape == "Solid" then
+			drawHeight += 2 * _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_ROW_BLEED")
+		end
+		local signature = op.shape .. ":" .. tostring(op.x0) .. ":" .. tostring(op.x1) .. ":" .. tostring(y)
+			.. ":" .. tostring(op.turn) .. ":" .. tostring(drawHeight)
+		local cell = slot.entity
+		if not isvalid(cell) then return end
+		if slot.signature == signature and cell.Enable then return end
+		slot.signature = signature
+		local transform = cell.UITransformComponent
+		transform.anchoredPosition = Vector2((op.x0 + op.x1) / 2, y)
+		transform.RectSize = Vector2(op.x1 - op.x0, drawHeight)
+		transform.UIRotation = Vector3(0, 0, 90 * op.turn)
+		cell.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBands()
+		-- Two dark bands close the grid above and below; with nothing explored the lower band covers all.
+		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		local size = self.CellSize
+		local low = self.HasExplored and (self.MinJ - 1) * size or far
+		local high = self.HasExplored and (self.MaxJ + 1) * size or far
+		self:ApplyBand("Low", -far, low)
+		self:ApplyBand("High", high, far)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBand(string name, number y0, number y1)
+		-- One full-width dark band between y0 and y1.
+		local slot = self.Bands[name]
+		if slot == nil then
+			slot = { entity = self:TakeCell("Solid") }
+			self.Bands[name] = slot
+		end
+		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		if y1 <= y0 then
+			self:Park(slot)
+			return
+		end
+		self:ApplyCell(slot, { shape = "Solid", x0 = -far, x1 = far, turn = 0 }, (y0 + y1) / 2, y1 - y0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLight(boolean breathe)
+		-- Sizes the party light: a clear circle (fully bright inside its inner part) wrapped by four
+		-- shadow bands, so explored ground outside the circle reads dim. Reduced motion keeps it steady.
+		if self.LightParts == nil then return end
+		local radius = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_RADIUS")
+		if breathe and not _ClientDisplaySettingsLogic:IsReducedMotion() then
+			local period = math.max(0.1, _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_BREATH_SECONDS"))
+			radius = radius * (1 + _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_LIGHT_BREATH")
+				* math.sin(self.LightElapsed * 2 * math.pi / period))
+		end
+		radius = math.floor(radius + 0.5)
+		if radius == self.LightShown then return end
+		self.LightShown = radius
+		local far = _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_FAR_EXTENT")
+		local parts = self.LightParts
+		local function place(part, x, y, w, h)
+			if isvalid(part) then
+				part.UITransformComponent.anchoredPosition = Vector2(x, y)
+				part.UITransformComponent.RectSize = Vector2(w, h)
+			end
+		end
+		place(parts.Glow, 0, 0, 2 * radius, 2 * radius)
+		place(parts.Hole, 0, 0, 2 * radius, 2 * radius)
+		place(parts.Left, -(radius + far) / 2, 0, far - radius, 2 * far)
+		place(parts.Right, (radius + far) / 2, 0, far - radius, 2 * far)
+		place(parts.Top, 0, (radius + far) / 2, 2 * radius, far - radius)
+		place(parts.Bottom, 0, -(radius + far) / 2, 2 * radius, far - radius)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A slow torch-like breath of the light circle while the map is showing.
+		if not isvalid(self.LightLayer) or not self.LightLayer.Enable or not self.LightLayer.EnabledInHierarchy then return end
+		self.LightElapsed += delta
+		self:ApplyLight(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Pooled clones belong to the UI tree; only bindings are dropped here.
+		self.FogLayer = nil
+		self.LightLayer = nil
+		self.CellTemplate = nil
+	end
+
+end

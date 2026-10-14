@@ -231,7 +231,7 @@
 위 값은 최초 튜닝값입니다. 채광 범위·가산율·보스 티어 경험치는 `SettlementProgressionGradeData.csv`, 일반/정예 개체별 경험치는 `MonsterFullData.csv`에서 조정합니다.
 
 
-레벨별 필요 경험치, 일반 스킬 획득률, 던전 보상, 치료·각인·승급·시설 비용은 [부록 12](12_Progression_Economy_Master_Data.md)를 기준으로 합니다.
+레벨별 필요 경험치, 스킬 획득 경로, 던전 보상, 치료·각인·승급·시설 비용은 [부록 12](12_Progression_Economy_Master_Data.md)를 기준으로 합니다. 레벨업의 무작위 몬스터 스킬 획득률은 사용하지 않습니다.
 
 ## 몬스터·이벤트 초기 데이터
 

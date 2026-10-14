@@ -8,6 +8,7 @@ script ExplorationDomainCompositionLogic extends Logic
 		-- clock again. The lower services below keep that recursion, but they call only the ports
 		-- installed here. This root is the one place that knows both sides, and nothing calls it.
 		self:InstallSharedBossClockSupportLogicPorts()
+		self:InstallManualExplorationRunDomainLogicPorts()
 		self:InstallHiddenBossAltarDomainLogicPorts()
 		self:InstallDimensionalInvasionDomainLogicPorts()
 		self:InstallManualProgressionCargoSupportLogicPorts()
@@ -15,6 +16,19 @@ script ExplorationDomainCompositionLogic extends Logic
 		self:InstallAutoExplorationCombatLogicPorts()
 		self:InstallAutoExplorationEncounterLogicPorts()
 		log("DE-EXPLORATION PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallManualExplorationRunDomainLogicPorts()
+		-- Manual map actions advance NPC fights by the same dungeon time; LIVE combat owns its frame clock.
+		_ManualExplorationRunDomainLogic:RegisterSharedBossDungeonTickPort({ advance = function(run)
+			if not _SharedBossEncounterDomainLogic:IsEnabled(run)
+				or not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then return nil end
+			if _SharedBossEncounterDomainLogic:IsPlayerCombatActive(run) then
+				return { ok = true, timeout = false, deferred = true }
+			end
+			return _SharedBossClockSupportLogic:AdvanceMapTick(run)
+		end })
 	end
 
 	@ExecSpace("ServerOnly")

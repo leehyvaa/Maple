@@ -87,6 +87,8 @@ class IntroRegression(unittest.TestCase):
 class ReplayVersionRegression(unittest.TestCase):
     def test_owned_command_response_keeps_prepared_stage_until_replay_starts(self):
         h = create_harness()
+        # The battle intro overlay is idle in these fixtures (2026-10-13).
+        h.lua.execute("_BattleTransitionOverlayLogic={IsIntroActive=function() return false end,Abort=function() end,HideResult=function() end}")
         h.load_class('ManualExplorationMapGraphRequestPresenterLogic', {
             'Install', 'GetContext', 'SupportPresentCommandResult', 'SupportStageRewardSummary',
             'SupportReleasePendingCommand', 'SupportPresentCommandBranch'})
@@ -133,6 +135,8 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_prepared_presenter_releases_jobs_without_rebuilding_board(self):
         h = create_harness()
+        # The battle intro overlay is idle in these fixtures (2026-10-13).
+        h.lua.execute("_BattleTransitionOverlayLogic={IsIntroActive=function() return false end,Abort=function() end,HideResult=function() end}")
         h.load_class('PlacementCombatPresenterLogic', {'Stop', 'ResetReplayState', 'BeginWithCompletion', 'BuildPresenterContext'})
         h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext', 'ClearImpactEffects'})
         h.lua.execute('''
@@ -155,6 +159,7 @@ class ReplayVersionRegression(unittest.TestCase):
             _DamageNumberPresenterLogic={CancelParent=function() end}
             _UIFloatingIconFxLogic={CancelOwner=function() end}
             _TimerService={ClearTimer=function() cleared=cleared+1 end}
+            _PartyStatusHudSinkLogic={BeginLiveAnalysis=function() end,EndLiveAnalysis=function() end}
             p.Preparing=true;p.PreparedSessionKey='default';p.Timers={7};p.Units={}
             local generation=p.Generation
             p:BeginWithCompletion('default',{},function() end)
@@ -169,6 +174,8 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_preparation_handoff_does_not_reopen_base_or_combat_background(self):
         h = create_harness()
+        # The battle intro overlay is idle in these fixtures (2026-10-13).
+        h.lua.execute("_BattleTransitionOverlayLogic={IsIntroActive=function() return false end,Abort=function() end,HideResult=function() end}")
         h.load_class('UIScreenCoordinatorLogic', {'SupportRegisterReplayActionHandlers', 'InstallExplorationPresentationPorts'})
         h.load_class('ExpeditionPresentationUILogic', {'RegisterManualRecoveryPort'})
         h.load_class('RewardSummaryUILogic', {'RegisterSettlementClaimPort'})
@@ -210,6 +217,8 @@ class ReplayVersionRegression(unittest.TestCase):
 
     def test_current_server_version_and_v11_reach_intro_while_legacy_keeps_result_only(self):
         h = create_harness()
+        # The battle intro overlay is idle in these fixtures (2026-10-13).
+        h.lua.execute("_BattleTransitionOverlayLogic={IsIntroActive=function() return false end,Abort=function() end,HideResult=function() end}")
         h.load_class('HeadlessCombatLogic', {'InitializeBattleState'})
         h.load_class('ExpeditionCombatSessionOrchestratorLogic', {'Install', 'GetContext', 'BeginCombatReplay'})
         # Read the actual producer's version so a future version bump cannot silently
@@ -252,6 +261,8 @@ class ReplayVersionRegression(unittest.TestCase):
 class DialogTutorialOwnershipRegression(unittest.TestCase):
     def test_intro_replay_hides_only_tutorial_and_auto_intro_stays_disabled(self):
         h = create_harness()
+        # The battle intro overlay is idle in these fixtures (2026-10-13).
+        h.lua.execute("_BattleTransitionOverlayLogic={IsIntroActive=function() return false end,Abort=function() end,HideResult=function() end}")
         h.load_class('DungeonDialogUILogic', {'QueueFirstLoginIntro', 'ReceiveIntroReplay',
                                              'IsIntroBlockingTutorial'})
         h.load_class('TutorialFlowLogic', {'OnTutorialSignal', 'Hide'})

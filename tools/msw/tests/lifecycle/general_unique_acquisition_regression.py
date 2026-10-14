@@ -28,7 +28,7 @@ class GeneralUniqueAcquisition(unittest.TestCase):
             catalog = _UniqueSkillEvolutionCatalogLogic
             _CombatSkillCatalogLogic.EnsureLoaded = function() return true end
             _CharacterLifecycleCatalogLogic = {GetLifecycleRule=function() return {promotionPotentialCap=100} end,
-                GetLevelCap=function(_,promotion) return 10*(promotion+1) end}
+                GetLevelCap=function(_,promotion) return 10*(promotion+1) end, GetMaxPromotion=function() return 4 end}
             _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end}
             _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic = {RollPersonalityTag=function() return 'TEST' end}
@@ -230,19 +230,19 @@ class GeneralUniqueAcquisition(unittest.TestCase):
                 return assert(values[key],key)
             end
             market.PickMarketNpcArchetype=function() return {templateId='market-fixture',roleTag='GUARD',
-                attackType='PHYSICAL',weaponRangeMilli=1000,levelMin=7,levelMax=7,promotionMin=3,promotionMax=3,
+                attackType='PHYSICAL',weaponRangeMilli=1000,levelMin=31,levelMax=40,promotionMin=3,promotionMax=3,
                 potentialMin=80,potentialMax=80,abilityVarianceMax=0,abilityBase=30,abilityPerLevel=1,
                 abilityPerPromotion=1,uniqueGradeByPromotion={['3']='COMMON'},uniqueLevelByPromotion={['3']=4},
                 growthPolicyId='BALANCED'} end
             market.RollMarketNpcRange=function(_,seed,salt,low) return low end
             market.BuildMarketNpcStats=function() return {str=10,agi=10,int=10,vit=10,sense=5,luck=5} end
-            market.BuildMarketNpcSkillSlots=function() return {} end
             _CharacterGenerationCatalogLogic.GetNameBySeed=function() return 'market-fixture' end
             _CharacterGenerationCatalogLogic.BuildAppearance=function() return {} end
             _CharacterDomainLogic = _CharacterDomainLogic or {ContinuousLevelVersion=2}
             local ch=market:BuildDailyCharacter(7,1)
-            -- Promotion 3 rolls inside its own continuous band (Lv30~40), clamped by the archetype range.
-            assert(ch.level==30 and ch.promotion==3 and ch.levelVersion==2, tostring(ch.level))
+            -- Fresh promotion 3 members occupy Lv31~40 and never receive general slot skills.
+            assert(ch.level==31 and ch.promotion==3 and ch.levelVersion==2, tostring(ch.level))
+            for slot=1,5 do assert(ch.skillSlots['slot'..slot]=='') end
             assert(ch~=nil and ch.uniqueSkillsByStage~=nil, 'market bypassed acquisition history')
             assert(catalog:ValidateOwnership(ch)=='OK' and #catalog:GetUnlockedSkills(ch)==4)
             assert(catalog:GetEquipped(ch).stage==4)

@@ -23,6 +23,7 @@ class ManualSettlementRoute(unittest.TestCase):
             _ExpeditionPresentationViewRegistryLogic={GetContext=function()return c end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,json)return _HttpService:JSONDecode(json)end}
             _DimensionCrystalTooltipPresenterLogic={Remember=function()end}
+            _ItemDetailPopupLogic={Open=function()end,Close=function()end,HandleBack=function()return false end}
 			_AudioCueLogic={Play=function()end}
             _PostSettlementGrowthQueueLogic={BeginWithSnapshotWithOptions=function()growth=(growth or 0)+1 end}
             local seq=0

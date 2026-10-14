@@ -14,6 +14,7 @@ h.load_class('MasterDataValueLogic', {'CopyValue', 'CopyJsonSafe'})
 h.load_class('OperatorAccountFieldCatalogLogic')
 h.load_class('OperatorOperationStorageLogic')
 h.load_class('OperatorAccountResetScopeLogic')
+h.load_class('PlayerResourceMarketDomainLogic', {'PendingBids'})
 h.load_class('OperatorAccountResetLogic', {'Preview', 'Commit', 'Cancel', 'OnAccountLogin', 'BuildImpact', 'NotifyOtherInstances'})
 h.load_class('OperatorAccountResetPreparationLogic')
 h.load_class('OperatorOperationRecoveryLogic', {'OnAccountLogin'})
@@ -268,6 +269,7 @@ local owner = {PlayerComponent={ProfileCode='TARGET1', UserId='target-user'}, Ge
   if name == 'script.PlayerSaveCoordinatorComponent' then return save end
   if name == 'script.PlayerDBManagerComponent' then return manager end
   if name == 'script.PlayerCoreDataComponent' then return {GetData=function() return {resetEpoch=currentEpoch} end} end
+  if name == 'script.PlayerResourceComponent' then return {GetData=function() return {financialOps={schemaVersion=1}} end} end
   return nil
 end}
 applyReservedCalls = 0
@@ -345,7 +347,7 @@ _OperatorOperationStorageLogic.LinkInbox = originalLinkInbox
 
 -- 14. Selected shared reads must be known current before the account backup ACK --
 transportEnabled = true
-local backupJob = {id='reset-backup-1', action='RESET_ACCOUNT', targetProfileCode='TARGET1', actorProfileCode='ops-actor',
+local backupJob = {id='reset-backup-1', action='RESET_ACCOUNT', targetProfileCode='TARGET1', actorProfileCode='ops-actor', actorUserId='actor-user',
   plan={scopes={'MARKET'}, resetEpoch=2}, shared={userId='target-user', publicOwnerId='pub-1', diamondVersion=0},
   backup={id='initial-backup', mode='COLLECTOR'}}
 _PersistenceDomainRegistryLogic = {GetDescriptors=function() return {{key='PlayerCore', componentType='script.PlayerCoreDataComponent'}} end}
@@ -386,7 +388,7 @@ _OperatorOperationStorageLogic.Transition = function(_, key, raw, job)
   return {ok=true, raw='reset-transition-' .. tostring(resetTransitions)}
 end
 local function rejectedAckJob(id)
-  return {id=id, action='RESET_ACCOUNT', targetProfileCode='TARGET1', actorProfileCode='ops-actor',
+  return {id=id, action='RESET_ACCOUNT', targetProfileCode='TARGET1', actorProfileCode='ops-actor', actorUserId='actor-user',
     state='WAITING_TARGET', revision=1, plan={scopes={'MARKET'}, resetEpoch=2}}
 end
 _LiveOpsTransportStorageLogic.Request = function() return {ok=false, code='ARCHIVE_DEFERRED'} end

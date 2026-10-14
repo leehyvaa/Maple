@@ -187,6 +187,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientPlayerParty(table manual, table party)
+		-- Standalone auto replay projections keep their existing entry point and call-local knowledge.
+		return self:ProjectClientPlayerPartyWithVisited(manual, party, self:BuildClientVisitedNodeSet(party))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientPlayerPartyWithVisited(table manual, table party, table visitedNodes)
 		-- Projects the local squad fields consumed by map, activity, inventory, and command presentation.
 		if party == nil then
 			return nil
@@ -275,7 +281,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			-- whole run-detail read once a party had no revealed traps. Client readers already treat nil as none.
 			eventRevealedNodes = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedNodes),
 			eventRevealedTraps = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedTraps),
-			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
+			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party, visitedNodes),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
 			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,
 			explorationJournal = #explorationJournal > 0 and _AsyncSnapshotLogic:CopyValue(explorationJournal) or nil,
@@ -287,39 +293,34 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientRivalParty(table party, string knownNodeId)
+	method table ProjectClientRivalParty(table party, string knownNodeId, table manual)
 		-- Exposes only the rival marker identity and movement state required by the dungeon map.
 		if party == nil then
 			return nil
 		end
 		local projectedNodeId = (knownNodeId ~= nil and knownNodeId ~= "") and knownNodeId or (party.nodeId or "")
+		-- A squad still catching its breath after beating another squad shows a brawl cloud (2026-10-13). Only a
+		-- marker drawn at the squad's real node gets it, so stale trace intel never discloses a live fight.
+		local clash = manual ~= nil and party.gaugeFrozenReason == "RIVAL_CLASH"
+			and projectedNodeId == (party.nodeId or "")
+			and _ManualExplorationPartyDomainLogic:IsGaugeFrozen(manual, party)
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "GENERATED",
 			sourceKind = party.sourceKind or "GENERATED",
-			nodeId = projectedNodeId, state = party.state or "ACTIVE", allianceId = party.allianceId or ""
+			nodeId = projectedNodeId, state = party.state or "ACTIVE", allianceId = party.allianceId or "",
+			clash = clash == true
 		}
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientNodeStates(table manual, table playerParty)
+	method table ProjectClientNodeStates(table manual, table playerParty, table visitedNodes)
 		-- Publishes only minimal state for nodes the local squad has already visited.
 		local result = { schemaVersion = 1 }
 		if manual == nil or playerParty == nil then
 			return result
 		end
-		local visibleNodes = {}
-		for nodeId, visited in pairs(playerParty.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then
-				visibleNodes[nodeId] = true
-			end
-		end
-		for nodeId, revealed in pairs(playerParty.eventRevealedNodes or {}) do
-			if revealed == true then visibleNodes[nodeId] = true end
-		end
-		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
-			visibleNodes[playerParty.nodeId] = true
-		end
-		for nodeId, _ in pairs(visibleNodes) do
+		local visited = visitedNodes or self:BuildClientVisitedNodeSet(playerParty)
+		for nodeId, _ in pairs(visited) do
 			local state = (manual.nodeStates or {})[nodeId]
 			if state ~= nil then
 				local nodeFunction = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
@@ -447,7 +448,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientTraceIntel(table intel)
-		-- Trace-only detection never discloses a rival marker, identity, or exact route below the authored tier.
+		-- Detection reveals this passage's direction without disclosing rival identity or extra age information.
 		if intel == nil or intel.tier == nil or intel.tier == "NOT_FOUND" then
 			return { kind = "NONE" }
 		end
@@ -458,25 +459,21 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			result.age = intel.age or 0
 			result.ageTicks = intel.ageTicks or result.age
 		end
-		if tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY" then
-			result.fromNodeId = intel.fromNodeId or ""
-			result.toNodeId = intel.toNodeId or ""
-			result.noticeKey = tier .. ":" .. tostring(result.age or 0) .. ":" .. tostring(result.toNodeId or "")
-		else
-			result.noticeKey = tier .. ":" .. tostring(result.age or 0)
-		end
+		result.fromNodeId = intel.fromNodeId or ""
+		result.toNodeId = intel.toNodeId or ""
+		result.noticeKey = tier .. ":" .. tostring(result.age or 0) .. ":" .. result.toNodeId
 		result.injuryVisible = tier == "DIRECTION_AGE_AND_INJURY"
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientDiscoveredNodeTypes(table party)
+	method table ProjectClientDiscoveredNodeTypes(table party, table visitedNodes)
 		-- Visited and explicitly event-revealed nodes may carry a type across the boundary.
 		local result = { schemaVersion = 1 }
 		if party == nil then
 			return result
 		end
-		for nodeId, visited in pairs(self:BuildClientVisitedNodeSet(party)) do
+		for nodeId, visited in pairs(visitedNodes or self:BuildClientVisitedNodeSet(party)) do
 			if nodeId ~= "schemaVersion" and visited == true then
 				result[nodeId] = party.discoveredNodeTypes ~= nil
 					and (party.discoveredNodeTypes[nodeId] or "UNKNOWN") or "UNKNOWN"
@@ -511,9 +508,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientVisibleNodeSet(table manual, table playerParty)
+	method table BuildClientVisibleNodeSet(table manual, table playerParty, table visitedNodes)
 		-- Manual fog-of-war reveals visited nodes plus their direct neighbors only.
-		local visited = self:BuildClientVisitedNodeSet(playerParty)
+		local visited = visitedNodes or self:BuildClientVisitedNodeSet(playerParty)
 		local visible = {}
 		for nodeId, _ in pairs(visited) do
 			visible[nodeId] = true
@@ -675,8 +672,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		local playerPartyId = manual.playerPartyId or "P01"
 		local sourceParties = manual.parties or {}
 		local playerParty = sourceParties[playerPartyId]
-		local parties = self:BuildClientPartyProjection(manual, sourceParties, playerPartyId, playerParty)
-		local graphProjection = self:BuildClientGraphProjection(manual, playerParty)
+		-- Share knowledge only within this response; later moves and reveals always build a fresh set.
+		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
+		local parties = self:BuildClientPartyProjection(manual, sourceParties, playerPartyId, playerParty, visitedNodes)
+		local graphProjection = self:BuildClientGraphProjection(manual, playerParty, visitedNodes)
 		local clientPartyOrder = {}
 		for _, partyId in ipairs(manual.partyOrder or {}) do
 			if parties[partyId] ~= nil then
@@ -705,7 +704,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			playerPartyId = playerPartyId, parties = parties, partyOrder = clientPartyOrder,
 			graph = graphProjection.graph,
 			matchSummary = manual.matchSummary or {},
-			nodeStates = self:ProjectClientNodeStates(manual, playerParty),
+			nodeStates = self:ProjectClientNodeStates(manual, playerParty, visitedNodes),
 			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
 			dungeonGrade = manual.dungeonGrade or "",
 			environment = environment,
@@ -732,11 +731,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientPartyProjection(table manual, table sourceParties, string playerPartyId, table playerParty)
+	method table BuildClientPartyProjection(table manual, table sourceParties, string playerPartyId, table playerParty, table visitedNodes)
 		-- Projects player and rival parties with this support's per-party projections.
 		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
 		if playerParty ~= nil then
-			parties[playerPartyId] = self:ProjectClientPlayerParty(manual, playerParty)
+			parties[playerPartyId] = self:ProjectClientPlayerPartyWithVisited(manual, playerParty,
+				visitedNodes or self:BuildClientVisitedNodeSet(playerParty))
 		end
 		for partyId, party in pairs(sourceParties) do
 			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table" and party.state == "ACTIVE" then
@@ -744,7 +744,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				local knownNodeId = playerParty ~= nil and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, party) or ""
 				if isContact or knownNodeId ~= "" then
 					local displayNodeId = isContact and party.nodeId or knownNodeId
-					parties[partyId] = self:ProjectClientRivalParty(party, displayNodeId)
+					parties[partyId] = self:ProjectClientRivalParty(party, displayNodeId, manual)
 				end
 			end
 		end
@@ -752,11 +752,11 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientGraphProjection(table manual, table playerParty)
+	method table BuildClientGraphProjection(table manual, table playerParty, table visitedNodes)
 		-- Projects the visible graph with this support's visibility sets.
 		local graph = manual.graph or {}
-		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
-		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
+		local visitedNodes = visitedNodes or self:BuildClientVisitedNodeSet(playerParty)
+		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty, visitedNodes)
 		local presentationNodes = graph.presentationNodes or {}
 		local presentationEdges = graph.presentationEdges or {}
 		local clientNodeOrder = {}

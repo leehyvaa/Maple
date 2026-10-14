@@ -91,7 +91,8 @@ script PersonalMailQueueStorageLogic extends Logic
 						or (delivery.targetProfileCode or "") ~= (targetProfileCode or "") then
 						return { ok = false, code = "DELIVERY_ID_CONFLICT", deliveryId = deliveryId, operationId = delivery.operationId or "" }
 					end
-					return { ok = true, code = "ALREADY_QUEUED", operationId = delivery.operationId, deliveryId = deliveryId, effectState = "QUEUED" }
+					return { ok = true, code = "ALREADY_QUEUED", operationId = delivery.operationId, deliveryId = deliveryId,
+						revision = state.data.revision, effectState = "QUEUED" }
 				end
 			end
 			if #state.data.deliveries >= self:GetOperationsPolicy().MAIL_DELIVERIES_MAX then return { ok = false, code = "MAIL_QUEUE_FULL" } end

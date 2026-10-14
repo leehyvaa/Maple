@@ -2,7 +2,7 @@
 // League lineup 리그보상 disclosure (2026-10-11). A small link at the bottom left of the lineup footer opens, on hover
 // (tap on touch), a card styled like the scout skill-odds card (scout_skill_odds_ui.cjs): the per-match chest odds
 // (one cell per enabled LeagueRewardChestData row: icon, amount, chance per chest) and the season-end reward table
-// (one row per tier, one cell per rank band, up to three item icons). LeagueRewardTablePresenterLogic fills it from
+// (one row per tier, one cell per rank band, up to four item icons). LeagueRewardTablePresenterLogic fills it from
 // the server projection `league.rewardTable`; this file only authors fixed slots. Idempotent.
 const assets = require("../../../../Docs/Assets/HomeBlueSoftVolumeAssets.json");
 
@@ -15,11 +15,11 @@ const CARD_W = 1420, PAD = 24, HEADER_H = 88, ROW_W = CARD_W - 2 * PAD;
 // Per-match chest row: ten cells (nine enabled chest rows today; the presenter hides unused cells).
 const MATCH_SLOTS = 10, MATCH_TOP = 148, CELL_W = 124, CELL_H = 156, CELL_STEP = 136;
 const MATCH_LEFT = PAD + (ROW_W - ((MATCH_SLOTS - 1) * CELL_STEP + CELL_W)) / 2;
-// Season table: five tiers × five rank bands × three items (GOLD/PLATINUM/DIAMOND 1위 carry three items).
-const TIERS = 5, BANDS = 5, ITEMS = 3;
+// Season table: five tiers × five rank bands × four items, including GOLD+ awakening stones.
+const TIERS = 5, BANDS = 5, ITEMS = 4;
 const SEASON_TITLE_TOP = MATCH_TOP + CELL_H + 14, ROW_TOP = SEASON_TITLE_TOP + 48, ROW_H = 76, ROW_GAP = 6;
 const NAME_LEFT = 80, NAME_W = 150, BAND_LEFT = 240, BAND_STEP = Math.floor((ROW_W - BAND_LEFT - 8) / BANDS), BAND_W = BAND_STEP - 8;
-const ITEM_W = 70, ICON = 32;
+const ITEM_W = Math.floor((BAND_W - 4) / ITEMS), ICON = 28;
 const TIER_IDS = ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND"];
 const CARD_H = ROW_TOP + TIERS * ROW_H + (TIERS - 1) * ROW_GAP + PAD;
 const STRIPE = { r: 0.93, g: 0.96, b: 1, a: 1 }, IVORY = { r: 0.99, g: 0.98, b: 0.95, a: 1 };
@@ -98,18 +98,34 @@ function buildTierRow(b, card, index) {
     const cell = `${row}/Band${band}`;
     b.empty(cell, topLeft([BAND_LEFT + (band - 1) * BAND_STEP, 0], [BAND_W, ROW_H]));
     label(b, cell + "/Rank", 17, SLATE, topLeft([4, -4], [BAND_W - 8, 24]), 3, { FontStyle: 1 });
-    for (let item = 1; item <= ITEMS; item++) {
-      const slot = `${cell}/Item${item}`;
+    layoutSeasonItems(b, cell);
+    b.patch(cell, { enable: false });
+  }
+  layoutTierRow(b, row);
+  b.patch(row, { enable: false });
+}
+
+function layoutSeasonItems(b, cell) {
+  for (let item = 1; item <= ITEMS; item++) {
+    const slot = `${cell}/Item${item}`;
+    if (!b.find(slot)) {
       b.empty(slot, topLeft([2 + (item - 1) * ITEM_W, -30], [ITEM_W, 44]));
       icon(b, slot + "/Icon", { anchor: "middle-left", pivot: [0, 0.5], pos: [0, 0], rect_size: [ICON, ICON] });
       label(b, slot + "/Amount", 15, NAVY, { anchor: "middle-left", pivot: [0, 0.5], pos: [ICON + 1, 0], rect_size: [ITEM_W - ICON - 2, 30] }, 3,
         { FontStyle: 1 });
       b.patch(slot, { enable: false });
     }
-    b.patch(cell, { enable: false });
+    b.patch(slot, { pos: [2 + (item - 1) * ITEM_W, -30], rect_size: [ITEM_W, 44] });
+    b.patch(slot + "/Icon", { rect_size: [ICON, ICON] });
+    b.patch(slot + "/Amount", { pos: [ICON + 1, 0], rect_size: [ITEM_W - ICON - 2, 30] });
   }
-  layoutTierRow(b, row);
-  b.patch(row, { enable: false });
+}
+
+function applyLeagueRewardItemCapacity(b, card) {
+  for (let tier = 1; tier <= TIERS; tier++) {
+    for (let band = 1; band <= BANDS; band++) layoutSeasonItems(b, `${card}/Tier${tier}/Band${band}`);
+  }
+  return b;
 }
 
 function layoutTierRow(b, row) {
@@ -129,12 +145,7 @@ function layoutTierRow(b, row) {
     const cell = `${row}/Band${band}`;
     b.patch(cell, { pos: [BAND_LEFT + (band - 1) * BAND_STEP, 0], rect_size: [BAND_W, ROW_H] });
     b.patch(cell + "/Rank", { rect_size: [BAND_W - 8, 24] });
-    for (let item = 1; item <= ITEMS; item++) {
-      const slot = `${cell}/Item${item}`;
-      b.patch(slot, { pos: [2 + (item - 1) * ITEM_W, -30], rect_size: [ITEM_W, 44] });
-      b.patch(slot + "/Icon", { rect_size: [ICON, ICON] });
-      b.patch(slot + "/Amount", { pos: [ICON + 1, 0], rect_size: [ITEM_W - ICON - 2, 30] });
-    }
+    layoutSeasonItems(b, cell);
   }
 }
 
@@ -177,4 +188,5 @@ function applyLeagueRewardCard(b, { link, card }) {
   return b;
 }
 
-module.exports = { applyLeagueRewardCard, applyLeagueRewardTierBadges, MATCH_SLOTS, TIERS, BANDS, ITEMS, CARD_W, CARD_H };
+module.exports = { applyLeagueRewardCard, applyLeagueRewardTierBadges, applyLeagueRewardItemCapacity,
+  MATCH_SLOTS, TIERS, BANDS, ITEMS, CARD_W, CARD_H };

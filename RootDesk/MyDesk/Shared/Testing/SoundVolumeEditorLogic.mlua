@@ -1,0 +1,148 @@
+@Logic
+script SoundVolumeEditorLogic extends Logic
+	property table Drafts = {}
+	property table PendingChanges = {}
+	property table BusyByCaller = {}
+	property string Revision = ""
+	property string Status = "저장 연결을 확인해 주세요."
+	property string PendingAction = ""
+	property boolean Busy = false
+	property integer Ticket = 0
+	property integer TimeoutId = 0
+	property integer Version = 0
+
+	@ExecSpace("ClientOnly")
+	method number GetPercent(string key)
+		-- Unsaved changes affect only this selected-sound audition.
+		local value = self.Drafts[key]
+		if value ~= nil then return value end
+		return _SoundVolumeCatalogLogic:GetPercent(key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPercent(string key, number value)
+		-- Keep drafts per identity, including an explicit zero for mute.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or key == "" then return end
+		local percent = math.floor(math.max(0, math.min(100, value)) + 0.5)
+		if percent == _SoundVolumeCatalogLogic:GetPercent(key) then self.Drafts[key] = nil
+		else self.Drafts[key] = percent end
+		self.Version += 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer DirtyCount()
+		-- Count pending edits independently of the visible category or search.
+		local count = 0
+		for _, _ in pairs(self.Drafts) do count += 1 end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Connect()
+		-- Reload the authored mix from the existing local Maker authoring service.
+		self:BeginRequest("LOAD")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Save()
+		-- Saving is explicit; wait for a confirmed file write before changing gameplay volume.
+		if self.Busy then return end
+		if self.Revision == "" then
+			self.Status = "먼저 저장 연결을 눌러 주세요. StartSoundSimulator.cmd가 실행되어 있어야 합니다."
+			self.Version += 1
+			return
+		end
+		if self:DirtyCount() == 0 then
+			self.Status = "모든 음량이 저장되어 있습니다."
+			self.Version += 1
+			return
+		end
+		self:BeginRequest("SAVE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginRequest(string action)
+		-- One request at a time; generations reject late replies after timeout or session end.
+		if self.Busy or not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self.Busy = true
+		self.PendingAction = action
+		self.PendingChanges = {}
+		for key, value in pairs(self.Drafts) do self.PendingChanges[key] = value end
+		self.Ticket += 1
+		local ticket = self.Ticket
+		self.Status = action == "SAVE" and "게임 기본 음량을 저장하고 있습니다." or "저장 도구에 연결하고 있습니다."
+		self.Version += 1
+		self.TimeoutId = _TimerService:SetTimerOnce(function()
+			if self.Ticket ~= ticket or not self.Busy then return end
+			self.TimeoutId = 0
+			self.Ticket += 1
+			self.Busy = false
+			self.Revision = ""
+			self.Status = "저장을 확인하지 못했습니다. StartSoundSimulator.cmd 실행 후 저장 연결을 다시 눌러 주세요."
+			self.Version += 1
+		end, 20)
+		local payload = action == "SAVE" and _HttpService:JSONEncode({schema=1,revision=self.Revision,changes=self.PendingChanges}) or ""
+		self:RequestLocal(action, payload, ticket)
+	end
+
+	@ExecSpace("Server")
+	method void RequestLocal(string action, string payload, integer ticket)
+		-- Authoring only: fixed loopback endpoint, no player saves or live database writes.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local caller = senderUserId
+		if caller == nil or caller == "" or self.BusyByCaller[caller] then return end
+		if (action ~= "LOAD" and action ~= "SAVE") or #payload > 1048576 then return end
+		self.BusyByCaller[caller] = true
+		local ok, response = pcall(function()
+			_HttpService.httpEnabled = true
+			local headers = {["X-DE-Art-Editor"]="1"}
+			if action == "LOAD" then return _HttpService:GetAndWait("http://127.0.0.1:27841/v1/sound-volumes", headers) end
+			return _HttpService:PostAndWait("http://127.0.0.1:27841/v1/sound-volumes", payload, HttpContentType.ApplicationJson, headers)
+		end)
+		self.BusyByCaller[caller] = nil
+		self:Respond(ok and response or "", ticket, caller)
+	end
+
+	@ExecSpace("Client")
+	method void Respond(string payload, integer ticket)
+		-- Keep drafts on failure/conflict and preserve edits made while a save was in flight.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or ticket ~= self.Ticket or not self.Busy then return end
+		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) self.TimeoutId = 0 end
+		self.Busy = false
+		local ok, result = pcall(function() return _HttpService:JSONDecode(payload) end)
+		if not ok or type(result) ~= "table" or result.ok ~= true or result.schema ~= 1
+			or type(result.revision) ~= "string" or #result.revision ~= 64 or type(result.volumes) ~= "table"
+			or not self:ApplySavedVolumes(result.volumes) then
+			self.Revision = ""
+			self.Status = "저장 연결을 확인해 주세요. 외부 수정이 있었다면 다시 연결한 뒤 저장해 주세요."
+			self.Version += 1
+			return
+		end
+		self.Revision = result.revision
+		for key, value in pairs(self.Drafts) do
+			if value == _SoundVolumeCatalogLogic:GetPercent(key) then self.Drafts[key] = nil end
+		end
+		self.Status = self.PendingAction == "SAVE" and "저장 완료 · 현재 게임에 적용했습니다. 배포 시 모든 유저에게 적용됩니다."
+			or "저장 연결 완료 · 프로젝트의 게임 기본 음량을 불러왔습니다."
+		self.Version += 1
+		log("[VRF] DE-SOUND-VOLUME " .. self.PendingAction .. "_OK revision=" .. self.Revision .. " dirty=" .. tostring(self:DirtyCount()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplySavedVolumes(table values)
+		-- The authoring owner refreshes active playback after a validated file acknowledgement.
+		if not _SoundVolumeCatalogLogic:Commit(values) then return false end
+		_AudioCueLogic:OnSFXVolumeChanged()
+		_BGMStateLogic:OnVolumeSettingsChanged(_BGMStateLogic.MasterVolume, _BGMStateLogic.BGMVolume, _BGMStateLogic.SettingsReady)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release the one-shot timeout and invalidate delayed network responses.
+		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
+		self.TimeoutId = 0
+		self.Ticket += 1
+		self.Busy = false
+	end
+end

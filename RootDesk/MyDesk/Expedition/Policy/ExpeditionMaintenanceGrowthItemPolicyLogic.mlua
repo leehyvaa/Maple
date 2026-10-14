@@ -99,11 +99,25 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, rule in ipairs(rules ~= nil and rules.awakeningRules or {}) do
 			if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.stoneId or "") > 0
-				and (character.potential or 0) < (rule.potentialCap or 0) then
+				and _SkillEconomyCatalogLogic:IsAwakeningPotentialInRange(character.potential or 0,
+					rule.potentialMin or -1, rule.potentialCap or 0) then
 				return rule.grade or ""
 			end
 		end
 		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AwakeningRequirementText(table rule)
+		-- The picker and confirmation use the same server-projected inclusive minimum/exclusive cap.
+		local minimum, cap = rule.potentialMin or -1, rule.potentialCap or 0
+		if minimum < 0 or cap <= minimum then return _PresentationCopyCatalogLogic:Text("ui.maintenance.062") end
+		if minimum == 0 then
+			return _PresentationCopyCatalogLogic:FormatText(
+				_PresentationCopyCatalogLogic:Text("ui.warehouse.dialog.awakening_limit"), { tostring(cap) })
+		end
+		return _PresentationCopyCatalogLogic:FormatText(
+			_PresentationCopyCatalogLogic:Text("ui.warehouse.dialog.awakening_range"), { tostring(minimum), tostring(cap) })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -248,14 +262,14 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local count = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
 			local potential = character.potential or 0
 			local cap = rule.potentialCap or 0
-			local usable = count > 0 and potential < cap
+			local usable = count > 0 and _SkillEconomyCatalogLogic:IsAwakeningPotentialInRange(potential,
+				rule.potentialMin or -1, cap)
 			local disabledReason = ""
 			if not usable then
 				if count <= 0 then
 					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.062")
 				else
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.054")
-						.. " (" .. tostring(potential) .. "/" .. tostring(cap) .. ")"
+					disabledReason = self:AwakeningRequirementText(rule)
 				end
 			end
 			pushSlot({

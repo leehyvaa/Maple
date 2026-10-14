@@ -542,7 +542,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				if not defeat.ok then return defeat end
 				winner.resourceScore = (winner.resourceScore or 0)
 					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
-				_ManualExplorationPartyDomainLogic:FreezeActionGauge(transaction, winner, "RIVAL", "RIVAL_WIN")
+				-- RIVAL_CLASH (not RIVAL_WIN) marks a squad-vs-squad fight the player was not part of; the map draws a
+				-- brawl cloud over the winner while this freeze lasts (2026-10-13). Only the reason text differs.
+				_ManualExplorationPartyDomainLogic:FreezeActionGauge(transaction, winner, "RIVAL", "RIVAL_CLASH")
 				local keys = {}
 				for key, _ in pairs(run) do table.insert(keys, key) end
 				for _, key in ipairs(keys) do run[key] = nil end
@@ -558,7 +560,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				loser.state = "DEFEATED"
 				winner.resourceScore = (winner.resourceScore or 0)
 					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
-				_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, winner, "RIVAL", "RIVAL_WIN")
+				_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, winner, "RIVAL", "RIVAL_CLASH")
 			end
 		end
 		return { ok = true, code = "OK" }

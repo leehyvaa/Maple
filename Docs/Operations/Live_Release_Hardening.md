@@ -42,6 +42,26 @@ Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersio
 
 현재 계정 다중 키 저장은 조건부 CAS transaction이 아니다. 별도의 분산 lease/fencing을 추가하지 않으며, 임의의 다른 인스턴스가 온라인 계정을 직접 덮는 운영 도구도 허용하지 않는다. 불확실한 저장은 현재 엔티티의 gate를 닫고 새 접속은 저장소를 처음부터 읽는다. 손상된 데이터는 복구 필요로 거부한다. 시장·우편·공용 플래그의 게임 데이터 경합 방어는 유지한다.
 
+## 저장 장애 확인과 접속 안내 (2026-10-12)
+
+발생 기록: 운영자 초기화의 백업 후 재접속/튜토리얼 진행을 거쳤고, 수집기에는 `PERSIST_SETTLEMENT_ACK COMMITTED` 직후 `TUTORIAL_PROGRESS`의 `TransactSetByInfoAndWait=1000001`, `ATOMIC_COMMIT_UNCERTAIN`이 남았다. 결산 저장 미완료나 백업 손상을 원인으로 확정하지 않는다. 반복 접속 실패의 당시 상세 원인은 수집된 기록만으로 확인하지 못했다.
+
+- 정상 저장은 추가 DB 호출 없이 기존 ACK로 끝낸다. InternalError/TimedOut/불완전 ACK만 기존 `WriteInProgress` 안에서 제출 물리 키와 동일 opsjournal을 최대 3회, 각 2초 대기 후 BatchGet으로 대조한다. 모든 값과 표식이 같아야 성공이다.
+- `TUTORIAL_PROGRESS`·`TUTORIAL_INTRO_CARD`의 InternalError에서 모든 값이 마지막 확정 원문 그대로이고 표식이 없을 때에만 동일 문자열·동일 저널을 최대 2회 재전송한다. timeout·예외·충돌·기준 원문 부재에는 재쓰기하지 않는다. 보상/결제/초기화 업무를 재실행하지 않는다. Closing 뒤 추가 IO/ACK 수용도 중단한다.
+- 읽기는 기존 상한 3회·2초 기반 jitter를 유지하되 `1000001/1000004/1000006`만 재시도한다. 크레딧 소진·손상·미지원 형식·bootstrap 쓰기 실패는 재시도하지 않는다. `CATALOG_NOT_READY`는 기존 정책을 유지한다.
+- 튜토리얼은 클라이언트의 전송 중 요청 하나와 미전송 최신 진행 하나만 유지한다. 같은 확인 진행은 서버에서 저장 없이 성공으로 처리한다. 타임아웃/실패 재요청은 최대 3회이며 초기화 세대 변경·종료 시 폐기한다.
+- 복구 확인 중에는 공용 유지보수 안내로 입력을 막는다. 성공하면 해당 사건 표시만 해제한다. 미확정이면 계정 gate를 닫은 채 사건 ID와 재접속 안내를 표시하고 5초 뒤 MSW로 퇴장한다. 타이머 예약 실패 시 기존 즉시 퇴장으로 보호한다. 운영자 초기화의 별도 표시 점유는 보존한다.
+- 사건별 최소 진단은 기존 수집기로 우선 전송하고 실패하면 기존 health sample 저장소에 보관한다. 계정 본문/예외 원문을 전송하지 않는다. 대기열 16개·단계별 최대 3회·재시도 간격 2초의 최선 노력 전송이며, 월드 종료/양쪽 장애에서 전송을 보장하지 않는다. 보관 저장소가 `1000005`를 반환하면 해당 사건은 저장소 재시도 없이 독립 수집기만 재시도한다. 진단 실패 때문에 복구 성공자의 안내가 남지 않도록 표시 해제를 분리한다.
+
+계정 저장 스키마·키·코덱·콘텐츠 ID는 변경하지 않았다. `physicalConfirmed`·사건 ID·클라이언트 대기열은 세션 메모리다. 신규 계정 잠금/lease/강제 인계는 없다. 개인 백업 원문과 일회성 수집 로그는 시스템 임시 폴더에만 보관한다. 이 변경의 호환성 검증 범위는 실제 초기화 전 백업 13개 루트 사본의 코덱 로드→저장→재로드와 원문 보존, 기존 합성 구형/묶음 회귀다. 외부 참조 본문·운영 공유 원장 전체 복구나 게시 장애 재현을 검증한 것으로 확대하지 않는다.
+
+검증 결과:
+
+- 호스트 회귀: `persistence_write_recovery_regression.py` 20건, `persistence_incident_regression.py` 15건, `tutorial_persist_recovery_regression.py` 7건, `account_layout_regression.py` 12건(개인 출시 사본 경로를 명시해 실행), `persistence_architecture_regression.py` 10건, `storage_credit_exhaustion_regression.py` 30건 통과. 기존 bootstrap 18건·로그인 훅 19건·튜토리얼 순서 18건 및 운영자 초기화 스크립트도 통과했다. 5초 퇴장 타이머, 중복 진행의 ALREADY_SAVED, 클라이언트 재시도/초기화 세대 폐기는 호스트의 네이티브 형태 포트로 확인했다.
+- Maker `map01`: Refresh 전후 빌드 Error/Warning 0, 실행·Stop까지 Error 0. 기존 시작 성능 경고 `STARTUP_SMOKE_WARN ok=true`는 남는다. `persistence_recovery_server.lua`의 합성 IO 6경로가 통과했고 네이티브 2키 읽기·물리 원문 캐시·13도메인 정상 로그인을 확인했다. 이 장애 주입은 실제 DataStorage를 고장 내거나 계정에 쓰지 않는다.
+- `Navigate("OPEN_PRODUCT_HOME", "")` 완료 뒤 실제 서버→클라이언트 RPC의 CHECKING/TERMINAL/DONE을 확인했다. 안내 활성·최상단 순서·사건 ID·네이티브 텍스트 높이(71.37/107.05, 영역 240)·완료 해제를 로그로 검증했다. 테스트 health 사건은 `PERSIST_INCIDENT_DELIVERED route=COLLECTOR`로 ACK를 받았다. 현재 Maker 계정의 완료 튜토리얼 중복은 `STALE_IGNORED unchanged=true`였으며 ALREADY_SAVED 분기의 네이티브 실행으로 주장하지 않는다.
+- `architecture_contract_regression.cjs`와 locale 회귀 통과. 추가 번역 행은 실제 카탈로그 검사에서 진단 0이며 HEAD 대비 SCC/상호 의존 관계가 같다. 전체 `audit_release --code-only`는 데이터셋·기존 코드/구조 등의 실패가 남아 통과하지 않았다. 전체 출시 준비 완료 판정과 게시 검증을 대신하지 않으며 이번 작업에서 배포하거나 라이브 DB를 변경하지 않았다.
+
 ## 원본 보관과 복구
 
 `PersistenceRecoveryLogic.ReleaseId`는 현재 `launch-safety-20260920`이다. 위험한 변환을 추가하는 다음 릴리스에서는 별도 ID를 지정한다. 같은 ID로 기존 원본을 덮어쓰지 않는다. 자동 저장마다 전체 백업하지 않는다.

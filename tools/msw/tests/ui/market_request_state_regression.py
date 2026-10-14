@@ -99,6 +99,81 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui:SelectRow(1)
         ''')
 
+    def install_page_port(self):
+        self.lua.execute('''
+            pageRequests={}
+            _GameRequestBridgeMarketLogic.RequestQueryTransferMarketPage=function(_,actual,page,size,filter,id)
+                assert(actual==bridge and ui.LatestQueryRequestId==id and size==6)
+                table.insert(queries,id);table.insert(pageRequests,{page=page,size=size,filter=filter,id=id})
+            end
+            function pageSnapshot(id,page,filter,total)
+                local value=snapshot(id)
+                value.market.pageIndex=page;value.market.pageSize=6
+                value.market.totalCount=total or 61;value.market.pageCount=math.max(1,math.ceil(value.market.totalCount/6))
+                value.market.filter=filter or 'ALL'
+                value.market.listings[1].myHighestBid=value.market.filter=='MY_BIDS'
+                return value
+            end
+            ui:Refresh()
+            reply('QueryTransferMarket',queries[#queries],pageSnapshot('A',1))
+        ''')
+
+    def test_server_page_fetches_next_page_and_bids_the_visible_row(self):
+        self.install_page_port()
+        self.lua.execute('''
+            ui:ChangePage(1)
+            local request=pageRequests[#pageRequests]
+            assert(request.page==2 and ui.SelectedIndex==0 and not ui:CanPlaceBid())
+            ui:PlaceBid();assert(#bids==0)
+            reply('QueryTransferMarket',request.id,pageSnapshot('PAGE_TWO',2))
+            assert(ui.PageIndex==2 and ui.PageText.Text=='2 / 11')
+            ui:SelectRow(1);ui:PlaceBid()
+            assert(#bids==1 and bids[1].listing=='PAGE_TWO','remote page is indexed locally for selection')
+        ''')
+
+    def test_tab_switch_invalidates_the_previous_server_page_response(self):
+        self.install_page_port()
+        self.lua.execute('''
+            ui:ChangePage(1);local old=pageRequests[#pageRequests]
+            ui:SelectListFilter('MY_BIDS');local current=pageRequests[#pageRequests]
+            assert(current.filter=='MY_BIDS' and current.page==1 and current.id~=old.id)
+            reply('QueryTransferMarket',old.id,pageSnapshot('LATE_ALL',2,'ALL'))
+            assert(ui.LatestQueryRequestId==current.id and ui.Listings[1].listingId=='A')
+            reply('QueryTransferMarket',current.id,pageSnapshot('MY_TOP_BID',1,'MY_BIDS',30))
+            assert(ui.Listings[1].listingId=='MY_TOP_BID' and ui.PageText.Text=='1 / 5')
+        ''')
+
+    def test_successful_bid_reloads_current_server_page_without_replaying_mutation(self):
+        self.install_page_port()
+        self.lua.execute('''
+            ui:ChangePage(4)
+            reply('QueryTransferMarket',pageRequests[#pageRequests].id,pageSnapshot('FIFTH',5))
+            ui:SelectRow(1);ui:PlaceBid()
+            local before=#pageRequests
+            reply('PlaceTransferBid',bids[1].id,snapshot('LEGACY_FIRST_PAGE'))
+            assert(#bids==1 and #pageRequests==before+1 and pageRequests[#pageRequests].page==5)
+            assert(ui.Listings[1].listingId=='FIFTH' and not ui:CanPlaceBid())
+            reply('QueryTransferMarket',pageRequests[#pageRequests].id,pageSnapshot('FIFTH',5))
+            assert(ui.PageIndex==5 and ui.SelectedIndex==1 and #bids==1)
+        ''')
+
+    def test_invalid_page_metadata_keeps_old_snapshot_and_blocks_bid(self):
+        self.install_page_port()
+        self.lua.execute('''
+            ui:Refresh();local bad=pageSnapshot('BAD',1);bad.market.pageCount='eleven'
+            reply('QueryTransferMarket',queries[#queries],bad)
+            assert(ui.Listings[1].listingId=='A' and not ui:CanPlaceBid())
+        ''')
+
+    def test_server_clamps_a_page_when_listings_expire(self):
+        self.install_page_port()
+        self.lua.execute('''
+            ui:ChangePage(10)
+            reply('QueryTransferMarket',queries[#queries],pageSnapshot('LAST',1,'ALL',1))
+            assert(ui.PageIndex==1 and ui.ServerPageCount==1 and not ui.NextButton.Enable)
+            assert(ui.Listings[1].listingId=='LAST')
+        ''')
+
     def test_reselect_and_rerender_cannot_dispatch_a_second_bid(self):
         self.lua.execute('''
             ui:PlaceBid()

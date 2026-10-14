@@ -61,6 +61,7 @@ button('Repeat','반복 꺼짐',402,-400,250);
 button('Next','다음',631,-400,170);
 text('Footnote','시연 중 다른 배경음과 버튼 소리는 쉬어갑니다. 홈으로 돌아가면 배경음악이 다시 재생됩니다.',0,-485,1490,42,24);
 if(fs.existsSync(file)) UIBuilder.snapshot(file);
+require('./patch_sound_volume_editor.cjs').applySoundVolumeEditor(b);
 b.write(file,{lint:true,strict:true});
 
 const homeFile=path.join(root,'ui/HeadquartersUI.ui');

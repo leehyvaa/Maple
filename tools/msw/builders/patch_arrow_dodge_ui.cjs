@@ -7,10 +7,10 @@ function apply(b) {
  const plate=(n,pos,size,color,order=0)=>{b.panel(p(n),{pos,rect_size:size,image_ruid:SKIN,color,alpha:1,raycast:false});b.patch(p(n),{display_order:order});};
  const poly=(n,points,color,order=0)=>{b.polygon(p(n),{points,color,rect_size:[100,100]});b.patch(p(n),{display_order:order});};
  b.patch(BASE,{pos:[0,0],rect_size:[940,420]});
- // Original paths and UUIDs are retained; the arena now extends in both axes.
+ // Bound arena, shot and player paths keep their UUIDs; the arena extends in both axes.
  b.patch(p('Arena'),{rect_size:[940,424],display_order:0});
  b.patchComponent(p('Arena'),TYPE+'SpriteGUIRendererComponent',{Color:hex('#263C30')});
- for(const e of b.listEntities().filter(e=>e.path.startsWith('/ui/ManualExplorationUI/'+BASE+'/Arena/')))b.patch(e.path,{enable:false});
+ // Only retire the old stone arena. Re-applying this builder must keep the current forest enabled.
  plate('Arena/Clearing',[0,0],[880,382],'#D9D5AC',0);
  plate('Arena/Clearing/Inner',[0,0],[872,374],'#CBCFA5',1);
  // Quiet, low-contrast grass tufts leave the arrowheads easy to track.
@@ -48,7 +48,7 @@ function apply(b) {
    const w='Telegraph'+i;
    b.patch(p(w),{pos:[0,0],rect_size:[32,32],enable:false,display_order:10+i});
    if(b.hasComponent(p(w),TYPE+'SpriteGUIRendererComponent'))b.setComponentEnabled(p(w),TYPE+'SpriteGUIRendererComponent',false);
-   b.patch(p(w+'/Lane'),{enable:false});
+   if(b.find(p(w+'/Lane')))b.patch(p(w+'/Lane'),{enable:false});
    poly(w+'/Warning',[[-8,-12],[7,0],[-8,12],[-2,0]],'#D54C30',0);
    b.patch(p(w+'/Warning'),{pos:[0,0]});
  }
@@ -74,7 +74,15 @@ function apply(b) {
    b.upsertComponent(e.path+'/Pixels',TYPE+'PixelGUIRendererComponent',{Enable:true,Width:1,Height:1,RaycastTarget:false});
    b.patch(e.path+'/Pixels',{display_order:-1});
  }
+ return pruneRetiredArt(b);
+}
+function pruneRetiredArt(b) {
+ // These permanently hidden ornaments have no runtime bindings. Keep all live anchors and both mining skins.
+ const paths=['Arena/Border',...Array.from({length:32},(_,i)=>`Arena/Stone${Math.floor(i/8)}_${i%8}`),
+   ...['Cloak','Hood','Face','Eyes','Buckle','Halo','HatBand'].map(n=>'Player/'+n),
+   ...Array.from({length:6},(_,i)=>`Telegraph${i+1}/Lane`)];
+ for(const path of paths)if(b.find(BASE+'/'+path))b.remove(BASE+'/'+path);
  return b;
 }
-module.exports={apply};
+module.exports={apply,pruneRetiredArt};
 if(require.main===module){const {workspaceSkill}=require('../lib/workspace_skill.cjs');const {UIBuilder}=require(workspaceSkill('msw-ui-system/scripts/msw_ui_builder.cjs'));apply(UIBuilder.read('ui/ManualExplorationUI.ui')).write('ui/ManualExplorationUI.ui',{lint:true,strict:true});}

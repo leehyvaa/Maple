@@ -32,27 +32,51 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SelectEntry(table source, integer selectionSeed, integer rollSalt,
-		string appearanceStyle, boolean restrictStyle, table rules)
-		if source == nil or #source < 1 then
-			return nil
+	method table CachedCandidates(table source, string appearanceStyle, boolean restrictStyle)
+		-- The filtered lists depend only on the catalog part list, so they are built once per list (and style)
+		-- instead of on every roll. Keys are the catalog-owned tables: a reload creates new tables and the weak
+		-- cache drops the old ones; a list whose length changed in place is rebuilt. Callers only index these.
+		self._T.candidateCache = self._T.candidateCache or setmetatable({}, { __mode = "k" })
+		local pools = self._T.candidateCache[source]
+		if pools == nil or pools.count ~= #source then
+			-- Added recolors must not change legacy deterministic recruitment rolls.
+			local candidates = {}
+			for _, entry in ipairs(source) do
+				if entry.colorVariantOnly ~= true then table.insert(candidates, entry) end
+			end
+			pools = { count = #source, candidates = candidates, styles = {} }
+			self._T.candidateCache[source] = pools
 		end
-		-- Added recolors must not change legacy deterministic recruitment rolls.
-		local candidates = {}
-		for _, entry in ipairs(source) do
-			if entry.colorVariantOnly ~= true then table.insert(candidates, entry) end
-		end
-		if #candidates == 0 then return nil end
-		if restrictStyle then
+		if not restrictStyle then return { candidates = pools.candidates } end
+		local styled = pools.styles[appearanceStyle]
+		if styled == nil then
 			local matched = {}
 			local neutral = {}
-			for _, entry in ipairs(candidates) do
+			for _, entry in ipairs(pools.candidates) do
 				if entry.presentationTag == appearanceStyle then
 					table.insert(matched, entry)
 				elseif entry.presentationTag == "NEUTRAL" then
 					table.insert(neutral, entry)
 				end
 			end
+			styled = { candidates = pools.candidates, matched = matched, neutral = neutral }
+			pools.styles[appearanceStyle] = styled
+		end
+		return styled
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectEntry(table source, integer selectionSeed, integer rollSalt,
+		string appearanceStyle, boolean restrictStyle, table rules)
+		if source == nil or #source < 1 then
+			return nil
+		end
+		local pools = self:CachedCandidates(source, appearanceStyle, restrictStyle)
+		local candidates = pools.candidates
+		if #candidates == 0 then return nil end
+		if restrictStyle then
+			local matched = pools.matched
+			local neutral = pools.neutral
 			if #matched > 0 and #neutral > 0 then
 				local matchedWeight = rules.APPEARANCE_MATCHED_TAG_WEIGHT or 0
 				local neutralWeight = rules.APPEARANCE_NEUTRAL_TAG_WEIGHT or 0

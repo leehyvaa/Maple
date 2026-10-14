@@ -6,8 +6,14 @@ script ManualExplorationMiningArtLogic extends Logic
 		-- Preloads the ore stages and rasterizes the pickaxe/gauge once per UI session.
 		local root = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel")
 		if not isvalid(root) or self._T.ready == root then return end
+		self._T.arcs, self._T.arcGeometry = {}, nil
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
-		for _, renderer in ipairs(renderers) do self:Rasterize(renderer.Entity.Parent) end
+		local cache = {}
+		for _, renderer in ipairs(renderers) do
+			local part = renderer.Entity.Parent
+			-- DrawZone supplies the four exact bands immediately after Prepare; do not rasterize them twice.
+			if part.Parent.Name ~= "Arc" or not string.match(part.Name, "^Zone") then self:Rasterize(part, cache) end
+		end
 		local shadow = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Shadow")
 		if isvalid(shadow) then _UILogic:SetSiblingIndex(shadow.UITransformComponent, 1) end
 		local ruids = {}
@@ -32,7 +38,7 @@ script ManualExplorationMiningArtLogic extends Logic
 		elseif ratio > 0 then stage = 2 end
 		for index = 1, 4 do
 			local part = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Stage" .. tostring(index))
-			if isvalid(part) then part.Enable = index == stage end
+			if isvalid(part) and part.Enable ~= (index == stage) then part.Enable = index == stage end
 		end
 		if self._T.oreStage ~= stage then
 			log("[VRF] MINING_ORE_STAGE stage=" .. tostring(stage) .. " progress=" .. tostring(progress))
@@ -41,7 +47,7 @@ script ManualExplorationMiningArtLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Rasterize(Entity part)
+	method void Rasterize(Entity part, table cache)
 		-- Crops the raster child while keeping the source shape and its facet children in place.
 		local target = part:GetChildByName("Pixels", false)
 		if not isvalid(target) then return end
@@ -64,17 +70,34 @@ script ManualExplorationMiningArtLogic extends Logic
 		left, bottom, right, top = math.floor(left - 1), math.floor(bottom - 1), math.ceil(right + 1), math.ceil(top + 1)
 		local width, height = right - left, top - bottom
 		local cols, rows = math.min(192, math.max(1, math.ceil(width))), math.min(192, math.max(1, math.ceil(height)))
-		local pixels = {}
-		local clear = Color(0, 0, 0, 0)
-		for index = 1, cols * rows do pixels[index] = clear end
-		if polygon ~= nil then
-			self:FillPolygon(pixels, vertices, cols, rows, left, bottom, width, height)
-		else
-			self:FillLine(pixels, vertices, cols, rows, left, bottom, width, height, line.Loop)
+		local key = self:RasterKey(vertices, polygon ~= nil, line ~= nil and line.Loop or false)
+		local pixels = cache[key]
+		if pixels == nil then
+			pixels = {}
+			local clear = Color(0, 0, 0, 0)
+			for index = 1, cols * rows do pixels[index] = clear end
+			if polygon ~= nil then
+				self:FillPolygon(pixels, vertices, cols, rows, left, bottom, width, height)
+			else
+				self:FillLine(pixels, vertices, cols, rows, left, bottom, width, height, line.Loop)
+			end
+			cache[key] = pixels
 		end
 		target.UITransformComponent.anchoredPosition = Vector2((left + right) / 2, (bottom + top) / 2)
 		target.UITransformComponent.RectSize = Vector2(width, height)
 		raster:ResetWithColors(cols, rows, pixels)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string RasterKey(table vertices, boolean polygon, boolean loop)
+		-- A preparation-local cache shares identical art without retaining static pixel arrays afterward.
+		local values = { polygon and "polygon" or "line", tostring(loop) }
+		for _, point in ipairs(vertices) do
+			local color = point.color
+			values[#values + 1] = string.format("%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g",
+				point.x, point.y, point.half, color.r, color.g, color.b, color.a)
+		end
+		return table.concat(values, ";")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -129,6 +152,18 @@ script ManualExplorationMiningArtLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DrawArc(Entity part, number center, number halfWidth, Color colorValue, number width, number radius)
 		-- Flat angular edges match the judge exactly, including the narrow three-percent blue zone.
+		local target = part:GetChildByName("Pixels", false)
+		if not isvalid(target) or target.PixelGUIRendererComponent == nil then return end
+		if self._T.arcs == nil then self._T.arcs = {} end
+		local saved = self._T.arcs[part]
+		if saved == nil or saved.target ~= target then
+			saved = { target = target, pixels = {}, clear = Color(0, 0, 0, 0) }
+			self._T.arcs[part] = saved
+		end
+		local color = saved.color
+		if saved.center == center and saved.halfWidth == halfWidth and saved.width == width and saved.radius == radius
+			and color ~= nil and color.r == colorValue.r and color.g == colorValue.g
+			and color.b == colorValue.b and color.a == colorValue.a then return end
 		local start = (center - halfWidth) * math.pi / 180
 		local finish = (center + halfWidth) * math.pi / 180
 		local inner, outer = radius - width / 2, radius + width / 2
@@ -137,21 +172,41 @@ script ManualExplorationMiningArtLogic extends Logic
 		local bottom = math.floor(inner * math.min(math.cos(start), math.cos(finish))) - 1
 		local top = math.ceil(outer * ((start <= 0 and finish >= 0) and 1 or math.max(math.cos(start), math.cos(finish)))) + 1
 		local cols, rows = right - left, top - bottom
-		local pixels, clear = {}, Color(0, 0, 0, 0)
+		local geometry = self._T.arcGeometry
+		if geometry == nil or geometry.width ~= width or geometry.radius ~= radius then
+			geometry = { width = width, radius = radius, rows = {} }
+			self._T.arcGeometry = geometry
+		end
+		local pixels, clear = saved.pixels, saved.clear
+		local previousCount, count = #pixels, 0
+		local innerSquared, outerSquared = inner * inner, outer * outer
 		for row = 1, rows do
 			local y = bottom + row - 0.5
+			local angles = geometry.rows[bottom + row]
+			if angles == nil then angles = {} geometry.rows[bottom + row] = angles end
 			for col = 1, cols do
-				local x = left + col - 0.5
-				local distance = x * x + y * y
-				local angle = math.atan(x / y)
-				pixels[#pixels + 1] = distance >= inner * inner and distance <= outer * outer and angle >= start and angle <= finish and colorValue or clear
+				local key = left + col
+				local angle = angles[key]
+				if angle == nil then
+					local x = key - 0.5
+					local distance = x * x + y * y
+					angle = distance >= innerSquared and distance <= outerSquared and math.atan(x / y) or false
+					angles[key] = angle
+				end
+				count += 1
+				pixels[count] = angle ~= false and angle >= start and angle <= finish and colorValue or clear
 			end
 		end
-		local target = part:GetChildByName("Pixels", false)
-		if not isvalid(target) then return end
+		for index = count + 1, previousCount do pixels[index] = nil end
 		target.UITransformComponent.anchoredPosition = Vector2((left + right) / 2, (bottom + top) / 2)
 		target.UITransformComponent.RectSize = Vector2(cols, rows)
-		target.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
+		if saved.cols == cols and saved.rows == rows then
+			target.PixelGUIRendererComponent:SetPixels(pixels)
+		else
+			target.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
+		end
+		saved.cols, saved.rows, saved.center, saved.halfWidth = cols, rows, center, halfWidth
+		saved.width, saved.radius, saved.color = width, radius, colorValue
 	end
 
 	@ExecSpace("ClientOnly")
@@ -159,5 +214,6 @@ script ManualExplorationMiningArtLogic extends Logic
 		-- Discards session-only anchors when Maker or the world releases its UI entities.
 		self._T.ready = nil
 		self._T.oreStage = nil
+		self._T.arcs, self._T.arcGeometry = nil, nil
 	end
 end

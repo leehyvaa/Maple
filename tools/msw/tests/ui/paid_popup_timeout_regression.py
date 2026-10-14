@@ -86,6 +86,23 @@ class PaidPopupTimeoutRegression(unittest.TestCase):
             assert(p.PendingRequestId==id);p:Confirm();assert(calls[2].id==id)
         ''')
 
+    def test_profile_save_returns_home_silently_after_first_setup_or_rename(self):
+        self.lua.execute('''
+            _ToastPresenterLogic={ShowLocalized=function() error('unexpected profile save toast') end}
+            local navigations=0
+            _UIScreenStateLogic.Navigate=function(_,action) assert(action=='OPEN_PRODUCT_HOME');navigations=navigations+1 end
+            for _,configured in ipairs({false,true}) do
+                p.SessionActive=true;p.ScreenRoot.Enable=true;p.Configured=configured
+                p:Confirm();local id=calls[#calls].id
+                profileReply(id,true,{profile={name='Saved',emblemId='mark',configured=true}})
+                assert(p.Configured and p.NameInput.Text=='Saved' and p.SelectedEmblemId=='mark')
+                assert(not p.SessionActive and not p.ScreenRoot.Enable and p.PendingRequestId=='')
+                profileReply(id,true,{profile={name='Stale',emblemId='other',configured=true}})
+                assert(p.NameInput.Text=='Saved')
+            end
+            assert(navigations==2)
+        ''')
+
     def test_energy_lost_reply_rechecks_captured_quantity_even_after_popup_reset(self):
         self.lua.execute('''
             e:Confirm();local id=calls[1].id;e:ResetSession();e:Open();tick(e,11)

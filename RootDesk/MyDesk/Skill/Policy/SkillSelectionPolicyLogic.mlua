@@ -191,41 +191,6 @@ script SkillSelectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildLevelUpCandidates(table character, string grade, table context, integer seed, integer maximum)
-		-- Draw equally from the rolled monster-skill grade; level-up never offers the top grade.
-		if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY" then
-			return {}
-		end
-		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _MonsterSkillCatalogLogic:EnsureLoaded()
-			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return {} end
-		context = context or _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
-		local pool = {}
-		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
-			local skill = _MonsterSkillCatalogLogic:Get(skillId)
-			-- Level-up offers normal/elite and normal-boss skills only: hidden and dimensional boss skills
-			-- (their representative and graded tier skills) are drop-only; reserve rows are acquisition-disabled.
-			local levelUpSource = skill ~= nil and skill.tierGrade == nil
-				and not _DungeonContentRepositoryLogic:IsTierBossMonster(skill.monsterId or "")
-			if levelUpSource and skill.grade == grade and _SkillPlacementPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
-				and not _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "") then
-				local eligibility = _SkillLoadoutPolicyLogic:MeetsRequirements(character, skillId, context)
-				if eligibility.ok and _SkillLoadoutPolicyLogic:HasSlotForSkill(character, eligibility.skill) then
-					table.insert(pool, skillId)
-				end
-			end
-		end
-		local chosen = {}
-		local stride = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_CANDIDATE_DRAW_STRIDE")
-		for draw = 1, math.min(math.max(0, maximum), #pool) do
-			local index = _DeterministicRandomLogic:LegacyCharacterMixedRollV1(seed, draw * stride, #pool) + 1
-			table.insert(chosen, pool[index])
-			table.remove(pool, index)
-		end
-		return chosen
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BuildCandidates(table character, string grade, table context, integer seed, integer maximum)
 		-- Builds and draws an eligible weighted offer while following authored grade fallback links.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()

@@ -145,14 +145,23 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 한 전투의 step 수와 replay cue 크기에 상한을 둔다.
 
 `HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. 틱 시작 효과 뒤와 같은 틱의 `StepUnits` 뒤에 각각 승패를 확인하여 마지막 유닛 사망이 확정된 뒤 다음 틱 효과를 실행하지 않는다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
-- **공유 증분 보스 런타임 (`SHARED_INCREMENTAL_V1`)**: 세 보스(일반·히든·차원)는 `HeadlessCombatLogic:AdvanceBattleTo(state, targetCombatTick)`를 통해 50ms 스텝 단위로 증분 진행한다. 다중 세션 교차 진행 시 `HeadlessCombatResultLogic:PushCueBudget/PopCueBudget`과 `HeadlessCombatActionLogic:PushCombatConsts/PopCombatConsts` 스택으로 세션별 버짓과 상수를 완전 격리한다.
-- **Run 단일 권위 시계**: `SharedBossClockSupportLogic:AdvanceAuthority`가 50ms 전투 20스텝(1,000ms)마다 던전 정수 1틱을 올리며, 잔여 소수 초(subTickMs)를 보존한다. 진행 중인 보스 수나 참가 소대 수에 비례하여 틱을 중복 가산하지 않는다.
+- **공유 증분 보스 런타임 (`SHARED_INCREMENTAL_V1`)**: 세 보스(일반·히든·차원)는 `HeadlessCombatLogic:AdvanceBattleTo(state, targetCombatTick)`를 통해 50ms 스텝 단위로 증분 진행한다. 다중 세션 교차 진행 시 `HeadlessCombatResultLogic:PushCueBudget/PopCueBudget`과 `HeadlessCombatActionLogic:PushCombatConsts/PopCombatConsts`로 세션별 버짓과 상수를 격리한다. 전투 계산 중 예외가 나도 이전 바인딩을 복원하고 오류를 전파한다. 공유 보스의 `PushCombatContext/PopCombatContext`도 같은 예외 정리 규칙을 사용한다.
+- **Run 단일 권위 시계**: 던전 1틱은 50ms 전투 20스텝(1,000ms)이다. 수동 지도에서는 `AdvanceDungeonTick`이 조합 루트의 포트를 통해 `SharedBossClockSupportLogic:AdvanceMapTick`을 호출하여 NPC 보스전과 던전 경계를 함께 진행한다. 플레이어 행동권의 입력 대기에는 서버 프레임을 소비하지 않는다. 직접 참가한 LIVE 보스전과 자동 진행은 `AdvanceAuthority`가 같은 비율로 진행하며, 수동 플레이어가 이탈하면 해당 프레임의 남은 시간을 버린다. 이미 확정한 잔여 시간(`subTickMs`)은 다음 경계에 반영하되 지도·배치 대기의 미처리 시간은 누적하지 않는다. 보스 수·참가 소대 수에 비례하여 던전 틱을 중복 가산하지 않는다.
+
+- **LIVE 배속 요청**: `RequestSharedBossPlaybackSpeed`는 기존 소유자·준비 완료·요청 제한·계정 작업 큐를 거치며 큐 실행 시 Run/보스/combat ID와 실제 활성 참가를 재검증한다. `ExpeditionPresentationRuleData`의 허용 배속만 `_T.sharedBossPlaybackSpeed`에 보관하고 서버 프레임만 시간으로 환산한다. 요청 순서 번호로 예전 선택을 거절하며 클라이언트는 마지막 선택만 미응답 중 1초 간격으로 재전송한다. 성공은 기존 replay-ready도 멱등 해제하고 `speedControl` ACK를 기존 CHUNK 경로로 돌려준다. ACK는 cue·전투 진행·무응답 시계에 영향을 주지 않는다. 구형 클라이언트·새 접속·다른 전투는 서버 1배속으로 시작하며 저장 키·스키마·영수증을 추가하지 않는다.
+- **지도 틱 실패 경계**: `AdvanceMapTick`은 한 던전 틱의 전투·RNG·정산·환경 변경을 같은 RAM 경계로 묶는다. 실패하면 호출 전 객체 참조와 값을 복원하고 명령 실패를 전파한다. NPC 행동 선택은 기존 수동 스케줄러가 수행하여 같은 게이지를 두 번 소비하지 않는다. NPC 자동 전투 어댑터는 참가만 확정하고 수동 지도 시간을 앞서 소모하지 않는다.
+- **동시 보스 처리와 예외**: 보스전은 `bossInstanceId` 정렬 순서, 같은 보스전의 동시 패배는 `partyOrder` 순서로 처리하여 저장 재로드와 해시 순서에 따른 후퇴 위치 변화를 막는다. `AdvanceAuthority`의 예외는 호출 전체의 HP·RNG·큐·영수증·던전 시계를 함께 원복하고 `SHARED_BOSS_CLOCK_FAILED`를 반환한다. 한쪽 전투만 진행한 중간 상태를 공개하지 않는다. 기존 명시적 전이 실패의 수락 단계 보존 및 제한 재시도는 유지한다.
 - **공유 보스 패배 전이 실패**: `SharedBossEncounterDomainLogic:DetachParty`는 전멸 후 후퇴·부상·강제 퇴장 처리의 실패를 확인하고 RAM의 HP·참가 슬롯·대원 유닛·기여도·영수증을 호출 전 상태로 복원한다. `EndRound`의 시간 초과 처리는 모든 참가 소대의 변경을 함께 확정하며, 뒤 소대의 처리 실패도 앞 소대의 변경까지 되돌린다. 이미 terminal인 전투도 미완료 패배·라운드 종료를 재시도하되 전투 틱·RNG·피해를 다시 진행하지 않는다. 이 복원은 `MasterDataValueLogic.CaptureTableState/RestoreTableState`로 기존 객체 참조와 빈 컬렉션을 유지하는 RAM 경계이며 영속 저장 취소나 스키마 마이그레이션이 아니다.
 - **효과 격리 및 파티별 어그로**: 탐험대 간에는 상호 비공격(휴전)하며 아군 버프·힐·보호막은 자기 소대에만 적용된다. 보스의 공격은 단일 `committedAttackPartyId`에 결속되어 해당 파티만 피격되고 다른 참가 소대는 공격을 계속한다. 어그로는 실측 피해×2 + 힐×1(정수 위협)로 계산하며 110% 초과 시 다음 공격부터 전환한다. 보스 본체의 피격 iFrame은 `lastHitTickByParty`로 공격자 파티별로 분리 관리한다.
 
 ## 8. Client replay
 
-`PlayerRunStateComponent.OnUpdate`는 소수 프레임 밀리초를 RAM에 누적해 `STEP_MS` 단위로 서버 시계에 전달한다. 기존 계정 작업·저장 쓰기 중에는 같은 Run의 시간만 대기시켰다가 반영하며, Run 교체·퇴장·프로필 저장 차단 시에는 넘기지 않는다. 경계 실패 전 성공한 전투 단계와 재시도 부채도 다음 작업 사본에 반영한다. 전멸 소대의 후퇴는 저장된 `partyOrder`를 따르며, 목록에 없는 기존 참가자는 ID 정렬 순서로 처리한다. 이 프레임 누적 상태는 저장 키·세션 소유권·영수증을 추가하지 않는다.
+- `CombatReplayDirectorLogic`은 현재 cue 목록에 속한 sequence 집합·최댓값을 유지한다. 새 청크는 추가분만 인덱스에 반영하며 목록 교체·외부 길이 변화에서는 다시 구축하고 종료 시 폐기한다. 기존 중복 제거·누락 경고·전투 ID 검사·속도 ACK·진행 신호·END 계약과 cue 순서는 유지한다.
+- 상태창의 같은 cue 묶음 갱신은 `CombatInspectionPresenterLogic.Flush`로 합치고, 고정 구조와 시간별 표시를 분리한다. 효과 만료·선택·페이지·언어 변경은 구조 갱신을 일으키며, 충돌 뒤 실제 적용되는 HP/MP·상태와 END는 즉시 반영한다. 모션·투사체·음향·피해·스택 발동을 합치거나 건너뛰지 않는다.
+
+`PlayerRunStateComponent.OnUpdate`는 새 프레임 밀리초에 검증된 LIVE 배속을 한 번 곱해 RAM에 누적하고 `STEP_MS` 단위로 공통 서버 시계에 전달한다. 이미 쌓인 소수 시간·저장 대기 시간·combatDebtMs를 배속 변경 때 다시 환산하지 않는다. 기존 계정 작업·저장 쓰기 중에는 같은 Run의 시간만 대기시켰다가 반영하며, Run 교체·퇴장·프로필 저장 차단 시에는 넘기지 않는다. 경계 실패 전 성공한 전투 단계와 재시도 부채도 다음 작업 사본에 반영한다. 전멸 소대의 후퇴는 저장된 `partyOrder`를 따르며, 목록에 없는 기존 참가자는 ID 정렬 순서로 처리한다. 이 프레임 누적 상태는 저장 키·세션 소유권·영수증을 추가하지 않는다.
+
+EPHEMERAL의 프레임 진행 결과는 이미 소유한 `record.data`에 반영되므로 마지막 진행 분기에서 본문 전체를 다시 복사하지 않는다. 별도 명령의 작업 사본 생성·검증 후 분리 게시와 기존 저장형의 직렬화는 유지한다. 전체 RAM 원복 범위와 cue·전송 커서·보관 다시보기는 같은 시간 경계에서 갱신한다.
 
 공유 보스 `TryJoin`은 분리된 참가 변경 경계를 갖는다. `EnsureRuntime`·`AppendPartyUnits`의 HP 스냅샷 오류와 실제 전투 초기화/대원 생성의 invalid 반환은 기존 기본값 전투로 진행하지 않고 원래 오류를 반환한다. 참가 거절 시 HP·노드·슬롯·역사적 참가/기여도·기존 전투 틱/RNG·재생 큐를 같은 객체 그래프로 복원한다. 이미 살아 있는 전투에는 실패한 난입 소대가 일부 추가되지 않는다.
 
@@ -165,12 +174,12 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 `PlayerRunStateComponent.BuildPersistenceData`는 호환 직렬화 경로에서 `run.manual.parties[*].lastCombatReplay.cues`만 복사본에서 제외한다. 승패·HP/MP·보상·RNG 결과와 준비 preview·미해결 라이벌 전투·별도 replay 원문은 보존한다. `EncodeData`는 EPHEMERAL_RUN_V1의 RAM 게시에는 이 축소를 적용하지 않아 다음 명령 이후에도 전체 cue를 보존한다. 현행 Stage3 Ephemeral 진행 본문은 Entity RAM에 남으므로 일반 명령마다 이 본문을 ActiveRun에 저장하지 않는다. 기존 196608바이트 상한은 늘리지 않는다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
 - HP 0에서는 HP 표시와 이동을 종료하고 배우는 마지막 충돌 위치에 유지한다. `DEATH`에서 기존 드롭을 한 번 시작하며 일반 몬스터는 `dieRuid`를 Onetime으로 재생한다(0.18초 유지 + 0.17초 페이드). 보스는 `SPAWN.boss`로 구분해 `UIPresentationRuleData.BOSS_DEATH_HOLD_SECONDS`(1.6초) 유지 + `BOSS_DEATH_FADE_SECONDS`(0.55초) 페이드를 적용하고, 유지 중 `PlacementBossDeathPresenterLogic`이 일정 박자(`BOSS_DEATH_BLAST_INTERVAL_SECONDS`)의 연쇄 폭발·붉은 점멸·부풀기와 마지막 대폭발(`ScreenShakeData.BOSS_DEATH` 흔들림)을 그리고, 대폭발 순간 공유 보스 토벌 데이터의 `dropRows`(모든 소대 몫을 합친 전리품)를 일반 드롭 계층으로 쏟아내며(2026-10-05) 사망 재생 배속은 최대 1.5배로 제한한다(최소 0.4초). 아군·라이벌 아바타는 메이플 기본 `Dead` 사망 동작을 재생한다(1초 유지 + 0.35초 페이드). 사망 시계는 네이티브 초기화 뒤 시작하며 배속·일시정지를 따른다. 동시 사망은 병렬 진행하고 `END`는 충돌 대기열과 모든 사망 연출 종료 뒤 승패 마감을 시작한다. 일반 승리 0.4초·보스 승리 `BOSS_VICTORY_OUTRO_SECONDS`(1.4초)·패배 1.1초 마감 후 완료 콜백을 한 번 전달하며 기존 후속 2초 대기는 더하지 않는다. 건너뛰기는 즉시 퇴장하고 화면 이탈은 진행 중인 사망을 취소한다.
-- 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 보드의 Inspection/ReplayControls 전용 버튼은 0.5/1/2배속을 제공하며 준비 단계부터 선택할 수 있다. CombatReplayDirectorLogic.StartReplay는 유효한 기존 속도를 유지하고, 새 클라이언트 세션에서는 기본 1배속을 사용한다. 속도는 시각 재생에만 적용하며 서버 전투 판정·보상은 바꾸지 않는다.
+- 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 보드의 Inspection/ReplayControls 전용 버튼은 0.5/1/2배속을 제공하며 준비 단계부터 선택할 수 있다. CombatReplayDirectorLogic.StartReplay는 유효한 기존 속도를 유지하고, 새 클라이언트 세션에서는 기본 1배속을 사용한다. LIVE 보스전의 속도는 서버에서 검증한 뒤 해당 Run 전체의 시간 배율로도 적용한다. 일반 확정 기록의 속도는 시각 재생에만 적용한다. 피해·보상은 항상 서버가 확정한다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
 - 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
 - 보드의 투사체·타격·장판은 공통 객체 풀을 사용한다. 동시 이펙트는 모두 재생하고 완료된 유휴 객체만 최대 32개 보관하며, 전투 종료·교체 시 모두 정리한다. 재사용 때 회전·배속·색·반전·프레임 범위를 복원하고 이전 재생의 완료 이벤트를 토큰으로 거절한다. 배우 부착 스킬 풀도 재시전·전투 세대를 확인한 완료 구독을 사용한다. 일반 스킬의 완료 impact job은 기본 공격과 같은 1초 정리 규칙을 따른다. 이는 클라이언트 연출 수명 변경이며 서버 스킬 효과와 저장·DB 크레딧 경로는 유지한다.
-- 미확인 일반 전투는 Stage3 Ephemeral에서는 같은 접속 RAM에서만 다시 보여 주며 접속 종료 뒤 ACTIVE run 자체를 재개하지 않는다. legacy 저장본은 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 신규 공유 보스전의 권위 시간은 이 ACK·재생 배속·일시정지와 분리되어 서버 시계로 진행한다. 일반 전투의 확인 전 행동 잠금은 유지한다.
+- 미확인 일반 전투는 Stage3 Ephemeral에서는 같은 접속 RAM에서만 다시 보여 주며 접속 종료 뒤 ACTIVE run 자체를 재개하지 않는다. legacy 저장본은 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 신규 공유 보스전의 권위 시간은 서버 프레임과 검증된 LIVE 배속으로 진행한다. ACK와 감상용 일시정지는 권위 시간을 진행·정지시키지 않는다. 일반 전투의 확인 전 행동 잠금은 유지한다.
 - 클라이언트는 피해·target·RNG·승패를 다시 계산하지 않는다. 화면의 크기·자산·레이어 상세는 [부록 10 §6.9](10_Dungeon_Exploration_Details.md#69-현재-2d-표시와-후속-플랫폼-확장), UI 흐름은 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면)에 둔다.
 
 ## 9. 저장과 복구
@@ -181,6 +190,11 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 우편 읽기는 저장 형식 검증 뒤 정규화한다. `PlayerGeneralMailComponent.ValidateStoredData`는 미지원 mails/delivered/claimed 분기와 미래 collection header를 원문 보존·거절하며, 구형 우편 배열의 누락/중복 ID를 변환으로 삭제하거나 덮어쓰지 않는다. 정상 v1 map·배열과 누락 legacy 컬렉션의 보충, UTC 변환 및 미지 필드는 유지한다.
 - `PersonalMailQueueStorageLogic.ValidateStoredState`는 배송 큐와 ACK ledger를 이관·배송·CAS 이전에 검증한다. v1→v2는 분리된 원본에서 완료 행을 ACK로 옮기며 기존 timestamp·미지 필드를 보존한다. `EncodeState`는 deliveries의 빈 배열을 명시하고 나머지 envelope를 그대로 저장한다. 개인 큐·전역 캠페인의 실제 누락은 기존 초기화 경로를 유지하지만 존재하는 빈 문서는 기존 오류 코드로 거절한다.
+- 전역 우편 신규 등록은 v1 행의 선택 필드 `templateSnapshot`에 발송 내용을 고정한다. `GlobalMailCampaignStateStorageLogic`은 사본 존재 시 버전·필드·첨부 JSON을 검증하고 손상/미지원 사본을 현재 템플릿으로 대체하지 않는다. 사본이 없는 출시 행의 종전 배송·회수·멱등 계약은 유지한다. `MAIL_CAMPAIGNS_MAX`는 활성 건수에만 적용하며 회수 이력과 ID는 영구 보존한다. 운영 상세는 등록 사본을 표시한다.
+- 전역 우편 이력 분할은 `BuildCampaignWrite`로 한도 내 쓰기를 계산하고 `SaveCampaignState`가 이전 루트 원문 보관 → ACK/최신 읽기 확인 → 루트 CAS 순서로 수행한다. v1/v2를 모두 읽으며 v2의 `historyPageKey` 연결에서 루트의 활성 행과 회수 이력을 복원한다. 불변 페이지는 인스턴스에서 캐시하고 세션 종료 시 비운다. 참조 페이지 누락·손상·순환·잘못된 revision·stale 읽기는 새 발송/회수/지급을 차단한다. 분할 뒤 구버전은 거절하므로 배포·롤백은 DB 명세의 호환 경계를 따른다.
+- 전체 우편 단건/일괄 수령은 현재 서버 발송 기록의 활성 상태를 확인한 뒤에만 `GrantAttachmentWithApproval`의 캠페인 유료 지급 승인을 전달한다. 기존 미수령 전체 우편에도 적용하지만 기수령 원장과 잔액을 소급 변경하지 않는다. 일반 개인 템플릿의 유료→무료 방어와 FROZEN 전용 energy/leagueTicket 제한은 유지한다. 운영 보상 큐 확정 뒤 `NotifyDeliveryRevision`을 전달하고 알림 예외는 확정된 발송을 실패로 바꾸지 않는다.
+- 유료 전체 우편의 새 수령에는 같은 UoW에서 우편 행의 `campaignPaidCrystalGranted`를 기록한다. 서버 조회의 `paidCrystalAttachment`는 미수령 전체 우편·새 유료 수령·기존 FROZEN 승인에만 true이며, 표시용으로 읽을 때 원본을 저장하지 않는다. 과거 무료로 수령한 전체 우편의 표시와 잔액은 유지한다. 우편함 요약 및 보상 카드도 이 구분을 사용하며 유료/무료 카드의 합산 ID를 분리한다.
+- `LiveOpsOverrideSupportLogic.Load`는 실제 누락과 존재하는 빈 문자열을 구분하며, envelope·revision·items 버전 오류를 원문 보존·거절한다. 예약 공지는 오래 기다린 기한 우선, 동률이면 priority 내림차순·ID 오름차순으로 선택한다. 선택한 공지만 다음 반복 시각을 갱신하며 표시 시간은 인스턴스 경과 시간으로 보장한다. 대기 중 삭제/종료된 공지는 발행하지 않는다.
 - `GeneralMailLogic.IsClaimed`는 기존 우편 플래그 또는 영구 claimed ledger를 같은 지급 완료 근거로 판단한다. 단건/전체 수령·운영 영수증 용량 계산·표시·terminal 이력 정리가 이 판정을 공유한다. 구형 행의 claimed=false가 기존 수령 timestamp를 무효화하지 않으며 새 action ID로도 재지급하지 않는다. 신규 수령의 기존 자산+우편+운영 영수증 UoW 저장 경계는 유지한다.
 
 - 하급·중급·상급 마나석은 탐험가방 전용 아이템이다. 종료 시 회수 규칙 적용 후 전량 메소로 자동 정산하고 영구 인벤토리·창고·지갑 보유분으로 지급하지 않는다. 구 지갑 필드의 무보상 0 정리 호환 처리는 진행 중 가방과 확정된 정산 영수증을 변경하지 않는다.
@@ -241,6 +255,9 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ## 10. 보안·성능
 
+- RAM 실패 복구의 `CaptureTableState/RestoreTableState`는 전체 소유 그래프의 참조·순환·빈 테이블과 캡처 순서를 유지한다. 테이블마다 키·값을 번갈아 넣는 평탄 배열로 항목을 보관해 필드별 임시 테이블 할당을 제거한다. 중첩 복구 경계·영수증·저장 형식은 바꾸지 않는다.
+- `PlayerRunStateClientProjectionSupportLogic.ProjectClientManual`은 방문·이벤트 공개·현재 노드 집합을 응답당 한 번 계산해 파티·그래프·노드 상태에 명시적으로 전달한다. 인접 노드의 공개 범위와 미탐색 정보 차단은 유지하며 다음 응답까지 캐시하지 않는다. 자동 탐험의 독립 `ProjectClientPlayerParty(manual, party)` 호출도 유지한다.
+
 - 모든 mutation은 sender, 소유권, version, action ID와 현재 상태를 검사한다.
 - ProfileCode, seed, 전체 저장 payload, 다른 사용자의 원본 snapshot을 Client나 로그에 노출하지 않는다.
 - ActiveRun Client projector는 내 소대의 표시 상태와 발견된 지도 정보만 내보냅니다. 미발견 노드, seed·trace, 상대 원본 능력치·스킬·장비·소유자 식별자, 정산 내부 원장을 제거하고 감각 판정으로 공개된 상대 요약만 허용합니다.
@@ -268,7 +285,7 @@ maker_stop
 
 전체 콘텐츠 검증의 자동 호출은 ProjectReadinessLogic:EnsureReady()가 단독으로 소유한다. ContentValidatorLogic의 별도 OnBeginPlay 타이머를 제거해 시작 시 중복 검증을 없앴으며, 성공한 readiness는 캐시한다. 검증 실패는 계속 준비 완료를 차단하고, 명시적 ContentValidatorLogic:RunValidationSuite()는 최신 콘텐츠를 다시 검증한다.
 
-Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적용 이후 브리지 조립 지점의 결과 포트가 호출하는 GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)가 소유권·rate 정책을 검증하고 ServerOnly GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), 이어서 0.5초 간격으로 BOSS(seed=7)를 각 1회씩 실행한다(총 2회). 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용한다. 동일 시드 재실행 비교는 자동 시작 검사에서 제외하고 기존 명시적 전체 QA에서 유지한다. 완료 로그는 samples=2 replayChecks=0이며, 실패 또는 1회 240ms 초과는 STARTUP_SMOKE_WARN으로 기록한다. 플레이어 저장·재화·보상을 변경하지 않고, 클라이언트와 서버 모두 Maker 환경을 확인하여 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적용 이후 브리지 조립 지점의 결과 포트가 호출하는 GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)가 소유권·rate 정책을 검증하고 ServerOnly GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), 이어서 0.5초 간격으로 BOSS(seed=7)를 각 1회씩 실행한다(총 2회). 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용한다. 동일 시드 재실행 비교는 자동 시작 검사에서 제외하고 기존 명시적 전체 QA에서 유지한다. 완료 로그는 samples=2 replayChecks=0이며, 실패 또는 1회 240ms 초과는 STARTUP_SMOKE_WARN으로 기록한다. 플레이어 저장·재화·보상을 변경하지 않고, 클라이언트와 서버 모두 Maker 환경을 확인하여 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다. 2026-10-13 실측: 전투 상세 투영이 모든 NPC 전투의 매 틱마다 만들어져 BOSS 표본이 10초 서버 제한을 넘어 Play가 종료됐다. 재생되지 않는 전투의 투영 생략 후 Maker에서 SAFE 1,724ms·BOSS 3,329ms(`STARTUP_SMOKE_WARN`, 기준 240ms 초과는 남음)이다.
 
 
 필수 확인:
@@ -309,7 +326,7 @@ Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적�
 
 ### cue 예산 우선순위 계약 (9차)
 
-`MAX_CUES=1024`, `CUE_CRITICAL_RESERVE=256`. `#cues >= MAX_CUES - CUE_CRITICAL_RESERVE`부터
+완성본을 한 번에 전달하는 유한 리플레이는 `MAX_CUES=1024`, `CUE_CRITICAL_RESERVE=256`을 사용한다. `#cues >= MAX_CUES - CUE_CRITICAL_RESERVE`부터
 `HeadlessCombatResultLogic.PushCue`는 연출 전용 cue를 받지 않고 `degradedCues`만 올린다.
 
 | 등급 | cue | 처리 |
@@ -327,11 +344,13 @@ Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적�
 넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
 결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
 
+공유 보스 LIVE 스트림은 위 유한 리플레이 한도를 보스 전체 생애에 적용하지 않는다(2026-10-14). `SharedBossEncounterDomainLogic.BindRuntime`이 기존 전투별 cue budget에 `streamed=true`를 설정하고 `HeadlessCombatResultLogic.PushCue`는 실제 소비되는 피해·연출 cue를 모두 보관한다. 합류 SPAWN과 라운드 END도 누적 개수 때문에 누락하거나 기존 cue를 덮어쓰지 않는다. `ReleaseUnobservedReplayCues`는 같은 보스를 구독하는 소대가 없고 플레이어 교전도 아닐 때만 전달용 큐를 비운다. 준비된 화면의 수신 대기와 이전 라운드 END 대기는 보존하며, 구독 중에는 커서·sequence를 재배치하지 않는다. HP·RNG·기여도·보상 영수증은 정리 대상이 아니다. 구형 체크포인트에 stream 표시가 없어도 기존 카운터를 유지하면서 실행 시 보충한다.
+
 ### 수동 배치 시작 요청 계약
 
 `PlayerRunStateSupportLogic`의 `REPLAY`·`RIVAL_REPLAY` 정지 경로는 미확정 `preparedCombat`과 `PREPARING` 상태를 만들고 SPAWN 미리보기만 반환한다. 이미 결과가 확정된 구형 라이벌 복구는 준비를 다시 요구하거나 결과를 재계산하지 않는다. 자동 탐험·저장 기록에도 새 배치를 요구하지 않는다.
 
-1. 등록된 화면 진입 경로가 `PreparePlacement`로 미리보기를 표시한다. 준비 중 전투 시간은 진행하지 않는다.
+1. 등록된 화면 진입 경로가 `PreparePlacement`로 미리보기를 표시한다. 플레이어 준비 중에는 해당 던전의 다른 전투·이동·게이지·환경 타이머도 모두 정지한다. 서버는 `ExplorationRunQueryLogic.GetPlayerPreparationStopReason`으로 미리보기 생성 전의 pending 진입부터 판정한다. 개시 성공 후 정지 기간을 catch-up하지 않고 재개한다.
 2. `StartPreparedBattle`은 최종 세 셀의 배열을 `START_COMBAT`으로 보낸다. 요청 중 중복 시작·재배치는 잠근다.
 3. 수동 명령 경계의 소유권·버전·상태 검증 뒤 배치 처리부가 JSON 디코드, 길이 3의 빈 인덱스 없는 배열, 숫자 정수, 1~56 범위, 왼쪽 아군 영역, 중복 금지를 확인한다.
 4. 준비 정보를 확정해 같은 서버 전투 경로를 계산한다. 실패 시 확정 표식을 복구하며 유효한 현재 화면의 실패 응답 처리에서 준비 입력을 다시 허용한다. 오래된 응답이나 화면 종료가 이미 처리 중인 서버 작업을 취소하지는 않는다.
@@ -386,8 +405,8 @@ Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적�
 - 상점 페이지 번호는 `PaginationEntity`/`UICenteredPagination`이고 페이지당 상품 슬롯은 6개다. 선택된 페이지 칸은 `현재 / 전체`로 표시하고, 상점이 열려 있고 구매 확인창이 닫힌 동안 마우스 휠 한 칸(0.25초 간격 제한)이 한 페이지를 넘긴다. 출정 명단·우편·보상 요약·전투 리포트·규칙 도감 목록은 `RecycleScrollView`다. 마우스 휠은 `ScrollLogic.HandleWheelScroll` 하나가 모든 목록에 나눠 준다(2026-10-11). 커서가 사각형 안에 있는 목록 가운데 UIGroup `GroupOrder`가 가장 높고, 같으면 가장 작은 목록 하나만 움직인다. 카드·버튼이 포인터를 가져가도 목록 사각형으로 판정하므로 카드 위에서도 내려간다. 대상은 스스로 등록하는 `RecycleScrollView`와 처음 휠 때 수집하는 네이티브 `ScrollLayoutGroupComponent`·`GridViewComponent`(UseScroll이고 내용이 넘칠 때; 엔진 자체는 휠에 반응하지 않음, 예: 이적시장 캐릭터 정보·정비 갤러리·장비 그리드·탐험 가방·본부 보고서)다. RecycleScrollView가 붙은 엔티티의 네이티브 부품은 중복으로 움직이지 않는다. 한 칸 이동량은 `UIPresentationRuleData.UI_WHEEL_SCROLL_STEP`(480 UI 단위, 이전 96의 5배)이며 네이티브 목록은 넘치는 길이로 나눈 정규화 위치(0이 맨 위·왼쪽)로 옮긴다.
 - 수동 탐험 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`가 소유한다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
 - `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. 음량은 LOADED·LOCAL_CHANGED의 loaded=true 스냅샷만 반영하며 전송용 SERVER_LOADED·저장 실패 알림은 이미 준비된 재생을 차단하지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
-- 배경음악 시작·반복(2026-10-01): `BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5이며 나머지는 0이다. 2026-10-04부터 THEME_FOREST/SNOW/LAVA/RUINS/CANYON 5행은 기존 협곡 음원(7586bf26fa90474fa04bf5d4204c30ce)을 0초부터 공유한다. trackId와 stateKey는 테마별로 유지하며 향후 각 행의 ruid·시작 위치를 개별 교체할 수 있다. `BGMStateLogic`은 0초 곡을 SoundService.PlayBGM으로 재생하고 SetBGMVolume으로 음량을 조절한다. 오프셋 곡은 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)를 사용한다. 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
-- 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만든다. 효과음은 버튼·알림(UI), 타격(COMBAT), 속성 마법(MAGIC), 회복·상태(STATUS), 보상·결과(REWARD)로, 스킬은 사용/적중/발동으로, 몬스터는 공격/피격/사망으로 다시 분류한다. 이름·키·원본 음원 이름 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공하고 상세에 원본 음원명을 표시한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
+- 배경음악 시작·반복(2026-10-01): `BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5이며 나머지는 0이다. 2026-10-04부터 THEME_FOREST/SNOW/LAVA/RUINS/CANYON 5행은 기존 협곡 음원(7586bf26fa90474fa04bf5d4204c30ce)을 0초부터 공유한다. trackId와 stateKey는 테마별로 유지하며 향후 각 행의 ruid·시작 위치를 개별 교체할 수 있다. `BGMStateLogic`은 0초 곡과 오프셋 곡 모두 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)로 재생한다(2026-10-14: SoundService.PlayBGM으로 곡을 교체하면 새 곡이 늦게 들려 상점·전투·보스·던전 진입 BGM이 지연됐다). 0초 곡은 Loop=true로 처음부터 반복하고, 스피커 시작 시 맵에 배치된 엔진 BGM 채널은 StopBGM으로 끈다. 스피커를 아직 찾지 못한 0초 곡만 SoundService.PlayBGM/SetBGMVolume으로 대체 재생한다(`PlaybackBackend`). 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 던전 지도 위에 뜬 즉시 보상창(`REWARD_SUMMARY` + `UIScreenStateLogic.ManualRewardUnderlay`)은 RESULT 대신 `MANUAL_DUNGEON`과 같은 던전 음악을 유지한다(2026-10-14, 채광 보상에서 던전 BGM이 끊기던 문제). 최종 정산·정산 대기는 계속 RESULT다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
+- 사운드 시연(2026-10-14): Maker 홈 → 시연 메뉴 → 사운드 시연은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. 기존 효과음·스킬·몬스터·BGM 목록과 검색·재생·정지·반복·이전·다음에 음원별 0~100% 정수 슬라이더, ±1 버튼, 50% 복원, 음량 저장·저장 연결을 제공한다. `SoundVolumeData.csv`는 RUID별 `volumePercent`를 저장하며 누락값은 50이다. 50%는 기존 음량 그대로, 51%는 1.02배, 0%는 음소거이며 같은 RUID는 조절값을 공유한다. 기존 cue/track 기준 음량과 개인 master/bgm/sfx는 유지하고 `volumePercent / 50`을 추가로 곱한 뒤 최종 출력을 0~1로 제한한다. 초안은 미리 듣기에만 적용되며 선택·검색·화면 이동 중 유지한다. `StartSoundSimulator.cmd`(기존 `StartArtSimulator.cmd`와 같은 저장 도구)를 실행하고 저장하면 `SoundVolumeEditorLogic`의 Maker 전용 RPC → 고정 로컬 `/v1/sound-volumes` → `SoundVolumeData.csv` 원자 교체와 ACK를 거친 뒤 현재 게임 재생에도 반영된다. 저장한 CSV는 Refresh·재실행·배포 뒤에도 사용하며 공개 플레이에는 편집·HTTP 호출이 없다. 버전 충돌·저장 실패는 초안을 보존하고 저장 완료로 표시하지 않는다. 시연 중 일반 cue/BGM은 멈추고 홈 복귀 시 음악을 복원하며 종료 때는 재시작하지 않는다. 계정 데이터·개인 음량 설정·운영 DB는 변경하지 않는다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. 수동·자동 탐험 정산 NAVIGATION 구독은 제거되어 보급 부족·휴식 권장 토스트를 띄우지 않는다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다.
@@ -441,10 +460,12 @@ Maker 경량 시작 검사(2026-10-07): 첫 클라이언트의 Load 성공 적�
 
 ### 전투 정보 투영과 장비 최적화 책임
 
-`CombatInspectionProjectionLogic.Build`는 전투 유닛의 공개 수치·효과·스킬 마감시각을 복사한 DTO를 만들고 변경된 투영만 기존 재생 경로에 게시한다. RNG나 원본 상태를 변경하지 않는다. 장비 귀속 허용·최적화 보너스 투영·최대 HP 적용은 `EquipmentOptimizationPolicyLogic.CanEquip`·`ApplyConfiguredProjectionBonus`·`ApplyMaxHp`의 공통 정책을 따른다. 읽기/표시 정책은 저장된 최적화 귀속·수량·영수증을 변경하지 않는다. 손상된 이전 문구에서 네이티브 실행 성공을 추정하지 않는다.
+`CombatInspectionProjectionLogic.Build`는 전투 유닛의 공개 수치·효과·스킬 마감시각을 복사한 DTO를 만들고 변경된 투영만 기존 재생 경로에 게시한다. RNG나 원본 상태를 변경하지 않는다. 장비 귀속 허용·최적화 보너스 투영·최대 HP 적용은 `EquipmentOptimizationPolicyLogic.CanEquip`·`ApplyConfiguredProjectionBonus`·`ApplyMaxHp`의 공통 정책을 따른다. 읽기/표시 정책은 저장된 최적화 귀속·수량·영수증을 변경하지 않는다. 손상된 이전 문구에서 네이티브 실행 성공을 추정하지 않는다. 다시보기가 저장되지 않는 자동탐험 전투(`encounter.skipInspection=true`)는 틱별 투영 게시를 생략한다(2026-10-13). 결과·저장 다시보기는 동일하다.
 
-탐험 표시 보완: 테마 육각 노드는 투명한 사각 여백 대신 육각형 분리축으로 발자국과 충돌 검사합니다. 채광 배경 Forest는 정적 displayOrder=0 및 PrepareActivityLandscape의 sibling index=1로 광석·대원 뒤에 유지합니다. 활동 외형 적용 콜백은 같은 활동이 아직 활성일 때 현재 걷기/작업 모션을 복원합니다. 조우 후 상대가 실제 도망에 성공하면 명령 응답의 rivalRetreated만 SupportBuildManualCommandResult로 전달하고 SupportPresentRivalRetreatNotice가 “적이 도망갔다!”를 1회 팝업으로 표시합니다. 도착 노드의 후속 활동·후퇴 목적지 공개 범위는 유지하며 알림 플래그를 Run에 저장하지 않습니다.
+탐험 표시 보완: 테마 육각 노드는 투명한 사각 여백 대신 육각형 분리축으로 발자국과 충돌 검사합니다. 채광 배경 Forest는 정적 displayOrder=0 및 PrepareActivityLandscape의 sibling index=1로 광석·대원 뒤에 유지합니다. 활동 외형 적용 콜백은 같은 활동이 아직 활성일 때 현재 걷기/작업 모션을 복원합니다. 조우 후 상대가 실제 도망에 성공하면 명령 응답의 rivalRetreated만 SupportBuildManualCommandResult로 전달하고 SupportPresentRivalRetreatNotice가 “적이 도망쳤습니다!”를 1회 팝업으로 표시합니다. 도착 노드의 후속 활동·후퇴 목적지 공개 범위는 유지하며 알림 플래그를 Run에 저장하지 않습니다.
 
 `ExplorationJournalPresenterLogic.Render`는 기존 `BuildFootprintSignature`로 변경을 판정한 뒤 비어 있지 않은 trace의 실제 표식 재렌더에서만 `BuildFootprintGeometry`를 계산합니다. 공개 노드 위치와 현재 UI의 그려진 크기를 고정 크기 간선 배치에 공유하며, 동일 시그니처 호출과 빈 trace에서는 geometry·장애물·육각 판정·여백 벡터를 만들지 않습니다. 빈 trace도 기존 표식·받침·플래시·툴팁을 정리합니다. geometry는 지역 테이블이고 독립 비어 있지 않은 `RenderFootprints`·배치 조회인 `FootprintLayout`·`FootprintPositionsAtScale` 호출마다 새로 읽습니다. geometry에 없는 metadata·scalar trace 키는 `FootprintPositionWithGeometry`가 기존 좌표 reader의 안전한 기본값으로 위임합니다. 기존 시그니처 문자열과 양방향 간선·가림 회피·플래시·만료 계약을 유지합니다. 표식은 33×33 캔버스·24×32 받침 고정 크기이며 짧은 구간은 한 개부터 배치하고 기본 보폭 30·간선당 최대 32개를 유지합니다.
 
 운영 공지 게시 저장 계약: `SharedStorageLogic.InitializeLiveOpsDocument`는 예약 공지/이벤트 일정 문서만 최초 생성하며 신선한 readback으로 ACK 유실을 확인한다. mail/roster/liveops의 선출 값 해제는 `ResetRejectedSharedInitializer` 한 경계에서 크레딧 거절과 신선한 문서 부재를 모두 검사한다. 허용한 공유 문서 counter namespace만 사용하며 업무별 scope·선출·복구 응답은 각 initializer가 유지한다. 불명확한 과거 실패를 자동 해제하지 않는다. `LiveOpsOverrideSupportLogic.Load`는 stale 상태를 유지하고 쓰기에서 차단한다. `LiveOpsRuntimeCatalogSupportLogic.MutateOverride`는 저장 ACK와 이후 목록/인스턴스 갱신을 구분하며 갱신 실패에도 저장 성공·revision을 보존하고 재갱신을 예약한다. `schemaVersion`은 공지 ID로 사용할 수 없다. 저장 완료·갱신 지연 결과는 운영자 화면에서 별도 다국어 안내로 표시한다.
+
+2026-10-14 전투 사운드: `AudioCueLogic.BattleVictorySoundEnabled=true`로 승리음을 활성화했다. 일반 전투 배너·보스 승리 회고·보스 fallback은 `BATTLE_RESULT_VICTORY`(RUID `18316ad4461f4f4ea3c85f92ac69e2b0`)를 재생하며 기존 `VICTORY` cue도 같은 음원을 가리킨다. 사용자 제공 4초 WAV는 `Assets/Audio/BattleVictory/`에 원본과 등록용 OGG·manifest를 보관하고 그룹 `D3vBO`에 등록했다. 점유 시간은 4000ms이며 전투 외 `UI_REWARD_FANFARE`는 유지한다. `BattleIntroSoundEnabled=true`로 칼·방패 진입음을 활성화하고 `BATTLE_INTRO_STING`을 사용자 제공 3초 `sword-shield-original-refined.wav`(RUID `b1c44a5a98194b809e33ee7e55bf4135`)로 교체했다. 원본·등록용 OGG·manifest는 `Assets/Audio/BattleIntro/`에 보관하며, 이전 `BATTLE_INTRO_SLASH`를 겹쳐 재생하지 않는다. `BGMTrackData.MAPLE_COMBAT`은 `bc730b6f06c7434880ff08cd1d112634`로 교체했다. 일반 몬스터·다른 탐험대 배치와 실제 전투가 동일 `COMBAT` 상태를 사용하므로 시작 버튼 후에도 같은 재생 위치를 이어 간다. 보스 BGM 및 기존 RUID별 조절값·개인 음량 설정·계정 데이터는 유지한다.

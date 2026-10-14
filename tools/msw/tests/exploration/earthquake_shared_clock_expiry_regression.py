@@ -45,6 +45,7 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
                  {'TriggerEarthquake', 'UpdateEarthquake', 'UpdateDungeonGlobalClocks', 'SupportExpireEnvironmentTraces'}),
                 ('ManualExplorationRunDomainLogic', {'AdvanceDungeonTick'}),
                 ('ExplorationRunQueryLogic', {'BuildAvailableMoves'}),
+                ('SharedBossEncounterDomainLogic', {'IsPlayerCombatActive'}),
                 ('SharedBossClockSupportLogic', {'AdvanceAuthority'})]:
             h.load_class(name, only=methods)
         h.lua.execute('''
@@ -56,10 +57,9 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
                 assert(quakeCache.rules[key]~=nil,key) return quakeCache.rules[key] end}
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
                 assert(quakeCache.combat[key]~=nil,key) return quakeCache.combat[key] end}
-            _SharedBossEncounterDomainLogic = {
-                IsEnabled=function() return true end,
-                HasActiveEncounter=function() return true end,
-                AdvanceActiveCombats=function(self,run,ticks) combatSteps=combatSteps+ticks end}
+            _SharedBossEncounterDomainLogic.IsEnabled=function() return true end
+            _SharedBossEncounterDomainLogic.HasActiveEncounter=function() return true end
+            _SharedBossEncounterDomainLogic.AdvanceActiveCombats=function(self,run,ticks) combatSteps=combatSteps+ticks end
             _ManualExplorationRunEnvironmentSchemaSupportLogic = {
                 SupportEnsureClosurePacingSchema=function() end}
             _ManualExplorationBossDomainLogic = {AdvanceBossSession=function()
@@ -108,6 +108,7 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
                         {edgeId='E2',fromNodeId='B',toNodeId='C',closeable=true},
                         {edgeId='E3',fromNodeId='A',toNodeId='C',closeable=false}}},
                     environment={closureClockVersion=2,collapseTick=1000,
+                        bossEncounters={main={state='ENGAGED',participantsByParty={P01={active=true}}}},
                         closedEdges={E3=true},nodeClaims={A={partyId='P01',token='keep'}},
                         hiddenBoss={active=true,defeated=false,mobility=0,
                             actionGauge=quakeCache.rules.MANUAL_ACTION_GAUGE_READY}}}
@@ -209,9 +210,10 @@ class EarthquakeSharedClockExpiry(unittest.TestCase):
             end
         ''')
 
-    def test_non_authority_tick_remains_deferred(self):
+    def test_player_live_boss_tick_remains_deferred(self):
         self.h.lua.execute('''
             local run=fresh() run.elapsedTicks=179 run.clock.drive=true
+            run.rules={bossCombatMode='SHARED_INCREMENTAL_V1'}
             local result=_ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
             assert(result.ok and result.deferred and run.elapsedTicks==179)
             assert(#order==0 and run.environment.earthquakeState.overrides.E1==true)

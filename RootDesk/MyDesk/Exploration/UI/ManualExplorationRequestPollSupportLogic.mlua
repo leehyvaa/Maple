@@ -526,6 +526,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		-- Applies one MOVE_PARTY replay row to either the player squad or a rival marker.
 		if row.partyId == party.partyId then
 			local fromNodeId = party.nodeId
+			manual.presentationBossObservation = _ManualExplorationMapViewPolicyLogic:CaptureBossObservation(manual)
+			manual.presentationObservationNodeId = fromNodeId
 			party.nodeId = row.argument
 			party.visited[row.argument] = true
 			party.discoveredNodeTypes[row.argument] = _ManualExplorationMapViewPolicyLogic:GetCanonicalNodeType(manual, row.argument)
@@ -604,6 +606,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if manual ~= nil then manual.presentationObservationNodeId = nil end
 		_ManualExplorationBagUILogic:CancelDrag("default")
 		c.GetTemp().BagDiscard = nil
+		c.GetTemp().RewardHeldScene = nil
 		if isvalid(c.AbandonConfirmRoot) then c.AbandonConfirmRoot.Enable = false end
 		c.SetAbandonConfirmOpen(false)
 		if isvalid(c.ScreenRoot) then
@@ -611,6 +614,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		if isvalid(c.ActivityRoot) then
 			c.ActivityRoot.Enable = false
+		end
+		-- Encounter and gathering scenes hide the map window while ActivityRoot plays; tearing them down returns
+		-- the window to its base state. A battle started from a rival encounter otherwise came back from the
+		-- covered return to an empty screen, because nothing on that path re-enabled the window (2026-10-13).
+		local mapWindow = c.GetMapWindow ~= nil and c.GetMapWindow() or nil
+		if isvalid(mapWindow) then
+			mapWindow.Enable = true
 		end
 		if isvalid(c.EventRoot) then
 			c.EventRoot.Enable = false
@@ -678,6 +688,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		local miniEnabled = isvalid(c.MiniGamePopup) and c.MiniGamePopup.Enable or false
 		log("DE-MANUAL TRANSIENT_RESET reason=" .. tostring(reason)
 			.. " screen=" .. tostring(screenEnabled)
+			.. " window=" .. tostring(isvalid(mapWindow) and mapWindow.Enable or false)
 			.. " activity=" .. tostring(activityEnabled)
 			.. " mini=" .. tostring(miniEnabled)
 			.. " actors=" .. tostring(actorsDisabled)
@@ -835,6 +846,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				and not c.GetAbandonConfirmOpen()
 				and not encounterPending and not recovering and not replayPending
 				and _LiveAutoExplorationUILogic.JobId == ""
+				-- A reward popup over a held activity scene keeps the map locked until its confirm.
+				and c.GetTemp().RewardHeldScene ~= true
 				and run ~= nil and isvalid(c.ScreenRoot) and c.ScreenRoot.Enable
 				and isvalid(c.InventoryButton) and not c.InventoryButton.Enable then
 				c.SetRunInteractionEnabled(true)
@@ -1026,6 +1039,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_ManualExplorationMiniGameTimingLogic:Cancel()
 
 		-- Stops presentation timers and releases its owned runtime state.
+		local manual = c.GetManual ~= nil and c.GetManual() or nil
+		if manual ~= nil then
+			manual.presentationObservationNodeId = nil
+			manual.presentationBossObservation = nil
+		end
+		_ManualExplorationMapPresenterLogic:ResetBossMarkerMotion()
 		if c.GetMarkerTimerId() > 0 then
 			_TimerService:ClearTimer(c.GetMarkerTimerId())
 		end

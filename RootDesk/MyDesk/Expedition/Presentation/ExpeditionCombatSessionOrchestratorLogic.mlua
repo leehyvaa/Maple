@@ -111,12 +111,29 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		ctx.SetManualPostCombatTransitionClaimed(true)
 		_ManualCombatOutcomePresenterLogic:ArmReturn()
 		self:ClearPostCombatTransitionTimer(sessionKey)
-		self:ReleaseCombatPresentation(sessionKey, "MANUAL_TRANSITION_" .. tostring(reason))
-		if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
-			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+		local handoff = function()
+			_BattleTransitionOverlayLogic:HideResult("MANUAL_HANDOFF")
+			self:ReleaseCombatPresentation(sessionKey, "MANUAL_TRANSITION_" .. tostring(reason))
+			if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
+				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+			end
+			-- The boss recap waits for this transition to settle, then covers the exploration screen.
+			_BossVictoryOverlayLogic:PresentStaged()
 		end
-		-- The boss recap waits for this transition to settle, then covers the exploration screen.
-		_BossVictoryOverlayLogic:PresentStaged()
+		-- Regular battles leave the finished board through a slow black fade; the board stays on screen
+		-- until black, then is released and the map is routed and revealed under the same cover.
+		-- Boss wins keep their own recap flow over the board.
+		if not _BossVictoryOverlayLogic:HasStaged() and self:BeginExitCover("RESUME_MANUAL", { covered = handoff }) then return end
+		handoff()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginExitCover(string action, table hooks)
+		-- Starts the slow black exit cover; returns false (caller hands off directly) when it cannot start.
+		-- hooks.covered runs once at full black, or immediately if the cover is cancelled before that.
+		local out = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_COVER_SECONDS")
+		local reveal = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_EXIT_REVEAL_SECONDS")
+		return _IllustratedLoadingLogic:BeginCoveredRoute(action, "", out > 0 and out or 0.6, reveal > 0 and reveal or 0.6, hooks)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -137,14 +154,20 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 				self:ClaimManualPostCombatTransition(sessionKey, "AUTO_TIMER")
 				return
 			end
+			if completedOwner == "AUTO" then
+				local resume = function()
+					_BattleTransitionOverlayLogic:HideResult("AUTO_HANDOFF")
+					self:ReleaseCombatPresentation(sessionKey, "POST_COMBAT_" .. completedOwner)
+					_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
+				end
+				-- Same slow black exit as manual battles; the auto map is revealed under the cover.
+				if not self:BeginExitCover("RESUME_AUTO_REPLAY", { covered = resume }) then resume() end
+				return
+			end
 			self:ReleaseCombatPresentation(sessionKey, "POST_COMBAT_" .. completedOwner)
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
 					.. " delay=" .. tostring(transitionDelay))
-			end
-			if completedOwner == "AUTO" then
-				_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
-				return
 			end
 			ctx.OnNodeExit()
 		end

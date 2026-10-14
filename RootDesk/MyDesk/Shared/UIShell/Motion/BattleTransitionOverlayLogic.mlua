@@ -1,0 +1,410 @@
+@Logic
+script BattleTransitionOverlayLogic extends Logic
+	-- Dungeon battle presentation overlay (2026-10-13): the encounter intro played from a battle confirm press
+	-- (sting, blade slashes, emblem slam, black shutters) and the regular-battle victory/defeat banner.
+	-- The intro ends fully black and hands the queued battle route to the shared black cover, so the
+	-- battle board is revealed from black with the combat music. Boss battles keep their own recap.
+
+	property Entity Root = "06ef7235-00fb-4ef2-a71c-680e232b07b3"
+	property CanvasGroupComponent RootCanvas = "06ef7235-00fb-4ef2-a71c-680e232b07b3"
+	property Entity Shade = "0f4cc370-fd4d-4442-9fcf-078c6b692a26"
+	property Entity Burst = "467003c2-4e80-4121-8c86-3d7e71273d9c"
+	property Entity SlashA = "79c86b1e-f32e-42cb-86e5-45aa89687e01"
+	property Entity SlashB = "0e7c84ae-733b-442d-a6b6-e477233e7794"
+	property Entity SlashC = "1452d610-f349-4d90-92b8-08e2fd0f1fb1"
+	property Entity Emblem = "b1a81516-c88e-41cc-bce7-5215f48896e1"
+	property Entity Title = "548ca2c6-ffce-4175-bcc1-4e02e35b86d0"
+	property Entity ShutterL = "589f6aab-1206-435e-8310-473d67324335"
+	property Entity ShutterR = "c4ab3016-6b48-4459-b260-45bfd4d8c7a4"
+	property Entity Result = "7879a2e8-504e-44ed-8088-ca8085e79dee"
+	property Entity VictoryBanner = "18783bff-13ee-4908-b92c-a97762e82f0c"
+	property Entity DefeatBanner = "6ff42b7b-a344-45dc-bf2e-425cc7479848"
+	property Entity ResultLabel = "9a4a6c64-400a-4127-a34a-798531617e58"
+	property string Mode = ""
+	property string Source = ""
+	property number Elapsed = 0
+	property number IntroSeconds = 1.6
+	property number WaitLimit = 6
+	property number AbortElapsed = 0
+	property string RouteAction = ""
+	property string RoutePayload = ""
+	property boolean Covered = false
+	property boolean ResultWon = false
+	property table Hooks = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- The overlay lives in the loading cover group and stays off until a battle needs it.
+		if isvalid(self.Root) then self.Root.Enable = false end
+		log("[VRF] DE-BATTLE_FX READY root=" .. tostring(isvalid(self.Root)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsIntroActive()
+		-- True from the confirm press until the route is handed to the black cover or the intro aborts.
+		return self.Mode == "INTRO"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginIntro(string source, table hooks)
+		-- Starts the encounter intro at the confirm press; hooks.pending() reports whether the battle request
+		-- is still in flight so a refused request returns to the map instead of waiting in black.
+		if self.Mode ~= "" or not isvalid(self.Root) or _IllustratedLoadingLogic:IsCoveredRouteActive() then return false end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then return false end
+		self:ResetParts()
+		self.Mode = "INTRO"
+		self.Source = source or ""
+		self.Hooks = hooks
+		self.Elapsed = 0
+		self.Covered = false
+		self.RouteAction, self.RoutePayload = "", ""
+		local seconds = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_INTRO_SECONDS")
+		self.IntroSeconds = seconds > 0 and seconds or 1.6
+		local limit = _UIPresentationRuleCatalogLogic:GetNumber("BATTLE_INTRO_WAIT_LIMIT_SECONDS")
+		self.WaitLimit = limit > 0 and limit or 6
+		for _, entity in ipairs({ self.Burst, self.SlashA, self.SlashB, self.SlashC, self.Emblem, self.Title,
+			self.ShutterL, self.ShutterR }) do
+			if isvalid(entity) then entity.Enable = true end
+		end
+		if isvalid(self.Title) then
+			self.Title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.combat.transition.start")
+		end
+		self:Show()
+		_UITransitionStatusLogic:SetBusy("BATTLE_FX", true)
+		if _AudioCueLogic.BattleIntroSoundEnabled then
+			_BGMStateLogic:Hush(0.25)
+			_AudioCueLogic:Play("BATTLE_INTRO_STING")
+		end
+		self:TickIntro(0)
+		log("[VRF] DE-BATTLE_FX INTRO_BEGIN source=" .. self.Source .. " seconds=" .. tostring(self.IntroSeconds))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptRoute(string action, string payloadJson)
+		-- Holds the battle route behind the intro; it is dispatched under black once the intro covers the screen.
+		if self.Mode ~= "INTRO" then return false end
+		if action ~= "START_MANUAL_REPLAY" and action ~= "START_AUTO_BATTLE_REPLAY" then return false end
+		self.RouteAction, self.RoutePayload = action, payloadJson or ""
+		log("[VRF] DE-BATTLE_FX ROUTE_QUEUED action=" .. action .. " covered=" .. tostring(self.Covered)
+			.. " at=" .. tostring(self.Elapsed))
+		if self.Covered then self:HandOver() end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Abort(string reason)
+		-- Gives the map back when no battle follows the press (refused request, timeout, other route).
+		if self.Mode ~= "INTRO" then return end
+		if self.RouteAction ~= "" then
+			-- A battle already answered the press; never drop it, just cut the intro short.
+			self:HandOver()
+			return
+		end
+		self.Mode = "ABORT"
+		self.AbortElapsed = 0
+		self.RouteAction, self.RoutePayload = "", ""
+		_BGMStateLogic:Unhush()
+		local hooks = self.Hooks
+		self.Hooks = nil
+		if hooks ~= nil and hooks.aborted ~= nil then
+			-- The screen the press came from rebuilds itself as if the intro had never started.
+			local ok = pcall(function() hooks.aborted() end)
+			if not ok then log_warning("DE-BATTLE_FX ABORT_HOOK_FAILED source=" .. self.Source) end
+		end
+		log_warning("DE-BATTLE_FX INTRO_ABORT reason=" .. tostring(reason) .. " at=" .. tostring(self.Elapsed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandOver()
+		-- The shared cover starts fully black in the same frame, then routes, settles and reveals the board.
+		local action, payload = self.RouteAction, self.RoutePayload
+		self.RouteAction, self.RoutePayload = "", ""
+		local reveal = _UIPresentationRuleCatalogLogic:GetNumber("DUNGEON_BATTLE_ENTER_REVEAL_SECONDS")
+		local hooks = self.Hooks
+		self.Mode = ""
+		local handed = _IllustratedLoadingLogic:BeginCoveredRoute(action, payload, 0, reveal > 0 and reveal or 0.45, nil)
+		if hooks ~= nil and hooks.covered ~= nil then
+			-- The screen the press came from is cleared only now, behind full black.
+			local ok = pcall(function() hooks.covered() end)
+			if not ok then log_warning("DE-BATTLE_FX COVERED_HOOK_FAILED source=" .. self.Source) end
+		end
+		self:Hide("HANDED")
+		log("[VRF] DE-BATTLE_FX HANDOVER action=" .. action .. " covered=" .. tostring(handed))
+		if not handed then _UIScreenStateLogic:Navigate(action, payload) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowResult(boolean won)
+		-- Regular battle result banner over the finished board; the black exit cover hides it.
+		if not isvalid(self.Root) then return end
+		if self.Mode == "INTRO" then self:Abort("RESULT") end
+		self:ResetParts()
+		self.Mode = "RESULT"
+		self.ResultWon = won
+		self.Elapsed = 0
+		if isvalid(self.Result) then self.Result.Enable = true end
+		if isvalid(self.VictoryBanner) then self.VictoryBanner.Enable = won end
+		if isvalid(self.DefeatBanner) then self.DefeatBanner.Enable = not won end
+		if isvalid(self.Burst) then self.Burst.Enable = won end
+		if isvalid(self.SlashA) then self.SlashA.Enable = won end
+		if isvalid(self.ResultLabel) then
+			local text = self.ResultLabel.TextGUIRendererComponent
+			text.Text = _PresentationCopyCatalogLogic:Text(won and "ui.combat.transition.victory" or "ui.combat.transition.defeat")
+			text.FontColor = won and Color(1, 0.88, 0.5, 1) or Color(0.8, 0.84, 0.92, 1)
+		end
+		self:Show()
+		if not won or _AudioCueLogic.BattleVictorySoundEnabled then
+			_BGMStateLogic:Hush(0.35)
+			_AudioCueLogic:Play(won and "BATTLE_RESULT_VICTORY" or "BATTLE_RESULT_DEFEAT")
+		end
+		self:TickResult(0)
+		log("[VRF] DE-BATTLE_FX RESULT_SHOW won=" .. tostring(won))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideResult(string reason)
+		-- Clears a result banner left behind when its battle board is released.
+		if self.Mode ~= "RESULT" then return end
+		self:Hide(reason)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide(string reason)
+		-- Turns the overlay off and releases transition ownership.
+		local mode = self.Mode
+		if mode == "INTRO" or mode == "ABORT" then self.RouteAction, self.RoutePayload = "", "" end
+		self.Mode = ""
+		self.Hooks = nil
+		self.Covered = false
+		if isvalid(self.Root) then self.Root.Enable = false end
+		_UITransitionStatusLogic:SetBusy("BATTLE_FX", false)
+		if mode ~= "" then log("DE-BATTLE_FX HIDE reason=" .. tostring(reason) .. " mode=" .. mode) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show()
+		-- Draws above every screen group; the shared black cover is raised above this again when it starts.
+		self.Root.Enable = true
+		if self.RootCanvas ~= nil then
+			self.RootCanvas.GroupAlpha = 1
+			self.RootCanvas.BlocksRaycasts = true
+		end
+		_UIViewportLayoutLogic:CoverScreen(self.Root, 64)
+		local group = self.Root.Parent
+		if isvalid(group) then
+			group.Enable = true
+			_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetParts()
+		-- Puts every part in its hidden rest pose so intro and result never inherit each other's frame.
+		for _, entity in ipairs({ self.Burst, self.SlashA, self.SlashB, self.SlashC, self.Emblem, self.Title,
+			self.ShutterL, self.ShutterR, self.Result }) do
+			if isvalid(entity) then
+				entity.Enable = false
+				self:Place(entity, 0, 0, 1, 1, 0)
+				self:SetAlpha(entity, 0)
+			end
+		end
+		self:SetShade(0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Place(Entity entity, number x, number y, number scaleX, number scaleY, number degrees)
+		-- Writes one part's position, scale and rotation.
+		if not isvalid(entity) then return end
+		local transform = entity.UITransformComponent
+		transform.anchoredPosition = Vector2(x, y)
+		transform.UIScale = Vector3(scaleX, scaleY, 1)
+		transform.UIRotation = Vector3(0, 0, degrees)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetAlpha(Entity entity, number alpha)
+		-- Every animated part carries its own CanvasGroup so text outlines fade with their fill.
+		if isvalid(entity) and entity.CanvasGroupComponent ~= nil then
+			entity.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, alpha))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetShade(number alpha)
+		-- The full-screen veil is plain black; only its alpha moves.
+		if isvalid(self.Shade) then
+			self.Shade.SpriteGUIRendererComponent.Color = Color(0, 0, 0, math.max(0, math.min(1, alpha)))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Clamp01(number value)
+		-- Clamps a timeline fraction to 0..1.
+		return math.max(0, math.min(1, value))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number EaseOut(number t)
+		-- Cubic ease-out.
+		local u = 1 - self:Clamp01(t)
+		return 1 - u * u * u
+	end
+
+	@ExecSpace("ClientOnly")
+	method number EaseIn(number t)
+		-- Cubic ease-in.
+		local u = self:Clamp01(t)
+		return u * u * u
+	end
+
+	@ExecSpace("ClientOnly")
+	method number EaseOutBack(number t)
+		-- Overshoots slightly past the target before settling, for the emblem and banner slam.
+		local u = self:Clamp01(t) - 1
+		local s = 1.9
+		return 1 + (s + 1) * u * u * u + s * u * u
+	end
+
+	@ExecSpace("ClientOnly")
+	method number EaseOutBounce(number t)
+		-- A heavy plaque landing with two small bounces, for the defeat banner.
+		local u = self:Clamp01(t)
+		if u < 1 / 2.75 then return 7.5625 * u * u end
+		if u < 2 / 2.75 then u -= 1.5 / 2.75 return 7.5625 * u * u + 0.75 end
+		if u < 2.5 / 2.75 then u -= 2.25 / 2.75 return 7.5625 * u * u + 0.9375 end
+		u -= 2.625 / 2.75
+		return 7.5625 * u * u + 0.984375
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickSlash(Entity slash, number t, number start, number y, number degrees)
+		-- One blade-light streak crossing the screen along its own angle.
+		if not isvalid(slash) then return end
+		local p = (t - start) / 0.3
+		if p <= 0 or p >= 1 then self:SetAlpha(slash, 0) return end
+		local travel = -520 + 1040 * self:EaseOut(p)
+		local radians = math.rad(degrees)
+		self:Place(slash, math.cos(radians) * travel, y + math.sin(radians) * travel, 0.35 + 1.25 * self:EaseOut(p), 1, degrees)
+		self:SetAlpha(slash, p < 0.2 and p / 0.2 or 1 - (p - 0.2) / 0.8)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickIntro(number delta)
+		-- Timeline in reference seconds (1.6 s total), scaled to the catalog length.
+		self.Elapsed += delta
+		local t = self.Elapsed * 1.6 / math.max(0.1, self.IntroSeconds)
+		local shade = t < 0.25 and 0.62 * self:EaseOut(t / 0.25)
+			or (t < 1.25 and 0.62 or 0.62 + 0.38 * self:EaseOut((t - 1.25) / 0.3))
+		self:SetShade(shade)
+		self:TickSlash(self.SlashA, t, 0.03, 140, -17)
+		self:TickSlash(self.SlashB, t, 0.11, -30, 13)
+		self:TickSlash(self.SlashC, t, 0.19, -190, -17)
+		if t >= 0.3 then
+			local p = (t - 0.3) / 0.35
+			self:Place(self.Burst, 0, 40, 0.3 + 0.95 * self:EaseOut(p), 0.3 + 0.95 * self:EaseOut(p), -t * 28)
+			self:SetAlpha(self.Burst, p < 1 and 0.9 * self:EaseOut(p) or 0.9 - 0.15 * self:Clamp01(t - 0.65))
+		end
+		if t >= 0.3 then
+			local p = (t - 0.3) / 0.25
+			local scale = 2.6 - 1.6 * self:EaseOutBack(p)
+			local shakeX, shakeY = 0, 0
+			if t >= 0.55 and t < 0.8 then
+				local fade = 1 - (t - 0.55) / 0.25
+				shakeX, shakeY = math.sin(t * 95) * 14 * fade, math.cos(t * 81) * 10 * fade
+			elseif t >= 0.8 then
+				scale = 1 + 0.025 * math.sin((t - 0.8) * 9)
+			end
+			self:Place(self.Emblem, shakeX, 40 + shakeY, scale, scale, 0)
+			self:SetAlpha(self.Emblem, p * 2.5)
+		end
+		if t >= 0.5 then
+			local p = (t - 0.5) / 0.22
+			local scale = 1.7 - 0.7 * self:EaseOutBack(p)
+			self:Place(self.Title, 0, -250, scale, scale, 0)
+			self:SetAlpha(self.Title, p * 1.5)
+		end
+		-- Two black shutters close diagonally over everything; the veil reaches full black under them.
+		local shut = self:EaseIn((t - 1.1) / 0.4)
+		self:Place(self.ShutterL, -2400 + 1840 * shut, 0, 1, 1, 17)
+		self:Place(self.ShutterR, 2400 - 1840 * shut, 0, 1, 1, 17)
+		self:SetAlpha(self.ShutterL, t >= 1.1 and 1 or 0)
+		self:SetAlpha(self.ShutterR, t >= 1.1 and 1 or 0)
+		if not self.Covered and t >= 1.6 then
+			self.Covered = true
+			self:SetShade(1)
+			log("[VRF] DE-BATTLE_FX INTRO_COVERED routeQueued=" .. tostring(self.RouteAction ~= ""))
+			if self.RouteAction ~= "" then self:HandOver() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickResult(number delta)
+		-- Victory slams a gold plaque over a light burst and sweeps a shine; defeat drops a tarnished plaque.
+		self.Elapsed += delta
+		local t = self.Elapsed
+		self:SetShade((self.ResultWon and 0.45 or 0.6) * self:EaseOut(t / 0.35))
+		local banner = self.Result
+		if self.ResultWon then
+			local p = t / 0.35
+			local scale = 2 - self:EaseOutBack(p)
+			self:Place(banner, 0, 40, scale, scale, 0)
+			self:SetAlpha(banner, p * 3)
+			local q = (t - 0.05) / 0.4
+			local burstScale = 0.4 + 1.1 * self:EaseOut(q)
+			self:Place(self.Burst, 0, 40, burstScale, burstScale, -t * 22)
+			self:SetAlpha(self.Burst, q <= 0 and 0 or 0.85 * self:EaseOut(q))
+			local s = (t - 0.45) / 0.45
+			if s > 0 and s < 1 then
+				self:Place(self.SlashA, -620 + 1240 * self:EaseOut(s), 40, 0.45, 1.4, -14)
+				self:SetAlpha(self.SlashA, 0.75 * math.sin(math.pi * s))
+			else
+				self:SetAlpha(self.SlashA, 0)
+			end
+		else
+			local p = t / 0.55
+			local fall = 1 - self:EaseOutBounce(p)
+			self:Place(banner, 0, 40 + 180 * fall, 1, 1, 0)
+			self:SetAlpha(banner, p * 4)
+		end
+		if isvalid(self.ResultLabel) then
+			local p = (t - 0.15) / 0.25
+			local scale = p <= 0 and 1.6 or 1.6 - 0.6 * self:EaseOutBack(p)
+			self:Place(self.ResultLabel, 0, -6, scale, scale, 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Drives the active timeline; a stalled intro gives control back instead of holding black.
+		if self.Mode == "" or delta <= 0 then return end
+		if self.Mode == "INTRO" then
+			self:TickIntro(delta)
+			if self.Mode ~= "INTRO" then return end
+			local pending = true
+			if self.Hooks ~= nil and self.Hooks.pending ~= nil then
+				local ok, value = pcall(function() return self.Hooks.pending() end)
+				pending = ok and value == true
+			end
+			if self.RouteAction == "" and not pending and self.Elapsed >= 0.1 then
+				self:Abort("NO_ROUTE")
+			elseif self.Elapsed >= self.IntroSeconds + self.WaitLimit then
+				self:Abort("ROUTE_TIMEOUT")
+			end
+			return
+		end
+		if self.Mode == "ABORT" then
+			self.AbortElapsed += delta
+			if self.RootCanvas ~= nil then self.RootCanvas.GroupAlpha = 1 - self:Clamp01(self.AbortElapsed / 0.3) end
+			if self.AbortElapsed >= 0.3 then self:Hide("ABORTED") end
+			return
+		end
+		if self.Mode == "RESULT" then self:TickResult(delta) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases transition ownership with the client session.
+		self:Hide("END_PLAY")
+	end
+end

@@ -18,22 +18,33 @@ script LiveOpsOverrideSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table DecodeStoredState(string raw, boolean missing)
+		-- Decode independently of I/O so absence cannot hide an existing empty or malformed document.
+		if raw == "" and missing then return { ok = true,
+			data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } } end
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decodedOk or type(decoded) ~= "table" or decoded.schemaVersion ~= 1 or type(decoded.items) ~= "table"
+			or (decoded.revision ~= nil and not _CoreSchemaLogic:IsFiniteInteger(decoded.revision, 0, 9007199254740990))
+			or (decoded.items.schemaVersion ~= nil and decoded.items.schemaVersion ~= 1) then
+			return { ok = false, code = "LIVEOPS_OVERRIDE_INVALID" }
+		end
+		return { ok = true, data = decoded }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Load(string policyKey, string stateKey)
+		-- Only a missing key is a new document; malformed existing values must not enter initialization.
 		local storageName = _SharedStoragePolicyCatalogLogic:GetString(policyKey)
 		if storageName == "" then return { ok = false, code = "STORAGE_POLICY_MISSING" } end
 		local loaded = _SharedStorageLogic:Get(storageName, stateKey)
 		if not loaded.ok then return { ok = false, code = loaded.code, nativeCode = loaded.nativeCode,
 			resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
-		if loaded.value == "" then return { ok = true, storageName = storageName, raw = "",
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted,
-			stale = loaded.stale,
-			data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } } end
-		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not decodedOk or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.items) ~= "table" then
+		local decoded = self:DecodeStoredState(loaded.value, loaded.missing ~= false)
+		if not decoded.ok then
 			_SharedStorageLogic:RecordCorrupt(storageName, stateKey, loaded.value, "LIVEOPS_OVERRIDE_INVALID")
 			return { ok = false, code = "LIVEOPS_OVERRIDE_INVALID" }
 		end
-		return { ok = true, storageName = storageName, raw = loaded.value, data = decoded,
+		return { ok = true, storageName = storageName, raw = loaded.value, data = decoded.data,
 			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, stale = loaded.stale }
 	end
 

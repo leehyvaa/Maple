@@ -318,7 +318,7 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BuildPendingSkillQueue()
-		-- A new offer owns one acquisition; multiple general candidates exist only in frozen legacy offers.
+		-- New level-ups supply instructor inheritance; general candidates are saved legacy acquisition rights.
 		self.PendingSkillQueue = {}
 		local seen = {}
 		for _, skillId in ipairs(self.GeneralSkillIds or {}) do
@@ -381,11 +381,12 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenLevelUpSummary(table payload)
-		-- Shows post-settlement level-up stats before any skill choice step.
+		-- Shares the growth panel and radar animation with a committed awakening, without changing level.
 		self:InvalidatePendingRequest()
 		self:CloseSkillConfirmPopup()
 		self.Mode = "LEVEL_UP_SUMMARY"
-		self.ParentReturnMode = "LEVEL_UP_SUMMARY"
+		self.ParentReturnMode = payload.returnMode == "AWAKENING" and "AWAKENING" or "LEVEL_UP_SUMMARY"
+		self.GrowthInputGuard = 0
 		self.SkillStep = "ASK"
 		self.CharacterId = payload.characterId or ""
 		self.OfferId = payload.offerId or ""
@@ -1092,7 +1093,8 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderLevelUpSummaryMode()
 		-- Renders the level-up summary mode without exposing its controls to other modes.
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.growthqueue.001")
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(self.ParentReturnMode == "AWAKENING"
+			and "ui.character.growth.awakening_title" or "ui.growthqueue.001")
 		self.GuideText.Text = self.LevelUpSummaryText
 		self.GuideText.Entity.Enable = not self.GrowthLayout
 		self.SelectedText.Entity.Enable = not self.GrowthLayout
@@ -1474,8 +1476,10 @@ script SkillChoiceUILogic extends Logic
 			if self.GrowthInputGuard > 0 then return end
 			if _CharacterGrowthPresentationLogic:FinishAnimation() then self.GrowthInputGuard = 0.18 return end
 			self.GrowthInputGuard = 0.25
-			_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
-			return
+			if self.ParentReturnMode ~= "AWAKENING" then
+				_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
+				return
+			end
 		end
 		self:InvalidatePendingRequest()
 		_CharacterGrowthPresentationLogic:Clear()
@@ -1651,10 +1655,14 @@ script SkillChoiceUILogic extends Logic
 		if operation == "ResolveSkillChoice" then
 			local response = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SKILL_REFUND_RESULT")
 			local refund = response ~= nil and response.masteryRefund or nil
-			if refund ~= nil and refund.duplicate ~= true then
-				local feedback = refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
-					or _SkillRulePresentationLogic:MasteryRefundAmountText(refund.stones or 0, false)
-				_ToastPresenterLogic:ShowText(feedback, {}, "INFO", "skill-refund-" .. tostring(envelope.clientActionId or ""), 3)
+			if type(refund) == "table" and refund.duplicate ~= true and refund.preserved ~= true then
+				local stones = math.max(0, math.floor(tonumber(refund.stones) or 0))
+				local queued = false
+				if stones > 0 then
+					-- Display only: the committed response already credited these stones.
+					queued = _RewardAcquireOverlayLogic:Show({{ itemId = "mastery_stone", amount = stones }}, "SKILL_MASTERY_REFUND")
+				end
+				log("[VRF] SKILL_MASTERY_REFUND source=CHOICE stones=" .. tostring(stones) .. " queued=" .. tostring(queued))
 			end
 		end
 		self.ScreenRoot.Enable = false

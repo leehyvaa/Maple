@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[4]
 def journal_harness():
     h = create_harness()
     h.lua.execute("""
+        -- No lost-battle pushback walk is pending in these fixtures (2026-10-13).
+        _ManualCombatOutcomePresenterLogic={GetRetreatCameraNodeId=function() return '' end}
         function Vector2(x,y) return {x=x,y=y,__type='Vector2'} end
         function Vector3(x,y,z) return {x=x,y=y,z=z,__type='Vector3'} end
         function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
@@ -279,6 +281,8 @@ def resume_harness():
             RenderNodes=function(self,rows) assert(#rows==2); observed.nodes=observed.nodes+1 end,
             RenderEdges=function(self,rows) assert(#rows==2); observed.edges=observed.edges+1 end,
             SetNodeButtonsEnabled=function(self,manual,moves,enabled) observed.nodeInput=enabled end}
+        _ManualExplorationFogPresenterLogic={IsShowing=function() return true end,Sync=function() end}
+        _ManualExplorationBrawlPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
         _ExplorationResourceDeltaPresenterLogic={Observe=function(self,id,party)
             assert(id=='resume-run' and party.partyId=='P01') end}
         _ManualExplorationProjectionPolicyLogic={SupportRefreshInventory=function(self,view)
@@ -1343,11 +1347,11 @@ class FootprintContractRegression(unittest.TestCase):
             local p=setupPresenter()
             assert(p:TraceText({isOwn=true,freshness='RECENT'})=='내 탐험대의 흔적입니다.')
             assert(p:TraceText({isOwn=true,freshness='OLD'})=='내 탐험대의 흔적입니다.')
-            local unknown='\\n이동 방향은 알 수 없습니다.'
-            assert(p:TraceText({freshness='RECENT'})=='다른 탐험대가 지나간 선명한 흔적입니다.'..unknown)
-            assert(p:TraceText({freshness='OLD'})=='다른 탐험대가 지나간 흐릿한 흔적입니다.'..unknown)
-            assert(p:TraceText({freshness='UNKNOWN'})=='다른 탐험대가 지나간 흔적입니다.'..unknown)
-            assert(p:TraceText({})=='다른 탐험대가 지나간 흔적입니다.'..unknown)
+            assert(p:TraceText({freshness='RECENT'})=='다른 탐험대가 지나간 선명한 흔적입니다.')
+            assert(p:TraceText({freshness='OLD'})=='다른 탐험대가 지나간 흐릿한 흔적입니다.')
+            assert(p:TraceText({freshness='UNKNOWN'})=='다른 탐험대가 지나간 흔적입니다.')
+            assert(p:TraceText({fromNodeId='N2',toNodeId='N1'})=='다른 탐험대가 지나간 흔적입니다.')
+            assert(p:TraceText({})=='다른 탐험대가 지나간 흔적입니다.')
         ''')
 
     def test_long_tooltip_can_be_entered_scrolled_and_closed(self):

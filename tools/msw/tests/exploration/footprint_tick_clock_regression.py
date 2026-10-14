@@ -23,8 +23,8 @@ class FootprintTickClockRegression(unittest.TestCase):
             for i,position in ipairs(actual) do
                 assert(position.x==expected[i].x and position.y==expected[i].y)
             end
-            p:RenderFootprints(run,viewer,{{nodeId='N1',segmentFromNodeId='N1',
-                segmentToNodeId='N2',tier='PRESENCE',freshness='RECENT'}})
+            p:RenderFootprints(run,viewer,{{nodeId='N1',fromNodeId='N1',
+                toNodeId='N2',tier='PRESENCE_ONLY',freshness='RECENT'}})
             assert(p.Markers['EDGE_N1:N2_1'].entity.Enable)
             run.graph.nodeLayout.N3={x=120,y=0}
             assert(#p:FootprintPositionsAtScale(run,'N1','N2',1)==0,
@@ -51,7 +51,7 @@ class FootprintTickClockRegression(unittest.TestCase):
         h.lua.execute('''
             local p=setupPresenter(); local run,viewer=scenario()
             run.graph.nodeLayout={schemaVersion=1,N1={x=0,y=0},N2={x=160,y=0}}
-            local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
+            local trace={nodeId='N1',fromNodeId='N1',toNodeId='N2',tier='PRESENCE_ONLY'}
             p:RenderFootprints(run,viewer,{trace})
             local mark=p.Markers['EDGE_N1:N2_1']
             assert(mark and mark.entity.Enable and mark.entity.SpriteGUIRendererComponent.Enable,
@@ -95,7 +95,7 @@ class FootprintTickClockRegression(unittest.TestCase):
         h = footprint_harness()
         h.lua.execute('''
             local p=setupPresenter();local run,viewer=scenario()
-            local traces={{nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}}
+            local traces={{nodeId='N1',fromNodeId='N1',toNodeId='N2',tier='PRESENCE_ONLY'}}
             local before=p:BuildFootprintSignature(run,viewer,traces)
             run.graph.nodeLayout.N9={x=120,y=32}
             local after=p:BuildFootprintSignature(run,viewer,traces)
@@ -113,7 +113,7 @@ class FootprintTickClockRegression(unittest.TestCase):
                 run.graph.nodeLayout={N1={x=0,y=0},N2={x=target[1],y=target[2]}}
                 run.graph.edgeOrder={{fromNodeId='N1',toNodeId='N2'}}
                 p:RenderFootprints(run,viewer,{{nodeId='N1',noticeId=target[1]..':'..target[2],
-                    segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE',freshness='RECENT'}})
+                    fromNodeId='N1',toNodeId='N2',tier='PRESENCE_ONLY',freshness='RECENT'}})
                 local count=0
                 for key,entry in pairs(p.Markers) do
                     if entry.entity.Enable and string.find(key,'EDGE_',1,true)==1 then
@@ -150,7 +150,7 @@ class FootprintTickClockRegression(unittest.TestCase):
         h.lua.execute('''
             local p=setupPresenter(); local run,viewer=scenario()
             run.graph.nodeLayout={N1={x=0,y=0},N2={x=160,y=0}}
-            local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
+            local trace={nodeId='N1',fromNodeId='N1',toNodeId='N2',tier='PRESENCE_ONLY'}
             p:RenderFootprints(run,viewer,{trace})
             assert(p.Markers['EDGE_N1:N2_1'].entity.Enable)
             run.graph.nodeLayout.N2.x=240;run.graph.nodeLayout.N3={x=120,y=0}
@@ -238,27 +238,27 @@ class FootprintTickClockRegression(unittest.TestCase):
             assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
         ''')
 
-    def test_presence_discloses_only_canonical_segment_and_dense_close_side_lane(self):
+    def test_presence_discloses_actual_direction_without_age_or_direction_copy(self):
         h = footprint_harness()
         h.lua.execute('''
             local run,viewer=scenario(); viewer.sense=10
             local source={partyId='P02',createdTick=80,expiresTick=110,fromNodeId='N2',toNodeId='N1',hiderSense=10}
             run.traces={N1={source}}; scan(run,viewer,'N1')
             local traces=projected(run,viewer)
-            assert(#traces==1 and traces[1].fromNodeId=='' and traces[1].toNodeId=='')
+            assert(#traces==1 and traces[1].fromNodeId=='N2' and traces[1].toNodeId=='N1')
             assert(traces[1].segmentFromNodeId=='N1' and traces[1].segmentToNodeId=='N2')
-            assert(traces[1].directionKnown==false and traces[1].ageTicks==nil)
+            assert(traces[1].directionKnown==true and traces[1].ageTicks==nil)
             local p=setupPresenter(); p:RenderFootprints(run,viewer,traces)
-            local first=p.Markers['EDGE_N1:N2_1'].entity
-            local second=p.Markers['EDGE_N1:N2_2'].entity
-            assert(first.UITransformComponent.UIRotation.z==-90)
+            local first=p.Markers['EDGE_N2:N1_1'].entity
+            local second=p.Markers['EDGE_N2:N1_2'].entity
+            assert(first.UITransformComponent.UIRotation.z==90)
             assert(math.abs(first.UITransformComponent.anchoredPosition.y)==0)
             assert(first.UITransformComponent.RectSize.x==33)
-            assert(second.UITransformComponent.anchoredPosition.x-first.UITransformComponent.anchoredPosition.x==30)
-            assert(p.Markers['EDGE_N1:N2_4'].entity.Enable,'240 UI unit passage must show four steps')
+            assert(math.abs(second.UITransformComponent.anchoredPosition.x-first.UITransformComponent.anchoredPosition.x)==30)
+            assert(p.Markers['EDGE_N2:N1_4'].entity.Enable,'240 UI unit passage must show four steps')
             assert(not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
             local text=p:TraceText(traces[1])
-            assert(string.find(text,'trace.direction_unknown',1,true) and not string.find(text,' → ',1,true))
+            assert(not string.find(text,'trace.direction_unknown',1,true) and not string.find(text,' → ',1,true))
             run.graph.edgeOrder={};p:RenderFootprints(run,viewer,traces)
             assert(not first.Enable and not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
         ''')
@@ -320,7 +320,7 @@ class FootprintTickClockRegression(unittest.TestCase):
         h = footprint_harness()
         h.lua.execute('''
             local p=setupPresenter();local run,viewer=scenario()
-            local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
+            local trace={nodeId='N1',fromNodeId='N1',toNodeId='N2',tier='PRESENCE_ONLY'}
             run.graph.nodeLayout={N1={x=0,y=0},N2={x=145,y=0}}
             local compact=p:FootprintLayout(run,'N1','N2')
             assert(compact.scale==1 and #compact.positions==1)
@@ -353,6 +353,8 @@ class FootprintTickClockRegression(unittest.TestCase):
 
     def test_dungeon_tick_expires_traces_without_actions_and_boundary_failure_restores_them(self):
         h = footprint_harness()
+        queries = h.load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason'})
+        h.lua.globals()._ExplorationRunQueryLogic.GetPlayerPreparationStopReason = queries.GetPlayerPreparationStopReason
         h.load_class('ManualExplorationRunDomainLogic', {'AdvanceDungeonTick'})
         h.load_class('SharedBossClockSupportLogic', {'ApplyDungeonBoundary'})
         h.lua.execute('''

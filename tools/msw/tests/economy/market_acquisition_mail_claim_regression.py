@@ -20,7 +20,8 @@ class MarketAcquisitionMailClaimRegression(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         self.h.load_class("TransferMarketApplicationLogic", {
-            "SyncEntitlements", "SyncEntitlementsClaiming", "WithAcquisitionMails"})
+            "SyncEntitlements", "SyncEntitlementsClaiming", "SyncEntitlementBatch",
+            "ProjectAfterEntitlements", "WithAcquisitionMails"})
         self.lua.execute(r'''
             app = _TransferMarketApplicationLogic
             acked, pushed, committed = {}, {}, 0
@@ -106,7 +107,7 @@ class MarketAcquisitionMailClaimRegression(unittest.TestCase):
             function sorted(t) table.sort(t); return table.concat(t, ',') end
         ''')
 
-    def test_background_sync_lands_refunds_but_leaves_won_members_in_the_mailbox(self):
+    def test_background_sync_leaves_both_refunds_and_won_members_for_mailbox_claim(self):
         result = self.lua.eval("""(function()
             local chars = newCharacters()
             local owner, gold = newOwner(chars)
@@ -114,7 +115,7 @@ class MarketAcquisitionMailClaimRegression(unittest.TestCase):
                 {{entitlementId='refund:1', amount=500}}))
             return r.ok, #chars:GetData().characters, gold['refund:1'], sorted(acked), #pushed, next(r.held) == nil
         end)()""")
-        self.assertEqual((True, 0, 500, "refund:1", 0, True), tuple(result))
+        self.assertEqual((True, 0, None, "", 0, True), tuple(result))
 
     def test_claiming_one_mail_imports_only_that_member_and_reveals_it(self):
         result = self.lua.eval("""(function()

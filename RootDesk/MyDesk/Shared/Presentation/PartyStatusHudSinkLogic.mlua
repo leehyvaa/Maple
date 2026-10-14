@@ -21,6 +21,51 @@ script PartyStatusHudSinkLogic extends Logic
 	-- With no screen registered every method is a no-op, which is the correct behaviour: the HUD
 	-- screen is client-only and may not exist yet when a presenter fires.
 	property table Handlers = nil
+	-- The in-battle live combat analysis panel lives in the same HUD file and binds separately (2026-10-13).
+	property table LiveAnalysisHandlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLiveAnalysisHandlers(table handlers)
+		-- Called once by CombatLiveAnalysisUILogic; same closure inversion as RegisterHandlers.
+		self.LiveAnalysisHandlers = handlers
+		log("DE-ARCH LIVE_ANALYSIS_SINK_BOUND handlers=" .. tostring(handlers ~= nil))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginLiveAnalysis(table replay)
+		-- A battle replay began on the placement board.
+		local handlers = self.LiveAnalysisHandlers
+		if handlers ~= nil and handlers.begin ~= nil then handlers.begin(replay) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLiveAnalysisMember(integer index, table cue)
+		-- One local party slot spawned.
+		local handlers = self.LiveAnalysisHandlers
+		if handlers ~= nil and handlers.slot ~= nil then handlers.slot(index, cue) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity LiveAnalysisSkillRow(string unitId)
+		-- The local member's active-skill row inside the analysis panel (nil for other units or no panel).
+		local handlers = self.LiveAnalysisHandlers
+		if handlers == nil or handlers.skillRow == nil then return nil end
+		return handlers.skillRow(unitId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLiveAnalysisCue(table cue)
+		-- Hot path: one closure call per shown replay cue.
+		local handlers = self.LiveAnalysisHandlers
+		if handlers ~= nil and handlers.cue ~= nil then handlers.cue(cue) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndLiveAnalysis(string reason)
+		-- The board was reset.
+		local handlers = self.LiveAnalysisHandlers
+		if handlers ~= nil and handlers.finish ~= nil then handlers.finish(reason) end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()

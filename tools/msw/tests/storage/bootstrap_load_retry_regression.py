@@ -59,6 +59,11 @@ class BootstrapLoadRetryRegressionTests(unittest.TestCase):
                 return delay + 0.25
             end }
             _TimerService = { SetTimerOnce = function(self, callback, delay)
+                -- These tests assert the state after the notice interval; retry timers stay queued.
+                if delay == 5 and test_manager._T.persistenceTerminal then
+                    if test_timer_id > 0 then callback() end
+                    return test_timer_id
+                end
                 table.insert(test_timers, { callback = callback, delay = delay })
                 return test_timer_id
             end }
@@ -379,6 +384,8 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert((interval==30 or interval==rewrite_policy.AUTOSAVE_INTERVAL_SECONDS) and delay==interval)
                 table.insert(rewrite_timers,{kind=kind,callback=callback});return #rewrite_timers
             end,SetTimerOnce=function(_,callback,delay)
+                -- Fast-forward only the terminal notice, not bootstrap retries or autosaves.
+                if delay==5 and rewrite_manager._T.persistenceTerminal then callback();return 99 end
                 table.insert(rewrite_timers,{kind='retry',callback=callback});return #rewrite_timers
             end,ClearTimer=function() end}
             local function make_storage(owner)
@@ -459,8 +466,8 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 rewrite_components['script.RunHistoryComponent']=rewrite_history
                 rewrite_components['script.CharacterDataComponent'].ReconcileRunLocks=function()
                     return {changed=false} end
-                rewrite_manager=setmetatable({Entity=rewrite_owner},{__index=_PlayerDBManagerComponent})
-                rewrite_coordinator=setmetatable({Entity=rewrite_owner},{__index=_PlayerSaveCoordinatorComponent})
+                rewrite_manager=setmetatable({Entity=rewrite_owner,_T={}},{__index=_PlayerDBManagerComponent})
+                rewrite_coordinator=setmetatable({Entity=rewrite_owner,_T={}},{__index=_PlayerSaveCoordinatorComponent})
                 rewrite_bridge=setmetatable({Entity=rewrite_owner,SecurityReady=true,_T={}},
                     {__index=_GameRequestBridgeComponent})
                 rewrite_components['script.PlayerDBManagerComponent']=rewrite_manager

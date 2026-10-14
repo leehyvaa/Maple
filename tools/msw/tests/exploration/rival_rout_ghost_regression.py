@@ -82,6 +82,8 @@ class RivalRoutGhostRegression(unittest.TestCase):
             'UseRun', 'ClearVisuals', 'OnUpdate', 'UpdateRivalGhost', 'OnEndPlay', 'DeferSettlement'})
         self.lua.execute('''
         function isvalid(e) return type(e)=='table' and not e.destroyed end
+        _ManualExplorationFogPresenterLogic={Hide=function() end,Release=function() end}
+        _ManualExplorationBrawlPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
         function Vector2(x,y) return {x=x,y=y} end
         function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
         MapleAvatarBodyActionState={Dead='dead',Stand='stand'}

@@ -1,4 +1,9 @@
-"""Combat skill HUD under the party portraits + side cast feed; native UI doubles, not Maker proof."""
+"""Combat skill rows + side cast feed; native UI doubles, not Maker proof.
+
+2026-10-13: the battle screen no longer shows the top-left portrait/HP cards. Local members' active skills
+(clockwise cooldown) sit in a row under their card in the live analysis panel; rival expedition skills stay
+under the rival HUD portraits.
+"""
 import json
 import subprocess
 import sys
@@ -20,7 +25,7 @@ class PartySkillHud(unittest.TestCase):
         self.h.load_class('ItemGradePresentationLogic', only={'GradeColorHex'})
         self.h.load_class('MonsterInfoTooltipPresenterLogic', only={'PaintCooldown', 'ShowSkillEntry',
             'ShowSkill', 'BaseSkillDescription', 'GradeLine', 'SkillIconRuid'})
-        self.h.load_class('PartyStatusHudSinkLogic', only={'MapReplayUnit'})
+        self.h.load_class('PartyStatusHudSinkLogic', only={'MapReplayUnit', 'LiveAnalysisSkillRow'})
         self.lua = self.h.lua
         self.lua.execute('''
             ImageType.Filled=3;FillMethodType={Radial360=3}
@@ -70,7 +75,17 @@ class PartySkillHud(unittest.TestCase):
                 return slot
             end}
             function card(side,index) return _PartyStatusHudPresenterLogic:GetEntity(_PartyStatusHudPresenterLogic:MemberRootPath(side,index)) end
-            function skillRow(side,index) return card(side,index):GetChildByName('Skills') end
+            -- Local members resolve their row through the live analysis panel (CombatLiveAnalysisUILogic.SkillRow).
+            function analysisRow(index) return _PartyStatusHudPresenterLogic:GetEntity('/ui/PartyStatusHudUI/ScreenRoot/LiveAnalysis/Panel/Row'..index..'/Skills') end
+            analysisMembers={C01=1,C02=2}
+            _PartyStatusHudSinkLogic.LiveAnalysisHandlers={skillRow=function(id)
+                local index=analysisMembers[id]
+                return index~=nil and analysisRow(index) or nil
+            end}
+            function skillRow(side,index)
+                if side=='player' then return analysisRow(index) end
+                return card(side,index):GetChildByName('Skills')
+            end
             function skillSlot(index,side,member) return skillRow(side or 'player',member or 1):GetChildByName('Skill'..index) end
             hudTooltip=_PartyStatusHudPresenterLogic:GetEntity('/ui/PartyStatusHudUI/ScreenRoot/BossSkillTooltip')
             p:Begin({stepSeconds=.05})
@@ -79,10 +94,10 @@ class PartySkillHud(unittest.TestCase):
                 p:Spawn({unitId=id,appearance={face=id},inspection={skills=skills or {},effects=effects or {},stats={}}},record)
                 return record
             end
-            function enemy(id,boss,avatar)
+            function enemy(id,boss,avatar,skills)
                 local record={team=avatar and 'ENEMY' or 'MONSTER',avatar=avatar==true,boss=boss,displayName='적 '..id,dead=false,
                     hpText=entity(),entity=entity(),visual={stand='0123456789abcdef0123456789abcdef'}}
-                p:Spawn({unitId=id,inspection={skills={},effects={}}},record)
+                p:Spawn({unitId=id,inspection={skills=skills or {},effects={}}},record)
                 return record
             end
             activeId='skill_monster_mon_evil_eye'
@@ -97,11 +112,12 @@ class PartySkillHud(unittest.TestCase):
             end
         ''')
 
-    def test_skill_cooldown_under_portrait_tracks_replay_ticks_projection_and_death(self):
+    def test_skill_cooldown_in_analysis_row_tracks_replay_ticks_projection_and_death(self):
         self.lua.execute('''
             actor=party('C01',{{skillId=activeId,readyTick=100,durationTicks=100}})
             local slot=skillSlot(1)
-            assert(skillRow('player',1).Enable,'active skills show under the portrait')
+            assert(skillRow('player',1).Enable,'active skills show in the analysis row')
+            assert(p.HudRows[card('player',1):GetChildByName('Skills').Id]==nil,'the hidden HUD portrait card gets no skills')
             assert(slot.Enable and slot:GetChildByName('Icon').SpriteGUIRendererComponent.ImageRUID==skillRows[activeId].iconRuid)
             assert(slot:GetChildByName('CooldownText').TextGUIRendererComponent.Text=='5')
             _CombatReplayDirectorLogic.CursorTick=60;p:Update(.1,2)
@@ -111,28 +127,45 @@ class PartySkillHud(unittest.TestCase):
             p:Update(0,0)
             assert(slot:GetChildByName('CooldownText').TextGUIRendererComponent.Text=='2','pause keeps the replay deadline')
             p:Apply({type='INSPECTION',tick=60,unitId='C01',inspection={skills={{skillId=activeId,readyTick=70,durationTicks=50}},effects={}}})
+            p:Flush()
             assert(slot:GetChildByName('Cooldown').SpriteGUIRendererComponent.FillAmount==.2,'refund replaces deadline and duration')
             _CombatReplayDirectorLogic.CursorTick=70;p:Update(.1,1)
             assert(not slot:GetChildByName('Cooldown').Enable and slot:GetChildByName('CooldownText').TextGUIRendererComponent.Text=='')
             p:Apply({type='INSPECTION',tick=70,unitId='C01',inspection={skills={{skillId=activeId,readyTick=170,durationTicks=100}},effects={}}})
+            p:Flush()
             actor.dead=true;p:Refresh()
             assert(not slot:GetChildByName('Cooldown').Enable)
         ''')
 
-    def test_passives_stay_off_the_row_and_status_strip_moves_below_rows(self):
+    def test_passives_stay_off_the_row_and_rival_status_strip_moves_below_rows(self):
         self.lua.execute('''
             party('C01',{{skillId=passiveId,readyTick=0,durationTicks=0},{skillId=passiveMonsterId,readyTick=0,durationTicks=0}})
             assert(not skillRow('player',1).Enable,'passive-only characters have no skill row')
-            local strip=card('player',1):GetChildByName('StatusStrip').UITransformComponent
-            assert(strip.anchoredPosition.y==-164)
             local skills={}
             for i=1,4 do skills[i]={skillId=i==4 and uniqueActiveId or activeId,readyTick=0,durationTicks=100} end
             skills[5]={skillId=passiveId,readyTick=0,durationTicks=0}
             p:Apply({type='INSPECTION',tick=1,unitId='C01',inspection={skills=skills,effects={}}})
+            p:Flush()
             assert(skillRow('player',1).Enable and skillSlot(4).Enable and not skillSlot(5).Enable)
-            assert(strip.anchoredPosition.y==-166-2*46,'two rows push the status strip down')
-            enemy('M01',false,false)
-            assert(p.HudRows[skillRow('rival',1).Id]==nil,'monsters never claim a rival portrait row')
+            local playerStrip=card('player',1):GetChildByName('StatusStrip').UITransformComponent
+            assert(playerStrip.anchoredPosition.y==0,'the analysis row never moves the hidden HUD card strip')
+            enemy('M01',false,true,skills)
+            local strip=card('rival',1):GetChildByName('StatusStrip').UITransformComponent
+            assert(skillRow('rival',1).Enable and skillSlot(4,'rival',1).Enable)
+            assert(strip.anchoredPosition.y==-166-2*46,'two rival rows push the rival status strip down')
+            p:Apply({type='INSPECTION',tick=2,unitId='M01',inspection={skills={skills[5]},effects={}}})
+            p:Flush()
+            assert(not skillRow('rival',1).Enable and strip.anchoredPosition.y==-164)
+        ''')
+
+    def test_monsters_never_claim_a_rival_row_and_unpanelled_members_stay_off_the_hud(self):
+        self.lua.execute('''
+            enemy('M02',false,false,{{skillId=activeId,readyTick=0,durationTicks=100}})
+            assert(p.HudRows[skillRow('rival',2).Id]==nil,'monsters never claim a rival portrait row')
+            analysisMembers.C02=nil
+            party('C02',{{skillId=activeId,readyTick=0,durationTicks=100}})
+            assert(p.HudRows[analysisRow(2).Id]==nil and card('player',2):GetChildByName('Skills').Enable==false,
+                'a member without an analysis row keeps the hidden HUD card dark')
         ''')
 
     def test_hover_uses_hud_tooltip_and_empty_slot_reuse(self):
@@ -151,6 +184,7 @@ class PartySkillHud(unittest.TestCase):
             actor.dead=true;p:Refresh();assert(tooltip.body:find('사망',1,true))
             actor.dead=false
             p:Apply({type='INSPECTION',tick=0,unitId='C01',inspection={skills={},effects={}}})
+            p:Flush()
             assert(not slot.Enable and not hudTooltip.Enable)
             assert(p.Slots[slot.Id].skill==nil,'empty recycled slot must lose its old tooltip identity')
         ''')
@@ -282,6 +316,28 @@ class PartySkillHud(unittest.TestCase):
               assert.ok(hud.find(slot+'/Cooldown'));assert.ok(hud.find(slot+'/CooldownText'));assert.ok(hud.find(slot+'/Icon'));
               assert.ok(hud.getComponent(slot,'MOD.Core.UITouchReceiveComponent'));
             }
+            // Local members' skills: a row of six 40px slots in the gap under each analysis card.
+            const panel='ScreenRoot/LiveAnalysis/Panel';
+            assert.equal(transform(hud,'ScreenRoot/LiveAnalysis').anchoredPosition.y,-24,'toggle takes the old portrait spot');
+            for(let m=1;m<=3;m++){
+              const row=panel+'/Row'+m, skills=row+'/Skills';
+              const rowT=transform(hud,row), skillsT=transform(hud,skills);
+              assert.ok(skillsT.anchoredPosition.y<=-rowT.RectSize.y,'skills sit below the card');
+              if(m<3){
+                const next=transform(hud,panel+'/Row'+(m+1));
+                assert.ok(next.anchoredPosition.y<rowT.anchoredPosition.y-rowT.RectSize.y-skillsT.RectSize.y,'next card starts below the skill row');
+              }
+              for(let j=1;j<=6;j++){
+                const slot=skills+'/Skill'+j;
+                const t=transform(hud,slot);
+                assert.equal(t.RectSize.x,40);assert.equal(t.anchoredPosition.y,0);
+                if(j>1)assert.ok(t.anchoredPosition.x>transform(hud,skills+'/Skill'+(j-1)).anchoredPosition.x,'horizontal row');
+                assert.ok(hud.find(slot+'/Cooldown'));assert.ok(hud.find(slot+'/CooldownText'));assert.ok(hud.find(slot+'/Icon'));
+                assert.ok(hud.getComponent(slot,'MOD.Core.UITouchReceiveComponent'));
+              }
+            }
+            const panelT=transform(hud,panel), last=transform(hud,panel+'/Row3');
+            assert.ok(-last.anchoredPosition.y+last.RectSize.y+46<=panelT.RectSize.y,'the panel covers the last skill row');
             assert.equal(b.find(board+'/GridSurface/PartyHPTemplate/InspectionStrip'),null);
             assert.ok(b.listEntities().some(e=>JSON.stringify(e).includes('MonsterHPTemplate/InspectionStrip')));
             console.log(JSON.stringify({passed:true}));

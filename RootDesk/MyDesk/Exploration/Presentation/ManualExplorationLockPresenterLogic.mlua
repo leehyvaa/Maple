@@ -34,9 +34,10 @@ script ManualExplorationLockPresenterLogic extends Logic
 		local root = _ManualExplorationMiniGameTimingLogic:FindPart("LockPanel/Track")
 		if not isvalid(root) or self._T.ready == root then return end
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
+		local cache = {}
 		for _, renderer in ipairs(renderers) do
 			if renderer.Entity.Parent.Name ~= "ZoneRed" then
-				_ManualExplorationMiningArtLogic:Rasterize(renderer.Entity.Parent)
+				_ManualExplorationMiningArtLogic:Rasterize(renderer.Entity.Parent, cache)
 			end
 		end
 		self._T.ready = root
@@ -49,8 +50,10 @@ script ManualExplorationLockPresenterLogic extends Logic
 		local extent = math.ceil(radius + width / 2) + 1
 		local size = extent * 2
 		local innerSquared, outerSquared = (radius - width / 2) ^ 2, (radius + width / 2) ^ 2
-		local pixels, angles = {}, {}
+		local pixels, buckets = {}, {}
 		local clear = Color(0, 0, 0, 0)
+		local red = Color(0.86, 0.3, 0.27, 1)
+		for degree = 0, 359 do buckets[degree] = {} end
 		for row = 1, size do
 			local y = row - 0.5 - extent
 			for col = 1, size do
@@ -59,12 +62,17 @@ script ManualExplorationLockPresenterLogic extends Logic
 				pixels[index] = clear
 				local distance = x * x + y * y
 				if distance >= innerSquared and distance <= outerSquared then
-					angles[index] = (math.atan(x, y) * 180 / math.pi) % 360
+					local angle = (math.atan(x, y) * 180 / math.pi) % 360
+					local bucket = buckets[math.floor(angle)]
+					bucket[#bucket + 1] = index
+					bucket[#bucket + 1] = angle
+					pixels[index] = red
 				end
 			end
 		end
 		self._T.radius, self._T.width, self._T.size = radius, width, size
-		self._T.pixels, self._T.angles = pixels, angles
+		self._T.pixels, self._T.buckets, self._T.colored = pixels, buckets, {}
+		self._T.red, self._T.target, self._T.drawn = red, nil, nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -74,17 +82,45 @@ script ManualExplorationLockPresenterLogic extends Logic
 		if not isvalid(target) or target.PixelGUIRendererComponent == nil then return end
 		self:PrepareRing(round.layout.radius, round.layout.width)
 		local tuning = _ManualExplorationMiniGameTimingLogic:GetTuning()
+		local drawn = self._T.drawn
+		if self._T.target == target and drawn ~= nil and drawn.center == round.center
+			and drawn.span == round.layout.span and drawn.blue == tuning.blueHalf
+			and drawn.green == tuning.greenEdge and drawn.yellow == tuning.yellowEdge then return end
 		local blue, green = Color(0.3, 0.62, 1, 1), Color(0.33, 0.82, 0.42, 1)
-		local yellow, red = Color(0.98, 0.8, 0.27, 1), Color(0.86, 0.3, 0.27, 1)
+		local yellow = Color(0.98, 0.8, 0.27, 1)
 		local pixels = self._T.pixels
-		for index, angle in pairs(self._T.angles) do
-			local percent = math.abs((angle - round.center + 180) % 360 - 180) * 100 / round.layout.span
-			pixels[index] = percent <= tuning.blueHalf and blue or percent <= tuning.greenEdge and green
-				or percent <= tuning.yellowEdge and yellow or red
+		local colored, count = self._T.colored, 0
+		local previousCount = #colored
+		for _, index in ipairs(colored) do pixels[index] = self._T.red end
+		-- Buckets only narrow the search; the original per-pixel judge still decides every color.
+		local half = math.min(180, round.layout.span * math.max(tuning.blueHalf, tuning.greenEdge, tuning.yellowEdge) / 100)
+		-- One neighboring bucket absorbs floating-point rounding at an exact degree boundary.
+		local first = math.floor(round.center - half) - 1
+		for degree = first, math.min(first + 359, math.floor(round.center + half) + 1) do
+			local bucket = self._T.buckets[degree % 360]
+			for offset = 1, #bucket, 2 do
+				local index, angle = bucket[offset], bucket[offset + 1]
+				local percent = math.abs((angle - round.center + 180) % 360 - 180) * 100 / round.layout.span
+				local colorValue = percent <= tuning.blueHalf and blue or percent <= tuning.greenEdge and green
+					or percent <= tuning.yellowEdge and yellow or nil
+				if colorValue ~= nil then
+					pixels[index] = colorValue
+					count += 1
+					colored[count] = index
+				end
+			end
 		end
+		for index = count + 1, previousCount do colored[index] = nil end
 		local size = self._T.size
-		target.UITransformComponent.RectSize = Vector2(size, size)
-		target.PixelGUIRendererComponent:ResetWithColors(size, size, pixels)
+		if self._T.target ~= target then
+			target.UITransformComponent.RectSize = Vector2(size, size)
+			target.PixelGUIRendererComponent:ResetWithColors(size, size, pixels)
+			self._T.target = target
+		else
+			target.PixelGUIRendererComponent:SetPixels(pixels)
+		end
+		self._T.drawn = { center = round.center, span = round.layout.span, blue = tuning.blueHalf,
+			green = tuning.greenEdge, yellow = tuning.yellowEdge }
 		log("[VRF] LOCK_DIAL_DRAW width=" .. tostring(round.layout.width) .. " radius=" .. tostring(round.layout.radius)
 			.. " center=" .. tostring(round.center) .. " pixels=" .. tostring(size) .. " exactBoundaries=true")
 	end
@@ -115,6 +151,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 		self:Cancel()
 		self._T.ready = nil
 		self._T.radius, self._T.width, self._T.size = nil, nil, nil
-		self._T.pixels, self._T.angles = nil, nil
+		self._T.pixels, self._T.buckets, self._T.colored = nil, nil, nil
+		self._T.red, self._T.target, self._T.drawn = nil, nil, nil
 	end
 end

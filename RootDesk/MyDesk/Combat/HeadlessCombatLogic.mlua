@@ -202,9 +202,11 @@ script HeadlessCombatLogic extends Logic
 			and _HeadlessCombatActionLogic.PushCombatConsts ~= nil then
 			constsFrame = _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts)
 		end
-		local outcome = self:AdvanceBattleToBody(state, targetCombatTick)
+		local called, outcome = pcall(function() return self:AdvanceBattleToBody(state, targetCombatTick) end)
 		if constsFrame ~= nil then _HeadlessCombatActionLogic:PopCombatConsts(constsFrame) end
 		if budgetFrame ~= nil then _HeadlessCombatResultLogic:PopCueBudget(budgetFrame) end
+		-- A failed skill must not leave this battle's counters or frozen constants bound to another fight.
+		if not called then error(outcome) end
 		return outcome
 	end
 
@@ -244,7 +246,7 @@ script HeadlessCombatLogic extends Logic
 				end
 			end
 			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
-			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
 			if winner ~= "TIMEOUT" then
 				state.terminal = true
 				state.winner = winner
@@ -255,7 +257,7 @@ script HeadlessCombatLogic extends Logic
 			end
 			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
 				if winner ~= "TIMEOUT" then
 					state.terminal = true
 					state.winner = winner
@@ -292,14 +294,14 @@ script HeadlessCombatLogic extends Logic
 		local tick = 1
 		while tick <= maxTicks do
 			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
-			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
 			if winner ~= "TIMEOUT" then
 				endTick = tick
 				break
 			end
 			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
 				if winner ~= "TIMEOUT" then
 					endTick = tick
 					break

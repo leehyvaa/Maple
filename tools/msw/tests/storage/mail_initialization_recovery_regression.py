@@ -35,7 +35,8 @@ class MailInitializationRecoveryRegression(unittest.TestCase):
 
             _OperationalFlagLogic = {IsFeatureEnabled=function() return true end}
             _MailCatalogLogic = {EnsureLoaded=function() return true end,
-                MailTemplates={TEST={enabled=true}, OTHER={enabled=true}}}
+                MailTemplates={TEST={enabled=true,title='Test',message='Body',sender='System',
+                    retentionDays=7,attachmentJson='{}'}, OTHER={enabled=true}}}
             _SharedStoragePolicyCatalogLogic = {
                 EnsureLoaded=function() return true end,
                 GetInteger=function(_, key) return 30720 end,

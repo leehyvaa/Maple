@@ -324,6 +324,45 @@ script GrowthPolicyRulesLogic extends Logic
 		return probabilities
 	end
 
+	method table BuildAwakeningWeightsWithRules(table stats, table policy, string instructorStat, number instructorBonusPercent, table rules)
+		-- Normalize uncapped expected growth only after excluding real stats already at their cap.
+		if rules == nil or type(stats) ~= "table" or policy == nil or #(policy.primary or {}) == 0
+			or instructorBonusPercent < 0 or instructorBonusPercent > (rules.basisPointsPerPercent or 0) then
+			return nil
+		end
+		local probability = self:BuildProbabilityTableWithRules(nil, policy.primary, policy.secondary, rules)
+		local weights = {}
+		for _, key in ipairs(rules.statKeys) do
+			local stat = stats[key]
+			if type(stat) ~= "number" or stat < 0 or stat ~= math.floor(stat) then return nil end
+			local weight = (self:Contains(policy.primary, key) and 1 / #policy.primary or 0)
+				+ (probability[key] or 0) / rules.probabilityScale
+			if key == instructorStat then
+				weight += instructorBonusPercent / rules.basisPointsPerPercent
+			end
+			weights[key] = stat < rules.statCap and weight or 0
+		end
+		return weights
+	end
+
+	method string SelectAwakeningStatWithRules(table weights, number roll, table rules)
+		-- Draw exactly one stat from the remaining expected-growth mass; no second growth roll.
+		if weights == nil or rules == nil or roll < 0 or roll >= 1 then return "" end
+		local total = 0
+		for _, key in ipairs(rules.statKeys) do total += weights[key] or 0 end
+		if total <= 0 then return "" end
+		local target, cumulative, last = roll * total, 0, ""
+		for _, key in ipairs(rules.statKeys) do
+			local weight = weights[key] or 0
+			if weight > 0 then
+				last = key
+				cumulative += weight
+				if target < cumulative then return key end
+			end
+		end
+		return last
+	end
+
 	@ExecSpace("ServerOnly")
 	method table BuildProbabilityTable(table stats, table primary, table secondary)
 		-- Builds probability table from validated input without changing authority.

@@ -50,6 +50,11 @@ script PlayerRunStateSupportLogic extends Logic
 			local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
 			if not carriedRecovery.ok then return runStateHandle:Failure(carriedRecovery.code, data.version) end
 		end
+		local preparationRecovered = self:SupportRecoverFinishedBossPreparation(data)
+		if preparationRecovered and command == "START_COMBAT" then
+			return self:SupportBuildManualCommandResult(data, runStateHandle,
+				{ stopReason = "USER_CHOICE" }, nil, command, clientActionId)
+		end
 		if data.run.manual.preparedCombat ~= nil and command ~= "ABANDON_RUN" then
 			if command ~= "START_COMBAT" then return runStateHandle:Failure("COMBAT_PREPARATION_REQUIRED", data.version) end
 			return self:SupportStartPreparedCombat(data, ownerEntity, runStateHandle, argument, clientActionId)
@@ -368,6 +373,13 @@ script PlayerRunStateSupportLogic extends Logic
 			-- Optional field: older clients ignore it; the map plays the rival retirement ghost once.
 			result.rivalRouted = { partyId = tostring(applied.rivalRouted.partyId),
 				nodeId = tostring(applied.rivalRouted.nodeId or "") }
+		end
+		if type(applied.rivalRetreat) == "table" and (applied.rivalRetreat.partyId or "") ~= "" then
+			-- Optional field: older clients ignore it; the map walks the pushed-back rival one hop out.
+			result.rivalRetreat = { partyId = tostring(applied.rivalRetreat.partyId),
+				fromNodeId = tostring(applied.rivalRetreat.fromNodeId or ""),
+				viaNodeId = tostring(applied.rivalRetreat.viaNodeId or ""),
+				toNodeId = tostring(applied.rivalRetreat.toNodeId or "") }
 		end
 		if replay ~= nil then
 			result.replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(replay)
@@ -967,8 +979,45 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SupportRecoverFinishedBossPreparation(table data)
+		-- Release an unjoined preparation after a committed boss end or roaming departure, including old saved runs.
+		local run = data ~= nil and data.run or nil
+		local manual = run ~= nil and run.manual or nil
+		local prepared = manual ~= nil and manual.preparedCombat or nil
+		local pending = prepared ~= nil and prepared.sharedBoss or nil
+		if pending == nil or run.pendingBattle ~= nil or manual.state == "TIMEOUT" then return false end
+		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.bossEngaged == true then return false end
+		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(manual, pending.bossInstanceId or "")
+		if encounter == nil or encounter.settlementPending == true or encounter.roundEndPending ~= nil
+			or encounter.participantDetachPending == true then return false end
+		local unavailable = encounter.state == "DEFEATED" or encounter.state == "EXPIRED"
+		if not unavailable and (encounter.bossKind == "HIDDEN" or encounter.bossKind == "DIMENSIONAL") then
+			local actor = manual.environment[encounter.bossKind == "HIDDEN" and "hiddenBoss" or "dimensionalBoss"]
+			unavailable = actor ~= nil and (actor.active ~= true or actor.defeated == true or actor.nodeId ~= party.nodeId)
+		end
+		if not unavailable then return false end
+		-- A different queued encounter must never be erased by this preparation's recovery.
+		if party.pendingSharedBoss ~= nil
+			and party.pendingSharedBoss.bossInstanceId ~= pending.bossInstanceId then return false end
+		party.pendingSharedBoss = nil
+		manual.preparedCombat = nil
+		manual.stopReason = "USER_CHOICE"
+		if run.combat ~= nil and run.combat.status == "PREPARING" then
+			run.combat.status, run.combat.winner = "PENDING", ""
+		end
+		log("[VRF] DE-BOSS PREPARATION_RELEASED id=" .. tostring(pending.bossInstanceId)
+			.. " state=" .. encounter.state .. " party=" .. tostring(party.partyId))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportStartPreparedCombat(table data, Entity ownerEntity, table runStateHandle, string argument, string clientActionId)
 		-- Validate final formation and resolve the persisted encounter once inside the existing transaction.
+		if self:SupportRecoverFinishedBossPreparation(data) then
+			return self:SupportBuildManualCommandResult(data, runStateHandle,
+				{ stopReason = "USER_CHOICE" }, nil, "START_COMBAT", clientActionId)
+		end
 		local decoded, cells = pcall(function() return _HttpService:JSONDecode(argument) end)
 		if not decoded or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(cells, 3)
 			or #cells ~= 3 then return runStateHandle:Failure("PLACEMENT_INVALID", data.version) end
@@ -1197,6 +1246,18 @@ script PlayerRunStateSupportLogic extends Logic
 					nodeId = tostring(rivalDefeat.outcome.defeatNodeId or rivalParty.nodeId or "") }
 				log("[VRF] DE-RIVAL ROUTED_FLAG party=" .. applied.rivalRouted.partyId
 					.. " node=" .. applied.rivalRouted.nodeId)
+			elseif type(rivalDefeat.outcome) == "table" and rivalDefeat.outcome.pushbackBlocked ~= true
+				and (rivalDefeat.outcome.destinationNodeId or "") ~= ""
+				and rivalDefeat.outcome.destinationNodeId ~= rivalDefeat.outcome.defeatNodeId then
+				-- One-off presentation fact (2026-10-13): the map walks the pushed-back rival out of the battle
+				-- node toward its first hop, then lets it vanish. Never persisted.
+				applied.rivalRetreat = { partyId = tostring(rivalParty.partyId or ""),
+					fromNodeId = tostring(rivalDefeat.outcome.defeatNodeId or ""),
+					viaNodeId = tostring(rivalDefeat.outcome.viaNodeId or ""),
+					toNodeId = tostring(rivalDefeat.outcome.destinationNodeId or "") }
+				log("[VRF] DE-RIVAL RETREAT_FLAG party=" .. applied.rivalRetreat.partyId
+					.. " from=" .. applied.rivalRetreat.fromNodeId .. " via=" .. applied.rivalRetreat.viaNodeId
+					.. " to=" .. applied.rivalRetreat.toNodeId)
 			end
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")

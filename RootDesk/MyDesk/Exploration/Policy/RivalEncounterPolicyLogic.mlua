@@ -286,8 +286,10 @@ script RivalEncounterPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean TraceIntelHasDirection(string tier)
-		-- Directional trace tiers are the only ones that identify where a marked rival went.
-		return tier == "FOUND_TRACE_DIRECTION" or tier == "FOUND_TRACE_DETAILED"
+		-- Every successful detection knows direction; preserve legacy tier identifiers.
+		return tier == "PRESENCE_ONLY" or tier == "APPROXIMATE_AGE"
+			or tier == "FOUND_TRACE" or tier == "FOUND_TRACE_ROUGH_AGE"
+			or tier == "FOUND_TRACE_DIRECTION" or tier == "FOUND_TRACE_DETAILED"
 			or tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
 	end
 
@@ -310,15 +312,42 @@ script RivalEncounterPolicyLogic extends Logic
 		local nowTick = run ~= nil and (run.elapsedTicks or 0) or 0
 		if type(trace) ~= "table" or type(trace.expiresTick) ~= "number" or trace.expiresTick <= nowTick
 			or (trace.tier or "NOT_FOUND") == "NOT_FOUND" then return nil end
-		local direction = self:TraceIntelHasDirection(trace.tier or "")
-		local ageKnown = direction or trace.tier == "APPROXIMATE_AGE"
+		local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
+		if (fromId == "" or toId == "") and run ~= nil then
+			-- Recover only the exact previously observed live source, never a rival's current route.
+			local recoveredFrom, recoveredTo, ambiguous = nil, nil, false
+			for _, source in ipairs(run.traces ~= nil and run.traces[trace.nodeId or ""] or {}) do
+				if source.partyId == otherPartyId then
+					_ExplorationJournalDomainLogic:EnsureTraceClock(run, source)
+					local matches = trace.sourceTraceKey ~= nil
+						and trace.sourceTraceKey == _ExplorationJournalDomainLogic:GetTraceKey(source, trace.nodeId)
+					if trace.sourceTraceKey == nil then
+						matches = (type(trace.traceCreatedTick) == "number" and trace.traceCreatedTick == source.createdTick)
+							or (type(trace.traceCreatedTurn) == "number" and trace.traceCreatedTurn == source.createdTurn)
+					end
+					if matches and source.expiresTick > nowTick then
+						local a, b = source.fromNodeId or "", source.toNodeId or ""
+						if recoveredFrom ~= nil and (recoveredFrom ~= a or recoveredTo ~= b) then
+							ambiguous = true
+							break
+						end
+						recoveredFrom, recoveredTo = a, b
+					end
+				end
+			end
+			if not ambiguous and recoveredFrom ~= nil then fromId, toId = recoveredFrom, recoveredTo end
+		end
+		local direction = self:TraceIntelHasDirection(trace.tier or "") and fromId ~= "" and toId ~= "" and fromId ~= toId
+		local ageKnown = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
+			or trace.tier == "FOUND_TRACE_DIRECTION" or trace.tier == "FOUND_TRACE_DETAILED"
+			or trace.tier == "APPROXIMATE_AGE"
 		local age = ageKnown and type(trace.traceCreatedTick) == "number"
 			and math.max(0, nowTick - trace.traceCreatedTick) or nil
 		local detailed = trace.tier == "DIRECTION_AGE_AND_INJURY"
 		return { sourceKey = trace.sourceTraceKey or (otherPartyId .. ":" .. tostring(trace.observedTick or 0)),
 			partyId = otherPartyId, observedNodeId = trace.nodeId or "",
-			nodeId = direction and (trace.toNodeId or "") or (trace.nodeId or ""),
-			fromNodeId = direction and (trace.fromNodeId or "") or "", directionKnown = direction,
+			nodeId = direction and toId or (trace.nodeId or ""),
+			fromNodeId = direction and fromId or "", directionKnown = direction,
 			age = age, recent = age ~= nil and age <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS"),
 			health = detailed and (trace.health or "UNKNOWN") or "UNKNOWN",
 			injuryEvidence = detailed and trace.injuryEvidence == true,

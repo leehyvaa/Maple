@@ -19,7 +19,7 @@ class ScheduleTests(unittest.TestCase):
             _NotificationBadgeProjectionLogic={ReadBoardSnapshot=function() return nil end}
             now=0; ready=true; enabled=true; sent={}
             table.clear=function(t)for k in pairs(t)do t[k]=nil end end
-            _UtcSchedulePolicyLogic.NowUtcMs=function()return now end
+            _UtcSchedulePolicyLogic.NowUtcMs=function()_UtilLogic.ElapsedSeconds=now/1000;return now end
             Environment={IsPublishedPlay=function()return false end}
             _LiveOpsRuntimeCatalogSupportLogic={Revision=1,Events={},Messages={},EnsureLoaded=function()return ready end}
             _OperationalFlagLogic={IsFeatureEnabled=function()return enabled end}
@@ -113,12 +113,15 @@ class ScheduleTests(unittest.TestCase):
             messages:OnUpdate(1);assert(#sent==1)
         ''')
 
-    def test_priority_and_id_tiebreak_keep_existing_collision_policy(self):
+    def test_priority_and_id_tiebreak_order_waiting_notices_without_dropping_them(self):
         self.lua.execute('''notice('b');notice('a');local item=notice('c');item.priority=2
             messages:OnBeginPlay();now=1000;messages:OnUpdate(1)
             assert(#sent==1 and sent[1].id=='c')
-            catalog.Messages.c=nil;catalog.Revision=2;messages:OnUpdate(1)
-            now=61000;messages:OnUpdate(1);assert(#sent==2 and sent[2].id=='a')
+            now=5000;messages:OnUpdate(1);assert(#sent==1)
+            now=6000;messages:OnUpdate(1);assert(#sent==2 and sent[2].id=='a')
+            now=11000;messages:OnUpdate(1);assert(#sent==3 and sent[3].id=='b')
+            assert(messages.NextAtById.c==61000 and messages.NextAtById.a==66000
+                and messages.NextAtById.b==71000)
         ''')
 
     def test_invalid_event_windows(self):
@@ -150,7 +153,36 @@ class ScheduleTests(unittest.TestCase):
     def test_changed_notice_rebuilds_with_new_content(self):
         self.lua.execute('''local item=notice('a');messages:OnBeginPlay();now=1000;messages:OnUpdate(1)
             item.message='edited';catalog.Revision=2;now=2000;messages:OnUpdate(1);messages:OnUpdate(1)
+            assert(#sent==1,'editing must not truncate the current banner')
+            now=6000;messages:OnUpdate(1)
             assert(#sent==2 and sent[2].message=='edited')
+        ''')
+
+    def test_same_period_notices_both_repeat_for_five_minutes(self):
+        self.lua.execute('''notice('a').endUtcMs=400000;notice('b').endUtcMs=400000
+            messages:OnBeginPlay()
+            for second=1,301 do now=second*1000;messages:OnUpdate(1) end
+            local counts={a=0,b=0}
+            for index,row in ipairs(sent) do
+                counts[row.id]=counts[row.id]+1
+                if index>1 then assert(row.at>=sent[index-1].at+sent[index-1].seconds*1000) end
+            end
+            assert(counts.a==6 and counts.b==5)
+        ''')
+
+    def test_fast_high_priority_repeat_cannot_starve_older_waiters(self):
+        self.lua.execute('''local a=notice('a');a.priority=99;a.intervalSeconds=1
+            notice('b');notice('c');messages:OnBeginPlay()
+            for second=1,11 do now=second*1000;messages:OnUpdate(1) end
+            assert(#sent==3 and sent[1].id=='a' and sent[2].id=='b' and sent[3].id=='c')
+        ''')
+
+    def test_expired_or_cancelled_waiting_notices_never_publish(self):
+        self.lua.execute('''notice('a');notice('b').endUtcMs=4000;notice('c')
+            messages:OnBeginPlay();now=1000;messages:OnUpdate(1)
+            catalog.Messages.c=nil;catalog.Revision=2;now=2000;messages:OnUpdate(1)
+            now=6000;messages:OnUpdate(1)
+            assert(#sent==1 and messages.NextAtById.b==nil and messages.NextAtById.c==nil)
         ''')
 
 
