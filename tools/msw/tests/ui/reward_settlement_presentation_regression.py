@@ -56,9 +56,8 @@ class RewardSettlementRegression(unittest.TestCase):
                 end}
             _UISequentialItemConsumerLogic={Cancel=function() end,SlideOut=function(_,e) e.UITransformComponent.anchoredPosition=Vector2(700,0) end,SlideUp=function() end}
             _UIFloatingIconFxLogic={CancelOwner=function() end,Play=function() end}
-            _UIFlyingProjectileEmitterLogic={CancelOwner=function() end,Emit=function(_,owner,source,target,fx,template,ruid,count,opts,onEach,onDone)
-                table.insert(callbacks,onDone);_TimerService:SetTimerOnce(onDone,opts.durationSeconds+(count-1)*opts.staggerSeconds)
-            end}
+            -- 2026-10-15: the receipt's own meso total is final; no coins fly to a top-right wallet panel.
+            _UIFlyingProjectileEmitterLogic={CancelOwner=function() end,Emit=function() error('settlement coins must not fly') end}
             _UIMotionSequenceSupportLogic={FormatInteger=function(_,v) return tostring(v) end}
             _ResourceHudPresentationLogic={BuildText=function(_,v) return tostring(v) end,ApplyAnimatedGold=function(_,label,v) label.Text=tostring(v) end,
                 BuildGoldOnlyText=function(_,v)return tostring(v)end,ApplyGoldOnly=function(_,label,v)label.Text=tostring(v)end}
@@ -73,6 +72,7 @@ class RewardSettlementRegression(unittest.TestCase):
             _PresentationAssetCatalogLogic={GetRuid=function(_,key) return assetRuids[key] end}
             _ManaStoneSettlementPolicyLogic={IsManaStone=function(_,id) return id:find('mana_stone',1,true)~=nil end}
             _MonsterInfoTooltipPresenterLogic={Hide=function() end}
+            _ItemDetailPopupLogic={Open=function() end,Close=function() end}
             _UIScreenStateLogic={Navigate=function(_,action) navigation=navigation+1; lastAction=action end}
             _ManualExplorationPresentationCatalogLogic={GetRecoveredResourcePresentation=function(_,id) return {label=id,assetKey=''} end}
             _GrowthItemCatalogLogic={GetSnapshot=function() return nil end}
@@ -84,8 +84,8 @@ class RewardSettlementRegression(unittest.TestCase):
             _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return liveJob end}
             v=_RewardSummaryUILogic
             for _,key in ipairs({'ScreenRoot','TitleText','SubtitleText','RewardWindow','ConfirmButton','SettlementCloseButton','CombatReportButton','EmptyText',
-                'SettlementMesoPanel','SettlementMesoLabel','SettlementMesoAmount','SettlementFxRoot','FloatingCoinTemplate','FlyingCoinTemplate',
-                'SettlementHudProxy','SettlementHudGoldText','SettlementBreakdown'}) do v[key]=entity() end
+                'SettlementMesoPanel','SettlementMesoLabel','SettlementMesoAmount','SettlementFxRoot','FloatingCoinTemplate',
+                'SettlementBreakdown'}) do v[key]=entity() end
             v.RewardRecyclerEntity=entity(); v.RewardRecyclerEntity.RecycleScrollView={SetTotalCount=function(_,n) visibleRows=n end,
                 ChangedScroll=function(view) view.IsScrollable=true end}
             v.RewardWindow.UITransformComponent.RectSize=Vector2(760,840)
@@ -161,7 +161,7 @@ class RewardSettlementRegression(unittest.TestCase):
             advance(0.2);v:Confirm()
             assert(not v.SettlementSequenceRunning and v.ScreenRoot.Enable and complete==0)
             assert(v.RewardWindow.CanvasGroupComponent.GroupAlpha==1 and v.RewardWindow.CanvasGroupComponent.Interactable)
-            assert(v.SettlementMesoAmount.Text=='900' and v.SettlementHudGoldText.Text=='1900')
+            assert(v.SettlementMesoAmount.Text=='900')
             assert(#v.CurrentSummary.rows==1 and v.CurrentSummary.rows[1].quantity==5)
             assert(v.SettlementBreakdown.Text:find('기본 200 + 마나석 변환 400',1,true))
             v:Confirm();assert(complete==0)
@@ -191,7 +191,8 @@ class RewardSettlementRegression(unittest.TestCase):
 
     def test_missing_callback_and_screen_exit_release_work(self):
         self.h.lua.execute('''
-            _UIFlyingProjectileEmitterLogic.Emit=function() end
+            -- A meso count whose completion callback never arrives still reaches the final state.
+            _UIRollingNumberTickerLogic.Play=function() end
             -- The safety deadline is the planned phase sum plus slack (7.41 s for three stones).
             v:OpenFinalSettlement(receipt(3));advance(7.0);assert(v.SettlementSequenceRunning)
             advance(0.6);assert(not v.SettlementSequenceRunning and v.SettlementMesoAmount.Text=='500')
@@ -258,7 +259,7 @@ class RewardSettlementRegression(unittest.TestCase):
             assert(vrfIndex('MANA_CONVERT n=2 meso=200'))
             assert(advanceUntil('REFLOW_DONE reason=CONVERT moved=2 removed=2 rows=2',1.5))
             assert(advanceUntil('COMPLETE phase=MESO rows=2',2) and not v.SettlementSequenceRunning)
-            assert(v.SettlementMesoAmount.Text=='600' and v.SettlementHudGoldText.Text=='1600')
+            assert(v.SettlementMesoAmount.Text=='600')
             assert(vrfIndex('DROP_DONE')<vrfIndex('CARDS_DEALT') and vrfIndex('CARDS_DEALT')<vrfIndex('CRUMBLE')
                 and vrfIndex('CRUMBLE')<vrfIndex('MANA_CONVERT') and vrfIndex('MANA_CONVERT')<vrfIndex('COMPLETE'))
             assert(v.RewardRecyclerEntity.RecycleScrollView.IsScrollable==true)
@@ -274,7 +275,7 @@ class RewardSettlementRegression(unittest.TestCase):
             v:Confirm()
             assert(not v.SettlementSequenceRunning and vrfIndex('COMPLETE phase=CRUMBLE rows=2'))
             assert(destroyed==#spawned and #v.CurrentSummary.rows==2 and totals[#totals]==2)
-            assert(v.SettlementMesoAmount.Text=='600' and v.SettlementHudGoldText.Text=='1600')
+            assert(v.SettlementMesoAmount.Text=='600')
             for i=1,2 do
                 local cell=pool[i].UITransformComponent
                 assert(pool[i].FontColor.a==1 and cell.UIScale.x==1 and cell.UIRotation.z==0)
@@ -296,7 +297,7 @@ class RewardSettlementRegression(unittest.TestCase):
     def test_empty_zero_receipt_does_not_claim_conversion(self):
         self.h.lua.execute('''
             reduced=true;v:OpenFinalSettlement({cargo={gold=0},previousGold=55,newGold=55})
-            assert(v.SettlementMesoAmount.Text=='0' and v.SettlementHudGoldText.Text=='55')
+            assert(v.SettlementMesoAmount.Text=='0')
             assert(v.EmptyText.Text=='추가 아이템 없음' and visibleRows==0)
         ''')
 
@@ -350,7 +351,7 @@ class RewardSettlementRegression(unittest.TestCase):
         self.h.lua.execute('''
             bindCells()
             v:OpenFinalSettlement(leagueReceipt(5,{base=100,resource=400,rivalDefeat=50,bossBonus=0,total=550}))
-            assert(#v.CurrentSummary.rows==5 and not v.SettlementHudProxy.Enable)
+            assert(#v.CurrentSummary.rows==5)
             assert(v.SettlementMesoLabel.Text=='최종점수' and v.TitleText.Text=='리그 경기 정산')
             assert(advanceUntil('LEAGUE_VANISH n=5',5))
             local cells={};for i=1,5 do cells[i]=v.RowEntityByIndex[i] end
@@ -385,7 +386,7 @@ class RewardSettlementRegression(unittest.TestCase):
         self.league_ports()
         self.h.lua.execute('''
             local r=receipt(2);r.leagueScore={total=999}
-            v:OpenFinalSettlement(r);assert(v.SettlementHudProxy.Enable and v.SettlementMesoLabel.Text~='최종점수')
+            v:OpenFinalSettlement(r);assert(v.SettlementMesoLabel.Text~='최종점수')
             advance(4.5);assert(vrfIndex('COMPLETE phase=MESO') and v.SettlementMesoAmount.Text=='400')
             assert(not vrfIndex('LEAGUE_VANISH'))
         ''')

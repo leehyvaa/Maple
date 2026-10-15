@@ -468,6 +468,7 @@ class EntryLoadingRegression(unittest.TestCase):
             _PartyStatusHudPresenterLogic = {ApplyMemberRow=function() rows=rows+1 end,
                 ClearMapHpPresentation=function()end,ApplyStatuses=function()end}
             _LowHealthVignettePresenterLogic={Clear=function()end,ReportSupply=function()end,ReportMemberHp=function()end}
+            _SupplyBlackoutOverlayLogic={Clear=function()end,ReportStarving=function()end}
             local view = _PartyStatusHudUILogic
             view.ScreenRoot = {}
             view.CommonStatusRoot = {}

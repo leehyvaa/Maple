@@ -17,7 +17,7 @@ class HelpOverlayFilm(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('HelpOverlayLogic', {'Open', 'OpenHelp', 'Close', 'OpenPendingIntro', 'TargetRect', 'LayoutCallouts',
-                                               'BuildShade', 'FrameHole', 'FillLabel', 'PlaceLabel', 'PlaceArrow', 'SetRect',
+                                               'BuildShade', 'FrameHole', 'FillLabel', 'PlaceLabel', 'PlaceNoteColumn', 'PlaceArrow', 'SetRect',
                                                'OverlapArea', 'Inflate', 'FilmState', 'IsPathVisible', 'HookAction',
                                                'CloseHintKey', 'SafeBounds', 'PlaceCatchers', 'OnUpdate',
                                                'RaiseFilmToFront', 'HolePaddings', 'IsPopupWindowHole',
@@ -242,6 +242,46 @@ class HelpOverlayFilm(unittest.TestCase):
             -- A single-page help afterwards keeps its fitted size and authored alignment.
             local plain=openPage(1,false)
             assert(plain.valign==TextVerticalAlignmentOption.Middle and plain.box.maxY-plain.box.minY==plainA.box.maxY-plainA.box.minY)
+        ''')
+
+    def test_topic_notes_on_one_feature_read_as_a_column_beside_it(self):
+        # 2026-10-15: the league welcome's four pages over the same standings became four topics written at once.
+        # They must read top to bottom in order in the empty space beside the panel, not scattered around it.
+        self.lua.execute('''
+            targets['/standings']=ent('standings',{minX=-930,maxX=340,minY=-390,maxY=390})
+            local callouts={{targetPath='/standings',kind='FRAME'}}
+            local bodies={'welcome to the league and what it is about',
+                'thirty matches then rewards by rank and the top teams are promoted to the next tier of the league',
+                'compete with other expeditions',
+                'items become score but every match and season ends with refining stones scrolls and tokens to collect'}
+            for i,body in ipairs(bodies) do
+                table.insert(callouts,{targetPath='/standings',kind='NOTE',titleKey='topic'..i,bodyKey=body})
+            end
+            o.Screens.LW={anchors={},nativeButtonPath='',covers={},callouts=callouts}
+            assert(o:OpenHelp('LW', true))
+            local boxes={}
+            for i=2,5 do
+                local slot=root.children['Callout'..i]
+                local label=slot.children.Label
+                assert(slot.Enable and label.Enable,'topic '..(i-1)..' is shown')
+                assert(label.children.Title.TextGUIRendererComponent.Text=='topic'..(i-1))
+                assert(label.children.Body.TextGUIRendererComponent.HorizontalAlignment==TextHorizontalAlignmentOption.Left)
+                assert(slot.children.Arrow.Enable,'each topic points at the standings')
+                table.insert(boxes,box(label))
+            end
+            for i,b in ipairs(boxes) do
+                assert(b.minX>=340+10+40,'topic '..i..' sits right of the standings: '..b.minX)
+                assert(b.maxX<=960-16 and b.minY>=-540+16 and b.maxY<=540-16,'topic '..i..' leaves the screen')
+                assert(b.minX==boxes[1].minX,'topics share one left edge')
+                if i>1 then assert(boxes[i-1].minY-b.maxY>=40,'topic '..i..' is not below topic '..(i-1)..' with room') end
+            end
+            -- Spread over the panel's height rather than packed at its middle.
+            assert(boxes[1].maxY-boxes[4].minY>600,'topics bunch up: '..(boxes[1].maxY-boxes[4].minY))
+            -- With no room on either side, the notes fall back to being placed one by one (all still shown).
+            o:Close('TAP')
+            targets['/standings'].rect={minX=-940,maxX=940,minY=-390,maxY=390}
+            assert(o:OpenHelp('LW', true))
+            for i=2,5 do assert(root.children['Callout'..i].children.Label.Enable,'fallback topic '..(i-1)) end
         ''')
 
     def test_crowded_screen_spreads_labels_apart(self):

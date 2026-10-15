@@ -61,6 +61,7 @@ script MagicEngravingPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FormatSocketLine(table socket)
+		-- Use one value formatter for the socket heading and comparison details, including percentage units.
 		if socket == nil or socket.occupied ~= true or (socket.optionType or "") == "" then
 			return {
 				title = _PresentationCopyCatalogLogic:Text("ui.engraving.empty_socket"),
@@ -75,7 +76,7 @@ script MagicEngravingPresenterLogic extends Logic
 		local tierStr = (socket.tier ~= nil and socket.tier ~= "") and (" (" .. socket.tier .. ")") or ""
 		return {
 			title = name .. " " .. valStr .. tierStr,
-			detail = name .. " +" .. tostring(socket.value),
+			detail = name .. " " .. valStr,
 			optionText = name .. " " .. valStr .. tierStr,
 			tier = socket.tier or "",
 			occupied = true

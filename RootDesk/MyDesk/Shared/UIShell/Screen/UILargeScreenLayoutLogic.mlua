@@ -117,16 +117,24 @@ script UILargeScreenLayoutLogic extends Logic
 		end
 		if not force and _UIViewportLayoutLogic.SettlePasses > 0 then return false end
 		self.FreezeInProgress = true
-		_SlicedButtonPresentationLogic:RestoreAll()
-		self:PrepareViewport()
-		_UIViewportLayoutLogic:FitHome()
-		_UISafeContentLayoutLogic:PrepareCurrent("PRODUCT_HOME")
-		self:PrepareHomeChrome()
-		for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles) do profile.fixedFactor = profile.lastFactor end
-		_SlicedButtonPresentationLogic:FreezeRoot(_UIViewportLayoutLogic.HomeWindow)
-		_UIViewportLayoutLogic:FreezeLayout()
-		_SlicedButtonPresentationLogic:NormalizeVisible()
+		-- A failed pass must not leave the flag set: every later attempt would return early and the session
+		-- would never freeze (2026-10-15).
+		local ok, err = pcall(function()
+			_SlicedButtonPresentationLogic:RestoreAll()
+			self:PrepareViewport()
+			_UIViewportLayoutLogic:FitHome()
+			_UISafeContentLayoutLogic:PrepareCurrent("PRODUCT_HOME")
+			self:PrepareHomeChrome()
+			for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles) do profile.fixedFactor = profile.lastFactor end
+			_SlicedButtonPresentationLogic:FreezeRoot(_UIViewportLayoutLogic.HomeWindow)
+			_UIViewportLayoutLogic:FreezeLayout()
+			_SlicedButtonPresentationLogic:NormalizeVisible()
+		end)
 		self.FreezeInProgress = false
+		if not ok then
+			log_error("DE-UI SESSION_LAYOUT_FREEZE_FAILED force=" .. tostring(force) .. " err=" .. tostring(err))
+			return false
+		end
 		return true
 	end
 

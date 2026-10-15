@@ -15,9 +15,6 @@ script RewardSummaryUILogic extends Logic
 	property TextGUIRendererComponent SettlementMesoAmount = "c258bcc9-f438-4bb1-a171-93b8675c9d3b"
 	property Entity SettlementFxRoot = "e8503552-f0e0-4929-8da9-9a1c46906ac3"
 	property Entity FloatingCoinTemplate = "c03f8fb9-6736-44df-a945-d930296320ad"
-	property Entity FlyingCoinTemplate = "c7229871-c609-4a4c-a799-f96e2caa14bc"
-	property Entity SettlementHudProxy = "8ffd4d8f-e01a-470d-8cbb-ced0374ab562"
-	property TextGUIRendererComponent SettlementHudGoldText = "b4522eb7-d0df-4a33-b6e7-fc7422d21ca7"
 	property table Handlers = {}
 	property any CurrentSummary = nil
 	property boolean Confirming = false
@@ -42,9 +39,6 @@ script RewardSummaryUILogic extends Logic
 		if bindings.SettlementMesoAmount ~= nil then self.SettlementMesoAmount = bindings.SettlementMesoAmount end
 		if bindings.SettlementFxRoot ~= nil then self.SettlementFxRoot = bindings.SettlementFxRoot end
 		if bindings.FloatingCoinTemplate ~= nil then self.FloatingCoinTemplate = bindings.FloatingCoinTemplate end
-		if bindings.FlyingCoinTemplate ~= nil then self.FlyingCoinTemplate = bindings.FlyingCoinTemplate end
-		if bindings.SettlementHudProxy ~= nil then self.SettlementHudProxy = bindings.SettlementHudProxy end
-		if bindings.SettlementHudGoldText ~= nil then self.SettlementHudGoldText = bindings.SettlementHudGoldText end
 		if bindings.RewardWindow ~= nil then self.RewardWindow = bindings.RewardWindow end
 		if bindings.SettlementBreakdown ~= nil then self.SettlementBreakdown = bindings.SettlementBreakdown end
 		-- UI-BINDING-APPLY:END
@@ -612,15 +606,6 @@ script RewardSummaryUILogic extends Logic
 		end
 		if isvalid(self.SettlementMesoAmount) then
 			self.SettlementMesoAmount.Text = "0"
-		end
-
-		local prevGold = payload.previousGold or 0
-		if isvalid(self.SettlementHudProxy) then
-			-- A league receipt credits no meso, so the HUD gold stand-in stays hidden.
-			self.SettlementHudProxy.Enable = not league and payload.previousGold ~= nil
-		end
-		if isvalid(self.SettlementHudGoldText) then
-			_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText, prevGold)
 		end
 
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_title"
@@ -1478,39 +1463,12 @@ script RewardSummaryUILogic extends Logic
 		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
 			self.AccumulatedConvertedMeso, base, 0.22, { groupDigits = true, onCompleted = function()
 				if not self:IsCurrentSettlement(generation) then return end
-				if total == base then self:StartMesoTransferToHud() return end
+				-- The receipt's own meso total is the final state; nothing flies to a wallet panel (2026-10-15).
+				if total == base then self:CompleteFinalSettlementPresentation() return end
 				_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
 					base, total, 0.25, { groupDigits = true, onCompleted = function()
-						if self:IsCurrentSettlement(generation) then self:StartMesoTransferToHud() end
+						if self:IsCurrentSettlement(generation) then self:CompleteFinalSettlementPresentation() end
 					end })
-			end })
-	end
-
-	@ExecSpace("ClientOnly")
-	method void StartMesoTransferToHud()
-		-- A small coin group carries the confirmed gain to the HUD once.
-		local generation = self.SettlementGeneration
-		if not self:IsCurrentSettlement(generation) then return end
-		local targetIcon = isvalid(self.SettlementHudProxy) and self.SettlementHudProxy:GetChildByName("GoldIcon", false) or nil
-			_UIFlyingProjectileEmitterLogic:Emit(self.ScreenRoot, self.SettlementMesoPanel, targetIcon,
-				self.SettlementFxRoot, self.FlyingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"), 6,
-			{ durationSeconds = 0.42, staggerSeconds = 0.015 }, nil, function()
-				if self:IsCurrentSettlement(generation) then self:StartHudGoldTicker() end
-			end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void StartHudGoldTicker()
-		-- Counts only the already committed wallet snapshot; no claim request is sent here.
-		local generation = self.SettlementGeneration
-		if not self:IsCurrentSettlement(generation) then return end
-		local payload = self.SettlementPayload or {}
-		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementHudGoldText,
-			payload.previousGold or 0, payload.newGold or payload.previousGold or 0, 0.25,
-			{ formatter = function(value)
-				return _ResourceHudPresentationLogic:BuildGoldOnlyText(value)
-			end, onCompleted = function()
-				if self:IsCurrentSettlement(generation) then self:CompleteFinalSettlementPresentation() end
 			end })
 	end
 
@@ -1522,9 +1480,7 @@ script RewardSummaryUILogic extends Logic
 		self.SequenceStepTimerId = 0
 		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
 		_UIFloatingIconFxLogic:CancelOwner(self.ScreenRoot)
-		_UIFlyingProjectileEmitterLogic:CancelOwner(self.ScreenRoot)
 		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementMesoAmount)
-		_UIRollingNumberTickerLogic:Cancel(self.ScreenRoot, self.SettlementHudGoldText)
 		self:RestoreFadedCells()
 		self:ClearCrumbleChips()
 		self:ReleaseAllCellFx()
@@ -1590,8 +1546,6 @@ script RewardSummaryUILogic extends Logic
 		-- reduced motion or the safety deadline.
 		log("[VRF] DE-REWARD COMPLETE phase=" .. endedPhase .. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
 		local payload = self.SettlementPayload or {}
-		_ResourceHudPresentationLogic:ApplyGoldOnly(self.SettlementHudGoldText,
-			payload.newGold or payload.previousGold or 0)
 		self.AccumulatedConvertedMeso = ((payload.cargo or {}).manaSettlement or {}).totalMeso or 0
 		self.ConfirmButton.Enable = true
 			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")

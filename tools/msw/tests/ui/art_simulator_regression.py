@@ -67,9 +67,10 @@ class ArtSimulator(unittest.TestCase):
             e.Catalog={weapons={},monsters={}};e.Choice=1;e.Choices={{key='ACTOR:mon_slime',label='monster'}}
             e.BuildChoices=function() end;e.Label=function() end
             inputNodes={}
-            for _,field in ipairs({'x','y','scaleX','scaleY','rotation'}) do
-                inputNodes['/Preset/'..field..'/Value']={TextGUIRendererInputComponent={Text=string.sub(field,1,5)=='scale' and '1' or '0'}}
+            for _,field in ipairs({'x','y','scaleX','scaleY','rotation','playRate'}) do
+                inputNodes['/Preset/'..field..'/Value']={TextGUIRendererInputComponent={Text=(field=='playRate' or string.sub(field,1,5)=='scale') and '1' or '0'}}
             end
+            inputNodes['/Preset/playRate']={Enable=true}
             inputNodes['/Scene/Speed']={TextGUIRendererInputComponent={Text='1'}}
             e.Find=function(_,path) return inputNodes[path] end
         ''')
@@ -88,6 +89,220 @@ class ArtSimulator(unittest.TestCase):
             assert(input.TextGUIRendererInputComponent.Text=='27.','render erased a focused number')
             events.change({text='27.'})
             assert(e.Dirty and e.EditVersion==1,'typing did not protect against a late save acknowledgement')
+        ''')
+
+    def test_animation_rate_edit_keeps_each_monster_and_inflight_draft_independent(self):
+        self.editor_fields()
+        self.runlua('''
+            e.View={Stop=function() end,Refresh=function() end,Preview=function() end}
+            e:Render()
+            e:SetValue('playRate','0.65')
+            assert(c:GetMonsterPlayRate('mon_slime')==.65 and c:GetMonsterPlayRate('mon_orange_mushroom')==1)
+            assert(e.Scene.attackSpeed==1 and e.DirtyKeys['ACTOR:mon_slime'])
+            local saved=_HttpService:JSONDecode(e:SavePayload())
+            assert(saved.presets['ACTOR:mon_slime'].playRate==.65 and saved.scene.attackSpeed==1)
+            e.Ticket=4;e.Pending='SAVE';e.RequestVersion=e.EditVersion
+            inputNodes['/Preset/playRate/Value'].TextGUIRendererInputComponent.Text='0.85'
+            assert(e:FlushInputs())
+            e:Receive(_HttpService:JSONEncode({ok=true,revision='saved',scene=e.Scene,presets={
+                ['ACTOR:mon_slime']=saved.presets['ACTOR:mon_slime']}}),4)
+            assert(e.Dirty and c:GetMonsterPlayRate('mon_slime')==.85)
+            c.PreviewActive=false
+            assert(c:GetMonsterPlayRate('mon_slime')==.65,'unsaved preview escaped into game playback')
+            c.PreviewActive=true
+            e:Revert()
+            assert(c:GetMonsterPlayRate('mon_slime')==.65 and not e.Dirty)
+        ''')
+
+    def test_animation_rate_invalid_text_and_hidden_fields_cannot_change_another_scope(self):
+        self.editor_fields()
+        self.runlua('''
+            e.View={Stop=function() end,Refresh=function() end,Preview=function() end}
+            e:Render()
+            e:SetValue('playRate','0.5')
+            for _,text in ipairs({'-', '', 'nan', '0', '-1', '0.09', '5.01'}) do
+                e:SetValue('playRate',text)
+                assert(e.Invalid.playRate and c:GetMonsterPlayRate('mon_slime')==.5)
+                inputNodes['/Preset/playRate/Value'].TextGUIRendererInputComponent.Text=text
+                assert(not e:FlushInputs())
+            end
+            e:SetValue('playRate','1.25')
+            assert(e:FlushInputs() and c:GetMonsterPlayRate('mon_slime')==1.25)
+            e.Choices={{key='HUD:mon_slime:HP',label='hp'}};e:Render()
+            assert(not inputNodes['/Preset/playRate'].Enable)
+            inputNodes['/Preset/playRate/Value'].TextGUIRendererInputComponent.Text='broken hidden input'
+            e:SetValue('playRate','4')
+            assert(e:FlushInputs() and c:GetMonsterPlayRate('mon_slime')==1.25)
+            assert(c:Get('HUD:mon_slime:HP').playRate==nil)
+        ''')
+
+    def test_shared_animation_playback_uses_base_once_and_preserves_pause_and_cadence(self):
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMotionPlaybackRate','MonsterClipRate','UpdateMotion'})
+        self.runlua('''
+            local fx=_PlacementCombatEffectsPresenterLogic
+            fx.ApplyMonsterImageOffset=function() end
+            fx.ReleaseBasicMotion=function() end
+            local restored=0
+            fx.RestoreLocomotion=function() restored=restored+1 end
+            c.Presets['ACTOR:mon_slime']=preset(3,4,1.6,1.6,0);c.Presets['ACTOR:mon_slime'].playRate=.5
+            c.Draft['ACTOR:mon_slime']=preset(3,4,1.6,1.6,0);c.Draft['ACTOR:mon_slime'].playRate=.8
+            c.PreviewActive=false
+            local sprite={}
+            local record={entity={SpriteGUIRendererComponent=sprite},monsterId='mon_slime',hp=100}
+            fx:ApplyMotionPlaybackRate(record,1,1);assert(sprite.PlayRate==.5)
+            record.motionKind='ATTACK';record.motionPlayRate=2
+            fx:ApplyMotionPlaybackRate(record,3,1.5);assert(sprite.PlayRate==3)
+            fx:ApplyMotionPlaybackRate(record,0,0);assert(sprite.PlayRate==0)
+            record.dead=true;fx:ApplyMotionPlaybackRate(record,3,1.5);assert(sprite.PlayRate==.75)
+            record.dead=false;record.motionKind=nil
+            c.PreviewActive=true;fx:ApplyMotionPlaybackRate(record,1,1);assert(sprite.PlayRate==.8)
+            Environment.IsPublishedPlay=function() return true end
+            fx:ApplyMotionPlaybackRate(record,1,1);assert(sprite.PlayRate==.5)
+            local other={entity={SpriteGUIRendererComponent={}},monsterId='mon_orange_mushroom',hp=100}
+            fx:ApplyMotionPlaybackRate(other,1,1);assert(other.entity.SpriteGUIRendererComponent.PlayRate==1)
+            -- A slow native one-shot must not hit the old wall-clock timeout before finishing.
+            _CombatReplayDirectorLogic={IsPaused=false};record.motionKind='ATTACK';record.motionPlayRate=1
+            record.motionOneShot=true;record.motionElapsed=0
+            fx:UpdateMotion('m',record,3.1)
+            assert(record.motionKind=='ATTACK' and math.abs(record.motionElapsed-1.55)<.0001 and restored==0)
+            record.motionFinished=true;fx:UpdateMotion('m',record,.01)
+            assert(record.motionKind==nil and restored==1)
+            assert(c:Get('ACTOR:mon_slime').scaleX==1.6)
+        ''')
+
+    def test_authored_monster_rates_follow_calibration_without_freezing_design_choices(self):
+        root = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs'
+        with (root / 'CombatVisualPresetData.csv').open(encoding='utf-8-sig', newline='') as source:
+            data = list(csv.DictReader(source))
+        rows = self.h.lua.table_from(data, recursive=True)
+        self.h.lua.globals().preset_rows = rows
+        self.runlua('''
+            c.Presets=nil;c.Draft=nil;c.PreviewActive=false
+            _DataService={GetTable=function(_,name)
+                assert(name=='CombatVisualPresetData')
+                return {GetRowCount=function() return #preset_rows end,
+                    GetCell=function(_,row,column) return preset_rows[row][column] end}
+            end}
+            c:EnsureLoaded()
+        ''')
+        authored = {row['presetKey']: json.loads(row['payloadJson']) for row in data}
+        catalog = self.h.lua.globals().c
+        for key, value in authored.items():
+            if key != 'EDITOR:SCENE':
+                loaded = catalog.Get(catalog, key)
+                for field, expected in value.items():
+                    self.assertEqual(loaded[field], expected, (key, field))
+        with (root / 'MonsterVisualData.csv').open(encoding='utf-8-sig', newline='') as source:
+            for row in csv.DictReader(source):
+                monster = row['monsterId']
+                expected = authored.get('ACTOR:' + monster, {}).get('playRate', 1)
+                self.assertEqual(catalog.GetMonsterPlayRate(catalog, monster), expected, monster)
+
+    def test_legacy_and_animation_rows_round_trip_without_sharing_mutable_drafts(self):
+        self.editor_fields()
+        self.runlua('''
+            c.Presets={['ACTOR:mon_slime']=preset(17,-13,1.2,.8,40),
+                ['ACTOR:mon_orange_mushroom']=preset(-8,6,.9,1.4,-17),
+                ['HUD:mon_slime:HP']=preset(0,28,1.5,1,0)}
+            c.Presets['ACTOR:mon_orange_mushroom'].playRate=.35
+            c.Draft=c:CopyPresets()
+            -- Merely displaying an old row must not add an optional field to its saved shape.
+            local displayed=c:Get('ACTOR:mon_slime')
+            assert(displayed.playRate==1 and c.Draft['ACTOR:mon_slime'].playRate==nil)
+            displayed.x=777;displayed.playRate=5
+            assert(c:Get('ACTOR:mon_slime').x==17 and c:GetMonsterPlayRate('mon_slime')==1)
+            local payload=_HttpService:JSONDecode(e:SavePayload())
+            for key,value in pairs(c.Presets) do
+                for field,expected in pairs(value) do assert(payload.presets[key][field]==expected) end
+            end
+            assert(payload.presets['ACTOR:mon_slime'].playRate==nil)
+            assert(payload.presets['HUD:mon_slime:HP'].playRate==nil)
+            c:Commit(payload.presets,payload.scene)
+            c.Draft['ACTOR:mon_orange_mushroom'].playRate=2
+            c.Draft['ACTOR:mon_slime'].scaleX=3
+            assert(c.Presets['ACTOR:mon_orange_mushroom'].playRate==.35)
+            assert(c.Presets['ACTOR:mon_slime'].scaleX==1.2)
+        ''')
+
+    def test_stationary_scene_applies_rate_edits_to_same_species_on_next_frame(self):
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMotionPlaybackRate','MonsterClipRate'})
+        self.runlua('''
+            local fx=_PlacementCombatEffectsPresenterLogic
+            fx.ApplyMonsterImageOffset=function() end
+            fx.UpdateMotion=function() end;fx.TrimPreviewImageResources=function() end
+            fx.UpdateImpacts=function() end;fx.UpdateMonsterPoses=function() end
+            local s=_SkillShowcaseSceneLogic
+            s.Actor={};s.Settings={monsterAttacks=false};s.Layout=function() end
+            local function monster(id) return {entity={SpriteGUIRendererComponent={}},monsterId=id,hp=100} end
+            s.Units={a=monster('mon_slime'),b=monster('mon_slime'),c=monster('mon_orange_mushroom')}
+            c.Draft['ACTOR:mon_slime']=preset(0,0,1,1,0);c.Draft['ACTOR:mon_slime'].playRate=.7
+            s:Update(.016)
+            assert(s.Units.a.entity.SpriteGUIRendererComponent.PlayRate==.7)
+            assert(s.Units.b.entity.SpriteGUIRendererComponent.PlayRate==.7)
+            assert(s.Units.c.entity.SpriteGUIRendererComponent.PlayRate==1)
+            c.Draft['ACTOR:mon_slime'].playRate=1.3
+            s:Update(.016)
+            assert(s.Units.a.entity.SpriteGUIRendererComponent.PlayRate==1.3)
+        ''')
+
+    def test_preparation_uses_saved_monster_speed_without_running_the_replay_clock(self):
+        self.h.load_class('PlacementCombatPresenterLogic', only={'PreparePlacement', 'Spawn'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMotionPlaybackRate', 'MonsterClipRate'})
+        self.runlua('''
+            local board,fx=_PlacementCombatPresenterLogic,_PlacementCombatEffectsPresenterLogic
+            Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+            PreserveSpriteType={None='None',AspectOnly='AspectOnly'}
+            MapleAvatarBodyActionState={Stand='Stand'}
+            _CombatReplayDirectorLogic={IsPaused=true,Speed=3}
+            Environment.IsPublishedPlay=function() return true end
+            c.Presets['ACTOR:mon_slime']=preset(0,0,1,1,0);c.Presets['ACTOR:mon_slime'].playRate=.65
+            c.Draft['ACTOR:mon_slime']=preset(0,0,1,1,0);c.Draft['ACTOR:mon_slime'].playRate=4
+            local function actor(id)
+                local node=entity(id)
+                node.SpriteGUIRendererComponent={PlayRate=1}
+                node.AvatarGUIRendererComponent={PlayRate=1}
+                return node
+            end
+            local nodes={};local hero=actor('hero')
+            board.Find=function(_,path)
+                if not string.match(path,'^/GridSurface/EnemySlime%d+$') then return nil end
+                nodes[path]=nodes[path] or actor(path)
+                return nodes[path]
+            end
+            board.Render=function() end;board.RefreshStartButton=function() end
+            board.BeginWithCompletion=function()
+                board.Units={};board.Active=true;board.Preparing=false
+                board.PartyCount=0;board.MonsterCount=0
+            end
+            local context={SetScreen=function() end,SetCombatPresentation=function() end,
+                SetCombatPresentationKind=function() end,GetBattlePanel=function() return {} end,
+                GetPlacementAvatar=function() return hero end,SetPlacementCell=function() end,
+                SetSelectedPlacementUnit=function() end,RefreshPlacementBoard=function() end}
+            board.GetContext=function() return context end
+            fx.ResetSkillEffect=function() end;fx.MonsterState=function() end;fx.ApplyMonsterImageOffset=function() end
+            _PartyStatusHudSinkLogic={RegisterLiveAnalysisMember=function() end}
+            _PlacementCombatManaLogic={MaxMp=3}
+            _AvatarMotionPresenterLogic={PlayBodyActionState=function() end}
+            _PresentationAssetCatalogLogic={GetMonsterVisual=function() return {} end}
+            _CombatInspectionPresenterLogic={Spawn=function() end}
+            _FeatureIntroCardLogic={RaiseTrigger=function() end}
+            local preview={preparation=true,cues={
+                {type='SPAWN',team='PARTY',unitId='hero',cell=1,maxHp=100},
+                {type='SPAWN',team='MONSTER',unitId='first',monsterId='mon_slime',cell=5,maxHp=100},
+                {type='SPAWN',team='MONSTER',unitId='second',monsterId='mon_slime',cell=6,maxHp=100},
+                {type='SPAWN',team='MONSTER',unitId='third',monsterId='mon_orange_mushroom',cell=7,maxHp=100}}}
+            board:PreparePlacement('default',preview)
+            assert(board.Preparing and not board.Active,'preparation must not start replay updates')
+            assert(board.Units.first.entity.SpriteGUIRendererComponent.PlayRate==.65,'saved speed missing before battle start')
+            assert(board.Units.second.entity.SpriteGUIRendererComponent.PlayRate==.65)
+            assert(board.Units.third.entity.SpriteGUIRendererComponent.PlayRate==1)
+            assert(hero.AvatarGUIRendererComponent.PlayRate==1)
+            assert(_CombatReplayDirectorLogic.IsPaused and _CombatReplayDirectorLogic.Speed==3)
+            -- Reused actors take the next encounter's species, not the previous actor's rate.
+            preview.cues[2].monsterId='mon_orange_mushroom'
+            board:PreparePlacement('default',preview)
+            assert(board.Units.first.entity.SpriteGUIRendererComponent.PlayRate==1)
+            assert(board.Units.second.entity.SpriteGUIRendererComponent.PlayRate==.65)
         ''')
 
     def test_focused_increment_and_reset_buttons_survive_the_next_save(self):
@@ -115,6 +330,17 @@ class ArtSimulator(unittest.TestCase):
             clicks['/Scene/SpeedUp']()
             assert(e.Scene.attackSpeed==2.1 and tonumber(speed.Text)==2.1)
             assert(e:FlushInputs() and e.Scene.attackSpeed==2.1)
+            local rate=inputNodes['/Preset/playRate/Value'].TextGUIRendererInputComponent
+            rate.IsFocused=true;rate.Text='.65';clicks['/Preset/playRate/Up']()
+            assert(tonumber(rate.Text)==.7 and c:GetMonsterPlayRate('mon_slime')==.7)
+            rate.Text='.15';clicks['/Preset/playRate/Down']()
+            assert(tonumber(rate.Text)==.1 and e:FlushInputs() and c:GetMonsterPlayRate('mon_slime')==.1)
+            rate.Text='4.95';clicks['/Preset/playRate/Up']()
+            assert(tonumber(rate.Text)==5 and e:FlushInputs() and c:GetMonsterPlayRate('mon_slime')==5)
+            clicks['/Preset/playRate/Up']()
+            assert(e.Invalid.playRate and c:GetMonsterPlayRate('mon_slime')==5)
+            rate.Text='-';clicks['/Preset/Reset']()
+            assert(tonumber(rate.Text)==1 and e:FlushInputs() and c.Draft['ACTOR:mon_slime']==nil)
         ''')
 
     def test_monster_switch_commits_old_owner_and_rejects_incomplete_numbers(self):

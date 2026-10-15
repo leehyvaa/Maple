@@ -4,6 +4,29 @@ const path = require("node:path");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const { stackBadge } = require("./lib/skill_icon_ui.cjs");
 const { readCsv } = require("./dataset_generation_support.cjs");
+
+function configureMonsterAnimationControl(b, buttonRuid) {
+  const preset = "ScreenRoot/Art/Preset";
+  const fields = ["x", "y", "scaleX", "scaleY", "rotation", "playRate"];
+  for (const [i, field] of fields.entries()) {
+    const row = preset + "/" + field;
+    if (field === "playRate") {
+      b.empty(row, { rect_size: [448, 72] });
+      b.text(row + "/Label", "애니메이션\n기준 배속", { pos: [-164, 0], rect_size: [112, 68], size: 20, color: "#FFFFFF" });
+      b.textInput(row + "/Value", { pos: [-32, 0], rect_size: [124, 72], font_size: 24, placeholder: "1.0", color: "#FFFFFF", bg_color: "#102840" });
+      for (const [name, label, x] of [["Down", "−", 82], ["Up", "+", 176]]) {
+        b.button(row + "/" + name, label, { pos: [x, 0], rect_size: [88, 72], font_size: 21,
+          image_ruid: buttonRuid, bg_color: "#FFFFFF", color: "#FFFFFF", sprite_type: 0 });
+      }
+    }
+    b.patch(row, { pos: [0, 219 - i * 76], rect_size: [448, 72] });
+    b.patch(row + "/Label", { rect_size: [112, 68] });
+    b.patch(row + "/Value", { rect_size: [124, 72] });
+    b.patch(row + "/Down", { rect_size: [88, 72] });
+    b.patch(row + "/Up", { rect_size: [88, 72] });
+  }
+}
+
 function buildArtSimulator(projectRoot = path.resolve(__dirname, "../../..")) {
 const root = path.resolve(projectRoot);
 const file = path.join(root, "ui/SkillShowcaseUI.ui");
@@ -118,6 +141,7 @@ for (const [i, field, label] of [[0,"x","가로 위치"],[1,"y","세로 위치"]
 }
 button(preset + "/Reset", "이 보정 초기화", [-112, -269], [216, 88]);
 button(preset + "/Revert", "마지막 저장 복원", [112, -269], [216, 88]);
+configureMonsterAnimationControl(b, asset("UI.BLUE_BUTTON_SAFE.SECONDARY"));
 button(p + "/Art/Save", "프로젝트에 저장", [-112, -366], [216, 88]);
 button(p + "/Art/Connect", "저장 연결", [112, -366], [216, 88]);
 text(p + "/Art/SaveStatus", "저장 도구 연결 중", [0, -428], [436, 38], 17);
@@ -148,5 +172,5 @@ b.write(file, { lint: true, strict: true });
 console.log("Art simulator controls and shared combat HUD authored.");
 }
 
-module.exports = { buildArtSimulator };
+module.exports = { buildArtSimulator, configureMonsterAnimationControl };
 if (require.main === module) buildArtSimulator();

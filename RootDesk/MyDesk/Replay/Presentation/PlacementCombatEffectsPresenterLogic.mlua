@@ -141,7 +141,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			end
 			return
 		end
-		record.motionElapsed += delta * (record.motionPlayRate or 1)
+		record.motionElapsed += delta * (record.motionPlayRate or 1) * (record.avatar and 1 or self:MonsterClipRate(record))
 		-- Missing weapon/clip can produce a looping preset with no completion signal.
 		local timeout = record.motionOneShot and 3 or 0.9
 		if not record.motionFinished and record.motionElapsed < timeout then return end
@@ -245,9 +245,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number MonsterClipRate(table record)
-		-- Some native clips are authored too fast for the combat board; slow only those monsters' sprite playback.
-		local rates = {boss_crimson_balrog = 0.6, mon_ruins_crimson_balrog_elite = 0.6}
-		return rates[record.monsterId or ""] or 1
+		-- The art editor and game share the authored base speed; cadence and replay speed multiply it once.
+		return _CombatVisualPresetCatalogLogic:GetMonsterPlayRate(record.monsterId or "")
 	end
 
 

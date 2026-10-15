@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { readCsv, serializeCsv } = require("../builders/dataset_generation_support.cjs");
+const { readCsv, parseCsvText, expectHeaders, indexBy, serializeCsv } = require("../builders/dataset_generation_support.cjs");
 const DATASET = "CombatVisualPresetData";
 const fields = ["x", "y", "scaleX", "scaleY", "rotation"];
 
@@ -35,13 +35,19 @@ function validatePresets(presets, ids) {
   if (!presets || typeof presets !== "object" || Array.isArray(presets) && presets.length !== 0 || Object.keys(presets).length > 8192) throw new Error("INVALID_PRESETS");
   const clean = Object.create(null);
   for (const [key, value] of Object.entries(presets)) {
-    if (!validKey(key, ids) || !value || typeof value !== "object" || Object.keys(value).some(f => !fields.includes(f))) throw new Error("INVALID_PRESET_KEY_OR_FIELDS");
+    const monsterActor = key.startsWith("ACTOR:") && ids.monsters.has(key.slice(6));
+    if (!validKey(key, ids) || !value || typeof value !== "object" ||
+        Object.keys(value).some(f => !fields.includes(f) && !(f === "playRate" && monsterActor))) throw new Error("INVALID_PRESET_KEY_OR_FIELDS");
     clean[key] = {};
     for (const f of fields) {
       const n = value[f];
       if (typeof n !== "number" || !Number.isFinite(n) ||
           (f.startsWith("scale") ? n < .05 || n > 10 : Math.abs(n) > (f === "rotation" ? 360 : 2000))) throw new Error("INVALID_TRANSFORM");
       clean[key][f] = n;
+    }
+    if (Object.hasOwn(value, "playRate")) {
+      if (typeof value.playRate !== "number" || !Number.isFinite(value.playRate) || value.playRate < .1 || value.playRate > 5) throw new Error("INVALID_PLAY_RATE");
+      clean[key].playRate = value.playRate;
     }
   }
   return clean;
@@ -73,9 +79,14 @@ class PresetStore {
     // Maker can refresh newly authored content while this helper remains running.
     this.ids = catalogIds(this.root);
     const bytes = fs.readFileSync(this.file);
+    // Values and revision must describe one snapshot, even if Maker replaces the file now.
+    const data = parseCsvText(bytes.toString("utf8"), this.file);
+    expectHeaders(data, ["presetKey", "payloadJson"]);
+    const rows = indexBy(data.rows, "presetKey", this.file);
+    if (rows.size === 0) throw new Error("EMPTY_PRESET_DATASET");
     const presets = Object.create(null);
     let scene = {};
-    for (const row of readCsv(this.file).rows) {
+    for (const row of rows.values()) {
       if (row.presetKey === "EDITOR:SCENE") scene = JSON.parse(row.payloadJson);
       else presets[row.presetKey] = JSON.parse(row.payloadJson);
     }
@@ -87,6 +98,13 @@ class PresetStore {
     const before = this.read();
     if (request.revision !== before.revision) throw new Error("REVISION_CONFLICT");
     const presets = validatePresets(request.presets, this.ids);
+    // Older editors submit the original five fields. Preserve a saved speed on retained rows;
+    // a new editor resets speed explicitly to 1, or removes the entire actor correction.
+    for (const [key, value] of Object.entries(presets)) {
+      if (value.playRate === undefined && before.presets[key]?.playRate !== undefined) {
+        value.playRate = before.presets[key].playRate;
+      }
+    }
     const scene = validateScene(request.scene, this.ids);
     const rows = [{ presetKey: "EDITOR:SCENE", payloadJson: JSON.stringify(scene) },
       ...Object.keys(presets).sort().map(presetKey => ({ presetKey, payloadJson: JSON.stringify(presets[presetKey]) }))];

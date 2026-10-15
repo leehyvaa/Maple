@@ -9,11 +9,11 @@
 --            -> REFLOW_DONE reason=LOST moved=3 removed=4 rows=4 -> MANA_CONVERT n=1 meso=200
 --            -> REFLOW_DONE reason=CONVERT moved=3 removed=1 rows=3 -> COMPLETE phase=MESO rows=3
 -- (DROP_DONE seconds may read a little above 0.70 on slow frames; the motion is frame-time driven.)
--- Final counters: SUCCESS meso 1,450 / HUD 2,450; LOST meso 450 / HUD 1,450.
+-- Final counters: SUCCESS meso 1,450; LOST meso 450. No top-right wallet panel or flying coins (removed 2026-10-15).
 -- Pressing "결과 바로 보기" mid-way logs COMPLETE phase=<current phase> with the same final rows.
 --   LEAGUE (2026-10-11 league score-only receipt): DROP_DONE -> CARDS_DEALT n=5 rows=5 lost=0
 --            -> LEAGUE_VANISH n=5 rows=5 score=1230 seconds=1.01 -> LEAGUE_VANISH_DONE n=5
---            -> COMPLETE phase=LEAGUE_SCORE rows=0. Bottom label 최종점수 counts 0 -> 1,230; no HUD meso,
+--            -> COMPLETE phase=LEAGUE_SCORE rows=0. Bottom label 최종점수 counts 0 -> 1,230;
 --            no acquired overlay on confirm.
 local CASE = "SUCCESS"
 
