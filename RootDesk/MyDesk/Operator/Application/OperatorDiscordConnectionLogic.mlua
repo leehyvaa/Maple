@@ -1,0 +1,51 @@
+@Logic
+script OperatorDiscordConnectionLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table ExecuteBody(string userId, string verb, string inputWebhook)
+		-- Only the existing secret-bearing operator form can enter; recheck after every yielding boundary.
+		local auth = _OperatorConnectionLogic:AuthorizationCode(userId)
+		if auth ~= "OK" then return _OperatorConnectionLogic:AuthorizationFailure(auth) end
+		local loaded = _OperatorConnectionStorageLogic:ReadDiscord()
+		if not loaded.ok then return {ok=false, code="CONNECTION_STORAGE_READ_FAILED"} end
+		local existing = loaded.data
+		local environment = _OperatorConnectionLogic:CurrentEnvironment()
+		local configured = existing.enabled == true and existing.worldId == Environment.WorldId
+			and type(existing.webhook) == "string" and _SupportDiscordStorageLogic:ValidWebhook(existing.webhook)
+			and (environment == "PUBLISHED" or existing.allowMaker == true)
+		local result = {ok=true, code=configured and "CONNECTION_CONFIGURED" or "CONNECTION_NOT_CONFIGURED",
+			environment=environment, origin="Discord", configured=configured, verified=false}
+		auth = _OperatorConnectionLogic:AuthorizationCode(userId)
+		if auth ~= "OK" then return _OperatorConnectionLogic:AuthorizationFailure(auth) end
+		if verb == "STATUS" then return result end
+		local webhook = verb == "SAVE" and inputWebhook or ""
+		if webhook == "" and configured then webhook = existing.webhook end
+		if not _SupportDiscordStorageLogic:ValidWebhook(webhook) then return {ok=false, code="CONNECTION_TOKEN_REQUIRED"} end
+		-- A GET proves that the incoming webhook exists without posting a message or exposing its token.
+		local ok, info = pcall(function() return _HttpService:JSONDecode(_HttpService:GetAndWait(webhook)) end)
+		local webhookId = string.match(webhook, "^https://discord%.com/api/webhooks/(%d+)/")
+		if not ok or type(info) ~= "table" or info.type ~= 1 or info.id ~= webhookId
+			or type(info.channel_id) ~= "string" or string.match(info.channel_id, "^%d+$") == nil then
+			return {ok=false, code="CONNECTION_CHECK_FAILED"}
+		end
+		auth = _OperatorConnectionLogic:AuthorizationCode(userId)
+		if auth ~= "OK" then return _OperatorConnectionLogic:AuthorizationFailure(auth) end
+		if verb == "SAVE" then
+			local audit = _OperatorAuditStorageLogic:Record(userId, "DISCORD_CONNECTION_SAVE", environment, true, "VALIDATED")
+			if not audit.ok then return {ok=false, code="CONNECTION_AUDIT_FAILED"} end
+			auth = _OperatorConnectionLogic:AuthorizationCode(userId)
+			if auth ~= "OK" then return _OperatorConnectionLogic:AuthorizationFailure(auth) end
+			existing.enabled, existing.worldId, existing.allowMaker = true, Environment.WorldId, environment == "MAKER"
+			existing.webhook = webhook
+			if not _OperatorConnectionStorageLogic:SaveDiscord(loaded.raw, _HttpService:JSONEncode(existing)) then
+				return {ok=false, code="CONNECTION_SAVE_UNCONFIRMED"}
+			end
+			result.configured = true
+		end
+		auth = _OperatorConnectionLogic:AuthorizationCode(userId)
+		if auth ~= "OK" then return _OperatorConnectionLogic:AuthorizationFailure(auth) end
+		result.verified = true
+		result.code = verb == "SAVE" and "CONNECTION_SAVED" or "CONNECTION_VERIFIED"
+		log("[VRF] DISCORD_CONNECTION_READY environment=" .. environment .. " saved=" .. tostring(verb == "SAVE"))
+		return result
+	end
+end

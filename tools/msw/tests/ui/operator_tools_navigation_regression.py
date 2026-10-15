@@ -22,6 +22,51 @@ class OperatorToolsNavigationTests(unittest.TestCase):
         self.h.lua.execute('Environment.IsMakerPlay=function()return true end')
         self.h.lua.execute('_FeatureClientLogic:ApplySnapshot({},true,true)')
 
+    def test_connection_target_switch_clears_secret_and_retains_pending_owner(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            local view=_OperatorConnectionUILogic
+            local requests={}
+            view.Request=function(_,verb)table.insert(requests,{verb=verb,target=view.Target})end
+            workspace:NavigatePage("OPS_CONNECTION")
+            local token=controls["PageHost/ConnectionPage/Token"].TextGUIRendererInputComponent
+            token.Text='collector-private'
+            view:SelectTarget('DISCORD')
+            assert(view.Target=='DISCORD' and token.Text=='' and not view.Authorized)
+            assert(requests[#requests].verb=='STATUS' and requests[#requests].target=='DISCORD')
+            view.RequestId='pending-discord';token.Text='webhook-private'
+            view:SelectTarget('COLLECTOR')
+            assert(view.Target=='DISCORD' and view.RequestId=='pending-discord')
+            workspace:NavigatePage('TOOLS')
+            assert(token.Text=='' and view.RequestId=='')
+            view:ResetSession()
+            assert(view.Target=='COLLECTOR')
+        ''')
+
+    def test_quick_connection_tab_status_retries_once_without_repeating_a_save(self):
+        workspace_regression.read_contract.bind_handlers(self.h, 'OperatorConnectionUILogic')
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            local view=_OperatorConnectionUILogic
+            view.Visible=true;view.RequestId='status-request';view.RequestVerb='STATUS'
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()
+                return {clientActionId=view.RequestId,ok=false,code='RATE_LIMITED'}
+            end
+            local event={Topic='REQUEST_RESULT',Action='ExecuteOperatorForm',PayloadJson='{}'}
+            view:OnConnectionResult(event)
+            assert(view.StatusRetryAfter>2 and view.StatusRetryCount==1 and view.RequestId=='')
+            local requests={}
+            view.Request=function(_,verb)table.insert(requests,verb)end
+            view:OnUpdate(2.2)
+            assert(#requests==1 and requests[1]=='STATUS' and view.StatusRetryAfter==0)
+            view.RequestId='second-status';view.RequestVerb='STATUS'
+            view:OnConnectionResult(event)
+            assert(view.StatusRetryAfter==0 and view.StatusRetryCount==1)
+            view.StatusRetryCount=0;view.RequestId='save-request';view.RequestVerb='SAVE'
+            view:OnConnectionResult(event)
+            assert(view.StatusRetryAfter==0 and #requests==1)
+        ''')
+
     def test_tools_buttons_match_their_visible_actions_and_primary_navigation_stays_intact(self):
         self.h.lua.execute(r'''
             install(1, "normal")

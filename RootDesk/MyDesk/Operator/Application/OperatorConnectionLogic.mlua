@@ -45,16 +45,21 @@ script OperatorConnectionLogic extends Logic
 		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
 		local verb = fields.verb
 		if verb ~= "STATUS" and verb ~= "CHECK" and verb ~= "SAVE" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local target = fields.target or "COLLECTOR"
+		if target ~= "COLLECTOR" and target ~= "DISCORD" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		if fields.token ~= nil and type(fields.token) ~= "string" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		if self._T.busy then return { ok = false, code = "CONNECTION_BUSY" } end
 		if _UtilLogic.ElapsedSeconds < (self._T.nextRequest or 0) then return { ok = false, code = "RATE_LIMITED" } end
 		self._T.nextRequest = _UtilLogic.ElapsedSeconds + 2
 		self._T.busy = true
-		local executed, result = pcall(function() return self:ExecuteBody(userId, verb, fields.token or "") end)
+		local executed, result = pcall(function()
+			if target == "DISCORD" then return _OperatorDiscordConnectionLogic:ExecuteBody(userId, verb, fields.token or "") end
+			return self:ExecuteBody(userId, verb, fields.token or "")
+		end)
 		self._T.busy = false
 		-- Exception text may contain HTTP headers or storage values. Never forward or log it.
 		if not executed then result = { ok = false, code = "CONNECTION_FAILED" } end
-		log("DE-OPS CONNECTION verb=" .. verb .. " environment=" .. self:CurrentEnvironment() .. " code=" .. result.code)
+		log("DE-OPS CONNECTION target=" .. target .. " verb=" .. verb .. " environment=" .. self:CurrentEnvironment() .. " code=" .. result.code)
 		return result
 	end
 

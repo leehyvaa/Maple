@@ -1,13 +1,20 @@
 param(
-    [Parameter(Mandatory = $true)][string]$WorldId,
-    [switch]$AllowMaker
+    [string]$WorldId,
+    [switch]$AllowMaker,
+    [switch]$WebhookOnly
 )
 $ErrorActionPreference = 'Stop'
 $discordWebhook = [Environment]::GetEnvironmentVariable('DE_DISCORD_WEBHOOK_URL', 'User')
 if ($discordWebhook -notmatch '^https://discord\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$') {
     throw 'DE_DISCORD_WEBHOOK_URL is missing or invalid. Do not paste the secret into chat.'
 }
-if ([string]::IsNullOrWhiteSpace($WorldId)) { throw 'WorldId is required.' }
+if ($WebhookOnly) {
+    Set-Clipboard -Value $discordWebhook
+    $discordWebhook = $null
+    Write-Host 'Discord webhook copied. Paste into Operator > Connection > Discord, then clear the clipboard.'
+    return
+}
+if ([string]::IsNullOrWhiteSpace($WorldId)) { throw 'WorldId is required unless -WebhookOnly is used.' }
 $discordConfiguration = @{
     enabled = $true
     worldId = $WorldId

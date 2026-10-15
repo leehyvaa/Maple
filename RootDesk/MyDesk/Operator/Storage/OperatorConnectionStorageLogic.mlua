@@ -15,22 +15,60 @@ script OperatorConnectionStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Read()
+		-- Keep the released collector entry point and private storage address unchanged.
+		return self:ReadConfiguration("DE_LIVEOPS_TRANSPORT_PRIVATE_V1", false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadDiscord()
+		-- Discord uses its own existing private configuration, independent of the collector.
+		return self:ReadConfiguration("DE_SUPPORT_DISCORD_PRIVATE_V1", true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeDiscordConfiguration(string raw)
+		-- Preserve the released unversioned document, exportWebhook and unknown extension fields.
+		if raw == "" then return {} end
+		if string.match(raw, "^%s*{") == nil then return nil end
+		local ok, data = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(data) ~= "table" or (data.schemaVersion ~= nil and data.schemaVersion ~= 1) then return nil end
+		for field, expected in pairs({enabled="boolean", allowMaker="boolean", worldId="string", webhook="string", exportWebhook="string"}) do
+			if data[field] ~= nil and type(data[field]) ~= expected then return nil end
+		end
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadConfiguration(string storageName, boolean discord)
 		-- Validate the private storage boundary before status, checks or updates can consume its body.
-		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait("config")
 		-- Preserve returned byte counts without passing any credentials to diagnostics.
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, string.rep("0", #(raw or ""))) end)
 		if code~=0 and code~=1000002 then return {ok=false,raw=raw or ""} end
-		local data=self:DecodeConfiguration(raw or "")
+		local data = nil
+		if discord then data = self:DecodeDiscordConfiguration(raw or "") else data = self:DecodeConfiguration(raw or "") end
 		return {ok=data~=nil,raw=raw or "",data=data}
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Save(string expected, string encoded)
+		-- Keep the released collector write path and cache invalidation contract.
+		return self:SaveConfiguration("DE_LIVEOPS_TRANSPORT_PRIVATE_V1", expected, encoded)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveDiscord(string expected, string encoded)
+		-- Only the current environment's notification credential is changed.
+		return self:SaveConfiguration("DE_SUPPORT_DISCORD_PRIVATE_V1", expected, encoded)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveConfiguration(string storageName, string expected, string encoded)
 		-- Raw secret values stay within server-only methods and are not sent through diagnostic observers.
-		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		local code = 0
 		local observation = nil
 		if expected == "" then
@@ -47,7 +85,11 @@ script OperatorConnectionStorageLogic extends Logic
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code == 0 and updated ~= encoded then code = -1 end
 		end
-		_LiveOpsTransportStorageLogic:InvalidateConfiguration()
+		if storageName == "DE_SUPPORT_DISCORD_PRIVATE_V1" then
+			_SupportDiscordStorageLogic:InvalidateConfiguration()
+		else
+			_LiveOpsTransportStorageLogic:InvalidateConfiguration()
+		end
 		if code ~= 0 then return false end
 		local verifyObservation = nil
 		pcall(function() verifyObservation = _DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)

@@ -6,9 +6,20 @@ script OperatorConnectionUILogic extends Logic
 	property string RequestId = ""
 	property number RequestAge = 0
 	property table Handlers = {}
+	property string Target = "COLLECTOR"
+	property string RequestVerb = ""
+	property number StatusRetryAfter = 0
+	property integer StatusRetryCount = 0
 
 	@ExecSpace("ClientOnly")
 	method string C(string key)
+		-- Shared status text stays localized; Discord overrides only destination-specific wording.
+		local overrides = {title=true,breadcrumb=true,page_hint=true,purpose=true,token_label=true,hint=true,
+			origin=true,save=true,check=true,CONNECTION_TOKEN_REQUIRED=true,CONNECTION_CHECK_FAILED=true,
+			CONNECTION_SAVED=true,CONNECTION_VERIFIED=true,CONNECTION_CONFIGURED=true,CONNECTION_NOT_CONFIGURED=true}
+		if self.Target == "DISCORD" and overrides[key] then
+			return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.connection.discord." .. key)
+		end
 		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.connection." .. key)
 	end
 
@@ -18,12 +29,23 @@ script OperatorConnectionUILogic extends Logic
 		if not visible then
 			_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
 			self.RequestId = "" self.RequestAge = 0 self.Authorized = false
+			self.StatusRetryAfter = 0 self.StatusRetryCount = 0 self.RequestVerb = ""
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		self:SetVisible(false)
+		self.Target = "COLLECTOR"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectTarget(string target)
+		-- Tabs cannot change the destination of an in-flight save; every switch clears the input.
+		if not self.Visible or self.RequestId ~= "" or self.StatusRetryAfter > 0 or target == self.Target then return end
+		if target ~= "COLLECTOR" and target ~= "DISCORD" then return end
+		self.Target = target
+		self:Enter()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -36,9 +58,21 @@ script OperatorConnectionUILogic extends Logic
 				local captured = verb
 				self.Handlers[verb] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:Request(captured) end) }
 			end
+			for _, target in ipairs({"COLLECTOR", "DISCORD"}) do
+				local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. target)
+				local captured = target
+				if isvalid(entity) then
+					self.Handlers[target] = {entity=entity, connection=entity:ConnectEvent(ButtonClickEvent, function() self:SelectTarget(captured) end)}
+				end
+			end
 		end
 		self.Visible = true self.Authorized = false self.RequestId = ""
+		self.StatusRetryAfter = 0 self.StatusRetryCount = 0
 		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Origin", "")
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Environment", self:C("checking"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "COLLECTOR", self:C("collector_tab"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "DISCORD", self:C("discord_tab"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageTitle", self:C("title"))
 		_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", self:C("breadcrumb"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", self:C("page_hint"))
@@ -51,21 +85,26 @@ script OperatorConnectionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderButtons()
+		-- Only one target can own the pending response and the password field.
+		for _, target in ipairs({"COLLECTOR", "DISCORD"}) do
+			local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. target)
+			if isvalid(entity) then entity.ButtonComponent.Enable = self.RequestId == "" and self.StatusRetryAfter == 0 and target ~= self.Target end
+		end
 		for _, verb in ipairs({ "SAVE", "CHECK", "STATUS" }) do
 			local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. verb)
-			if isvalid(entity) then entity.ButtonComponent.Enable = self.RequestId == "" and (verb == "STATUS" or self.Authorized) end
+			if isvalid(entity) then entity.ButtonComponent.Enable = self.RequestId == "" and self.StatusRetryAfter == 0 and (verb == "STATUS" or self.Authorized) end
 		end
 		local token = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. "Token")
 		if isvalid(token) then
 			-- Keep the input's border visible while authorization is pending or denied.
 			token.Enable = true
-			token.TextGUIRendererInputComponent.Enable = self.Authorized and self.RequestId == ""
+			token.TextGUIRendererInputComponent.Enable = self.Authorized and self.RequestId == "" and self.StatusRetryAfter == 0
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Request(string verb)
-		if not self.Visible or self.RequestId ~= "" or (verb ~= "STATUS" and not self.Authorized) then return end
+		if not self.Visible or self.RequestId ~= "" or self.StatusRetryAfter > 0 or (verb ~= "STATUS" and not self.Authorized) then return end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
 		local token = verb == "SAVE" and _OperatorWorkspaceViewSupportLogic:Input(self.Root .. "Token") or ""
@@ -73,10 +112,11 @@ script OperatorConnectionUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Token", "")
 		self.RequestId = "connection-" .. _UtilLogic:NewGuid()
 		self.RequestAge = 0
+		self.RequestVerb = verb
 		self:RenderButtons()
 		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Status", self:C("checking"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge,
-			_HttpService:JSONEncode({ actionId = "opsconnection", fields = { verb = verb, token = token } }), self.RequestId)
+			_HttpService:JSONEncode({ actionId = "opsconnection", fields = { verb = verb, token = token, target = self.Target } }), self.RequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -106,6 +146,12 @@ script OperatorConnectionUILogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
 		self.RequestId = "" self.RequestAge = 0
 		if not self.Visible then return end
+		if envelope.code == "RATE_LIMITED" and self.RequestVerb == "STATUS" and self.StatusRetryCount < 1 then
+			-- Switching tabs can precede the server's two-second cooldown; retry this read once, never a save.
+			self.StatusRetryCount = self.StatusRetryCount + 1 self.StatusRetryAfter = 2.1
+			self:RenderButtons()
+			return
+		end
 		if envelope.code == "OPERATOR_FORBIDDEN" or envelope.code == "FEATURE_DISABLED" or envelope.code == "OPERATOR_AUTH_UNAVAILABLE" then self.Authorized = false end
 		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
@@ -126,6 +172,12 @@ script OperatorConnectionUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- A bounded read retry keeps a quick tab switch usable without replaying credential writes.
+		if self.StatusRetryAfter > 0 then
+			self.StatusRetryAfter = math.max(0, self.StatusRetryAfter - math.max(0, delta))
+			if self.StatusRetryAfter == 0 and self.Visible then self:RenderButtons() self:Request("STATUS") end
+			return
+		end
 		if self.RequestId == "" then return end
 		self.RequestAge += math.max(0, delta)
 		if self.RequestAge < 60 then return end
