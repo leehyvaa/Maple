@@ -86,14 +86,14 @@ script ManualExplorationLockPresenterLogic extends Logic
 		if self._T.target == target and drawn ~= nil and drawn.center == round.center
 			and drawn.span == round.layout.span and drawn.blue == tuning.blueHalf
 			and drawn.green == tuning.greenEdge and drawn.yellow == tuning.yellowEdge then return end
-		local blue, green = Color(0.3, 0.62, 1, 1), Color(0.33, 0.82, 0.42, 1)
-		local yellow = Color(0.98, 0.8, 0.27, 1)
+		-- One green band on a red ring (2026-10-15); ClassifyZone judges the lock with the same green edge.
+		local green = Color(0.33, 0.82, 0.42, 1)
 		local pixels = self._T.pixels
 		local colored, count = self._T.colored, 0
 		local previousCount = #colored
 		for _, index in ipairs(colored) do pixels[index] = self._T.red end
 		-- Buckets only narrow the search; the original per-pixel judge still decides every color.
-		local half = math.min(180, round.layout.span * math.max(tuning.blueHalf, tuning.greenEdge, tuning.yellowEdge) / 100)
+		local half = math.min(180, round.layout.span * tuning.greenEdge / 100)
 		-- One neighboring bucket absorbs floating-point rounding at an exact degree boundary.
 		local first = math.floor(round.center - half) - 1
 		for degree = first, math.min(first + 359, math.floor(round.center + half) + 1) do
@@ -101,8 +101,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 			for offset = 1, #bucket, 2 do
 				local index, angle = bucket[offset], bucket[offset + 1]
 				local percent = math.abs((angle - round.center + 180) % 360 - 180) * 100 / round.layout.span
-				local colorValue = percent <= tuning.blueHalf and blue or percent <= tuning.greenEdge and green
-					or percent <= tuning.yellowEdge and yellow or nil
+				local colorValue = percent <= tuning.greenEdge and green or nil
 				if colorValue ~= nil then
 					pixels[index] = colorValue
 					count += 1

@@ -569,7 +569,8 @@ class MiniGameTimingRegression(unittest.TestCase):
                         assert(actual.r==wanted.r and actual.g==wanted.g and actual.b==wanted.b and actual.a==1)
                     else assert(actual.a==0) end
                 end end
-                for _,count in pairs(counts) do assert(count>1500) end
+                -- 2026-10-15: one green band on a red ring; the lock has no blue or yellow.
+                assert(counts.BLUE==0 and counts.YELLOW==0 and counts.GREEN>1500 and counts.RED>1500)
             end
         ''')
 
@@ -598,16 +599,29 @@ class MiniGameTimingRegression(unittest.TestCase):
             rollValue=0
             fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
             local r=g._T.round
-            -- roll 0 picks counter-clockwise and the nearest legal band: 30 deg lead + 18.5% of 360.
+            -- roll 0 picks counter-clockwise and the nearest legal band: 30 deg lead + the 8.5% green edge of 360.
             assert(r.direction==-1)
-            assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+66.6))<0.001)
+            assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+30.6))<0.001)
             advance(0.651)
             for i=1,15 do
-                advance(360/210+0.01)
+                advance(360/240+0.01)
                 assert(r.hits==i and r.phase=='FEEDBACK')
                 advance(0.31)
             end
             assert(#completed==1 and completed[1]==0)
+        ''')
+
+    def test_lock_turns_in_one_and_a_half_seconds_and_never_ends_in_one_hit(self):
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            assert(g:GetTuning().lockSpeed==240, 'one full turn per 1.5 seconds')
+            fixture('LOCKPICK'); local r=g._T.round
+            advance(0.651)
+            r.angle=r.center; g:Press()
+            assert(r.hits==1 and r.progress==g:GetTuning().gains.GREEN and r.progress<g:GetTuning().goal,
+                'a perfect lock hit is one green step, not a finish')
+            local edge=360*g:GetTuning().greenEdge/100
+            assert(g:ClassifyZone(r,(r.center+edge-0.01)%360)=='GREEN' and g:ClassifyZone(r,(r.center+edge+0.01)%360)=='RED')
         ''')
 
     def test_lock_direction_rerolls_after_each_hit(self):
@@ -620,7 +634,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             rollValue=0.1
             r.angle=(r.center+180)%360; g:Press()
             assert(r.hits==1 and r.direction==-1)
-            assert(g:ClassifyZone(r, r.center)=='BLUE')
+            assert(g:ClassifyZone(r, r.center)=='GREEN', 'the lock center is green; no blue one-hit finish')
         ''')
 
     def test_changed_activity_cancels_old_sequence(self):

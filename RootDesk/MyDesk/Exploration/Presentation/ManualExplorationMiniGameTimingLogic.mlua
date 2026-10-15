@@ -137,6 +137,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Bands are measured from the zone center as a percentage of the whole gauge span.
 		local tuning = self:GetTuning()
 		local percent = self:AngleDistance(round, angle, round.center) * 100 / round.layout.span
+		-- The lock has a single green band and red everywhere else (2026-10-15): no blue one-hit finish, no yellow.
+		if round.kind == "LOCKPICK" then return percent <= tuning.greenEdge and "GREEN" or "RED" end
 		if percent <= tuning.blueHalf then return "BLUE" end
 		if percent <= tuning.greenEdge then return "GREEN" end
 		if percent <= tuning.yellowEdge then return "YELLOW" end
@@ -156,7 +158,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Re-rolls the color band for every hit; the lock band always starts ahead of the needle.
 		local tuning = self:GetTuning()
 		local span = round.layout.span
-		local bandHalf = span * tuning.yellowEdge / 100
+		-- The widest visible band must fit: yellow on the mining bar, green alone on the lock dial.
+		local bandHalf = span * (round.kind == "LOCKPICK" and tuning.greenEdge or tuning.yellowEdge) / 100
 		local roll = _UtilLogic:RandomDouble()
 		if round.kind == "LOCKPICK" then
 			local minOffset = tuning.lockLead + bandHalf

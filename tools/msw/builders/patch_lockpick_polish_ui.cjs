@@ -22,7 +22,8 @@ function apply(b) {
   plate('Decor/Header/Highlight', [0,88], [968,2], '#D6BD83', 2);
   for (const x of [-483,483]) plate(`Decor/Header/Accent${x<0?'L':'R'}`, [x,0], [4,140], '#58B4AB', 2);
   card('Decor/GoodCard', [-354,63], [248,116], '#376C55', '#152F2A');
-  card('Decor/PerfectCard', [354,63], [248,116], '#4A719C', '#162C40');
+  // 2026-10-15: the lock has no blue zone; this card now explains the red remainder.
+  card('Decor/PerfectCard', [354,63], [248,116], '#9C4A44', '#3A1C1A');
   card('Decor/OtherCard', [-354,-76], [248,112], '#776540', '#292B25');
   card('Decor/DirectionCard', [354,-76], [248,112], '#3D5860', '#182C32');
   for (const [name,pos,size,font] of [
@@ -32,7 +33,7 @@ function apply(b) {
     b.patch(p(name), {pos,rect_size:size});
     b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontSize:font,MinSize:font-2,MaxSize:font});
   }
-  for (const [name,color] of [['LegendGood','#54D16B'],['LegendPerfect','#4D9EFF']]) {
+  for (const [name,color] of [['LegendGood','#54D16B'],['LegendPerfect','#DB4D45']]) {
     b.patch(p(name+'/Swatch'), {pos:[0,-47],rect_size:[190,18]});
     b.patchComponent(p(name+'/Swatch'), TYPE+'SpriteGUIRendererComponent', {Color:hex(color)});
     b.patchComponent(p(name), TYPE+'TextGUIRendererComponent', {FontColor:hex('#F5EDDA')});
@@ -56,7 +57,7 @@ function apply(b) {
     const a=i*Math.PI/24, r0=i%4===0?181:185;
     b.line(track+`/Tick${i+1}`, {points:[r0,190].map(r=>({pos:[Math.sin(a)*r,Math.cos(a)*r],color:i%4===0?'#F7E7C5':'#779091',width:i%4===0?2:1})),rect_size:[392,392],is_flexible:false});
   }
-  // A single pixel surface paints all four angular bands with exact, flat boundaries.
+  // A single pixel surface paints the angular bands (green + red since 2026-10-15) with exact, flat boundaries.
   for (const name of ['Dial','ZoneYellow','TargetArc','PerfectArc']) b.patch(track+'/'+name,{enable:false});
   b.setComponentEnabled(track+'/ZoneRed',TYPE+'LineGUIRendererComponent',false);
   b.empty(track+'/ZoneRed/Pixels',{pos:[0,0],rect_size:[354,354]});
@@ -77,9 +78,18 @@ function apply(b) {
   return b;
 }
 function hex(value) { const n=parseInt(value.slice(1),16);return {r:(n>>16)/255,g:((n>>8)&255)/255,b:(n&255)/255,a:1}; }
-module.exports={apply};
+function applyRedLegend(b) {
+  // Focused step: recolor only the right legend card for the green/red lock dial.
+  const p = name => `${BASE}/${name}`;
+  for (const [name,color] of [['Decor/PerfectCard','#9C4A44'],['Decor/PerfectCard/Inset','#3A1C1A'],['LegendPerfect/Swatch','#DB4D45']])
+    b.patchComponent(p(name), TYPE+'SpriteGUIRendererComponent', {Color:hex(color)});
+  return b;
+}
+module.exports={apply,applyRedLegend};
 if(require.main===module) {
   const {workspaceSkill}=require('../lib/workspace_skill.cjs');
   const {UIBuilder}=require(workspaceSkill('msw-ui-system/scripts/msw_ui_builder.cjs'));
-  apply(UIBuilder.read('ui/ManualExplorationUI.ui')).write('ui/ManualExplorationUI.ui',{lint:true,strict:true});
+  // `--red-legend` runs only the focused recolor; the full apply is not idempotent on the current file.
+  const step=process.argv[2]==='--red-legend'?applyRedLegend:apply;
+  step(UIBuilder.read('ui/ManualExplorationUI.ui')).write('ui/ManualExplorationUI.ui',{lint:true,strict:true});
 }
