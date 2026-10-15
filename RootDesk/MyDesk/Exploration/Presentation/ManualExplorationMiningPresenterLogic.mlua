@@ -7,6 +7,8 @@ script ManualExplorationMiningPresenterLogic extends Logic
 	property string WalkAction = "walk2"
 	-- swingT1 runs ~0.8s at 1x; 2.7x lands the strike inside ZONE_FEEDBACK_SECONDS (0.3s).
 	property number StrikePlayRate = 2.7
+	-- Seconds after the press when the strike frame (swingT1 frame 2) lands; the hit/break sounds play here.
+	property number StrikeImpactSeconds = 0.17
 	-- Mining chrome design candidate: "A" brass/teal, "B" ember forge. Read at each Begin, so it can be flipped between rounds.
 	property string MiningUIVariant = "A"
 
@@ -226,6 +228,19 @@ script ManualExplorationMiningPresenterLogic extends Logic
 			log("[VRF] MINING_POSE phase=" .. tostring(round.phase) .. " action=" .. tostring(event.CoreActionName)
 				.. " rate=" .. tostring(event.PlayRate) .. " frames=" .. tostring(event.StartFrameIndex) .. "-" .. tostring(event.EndFrameIndex))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayStrikeSounds(table round, number elapsed)
+		-- Once per hit, when the pickaxe lands: the pickaxe strike, plus the ore breaking on the hit that reaches 100%.
+		if not round.strikeSoundPending or elapsed < self.StrikeImpactSeconds then return end
+		round.strikeSoundPending = false
+		_AudioCueLogic:Play("MINING_PICKAXE_HIT")
+		if round.oreBreakPending then _AudioCueLogic:Play("MINING_ORE_BREAK") end
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] MINING_STRIKE_SOUND elapsed=" .. tostring(elapsed) .. " oreBreak=" .. tostring(round.oreBreakPending) .. " hits=" .. tostring(round.hits))
+		end
+		round.oreBreakPending = false
 	end
 
 	@ExecSpace("ClientOnly")

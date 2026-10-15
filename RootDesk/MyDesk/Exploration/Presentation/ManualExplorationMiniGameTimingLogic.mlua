@@ -298,6 +298,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			return
 		end
 		if round.phase == "FEEDBACK" then
+			if round.kind == "MINING" then _ManualExplorationMiningPresenterLogic:PlayStrikeSounds(round, elapsed) end
 			self:AnimateImpact(round, elapsed)
 			if elapsed < tuning.feedbackSeconds then return end
 			if round.progress >= tuning.goal then
@@ -402,7 +403,13 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  " .. tostring(percent) .. "%")
 		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.hits") .. " " .. tostring(round.hits)
 		self:SetProgress(round.progress / math.max(1, tuning.goal))
-		_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
+		if round.kind == "MINING" then
+			-- The pickaxe is heard when it lands (MiningPresenter.PlayStrikeSounds), not on the button press.
+			round.strikeSoundPending = true
+			round.oreBreakPending = round.progress >= tuning.goal
+		else
+			_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
+		end
 		log("DE-MINIGAME ZONE kind=" .. round.kind .. " zone=" .. zone .. " timeout=" .. tostring(timeout)
 			.. " hits=" .. tostring(round.hits) .. " progress=" .. tostring(round.progress)
 			.. " angle=" .. tostring(round.angle) .. " center=" .. tostring(round.center))

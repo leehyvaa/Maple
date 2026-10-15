@@ -345,6 +345,32 @@ class MiniGameTimingRegression(unittest.TestCase):
             end
         ''')
 
+    def test_pickaxe_sound_lands_with_the_strike_and_ore_break_only_at_full_progress(self):
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            local sounds={}
+            _AudioCueLogic={Play=function(_,key) table.insert(sounds,key) end}
+            fixture('MINING'); local r=g._T.round
+            advance(0.651); sounds={}
+            r.angle=r.center+4.5; g:Press()
+            assert(r.phase=='FEEDBACK' and #sounds==0, 'no sound on the button press; mining never plays UI clicks')
+            advance(0.1); assert(#sounds==0, 'the pickaxe has not landed yet')
+            advance(0.1); assert(#sounds==1 and sounds[1]=='MINING_PICKAXE_HIT')
+            advance(0.1); assert(#sounds==1, 'one strike sound per hit')
+            -- Finish with red hits until the progress reaches the goal; only that hit adds the ore break.
+            local guard=0
+            while r.progress<g:GetTuning().goal and guard<300 do
+                guard=guard+1
+                if r.phase=='MOVING' then advance(0.49) end
+                if r.phase=='ACTIVE' then
+                    sounds={}; r.angle=r.center+40; g:Press(); advance(0.2)
+                    if r.progress<g:GetTuning().goal then assert(#sounds==1 and sounds[1]=='MINING_PICKAXE_HIT') end
+                else advance(0.05) end
+            end
+            assert(#sounds==2 and sounds[1]=='MINING_PICKAXE_HIT' and sounds[2]=='MINING_ORE_BREAK')
+            _AudioCueLogic={Play=function() end}
+        ''')
+
     def test_miner_circles_clockwise_and_blocks_input_until_arrival(self):
         self.lua.execute('''
             local v=fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
