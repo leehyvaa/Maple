@@ -6,14 +6,14 @@ script ManualExplorationMiningArtLogic extends Logic
 		-- Preloads the ore stages and rasterizes the pickaxe/gauge once per UI session.
 		local root = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel")
 		if not isvalid(root) or self._T.ready == root then return end
-		self._T.arcs, self._T.arcGeometry = {}, nil
+		self._T.barColors = {}
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
 		local cache = {}
 		for _, renderer in ipairs(renderers) do
-			local part = renderer.Entity.Parent
-			-- DrawZone supplies the four exact bands immediately after Prepare; do not rasterize them twice.
-			if part.Parent.Name ~= "Arc" or not string.match(part.Name, "^Zone") then self:Rasterize(part, cache) end
+			-- Vector art keeps a Pixels child; the straight bar's own fills have no source shape and are skipped inside.
+			self:Rasterize(renderer.Entity.Parent, cache)
 		end
+		self:PaintBarChrome()
 		local shadow = _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/OreArt/Shadow")
 		if isvalid(shadow) then _UILogic:SetSiblingIndex(shadow.UITransformComponent, 1) end
 		local ruids = {}
@@ -150,63 +150,39 @@ script ManualExplorationMiningArtLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void DrawArc(Entity part, number center, number halfWidth, Color colorValue, number width, number radius)
-		-- Flat angular edges match the judge exactly, including the narrow three-percent blue zone.
-		local target = part:GetChildByName("Pixels", false)
-		if not isvalid(target) or target.PixelGUIRendererComponent == nil then return end
-		if self._T.arcs == nil then self._T.arcs = {} end
-		local saved = self._T.arcs[part]
-		if saved == nil or saved.target ~= target then
-			saved = { target = target, pixels = {}, clear = Color(0, 0, 0, 0) }
-			self._T.arcs[part] = saved
-		end
-		local color = saved.color
-		if saved.center == center and saved.halfWidth == halfWidth and saved.width == width and saved.radius == radius
-			and color ~= nil and color.r == colorValue.r and color.g == colorValue.g
-			and color.b == colorValue.b and color.a == colorValue.a then return end
-		local start = (center - halfWidth) * math.pi / 180
-		local finish = (center + halfWidth) * math.pi / 180
-		local inner, outer = radius - width / 2, radius + width / 2
-		local left = math.floor(math.min(math.sin(start) * inner, math.sin(start) * outer)) - 1
-		local right = math.ceil(math.max(math.sin(finish) * inner, math.sin(finish) * outer)) + 1
-		local bottom = math.floor(inner * math.min(math.cos(start), math.cos(finish))) - 1
-		local top = math.ceil(outer * ((start <= 0 and finish >= 0) and 1 or math.max(math.cos(start), math.cos(finish)))) + 1
-		local cols, rows = right - left, top - bottom
-		local geometry = self._T.arcGeometry
-		if geometry == nil or geometry.width ~= width or geometry.radius ~= radius then
-			geometry = { width = width, radius = radius, rows = {} }
-			self._T.arcGeometry = geometry
-		end
-		local pixels, clear = saved.pixels, saved.clear
-		local previousCount, count = #pixels, 0
-		local innerSquared, outerSquared = inner * inner, outer * outer
-		for row = 1, rows do
-			local y = bottom + row - 0.5
-			local angles = geometry.rows[bottom + row]
-			if angles == nil then angles = {} geometry.rows[bottom + row] = angles end
-			for col = 1, cols do
-				local key = left + col
-				local angle = angles[key]
-				if angle == nil then
-					local x = key - 0.5
-					local distance = x * x + y * y
-					angle = distance >= innerSquared and distance <= outerSquared and math.atan(x / y) or false
-					angles[key] = angle
-				end
-				count += 1
-				pixels[count] = angle ~= false and angle >= start and angle <= finish and colorValue or clear
-			end
-		end
-		for index = count + 1, previousCount do pixels[index] = nil end
-		target.UITransformComponent.anchoredPosition = Vector2((left + right) / 2, (bottom + top) / 2)
-		target.UITransformComponent.RectSize = Vector2(cols, rows)
-		if saved.cols == cols and saved.rows == rows then
-			target.PixelGUIRendererComponent:SetPixels(pixels)
-		else
-			target.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
-		end
-		saved.cols, saved.rows, saved.center, saved.halfWidth = cols, rows, center, halfWidth
-		saved.width, saved.radius, saved.color = width, radius, colorValue
+	method void PaintSolid(Entity part, Color colorValue)
+		-- One stretched 1x1 pixel keeps every bar fill crisp, down to the three-percent blue band.
+		if not isvalid(part) or part.PixelGUIRendererComponent == nil then return end
+		if self._T.barColors == nil then self._T.barColors = {} end
+		local color = self._T.barColors[part]
+		if color ~= nil and color.r == colorValue.r and color.g == colorValue.g and color.b == colorValue.b and color.a == colorValue.a then return end
+		part.PixelGUIRendererComponent:ResetWithColor(1, 1, colorValue)
+		self._T.barColors[part] = colorValue
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintBarChrome()
+		-- Frame, track bed and needle colors never change during a round; zones are painted by DrawBarZone.
+		local find = function(path) return _ManualExplorationMiniGameTimingLogic:FindPart("MiningPanel/Bar/" .. path) end
+		self:PaintSolid(find("Frame"), Color.FromHexCode("#0B171D"))
+		self:PaintSolid(find("Frame/Rim"), Color.FromHexCode("#C7A267"))
+		self:PaintSolid(find("Frame/Inset"), Color.FromHexCode("#13232C"))
+		self:PaintSolid(find("Needle/Shadow"), Color.FromHexCode("#091219"))
+		self:PaintSolid(find("Needle/Line"), Color.FromHexCode("#FFF1C8"))
+		self:PaintSolid(find("Needle/Head"), Color.FromHexCode("#FFF1C8"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DrawBarZone(Entity part, number center, number halfWidth, Color colorValue, number span, number trackWidth)
+		-- Same value units as the judge: center/half-width over the span map linearly onto the track width.
+		if not isvalid(part) or span <= 0 or trackWidth <= 0 then return end
+		self:PaintSolid(part, colorValue)
+		local transform = part.UITransformComponent
+		local x = center / span * trackWidth
+		local width = math.min(trackWidth, halfWidth * 2 / span * trackWidth)
+		local height = transform.RectSize.y
+		if transform.anchoredPosition.x ~= x or transform.anchoredPosition.y ~= 0 then transform.anchoredPosition = Vector2(x, 0) end
+		if transform.RectSize.x ~= width then transform.RectSize = Vector2(width, height) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -214,6 +190,6 @@ script ManualExplorationMiningArtLogic extends Logic
 		-- Discards session-only anchors when Maker or the world releases its UI entities.
 		self._T.ready = nil
 		self._T.oreStage = nil
-		self._T.arcs, self._T.arcGeometry = nil, nil
+		self._T.barColors = nil
 	end
 end

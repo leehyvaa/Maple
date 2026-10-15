@@ -146,15 +146,6 @@ class RenderingPort:
             round_ = self.lua.table_from({"center": center, "layout": {"radius": 146, "width": 60, "span": 360}}, recursive=True)
             self.lock.DrawDial(self.lock, round_)
             result[f"lock:{center}"] = self.digest(e)
-        self.lua.execute('arc=part();arc.target=rasterPart();arc.GetChildByName=function(self)return self.target end')
-        arc = self.lua.globals().arc
-        # Same entity shrinks/grows and revisits targets, exercising buffer tails and cache invalidation.
-        for width in (44, 60):
-            for center, half in ((0, 45), (-28.35, 16.65), (28.35, 16.65), (0, 7.65),
-                                 (-17.125, 1.35), (17.125, 1.35), (0, 45), (0, 45)):
-                color = self.lua.globals().Color(.3, .62, 1, 1)
-                self.art.DrawArc(self.art, arc, center, half, color, width, 105)
-                result[f"arc:{width}:{center}:{half}"] = self.digest(arc.target)
         return result
 
     def mining_trace(self):
@@ -165,10 +156,9 @@ class RenderingPort:
                 g:Frame(r,elapsed)
                 local m=g:Part('MiningPanel/Miner').UITransformComponent.anchoredPosition
                 local p=g:Part('MiningPanel/Miner/Pickaxe').UITransformComponent
-                local e=g:Part('MiningPanel/Arc');local a=e.UITransformComponent
-                trace[#trace+1]=string.format('%.17g,%.17g;%.17g,%.17g,%.17g;%.17g,%.17g,%.17g,%.17g;%s;%s',
+                local e=g:Part(gaugePath or 'MiningPanel/Bar')
+                trace[#trace+1]=string.format('%.17g,%.17g;%.17g,%.17g,%.17g;%s;%s',
                     m.x,m.y,p.anchoredPosition.x,p.anchoredPosition.y,p.UIRotation.z,
-                    a.anchoredPosition.x,a.anchoredPosition.y,a.UIRotation.z,a.UIScale.x,
                     tostring(e.Enable),tostring(g:Part('MiningPanel/Miner/Avatar').AvatarGUIRendererComponent.FlipX))
             end
             for _,orbit in ipairs({45,-45,-135,-225})do
@@ -197,7 +187,8 @@ class MiniGameRenderingRegression(unittest.TestCase):
 
     def test_dynamic_pixels_and_crops_match_preoptimization_across_seams(self):
         port = RenderingPort()
-        self.assertEqual(port.dynamic_snapshots(), self.expected["dynamic"])
+        lock = {key: value for key, value in self.expected["dynamic"].items() if key.startswith("lock:")}
+        self.assertEqual(port.dynamic_snapshots(), lock)
         target = port.lua.globals().parts["LockPanel/Track/ZoneRed/Pixels"]
         self.assertEqual(target.PixelGUIRendererComponent.resets, 1)
         self.assertGreater(target.PixelGUIRendererComponent.updates, 0)
@@ -229,20 +220,20 @@ class MiniGameRenderingRegression(unittest.TestCase):
             assert(art._T.pixels==nil and art._T.buckets==nil and art._T.target==nil)
         ''')
 
-    def test_unchanged_arc_reuses_pixels_and_geometry_and_releases_on_end(self):
+    def test_unchanged_bar_zone_color_is_painted_once_and_released_on_end(self):
         port = RenderingPort()
-        port.dynamic_snapshots()
         port.lua.execute('''
             local art=_ManualExplorationMiningArtLogic
-            local raster=arc.target.PixelGUIRendererComponent
-            local calls,angles=raster.resets+raster.updates,atanCalls
-            for i=1,120 do art:DrawArc(arc,0,45,Color(.3,.62,1,1),60,105) end
-            assert(raster.resets+raster.updates==calls and atanCalls==angles)
-            art:DrawArc(arc,0,45,Color(.86,.3,.27,1),60,105)
-            assert(raster.updates>0 and atanCalls==angles, 'color changes reuse angular geometry')
-            art:OnEndPlay();assert(art._T.arcs==nil and art._T.arcGeometry==nil)
-            art:DrawArc(arc,0,45,Color(.3,.62,1,1),60,105)
-            assert(atanCalls>angles, 'new session must rebuild transient geometry')
+            local resets=0
+            local zone=part();zone.UITransformComponent.RectSize=Vector2(568,22)
+            zone.PixelGUIRendererComponent={ResetWithColor=function() resets=resets+1 end}
+            for i=1,120 do art:DrawBarZone(zone,0,45,Color(.3,.62,1,1),90,568) end
+            assert(resets==1, 'an unchanged color must not repaint')
+            art:DrawBarZone(zone,0,45,Color(.86,.3,.27,1),90,568)
+            assert(resets==2, 'a new color repaints once')
+            art:OnEndPlay();assert(art._T.barColors==nil)
+            art:DrawBarZone(zone,0,45,Color(.86,.3,.27,1),90,568)
+            assert(resets==3, 'new session must repaint')
         ''')
 
     def test_active_mining_only_updates_moving_pickaxe(self):

@@ -103,10 +103,6 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Uses the same clockwise angle convention as the input judge: zero points upward.
 		local part = self:FindPart(path)
 		if not isvalid(part) or part.LineGUIRendererComponent == nil then return end
-		if string.sub(path, 1, 12) == "MiningPanel/" then
-			_ManualExplorationMiningArtLogic:DrawArc(part, center, halfWidth, colorValue, width, radius)
-			return
-		end
 		local points = part.LineGUIRendererComponent.Points
 		points:Clear()
 		local segments = math.max(4, math.ceil(halfWidth / 3))
@@ -118,14 +114,15 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table Layout(string kind)
-		-- Authored geometry of the two zone gauges; paths match patch_exploration_minigames_ui.cjs.
+		-- Authored geometry of the two zone gauges; paths match patch_exploration_minigames_ui.cjs / patch_mining_orbit_ui.cjs.
 		if kind == "LOCKPICK" then
 			return { span = 360, radius = 146, width = self:GetTuning().lockStroke, red = "LockPanel/Track/ZoneRed",
 				yellow = "LockPanel/Track/ZoneYellow", green = "LockPanel/Track/TargetArc", blue = "LockPanel/Track/PerfectArc" }
 		end
-		return { span = self:GetTuning().miningSpan, radius = 105, width = self:GetTuning().miningStroke, red = "MiningPanel/Arc/ZoneRed",
-			yellow = "MiningPanel/Arc/ZoneYellow", green = "MiningPanel/Arc/ZoneGreen", blue = "MiningPanel/Arc/ZoneBlue",
-			needle = "MiningPanel/Arc/Needle" }
+		-- Mining is a straight bar: the needle value still runs -span/2..span/2 and maps linearly onto the track width.
+		return { span = self:GetTuning().miningSpan, track = "MiningPanel/Bar/Track", red = "MiningPanel/Bar/Track/ZoneRed",
+			yellow = "MiningPanel/Bar/Track/ZoneYellow", green = "MiningPanel/Bar/Track/ZoneGreen", blue = "MiningPanel/Bar/Track/ZoneBlue",
+			needle = "MiningPanel/Bar/Needle" }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -181,10 +178,21 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local tuning = self:GetTuning()
 		local layout = round.layout
 		local span = layout.span
-		self:DrawArc(layout.red, 0, span / 2, Color(0.86, 0.3, 0.27, 1), layout.width, layout.radius)
-		self:DrawArc(layout.yellow, round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), layout.width, layout.radius)
-		self:DrawArc(layout.green, round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), layout.width, layout.radius)
-		self:DrawArc(layout.blue, round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), layout.width, layout.radius)
+		local art = _ManualExplorationMiningArtLogic
+		art:DrawBarZone(self:FindPart(layout.red), 0, span / 2, Color(0.86, 0.3, 0.27, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(self:FindPart(layout.yellow), round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(self:FindPart(layout.green), round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(self:FindPart(layout.blue), round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), span, self:TrackWidth(round))
+		log("[VRF] MINING_BAR_ZONE center=" .. tostring(round.center) .. " x=" .. tostring(round.center / span * self:TrackWidth(round))
+			.. " track=" .. tostring(self:TrackWidth(round)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number TrackWidth(table round)
+		-- The authored track rect is the bar's length; zones and needle share it so drawing matches judging.
+		local track = self:FindPart(round.layout.track)
+		if not isvalid(track) then return 0 end
+		return track.UITransformComponent.RectSize.x
 	end
 
 	@ExecSpace("ClientOnly")
@@ -346,7 +354,11 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle)
 		else
 			local needle = self:FindPart(round.layout.needle)
-			if isvalid(needle) then needle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle) end
+			if isvalid(needle) then
+				local transform = needle.UITransformComponent
+				local x = round.angle / round.layout.span * self:TrackWidth(round)
+				if transform.anchoredPosition.x ~= x then transform.anchoredPosition = Vector2(x, transform.anchoredPosition.y) end
+			end
 			_ManualExplorationMiningPresenterLogic:Frame(round, 0)
 		end
 		ctx.SetMiniGameValue(round.angle)

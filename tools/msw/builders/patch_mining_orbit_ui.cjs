@@ -69,9 +69,40 @@ function applyGauge(b) {
   b.patch(p('Arc/Needle/Bar'), {pos:[0,105],rect_size:[5,54]});
   b.patch(p('Arc/Needle/Head'), {pos:[0,139],rect_size:[18,14]});
   b.patchComponent(p('Arc/Needle/Head'),'MOD.Core.UITransformComponent',{UIScale:{x:.6,y:.6,z:1}});
+  applyBar(b);
   return b;
 }
-module.exports={apply,applyGauge};
+
+// 2026-10-15: the quarter-donut is removed (no script binds its UUIDs) for a straight bar under the ore.
+// Every part is a stretched 1x1 PixelGUIRenderer; ManualExplorationMiningArtLogic paints the colors at runtime
+// and sizes the four zones from the same value units the judge uses (needle x = value/span * track width).
+function applyBar(b) {
+  const p = name => `${BASE}/MiningPanel/${name}`;
+  const pixel = (name, pos, size, order) => {
+    b.empty(p(name), {pos, rect_size:size});
+    b.upsertComponent(p(name), 'MOD.Core.PixelGUIRendererComponent', {Enable:true, Width:1, Height:1, RaycastTarget:false});
+    if (order !== undefined) b.patch(p(name), {display_order:order});
+  };
+  if (b.find(p('Arc'))) b.remove(p('Arc'));
+  // MiningPresenter places the bar per chrome variant (A y=-172, B y=-158) right above the footer.
+  b.empty(p('Bar'), {pos:[0,-172], rect_size:[600,40]});
+  b.patch(p('Bar'), {display_order:40});
+  pixel('Bar/Frame', [0,0], [600,40], 1);
+  pixel('Bar/Frame/Rim', [0,0], [594,34], 1);
+  pixel('Bar/Frame/Inset', [0,0], [588,28], 2);
+  b.empty(p('Bar/Track'), {pos:[0,0], rect_size:[568,22]});
+  b.patch(p('Bar/Track'), {display_order:2});
+  [['ZoneRed',568],['ZoneYellow',114],['ZoneGreen',80],['ZoneBlue',17]].forEach(([name,width],i) =>
+    pixel(`Bar/Track/${name}`, [0,0], [width,22], i+1));
+  b.empty(p('Bar/Needle'), {pos:[-284,0], rect_size:[16,56]});
+  b.patch(p('Bar/Needle'), {display_order:3});
+  pixel('Bar/Needle/Shadow', [0,0], [8,52], 1);
+  pixel('Bar/Needle/Line', [0,0], [4,48], 2);
+  pixel('Bar/Needle/Head', [0,27], [12,12], 3);
+  b.patchComponent(p('Bar/Needle/Head'), 'MOD.Core.UITransformComponent', {UIRotation:{x:0,y:0,z:45}});
+  return b;
+}
+module.exports={apply,applyGauge,applyBar};
 if(require.main===module) {
   const {UIBuilder}=require('./lib/project_ui_builder.cjs');
   const b=UIBuilder.read('ui/ManualExplorationUI.ui');
