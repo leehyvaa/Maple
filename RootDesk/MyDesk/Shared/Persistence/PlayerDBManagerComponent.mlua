@@ -165,6 +165,8 @@ script PlayerDBManagerComponent extends Component
 		local foundCount = self:CountPayloads(payloads, keys)
 		local migratedKeyCount = 0
 		if foundCount == 0 then
+			self._T.bootstrapAccountKind = "NEW"
+			self._T.bootstrapMigrationStage = "FIRST_LOGIN"
 			payloads = self:BuildFirstLoginPayloads(ownerProfileCode)
 			if self:CountPayloads(payloads, keys) ~= #keys then
 				-- BuildFirstLoginPayloads returns {} when the starter roster cannot be built. The old
@@ -178,6 +180,7 @@ script PlayerDBManagerComponent extends Component
 				.. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
 				.. " keys=" .. tostring(#keys))
 		else
+			self._T.bootstrapAccountKind = "RETURNING"
 			-- An unversioned partial account is not evidence of an old account. Never replace
 			-- missing possessions/jobs/mail with defaults. Future domain introductions must use
 			-- an explicit account-format migration with a known required-key set.
@@ -192,6 +195,8 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LogBootstrapException(string context, string errorType, string detail)
 		-- Keep published logs payload-free; expose bounded error text only in Maker debugging.
+		self._T.bootstrapExceptionType = errorType
+		self._T.bootstrapExceptionContext = context
 		log_error(context .. " errorType=" .. errorType
 			.. " stage=" .. tostring(self._T.bootstrapMigrationStage or "LOAD"))
 		if errorType == "string" and not Environment:IsPublishedPlay() and Environment:IsMakerPlay() then
@@ -221,6 +226,8 @@ script PlayerDBManagerComponent extends Component
 		pcall(function() self._T.loginStorageObservation = _DiagnosticLogLogic:BeginStorageObservation("LOGIN_TOTAL", "Activity", nil, 0, "", 1) end)
 		self.LoadAttempt += 1
 		self._T.bootstrapMigrationStage = "LOAD"
+		self._T.bootstrapAccountKind = "UNKNOWN"
+		self._T.bootstrapExceptionType, self._T.bootstrapExceptionContext = "", ""
 		self.RequestReady = false
 		self.IsLoading = true
 		self.LoadComplete = false
@@ -279,8 +286,8 @@ script PlayerDBManagerComponent extends Component
 		end
 		local prepared, staged = pcall(function() return self:RunBootstrapMigrationStages(storageContext, payloads, keys) end)
 		if not prepared then
-			self:FailLoad("BOOTSTRAP_EXCEPTION")
 			self:LogBootstrapException("DE-PERSIST BOOTSTRAP_EXCEPTION", type(staged), type(staged) == "string" and staged or "")
+			self:FailLoad("BOOTSTRAP_EXCEPTION")
 			return
 		end
 		if not staged.ok then
@@ -778,11 +785,13 @@ script PlayerDBManagerComponent extends Component
 		log_error("DE-PH3 LOAD_TERMINAL reason=" .. reason)
 		local incidentId = self._T.persistenceIncidentId or _UtilLogic:NewGuid()
 		self._T.persistenceIncidentId = incidentId
-		pcall(function()
-			_PersistenceIncidentLogic:Notify(self.Entity, incidentId, "TERMINAL")
+		-- An unavailable early client UI must never prevent the independent server report.
+		pcall(function() _PersistenceIncidentLogic:Notify(self.Entity, incidentId, "TERMINAL") end)
+		local recorded = pcall(function()
 			_PersistenceIncidentLogic:Record(self.Entity, incidentId, self._T.persistenceOperation or reason,
 				self._T.persistenceNativeCode or -1, "TERMINAL", "TERMINAL", { resolution = reason })
 		end)
+		if not recorded then log_warning("DE-PERSIST INCIDENT_CAPTURE_FAILED id=" .. incidentId) end
 		if Environment:IsPublishedPlay() and self.Entity.PlayerComponent ~= nil then
 			local userId = self.Entity.PlayerComponent.UserId
 			local scheduled, timerId = pcall(function()

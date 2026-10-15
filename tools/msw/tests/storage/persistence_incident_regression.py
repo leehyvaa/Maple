@@ -1,5 +1,6 @@
 """Incident transport, terminal timing and overlapping UI ownership with native ports."""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -21,6 +22,10 @@ class IncidentTests(unittest.TestCase):
         for name in ('PersistenceIncidentLogic', 'AccountMaintenanceOverlayLogic'):
             cls.h.load_class(name)
         cls.h.load_class('PlayerDBManagerComponent', {'HandleTerminalLoadFailure', 'OnEndPlay', 'LoadAndBootstrap'})
+        source = (ROOT / 'RootDesk/MyDesk/Shared/Persistence/PersistenceIncidentLogic.mlua').read_text(encoding='utf-8')
+        for name, event in [('OnUserDisconnected', 'UserDisconnectEvent'), ('OnWorldErrorKick', 'UserKickEvent')]:
+            body = re.search(r'handler ' + name + r'\(' + event + r' event\)\n(.*?)\n\tend', source, re.S).group(1)
+            cls.lua.globals()._PersistenceIncidentLogic[name] = cls.lua.eval('function(self,event)\n' + body + '\nend')
 
     def setUp(self):
         self.lua.execute('''
@@ -31,11 +36,14 @@ class IncidentTests(unittest.TestCase):
             _UIScreenStateLogic={AccountMaintenanceBlocked=false}
             _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function()end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            _SupportInquiryPolicyLogic={BuildId='fixture-build'}
+            alerts={}
+            _SupportDiscordStorageLogic={QueueIncident=function(_,row)table.insert(alerts,row)end}
             overlay=_AccountMaintenanceOverlayLogic
             overlay.Claims,overlay.Retired,overlay.RetiredOrder={},{},{}
             overlay.Blocker={Enable=false};overlay.Message={Text=''}
             incident=_PersistenceIncidentLogic
-            incident.Pending={};incident.TimerId=0;incident.Flushing=false;incident.LifecycleGeneration=0
+            incident.Pending={};incident.TimerId=0;incident.Flushing=false;incident.LifecycleGeneration=0;incident.ScheduleGeneration=0
             timers={};cleared={};sent={};saved={};kicks=0;deliver=true;storageCode=0
             _TimerService={SetTimerOnce=function(_,fn,delay)table.insert(timers,{fn=fn,delay=delay});return #timers end,
                 ClearTimer=function(_,id)cleared[id]=true end}
@@ -52,6 +60,7 @@ class IncidentTests(unittest.TestCase):
             owner={PlayerComponent={ProfileCode='fixture-profile',UserId='fixture-user'},
                 GetComponent=function()return manager end}
             manager.Entity=owner
+            _UserService.GetUserEntityByUserId=function(_,id)assert(id=='fixture-user');return owner end
         ''')
 
     def check(self, script):
@@ -85,6 +94,183 @@ class IncidentTests(unittest.TestCase):
     def test_destroyed_entity_prevents_late_kick(self):
         self.check("manager:HandleTerminalLoadFailure('CORRUPT');local id=manager.TerminalNoticeTimerId;owner.destroyed=true;timers[id].fn();assert(kicks==0)")
 
+    def test_early_ui_failure_cannot_skip_report_or_terminal_disconnect(self):
+        self.check('''
+            local notify=incident.Notify
+            incident.Notify=function()error('UI not initialized')end
+            manager:HandleTerminalLoadFailure('BOOTSTRAP_PAYLOAD_INCOMPLETE')
+            incident.Notify=notify
+            assert(#incident.Pending==1 and incident.Pending[1].urgent)
+            assert(timers[incident.TimerId].delay==.01)
+            assert(timers[manager.TerminalNoticeTimerId].delay==5)
+            timers[incident.TimerId].fn()
+            assert(#sent==1 and sent[1].incidents[1].resolution=='BOOTSTRAP_PAYLOAD_INCOMPLETE')
+            timers[manager.TerminalNoticeTimerId].fn();assert(kicks==1)
+        ''')
+
+    def test_report_captures_stage_without_account_payloads_or_raw_exception(self):
+        self.check('''
+            manager.LoadAttempt=2
+            manager._T.bootstrapAccountKind='NEW';manager._T.bootstrapMigrationStage='FIRST_LOGIN'
+            manager._T.bootstrapExceptionType='string';manager._T.bootstrapExceptionContext='DE-PERSIST LOAD_STAGE_EXCEPTION'
+            manager._T.privatePayload={token='do-not-export'}
+            manager:HandleTerminalLoadFailure('BOOTSTRAP_EXCEPTION')
+            local doc=incident.Pending[1].document
+            local row=doc.incidents[1]
+            assert(row.accountKind=='NEW' and row.bootstrapStage=='FIRST_LOGIN' and row.loadAttempt==2)
+            assert(row.exceptionType=='string' and row.exceptionContext=='DE-PERSIST LOAD_STAGE_EXCEPTION')
+            assert(not row.requestReady and not row.loadComplete and row.ownerAvailable)
+            assert(row.relatedIncidentId==manager._T.persistenceIncidentId)
+            local raw=_HttpService:JSONEncode(doc)
+            assert(not string.find(raw,'do-not-export',1,true) and doc.domains==nil)
+        ''')
+
+    def test_native_disconnect_before_account_entity_reports_event_profile(self):
+        self.check('''
+            owner.destroyed=true
+            incident:OnUserDisconnected({UserId='fixture-user',ProfileCode='native-profile',DisconnectMapName='map01'})
+            assert(#incident.Pending==1 and timers[incident.TimerId].delay==.01)
+            local row=incident.Pending[1].document.incidents[1]
+            assert(row.profileCode=='native-profile' and row.mapName=='map01' and not row.ownerAvailable)
+            assert(row.bootstrapStage=='NO_ACCOUNT_COMPONENT' and row.accountKind=='UNKNOWN')
+            assert(row.operation=='USER_DISCONNECTED')
+            incident:Flush();assert(#sent==1 and #saved==0)
+        ''')
+
+    def test_world_error_event_is_reported_without_reporting_normal_kicks(self):
+        self.check('''
+            incident:OnWorldErrorKick({UserId='fixture-user',ProfileCode='fixture-profile',KickReason='IntentionalReset'})
+            assert(#incident.Pending==0)
+            manager._T.persistenceIncidentId='original-failure'
+            incident:OnWorldErrorKick({UserId='fixture-user',ProfileCode='fixture-profile',KickReason=KickReason.WorldError})
+            local row=incident.Pending[1].document.incidents[1]
+            assert(row.operation=='WORLD_ERROR_KICK' and row.relatedIncidentId=='original-failure')
+            assert(row.incidentId~='original-failure', 'native events must not collide with an earlier immutable sample')
+        ''')
+
+    def test_native_profile_survives_uninitialized_player_profile(self):
+        self.check('''
+            owner.PlayerComponent.ProfileCode=''
+            incident:OnUserDisconnected({UserId='fixture-user',ProfileCode='native-profile',DisconnectMapName='map01'})
+            local row=incident.Pending[1].document.incidents[1]
+            assert(row.profileCode=='native-profile' and row.ownerAvailable)
+        ''')
+
+    def test_connection_event_survives_owner_lookup_exception(self):
+        self.check('''
+            _UserService.GetUserEntityByUserId=function()error('owner lookup unavailable')end
+            incident:OnUserDisconnected({UserId='fixture-user',ProfileCode='event-profile',DisconnectMapName='map01'})
+            assert(#incident.Pending==1 and #alerts==1, 'native event evidence was lost with owner lookup')
+            local row=alerts[1]
+            assert(row.profileCode=='event-profile' and row.mapName=='map01' and not row.ownerAvailable)
+        ''')
+
+    def test_connection_event_survives_component_diagnostic_exception(self):
+        self.check('''
+            owner.GetComponent=function()error('component already unavailable')end
+            incident:OnUserDisconnected({UserId='fixture-user',ProfileCode='event-profile',DisconnectMapName='map01'})
+            assert(#incident.Pending==1 and #alerts==1, 'optional component diagnostics swallowed the alert')
+            local row=alerts[1]
+            assert(row.profileCode=='event-profile' and row.operation=='USER_DISCONNECTED')
+            assert(row.bootstrapStage=='DIAGNOSTICS_UNAVAILABLE')
+        ''')
+
+    def test_multibyte_diagnostic_labels_stay_valid_at_byte_limit(self):
+        self.check('''
+            local maps={string.rep('가',40),string.rep('a',99)..'가',string.rep('a',98)..'🙂',string.rep('a',100)}
+            for i,name in ipairs(maps) do
+                local id='unicode-'..i
+                incident:Record(owner,id,string.rep('작업',30),-1,'CONNECTION','UNRESOLVED',{mapName=name})
+                local row=alerts[#alerts]
+                assert(#row.mapName<=100 and utf8.len(row.mapName)~=nil, 'map was split inside a UTF-8 character')
+                assert(#row.operation<=100 and utf8.len(row.operation)~=nil, 'operation was split inside a UTF-8 character')
+                local encoded=_HttpService:JSONEncode(row)
+                assert(_HttpService:JSONDecode(encoded).mapName==row.mapName)
+            end
+        ''')
+
+    def test_disconnect_alert_does_not_wait_for_collector_ack(self):
+        self.check('''
+            owner.destroyed=true;deliver=false;storageCode=1000005
+            incident:OnUserDisconnected({UserId='fixture-user',ProfileCode='native-profile',DisconnectMapName='map01'})
+            assert(#alerts==1 and alerts[1].operation=='USER_DISCONNECTED' and #sent==0)
+            incident:Flush();assert(#alerts==1 and #sent==1)
+        ''')
+
+    def test_collector_queue_capacity_cannot_drop_discord_alert(self):
+        self.check('''
+            for i=1,16 do incident:Record(owner,'full-'..i,'LOAD',1,'TERMINAL','TERMINAL',{}) end
+            incident:Record(owner,'overflow','WORLD_ERROR_KICK',-1,'CONNECTION','UNRESOLVED',{})
+            assert(#incident.Pending==16 and #alerts==17 and alerts[17].incidentId=='overflow')
+        ''')
+
+    def test_discord_queue_exception_cannot_skip_report_or_kick(self):
+        self.check('''
+            _SupportDiscordStorageLogic.QueueIncident=function()error('notification unavailable')end
+            manager:HandleTerminalLoadFailure('BOOTSTRAP_EXCEPTION')
+            assert(#incident.Pending==1 and manager.TerminalNoticeTimerId>0)
+            timers[incident.TimerId].fn();assert(#sent==1)
+            timers[manager.TerminalNoticeTimerId].fn();assert(kicks==1)
+        ''')
+
+    def test_terminal_preempts_progress_timer_and_cancelled_callback_cannot_flush(self):
+        self.check('''
+            incident:Record(owner,'progress','LOAD',0,'READ','CHECKING',{})
+            local old=incident.TimerId
+            incident:Record(owner,'terminal','LOAD',1,'READ','TERMINAL',{})
+            local active=incident.TimerId
+            assert(cleared[old] and timers[active].delay==.01)
+            assert(incident.Pending[1].document.incidentId==nil)
+            assert(incident.Pending[1].document.incidents[1].incidentId=='terminal')
+            timers[old].fn();assert(#sent==0 and incident.TimerId==active)
+            timers[active].fn();assert(sent[1].incidents[1].incidentId=='terminal')
+        ''')
+
+    def test_priority_insertion_during_http_preserves_inflight_ack_ownership(self):
+        self.check('''
+            incident:Record(owner,'first','LOAD',0,'READ','CHECKING',{})
+            _LiveOpsTransportStorageLogic.Send=function(_,doc)
+                table.insert(sent,doc)
+                if #sent==1 then incident:Record(owner,'urgent','LOAD',1,'READ','TERMINAL',{}) end
+                return true
+            end
+            local timer=incident.TimerId;timers[timer].fn()
+            assert(#incident.Pending==1 and incident.Pending[1].document.incidents[1].incidentId=='urgent')
+            assert(timers[incident.TimerId].delay==.01)
+            timers[incident.TimerId].fn()
+            assert(#sent==2 and sent[1].incidents[1].incidentId=='first' and sent[2].incidents[1].incidentId=='urgent')
+            assert(#incident.Pending==0)
+        ''')
+
+    def test_full_progress_queue_reserves_space_for_terminal_evidence(self):
+        self.check('''
+            for i=1,16 do incident:Record(owner,'progress'..i,'LOAD',0,'READ','CHECKING',{}) end
+            incident:Record(owner,'terminal','LOAD',1,'READ','TERMINAL',{})
+            assert(#incident.Pending==16 and incident.Pending[1].document.incidents[1].incidentId=='terminal')
+        ''')
+
+    def test_continuous_failures_cannot_starve_an_accepted_incident(self):
+        self.check('''
+            incident:Record(owner,'oldest','LOAD',1,'TERMINAL','TERMINAL',{})
+            for i=1,20 do
+                incident:Record(owner,'new-'..i,'LOAD',1,'TERMINAL','TERMINAL',{})
+                timers[incident.TimerId].fn()
+            end
+            assert(sent[1].incidents[1].incidentId=='oldest', 'new failures continually displaced an older incident')
+        ''')
+
+    def test_new_failure_does_not_cancel_an_older_retry_delay(self):
+        self.check('''
+            deliver=false;storageCode=1000001
+            incident:Record(owner,'oldest','LOAD',1,'TERMINAL','TERMINAL',{})
+            timers[incident.TimerId].fn()
+            local retry=incident.TimerId
+            assert(timers[retry].delay==2)
+            incident:Record(owner,'new','LOAD',1,'TERMINAL','TERMINAL',{})
+            assert(incident.TimerId==retry and not cleared[retry], 'arrival reset a scheduled retry')
+            assert(incident.Pending[1].document.incidents[1].incidentId=='oldest')
+        ''')
+
     def test_unavailable_timer_keeps_fail_closed_disconnect(self):
         self.check("_TimerService.SetTimerOnce=function()return 0 end;manager:HandleTerminalLoadFailure('CORRUPT');assert(kicks==1 and not manager.RequestReady)")
 
@@ -107,6 +293,20 @@ class IncidentTests(unittest.TestCase):
 
     def test_delivery_failure_has_bounded_immutable_retries(self):
         self.check("deliver=false;storageCode=1000001;incident:Record(owner,'case','LOAD',1000001,'READ','TERMINAL',{});incident:Flush();incident:Flush();incident:Flush();assert(#sent==3 and #saved==3 and #incident.Pending==0);assert(saved[1].raw==saved[3].raw)")
+
+    def test_thrown_collector_failure_still_reports_final_delivery_failure(self):
+        self.check('''
+            failures={};function log_error(value)table.insert(failures,value)end
+            _LiveOpsTransportStorageLogic.Send=function()
+                error('PRIVATE_TRANSPORT_EXCEPTION')
+            end
+            storageCode=1000001
+            incident:Record(owner,'case','LOAD',1000001,'READ','TERMINAL',{})
+            incident:Flush();incident:Flush();incident:Flush()
+            assert(#incident.Pending==0 and not incident.Flushing and #saved==3)
+            assert(#failures==1 and failures[1]=='DE-PERSIST INCIDENT_DELIVERY_FAILED id=case:READ:TERMINAL',
+                'throwing transport silently discarded the exhausted incident')
+        ''')
 
     def test_archive_credit_exhaustion_retries_collector_only(self):
         self.check("deliver=false;storageCode=1000005;incident:Record(owner,'case','LOAD',1000001,'READ','TERMINAL',{});incident:Flush();incident:Flush();incident:Flush();assert(#sent==3 and #saved==1 and #incident.Pending==0)")

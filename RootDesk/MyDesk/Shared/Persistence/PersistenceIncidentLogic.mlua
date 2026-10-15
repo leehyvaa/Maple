@@ -5,6 +5,7 @@ script PersistenceIncidentLogic extends Logic
 	property integer TimerId = 0
 	property boolean Flushing = false
 	property integer LifecycleGeneration = 0
+	property integer ScheduleGeneration = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -40,31 +41,119 @@ script PersistenceIncidentLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string BoundDiagnosticText(string value)
+		-- Keep the existing byte budget without cutting a Korean character or another UTF-8 sequence.
+		local last = math.min(#value, 100)
+		while last > 0 and last < #value and string.byte(value, last + 1) >= 128 and string.byte(value, last + 1) < 192 do
+			last -= 1
+		end
+		return string.sub(value, 1, last)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Record(Entity owner, string id, string operation, integer nativeCode, string stage, string outcome, table detail)
 		-- One small immutable sample per incident phase reuses the released collector/archive contract.
-		local profile = isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+		local profile = detail.profileCode or ""
+		if profile == "" and isvalid(owner) then
+			-- Native event identity is authoritative; optional owner access must not erase it on teardown.
+			local identified, value = pcall(function()
+				return owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+			end)
+			if identified and type(value) == "string" then profile = value end
+		end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		local record = { incidentId = id, operation = string.sub(operation or "UNKNOWN", 1, 100),
+		local record = { incidentId = id, operation = self:BoundDiagnosticText(operation or "UNKNOWN"),
 			nativeCode = nativeCode, stage = stage, outcome = outcome, profileCode = profile,
 			atUtcMs = now, reads = detail.reads or 0, retries = detail.retries or 0,
 			readCode = detail.readCode or 0, resolution = detail.resolution or "" }
+		-- Capture only lifecycle facts, never raw exceptions, account payloads or private transport settings.
+		record.ownerAvailable = isvalid(owner)
+		record.mapName = self:BoundDiagnosticText(detail.mapName or "")
+		record.bootstrapStage, record.accountKind = "NO_ACCOUNT_COMPONENT", "UNKNOWN"
+		if isvalid(owner) then
+			local enriched = pcall(function()
+				---@type PlayerDBManagerComponent
+				local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+				if manager == nil then return end
+				local state = manager._T or {}
+				record.loadAttempt = manager.LoadAttempt or 0
+				record.loadComplete = manager.LoadComplete == true
+				record.requestReady = manager.RequestReady == true
+				record.bootstrapStage = state.bootstrapMigrationStage or "NOT_STARTED"
+				record.accountKind = state.bootstrapAccountKind or "UNKNOWN"
+				record.exceptionType = state.bootstrapExceptionType or ""
+				record.exceptionContext = state.bootstrapExceptionContext or ""
+				record.relatedIncidentId = state.persistenceIncidentId or ""
+			end)
+			if not enriched then record.bootstrapStage = "DIAGNOSTICS_UNAVAILABLE" end
+		end
 		log_warning("DE-PERSIST INCIDENT id=" .. id .. " operation=" .. record.operation .. " native="
 			.. tostring(nativeCode) .. " stage=" .. stage .. " outcome=" .. outcome .. " resolution=" .. record.resolution)
+		-- Alert independently of collector capacity/ACK and without delaying the caller on HTTP or storage.
+		local queued = pcall(function() _SupportDiscordStorageLogic:QueueIncident(record) end)
+		if not queued then log_warning("DE-PERSIST DISCONNECT_ALERT_QUEUE_FAILED id=" .. id) end
 		local sampleId = id .. ":" .. stage .. ":" .. outcome
 		for _, pending in ipairs(self.Pending) do if pending.document.sampleId == sampleId then return end end
+		local failed = outcome == "TERMINAL" or outcome == "UNRESOLVED"
+		if #self.Pending >= 16 and failed then
+			-- Preserve an in-flight document and earlier failures; a progress sample may yield its slot.
+			for index = #self.Pending, self.Flushing and 2 or 1, -1 do
+				if not self.Pending[index].urgent then table.remove(self.Pending, index) break end
+			end
+		end
 		if #self.Pending >= 16 then log_warning("DE-PERSIST INCIDENT_QUEUE_FULL id=" .. id); return end
 		local active, affected = {}, {}
 		if profile ~= "" then active[profile] = now; affected[profile] = now end
-		local failed = outcome == "TERMINAL" or outcome == "UNRESOLVED"
 		local doc = { kind = "DE_LIVEOPS_HEALTH", schemaVersion = 1, sampleId = sampleId,
 			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			buildId = _SupportInquiryPolicyLogic.BuildId,
 			observedAtUtcMs = now, windowStartedAtUtcMs = now, expiresAtUtcMs = now + 2592000000,
 			coverage = "PERSISTENCE_INCIDENT_NOT_ACCOUNT_SNAPSHOT", activeProfiles = active,
 			groups = { { operation = "PERSISTENCE_" .. stage, code = outcome, successes = failed and 0 or 1,
 				failures = failed and 1 or 0, firstAtUtcMs = now, lastAtUtcMs = now, affectedProfiles = affected } },
 			incidents = { record }, droppedGroups = 0, droppedProfiles = 0 }
-		table.insert(self.Pending, { document = doc, attempts = 0 })
-		self:Schedule(1)
+		local pending = { document = doc, attempts = 0, urgent = failed }
+		if failed then
+			-- Preserve in-flight ownership and FIFO among failures; progress still yields priority.
+			local position = self.Flushing and math.min(2, #self.Pending + 1) or 1
+			while position <= #self.Pending and self.Pending[position].urgent do position += 1 end
+			table.insert(self.Pending, position, pending)
+			if self.TimerId > 0 and not self.Flushing and position == 1 then
+				_TimerService:ClearTimer(self.TimerId)
+				self.TimerId = 0
+				self.ScheduleGeneration += 1
+			end
+		else table.insert(self.Pending, pending) end
+		local first = self.Pending[1]
+		self:Schedule(first.urgent and (first.attempts == 0 and 0.01 or 2) or 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordConnectionFailure(string userId, string profileCode, string mapName, string operation)
+		-- Native server events can report a failure even before the game's loading screen or account component exists.
+		local captured = pcall(function()
+			---@type Entity
+			local owner = nil
+			pcall(function() owner = _UserService:GetUserEntityByUserId(userId) end)
+			self:Record(owner, _UtilLogic:NewGuid(), operation, -1, "CONNECTION", "UNRESOLVED",
+				{ profileCode = profileCode or "", mapName = mapName or "", resolution = "SERVER_OBSERVED_DISCONNECT" })
+		end)
+		if not captured then log_warning("DE-PERSIST CONNECTION_INCIDENT_CAPTURE_FAILED operation=" .. operation) end
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler OnUserDisconnected(UserDisconnectEvent event)
+		-- Observe an interrupted connection, not ordinary UserLeaveEvent or account session ownership.
+		self:RecordConnectionFailure(event.UserId, event.ProfileCode, event.DisconnectMapName, "USER_DISCONNECTED")
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler OnWorldErrorKick(UserKickEvent event)
+		-- Supplement the pre-kick incident; ordinary moderation and intentional account-reset kicks are excluded.
+		if event.KickReason ~= KickReason.WorldError then return end
+		self:RecordConnectionFailure(event.UserId, event.ProfileCode, "", "WORLD_ERROR_KICK")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -72,8 +161,10 @@ script PersistenceIncidentLogic extends Logic
 		-- Event-driven bounded delivery; no per-frame or account-save dependency.
 		if self.TimerId > 0 or self.Flushing or #self.Pending == 0 then return end
 		local generation = self.LifecycleGeneration
+		self.ScheduleGeneration += 1
+		local scheduleGeneration = self.ScheduleGeneration
 		self.TimerId = _TimerService:SetTimerOnce(function()
-			if self.LifecycleGeneration ~= generation then return end
+			if self.LifecycleGeneration ~= generation or self.ScheduleGeneration ~= scheduleGeneration then return end
 			self.TimerId = 0
 			self:Flush()
 		end, delay)
@@ -89,9 +180,10 @@ script PersistenceIncidentLogic extends Logic
 		if pending ~= nil then
 			pending.attempts += 1
 			local ok, delivered = pcall(function() return _LiveOpsTransportStorageLogic:Send(pending.document) end)
+			local acknowledged = ok and delivered == true
 			if self.LifecycleGeneration ~= generation then return end
 			local durable = false
-			if (not ok or delivered ~= true) and not pending.archiveBlocked then
+			if not acknowledged and not pending.archiveBlocked then
 				local saved, code = pcall(function()
 					return _SharedStorageLogic:WriteLiveOpsRecord("DE_LIVEOPS_OBSERVATIONS_V1",
 						"sample:" .. pending.document.sampleId, "sample", _HttpService:JSONEncode(pending.document))
@@ -101,22 +193,24 @@ script PersistenceIncidentLogic extends Logic
 				if saved and code == 1000005 then pending.archiveBlocked = true end
 			end
 			if self.LifecycleGeneration ~= generation then return end
-			if (ok and delivered == true) or durable or pending.attempts >= 3 then
-				if (ok and delivered == true) or durable then
+			if acknowledged or durable or pending.attempts >= 3 then
+				if acknowledged or durable then
 					log("[VRF] PERSIST_INCIDENT_DELIVERED id=" .. pending.document.sampleId .. " route=" .. (durable and "ARCHIVE" or "COLLECTOR"))
 				end
-				if not delivered and not durable then log_error("DE-PERSIST INCIDENT_DELIVERY_FAILED id=" .. pending.document.sampleId) end
+				if not acknowledged and not durable then log_error("DE-PERSIST INCIDENT_DELIVERY_FAILED id=" .. pending.document.sampleId) end
 				table.remove(self.Pending, 1)
 			end
 		end
 		self.Flushing = false
-		self:Schedule(2)
+		local nextPending = self.Pending[1]
+		self:Schedule(nextPending ~= nil and nextPending.urgent and nextPending.attempts == 0 and 0.01 or 2)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Do not add logout writes here; MSW account saves still end in UserLeaveEvent.
 		self.LifecycleGeneration += 1
+		self.ScheduleGeneration += 1
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId, self.Flushing, self.Pending = 0, false, {}
 	end
