@@ -542,19 +542,57 @@ script ManualExplorationMapPresenterLogic extends Logic
 		-- Maker can normalize negative display orders after import; keep scenery behind every activity actor.
 		_UILogic:SetSiblingIndex(scene.UITransformComponent, 1)
 		self:ApplyActivityLandscape(scene, dungeonId, false)
-		self:AlignActivityGround(activityRoot, baseline)
+		self:FitActivityLandscape(activityRoot, baseline)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AlignActivityGround(Entity activityRoot, number baseline)
-		-- Moves only the platform row to the active ore or squad feet; decorations stay fixed.
+	method void FitActivityLandscape(Entity activityRoot, number baseline)
+		-- The landscapes are authored on a fixed design stage, but the scene must reach the physical screen edges:
+		-- wider than 16:9 (windowed PC, ultrawide) left bare side bands and phones left the notch bands (2026-10-15).
+		-- The mask and shade cover the screen; each landscape scales uniformly to cover it, so art is cropped, never
+		-- squeezed. The platform row still lands on the active ore or squad feet (activity-root space).
 		if not isvalid(activityRoot) then return end
 		local scene = activityRoot:GetChildByName("Forest")
 		if not isvalid(scene) then return end
+		_UIViewportLayoutLogic:CoverScreen(scene, 0)
+		local shade = activityRoot:GetChildByName("Shade")
+		if isvalid(shade) then _UIViewportLayoutLogic:CoverScreen(shade, 0) end
+		local cover = scene.UITransformComponent.RectSize
+		local center = scene.UITransformComponent.anchoredPosition
+		local applied = 1
 		for _, variant in ipairs(scene.Children:ToTable()) do
+			local t = variant.UITransformComponent
+			local design = t.RectSize
+			local scale = 1
+			if design.x > 0 and design.y > 0 then scale = math.max(1, cover.x / design.x, cover.y / design.y) end
+			t.UIScale = Vector3(scale, scale, 1)
+			if variant.Enable then applied = scale end
 			local ground = variant:GetChildByName("Ground")
-			if isvalid(ground) then ground.UITransformComponent.anchoredPosition = Vector2(0, baseline) end
+			if isvalid(ground) then
+				ground.UITransformComponent.anchoredPosition = Vector2(0, (baseline - center.y - t.anchoredPosition.y) / scale)
+			end
 		end
+		self._T.activityFit = { root = activityRoot, baseline = baseline, key = _UIViewportLayoutLogic.ViewportKey, settle = 0 }
+		log("[VRF] DE-MANUAL ACTIVITY_LANDSCAPE_FIT cover=" .. tostring(cover) .. " scale=" .. string.format("%.3f", applied)
+			.. " baseline=" .. tostring(baseline))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefitActivityLandscape()
+		-- A window resize or fullscreen switch during a mining/encounter scene refits it. Like the viewport covers,
+		-- it reapplies for two frames so the engine has propagated the new parent transforms.
+		local fit = self._T.activityFit
+		if fit == nil then return end
+		if fit.key ~= _UIViewportLayoutLogic.ViewportKey then
+			fit.key = _UIViewportLayoutLogic.ViewportKey
+			fit.settle = 2
+		end
+		if fit.settle <= 0 then return end
+		if not isvalid(fit.root) or not fit.root.EnabledInHierarchy then return end
+		fit.settle -= 1
+		local settle = fit.settle
+		self:FitActivityLandscape(fit.root, fit.baseline)
+		self._T.activityFit.settle = settle
 	end
 
 	@ExecSpace("ClientOnly")

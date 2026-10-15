@@ -121,6 +121,20 @@ class CombatOutcomeRegression(unittest.TestCase):
     def test_skip_omits_sound_and_wait(self):
         self.run_lua("p:BeginOutro({winner='MONSTER',suppressAudio=true}); assert(finished==1 and sounds==0)")
 
+    def test_completed_shared_replay_uses_committed_defeat_without_waiting_for_live_chunks(self):
+        self.run_lua('''
+            view.Manual={combatDefeat={latest={newHeavyCount=1,defeatKind='BOSS'}}}
+            view.PlayerParty={partyId='P01',journalSequence=7}
+            local result={replay={streamMode='LIVE',terminal=true,winner='MONSTER'}}
+            local plan={action='REPLAY',ownedClientActionId='auto:boss:1',
+                payloadJson=_HttpService:JSONEncode(result)}
+            f:StageCommand('default',plan,result)
+            assert(f.Pending and not f.Pending.live and f.Pending.confirmed)
+            assert(f.Pending.defeat==view.Manual.combatDefeat.latest)
+            local payload=_HttpService:JSONDecode(plan.payloadJson)
+            assert(payload.replay.defeatPresentation.newHeavyCount==1)
+        ''')
+
     def test_invasion_withdrawal_has_neutral_copy_no_defeat_audio_and_completes_once(self):
         self.run_lua('''
             p.Units.boss={boss=true}
@@ -322,6 +336,27 @@ class CombatOutcomeRegression(unittest.TestCase):
             h.PendingSummary={sourceKind='RIVAL',outcome='LOSS',runId='RUN',sourceActionId='A',rows={}}
             assert(h:PresentStaged() and navigation=='RESUME_MANUAL')
             assert(h.PendingSummary==nil and not h:PresentStaged())
+        ''')
+
+    def test_event_battle_victory_ends_like_a_monster_battle(self):
+        # 2026-10-15: an event choice that turned into a battle keeps an EVENT reward window, but its loot is
+        # the battle's drops; after the replay it returns to the map without the item-list popup.
+        self.run_lua('''
+            _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {GetRun=function()
+                return {runId='RUN',state='ACTIVE_WAITING_INPUT',version=3} end} end}
+            _HttpService={JSONEncode=function() return '{}' end}
+            h=_ManualRewardSummaryHandoffLogic
+            for _,kind in ipairs({'EVENT','MONSTER'}) do
+                navigation=nil
+                h.PendingSummary={sourceKind=kind,outcome='WIN',runId='RUN',version=3,sourceActionId='A',rows={{kind='ITEM'}}}
+                h._T.replayStaged=true
+                assert(h:PresentStaged() and navigation=='RESUME_MANUAL', kind)
+            end
+            -- Outside a replay (a plain event reward) the popup still opens.
+            navigation=nil
+            h.PendingSummary={sourceKind='EVENT',runId='RUN',version=3,sourceActionId='A',rows={{kind='ITEM'}}}
+            h._T.replayStaged=false
+            assert(h:PresentStaged() and navigation=='OPEN_REWARD_SUMMARY')
         ''')
 
 

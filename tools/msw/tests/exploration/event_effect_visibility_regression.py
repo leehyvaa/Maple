@@ -220,7 +220,6 @@ class EventEffects(unittest.TestCase):
  def test_pinned_status_does_not_force_expired_deadline_steps(self):
   self.lua.execute('''
    _MonsterSkillV2CombatLogic={FindNextTick=function(_,unit,tick,maxTicks) return maxTicks+1 end}
-   _MonsterSkillCombatLogic=nil
    local unit={alive=true,state="WAITING",statuses={SLOW={eventSource=true,expireTick=5,tickInterval=0}}}
    assert(_HeadlessCombatLogic:FindNextRelevantBattleTick({unit},{},10,100,5,{})==101)
    unit.statuses.SLOW.eventSource=false

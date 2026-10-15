@@ -6,11 +6,11 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		-- Saves shared layout so leaving the forest restores every other minigame.
 		self:Cancel()
 		self._T.saved = {}
-		local timing = _ManualExplorationMiniGameTimingLogic
+		local view = _ManualExplorationMiniGameMotionLogic
 		for _, row in ipairs({ { "FeedbackText", 0, -245, 940, 38 }, { "ProgressTrack", 0, -275, 880, 12 },
 		    { "RoundText", 256, -312, 420, 48 }, { "ScoreText", -256, -312, 420, 48 },
 		    { "InputHint", 0, -369, 940, 38 }, { "Instruction", 0, 253, 940, 56 } }) do
-		    local part = timing:FindPart(row[1])
+		    local part = view:FindPart(row[1])
 		    if isvalid(part) then
 		        local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
 		        table.insert(self._T.saved, { entity = part, pos = transform.anchoredPosition, size = transform.RectSize,
@@ -33,7 +33,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyRepresentativeAvatar()
 		-- Each round resolves the logged-in account's representative avatar, including its full costume.
-		local avatar = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel/Player/Avatar")
+		local avatar = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel/Player/Avatar")
 		local player = _UserService.LocalPlayer
 		if not isvalid(avatar) or not isvalid(player) then return end
 		local costume = avatar.CostumeManagerComponent
@@ -48,7 +48,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Prepare()
 		-- Rasterizes the authored forest, arrows and hit feedback once per UI session.
-		local root = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel")
+		local root = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel")
 		if not isvalid(root) or self._T.ready == root then return end
 		local renderers = root:GetChildComponentsByTypeName("MOD.Core.PixelGUIRendererComponent", true)
 		local cache = {}
@@ -73,7 +73,7 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		    end
 		end
 		self._T.saved = nil
-		local root = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel")
+		local root = _ManualExplorationMiniGameMotionLogic:FindPart("ArrowPanel")
 		if not isvalid(root) then return end
 		for _, child in ipairs(root.Children:ToTable()) do
 		    if string.match(child.Name, "^Arrow%d+$") or string.match(child.Name, "^Telegraph%d+$") or child.Name == "HitFlash" then

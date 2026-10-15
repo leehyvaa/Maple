@@ -12,8 +12,7 @@ class PassivePresentation(unittest.TestCase):
         for name, methods in {
             'PlacementCombatManaLogic': {'PushPassiveCue', 'SecondsToTicks'},
             'CombatManaStateLogic': {'PushPassiveCue', 'SecondsToTicks'},
-            'MonsterSkillCombatLogic': {'Cue', 'Buff'},
-            'MonsterSkillPassiveLogic': {'Cue', 'Buff', 'Ticks'},
+            'MonsterSkillV2PassiveLogic': {'Cue', 'ApplyPassiveVital'},
             'CombatDamageCalculationLogic': {'CaptureSkillMetadata'},
             'UniqueSkillEvolutionCombatLogic': {'Cue', 'Heal', 'ExecutionContext'},
             'PlacementCombatEffectsPresenterLogic': {'GetContext', 'PlayPassiveEffect', 'AcquireSkillEffectLayer',
@@ -83,15 +82,15 @@ class PassivePresentation(unittest.TestCase):
 
     def test_monster_buff_cue_requires_actual_heal_or_shield(self):
         self.runlua('''
-            _MonsterSkillCombatLogic.Ticks=function() return 10 end
-            local state={id='monster',p={durationSec=1,healBp=1000,shieldBp=1000,valueBp=1000}}
+            _CombatSkillPrimitiveLogic.Ticks=function() return 10 end
+            local state={id='monster',p={passive='LOW_HEAL_SHIELD',durationSec=1,healBp=1000,shieldBp=1000,valueBp=1000}}
             _HeadlessCombatVitalEffectLogic.ApplyHealKindEffect=function() end
             _HeadlessCombatVitalEffectLogic.ApplyBuffKindEffects=function() end
-            _MonsterSkillCombatLogic:Buff(source,state,'HEAL',{},cues,1)
-            _MonsterSkillCombatLogic:Buff(source,state,'ADD_SHIELD',{},cues,1)
+            _MonsterSkillV2PassiveLogic:ApplyPassiveVital(source,state,'HEAL',{},cues,1)
+            _MonsterSkillV2PassiveLogic:ApplyPassiveVital(source,state,'ADD_SHIELD',{},cues,1)
             assert(#cues==0)
             _HeadlessCombatVitalEffectLogic.ApplyHealKindEffect=function(self,s,t,e) t.hp=t.hp+1 end
-            _MonsterSkillCombatLogic:Buff(source,state,'HEAL',{},cues,1)
+            _MonsterSkillV2PassiveLogic:ApplyPassiveVital(source,state,'HEAL',{},cues,1)
             assert(#cues==1 and cues[1].eventKind=='MONSTER_PROC')
         ''')
 

@@ -4,6 +4,7 @@ Actual methods: node arrival handlers, node-function ledger (per-arrival REST co
 policy's context actions/commands and ManualNodeGuideLogic's node-kind grouping. ApplyRest, encounters and
 hashing are host ports (see random_node_regression.server_harness). No Maker or published DB verification.
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -89,8 +90,13 @@ class RestOnArrivalTests(unittest.TestCase):
             assert(arrive(r)=='USER_CHOICE' and rests==1,'reload repeated the serviced arrival')
             relocate(r,p,'S');relocate(r,p,'R');p.supply=1
             assert(arrive(r)=='USER_CHOICE' and rests==2 and p.supply==p.maxSupply)
-            assert(_HttpService:JSONEncode({p.restNodeCooldowns,p.restSupplyClaimed,p.receipts,p.cargo,p.eventNodeCooldowns})==legacy)
+            _test_legacy_before=legacy
+            _test_legacy_after=_HttpService:JSONEncode({p.restNodeCooldowns,p.restSupplyClaimed,p.receipts,p.cargo,p.eventNodeCooldowns})
         ''')
+        # Lua table iteration may reorder JSON object keys on reload; keep value/type checks exact.
+        before = json.dumps(json.loads(h.lua.globals()._test_legacy_before), sort_keys=True)
+        after = json.dumps(json.loads(h.lua.globals()._test_legacy_after), sort_keys=True)
+        self.assertEqual(after, before)
 
     def test_defeated_squads_still_resolve_rest_at_the_move_arrival_boundary(self):
         h=rest_harness()

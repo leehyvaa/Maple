@@ -59,6 +59,7 @@ script ManualExplorationUILogic extends Logic
 	property boolean ClosedEdgesPopupShown = false
 	property boolean TacticalMenuOpen = false
 	property table TacticalEntities = nil
+	property table TacticalBindings = nil
 	property table MutationDifficulty = nil
 	property ButtonComponent InventoryButton = "f5c5043c-1af9-484c-970a-577322266de8"
 	property Entity InventoryRoot = "9cd8e707-c1da-4b3e-b7a0-7629b43404b9"
@@ -198,6 +199,8 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Shows map progress only while the automatic observer owns a visible map; rotates only the icon.
+		-- A resize during a mining/encounter scene keeps its landscape covering the screen (a string compare per frame).
+		_ManualExplorationMapPresenterLogic:RefitActivityLandscape()
 		if not isvalid(self.AutoProgressRoot) or not isvalid(self.AutoProgressIcon) then return end
 		local mapPanel = self.AutoProgressMap
 		local active = self.AutoReplayActive and self.SessionActive and not self.AutoReplayWaitingForBattle
@@ -291,6 +294,7 @@ script ManualExplorationUILogic extends Logic
 			view:ShowEventResultPresentation(eventResult, pendingRewardSummary) end
 		c.PresentCommandResult = function(result, payloadJson) view:PresentCommandResult(result, payloadJson) end
 		c.ResetTransientPresentation = function(reason) view:ResetTransientPresentation(reason) end
+		c.BeginBattleIntro = function(source) return view:BeginBattleIntro(source) end
 		c.TrackDiagnosticRequest = function(action, requestId, subjectKind, subjectId)
 			return view:TrackDiagnosticRequest(action, requestId, subjectKind, subjectId) end
 		c.PlayAvatarBodyState = function(entity, actionState, needResetAction, playRate)
@@ -1267,13 +1271,15 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void EnsureTacticalMenu()
 		-- Bind once; rebinding live buttons would stack duplicate click handlers.
-		if self.TacticalEntities ~= nil and #self.TacticalEntities > 0 then
+		if self.TacticalEntities ~= nil and #self.TacticalEntities == 2
+			and self.TacticalBindings ~= nil and #self.TacticalBindings == 2 then
 			local allValid = true
 			for _, ent in ipairs(self.TacticalEntities) do
-				if not isvalid(ent) then allValid = false break end
+				if not isvalid(ent) or not isvalid(ent.ButtonComponent) then allValid = false break end
 			end
 			if allValid then return end
 		end
+		self:UnwireTacticalMenu()
 		if not isvalid(self.Action2Button) or not isvalid(self.Action2Button.Entity) then return end
 		local parent = self.Action2Button.Entity.Parent
 		if not isvalid(parent) then return end
@@ -1281,6 +1287,7 @@ script ManualExplorationUILogic extends Logic
 		-- The row is authored beside Action2Button (patch_tactical_menu_ui.cjs: size, icons, dungeon skin);
 		-- this only binds the labels and commands once. 야영하기 moved to Action1Button (2026-10-11).
 		self.TacticalEntities = {}
+		self.TacticalBindings = {}
 		local configs = {
 				{ name = "TacticalAmbushBtn", label = "ui.manual.tactical_ambush", cmd = "AMBUSH" },
 				{ name = "TacticalTraceBtn", label = "ui.manual.tactical_trace", cmd = "REMOVE_TRACE" },
@@ -1295,10 +1302,12 @@ script ManualExplorationUILogic extends Logic
 				end
 				button.Enable = false
 				if isvalid(button.ButtonComponent) then
-					button:ConnectEvent(ButtonClickEvent, function()
+					local command = cfg.cmd
+					local connection = button:ConnectEvent(ButtonClickEvent, function()
 						self:CloseTacticalMenu()
-						self:SendCommand(cfg.cmd, "")
+						self:SendCommand(command, "")
 					end)
+					table.insert(self.TacticalBindings, { entity = button, connection = connection })
 				end
 				table.insert(self.TacticalEntities, button)
 			else
@@ -1306,6 +1315,23 @@ script ManualExplorationUILogic extends Logic
 			end
 		end
 		log("DE-MANUAL TACTICAL_MENU_READY buttons=" .. tostring(#self.TacticalEntities))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnwireTacticalMenu()
+		-- Release surviving buttons before rebuilding a partial menu or ending the Logic lifetime.
+		local clearedCount = 0
+		for _, binding in ipairs(self.TacticalBindings or {}) do
+			if isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+				clearedCount += 1
+			end
+		end
+		self.TacticalBindings = nil
+		self.TacticalEntities = nil
+		if clearedCount > 0 then
+			log("[VRF] DE-MANUAL TACTICAL_HANDLERS_CLEARED count=" .. tostring(clearedCount))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1611,6 +1637,8 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 			-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
+			self:UnwireTacticalMenu()
+			self.TacticalMenuOpen = false
 			_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
 			self:UnwireSupplyWarningTip()
 			self:UnwireClosureTip()

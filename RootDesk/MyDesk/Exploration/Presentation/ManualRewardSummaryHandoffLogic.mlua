@@ -131,7 +131,10 @@ script ManualRewardSummaryHandoffLogic extends Logic
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 			return true
 		end
-		if fromReplay and (pending.sourceKind == "MONSTER" or pending.sourceKind == "RIVAL") then
+		-- An EVENT summary reaches a replay only through an event choice that turned into a battle; its window
+		-- runs from the choice to the end of the fight and, since battle-starting choices carry only penalties,
+		-- holds the battle's drops. It ends like a monster-node battle (2026-10-15).
+		if fromReplay and (pending.sourceKind == "MONSTER" or pending.sourceKind == "RIVAL" or pending.sourceKind == "EVENT") then
 			-- Regular battles (2026-10-13) show their loot as drops on the board and the result banner; the
 			-- exploration log lists the items, so no item-list popup opens. Display-only: cargo is already
 			-- committed by the server and the popup never claimed anything.

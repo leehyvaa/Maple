@@ -7,7 +7,9 @@ script AudioCueLogic extends Logic
 	property boolean BattleVictorySoundEnabled = true
 
 	property table LastPlayedAtMsByCue = nil
+	property table LastPlayedAtMsByRuid = nil
 	property table ActiveWindowsByGroup = nil
+	property table ActiveWindowsByRuid = nil
 	property table LoopByOwner = nil
 	property number MasterVolume = 0
 	property number SFXVolume = 0
@@ -19,7 +21,9 @@ script AudioCueLogic extends Logic
 	method void OnBeginPlay()
 		-- Initializes bounded session-local cue policy state.
 		self.LastPlayedAtMsByCue = {}
+		self.LastPlayedAtMsByRuid = {}
 		self.ActiveWindowsByGroup = {}
+		self.ActiveWindowsByRuid = {}
 		self.LoopByOwner = {}
 		log("[VRF] DE-AUDIO CUE_READY battleIntro=" .. tostring(self.BattleIntroSoundEnabled)
 			.. " battleVictory=" .. tostring(self.BattleVictorySoundEnabled))
@@ -38,8 +42,8 @@ script AudioCueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method integer ActiveRuidCount(string ruid, integer nowMs)
-		-- Counts tracked one-shots and loops sharing a RUID before a destructive StopSound call.
+	method integer OwnedRuidCount(string ruid, integer nowMs)
+		-- Checks remaining group ownership before stopping all native voices of a resource.
 		local count = 0
 		for _, windows in pairs(self.ActiveWindowsByGroup or {}) do
 			for _, window in ipairs(windows) do
@@ -50,6 +54,45 @@ script AudioCueLogic extends Logic
 			if loop.playing == true and loop.ruid == ruid then count += 1 end
 		end
 		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ActiveRuidCount(string ruid, integer nowMs)
+		-- Native voices can outlive a released group when another group shares the same RUID.
+		local count = 0
+		local windows = self.ActiveWindowsByRuid ~= nil and self.ActiveWindowsByRuid[ruid] or {}
+		for _, window in ipairs(windows) do
+			if window.untilMs > nowMs then count += 1 end
+		end
+		for _, loop in pairs(self.LoopByOwner or {}) do
+			if loop.playing == true and loop.ruid == ruid then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopRuid(string ruid)
+		-- SoundService stops every instance of a RUID, so clear its native occupancy together.
+		_SoundService:StopSound(ruid)
+		if self.ActiveWindowsByRuid ~= nil then self.ActiveWindowsByRuid[ruid] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanPlayRuid(string ruid, integer nowMs)
+		-- Cue aliases and dynamic overrides share one sound-resource budget across every group.
+		local cooldownMs = _UIPresentationRuleCatalogLogic:GetNumber("AUDIO_RUID_COOLDOWN_MS")
+		local maxVoices = _UIPresentationRuleCatalogLogic:GetNumber("AUDIO_RUID_MAX_VOICES")
+		if cooldownMs <= 0 or maxVoices < 1 then return false end
+		local previous = self.LastPlayedAtMsByRuid ~= nil and self.LastPlayedAtMsByRuid[ruid] or nil
+		if previous ~= nil and nowMs - previous < cooldownMs then return false end
+		return self:ActiveRuidCount(ruid, nowMs) < maxVoices
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecordRuidPlay(string ruid, integer nowMs)
+		-- Only actual playback consumes the shared interval; muted or rejected requests leave it alone.
+		if self.LastPlayedAtMsByRuid == nil then self.LastPlayedAtMsByRuid = {} end
+		self.LastPlayedAtMsByRuid[ruid] = nowMs
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,6 +107,7 @@ script AudioCueLogic extends Logic
 		if not self.SettingsReady then return false end
 		if self.LastPlayedAtMsByCue == nil then self.LastPlayedAtMsByCue = {} end
 		if self.ActiveWindowsByGroup == nil then self.ActiveWindowsByGroup = {} end
+		if self.ActiveWindowsByRuid == nil then self.ActiveWindowsByRuid = {} end
 		local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(cueKey)
 		if cue == nil or cue.enabled ~= true then return false end
 		local ruid = cue.ruid
@@ -84,6 +128,8 @@ script AudioCueLogic extends Logic
 		end
 		local previous = self.LastPlayedAtMsByCue[cueKey] or -1000000000
 		if nowMs - previous < cue.cooldownMs then return false end
+		local volume = self:OutputVolume(_SoundVolumeCatalogLogic:Scale(ruid, cue.volumeScale) * math.max(0, math.min(1, localScale or 1)))
+		if volume <= 0 or not self:CanPlayRuid(ruid, nowMs) then return false end
 		local group = cue.concurrencyGroup
 		local windows = self.ActiveWindowsByGroup[group] or {}
 		local active = {}
@@ -115,7 +161,7 @@ script AudioCueLogic extends Logic
 			if victim.kind == "LOOP" then
 				self:StopLoop(victim.ownerKey)
 			else
-				_SoundService:StopSound(victim.ruid)
+				self:StopRuid(victim.ruid)
 				local kept = {}
 				for _, window in ipairs(active) do
 					if window.token ~= victim.token then table.insert(kept, window) end
@@ -123,15 +169,21 @@ script AudioCueLogic extends Logic
 				active = kept
 			end
 		end
-		local volume = self:OutputVolume(_SoundVolumeCatalogLogic:Scale(ruid, cue.volumeScale) * math.max(0, math.min(1, localScale or 1)))
 		self._T.lastSoundRuid, self._T.lastOutputVolume = ruid, volume
-		if volume <= 0 then return false end
 		_SoundService:PlaySound(ruid, volume)
 		self.LastPlayedAtMsByCue[cueKey] = nowMs
+		self:RecordRuidPlay(ruid, nowMs)
 		self.VoiceSerial += 1
-		table.insert(active, { untilMs = nowMs + cue.occupancyMs, priority = cue.priority,
-			ruid = ruid, token = self.VoiceSerial })
+		local window = { untilMs = nowMs + cue.occupancyMs, priority = cue.priority,
+			ruid = ruid, token = self.VoiceSerial }
+		table.insert(active, window)
 		self.ActiveWindowsByGroup[group] = active
+		local resourceWindows = {}
+		for _, existing in ipairs(self.ActiveWindowsByRuid[ruid] or {}) do
+			if existing.untilMs > nowMs then table.insert(resourceWindows, existing) end
+		end
+		table.insert(resourceWindows, window)
+		self.ActiveWindowsByRuid[ruid] = resourceWindows
 		return true
 	end
 
@@ -163,13 +215,14 @@ script AudioCueLogic extends Logic
 		for loopOwner, loop in pairs(self.LoopByOwner) do
 			if loopOwner ~= ownerKey and loop.ruid == ruid then return false end
 		end
-		for _, windows in pairs(self.ActiveWindowsByGroup or {}) do
-			for _, window in ipairs(windows) do
-				if window.untilMs > nowMs and window.ruid == ruid then return false end
-			end
+		local resourceWindows = self.ActiveWindowsByRuid ~= nil and self.ActiveWindowsByRuid[ruid] or {}
+		for _, window in ipairs(resourceWindows) do
+			if window.untilMs > nowMs then return false end
 		end
 		local previous = self.LastPlayedAtMsByCue[cueKey] or -1000000000
 		if nowMs - previous < cue.cooldownMs then return false end
+		local volume = self:OutputVolume(_SoundVolumeCatalogLogic:Scale(ruid, cue.volumeScale))
+		if self.SettingsReady and volume > 0 and not self:CanPlayRuid(ruid, nowMs) then return false end
 		local group = cue.concurrencyGroup
 		local active = {}
 		local candidates = {}
@@ -198,7 +251,7 @@ script AudioCueLogic extends Logic
 			if victim.kind == "LOOP" then
 				self:StopLoop(victim.ownerKey)
 			else
-				_SoundService:StopSound(victim.ruid)
+				self:StopRuid(victim.ruid)
 				local kept = {}
 				for _, window in ipairs(active) do
 					if window.token ~= victim.token then table.insert(kept, window) end
@@ -206,13 +259,13 @@ script AudioCueLogic extends Logic
 				self.ActiveWindowsByGroup[group] = kept
 			end
 		end
-		local volume = self:OutputVolume(_SoundVolumeCatalogLogic:Scale(ruid, cue.volumeScale))
 		if self.LoopByOwner[ownerKey] ~= nil then self:StopLoop(ownerKey) end
 		self.LoopByOwner[ownerKey] = { cueKey = cueKey, ruid = ruid, playing = false,
 			concurrencyGroup = group, priority = cue.priority }
 		if self.SettingsReady and volume > 0 then
 			_SoundService:PlayLoopSound(ruid, volume)
 			self.LoopByOwner[ownerKey].playing = true
+			self:RecordRuidPlay(ruid, nowMs)
 		end
 		self.LastPlayedAtMsByCue[cueKey] = nowMs
 		return true
@@ -223,7 +276,7 @@ script AudioCueLogic extends Logic
 		-- Stops and forgets one owner-scoped loop intent.
 		local loop = self.LoopByOwner ~= nil and self.LoopByOwner[ownerKey] or nil
 		if loop == nil then return end
-		if loop.playing == true then _SoundService:StopSound(loop.ruid) end
+		if loop.playing == true then self:StopRuid(loop.ruid) end
 		self.LoopByOwner[ownerKey] = nil
 	end
 
@@ -244,7 +297,7 @@ script AudioCueLogic extends Logic
 		for _,owner in ipairs(owners) do self.LoopByOwner[owner]=nil end
 		local nowMs=math.floor(_UtilLogic.ElapsedSeconds*1000)
 		for ruid,_ in pairs(ruids) do
-			if self:ActiveRuidCount(ruid,nowMs)==0 then _SoundService:StopSound(ruid) end
+			if self:OwnedRuidCount(ruid,nowMs)==0 then self:StopRuid(ruid) end
 		end
 	end
 
@@ -254,20 +307,19 @@ script AudioCueLogic extends Logic
 		if not self.SettingsReady or self:OutputVolume(1)<=0 then
 			-- Keep loop intent for unmute; only clear one-shot voices here.
 			local ruids={}
-			for _,windows in pairs(self.ActiveWindowsByGroup or {}) do
-				for _,window in ipairs(windows) do ruids[window.ruid]=true end
-			end
-			for ruid,_ in pairs(ruids) do _SoundService:StopSound(ruid) end
+			for ruid,_ in pairs(self.ActiveWindowsByRuid or {}) do ruids[ruid]=true end
+			for ruid,_ in pairs(ruids) do self:StopRuid(ruid) end
 			self.ActiveWindowsByGroup={} self.PendingUI=nil
 		end
 		for _, loop in pairs(self.LoopByOwner or {}) do
-			if loop.playing == true then _SoundService:StopSound(loop.ruid) end
+			if loop.playing == true then self:StopRuid(loop.ruid) end
 			loop.playing = false
 			local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(loop.cueKey)
 			local volume = cue ~= nil and self:OutputVolume(_SoundVolumeCatalogLogic:Scale(loop.ruid, cue.volumeScale)) or 0
 			if self.SettingsReady and volume > 0 then
 				_SoundService:PlayLoopSound(loop.ruid, volume)
 				loop.playing = true
+				self:RecordRuidPlay(loop.ruid, math.floor(_UtilLogic.ElapsedSeconds * 1000))
 			end
 		end
 	end
@@ -314,6 +366,11 @@ script AudioCueLogic extends Logic
 		local owners = {}
 		for ownerKey, _ in pairs(self.LoopByOwner or {}) do table.insert(owners, ownerKey) end
 		for _, ownerKey in ipairs(owners) do self:StopLoop(ownerKey) end
+		local ruids = {}
+		for ruid, _ in pairs(self.ActiveWindowsByRuid or {}) do table.insert(ruids, ruid) end
+		for _, ruid in ipairs(ruids) do self:StopRuid(ruid) end
+		self.ActiveWindowsByRuid = nil
+		self.LastPlayedAtMsByRuid = nil
 	end
 
 	@ExecSpace("ClientOnly")

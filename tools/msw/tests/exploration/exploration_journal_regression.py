@@ -344,6 +344,7 @@ def resume_harness():
         -- Install the explicit-closure context so the request presenter reads this resume view.
         do
             local v=view; local ctx={}
+            ctx.GetTemp=function() return v._T end
             ctx.GetSessionActive=function() return v.SessionActive end
             ctx.SetSessionActive=function(x) v.SessionActive=x end
             ctx.GetBridge=function() return v:GetBridge() end
@@ -1157,12 +1158,14 @@ class FootprintContractRegression(unittest.TestCase):
     def test_natural_expiry_clears_hunt_tiebreak_summary_and_preserves_live_knowledge(self):
         # Actual scan, expiry, lifetime sync and hunt selection; route cost is an explicit port.
         h = footprint_harness()
-        h.load_class("RivalEncounterPolicyLogic", {"MatchesAnyPartyToken", "MatchesPartyToken"})
-        h.load_class("AutoExplorationDecisionLogic", {"BtFindListedRival"})
+        h.load_class("RivalEncounterPolicyLogic", {"MatchesAnyPartyToken", "MatchesPartyToken", "ClassifyPartyListKind"})
+        h.load_class("AutoExplorationDecisionLogic", {"BtSelectListedRival"})
         h.lua.execute('''
             local run,viewer,mover=scenario()
             run.parties.P03=squad('P03','N3',10)
             run.partyOrder={'P01','P02','P03'}
+            viewer.strategyPlan={huntTokens={'P02','P03'}}
+            _RivalEncounterPolicyLogic.PassesHuntWinGate=function() return true end
             run.traces={N1={rawTrace('P02',7,12,'N1','N2'),rawTrace('P03',7,10,'N1','N3')}}
             scan(run,viewer,'N1')
             assert(viewer.lastTraceIntel.partyId=='P03')
@@ -1175,7 +1178,7 @@ class FootprintContractRegression(unittest.TestCase):
             end
             local history=_HttpService:JSONEncode(viewer.explorationJournal)
             local decision=_AutoExplorationDecisionLogic
-            assert(decision:BtFindListedRival(run,viewer,{'P02','P03'}).partyId=='P03')
+            assert(decision:BtSelectListedRival(run,viewer,'HUNT').other.partyId=='P03')
             run.elapsedTicks=100
             _ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
             _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
@@ -1184,7 +1187,7 @@ class FootprintContractRegression(unittest.TestCase):
             assert(viewer.rivalIntelByPartyId.P02.trace~=nil and #projected(run,viewer)==1)
             assert(viewer.rivalIntelByPartyId.P02.proximity.nodeId=='N2')
             assert(viewer.rivalIntelByPartyId.P03.event.nodeId=='N3')
-            assert(decision:BtFindListedRival(run,viewer,{'P02','P03'}).partyId=='P02')
+            assert(decision:BtSelectListedRival(run,viewer,'HUNT').other.partyId=='P02')
             assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
             _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
             assert(#run.traces.N1==1 and _HttpService:JSONEncode(viewer.explorationJournal)==history)

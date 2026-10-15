@@ -251,6 +251,18 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
 			or plan.action == "PREPARATION_CANCELLED"
 			or plan.rewardSummaryDispatched == true
+		-- An event choice that turned into an ambush first says so over the event scene; its confirm opens the
+		-- battle intro and routes the prepared battle (2026-10-15).
+		if plan.eventAmbush ~= nil and not _BattleTransitionOverlayLogic:IsIntroActive()
+			and self:SupportPresentEventAmbush(c, plan) then
+			self:SupportReleasePendingCommand(c, plan, true)
+			return
+		end
+		-- A battle the press could not foresee opens the same intro now; the route queued below waits behind
+		-- it. Unavailable (reduced motion, cover busy) falls back to the plain black cover.
+		if plan.battleIntroSource ~= nil and not _BattleTransitionOverlayLogic:IsIntroActive() and c.BeginBattleIntro ~= nil then
+			c.BeginBattleIntro(plan.battleIntroSource)
+		end
 		-- A battle intro started by the confirm press keeps the current screen under it; the intro clears
 		-- it once fully black. Any other result gives the screen back right away.
 		local introHeld = plan.action == "REPLAY" and _BattleTransitionOverlayLogic:IsIntroActive()
@@ -315,6 +327,44 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		_NoticePopupLogic:ShowNotice({ message = _PresentationCopyCatalogLogic:Text("ui.manual.rival_fled"),
 			reason = "RIVAL_RETREATED", dedupKey = "rival-retreat:" .. tostring(runId) .. ":" .. tostring(result.version),
 			priority = 0, resetPolicy = "KEEP_ONCE" })
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportPresentEventAmbush(table c, table plan)
+		-- Holds the prepared battle behind a one-button ambush notice over the event scene. The battle is already
+		-- committed on the server, so a reload or a dropped notice resumes it through the usual preparation route.
+		local run = c.GetRun()
+		local runId = tostring(run ~= nil and run.runId or "")
+		local payloadJson = plan.payloadJson or ""
+		local story = _ManualExplorationActivityPresenterLogic:GetEventResultStory(plan.eventAmbush)
+		local temp = c.GetTemp()
+		temp.EventAmbushPending = true
+		local shown = _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.event.ambush_title") .. "\n" .. story,
+			reason = "MANUAL_EVENT_AMBUSH",
+			dedupKey = "event-ambush:" .. runId .. ":" .. tostring(run ~= nil and run.version or ""),
+			priority = 0, resetPolicy = "DROP",
+			onConfirm = function() self:SupportBeginEventAmbushBattle(c, payloadJson) end })
+		if not shown then
+			temp.EventAmbushPending = nil
+			return false
+		end
+		log("[VRF] DE-MANUAL EVENT_AMBUSH_NOTICE event=" .. tostring(plan.eventAmbush.eventId or ""))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportBeginEventAmbushBattle(table c, string payloadJson)
+		-- The ambush confirm: the same intro as a monster node, then the prepared battle under its black.
+		local temp = c.GetTemp()
+		if temp.EventAmbushPending ~= true then return end
+		temp.EventAmbushPending = nil
+		-- Another route took the screen while the notice was up; resuming the run reopens the preparation.
+		if _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then return end
+		local intro = c.BeginBattleIntro ~= nil and c.BeginBattleIntro("EVENT_CHOICE") == true
+		if not intro then c.ResetTransientPresentation("EVENT_AMBUSH") end
+		log("[VRF] DE-MANUAL EVENT_AMBUSH_CONFIRMED intro=" .. tostring(intro))
+		self:SupportPresentCommandBranch(c, { action = "REPLAY", payloadJson = payloadJson })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -406,6 +456,13 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		end
 		c.ClearPollTimer()
 		c.SetSessionActive(false)
+		-- A starvation rout keeps the map on screen while it blinks and sinks into black; the map is
+		-- switched off only once full black covers it, then the settlement routes under that cover.
+		if plan.supplyRout == true and _SupplyBlackoutOverlayLogic:BeginBlackout(plan.payloadJson,
+			{ covered = function() if isvalid(c.ScreenRoot) then c.ScreenRoot.Enable = false end end }) then
+			log("DE-MANUAL SUPPLY_ROUT_BLACKOUT")
+			return
+		end
 		c.ScreenRoot.Enable = false
 		if plan.timeoutNotice == true then
 			-- Session-closure (turn-limit TIMEOUT) ends the dungeon silently on the server side;

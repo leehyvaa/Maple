@@ -24,6 +24,7 @@ script CombatReplayDirectorLogic extends Logic
 	property boolean IsPaused = false
 
 	property boolean WaitingForChunk = false
+	property number LiveWaitingTicks = 0
 	property number LiveIdleSeconds = 0
 	property number LiveIdleRecoverySeconds = 3
 	property integer LiveServerTick = 0
@@ -136,6 +137,11 @@ script CombatReplayDirectorLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Pause and speed changes cannot bypass startup; important text keeps a readable floor.
 		local replay = self.ReplayData
+		if replay ~= nil and replay.streamMode == "LIVE" and self.WaitingForChunk
+			and self.CombatStarted and not self.IsPaused and self.ReplayStepSeconds > 0 then
+			-- Remember silence already shown while transport waits. Only a later real cue can consume it.
+			self.LiveWaitingTicks += math.max(0, delta or 0) * self.Speed / self.ReplayStepSeconds
+		end
 		local pendingSpeed = self._T.pendingLiveSpeed
 		if pendingSpeed ~= nil then
 			if replay == nil or replay.terminal == true then self._T.pendingLiveSpeed = nil
@@ -220,6 +226,15 @@ script CombatReplayDirectorLogic extends Logic
 			return
 		end
 		local generation = self.ReplayGeneration
+		if self.ReplayData.streamMode == "LIVE" and self.LiveWaitingTicks > 0 then
+			local nextCue = self.ReplayData.cues[self.CueIndex]
+			if nextCue ~= nil then
+				-- Skip only the already observed empty interval, never a cue or the timing between queued attacks.
+				local silence = math.max(0, (nextCue.tick or 0) - self.CursorTick - 1)
+				self.CursorTick += math.min(silence, math.floor(self.LiveWaitingTicks))
+				self.LiveWaitingTicks = 0
+			end
+		end
 		self.CursorTick += 1
 		local cues = self.ReplayData.cues
 		while self.CueIndex <= #cues and cues[self.CueIndex].tick <= self.CursorTick do
@@ -297,6 +312,8 @@ script CombatReplayDirectorLogic extends Logic
 		end
 		local index = self:GetCueSequenceIndex()
 		local seen, maxSeq = index.seen, index.maxSequence
+		local previousCount = #self.ReplayData.cues
+		local wasTerminal = self.ReplayData.terminal == true
 		local firstIncomingSeq = nil
 		for _, cue in ipairs(incoming) do
 			if cue.sequence ~= nil and firstIncomingSeq == nil then
@@ -317,6 +334,8 @@ script CombatReplayDirectorLogic extends Logic
 		end
 		index.count = #self.ReplayData.cues
 		if payload.terminal == true then self.ReplayData.terminal = true end
+		-- Retransmitted/empty chunks are not progress; keep the wait clock and recovery watchdog intact.
+		if index.count == previousCount and (wasTerminal or payload.terminal ~= true) then return true end
 		self.LiveIdleSeconds = 0
 		self.WaitingForChunk = false
 		log("DE-PRESENTATION CHUNK_APPEND cues=" .. tostring(#self.ReplayData.cues))
@@ -465,6 +484,7 @@ script CombatReplayDirectorLogic extends Logic
 		self.LiveServerTick = 0
 		self.LiveRecoveryNotified = false
 		self.WaitingForChunk = false
+		self.LiveWaitingTicks = 0
 		if self.IntroActive then _UIPresentationEventBusLogic:Replay("INTRO_END", "{}") end
 		self.IntroActive, self.StartupReady = false, false
 		self.CombatStarted = false

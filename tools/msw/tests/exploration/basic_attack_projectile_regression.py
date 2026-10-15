@@ -481,7 +481,6 @@ class BasicServerMetadataRegression(unittest.TestCase):
             _CombatRuntimeCatalogLogic={GetInteger=function(s,k) return 64 end}
             _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end, GetDeploymentRules=function() return authoredCombatDeployment end}
             _PlacementCombatGridLogic={Distance=function(s,a,b) return 3 end}
-            _MonsterSkillCombatLogic={AfterAction=function() end}
             _CombatColliderLogic={
                 AttackInterval=function() return {minX=0,maxX=3} end,
                 ResolveHitType=function() return 'SINGLE' end,

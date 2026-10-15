@@ -1,0 +1,244 @@
+@Logic
+script SupplyBlackoutOverlayLogic extends Logic
+
+	-- Starvation presentation (2026-10-15). With no supply left the dungeon map blinks faintly black, like
+	-- eyelids drooping; the supply-exhaustion rout then blinks hard while black edges close in until the
+	-- screen sinks into full black, and the shared black cover carries that frame into the settlement.
+	-- Display only: the server has already decided the rout before this plays.
+	property Entity Root = "f1578b7b-6790-4692-bbfb-d8d10350d1ae"
+	property CanvasGroupComponent RootCanvas = "f1578b7b-6790-4692-bbfb-d8d10350d1ae"
+	property Entity Edge = "81d978a8-8079-435f-975a-795bff05fdd8"
+	property Entity Shade = "bab29b37-15ff-48c0-a012-466ca01308cc"
+	property string Mode = ""
+	property boolean Starving = false
+	property integer ExhaustionCount = 0
+	property boolean Reported = false
+	property number Elapsed = 0
+	property number NextBlinkAt = 0
+	property integer BlinkSerial = 0
+	property number BlinkPeak = 0
+	property boolean BlinkDouble = false
+	property string RoutePayload = ""
+	property table Hooks = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts hidden; the party HUD feeds supply once a dungeon run is on screen.
+		self:Hide("BEGIN_PLAY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReportStarving(boolean starving, integer exhaustionCount)
+		-- Whether the HUD's projected supply is gone, and the consecutive starving actions that deepen the blink.
+		self.Starving = starving
+		self.ExhaustionCount = math.max(0, exhaustionCount or 0)
+		if not self.Reported then
+			-- The first starving report blinks at once: the moment the food runs out.
+			self.Reported = true
+			self.Elapsed = 0
+			self.NextBlinkAt = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Clear(string reason)
+		-- The HUD session ended; drop the faint blinks but never cut a rout blackout that is already playing.
+		self.Reported = false
+		self.Starving = false
+		self.ExhaustionCount = 0
+		if self.Mode == "BLINK" then self:Hide("CLEAR_" .. tostring(reason)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBlackoutActive()
+		-- True while the rout blackout owns the screen.
+		return self.Mode == "BLACKOUT"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginBlackout(string payloadJson, table hooks)
+		-- Plays the rout blackout over the map, then routes SHOW_MANUAL_SETTLEMENT under the shared black cover.
+		-- hooks.covered runs once behind full black. False means nothing started and the caller routes itself.
+		if self.Mode == "BLACKOUT" or not isvalid(self.Root) or not isvalid(self.Shade) then return false end
+		self.Mode = "BLACKOUT"
+		self.Elapsed = 0
+		self.RoutePayload = payloadJson or ""
+		self.Hooks = hooks
+		self:Show(true)
+		_UITransitionStatusLogic:SetBusy("SUPPLY_BLACKOUT", true)
+		log("[VRF] DE-SUPPLY_FX BLACKOUT_BEGIN seconds=" .. tostring(self:Rule("SUPPLY_BLACKOUT_SECONDS"))
+			.. " reducedMotion=" .. tostring(_ClientDisplaySettingsLogic:IsReducedMotion()))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Rule(string ruleId)
+		-- Every timing and depth lives in UIPresentationRuleData.
+		return _UIPresentationRuleCatalogLogic:GetNumber(ruleId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(boolean blocking)
+		-- Draws above every screen group; the hand-over hides this root in the frame the shared cover turns black.
+		self.Root.Enable = true
+		if self.RootCanvas ~= nil then
+			self.RootCanvas.GroupAlpha = 1
+			self.RootCanvas.BlocksRaycasts = blocking
+		end
+		self.Shade.SpriteGUIRendererComponent.RaycastTarget = blocking
+		_UIViewportLayoutLogic:CoverScreen(self.Root, 64)
+		local group = self.Root.Parent
+		if isvalid(group) then
+			group.Enable = true
+			_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide(string reason)
+		-- Turns the overlay off and releases transition ownership.
+		local mode = self.Mode
+		self.Mode = ""
+		self.Hooks = nil
+		self:SetShade(0)
+		self:SetEdge(0, 1)
+		if isvalid(self.Root) then self.Root.Enable = false end
+		if mode == "BLACKOUT" then _UITransitionStatusLogic:SetBusy("SUPPLY_BLACKOUT", false) end
+		if mode ~= "" and not Environment:IsPublishedPlay() then
+			log("DE-SUPPLY_FX HIDE reason=" .. tostring(reason) .. " mode=" .. mode)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetShade(number alpha)
+		-- The full-screen veil is plain black; only its alpha moves.
+		if isvalid(self.Shade) then
+			self.Shade.SpriteGUIRendererComponent.Color = Color(0, 0, 0, math.max(0, math.min(1, alpha)))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEdge(number alpha, number scale)
+		-- Black screen-edge vignette; a larger scale pushes the dark rim off screen, 1 frames the screen edge.
+		if not isvalid(self.Edge) then return end
+		self.Edge.SpriteGUIRendererComponent.Color = Color(0, 0, 0, math.max(0, math.min(1, alpha)))
+		self.Edge.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Bump(number t, number center, number halfWidth)
+		-- Smooth 0..1 eyelid curve: closes and reopens around center, 0 outside the window.
+		if halfWidth <= 0 then return 0 end
+		local x = math.abs(t - center) / halfWidth
+		if x >= 1 then return 0 end
+		local v = 1 - x * x
+		return v * v
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BlinkAllowed()
+		-- Faint blinks only while the starving party's map is the screen in front of the player.
+		return self.Reported and self.Starving and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON"
+			and not _ClientDisplaySettingsLogic:IsReducedMotion()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickBlink(number delta)
+		-- Waits a varied few seconds, then one (sometimes two) shallow blinks whose depth grows with starvation.
+		if self.Mode ~= "BLINK" then
+			if not self:BlinkAllowed() then return end
+			self.Elapsed += delta
+			if self.Elapsed < self.NextBlinkAt then return end
+			self.Mode = "BLINK"
+			self.Elapsed = 0
+			self.BlinkSerial += 1
+			local depth = math.min(self.ExhaustionCount, math.floor(self:Rule("SUPPLY_BLINK_DEPTH_STEPS")))
+			self.BlinkPeak = self:Rule("SUPPLY_BLINK_PEAK_ALPHA") + depth * self:Rule("SUPPLY_BLINK_PEAK_STEP_ALPHA")
+			self.BlinkDouble = self.BlinkSerial % 3 == 0
+			self:Show(false)
+			if not Environment:IsPublishedPlay() then
+				log("[VRF] DE-SUPPLY_FX BLINK peak=" .. string.format("%.2f", self.BlinkPeak)
+					.. " double=" .. tostring(self.BlinkDouble) .. " exhaustion=" .. tostring(self.ExhaustionCount))
+			end
+			return
+		end
+		self.Elapsed += delta
+		local blink = self:Rule("SUPPLY_BLINK_SECONDS")
+		local span = self.BlinkDouble and blink * 2 or blink
+		local alpha = self.BlinkPeak * self:Bump(self.Elapsed, blink * 0.5, blink * 0.5)
+		if self.BlinkDouble then
+			alpha = math.max(alpha, self.BlinkPeak * 0.8 * self:Bump(self.Elapsed, blink * 1.5, blink * 0.5))
+		end
+		self:SetShade(alpha)
+		if self.Elapsed >= span or not self:BlinkAllowed() then
+			self:Hide("BLINK_DONE")
+			-- Each gap is stretched by a random share, so the rhythm never feels mechanical.
+			local interval = self:Rule("SUPPLY_BLINK_INTERVAL_SECONDS")
+			self.Elapsed = 0
+			self.NextBlinkAt = interval * (1 + _UtilLogic:RandomDouble() * self:Rule("SUPPLY_BLINK_INTERVAL_JITTER_RATIO"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickBlackout(number delta)
+		-- Three blinks that deepen and slow down while the vision dims and the black rim closes in, then black.
+		self.Elapsed += delta
+		local seconds = self:Rule("SUPPLY_BLACKOUT_SECONDS")
+		local u = math.min(1, self.Elapsed / seconds)
+		local base = 0
+		local alpha = 0
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			alpha = u
+			self:SetEdge(u, 1)
+		else
+			-- Dimming: a slow slide to 35% during the blinks, then the fall into black.
+			local dim = self:Rule("SUPPLY_BLACKOUT_DIM_ALPHA")
+			if u < 0.62 then base = dim * (u / 0.62) else
+				local k = (u - 0.62) / 0.38
+				base = dim + (1 - dim) * k * k
+			end
+			local blink = math.max(self:Bump(u, 0.12, 0.05) * 0.55, self:Bump(u, 0.36, 0.07) * 0.78,
+				self:Bump(u, 0.6, 0.09) * 0.95)
+			alpha = math.max(base, blink)
+			local close = 1 - (1 - math.min(1, u / 0.9)) ^ 2
+			self:SetEdge(math.min(1, u / 0.7), 1.9 - 0.9 * close)
+		end
+		self:SetShade(alpha)
+		if self.Elapsed < seconds + self:Rule("SUPPLY_BLACKOUT_HOLD_SECONDS") then return end
+		self:HandOver()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandOver()
+		-- The shared cover starts fully black in the same frame, routes the settlement and reveals it.
+		local payload = self.RoutePayload
+		local hooks = self.Hooks
+		self.RoutePayload = ""
+		local handed = _IllustratedLoadingLogic:BeginCoveredRoute("SHOW_MANUAL_SETTLEMENT", payload, 0,
+			self:Rule("SUPPLY_BLACKOUT_REVEAL_SECONDS"), nil)
+		if hooks ~= nil and hooks.covered ~= nil then
+			local ok = pcall(function() hooks.covered() end)
+			if not ok then log_warning("DE-SUPPLY_FX COVERED_HOOK_FAILED") end
+		end
+		self:Hide("HANDED")
+		log("[VRF] DE-SUPPLY_FX HANDOVER covered=" .. tostring(handed))
+		if not handed then _UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", payload) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- The rout blackout outranks the faint blinks.
+		if self.Mode == "BLACKOUT" then
+			self:TickBlackout(delta)
+			return
+		end
+		self:TickBlink(delta)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases transition ownership if the world ends mid-blackout.
+		self:Hide("END_PLAY")
+	end
+
+end

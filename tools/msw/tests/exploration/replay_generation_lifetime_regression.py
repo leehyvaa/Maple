@@ -117,6 +117,55 @@ class ReplayGenerationLifetimeRegression(unittest.TestCase):
             d:OnReplayTick();assert(d.ReplayData==nil and #events==3)
         ''')
 
+    def test_live_silence_already_shown_is_not_replayed_after_chunk_arrives(self):
+        self.h.lua.execute('''
+            old.streamMode='LIVE';old.combatId=3;old.bossInstanceId='boss'
+            d.StartupReady=true
+            d:OnReplayTick()
+            d:OnUpdate(1)
+            assert(d.CursorTick==1 and #events==2,'waiting invented combat progress')
+            d:AppendReplayCues({combatId=3,cues={{type='HEAL',tick=11,sequence=3},
+                {type='MP',tick=16,sequence=4}}})
+            d:OnReplayTick()
+            assert(d.CursorTick==11 and #events==3,'quiet interval played twice after transport wait')
+            for i=1,4 do d:OnReplayTick() end
+            assert(#events==3,'catch-up compressed the spacing between actual effects')
+            d:OnReplayTick();assert(#events==4 and d.CursorTick==16)
+        ''')
+
+    def test_live_silent_catchup_respects_pause_speed_and_cue_boundaries(self):
+        self.h.lua.execute('''
+            old.streamMode='LIVE';old.combatId=3;d.StartupReady=true
+            d:OnReplayTick();d.IsPaused=true;d:OnUpdate(10)
+            assert(d.LiveWaitingTicks==0)
+            d.IsPaused=false;d.Speed=2;d:OnUpdate(.25)
+            d.Speed=1;d:OnUpdate(.2)
+            d:AppendReplayCues({combatId=3,cues={{type='HEAL',tick=20,sequence=3}}})
+            d:OnReplayTick();assert(d.CursorTick==9 and #events==2)
+            d:StopReplay();assert(d.LiveWaitingTicks==0)
+        ''')
+
+    def test_long_wait_cannot_skip_attacks_or_finish_without_real_end(self):
+        self.h.lua.execute('''
+            old.streamMode='LIVE';old.combatId=3;d.StartupReady=true
+            d:OnReplayTick();d:OnUpdate(20)
+            d:AppendReplayCues({combatId=3,cues={{type='HEAL',tick=3,sequence=3},
+                {type='MP',tick=10,sequence=4}}})
+            d:OnReplayTick();assert(#events==3 and d.CursorTick==3 and d.LiveWaitingTicks==0)
+            d:OnReplayTick();assert(#events==3 and d.CursorTick==4 and d.ReplayData~=nil)
+        ''')
+
+    def test_duplicate_chunk_cannot_hide_a_stalled_stream_or_restart_its_timer(self):
+        self.h.lua.execute('''
+            old.streamMode='LIVE';old.combatId=3;old.cues[1].sequence=1;old.cues[2].sequence=2
+            d.StartupReady=true;d:OnReplayTick();d:OnUpdate(1)
+            local idle=d.LiveIdleSeconds;local silence=d.LiveWaitingTicks
+            d:AppendReplayCues({combatId=3,cues={old.cues[2]}})
+            d:AppendReplayCues({combatId=3,cues={}})
+            assert(d.WaitingForChunk and d.TimerId==0 and schedules==0)
+            assert(d.LiveIdleSeconds==idle and d.LiveWaitingTicks==silence and #old.cues==2)
+        ''')
+
     def test_render_flush_stop_cannot_resume_old_clock(self):
         self.h.lua.execute('''
             _CombatInspectionPresenterLogic.Flush=function() d:StopReplay() end

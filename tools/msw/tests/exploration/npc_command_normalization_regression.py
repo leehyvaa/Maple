@@ -1,6 +1,6 @@
 """NPC normalization preserves decisions before the shared command transaction.
 
-Executes authored strategy tick/forced survival/encounter overlay/hide decisions,
+Executes authored strategy tick/forced survival/encounter overlay/trace ambush decisions,
 NPC step/normalizer, command preconditions/copy/commit/trace/terminal dispatch.
 Reuses the data-backed graph fixture from the decision-cache regression.
 Ports isolate catalogs/native JSON, scheduler gauge admission, environment ticks,
@@ -24,7 +24,7 @@ def build_harness():
         'AutoExplorationDecisionLogic': {
             'GetForcedSurvivalTarget', 'BtForcedSurvival', 'BtMoveToward',
             'FindShelterRoute', 'GetCampRecoveryDecision', 'BtDefeatRecovery', 'ChooseAltarGoal',
-            'ChooseNextNode', 'BtPartyListOverlays', 'BtHideAndReapproach'},
+            'ChooseNextNode', 'BtPartyListOverlays', 'BtFootprintTactics'},
         'ExplorationRunQueryLogic': {
             'AreAdjacentForRun', 'IsAvailableMove', 'BuildAvailableMoves',
             'IsPlayerTerminalForSettlement', 'GetDiscoveryNodeType'},
@@ -98,12 +98,7 @@ def build_harness():
     _RivalEncounterPolicyLogic.EstimateLegalWin=function() return {winBp=10000} end
     _AutoExplorationDecisionLogic.BtOverlayPursuit=function() return nil end
     _AutoExplorationDecisionLogic.BtIncidentalFarming=function() return nil end
-    _AutoExplorationDecisionLogic.BtMainStrategy=function(self,r,p,plan)
-        if r.testHide then
-            return self:BtHideAndReapproach(r,p,{mode='HIDE',recheckAfterTick=r.elapsedTicks+5})
-        end
-        return nil
-    end
+    _AutoExplorationDecisionLogic.BtMainStrategy=function() return nil end
     local actualTick=_AutoExplorationDecisionLogic.TickStrategyPlan
     _AutoExplorationDecisionLogic.TickStrategyPlan=function(self,r,p)
         local d=actualTick(self,r,p)
@@ -197,16 +192,23 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
                 assert(r.turn==oldTurn, 'encounter reply must not become a new WAIT turn')
                 """)
 
-    def test_hide_strategy_dispatches_ambush(self):
+    def test_observed_trace_strategy_dispatches_ambush(self):
         h = build_harness()
         h.lua.execute("""
-        local r=npcRun('HIDE');r.testHide=true
+        local r=npcRun('HIDE')
         local p=r.parties.R
+        p.strategyPlan={strategyId='PARTY_HUNT'}
+        p.directive='PARTY_HUNT'
+        -- Isolate only observed evidence; the current tactic and ambush policy must select the command.
+        _AutoExplorationTacticsLogic.SelectLocalLead=function(_,run,party)
+            assert(party.partyId=='R')
+            return {sourceKey='observed-trace',nodeId=party.nodeId,recent=true,directionKnown=false}
+        end
         r.frozenNodeLayout[p.nodeId].nodeType='EMPTY'
         p.discoveredNodeTypes[p.nodeId]='EMPTY'
         local oldTurn=r.turn
         advanceNpc(r)
-        assert(r.selectedCommand=='AMBUSH' and r.selectedReason=='PARTY_HUNT_HIDE')
+        assert(r.selectedCommand=='AMBUSH' and r.selectedReason=='TRACE_AMBUSH_AMBUSH')
         assert(r.decisionTrace[1].command=='AMBUSH', 'hide recovery became WAIT')
         assert(r.parties.R.observedAmbush==true and r.turn==oldTurn+1)
         """)

@@ -300,6 +300,8 @@ class BossNodeMarkerRegression(unittest.TestCase):
         ''')
 
     def test_clear_presentation_timers_releases_walk_observation_and_boss_motion(self):
+        # This map-cleanup fixture must include the current delegated minigame cancellation port.
+        self.h.lua.execute('_ManualExplorationMiniGameTimingLogic={Cancel=function() end}')
         self.setup_moving_boss_map()
         self.h.load_class('ManualExplorationRequestPollSupportLogic', {'SupportClearPresentationTimers'})
         self.h.lua.execute('''

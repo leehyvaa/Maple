@@ -149,10 +149,10 @@ script UIFloatingIconFxLogic extends Logic
 		-- Shares owner cleanup with floating rewards; airborne drops are updated once per frame.
 		if not isvalid(owner) or not isvalid(fxRoot) or not isvalid(iconTemplate) or imageRuid == "" then return 0 end
 		self.Sequence += 1
-		local clone = _SpawnService:SpawnByEntity(iconTemplate, "DropIcon_" .. tostring(self.Sequence), Vector3.zero, fxRoot)
+		local clone = _SpawnService:SpawnByEntity(iconTemplate, "DropIcon_" .. tostring(self.Sequence), Vector3.zero, fxRoot, false)
 		if not isvalid(clone) then return 0 end
 		-- Build the local spin child explicitly from the registered sprite template.
-		-- The outer clone is only a motion carrier and never renders its own sprite.
+		-- The carrier has no copied inset children; the stone and skill icon belong only to Visual.
 		clone.SpriteGUIRendererComponent.Enable = false
 		local visual = _SpawnService:SpawnByEntity(iconTemplate, "Visual", Vector3.zero, clone)
 		if not isvalid(visual) then _EntityService:Destroy(clone) return 0 end
@@ -206,9 +206,8 @@ script UIFloatingIconFxLogic extends Logic
 		if not isvalid(owner) or sequenceId <= 0 then return end
 		for _, record in ipairs(self.ActiveByOwner[tostring(owner.Id)] or {}) do
 			if record.sequenceId == sequenceId and isvalid(record.visual) and record.glow == nil then
-				local glow = _SpawnService:SpawnByEntity(record.visual, "TopGradeGlow", Vector3.zero, record.clone)
+				local glow = _SpawnService:SpawnByEntity(record.visual, "TopGradeGlow", Vector3.zero, record.clone, false)
 				if not isvalid(glow) then return end
-				_SkillStoneIconPresentationLogic:Clear(glow)
 				local renderer = glow.SpriteGUIRendererComponent
 				renderer.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.DROP_TOP_GRADE_GLOW"))
 				renderer.Type = ImageType.Simple

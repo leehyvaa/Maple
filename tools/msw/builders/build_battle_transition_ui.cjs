@@ -68,8 +68,10 @@ for (const name of ['ShutterL', 'ShutterR']) {
 const order = ['Shade', 'Burst', 'Emblem', 'Title', 'Result', 'SlashA', 'SlashB', 'SlashC', 'ShutterL', 'ShutterR'];
 order.forEach((name, index) => b.patch(`${R}/${name}`, { display_order: index }));
 ['VictoryBanner', 'DefeatBanner', 'Label'].forEach((name, index) => b.patch(`${R}/Result/${name}`, { display_order: index }));
-// The shared black cover must stay above the overlay; the loading art stays below it.
-['LoadingRoot', R, 'StartupBlackout'].forEach((name, index) => b.patch(name, { display_order: index }));
+// The shared black cover must stay above the overlay; the loading art stays below it. The starvation
+// blackout (build_supply_blackout_ui.cjs) keeps the last slot.
+const covers = b.find('SupplyBlackout') ? ['LoadingRoot', R, 'StartupBlackout', 'SupplyBlackout'] : ['LoadingRoot', R, 'StartupBlackout'];
+covers.forEach((name, index) => b.patch(name, { display_order: index }));
 
 b.write(file, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Shared/UIShell/Motion/BattleTransitionOverlayLogic.mlua'),
   props: {
