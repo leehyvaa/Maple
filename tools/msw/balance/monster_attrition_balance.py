@@ -23,7 +23,9 @@ from .monster_calibration import (CalibrationHost, party_for, build_encounter, b
 
 def definition_signature(root, did, stage, *, monster_rows=None, rule_rows=None):
     data=Path(root)/'RootDesk/MyDesk/Data/Catalogs'
-    read=lambda name:list(csv.DictReader((data/(name+'.csv')).open(encoding='utf-8-sig',newline='')))
+    def read(name):
+        with (data/(name+'.csv')).open(encoding='utf-8-sig',newline='') as stream:
+            return list(csv.DictReader(stream))
     pool=[r for r in read('DungeonMonsterPoolData') if r['dungeonId']==did]
     ids={r['monsterId'] for r in pool if stage=='boss' or r['monsterRole']==('NORMAL' if stage=='normal' else 'BOSS')}
     if stage in ['hidden','dimensional']:
@@ -31,6 +33,8 @@ def definition_signature(root, did, stage, *, monster_rows=None, rule_rows=None)
         ids.update(r['monsterId'] for r in read(name) if r['dungeonId']==did)
     rules={r['ruleId']:r for r in (rule_rows if rule_rows is not None else read('CombatRuntimeRuleData'))}
     keys=['DUNGEON_MONSTER_STAT_BP_JSON','DUNGEON_ROLE_STAT_BP_JSON']
+    # The boss yardstick includes one ordinary elite, whose damage is tuned independently.
+    if stage=='boss':keys.append('DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON')
     if stage in ['hidden','dimensional']:keys.append('HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON' if stage=='hidden' else 'DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON')
     definitions=monster_rows if monster_rows is not None else read('MonsterFullData')
     payload={'monsters':sorted((r for r in definitions if r['monsterId'] in ids),key=lambda r:r['monsterId']),

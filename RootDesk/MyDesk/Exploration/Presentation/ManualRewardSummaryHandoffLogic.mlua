@@ -104,8 +104,9 @@ script ManualRewardSummaryHandoffLogic extends Logic
 		if pending == nil then
 			return false
 		end
-		-- Live auto exploration keeps its timed reward screen (its replay state machine waits for that screen).
-		if pending.autoContinueSeconds == 3 then fromReplay = false end
+		-- Live auto exploration follows the manual battle flow (2026-10-16): a regular battle returns straight to the
+		-- map, and RESUME_MANUAL is what releases its replay acknowledgement. Only kinds manual still shows keep
+		-- their timed window.
 		local rivalLoss = pending.sourceKind == "RIVAL" and pending.outcome == "LOSS"
 		if rivalLoss and fromReplay then
 			-- Regular battles (2026-10-13): the fallen squad's last member scattered its lost cargo on the

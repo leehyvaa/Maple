@@ -117,7 +117,10 @@ def main(argv=None):
             for path in source:path.write_bytes((work/('before_'+path.name)).read_bytes())
             raise
     print(json.dumps({'published':a.publish,'species_updated':len(assignments),'stat_cells':len(changes),
-                     'shared_elite_damage_done_bp':5000,'shared_elite_damage_taken_bp':15000},ensure_ascii=False))
+                     'ordinary_elite_damage_done_by_dungeon':json.loads(by_rule['DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON']['stringValue']),
+                     'ordinary_elite_damage_taken_bp':10000,
+                     'invasion_elite_damage_done_bp':int(by_rule['DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP']['integerValue']),
+                     'invasion_elite_damage_taken_bp':int(by_rule['DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP']['integerValue'])},ensure_ascii=False))
     return 0
 
 if __name__=='__main__':raise SystemExit(main())

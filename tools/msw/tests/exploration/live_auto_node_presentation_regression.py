@@ -385,6 +385,8 @@ class LiveAutoNodePresentation(unittest.TestCase):
         self.lua.execute('''
             party.recoveredResources={schemaVersion=2,low_mana_stone=5};party.supply=20
             _ExplorationJournalDomainLogic.RecordOutcome=function()end
+            -- 2026-10-16: a scheduler continuation names nothing of its own; only changed state is journaled.
+            local changed=0;_ExplorationJournalDomainLogic.RecordChangedOutcome=function()changed=changed+1 end
             _AutoExplorationPolicyCatalogLogic={GetInteger=function()return 1000 end}
             _AutoExplorationSimulationLogic.SimulateFrozenSnapshotStep=function()
                 party.recoveredResources.low_mana_stone=3;party.supply=18
@@ -393,6 +395,7 @@ class LiveAutoNodePresentation(unittest.TestCase):
             local session={run=run,steps=0,summary=summary}
             local app=_LiveAutoExplorationApplicationLogic
             assert(app:Advance(session,{directive='SAFE',dungeonId='d'}).ok)
+            assert(changed==1)
             local reward=app:ProjectActivityReward(session,'job',4)
             assert(reward.outcome=='LOSS' and reward.sourceKind=='RIVAL' and reward.rows[1].quantity==-2)
             assert(reward.sourceActionId=='job:input:1' and run.liveActivityRewardCandidate==nil)

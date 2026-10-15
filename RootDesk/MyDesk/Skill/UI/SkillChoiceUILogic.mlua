@@ -1535,8 +1535,12 @@ script SkillChoiceUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		self:HideLearningSkillTooltip()
 		self:InvalidatePendingRequest()
-		_CharacterGrowthPresentationLogic:Clear()
-		self:ConfigureGrowthLayout(false)
+		-- A route away still shows this screen while it fades; dropping the growth layout then flashed the classic
+		-- skill layout for a frame (2026-10-16). Every mode entry configures the layout again, so a visible root keeps it.
+		if not (isvalid(self.ScreenRoot) and self.ScreenRoot.EnabledInHierarchy) then
+			_CharacterGrowthPresentationLogic:Clear()
+			self:ConfigureGrowthLayout(false)
+		end
 		self:CloseSkillConfirmPopup()
 	end
 

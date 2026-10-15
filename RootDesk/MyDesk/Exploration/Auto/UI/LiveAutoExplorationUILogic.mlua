@@ -27,6 +27,7 @@ script LiveAutoExplorationUILogic extends Logic
 	property table PresentedRewardActions = {}
 	property number EncounterReadyAt = 0
 	property number EncounterWaitStartedAt = 0
+	property number AutomaticChoiceHoldSeconds = 1.5
 	property string StagedReplayRewardActionId = ""
 	property integer StagedReplayRewardVersion = 0
 	property Entity MapTakeoverButton = "2c5506cd-a193-4455-b5b0-6fbfb647ee56"
@@ -54,10 +55,10 @@ script LiveAutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Both map and combat controls request the same server-authoritative handoff.
+		-- The map command area owns the handoff request; the battle screen shows no takeover control (2026-10-16).
 		self:ResetSession()
 		self.ButtonHandlers = {}
-		for _, entity in ipairs({ self.MapTakeoverButton, self.CombatTakeoverButton }) do
+		for _, entity in ipairs({ self.MapTakeoverButton }) do
 			if isvalid(entity) then
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_AudioCueLogic:Play("UI_CLICK_DYNAMIC")
@@ -83,6 +84,13 @@ script LiveAutoExplorationUILogic extends Logic
 	method void ResetSession()
 		-- Clears all run-owned handoff/recovery state before a new manual/auto session can reuse this UI logic.
 		self:CloseNodePresentation("default")
+		local c = self:GetContext("default")
+		if self.JobId ~= "" and c ~= nil and isvalid(c.AbandonButton) and isvalid(c.AbandonButton.Entity) then
+			c.AbandonButton.Entity.Enable = true
+		end
+		self:RestoreAutomaticChoiceMarks()
+		self:StopGatheringMotion()
+		self._T.approachedBattleId = nil
 		self.PresentedNodeSequence = 0
 		self.PresentedEncounterSequence = 0
 		self.NodeChoiceShown = false
@@ -127,7 +135,8 @@ script LiveAutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderControls()
 		-- Keeps the handoff request visible while its accepted battle finishes playing.
-		for _, entity in ipairs({ self.MapTakeoverButton, self.CombatTakeoverButton }) do
+		if isvalid(self.CombatTakeoverButton) then self.CombatTakeoverButton.Enable = false end
+		for _, entity in ipairs({ self.MapTakeoverButton }) do
 			if isvalid(entity) then
 				entity.Enable = self.JobId ~= ""
 				entity.ButtonComponent.Enable = not self.TakeoverRequested or self.StepPaused
@@ -136,6 +145,10 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		local c = self:GetContext("default")
 		if self.JobId ~= "" and c ~= nil and isvalid(c.EscapeButton) then c.EscapeButton.Entity.Enable = false end
+		-- 수동으로 전환 takes the header slot of 탐험 포기, which a live automatic run cannot use (2026-10-16).
+		if c ~= nil and isvalid(c.AbandonButton) and isvalid(c.AbandonButton.Entity) then
+			c.AbandonButton.Entity.Enable = self.JobId == ""
+		end
 		-- A failed load may have no transferable runtime. Keep the existing expedition-selection exit usable.
 		if c ~= nil and isvalid(c.CloseButton) and isvalid(c.CloseButton.Entity) then
 			local recovery = self.JobId ~= "" and self.StepPaused
@@ -421,22 +434,61 @@ script LiveAutoExplorationUILogic extends Logic
 		if encounter == nil or encounter.kind ~= "SQUAD" or encounter.otherPartyId ~= choice.otherPartyId then return false end
 		local button = choice.action == "ATTACK" and c.EncounterAttackButton
 			or (choice.action == "COOPERATE" and c.EncounterCooperateButton or c.EncounterRetreatButton)
-		self:MarkAutomaticChoice(button)
+		self:MarkAutomaticChoice(button, { c.EncounterAttackButton, c.EncounterCooperateButton, c.EncounterRetreatButton })
 		self.DeferredNodeResult = result
 		self.DeferredNodeCommand = command
 		self.PresentationPhase = "ENCOUNTER_CHOICE"
 		self.PresentationStartedAt = _UtilLogic.ElapsedSeconds
-		self.PresentationUntil = self.PresentationStartedAt + 1
+		self.PresentationUntil = self.PresentationStartedAt + self.AutomaticChoiceHoldSeconds
 		self.PresentationPausedAt = 0
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method void MarkAutomaticChoice(ButtonComponent button)
-		-- Reuse the localized choice label without enabling manual input or changing game state.
+	method void MarkAutomaticChoice(ButtonComponent button, table others)
+		-- Checks the AI's answer and greys the others, like a pressed choice, without enabling input (2026-10-16).
 		if not isvalid(button) or not isvalid(button.Entity) then return end
+		self._T.choiceMarks = self._T.choiceMarks or {}
+		local function remember(entity)
+			local label = entity.TextGUIRendererComponent
+			local sprite = entity.SpriteGUIRendererComponent
+			table.insert(self._T.choiceMarks, { entity = entity, text = isvalid(label) and label.Text or nil,
+				fontColor = isvalid(label) and label.FontColor or nil, color = isvalid(sprite) and sprite.Color or nil })
+		end
+		remember(button.Entity)
 		local label = button.Entity.TextGUIRendererComponent
 		if isvalid(label) then label.Text = "✓ " .. label:GetLocalizedText() end
+		_UIMotionLogic:Play(button.Entity, "PRESS")
+		local dimmed = 0
+		for _, other in ipairs(others or {}) do
+			if isvalid(other) and isvalid(other.Entity) and other.Entity ~= button.Entity and other.Entity.EnabledInHierarchy then
+				remember(other.Entity)
+				local otherLabel = other.Entity.TextGUIRendererComponent
+				local sprite = other.Entity.SpriteGUIRendererComponent
+				if isvalid(sprite) then sprite.Color = Color(sprite.Color.r, sprite.Color.g, sprite.Color.b, sprite.Color.a * 0.4) end
+				if isvalid(otherLabel) then
+					otherLabel.FontColor = Color(otherLabel.FontColor.r, otherLabel.FontColor.g, otherLabel.FontColor.b, otherLabel.FontColor.a * 0.4)
+				end
+				dimmed += 1
+			end
+		end
+		log("[VRF] DE-AUTO CHOICE_MARKED label=" .. tostring(isvalid(label) and label.Text or "") .. " dimmed=" .. tostring(dimmed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreAutomaticChoiceMarks()
+		-- Puts every marked choice button back to its authored label and colors.
+		for _, mark in ipairs(self._T.choiceMarks or {}) do
+			if isvalid(mark.entity) then
+				_UIMotionLogic:Cancel(mark.entity)
+				local label = mark.entity.TextGUIRendererComponent
+				local sprite = mark.entity.SpriteGUIRendererComponent
+				if isvalid(label) and mark.text ~= nil then label.Text = mark.text end
+				if isvalid(label) and mark.fontColor ~= nil then label.FontColor = mark.fontColor end
+				if isvalid(sprite) and mark.color ~= nil then sprite.Color = mark.color end
+			end
+		end
+		self._T.choiceMarks = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -475,6 +527,8 @@ script LiveAutoExplorationUILogic extends Logic
 			end
 		end
 		if self.PlayingBattleId == result.run.pendingBattleId then return end
+		local source = self:BattleIntroSource(result)
+		if source == "MONSTER" and self:StartBattleApproach(sessionKey, result) then return end
 		self.PlayingBattleId = result.run.pendingBattleId
 		local plan = { action = "REPLAY", ownedClientActionId = result.run.pendingBattleId,
 			payloadJson = _HttpService:JSONEncode({ replay = result.replay }) }
@@ -483,7 +537,69 @@ script LiveAutoExplorationUILogic extends Logic
 			self.PresentedRewardActionId = result.nodePresentation.rewardSummary.sourceActionId
 			self.PresentedRewardActions[self.PresentedRewardActionId] = true
 		end
+		self:BeginBattleIntro(sessionKey, source, self.PlayingBattleId)
 		_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", plan.payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BattleIntroSource(table result)
+		-- Names the manual press this battle stands for; a boss keeps its own entry and plays no intro.
+		local kind = result.replay ~= nil and (result.replay.presentationKind or "MONSTER") or "MONSTER"
+		if kind == "BOSS" or (result.replay ~= nil and result.replay.boss == true) then return "" end
+		if kind == "RIVAL" then return "RIVAL_ATTACK" end
+		local entry = result.nodePresentation
+		if entry ~= nil and entry.activity ~= nil and entry.activity.kind == "EVENT"
+			and (entry.sequence or 0) == self.PresentedNodeSequence then return "EVENT_CHOICE" end
+		return "MONSTER"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StartBattleApproach(string sessionKey, table result)
+		-- A monster fight is first shown as the manual find popup with the AI's 싸운다 marked (2026-10-16).
+		local battleId = result.run.pendingBattleId or ""
+		if battleId == "" or self._T.approachedBattleId == battleId then return false end
+		self._T.approachedBattleId = battleId
+		local c = self:GetContext(sessionKey)
+		if c == nil or not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then return false end
+		if not _ManualExplorationNodeFunctionChoicePresenterLogic:PresentAutomaticMonsterChoice(false) then return false end
+		self:MarkAutomaticChoice(c.GetNodeFunctionChoiceYesButton(), { c.GetNodeFunctionChoiceNoButton() })
+		self.DeferredNodeResult = result
+		self.DeferredNodeCommand = "COMMAND:AUTO_STEP"
+		self.PresentationPhase = "BATTLE_APPROACH"
+		self.PresentationStartedAt = _UtilLogic.ElapsedSeconds
+		self.PresentationUntil = self.PresentationStartedAt + self.AutomaticChoiceHoldSeconds
+		self.PresentationPausedAt = 0
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginBattleIntro(string sessionKey, string source, string battleId)
+		-- The same encounter intro a manual battle press plays; the queued replay route is handed over under black.
+		local c = self:GetContext(sessionKey)
+		local started = source ~= "" and _BattleTransitionOverlayLogic:BeginIntro(source, {
+			pending = function() return self.PlayingBattleId == battleId end,
+			covered = function()
+				self:CloseAutomaticChoicePopup(sessionKey)
+				if c ~= nil then
+					c.ResetTransientPresentation("BATTLE_INTRO")
+					c.ScreenRoot.Enable = false
+				end
+			end,
+			aborted = function() self:CloseAutomaticChoicePopup(sessionKey) end })
+		if not started then self:CloseAutomaticChoicePopup(sessionKey) end
+		log("[VRF] DE-AUTO BATTLE_INTRO source=" .. tostring(source) .. " started=" .. tostring(started == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseAutomaticChoicePopup(string sessionKey)
+		-- Clears the watched find popup and its marked answer once the battle has taken the screen.
+		self:RestoreAutomaticChoiceMarks()
+		local c = self:GetContext(sessionKey)
+		if c ~= nil and c.GetNodeFunctionChoiceRoot ~= nil and isvalid(c.GetNodeFunctionChoiceRoot())
+			and self.PresentationPhase ~= "BATTLE_APPROACH" then
+			c.GetNodeFunctionChoiceRoot().Enable = false
+			c.SetNodeFunctionChoiceOpen(false)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -511,6 +627,7 @@ script LiveAutoExplorationUILogic extends Logic
 		c.SetPendingEventRewardSummary(nil)
 		c.SetActiveActivity(nil)
 		c.SetActivityActorsEnabled(false, "AUTO_NODE_CLOSE")
+		self:StopGatheringMotion()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -601,7 +718,7 @@ script LiveAutoExplorationUILogic extends Logic
 			local eventResult = result.nodePresentation.eventResult
 			local choice = eventResult ~= nil and eventResult.choice or ""
 			local second = choice == "CHOICE_2" or choice == "NO" or choice == "PASS" or choice == "SKIP" or choice == "DETOUR"
-			self:MarkAutomaticChoice(second and c.EventPassButton or c.EventContinueButton)
+			self:MarkAutomaticChoice(second and c.EventPassButton or c.EventContinueButton, { c.EventContinueButton, c.EventPassButton })
 		end
 		if self.PresentationPhase == "EVENT" and elapsed >= 2 and not self.NodeResultShown then
 			self.NodeResultShown = true
@@ -620,6 +737,9 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		if now < self.PresentationUntil then return true end
 		local command = self.DeferredNodeCommand
+		-- A watched answer keeps its mark until its scene ends; a monster fight keeps it under the battle intro.
+		if self.PresentationPhase ~= "BATTLE_APPROACH" then self:RestoreAutomaticChoiceMarks() end
+		self:StopGatheringMotion()
 		self.DeferredNodeResult = nil
 		self.PresentationPhase = ""
 		self.NextStepAt = now
@@ -635,13 +755,13 @@ script LiveAutoExplorationUILogic extends Logic
 		local entry = self.DeferredNodeResult.nodePresentation
 		local phases = entry.gatheringPhases or { { activity = entry.activity } }
 		local activity = phases[self.GatheringPhaseIndex].activity
-		local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, self.NodeResultShown)
-		if frame.showTrap then self.NodeResultShown = true end
 		if not self.GatheringActionStarted then
 			if self.GatheringPhaseIndex == 1 then
-				_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, self:GatheringView(c))
-				if not frame.complete then return false end
-				c.ActivityLog.Text = frame.completeText or ""
+				-- The approach walk runs on the manual scene's motion tick; this 0.1 s poll only reads its end.
+				local motion = self:EnsureGatheringMotion(sessionKey, activity)
+				if not motion.complete then return false end
+				self:StopGatheringMotion()
+				c.ActivityLog.Text = motion.completeText
 			elseif now < self.PresentationUntil then return false end
 			self.GatheringActionStarted = true
 			c.TrapNotice.Enable = false
@@ -668,6 +788,40 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		c.ActivityLog.Text = "ui.auto.node.resolved"
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EnsureGatheringMotion(string sessionKey, table activity)
+		-- Drives the gathering approach every motion tick like the manual scene; a poll interval walk stuttered.
+		local motion = self._T.gatherMotion
+		if motion ~= nil and motion.activity == activity then return motion end
+		self:StopGatheringMotion()
+		local view = self:GatheringView(self:GetContext(sessionKey))
+		motion = { activity = activity, complete = false, completeText = "", timerId = 0 }
+		self._T.gatherMotion = motion
+		local tick = function()
+			if self._T.gatherMotion ~= motion or motion.complete then return end
+			if self.PresentationPausedAt > 0 or self.DeferredNodeResult == nil then return end
+			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity,
+				_UtilLogic.ElapsedSeconds - self.PresentationStartedAt, self.NodeResultShown)
+			if frame.showTrap then self.NodeResultShown = true end
+			_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, view)
+			if frame.complete then
+				motion.complete = true
+				motion.completeText = frame.completeText or ""
+			end
+		end
+		motion.timerId = _TimerService:SetTimerRepeat(tick, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		tick()
+		return motion
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopGatheringMotion()
+		-- Releases the approach motion timer when its walk ends or the scene is torn down.
+		local motion = self._T.gatherMotion
+		self._T.gatherMotion = nil
+		if motion ~= nil and motion.timerId > 0 then _TimerService:ClearTimer(motion.timerId) end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -245,10 +245,11 @@ class MonsterSkills(unittest.TestCase):
         ''')
 
     def install_elite_entry_encounter(self):
-        self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonCombatEncounter'})
+        self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonCombatEncounter', 'ApplyEliteEncounterDamage'})
         self.runlua('''
             local catalog=_DungeonCombatCatalogLogic
             _CombatRuntimeCatalogLogic.EnsureLoaded=function() return true end
+            _CombatRuntimeCatalogLogic.GetDungeonEliteDamageDoneBp=function() return 6789 end
             _CombatDefinitionRepositoryLogic={EnsureLoaded=function() return true end}
             _DungeonContentRepositoryLogic={EnsureLoaded=function() return true end,
                 NormalizeContentTheme=function(_,theme) return theme end,
@@ -288,7 +289,8 @@ class MonsterSkills(unittest.TestCase):
                 assert(elite.attack==101 and elite.magic==81)
                 assert(elite.physicalReductionBp==2701 and elite.magicReductionBp==2303)
                 assert(elite.defense==13 and elite.resist==15)
-                assert(elite.entryDamageDoneBp==5000 and elite.entryDamageTakenBp==15000)
+                assert(elite.entryDamageDoneBp==(invader and 5000 or 6789))
+                assert(elite.entryDamageTakenBp==(invader and 15000 or 10000))
                 assert(elite.maxHp==333 and elite.speedPerTick==99 and elite.statusReductionBp==3000)
                 assert(normal.attack==101 and normal.magic==81)
                 assert(normal.physicalReductionBp==2701 and normal.magicReductionBp==2303)

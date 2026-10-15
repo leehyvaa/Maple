@@ -34,6 +34,39 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			self:WithdrawChoiceTutorials()
 			return
 		end
+		self:ApplyChoiceDto(facadeView, dto)
+		self.RestNoticeOpen = restNotice
+		if facadeView.GetRequestPhase() == "IDLE" then
+			facadeView.GetNodeFunctionChoiceYesButton().Enable = true
+			facadeView.GetNodeFunctionChoiceNoButton().Enable = dto.singleConfirm ~= true
+		end
+		log("DE-MANUAL NODE_FUNCTION_CHOICE_PRESENTED party="
+			.. tostring(playerParty ~= nil and playerParty.partyId or "")
+			.. " node=" .. tostring(playerParty ~= nil and playerParty.nodeId or "")
+			.. " kind=" .. tostring(dto.kind) .. " variant=" .. tostring(dto.variant))
+		-- The first sight of each find explains this popup before the map behind it (2026-10-09).
+		local trigger = self:ChoiceTutorialTrigger(dto, facadeView.GetAutoReplayActive() == true)
+		if trigger ~= "" then _FeatureIntroCardLogic:RaiseTrigger(trigger) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentAutomaticMonsterChoice(boolean ambush)
+		-- Live automatic exploration reaches a fight without asking, so it shows the same find popup the manual
+		-- player answers, inert, while the AI's answer is marked; the battle intro then covers it (2026-10-16).
+		local facadeView = _ManualExplorationViewRegistryLogic:GetContext("default")
+		if facadeView == nil or not isvalid(facadeView.GetNodeFunctionChoiceRoot()) then return false end
+		local dto = _ManualExplorationMapViewPolicyLogic:BuildAutomaticMonsterChoice(ambush)
+		self:ApplyChoiceDto(facadeView, dto)
+		self.RestNoticeOpen = false
+		facadeView.GetNodeFunctionChoiceYesButton().Enable = false
+		facadeView.GetNodeFunctionChoiceNoButton().Enable = false
+		log("[VRF] DE-AUTO MONSTER_CHOICE_SHOWN variant=" .. tostring(dto.variant))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyChoiceDto(table facadeView, table dto)
+		-- Writes one choice DTO onto the shared popup and opens it; button input stays with the caller.
 		-- Title visibility is owned by Policy DTO (titleVisible); UI default may also be off.
 		if isvalid(facadeView.GetNodeFunctionChoiceTitle()) then
 			facadeView.GetNodeFunctionChoiceTitle().Entity.Enable = dto.titleVisible == true
@@ -61,18 +94,6 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		end
 		facadeView.GetNodeFunctionChoiceRoot().Enable = true
 		facadeView.SetNodeFunctionChoiceOpen( true)
-		self.RestNoticeOpen = restNotice
-		if facadeView.GetRequestPhase() == "IDLE" then
-			facadeView.GetNodeFunctionChoiceYesButton().Enable = true
-			facadeView.GetNodeFunctionChoiceNoButton().Enable = dto.singleConfirm ~= true
-		end
-		log("DE-MANUAL NODE_FUNCTION_CHOICE_PRESENTED party="
-			.. tostring(playerParty ~= nil and playerParty.partyId or "")
-			.. " node=" .. tostring(playerParty ~= nil and playerParty.nodeId or "")
-			.. " kind=" .. tostring(dto.kind) .. " variant=" .. tostring(dto.variant))
-		-- The first sight of each find explains this popup before the map behind it (2026-10-09).
-		local trigger = self:ChoiceTutorialTrigger(dto, facadeView.GetAutoReplayActive() == true)
-		if trigger ~= "" then _FeatureIntroCardLogic:RaiseTrigger(trigger) end
 	end
 
 	@ExecSpace("ClientOnly")

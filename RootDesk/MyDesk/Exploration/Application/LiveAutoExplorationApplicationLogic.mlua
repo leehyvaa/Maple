@@ -155,14 +155,19 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			if loss.ok then session.liveActivityRewardCandidate = loss.candidate end
 		end
 		if step.partyId == run.playerPartyId then
-			local kind = _ExplorationJournalDomainLogic:CommandKind(step.command or "", "", { nodeId = nodeBefore }, run)
+			local kind = self:JournalKind(run, step, nodeBefore, battleCountBefore)
 			if session.liveEncounterChoice ~= nil then kind = "ENCOUNTER_CHOICE" end
 			if (run.livePresentationSequence or 0) > presentationBefore then
 				kind = run.liveNodePresentation.activity.kind == "EVENT" and "EVENT" or "MINING"
 			end
 			local current = run.parties[run.playerPartyId]
-			_ExplorationJournalDomainLogic:RecordOutcome(run, current, rewardBefore,
-				step.command == "MOVE_PARTY" and current.nodeId or nodeBefore, kind)
+			local nodeId = step.command == "MOVE_PARTY" and current.nodeId or nodeBefore
+			if kind == "" then
+				-- Scheduler-only steps (arrival resolution, a watched activity's continuation) name nothing of their own.
+				_ExplorationJournalDomainLogic:RecordChangedOutcome(run, current, rewardBefore, nodeId, "USE_NODE")
+			else
+				_ExplorationJournalDomainLogic:RecordOutcome(run, current, rewardBefore, nodeId, kind)
+			end
 		end
 		if step.shouldContinue ~= true and run.carriedItemRuleVersion == "manual-carried-items-v1" then
 			-- Global clock/boss completion can stop the scheduler without returning an acting party.
@@ -182,6 +187,32 @@ script LiveAutoExplorationApplicationLogic extends Logic
 				or (player.pendingEncounter ~= nil and player.pendingEncounter.kind == "SQUAD")
 				or (player.pendingActivity ~= nil and player.pendingActivity.kind ~= nil
 					and player.pendingActivity.kind ~= "NONE" and player.pendingActivity.kind ~= "") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string JournalKind(table run, table step, string nodeBefore, integer battleCountBefore)
+		-- The journal names what the player saw, never an internal scheduler step (2026-10-16): a battle by its
+		-- outcome, a non-recovery WAIT as standing by instead of camping, and "" for steps with nothing to name.
+		local command = step.command or ""
+		for index = #(run.autoBattleReplays or {}), battleCountBefore + 1, -1 do
+			local row = run.autoBattleReplays[index]
+			if row.partyId == run.playerPartyId then
+				local won = row.replay ~= nil and row.replay.winner == "PARTY"
+				if row.encounterKind == "RIVAL" then return won and "RIVAL" or "RIVAL_LOSS" end
+				return won and "MONSTER" or "MONSTER_LOSS"
+			end
+		end
+		if command == "WAIT" then
+			local reason = step.reason or ""
+			return (reason == "CAMP_RECOVER" or reason == "DEFEAT_RECOVERY_CAMP") and "WAIT" or "STANDBY"
+		end
+		if command == "ARRIVAL_WINDOW" or command == "AUTO_ACTIVITY_CONTINUE" or command == "AUTO_PENDING_ENCOUNTER" then
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeBefore)
+			if command == "ARRIVAL_WINDOW" and node ~= nil and (node.nodeType == "REST" or node.nodeType == "PORT")
+				and step.reason == "USER_CHOICE" then return "REST" end
+			return ""
+		end
+		return _ExplorationJournalDomainLogic:CommandKind(command, "", { nodeId = nodeBefore }, run)
 	end
 
 	@ExecSpace("ServerOnly")

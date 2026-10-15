@@ -52,18 +52,20 @@ script CombatInspectionPresenterLogic extends Logic
 		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(self.Context.GetReplaySpeed()) then
 			self.Context.SetReplaySpeed(_ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL"))
 		end
-		for _,speed in ipairs({0.5,1,2}) do
-			local rate=speed
-			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(rate*10)))
-			if isvalid(button) then
-				local subscription=button:ConnectEvent(ButtonClickEvent,function(event)
-					if not self:CanInspect() then return end
-					self.Context.SetReplaySpeed(rate)
-					self:RefreshSpeedControls()
-					_AudioCueLogic:Play("UI_CLICK_PRIMARY")
-				end)
-				table.insert(self.Connections,{entity=button,event=ButtonClickEvent,subscription=subscription})
-			end
+		-- One speed button walks the authored REPLAY_SPEED cycle, 0.5 -> 1 -> 2 -> 0.5 (2026-10-16); the old 1x/2x buttons stay hidden.
+		for _,suffix in ipairs({"Speed10","Speed20"}) do
+			local unused=self:Find("/ReplayControls/"..suffix)
+			if isvalid(unused) then unused.Enable=false end
+		end
+		local button=self:Find("/ReplayControls/Speed5")
+		if isvalid(button) then
+			local subscription=button:ConnectEvent(ButtonClickEvent,function(event)
+				if not self:CanInspect() then return end
+				self.Context.SetReplaySpeed(_ExpeditionPresentationRuleCatalogLogic:GetNextReplaySpeed(self.Context.GetReplaySpeed()))
+				self:RefreshSpeedControls()
+				_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+			end)
+			table.insert(self.Connections,{entity=button,event=ButtonClickEvent,subscription=subscription})
 		end
 		self:RefreshSpeedControls()
 		_CombatSkillCastFeedPresenterLogic:Begin(overlay)
@@ -159,13 +161,13 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSpeedControls()
-		for _,speed in ipairs({0.5,1,2}) do
-			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(speed*10)))
-			if isvalid(button) then
-				local label=tostring(speed).._PresentationCopyCatalogLogic:Text("ui.auto.064")
-				button.TextGUIRendererComponent.Text=self.Context.GetReplaySpeed()==speed and ("["..label.."]") or label
-			end
-		end
+		-- The single speed button names the speed now playing.
+		local button=self:Find("/ReplayControls/Speed5")
+		if not isvalid(button) then return end
+		local speed=self.Context.GetReplaySpeed()
+		local digits=speed==math.floor(speed) and string.format("%d",math.floor(speed)) or tostring(speed)
+		button.TextGUIRendererComponent.Text=digits.._PresentationCopyCatalogLogic:Text("ui.auto.064")
+		log("[VRF] DE-INSPECTION REPLAY_SPEED speed="..digits)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -32,6 +32,24 @@ class LiveReplayUIRegression(unittest.TestCase):
                 table.insert(completions,{action=action,payload=payload});return true end}
             _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,raw)return _HttpService:JSONDecode(raw) end}
+            -- Shared presentation ports (2026-10-16): manual battle intro, pressed-choice motion, motion-tick timers.
+            intros={};motions={};motionTimers={}
+            Color=Color or function(r,g,b,a)return {r=r,g=g,b=b,a=a} end
+            _BattleTransitionOverlayLogic={BeginIntro=function(_,source,hooks)
+                table.insert(intros,{source=source,hooks=hooks});return true end}
+            _UIMotionLogic={Play=function(_,entity,name)table.insert(motions,name)end,Cancel=function()end}
+            _TimerService={SetTimerRepeat=function(_,fn)table.insert(motionTimers,fn);return #motionTimers end,
+                ClearTimer=function(_,id)motionTimers[id]=false end}
+            monsterChoices=0;monsterChoiceAvailable=false
+            _ManualExplorationNodeFunctionChoicePresenterLogic={PresentAutomaticMonsterChoice=function()
+                if not monsterChoiceAvailable then return false end
+                monsterChoices=monsterChoices+1;return true end}
+            -- The real motion timer fires between polls; run every live tick before each poll.
+            local poll=live.Poll
+            live.Poll=function(self,key)
+                for _,fn in ipairs(motionTimers) do if fn then fn() end end
+                return poll(self,key)
+            end
             view={RequestPhase='COMMAND:AUTO_TAKEOVER',RequestTimeoutSeconds=12,ScreenRoot={Enable=false},
                 Run={runId='job',version=3,pendingBattleId='job:1'},GetBridge=function()return {} end,
                 StatusText={Text=''},PendingRequestId='request',RequestDeadline=20,
@@ -272,7 +290,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 table.insert(moved,{a,b})
             end
             _ManualExplorationPresentationCatalogLogic={GetSharedWalkReturnSeconds=function()return 1 end,
-                GetNumber=function()return 1 end}
+                GetSharedMotionTickSeconds=function()return 1/30 end,GetNumber=function()return 1 end}
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             function nodeResult(node,sequence)
                 return {liveAuto=true,run={runId='job',version=4,pendingBattleId='',
@@ -535,10 +553,59 @@ class LiveReplayUIRegression(unittest.TestCase):
             result.run.version=5;result.replayRewardSummary.version=5;result.takeoverRequested=true
             live:ApplyLiveResult('default','COMMAND:AUTO_TAKEOVER',result)
             assert(#routes==1 and _ManualRewardSummaryHandoffLogic.PendingSummary.version==5)
+            assert(_ManualRewardSummaryHandoffLogic.PendingSummary.autoContinueSeconds==3)
+            -- 2026-10-16: like a manual regular battle, the auto replay returns to the map without the item popup.
             assert(_ManualRewardSummaryHandoffLogic:PresentStaged())
-            assert(#routes==2 and routes[2].action=='OPEN_REWARD_SUMMARY')
-            local checked=_RewardSummaryUILogic:DecodeAndValidate(routes[2].payload)
-            assert(checked.ok and checked.summary.autoContinueSeconds==3 and checked.summary.version==5)
+            assert(#routes==2 and routes[2].action=='RESUME_MANUAL')
+            assert(_ManualRewardSummaryHandoffLogic.PendingSummary==nil)
+        ''')
+
+    def test_monster_battle_shows_marked_find_popup_and_manual_intro_before_replay(self):
+        # 2026-10-16: auto follows the manual flow; the find popup's 싸운다 is marked, then the intro covers it.
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local c=live:GetContext('default');monsterChoiceAvailable=true;local closed=0
+            local function button(text)
+                local label={Text=text,FontColor={r=1,g=1,b=1,a=1},GetLocalizedText=function(self)return self.Text end}
+                return {Enable=false,Entity={Enable=true,EnabledInHierarchy=true,TextGUIRendererComponent=label}}
+            end
+            local yes,no=button('Fight'),button('Leave');local root={Enable=true}
+            c.GetNodeFunctionChoiceYesButton=function()return yes end
+            c.GetNodeFunctionChoiceNoButton=function()return no end
+            c.GetNodeFunctionChoiceRoot=function()return root end
+            c.SetNodeFunctionChoiceOpen=function(v)if not v then closed=closed+1 end end
+            c.ResetTransientPresentation=function()end
+            local result=nodeResult('N01',1);result.nodePresentation=nil
+            result.run.pendingBattleId='job:2';result.replay={winner='PARTY',presentationKind='MONSTER'};result.replayNodeId='N01'
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(live.PresentationPhase=='BATTLE_APPROACH' and #routes==0 and #intros==0 and monsterChoices==1)
+            assert(yes.Entity.TextGUIRendererComponent.Text=='✓ Fight' and motions[1]=='PRESS')
+            assert(no.Entity.TextGUIRendererComponent.FontColor.a<1 and #requests==0)
+            _UtilLogic.ElapsedSeconds=11.4;live:Poll('default');assert(#routes==0)
+            _UtilLogic.ElapsedSeconds=11.5;live:Poll('default')
+            assert(#intros==1 and intros[1].source=='MONSTER' and monsterChoices==1)
+            assert(#routes==1 and routes[1].action=='START_MANUAL_REPLAY' and live.PlayingBattleId=='job:2')
+            assert(yes.Entity.TextGUIRendererComponent.Text=='✓ Fight','mark stays under the intro')
+            assert(intros[1].hooks.pending())
+            intros[1].hooks.covered()
+            assert(not root.Enable and closed==1 and not c.ScreenRoot.Enable)
+            assert(yes.Entity.TextGUIRendererComponent.Text=='Fight' and no.Entity.TextGUIRendererComponent.FontColor.a==1)
+            live:ApplyLiveResult('default','COMMAND:AUTO_LOAD',result)
+            assert(#routes==1 and monsterChoices==1 and #intros==1)
+        ''')
+
+    def test_boss_and_rival_battles_skip_the_find_popup(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            monsterChoiceAvailable=true
+            local result=nodeResult('N01',1);result.nodePresentation=nil
+            result.run.pendingBattleId='job:3';result.replay={winner='PARTY',presentationKind='BOSS'};result.replayNodeId='N01'
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(monsterChoices==0 and #intros==0 and routes[1].action=='START_MANUAL_REPLAY')
+            live.PlayingBattleId=''
+            result.run.pendingBattleId='job:4';result.replay={winner='PARTY',presentationKind='RIVAL'}
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(monsterChoices==0 and #intros==1 and intros[1].source=='RIVAL_ATTACK' and #routes==2)
         ''')
 
     def test_gathering_continuation_uses_shared_site_transition_without_repeating_trap(self):

@@ -57,6 +57,22 @@ script ExplorationJournalDomainLogic extends Logic
 	method void RecordOutcome(table run, table party, table before, string nodeId, string kind)
 		-- Records signed cargo differences, including losses, rather than predicted rewards.
 		if party == nil or before == nil then return end
+		local details = self:BuildOutcomeDetails(run, party, before, kind)
+		self:Append(run, party, nodeId, kind, details)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordChangedOutcome(table run, table party, table before, string nodeId, string kind)
+		-- An automatic step with nothing of its own to name writes a row only when the cargo actually moved.
+		if party == nil or before == nil then return end
+		local details = self:BuildOutcomeDetails(run, party, before, kind)
+		if details.rows == nil then return end
+		self:Append(run, party, nodeId, kind, details)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOutcomeDetails(table run, table party, table before, string kind)
+		-- Signed cargo/supply rows plus the defeat summary of a lost battle.
 		local after = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local rows = {}
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
@@ -72,7 +88,7 @@ script ExplorationJournalDomainLogic extends Logic
 		if (kind == "RIVAL_LOSS" or kind == "MONSTER_LOSS") and run.lastCombatDefeat ~= nil then
 			details.defeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(run, party).latest
 		end
-		self:Append(run, party, nodeId, kind, details)
+		return details
 	end
 
 	@ExecSpace("ServerOnly")

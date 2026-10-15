@@ -559,7 +559,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `invasion.next`)을 실행하면 다음 수동·자동 탐험 1회의 첫 진행 틱에 차원 침략이 확정 발생한다. 반복 입력은 1회 예약을 유지하며 진행 중인 탐험에는 적용하지 않는다. 출발 실패·중복 요청은 예약을 소모하지 않고, 다음 출발 성공 시 소모한 뒤 이후 탐험은 기본 확률로 돌아간다.
 
-- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 149행, `MonsterDropData` 678행입니다. `ExplorationNumericRuleData` 389행, `CombatRuntimeRuleData` 151행(정예 노드 `DUNGEON_ELITE_COUNT_MIN/MAX`=2/2, 부하 `DUNGEON_ELITE_MINION_COUNT_*`=0, 던전별 정예 약화 `DUNGEON_ELITE_DEBUFF_BP_JSON`, 히든·차원 보스 던전별 배율 `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON`·`DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON`(문자열 JSON `{dungeonId: bp}`, 미기재 10000), 일반 보스 2페이즈 `BOSS_PHASE_TWO_HP_BP`=5000, 최상급 추가 스킬 풀 `BOSS_EXTRA_SKILL_TOP_POOL` 문자열=LEGENDARY 등급 일반·정예·일반 보스 액티브 24종 skillId 쉼표 목록(히든·차원 보스 스킬 금지, 로더가 거부), 히든·차원 보스 단계 상한 `BOSS_TIER_SKILL_MAX_GRADE_1..4`), `AutoExplorationScoreRuleData` 170행이며 `DataSetManifestData`와 함께 검사합니다. 공유 보스 슬롯·틱 환산·위협 전환·전투 제한·기본 능력치·기여도 가중치/최소 지분은 `SHARED_BOSS_*` 행입니다. 혼잡 비용은 기존 `MANUAL_CONGESTION_SUPPLY_LOSS`를 재사용합니다.
+- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 149행, `MonsterDropData` 678행입니다. `ExplorationNumericRuleData` 389행, `CombatRuntimeRuleData` 152행(정예 노드 `DUNGEON_ELITE_COUNT_MIN/MAX`=2/2, 부하 `DUNGEON_ELITE_MINION_COUNT_*`=0, 평상시 정예 피해 배율 `DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON`(구 스탯 약화 `DUNGEON_ELITE_DEBUFF_BP_JSON`은 빈 호환 규칙), 히든·차원 보스 던전별 배율 `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON`·`DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON`(문자열 JSON `{dungeonId: bp}`, 미기재 10000), 일반 보스 2페이즈 `BOSS_PHASE_TWO_HP_BP`=5000, 최상급 추가 스킬 풀 `BOSS_EXTRA_SKILL_TOP_POOL` 문자열=LEGENDARY 등급 일반·정예·일반 보스 액티브 24종 skillId 쉼표 목록(히든·차원 보스 스킬 금지, 로더가 거부), 히든·차원 보스 단계 상한 `BOSS_TIER_SKILL_MAX_GRADE_1..4`), `AutoExplorationScoreRuleData` 170행이며 `DataSetManifestData`와 함께 검사합니다. 공유 보스 슬롯·틱 환산·위협 전환·전투 제한·기본 능력치·기여도 가중치/최소 지분은 `SHARED_BOSS_*` 행입니다. 혼잡 비용은 기존 `MANUAL_CONGESTION_SUPPLY_LOSS`를 재사용합니다.
 
 - 몬스터 원본: `master/monsters.json`의 invader_g1~g4_scout/raider/elite 각 등급 3종. 생성된 `MonsterFullData.csv`를 런타임이 읽습니다. 원본 HP·공격력에 INVASION_MONSTER_STAT_BP=15000을 한 번 적용합니다.
 - `MonsterDropData.csv`: 침략 일반·엘리트는 BASE의 dimension_crystal_fragment MATERIAL 500bp, minQuantity=maxQuantity=등급별 3/5/10/15. boss_dimensional_*는 BASE dimension_crystal CURRENCY 10000bp·1개입니다. 이 전용 행들은 기존 스킬석·숙련의 돌 드롭 커버리지 예외이며 다른 드롭을 섞지 않습니다.
@@ -688,7 +688,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 서버 시뮬레이션 실행 예산
 
-`CombatRuntimeRuleData.csv`의 `SIMULATION_FRAME_BUDGET_MS=8`(허용 1~20ms)와 `SIMULATION_RESUME_DELAY_MS=1`(허용 1~16ms)은 실제 서버 실행 양보 정책입니다. 전투의 `STEP_MS`·최대 틱·배속·승패 계산은 바꾸지 않습니다. 요청은 최소 대기 뒤 다음 실제 서버 프레임을 확인해 재개하고, 프레임 콜백은 시간을 누적하고 단일 타이머 작업을 예약합니다. 실제 보스·NPC 계산은 기존 계정 업무 직렬화 안에서 같은 예산을 적용하며 양보하고, 남은 시간은 보존합니다. 8ms는 단일 원자적 단계까지 중단시키는 하드 상한이 아닙니다. 필수 키 목록과 `DataSetManifestData`의 EXACT 행 수(현재 151)를 함께 맞춰야 하며, 기존 계정 데이터에는 실행 예산 값을 저장하지 않습니다.
+`CombatRuntimeRuleData.csv`의 `SIMULATION_FRAME_BUDGET_MS=8`(허용 1~20ms)와 `SIMULATION_RESUME_DELAY_MS=1`(허용 1~16ms)은 실제 서버 실행 양보 정책입니다. 전투의 `STEP_MS`·최대 틱·배속·승패 계산은 바꾸지 않습니다. 요청은 최소 대기 뒤 다음 실제 서버 프레임을 확인해 재개하고, 프레임 콜백은 시간을 누적하고 단일 타이머 작업을 예약합니다. 실제 보스·NPC 계산은 기존 계정 업무 직렬화 안에서 같은 예산을 적용하며 양보하고, 남은 시간은 보존합니다. 8ms는 단일 원자적 단계까지 중단시키는 하드 상한이 아닙니다. 필수 키 목록과 `DataSetManifestData`의 EXACT 행 수(현재 152)를 함께 맞춰야 하며, 기존 계정 데이터에는 실행 예산 값을 저장하지 않습니다.
 
 `SIMULATION_OFFER_GRACE_MS=250`(허용 16~1000ms)은 대기 작업에 배정한 실행 기회의 재개 여유입니다. 네이티브 wait가 모든 OnUpdate마다 재개된다고 가정하지 않습니다. 정상 재개 시 즉시 기회를 소비하고, 끝내 재개하지 않은 작업은 여유 시간이 지나면 회수하여 뒤 작업을 진행시킵니다. 이 값은 프레임 연산 예산이나 전투 틱 간격이 아닙니다.
 
@@ -727,7 +727,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-2026-10-05 확정 로스터: 일반·정예 공용 50종·던전별 일반 보스 20종·테마 히든 5종·등급 차원 4종, 정식 79종입니다. 일반 출현 풀은 100행이며 정예와 다음 등급 일반이 같은 ID·스킬·기본 능력치를 공유합니다. 공용 스킬은 다음 등급 일반 항목을 기준으로 통일합니다. 일반 스킬은 하급 일반·중급 희귀·상급 영웅·최상급 전설이고 최상급 정예도 전설입니다. 침략 전용 일반·정예의 스킬 등급도 이 등급/역할 규칙을 따릅니다. 최상급 일반 보스는 자기 전설과 다른 무작위 전설 하나를 보유하며 추가 스킬은 HP 50% 이하부터 사용합니다. 히든·차원 보스는 일반~궁극 각 1개, 총 5개를 소유하고 난이도별로 3/4/4/5개를 사용합니다. 몬스터 궁극은 히든 5개·차원 4개만이며 캐릭터의 4차 승급 후 5단계 고유스킬 10종이 궁극입니다. 정예는 다음 등급 일반의 최종 스펙을 공유하고 주는 피해 50% 감소·받는 피해 50% 증가를 적용합니다. 기본 공격력·방어력 감소와 별도 정예 HP 약화는 폐기합니다. 전체 정의·외형 149행에는 침략 12종·저장 호환 58행이 포함되며, 스킬 189행(대표 144·전용 45) 중 호환 대표 62행은 획득 비활성입니다. 신규 38개 정의는 기존에 검증한 효과·아이콘·모션을 새 ID로 연결하고 기존 75개 교체 별칭과 이미 소유한 정예 전용 효과를 보존합니다. MonsterDropData는 678행이며 비활성 스킬의 드롭 확률은 0입니다.
+2026-10-05 확정 로스터: 일반·정예 공용 50종·던전별 일반 보스 20종·테마 히든 5종·등급 차원 4종, 정식 79종입니다. 일반 출현 풀은 100행이며 정예와 다음 등급 일반이 같은 ID·스킬·기본 능력치를 공유합니다. 공용 스킬은 다음 등급 일반 항목을 기준으로 통일합니다. 일반 스킬은 하급 일반·중급 희귀·상급 영웅·최상급 전설이고 최상급 정예도 전설입니다. 침략 전용 일반·정예의 스킬 등급도 이 등급/역할 규칙을 따릅니다. 최상급 일반 보스는 자기 전설과 다른 무작위 전설 하나를 보유하며 추가 스킬은 HP 50% 이하부터 사용합니다. 히든·차원 보스는 일반~궁극 각 1개, 총 5개를 소유하고 난이도별로 3/4/4/5개를 사용합니다. 몬스터 궁극은 히든 5개·차원 4개만이며 캐릭터의 4차 승급 후 5단계 고유스킬 10종이 궁극입니다. 평상시 정예는 다음 등급 일반의 최종 스펙을 공유하며, 2026-10-16부터 던전별 주는 피해 배율로 권장 전투력 기준 소대의 평균 HP 손실 약 50%를 목표로 합니다. 받는 피해는 100%이며 침략 정예의 기존 50%/150% 보정은 유지합니다. 기본 공격력·방어력 감소와 별도 정예 HP 약화는 폐기합니다. 전체 정의·외형 149행에는 침략 12종·저장 호환 58행이 포함되며, 스킬 189행(대표 144·전용 45) 중 호환 대표 62행은 획득 비활성입니다. 신규 38개 정의는 기존에 검증한 효과·아이콘·모션을 새 ID로 연결하고 기존 75개 교체 별칭과 이미 소유한 정예 전용 효과를 보존합니다. MonsterDropData는 678행이며 비활성 스킬의 드롭 확률은 0입니다.
 
 ### 개발 단계의 옛 몬스터 스킬 교체
 
@@ -803,15 +803,15 @@ UIPresentationRuleData의 CHAMPIONS_REFRESH_TICK_SECONDS(5)는 알림 반영 최
 
 초록 이끼 숲 권장값은 `master/live_dungeon_catalog.json`과 생성된 `DungeonCatalogData.csv`의 `recommendedPower=1280`이다(기존1600 대비20% 감소). `CombatRuntimeRuleData.csv`의 `DUNGEON_MONSTER_STAT_BP_JSON`은 던전별 HP·물리/마법 공격력 생성 배율이며 현재 `{ "DUN_LOW_FOREST":8000 }`이다. 미기재 던전은10000, 허용1..10000이다. 일반·정예·모든 보스 역할에 한 번 적용하고 공유 보스 보정은 이어서 적용한다. 라이벌 목표 밴드의 현행 퍼센트는 위 "일반 탐험과 원정대 리그 라이벌" 절을 따른다. 런타임 규칙140행과 `DataSetManifestData`의 EXACT 행 수를 함께 유지한다. 새로 생성되는 적에 적용한다.
 
-### 정예 등장 공격·방어 디버프 (2026-10-05)
+### 던전별 정예 피해 보정 (2026-10-16)
 
-`CombatRuntimeRuleData.DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP=5000`와 `DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP=15000`은 정예의 최종 피해에 각각 0.5배·1.5배를 적용합니다. 기본 공격·방어·저항·HP·스킬 계수는 다음 등급 NORMAL과 같습니다. `DungeonCombatCatalogLogic`이 두 배율을 조우 명세에 넣고 `HeadlessCombatUnitTargetLogic`이 전투 유닛에 보존하며 `CombatFormulaLogic.ResolveDamage`가 물리·마법·고정 피해를 계산합니다. 지연 공격의 시전자 스냅샷과 임시 방어 투영에도 배율을 보존합니다. 공용 정예는 다음 등급 NORMAL의 던전 보정을 사용하고 이전 정예 HP·공격 약화는 제거합니다. 침략 정예도 피해 배율 두 개를 적용합니다. 규칙 표의 행 수는 `DataSetManifestData.csv`의 EXACT 선언과 일치해야 합니다. 검증·발행 절차는 `monster_attrition_balance.py`와 `monster_attrition_publish.py`를 사용하며 과거 2.5연전/보스 3회 재도전 결과를 현행 목표로 사용하지 않습니다.
+`CombatRuntimeRuleData.DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON`은 평상시 정예의 던전별 최종 주는 피해 BP를 관리합니다. JSON 형식은 `{dungeonId: bp}`, 범위는 정수 1..50000이며 미등록 던전은 10000입니다. 받는 피해는 10000(중립)이고, 기준 소대의 정예 2기 전투 평균 HP 손실 50%에 맞춥니다. 10000 초과는 강화 보정입니다. `CombatRuntimeCatalogLogic.ParseDungeonEliteDamageMultipliers`가 비정상 JSON·키·수치를 카탈로그 공개 전에 거부하고 캐시합니다. 기본 HP·공격·방어·저항·스킬·일반 몬스터 스펙은 바꾸지 않습니다. 침략 전용 정예만 기존 `DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP=5000`과 `DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP=15000`을 사용합니다. `DungeonCombatCatalogLogic`이 새 조우에 배율을 넣고 `HeadlessCombatUnitTargetLogic`과 `CombatFormulaLogic.ResolveDamage`는 저장된 값을 그대로 사용합니다. 구형 조우의 5000/15000 또는 필드 누락 시 10000 기본값을 보존하며 DB 마이그레이션은 없습니다. CSV는 152행 EXACT이며 DataSetManifestData와 필수 규칙 목록을 함께 변경합니다. 수치·측정 조건은 `SimulationReports/monster-balance-current/elite_damage_calibration.json`, 호환 회귀는 `elite_damage_balance_regression.py`를 참조합니다.
 
 ### 던전 테마 난이도 순서 (2026-10-03)
 
 사용자 지정 순서는 FOREST → SNOW → LAVA → CANYON → RUINS다. `master/live_dungeon_catalog.json`의 일반 던전 권장값과 catalogOrder, 변이 던전 저작 배열, `ContentThemeData.sortOrder`, `monster_calibration.py.THEMES`를 함께 맞춘다. UNDERWATER는 협곡의 기존 저장 ID 접미사다. 라이벌 생성/유저 스냅샷 검색은 변경된 권장값을 사용한다.
 
-`CombatRuntimeRuleData.DUNGEON_ROLE_STAT_BP_JSON`은 던전별 NORMAL/ELITE/BOSS/HIDDEN_BOSS/DIMENSIONAL_BOSS의 `{hpBp,attackBp}`를 관리한다(1..100000, `DungeonCombatCatalogLogic.ApplyDungeonRoleStats` 검증). 실제 생성 HP와 물리·마법 공격력에 곱하고 정예 공격력50% 디버프와 보스 등급 보정은 별도로 적용한다. 이벤트 전투의 지정 풀은 NORMAL 보정을 적용한다. 공유 종과 스킬 저작 DB는 보존하며 여기서 던전별 스펙을 조정한다. 현재140행 EXACT다. 역할별 보정 도입 당시 등급별8시드 평균 HP·기본 DPS 순서를 확인했고 하급 숲의1280·80% 배율과 당시 최종 생성 스펙은 보존됐다. 이후 정예 등장 공격력 배율은7000에서5000으로 변경됐다. 상세 값/측정 범위는 부록14 §1.1을 따른다.
+`CombatRuntimeRuleData.DUNGEON_ROLE_STAT_BP_JSON`은 던전별 NORMAL/ELITE/BOSS/HIDDEN_BOSS/DIMENSIONAL_BOSS의 `{hpBp,attackBp}`를 관리한다(1..100000, `DungeonCombatCatalogLogic.ApplyDungeonRoleStats` 검증). 실제 생성 HP와 물리·마법 공격력에 곱하고 평상시 정예의 던전별 피해 배율과 보스 등급 보정은 별도로 적용한다. 이벤트 전투의 지정 풀은 NORMAL 보정을 적용한다. 공유 종과 스킬 저작 DB는 보존하며 여기서 던전별 스펙을 조정한다. 현재152행 EXACT다. 역할별 보정 도입 당시 등급별8시드 평균 HP·기본 DPS 순서를 확인했고 하급 숲의1280·80% 배율과 당시 최종 생성 스펙은 보존됐다. 이후 정예 등장 공격력 배율은7000에서5000으로 변경됐다. 상세 값/측정 범위는 부록14 §1.1을 따른다.
 
 ### 콘텐츠 소모 속도 보스 보정 (2026-10-03)
 

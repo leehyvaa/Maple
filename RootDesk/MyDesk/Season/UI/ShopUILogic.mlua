@@ -1222,7 +1222,13 @@ script ShopUILogic extends Logic
 			button.Enable = visible and not self.PurchaseInFlight
 			if visible then
 				local cardSlot = slot
-				_UIProgressiveFillLogic:Stage("SHOP", button.Entity, function() self:RenderProductCard(cardSlot) end)
+				-- Like the warehouse tiles, a card stays off until its own turn and the line releases one card
+				-- per frame in slot order; alpha-only staging let a long frame burst several cards out at once.
+				_UIProgressiveFillLogic:StageHidden("SHOP", button.Entity, function() self:RenderProductCard(cardSlot) end)
+				_UIProgressiveFillLogic:Order("SHOP", button.Entity, slot)
+			else
+				-- A slot emptied by a page or tab change must not be switched back on by its old turn.
+				_UIProgressiveFillLogic:CancelCard("SHOP", button.Entity)
 			end
 		end
 		if isvalid(self.PaginationEntity) and self.PaginationEntity.UICenteredPagination ~= nil then
@@ -1339,7 +1345,9 @@ script ShopUILogic extends Logic
 			end
 			if isvalid(bonusText) then bonusText.Text = "+" .. tostring(bonusQuantity) end
 			-- Two spaces keep the bonus visually apart from the base count it adds to.
-			nameText.Text = nameText.Text .. "  " .. _PresentationCopyCatalogLogic:Format("ui.shop.049", { bonusQuantity })
+			-- Built from the product copy, not the label, so a repeated fill never stacks a second bonus.
+			nameText.Text = self:ProductCopy(product, "name") .. "  "
+				.. _PresentationCopyCatalogLogic:Format("ui.shop.049", { bonusQuantity })
 			if not Environment:IsPublishedPlay() then log("DE-SHOP CHARGE_BONUS slot=" .. tostring(slot)
 				.. " product=" .. tostring(product.productId)
 				.. " bonus=+" .. tostring(bonusQuantity) .. " name=" .. nameText.Text) end
