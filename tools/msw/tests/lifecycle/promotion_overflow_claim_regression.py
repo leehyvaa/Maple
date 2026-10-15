@@ -6,6 +6,10 @@ selection, fact storage/Drain and atomic storage are explicit local ports.
 Jobs are produced by the real domain start (cost debit was tested separately).
 No Maker, native persistence, real-time wait or full growth-choice flow runs.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import LIFECYCLE_RETENTION_METHODS
 import unittest
 import promotion_auto_occupancy_regression as base
 
@@ -61,6 +65,8 @@ selections = {
         "ApplySlotMastery", "AdvanceMastery"},
 }
 for name, methods in selections.items():
+    extend(name, methods)
+for name, methods in LIFECYCLE_RETENTION_METHODS.items():
     extend(name, methods)
 
 def numbers(row):

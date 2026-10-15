@@ -56,6 +56,18 @@ script PersistenceCompositionLogic extends Logic
 				resetBackupPreparing = save ~= nil and save._T ~= nil and save._T.resetBackupPreparing ~= nil,
 				bufferExploration = save ~= nil and save.BufferExplorationEnabled == true }
 		end)
+		_PersistenceHooksLogic:RegisterAccountOperationPort(function(owner, reason, invoke)
+			if not isvalid(owner) then return { ok = false, code = "PROFILE_NOT_LOADED" } end
+			---@type PlayerSaveCoordinatorComponent
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save == nil then return { ok = false, code = "PROFILE_NOT_LOADED" } end
+			local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+			-- The request ingress marks this before waiting for ownership. Let that user's input go first.
+			if bridge ~= nil and (bridge._T.activeOperation or "") ~= "" then
+				return { ok = false, code = "ACCOUNT_BUSY" }
+			end
+			return save:RunAccountOperation(reason, false, invoke)
+		end)
 		_PersistenceHooksLogic:RegisterSetAccountLayoutPort(function(owner, layout)
 			owner:GetComponent("script.PlayerSaveCoordinatorComponent")._T.accountLayout = layout
 		end)
@@ -88,6 +100,9 @@ script PersistenceCompositionLogic extends Logic
 		end)
 		_PersistenceHooksLogic:RegisterSaveOperatorReceiptPort(function(owner, keys, reason, operatorReceipt)
 			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveOperatorReceiptAndWait(keys, reason, operatorReceipt)
+		end)
+		_PersistenceHooksLogic:RegisterSaveArchivePort(function(owner, keys, reason, archiveWrites)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveArchiveAndWait(keys, reason, archiveWrites)
 		end)
 	end
 

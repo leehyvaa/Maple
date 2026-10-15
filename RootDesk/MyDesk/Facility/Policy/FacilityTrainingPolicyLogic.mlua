@@ -209,6 +209,35 @@ script FacilityTrainingPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReleaseInstructor(table state, table characters, string instructorId, string operationId)
+		-- Removes one instructor for good (2026-10-15). No reward; the source member's career record stays.
+		-- An assigned instructor is unassigned first so no member keeps a link to a missing instructor.
+		state = _FacilityStatePolicyLogic:NormalizeState(state)
+		if state.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", duplicate = true, state = state }
+		end
+		local instructor = state.instructors[instructorId]
+		if instructorId == "schemaVersion" or type(instructor) ~= "table" then
+			return { ok = false, code = "INSTRUCTOR_NOT_FOUND", state = state }
+		end
+		-- Unmarked legacy maps would become empty tables, which native JSONEncode rejects; the v1 header
+		-- (what CreateState writes and every reader skips) keeps the last release serializable.
+		state.instructors.schemaVersion = state.instructors.schemaVersion or 1
+		state.assignments.schemaVersion = state.assignments.schemaVersion or 1
+		local assignedCharacterId = instructor.assignedCharacterId or ""
+		for characterId, assigned in pairs(state.assignments) do
+			if characterId ~= "schemaVersion" and assigned == instructorId then state.assignments[characterId] = nil end
+		end
+		for _, character in pairs(characters) do
+			local normalized = self:NormalizeCharacter(character)
+			if normalized ~= nil and normalized.instructorId == instructorId then normalized.instructorId = "" end
+		end
+		state.instructors[instructorId] = nil
+		_FacilityStatePolicyLogic:MarkOperation(state, operationId)
+		return { ok = true, code = "OK", duplicate = false, state = state, unassignedCharacterId = assignedCharacterId }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetPolicy(string kind)
 		-- Projects the shared growth policy master into the legacy weighted-stat shape.
 		local policy = _CharacterDomainLogic:GetGrowthPolicy(kind)

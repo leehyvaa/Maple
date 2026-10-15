@@ -136,6 +136,20 @@ script GameRequestBridgeFacilityLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestReleaseLifecycleInstructor(GameRequestBridgeComponent s, string instructorId, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ instructorId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestReleaseLifecycleInstructor", function()
+			-- Routes permanent instructor release through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ReleaseLifecycleInstructor", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:ReleaseInstructor(s.Entity, instructorId, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestAcceleratePromotionJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

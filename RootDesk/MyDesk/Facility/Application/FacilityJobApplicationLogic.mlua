@@ -36,7 +36,8 @@ script FacilityJobApplicationLogic extends Logic
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = finalizeOptions.reason or "",
 				forceSave = false,
-				deferKeys = finalizeOptions.deferKeys
+				deferKeys = finalizeOptions.deferKeys,
+				archiveWrites = finalizeOptions.archiveWrites
 			})
 			result.saveOk = committed.ok
 			if not committed.ok then
@@ -465,6 +466,17 @@ script FacilityJobApplicationLogic extends Logic
 			and currentData.lifecycle.jobs[jobId] or nil
 		local lifecycleFactKind = currentJob ~= nil
 			and (currentJob.kind == "SCOUT" or currentJob.kind == "PROMOTE" or currentJob.kind == "RETIRE")
+		-- Retirement archives the career into separate pages. They are read before the unit of work starts;
+		-- an unreadable archive refuses the claim instead of writing over pages it could not see.
+		local archiveStage = nil
+		if currentJob ~= nil and currentJob.kind == "RETIRE" then
+			local opened = _RetiredCareerArchiveStorageLogic:OpenStage(owner, self:RetiredArchiveHandle(owner))
+			if not opened.ok then
+				log_warning("DE-LIFECYCLE RETIREMENT_ARCHIVE_BLOCKED job=" .. jobId .. " code=" .. tostring(opened.code))
+				return self:SnapshotResult(owner, { ok = false, code = "RETIRED_ARCHIVE_UNAVAILABLE", mutated = false })
+			end
+			archiveStage = opened.stage
+		end
 		local participants = {
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
@@ -523,6 +535,7 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = result.code, mutated = false })
 		end
 		local retirementSale = nil
+		local archiveWrites = nil
 		if result.ok and result.retirementCleanup then
 			-- Only the first claim sells: a duplicate claim of a job retired before the sale existed must leave that
 			-- member's stored gear alone. The first claim is atomic with the sale, so nothing is skipped by this.
@@ -539,7 +552,16 @@ script FacilityJobApplicationLogic extends Logic
 			local normalized = _CharacterMetaDomainLogic:NormalizeMeta(currentCharacterData,
 				owner.PlayerComponent.ProfileCode)
 			local careerChanged = _CharacterMetaDomainLogic:ReconcileRetiredCareers(
-				currentCharacterData, currentPendingData)
+				currentCharacterData, currentPendingData, archiveStage ~= nil and archiveStage.store or nil)
+			if careerChanged and archiveStage ~= nil then
+				local prepared = _RetiredCareerArchiveStorageLogic:PrepareCommit(archiveStage, currentCharacterData.characterMeta)
+				if not prepared.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					log_warning("DE-LIFECYCLE RETIREMENT_ARCHIVE_PREPARE_FAILED job=" .. jobId .. " code=" .. tostring(prepared.code))
+					return self:SnapshotResult(owner, { ok = false, code = "RETIRED_ARCHIVE_UNAVAILABLE", mutated = false })
+				end
+				archiveWrites = prepared.writes
+			end
 			if (normalized ~= nil and normalized.changed == true) or careerChanged then
 				currentCharacterData.dataVersion = (currentCharacterData.dataVersion or 1) + 1
 				characters:ReplaceData(currentCharacterData)
@@ -561,8 +583,12 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result, {
 			reason = result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM",
-			failureDomain = "PendingJobs"
+			failureDomain = "PendingJobs",
+			archiveWrites = archiveWrites
 		})
+		if archiveWrites ~= nil and result.ok and result.saveOk then
+			_RetiredCareerArchiveStorageLogic:ApplyCommitted(self:RetiredArchiveHandle(owner), archiveStage)
+		end
 		if result.retirementCleanup then
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
 				.. " saleGold=" .. tostring(retirementSale ~= nil and retirementSale.saleGold or 0)
@@ -706,6 +732,33 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:UnassignLifecycleInstructor(characterId, clientActionId, characters)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_INSTRUCTOR_UNASSIGN", failureDomain = "PendingJobs" })
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RetiredArchiveHandle(Entity owner)
+		-- Lends the archive store live Characters data and that aggregate's session cache (Storage never names it).
+		local characters = isvalid(owner) and owner:GetComponent("script.CharacterDataComponent") or nil
+		if characters == nil then return nil end
+		if characters._T == nil then characters._T = {} end
+		return { cache = characters._T, read = function() return isvalid(characters) and characters:GetData() or nil end }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseInstructor(Entity owner, string instructorId, string clientActionId)
+		-- Permanently releases an instructor (no reward) while keeping character and job links in one use case.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:ReleaseLifecycleInstructor(instructorId, clientActionId, characters)
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_INSTRUCTOR_RELEASE", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 

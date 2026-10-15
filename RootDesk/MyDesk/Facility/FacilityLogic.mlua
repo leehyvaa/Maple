@@ -104,6 +104,12 @@ script FacilityLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer PruneFinishedJobs(table state, string keepJobId, table pinnedJobIds, boolean pinAllRetire)
+		-- Delegates bounded finished-job history to the job domain.
+		return _FacilityJobDomainLogic:PruneFinishedJobs(state, keepJobId, pinnedJobIds, pinAllRetire)
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer Roll(integer seed, integer maxValue)
 		-- Preserves the legacy FacilityLogic contract while delegating to its bounded domain.
 		return _FacilityScoutDomainLogic:Roll(seed, maxValue)
@@ -221,6 +227,12 @@ script FacilityLogic extends Logic
 	method table UnassignInstructor(table state, table characters, string characterId, string operationId)
 		-- Preserves the legacy FacilityLogic contract while delegating to its bounded domain.
 		return _FacilityTrainingDomainLogic:UnassignInstructor(state, characters, characterId, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseInstructor(table state, table characters, string instructorId, string operationId)
+		-- Preserves the FacilityLogic facade for permanent instructor release.
+		return _FacilityTrainingDomainLogic:ReleaseInstructor(state, characters, instructorId, operationId)
 	end
 
 	@ExecSpace("ServerOnly")

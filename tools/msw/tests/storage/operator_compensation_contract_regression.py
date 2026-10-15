@@ -18,7 +18,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
         self.h = create_harness()
         for name in ("OperatorCompensationMailLogic", "PersonalMailQueueStorageLogic",
                      "OperatorOperationStorageLogic", "OperatorOperationReceiptLogic",
-                     "OperatorAccountFieldCatalogLogic", "GeneralMailLogic"):
+                     "OperatorAccountFieldCatalogLogic", "GeneralMailLogic", "PersonalMailDeliveryLogic"):
             self.h.load_class(name)
         self.h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
         source = (ROOT / "RootDesk/MyDesk/Operator/Application/OperatorCompensationMailLogic.mlua").read_text(encoding="utf-8")
@@ -32,7 +32,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             hideQueueReads, dropQueueAck = 0, false
             flags = {OPERATOR_COMPENSATION_MAIL_ENABLED=true, GENERAL_MAIL_ENABLED=true}
             compensation = _OperatorCompensationMailLogic
-			_PersonalMailDeliveryLogic={NotifyDeliveryRevision=function()end}
+			_PersonalMailDeliveryLogic.NotifyDeliveryRevision=function()end
             queue = _PersonalMailQueueStorageLogic
             operations = _OperatorOperationStorageLogic
             _OperationalFlagLogic = {IsFeatureEnabled=function(_, flag)
@@ -148,7 +148,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
                 owner.PlayerComponent=nil
                 return {ok=true,data={targetUserId="recipient-user",targetProfileCode="recipient-profile"}}
             end
-            local ok,result=pcall(function() return compensation:LoadFrozenPayload(owner,{operationId="departing-user"}) end)
+            local ok,result=pcall(function() return _PersonalMailDeliveryLogic:LoadFrozenPayload(owner,{operationId="departing-user"}) end)
             assert(ok, "disconnected owner was dereferenced after storage yield")
             assert(not result.ok and result.code=="OWNER_NOT_FOUND")
         """)

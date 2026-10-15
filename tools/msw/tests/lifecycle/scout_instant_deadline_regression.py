@@ -7,6 +7,10 @@ Other cases retain the downstream weapon-grant port; probabilities and catalog
 validation are not under test. Entity, clock, CSV hydration,
 response projection and atomic storage are local ports, not Maker/native services.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 from pathlib import Path
 import csv
 import sys
@@ -45,6 +49,7 @@ class ScoutInstantDeadlineRegression(unittest.TestCase):
             "ResourceLedgerCatalogLogic": None,
         }.items():
             self.h.load_class(name, methods)
+        install_lifecycle_retention(self.h)
         self.lua = self.h.lua
         g = self.lua.globals()
 

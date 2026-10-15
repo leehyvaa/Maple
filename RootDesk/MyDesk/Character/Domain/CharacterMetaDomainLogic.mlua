@@ -441,10 +441,17 @@ script CharacterMetaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean PreserveRetiredCareer(table meta, table character, integer retiredAtUtcMs)
+		-- Keeps final career facts in the legacy in-value store (old saves and legacy sources only).
+		return self:UpsertRetiredCareer(meta.retiredCareers, character, retiredAtUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean UpsertRetiredCareer(table store, table character, integer retiredAtUtcMs)
 		-- Keeps final career facts without persisting loyalty or legacy favorability.
+		-- `store` is the legacy meta.retiredCareers or a retired-career archive stage ({entries, order}).
 		local id = character.characterId or ""
 		if id == "" then return false end
-		local existing = meta.retiredCareers.entries[id]
+		local existing = store.entries[id]
 		local loyaltyChanged = existing ~= nil and _CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(existing)
 		if existing ~= nil and existing.career ~= nil and character.career == nil then
 			if (existing.retiredAtUtcMs or 0) == 0 and retiredAtUtcMs > 0 then
@@ -462,17 +469,19 @@ script CharacterMetaDomainLogic extends Logic
 			levelVersion = character.levelVersion,
 			personalityTag = character.personalityTag or "", appearance = character.appearance,
 			career = character.career, retiredAtUtcMs = retiredAtUtcMs }
-		meta.retiredCareers.entries[id] = _HttpService:JSONDecode(_HttpService:JSONEncode(entry))
-		local saved = meta.retiredCareers.entries[id]
+		store.entries[id] = _HttpService:JSONDecode(_HttpService:JSONEncode(entry))
+		local saved = store.entries[id]
 		if saved.career ~= nil then saved.career.relationshipCarryMilli = nil end
 		_CharacterDomainLogic:ConvertLegacyLevel(saved)
-		if existing == nil then table.insert(meta.retiredCareers.order, id) end
+		if existing == nil then table.insert(store.order, id) end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ReconcileRetiredCareers(table data, table pendingData)
+	method boolean ReconcileRetiredCareers(table data, table pendingData, table archiveStore)
 		-- Every completed retirement keeps its final career; no achievement threshold or reward modifier.
+		-- New careers go to the retired-career archive stage. Without a stage the snapshot simply waits in
+		-- Characters for a later reconcile; it never falls back to growing the in-value legacy store.
 		if pendingData == nil or pendingData.lifecycle == nil then
 			return false
 		end
@@ -481,11 +490,19 @@ script CharacterMetaDomainLogic extends Logic
 		for jobId, snapshot in pairs(meta.retirementSnapshots or {}) do
 			if jobId ~= "schemaVersion" then
 				local job = pendingData.lifecycle.jobs ~= nil and pendingData.lifecycle.jobs[jobId] or nil
-				if job ~= nil and job.state == "CLAIMED" then
-					self:PreserveRetiredCareer(meta, snapshot, job.claimedAtUtcMs or DateTime.UtcNow.Elapsed)
+				local legacyEntry = meta.retiredCareers.entries[snapshot.characterId or ""]
+				if job ~= nil and job.state == "CLAIMED" and (legacyEntry ~= nil or archiveStore ~= nil) then
+					local retiredAtUtcMs = job.claimedAtUtcMs or DateTime.UtcNow.Elapsed
+					if legacyEntry ~= nil then
+						self:PreserveRetiredCareer(meta, snapshot, retiredAtUtcMs)
+					else
+						self:UpsertRetiredCareer(archiveStore, snapshot, retiredAtUtcMs)
+					end
 					log("DE-CAREER RETIREMENT_ARCHIVED character=" .. snapshot.characterId)
 					meta.retirementSnapshots[jobId] = nil
 					changed = true
+				elseif job ~= nil and job.state == "CLAIMED" then
+					log("DE-CAREER RETIREMENT_ARCHIVE_DEFERRED job=" .. tostring(jobId))
 				elseif job ~= nil and job.state == "CANCELLED" then
 					meta.retirementSnapshots[jobId] = nil
 					changed = true

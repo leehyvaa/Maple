@@ -301,6 +301,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local rules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
 			level, lifecycle.scoutPreference or "BALANCED")
 		rules.paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner)
+		rules.instructorCapacity = _CharacterLifecycleCatalogLogic:GetInstructorCapacity()
 		local wallet = resourceData.wallet or {}
 		-- The upgrade dialog compares gold and expedition level, so the scout-only read carries both.
 		---@type PlayerCoreDataComponent
@@ -359,6 +360,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		end
 		local combatDetails = { schemaVersion = 1 }
 		facilityRules.paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner)
+		facilityRules.instructorCapacity = _CharacterLifecycleCatalogLogic:GetInstructorCapacity()
 		local projectedInventory = self:ProjectInventory(inventoryData)
 		local reductionCapBp = _CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP")
 		local projectedCharacters = self:SupportProjectCharacterRoster({

@@ -615,6 +615,21 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReleaseLifecycleInstructor(string instructorId, string clientActionId, any characterData)
+		-- Keeps permanent instructor release behind the lifecycle support boundary.
+		local data = self:CreateWorkingCopy()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local result = _PendingJobSupportLogic:SupportReleaseLifecycleInstructor(
+			data, self:BuildSupportHandle(), instructorId, clientActionId, characterData)
+		if result.payloadJson ~= nil then
+			self:RestorePayload(result.payloadJson)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table UnassignLifecycleInstructor(string characterId, string clientActionId, any characterData)
 		-- Keeps instructor release behind the lifecycle support boundary.
 		local data = self:CreateWorkingCopy()

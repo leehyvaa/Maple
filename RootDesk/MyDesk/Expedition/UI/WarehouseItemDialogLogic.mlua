@@ -235,7 +235,15 @@ script WarehouseItemDialogLogic extends Logic
 		-- Restricts the 1200x760 equipment layout to equipment picks, preserving consumable targeting.
 		local equip=self.Mode=="EQUIP"
 		self:Control("Picker/Window/EquipmentDetail").Enable=equip
-		self:Control("Picker/Window").UITransformComponent.RectSize=equip and Vector2(1200,760) or Vector2(1440,820)
+		local window=self:Control("Picker/Window").UITransformComponent
+		window.RectSize=equip and Vector2(1200,760) or Vector2(1440,820)
+		-- The title bar is a fixed-width top strip; it must shrink with the 1200-wide equipment window
+		-- instead of sticking out past both sides (2026-10-15).
+		local header=self:Control("Picker/Window/BlueSkyHeader")
+		if isvalid(header) then
+			local t=header.UITransformComponent
+			t.RectSize=Vector2(window.RectSize.x,t.RectSize.y)
+		end
 		self:Control("Picker/Window/Close").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)
 		self:Control("Picker/Window/Title").UITransformComponent.anchoredPosition=equip and Vector2(-40,340) or Vector2(0,350)
 		self:Control("Picker/Window/Title").UITransformComponent.RectSize=equip and Vector2(1000,62) or Vector2(1200,62)

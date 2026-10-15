@@ -235,6 +235,12 @@ script FacilityJobDomainLogic extends Logic
 				if type(job) == "table" and job.kind == "RETIRE" and (job.state == "RUNNING" or job.state == "READY") then reserved += 1 end
 			end
 			if self:CountActiveMembers(characters) - reserved <= self:GetMinimumActiveRoster() then return { ok = false, code = "CHARACTER_MIN_ROSTER", state = state } end
+			-- Every started retirement becomes an instructor, so held + reserved instructors share one limit.
+			local capacity = _CharacterLifecycleCatalogLogic:GetInstructorCapacity()
+			if capacity < 1 then return { ok = false, code = "CATALOG_NOT_READY", state = state } end
+			if self:CountInstructors(state) + reserved >= capacity then
+				return { ok = false, code = "INSTRUCTOR_CAPACITY_FULL", state = state }
+			end
 		end
 		local character = characters[characterId]
 		local characterResult = self:StartJob_ValidateCharacter(state, kind, characterId, character)
@@ -286,6 +292,51 @@ script FacilityJobDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer PruneFinishedJobs(table state, string keepJobId, table pinnedJobIds, boolean pinAllRetire)
+		-- Keeps the most recently finished CLAIMED/CANCELLED jobs (PersistenceRuntimePolicyData
+		-- LIFECYCLE_FINISHED_JOB_HISTORY_MAX); open jobs, the job just finished and pinned ids are never removed.
+		-- A removed job's retry answers JOB_NOT_FOUND and can never pay again, because payment needs a READY job
+		-- and nextSequence never reuses an id. An unavailable policy keeps every record.
+		local retention = _PersistenceRuntimePolicyCatalogLogic:GetInteger("LIFECYCLE_FINISHED_JOB_HISTORY_MAX")
+		if retention < 1 then return 0 end
+		local finished = {}
+		for jobId, job in pairs(state.jobs or {}) do
+			if jobId ~= "schemaVersion" and jobId ~= keepJobId and type(job) == "table"
+				and (job.state == "CLAIMED" or job.state == "CANCELLED") and pinnedJobIds[jobId] ~= true
+				and not (pinAllRetire and job.kind == "RETIRE") then
+				local sequence = tonumber(string.match(jobId, "^JOB_(%d+)$")) or 0
+				local finishedAt = tonumber(job.claimedAtUtcMs or job.cancelledAtUtcMs) or 0
+				table.insert(finished, { jobId = jobId, finishedAt = finishedAt, sequence = sequence })
+			end
+		end
+		-- The just-finished job counts toward the kept window.
+		local keep = math.max(0, retention - (keepJobId ~= "" and 1 or 0))
+		if #finished <= keep then return 0 end
+		table.sort(finished, function(a, b)
+			if a.finishedAt ~= b.finishedAt then return a.finishedAt > b.finishedAt end
+			if a.sequence ~= b.sequence then return a.sequence > b.sequence end
+			return a.jobId > b.jobId
+		end)
+		local removed = 0
+		for index = keep + 1, #finished do
+			state.jobs[finished[index].jobId] = nil
+			removed += 1
+		end
+		log("DE-LIFECYCLE FINISHED_JOBS_PRUNED removed=" .. tostring(removed) .. " kept=" .. tostring(keep))
+		return removed
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountInstructors(table state)
+		-- Counts held instructor records, skipping the map header.
+		local count = 0
+		for instructorId, instructor in pairs(state.instructors or {}) do
+			if instructorId ~= "schemaVersion" and type(instructor) == "table" then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RefreshJob(table state, string jobId, integer nowUtcMs)
 		-- Executes the preserved RefreshJob contract inside this bounded service.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)
@@ -334,6 +385,7 @@ script FacilityJobDomainLogic extends Logic
 		local goldRefund = math.floor((job.goldCostSnapshot or 0) * (job.refundRate or 0))
 		job.state = "CANCELLED"
 		job.cancelOperationId = operationId
+		job.cancelledAtUtcMs = DateTime.UtcNow.Elapsed
 		job.refundSnapshot = refund
 		job.goldRefundSnapshot = goldRefund
 		return { ok = true, code = "OK", duplicate = false, refund = refund, goldRefund = goldRefund, job = job, state = state }
@@ -489,6 +541,7 @@ script FacilityJobDomainLogic extends Logic
 		end
 		job.state = "CLAIMED"
 		job.claimOperationId = operationId
+		job.claimedAtUtcMs = nowUtcMs
 		return { ok = true, code = "OK", duplicate = false, state = state, job = job, characters = characters }
 	end
 

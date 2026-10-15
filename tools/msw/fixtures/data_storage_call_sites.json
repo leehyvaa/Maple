@@ -4,10 +4,10 @@
   "note": "Native DataStorage request sites. current must equal the live inventory (moves are reviewed as a diff); per-API totals may never exceed p0.",
   "p0": {
     "measuredAt": "2026-09-27",
-    "total": 110,
+    "total": 111,
     "byApi": {
       "BatchDeleteAndWait": 5,
-      "BatchGetAndWait": 10,
+      "BatchGetAndWait": 11,
       "BatchSetAndWait": 4,
       "BatchSetByInfoAndWait": 2,
       "DeleteAndWait": 5,
@@ -22,13 +22,13 @@
       "TransactSetByInfoAndWait": 2,
       "UpdateAndWait": 6
     },
-    "note": "2026-09-28 raised BatchSetByInfoAndWait 1->2 (total 91->92): LiveOpsJournalStorageLogic:WriteBatch non-transactional periodic dirty flush (Stage3 credit optimization, user-approved). 2026-10-10 raised GetAndWait 24->32, UpdateAndWait 5->6, IncreaseAndWait 4->6, SetAndWait 11->16, GetPagesAndWait 8->10 (total 92->110): sites added by shipped features (Champions season manifest, operator connection/summary, support inquiry archive, skill showcase preset, transfer-market GlobalDataStorage initializer election) are kept as-is because consolidating live storage paths risks player data (user-approved)."
+    "note": "2026-09-28 raised BatchSetByInfoAndWait 1->2 (total 91->92): LiveOpsJournalStorageLogic:WriteBatch non-transactional periodic dirty flush (Stage3 credit optimization, user-approved). 2026-10-10 raised GetAndWait 24->32, UpdateAndWait 5->6, IncreaseAndWait 4->6, SetAndWait 11->16, GetPagesAndWait 8->10 (total 92->110): sites added by shipped features (Champions season manifest, operator connection/summary, support inquiry archive, skill showcase preset, transfer-market GlobalDataStorage initializer election) are kept as-is because consolidating live storage paths risks player data (user-approved). 2026-10-15 raised BatchGetAndWait 10->11 (total 110->111): RetiredCareerArchiveStorageLogic:EnsureLoaded reads a player's retired-career pages once per session, only when the pointer names pages, so the Characters value no longer grows with every retirement (user-approved)."
   },
   "current": {
-    "total": 110,
+    "total": 111,
     "byApi": {
       "BatchDeleteAndWait": 5,
-      "BatchGetAndWait": 10,
+      "BatchGetAndWait": 11,
       "BatchSetAndWait": 4,
       "BatchSetByInfoAndWait": 2,
       "DeleteAndWait": 5,
@@ -405,6 +405,12 @@
         "mode": "AndWait"
       },
       {
+        "className": "RetiredCareerArchiveStorageLogic",
+        "method": "EnsureLoaded",
+        "api": "BatchGetAndWait",
+        "mode": "AndWait"
+      },
+      {
         "className": "SharedEndgameStorageLogic",
         "method": "AppendIndexedSnapshotKeys",
         "api": "GetSortedAndWait",
@@ -706,5 +712,5 @@
       }
     ]
   },
-  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged. 2026-10-10: inventory refreshed to the live 110 sites (moves: LiveOpsJournal archive step/verify, PersistenceBootstrap ReadStoredAccount, SharedStorage initializer reset, market LoadState->InitializeState); request semantics unchanged."
+  "reviewNote": "2026-10-01: actual owner/method inventory refreshed after season, Diamond and indexed snapshot changes. Four global reads and two global/user writes share SharedStorageBatchLogic; caller conditions, requests, payloads, page draining, acknowledgements and retries are unchanged. P0 ceilings unchanged. 2026-10-10: inventory refreshed to the live 110 sites (moves: LiveOpsJournal archive step/verify, PersistenceBootstrap ReadStoredAccount, SharedStorage initializer reset, market LoadState->InitializeState); request semantics unchanged. 2026-10-15: added RetiredCareerArchiveStorageLogic:EnsureLoaded (BatchGetAndWait, per-session page read); P0 BatchGetAndWait raised 10->11 (user-approved)."
 }

@@ -167,7 +167,7 @@ script PersonalMailDeliveryLogic extends Logic
 		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
 		-- Read the frozen payload before the working copy: a claim committing during this yield must not be
 		-- overwritten by a stale mailbox, which would reopen that mail and pay it twice.
-		local loaded = _OperatorCompensationMailLogic:LoadFrozenPayload(owner, delivery)
+		local loaded = self:LoadFrozenPayload(owner, delivery)
 		if not loaded.ok then return loaded end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -179,7 +179,7 @@ script PersonalMailDeliveryLogic extends Logic
 			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return { ok = false, code = "MAIL_DOMAIN_MISSING" }
 		end
-		local staged = _OperatorCompensationMailLogic:StageFrozenPayload(owner, data, delivery, loaded.payload)
+		local staged = self:StageFrozenPayload(owner, data, delivery, loaded.payload)
 		if not staged.ok or staged.duplicate then
 			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return staged
@@ -326,4 +326,44 @@ script PersonalMailDeliveryLogic extends Logic
 	end
 
 
+	@ExecSpace("ServerOnly")
+	method table LoadFrozenPayload(Entity owner, table delivery)
+		-- The only yielding step; callers take their mailbox working copy after it so a claim committed meanwhile is kept.
+		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:MailKey(delivery.operationId or ""))
+		if not loaded.ok or loaded.missing then return { ok = false, code = "MAIL_PAYLOAD_UNAVAILABLE" } end
+		local payload = loaded.data
+		-- The storage read can resume after the recipient entity has left the world.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return { ok = false, code = "OWNER_NOT_FOUND" } end
+		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
+		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
+		return { ok = true, code = "OK", payload = payload }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StageFrozenPayload(Entity owner, table mailData, table delivery, table payload)
+		-- Synchronous: adds the frozen mail and its delivery receipt to the caller's working copy.
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		_GeneralMailLogic:CompactData(mailData, now)
+		-- An already committed delivery needs only its queue ACK, not another mailbox slot.
+		local deliveryId = delivery.deliveryId or ""
+		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
+		local activeCount = 0
+		for mailId, mail in pairs(mailData.mails or {}) do
+			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > now then activeCount = activeCount + 1 end
+		end
+		if activeCount >= self:GetPolicy().MAILBOX_ENTRIES_MAX then return { ok = false, code = "MAILBOX_FULL" } end
+		local mailId = "mail:" .. deliveryId
+		local retention = math.max(1, math.floor(tonumber(payload.retentionDays) or 7))
+		mailData.mails[mailId] = { mailId = mailId, templateId = payload.sourceTemplateId or "", title = payload.title or "",
+			message = payload.message or "", sender = payload.sender or "", attachmentJson = payload.attachmentJson or "{}",
+			createdAtUtcMs = now, expiresAtUtcMs = now + retention * 86400000, read = false, claimed = false, revoked = false,
+			payloadKind = "FROZEN", operatorOperationId = payload.operationId, operatorActorProfileCode = payload.actorProfileCode or "" }
+		mailData.delivered[deliveryId] = now
+		local finalCompaction = _GeneralMailLogic:CompactData(mailData, now)
+		if not finalCompaction.ok then return { ok = false, code = "MAILBOX_STORAGE_LIMIT" } end
+		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, payload.operationId, "MAIL_DELIVERED",
+			{ deliveryId = deliveryId, mailId = mailId, atUtcMs = now })
+		if not receipt.ok then return receipt end
+		return { ok = true, code = "OK", receipt = receipt, operationId = payload.operationId, actorProfileCode = payload.actorProfileCode or "" }
+	end
 end

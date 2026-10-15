@@ -22,6 +22,10 @@ EPHEMERAL_PENDING_SUPPORT_METHODS = {
 def create_harness():
     """Adapt legacy regression calls to the current PendingJobSupportLogic ownership."""
     h = _create_harness()
+    # Request steps now use the authored frame-budget boundary; no native wait is needed
+    # while this storage-only harness has no active simulation budget.
+    h.load_class("HeadlessCombatLogic", {"YieldSimulationFrame", "IsAtomicSimulation",
+                                       "CanContinueSimulationFrame", "HasSimulationFrameBudget"})
     # Dispatch now pins the current league reward rule; execute that authored rule as well.
     integer_port = h.lua.globals()._SquadRuleCatalogLogic.GetInteger
     squad_rules = h.load_class("SquadRuleCatalogLogic", {"ResolveLeagueRewardRule"})
@@ -737,6 +741,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertIsNotNone(runtime["job"]["nextStepUtcMs"])
 
     def test_ephemeral_takeover_has_one_commit_and_small_header(self):
+        self.h.load_class('SharedBossEncounterDomainLogic', {'ClearAutoReplayObservers'})
         run_state = self._run_state()
         none = self.lua.table_from({
             "schemaVersion": 1, "dataVersion": 1, "ownerProfileCode": "profile", "version": 3,
@@ -753,6 +758,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             "snapshot": {"squadId": "squad-1", "memberIds": ["c1", "c2", "c3"]},
         }, recursive=True)
         session = self.lua.table_from({"run": {"autoMode": True, "liveAuto": True, "autoBattleReplays": [1],
+            "environment": {"bossEncounters": {"boss": {"autoReplayObservers": {"P01": {"privateCursor": 23}}}}},
             "liveNodePresentation": {"activity": {"kind": "EVENT"},
                 "partyBefore": {"privateSnapshot": "x" * 12000}, "partyAfter": {"privateSnapshot": "y" * 12000},
                 "gatheringPhases": [{"partyAfter": {"privateSnapshot": "z" * 12000}}]}}}, recursive=True)
@@ -802,6 +808,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }
         ''')
         app.BuildRun = self.lua.eval(r'''function(self, owner, job, session, version)
+            assert(session.run.environment.bossEncounters.boss.autoReplayObservers==nil)
             assert(session.run.liveNodePresentation.partyBefore==nil)
             assert(session.run.liveNodePresentation.partyAfter==nil)
             assert(session.run.liveNodePresentation.gatheringPhases==nil)
@@ -1180,6 +1187,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.lua.execute(r'''
         stage3_tf2_blocked_reason = ''
         stage3_tf2_manager = {
+            _T = {},
             LoadComplete = true, LoadSucceeded = true, RequestReady = true,
             MarkDomainsDirty = function(self, keys)
                 stage3_tf2_coord:MarkDomainsDirty(keys)
@@ -1294,6 +1302,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         stage3_tf3_blocked = ''
         stage3_tf3_backend_store = {}
         stage3_tf3_manager = {
+            _T = {},
             BlockUnsafeSaves = function(self, reason) stage3_tf3_blocked = reason end
         }
         stage3_tf3_storage = {
@@ -1394,6 +1403,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         }
         _PlayerRunStateClientProjectionSupportLogic = {
             ProjectClientManual = function(self, m) return m end,
+            ProjectClientManualWithGraphCache = function(self, m) return m end,
             CopyClientSafe = function(self, v) return v end,
             CopyClientSafeList = function(self, v) return v or {} end
         }
@@ -1733,7 +1743,8 @@ class EphemeralAutoFinalizationIdentityRegression(unittest.TestCase):
                 settlementDraftStorageKey='auto-settlement-draft:cold-job'}
             function finish()
                 return _ExplorationSettlementServiceLogic:ClaimAutoFinalizeResponse(owner,unit,
-                    {pending=pending},data,result,{mutated=false},'cold-job')
+                    {pending=pending,resources={GetData=function() return {gold=0} end}},
+                    data,result,{mutated=false},'cold-job')
             end
             function assertCompleted(response)
                 assert(response.ok and response.code=='OK')

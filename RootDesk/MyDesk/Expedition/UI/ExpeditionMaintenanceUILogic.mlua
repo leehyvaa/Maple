@@ -629,6 +629,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		c.AssignFirstInstructor = function() view:AssignFirstInstructor() end
 		c.AssignSelectedInstructor = function() view:AssignSelectedInstructor() end
 		c.UnassignSelectedInstructor = function() view:UnassignSelectedInstructor() end
+		c.ReleaseSelectedInstructor = function() view:ReleaseSelectedInstructor() end
 		c.OpenCharacterRecord = function() view:OpenCharacterRecord() end
 		c.OpenRetirement = function() view:OpenRetirement() end
 		c.OpenReleaseQuote = function() view:OpenReleaseQuote() end
@@ -820,7 +821,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:SetTabVisual(self.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
 		self:SetTabVisual(self.SpecialTabButton, tab == "SPECIAL")
 		local gallery = _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR")
-		if tab ~= "CHARACTER" and tab ~= "INSTRUCTOR" then _MaintenanceDetailLayoutLogic:HideGalleryShell() end
+		-- The shell also holds the open member window and its close button; only a management page hides it.
+		if tab ~= "CHARACTER" and tab ~= "INSTRUCTOR" and _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" then
+			_MaintenanceDetailLayoutLogic:HideGalleryShell()
+		end
 		self.CharacterTab.Enable = tab == "CHARACTER" and not gallery
 		self.InstructorTab.Enable = false
 		self.EquipmentTab.Enable = tab == "EQUIPMENT"
@@ -955,6 +959,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UnassignSelectedInstructor()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportUnassignSelectedInstructor("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseSelectedInstructor()
+		-- Confirms and permanently releases the selected instructor.
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportReleaseSelectedInstructor("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1718,7 +1728,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 				ApplyChaosEngraving = true, ApplyTargetedEngraving = true, ApplyEngravingRefine = true,
 				UseAwakeningStone = true, UseInjuryRemedy = true, DismantleEquipment = true, ExchangeDimensionFragments = true,
 				StartLifecycleJob = true, StartRetirement = true, ClaimLifecycleJob = true, AcceleratePromotion = true,
-				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true }
+				AssignLifecycleInstructor = true, UnassignLifecycleInstructor = true, ReleaseLifecycleInstructor = true }
 			if envelope.ok == true and watched[operation] then self._T.maintenanceNeedsReload = true end
 			-- A sale answered after this visit ended must not pop its reward card on a later sale.
 			if operation == "DismantleEquipment" then _ExpeditionMaintenanceInteractionSupportLogic:SupportDropSaleReward() end

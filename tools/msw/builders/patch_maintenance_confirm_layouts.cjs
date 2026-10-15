@@ -188,10 +188,13 @@ const I = "ScreenRoot/Window/MemberChrome/InstructorPicker";
 b.patch(I, { pos: [0, 0] });
 const pickerSprite = b.getComponent(I, S);
 if (!b.find(I + "/PanelFrame")) {
-  b.sprite(I + "/PanelFrame", { anchor: "stretch", pos: [0, 0], rect_size: [0, 0] });
+  b.sprite(I + "/PanelFrame", { anchor: "middle-center", pos: [0, 0], rect_size: [760, 420] });
   b.upsertComponent(I + "/PanelFrame", S, { ...structuredClone(pickerSprite), RaycastTarget: false });
   b.patchComponent(I, S, { Color: { ...pickerSprite.Color, a: 0 } });
 }
+// Explicit size: the stretch 0x0 frame resolved to nothing at runtime, so the picker's buttons floated
+// over the dim with no window behind them (2026-10-15, same fix as FinalConfirm/Frame).
+b.patch(I + "/PanelFrame", { anchor: "middle-center", pos: [0, 0], rect_size: [760, 420] });
 b.sprite(I + "/Backdrop", { anchor: "middle-center", pos: [0, 0], rect_size: [8000, 8000], image_ruid: "2860136c06ab075439721c027de365af",
   color: { r: 0, g: 0, b: 0, a: 0.65 }, raycast: true, sprite_type: 1 });
 if (!b.hasComponent(I + "/Backdrop", "MOD.Core.ButtonComponent")) b.addComponent(I + "/Backdrop", "MOD.Core.ButtonComponent");

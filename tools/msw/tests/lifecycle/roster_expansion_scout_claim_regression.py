@@ -9,6 +9,10 @@ weapon construction, quest/achievement draining and atomic storage remain ports.
 Shop and facility response presentation are ports. No Bridge/FIFO, full catalog
 validation, native payment, durable storage/reconnect or Maker coverage is claimed.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle_retention_test_support import install_lifecycle_retention
 from pathlib import Path
 import csv
 import sys
@@ -31,6 +35,7 @@ class RosterExpansionScoutClaimRegression(unittest.TestCase):
             "CharacterMetaDomainLogic": {"PrepareRetirementSnapshot"},
         }.items():
             self.h.load_class(name, methods)
+        install_lifecycle_retention(self.h)
         # CommerceApplication, MonetizationCatalog, resource receipts, crystal
         # split and UoW are already authored methods loaded by create_harness.
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv").open(

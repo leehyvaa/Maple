@@ -552,6 +552,15 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SaveDomainsWithArchiveAndWait(table keys, string reason, table archiveWrites)
+		-- Persists domain keys and the archive pages they point to in one transaction after the load gate.
+		if not self.LoadComplete or not self.LoadSucceeded then
+			return false
+		end
+		return _PersistenceHooksLogic:SaveArchive(self.Entity, keys, reason, archiveWrites)
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean SaveDirtyAndWait(string reason)
 		-- Persists only coordinator-tracked dirty domains after the account load gate succeeds.
 		if not self.LoadComplete or not self.LoadSucceeded then

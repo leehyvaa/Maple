@@ -55,7 +55,7 @@ script CharacterMetaApplicationLogic extends Logic
 		-- Commits a character-meta unit of work with named save options and normalizes its result.
 		commitOptions = commitOptions or {}
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = commitOptions.reason or "", forceSave = false })
+			{ reason = commitOptions.reason or "", forceSave = false, archiveWrites = commitOptions.archiveWrites })
 		if not committed.ok then
 			return { ok = false, code = committed.code, mutated = false }
 		end
@@ -195,6 +195,17 @@ script CharacterMetaApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RefreshOwner(Entity owner)
 		-- One application transaction normalizes metadata and consumes completed run facts.
+		-- A claimed retirement whose career is not archived yet opens the archive first (I/O before the UoW);
+		-- if the archive cannot be read, the snapshot simply stays in Characters until a later refresh.
+		local archiveStage = nil
+		local currentCharacters = isvalid(owner) and owner:GetComponent("script.CharacterDataComponent") or nil
+		local currentPending = isvalid(owner) and owner:GetComponent("script.PendingJobComponent") or nil
+		if currentCharacters ~= nil and currentPending ~= nil
+			and _RetiredCareerArchiveStorageLogic:NeedsStage(currentCharacters:GetData(), currentPending:GetData()) then
+			local opened = _RetiredCareerArchiveStorageLogic:OpenStage(owner, self:RetiredArchiveHandle(owner))
+			if opened.ok then archiveStage = opened.stage
+			else log_warning("DE-CAREER ARCHIVE_STAGE_UNAVAILABLE code=" .. tostring(opened.code)) end
+		end
 		local begin = self:RefreshOwnerBeginTransaction(owner)
 		if not begin.ok then
 			return { ok = false, code = begin.code, changed = false }
@@ -211,8 +222,18 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		local expeditionResult = self:RefreshOwnerProcessExpeditions(begin.data, begin.runData, begin.pendingData)
 		characterChanged = characterChanged or expeditionResult.characterChanged
-		if _CharacterMetaDomainLogic:ReconcileRetiredCareers(begin.data, begin.pendingData) then
+		local archiveWrites = nil
+		if _CharacterMetaDomainLogic:ReconcileRetiredCareers(begin.data, begin.pendingData,
+			archiveStage ~= nil and archiveStage.store or nil) then
 			characterChanged = true
+			if archiveStage ~= nil then
+				local prepared = _RetiredCareerArchiveStorageLogic:PrepareCommit(archiveStage, begin.data.characterMeta)
+				if not prepared.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(begin.unitOfWork)
+					return { ok = false, code = prepared.code, changed = false }
+				end
+				if prepared.changed then archiveWrites = prepared.writes end
+			end
 		end
 		if characterChanged then
 			begin.data.dataVersion = (begin.data.dataVersion or 1) + 1
@@ -231,9 +252,12 @@ script CharacterMetaApplicationLogic extends Logic
 			begin.pending:ReplaceData(begin.pendingData)
 		end
 		local committed = self:CommitUnitOfWork(begin.unitOfWork,
-			{ reason = "CHARACTER_META_REFRESH"})
+			{ reason = "CHARACTER_META_REFRESH", archiveWrites = archiveWrites })
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
+		end
+		if archiveWrites ~= nil then
+			_RetiredCareerArchiveStorageLogic:ApplyCommitted(self:RetiredArchiveHandle(owner), archiveStage)
 		end
 		return { ok = true, code = "OK", changed = committed.mutated, data = begin.data,
 			pendingData = begin.pendingData, resourceData = begin.resourceData }
@@ -266,19 +290,51 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildSnapshotMetaCollections(table meta)
-		-- Archived careers remain separate from the deployable roster.
+	method table BuildSnapshotMetaCollections(table meta, table archived)
+		-- Archived careers remain separate from the deployable roster. `archived` is the projected
+		-- legacy+page list; without it only the legacy in-value records are listed.
 		local records = _HttpService:JSONDecode("[]")
-		for index = 2, #meta.retiredCareers.order do
-			local entry = meta.retiredCareers.entries[meta.retiredCareers.order[index]]
-			if entry ~= nil then
-				table.insert(records, entry)
+		if archived ~= nil then
+			for _, entry in ipairs(archived) do table.insert(records, entry) end
+		else
+			for index = 2, #meta.retiredCareers.order do
+				local entry = meta.retiredCareers.entries[meta.retiredCareers.order[index]]
+				if entry ~= nil then
+					table.insert(records, entry)
+				end
 			end
 		end
 		if #records == 0 then
 			records = nil
 		end
 		return { retiredCareers = records }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RetiredArchiveHandle(Entity owner)
+		-- Lends the archive store live Characters data and that aggregate's session cache (Storage never names it).
+		local characters = isvalid(owner) and owner:GetComponent("script.CharacterDataComponent") or nil
+		if characters == nil then return nil end
+		if characters._T == nil then characters._T = {} end
+		return { cache = characters._T, read = function() return isvalid(characters) and characters:GetData() or nil end }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectSnapshotRetiredCareers(table records, table pendingData)
+		-- Bounds the retired list sent with every character snapshot (2026-10-15): the first record the retired
+		-- tab opens on, plus each held instructor's source record for its portrait and career button.
+		local sources = {}
+		local lifecycle = type(pendingData) == "table" and pendingData.lifecycle or nil
+		for instructorId, instructor in pairs(type(lifecycle) == "table" and lifecycle.instructors or {}) do
+			if instructorId ~= "schemaVersion" and type(instructor) == "table" then
+				sources[instructor.sourceCharacterId or ""] = true
+			end
+		end
+		local selected = {}
+		for index, entry in ipairs(records) do
+			if index == 1 or sources[entry.characterId or ""] == true then table.insert(selected, entry) end
+		end
+		return selected
 	end
 
 	@ExecSpace("ServerOnly")
@@ -356,7 +412,10 @@ script CharacterMetaApplicationLogic extends Logic
 		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
 		local inventoryData = inventoryComponent ~= nil and inventoryComponent:CreateWorkingCopy() or nil
 		local characters = self:BuildSnapshotCharacters(data, inventoryData)
-		local collections = self:BuildSnapshotMetaCollections(meta)
+		-- Pages are read only when the pointer names some; an unreadable archive lists legacy records only.
+		local archived = _RetiredCareerArchiveStorageLogic:ProjectEntries(owner, self:RetiredArchiveHandle(owner), meta)
+		local collections = self:BuildSnapshotMetaCollections(meta,
+			self:SelectSnapshotRetiredCareers(archived.records, refreshed.pendingData))
 		local lifecycle = self:BuildSnapshotLifecycleContext(refreshed)
 		local cosmetics = self:BuildSnapshotWingCosmetics(refreshed)
 		local current = _CharacterMetaDomainLogic:CountActiveCharacters(data)
@@ -369,6 +428,7 @@ script CharacterMetaApplicationLogic extends Logic
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
 			resourceDataVersion = refreshed.resourceData.dataVersion,
 			characters = characters, retiredCareers = collections.retiredCareers,
+			retiredCareersUnavailable = not archived.ok, retiredCareerTotal = #archived.records,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
 			scoutSlotCount = lifecycle.scoutSlotCount,
 			serverNowUtcMs = DateTime.UtcNow.Elapsed, rosterCurrent = current, rosterCapacity = capacity,

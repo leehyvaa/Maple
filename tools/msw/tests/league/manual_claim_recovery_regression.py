@@ -75,6 +75,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _ResourceEconomyCatalogLogic = {GetSettlementNumber=function() return 64 end}
             _ExplorationRunQueryLogic = {IsPlayerTerminalForSettlement=function() return true end}
             _PlayerRunStateClientProjectionSupportLogic.ProjectClientManual = function() return nil end
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientManualWithGraphCache = function() return nil end
             _ExplorationSettlementServiceLogic.SaveManualReplayArchive =
                 function() return {ok=true, storageKey='replay-test'} end
             _ExplorationSettlementServiceLogic.ApplyManualCharacterMeta = function() return false end

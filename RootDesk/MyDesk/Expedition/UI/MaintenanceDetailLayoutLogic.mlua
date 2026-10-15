@@ -178,16 +178,23 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Applies the gallery frame while preserving the separate warehouse layout.
+		local gallery = self:Control("Gallery")
+		if not isvalid(gallery) then return end
+		-- The open member window renders on its own: a gallery pass still in flight from the first visit
+		-- (portrait loads) must not swallow it, or a tab switch keeps the previous page (2026-10-15).
+		if self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
+			self:Control("MemberChrome").Enable = true
+			self:Control("DetailDim").Enable = true
+			self:RenderDetail()
+			return
+		end
 		if self.Rendering then self._T.galleryRenderPending=true; return end
 		self._T.galleryRenderPending=false
 		local generation=self._T.memberGeneration
 		local view = self:GetContext("maintenance")
-		local gallery = self:Control("Gallery")
-		if not isvalid(gallery) then return end
-		local detail = self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL"
+		local detail = false
 		self:Control("MemberChrome").Enable = detail
 		self:Control("DetailDim").Enable=detail
-		if detail then self:RenderDetail(); return end
 		local instructor = view.GetCurrentTab() == "INSTRUCTOR"
 		local active = (view.GetCurrentTab() == "CHARACTER" or instructor) and self.Mode == "GALLERY"
 		gallery.Enable = active
@@ -196,6 +203,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("Gallery/Instructors").Enable = instructor
 		for _,name in ipairs({"RosterGrid","Quick","Filter0","Filter1","Filter2","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
 		self.Rendering = true
+		-- A failed pass must not leave the flag set: every later gallery render would only queue behind it
+		-- and the roster would stay blank for the rest of the session (2026-10-15).
+		local ok, err = pcall(function() self:RenderGalleryPass(view, gallery, instructor, generation) end)
+		self.Rendering = false
+		if not ok then log_error("DE-MAINT GALLERY_RENDER_FAILED err=" .. tostring(err)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderGalleryPass(table view, Entity gallery, boolean instructor, integer generation)
+		-- Body of one gallery pass; Render owns the Rendering flag around it.
 		if view.GetSnapshot() ~= nil and self.CareerSource ~= view.GetSnapshot() then
 			local bridge=_CharacterDetailUILogic:GetBridge()
 			if bridge ~= nil then
@@ -684,6 +701,13 @@ script MaintenanceDetailLayoutLogic extends Logic
 		-- Keeps local tabs out of L navigation history and locks unsaved custom edits.
 		local view = self:GetContext("maintenance")
 		if view.GetPolicyEditorMode() ~= "PRESET" then return end
+		-- A tab press that lands after the member window closed would retarget the management screen to a
+		-- detail-only page, which the gallery cannot show: the screen went blank with no close (2026-10-15).
+		if self.Mode ~= "DETAIL" or _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" then
+			log_warning("DE-MAINT DETAIL_TAB_IGNORED tab=" .. tostring(tab) .. " mode=" .. tostring(self.Mode)
+				.. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+			return
+		end
 		self.DetailTab = tab
 		-- Content tabs do not rebuild or reorder the enclosing screen.
 		view.HideSkillTooltip()
