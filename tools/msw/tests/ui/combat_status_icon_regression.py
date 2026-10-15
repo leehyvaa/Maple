@@ -224,7 +224,7 @@ class StatusIcons(unittest.TestCase):
             actor.UITransformComponent.UIScale.x=1.5
             actor.SpriteGUIRendererComponent.LocalScale=Vector2(1.2,2)
             actor.SpriteGUIRendererComponent.LocalPosition=Vector2(5,8)
-            check(-74,211.5) -- Local renderer expansion/offset also remains below the strip.
+            check(-38,211.5) -- Center-scaled renderer expansion/offset also remains below the strip.
         ''')
 
     def test_stationary_knockback_moves_overhead_and_damage_label_with_actor(self):
