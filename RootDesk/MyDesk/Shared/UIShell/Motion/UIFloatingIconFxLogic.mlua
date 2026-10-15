@@ -248,6 +248,69 @@ script UIFloatingIconFxLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer BeginDropPickup(Entity owner, table targets, number duration)
+		-- Reuse the actual dropped icons; the combat outro supplies their clock and eligible survivor positions.
+		if not isvalid(owner) or targets == nil or #targets == 0 then return 0 end
+		local key = tostring(owner.Id)
+		local list = self.ActiveByOwner[key] or {}
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion() or duration <= 0
+		local count = 0
+		for index = #list, 1, -1 do
+			local item = list[index]
+			if item.drop and item.pickup == nil and isvalid(item.clone) and isvalid(item.visual) then
+				local start = item.clone.UITransformComponent.anchoredPosition
+				local target, nearest = nil, math.huge
+				for _, point in ipairs(targets) do
+					local distance = (point.x - start.x) ^ 2 + (point.y - start.y) ^ 2
+					if distance < nearest then target, nearest = point, distance end
+				end
+				item.pickup = { origin = Vector2(start.x, start.y), target = target,
+					duration = math.max(0.01, duration), rise = math.max(28, math.min(60, math.abs(target.x - start.x) * 0.12)) }
+				item.visual.UITransformComponent.UIRotation = Vector3.zero
+				count += 1
+				if reduced then self:ReleaseRecord(key, item) end
+			end
+		end
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-UI DROP_PICKUP_BEGIN items=" .. tostring(count) .. " duration=" .. tostring(duration)
+				.. " reduced=" .. tostring(reduced))
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateDropPickup(Entity owner, number elapsed)
+		-- Absolute outro time keeps pause, playback speed and low-frame-rate completion aligned with the banner.
+		if not isvalid(owner) then return end
+		if not owner.EnabledInHierarchy then self:CancelOwner(owner) return end
+		local key = tostring(owner.Id)
+		local list = self.ActiveByOwner[key] or {}
+		for index = #list, 1, -1 do
+			local item = list[index]
+			local pickup = item.pickup
+			if pickup ~= nil then
+				if not isvalid(item.clone) or not isvalid(item.visual) then
+					self:ReleaseRecord(key, item)
+				else
+					local t = math.max(0, math.min(1, elapsed / pickup.duration))
+					local progress = t * t
+					local x = pickup.origin.x + (pickup.target.x - pickup.origin.x) * progress
+					local y = pickup.origin.y + (pickup.target.y - pickup.origin.y) * progress
+						+ 4 * pickup.rise * progress * (1 - progress)
+					item.clone.UITransformComponent.anchoredPosition = Vector2(x, y)
+					if t >= 1 then
+						if not Environment:IsPublishedPlay() then
+							log("[VRF] DE-UI DROP_PICKUP_ARRIVED id=" .. tostring(item.sequenceId)
+								.. " x=" .. tostring(x) .. " y=" .. tostring(y))
+						end
+						self:ReleaseRecord(key, item)
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Analytic arc avoids frame-rate drift; exact full turns land upright with no snap-back.
 		for key, list in pairs(self.ActiveByOwner or {}) do
@@ -258,7 +321,7 @@ script UIFloatingIconFxLogic extends Logic
 				elseif item.drop then
 					if not isvalid(item.owner) or not isvalid(item.clone) or not isvalid(item.visual) then
 						self:ReleaseRecord(key, item)
-					elseif not item.landed then
+					elseif item.pickup == nil and not item.landed then
 						item.elapsed += math.max(0, delta)
 						local t = math.min(1, item.elapsed / item.duration)
 						local x = item.origin.x + (item.landing.x - item.origin.x) * t

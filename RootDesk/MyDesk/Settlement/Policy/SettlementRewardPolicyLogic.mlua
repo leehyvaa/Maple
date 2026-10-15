@@ -89,7 +89,20 @@ script SettlementRewardPolicyLogic extends Logic
 		local value = (run ~= nil and (run.runId or "") or "") .. ":" .. (salt or "")
 		local hash = _DeterministicRandomLogic:Djb2HashFromSeedV1(
 			math.max(1, run ~= nil and (run.seed or 1) or 1), value)
+		if self:UsesMixedRewardRoll(run) then
+			hash = _DeterministicRandomLogic:MixHashV2(hash)
+		end
 		return hash % maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean UsesMixedRewardRoll(table run)
+		-- The roll version is an immutable run fact: a run keeps the roll it started with, so a run saved
+		-- before v2 rebuilds the exact same cargo after an update or retry.
+		if run == nil then return false end
+		local exploration = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run or nil) or run
+		local version = run.rewardRollRuleVersion or exploration.rewardRollRuleVersion
+		return version == "reward-roll-mixed-v2"
 	end
 
 	@ExecSpace("ServerOnly")

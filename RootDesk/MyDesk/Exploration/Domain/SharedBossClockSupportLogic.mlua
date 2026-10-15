@@ -17,7 +17,7 @@ script SharedBossClockSupportLogic extends Logic
 	end
 
 	method table RejectClientTickAuthority(table run, integer clientTicks)
-		-- Playback speed, ACK, and client tick counts do not move the dungeon clock.
+		-- Client tick counts and ACK never advance time; validated LIVE rates scale server frames only.
 		return { ok = true, code = "CLIENT_TICKS_IGNORED",
 			elapsedTicks = run ~= nil and (run.elapsedTicks or 0) or 0, ignored = clientTicks or 0 }
 	end
@@ -53,13 +53,14 @@ script SharedBossClockSupportLogic extends Logic
 	method boolean IsPartyReady(table run, table party, integer ready)
 		-- Earlier actors may replace, freeze or spend another candidate before its queued turn.
 		return party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
-			and party.frozen ~= true and party.pendingNodeBattle == nil and party.pendingChoice == nil
+			and party.frozen ~= true and party.pendingNodeBattle == nil and party.pendingSharedBoss == nil and party.pendingChoice == nil
 			and (_ManualExplorationPartyDomainLogic == nil or not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, party))
 			and (party.actionGauge or 0) >= ready
 	end
 
 	method table ResolveExternalRoutes(table run)
 		-- Spends gauges in the existing party/boss tie order; only an actor's own fight freezes it.
+		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then return { ok = true, paused = true } end
 		local ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local candidates = {}
 		for _, partyId in ipairs(run.partyOrder or {}) do
@@ -73,7 +74,7 @@ script SharedBossClockSupportLogic extends Logic
 		for _, kind in ipairs({ "HIDDEN", "DIMENSIONAL" }) do
 			local actor = kind == "HIDDEN" and env.hiddenBoss or env.dimensionalBoss
 			if actor ~= nil and actor.active == true and actor.defeated ~= true
-				and actor.encounterState ~= "ENGAGED" and (actor.actionGauge or 0) >= ready then
+				and not _ExplorationRunQueryLogic:IsBossMovementLocked(run, kind) and (actor.actionGauge or 0) >= ready then
 				local mobility = actor.mobility or _ExplorationRuleCatalogLogic:GetInteger(
 					kind == "HIDDEN" and "HIDDEN_BOSS_DEFAULT_MOBILITY" or "DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
 				table.insert(candidates, { kind = kind, actor = actor, gauge = actor.actionGauge or 0,
@@ -87,6 +88,8 @@ script SharedBossClockSupportLogic extends Logic
 			return a.id < b.id
 		end)
 		for _, candidate in ipairs(candidates) do
+			-- An earlier action can enter player placement at this exact boundary.
+			if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then return { ok = true, paused = true } end
 			-- Successful NPC commands may replace every nested aggregate table.
 			env = run.environment or {}
 			local party = candidate.kind == "PARTY" and run.parties[candidate.id]
@@ -94,7 +97,7 @@ script SharedBossClockSupportLogic extends Logic
 			if party == nil then return { ok = false, code = "EXTERNAL_ACTOR_MISSING" } end
 			if candidate.kind ~= "PARTY" then
 				-- A previous candidate may have started this actor's shared fight.
-				if party.active == true and party.defeated ~= true and party.encounterState ~= "ENGAGED"
+				if party.active == true and party.defeated ~= true and not _ExplorationRunQueryLogic:IsBossMovementLocked(run, candidate.kind)
 					and (party.actionGauge or 0) >= ready then
 					local stepBoss = self.ExternalBossStepPort
 					if stepBoss == nil then return { ok = false, code = "EXTERNAL_BOSS_DRIVER_UNWIRED" } end
@@ -150,6 +153,7 @@ script SharedBossClockSupportLogic extends Logic
 
 	method table ApplyDungeonBoundary(table run)
 		-- One transactional RAM dungeon boundary; failure prevents subsequent external actions.
+		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then return { ok = true, paused = true } end
 		local snapshot = self:CaptureBoundaryState(run)
 		run.clock.inAuthorityAdvance = true
 		local result = nil
@@ -166,6 +170,7 @@ script SharedBossClockSupportLogic extends Logic
 			return { ok = false, code = result ~= nil and result.code or "DUNGEON_TICK_FAILED" }
 		end
 		if result.timeout == true then run.state = "TIMEOUT" end
+		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then return { ok = true, paused = true } end
 		if run.state ~= "TIMEOUT" then
 			local routes = self:ResolveExternalRoutes(run)
 			if routes.ok ~= true then self:RestoreBoundaryState(snapshot); return routes end
@@ -173,15 +178,85 @@ script SharedBossClockSupportLogic extends Logic
 		return { ok = true, code = "OK" }
 	end
 
+	method table AdvanceMapTick(table run)
+		-- One accepted dungeon tick owns one combat interval. The map scheduler still owns NPC actions.
+		local snapshot = self:CaptureBoundaryState(run)
+		local called, result = pcall(function() return self:SupportAdvanceMapTick(run) end)
+		if not called or result == nil or result.ok ~= true then
+			self:RestoreBoundaryState(snapshot)
+			local code = called and result ~= nil and result.code or "SHARED_BOSS_MAP_TICK_FAILED"
+			log_error("DE-BOSS MAP_TICK_ROLLBACK code=" .. tostring(code))
+			return { ok = false, code = code, timeout = false }
+		end
+		return result
+	end
+
+	method table SupportAdvanceMapTick(table run)
+		-- Resume the accepted fractional tick, discard wall-time debt, and complete exactly one world boundary.
+		local preparation = _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run)
+		if preparation ~= "" then return { ok = true, paused = true, stopReason = preparation } end
+		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		local millisecondsPerTick = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MS_PER_DUNGEON_TICK")
+		if stepMs <= 0 or millisecondsPerTick <= 0 then return { ok = false, code = "CLOCK_RULE_INVALID" } end
+		run.clock = run.clock or { subTickMs = 0, combatDebtMs = 0, advanceSequence = 0, drive = false }
+		local clock = run.clock
+		clock.combatDebtMs = 0
+		local steps = 0
+		while (clock.subTickMs or 0) < millisecondsPerTick do
+			local boundary = (clock.subTickMs or 0) + stepMs >= millisecondsPerTick
+			if not (boundary and self:ClosureDue(run)) then
+				_SharedBossEncounterDomainLogic:AdvanceActiveCombats(run, 1)
+				local pending = _SharedBossEncounterDomainLogic:GetPendingTransitionFailure(run)
+				if pending ~= nil then return pending end
+			end
+			clock = run.clock
+			clock.subTickMs = (clock.subTickMs or 0) + stepMs
+			clock.advanceSequence = (clock.advanceSequence or 0) + 1
+			steps += 1
+		end
+		clock.subTickMs -= millisecondsPerTick
+		clock.inAuthorityAdvance = true
+		local result = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+		clock = run.clock
+		clock.inAuthorityAdvance = false
+		clock.drive = _SharedBossEncounterDomainLogic:HasActiveEncounter(run)
+		if result ~= nil and result.ok == true then
+			log("[VRF] DE-BOSS MAP_TICK elapsed=" .. tostring(run.elapsedTicks or 0) .. " steps=" .. tostring(steps))
+		end
+		return result
+	end
+
 	method table AdvanceAuthority(table run, integer deltaMs)
 		-- Converts combat milliseconds into dungeon ticks once, regardless of boss or party count.
 		if run == nil or deltaMs == nil or deltaMs <= 0 then
 			return { ok = false, code = "CLOCK_IDLE", dungeonTicks = 0 }
 		end
+		if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then
+			-- Paused wall time is never catch-up debt; preserve only time already accepted before placement.
+			if run.clock ~= nil then run.clock.combatDebtMs = 0 end
+			return { ok = true, code = "PLAYER_PREPARING", paused = true, dungeonTicks = 0,
+				elapsedTicks = run.elapsedTicks or 0, subTickMs = run.clock ~= nil and (run.clock.subTickMs or 0) or 0,
+				steps = 0, advancedCombatTicks = 0 }
+		end
 		if not _SharedBossEncounterDomainLogic:IsEnabled(run)
 			or not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
 			return { ok = true, code = "NO_ACTIVE_BOSS", dungeonTicks = 0, elapsedTicks = run.elapsedTicks or 0 }
 		end
+		-- One frame batch can touch several battles. Unexpected errors cannot publish only its first battle.
+		local snapshot = self:CaptureBoundaryState(run)
+		local called, result = pcall(function() return self:SupportAdvanceAuthority(run, deltaMs) end)
+		if not called or type(result) ~= "table" then
+			self:RestoreBoundaryState(snapshot)
+			log_error("DE-BOSS CLOCK_BATCH_ROLLBACK reason=" .. tostring(result))
+			return { ok = false, code = "SHARED_BOSS_CLOCK_FAILED", dungeonTicks = 0,
+				elapsedTicks = run.elapsedTicks or 0, subTickMs = run.clock ~= nil and (run.clock.subTickMs or 0) or 0,
+				steps = 0, advancedCombatTicks = 0 }
+		end
+		return result
+	end
+
+	method table SupportAdvanceAuthority(table run, integer deltaMs)
+		-- Typed transition failures retain accepted quanta; the caller restores the whole batch only on exceptions.
 		run.clock = run.clock or { subTickMs = 0, combatDebtMs = 0, advanceSequence = 0, drive = false }
 		local clock = run.clock
 		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
@@ -191,6 +266,8 @@ script SharedBossClockSupportLogic extends Logic
 		local beforeTicks = run.elapsedTicks or 0
 		clock.combatDebtMs = (clock.combatDebtMs or 0) + deltaMs
 		local guard = 0
+		local paused = false
+		local playerOwned = run.autoMode ~= true and _SharedBossEncounterDomainLogic:IsPlayerCombatActive(run)
 		while clock.combatDebtMs >= stepMs and guard < 20000 and run.state ~= "TIMEOUT" do
 			local nextSub = (clock.subTickMs or 0) + stepMs
 			local boundary = nextSub >= millisecondsPerTick
@@ -222,6 +299,12 @@ script SharedBossClockSupportLogic extends Logic
 					steps = guard - 1, advancedCombatTicks = guard - 1 }
 			end
 			clock.advanceSequence = (clock.advanceSequence or 0) + 1
+			if _ExplorationRunQueryLogic:GetPlayerPreparationStopReason(run) ~= "" then
+				clock.combatDebtMs = 0
+				paused = true
+				log("[VRF] DE-BOSS CLOCK_PAUSED_PREPARATION tick=" .. tostring(run.elapsedTicks or 0))
+				break
+			end
 			local pending = _SharedBossEncounterDomainLogic.GetPendingTransitionFailure ~= nil
 				and _SharedBossEncounterDomainLogic:GetPendingTransitionFailure(run) or nil
 			if pending ~= nil then
@@ -229,6 +312,11 @@ script SharedBossClockSupportLogic extends Logic
 				return { ok = false, code = pending.code, dungeonTicks = (run.elapsedTicks or 0) - beforeTicks,
 					elapsedTicks = run.elapsedTicks or 0, subTickMs = clock.subTickMs or 0,
 					steps = guard, advancedCombatTicks = guard }
+			end
+			if playerOwned and not _SharedBossEncounterDomainLogic:IsPlayerCombatActive(run) then
+				-- Returning to the map stops the remaining frame batch even when other squads still fight.
+				clock.combatDebtMs = 0
+				break
 			end
 			if not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
 				clock.combatDebtMs = 0
@@ -239,7 +327,8 @@ script SharedBossClockSupportLogic extends Logic
 		local gained = (run.elapsedTicks or 0) - beforeTicks
 		log("DE-BOSS CLOCK_ADVANCE ms=" .. tostring(deltaMs) .. " ticks=" .. tostring(gained)
 			.. " subMs=" .. tostring(clock.subTickMs or 0) .. " elapsed=" .. tostring(run.elapsedTicks or 0))
-		return { ok = true, code = "OK", dungeonTicks = gained, subTickMs = clock.subTickMs or 0,
+		return { ok = true, code = paused and "PLAYER_PREPARING" or "OK", paused = paused,
+			dungeonTicks = gained, subTickMs = clock.subTickMs or 0,
 			elapsedTicks = run.elapsedTicks or 0, steps = guard, advancedCombatTicks = guard }
 	end
 

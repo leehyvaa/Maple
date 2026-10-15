@@ -140,10 +140,10 @@ script RewardSummaryUILogic extends Logic
 		end
 		self.ConfirmButton.Enable = true
 		self.ScreenRoot.Enable = true
+		self:ApplyReceiptLayout(true, #(self.CurrentSummary.rows or {}))
 		self:Render()
 		self.PresentationMode = "IMMEDIATE_REWARD"
 		self._T.AutomaticConfirmationRemaining = self.CurrentSummary.autoContinueSeconds == 3 and 3 or 0
-		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
 		self:SetWindowPresentation(true)
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
@@ -151,6 +151,47 @@ script RewardSummaryUILogic extends Logic
 			.. " source=" .. tostring(self.CurrentSummary.sourceKind)
 			.. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReceiptLayout(boolean compact, integer itemCount)
+		-- Compact: the list well holds only the reward rows (scrolling past three), the footer hugs the button
+		-- and the dim stays light so the scene underneath reads. Otherwise restores the authored receipt.
+		local window = self.RewardWindow
+		local well = isvalid(window) and window:GetChildByName("ListWell", false) or nil
+		local viewport = isvalid(window) and window:GetChildByName("ScrollViewport", false) or nil
+		local dim = isvalid(self.ScreenRoot) and self.ScreenRoot:GetChildByName("Dim", false) or nil
+		if isvalid(dim) and dim.SpriteGUIRendererComponent == nil then dim = nil end
+		local list = isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView or nil
+		if not isvalid(well) or not isvalid(viewport) or list == nil then return end
+		local authored = self._T.receiptLayout
+		if authored == nil then
+			authored = { window = Vector2(760, 840), well = well.UITransformComponent.RectSize,
+				viewport = viewport.UITransformComponent.RectSize, content = self.RewardRecyclerEntity.UITransformComponent.RectSize,
+				dim = isvalid(dim) and dim.SpriteGUIRendererComponent.Color or nil }
+			self._T.receiptLayout = authored
+		end
+		local windowSize, wellSize, viewportSize = authored.window, authored.well, authored.viewport
+		local dimColor = authored.dim
+		if compact then
+			local rows = math.max(1, math.ceil(itemCount / math.max(1, list.CrossAxisItemCount)))
+			-- Whole cells plus the recycler's top/bottom padding, so the mask never clips the last row.
+			local pitch = self:CellPitch().y
+			local height = rows * pitch - list.Spacing.y + list.Padding.y + list.Padding.w
+			if pitch <= 0 or height > authored.viewport.y then height = authored.viewport.y end
+			viewportSize = Vector2(authored.viewport.x, height)
+			wellSize = Vector2(authored.well.x, authored.well.y - authored.viewport.y + height)
+			local button = self.ConfirmButton.Entity.UITransformComponent
+			local footer = button.RectSize.y + button.anchoredPosition.y + self.CompactFooterGap
+			windowSize = Vector2(authored.window.x, -well.UITransformComponent.anchoredPosition.y + wellSize.y + footer)
+			if dimColor ~= nil then dimColor = Color(dimColor.r, dimColor.g, dimColor.b, self.ImmediateDimAlpha) end
+		end
+		window.UITransformComponent.RectSize = windowSize
+		well.UITransformComponent.RectSize = wellSize
+		viewport.UITransformComponent.RectSize = viewportSize
+		-- The recycler binds its viewport in its own BeginPlay, after this logic's first CloseView.
+		if list.ViewPort ~= nil then list:SetViewportRectSize(Vector2(authored.content.x, viewportSize.y)) end
+		if dimColor ~= nil then dim.SpriteGUIRendererComponent.Color = dimColor end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -234,6 +275,9 @@ script RewardSummaryUILogic extends Logic
 	property table SettlementRowOrigins = {}
 	property TextGUIRendererComponent SettlementBreakdown = "cb18fc09-832a-47c0-a1fc-ec498d2fdb0c"
 	property number GridGap = 8
+	-- Immediate rewards (2026-10-14): window fits its rows over the still-visible dungeon scene.
+	property number CompactFooterGap = 28
+	property number ImmediateDimAlpha = 0.35
 	property table CellRowIndex = {}
 	property table CellResourceIds = {}
 	property table CellHoverHandlers = {}
@@ -317,7 +361,8 @@ script RewardSummaryUILogic extends Logic
 			end) },
 			{ eventType = UITouchEnterEvent, callback = cell:ConnectEvent(UITouchEnterEvent, show) },
 			{ eventType = UITouchExitEvent, callback = cell:ConnectEvent(UITouchExitEvent, hide) },
-			{ eventType = ButtonClickEvent, callback = cell:ConnectEvent(ButtonClickEvent, show) },
+			-- A tap opens the shared item detail popup; hover keeps the light card next to the pointer.
+			{ eventType = ButtonClickEvent, callback = cell:ConnectEvent(ButtonClickEvent, function() self:OpenCellDetail(cell) end) },
 		}
 		self.CellHoverHandlers[cell] = handlers
 	end
@@ -359,6 +404,16 @@ script RewardSummaryUILogic extends Logic
 			log("DE-REWARD TOOLTIP_SPECS index=" .. tostring(index) .. " id=" .. templateId)
 		end
 		_TimerService:SetTimerOnce(recheck, 0.2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCellDetail(Entity cell)
+		-- The slot's item in the shared centred popup (2026-10-13); the hover card yields to it.
+		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
+		local data = rows[self.CellRowIndex[cell] or 0]
+		if data == nil or not cell.EnabledInHierarchy then return end
+		self:HideTooltip()
+		_ItemDetailPopupLogic:Open(data)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1602,9 +1657,13 @@ script RewardSummaryUILogic extends Logic
 		self:StopSettlementAnimations()
 		self.SettlementRowOrigins = {}
 		self:HideTooltip()
+		-- An item opened from this screen does not outlive it.
+		_ItemDetailPopupLogic:Close()
 		_FeatureIntroCardLogic:WithdrawTrigger("REWARD_SUMMARY:PLUNDER")
 		if isvalid(self.SettlementBreakdown) then self.SettlementBreakdown.Entity.Enable = false end
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		-- Settlement receipts reopen at the authored size and dim.
+		self:ApplyReceiptLayout(false, 0)
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
 		end

@@ -1,5 +1,6 @@
 """Execute the account layout and native-shaped failures; this is host, not native billing evidence."""
 import json
+import os
 import random
 import sys
 import unittest
@@ -146,6 +147,28 @@ class AccountLayoutRegression(unittest.TestCase):
         self.assertEqual(len(prepared['keys']), 2)
         self.layout.Acknowledge(self.layout, state, prepared, prepared['keys'])
         self.assertIsNone(state.confirmed['PaidCrystalV1:purchase'])
+        self.assertIsNone(state.physicalConfirmed['PaidCrystalV1:purchase'])
+        self.assertEqual(state.physicalConfirmed['PlayerCore'], prepared['values']['PlayerCore'])
+
+    def test_private_released_copy_decodes_saves_and_reloads_without_field_loss(self):
+        source = os.environ.get('DE_RELEASED_SNAPSHOT')
+        if not source:
+            self.skipTest('Explicit private released snapshot path not provided')
+        docs = [json.loads(line)['document'] for line in Path(source).read_text(encoding='utf-8-sig').splitlines()]
+        original = next(d['domains'] for d in docs if d['kind'] == 'DE_ACCOUNT_RESET_BACKUP')
+        self.assertEqual(set(original), set(self.m.rows))
+        loaded = self.expand(self.table(original))
+        self.assertTrue(loaded.ok, loaded.code)
+        logical = {key: self.m.decode(key, raw) for key, raw in loaded['values'].items()}
+        encoded = {key: self.m.encode(key, raw) for key, raw in logical.items()}
+        prepared = self.prepare(loaded.state, encoded, False)
+        self.assertTrue(prepared.ok, prepared.code)
+        self.layout.Acknowledge(self.layout, loaded.state, prepared, prepared['keys'])
+        reloaded = self.expand(prepared['values'])
+        self.assertTrue(reloaded.ok, reloaded.code)
+        for key, raw in logical.items():
+            self.assertEqual(json.loads(raw), json.loads(self.m.decode(key, reloaded['values'][key])), key)
+        # This checks all fields/receipts inside 13 roots, not external referenced bodies or shared ledgers.
 
     def test_corrupt_new_bundle_never_falls_back_to_stale_legacy(self):
         values, _, prepared = self.migrated()

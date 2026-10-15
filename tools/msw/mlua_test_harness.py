@@ -493,6 +493,8 @@ def create_harness():
         })
     lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: catalog_tables.get(name)})
     load_class('MasterDataValueLogic')
+    # Both clocks and roaming drivers share the authored, storage-free placement queries.
+    load_class('ExplorationRunQueryLogic', {'GetPlayerPreparationStopReason', 'IsBossMovementLocked'})
     # Runtime policy merges formula-owned integers; execute that production merge
     # so focused combat/event fixtures see the same catalog as the full power host.
     load_class('CombatDefinitionRepositoryLogic', {'GetCombatInteger'})

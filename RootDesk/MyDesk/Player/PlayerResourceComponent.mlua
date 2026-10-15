@@ -73,13 +73,11 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PrepareForPersistence(table activeRunData, table pendingJobsData)
-		-- Final defense: normalizes the resource ledger with owner-derived pins and enforces the
-		-- byte watermark before any save that includes the Resources domain. Pinned receipts
-		-- (active run charge, pending job energy, trusted entitlement) are never evicted.
+	method table PreparePersistenceDraft(table activeRunData, table pendingJobsData)
+		-- Forecast and commit share the same detached, pin-aware retention and byte policy.
 		local data = self:CreateWorkingCopy()
 		if data == nil or type(data.appliedOps) ~= "table" then
-			return { ok = true, changed = false }
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
 		end
 		local pinSet = self:CollectLedgerPinSet(data, activeRunData, pendingJobsData)
 		local ledgerResult = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, pinSet)
@@ -91,13 +89,20 @@ script PlayerResourceComponent extends Component
 		if warnBytes ~= nil then warnLimit = warnBytes.warnBytes or 0 end
 		local byteResult = _PlayerResourceSupportLogic:SupportEnforceByteWatermark(data, warnLimit, pinSet)
 		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or crystalSettled or false
-		if changed then
-			local encoded = byteResult.payloadJson or _PlayerResourceSupportLogic:SupportEncodePayload(data)
-			self:RestorePayload(encoded)
-			log("DE-RESOURCE LEDGER_PREPARE normalized=" .. tostring(changed)
-				.. " bytes=" .. tostring(string.len(encoded or "")))
+		return { ok = true, changed = changed, data = data,
+			payloadJson = byteResult.payloadJson or _PlayerResourceSupportLogic:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareForPersistence(table activeRunData, table pendingJobsData)
+		-- Only the actual persistence boundary publishes a normalized draft to the loaded component.
+		local draft = self:PreparePersistenceDraft(activeRunData, pendingJobsData)
+		if not draft.ok then return draft end
+		if draft.changed then
+			self:RestorePayload(draft.payloadJson)
+			log("DE-RESOURCE LEDGER_PREPARE normalized=true bytes=" .. tostring(#draft.payloadJson))
 		end
-		return { ok = true, changed = changed }
+		return { ok = true, changed = draft.changed }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -350,6 +355,18 @@ script PlayerResourceComponent extends Component
 		local result = _PlayerResourceMarketDomainLogic:BeginMarketBid(self:CreateWorkingCopy(), clientActionId, intent)
 		self:ApplySupportPayload(result)
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareMarketBidDebit(table activeRunData, table pendingJobsData)
+		-- New financial work fits the normal watermark; the hard-limit remainder stays available for resolution/ACK.
+		local prepared = self:PrepareForPersistence(activeRunData, pendingJobsData)
+		if not prepared.ok then return prepared end
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ResourcesKey)
+		if descriptor == nil or descriptor.warnBytes == nil or descriptor.maxBytes == nil
+			or descriptor.warnBytes >= descriptor.maxBytes then return { ok = false, code = "MARKET_STORAGE_POLICY_NOT_READY" } end
+		if #(self.PayloadJson or "") > descriptor.warnBytes then return { ok = false, code = "MARKET_STORAGE_CAPACITY" } end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

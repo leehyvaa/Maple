@@ -45,16 +45,6 @@ script GrowthLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetGeneralSkillChance(integer level)
-		-- Reads the level-specific skill chance from the growth table.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
-			return 0
-		end
-		local row = _CharacterProgressionRepositoryLogic:GetLevelGrowth(level)
-		return row ~= nil and row.generalSkillChance or 0
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean HasGeneralSkill(table character, string skillId)
 		-- Preserve the two-argument compatibility predicate; teacher eligibility uses HasInheritedSkill with its level.
 		local unique = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId) == ""
@@ -85,65 +75,31 @@ script GrowthLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetAdjustedGeneralSkillChance(table character, integer resolvedLevel)
-		-- Returns adjusted general skill chance for the current caller.
-		local chance = self:GetGeneralSkillChance(resolvedLevel)
-		local streak = character.skillFailStreak or 0
-		local tier1 = _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER1")
-		local tier2 = _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER2")
-		if streak >= tier2 then
-			chance += _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER2_BONUS_PERCENT")
-		elseif streak >= tier1 then
-			chance += _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER1_BONUS_PERCENT")
-		end
-		local hasSkill = false
-		local maximumSlotCount = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
-		for i = 1, maximumSlotCount do
-			if character.skillSlots["slot" .. tostring(i)] ~= "" then
-				hasSkill = true
-				break
-			end
-		end
-		if (character.promotion or 0) == _SkillGrowthRuleCatalogLogic:GetSystemNumber("FIRST_SKILL_GUARANTEE_PROMOTION")
-				and resolvedLevel == _SkillGrowthRuleCatalogLogic:GetSystemNumber("FIRST_SKILL_GUARANTEE_LEVEL")
-				and not hasSkill then
-			chance = _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE")
-		end
-		return math.min(_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"), chance)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string ResolveGeneralSkillGrade(table character, integer seed)
-		-- Performs resolve general skill grade within the script's declared authority.
-		local gradeRoll = _DeterministicRandomLogic:LegacyCharacterMixedRollV1(seed,
-			_SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_GRADE_SEED_SALT"),
-			_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"))
-		return _SkillGrowthRuleCatalogLogic:ResolveGeneralSkillGrade(character.promotion or 0, gradeRoll)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RollGeneralSkillCandidatesAtLevel(table characterIn, integer seed, integer resolvedLevel, integer maximum)
-		local character = characterIn
-		-- Performs roll general skill candidates at level within the script's declared authority.
-		local chance = self:GetAdjustedGeneralSkillChance(character, resolvedLevel)
-		if self:Roll(seed, _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE")) >= chance then
-			character.skillFailStreak = (character.skillFailStreak or 0) + 1
-			return {}
-		end
-		character.skillFailStreak = 0
-		local grade = self:ResolveGeneralSkillGrade(character, seed)
-		local context = _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
-		local candidateCount = _SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT")
-		return _SkillSelectionPolicyLogic:BuildLevelUpCandidates(character, grade, context,
-			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_CANDIDATE_SEED_SALT"),
-			math.max(1, math.min(candidateCount, maximum)))
-	end
-
-	@ExecSpace("ServerOnly")
 	method integer InstructorBonusChance(string grade)
 		-- Performs instructor bonus chance within the script's declared authority.
 		local config = _CharacterProgressionRepositoryLogic:GetGrowthGrade(grade)
 		return config ~= nil and config.instructorBonusPercent or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollAwakeningStat(table character, table lifecycle)
+		-- Reuse the current policy/weapon/healing rules and assigned instructor; never simulate levels.
+		local rules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
+		if rules == nil or character == nil then return "" end
+		local policy = _GrowthPolicyRulesLogic:ResolvePolicyWithRules(character,
+			(character.growthPolicy or {}).kind or "BALANCED", (character.equipmentBonuses or {}).attackType or "", rules)
+		local instructorStat, instructorBonus = "", 0
+		local instructorId = character.instructorId or ""
+		if instructorId ~= "" then
+			local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
+			local grade = instructor ~= nil and _CharacterProgressionRepositoryLogic:GetGrowthGrade(instructor.grade) or nil
+			if grade == nil or not _GrowthPolicyRulesLogic:Contains(rules.statKeys, instructor.tendency) then return "" end
+			instructorStat, instructorBonus = instructor.tendency, grade.instructorBonusPercent
+		end
+		local weights = _GrowthPolicyRulesLogic:BuildAwakeningWeightsWithRules(character.stats, policy,
+			instructorStat, instructorBonus, rules)
+		if weights == nil then return "" end
+		return _GrowthPolicyRulesLogic:SelectAwakeningStatWithRules(weights, _UtilLogic:RandomDouble(), rules)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -248,16 +204,7 @@ script GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(table character, table lifecycle, table offer, table result, string policyKind, integer seed, integer inheritanceBonusBp)
-		-- Generate a teacher offer only when its actual inherited stage is absent from the equipped slots.
-		local generalSkills = self:RollGeneralSkillCandidatesAtLevel(character,
-			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_OFFER_SEED_SALT"), offer.level,
-			_SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT"))
-		if #generalSkills > 0 then
-			result.generalSkillCandidates = generalSkills
-			result.generalSkillId = generalSkills[1] or ""
-			result.generalSkillId2 = generalSkills[2] or ""
-			result.requiresSkillChoice = true
-		end
+		-- New level-ups only offer instructor inheritance; frozen legacy monster choices remain resolvable.
 		local instructorId = character.instructorId or ""
 		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
 		if instructor ~= nil and (instructor.inheritedSkillId or "") ~= "" then
@@ -276,6 +223,7 @@ script GrowthLogic extends Logic
 				result.inheritedSkillLevel = instructor.inheritedSkillLevel or 1
 				result.inheritedOriginInstructorId = instructor.instructorId or instructorId
 				result.requiresSkillChoice = true
+				offer.skillAcquisitionSource = "INHERITED"
 			end
 		end
 		character.growthPolicy.kind = policyKind
@@ -313,9 +261,8 @@ script GrowthLogic extends Logic
 		self:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(character, lifecycle, offer, result, policyKind, seed, inheritanceBonusBp)
 		offer.state = result.requiresSkillChoice and "SKILL_CHOICE" or "RESOLVED"
 		offer.result = result
-		_SkillSelectionPolicyLogic:SplitInheritedSkillOffers(character)
-		log("[VRF] GROWTH_SKILL_OFFER general=" .. tostring(#(result.generalSkillCandidates or {}))
-			.. " independentTeacher=" .. tostring(offer.inheritedOfferId ~= nil))
+		log("[VRF] GROWTH_SKILL_OFFER inherited=" .. tostring(result.inheritedSkillId ~= "")
+			.. " state=" .. offer.state .. " monsterRoll=false")
 		if offer.state == "RESOLVED" then
 			character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		end

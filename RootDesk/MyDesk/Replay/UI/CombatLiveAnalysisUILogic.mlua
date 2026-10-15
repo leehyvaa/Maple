@@ -1,0 +1,377 @@
+@Logic
+script CombatLiveAnalysisUILogic extends Logic
+	-- In-battle live combat analysis (2026-10-13): a top-left toggle slides out a
+	-- panel with one row per local party slot (own portrait + damage dealt / damage taken / support share bars).
+	-- Totals accumulate from the replay cues as they play and snap to the authoritative partyStates at END.
+	-- Display only: nothing here is saved or sent to the server.
+	-- Each metric is an icon (sword / shield / lime plus); hovering it shows a one-line tooltip.
+	-- Since the battle screen dropped the top-left portrait cards (2026-10-13), the toggle sits in their spot and
+	-- each row's Skills strip (below the card) carries that member's active skill icons and cooldowns; the
+	-- inspection presenter fills it through PartyStatusHudSinkLogic.LiveAnalysisSkillRow.
+
+	property Entity Root = "98150165-bb38-4452-9aec-35d63ea5ad96"
+	property ButtonComponent ToggleButton = "dc3aa8df-dd77-4068-9915-ea613873f6d4"
+	property TextGUIRendererComponent ToggleLabel = "c1fe50c1-321a-4dc3-99b3-1d6fe98e7a5b"
+	property Entity ArrowClosed = "f810219d-0ebe-47e9-8ecb-03c809c6a085"
+	property Entity ArrowOpen = "a98ffa56-7d81-48a9-81bd-b766fb9a8aa2"
+	property Entity Panel = "e89584a1-05ae-4676-b6c1-f31d199c4c9e"
+	property Entity Row1 = "2de542b7-15f1-4eb3-a60c-94f9c57a8b9e"
+	property Entity Row2 = "ef020572-afbd-48d3-8f5d-7b0d99688165"
+	property Entity Row3 = "598712e0-e0d0-43e2-bea1-546585dfe512"
+	property Entity Tooltip = "1e5055cc-4ab1-4742-9f5a-0bf242a3345e"
+	property TextGUIRendererComponent TooltipLabel = "f6c94a79-8ea6-4ca7-9946-f21a068d450a"
+	property table Handlers = {}
+	property table Members = {}
+	property table ByUnit = {}
+	property table Shields = {}
+	property table PartyStates = nil
+	property boolean Running = false
+	property boolean PanelOpen = false
+	property number SlideProgress = 0
+	property Vector2 PanelHome = Vector2(0, 0)
+	property boolean Dirty = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts hidden; the panel's authored spot is its open position.
+		if isvalid(self.Panel) then
+			self.PanelHome = self.Panel.UITransformComponent.anchoredPosition
+			self.Panel.Enable = false
+		end
+		if isvalid(self.Root) then self.Root.Enable = false end
+		if self.ToggleButton ~= nil then
+			self.Handlers.toggle = self.ToggleButton.Entity:ConnectEvent(ButtonClickEvent, self.Toggle)
+		end
+		self.Handlers.icons = {}
+		for index = 1, 3 do
+			local row = self:GetRow(index)
+			if isvalid(row) then
+				for _, metric in ipairs({ "Damage", "Taken", "Support" }) do
+					local icon = row:GetChildByName(metric .. "Icon", false)
+					if isvalid(icon) then
+						local capturedRow, capturedIcon, key = row, icon, metric
+						local enter = icon:ConnectEvent(UITouchEnterEvent, function(event) self:ShowTip(capturedRow, capturedIcon, key) end)
+						local exit = icon:ConnectEvent(UITouchExitEvent, function(event) self:HideTip() end)
+						table.insert(self.Handlers.icons, { entity = icon, enter = enter, exit = exit })
+					end
+				end
+			end
+		end
+		-- The placement presenter reaches this screen only through the HUD sink (no PRESENTATION -> UI edge).
+		_PartyStatusHudSinkLogic:RegisterLiveAnalysisHandlers({
+			begin = function(replay) self:Begin(replay) end,
+			slot = function(index, cue) self:RegisterMember(index, cue) end,
+			cue = function(cue) self:ApplyCue(cue) end,
+			skillRow = function(unitId) return self:SkillRow(unitId) end,
+			finish = function(reason) self:End(reason) end })
+		log("DE-LIVE-ANALYSIS UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table replay)
+		-- Opens a fresh tally for one battle replay; preparation boards have no fight to analyse.
+		self:End("BEGIN")
+		if replay == nil or replay.preparation == true or not isvalid(self.Root) then return end
+		self.PartyStates = replay.partyStates
+		self.Running = true
+		self.Root.Enable = true
+		if self.ToggleLabel ~= nil then self.ToggleLabel.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.title") end
+		for index = 1, 3 do
+			local row = self:GetRow(index)
+			if isvalid(row) then row.Enable = false end
+		end
+		-- The open/closed choice carries over between battles of the session.
+		self.SlideProgress = self.PanelOpen and 1 or 0
+		self:ApplySlide()
+		self:RefreshArrow()
+		log("[VRF] DE-LIVE-ANALYSIS BEGIN open=" .. tostring(self.PanelOpen)
+			.. " finalRows=" .. tostring(#(self.PartyStates or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterMember(integer index, table cue)
+		-- Binds one local party spawn to its row (portrait from the spawn's own appearance).
+		if not self.Running or index < 1 or index > 3 or cue == nil then return end
+		local info = { unitId = cue.unitId or "", displayName = cue.displayName or "", appearance = cue.appearance,
+			dealt = 0, taken = 0, healing = 0, protection = 0, shown = {} }
+		self.Members[index] = info
+		self.ByUnit[info.unitId] = index
+		local row = self:GetRow(index)
+		if not isvalid(row) then return end
+		row.Enable = true
+		self:SetText(row, "Name", info.displayName)
+		local frame = row:GetChildByName("Frame", false)
+		local mask = isvalid(frame) and frame:GetChildByName("PortraitMask", false) or nil
+		self:ApplyPortrait(isvalid(mask) and mask:GetChildByName("Avatar", false) or nil, info.appearance)
+		self.Dirty = true
+		log("[VRF] DE-LIVE-ANALYSIS MEMBER index=" .. tostring(index) .. " unit=" .. info.unitId
+			.. " name=" .. info.displayName .. " portrait=" .. tostring(info.appearance ~= nil))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCue(table cue)
+		-- Mirrors the server's credit rules so the bars track the fight as it is shown.
+		if not self.Running or cue == nil then return end
+		local kind = string.upper(cue.type or "")
+		if kind == "DAMAGE" then
+			local amount = cue.amount or 0
+			self:Credit(cue.sourceId, "dealt", amount)
+			self:Credit(cue.targetId, "taken", amount)
+			-- Absorption drains shield stacks in the order they were added, crediting each provider;
+			-- whatever is left was mana guard, which the server credits to the target itself.
+			local left = cue.absorbed or 0
+			for _, stack in ipairs(self.Shields[cue.targetId or ""] or {}) do
+				if left <= 0 then break end
+				local take = math.min(left, stack.amount)
+				if take > 0 then
+					stack.amount -= take
+					left -= take
+					self:Credit(stack.sourceId, "protection", take)
+				end
+			end
+			if left > 0 then self:Credit(cue.targetId, "protection", left) end
+		elseif kind == "HEAL" then
+			self:Credit(cue.sourceId, "healing", cue.amount or 0)
+		elseif kind == "SHIELD_ADD" then
+			local key = cue.targetId or ""
+			if self.Shields[key] == nil then self.Shields[key] = {} end
+			table.insert(self.Shields[key], { sourceId = cue.sourceId or "", amount = cue.amount or 0,
+				expireTick = cue.expireTick or 0 })
+		elseif kind == "SHIELD_EXPIRE" then
+			-- One cue per removed stack: drop the first spent or timed-out one.
+			local stacks = self.Shields[cue.targetId or ""] or {}
+			for i, stack in ipairs(stacks) do
+				if stack.amount <= 0 or (cue.tick or 0) >= stack.expireTick then
+					table.remove(stacks, i)
+					break
+				end
+			end
+		elseif kind == "END" then
+			self:SnapToFinal()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Credit(string unitId, string field, number amount)
+		-- Adds to one local info's running total; other units are ignored.
+		local index = self.ByUnit[unitId or ""]
+		local info = index ~= nil and self.Members[index] or nil
+		if info == nil or amount <= 0 then return end
+		info[field] = (info[field] or 0) + amount
+		self.Dirty = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SnapToFinal()
+		-- The server result is authoritative; rows match by a name that is unique among the final rows.
+		for index, info in pairs(self.Members) do
+			local found, count = nil, 0
+			for _, state in ipairs(self.PartyStates or {}) do
+				if state.displayName == info.displayName then found, count = state, count + 1 end
+			end
+			if found ~= nil and count == 1 then
+				log("[VRF] DE-LIVE-ANALYSIS FINAL index=" .. tostring(index)
+					.. " dealt=" .. tostring(info.dealt) .. "/" .. tostring(found.damageDealt or 0)
+					.. " taken=" .. tostring(info.taken) .. "/" .. tostring(found.damageTaken or 0)
+					.. " heal=" .. tostring(info.healing) .. "/" .. tostring(found.healing or 0)
+					.. " guard=" .. tostring(info.protection) .. "/" .. tostring(found.protectionDone or 0))
+				info.dealt, info.taken = found.damageDealt or 0, found.damageTaken or 0
+				info.healing, info.protection = found.healing or 0, found.protectionDone or 0
+			end
+		end
+		self.Dirty = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle()
+		-- Slides the panel out from (or back into) the left edge.
+		if not self.Running then return end
+		self.PanelOpen = not self.PanelOpen
+		self:RefreshArrow()
+		if not self.PanelOpen then self:HideTip() end
+		if self.PanelOpen then
+			_AudioCueLogic:Play("UI_REPORT_OPEN")
+			self.Dirty = true
+		end
+		local first = self.Members[1]
+		log("[VRF] DE-LIVE-ANALYSIS TOGGLE open=" .. tostring(self.PanelOpen)
+			.. " m1dealt=" .. tostring(first ~= nil and first.dealt or -1)
+			.. " m1taken=" .. tostring(first ~= nil and first.taken or -1))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Runs the slide and eases each bar toward its latest share so the graph rises and falls.
+		if not self.Running then return end
+		local target = self.PanelOpen and 1 or 0
+		if self.SlideProgress ~= target then
+			local step = delta / math.max(0.01, _UIPresentationRuleCatalogLogic:GetNumber("LIVE_ANALYSIS_SLIDE_SECONDS"))
+			if target > self.SlideProgress then
+				self.SlideProgress = math.min(1, self.SlideProgress + step)
+			else
+				self.SlideProgress = math.max(0, self.SlideProgress - step)
+			end
+			self:ApplySlide()
+		end
+		if self.Panel == nil or not self.Panel.Enable then return end
+		local ease = math.min(1, delta / math.max(0.01, _UIPresentationRuleCatalogLogic:GetNumber("LIVE_ANALYSIS_BAR_EASE_SECONDS")))
+		self:RenderRows(ease)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshArrow()
+		-- ">" invites opening; the down arrow marks the panel as shown below the toggle.
+		if isvalid(self.ArrowClosed) then self.ArrowClosed.Enable = not self.PanelOpen end
+		if isvalid(self.ArrowOpen) then self.ArrowOpen.Enable = self.PanelOpen end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySlide()
+		-- Ease-out from fully off the left edge to the authored home spot.
+		if not isvalid(self.Panel) then return end
+		local p = self.SlideProgress
+		self.Panel.Enable = p > 0
+		local width = self.Panel.UITransformComponent.RectSize.x + self.PanelHome.x
+		local eased = 1 - (1 - p) * (1 - p) * (1 - p)
+		self.Panel.UITransformComponent.anchoredPosition = Vector2(self.PanelHome.x - width * (1 - eased), self.PanelHome.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRows(number ease)
+		-- Writes values immediately and moves each bar a step toward its share of the party total.
+		local totals = { dealt = 0, taken = 0, support = 0 }
+		for _, info in pairs(self.Members) do
+			totals.dealt += info.dealt
+			totals.taken += info.taken
+			totals.support += info.healing + info.protection
+		end
+		for index, info in pairs(self.Members) do
+			local row = self:GetRow(index)
+			if isvalid(row) then
+				if self.Dirty then
+					self:SetText(row, "DamageValue", tostring(math.floor(info.dealt)))
+					self:SetText(row, "TakenValue", tostring(math.floor(info.taken)))
+					self:SetText(row, "SupportValue", tostring(math.floor(info.healing + info.protection)))
+				end
+				local shares = {
+					dealt = totals.dealt > 0 and info.dealt / totals.dealt or 0,
+					taken = totals.taken > 0 and info.taken / totals.taken or 0,
+					healing = totals.support > 0 and info.healing / totals.support or 0,
+					protection = totals.support > 0 and info.protection / totals.support or 0 }
+				for key, share in pairs(shares) do
+					local shown = info.shown[key] or 0
+					local nextValue = shown + (share - shown) * ease
+					if math.abs(share - nextValue) < 0.001 then nextValue = share end
+					info.shown[key] = nextValue
+				end
+				self:SetSegment(row, "DamageBar", "Fill", info.shown.dealt, 0)
+				self:SetSegment(row, "TakenBar", "Fill", info.shown.taken, 0)
+				self:SetSegment(row, "SupportBar", "HealingFill", info.shown.healing, 0)
+				self:SetSegment(row, "SupportBar", "ShieldFill", info.shown.protection, info.shown.healing)
+			end
+		end
+		self.Dirty = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSegment(Entity row, string barName, string fillName, number share, number start)
+		-- Sizes a left-pivoted fill inside its authored track (track size is the layout source).
+		local bar = row:GetChildByName(barName, false)
+		local fill = isvalid(bar) and bar:GetChildByName(fillName, false) or nil
+		if not isvalid(fill) then return end
+		local track = bar.UITransformComponent.RectSize
+		local clamped = math.max(0, math.min(1, share))
+		local width = track.x * clamped
+		fill.UITransformComponent.RectSize = Vector2(width, fill.UITransformComponent.RectSize.y)
+		fill.UITransformComponent.anchoredPosition = Vector2(track.x * math.max(0, math.min(1, start)), 0)
+		fill.Enable = width >= 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPortrait(Entity avatar, table appearance)
+		-- Face crop like the combat report: oversized avatar inside the row mask, posed still.
+		if not isvalid(avatar) then return end
+		avatar.Enable = false
+		if appearance == nil or avatar.CostumeManagerComponent == nil then return end
+		_AvatarAppearanceUILogic:Apply(avatar, appearance)
+		if avatar.AvatarGUIRendererComponent ~= nil then
+			avatar.AvatarGUIRendererComponent.PlayRate = 0
+			avatar.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.None
+		end
+		avatar.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowTip(Entity row, Entity icon, string metric)
+		-- One-line name of the hovered metric, placed just above its icon in panel space.
+		if not self.Running or not isvalid(self.Tooltip) or not isvalid(row) or not isvalid(icon) then return end
+		local keys = { Damage = "ui.autobattler.report.tip_damage", Taken = "ui.autobattler.report.tip_taken",
+			Support = "ui.autobattler.report.tip_support" }
+		if self.TooltipLabel ~= nil then self.TooltipLabel.Text = _PresentationCopyCatalogLogic:Text(keys[metric] or "") end
+		local rowPos = row.UITransformComponent.anchoredPosition
+		local iconPos = icon.UITransformComponent.anchoredPosition
+		self.Tooltip.UITransformComponent.anchoredPosition = Vector2(rowPos.x + iconPos.x, rowPos.y + iconPos.y + 4)
+		self.Tooltip.Enable = true
+		log("[VRF] DE-LIVE-ANALYSIS TIP metric=" .. metric)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTip()
+		-- Pointer left the icon.
+		if isvalid(self.Tooltip) then self.Tooltip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity SkillRow(string unitId)
+		-- The Skills strip under the row bound to this local party unit, while a battle is running.
+		local index = self.Running and self.ByUnit[unitId or ""] or nil
+		local row = index ~= nil and self:GetRow(index) or nil
+		return isvalid(row) and row:GetChildByName("Skills", false) or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity GetRow(integer index)
+		-- Resolves the three authored rows.
+		if index == 1 then return self.Row1 end
+		if index == 2 then return self.Row2 end
+		if index == 3 then return self.Row3 end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity row, string childName, string value)
+		-- Writes one row label when the child exists.
+		local child = row:GetChildByName(childName, false)
+		if isvalid(child) and child.TextGUIRendererComponent ~= nil then child.TextGUIRendererComponent.Text = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void End(string reason)
+		-- Hides the toggle and panel and drops the tally; the open/closed choice is kept.
+		local wasRunning = self.Running
+		self.Running = false
+		self.Members, self.ByUnit, self.Shields = {}, {}, {}
+		self.PartyStates = nil
+		self.Dirty = false
+		self:HideTip()
+		if isvalid(self.Panel) then self.Panel.Enable = false end
+		if isvalid(self.Root) then self.Root.Enable = false end
+		if wasRunning then log("DE-LIVE-ANALYSIS END reason=" .. tostring(reason)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the toggle handler.
+		if self.Handlers.toggle ~= nil and self.ToggleButton ~= nil then
+			self.ToggleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.toggle)
+		end
+		for _, entry in ipairs(self.Handlers.icons or {}) do
+			if isvalid(entry.entity) then
+				entry.entity:DisconnectEvent(UITouchEnterEvent, entry.enter)
+				entry.entity:DisconnectEvent(UITouchExitEvent, entry.exit)
+			end
+		end
+		self.Handlers = {}
+	end
+
+end

@@ -1,0 +1,207 @@
+@Logic
+script ManualExplorationBrawlPresenterLogic extends Logic
+
+	-- Brawl clouds on the map-node screen (2026-10-13). Where other squads fight each other, or someone is
+	-- fighting a disclosed boss, a sandy dust cloud scuffles over the node and a white sword-clash flash pops
+	-- above it, one at a time. GraphHost/BrawlLayer scrolls with the node layers; each site clones the authored
+	-- BrawlPrefab (Dust puffs + Flash). Which nodes get a cloud is ManualExplorationMapViewPolicyLogic.BuildBrawlSites.
+	property Entity Layer = nil
+	property Entity Template = nil
+	property table Slots = nil
+	property table Puffs = nil
+	property Vector2 FlashSize = Vector2(0, 0)
+	property number Elapsed = 0
+	property integer ActiveCount = 0
+	property Vector2 CameraOffset = Vector2(0, 0)
+	property string LoggedSites = "-"
+
+	@ExecSpace("ClientOnly")
+	method boolean Bind()
+		-- Resolves the authored layer once per open session and remembers each puff's authored rest pose.
+		if isvalid(self.Layer) and isvalid(self.Template) then return true end
+		self.Layer = _EntityService:GetEntityByPath(
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/BrawlLayer")
+		self.Template = isvalid(self.Layer) and self.Layer:GetChildByName("BrawlPrefab") or nil
+		if not isvalid(self.Template) then
+			log_error("DE-MANUAL BRAWL_LAYER_MISSING")
+			return false
+		end
+		self.Template.Enable = false
+		self.Puffs = {}
+		for index, name in ipairs({ "DustBack", "DustLeft", "DustRight", "DustFront" }) do
+			local puff = self.Template:GetChildByName(name)
+			if isvalid(puff) then
+				table.insert(self.Puffs, { name = name, phase = index * 1.7,
+					x = puff.UITransformComponent.anchoredPosition.x, y = puff.UITransformComponent.anchoredPosition.y,
+					w = puff.UITransformComponent.RectSize.x, h = puff.UITransformComponent.RectSize.y })
+			end
+		end
+		local flash = self.Template:GetChildByName("Flash")
+		if isvalid(flash) then self.FlashSize = flash.UITransformComponent.RectSize end
+		self.Slots = self.Slots or {}
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color StyleColor(string styleId)
+		-- Reads one authored palette row; a missing row draws nothing rather than a wrong color.
+		local rgba = _ManualExplorationPresentationCatalogLogic:GetColor(styleId)
+		if rgba == nil then
+			log_error("DE-MANUAL MAP_STYLE_COLOR_MISSING styleId=" .. styleId)
+			return Color(0, 0, 0, 0)
+		end
+		return Color(rgba.r, rgba.g, rgba.b, rgba.a)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Sync(table manual, table party)
+		-- Shows one cloud per brawl site and hides clouds whose fight is over.
+		if not self:Bind() then return end
+		local sites = _ManualExplorationMapViewPolicyLogic:BuildBrawlSites(manual, party)
+		local live, names = {}, {}
+		for _, site in ipairs(sites) do
+			local slot = self:Acquire(site.nodeId)
+			if slot ~= nil then
+				live[site.nodeId] = true
+				slot.entity.UITransformComponent.anchoredPosition = site.position
+				slot.entity.Enable = true
+				table.insert(names, site.kind .. ":" .. site.nodeId)
+			end
+		end
+		self.ActiveCount = 0
+		for nodeId, slot in pairs(self.Slots) do
+			if live[nodeId] then
+				self.ActiveCount += 1
+			elseif isvalid(slot.entity) and slot.entity.Enable then
+				slot.entity.Enable = false
+			end
+		end
+		self.Layer.Enable = true
+		self.Layer.UITransformComponent.anchoredPosition = self.CameraOffset
+		-- Every render pass syncs; only a changed set of sites is logged.
+		local signature = table.concat(names, ",")
+		if signature ~= self.LoggedSites then
+			self.LoggedSites = signature
+			log("[VRF] DE-MANUAL BRAWL_SYNC sites=" .. tostring(#sites) .. " at=" .. signature)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Acquire(string nodeId)
+		-- One pooled cloud per node; a node keeps its clone (and scuffle phase) for the whole session.
+		local slot = self.Slots[nodeId]
+		if slot ~= nil and isvalid(slot.entity) then return slot end
+		local entity = self.Template:Clone("Brawl_" .. nodeId)
+		if not isvalid(entity) then return nil end
+		local seed = 0
+		for index = 1, #nodeId do seed = (seed * 31 + string.byte(nodeId, index)) % 9973 end
+		slot = { entity = entity, seed = seed, phase = (seed % 100) / 37, cycle = -1, parts = {} }
+		for _, puff in ipairs(self.Puffs) do
+			local part = entity:GetChildByName(puff.name)
+			if isvalid(part) then
+				part.SpriteGUIRendererComponent.Color = self:StyleColor("MAP_BRAWL_DUST")
+				slot.parts[puff.name] = part
+			end
+		end
+		slot.flash = entity:GetChildByName("Flash")
+		self.Slots[nodeId] = slot
+		return slot
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCamera(Vector2 offset)
+		-- Scrolls with the node layers. The camera can move before the first sync binds the layer, so the
+		-- offset is kept for Sync (the fog had exactly that first-entry drift).
+		self.CameraOffset = offset
+		if isvalid(self.Layer) then self.Layer.UITransformComponent.anchoredPosition = offset end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Screens without a run never show a brawl.
+		for _, slot in pairs(self.Slots or {}) do
+			if isvalid(slot.entity) then slot.entity.Enable = false end
+		end
+		self.ActiveCount = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release()
+		-- The map pool is being rebuilt; clones go with it and bindings resolve again on open.
+		for _, slot in pairs(self.Slots or {}) do
+			if isvalid(slot.entity) then slot.entity:Destroy() end
+		end
+		self.Slots = {}
+		self.ActiveCount = 0
+		self.LoggedSites = "-"
+		self.Layer = nil
+		self.Template = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Animate(table slot, boolean reduced)
+		-- Puffs shove and swell out of step ("투닥투닥"); a clash flash pops at a fresh spot above the dust
+		-- each beat, flares and fades. Reduced motion keeps the dust still and the flash steady.
+		local catalog = _ManualExplorationPresentationCatalogLogic
+		local t = self.Elapsed + slot.phase
+		local omega = 2 * math.pi * catalog:GetNumber("MAP_BRAWL_JIGGLE_HZ")
+		local shove = reduced and 0 or catalog:GetNumber("MAP_BRAWL_JIGGLE_PX")
+		local pulse = reduced and 0 or catalog:GetNumber("MAP_BRAWL_PULSE")
+		for _, puff in ipairs(self.Puffs) do
+			local part = slot.parts[puff.name]
+			if isvalid(part) then
+				local k = puff.phase
+				local scale = 1 + pulse * math.sin(omega * 2 * t + k)
+				part.UITransformComponent.anchoredPosition = Vector2(puff.x + shove * math.sin(omega * t + k),
+					puff.y + shove * math.abs(math.sin(omega * 1.3 * t + k)))
+				part.UITransformComponent.RectSize = Vector2(puff.w * scale, puff.h * scale)
+			end
+		end
+		local flash = slot.flash
+		if not isvalid(flash) then return end
+		local period = math.max(0.1, catalog:GetNumber("MAP_BRAWL_FLASH_SECONDS"))
+		local cycle = math.floor(t / period)
+		if cycle ~= slot.cycle then
+			slot.cycle = cycle
+			local spreadX = catalog:GetNumber("MAP_BRAWL_FLASH_X_SPREAD")
+			-- Squared twice modulo a prime, so consecutive beats land far apart instead of sliding in a line.
+			local hash = ((cycle + 1) * 7919 + slot.seed * 104729) % 1000003
+			hash = (hash * hash + slot.seed) % 1000003
+			hash = (hash * hash + cycle) % 1000003
+			local x = ((hash % 1000) / 999 * 2 - 1) * spreadX
+			local y = catalog:GetNumber("MAP_BRAWL_FLASH_Y_MIN")
+				+ ((hash // 1000) % 1000) / 999 * catalog:GetNumber("MAP_BRAWL_FLASH_Y_SPREAD")
+			flash.UITransformComponent.anchoredPosition = Vector2(x, y)
+			flash.UITransformComponent.UIRotation = Vector3(0, 0, ((hash // 7) % 41) - 20)
+		end
+		local u = (t - cycle * period) / period
+		local color = self:StyleColor("MAP_BRAWL_FLASH")
+		local grow, alpha = 1, color.a
+		if not reduced then
+			grow = 0.45 + 0.75 * math.min(1, u / 0.18)
+			alpha = color.a * (u < 0.18 and 1 or math.max(0, 1 - (u - 0.18) / 0.42))
+		end
+		flash.UITransformComponent.RectSize = Vector2(self.FlashSize.x * grow, self.FlashSize.y * grow)
+		flash.SpriteGUIRendererComponent.Color = Color(color.r, color.g, color.b, alpha)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Animates live clouds only while the map is on screen.
+		if self.ActiveCount <= 0 or not isvalid(self.Layer) or not self.Layer.EnabledInHierarchy then return end
+		self.Elapsed += delta
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		for _, slot in pairs(self.Slots) do
+			if isvalid(slot.entity) and slot.entity.Enable then self:Animate(slot, reduced) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Pooled clones belong to the UI tree; only bindings are dropped here.
+		self.Layer = nil
+		self.Template = nil
+		self.Slots = nil
+	end
+
+end

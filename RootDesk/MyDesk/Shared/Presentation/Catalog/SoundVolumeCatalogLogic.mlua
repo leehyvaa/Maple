@@ -1,0 +1,59 @@
+@Logic
+script SoundVolumeCatalogLogic extends Logic
+	property table PercentByKey = nil
+
+	@ExecSpace("ClientOnly")
+	method void EnsureLoaded()
+		-- Missing rows retain the released mix: 50 percent is a gain of exactly one.
+		if self.PercentByKey ~= nil then return end
+		local values = {}
+		local data = _DataService:GetTable("SoundVolumeData")
+		if data ~= nil then
+			for row = 1, data:GetRowCount() do
+				local key = data:GetCell(row, "soundRuid") or ""
+				local value = tonumber(data:GetCell(row, "volumePercent"))
+				if #key ~= 32 or string.match(key, "^[%x]+$") == nil or values[key] ~= nil or type(value) ~= "number" or not self:ValidPercent(value) then
+					log_error("DE-AUDIO VOLUME_CATALOG_INVALID row=" .. tostring(row))
+					self.PercentByKey = {}
+					return
+				end
+				values[key] = value
+			end
+		end
+		self.PercentByKey = values
+	end
+
+	method boolean ValidPercent(number value)
+		-- Accept only finite integer percentages within the editing range.
+		return value ~= nil and value == value and value >= 0 and value <= 100 and value == math.floor(value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number GetPercent(string soundRuid)
+		-- All catalogue entries sharing this sound resource share one adjustment.
+		self:EnsureLoaded()
+		local value = self.PercentByKey[soundRuid]
+		if value == nil then return 50 end
+		return value
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Scale(string soundRuid, number authoredVolume)
+		-- Apply gain before the existing personal bus mix and final native output ceiling.
+		return authoredVolume * self:GetPercent(soundRuid) / 50
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Commit(table values)
+		-- Only an acknowledged Maker file save/load may replace the current runtime mix.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return false end
+		local clean = {}
+		for key, value in pairs(values) do
+			if type(key) ~= "string" or #key ~= 32 or string.match(key, "^[%x]+$") == nil
+				or type(value) ~= "number" or not self:ValidPercent(value) then return false end
+			clean[key] = value
+		end
+		self.PercentByKey = clean
+		return true
+	end
+end

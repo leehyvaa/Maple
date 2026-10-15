@@ -107,8 +107,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true),
 			tostring(hiddenHealth ~= nil and hiddenHealth.engaged == true),
 			tostring(hiddenHealth ~= nil and (hiddenHealth.monsterId or "") or ""),
+			tostring(graph ~= nil and (graph.bossNodeId or "") or ""),
 			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or ""),
+			tostring(environment ~= nil and environment.invasionActive == true),
 			tostring(environment ~= nil and (environment.erosionRevision or 0) or 0),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and environment.dimensionalInvader.active == true),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and environment.dimensionalInvader.defeated == true),
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
 				and environment.dimensionalInvader.nodeId or ""),
 			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
@@ -238,6 +244,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				and party.lastNodeId ~= nil and party.lastNodeId ~= "" then
 				cameraNodeId = party.lastNodeId
 			end
+			-- A lost battle's pushback is walked after the map is revealed; until then the camera stays on
+			-- the battle node so the reveal never shows the destination first.
+			local retreatFrom = _ManualCombatOutcomePresenterLogic:GetRetreatCameraNodeId(view.GetRun(),
+				view.GetManual ~= nil and view.GetManual() or nil)
+			if retreatFrom ~= "" then cameraNodeId = retreatFrom end
 			view.ApplyMapCamera(view.GetNodePosition(cameraNodeId))
 		end
 		self:SupportApplyPartyMarkerAppearance(view, party)
@@ -256,6 +267,13 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
 			_ManualExplorationMapPresenterLogic:RenderEdges(edgeDTOs)
 		end
+		-- The fog follows the same disclosure; a reopened screen (fog hidden by ClearMapGraph) syncs again.
+		if graphDirty or not _ManualExplorationFogPresenterLogic:IsShowing() then
+			_ManualExplorationFogPresenterLogic:Sync(view.GetRun() ~= nil and tostring(view.GetRun().runId or "") or "",
+				view.GetManual(), party)
+		end
+		-- Brawl clouds follow rival clashes and boss engagement, which neither render signature tracks.
+		_ManualExplorationBrawlPresenterLogic:Sync(view.GetManual(), party)
 		local detailSignature = self:BuildDetailRenderSignature(view.GetManual(), party,
 			view.GetRun() ~= nil and (view.GetRun().runId or "") or "")
 		local detailDirty = detailSignature ~= view.GetMapDetailRenderSignature()
@@ -642,10 +660,13 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			markerAvatar.AvatarGUIRendererComponent.FlipX = horizontalDelta > 0
 		end
 		view.ApplyMapCamera(fromPosition)
+		_ManualExplorationFogPresenterLogic:BeginWalk(fromPosition)
 		-- A received destination is not an arrived scouting position during the walk animation.
 		local manual = view.GetManual ~= nil and view.GetManual() or nil
 		if manual ~= nil then
 			manual.presentationObservationNodeId = fromNodeId
+			-- Callers capture before replacing/mutating the snapshot. Missing history must disclose nothing.
+			manual.presentationBossObservation = manual.presentationBossObservation or {}
 			local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 			if party ~= nil then
 				_ManualExplorationMapPresenterLogic:RenderNodes(_ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(manual,party,{}))
@@ -666,15 +687,21 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
 			view.ApplyMapCamera(focusPosition)
 			if progress >= 1 then
-				if manual ~= nil then manual.presentationObservationNodeId = nil end
+				if manual ~= nil then
+					manual.presentationObservationNodeId = nil
+					manual.presentationBossObservation = nil
+				end
 				_TimerService:ClearTimer(view.GetMarkerTimerId())
 				view.SetMarkerTimerId( 0)
+				_ManualExplorationFogPresenterLogic:EndWalk()
 				view.PlayAvatarBodyState(view.GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Stand, false,
 					_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
 				local result = view.GetPendingCommandResult()
 				view.SetPendingCommandResult( nil)
 				if result ~= nil then
 					view.PresentCommandResult(result, _HttpService:JSONEncode(result))
+				elseif view.Render ~= nil then
+					view.Render()
 				end
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0))
@@ -683,6 +710,56 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId
 				.. " replaySpeed=" .. tostring(view.GetAutoReplayActive() and view.GetAutoReplaySpeed() or 1))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportAnimatePartyPath(string sessionKey, table path)
+		-- Walks the party marker hop by hop along a committed pushback path (2026-10-13), so a lost battle
+		-- reads as a retreat instead of a teleport. The snapshot already holds the destination.
+		local view = self:GetContext(sessionKey)
+		if view == nil or path == nil or #path < 2 or not isvalid(view.GetPartyMarker()) then return false end
+		if view.GetMarkerTimerId() > 0 then _TimerService:ClearTimer(view.GetMarkerTimerId()) end
+		local points = {}
+		for _, nodeId in ipairs(path) do table.insert(points, view.GetNodePosition(nodeId)) end
+		local hopSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then hopSeconds = 0.01 end
+		local markerAvatar = view.GetPartyMarkerAvatar()
+		local hop = 0
+		local hopStarted = 0
+		local beginHop = function(index)
+			hop = index
+			hopStarted = _UtilLogic.ElapsedSeconds
+			local dx = points[index + 1].x - points[index].x
+			if isvalid(markerAvatar) and isvalid(markerAvatar.AvatarGUIRendererComponent) and math.abs(dx) > 0.000001 then
+				markerAvatar.AvatarGUIRendererComponent.FlipX = dx > 0
+			end
+		end
+		beginHop(1)
+		view.ApplyMapCamera(points[1])
+		_ManualExplorationFogPresenterLogic:BeginWalk(points[1])
+		view.PlayAvatarBodyState(markerAvatar, MapleAvatarBodyActionState.Walk, true,
+			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
+		log("[VRF] DE-MANUAL RETREAT_WALK_START hops=" .. tostring(#path - 1) .. " path=" .. table.concat(path, ">"))
+		view.SetMarkerTimerId(_TimerService:SetTimerRepeat(function()
+			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - hopStarted) / hopSeconds)
+			local eased = progress * progress * (3 - 2 * progress)
+			local a, b = points[hop], points[hop + 1]
+			view.ApplyMapCamera(Vector2(a.x + (b.x - a.x) * eased, a.y + (b.y - a.y) * eased))
+			if progress < 1 then return end
+			if hop + 1 < #points then
+				beginHop(hop + 1)
+				return
+			end
+			_TimerService:ClearTimer(view.GetMarkerTimerId())
+			view.SetMarkerTimerId(0)
+			_ManualExplorationFogPresenterLogic:EndWalk()
+			view.PlayAvatarBodyState(markerAvatar, MapleAvatarBodyActionState.Stand, false,
+				_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
+			log("[VRF] DE-MANUAL RETREAT_WALK_DONE to=" .. tostring(path[#path]))
+			if view.SetMapGraphRenderSignature ~= nil then view.SetMapGraphRenderSignature("") end
+			if view.Render ~= nil then view.Render() end
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -814,6 +891,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			log_warning("DE-REWARD RESUME_ABORT reason=SESSION_INACTIVE active="
 				.. tostring(view.GetSessionActive()) .. " hasRun=" .. tostring(view.GetRun() ~= nil))
 			return
+		end
+		-- The activity scene stayed behind its reward popup; it ends here, before the map comes back (2026-10-14).
+		if view.GetTemp ~= nil and view.GetTemp().RewardHeldScene == true then
+			view.ResetTransientPresentation("REWARD_SCENE_RELEASED")
+			log("DE-MANUAL REWARD_SCENE_RELEASED")
 		end
 		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then
 			_LiveAutoExplorationHandoffLogic:Resume(sessionKey)

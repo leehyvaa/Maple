@@ -140,7 +140,7 @@ class MonsterSkills(unittest.TestCase):
             for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
                 ui.Filtered[1]={monster=true,sourceSkillKey=id}
                 ui:RenderMonsterDetails()
-                assert(string.find(labels['/Details'],'Lv1',1,true))
+                assert(string.find(labels['/Details'],'Lv.1',1,true))
                 assert(string.find(labels['/Status'],'%',1,true) or string.find(labels['/Status'],'신규 드롭 없음',1,true)
                     or string.find(labels['/Status'],'획득 불가',1,true))
             end
@@ -148,17 +148,17 @@ class MonsterSkills(unittest.TestCase):
             -- the per-dungeon-grade BOSS_TIER_SKILL_STONE_CHANCE_BP column for that skill's grade.
             ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_normal_mano'}
             ui.ShowDropInfo=true;ui:RenderMonsterDetails()
-            assert(string.find(labels['/Details'],'기본 8% · 1권',1,true))
+            assert(string.find(labels['/Details'],'기본 8% · 1개',1,true))
             -- 2026-10-03 regrade: root_crush is the hidden boss's EPIC (grade 3) skill, rift_slam the
             -- dimensional boss's RARE (grade 2) skill.
             ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_hidden_stumpy__root_crush'}
             ui:RenderMonsterDetails()
-            assert(string.find(labels['/Details'],'상급 20% · 1권',1,true))
-            assert(string.find(labels['/Details'],'최상급 12% · 1권',1,true))
+            assert(string.find(labels['/Details'],'상급 20% · 1개',1,true))
+            assert(string.find(labels['/Details'],'최상급 12% · 1개',1,true))
             ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_dimensional_forest__rift_slam'}
             ui:RenderMonsterDetails()
-            assert(string.find(labels['/Details'],'하급 12% · 1권',1,true))
-            assert(string.find(labels['/Details'],'중급 30% · 1권',1,true))
+            assert(string.find(labels['/Details'],'하급 12% · 1개',1,true))
+            assert(string.find(labels['/Details'],'중급 30% · 1개',1,true))
             assert(labels['/Tier4']=='효과 설명')
             Environment={IsMakerPlay=function() return true end,IsPublishedPlay=function() return false end}
             Vector2=function(x,y) return {x=x,y=y} end

@@ -41,13 +41,17 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 				if reason == "NODE_CONSUMED" then return "NONE" end
 				if reason == "BOSS_SESSION_WAITING" then
 					-- Join every co-located squad before yielding to the shared authority clock.
-					stopReason = reason
-					run.stopReason = reason
+					if stopReason ~= "REPLAY" then
+						stopReason = reason
+						run.stopReason = reason
+					end
 					log("DE-DIMENSIONAL-BOSS SHARED_WAIT party=" .. tostring(party.partyId))
 				elseif reason == "REPLAY" then
 					if party.partyId == run.playerPartyId and run.autoMode ~= true then
+						stopReason = "REPLAY"
 						run.stopReason = "REPLAY"
-						return "REPLAY"
+						if run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then return "REPLAY" end
+						continue
 					end
 					local combat = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party,
 						run.dungeonId or "", { combatCount = 0 })
@@ -70,7 +74,7 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 		-- Steps the dimensional invader using its existing random-node action gauge.
 		local dimensional = run ~= nil and run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional == nil or dimensional.active ~= true or dimensional.defeated == true
-			or dimensional.encounterState == "ENGAGED" then
+			or _ExplorationRunQueryLogic:IsBossMovementLocked(run, "DIMENSIONAL") then
 			return { ok = true, stopReason = "NONE" }
 		end
 

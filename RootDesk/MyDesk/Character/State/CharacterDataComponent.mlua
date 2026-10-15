@@ -302,13 +302,10 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table RemoveForMarket(string characterId, integer expectedVersion, string clientActionId, any pendingJobs)
 		local pendingJobsHandle = pendingJobs
-		-- Performs remove for market within the script's declared authority.
+		-- Release replay is owned by the fingerprint-bound market reservation/outbox, not the shared last action.
 		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
-		end
-		if data.lastActionId == clientActionId then
-			return { ok = true, code = "OK", mutated = false, duplicate = true, version = data.dataVersion }
 		end
 		if data.dataVersion ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }

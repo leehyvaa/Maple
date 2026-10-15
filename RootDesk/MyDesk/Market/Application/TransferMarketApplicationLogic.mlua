@@ -2,6 +2,8 @@
 script TransferMarketApplicationLogic extends Logic
 
 	property integer MinimumActiveRoster = 0
+	property integer ReleaseRecoveryReadLimit = 8
+	property integer ReleaseRecoveryRetryMs = 30000
 
 	@ExecSpace("ServerOnly")
 	method integer GetMinimumActiveRoster()
@@ -36,12 +38,17 @@ script TransferMarketApplicationLogic extends Logic
 		-- Application owns domain mutation and retries it against each freshly loaded
 		-- aggregate. The lower storage port only supplies state and an opaque CAS token.
 		local maxAttempts = _TransferMarketStorageLogic:GetMaxCasRetries()
+		local committedReleases = nil
 		for attempt = 1, maxAttempts do
 			local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
 			if not loaded.ok then
 				return loaded
 			end
 			local state = _TransferMarketLogic:NormalizeState(_TransferMarketStorageLogic:CloneJsonTable(loaded.state))
+			if action == "REFRESH" then
+				if committedReleases == nil then committedReleases = self:FindCommittedReleases(state) end
+				args.committedReleases = committedReleases
+			end
 			if action == "RESERVE_RELEASE" then
 				local key = _TransferMarketStorageLogic:RetiredReleaseKey(args.sellerProfileCode, args.operationId)
 				local prior = _TransferMarketStorageLogic:ReadRetiredRecord(args.sellerProfileCode, key)
@@ -75,20 +82,12 @@ script TransferMarketApplicationLogic extends Logic
 			if not result.mutated then
 				return result
 			end
-			if action == "RESERVE_RELEASE" and not _TransferMarketStorageLogic:CanStoreBidState(result.state,
-				_TransferMarketLogic:FutureSettlementGrowthBytes(result.state)) then
-				return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = loaded.durable }
-			end
 			local saved = nil
 			if action == "RECONCILE_RELEASES" or action == "ACK_ENTITLEMENTS" or action == "ACK_BID" then
 				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, result.state)
 			else
-				if action == "BID" and not _TransferMarketStorageLogic:CanStoreBidState(result.state,
-					_TransferMarketLogic:FutureSettlementGrowthBytes(result.state)) then
-					saved = { ok = false, capacity = true }
-				else
-					saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
-				end
+				-- The storage plan is the write admission check; do not serialize the aggregate again here.
+				saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
 			end
 			if action == "BID" and saved.capacity == true then
 				-- Change the exact CAS token before refunding; an older timed-out bid cannot commit afterwards.
@@ -114,6 +113,40 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		return { ok = false, code = "MARKET_CAS_RETRY_EXHAUSTED", retryable = true,
 			durable = _TransferMarketStorageLogic:IsDurableRelease() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindCommittedReleases(table state)
+		-- Other users can finish publication from saved evidence; absence never cancels another owner's reservation.
+		local now = DateTime.UtcNow.Elapsed
+		local checked = self._T.releaseRecoveryChecked or {}
+		self._T.releaseRecoveryChecked = checked
+		local profiles, due, committed = {}, {}, {}
+		for _, listing in pairs(state.listings or {}) do
+			if type(listing) == "table" and listing.sourceType == "USER_RELEASE" and listing.state == "RELEASE_PENDING"
+				and (listing.sellerProfileCode or "") ~= "" then profiles[listing.sellerProfileCode] = true end
+		end
+		for profile, _ in pairs(checked) do if not profiles[profile] then checked[profile] = nil end end
+		for profile, _ in pairs(profiles) do
+			if checked[profile] == nil or now - checked[profile] >= self.ReleaseRecoveryRetryMs then
+				table.insert(due, profile)
+			end
+		end
+		table.sort(due, function(a, b)
+			if (checked[a] or 0) ~= (checked[b] or 0) then return (checked[a] or 0) < (checked[b] or 0) end
+			return a < b
+		end)
+		for index = 1, math.min(#due, self.ReleaseRecoveryReadLimit) do
+			local profile = due[index]
+			checked[profile] = now
+			local proof = _TransferMarketStorageLogic:LoadReleaseOutbox(profile)
+			if proof.ok then
+				for listingId, _ in pairs(proof.ids) do committed[listingId] = profile end
+			else
+				log_warning("DE-MARKET RELEASE_PROOF_DEFERRED code=" .. tostring(proof.code))
+			end
+		end
+		return committed
 	end
 
 	@ExecSpace("ServerOnly")
@@ -163,7 +196,7 @@ script TransferMarketApplicationLogic extends Logic
 		for _, mail in ipairs(mailbox.mails or {}) do
 			local row = { mailId = mail.mailId or "", title = mail.title or "", message = mail.message or "", sender = mail.sender or "",
 				createdAtUtcMs = mail.createdAtUtcMs or 0, dueDateUtcMs = mail.dueDateUtcMs or 0, isRead = mail.isRead == true }
-			-- Only a won-member mail carries an attachment (the member) and can be claimed.
+			-- Refund and won-member rights carry claimable attachments; result notices do not.
 			if mail.claimable == true then
 				row.claimable = true
 				row.attachmentJson = mail.attachmentJson or ""
@@ -332,6 +365,10 @@ script TransferMarketApplicationLogic extends Logic
 		if not sold.ok then return abort(sold.code) end
 		local removed = characters:RemoveForMarket(characterId, expectedVersion, clientActionId, pending)
 		if not removed.ok then return abort(removed.code) end
+		if removed.mutated ~= true or characters:FindCharacter(characterId) ~= nil then
+			return abort("MARKET_RELEASE_NOT_REMOVED")
+		end
+		log("[VRF] DE-MARKET RELEASE_REMOVAL_CONFIRMED listing=" .. listingId)
 		local releasedLinks = pending:ReleaseCharacterLinks(characterId, clientActionId)
 		if not releasedLinks.ok then return abort(releasedLinks.code) end
 		local queued = pending:EnqueueMarketRelease(listingId, clientActionId)
@@ -433,17 +470,101 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SyncEntitlements(Entity owner, table query)
-		-- Background sync: refunds land and half-finished imports are acknowledged, but a won member waits
-		-- in the market mailbox until the player claims it there (2026-10-10).
+		-- Background reads only finish already-saved grants. New refunds and members wait for mailbox claims.
 		return self:SyncEntitlementsClaiming(owner, query, nil)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SyncEntitlementsClaiming(Entity owner, table query, table claimIds)
+		-- Drain refunds in byte-bounded commits; stop on uncertain ACK before adding further receipt pins.
+		local combined = { ok = true, code = "OK", mutated = false, claimedIds = {}, held = {},
+			arrived = 0, refundCount = 0, refundGold = 0, ackPending = false }
+		local merge = function(result)
+			if not result.ok then
+				-- Earlier batches are already durable. Return their complete projection with the remaining rights.
+				combined.ok = combined.arrived > 0 or combined.refundCount > 0
+				combined.code, combined.partial = result.code, combined.ok
+				return false
+			end
+			for id, value in pairs(result.claimedIds or {}) do combined.claimedIds[id] = value end
+			for id, code in pairs(result.held or {}) do combined.held[id] = code end
+			combined.mutated = result.mutated or combined.mutated
+			combined.arrived = combined.arrived + (result.arrived or 0)
+			combined.refundCount = combined.refundCount + (result.refundCount or 0)
+			combined.refundGold = combined.refundGold + (result.refundGold or 0)
+			combined.ackPending = result.ackPending == true
+			combined.code = result.code or "OK"
+			return not combined.ackPending
+		end
+		-- Resume released auto-grant receipts before planning new grants against the current account size.
+		if not merge(self:SyncEntitlementBatch(owner, query, nil)) or claimIds == nil then return combined end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local refunds = (query.entitlements or {}).refunds or {}
+		local descriptor = #refunds > 0 and _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ResourcesKey) or nil
+		if #refunds > 0 and (descriptor == nil or descriptor.warnBytes == nil or descriptor.maxBytes == nil) then
+			merge({ ok = false, code = "MARKET_STORAGE_POLICY_NOT_READY" })
+			return combined
+		end
+		local cursor = 1
+		while cursor <= #refunds do
+			local batch = {}
+			local activeRun = owner:GetComponent("script.PlayerRunStateComponent")
+			local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+			local draft = resources:PreparePersistenceDraft(activeRun ~= nil and activeRun:GetData() or nil,
+				pendingJobs ~= nil and pendingJobs:GetData() or nil)
+			if not draft.ok then merge(draft) return combined end
+			local candidate = draft.data
+			while cursor <= #refunds do
+				local refund = refunds[cursor]
+				local id = refund.entitlementId
+				if combined.claimedIds[id] == true or (claimIds.ALL ~= true and claimIds[id] ~= true) then
+					cursor += 1
+				else
+					-- The actual grant method also defines the forecast; never estimate receipt size from a fixed count.
+					local simulated = _PlayerResourceSupportLogic:SupportAddGoldOnce(candidate, id, refund.amount)
+					if not simulated.ok then merge(simulated) return combined end
+					local bytes = #(simulated.payloadJson or resources.PayloadJson or "")
+					if bytes > descriptor.maxBytes or (#batch > 0 and bytes > descriptor.warnBytes) then
+						if #batch == 0 then
+							merge({ ok = false, code = "MARKET_REFUND_STORAGE_FULL" })
+							return combined
+						end
+						break
+					end
+					table.insert(batch, refund)
+					cursor += 1
+				end
+			end
+			if #batch > 0 then
+				local batchQuery = { entitlements = { refunds = batch, acquisitions = {} } }
+				if not merge(self:SyncEntitlementBatch(owner, batchQuery, { ALL = true })) then return combined end
+			end
+		end
+		local remainder = self:ProjectAfterEntitlements(query, combined.claimedIds)
+		remainder.entitlements.refunds = {}
+		if #remainder.entitlements.acquisitions > 0 then merge(self:SyncEntitlementBatch(owner, remainder, claimIds)) end
+		return combined
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectAfterEntitlements(table query, table claimedIds)
+		-- Reuse the confirmed read snapshot; paid rights stay hidden even after their local receipt is compacted.
+		local entitlements = { refunds = {}, acquisitions = {} }
+		for _, field in ipairs({ "refunds", "acquisitions" }) do
+			for _, entry in ipairs((query.entitlements or {})[field] or {}) do
+				if (claimedIds or {})[entry.entitlementId] ~= true then table.insert(entitlements[field], entry) end
+			end
+		end
+		return { ok = query.ok, code = query.code, market = query.market, mailbox = query.mailbox, entitlements = entitlements }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SyncEntitlementBatch(Entity owner, table query, table claimIds)
 		-- Apply account rights and their pins atomically; never ACK a rolled-back grant.
-		-- claimIds: nil imports no new member; { ALL = true } or { [entitlementId] = true } imports those.
+		-- claimIds selects refund/member attachments; existing grant receipts only resume their shared ACK.
 		local entitlements = query.entitlements or { refunds = {}, acquisitions = {} }
 		local ids, mutated, arrived, held = {}, false, {}, {}
+		local refundCount, refundGold = 0, 0
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -460,13 +581,22 @@ script TransferMarketApplicationLogic extends Logic
 			if id ~= "schemaVersion" and type(receipt) == "table" then ids[id] = true end
 		end
 		for _, refund in ipairs(entitlements.refunds or {}) do
-			local result = resources:AddGoldOnce(refund.entitlementId, refund.amount)
-			if not result.ok then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return { ok = false, code = result.code, mutated = false, claimedIds = {} }
+			local prior = (resources:GetData().appliedOps or {})[refund.entitlementId]
+			local requested = claimIds ~= nil and (claimIds.ALL == true or claimIds[refund.entitlementId] == true)
+			if prior ~= nil or requested then
+				-- Boolean receipts from the released auto-refund path are backfilled without crediting again.
+				local result = resources:AddGoldOnce(refund.entitlementId, refund.amount)
+				if not result.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return { ok = false, code = result.code, mutated = false, claimedIds = {} }
+				end
+				ids[refund.entitlementId] = true
+				mutated = result.mutated or mutated
+				if prior == nil and result.mutated then
+					refundCount += 1
+					refundGold += refund.amount
+				end
 			end
-			ids[refund.entitlementId] = true
-			mutated = result.mutated or mutated
 		end
 		for _, acquisition in ipairs(entitlements.acquisitions or {}) do
 			local prior = characters:FindMarketAcquisitionReceipt(acquisition.entitlementId)
@@ -512,24 +642,41 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		_RecruitArrivalPresentationLogic:PushArrivals(owner, arrivals)
 		return { ok = true, code = ack.ok and "OK" or "MARKET_ACK_PENDING", mutated = mutated,
-			claimedIds = ids, ackPending = not ack.ok, held = held, arrived = #arrived }
+			claimedIds = ids, ackPending = not ack.ok, held = held, arrived = #arrived,
+			refundCount = refundCount, refundGold = refundGold }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table QueryMarket(Entity owner)
-		-- Recover incomplete bids before presenting balances or claiming market refunds.
+		-- Keep the released read entry point for old clients and command responses.
+		return self:QueryMarketWithOptions(owner, {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueryMarketPage(Entity owner, integer pageIndex, integer pageSize, string filter)
+		-- Treat pagination as untrusted RPC input before any storage or financial work.
+		if not _CoreSchemaLogic:IsFiniteInteger(pageIndex, 1, 9007199254740991)
+			or not _CoreSchemaLogic:IsFiniteInteger(pageSize, 1, _TransferMarketLogic:Rule("PUBLIC_LISTING_MAX_ROWS"))
+			or (filter ~= "ALL" and filter ~= "MY_BIDS") then return self:Result(false, "MARKET_PAGE_INVALID", nil) end
+		return self:QueryMarketWithOptions(owner, { pageIndex = pageIndex, pageSize = pageSize, filter = filter })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueryMarketWithOptions(Entity owner, table options)
+		-- Recover incomplete bids and already-saved grants before presenting a market page.
 		local recovered = self:ReconcileBids(owner)
 		if not recovered.ok then return self:Result(false, recovered.code, nil) end
 		self:ReconcileReleaseOutbox(owner)
 		local profileCode = owner.PlayerComponent.ProfileCode
-		local first = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
+		local args = { profileCode = profileCode, pageIndex = options.pageIndex, pageSize = options.pageSize, filter = options.filter }
+		local first = self:ExecuteMarketCommand("REFRESH", args)
 		if not first.ok then
 			return self:Result(false, first.code, nil)
 		end
 		local synced = self:SyncEntitlements(owner, first)
 		-- A failed refund/import save is not a synchronized balance; preserve the error for client recovery.
 		if not synced.ok then return self:Result(false, synced.code, nil) end
-		local result = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
+		local result = self:ProjectAfterEntitlements(first, synced.claimedIds)
 		local resources = owner:GetComponent("script.PlayerResourceComponent"):GetData()
 		return self:Result(result.ok,
 			result.code,
@@ -584,11 +731,11 @@ script TransferMarketApplicationLogic extends Logic
 		if not query.ok then return self:Result(false, query.code, nil) end
 		local synced = self:SyncEntitlements(owner, query)
 		if not synced.ok then return self:Result(false, synced.code, nil) end
-		local target = nil
-		for _, listing in ipairs(query.market.listings or {}) do
-			if listing.listingId == listingId then target = listing break end
-		end
+		local stored = (query.state or {}).listings ~= nil and query.state.listings[listingId] or nil
+		local target = stored ~= nil and (stored.state == "LISTED" or stored.state == "BIDDING")
+			and _TransferMarketLogic:BuildPublicListing(stored, profileCode, DateTime.UtcNow.Elapsed) or nil
 		if target == nil then return self:Result(false, "LISTING_NOT_AVAILABLE", nil) end
+		if target.remainingMs <= 0 then return self:Result(false, "AUCTION_CLOSED", nil) end
 		if amount < target.minimumBid then return self:Result(false, "BID_AMOUNT_INVALID", nil) end
 		local debit = target.myHighestBid and (amount - target.currentBid) or amount
 		local intent = { operationId = "bid:" .. _UtilLogic:NewGuid(), fingerprint = fingerprint,
@@ -597,12 +744,21 @@ script TransferMarketApplicationLogic extends Logic
 		local prepared = self:PrepareBid(intent)
 		if not prepared.ok then return self:Result(false, prepared.code, nil) end
 		intent.marketVersion = prepared.marketVersion
+		intent.listingVersion = prepared.listingVersion
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not unitOfWork.ok then return self:Result(false, unitOfWork.code, nil) end
 		local spent = resources:BeginMarketBid(clientActionId, intent)
 		if not spent.ok then return self:Result(false, spent.code, nil) end
+		local activeRun = owner:GetComponent("script.PlayerRunStateComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		local capacity = resources:PrepareMarketBidDebit(activeRun ~= nil and activeRun:GetData() or nil,
+			pendingJobs ~= nil and pendingJobs:GetData() or nil)
+		if not capacity.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(false, capacity.code, nil)
+		end
 		local saved = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "MARKET_BID_DEBIT", forceSave = false })
 		if not saved.ok then return self:Result(false, "MARKET_BID_SAVE_FAILED", nil) end
@@ -627,18 +783,29 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		local synced = self:SyncEntitlements(owner, result)
 		if not synced.ok then return self:MailboxResult(false, synced.code, nil) end
-		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = owner.PlayerComponent.ProfileCode })
-		return self:MailboxResult(refreshed.ok, refreshed.code, self:WithAcquisitionMails(owner, refreshed))
+		local projected = self:ProjectAfterEntitlements(result, synced.claimedIds)
+		return self:MailboxResult(true, synced.code, self:WithAcquisitionMails(owner, projected))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table WithAcquisitionMails(Entity owner, table refreshed)
-		-- Every won member still waiting in the shared market record is shown as an unread mail whose attachment
-		-- is the member itself (2026-10-10). The pending acquisition right is the mail: nothing new is stored, so
-		-- rights won before this version show up here too, and claiming the mail is the only way to import one.
+		-- Existing pending refund/member rights are the claimable mails; projection adds no separate mailbox ledger.
+		-- Previously paid/imported rights stay hidden while their durable receipts finish the shared ACK.
 		if refreshed == nil or refreshed.mailbox == nil then return nil end
 		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local mails = {}
+		for _, refund in ipairs((refreshed.entitlements or {}).refunds or {}) do
+			local prior = resources ~= nil and (resources:GetData().appliedOps or {})[refund.entitlementId] or nil
+			if prior == nil then
+				table.insert(mails, { mailId = refund.entitlementId,
+					title = _SystemTextCatalogLogic:Get("market.mail.refund_title"),
+					message = _SystemTextCatalogLogic:Format("market.mail.refund_message", { amount = refund.amount }),
+					sender = _SystemTextCatalogLogic:Get("market.mail.sender"),
+					createdAtUtcMs = refund.createdAtUtcMs or 0, dueDateUtcMs = 0, isRead = false, claimable = true,
+					attachmentJson = _HttpService:JSONEncode({ items = { gold = refund.amount } }) })
+			end
+		end
 		for _, acquisition in ipairs((refreshed.entitlements or {}).acquisitions or {}) do
 			-- An already imported member is only waiting for its shared ACK and must not be offered twice.
 			if characters:FindMarketAcquisitionReceipt(acquisition.entitlementId) == nil
@@ -659,9 +826,9 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimMarketAcquisition(Entity owner, string entitlementId)
-		-- Claims one won member from its market mail ("" claims every one) and plays the recruit reveal.
-		if entitlementId ~= "" and (not _CoreSchemaLogic:IsStableId(entitlementId)
-			or string.sub(entitlementId, 1, 8) ~= "acquire:") then
+		-- Retain the released RPC name: a market attachment can be a won member or an outbid refund.
+		if entitlementId ~= "" and (#entitlementId > 128 or string.match(entitlementId, "^[A-Za-z][A-Za-z0-9_:%-]*$") == nil
+			or (string.sub(entitlementId, 1, 8) ~= "acquire:" and string.sub(entitlementId, 1, 7) ~= "refund:")) then
 			return self:MailboxResult(false, "MARKET_ACQUISITION_INVALID", nil)
 		end
 		local recovered = self:ReconcileBids(owner)
@@ -672,22 +839,22 @@ script TransferMarketApplicationLogic extends Logic
 		if not query.ok then return self:MailboxResult(false, query.code, nil) end
 		local claimIds = entitlementId == "" and { ALL = true } or { [entitlementId] = true }
 		local synced = self:SyncEntitlementsClaiming(owner, query, claimIds)
-		if not synced.ok then return self:MailboxResult(false, synced.code, nil) end
+		local projected = self:ProjectAfterEntitlements(query, synced.claimedIds)
+		local mailbox = self:WithAcquisitionMails(owner, projected)
+		if not synced.ok then return self:MailboxResult(false, synced.code, mailbox) end
 		-- A retried or stale claim finds no pending right and simply returns the current mailbox.
 		local heldCode = ""
 		for _, code in pairs(synced.held or {}) do heldCode = code break end
 		log("DE-MARKET ACQUISITION_CLAIM target=" .. (entitlementId ~= "" and entitlementId or "ALL")
 			.. " arrived=" .. tostring(synced.arrived or 0) .. " held=" .. (heldCode ~= "" and heldCode or "NONE"))
-		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
-		-- The import is already saved, so a failed follow-up refresh answers with the pre-claim listing;
-		-- WithAcquisitionMails drops the members that just arrived from it by their receipts.
-		local mailbox = self:WithAcquisitionMails(owner, refreshed.ok and refreshed or query)
-		if (synced.arrived or 0) == 0 then
+		log("[VRF] DE-MARKET MAIL_CLAIM refunds=" .. tostring(synced.refundCount or 0)
+			.. " refundGold=" .. tostring(synced.refundGold or 0) .. " arrived=" .. tostring(synced.arrived or 0))
+		if (synced.arrived or 0) == 0 and synced.mutated ~= true then
 			if heldCode ~= "" then return self:MailboxResult(false, heldCode, mailbox) end
-			return self:MailboxResult(refreshed.ok, refreshed.code, mailbox)
+			return self:MailboxResult(true, synced.code, mailbox)
 		end
 		-- Some members arrived; a held one keeps its mail and the code tells the client why.
-		return self:MailboxResult(true, heldCode ~= "" and heldCode or "OK", mailbox)
+		return self:MailboxResult(true, heldCode ~= "" and heldCode or synced.code, mailbox)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -696,9 +863,10 @@ script TransferMarketApplicationLogic extends Logic
 		local result = self:ExecuteMarketCommand("READ_MAIL", {
 			profileCode = owner.PlayerComponent.ProfileCode, mailId = mailId })
 		if not result.ok then return self:MailboxResult(result.ok, result.code, result.mailbox) end
-		-- The reply replaces the whole list, so it keeps the won-member mails beside the read one.
-		local refreshed = self:ExecuteMarketCommand("REFRESH", { profileCode = owner.PlayerComponent.ProfileCode })
-		return self:MailboxResult(true, "OK", refreshed.ok and self:WithAcquisitionMails(owner, refreshed) or result.mailbox)
+		-- The read command already owns a complete confirmed snapshot; a second failing read must not hide rights.
+		local projected = { mailbox = result.mailbox,
+			entitlements = _TransferMarketLogic:BuildEntitlements(result.state, owner.PlayerComponent.ProfileCode) }
+		return self:MailboxResult(true, "OK", self:WithAcquisitionMails(owner, projected))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -707,13 +875,9 @@ script TransferMarketApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local data = resources ~= nil and resources:GetData() or nil
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
-		local entries = _MasterDataValueLogic:CopyValue(data.financialOps)
-		for key, entry in pairs(entries or {}) do
-			if type(entry) == "table" and entry.kind == "MARKET_BID"
-				and (entry.status == "DEBITED" or entry.marketAckPending == true) then
-				local result = self:ReconcileOneBid(owner, key, entry)
-				if not result.ok then return result end
-			end
+		for _, row in ipairs(_PlayerResourceMarketDomainLogic:PendingBids(data)) do
+			local result = self:ReconcileOneBid(owner, row.key, row.entry)
+			if not result.ok then return result end
 		end
 		return { ok = true, code = "OK" }
 	end
@@ -775,24 +939,26 @@ script TransferMarketApplicationLogic extends Logic
 		-- Replays the server-owned intent, including the immutable market revision captured before debit.
 		return { listingId = entry.listingId, bidderProfileCode = entry.profileCode,
 			bidderExpeditionName = entry.expeditionName, amount = entry.amount, expectedDebit = entry.debit,
-			operationId = entry.operationId, fingerprint = entry.fingerprint, expectedMarketVersion = entry.marketVersion }
+			operationId = entry.operationId, fingerprint = entry.fingerprint, expectedMarketVersion = entry.marketVersion,
+			expectedListingVersion = entry.listingVersion }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table PrepareBid(table intent)
-		-- Simulate the complete bid before touching gold; bind the eventual CAS to this market revision.
+		-- Preserve the legacy market revision and add the listing revision for newly persisted bid intents.
 		local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
 		if not loaded.ok then return loaded end
 		local state = _TransferMarketLogic:NormalizeState(loaded.state)
 		local version = state.version
+		local listing = state.listings[intent.listingId]
+		local listingVersion = listing ~= nil and listing.version or nil
 		local result = _TransferMarketLogic:ApplyAction(state, "BID", self:BidArguments(intent), DateTime.UtcNow.Elapsed)
 		if not result.ok then return result end
-		if not _TransferMarketStorageLogic:CanStoreBidState(result.state,
-			_TransferMarketLogic:FutureSettlementGrowthBytes(result.state)) then
+		if not _TransferMarketStorageLogic:CanStoreBidState(result.state) then
 			log_warning("DE-MARKET BID_CAPACITY_REJECTED_BEFORE_DEBIT")
 			return { ok = false, code = "MARKET_STORAGE_CAPACITY" }
 		end
-		return { ok = true, code = "OK", marketVersion = version }
+		return { ok = true, code = "OK", marketVersion = version, listingVersion = listingVersion }
 	end
 
 end

@@ -79,28 +79,6 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildMarketNpcSkillSlots(table character, table archetype, integer seed)
-		-- Fills slots from explicit aliases resolved by SkillCatalog instead of manufacturing positional IDs.
-		local slots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
-		local skillCount = self:RollMarketNpcRange(seed, self:Rule("DAILY_SKILL_COUNT_SALT"),
-			archetype.skillCountMin, archetype.skillCountMax)
-		local candidateSeed = _CharacterGenerationCatalogLogic:MixedRoll(seed,
-			self:Rule("DAILY_SKILL_CANDIDATE_SALT"), self:Rule("DAILY_SKILL_CANDIDATE_MODULUS"))
-		local choices = _SkillSelectionPolicyLogic:BuildCandidates(character,
-			archetype.skillCandidateGrade,
-			nil,
-			candidateSeed,
-			skillCount)
-		for index, skillId in ipairs(choices or {}) do
-			if index > 5 then
-				break
-			end
-			slots["slot" .. tostring(index)] = skillId
-		end
-		return slots
-	end
-
-	@ExecSpace("ServerOnly")
 	method table CreateState()
 		-- Creates the empty versioned transfer-market aggregate.
 		return { schemaVersion = 1, version = 1, listings = { schemaVersion = 1 }, listingOrder = { "__ORDER_SENTINEL__" },
@@ -198,11 +176,13 @@ script TransferMarketLogic extends Logic
 		end
 		local promotion = self:RollMarketNpcRange(seed, self:Rule("DAILY_PROMOTION_SALT"),
 			archetype.promotionMin, archetype.promotionMax)
-		-- Levels are continuous; keep the roll inside the band this promotion can legally hold.
+		-- Fresh system members start above the previous cap: Lv10/20/30/40 still belongs to the lower stage.
+		if promotion > _CharacterLifecycleCatalogLogic:GetMaxPromotion() then return nil end
 		local levelCap = _CharacterLifecycleCatalogLogic:GetLevelCap(promotion)
-		local bandFloor = promotion > 0 and _CharacterLifecycleCatalogLogic:GetLevelCap(promotion - 1) or 1
-		local levelLow = math.min(levelCap, math.max(bandFloor, archetype.levelMin))
-		local levelHigh = math.max(levelLow, math.min(levelCap, archetype.levelMax))
+		local bandFloor = promotion > 0 and _CharacterLifecycleCatalogLogic:GetLevelCap(promotion - 1) + 1 or 1
+		local levelLow = math.max(bandFloor, archetype.levelMin)
+		local levelHigh = math.min(levelCap, archetype.levelMax)
+		if levelLow > levelHigh then return nil end
 		local level = self:RollMarketNpcRange(seed, self:Rule("DAILY_LEVEL_SALT"), levelLow, levelHigh)
 		local potential = self:RollMarketNpcRange(seed, self:Rule("DAILY_POTENTIAL_SALT"),
 			archetype.potentialMin, archetype.potentialMax)
@@ -219,17 +199,18 @@ script TransferMarketLogic extends Logic
 			level = level, levelVersion = _CharacterDomainLogic.ContinuousLevelVersion, exp = 0,
 			overflowExp = 0, promotion = promotion, potential = potential, ability = ability,
 			stats = self:BuildMarketNpcStats(seed, ability),
-			uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId(uniqueGrade, seed),
+			uniqueSkillId = _UniqueSkillEvolutionCatalogLogic:RollGeneralUniqueSkill(1, seed),
 			uniqueSkillGrade = uniqueGrade,
-			uniqueSkillLevel = math.min(_SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL"), archetype.uniqueLevelByPromotion[promotionKey]),
-			skillSlots = {}, growthPolicy = { kind = archetype.growthPolicyId },
+			uniqueSkillLevel = promotion + 1,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+			growthPolicy = { kind = archetype.growthPolicyId },
 			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
 			injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false,
 			skillFailStreak = 0, skillFragments = 0 }
 		-- A newly generated promoted member already earned one independent general unique skill per stage.
 		if character.uniqueSkillId == "" then return nil end
-		local unlockedStage = _UniqueSkillEvolutionCatalogLogic:GetUnlockedLevel(character)
+		local unlockedStage = promotion + 1
 		local owned = { stage1 = character.uniqueSkillId }
 		for stage = 2, unlockedStage do
 			local stageSeed = _CharacterGenerationCatalogLogic:StableHash("market-general-unique:"
@@ -239,11 +220,10 @@ script TransferMarketLogic extends Logic
 			owned["stage" .. tostring(stage)] = skillId
 		end
 		character.uniqueSkillsByStage = owned
-		character.uniqueSkillLevel = unlockedStage
 		character.equippedUniqueSkillId = owned["stage" .. tostring(unlockedStage)]
-		character.skillSlots = self:BuildMarketNpcSkillSlots(character, archetype, seed)
-		log("DE-MARKET GENERAL_UNIQUE_GENERATED character=" .. character.characterId
-			.. " acquiredStages=" .. tostring(unlockedStage) .. " equipped=" .. character.equippedUniqueSkillId)
+		log("[VRF] DE-MARKET GENERAL_UNIQUE_GENERATED character=" .. character.characterId
+			.. " level=" .. tostring(level) .. " acquiredStages=" .. tostring(unlockedStage)
+			.. " generalSkills=0 equipped=" .. character.equippedUniqueSkillId)
 		return character
 	end
 
@@ -302,7 +282,7 @@ script TransferMarketLogic extends Logic
 		end
 		state.refunds[profileCode] = state.refunds[profileCode] or {}
 		table.insert(state.refunds[profileCode], { entitlementId = "refund:" .. listingId .. ":" .. _UtilLogic:NewGuid(),
-			listingId = listingId, amount = amount, state = "PENDING" })
+			listingId = listingId, amount = amount, state = "PENDING", createdAtUtcMs = DateTime.UtcNow.Elapsed })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -378,31 +358,8 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer FutureSettlementGrowthBytes(table state)
-		-- Sum positive single-award growth without borrowing savings from another completion/mail eviction.
-		local baseBytes = #_HttpService:JSONEncode(state)
-		local growth = 32
-		for id, listing in pairs(state.listings) do
-			if type(listing) == "table" and (listing.state == "LISTED" or listing.state == "BIDDING")
-				and listing.currentBid > 0 and listing.currentBidderProfileCode ~= "" then
-				local candidate = _MasterDataValueLogic:CopyValue(state)
-				self:FinalizeListing(candidate, id, 9007199254740000)
-				-- Reserve the complete new notification; repeated awards cannot borrow the same oldest-mail eviction.
-				local seller = listing.sellerProfileCode or ""
-				if seller ~= "" then
-					local generated = candidate.mails[seller][#candidate.mails[seller]]
-					candidate.mails[seller] = _MasterDataValueLogic:CopyValue(state.mails[seller] or {})
-					table.insert(candidate.mails[seller], generated)
-				end
-				growth += math.max(0, #_HttpService:JSONEncode(candidate) - baseBytes)
-			end
-		end
-		return growth
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean ProcessDueListings(table state, integer nowUtcMs)
-		-- One byte-checked completion per command; other rights remain queryable for draining.
+		-- Complete every due listing in this revision; the storage port splits large payloads before CAS.
 		local due = {}
 		for id, listing in pairs(state.listings) do
 			if type(listing) == "table" and (listing.state == "LISTED" or listing.state == "BIDDING") then
@@ -411,22 +368,15 @@ script TransferMarketLogic extends Logic
 			end
 		end
 		table.sort(due, function(a, b)
-			if a.unpaid ~= b.unpaid then return a.unpaid end
+			if a.unpaid ~= b.unpaid then return not a.unpaid end
 			if a.deadline ~= b.deadline then return a.deadline < b.deadline end
 			return a.id < b.id
 		end)
 		for _, entry in ipairs(due) do
-			local candidate = _MasterDataValueLogic:CopyValue(state)
-			self:FinalizeListing(candidate, entry.id, nowUtcMs)
-			-- Include revision growth before the ordinary 49,968-byte CAS boundary.
-			if #_HttpService:JSONEncode(candidate) + 32 <= 49968 then
-				self:FinalizeListing(state, entry.id, nowUtcMs)
-				log("DE-MARKET LISTING_FINALIZED listing=" .. entry.id)
-				return true
-			end
+			self:FinalizeListing(state, entry.id, nowUtcMs)
 		end
-		if #due > 0 then log_warning("DE-MARKET SETTLEMENT_CAPACITY_HELD count=" .. tostring(#due)) end
-		return false
+		if #due > 0 then log("[VRF] DE-MARKET LISTINGS_FINALIZED count=" .. tostring(#due)) end
+		return #due > 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -518,7 +468,20 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildMarketView(table state, string viewerProfileCode, integer nowUtcMs)
-		-- Projects a bounded market view using the operator-authored response limit.
+		-- Preserve the released single-page DTO for legacy callers; new clients use BuildMarketPage.
+		local rows = self:CollectPublicListings(state, viewerProfileCode, nowUtcMs, "ALL")
+		local bounded = {}
+		local publicLimit = self:Rule("PUBLIC_LISTING_MAX_ROWS")
+		for index = 1, math.min(#rows, publicLimit) do table.insert(bounded, rows[index]) end
+		for index = publicLimit + 1, #rows do
+			if rows[index].myHighestBid then table.insert(bounded, rows[index]) end
+		end
+		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, listings = bounded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectPublicListings(table state, string viewerProfileCode, integer nowUtcMs, string filter)
+		-- Select before pagination so every public listing and every own top bid has an accessible page.
 		local rows = {}
 		for _, listingId in ipairs(state.listingOrder) do
 			local listing = listingId ~= "__ORDER_SENTINEL__"
@@ -527,7 +490,7 @@ script TransferMarketLogic extends Logic
 				or nil
 			if listing ~= nil and (listing.state == "LISTED" or listing.state == "BIDDING") then
 				local public = self:BuildPublicListing(listing, viewerProfileCode, nowUtcMs)
-				if public.remainingMs > 0 then table.insert(rows, public) end
+				if public.remainingMs > 0 and (filter ~= "MY_BIDS" or public.myHighestBid) then table.insert(rows, public) end
 			end
 		end
 		table.sort(rows, function(a, b)
@@ -536,16 +499,19 @@ script TransferMarketLogic extends Logic
 			end
 			return a.listingId < b.listingId
 		end)
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMarketPage(table state, string viewerProfileCode, integer nowUtcMs, integer pageIndex, integer pageSize, string filter)
+		-- Bounds one response, never the discoverable market; all ordering ties use stable listing IDs.
+		local rows = self:CollectPublicListings(state, viewerProfileCode, nowUtcMs, filter)
+		local pages = math.max(1, math.ceil(#rows / pageSize))
+		local page = math.max(1, math.min(pageIndex, pages))
 		local bounded = {}
-		local publicLimit = self:Rule("PUBLIC_LISTING_MAX_ROWS")
-		for index = 1, math.min(#rows, publicLimit) do
-			table.insert(bounded, rows[index])
-		end
-		-- The viewer's own top bids stay visible past the public cap for the "my bids" tab (2026-10-10).
-		for index = publicLimit + 1, #rows do
-			if rows[index].myHighestBid then table.insert(bounded, rows[index]) end
-		end
-		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, listings = bounded }
+		for index = (page - 1) * pageSize + 1, math.min(#rows, page * pageSize) do table.insert(bounded, rows[index]) end
+		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, listings = bounded,
+			pageIndex = page, pageSize = pageSize, pageCount = pages, totalCount = #rows, filter = filter }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -619,21 +585,34 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyAction_HandleReleaseLifecycle(table state, string action, table args, boolean mutated)
+	method table ApplyAction_HandleReleaseLifecycle(table state, string action, table args, integer nowUtcMs)
+		-- All publication paths share one transition; replay cannot restart its seven-day window.
 		local listing = state.listings[args.listingId]
 		if listing == nil then
 			return { ok = false, code = "LISTING_NOT_FOUND", mutated = false, state = state }
 		end
-		if action == "ACTIVATE_RELEASE" and listing.state == "RELEASE_PENDING" then
-			listing.state = "LISTED"
-			listing.version += 1
+		local changed = false
+		if action == "ACTIVATE_RELEASE" then
+			changed = self:PublishRelease(listing, nowUtcMs)
 		elseif action == "CANCEL_RELEASE" and listing.state == "RELEASE_PENDING" then
 			listing.state = "DELETED"
 			listing.character = nil
 			listing.version += 1
+			changed = true
 		end
-		state.version += 1
-		return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
+		if changed then state.version += 1 end
+		return { ok = true, code = "OK", mutated = changed, state = state, listing = listing }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean PublishRelease(table listing, integer nowUtcMs)
+		-- Only the first confirmed publication starts the unbid window. Existing live/terminal rows retain their dates.
+		if listing.sourceType ~= "USER_RELEASE" or listing.state ~= "RELEASE_PENDING" then return false end
+		listing.state = "LISTED"
+		listing.publishedAtUtcMs = nowUtcMs
+		listing.acceptUntilUtcMs = nowUtcMs + self:GetUserListingMs()
+		listing.version += 1
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -682,29 +661,33 @@ script TransferMarketLogic extends Logic
 		local state = self:NormalizeState(rawState)
 		if action == "ACK_ENTITLEMENTS" then return self:ApplyAction_HandleAckEntitlements(state, args, false) end
 		if action == "ACK_BID" then return self:AcknowledgeBid(state, args) end
-		if action == "RECONCILE_RELEASES" then return self:ReconcileReleaseReservations(state, args) end
+		if action == "RECONCILE_RELEASES" then return self:ReconcileReleaseReservations(state, args, nowUtcMs) end
 		-- A bid recovery must not depend on unrelated expiry/daily-listing growth fitting the aggregate.
 		if action == "BID" then return self:ApplyRecordedBid(state, args, nowUtcMs, false) end
 		local mutated = false
 		if action == "REFRESH" then
-			mutated = self:ProcessDueListings(state, nowUtcMs)
+			for listingId, profileCode in pairs(args.committedReleases or {}) do
+				local listing = state.listings[listingId]
+				if listing ~= nil and listing.sellerProfileCode == profileCode then
+					mutated = self:PublishRelease(listing, nowUtcMs) or mutated
+				end
+			end
+			mutated = self:ProcessDueListings(state, nowUtcMs) or mutated
 			mutated = self:PruneUnbidSystemListings(state) or mutated
 			local daily = _MasterDataValueLogic:CopyValue(state)
 			if self:EnsureDailyListings(daily, nowUtcMs) then
 				self:PruneUnbidSystemListings(daily)
-				if #_HttpService:JSONEncode(daily) + self:FutureSettlementGrowthBytes(daily) <= 49968 then
-					state, mutated = daily, true
-				else
-					log_warning("DE-MARKET DAILY_CAPACITY_HELD")
-				end
+				state, mutated = daily, true
 			end
 		end
 		if action == "REFRESH" then
 			if mutated then
 				state.version += 1
 			end
+			local market = args.pageIndex ~= nil and self:BuildMarketPage(state, args.profileCode or "", nowUtcMs,
+				args.pageIndex, args.pageSize, args.filter) or self:BuildMarketView(state, args.profileCode or "", nowUtcMs)
 			return { ok = true, code = "OK", mutated = mutated, state = state,
-				market = self:BuildMarketView(state, args.profileCode or "", nowUtcMs),
+				market = market,
 				mailbox = self:BuildMailboxView(state, args.profileCode or "", nowUtcMs),
 				entitlements = self:BuildEntitlements(state, args.profileCode or "") }
 		end
@@ -732,10 +715,7 @@ script TransferMarketLogic extends Logic
 			return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
 		end
 		if action == "ACTIVATE_RELEASE" or action == "CANCEL_RELEASE" then
-			return self:ApplyAction_HandleReleaseLifecycle(state, action, args, mutated)
-		end
-		if action == "ACK_ENTITLEMENTS" then
-			return self:ApplyAction_HandleAckEntitlements(state, args, mutated)
+			return self:ApplyAction_HandleReleaseLifecycle(state, action, args, nowUtcMs)
 		end
 		if action == "READ_MAIL" then
 			return self:ApplyAction_HandleReadMail(state, args, nowUtcMs, mutated)
@@ -763,7 +743,19 @@ script TransferMarketLogic extends Logic
 		if args.expectedMarketVersion ~= nil and state.version < args.expectedMarketVersion then
 			return { ok = false, code = "MARKET_VERSION_REGRESSED", mutated = false, state = state }
 		end
-		if args.expectedMarketVersion ~= nil and state.version > args.expectedMarketVersion then
+		if args.expectedListingVersion ~= nil then
+			-- A committed change of THIS listing fences older CAS attempts; unrelated mail/market writes do not.
+			local listing = state.listings[args.listingId]
+			if listing == nil then
+				return { ok = false, code = "LISTING_NOT_AVAILABLE", bidRecorded = true, mutated = false, state = state }
+			end
+			if listing.version < args.expectedListingVersion then
+				return { ok = false, code = "MARKET_VERSION_REGRESSED", mutated = false, state = state }
+			end
+			if listing.version > args.expectedListingVersion then
+				return { ok = false, code = "BID_STATE_CHANGED", bidRecorded = true, mutated = false, state = state }
+			end
+		elseif args.expectedMarketVersion ~= nil and state.version > args.expectedMarketVersion then
 			-- Every persisted mutation advances version. No receipt plus a newer version fences all old CAS attempts.
 			return { ok = false, code = "BID_STATE_CHANGED", bidRecorded = true, mutated = false, state = state }
 		end
@@ -789,7 +781,7 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReconcileReleaseReservations(table state, table args)
+	method table ReconcileReleaseReservations(table state, table args, integer nowUtcMs)
 		-- Reconcile one loaded owner's durable outbox in a single CAS; pending reservations have never been tradable.
 		if type(args.profileCode) ~= "string" or args.profileCode == "" or type(args.committedIds) ~= "table" then
 			return { ok = false, code = "MARKET_RELEASE_OWNER_INVALID", mutated = false, state = state }
@@ -800,10 +792,7 @@ script TransferMarketLogic extends Logic
 			if type(listing) == "table" and listing.sourceType == "USER_RELEASE"
 				and listing.sellerProfileCode == args.profileCode then
 				if args.committedIds[id] == true then
-					if listing.state == "RELEASE_PENDING" then
-						listing.state, listing.version = "LISTED", listing.version + 1
-						mutated = true
-					end
+					mutated = self:PublishRelease(listing, nowUtcMs) or mutated
 					table.insert(activatedIds, id)
 				elseif listing.state == "RELEASE_PENDING" then
 					removed[id], cancelled, mutated = true, cancelled + 1, true

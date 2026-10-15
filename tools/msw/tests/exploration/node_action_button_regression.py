@@ -140,7 +140,7 @@ def policy_harness():
         _PresentationCopyCatalogLogic = {Text=function(_,key) return key end}
     ''')
     h.load_class('ManualExplorationMapViewPolicyLogic', {
-        'GetPlayerParty', 'BuildContextActions', 'ResolveContextCommand', 'IsPortOpened'})
+        'GetPlayerParty', 'BuildContextActions', 'ResolveContextCommand', 'IsPortOpened', 'PortClock'})
     h.lua.execute('''
         policy=_ManualExplorationMapViewPolicyLogic
         function manualAt(nodeType, party)
@@ -175,6 +175,9 @@ class ContextActionTests(unittest.TestCase):
             end
             local rest=policy:BuildContextActions(manualAt('REST'),'REST')
             assert(rest.portEscapeVisible and rest.portEscapeText=='ui.manual.093' and not rest.portEscapeEnabled)
+            -- 2026-10-13: the closed port shows "탈출 포트" over the clock and the remaining ticks (999-40).
+            assert(rest.portStatusMode=='CLOCK' and rest.portStatusValue=='959' and rest.portStatusIcon)
+            assert(rest.portStatusTitle=='ui.manual.port_title')
         ''')
 
     def test_boss_node_camps_opens_tactics_and_puts_the_gate_on_the_escape_slot(self):
@@ -186,13 +189,16 @@ class ContextActionTests(unittest.TestCase):
                 local manual=manualAt(nodeType)
                 local dto=policy:BuildContextActions(manual,nodeType)
                 assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP' and dto.second=='ui.manual.089')
-                assert(not dto.portEscapeVisible, 'a closed gate shows no escape button')
+                -- 2026-10-13: the escape slot carries the port clock on every node, so a closed gate shows it disabled.
+                assert(dto.portEscapeVisible and not dto.portEscapeEnabled and dto.portStatusMode=='CLOCK',
+                    'a closed gate shows the disabled port clock card')
                 assert(policy:ResolveContextCommand(manual,1).command=='WAIT')
                 assert(policy:ResolveContextCommand(manual,2).command=='WAIT', 'slot 2 toggles the tactical menu')
                 manual.environment.centralGateOpen=true
                 dto=policy:BuildContextActions(manual,nodeType)
                 assert(dto.first=='ui.manual.tactical_camp' and dto.firstKind=='CAMP')
                 assert(dto.portEscapeVisible and dto.portEscapeEnabled and dto.portEscapeText=='ui.manual.096')
+                assert(dto.portStatusMode=='', 'the opened central gate keeps its own label')
                 assert(dto.portEscapeStyle=='PORT_ESCAPE')
                 assert(dto.second=='ui.manual.089' and policy:ResolveContextCommand(manual,2).command=='WAIT')
                 assert(policy:ResolveContextCommand(manual,1).command=='WAIT')

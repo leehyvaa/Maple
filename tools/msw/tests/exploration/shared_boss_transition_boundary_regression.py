@@ -15,6 +15,7 @@ class SharedBossTransitionBoundaryRegression(unittest.TestCase):
         # baseline loads authored methods unchanged. Never install the experimental guard.
         cls.h = fixture.boot_experiment(ROOT, 'baseline')
         cls.h.load_class('ExplorationRunQueryLogic', {'IsPlayerTerminalForSettlement'})
+        cls.h.load_class('PlayerRunStateSupportLogic', {'SupportRecoverFinishedBossPreparation'})
         cls.lua = cls.h.lua
         cls.source = {n: (ps, body) for n, ps, body in fixture.definitions(ROOT)}
         cls.spawn = cls.lua.globals()._HeadlessCombatLogic.EmitBattleSpawnCues

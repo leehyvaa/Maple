@@ -537,7 +537,7 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
     def test_auto_boss_uses_the_shared_clock_and_keeps_combat_identity(self):
         self.harness.load_class("AutoExplorationCombatLogic", {"ResolveSharedAutoBoss"})
         self.lua.execute("""
-            _ExplorationRunQueryLogic={GetBossNodeId=function() return '' end}
+            _ExplorationRunQueryLogic.GetBossNodeId=function() return '' end
             run = makeRun()
             run.parties.P01.snapshots = {}
             _HeadlessCombatLogic = { AdvanceBattleTo = function(self, state, target)

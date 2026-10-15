@@ -202,7 +202,7 @@ class AltarRegression(unittest.TestCase):
 PORTS = r"""
 altar=_HiddenBossAltarDomainLogic
 _ExplorationRuleCatalogLogic={GetInteger=function(self,key) return authoredExplorationRules[key] or 100 end}
-_ExplorationRunQueryLogic={GetNodeForRun=function(self,r,id) return r.frozenNodeLayout[id] end}
+_ExplorationRunQueryLogic.GetNodeForRun=function(self,r,id) return r.frozenNodeLayout[id] end
 _DungeonContentRepositoryLogic={GetDungeonHiddenBossPool=function() return {{monsterId='ancient-fixture',weight=1,mobility=5}} end}
 -- Altar-clock isolation: these runs have no earthquake or timed event effects.
 _ManualExplorationEnvironmentDomainLogic={UpdateDungeonGlobalClocks=function() return {timeout=false} end,

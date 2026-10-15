@@ -13,10 +13,14 @@ class ActionGaugeReadiness(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('ManualExplorationRunDomainLogic', {'PrepareActionGauge', 'AdvanceDungeonTick'})
         self.h.load_class('ManualExplorationPartyDomainLogic', {'IsGaugeFrozen'})
+        self.h.load_class('SharedBossEncounterDomainLogic', {'IsEnabled', 'HasActiveEncounter', 'IsPlayerCombatActive'})
         self.h.lua.execute('''
             domain=_ManualExplorationRunDomainLogic
             _DimensionalInvasionDomainLogic={HasPendingPlayerBattle=function()return false end}
-            run={elapsedTicks=157,state='ACTIVE',clock={drive=true,inAuthorityAdvance=false}}
+            run={elapsedTicks=157,state='ACTIVE',clock={drive=true,inAuthorityAdvance=false},
+                rules={bossCombatMode='SHARED_INCREMENTAL_V1'},playerPartyId='P01',
+                parties={P01={partyId='P01',state='ACTIVE',bossEngaged=true}},
+                environment={bossEncounters={main={state='ENGAGED',participantsByParty={P01={active=true}}}}}}
             party={partyId='P05',actionGauge=99,gaugeFrozenUntilTick=168}
             calls=0
             local advance=domain.AdvanceDungeonTick

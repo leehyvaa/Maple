@@ -53,6 +53,15 @@ script TutorialProgressSupportLogic extends Logic
 		if previous.completed == true or previous.skipped == true or (currentIndex ~= nil and incomingIndex < currentIndex) then
 			return { ok = true, code = "STALE_IGNORED", payloadJson = _HttpService:JSONEncode({ tutorialState = previous }), version = 1 }
 		end
+		local resourceKey = _PersistenceDomainRegistryLogic.ResourcesKey
+		local confirmed = save.DomainGenerations ~= nil and save.SavedDomainGenerations ~= nil
+			and save.DomainGenerations[resourceKey] ~= nil
+			and save.DomainGenerations[resourceKey] == save.SavedDomainGenerations[resourceKey]
+		if confirmed and previous.flowId == flowId and previous.stepId == stepId
+			and (previous.completed == true) == completed and (previous.skipped == true) == skipped then
+			log("[VRF] TUTORIAL_ALREADY_SAVED generation=" .. tostring(serverGeneration))
+			return { ok = true, code = "ALREADY_SAVED", payloadJson = _HttpService:JSONEncode({ tutorialState = previous }), version = 1 }
+		end
 		local state = { schemaVersion = 1, flowId = flowId, stepId = stepId, completed = completed,
 			skipped = skipped, grantGeneration = serverGeneration, rewardGranted = previous.rewardGranted == true,
 			seenCards = type(previous.seenCards) == "table" and previous.seenCards or nil }

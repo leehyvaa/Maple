@@ -1,5 +1,13 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 던전 내부 최적화 4건 — Maker 검증 (2026-10-13)
+
+map01의 한 Play 회차에서 새 스냅샷·리플레이 sequence 인덱스·상태창 갱신 분리·지도 투영을 검증했다. 빌드 Error/Warning=0(Info 1,363), 관련 호스트 회귀 166개와 구조 계약 검사를 통과했다. 분리 Run의 배치 정지, 던전 10틱→일반/히든 보스 각각 200단계, 객체 참조를 보존하는 복원과 지도 공개 범위를 확인했다.
+
+UI는 `START_MANUAL_REPLAY`의 `TRANSITION_DONE layer=BASE screen=NODE`를 확인한 뒤 검사했다. 17:55:29 `OPT_CLIENT_BATCH`는 INSPECTION 20개의 최종 공격력 56·pending=false·인덱스 재사용·중복 추가 0·충돌 직후 MP 갱신을 기록했다. 17:55:30 정지 1초 동안 tick=591/쿨타임 0.975 유지, 2배속 재개 뒤 tick=606/0.625와 효과·툴팁 만료를 native 필드로 확인했다. 스크린샷 판독은 하지 않았다. 17:56:45 인덱스·미처리 갱신 해제와 원래 UI 상태 복원, HOME 전환 완료를 확인하고 서버 fixture를 해제한 뒤 편집 모드로 종료했다.
+
+최초 UI probe는 시작 cue 시각 때문에 재생이 이미 종료된 상태에서 assert 1건이 실패했다. 입력에 1틱 cue를 추가해 같은 Play에서 재검사했으며, 17:54:57 이후 정리·Stop까지 runtime Error/Warning=0이다. 이전 시작 smoke 시간 경고와 구형 외형 fixture 경고는 별도 기록했다. 변경된 저장 스키마·키·영수증·DB 경로는 없다. [구체 변경·할당 수·검증 한계와 원본 위치](Maker_Runtime_Performance.md#141-네-항목-적용검증-2026-10-13)에 정리했다.
+
 ## 챔피언십·원정대리그 플레이오프·이적시장 — 세션 최종 Maker 검증 (2026-10-09)
 
 2026-10-08 코드 검토 수정분을 map01(`bdadf19a-cc27-4a45-99c6-7a439c858a1b`)에서 Refresh 후 Play로 검증했다. `STARTUP_CONTENT_OK datasets=203`과 실제 `Navigate`의 전환 완료·화면 소유권을 확인했다. 최종 빌드 Error 0 / Warning 0이며, 02:40:08~02:42:43 재검사 구간의 normal Error 0이다. Warning 2건은 이적시장 응답 유실을 주입해 발생시킨 `REQUEST_TIMEOUT recovery=read-only`다. 시작 단계의 기존 `STARTUP_SMOKE_WARN`은 별도 성능 지표이며 FPS 검증으로 해석하지 않는다.
@@ -891,6 +899,29 @@ MINIGAME_TEST_RUN의 Navigate 전환 완료 뒤 기존 StartGatheringPresentatio
 
 첫 검증에서 잘못된 실행 컨텍스트·고정 던전 입력 누락·빈 대원 ID를 사용한 probe assertion 실패가 있었고, 입력을 수정하여 다시 확인했다. 전체 실행 오류 0으로 보고하지 않는다. 마지막 정상 대상 진입인 03:15:53 이후 검증·정리 구간 normal Error 0이다. 03:18:18 클라이언트 컨텍스트/타이머/화면 상태와 서버 fixture를 해제하고 HOME 복귀 후 Stop했다. Maker 편집 모드로 종료했다. 저장 호출·키·주기 변경은 없으며 운영 크레딧 실측은 이번 범위가 아니다.
 
+## 발자국·공유 보스·던전 공통 시계 Maker 검증 (2026-10-13)
+
+사용자의 Maker 검증 지시 후 D3vBO / world ce68c2b7c6484eaa9b7651ffbf40fccb / map01을 확인하고 Refresh → build → Play로 실행했다. 최종 build는 Info 1359건, Error 0·Warning 0이다. UI는 Navigate 완료·소유권 로그를 확인한 뒤 실제 프레젠터와 ButtonClickEvent를 사용했다. 스크린샷의 픽셀 모양이나 다른 사용자 계정의 동시 접속을 검증한 결과는 아니다.
+
+발견·수정: RequestRateLimitData에서 RequestSharedBossPlaybackSpeed와 기존 RequestQueryTransferMarketPage의 sortOrder가 모두 174여서 실제 정책 카탈로그가 로드되지 않았다. 시작 검증이 PERSISTENCE_RUNTIME_POLICY_INVALID로 계정 로드를 차단한 상태였으며, 배속 행만 175로 고쳤다. 기존 RPC ID·제한값·170행 EXACT manifest는 유지했다. 수정 후 실제 카탈로그 로드, STARTUP_CONTENT_OK(203개 표·40499행), 계정 준비 완료를 확인했다. 중복 순번을 실제 로더로 검출하는 회귀를 추가했으며 배속 회귀 17건과 시작 manifest 회귀 11건이 통과했다.
+
+| 검증 대상 | Maker에서 확인한 결과 |
+|---|---|
+| 발자국 감지·방향 | 기존 기록 fixture 19건과 감각 차이 -6/-5/2/3/7/8/12/13의 실제 도착 감지 경계를 실행했다. 감지 성공부터 이동 방향을 공개하고 경과 시간·상태 정보는 기존 감각 기준을 유지했다. |
+| 발자국 이미지 | RESUME_MANUAL 완료 뒤 실제 이미지의 8방향 회전·계층 활성·RUID 로드·방향 문구 부재·표식 정리를 확인했다. 16:03:19 SESSION_FOOTPRINT_NATIVE_PASS, 16:17:53 SESSION_TRACE_SENSE_PASS. |
+| 참가·난입·NPC 토벌 | 일반/히든/차원 × 플레이어 선참가/후참가/NPC끼리의 9개 분리 Run에서 실제 전투 생성 → 중도 참가 → 토벌·정산을 완료했다. 중도 참가 전후 기존 HP·RNG·전투 시각 보존, NPC 전투의 플레이어 기여도 부재, 중복 정산 무변경을 확인했다(15:59:07~16). |
+| 배치·지도 입력 대기 | 플레이어 배치에서는 공유 전투와 던전 틱이 정지하고 교전 보스의 이동 잠금이 유지됐다. 실제 PlayerRunStateComponent.OnUpdate에 큰 delta를 주어도 지도 입력 대기 중 두 전투가 진행되지 않았다. |
+| 행동력 충전·두 보스전 | 실제 PrepareActionGauge/WAIT의 10틱 충전에 일반·히든 전투가 각각 200단계 진행하고 입력 대기에서 멈췄다. 한 단계는 50ms이므로 각각 전투 시간 10초다. |
+| 배속·프레임 경계 | 실제 컴포넌트에 0.5×20초, 1×10초, 2×5초를 전달해 모두 던전 10틱·두 전투 각각 200단계를 확인했다. 소수 시간 이월, 저장 업무 대기 후 재개, 전멸 후 잔여 배치 중단, 붕괴 경계의 우선 종료도 통과했다. |
+| 실제 LIVE RPC·시간 | 16:16:02 SESSION_LIVE_WALLCLOCK_PASS: 현실 5.084초에 전투 10초, MAIN/HIDDEN 각각 200단계, 던전 10틱. 이후 실제 Speed5 버튼 이벤트 → 서버 speed=0.5/sequence=3 → 클라이언트 pending ACK 해제를 확인했다. |
+| 원격 대원 표시 재사용 | START_MANUAL_REPLAY 완료 뒤 아군 3명과 원격 6명을 표시하고 원격 배우 9회 교체·중복 SPAWN·늦은 사망 정리를 실행했다. 아군·남은 상대와 엔티티/HP 표시를 공유하지 않고 새 배우가 숨지 않았다. 16:19:51 SESSION_ACTOR_POOL_NATIVE_PASS. |
+| 예외 원복 | 두 전투 중 하나에 잘못된 units 값을 주입해 실제 CLOCK_BATCH_ROLLBACK을 발생시켰다. 전체 그래프·전투 바인딩 복구 후 두 전투가 각각 1단계 재개됨을 16:00:36에 확인했다. |
+
+오류 기록의 해석: 초기 긴 probe는 Maker 직접 실행 지연 및 10초 콜백 제한으로 중단됐고, 타이머별 사례 분할 후 재검사했다. 빈 Lua 테이블의 JSON 변환과 JSON 키 순서 비교로 생긴 probe 실패는 JSON-safe 복사 및 구조 비교로 고쳐 재확인했다. 의도적인 서버 정지 상태에서 첫 LIVE 시도는 실제 복구 경로로 돌아갔으며, 정상 서버 프레임을 켠 후 위 배속 결과를 얻었다. 최종 Play 원본의 Error 3건은 의도한 CLOCK_BATCH_ROLLBACK 2건과 재검사 전 JSON 순서 assertion 1건이다. 따라서 전체 실행 오류 0이라고 보고하지 않는다. 16:15:34 이후 LIVE·버튼·표시 재사용·정리 구간은 normal Error 0이다. 구형 appearance fixture의 schema 경고와 시작 smoke 시간 경고를 성능 통과 근거로 사용하지 않는다.
+
+저장 범위: 처음 OPEN_MANUAL 진입은 Maker 테스트 계정의 정상 수동 탐험 시작·주기 저장을 발생시켰고, 해당 Play 중단 때 기존 종료 경로가 실행됐다. 전체 세션의 계정 쓰기 0을 주장하지 않는다. 이후 분리 Run 검사와 임시 EPHEMERAL 프레임 검사는 payload·캐시·저장 세대·예약 참조를 복원했으며, 그 구간의 계정 쓰기 0/원복을 로그로 확인했다. LIVE fixture도 16:16:40 payload/generation 원복을 확인했다. 운영 DB 초기화·직접 변조는 없고 저장 스키마·키·영수증 변경도 없다. 출시 데이터 사본의 전체 재접속/마이그레이션 시험이나 실제 네트워크 장애 시험을 수행한 것은 아니다.
+
+16:21:03~04 클라이언트 재생·임시 상태, 서버 fixture·타이머를 해제하고 dirty=false를 확인했다. HOME 복귀 후 Stop, map01 편집 모드로 종료했다. 원본 로그·일회성 probe는 프로젝트 밖 C:/Users/k05n1/AppData/Local/Temp/de-session-maker-qt1izv46/에 보관한다.
 
 ## 채광 중앙 광물·순환 캐릭터 UI (2026-10-11)
 
@@ -946,3 +977,11 @@ Maker map01, CoreVersion 26.10.0.0에서 Refresh 후 build Error 0·Warning 0. �
 초기 스킬 시연 진입 때 로컬 아트 저장 도구가 꺼져 있어 13:06:00에 GET /v1/presets ClientRetryExceeded가 1회 발생했다. 현재 체크아웃의 preset-service.cjs를 시작한 뒤 같은 Play에서 다섯 메뉴를 다시 검증했고, 13:07:19~13:07:54 최종 구간의 runtime Error는 0이다. 실제 아트 저장 위치와 캐릭터·표적 생성도 확인했다. 보정값 저장 요청은 보내지 않았다. 운영 전송 설정 미지정 경고는 별도로 남아 있다.
 
 호스트 검사 31개 통과: ui_tour.test.cjs 6개, ui_tour_runtime_regression.py 17개, launch_feature_gate_regression.py 8개. 배포·비Maker 차단과 버튼 이벤트 해제는 호스트에서 검사했으며 실제 출시 실행은 하지 않았다. Maker는 Stop하여 편집 모드로 반환했다.
+
+## develop 통합 병합 코드 검증 (2026-10-14)
+
+feature/live2(aeae8bdc)와 origin/develop(f621278f)의 변경을 통합했다. ManualExplorationUI는 기존 지도·탈출·시간 표시 41개 변경과 미니게임 717개 변경의 대상이 겹치지 않아 UIBuilder로 결합했다. 결과는 1,288개 엔티티이며 기존 엔티티 참조를 유지하고, 새 미니게임 엔티티의 내부 참조를 함께 연결했다. UI 구조 검사 오류 0, 양쪽 원본에 없던 경고 0이다. LocaleAdventureData의 각성석 안내·미니게임 번역은 키별로 모두 보존했고, 서로 다른 Maker 검증 기록도 유지했다.
+
+공유 화면 종료 회귀에 실제 지도 정리 로직을 연결하고, 몬스터 이미지 회귀의 네이티브 Pivot·FlipX·LocalPosition 입력과 새 크기 상한을 반영했다. 프레임·좌우 반전 후 몸체 기준점과 비균일 외형 보정 검사를 포함한다. 공용 아이템 상세창 등 병합된 UI를 반영해 둘러보기 카탈로그를 44개 그룹·200개 방문 상태로 재생성하고 새 제목 7개의 번역을 등록했다. 이 기록은 호스트 코드·구조 검증이며 Maker·게시 실행 결과가 아니다. 운영 DB 접근이나 별도 저장 스키마 변경은 없으며, 운영 데이터 사본의 재접속 검증은 수행하지 않았다.
+
+검증 결과: Python 회귀 153개와 Node 회귀 11개 통과(재실행 중복 제외), 843개 스크립트의 self 호출 검사 통과, git diff --check 통과. 번역 카탈로그의 기존 키 보존·키 중복 및 CSV 열 구조를 확인했다. Maker 검증은 사용자 별도 지시 전까지 수행하지 않는다.

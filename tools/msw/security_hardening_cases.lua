@@ -142,7 +142,8 @@ local function resetMarket()
     resource.Entity=owner
     resource.GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
     local coordinator={WriteInProgress=false}
-    local pending={PayloadJson='{"jobs":"before"}',GetMarketReleaseOutbox=function() return {} end}
+    local pending={PayloadJson='{"jobs":"before"}',GetMarketReleaseOutbox=function() return {} end,
+        GetData=function() return {jobs={schemaVersion=1}} end}
     local characters={GetData=function() return {characters={}} end,
         FindMarketAcquisitionReceipt=function() return nil end}
     owner.GetComponent=function(self,name)
@@ -193,6 +194,17 @@ check(not app:PlaceBid(owner,'listing:two',100,'action-001').ok and money()==900
 check(not app:PlaceBid(owner,'listing:one',101,'action-001').ok and money()==900, 'same ID different amount rejected')
 check(storage.MakerState.listings['listing:two'].currentBid==0, 'reused ID cannot bid without paying')
 check(app:PlaceBid(owner,'listing:one',150,'action-002').ok and money()==850, 'raising own bid debits only difference')
+do
+    resetMarket()
+    local priorRule=market.Rule
+    market.Rule=function(self,key) if key=='PUBLIC_LISTING_MAX_ROWS' then return 1 end return priorRule(self,key) end
+    storage.MakerState.listings['listing:one'].acceptUntilUtcMs=5000
+    local visible=market:BuildMarketView(storage.MakerState,'owner-profile',1000)
+    check(#visible.listings==1 and visible.listings[1].listingId=='listing:one','released first-page response remains bounded')
+    check(app:PlaceBid(owner,'listing:two',100,'later-page-bid').ok and money()==900,
+        'a valid listing on a later server page can be bid without the legacy visibility cap')
+    market.Rule=priorRule
+end
 local public=market:BuildPublicListing(storage.MakerState.listings['listing:one'],'stranger',1000)
 check(public.currentBidderProfileCode==nil and public.appliedOps==nil and public.bidOperations==nil and public.releaseFingerprint==nil, 'private market data omitted from public projection')
 resetMarket()
@@ -283,8 +295,23 @@ do
     local function publishedPort(ceiling)
         resetMarket()
         if ceiling then fillState(storage.MakerState,ceiling) end
-        local port={raw=_HttpService:JSONEncode(storage.MakerState),updates=0}
+        local port={raw=_HttpService:JSONEncode(storage.MakerState),updates=0,parts={}}
         function port:GetAndWait() return 0,self.raw end
+        function port:BatchSetAndWait(values)
+            local keys={};for key,value in pairs(values) do self.parts[key]=value;table.insert(keys,key) end
+            return 0,keys
+        end
+        function port:BatchGetAndWait(keys)
+            local items={}
+            for _,key in ipairs(keys) do
+                if self.parts[key]~=nil then table.insert(items,{KeyInfo={Key=key},Value=self.parts[key]}) end
+            end
+            return 0,{IsLastPage=true,GetCurrentPageDatas=function()return items end}
+        end
+        function port:BatchDeleteAndWait(keys)
+            for _,key in ipairs(keys) do self.parts[key]=nil end
+            return 0,keys
+        end
         function port:UpdateAndWait(key,expected,value)
             self.updates=self.updates+1
             if self.hook then local f=self.hook;self.hook=nil;f(self,expected,value) end
@@ -304,11 +331,11 @@ do
     local bytes=#port.raw
     check(bytes>49900 and bytes<=50000,'near-full published aggregate fixture')
     local bid=app:PlaceBid(owner,'listing:one',100,'capacity-action-001')
-    check(not bid.ok and bid.code=='MARKET_STORAGE_CAPACITY' and money()==1000,'capacity rejected before any gold debit')
-    check(receipt('capacity-action-001')==nil and writes==0 and port.updates==0,'capacity rejection leaves no local intent or global write')
-    check(app:QueryMarket(owner).ok and app:QueryMailbox(owner).ok,'capacity rejection does not wedge market or mailbox reads')
+    check(bid.ok and money()==900,'full aggregate uses immutable parts and preserves the exact debit')
+    check(receipt('capacity-action-001').status=='COMMITTED' and port.updates>0,'expanded market commits one bid')
+    check(app:QueryMarket(owner).ok and app:QueryMailbox(owner).ok,'expanded aggregate remains queryable')
     resource:Hydrate(savedPayload)
-    check(app:ReconcileBids(owner).ok and money()==1000,'reconnect after capacity rejection has no stranded funds')
+    check(app:ReconcileBids(owner).ok and money()==900,'reconnect after fragment migration does not debit twice')
 
     port=publishedPort()
     port.failure='before'
@@ -318,21 +345,21 @@ do
     changed.version=changed.version+1
     fillState(changed,50000)
     port.raw=_HttpService:JSONEncode(changed)
-    check(app:ReconcileBids(owner).ok and money()==1000,'changed revision refunds pending bid without growing full global state')
-    check(receipt('capacity-race-001').status=='COMPENSATED','revision mismatch stores terminal compensation')
+    check(app:ReconcileBids(owner).ok and money()==900,'unrelated revision growth resumes the unchanged listing bid')
+    check(receipt('capacity-race-001').status=='COMMITTED','listing revision preserves a valid prepared bid')
     local late=port:UpdateAndWait('',delayed.expected,delayed.value)
-    check(late==2000000 and _HttpService:JSONDecode(port.raw).listings['listing:one'].currentBid==0,'delayed pre-refund CAS can no longer commit')
-    check(app:ReconcileBids(owner).ok and money()==1000,'compensation replay cannot refund twice')
+    check(late==2000000 and storage:LoadState(nil).state.listings['listing:one'].currentBid==100,'delayed obsolete CAS cannot replace the accepted bid')
+    check(app:ReconcileBids(owner).ok and money()==900,'recovery replay cannot debit twice')
 
     port=publishedPort(50000)
     local legacy={operationId='bid:legacy-capacity-001',fingerprint=_HttpService:JSONEncode({'owner-profile','listing:one',100}),profileCode='owner-profile',listingId='listing:one',amount=100,debit=100,clientActionId='legacy-capacity-001',expeditionName='public nickname'}
     check(resource:BeginMarketBid(legacy.clientActionId,legacy).ok,'legacy debit without revision can still be loaded')
     savedPayload=resource.PayloadJson
     port.failure='after'
-    check(not app:ReconcileBids(owner).ok and money()==900,'uncertain capacity-fence result does not refund')
+    check(not app:ReconcileBids(owner).ok and money()==900,'uncertain fragment-head result does not refund')
     resource:Hydrate(savedPayload)
-    check(app:ReconcileBids(owner).ok and money()==1000,'legacy full-state debit recovers after confirmed revision fence')
-    check(receipt(legacy.clientActionId).status=='COMPENSATED','legacy fenced rejection becomes terminal')
+    check(app:ReconcileBids(owner).ok and money()==900,'legacy full-state debit recovers the stored bid decision')
+    check(receipt(legacy.clientActionId).status=='COMMITTED','legacy intent remains payable after physical migration')
 
     port=publishedPort()
     port.failure='after'
@@ -357,8 +384,8 @@ do
         return saved
     end
     local raced=app:PlaceBid(owner,'listing:one',100,'preflight-race-001')
-    check(not raced.ok and money()==1000 and receipt('preflight-race-001').status=='COMPENSATED','capacity race during debit save is refunded without submitting a stale bid')
-    check(port.updates==0,'changed expected revision does not send global BID')
+    check(raced.ok and money()==900 and receipt('preflight-race-001').status=='COMMITTED','unrelated capacity growth during debit save cannot reject a valid listing bid')
+    check(port.updates>0,'fragmented head commits after the unrelated mutation')
 
     port=publishedPort()
     local higher=_HttpService:JSONDecode(port.raw);higher.version=5;port.raw=_HttpService:JSONEncode(higher)
@@ -381,7 +408,8 @@ do
             AckMarketRelease=function(self)self.PayloadJson='{"outbox":[]}';return{ok=true}end}
         local characters={PayloadJson='{"characters":["character-one"]}',Hydrate=function(self,p)self.PayloadJson=p end,
             RestorePayload=function(self,p)self.PayloadJson=p end,
-            RemoveForMarket=function(self)self.PayloadJson='{"characters":[]}';return{ok=true}end}
+            RemoveForMarket=function(self)self.PayloadJson='{"characters":[]}';return{ok=true,mutated=true}end,
+            FindCharacter=function(self)return _HttpService:JSONDecode(self.PayloadJson).characters[1]end}
         -- Release also leaves squads and returns/sells gear in the same save (2026-10-09); this member has none.
         local squads={PayloadJson='{"squads":[]}',Hydrate=function(self,p)self.PayloadJson=p end,
             RestorePayload=function(self,p)self.PayloadJson=p end,

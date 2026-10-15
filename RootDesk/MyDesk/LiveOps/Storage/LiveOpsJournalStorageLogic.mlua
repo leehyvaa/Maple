@@ -118,6 +118,30 @@ script LiveOpsJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadRecoveryValues(Entity owner, table keys)
+		-- One bounded BatchGet; a failed/incomplete page is never an empty account snapshot.
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("PLAYER_ATOMIC", "BatchGetAndWait", nil, #keys, "WRITE_CONFIRM", 1) end)
+		local code, pages = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchGetAndWait(keys)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 then return { code = code } end
+		if pages == nil then return { code = -1 } end
+		local values, expected = {}, {}
+		for _, key in ipairs(keys) do expected[key] = true end
+		-- Transactions have at most 20 keys, fewer than the native first page size (25).
+		if not pages.IsLastPage then return { code = -1 } end
+		local rows = pages:GetCurrentPageDatas()
+		if rows == nil then return { code = -1 } end
+		for index = 1, #rows do
+			local item = rows[index]
+			if item == nil or item.KeyInfo == nil or not expected[item.KeyInfo.Key]
+				or values[item.KeyInfo.Key] ~= nil or type(item.Value) ~= "string" then return { code = -1 } end
+			values[item.KeyInfo.Key] = item.Value
+		end
+		return { code = 0, values = values }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReadPages(string profile)
 		-- Only the dedicated analytics tag is enumerable; retired ownership records stay untouched.
 		local observation=nil

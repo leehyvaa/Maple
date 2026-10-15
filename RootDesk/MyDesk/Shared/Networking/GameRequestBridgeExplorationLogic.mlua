@@ -2,6 +2,29 @@
 script GameRequestBridgeExplorationLogic extends Logic
 
 	@ExecSpace("Server")
+	method void RequestSharedBossPlaybackSpeed(GameRequestBridgeComponent bridgeIn, string runId, string bossInstanceId, integer combatId, number speed, integer requestSequence)
+		-- Only the owned active replay may choose a catalog rate; clients never submit elapsed combat time.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, bossInstanceId, combatId, speed, requestSequence }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(combatId) or combatId < 1
+			or not _CoreSchemaLogic:IsRequestInteger(requestSequence) or requestSequence < 1 then return end
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(speed) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestSharedBossPlaybackSpeed", function()
+			if _GameRequestBridgeSupportLogic:AuthorizeRead(bridgeIn, callerUserId, runId) ~= "OK" then return end
+			---@type PlayerRunStateComponent
+			local runState = bridgeIn.Entity:GetComponent("script.PlayerRunStateComponent")
+			if runState == nil then return end
+			local accepted = runState:SetSharedBossPlaybackSpeed(runId, bossInstanceId, combatId, speed, requestSequence)
+			-- A retried live choice also repairs a dropped initial transport-readiness request.
+			if accepted then runState:MarkSharedBossReplayReady(runId, bossInstanceId, combatId) end
+			runState:ReceiveSharedBossReplay(runId, _HttpService:JSONEncode({ runId = runId,
+				bossInstanceId = bossInstanceId, combatId = combatId, speedControl = true,
+				speedRequestSequence = requestSequence, speedAccepted = accepted }), callerUserId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestSharedBossReplayReady(GameRequestBridgeComponent bridgeIn, string runId, string bossInstanceId, integer combatId)
 		-- Readiness is transport-only, but still shares the owned, bounded and rate-limited request ingress.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end

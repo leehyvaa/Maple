@@ -139,6 +139,10 @@ script AutoExplorationCombatLogic extends Logic
 		if joined.joined ~= true and joined.code ~= "ALREADY_JOINED" then
 			return joined.code or "SHARED_BOSS_JOIN_FAILED"
 		end
+		if run.autoMode ~= true and party.partyId ~= run.playerPartyId then
+			-- NPC strategy is automatic inside manual play, but cannot spend the player's next map interval here.
+			return "BOSS_SESSION_WAITING"
+		end
 		local guard = 0
 		while guard < 2400 do
 			guard += 1
@@ -266,6 +270,9 @@ script AutoExplorationCombatLogic extends Logic
 		if pendingBattle.eventEliteDropBonusBp == nil then
 			pendingBattle.eventEliteDropBonusBp = snapshotResult.eventEliteDropBonusBp or 0
 		end
+		-- Only captured battles are ever played back; the others skip per-tick inspection snapshots
+		-- (presentation-only, never part of the outcome). The encounter is per battle and never saved.
+		encounter.skipInspection = not _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party)
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
 		local dropBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)

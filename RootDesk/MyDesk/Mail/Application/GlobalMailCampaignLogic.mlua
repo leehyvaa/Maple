@@ -103,7 +103,8 @@ script GlobalMailCampaignLogic extends Logic
 		for _, campaign in ipairs(data.campaigns or {}) do
 			if campaign.revoked then revokedMailIds["mail:campaign:" .. campaign.campaignId] = true
 			else
-				local delivery = _GeneralMailLogic:TryDeliverTemplate(owner, campaign.templateId, "campaign:" .. campaign.campaignId)
+				local delivery = _GeneralMailLogic:TryDeliverTemplateSnapshot(owner, campaign.templateId,
+					"campaign:" .. campaign.campaignId, campaign.templateSnapshot)
 				if not delivery.ok then
 					complete = false
 					if delivery.code ~= "MAIL_TEMPLATE_DISABLED" and delivery.code ~= "MAIL_TEMPLATE_MISSING"
@@ -127,28 +128,46 @@ script GlobalMailCampaignLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer CountActiveCampaigns(table campaigns)
+		-- Revoked IDs remain permanent retry/revocation evidence and do not consume active delivery slots.
+		local count = 0
+		for _, campaign in ipairs(campaigns) do if not campaign.revoked then count += 1 end end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Register(string templateId, string campaignId)
+		-- Freeze newly accepted content while preserving legacy rows and exact campaign IDs in the v1 envelope.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		-- Registers one reconnect-safe global mail campaign idempotently.
-		if not _MailCatalogLogic:EnsureLoaded() or _MailCatalogLogic.MailTemplates[templateId] == nil
-			or campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+		if campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+		local templateSnapshot = nil
 		for attempt = 1, 3 do
 			local state = self:LoadCampaignState()
-			if not state.ok or state.resourceExhausted then return { ok = false,
-				code = state.resourceExhausted and "STORAGE_READ_FAILED" or state.code,
+			if not state.ok or state.resourceExhausted or state.stale then return { ok = false,
+				code = (state.resourceExhausted or state.stale) and "STORAGE_READ_FAILED" or state.code,
 				nativeCode = state.nativeCode, resourceExhausted = state.resourceExhausted, retryable = state.retryable } end
 			local data = state.data
 			for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then return { ok = true, code = "ALREADY_REGISTERED", revision = data.revision } end end
-			-- Disabling a template blocks new campaigns, not retries of accepted campaign IDs.
-			local template = _MailCatalogLogic.MailTemplates[templateId]
-			if template == nil or not template.enabled then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
-			if #data.campaigns >= self:GetOperationsPolicy().MAIL_CAMPAIGNS_MAX then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
-			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
+			-- Freeze once across CAS retries; accepted IDs remain idempotent even after their template is removed.
+			if templateSnapshot == nil then
+				if not _MailCatalogLogic:EnsureLoaded() then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+				local template = _MailCatalogLogic.MailTemplates[templateId]
+				if template == nil or not template.enabled then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+				templateSnapshot = { schemaVersion = 1, templateId = templateId, title = template.title,
+					message = template.message, sender = template.sender, retentionDays = template.retentionDays,
+					attachmentJson = template.attachmentJson }
+				if not _GlobalMailCampaignStateStorageLogic:IsValidTemplateSnapshot(templateSnapshot) then
+					return { ok = false, code = "MAIL_CAMPAIGN_INVALID" }
+				end
+			end
+			local activeCount = self:CountActiveCampaigns(data.campaigns)
+			if activeCount >= self:GetOperationsPolicy().MAIL_CAMPAIGNS_MAX then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
+			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId,
+				createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false, templateSnapshot = templateSnapshot })
 			data.revision += 1
-			local committed = nil
-			if state.raw == "" then committed = _SharedStorageLogic:InitializeMailDocument(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
-			else committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data)) end
+			local committed = _GlobalMailCampaignStateStorageLogic:SaveCampaignState(state, data)
 			if committed.ok then
+				log("[VRF] DE-MAIL CAMPAIGN_REGISTERED id=" .. campaignId .. " snapshot=true active=" .. tostring(activeCount + 1))
 				self.LastObservedRevision = data.revision
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					if not self:TryReconcileOnline(owner) then
@@ -158,7 +177,7 @@ script GlobalMailCampaignLogic extends Logic
 				if Environment:IsPublishedPlay() then _LiveOpsOverrideSupportLogic:NotifyRevision("GLOBAL_MAIL_CAMPAIGNS", data.revision) end
 				return { ok = true, code = "OK", revision = data.revision }
 			end
-			if committed.retryable == false then return { ok = false, code = committed.code,
+			if committed.retryable == false or committed.code == "PAYLOAD_TOO_LARGE" then return { ok = false, code = committed.code,
 				nativeCode = committed.nativeCode, resourceExhausted = committed.resourceExhausted, retryable = false } end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
@@ -171,8 +190,8 @@ script GlobalMailCampaignLogic extends Logic
 		-- Revokes a global campaign for future and reconnecting mailbox projections.
 		for attempt = 1, 3 do
 			local state = self:LoadCampaignState()
-			if not state.ok or state.resourceExhausted then return { ok = false,
-				code = state.resourceExhausted and "STORAGE_READ_FAILED" or state.code,
+			if not state.ok or state.resourceExhausted or state.stale then return { ok = false,
+				code = (state.resourceExhausted or state.stale) and "STORAGE_READ_FAILED" or state.code,
 				nativeCode = state.nativeCode, resourceExhausted = state.resourceExhausted, retryable = state.retryable } end
 			local data = state.data
 			local found, alreadyRevoked = false, false
@@ -182,7 +201,7 @@ script GlobalMailCampaignLogic extends Logic
 			if not found then return { ok = false, code = "MAIL_CAMPAIGN_NOT_FOUND" } end
 			if alreadyRevoked then return { ok = true, code = "ALREADY_REVOKED", revision = data.revision } end
 			data.revision += 1
-			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			local committed = _GlobalMailCampaignStateStorageLogic:SaveCampaignState(state, data)
 			if committed.ok then
 				self.LastObservedRevision = data.revision
 				for _, owner in ipairs(_UserService.UserEntities.Values) do

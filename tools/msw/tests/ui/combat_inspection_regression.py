@@ -226,40 +226,9 @@ class InspectionClient(unittest.TestCase):
         ''')
 
     def test_mobile_tap_panel_tooltip_overflow_and_replay_reuse(self):
+        fixture = Path(__file__).resolve().parents[2] / 'fixtures/combat_inspection_client_ui.lua'
+        self.h.lua.execute(fixture.read_text(encoding='utf-8'))
         self.h.lua.execute('''
-            local serial=0
-            function entity()
-                serial=serial+1
-                local e={Id=tostring(serial),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={RectSize=Vector2(190,34),anchoredPosition=Vector2(0,0)},SpriteGUIRendererComponent={},PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
-                function e:GetChildByName(name)
-                    if not self.children[name] then self.children[name]=entity() end
-                    return self.children[name]
-                end
-                function e:ConnectEvent(kind,callback) self.events[kind]=callback;return callback end
-                function e:DisconnectEvent(kind,callback) self.events[kind]=nil end
-                return e
-            end
-            Color=setmetatable({white={}},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
-            DataRef=function(value) return value end
-            PreserveSpriteType={AspectOnly=0}
-            ImageType={Simple=0,Filled=3}; FillMethodType={Radial360=4}
-            _InputService={GetCursorPosition=function() return Vector2(0,0) end}
-            UITouchUpEvent='up';UITouchEnterEvent='enter';UITouchExitEvent='exit';ButtonClickEvent='click'
-            _UILogic={SetSiblingIndex=function() end}
-            _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}
-            _ExpeditionPresentationUILogic={PlayClick=function() end}
-            _MonsterSkillCatalogLogic={GetPresentation=function(_,id) return {name='검증 효과',iconRuid='registered'} end,Get=function() return nil end}
-            local nodes={}
-            function p:Find(path) if not nodes[path] then nodes[path]=entity() end;return nodes[path] end
-            function spawn(id,boss)
-                local record={entity=entity(),hpText=entity(),displayName=id,team='MONSTER',boss=boss,dead=false,
-                    hp=100,maxHp=100,mp=.5,maxMp=3,avatar=false,visual={stand='registered'}}
-                local rows={}
-                for i=1,14 do rows[i]={key='stack:'..i,skillId='test',sourceId=id,kind='STACK',count=i,cap=20,expireTick=50,values={attack=5}} end
-                p:Spawn({unitId=id,inspection={stats={attack=105,magic=10},effects=rows}},record)
-                return record
-            end
             p:Begin({stepSeconds=.1})
             local boss=spawn('boss',true);local mob=spawn('mob',false)
             local input=mob.entity:GetChildByName('InspectTarget')
@@ -274,6 +243,7 @@ class InspectionClient(unittest.TestCase):
             assert(overflow:GetChildByName('Count').TextGUIRendererComponent.Text=='+10')
             p:Find('/Selected/Page').events.click({});assert(p.Pages.Selected==2)
             p:Apply({type='INSPECTION',unitId='mob',tick=10,inspection={stats={attack=100},effects={}}})
+            p:Flush()
             assert(not slot.Enable and not p:Find('/Tooltip').Enable)
             local row=p:Find('/Selected'):GetChildByName('StatRow1')
             local value=row:GetChildByName('Value').TextGUIRendererComponent
@@ -283,6 +253,7 @@ class InspectionClient(unittest.TestCase):
             local buff={key='buff',skillId='test',kind='BUFF',count=1,cap=0,expireTick=0}
             local debuff={key='debuff',skillId='test',kind='DEBUFF',count=1,cap=0,expireTick=0}
             p:Apply({type='INSPECTION',unitId='mob',tick=11,inspection={stats={attack=130},effects={buff,debuff}}})
+            p:Flush()
             assert(value.Text=='130 (+25)' and value.FontColor.r==.82)
             assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==0)
             local down=slot:GetChildByName('Direction')
@@ -290,6 +261,7 @@ class InspectionClient(unittest.TestCase):
             assert(down.Enable and down.UITransformComponent.UIRotation.z==180 and down.PolygonGUIRendererComponent.Color.b==.8)
             assert(up.Enable and up.UITransformComponent.UIRotation.z==0 and up.PolygonGUIRendererComponent.Color.r==.82)
             p:Apply({type='INSPECTION',unitId='mob',tick=12,inspection={stats={attack=105},effects={}}})
+            p:Flush()
             assert(value.Text=='105' and value.FontColor.r==24/255 and not arrow.Enable)
             local harmful={base={healingReductionBp=0,evolutionWeakenBp=1000},data={stats={healingReductionBp=2000,evolutionWeakenBp=0}}}
             assert(p:StatDirection(harmful,'healingReductionBp')==-1 and p:StatDirection(harmful,'evolutionWeakenBp')==1)

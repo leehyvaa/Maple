@@ -5,6 +5,7 @@ script GMMessageScheduleLogic extends Logic
 	property table ScheduleById = {}
 	property number AccDelta = 0
 	property integer CatalogRevision = 0
+	property number NextPublishAtElapsedSeconds = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -39,8 +40,26 @@ script GMMessageScheduleLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SelectDueMessage(table messages, table nextAtById, integer nowUtcMs)
+		-- Oldest waiting deadline wins; priority and ID decide ties without starving other notices.
+		local selected = nil
+		for id, nextAt in pairs(nextAtById) do
+			local item = messages[id]
+			if item ~= nil and item.enabled and nowUtcMs >= item.startUtcMs
+				and nowUtcMs < item.endUtcMs and nowUtcMs >= nextAt then
+				local before = selected ~= nil and nextAtById[selected.messageId] or nil
+				if selected == nil or nextAt < before or (nextAt == before
+					and (item.priority > selected.priority or (item.priority == selected.priority and id < selected.messageId))) then
+					selected = item
+				end
+			end
+		end
+		return selected
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
-		-- Publishes due announcements once per second and schedules their next bounded repeat.
+		-- Keep waiting notices due and let the previous banner finish before publishing another.
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
@@ -52,22 +71,22 @@ script GMMessageScheduleLogic extends Logic
 		end
 		if not _OperationalFlagLogic:IsFeatureEnabled("GM_MESSAGE_ENABLED") then return end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		local due = {}
+		local elapsed = _UtilLogic.ElapsedSeconds
 		for id, nextAt in pairs(self.NextAtById) do
 			local item = _LiveOpsRuntimeCatalogSupportLogic.Messages[id]
 			if item == nil or not item.enabled or now >= item.endUtcMs then
 				self.NextAtById[id] = nil
 				self.ScheduleById[id] = nil
-			elseif now >= item.startUtcMs and now >= nextAt then
-				table.insert(due, item)
 			end
 		end
-		table.sort(due, function(a, b) if a.priority == b.priority then return a.messageId < b.messageId end return a.priority > b.priority end)
-		if due[1] ~= nil then
-			self:PublishToAll(due[1].messageId, due[1].message, due[1].showSeconds)
-			if not Environment:IsPublishedPlay() then log("DE-P2 MESSAGE_PUBLISH id=" .. due[1].messageId .. " at=" .. tostring(now)) end
+		if elapsed < self.NextPublishAtElapsedSeconds then return end
+		local selected = self:SelectDueMessage(_LiveOpsRuntimeCatalogSupportLogic.Messages, self.NextAtById, now)
+		if selected ~= nil then
+			self.NextAtById[selected.messageId] = now + selected.intervalSeconds * 1000
+			self.NextPublishAtElapsedSeconds = elapsed + selected.showSeconds
+			self:PublishToAll(selected.messageId, selected.message, selected.showSeconds)
+			if not Environment:IsPublishedPlay() then log("[VRF] DE-P2 MESSAGE_PUBLISH id=" .. selected.messageId .. " at=" .. tostring(now)) end
 		end
-		for _, item in ipairs(due) do self.NextAtById[item.messageId] = now + item.intervalSeconds * 1000 end
 	end
 
 	@ExecSpace("Client")
@@ -83,6 +102,7 @@ script GMMessageScheduleLogic extends Logic
 		self.ScheduleById = {}
 		self.AccDelta = 0
 		self.CatalogRevision = 0
+		self.NextPublishAtElapsedSeconds = 0
 	end
 
 end

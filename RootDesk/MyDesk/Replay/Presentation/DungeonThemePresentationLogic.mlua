@@ -4,6 +4,8 @@ script DungeonThemePresentationLogic extends Logic
 	property table Context = nil
 	property table OriginalSprites = {}
 	property string ActiveThemeKey = ""
+	property string ArtKey = ""
+	property string ArenaFitKey = ""
 	@ExecSpace("ClientOnly")
 	method void Paint(Entity entity, string ruid, Color tint)
 		-- Capture each authored renderer once so another replay cannot inherit this encounter's art.
@@ -33,6 +35,8 @@ script DungeonThemePresentationLogic extends Logic
 		end
 		self.OriginalSprites = {}
 		self.ActiveThemeKey = ""
+		self.ArtKey = ""
+		self.ArenaFitKey = ""
 		local lighting = self:Find("/GridSurface/ArenaViewport/ThemeLighting")
 		if isvalid(lighting) then lighting.Enable = false end
 	end
@@ -81,8 +85,10 @@ script DungeonThemePresentationLogic extends Logic
 		end
 		self:Reset()
 		self.ActiveThemeKey = themeKey
+		self.ArtKey = string.upper(backdropRuid)
 		local find = function(suffix) return self:Find(suffix) end
 		self:Paint(find("/GridSurface/ArenaViewport/Background"), backdropRuid, Color.white)
+		self:FitArena()
 		local p = palette.map
 		-- Existing inspection labels are dark: preserve a light, nearly opaque reading surface.
 		local panelColor = Color(0.84 + p.r * 0.16, 0.84 + p.g * 0.16, 0.84 + p.b * 0.16, 0.98)
@@ -97,6 +103,81 @@ script DungeonThemePresentationLogic extends Logic
 		end
 		log("DE-THEME COMBAT_APPLIED dungeon=" .. dungeonId .. " palette=" .. tostring(palette.themeId)
 			.. " boss=" .. bossId .. " art=" .. backdropRuid)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ArtAspect()
+		-- Width/height of the current floor art (data owned: a row keyed by the art RUID overrides the shared default).
+		local rules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot()
+		local milli = self.ArtKey ~= "" and rules["COMBAT_BACKDROP_ASPECT_MILLI_" .. self.ArtKey] or nil
+		if milli == nil then milli = rules["COMBAT_BACKDROP_ASPECT_MILLI"] end
+		if milli == nil or milli <= 0 then
+			return _ExpeditionPresentationRuleCatalogLogic:MissingSnapshotRuleZero("COMBAT_BACKDROP_ASPECT_MILLI")
+		end
+		return milli / 1000
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitArena()
+		-- 2026-10-13: placement and combat draw their floor over the whole physical screen instead of inside the
+		-- old board panel. The viewport mask covers the screen and the art covers the viewport at its own aspect
+		-- (AspectOnly stays on, so a wrong aspect row letterboxes slightly instead of stretching the art).
+		-- Re-fits whenever the screen moves under the board (resolution change, safe-area or stage rescale).
+		local viewport = self:Find("/GridSurface/ArenaViewport")
+		if not isvalid(viewport) or not viewport.EnabledInHierarchy then return end
+		-- Measure against the board frame, not the surface: combat hits jitter GridSurface (ScreenShakePresenterLogic
+		-- PlayLocal), and the floor must shake with the actors instead of being re-centred every frame. The surface
+		-- rests at the frame centre at scale 1; COMBAT_ARENA_SHAKE_BLEED keeps the jittered edges off screen.
+		local board = viewport.Parent.Parent
+		if not isvalid(board) then return end
+		local parent = board.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		-- ScreenToLocalUIPosition ignores ancestor UIScale (measured in Maker 2026-10-13), and FitStage shrinks the
+		-- centred board on narrow screens, so undo the accumulated scale or the floor stops short of the edges.
+		local scaleX, scaleY = 1, 1
+		local node = board
+		while isvalid(node) and isvalid(node.UITransformComponent) do
+			scaleX *= node.UITransformComponent.UIScale.x
+			scaleY *= node.UITransformComponent.UIScale.y
+			node = node.Parent
+		end
+		if scaleX <= 0 or scaleY <= 0 then return end
+		local key = string.format("%.1f:%.1f:%.1f:%.1f:%.4f:%.4f:", lower.x, lower.y, upper.x, upper.y, scaleX, scaleY)
+			.. self.ArtKey
+		if key == self.ArenaFitKey then return end
+		local aspect = self:ArtAspect()
+		if aspect <= 0 then return end
+		local bleed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_ARENA_SHAKE_BLEED")
+		self.ArenaFitKey = key
+		local size = Vector2((upper.x - lower.x) / scaleX + bleed, (upper.y - lower.y) / scaleY + bleed)
+		local frame = viewport.UITransformComponent
+		frame.AlignmentOption = AlignmentType.Center
+		frame.AnchorsMin = Vector2(0.5, 0.5)
+		frame.AnchorsMax = Vector2(0.5, 0.5)
+		frame.Pivot = Vector2(0.5, 0.5)
+		frame.UIScale = Vector3(1, 1, 1)
+		frame.RectSize = size
+		frame.anchoredPosition = Vector2((lower.x + upper.x) / 2 / scaleX, (lower.y + upper.y) / 2 / scaleY)
+		local width = math.max(size.x, size.y * aspect)
+		local background = self:Find("/GridSurface/ArenaViewport/Background")
+		if isvalid(background) then
+			local transform = background.UITransformComponent
+			transform.AlignmentOption = AlignmentType.Center
+			transform.AnchorsMin = Vector2(0.5, 0.5)
+			transform.AnchorsMax = Vector2(0.5, 0.5)
+			transform.Pivot = Vector2(0.5, 0.5)
+			transform.anchoredPosition = Vector2(0, 0)
+			transform.RectSize = Vector2(width, width / aspect)
+		end
+		log("[VRF] DE-THEME ARENA_FIT viewport=" .. tostring(size) .. " size=" .. tostring(Vector2(width, width / aspect))
+			.. " art=" .. self.ArtKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- The board follows the screen while it is shown; FitArena returns early when nothing moved.
+		if self.Context ~= nil then self:FitArena() end
 	end
 
 	@ExecSpace("ClientOnly")

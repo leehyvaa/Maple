@@ -185,6 +185,60 @@ class DungeonThemes(unittest.TestCase):
             assert(nodes[light].SpriteGUIRendererComponent.Color.r==c.Themes.RUINS.scene.r)
         ''')
 
+    def test_combat_floor_covers_the_whole_screen_and_follows_the_board_scale(self):
+        # 2026-10-13: no board panel; the floor art covers the physical screen at its own aspect, also when
+        # FitStage shrinks the centred board (ScreenToLocalUIPosition ignores ancestor UIScale in Maker), and a
+        # hit shake on GridSurface moves the floor with the actors instead of triggering a re-fit.
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExpeditionPresentationRuleData.csv').open(encoding='utf-8-sig', newline='') as f:
+            rules = {r['ruleId'].upper(): float(r['value']) for r in csv.DictReader(f) if r['enabled'] == 'true'}
+        self.h.lua.globals().ruleValues = self.h.lua.table_from(rules)
+        self.h.lua.execute('''
+            Vector3=function(x,y,z) return {x=x,y=y,z=z} end
+            AlignmentType={Center=4}
+            _ExpeditionPresentationRuleCatalogLogic={GetRuleSnapshot=function() return ruleValues end,
+                GetNumber=function(_,id) return ruleValues[id] or 0 end,
+                MissingSnapshotRuleZero=function() return 0 end}
+            local bleed=ruleValues.COMBAT_ARENA_SHAKE_BLEED
+            assert(bleed>=32,'bleed covers the strongest local shake (8 px x intensity 2) on both sides')
+            local stage={UITransformComponent={UIScale={x=1,y=1}}}
+            local frameEntity={Parent=stage,UITransformComponent={UIScale={x=1,y=1},shift=0}}
+            local surface={Parent=frameEntity,UITransformComponent={UIScale={x=1,y=1},shift=0}}
+            local vp='/GridSurface/ArenaViewport'
+            nodes[vp]=entity(vp)
+            nodes[vp].EnabledInHierarchy=true
+            nodes[vp].Parent=surface
+            nodes[vp].UITransformComponent={UIScale={x=1,y=1},RectSize={x=1680,y=880},anchoredPosition={x=0,y=0}}
+            nodes[bg]=entity(bg)
+            nodes[bg].UITransformComponent={RectSize={x=1680,y=880},anchoredPosition={x=0,y=0}}
+            -- Native conversion: local to the given transform's displaced origin, blind to ancestor scale.
+            _UILogic={ScreenWidth=1920,ScreenHeight=1080,ScreenToLocalUIPosition=function(_,point,t)
+                return {x=point.x-_UILogic.ScreenWidth/2-t.shift,y=point.y-_UILogic.ScreenHeight/2}
+            end}
+            local function near(a,b) return math.abs(a-b)<0.01 end
+            p:ApplyCombat(replay('DUN_LOW_LAVA'))
+            local mask,art=nodes[vp].UITransformComponent,nodes[bg].UITransformComponent
+            assert(near(mask.RectSize.x,1920+bleed) and near(mask.RectSize.y,1080+bleed),'the arena mask is the whole screen')
+            assert(near(art.RectSize.x,1920+bleed) and near(art.RectSize.y,(1920+bleed)/1.5),'1536x1024 art covers 16:9 by width')
+            assert(nodes[bg].SpriteGUIRendererComponent.PreserveSprite==PreserveSpriteType.AspectOnly,'art is never stretched')
+            -- A hit shake jitters the surface: the floor is not re-centred against it.
+            local key=p.ArenaFitKey
+            surface.UITransformComponent.shift=12
+            p:OnUpdate(0.016)
+            assert(p.ArenaFitKey==key and near(mask.anchoredPosition.x,0),'a shake does not re-fit the floor')
+            surface.UITransformComponent.shift=0
+            -- A narrow tablet: the stage shrinks the board, the floor still reaches every screen edge.
+            _UILogic.ScreenWidth=1440
+            stage.UITransformComponent.UIScale={x=0.75,y=0.75}
+            p:OnUpdate(0.016)
+            assert(near(mask.RectSize.x,1920+bleed) and near(mask.RectSize.y,1440+bleed),'mask undoes the stage scale')
+            assert(near(art.RectSize.y,1440+bleed) and near(art.RectSize.x,(1440+bleed)*1.5),'4:3 screen is covered by height')
+            -- The forest art has its own aspect row keyed by its RUID.
+            _UILogic.ScreenWidth=1920
+            stage.UITransformComponent.UIScale={x=1,y=1}
+            p:ApplyCombat(replay('DUN_LOW_FOREST'))
+            assert(near(art.RectSize.y,(1920+bleed)/1.668),'forest art keeps 1620x971')
+        ''')
+
     def test_stop_and_unrelated_replay_restore_authored_state(self):
         self.h.lua.execute('''
             p:ApplyCombat(replay('DUN_MID_FOREST'))

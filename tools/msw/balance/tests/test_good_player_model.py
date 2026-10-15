@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 
 from tools.msw.balance.good_player_model import (
-    _advance_skill_state,
     _advance_expedition_account_progression,
     _apply_expected_character_xp,
     _apply_level_stat_points,
@@ -15,7 +14,6 @@ from tools.msw.balance.good_player_model import (
     _equipment_rows,
     _equipment_slot_level_score,
     _expected_run_xp,
-    _expected_slot_skill_power,
     _expected_target_mana_resources,
     _game_day_index,
     _infer_repeat_battle_count,
@@ -259,18 +257,6 @@ class GoodPlayerModelTests(unittest.TestCase):
         self.assertEqual((level, exp, overflow, gained), (10, 0.0, 0.0, []))
         level, exp, overflow, gained = _apply_expected_character_xp(10, 0.0, 0.0, 1, 250.0, curve, {0: 10, 1: 20})
         self.assertEqual((level, exp, overflow, gained), (12, 50.0, 0.0, [11, 12]))
-
-    def test_slot_skill_expected_state_preserves_probability_mass_and_unlock_boundary(self) -> None:
-        snapshot = FakeSnapshot(
-            SkillSlotUnlockData=[{"minPromotion": "0", "slotCount": "1", "enabled": "true"}],
-            SkillGradeRollData=[{"promotion": "0", "sortOrder": "1", "grade": "LOW", "enabled": "true"}],
-            SkillPowerScoreData=[{"sourceKind": "SLOT_GRADE", "sourceKey": "LOW", "powerScore": "10"}],
-            LevelGrowthData=[{"level": "2", "generalSkillChance": "50"}],
-        )
-        result = _advance_skill_state(snapshot, {(0, (0, 0, 0, 0, 0)): 1.0}, 0, 2)
-        self.assertAlmostEqual(sum(result.values()), 1.0)
-        self.assertAlmostEqual(_expected_slot_skill_power(result), 5.0)
-        self.assertTrue(all(slots[1:] == (0, 0, 0, 0) for (_fail, slots) in result))
 
     def test_login_duration_is_ignored_for_session_start(self) -> None:
         short = {"login_windows": [{"start_minute": 540, "duration_minutes": 1}]}

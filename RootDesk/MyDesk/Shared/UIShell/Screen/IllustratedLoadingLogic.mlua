@@ -399,7 +399,17 @@ script IllustratedLoadingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean BeginCoveredReturn(string action, string payloadJson)
 		-- Reuse the loading owner's full-screen black cover; its own covered Navigate passes through once.
-		if self.Mode == "RETURN" then return not self.RoutePending end
+		return self:BeginCoveredRoute(action, payloadJson, 0.25, 0.25, nil)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginCoveredRoute(string action, string payloadJson, number outSeconds, number inSeconds, table hooks)
+		-- Fades to black, routes (or runs hooks.covered) under the cover, then reveals once layout settles.
+		-- outSeconds <= 0 starts already covered: a caller that drew its own black hands over without a gap.
+		if self.Mode == "RETURN" then
+			-- The covered route itself passes through; a duplicate of the queued route stays absorbed.
+			return not self.RoutePending and action == self.QueuedAction
+		end
 		if self.Mode ~= "" or not isvalid(self.StartupBlackout) or self.StartupBlackoutCanvas == nil then return false end
 		self.Generation += 1
 		self.Mode = "RETURN"
@@ -409,16 +419,37 @@ script IllustratedLoadingLogic extends Logic
 		self.QueuedAction = action
 		self.QueuedPayload = payloadJson or ""
 		self.RoutedAction = ""
-		self._T.returnPhase = "OUT"
+		self._T.returnOut = math.max(0, outSeconds)
+		self._T.returnIn = math.max(0, inSeconds)
+		self._T.returnHooks = hooks
 		self._T.returnFrames = 0
 		self.Root.Enable = false
-		self.StartupBlackoutCanvas.GroupAlpha = 0
+		local covered = self._T.returnOut <= 0
+		self._T.returnPhase = covered and "COVERED" or "OUT"
+		self.StartupBlackoutCanvas.GroupAlpha = covered and 1 or 0
 		self.StartupBlackoutCanvas.BlocksRaycasts = true
 		self:RaiseReturnCover()
 		self.StartupBlackout.Enable = true
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", true)
-		log("DE-UI BLACK_RETURN_BEGIN action=" .. action)
+		log("DE-UI BLACK_RETURN_BEGIN action=" .. action .. " out=" .. tostring(self._T.returnOut)
+			.. " in=" .. tostring(self._T.returnIn) .. " hooks=" .. tostring(hooks ~= nil))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCoveredRouteActive()
+		-- True from the first black frame until the reveal finishes.
+		return self.Mode == "RETURN"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunCoveredHooks(string reason)
+		-- A covered callback runs exactly once, even when the cover is cancelled before reaching black.
+		local hooks = self._T.returnHooks
+		self._T.returnHooks = nil
+		if hooks == nil or hooks.covered == nil then return end
+		local ok = pcall(function() hooks.covered() end)
+		if not ok then log_warning("DE-UI BLACK_RETURN_HOOK_FAILED reason=" .. tostring(reason)) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -434,12 +465,14 @@ script IllustratedLoadingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void TickCoveredReturn(number delta)
 		-- Render one fully black frame before routing, then let native layout settle before revealing HOME.
-		if self.Elapsed >= 5 then self:Cancel("RETURN_TIMEOUT"); return end
-		local duration = _ClientDisplaySettingsLogic:IsReducedMotion() and 0 or 0.25
+		if self.Elapsed >= 6 then self:Cancel("RETURN_TIMEOUT"); return end
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
 		local phase = self._T.returnPhase
 		self.FadeElapsed += delta
 		if phase == "OUT" then
-			self.StartupBlackoutCanvas.GroupAlpha = math.min(1, self.FadeElapsed / math.max(0.001, duration))
+			local duration = reduced and 0 or (self._T.returnOut or 0.25)
+			local t = math.min(1, self.FadeElapsed / math.max(0.001, duration))
+			self.StartupBlackoutCanvas.GroupAlpha = t * t * (3 - 2 * t)
 			if self.FadeElapsed >= duration then
 				self.StartupBlackoutCanvas.GroupAlpha = 1
 				self._T.returnPhase = "COVERED"
@@ -452,7 +485,12 @@ script IllustratedLoadingLogic extends Logic
 			self.RoutePending = true
 			self.RoutedAction = self.QueuedAction
 			self.QueuedAction = ""
-			_UIScreenStateLogic:Navigate(self.RoutedAction, self.QueuedPayload)
+			if self._T.returnHooks ~= nil then
+				-- The caller releases its own screen and navigates while everything is black.
+				self:RunCoveredHooks("COVERED")
+			else
+				_UIScreenStateLogic:Navigate(self.RoutedAction, self.QueuedPayload)
+			end
 			if self.Mode ~= "RETURN" then return end
 			self:RaiseReturnCover()
 			self.FadeElapsed = 0
@@ -475,7 +513,9 @@ script IllustratedLoadingLogic extends Logic
 			end
 			return
 		end
-		self.StartupBlackoutCanvas.GroupAlpha = math.max(0, 1 - self.FadeElapsed / math.max(0.001, duration))
+		local duration = reduced and 0 or (self._T.returnIn or 0.25)
+		local t = math.min(1, self.FadeElapsed / math.max(0.001, duration))
+		self.StartupBlackoutCanvas.GroupAlpha = 1 - t * t * (3 - 2 * t)
 		if self.FadeElapsed >= duration then self:Cancel("DONE") end
 	end
 
@@ -575,6 +615,8 @@ script IllustratedLoadingLogic extends Logic
 		self.Mode = ""
 		self._T.returnPhase = nil
 		self._T.returnFrames = 0
+		self._T.returnOut = nil
+		self._T.returnIn = nil
 		self.Ticket = ""
 		_UIViewportLayoutLogic:StopLoadingLayout()
 		self.Root.Enable = false
@@ -583,6 +625,8 @@ script IllustratedLoadingLogic extends Logic
 		self.BlackoutReached = false
 		self.Canvas.BlocksRaycasts = false
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", false)
+		-- A cancelled cover never strands its caller: the handoff it was carrying still runs, uncovered.
+		self:RunCoveredHooks(reason)
 		if recoveryAction ~= "" then _UIScreenStateLogic:Navigate(recoveryAction, recoveryPayload) end
 		if expeditionLoading and reason ~= "SESSION_END" and reason ~= "SUPERSEDED" then
 			_BGMStateLogic:SetLoadingMode("")
@@ -594,8 +638,10 @@ script IllustratedLoadingLogic extends Logic
 	handler OnNavigation(UIPresentationEvent event)
 		if event.Topic ~= "NAVIGATION" or self.Mode == "" then return end
 		if self.Mode == "RETURN" then
-			local expectedReturn = self.RoutePending and self.RoutedAction or self.QueuedAction
-			if event.Action ~= expectedReturn then self:Cancel("NAVIGATION") end
+			-- Once routed, follow-up routes (settlement after a battle return) also happen under the cover;
+			-- the reveal waits until the standard transition is idle again.
+			if self.RoutePending then return end
+			if event.Action ~= self.QueuedAction then self:Cancel("NAVIGATION") end
 			return
 		end
 		local expected = self.Mode == "STARTUP" and "OPEN_PRODUCT_HOME"

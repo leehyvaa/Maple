@@ -21,6 +21,7 @@ const labels = {
   QuestAchievementUI:'임무·업적', LeagueEntryUI:'리그 참가',
   LeagueMatchSettlementUI:'리그 경기 결과', LeagueStandingsTransitionUI:'리그 순위·시즌 보상',
   IllustratedLoadingUI:'일러스트 로딩', PopupGroup:'알림·거래 영수증', ToastGroup:'토스트',
+  ItemDetailPopupUI:'아이템 상세',
   TutorialGroup:'튜토리얼', MotionOverlayGroup:'획득·스킬 연출',
 };
 // Retained legacy geometry, purely decorative pieces and admin branches are not visits.

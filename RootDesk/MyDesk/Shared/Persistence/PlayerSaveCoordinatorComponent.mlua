@@ -535,6 +535,53 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table WriteJournalWithRecovery(table values, table journal, string reason)
+		-- Confirmation runs inside the existing account write gate; the first submission stays unchanged.
+		local owner = self.Entity
+		local before = self._T.accountLayout.physicalConfirmed or {}
+		local first = _LiveOpsJournalStorageLogic:Write(owner, values, journal, reason)
+		local expected, keys = {}, {}
+		for key, raw in pairs(values) do expected[key] = raw; table.insert(keys, key) end
+		expected[journal.key] = journal.raw
+		local hasJournal = false
+		for _, key in ipairs(keys) do if key == journal.key then hasJournal = true end end
+		if not hasJournal then table.insert(keys, journal.key) end
+		if first.code == 0 and _MasterDataValueLogic:ContainsEveryKey(first.keys, keys) then return first end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager ~= nil then
+			manager._T.persistenceNativeCode = first.code
+			manager._T.persistenceOperation = reason
+		end
+		local alive = function()
+			return isvalid(owner) and isvalid(save) and isvalid(manager) and not save.Closing
+				and save.WriteInProgress and manager.LoadComplete and manager.LoadSucceeded and not manager.UnsafeSession
+		end
+		if not alive() or (first.code ~= 1000001 and first.code ~= 1000004 and first.code ~= 0) then return first end
+		local incidentId = ""
+		pcall(function()
+			incidentId = _PersistenceIncidentLogic:Begin(owner, reason, first.code, "WRITE")
+			manager._T.persistenceIncidentId = incidentId
+		end)
+		local resolved, recovered = pcall(function() return _PersistenceWriteRecoveryLogic:Resolve({ code = first.code, reason = reason,
+			values = expected, before = before, journalKey = journal.key }, {
+			alive = alive,
+			pause = function(seconds) wait(seconds) end,
+			read = function(readKeys) return _LiveOpsJournalStorageLogic:ReadRecoveryValues(owner, readKeys) end,
+			write = function(frozen) return _LiveOpsJournalStorageLogic:Write(owner, frozen, journal, reason) end }) end)
+		if not resolved then
+			log_warning("DE-PERSIST RECOVERY_EXCEPTION operation=" .. reason)
+			recovered = { ok = false, resolution = "RECOVERY_EXCEPTION" }
+		end
+		pcall(function() _PersistenceIncidentLogic:Finish(owner, incidentId, reason, first.code, recovered) end)
+		if recovered.ok and isvalid(manager) and manager._T.persistenceIncidentId == incidentId then
+			manager._T.persistenceIncidentId = nil
+		end
+		if recovered.ok then return { code = 0, keys = recovered.keys } end
+		return first
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean WriteAtomicKeysAndWait(table keys, string reason, table receipt, table operatorReceipt)
 		-- Commits the complete participant set after validation. Reviewed single-value writes use
 		-- a one-key Batch with the SAME complete-ACK, generation and uncertain-outcome protections.
@@ -611,7 +658,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			local periodicFlush = string.sub(reason or "", 1, 8) == "PERIODIC"
 			local journalResult = _LiveOpsJournalStorageLogic ~= nil
 				and (periodicFlush and _LiveOpsJournalStorageLogic:WriteBatch(self.Entity, values, journal, reason)
-					or _LiveOpsJournalStorageLogic:Write(self.Entity, values, journal, reason))
+					or self:WriteJournalWithRecovery(values, journal, reason))
 				or { code = 0, keys = committedKeys }
 			code, successKeys = journalResult.code, journalResult.keys
 		end

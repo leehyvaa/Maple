@@ -150,6 +150,14 @@ class GoodPlayerPublicationTests(unittest.TestCase):
         self.reject_mutation_during_read()
         self.assertFalse(self.output.exists())
 
+    def test_levelups_do_not_project_removed_random_monster_skill_power(self) -> None:
+        self.mutate_event(accumulated=10000, granted=3000)
+        self.seal_reference()
+        report = self.run_model()
+        profile = report["profiles"][0]
+        self.assertGreater(profile["career_levelups_per_character"], 0)
+        self.assertEqual(profile["final_expected_slot_skill_power_party"], 0)
+
     def test_rejected_projection_preserves_existing_report_bytes(self) -> None:
         self.run_model()
         before = {path.name: path.read_bytes() for path in self.output.iterdir()}

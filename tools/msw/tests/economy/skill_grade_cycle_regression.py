@@ -29,7 +29,7 @@ class SkillGradeCycleRegression(unittest.TestCase):
             for i,grade in ipairs(grades) do rows[i]={enabled='true',grade=grade,
                 lowerGrade=i>1 and grades[i-1] or '',fragmentId='fragment.'..grade,
                 characterBalanceKey=grade,dismantleYield='1',exchangeCost='0',exchangeSkillId='',
-                uiPriority=tostring(i),retirementLegacyLevel=tostring(i),awakeningStoneId='',awakeningPotentialCap='0'} end
+                uiPriority=tostring(i),retirementLegacyLevel=tostring(i),awakeningStoneId='',awakeningPotentialMin='0',awakeningPotentialCap='0'} end
             dataset={GetRowCount=function()return #rows end,GetCell=function(_,i,key)return rows[i][key]end}
             _SkillInheritanceCatalogLogic={GetGradeLevel=function()return 5 end}
             _ValidationResultLogic={FailFalse=function(_,code,dataset,row,column)fault=code;return false end}

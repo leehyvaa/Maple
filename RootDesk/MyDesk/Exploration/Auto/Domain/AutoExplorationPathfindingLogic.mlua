@@ -832,8 +832,16 @@ script AutoExplorationPathfindingLogic extends Logic
 	method table FindNearestEscapeRoute(table run, table party, string startId, boolean includeRestPorts)
 		-- Chooses the nearest dynamically known escape/rest destination by weighted path and stable ID.
 		local best = nil
-		for _, exit in ipairs(self:GetKnownEscapeNodes(run, party, includeRestPorts)) do
-			local path = self:DijkstraWeightedForParty(run, party, startId, exit.nodeId)
+		local exits = self:GetKnownEscapeNodes(run, party, includeRestPorts)
+		local routes = nil
+		-- Share one expansion only within this query; knowledge, gates and costs can change next time.
+		if #exits > 1 then
+			routes = self:SupportRunDijkstraSearch(run, party, startId, "")
+		end
+		for _, exit in ipairs(exits) do
+			local path = routes ~= nil
+				and self:ReadRouteMetricsFromTable(routes, startId, exit.nodeId)
+				or self:DijkstraWeightedForParty(run, party, startId, exit.nodeId)
 			if path.ok and (best == nil or path.cost10 < best.path.cost10
 				or (path.cost10 == best.path.cost10 and exit.usable ~= best.usable and exit.usable == true)
 				or (path.cost10 == best.path.cost10 and exit.usable == best.usable and exit.nodeId < best.nodeId)) then
@@ -842,6 +850,12 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 		end
 		if best ~= nil then
+			-- Only the selected exit needs its full route; preserve the public path result shape.
+			if routes ~= nil then
+				best.path.route = startId == best.nodeId and { startId }
+					or _AutoExplorationPriorityQueueShadowLogic:BuildRoute(routes.previous,
+						startId, best.nodeId, #self:GetNodeIds(run))
+			end
 			return { ok = true, nodeId = best.nodeId, exitKind = best.exitKind,
 			usable = best.usable, restOnly = best.restOnly, path = best.path }
 		end

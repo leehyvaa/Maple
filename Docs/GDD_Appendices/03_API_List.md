@@ -101,6 +101,8 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 준비된 계정의 RPC 실행은 `PlayerSaveCoordinatorComponent.RunAccountOperation`을 통과한다. 월정액·출석 타이머와 유료 구매 콜백도 같은 계정 작업 경계를 사용하며 외부 저장 대기와 롤백이 끝날 때까지 점유한다. 로그인 훅은 `RequestReady=false`인 bootstrap 구간에서 완료한다. 자동 저장은 작업 점유 중 실행하지 않는다.
 
+저장 결과 재조회도 이 점유 안에서 수행하며 다른 경제 명령을 재전송하지 않는다. 튜토리얼 `RequestPersist`는 클라이언트에서 1개만 전송 중으로 두고 미전송 최신 진행만 합친다. 같은 확정 진행은 서버가 `ALREADY_SAVED`로 반환해 버전/저장을 추가하지 않는다. 실패/응답 유실은 같은 grantGeneration에서 최대 3회이며 초기화 세대 변경·종료 시 폐기한다. `AccountMaintenanceOverlayLogic.ReceivePersistence(incidentId, state)`는 서버→당사자 Client RPC로 CHECKING/TERMINAL/DONE을 전달하며 게임 요청 준비 여부와 독립적으로 안내한다.
+
 ## 4. 공통 결과
 
 모든 기능 결과는 다음 의미를 제공한다.
@@ -142,6 +144,8 @@ Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 
 
 `RequestSharedBossReplayReady`는 전투 진행 요청이 아니라 수신 준비 신호다. Bridge 소유권·입력 길이·정수 combatId·기존 요청 큐/rate 정책·로드 완료 권한·run/boss/combat 일치를 모두 검증한다. 결과 채널이 없는 `AuthorizeRead` 경로는 `tools/msw/rpc_direct_auth_allowlist.csv`의 `NO_RESULT_CHANNEL`로 등록하며 인증·rate 검사 예외를 허용하지 않는다.
 
+`RequestSharedBossPlaybackSpeed(bridge, runId, bossInstanceId, combatId, speed, requestSequence)`는 현재 참가 중인 LIVE 보스전의 배속 선택이다. 기존 Bridge 인증·계정 큐·rate 제한 뒤 같은 Run/보스/combat과 활성 참가를 재검증하고 카탈로그의 0.5/1/2만 허용한다. 서버 프레임의 새 경과 시간에만 배속을 적용하며 클라이언트 틱 수·피해·보상은 받지 않는다. 순서가 뒤처진 요청은 거절하고 중복은 멱등 처리한다. 결과는 기존 CHUNK의 `speedControl`, `speedRequestSequence`, `speedAccepted`로 돌려주며 이 ACK는 전투 진행으로 세지 않는다. 성공은 기존 수신 준비 신호도 해제한다. 클라이언트는 최신 미응답 선택만 1초 간격 재시도하고 해당 재생 종료 시 폐기한다. 기존 ready RPC 서명·저장 형식은 유지하며 배속 요청이 없는 구형 클라이언트는 서버 1배속을 사용한다.
+
 `RETRY_SHARED_BOSS`는 기존 `RequestManualCommand`에서 같은 Run의 `pendingBattleId`를 argument로 전달한다. EPHEMERAL 수동 Run 소유권·expectedVersion·battle ID와 같은 LIVE 보스/combat을 검증하고 보관 재생과 제한된 RAM 재시도를 복구한다. 새 입장·보상 지급·저장·version 증가를 수행하지 않으며, 활성 전투의 미확정 END는 반환하지 않는다. 이미 확정된 종료 응답 유실은 terminal 보관본으로 복구한다. 복구 UI의 탐험 포기는 기존 확인 절차와 `ABANDON_RUN` 정책을 사용한다.
 
 ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐험 중이면 새 수동 시작은 거절하지만 조건을 만족하는 자동 탐험 선택은 유지한다.
@@ -177,7 +181,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
   - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.
   - `RequestApplyTargetedEngraving`: 호환용 요청 식별자만 유지하며 `ENGRAVING_SCROLL_RETIRED`로 거절합니다. 각인 부여는 혼돈 prepare/choice 경로를 사용합니다.
-  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. 기본 재설정은 10,000메소, `protectDowngrade=true`인 보호 재설정은 총 50,000메소를 소비합니다. 보호 재설정은 기존 수치보다 낮은 수치가 나오지 않도록 보장합니다.
+  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. 기본 재설정은 10,000메소, `protectDowngrade=true`인 보호 재설정은 총 50,000메소를 소비합니다. 보호 재설정은 기존 수치보다 낮은 수치가 나오지 않도록 보장합니다.
   - 마법각인 및 정제는 100% 성공하며 장비 파괴가 없습니다. 혼돈 각인은 이전/신규 선택권이 주어지며, 정제석은 강등 방지 체크 시에만 하락 방지가 보장됩니다.
   - `EngravingInheritanceUILogic.Confirm`은 첫 확인에서 검토한 inventory dataVersion을 보관하고 두 번째 확인의 `RequestInheritEngraving`에도 같은 버전을 전달한다. 대기 중 새 snapshot이 와도 다른 버전의 장비를 자동 승인하지 않으며 기존 서버 VERSION_CONFLICT로 소모·덮어쓰기를 거절한다. 닫기·다른 대상 선택·새 preview는 확인 상태를 해제하고, 원본 소모·메소/영수증·UoW 및 저장 형식은 유지한다.
 

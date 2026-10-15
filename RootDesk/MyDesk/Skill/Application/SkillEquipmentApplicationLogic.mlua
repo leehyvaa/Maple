@@ -453,10 +453,18 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table UseAwakeningStone(Entity owner, string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
-		-- Executes use awakening stone and returns a stable operation result.
+		-- Atomically persist the new stat, potential and stone receipt with read-only instructor context.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if characters == nil or inventory == nil or pending == nil then
+			return self:Result(owner, { ok = false, code = "DOMAIN_MISSING", version = expectedInventoryVersion })
+		end
 		local data = characters:CreateWorkingCopy()
+		local pendingData = pending:GetData()
+		if data == nil or pendingData == nil or pendingData.lifecycle == nil then
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
@@ -474,7 +482,10 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
-		local result = inventory:UseAwakeningStone(character, tier, expectedInventoryVersion, clientActionId)
+		local previousStats = _SkillCatalogCodecLogic:CopyValue(character.stats)
+		local previousEquipmentContext = _GrowthApplicationLogic:AttachEquipmentContext(owner, character)
+		local result = inventory:UseAwakeningStone(character, tier, expectedInventoryVersion, clientActionId, pendingData.lifecycle)
+		character.equipmentBonuses = previousEquipmentContext
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters:ReplaceData(data)
@@ -487,15 +498,19 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 AWAKENING_STONE_SAVE_FAILED character=" .. characterId)
 			else
-				log("DE-GDD09 AWAKENING_STONE_USED character="
+				log("[VRF] DE-GDD09 AWAKENING_STONE_USED character="
 					.. characterId
 					.. " tier="
 					.. tier
 					.. " potential="
-					.. tostring(result.potential))
+					.. tostring(result.potential) .. " stat=" .. result.gainedStat .. " ability=" .. tostring(result.ability))
+				result.awakeningResult = { characterId = characterId, previousStats = previousStats,
+					stats = _SkillCatalogCodecLogic:CopyValue(character.stats), gainedStat = result.gainedStat }
 			end
 		end
-		return self:Result(owner, result)
+		local response = self:Result(owner, result)
+		response.payloadJson = _SkillProjectionDomainLogic:AttachAwakeningResult(response.payloadJson, result)
+		return response
 	end
 
 	@ExecSpace("ServerOnly")

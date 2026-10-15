@@ -38,6 +38,7 @@ script SkillEconomyCatalogLogic extends Logic
 					uiPriority = tonumber(economyData:GetCell(row, "uiPriority")),
 					retirementLegacyLevel = tonumber(economyData:GetCell(row, "retirementLegacyLevel")),
 					awakeningStoneId = economyData:GetCell(row, "awakeningStoneId") or "",
+					awakeningPotentialMin = tonumber(economyData:GetCell(row, "awakeningPotentialMin")),
 					awakeningPotentialCap = tonumber(economyData:GetCell(row, "awakeningPotentialCap")) }
 				if grade == "" or gradeEconomy[grade] ~= nil or entry.fragmentId == nil or entry.fragmentId == ""
 					or entry.characterBalanceKey == "" or entry.dismantleYield == nil or entry.dismantleYield < 0
@@ -47,6 +48,11 @@ script SkillEconomyCatalogLogic extends Logic
 					or entry.retirementLegacyLevel == nil or entry.retirementLegacyLevel < 0
 					or entry.retirementLegacyLevel > maximumLegacyLevel or entry.retirementLegacyLevel ~= math.floor(entry.retirementLegacyLevel)
 					or entry.awakeningPotentialCap == nil or entry.awakeningPotentialCap < 0
+					or entry.awakeningPotentialCap ~= math.floor(entry.awakeningPotentialCap)
+					or entry.awakeningPotentialMin == nil or entry.awakeningPotentialMin < 0
+					or entry.awakeningPotentialMin ~= math.floor(entry.awakeningPotentialMin)
+					or entry.awakeningPotentialCap > 0 and entry.awakeningPotentialMin >= entry.awakeningPotentialCap
+					or entry.awakeningPotentialCap == 0 and entry.awakeningPotentialMin ~= 0
 					or entry.exchangeCost > 0 and entry.exchangeSkillId == ""
 					or entry.awakeningPotentialCap > 0 and entry.awakeningStoneId == "" then
 					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
@@ -308,6 +314,11 @@ script SkillEconomyCatalogLogic extends Logic
 		end
 		local rule = self.GradeEconomy[string.upper(tier or "")]
 		return rule ~= nil and rule.awakeningPotentialCap or 0
+	end
+
+	method boolean IsAwakeningPotentialInRange(number potential, number minimum, number cap)
+		-- Pure server/client rule over projected values; missing bounds fail closed without reading server catalogs.
+		return minimum >= 0 and cap > minimum and potential >= minimum and potential < cap
 	end
 
 	@ExecSpace("ServerOnly")

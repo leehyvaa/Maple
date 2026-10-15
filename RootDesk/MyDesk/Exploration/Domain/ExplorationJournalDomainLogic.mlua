@@ -117,10 +117,11 @@ script ExplorationJournalDomainLogic extends Logic
 		local previous = party.knownFootprints[key]
 		local rank = _DungeonExplorationRulesLogic:GetTraceTierIndex(tier)
 		if previous ~= nil and rank <= (previous.rank or 0) then return "" end
-		local direction = tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
-		local ageKnown = direction or tier == "APPROXIMATE_AGE"
+		local exactAge = tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
+		local ageKnown = exactAge or tier == "APPROXIMATE_AGE"
 		local age = math.max(0, (run.elapsedTicks or 0) - trace.createdTick)
 		local a,b = trace.fromNodeId or "", trace.toNodeId or ""
+		local direction = a ~= "" and b ~= "" and a ~= b
 		local segmentFrom,segmentTo = a < b and a or b, a < b and b or a
 		local observed = { nodeId = nodeId, tier = tier, rank = rank, observedTurn = run.turn or 0,
 			health = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil and trace.condition.health or nil,
@@ -129,8 +130,7 @@ script ExplorationJournalDomainLogic extends Logic
 			age = ageKnown and age or nil, ageTicks = ageKnown and age or nil,
 			freshness = ageKnown and (age <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS") and "RECENT" or "OLD") or "UNKNOWN",
 			segmentFromNodeId=segmentFrom, segmentToNodeId=segmentTo, directionKnown=direction,
-			fromNodeId = direction and (trace.fromNodeId or "") or "",
-			toNodeId = direction and (trace.toNodeId or "") or "" }
+			fromNodeId = a, toNodeId = b }
 		if previous == nil then
 			-- Multiple discoveries share one log event, so notice identities need their own sequence.
 			party.footprintSequence = math.max(party.footprintSequence or 0, party.journalSequence or 0) + 1
@@ -199,7 +199,8 @@ script ExplorationJournalDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectFootprints(table run, table party)
-		-- Highest tier exposes coarse historical condition only; identity and strength stay private.
+		-- Every detected passage exposes its source direction, including legacy observations with blank endpoints.
+		-- Age and historical condition keep their original tiers; stored observations and journal rows are untouched.
 		local result = {}
 		if run == nil or party == nil then return result end
 		local live = self:BuildLiveTraceIndex(run)
@@ -210,18 +211,18 @@ script ExplorationJournalDomainLogic extends Logic
 				local first = firstPartyByNode[trace.nodeId]
 				if first ~= nil and first ~= source.partyId then multipleByNode[trace.nodeId] = true end
 				firstPartyByNode[trace.nodeId] = source.partyId
-				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
-				local ageKnown = direction or trace.tier == "APPROXIMATE_AGE"
+				local exactAge = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
+				local ageKnown = exactAge or trace.tier == "APPROXIMATE_AGE"
 				local age = ageKnown and math.max(0, (run.elapsedTicks or 0) - source.createdTick) or nil
 				local a,b = source.fromNodeId or "", source.toNodeId or ""
+				local direction = a ~= "" and b ~= "" and a ~= b
 				table.insert(result, { noticeId = trace.noticeId, nodeId = trace.nodeId, tier = trace.tier,
 					health = trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.health or nil,
 					injuryEvidence = trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true or nil,
 					freshness = age ~= nil and (age <= _ExplorationRuleCatalogLogic:GetInteger("TRACE_RECENT_TICKS") and "RECENT" or "OLD") or "UNKNOWN",
-					age = direction and age or nil, ageTicks = direction and age or nil,
+					age = exactAge and age or nil, ageTicks = exactAge and age or nil,
 					segmentFromNodeId=a < b and a or b, segmentToNodeId=a < b and b or a, directionKnown=direction,
-					fromNodeId = direction and trace.fromNodeId or "",
-					toNodeId = direction and trace.toNodeId or "" })
+					fromNodeId = a, toNodeId = b })
 			end
 		end
 		for _, trace in ipairs(result) do trace.multipleParties = multipleByNode[trace.nodeId] == true or nil end

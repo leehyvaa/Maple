@@ -298,6 +298,9 @@ script ExplorationCheckpointStorageLogic extends Logic
 		end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 		if code ~= 0 or written == nil or #written ~= count then
+			log_warning("DE-STORAGE CHECKPOINT_WRITE_FAILED method=" .. methodName .. " storageCode=" .. tostring(code)
+				.. " bytes=" .. tostring(#raw) .. " expectedChunks=" .. tostring(count)
+				.. " writtenChunks=" .. tostring(written ~= nil and #written or 0))
 			self:DiscardUnpublished(owner, reference)
 			return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
 		end
@@ -309,6 +312,8 @@ script ExplorationCheckpointStorageLogic extends Logic
 				key = readable and name or nil
 			end
 			if type(key) ~= "string" or values[key] == nil or verified[key] then
+				log_warning("DE-STORAGE CHECKPOINT_WRITE_ACK_INVALID method=" .. methodName
+					.. " storageCode=" .. tostring(code) .. " index=" .. tostring(index) .. " chunks=" .. tostring(count))
 				self:DiscardUnpublished(owner, reference)
 				return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
 			end

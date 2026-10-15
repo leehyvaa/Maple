@@ -19,6 +19,11 @@ script CombatInspectionPresenterLogic extends Logic
 	property number StepSeconds = 0.05
 	property boolean Active = false
 	property boolean Degraded = false
+	property boolean RefreshPending = false
+	property boolean ValuesPending = false
+	property integer RenderedTick = -1
+	property integer NextEffectExpiry = 0
+	property string RenderedLocale = ""
 	-- Compatibility flag for trailer capture; gameplay now displays only explicitly selected enemies.
 	property boolean HideBossPanel = false
 
@@ -96,6 +101,7 @@ script CombatInspectionPresenterLogic extends Logic
 			end
 		end
 		log("DE-INSPECTION BEGIN degraded="..tostring(self.Degraded))
+		log("[VRF] INSPECTION_RENDER_READY batched=true")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -122,6 +128,9 @@ script CombatInspectionPresenterLogic extends Logic
 		self.StatPages={Boss=1,Selected=1}
 		self._T["portrait:Boss"],self._T["portrait:Selected"]=nil,nil
 		self.SelectedId,self.BossId,self.HoverSlot="","",""
+		self.RefreshPending,self.ValuesPending=false,false
+		self.RenderedTick,self.NextEffectExpiry=-1,0
+		self.RenderedLocale=""
 		self.Active=false self.Tick=0
 	end
 
@@ -281,11 +290,15 @@ script CombatInspectionPresenterLogic extends Logic
 		self.Slots[entity.Id]={entity=entity}
 		local count=entity:GetChildByName("Count")
 		if isvalid(count) then _UILogic:SetSiblingIndex(count.UITransformComponent,1000000) end
-		local enter=entity:ConnectEvent(UITouchEnterEvent,function(event) self.HoverSlot=entity.Id self:Tooltip() end)
+		local enter=entity:ConnectEvent(UITouchEnterEvent,function(event)
+			self:Flush()
+			self.HoverSlot=entity.Id self:Tooltip()
+		end)
 		local leave=entity:ConnectEvent(UITouchExitEvent,function(event)
 			if self.HoverSlot==entity.Id then self.HoverSlot="" self:Tooltip() end
 		end)
 		local up=entity:ConnectEvent(UITouchUpEvent,function(event)
+			self:Flush()
 			local slot=self.Slots[entity.Id]
 			if slot~=nil and slot.overflow then self:Select(slot.unitId)
 			elseif event.TouchId>=1 then self.HoverSlot=self.HoverSlot==entity.Id and "" or entity.Id self:Tooltip() end
@@ -399,8 +412,6 @@ script CombatInspectionPresenterLogic extends Logic
 		if entry==nil then return end
 		local record=entry.record
 		panel:GetChildByName("Name").TextGUIRendererComponent.Text=record.displayName..(record.dead and _PresentationCopyCatalogLogic:Text("ui.asset.native.e06e49fdd383") or "")
-		panel:GetChildByName("Vitals").TextGUIRendererComponent.Text="HP "..self:Number(record.hp).." / "..self:Number(record.maxHp)
-			.."\nMP "..self:Number(record.mp).." / "..self:Number(record.maxMp)
 		local fields={
 			{"attack",_PresentationCopyCatalogLogic:Text("ui.ops.tour.copy.f4bfe264ab64"),false},{"magic",_PresentationCopyCatalogLogic:Text("ui.asset.native.8eeb6a9cfbb7"),false},{"physicalReductionBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.5c255f75c403"),true},{"magicReductionBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.828db109d7c5"),true},
 			{"criticalBp",_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.critical_chance"),true},{"dodgeBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.c83e53dbe662"),true},{"rangeCells",_PresentationCopyCatalogLogic:Text("ui.asset.native.41fa8d3b4b8f"),false},{"attackSpeedBonusBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.a2c3406ce6da"),true},
@@ -473,8 +484,6 @@ script CombatInspectionPresenterLogic extends Logic
 				local slot=self.Slots[entity.Id]
 				slot.skill,slot.effect,slot.unitId,slot.overflow=skill,nil,id,false
 				entity:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID=DataRef(self:Visual(skill.skillId).iconRuid)
-				local dead=self.Records[id].record.dead
-				_MonsterInfoTooltipPresenterLogic:PaintCooldown(entity,dead and 0 or math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds,(skill.durationTicks or 0)*self.StepSeconds)
 			end
 		end
 	end
@@ -504,6 +513,7 @@ script CombatInspectionPresenterLogic extends Logic
 		local cache=self._T.hudCards
 		if cache==nil then cache={} self._T.hudCards=cache end
 		if not isvalid(cache[path]) then cache[path]=_EntityService:GetEntityByPath(path) end
+		if not isvalid(cache[path]) then self.RefreshPending=true end
 		return cache[path]
 	end
 
@@ -515,10 +525,18 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HudSkills()
-		-- Active skills sit under each HUD portrait (three per row); the status strip moves below the rows.
+		-- Local members' active skills sit in a row under their card in the live analysis panel (the battle
+		-- screen has no top-left portrait cards since 2026-10-13); rival expedition skills stay under the rival
+		-- HUD portraits (three per row), whose status strip moves below the rows.
 		for id,entry in pairs(self.Records) do
-			local card=self:HudCard(id)
-			local row=isvalid(card) and card:GetChildByName("Skills") or nil
+			local analysis=entry.record.team=="PARTY" and _PartyStatusHudSinkLogic:LiveAnalysisSkillRow(id) or nil
+			local card=not isvalid(analysis) and self:HudCard(id) or nil
+			local row=isvalid(analysis) and analysis or (isvalid(card) and card:GetChildByName("Skills") or nil)
+			if entry.record.team=="PARTY" and not isvalid(analysis) and isvalid(row) then
+				-- Own members without an analysis row must not light the hidden HUD portrait card.
+				row.Enable=false
+				row=nil
+			end
 			if isvalid(row) then
 				self.HudRows[row.Id]=row
 				local skills={}
@@ -533,7 +551,7 @@ script CombatInspectionPresenterLogic extends Logic
 					if slot~=nil then slot.hud=true end
 				end
 				local lines=math.min(2,math.ceil(#skills/3))
-				local strip=card:GetChildByName("StatusStrip")
+				local strip=isvalid(card) and card:GetChildByName("StatusStrip") or nil
 				if isvalid(strip) then
 					local transform=strip.UITransformComponent
 					transform.anchoredPosition=Vector2(transform.anchoredPosition.x,lines>0 and (-166-lines*46) or -164)
@@ -667,13 +685,24 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		-- Bosses, regular monsters and rivals share a click-only panel; closing never restores a boss panel.
+		-- Rebind structural content only when projections, selection, locale or effect membership change.
 		if not self.Active then return end
+		self.RefreshPending=false
+		self.NextEffectExpiry=0
+		self.RenderedLocale=_LocalizationService.CurrentLocaleId
 		self:HudSkills()
 		self:Panel("Selected",self.SelectedId)
 		local bossPanel=self:Find("/Boss")
 		if isvalid(bossPanel) then bossPanel.Enable=false end
 		for id,entry in pairs(self.Records) do
+			if not entry.record.dead then
+				for _,effect in ipairs((entry.data or {}).effects or {}) do
+					local expiry=effect.expireTick or 0
+					if expiry>self.Tick and (self.NextEffectExpiry==0 or expiry<self.NextEffectExpiry) then
+						self.NextEffectExpiry=expiry
+					end
+				end
+			end
 			if isvalid(entry.record.hpText) then
 				local strip=entry.record.hpText:GetChildByName("InspectionStrip")
 				if isvalid(strip) then
@@ -685,7 +714,42 @@ script CombatInspectionPresenterLogic extends Logic
 				end
 			end
 		end
+		self:RefreshValues()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshValues()
+		-- Replay time updates vitals, cooldowns and hovered durations without rebuilding icons or layout.
+		local entry=self.Records[self.SelectedId]
+		local panel=self:Find("/Selected")
+		if entry~=nil and isvalid(panel) and panel.Enable then
+			local record=entry.record
+			panel:GetChildByName("Vitals").TextGUIRendererComponent.Text="HP "..self:Number(record.hp).." / "..self:Number(record.maxHp)
+				.."\nMP "..self:Number(record.mp).." / "..self:Number(record.maxMp)
+		end
+		for _,slot in pairs(self.Slots) do
+			local owner=self.Records[slot.unitId or ""]
+			if slot.skill~=nil and owner~=nil and isvalid(slot.entity) and slot.entity.EnabledInHierarchy then
+				local skill=slot.skill
+				_MonsterInfoTooltipPresenterLogic:PaintCooldown(slot.entity,owner.record.dead and 0
+					or math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds,(skill.durationTicks or 0)*self.StepSeconds)
+			end
+		end
 		self:Tooltip()
+		self.RenderedTick=self.Tick
+		self.ValuesPending=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Flush()
+		-- Publish each completed cue batch before presentation yields; Update also covers quiet replay ticks.
+		if not self.Active then return end
+		if self.RefreshPending or (self.NextEffectExpiry>0 and self.Tick>=self.NextEffectExpiry)
+			or self.RenderedLocale~=_LocalizationService.CurrentLocaleId then
+			self:Refresh()
+		elseif self.ValuesPending or self.RenderedTick~=self.Tick then
+			self:RefreshValues()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -695,10 +759,13 @@ script CombatInspectionPresenterLogic extends Logic
 		self.Tick=math.max(self.Tick,cue.tick or 0)
 		if cue.type=="INSPECTION" then
 			local entry=self.Records[cue.unitId]
-			if entry~=nil then entry.data=cue.inspection end
+			if entry~=nil then entry.data=cue.inspection self.RefreshPending=true end
 		elseif cue.type=="STACK_PROC" and cue.suppressAudio~=true then self:Burst(cue)
 		elseif cue.suppressAudio==true or cue.type=="END" then self:ClearBursts() end
-		self:Refresh()
+		if string.upper(cue.type or "")=="DEATH" then self.RefreshPending=true end
+		self.ValuesPending=true
+		-- END can synchronously release the replay; its final state must be painted before that handoff.
+		if string.upper(cue.type or "")=="END" then self:Flush() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -748,7 +815,8 @@ script CombatInspectionPresenterLogic extends Logic
 		-- Same scaled delta as the board. Pause freezes sprite playback as well as travel.
 		if not self.Active then return end
 		local cursor=self.Context.GetReplayCursor()
-		if cursor>self.Tick then self.Tick=cursor self:Refresh() end
+		if cursor>self.Tick then self.Tick=cursor end
+		self:Flush()
 		-- The cast feed reads in real time (delta here is replay-scaled) and avoids the right detail panel.
 		local boss,selected=self:Find("/Boss"),self:Find("/Selected")
 		_CombatSkillCastFeedPresenterLogic:Update(rate>0 and delta/rate or 0,rate,

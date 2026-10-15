@@ -81,6 +81,16 @@ script FeatureIntroCardLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table PageHelpKeys(string cardKey)
+		-- Every page film of a paged card in page order; empty for a single-page or unknown card.
+		local keys = {}
+		local card = self.Catalog ~= nil and self.Catalog.cardsByKey[cardKey or ""] or nil
+		if card == nil or #card.pages < 2 then return keys end
+		for _, page in ipairs(card.pages) do table.insert(keys, page.helpKey) end
+		return keys
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer PageIndex(string cardKey)
 		-- The 1-based page a card shows next, 0 when the card is unknown or disabled.
 		local card = self.Catalog ~= nil and self.Catalog.cardsByKey[cardKey or ""] or nil

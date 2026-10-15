@@ -1,0 +1,124 @@
+@Logic
+script PersistenceIncidentLogic extends Logic
+
+	property table Pending = {}
+	property integer TimerId = 0
+	property boolean Flushing = false
+	property integer LifecycleGeneration = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- The lifecycle marker distinguishes a refreshed runtime from stale Maker evidence.
+		log("[VRF] PERSIST_INCIDENT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Begin(Entity owner, string operation, integer nativeCode, string stage)
+		-- Capture correlation before an unavailable account can be disconnected; never capture payloads.
+		local id = _UtilLogic:NewGuid()
+		pcall(function() self:Notify(owner, id, "CHECKING") end)
+		local recorded = pcall(function() self:Record(owner, id, operation, nativeCode, stage, "CHECKING", {}) end)
+		if not recorded then log_warning("DE-PERSIST INCIDENT_CAPTURE_FAILED id=" .. id) end
+		return id
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Notify(Entity owner, string incidentId, string state)
+		-- The client receives no storage contents, account tokens or other players' identities.
+		if not isvalid(owner) or owner.PlayerComponent == nil or incidentId == "" then return end
+		_AccountMaintenanceOverlayLogic:ReceivePersistence(incidentId, state, owner.PlayerComponent.UserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Finish(Entity owner, string incidentId, string operation, integer nativeCode, table result)
+		-- A failed confirmation keeps the barrier until the terminal notice; a confirmed write resumes.
+		if incidentId == "" then return end
+		if result.ok then
+			pcall(function() self:Notify(owner, incidentId, "DONE") end)
+		end
+		self:Record(owner, incidentId, operation, nativeCode, result.stage or "WRITE", result.ok and "RECOVERED" or "UNRESOLVED", result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Record(Entity owner, string id, string operation, integer nativeCode, string stage, string outcome, table detail)
+		-- One small immutable sample per incident phase reuses the released collector/archive contract.
+		local profile = isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode or ""
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local record = { incidentId = id, operation = string.sub(operation or "UNKNOWN", 1, 100),
+			nativeCode = nativeCode, stage = stage, outcome = outcome, profileCode = profile,
+			atUtcMs = now, reads = detail.reads or 0, retries = detail.retries or 0,
+			readCode = detail.readCode or 0, resolution = detail.resolution or "" }
+		log_warning("DE-PERSIST INCIDENT id=" .. id .. " operation=" .. record.operation .. " native="
+			.. tostring(nativeCode) .. " stage=" .. stage .. " outcome=" .. outcome .. " resolution=" .. record.resolution)
+		local sampleId = id .. ":" .. stage .. ":" .. outcome
+		for _, pending in ipairs(self.Pending) do if pending.document.sampleId == sampleId then return end end
+		if #self.Pending >= 16 then log_warning("DE-PERSIST INCIDENT_QUEUE_FULL id=" .. id); return end
+		local active, affected = {}, {}
+		if profile ~= "" then active[profile] = now; affected[profile] = now end
+		local failed = outcome == "TERMINAL" or outcome == "UNRESOLVED"
+		local doc = { kind = "DE_LIVEOPS_HEALTH", schemaVersion = 1, sampleId = sampleId,
+			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			observedAtUtcMs = now, windowStartedAtUtcMs = now, expiresAtUtcMs = now + 2592000000,
+			coverage = "PERSISTENCE_INCIDENT_NOT_ACCOUNT_SNAPSHOT", activeProfiles = active,
+			groups = { { operation = "PERSISTENCE_" .. stage, code = outcome, successes = failed and 0 or 1,
+				failures = failed and 1 or 0, firstAtUtcMs = now, lastAtUtcMs = now, affectedProfiles = affected } },
+			incidents = { record }, droppedGroups = 0, droppedProfiles = 0 }
+		table.insert(self.Pending, { document = doc, attempts = 0 })
+		self:Schedule(1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Schedule(number delay)
+		-- Event-driven bounded delivery; no per-frame or account-save dependency.
+		if self.TimerId > 0 or self.Flushing or #self.Pending == 0 then return end
+		local generation = self.LifecycleGeneration
+		self.TimerId = _TimerService:SetTimerOnce(function()
+			if self.LifecycleGeneration ~= generation then return end
+			self.TimerId = 0
+			self:Flush()
+		end, delay)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Flush()
+		-- Try the independent collector first. An existing sample key is the durable fallback.
+		if self.Flushing then return end
+		self.Flushing = true
+		local generation = self.LifecycleGeneration
+		local pending = self.Pending[1]
+		if pending ~= nil then
+			pending.attempts += 1
+			local ok, delivered = pcall(function() return _LiveOpsTransportStorageLogic:Send(pending.document) end)
+			if self.LifecycleGeneration ~= generation then return end
+			local durable = false
+			if (not ok or delivered ~= true) and not pending.archiveBlocked then
+				local saved, code = pcall(function()
+					return _SharedStorageLogic:WriteLiveOpsRecord("DE_LIVEOPS_OBSERVATIONS_V1",
+						"sample:" .. pending.document.sampleId, "sample", _HttpService:JSONEncode(pending.document))
+				end)
+				durable = saved and code == 0
+				-- Credit exhaustion is not retried; later attempts may use only the independent collector.
+				if saved and code == 1000005 then pending.archiveBlocked = true end
+			end
+			if self.LifecycleGeneration ~= generation then return end
+			if (ok and delivered == true) or durable or pending.attempts >= 3 then
+				if (ok and delivered == true) or durable then
+					log("[VRF] PERSIST_INCIDENT_DELIVERED id=" .. pending.document.sampleId .. " route=" .. (durable and "ARCHIVE" or "COLLECTOR"))
+				end
+				if not delivered and not durable then log_error("DE-PERSIST INCIDENT_DELIVERY_FAILED id=" .. pending.document.sampleId) end
+				table.remove(self.Pending, 1)
+			end
+		end
+		self.Flushing = false
+		self:Schedule(2)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Do not add logout writes here; MSW account saves still end in UserLeaveEvent.
+		self.LifecycleGeneration += 1
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId, self.Flushing, self.Pending = 0, false, {}
+	end
+
+end

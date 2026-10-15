@@ -417,6 +417,12 @@ script UITransitionLogic extends Logic
 			and (_UIScreenStateLogic.CurrentScreen == "LEAGUE_MATCH_SETTLEMENT"
 				or _UIScreenStateLogic.CurrentScreen == "LEAGUE_STANDINGS_TRANSITION")
 		if immediateLeagueHome and _IllustratedLoadingLogic:BeginCoveredReturn(action, payloadJson or "") then return end
+		-- Dungeon map <-> battle board swaps go through black instead of a cross-fade over the light backdrop.
+		local cover = self:ResolveDungeonCover(action)
+		if cover ~= nil then
+			if _BattleTransitionOverlayLogic:AcceptRoute(action, payloadJson or "") then return end
+			if _IllustratedLoadingLogic:BeginCoveredRoute(action, payloadJson or "", cover.out, cover.reveal, nil) then return end
+		end
 		if immediateReward or immediateHelp or immediateReturn or immediateLeagueHome then
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
@@ -444,6 +450,28 @@ script UITransitionLogic extends Logic
 		if self:HasRoute(action) then
 			self:FinishImmediate(action)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveDungeonCover(string action)
+		-- Returns the black fade timing for dungeon screen swaps, or nil when the route keeps its own motion.
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if action == "START_MANUAL_REPLAY" or action == "START_AUTO_BATTLE_REPLAY" then
+			-- A prepared board re-entering NODE for the real replay stays on the same screen.
+			if screen == "NODE" then return nil end
+			return { out = self:Rule("DUNGEON_BATTLE_ENTER_COVER_SECONDS", 0.3),
+				reveal = self:Rule("DUNGEON_BATTLE_ENTER_REVEAL_SECONDS", 0.45) }
+		end
+		if action == "RESUME_MANUAL" or action == "RESUME_AUTO_REPLAY" then
+			if screen ~= "NODE" then return nil end
+			return { out = self:Rule("DUNGEON_BATTLE_EXIT_COVER_SECONDS", 0.6),
+				reveal = self:Rule("DUNGEON_BATTLE_EXIT_REVEAL_SECONDS", 0.6) }
+		end
+		if action == "SHOW_MANUAL_SETTLEMENT" then
+			return { out = self:Rule("DUNGEON_BATTLE_ENTER_COVER_SECONDS", 0.3),
+				reveal = self:Rule("DUNGEON_BATTLE_ENTER_REVEAL_SECONDS", 0.45) }
+		end
+		return nil
 	end
 
 	@ExecSpace("ClientOnly")

@@ -61,7 +61,8 @@ h2.sec{font-size:19px;margin:26px 0 12px;display:flex;gap:10px;align-items:basel
 /* items */
 .refs{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.ref{font:11px ui-monospace,monospace;color:#b9c4c1;background:var(--panel2);border:1px solid #2f383a;border-radius:5px;padding:0 6px}
 /* sounds */
-#panel-sounds .wrap{padding-bottom:110px}
+#panel-sounds .wrap,#panel-bgm-candidates .wrap{padding-bottom:110px}
+.candidate-grid .card{display:flex;flex-direction:column;gap:5px}.candidate-grid .track{margin-top:5px}.candidate-file{color:var(--gold);font:12px ui-monospace,monospace;overflow-wrap:anywhere}.candidate-intro{margin:0 0 18px}.candidate-intro h1{font-size:24px;margin:0 0 4px}.candidate-intro p{margin:4px 0;color:var(--muted)}
 .play{flex:none;width:34px;height:34px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:13px}.play[aria-pressed=true]{background:#665136;border-color:var(--gold)}.play:disabled{opacity:.35;cursor:not-allowed}
 .track{display:flex;gap:10px;align-items:flex-start;background:var(--panel2);border:1px solid #2f383a;border-radius:8px;padding:8px 10px;margin-top:6px}.track>div{min-width:0;flex:1}
 .track b{font-weight:bold}.track .desc{margin:2px 0 0;font-size:12px;color:#c9ccc4}
@@ -90,6 +91,7 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
     <button class="tab" role="tab" id="tab-achievements" data-tab="achievements">업적<small id="c-achievements"></small></button>
     <button class="tab" role="tab" id="tab-competitive" data-tab="competitive">경쟁 보상<small id="c-competitive"></small></button>
     <button class="tab" role="tab" id="tab-sounds" data-tab="sounds">사운드<small id="c-sounds"></small></button>
+    <button class="tab" role="tab" id="tab-bgm-candidates" data-tab="bgm-candidates" aria-controls="panel-bgm-candidates">BGM 후보<small id="c-bgm-candidates"></small></button>
   </div>
   <div class="meta"><div id="generated"></div><details id="warnBox" hidden><summary id="warnSummary"></summary><ul class="warnlist" id="warnList"></ul></details></div>
 </div>
@@ -153,9 +155,20 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
     <label>전체 볼륨 <input type="range" id="so-master" min="0" max="100" value="80" aria-label="전체 볼륨"></label>
     <span class="lkcount" id="so-lk"></span></div>
   <div class="wrap" id="so-body"></div>
-  <div class="player" id="so-player" hidden><button id="so-toggle" aria-label="재생/일시정지">❚❚</button><div class="pl-main"><div class="pl-name" id="so-name"></div>
-    <input type="range" id="so-seek" min="0" max="1000" value="0" aria-label="재생 위치"></div><span class="pl-time" id="so-time"></span><button id="so-stop">정지</button></div>
 </section>
+
+<section class="panel" id="panel-bgm-candidates" role="tabpanel" aria-labelledby="tab-bgm-candidates" hidden>
+  <div class="bar"><input type="search" id="bc-search" placeholder="곡명·사용할 장소·원본 파일명·RUID 검색" aria-label="BGM 후보 검색">
+    <select id="bc-group" aria-label="BGM 후보 분류"></select>
+    <label>볼륨 <input type="range" id="bc-volume" min="0" max="100" value="80" aria-label="BGM 후보 볼륨"></label>
+    <label><input type="checkbox" id="bc-loop" checked> 반복 재생</label>
+    <span class="count" id="bc-count" role="status" aria-live="polite"></span></div>
+  <div class="wrap"><div class="candidate-intro"><h1>BGM 후보 미리듣기</h1><p>메인 화면·상점·던전에 어울리는 음악을 비교해 보세요.</p><p class="small" id="bc-summary"></p></div><div id="bc-body"></div></div>
+</section>
+
+<audio id="catalog-audio" preload="none"></audio>
+<div class="player" id="so-player" hidden><button id="so-toggle" aria-label="재생/일시정지">❚❚</button><div class="pl-main"><div class="pl-name" id="so-name" aria-live="polite"></div>
+  <input type="range" id="so-seek" min="0" max="1000" value="0" aria-label="재생 위치"></div><span class="pl-time" id="so-time"></span><button id="so-stop">정지</button></div>
 
 <dialog id="dlg"><div class="dlg-top"><strong id="dlg-title"></strong><button id="dlg-close">닫기 · Esc</button></div><div class="dlg-body" id="dlg-body"></div></dialog>
 <script id="catalogData" type="application/json">__CATALOG_DATA__</script>
@@ -186,16 +199,21 @@ $('c-shop').textContent=SH.products.filter(p=>p.enabled).length+lpText(LP.shop);
 const CT=D.competitive||{champions:{tracks:[],schedule:[],progression:[]},alliance:{examples:[],scoringGroups:[],objectives:[],identities:[],missions:[],route:[]},league:{tiers:[],points:[],season:[],tickets:[],score:[]}};
 $('c-competitive').textContent=3+lpText(LP.competitive);$('ct-lk').textContent=LP.competitive?`⚠ 문제 있는 항목 ${LP.competitive}건 (아래 데이터 경고 목록 참고)`:'';
 const IT=D.items||{items:[],groups:[]},SO=D.sounds||{states:[],keepScreens:[],mapBgm:[],cues:[],excluded:[],widgets:[],assetSounds:[],problems:[],meta:{}};
+const BC=D.bgmCandidates||{groups:[],tracks:[],uniqueCount:0};
+$('c-bgm-candidates').textContent=BC.tracks.length;
+$('bc-group').innerHTML='<option value="">모든 분류</option>'+BC.groups.map(g=>`<option value="${esc(g.id)}">${esc(g.label)}</option>`).join('');
+$('bc-summary').textContent=`후보 ${BC.tracks.length}개 · 중복 제외 ${BC.uniqueCount}곡${BC.sourceDate?' · 목록 기준 '+BC.sourceDate:''}`;
 $('c-items').textContent=IT.items.filter(i=>i.enabled).length+lpText(LP.items);
 $('c-sounds').textContent=SO.states.reduce((n,s)=>n+s.tracks.filter(t=>t.enabled).length,0)+SO.mapBgm.length+SO.cues.length+lpText(LP.sounds);
 for(const [k,id] of [['equipment','eq-lk'],['dungeons','dg-lk'],['skills','sk-lk'],['shop','sh-lk'],['achievements','ac-lk'],['items','it-lk'],['sounds','so-lk']])$(id).textContent=LP[k]?(['shop','achievements','items','sounds'].includes(k)?`⚠ 문제 있는 항목 ${LP[k]}건`:`⚠ 인게임 연결 문제 ${LP[k]}건`):'';
 
 // ---------- tabs
-const TABS=['events','equipment','items','dungeons','skills','shop','daily','achievements','competitive','sounds'];
+const TABS=['events','equipment','items','dungeons','skills','shop','daily','achievements','competitive','sounds','bgm-candidates'];
+let activeTab='';
 function show(tab){tab=String(tab||'').split(':')[0];if(!TABS.includes(tab))tab='events';for(const t of TABS){$('panel-'+t).hidden=t!==tab;$('tab-'+t).setAttribute('aria-selected',String(t===tab));}
   if(tab==='events'){const f=document.querySelector('#panel-events iframe');if(!f.src)f.src=f.dataset.src;}
-  if(tab!=='sounds'&&playingKey)stopSound();
-  if(!rendered[tab]){rendered[tab]=true;({equipment:renderEquipment,items:renderItems,dungeons:renderDungeons,skills:renderSkills,shop:renderShop,daily:renderDaily,achievements:renderAchievements,competitive:renderCompetitive,sounds:renderSounds})[tab]?.();}
+  if(tab!==activeTab&&playingKey)stopSound();activeTab=tab;
+  if(!rendered[tab]){rendered[tab]=true;({equipment:renderEquipment,items:renderItems,dungeons:renderDungeons,skills:renderSkills,shop:renderShop,daily:renderDaily,achievements:renderAchievements,competitive:renderCompetitive,sounds:renderSounds,'bgm-candidates':renderBgmCandidates})[tab]?.();}
   history.replaceState(null,'','#'+tab);try{localStorage.setItem('de-catalog-tab',tab)}catch{}}
 const rendered={};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>show(b.dataset.tab));
@@ -381,17 +399,17 @@ function renderItems(){const q=$('it-search').value.trim().toLocaleLowerCase(),g
 document.addEventListener('change',ev=>{if(!ev.target.matches('.stone-skill-choice'))return;const card=ev.target.closest('[data-item-id]');const i=IT.items.find(i=>i.id===card.dataset.itemId);const s=i?.skillChoices.find(s=>s.id===ev.target.value);if(s)card.querySelector('.skill-stone-inset img').src=s.icon;});
 
 // ---------- sounds (BGM + UI SFX), played from the local cache/*.ogg copies
-const SND=new Map(),audio=new Audio();audio.preload='none';let playingKey='';
+const SND=new Map(),audio=$('catalog-audio');let playingKey='';
 const soMeta=r=>(SO.meta||{})[r]||null;
 const dur=s=>s==null?'':s<10?`${Math.round(s*100)/100}초`:`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 const SND_TYPE={bgm:'배경음악',effect:'효과음',voice:'음성'};
-function soundRow(key,o){SND.set(key,{src:o.audio,vol:o.vol,label:o.title,loop:!!o.loop});const m=soMeta(o.ruid),l={link:o.link};
+function soundRow(key,o){SND.set(key,{src:o.audio,vol:o.vol,label:o.playLabel||o.title,loop:!!o.loop});const m=soMeta(o.ruid),l={link:o.link};
   const meta=m?(m.notFound?'<span class="raw">리소스 서버에 없는 RUID</span>':`${esc(SND_TYPE[m.type]||m.type)} · ${esc(dur(m.length))}${m.description?' · '+esc(m.description):''}`):(o.ruid?'<span class="small">리소스 정보 없음(오프라인)</span>':'');
   const typeWarn=o.expect&&m&&m.type&&m.type!==o.expect?` <span class="tag warn">${esc(SND_TYPE[m.type]||m.type)} 리소스</span>`:'';
   return `<div class="track${o.link&&bad(l)?' linkbad':''}"><button class="play" data-play="${esc(key)}" aria-pressed="false" aria-label="${esc(o.title)} 재생"${o.audio?'':' disabled title="재생할 파일 없음"'}>▶</button><div>
     <b>${esc(o.title)}</b> ${o.sub||''}${typeWarn}<div class="desc">${meta}</div>${o.extra||''}<div class="id">${esc(o.ruid||'RUID 없음 — 호출하는 쪽이 넘김')}</div>${o.link&&bad(l)?lk(l):''}</div></div>`}
 const where=list=>list.map(u=>`<li>${esc(u.cls)}.${esc(u.owner||'?')} <code>${esc(u.file)}:${u.line}</code></li>`).join('');
-function renderSounds(){const q=$('so-search').value.trim().toLocaleLowerCase();SND.clear();let html='';
+function renderSounds(){const q=$('so-search').value.trim().toLocaleLowerCase();let html='';
   if(SO.problems.length)html+=`<div class="banner">⚠ ${SO.problems.map(esc).join('<br>⚠ ')}</div>`;
   // BGM by screen state
   const states=SO.states.filter(s=>has(q,s.key,s.label,...s.screens,...s.actions,...s.tracks.map(t=>t.id+' '+t.source+' '+(soMeta(t.ruid)?.description||''))));
@@ -423,20 +441,37 @@ function renderSounds(){const q=$('so-search').value.trim().toLocaleLowerCase();
     sub:`<span class="small">${esc(a.key)}</span>`,extra:`<div class="small">${esc(a.note)}</div>`})}<div class="sub">읽는 코드</div>${a.users.length?`<ul class="calls">${where(a.users)}</ul>`:'<div class="small">이 키를 읽는 코드 없음</div>'}</article>`).join('')}</div>`;
   if(SO.excluded.length)html+=`<p class="small" style="margin-top:24px">제외: 몬스터 공격·피격·사망 효과음(${SO.excluded.map(esc).join(', ')})은 몬스터 리소스에 딸린 소리를 그대로 쓰므로 이 탭에 넣지 않았습니다.</p>`;
   $('so-body').innerHTML=html;syncPlay();}
+function renderBgmCandidates(){
+  const q=$('bc-search').value.trim().toLocaleLowerCase(),group=$('bc-group').value;
+  const matches=BC.tracks.filter(t=>(!group||t.group===group)&&has(q,t.title,t.location,t.fileName,t.ruid,t.status,t.note));
+  $('bc-count').textContent=`${matches.length} / ${BC.tracks.length}개 후보`;
+  $('bc-body').innerHTML=BC.groups.map(g=>{
+    const tracks=matches.filter(t=>t.group===g.id);if(!tracks.length)return '';
+    return `<h2 class="sec">${esc(g.label)}<small>${tracks.length}개 후보</small></h2><div class="grid candidate-grid">${tracks.map(t=>`<article class="card" data-candidate-id="${esc(t.id)}">
+      <div class="tags">${t.status?`<span class="tag warn">${esc(t.status)}</span>`:''}</div><h3 class="name">${esc(t.title)}</h3>
+      ${soundRow('candidate:'+t.id,{ruid:t.ruid,audio:t.audio,vol:1,loop:true,title:t.location,playLabel:t.title+' · '+t.fileName,expect:'bgm',extra:`<div class="candidate-file">${esc(t.fileName)}</div>`})}
+      ${t.note?`<p class="note">${esc(t.note)}</p>`:''}${!t.audio?'<p class="raw">음원을 불러오지 못했습니다. 인터넷 연결 후 카탈로그를 다시 열어 주세요.</p>':''}</article>`).join('')}</div>`;
+  }).join('')||'<div class="empty">검색 조건에 맞는 BGM 후보가 없습니다.</div>';
+  syncPlay();
+}
 function applyVolume(){const s=SND.get(playingKey);audio.volume=Math.max(0,Math.min(1,$('so-master').value/100*($('so-gamevol').checked&&s?s.vol:1)));}
-function syncPlay(){const on=!!playingKey&&!audio.paused;document.querySelectorAll('[data-play]').forEach(b=>{const me=on&&b.dataset.play===playingKey;b.setAttribute('aria-pressed',String(me));b.textContent=me?'❚❚':'▶';});$('so-toggle').textContent=audio.paused?'▶':'❚❚';}
+function syncPlay(){const on=!!playingKey&&!audio.paused;document.querySelectorAll('[data-play]').forEach(b=>{const me=on&&b.dataset.play===playingKey;b.setAttribute('aria-pressed',String(me));b.textContent=me?'❚❚':'▶';b.setAttribute('aria-label',`${SND.get(b.dataset.play)?.label||'사운드'} ${me?'일시정지':'재생'}`);});$('so-toggle').textContent=audio.paused?'▶':'❚❚';}
+function startSound(key,s){audio.play().catch(e=>{if(key===playingKey&&e.name!=='AbortError')$('so-name').textContent=`${s.label} — 재생 실패 (${e.message||e})`;});}
 function playSound(key){const s=SND.get(key);if(!s||!s.src)return;
-  if(key===playingKey){if(audio.paused)audio.play().catch(()=>{});else audio.pause();return;}
-  playingKey=key;audio.src=s.src;audio.loop=s.loop;$('so-name').textContent=s.label;$('so-player').hidden=false;applyVolume();
-  audio.play().catch(e=>{$('so-name').textContent=`${s.label} — 재생 실패 (${e.message||e})`;});}
-function stopSound(){audio.pause();audio.removeAttribute('src');audio.load();playingKey='';$('so-player').hidden=true;syncPlay();}
+  if(key===playingKey){if(audio.paused)startSound(key,s);else audio.pause();return;}
+  playingKey=key;audio.src=s.src;audio.loop=key.startsWith('candidate:')?$('bc-loop').checked:s.loop;$('so-name').textContent=s.label;$('so-seek').value=0;$('so-time').textContent='0:00 / -';$('so-player').hidden=false;applyVolume();
+  startSound(key,s);}
+function stopSound(){playingKey='';audio.pause();audio.removeAttribute('src');audio.load();$('so-player').hidden=true;$('so-seek').value=0;$('so-time').textContent='';syncPlay();}
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-play]');if(b&&!b.disabled)playSound(b.dataset.play);});
 for(const ev of ['play','pause','ended'])audio.addEventListener(ev,syncPlay);
 audio.addEventListener('timeupdate',()=>{const d=audio.duration;if(d&&isFinite(d))$('so-seek').value=Math.round(1000*audio.currentTime/d);const clock=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;$('so-time').textContent=`${clock(audio.currentTime)} / ${isFinite(d)?clock(d):'-'}`;});
 audio.addEventListener('error',()=>{if(playingKey)$('so-name').textContent=`${SND.get(playingKey)?.label||''} — 파일을 재생할 수 없음 (캐시에 없거나 브라우저가 Ogg를 지원하지 않음)`;});
 $('so-seek').addEventListener('input',()=>{const d=audio.duration;if(d&&isFinite(d))audio.currentTime=$('so-seek').value/1000*d;});
 $('so-toggle').onclick=()=>{if(playingKey)playSound(playingKey);};$('so-stop').onclick=stopSound;
-$('so-master').addEventListener('input',applyVolume);$('so-gamevol').addEventListener('change',applyVolume);$('so-search').addEventListener('input',renderSounds);
+for(const id of ['so-master','bc-volume'])$(id).addEventListener('input',()=>{$('so-master').value=$(id).value;$('bc-volume').value=$(id).value;applyVolume();});
+$('so-gamevol').addEventListener('change',applyVolume);$('so-search').addEventListener('input',renderSounds);
+$('bc-search').addEventListener('input',renderBgmCandidates);$('bc-group').addEventListener('change',renderBgmCandidates);
+$('bc-loop').addEventListener('change',()=>{if(playingKey.startsWith('candidate:'))audio.loop=$('bc-loop').checked;});
 
 // ---------- skill dialog
 document.addEventListener('click',ev=>{const el=ev.target.closest('[data-skill]');if(!el)return;const s=SK.get(el.dataset.skill);if(!s)return;

@@ -129,7 +129,7 @@ function buildMonsterSkillRows(root) {
       const skillGrade = GRADE_ORDER[row.grade];
       row.dropSummary = [1, 2, 3, 4].map((dungeonGrade) => {
         const chance = Number((tierRates[tierRole][String(dungeonGrade)] || [])[skillGrade - 1] || 0);
-        return chance > 0 ? `${gradeLabels[dungeonGrade]} ${chance / 100}% · 1권` : "";
+        return chance > 0 ? `${gradeLabels[dungeonGrade]} ${chance / 100}% · 1개` : "";
       }).filter(Boolean).join("\n");
       continue;
     }
@@ -143,7 +143,7 @@ function buildMonsterSkillRows(root) {
       const context = drop.dropContext === "BASE" ? "기본" : drop.entryId === "awakened_skill_stone" ? "히든 추가" : "히든";
       const gate = Number(drop.minGradeOrder) > 1 ? ` · ${["", "하급", "중급", "상급", "최상급"][Number(drop.minGradeOrder)]} 이상` : "";
       const quantity = drop.minQuantity === drop.maxQuantity ? drop.minQuantity : `${drop.minQuantity}~${drop.maxQuantity}`;
-      return `${context} ${Number(drop.chanceBp) / 100}% · ${quantity}권${gate}`;
+      return `${context} ${Number(drop.chanceBp) / 100}% · ${quantity}개${gate}`;
     }).join("\n");
   }
   return { rows, dir };

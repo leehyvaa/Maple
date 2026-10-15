@@ -13,7 +13,9 @@ const FILE = path.join(root, "ui", "RewardSummaryUI" + ".ui");
 const W = "ScreenRoot/Window";
 const S = "MOD.Core.SpriteGUIRendererComponent", U = "MOD.Core.UITransformComponent";
 // panel-inset is the dark navy well; the light bevelled card art matches the rows and the window body.
-const inset = require(path.join(root, "Docs/Assets/HomeBlueSoftVolumeAssets.json")).assets.find(a => a.id === "panel-content").ruid;
+// The slice-safe copy (28px borders, 2px middle) keeps the short immediate-reward well (one row, 122 high since
+// 2026-10-14) from minifying its middle into grey side smears; the 40px original only held up at 360.
+const inset = require(path.join(root, "Docs/Assets/HomeBlueSoftVolumeAssets.json")).assets.find(a => a.id === "panel-content-safe").ruid;
 
 function applyRewardSummaryListWell(b) {
   const view = b.getComponent(`/ui/RewardSummaryUI/${W}/ScrollViewport`, U);

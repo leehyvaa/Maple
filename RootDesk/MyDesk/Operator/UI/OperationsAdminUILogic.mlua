@@ -288,7 +288,7 @@ script OperationsAdminUILogic extends Logic
 		elseif tab == "MAIL" then
 			for _, item in ipairs(self.AdminSnapshot.campaigns or {}) do table.insert(self.GridRows, {
 				label = item.campaignId .. " | " .. self:Copy(item.revoked and "revoked" or "active"), key = item.campaignId,
-				value = item.templateId, revoked = item.revoked == true,
+				value = item.templateId, revoked = item.revoked == true, templateSnapshot = item.templateSnapshot,
 				detail = item.revoked and "REVOKED" or "ACTIVE" }) end
 		elseif tab == "AUDIT" then
 			local auditRows = self.AdminSnapshot.audit
@@ -465,7 +465,11 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateTemplateSummary()
+		-- Existing campaigns show the accepted content even when the current template changes or retires.
 		local template = self:FindMailTemplate(self.ValueInput.Text or "")
+		local selected = self.SelectedIndex > 0 and self.GridRows[self.SelectedIndex] or nil
+		if selected ~= nil and selected.key == self.KeyInput.Text and selected.value == self.ValueInput.Text
+			and selected.templateSnapshot ~= nil then template = selected.templateSnapshot end
 			local summary = self:Copy("mail_template_missing")
 			if template ~= nil then
 				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), tostring(template.sender or ""), tostring(template.retentionDays or "") })

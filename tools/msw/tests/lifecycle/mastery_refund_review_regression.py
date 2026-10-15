@@ -12,6 +12,7 @@ import mastery_refund_regression as existing
 class MasteryRefundReview(unittest.TestCase):
     setUp = existing.MasteryRefundRegression.setUp
     handler = existing.MasteryRefundRegression.handler
+    install_refund_overlay = existing.MasteryRefundRegression.install_refund_overlay
 
     def test_book_checks_roster_even_when_inventory_did_not_change_and_keeps_receipts(self):
         self.h.load_class('SkillEquipmentApplicationLogic', {'UseSkillStone', 'FindCharacterInData'})
@@ -91,6 +92,7 @@ class MasteryRefundReview(unittest.TestCase):
         ''')
 
     def test_choice_reply_owns_id_operation_visit_character_offer_and_screen(self):
+        self.install_refund_overlay()
         self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest','BeginOwnedRequest','OwnsRequestResult',
             'SubmitSkillMode','SubmitRetirementMode','HandleSkillReject','SelectRetirementCandidate','ResetSession','Close',
             'DispatchOwnedRequest','RetryOwnedRequest','HandleRetirementResult'})
@@ -108,7 +110,7 @@ class MasteryRefundReview(unittest.TestCase):
             _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end,
                 DecodeObject=function(_,p) return _HttpService:JSONDecode(p) end}
-            _ToastPresenterLogic={ShowText=function() toasts=(toasts or 0)+1 end}
+            local function rewards() return #(_RewardAcquireOverlayLogic.Queue or {}) end
             local calls=0
             _GameRequestBridgeCharacterLogic={RequestResolveSkillChoice=function(_,bridge,c,o,id,slot,confirm,action)
                 calls=calls+1 assert(v:OwnsRequestResult('ResolveSkillChoice',action)) end,
@@ -125,24 +127,24 @@ class MasteryRefundReview(unittest.TestCase):
             v:SubmitSkillMode('slot1') local first=v.PendingRequestId
             v:SubmitSkillMode('slot1') v:HandleSkillReject() assert(calls==1)
             reply('ResolveSkillChoice','foreign',true) reply('RejectSkillChoice',first,true)
-            assert(v.ScreenRoot.Enable and toasts==nil and v.PendingRequestId==first)
+            assert(v.ScreenRoot.Enable and rewards()==0 and v.PendingRequestId==first)
             for field,value in pairs({CharacterId='B',OfferId='offer-B',RequestVisit=v.RequestVisit+1}) do
                 local old=v[field] v[field]=value reply('ResolveSkillChoice',first,true) v[field]=old
-                assert(v.ScreenRoot.Enable and toasts==nil and v.PendingRequestId==first)
+                assert(v.ScreenRoot.Enable and rewards()==0 and v.PendingRequestId==first)
             end
             _UIScreenStateLogic.CurrentScreen='MANAGEMENT' reply('ResolveSkillChoice',first,true)
-            assert(v.ScreenRoot.Enable and toasts==nil)
+            assert(v.ScreenRoot.Enable and rewards()==0)
             _UIScreenStateLogic.CurrentScreen='SKILL_CHOICE'
             reply('ResolveSkillChoice',first,false) assert(v.PendingRequestId=='' and v.ScreenRoot.Enable)
             v:SubmitSkillMode('slot1') local second=v.PendingRequestId
-            reply('ResolveSkillChoice',first,true) assert(v.PendingRequestId==second and toasts==nil)
+            reply('ResolveSkillChoice',first,true) assert(v.PendingRequestId==second and rewards()==0)
             reply('ResolveSkillChoice',second,true) reply('ResolveSkillChoice',second,true)
-            assert(toasts==1 and navigations==1 and not v.ScreenRoot.Enable)
+            assert(rewards()==1 and navigations==1 and not v.ScreenRoot.Enable)
             v.ScreenRoot.Enable=true v:SubmitSkillMode('slot1') local closed=v.PendingRequestId
             v:Close() v.ScreenRoot.Enable=true v.CharacterId='B' v.OfferId='offer-B'
-            reply('ResolveSkillChoice',closed,true) assert(v.ScreenRoot.Enable and toasts==1)
+            reply('ResolveSkillChoice',closed,true) assert(v.ScreenRoot.Enable and rewards()==1)
             v:SubmitSkillMode('slot1') local reset=v.PendingRequestId v:ResetSession()
-            reply('ResolveSkillChoice',reset,true) assert(v.ScreenRoot.Enable and toasts==1)
+            reply('ResolveSkillChoice',reset,true) assert(v.ScreenRoot.Enable and rewards()==1)
             v:HandleSkillReject() local reject=v.PendingRequestId
             reply('RejectSkillChoice',reject,true) assert(v.PendingRequestId=='' and not v.ScreenRoot.Enable)
             v.ScreenRoot.Enable=true v.Mode='RETIREMENT' v.OfferId=''

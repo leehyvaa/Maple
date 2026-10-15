@@ -22,7 +22,8 @@ class MarketQueryJsonRegression(unittest.TestCase):
         self.h.load_class("MasterDataValueLogic", only={"CopyJsonSafe"})
         self.h.load_class("CoreSchemaLogic")
         self.h.load_class("TransferMarketApplicationLogic", only={
-            "Result", "QueryMarket", "BuildPendingAcquisitionSummary", "PlaceBid", "QueryMailbox", "MailboxResult"})
+            "Result", "QueryMarket", "QueryMarketWithOptions", "ProjectAfterEntitlements",
+            "BuildPendingAcquisitionSummary", "PlaceBid", "QueryMailbox", "MailboxResult"})
         self.h.load_class("TransferMarketLogic", only={
             "BuildPublicListing", "BuildMarketView", "BuildEntitlements", "CharacterDisplayName"})
         self.lua = self.h.lua
@@ -45,7 +46,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
         self.lua.execute(r'''
             app, market = _TransferMarketApplicationLogic, _TransferMarketLogic
             now, reads, syncs, writes = 900, 0, 0, 0
-            mode = "EMPTY_AT_SECOND_READ"
+            mode = "EMPTY"
             DateTime = {UtcNow={Elapsed=900}}
             market.Rule = function(_, key)
                 if key == "PUBLIC_LISTING_MAX_ROWS" then return 24 end
@@ -77,14 +78,14 @@ class MarketQueryJsonRegression(unittest.TestCase):
             app.ReconcileReleaseOutbox = function()return {ok=true}end
             app.SyncEntitlements = function(_, actualOwner, first)
                 assert(actualOwner == owner and reads == 1)
-                assert(#first.entitlements.acquisitions == 0)
+                assert(#first.entitlements.acquisitions == (mode == 'NEW_AWARD' and 1 or 0))
                 syncs = syncs + 1
                 return {ok=true}
             end
             app.ExecuteMarketCommand = function(_, action, args)
                 assert(action == "REFRESH" and args.profileCode == "buyer")
                 reads = reads + 1
-                if reads == 2 then
+                if mode == 'EMPTY' or mode == 'NEW_AWARD' or mode == 'READ_FAILURE' then
                     now, DateTime.UtcNow.Elapsed = 1100, 1100
                     if mode == "READ_FAILURE" then return {ok=false,code="MARKET_READ_FAILED"} end
                     if mode == "NEW_AWARD" then
@@ -98,7 +99,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
             end
         ''')
 
-    def query(self, mode="EMPTY_AT_SECOND_READ"):
+    def query(self, mode="EMPTY"):
         self.lua.globals().mode = mode
         result = self.lua.eval("app:QueryMarket(owner)")
         return result, json.loads(result.payloadJson)
@@ -109,7 +110,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "UnknownType"):
             http.JSONEncode(http, value)
 
-    def test_second_refresh_empty_view_encodes_and_keeps_local_balance(self):
+    def test_confirmed_empty_view_encodes_without_redundant_refresh(self):
         result, payload = self.query()
         self.assertTrue(result.ok)
         self.assertEqual(result.code, "OK")
@@ -117,10 +118,10 @@ class MarketQueryJsonRegression(unittest.TestCase):
         self.assertEqual(payload["market"]["serverNowUtcMs"], 1100)
         self.assertEqual(payload["gold"], 42)
         self.assertEqual(payload["pendingAcquisitions"]["count"], 0)
-        self.assertEqual((self.lua.globals().reads, self.lua.globals().syncs), (2, 1))
+        self.assertEqual((self.lua.globals().reads, self.lua.globals().syncs), (1, 1))
         self.assertEqual(self.lua.globals().writes, 0)
 
-    def test_new_second_refresh_award_is_pending_without_extra_local_grant(self):
+    def test_confirmed_award_is_pending_without_extra_read_or_local_grant(self):
         result, payload = self.query("NEW_AWARD")
         self.assertTrue(result.ok)
         pending = payload["pendingAcquisitions"]
@@ -132,6 +133,7 @@ class MarketQueryJsonRegression(unittest.TestCase):
         self.assertEqual(payload["gold"], 42)
         self.assertEqual(self.lua.eval("shared.acquisitions.buyer[1].state"), "PENDING")
         self.assertEqual(self.lua.globals().syncs, 1)
+        self.assertEqual(self.lua.globals().reads, 1)
 
     def test_populated_projection_keeps_false_and_price_and_does_not_mutate_source(self):
         result = self.lua.eval('app:Result(true,"OK",{market=market:BuildMarketView(shared,"buyer",900),gold=42})')
@@ -146,12 +148,14 @@ class MarketQueryJsonRegression(unittest.TestCase):
         self.assertNotIn("skillSlots", row["character"])
         self.assertTrue(self.lua.eval("originalCharacter.skillSlots ~= nil and next(originalCharacter.skillSlots) == nil"))
 
-    def test_failed_second_read_preserves_failure_code(self):
-        result, payload = self.query("READ_FAILURE")
+    def test_failed_confirmed_read_preserves_failure_code_and_does_not_sync(self):
+        self.lua.globals().mode = "READ_FAILURE"
+        result = self.lua.eval("app:QueryMarket(owner)")
         self.assertFalse(result.ok)
         self.assertEqual(result.code, "MARKET_READ_FAILED")
-        self.assertEqual(payload["gold"], 42)
-        self.assertEqual(self.lua.globals().syncs, 1)
+        self.assertEqual(result.payloadJson, "")
+        self.assertEqual(self.lua.globals().syncs, 0)
+        self.assertEqual(self.lua.globals().reads, 1)
 
     def test_nil_failure_payload_preserves_empty_response(self):
         result = self.lua.eval('app:Result(false,"LOAD_NOT_READY",nil)')

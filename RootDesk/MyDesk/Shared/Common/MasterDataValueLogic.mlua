@@ -13,8 +13,11 @@ script MasterDataValueLogic extends Logic
 			if seen[current] ~= true then
 				seen[current] = true
 				local entries = {}
+				-- Alternating keys and values preserve restore order without allocating a table per field.
+				local entryIndex = 1
 				for key, value in pairs(current) do
-					table.insert(entries, { key = key, value = value })
+					entries[entryIndex], entries[entryIndex + 1] = key, value
+					entryIndex += 2
 					if type(value) == "table" and seen[value] ~= true then table.insert(queue, value) end
 				end
 				table.insert(records, { target = current, entries = entries })
@@ -27,7 +30,7 @@ script MasterDataValueLogic extends Logic
 		-- Restore the original tables in place so callers retain their aggregate and unit references.
 		for _, record in ipairs(records) do
 			for key, _ in pairs(record.target) do record.target[key] = nil end
-			for _, entry in ipairs(record.entries) do record.target[entry.key] = entry.value end
+			for index = 1, #record.entries, 2 do record.target[record.entries[index]] = record.entries[index + 1] end
 		end
 	end
 
