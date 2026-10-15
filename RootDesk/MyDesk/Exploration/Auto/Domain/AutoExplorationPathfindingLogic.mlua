@@ -28,6 +28,32 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FindVisitedFrontierRoute(table run, table party)
+		-- Return to the nearest visited junction with an unexplored exit, without reading hidden corridors.
+		local origin = party.nodeId
+		local visited = party.visited or {}
+		local firstHop = { [origin] = origin }
+		local queue = { origin }
+		local head = 1
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			local neighbors = self:GetAvailableNeighbors(run, nodeId)
+			table.sort(neighbors)
+			for _, neighborId in ipairs(neighbors) do
+				if visited[neighborId] ~= true then
+					return { ok = true, nextNodeId = firstHop[nodeId], targetNodeId = nodeId }
+				end
+				if firstHop[neighborId] == nil then
+					firstHop[neighborId] = nodeId == origin and neighborId or firstHop[nodeId]
+					table.insert(queue, neighborId)
+				end
+			end
+		end
+		return { ok = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ChooseRetreatNeighbor(table run, string nodeId, string preferredNodeId)
 		-- Picks where a party is pushed back to: the node it came from when that edge is still open,
 		-- otherwise the first open neighbor in stable order, otherwise the node it is standing on.

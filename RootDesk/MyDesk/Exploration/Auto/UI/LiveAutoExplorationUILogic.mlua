@@ -198,7 +198,7 @@ script LiveAutoExplorationUILogic extends Logic
 		-- Keeps a completed playback's acknowledgement across failures and bounds automatic retries.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
-		c.StatusText.Text = _AutoExplorationUILogic:FormatRequestError(code)
+		c.StatusText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(code)
 		self.StepPaused = true
 		self.RecoveryAttempts += 1
 		self.RecoveryAt = self.RecoveryAttempts <= 3 and (_UtilLogic.ElapsedSeconds + 2 ^ self.RecoveryAttempts) or 0
@@ -736,7 +736,7 @@ script LiveAutoExplorationUILogic extends Logic
 			self.RecoveryAt = 0
 			self:RenderControls()
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
-			c.StatusText.Text = _AutoExplorationUILogic:FormatRequestError("REQUEST_TIMEOUT")
+			c.StatusText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
 		end
 		log_warning("[VRF] DE-AUTO NODE_REWARD_ROUTE_RECOVERED action=" .. self.PresentedRewardActionId)
 	end

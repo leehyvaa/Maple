@@ -189,7 +189,19 @@ class SharedBossTransitionBoundaryRegression(unittest.TestCase):
             _SharedBossClockSupportLogic.ApplyDungeonBoundary=function(self,r)
                 r.elapsedTicks=r.elapsedTicks+1;return {ok=true} end -- Dungeon routing port.
             local ms=_CombatRuntimeCatalogLogic:GetInteger('STEP_MS')
-            for i=1,100 do rs:OnUpdate(ms/1000) end
+            -- The native frame now schedules request-owned work; deliver timers after each frame.
+            local timers={};local serial=0;local attempts=0
+            _TimerService={SetTimerOnce=function(_,callback)
+                serial=serial+1;timers[serial]=callback;return serial end,
+                ClearTimer=function(_,id)timers[id]=nil end}
+            _PersistenceHooksLogic.TryAccountOperation=function(_,owner,reason,invoke)
+                attempts=attempts+1;return invoke() end
+            for i=1,100 do
+                rs:OnUpdate(ms/1000)
+                local batch=timers;timers={}
+                for _,callback in pairs(batch) do callback() end
+            end
+            assert(attempts>0,'failed transition retries must execute, not just queue')
             local current=rs:GetEphemeralRuntimeData('ram-1')
             local e=shared:GetEncounter(current.run.manual,id)
             assert(e.settlementPending and e.settlementReceipt==nil)

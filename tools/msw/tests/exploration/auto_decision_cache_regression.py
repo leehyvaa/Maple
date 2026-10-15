@@ -35,7 +35,7 @@ def build_harness():
     h=create_harness(); lua=h.lua
     h.load_class('AutoExplorationPathIndexDomainLogic')
     P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors'})
-    h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable'})
+    h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable','BuildMoveTowardChoice'})
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
     h.load_class('ExplorationRunQueryLogic',{'GetDiscoveryNodeType','BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
@@ -283,6 +283,147 @@ class AutoDecisionCacheRegression(unittest.TestCase):
                     'NPC objective reused stale edge index: expected '..expected..', got '..tostring(reused.nextNodeId))
                 assert(reused.targetNodeId=='E' and npc.autoStrategyState.currentObjectiveNodeId=='E')
                 """)
+
+
+class AutoFrontierRoutingRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('AutoExplorationDecisionLogic', {'BtExploreFrontier'})
+        self.h.load_class('AutoExplorationPathfindingLogic', {'GetAvailableNeighbors', 'FindVisitedFrontierRoute'})
+        self.h.load_class('ExplorationRunQueryLogic', {'GetRunNeighbors', 'IsEdgeClosed'})
+        self.h.lua.execute('''
+            decision=_AutoExplorationDecisionLogic
+            decision.Tuning={visitedRank=10,centerBonus=1}
+            run={coarseCenterNodeId='',environment={closedEdges={}},graph={
+                adjacency={A={'B','C'},B={'A'},C={'A','D'},D={'C'}},
+                edgeOrder={{edgeId='AB',fromNodeId='A',toNodeId='B'},
+                    {edgeId='AC',fromNodeId='A',toNodeId='C'},
+                    {edgeId='CD',fromNodeId='C',toNodeId='D'}}}}
+            party={nodeId='A',visited={A=true,B=true,C=true},autoStrategyState={}}
+            plan={strategyId='TREASURE_HUNTER'}
+        ''')
+
+    def test_visited_junction_returns_to_unexplored_branch_instead_of_oscillating(self):
+        self.h.lua.execute('''
+            party.nodeId='B'
+            local route={party.nodeId}
+            for i=1,3 do
+                local choice=decision:BtExploreFrontier(run,party,plan)
+                assert(choice and choice.command=='MOVE_PARTY' and choice.reason=='EXPLORE_FRONTIER')
+                if i<3 then assert(choice.targetNodeId=='C', 'only a known junction is remembered') end
+                party.nodeId=choice.argument
+                party.visited[party.nodeId]=true
+                table.insert(route,party.nodeId)
+            end
+            assert(table.concat(route,',')=='B,A,C,D' and party.visited.D)
+        ''')
+
+    def test_adjacent_unvisited_priority_still_beats_a_visited_center(self):
+        self.h.lua.execute('''
+            party.visited.B=nil;run.coarseCenterNodeId='C';decision.Tuning.centerBonus=100
+            local choice=decision:BtExploreFrontier(run,party,plan)
+            assert(choice.argument=='B' and choice.targetNodeId==nil)
+        ''')
+
+    def test_backtracking_never_reads_unvisited_corridors_or_mutates_run_state(self):
+        self.h.lua.execute('''
+            local query=_ExplorationRunQueryLogic.GetRunNeighbors
+            _ExplorationRunQueryLogic.GetRunNeighbors=function(self,r,node)
+                assert(party.visited[node]==true, 'hidden corridor read: '..node)
+                return query(self,r,node)
+            end
+            local before=_HttpService:JSONEncode(run)
+            local first=decision:BtExploreFrontier(run,party,plan)
+            assert(first.argument=='C' and first.targetNodeId=='C')
+            assert(_HttpService:JSONEncode(run)==before)
+            run.graph.adjacency.D={'SECRET_ONE','SECRET_TWO'}
+            local second=decision:BtExploreFrontier(run,party,plan)
+            assert(second.argument==first.argument and second.targetNodeId==first.targetNodeId)
+            assert(party.autoStrategyState.currentObjectiveNodeId==nil)
+        ''')
+
+    def test_closed_corridor_and_earthquake_reopening_use_current_edges(self):
+        self.h.lua.execute('''
+            run.environment.closedEdges.AC=true
+            local closed=decision:BtExploreFrontier(run,party,plan)
+            assert(closed.argument=='B' and closed.targetNodeId==nil)
+            run.environment.earthquakeState={overrides={AC=false}}
+            local reopened=decision:BtExploreFrontier(run,party,plan)
+            assert(reopened.argument=='C' and reopened.targetNodeId=='C')
+            assert(run.environment.closedEdges.AC==true, 'routing cannot edit closures')
+        ''')
+
+    def test_equal_distance_uses_stable_hops_without_sorting_authored_adjacency(self):
+        self.h.lua.execute('''
+            run.graph.adjacency.A={'C','B'}
+            run.graph.adjacency.B={'E','A'}
+            run.graph.adjacency.E={'B'}
+            table.insert(run.graph.edgeOrder,{edgeId='BE',fromNodeId='B',toNodeId='E'})
+            local choice=decision:BtExploreFrontier(run,party,plan)
+            assert(choice.argument=='B' and choice.targetNodeId=='B')
+            assert(run.graph.adjacency.A[1]=='C' and run.graph.adjacency.B[1]=='E')
+        ''')
+
+    def test_fully_explored_or_isolated_graph_keeps_existing_fallback(self):
+        self.h.lua.execute('''
+            party.visited.D=true
+            assert(not _AutoExplorationPathfindingLogic:FindVisitedFrontierRoute(run,party).ok)
+            assert(decision:BtExploreFrontier(run,party,plan).argument=='B')
+            run.environment.closedEdges={AB=true,AC=true}
+            assert(decision:BtExploreFrontier(run,party,plan)==nil)
+        ''')
+
+
+class AutoMovementChoiceRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('AutoExplorationDecisionLogic', {'BtMoveToward'})
+        self.h.load_class('AutoTreasureHunterStrategyLogic', {'MoveToward'})
+        self.h.load_class('AutoExplorationRouteTableSupportLogic', {'BuildMoveTowardChoice'})
+        self.h.lua.execute('''
+            run={cachedOwnRoutes={distance={D=10}}};party={nodeId='A'}
+            reads,searches,counts=0,0,0
+            pathResult={ok=true,nextNodeId='C'}
+            _AutoExplorationPathfindingLogic={
+                ReadRouteMetricsFromTable=function(_,routes,start,target)
+                    assert(routes==run.cachedOwnRoutes and start=='A' and target=='D')
+                    reads=reads+1;return pathResult end,
+                DijkstraWeightedForParty=function(_,r,p,start,target)
+                    assert(r==run and p==party and start=='A' and target=='D')
+                    searches=searches+1;return pathResult end,
+                AddSearchCount=function(_,r,key,amount)
+                    assert(r==run and key=='perCandidateFullSearch' and amount==1)
+                    counts=counts+amount end}
+            function both(target)
+                return {_AutoExplorationDecisionLogic:BtMoveToward(run,party,target,'FIXTURE'),
+                    _AutoTreasureHunterStrategyLogic:MoveToward(run,party,target,'FIXTURE')}
+            end
+            function assertChoices()
+                local choices=both('D');assert(#choices==2)
+                for _,choice in ipairs(choices) do
+                    assert(choice.status=='RUNNING' and choice.command=='MOVE_PARTY')
+                    assert(choice.argument=='C' and choice.nodeId=='C'
+                        and choice.targetNodeId=='D' and choice.reason=='FIXTURE')
+                end
+            end
+        ''')
+
+    def test_both_strategies_reuse_routes_and_keep_the_same_command_contract(self):
+        self.h.lua.execute('assertChoices();assert(reads==2 and searches==0 and counts==0)')
+
+    def test_both_strategies_search_once_each_when_cache_is_absent(self):
+        self.h.lua.execute('run.cachedOwnRoutes=nil;assertChoices();assert(reads==0 and searches==2 and counts==2)')
+
+    def test_invalid_or_unreachable_targets_never_emit_a_move(self):
+        self.h.lua.execute('''
+            assert(next(both(nil))==nil and next(both(''))==nil and next(both('A'))==nil)
+            assert(reads==0 and searches==0 and counts==0)
+            for _,result in ipairs({{ok=false},{ok=true},{ok=true,nextNodeId=''}}) do
+                pathResult=result
+                assert(next(both('D'))==nil)
+            end
+            assert(reads==6 and searches==0 and counts==0, 'an unreachable cached target is authoritative')
+        ''')
 
 
 if __name__ == '__main__':

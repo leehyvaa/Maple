@@ -143,8 +143,14 @@ script AutoExplorationCombatLogic extends Logic
 			-- NPC strategy is automatic inside manual play, but cannot spend the player's next map interval here.
 			return "BOSS_SESSION_WAITING"
 		end
+		if _SharedBossClockSupportLogic:IsAdvancing(run)
+			or (_HeadlessCombatLogic.SimulationBudget ~= nil and _HeadlessCombatLogic:IsAtomicSimulation()) then
+			-- The outer Run clock owns time. Joining must not drain a whole fight or add another 1000ms per frame slice.
+			return "BOSS_SESSION_WAITING"
+		end
 		local guard = 0
 		while guard < 2400 do
+			if _HeadlessCombatLogic.SimulationBudget ~= nil then _HeadlessCombatLogic:YieldSimulationFrame() end
 			guard += 1
 			local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossInstanceId)
 			if encounter == nil or encounter.state ~= "ENGAGED" then break end

@@ -554,7 +554,10 @@ script AutoSnapshotRetentionLogic extends Logic
 						.. " keyMissing=true")
 				end
 				if deleteSucceeded then
-					job.snapshot = { schemaVersion = 1, purged = true, storageKey = storageKey }
+					-- Detail expires independently of the job identity needed for reload and pending league settlement.
+					local snapshot = type(job.snapshot) == "table" and job.snapshot or {}
+					job.snapshot = { schemaVersion = 1, purged = true, storageKey = storageKey,
+						squadId = snapshot.squadId, memberIds = _MasterDataValueLogic:CopyValue(snapshot.memberIds) }
 					job.snapshotRetained = false
 					purged += 1
 				else

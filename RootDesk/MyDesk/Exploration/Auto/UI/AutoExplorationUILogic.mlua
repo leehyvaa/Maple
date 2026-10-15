@@ -445,7 +445,7 @@ script AutoExplorationUILogic extends Logic
 				cancel.elapsed = 0
 				if cancel.retries >= 2 then
 					self._T.leagueCancel = nil
-					self.DirectiveText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
+					self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
 				else
 					local bridge = self:GetBridge()
 					if bridge ~= nil then
@@ -647,7 +647,7 @@ script AutoExplorationUILogic extends Logic
 			or owned.visit ~= (self._T.autoVisit or 0) or owned.entryId ~= self._T.leagueEntryActionId
 			or owned.squadId ~= self.SelectedSquadId or owned.dungeonId ~= self.SelectedDungeonId or not self.ScreenRoot.Enable then return end
 		self._T.leagueCancel = nil
-		if envelope.ok ~= true then self.DirectiveText.Text = self:FormatRequestError(envelope.code or "") self:Refresh() return end
+		if envelope.ok ~= true then self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "") self:Refresh() return end
 		self._T.leagueEntryActionId = ""
 		self:ClearTimer()
 		self.ScreenRoot.Enable = false
@@ -718,8 +718,8 @@ script AutoExplorationUILogic extends Logic
 		self._T.autoRecoveryBudget = self._T.autoRecoveryBudget or {}
 		if not _UIScreenRequestSessionLogic:TakeAutomaticRecoveryRead(self._T.autoRecoveryBudget) then
 			self._T.autoRecoveryPaused = true
-			self.DirectiveText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
-			self.WaitingText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
+			self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
+			self.WaitingText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("REQUEST_TIMEOUT")
 			self:ShowFinalSettlementRetry("REQUEST_TIMEOUT")
 			return
 		end
@@ -779,35 +779,6 @@ script AutoExplorationUILogic extends Logic
 			self:UpdateReplay()
 			return
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatRequestError(string code)
-		-- Converts server validation codes into player-facing Korean guidance.
-		if code == "CHARACTER_RUN_LOCKED" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.051")
-		elseif code == "CHARACTER_JOB_LOCKED" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.052")
-		elseif code == "CHARACTER_HEAVY_INJURY" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.053")
-		elseif code == "CHARACTER_LEVELUP_PENDING" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.054")
-		elseif code == "SQUAD_INVALID" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.055")
-		elseif code == "AUTO_SLOT_FULL" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.056")
-			elseif code == "VERSION_CONFLICT" then
-				return _PresentationCopyCatalogLogic:Text("ui.auto.057")
-			elseif code == "AUTO_JOB_ACTIVE" then
-				return _PresentationCopyCatalogLogic:Text("ui.auto.071")
-			elseif code == "AUTO_ENCOUNTER_RESOLVE_FAILED" then
-				return _PresentationCopyCatalogLogic:Text("ui.auto.072")
-		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
-		elseif code == "DUNGEON_LOCKED" then
-			return _PresentationCopyCatalogLogic:Text("ui.dispatch.locked_error")
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.auto.058") .. tostring(code) .. ")"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1051,7 +1022,7 @@ script AutoExplorationUILogic extends Logic
 		if not self:OwnsFinalSettlement() then return end
 		local jobId = self.Job.jobId
 		local generation = self._T.finalSettlementGeneration
-		_NoticePopupLogic:ShowNotice({ message = self:FormatRequestError(code),
+		_NoticePopupLogic:ShowNotice({ message = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(code),
 			confirmText = _PresentationCopyCatalogLogic:Text("ui.expedition.003"),
 			reason = "AUTO_SETTLEMENT_ACK_RETRY", dedupKey = "AUTO_SETTLEMENT_ACK_RETRY:" .. jobId,
 			resetPolicy = "DROP", onConfirm = function()
@@ -1151,8 +1122,8 @@ script AutoExplorationUILogic extends Logic
 					_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.Job, returnHomeAfterAutoAck = self.ReturnHomeAfterAutoAck }))
 				end
 			end
-			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
-			self.WaitingText.Text = self:FormatRequestError(envelope.code or "")
+			self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
+			self.WaitingText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
 			if operation == "StartAuto" and (self._T.leagueEntryActionId or "") ~= "" then
 				-- The server decides whether this failure preceded Job creation; a created Job is never refunded.
 				self:CancelReservedLeagueEntry(false)
@@ -1173,7 +1144,7 @@ script AutoExplorationUILogic extends Logic
 				self._T.autoRecovery = owner
 				self:Refresh()
 			end
-			self.DirectiveText.Text = self:FormatRequestError("INVALID_PAYLOAD")
+			self.DirectiveText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError("INVALID_PAYLOAD")
 			return
 		end
 		if owner.jobId ~= "" and payload.job ~= nil and payload.job.state ~= "NONE"

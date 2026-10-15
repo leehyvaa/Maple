@@ -217,6 +217,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table AdvanceRuntimeStep(table runtime)
 		-- Restore authoritative RAM on typed failure, malformed results, or exceptions anywhere in the step.
+		-- The existing account operation remains held across waits, including the rollback below.
+		_HeadlessCombatLogic:YieldSimulationFrame()
 		local job, session = runtime.job, runtime.session
 		local beforeJob = _MasterDataValueLogic:CopyValue(job)
 		local beforeSession = _MasterDataValueLogic:CopyValue(session)
@@ -225,6 +227,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			-- Stop at the first player action/presentation boundary; keep the entire batch atomic.
 			local tuning = self:GetTuning()
 			for index = 1, tuning.stepBudget do
+				_HeadlessCombatLogic:YieldSimulationFrame()
 				local result = self:Advance(session, job)
 				if type(result) ~= "table" or result.ok ~= true then return result end
 				if result.playerActed == true then
@@ -472,6 +475,9 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		draftSession.run.autoMode = false
 		draftSession.run.liveAuto = false
 		draftSession.run.autoBattleReplays = nil
+		if _SharedBossEncounterDomainLogic ~= nil then
+			_SharedBossEncounterDomainLogic:ClearAutoReplayObservers(draftSession.run)
+		end
 		local active = _MasterDataValueLogic:CopyJsonSafe(persistedActive)
 		active.version += 1
 		active.run = self:BuildRun(owner, draftJob, draftSession, active.version)

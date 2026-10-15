@@ -64,7 +64,7 @@ class SharedBossPlaybackSpeedTests(unittest.TestCase):
                     return speedAuthorized and 'OK' or 'LOAD_NOT_READY'
                 end
                 senderUserId='speed-user'
-                _TimerService={ClearTimer=function() end,SetTimerRepeat=function(_,callback,interval)
+                _TimerService={SetTimerOnce=_TimerService.SetTimerOnce,ClearTimer=function() end,SetTimerRepeat=function(_,callback,interval)
                     lastReplayInterval=interval;return 1 end}
                 _GameAudioPresentationLogic={CombatPaused=false,StopCombatSounds=function() end}
                 replayEvents={}
@@ -119,6 +119,37 @@ class SharedBossPlaybackSpeedTests(unittest.TestCase):
             assertDualTicks(c:GetData().run.manual,2,2);assert(c._T.sharedBossFrameClock.pendingMs==25)
             c:OnUpdate(.025);assertDualTicks(c:GetData().run.manual,3,3)
             assert(c:GetData().run.manual.clock.subTickMs==150 and c._T.sharedBossFrameClock.pendingMs==0)
+        """)
+
+    def test_rate_change_after_timer_queue_scales_only_new_frames(self):
+        self.h.lua.execute("""
+            for _,ephemeral in ipairs({false,true}) do
+                for _,rates in ipairs({{1,2},{2,.5},{.5,2}}) do
+                    local data=speedData(5620);local id=data.run.runId;local c=speedPlayer(data,ephemeral)
+                    local scheduled=nil
+                    local schedule=_TimerService.SetTimerOnce
+                    _TimerService.SetTimerOnce=function(_,callback) scheduled=callback;return 1 end
+                    assert(chooseSpeed(c,id,ephemeral,rates[1],1))
+                    c:OnUpdate(.2)
+                    assert(scheduled and c._T.sharedBossFrameWork)
+                    local oldPending=200*rates[1]
+                    assert(c._T.sharedBossFrameClock.pendingMs==oldPending)
+                    assert(chooseSpeed(c,id,ephemeral,rates[2],2))
+                    assert(not chooseSpeed(c,id,ephemeral,rates[1],1), 'stale request changed queued rate')
+                    assert(not chooseSpeed(c,id,ephemeral,100,3), 'invalid rate changed queued work')
+                    c:OnUpdate(.1)
+                    local firstBatch=oldPending+100*rates[2]
+                    assert(c._T.sharedBossFrameClock.pendingMs==firstBatch,
+                        'queued worker kept old rate or rescaled already accepted time')
+                    scheduled();scheduled=nil
+                    assertDualTicks(frameData(c,id,ephemeral).run.manual,firstBatch/50,firstBatch/50)
+                    c:OnUpdate(.1);assert(scheduled);scheduled()
+                    local total=firstBatch+100*rates[2]
+                    assertDualTicks(frameData(c,id,ephemeral).run.manual,total/50,total/50)
+                    assert(c._T.sharedBossFrameClock.pendingMs==0 and c._T.sharedBossFrameWork==nil)
+                    _TimerService.SetTimerOnce=schedule
+                end
+            end
         """)
 
     def test_account_write_wait_keeps_already_scaled_time(self):

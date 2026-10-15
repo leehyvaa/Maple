@@ -11,6 +11,7 @@ from mlua_test_harness import create_harness
 class LiveAutoPacingTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('HeadlessCombatLogic', {'YieldSimulationFrame', 'IsAtomicSimulation', 'CanContinueSimulationFrame', 'HasSimulationFrameBudget'})
         self.h.load_class('LiveAutoExplorationApplicationLogic', {'AdvanceRuntimeStep', 'GetTuning'})
         self.h.lua.execute('''
             app=_LiveAutoExplorationApplicationLogic
@@ -78,6 +79,62 @@ class LiveAutoPacingTests(unittest.TestCase):
                     end
                     assert(same(runtime,before))
                 ''')
+
+    def test_scheduler_failure_after_completed_replay_rolls_back_the_entire_step(self):
+        self.h.load_class('AutoExplorationSimulationLogic', {'SimulateFrozenSnapshotStep'})
+        self.h.load_class('ManualExplorationSimulationDomainLogic', {'SelectNextActingParty'})
+        self.h.lua.globals().app.Advance = None
+        actual = self.h.load_class('LiveAutoExplorationApplicationLogic', {'Advance'})
+        self.h.lua.globals().app.Advance = actual.Advance
+        self.h.lua.execute('''
+            local rewardCaptures=0
+            app.CaptureBattleReward=function() rewardCaptures=rewardCaptures+1 end
+            _ManualRewardSummaryDomainLogic={CaptureParty=function()return {} end}
+            _ExplorationJournalDomainLogic={CommandKind=function()return 'BOSS' end,RecordOutcome=function()end}
+            _AutoExplorationPolicyCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _ExplorationRunQueryLogic={GetPlayerPreparationStopReason=function()return '' end}
+            _ManualExplorationPartyDomainLogic={IsGaugeFrozen=function()return false end}
+            runtime.session.run={liveAuto=true,autoMode=true,playerPartyId='P01',state='ACTIVE',
+                turn=7,elapsedTicks=20,partyOrder={'P01'},parties={P01={partyId='P01',
+                    nodeId='N01',state='ACTIVE',actionGauge=0,mobility=1}}}
+            local ticks,failTick=0,true
+            -- One accepted clock tick can complete a boss before another tick fails while
+            -- the real selector is still filling the next actor's gauge.
+            _ManualExplorationRunDomainLogic={AdvanceDungeonTick=function(_,run)
+                ticks=ticks+1
+                if ticks==1 then
+                    run.elapsedTicks=run.elapsedTicks+1
+                    run.autoBattleReplays={{partyId='P01',encounterKind='BOSS',replay={winner='PARTY'}}}
+                    return {ok=true,timeout=false}
+                end
+                if failTick then return {ok=false,code='BOSS_REWARD_COMMIT_FAILED'} end
+                run.elapsedTicks=run.elapsedTicks+1
+                run.parties.P01.actionGauge=100
+                return {ok=true,timeout=false}
+            end}
+            local before=_MasterDataValueLogic:CopyValue(runtime)
+            local result=app:AdvanceRuntimeStep(runtime)
+            assert(ticks==2, 'fixture must exercise the real multi-tick selector: ticks='..ticks..' code='..tostring(result.code))
+            assert(not result.ok and result.code=='BOSS_REWARD_COMMIT_FAILED',
+                'a completed replay swallowed the later scheduler failure')
+            assert(rewardCaptures==0, 'failed step cannot publish rewards')
+            local function same(a,b)
+                if type(a)~='table' then return a==b end
+                if type(b)~='table' then return false end
+                for key,value in pairs(a) do if not same(value,b[key]) then return false end end
+                for key in pairs(b) do if a[key]==nil then return false end end
+                return true
+            end
+            assert(result.version==7 and same(runtime,before),
+                'failed action must preserve job, clock, replay, summary and request identity')
+            ticks,failTick=0,false
+            assert(app:AdvanceRuntimeStep(runtime).ok)
+            assert(ticks==2 and rewardCaptures==1 and runtime.session.steps==1)
+            assert(runtime.session.run.elapsedTicks==22 and #runtime.session.run.autoBattleReplays==1)
+            assert(runtime.session.run.parties.P01.actionGauge==100,
+                'recovered replay must still precede the next map action')
+        ''')
 
     def test_client_uses_remaining_delay_and_does_not_rearm_npc_or_load(self):
         self.h.load_class('LiveAutoExplorationUILogic', {'HandleResult', 'Install', 'GetContext'})

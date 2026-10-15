@@ -364,7 +364,11 @@ script PlayerRunStateSupportLogic extends Logic
 		data.lastActionId = clientActionId
 		data.lastActionKind = "MANUAL_COMMAND:" .. command
 		data.run.version = nextVersion
-		local payloadJson = runStateHandle:EncodeData(data, "MANUAL_COMMAND")
+		-- Only legacy persisted runs consume these bytes. Runtime commands publish their detached RAM draft.
+		local payloadJson = nil
+		if data.run.storageModel ~= "EPHEMERAL_RUN_V1" then
+			payloadJson = runStateHandle:EncodeData(data, "MANUAL_COMMAND")
+		end
 		local result = runStateHandle:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		result.stopReason = applied.stopReason

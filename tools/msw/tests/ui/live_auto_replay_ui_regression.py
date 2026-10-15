@@ -30,7 +30,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 table.insert(routes,{action=action,payload=payload}) end}
             _IllustratedLoadingLogic={Complete=function(_,mode,ticket,action,payload)
                 table.insert(completions,{action=action,payload=payload});return true end}
-            _AutoExplorationUILogic={FormatRequestError=function(_,code)return code end}
+            _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
             _UIPresentationEventBusLogic={DecodeObject=function(_,raw)return _HttpService:JSONDecode(raw) end}
             view={RequestPhase='COMMAND:AUTO_TAKEOVER',RequestTimeoutSeconds=12,ScreenRoot={Enable=false},
                 Run={runId='job',version=3,pendingBattleId='job:1'},GetBridge=function()return {} end,
@@ -88,6 +88,31 @@ class LiveReplayUIRegression(unittest.TestCase):
             assert(row.action=='ManualCommand' and row.status=='REQUEST')
             assert(row.detail.subjectKind=='JOB' and row.detail.subjectId=='job')
             assert(row.detail.requestId==view.PendingRequestId)
+        ''')
+
+    def test_completed_boss_recording_starts_at_entrance_tick_without_live_rpc_or_chunk_wait(self):
+        self.h.load_class('CombatReplayDirectorLogic', {'StartReplay', 'OnReplayTick', 'QueueLivePlaybackSpeed'})
+        self.lua.execute('''
+            local director=_CombatReplayDirectorLogic
+            local finished=0;local emitted={}
+            director.StopReplay=function()finished=finished+1 end
+            director.PublishCue=function(_,cue)table.insert(emitted,cue.type)end
+            _GameAudioPresentationLogic={}
+            _CombatInspectionPresenterLogic={Flush=function()end}
+            _ExpeditionPresentationRuleCatalogLogic={GetNumber=function()return 1 end,
+                IsReplaySpeedSupported=function()return true end}
+            _UIPresentationEventBusLogic.Replay=function()end
+            _UserService={LocalPlayer={GetComponent=function()return {}end}}
+            _GameRequestBridgeExplorationLogic.RequestSharedBossReplayReady=function()
+                error('completed recording must not request manual live authority')end
+            local replay={streamMode='LIVE',terminal=true,currentTick=120,stepSeconds=0.05,winner='PARTY',
+                cues={{type='SPAWN',tick=120},{type='DAMAGE',tick=121},{type='END',tick=122}}}
+            director:StartReplay(_HttpService:JSONEncode({replay=replay}))
+            assert(director.CursorTick==120 and director._T.pendingLiveSpeed==nil)
+            finished=0
+            director:OnReplayTick();assert(finished==0 and #emitted==2)
+            director:OnReplayTick();assert(finished==1 and emitted[3]=='END')
+            assert(not director.WaitingForChunk)
         ''')
 
     def test_replay_completion_is_queued_until_takeover_request_finishes(self):

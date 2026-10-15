@@ -136,7 +136,7 @@ class LiveAutoParityReview(unittest.TestCase):
             local c={CloseButton={Entity={Enable=false}},StatusText={}}
             live:Install('default',c)
             _UtilLogic.ElapsedSeconds=10
-            _AutoExplorationUILogic={FormatRequestError=function(_,code)return code end}
+            _ManualExplorationRequestViewPolicyLogic={FormatAutoRequestError=function(_,code)return code end}
             live:RenderControls();assert(not c.CloseButton.Entity.Enable)
             live:ScheduleRecovery('default','EPHEMERAL_RUN_NOT_AVAILABLE')
             assert(c.CloseButton.Entity.Enable and c.CloseButton.Enable)

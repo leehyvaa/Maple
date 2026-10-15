@@ -155,6 +155,48 @@ class LiveAutoNodePresentation(unittest.TestCase):
             assert(not result.ok and result.code=='RIVAL_PLUNDER_PARTY_INVALID')
         ''')
 
+    def test_encounter_arrival_obstacle_failure_remains_a_gameplay_outcome(self):
+        self.h.load_class('AutoExplorationSimulationLogic', {'SimulateFrozenSnapshotStep'})
+        self.lua.execute('''
+            party.pendingActivity={kind='NONE'}
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _AutoExplorationPolicyCatalogLogic={HasStrategyPlan=function()return true end}
+            _AutoExplorationEncounterLogic={ResolveActingDirective=function()return 'SAFE'end,
+                ResolveAutoEncounter=function(_,r,p)
+                    p.pendingEncounter={kind='NONE'}
+                    p.lastObstacle={kind='PHYSICAL_OBSTACLE'}
+                    return 'OBSTACLE_FAILED'
+                end}
+            for _,live in ipairs({false,true}) do
+                run.liveAuto=live
+                local npc={partyId='P02',nodeId='N02',state='ACTIVE',
+                    pendingActivity={kind='NONE'},pendingEncounter={kind='SQUAD',otherPartyId='P03'}}
+                run.parties.P02=npc
+                _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function()return npc end}
+                summary.obstacleRetryCount=0
+                local result=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run,summary,'SAFE','d')
+                assert(result.ok and result.shouldContinue, tostring(result.code))
+                assert(summary.obstacleRetryCount==1 and npc.pendingEncounter.kind=='NONE')
+                assert(npc.state=='ACTIVE')
+            end
+        ''')
+
+    def test_clock_completed_boss_replay_stops_before_the_selected_actor_spends_its_action(self):
+        self.h.load_class('AutoExplorationSimulationLogic', {'SimulateFrozenSnapshotStep'})
+        self.lua.execute('''
+            party.pendingActivity={kind='NONE'};party.actionGauge=100
+            _ExplorationRuleCatalogLogic={GetInteger=function()return 100 end}
+            _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function(_,r)
+                r.autoBattleReplays={{partyId='P01',encounterKind='BOSS',replay={winner='PARTY'}}}
+                return party
+            end}
+            _ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation=function()
+                error('next action ran before boss playback acknowledgement')end
+            local result=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run,summary,'SAFE','d')
+            assert(result.ok and result.shouldContinue and result.reason=='BOSS_REPLAY_READY')
+            assert(result.partyId=='P01' and party.actionGauge==100 and run.turn==3)
+        ''')
+
     def test_missing_rival_replay_side_is_a_failure_and_keeps_the_pending_battle(self):
         self.lua.execute('''
             party.pendingActivity={kind='NONE'};party.pendingEncounter={kind='NONE'}
@@ -463,23 +505,28 @@ class AutoMiniGamePresentationBoundary(unittest.TestCase):
         ''')
 
     def test_new_watching_data_never_expands_terminal_storage_payload(self):
+        self.h.load_class('SharedBossEncounterDomainLogic', {'ClearAutoReplayObservers'})
         self.lua.execute('''
             run.liveNodePresentation={activity={kind='FARMING'},gatheringPhases={{activity={phase='TRAP'}}},rewardSummaryCandidate={rows={1}}}
             run.liveNodePresentation.partyBefore={snapshots={{seed=100,payload=string.rep('x',12000)}}}
             run.liveNodePresentation.partyAfter={snapshots={{seed=100,payload=string.rep('y',12000)}}}
             run.playerPartyId='P01';run.parties.P01.state='FINISHED_PORT'
             run.environment={};run.matchSummary={};run.decisionTrace={};run.turn=2
+            run.environment.bossEncounters={boss={hp=123,
+                autoReplayObservers={P02={privateCursor=77,roster=string.rep('z',12000)}}}}
             _ManualProgressionCargoSupportLogic={MaterializeAllAutomaticRewards=function()return {ok=true}end}
             _DungeonResultReportLogic={Build=function()return {summary={}}end}
             _ManualExplorationRunDomainLogic={BuildSignature=function()return 'same'end}
             local original=_MasterDataValueLogic:CopyValue(run)
             original.liveNodePresentation.gatheringPhases=nil;original.liveNodePresentation.rewardSummaryCandidate=nil
             original.liveNodePresentation.partyBefore=nil;original.liveNodePresentation.partyAfter=nil
+            original.environment.bossEncounters.boss.autoReplayObservers=nil
             local baseline=_AutoExplorationSimulationLogic:BuildFrozenSimulationResult(original,summary,'SAFE',{})
             local result=_AutoExplorationSimulationLogic:BuildFrozenSimulationResult(run,summary,'SAFE',{})
             assert(result.ok and result.run.liveNodePresentation.activity.kind=='FARMING')
             assert(result.run.liveNodePresentation.gatheringPhases==nil and result.run.liveNodePresentation.rewardSummaryCandidate==nil)
             assert(result.run.liveNodePresentation.partyBefore==nil and result.run.liveNodePresentation.partyAfter==nil)
+            assert(result.run.environment.bossEncounters.boss.autoReplayObservers==nil)
             storedBaseline=_HttpService:JSONEncode(baseline);storedAfter=_HttpService:JSONEncode(result)
         ''')
         baseline = self.lua.globals().storedBaseline

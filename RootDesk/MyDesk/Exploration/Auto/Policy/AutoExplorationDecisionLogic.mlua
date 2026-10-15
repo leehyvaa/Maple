@@ -1874,76 +1874,6 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BtFindListedRival(table run, table party, table tokens)
-		-- Nearest then freshest then stable-id rival from the hunt/avoid/cooperate lists.
-		local bestOther = nil
-		local bestDistance = 1000000
-		local bestAge = 1000000
-		local bestId = "~"
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE"
-				and _RivalEncounterPolicyLogic:MatchesAnyPartyToken(other, tokens) then
-				local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
-				local distance = 1000000
-				if knownNodeId ~= nil and knownNodeId ~= "" then
-					if knownNodeId == party.nodeId then
-						distance = 0
-					else
-						local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-							and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(
-								run.cachedOwnRoutes, party.nodeId, knownNodeId) or nil
-						if path ~= nil and path.ok == true then
-							distance = path.cost or 0
-						end
-					end
-				end
-				local age = 1000000
-				local trace = party.lastTraceIntel
-				if trace ~= nil and trace.partyId == other.partyId then
-					age = trace.age or 0
-				end
-				local stableId = other.partyId or otherId
-				if bestOther == nil or distance < bestDistance
-					or (distance == bestDistance and age < bestAge)
-					or (distance == bestDistance and age == bestAge and stableId < bestId) then
-					bestOther = other
-					bestDistance = distance
-					bestAge = age
-					bestId = stableId
-				end
-			end
-		end
-		return bestOther
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BtHideAndReapproach(table run, table party, table hunt)
-		-- HIDE uses AMBUSH; after recheck ticks, move to last-known node and scout.
-		local nowTick = run.elapsedTicks or 0
-		if hunt.mode ~= "HIDE" and hunt.mode ~= "REAPPROACH" then
-			self:LogPartyHuntMode(party, hunt, "HIDE")
-			hunt.recheckAfterTick = nowTick
-				+ _AutoExplorationPolicyCatalogLogic:GetInteger("PARTY_HUNT_RECHECK_TICKS")
-		end
-		if hunt.mode == "HIDE" then
-			if nowTick >= (hunt.recheckAfterTick or 0) then
-				self:LogPartyHuntMode(party, hunt, "REAPPROACH")
-			else
-				-- Tactical AMBUSH is node-scoped and legal on the current node; the retired WATCH_REST
-				-- behavior must not detour to a REST/PORT and spend movement before preparing.
-				return { status = "RUNNING", command = "AMBUSH", argument = "",
-					nodeId = party.nodeId, reason = "PARTY_HUNT_HIDE" }
-			end
-		end
-		if hunt.lastKnownNodeId ~= nil and hunt.lastKnownNodeId ~= "" and hunt.lastKnownNodeId ~= party.nodeId then
-			return self:BtMoveToward(run, party, hunt.lastKnownNodeId, "PARTY_HUNT_REAPPROACH")
-		end
-		hunt.mode = "EXPLORE"
-		return self:BtExploreFrontier(run, party, party.strategyPlan)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BtBossVicinityCamp(table run, table party, table hunt)
 		-- Ambush a discovered boss approach once; never oscillate among neighbors or wait on the boss forever.
 		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
@@ -1964,7 +1894,7 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtExploreFrontier(table run, table party, table plan)
-		-- MOVE_PARTY onto an unvisited visible neighbor. Hidden topology never ranks the step.
+		-- Prefer an unvisited visible neighbor, then return through known corridors to an unexplored exit.
 		local current = party.nodeId or ""
 		local intel = party.autoStrategyState ~= nil and party.autoStrategyState.legalIntel or nil
 		local visible = intel ~= nil and intel.visibleNeighbors
@@ -1995,7 +1925,16 @@ script AutoExplorationDecisionLogic extends Logic
 				end
 			end
 		end
+		local targetNodeId = nil
+		if party.visited ~= nil and party.visited[best] == true then
+			local frontier = _AutoExplorationPathfindingLogic:FindVisitedFrontierRoute(run, party)
+			if frontier.ok then
+				best = frontier.nextNodeId
+				targetNodeId = frontier.targetNodeId
+			end
+		end
 		return { status = "RUNNING", command = "MOVE_PARTY", argument = best, nodeId = best,
+			targetNodeId = targetNodeId,
 			reason = "EXPLORE_FRONTIER" }
 	end
 
@@ -2124,24 +2063,8 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtMoveToward(table run, table party, string targetId, string reason)
-		-- Emits one adjacent MOVE_PARTY hop toward a known target.
-		if targetId == nil or targetId == "" or targetId == party.nodeId then
-			return nil
-		end
-		local path = nil
-		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
-			path = _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
-				party.nodeId, targetId)
-		end
-		if path == nil then
-			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
-			path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, targetId)
-		end
-		if path.ok ~= true or path.nextNodeId == nil or path.nextNodeId == "" then
-			return nil
-		end
-		return { status = "RUNNING", command = "MOVE_PARTY", argument = path.nextNodeId,
-			nodeId = path.nextNodeId, targetNodeId = targetId, reason = reason }
+		-- Keeps strategy entry points on the same route-to-command contract.
+		return _AutoExplorationRouteTableSupportLogic:BuildMoveTowardChoice(run, party, targetId, reason)
 	end
 
 	@ExecSpace("ServerOnly")

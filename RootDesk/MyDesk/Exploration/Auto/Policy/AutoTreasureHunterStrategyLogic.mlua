@@ -56,25 +56,8 @@ script AutoTreasureHunterStrategyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MoveToward(table run, table party, string targetId, string reason)
-		-- Emits one adjacent MOVE_PARTY hop toward a known target. Kept local instead of calling the
-		-- decision logic back so this tree stays a leaf of the policy layer (no mutual dependency).
-		if targetId == nil or targetId == "" or targetId == party.nodeId then
-			return nil
-		end
-		local path = nil
-		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
-			path = _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
-				party.nodeId, targetId)
-		end
-		if path == nil then
-			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
-			path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, targetId)
-		end
-		if path.ok ~= true or path.nextNodeId == nil or path.nextNodeId == "" then
-			return nil
-		end
-		return { status = "RUNNING", command = "MOVE_PARTY", argument = path.nextNodeId,
-			nodeId = path.nextNodeId, targetNodeId = targetId, reason = reason }
+		-- Uses the shared lower routing layer while this strategy remains independent of its caller.
+		return _AutoExplorationRouteTableSupportLogic:BuildMoveTowardChoice(run, party, targetId, reason)
 	end
 
 	@ExecSpace("ServerOnly")
