@@ -127,7 +127,7 @@ python -B tools/msw/tests/lifecycle/lifecycle_start_cost_binding_regression.py
 
 `credit_authored_exploration_flow_probe.py`는 앞 출발 단계가 실제 저장한 job/session을 현재 자동 탐험 스케줄러에 넣고, 생성된 전투와 ACK를 이어 간다. 저장 후 임의로 ID를 재생성하거나 완료 상태를 덮어쓰는 것은 연결 검증이 아니다. 입력 카탈로그/원어 실행 서비스/계정 수집의 호스트 포트와 미측정 정산·복구 범위는 결과를 읽을 때 함께 확인한다. 동일 바이트 경계의 통과를 실제 월드 전체 부하 합격으로 확대하지 않는다.
 
-전투 로더는 분리된 `HeadlessCombatHitPipelineLogic`, `HeadlessCombatVitalEffectLogic`, `MonsterSkillPassiveLogic`도 실제 소스로 로드한다. 의존성이 빠진 실행은 비용 표본으로 채택하지 않는다. 분당 예산의 판정 기준은 **30초 체크포인트에서 가장 빠른 정상 플레이의 출정부터 다음 출정까지**다. 기존 78초는 재생 대기를 생략한 진행 모델이며, 전체 사이클 크레딧의 시간 분모로 사용할 수 없다. 재생 시간을 반영할 때도 30초 저장 타이머를 다시 실행해야 하며 기존 저장량에 시간만 더하지 않는다.
+전투 로더는 분리된 `HeadlessCombatHitPipelineLogic`, `HeadlessCombatVitalEffectLogic`, `MonsterSkillV2CombatLogic`, `MonsterSkillV2PassiveLogic`도 실제 소스로 로드한다. 과거 고정 스냅샷을 읽는 balance 호스트만 당시 V1 클래스의 로드를 지원한다. 의존성이 빠진 실행은 비용 표본으로 채택하지 않는다. 분당 예산의 판정 기준은 **30초 체크포인트에서 가장 빠른 정상 플레이의 출정부터 다음 출정까지**다. 기존 78초는 재생 대기를 생략한 진행 모델이며, 전체 사이클 크레딧의 시간 분모로 사용할 수 없다. 재생 시간을 반영할 때도 30초 저장 타이머를 다시 실행해야 하며 기존 저장량에 시간만 더하지 않는다.
 
 `live_inline_checkpoint_credit_regression.py`는 큰 계정에 여러 inline 탐험이 있을 때 필요한 본문만 외부화하는 경계도 검증한다. 현재 owner가 warning 한도 안이고, `2*c(현재 owner) <= 2*c(모든 inline 참조를 뺀 전체 owner) + 남은 본문 c 합`일 때만 중단한다(`c=max(1,ceil(UTF8 bytes/4000))`). 이는 Transact의 2배 비용을 반영한 보수적 비증가 조건이며 Batch에도 안전한 조건이다. 나머지 경우에는 기존 외부화 경로를 유지한다. 잘못된 뒤쪽 작업은 첫 I/O 전에 거절하고, 미확정 owner 결과의 물리/inline 참조를 모두 보존한다. 테스트의 두 작업·padding은 한도 경계 입력이지 실제 플레이 빈도나 일반 절감률 표본이 아니다. 기본 inline writer 활성화 및 native 관문을 대신하지 않는다.
 

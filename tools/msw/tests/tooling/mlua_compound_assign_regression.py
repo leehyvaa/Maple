@@ -15,6 +15,10 @@ class CompoundAssignmentRegression(unittest.TestCase):
     def test_callback_ends_remain_inside_rhs(self):
         self.assertEqual(4,self.run_body('local n=0\nfor i=1,2 do if i>0 then n += (function() if true then return 2 end end)() end end\nreturn n'))
 
+    def test_inline_return_follows_compound_expression(self):
+        self.assertEqual(2.5,self.run_body('local n=4\nif true then n -= 3 / 2 return n end'))
+        self.assertEqual(6,self.run_body('local n=2\nn += (function() return 4 end)() return n'))
+
     def test_multiline_rhs_inside_nested_inline_blocks(self):
         self.assertEqual(6,self.run_body('local n=0\nfor i=1,2 do if i>0 then n += (1 +\n2) end end\nreturn n'))
 

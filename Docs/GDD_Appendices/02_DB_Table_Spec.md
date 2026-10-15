@@ -53,13 +53,14 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
 | Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted/seenCards), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록, 던전 순차 개방 사실 `dungeonProgress{schemaVersion:1, bossClears{schemaVersion:1, <dungeonId>:{atUtcMs, contributionBp}}}`(2026-10-11) |
 | Inventory | 장비·소모품·숙련의 돌 등 보유 상태 |
-| PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장 |
+| PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장. 2026-10-15부터 수령·취소 시각 `claimedAtUtcMs`·`cancelledAtUtcMs`를 기록하고, 수령·취소가 이미 PendingJobs를 다시 쓰는 그 저장에서만 완료(CLAIMED/CANCELLED) 작업을 최근 `PersistenceRuntimePolicyData.LIFECYCLE_FINISHED_JOB_HISTORY_MAX`(20)건만 남긴다. 진행 중·미수령 작업, 방금 끝난 작업, 공적 기록이 아직 `retirementSnapshots`에 남은 은퇴 작업(Characters를 읽지 못하면 모든 은퇴 작업)은 지우지 않는다. 시각이 없는 구형 완료 작업이 먼저 정리된다. 정리된 작업의 재요청은 `JOB_NOT_FOUND`이며 재지급되지 않는다. 로그인 시점에는 정리하지 않는다. 교관 방출은 `lifecycle.instructors[id]`를 삭제하고 그 교관의 `assignments`와 대원의 `instructorId`를 같은 저장에서 비운다. 헤더가 없는 구형 `instructors`·`assignments` 맵은 마지막 항목을 지워도 빈 테이블(네이티브 JSONEncode 거부)이 되지 않도록 v1 헤더를 보충한다 |
 | RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 경고선(warnBytes) 이하 유지 |
 | QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
 | AchievementProgress | 업적 진행·주기·보상 수령 상태 |
 | GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
 | GameplayFactOutbox | 사실 전달·중복 방지용 bounded gameplay fact outbox. 자동 정산은 보상과 동일 commit에 반영 가능 |
 | League | 원정대 리그 시즌·순위·고정 상대 로스터·진행권·열린 경기 계약 |
+| retiredcareer:v1:<archiveId>:<n> | 로그인 도메인이 아닌 은퇴 공적 기록 쪽 보관함(§5.1). Characters 포인터가 가리킬 때만 존재·조회 |
 
 로그인 시 PlayerDBManager가 구형 키를 포함한 위 13개 논리 도메인 주소를 한 BatchGet으로 조회하고, 저장 묶음을 확장해 메모리 cache를 만든다. 모든 migration과 교차 검증이 끝난 뒤에만 load gate를 연다.
 
@@ -293,7 +294,12 @@ GeneralMail의 v1 우편 행에는 유료 전체 우편을 새로 수령할 때�
 - 중상 시설 치료(기존 경상 작업 호환)·승급·은퇴 시작은 `PendingJobComponent.HasActiveJobForCharacter`로 미정산 자동 탐험의 snapshot 대원까지 검사하고, 점유 중이면 비용 소비·작업 생성 전에 `CHARACTER_BUSY`로 거절한다. 이미 성공한 시작 ID가 기존 `lifecycle.appliedOps`에 보존되어 있으면 이 점유 검사로 재전송을 거절하지 않고 기존 중복 처리를 유지한다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
 - 대원별 `loyalty`는 0~100의 정수이며 신규 대원은 0점이다. 탐험 완료 정산마다 참여 대원에게 +1점만 지급하고 같은 탐험은 중복 지급하지 않는다. `CharacterRelationshipRuleData`는 `EXPEDITION_LOYALTY_POINTS=1`, `LOYALTY_MAX_POINTS=100`과 활동 기록의 처리 이력 보존량을 관리한다. 별도 충성도 레벨·효과·대화·쿨다운은 없다. 이전 저장본의 `favorability.points`는 0~100으로 제한해 `loyalty`로 이관하고 기존 레벨·대화 상태를 포함한 `favorability` 객체는 제거한다. 현역 대원에게만 점수 이관을 적용한다. 교관은 충성도가 없으며, 은퇴기록과 은퇴 대기 스냅샷에도 `loyalty`·`favorability`를 저장하지 않는다. 기존 저장본에 남은 해당 필드는 정규화 시 제거하며 0으로 재생성하지 않는다. 은퇴 대기 중인 현역 원본의 충성도는 은퇴 확정 전까지 유지한다. 기존 압축 저장본을 읽기 위한 `PersistenceCodecAliasData`의 고정 별칭은 유지하며 새 저장본에는 충성도만 기록한다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않는다.
-- 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 `Characters.characterMeta.retiredCareers`의 `entries`와 `order`에 보관한다. 명예의 전당을 사용하던 구형 저장본의 기록은 이곳으로 이전하고 보너스 필드와 소수점 이월값은 폐기한다. 은퇴 확정과 기록 보존은 같은 저장 트랜잭션으로 처리하며, UI 응답의 `retiredCareers`는 편성 가능한 `characters` 목록과 분리한다.
+- 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 두 곳에 보관한다. 기존 `Characters.characterMeta.retiredCareers`의 `entries`·`order`는 이미 저장된 기록(명예의 전당 이전분 포함, 보너스 필드와 소수점 이월값은 폐기)을 그대로 유지·읽기만 한다. 2026-10-15 이후 새로 확정되는 은퇴 기록은 Characters 값을 키우지 않도록 별도 쪽 키 `retiredcareer:v1:<archiveId>:<쪽 번호>`에 쪽당 최대 8건(`RetiredCareerArchiveStorageLogic.PageCapacity`)으로 보관한다. 쪽 값은 `{schemaVersion=1, archiveId, page, entries}`이며 크레딧 구간이 낮아질 때만 `RETIRED_CAREER_PAGE_PACKED_8191_1` 압축을 쓴다. Characters에는 고정 크기 포인터 `retiredCareers.archive = {schemaVersion=1, archiveId, pages, count}`만 둔다. `archiveId`는 GUID에서 만든 영숫자(최대 40자)여서 운영 초기화·복원 뒤에도 이전 쪽을 덮어쓰지 않는다.
+  - 포인터가 없는 계정(출시 계정 전부)은 쪽 키를 읽지 않으며 Characters 저장값도 바뀌지 않는다. 쪽 키는 로그인 시 읽는 13개 도메인에 포함되지 않고, 은퇴 확정·기록 조회 때 세션당 한 번 BatchGet으로 읽어 캐시한다.
+  - 은퇴 확정은 바뀐 쪽만 Characters 포인터·PendingJobs 등과 같은 `TransactSetByInfo` 트랜잭션으로 쓴다. 쪽 읽기 실패·누락·다른 보관함 쪽·건수 불일치는 빈 보관함으로 취급하지 않고 확정을 `RETIRED_ARCHIVE_UNAVAILABLE`로 거절한다(작업은 READY 유지). 저장 실패 시 세션 캐시는 바뀌지 않는다.
+  - 이미 CLAIMED인데 기록이 아직 대기 스냅샷(`retirementSnapshots`)에 남은 경우 `CharacterMetaApplicationLogic.RefreshOwner`가 보관함을 읽을 수 있을 때 같은 방식으로 옮긴다. 기존 in-value 기록에 같은 대원 ID가 있으면 그 자리에서 갱신한다.
+  - UI 응답의 `retiredCareers`는 기존 기록 다음 보관함 기록 순으로 투영하며 편성 가능한 `characters` 목록과 분리한다. 보관함을 읽지 못하면 기존 기록만 보내고 `retiredCareersUnavailable=true`를 함께 보낸다.
+  - 2026-10-15부터 메타 스냅샷의 `retiredCareers`는 응답 크기를 묶기 위해 첫 기록(은퇴 목록이 처음 여는 기록)과 보유 교관의 `sourceCharacterId`에 해당하는 기록만 담는다(교관 정원 20이면 최대 21건). 전체 건수는 `retiredCareerTotal`로 함께 보낸다. 저장된 기록은 줄이지 않으며 보관 위치·형식도 바뀌지 않는다.
 - 자동 탐험의 중복 메타 반영을 막는 `Characters.characterMeta.lastSettledAutoRunIds`는 다음 자동 정산 메타 처리 때 현재 `PendingJobs.jobs`에 남은 jobId와 구형 슬롯 키의 표식만 보존한다. 완료 확인(ACK)으로 없어진 작업의 표식 정리는 새 메타 반영과 같은 저장 트랜잭션에 포함하며, 대원의 누적 활동 기록과 충성도는 보존한다.
 - `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 호출 Application의 `PersistenceUnitOfWorkLogic` 경계가 담당한다. 일반 메타 변경은 `CharacterMetaApplicationLogic`, 탐험 정산 메타 반영은 공유 컴포넌트 서비스인 `ExplorationSettlementServiceLogic`이 이 경계를 소유하고 `ExplorationSettlementApplicationLogic`은 기존 호출 표면을 유지한다.
 

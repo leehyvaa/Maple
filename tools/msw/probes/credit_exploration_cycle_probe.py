@@ -156,7 +156,7 @@ def produce_replays(hit_points: int, count: int) -> list[dict]:
     h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
     h.load_class("HeadlessCombatEngagementLogic")
     h.load_class("CombatElementKeyLogic")
-    h.load_class("MonsterSkillCombatLogic")
+    h.load_class("MonsterSkillV2CombatLogic")
     h.classes.pop("HeadlessCombatLogic")
     h.load_class("HeadlessCombatLogic", {
         "RunBattleTickLoop", "IsBattleActionStepDue", "FindNextRelevantBattleTick",

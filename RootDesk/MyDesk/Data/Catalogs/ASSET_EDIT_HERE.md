@@ -38,6 +38,7 @@
 | 원본 월드 대미지 스킨 부모 RUID 확인 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN`; `PresentationAssetData.csv`는 fallback (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
 | 몬스터 외형 | `MonsterVisualData.csv`. replay는 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않는다 |
+| 몬스터별 애니메이션 기준 배속 | 스킬 시연 → 아트 보정 → 선택 몬스터 외형 / 배속 → 애니메이션 기준 배속. `CombatVisualPresetData.csv`의 `ACTOR:<monsterId>` payload에 `playRate`(0.1~5)를 저장한다. 누락은 1, 크림슨 발록 보스·엘리트의 초기값은 0.6. 기존 위치·크기와 유저 DB는 유지하며 프로젝트 저장 후 Refresh·출시한다. 사용법: `Docs/Operations/Art_Simulator.md` |
 | 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |
 | 랜덤 생성 아바타 후보 | `AvatarPartPoolData.csv` |
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
@@ -416,6 +417,8 @@ UI.DISPATCH_MEMBER_CARD.AVAILABLE/SELECTED는 탐험하기 대원 카드 전용 
 
 2026-09-30 공통 효과음 재선정: 기존 승리음은 DEFEAT에 이관하고 VICTORY·UI_REWARD_FANFARE는 새 팡파르를 공유한다. COIN_PICKUP·LOOT_PICKUP, 상태 분류의 BUFF_APPLY·DEBUFF_APPLY·HEAL_BUFF, 버튼 분류의 나머지 9개 고정 cue를 교체했다. UI_CODEX_OPEN·UI_PANEL_SLIDE·UI_REPORT_OPEN은 유지한다. 각 cue의 sourceLabel과 occupancyMs는 새 공식 음원 설명·길이를 반영한다. 스킬별 603개 phase cue와 동적 RUID 슬롯은 그대로다.
 
+같은 RUID를 쓰는 효과음은 cue ID·concurrencyGroup·동적 override가 달라도 최소 80ms 간격과 최대 3개 동시 점유를 공유한다. 수치는 `UIPresentationRuleData`의 `AUDIO_RUID_COOLDOWN_MS`·`AUDIO_RUID_MAX_VOICES`로 조절하며 기존 cue별 cooldown·그룹 한도도 계속 적용한다. 제한 초과 요청은 기존 소리를 끊지 않고 생략하고, 그룹 정리로 실제 중단하지 못한 공유 음원도 점유 종료까지 합산한다. RUID별 음량과 50% 기준값은 `SoundVolumeData`가 계속 소유한다.
+
 전투 노드(NODE)에서는 AudioCueLogic이 UI_CLICK_PRIMARY·UI_CLICK·UI_CLICK_DYNAMIC·UI_HOVER를 요청 시점과 지연 재생 시점 모두 차단한다. 일반 버튼·캐릭터 선택·드래그·위젯 입력음이 전투 연출에 섞이지 않으며, 타격·스킬·보고서 열기 등 의미 효과음은 유지한다. 노드를 벗어나면 일반 입력음이 다시 적용된다. 일반 클릭 2개 cue는 공식 Universal Resource Collection의 Button Click SFX 972843e759204d3e9ad84e7d3fa94f83(0.261초, 점유 262ms; 메이플스토리 원본 BtMouseClick과의 동일성은 미확인)을 사용한다.
 
 - 사운드 시연(2026-10-14): Maker 홈 → 시연 메뉴 → 사운드 시연은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. 기존 효과음·스킬·몬스터·BGM 목록과 검색·재생·정지·반복·이전·다음에 음원별 0~100% 정수 슬라이더, ±1 버튼, 50% 복원, 음량 저장·저장 연결을 제공한다. `SoundVolumeData.csv`는 RUID별 `volumePercent`를 저장하며 누락값은 50이다. 50%는 기존 음량 그대로, 51%는 1.02배, 0%는 음소거이며 같은 RUID는 조절값을 공유한다. 기존 cue/track 기준 음량과 개인 master/bgm/sfx는 유지하고 `volumePercent / 50`을 추가로 곱한 뒤 최종 출력을 0~1로 제한한다. 초안은 미리 듣기에만 적용되며 선택·검색·화면 이동 중 유지한다. `StartSoundSimulator.cmd`(기존 `StartArtSimulator.cmd`와 같은 저장 도구)를 실행하고 저장하면 `SoundVolumeEditorLogic`의 Maker 전용 RPC → 고정 로컬 `/v1/sound-volumes` → `SoundVolumeData.csv` 원자 교체와 ACK를 거친 뒤 현재 게임 재생에도 반영된다. 저장한 CSV는 Refresh·재실행·배포 뒤에도 사용하며 공개 플레이에는 편집·HTTP 호출이 없다. 버전 충돌·저장 실패는 초안을 보존하고 저장 완료로 표시하지 않는다. 시연 중 일반 cue/BGM은 멈추고 홈 복귀 시 음악을 복원하며 종료 때는 재시작하지 않는다. 계정 데이터·개인 음량 설정·운영 DB는 변경하지 않는다.
@@ -519,3 +522,5 @@ AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?CO
 검증: Maker에서 사운드 1,158개(고유 RUID 533개)의 기본 조절값 50%, 클릭음 50→51% 출력 0.300→0.306, 공유 음원 3개 항목 동시 반영, BGM·스킬·몬스터 재실행 후 저장 음량 로드, 슬라이더 음소거·50% 복원 및 저장값 라벨 일치를 확인했다. 검증 후 전 항목은 50%이며 계정 음량은 유지했다. 관련 호스트 검사 54건 통과; 전체 구조 검사는 사운드와 무관한 탐험 스크립트 4개의 역할 등록 누락으로 별도 실패했다.
 
 이벤트 일러스트 표시(2026-10-14): `ManualExplorationEventPresentationSupportLogic.ApplyIllustration`은 기존/기본 그림을 숨기고 비운 뒤 해당 RUID의 선로딩 성공 후 표시한다. 이벤트 변경·제단·Play 종료는 이전 로딩 요청을 무효화하며, 같은 이벤트의 선택→결과 전환에서는 준비된 그림을 재사용한다. 로딩 실패 시 이전 그림을 다시 보여 주지 않는다.
+
+스킬석 드롭 합성(2026-10-15): `UIFloatingIconFxLogic.PlayDrop`의 이동용 바깥 복제본과 `HighlightDrop`의 광채는 `SpawnByEntity(..., includeChild=false)`로 만든다. 스킬 이미지와 흰 바탕은 회전하는 `Visual/SkillStoneSkillIcon` 아래 한 벌만 복제하여 낙하·회수·제거가 돌과 같은 계층을 따른다. 아이템·스킬 ID 및 지급 데이터는 변경하지 않는다.

@@ -2,11 +2,11 @@
 
 ## 은퇴·교관 — 저장 검증 경계
 
-미지원 개별 작업·교관·성향 후보 버전 또는 손상된 레코드는 `로드 → 검증 실패 → 명령/저장 차단`으로 종료하고 원본을 보존한다. 구형 무표기/0/1 레코드는 기존 이관·재시도 흐름을 유지한다. 은퇴 확정은 기존 교관 생성·시설 포인트·공적 기록·소대/장비 연결 정리를 같은 저장 경계에서 수행하며, 확정된 CLAIMED 작업의 재요청은 추가 지급을 하지 않는다. 현재 은퇴 버튼은 기능 점검 미완료로 차단된 상태를 유지한다.
+미지원 개별 작업·교관·성향 후보 버전 또는 손상된 레코드는 `로드 → 검증 실패 → 명령/저장 차단`으로 종료하고 원본을 보존한다. 구형 무표기/0/1 레코드는 기존 이관·재시도 흐름을 유지한다. 은퇴 확정은 기존 교관 생성·시설 포인트·공적 기록·소대/장비 연결 정리를 같은 저장 경계에서 수행하며, 확정된 CLAIMED 작업의 재요청은 추가 지급을 하지 않는다. 새 공적 기록은 별도 쪽 보관함에 같은 트랜잭션으로 쓰며, 보관함을 읽지 못하면 `READY → (거절 RETIRED_ARCHIVE_UNAVAILABLE) → READY`로 아무것도 바꾸지 않는다. 현재 은퇴 버튼은 기능 점검 미완료로 차단된 상태를 유지한다.
 
 은퇴 화면은 `전승 스킬 선택 → StartRetirement 저장 확인 → 해당 작업 ClaimLifecycleJob → 교관 생성 확인 → MANAGEMENT/INSTRUCTOR 최신 조회·새 교관 선택`으로 이어진다. 시작 성공만으로 진료소로 이동하지 않는다. 미수령 은퇴 작업은 재진입 시 해당 작업의 수령을 이어가며 새 은퇴를 시작하지 않는다. 응답 지연·해석 실패는 원래 요청 ID와 대상의 명시적 재확인으로 처리하고, 취소는 정비하기로 돌아간다.
 
-교관 배정·해제·성향 확정은 방문당 한 요청만 소유한다. 배정 선택 창은 성공한 저장 응답에서만 닫고 실패 시 유지한다. 성향 성공 응답 뒤에는 요청에 귀속된 최신 생애주기 조회가 끝날 때까지 변경을 막으며, 조회 재확인은 성향 변경을 다시 전송하지 않는다. 이전 방문·다른 교관 응답은 현재 선택과 화면을 덮어쓰지 않는다.
+교관 방출(2026-10-15)은 `확인 팝업 → RequestReleaseLifecycleInstructor → 교관·배정·대원 instructorId 삭제(한 저장) → 응답에서 교관 부재 확인 → 선택 초기화`로 끝난다. 같은 요청 ID 재전송은 영수증으로 무변경 성공이고, 없는 교관은 `INSTRUCTOR_NOT_FOUND`로 아무것도 바꾸지 않는다. 새 은퇴 시작은 `보유 교관 + RUNNING/READY 은퇴 ≥ 20`이면 `INSTRUCTOR_CAPACITY_FULL`로 거절하고, 이미 시작한 은퇴의 수령·재시도는 막지 않는다. 수령·취소가 끝난 작업은 그 저장에서 최근 20건만 남기며 진행 중·미수령·기록 이관 전 은퇴 작업은 정리 대상이 아니다. 교관 배정·해제·성향 확정은 방문당 한 요청만 소유한다. 배정 선택 창은 성공한 저장 응답에서만 닫고 실패 시 유지한다. 성향 성공 응답 뒤에는 요청에 귀속된 최신 생애주기 조회가 끝날 때까지 변경을 막으며, 조회 재확인은 성향 변경을 다시 전송하지 않는다. 이전 방문·다른 교관 응답은 현재 선택과 화면을 덮어쓰지 않는다.
 
 ## 챔피언십 — 1인 인스턴스 간 공유
 
@@ -272,7 +272,9 @@ Recovered resources use the shared validation and normalization boundary during 
 
 수동 플레이어가 지도에 있으면 다른 탐험대의 `ENGAGED` 상태는 입력 대기 중 정지한다. 행동 후 다음 행동권까지 실제 진행한 던전 틱만 `AdvanceMapTick`으로 공유 전투에 반영한다(던전 10틱 = 전투 내부 200단계). 플레이어의 직접 참가 중에는 `AdvanceAuthority`가 진행하고, 이탈 직후 남은 프레임 시간은 버린다. NPC만 참가했다는 이유로 입력 대기를 실시간 전투로 바꾸지 않는다. 자동 탐험은 자동 진행을 유지한다.
 
-플레이어의 활성 LIVE `ENGAGED` 전투에서 배속을 선택하면 `RequestSharedBossPlaybackSpeed`가 기존 계정 큐 뒤 Run·보스·combat과 현재 참가 상태를 확인해 RAM 배율만 바꾼다. 다음 서버 프레임부터 0.5/1/2배속을 모든 동시 보스전·비전투 탐험대·환경에 함께 적용한다. `PREPARING`·지도 입력 대기·전투 종료는 이 요청으로 해제하지 않으며 오래된 선택은 요청 순서로 거절한다. 전투 교체·이탈은 배율을 폐기하고 구형 클라이언트의 기본은 1이다.
+서버 실행 예산이 소진되면 요청 기반 시뮬레이션은 기존 계정 업무 경계를 유지한 채 다음 프레임으로 양보한다. 대기한 작업부터 실행 기회를 배정하며, 취소되어 재개하지 못한 작업은 뒤 작업을 막지 않는다. 같은 Run 시계의 중첩 호출은 진행을 보류하고 보스 합류만 반영한다. 시계가 새 delta를 수락하기 전 실패하거나 재진입으로 보류하면 해당 시간을 프레임 누적에 한 번 복구한다. `PlayerRunStateComponent.OnUpdate`는 시간 누적과 단일 타이머 예약만 수행한다. 타이머 작업은 기존 계정 업무 경계를 획득한 뒤 Run을 다시 검증하고, 공유 보스 및 NPC 일반 전투를 분할 실행한 후 결과를 게시한다. 처리 중 프레임은 부분 변경된 Run을 조회하지 않으며 새 시간은 `pendingMs`, 수락한 시간은 기존 `clock.combatDebtMs`로 구분해 보존한다. 이후 프레임은 새 50ms가 쌓이지 않아도 이 부채를 처리한다. 배치 대기·플레이어 이탈·최종 종료에서 시간을 버리는 기존 규칙은 그대로 적용한다.
+
+플레이어의 활성 LIVE `ENGAGED` 전투에서 배속을 선택하면 `RequestSharedBossPlaybackSpeed`가 기존 계정 큐 뒤 Run·보스·combat과 현재 참가 상태를 확인해 RAM 배율만 바꾼다. 다음 서버 프레임부터 0.5/1/2배속을 모든 동시 보스전·비전투 탐험대·환경에 함께 적용한다. 이미 예약된 프레임 작업도 승인된 새 배율로 다음 delta를 누적하며, 이전 배율로 누적한 시간은 보존한다. `PREPARING`·지도 입력 대기·전투 종료는 이 요청으로 해제하지 않으며 오래된 선택은 요청 순서로 거절한다. 전투 교체·이탈은 배율을 폐기하고 구형 클라이언트의 기본은 1이다.
 
 제단 상태는 던전 Run 전체가 공유합니다. A/B 이벤트는 폐기했습니다. 소환 중에는 누구도 추가 제물을 바칠 수 없고 이동은 가능합니다. 출현 후에는 기존 기동력 기반 순찰·추격을 유지합니다.
 
@@ -357,7 +359,7 @@ Recovered resources use the shared validation and normalization boundary during 
 
 `UITransitionRouteData`는 실제 사용하는 `CROSS_FADE`·`NONE`만 허용한다. 페이지·커튼 실행부와 `TransitionGroup`은 제거했다. 일반 전환은 `SCREEN_SWAP_OUT`으로 이전 루트를 먼저 물리고 `SCREEN_SWAP_IN`의 delay 뒤 새 루트를 들인다(알파·크기, 크기는 루트의 원래 UIScale에 곱하고 완료·취소 시 복원). 시작 로그는 `CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`이다. 즉시 전리품·도감·수동 탐험 복귀뿐 아니라 전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)도 `UITransitionLogic.FinishImmediate`로 현재 화면의 준비 모션을 취소하고 저장된 알파(없으면 1)와 입력을 복원한다. 복원 후 소유권 불변식과 `TRANSITION_DONE ... immediate=true`를 기록한다. 미등록 액션은 `ROUTE_UNKNOWN`으로 남기며 완료로 기록하지 않는다. 리그 결산 두 화면의 `OPEN_PRODUCT_HOME` 복귀는 `IllustratedLoadingLogic`의 RETURN 모드가 OUT → COVERED → SETTLE → IN으로 처리한다. 검은 막이 완전히 덮인 다음 갱신에서 기존 즉시 route를 실행해 내부 메인을 복원한다. 최소 2회 갱신·0.15초의 정착 후 검은 막만 페이드인하며, 그동안 ILLUSTRATED 입력 소유권을 유지한다. 다른 내비게이션·오류·5초 상한·세션 종료는 가림과 입력 소유권을 해제한다.
 
-던전 검은 덮개(2026-10-13): `UITransitionLogic.Request`는 교차 페이드 전에 `ResolveDungeonCover`를 본다. NODE가 아닌 화면에서의 `START_MANUAL_REPLAY`·`START_AUTO_BATTLE_REPLAY`, NODE에서의 `RESUME_MANUAL`·`RESUME_AUTO_REPLAY`, `SHOW_MANUAL_SETTLEMENT`는 `IllustratedLoadingLogic.BeginCoveredRoute`의 RETURN 모드로 간다: OUT(검게) → COVERED(이동, 또는 `hooks.covered`) → SETTLE(STANDARD·STYLE 전환이 끝나고 2프레임·0.15초) → IN(드러냄) → `Cancel("DONE")`. 이동한 뒤의 후속 경로(전투 복귀 뒤 결산 등)는 덮개 아래에서 그대로 통과하고, 이동 전에 다른 경로가 오면 덮개를 취소하되 맡은 `hooks.covered`는 한 번 실행한다. 진입 연출(`BattleTransitionOverlayLogic`, 모드 INTRO → 넘김 또는 ABORT, 결과 배너는 RESULT)이 켜져 있으면 전투 경로는 `AcceptRoute`가 보류했다가 화면이 검어진 순간 `BeginCoveredRoute(out=0)`로 넘긴다. 요청 진행 중이 아니고 보류한 경로도 없으면 ABORT로 0.3초에 걷는다. 일반 전투 종료는 `ExpeditionCombatSessionOrchestratorLogic.BeginExitCover`가 판을 남긴 채 덮개를 시작하고 COVERED에서 판 해제·복귀 경로를 실행한다. 보스 승리 회고가 대기 중이면 기존 경로를 쓴다.
+던전 검은 덮개(2026-10-13): `UITransitionLogic.Request`는 교차 페이드 전에 `ResolveDungeonCover`를 본다. NODE가 아닌 화면에서의 `START_MANUAL_REPLAY`·`START_AUTO_BATTLE_REPLAY`, NODE에서의 `RESUME_MANUAL`·`RESUME_AUTO_REPLAY`, `SHOW_MANUAL_SETTLEMENT`는 `IllustratedLoadingLogic.BeginCoveredRoute`의 RETURN 모드로 간다: OUT(검게) → COVERED(이동, 또는 `hooks.covered`) → SETTLE(STANDARD·STYLE 전환이 끝나고 2프레임·0.15초) → IN(드러냄) → `Cancel("DONE")`. 이동한 뒤의 후속 경로(전투 복귀 뒤 결산 등)는 덮개 아래에서 그대로 통과하고, 이동 전에 다른 경로가 오면 덮개를 취소하되 맡은 `hooks.covered`는 한 번 실행한다. 진입 연출(`BattleTransitionOverlayLogic`, 모드 INTRO → 넘김 또는 ABORT, 결과 배너는 RESULT)이 켜져 있으면 전투 경로는 `AcceptRoute`가 보류하고 동시에 선택적 외형 준비를 요청한다. INTRO의 `OnUpdate`가 숨긴 아바타를 최대 2명씩 적용하며, 화면이 검어지고 준비가 끝나면 `BeginCoveredRoute(out=0)`로 넘긴다. 준비 실패 또는 `BATTLE_INTRO_WAIT_LIMIT_SECONDS` 상한 도달 시 준비만 취소하고 받은 전투 경로는 계속 넘긴다. 화면 이탈·재생 세대 변경·route 교체 뒤에는 이전 준비 완료를 적용하지 않는다. 요청 진행 중이 아니고 보류한 경로도 없으면 ABORT로 0.3초에 걷는다. 일반 전투 종료는 `ExpeditionCombatSessionOrchestratorLogic.BeginExitCover`가 판을 남긴 채 덮개를 시작하고 COVERED에서 판 해제·복귀 경로를 실행한다. 보스 승리 회고가 대기 중이면 기존 경로를 쓴다.
 
 같은 action/payload가 진행 중이면 중복 요청을 무시한다. 다른 요청은 세대를 교체하고, 늦게 도착한 타이머는 무시한다. 본부 배경 복귀는 전면 창 페이드 뒤 route를 한 번 실행하며, 타이머 실패·timeout 복구도 재실행하지 않는다. Reduced Motion은 데이터 준비를 생략하지 않고 준비된 화면을 최종 상태로 정착시킨다. 보상 폭죽은 `UITransitionStatusLogic:IsIdle()` 뒤에 재생하며, 그 전에 대상 화면이 숨겨지거나 삭제되면 재생하지 않는다.
 

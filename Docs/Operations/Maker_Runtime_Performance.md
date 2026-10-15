@@ -542,3 +542,132 @@ Maker `map01`의 실제 메서드 검증도 완료했다. 스크립트 입력기
 Maker 시간은 **한 쌍의 참고 측정**이며 과거 빌드를 다시 배포한 A/B나 전체 FPS 개선율이 아니다. 대조군은 동일한 적용본 실행 뒤 제거했던 깊은 복사를 명시적으로 다시 수행했다. 연출 변경 여부는 전체 cue/상태 동일성과 기존 클라이언트 경로 보존을 근거로 하며, 이번 작업에서 화면을 새로 열어 픽셀 단위 비교를 했다고 주장하지 않는다.
 
 주요 로그: `[VRF] DUNGEON_OPT_DONE stateAndCuesEqual=true routes=true restored=true`, `[VRF] DUNGEON_OPT_OWNERSHIP frameIdentity=true fraction=true commandCopies=true`, `[VRF] DUNGEON_OPT_SPEED rate=2 main=20 hidden=20 dungeon=1`. 검증 후 원래 계정 상태 복원을 확인하고 Maker stop을 호출했다. 이후 공유 Maker에서 별도 UI 검사가 진행 중인 Play 상태를 관찰하여 재종료하지 않았다. 근거는 `C:/Users/k05n1/AppData/Local/Temp/de-dungeon-battle-apply-zdm8v10e/`의 `regressions.json`, `applied-comparison.json`, `maker-native-verification.json`, `maker-build-summary.json`, `applied-file-hashes.json` 및 재현 스크립트다.
+
+
+## 17. Headless 동기 계산과 서버 타이머 지연 점검 (2026-10-15)
+
+**판단: 프레임 분할 구현이 필요하다. 우선순위는 챔피언스 공유 라운드/일괄 탐험 → 개별 Headless 전투와 실시간 자동 탐험 요청이다.** 이번 작업은 진단이며 게임 구현·밸런스·저장 형식은 변경하지 않았다.
+
+### 측정 경계
+
+- Maker map01 / server_main에서 네이티브 TimerService 콜백으로 실제 컴파일된 메서드를 호출했다. maker_execute_script는 타이머를 등록한 뒤 반환하며, 그 동기 평가 스택에서 전투를 실행하지 않았다. 1,000회 루프 보정값은 2ms였다.
+- DateTime.UtcNow.Elapsed의 ms 차이와 UtilLogic.ElapsedSeconds의 초 차이를 함께 기록했다. 별도 20ms 주기 타이머의 호출 수·최대 호출 간격을 측정해 CPU 계산 중 다른 서버 콜백이 실행됐는지 확인했다. 초기 3초 기준 구간은 88회, 최대 간격 122ms여서 예약 간격을 실제 20ms 프레임 간격으로 간주하지 않는다.
+- CombatDeterminismFixtureLogic의 카탈로그 기반 일반/대원전/보스 입력, ChampionsFixtureLogic.BuildBenchmarkSquads의 6파티, 기존 자동 탐험 기준 입력을 재사용했다. 실제 지도 검사는 DUN_LOW_FOREST / seed=7 / BOSS 지시의 분리된 CreateInitialLiveSession으로 시작해 AdvanceRuntimeStep을 28회 호출했다. 표시된 전투의 확인 처리는 테스트 세션에서만 진행했다.
+- 계정이나 PendingJob 저장소에 테스트 런을 붙이지 않았고, 보상·리그 점수·리플레이 보관 DB를 기록하는 애플리케이션 명령은 호출하지 않았다. 자동 탐험 요청 간 실제 1.25초 대기와 네트워크 시간은 측정에 포함하지 않는다. 테스트 타이머는 완료 시 해제됐다.
+
+| 경로 | 표본 | 계산 시간 | 별도 서버 타이머의 최대 간격 |
+|---|---:|---:|---:|
+| 챔피언스 6파티 W1 공유 라운드, 1차 빌드 | 3회 | 2,794~3,023ms | 3,024ms |
+| 챔피언스 W2/W3 공유 라운드, 재측정 빌드 | 2회 | 1,850ms / 2,828ms | 2,830ms |
+| 일반 전투, 상세 리플레이 생성, 재측정 | 2회 | 96~98ms | 120ms |
+| 같은 일반 전투의 기존 비표시 경로(skipInspection=true) | 2회 | 35~36ms | 54ms |
+| 실제 지도 실시간 자동 탐험 요청 | 28회 | 최소 22ms / 중앙값 57.5ms / 최대 329ms | 347ms |
+| 위 요청 중 전투가 포함된 요청 | 5회 | 201~329ms | 347ms |
+| 전체 탐험을 끝까지 계산하는 배치 SAFE/BOSS, 1차 빌드 | 4회 | 2,206~3,058ms | 3,063ms |
+
+각 계산 구간에서 별도 서버 타이머의 실행 횟수는 0이었다. 공유 라운드의 초 단위 계산과 거의 같은 길이의 타이머 지연이 함께 확인됐으므로, 이번 Maker 서버 경로에서는 실제로 다른 콜백을 지연시키는 동기 구간이 존재한다. 전체 탐험 배치 시간은 실시간 AUTO_STEP 한 요청의 시간과 구분한다. 승패/점수/리플레이 생성은 정상 반환했고, W1 반복 표본의 팀별 점수와 결과도 같았다.
+
+### 구현 권고와 한계
+
+1. 챔피언스 공유 라운드와 여러 준비 완료 경기의 실행을 중간 상태를 보관하는 작업으로 나누고, 서버 전체의 프레임별 합산 연산 예산을 둔다. 경기 사이 저장 대기는 라운드 내부 CPU 점유를 제한하지 않는다.
+2. 기존 HeadlessCombatLogic.AdvanceBattleTo 기반 상태 보존 경로를 검토하되, 전투/자동 탐험의 반복문에서도 예산이 끝나면 반환하도록 한다. 타이머 한 번 안에서 RunBattle 전체를 호출하는 것만으로는 분할되지 않는다.
+3. 고정 시뮬레이션 틱, 난수 순서, 승패·보상·cue 순서, 실패 원복과 리플레이 보관 후 결과 반영 순서를 유지해야 한다. 단순 wait 삽입으로 전역 임시 전투 문맥을 다른 작업과 공유하지 않는다. 상세 리플레이를 끄는 것은 대체 해결책으로 제안하지 않는다.
+
+게시 서버의 지연·클라이언트 FPS·다중 사용자 부하 시험은 아니다. Maker 계측/로그 비용을 포함하므로 위 ms를 출시 환경 수치로 보장하지 않는다. 그래도 한 라운드가 다른 서버 콜백을 초 단위로 밀어내는 구조는 분할 처리의 우선순위를 높일 충분한 근거다. 예산 값은 구현 후 실제 환경 계측으로 정한다.
+
+추가로 최대 틱을 강제로 소진하도록 HP를 높인 합성 스트레스 입력 2건은 각각 1,749/1,740ms였으나 기존 CUE_BUDGET_EXHAUSTED 로그를 발생시켰다. 이는 정상 플레이 표본이나 완전한 리플레이 검증 통과로 계산하지 않는다. 재측정 35개 콜백에는 호출 실패가 없었으며, 진단을 전체 기능 회귀 통과로 보고하지 않는다.
+
+측정 기준은 03:28:24와 03:34:50 KST에 빌드된 코드다(각 빌드 Error/Warning=0). 다른 작업에서 전투 스킬 코드가 수정 중이어서 두 빌드의 수치를 개선 전후 A/B로 비교하지 않는다. 2차 측정은 03:35:58에 끝났고, 이후 03:36:20의 MonsterSkillV2CombatLogic/EffectLogic/PassiveLogic 수정은 재측정에 포함되지 않았다. Headless/챔피언스의 실행 분할 구현을 추가한 것은 아니다.
+
+근거: C:/Users/k05n1/AppData/Local/Temp/de-headless-hitch-review-UuQBRN의 native_timer_probe.lua, native_timer_recheck.lua, maker-pass1-evidence.json, maker-pass2-evidence.json, summary-pass1.json, summary-pass2.json, build-summaries.json 및 소스 고정 사본/해시. 공유 Maker의 별도 검증이 진행되는 것이 확인되어 완료 후 다른 검증의 Play를 종료하지 않았다. 구현 변경이 없으므로 게임 기획문서 영향 없음.
+
+
+## 18. 서버 시뮬레이션 분할 구현과 검증 (2026-10-15)
+
+§17 진단 후 사용자 승인으로 실제 분할 처리를 적용했다. HeadlessCombatLogic이 서버 프레임별 공유 예산 8ms와 최소 대기 1ms를 관리한다. 요청의 완결된 전투 틱·자동 탐험 행동·공유 보스 단계 사이에서 네이티브 wait로 양보하고, 실제 OnUpdate 프레임이 바뀐 뒤 재개한다. coroutine API는 사용하지 않는다. cue 예산·전투 임시 상수는 매 대기 전에 해제하고 재개 때 해당 전투 값으로 복원한다.
+
+네이티브 PlayerRunStateComponent.OnUpdate는 대기하지 않는다. 기존 공유 보스 시계를 원자적 범위에서 진행하되 완결된 단계 뒤 예산이 소진되면 미처리 시간을 기존 combatDebtMs에 보존한다. 다음 프레임은 새 delta가 50ms 미만이어도 이미 수락한 부채를 처리한다. 입력 준비·플레이어 이탈·최종 종료에서 시간을 버리는 기존 규칙은 유지한다. 완결된 원자적 단계·초기화·결과 조립은 8ms를 초과할 수 있으므로 이 값은 하드 프레임 상한이 아니다.
+
+### Maker의 같은 빌드 비교
+
+map01 / server_main / native TimerService 콜백에서 분리된 테스트 입력만 사용했다. 비교 대조군은 같은 빌드의 실행 양보를 원자적 범위로 비활성화한 경로이고, 실험군은 기본 분할 설정이다. MakerScript는 타이머를 등록한 뒤 반환했다. 계정·점수·보상·리플레이 DB는 기록하지 않았다. 빌드 Error 0 / Warning 0과 각 실행의 성공 로그를 확인했다.
+
+| 경로 | 대조군 완료 시간 / 최대 서버 타이머 간격 | 분할 완료 시간 / 최대 서버 타이머 간격 | 분할 중 타이머 실행 | 전체 결과 비교 |
+|---|---:|---:|---:|---|
+| 챔피언십 6팀 W1 공유 라운드 | 3,226 / 3,227ms | 6,794 / 146ms | 188회 | 동일 |
+| 전체 자동 탐험 BOSS, seed 7 | 2,813 / 2,814ms | 6,167 / 245ms | 173회 | 동일 |
+| 일반 전투 | 102 / 120ms | 1,892 / 59ms | 55회 | 동일 |
+| 보스 전투 | 139 / 158ms | 334 / 36ms | 10회 | 동일 |
+| 대원전 | 100 / 119ms | 211 / 37ms | 6회 | 동일 |
+
+20ms 예약 타이머를 사용했지만 엔진의 실제 호출 주기를 20ms로 보장하지 않는다. 초기 기준 구간은 시작 시 실행 중인 fixture의 영향을 받아 최대 간격 1,478ms였고 일반 전투의 첫 분할 표본도 다른 작업과 예산을 공유했다. 전체 완료 시간은 단독 CPU 시간이나 게시 서버 응답 시간으로 해석하지 않는다. 초 단위 연속 점유가 줄고 계산 중 다른 콜백이 진행됐다는 관측이다.
+
+추가로 DUN_LOW_FOREST / seed 7의 실제 지도에서 AdvanceRuntimeStep 28회가 모두 성공했다. 요청별 서버 타이머 최대 간격은 98ms, 요청 처리 중 타이머 실행 합계는 135회였으며 가장 긴 요청의 완료 시간은 1,005ms였다. 요청 간 네트워크·화면 지연은 포함하지 않는다. 두 독립 전투를 같은 시점에 타이머로 실행한 검사도 전체 결과가 각각 단독 실행과 일치했고, 두 작업 동안 타이머 19회·최대 간격 41ms·원자 범위 복원값 0을 확인했다.
+
+네이티브 공유 보스 시계 검사에서는 1,250ms를 수락한 첫 프레임이 1단계만 처리하고 1,200ms를 보존했다. 이후 14번의 타이머 호출에 걸쳐 부채를 0으로 만들었으며, 매 호출은 wait 없이 반환했다. 전체 Run이 한 번에 계산한 참조 결과와 일치했고 원자 범위도 0으로 복구됐다. 이 검사는 분리된 Run의 실제 시계 메서드를 호출한 것이며 운영 유저의 OnUpdate를 조작하지 않았다.
+
+### 회귀와 데이터 호환성
+
+- 실제 mLua를 실행한 새 분할 회귀 8개: 전투 6종 전체 결과·RNG·cue, 다른 전투의 교차 실행, 전체 자동 탐험 보상/trace/replay, 6팀 챔피언십 점수/replay, 틱 예외 후 문맥 복구, 네이티브 프레임 비대기 범위, 월드 종료, 대기 중 기존 계정 업무 직렬화.
+- 수정 전 소스 사본과 현재 소스의 전투 6종·자동 BOSS·6팀 챔피언십을 별도로 대조하여 전체 결과가 동일했다. 분할 켜짐/꺼짐 비교와 이전 소스 대조를 구분했다.
+- 공유 보스 시계 21개(프레임 예산 소진 뒤 부채를 손실·중복 없이 소진하는 경우 포함), 증분 보스 33개, 저장된 보스 런타임 12개, 자동 진행 6개, 비표시 전투 3개, 요청 수명 17개, 챔피언십 인스턴스 경합 29개·스키마 보존 17개를 확인했다. 초기 fixture의 누락된 스케줄러 의존은 실제 메서드를 로드하도록 보완한 뒤 실패 사례를 재실행했다.
+- 저장 키·버전·ID·영수증을 변경하지 않았다. 스케줄러 상태는 Logic의 RAM에만 있다. 호스트의 기존 v5/v6 시즌 읽기→보충→저장→재로드, 미수령 보상/진행 중 경기/영수증 보존, 공유 보스 런타임 재로드·예외 복구가 통과했다. 실제 운영 DB와 운영 유저 사본을 변경하거나 게시 서버 접속 부하를 시험한 것은 아니다.
+
+근거는 시스템 임시 폴더 C:/Users/k05n1/AppData/Local/Temp/de-simulation-slicing-3vLExZ의 before 소스 사본, before-hashes.json, after-hashes.json, compare_before.py, native_probe.lua/native_results.json, live_probe.lua/live_results.json, concurrent_probe.lua 및 interleaving_and_frame_results.json에 보관했다. 지속 회귀는 tools/msw/tests/combat/simulation_time_slicing_regression.py와 기존 기능별 회귀에 두며 일회성 측정 소스는 저장소에 추가하지 않았다.
+
+공유 Maker의 로그가 검증 중 다른 작업에서 초기화되어 각 완료 로그를 즉시 임시 폴더에 보관했다. 프레임 검사 완료(04:18:32) 뒤 Play 종료 시점(04:19:15)에 MakerScript 3행의 미정리 타이머 1개에 대한 LEA-3051이 기록됐다. 해당 타이머의 소유 작업은 확인하지 못했으며 이 세션 전체를 런타임 오류 0으로 보고하지 않는다. 본 작업의 반복 측정 타이머는 완료 분기에서 해제했고, 각 비교 결과는 위에 기록한 양성 완료 로그를 근거로 한다.
+
+
+## 19. 분할 처리 결함·구조 후속 리뷰 (2026-10-15)
+
+§18 구현을 다시 검토하여 다음 실행 경계의 결함을 수정했다. 스케줄러는 기존 HeadlessCombatLogic에, Run 시계의 재진입 검사는 SharedBossClockSupportLogic에 두었다. 전투 판정 루프를 별도의 작업 프레임워크로 복제하지 않고 기존 계정 업무 직렬화·원복·저장 경계를 유지한다.
+
+| 발견한 문제 | 재현과 수정 |
+|---|---|
+| 먼저 재개되는 긴 작업이 짧은 요청을 계속 미룸 | 실제 스케줄러 메서드에 같은 콜백 순서를 반복한 호스트 재현에서 긴 작업은 38프레임, 짧은 작업은 39프레임에 끝났다. FIFO 실행 기회 배정 후 짧은 작업은 5프레임, 긴 작업은 40프레임에 끝난다. |
+| 프레임 안의 자동 보스 완료 루프가 계속 시간을 추가함 | 재현을 25회에서 제한했는데 25단계를 처리하는 동안 23,750ms가 추가로 밀렸다. 원자적 프레임 또는 이미 진행 중인 동일 Run의 보스 합류는 참가만 확정하고 바깥 시계에 진행을 맡긴다. 수정 후 같은 재현에서 중첩 AdvanceAuthority 호출·새 부채·단계 증가가 모두 0이다. |
+| 전체 배치 실패가 새 프레임 시간을 잃음 | AdvanceAuthority가 호출 전 상태로 원복하면 새 delta도 수락되지 않았는데 pendingMs는 이미 차감됐다. batchRolledBack/재진입 deferred 또는 바깥 예외일 때 새 delta를 pendingMs에 한 번 복구한다. 부분 성공 뒤 기존 combatDebtMs에 남은 시간에는 다시 더하지 않는다. |
+| 종료한 월드에서 새 호출이 분할만 끈 채 진행함 | 종료 상태의 Yield/예산 조회/원자 범위 진입을 거부하고 대기열과 Run 실행 표시를 정리한다. |
+
+FIFO를 검증하는 과정에서 한 프레임만 유효한 실행 기회는 늦은 네이티브 재개 콜백이 매번 놓칠 수 있음을 추가 재현했다. 두 OnUpdate마다 재개되는 호스트 입력이 완료되지 않았으며, 재개 여유를 둔 뒤 완료됐다. SIMULATION_OFFER_GRACE_MS=250(16~1000ms)은 실행 기회를 전달할 여유이며 CPU 예산이 아니다. 정상 재개 시 바로 소비하고, 취소되어 재개하지 않은 기회는 만료 후 뒤 작업에 넘긴다. 요청/계정/접속 소유권이나 세션 TTL을 만들지 않는다. 카탈로그 필수 행·EXACT 선언은 151행이다.
+
+### 검증
+
+- 호스트 회귀 115개: 분할 처리 13, 공유 보스 시계 27, 이중 시계 10, 지도 시계 14, 자동 진행 6, 증분 보스 33, 저장된 공유 보스 런타임 12. 실제 mLua/카탈로그를 실행했으며 늦은 콜백·취소 작업·독립 Run·중첩 참가·전체/부분 원복·계정 업무 경계와 전투/난수/보상/리플레이 동등성을 검사했다. 최종 유휴 프레임 경량화 뒤 영향받는 스케줄러 3개도 재실행했다.
+- Maker map01 / server_main, 네이티브 TimerService 뒤에서 분리된 입력만 사용했다. 긴 6팀 챔피언십을 먼저 시작하고 짧은 전투를 같이 실행했을 때 짧은 전투 665ms, 긴 작업 10,877ms에 각각 완료됐으며 단독 실행의 전체 결과와 모두 일치했다. 처리 중 별도 서버 타이머는 309회 실행됐고 최대 간격은 69ms였다. 원자 범위 복원값은 0이다. 공유 Maker의 다른 작업과 같은 예산을 사용하므로 단독 처리량/게시 서버 응답 시간으로 확대하지 않는다.
+- 실제 네이티브 원자 범위에서 자동 보스에 참가한 검사는 joined=true, BOSS_SESSION_WAITING, 단계 0, 새 부채 0, wait 없음으로 끝났다.
+- 최종 빌드 Error 0 / Warning 0. 최종 실행(04:49:19 이후)의 해당 검증은 실패 0이며 04:49:50의 완료 로그를 보관했다. 앞선 일회성 조사 스크립트의 최종 evidence JSON 출력에서 UnknownType 오류가 발생해 스칼라 로그로 바꿨다. 이는 도메인 계산 실패가 아니었으며 정상 완료·전체 결과 일치 값을 별도 로그로 회수하고 수정한 조사 스크립트로 재검증했다.
+- 저장 키·스키마·버전·ID·영수증은 변경하지 않았다. 새 대기열·Run 실행 표시는 Logic RAM에만 존재하며, batchRolledBack/deferred는 호출 결과 전용이다. 기존 진행 중 보스 데이터의 저장·재로드·실패 복구 회귀는 통과했다. 운영 계정/DB를 조작하지 않았고 게시 서버의 다중 사용자 부하 시험은 수행하지 않았다.
+
+근거: C:/Users/k05n1/AppData/Local/Temp/de-slicing-review-pYgosW의 수정 전 사본, reproduce.py, fairness.py, late_resume.py, native_review.lua, native_review_final_results.json, final-build-hashes.json. 지속 회귀는 기존 simulation_time_slicing_regression.py와 shared_boss_clock_integration_regression.py에 통합했다. Architecture_Guide, StateMachine_Matrix, GDD 부록 17·18, 카탈로그 DATA_EDIT_HERE도 현재 계약으로 갱신했다.
+
+마지막 공유 Maker 조회에서는 별도 미니게임 변경의 DrawZone → DrawDial 시그니처 진단 1건(04:49:02, codeblock 9b996b81-710d-444a-aad8-0fdcdbd54926)이 조회됐다. 현행 ManualExplorationMiniGameTimingLogic:166 호출과 ManualExplorationLockPresenterLogic:79 선언은 모두 인자 2개여서 이전 시그니처 캐시로 추정되지만, 새 빌드로 해소됐다고 확인하지는 못했다. 본 리뷰 대상 소스는 검증 빌드 이후 해시 변경 0건이고 최종 실행 구간 오류는 0건이다. 위 빌드 Error 0은 본 수정의 refresh 직후 측정값이며, 공유 작업 전체의 마지막 빌드가 깨끗하다는 뜻으로 확대하지 않는다. 이미 다른 작업이 Play를 시작한 상태여서 해당 미니게임 파일이나 검증 세션은 추가 변경하지 않았다.
+
+
+## 20. 프레임 내부 NPC 전투와 LIVE 재생 지연 후속 리뷰 (2026-10-15)
+
+§19 이후 사용자 요청으로 연출의 응답성까지 검토했다. 최초 구현의 원자적 프레임 안에서 `ResolveExternalRoutes` → NPC 일반 전투 → `RunBattle`이 끝까지 실행될 수 있었다. `PlayerRunStateComponent.OnUpdate`는 이제 시간 누적과 단일 타이머 예약만 수행한다. `ScheduleSharedBossFrame`의 작업은 기존 계정 업무 직렬화 아래 `UpdateSharedBossFrame`에서 Run을 다시 검증하고, 일반 NPC 전투까지 기존 8ms 분할 예산을 사용한다. 작업 중 프레임은 부분 Run을 읽지 않고 누적 시간만 보존한다. 실패 원복·새 시간 반환·종료·배치 정지는 유지하며 요청 ingress의 대기 중 사용자 명령이 다음 백그라운드 프레임보다 우선한다. 계정/접속 소유권 시스템을 추가하지 않았다.
+
+LIVE 재생은 청크가 비면 시계를 멈추므로, 다음 cue가 도착한 뒤 이미 기다린 빈 시간을 다시 재생하는 문제가 있었다. `CombatReplayDirectorLogic.LiveWaitingTicks`는 실제 기다린 시간을 배속·일시정지에 맞춰 보관하고, 다음 cue 직전의 빈 간격에만 사용한다. cue·공격 간격·승패·보상은 생략하지 않고 progressOnly 신호는 여전히 cursor를 바꾸지 않는다. 중복·빈 청크가 타이머를 재시작하거나 무응답 감시를 초기화하는 경로도 차단했다.
+
+검증: 수정 전 두 소스를 다시 실행해 프레임의 직접 NPC 계산과 빈 시간 중복 재생 실패를 재현했다. 호스트 회귀 150개(분할 13, 공유 시계 31, 복구 23, 재생 수명 14, 저장 런타임 12, 내부 최적화 16, 배속 17, 이중 시계 10, 지도 시계 14)와 운영 초기화 전 저장 경계 검사를 통과했다. 기존 프레임 fixture에는 네이티브 콜백 뒤 타이머를 배달하는 포트를 추가했다. 복원 테스트의 옛 기대값은 이미 수정된 시간 보존 계약에 맞춰 새 delta 없이 재시도하는 검사와 이후 새 delta 검사로 분리했다.
+
+Maker map01에서 임시 맵 컴포넌트의 실제 OnUpdate/예약 타이머/공유 시계와 실제 일반 전투를 실행했다. 계정 admission·NPC 선택은 테스트 포트를 사용했고 운영 계정 데이터나 DB를 쓰지 않았다. 05:17:53 `SMOOTH_SERVER_PASS npc=1 waits=14 beats=10 maxGapMs=40 elapsedMs=316 nativeUpdateDeferred=true resultEqual=true cleanup=true storageWrites=0`을 확인했다. 임시 컴포넌트·포트·반복 타이머를 원복했다. 실제 계정 업무 소유권·중복 실행·퇴장/교체·실패는 호스트 회귀 범위와 구분한다.
+
+클라이언트는 `Navigate(START_MANUAL_REPLAY)` 완료와 BASE/NODE 소유권 후 분리된 로스터를 표시했다. 기존 CHUNK 이벤트로 MP cue 두 개를 공급해 첫 표시 지연 36ms, 다음 표시 간격 521ms, 표시 모델 MP=1→2를 검사했다. 완료 후 공유 Maker 로그가 지워져 05:21:10 별도 실행의 `SMOOTH_CLIENT_RECHECK phase=DONE firstMs=36 gapMs=521`으로 완료 값을 회수했다. 이 시점 화면은 다른 검증의 MINIGAME_TEST_RUN으로 전환된 상태였으며 이 소유권을 최초 전투 진입 증거로 사용하지 않았다. 이미지 판독이나 픽셀 FPS 측정이 아니다.
+
+첫 서버 probe는 검증용 로스터의 빈 테이블 JSON 출력에서 UnknownType 오류가 발생했고 게임 데이터 변경 전 중단됐다. JSON-safe 복사로 probe를 고친 뒤 재검증했다. 05:17:51 이후 대상 서버·클라이언트 검사는 양성 완료 값을 확인했다. 빌드에서 과거 DrawDial 시그니처 진단은 호출부 주석 변경 후 재컴파일하여 Error/Warning 0으로 해소됐다. 마지막 요청 우선순위 포트의 최종 빌드·Maker 확인은 아래 완료 기록으로 구분한다.
+
+저장 스키마·키·ID·영수증·시뮬레이션 규칙 버전은 변경하지 않았다. 새 상태는 컴포넌트/Director RAM 전용이다. 구형 저장 Run과 RAM Run의 읽기·진행·원복·재로드 회귀를 수행했으며 실제 운영 DB 재접속·게시 서버 다중 접속·모바일 체감 성능은 이번 범위가 아니다. 8ms는 완결된 계산 단계 사이의 목표 예산이고 하드 프레임 상한이 아니다.
+
+근거: C:/Users/k05n1/AppData/Local/Temp/de-slice-smooth-AIwiSu/의 before 사본, compare_before.py, native_server.lua, native_client.lua, native_evidence.json, source_hashes.json. 지속 회귀는 기존 기능별 테스트에 통합했다. Architecture_Guide, StateMachine_Matrix, GDD 부록 17·18, DATA_EDIT_HERE를 함께 갱신했다.
+
+최종 확인: 요청 우선순위 보강 후 다시 Refresh·빌드·Play하여 05:24:28 새 기동을 확인했다. 최종 build Info 1,374 / Error 0 / Warning 0, 해당 Play normal Error 0이다. 05:24:48 기존 실제 계정 ingress 표시를 일시적으로 설정·원복한 무변경 검사는 SMOOTH_PRIORITY_PASS blocked=true released=true invoked=1 dataGenerationUnchanged=true로 통과했다. 대기 표시가 있을 때 작업을 시작하지 않고, 표시 해제 뒤 기존 계정 경계 안에서 무변경 콜백을 한 번 실행·해제한 범위다. 계정 데이터·저장 세대는 바꾸지 않았다. final_build_runtime.json과 native_priority.lua에 보관했다. 검증 대상 네 소스의 마지막 지문 비교는 변경 0건이다.
+
+### 예약된 프레임 작업의 배속 변경 재검토
+
+같은 범위의 추가 리뷰에서, 타이머 예약 후 승인된 배속 변경이 작업의 이전 배율을 남기는 경계를 재현했다. 1배속으로 100ms를 누적한 뒤 2배속을 승인하고 실제 50ms를 받으면 200ms가 되어야 하지만 수정 전에는 150ms였다. `SetSharedBossPlaybackSpeed`는 이미 예약된 같은 Run·같은 시계의 작업 배율도 갱신한다. 기존 pendingMs는 재환산하지 않으며 유효하지 않거나 오래된 요청은 갱신 전에 거절한다. 제품 변경은 해당 메서드의 5줄이며 저장 형식·DB·계정 직렬화 경계를 변경하지 않았다.
+
+배속 18개·공유 시계 31개·재생 수명 14개, 총 63개 관련 회귀가 통과했다. 새 회귀는 기존 저장형과 RAM형 각각에서 1→2, 2→0.5, 0.5→2 전환 후 실제 양쪽 보스의 진행량, 누적 시간 보존, 오래된 요청 거절을 검사한다. Maker 최종 빌드는 Info 1,377 / Error 0 / Warning 0이다. 05:38:46 분리 맵 컴포넌트의 실제 메서드로 `QUEUED_RATE_PASS fastMs=200.0 slowMs=250.0 staleMs=300.0 cleanup=true storageWrites=0`을 확인했다. 예약 타이머는 계산 시작 전 해제했으며 전투 전체·실제 UI 입력 검증은 §20의 기존 범위와 구분한다. 첫 검증 입력의 replay 식별자 누락으로 FAST_REJECTED가 발생해 입력을 보완한 뒤 통과했다. 실제 계정·운영 DB 변경은 없다.
+
+구조 가이드와 상태 전이 문서를 갱신했다. 임시 입력·수정 전 사본·최종 지문·Maker 근거는 `C:/Users/k05n1/AppData/Local/Temp/de-slice-review-YaW2Fy/`에 보관한다. 이 외 이번 검토 범위에서 추가 결함은 확인하지 못했다.

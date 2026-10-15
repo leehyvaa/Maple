@@ -209,10 +209,12 @@ def _needs_compound_continuation(expression: str, next_line: str) -> bool:
 
 
 def _split_compound_block_endings(expression: str) -> tuple[str, str]:
-    """Keep enclosing inline block ends outside the RHS, including nested callbacks."""
+    """Keep inline returns/block ends outside the RHS, including nested callbacks."""
     stack = []
     for token in _LUA_WORDS.finditer(expression):
         word = token.group('word')
+        if word == 'return' and not stack:
+            return expression[:token.start()].rstrip(), ' ' + expression[token.start():].rstrip()
         if word in ('for', 'while', 'if', 'function', 'repeat'):
             stack.append({'kind': word, 'has_do': False})
         elif word == 'do':
