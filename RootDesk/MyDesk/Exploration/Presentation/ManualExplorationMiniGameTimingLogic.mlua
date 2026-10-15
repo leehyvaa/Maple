@@ -24,6 +24,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			lockSpeed = catalog:GetNumber("LOCK_DEGREES_PER_SECOND"),
 			lockLead = catalog:GetNumber("LOCK_ZONE_LEAD_DEGREES"),
 			lockStroke = catalog:GetNumber("LOCK_ZONE_STROKE_WIDTH"),
+			lockFailTurns = catalog:GetInteger("LOCK_FAIL_TURNS"),
 			miningStroke = catalog:GetNumber("MINING_ZONE_STROKE_WIDTH")
 		}
 		return self.Tuning
@@ -304,7 +305,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			if round.kind == "MINING" then _ManualExplorationMiningPresenterLogic:PlayStrikeSounds(round, elapsed) end
 			self:AnimateImpact(round, elapsed)
 			if elapsed < tuning.feedbackSeconds then return end
-			if round.progress >= tuning.goal then
+			if round.failed or round.progress >= tuning.goal then
 				self:Finish(round)
 			elseif round.kind == "MINING" then
 				_ManualExplorationMiningPresenterLogic:StartMove(round, now)
@@ -315,7 +316,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			return
 		end
 		self:Advance(round, delta)
-		if self:IsExpired(round, elapsed) then self:Judge(round, "RED", true) end
+		if self:IsExpired(round, elapsed) then self:Expire(round) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -344,8 +345,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsExpired(table round, number elapsed)
-		-- A missed sweep counts as a red hit so inactivity cannot stall a gathering activity forever.
-		if round.kind == "LOCKPICK" then return round.swept >= 360 end
+		-- Mining: a missed window counts as a red hit. Lock (2026-10-15): LOCK_FAIL_TURNS full turns without input fail the round.
+		if round.kind == "LOCKPICK" then return round.swept >= 360 * self:GetTuning().lockFailTurns end
 		return elapsed >= self:GetTuning().miningTimeout
 	end
 
@@ -383,7 +384,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local now = _UtilLogic.ElapsedSeconds
 		self:Advance(round, math.max(0, now - round.lastTick))
 		round.lastTick = now
-		if self:IsExpired(round, math.max(0, now - round.phaseAt)) then self:Judge(round, "RED", true) return end
+		if self:IsExpired(round, math.max(0, now - round.phaseAt)) then self:Expire(round) return end
 		self:Judge(round, self:ClassifyZone(round, round.angle), false)
 	end
 
@@ -424,10 +425,28 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Expire(table round)
+		-- Mining keeps the red-hit timeout; an idle lock fails outright and submits score 0 after the feedback beat.
+		if round.kind ~= "LOCKPICK" then self:Judge(round, "RED", true) return end
+		if round.phase ~= "ACTIVE" then return end
+		round.failed = true
+		round.phase = "FEEDBACK"
+		round.phaseAt = _UtilLogic.ElapsedSeconds
+		local ctx = self:GetContext()
+		if ctx == nil then self:Cancel() return end
+		ctx.MiniGameActionButton.Enable = false
+		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.lock_failed"), false)
+		_AudioCueLogic:Play("UI_ERROR")
+		log("DE-MINIGAME LOCK_FAILED turns=" .. tostring(self:GetTuning().lockFailTurns) .. " hits=" .. tostring(round.hits)
+			.. " progress=" .. tostring(round.progress))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Finish(table round)
-		-- Submits once: the score depends only on how many hits filled the progress.
-		local score = self:ScoreForHits(round.hits, round.scoreMax)
-		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score))
+		-- Submits once: the score depends only on how many hits filled the progress; a failed lock scores 0.
+		local score = round.failed and 0 or self:ScoreForHits(round.hits, round.scoreMax)
+		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score)
+			.. " failed=" .. tostring(round.failed == true))
 		local onCompleted = round.onCompleted
 		self:Cancel()
 		if onCompleted ~= nil then onCompleted(score) end
