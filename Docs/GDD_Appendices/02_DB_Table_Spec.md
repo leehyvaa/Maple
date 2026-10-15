@@ -165,6 +165,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 
 ### 4.5 저장 순서와 실패 격리
 
+계정 첫 조회의 부재 판정: `PersistenceBootstrapWriteBatchLogic`은 성공한 네이티브 BatchGet의 `Value=nil` 및 `KeyInfo.Version="*0"` 조합을 아직 저장되지 않은 키로 처리한다. 반환 목록에서 키가 생략되는 형식도 유지한다. 실제 저장된 빈 문자열·다른 타입·버전 정보 없는 nil은 계속 `ACCOUNT_DOMAIN_STORED_INVALID`로 거절한다. canonical/legacy 양쪽을 확인하며 일부 필수 도메인만 없는 계정은 신규로 만들지 않는다. 저장 키·형식·영수증과 저장 완료 ACK 조건은 바꾸지 않는다.
+
 1. 로그인은 decode → 이전 결제 증거 보존 → domain migration → 모든 도메인 hydrate/의미 검증 → 최종 codec 인코딩 → 크기/20-key 제한 확인 → 변경 키의 단일 트랜잭션 순서다. 하나라도 실패하면 bootstrap 쓰기를 하지 않는다.
 2. 일반 저장도 실제 payload의 스키마와 도메인 검증을 통과해야 한다. 일부 도메인의 `validate=false`라도 schemaVersion 일치는 필수다.
 3. 구매 콜백은 RPC·월정액 타이머와 동일한 `RunAccountOperation` 경계 안에서 실행하고 영구 영수증을 먼저 조회한다. 첫 결제 성공은 Resources·PlayerCore를 담은 묶음, 영수증, opsjournal의 물리 3-key 트랜잭션으로 확정한다. 모든 키가 확인돼야 성공 ACK를 반환한다.
@@ -524,7 +526,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 **던전 순차 개방 `Resources.dungeonProgress`(2026-10-11)**: 저장하는 것은 "어느 던전의 MAIN 보스를 기준 기여도 이상으로 처치하고 정상 탈출했는가"라는 사실뿐이며, 열린 던전 목록은 저장하지 않고 카탈로그 순서와 이 사실로 매번 계산한다(`DungeonUnlockPolicyLogic`). Resources 스키마 버전(4)은 올리지 않는다. 마이그레이션은 필드가 없을 때만 빈 맵 `{schemaVersion:1,bossClears:{schemaVersion:1}}`을 채우고 다른 필드·영수증·`dataVersion` 외 값은 건드리지 않는다. 기존 계정도 첫 던전부터 시작하며(과거 기록 소급 없음) 재실행해도 변경이 없다. 값이 표가 아니거나 미래 버전이면 로드를 거부하고 원본을 보존한다. 기록은 정산 `GRANT_RESOURCES` 단계에서 골드·지갑 지급과 같은 작업 사본에 들어가므로 함께 저장·롤백되고, 이미 있는 사실은 덮어쓰지 않아 단계 재시도·중복 수령에도 한 번만 남는다. 진행 중 탐험·자동 작업·정산 수령·재개는 잠금 검사를 받지 않고 새 시작(수동·연습·자동)만 `DUNGEON_LOCKED`로 막는다. 롤백 시 구 코드는 알 수 없는 필드를 그대로 통과시키므로(`SupportValidatePayload`는 미지 필드를 거부하지 않음) 구 코드가 저장해도 `dungeonProgress`는 보존되고, 구 코드 동안에는 잠금이 적용되지 않는다(그 사이 깬 보스는 기록되지 않음).
 
-**선택형 업적과 첫 탐험(2026-09-17, 2026-10-02 고정 보상으로 개편)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 현재 `ACH_FIRST_NORMAL_ESCAPE`(첫 탐험)는 `rewardChoicesJson=[]`, `rewardJson={"items":{"skill_stone.skill_monster_mon_lava_fire_stone_ball":1,"gold":1000,"expedition_token":100,"promotion_speed_ticket_free":1}}`인 고정 보상이며(즉시완료권 `promotion_speed_ticket_free`는 2026-10-10 추가, 이미 수령한 계정에 소급 지급하지 않음) 자격은 결과와 무관한 첫 STANDARD 정산에서 저장한다. 고정 보상 수령 시 `rewardClaims.firstNormalEscapeSkillId`에는 지급한 스킬석의 skillId를 기록한다. 첫 탐험 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다. 수령 기록을 다시 여는 경로는 운영자 계정 초기화 하나뿐이다: PROGRESS·CURRENCY·INVENTORY·ROSTER 범위를 모두 초기화할 때만 Resources의 수령 기록·자격을 함께 지운다(2026-10-10 Maker 전용 `tutorialreset` 명령은 폐기했다).
+**선택형 업적과 첫 탐험(2026-09-17, 2026-10-02 고정 보상으로 개편)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 현재 `ACH_FIRST_NORMAL_ESCAPE`(첫 탐험)는 `rewardChoicesJson=[]`, `rewardJson={"items":{"skill_stone.skill_monster_mon_lava_fire_stone_ball":1,"gold":1000,"expedition_token":100,"promotion_speed_ticket_free":1}}`인 고정 보상이며(즉시완료권 `promotion_speed_ticket_free`는 2026-10-10 추가, 이미 수령한 계정에 소급 지급하지 않음) 자격은 결과와 무관한 첫 STANDARD 정산에서 저장하며, 2026-10-16부터 첫 STANDARD 탐험을 던전 안에서 취소·포기해도 그 포기 저장에 함께 저장한다(튜토리얼 업적 전용, 이미 자격·수령 기록이 있으면 Resources를 쓰지 않음). 고정 보상 수령 시 `rewardClaims.firstNormalEscapeSkillId`에는 지급한 스킬석의 skillId를 기록한다. 첫 탐험 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다. 수령 기록을 다시 여는 경로는 운영자 계정 초기화 하나뿐이다: PROGRESS·CURRENCY·INVENTORY·ROSTER 범위를 모두 초기화할 때만 Resources의 수령 기록·자격을 함께 지운다(2026-10-10 Maker 전용 `tutorialreset` 명령은 폐기했다).
 
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
@@ -692,7 +694,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용을 발송하며 전체 진단 로그는 포함하지 않는다. 접속 장애는 같은 알림 채널로 오류 번호·프로필 코드·시각·초기화 단계 등 제한된 진단 요약을 별도 전송한다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다.
 
 경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 

@@ -138,6 +138,7 @@ BGMTrackData의 20개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 | 소대 분석 스탯 막대 배율 (탐험하기·리그 출전 편성) | `UIPresentationRuleData.csv`의 `MEMBER_ANALYSIS_STAT_SCALE_MIN`(막대가 가득 차는 최소 값, 기본 40)·`MEMBER_ANALYSIS_STAT_SCALE_STEP`(가장 큰 합산 스탯 위의 이 배수로 배율을 올림, 기본 20). 표시 전용이며 전투에는 영향이 없다. 리그의 `/ 권장` 값은 데이터 행이 아니라 현재 등급 던전들의 `recommendedPower` 평균(`LeagueRivalRosterLogic.GradeAnchor`)이다 |
 | 마우스 휠 한 칸 스크롤 양 | `UIPresentationRuleData.csv`의 `UI_WHEEL_SCROLL_STEP`(UI 단위, 기본 480). 모든 목록(RecycleScrollView·스크롤 레이아웃·그리드)에 공통 |
 | 상점 휠 페이지 넘김 간격 | `UIPresentationRuleData.csv`의 `SHOP_WHEEL_PAGE_COOLDOWN_SECONDS`(휠 한 칸이 한 페이지를 넘긴 뒤 다음 넘김까지의 최소 간격) |
+| 상점 한 페이지 최대 행 수 | `UIPresentationRuleData.csv`의 `SHOP_MAX_PRODUCT_ROWS`(세로로 긴 화면에서 늘어난 상품 패널에 담을 수 있는 최대 카드 행 수, 행당 2개. 시작 시 이 수만큼 카드를 만들어 두며 기본 6, 허용 3~8) |
 | 임무 창 보상 아이콘 간격 | `UIPresentationRuleData.csv`의 `OBJECTIVE_REWARD_ICON_SPACING`(임무·업적 행 보상), `OBJECTIVE_MILESTONE_ICON_SPACING`·`OBJECTIVE_MILESTONE_ICON_ORIGIN_X`(활동 점수 구간 보상) |
 | 전투 타격감(히트스톱·피격 넉백) | `UIPresentationRuleData.csv`의 `COMBAT_HIT_STOP_SECONDS`(치명타·보스 충격), `COMBAT_KILL_HIT_STOP_SECONDS`(처치 일격), `COMBAT_HIT_NUDGE_PIXELS`·`COMBAT_STRONG_HIT_NUDGE_PIXELS`(일반/강한 타격 밀림 거리), `COMBAT_HIT_NUDGE_SECONDS`(밀렸다 돌아오는 시간). 감소 모션이면 히트스톱·넉백 모두 끈다 |
 | live 자동 탐험 진행 간격 | `ExplorationNumericRuleData.csv`의 `LIVE_AUTO_STEP_INTERVAL_MS`(플레이어 행동 간 최소 대기 1250ms), `LIVE_AUTO_STEPS_PER_REQUEST`(요청당 최대 틱 스케줄러 행동 64회). NPC 행동에는 별도 실시간 대기를 붙이지 않는다 |
@@ -855,6 +856,8 @@ CASH_SCOUT_TICKET은 가격1·지급 scout_ticket이며 무료 차원결정으�
 ### 배경·영입 시연 번역 보완
 
 `LocaleGeneratedUIData.csv`의 `ui.sound.recruit_candidates`·`ui.sound.recruit_candidate.01~10`과 `LocaleOperationsData.csv`의 `ui.background_showcase.*` 11개 문구는 ko/en 원문을 유지하며 zh-cn·zh-tw·ja·es를 보완한다. 총 22키를 `ContentLocaleKeys.csv`에 등록하고 같은 이름의 `tools/msw/translations/*.json`에도 보관한다. 문구 품질 검토는 이 22키를 대상으로 한다. 운영 연결·초기화 화면 5개 표시와 보스 보상 제목의 기존 번역 키 연결 누락은 `LocalizedUIBindingData.csv`의 DYNAMIC 행으로 복구한다. `generate_localized_ui_bindings.cjs`가 런타임 표시와 초기값을 같은 키로 맞춘다.
+
+Discord 연결 화면의 ui.p2.admin2.connection.collector_tab·discord_tab·discord.* 문구 17개는 LocaleOperationsData와 ContentLocaleKeys에서 관리한다. ConnectionPage의 두 탭은 LocalizedUIBindingData에 연결하며, 비밀 웹훅은 CSV/UI 자산에 넣지 않는다.
 
 
 운영 계정 접속 조회: RequestOperatorPlayerPresence는 GameRequestBridgeFeatureLogic 소유이며 maxCalls=4/refillPerSecond=0.5다. OperationsPolicyData의 OPS_PRESENCE_REFRESH_SECONDS=30, OPS_PRESENCE_TIMEOUT_SECONDS=8, OPS_PRESENCE_INSTANCE_LIMIT=256, OPS_PRESENCE_PENDING_LIMIT=16, OPS_PRESENCE_TARGET_LIMIT=100을 검증한다. 대상 수는 OPS_PAGE_SIZE와 TARGET_LIMIT 중 작은 값 이내이며 화면은 현재 다섯 행만 요청한다. 갱신 간격은 대기 상한+2초보다 커야 한다. 접속 결과는 DB에 저장하지 않고 MSW 네이티브 인스턴스/유저 조회로 관측한다. LocaleOperationsData의 ui.p2.admin2.account_presenter.presence_online/presence_offline은 여섯 언어의 접속 중/미접속 표기이며 기존 presence_unconfirmed와 함께 쓴다. 실패/응답 누락은 미확인으로 남기며 계정 목록 스캔·세션 소유권에는 사용하지 않는다.

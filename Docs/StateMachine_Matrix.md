@@ -891,11 +891,13 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다. 과거 문의 알림은 소급 전송하지 않는다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용을 발송하며 전체 진단 로그는 포함하지 않는다. 접속 장애는 같은 알림 채널로 오류 번호·프로필 코드·시각·초기화 단계 등 제한된 진단 요약을 별도 전송한다. 첨부에 동의한 noticeVersion=7 저장 문의의 통합 기록은 `SupportInquiryArchiveStorageLogic`이 접수 당시 자료만 고정한 format1 본문으로 LiveOps HTTPS 수집기에 자동 보관한다. 기존 v7 inline/blob 저장본도 같은 조건으로 재발견하며 v5/v6는 자동 보관 동의로 추정하지 않고 원본 읽기·수동 내보내기를 유지한다. 운영자의 명시적 수동 내보내기도 계속 제공한다. 과거 문의 알림은 소급 전송하지 않는다.
 
 자동 보관의 작은 archive 메타데이터는 `PENDING/RETRY → SENDING → STORED`로 진행하며 영구 오류·본문 지문 변경은 `BLOCKED`로 원본을 보존한다. HTTP/상태 ACK 유실은 같은 ID·본문의 재전송으로 복구하고 알 수 없는 형식·상태는 덮어쓰지 않는다. 건강한 설정의 새 접수 힌트는 다음 갱신 틱에 우선 처리한다. 전송은 한 건씩, 최초 2건의 여유 후 5초당 한 번 시작하며 별도 재탐색은 초기 1초·이후 60초 주기로 최대 50개 헤더와 네이티브 목록/페이지 한 단계만 읽는다. 전체 순회 완료 뒤에는 300초 쉰다. 비활성 설정은 60초, 일시 조회 불가는 최소 5초 후 확인하고, HTTP 실패는 60초~1시간 재시도·중단된 SENDING은 120초 후 복구한다. 중복 접수 확인은 기존 재시도 시각을 앞당기지 않는다. 네이티브 HTTP 공유 크레딧·대기·30초 시간 초과가 적용되므로 항상 즉시 완료한다고 보장하지 않는다.
 
-경로 분리: `DE_SUPPORT_DISCORD_PRIVATE_V1/config.webhook`은 문의 알림 전용이다. 통합 기록은 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`으로 Oracle 수집기에 보내며 Discord 웹훅으로 대체하지 않는다. 다운로드는 수집·분석 토큰과 다른 PC 전용 `DE_SUPPORT_DOWNLOAD_TOKEN`을 사용한다. Maker와 게시 환경의 LiveOps 설정은 각각 등록한다.
+운영 연결 OPS_CONNECTION: 로그 수집기/Discord 선택 → 서버 권한·STATUS 확인 → 입력 → CHECK 또는 SAVE → 권한 재검사·외부 유효성 확인 → SAVE는 감사·설정 저장 후 재조회 → 결과. 요청 중 탭 전환 차단, 전송/이탈 시 비밀 입력 삭제. Discord 설정 변경은 기존 문의의 PENDING/SENDING/SENT/RETRY/BLOCKED 영수증을 변경하지 않는다.
+
+경로 분리: `DE_SUPPORT_DISCORD_PRIVATE_V1/config.webhook`은 문의 및 접속 장애 요약 알림용이다. 통합 기록은 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`으로 Oracle 수집기에 보내며 Discord 웹훅으로 대체하지 않는다. 다운로드는 수집·분석 토큰과 다른 PC 전용 `DE_SUPPORT_DOWNLOAD_TOKEN`을 사용한다. Maker와 게시 환경의 LiveOps 설정은 각각 등록한다.
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
@@ -1045,7 +1047,7 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 
 목표 입력의 지원 형식 검증 → legacy 기본값·시각/배열 변환 → Stage/PrepareDrain → 기존 UoW Commit 순서를 따른다. QuestProgress·AchievementProgress의 읽기 캐시와 작업사본은 `ObjectiveProgressPayloadPolicyLogic.Normalize`를 공유한다. 손상 컬렉션·미지원 내부 버전·중복/혼합/희소 outbox 배열은 원문을 보존하고 검증 실패로 중단한다. outbox 직렬화 실패는 성공이나 처리 영수증으로 인정하지 않으며 호출자가 기존 UoW로 진행도·pending·receipt를 복원한다. 정상 구형 데이터의 누적값·기수령 상태·영수증과 feature gate는 유지한다.
 
-`GameplayFactOutboxLogic:EnlistExplorationAttempt`가 기존 수동·자동 출발 UoW에 GameplayFactOutbox·QuestProgress·AchievementProgress를 추가한다. `StageExplorationAttempt`는 새 run/job ID별 DUNGEON_ENTER 1회와 리그 소대의 LEAGUE_ENTER 1회를 적재하고 기존 PrepareDrain으로 즉시 투영한다. 입장 전 예약·등록은 세지 않으며 연습·실패·재전송·인계·결산은 추가 횟수를 만들지 않는다. 출발 시각의 게임 날짜에 귀속되고, 출발 비용·헤더·횟수·영수증은 기존 periodic/leave flush와 같은 단위로 지연 저장한다. 실패는 기존 UoW 롤백을 사용한다. 일일임무 ID·활동도·보상은 유지한다. QuestProgress의 선택 필드 dailyAttemptRevision=1로 기존 당일 DUNGEON_CLEAR 실적을 DUNGEON_ENTER로 한 번 계승하고, 바뀐 임무의 기존 달성·수령은 선택 필드 grandfatheredDailyCompletion으로 유지한다. 기존 조건별 값도 지우지 않는다. 다음 게임일에는 기존 일일 행·facts 초기화가 이 계승을 만료하며 새 리그 횟수로 계산한다. 업적·주간·기간 임무의 DUNGEON_CLEAR는 결산 기준을 유지한다.
+일일 탐험·리그 진행 임무는 2026-10-16부터 **정산된 탐험만** 센다. `GameplayFactOutboxLogic:StageExplorationAttempt`는 수동 결산(`ExplorationSettlementServiceLogic`의 manual-clear 옆)과 자동 결산(auto-clear 옆)에서 run/job ID별 DUNGEON_ENTER 1회와 리그 소대의 LEAGUE_ENTER 1회를 결산 UoW에 적재하고, 결산의 기존 PrepareDrain이 투영한다(결과 무관: 정상 탈출·철수·패배). 던전 안의 취소·포기(`CANCEL_RUN`/`ABANDON_RUN`)와 자동 탐험 취소는 결산을 거치지 않으므로 에너지만 쓰고 횟수는 오르지 않는다. 출발 UoW에는 더 이상 목표 도메인을 넣지 않는다. 이전 빌드가 출발 시 남긴 영수증(`exploration-start:MANUAL|AUTO:<id>`)이 있으면 결산에서 다시 세지 않으므로 배포 경계의 진행 중 탐험도 한 번만 센다. 연습·재전송·인계는 추가 횟수를 만들지 않으며, 결산 시각의 게임 날짜에 귀속된다. 횟수·영수증은 결산의 기존 periodic/leave flush 단위로 지연 저장한다. 실패는 기존 UoW 롤백을 사용한다. 일일임무 ID·활동도·보상은 유지한다. QuestProgress의 선택 필드 dailyAttemptRevision=1로 기존 당일 DUNGEON_CLEAR 실적을 DUNGEON_ENTER로 한 번 계승하고, 바뀐 임무의 기존 달성·수령은 선택 필드 grandfatheredDailyCompletion으로 유지한다. 기존 조건별 값도 지우지 않는다. 다음 게임일에는 기존 일일 행·facts 초기화가 이 계승을 만료하며 새 리그 횟수로 계산한다. 업적·주간·기간 임무의 DUNGEON_CLEAR는 결산 기준을 유지한다.
 
 ### 리그 입장 레벨 잠금 (2026-10-07)
 

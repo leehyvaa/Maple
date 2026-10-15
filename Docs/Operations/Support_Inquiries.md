@@ -234,9 +234,13 @@ Discord 직접 첨부는 공식 HttpService 서명/문서와 Maker에서 시험�
 
 수신 확인에는 `wait=true`의 메시지 ID를 사용한다. 네이티브 API가 HTTP 상태/헤더를 직접 제공하지 않으므로 모든 4xx/429 구분을 보장하지 않는다. JSON 응답으로 제공된 retry_after는 반영한다. Maker의 JSONDecode가 Discord timestamp를 Date 토큰으로 거절하므로, 사용하지 않는 timestamp/edited_timestamp 값을 null로 치환해 해석한다. 실패 예외나 응답 원문은 기록하지 않는다.
 
+2026-10-16 발송 진단: 알림 대기 작업이 있는데 설정을 사용할 수 없거나 발송이 실패하면 `ReportDeliveryIssue`가 원인 코드와 문의/사건 참조 ID만 기존 수집기에 보낸다. `DE_LIVEOPS_HEALTH` v1의 `SUPPORT_DISCORD` 그룹·선택 `incidents`를 사용하며 설정 부재·비활성·환경/월드 불일치·잘못된 웹훅 형식·HTTP/응답 해석 실패·Discord 숫자 오류·재시도 대기를 구분한다. 원시 응답·웹훅·문의 본문·계정 데이터는 포함하지 않는다. 인스턴스당 기존 재시도 기본 간격(60초)에 최대 1건이며 대기 작업 없는 비활성 워커는 전송하지 않는다. 발송 상태의 기존 CAS/재시도 처리 뒤 진단을 시도하고 진단 실패가 문의 상태를 바꾸지 않는다. 수집기 설정/연결도 사용할 수 없으면 서버 경고만 남을 수 있다. 이 진단 추가가 공개 환경의 Discord 수신 성공을 의미하지는 않는다.
+
 자료 보관·분석은 MSW 저장본을 필요할 때 기존 accounts export/scan → JSON 복사 → 로컬 HTML/CSV로 이용할 수 있다. 외부 SQLite 수집기와 accounts archive는 선택 기능으로 남으며 문의 직접 알림의 필수 구성 요소가 아니다. 거래·활동 이력을 무기한 쌓는 운영 정책은 별도 용량/보존 검토가 필요하다.
 
-게시 환경 알림 등록용 JSON은 `powershell -File tools/msw/liveops/copy-discord-config.ps1 -WorldId <실제월드ID>`로 준비한다. 사용자 환경 변수 `DE_DISCORD_WEBHOOK_URL`만 읽어 클립보드에 넣고 화면·파일에는 출력하지 않는다. 공식 저장소 관리에서 게시 환경의 위 저장소/키에 붙여넣은 뒤 클립보드를 비운다. 통합 기록은 별도 `exportWebhook` 없이 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`을 사용한다. 이미 실행 중인 인스턴스는 최대 300초의 설정 캐시 후 반영한다.
+Discord 등록 경로는 **운영자 메뉴 → 설정·도구 → 서버 연결 설정 → Discord 알림**이다. `powershell -File tools/msw/liveops/copy-discord-config.ps1 -WebhookOnly`로 사용자 환경 변수 `DE_DISCORD_WEBHOOK_URL`을 화면·파일 출력 없이 클립보드에 복사하고, 마스킹 입력란에 붙여 넣어 **웹훅 확인 후 저장**을 누른다. 입력·페이지 이탈 시 비밀값은 지우며 사용 후 클립보드도 비운다. Maker와 공개 서비스를 각각 접속해 등록한다. 서버가 환경·월드 ID를 결정하고 SECURITY_ADMIN 권한을 조회·HTTP 확인·감사 후 다시 검사한다. 공식 Discord incoming webhook GET 검증과 저장 후 재조회가 성공해야 저장 완료를 표시하며, 이 검사는 메시지 발송 성공과 구분한다. 실제 수신은 문의하기로 확인한다. 등록은 기존 비버전/v1 설정의 추가 필드·exportWebhook을 보존하고 읽기 실패·손상·미지원 버전은 덮어쓰지 않는다. 현재 인스턴스의 설정 캐시는 즉시 무효화하며 다른 인스턴스는 최대 300초 뒤 반영한다. 문의 및 접속 장애 대기열·기존 발송 영수증은 유지된다. 통합 기록은 별도 `exportWebhook` 없이 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`을 계속 사용한다.
+2026-10-16 연결 복구 검증: 공개 서비스와 Maker 진단에서 DISCORD_CONFIG_MISSING을 확인했다. 기존 운영자 폼의 Discord 탭으로 Maker 설정을 등록하고 native 저장/재조회·CHECK를 검증했다. 대기 문의 2건의 SENT 저장을 확인했으며 방금 접수한 문의의 메시지 ID 1560363743186264156을 Discord API에서 HTTP 200으로 재조회했다. 관련 호스트 단위 검사 63건과 기존 수집기 연결 시나리오가 통과했고 Maker build Error/Warning 0·runtime Error 0이다. 공개 설정 등록과 재게시는 수행하지 않았으며, 공개 서비스는 재게시 후 해당 환경에서 같은 등록 절차를 수행해야 한다. 운영 계정·재화·문의 스키마 변경은 없다.
+
 
 2026-09-21 검증: 호스트 회귀 41건 통과(직접 알림 9, 문의 21, 조사 근거 11), Maker 빌드 Error 0. 실제 MSW Maker HTTP → Discord 응답의 메시지 ID 및 문의 저장본 `attached=true, discord.state=SENT`를 확인했다. Navigate로 연 문의 화면에서 Discord 안내와 초기 동의 해제를 확인했다. Maker 비밀 설정은 등록했고, 게시 저장소 설정·게시 환경 수신은 아직 수행하지 않았다. 저장된 게임 근거를 전부 해석하는 기존 참조 포함 조사 경로의 성능을 이번 무참조 신고 시험으로 보장하지 않는다.
 
@@ -317,3 +321,7 @@ UI는 부모의 `Navigate("OPEN_SUPPORT", "")` 경로로 16:28:03 전환을 완�
 
 
 2026-10-08 23:47~23:50 KST 부모의 후속 감사 수정으로 앞선 주기의 AUDIT_SNAPSHOT_APPEND_UNAVAILABLE는 해결됐다. 미기록 과거 일자 인덱스의 네이티브 성공0/nil을 기존 NotFound와 함께 missing으로 정규화해 schema1 조회를 계속하며 다른 실제 읽기·페이지·디코딩 오류는 failclosed로 유지한다. 감사 원본 행·schema·키·writer를 바꾸거나 재작성/삭제하지 않았고 추가 DB 조회/쓰기는 없다. 수정 전 실제 부재 회귀 실패 후 14/14 통과(15.56초), 최종 네이티브 admin.auditState=FRESH 24행과 별도 감사 표 가시 행 2개를 확인했다. 최종 빌드 Error0/기존 Warning102·해당 주기 runtime Error0·감사 조회 불가 경고0이며 기존 startup smoke 경고 1건은 남았다. 부모는 HOME 복귀 후 Maker Stop/edit를 확인했다([감사 원인과 정확한 검증 범위](LiveOps_Console.md)). 앞선 22:51~23:17 임시 probe 오류/경고 이력은 당시 관측으로 보존한다. 실제 우편/reset/권한 등 변경 commit·게시·운영 저장/재접속·최대 부하/즉시 지연은 미검증이며 기존 A4 한계도 유지한다.
+
+### 접속 장애 자동 알림 (2026-10-15)
+
+서버가 관찰한 네트워크 끊김·WorldError 종료·계정 로드/저장 확인의 최종 실패는 문의 작성 없이 기존 문의 알림 웹훅으로 제한된 요약을 보낸다. 전체 오류 번호·프로필 코드·시각·초기화 단계·게임 계정 최초 생성 여부가 포함되며 전체 계정/예외 원문은 포함하지 않는다. 기존 문의의 저장 형식·동의·첨부·재발견 계약은 바꾸지 않는다. 접속 알림의 중복 제거·재시도·인스턴스 종료 시 한계는 [LiveOps 알림 계약](LiveOps_Console.md#문의-discord-직접-전송-2026-09-21)을 따른다.

@@ -364,6 +364,8 @@ UI.DISPATCH_MEMBER_CARD.AVAILABLE/SELECTED는 탐험하기 대원 카드 전용 
 
 2026-10-14 전투 사운드: `AudioCueLogic.BattleVictorySoundEnabled=true`로 승리음을 활성화했다. 일반 전투 배너·보스 승리 회고·보스 fallback은 `BATTLE_RESULT_VICTORY`(RUID `18316ad4461f4f4ea3c85f92ac69e2b0`)를 재생하며 기존 `VICTORY` cue도 같은 음원을 가리킨다. 사용자 제공 4초 WAV는 `Assets/Audio/BattleVictory/`에 원본과 등록용 OGG·manifest를 보관하고 그룹 `D3vBO`에 등록했다. 점유 시간은 4000ms이며 전투 외 `UI_REWARD_FANFARE`는 유지한다. `BattleIntroSoundEnabled=true`로 칼·방패 진입음을 활성화하고 `BATTLE_INTRO_STING`을 사용자 제공 3초 `sword-shield-original-refined.wav`(RUID `b1c44a5a98194b809e33ee7e55bf4135`)로 교체했다. 원본·등록용 OGG·manifest는 `Assets/Audio/BattleIntro/`에 보관하며, 이전 `BATTLE_INTRO_SLASH`를 겹쳐 재생하지 않는다. `BGMTrackData.MAPLE_COMBAT`은 `bc730b6f06c7434880ff08cd1d112634`로 교체했다. 일반 몬스터·다른 탐험대 배치와 실제 전투가 동일 `COMBAT` 상태를 사용하므로 시작 버튼 후에도 같은 재생 위치를 이어 간다. 보스 BGM 및 기존 RUID별 조절값·개인 음량 설정·계정 데이터는 유지한다.
 
+2026-10-16 패배음 복원: 2026-10-13 전투 결과 배너 도입 때 일반 전투 패배가 `DEFEAT` 대신 `BATTLE_RESULT_DEFEAT`(RUID `9c5f07d0b623496fa8babf05dee4b941`)를 울리게 되어 소리가 달라졌다. `BATTLE_RESULT_DEFEAT`를 기존 `DEFEAT`와 같은 RUID `43d1aef974a9473aaf2efdb6edb18477`·점유 2448ms·볼륨 0.55로 되돌려, 일반 전투와 보스 전투 패배가 다시 같은 소리를 낸다. 재생 코드와 큐 이름은 바꾸지 않았다.
+
 실시간 전투 분석 지표 아이콘(2026-10-13) 3종은 `Assets/UI/LiveAnalysis/`에 두고 `manifest.json`이 그룹 `D3vBO` RUID의 정본이다: 가한 피해=파란 칼, 받은 피해=파란 방패, 지원량=두꺼운 연두 +(원본 `SourceAssets/redesign/ui-parts-v1/assets/icons`, `process_icons.py`가 +를 연두로 재채색). RUID는 `tools/msw/builders/patch_party_status_live_analysis.cjs`의 `ICON`에 하드코딩되어 있으므로 교체 시 빌더 상수를 바꾸고 다시 실행한다.
 
 ### 노드 도착 팝업·탐험 포기 확인 창 스킨 (2026-10-09)
