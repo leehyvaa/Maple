@@ -1485,7 +1485,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.releaseReturnPending == true then
 			_ExpeditionMaintenanceLifecycleSupportLogic:SupportAdvanceReleaseReturn("default")
 		end
+		-- A queued open read owns the request ID; it absorbs a pending reconcile instead of racing it,
+		-- which used to leave the queued read to go out with the ID the reconcile reply had cleared.
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.maintenanceNeedsReload
+			and self._T.maintenanceLoadQueued ~= true
 			and self.PolicyEditorMode ~= "CUSTOM" and self.CustomCharacterId == ""
 			and next(self._T.maintenanceRequestIds or {}) == nil
 			and _ExpeditionMaintenanceInteractionSupportLogic.PendingEquipmentAction == ""
@@ -1510,8 +1513,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if self._T.maintenanceLoadQueued == true then
 			self._T.maintenanceLoadQueued = false
 			self._T.maintenanceLoadSentAt = _UtilLogic.ElapsedSeconds
+			local fresh = (self._T.retirementInstructorId or "") ~= "" or self._T.maintenanceNeedsReload == true
+			self._T.maintenanceNeedsReload = false
+			-- Never send an unowned read: its reply would be refused as INVALID_PAYLOAD and then ignored.
+			if (self._T.maintenanceLoadId or "") == "" then
+				self._T.maintenanceLoadId = "ui-open-" .. _UtilLogic:NewGuid()
+			end
 			if self.Bridge ~= nil then
-				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, (self._T.retirementInstructorId or "") ~= "")
+				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, fresh)
 			end
 			return
 		end

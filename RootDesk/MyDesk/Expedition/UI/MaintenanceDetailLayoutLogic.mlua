@@ -184,7 +184,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		-- (portrait loads) must not swallow it, or a tab switch keeps the previous page (2026-10-15).
 		if self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
 			self:Control("MemberChrome").Enable = true
-			self:Control("DetailDim").Enable = true
+			self:ShowDetailDim(true)
 			self:RenderDetail()
 			return
 		end
@@ -578,6 +578,15 @@ script MaintenanceDetailLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowDetailDim(boolean enabled)
+		-- The dim spans the physical screen, not the 1920 window: wider screens and mobile notch strips
+		-- otherwise stay bright beside the member window. The large-screen pass re-matches it after scaling.
+		local dim = self:Control("DetailDim")
+		dim.Enable = enabled
+		if enabled then _UIViewportLayoutLogic:CoverScreen(dim, 64) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PrepareDetailGeometry()
 		-- Keep the M panels at their authored size without rescaling the L roster host.
 		local window = self:Control("Gallery").Parent.UITransformComponent
@@ -611,7 +620,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if not detail then self:Control("Gallery/Empty").Enable=false end
 		self:Control("MemberChrome").Enable=detail
 		self:Control("MemberChrome/Footer").Enable=detail and self.DetailTab=="OVERVIEW"
-		self:Control("DetailDim").Enable=detail
+		self:ShowDetailDim(detail)
 		self:Control("TabBar").Enable=not detail
 		self:Control("WarehouseHeader").Enable=true
 		local lsh = self:Control("LargeScreenHeader")
@@ -762,7 +771,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		for _, name in ipairs({"CloseButton","DismissHomeButton","StatusText"}) do self:Control(name).Enable = false end
 		self:Control("Gallery").Enable=true
 		self:Control("Gallery").CanvasGroupComponent.Interactable=false
-		self:Control("DetailDim").Enable=true
+		self:ShowDetailDim(true)
 		view.CharacterRail.Enable = false
 		view.CharacterTab.Enable = self.DetailTab == "OVERVIEW"
 		view.GrowthTab.Enable = self.DetailTab == "GROWTH"

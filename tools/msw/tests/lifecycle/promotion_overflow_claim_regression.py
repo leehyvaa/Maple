@@ -138,6 +138,8 @@ function _GameplayFactOutboxLogic:Stage(owner, factId, factType, amount, payload
     return true
 end
 function _GameplayFactOutboxLogic:Drain(owner) drainCalls = drainCalls + 1 end
+-- Settlement attempt counting has its own regression (daily_attempt_objectives); this fixture only needs success.
+function _GameplayFactOutboxLogic:StageExplorationAttempt() return not stageFails end
 function _GameplayFactOutboxLogic:PrepareDrain(unit)
     local captured = {}
     for _, entry in ipairs(unit.entries or {}) do captured[entry.domainKey] = entry.target end

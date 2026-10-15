@@ -104,6 +104,21 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer RetirementRequiredLevel(table snapshot, table character)
+		-- The server-sent level cap of the member's promotion (retirement needs it); 0 means unknown.
+		local rules = snapshot ~= nil and snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionRules or nil
+		if rules == nil or character == nil then return 0 end
+		local promotion = tostring(character.promotion or 0)
+		local cap = rules.levelCapByPromotion ~= nil and tonumber(rules.levelCapByPromotion[promotion]) or nil
+		-- A server without the full map still sends the cap of every promotion that can promote further.
+		if cap == nil then
+			local rule = rules.byPromotion ~= nil and rules.byPromotion[promotion] or nil
+			cap = rule ~= nil and tonumber(rule.requiredLevel) or 0
+		end
+		return math.max(0, math.floor(cap or 0))
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean HasInstructorAssignedTo(table snapshot, string characterId)
 		-- Tests the same valid records as BuildInstructorSelections without allocating or sorting IDs.
 		local instructors = snapshot ~= nil and snapshot.lifecycle ~= nil

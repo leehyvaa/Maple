@@ -369,6 +369,32 @@ script PostSettlementGrowthQueueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string InstructorBonusStat(table result)
+		-- The instructor roll runs after the regular gains, so its stat is the last committed gain.
+		if result == nil or result.instructorBonus ~= true or type(result.gainedStats) ~= "table" then return "" end
+		local stat = result.gainedStats[#result.gainedStats]
+		for _, key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			if stat == key then return key end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatLevelUpGain(table before, table after, string instructorStat)
+		-- Regular gains first, then the instructor's extra point called out on its own.
+		if instructorStat == "" then return self:FormatStatDifference(before, after) end
+		local regular = {}
+		for key, value in pairs(after or {}) do regular[key] = value end
+		regular[instructorStat] = (regular[instructorStat] or 0) - 1
+		local bonus = "<color=#167C63>" .. _PresentationCopyCatalogLogic:FormatLegacy(
+			_PresentationCopyCatalogLogic:Text("ui.growthqueue.instructor_bonus"),
+			{ _ClientDisplaySettingsLogic:StatLabel(instructorStat) }) .. "</color>"
+		local text = self:FormatStatDifference(before, regular)
+		if text == _PresentationCopyCatalogLogic:Text("ui.growthqueue.006") then return bonus end
+		return text .. "  ·  " .. bonus
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowLevelUpSummary(table character, table offer)
 		-- Opens the shared skill-choice surface in summary mode for gained stats.
 		local result = offer ~= nil and offer.result or {}
@@ -381,7 +407,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			previousStats = self.BeforeGrowthStats or character.stats or {},
 			stats = character.stats or {},
 			appearance = character.renderAppearance or character.appearance,
-			gainedStatsText = self:FormatStatDifference(self.BeforeGrowthStats, character.stats),
+			gainedStatsText = self:FormatLevelUpGain(self.BeforeGrowthStats, character.stats, self:InstructorBonusStat(result)),
 			hasSkillChoice = offer.state == "SKILL_CHOICE"
 		}
 		self.Phase = "SUMMARY"

@@ -22,7 +22,7 @@ class RetirementJourney(unittest.TestCase):
             v=_SkillChoiceUILogic;calls={};routes={};nextId=0
             v.ScreenRoot={Enable=true};v.StatusText={Text=''};v.Mode='RETIREMENT'
             v.CharacterId='C1';v.OfferId='';v.SelectedSkillId='legacy';v.RequestVisit=1
-            v.RetirementJobId='';v.PendingRetirementJobId='';v.RetirementMessage=''
+            v.RetirementJobId='';v.PendingRetirementJobId='';v.RetirementMessage='';v._T={}
             v.GetBridge=function()return {}end
             v.Render=function()end;v.ConfigureGrowthLayout=function()end
             v.CloseSkillConfirmPopup=function()end;v.HideRetirementTooltip=function()end
@@ -32,7 +32,8 @@ class RetirementJourney(unittest.TestCase):
             _CharacterGrowthPresentationLogic={Clear=function()end}
             _SkillInheritancePolicyLogic={BuildCandidates=function()
                 return {{allowed=true,skillId='legacy',legacyLevel=2}}end}
-            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
+                FormatLegacy=function(_,text,args)return text..'|'..table.concat(args,',')end}
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=2}end}
             _UtilLogic={NewGuid=function()nextId=nextId+1;return tostring(nextId)end}
             _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='RETIREMENT',Navigate=function(_,action,payload)
@@ -110,6 +111,45 @@ class RetirementJourney(unittest.TestCase):
             assert(#routes==1)
         ''')
 
+    def test_server_level_refusal_names_the_required_level_and_allows_a_new_attempt(self):
+        self.h.lua.execute('''
+            v:OpenRetirement({character={characterId='C1'},requiredLevel=10})
+            v:SubmitRetirementMode('slot1');local id=calls[1].id
+            reply('StartRetirement',id,false,nil,'RETIRE_LEVEL_REQUIRED')
+            assert(v.RetirementMessage=='ui.maintenance.lifecycle.retire_level_required|10',v.RetirementMessage)
+            assert(v.PendingRequestId=='' and #routes==0 and v.ScreenRoot.Enable)
+            v:OpenRetirement({character={characterId='C1'}})
+            v:SubmitRetirementMode('slot1');reply('StartRetirement',calls[2].id,false,nil,'RETIRE_LEVEL_REQUIRED')
+            assert(v.RetirementMessage=='ui.skillchoice.retirement.level_required',v.RetirementMessage)
+        ''')
+
+    def test_a_tick_inside_request_setup_cannot_strand_the_confirm(self):
+        self.h.lua.execute('''
+            -- Maker scripts let OnUpdate run between statements; the timeout tick lands mid-setup.
+            -- The observed stuck state (no ID/operation, but member/visit/timeout filled) is a tick
+            -- between the first writes and the visit capture, i.e. around the screen read.
+            local screen=_UIScreenStateLogic;local screenName=screen.CurrentScreen;screen.CurrentScreen=nil
+            local ticked,inTick=false,false
+            setmetatable(screen,{__index=function(_,key)
+                if key~='CurrentScreen' then return nil end
+                if not ticked and not inTick and v.PendingOperation~='' then
+                    ticked=true;inTick=true;v:AdvanceRequestTimeout(0.016);inTick=false
+                end
+                return screenName
+            end})
+            v:SubmitRetirementMode('slot1')
+            assert(ticked and #calls==1 and calls[1].op=='StartRetirement' and v.PendingRequestId==calls[1].id)
+        ''')
+
+    def test_unsent_confirm_is_released_instead_of_verifying_forever(self):
+        self.h.lua.execute('''
+            v.ScreenRoot.Enable=false
+            v:SubmitRetirementMode('slot1')
+            assert(#calls==0 and v.PendingRequestId=='' and v.StatusText.Text=='' and v.RetirementMessage=='')
+            v.ScreenRoot.Enable=true
+            v:SubmitRetirementMode('slot1');assert(#calls==1)
+        ''')
+
     def test_reopening_a_retained_job_resumes_claim_without_reselecting_or_starting(self):
         self.h.lua.execute('''
             v:OpenRetirement({character={characterId='C1'},retirementJob=ready().lifecycle.jobs.JOB_7})
@@ -167,6 +207,53 @@ class RetirementJourney(unittest.TestCase):
             assert(view.SelectedInstructorId=='INST_C1' and view._T.retirementInstructorId=='')
             routes.OPEN_MANAGEMENT('')
             assert(view.CurrentTab=='CHARACTER' and previews==1 and view._T.retirementInstructorId=='')
+        ''')
+
+
+class RetirementEntryLevel(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'Install', 'GetContext', 'SupportOpenRetirement'})
+        self.h.load_class('ExpeditionMaintenanceRosterPolicyLogic', {'RetirementRequiredLevel', 'InstructorSeats'})
+        self.h.lua.execute('''
+            notices={};routes={}
+            _LaunchFeatureGateLogic={BlockWithNotice=function()return false end}
+            _NoticePopupLogic={Show=function(_,msg,key)table.insert(notices,{msg=msg,key=key})end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end,
+                FormatLegacy=function(_,text,args)return text..'|'..table.concat(args,',')end}
+            _UIScreenStateLogic={Navigate=function(_,action,payload)table.insert(routes,{action=action,payload=payload})end}
+            member={characterId='C1',level=9,promotion=0}
+            snapshot={lifecycle={jobs={},instructors={}},facilityRules={instructorCapacity=20,
+                promotionRules={levelCapByPromotion={['0']=10,['4']=50},byPromotion={['1']={requiredLevel=20}}}}}
+            root={Enable=true}
+            _ExpeditionMaintenanceLifecycleSupportLogic:Install('default',{ScreenRoot=root,
+                FindCharacter=function()return member end,GetSnapshot=function()return snapshot end})
+            function open()notices={};routes={};root.Enable=true
+                _ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenRetirement('default')end
+        ''')
+
+    def test_below_cap_shows_level_notice_and_stays_on_management(self):
+        self.h.lua.execute('''
+            open()
+            assert(#notices==1 and notices[1].msg=='ui.maintenance.lifecycle.retire_level_required|10')
+            assert(notices[1].key=='MAINTENANCE_RETIRE_LEVEL_REQUIRED' and #routes==0 and root.Enable)
+            member.level=10;open()
+            assert(#notices==0 and #routes==1 and routes[1].action=='OPEN_RETIREMENT')
+            assert(_HttpService:JSONDecode(routes[1].payload).requiredLevel==10)
+        ''')
+
+    def test_cap_follows_promotion_with_legacy_rule_fallback_and_unknown_does_not_block(self):
+        self.h.lua.execute('''
+            member.promotion=4;member.level=49;open();assert(notices[1].msg:find('|50',1,true))
+            member.promotion=1;member.level=19;open();assert(notices[1].msg:find('|20',1,true))
+            member.promotion=3;member.level=1;open();assert(#notices==0 and #routes==1)
+        ''')
+
+    def test_started_retirement_can_always_be_finished(self):
+        self.h.lua.execute('''
+            member.level=1
+            snapshot.lifecycle.jobs.J={kind='RETIRE',characterId='C1',state='READY'}
+            open();assert(#notices==0 and #routes==1)
         ''')
 
 

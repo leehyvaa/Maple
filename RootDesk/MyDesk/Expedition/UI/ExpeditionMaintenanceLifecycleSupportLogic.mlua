@@ -489,7 +489,15 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			if type(job) == "table" and job.kind == "RETIRE" and job.characterId == character.characterId
 				and (job.state == "READY" or job.state == "RUNNING") then retirementJob = job; break end
 		end
-		-- A started retirement can always be finished; a new one needs a free instructor seat (server re-checks).
+		-- A started retirement can always be finished; a new one needs the promotion's level cap and a free
+		-- instructor seat (the server re-checks both).
+		local requiredLevel = _ExpeditionMaintenanceRosterPolicyLogic:RetirementRequiredLevel(snapshot, character)
+		if retirementJob == nil and requiredLevel > 0 and (character.level or 1) < requiredLevel then
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:FormatLegacy(
+				_PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.retire_level_required"),
+				{ tostring(requiredLevel) }), "MAINTENANCE_RETIRE_LEVEL_REQUIRED")
+			return
+		end
 		local seats = _ExpeditionMaintenanceRosterPolicyLogic:InstructorSeats(snapshot)
 		if retirementJob == nil and seats.capacity > 0 and seats.used >= seats.capacity then
 			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:FormatLegacy(
@@ -499,7 +507,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		context.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
-			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil, retirementJob = retirementJob }))
+			character = character, skillRules = snapshot ~= nil and snapshot.skillRules or nil, retirementJob = retirementJob,
+			requiredLevel = requiredLevel }))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenReleaseQuote(string sessionKey)

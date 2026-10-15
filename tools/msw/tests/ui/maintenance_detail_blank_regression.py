@@ -33,6 +33,8 @@ class MaintenanceDetailBlankRegression(unittest.TestCase):
                 GrowthTab=node('GrowthTab'), CharacterTab=node('CharacterTab')}
             _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
             _UIMotionLogic={RevealTabContent=function() end}
+            covered={}
+            _UIViewportLayoutLogic={CoverScreen=function(_,target,bleed) covered[#covered+1]={target=target,bleed=bleed} end}
             g=_MaintenanceDetailLayoutLogic
             g._T={}; g.Mode='GALLERY'; g.DetailTab='OVERVIEW'
             g.GetContext=function() return view end
@@ -62,6 +64,8 @@ class MaintenanceDetailBlankRegression(unittest.TestCase):
             g:Render()
             assert(detailRenders==1,'member window rendered')
             assert(control('MemberChrome').Enable==true and control('DetailDim').Enable==true,'close button row stays')
+            -- The dim shades the physical screen (wide screens, mobile notch strips), not just the 1920 window.
+            assert(#covered==1 and covered[1].target==control('DetailDim') and covered[1].bleed==64)
             assert(passes==0)
         ''')
 

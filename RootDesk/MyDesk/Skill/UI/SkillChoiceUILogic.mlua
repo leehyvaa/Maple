@@ -870,6 +870,7 @@ script SkillChoiceUILogic extends Logic
 		self.RetirementMessage = ""
 		self.SkillStep = "ASK"
 		self.SkillRules = payload.character ~= nil and payload.skillRules or nil
+		self._T.retireRequiredLevel = payload.character ~= nil and tonumber(payload.requiredLevel) or 0
 		self.CharacterId = character.characterId
 		self.CharacterSkillSlots = character.skillSlots or {}
 		self.CharacterSkillMastery = {}
@@ -1235,7 +1236,9 @@ script SkillChoiceUILogic extends Logic
 	method string BeginOwnedRequest(string operation, string prefix)
 		-- Captures the visit, member, offer and screen before dispatching a single mutation.
 		if self.PendingRequestId ~= "" then return "" end
-		self.PendingRequestId = prefix .. _UtilLogic:NewGuid()
+		-- The ID is published last: an OnUpdate tick that runs between these writes must not see a
+		-- half-built request, judge it foreign and invalidate it before it is sent.
+		local requestId = prefix .. _UtilLogic:NewGuid()
 		self.PendingOperation = operation
 		self.PendingCharacterId, self.PendingOfferId = self.CharacterId, self.OfferId
 		self.PendingScreen = _UIScreenStateLogic.CurrentScreen or ""
@@ -1244,6 +1247,7 @@ script SkillChoiceUILogic extends Logic
 		self.PendingRetirementJobId = self.RetirementJobId
 		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
 		self.PendingRetryReady = false
+		self.PendingRequestId = requestId
 		self:Render()
 		return self.PendingRequestId
 	end
@@ -1390,7 +1394,15 @@ script SkillChoiceUILogic extends Logic
 		if isvalid(selected) then selected.TextGUIRendererComponent.Text = self.StatusText.Text end
 		local operation = self.RetirementJobId ~= "" and "ClaimLifecycleJob" or "StartRetirement"
 		local requestId = self:BeginOwnedRequest(operation, "retire-")
-		self:DispatchOwnedRequest()
+		if requestId ~= "" and not self:DispatchOwnedRequest() then
+			-- Nothing reached the server, so keep the confirm button usable instead of "verifying" forever.
+			log_warning("DE-SKILL RETIREMENT_DISPATCH_SKIPPED operation=" .. operation)
+			self:InvalidatePendingRequest()
+			self.RetirementMessage = ""
+			self.StatusText.Text = ""
+			if isvalid(selected) then selected.TextGUIRendererComponent.Text = "" end
+			self:Render()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1398,6 +1410,15 @@ script SkillChoiceUILogic extends Logic
 		-- Retain uncertain request identity; a confirmed start is followed by its one owned claim.
 		if envelope.ok ~= true then
 			self:InvalidatePendingRequest()
+			local requiredLevel = tonumber(self._T.retireRequiredLevel) or 0
+			if envelope.code == "RETIRE_LEVEL_REQUIRED" then
+				self.RetirementMessage = requiredLevel > 0 and _PresentationCopyCatalogLogic:FormatLegacy(
+					_PresentationCopyCatalogLogic:Text("ui.maintenance.lifecycle.retire_level_required"), { tostring(requiredLevel) })
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.level_required")
+				self.StatusText.Text = self.RetirementMessage
+				self:Render()
+				return
+			end
 			self.RetirementMessage = envelope.code == "RETIREMENT_RULE_CHANGED"
 				and _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.rule_changed")
 				or (envelope.code == "SAVE_FAILED" and _PresentationCopyCatalogLogic:Text("ui.character.067")

@@ -168,7 +168,10 @@ script WarehousePresentationLogic extends Logic
 		ctx.growthItemsTabButton.Entity.Enable = false
 		self:Control("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(active and "ui.warehouse.title" or "ui.warehouse.maintenance")
 		self:ApplyHeader(active)
-		self:Control("WarehousePickerDim").Enable = active and self.PickerOpen
+		local pickerDim = self:Control("WarehousePickerDim")
+		pickerDim.Enable = active and self.PickerOpen
+		-- The window is 1920 wide; wider screens and mobile notch strips would stay undimmed beside it.
+		if pickerDim.Enable then _UIViewportLayoutLogic:CoverScreen(pickerDim, 64) end
 		ctx.characterRail.Enable = active and self.PickerOpen or (not active and ctx.getCurrentTab() ~= "SPECIAL")
 		ctx.characterRail.UITransformComponent.anchoredPosition = active and Vector2(0,0) or Vector2(-640,-90)
 		local empty = self:Control("EquipmentTab/EquipmentGridPanel/EmptyText")
