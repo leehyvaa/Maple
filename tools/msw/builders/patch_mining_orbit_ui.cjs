@@ -15,12 +15,7 @@ function apply(b) {
   const costume = {...b.getComponent('ScreenRoot/ActivityRoot/Guardian','MOD.Core.CostumeManagerComponent'),
     CustomOneHandedWeaponEquip:'',CustomTwoHandedWeaponEquip:'',CustomSubWeaponEquip:''};
   b.upsertComponent(p('Miner/Avatar'),'MOD.Core.CostumeManagerComponent',costume);
-  b.empty(p('Miner/Pickaxe'), {pos:[-32,25],rect_size:[100,150]});
-  order(p('Miner/Pickaxe'),25);
-  b.line(p('Miner/Pickaxe/Handle'), {points:[{pos:[0,-12],color:'#64482D',width:10},{pos:[0,60],color:'#C7A267',width:10}],is_flexible:false,rect_size:[100,150]});
-  b.line(p('Miner/Pickaxe/HandleLight'), {points:[{pos:[-2,-8],color:'#E4C894',width:2},{pos:[-2,57],color:'#E4C894',width:2}],is_flexible:false,rect_size:[100,150]});
-  b.polygon(p('Miner/Pickaxe/Head'), {points:[[-39,46],[-31,62],[-12,73],[12,73],[31,62],[39,46],[14,61],[-14,61]].reverse(),color:'#9FCBD3',rect_size:[100,150]});
-  b.line(p('Miner/Pickaxe/HeadEdge'), {points:[[-39,46],[-31,62],[-12,73],[12,73],[31,62],[39,46]].map(pos=>({pos,color:'#E1F5EF',width:2})),is_flexible:false,rect_size:[100,150]});
+  applyMinerPickaxe(b);
   applyGauge(b);
   b.patch(p('Impact'), {pos:[0,0],enable:false});
   b.panel(p('Footer'), {pos:[0,-300],rect_size:[820,222],color:'#10232B',alpha:.94,raycast:false});
@@ -102,7 +97,17 @@ function applyBar(b) {
   b.patchComponent(p('Bar/Needle/Head'), 'MOD.Core.UITransformComponent', {UIRotation:{x:0,y:0,z:45}});
   return b;
 }
-module.exports={apply,applyGauge,applyBar};
+// 2026-10-15: the miner swings MapleStory's own 곡괭이 (two-handed avatar weapon) with the native swingT1/walk2
+// actions (ManualExplorationMiningPresenterLogic.Pose); the hand-drawn vector pickaxe is removed.
+const MINER_PICKAXE = '18a44a9f39a94633b56902492e5b7da6';
+function applyMinerPickaxe(b) {
+  const p = name => `${BASE}/MiningPanel/${name}`;
+  b.patchComponent(p('Miner/Avatar'), 'MOD.Core.CostumeManagerComponent',
+    {CustomOneHandedWeaponEquip:'', CustomSubWeaponEquip:'', CustomTwoHandedWeaponEquip:MINER_PICKAXE});
+  if (b.find(p('Miner/Pickaxe'))) b.remove(p('Miner/Pickaxe'));
+  return b;
+}
+module.exports={apply,applyGauge,applyBar,applyMinerPickaxe,MINER_PICKAXE};
 if(require.main===module) {
   const {UIBuilder}=require('./lib/project_ui_builder.cjs');
   const b=UIBuilder.read('ui/ManualExplorationUI.ui');

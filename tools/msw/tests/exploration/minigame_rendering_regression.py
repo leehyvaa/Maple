@@ -155,11 +155,10 @@ class RenderingPort:
             local function snapshot(elapsed)
                 g:Frame(r,elapsed)
                 local m=g:Part('MiningPanel/Miner').UITransformComponent.anchoredPosition
-                local p=g:Part('MiningPanel/Miner/Pickaxe').UITransformComponent
                 local e=g:Part(gaugePath or 'MiningPanel/Bar')
-                trace[#trace+1]=string.format('%.17g,%.17g;%.17g,%.17g,%.17g;%s;%s',
-                    m.x,m.y,p.anchoredPosition.x,p.anchoredPosition.y,p.UIRotation.z,
-                    tostring(e.Enable),tostring(g:Part('MiningPanel/Miner/Avatar').AvatarGUIRendererComponent.FlipX))
+                -- The pickaxe is now the avatar's own weapon (native swing), so only placement, gauge and facing are traced.
+                trace[#trace+1]=string.format('%.17g,%.17g;%s;%s',
+                    m.x,m.y,tostring(e.Enable),tostring(g:Part('MiningPanel/Miner/Avatar').AvatarGUIRendererComponent.FlipX))
             end
             for _,orbit in ipairs({45,-45,-135,-225})do
                 r.orbitAngle=orbit;r.phase='ACTIVE'
@@ -236,7 +235,7 @@ class MiniGameRenderingRegression(unittest.TestCase):
             assert(resets==3, 'new session must repaint')
         ''')
 
-    def test_active_mining_only_updates_moving_pickaxe(self):
+    def test_active_mining_writes_nothing_per_frame(self):
         port = RenderingPort()
         port.lua.execute('''
             writes={};local r={phase='ACTIVE',angle=-45,orbitAngle=45}
@@ -245,7 +244,7 @@ class MiniGameRenderingRegression(unittest.TestCase):
             for i=1,120 do r.angle=-45+i*.5;g:Frame(r,0) end
             assert((writes.anchoredPosition or 0)==0 and (writes.FlipX or 0)==0)
             assert((writes.UIScale or 0)==0 and (writes.Enable or 0)==0)
-            assert(writes.UIRotation==120, 'keep every visible pickaxe frame')
+            assert((writes.UIRotation or 0)==0, 'the native avatar swing needs no per-frame transform writes')
         ''')
 
     def test_arrow_hud_keeps_each_timer_frame_and_updates_score_on_change(self):

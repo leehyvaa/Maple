@@ -43,14 +43,21 @@ class MiniGameTimingRegression(unittest.TestCase):
             _ManualExplorationMiningArtLogic={Prepare=function() end,DrawBarZone=function() end}
             TextHorizontalAlignmentOption={Left=1,Center=2,Right=4}
             MapleAvatarBodyActionState={Stand='Stand',Walk='Walk'}
-            SpriteAnimClipPlayType={Onetime='Onetime'}
+            SpriteAnimClipPlayType={Onetime='Onetime',Loop='Loop'}
+            Environment=Environment or {}
+            Environment.IsPublishedPlay=Environment.IsPublishedPlay or function() return false end
+            poses={}
+            minerBody={SendEvent=function(_,e) table.insert(poses,e) end}
+            function ActionStateChangedEvent(core,parts,rate,playType,first,last)
+                return {CoreActionName=core,PartsActionName=parts,PlayRate=rate,PlayType=playType,StartFrameIndex=first,EndFrameIndex=last}
+            end
             _AvatarMotionPresenterLogic={PlayCustomAction=function() return true end,
                 PlayBodyActionState=function() return true end}
             local parts={}
             _EntityService={GetEntityByPath=function(self,p)
                 if not parts[p] then parts[p]={Enable=true,TextGUIRendererComponent={Padding=RectOffset(0,0,0,0)},
                     SpriteGUIRendererComponent={},UITransformComponent={RectSize=Vector2(680,12),anchoredPosition=Vector2(0,0)},
-                    AvatarGUIRendererComponent={GetBodyEntity=function() return {} end},CostumeManagerComponent={},
+                    AvatarGUIRendererComponent={GetBodyEntity=function() return minerBody end},CostumeManagerComponent={},
                     LineGUIRendererComponent={Points={Clear=function() end,Add=function() end}}}
                     if p:match('/MiningKeycap$') then parts[p].Enable=false end
                 end
@@ -122,8 +129,15 @@ class MiniGameTimingRegression(unittest.TestCase):
                 assert(math.abs(needle.x-r.angle/r.layout.span*track)<0.0001, 'needle x must map the judged value onto the bar')
                 local miner=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
                 local side=miner.x>=0 and 1 or -1
-                local axe=g:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
-                assert(math.abs(axe.UIRotation.z-side*(45-r.angle))<0.0001, 'pickaxe windup must follow the bar needle')
+                assert(g:FindPart('MiningPanel/Miner/Avatar').AvatarGUIRendererComponent.FlipX==(side<0), 'miner faces the ore')
+                if r.phase=='ACTIVE' or r.phase=='READY' then assertMinerPose('swingT1','Loop',0,0) end
+            end
+            function assertMinerPose(action,playType,first,last,rate)
+                -- The miner uses MapleStory's own pickaxe swing on the avatar body, never a drawn pickaxe.
+                local e=poses[#poses]
+                assert(e~=nil and e.CoreActionName==action and e.PartsActionName==action, 'pose '..action..' got '..tostring(e and e.CoreActionName))
+                assert(e.PlayType==playType and e.StartFrameIndex==first and e.EndFrameIndex==last)
+                if rate~=nil then assert(math.abs(e.PlayRate-rate)<1e-9) end
             end
         ''')
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
@@ -288,55 +302,46 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(#completed==1 and completed[1]==64)
         ''')
 
-    def test_pickaxe_tracks_needle_on_same_tick_and_bounces_in_all_quadrants(self):
+    def test_needle_tracks_bar_while_miner_holds_native_windup_in_all_quadrants(self):
         self.lua.execute('''
             fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
             local r=g._T.round; advance(0.651)
-            local axe=g:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
-            local needle=g:FindPart(r.layout.needle).UITransformComponent
             for _,orbit in ipairs({45,-45,-135,-225}) do
                 r.orbitAngle=orbit; r.angle=-45; r.direction=1
                 r.phaseAt=_UtilLogic.ElapsedSeconds; g:Sample(r)
-                local initialAxe=axe.UIRotation.z
                 local frame=g:FindPart('MiningPanel/Bar').UITransformComponent
-                local side=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition.x>=0 and 1 or -1
                 local frameX,frameY=frame.anchoredPosition.x,frame.anchoredPosition.y
                 assertMiningGaugeCorner(); assertMiningNeedleMatchesPickaxe()
+                local sent=#poses
                 for _,dt in ipairs({0.2,0.3,0.4,0.29}) do
                     advance(dt)
                     assertMiningNeedleMatchesPickaxe()
-                    assert((axe.UIRotation.z-initialAxe)*side<0 and r.hits==0)
+                    assert(r.hits==0 and #poses==sent, 'the held windup is not re-sent every tick')
                     assert(frame.anchoredPosition.x==frameX and frame.anchoredPosition.y==frameY, 'bar must stay still while the needle swings')
                 end
-                local beforeBounce=axe.UIRotation.z
                 advance(0.11)
-                assert(r.direction==-1 and (axe.UIRotation.z-beforeBounce)*side>0)
+                assert(r.direction==-1)
                 assertMiningNeedleMatchesPickaxe(); assertMiningGaugeCorner()
             end
         ''')
 
-    def test_pickaxe_strike_starts_at_pressed_angle_without_pose_jump(self):
+    def test_hit_plays_one_native_pickaxe_swing_then_walks_and_rewinds(self):
         self.lua.execute('''
             local g=_ManualExplorationMiniGameTimingLogic
-            local axe=g:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
             for _,orbit in ipairs({45,-45,-135,-225}) do
                 fixture('MINING'); local r=g._T.round; r.orbitAngle=orbit
                 advance(0.651); advance(0.2)
-                local miner=g:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
-                local side=miner.x>=0 and 1 or -1
-                local before=axe.UIRotation.z
-                -- Press between render ticks: both visuals consume the same remaining delta.
+                assertMinerPose('swingT1','Loop',0,0)
                 _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
                 g:Press(); g:Press()
-                local pressed=axe.UIRotation.z; local angle=r.angle
                 assert(r.phase=='FEEDBACK' and r.hits==1)
-                assert(math.abs(pressed-before+side*75*0.05)<0.0001)
-                assertMiningNeedleMatchesPickaxe()
-                advance(0.15)
-                local strike=side*(miner.y>-40 and 110 or 65)
-                assert(r.angle==angle and math.abs(axe.UIRotation.z-strike)<0.0001)
-                advance(0.15)
-                assert(math.abs(axe.UIRotation.z-pressed)<0.0001)
+                assertMinerPose('swingT1','Onetime',0,2147483647,2.7)
+                local strikes=#poses
+                advance(0.15); assert(#poses==strikes, 'one swing per hit')
+                advance(0.16); assert(r.phase=='MOVING')
+                assertMinerPose('walk2','Loop',0,2147483647)
+                advance(0.49); assert(r.phase=='ACTIVE')
+                assertMinerPose('swingT1','Loop',0,0)
             end
         ''')
 
