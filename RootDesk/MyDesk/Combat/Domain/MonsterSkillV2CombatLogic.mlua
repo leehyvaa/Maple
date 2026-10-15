@@ -2,88 +2,65 @@
 script MonsterSkillV2CombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method integer Ticks(number seconds)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillPrimitiveLogic:Ticks(seconds)
-	end
-	@ExecSpace("ServerOnly")
-	method number Reach(table source, table skill)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillRangePolicyLogic:Reach(source, skill)
-	end
-	@ExecSpace("ServerOnly")
 	method void Initialize(table unit)
-		-- Delegate the shared contract to its independent owner.
+		-- A battle owns normalized passive rules and all transient effect state.
+		_MonsterSkillV2PassiveLogic:InitializePassives(unit)
+		unit.monsterDots={}
+		unit.monsterHitSerial=0
+		unit.monsterControlUntil,unit.monsterChaseUntil,unit.monsterHealReductionUntil=0,0,0
+		unit.monsterHealReductionBp,unit.monsterCastKey,unit.monsterPrimary=0,nil,nil
 		_CombatSkillPrimitiveLogic:Initialize(unit)
 	end
 	@ExecSpace("ServerOnly")
-	method number Distance(table a, table b)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillRangePolicyLogic:Distance(a, b)
-	end
-	@ExecSpace("ServerOnly")
-	method table Targets(table source, table center, table units, integer maximum, number radius, boolean allies, boolean excludeSelf)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillPrimitiveLogic:Targets(source, center, units, maximum, radius, allies, excludeSelf)
-	end
-	@ExecSpace("ServerOnly")
-	method void Cue(table ctx, string kind, table target, table extra)
-		-- Delegate the shared contract to its independent owner.
-		_CombatSkillPrimitiveLogic:Cue(ctx, kind, target, extra)
-	end
-	@ExecSpace("ServerOnly")
-	method table Stat(table ctx, table target, string field, number bp, number seconds, string suffix)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillPrimitiveLogic:Stat(ctx, target, field, bp, seconds, suffix)
-	end
-	@ExecSpace("ServerOnly")
-	method void Heal(table ctx, table target, number amount)
-		-- Delegate the shared contract to its independent owner.
-		_CombatSkillPrimitiveLogic:Heal(ctx, target, amount)
-	end
-	@ExecSpace("ServerOnly")
-	method boolean Damage(table ctx, table target, number coefficient, table extra)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillPrimitiveLogic:Damage(ctx, target, coefficient, extra)
-	end
-	@ExecSpace("ServerOnly")
-	method void Control(table ctx, table target, string kind, number seconds)
-		-- Delegate the shared contract to its independent owner.
-		_CombatSkillPrimitiveLogic:Control(ctx, target, kind, seconds)
-	end
-	@ExecSpace("ServerOnly")
-	method void Schedule(table ctx, table target, table operation, number delay)
-		-- Delegate the shared contract to its independent owner.
-		_CombatSkillPrimitiveLogic:Schedule(ctx, target, operation, delay)
-	end
-	@ExecSpace("ServerOnly")
 	method void Strike(table context)
-		-- One cast owns target fan-out, source buffs, movement and delayed effects.
+		-- One interpreter owns casts and collider-delivered impacts from either input format.
 		local source,target=context.source,context.target
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,context.effect) then return end
 		if _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,context.tick or 0) then return end
-		local rule=context.effect.parameters.v2
+		local rule=context.effect.executionRule or _MonsterSkillExecutionPolicyLogic:NormalizeActiveRule(context.effect.parameters)
 		local tick=context.tick or 0
 		local key=context.effect.skillId..":"..tostring(tick)
-		if source.v2LastCast == key or target == nil then return end
-		if (not source.alive or source.hp <= 0) and not context.effect.v2ProjectileImpact then return end
-		source.v2LastCast=key
-		local ctx={source=source,units=context.units,cues=context.cues,tick=tick,rng=context.rng,
+		local primary=true
+		if target == nil then return end
+		if rule.hitDelivery == "COLLIDER" then
+			if source.hp<=0 or target.hp<=0 then return end
+			local impactKey=tostring(tick)..":"..context.effect.skillId
+			if source.monsterCastKey~=impactKey then source.monsterCastKey=impactKey source.monsterPrimary=target.id end
+			primary=source.monsterPrimary==target.id
+		else
+			if source.v2LastCast == key then return end
+			if (not source.alive or source.hp <= 0) and not context.effect.v2ProjectileImpact then return end
+			source.v2LastCast=key
+		end
+		local ctx={source=source,units=context.units or {},cues=context.cues or {},tick=tick,rng=context.rng or {},
 			projectiles=context.projectiles or {},id=context.effect.skillId,rule=rule,root=source.id..":"..key,impactId=context.effect.basicAttackId,
-			skill=_CombatDamageCalculationLogic:CaptureSkillMetadata(context.effect.originSkill or _CombatDamageCalculationLogic:GetActionSkill(source,context.effect)),actionSkill=context.effect.actionSkill}
+			skill=_CombatDamageCalculationLogic:CaptureSkillMetadata(context.effect.originSkill or _CombatDamageCalculationLogic:GetActionSkill(source,context.effect)),actionSkill=context.effect.actionSkill,
+			impactEffect=context.effect,primary=primary}
 		ctx.origin=context.effect.v2LaunchOrigin or {cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,rangeCells=source.rangeCells,positionMilli=source.positionMilli}
 		for _, op in ipairs(rule.ops or {}) do
 			if op.op == "MOVE" then _MonsterSkillV2SpatialLogic:Move(ctx,target,op) end
+			if op.phase == "CAST" then _MonsterSkillV2EffectLogic:Apply(ctx,target,op) end
 		end
+		if rule.castOnly then return end
 		local targets={target}
-		if (rule.targets or 1)>1 then
-			targets=self:Targets(source,target,ctx.units,rule.targets,rule.radius or source.rangeCells or 1,false,false)
+		if rule.shape == "CHAIN_INTERVAL" then
+			targets=self:ChainTargets(ctx,target)
+		elseif rule.shape ~= "IMPACT" and (rule.targets or 1)>1 then
+			targets=_CombatSkillPrimitiveLogic:Targets(source,target,ctx.units,rule.targets,rule.radius or source.rangeCells or 1,false,false)
 			if rule.shape == "LINE" then targets=_MonsterSkillV2SpatialLogic:LineTargets(ctx,target) end
 		end
 		local selfApplied={}
 		for index,victim in ipairs(targets) do
 			local coefficient=rule.coefficientBp or 0
-			if index>1 then coefficient=coefficient*(rule.secondaryBp or 10000)/10000 end
+			if (rule.lowHpBonusBp or 0)>0 and victim.hp<=victim.maxHp*_CombatRuntimeCatalogLogic:GetInteger("MONSTER_EXECUTE_TARGET_HP_BP")/10000 then
+				coefficient=math.floor(coefficient*(10000+rule.lowHpBonusBp)/10000)
+			end
+			if rule.hitDelivery == "COLLIDER" then
+				if not primary then coefficient=math.floor(coefficient*(rule.secondaryBp or 10000)/10000) end
+			else
+				if index>1 then coefficient=coefficient*(rule.secondaryBp or 10000)/10000 end
+			end
+			if rule.chainFalloffBp ~= nil then coefficient=math.floor(coefficient*(rule.chainFalloffBp/10000)^(index-1)) end
 			if rule.rangeBonus then coefficient=coefficient*(1+math.min(.2,math.max(0,(source.rangeCells or 1)-1)*.1)) end
 			if rule.debuffBonusBp ~= nil then
 				local count=_MonsterSkillV2EffectLogic:CountDebuffKinds(victim,ctx.units,tick)
@@ -94,23 +71,27 @@ script MonsterSkillV2CombatLogic extends Logic
 					coefficient=coefficient+op.fallbackBp
 				end
 			end
-			local landed,hits=coefficient<=0,0
+			local deliversDamage=coefficient>0
+			local landed=coefficient<=0
+			if rule.hitDelivery == "COLLIDER" then
+				-- A rounded zero hit still owns accuracy/proc/status semantics when base damage was authored.
+				deliversDamage=rule.coefficientBp>0
+				landed=rule.coefficientBp==0
+			end
+			local hits=0
 			local lastHitTick=_SharedBossCombatPolicyLogic ~= nil
 				and _SharedBossCombatPolicyLogic:ReadLastHitTick(victim,source) or (victim.lastHitTick or -1000000)
 			local blocked=tick-lastHitTick<(victim.hitIFrameTicks or 0)
 			for hit=1,rule.hits or 1 do
-				if coefficient>0 and not blocked and hit>(context.effect.v2ReflectedHits or 0) then
-					local ok=self:Damage(ctx,victim,math.floor(coefficient/(rule.hits or 1)),{
-						monsterDerived=false,evolutionDerived=false,forcedCriticalBp=rule.forcedCriticalBp,
-						ignoreDefenseRateBp=rule.ignoreDefenseBp or 0,v2BasicHit=rule.basicHits == true,
-						v2OnHitBp=rule.onHitBp or 10000,v2HitIndex=hit,v2SuppressCriticalProc=hit>1})
+				if deliversDamage and not blocked and hit>(context.effect.v2ReflectedHits or 0) then
+					local ok=self:StrikeHit(ctx,victim,math.floor(coefficient/(rule.hits or 1)),hit)
 					if ok then landed=true hits=hits+1 end
 				end
 			end
 			ctx.hitCount=hits
-			if landed then
+			if landed and (rule.hitDelivery ~= "COLLIDER" or victim.hp>0) then
 				for opIndex,op in ipairs(rule.ops or {}) do
-					if op.op ~= "MOVE" then
+					if op.op ~= "MOVE" and op.phase ~= "CAST" and (not op.primaryOnly or primary) then
 						local once=op.target == "SELF" or op.target == "ALLIES" or op.op == "ALLY_STAT" or op.op == "ARM_ALLIES" or op.op == "HEAL_ALLIES"
 						if not once or not selfApplied[opIndex] then
 							selfApplied[opIndex]=true
@@ -120,17 +101,78 @@ script MonsterSkillV2CombatLogic extends Logic
 				end
 			end
 		end
-		if ctx.impactId == nil then self:Cue(ctx,"UNIQUE_EFFECT",target,{visualSkillId=ctx.id,eventKind="MONSTER_V2"}) end
+		if rule.hitDelivery ~= "COLLIDER" and ctx.impactId == nil then _CombatSkillPrimitiveLogic:Cue(ctx,"UNIQUE_EFFECT",target,{visualSkillId=ctx.id,eventKind="MONSTER_V2"}) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChainTargets(table ctx, table target)
+		-- Interval chains retain their primary and stable distance/id order before applying falloff.
+		local source=ctx.source
+		local skill=_CombatDamageCalculationLogic:GetActionSkill(source,ctx.impactEffect)
+		local candidates=_CombatColliderLogic:CollectCandidatesInInterval(ctx.units,source,_CombatColliderLogic:AttackInterval(source,target,skill),target.team)
+		table.sort(candidates,function(a,b)
+			local da,db=math.abs(a.positionMilli-target.positionMilli),math.abs(b.positionMilli-target.positionMilli)
+			if da~=db then return da<db end return a.id<b.id
+		end)
+		local targets={target}
+		for _,candidate in ipairs(candidates) do
+			if candidate.id~=target.id and #targets<ctx.rule.targets then table.insert(targets,candidate) end
+		end
+		return targets
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StrikeHit(table ctx, table target, number coefficient, integer hit)
+		-- Delivery selects hit metadata; both forms use the same authoritative damage pipeline.
+		local rule=ctx.rule
+		if rule.hitDelivery == "COLLIDER" then
+			if target.hp<=0 then return false end
+			local serial=target.monsterHitSerial or 0
+			local effect={kind="DAMAGE",coefficientBp=coefficient,damageType=rule.damageType,
+				element=rule.element,elementShareBp=rule.element~="" and 10000 or 0,
+				hitBonusBp=rule.hitBonusBp,ignorePhysicalReductionBp=rule.ignorePhysicalReductionBp,
+				ignoreHitIFrame=hit>1,skillId=ctx.id,actionSkill=ctx.actionSkill,originSkill=ctx.impactEffect.originSkill}
+			_CombatSkillPrimitiveLogic:DispatchDamage(ctx.source,target,effect,ctx.units,{},ctx.cues,ctx.tick,ctx.rng or {},10000)
+			return (target.monsterHitSerial or 0)>serial
+		end
+		return _CombatSkillPrimitiveLogic:Damage(ctx,target,coefficient,{monsterDerived=false,evolutionDerived=false,
+			forcedCriticalBp=rule.forcedCriticalBp,ignoreDefenseRateBp=rule.ignoreDefenseBp or 0,
+			v2BasicHit=rule.basicHits == true,v2OnHitBp=rule.onHitBp or 10000,
+			v2HitIndex=hit,v2SuppressCriticalProc=hit>1})
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer FindNextTick(table unit, integer currentTick, integer maxTicks)
-		-- Delegate the shared contract to its independent owner.
-		return _CombatSkillPrimitiveLogic:FindNextTick(unit, currentTick, maxTicks)
+		-- One event-clock boundary covers source jobs and target-owned effects.
+		return math.min(_CombatSkillPrimitiveLogic:FindNextTick(unit,currentTick,maxTicks),
+			self:FindIncomingTick(unit,currentTick,maxTicks))
 	end
+
+	@ExecSpace("ServerOnly")
+	method integer FindIncomingTick(table unit, integer currentTick, integer maxTicks)
+		-- Target-owned records retain their stored deadlines without reinterpretation or writes.
+		local nextTick=maxTicks+1
+		if unit==nil or unit.alive~=true or (unit.hp or 0)<=0 then return nextTick end
+		local function consider(tick)
+			if tick~=nil then nextTick=math.min(nextTick,math.max(currentTick+1,tick)) end
+		end
+		if (unit.monsterHealReductionBp or 0)>0 then consider(unit.monsterHealReductionUntil or 0) end
+		for _,dot in pairs(unit.monsterDots or {}) do
+			if dot~=nil then consider(dot.nextTick) consider(dot.expireTick) end
+		end
+		return math.min(nextTick,_MonsterSkillV2PassiveLogic:NextTick(unit,currentTick,maxTicks))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickIncomingEffects(table units, table cues, integer tick, table rng)
+		-- Incoming periodic damage has an explicit phase before scheduled source work.
+		for _,unit in ipairs(units) do _MonsterSkillV2EffectLogic:TickIncomingEffects(unit,units,cues,tick,rng) end
+	end
+
 	@ExecSpace("ServerOnly")
 	method void Tick(table units, table projectiles, table cues, integer tick, table rng)
 		-- Drain a detached due-job list so scheduled child actions cannot execute twice in one tick.
+		self:TickIncomingEffects(units,cues,tick,rng)
 		for _,unit in ipairs(units) do
 			local due,pending={},{}
 			for _,job in ipairs(unit.v2Jobs or {}) do table.insert(job.tick<=tick and due or pending,job) end

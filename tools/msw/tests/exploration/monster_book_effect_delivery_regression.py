@@ -59,7 +59,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             })
 
         self.h.lua.globals()._DataService = self.h.lua.table_from({"GetTable": table})
-        for name in ("MonsterSkillCatalogLogic", "CombatSkillCatalogLogic", "MonsterSkillCombatLogic",
+        for name in ("MonsterSkillCatalogLogic", "CombatSkillCatalogLogic", "MonsterSkillV2CombatLogic",
                      "UniqueSkillEvolutionCatalogLogic"):
             self.h.load_class(name)
         self.h.classes.pop("HeadlessCombatUnitTargetLogic")
@@ -92,7 +92,7 @@ class MonsterBookEffectDeliveryRegression(unittest.TestCase):
             function initializeBookBattleUnits(units)
                 -- These focused fixtures bypass InitializeBattleState; run its authored unit setup.
                 for _, unit in ipairs(units) do
-                    _MonsterSkillCombatLogic:Initialize(unit)
+                    _MonsterSkillV2CombatLogic:Initialize(unit)
                     _PlacementCombatManaLogic:Initialize(unit)
                 end
             end

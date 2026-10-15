@@ -40,12 +40,12 @@ class MonsterSkills(unittest.TestCase):
             rows = self.rows[name]
             return h.lua.table_from({'GetRowCount': lambda _:len(rows), 'GetCell':lambda _,i,k:rows[i-1].get(k,'')})
         h.lua.globals()._DataService = h.lua.table_from({'GetTable':table})
-        for name in ['MonsterSkillCatalogLogic','MonsterSkillCombatLogic','CombatSkillCatalogLogic',
+        for name in ['MonsterSkillCatalogLogic','MonsterSkillV2CombatLogic','CombatSkillCatalogLogic',
                      'SkillMasteryScalingLogic','FixedPointMathLogic','HeadlessCombatEffectLogic',
                      'HeadlessCombatDamageResolutionLogic','CombatColliderLogic','PlacementCombatGridLogic',
                      'HeadlessCombatTargetSelectionLogic','SkillShowcaseUILogic',
                      'HeadlessCombatHitPipelineLogic','HeadlessCombatVitalEffectLogic',
-                     'MonsterSkillPassiveLogic','CombatManaStateLogic', 'CombatTimingPolicyLogic','UniqueSkillEffectPolicyLogic']:
+                     'MonsterSkillV2PassiveLogic','CombatManaStateLogic', 'CombatTimingPolicyLogic','UniqueSkillEffectPolicyLogic']:
             h.load_class(name)
         h.load_class('HeadlessCombatUnitTargetLogic', only={'ResolveMonsterBookLoadout', 'AppendBossExtraSkill', 'BuildBossTierLoadout'})
         h.lua.globals().SKILL_COUNT = SKILL_COUNT
@@ -103,7 +103,7 @@ class MonsterSkills(unittest.TestCase):
                     local rule=_MonsterSkillCatalogLogic:Get('skill_monster_'..passive)
                     _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1])
                 end
-                _MonsterSkillCombatLogic:Initialize(a);_MonsterSkillCombatLogic:Initialize(b)
+                _MonsterSkillV2CombatLogic:Initialize(a);_MonsterSkillV2CombatLogic:Initialize(b)
                 units,cues={a,b},{}
             end
             function cast(monster,tick)
@@ -195,7 +195,7 @@ class MonsterSkills(unittest.TestCase):
                     assert(#cues>0,id..' produced no effect')
                 else
                     passive=passive+1
-                    _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1]);_MonsterSkillCombatLogic:Initialize(a)
+                    _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1]);_MonsterSkillV2CombatLogic:Initialize(a)
                     assert(#a.monsterPassives==1,id)
                 end
             end
@@ -238,7 +238,7 @@ class MonsterSkills(unittest.TestCase):
             local passive=_HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({monsterId='mon_slime',
                 bookSkillId='skill_monster_mon_slime'})
             b.modifiers=passive.modifiers
-            _MonsterSkillCombatLogic:Initialize(b)
+            _MonsterSkillV2CombatLogic:Initialize(b)
             _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,
                 {kind='DAMAGE',coefficientBp=20000,damageType='PHYSICAL'},units,{},cues,1,{},10000)
             assert(b.hp==800 and b.shieldStacks[1].amount==60,b.hp)
@@ -371,7 +371,7 @@ class MonsterSkills(unittest.TestCase):
     def test_dot_runs_three_times_without_passive_recursion(self):
         self.runlua('''
             setup();cast('mon_fire_boar');local hp=b.hp
-            for tick=2,31 do _MonsterSkillCombatLogic:Tick(units,cues,tick,{}) end
+            for tick=2,31 do _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,tick,{}) end
             assert(b.hp==hp-60,b.hp);assert(next(b.monsterDots)==nil)
         ''')
 
@@ -389,9 +389,9 @@ class MonsterSkills(unittest.TestCase):
     def test_low_hp_heal_once_and_no_revive(self):
         self.runlua('''
             setup('mon_fire_pyrope');a.hp=300
-            _MonsterSkillCombatLogic:Tick(units,cues,1,{});assert(a.hp==450,a.hp)
-            a.hp=300;_MonsterSkillCombatLogic:Tick(units,cues,2,{});assert(a.hp==300)
-            setup('mon_fire_pyrope');a.hp=0;_MonsterSkillCombatLogic:Tick(units,cues,1,{});assert(a.hp==0)
+            _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,1,{});assert(a.hp==450,a.hp)
+            a.hp=300;_MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,2,{});assert(a.hp==300)
+            setup('mon_fire_pyrope');a.hp=0;_MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,1,{});assert(a.hp==0)
         ''')
 
     def test_frozen_passive_healing_does_not_borrow_a_later_action_tag(self):
@@ -417,16 +417,16 @@ class MonsterSkills(unittest.TestCase):
                     local current=a.resolvingSkill
                     local state=a.monsterPassives[1]
                     local parameters=_HttpService:JSONEncode(state.p)
-                    _MonsterSkillCombatLogic:Tick(units,cues,1,{})
+                    _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,1,{})
                     assert(a.hp==300+case.heal,'frozen passive healing borrowed an unrelated action tag: '..a.hp)
                     assert(state.used and a.resolvingSkill==current)
                     assert(_HttpService:JSONEncode(state.p)==parameters)
                     local count=#cues
-                    a.hp=300;_MonsterSkillCombatLogic:Tick(units,cues,2,{})
+                    a.hp=300;_MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,2,{})
                     assert(a.hp==300 and #cues==count,'a consumed passive must not heal twice')
                     setup(string.sub(case.id,#'skill_monster_'+1))
                     a.hp=0;a.resolvingSkill=laterLuckySkill
-                    _MonsterSkillCombatLogic:Tick(units,cues,1,{})
+                    _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,1,{})
                     assert(a.hp==0 and not a.monsterPassives[1].used)
                 end
             end
@@ -475,11 +475,11 @@ class MonsterSkills(unittest.TestCase):
                         local expected=math.floor(200*dot.coefficientBp/10000)
                         if originalLucky and not missing then expected=math.floor(expected*1.5) end
                         for _,tick in ipairs({11,21,31}) do
-                            _MonsterSkillCombatLogic:Tick(units,cues,tick,{})
+                            _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,tick,{})
                             assert(b.hp==hp-expected,'DOT borrowed a later action or lost original tags: '..(hp-b.hp))
                             hp=b.hp
                             local count=#cues
-                            _MonsterSkillCombatLogic:Tick(units,cues,tick,{})
+                            _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,tick,{})
                             assert(b.hp==hp and #cues==count,'one DOT pulse cannot execute twice')
                         end
                         assert(next(b.monsterDots)==nil and a.resolvingSkill==later)
@@ -496,7 +496,7 @@ class MonsterSkills(unittest.TestCase):
             assert(dot.actionSkill.id=='EXPLICIT_ORIGIN')
             skill.effect.originSkill.tags={};a.resolvingSkill={id='UNRELATED',tags={}}
             local hp=b.hp
-            _MonsterSkillCombatLogic:Tick(units,cues,11,{})
+            _MonsterSkillV2CombatLogic:TickIncomingEffects(units,cues,11,{})
             assert(b.hp==hp-30,'explicit original metadata must win and stay detached')
         ''')
 
@@ -522,8 +522,8 @@ class MonsterSkills(unittest.TestCase):
     def test_support_shield_and_slow_resistance(self):
         self.runlua('''
             setup('mon_ruins_blin');local s=cast('mon_stige')
-            _MonsterSkillCombatLogic:AfterAction(a,s,units,cues,1);assert(#a.shieldStacks==1)
-            _MonsterSkillCombatLogic:AfterAction(a,s,units,cues,2);assert(#a.shieldStacks==1)
+            _MonsterSkillV2PassiveLogic:AfterSupportAction(a,s,units,cues,1);assert(#a.shieldStacks==1)
+            _MonsterSkillV2PassiveLogic:AfterSupportAction(a,s,units,cues,2);assert(#a.shieldStacks==1)
             setup('mon_coolie_zombie');a.hp=300
             _HeadlessCombatEffectLogic:ApplyStatusKindEffect(b,a,{statusId='SLOW',durationTicks=50,magnitudeBp=2500},cues,1,10000)
             assert(a.statuses.SLOW.expireTick==31,a.statuses.SLOW.expireTick)

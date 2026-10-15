@@ -107,12 +107,6 @@ script PostSettlementGrowthQueueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BeginWithLoad(string returnAction)
-		-- Loads a fresh snapshot with default non-empty navigation.
-		self:BeginWithLoadWithOptions(returnAction, false)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void BeginWithLoadWithOptions(string returnAction, boolean navigateWhenEmpty)
 		-- Loads a fresh snapshot first when settlement payload did not include characters.
 		if self.Active then
@@ -360,29 +354,6 @@ script PostSettlementGrowthQueueLogic extends Logic
 			requestId = resolveRequest, policyKind = nextPlan.policyKind or "BALANCED" }
 		_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge,self.CurrentCharacterId, self.CurrentOfferId,
 			nextPlan.policyKind or "BALANCED", resolveRequest)
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatGainedStats(table gainedStats)
-		-- Builds a readable gained-stat summary for the level-up confirm popup.
-		if gainedStats == nil or #gainedStats == 0 then
-			return _PresentationCopyCatalogLogic:Text("ui.growthqueue.004")
-		end
-		local counts = {}
-		local order = {}
-		for _, key in ipairs(gainedStats) do
-			if counts[key] == nil then
-				counts[key] = 0
-				table.insert(order, key)
-			end
-			counts[key] += 1
-		end
-		local parts = {}
-		for _, key in ipairs(order) do
-			table.insert(parts, _ClientDisplaySettingsLogic:StatLabel(key)
-				.. " +" .. tostring(counts[key]))
-		end
-		return table.concat(parts, "  ·  ")
 	end
 
 	@ExecSpace("ClientOnly")

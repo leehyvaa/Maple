@@ -12,7 +12,7 @@ local function actor(id,team,cell)
         stableIndex=1,statuses={},shieldStacks={},modifiers={},stats={},threat=0,criticalBp=0,
         basicSkill={id="BASIC"},resolvingSkill={id="BASIC"},hitIFrameTicks=0,cooldownUntil={},
         skills={},mp=0,maxMp=3,naturalManaLastTick=0,state="IDLE",nextActionTick=0}
-    _MonsterSkillCombatLogic:Initialize(unit)
+    _MonsterSkillV2CombatLogic:Initialize(unit)
     return unit
 end
 local a,b=actor("CONTRACT_A","PARTY",19),actor("CONTRACT_B","MONSTER",20)
@@ -27,11 +27,11 @@ local function cast(id,tick)
 end
 local passive=_MonsterSkillCatalogLogic:Get("skill_monster_invader_g4_scout")
 _CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1])
-_MonsterSkillCombatLogic:Initialize(a)
+_MonsterSkillV2CombatLogic:Initialize(a)
 _MonsterSkillV2CombatLogic:Tick(units,{},cues,0,rng)
 a.hp=500
 local ctx={source=b,units=units,cues=cues,tick=1,rng=rng,id="DOT",rule={damageType="TRUE"},root="DOT"}
-_MonsterSkillV2CombatLogic:Damage(ctx,a,0,{flatDamage=50,v2Dot=true,evolutionReflection=true})
+_CombatSkillPrimitiveLogic:Damage(ctx,a,0,{flatDamage=50,v2Dot=true,evolutionReflection=true})
 check(a.hp==465,"DOT_DEFENSE hp="..tostring(a.hp))
 a.hp=500
 a.statuses.POISON={id="POISON",amount=50,tickInterval=10,nextTick=11,expireTick=100,sourceId=b.id}
@@ -41,7 +41,7 @@ a.statuses={};a.monsterPassives={};a.hp=1000
 cast("boss_dimensional_lava",20)
 local outsider=actor("CONTRACT_C","PARTY",19);table.insert(units,outsider)
 ctx.source=outsider;ctx.tick=21
-local hp=b.hp;_MonsterSkillV2CombatLogic:Damage(ctx,b,0,{flatDamage=50,v2Dot=true})
+local hp=b.hp;_CombatSkillPrimitiveLogic:Damage(ctx,b,0,{flatDamage=50,v2Dot=true})
 check(b.hp==hp,"ISOLATION_DERIVED")
 a.v2Isolation=nil;b.v2Isolation=nil
 a.v2Jobs={};b.v2Jobs={};b.v2Marks={}
@@ -70,7 +70,7 @@ b.boss=true;b.bossCombatMode="SHARED_BOSS";b.targetPartyId="CONTRACT_P1";b.commi
 cast("mon_blood_harp",70)
 check((outsider.naturalManaRateBp or 0)==0,"PARTY_BUFF_BOUNDARY")
 ctx.source=b;ctx.tick=71
-hp=outsider.hp;_MonsterSkillV2CombatLogic:Damage(ctx,outsider,0,{flatDamage=50})
+hp=outsider.hp;_CombatSkillPrimitiveLogic:Damage(ctx,outsider,0,{flatDamage=50})
 check(outsider.hp==hp,"PARTY_DAMAGE_BOUNDARY")
 local venom=_UniqueSkillEvolutionCatalogLogic:Get("unique_v2_venom",3)
 check(string.find(venom.descriptionTemplate,"주는 피해량",1,true)~=nil,"VENOM_DESCRIPTION")

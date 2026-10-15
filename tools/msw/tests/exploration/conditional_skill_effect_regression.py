@@ -114,7 +114,7 @@ class ConditionalSkillEffects(unittest.TestCase):
                 if firstPhysical then
                     _CombatSkillCatalogLogic:ApplyPassiveEffect(b,{op='MONSTER_PASSIVE',skillId='FIRST_PHYSICAL_CONTROL',
                         parameters={v2={passive='FIRST_PHYSICAL',reductionBp=5000}}})
-                    _MonsterSkillCombatLogic:Initialize(b)
+                    _MonsterSkillV2CombatLogic:Initialize(b)
                     state=b.monsterPassives[1]
                 end
                 if derived then

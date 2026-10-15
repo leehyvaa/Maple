@@ -2,18 +2,6 @@
 script MonsterSkillV2EffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method string StatDebuffKind(string field, number amount)
-		-- Compatibility entry point; the shared manager owns the behavior.
-		return _CombatStatusSemanticsLogic:StatKind(field,amount)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string DotDebuffKind(table operation)
-		-- Compatibility entry point; the shared manager owns the behavior.
-		return _CombatStatusSemanticsLogic:DotKind(operation)
-	end
-
-	@ExecSpace("ServerOnly")
 	method integer CountDebuffKinds(table target, table units, integer tick)
 		-- Adapt special counters once, then use the common semantic index.
 		_UniqueSkillEvolutionCombatLogic:RefreshDebuffs(target,units,tick)
@@ -158,9 +146,22 @@ script MonsterSkillV2EffectLogic extends Logic
 		local hostile=ctx.source.team ~= target.team
 		if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(ctx.source,target) end
 		if hostile and _MonsterSkillImpactPolicyLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return end
-		local execute=self:GetHandlers()[op.op]
+		local execute=self:GetHandlers()[op.op] or self:GetCompiledHandlers()[op.op]
 		if execute == nil then log_error("DE-MONSTER-V2 UNKNOWN_OP "..tostring(op.op)) return end
 		execute(ctx,target,op)
+	end
+
+	method table GetCompiledHandlers()
+		-- Only the input compiler emits these operations; the authored V2 schema stays closed.
+		if self._T.CompiledHandlers~=nil then return self._T.CompiledHandlers end
+		self._T.CompiledHandlers={
+			VITAL_BUFF=function(ctx,target,op) self:ApplyVitalBuff(ctx,target,op) end,
+			STATUS=function(ctx,target,op) self:ApplyStatus(ctx.source,target,op,ctx.cues,ctx.tick) end,
+			PUSH_CELL=function(ctx,target,op) self:PushCell(ctx.source,target,ctx.units,ctx.cues,ctx.tick) end,
+			HEALING_REDUCTION=function(ctx,target,op) self:ApplyHealingReduction(ctx,target,op) end,
+			TARGET_DOT=function(ctx,target,op) self:ApplyTargetDot(ctx,target,op) end,
+		}
+		return self._T.CompiledHandlers
 	end
 
 	method table GetHandlers()
@@ -204,6 +205,80 @@ script MonsterSkillV2EffectLogic extends Logic
 		}
 		self._T.OperationHandlers=handlers
 		return handlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyVitalBuff(table ctx, table target, table op)
+		-- Collider-authored support effects keep the shared vital pipeline's magnitude and cue shape.
+		local effect={kind=op.kind,valueBp=op.bp,physicalBp=op.physicalBp,magicBp=op.magicBp,
+			durationTicks=_CombatSkillPrimitiveLogic:Ticks(op.sec)}
+		_HeadlessCombatVitalEffectLogic:ApplyBuffKindEffects(ctx.source,target,effect,ctx.units,ctx.cues,ctx.tick,ctx.rng or {},10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyStatus(table source, table target, table op, table cues, integer tick)
+		-- Ordinary status execution is shared with defensive proc hooks.
+		_CombatSkillPrimitiveLogic:ApplyOrdinaryStatus(source,target,op,cues,tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushCell(table source, table target, table units, table cues, integer tick)
+		-- A one-cell displacement chooses the first free outward neighbor in the authored grid order.
+		if target.boss == true or target.controlImmune == true or target.immovable == true or target.cell == nil then return end
+		_PlacementCombatGridLogic:EnsureGeometry()
+		local occupied={}
+		for _,unit in ipairs(units) do if unit.alive then occupied[unit.cell]=true end end
+		local old,distance=target.cell,_CombatGridGeometryLogic:Distance(source.cell,target.cell)
+		for _,cell in ipairs(_PlacementCombatGridLogic.Neighbors[old] or {}) do
+			if not occupied[cell] and _CombatGridGeometryLogic:Distance(source.cell,cell)>distance then
+				local point=_CombatGridGeometryLogic:Cell(cell)
+				target.cell=cell target.gridQ=point.q target.gridR=point.r target.positionMilli=math.floor(point.x*10)
+				_HeadlessCombatResultLogic:PushCue(cues,{type="CELL_MOVE",tick=tick,unitId=target.id,fromCell=old,cell=cell})
+				break
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyHealingReduction(table ctx, table target, table op)
+		-- This timed rate has no dispellable status or presentation event in its input contract.
+		target.monsterHealReductionBp=op.bp
+		target.monsterHealReductionUntil=ctx.tick+_CombatSkillPrimitiveLogic:Ticks(_CombatRuntimeCatalogLogic:GetInteger("MONSTER_HEAL_REDUCTION_SECONDS"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyTargetDot(table ctx, table target, table op)
+		-- Target-owned pulses retain per-source identity and refresh semantics; no stored row is migrated.
+		target.monsterDots=target.monsterDots or {}
+		target.monsterDots[ctx.source.id..":"..ctx.id]={sourceId=ctx.source.id,skillId=ctx.id,coefficientBp=op.bp,
+			nextTick=ctx.tick+_CombatSkillPrimitiveLogic:Ticks(1),expireTick=ctx.tick+_CombatSkillPrimitiveLogic:Ticks(op.sec),
+			actionSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(ctx.impactEffect.originSkill
+				or _CombatDamageCalculationLogic:GetActionSkill(ctx.source,ctx.impactEffect))}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickIncomingEffects(table unit, table units, table cues, integer tick, table rng)
+		-- Drain target-owned periodic damage before source-owned jobs, including the final expiry pulse.
+		if not unit.alive or unit.hp<=0 then return end
+		if tick>=(unit.monsterHealReductionUntil or 0) then unit.monsterHealReductionBp=0 end
+		_MonsterSkillV2PassiveLogic:BeforePeriodicDamage(unit,units,cues,tick)
+		local keys={}
+		for key,_ in pairs(unit.monsterDots or {}) do table.insert(keys,key) end
+		table.sort(keys)
+		for _,key in ipairs(keys) do
+			local dot=unit.monsterDots[key]
+			if tick>=dot.nextTick and tick<=dot.expireTick then
+				dot.nextTick=tick+_CombatSkillPrimitiveLogic:Ticks(1)
+				local source=_CombatUnitLookupLogic:GetUnitById(units,dot.sourceId)
+				if source~=nil and source.alive and source.hp>0 then
+					local effect={kind="DAMAGE",coefficientBp=dot.coefficientBp,damageType="MAGICAL",element="FIRE",
+						elementShareBp=10000,ignoreHitIFrame=true,evolutionDerived=true,monsterDerived=true,
+						rootActionId=key..":"..tostring(tick),actionSkill=dot.actionSkill or _CombatDamageCalculationLogic:CaptureSkillMetadata({id=dot.skillId})}
+					_CombatSkillPrimitiveLogic:DispatchDamage(source,unit,effect,units,{},cues,tick,rng,10000)
+				end
+			end
+			if tick>=dot.expireTick then unit.monsterDots[key]=nil end
+		end
 	end
 
 	method boolean HasOperation(string operation)

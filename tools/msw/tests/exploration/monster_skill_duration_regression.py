@@ -21,9 +21,7 @@ class MonsterSkillDurationRegression(unittest.TestCase):
         for name in ["MasterDataValueLogic", "ValidationResultLogic",
                      "CombatDefinitionRepositoryLogic", "CombatRuntimeCatalogLogic"]:
             self.h.load_class(name)
-        self.h.load_class("MonsterSkillCombatLogic", {"Ticks", "Status", "GetTuning"})
-        # Status keeps its public coordinator entry point and executes the shared owner.
-        self.h.load_class("MonsterSkillPassiveLogic", {"Ticks", "Status", "GetTuning"})
+        self.h.load_class("CombatSkillPrimitiveLogic", {"Ticks", "ApplyOrdinaryStatus"})
         self.h.load_class("CombatManaStateLogic", {"SecondsToTicks"})
         self.h.load_class("CombatTimingPolicyLogic", {"SecondsToTicks"})
 
@@ -63,8 +61,8 @@ class MonsterSkillDurationRegression(unittest.TestCase):
         self.assertEqual(catalog.GetInteger(catalog, "DEFAULT_HEADLESS_TICK_MS"), 100)
         self.assertEqual(self.battle_ticks(1), 20)
         self.assertEqual(
-            self.lua.globals()._MonsterSkillCombatLogic.Ticks(
-                self.lua.globals()._MonsterSkillCombatLogic, 1
+            self.lua.globals()._CombatSkillPrimitiveLogic.Ticks(
+                self.lua.globals()._CombatSkillPrimitiveLogic, 1
             ),
             self.battle_ticks(1),
         )
@@ -82,9 +80,9 @@ class MonsterSkillDurationRegression(unittest.TestCase):
                 id='target', alive=true, hp=1000, maxHp=1000,
                 boss=false, controlImmune=false, monsterControlUntil=0,
             }
-            _MonsterSkillCombatLogic:Status(
+            _CombatSkillPrimitiveLogic:ApplyOrdinaryStatus(
                 {id='source'}, durationTarget,
-                {status='STUN', statusBp=0, statusSec=0.6}, {}, 5)
+                {kind='STUN', bp=0, sec=0.6}, {}, 5)
             """
         )
         self.assertEqual(self.lua.globals().capturedStatusDuration, self.battle_ticks(0.6))

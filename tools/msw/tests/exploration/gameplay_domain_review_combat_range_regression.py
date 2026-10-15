@@ -184,7 +184,7 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
             "HeadlessCombatDamageResolutionLogic", "HeadlessCombatVitalEffectLogic", "HeadlessCombatHitPipelineLogic",
             "CombatFormulaLogic", "CombatElementKeyLogic", "PlacementCombatManaLogic",
             "CombatManaStateLogic", "UniqueSkillEffectPolicyLogic", "UniqueSkillEvolutionRuntimeDomainLogic",
-            "FixedPointMathLogic", "UniqueSkillEvolutionCombatLogic", "MonsterSkillCombatLogic", "MonsterSkillPassiveLogic",
+            "FixedPointMathLogic", "UniqueSkillEvolutionCombatLogic", "MonsterSkillV2CombatLogic", "MonsterSkillV2PassiveLogic",
             "HeadlessCombatEngagementLogic",
         ):
             self.h.load_class(name)

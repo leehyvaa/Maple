@@ -16,7 +16,7 @@ local function actor(id,team,cell)
   stableIndex=1,statuses={},shieldStacks={},modifiers={},stats={},threat=0,criticalBp=0,hitBonusBp=10000,
   basicSkill=basic,resolvingSkill=basic,hitIFrameTicks=0,cooldownUntil={},skills={},mp=0,maxMp=3,
   naturalManaLastTick=0,state="IDLE",nextActionTick=0,speedPerTick=1}
- _MonsterSkillCombatLogic:Initialize(unit)
+ _MonsterSkillV2CombatLogic:Initialize(unit)
  return unit
 end
 local function fresh()
@@ -65,7 +65,7 @@ count=_MonsterSkillV2EffectLogic:CountDebuffKinds(b,units,1)
 expect("POISON_KINDS",count==3,count)
 a,b,units,cues,rng=fresh()
 local passive=_MonsterSkillCatalogLogic:Get("skill_monster_mon_white_fang")
-_CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1]);_MonsterSkillCombatLogic:Initialize(a)
+_CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1]);_MonsterSkillV2CombatLogic:Initialize(a)
 unique(a,"venom",2)
 cast(a,b,units,cues,rng,"invader_g1_raider",1)
 expect("ONHIT_PARTIAL",a.evolution.owned[b.id]==nil and a.evolution.basicProcProgressBp==6000,a.evolution.basicProcProgressBp)
@@ -88,7 +88,7 @@ for stage=4,5 do
 end
 a,b,units,cues,rng=fresh();b.hitIFrameTicks=2
 local previous=b.lastHitTick
-_MonsterSkillV2CombatLogic:Damage({source=a,units=units,cues=cues,tick=10,rng=rng,id="DOT",rule={},root="DOT"},b,500,{v2Dot=true})
+_CombatSkillPrimitiveLogic:Damage({source=a,units=units,cues=cues,tick=10,rng=rng,id="DOT",rule={},root="DOT"},b,500,{v2Dot=true})
 local before=b.hp;a.resolvingSkill=a.basicSkill
 _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,a.basicSkill.effect,units,{},cues,11,rng,10000)
 expect("DOT_ALLOWS_BASIC",b.hp<before and b.lastHitTick==11,before-b.hp)
@@ -194,7 +194,7 @@ expect("ISOLATION_NO_ONHIT",b.hp==1000 and external.evolution.owned[b.id]==nil,b
 cast(external,b,units,cues,rng,"mon_fire_boar",3)
 expect("ISOLATION_NO_ATTACK_DEBUFF",next(b.v2Marks)==nil and (b.v2HealingReductionBp or 0)==0,b.v2HealingReductionBp or 0)
 local ally=actor("FIX_ALLY","MONSTER",21);table.insert(units,ally)
-_MonsterSkillV2CombatLogic:Stat({source=ally,units=units,cues=cues,tick=4,id="FIX_BUFF",rule={},root="FIX_BUFF"},b,"naturalManaRateBp",800,2,"")
+_CombatSkillPrimitiveLogic:Stat({source=ally,units=units,cues=cues,tick=4,id="FIX_BUFF",rule={},root="FIX_BUFF"},b,"naturalManaRateBp",800,2,"")
 expect("ISOLATION_ALLY_BUFF_RETAINED",b.naturalManaRateBp==800,b.naturalManaRateBp)
 a,b,units,cues,rng=fresh();a.id="A";b.id="B"
 local related=actor("BA","PARTY",19);local center=actor("D","MONSTER",21);units={related,a,b,center}
@@ -237,7 +237,7 @@ for _,tick in ipairs({2,2,3}) do _HeadlessCombatEffectLogic:ApplyDamageKindEffec
 expect("THIRD_BASIC_DEDUP",a.v2Arms[sharkKey].charges==1 and a.v2Arms[sharkKey].progress==2,a.v2Arms[sharkKey].progress)
 a,b,units,cues,rng=fresh()
 passive=_MonsterSkillCatalogLogic:Get("skill_monster_mon_iron_mutt")
-_CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1]);_MonsterSkillCombatLogic:Initialize(a)
+_CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1]);_MonsterSkillV2CombatLogic:Initialize(a)
 _MonsterSkillV2CombatLogic:Tick(units,{},cues,0,rng)
 for tick=1,20 do _HeadlessCombatEffectLogic:ApplyDamageKindEffect(b,a,{kind="DAMAGE",damageType="PHYSICAL",coefficientBp=100,ignoreHitIFrame=true},units,{},cues,tick,rng,10000) end
 local stored=0
@@ -250,7 +250,7 @@ local raw=beforeStoreHp-a.hp+stored
 expect("STORE_ACTUAL_PREVENTION",stored>0 and stored==math.floor(raw*.08),tostring(raw)..":"..tostring(stored))
 a,b,units,cues,rng=fresh()
 passive=_MonsterSkillCatalogLogic:Get("skill_monster_mon_forest_mix_golem")
-_CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1]);_MonsterSkillCombatLogic:Initialize(a)
+_CombatSkillCatalogLogic:ApplyPassiveEffect(a,passive.effects[1]);_MonsterSkillV2CombatLogic:Initialize(a)
 _MonsterSkillV2CombatLogic:Tick(units,{},cues,0,rng)
 a.physicalReductionBp=8000;table.insert(a.shieldStacks,{amount=200,expireTick=100})
 local shieldSkill=_CombatSkillCatalogLogic:GetHeadlessSkill("skill_monster_mon_lava_pianus_elite")

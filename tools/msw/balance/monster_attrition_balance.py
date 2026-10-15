@@ -89,9 +89,8 @@ DUEL_LUA=r'''
     end
     _PlacementCombatGridLogic:InitializeUnits(state.units,{})
     for _,unit in ipairs(leftUnits) do
-        _MonsterSkillCombatLogic:Initialize(unit)
         _PlacementCombatManaLogic:Initialize(unit)
-        _CombatSkillPrimitiveLogic:Initialize(unit)
+        _MonsterSkillV2CombatLogic:Initialize(unit)
     end
     for _,unit in ipairs(state.units) do
         assert(unit.mp~=nil and unit.cooldownUntil~=nil,'comparison actor was not initialized: '..tostring(unit.id))

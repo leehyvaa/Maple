@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[4]
 class CombatEvolutionDeadlineRegression(unittest.TestCase):
     def setUp(self):
         combat.GameplayDomainReviewCombatLivenessRegression.setUp(self)
-        self.h.load_class("MonsterSkillCombatLogic")
+        self.h.load_class("MonsterSkillV2CombatLogic")
         self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         self.h.load_class("MasterDataValueLogic", {"CopyValue"})
         catalog = ROOT / "RootDesk/MyDesk/Data/Catalogs"

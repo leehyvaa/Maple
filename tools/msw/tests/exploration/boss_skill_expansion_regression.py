@@ -52,7 +52,7 @@ class BossEffects(unittest.TestCase):
             fresh();cast('boss_hidden_faust__seal_bolt');assert(b.naturalManaRateBp==-1508)
             advance(31);assert(b.naturalManaRateBp==0)
             fresh();cast('boss_hidden_faust__curse_mark');local hp=b.hp
-            _MonsterSkillV2CombatLogic:Heal({source=b,units=units,cues=cues,tick=2},b,50)
+            _CombatSkillPrimitiveLogic:Heal({source=b,units=units,cues=cues,tick=2},b,50)
             assert(b.hp-hp==35,'29.76% healing reduction')
             advance(41);assert(b.v2HealingReductionBp==0)
             fresh();cast('boss_dimensional_snow__war_roar')
@@ -178,7 +178,7 @@ class BossBattleLoop(unittest.TestCase):
     def setUp(self):
         battle.GameplayDomainReviewCombatLivenessRegression.setUp(self)
         h=self.h
-        for name in ['MonsterSkillCatalogLogic','MonsterSkillCombatLogic','MonsterSkillV2CombatLogic',
+        for name in ['MonsterSkillCatalogLogic','MonsterSkillV2CombatLogic',
                      'MonsterSkillV2EffectLogic','MonsterSkillV2SpatialLogic','MonsterSkillV2PassiveLogic',
                      'CombatSkillCatalogLogic','HeadlessCombatEngagementLogic']:
             h.load_class(name)
@@ -207,7 +207,7 @@ class BossBattleLoop(unittest.TestCase):
                 first.skill=first.skills[1]
                 for _,u in ipairs(units) do
                     u.state='IDLE';u.pendingSkill=nil;u.intStat=0;u.uniquePassive=true;u.skills=u.skills or {}
-                    _MonsterSkillCombatLogic:Initialize(u)
+                    _MonsterSkillV2CombatLogic:Initialize(u)
                     _PlacementCombatManaLogic:InitializeNaturalRecovery(u)
                 end
                 first.mp=first.maxMp

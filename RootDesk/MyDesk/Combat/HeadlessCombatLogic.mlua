@@ -19,6 +19,9 @@ script HeadlessCombatLogic extends Logic
 
 	property boolean IsReady = false
 
+	-- Runtime scheduling only: never serialized into battle, run, or account data.
+	property table SimulationBudget = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Startup validates only configuration. Full deterministic 3v3 probes belong to explicit QA,
@@ -30,9 +33,128 @@ script HeadlessCombatLogic extends Logic
 			return
 		end
 		self.IsReady = true
+		self.SimulationBudget = {
+			running = true, frame = 0, deadlineMs = 0, atomicDepth = 0, yields = 0, waiters = {},
+			budgetMs = _CombatRuntimeCatalogLogic:GetInteger("SIMULATION_FRAME_BUDGET_MS"),
+			offerGraceMs = _CombatRuntimeCatalogLogic:GetInteger("SIMULATION_OFFER_GRACE_MS"),
+			resumeSeconds = _CombatRuntimeCatalogLogic:GetInteger("SIMULATION_RESUME_DELAY_MS") / 1000 }
+		log("[VRF] COMBAT_SIMULATION_BUDGET_READY budgetMs=" .. tostring(self.SimulationBudget.budgetMs))
 		log("DE-COMBAT READY mode=CATALOG_ONLY decisionMs="
 			.. tostring(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"))
 			.. " explicitQa=CombatDeterminismFixtureLogic.RunDiagnostics")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- One shared wall-clock allowance for every request resuming in this server frame.
+		local budget = self.SimulationBudget
+		if budget == nil or budget.running ~= true then return end
+		budget.frame += 1
+		budget.deadlineMs = 0
+		if budget.offered == nil and (budget.waiters == nil or #budget.waiters == 0) then return end
+		-- Native wait callbacks need not resume every OnUpdate. Keep a short delivery grace,
+		-- then expire an abandoned offer so cancelled work cannot retain the queue head forever.
+		local now = DateTime.UtcNow.Elapsed
+		if budget.offered ~= nil and now < budget.offerExpiresMs then return end
+		budget.offered = nil
+		budget.offerExpiresMs = 0
+		if budget.waiters ~= nil and #budget.waiters > 0 then
+			budget.offered = table.remove(budget.waiters, 1)
+			budget.offered.queued = false
+			budget.offerExpiresMs = now + budget.offerGraceMs
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Suspended requests must not continue against a replacement world session.
+		if self.SimulationBudget ~= nil then
+			self.SimulationBudget.running = false
+			self.SimulationBudget.waiters = {}
+			self.SimulationBudget.offered = nil
+			self.SimulationBudget.offerExpiresMs = 0
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanContinueSimulationFrame()
+		-- A complete tick/command is the smallest atomic unit; never truncate its effects.
+		local budget = self.SimulationBudget
+		if budget ~= nil and budget.running ~= true then error("SIMULATION_SESSION_ENDED") end
+		if self:IsAtomicSimulation() then return true end
+		return self:HasSimulationFrameBudget()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasSimulationFrameBudget()
+		-- The native frame driver uses this without waiting, leaving accepted clock debt for a later frame.
+		local budget = self.SimulationBudget
+		if budget == nil then return true end
+		if budget.running ~= true then error("SIMULATION_SESSION_ENDED") end
+		local now = DateTime.UtcNow.Elapsed
+		if budget.deadlineMs == 0 then budget.deadlineMs = now + budget.budgetMs end
+		return now < budget.deadlineMs
+	end
+
+	@ExecSpace("ServerOnly")
+	method void YieldSimulationFrame()
+		-- FIFO offers prevent a long continuation from taking every frame ahead of short requests.
+		-- Tickets are local waiting episodes, not account/session ownership, and are never persisted.
+		local budget = self.SimulationBudget
+		if budget == nil then return end
+		if budget.running ~= true then error("SIMULATION_SESSION_ENDED") end
+		if self:IsAtomicSimulation() then return end
+		local ticket = nil
+		while true do
+			local ownsOffer = ticket ~= nil and budget.offered == ticket
+			-- Once an offer is consumed, the running continuation can use the rest of this frame.
+			local uncontended = ticket == nil and budget.offered == nil
+			if (ownsOffer or uncontended) and self:CanContinueSimulationFrame() then
+				if ownsOffer then budget.offered = nil; budget.offerExpiresMs = 0 end
+				return
+			end
+			if ownsOffer then budget.offered = nil; budget.offerExpiresMs = 0 end
+			if ticket == nil then ticket = { queued = false } end
+			if not ticket.queued and budget.offered ~= ticket then
+				budget.waiters = budget.waiters or {}
+				table.insert(budget.waiters, ticket)
+				ticket.queued = true
+			end
+			local frame = budget.frame
+			budget.yields += 1
+			repeat
+				wait(budget.resumeSeconds)
+				if budget.running ~= true or self.SimulationBudget ~= budget then
+					error("SIMULATION_SESSION_ENDED")
+				end
+			until budget.frame ~= frame
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAtomicSimulation()
+		-- Callers query the execution scope without depending on the scheduler's table layout.
+		return self.SimulationBudget ~= nil and self.SimulationBudget.atomicDepth > 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer BeginAtomicSimulation()
+		-- Native OnUpdate authority must return in its own frame, without suspended frame callbacks.
+		local budget = self.SimulationBudget
+		if budget == nil then return 0 end
+		if budget.running ~= true then error("SIMULATION_SESSION_ENDED") end
+		local previous = budget.atomicDepth
+		budget.atomicDepth = previous + 1
+		if budget.running and budget.deadlineMs == 0 then
+			budget.deadlineMs = DateTime.UtcNow.Elapsed + budget.budgetMs
+		end
+		return previous
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EndAtomicSimulation(integer previousDepth)
+		-- Restore the surrounding non-yielding scope even when the frame step failed.
+		if self.SimulationBudget ~= nil then self.SimulationBudget.atomicDepth = previousDepth end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -61,13 +183,11 @@ script HeadlessCombatLogic extends Logic
 		if units == nil then return {invalid = true} end
 		_PlacementCombatGridLogic:InitializeUnits(units, combatantSnapshots)
 		for _, unit in ipairs(units) do
-			if _MonsterSkillCombatLogic ~= nil then
-				_MonsterSkillCombatLogic:Initialize(unit)
-			end
 			if _PlacementCombatManaLogic ~= nil then
 				_PlacementCombatManaLogic:Initialize(unit)
 			end
-			_CombatSkillPrimitiveLogic:Initialize(unit)
+			-- Capture V2 base stats after permanent unique-skill bonuses have been applied.
+			_MonsterSkillV2CombatLogic:Initialize(unit)
 		end
 		if #units > self.MaxUnits then
 			return { invalid = true }
@@ -278,7 +398,7 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RunBattleTickLoop(table state)
-		-- Full one-shot battle. Inline so callers that load only this method keep the original loop.
+		-- Preserve the one-shot tick order while releasing singleton scratch before every frame wait.
 		local units = state.units or {}
 		local cues = state.cues or {}
 		local projectiles = state.projectiles or {}
@@ -293,33 +413,59 @@ script HeadlessCombatLogic extends Logic
 		local endTick = maxTicks
 		local tick = 1
 		while tick <= maxTicks do
-			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
-			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
-			if winner ~= "TIMEOUT" then
-				endTick = tick
-				break
-			end
-			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
-				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
-				if winner ~= "TIMEOUT" then
-					endTick = tick
-					break
+			if self.SimulationBudget ~= nil then self:YieldSimulationFrame() end
+			local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
+			local constsFrame = state.combatConsts ~= nil and _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts) or nil
+			local called, detail = pcall(function()
+				while tick <= maxTicks do
+					_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
+					winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+					if winner ~= "TIMEOUT" then
+						endTick = tick
+						break
+					end
+					if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
+						_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
+						winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick, encounter.skipInspection == true)
+						if winner ~= "TIMEOUT" then
+							endTick = tick
+							break
+						end
+					end
+					tick = self:FindNextRelevantBattleTick(units, projectiles, tick, maxTicks, moveStepMaxTicks, state.barrierTicks)
+					if self.SimulationBudget ~= nil and not self:CanContinueSimulationFrame() then break end
 				end
-			end
-			tick = self:FindNextRelevantBattleTick(units, projectiles, tick, maxTicks, moveStepMaxTicks, state.barrierTicks)
+			end)
+			if constsFrame ~= nil then _HeadlessCombatActionLogic:PopCombatConsts(constsFrame) end
+			if budgetFrame ~= nil then _HeadlessCombatResultLogic:PopCueBudget(budgetFrame) end
+			if not called then error(detail) end
+			if winner ~= "TIMEOUT" then break end
 		end
 		if winner == "TIMEOUT" then
 			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
 		end
-		_HeadlessCombatResultLogic:PushCue(cues, { type = "END", tick = endTick, winner = winner })
+		local budgetFrame = state.cueBudget ~= nil and _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget) or nil
+		local ended, detail = pcall(function()
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "END", tick = endTick, winner = winner })
+		end)
+		if budgetFrame ~= nil then
+			_HeadlessCombatResultLogic:PopCueBudget(budgetFrame)
+			_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
+		end
+		if not ended then error(detail) end
 		return { winner = winner, endTick = endTick, maxTicks = maxTicks }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RunBattle(table combatantSnapshots, table encounter, integer seed)
-		-- Performs run battle within the script's declared authority.
-		local state = self:InitializeBattleState(combatantSnapshots, encounter, seed)
+		-- The request stays pending while slices run; only the complete, unchanged result is returned.
+		self:YieldSimulationFrame()
+		local previousConsts = { consts = _HeadlessCombatActionLogic.CombatConstsScratch }
+		local initialized, state = pcall(function()
+			return self:InitializeBattleState(combatantSnapshots, encounter, seed)
+		end)
+		_HeadlessCombatActionLogic:PopCombatConsts(previousConsts)
+		if not initialized then error(state) end
 		if state == nil then
 			return { schemaVersion = 2, simRuleVersion = "", winner = "INVALID", endTick = 0,
 				rngDrawIndex = 0, cues = {}, droppedCues = 0, budgetOk = false, effectCoverage = 0 }
@@ -335,8 +481,16 @@ script HeadlessCombatLogic extends Logic
 				budgetOk = false,
 				effectCoverage = 0 }
 		end
-		self:EmitBattleSpawnCues(state.units, state.cues)
+		local budgetFrame = _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget)
+		local constsFrame = _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts)
+		local spawned, detail = pcall(function() self:EmitBattleSpawnCues(state.units, state.cues) end)
+		_HeadlessCombatActionLogic:PopCombatConsts(constsFrame)
+		_HeadlessCombatResultLogic:PopCueBudget(budgetFrame)
+		if not spawned then error(detail) end
 		local outcome = self:RunBattleTickLoop(state)
+		self:YieldSimulationFrame()
+		-- Legacy summary accessors read singleton counters. Publish this battle only after its final wait.
+		_HeadlessCombatResultLogic:MirrorBudgetToSingleton(state.cueBudget)
 		return self:AssembleBattleResult(state.units, state.cues, state.projectiles, state.coverage, state.rng,
 			state.encounter, state.seed, outcome.winner, outcome.endTick,
 			state.basisPoints, outcome.maxTicks)
@@ -369,7 +523,7 @@ script HeadlessCombatLogic extends Logic
 		integer moveStepMaxTicks, table barrierTicks)
 		local nextTick = maxTicks + 1
 		for _, unit in ipairs(units) do
-			nextTick=math.min(nextTick,_CombatSkillPrimitiveLogic:FindNextTick(unit,currentTick,maxTicks))
+			nextTick=math.min(nextTick,_MonsterSkillV2CombatLogic:FindNextTick(unit,currentTick,maxTicks))
 			if unit.alive then
 				if unit.nextNaturalManaTick ~= nil then
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextNaturalManaTick))
@@ -377,10 +531,6 @@ script HeadlessCombatLogic extends Logic
 				if unit.evolution ~= nil and _UniqueSkillEvolutionCombatLogic ~= nil then
 					nextTick = math.min(nextTick,
 						_UniqueSkillEvolutionCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
-				end
-				if _MonsterSkillCombatLogic ~= nil then
-					nextTick = math.min(nextTick,
-						_MonsterSkillCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
 				end
 				for _, buff in pairs(_CombatStatusLogic:Bucket(unit,"BONUS") or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, buff.expireTick))

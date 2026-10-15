@@ -144,7 +144,7 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
         self.lua.globals().dotObservationWindow = window
         self.lua.execute("""
             freshDuel(10000)
-            local step = _MonsterSkillCombatLogic:Ticks(1)
+            local step = _CombatSkillPrimitiveLogic:Ticks(1)
             second.monsterDots.burn = {sourceId=first.id, skillId='synthetic-dot', coefficientBp=2000,
                 nextTick=11, expireTick=11 + step * 2}
             lockCheckpoint(dotObservationWindow)
@@ -159,7 +159,7 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
         self.assertLessEqual(self.lua.globals().scheduled, 11)
         prepare = """
             freshDuel(10000)
-            local step = _MonsterSkillCombatLogic:Ticks(1)
+            local step = _CombatSkillPrimitiveLogic:Ticks(1)
             second.monsterDots.burn = {sourceId=first.id, skillId='synthetic-dot', coefficientBp=2000,
                 nextTick=11, expireTick=11 + step * 2}
             lockCheckpoint(dotObservationWindow)
@@ -200,12 +200,12 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
             local effect = {kind='MONSTER_STRIKE', skillId=rule.skillId,
                 parameters=_MasterDataValueLogic:CopyValue(rule.parameters)}
             first.resolvingSkill = {id=rule.skillId}
-            _MonsterSkillCombatLogic:Strike({source=first, target=second, effect=effect,
+            _MonsterSkillV2CombatLogic:Strike({source=first, target=second, effect=effect,
                 units=units, cues=cues, tick=5, rng=rng})
             local dot = second.monsterDots[first.id .. ':' .. rule.skillId]
             assert(dot ~= nil)
-            assert(dot.nextTick == 5 + _MonsterSkillCombatLogic:Ticks(1))
-            assert(dot.expireTick == 5 + _MonsterSkillCombatLogic:Ticks(rule.parameters.dotSec))
+            assert(dot.nextTick == 5 + _CombatSkillPrimitiveLogic:Ticks(1))
+            assert(dot.expireTick == 5 + _CombatSkillPrimitiveLogic:Ticks(rule.parameters.dotSec))
             local frozenNext, frozenExpire = dot.nextTick, dot.expireTick
             lockCheckpoint(80)
             scheduled = _HeadlessCombatLogic:FindNextRelevantBattleTick(units, projectiles, 5, 80, 5)

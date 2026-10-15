@@ -7,8 +7,6 @@ script SkillEconomyCatalogLogic extends Logic
 
 	property table OptionPoolBySlot = nil
 
-	property table TargetedScrollToOption = nil
-
 	property table StarterEquipmentByRole = nil
 
 	property boolean IsReady = false
@@ -141,7 +139,7 @@ script SkillEconomyCatalogLogic extends Logic
 	method any EnsureLoaded_ParseOptionPool(any poolData)
 		-- Every authored row is active and each supported slot has at least one option.
 		local poolBySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
-		local targetedToOption = {}
+		local seenScrollIds = {}
 		local seenOptions = {}
 		local seenSortOrders = {}
 		local enabledCount = 0
@@ -161,7 +159,7 @@ script SkillEconomyCatalogLogic extends Logic
 				if sortOrder < 1 or sortOrder ~= math.floor(sortOrder) or seenSortOrders[sortOrder] == true
 					or slot == "" or optionType == "" or valueCategory == "" or poolBySlot[slot] == nil
 					or seenOptions[optionKey] == true or targetedScrollItemId == ""
-					or targetedToOption[targetedScrollItemId] ~= nil
+					or seenScrollIds[targetedScrollItemId] == true
 					or chaosWeight < 1 or chaosWeight ~= math.floor(chaosWeight) then
 					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID_POOL", "", 0, "")
 				end
@@ -177,13 +175,13 @@ script SkillEconomyCatalogLogic extends Logic
 					chaosWeight = chaosWeight
 				}
 				table.insert(poolBySlot[slot], entry)
-				targetedToOption[targetedScrollItemId] = entry
+				seenScrollIds[targetedScrollItemId] = true
 			end
 		end
 		if enabledCount ~= poolData:GetRowCount() or #poolBySlot.WEAPON < 1 or #poolBySlot.ARMOR < 1 or #poolBySlot.ACCESSORY < 1 then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID_POOL", "", 0, "")
 		end
-		return poolBySlot, targetedToOption
+		return poolBySlot
 	end
 
 	@ExecSpace("ServerOnly")
@@ -230,9 +228,8 @@ script SkillEconomyCatalogLogic extends Logic
 		if engravingRules == nil or type(engravingRules) ~= "table" then
 			return false
 		end
-		local poolBySlotParts = { self:EnsureLoaded_ParseOptionPool(poolData) }
-		local poolBySlot, targetedToOption = poolBySlotParts[1], poolBySlotParts[2]
-		if type(poolBySlot) ~= "table" or type(targetedToOption) ~= "table" then
+		local poolBySlot = self:EnsureLoaded_ParseOptionPool(poolData)
+		if type(poolBySlot) ~= "table" then
 			return false
 		end
 		local starterEquipmentByRole = self:EnsureLoaded_ParseStarterEquipment(starterData)
@@ -242,7 +239,6 @@ script SkillEconomyCatalogLogic extends Logic
 		self.GradeEconomy = gradeEconomy
 		self.EngravingRules = engravingRules
 		self.OptionPoolBySlot = poolBySlot
-		self.TargetedScrollToOption = targetedToOption
 		self.StarterEquipmentByRole = starterEquipmentByRole
 		self.IsReady = true
 		return true
@@ -270,16 +266,6 @@ script SkillEconomyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetFragmentExchangeCost(string grade)
-		-- Returns the authored fragment exchange cost for a grade.
-		if not self:EnsureLoaded() then
-			return 0
-		end
-		local rule = self.GradeEconomy[string.upper(grade or "")]
-		return rule ~= nil and rule.exchangeCost or 0
-	end
-
-	@ExecSpace("ServerOnly")
 	method table GetGradeEconomyRule(string grade)
 		-- Keeps fragment, exchange, and awakening settings in one detached grade row.
 		if not self:EnsureLoaded() then
@@ -304,16 +290,6 @@ script SkillEconomyCatalogLogic extends Logic
 			return nil
 		end
 		return _SkillCatalogCodecLogic:CopyValue(self.StarterEquipmentByRole[string.upper(role or "")])
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetAwakeningPotentialCap(string tier)
-		-- Returns the authored awakening potential cap for a grade.
-		if not self:EnsureLoaded() then
-			return 0
-		end
-		local rule = self.GradeEconomy[string.upper(tier or "")]
-		return rule ~= nil and rule.awakeningPotentialCap or 0
 	end
 
 	method boolean IsAwakeningPotentialInRange(number potential, number minimum, number cap)
@@ -346,15 +322,6 @@ script SkillEconomyCatalogLogic extends Logic
 		end
 		local pool = self.OptionPoolBySlot[string.upper(slot or "")]
 		return pool ~= nil and _SkillCatalogCodecLogic:CopyValue(pool) or {}
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ResolveTargetedScroll(string scrollItemId)
-		if not self:EnsureLoaded() then
-			return nil
-		end
-		local entry = self.TargetedScrollToOption[string.lower(scrollItemId or "")]
-		return entry ~= nil and _SkillCatalogCodecLogic:CopyValue(entry) or nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -441,19 +408,6 @@ script SkillEconomyCatalogLogic extends Logic
 			end
 		end
 		return _SkillCatalogCodecLogic:CopyValue(pool[#pool])
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetMaximumEngravingAmount()
-		-- Derives the projection clamp from enabled engraving tiers instead of duplicating it in inventory code.
-		if not self:EnsureLoaded() then
-			return 0
-		end
-		local maximum = 0
-		for _, rule in pairs(self.EngravingRules) do
-			maximum = math.max(maximum, rule.statFlat or 0)
-		end
-		return maximum
 	end
 
 	@ExecSpace("ServerOnly")

@@ -22,7 +22,7 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         fixture = base.GameplayDomainReviewCombatLivenessRegression()
         fixture.setUp()
         self.h, self.lua = fixture.h, fixture.lua
-        self.h.load_class("MonsterSkillCombatLogic")
+        self.h.load_class("MonsterSkillV2CombatLogic")
         self.h.load_class("CombatSkillCatalogLogic", {
             "BuildHeadlessBuffEffects", "RuntimeInteger", "RateToBasisPoints",
             "CombatBonusStats", "ApplyEffectTargetRule", "HeadlessTargetRule",
@@ -37,7 +37,6 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         })
         self.h.load_class("DungeonCombatCatalogLogic", {"MapMonsterSelector"})
         self.h.load_class("MasterDataValueLogic", {"CopyValue"})
-        self.lua.execute("_MonsterSkillCombatLogic={AfterAction=function() end,BeforeHit=function() end,AfterHit=function() end}")
         catalog = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv"
         with catalog.open(encoding="utf-8-sig", newline="") as stream:
             self.skills = {row["skillId"]: row for row in csv.DictReader(stream)

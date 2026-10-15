@@ -171,7 +171,7 @@ class SkillSynergyContract(unittest.TestCase):
             assert(a.evolution.owned.B.stacks==1)
             assert(b.v2Stacks['skill_monster_mon_white_fang'].count==1)
             local ctx={source=a,units=units,cues=cues,tick=2,rng=rng,id='CHILD',rule={},root='CHILD'}
-            _MonsterSkillV2CombatLogic:Damage(ctx,b,1000,{})
+            _CombatSkillPrimitiveLogic:Damage(ctx,b,1000,{})
             assert(a.evolution.owned.B.stacks==1)
             assert(b.v2Stacks['skill_monster_mon_white_fang'].count==1)
         ''')
@@ -238,7 +238,7 @@ class SkillSynergyContract(unittest.TestCase):
             for _,extra in ipairs({{v2Dot=true},{},{evolutionReflection=true}}) do
                 fresh();b.hitIFrameTicks=2
                 local ctx={source=a,units=units,cues=cues,tick=10,rng=rng,id='DERIVED',rule={},root='DERIVED'}
-                _MonsterSkillV2CombatLogic:Damage(ctx,b,500,extra)
+                _CombatSkillPrimitiveLogic:Damage(ctx,b,500,extra)
                 local hp=b.hp
                 hit(a,b,10000,11,{ignoreHitIFrame=false})
                 assert(hp-b.hp==100)
@@ -503,7 +503,7 @@ class SkillSynergyContract(unittest.TestCase):
         self.runlua('''
             fresh();cast('boss_dimensional_lava',1)
             local c=actor('C','MONSTER',21);table.insert(units,c)
-            _MonsterSkillV2CombatLogic:Stat({source=c,units=units,cues=cues,tick=2,id='ALLY',rule={},root='ALLY'},b,'naturalManaRateBp',800,2,'')
+            _CombatSkillPrimitiveLogic:Stat({source=c,units=units,cues=cues,tick=2,id='ALLY',rule={},root='ALLY'},b,'naturalManaRateBp',800,2,'')
             assert(b.naturalManaRateBp==800)
         ''')
 
