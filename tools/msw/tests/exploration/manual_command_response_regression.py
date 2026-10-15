@@ -122,7 +122,9 @@ class ManualCommandResponseRegression(unittest.TestCase):
             runState = setmetatable({ Entity = owner, PayloadJson = "", CachedJson = "", _T = {} },
                 { __index = _PlayerRunStateComponent })
             runState.ReconcileMemberIdentities = function() return { ok = true, changed = false } end
-            resources, characters = {}, {}
+            -- Abandon reads first-expedition eligibility; this fixture already holds it, so no resources write joins.
+            resources = {GetData = function() return {rewardClaims = {FIRST_NORMAL_ESCAPE = true}} end}
+            characters = {}
             inventory = {GetData = function() return {items={}, equippedByCharacter={}} end}
             pending = {_T={}}
             local components = {

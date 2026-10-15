@@ -244,6 +244,20 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             f"skill_stone.{STONE}": 1, "gold": 1000, "expedition_token": 100,
             "promotion_speed_ticket_free": 1}})
 
+    def test_reward_strip_keeps_the_skill_stone_out_of_the_folded_slot(self):
+        # The objective card shows three icons and folds the rest into "+N"; the fourth grant
+        # (2026-10-10) pushed the tutorial stone into that fold. Stones now sort right after meso.
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ObjectiveDefinitionData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            row = next(r for r in csv.DictReader(source) if r["objectiveId"] == OBJECTIVE_ID)
+        self.lua.globals().rewardJson = row["rewardJson"]
+        self.lua.execute(f"""
+            local entries=_RewardIconStripPresenterLogic:EntriesFromRewardJson(rewardJson,'OBJECTIVE_REWARD')
+            assert(#entries==4, tostring(#entries))
+            assert(entries[1].itemId=='gold', entries[1].itemId)
+            assert(entries[2].itemId=='skill_stone.{STONE}', entries[2].itemId)
+        """)
+
     def test_settlement_marks_any_standard_settlement_once(self):
         self.lua.execute("""
             -- The onboarding reward follows the first STANDARD expedition with any outcome.

@@ -104,9 +104,8 @@ script FacilityJobApplicationLogic extends Logic
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
-		if not _GameplayFactOutboxLogic:EnlistExplorationAttempt(owner, participants, rewardMode) then
-			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
-		end
+		-- Daily attempt missions count at settlement (GameplayFactOutboxLogic.StageExplorationAttempt); a cancelled
+		-- job refunds its energy and never counts.
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
@@ -115,21 +114,10 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartAutoExploration(autoStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
-		if result.ok and result.mutated == true and result.duplicate ~= true
-			and not _GameplayFactOutboxLogic:StageExplorationAttempt(unitOfWork,
-				result.job ~= nil and result.job.jobId or "", squadId, rewardMode, "AUTO") then
-			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-			if result.ephemeralToken ~= nil and result.job ~= nil then
-				_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken)
-			end
-			return self:Result({ ok = false, code = "FACT_STAGE_FAILED", mutated = false }, "", 0)
-		end
 			-- Credit budget: the RAM-only job header and its entry charge ride the periodic/leave flush.
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs",
-					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey,
-						_PersistenceDomainRegistryLogic.GameplayFactOutboxKey, _PersistenceDomainRegistryLogic.QuestProgressKey,
-						_PersistenceDomainRegistryLogic.AchievementProgressKey } })
+					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
 						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken) then

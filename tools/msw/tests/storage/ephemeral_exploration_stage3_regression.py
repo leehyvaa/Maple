@@ -1699,7 +1699,7 @@ class EphemeralAutoFinalizationIdentityRegression(unittest.TestCase):
                 assert(key=='MANUAL_RUN_SQUAD_MEMBER_COUNT'); return 3 end}
             _LiveOpsObservationLogic={ObserveCommit=function()end}
             _LiveOpsAnalyticsLogic={ObserveCommit=function()end}
-            _GameplayFactOutboxLogic={Stage=function()return true end,Drain=function()end}
+            _GameplayFactOutboxLogic={Stage=function()return true end,StageExplorationAttempt=function()return true end,Drain=function()end}
             _AutoSnapshotRetentionLogic={LoadArchive=function()return nil end}
             _SharedEndgameStorageLogic={DeleteUserJson=function(_,entity,key)
                 assert(key=='auto-settlement-draft:cold-job'); deleteCalls=deleteCalls+1

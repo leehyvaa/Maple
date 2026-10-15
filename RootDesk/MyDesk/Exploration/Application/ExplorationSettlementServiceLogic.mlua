@@ -446,6 +446,14 @@ script ExplorationSettlementServiceLogic extends Logic
 						if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
 						return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
 				end
+				-- A settled run (any outcome) is one daily attempt; a taken-over live-auto run keeps its job id.
+				if not result.duplicate and not _GameplayFactOutboxLogic:StageExplorationAttempt(owner, runId,
+						data.run.squadId or "", data.run.rewardMode or "STANDARD",
+						data.run.originMode == "LIVE_AUTO" and "AUTO" or "MANUAL", data.run.settlement.settlementAtUtcMs) then
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
+						return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
+				end
 				combinedFacts = not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
 				if combinedFacts then
 					local completed, factDrain = pcall(function() return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork) end)
@@ -778,6 +786,13 @@ script ExplorationSettlementServiceLogic extends Logic
 					sourceOperationId = "auto-settle:" .. tostring(factId), sourceFactOrdinal = 0,
 					sourceVersion = result.job ~= nil and (result.job.version or 1) or 1 })) then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_STAGE_FAILED", mutated = false }, "")
+				end
+				-- A settled job (any outcome) is one daily attempt; a cancelled job never reaches this point.
+				if not _GameplayFactOutboxLogic:StageExplorationAttempt(owner, tostring(factId),
+					result.job.squadId or (result.job.snapshot ~= nil and result.job.snapshot.squadId) or "",
+					result.job.rewardMode or "STANDARD", "AUTO", result.job.result.settlement.settlementAtUtcMs) then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_STAGE_FAILED", mutated = false }, "")
 				end
 			end

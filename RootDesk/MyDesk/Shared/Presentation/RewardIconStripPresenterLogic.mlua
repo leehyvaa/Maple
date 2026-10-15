@@ -14,10 +14,13 @@ script RewardIconStripPresenterLogic extends Logic
 		end
 		local entries = {}
 		for id, amount in pairs(totals) do table.insert(entries, { itemId = id, amount = amount }) end
-		-- Currency first, then catalog order, so gold never hides behind materials.
+		-- Currency first, then skill stones, then catalog order: the strip shows three icons and folds the rest
+		-- into "+N", and a fourth grant once hid the tutorial achievement's skill stone there (2026-10-16).
 		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		local function isStone(id) return string.sub(id, 1, 11) == "skill_stone" end
 		table.sort(entries, function(a, b)
 			if (a.itemId == "gold") ~= (b.itemId == "gold") then return a.itemId == "gold" end
+			if isStone(a.itemId) ~= isStone(b.itemId) then return isStone(a.itemId) end
 			local orderA, orderB = _GrowthItemCatalogLogic:ItemSortOrder(snapshot, a.itemId), _GrowthItemCatalogLogic:ItemSortOrder(snapshot, b.itemId)
 			if orderA ~= orderB then return orderA < orderB end
 			return a.itemId < b.itemId

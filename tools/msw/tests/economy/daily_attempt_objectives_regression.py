@@ -1,4 +1,9 @@
-"""Authored dispatch facts, objective progress and legacy claims; native save/clock are fixture ports."""
+"""Settled-run attempt facts, objective progress and legacy claims; native save/clock are fixture ports.
+
+2026-10-16: a run counts toward the daily attempt missions once, when it is settled (any outcome). A run that is
+cancelled or abandoned before settlement spent only its entry energy and never counts. Runs dispatched by the
+previous build were counted at dispatch; their dispatch receipt keeps the settlement from counting them again.
+"""
 import unittest
 import fact_outbox_working_copy_regression as fact_fixture
 
@@ -7,7 +12,7 @@ class DailyAttemptObjectivesRegression(unittest.TestCase):
     def setUp(self):
         fact_fixture.FactOutboxWorkingCopyRegression.setUp(self)
         self.h.classes.pop('GameplayFactOutboxLogic')
-        self.h.load_class('GameplayFactOutboxLogic', {'EnlistExplorationAttempt', 'StageExplorationAttempt',
+        self.h.load_class('GameplayFactOutboxLogic', {'StageExplorationAttempt',
             'Stage', 'PrepareDrain', 'GetOperationsPolicy'})
         self.lua.execute('''
             facts=_GameplayFactOutboxLogic
@@ -17,11 +22,17 @@ class DailyAttemptObjectivesRegression(unittest.TestCase):
                 local q=quests:GetData();q.facts={schemaVersion=1};q.quests={schemaVersion=1}
                 quests:Store(q);outbox:Hydrate(outbox:BuildDefaultPayload())
             end
+            function settlementUnit()
+                local unit=_PersistenceUnitOfWorkLogic:Begin(owner,{
+                    {target=quests,domainKey='QuestProgress'},{target=achievements,domainKey='AchievementProgress'},
+                    {target=outbox,domainKey='GameplayFactOutbox'}});assert(unit.ok)
+                return unit
+            end
+            -- The settlement path: stage the attempt in the settlement UoW, then drain it there.
             function attempt(id,squad,mode,reward)
-                local participants={}
-                assert(facts:EnlistExplorationAttempt(owner,participants,reward or 'STANDARD'))
-                local unit=_PersistenceUnitOfWorkLogic:Begin(owner,participants);assert(unit.ok)
-                assert(facts:StageExplorationAttempt(unit,id,squad,reward or 'STANDARD',mode))
+                local unit=settlementUnit()
+                assert(facts:StageExplorationAttempt(owner,id,squad,reward or 'STANDARD',mode,nil))
+                assert(facts:PrepareDrain(unit).ok)
                 return unit
             end
             function commit(unit)
@@ -30,7 +41,7 @@ class DailyAttemptObjectivesRegression(unittest.TestCase):
             end
         ''')
 
-    def test_attempt_counts_without_completion_and_retry_survives_reload(self):
+    def test_settled_attempt_counts_once_and_retry_survives_reload(self):
         self.lua.execute('''
             fresh();commit(attempt('run-1','NORMAL','MANUAL'))
             assert(quests:GetData().quests.DAILY_CLEAR_1.state=='COMPLETABLE')
@@ -43,10 +54,24 @@ class DailyAttemptObjectivesRegression(unittest.TestCase):
             commit(attempt('run-1','NORMAL','MANUAL'))
             assert(quests:GetData().facts.DUNGEON_ENTER==1)
             assert(facts:Stage(owner,'completed-run-1','DUNGEON_CLEAR',1,''))
-            local participants={};assert(facts:EnlistExplorationAttempt(owner,participants,'STANDARD'))
-            local unit=_PersistenceUnitOfWorkLogic:Begin(owner,participants)
+            local unit=settlementUnit()
             assert(facts:PrepareDrain(unit).ok);commit(unit)
             assert(quests:GetData().facts.DUNGEON_ENTER==1 and quests:GetData().facts.DUNGEON_CLEAR==1)
+        ''')
+
+    def test_run_counted_at_dispatch_by_the_previous_build_is_not_counted_again(self):
+        self.lua.execute('''
+            fresh()
+            -- The previous build counted at dispatch under the dispatch mode's id.
+            assert(facts:Stage(owner,'exploration-start:AUTO:job-1','DUNGEON_ENTER',1,'{}'))
+            local unit=settlementUnit();assert(facts:PrepareDrain(unit).ok);commit(unit)
+            assert(quests:GetData().facts.DUNGEON_ENTER==1)
+            -- Settled later, also after a manual takeover that kept the job id as run id.
+            commit(attempt('job-1','NORMAL','AUTO'))
+            commit(attempt('job-1','NORMAL','MANUAL'))
+            assert(quests:GetData().facts.DUNGEON_ENTER==1)
+            commit(attempt('job-2','NORMAL','AUTO'))
+            assert(quests:GetData().facts.DUNGEON_ENTER==2)
         ''')
 
     def test_manual_auto_league_and_practice_use_separate_attempts(self):
@@ -59,7 +84,7 @@ class DailyAttemptObjectivesRegression(unittest.TestCase):
             assert(quests:GetData().quests.DAILY_CLEAR_10.state=='COMPLETABLE')
             assert(quests:GetData().facts.LEAGUE_ENTER==3 and quests:GetData().facts.DUNGEON_ENTER==3)
             local q,a,o=quests.PayloadJson,achievements.PayloadJson,outbox.PayloadJson
-            assert(facts:StageExplorationAttempt({owner=owner},'practice','LEAGUE','PRACTICE','MANUAL'))
+            assert(facts:StageExplorationAttempt(owner,'practice','LEAGUE','PRACTICE','MANUAL',nil))
             assert(q==quests.PayloadJson and a==achievements.PayloadJson and o==outbox.PayloadJson)
         ''')
 

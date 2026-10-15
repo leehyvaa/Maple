@@ -84,6 +84,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
 	            grants, stages, drains, prepares, prepareFails, prepareThrows, stageFails, dirty, writes, persisted = 0, 0, 0, 0, false, false, false, {}, {}, {}
 	            _GameplayFactOutboxLogic = {
 	                Stage=function() stages=stages+1 return not stageFails end,
+	                StageExplorationAttempt=function() return not stageFails end,
 	                Drain=function() drains=drains+1 end,
 	                PrepareDrain=function(self,unit)
 	                    if prepareThrows then error('INJECTED_PREPARE_EXCEPTION') end
