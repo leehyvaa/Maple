@@ -5,7 +5,8 @@ script SoundShowcaseCatalogLogic extends Logic
 		-- Lists audible roles within each top-level catalogue.
 		if category=="COMMON" then return {{key="ALL",label=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")},{key="UI",label=_PresentationCopyCatalogLogic:Text("ui.asset.native.605632038f49")},
 			{key="COMBAT",label=_PresentationCopyCatalogLogic:Text("ui.minigame.strike")},{key="MAGIC",label=_PresentationCopyCatalogLogic:Text("skill.desc.element.generic")},{key="STATUS",label=_PresentationCopyCatalogLogic:Text("ui.asset.078")},
-			{key="REWARD",label=_PresentationCopyCatalogLogic:Text("ui.report.012")},{key="RECRUIT_PREVIEW",label=_PresentationCopyCatalogLogic:Text("ui.sound.recruit_candidates")}} end
+			{key="REWARD",label=_PresentationCopyCatalogLogic:Text("ui.report.012")},{key="RECRUIT_PREVIEW",label=_PresentationCopyCatalogLogic:Text("ui.sound.recruit_candidates")},
+			{key="MINING_PREVIEW",label=_PresentationCopyCatalogLogic:Text("ui.sound.mining_candidates")}} end
 		if category=="SKILL" then return {{key="ALL",label=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")},{key="CAST",label=_PresentationCopyCatalogLogic:Text("ui.maintenance.use_item")},
 			{key="HIT",label=_PresentationCopyCatalogLogic:Text("ui.asset.native.02720b26350f")},{key="PROC",label=_PresentationCopyCatalogLogic:Text("ui.asset.native.4e8694a4eecc")}} end
 		if category=="MONSTER" then return {{key="ALL",label=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")},{key="attackSfx",label=_PresentationCopyCatalogLogic:Text("ui.facility.019")},
@@ -37,6 +38,11 @@ script SoundShowcaseCatalogLogic extends Logic
 				local candidateNumber = string.match(key, "^RECRUIT_PREVIEW_(%d%d)$")
 				if candidateNumber ~= nil then
 					label = _PresentationCopyCatalogLogic:Text("ui.sound.recruit_candidate." .. candidateNumber)
+				end
+				-- Audition-only pickaxe candidates (strike / final ore break); no gameplay cue plays these yet.
+				local miningNumber = string.match(key, "^MINING_PICKAXE_PREVIEW_(%d%d)$")
+				if miningNumber ~= nil then
+					label = _PresentationCopyCatalogLogic:Text("ui.sound.mining_candidate." .. miningNumber)
 				end
 				if skill ~= nil then
 					if names[skill] == nil then names[skill] = _PresentationAssetCatalogLogic:GetSkillDisplayName(skill) end

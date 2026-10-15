@@ -422,6 +422,8 @@ UI.DISPATCH_MEMBER_CARD.AVAILABLE/SELECTED는 탐험하기 대원 카드 전용 
 
 2026-10-06 영입 성공 사운드 확정: 후보 03 오케스트라 팡파르(`612db5a626d04ae194a4de97b6846c52`, 약 3.187초)를 `RECRUIT_BURST`에 적용했다. 두근거림과 편지 찢기 A/B·완료 소리는 유지한다. `StartBurst`에서 박동과 남은 영입 소리를 정지하고, `ApplyRevealContract`에서 카드가 처음 보이는 프레임(t>0)에 모든 등급이 같은 팡파르를 한 번 재생한다. 카드 등장 뒤 펼침·별·서명·도장·반짝임·추가 보상 팡파르를 재생하지 않는다. 건너뛰기·감소 모션도 카드 표시 때 한 번이며, 카드 진행 중 정착 건너뛰기는 재생 중인 팡파르를 중단하거나 다시 재생하지 않는다. 화면 닫기·세션 종료는 영입 소리를 정리한다. 후보 10개의 시연 목록은 유지하며 `Docs/Assets/Recruit_Sound_Candidates_20261006.md`에서 볼 수 있다.
 
+2026-10-15 곡괭이 사운드 후보(시연 전용): 사운드 시연 `공용 > 곡괭이` 탭에 후보 10개를 `AudioCueData.csv`의 `MINING_PICKAXE_PREVIEW_01~10`(분류 `MINING_PREVIEW`, 음량 0.55)으로 등록했다. 01~07은 내려찍는 순간의 타격음 후보(01 짧은 금속 내리치기 `d3108d8baab446d1a5f8668e5a3bedf9` 0.26초 추천), 08~10은 진행도 100%에서 광석이 부서지는 파괴음 후보(08 묵직한 파편 `87afe542b3a2443c9a52958628789644` 추천)다. 이름은 `LocaleGeneratedUIData.csv`의 `ui.sound.mining_candidate.NN`·탭 이름 `ui.sound.mining_candidates`, 원본 경로·길이는 `Docs/Assets/AudioCueSources.json`, 후보 목록은 `Docs/Assets/Mining_Pickaxe_Sound_Candidates_20261015.json`에 있다. 아직 게임 채광은 이 cue를 재생하지 않으며(타격 시 기존 `UI_CLICK_PRIMARY`/`UI_NOTICE_BANNER` 유지), 최종 선택 후 별도 채광 cue에 연결한다.
+
 ## 전투 버프·디버프·스택 아이콘 (2026-09-29)
 
 `GameCatalog.cmd`의 스킬 탭과 같은 `MonsterSkillData.iconRuid`·`UniqueSkillEvolutionData.iconRuid`를 전투 상세와 대원/몬스터 머리 위에 사용한다. 일반 상태 부여와 시간제 보너스는 원인 `skillId`가 있으면 상태 스냅샷에 보존한다. 원인 스킬이 없는 과거 기록과 공통 HUD는 아래 `PresentationAssetData`의 `STATUS.*.ICON`을 사용한다. PC/mobile variant도 함께 교체한다. `MANA_REGEN_STOP`은 MANA_SEAL, `V2_ROOT`는 SLOW 아이콘을 공유한다. 미등록 상태는 STATUS.DEFAULT.ICON을 사용한다. 아래 이미지는 기존 `master/skill_icons.json`에서 검증한 정적 sprite를 재사용한다.
