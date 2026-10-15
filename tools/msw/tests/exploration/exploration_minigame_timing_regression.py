@@ -604,17 +604,17 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+30.6))<0.001)
             advance(0.651)
             for i=1,15 do
-                advance(360/240+0.01)
+                advance(360/360+0.01)
                 assert(r.hits==i and r.phase=='FEEDBACK')
                 advance(0.31)
             end
             assert(#completed==1 and completed[1]==0)
         ''')
 
-    def test_lock_turns_in_one_and_a_half_seconds_and_never_ends_in_one_hit(self):
+    def test_lock_turns_in_one_second_and_never_ends_in_one_hit(self):
         self.lua.execute('''
             local g=_ManualExplorationMiniGameTimingLogic
-            assert(g:GetTuning().lockSpeed==240, 'one full turn per 1.5 seconds')
+            assert(g:GetTuning().lockSpeed==360, 'one full turn per second')
             fixture('LOCKPICK'); local r=g._T.round
             advance(0.651)
             r.angle=r.center; g:Press()
