@@ -1220,7 +1220,9 @@ script HelpOverlayLogic extends Logic
 			canvas.GroupAlpha = allowed and self:ScreenAlpha() * (1 - dim) or 1
 			-- Like the screen under it, the button takes input only once the swap has finished, and not while a
 			-- popup dims it: the tap falls through to that popup's backdrop like the back button beside it.
-			canvas.Interactable = not swapping and dim <= 0
+			-- BlocksRaycasts alone holds the tap; Interactable=false drew the button in its blue-grey DisabledColor
+			-- on every screen swap (2026-10-16).
+			canvas.Interactable = true
 			canvas.BlocksRaycasts = not swapping and dim <= 0
 		end
 	end

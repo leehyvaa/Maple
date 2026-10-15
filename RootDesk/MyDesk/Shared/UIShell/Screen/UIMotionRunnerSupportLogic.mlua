@@ -77,8 +77,10 @@ script UIMotionRunnerSupportLogic extends Logic
 		local canvas = self:ResolveCanvas(target, alphaTarget)
 		local alpha = canvas ~= nil and canvas.GroupAlpha or 1
 		local interactable = true
+		local blocksRaycasts = true
 		if canvas ~= nil then
 			interactable = canvas.Interactable
+			blocksRaycasts = canvas.BlocksRaycasts
 		end
 		return {
 			transform = transform,
@@ -89,6 +91,7 @@ script UIMotionRunnerSupportLogic extends Logic
 			-- A target parked at alpha 0 by an earlier hide must not lock every later fade to 0.
 			alphaBase = alpha > 0 and alpha or 1,
 			interactable = interactable,
+			blocksRaycasts = blocksRaycasts,
 			channels = preset.channels
 		}
 	end
@@ -114,6 +117,7 @@ script UIMotionRunnerSupportLogic extends Logic
 				captured.canvas.GroupAlpha = captured.alpha
 			end
 			captured.canvas.Interactable = captured.interactable
+			captured.canvas.BlocksRaycasts = captured.blocksRaycasts ~= false
 		end
 	end
 
@@ -265,6 +269,7 @@ script UIMotionRunnerSupportLogic extends Logic
 			self:ApplyFrame(captured, preset, 1)
 			if isvalid(captured.canvas) then
 				captured.canvas.Interactable = captured.interactable
+				captured.canvas.BlocksRaycasts = captured.blocksRaycasts ~= false
 			end
 			self.Pending[key] = captured
 		end
@@ -287,7 +292,8 @@ script UIMotionRunnerSupportLogic extends Logic
 		self.Captured[key] = captured
 		self.Prepared[key] = preset.presetId
 		self:ApplyFrame(captured, preset, 0)
-		if isvalid(captured.canvas) and preset.blockInput then captured.canvas.Interactable = false end
+		-- blockInput holds taps with BlocksRaycasts; Interactable=false would tint every button DisabledColor.
+		if isvalid(captured.canvas) and preset.blockInput then captured.canvas.BlocksRaycasts = false end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -321,7 +327,7 @@ script UIMotionRunnerSupportLogic extends Logic
 		end
 		self:ApplyFrame(captured, preset, 0)
 		if isvalid(captured.canvas) and preset.blockInput then
-			captured.canvas.Interactable = false
+			captured.canvas.BlocksRaycasts = false
 		end
 		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
 		if tickSeconds <= 0 then

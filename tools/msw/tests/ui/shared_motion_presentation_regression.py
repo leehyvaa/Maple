@@ -37,7 +37,7 @@ class SharedMotionRegression(unittest.TestCase):
             runner:EnsureLedger()
             target={Id='target',Name='target',Enable=true,EnabledInHierarchy=true,
                 UITransformComponent={UIScale=Vector3(2,3,1),anchoredPosition=Vector2(4,5)},
-                CanvasGroupComponent={GroupAlpha=0.7,Interactable=true}}
+                CanvasGroupComponent={GroupAlpha=0.7,Interactable=true,BlocksRaycasts=true}}
             function countTimers() local n=0;for _ in pairs(timers)do n=n+1 end;return n end
             function advance(dt)
                 _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+dt
@@ -49,6 +49,7 @@ class SharedMotionRegression(unittest.TestCase):
                 assert(target.UITransformComponent.UIScale.y==3)
                 assert(target.CanvasGroupComponent.GroupAlpha==0.7)
                 assert(target.CanvasGroupComponent.Interactable)
+                assert(target.CanvasGroupComponent.BlocksRaycasts)
             end
         ''')
 
@@ -68,6 +69,8 @@ class SharedMotionRegression(unittest.TestCase):
         self.lua.execute('''
             _UIPresentationMotionLogic:PrepareScreenEnter(target)
             assert(target.UITransformComponent.UIScale.x==1.8)
+            -- 2026-10-16: an entry motion never makes the group non-interactable (that tints buttons DisabledColor).
+            assert(target.CanvasGroupComponent.Interactable)
             _UIPresentationMotionLogic:Play(target,'SCREEN_ENTER')
             assert(target.UITransformComponent.UIScale.x==1.8)
             advance(0.3);restored()

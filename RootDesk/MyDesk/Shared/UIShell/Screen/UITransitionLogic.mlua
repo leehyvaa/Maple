@@ -141,9 +141,14 @@ script UITransitionLogic extends Logic
 			alpha = 1
 		end
 		if not cancelled then interactable = true end
+		-- Input is held by BlocksRaycasts, not Interactable: a non-interactable group draws every ColorTint
+		-- button in its DisabledColor, so each opened screen flashed blue-grey for the fade (2026-10-16).
+		-- Interactable stays the screen's own state; authored DisabledColor keeps meaning "unavailable".
+		local blocksRaycasts = canvas.BlocksRaycasts
+		if not cancelled then blocksRaycasts = true end
 		local captured = { root = root, alpha = alpha, startAlpha = startAlpha,
-			interactable = interactable }
-		canvas.Interactable = false
+			interactable = interactable, blocksRaycasts = blocksRaycasts }
+		canvas.BlocksRaycasts = false
 		return captured
 	end
 
@@ -185,6 +190,7 @@ script UITransitionLogic extends Logic
 						canvas.GroupAlpha = 0
 					end
 					canvas.Interactable = entry.interactable
+					canvas.BlocksRaycasts = entry.blocksRaycasts ~= false
 					if underlay then canvas.Interactable = false end
 				end
 				entry.root.Enable = visible
@@ -486,6 +492,7 @@ script UITransitionLogic extends Logic
 			local alpha = self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] or nil
 			owner.CanvasGroupComponent.GroupAlpha = alpha or 1
 			owner.CanvasGroupComponent.Interactable = true
+			owner.CanvasGroupComponent.BlocksRaycasts = true
 			if self.RestingFadeAlphas ~= nil then self.RestingFadeAlphas[key] = nil end
 			log("DE-UI IMMEDIATE_OWNER_RESTORED action=" .. action
 				.. " alpha=" .. tostring(owner.CanvasGroupComponent.GroupAlpha)

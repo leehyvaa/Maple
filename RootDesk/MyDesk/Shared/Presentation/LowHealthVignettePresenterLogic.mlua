@@ -18,6 +18,10 @@ script LowHealthVignettePresenterLogic extends Logic
 	property number FlashPeakAlpha = 0
 	property number FlashRiseSeconds = 0.06
 	property number FlashDecaySeconds = 0.6
+	-- The HUD group is inset to the mobile safe area, so a stretch-anchored overlay left the notch and
+	-- rounded-corner strips uncovered. Each reveal re-covers the physical screen plus this margin (design units).
+	property number CoverBleed = 64
+	property string CoveredViewport = ""
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -161,11 +165,28 @@ script LowHealthVignettePresenterLogic extends Logic
 		local visible = alpha > 0
 		if visible and not renderer.Entity.Enable then
 			_UILogic:SetSiblingIndex(renderer.Entity.UITransformComponent, 0)
+			self.CoveredViewport = ""
 		end
+		if visible then self:CoverPhysicalScreen(renderer.Entity) end
 		renderer.Entity.Enable = visible
 		local rules = _UIPresentationRuleCatalogLogic
 		renderer.Color = Color(rules:GetNumber("LOW_HP_VIGNETTE_COLOR_R"), rules:GetNumber("LOW_HP_VIGNETTE_COLOR_G"),
 			rules:GetNumber("LOW_HP_VIGNETTE_COLOR_B"), math.min(1, alpha))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverPhysicalScreen(Entity overlay)
+		-- Sizes the overlay once per reveal and again only when the committed viewport changes.
+		local layout = _UIViewportLayoutLogic
+		if layout == nil or not isvalid(overlay.Parent) then return end
+		local key = tostring(layout.ViewportKey) .. "#" .. tostring(layout.ViewportRevision)
+		if key == self.CoveredViewport then return end
+		self.CoveredViewport = key
+		layout:CoverScreen(overlay, self.CoverBleed)
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] DE-VIGNETTE COVER viewport=" .. key .. " size=" .. tostring(overlay.UITransformComponent.RectSize)
+				.. " parent=" .. tostring(overlay.Parent.UITransformComponent.RectSize))
+		end
 	end
 
 end

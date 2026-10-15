@@ -153,6 +153,16 @@ script ShopUILogic extends Logic
 
 	property any ProductButtons = nil
 
+	property table ProductNames = nil
+
+	property table ProductDescs = nil
+
+	property table ProductPrices = nil
+
+	property integer PageSize = 0
+
+	property table ProductGridDesign = nil
+
 	property any ProductDoubleBadges = nil
 
 	property any ProductLimitBadges = nil
@@ -258,6 +268,14 @@ script ShopUILogic extends Logic
 			self.ProductLimitBadge4, self.ProductLimitBadge5, self.ProductLimitBadge6 }
 		self.ProductBonusAmounts = { self.ProductBonusAmount1, self.ProductBonusAmount2, self.ProductBonusAmount3,
 			self.ProductBonusAmount4, self.ProductBonusAmount5, self.ProductBonusAmount6 }
+		self.ProductNames = { self.ProductName1, self.ProductName2, self.ProductName3,
+			self.ProductName4, self.ProductName5, self.ProductName6 }
+		self.ProductDescs = { self.ProductDesc1, self.ProductDesc2, self.ProductDesc3,
+			self.ProductDesc4, self.ProductDesc5, self.ProductDesc6 }
+		self.ProductPrices = { self.ProductPrice1, self.ProductPrice2, self.ProductPrice3,
+			self.ProductPrice4, self.ProductPrice5, self.ProductPrice6 }
+		self.PageSize = #self.ProductButtons
+		self:CreateExtraProductCards()
 		self:CloseConfirmPopup()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenDismissLogic:Back() end)
 		self.Handlers.package = self.PackageTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetCategory("PACKAGE") end)
@@ -336,64 +354,19 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method TextGUIRendererComponent GetProductName(integer index)
 		-- Returns product name for the current caller.
-		if index == 1 then
-			return self.ProductName1
-		end
-		if index == 2 then
-			return self.ProductName2
-		end
-		if index == 3 then
-			return self.ProductName3
-		end
-		if index == 4 then
-			return self.ProductName4
-		end
-		if index == 5 then
-			return self.ProductName5
-		end
-		return self.ProductName6
+		return self.ProductNames[index]
 	end
 
 	@ExecSpace("ClientOnly")
 	method TextGUIRendererComponent GetProductDesc(integer index)
 		-- Returns product desc for the current caller.
-		if index == 1 then
-			return self.ProductDesc1
-		end
-		if index == 2 then
-			return self.ProductDesc2
-		end
-		if index == 3 then
-			return self.ProductDesc3
-		end
-		if index == 4 then
-			return self.ProductDesc4
-		end
-		if index == 5 then
-			return self.ProductDesc5
-		end
-		return self.ProductDesc6
+		return self.ProductDescs[index]
 	end
 
 	@ExecSpace("ClientOnly")
 	method TextGUIRendererComponent GetProductPrice(integer index)
 		-- Returns product price for the current caller.
-		if index == 1 then
-			return self.ProductPrice1
-		end
-		if index == 2 then
-			return self.ProductPrice2
-		end
-		if index == 3 then
-			return self.ProductPrice3
-		end
-		if index == 4 then
-			return self.ProductPrice4
-		end
-		if index == 5 then
-			return self.ProductPrice5
-		end
-		return self.ProductPrice6
+		return self.ProductPrices[index]
 	end
 
 	@ExecSpace("ClientOnly")
@@ -638,15 +611,102 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void CreateExtraProductCards()
+		-- Tall screens (4:3 tablets, square windows) stretch the product panel down, so a page holds more rows
+		-- (2026-10-16). The extra cards are clones of the authored first row, made here before any layout pass
+		-- so the safe-content fit records their authored geometry like the six authored cards.
+		local first = self:GetProductButton(1).Entity
+		local parent = first.Parent
+		local inner = parent:GetChildByName("InnerFill")
+		if not isvalid(inner) then return end
+		local top = first.UITransformComponent.anchoredPosition.y
+		local columns = 0
+		local pitch = 0
+		for _, button in ipairs(self.ProductButtons) do
+			local y = button.Entity.UITransformComponent.anchoredPosition.y
+			if math.abs(y - top) < 0.5 then
+				columns = columns + 1
+			elseif pitch <= 0 then
+				pitch = top - y
+			end
+		end
+		if columns < 1 or pitch <= 0 then return end
+		local rows = math.ceil(#self.ProductButtons / columns)
+		local height = first.UITransformComponent.RectSize.y
+		local it = inner.UITransformComponent
+		local inset = it.anchoredPosition.y - top
+		self.ProductGridDesign = { columns = columns, rows = rows, pitch = pitch, height = height, inset = inset,
+			slack = it.RectSize.y - inset - ((rows - 1) * pitch + height) }
+		local maxRows = math.max(rows, _UIPresentationRuleCatalogLogic:GetInteger("SHOP_MAX_PRODUCT_ROWS"))
+		local anchor = _UILogic:GetSiblingIndex(self:GetProductButton(#self.ProductButtons).Entity.UITransformComponent)
+		for slot = #self.ProductButtons + 1, maxRows * columns do
+			local template = self:GetProductButton((slot - 1) % columns + 1).Entity
+			local suffix = tostring((slot - 1) % columns + 1)
+			local card = _SpawnService:SpawnByEntity(template, "ProductCard" .. tostring(slot), Vector3.zero, parent)
+			if not isvalid(card) then break end
+			local tt = template.UITransformComponent
+			local ct = card.UITransformComponent
+			ct.AnchorsMin = tt.AnchorsMin
+			ct.AnchorsMax = tt.AnchorsMax
+			ct.Pivot = tt.Pivot
+			ct.RectSize = tt.RectSize
+			ct.anchoredPosition = Vector2(tt.anchoredPosition.x, top - (math.ceil(slot / columns) - 1) * pitch)
+			_UILogic:SetSiblingIndex(ct, anchor + slot - #self.ProductButtons)
+			card.Enable = false
+			local priceBox = card:GetChildByName("PriceBox" .. suffix)
+			table.insert(self.ProductButtons, card.ButtonComponent)
+			table.insert(self.ProductNames, card:GetChildByName("ProductName" .. suffix).TextGUIRendererComponent)
+			table.insert(self.ProductDescs, card:GetChildByName("ProductDesc" .. suffix).TextGUIRendererComponent)
+			table.insert(self.ProductPrices, priceBox:GetChildByName("ProductPrice" .. suffix).TextGUIRendererComponent)
+			table.insert(self.ProductDoubleBadges, card:GetChildByName("DoubleBadge" .. suffix))
+			table.insert(self.ProductLimitBadges, card:GetChildByName("LimitBadge" .. suffix))
+			table.insert(self.ProductBonusAmounts, card:GetChildByName("BonusAmount" .. suffix).TextGUIRendererComponent)
+		end
+		log("DE-SHOP GRID_READY columns=" .. tostring(columns) .. " rows=" .. tostring(rows)
+			.. " maxRows=" .. tostring(maxRows) .. " slots=" .. tostring(#self.ProductButtons))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UpdatePageSize()
+		-- One page holds every full card row that fits in the product panel's current height; the first
+		-- product of the visible page stays on screen when the count changes.
+		local design = self.ProductGridDesign
+		if design == nil then return false end
+		local inner = self:GetProductButton(1).Entity.Parent:GetChildByName("InnerFill")
+		if not isvalid(inner) then return false end
+		local usable = inner.UITransformComponent.RectSize.y - design.inset - design.slack - design.height
+		local rows = math.floor(usable / design.pitch + 0.001) + 1
+		local maxRows = math.floor(#self.ProductButtons / design.columns)
+		rows = math.max(design.rows, math.min(maxRows, rows))
+		local size = rows * design.columns
+		if size == self.PageSize then return false end
+		local firstIndex = (self.Page - 1) * self.PageSize + 1
+		self.PageSize = size
+		self.Page = math.max(1, math.min(math.floor((firstIndex - 1) / size) + 1, self:MaxPage()))
+		log("DE-SHOP PAGE_SIZE rows=" .. tostring(rows) .. " size=" .. tostring(size)
+			.. " page=" .. tostring(self.Page) .. "/" .. tostring(self:MaxPage()))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLayoutPageSize()
+		-- The large-screen pass grows the product panel after Open has rendered; re-render only on a change.
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable or self.Snapshot == nil then return end
+		if self.PurchaseInFlight then return end
+		if self:UpdatePageSize() then self:RenderProductGrid() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer MaxPage()
 		-- Updates client presentation state for max page.
-		return math.max(1, math.ceil(#(self.VisibleProducts or {}) / #self.ProductButtons))
+		return math.max(1, math.ceil(#(self.VisibleProducts or {}) / math.max(1, self.PageSize)))
 	end
 
 	@ExecSpace("ClientOnly")
 	method table ProductAtSlot(integer slot)
 		-- Updates client presentation state for product at slot.
-		local index = (self.Page - 1) * #self.ProductButtons + slot
+		if slot > self.PageSize then return nil end
+		local index = (self.Page - 1) * self.PageSize + slot
 		return self.VisibleProducts ~= nil and self.VisibleProducts[index] or nil
 	end
 
@@ -1153,6 +1213,7 @@ script ShopUILogic extends Logic
 	method void RenderProductGrid()
 		-- Card visibility is settled now; each card's content is handed to the progressive fill so the
 		-- shop frame shows at once and the cards pop in one after another.
+		self:UpdatePageSize()
 		for slot = 1, #self.ProductButtons do
 			local product = self:ProductAtSlot(slot)
 			local button = self:GetProductButton(slot)
@@ -1216,7 +1277,9 @@ script ShopUILogic extends Logic
 			limitBadge.Enable = showFirstPurchaseBonus
 		end
 		if isvalid(bonusText) then
-			bonusText.Entity.Enable = showFirstPurchaseBonus
+			-- The bonus now reads right after the product's own count in the name ("차원 결정 8개 +8개"), not in
+			-- this box at the card's right edge (2026-10-16).
+			bonusText.Entity.Enable = false
 		end
 		if not visible then
 			return
@@ -1274,10 +1337,12 @@ script ShopUILogic extends Logic
 			if isvalid(limitBadge) then
 				limitBadge.TextGUIRendererComponent.Text = "ui.shop.041"
 			end
-			bonusText.Text = "+" .. tostring(bonusQuantity)
+			if isvalid(bonusText) then bonusText.Text = "+" .. tostring(bonusQuantity) end
+			-- Two spaces keep the bonus visually apart from the base count it adds to.
+			nameText.Text = nameText.Text .. "  " .. _PresentationCopyCatalogLogic:Format("ui.shop.049", { bonusQuantity })
 			if not Environment:IsPublishedPlay() then log("DE-SHOP CHARGE_BONUS slot=" .. tostring(slot)
 				.. " product=" .. tostring(product.productId)
-				.. " bonus=+" .. tostring(bonusQuantity)) end
+				.. " bonus=+" .. tostring(bonusQuantity) .. " name=" .. nameText.Text) end
 		end
 	end
 

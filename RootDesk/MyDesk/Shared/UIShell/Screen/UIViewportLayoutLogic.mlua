@@ -25,6 +25,9 @@ script UIViewportLayoutLogic extends Logic
 	property table CommittedMetrics = nil
 	-- Bumped on every committed viewport change after startup, for owners that cache geometry.
 	property integer ViewportRevision = 0
+	-- Authored y/height of the HOME rectangles that StretchHomeHeight moves, captured once per session.
+	property table HomeStretchAuthored = nil
+	property number HomeStretchExtra = -1
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -256,16 +259,109 @@ script UIViewportLayoutLogic extends Logic
 		-- Only the decorative header follows the physical screen bounds.
 		if self.LayoutFrozen then return end
 		local available = self:GetSafeSize()
+		-- Mobile: the safe area stops above the bottom inset (home indicator / navigation bar), which left a bare
+		-- background strip under the dock. HOME deliberately ignores that bottom inset (design decision, 2026-10-16):
+		-- the dock reaches the physical bottom like PC and the body panels take the height, while the top and side
+		-- edges stay on the safe area.
+		local bottomInset = self:HomeBottomInset()
+		local height = available.y + bottomInset
+		-- The scale still comes from the safe area, so the inset only lengthens the body instead of enlarging HOME.
 		local scale = math.max(0.01, math.min(1, available.x / 1920, available.y / 1080))
+		-- Screens taller than 16:9 (tablets, 16:10) give HOME extra height instead of empty bands:
+		-- the dock row reaches the bottom edge, the header keeps its depth, the body panels grow.
+		-- Rounded up: a rounded-down height left a sub-pixel background line under the dock.
+		local extra = math.max(0, math.ceil(height / scale - 1080 - 0.001))
 		local transform = self.HomeWindow.UITransformComponent
 		transform.AlignmentOption = AlignmentType.Center
 		transform.AnchorsMin = Vector2(0.5, 0.5)
 		transform.AnchorsMax = Vector2(0.5, 0.5)
 		transform.Pivot = Vector2(0.5, 0.5)
-		transform.RectSize = Vector2(1920, 1080)
-		transform.anchoredPosition = Vector2(0, 0)
+		transform.RectSize = Vector2(1920, 1080 + extra)
+		transform.anchoredPosition = Vector2(0, -bottomInset / 2)
 		transform.UIScale = Vector3(scale, scale, 1)
+		self:StretchHomeHeight(extra)
 		self:PlaceHomeHeader(scale)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number HomeBottomInset()
+		-- Distance from the safe area's bottom edge down to the physical screen bottom, in HOME's parent units.
+		-- PC already lays HOME out over the whole viewport, so only mobile has an inset.
+		if not _ApplicationService:IsMobilePlatform() or not isvalid(self.HomeWindow) then return 0 end
+		local parent = self.HomeWindow.Parent.UITransformComponent
+		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
+		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
+		local bottom = -parent.Pivot.y * parent.RectSize.y
+		return math.max(0, bottom - math.min(lower.y, upper.y))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StretchHomeHeight(number extra)
+		-- Re-derives every rectangle from its authored value, so repeated viewport passes never compound.
+		local window = self.HomeWindow
+		local content = window:GetChildByName("ContentRoot")
+		local home = isvalid(content) and content:GetChildByName("HOME") or nil
+		if not isvalid(home) then return end
+		local facility = home:GetChildByName("FacilityPanel")
+		local dock = home:GetChildByName("Dock")
+		local rows = {}
+		local function add(entity, mode) if isvalid(entity) then table.insert(rows, {entity = entity, mode = mode}) end end
+		-- The white body panel and its two inner panels grow both ways around their authored centre.
+		add(content, "BODY")
+		add(home, "HOME")
+		for _, entity in ipairs({home:GetChildByName("LeaguePanel"), facility}) do add(entity, "BODY") end
+		-- The dock row and the league start button stay on the body's bottom edge.
+		for _, name in ipairs({"Dock", "ManagementButton", "ManualButton", "WarehouseButton", "ShopButton", "ScoutButton",
+			"LeagueStartButton", "LeagueRechargeButton"}) do add(home:GetChildByName(name), "DOWN") end
+		add(window:GetChildByName("ObjectivesButton"), "DOWN")
+		-- Facility shortcuts stay under the facility panel's title.
+		for _, name in ipairs({"AllianceButton", "ChampionsButton", "TransferMarketButton", "OperationsButton"}) do
+			add(home:GetChildByName(name), "UP")
+		end
+		for _, name in ipairs({"SupportButton", "AdminButton", "ShowcaseMenuButton"}) do add(window:GetChildByName(name), "UP") end
+		add(isvalid(facility) and facility:GetChildByName("Divider") or nil, "UP_IN_BODY")
+		if self.HomeStretchAuthored == nil then self.HomeStretchAuthored = {} end
+		local authored = self.HomeStretchAuthored
+		for _, row in ipairs(rows) do
+			local t = row.entity.UITransformComponent
+			local key = tostring(row.entity.Id)
+			if authored[key] == nil then authored[key] = { y = t.anchoredPosition.y, height = t.RectSize.y } end
+		end
+		-- The authored body touched the header; open the same gap above it as below it (body bottom to dock top).
+		local trim = 0
+		local contentBase = authored[tostring(content.Id)]
+		local homeBase = authored[tostring(home.Id)]
+		local dockBase = isvalid(dock) and authored[tostring(dock.Id)] or nil
+		if dockBase ~= nil then
+			local bottomGap = (contentBase.y - contentBase.height / 2)
+				- (contentBase.y + homeBase.y + dockBase.y + dockBase.height / 2)
+			local headerBottom = 540 - self.HomeHeaderHeight
+			trim = math.max(0, contentBase.y + contentBase.height / 2 - headerBottom + math.max(0, bottomGap))
+		end
+		for _, row in ipairs(rows) do
+			local t = row.entity.UITransformComponent
+			local base = authored[tostring(row.entity.Id)]
+			if row.mode == "BODY" then
+				-- Bottom edge follows the dock; the top edge stops one gap below the header.
+				t.RectSize = Vector2(t.RectSize.x, base.height + extra - trim)
+				t.anchoredPosition = Vector2(t.anchoredPosition.x, base.y - trim / 2)
+			elseif row.mode == "HOME" then
+				-- HOME is a full-size layout frame inside ContentRoot: undo its parent's shift.
+				t.RectSize = Vector2(t.RectSize.x, base.height + extra)
+				t.anchoredPosition = Vector2(t.anchoredPosition.x, base.y + trim / 2)
+			elseif row.mode == "DOWN" then
+				t.anchoredPosition = Vector2(t.anchoredPosition.x, base.y - extra / 2)
+			elseif row.mode == "UP" then
+				t.anchoredPosition = Vector2(t.anchoredPosition.x, base.y + extra / 2 - trim)
+			else
+				-- Centre-anchored inside a BODY panel whose centre already moved down by trim/2.
+				t.anchoredPosition = Vector2(t.anchoredPosition.x, base.y + extra / 2 - trim / 2)
+			end
+		end
+		if extra ~= self.HomeStretchExtra then
+			self.HomeStretchExtra = extra
+			log("DE-UI HOME_STRETCH extra=" .. tostring(extra) .. " topGapTrim=" .. tostring(trim) .. " items=" .. tostring(#rows))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -277,8 +373,12 @@ script UIViewportLayoutLogic extends Logic
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
 		local centerX = (lower.x + upper.x) / 2
 		local header = self.HomeHeader.UITransformComponent
-		local bottom = 540 - self.HomeHeaderHeight
-		local top = math.max(540, upper.y / scale) + 32
+		-- HOME may be taller than 1080 (StretchHomeHeight); the bar keeps its depth below HOME's top edge.
+		local half = isvalid(self.HomeWindow) and self.HomeWindow.UITransformComponent.RectSize.y / 2 or 540
+		-- HOME is moved down on mobile to reach the physical bottom; measure the screen top from its centre.
+		local offsetY = isvalid(self.HomeWindow) and self.HomeWindow.UITransformComponent.anchoredPosition.y or 0
+		local bottom = half - self.HomeHeaderHeight
+		local top = math.max(half, (math.max(lower.y, upper.y) - offsetY) / scale) + 32
 		header.AlignmentOption = AlignmentType.Center
 		header.AnchorsMin = Vector2(0.5, 0.5)
 		header.AnchorsMax = Vector2(0.5, 0.5)

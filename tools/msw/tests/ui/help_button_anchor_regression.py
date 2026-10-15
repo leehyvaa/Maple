@@ -94,13 +94,15 @@ class HelpButtonAnchor(unittest.TestCase):
             o:OnUpdate(0.016)
             assert(o.HelpButton.Entity.Enable,'shown on the first frame of the swap, not after it')
             assert(layer.CanvasGroupComponent.GroupAlpha==0.4,'fades in at the arriving screen opacity')
-            assert(not layer.CanvasGroupComponent.Interactable,'no input until the swap ends')
+            -- 2026-10-16: input is held by BlocksRaycasts; Interactable=false tinted the button DisabledColor.
+            assert(not layer.CanvasGroupComponent.BlocksRaycasts,'no input until the swap ends')
+            assert(layer.CanvasGroupComponent.Interactable,'no disabled tint during the swap')
             screen.CanvasGroupComponent.GroupAlpha=0.9
             o:OnUpdate(0.016)
             assert(layer.CanvasGroupComponent.GroupAlpha==0.9,'every swap frame is followed, no 0.1s poll gap')
             busy=false
             o:OnUpdate(0.016)
-            assert(layer.CanvasGroupComponent.GroupAlpha==1 and layer.CanvasGroupComponent.Interactable,'settled')
+            assert(layer.CanvasGroupComponent.GroupAlpha==1 and layer.CanvasGroupComponent.Interactable and layer.CanvasGroupComponent.BlocksRaycasts,'settled')
         ''')
 
     def test_pending_first_entry_card_keeps_the_button_hidden(self):

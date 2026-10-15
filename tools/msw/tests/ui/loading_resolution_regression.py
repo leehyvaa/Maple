@@ -598,11 +598,78 @@ class LayoutOwnershipRegression(unittest.TestCase):
             function entity(parent,x,y,w,h,sx,sy,px,py,ax,ay)
                 return {Parent=parent,UITransformComponent={anchoredPosition=Vector2(x,y),
                     RectSize=Vector2(w,h),UIScale=Vector3(sx,sy,1),Pivot=Vector2(px,py),
-                    AnchorsMin=Vector2(ax,ay),AnchorsMax=Vector2(ax,ay)}}
+                    AnchorsMin=Vector2(ax,ay),AnchorsMax=Vector2(ax,ay)},
+                    GetChildByName=function() return nil end}
             end
         ''')
 
-    def test_pc_uses_full_ui_viewport_at_multiple_physical_resolutions_while_mobile_keeps_insets(self):
+    def test_tall_home_grows_the_body_panel_and_keeps_header_and_dock_gaps_equal(self):
+        # Authored HeadquartersUI geometry (window coordinates): the white body touched the header
+        # (top 420 vs header bottom 414) while it sat 18 above the dock. Every height keeps both gaps 18.
+        self.lua.execute('''
+            local viewport=_UIViewportLayoutLogic
+            log=function() end
+            local function node(id,y,h,kids)
+                local e={Id=id,UITransformComponent={anchoredPosition=Vector2(0,y),RectSize=Vector2(100,h)},Kids=kids or {}}
+                e.GetChildByName=function(self,name) return self.Kids[name] end
+                return e
+            end
+            local divider=node('divider',-58,3)
+            local facility=node('facility',84.58993,616,{Divider=divider})
+            local league=node('league',8.043165,776)
+            local dock=node('dock',-468,144)
+            local alliance=node('alliance',219.330933,97.59712)
+            local home=node('home',-21,1080,{Dock=dock,LeaguePanel=league,FacilityPanel=facility,AllianceButton=alliance})
+            local content=node('content',21,798,{HOME=home})
+            local support=node('support',-45.2805748,97.59712)
+            local objectives=node('objectives',-468,120)
+            viewport.HomeWindow=node('window',0,1080,{ContentRoot=content,SupportButton=support,ObjectivesButton=objectives})
+            viewport.HomeHeaderHeight=126
+            local function top(e,base) local t=e.UITransformComponent return base+t.anchoredPosition.y+t.RectSize.y/2 end
+            local function bottom(e,base) local t=e.UITransformComponent return base+t.anchoredPosition.y-t.RectSize.y/2 end
+            for pass=1,2 do
+                for _,extra in ipairs({0,359,120}) do
+                    viewport:StretchHomeHeight(extra)
+                    local half=(1080+extra)/2
+                    local c=content.UITransformComponent.anchoredPosition.y
+                    local h=c+home.UITransformComponent.anchoredPosition.y
+                    near((half-126)-top(content,0),18)
+                    near(bottom(content,0)-top(dock,h),18)
+                    near(bottom(dock,h),-half+(-468-72+540))
+                    -- Home itself stays a full-height frame centred on the window.
+                    near(h,0);near(home.UITransformComponent.RectSize.y,1080+extra)
+                    -- Inner panels keep their authored inset from the body's top and bottom edges.
+                    near(top(content,0)-top(league,h),420-(8.043165+388))
+                    near(bottom(league,h)-bottom(content,0),(8.043165-388)-(-378))
+                    near(top(facility,h)-top(alliance,h),(84.58993+308)-(219.330933+97.59712/2))
+                    near(top(facility,h)-(h+facility.UITransformComponent.anchoredPosition.y+divider.UITransformComponent.anchoredPosition.y),
+                        (84.58993+308)-(84.58993-58))
+                    near(top(support,0),half-540+(-45.2805748+97.59712/2)-24)
+                    near(objectives.UITransformComponent.anchoredPosition.y,-468-extra/2)
+                end
+            end
+        ''')
+
+    def test_tall_shop_window_grows_its_list_and_pins_the_pager_row_to_the_bottom(self):
+        self.lua.execute('''
+            local layout=_UILargeScreenLayoutLogic
+            local function row(id,y,h)
+                return {Id=id,UITransformComponent={anchoredPosition=Vector2(-900,y),RectSize=Vector2(1800,h),Pivot=Vector2(0,1)}}
+            end
+            local inner=row('inner',-248,688)
+            local bottomBar=row('bottom',-960,120)
+            local owner={GetChildByName=function(_,name) return ({InnerFill=inner,BottomBar=bottomBar})[name] end}
+            for _,extra in ipairs({360,0,96}) do
+                layout:StretchWindowRows(owner,{grow='InnerFill',bottom='BottomBar'},extra)
+                near(inner.UITransformComponent.RectSize.y,688+extra)
+                near(inner.UITransformComponent.anchoredPosition.y,-248)
+                near(bottomBar.UITransformComponent.anchoredPosition.y,-960-extra)
+                -- The gap between the list's bottom edge and the pager row never changes.
+                near((-248-(688+extra))-(-960-extra),-248-688+960)
+            end
+        ''')
+
+    def test_pc_uses_full_ui_viewport_at_multiple_physical_resolutions_while_mobile_keeps_top_and_side_insets(self):
         self.lua.execute('''
             local viewport=_UIViewportLayoutLogic
             local parent=entity(nil,0,0,1860,1040,1,1,.5,.5,.5,.5)
@@ -628,11 +695,61 @@ class LayoutOwnershipRegression(unittest.TestCase):
             viewport.LayoutFrozen=false;mobile=true
             parent.UITransformComponent.RectSize=Vector2(1860,1040)
             near(viewport:GetSafeSize().x,1860);near(viewport:GetSafeSize().y,1040)
+            -- 2026-10-16: the physical bottom lies 20 below the safe area (home indicator). By design HOME ignores
+            -- that bottom inset: the dock reaches the screen edge and the body takes the height, while the scale
+            -- and the top/side edges stay bound to the safe area.
+            log=function() end
+            local function node(id,y,h,kids)
+                local e={Id=id,UITransformComponent={anchoredPosition=Vector2(0,y),RectSize=Vector2(100,h)},Kids=kids or {}}
+                e.GetChildByName=function(self,name) return self.Kids[name] end
+                return e
+            end
+            local dock=node('dock',-468,144)
+            local button=node('button',-468,156)
+            local home=node('home',-21,1080,{Dock=dock,ManagementButton=button})
+            local content=node('content',21,798,{HOME=home})
+            viewport.HomeWindow.GetChildByName=function(self,name) return name=='ContentRoot' and content or nil end
             viewport:FitHome()
             near(viewport.HomeWindow.UITransformComponent.UIScale.x,1040/1080)
             near(viewport.HomeWindow.UITransformComponent.UIScale.y,1040/1080)
+            -- Window centre drops by half the inset; 1060/(1040/1080) = 1100.8 is rounded up to 1101.
+            near(viewport.HomeWindow.UITransformComponent.anchoredPosition.y,-10)
+            near(viewport.HomeWindow.UITransformComponent.RectSize.y,1101)
+            -- Top edge stays on the safe area (520); the bottom edge reaches or passes the screen edge (-540).
+            local s=1040/1080
+            assert(math.abs(-10+1101*s/2-520)<0.5,'top edge stays on the safe area')
+            assert(-10-1101*s/2<=-540,'window bottom reaches the physical bottom')
+            -- Dock bar and buttons follow the bottom edge (DOWN rows move by extra/2 = 10.5); heights stay.
+            near(dock.UITransformComponent.RectSize.y,144);near(dock.UITransformComponent.anchoredPosition.y,-478.5)
+            near(button.UITransformComponent.anchoredPosition.y,-478.5)
+            mobile=false;viewport:FitHome()
+            near(viewport.HomeWindow.UITransformComponent.anchoredPosition.y,0)
+            near(dock.UITransformComponent.anchoredPosition.y,-468)
+            mobile=true;viewport:FitHome()
             viewport:FreezeLayout()
             near(viewport.FixedMetrics.safeWidth,1860);near(viewport.FixedMetrics.safeHeight,1040)
+        ''')
+
+    def test_league_title_starts_after_the_tier_artwork_on_widened_panels(self):
+        # 2026-10-16: on a 1.44x wide HOME the safe-content pass moved/widened the TierBadge frame (20/56 ->
+        # 28.8/80.7) while the 56 artwork stayed at its centre; the title kept padding 84 and ran under it.
+        self.lua.execute('''
+            function RectOffset(l,r,t,b) return {left=l,right=r,top=t,bottom=b} end
+            local panel={TextGUIRendererComponent={Padding=RectOffset(84,12,18,0)}}
+            local art={UITransformComponent={RectSize=Vector2(56,56)}}
+            local badge={UITransformComponent={anchoredPosition=Vector2(20,-10),RectSize=Vector2(56,56),Pivot=Vector2(0,1)},
+                GetChildByName=function(_,n) return n=='BRONZE' and art or nil end}
+            panel.GetChildByName=function(_,n) return n=='TierBadge' and badge or nil end
+            local layout=_UILargeScreenLayoutLogic
+            layout:PlaceLeagueTitle(panel)
+            local pad=panel.TextGUIRendererComponent.Padding
+            assert(pad.left==84 and pad.right==12 and pad.top==18,'authored 16:9 spacing unchanged')
+            badge.UITransformComponent.anchoredPosition=Vector2(28.822,-10)
+            badge.UITransformComponent.RectSize=Vector2(80.703,56)
+            layout:PlaceLeagueTitle(panel)
+            pad=panel.TextGUIRendererComponent.Padding
+            -- artwork right edge 28.822+40.35+28 = 97.17 -> title from 105, same 8 gap
+            assert(pad.left==105 and pad.right==12 and pad.top==18,tostring(pad.left))
         ''')
 
     def test_home_icon_measures_resolved_native_label(self):

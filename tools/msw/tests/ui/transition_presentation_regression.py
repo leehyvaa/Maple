@@ -136,7 +136,7 @@ class TransitionRegression(unittest.TestCase):
             _OperationsAdminUILogic={AuthorizationRequestId=''}
             roots={}
             for _,name in ipairs({'HOME','A','B','PRODUCT_HOME','DUNGEON_EXPEDITION','REWARD_SUMMARY','OPERATIONS_ADMIN'})do
-                roots[name]={Id=name,Enable=name=='HOME',CanvasGroupComponent={GroupAlpha=1,Interactable=true}}
+                roots[name]={Id=name,Enable=name=='HOME',CanvasGroupComponent={GroupAlpha=1,Interactable=true,BlocksRaycasts=true}}
             end
             _EntityService={GetEntityByPath=function(_,path)return roots[path]end}
             _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='HOME',ProductHomeUnderlay=false,
@@ -173,7 +173,21 @@ class TransitionRegression(unittest.TestCase):
                 assert(next(timers)==nil)
                 assert(roots[screen].Enable and roots[screen].CanvasGroupComponent.GroupAlpha==1)
                 assert(roots[screen].CanvasGroupComponent.Interactable)
+                assert(roots[screen].CanvasGroupComponent.BlocksRaycasts)
             end
+        ''')
+
+    def test_fade_holds_taps_without_the_disabled_button_tint(self):
+        # 2026-10-16: an Interactable=false group draws every ColorTint button in its blue-grey DisabledColor,
+        # so each opened screen flashed blue for the fade. Taps are held by BlocksRaycasts instead.
+        self.lua.execute('''
+            view:Request('OPEN_A',''); advance(0.05)
+            for _,name in ipairs({'HOME','A'}) do
+                local canvas=roots[name].CanvasGroupComponent
+                assert(canvas.Interactable,name..' keeps its normal button tint during the fade')
+                assert(not canvas.BlocksRaycasts,name..' takes no taps during the fade')
+            end
+            advance(0.3); settled('A')
         ''')
 
     def test_duplicate_and_stale_callbacks_do_not_dispatch_again(self):

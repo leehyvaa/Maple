@@ -359,6 +359,29 @@ class EntryLoadingRegression(unittest.TestCase):
             assert(reveals==1, 'retained equipment tab must replay its entrance')
         """)
 
+    def test_queued_open_read_absorbs_a_pending_reconcile_instead_of_sending_an_empty_id(self):
+        self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate'})
+        self.lua.execute("""
+            local view=_ExpeditionMaintenanceUILogic
+            view._T={maintenanceRequestIds={}}
+            view.ScreenRoot={Enable=true};view.StatusText={};view.ActiveSkillTooltipIndex=0
+            view.PolicyEditorMode='PRESET';view.CustomCharacterId=''
+            _ExpeditionMaintenanceInteractionSupportLogic={PendingEquipmentAction=''}
+            local sent={}
+            view.Bridge={RequestLoadCached=function(_,id,fresh) table.insert(sent,{id=id,fresh=fresh}) end}
+            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UtilLogic.ElapsedSeconds=5
+            view._T.maintenanceLoadQueued=true;view._T.maintenanceLoadId='ui-open-1'
+            view._T.maintenanceNeedsReload=true
+            view:OnUpdate(0.016);view:OnUpdate(0.016)
+            assert(#sent==1 and sent[1].id=='ui-open-1' and sent[1].fresh==true, #sent)
+            assert(view._T.maintenanceNeedsReload==false and view._T.maintenanceLoadQueued==false)
+            -- An ID cleared by some other reply is replaced, never sent empty.
+            view._T.maintenanceLoadQueued=true;view._T.maintenanceLoadId=''
+            view:OnUpdate(0.016)
+            assert(#sent==2 and sent[2].id~='' and sent[2].id==view._T.maintenanceLoadId)
+        """)
+
     def test_maintenance_cached_preview_only_stands_in_for_a_slow_fresh_read(self):
         self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate'})
         self.lua.execute("""
