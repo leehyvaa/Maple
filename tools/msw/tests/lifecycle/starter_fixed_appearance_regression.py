@@ -33,7 +33,8 @@ class StarterFixedAppearanceRegression(unittest.TestCase):
         return row, self.generation["BuildFixedAppearance"](self.generation, seed, row)
 
     def test_three_starters_are_identical_for_every_account_seed(self):
-        order = list(self.starters["GetOrder"](self.starters).values())
+        # Showcase-only preview-* candidates share the table; starters read only the char-* rows.
+        order = [i for i in self.starters["GetOrder"](self.starters).values() if i.startswith("char-")]
         self.assertEqual(order, ["char-guardian", "char-scout", "char-mage"])
         for character_id in order:
             row, first = self.build(character_id, 1234567)
@@ -58,6 +59,12 @@ class StarterFixedAppearanceRegression(unittest.TestCase):
                 entry = self.generation["GetPartEntry"](self.generation, category, index)
                 self.assertIsNotNone(entry, f"{character_id} {category}")
                 self.assertEqual(entry["ruid"], row[field], f"{character_id} {category} index")
+
+    def test_every_showcase_candidate_is_adoptable(self):
+        # Any preview-* look can replace a char-* row as-is: all of its parts resolve in the avatar pool.
+        for character_id in self.starters["GetOrder"](self.starters).values():
+            _, appearance = self.build(character_id, 5)
+            self.assertIsNotNone(appearance, character_id)
 
     def test_missing_row_or_unknown_part_falls_back_to_random(self):
         self.assertIsNone(self.starters["Get"](self.starters, "char-unknown"))
