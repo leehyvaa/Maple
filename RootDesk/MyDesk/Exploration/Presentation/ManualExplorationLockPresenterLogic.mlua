@@ -31,7 +31,10 @@ script ManualExplorationLockPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyChrome()
-		-- 2026-10-16 starlight-vault theme: hides the shared brass frame/rivets/rules and retints shared controls; Cancel restores.
+		-- 2026-10-16 starlight-vault theme: hides the shared brass frame/rivets/rules and retints shared controls.
+		-- The theme outlives the round so the result screen never flashes the gold frame back; the next
+		-- minigame open (OpenMiniGame) or a new lock round restores the authored chrome first.
+		self:RestoreChrome()
 		local timing = _ManualExplorationMiniGameTimingLogic
 		self._T.chrome = {}
 		local hidden = 0
@@ -76,6 +79,8 @@ script ManualExplorationLockPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RestoreChrome()
 		-- Puts the shared frame visibility and authored colors back for the other minigames.
+		if self._T.chrome == nil and self._T.tints == nil then return end
+		log("[VRF] LOCK_CHROME_RESTORED parts=" .. tostring(#(self._T.chrome or {})))
 		for _, row in ipairs(self._T.chrome or {}) do
 			if isvalid(row.entity) then row.entity.Enable = row.enabled end
 		end
@@ -187,8 +192,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Cancel()
-		-- Returns shared controls, typography and the themed chrome to their original values on exit or retry.
-		self:RestoreChrome()
+		-- Returns shared controls and typography on exit or retry; the themed chrome stays until RestoreChrome.
 		if self._T.saved == nil then return end
 		for _, row in ipairs(self._T.saved or {}) do
 			if isvalid(row.entity) then
@@ -210,6 +214,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 	method void OnEndPlay()
 		-- Releases cached pixel geometry and authored references with the UI session.
 		self:Cancel()
+		self:RestoreChrome()
 		self._T.ready = nil
 		self._T.radius, self._T.width, self._T.size = nil, nil, nil
 		self._T.pixels, self._T.buckets, self._T.colored = nil, nil, nil
