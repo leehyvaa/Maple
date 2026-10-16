@@ -627,6 +627,31 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(#completed==1 and completed[1]==-1 and g._T.round==nil, 'a failed lock reports -1')
         ''')
 
+    def test_lock_sounds_click_open_chest_chime_and_fail_rattle(self):
+        self.lua.execute('''
+            -- 2026-10-16 chosen showcase candidates: 02 click, 09 chest open, 14 success, 19 fail.
+            local sounds={}
+            _AudioCueLogic={Play=function(_,key) table.insert(sounds,key) end}
+            fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic; local r=g._T.round
+            local t=g:GetTuning()
+            advance(0.651); sounds={}
+            for hit=1,4 do
+                r.angle=r.center; g:Press()
+                if hit<4 then
+                    assert(#sounds==1 and sounds[1]=='LOCK_CLICK', 'a green hit clicks')
+                    sounds={}; advance(t.feedbackSeconds+0.01)
+                end
+            end
+            assert(#sounds==2 and sounds[1]=='LOCK_CLICK' and sounds[2]=='LOCK_CHEST_OPEN', 'the fourth green opens the chest')
+            sounds={}; advance(t.feedbackSeconds+0.01)
+            assert(#sounds==1 and sounds[1]=='LOCK_SUCCESS' and #completed==1, 'the chime follows on finish')
+            g:Cancel(); fixture('LOCKPICK'); r=g._T.round; advance(0.651); sounds={}
+            for strike=1,t.lockIdleFailStrikes do advance(360*t.lockIdleTurns/t.lockSpeed+0.01) end
+            assert(r.failed and sounds[#sounds]=='LOCK_FAIL', 'the failure rattles the latch')
+            sounds={}; advance(t.feedbackSeconds+0.01)
+            assert(#sounds==0 and #completed==2 and completed[2]==-1, 'no success chime after a failure')
+        ''')
+
     def test_lock_turns_in_point_eight_seconds_and_never_ends_in_one_hit(self):
         self.lua.execute('''
             local g=_ManualExplorationMiniGameTimingLogic

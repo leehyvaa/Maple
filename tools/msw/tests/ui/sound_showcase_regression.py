@@ -168,7 +168,7 @@ class SoundShowcase(unittest.TestCase):
                     skills=skills+1
                 end
             end
-            assert(n==106 and skills==717)
+            assert(n==112 and skills==717)
             for _,filter in ipairs(_SoundShowcaseCatalogLogic:Filters('COMMON')) do
                 assert(filter.key~='AMBIENT')
             end

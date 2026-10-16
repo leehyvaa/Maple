@@ -418,7 +418,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			round.strikeSoundPending = true
 			round.oreBreakPending = round.progress >= tuning.goal
 		else
-			_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
+			-- 2026-10-16: a green hit clicks the lock (showcase candidate 02); the hit that fills the gauge opens the chest (09).
+			_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "LOCK_CLICK" or "UI_NOTICE_BANNER")
+			if round.progress >= tuning.goal then _AudioCueLogic:Play("LOCK_CHEST_OPEN") end
 		end
 		log("DE-MINIGAME ZONE kind=" .. round.kind .. " zone=" .. zone .. " timeout=" .. tostring(timeout)
 			.. " hits=" .. tostring(round.hits) .. " progress=" .. tostring(round.progress)
@@ -451,7 +453,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			round.phaseAt = _UtilLogic.ElapsedSeconds
 			ctx.MiniGameActionButton.Enable = false
 			self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.lock_failed"), false)
-			_AudioCueLogic:Play("UI_ERROR")
+			-- Showcase candidate 19: a short latch rattle as the lock stays shut.
+			_AudioCueLogic:Play("LOCK_FAIL")
 			log("DE-MINIGAME LOCK_FAILED strikes=" .. tostring(round.idleStrikes) .. " hits=" .. tostring(round.hits)
 				.. " progress=" .. tostring(round.progress))
 			return
@@ -470,6 +473,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			round.phase = "FEEDBACK"
 			round.phaseAt = _UtilLogic.ElapsedSeconds
 			ctx.MiniGameActionButton.Enable = false
+			_AudioCueLogic:Play("LOCK_CHEST_OPEN")
 		end
 	end
 
@@ -477,6 +481,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	method void Finish(table round)
 		-- Submits once: fewer hits score higher; a failed lock reports FAILED_SCORE (-1) so the chest stays locked.
 		local score = round.failed and -1 or self:ScoreForHits(round.hits, round.scoreMax)
+		-- The success chime (showcase candidate 14) follows the chest opening by one feedback beat.
+		if round.kind == "LOCKPICK" and not round.failed then _AudioCueLogic:Play("LOCK_SUCCESS") end
 		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score)
 			.. " failed=" .. tostring(round.failed == true))
 		local onCompleted = round.onCompleted
