@@ -92,7 +92,7 @@ class MiniGameHazardRegression(unittest.TestCase):
         local diagonalMove=m:StepArrowPlayer(Vector2(0,0),Vector2(1,1),0.1)
         check(math.abs(math.sqrt(diagonalMove.x^2+diagonalMove.y^2)-36)<0.0001,'diagonal speed normalized')
         local clamp=m:StepArrowPlayer(Vector2(150,150),Vector2(1,1),10)
-        check(clamp.x==155 and clamp.y==155,'player stays inside the square clearing')
+        check(clamp.x==173 and clamp.y==173,'half-size player stays inside the square clearing')
 
         function entity()
          local e={Enable=true,UITransformComponent={anchoredPosition=Vector2(0,0),UIScale=Vector3(1,1,1)},SpriteGUIRendererComponent={},TextGUIRendererComponent={},children={}}

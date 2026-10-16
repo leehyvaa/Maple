@@ -50,6 +50,14 @@ script ManualExplorationArrowPresenterLogic extends Logic
 			self:Remember(panel)
 			panel.UITransformComponent.anchoredPosition = Vector2(0, -36)
 			panel.UITransformComponent.UIScale = Vector3(2, 2, 1)
+			-- 2026-10-16: the avatar and its hit flash are half of the scaled field's size (ARROW_HIT_HALF_* match).
+			for _, name in ipairs({ "Player", "HitFlash" }) do
+				local part = panel:GetChildByName(name, false)
+				if isvalid(part) then
+					self:Remember(part)
+					part.UITransformComponent.UIScale = Vector3(0.5, 0.5, 1)
+				end
+			end
 		end
 		local ctx = timing:GetContext()
 		local popup = ctx ~= nil and ctx.MiniGamePopup or nil

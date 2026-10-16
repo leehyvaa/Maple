@@ -28,9 +28,38 @@ function apply(b) {
   plate('Right/Accent', [0, 292], [340, 3], C.accent, 1);
   return b;
 }
-module.exports = { apply, ARROW_HUD_COLORS: C };
+// 2026-10-16 density: a seventh arrow (ManualMiniGamePatternData ARROW 7) and a half-size player.
+const PANEL = `${POPUP}/ArrowPanel`;
+function cloneSubtree(b, from, to) {
+  // Copies every component (transform included) so the clone rasterizes exactly like its source.
+  const root = `/ui/ManualExplorationUI/${PANEL}/${from}`;
+  const rows = b.listEntities().filter(e => e.path === root || e.path.startsWith(root + '/'))
+    .sort((x, y) => x.path.split('/').length - y.path.split('/').length);
+  for (const row of rows) {
+    const source = b.find(row.path);
+    const target = `${PANEL}/${to}${row.path.slice(root.length)}`;
+    if (!b.find(target)) b.empty(target, { pos: [0, 0], rect_size: [1, 1] });
+    for (const component of source.jsonString['@components']) {
+      b.upsertComponent(target, component['@type'], JSON.parse(JSON.stringify(component)));
+    }
+    b.patch(target, { enable: source.jsonString.enable });
+  }
+}
+function applyDensity(b) {
+  cloneSubtree(b, 'Arrow6', 'Arrow7');
+  cloneSubtree(b, 'Telegraph6', 'Telegraph7');
+  // The half-size player is applied at runtime by ManualExplorationArrowPresenterLogic (an authored UIScale
+  // is not loaded), so the file keeps the neutral 1x scale.
+  for (const name of ['Player', 'HitFlash']) {
+    b.patchComponent(`${PANEL}/${name}`, 'MOD.Core.UITransformComponent', { UIScale: { x: 1, y: 1, z: 1 } });
+  }
+  return b;
+}
+module.exports = { apply, applyDensity, ARROW_HUD_COLORS: C };
 if (require.main === module) {
   const { workspaceSkill } = require('../lib/workspace_skill.cjs');
   const { UIBuilder } = require(workspaceSkill('msw-ui-system/scripts/msw_ui_builder.cjs'));
-  apply(UIBuilder.read('ui/ManualExplorationUI.ui')).write('ui/ManualExplorationUI.ui', { lint: true, strict: true });
+  // `--density` runs only the seventh-arrow / half-size-player step on the current file.
+  const step = process.argv[2] === '--density' ? applyDensity : b => applyDensity(apply(b));
+  step(UIBuilder.read('ui/ManualExplorationUI.ui')).write('ui/ManualExplorationUI.ui', { lint: true, strict: true });
 }

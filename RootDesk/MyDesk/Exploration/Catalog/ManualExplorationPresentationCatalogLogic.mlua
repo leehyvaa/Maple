@@ -352,7 +352,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		end
 		local spikeRoute = patterns.SPIKE_ROUTE
 		local arrows = patterns.ARROW
-		if spikeRoute == nil or arrows == nil or #spikeRoute ~= 6 or #arrows ~= 6 then
+		-- The spike route is always six steps; the arrow count follows its authored rows (7 since 2026-10-16),
+		-- each needing an ArrowPanel/ArrowN and TelegraphN entity in ManualExplorationUI.
+		if spikeRoute == nil or arrows == nil or #spikeRoute ~= 6 or #arrows < 1 then
 			return { ok = false }
 		end
 		table.sort(spikeRoute, function(a, b) return a.itemOrder < b.itemOrder end)
@@ -360,13 +362,16 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		local spikeCells = {}
 		local spikeCellMax = numberRules.SPIKE_COLUMNS * numberRules.SPIKE_ROWS
 		for index = 1, 6 do
-			if spikeRoute[index].itemOrder ~= index or arrows[index].itemOrder ~= index
-				or spikeRoute[index].itemId ~= "STEP" .. tostring(index)
-				or arrows[index].itemId ~= "ARROW" .. tostring(index)
+			if spikeRoute[index].itemOrder ~= index or spikeRoute[index].itemId ~= "STEP" .. tostring(index)
 				or spikeRoute[index].cellIndex > spikeCellMax or spikeCells[spikeRoute[index].cellIndex] then
 				return { ok = false }
 			end
 			spikeCells[spikeRoute[index].cellIndex] = true
+		end
+		for index = 1, #arrows do
+			if arrows[index].itemOrder ~= index or arrows[index].itemId ~= "ARROW" .. tostring(index) then
+				return { ok = false }
+			end
 		end
 		return { ok = true, patterns = patterns, patternItems = patternItems }
 	end
