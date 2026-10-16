@@ -37,7 +37,9 @@ script ManualExplorationArrowPresenterLogic extends Logic
 		self:ApplyField()
 		self:Prepare()
 		self:ApplyRepresentativeAvatar()
-		log("[VRF] ARROW_UI_READY layout=scaled_field arena=848x848 uiScale=2 hiddenChrome=" .. tostring(hidden)
+		local arrow = timing:FindPart("ArrowPanel/Arrow1")
+		log("[VRF] ARROW_UI_READY layout=scaled_field arena=848x848 uiScale=2 arrowScale="
+			.. tostring(isvalid(arrow) and arrow.UITransformComponent.UIScale.x or -1) .. " hiddenChrome=" .. tostring(hidden)
 			.. " controls=arrows_wasd_drag")
 	end
 
@@ -51,9 +53,9 @@ script ManualExplorationArrowPresenterLogic extends Logic
 			panel.UITransformComponent.anchoredPosition = Vector2(0, -36)
 			panel.UITransformComponent.UIScale = Vector3(2, 2, 1)
 			-- 2026-10-16: the avatar and its hit flash are half of the scaled field's size (ARROW_HIT_HALF_* match).
-			for _, name in ipairs({ "Player", "HitFlash" }) do
-				local part = panel:GetChildByName(name, false)
-				if isvalid(part) then
+			for _, part in ipairs(panel.Children:ToTable()) do
+				-- Arrows are half size too (2026-10-16); the hit test uses only the tip at the entity origin.
+				if part.Name == "Player" or part.Name == "HitFlash" or string.match(part.Name, "^Arrow%d+$") then
 					self:Remember(part)
 					part.UITransformComponent.UIScale = Vector3(0.5, 0.5, 1)
 				end
