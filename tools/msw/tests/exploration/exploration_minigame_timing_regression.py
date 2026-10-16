@@ -594,7 +594,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             end
         ''')
 
-    def test_lock_zone_starts_ahead_and_two_idle_turns_fail(self):
+    def test_lock_zone_starts_ahead_and_two_idle_turns_give_lowest_score(self):
         self.lua.execute('''
             rollValue=0
             fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
@@ -603,14 +603,15 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(r.direction==-1)
             assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+30.6))<0.001)
             advance(0.651)
-            -- 2026-10-15: one idle turn is no longer a red hit; two full turns without input fail the lock (score 0).
+            -- 2026-10-16: two full turns without input end the lock at the lowest score instead of failing.
             advance(360/360+0.01)
-            assert(r.hits==0 and r.phase=='ACTIVE' and not r.failed, 'one turn keeps the round open')
+            assert(r.hits==0 and r.phase=='ACTIVE' and not r.idle, 'one turn keeps the round open')
             advance(360/360)
-            assert(r.failed and r.phase=='FEEDBACK' and r.hits==0 and #completed==0)
-            g:Press(); assert(r.hits==0, 'no input after failing')
+            assert(r.idle and r.phase=='FEEDBACK' and r.hits==0 and #completed==0)
+            assert(r.progress==g:GetTuning().goal, 'the idle lock fills the progress and completes')
+            g:Press(); assert(r.hits==0, 'no input after the idle end')
             advance(0.31)
-            assert(#completed==1 and completed[1]==0 and g._T.round==nil)
+            assert(#completed==1 and completed[1]==g:ScoreForHits(g:GetTuning().maxHits, r.scoreMax) and g._T.round==nil)
         ''')
 
     def test_lock_turns_in_one_second_and_never_ends_in_one_hit(self):

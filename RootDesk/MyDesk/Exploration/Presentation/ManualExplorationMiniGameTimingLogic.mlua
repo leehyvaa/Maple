@@ -305,7 +305,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			if round.kind == "MINING" then _ManualExplorationMiningPresenterLogic:PlayStrikeSounds(round, elapsed) end
 			self:AnimateImpact(round, elapsed)
 			if elapsed < tuning.feedbackSeconds then return end
-			if round.failed or round.progress >= tuning.goal then
+			if round.progress >= tuning.goal then
 				self:Finish(round)
 			elseif round.kind == "MINING" then
 				_ManualExplorationMiningPresenterLogic:StartMove(round, now)
@@ -345,7 +345,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsExpired(table round, number elapsed)
-		-- Mining: a missed window counts as a red hit. Lock (2026-10-15): LOCK_FAIL_TURNS full turns without input fail the round.
+		-- Mining: a missed window counts as a red hit. Lock (2026-10-16): LOCK_FAIL_TURNS idle turns end the round at the lowest score.
 		if round.kind == "LOCKPICK" then return round.swept >= 360 * self:GetTuning().lockFailTurns end
 		return elapsed >= self:GetTuning().miningTimeout
 	end
@@ -426,27 +426,31 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Expire(table round)
-		-- Mining keeps the red-hit timeout; an idle lock fails outright and submits score 0 after the feedback beat.
+		-- Mining keeps the red-hit timeout; an idle lock (2026-10-16) completes with the lowest score instead of failing.
 		if round.kind ~= "LOCKPICK" then self:Judge(round, "RED", true) return end
 		if round.phase ~= "ACTIVE" then return end
-		round.failed = true
+		local tuning = self:GetTuning()
+		round.idle = true
+		round.progress = tuning.goal
 		round.phase = "FEEDBACK"
 		round.phaseAt = _UtilLogic.ElapsedSeconds
 		local ctx = self:GetContext()
 		if ctx == nil then self:Cancel() return end
 		ctx.MiniGameActionButton.Enable = false
-		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.lock_failed"), false)
-		_AudioCueLogic:Play("UI_ERROR")
-		log("DE-MINIGAME LOCK_FAILED turns=" .. tostring(self:GetTuning().lockFailTurns) .. " hits=" .. tostring(round.hits)
-			.. " progress=" .. tostring(round.progress))
+		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.lock_idle"), false)
+		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  100%")
+		self:SetProgress(1)
+		_AudioCueLogic:Play("UI_NOTICE_BANNER")
+		log("DE-MINIGAME LOCK_IDLE_MIN_SCORE turns=" .. tostring(tuning.lockFailTurns) .. " hits=" .. tostring(round.hits))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Finish(table round)
-		-- Submits once: the score depends only on how many hits filled the progress; a failed lock scores 0.
-		local score = round.failed and 0 or self:ScoreForHits(round.hits, round.scoreMax)
+		-- Submits once: fewer hits score higher; an idle lock takes the lowest score (the max-hit count).
+		local hits = round.idle and self:GetTuning().maxHits or round.hits
+		local score = self:ScoreForHits(hits, round.scoreMax)
 		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score)
-			.. " failed=" .. tostring(round.failed == true))
+			.. " idle=" .. tostring(round.idle == true))
 		local onCompleted = round.onCompleted
 		self:Cancel()
 		if onCompleted ~= nil then onCompleted(score) end
