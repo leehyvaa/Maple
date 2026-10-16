@@ -37,7 +37,7 @@ class MiniGameTimingRegression(unittest.TestCase):
                 GetInteger=function(self,k) return rules[k] end,
                 GetSharedMotionTickSeconds=function() return 1/60 end
             }
-            _PresentationCopyCatalogLogic={Text=function(self,k) return k end}
+            _PresentationCopyCatalogLogic={Text=function(self,k) return k end, Format=function(self,k,args) return k end}
             _AudioCueLogic={Play=function() end}
             _ManualExplorationArrowPresenterLogic={Cancel=function() end}
             _ManualExplorationMiningArtLogic={Prepare=function() end,DrawBarZone=function() end}
@@ -594,7 +594,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             end
         ''')
 
-    def test_lock_zone_starts_ahead_and_two_idle_turns_give_lowest_score(self):
+    def test_lock_idle_strikes_add_one_percent_and_three_in_a_row_fail(self):
         self.lua.execute('''
             rollValue=0
             fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
@@ -603,21 +603,34 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(r.direction==-1)
             assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+30.6))<0.001)
             advance(0.651)
-            -- 2026-10-16: two full turns without input end the lock at the lowest score instead of failing.
-            advance(360/360+0.01)
-            assert(r.hits==0 and r.phase=='ACTIVE' and not r.idle, 'one turn keeps the round open')
-            advance(360/360)
-            assert(r.idle and r.phase=='FEEDBACK' and r.hits==0 and #completed==0)
-            assert(r.progress==g:GetTuning().goal, 'the idle lock fills the progress and completes')
-            g:Press(); assert(r.hits==0, 'no input after the idle end')
-            advance(0.31)
-            assert(#completed==1 and completed[1]==g:ScoreForHits(g:GetTuning().maxHits, r.scoreMax) and g._T.round==nil)
+            -- 2026-10-16: every two idle turns (0.8 s each) is a strike worth +1% (rounded up to 5 of 420);
+            -- the round stays open, a real press clears the chain, and three strikes in a row fail the lock.
+            local t=g:GetTuning(); local step=math.ceil(t.goal*t.lockIdlePercent/100)
+            local twoTurns=360*t.lockIdleTurns/t.lockSpeed
+            advance(twoTurns/2+0.01)
+            assert(r.hits==0 and r.phase=='ACTIVE' and (r.idleStrikes or 0)==0, 'one turn is not a strike')
+            advance(twoTurns/2)
+            assert(r.idleStrikes==1 and r.phase=='ACTIVE' and r.hits==0 and r.progress==step, 'strike 1 adds 1%')
+            assert(math.floor(r.progress*100/t.goal)==1, 'the gauge reads 1%')
+            advance(twoTurns)
+            assert(r.idleStrikes==2 and r.phase=='ACTIVE' and r.progress==step*2)
+            g:Press()
+            assert(r.hits==1 and r.idleStrikes==0, 'a press resets the idle chain')
+            advance(t.feedbackSeconds+0.01)
+            assert(r.phase=='ACTIVE')
+            advance(twoTurns+0.01); advance(twoTurns+0.01)
+            assert(r.idleStrikes==2 and r.phase=='ACTIVE' and not r.failed)
+            advance(twoTurns+0.01)
+            assert(r.failed and r.phase=='FEEDBACK' and #completed==0, 'three strikes in a row fail')
+            local hits=r.hits; g:Press(); assert(r.hits==hits, 'no input after failing')
+            advance(t.feedbackSeconds+0.01)
+            assert(#completed==1 and completed[1]==-1 and g._T.round==nil, 'a failed lock reports -1')
         ''')
 
-    def test_lock_turns_in_one_second_and_never_ends_in_one_hit(self):
+    def test_lock_turns_in_point_eight_seconds_and_never_ends_in_one_hit(self):
         self.lua.execute('''
             local g=_ManualExplorationMiniGameTimingLogic
-            assert(g:GetTuning().lockSpeed==360, 'one full turn per second')
+            assert(g:GetTuning().lockSpeed==450, 'one full turn per 0.8 seconds')
             fixture('LOCKPICK'); local r=g._T.round
             advance(0.651)
             r.angle=r.center; g:Press()

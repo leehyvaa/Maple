@@ -106,6 +106,19 @@ class MiniGameProjectionRegression(unittest.TestCase):
             assert(parsed.ok and parsed.reportedScore == 83)
         """)
 
+    def test_failed_lock_submits_fail_marker_only_for_lockpick(self):
+        self.lua.execute("""
+            -- 2026-10-16: a failed lock reports -1, submits FAIL and leaves the chest closed.
+            local chest = createActivity("TREASURE_CHEST")
+            local result = submitProjected(chest, -1)
+            assert(result.argument == chest.activityToken .. ":LOCKPICK:FAIL", "failed lock must submit FAIL")
+            local parsed = parseSubmission(chest, result.argument)
+            assert(parsed.ok and parsed.failed == true and parsed.reportedScore == 0)
+            local farming = createActivity("FARMING")
+            local mining = parseSubmission(farming, farming.activityToken .. ":" .. farming.miniGameKind .. ":FAIL")
+            assert(not mining.ok and mining.code == "MINIGAME_RESULT_INVALID", "only the lock may fail")
+        """)
+
     def test_projected_consumers_keep_score_bounds(self):
         self.lua.execute("""
             for _, kind in ipairs({ "FARMING", "TREASURE_CHEST" }) do

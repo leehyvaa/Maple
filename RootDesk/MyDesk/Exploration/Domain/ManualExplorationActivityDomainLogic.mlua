@@ -232,7 +232,12 @@ script ManualExplorationActivityDomainLogic extends Logic
 			return { ok = false, code = "MINIGAME_ACTIVITY_TOKEN_INVALID" }
 		end
 		local miniGameKind = string.sub(argument, firstSeparator + 1, secondSeparator - 1)
-		local reportedScore = math.floor(tonumber(string.sub(argument, secondSeparator + 1)) or -1)
+		local scoreText = string.sub(argument, secondSeparator + 1)
+		-- 2026-10-16: a failed lock reports FAIL instead of a score.
+		if scoreText == "FAIL" and miniGameKind == "LOCKPICK" and miniGameKind == activity.miniGameKind then
+			return { ok = true, miniGameKind = miniGameKind, reportedScore = 0, failed = true }
+		end
+		local reportedScore = math.floor(tonumber(scoreText) or -1)
 		if miniGameKind ~= activity.miniGameKind or reportedScore < 0 or reportedScore > scoreMax then
 			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
 		end
@@ -401,6 +406,17 @@ script ManualExplorationActivityDomainLogic extends Logic
 		end
 		local miniGameKind = parsed.miniGameKind
 		local reportedScore = parsed.reportedScore
+		if parsed.failed then
+			-- A failed sealed-chest lock grants nothing and does not advance the site; the claim is
+			-- released so the chest can be tried again, and the attempt still costs the pacing tail.
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(
+				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_LOCK_FAILED")
+			_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, party, "FARMING", "FARMING_LOCK_FAILED")
+			party.pendingActivity = { kind = "NONE" }
+			log("DE-GDD10 LOCK_FAILED party=" .. tostring(party.partyId) .. " node=" .. tostring(activity.nodeId)
+				.. " site=" .. tostring(activity.siteKind))
+			return { ok = true, code = "OK", lockFailed = true }
+		end
 		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(run.seed, run.turn,
 			activity.nodeId or party.nodeId, miniGameKind, party.snapshots or {}, run.dungeonGrade or "LOWER",
 			run.dungeonTheme or "FOREST", reportedScore)
