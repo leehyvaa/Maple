@@ -2,6 +2,35 @@
 
 브랜치: `feature/CharacterAppearance` (기준 `develop` `293d3983c`)
 
+## 0. 진행 상황 (2026-10-16 구현)
+
+결정: 권장안대로 진행했다. D1 정찰 시작 무기는 검 유지, D2 신규 계정만, D3 외형 변경권으로 변경 가능, D5 이름은 계정마다 랜덤 유지, D6 마법 고유 스킬 유지. D4는 고른 파츠가 모두 이미 `AvatarPartPoolData`의 일반 후보라서 별도 작업이 없다(스카우트 랜덤 외형에서도 지금처럼 나올 수 있음).
+
+구현:
+
+- `RootDesk/MyDesk/Data/Catalogs/StarterAppearanceData.csv`(+`.userdataset`, `serveronly=false`)와 `DataSetManifestData` 등록.
+- `Character/Catalog/StarterAppearanceCatalogLogic.mlua`: 표를 읽고 검증(필수 부위, coat/pants↔longcoat 배타).
+- `CharacterGenerationCatalogLogic.BuildFixedAppearance`: RUID를 풀 번호로 바꿔 외형 변경과 같은 `BuildAppearanceFromSelection` 경로로 레코드를 만든다. 장신구·귀는 비운다. 풀에 없는 RUID가 있으면 nil → 랜덤으로 돌아간다.
+- `CharacterDataSupportLogic.BuildStarterRoster`: 고정 외형 우선, 없으면 기존 랜덤.
+- 스킬 시연: 오른쪽 위 `외형:` 버튼(`patch_skill_showcase_starter_look.cjs`)으로 기본 → 전위 → 정찰 → 마법 딜러 외형을 순환한다. 무기는 장면 설정의 무기 선택을 그대로 쓴다.
+- 회귀 테스트 `tools/msw/tests/lifecycle/starter_fixed_appearance_regression.py`.
+
+고른 파츠(1차, 사용자 확인 후 조정):
+
+| 부위 | 전위 · 금발 기사 | 정찰 · 붉은 머리 궁수 | 마법 딜러 · 하늘색 머리 마법사 |
+|---|---|---|---|
+| body | 크림 피부 | 크림 피부 | 크림 피부 |
+| hair | 노란색 귀공자 머리 | 빨간색 포니테일 | 파란색 생머리 그녀 헤어 |
+| face | 진지한 얼굴 | 생긋 얼굴 | 헤헤 얼굴 |
+| cap | 오렌지 골든서클릿 | 그린 페더햇 | 블랙나비리본 머리띠 |
+| cape | 빨간색 수호의 망토 | 검은색 모험가의 망토 | — |
+| coat / pants | — | 그린 헌터스 아머 / 흰색 가람 바지 | — |
+| longcoat | 화이트 크로스 체인메일 | — | 화이트 칼라프 |
+| glove | 흰 무늬 반장갑 | 그린 디로스 | 흰 무늬 반장갑 |
+| shoes | 모험가 팔라딘 부츠 | 모험가 신궁 부츠 | 검정 애나멜 구두 |
+
+엘프 귀(정찰)는 아바타 검색에서 후보를 찾지 못해 비워 두었다.
+
 ## 1. 목표
 
 처음 들어온 계정이 자동으로 받는 시작 대원 3명(전위·정찰·마법 딜러)의 외형을 **계정마다 다른 랜덤 외형**에서 **로딩 화면 일러스트의 세 인물과 같은 고정 외형**으로 바꾼다.

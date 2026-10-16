@@ -39,6 +39,7 @@
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
 | 몬스터 외형 | `MonsterVisualData.csv`. replay는 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않는다 |
 | 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |
+| 시작 대원 3명 고정 외형(로딩 일러스트 세 인물) | `StarterAppearanceData.csv`. RUID는 `AvatarPartPoolData.csv`에 있는 파츠만 쓴다. 스킬 시연 `외형:` 버튼으로 미리 본다(2026-10-16) |
 | 랜덤 생성 아바타 후보 | `AvatarPartPoolData.csv` |
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
