@@ -49,14 +49,12 @@ function apply(b) {
   b.patch(track, {pos:[0,20],rect_size:[392,392]});
   const circle=(radius,n=96)=>Array.from({length:n},(_,i)=>{const a=i*Math.PI*2/n;return [Math.sin(a)*radius,Math.cos(a)*radius];});
   b.polygon(track+'/Disc', {points:circle(194).reverse(),rect_size:[392,392],color:'#13282F'});
-  for (const [name,r,width,color] of [['OuterRim',192,4,'#C7A267'],['InnerRim',179,2,'#61787B']]) {
+  for (const [name,r,width,color] of [['InnerRim',179,2,'#61787B']]) {
     const points=circle(r);points.push(points[0]);
     b.line(track+'/'+name,{points:points.map(pos=>({pos,width,color})),rect_size:[392,392],is_flexible:false});
   }
-  for(let i=0;i<48;i++) {
-    const a=i*Math.PI/24, r0=i%4===0?181:185;
-    b.line(track+`/Tick${i+1}`, {points:[r0,190].map(r=>({pos:[Math.sin(a)*r,Math.cos(a)*r],color:i%4===0?'#F7E7C5':'#779091',width:i%4===0?2:1})),rect_size:[392,392],is_flexible:false});
-  }
+  // The brass outer rim and 48 dotted ticks were removed on 2026-10-16; drop any copy the base patch authored.
+  for (const name of ['OuterRim',...Array.from({length:48},(_,i)=>`Tick${i+1}`)]) if (b.find(track+'/'+name)) b.remove(track+'/'+name);
   // A single pixel surface paints the angular bands (green + red since 2026-10-15) with exact, flat boundaries.
   for (const name of ['Dial','ZoneYellow','TargetArc','PerfectArc']) b.patch(track+'/'+name,{enable:false});
   b.setComponentEnabled(track+'/ZoneRed',TYPE+'LineGUIRendererComponent',false);
