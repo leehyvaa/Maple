@@ -77,8 +77,8 @@ class MiniGameHazardRegression(unittest.TestCase):
         check(not m:SweptArrowHit(Vector2(150,60),Vector2(-150,60),Vector2(0,0),Vector2(0,0),13,18),'other lane no hit')
         check(m:SweptArrowHit(Vector2(0,0),Vector2(0,0),Vector2(-150,0),Vector2(150,0),13,18),'fast pointer crossing hit')
         check(not m:SweptArrowHit(Vector2(0,18),Vector2(0,46),Vector2(0,0),Vector2(0,0),13,18),'edge tangent excluded')
-        check(m:ArrowInitialPosition(1,0).x==430 and m:ArrowInitialPosition(2,0).y==185
-          and m:ArrowInitialPosition(3,0).x==-430 and m:ArrowInitialPosition(4,0).y==-185,'arrows enter all four edges')
+        check(m:ArrowInitialPosition(1,0).x==185 and m:ArrowInitialPosition(2,0).y==185
+          and m:ArrowInitialPosition(3,0).x==-185 and m:ArrowInitialPosition(4,0).y==-185,'arrows enter all four edges of the square field')
         check(m:ArrowInitialPosition(1,1).y==185,'respawn rotates edge')
         local shot=m:AimArrow(1,0,Vector2(0,0),0,1)
         local late=m:AimArrow(1,0,Vector2(0,0),1,1)
@@ -91,8 +91,8 @@ class MiniGameHazardRegression(unittest.TestCase):
         check(not m:SweptArrowHit(Vector2(50,0),Vector2(50,0),Vector2(0,0),Vector2(0,0),13,18),'shaft overlap does not count as tip hit')
         local diagonalMove=m:StepArrowPlayer(Vector2(0,0),Vector2(1,1),0.1)
         check(math.abs(math.sqrt(diagonalMove.x^2+diagonalMove.y^2)-36)<0.0001,'diagonal speed normalized')
-        local clamp=m:StepArrowPlayer(Vector2(390,150),Vector2(1,1),10)
-        check(clamp.x==400 and clamp.y==155,'player stays inside clearing')
+        local clamp=m:StepArrowPlayer(Vector2(150,150),Vector2(1,1),10)
+        check(clamp.x==173 and clamp.y==173,'half-size player stays inside the square clearing')
 
         function entity()
          local e={Enable=true,UITransformComponent={anchoredPosition=Vector2(0,0),UIScale=Vector3(1,1,1)},SpriteGUIRendererComponent={},TextGUIRendererComponent={},children={}}

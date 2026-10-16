@@ -5,7 +5,8 @@ script SoundShowcaseCatalogLogic extends Logic
 		-- Lists audible roles within each top-level catalogue.
 		if category=="COMMON" then return {{key="ALL",label=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")},{key="UI",label=_PresentationCopyCatalogLogic:Text("ui.asset.native.605632038f49")},
 			{key="COMBAT",label=_PresentationCopyCatalogLogic:Text("ui.minigame.strike")},{key="MAGIC",label=_PresentationCopyCatalogLogic:Text("skill.desc.element.generic")},{key="STATUS",label=_PresentationCopyCatalogLogic:Text("ui.asset.078")},
-			{key="REWARD",label=_PresentationCopyCatalogLogic:Text("ui.report.012")},{key="RECRUIT_PREVIEW",label=_PresentationCopyCatalogLogic:Text("ui.sound.recruit_candidates")}} end
+			{key="REWARD",label=_PresentationCopyCatalogLogic:Text("ui.report.012")},{key="RECRUIT_PREVIEW",label=_PresentationCopyCatalogLogic:Text("ui.sound.recruit_candidates")},
+			{key="MINING_PREVIEW",label=_PresentationCopyCatalogLogic:Text("ui.sound.mining_candidates")}} end
 		if category=="SKILL" then return {{key="ALL",label=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")},{key="CAST",label=_PresentationCopyCatalogLogic:Text("ui.maintenance.use_item")},
 			{key="HIT",label=_PresentationCopyCatalogLogic:Text("ui.asset.native.02720b26350f")},{key="PROC",label=_PresentationCopyCatalogLogic:Text("ui.asset.native.4e8694a4eecc")}} end
 		if category=="MONSTER" then return {{key="ALL",label=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")},{key="attackSfx",label=_PresentationCopyCatalogLogic:Text("ui.facility.019")},
@@ -27,7 +28,11 @@ script SoundShowcaseCatalogLogic extends Logic
 			UI_CLICK=_PresentationCopyCatalogLogic:Text("ui.asset.native.257bc402785e"),UI_CONFIRM=_PresentationCopyCatalogLogic:Text("ui.manual.event.confirm"),UI_ERROR=_PresentationCopyCatalogLogic:Text("ui.asset.native.20b3018eac1a"),
 			HEAL_BUFF=_PresentationCopyCatalogLogic:Text("ui.autobattler.report.healing"),MANA_MAGIC=_PresentationCopyCatalogLogic:Text("ui.asset.native.2654bc2f2ecb"),SHIELD_BLOCK=_PresentationCopyCatalogLogic:Text("ui.asset.native.398f3abad670"),FIRE_BURST=_PresentationCopyCatalogLogic:Text("ui.asset.native.ccd17cedd1d0"),
 			ICE_BREAK=_PresentationCopyCatalogLogic:Text("ui.asset.native.5731dc64e166"),ELECTRIC_PROC=_PresentationCopyCatalogLogic:Text("ui.asset.native.36be65a4debd"),POISON_APPLY=_PresentationCopyCatalogLogic:Text("ui.asset.native.afd01ea43473"),
-			LOOT_PICKUP=_PresentationCopyCatalogLogic:Text("ui.asset.native.53a63203cbb3"),COIN_PICKUP=_PresentationCopyCatalogLogic:Text("ui.asset.native.22c0c82e858c"),VICTORY=_PresentationCopyCatalogLogic:Text("ui.autobattler.report.victory")}
+			LOOT_PICKUP=_PresentationCopyCatalogLogic:Text("ui.asset.native.53a63203cbb3"),COIN_PICKUP=_PresentationCopyCatalogLogic:Text("ui.asset.native.22c0c82e858c"),VICTORY=_PresentationCopyCatalogLogic:Text("ui.autobattler.report.victory"),
+			MINING_PICKAXE_HIT=_PresentationCopyCatalogLogic:Text("ui.sound.mining_pickaxe_hit"),MINING_ORE_BREAK=_PresentationCopyCatalogLogic:Text("ui.sound.mining_ore_break"),
+			LOCK_CLICK=_PresentationCopyCatalogLogic:Text("ui.sound.lock_click"),LOCK_CHEST_OPEN=_PresentationCopyCatalogLogic:Text("ui.sound.lock_chest_open"),
+			LOCK_SUCCESS=_PresentationCopyCatalogLogic:Text("ui.sound.lock_success"),LOCK_FAIL=_PresentationCopyCatalogLogic:Text("ui.sound.lock_fail"),
+			ARROW_FIRE=_PresentationCopyCatalogLogic:Text("ui.sound.arrow_fire"),ARROW_HIT=_PresentationCopyCatalogLogic:Text("ui.sound.arrow_hit")}
 		local phases = {CAST=_PresentationCopyCatalogLogic:Text("ui.maintenance.use_item"),HIT=_PresentationCopyCatalogLogic:Text("ui.asset.native.02720b26350f"),PROC=_PresentationCopyCatalogLogic:Text("ui.asset.native.4e8694a4eecc")}
 		for key, cue in pairs(_AutoBattlerAdoptionCatalogLogic.AudioCues.byKey) do
 			if cue.enabled and string.len(cue.ruid) == 32 then
@@ -37,6 +42,16 @@ script SoundShowcaseCatalogLogic extends Logic
 				local candidateNumber = string.match(key, "^RECRUIT_PREVIEW_(%d%d)$")
 				if candidateNumber ~= nil then
 					label = _PresentationCopyCatalogLogic:Text("ui.sound.recruit_candidate." .. candidateNumber)
+				end
+				-- Audition-only pickaxe candidates (strike / final ore break); no gameplay cue plays these yet.
+				local miningNumber = string.match(key, "^MINING_PICKAXE_PREVIEW_(%d%d)$")
+				if miningNumber ~= nil then
+					label = _PresentationCopyCatalogLogic:Text("ui.sound.mining_candidate." .. miningNumber)
+				end
+				-- 2026-10-16 audition-only lock / chest / success / fail / arrow candidates share the minigame tab.
+				local minigameNumber = string.match(key, "^MINIGAME_SOUND_PREVIEW_(%d%d)$")
+				if minigameNumber ~= nil then
+					label = _PresentationCopyCatalogLogic:Text("ui.sound.minigame_candidate." .. minigameNumber)
 				end
 				if skill ~= nil then
 					if names[skill] == nil then names[skill] = _PresentationAssetCatalogLogic:GetSkillDisplayName(skill) end

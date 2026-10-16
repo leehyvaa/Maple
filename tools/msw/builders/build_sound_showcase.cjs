@@ -34,8 +34,8 @@ text('Subtitle','원하는 소리를 고르고 재생해 보세요.',-230,320,94
 button('Close','홈으로',670,356,180);
 for(const [index,[key,label]] of [['COMMON','효과음'],['SKILL','스킬'],['MONSTER','몬스터'],['BGM','배경음악']].entries())
   button('Tab'+key,label,-611+index*173,238,157);
-for (let index=1;index<=7;index++) {
-  button('Sub'+index,'전체',-653+(index-1)*100,140,92);
+for (let index=1;index<=8;index++) {
+  button('Sub'+index,'전체',-659+(index-1)*86,140,80);
   b.patchComponent('ScreenRoot/Sub'+index,'MOD.Core.TextGUIRendererComponent',{Font:'Maple',FontSize:22,BestFit:true,MinSize:20,MaxSize:22});
 }
 b.textInput('ScreenRoot/Search',{pos:[-350,42],rect_size:[700,76],placeholder:'이름 또는 사운드 키 검색',font_size:28});

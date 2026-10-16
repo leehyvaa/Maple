@@ -2,6 +2,13 @@
 script ManualExplorationMiningPresenterLogic extends Logic
 
 	property number MoveSeconds = 0.48
+	-- The miner holds the authored 곡괭이 (two-handed); swingT1 = windup(0) → overhead(1) → strike(2).
+	property string SwingAction = "swingT1"
+	property string WalkAction = "walk2"
+	-- swingT1 runs ~0.8s at 1x; 2.7x lands the strike inside ZONE_FEEDBACK_SECONDS (0.3s).
+	property number StrikePlayRate = 2.7
+	-- Seconds after the press when the strike frame (swingT1 frame 2) lands; the hit/break sounds play here.
+	property number StrikeImpactSeconds = 0.17
 	-- Mining chrome design candidate: "A" brass/teal, "B" ember forge. Read at each Begin, so it can be flipped between rounds.
 	property string MiningUIVariant = "A"
 
@@ -48,7 +55,7 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		_ManualExplorationMiningArtLogic:Prepare()
 		self._T.saved = {}
 		self._T.tints = {}
-		self:Remember(self:Part("MiningPanel/Arc"))
+		self:Remember(self:Part("MiningPanel/Bar"))
 		self._T.source = ctx.GatherGuardian
 		for _, key in ipairs({ "GatherGuardian", "GatherScout", "GatherMage", "Ore1", "Ore2", "Ore3", "SealedChest" }) do
 			local entity = ctx[key]
@@ -56,8 +63,9 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		end
 		local variantB = self.MiningUIVariant == "B"
 		self:ApplyChrome(variantB)
+		-- The straight timing bar owns the strip between the ore and the footer, so hit feedback sits above the ore.
 		local layout = {
-			{ "FeedbackText", 0, -174, 900, 34 }, { "ProgressTrack", 0, -270, 864, 18 }, { "RoundText", -230, -234, 400, 34 },
+			{ "FeedbackText", 0, 168, 900, 34 }, { "ProgressTrack", 0, -270, 864, 18 }, { "RoundText", -230, -234, 400, 34 },
 			{ "ScoreText", 328, -234, 210, 34 }, { "ActionButton", 0, -347, 480, 88 }, { "InputHint", 0, -347, 100, 34 } }
 		if variantB then
 			-- Split footer: wide strike button left; round, progress and the two status chips on the right.
@@ -66,6 +74,12 @@ script ManualExplorationMiningPresenterLogic extends Logic
 				{ "ScoreText", 160, -350, 196, 56 }, { "ActionButton", -250, -318, 440, 100 }, { "InputHint", 380, -350, 196, 56 } }
 		end
 		for _, row in ipairs(layout) do self:PlaceStatus(row[1], row[2], row[3], row[4], row[5]) end
+		local bar = self:Part("MiningPanel/Bar")
+		if isvalid(bar) then
+			-- A's footer starts at y=-200 and B's taller footer at y=-180; the bar sits just above either.
+			bar.UITransformComponent.anchoredPosition = Vector2(0, variantB and -158 or -172)
+			bar.Enable = true
+		end
 		local track = self:Part("ProgressTrack")
 		if isvalid(track) then
 			self._T.progressIndex = _UILogic:GetSiblingIndex(track.UITransformComponent)
@@ -127,7 +141,8 @@ script ManualExplorationMiningPresenterLogic extends Logic
 		round.orbitAngle = 45
 		self:SyncCostume()
 		self:Frame(round, 0)
-		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=quarter_donut corner=90 mirror=horizontal axe=needle footer=center")
+		log("[VRF] MINING_ORBIT_BEGIN quadrant=NE gauge=straight_bar barY=" .. tostring(variantB and -158 or -172)
+			.. " feedbackY=" .. tostring(variantB and -208 or 168) .. " axe=avatar_" .. self.SwingAction .. " footer=center")
 		log("[VRF] MINING_UI_POLISH_READY variant=" .. (variantB and "B theme=ember_forge" or "A theme=brass_teal")
 			.. " progressWidth=" .. tostring(variantB and 420 or 864) .. " actionHeight=" .. tostring(variantB and 100 or 88)
 			.. " progressFront=true input=" .. (variantB and "chip" or "button_keycap"))
@@ -192,58 +207,60 @@ script ManualExplorationMiningPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Pose(table round)
-		-- Retries a pose until the native avatar body is ready; never loops a completed strike.
+		-- MapleStory's own two-handed swing with the equipped pickaxe: hold the windup frame while the needle runs,
+		-- play the full swing once on a hit, and carry the pickaxe on the shoulder (walk2) while relocating.
+		-- The pickaxe item has no stand frames, so the idle pose is the windup frame. Retries until the body is ready.
 		local avatar = self:Part("MiningPanel/Miner/Avatar")
 		if not isvalid(avatar) or round.miningPose == round.phase then return end
 		local body = avatar.AvatarGUIRendererComponent:GetBodyEntity()
 		if not isvalid(body) then return end
-		local ok = false
+		local event = nil
 		if round.phase == "FEEDBACK" then
-			ok = _AvatarMotionPresenterLogic:PlayCustomAction(avatar, "swingO1", "swingO1", SpriteAnimClipPlayType.Onetime, 2.4)
+			event = ActionStateChangedEvent(self.SwingAction, self.SwingAction, self.StrikePlayRate, SpriteAnimClipPlayType.Onetime, 0, 2147483647)
+		elseif round.phase == "MOVING" then
+			event = ActionStateChangedEvent(self.WalkAction, self.WalkAction, 1, SpriteAnimClipPlayType.Loop, 0, 2147483647)
 		else
-			local state = round.phase == "MOVING" and MapleAvatarBodyActionState.Walk or MapleAvatarBodyActionState.Stand
-			ok = _AvatarMotionPresenterLogic:PlayBodyActionState(avatar, state, true, 1)
+			event = ActionStateChangedEvent(self.SwingAction, self.SwingAction, 1, SpriteAnimClipPlayType.Loop, 0, 0)
 		end
-		if ok then round.miningPose = round.phase end
+		body:SendEvent(event)
+		round.miningPose = round.phase
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] MINING_POSE phase=" .. tostring(round.phase) .. " action=" .. tostring(event.CoreActionName)
+				.. " rate=" .. tostring(event.PlayRate) .. " frames=" .. tostring(event.StartFrameIndex) .. "-" .. tostring(event.EndFrameIndex))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayStrikeSounds(table round, number elapsed)
+		-- Once per hit, when the pickaxe lands: the pickaxe strike, plus the ore breaking on the hit that reaches 100%.
+		if not round.strikeSoundPending or elapsed < self.StrikeImpactSeconds then return end
+		round.strikeSoundPending = false
+		_AudioCueLogic:Play("MINING_PICKAXE_HIT")
+		if round.oreBreakPending then _AudioCueLogic:Play("MINING_ORE_BREAK") end
+		if not Environment:IsPublishedPlay() then
+			log("[VRF] MINING_STRIKE_SOUND elapsed=" .. tostring(elapsed) .. " oreBreak=" .. tostring(round.oreBreakPending) .. " hits=" .. tostring(round.hits))
+		end
+		round.oreBreakPending = false
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Frame(table round, number elapsed)
-		-- Keeps an upright quarter-donut above the hand; only the gauge mirrors across the ore.
+		-- The miner circles the ore facing it; the straight timing bar stays fixed below it and only hides while relocating.
 		local miner = self:Part("MiningPanel/Miner")
-		local pickaxe = self:Part("MiningPanel/Miner/Pickaxe")
-		local gauge = self:Part("MiningPanel/Arc")
+		local gauge = self:Part("MiningPanel/Bar")
 		local avatar = self:Part("MiningPanel/Miner/Avatar")
-		if not isvalid(miner) or not isvalid(pickaxe) or not isvalid(gauge) or not isvalid(avatar) then return end
+		if not isvalid(miner) or not isvalid(gauge) or not isvalid(avatar) then return end
 		local orbit = round.miningOrbit
 		local angle = round.orbitAngle or 45
-		if orbit == nil or orbit.angle ~= angle or orbit.miner ~= miner or orbit.gauge ~= gauge
-			or orbit.avatar ~= avatar or orbit.pickaxe ~= pickaxe then
+		if orbit == nil or orbit.angle ~= angle or orbit.miner ~= miner or orbit.avatar ~= avatar then
 			local radians = angle * math.pi / 180
 			local x, y = math.cos(radians) * 275, math.sin(radians) * 70 - 40
 			local side = x >= 0 and 1 or -1
-			orbit = { angle = angle, side = side, y = y, miner = miner, gauge = gauge, avatar = avatar, pickaxe = pickaxe }
+			orbit = { angle = angle, side = side, y = y, miner = miner, avatar = avatar }
 			round.miningOrbit = orbit
 			miner.UITransformComponent.anchoredPosition = Vector2(x, y)
 			if avatar.AvatarGUIRendererComponent.FlipX ~= (side < 0) then avatar.AvatarGUIRendererComponent.FlipX = side < 0 end
-			local gripX, gripY = 0 - side * 16, -10
-			local grip = pickaxe.UITransformComponent.anchoredPosition
-			if grip.x ~= gripX or grip.y ~= gripY then pickaxe.UITransformComponent.anchoredPosition = Vector2(gripX, gripY) end
-			gauge.UITransformComponent.anchoredPosition = Vector2(x + gripX, y + gripY)
-			gauge.UITransformComponent.UIRotation = Vector3(0, 0, side * 45)
-			gauge.UITransformComponent.UIScale = Vector3(side, 1, 1)
 		end
-		local side, y = orbit.side, orbit.y
-		local swing = 0
-		if round.phase == "FEEDBACK" then
-			swing = math.sin(math.min(1, elapsed / 0.3) * math.pi)
-		end
-		local strike = y > -40 and 110 or 65
-		-- Match the needle after its parent's rotation and horizontal mirror. Feedback starts here.
-		local windup = side * (45 - round.angle)
-		local rotation = windup + (side * strike - windup) * swing
-		local currentRotation = pickaxe.UITransformComponent.UIRotation
-		if currentRotation == nil or currentRotation.z ~= rotation then pickaxe.UITransformComponent.UIRotation = Vector3(0, 0, rotation) end
 		if gauge.Enable ~= (round.phase ~= "MOVING") then gauge.Enable = round.phase ~= "MOVING" end
 		self:Pose(round)
 	end

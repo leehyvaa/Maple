@@ -76,9 +76,13 @@ script CombatVisualPresetLogic extends Logic
 		local bottom, top = -size.y * pivot.y, size.y * (1 - pivot.y)
 		local renderer = actor.SpriteGUIRendererComponent
 		if isvalid(renderer) and actor.AvatarGUIRendererComponent == nil then
+			-- The renderer scales the image around the box center, not around the transform pivot.
 			local s, offset = renderer.LocalScale or Vector2(1, 1), renderer.LocalPosition or Vector2(0, 0)
-			left, right = math.min(left, left*s.x+offset.x, right*s.x+offset.x), math.max(right, left*s.x+offset.x, right*s.x+offset.x)
-			bottom, top = math.min(bottom, bottom*s.y+offset.y, top*s.y+offset.y), math.max(top, bottom*s.y+offset.y, top*s.y+offset.y)
+			local cx, cy = (left+right)/2, (bottom+top)/2
+			local l, r = cx+(left-cx)*s.x+offset.x, cx+(right-cx)*s.x+offset.x
+			local b, t = cy+(bottom-cy)*s.y+offset.y, cy+(top-cy)*s.y+offset.y
+			left, right = math.min(left, l, r), math.max(right, l, r)
+			bottom, top = math.min(bottom, b, t), math.max(top, b, t)
 		end
 		local angle = math.rad((transform.UIRotation or Vector3(0, 0, 0)).z)
 		local cosine, sine = math.cos(angle), math.sin(angle)

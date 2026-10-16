@@ -24,8 +24,74 @@ script ManualExplorationLockPresenterLogic extends Logic
 				if row[1] == "Instruction" then label.FontSize = 24 label.MinSize = 22 label.MaxSize = 24 end
 			end
 		end
+		self:ApplyChrome()
 		self:Prepare()
-		log("[VRF] LOCK_UI_READY theme=brass_teal progressWidth=880 actionHeight=88")
+		log("[VRF] LOCK_UI_READY theme=starlight_vault progressWidth=880 actionHeight=88")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyChrome()
+		-- 2026-10-16 starlight-vault theme: hides the shared brass frame/rivets/rules and retints shared controls.
+		-- The theme outlives the round so the result screen never flashes the gold frame back; the next
+		-- minigame open (OpenMiniGame) or a new lock round restores the authored chrome first.
+		self:RestoreChrome()
+		local timing = _ManualExplorationMiniGameTimingLogic
+		self._T.chrome = {}
+		local hidden = 0
+		for _, name in ipairs({ "OuterFrame", "InnerFrame", "WellEdge", "Rivet1", "Rivet2", "Rivet3", "Rivet4",
+			"HeaderRule", "HeaderRuleRight", "HeaderGem", "HeaderPlate", "ActionButton/TopShine" }) do
+			local part = timing:FindPart(name)
+			if isvalid(part) then
+				table.insert(self._T.chrome, { entity = part, enabled = part.Enable })
+				if part.Enable then hidden += 1 end
+				part.Enable = false
+			end
+		end
+		local ctx = timing:GetContext()
+		if ctx ~= nil and isvalid(ctx.MiniGamePopup) then self:TintEntity(ctx.MiniGamePopup, nil, "#121633") end
+		for _, row in ipairs({ { "GameWell", nil, "#0E1230" }, { "GameTitle", "#EEF1FF", nil }, { "Eyebrow", "#6FE3FF", nil },
+			{ "Instruction", "#A3ACD9", nil }, { "RoundText", "#EEF1FF", nil }, { "ScoreText", "#6FE3FF", nil },
+			{ "InputHint", "#A3ACD9", nil }, { "ActionButton", "#0E1230", "#6FE3FF" },
+			{ "ProgressTrack", nil, "#232A5C" }, { "ProgressTrack/Fill", nil, "#6FE3FF" } }) do
+			self:TintEntity(timing:FindPart(row[1]), row[2], row[3])
+		end
+		log("[VRF] LOCK_CHROME theme=starlight_vault hidden=" .. tostring(hidden) .. " tints=" .. tostring(#self._T.tints))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TintEntity(Entity part, string fontHex, string spriteHex)
+		-- Recolors one shared control for the lock sequence and remembers its authored colors.
+		if not isvalid(part) then return end
+		if self._T.tints == nil then self._T.tints = {} end
+		local label = part.TextGUIRendererComponent
+		local sprite = part.SpriteGUIRendererComponent
+		table.insert(self._T.tints, { entity = part,
+			fontColor = label ~= nil and label.FontColor or nil, spriteColor = sprite ~= nil and sprite.Color or nil })
+		if fontHex ~= nil and label ~= nil then label.FontColor = Color.FromHexCode(fontHex) end
+		if spriteHex ~= nil and sprite ~= nil then
+			-- Keep the popup's current alpha (the backdrop owns it); only the hue changes.
+			local wanted = Color.FromHexCode(spriteHex)
+			local current = sprite.Color
+			sprite.Color = Color(wanted.r, wanted.g, wanted.b, current ~= nil and current.a or wanted.a)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreChrome()
+		-- Puts the shared frame visibility and authored colors back for the other minigames.
+		if self._T.chrome == nil and self._T.tints == nil then return end
+		log("[VRF] LOCK_CHROME_RESTORED parts=" .. tostring(#(self._T.chrome or {})))
+		for _, row in ipairs(self._T.chrome or {}) do
+			if isvalid(row.entity) then row.entity.Enable = row.enabled end
+		end
+		for index = #(self._T.tints or {}), 1, -1 do
+			local row = self._T.tints[index]
+			if isvalid(row.entity) then
+				if row.fontColor ~= nil then row.entity.TextGUIRendererComponent.FontColor = row.fontColor end
+				if row.spriteColor ~= nil then row.entity.SpriteGUIRendererComponent.Color = row.spriteColor end
+			end
+		end
+		self._T.chrome, self._T.tints = nil, nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -86,14 +152,14 @@ script ManualExplorationLockPresenterLogic extends Logic
 		if self._T.target == target and drawn ~= nil and drawn.center == round.center
 			and drawn.span == round.layout.span and drawn.blue == tuning.blueHalf
 			and drawn.green == tuning.greenEdge and drawn.yellow == tuning.yellowEdge then return end
-		local blue, green = Color(0.3, 0.62, 1, 1), Color(0.33, 0.82, 0.42, 1)
-		local yellow = Color(0.98, 0.8, 0.27, 1)
+		-- One green band on a red ring (2026-10-15); ClassifyZone judges the lock with the same green edge.
+		local green = Color(0.33, 0.82, 0.42, 1)
 		local pixels = self._T.pixels
 		local colored, count = self._T.colored, 0
 		local previousCount = #colored
 		for _, index in ipairs(colored) do pixels[index] = self._T.red end
 		-- Buckets only narrow the search; the original per-pixel judge still decides every color.
-		local half = math.min(180, round.layout.span * math.max(tuning.blueHalf, tuning.greenEdge, tuning.yellowEdge) / 100)
+		local half = math.min(180, round.layout.span * tuning.greenEdge / 100)
 		-- One neighboring bucket absorbs floating-point rounding at an exact degree boundary.
 		local first = math.floor(round.center - half) - 1
 		for degree = first, math.min(first + 359, math.floor(round.center + half) + 1) do
@@ -101,8 +167,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 			for offset = 1, #bucket, 2 do
 				local index, angle = bucket[offset], bucket[offset + 1]
 				local percent = math.abs((angle - round.center + 180) % 360 - 180) * 100 / round.layout.span
-				local colorValue = percent <= tuning.blueHalf and blue or percent <= tuning.greenEdge and green
-					or percent <= tuning.yellowEdge and yellow or nil
+				local colorValue = percent <= tuning.greenEdge and green or nil
 				if colorValue ~= nil then
 					pixels[index] = colorValue
 					count += 1
@@ -127,7 +192,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Cancel()
-		-- Returns shared controls and typography to their original values on exit or retry.
+		-- Returns shared controls and typography on exit or retry; the themed chrome stays until RestoreChrome.
 		if self._T.saved == nil then return end
 		for _, row in ipairs(self._T.saved or {}) do
 			if isvalid(row.entity) then
@@ -149,6 +214,7 @@ script ManualExplorationLockPresenterLogic extends Logic
 	method void OnEndPlay()
 		-- Releases cached pixel geometry and authored references with the UI session.
 		self:Cancel()
+		self:RestoreChrome()
 		self._T.ready = nil
 		self._T.radius, self._T.width, self._T.size = nil, nil, nil
 		self._T.pixels, self._T.buckets, self._T.colored = nil, nil, nil

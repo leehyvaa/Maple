@@ -3,31 +3,98 @@ script ManualExplorationArrowPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Begin()
-		-- Saves shared layout so leaving the forest restores every other minigame.
-		self:Cancel()
+		-- 2026-10-16 layout: the 424px field is shown at UIScale 2 (848px) between two side cards (title on the
+		-- left card); the shared brass frame, rivets and header rules stay hidden through the result screen.
+		self:RestoreLayout()
 		self._T.saved = {}
 		local timing = _ManualExplorationMiniGameTimingLogic
-		for _, row in ipairs({ { "FeedbackText", 0, -245, 940, 38 }, { "ProgressTrack", 0, -275, 880, 12 },
-		    { "RoundText", 256, -312, 420, 48 }, { "ScoreText", -256, -312, 420, 48 },
-		    { "InputHint", 0, -369, 940, 38 }, { "Instruction", 0, 253, 940, 56 } }) do
-		    local part = timing:FindPart(row[1])
-		    if isvalid(part) then
-		        local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
-		        table.insert(self._T.saved, { entity = part, pos = transform.anchoredPosition, size = transform.RectSize,
-		            alignment = label ~= nil and label.HorizontalAlignment or nil,
-		            fontSize = label ~= nil and label.FontSize or nil, minSize = label ~= nil and label.MinSize or nil,
-		            maxSize = label ~= nil and label.MaxSize or nil })
-		        transform.anchoredPosition, transform.RectSize = Vector2(row[2], row[3]), Vector2(row[4], row[5])
-		        if label ~= nil then
-		            label.HorizontalAlignment = TextHorizontalAlignmentOption.Center
-		            local size = (row[1] == "ScoreText" or row[1] == "RoundText") and 28 or 23
-		            label.FontSize, label.MinSize, label.MaxSize = size, size, size
-		        end
-		    end
+		-- name, x, y, width, height, font size (nil keeps the font)
+		for _, row in ipairs({ { "GameTitle", -700, 190, 360, 110, 32 }, { "Instruction", 700, 130, 340, 230, 22 },
+			{ "FeedbackText", 700, -80, 360, 60, 26 }, { "InputHint", 700, -220, 340, 110, 20 },
+			{ "ScoreText", -700, 30, 360, 64, 30 }, { "RoundText", -700, -70, 360, 64, 30 },
+			{ "ProgressTrack", -700, -170, 320, 12, nil } }) do
+			local part = timing:FindPart(row[1])
+			if isvalid(part) then
+				self:Remember(part)
+				local transform, label = part.UITransformComponent, part.TextGUIRendererComponent
+				transform.anchoredPosition, transform.RectSize = Vector2(row[2], row[3]), Vector2(row[4], row[5])
+				if label ~= nil and row[6] ~= nil then
+					label.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+					label.FontSize, label.MinSize, label.MaxSize = row[6], math.max(14, row[6] - 6), row[6]
+				end
+			end
 		end
+		local hidden = 0
+		for _, name in ipairs({ "OuterFrame", "InnerFrame", "WellEdge", "GameWell", "Rivet1", "Rivet2", "Rivet3", "Rivet4",
+			"HeaderRule", "HeaderRuleRight", "HeaderGem", "HeaderPlate", "Eyebrow", "ArrowPanel/Decor" }) do
+			local part = timing:FindPart(name)
+			if isvalid(part) then
+				self:Remember(part)
+				if part.Enable then hidden += 1 end
+				part.Enable = false
+			end
+		end
+		self:ApplyField()
 		self:Prepare()
 		self:ApplyRepresentativeAvatar()
-		log("[VRF] ARROW_UI_READY theme=bamboo arena=940x424 controls=arrows_wasd_drag")
+		local arrow = timing:FindPart("ArrowPanel/Arrow1")
+		log("[VRF] ARROW_UI_READY layout=scaled_field arena=848x848 uiScale=2 arrowScale="
+			.. tostring(isvalid(arrow) and arrow.UITransformComponent.UIScale.x or -1) .. " hiddenChrome=" .. tostring(hidden)
+			.. " controls=arrows_wasd_drag")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyField()
+		-- Enlarges the square field, opens the whole screen for dragging and shows the side cards.
+		local timing = _ManualExplorationMiniGameTimingLogic
+		local panel = timing:FindPart("ArrowPanel")
+		if isvalid(panel) then
+			self:Remember(panel)
+			panel.UITransformComponent.anchoredPosition = Vector2(0, -36)
+			panel.UITransformComponent.UIScale = Vector3(2, 2, 1)
+			-- 2026-10-16: the avatar and its hit flash are half of the scaled field's size (ARROW_HIT_HALF_* match).
+			for _, part in ipairs(panel.Children:ToTable()) do
+				-- Arrows are half size too (2026-10-16); the hit test uses only the tip at the entity origin.
+				if part.Name == "Player" or part.Name == "HitFlash" or string.match(part.Name, "^Arrow%d+$") then
+					self:Remember(part)
+					part.UITransformComponent.UIScale = Vector3(0.5, 0.5, 1)
+				end
+			end
+		end
+		local ctx = timing:GetContext()
+		local popup = ctx ~= nil and ctx.MiniGamePopup or nil
+		if isvalid(popup) then
+			-- The popup root is also the drag surface; full screen keeps the scaled field's edges touchable.
+			self:Remember(popup)
+			popup.UITransformComponent.RectSize = Vector2(1920, 1080)
+			local renderer = popup.SpriteGUIRendererComponent
+			if renderer ~= nil then
+				local tint = renderer.Color
+				renderer.Color = Color(tint.r, tint.g, tint.b, 0)
+			end
+		end
+		local hud = timing:FindPart("ArrowHud")
+		if isvalid(hud) then
+			self:Remember(hud)
+			hud.Enable = true
+			-- Drawn first so the shared texts and the field stay on top of the cards.
+			_UILogic:SetSiblingIndex(hud.UITransformComponent, 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Remember(Entity entity)
+		-- Captures the presentation fields this layout temporarily owns; RestoreLayout puts them back.
+		local transform = entity.UITransformComponent
+		local label = entity.TextGUIRendererComponent
+		local sprite = entity.SpriteGUIRendererComponent
+		table.insert(self._T.saved, { entity = entity, enabled = entity.Enable,
+			pos = transform.anchoredPosition, size = transform.RectSize, scale = transform.UIScale,
+			sibling = _UILogic:GetSiblingIndex(transform),
+			color = sprite ~= nil and sprite.Color or nil,
+			alignment = label ~= nil and label.HorizontalAlignment or nil,
+			fontSize = label ~= nil and label.FontSize or nil, minSize = label ~= nil and label.MinSize or nil,
+			maxSize = label ~= nil and label.MaxSize or nil })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -59,33 +126,46 @@ script ManualExplorationArrowPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Cancel()
-		-- Restores shared geometry and stops visible flight/warning feedback on every exit path.
-		if self._T.saved == nil then return end
-		for _, row in ipairs(self._T.saved) do
-		    if isvalid(row.entity) then
-		        row.entity.UITransformComponent.anchoredPosition = row.pos
-		        row.entity.UITransformComponent.RectSize = row.size
-		        local label = row.entity.TextGUIRendererComponent
-		        if label ~= nil then
-		            label.HorizontalAlignment = row.alignment
-		            label.FontSize, label.MinSize, label.MaxSize = row.fontSize, row.minSize, row.maxSize
-		        end
-		    end
-		end
-		self._T.saved = nil
+		-- Stops visible flight/warning feedback on every exit path; the layout stays for the result screen.
 		local root = _ManualExplorationMiniGameTimingLogic:FindPart("ArrowPanel")
 		if not isvalid(root) then return end
 		for _, child in ipairs(root.Children:ToTable()) do
-		    if string.match(child.Name, "^Arrow%d+$") or string.match(child.Name, "^Telegraph%d+$") or child.Name == "HitFlash" then
-		        child.Enable = false
-		    end
+			if string.match(child.Name, "^Arrow%d+$") or string.match(child.Name, "^Telegraph%d+$") or child.Name == "HitFlash" then
+				child.Enable = false
+			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreLayout()
+		-- Puts every shared control back before another minigame opens (OpenMiniGame) or the session ends.
+		if self._T.saved == nil then return end
+		for index = #self._T.saved, 1, -1 do
+			local row = self._T.saved[index]
+			if isvalid(row.entity) then
+				local transform = row.entity.UITransformComponent
+				row.entity.Enable = row.enabled
+				transform.anchoredPosition, transform.RectSize, transform.UIScale = row.pos, row.size, row.scale
+				if row.color ~= nil then row.entity.SpriteGUIRendererComponent.Color = row.color end
+				local label = row.entity.TextGUIRendererComponent
+				if label ~= nil and row.fontSize ~= nil then
+					label.HorizontalAlignment = row.alignment
+					label.FontSize, label.MinSize, label.MaxSize = row.fontSize, row.minSize, row.maxSize
+				end
+				if row.sibling ~= nil and _UILogic:GetSiblingIndex(transform) ~= row.sibling then
+					_UILogic:SetSiblingIndex(transform, row.sibling)
+				end
+			end
+		end
+		self._T.saved = nil
+		log("[VRF] ARROW_LAYOUT_RESTORED")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Drops cached entity references with the client UI session.
 		self:Cancel()
+		self:RestoreLayout()
 		self._T.ready = nil
 	end
 end

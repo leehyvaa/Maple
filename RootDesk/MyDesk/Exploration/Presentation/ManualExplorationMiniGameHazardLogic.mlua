@@ -245,7 +245,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_ready"), true)
 		self:UpdateArrowHud(sessionKey, state)
 		self:RunArrowTimer(sessionKey, state, round)
-		log("[VRF] DE-MINIGAME ARROW_READY mode=bamboo_four_edges tipOnly=true arrows=" .. tostring(round.arrowCount) .. " telegraph=" .. tostring(self:GetTuning().telegraph) .. " invulnerability=" .. tostring(self:GetTuning().invulnerable) .. " duration=" .. tostring(round.duration))
+		log("[VRF] DE-MINIGAME ARROW_READY mode=square_four_edges tipOnly=true arrows=" .. tostring(round.arrowCount) .. " telegraph=" .. tostring(self:GetTuning().telegraph) .. " invulnerability=" .. tostring(self:GetTuning().invulnerable) .. " duration=" .. tostring(round.duration))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -339,7 +339,8 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		self:QueueArrow(sessionKey, state, index)
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_hit")
 			.. "  -" .. tostring(state.round.hitPenalty), false)
-		_AudioCueLogic:Play("UI_NOTICE_BANNER")
+		-- 2026-10-16: showcase candidate 28 (short heavy impact).
+		_AudioCueLogic:Play("ARROW_HIT")
 		log("DE-MINIGAME ARROW_HIT count=" .. tostring(c.GetMiniGameHits()) .. " time=" .. tostring(state.elapsed) .. " protectedUntil=" .. tostring(state.invulnerableUntil))
 	end
 
@@ -441,6 +442,8 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		    arrow.delay = math.max(0, arrow.delay - delta)
 		    if arrow.delay <= 0 then
 		        arrow.entity.Enable = true
+		        -- 2026-10-16: showcase candidate 22 (short air cut) as the warned arrow leaves the edge.
+		        _AudioCueLogic:Play("ARROW_FIRE")
 		        log("[VRF] ARROW_FIRE index=" .. tostring(index) .. " edge=" .. tostring(arrow.edge) .. " time=" .. tostring(state.elapsed))
 		    end
 		end

@@ -200,11 +200,15 @@ class MonsterImageBaseline(unittest.TestCase):
                 local frames=r.monsterImageFrames
                 local oldFit=math.min(box.x/frames.width,box.y/frames.height)
                 assert(actualW>=width*oldFit-.0001 and actualH>=height*oldFit-.0001)
-                assert(s.PreserveSprite==0 and s.LocalPosition.x==0 and s.LocalPosition.y==0)
+                -- The renderer scales around the box center (Maker 2026-10-15); art taller than the box is lifted.
+                local lift=math.max(0,(actualH-box.y)/2)
+                assert(s.PreserveSprite==0 and s.LocalPosition.x==0 and math.abs(s.LocalPosition.y-lift)<1e-9)
                 _PlacementCombatPresenterLogic:WriteActorPosition(r.entity,r.hpText,nil,Vector2(200,100))
-                local bottom=r.entity.UITransformComponent.anchoredPosition.y
-                    -box.y*r.entity.UITransformComponent.Pivot.y*s.LocalScale.y+s.LocalPosition.y
-                assert(bottom-r.hpText.UITransformComponent.anchoredPosition.y==28)
+                local rectBottom=r.entity.UITransformComponent.anchoredPosition.y-box.y*r.entity.UITransformComponent.Pivot.y
+                local bottom=rectBottom+box.y/2-actualH/2+s.LocalPosition.y
+                local gap=bottom-r.hpText.UITransformComponent.anchoredPosition.y
+                assert(gap>=28-1e-9)
+                if lift>0 then assert(math.abs(gap-28)<1e-9) end
             end
         ''')
 
@@ -287,14 +291,15 @@ class MonsterImageBaseline(unittest.TestCase):
                 local body=(pivot-.5)*drawnWidth
                 if sprite.FlipX then body=-body end
                 assert(math.abs(sprite.LocalPosition.x+body)<.000001)
-                assert(sprite.LocalPosition.y==0)
+                local drawnHeight=r.monsterImageBox.y*sprite.LocalScale.y
+                assert(math.abs(sprite.LocalPosition.y-math.max(0,(drawnHeight-r.monsterImageBox.y)/2))<.000001)
             end
             centered(.25)
             sprite.FlipX=true;p:ApplyMonsterImageOffset(r);centered(.25)
             r.entity.events.frame({FrameIndex=1});centered(.75)
             sprite.FlipX=false;p:ApplyMonsterImageOffset(r);centered(.75)
             p:ReleaseMotion(r)
-            assert(r.monsterImagePivotShift==nil and r.monsterImagePivotFlip==nil)
+            assert(r.monsterImagePivotShift==nil and r.monsterImagePivotFlip==nil and r.monsterImageLift==nil)
         ''')
 
 

@@ -30,9 +30,13 @@ test('reapplying arrow authoring preserves forest visibility and anchor identiti
   apply(b); const size=b.listEntities().length; apply(b);
   assert.equal(b.listEntities().length,size);
   anchors.forEach((p,i)=>assert.equal(b.getId(BASE+'/ArrowPanel/'+p),ids[i]));
-  for(const p of ['Clearing','Clearing/Inner','Grass0','Grass15','Bamboo00','Bamboo12','LeafTop0','LeafBottom7'])
+  for(const p of ['Clearing','Clearing/Inner','Grass0','Grass7'])
     assert.equal(b.find(BASE+'/ArrowPanel/Arena/'+p).jsonString.enable,true,p);
-  for(const p of ['Arena/Stone0_0','Arena/Border','Player/Cloak','Telegraph1/Lane'])
+  // 2026-10-15 square field: every edge is equally far from the player; bamboo/leaf ornaments and gold accents are gone.
+  const rect=p=>{const s=b.getComponent(BASE+'/ArrowPanel/'+p,'MOD.Core.UITransformComponent').RectSize;return [s.x,s.y];};
+  assert.deepEqual(rect('Arena'),[424,424]); assert.deepEqual(rect('Arena/Clearing'),[382,382]);
+  for(const p of ['Arena/Stone0_0','Arena/Border','Player/Cloak','Telegraph1/Lane','Arena/Grass8','Arena/Grass15',
+    'Arena/Bamboo00','Arena/Bamboo12','Arena/LeafTop0','Arena/LeafBottom7','Decor/Header/Accent','Decor/Footer/Accent'])
     assert.equal(b.find(BASE+'/ArrowPanel/'+p),null,p);
 }));
 

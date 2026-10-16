@@ -25,7 +25,7 @@ function applySoundShowcaseBlueSky(b) {
   skin("DetailPanel", "panel-content", 1);
   const buttons = ["Close", "TabCOMMON", "TabSKILL", "TabMONSTER", "TabBGM", "DetailPanel/Play", "DetailPanel/Stop",
     "Previous", "Repeat", "Next", "List/Template"];
-  for (let i = 1; i <= 7; i++) buttons.push("Sub" + i);
+  for (let i = 1; i <= 8; i++) buttons.push("Sub" + i);
   for (const p of buttons) {
     skin(p, "button-secondary-safe", 1);
     b.patchComponent(R + p, T, { FontColor: white });
