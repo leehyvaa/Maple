@@ -102,7 +102,7 @@ class CombatDamageContractRegression(unittest.TestCase):
         """)
 
     def test_last_stand_preserves_healing_and_still_expires_once(self):
-        self.h.load_class("HeadlessCombatVitalEffectLogic", {"ApplyHealKindEffect"})
+        self.h.load_class("HeadlessCombatVitalEffectLogic", {"ApplyHealKindEffect", "GetHealCeilingHp"})
         self.h.lua.execute("""
             poison(10,1)
             assert(target.hp==1)

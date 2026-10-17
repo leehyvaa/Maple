@@ -317,12 +317,11 @@ script ExplorationRunQueryLogic extends Logic
 			return false
 		end
 		local partyId = party ~= nil and (party.partyId or "") or ""
-		local allianceId = party ~= nil and (party.allianceId or "") or ""
 		for _, otherPartyId in ipairs(run.partyOrder or {}) do
 			local other = run.parties[otherPartyId]
 			if other ~= nil and other.partyId ~= partyId and other.state == "ACTIVE"
 				and other.nodeId == nodeId
-				and (allianceId == "" or allianceId ~= (other.allianceId or "")) then
+				and (party == nil or not self:AreAllied(run, party, other)) then
 				return true
 			end
 		end
@@ -405,12 +404,26 @@ script ExplorationRunQueryLogic extends Logic
 		end
 		for _, partyId in ipairs(run.partyOrder) do
 			local other = run.parties[partyId]
-			local allied = party.allianceId ~= nil and party.allianceId ~= "" and party.allianceId == other.allianceId
-			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId and not allied then
+			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId
+				and not self:AreAllied(run, party, other) then
 				return other
 			end
 		end
 		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AreAllied(table run, table party, table other)
+		-- A squad shows one allianceId, but every pair alliance still ACTIVE in run.alliances keeps the two friendly:
+		-- joining a second alliance must not turn the first partner into a stranger it keeps re-meeting.
+		if party == nil or other == nil then return false end
+		local allianceId = party.allianceId or ""
+		if allianceId ~= "" and allianceId == (other.allianceId or "") then return true end
+		local a = party.partyId or ""
+		local b = other.partyId or ""
+		local key = a < b and ("A:" .. a .. ":" .. b) or ("A:" .. b .. ":" .. a)
+		local alliance = run ~= nil and run.alliances ~= nil and run.alliances[key] or nil
+		return type(alliance) == "table" and alliance.state == "ACTIVE"
 	end
 
 	@ExecSpace("ServerOnly")

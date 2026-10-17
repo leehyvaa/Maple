@@ -75,12 +75,18 @@ class InjuryV3Regression(unittest.TestCase):
         """)
 
     def test_light_escalates_heavy_only_next_defeat_routes_and_duplicate_is_stable(self):
+        # 2026-10-17: the current policy retires on any carried injury, so a LIGHT member's loss routes at once.
+        # A v3 policy frozen before that (retireOnAnyInjury absent) keeps the old HEAVY-only gate.
         self.lua.execute("""
             for _,player in ipairs({true,false}) do
                 fixture('LIGHT',player);forcedRoll=9999
-                local first=lose('one');assert(first.ok and not first.outcome.routed)
+                local first=lose('one');assert(first.ok and first.outcome.routed)
                 assert(party.snapshots[1].injurySeverity=='HEAVY')
-                local duplicate=lose('one');assert(duplicate.ok and duplicate.duplicate and party.state~='ROUTED')
+                local duplicate=lose('one');assert(duplicate.ok and duplicate.duplicate)
+                fixture('LIGHT',player);run.combatDefeatPolicy.retireOnAnyInjury=nil;forcedRoll=9999
+                first=lose('one');assert(first.ok and not first.outcome.routed)
+                assert(party.snapshots[1].injurySeverity=='HEAVY')
+                duplicate=lose('one');assert(duplicate.ok and duplicate.duplicate and party.state~='ROUTED')
                 local second=lose('two');assert(second.ok and second.outcome.routed)
             end
             fixture('NONE');forcedRoll=0
@@ -202,6 +208,9 @@ class InjuryV3Regression(unittest.TestCase):
             for kind,cause in pairs({RIVAL='RIVAL_DEFEAT',MONSTER='MONSTER_DEFEAT',BOSS='BOSS_FAILURE',
                 HIDDEN_BOSS='HIDDEN_BOSS_FAILURE',DIMENSIONAL_BOSS='DIMENSIONAL_BOSS_FAILURE'}) do
                 fixture('LIGHT')
+                local now=domain:ApplyRegularCombatDefeat(run,party,'now',kind,cause,{})
+                assert(now.ok and now.outcome.routed and party.snapshots[1].injurySeverity=='HEAVY')
+                fixture('LIGHT');run.combatDefeatPolicy.retireOnAnyInjury=nil
                 local first=domain:ApplyRegularCombatDefeat(run,party,'first',kind,cause,{})
                 assert(first.ok and not first.outcome.routed and party.snapshots[1].injurySeverity=='HEAVY')
                 local second=domain:ApplyRegularCombatDefeat(run,party,'second',kind,cause,{})

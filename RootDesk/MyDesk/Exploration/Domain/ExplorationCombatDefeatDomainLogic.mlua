@@ -37,6 +37,12 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			exhaustionBonusBp = lifecycle.exhaustionBonusBp or 1000,
 			-- Ordinary-loss retreat hops; absent on older frozen policies, which keep the one-node pushback.
 			defeatPushbackHops = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFEAT_PUSHBACK_HOPS"),
+			-- Any carried injury (light or heavy) retires the squad on its next loss; older frozen
+			-- policies omit this and keep retiring only on a pre-existing heavy injury.
+			retireOnAnyInjury = true,
+			-- A failed exit (retire, supply exhaustion, dungeon closure) keeps only the bag's top-left cell in full;
+			-- XP still uses retainedRewardBp. Older frozen policies omit this and scale the whole bag.
+			failureCargoMode = "TOP_SLOT",
 			baseRiskBp ={ RIVAL_DEFEAT = rival.injuryRiskBp or 5000,
 				MONSTER_DEFEAT = monster.injuryRiskBp or 5000,
 				BOSS_FAILURE = boss.injuryRiskBp or 5000,
@@ -104,6 +110,12 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			or policy.luckResistCapBp > policy.totalResistCapBp
 			or policy.baseRiskBp.RIVAL_DEFEAT > policy.bpFull
 			or policy.baseRiskBp.MONSTER_DEFEAT > policy.bpFull then
+			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+		end
+		if policy.retireOnAnyInjury ~= nil and type(policy.retireOnAnyInjury) ~= "boolean" then
+			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+		end
+		if policy.failureCargoMode ~= nil and policy.failureCargoMode ~= "TOP_SLOT" then
 			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
 		end
 		if v3 then
@@ -319,6 +331,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local newLight = {}
 		local newHeavy = {}
 		local v3 = policy.schemaVersion == 3
+		local retireOnAnyInjury = v3 and policy.retireOnAnyInjury == true
 		local riskRows = {}
 		local baseRiskBp = policy.baseRiskBp[injuryCause]
 		if type(baseRiskBp) ~= "number" then return { ok = false, code = "COMBAT_INJURY_CAUSE_INVALID" } end
@@ -331,6 +344,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			if severity == "HEAVY" or (severity == "LIGHT" and not v3) then
 				preExistingCount += 1
 			elseif severity == "LIGHT" then
+				-- A second loss still worsens the light injury; under the any-injury rule it also retires the squad.
+				if retireOnAnyInjury then preExistingCount += 1 end
 				table.insert(newHeavy, snapshot.characterId)
 			elseif severity ~= "NONE" then
 				return { ok = false, code = "COMBAT_INJURY_SEVERITY_INVALID" }
@@ -601,7 +616,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			.. " blocked=" .. tostring(plan.pushbackBlocked))
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
 			command = "COMBAT_DEFEAT", argument = plan.defeatKind, stop = stopReason,
-			reason = plan.routed and (built.version == 3 and "PREEXISTING_HEAVY" or built.version == 2 and "PREEXISTING_INJURY" or "PREEXISTING_OR_LIMIT") or "RECOVERY_PUSHBACK" })
+			reason = plan.routed and (built.version == 3 and built.policy.retireOnAnyInjury == true and "PREEXISTING_INJURY"
+				or built.version == 3 and "PREEXISTING_HEAVY" or built.version == 2 and "PREEXISTING_INJURY" or "PREEXISTING_OR_LIMIT") or "RECOVERY_PUSHBACK" })
 		-- Exactly-once publication is last so a partial visible transition is never reported complete.
 		run.processedCombatDefeatKeys[plan.battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
 		return { ok = true, code = "OK", duplicate = false, outcome = outcome,

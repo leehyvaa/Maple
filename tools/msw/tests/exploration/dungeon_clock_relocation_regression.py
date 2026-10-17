@@ -51,7 +51,7 @@ class EscapeSlotPortClock(unittest.TestCase):
             assert(open.portEscapeVisible and not open.portEscapeEnabled,'opened ports still escape only on a port node')
         ''')
 
-    def test_port_nodes_keep_their_escape_and_emergency_labels(self):
+    def test_port_nodes_keep_their_escape_and_used_labels(self):
         h = policy_harness()
         h.lua.execute('''
             local manual=manualAt('PORT');manual.elapsedTicks=999
@@ -60,7 +60,9 @@ class EscapeSlotPortClock(unittest.TestCase):
             assert(dto.portStatusMode=='' and dto.portStatusTitle=='','the usable port keeps its own label')
             manual.environment.portsUsed.N1=true
             dto=policy:BuildContextActions(manual,'PORT')
-            assert(dto.portEscapeStyle=='EMERGENCY_ESCAPE' and dto.portStatusMode=='')
+            -- 2026-10-17: a spent port is single-use; it shows "used" and offers no emergency escape.
+            assert(not dto.portEscapeEnabled and dto.portEscapeStyle=='DEFAULT'
+                and dto.portEscapeText=='ui.manual.port_used' and dto.portStatusMode=='')
             local closed=policy:BuildContextActions(manualAt('PORT'),'PORT')
             assert(not closed.portEscapeEnabled and closed.portStatusMode=='CLOCK' and closed.portStatusValue=='959')
             local rest=manualAt('REST');rest.elapsedTicks=999

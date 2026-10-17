@@ -189,15 +189,18 @@ class AbandonRunExperienceTests(unittest.TestCase):
         self.lua.globals().verifyAbandon("NONE", False)
 
     def test_other_exits_retain_accumulated_activity_experience_once(self):
-        for command in ("USE_CENTRAL_GATE", "EMERGENCY_ESCAPE"):
+        # Emergency escape was retired on 2026-10-17: a spent port rejects it before any exit applies.
+        self.lua.execute("""
+            local ok, err = pcall(makeExitCase, 'STANDARD', 'EMERGENCY_ESCAPE', false)
+            assert(not ok and tostring(err):find('PORT_ALREADY_USED'), tostring(err))
+        """)
+        for command in ("USE_CENTRAL_GATE",):
             with self.subTest(command=command):
                 self.lua.globals().exitCommand = command
                 self.lua.execute("""
                     local result=makeExitCase('STANDARD', exitCommand, false)
                     local expectedBoss=fixtureGrade.bossExpStandard
-                    local retainedOre=exitCommand=='USE_CENTRAL_GATE' and 10
-                        or (exitCommand=='EMERGENCY_ESCAPE' and 10 or 0)
-                    assert(result.cargo.walletRewards.low_ore==retainedOre)
+                    assert(result.cargo.walletRewards.low_ore==10)
                     local expected=math.floor((120+expectedBoss)*result.cargo.retainedBp/10000)
                     assert(result.cargo.expPerCharacter==expected,
                         exitCommand..' changed existing XP: '..tostring(result.cargo.expPerCharacter)

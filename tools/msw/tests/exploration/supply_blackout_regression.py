@@ -131,7 +131,8 @@ class SupplyBlackoutRegression(unittest.TestCase):
             began[2].covered(); assert(ctx.ScreenRoot.Enable==false)
             ctx.ScreenRoot.Enable=true; began=nil
             p:SupportApplySettlement(ctx,{supplyRout=false,payloadJson='pay'})
-            assert(began==nil and navigated[1]=='SHOW_MANUAL_SETTLEMENT' and ctx.ScreenRoot.Enable==false)
+            -- 2026-10-16: an ordinary settlement keeps the map until SHOW_MANUAL_SETTLEMENT's own black cover is down.
+            assert(began==nil and navigated[1]=='SHOW_MANUAL_SETTLEMENT' and ctx.ScreenRoot.Enable==true)
         ''')
 
     def test_view_policy_flags_only_the_supply_exhaustion_cause(self):

@@ -138,8 +138,8 @@ script AutoExplorationSimulationLogic extends Logic
 			local portOpenTurn = env ~= nil and (env.portOpenTurn or defaultPortOpenTurn) or defaultPortOpenTurn
 			portOpened = (run.turn or 0) >= portOpenTurn
 		end
-		local opened = portOpened
-		if not opened and not used then
+		-- Each port exits one squad; a spent port has no emergency fallback.
+		if not portOpened or used then
 			return ""
 		end
 		local voluntary = directive == survivalDirective
@@ -149,13 +149,10 @@ script AutoExplorationSimulationLogic extends Logic
 			or risk >= _AutoExplorationPolicyCatalogLogic:GetInteger("EXIT_EMERGENCY_MIN_RISK")
 			or (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX")
 			or (party.hpPercent or defaultHp) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX")
-		if used and not forcedHere and not emergencyPressure then
+		if not forcedHere and not voluntary and not emergencyPressure then
 			return ""
 		end
-		if not used and not forcedHere and not voluntary and not emergencyPressure then
-			return ""
-		end
-		return used and "EMERGENCY_ESCAPE" or "OPEN_REST_PORTS"
+		return "OPEN_REST_PORTS"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -294,7 +291,7 @@ script AutoExplorationSimulationLogic extends Logic
 		if party.state == "ACTIVE" and currentStop == "NONE"
 			and (party.pendingEncounter == nil or party.pendingEncounter.kind ~= "SQUAD") then
 			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
-			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
+			if other ~= nil and not _ExplorationRunQueryLogic:AreAllied(run, party, other) then
 				_ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NONE")
 				if (run.liveAuto == true and party.partyId == run.playerPartyId)
 					or _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then

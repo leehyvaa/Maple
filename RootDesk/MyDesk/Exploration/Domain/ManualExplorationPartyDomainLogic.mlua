@@ -218,6 +218,23 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RevealAdjacentBoss(table run, table party, string originNodeId)
+		-- The boss portrait is visible from the next node (2026-10-16), so a squad standing beside the boss
+		-- remembers where it is, the same fact the player reads on the map. A withdrawn boss stays unknown.
+		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		if bossNodeId == "" or bossNodeId == originNodeId or party.discoveredNodeTypes[bossNodeId] ~= nil
+			or (run.environment ~= nil and run.environment.invasionActive == true) then
+			return
+		end
+		for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, originNodeId)) do
+			if neighborId == bossNodeId then
+				party.discoveredNodeTypes[bossNodeId] = _ExplorationRunQueryLogic:GetDiscoveryNodeType(run, bossNodeId)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ResolveArrivalTraceIntel(table run, table moverParty, string targetNodeId, string previousNodeId)
 		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
 		self:EnsureRivalIntelSchema(moverParty)
@@ -236,6 +253,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 				moverParty.knownPortNodes[targetNodeId] = true
 			end
 			self:RevealSensedPorts(run, moverParty, targetNodeId, radius)
+			self:RevealAdjacentBoss(run, moverParty, targetNodeId)
 		end
 
 		moverParty.lastTraceIntel = nil

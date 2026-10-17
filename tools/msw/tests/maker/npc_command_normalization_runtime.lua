@@ -58,7 +58,7 @@ local count=0
 for _,case in ipairs({
     {kind="CENTRAL",command="USE_CENTRAL_GATE",state="FINISHED_CENTRAL_GATE",delta=0},
     {kind="PORT",command="OPEN_REST_PORTS",state="FINISHED_PORT",delta=0},
-    {kind="EMERGENCY",command="EMERGENCY_ESCAPE",state="FINISHED_ESCAPE",delta=0},
+    -- 2026-10-17: escape ports are single-use; a spent port no longer yields EMERGENCY_ESCAPE.
     {kind="ROUT",command="ROUT",state="FORCED_ROUTED",delta=1}
 }) do
     for _,legacy in ipairs({false,true}) do

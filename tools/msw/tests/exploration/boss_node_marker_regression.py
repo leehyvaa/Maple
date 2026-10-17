@@ -52,6 +52,11 @@ class BossNodeMarkerRegression(unittest.TestCase):
         policy.GetNodePosition=function() return Vector2(0,0) end
         policy.GetCanonicalNodeType=function(_,r,id) return r.graph.nodeLayout[id].nodeType end
         policy.BuildNodeDisplayTypeLabel=function() return '' end
+        -- 2026-10-16: the walk also redraws edges from the node being left and freezes under a live hold.
+        policy.GetMoves=function() return {} end
+        policy.BuildEdgeDTOs=function() return {} end
+        _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return false end,
+            IsPresentationHeld=function() return false end}
         function markerRun()
             return {graph={graphId='qa',bossNodeId='B',hiddenBossNodeId='H',
                 adjacency={A={'B'},B={'A'},C={},H={}},activeNodes={A=true,B=true,C=true,H=true},
@@ -68,6 +73,22 @@ class BossNodeMarkerRegression(unittest.TestCase):
         end
         """)
 
+    def test_pool_clones_start_hidden(self):
+        # MSW Clone switches the copy and every template-hidden child on; a fresh node flashed the prefab's
+        # white boss portrait and HP bar on a non-boss node until RenderNodes reached it (2026-10-17).
+        self.h.load_class('ManualExplorationMapPresenterLogic', {'AcquireNode', 'AcquireEdge', 'AcquireRival'})
+        self.h.lua.execute('''
+            local p=_ManualExplorationMapPresenterLogic
+            local function template() return {Clone=function() return {Enable=true} end} end
+            p.NodeTemplate, p.EdgeTemplate, p.RivalTemplate = template(), template(), template()
+            assert(p:AcquireNode('N16').Enable==false)
+            assert(p:AcquireEdge('N16>N17').Enable==false)
+            assert(p:AcquireRival('P02').Enable==false)
+            -- An existing pooled entity keeps the state RenderNodes gave it.
+            p.NodeByKey.N16.Enable=true
+            assert(p:AcquireNode('N16').Enable==true)
+        ''')
+
     def setup_moving_boss_map(self):
         self.h.load_class('ManualExplorationMapPresenterLogic')
         self.h.load_class('ManualExplorationMapGraphPresenterLogic', {'SupportAnimatePartyMarker'})
@@ -78,7 +99,7 @@ class BossNodeMarkerRegression(unittest.TestCase):
             _DungeonUISkinLogic={ActiveTheme=function() return 'FOREST' end,
                 Ruid=function() return 'skin' end,ApplyNodeStates=function() end}
             _FeatureIntroCardLogic={RaiseTriggerAt=function() end}
-            _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end}
+            _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end,IsReducedMotion=function() return false end}
             MapleAvatarBodyActionState={Walk='Walk',Stand='Stand'}
             _ManualExplorationPresentationCatalogLogic.GetNumber=function(_,key)
                 if key=='RIVAL_MOVE_DURATION_SECONDS' then return .42 end
@@ -452,7 +473,7 @@ class BossNodeMarkerRegression(unittest.TestCase):
             _UtilLogic.ElapsedSeconds=100
             _TimerService={SetTimerRepeat=function(self,callback) frame=callback;return 1 end,ClearTimer=function() end}
             MapleAvatarBodyActionState={Walk='Walk',Stand='Stand'}
-            _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end}
+            _ClientDisplaySettingsLogic={ShouldLogHotPath=function() return false end,IsReducedMotion=function() return false end}
             _ManualExplorationPresentationCatalogLogic.GetNumber=function() return 1 end
             _ManualExplorationPresentationCatalogLogic.GetSharedWalkReturnSeconds=function() return 1 end
             _ManualExplorationPresentationCatalogLogic.GetSharedMotionTickSeconds=function() return .016 end
@@ -460,6 +481,8 @@ class BossNodeMarkerRegression(unittest.TestCase):
             _ManualExplorationMapPresenterLogic.RenderNodes=function(self,rows)
                 for _,row in ipairs(rows) do if row.nodeId=='B' then rendered=row.bossVisible end end
             end
+            _ManualExplorationMapPresenterLogic.RenderEdges=function() end
+            _ManualExplorationMapPresenterLogic.ArmRevealFade=function() end
             local view={GetMarkerTimerId=function() return 0 end,SetMarkerTimerId=function() end,
                 GetNodePosition=function(id) return positions[id] end,ApplyMapCamera=function() end,
                 GetManual=function() return r end,SetMapGraphRenderSignature=function() end,

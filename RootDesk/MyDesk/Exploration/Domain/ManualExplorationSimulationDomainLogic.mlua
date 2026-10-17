@@ -133,8 +133,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportAdvanceNpcPartyStep(table run, table npc, string partyId, integer graphSchemaVersion,
 			string runRuleVersion, string runRulesVersion)
-		-- NPCs auto-fire the deferred node function as soon as the cooldown expires; while it is
-		-- still on cooldown they wait (WAIT) rather than sending a rejected USE_NODE.
+		-- A deferred arrival that became ready by the NPC's next turn still resolves (the arrival, not a
+		-- choice); one still cooling is released so the NPC never waits in place for it.
 		local recovering = npc.lastCombatDefeat ~= nil
 			and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, npc)
 		if recovering then
@@ -158,27 +158,16 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				if not resolved.ok then return resolved end
 				return { ok = true }
 		end
-		-- While the node function is deferred and still on cooldown/busy, the NPC stays put and
-		-- waits in place; moving away would clear the defer and strand the node function behind a
-		-- manual retry. The expiry auto-fire above then runs on a later scheduler observation.
+		-- A node function still cooling (or locked) on the NPC's next turn is let go (2026-10-16): the NPC
+		-- does not camp on a node waiting for it, and its strategy moves on to new ground like auto runs do.
 		if npc.deferredNodeFunction == true
 			and npc.deferredNodeReason == "NODE_FUNCTION_WAIT"
 			and npc.deferredNodeId == npc.nodeId then
 			local waitStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, npc, npc.nodeId)
 			if waitStatus.available ~= true then
-				self:SupportClearNpcStrategyObjective(npc)
-				local waitResult = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
-					npc.partyId, "WAIT", "", graphSchemaVersion, runRuleVersion, runRulesVersion)
-				if not waitResult.ok then
-					log_error("DE-NPC APPLY_FAILED party=" .. tostring(npc.partyId)
-						.. " code=" .. tostring(waitResult.code) .. " cmd=WAIT")
-					run.stopReason = "SIMULATION_ERROR"
-					return { ok = false, code = waitResult.code, run = run, stopReason = run.stopReason }
-				end
-				npc = run.parties[npc.partyId]
-					local resolved = self:SupportResolveNpcStopReason(run, npc, waitResult)
-					if not resolved.ok then return resolved end
-					return { ok = true }
+				npc.deferredNodeFunction = false
+				npc.deferredNodeId = ""
+				npc.deferredNodeReason = ""
 			end
 		end
 		local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(runRuleVersion or run.runRuleVersion or "")
@@ -323,11 +312,12 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportNormalizeNpcStrategyDecision(table run, table npc, table decision)
-		-- Preserve strategy actions; only movement and legacy node choices need first-hop translation.
+		-- Preserve strategy actions; only movement needs first-hop translation. A legacy stand-and-use node
+		-- choice has no player button, so it becomes camping (WAIT) (2026-10-16).
 		local command = decision ~= nil and (decision.command or "WAIT") or "WAIT"
 		local argument = decision ~= nil and (decision.argument or "") or ""
 		if command == "USE_NODE" or command == "REST" then
-			self:SupportClearNpcStrategyObjective(npc); return { command = "USE_NODE", argument = "" }
+			self:SupportClearNpcStrategyObjective(npc); return { command = "WAIT", argument = "" }
 		end
 		if command == "ENCOUNTER_CHOICE" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = argument }

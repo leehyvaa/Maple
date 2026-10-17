@@ -284,9 +284,9 @@ class SharedBossClientLiveness(unittest.TestCase):
         self.lua.execute('''
             function isvalid(value) return value~=nil end
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
-            _LiveAutoExplorationUILogic={JobId=''}
+            _LiveAutoExplorationUILogic={JobId='', WatchInput=function() end, IsExitRequested=function() return false end}
             _UITransitionStatusLogic={IsIdle=function() return true end}
-            _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return false end}
+            _LiveAutoExplorationHandoffLogic={HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}
             _ManualCombatOutcomePresenterLogic={DeferSettlement=function() return false end}
             events,routes,sends={}, {}, {}
             _UIPresentationEventBusLogic={Replay=function(self,action,raw) table.insert(events,{action=action,payload=_HttpService:JSONDecode(raw)}) end,

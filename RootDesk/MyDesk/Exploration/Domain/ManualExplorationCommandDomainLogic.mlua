@@ -71,12 +71,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 		end
 		if command == "EMERGENCY_ESCAPE" then
+			-- Each escape port is single-use: a used port no longer offers a penalised follow-up exit,
+			-- so the squad has to reach another unused port (or the central gate).
 			if currentNode == nil or currentNode.nodeType ~= "PORT" then
 				return { ok = false, failure = self:Failure("CLOSED_PORT_REQUIRED", run) }
 			end
 			if run.environment.portsUsed[party.nodeId] ~= true then
 				return { ok = false, failure = self:Failure("PORT_STILL_AVAILABLE", run) }
 			end
+			return { ok = false, failure = self:Failure("PORT_ALREADY_USED", run) }
 		end
 		if command == "USE_CENTRAL_GATE" then
 			if party.nodeId ~= bossNodeId or run.environment.centralGateOpen ~= true then

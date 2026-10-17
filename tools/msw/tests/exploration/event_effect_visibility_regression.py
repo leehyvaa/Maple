@@ -51,6 +51,7 @@ class EventEffects(unittest.TestCase):
   self.lua.execute('''
    _AppearanceCodeLogic={EnsureCode=function() return "" end,Decode=function() return {} end}
    _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function() return {} end}
+   _ExplorationPartyHpDomainLogic={GetInjuryHealCapBp=function() return 10000 end}
    local p={eventEffectTick=10,snapshots={{characterId="front"},{characterId="back"}},eventEffects={
     TEMP_DAMAGE_DONE={valueBp=-1200,expiresTick=20},
     MANA_SEAL={valueBp=0,expiresTick=11,targetIds={front=true}},

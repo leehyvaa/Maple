@@ -77,7 +77,8 @@ for step = 1, 6 do
     assert(run.parties.P01.state == "ACTIVE" and run.state == "ACTIVE")
     if step == 1 then assert(npc.nodeId == "F03" and trace.command == "MOVE_PARTY") end
     if step == 2 then assert(npc.nodeId == "F04" and trace.command == "MOVE_PARTY") end
-    if step == 3 then assert(trace.command == "USE_NODE" and hp > 30) end
+    -- Arrival on the rest node already rested; the squad then camps instead of re-using it (2026-10-16).
+    if step == 3 then assert(trace.command == "WAIT" and hp > 30) end
     if hp >= _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_TARGET_HP_PERCENT") then break end
 end
 assert(not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, npc), "recovery must finish")

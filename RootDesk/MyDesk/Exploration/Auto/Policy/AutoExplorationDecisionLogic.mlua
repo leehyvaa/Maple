@@ -8,7 +8,6 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Cache validated exploration policy values for subsequent run decisions.
 		if self.Tuning ~= nil then return self.Tuning end
 		self.Tuning = {
-			visitedRank = _ExplorationRuleCatalogLogic:GetInteger("FRONTIER_VISITED_RANK"),
 			centerBonus = _ExplorationRuleCatalogLogic:GetInteger("FRONTIER_CENTER_RANK_BONUS")
 		}
 		return self.Tuning
@@ -42,8 +41,9 @@ script AutoExplorationDecisionLogic extends Logic
 			return { kind = "DEPLETED", stage = stage, consumed = true }
 		end
 		if knownType == "PORT" or handlerKind == "PORT" then
+			-- Each port exits one squad; once spent it only offers rest, like a REST node.
 			local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-			return { kind = "PORT", stage = stage, consumed = false, emergencyOnly = used }
+			return { kind = used and "REST" or "PORT", stage = stage, consumed = false }
 		end
 		if knownType == "BOSS"
 			or knownType == "BOSS_GATE"
@@ -144,8 +144,7 @@ script AutoExplorationDecisionLogic extends Logic
 	method integer GetDirectiveAdjustment(table run, string directive, string nodeId, table evaluation)
 		-- Maps persisted directive identifiers through the complete validated node and zone matrix.
 		local kind = evaluation.kind
-		if kind == "PORT" and not self:IsPortOpened(run)
-			and (run.environment.portsUsed == nil or run.environment.portsUsed[nodeId] ~= true) then
+		if kind == "PORT" and not self:IsPortOpened(run) then
 			kind = "REST"
 		end
 		return _AutoExplorationPolicyCatalogLogic:GetDirectiveAdjustment(
@@ -204,8 +203,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Applies validated HP, supply, and current-risk survival modifiers exactly once per target.
 		local kind = evaluation.kind
 		local restOrExit = kind == "REST" or kind == "PORT" or kind == "CENTRAL_GATE"
-		local portUsable = kind == "PORT" and (self:IsPortOpened(run)
-			or run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true)
+		local portUsable = kind == "PORT" and self:IsPortOpened(run)
 		local value = 0
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
 		if kind == "REST" or kind == "PORT" and not portUsable then
@@ -301,8 +299,7 @@ script AutoExplorationDecisionLogic extends Logic
 				and (run.environment.bossSession.participantOrder or {}) or {}) do
 				local participant = run.parties[participantId]
 				if participant ~= nil and participant.partyId ~= party.partyId
-					and participant.allianceId ~= nil and participant.allianceId ~= ""
-					and participant.allianceId == party.allianceId then
+					and _ExplorationRunQueryLogic:AreAllied(run, party, participant) then
 					value += tacticalAlliedBossScore
 					break
 				end
@@ -453,8 +450,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local escapeTicks = fallbackTicks
 		local authored = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		local portOpened = self:IsPortOpened(run)
-		local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-		if authored ~= nil and evaluation.kind == "PORT" and (portOpened or used) then
+		if authored ~= nil and evaluation.kind == "PORT" and portOpened then
 			escapeTicks = 0
 		elseif evaluation.kind == "CENTRAL_GATE" and run.environment.centralGateOpen == true then
 			escapeTicks = 0
@@ -536,11 +532,6 @@ script AutoExplorationDecisionLogic extends Logic
 		local risk = run.cachedDecisionRisk
 		if risk == nil then
 			risk = _AutoExplorationPathfindingLogic:GetCurrentRisk(run, party)
-		end
-		if evaluation.emergencyOnly == true and not forced
-			and risk < _AutoExplorationPolicyCatalogLogic:GetInteger("EMERGENCY_ESCAPE_MIN_RISK")
-			and run.environment.closureWarning ~= true then
-			return { valid = false, targetNodeId = nodeId, reason = "EMERGENCY_ESCAPE_NOT_NEEDED" }
 		end
 		-- A central gate is always a usable exit; a port only opens once its open turn has passed.
 		local isCentralGate = evaluation.kind == "CENTRAL_GATE"
@@ -913,20 +904,7 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 			local target = forced.target
 			if target.nodeId == party.nodeId then
-				local command = "REST"
-				if target.usable == true and target.exitKind == "CENTRAL_GATE" then
-					command = "USE_CENTRAL_GATE"
-				elseif target.usable == true and target.exitKind == "EMERGENCY_ESCAPE" then
-					command = "EMERGENCY_ESCAPE"
-				elseif target.usable == true then
-					command = "OPEN_REST_PORTS"
-				else
-					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, target.nodeId)
-					if status.applicable == true and not status.available then
-						command = "WAIT"
-					end
-				end
-				return { nodeId = "", targetNodeId = target.nodeId, command = command,
+				return { nodeId = "", targetNodeId = target.nodeId, command = self:ShelterCommand(target),
 					reason = forced.reason, score = scoreCeiling,
 					forcedPriority = forced.reason, topCandidates = {} }
 			end
@@ -999,6 +977,7 @@ script AutoExplorationDecisionLogic extends Logic
 					lastObservedTick = 0, recheckAfterTick = 0, lastLegalIntel = nil },
 				lastCommand = "", lastReason = "", btVisits = 0 }
 		end
+		-- The retired circuit block stays as saved; only its observedReadyTickByNode memory is still read.
 		if party.autoStrategyState.circuit == nil then
 			party.autoStrategyState.circuit = { kind = "", nodeIds = {}, cursor = 0, builtAtTick = 0,
 				lastRebuildTick = 0, lastRebuildReason = "", observedReadyTickByNode = { schemaVersion = 1 } }
@@ -1060,7 +1039,9 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table TickStrategyPlan(table run, table party)
-		-- One strategy tick: ForcedSurvival, overlays, incidental farming, main tree, then WAIT.
+		-- One strategy tick: ForcedSurvival, overlays, main tree, new ground, a ready known node, then camp.
+		-- Every output is a player action (move, camp, ambush, erase traces, an escape or an answer);
+		-- node functions fire on arrival, so the tree never stands on a node to use it (2026-10-16).
 		self:EnsureAutoStrategyState(party)
 		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party.strategyPlan)
 		if plan == nil then
@@ -1086,6 +1067,9 @@ script AutoExplorationDecisionLogic extends Logic
 		_AutoExplorationPathfindingLogic:AddSearchCount(run, "ownRouteTables", 1)
 		local ownRoutesDoneAt = _UtilLogic.ElapsedSeconds
 		party.autoStrategyState.legalIntel = self:BuildLegalIntelView(run, party)
+		self:RememberObservedNodeFunction(party, party.nodeId,
+			_ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId))
+		self:RememberBossSighting(run, party)
 		local intelDoneAt = _UtilLogic.ElapsedSeconds
 		local maxVisits = _AutoExplorationPolicyCatalogLogic:GetInteger("BT_MAX_NODE_VISITS_PER_TICK")
 		if maxVisits < 1 then
@@ -1101,10 +1085,7 @@ script AutoExplorationDecisionLogic extends Logic
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtFootprintTactics(run, party, plan) or nil
 		end
-		if choice == nil then
-			choice = self:BtVisit(party, maxVisits) and self:BtIncidentalFarming(run, party, plan) or nil
-		end
-		local incidentalDoneAt = _UtilLogic.ElapsedSeconds
+		local footprintDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtMainStrategy(run, party, plan) or nil
 		end
@@ -1112,12 +1093,17 @@ script AutoExplorationDecisionLogic extends Logic
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtExploreFrontier(run, party, plan) or nil
 		end
+		if choice == nil then
+			-- Everything reachable is explored: walk to a known node seen ready instead of looping a fixed circuit.
+			choice = self:BtVisit(party, maxVisits) and self:BtRevisitReadyNode(run, party, plan) or nil
+		end
 		local frontierDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			if party.autoStrategyState.btVisits > maxVisits then
 				if not Environment:IsPublishedPlay() then log("DE-AUTO BT_LOOP_GUARD party=" .. tostring(party.partyId)
 					.. " visits=" .. tostring(party.autoStrategyState.btVisits)) end
 			end
+			-- Nothing to walk to: camp (the 야영하기 action) until something cools down or survival takes over.
 			choice = { status = "SUCCESS", command = "WAIT", argument = "", nodeId = party.nodeId or "",
 				reason = "BT_WAIT_FALLBACK" }
 		end
@@ -1127,8 +1113,8 @@ script AutoExplorationDecisionLogic extends Logic
 			.. " intel=" .. tostring(intelDoneAt - ownRoutesDoneAt)
 			.. " forced=" .. tostring(forcedDoneAt - intelDoneAt)
 			.. " overlays=" .. tostring(overlaysDoneAt - forcedDoneAt)
-			.. " incidental=" .. tostring(incidentalDoneAt - overlaysDoneAt)
-			.. " main=" .. tostring(mainDoneAt - incidentalDoneAt)
+			.. " footprint=" .. tostring(footprintDoneAt - overlaysDoneAt)
+			.. " main=" .. tostring(mainDoneAt - footprintDoneAt)
 			.. " frontier=" .. tostring(frontierDoneAt - mainDoneAt)
 			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - tickStartedAt)) end
 		return self:FinishBtTick(run, party, plan, choice)
@@ -1215,23 +1201,19 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local target = forced.target
 		if target.nodeId == party.nodeId then
-			local command = "REST"
-			if target.usable == true and target.exitKind == "CENTRAL_GATE" then
-				command = "USE_CENTRAL_GATE"
-			elseif target.usable == true and target.exitKind == "EMERGENCY_ESCAPE" then
-				command = "EMERGENCY_ESCAPE"
-			elseif target.usable == true then
-				command = "OPEN_REST_PORTS"
-			else
-				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, target.nodeId)
-				if status.applicable == true and not status.available then
-					command = "WAIT"
-				end
-			end
-			return { status = "SUCCESS", command = command, argument = "", nodeId = "",
+			-- The arrival already rested at this shelter; until its exit is usable the party camps there.
+			return { status = "SUCCESS", command = self:ShelterCommand(target), argument = "", nodeId = "",
 				reason = forced.reason }
 		end
 		return self:BtMoveToward(run, party, target.nodeId, forced.reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ShelterCommand(table target)
+		-- Standing on the chosen shelter: take its usable exit, otherwise camp (WAIT) like the player would.
+		if target.usable == true and target.exitKind == "CENTRAL_GATE" then return "USE_CENTRAL_GATE" end
+		if target.usable == true then return "OPEN_REST_PORTS" end
+		return "WAIT"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1351,61 +1333,11 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BtIncidentalFarming(table run, table party, table plan)
-		-- Optional MONSTER/FARMING at the current node, unless it is the main circuit objective.
-		local nodeId = party.nodeId or ""
-		if plan.strategyId == "TREASURE_HUNTER" then
-			-- The hunter's whole point is chest priority: an incidental mine or mob would spend the
-			-- action gauge and closure clock the treasure objective needs.
-			return nil
-		end
-		local knownType = _AutoExplorationPathfindingLogic:GetKnownNodeType(party, nodeId)
-		if knownType ~= "MONSTER" and knownType ~= "ELITE" and knownType ~= "FARMING"
-			and knownType ~= "RESOURCE" then
-			return nil
-		end
-		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
-		if status.applicable ~= true or status.available ~= true then
-			if status.busy == true or status.statusCode == "NODE_FUNCTION_COOLDOWN" then
-				self:RememberObservedNodeFunction(party, nodeId, status)
-			end
-			return nil
-		end
-		local circuit = party.autoStrategyState.circuit
-		local isMainObjective = circuit ~= nil and circuit.nodeIds ~= nil
-			and circuit.nodeIds[(circuit.cursor or 0) + 1] == nodeId
-		if isMainObjective == true then
-			return nil
-		end
-		if knownType == "FARMING" or knownType == "RESOURCE" then
-			if plan.aggressiveFarming == true then
-				return { status = "SUCCESS", command = "USE_NODE", argument = "", nodeId = "",
-					reason = "INCIDENTAL_FARM_USE" }
-			end
-		end
-		-- Declining an incidental node function is a selector rejection, not a game action. Emitting
-		-- SKIP_NODE here terminalized the tick with a zero-cost command, so the scheduler kept
-		-- re-selecting the same party forever. Falling through keeps the decision inside this tick.
-		if not Environment:IsPublishedPlay() then log("DE-AUTO INCIDENTAL_FALLTHROUGH party=" .. tostring(party.partyId)
-			.. " node=" .. tostring(nodeId)
-			.. " kind=" .. tostring(knownType)) end
-		return nil
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BtMainStrategy(table run, table party, table plan)
-		-- Dispatches the five canonical trees. SAFE/FAST never enter this method.
+		-- Dispatches the canonical trees. Hunting and farming keep no loop of their own (2026-10-16): they
+		-- explore new ground, whose nodes fire on arrival, and walk back only once the map is explored.
 		if plan.strategyId == "BOSS" then
 			return self:BtBoss(run, party, plan)
-		end
-		-- With the folded RANDOM layout the monster-hunt and resource-farm trees become one loop over
-		-- known RANDOM nodes and rest nodes; runs frozen on the older layout keep their own circuits.
-		local randomLayout = _ExplorationRunQueryLogic:HasRandomNodes(run)
-		if plan.strategyId == "MONSTER_HUNT" then
-			return self:BtCircuitStrategy(run, party, plan, randomLayout and "RANDOM" or "MONSTER")
-		end
-		if plan.strategyId == "TREASURE" then
-			return self:BtCircuitStrategy(run, party, plan, randomLayout and "RANDOM" or "FARMING")
 		end
 		if plan.strategyId == "TREASURE_HUNTER" then
 			return _AutoTreasureHunterStrategyLogic:Tick(run, party, plan)
@@ -1421,379 +1353,230 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtBoss(table run, table party, table plan)
-		-- Boss seek uses coarse bearing until the boss type is discovered, then exact known routing.
+		-- Boss hunt: head for the map centre until the boss is sighted, then walk in; arrival joins the battle.
 		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
-		if bossNodeId ~= nil and bossNodeId ~= "" then
+		if bossNodeId == "" then
+			return self:BtSeekBossVision(run, party, "BOSS_SEEK")
+		end
+		if party.nodeId == bossNodeId then
+			-- The arrival already tried to join; there is nothing to use while standing here.
+			return nil
+		end
+		local step = self:BtMoveToward(run, party, bossNodeId, "BOSS_STEP")
+		if step ~= nil then
+			return step
+		end
+		return self:BtNearestKnownRest(run, party)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtBalance(table run, table party, table plan)
+		-- Balance (2026-10-16): a squad at BALANCE_BOSS_STRONG_POWER_BP of the recommended power or more
+		-- challenges even a full-HP boss. A weaker squad only marks the boss, keeps exploring, glances back
+		-- every BALANCE_BOSS_RECHECK_TICKS and challenges once its last sighting showed the boss wounded or
+		-- already being fought. Either challenge still needs the boss safety gates (slot, time, supply, HP).
+		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
+		local liveBoss = bossNodeId ~= "" and party.nodeId ~= bossNodeId
+			and _AutoExplorationPathfindingLogic:IsKnownLiveBossNode(run, party, bossNodeId)
+		local strong = false
+		if liveBoss then
 			local proximity = _AutoExplorationPathfindingLogic:GetBossProximity(run, party)
-			if proximity.veryClose == true or proximity.discovered == true then
-				if party.nodeId == bossNodeId then
-					return { status = "SUCCESS", command = "USE_NODE", argument = "", nodeId = "",
-						reason = "BOSS_STEP_USE" }
-				end
-				local step = self:BtMoveToward(run, party, bossNodeId, "BOSS_STEP")
-				if step ~= nil then
-					return step
+			strong = proximity.powerRatioBp >= _AutoExplorationPolicyCatalogLogic:GetInteger("BALANCE_BOSS_STRONG_POWER_BP")
+			local sighting = party.autoStrategyState.bossSighting
+			local opened = sighting ~= nil and sighting.nodeId == bossNodeId
+				and (sighting.wounded == true or sighting.engaged == true)
+			if (strong or opened) and proximity.safeToChallenge == true then
+				local challenge = self:BtMoveToward(run, party, bossNodeId,
+					strong and "BALANCE_BOSS_CHALLENGE_STRONG" or "BALANCE_BOSS_CHALLENGE_OPENED")
+				if challenge ~= nil then
+					return challenge
 				end
 			end
-			local rest = self:BtNearestKnownRest(run, party)
-			if rest ~= nil then
-				return rest
-			end
+		end
+		local hunt = self:BtOverlayPursuit(run, party, plan, "HUNT")
+		if hunt ~= nil then
+			return hunt
+		end
+		if bossNodeId == "" then
+			return self:BtSeekBossVision(run, party, "BALANCE_BOSS_SEEK")
+		end
+		if liveBoss and not strong then
+			return self:BtRecheckBoss(run, party, bossNodeId)
 		end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BtCircuitStrategy(table run, table party, table plan, string kind)
-		-- Builds or follows a visited MONSTER/FARMING circuit with bounded wait and rebuild.
-		if kind == "RANDOM" then
-			return self:BtRandomCircuitStrategy(run, party, plan)
-		end
-		local circuit = party.autoStrategyState.circuit
-		local ready = self:BtCircuitReady(run, party, kind)
-		if ready == "INSUFFICIENT" then
+	method table BtRecheckBoss(table run, table party, string bossNodeId)
+		-- Once the last boss sighting is BALANCE_BOSS_RECHECK_TICKS old, walk to the nearest visited node next to
+		-- the boss to look at its HP again; in between, the caller keeps exploring.
+		local sighting = party.autoStrategyState.bossSighting
+		if sighting ~= nil and sighting.nodeId == bossNodeId and (run.elapsedTicks or 0) - (sighting.tick or 0)
+			< _AutoExplorationPolicyCatalogLogic:GetInteger("BALANCE_BOSS_RECHECK_TICKS") then
 			return nil
 		end
-		if ready == "NEED_BUILD" or ready == "REBUILD" then
-			self:BtBuildCircuit(run, party, kind, ready)
-			circuit = party.autoStrategyState.circuit
-		end
-		if circuit == nil or circuit.nodeIds == nil or #circuit.nodeIds < 1 then
+		if run.cachedOwnRoutes == nil or run.cachedOwnRoutes.distance == nil then
 			return nil
 		end
-		if circuit.standingOnTarget == true and (circuit.standNodeId or "") ~= ""
-			and party.nodeId ~= circuit.standNodeId then
-			if (circuit.pendingUseNodeId or "") == circuit.standNodeId then
-				circuit.cursor = (circuit.cursor or 0) + 1
-				circuit.pendingUseNodeId = ""
-				circuit.standingOnTarget = false
-				circuit.standNodeId = ""
-			else
-				self:BtInvalidateCircuit(party, "PUSHED_OUT")
-				return nil
-			end
-		end
-		local cursor = math.max(0, circuit.cursor or 0)
-		if cursor >= #circuit.nodeIds then
-			cursor = 0
-			circuit.cursor = 0
-		end
-		local targetId = circuit.nodeIds[cursor + 1]
-		if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_STEP kind=" .. tostring(kind)
-			.. " node=" .. tostring(targetId)
-			.. " cursor=" .. tostring(cursor)
-			.. " party=" .. tostring(party.partyId)) end
-		if targetId == party.nodeId then
-			circuit.standingOnTarget = true
-			circuit.standNodeId = targetId
-			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, targetId)
-			self:RememberObservedNodeFunction(party, targetId, status)
-			if (circuit.pendingUseNodeId or "") == targetId and status.available ~= true
-				and status.permanentlyUnavailable ~= true then
-				circuit.cursor = cursor + 1
-				circuit.pendingUseNodeId = ""
-				circuit.standingOnTarget = false
-				circuit.standNodeId = ""
-				self:ClearCircuitWait(circuit, targetId)
-				return nil
-			end
-			if status.available == true then
-				circuit.pendingUseNodeId = targetId
-				self:ClearCircuitWait(circuit, targetId)
-				return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
-					reason = "CIRCUIT_USE_" .. kind }
-			end
-			if status.permanentlyUnavailable == true then
-				self:BtInvalidateCircuit(party, "DEPLETED")
-				return nil
-			end
-			if status.busy == true or status.statusCode == "NODE_FUNCTION_COOLDOWN" then
-				local waits = circuit.waitStartedByNode
-				if waits == nil then
-					waits = { schemaVersion = 1 }
-					circuit.waitStartedByNode = waits
+		local bestId = ""
+		local bestCost = 0
+		for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, bossNodeId)) do
+			if party.visited ~= nil and party.visited[neighborId] == true then
+				local path = neighborId == party.nodeId and { ok = true, cost = 0 }
+					or _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes, party.nodeId, neighborId)
+				if path ~= nil and path.ok == true
+					and (bestId == "" or path.cost < bestCost or (path.cost == bestCost and neighborId < bestId)) then
+					bestId = neighborId
+					bestCost = path.cost
 				end
-				if waits[targetId] == nil then
-					waits[targetId] = run.elapsedTicks or 0
-				end
-				local waited = (run.elapsedTicks or 0) - (waits[targetId] or 0)
-				if waited >= _AutoExplorationPolicyCatalogLogic:GetInteger("CIRCUIT_MAX_WAIT_TICKS") then
-					self:BtRequestCircuitRebuild(run, party, "BUSY")
-					return nil
-				end
-				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
-					reason = "CIRCUIT_WAIT_" .. kind }
 			end
-			circuit.cursor = cursor + 1
-			circuit.pendingUseNodeId = ""
-			circuit.standingOnTarget = false
-			circuit.standNodeId = ""
-			self:ClearCircuitWait(circuit, targetId)
+		end
+		if bestId == "" or bestId == party.nodeId then
 			return nil
 		end
-		circuit.standingOnTarget = false
-		circuit.standNodeId = ""
-		circuit.pendingUseNodeId = ""
-		local step = self:BtMoveToward(run, party, targetId, "CIRCUIT_MOVE_" .. kind)
-		if step == nil then
-			self:BtInvalidateCircuit(party, "BROKEN")
-			return nil
-		end
-		return step
+		return self:BtMoveToward(run, party, bestId, "BALANCE_BOSS_RECHECK")
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BtRandomCircuitStrategy(table run, table party, table plan)
-		-- Loops over the visited RANDOM nodes and known rest nodes in nearest-first order. A RANDOM node
-		-- fires by itself on arrival, so the loop just keeps walking; a rest node is used once per pass
-		-- when its rest is ready. An adjacent RANDOM node that is visibly not ready (the same "!" fact the
-		-- player sees) is skipped for this pass instead of being walked into for nothing.
-		local ready = self:BtCircuitReady(run, party, "RANDOM")
-		if ready == "INSUFFICIENT" then
-			return nil
+	method void RememberBossSighting(table run, table party)
+		-- Records the main boss's HP and fight state only while it is in view (on its node or next door), the
+		-- same percent-HP bar and "being fought" mark the map shows the player; never read from afar.
+		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
+		local environment = run.environment
+		if bossNodeId == "" or party.autoStrategyState == nil or environment == nil or environment.invasionActive == true then
+			return
 		end
-		if ready == "NEED_BUILD" or ready == "REBUILD" then
-			self:BtBuildCircuit(run, party, "RANDOM", ready)
+		if party.nodeId ~= bossNodeId and not _ExplorationRunQueryLogic:AreAdjacentForRun(run, party.nodeId, bossNodeId) then
+			return
 		end
-		local circuit = party.autoStrategyState.circuit
-		if circuit == nil or circuit.nodeIds == nil or #circuit.nodeIds < 1 then
-			return nil
-		end
-		local count = #circuit.nodeIds
-		local cursor = math.max(0, circuit.cursor or 0) % count
-		local adjacent = {}
-		for _, neighborId in ipairs(_ExplorationRunQueryLogic:BuildAvailableMoves(run, party.nodeId)) do
-			adjacent[neighborId] = true
-		end
-		local offset = 0
-		while offset < count do
-			local index = (cursor + offset) % count
-			local targetId = circuit.nodeIds[index + 1]
-			local randomTarget = _ExplorationRunQueryLogic:IsRandomNode(run, targetId)
-			if targetId == party.nodeId then
-				if not randomTarget and (circuit.pendingUseNodeId or "") ~= targetId then
-					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, targetId)
-					if status.applicable == true and status.available == true then
-						circuit.cursor = index
-						circuit.pendingUseNodeId = targetId
-						return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
-							reason = "CIRCUIT_REST_RANDOM" }
-					end
-				end
-			else
-				local skip = false
-				if randomTarget and adjacent[targetId] == true and count > 1 then
-					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, targetId)
-					skip = status.available ~= true
-				end
-				if not skip then
-					local step = self:BtMoveToward(run, party, targetId, "CIRCUIT_MOVE_RANDOM")
-					if step == nil then
-						self:BtInvalidateCircuit(party, "BROKEN")
-						return nil
-					end
-					circuit.cursor = index
-					circuit.pendingUseNodeId = ""
-					if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_STEP kind=RANDOM node=" .. tostring(targetId)
-						.. " cursor=" .. tostring(index) .. " party=" .. tostring(party.partyId)) end
-					return step
-				end
-			end
-			offset += 1
-		end
-		-- Every other stop on the loop is visibly cooling down right next to us: hold one action.
-		return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
-			reason = "CIRCUIT_WAIT_RANDOM" }
+		local maxHp = math.max(1, environment.bossMaxHp or environment.bossHp or 1)
+		local alive = environment.bossDefeated ~= true
+		party.autoStrategyState.bossSighting = { schemaVersion = 1, nodeId = bossNodeId, tick = run.elapsedTicks or 0,
+			wounded = alive and (environment.bossHp or maxHp) < maxHp,
+			engaged = alive and _PlayerRunStateClientProjectionSupportLogic:IsBossEngagedForProjection(environment, "MAIN") }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BtOrderRandomCircuit(table run, table party, table nodes)
-		-- Nearest-first loop starting from the party, measured in hops over links the party has walked
-		-- (edges out of visited nodes), so the loop never leans on unseen topology. Ties keep node order.
-		local remaining = {}
-		for _, nodeId in ipairs(nodes) do remaining[nodeId] = true end
-		local ordered = {}
-		local fromId = party.nodeId or ""
-		local guard = #nodes
-		while guard > 0 do
-			guard -= 1
-			local distances = { [fromId] = 0 }
-			local queue = { fromId }
-			local head = 1
-			while head <= #queue do
-				local currentId = queue[head]
-				head += 1
-				if party.visited ~= nil and party.visited[currentId] == true then
-					for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, currentId)) do
-						if distances[neighborId] == nil then
-							distances[neighborId] = distances[currentId] + 1
-							table.insert(queue, neighborId)
+	method table BtSeekBossVision(table run, table party, string reason)
+		-- The boss holds the map centre (the central gate). Of the unvisited nodes reachable through visited
+		-- ground, step toward the one nearest the public centroid until the boss comes into view next door.
+		local centerId = run.coarseCenterNodeId or ""
+		local center = centerId ~= "" and _ExplorationRunQueryLogic:GetNodeForRun(run, centerId) or nil
+		if center == nil then
+			return nil
+		end
+		local origin = party.nodeId or ""
+		local visited = party.visited or {}
+		local depth = { [origin] = 0 }
+		local queue = { origin }
+		local head = 1
+		local bestId = ""
+		local bestJunction = ""
+		local bestDistance = 0
+		local bestDepth = 0
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			local neighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, nodeId)
+			table.sort(neighbors)
+			for _, neighborId in ipairs(neighbors) do
+				if visited[neighborId] == true then
+					if depth[neighborId] == nil then
+						depth[neighborId] = depth[nodeId] + 1
+						table.insert(queue, neighborId)
+					end
+				elseif not _AutoExplorationPathfindingLogic:IsKnownLiveBossNode(run, party, neighborId) then
+					local node = _ExplorationRunQueryLogic:GetNodeForRun(run, neighborId)
+					if node ~= nil then
+						local dx = (node.x or 0) - (center.x or 0)
+						local dy = (node.y or 0) - (center.y or 0)
+						local distance = dx * dx + dy * dy
+						if bestId == "" or distance < bestDistance
+							or (distance == bestDistance and depth[nodeId] < bestDepth)
+							or (distance == bestDistance and depth[nodeId] == bestDepth and neighborId < bestId) then
+							bestId = neighborId
+							bestJunction = nodeId
+							bestDistance = distance
+							bestDepth = depth[nodeId]
 						end
 					end
 				end
 			end
-			local bestId = ""
-			local bestDistance = 0
-			for _, nodeId in ipairs(nodes) do
-				local distance = distances[nodeId]
-				if remaining[nodeId] == true and distance ~= nil
-					and (bestId == "" or distance < bestDistance) then
+		end
+		if bestId == "" then
+			return nil
+		end
+		if bestJunction == origin then
+			return { status = "RUNNING", command = "MOVE_PARTY", argument = bestId, nodeId = bestId,
+				targetNodeId = bestId, reason = reason }
+		end
+		return self:BtMoveToward(run, party, bestJunction, reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtRevisitReadyNode(table run, table party, table plan)
+		-- Once nothing new is reachable: walk to the nearest visited node whose function is ready, either seen
+		-- ready next door (the player's "!" fact) or remembered past the cooldown seen while standing on it.
+		-- A cooling node is never waited on; with nothing ready the caller camps.
+		local nowTick = run.elapsedTicks or 0
+		local adjacent = {}
+		for _, neighborId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)) do
+			adjacent[neighborId] = true
+		end
+		local circuit = party.autoStrategyState.circuit
+		local observed = circuit ~= nil and circuit.observedReadyTickByNode or {}
+		local bestId = ""
+		local bestCost = 0
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and nodeId ~= party.nodeId and party.visited ~= nil
+				and party.visited[nodeId] == true and self:IsRevisitKind(run, plan, nodeType) then
+				local ready = false
+				if adjacent[nodeId] == true then
+					ready = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId).available == true
+				else
+					local seenReadyTick = observed[nodeId]
+					ready = seenReadyTick == nil or (seenReadyTick >= 0 and seenReadyTick <= nowTick)
+				end
+				local path = ready and run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
+					and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+						party.nodeId, nodeId) or nil
+				if path ~= nil and path.ok == true
+					and (bestId == "" or path.cost < bestCost or (path.cost == bestCost and nodeId < bestId)) then
 					bestId = nodeId
-					bestDistance = distance
-				end
-			end
-			if bestId == "" then
-				guard = 0
-			else
-				table.insert(ordered, bestId)
-				remaining[bestId] = nil
-				fromId = bestId
-			end
-		end
-		for _, nodeId in ipairs(nodes) do
-			if remaining[nodeId] == true then table.insert(ordered, nodeId) end
-		end
-		return ordered
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BtCircuitReady(table run, table party, string kind)
-		-- NEED_BUILD when too few known nodes exist; REBUILD on interval or broken routes.
-		local known = self:CollectKnownCircuitNodes(run, party, kind)
-		local circuit = party.autoStrategyState.circuit
-		if #known < 2 then
-			return "INSUFFICIENT"
-		end
-		if kind == "RANDOM" then
-			-- Rest nodes alone are no hunting loop: at least one RANDOM node has to be known.
-			local randomCount = 0
-			for _, nodeId in ipairs(known) do
-				if _ExplorationRunQueryLogic:IsRandomNode(run, nodeId) then randomCount += 1 end
-			end
-			if randomCount < 1 then
-				return "INSUFFICIENT"
-			end
-		end
-		if circuit == nil or circuit.kind ~= kind or circuit.nodeIds == nil or #circuit.nodeIds < 2 then
-			return "NEED_BUILD"
-		end
-		local minRebuild = _AutoExplorationPolicyCatalogLogic:GetInteger("CIRCUIT_MIN_REBUILD_TICKS")
-		local elapsed = (run.elapsedTicks or 0) - (circuit.lastRebuildTick or 0)
-		if elapsed >= minRebuild and #known > #circuit.nodeIds then
-			return "REBUILD"
-		end
-		return "READY"
-	end
-
-	@ExecSpace("ServerOnly")
-	method table CollectKnownCircuitNodes(table run, table party, string kind)
-		-- Only visited nodes whose discovered type matches the circuit kind.
-		local result = {}
-		local discovered = party.discoveredNodeTypes or {}
-		for nodeId, nodeType in pairs(discovered) do
-			if nodeId ~= "schemaVersion" then
-				local match = false
-				if kind == "MONSTER" then
-					match = nodeType == "MONSTER" or nodeType == "ELITE"
-				elseif kind == "FARMING" then
-					match = nodeType == "FARMING" or nodeType == "RESOURCE" or nodeType == "TRAP"
-				elseif kind == "RANDOM" then
-					match = nodeType == "RANDOM" or nodeType == "PORT" or nodeType == "REST"
-				end
-				if match == true and party.visited ~= nil and party.visited[nodeId] == true then
-					table.insert(result, nodeId)
+					bestCost = path.cost
 				end
 			end
 		end
-		table.sort(result)
-		return result
+		if bestId == "" then
+			return nil
+		end
+		return self:BtMoveToward(run, party, bestId, "REVISIT_READY_NODE")
 	end
 
 	@ExecSpace("ServerOnly")
-	method void BtBuildCircuit(table run, table party, string kind, string reason)
-		-- Stores a stable visited-node loop. Soft rebuilds honor CIRCUIT_MIN_REBUILD_TICKS.
-		local nodes = self:CollectKnownCircuitNodes(run, party, kind)
-		if kind == "RANDOM" then
-			nodes = self:BtOrderRandomCircuit(run, party, nodes)
+	method boolean IsRevisitKind(table run, table plan, string nodeType)
+		-- Remembered node kinds worth walking back to: RANDOM seats on the folded layout, otherwise the
+		-- persona's own node kinds.
+		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
+			return nodeType == "RANDOM"
 		end
-		local previousObserved = party.autoStrategyState.circuit ~= nil
-			and party.autoStrategyState.circuit.observedReadyTickByNode
-			or { schemaVersion = 1 }
-		local pendingReason = party.autoStrategyState.circuit ~= nil
-			and (party.autoStrategyState.circuit.pendingRebuildReason or "") or ""
-		local rebuildReason = reason or "BUILD"
-		if rebuildReason == "NEED_BUILD" and pendingReason ~= "" then
-			rebuildReason = pendingReason
-		elseif rebuildReason == "REBUILD" then
-			rebuildReason = "BETTER_FOUND"
+		local strategyId = plan ~= nil and (plan.strategyId or "") or ""
+		local monster = nodeType == "MONSTER" or nodeType == "ELITE"
+		local farm = nodeType == "FARMING" or nodeType == "RESOURCE" or nodeType == "TRAP"
+		if strategyId == "MONSTER_HUNT" then
+			return monster
 		end
-		party.autoStrategyState.circuit = { kind = kind, nodeIds = nodes, cursor = 0,
-			builtAtTick = run.elapsedTicks or 0, lastRebuildTick = run.elapsedTicks or 0,
-			lastRebuildReason = rebuildReason, pendingRebuildReason = "",
-			pendingUseNodeId = "", waitStartedByNode = { schemaVersion = 1 },
-			standingOnTarget = false, standNodeId = "",
-			observedReadyTickByNode = previousObserved }
-		local joined = table.concat(nodes, ",")
-		if pendingReason == "" and (reason == "NEED_BUILD" or rebuildReason == "BUILD") then
-			if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_BUILD kind=" .. tostring(kind)
-				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId)) end
-		else
-			if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_REBUILD reason=" .. tostring(rebuildReason)
-				.. " kind=" .. tostring(kind)
-				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId)) end
+		if strategyId == "TREASURE" then
+			return farm
 		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method void BtInvalidateCircuit(table party, string reason)
-		-- Marks the loop invalid; CIRCUIT_REBUILD is logged only when a new loop is built.
-		if party.autoStrategyState.circuit == nil then
-			return
-		end
-		local rebuildReason = reason or "BROKEN"
-		party.autoStrategyState.circuit.kind = ""
-		party.autoStrategyState.circuit.nodeIds = {}
-		party.autoStrategyState.circuit.cursor = 0
-		party.autoStrategyState.circuit.pendingUseNodeId = ""
-		party.autoStrategyState.circuit.waitStartedByNode = { schemaVersion = 1 }
-		party.autoStrategyState.circuit.standingOnTarget = false
-		party.autoStrategyState.circuit.standNodeId = ""
-		party.autoStrategyState.circuit.lastRebuildReason = rebuildReason
-		party.autoStrategyState.circuit.pendingRebuildReason = rebuildReason
-	end
-
-	@ExecSpace("ServerOnly")
-	method void BtRequestCircuitRebuild(table run, table party, string reason)
-		-- Soft reasons honor CIRCUIT_MIN_REBUILD_TICKS by advancing the cursor instead of thrashing.
-		local circuit = party.autoStrategyState.circuit
-		local soft = reason == "BUSY" or reason == "BETTER_FOUND"
-		if soft == true and circuit ~= nil then
-			local minRebuild = _AutoExplorationPolicyCatalogLogic:GetInteger("CIRCUIT_MIN_REBUILD_TICKS")
-			local elapsed = (run.elapsedTicks or 0) - (circuit.lastRebuildTick or 0)
-			if elapsed < minRebuild then
-				circuit.cursor = (circuit.cursor or 0) + 1
-				circuit.pendingUseNodeId = ""
-				circuit.standingOnTarget = false
-				circuit.standNodeId = ""
-				return
-			end
-		end
-		self:BtInvalidateCircuit(party, reason)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ClearCircuitWait(table circuit, string nodeId)
-		-- Drops the per-target wait clock when the party leaves or uses that node.
-		if circuit == nil or circuit.waitStartedByNode == nil or nodeId == nil or nodeId == "" then
-			return
-		end
-		circuit.waitStartedByNode[nodeId] = nil
+		return monster or farm or nodeType == "EVENT"
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RememberObservedNodeFunction(table party, string nodeId, table status)
-		-- Records only cooldown the party has stood on, never a remote authoritative timer.
-		if party.autoStrategyState.circuit == nil or nodeId == nil or nodeId == "" then
+		-- Records only the cooldown the party stood on, never a remote authoritative timer; -1 marks a spent node.
+		if party.autoStrategyState.circuit == nil or nodeId == nil or nodeId == "" or status == nil
+			or status.applicable ~= true then
 			return
 		end
 		local observed = party.autoStrategyState.circuit.observedReadyTickByNode
@@ -1801,42 +1584,7 @@ script AutoExplorationDecisionLogic extends Logic
 			observed = { schemaVersion = 1 }
 			party.autoStrategyState.circuit.observedReadyTickByNode = observed
 		end
-		observed[nodeId] = status ~= nil and (status.readyTick or 0) or 0
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BtBalance(table run, table party, table plan)
-		-- Early exploration, then known viable boss, legal hunt, or best known objective.
-		local visited = 0
-		for nodeId, value in pairs(party.visited or {}) do
-			if nodeId ~= "schemaVersion" and value == true then
-				visited += 1
-			end
-		end
-		if visited < _AutoExplorationPolicyCatalogLogic:GetInteger("BALANCE_EARLY_VISITED_MIN") then
-			return nil
-		end
-		local boss = self:BtBoss(run, party, plan)
-		if boss ~= nil then
-			return boss
-		end
-		local hunt = self:BtOverlayPursuit(run, party, plan, "HUNT")
-		if hunt ~= nil then
-			return hunt
-		end
-		if _ExplorationRunQueryLogic:HasRandomNodes(run) then
-			-- Folded layout: the hunt-or-farm fallback is the one RANDOM/rest loop.
-			return self:BtCircuitStrategy(run, party, plan, "RANDOM")
-		end
-		local monsters = self:CollectKnownCircuitNodes(run, party, "MONSTER")
-		if #monsters >= 2 then
-			return self:BtCircuitStrategy(run, party, plan, "MONSTER")
-		end
-		local farms = self:CollectKnownCircuitNodes(run, party, "FARMING")
-		if #farms >= 1 then
-			return self:BtCircuitStrategy(run, party, plan, "FARMING")
-		end
-		return nil
+		observed[nodeId] = status.permanentlyUnavailable == true and -1 or (status.readyTick or 0)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1898,6 +1646,8 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BtExploreFrontier(table run, table party, table plan)
 		-- Prefer an unvisited visible neighbor, then return through known corridors to an unexplored exit.
+		-- A sighted live boss is never stumbled into here; only the boss strategies decide to enter it.
+		-- With nothing unexplored left the caller revisits or camps instead of pacing visited ground.
 		local current = party.nodeId or ""
 		local intel = party.autoStrategyState ~= nil and party.autoStrategyState.legalIntel or nil
 		local visible = intel ~= nil and intel.visibleNeighbors
@@ -1905,36 +1655,25 @@ script AutoExplorationDecisionLogic extends Logic
 		local centerId = intel ~= nil and (intel.coarseCenterNodeId or "")
 			or (run.coarseCenterNodeId or "")
 		local best = ""
-		local bestRank = 1000000
+		local bestRank = 0
 		for _, neighborId in ipairs(visible) do
-			local visited = party.visited ~= nil and party.visited[neighborId] == true
-			local rank = visited and self:GetTuning().visitedRank or 0
-			if neighborId == centerId then
-				rank -= self:GetTuning().centerBonus
-			end
-			if best == "" or rank < bestRank or (rank == bestRank and neighborId < best) then
-				best = neighborId
-				bestRank = rank
-			end
-		end
-		if best == "" or best == current then
-			return nil
-		end
-		if party.visited ~= nil and party.visited[best] == true then
-			for _, neighborId in ipairs(visible) do
-				if party.visited == nil or party.visited[neighborId] ~= true then
+			if neighborId ~= current and (party.visited == nil or party.visited[neighborId] ~= true)
+				and not _AutoExplorationPathfindingLogic:IsKnownLiveBossNode(run, party, neighborId) then
+				local rank = neighborId == centerId and -self:GetTuning().centerBonus or 0
+				if best == "" or rank < bestRank or (rank == bestRank and neighborId < best) then
 					best = neighborId
-					break
+					bestRank = rank
 				end
 			end
 		end
 		local targetNodeId = nil
-		if party.visited ~= nil and party.visited[best] == true then
+		if best == "" then
 			local frontier = _AutoExplorationPathfindingLogic:FindVisitedFrontierRoute(run, party)
-			if frontier.ok then
-				best = frontier.nextNodeId
-				targetNodeId = frontier.targetNodeId
+			if not frontier.ok or frontier.nextNodeId == current then
+				return nil
 			end
+			best = frontier.nextNodeId
+			targetNodeId = frontier.targetNodeId
 		end
 		return { status = "RUNNING", command = "MOVE_PARTY", argument = best, nodeId = best,
 			targetNodeId = targetNodeId,
@@ -2006,16 +1745,12 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 		end
 		local target = restTarget ~= "" and restTarget or safeFallback
+		-- Arriving at the rest node already rested; on the safe spot itself the party camps.
 		local command = "WAIT"
 		local argument = ""
 		local reason = "DEFEAT_RECOVERY_CAMP"
 		if target ~= "" and target ~= current then
 			command = "MOVE_PARTY" argument = first[target] reason = "DEFEAT_RECOVERY_MOVE"
-		elseif target == current and restTarget ~= "" then
-			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, current)
-			if status.applicable == true and status.available == true then
-				command = "USE_NODE" reason = "DEFEAT_RECOVERY_REST"
-			end
 		end
 		log("DE-AI DEFEAT_RECOVERY party=" .. tostring(party.partyId) .. " command=" .. command
 			.. " from=" .. tostring(current) .. " target=" .. tostring(target)
@@ -2033,9 +1768,8 @@ script AutoExplorationDecisionLogic extends Logic
 		for nodeId, nodeType in pairs(discovered) do
 			if nodeId ~= "schemaVersion" and (nodeType == "REST" or nodeType == "PORT" or nodeType == "START") then
 				if nodeId == party.nodeId then
-					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
-					local command = (status.applicable == true and not status.available) and "WAIT" or "REST"
-					return { status = "RUNNING", command = command, argument = "", nodeId = "",
+					-- The arrival rest already applied (START has none); recover by camping in place.
+					return { status = "RUNNING", command = "WAIT", argument = "", nodeId = "",
 						reason = "RECOVERY_REST" }
 				end
 				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil

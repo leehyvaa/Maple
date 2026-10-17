@@ -97,7 +97,7 @@ def build_harness():
     _RivalEncounterPolicyLogic.PassesHuntWinGate=function() return true end
     _RivalEncounterPolicyLogic.EstimateLegalWin=function() return {winBp=10000} end
     _AutoExplorationDecisionLogic.BtOverlayPursuit=function() return nil end
-    _AutoExplorationDecisionLogic.BtIncidentalFarming=function() return nil end
+    _AutoExplorationDecisionLogic.BtRevisitReadyNode=function() return nil end
     _AutoExplorationDecisionLogic.BtMainStrategy=function() return nil end
     local actualTick=_AutoExplorationDecisionLogic.TickStrategyPlan
     _AutoExplorationDecisionLogic.TickStrategyPlan=function(self,r,p)
@@ -158,7 +158,8 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
         for kind, command, state, turn_delta in (
             ('CENTRAL', 'USE_CENTRAL_GATE', 'FINISHED_CENTRAL_GATE', 0),
             ('PORT', 'OPEN_REST_PORTS', 'FINISHED_PORT', 0),
-            ('EMERGENCY', 'EMERGENCY_ESCAPE', 'FINISHED_ESCAPE', 0),
+            # 2026-10-17: escape ports are single-use, so a spent port no longer yields EMERGENCY_ESCAPE
+            # (rejection and AI exclusion: injury_retire_port_plunder_regression.py).
             ('ROUT', 'ROUT', 'ROUTED', 1),
         ):
             for legacy in (False, True):
@@ -232,7 +233,9 @@ class NpcCommandNormalizationRegression(unittest.TestCase):
         for _,command in ipairs({'REST','USE_NODE','WAIT','RESOLVE_BOSS_TICK'}) do
             p.autoStrategyState={currentObjectiveNodeId='N21'}
             local n=sim:SupportNormalizeNpcStrategyDecision(r,p,{command=command,argument='ignored'})
-            assert(n.command==(command=='REST' and 'USE_NODE' or command) and n.argument=='')
+            -- Stand-and-use node choices have no player button; they normalize to camping (2026-10-16).
+            local expected=(command=='REST' or command=='USE_NODE') and 'WAIT' or command
+            assert(n.command==expected and n.argument=='')
             assert(p.autoStrategyState.currentObjectiveNodeId=='')
         end
         for _,d in ipairs({{command='MOVE_PARTY',argument=p.nodeId},

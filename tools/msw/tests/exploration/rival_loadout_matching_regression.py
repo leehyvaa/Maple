@@ -86,7 +86,8 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         build['character']['personalityTag'] = 'RESOLUTE'
         build['character']['skillSlots']['slot1'] = 'skill_monster_mon_forest_curse_eye'
         injured = self.h.snapshot(build)
-        self.assertLess(injured['power'], injured['uninjuredPower'])
+        # 2026-10-17: a light injury only caps in-dungeon healing; it no longer lowers stats or power.
+        self.assertEqual(injured['power'], injured['uninjuredPower'])
         for roster in (generated['combatants'], [copy.deepcopy(injured) for _ in range(3)]):
             baseline = sum(member['power'] for member in roster)
             public = self.h.plain(self.h.call('AsyncSnapshotLogic', 'Publish',

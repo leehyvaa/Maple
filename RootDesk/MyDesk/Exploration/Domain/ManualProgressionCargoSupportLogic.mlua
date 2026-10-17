@@ -201,6 +201,21 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildFailureBagSelection(table party)
+		-- A failed exit keeps the whole stack in the top-left cell only; a dungeon-only item there leaves nothing.
+		local selected = {}; local kept = {}; local discarded = {}
+		for index, row in ipairs(self:BuildOrderedBagRows(party)) do
+			if index == 1 and row.runScoped ~= true then selected[row.bagKey] = true; table.insert(kept, row)
+			elseif row.runScoped ~= true then table.insert(discarded, row) end
+		end
+		local receipt = { schemaVersion = 1, mode = "TOP_SLOT", typeLimit = 1, keptTypeCount = #kept,
+			discardedTypeCount = #discarded }
+		if #kept > 0 then receipt.kept = kept end
+		if #discarded > 0 then receipt.discarded = discarded end
+		return { selected = selected, receipt = receipt }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table FilterEmergencyBag(table party, table selected)
 		-- Work on a copy: the immutable settlement receipt retains the original loss audit.
 		local filtered = _AsyncSnapshotLogic:CopyValue(party)

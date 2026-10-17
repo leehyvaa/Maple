@@ -123,6 +123,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			entrantPartyId = postStop == "NODE_DEFERRED" and party.partyId or other.partyId,
 			-- Same occupancy rule the retreat applies: an open-but-occupied neighbor is no escape.
 			retreatAvailable = retreatPlan.blocked ~= true,
+			-- Additive (2026-10-17): no cooperate choice for an expired pair or when either side is already in a
+			-- pact, nor while live auto plays the squad (cooperation stays off there until verified).
+			cooperationAvailable = _RivalEncounterPolicyLogic:CanCooperateWithParty(run, party, other)
+				and (run.liveAuto ~= true or _RivalEncounterPolicyLogic:IsAiCooperationOpen(run, party)),
 			presentationMode = detectionState == "PLAYER_ONLY" and "PREENTRY_CHOICE" or "APPROACH_CHOICE",
 			postStop = postStop or "NONE" }
 		log("DE-MANUAL SQUAD_ENCOUNTER player=" .. party.partyId .. " other=" .. other.partyId
@@ -174,6 +178,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local rivalChoice = pending.rivalChoice or "COOPERATE"
 		local detectionState = pending.detectionState or "MUTUAL"
 		if choice == "RETREAT" and pending.retreatAvailable ~= true then
+			return "SQUAD_ENCOUNTER"
+		end
+		-- A pact holds two squads at most, so the cooperate choice is not offered then; keep waiting for another.
+		if choice == "COOPERATE" and not _RivalEncounterPolicyLogic:CanCooperateWithParty(run, party, other) then
 			return "SQUAD_ENCOUNTER"
 		end
 		if detectionState == "PLAYER_ONLY" and choice == "ATTACK" then
@@ -394,7 +402,13 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local low = party.partyId < other.partyId and party.partyId or other.partyId
 		local high = party.partyId < other.partyId and other.partyId or party.partyId
 		local allianceId = "A:" .. low .. ":" .. high
-		if run.alliances[allianceId] ~= nil then
+		local existing = run.alliances[allianceId]
+		if existing ~= nil then
+			-- Re-agreeing to a still-active pact shows it again; it never restarts its duration or supply gift.
+			if type(existing) == "table" and existing.state == "ACTIVE" then
+				party.allianceId = allianceId
+				other.allianceId = allianceId
+			end
 			return
 		end
 		party.allianceId = allianceId
@@ -447,12 +461,13 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				if alliance.remainingPlayerActions == 0 then
 					alliance.state = "EXPIRED"
 					alliance.reason = "ACTION_LIMIT"
+					-- Only clear a squad that still shows this pact; one that joined a newer pact keeps it.
 					local a = run.parties[alliance.partyA]
 					local b = run.parties[alliance.partyB]
-					if a ~= nil then
+					if a ~= nil and a.allianceId == alliance.allianceId then
 						a.allianceId = ""
 					end
-					if b ~= nil then
+					if b ~= nil and b.allianceId == alliance.allianceId then
 						b.allianceId = ""
 					end
 				end
@@ -474,7 +489,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % bpFull
 		local cooperationChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP")
-		if roll < cooperationChanceBp then
+		-- A pact holds two squads at most: a cooperation roll with a squad already in another pact (or an expired
+		-- pair) falls through to the neutral step-back instead.
+		if roll < cooperationChanceBp and _RivalEncounterPolicyLogic:CanCooperateWithParty(run, entrant, other) then
 			if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
 			local low = entrant.partyId < other.partyId and entrant.partyId or other.partyId
 			local high = entrant.partyId < other.partyId and other.partyId or entrant.partyId

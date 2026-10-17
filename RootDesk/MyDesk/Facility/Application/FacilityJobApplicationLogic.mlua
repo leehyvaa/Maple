@@ -262,6 +262,10 @@ script FacilityJobApplicationLogic extends Logic
 				local ephemeral = before ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(before)
 			local participants = { { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } }
 			if not ephemeral then table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }) end
+			-- Ending a league squad's automatic entry forfeits that league match in the same write (2026-10-16),
+			-- exactly like abandoning a manual league run: zero score, no chest, the spent pass stays spent.
+			local league = self:ResolveAutoCancelLeagueForfeit(owner, before, squadId)
+			if league ~= nil then table.insert(participants, { target = league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey }) end
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
@@ -279,6 +283,17 @@ script FacilityJobApplicationLogic extends Logic
 				end
 			end
 		end
+		if league ~= nil and result.ok and result.mutated and result.duplicate ~= true then
+			local forfeited = _LeagueApplicationSupportLogic:ForfeitMatch(owner, "AUTO_EXIT")
+			if not forfeited.ok then
+				result.ok = false
+				result.code = forfeited.code
+				result.mutated = false
+			else
+				result.leagueForfeited = true
+			end
+			log("DE-LEAGUE AUTO_EXIT_FORFEIT job=" .. jobId .. " code=" .. tostring(forfeited.code))
+		end
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
 				if result.ok and result.saveOk == true and ephemeral then
@@ -289,10 +304,26 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local payloadJson = _HttpService:JSONEncode({
 			job = pending:ProjectAutoJobForClient(result.job, { includeReplay = false }),
-			saveOk = result.saveOk == true })
+			saveOk = result.saveOk == true, leagueForfeited = result.leagueForfeited == true and result.saveOk == true })
 		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
 			.. " saveOk=" .. tostring(result.saveOk == true))
 		return self:Result(result, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method PlayerLeagueComponent ResolveAutoCancelLeagueForfeit(Entity owner, table job, string squadId)
+		-- The league component to forfeit when an unsettled league auto job is cancelled, or nil.
+		local leagueSquadId = _SquadRuleCatalogLogic:GetLeagueSquadId()
+		local jobSquadId = job ~= nil and type(job.snapshot) == "table" and tostring(job.snapshot.squadId or "") or ""
+		if job == nil or (squadId ~= leagueSquadId and jobSquadId ~= leagueSquadId) then return nil end
+		if job.state == "SETTLEMENT" then return nil end
+		---@type PlayerLeagueComponent
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local data = league ~= nil and league:GetData() or nil
+		local match = data ~= nil and data.pendingMatch or nil
+		if match == nil or match.active ~= true or _LeagueApplicationSupportLogic:ResolveProgressMode(match) ~= "AUTO"
+			or tostring(match.squadId or "") ~= leagueSquadId then return nil end
+		return league
 	end
 
 	@ExecSpace("ServerOnly")

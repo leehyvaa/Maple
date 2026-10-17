@@ -93,18 +93,22 @@ script AutoTreasureHunterStrategyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StepOpenChest(table run, table party, table state, string chestNodeId)
-		-- Standing on the chest with a key: open it. Otherwise walk to it.
+		-- The chest opens on arrival with a key, so walk to it. Standing on it unopened (it was busy, or the
+		-- key came while standing here) the player would step off and come back; nothing is "used" in place.
 		self:LogPhase(party, state, "OPEN_CHEST")
 		if party.nodeId == chestNodeId then
 			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, chestNodeId)
-			if status.available == true then
-				return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
-					reason = "TREASURE_HUNTER_OPEN_CHEST" }
-			end
 			if status.permanentlyUnavailable == true then
 				return self:StepEscape(run, party, state)
 			end
-			-- Another squad holds the claim: wait it out rather than wandering off the prize.
+			if status.available == true then
+				local stepOff = _AutoExplorationPathfindingLogic:ChooseRetreatNeighbor(run, chestNodeId, party.lastNodeId or "")
+				if stepOff ~= chestNodeId then
+					return { status = "RUNNING", command = "MOVE_PARTY", argument = stepOff, nodeId = stepOff,
+						reason = "TREASURE_HUNTER_CHEST_REENTER" }
+				end
+			end
+			-- Another squad holds the claim: camp on the prize rather than wandering off.
 			return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
 				reason = "TREASURE_HUNTER_CHEST_BUSY" }
 		end
@@ -113,16 +117,12 @@ script AutoTreasureHunterStrategyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StepSeekKey(table run, table party, table state)
-		-- Chest located, no key yet: tour discovered EVENT nodes (RANDOM nodes on the folded layout) to
-		-- roll the key event. Both cool down after use, so the tour naturally rotates instead of farming
-		-- one node. A RANDOM node fires on arrival, so there is nothing to use while standing on one.
+		-- Chest located, no key yet: a fresh node is a fresh roll, so keep exploring while anything new is
+		-- reachable (2026-10-16). Only then walk back to a ready EVENT node (RANDOM on the folded layout);
+		-- every one of them fires on arrival, so nothing is used or waited on in place.
 		self:LogPhase(party, state, "SEEK_KEY")
-		local currentStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)
-		if currentStatus.kind == "EVENT" and currentStatus.available == true
-			and not _ExplorationRunQueryLogic:IsRandomNode(run, party.nodeId) then
-			state.lastEventNodeId = party.nodeId
-			return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
-				reason = "TREASURE_HUNTER_KEY_EVENT" }
+		if _AutoExplorationPathfindingLogic:HasUnexploredFrontier(run, party) then
+			return nil
 		end
 		local candidates = self:CollectKnownEventNodes(run, party)
 		local best = self:SelectNextEventNode(run, party, candidates)
@@ -135,26 +135,21 @@ script AutoTreasureHunterStrategyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SelectNextEventNode(table run, table party, table candidates)
-		-- Nearest ready event node first, then the shortest remaining cooldown, then stable node id.
+		-- Nearest ready event node, then stable node id. A cooling node is skipped, never waited for.
 		local best = ""
-		local bestRemaining = 0
 		local bestCost = 0
 		for _, nodeId in ipairs(candidates) do
 			if nodeId ~= party.nodeId then
 				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
-				local remaining = status.available == true and 0 or (status.remainingTicks or 0)
-				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
+				local path = status.available == true and run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
 					and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 						party.nodeId, nodeId) or nil
 				-- An unreachable node is skipped outright rather than ranked behind a sentinel cost, so
 				-- no magic "impossible distance" constant is needed here.
 				if path ~= nil and path.ok == true then
 					local cost = path.cost or 0
-					if best == "" or remaining < bestRemaining
-						or (remaining == bestRemaining and cost < bestCost)
-						or (remaining == bestRemaining and cost == bestCost and nodeId < best) then
+					if best == "" or cost < bestCost or (cost == bestCost and nodeId < best) then
 						best = nodeId
-						bestRemaining = remaining
 						bestCost = cost
 					end
 				end
@@ -180,8 +175,6 @@ script AutoTreasureHunterStrategyLogic extends Logic
 			local command = "OPEN_REST_PORTS"
 			if exit.exitKind == "CENTRAL_GATE" then
 				command = "USE_CENTRAL_GATE"
-			elseif exit.exitKind == "EMERGENCY_ESCAPE" then
-				command = "EMERGENCY_ESCAPE"
 			end
 			return { status = "SUCCESS", command = command, argument = "", nodeId = "",
 				reason = "TREASURE_HUNTER_EXIT" }

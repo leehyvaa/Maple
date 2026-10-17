@@ -71,16 +71,17 @@ class ErodedPortEscapeCandidatesRegression(unittest.TestCase):
             local before = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, true))
             assert(before.P1 and before.P1.exitKind == 'FORMAL_PORT'
                 and before.P1.restOnly and not before.P1.usable)
-            assert(before.P2 and before.P2.exitKind == 'EMERGENCY_ESCAPE'
-                and before.P2.usable and not before.P2.restOnly)
+            -- 2026-10-17: a used port is single-use; it remains only a rest stop, never an exit.
+            assert(before.P2 and before.P2.exitKind == 'FORMAL_PORT'
+                and before.P2.restOnly and not before.P2.usable)
             assert(before.P3 == nil)
             assert(before.B0 and before.B0.exitKind == 'CENTRAL_GATE' and before.B0.usable)
             local exits = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, false))
-            assert(exits.P1 == nil and exits.P2 and exits.B0 and exits.P3 == nil)
+            assert(exits.P1 == nil and exits.P2 == nil and exits.B0 and exits.P3 == nil)
             run.elapsedTicks = 200
             local opened = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, false))
             assert(opened.P1 and opened.P1.exitKind == 'FORMAL_PORT' and opened.P1.usable)
-            assert(opened.P2 and opened.P2.exitKind == 'EMERGENCY_ESCAPE')
+            assert(opened.P2 == nil)
         """)
 
     def test_actual_erosion_excludes_stale_port_without_erasing_intel_or_gate(self):
@@ -93,7 +94,7 @@ class ErodedPortEscapeCandidatesRegression(unittest.TestCase):
             assert(beforeOpen.P1 == nil and beforeOpen.P2 and beforeOpen.B0)
             run.elapsedTicks = 200
             local afterOpen = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, false))
-            assert(afterOpen.P1 == nil and afterOpen.P2 and afterOpen.B0)
+            assert(afterOpen.P1 == nil and afterOpen.P2 == nil and afterOpen.B0)
             assert(_DimensionalInvasionDomainLogic:ErodeNode(run, 'P2', 200))
             local onlyGate = byId(_AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, player, false))
             assert(onlyGate.P1 == nil and onlyGate.P2 == nil and onlyGate.B0)

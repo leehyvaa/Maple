@@ -33,6 +33,10 @@ class EliteDamageBalance(unittest.TestCase):
                             .read_text(encoding="utf-8"))
         self.assertEqual(json.loads(row["stringValue"]),
                          {d["dungeonId"]: d["outgoingDamageBp"] for d in record["dungeons"]})
+        self.assertEqual(record["targetMeanHpLoss"], 0.65)
+        previous = record["previousCalibration"]["outgoingDamageByDungeon"]
+        for dungeon in record["dungeons"]:
+            self.assertGreater(dungeon["outgoingDamageBp"], previous[dungeon["dungeonId"]])
         self.assertEqual(record["validation"]["battles"], 20 * 128)
         for dungeon in record["dungeons"]:
             self.assertLessEqual(abs(dungeon["validationMeanHpLoss"] - record["targetMeanHpLoss"]),
@@ -88,6 +92,21 @@ class EliteDamageBalance(unittest.TestCase):
         for unit in units:
             self.assertEqual(unit["entryDamageDoneBp"], 10000)
             self.assertEqual(unit["entryDamageTakenBp"], 10000)
+        # Already-saved ordinary encounters retain the previous 50%-loss calibration.
+        record = json.loads((ROOT / "SimulationReports/monster-balance-current/elite_damage_calibration.json")
+                            .read_text(encoding="utf-8"))
+        for outgoing in set(record["previousCalibration"]["outgoingDamageByDungeon"].values()):
+            frozen = copy.deepcopy(restored)
+            for monster in frozen["monsters"]:
+                monster["entryDamageDoneBp"] = outgoing
+                monster["entryDamageTakenBp"] = 10000
+            encoded = json.dumps(frozen, sort_keys=True)
+            reloaded = json.loads(encoded)
+            units = host.plain(host.call("HeadlessCombatUnitTargetLogic", "BuildUnits", [], reloaded))
+            for unit in units:
+                self.assertEqual(unit["entryDamageDoneBp"], outgoing)
+                self.assertEqual(unit["entryDamageTakenBp"], 10000)
+            self.assertEqual(json.dumps(reloaded, sort_keys=True), encoded)
         host.verify()
 
     def test_damage_tuning_changes_no_shared_monster_stats(self):

@@ -37,7 +37,7 @@ def build_harness():
     P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors'})
     h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable','BuildMoveTowardChoice'})
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
-    h.load_class('ExplorationRunQueryLogic',{'GetDiscoveryNodeType','BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
+    h.load_class('ExplorationRunQueryLogic',{'GetDiscoveryNodeType','BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId','AreAdjacentForRun'})
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
     h.load_class('AutoExplorationTacticsLogic')
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
@@ -103,6 +103,10 @@ def build_harness():
     _AutoExplorationSimulationLogic.BuildAutoStepProgressResult=function()return {ok=true,shouldContinue=true} end
     _AutoExplorationSimulationLogic.IsAutoSimulationHardFailure=function()return false end
     _AutoExplorationDecisionLogic.BuildLegalIntelView=function()return {} end
+    -- Observed node cooldown memory and the ready-node revisit are covered by auto_explore_policy_regression.py.
+    _ManualExplorationNodeFunctionLedgerSupportLogic={GetNodeFunctionStatus=function()return {applicable=false} end}
+    _AutoExplorationDecisionLogic.RememberObservedNodeFunction=function()end
+    _AutoExplorationDecisionLogic.BtRevisitReadyNode=function()return nil end
     -- Route-cache fixtures keep a healthy, supplied squad far from closure;
     -- forced-survival policy is covered by auto_exploration_policy_regression.py.
     _AutoExplorationDecisionLogic.GetForcedSurvivalTarget=function(_,r,p)
@@ -167,7 +171,10 @@ class AutoDecisionCacheRegression(unittest.TestCase):
         local second=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(r,s,'TREASURE','D')
         assert(second.ok and s.encounterCount==1)
         assert(r.observedDetail.bossVeryClose==true, 'moved party retained old three-edge boss distance')
-        assert(r.observedAction=='COOPERATE', 'moved party chose '..tostring(r.observedAction))
+        -- The player's automatic squad cannot cooperate while that feature is gated. The current boss
+        -- distance must still affect scores; among eligible actions RETREAT wins over ATTACK.
+        assert(r.observedAction=='RETREAT', 'moved party chose '..tostring(r.observedAction))
+        assert(r.observedDetail.weights.COOPERATE==nil)
         assert(r.observedDetail.scores.ATTACK==0 and r.observedDetail.scores.COOPERATE==20
             and r.observedDetail.scores.RETREAT==15, 'encounter lost current boss-proximity adjustment')
         local current=_AutoExplorationPathfindingLogic:GetBossProximity(r,p)
@@ -289,11 +296,12 @@ class AutoFrontierRoutingRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('AutoExplorationDecisionLogic', {'BtExploreFrontier'})
-        self.h.load_class('AutoExplorationPathfindingLogic', {'GetAvailableNeighbors', 'FindVisitedFrontierRoute'})
+        self.h.load_class('AutoExplorationPathfindingLogic',
+                          {'GetAvailableNeighbors', 'FindVisitedFrontierRoute', 'IsKnownLiveBossNode'})
         self.h.load_class('ExplorationRunQueryLogic', {'GetRunNeighbors', 'IsEdgeClosed'})
         self.h.lua.execute('''
             decision=_AutoExplorationDecisionLogic
-            decision.Tuning={visitedRank=10,centerBonus=1}
+            decision.Tuning={centerBonus=1}
             run={coarseCenterNodeId='',environment={closedEdges={}},graph={
                 adjacency={A={'B','C'},B={'A'},C={'A','D'},D={'C'}},
                 edgeOrder={{edgeId='AB',fromNodeId='A',toNodeId='B'},
@@ -346,7 +354,7 @@ class AutoFrontierRoutingRegression(unittest.TestCase):
         self.h.lua.execute('''
             run.environment.closedEdges.AC=true
             local closed=decision:BtExploreFrontier(run,party,plan)
-            assert(closed.argument=='B' and closed.targetNodeId==nil)
+            assert(closed==nil, 'the only way to D is closed: nothing unexplored is reachable')
             run.environment.earthquakeState={overrides={AC=false}}
             local reopened=decision:BtExploreFrontier(run,party,plan)
             assert(reopened.argument=='C' and reopened.targetNodeId=='C')
@@ -364,13 +372,23 @@ class AutoFrontierRoutingRegression(unittest.TestCase):
             assert(run.graph.adjacency.A[1]=='C' and run.graph.adjacency.B[1]=='E')
         ''')
 
-    def test_fully_explored_or_isolated_graph_keeps_existing_fallback(self):
+    def test_fully_explored_or_isolated_graph_yields_instead_of_pacing(self):
+        # 2026-10-16: no unexplored ground left means the caller revisits a ready node or camps.
         self.h.lua.execute('''
             party.visited.D=true
             assert(not _AutoExplorationPathfindingLogic:FindVisitedFrontierRoute(run,party).ok)
-            assert(decision:BtExploreFrontier(run,party,plan).argument=='B')
+            assert(decision:BtExploreFrontier(run,party,plan)==nil)
             run.environment.closedEdges={AB=true,AC=true}
             assert(decision:BtExploreFrontier(run,party,plan)==nil)
+        ''')
+
+    def test_sighted_live_boss_is_not_an_exploration_target(self):
+        self.h.lua.execute('''
+            party.visited.B=nil;party.discoveredNodeTypes={B='BOSS'}
+            local choice=decision:BtExploreFrontier(run,party,plan)
+            assert(choice.argument=='C' and choice.targetNodeId=='C', 'boss skipped, D reached through C')
+            run.environment.centralGateOpen=true
+            assert(decision:BtExploreFrontier(run,party,plan).argument=='B', 'an open central gate is fair ground')
         ''')
 
 
