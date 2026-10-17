@@ -92,6 +92,14 @@ script FacilityJobApplicationLogic extends Logic
 		if not preflight.ok then
 			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)
 		end
+		if preflight.duplicate ~= true then
+			-- Ordinary auto needs this dungeon cleared once; checked before energy, rivals or the unit of work.
+			local clearGate = _DungeonUnlockPolicyLogic:EvaluateAutoClearGate(dungeonId, squadId or "",
+				resources:GetData())
+			if not clearGate.ok then
+				return self:Result({ ok = false, code = clearGate.code, mutated = false }, "", 0)
+			end
+		end
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
 		if preflight.duplicate ~= true and squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
 			local core = owner:GetComponent("script.PlayerCoreDataComponent")

@@ -423,6 +423,7 @@ def create_harness():
     -- loads the authored DungeonUnlockPolicyLogic, which replaces this global.
     _DungeonUnlockPolicyLogic = {
         EvaluateStartGate = function() return { ok = true, code = 'OK' } end,
+        EvaluateAutoClearGate = function() return { ok = true, code = 'OK' } end,
         EvaluateBossClear = function() return { qualifying = false, code = 'NOT_GATED' } end,
         BuildClientUnlockSnapshot = function() return { schemaVersion = 1, unlockedCount = 0 } end }
     -- Regional policy is an explicit permission port for unrelated fixtures. Dedicated policy tests

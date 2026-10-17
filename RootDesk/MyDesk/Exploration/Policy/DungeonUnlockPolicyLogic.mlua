@@ -81,11 +81,43 @@ script DungeonUnlockPolicyLogic extends Logic
 		-- this field locks nothing locally, while the server start gate stays authoritative.
 		local order = self:GetServerChainOrder()
 		local unlocked = self:ComputeUnlockedSet(order, self:ReadBossClears(resourceData))
+		local clears = self:ReadBossClears(resourceData)
 		local locked = {}
+		local cleared = {}
 		for _, dungeonId in ipairs(order) do
 			if unlocked[dungeonId] ~= true then table.insert(locked, dungeonId) end
+			if type(clears[dungeonId]) == "table" then table.insert(cleared, dungeonId) end
 		end
-		return { schemaVersion = 1, lockedDungeonIds = locked, unlockedCount = #order - #locked }
+		return { schemaVersion = 1, lockedDungeonIds = locked, unlockedCount = #order - #locked,
+			clearedDungeonIds = cleared }
+	end
+
+	method boolean IsDungeonCleared(string dungeonId, table bossClears)
+		-- "Cleared" is the dungeon's own recorded qualifying boss clear, not "unlocked": the first dungeon is
+		-- open from the start, and an earlier row can be open through a later row's clear.
+		return type((bossClears or {})[dungeonId]) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateAutoClearGate(string dungeonId, string squadId, table resourceData)
+		-- Ordinary auto exploration needs this dungeon's own qualifying boss clear (2026-10-18). Called only
+		-- for NEW auto starts after the start preflight; duplicate retries, resumes and claims never reach it.
+		-- League squads are exempt, and non-chain rows (mutation) can never record a clear, so they are exempt.
+		if squadId ~= nil and squadId ~= "" and squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			return { ok = true, code = "LEAGUE_EXEMPT" }
+		end
+		local inChain = false
+		for _, candidate in ipairs(self:GetServerChainOrder()) do
+			if candidate == dungeonId then
+				inChain = true
+				break
+			end
+		end
+		if not inChain then return { ok = true, code = "NOT_GATED" } end
+		if type(resourceData) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
+		if self:IsDungeonCleared(dungeonId, self:ReadBossClears(resourceData)) then return { ok = true, code = "OK" } end
+		log("[VRF] DE-UNLOCK AUTO_CLEAR_REQUIRED dungeon=" .. tostring(dungeonId))
+		return { ok = false, code = "AUTO_CLEAR_REQUIRED" }
 	end
 
 	@ExecSpace("ServerOnly")

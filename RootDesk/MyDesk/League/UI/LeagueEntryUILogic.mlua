@@ -444,7 +444,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleAutoProgress()
 		-- Switches this entry between watching an auto dispatch and driving the run node by node.
-		if self:IsBusy() or not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end
+		if self:IsBusy() then return end
 		self.AutoProgress = not self.AutoProgress
 		self:RenderAutoProgress()
 		log("DE-LEAGUE ENTRY_AUTO_PROGRESS enabled=" .. tostring(self.AutoProgress))
@@ -456,12 +456,8 @@ script LeagueEntryUILogic extends Logic
 		if not isvalid(self.AutoProgressButton) then
 			return
 		end
-		-- Same box/check marks as the expedition dispatch auto-explore toggle. Like that toggle, auto progress is not
-		-- launch-verified (2026-10-12): it shows only in Maker and live league entries always start manual.
-		if not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then
-			self.AutoProgress = false
-			self.AutoProgressButton.Entity.Enable = false
-		end
+		-- Same box/check marks as the expedition dispatch auto-explore toggle. League auto progress is open in live
+		-- play with no clear requirement (2026-10-18; it was Maker-only from 2026-10-12).
 		local button = self.AutoProgressButton.Entity
 		local label = button:GetChildByName("Label", false)
 		local mark = button:GetChildByName("Check", false)
@@ -706,7 +702,7 @@ script LeagueEntryUILogic extends Logic
 			self.AutoProgressButton.Entity.Enable = false
 			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.diamond_roster_confirm")
 		else
-			self.AutoProgressButton.Entity.Enable = _LaunchFeatureGateLogic:IsMakerOnlyVisible()
+			self.AutoProgressButton.Entity.Enable = true
 			self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.007")
 		end
@@ -733,7 +729,7 @@ script LeagueEntryUILogic extends Logic
 			local intent = (self.League.diamondRosterRequired == true or self.League.diamondPublicationPending == true)
 				and "REGISTER" or "MATCH"
 			request = { actionId = "league-start-" .. _UtilLogic:NewGuid(), visit = self._T.entryVisit or 0,
-				autoProgress = self.AutoProgress and _LaunchFeatureGateLogic:IsMakerOnlyVisible(), rosterJson = _HttpService:JSONEncode({ memberIds = self.Selected,
+				autoProgress = self.AutoProgress, rosterJson = _HttpService:JSONEncode({ memberIds = self.Selected,
 					entryIntent = intent, expectedEntryVersion = self.League.entryVersion }), elapsed = 0, retries = 0 }
 		end
 		request.elapsed = 0

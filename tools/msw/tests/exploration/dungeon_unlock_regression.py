@@ -138,6 +138,152 @@ class DungeonUnlockOrderRegression(unittest.TestCase):
         ''')
 
 
+class AutoClearGateRegression(unittest.TestCase):
+    """Ordinary auto exploration needs the dungeon's own boss clear; league auto stays free (2026-10-18)."""
+
+    def test_auto_gate_needs_own_clear_and_exempts_league_and_mutation(self):
+        h = _base_harness()
+        h.lua.execute('''
+            local policy = _DungeonUnlockPolicyLogic
+            local fresh = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}}
+            -- The first dungeon is unlocked from the start but not cleared, so auto stays closed there.
+            assert(policy:EvaluateStartGate('DUN_LOW_FOREST', 'SQ1', fresh).ok)
+            local first = policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', fresh)
+            assert(not first.ok and first.code == 'AUTO_CLEAR_REQUIRED', tostring(first.code))
+            assert(vrf[#vrf] == '[VRF] DE-UNLOCK AUTO_CLEAR_REQUIRED dungeon=DUN_LOW_FOREST')
+            assert(policy:EvaluateAutoClearGate('DUN_LOW_SNOW', 'LEAGUE', fresh).code == 'LEAGUE_EXEMPT')
+            assert(policy:EvaluateAutoClearGate('DUN_MUT_RUINS', 'SQ1', fresh).code == 'NOT_GATED')
+            assert(policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', nil).code == 'LOAD_NOT_READY')
+            assert(policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', {}).code == 'AUTO_CLEAR_REQUIRED')
+            fresh.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 5, contributionBp = 3000}
+            assert(policy:EvaluateAutoClearGate('DUN_LOW_FOREST', 'SQ1', fresh).code == 'OK')
+            -- Unlocked is not cleared: the next dungeon opens for manual play but not for auto.
+            assert(policy:EvaluateStartGate('DUN_LOW_SNOW', 'SQ1', fresh).ok)
+            assert(policy:EvaluateAutoClearGate('DUN_LOW_SNOW', 'SQ1', fresh).code == 'AUTO_CLEAR_REQUIRED')
+            -- A later clear opens earlier rows for manual play, but auto still needs each row's own clear.
+            local order = policy:GetServerChainOrder()
+            local skip = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1,
+                [order[3]] = {atUtcMs = 1, contributionBp = 3000}}}}
+            assert(policy:EvaluateStartGate(order[2], 'SQ1', skip).ok)
+            assert(policy:EvaluateAutoClearGate(order[2], 'SQ1', skip).code == 'AUTO_CLEAR_REQUIRED')
+            assert(policy:EvaluateAutoClearGate(order[3], 'SQ1', skip).ok)
+            -- The client snapshot lists the cleared chain ids (unknown ids and sentinels never appear).
+            skip.dungeonProgress.bossClears.DUN_REMOVED = {atUtcMs = 1}
+            local snapshot = policy:BuildClientUnlockSnapshot(skip)
+            assert(#snapshot.clearedDungeonIds == 1 and snapshot.clearedDungeonIds[1] == order[3])
+            assert(#policy:BuildClientUnlockSnapshot({}).clearedDungeonIds == 0)
+        ''')
+
+    def test_server_start_rejects_uncleared_ordinary_auto_before_any_charge(self):
+        h = _base_harness()
+        h.load_class('FacilityJobApplicationLogic', {'Result', 'StartAutoExplorationMode'})
+        h.lua.execute('''
+            resourceData = {dungeonProgress = {schemaVersion = 1, bossClears = {schemaVersion = 1}}}
+            preflightResult = {ok = true}
+            begun = 0
+            queried = 0
+            local components = {
+                ['script.PlayerCoreDataComponent'] = {GetOrCreatePublicOwnerId = function() return 'owner-1' end},
+                ['script.PendingJobComponent'] = {PreflightAutoExploration = function() return preflightResult end},
+                ['script.PlayerResourceComponent'] = {GetData = function() return resourceData end},
+                ['script.SquadDataComponent'] = {}, ['script.CharacterDataComponent'] = {},
+                ['script.PlayerInventoryComponent'] = {}}
+            owner = {GetComponent = function(_, name) return components[name] end}
+            _PersistenceDomainRegistryLogic = {PendingJobsKey = 'P', ResourcesKey = 'R'}
+            -- Reaching the unit of work means the gate let the start through; stop there.
+            _PersistenceUnitOfWorkLogic = {Begin = function() begun = begun + 1 return {ok = false, code = 'UOW_REACHED'} end}
+            _SharedEndgameStorageLogic = {QueryDungeonSnapshots = function() queried = queried + 1 return {ok = true, snapshots = {}} end}
+            local app = _FacilityJobApplicationLogic
+            local function start(squadId, dungeonId)
+                return app:StartAutoExplorationMode(owner, squadId, dungeonId, 'BALANCED', 'auto-1', 'STANDARD', '')
+            end
+            local rejected = start('SQ1', 'DUN_LOW_FOREST')
+            assert(not rejected.ok and rejected.code == 'AUTO_CLEAR_REQUIRED', tostring(rejected.code))
+            assert(begun == 0 and queried == 0, 'uncleared auto reached rivals or the energy transaction')
+            -- League auto is free on any dungeon.
+            assert(start('LEAGUE', 'DUN_LOW_SNOW').code == 'UOW_REACHED')
+            -- A duplicate retry of an accepted start is never re-gated.
+            preflightResult = {ok = true, duplicate = true}
+            assert(start('SQ1', 'DUN_LOW_FOREST').code == 'UOW_REACHED')
+            preflightResult = {ok = true}
+            -- A preflight rejection keeps its own code (locked rows still say DUNGEON_LOCKED).
+            preflightResult = {ok = false, code = 'DUNGEON_LOCKED'}
+            assert(start('SQ1', 'DUN_LOW_SNOW').code == 'DUNGEON_LOCKED')
+            preflightResult = {ok = true}
+            resourceData.dungeonProgress.bossClears.DUN_LOW_FOREST = {atUtcMs = 1, contributionBp = 3000}
+            assert(start('SQ1', 'DUN_LOW_FOREST').code == 'UOW_REACHED')
+        ''')
+
+    def test_dispatch_toggle_explains_and_blocks_uncleared_ordinary_auto(self):
+        h = create_harness()
+        h.load_class('ExpeditionDispatchUILogic', {
+            'IsAutoAllowed', 'ShowAutoClearRequired', 'ToggleAutomaticExploration', 'RefreshAutoExploreToggle',
+            'SelectDungeon', 'IsDungeonAvailable', 'IsDungeonLocked', 'StartAuto'})
+        h.lua.execute('''
+            toasts = {}
+            navigated = {}
+            Color = function() return 'dimmed' end
+            _ToastPresenterLogic = {ShowText = function(_, text) table.insert(toasts, text) end}
+            _PresentationCopyCatalogLogic = {Text = function(_, key) return 'T:' .. key end}
+            _MutationSchedulePolicyLogic = {IsDungeonOpenToday = function() return true end}
+            _ExpeditionDispatchBackgroundSupportLogic = {ApplyDungeonSelectionBackground = function() end,
+                RestoreDefaultBackground = function() end}
+            _UIPresentationEventBusLogic = {Publish = function() end}
+            _UIScreenStateLogic = {Navigate = function(_, action) table.insert(navigated, action) end}
+            local function text() return {TextGUIRendererComponent = {FontColor = 'authored'}} end
+            local children = {Label = text(), Box = text(), Check = {Enable = false}}
+            local view = _ExpeditionDispatchUILogic
+            view._T = {}
+            view.AutoExploreToggle = {Enable = false, GetChildByName = function(_, name) return children[name] end}
+            view.StatusText = {Text = ''}
+            view.ScreenRoot = {Enable = true}
+            view.RefreshDungeonSelection = function() end
+            view.GetSquadJobLockReason = function() return '' end
+            view.CurrentStep, view.RequestPhase, view.DispatchPurpose = 'DUNGEON', 'IDLE', ''
+            view.AutomaticExploration = false
+            view.Snapshot = {dungeonUnlocks = {schemaVersion = 1, lockedDungeonIds = {'DUN_LOW_LAVA'},
+                    clearedDungeonIds = {'DUN_LOW_FOREST'}, unlockedCount = 2},
+                squads = {{squadId = 'SQ1', memberIds = {'a', 'b', 'c'}}}, squadRules = {regularMemberRequired = 3}}
+            view.VisibleDungeons = {{grade = 'LOWER', dungeonId = 'DUN_LOW_FOREST'},
+                {grade = 'LOWER', dungeonId = 'DUN_LOW_SNOW'},
+                {grade = 'MUTATION', dungeonId = 'DUN_MUT_RUINS'}}
+            -- Before any selection the toggle works; picking an uncleared dungeon unchecks it with a notice.
+            view.SelectedDungeon = nil
+            view:ToggleAutomaticExploration()
+            assert(view.AutomaticExploration and children.Check.Enable and view.AutoExploreToggle.Enable)
+            view:SelectDungeon(2)
+            assert(view.SelectedDungeon.dungeonId == 'DUN_LOW_SNOW')
+            assert(not view.AutomaticExploration and not children.Check.Enable)
+            assert(toasts[1] == 'T:ui.dispatch.auto_clear_required' and #toasts == 1)
+            assert(view.AutoExploreToggle.Enable, 'the toggle stays visible to explain the rule')
+            assert(children.Label.TextGUIRendererComponent.FontColor ~= 'authored', 'uncleared toggle is not dimmed')
+            -- Tapping it on the uncleared dungeon explains again and never checks it.
+            view:ToggleAutomaticExploration()
+            assert(not view.AutomaticExploration and #toasts == 2)
+            -- A cleared dungeon restores the authored look and toggles freely.
+            view:SelectDungeon(1)
+            assert(children.Label.TextGUIRendererComponent.FontColor == 'authored')
+            assert(children.Box.TextGUIRendererComponent.FontColor == 'authored')
+            view:ToggleAutomaticExploration()
+            assert(view.AutomaticExploration and #toasts == 2)
+            -- Mutation rows cannot record a clear and stay allowed; so does an older payload without the list.
+            assert(view:IsAutoAllowed(view.VisibleDungeons[3]))
+            local saved = view.Snapshot.dungeonUnlocks
+            view.Snapshot.dungeonUnlocks = {schemaVersion = 1, lockedDungeonIds = {}}
+            assert(view:IsAutoAllowed(view.VisibleDungeons[2]))
+            view.Snapshot.dungeonUnlocks = saved
+            -- A restored auto flag on an uncleared dungeon never opens the auto screen.
+            view.SelectedDungeon, view.SelectedSquadId = view.VisibleDungeons[2], 'SQ1'
+            view.AutomaticExploration = true
+            view:StartAuto()
+            assert(#navigated == 0 and not view.AutomaticExploration)
+            assert(view.StatusText.Text == 'T:ui.dispatch.auto_clear_required')
+            view.SelectedDungeon = view.VisibleDungeons[1]
+            view:StartAuto()
+            assert(navigated[1] == 'OPEN_AUTO')
+        ''')
+
+
 class DungeonUnlockRecordRegression(unittest.TestCase):
     def setUp(self):
         self.h = _base_harness()
@@ -374,6 +520,7 @@ class DungeonUnlockDispatchRowRegression(unittest.TestCase):
             local view = _ExpeditionDispatchUILogic
             view.SetButtonText = function(_, b, text) b.Entity.TextGUIRendererComponent.Text = text end
             view.RefreshDungeonSelection = function() end
+            view.RefreshAutoExploreToggle = function() end
             view.Snapshot = {dungeonUnlocks = {schemaVersion = 1, lockedDungeonIds = {'DUN_LOW_SNOW'}, unlockedCount = 1}}
             view.VisibleDungeons = {
                 {grade = 'LOWER', dungeonId = 'DUN_LOW_FOREST', dungeonName = '숲', themeId = 'FOREST', recommendedPower = 1900},

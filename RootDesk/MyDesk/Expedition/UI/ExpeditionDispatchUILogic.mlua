@@ -757,7 +757,9 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
+		if self.AutomaticExploration and not self:IsAutoAllowed(dungeon) then self:ShowAutoClearRequired() end
 		self:RefreshDungeonSelection()
+		self:RefreshAutoExploreToggle()
 		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or "")
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
@@ -1135,18 +1137,61 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleAutomaticExploration()
 		if self.CurrentStep ~= "DUNGEON" or self.RequestPhase ~= "IDLE" then return end
+		if not self.AutomaticExploration and not self:IsAutoAllowed(self.SelectedDungeon) then
+			self:ShowAutoClearRequired()
+			return
+		end
 		self.AutomaticExploration = not self.AutomaticExploration
 		self:RefreshAutoExploreToggle()
 		log("DE-DISPATCH AUTO_CHECK checked=" .. tostring(self.AutomaticExploration))
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsAutoAllowed(table dungeon)
+		-- Ordinary auto needs the dungeon's own qualifying boss clear (2026-10-18); the server start gate is the
+		-- authority. No selection yet, mutation rows (never cleared, not gated) and an older payload without the
+		-- cleared list stay allowed here.
+		if dungeon == nil or self.DispatchPurpose == "ALLIANCE_WAR" then return true end
+		local dungeonId = tostring(dungeon.dungeonId or "")
+		if dungeon.grade == "MUTATION" or string.sub(dungeonId, 1, 8) == "DUN_MUT_" then return true end
+		local unlocks = self.Snapshot ~= nil and self.Snapshot.dungeonUnlocks or nil
+		if type(unlocks) ~= "table" or type(unlocks.clearedDungeonIds) ~= "table" then return true end
+		for _, clearedId in ipairs(unlocks.clearedDungeonIds) do
+			if clearedId == dungeonId then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowAutoClearRequired()
+		_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.dispatch.auto_clear_required"), {},
+			"INFO", "dispatch", 2.5)
+		log("[VRF] DE-DISPATCH AUTO_CLEAR_REQUIRED dungeon="
+			.. tostring(self.SelectedDungeon ~= nil and self.SelectedDungeon.dungeonId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshAutoExploreToggle()
 		if not isvalid(self.AutoExploreToggle) then return end
-		-- Auto exploration is not launch-verified: the toggle shows only in Maker and live dispatches stay manual.
-		local autoVisible = _LaunchFeatureGateLogic:IsMakerOnlyVisible()
-		if not autoVisible then self.AutomaticExploration = false end
-		self.AutoExploreToggle.Enable = autoVisible and self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
+		-- Live since 2026-10-18 (was Maker-only). An uncleared ordinary dungeon keeps the toggle visible but dimmed
+		-- and unchecked; tapping it explains the clear requirement.
+		local allowed = self:IsAutoAllowed(self.SelectedDungeon)
+		if not allowed then self.AutomaticExploration = false end
+		self.AutoExploreToggle.Enable = self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
+		self._T.autoToggleColors = self._T.autoToggleColors or {}
+		for _, name in ipairs({ "Label", "Box" }) do
+			local child = self.AutoExploreToggle:GetChildByName(name, false)
+			local text = isvalid(child) and child.TextGUIRendererComponent or nil
+			if text ~= nil then
+				-- Remember the authored color once so the dimmed state always restores the current style.
+				local authored = self._T.autoToggleColors[name]
+				if authored == nil then
+					authored = text.FontColor
+					self._T.autoToggleColors[name] = authored
+				end
+				text.FontColor = allowed and authored or Color(0.55, 0.53, 0.48, 1)
+			end
+		end
 		local mark = self.AutoExploreToggle:GetChildByName("Check", false)
 		if isvalid(mark) then mark.Enable = self.AutomaticExploration end
 	end
@@ -1304,6 +1349,13 @@ script ExpeditionDispatchUILogic extends Logic
 		if lockReason ~= "" then
 			self.StatusText.Text = lockReason
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=AUTO")
+			return
+		end
+		if not self:IsAutoAllowed(self.SelectedDungeon) then
+			-- A restored history state can carry the auto flag; the server would reject it anyway.
+			self.AutomaticExploration = false
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.auto_clear_required")
+			log("[VRF] DE-DISPATCH AUTO_CLEAR_REQUIRED dungeon=" .. tostring(self.SelectedDungeon.dungeonId) .. " step=AUTO")
 			return
 		end
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
