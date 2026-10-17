@@ -752,7 +752,9 @@ script ShopUILogic extends Logic
 		end
 		log("DE-SHOP CONFIRM_OPEN product=" .. tostring(product.productId)
 			.. " category=" .. tostring(product.category or ""))
-		self:Render()
+		-- Only the popup changes. A full Render re-staged every product card and the grid rippled
+		-- behind the popup on each open (2026-10-17).
+		self:RenderConfirmPopup()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1049,7 +1051,7 @@ script ShopUILogic extends Logic
 			return
 		end
 		self.SelectedQuantity = math.max(1, math.min(maximum, self.SelectedQuantity + delta))
-		self:Render()
+		self:RenderConfirmPopup()
 	end
 
 	@ExecSpace("ClientOnly")

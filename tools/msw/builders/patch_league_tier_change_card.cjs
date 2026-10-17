@@ -60,6 +60,8 @@ function patchTierChangeCard(b) {
   // The root is a transparent full-screen holder; the dim blocks the standings behind it.
   b.sprite(CARD, { anchor: "middle-center", pos: [0, 0], rect_size: [1920, 1080], color: { r: 0, g: 0, b: 0, a: 0 },
     raycast: false, enable: false });
+  // The whole card, dim included, fades in and out (patch_league_standings_overlay_fades.cjs).
+  addCanvas(b, CARD);
   b.sprite(`${CARD}/Dim`, { anchor: "middle-center", pos: [0, 0], rect_size: [7680, 4320], image_ruid: skins.dim,
     sprite_type: 1, color: { r: 0, g: 0, b: 0, a: 0.6 }, raycast: true });
   b.sprite(PANEL, { anchor: "middle-center", pos: [0, 0], rect_size: [940, 620], image_ruid: skins.panel,

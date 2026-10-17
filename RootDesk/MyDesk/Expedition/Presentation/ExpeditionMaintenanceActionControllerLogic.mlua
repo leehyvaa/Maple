@@ -406,8 +406,20 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		-- Owned promotion instant-complete tickets (wallet), for the maintenance button label.
 		local rule = snapshot ~= nil and snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionAcceleration or nil
 		if rule == nil or (rule.itemId or "") == "" then return 0 end
-		local wallet = snapshot.wallet or {}
-		return math.floor(wallet[rule.itemId] or 0)
+		-- Free tickets count too: the server spends them first (scout instant-complete reads the same way).
+		return math.floor(_PaidRandomConsumablePolicyLogic:Available(snapshot, rule.itemId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FindClaimablePromotionJobId(table snapshot, string characterId)
+		-- READY, or a RUNNING promotion whose finish time has passed: the server marks it READY when claimed.
+		local readyId = self:FindPromotionJobId(snapshot, characterId, "READY")
+		if readyId ~= "" then return readyId end
+		local runningId = self:FindPromotionJobId(snapshot, characterId, "RUNNING")
+		if runningId == "" then return "" end
+		local job = snapshot.lifecycle.jobs[runningId]
+		if (job.completeAtUtcMs or 0) <= DateTime.UtcNow.Elapsed then return runningId end
+		return ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -428,7 +440,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	method table BuildPromotionPlan(table snapshot, table character)
 		if snapshot == nil or character == nil then return { mode = "INVALID" } end
 		local characterId = character.characterId or ""
-		local readyId = self:FindPromotionJobId(snapshot, characterId, "READY")
+		local readyId = self:FindClaimablePromotionJobId(snapshot, characterId)
 		if readyId ~= "" then return { mode = "CLAIM", jobId = readyId, characterName = character.displayName or character.name or characterId } end
 		local runningId = self:FindPromotionJobId(snapshot, characterId, "RUNNING")
 		if runningId ~= "" then return { mode = "RUNNING", jobId = runningId,
@@ -539,9 +551,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		end
 		local plan = self:BuildPromotionPlan(context.GetSnapshot(), context.FindCharacter())
 		if plan.mode == "RUNNING" then
-			if not plan.canAccelerate then context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039"); return end
-			context.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-				self:RequestPromotionOperation(sessionKey, context.GetSelectedCharacterId(), "ACCELERATE", plan.jobId))
+			-- The footer stays disabled while the countdown runs; the quick panel's 완료 owns the Time Accelerator.
 			return
 		end
 		if plan.mode == "PROMOTION_MAX" then
@@ -559,6 +569,45 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		end
 		context.SetPendingCharacterAction("START")
 		self:SupportApplyPromotionPlan(context, plan)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table OpenInstantPromotion(string sessionKey)
+		-- The quick panel's 완료: a finished promotion is claimed at once (level-up, then the personality choice);
+		-- a running one returns the Time Accelerator quote for the confirm popup. Nothing is spent here.
+		local context = self:GetContext(sessionKey)
+		if context == nil or context.GetBridge() == nil then return nil end
+		local plan = self:BuildPromotionPlan(context.GetSnapshot(), context.FindCharacter())
+		local pending = context.GetPendingCharacterAction()
+		if pending == "ACCELERATE_WAIT" or pending == "CLAIM_WAIT" or pending == "START_WAIT" then return nil end
+		if plan.mode == "CLAIM" then
+			context.SetPendingCharacterAction("CLAIM")
+			self:ConfirmPromotionAction(sessionKey)
+			return nil
+		end
+		if plan.mode ~= "RUNNING" then return nil end
+		if not plan.canAccelerate then
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.facility.039"), "MAINTENANCE_PROMOTION_TICKET_MISSING")
+			return nil
+		end
+		local snapshot = context.GetSnapshot()
+		local rule = snapshot.facilityRules.promotionAcceleration
+		return { characterId = context.GetSelectedCharacterId(), itemId = rule.itemId,
+			itemAmount = rule.itemAmount or 1, owned = self:PromotionTicketCount(snapshot) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmInstantPromotion(string sessionKey, string characterId)
+		-- [예] of the Time Accelerator popup. Re-read the live state: the promotion may have finished or the
+		-- selection moved meanwhile. The finished job then waits for 완료; it is never claimed behind the player.
+		local live = self:GetContext(sessionKey)
+		if live == nil or live.GetSelectedCharacterId() ~= characterId then return false end
+		local current = self:BuildPromotionPlan(live.GetSnapshot(), live.FindCharacter())
+		if current.mode ~= "RUNNING" or not current.canAccelerate or live.GetPendingCharacterAction() == "ACCELERATE_WAIT" then return false end
+		live.SetPendingCharacterAction("ACCELERATE_WAIT")
+		live.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+			self:RequestPromotionOperation(sessionKey, characterId, "ACCELERATE", current.jobId))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -590,7 +639,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if context == nil then return false end
 		if context.GetPendingCharacterAction() ~= "START" and context.GetPendingCharacterAction() ~= "CLAIM" then return false end
 		local mode = context.GetPendingCharacterAction()
-		local jobId = self:FindPromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId(), "READY")
+		local jobId = self:FindClaimablePromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId())
 		if mode == "CLAIM" then
 			if jobId == "" then return false end
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text(
@@ -626,8 +675,10 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		-- Chains an automatic claim after a start job settles, all through the context.
 		local context = self:GetContext(sessionKey)
 		if context == nil then return false end
+		-- Only a zero-length start chains its claim. A Time Accelerator leaves the job READY for 완료: claiming
+		-- behind the player let the reply land after they left, and the personality choice was kept unseen (2026-10-17).
 		if operation ~= "StartLifecycleJob" or context.GetPendingCharacterAction() ~= "START_WAIT" then return false end
-		local readyId = self:FindPromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId(), "READY")
+		local readyId = self:FindClaimablePromotionJobId(context.GetSnapshot(), context.GetSelectedCharacterId())
 		if readyId == "" then return false end
 		context.SetPendingCharacterAction("CLAIM_WAIT")
 		context.StatusText.Text = _PresentationCopyCatalogLogic:Text(

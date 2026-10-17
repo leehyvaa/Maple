@@ -19,10 +19,10 @@ class MaintenanceDetailBlankRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        self.h.load_class('MaintenanceDetailLayoutLogic', {'Render', 'RenderGalleryPass', 'SelectDetailTab'})
+        self.h.load_class('MaintenanceDetailLayoutLogic', {'Render', 'RenderGalleryPass', 'SelectDetailTab', 'RestoreDetailTab'})
         self.lua.execute('''
             function node(name)
-                return {Name=name,Enable=false,CanvasGroupComponent={Interactable=true},UITransformComponent={}}
+                return {Name=name,Enable=false,CanvasGroupComponent={Interactable=true},UITransformComponent={},TextGUIRendererComponent={}}
             end
             nodes={}
             function control(path) if not nodes[path] then nodes[path]=node(path) end return nodes[path] end
@@ -30,7 +30,11 @@ class MaintenanceDetailBlankRegression(unittest.TestCase):
             view={GetCurrentTab=function() return currentTab end, SetCurrentTab=function(t) currentTab=t end,
                 GetPolicyEditorMode=function() return 'PRESET' end, HideSkillTooltip=function() end,
                 GetTemp=function() return {maintenanceLoading=false} end, Render=function() growthRenders=growthRenders+1 end,
-                GrowthTab=node('GrowthTab'), CharacterTab=node('CharacterTab')}
+                GrowthTab=node('GrowthTab'), CharacterTab=node('CharacterTab'),
+                GetCharacterIds=function() return {'a','b','c','d'} end}
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key end,
+                FormatLegacy=function(_,_,args) return args[1]..' / '..args[2] end}
+            _CharacterDetailUILogic={Snapshot={rosterCapacity=15}}
             _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
             _UIMotionLogic={RevealTabContent=function() end}
             covered={}
@@ -63,6 +67,8 @@ class MaintenanceDetailBlankRegression(unittest.TestCase):
             g.Rendering=true; g.Mode='DETAIL'; _UIScreenStateLogic.CurrentScreen='MEMBER_DETAIL'
             g:Render()
             assert(detailRenders==1,'member window rendered')
+            -- The roster header beneath the dim keeps its count even when no gallery pass ran (2026-10-17).
+            assert(control('Gallery/Count/Label').TextGUIRendererComponent.Text=='4 / 15')
             assert(control('MemberChrome').Enable==true and control('DetailDim').Enable==true,'close button row stays')
             -- The dim shades the physical screen (wide screens, mobile notch strips), not just the 1920 window.
             assert(#covered==1 and covered[1].target==control('DetailDim') and covered[1].bleed==64)
@@ -83,6 +89,55 @@ class MaintenanceDetailBlankRegression(unittest.TestCase):
             g:SelectDetailTab('GROWTH')
             assert(g.DetailTab=='GROWTH' and currentTab=='GROWTH' and growthRenders==1)
         ''')
+
+    def test_member_window_order_is_replayed_after_its_panels_first_draw(self):
+        # 2026-10-16: on the first open after launch the content panel drew under DetailDim with only the title
+        # row above it, although the reported sibling indices were right. The same order applied on a later frame
+        # (as every second open does) draws correctly, so the shell replays it for a few frames after opening.
+        self.h.load_class('MaintenanceDetailLayoutLogic', {'OnUpdate'})
+        self.lua.execute('''
+            applied=0; infoLogs={}
+            function log(message) table.insert(infoLogs, tostring(message)) end
+            g.ApplyShellOrder=function(_, window) applied=applied+1; assert(window==control('Window')) end
+            control('Gallery').Parent=control('Window')
+            g.Mode='DETAIL'; _UIScreenStateLogic.CurrentScreen='MEMBER_DETAIL'
+            g._T.shellOrderFrames=3
+            for _=1,5 do g:OnUpdate(0.016) end
+            assert(applied==3 and g._T.shellOrderFrames==0, 'replayed on the three frames after opening, then stops')
+            assert(#infoLogs==1 and string.find(infoLogs[1],'DETAIL_ORDER_REPLAYED'))
+            -- Closed before the replay ran: the gallery order is left alone.
+            applied=0; g._T.shellOrderFrames=3; _UIScreenStateLogic.CurrentScreen='MANAGEMENT'
+            for _=1,4 do g:OnUpdate(0.016) end
+            assert(applied==0 and g._T.shellOrderFrames==0)
+        ''')
+        source = (ROOT / 'RootDesk/MyDesk/Expedition/UI/MaintenanceDetailLayoutLogic.mlua').read_text(encoding='utf-8')
+        prepare = source[source.index('method void PrepareShell'):source.index('method void ApplyShellOrder')]
+        self.assertIn('self:ApplyShellOrder(window)', prepare)
+        self.assertIn('self._T.shellOrderFrames = detail and 3 or 0', prepare)
+
+    def test_detail_tab_fades_only_the_content_on_its_card(self):
+        # 2026-10-16: fading the whole tab body showed the black member dim through the card, so every tab switch
+        # (and closing appearance back to the member window) flashed dark and rose 18 px.
+        self.lua.execute('''
+            local function child(name, enable) local c=node(name); c.Enable=enable; return c end
+            local kids={child('Surface',true), child('PolicyPanel',true), child('Content',false), child('Primary0',true)}
+            view.GrowthTab.Enable=true
+            view.GrowthTab.Children={ToTable=function() return kids end}
+            played={}
+            _UIMotionLogic={RevealTabContent=function() error('whole body faded') end,
+                PlayTuned=function(_, target, preset, overrides)
+                    played[#played+1]=target.Name..':'..preset..':'..tostring(overrides.channels) end}
+            g.Mode='DETAIL'; _UIScreenStateLogic.CurrentScreen='MEMBER_DETAIL'
+            g:SelectDetailTab('GROWTH')
+            assert(table.concat(played,',')=='PolicyPanel:TAB_CONTENT_IN:ALPHA,Primary0:TAB_CONTENT_IN:ALPHA',
+                table.concat(played,','))
+            -- Returning from appearance restores the page without a tab entrance.
+            played={}
+            g:RestoreDetailTab('GROWTH')
+            assert(#played==0 and g.DetailTab=='GROWTH' and growthRenders==2)
+        ''')
+        adapters = (ROOT / 'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenHistoryExpeditionAdaptersLogic.mlua').read_text(encoding='utf-8')
+        self.assertIn('_MaintenanceDetailLayoutLogic:RestoreDetailTab(state.tab)', adapters)
 
     def test_management_tab_switch_keeps_the_open_member_window(self):
         source = (ROOT / 'RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua').read_text(encoding='utf-8')

@@ -358,11 +358,13 @@ text("ScreenRoot/Window/StatusText", "점수 정산 및 순위 변동 중...", {
   color: C.muted,
 });
 
-// Screen transitions cross-fade this root, including every child renderer.
-b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
-  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
-  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
-});
+// Screen transitions cross-fade this root, including every child renderer; the table fades on the playoff swap.
+for (const faded of ["ScreenRoot", "ScreenRoot/Window/StandingsPanel"]) {
+  b.upsertComponent(faded, "MOD.Core.CanvasGroupComponent", {
+    "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+    GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+  });
+}
 
 b.write("ui/LeagueStandingsTransitionUI.ui", {
   lint: true,

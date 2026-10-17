@@ -123,7 +123,12 @@ script MaintenanceDetailLayoutLogic extends Logic
 			["Gallery/Footer/Next"] = function() self:CyclePage(1) end,
 			["Gallery/Empty/Reset"] = function() if #(self:GetContext("maintenance").GetCharacterIds() or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self:ArmGalleryReveal(false); self.Filter = "ALL"; self.Page = 1; self:Render() end end,
 			["Gallery/Sort"] = function() local menu=self:Control("Gallery/SortMenu"); menu.Enable=not menu.Enable; _UILogic:SetSiblingIndex(menu.UITransformComponent,1000000) end,
-			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end
+			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end,
+			["Gallery/Quick/Promotion/Instant"] = function() self:PressPromotionComplete() end,
+			["PromotionInstantPopup/Panel/Confirm"] = function() self:ConfirmPromotionInstant() end,
+			["PromotionInstantPopup/Panel/Cancel"] = function() self:ClosePromotionInstant() end,
+			-- The dim (popup root) and Escape close through UIScreenDismissCatalogLogic, which presses Close.
+			["PromotionInstantPopup/Panel/Close"] = function() self:ClosePromotionInstant() end
 		}
 		for path, action in pairs(actions) do
 			local e = self:Control(path)
@@ -185,6 +190,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
 			self:Control("MemberChrome").Enable = true
 			self:ShowDetailDim(true)
+			self:RenderGalleryCount(self:GetContext("maintenance"))
 			self:RenderDetail()
 			return
 		end
@@ -300,13 +306,20 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("Gallery/Quick/Personality").Enable=false
 			self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text = #(view.GetCharacterIds() or {}) == 0
 				and _PresentationCopyCatalogLogic:Text("ui.facility.058") or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.reset_filter")
-			self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), { tostring(#(view.GetCharacterIds() or {})), tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-") })
+			self:RenderGalleryCount(view)
 			local sortKeys = {"ui.maintenance.detail.sort_level","ui.maintenance.detail.sort_loyalty"}
 			self:Control("Gallery/Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(sortKeys[self.SortIndex])
 				.. (self.Ascending and " ↑" or " ↓")
 		self.Rendering = false
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		log("DE-MAINT GALLERY_RENDER count=" .. tostring(#self.Members) .. " page=" .. tostring(self.Page))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderGalleryCount(table view)
+		-- The roster header stays visible beneath the member dim. A detail opened without a gallery pass first
+		-- (history back from appearance, direct routes) kept a "0 / 0" from an empty pass (2026-10-17).
+		self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), { tostring(#(view.GetCharacterIds() or {})), tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-") })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -452,11 +465,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local quick = self:Control("Gallery/Quick")
 		quick.Enable = true
 		if quick.CanvasGroupComponent ~= nil then quick.CanvasGroupComponent.GroupAlpha = 1 end
-		for _, name in ipairs({"Avatar", "Name", "Info", "AbilityRating", "Radar", "Detail"}) do
+		for _, name in ipairs({"Name", "Info", "AbilityRating", "Radar", "Detail"}) do
 			self:Control("Gallery/Quick/" .. name).Enable = selected
 		end
+		-- The avatar is shown only by ApplyVisible once its costume is applied; enabling it here showed the bare
+		-- default body for about half a second while the member's costume was still loading (2026-10-17).
+		if not selected then self:Control("Gallery/Quick/Avatar").Enable = false end
 		self:Control("Gallery/Quick/Detail").ButtonComponent.Enable = selected
 		if not selected then
+			self:Control("Gallery/Quick/Promotion").Enable = false
+			if self.Mode ~= "DETAIL" then self._T.promotionRunning = false end
 			self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = ""
 			self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = ""
 		end
@@ -468,6 +486,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local view = self:GetContext("maintenance")
 		local character = self:SelectedCharacter()
 		_CharacterAbilityStarPresenterLogic:Render(self:Control("Gallery/Quick/AbilityRating"), character)
+		self:RenderPromotionStatus()
 		if character == nil then return end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
 		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = _ExpeditionMaintenanceRosterPolicyLogic:CharacterFullDisplayName(character)
@@ -483,9 +502,148 @@ script MaintenanceDetailLayoutLogic extends Logic
 		radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.maintenance.profile.radar_scale_prefix") .. tostring(maximum)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.radar_scale_suffix")
-		if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
+		-- A member without appearance data hides the avatar instead of leaving the default body on screen.
+		_AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance)
 		log("DE-MAINT QUICK_PROFILE character=" .. tostring(character.characterId)
 			.. " customName=" .. tostring(character.nameSource == "CUSTOM") .. " radarScale=" .. tostring(maximum))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PromotionJob(string characterId)
+		-- The member's open promotion (RUNNING or READY), read from the same lifecycle jobs as the card badge.
+		local snapshot = self:GetContext("maintenance").GetSnapshot()
+		local lifecycle = snapshot ~= nil and snapshot.lifecycle or nil
+		for key, job in pairs(lifecycle ~= nil and lifecycle.jobs or {}) do
+			if key ~= "schemaVersion" and type(job) == "table" and job.kind == "PROMOTE"
+				and job.characterId == characterId and (job.state == "RUNNING" or job.state == "READY") then
+				return job
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PressPromotionComplete()
+		-- Quick panel 완료: a finished promotion is claimed at once; a running one asks before a Time Accelerator.
+		local quote = self:GetContext("maintenance").OpenInstantPromotion()
+		if quote ~= nil then self:OpenPromotionInstant(quote) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPromotionInstant(table quote)
+		-- Same panel as the scout Time Accelerator confirm: question, icon + name + cost, [아니오] [예].
+		local p = "PromotionInstantPopup/Panel/"
+		self._T.promotionInstant = quote
+		self:Control(p .. "Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.instant_confirm")
+		self:Control(p .. "Cost/Name").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.scout.confirm.instant_ticket")
+		self:Control(p .. "Cost/Amount").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.instant_cost"), { tostring(quote.itemAmount), tostring(quote.owned) })
+		local icon = self:Control(p .. "Cost/Icon").SpriteGUIRendererComponent
+		icon.ImageRUID = DataRef(_RewardIconStripPresenterLogic:IconRuid(quote.itemId))
+		icon.Color = Color.white
+		icon.Type = ImageType.Simple
+		icon.PreserveSprite = PreserveSpriteType.None
+		_ItemIconFitLogic:Apply(icon)
+		self:Control(p .. "Cancel").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.scout.confirm.no")
+		self:Control(p .. "Confirm").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.scout.confirm.yes")
+		self:Control(p .. "Confirm").ButtonComponent.Enable = true
+		local popup = self:Control("PromotionInstantPopup")
+		popup.Enable = true
+		_UILogic:SetSiblingIndex(popup.UITransformComponent, 1000000)
+		log("DE-MAINT PROMOTION_INSTANT_CONFIRM_OPEN character=" .. tostring(quote.characterId)
+			.. " amount=" .. tostring(quote.itemAmount) .. " owned=" .. tostring(quote.owned))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePromotionInstant()
+		-- [아니오], X and the dim close without spending anything.
+		self._T.promotionInstant = nil
+		self:Control("PromotionInstantPopup").Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmPromotionInstant()
+		-- [예]: the controller re-checks the live promotion before the Time Accelerator request leaves.
+		local quote = self._T.promotionInstant
+		self:ClosePromotionInstant()
+		if quote == nil then return end
+		local sent = self:GetContext("maintenance").ConfirmInstantPromotion(quote.characterId)
+		log("DE-MAINT PROMOTION_INSTANT_CONFIRMED character=" .. tostring(quote.characterId) .. " sent=" .. tostring(sent))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitPromotionRow()
+		-- 완료 is as wide as its label (art at 0.4 scale); the countdown sits just left of it on the Lv row.
+		local button = self:Control("Gallery/Quick/Promotion/Instant")
+		local text = button.TextGUIRendererComponent
+		local rule = function(id) return _UIPresentationRuleCatalogLogic:GetNumber(id) end
+		local width = math.max(rule("MAINT_PROMOTION_COMPLETE_MIN_WIDTH"),
+			math.ceil(text:GetPreferredWidth(text.Text)) + rule("MAINT_PROMOTION_COMPLETE_PADDING_X") * 2)
+		local transform = button.UITransformComponent
+		transform.RectSize = Vector2(width, transform.RectSize.y)
+		local touch = button:GetChildByName("TouchArea", false)
+		if isvalid(touch) then touch.UITransformComponent.RectSize = Vector2(width, touch.UITransformComponent.RectSize.y) end
+		local timer = self:Control("Gallery/Quick/Promotion/Timer").UITransformComponent
+		timer.anchoredPosition = Vector2(-(width * transform.UIScale.x + rule("MAINT_PROMOTION_TIMER_GAP")), timer.anchoredPosition.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPromotionStatus()
+		-- One countdown drives the quick panel's 승급중 line + 완료 button and the member window's promote
+		-- button, which stays disabled until the promotion can be claimed (pressing it used to do nothing).
+		-- Once the time is up (or a Time Accelerator finished it) the same 완료 claims the promotion.
+		local view = self:GetContext("maintenance")
+		local character = self:SelectedCharacter()
+		local job = (character ~= nil and not character.retired) and self:PromotionJob(character.characterId) or nil
+		local remainMs = (job ~= nil and job.state == "RUNNING") and math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed) or 0
+		local running = remainMs > 0
+		local timerText = ""
+		if running then
+			local snapshot = view.GetSnapshot()
+			local units = snapshot.facilityRules ~= nil and snapshot.facilityRules.displayUnits or nil
+			timerText = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.running_timer"),
+				{ _UIScreenStateLogic:FormatRemainMs(remainMs, "CLOCK_HHMMSS", units) })
+		end
+		local panel = self:Control("Gallery/Quick/Promotion")
+		panel.Enable = job ~= nil and self:Control("Gallery/Quick/Detail").Enable
+		if panel.Enable then
+			self:Control("Gallery/Quick/Promotion/Timer").TextGUIRendererComponent.Text = running and timerText
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.ready")
+			local label = self:Control("Gallery/Quick/Promotion/Instant").TextGUIRendererComponent
+			local copy = _PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.instant")
+			if label.Text ~= copy or self._T.promotionRowFitted ~= true then
+				label.Text = copy
+				self:FitPromotionRow()
+				self._T.promotionRowFitted = true
+			end
+		end
+		local instant = self._T.promotionInstant
+		if instant ~= nil and (not running or character == nil or instant.characterId ~= character.characterId) then
+			-- The countdown ended or the selection moved under the open confirm: nothing is left to accelerate.
+			self:ClosePromotionInstant()
+		end
+		local promote = self:Control("MemberChrome/Footer/Promote")
+		if self._T.promoteLabel == nil then self._T.promoteLabel = promote.TextGUIRendererComponent.Text end
+		if running then
+			promote.TextGUIRendererComponent.Text = timerText
+			promote.ButtonComponent.Enable = false
+		elseif job ~= nil then
+			promote.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")
+		else
+			promote.TextGUIRendererComponent.Text = self._T.promoteLabel
+		end
+		self._T.promotionRunning = running
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickPromotionStatus()
+		-- Refreshes the countdown; when it reaches zero the screen re-renders so the claim becomes pressable.
+		local view = self:GetContext("maintenance")
+		if view == nil or not isvalid(view.ScreenRoot) or not view.ScreenRoot.EnabledInHierarchy then return end
+		self:RenderPromotionStatus()
+		if self._T.promotionRunning then return end
+		if self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then self:RenderDetail() end
+		log("DE-MAINT PROMOTION_COUNTDOWN_DONE character=" .. tostring(view.GetSelectedCharacterId()))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -590,11 +748,13 @@ script MaintenanceDetailLayoutLogic extends Logic
 	method void PrepareDetailGeometry()
 		-- Keep the M panels at their authored size without rescaling the L roster host.
 		local window = self:Control("Gallery").Parent.UITransformComponent
+		-- The host scale only changes when the committed viewport does, so equal panels are left untouched.
 		local scale = Vector3(1 / math.max(0.01, window.UIScale.x), 1 / math.max(0.01, window.UIScale.y), 1)
-		for _, name in ipairs({"CharacterTab", "GrowthTab", "MemberChrome"}) do
-			self:Control(name).UITransformComponent.UIScale = scale
-		end
 		local key = tostring(scale)
+		for _, name in ipairs({"CharacterTab", "GrowthTab", "MemberChrome"}) do
+			local transform = self:Control(name).UITransformComponent
+			if tostring(transform.UIScale) ~= key then transform.UIScale = scale end
+		end
 		if self._T.detailGeometryKey ~= key then
 			self._T.detailGeometryKey = key
 			log("DE-MAINT DETAIL_GEOMETRY hostScale=" .. tostring(window.UIScale)
@@ -640,15 +800,25 @@ script MaintenanceDetailLayoutLogic extends Logic
 		for _,button in ipairs({view.CharacterTabButton,view.InstructorTabButton}) do button.Entity.UITransformComponent.RectSize=Vector2(750,200) end
 		self:SetGalleryButton(view.CharacterTabButton.Entity,true)
 		self:SetGalleryButton(view.InstructorTabButton.Entity,false)
-		for _,name in ipairs({"WarehouseHeader","Gallery","TabBar","Title","CloseButton","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
-		self:LiftConfirmPopups(window)
-		for _,path in ipairs({"CharacterTab/Surface","GrowthTab/Surface","MemberChrome/Record","MemberChrome/Record/Surface"}) do _UILogic:SetSiblingIndex(self:Control(path).UITransformComponent,1) end
 		if detail then
 			view.CharacterTab.Enable=self.DetailTab=="OVERVIEW"
 			view.GrowthTab.Enable=self.DetailTab=="GROWTH"
 			self:Control("MemberChrome/Record").Enable=self.DetailTab=="RECORD"
 		end
+		self:ApplyShellOrder(window)
+		-- A panel shown for the first time this session draws in a stale order: the reported sibling indices are
+		-- right, yet the content panel drew under DetailDim with only the title row above it (2026-10-16 first
+		-- open). The same order applied once the panels exist draws correctly, so replay it on the next frames.
+		self._T.shellOrderFrames = detail and 3 or 0
 		log("DE-MAINT STAGED detail="..tostring(detail).." legacyRail="..tostring(view.CharacterRail.Enable).." gallery="..tostring(gallery.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyShellOrder(Entity window)
+		-- Draw order of the shared management window: gallery shell, then the member dim, panels and chrome.
+		for _,name in ipairs({"WarehouseHeader","Gallery","TabBar","Title","CloseButton","DetailDim","CharacterTab","GrowthTab","MemberChrome"}) do _UILogic:SetSiblingIndex(self:Control(name).UITransformComponent,1000000) end
+		self:LiftConfirmPopups(window)
+		for _,path in ipairs({"CharacterTab/Surface","GrowthTab/Surface","MemberChrome/Record","MemberChrome/Record/Surface"}) do _UILogic:SetSiblingIndex(self:Control(path).UITransformComponent,1) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -707,23 +877,49 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectDetailTab(string tab)
+		-- Tab press: switch the page and fade its content in on the card.
+		if self:ShowDetailTab(tab) then self:RevealDetailContent(tab) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreDetailTab(string tab)
+		-- Returning to the member window (closing appearance) shows the page as it was, without a tab entrance.
+		self:ShowDetailTab(tab)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealDetailContent(string tab)
+		-- The card surface stays put and only what sits on it fades in. Fading the whole tab body let the black
+		-- member dim show through the card, so every tab switch flashed dark and rose 18 px (2026-10-16).
+		local view = self:GetContext("maintenance")
+		local body = tab == "GROWTH" and view.GrowthTab or (tab == "RECORD" and self:Control("MemberChrome/Record") or view.CharacterTab)
+		if not isvalid(body) or not body.Enable then return end
+		for _, child in ipairs(body.Children:ToTable()) do
+			if child.Enable and child.Name ~= "Surface" then
+				if child.CanvasGroupComponent == nil then child:AddComponent(CanvasGroupComponent) end
+				_UIMotionLogic:PlayTuned(child, "TAB_CONTENT_IN", { channels = "ALPHA" })
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowDetailTab(string tab)
 		-- Keeps local tabs out of L navigation history and locks unsaved custom edits.
 		local view = self:GetContext("maintenance")
-		if view.GetPolicyEditorMode() ~= "PRESET" then return end
+		if view.GetPolicyEditorMode() ~= "PRESET" then return false end
 		-- A tab press that lands after the member window closed would retarget the management screen to a
 		-- detail-only page, which the gallery cannot show: the screen went blank with no close (2026-10-15).
 		if self.Mode ~= "DETAIL" or _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" then
 			log_warning("DE-MAINT DETAIL_TAB_IGNORED tab=" .. tostring(tab) .. " mode=" .. tostring(self.Mode)
 				.. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
-			return
+			return false
 		end
 		self.DetailTab = tab
 		-- Content tabs do not rebuild or reorder the enclosing screen.
 		view.HideSkillTooltip()
 		view.SetCurrentTab(tab == "GROWTH" and "GROWTH" or "CHARACTER")
 		if view.GetTemp().maintenanceLoading == true then self:RenderDetail() else view.Render() end
-		local body = tab == "GROWTH" and view.GrowthTab or (tab == "RECORD" and self:Control("MemberChrome/Record") or view.CharacterTab)
-		_UIMotionLogic:RevealTabContent(body)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -796,6 +992,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		-- Reserve the same footer space on all tabs; only overview exposes actions.
 		self:Control("MemberChrome/Footer").Enable = self.DetailTab == "OVERVIEW"
 		for _, name in ipairs({"Promote","Instructor","Retire","Release"}) do self:Control("MemberChrome/Footer/"..name).ButtonComponent.Enable = self.DetailTab == "OVERVIEW" and not locked and character ~= nil and not character.retired and not character.runLocked end
+		self:RenderPromotionStatus()
 		if self.DetailTab == "GROWTH" then self:RenderGrowthControls() end
 		for _, name in ipairs({"PromotionButton","InstructorAssignButton","RetireButton","ReleaseButton","CharacterStatsText","CharacterStatusText"}) do self:Control("CharacterTab/DetailPanel/"..name).Enable = false end
 		self:Control("CharacterTab/AvatarPanel/CharacterNameText").Enable = false
@@ -1048,6 +1245,20 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Keep scrolling locked through the entrance, and cancel ownership as soon as this gallery closes.
+		if self._T.promotionRunning then
+			self._T.promotionClock = (self._T.promotionClock or 0) + delta
+			if self._T.promotionClock >= _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_CLOCK_REFRESH_SECONDS") then
+				self._T.promotionClock = 0
+				self:TickPromotionStatus()
+			end
+		end
+		if (self._T.shellOrderFrames or 0) > 0 then
+			self._T.shellOrderFrames -= 1
+			if self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
+				self:ApplyShellOrder(self:Control("Gallery").Parent)
+				if self._T.shellOrderFrames == 0 then log("DE-MAINT DETAIL_ORDER_REPLAYED") end
+			end
+		end
 		if self._T.galleryRenderPending and not self.Rendering then
 			local view=self:GetContext("maintenance")
 			if view~=nil and isvalid(view.ScreenRoot) and view.ScreenRoot.EnabledInHierarchy then self:Render() end

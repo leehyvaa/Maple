@@ -233,7 +233,8 @@ script AvatarAppearanceUILogic extends Logic
 		local signature = _HttpService:JSONEncode(appearance)
 		local previous = self.VisibleRequests[key]
 		if previous ~= nil and previous.signature == signature then
-			if previous.ready then avatar.Enable = true end
+			-- Still loading: stay hidden even if a caller enabled the avatar in between, or its bare default body shows.
+			avatar.Enable = previous.ready == true
 			return
 		end
 		local request = { signature = signature, ready = false }

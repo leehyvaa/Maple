@@ -1,4 +1,6 @@
-"""Promotion claims at a tier level cap keep the level and never bank discarded EXP.
+"""Promotion claims at a tier level cap grant exactly one level (a regular PENDING offer) and never bank
+discarded EXP. Until 2026-10-17 the claim kept the level; the user asked for Lv10 -> Lv11 with the normal
+level-up popups.
 
 Reuses the promotion-start fixture ports; adds actual XP/mastery, claim, fact
 routing and six-domain UoW methods. CSV hydration, JSON/Entity/clock, personality
@@ -229,13 +231,21 @@ function assertPromoted()
 	    assert(character.uniqueSkillsByStage[key] == id, "promotion rewrote an earned general unique skill")
 	end
     assert(character.overflowExp == 0)
-    -- The continuous level is kept; the next tier starts earning EXP from zero.
-    assert(character.level == beforeCharacter.level and character.exp == 0,
-        "promotion changed level: " .. tostring(character.level))
-    assert(character.pendingLevelUps.count == 0)
-    for _, offer in pairs(character.pendingLevelUps.offersById or {}) do
-        assert(type(offer) ~= "table" or offer.state ~= "PENDING", "promotion created a level-up offer")
+    -- 2026-10-17: the promotion crosses into the new tier (Lv10 -> Lv11) with one regular PENDING offer keyed
+    -- by the job; stats roll later through ResolveLevelUp, so they are unchanged here. EXP restarts from zero.
+    assert(character.level == beforeCharacter.level + 1 and character.exp == 0,
+        "promotion did not grant exactly one level: " .. tostring(character.level))
+    assert(character.pendingLevelUps.count == 1)
+    local pendingOffers = 0
+    for id, offer in pairs(character.pendingLevelUps.offersById or {}) do
+        if type(offer) == "table" and offer.state == "PENDING" then
+            pendingOffers = pendingOffers + 1
+            assert(id == "promotion:" .. claimJobId .. ":" .. character.characterId .. ":" .. tostring(character.level), id)
+            assert(offer.level == character.level and offer.offerId == id)
+        end
     end
+    assert(pendingOffers == 1, "promotion level-up offer count: " .. tostring(pendingOffers))
+    assert(pending:GetData().lifecycle.jobs[claimJobId].result.level == character.level)
     local beforeMastery, afterMastery = beforeCharacter.skillSlotMetadata.slot1, character.skillSlotMetadata.slot1
     assert(afterMastery.masteryLevel == beforeMastery.masteryLevel
         and afterMastery.masteryExp == beforeMastery.masteryExp, "overflow granted mastery twice")
@@ -262,7 +272,7 @@ class PromotionOverflowClaimRegression(unittest.TestCase):
         self.assertTrue(all(e == "DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs" for e in errors), errors)
         g.security_error_logs = lua.table()
 
-    def test_capped_exp_is_discarded_and_claim_keeps_level_at_each_promotion(self):
+    def test_capped_exp_is_discarded_and_claim_grants_one_level_at_each_promotion(self):
         for rank in range(int(life.GetMaxPromotion(life))):
             for amount in ("ZERO", "PARTIAL", "EXACT", "EXCESS"):
                 with self.subTest(rank=rank, amount=amount):

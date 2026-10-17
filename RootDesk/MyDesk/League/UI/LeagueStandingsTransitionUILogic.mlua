@@ -37,6 +37,8 @@ script LeagueStandingsTransitionUILogic extends Logic
 
 	property integer TierCardFinishTimerId = 0
 
+	property integer IntroSwapTimerId = 0
+
 	-- Band colours on the light standings surface; the home panel uses brighter tints of the same hues.
 	property string PromoteHex = "#1E9E4E"
 
@@ -123,6 +125,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 		self.CachedSettlement = settlement
 		self.BoardMode = ""
 		self.BoardFinish = nil
+		self:CancelIntroSwap()
 
 		-- Set initial ActionButton & Status text
 		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
@@ -331,6 +334,33 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 		self.BoardMode = "INTRO"
 		self.BoardFinish = onClosed
+		self:SetDismissEnabled(false)
+		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
+			self.ActionButtonEntity.ButtonComponent.Enable = false
+		end
+		-- The regular table fades out before the playoff field replaces it, instead of swapping rows in place.
+		local panel = self:FindWindowChild("StandingsPanel")
+		local outSeconds = self:MotionSeconds("FADE_OUT")
+		self:CancelIntroSwap()
+		if isvalid(panel) and outSeconds > 0 and not _ClientDisplaySettingsLogic:IsReducedMotion() then
+			_UIMotionLogic:Play(panel, "FADE_OUT")
+			local timerId = 0
+			timerId = _TimerService:SetTimerOnce(function()
+				if self.IntroSwapTimerId ~= timerId then return end
+				self.IntroSwapTimerId = 0
+				self:ShowPlayoffIntroBoard(board, onClosed)
+			end, outSeconds)
+			self.IntroSwapTimerId = timerId
+		else
+			self:ShowPlayoffIntroBoard(board, onClosed)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPlayoffIntroBoard(table board, any onClosed)
+		-- Writes the seeded playoff field into the faded-out table and settles it back in.
+		if self.BoardMode ~= "INTRO" or self.BoardFinish ~= onClosed then return end
 		self:RenderSeasonRewardStrip(nil)
 		self:ApplyBoardChrome(board)
 		self.ActiveZones = self:BuildBoardZones(board)
@@ -342,14 +372,33 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
 		self:SetStatusText(self:BuildBoardStatus(board))
-		self:SetDismissEnabled(false)
 		local panel = self:FindWindowChild("StandingsPanel")
 		if isvalid(panel) then
-			_UIMotionLogic:PlayTuned(panel, "PANEL_SETTLE", { channels = "SCALE" })
+			_UIMotionLogic:Play(panel, "PANEL_SETTLE")
 		end
 		log("DE-LEAGUE PLAYOFF_BOARD_INTRO teams=" .. tostring(#(board.rows or {}))
 			.. " matches=" .. tostring(board.totalMatches) .. " promote=" .. tostring(board.promoteSlots))
-		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelIntroSwap()
+		-- Drops a pending playoff table swap and returns the table to its resting opacity.
+		if self.IntroSwapTimerId > 0 then
+			_TimerService:ClearTimer(self.IntroSwapTimerId)
+			self.IntroSwapTimerId = 0
+		end
+		local panel = self:FindWindowChild("StandingsPanel")
+		if isvalid(panel) then
+			_UIMotionLogic:Cancel(panel)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number MotionSeconds(string presetId)
+		-- Reads an authored preset length so a timed hand-off matches the visible motion.
+		local preset = _UIMotionPresetCatalogLogic:Resolve(presetId, nil)
+		if preset == nil then return 0 end
+		return (preset.delaySeconds or 0) + (preset.durationSeconds or 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -414,6 +463,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 		self.BoardFinish = nil
 		self.TierCardOnClosed = nil
 		self.BoardMode = ""
+		self:CancelIntroSwap()
 		self:HideSeasonRewardPopup()
 		self:HideTierChangeCard()
 		self:SetDismissEnabled(true)
@@ -640,7 +690,8 @@ script LeagueStandingsTransitionUILogic extends Logic
 			self.PopupConfirmEntity.ButtonComponent.Enable = true
 		end
 		self:SetDismissEnabled(false)
-		popup.Enable = true
+		-- The backdrop fades in with the panel pop instead of darkening the standings in one frame.
+		_UIMotionLogic:Show(popup, "FADE_IN")
 		_UIMotionOverlayPresenterLogic:PresentReward(panel)
 		_UIMotionLogic:Cascade(itemsRoot, { delaySeconds = 0.26, staggerSeconds = 0.12, riseHeightRatio = 0.2 })
 		for _, entry in ipairs(labels) do
@@ -662,16 +713,33 @@ script LeagueStandingsTransitionUILogic extends Logic
 		if isvalid(self.PopupConfirmEntity) and self.PopupConfirmEntity.ButtonComponent ~= nil then
 			self.PopupConfirmEntity.ButtonComponent.Enable = false
 		end
-		local panel = _EntityService:GetEntityByPath(self.BasePath .. "/SeasonRewardPopup/Panel")
-		if isvalid(panel) then
-			_UIMotionLogic:Hide(panel, "POP_OUT")
-		end
-		log("DE-LEAGUE SEASON_REWARD_POPUP_CONFIRMED")
-		self.PopupFinishTimerId = _TimerService:SetTimerOnce(function()
+		self.PopupFinishTimerId = self:PlayOverlayExit("SeasonRewardPopup", function()
 			self.PopupFinishTimerId = 0
 			self:HideSeasonRewardPopup()
 			onClosed()
-		end, 0.14)
+		end)
+		log("DE-LEAGUE SEASON_REWARD_POPUP_CONFIRMED")
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PlayOverlayExit(string overlayName, any onDone)
+		-- The panel shrinks out while its backdrop fades, and the overlay is parked only once both are clear.
+		local overlay = _EntityService:GetEntityByPath(self.BasePath .. "/" .. overlayName)
+		local panel = isvalid(overlay) and overlay:GetChildByName("Panel") or nil
+		if isvalid(panel) then
+			_UIMotionLogic:Hide(panel, "POP_OUT")
+		end
+		if isvalid(overlay) then
+			_UIMotionLogic:Play(overlay, "FADE_OUT")
+		end
+		return _TimerService:SetTimerOnce(onDone, math.max(0.14, self:MotionSeconds("FADE_OUT")))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ParkOverlay(Entity overlay)
+		-- Stops the overlay fade and restores its resting opacity before it is disabled.
+		_UIMotionLogic:Cancel(overlay)
+		overlay.Enable = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -683,7 +751,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 		local popup = _EntityService:GetEntityByPath(self.BasePath .. "/SeasonRewardPopup")
 		if isvalid(popup) and popup.Enable then
-			popup.Enable = false
+			self:ParkOverlay(popup)
 			self:SetDismissEnabled(true)
 		end
 	end
@@ -773,7 +841,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 			self.TierCardConfirmEntity.ButtonComponent.Enable = true
 		end
 		self:SetDismissEnabled(false)
-		card.Enable = true
+		_UIMotionLogic:Show(card, "FADE_IN")
 		local panel = card:GetChildByName("Panel")
 		if verdict.kind == "PROMOTED" then
 			_UIMotionOverlayPresenterLogic:PresentReward(panel)
@@ -797,16 +865,12 @@ script LeagueStandingsTransitionUILogic extends Logic
 		if isvalid(self.TierCardConfirmEntity) and self.TierCardConfirmEntity.ButtonComponent ~= nil then
 			self.TierCardConfirmEntity.ButtonComponent.Enable = false
 		end
-		local panel = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard/Panel")
-		if isvalid(panel) then
-			_UIMotionLogic:Hide(panel, "POP_OUT")
-		end
-		log("DE-LEAGUE TIER_CHANGE_CARD_CONFIRMED")
-		self.TierCardFinishTimerId = _TimerService:SetTimerOnce(function()
+		self.TierCardFinishTimerId = self:PlayOverlayExit("TierChangeCard", function()
 			self.TierCardFinishTimerId = 0
 			self:HideTierChangeCard()
 			onClosed()
-		end, 0.14)
+		end)
+		log("DE-LEAGUE TIER_CHANGE_CARD_CONFIRMED")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -818,7 +882,7 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 		local card = _EntityService:GetEntityByPath(self.BasePath .. "/TierChangeCard")
 		if isvalid(card) and card.Enable then
-			card.Enable = false
+			self:ParkOverlay(card)
 			self:SetDismissEnabled(true)
 		end
 	end

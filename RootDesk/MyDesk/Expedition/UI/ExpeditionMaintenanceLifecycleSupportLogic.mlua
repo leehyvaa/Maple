@@ -739,9 +739,24 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local context = self:GetContext(sessionKey)
 		if context == nil then return true end
 		local temp = context.GetTemp()
+		local pendingAction = (operation == "AcceleratePromotion" or operation == "StartLifecycleJob")
+			and context.GetPendingCharacterAction() or ""
 		if envelope.ok ~= true then
 			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, context.GetSnapshot()) then
+				if operation == "AcceleratePromotion" and pendingAction == "ACCELERATE_WAIT" then
+					context.SetPendingCharacterAction("")
+					context.Render()
+				end
 				context.StatusText.Text = ""
+				return true
+			end
+			if operation == "AcceleratePromotion" and pendingAction == "ACCELERATE_WAIT" then
+				-- StatusText is hidden on the member window, so a refused instant completion is told in a notice
+				-- and its button is released instead of waiting forever.
+				context.SetPendingCharacterAction("")
+				context.Render()
+				context.StatusText.Text = ""
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code), "MAINTENANCE_PROMOTION_INSTANT_FAILED")
 				return true
 			end
 			if operation == "MarketReleaseQuote" then
@@ -773,6 +788,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if payload == nil then
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			if operation == "AcceleratePromotion" and pendingAction == "ACCELERATE_WAIT" then
+				context.SetPendingCharacterAction("")
+				context.Render()
+			end
 			if operation == "MarketReleaseQuote" then context.ReleaseConfirmButton.Entity.Enable = true end
 			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
 				or operation == "ReleaseLifecycleInstructor" then
@@ -811,6 +830,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			if _ExpeditionMaintenanceActionControllerLogic:TryAutoClaimPromotion(sessionKey, operation) then return true end
 			context.SetPendingCharacterAction("")
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
+			-- StatusText is hidden on the member window, so a started promotion tells the player it takes time.
+			if operation == "StartLifecycleJob" and pendingAction == "START_WAIT" then
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.maintenance.promotion.started"), "MAINTENANCE_PROMOTION_STARTED")
+			end
 		end
 		return true
 	end

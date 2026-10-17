@@ -419,7 +419,8 @@ script FacilityJobDomainLogic extends Logic
 		-- Grant the next general unique skill within the same idempotent promotion transaction.
 		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		local maximumUniqueSkillLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
-		if lifecycleRule == nil or maximumUniqueSkillLevel < 1 then
+		local maximumLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+		if lifecycleRule == nil or maximumUniqueSkillLevel < 1 or maximumLevel < 1 then
 			return { ok = false, code = "LIFECYCLE_RULE_INVALID" }
 		end
 		local acquired = _UniqueSkillEvolutionCatalogLogic:GrantPromotionSkill(character,
@@ -430,9 +431,28 @@ script FacilityJobDomainLogic extends Logic
 		character.promotion += 1
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
-		-- Promotion keeps the level and only lifts the level cap; EXP gained at the old cap was never banked.
+		-- EXP gained at the old cap was never banked.
 		character.exp = 0
 		character.overflowExp = 0
+		-- 2026-10-17: the promotion also crosses into the new tier (Lv10 -> Lv11). It queues the same PENDING offer an
+		-- EXP level-up does, so stats/skills roll on ResolveLevelUp and the regular level-up popups show them. The
+		-- claim itself is idempotent (CLAIMED job), and the offer id is keyed by the job, so a replay adds nothing.
+		local levelCap = math.min(maximumLevel, _CharacterLifecycleCatalogLogic:GetLevelCap(character.promotion))
+		character.level = character.level or 1
+		local promotionLevel = 0
+		if character.level < levelCap then
+			character.level += 1
+			promotionLevel = character.level
+			character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+			character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
+			character.pendingLevelUps.count = character.pendingLevelUps.count or 0
+			local offerId = "promotion:" .. tostring(job.jobId or "") .. ":" .. character.characterId .. ":" .. tostring(character.level)
+			if character.pendingLevelUps.offersById[offerId] == nil then
+				character.pendingLevelUps.offersById[offerId] = { offerId = offerId, level = character.level,
+					state = "PENDING", choices = { "BALANCED", "OFFENSE", "DEFENSE" } }
+				character.pendingLevelUps.count += 1
+			end
+		end
 		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
 			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))
 		if candidateTag == (character.personalityTag or "") then
@@ -441,7 +461,7 @@ script FacilityJobDomainLogic extends Logic
 		end
 		character.pendingPersonalityChoice = { schemaVersion = 1, state = "PENDING", promotion = character.promotion,
 			currentTag = character.personalityTag or "", candidateTag = candidateTag, operationId = "" }
-		job.result = { promotion = character.promotion, personalityCandidate = candidateTag,
+		job.result = { promotion = character.promotion, personalityCandidate = candidateTag, level = promotionLevel,
 			generalUniqueSkillId = acquired.skillId, generalUniqueSkillStage = math.min(maximumUniqueSkillLevel, character.promotion + 1) }
 		return { ok = true }
 	end

@@ -29,6 +29,7 @@ class GeneralUniqueAcquisition(unittest.TestCase):
             _CombatSkillCatalogLogic.EnsureLoaded = function() return true end
             _CharacterLifecycleCatalogLogic = {GetLifecycleRule=function() return {promotionPotentialCap=100} end,
                 GetLevelCap=function(_,promotion) return 10*(promotion+1) end, GetMaxPromotion=function() return 4 end}
+            _CharacterProgressionRepositoryLogic = {GetMaxLevel=function() return 50 end}
             _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end}
             _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic = {RollPersonalityTag=function() return 'TEST' end}

@@ -61,12 +61,9 @@ script WarehouseItemDialogLogic extends Logic
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Previous"),function() self.Page=math.max(1,self.Page-1); self:ShowPicker() end)
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Next"),function() self.Page+=1; self:ShowPicker() end)
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Engrave"),function() self:OpenEquipmentAction(false) end)
-		self:Bind(self:Control("Picker/Window/EquipmentDetail/Dismantle"),function() self:OpenEquipmentAction(true) end)
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Optimize"),function() self:ConfirmOptimization() end)
-		for i,category in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
-			local key=category
-			self:Bind(self:Control("Picker/Window/EquipmentDetail/Type"..tostring(i-1)),function() self:OpenEquipment(key) end)
-		end
+		-- The slot that opened the picker already fixes the category, and selling lives in the warehouse
+		-- (2026-10-17): the Type0~2 tabs and Dismantle stay disabled in the .ui and are not wired.
 		for _, key in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
 			local category = key
 			local entity = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/Equipment" .. key)
@@ -143,10 +140,10 @@ script WarehouseItemDialogLogic extends Logic
 		local root = self.Mode == "USE" and characterGrid or equipmentGrid
 		local grid = root.GridViewComponent
 		grid.ItemEntity = root:GetChildByName("Template")
-		self.Page=math.min(self.Page,math.max(1,math.ceil(#(self.Rows or {})/12)))
-		local offset=self.Mode=="EQUIP" and (self.Page-1)*12 or 0
+		self.Page=math.min(self.Page,math.max(1,math.ceil(#(self.Rows or {})/16)))
+		local offset=self.Mode=="EQUIP" and (self.Page-1)*16 or 0
 		grid.OnRefresh = function(index,entity) self:RenderCell(index+1+offset,entity) end
-		grid.TotalCount = self.Mode=="EQUIP" and math.min(12,#(self.Rows or {})-offset) or #(self.Rows or {})
+		grid.TotalCount = self.Mode=="EQUIP" and math.min(16,#(self.Rows or {})-offset) or #(self.Rows or {})
 		grid:Refresh(true,true)
 		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("choose_character") or (self:Copy("choose_equipment") .. " · " .. self:GetContext("default").SlotLabel(self.Category))
 		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm") or self:Copy("equip")
@@ -169,12 +166,31 @@ script WarehouseItemDialogLogic extends Logic
 			_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(entity:GetChildByName("Avatar"),row,true)
 		else
 			row.selected = index == self.SelectedIndex
-			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity,row)
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity,row,
+				_UIPresentationRuleCatalogLogic:GetNumber("EQUIPMENT_PICKER_STRIPE_SIDE_TRIM"))
 		end
 		local key = tostring(entity.Id)
 		local previous = self.CellConnections[key]
 		if previous ~= nil and isvalid(previous.entity) then previous.entity:DisconnectEvent(ButtonClickEvent,previous.connection) end
-		self.CellConnections[key] = {entity=entity,connection=entity:ConnectEvent(ButtonClickEvent,function() self:Select(index) end)}
+		self.CellConnections[key] = {entity=entity,index=index,connection=entity:ConnectEvent(ButtonClickEvent,function() self:Select(index) end)}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCellSelection(integer old, integer index)
+		-- Selection only swaps the card frame, like the warehouse cards. Refreshing the cells re-applied their icon
+		-- RUIDs, so the pooled card flashed the previously shown icon on every pick (2026-10-17).
+		local context = self:GetContext("default")
+		for _, cell in pairs(self.CellConnections or {}) do
+			if isvalid(cell.entity) and cell.entity.Enable and (cell.index == old or cell.index == index) then
+				local row = self.Rows[cell.index]
+				if row ~= nil then row.selected = cell.index == index end
+				if self.Mode == "USE" then
+					context.SetTabVisual(cell.entity.ButtonComponent, cell.index == index)
+				else
+					_ExpeditionMaintenancePresenterLogic:ApplyEquipmentSelectionState(cell.entity, cell.index == index)
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -212,10 +228,7 @@ script WarehouseItemDialogLogic extends Logic
 		end
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = allowed
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = status or self:Copy("unavailable")
-		local grid = self:Control(self.Mode == "USE" and "Picker/Window/CharacterGrid" or "Picker/Window/EquipmentGrid").GridViewComponent
-		local offset=self.Mode=="EQUIP" and (self.Page-1)*12 or 0
-		if old > offset and old <= offset+grid.TotalCount then grid:RefreshIndex(old-1-offset) end
-		grid:RefreshIndex(index-1-offset)
+		self:ApplyCellSelection(old, index)
 		if self.Mode=="EQUIP" then
 			local item=context.GetSnapshot().inventory.items[self.PendingItemId]
 			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text=_ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec(context.GetSnapshot(),item)
@@ -225,7 +238,6 @@ script WarehouseItemDialogLogic extends Logic
 			self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable = canOptimize
 			self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text = (item.optimizedCharacterId or "") ~= "" and _EquipmentOptimizationPresenterLogic:Copy("complete") or _EquipmentOptimizationPresenterLogic:Copy("action")
 			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=true
-			self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=true
 		end
 		log("DE-WAREHOUSE SELECT mode="..self.Mode.." index="..tostring(index).." allowed="..tostring(allowed))
 	end
@@ -243,11 +255,15 @@ script WarehouseItemDialogLogic extends Logic
 		if isvalid(header) then
 			local t=header.UITransformComponent
 			t.RectSize=Vector2(window.RectSize.x,t.RectSize.y)
+			-- The equipment picker has no title bar; only its X stays (2026-10-17). Item targeting keeps both.
+			header.Enable=not equip
 		end
-		self:Control("Picker/Window/Close").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)
+		self:Control("Picker/Window/Title").Enable=not equip
+		-- The detail card now starts level with the grid top; the X sits on its top-right corner (2026-10-17).
+		self:Control("Picker/Window/Close").UITransformComponent.anchoredPosition=equip and Vector2(528,296) or Vector2(658,352)
 		self:Control("Picker/Window/Title").UITransformComponent.anchoredPosition=equip and Vector2(-40,340) or Vector2(0,350)
 		self:Control("Picker/Window/Title").UITransformComponent.RectSize=equip and Vector2(1000,62) or Vector2(1200,62)
-		self:Control("Picker/Window/Status").UITransformComponent.anchoredPosition=equip and Vector2(292,226) or Vector2(0,-254)
+		self:Control("Picker/Window/Status").UITransformComponent.anchoredPosition=equip and Vector2(292,220) or Vector2(0,-254)
 		self:Control("Picker/Window/Status").UITransformComponent.RectSize=equip and Vector2(520,64) or Vector2(1260,62)
 		self:Control("Picker/Window/Confirm").UITransformComponent.anchoredPosition=equip and Vector2(156,-196) or Vector2(550,-344)
 		self:Control("Picker/Window/Unequip").UITransformComponent.anchoredPosition=equip and Vector2(428,-196) or Vector2(-550,-344)
@@ -256,14 +272,21 @@ script WarehouseItemDialogLogic extends Logic
 		self.SelectedIndex=0
 			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.warehouse.dialog.select_equipment")
-		local pages=math.max(1,math.ceil(#self.Rows/12))
+		local pages=math.max(1,math.ceil(#self.Rows/16))
 		self:Control("Picker/Window/EquipmentDetail/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
 		self:Control("Picker/Window/EquipmentDetail/Previous").ButtonComponent.Enable=self.Page>1
 		self:Control("Picker/Window/EquipmentDetail/Next").ButtonComponent.Enable=self.Page<pages
 		self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable=false
 		self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text=_EquipmentOptimizationPresenterLogic:Copy("action")
 		self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=false
-		self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=false
+		-- Optimization is still being checked: Maker only. Live centres Engrave under the detail card.
+		local optimizeVisible=_LaunchFeatureGateLogic:IsMakerOnlyVisible()
+		self:Control("Picker/Window/EquipmentDetail/Optimize").Enable=optimizeVisible
+		if not optimizeVisible then
+			local engrave=self:Control("Picker/Window/EquipmentDetail/Engrave").UITransformComponent
+			local card=self:Control("Picker/Window/EquipmentDetail/Card").UITransformComponent
+			engrave.anchoredPosition=Vector2(card.anchoredPosition.x,engrave.anchoredPosition.y)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -280,6 +303,7 @@ script WarehouseItemDialogLogic extends Logic
 	method void ConfirmOptimization()
 		-- Freeze the item, character and inventory version before the irreversible confirmation.
 		if self.Mode ~= "EQUIP" or self.Stage ~= "PICKER" or self.SelectedIndex == 0 then return end
+		if not _LaunchFeatureGateLogic:IsMakerOnlyVisible() then return end
 		if not self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable then return end
 		local context = self:GetContext("default")
 		local snapshot = context.GetSnapshot()

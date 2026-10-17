@@ -626,6 +626,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local view = self
 		local c = cIn
 		c.HandlePromotionAction = function() view:HandlePromotionAction() end
+		c.OpenInstantPromotion = function() return view:OpenInstantPromotion() end
+		c.ConfirmInstantPromotion = function(characterId) return view:ConfirmInstantPromotion(characterId) end
 		c.AssignFirstInstructor = function() view:AssignFirstInstructor() end
 		c.AssignSelectedInstructor = function() view:AssignSelectedInstructor() end
 		c.UnassignSelectedInstructor = function() view:UnassignSelectedInstructor() end
@@ -1253,6 +1255,17 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void HandlePromotionAction()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportHandlePromotionAction("default")
 	end
+
+	@ExecSpace("ClientOnly")
+	method table OpenInstantPromotion()
+		-- Quick panel 완료: claims a finished promotion, or returns the Time Accelerator quote to confirm.
+		return _ExpeditionMaintenanceActionControllerLogic:OpenInstantPromotion("default")
+	end
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmInstantPromotion(string characterId)
+		-- [예] of the Time Accelerator popup.
+		return _ExpeditionMaintenanceActionControllerLogic:ConfirmInstantPromotion("default", characterId)
+	end
 	@ExecSpace("ClientOnly")
 	method void AssignFirstInstructor()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportAssignFirstInstructor("default")
@@ -1508,8 +1521,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
-		-- A read's result is merged and decoded as one large frame, so it is sent only once the swap has settled.
-		if not _UITransitionStatusLogic:IsIdle() then return end
+		-- A read's result is merged and decoded as one large frame, so it is sent only once the swap has settled
+		-- (a black cover that already routed counts as settled: the read lands before the cover lifts).
+		if not _UITransitionStatusLogic:IsSwapSettled() then return end
 		if self._T.maintenanceLoadQueued == true then
 			self._T.maintenanceLoadQueued = false
 			self._T.maintenanceLoadSentAt = _UtilLogic.ElapsedSeconds
@@ -1888,6 +1902,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local context = {
 			bridge = self.Bridge,
 			currentVisit = function() return self._T.maintenanceOpenedAt or 0 end,
+			-- After the promotion's level-up popups the comparison reopens on the screen the claim came from.
+			reopen = function(screen)
+				if screen == "MEMBER_DETAIL" then
+					_UIScreenStateLogic:Navigate("OPEN_MEMBER_DETAIL", _HttpService:JSONEncode({ characterId = characterId, tab = "OVERVIEW" }))
+				else
+					_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
+				end
+			end,
 			refresh = function()
 				self._T.maintenanceLoadId = "ui-load-" .. _UtilLogic:NewGuid()
 				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false)

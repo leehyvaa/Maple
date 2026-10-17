@@ -27,6 +27,8 @@ script LeagueMatchSettlementUILogic extends Logic
 
 	property integer ChestTimerId = 0
 
+	property integer ChestCloseTimerId = 0
+
 	property string ChestPopupPath = "/ui/LeagueMatchSettlementUI/ScreenRoot/Window/RewardChestPopup"
 
 	@ExecSpace("ClientOnly")
@@ -334,7 +336,8 @@ script LeagueMatchSettlementUILogic extends Logic
 				end
 			end
 			self:RenderRewardChest(self.CachedSettlement.rewardChest)
-			self.ChestPopup.Enable = true
+			-- The chest backdrop fades in over the match table instead of darkening it in one frame.
+			_UIMotionLogic:Show(self.ChestPopup, "FADE_IN")
 		end)
 		if not opened then
 			log_warning("DE-LEAGUE REWARD_CHEST_OPEN_RECOVERED")
@@ -351,9 +354,38 @@ script LeagueMatchSettlementUILogic extends Logic
 		if _LeagueChestOpeningPresenterLogic:IsRunning() then _LeagueChestOpeningPresenterLogic:Finish() end
 		self:ClearChestRequest()
 		self.CloseChestAfterPick = false
+		if self.ChestCloseTimerId > 0 then
+			_TimerService:ClearTimer(self.ChestCloseTimerId)
+			self.ChestCloseTimerId = 0
+		end
 		if isvalid(self.ChestPopup) then
+			_UIMotionLogic:Cancel(self.ChestPopup)
 			self.ChestPopup.Enable = false
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FadeOutRewardChestPopup(any onClosed)
+		-- The picked chest popup fades out before the next stage takes the screen; repeat taps are ignored.
+		if self.ChestCloseTimerId > 0 then return end
+		local popup = self.ChestPopup
+		local preset = _UIMotionPresetCatalogLogic:Resolve("FADE_OUT", nil)
+		local seconds = preset ~= nil and (preset.delaySeconds + preset.durationSeconds) or 0
+		if not isvalid(popup) or not popup.Enable or seconds <= 0 or _ClientDisplaySettingsLogic:IsReducedMotion() then
+			self:HideRewardChestPopup()
+			onClosed()
+			return
+		end
+		if isvalid(self.ChestConfirmButton) and self.ChestConfirmButton.ButtonComponent ~= nil then
+			self.ChestConfirmButton.ButtonComponent.Enable = false
+		end
+		if _LeagueChestOpeningPresenterLogic:IsRunning() then _LeagueChestOpeningPresenterLogic:Finish() end
+		_UIMotionLogic:Play(popup, "FADE_OUT")
+		self.ChestCloseTimerId = _TimerService:SetTimerOnce(function()
+			self.ChestCloseTimerId = 0
+			self:HideRewardChestPopup()
+			onClosed()
+		end, seconds)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -672,8 +704,7 @@ script LeagueMatchSettlementUILogic extends Logic
 		end
 		log("DE-LEAGUE REWARD_CHEST_CLOSED id=" .. tostring(self.CachedSettlement ~= nil
 			and self.CachedSettlement.settlementId or ""))
-		self:HideRewardChestPopup()
-		_LeagueSettlementFlowLogic:OnStage1NextClicked()
+		self:FadeOutRewardChestPopup(function() _LeagueSettlementFlowLogic:OnStage1NextClicked() end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -686,6 +717,10 @@ script LeagueMatchSettlementUILogic extends Logic
 		end
 		self:ClearChestRequest()
 		self.CloseChestAfterPick = false
+		if self.ChestCloseTimerId > 0 then
+			_TimerService:ClearTimer(self.ChestCloseTimerId)
+			self.ChestCloseTimerId = 0
+		end
 		for slot, chestHandler in pairs(self.ChestHandlers) do
 			local button = self.ChestButtons[slot]
 			if isvalid(button) and chestHandler ~= nil then

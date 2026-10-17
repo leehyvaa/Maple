@@ -129,7 +129,9 @@ class UniqueSelectionInheritance(unittest.TestCase):
         self.h.load_class('CharacterGenerationCatalogLogic', {'StableHash'})
         self.h.load_class('DeterministicRandomLogic', {'LegacyCharacterHashV1', 'Djb2HashV1', 'Djb2HashFromSeedV1'})
         self.lua.execute('''
-            _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {promotionPotentialCap=100} end}
+            _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {promotionPotentialCap=100} end,
+                GetLevelCap=function(_,promotion) return 10*(promotion+1) end}
+            _CharacterProgressionRepositoryLogic={GetMaxLevel=function() return 50 end}
             _FacilityTrainingPolicyLogic={GetPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic={RollPersonalityTag=function() return 'TEST' end}
             _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1=function() return 1 end

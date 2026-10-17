@@ -196,7 +196,7 @@ class RetirementJourney(unittest.TestCase):
             routes.OPEN_MANAGEMENT({retirementInstructorId='INST_C1'})
             assert(view.CurrentTab=='INSTRUCTOR' and previews==0 and _MaintenanceInstructorLayoutLogic.Filter=='ALL')
             _UtilLogic.ElapsedSeconds=1
-            _UITransitionStatusLogic={IsIdle=function()return true end}
+            _UITransitionStatusLogic={IsIdle=function()return true end,IsSwapSettled=function()return true end}
             view.ScreenRoot={Enable=true};view.ActiveSkillTooltipIndex=0
             view._T.maintenanceLoadQueued=true;view._T.maintenanceLoadId='fresh-retirement'
             local readId,requireFresh=nil,false
