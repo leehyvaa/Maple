@@ -770,11 +770,18 @@ script RewardSummaryUILogic extends Logic
 		for order, card in ipairs(vanish.cards) do
 			local t = math.min(1, (vanish.elapsed - (order - 1) * vanish.step) / vanish.fade)
 			if t > 0 and isvalid(card.cell) then
+				local fx = self:TrackCellFx(card.cell)
 				if not card.started then
 					card.started = true
 					_AudioCueLogic:Play("REWARD_ITEM_POP")
+					-- The grade strip is a pixel raster the tint fade cannot reach; it lingered after its card
+					-- faded (2026-10-18), so it leaves the moment the card starts to go.
+					local stripe = _ItemGradePresentationLogic:GetGradeFrame(card.cell)
+					if isvalid(stripe) and stripe.Enable then
+						stripe.Enable = false
+						fx.hiddenStripe = stripe
+					end
 				end
-				local fx = self:TrackCellFx(card.cell)
 				local ease = t * (2 - t)
 				local transform = card.cell.UITransformComponent
 				transform.anchoredPosition = Vector2(fx.home.x, fx.home.y + 54 * ease)
@@ -906,6 +913,7 @@ script RewardSummaryUILogic extends Logic
 		local fx = self._T.cellFx ~= nil and self._T.cellFx[cell] or nil
 		if fx == nil then return end
 		self._T.cellFx[cell] = nil
+		if isvalid(fx.hiddenStripe) then fx.hiddenStripe.Enable = true end
 		if not isvalid(cell) then return end
 		self:ApplyCellAlpha(fx.colors, 1)
 		local transform = cell.UITransformComponent

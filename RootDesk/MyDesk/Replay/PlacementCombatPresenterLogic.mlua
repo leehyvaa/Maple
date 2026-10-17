@@ -29,6 +29,9 @@ script PlacementCombatPresenterLogic extends Logic
 	property table PendingEnd = nil
 	property boolean ApplyingImpact = false
 	property number CellMoveSeconds = 0.25
+	property number MaxCellMoveSeconds = 0.6
+	property number IsolatedCellMoveSeconds = 0.4
+	property number MoveIdleGraceSeconds = 0.15
 	property number BasicProjectileMinSeconds = 0.25
 	property number CasterEffectHeightRatio = 0
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
@@ -834,6 +837,7 @@ script PlacementCombatPresenterLogic extends Logic
 					_PlacementCombatEffectsPresenterLogic:UpdatePassiveEffects(record, delta * rate)
 				end
 				_PlacementCombatEffectsPresenterLogic:UpdateMotion(unitId, record, delta * rate)
+				self:UpdateIdleGrace(record, delta * actorRate)
 				self:UpdateHealthTrail(record, delta * rate)
 				self:UpdateDeath(unitId, record, delta * deathRate)
 			end
@@ -856,7 +860,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if move.replay and _CombatReplayDirectorLogic.IsPaused then continue end
 			local speed = move.replay and math.max(0.01, _CombatReplayDirectorLogic.Speed) or 1
 			move.elapsed += delta * speed
-			local progress = math.min(1, move.elapsed / self.CellMoveSeconds)
+			local progress = math.min(1, move.elapsed / (move.seconds or self.CellMoveSeconds))
 			local position = Vector2(move.start.x * (1 - progress) + move.target.x * progress,
 				move.start.y * (1 - progress) + move.target.y * progress)
 			self:WriteActorPosition(move.entity, move.hpText, move.cueText, position)
@@ -865,9 +869,9 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, record in pairs(self.Units or {}) do
 					if record.entity == move.entity and record.moving and not record.dead then
 						record.moving = false
-						if record.motionKind ~= nil then continue end
-						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
-						else _PlacementCombatEffectsPresenterLogic:MonsterState(record, "stand") end
+						-- Hold the walk briefly: the next step usually follows at once, and switching to stand
+						-- restarted the walk clip on every step (2026-10-18). UpdateIdleGrace settles to stand.
+						record.idleGraceSeconds = self.MoveIdleGraceSeconds
 					end
 				end
 				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
@@ -876,6 +880,37 @@ script PlacementCombatPresenterLogic extends Logic
 		if self.Active then
 			_PlacementCombatEffectsPresenterLogic:UpdateMonsterPoses(_CombatReplayDirectorLogic.IsPaused and 0 or delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateIdleGrace(table record, number delta)
+		-- Settles a finished step to stand only when no further step or action arrived during the grace.
+		if record.idleGraceSeconds == nil then return end
+		if record.moving or record.dead or record.hp <= 0 then
+			record.idleGraceSeconds = nil
+			return
+		end
+		record.idleGraceSeconds -= delta
+		if record.idleGraceSeconds > 0 then return end
+		record.idleGraceSeconds = nil
+		if record.motionKind ~= nil or not isvalid(record.entity) then return end
+		if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
+		else _PlacementCombatEffectsPresenterLogic:MonsterState(record, "stand") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ResolveCellMoveSeconds(table record, integer tick)
+		-- The server steps a chasing unit every few hundred ms; a glide that spans the gap between consecutive
+		-- steps reads as one walk instead of a 0.25 s dash and a pause per cell (2026-10-18).
+		local step = _CombatReplayDirectorLogic.ReplayStepSeconds
+		if step == nil or step <= 0 then step = 0.05 end
+		local gap = 0
+		if record.lastMoveTick ~= nil and tick ~= nil and tick > record.lastMoveTick then
+			gap = (tick - record.lastMoveTick) * step
+		end
+		record.lastMoveTick = tick
+		if gap > 0 and gap <= self.MaxCellMoveSeconds then return math.max(self.CellMoveSeconds, gap) end
+		return self.IsolatedCellMoveSeconds
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1165,12 +1200,16 @@ script PlacementCombatPresenterLogic extends Logic
 			record.cell = cue.cell
 			record.authoritativePosition=cue.x ~= nil and Vector2(cue.x,cue.y) or nil
 			record.moving = true
+			record.idleGraceSeconds = nil
+			local glide = self:ResolveCellMoveSeconds(record, cue.tick)
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			if record.authoritativePosition ~= nil then
 				local start=_PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 				self.Moves[record.entity.Id]={entity=record.entity,hpText=record.hpText,cueText=record.cueText,
 					start=start,target=record.authoritativePosition,cell=record.cell,elapsed=0,replay=true}
 			end
+			local move = self.Moves[record.entity.Id]
+			if move ~= nil then move.seconds = glide end
 			self:Render(record)
 			if record.motionKind ~= nil then return end
 			if record.avatar then

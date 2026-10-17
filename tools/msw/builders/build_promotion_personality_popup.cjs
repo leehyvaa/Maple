@@ -32,7 +32,8 @@ target.patch(to + '/Window', { rect_size: [960, 740] });
 for (const card of ['PreviousCard', 'CandidateCard']) {
   const base = to + '/Window/' + card;
   target.patch(base, { rect_size: [380, 480], pos: [card === 'PreviousCard' ? -220 : 220, -10] });
-  target.patch(base + '/OptionBox', { pos: [0, -64], rect_size: [340, 300], display_order: 0 });
+  // The description sits straight on the card: a second inner panel behind it read as a box in a box (2026-10-18).
+  target.patch(base + '/OptionBox', { pos: [0, -64], rect_size: [340, 300], display_order: 0, enable: false });
   target.patch(base + '/OptionText', { pos: [0, -78], rect_size: [300, 38], display_order: 2 });
   target.patch(base + '/DetailText', { pos: [0, -126], rect_size: [300, 220], display_order: 3 });
   target.patchComponent(base + '/DetailText', 'MOD.Core.TextGUIRendererComponent', {

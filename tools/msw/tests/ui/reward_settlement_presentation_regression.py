@@ -335,6 +335,8 @@ class RewardSettlementRegression(unittest.TestCase):
             leagueRules={LEAGUE_SCORE_VANISH_STEP_SECONDS=0.14,LEAGUE_SCORE_VANISH_FADE_SECONDS=0.45,
                 LEAGUE_SCORE_VANISH_MAX_SPAN_SECONDS=2.4,LEAGUE_SCORE_COUNT_MIN_SECONDS=0.8}
             _UIPresentationRuleCatalogLogic={GetNumber=function(_,id) local value=leagueRules[id];assert(value,id);return value end}
+            -- Each card's grade strip (a pixel raster the tint fade cannot reach).
+            _ItemGradePresentationLogic={GetGradeFrame=function(_,cell) cell.stripe=cell.stripe or entity();return cell.stripe end}
             function leagueReceipt(n,score)
                 local rows={}
                 for i=1,n do rows[i]={kind='RESOURCE_ITEM',resourceId=i%2==0 and 'low_mana_stone' or 'low_ore',
@@ -365,6 +367,23 @@ class RewardSettlementRegression(unittest.TestCase):
             assert(v.SettlementBreakdown.Text:find('기본 100 + 탐험 400',1,true))
             assert(not vrfIndex('MANA_CONVERT') and not vrfIndex('CRUMBLE') and not vrfIndex('REFLOW_DONE'))
             advance(0.3);v:Confirm();assert(complete==1 and #acquired==0)
+        ''')
+
+    def test_league_grade_strip_leaves_as_its_card_starts_to_vanish(self):
+        # 2026-10-18: the grade strip kept full opacity while its card faded, so it vanished last.
+        self.league_ports()
+        self.h.lua.execute('''
+            bindCells()
+            v:OpenFinalSettlement(leagueReceipt(5,{base=100,resource=0,rivalDefeat=0,bossBonus=0,total=100}))
+            assert(advanceUntil('LEAGUE_VANISH n=5',5))
+            local cells={};for i=1,5 do cells[i]=v.RowEntityByIndex[i] end
+            advance(0.02)
+            assert(cells[1].stripe and not cells[1].stripe.Enable and cells[1].FontColor.a>0.8,
+                'the strip goes first, while its card is still almost opaque')
+            assert(cells[5].stripe==nil,'a card that has not started keeps its strip')
+            local strips={};for i=1,5 do strips[i]=cells[i] end
+            assert(advanceUntil('COMPLETE phase=LEAGUE_SCORE',5))
+            for i=1,5 do assert(strips[i].stripe and strips[i].stripe.Enable,'recycled cells get their strip back '..i) end
         ''')
 
     def test_league_skip_and_reduced_motion_land_on_final_score(self):

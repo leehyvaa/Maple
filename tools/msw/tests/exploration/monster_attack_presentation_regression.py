@@ -129,6 +129,19 @@ class MonsterAttackPresentation(unittest.TestCase):
             assert(launches==1 and j.started)
         ''')
 
+    def test_ranged_windup_leans_back_without_trembling(self):
+        # 2026-10-18: the charge pose no longer oscillates vertically while it waits for the server launch.
+        self.h.lua.execute('''
+            local j=begin(true)
+            assert(not j.started and pose()~=nil)
+            local t=source.entity.UITransformComponent
+            for i=1,12 do
+                p:UpdateMonsterPoses(.017)
+                assert(t.anchoredPosition.y==0, 'windup trembled at step '..i)
+            end
+            assert(t.anchoredPosition.x<0, 'the lean-back is kept')
+        ''')
+
 
 class MonsterImageBaseline(unittest.TestCase):
     """Real presenter methods; resource/event/render geometry are explicit host ports."""
@@ -295,6 +308,74 @@ class MonsterImageBaseline(unittest.TestCase):
             sprite.FlipX=false;p:ApplyMonsterImageOffset(r);centered(.75)
             p:ReleaseMotion(r)
             assert(r.monsterImagePivotShift==nil and r.monsterImagePivotFlip==nil)
+        ''')
+
+
+class MonsterMotionCadence(unittest.TestCase):
+    """2026-10-18: walk steps glide into each other and monster swings keep their native speed."""
+
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('PlacementCombatPresenterLogic', only={'ResolveCellMoveSeconds', 'UpdateIdleGrace'})
+        self.h.lua.execute('''
+            MapleAvatarBodyActionState={Stand='STAND'}
+            states={}
+            _PlacementCombatEffectsPresenterLogic={MonsterState=function(_,r,s) table.insert(states,s) end}
+            _AvatarMotionPresenterLogic={PlayBodyActionState=function(_,e,s) table.insert(states,'avatar:'..s) end}
+            _CombatReplayDirectorLogic={ReplayStepSeconds=.05}
+            board=_PlacementCombatPresenterLogic
+        ''')
+
+    def test_consecutive_steps_glide_across_the_server_gap(self):
+        self.h.lua.execute('''
+            local r={entity={},hp=10}
+            assert(board:ResolveCellMoveSeconds(r,100)==board.IsolatedCellMoveSeconds)
+            assert(math.abs(board:ResolveCellMoveSeconds(r,110)-.5)<1e-9, 'a 10-tick gap glides for 0.5 s')
+            assert(board:ResolveCellMoveSeconds(r,112)==board.CellMoveSeconds, 'never faster than the base glide')
+            assert(board:ResolveCellMoveSeconds(r,160)==board.IsolatedCellMoveSeconds, 'a long pause is a new walk')
+            _CombatReplayDirectorLogic.ReplayStepSeconds=0
+            assert(math.abs(board:ResolveCellMoveSeconds(r,170)-.5)<1e-9, 'missing step falls back to 50 ms ticks')
+        ''')
+
+    def test_finished_step_settles_to_stand_only_after_the_grace(self):
+        self.h.lua.execute('''
+            local r={entity={},hp=10,idleGraceSeconds=board.MoveIdleGraceSeconds}
+            board:UpdateIdleGrace(r,.05); assert(#states==0)
+            -- The next step arrives in time: no stand, so the walk clip never restarts.
+            r.moving=true; board:UpdateIdleGrace(r,.05)
+            assert(r.idleGraceSeconds==nil and #states==0)
+            r.moving=false; r.idleGraceSeconds=board.MoveIdleGraceSeconds
+            board:UpdateIdleGrace(r,0); assert(#states==0, 'a paused replay holds the grace')
+            board:UpdateIdleGrace(r,1); assert(states[1]=='stand' and r.idleGraceSeconds==nil)
+            -- A swing that started meanwhile owns the pose; its completion restores locomotion itself.
+            r.idleGraceSeconds=.01; r.motionKind='ATTACK'; board:UpdateIdleGrace(r,1); assert(#states==1)
+            local a={entity={},hp=10,avatar=true,idleGraceSeconds=.01}
+            board:UpdateIdleGrace(a,1); assert(states[2]=='avatar:STAND')
+        ''')
+
+    def test_monster_swing_rate_never_slows_and_speeds_up_mildly(self):
+        h = create_harness()
+        h.load_class('PlacementCombatEffectsPresenterLogic', only={'RequestMotionWithCadence', 'ApplyMotionPlaybackRate',
+                                                                   'MonsterClipRate'})
+        h.lua.execute('''
+            _CombatReplayDirectorLogic={IsPaused=false,Speed=1}
+            _CombatVisualPresetCatalogLogic={GetMonsterPlayRate=function() return 1 end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)
+                assert(key=='COMBAT_MONSTER_ATTACK_CLIP_MAX_RATE',key) return 1.5 end}
+            local p=_PlacementCombatEffectsPresenterLogic
+            p.GetContext=function() return {GetGeneration=function() return 1 end,GetUnits=function() return {} end} end
+            p.ObserveMotion=function() end
+            p.ApplyMonsterImageOffset=function() end
+            p.MonsterState=function() end
+            local function swing(intervalMs, avatar)
+                local r={entity={SpriteGUIRendererComponent={},AvatarGUIRendererComponent={}},hp=10,avatar=avatar}
+                p:RequestMotionWithCadence('m',r,'ATTACK','t','',nil,intervalMs)
+                return r
+            end
+            local slow=swing(2000,false)
+            assert(slow.motionPlayRate==1 and slow.entity.SpriteGUIRendererComponent.PlayRate==1, 'long cooldown played slow')
+            assert(swing(250,false).motionPlayRate==1.5)
+            assert(math.abs(swing(800,false).motionPlayRate-1.25)<1e-9)
         ''')
 
 

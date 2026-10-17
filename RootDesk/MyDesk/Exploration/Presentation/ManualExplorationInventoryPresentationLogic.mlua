@@ -95,6 +95,11 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 
 	-- Ring entity id -> "cols:rows" of the border raster it currently holds.
 	property table KeepRingSignatures = {}
+	property integer KeepLockCols = 18
+	property integer KeepLockRows = 20
+	property number KeepLockInsetX = 11
+	property number KeepLockInsetY = 12
+	property number KeepLockTipMargin = 6
 
 	@ExecSpace("ClientOnly")
 	method void ApplyKeepSlotRing(Entity entity, boolean shown)
@@ -103,6 +108,7 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		local host = self:KeepRingHost(entity)
 		if not isvalid(host) then return end
 		local ring = host:GetChildByName("KeepRing", false)
+		self:ApplyKeepSlotLock(host, shown)
 		if not shown then
 			if isvalid(ring) then ring.Enable = false end
 			return
@@ -188,6 +194,169 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		end
 		ring.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
 		self.KeepRingSignatures[ring.Id] = signature
+	end
+
+	-- Padlock entity id -> its hover/tap connections (cells are recycled, so each padlock is wired once).
+	property table KeepLockHandlers = {}
+
+	@ExecSpace("ClientOnly")
+	method void ApplyKeepSlotLock(Entity host, boolean shown)
+		-- Small gold padlock on the keep cell's top-left corner (2026-10-18); hover or tap explains the slot.
+		local lock = host:GetChildByName("KeepLock", false)
+		if not shown then
+			if isvalid(lock) then
+				if lock.Enable then self:SetKeepSlotTip(lock, false) end
+				lock.Enable = false
+			end
+			return
+		end
+		if not isvalid(lock) then
+			lock = self:CreateKeepLock(host)
+			if not isvalid(lock) then return end
+		end
+		local transform = lock.UITransformComponent
+		transform.AnchorsMin = Vector2(0, 1)
+		transform.AnchorsMax = Vector2(0, 1)
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(self.KeepLockCols, self.KeepLockRows)
+		transform.anchoredPosition = Vector2(self.KeepLockInsetX, -self.KeepLockInsetY)
+		lock.Enable = true
+		_UILogic:SetSiblingIndex(transform, 1000000)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity CreateKeepLock(Entity host)
+		-- Same cloning route as the ring; the padlock is the one raycast target so it can receive hover.
+		local source = host:GetChildByName("GradeFrame", false)
+		if not isvalid(source) then source = host:GetChildByName("Inset", false) end
+		if not isvalid(source) then return nil end
+		local lock = source:Clone("KeepLock")
+		if not isvalid(lock) then return nil end
+		if lock.SpriteGUIRendererComponent ~= nil then lock:RemoveComponent("SpriteGUIRendererComponent") end
+		if lock.ButtonComponent ~= nil then lock:RemoveComponent("ButtonComponent") end
+		if lock.PixelGUIRendererComponent == nil then lock:AddComponent("PixelGUIRendererComponent") end
+		if lock.UITouchReceiveComponent == nil then lock:AddComponent("UITouchReceiveComponent") end
+		if lock.PixelGUIRendererComponent == nil or lock.UITouchReceiveComponent == nil then
+			log_error("DE-BAG KEEP_LOCK_FAILED cell=" .. tostring(host.Name))
+			lock:Destroy()
+			return nil
+		end
+		lock.PixelGUIRendererComponent.RaycastTarget = true
+		lock.PixelGUIRendererComponent:ResetWithColors(self.KeepLockCols, self.KeepLockRows, self:BuildKeepLockPixels())
+		self:WireKeepLock(lock)
+		return lock
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireKeepLock(Entity lock)
+		-- Hover shows the card on PC; a tap toggles it on touch screens.
+		if self.KeepLockHandlers[lock.Id] ~= nil then return end
+		self.KeepLockHandlers[lock.Id] = {
+			enter = lock:ConnectEvent(UITouchEnterEvent, function() self:SetKeepSlotTip(lock, true) end),
+			exit = lock:ConnectEvent(UITouchExitEvent, function() self:SetKeepSlotTip(lock, false) end),
+			down = lock:ConnectEvent(UITouchDownEvent, function()
+				local tip = self:FindKeepSlotTip(lock)
+				self:SetKeepSlotTip(lock, not (isvalid(tip) and tip.Enable))
+			end),
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindKeepSlotTip(Entity lock)
+		-- The card sits on InventoryRoot so the masked, scrolling grid never clips it.
+		local node = lock
+		while isvalid(node) do
+			if node.Name == "InventoryRoot" then return node:GetChildByName("KeepSlotTip", false) end
+			node = node.Parent
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetKeepSlotTip(Entity lock, boolean visible)
+		-- Opens the card just below and right of the padlock, kept inside the bag panel.
+		local tip = self:FindKeepSlotTip(lock)
+		if not isvalid(tip) then return end
+		local show = visible and lock.Enable and lock.EnabledInHierarchy
+		if tip.Enable == show then return end
+		if show then
+			local label = tip:GetChildByName("Label", false)
+			if isvalid(label) then
+				label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.keep_slot_tooltip")
+			end
+			local bag = tip.Parent.UITransformComponent
+			local point = bag:ToLocalPoint(lock.UITransformComponent:ToWorldPoint(Vector3(0, 0, 0)))
+			local size = tip.UITransformComponent.RectSize
+			local maxX = bag.RectSize.x / 2 - size.x - self.KeepLockTipMargin
+			local x = math.max(-bag.RectSize.x / 2 + self.KeepLockTipMargin, math.min(maxX, point.x - self.KeepLockTipMargin))
+			tip.UITransformComponent.anchoredPosition = Vector2(x, point.y - self.KeepLockRows / 2 - self.KeepLockTipMargin)
+			_UILogic:SetSiblingIndex(tip.UITransformComponent, 1000000)
+		end
+		tip.Enable = show
+		log("DE-BAG KEEP_SLOT_TIP visible=" .. tostring(show))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideKeepSlotTip(Entity inventoryRoot)
+		-- Session reset and screen changes must not leave the card open for the next run.
+		local tip = isvalid(inventoryRoot) and inventoryRoot:GetChildByName("KeepSlotTip", false) or nil
+		if isvalid(tip) then tip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildKeepLockPixels()
+		-- Anti-aliased gold padlock, one texel per UI pixel; rows run bottom to top like the other rasters.
+		local cols, rows = self.KeepLockCols, self.KeepLockRows
+		local outline = Color.FromHexCode("#4A3410")
+		local body = Color.FromHexCode("#F2C14E")
+		local shine = Color.FromHexCode("#FFE08A")
+		local shackle = Color.FromHexCode("#D9A63A")
+		local function cover(d) return math.max(0, math.min(1, 0.5 - d)) end
+		local function over(dst, color, alpha)
+			if alpha <= 0 then return dst end
+			local a = alpha + dst.a * (1 - alpha)
+			if a <= 0 then return dst end
+			local keep = dst.a * (1 - alpha) / a
+			local add = alpha / a
+			return Color(color.r * add + dst.r * keep, color.g * add + dst.g * keep, color.b * add + dst.b * keep, a)
+		end
+		local function box(px, py, centerX, centerY, halfX, halfY, radius)
+			local qx = math.abs(px - centerX) - (halfX - radius)
+			local qy = math.abs(py - centerY) - (halfY - radius)
+			local ox, oy = math.max(qx, 0), math.max(qy, 0)
+			return math.sqrt(ox * ox + oy * oy) + math.min(math.max(qx, qy), 0) - radius
+		end
+		-- Drawn on an 18x20 design grid (scaled to the raster) with a 1-texel margin for the dark outline:
+		-- body 13x9.5 with rounded corners, a thin open shackle arch above it and a round keyhole with a slot.
+		local sx, sy = 18 / cols, 20 / rows
+		local cx = 9
+		local bodyCenterY, bodyHalfX, bodyHalfY = 6.25, 6.5, 4.75
+		local bodyTop = bodyCenterY + bodyHalfY
+		local archY, archR, archHalf = 13, 4.1, 0.95
+		local pixels = {}
+		for row = 1, rows do
+			for col = 1, cols do
+				local px, py = (col - 0.5) * sx, (row - 0.5) * sy
+				local bodyD = box(px, py, cx, bodyCenterY, bodyHalfX, bodyHalfY, 2)
+				local shackleD
+				if py >= archY then
+					local dx, dy = px - cx, py - archY
+					shackleD = math.abs(math.sqrt(dx * dx + dy * dy) - archR) - archHalf
+				elseif py >= bodyCenterY then
+					shackleD = math.min(math.abs(px - (cx - archR)), math.abs(px - (cx + archR))) - archHalf
+				else
+					shackleD = 99 -- the legs end inside the body
+				end
+				local keyD = math.min(math.sqrt((px - cx) ^ 2 + (py - 7.6) ^ 2) - 1.75, box(px, py, cx, 4.9, 0.75, 1.7, 0))
+				local color = Color(0, 0, 0, 0)
+				color = over(color, outline, cover(math.min(bodyD, shackleD) - 1))
+				color = over(color, shackle, cover(shackleD))
+				color = over(color, py > bodyTop - 2 and shine or body, cover(bodyD))
+				color = over(color, outline, cover(math.max(keyD, bodyD + 1.5)))
+				pixels[#pixels + 1] = color
+			end
+		end
+		return pixels
 	end
 
 end

@@ -163,7 +163,9 @@ for (const n of ['','/Title','/Cost','/Cost/Icon','/Cost/Name','/Cost/Amount','/
   const yt=s.getComponent('ScreenRoot/Window/FacilityDialog/ScoutPanel'+n,'MOD.Core.TextGUIRendererComponent');
   panel[n]={rs:x.RectSize,ap:x.anchoredPosition,fs:xt&&xt.FontSize}; scout[n]={rs:y.RectSize,ap:y.anchoredPosition,fs:yt&&yt.FontSize};
 }
+const safe=require('./tools/msw/builders/lib/ui_nine_slice_policy.cjs').safeButtons;
 console.log(JSON.stringify({timer:t('/Timer'),instant:t('/Instant'),
+  safeArt:safe.has(b.getComponent(P+'/Instant','MOD.Core.SpriteGUIRendererComponent').ImageRUID.DataId),
   align:b.getComponent(P+'/Timer','MOD.Core.TextGUIRendererComponent').Alignment,panel,scout}));
 '''], cwd=ROOT, check=True, capture_output=True, text=True)
         data = json.loads(result.stdout.strip().splitlines()[-1])
@@ -171,6 +173,8 @@ console.log(JSON.stringify({timer:t('/Timer'),instant:t('/Instant'),
         for field in ('Scale', 'UIScale'):
             self.assertEqual((instant[field]['x'], instant[field]['y']), (0.4, 0.4), field)
         self.assertEqual((instant['Pivot']['x'], instant['Pivot']['y']), (1, 1))
+        # 2026-10-18: the 156px original sliced this short button with blocky side seams; it uses the safe copy.
+        self.assertTrue(data['safeArt'])
         # One row: the right-aligned countdown ends just left of the button, both on the Lv line.
         self.assertEqual(timer['anchoredPosition']['y'], instant['anchoredPosition']['y'])
         self.assertLess(timer['anchoredPosition']['x'], instant['anchoredPosition']['x'])
@@ -188,13 +192,16 @@ const b=UIBuilder.read('ui/ExpeditionMaintenanceUI.ui');
 const out={};
 for (const card of ['PreviousCard','CandidateCard']) {
   const order=n=>b._entityJson(b.find('ScreenRoot/PromotionPersonalityPopup/Window/'+card+'/'+n)).displayOrder;
-  out[card]={box:order('OptionBox'),detail:order('DetailText')};
+  out[card]={box:order('OptionBox'),detail:order('DetailText'),
+    boxEnabled:b._entityJson(b.find('ScreenRoot/PromotionPersonalityPopup/Window/'+card+'/OptionBox')).enable};
 }
 console.log(JSON.stringify(out));
 '''], cwd=ROOT, check=True, capture_output=True, text=True)
         data = json.loads(result.stdout.strip().splitlines()[-1])
         for card, order in data.items():
             self.assertGreater(order['detail'], order['box'], card)
+            # 2026-10-18: the text sits straight on the card; the inner box read as a panel inside a panel.
+            self.assertFalse(order['boxEnabled'], card)
 
 
 class PromotionGrowthHandoffRegression(unittest.TestCase):

@@ -177,7 +177,11 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local view = self:GetContext("default")
 		if view == nil then return end
 		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
-		if kind == "ATTACK" and impact ~= nil and impact.ready then self:RestoreLocomotion(record) return end
+		if kind == "ATTACK" and impact ~= nil and impact.ready then
+			-- A late hit cue for a finished shot must not cut a swing that is still playing (2026-10-18).
+			if record.motionKind == nil and record.pendingMotion == nil then self:RestoreLocomotion(record) end
+			return
+		end
 		if record.motionKind ~= nil or (record.motionStartWait or 0) > 0.000001
 			or (_CombatReplayDirectorLogic.IsPaused and view.IsPreview ~= true) or (record.hitStop or 0) > 0 then
 			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
@@ -203,6 +207,12 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		record.motionStartWait = 1 / maxMotions
 		record.motionPlayRate = kind == "ATTACK" and (basicIntervalMs or 0) > 0
 			and math.min(maxMotions, 1000 / basicIntervalMs) or 1
+		if not record.avatar then
+			-- Sprite monsters keep their native swing: a long cooldown only spaces swings out (it played them in slow
+			-- motion), and a fast cadence speeds them up only mildly, so one species never looks like two (2026-10-18).
+			local maxRate = _UIPresentationRuleCatalogLogic:GetNumber("COMBAT_MONSTER_ATTACK_CLIP_MAX_RATE")
+			record.motionPlayRate = math.max(1, math.min(maxRate, record.motionPlayRate))
+		end
 		record.motionSkillId = skillId or ""
 		record.motionOneShot, record.motionFinished = false, false
 		local replayRate = view.IsPreview == true and 1 or _CombatReplayDirectorLogic.IsPaused and 0 or math.max(0.01, _CombatReplayDirectorLogic.Speed or 1)
@@ -1485,7 +1495,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if pose.job.authoritative then
 			if pose.releaseAge == nil then
 				local t = math.min(1, pose.age / 0.2)
-				offset = pose.direction * (-10 * t) + Vector2(0, math.sin(pose.age * 55) * 2 * t)
+				-- A steady lean-back; the old 8.75 Hz shiver read as the monster trembling (2026-10-18).
+				offset = pose.direction * (-10 * t)
 				scaleX, scaleY, tilt = 1 + 0.1*t, 1 - 0.13*t, 11 * pose.sign * t
 			else
 				local t = math.min(1, pose.releaseAge / 0.36)
