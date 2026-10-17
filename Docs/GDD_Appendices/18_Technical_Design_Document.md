@@ -666,7 +666,7 @@ login/query/claim
 
 - 6개 능력치
 - 레벨 1~50 연속 (승급 차수별 상한 `PromotionProgressionData.levelCap` 10/20/30/40/50, 상한에서 얻은 경험치는 버림)
-- 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·레벨 유지, 승급 조건 사전 확인 팝업 지원)
+- 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·수령 시 레벨 +1, 승급 조건 사전 확인 팝업 지원)
 - 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
 - 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극(`ULTIMATE` 등급, 액티브·패시브 무관) 허용 여부다. 패시브는 모든 슬롯에 들어간다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다. 5번은 궁극·추가 보유 고유·전승·일반~전설 액티브/패시브를 모두 받는 공용 슬롯이며, 로더는 `topAllowed` 슬롯이 `activeAllowed`가 아니면 거부한다
 - 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
@@ -677,7 +677,7 @@ login/query/claim
 
 CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 복사한다.
 
-승급 완료는 기존 `personalityTag`를 바꾸지 않고 이전/후보 태그를 비교하는 `pendingPersonalityChoice`를 생성한다. 승급 직후 popup에서 새 후보 적용을 저장한 경우에만 태그를 바꾼다. 닫기·ESC·화면 이탈은 이전 성격 유지로 종결하며, 미결정 상태의 강제종료는 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`에서 `RESOLVED`/`appliedCandidate=false`로 종결하고 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존한다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
+승급 수령(`FacilityJobDomainLogic.ClaimJob_HandlePromote`)은 경험치·`overflowExp`를 0으로 만들고 새 상한(`min(GetMaxLevel, GetLevelCap(promotion))`) 아래이면 레벨을 1 올린 뒤 `pendingLevelUps.offers`에 `promotion:<jobId>:<characterId>:<level>` PENDING 제안을 더한다(`job.result.level` 기록). 작업이 CLAIMED가 되므로 재시도해도 다시 오르지 않고, 능력치·스킬은 기존 `ResolveLevelUp`이 굴린다. 이미 수령된 과거 승급은 소급하지 않는다. 승급 완료는 기존 `personalityTag`를 바꾸지 않고 이전/후보 태그를 비교하는 `pendingPersonalityChoice`를 생성한다. 승급 레벨업 결과를 마친 뒤 popup에서 새 후보 적용을 저장한 경우에만 태그를 바꾼다. 닫기·ESC·화면 이탈은 이전 성격 유지로 종결하며, 미결정 상태의 강제종료는 다음 로그인 `AccountMigrationLogic.CloseUnresolvedPromotionChoices`에서 `RESOLVED`/`appliedCandidate=false`로 종결하고 기존 bootstrap write batch에 포함한다. 이미 `RESOLVED`인 명시적 선택은 보존한다. 일반 스냅샷·코스메틱 저장 경로에서는 이 종결 처리를 실행하지 않는다.
 
 이름·외형 변경은 변경권 1개 차감과 `Characters` 변경을 같은 UoW로 저장한다. 캐릭터 메타 처리 이력이 먼저 정리됐더라도 `rename:<operationId>` 또는 `appearance:<operationId>` 지갑 영수증이 남아 있으면 재전송은 재차감뿐 아니라 이름·외형 재적용과 해당 변경을 위한 commit도 하지 않는다. Application은 `SpendWalletOnce`의 `ok`와 `mutated`를 구분하며 새 차감(`mutated=true`)에만 변경을 적용한다. 정상적인 새 요청 비용, 실패 시 두 aggregate 복원, 기존 이력 보관 한도와 응답 스냅샷의 별도 갱신 경계는 유지한다.
 
@@ -934,7 +934,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 `AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
 
-수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`의 인접 첫걸음 변환과 기존 `REST → USE_NODE` 별칭은 유지합니다. NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`AMBUSH`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`는 인접 첫걸음으로 변환하고, 플레이어 버튼이 없는 `REST`·`USE_NODE`는 야영(`WAIT`)으로 바꿉니다(2026-10-16). NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../../Archive/Operations/20261008/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 
@@ -1606,7 +1606,7 @@ stop
 | RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 판매식 적용 |
 | RequestGetEquipmentSpecs | 보상 칸 장비 툴팁용 읽기 전용 조회. 템플릿 ID 최대 32개의 카탈로그 기본 `slot`·`bonuses`만 반환하고 계정 데이터는 읽거나 쓰지 않음 (2026-10-10) |
 | RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. Character bridge 소유권·rate 정책을 통과해야 실행하며 저장 실패 시 두 잔액·receipt를 함께 복구. 캐릭터 선택 불필요, 중복 요청은 현재 자원 버전 반환 |
-| RequestAcceleratePromotionJob | 폐지된 요청. FEATURE_DISABLED를 반환하며 재화를 소비하지 않음 |
+| RequestAcceleratePromotionJob | RUNNING 승급에 시간가속기 1개(무료분 우선)를 소비해 READY로 만든다. 수령은 하지 않으며 플레이어가 [완료]로 따로 수령한다. 보유 부족·RUNNING 아님은 무차감 거절 |
 
 모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 스카우트·성장·장비·시장·우편·연맹·시즌 RPC도 같은 Bridge와 검증 순서를 사용한다.
 

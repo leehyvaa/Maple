@@ -415,7 +415,7 @@
 | `DUNGEON_ELITE_COUNT_MAX` | 2 | 정예 노드 최대 정예 수 |
 | `DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP` | 5000 | 침략 정예의 주는 피해 ×0.5. 평상시 정예는 던전별 JSON을 사용 |
 | `DUNGEON_ELITE_ENTRY_DAMAGE_TAKEN_BP` | 15000 | 침략 정예의 받는 피해 ×1.5. 평상시 정예는 10000(중립) |
-| `DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON` | 던전별 BP | 평상시 정예 2기 상대 평균 HP 손실 50% 목표. 1..50000, 10000이 중립이며 미등록 던전도 중립 |
+| `DUNGEON_ELITE_ENTRY_DAMAGE_DONE_BP_JSON` | 던전별 BP | 평상시 정예 2기 상대 평균 HP 손실 65% 목표. 1..50000, 10000이 중립이며 미등록 던전도 중립 |
 | `DUNGEON_ELITE_DEBUFF_BP_JSON` | `{}` | 이전 HP·공격·마법 약화 키는 호환용 빈 행만 유지하며 생성 경로에서 사용하지 않음 |
 | `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 히든 보스 HP·공격·마법 던전별 배율 bp(1~50000). 공용 히든 등급 약화 뒤에 곱함. 실제 스킬을 포함해 HP·공격·마법 ×1.5인 일반 보스와 비교한 남은 HP 비율 차이를 0에 가깝게 맞춤 |
 | `DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 차원 보스 던전별 배율 bp(1~50000). 공용 차원 규칙 뒤에 곱함. HP·공격·마법 ×2인 일반 보스와 같은 방식으로 비교 |

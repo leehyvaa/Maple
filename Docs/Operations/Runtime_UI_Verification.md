@@ -687,7 +687,7 @@ owned_item_catalog_visibility_regression.py의 MaintenanceBrowseSelection 신규
 
 ### 흰색 상세 바탕 유지·카드 아바타 추가 이동
 
-미선택 진입의 의도는 바탕 숨김이 아닌 내용 비움이다. `SetQuickContentVisible`은 정비 Quick 루트와 흰색 배경을 유지하고 초상화·이름·레벨·별·그래프·상세 버튼만 선택 여부로 표시한다. Quick 전체를 순차 채움/등장 대상으로 올리지 않는다. 창고 CurrentPanel과 GrowthItemTooltip도 루트/배경을 유지하며 이름·아이콘·능력치·각인·설명·작업 버튼만 숨긴다. 텍스트와 배경을 공유하는 GrowthItemTooltip에서는 TextGUIRendererComponent만 선택 여부로 켜고 SpriteGUIRendererComponent는 유지한다.
+미선택 진입의 의도는 바탕 숨김이 아닌 내용 비움이다. `SetQuickContentVisible`은 정비 Quick 루트와 흰색 배경을 유지하고 이름·레벨·별·그래프·상세 버튼만 선택 여부로 표시한다. 초상화는 미선택 때 숨기기만 하고, 켜는 것은 `RenderQuickPanel`의 `ApplyVisible`이 외형 적용을 마친 뒤에만 한다(먼저 켜면 기본 맨몸 아바타가 약 0.5초 보였다, 2026-10-17). Quick 전체를 순차 채움/등장 대상으로 올리지 않는다. 창고 CurrentPanel과 GrowthItemTooltip도 루트/배경을 유지하며 이름·아이콘·능력치·각인·설명·작업 버튼만 숨긴다. 텍스트와 배경을 공유하는 GrowthItemTooltip에서는 TextGUIRendererComponent만 선택 여부로 켜고 SpriteGUIRendererComponent는 유지한다.
 
 왼쪽 카드의 Portrait 위치는 y 1.5→-4.5로 6px(확대 높이 130의 약 5%) 내렸다. 부모 마스크는 그대로 유지하며 초상화 중심은 카드 기준 y 34, 발 기준선은 이름 띠 상단 y -31이다. 빌더의 재적용 경로도 같은 위치를 보존한다. 기하 회귀 3건과 미선택/흰색 바탕 회귀 5건이 통과했고 UIBuilder lint 오류 0을 확인했다.
 
