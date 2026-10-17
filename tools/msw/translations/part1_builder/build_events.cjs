@@ -14,15 +14,15 @@ const eventDict = {
   },
   "event.altar.body": {
     ja: "古い祭壇の溝に沿って微かな光が流れています。香り高い花一輪、あるいは怨嗟の結晶5個があれば、この下に眠る存在を目覚めさせられそうです。",
-    "zh-cn": "古老祭坛的凹槽中流淌着微弱的光芒。一朵芳香的花朵，或是五颗怨念结晶，似乎能唤醒沉睡于此的存在。",
-    "zh-tw": "古老祭壇的凹槽中流淌著微弱的光芒。一朵芳香的花朵，或是五顆怨念結晶，似乎能喚醒沉睡於此的存在。",
+    "zh-cn": "古老祭坛的凹槽中流淌着微弱的光芒。一朵芳香的花朵，或是五颗怨恨结晶，似乎能唤醒沉睡于此的存在。",
+    "zh-tw": "古老祭壇的凹槽中流淌著微弱的光芒。一朵芳香的花朵，或是五顆怨恨結晶，似乎能喚醒沉睡於此的存在。",
     es: "Una tenue luz recorre las ranuras del antiguo altar. Una flor fragante o cinco cristales de resentimiento podrían despertar al ser que duerme debajo."
   },
   "event.altar.crystal": {
-    ja: "怨嗟の結晶を祭壇の上に捧げる",
+    ja: "怨嗟の結晶を祭壇に捧げる",
     "zh-cn": "将怨念结晶供奉于祭坛上",
     "zh-tw": "將怨念結晶供奉於祭壇上",
-    es: "Colocar los cristales de resentimiento en el altar"
+    es: "Ofrendar cristales de resentimiento en el altar"
   },
   "event.altar.flower": {
     ja: "{0}を祭壇の上に捧げる",
@@ -66,9 +66,9 @@ const eventDict = {
   // event.fairy_dialogue.*
   "event.fairy_dialogue.result.failure": {
     ja: "言葉が通じません。妖精たちが怒り出しました！\n50ティックの間、与えるダメージが12%減少します。",
-    "zh-cn": "沟通毫无结果。妖精们发怒了！\n在50嘀嗒内造成的伤害减少12%。",
-    "zh-tw": "溝通毫無結果。妖精們發怒了！\n在50嘀嗒內造成的傷害減少12%。",
-    es: "La conversación no lleva a ninguna parte. ¡Las hadas se enfadaron!\nEl daño infligido se reduce en un 12% durante 50 pulsos."
+    "zh-cn": "沟通毫无结果。妖精们发怒了！\n50 tick内造成的伤害减少12%。",
+    "zh-tw": "溝通毫無結果。妖精們發怒了！\n50 tick內造成的傷害減少12%。",
+    es: "La conversación no lleva a ninguna parte. ¡Las hadas se enfadaron!\nEl daño infligido se reduce en un 12% durante 50 tics."
   },
   "event.fairy_dialogue.result.pass": {
     ja: "妖精たちの邪魔をせず静かに通り過ぎました。",
@@ -85,19 +85,19 @@ const eventDict = {
     es: "Descubrieron un manantial que brilla con una luz mística en la oscuridad. ¿Descansamos aquí un momento?"
   },
   "event.life_spring.result.failure": {
-    ja: "水に触れた瞬間、冷たい呪いが体を貫いた。汚染された泉だった！パーティ全員が最大HPの30%のダメージを受けた。これから50ティックの間、受けるダメージが20%増加する。",
-    "zh-cn": "触碰到泉水的瞬间，刺骨的诅咒侵入了体内。这是一口被污染的泉水！全队队员受到了相当于最大生命值30%的伤害。接下来的50嘀嗒内，受到的伤害增加20%。",
-    "zh-tw": "觸碰到泉水的瞬間，刺骨的詛咒侵入了體內。這是一口被污染的泉水！全隊隊員受到了相當於最大生命值30%的傷害。接下來的50嘀嗒內，受到的傷害增加20%。",
-    es: "En el instante en que tocaron el agua, una gélida maldición penetró en sus cuerpos. ¡Era un manantial contaminado! Todos los miembros del grupo recibieron un daño equivalente al 30% de sus PS máximos. Sufrirán un 20% más de daño durante los próximos 50 pulsos."
+    ja: "水に触れた瞬間、冷たい呪いが体を貫きました。汚染された泉でした！パーティ全員が最大HPの30%のダメージを受け、50ティックの間、受けるダメージが20%増加します。",
+    "zh-cn": "触碰到泉水的瞬间，刺骨的诅咒侵入了体内。这是一口被污染的泉水！全队队员受到了相当于最大生命值30%的伤害，且50 tick内受到的伤害增加20%。",
+    "zh-tw": "觸碰到泉水的瞬間，刺骨的詛咒侵入了體內。這是一口被污染的泉水！全隊隊員受到了相當於最大生命值30%的傷害，且50 tick內受到的傷害增加20%。",
+    es: "En el instante en que tocaron el agua, una gélida maldición penetró en sus cuerpos. ¡Era un manantial contaminado! Todos los miembros del grupo recibieron un daño equivalente al 30% de sus PS máximos y sufrirán un 20% más de daño durante 50 tics."
   },
   "event.life_spring.result.pass": {
-    ja: "泉の気配がどこか怪しい。水に手を触れず、道を急いだ。",
+    ja: "泉の気配がどこか怪しいため、水に手を触れず先を急ぎました。",
     "zh-cn": "泉水的气息隐约有些可疑。没有触碰泉水，匆匆赶路。",
     "zh-tw": "泉水的氣息隱約有些可疑。沒有觸碰泉水，匆匆趕路。",
     es: "El aura del manantial resulta sospechosa. Sin tocar el agua, el grupo apresuró el paso."
   },
   "event.life_spring.result.success": {
-    ja: "温かい光が体を包み込み、傷がすっかり癒えた。ここは生命の泉だった！パーティ全員の軽傷・重傷とHPを完全に回復した。",
+    ja: "温かい光が体を包み込み、傷がすっかり癒えました。ここは生命の泉でした！パーティ全員の軽傷・重傷とHPをすべて回復しました。",
     "zh-cn": "温暖的光芒笼罩全身，伤口完全愈合。这里是生命之泉！完全恢复了全队队员的轻伤、重伤和生命值。",
     "zh-tw": "溫暖的光芒籠罩全身，傷口完全癒合。這裡是生命之泉！完全恢復了全隊隊員的輕傷、重傷和生命值。",
     es: "Una cálida luz envolvió los cuerpos y las heridas sanaron por completo. ¡Este era un Manantial de Vida! Se recuperaron por completo las heridas leves y graves y los PS de todos los miembros del grupo."
@@ -299,7 +299,7 @@ const eventDict = {
     es: "Desviar"
   },
   "event.choice.evt_collapsed_mine.force_mine": {
-    ja: "強制作掘",
+    ja: "強制採掘",
     "zh-cn": "强行开采",
     "zh-tw": "強行開採",
     es: "Minería forzada"

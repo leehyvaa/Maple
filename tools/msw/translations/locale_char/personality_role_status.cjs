@@ -77,10 +77,10 @@ module.exports = {
     "es": "Cauteloso"
   },
   "personality.charismatic.description": {
-    "ja": "気高い品格と模範的な振る舞いで、周囲の仲間の士気を高めます。",
-    "zh-cn": "以高洁的气度与榜样鼓舞身边同伴的士气。",
-    "zh-tw": "以高潔的氣度與榜樣鼓舞身邊同伴的士氣。",
-    "es": "Inspira y eleva la moral de los aliados con gracia noble y ejemplar."
+    "ja": "優れた統率力で隊員たちを率い、パーティの士気を高めます。",
+    "zh-cn": "以出色的统率力率领队员，提升队伍的士气。",
+    "zh-tw": "以出色的統率力率領隊員，提升隊伍的士氣。",
+    "es": "Lidera a los miembros con un mando excepcional y eleva la moral del grupo."
   },
   "personality.charismatic.name": {
     "ja": "高潔さ",
@@ -131,10 +131,10 @@ module.exports = {
     "es": "Compasivo"
   },
   "personality.cunning.description": {
-    "ja": "敵の隙や弱点を鋭く捉え、奇襲の一撃を浴びせます。",
-    "zh-cn": "敏锐洞悉敌人的破绽与弱点，发动突袭一击。",
-    "zh-tw": "敏銳洞悉敵人的破綻與弱點，發動突襲一擊。",
-    "es": "Aprovecha los puntos débiles del enemigo para asestar un golpe sorpresa."
+    "ja": "巧妙に敵の隙を突き、致命的な奇襲を仕掛けます。",
+    "zh-cn": "巧妙地钻入敌人的破绽，发动致命的奇袭。",
+    "zh-tw": "巧妙地鑽入敵人的破綻，發動致命的奇襲。",
+    "es": "Se infiltra con astucia en las brechas del enemigo para asestar un ataque sorpresa letal."
   },
   "personality.cunning.name": {
     "ja": "鋭敏さ",
@@ -275,10 +275,10 @@ module.exports = {
     "es": "Estadísticas prácticas de los aliados +{value} (excepto uno mismo)"
   },
   "personality.effect.party_luck_calc": {
-    "ja": "パーティ幸運計算値 {value}",
-    "zh-cn": "队伍幸运计算值 {value}",
-    "zh-tw": "隊伍幸運計算值 {value}",
-    "es": "Cálculo de suerte del grupo {value}"
+    "ja": "パーティ幸運ボーナス {value}",
+    "zh-cn": "队伍幸运加成 {value}",
+    "zh-tw": "隊伍幸運加成 {value}",
+    "es": "Bonificación de suerte del grupo {value}"
   },
   "personality.effect.physical_damage": {
     "ja": "物理ダメージ {value}%",

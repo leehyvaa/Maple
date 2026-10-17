@@ -138,10 +138,10 @@ module.exports = {
     "es": "Vacío"
   },
   "ui.skillchoice.053": {
-    "ja": "すべての候補をスキップしました。枠が満杯の場合は破片に分解できます。",
-    "zh-cn": "已跳过所有候选。如果槽位已满，可以分解为碎片。",
-    "zh-tw": "已略過所有候選。如果欄位已滿，可以分解為碎片。",
-    "es": "Se han omitido todos los candidatos. Si las casillas están llenas, puedes desmontarlos en fragmentos."
+    "ja": "すべての候補をスキップしました。枠が満杯の場合は新しいスキルを拒否して熟練の石を受け取れます。",
+    "zh-cn": "已跳过所有候选。若槽位已满，可拒绝新技能并获得熟练之石。",
+    "zh-tw": "已略過所有候選。若欄位已滿，可拒絕新技能並獲得熟練之石。",
+    "es": "Se han omitido todos los candidatos. Si las casillas están llenas, puedes rechazar la habilidad nueva y recibir piedras de maestría."
   },
   "ui.skillchoice.054": {
     "ja": "空き枠があるため、スキルを1つ装備する必要があります。最初から選び直してください。",
@@ -225,13 +225,13 @@ module.exports = {
     "ja": "\" スキルを \"",
     "zh-cn": "\" 技能替换为 \"",
     "zh-tw": "\" 技能替換為 \"",
-    "es": "\" por \""
+    "es": "\" se sustituirá por \""
   },
   "ui.skillchoice.068": {
     "ja": "に入れ替えますか？",
     "zh-cn": "吗？",
     "zh-tw": "嗎？",
-    "es": "\"? ¿Continuar?"
+    "es": ". ¿Continuar?"
   },
   "ui.skillchoice.069": {
     "ja": "入れ替え",
@@ -259,9 +259,9 @@ module.exports = {
   },
   "ui.skillchoice.073": {
     "ja": "個まで装備できます。",
-    "zh-cn": "个。\"",
-    "zh-tw": "個。\"",
-    "es": " habilidades activas.\""
+    "zh-cn": "个。",
+    "zh-tw": "個。",
+    "es": "\" habilidades activas.\""
   },
   "ui.skillchoice.074": {
     "ja": "確認",
@@ -342,10 +342,10 @@ module.exports = {
     "es": "Confirmar · Usar 1 piedra de habilidad"
   },
   "ui.skillchoice.loadout.confirm_stone_body": {
-    "ja": "スキルストーン1個使用 · 重複スキルブックは等級別の熟練の石に変換",
-    "zh-cn": "使用1个技能石 · 重复技能书将转化为各品级熟练之石",
-    "zh-tw": "使用1個技能石 · 重複技能書將轉化為各品級熟練之石",
-    "es": "Usa 1 piedra de habilidad · Los libros duplicados se convierten en piedras de maestría según el grado"
+    "ja": "スキルストーン1個使用 · 重複スキルストーンは等級別の熟練の石に変換",
+    "zh-cn": "使用1个技能石 · 重复技能石将转化为各品级熟练之石",
+    "zh-tw": "使用1個技能石 · 重複技能石將轉化為各品級熟練之石",
+    "es": "Usa 1 piedra de habilidad · Las piedras de habilidad duplicadas se convierten en piedras de maestría según el grado"
   },
   "ui.skillchoice.loadout.confirm_unique": {
     "ja": "確認 · 一般固有スキル装備",
@@ -630,10 +630,10 @@ module.exports = {
     "es": "Ciclo automático ●"
   },
   "ui.skillchoice.showcase.drop_detail": {
-    "ja": "%s スキルブック · %s 撃破報酬\n%s\n補正前の確率 · 貢献度・幸運・回収条件を適用\n本1冊消費 → 同じスキルを習得・装備",
-    "zh-cn": "%s 技能书 · %s 击杀奖励\n%s\n修正前概率 · 适用贡献度、幸运与回收条件\n消耗1本书 → 习得并装备相同技能",
-    "zh-tw": "%s 技能書 · %s 擊殺獎勵\n%s\n修正前機率 · 套用貢獻度、幸運與回收條件\n消耗1本書 → 習得並裝備相同技能",
-    "es": "Libro de habilidades de %s · Recompensa por derrotar a %s\n%s\nProbabilidad antes de ajustes · Aplica contribución, suerte y condiciones de recuperación\nConsume 1 libro → Aprende y equipa la misma habilidad"
+    "ja": "%s スキルストーン · %s 撃破報酬\n%s\n補正前の確率 · 貢献度・幸運・回収条件を適用\nスキルストーン1個消費 → 同じスキルを習得・装備",
+    "zh-cn": "%s 技能石 · %s 击杀奖励\n%s\n修正前概率 · 适用贡献度、幸运与回收条件\n消耗1个技能石 → 习得并装备相同技能",
+    "zh-tw": "%s 技能石 · %s 擊殺獎勵\n%s\n修正前機率 · 套用貢獻度、幸運與回收條件\n消耗1個技能石 → 習得並裝備相同技能",
+    "es": "Piedra de habilidad de %s · Recompensa por derrotar a %s\n%s\nProbabilidad antes de ajustes · Aplica contribución, suerte y condiciones de recuperación\nConsume 1 piedra de habilidad → Aprende y equipa la misma habilidad"
   },
   "ui.skillchoice.showcase.drop_info": {
     "ja": "獲得情報",

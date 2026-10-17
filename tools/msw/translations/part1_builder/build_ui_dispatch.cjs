@@ -234,10 +234,10 @@ const uiDispatchDict = {
     es: "Disponible para expedición"
   },
   "ui.dispatch.048": {
-    ja: "\r\n負傷  ",
-    "zh-cn": "\r\n负伤  ",
-    "zh-tw": "\r\n負傷  ",
-    es: "\r\nHerida  "
+    ja: "\"\n負傷  \"",
+    "zh-cn": "\"\n负伤  \"",
+    "zh-tw": "\"\n負傷  \"",
+    es: "\"\nHerida  \""
   },
   "ui.dispatch.049": {
     ja: "  ·  昇格 ",
@@ -246,10 +246,10 @@ const uiDispatchDict = {
     es: "  ·  Ascenso "
   },
   "ui.dispatch.050": {
-    ja: "\r\n潜在能力 ",
-    "zh-cn": "\r\n潜能 ",
-    "zh-tw": "\r\n潛能 ",
-    es: "\r\nPotencial "
+    ja: "\"\n潜在能力 \"",
+    "zh-cn": "\"\n潜能 \"",
+    "zh-tw": "\"\n潛能 \"",
+    es: "\"\nPotencial \""
   },
   "ui.dispatch.051": {
     ja: "  ·  能力 ",
@@ -264,16 +264,16 @@ const uiDispatchDict = {
     es: "Arma  "
   },
   "ui.dispatch.059": {
-    ja: "\r\n防具  ",
-    "zh-cn": "\r\n防具  ",
-    "zh-tw": "\r\n防具  ",
-    es: "\r\nArmadura  "
+    ja: "\"\n防具  \"",
+    "zh-cn": "\"\n防具  \"",
+    "zh-tw": "\"\n防具  \"",
+    es: "\"\nArmadura  \""
   },
   "ui.dispatch.060": {
-    ja: "\r\n装飾品  ",
-    "zh-cn": "\r\n饰品  ",
-    "zh-tw": "\r\n飾品  ",
-    es: "\r\nAccesorio  "
+    ja: "\"\n装飾品  \"",
+    "zh-cn": "\"\n饰品  \"",
+    "zh-tw": "\"\n飾品  \"",
+    es: "\"\nAccesorio  \""
   },
   "ui.dispatch.061": {
     ja: "装備交換",
@@ -291,7 +291,7 @@ const uiDispatchDict = {
     ja: " 状態です。詳細情報は確認できますが出撃選択はできません。",
     "zh-cn": " 状态。虽可查看详细信息，但无法选择出战。",
     "zh-tw": " 狀態。雖可查看詳細資訊，但無法選擇出戰。",
-    es: " estado. Puedes ver los detalles, pero no seleccionarlo para la expedición."
+    es: "\" (estado actual). Puedes ver los detalles, pero no seleccionarlo para la expedición.\""
   },
   "ui.dispatch.067": {
     ja: "出撃隊員は正確に3名まで選択できます。",
@@ -471,7 +471,7 @@ const uiDispatchDict = {
     ja: "\r\nダンジョン維持時間 ",
     "zh-cn": "\r\n副本维持时间 ",
     "zh-tw": "\r\n地下城維持時間 ",
-    es: "\r\nDuración de la mazmorra "
+    es: "\"\nDuración de la mazmorra \""
   },
   "ui.dispatch.roster.node_suffix": {
     ja: "ノード",
@@ -549,7 +549,7 @@ const uiDispatchDict = {
     ja: "\r\n推奨戦闘力 ",
     "zh-cn": "\r\n推荐战斗力 ",
     "zh-tw": "\r\n推薦戰鬥力 ",
-    es: "\r\nPoder de combate recomendado "
+    es: "\"\nPoder de combate recomendado \""
   },
   "ui.dispatch.roster.recommended_separator": {
     ja: " / 推奨 ",

@@ -191,10 +191,10 @@ module.exports = {
     "es": "Confirmar"
   },
   "ui.skillmastery.duplicate_book": {
-    "ja": "重複スキルブック: 等級別の熟練の石を支給・既存の習熟度維持（交換払い戻しなし）。",
-    "zh-cn": "重复技能书: 发放各品级熟练之石 · 保留既有熟练度（无更换返还）。",
-    "zh-tw": "重複技能書: 發放各品級熟練之石 · 保留既有熟練度（無更換返還）。",
-    "es": "Libro de habilidades duplicado: otorga piedras de maestría según el grado · conserva la maestría actual (sin reembolso por cambio)."
+    "ja": "重複スキルストーン: 等級別の熟練の石を支給・既存の熟練度維持（交換払い戻しなし）。",
+    "zh-cn": "重复技能石: 发放各品级熟练之石 · 保留既有熟练度（无更换返还）。",
+    "zh-tw": "重複技能石: 發放各品級熟練之石 · 保留既有熟練度（無更換返還）。",
+    "es": "Piedra de habilidad duplicada: otorga piedras de maestría según el grado · conserva la maestría actual (sin reembolso por cambio)."
   },
   "ui.skillmastery.empty": {
     "ja": "習熟度を上げられるスキルがありません。",

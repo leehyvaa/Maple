@@ -49,19 +49,19 @@ const uiMiscDict = {
     es: "Liquidación de botín según contribución"
   },
   "ui.boss_victory.title": {
-    ja: "ボストーバル！",
+    ja: "ボス討伐！",
     "zh-cn": "首领讨伐！",
     "zh-tw": "首領討伐！",
     es: "¡Jefe derrotado!"
   },
   "ui.boss_victory.title_dimensional": {
-    ja: "次元ボストーバル！",
+    ja: "次元ボス討伐！",
     "zh-cn": "次元首领讨伐！",
     "zh-tw": "次元首領討伐！",
     es: "¡Jefe dimensional derrotado!"
   },
   "ui.boss_victory.title_hidden": {
-    ja: "隠しボストーバル！",
+    ja: "隠しボス討伐！",
     "zh-cn": "隐藏首领讨伐！",
     "zh-tw": "隱藏首領討伐！",
     es: "¡Jefe oculto derrotado!"

@@ -240,13 +240,13 @@ const uiAutoDict = {
     es: " · Evento "
   },
   "ui.auto.042": {
-    ja: "[中核] ",
+    ja: "\"[主要] \"",
     "zh-cn": "[要点] ",
     "zh-tw": "[要點] ",
     es: "[Clave] "
   },
   "ui.auto.043": {
-    ja: "[中核] 記録なし",
+    ja: "[主要] 記録なし",
     "zh-cn": "[要点] 无记录",
     "zh-tw": "[要點] 無記錄",
     es: "[Clave] Sin registros"
@@ -330,10 +330,10 @@ const uiAutoDict = {
     es: "La información de exploración se ha actualizado. Cierra la pantalla e inténtalo de nuevo."
   },
   "ui.auto.058": {
-    ja: "リクエストの処理に失敗しました。( ",
-    "zh-cn": "请求处理失败。( ",
-    "zh-tw": "請求處理失敗。( ",
-    es: "Error al procesar la solicitud. ( "
+    ja: "リクエストの処理に失敗しました。(",
+    "zh-cn": "请求处理失败。(",
+    "zh-tw": "請求處理失敗。(",
+    es: "\"Error al procesar la solicitud. (\""
   },
   "ui.auto.059": {
     ja: "ダンジョン",
@@ -342,10 +342,10 @@ const uiAutoDict = {
     es: "Mazmorra"
   },
   "ui.auto.060": {
-    ja: " 自動探検完了\r\n方針 ",
-    "zh-cn": " 自动探险完成\r\n方针 ",
-    "zh-tw": " 自動探險完成\r\n方針 ",
-    es: " Exploración automática completada\r\nDirectriz "
+    ja: "\" 自動探検完了\n方針 \"",
+    "zh-cn": "\" 自动探险完成\n方针 \"",
+    "zh-tw": "\" 自動探險完成\n方針 \"",
+    es: "\" Exploración automática completada\nDirectriz \""
   },
   "ui.auto.061": {
     ja: " · 決定 ",
@@ -354,10 +354,10 @@ const uiAutoDict = {
     es: " · Decisión "
   },
   "ui.auto.062": {
-    ja: "回\r\n結果 ",
-    "zh-cn": "次\r\n结果 ",
-    "zh-tw": "次\r\n結果 ",
-    es: " incursiones\r\nResultado "
+    ja: "\"回\n結果 \"",
+    "zh-cn": "\"次\n结果 \"",
+    "zh-tw": "\"次\n結果 \"",
+    es: "\" incursiones\nResultado \""
   },
   "ui.auto.063": {
     ja: " 自動探検再生  ",
@@ -396,10 +396,10 @@ const uiAutoDict = {
     es: "  Escuadrón  "
   },
   "ui.auto.069": {
-    ja: "探検完了 · 結果受け取りを押してサーバーシミュレーションを実行",
-    "zh-cn": "探险完成 · 点击领取结果进行服务器模拟",
-    "zh-tw": "探險完成 · 點擊領取結果進行伺服器模擬",
-    es: "Exploración completada · Pulsa Reclamar resultados para simular en el servidor"
+    ja: "探検完了 · 結果受け取りを押して報酬を精算してください",
+    "zh-cn": "探险完成 · 点击领取结果结算奖励",
+    "zh-tw": "探險完成 · 點擊領取結果結算獎勵",
+    es: "Exploración completada · Pulsa Reclamar resultados para liquidar las recompensas"
   },
   "ui.auto.070": {
     ja: "対象なし",
