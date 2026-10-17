@@ -11,6 +11,10 @@ script ExplorationResourceDeltaPresenterLogic extends Logic
 	property table Active = nil
 	property number Cooldown = 0
 	property number Duration = 1.1
+	property TextGUIRendererComponent ClockText = "dc367ec3-e0f0-46c0-924a-3d62c3577302"
+	property string ClockKey = ""
+	property integer LastClockValue = -1
+	property number ClockDeltaGap = 50
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -32,6 +36,31 @@ script ExplorationResourceDeltaPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RebaseClock()
+		-- The next observed dungeon clock only sets the baseline (screen reset, recovery reload).
+		self.ClockKey = ""
+		self.LastClockValue = -1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveClock(string sessionKey, string unit, integer elapsed)
+		-- Each action's spent dungeon time floats as a red -N over the closure chip, like a supply loss
+		-- (2026-10-16). A new run, clock unit or rewound snapshot only moves the baseline.
+		local key = sessionKey .. ":" .. unit
+		if self.ClockKey ~= key or self.LastClockValue < 0 or elapsed < self.LastClockValue then
+			self.ClockKey = key
+			self.LastClockValue = elapsed
+			return
+		end
+		local spent = elapsed - self.LastClockValue
+		self.LastClockValue = elapsed
+		if spent > 0 then
+			table.insert(self.Pending, { resource = "CLOCK", amount = -spent })
+			log("[VRF] DE-HUD CLOCK_DELTA unit=" .. unit .. " spent=" .. tostring(spent) .. " elapsed=" .. tostring(elapsed))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Observe(string sessionKey, table party)
 		-- Initial snapshots establish a baseline; subsequent sequence ids play exactly once.
 		if party == nil then return end
@@ -39,6 +68,7 @@ script ExplorationResourceDeltaPresenterLogic extends Logic
 		local latest = party.resourceDeltaSequence or 0
 		if self.SessionKey ~= key or latest < self.LastSequence then
 			self:ResetSession()
+			self:RebaseClock()
 			self.SessionKey = key
 			self.LastSequence = latest
 			return
@@ -54,20 +84,30 @@ script ExplorationResourceDeltaPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SpawnNumber(table row)
 		-- Bold outlined Maple numerals appear beside the icon, with independent overlapping lifetimes.
-		local template = row.resource == "SUPPLY" and self.SupplyTemplate or self.MobilityTemplate
+		local template = (row.resource == "SUPPLY" or row.resource == "CLOCK") and self.SupplyTemplate or self.MobilityTemplate
 		if not isvalid(template) or not isvalid(template.Parent) then return end
+		-- The clock number reuses the supply numeral, floating over the closure chip instead.
+		local parent = template.Parent
+		local base = Vector2(14, -16)
+		if row.resource == "CLOCK" then
+			if self.ClockText == nil or not isvalid(self.ClockText) or not isvalid(self.ClockText.Entity) then return end
+			parent = self.ClockText.Entity.Parent
+			if not isvalid(parent) then return end
+			-- Floats just right of the centred remaining-time number (2026-10-16), not over the clock icon.
+			base = Vector2(self.ClockText.Entity.UITransformComponent.anchoredPosition.x + self.ClockDeltaGap, -14)
+		end
 		self.Sequence += 1
-		local clone = _SpawnService:SpawnByEntity(template, "ResourceDelta" .. tostring(self.Sequence), Vector3.zero, template.Parent, false)
+		local clone = _SpawnService:SpawnByEntity(template, "ResourceDelta" .. tostring(self.Sequence), Vector3.zero, parent, false)
 		if not isvalid(clone) then return end
 		local amount = math.floor(row.amount)
 		clone.TextGUIRendererComponent.Text = (amount > 0 and "+" or "") .. tostring(amount)
 		clone.TextGUIRendererComponent.FontColor = amount > 0 and Color(0.25, 1, 0.38, 1) or Color(1, 0.2, 0.2, 1)
-		clone.UITransformComponent.anchoredPosition = Vector2(14, -16)
+		clone.UITransformComponent.anchoredPosition = base
 		clone.UITransformComponent.UIScale = Vector3(1.15, 1.15, 1)
 		clone.CanvasGroupComponent.GroupAlpha = 1
 		clone.Enable = true
 		_UILogic:SetSiblingIndex(clone.UITransformComponent, 999)
-		table.insert(self.Active, { entity = clone, age = 0, resource = row.resource, amount = amount })
+		table.insert(self.Active, { entity = clone, age = 0, resource = row.resource, amount = amount, base = base })
 		if not Environment:IsPublishedPlay() then log("DE-HUD RESOURCE_DELTA_CREATE resource=" .. row.resource .. " amount=" .. tostring(amount)) end
 	end
 
@@ -87,7 +127,8 @@ script ExplorationResourceDeltaPresenterLogic extends Logic
 			local t = math.min(1, item.age / math.max(0.01, self.Duration))
 			if isvalid(item.entity) then
 				local scale = 1.15 - 0.5 * t
-				item.entity.UITransformComponent.anchoredPosition = Vector2(14, -16 + 46 * (1 - (1 - t) * (1 - t)))
+				local base = item.base or Vector2(14, -16)
+				item.entity.UITransformComponent.anchoredPosition = Vector2(base.x, base.y + 46 * (1 - (1 - t) * (1 - t)))
 				item.entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
 				item.entity.CanvasGroupComponent.GroupAlpha = 1 - t * t
 			end

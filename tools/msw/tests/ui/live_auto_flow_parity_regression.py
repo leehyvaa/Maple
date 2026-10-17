@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
 
-NEW_JOURNAL_KEYS = ('arrival_window', 'auto_activity_continue', 'auto_pending_encounter', 'standby')
+NEW_JOURNAL_KEYS = ('arrival_window', 'auto_activity_continue', 'auto_pending_encounter')
 
 
 class JournalKindNamesWhatThePlayerSaw(unittest.TestCase):
@@ -30,12 +30,13 @@ class JournalKindNamesWhatThePlayerSaw(unittest.TestCase):
             end
         ''')
 
-    def test_wait_is_camping_only_for_recovery(self):
+    def test_every_wait_is_the_camp_action(self):
+        # WAIT is the 야영하기 command whatever the AI's reason; there is no separate stand-by action.
         self.lua.execute('''
             assert(kind({command='WAIT',reason='CAMP_RECOVER'})=='WAIT')
             assert(kind({command='WAIT',reason='DEFEAT_RECOVERY_CAMP'})=='WAIT')
-            assert(kind({command='WAIT',reason='CIRCUIT_WAIT'})=='STANDBY')
-            assert(kind({command='WAIT'})=='STANDBY')
+            assert(kind({command='WAIT',reason='BT_WAIT_FALLBACK'})=='WAIT')
+            assert(kind({command='WAIT'})=='WAIT')
         ''')
 
     def test_scheduler_steps_name_nothing_except_a_chosen_rest(self):
@@ -69,11 +70,10 @@ class JournalCopyNeverShowsKeys(unittest.TestCase):
         h.lua.execute("function Vector2(x,y) return {x=x,y=y} end")
         h.load_class('ExplorationJournalPresenterLogic', {'Copy', 'ActionText'})
         h.lua.execute('''
-            known={['ui.manual.journal.action.wait']='camp',['ui.manual.journal.action.arrival']='arrived',
-                ['ui.manual.journal.action.standby']='stood'}
+            known={['ui.manual.journal.action.wait']='camp',['ui.manual.journal.action.arrival']='arrived'}
             _PresentationCopyCatalogLogic={Text=function(_,key)return known[key] or key end}
             local p=_ExplorationJournalPresenterLogic
-            assert(p:ActionText('WAIT')=='camp' and p:ActionText('STANDBY')=='stood')
+            assert(p:ActionText('WAIT')=='camp' and p:ActionText('STANDBY')=='camp', 'a retired STANDBY row reads as camp')
             assert(p:ActionText('ARRIVAL_WINDOW')=='arrived','an uncatalogued kind must not show its key')
         ''')
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv').open(encoding='utf-8-sig', newline='') as f:

@@ -141,6 +141,10 @@ script BossVictoryOverlayLogic extends Logic
 		end
 		active.t += step
 		_BossVictoryPresenterLogic:ApplyFrame(self.View, active, active.t)
+		if active.autoCloseAt ~= nil and active.t >= active.autoCloseAt then
+			log("DE-BOSS-VICTORY AUTO_CLOSE serial=" .. tostring(active.serial))
+			self:OnDimClicked()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -159,7 +163,10 @@ script BossVictoryOverlayLogic extends Logic
 		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
 		self.Active = { t = reduced and marks.interactiveAt or 0, rows = marks.rows, rewards = marks.rewards,
 			rewardAt = marks.rewardAt, interactiveAt = marks.interactiveAt, closing = false, closeT = 0, revealed = false,
-			fadeIn = 0, reduced = reduced, serial = self.Serial }
+			fadeIn = 0, reduced = reduced, serial = self.Serial,
+			-- A watched auto run sets autoCloseSeconds: the settled recap then closes by itself after that long.
+			autoCloseAt = (tonumber(victory.autoCloseSeconds) or 0) > 0
+				and marks.interactiveAt + tonumber(victory.autoCloseSeconds) or nil }
 		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
 		self.Stage.UITransformComponent.UIScale = Vector3.one
 		self.ScreenRoot.Enable = true

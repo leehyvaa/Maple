@@ -24,4 +24,7 @@ b.patchComponent('LoadingRoot/Rail',S,{Color:{r:0.063,g:0.11,b:0.188,a:0.86}});
 b.patchComponent('LoadingRoot/BarTrack',S,{Color:{r:0.20,g:0.25,b:0.31,a:1}});
 b.patchComponent('LoadingRoot/Caption','MOD.Core.TextGUIRendererComponent',{HorizontalAlignment:1,FontColor:{r:0.93,g:0.90,b:0.84,a:1}});
 b.patchComponent('LoadingRoot/Percent','MOD.Core.TextGUIRendererComponent',{HorizontalAlignment:4,FontColor:{r:0.66,g:0.95,b:0.93,a:1}});
+// 2026-10-16: the startup black cover overshoots any device screen (8000 square, centred). A stretched cover was
+// only as large as the mobile safe area on the first frame, so the panels behind it showed as nested rectangles.
+if (b.find('StartupBlackout')) b.patch('StartupBlackout',{anchor:'middle-center',pivot:[0.5,0.5],pos:[0,0],rect_size:[8000,8000]});
 b.write(file,{bind:{mlua:'RootDesk/MyDesk/Shared/UIShell/Screen/IllustratedLoadingLogic.mlua',props:{Root:'LoadingRoot',Canvas:'LoadingRoot',Artwork:'LoadingRoot/Artwork',Bar:'LoadingRoot/Bar',BarTransform:'LoadingRoot/Bar',Tip:'LoadingRoot/Tip',Percent:'LoadingRoot/Percent',Caption:'LoadingRoot/Caption'}}});

@@ -1,0 +1,82 @@
+@Logic
+script HpBarInjuryCapPresenterLogic extends Logic
+
+	-- Overlay entity id -> "cols:rows" of the stripe raster it currently holds.
+	property table PatternSignatures = {}
+
+	@ExecSpace("ClientOnly")
+	method void Apply(Entity fill, string overlayName, number fullWidth, number ceilingRatio)
+		-- Hatches the bar from ceilingRatio to its right end: HP an injured member can no longer heal back.
+		-- The overlay is a sibling of the left-anchored fill, so it follows the fill's own anchors and height.
+		if not isvalid(fill) or fill.UITransformComponent == nil or not isvalid(fill.Parent) then return end
+		local overlay = fill.Parent:GetChildByName(overlayName, false)
+		local ratio = math.max(0, math.min(1, ceilingRatio))
+		local fillTransform = fill.UITransformComponent
+		local height = fillTransform.RectSize.y
+		local width = math.floor(fullWidth * (1 - ratio) + 0.5)
+		if width < 1 or height < 1 then
+			if isvalid(overlay) then overlay.Enable = false end
+			return
+		end
+		if not isvalid(overlay) then
+			overlay = self:CreateOverlay(fill, overlayName)
+			if not isvalid(overlay) then return end
+		end
+		local pivot = fillTransform.Pivot
+		local left = fillTransform.anchoredPosition.x - pivot.x * fillTransform.RectSize.x
+		overlay.UITransformComponent.RectSize = Vector2(width, height)
+		overlay.UITransformComponent.anchoredPosition = Vector2(left + fullWidth * ratio + pivot.x * width,
+			fillTransform.anchoredPosition.y)
+		self:PaintStripes(overlay, width, height)
+		overlay.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide(Entity fill, string overlayName)
+		-- Clears the hatch for an uninjured unit reusing a pooled bar.
+		if not isvalid(fill) or not isvalid(fill.Parent) then return end
+		local overlay = fill.Parent:GetChildByName(overlayName, false)
+		if isvalid(overlay) then overlay.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity CreateOverlay(Entity fill, string overlayName)
+		-- Clones the fill for its anchors, then swaps a sprite fill's renderer for a raster the stripes paint into.
+		local overlay = fill:Clone(overlayName)
+		if not isvalid(overlay) then return nil end
+		if overlay.PixelGUIRendererComponent == nil then
+			if overlay.SpriteGUIRendererComponent ~= nil then overlay:RemoveComponent("SpriteGUIRendererComponent") end
+			overlay:AddComponent("PixelGUIRendererComponent")
+		end
+		if overlay.PixelGUIRendererComponent == nil then
+			log_error("DE-HUD INJURY_CAP_OVERLAY_FAILED name=" .. overlayName)
+			overlay:Destroy()
+			return nil
+		end
+		overlay.PixelGUIRendererComponent.RaycastTarget = false
+		-- First child: above the bar's own track, below the fill, damage trail and HP text.
+		_UILogic:SetSiblingIndex(overlay.UITransformComponent, 1)
+		self.PatternSignatures[overlay.Id] = nil
+		return overlay
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintStripes(Entity overlay, number width, number height)
+		-- Gray diagonal stripes, one texel per 2 UI pixels; repainted only when the raster size changes.
+		local cols = math.max(1, math.ceil(width / 2))
+		local rows = math.max(1, math.ceil(height / 2))
+		local signature = tostring(cols) .. ":" .. tostring(rows)
+		if self.PatternSignatures[overlay.Id] == signature then return end
+		local stripe = Color(0.74, 0.74, 0.78, 0.95)
+		local gap = Color(0.32, 0.32, 0.36, 0.95)
+		local pixels = {}
+		for y = 1, rows do
+			for x = 1, cols do
+				table.insert(pixels, (x + y) % 4 < 2 and stripe or gap)
+			end
+		end
+		overlay.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
+		self.PatternSignatures[overlay.Id] = signature
+	end
+
+end

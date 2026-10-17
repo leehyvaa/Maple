@@ -52,7 +52,14 @@ script ItemGradePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyStripe(Entity slot, string grade)
+		-- Draws the full-width strip shared by every item grid.
+		self:ApplyStripeTrimmed(slot, grade, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStripeTrimmed(Entity slot, string grade, number sideTrim)
 		-- Keep the lifted gradient strip straight on top and softly rounded at its two lower corners.
+		-- sideTrim narrows each side for grids whose card art reads wider than its border (warehouse / equipment picker).
 		if not isvalid(slot) then return end
 		local frame = self:GetGradeFrame(slot)
 		if not isvalid(frame) then return end
@@ -63,12 +70,14 @@ script ItemGradePresentationLogic extends Logic
 		local owner = frame.Parent
 		-- The stripe lives inside this artwork space; its parent already scales the whole card to the cell.
 		local size = owner.UITransformComponent.RectSize
-		local width, height = math.max(8, size.x - 4), math.max(2, math.floor(size.y * 0.1533168 + 0.5))
+		local width, height = math.max(8, size.x - 4 - 2 * math.max(0, sideTrim or 0)), math.max(2, math.floor(size.y * 0.1533168 + 0.5))
 		local bottomY = -size.y / 2 + 5 + height / 2
-		local radius = math.min(6, height / 2, width / 2)
+		-- Trimmed grids round the lower corners fully so they stay inside the card frame's wide rounded corners.
+		local radius = (sideTrim or 0) > 0 and height / 2 or math.min(6, height / 2, width / 2)
 		local color = Color.FromHexCode(self:FrameColorHex(string.upper(grade)))
 		_UILogic:SetSiblingIndex(frame.UITransformComponent, 1000000)
-		for _, name in ipairs({"LevelBadge", "EquippedBadge", "OptimizationBadge", "Quantity", "EscapeRank"}) do
+		-- The gold selection ring draws over the stripe, so a selected card keeps its whole border (2026-10-17).
+		for _, name in ipairs({"SelectionRing", "LevelBadge", "EquippedBadge", "OptimizationBadge", "Quantity", "EscapeRank"}) do
 			local badge = frame.Parent:GetChildByName(name, false)
 			if isvalid(badge) then _UILogic:SetSiblingIndex(badge.UITransformComponent, 1000000) end
 		end
@@ -112,10 +121,24 @@ script ItemGradePresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplySelectionRing(Entity content, boolean selected)
+		-- Shows the border-only copy of the selected card frame above the grade stripe; cards without one are untouched.
+		if not isvalid(content) then return end
+		local ring = content:GetChildByName("SelectionRing", false)
+		if isvalid(ring) then ring.Enable = selected == true end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyItemStripe(Entity slot, string itemId, string kind, number equipmentLevel)
 		-- Empty/non-item displays clear their previous grade instead of retaining a recycled color.
+		self:ApplyItemStripeTrimmed(slot, itemId, kind, equipmentLevel, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyItemStripeTrimmed(Entity slot, string itemId, string kind, number equipmentLevel, number sideTrim)
+		-- Same as ApplyItemStripe, with the strip narrowed by sideTrim on each side.
 		local grade = (itemId or "") ~= "" and self:ResolveGrade(itemId, kind, equipmentLevel) or ""
-		self:ApplyStripe(slot, grade)
+		self:ApplyStripeTrimmed(slot, grade, sideTrim)
 	end
 
 end

@@ -49,7 +49,7 @@ _ManualExplorationMapPresenterLogic={ApplyActivityLandscape=noop}
 intro={}; liveJob=false; replay=false
 _FeatureIntroCardLogic={RaiseTrigger=function(_,key) table.insert(intro,'+'..key) end,
  WithdrawTrigger=function(_,key) table.insert(intro,'-'..key) end}
-_LiveAutoExplorationHandoffLogic={HasLiveJob=function() return liveJob end}
+_LiveAutoExplorationHandoffLogic={HasLiveJob=function() return liveJob end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}
 -- The result view hands every outcome to the good/bad feedback cue (covered by event_outcome_feedback_regression).
 feedback={}
 _EventOutcomeFeedbackPresenterLogic={Play=function(_,result,summary) table.insert(feedback,result.eventId) return "" end}

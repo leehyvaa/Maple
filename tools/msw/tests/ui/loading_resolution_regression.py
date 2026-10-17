@@ -311,7 +311,7 @@ class LoadingResolutionRegression(unittest.TestCase):
             _ResourceService={PreloadAsync=function(self,ids,done)
                 table.insert(loads,{ids=ids,done=done})
             end}
-            _UITransitionStatusLogic={SetBusy=function() end,IsBusy=function() return false end}
+            _UITransitionStatusLogic={SetBusy=function() end,IsBusy=function() return false end,SetCoverSettling=function() end}
             -- Layout traversal is unrelated to image-tier selection; keep its boundary explicit.
             _UIViewportLayoutLogic.RefreshLayout=function() end
             _UIViewportLayoutLogic.FitLoadingChrome=function() end
@@ -987,7 +987,7 @@ class LayoutOwnershipRegression(unittest.TestCase):
             _UIScreenRegistryLogic={ResolvePresentationRootPath=function()return '' end}
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
             -- A geometry change while a screen transition runs never reaches the committed layout.
-            _UITransitionStatusLogic={IsIdle=function()return false end}
+            _UITransitionStatusLogic={IsIdle=function() return false end,IsSwapSettled=function() return false end}
             for i=1,100 do
                 large:OnUpdate(1);large:PrepareCurrentLayout();large:PrepareHomeChrome()
                 large:CenterHomeNavigation(nil)
@@ -1012,7 +1012,7 @@ class LayoutOwnershipRegression(unittest.TestCase):
             local large=_UILargeScreenLayoutLogic
             large.PrepareCurrent=function()error('home content must keep its committed layout')end
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
-            _UITransitionStatusLogic={IsIdle=function()return true end}
+            _UITransitionStatusLogic={IsIdle=function() return true end,IsSwapSettled=function() return true end}
             _UISafeContentLayoutLogic.Profiles={{screen='PRODUCT_HOME',fixedFactor=1.2},{screen='SHOP',fixedFactor=1.3}}
             -- A one-poll blip (window drag) returns before it settles: nothing is committed.
             local function resize(w,h)viewport.Background.Parent.UITransformComponent.RectSize=Vector2(w,h)

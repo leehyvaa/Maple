@@ -65,7 +65,7 @@ class RewardSettlementRegression(unittest.TestCase):
             cues={}
             _AudioCueLogic={Play=function(_,key) table.insert(cues,key) end}
             -- The sequence waits for the screen hand-over (2026-10-10); tests run with the transition already idle.
-            _UITransitionStatusLogic={IsIdle=function() return transitionBusy~=true end}
+            _UITransitionStatusLogic={IsIdle=function() return transitionBusy~=true end,SetRevealHold=function(_,k,v) revealHold=v end,IsRevealHeld=function() return revealHold==true end}
             _UIPresentationMotionLogic={Play=function() end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced==true end}
             _PresentationCopyCatalogLogic={Text=function(_,key) return localized[key] or key end}

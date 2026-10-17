@@ -190,6 +190,31 @@ class TransitionRegression(unittest.TestCase):
             advance(0.3); settled('A')
         ''')
 
+    def test_league_result_screens_use_the_slower_result_swap(self):
+        # 2026-10-18: the 0.12 s menu swap read as a flash between the league result stages.
+        self.lua.execute('''
+            local requested={}
+            _UIMotionPresetCatalogLogic.Resolve=function(_,id)
+                table.insert(requested,id)
+                return {durationSeconds=0.2,delaySeconds=0,fromScale=1,toScale=1}
+            end
+            for _,name in ipairs({'LEAGUE_MATCH_SETTLEMENT','LEAGUE_STANDINGS_TRANSITION'}) do
+                roots[name]={Id=name,Enable=false,CanvasGroupComponent={GroupAlpha=1,Interactable=true,BlocksRaycasts=true}}
+                view.Routes['OPEN_'..name]={enabled=true}
+            end
+            view:Request('OPEN_A',''); advance(0.3); settled('A')
+            assert(requested[1]=='SCREEN_SWAP_OUT' and requested[2]=='SCREEN_SWAP_IN')
+            requested={}
+            view:Request('OPEN_LEAGUE_MATCH_SETTLEMENT',''); advance(0.3); settled('LEAGUE_MATCH_SETTLEMENT')
+            assert(requested[1]=='RESULT_SWAP_OUT' and requested[2]=='RESULT_SWAP_IN')
+            requested={}
+            view:Request('OPEN_LEAGUE_STANDINGS_TRANSITION',''); advance(0.3); settled('LEAGUE_STANDINGS_TRANSITION')
+            assert(requested[1]=='RESULT_SWAP_OUT' and requested[2]=='RESULT_SWAP_IN')
+            requested={}
+            view:Request('OPEN_B',''); advance(0.3); settled('B')
+            assert(requested[1]=='RESULT_SWAP_OUT','leaving a result screen is slow too')
+        ''')
+
     def test_duplicate_and_stale_callbacks_do_not_dispatch_again(self):
         self.lua.execute('''
             view:Request('OPEN_A',''); local stale=timers[1]

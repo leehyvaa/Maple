@@ -91,6 +91,9 @@ script AutoExplorationUILogic extends Logic
 	property string SelectedDungeonName = ""
 
 	property string SelectedSquadId = "squad-01"
+	-- 2026-10-16: the disposition picker is hidden pending a feature check; every start uses 균형 운용 with
+	-- 적극 파밍 on and the dispatch flow starts without stopping on this panel. Set true to restore the picker.
+	property boolean StrategyPickerEnabled = false
 
 	property any ReplayTrace = nil
 
@@ -195,7 +198,11 @@ script AutoExplorationUILogic extends Logic
 		self:InitializePresentationCache()
 		self.Handlers = {}
 		self:EnsureStrategySelection()
-		_StrategyPlanSelectionLogic:SelectStrategy(self:EnsureStrategySelection(), "BOSS")
+		if self.StrategyPickerEnabled then
+			_StrategyPlanSelectionLogic:SelectStrategy(self:EnsureStrategySelection(), "BOSS")
+		else
+			self:ApplyForcedDefaultStrategy()
+		end
 		self:ApplyStrategyButtonCaptions()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.monsterHunt = self.MonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -494,6 +501,8 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedLoadingTheme = selection.themeId or "FOREST"
 			self.MutationDifficulty = selection.mutationDifficulty
 			self._T.leagueEntryActionId = tostring(selection.leagueEntryActionId or "")
+			-- A dispatch-flow start (탐험 시작) goes straight out with the fixed disposition once the slot is read.
+			self._T.autoSubmitPending = not self.StrategyPickerEnabled and selection.startIntent == true
 		end
 		self.StartRequestInFlight = false
 		self.AutoStateReady = false
@@ -507,10 +516,42 @@ script AutoExplorationUILogic extends Logic
 		end
 		self.ScreenRoot.Enable = true
 		self:ClearTimer()
+		self:ApplyStrategyPickerVisibility()
 		self:ApplyStrategyButtonCaptions()
 		self:RefreshStrategySummary()
 		self:Render()
 		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyForcedDefaultStrategy()
+		-- 균형 운용 + 적극 파밍 ON, no hunt/avoid/cooperate picks, while the picker is hidden (2026-10-16).
+		if self.StrategyPickerEnabled then return end
+		local selection = self:EnsureStrategySelection()
+		_StrategyPlanSelectionLogic:SelectStrategy(selection, "BALANCE")
+		selection.strategyId = "BALANCE"
+		selection.aggressiveFarming = true
+		selection.huntTokens = { schemaVersion = 1 }
+		selection.avoidTokens = { schemaVersion = 1 }
+		selection.cooperateTokens = { schemaVersion = 1 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStrategyPickerVisibility()
+		-- Hides the disposition choices; the retry/dispatch button, status line and close stay usable.
+		local shown = self.StrategyPickerEnabled
+		for _, button in ipairs({ self.MonsterHuntButton, self.BalanceButton, self.TreasureButton, self.BossButton,
+			self.PartyHuntButton, self.FarmToggleButton, self.HuntTokenButton, self.AvoidTokenButton,
+			self.CooperateTokenButton }) do
+			if button ~= nil and isvalid(button) and isvalid(button.Entity) then button.Entity.Enable = shown end
+		end
+		if isvalid(self.DispatchPanel) then
+			for _, name in ipairs({ "PrimaryCaption", "PrimaryGroup", "BehaviorCaption", "BehaviorGroup",
+				"TokenCaption", "TokenGroup" }) do
+				local child = self.DispatchPanel:GetChildByName(name)
+				if isvalid(child) then child.Enable = shown end
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -705,6 +746,7 @@ script AutoExplorationUILogic extends Logic
 		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
 			.. " squad=" .. tostring(self.SelectedSquadId)
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
+		self:ApplyForcedDefaultStrategy()
 		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self:EnsureStrategySelection(), self.MutationDifficulty)
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
@@ -786,8 +828,10 @@ script AutoExplorationUILogic extends Logic
 		-- Updates client presentation state for render.
 		local state = self.Job ~= nil and self.Job.state or "NONE"
 		self.DispatchButton.Enable = self.AutoStateReady and state == "NONE" and not self.StartRequestInFlight
-		self.DispatchPanel.Enable = state == "NONE" or state == "SETTLEMENT"
-		self.WaitingPanel.Enable = state == "CLAIMABLE" or state == "SIMULATING"
+		local autoStarting = state == "NONE" and (self._T.autoSubmitPending == true or (self.StartRequestInFlight
+			and not self.StrategyPickerEnabled))
+		self.DispatchPanel.Enable = (state == "NONE" or state == "SETTLEMENT") and not autoStarting
+		self.WaitingPanel.Enable = state == "CLAIMABLE" or state == "SIMULATING" or autoStarting
 		self.ReplayPanel.Enable = state == "SETTLEMENT" and self.ReplayActive
 		self.CompletePanel.Enable = state == "SETTLEMENT" and not self.ReplayActive
 		self.RefreshButton.Entity.Enable = state == "CLAIMABLE"
@@ -798,6 +842,8 @@ script AutoExplorationUILogic extends Logic
 		end
 		if state == "CLAIMABLE" then
 			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.069")
+		elseif autoStarting then
+			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.048")
 		end
 		if state == "SETTLEMENT" then
 			local reportText = self:FormatThreeLevelReport(self.Job.result.report)
@@ -922,12 +968,8 @@ script AutoExplorationUILogic extends Logic
 			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(self.PendingLeagueData, function()
 				if self._T.autoHandoff ~= handoff or self.SelectedSquadId ~= handoff.squadId then return end
 				-- The flow finishes on whichever stage confirmed the ACK; a regular round ends on the standings stage.
-				local screen = _UIScreenStateLogic.CurrentScreen
-				if screen ~= "LEAGUE_MATCH_SETTLEMENT" and screen ~= "LEAGUE_STANDINGS_TRANSITION" then return end
-				-- Continue after the asynchronous route has reset and bound the automatic settlement view.
-				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({
-					job = handoff.job, returnHomeAfterAutoAck = true, continueAfterLeagueAck = true }))
-
+				if not self:IsLeagueStageScreen() then return end
+				self:ContinueAfterLeagueAck(handoff.job)
 			end, "")
 			if not started then self.SettlementHandoffInFlight = false self._T.autoHandoff = nil end
 			return
@@ -1003,11 +1045,55 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsLeagueStageScreen()
+		-- The league settlement flow finishes on whichever of its two stages confirmed the ACK.
+		local screen = _UIScreenStateLogic.CurrentScreen
+		return screen == "LEAGUE_MATCH_SETTLEMENT" or screen == "LEAGUE_STANDINGS_TRANSITION"
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean OwnsFinalSettlement()
 		-- Keep the job ACK bound to this receipt visit even after the receipt closes for its callback.
+		-- After a league ACK the visit stays on the confirmed league stage instead of re-opening the receipt.
+		local onScreen = _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
+			or (self._T.finalSettlementOnLeagueStage == true and self:IsLeagueStageScreen())
 		return self.Job ~= nil and self._T.finalSettlementJobId == self.Job.jobId
 			and self._T.finalSettlementGeneration == _UITransitionLogic.Generation
-			and _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
+			and onScreen
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindFinalSettlement(table job, boolean returnHome, table league, boolean onLeagueStage)
+		-- Binds one committed settlement visit to the current screen generation.
+		self.Job = job
+		local squadId = tostring(job.squadId or "")
+		if squadId == "" then squadId = tostring((job.snapshot or {}).squadId or "") end
+		if squadId ~= "" then self.SelectedSquadId = squadId end
+		self.SelectedDungeonId = job.dungeonId or self.SelectedDungeonId
+		self.ReturnHomeAfterAutoAck = returnHome
+		self.PendingLeagueData = league
+		self.ReplayActive = false
+		self.ScreenRoot.Enable = false
+		self._T.finalSettlementJobId = job.jobId
+		self._T.finalSettlementGeneration = _UITransitionLogic.Generation
+		self._T.finalSettlementOnLeagueStage = onLeagueStage
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ContinueAfterLeagueAck(table job)
+		-- The confirmed league stage stays on screen while the job ACK and growth read run, so the receipt
+		-- seen before the league flow never flashes back in between (2026-10-17 playtest).
+		self:ResetSession()
+		self._T.autoHandoff = nil
+		if job == nil or (job.jobId or "") == "" then
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+			return
+		end
+		self:BindFinalSettlement(job, true, nil, true)
+		-- This visit now owns the outcome through its request deadline and retry notice.
+		_LeagueSettlementFlowLogic:ReleaseReturnRecovery()
+		log("DE-AUTO LEAGUE_ACK_CONTINUE job=" .. tostring(job.jobId) .. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+		self:ReturnToSquad()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1044,17 +1130,7 @@ script AutoExplorationUILogic extends Logic
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 			return
 		end
-		self.Job = payload.job
-		local squadId = tostring(self.Job.squadId or "")
-		if squadId == "" then squadId = tostring((self.Job.snapshot or {}).squadId or "") end
-		if squadId ~= "" then self.SelectedSquadId = squadId end
-		self.SelectedDungeonId = self.Job.dungeonId or self.SelectedDungeonId
-		self.ReturnHomeAfterAutoAck = payload.returnHomeAfterAutoAck == true
-		self.PendingLeagueData = payload.league
-		self.ReplayActive = false
-		self.ScreenRoot.Enable = false
-		self._T.finalSettlementJobId = self.Job.jobId
-		self._T.finalSettlementGeneration = _UITransitionLogic.Generation
+		self:BindFinalSettlement(payload.job, payload.returnHomeAfterAutoAck == true, payload.league, false)
 		if payload.continueAfterLeagueAck == true then self:ReturnToSquad(); return end
 		local jobId, generation = self.Job.jobId, self._T.finalSettlementGeneration
 		local cargo = self.Job.result.settlement.cargo or {}
@@ -1064,7 +1140,8 @@ script AutoExplorationUILogic extends Logic
 		local newGold = tonumber(payload.gold)
 		local opened = _RewardSummaryUILogic:OpenFinalSettlement({
 			cargo = cargo, failed = summary.outcomeCode == "FAILED",
-			statusLine = self:ReportCodeLabel(summary.outcomeCode) .. " · " .. self:ReportCodeLabel(summary.exitCode),
+			-- The headline names the ending (2026-10-16) instead of a small result line under it.
+			exitCode = tostring(summary.exitCode or ""), outcomeCode = tostring(summary.outcomeCode or ""),
 			leagueScore = score ~= nil and score.scoreBreakdown or nil,
 			previousGold = newGold ~= nil and math.max(0, newGold - (cargo.gold or 0)) or nil,
 			newGold = newGold, onCompleted = function()
@@ -1149,6 +1226,7 @@ script AutoExplorationUILogic extends Logic
 		end
 		if owner.jobId ~= "" and payload.job ~= nil and payload.job.state ~= "NONE"
 			and tostring(payload.job.jobId or "") ~= owner.jobId then return end
+		local autoSubmit = false
 		if operation == "GetAuto" then
 			local jobSquadId = payload.job ~= nil and (payload.job.squadId
 				or (payload.job.snapshot ~= nil and payload.job.snapshot.squadId)) or ""
@@ -1158,6 +1236,8 @@ script AutoExplorationUILogic extends Logic
 			self._T.autoRecoveryBudget = {}
 			self._T.autoRecoveryPaused = false
 			self.AutoStateReady = true
+			autoSubmit = self._T.autoSubmitPending == true
+			self._T.autoSubmitPending = false
 			log("DE-AUTO STATE_LOADED squad=" .. tostring(jobSquadId)
 				.. " state=" .. tostring(payload.job.state))
 		end
@@ -1197,6 +1277,13 @@ script AutoExplorationUILogic extends Logic
 		if payload.rivalTokens ~= nil then
 			_StrategyPlanSelectionLogic:SetRivalTokens(self:EnsureStrategySelection(), payload.rivalTokens)
 			self:RefreshStrategySummary()
+		end
+		-- The first read of a dispatch-flow start sends the dispatch itself (once; a retry stays on the button).
+		if operation == "GetAuto" and autoSubmit and (self.Job == nil or self.Job.state == "NONE") then
+			log("[VRF] DE-AUTO AUTO_SUBMIT strategy=BALANCE aggressiveFarming=true squad=" .. tostring(self.SelectedSquadId))
+			self:SubmitAutoDispatch()
+			self:Render()
+			return
 		end
 		if operation == "StartAuto" and self.Job ~= nil then
 			-- Immediate auto: start already simulated; watch the map replay before settlement.
@@ -1281,8 +1368,10 @@ script AutoExplorationUILogic extends Logic
 		-- Invalidates ordinary request ownership without disconnecting persistent buttons.
 		self:ClearTimer()
 		self._T.leagueCancel = nil
+		self._T.autoSubmitPending = false
 		self._T.finalSettlementJobId = nil
 		self._T.finalSettlementGeneration = nil
+		self._T.finalSettlementOnLeagueStage = false
 		self._T.autoVisit = (self._T.autoVisit or 0) + 1
 		self._T.autoRequests = {}
 		self._T.autoRecovery = nil

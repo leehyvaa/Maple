@@ -126,6 +126,59 @@ class ModalUnderlayRegression(unittest.TestCase):
             assert(rootOf('SHOP').Enable)
         ''')
 
+    def test_member_window_keeps_the_shared_maintenance_root_on(self):
+        # 2026-10-16: opening a member switched the shared maintenance root off and on and staged a fresh
+        # entrance (alpha 0) until the route finished; a frame in between showed the home through it.
+        self.lua.execute('''
+            go('OPEN_PRODUCT_HOME'); go('OPEN_MANAGEMENT')
+            local path='/ui/Maint/ScreenRoot'
+            local real=entities[path]; local offWrites=0
+            entities[path]=setmetatable({}, {__index=real, __newindex=function(_,k,v)
+                if k=='Enable' and v==false then offWrites=offWrites+1 end
+                real[k]=v end})
+            assert(state.ProductHomeUnderlay and real.Enable)
+            local before=prepared.MANAGEMENT or 0
+            state:OpenExclusive('MEMBER_DETAIL')
+            assert(offWrites==0 and real.Enable and (prepared.MANAGEMENT or 0)==before,
+                'the member window must not switch the shared root off or stage its entrance')
+            assert(state.CurrentScreen=='MEMBER_DETAIL' and real.CanvasGroupComponent.GroupAlpha==1)
+            state:OpenExclusive('MANAGEMENT')
+            assert(offWrites==0 and real.Enable and (prepared.MANAGEMENT or 0)==before, 'closing back keeps it too')
+            -- Another screen with its own root still replaces it.
+            state:OpenExclusive('SHOP')
+            assert(offWrites==1 and not real.Enable)
+        ''')
+
+    def test_screen_swap_never_leaves_both_screens_see_through(self):
+        # 2026-10-16: closing appearance back to a member faded both L screens at once, so the retained home
+        # showed between them. The lower screen now holds still and opaque while the upper one fades.
+        self.lua.execute('''
+            go('OPEN_PRODUCT_HOME'); go('OPEN_MANAGEMENT')
+            local maint, shop = rootOf('MANAGEMENT'), rootOf('SHOP')
+            -- Shop's group draws above maintenance: the arriving shop fades in over a still maintenance screen.
+            view:Request('OPEN_SHOP','')
+            assert(view.CrossFade.holdSide=='outgoing', tostring(view.CrossFade.holdSide))
+            for _=1,4 do _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
+                local copy={}; for id,cb in pairs(timers) do copy[id]=cb end
+                for _,cb in pairs(copy) do cb() end
+                if view.CrossFade ~= nil then
+                    assert(maint.CanvasGroupComponent.GroupAlpha==1, 'lower screen stays opaque')
+                    assert(maint.UITransformComponent.UIScale==nil, 'lower screen does not shrink')
+                end
+            end
+            for _=1,40 do _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
+                local copy={}; for id,cb in pairs(timers) do copy[id]=cb end
+                for _,cb in pairs(copy) do cb() end end
+            assert(shop.Enable and shop.CanvasGroupComponent.GroupAlpha==1 and not maint.Enable)
+            -- Going back down: the arriving maintenance screen is underneath and shows at once.
+            view:Request('OPEN_MANAGEMENT','')
+            assert(view.CrossFade.holdSide=='incoming')
+            _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
+            local copy={}; for id,cb in pairs(timers) do copy[id]=cb end
+            for _,cb in pairs(copy) do cb() end
+            assert(maint.CanvasGroupComponent.GroupAlpha==1 and shop.CanvasGroupComponent.GroupAlpha<1)
+        ''')
+
     def test_m_window_from_home_keeps_the_home_underlay(self):
         self.lua.execute('''
             go('OPEN_PRODUCT_HOME')

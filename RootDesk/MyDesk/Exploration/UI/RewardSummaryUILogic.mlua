@@ -517,7 +517,9 @@ script RewardSummaryUILogic extends Logic
 		self.ConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 52)
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.013")
 		self.ConfirmButton.Enable = false
-		log("[VRF] DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId .. " windowHidden=true")
+		-- A black escape cover stays down until the receipt (or its retry surface) can be drawn (2026-10-16).
+		_UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", true)
+		log("[VRF] DE-REWARD SETTLEMENT_PENDING run=" .. payload.runId .. " windowHidden=true revealHeld=true")
 		return true
 	end
 
@@ -534,6 +536,7 @@ script RewardSummaryUILogic extends Logic
 		if not self:IsPendingSettlement(runId) then return end
 		self.PresentationMode = "SETTLEMENT_RETRY"
 		self.PendingSettlementRemaining = 0
+		_UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false)
 		self._T.pendingReturnRemaining = 10
 		self._T.releaseSettlementClaim(runId)
 		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
@@ -559,6 +562,18 @@ script RewardSummaryUILogic extends Logic
 		self:ResetSession()
 		log("DE-REWARD SETTLEMENT_DISMISSED run=" .. runId .. " target=OPEN_PRODUCT_HOME")
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ExitTitleKey(string exitCode, string outcomeCode, boolean failed)
+		-- Receipt headline per ending (DungeonResultReportLogic.ResolveExitCode); unknown endings keep a generic title.
+		local keys = { EMERGENCY_ESCAPE = "emergency_escape", FORMAL_PORT = "formal_port", CENTRAL_GATE = "central_gate",
+			BOSS_DIRECT_EXIT = "boss_clear", ROUTED = "routed", SUPPLY_EXHAUSTION = "supply_exhaustion",
+			TIMEOUT = "timeout", ABANDON = "abandon" }
+		local key = keys[exitCode or ""]
+		if key ~= nil then return "ui.reward_summary.exit." .. key end
+		if failed or outcomeCode == "FAILED" then return "ui.reward_summary.exit.failed" end
+		return "ui.reward_summary.settlement_title"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -608,14 +623,14 @@ script RewardSummaryUILogic extends Logic
 			self.SettlementMesoAmount.Text = "0"
 		end
 
+		-- The headline names how the run ended, e.g. 비상 탈출 성공 (2026-10-16); the small "성공 · 비상 탈출" line
+		-- under it is gone. The "마나석은 메소로 변환됩니다. 결과 바로 보기로…" guidance line is no longer shown
+		-- either (2026-10-16); a league receipt keeps its score-only notice.
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_title"
-			or "ui.reward_summary.settlement_title")
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text(league and "ui.reward_summary.league_subtitle"
-			or "ui.reward_summary.settlement_subtitle")
-		if (payload.statusLine or "") ~= "" then self.SubtitleText.Text = payload.statusLine end
-		self.SubtitleText.FontColor = payload.failed == true and Color(0.78, 0.12, 0.12, 1)
-			or Color(0.28, 0.38, 0.52, 1)
-		if payload.failed == true then self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.022") end
+			or self:ExitTitleKey(payload.exitCode or "", payload.outcomeCode or "", payload.failed == true))
+		self.SubtitleText.Text = league and _PresentationCopyCatalogLogic:Text("ui.reward_summary.league_subtitle") or ""
+		self.SubtitleText.FontColor = Color(0.28, 0.38, 0.52, 1)
+		log("[VRF] DE-REWARD SETTLEMENT_TITLE exit=" .. tostring(payload.exitCode or "") .. " title=" .. tostring(self.TitleText.Text))
 		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_no_extra")
 		self:RenderSettlementTotals()
 		self.SettlementMesoAmount.Text = "0"
@@ -1600,6 +1615,7 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CloseView()
 		-- Closes visual work and invalidates every pending sequence callback.
+		_UITransitionStatusLogic:SetRevealHold("SETTLEMENT_CLAIM", false)
 		self._T.pendingReturnRemaining = nil
 		self._T.AutomaticConfirmationRemaining = 0
 		self.PendingSettlementRemaining = 0

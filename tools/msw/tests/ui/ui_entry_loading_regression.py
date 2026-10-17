@@ -154,6 +154,23 @@ class EntryLoadingRegression(unittest.TestCase):
             assert(not a:IsApplied(avatar, first))
         """)
 
+    def test_pending_avatar_stays_hidden_when_a_caller_enables_it(self):
+        # (2026-10-17) The maintenance quick panel enabled its avatar and re-rendered while the costume was still
+        # loading; the pending branch returned without hiding it, so the bare default body showed for ~0.5 s.
+        self.lua.execute("""
+            local a = _AvatarAppearanceUILogic
+            local avatar = {Id='quick', Name='quick', Enable=false, Parent={EnabledInHierarchy=true},
+                CostumeManagerComponent={}}
+            local look = {bodyRuid='body', hairRuid='hair'}
+            a:ApplyVisible(avatar, look)
+            a:FlushVisibleQueue()
+            avatar.Enable = true
+            a:ApplyVisible(avatar, look)
+            assert(avatar.Enable == false, 'pending avatar must stay hidden')
+            complete_load(1)
+            assert(avatar.Enable and avatar.CostumeManagerComponent.CustomHairEquip == 'hair')
+        """)
+
     def test_hidden_cell_never_starts_resource_loading(self):
         self.lua.execute("""
             local a = _AvatarAppearanceUILogic
@@ -328,7 +345,7 @@ class EntryLoadingRegression(unittest.TestCase):
                 applied=applied+1
             end
             local busy=true
-            _UITransitionStatusLogic={IsIdle=function() return not busy end}
+            _UITransitionStatusLogic={IsIdle=function() return not busy end,IsSwapSettled=function() return not busy end}
             local update=_ExpeditionMaintenanceUILogic.OnUpdate
             support:SupportOpen('default')
             assert(view.ScreenRoot.Enable and requestsStarted==0 and applied==0)
@@ -369,7 +386,7 @@ class EntryLoadingRegression(unittest.TestCase):
             _ExpeditionMaintenanceInteractionSupportLogic={PendingEquipmentAction=''}
             local sent={}
             view.Bridge={RequestLoadCached=function(_,id,fresh) table.insert(sent,{id=id,fresh=fresh}) end}
-            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UITransitionStatusLogic={IsIdle=function() return true end,IsSwapSettled=function() return true end}
             _UtilLogic.ElapsedSeconds=5
             view._T.maintenanceLoadQueued=true;view._T.maintenanceLoadId='ui-open-1'
             view._T.maintenanceNeedsReload=true
@@ -393,7 +410,7 @@ class EntryLoadingRegression(unittest.TestCase):
             sent, applied, fillOpen = 0, {}, false
             view.Bridge={RequestLoadCached=function() sent=sent+1 end}
             view.ApplyLoadedSnapshot=function(self, payload) table.insert(applied, payload) end
-            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UITransitionStatusLogic={IsIdle=function() return true end,IsSwapSettled=function() return true end}
             _UIPresentationRuleCatalogLogic={GetNumber=function(_, key)
                 assert(key=='MAINTENANCE_PREVIEW_FALLBACK_SECONDS'); return 0.6 end}
             _UIProgressiveFillLogic={IsOpen=function(_, owner) return owner=='MANAGEMENT_GALLERY' and fillOpen end}
@@ -663,7 +680,7 @@ class EntryLoadingRegression(unittest.TestCase):
                 UI_PROGRESSIVE_FILL_GRACE_SECONDS=0.3}
             _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) return rules[key] end}
             _UtilLogic={ElapsedSeconds=0}
-            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UITransitionStatusLogic={IsIdle=function() return true end,IsSwapSettled=function() return true end}
             _UIMotionRunnerSupportLogic={Prepare=function() end}
             _UIMotionPresetCatalogLogic={Resolve=function() return {} end}
             local shown={}

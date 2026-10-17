@@ -135,6 +135,7 @@ script PartyStatusHudUILogic extends Logic
 				_SupplyBlackoutOverlayLogic:Clear("PARTY_CHANGED")
 			end
 		end
+		if self.Owner ~= "MANUAL_MAP" then self._T.MapHudSuppressed = false end
 		self.Owner = "MANUAL_MAP"
 		self._T.ObserverPartyId = party.partyId or ""
 		self._T.LastManualParty = party
@@ -155,8 +156,11 @@ script PartyStatusHudUILogic extends Logic
 				.. " hudSibling=" .. tostring(_UILogic:GetSiblingIndex(hudGroup.UITransformComponent)))
 		end
 		local generation = self.SessionGeneration
+		-- A map modal (encounter, find popup, mining/encounter stage) keeps the HUD hidden: re-enabling it here
+		-- flashed both portrait rails for a frame on every render under it (2026-10-16, live auto steps).
+		local suppressed = self._T.MapHudSuppressed == true
 		if isvalid(self.ScreenRoot) then
-			self.ScreenRoot.Enable = true
+			self.ScreenRoot.Enable = not suppressed
 		end
 		if isvalid(self.PlayerPartyRoot) then
 			self.PlayerPartyRoot.Enable = true

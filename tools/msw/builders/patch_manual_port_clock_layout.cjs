@@ -52,6 +52,10 @@ function apply(b) {
   const chip = `${W}/HeaderStatus/ClosureChip`;
   moveKeepingScale(b, chip, { pos: [MAP_CENTER_X, HELP_ROW_Y] });
   const chipSize = b.getComponent(chip, UT).RectSize;
+  // 2026-10-16: the remaining ticks sit centred in the chip (just right of centre, clear of the clock icon)
+  // instead of hugging its right edge; the red -N spent-time number floats to the right of them.
+  moveKeepingScale(b, `${chip}/Value`, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [12, 0], rect_size: [96, 38] });
+  b.patchComponent(`${chip}/Value`, T, { HorizontalAlignment: 2, VerticalAlignment: 512 });
   b.touchReceive(`${chip}/HoverArea`, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0],
     rect_size: [chipSize.x, chipSize.y] });
   b.sprite(`${chip}/Tip`, { anchor: "bottom-center", pivot: [0.5, 1], pos: [0, -8], rect_size: [340, 48],

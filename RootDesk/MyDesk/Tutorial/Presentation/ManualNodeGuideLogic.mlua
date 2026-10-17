@@ -18,14 +18,16 @@ script ManualNodeGuideLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ObserveNode(string runId, string nodeId, string nodeType)
+	method void ObserveNode(string runId, string nodeId, string nodeType, boolean watched)
 		-- A new node inside the same run is a move; every node kind explains itself once per account.
+		-- A watched automatic run (2026-10-16) still reports moves but raises no film nobody would dismiss.
 		local moved = runId ~= "" and runId == self.LastRunId and nodeId ~= "" and nodeId ~= self.LastNodeId
 		self.LastRunId = runId
 		self.LastNodeId = nodeId
 		if moved then
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "MANUAL_PARTY_MOVED")
 		end
+		if watched then return end
 		local trigger = self:TriggerForNodeType(nodeType)
 		-- Node functions fire on arrival (no node-function button since 2026-10-11), so the film waits while the
 		-- arrival popup covers the map (HelpOverlayData COVER rows).
@@ -36,11 +38,11 @@ script ManualNodeGuideLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ObserveRenderedPayload(string payload)
-		-- Splits the map's "runId|nodeId|nodeType" render notice; malformed notices are ignored.
+		-- Splits the map's "runId|nodeId|nodeType[|live]" render notice; malformed notices are ignored.
 		local parts = {}
 		for part in string.gmatch((payload or "") .. "|", "([^|]*)|") do table.insert(parts, part) end
 		if #parts < 3 then return end
-		self:ObserveNode(parts[1], parts[2], parts[3])
+		self:ObserveNode(parts[1], parts[2], parts[3], parts[4] == "live")
 	end
 
 	@ExecSpace("ClientOnly")

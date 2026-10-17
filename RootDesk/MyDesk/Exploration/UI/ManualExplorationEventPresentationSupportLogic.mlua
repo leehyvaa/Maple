@@ -210,6 +210,9 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 				c.EventPassButton.Entity.Enable = false
 			end
 		end
+		-- A watched automatic run shows the answers as available but withholds their taps (2026-10-16).
+		_LiveAutoExplorationHandoffLogic:WatchInput(c.EventContinueButton)
+		_LiveAutoExplorationHandoffLogic:WatchInput(c.EventPassButton)
 		c.EventRoot.Enable = true
 		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
 		-- The first event window explains its stat check and choices on top of itself (2026-10-09: the film used
@@ -250,6 +253,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
 			c.EventPassButton.Entity.Enable = false
 		end
+		_LiveAutoExplorationHandoffLogic:WatchInput(c.EventContinueButton)
 		c.EventRoot.Enable = true
 		log("DE-EVENT RESULT_PRESENTATION eventId=" .. tostring(eventResult ~= nil and eventResult.eventId or ""))
 		-- Feeling-level good/bad cue over the result (holy light, gold, purple skull, red edge flash); also

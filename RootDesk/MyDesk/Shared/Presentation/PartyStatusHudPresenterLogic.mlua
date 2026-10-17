@@ -262,6 +262,28 @@ script PartyStatusHudPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyInjuryCap(string side, integer index, table row)
+		-- Hatches the HP an injured member cannot heal back in the dungeon: everything above
+		-- max(current HP, injury ceiling). Rows without a projected ceiling (combat HUD, rivals) clear it.
+		local hpBar = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar")
+		local fill = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar/Fill")
+		if not isvalid(hpBar) or not isvalid(fill) then return end
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		local capBp = type(row.healCapBp) == "number" and row.healCapBp or bpFull
+		if capBp >= bpFull then
+			_HpBarInjuryCapPresenterLogic:Hide(fill, "InjuryCap")
+			return
+		end
+		local hpBp = math.max(0, math.min(bpFull, math.floor(row.hpBp or 0)))
+		-- Same inner track as ApplyHp: the map gauge insets the fill, other owners use the catalog width.
+		local fullWidth = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_FILL_WIDTH")
+		if side == "player" and _PartyStatusHudSinkLogic:CurrentOwner() == "MANUAL_MAP" then
+			fullWidth = math.max(0, hpBar.UITransformComponent.RectSize.x - 8)
+		end
+		_HpBarInjuryCapPresenterLogic:Apply(fill, "InjuryCap", fullWidth, math.max(hpBp, capBp) / bpFull)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearMapHpPresentation()
 		-- New parties, combat ownership and session teardown cannot inherit the map's baseline or tweens.
 		self.MapHpStates = {}
@@ -466,6 +488,7 @@ script PartyStatusHudPresenterLogic extends Logic
 		else
 			self:ApplyHp(side, index, rowDto.hpBp or 0)
 		end
+		self:ApplyInjuryCap(side, index, rowDto)
 		self:ApplyInjury(side, index, rowDto.injurySeverity or "NONE")
 		self:ApplyStatuses(side, index, rowDto.statusRefs or { schemaVersion = 1 }, view)
 	end

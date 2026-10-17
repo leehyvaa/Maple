@@ -132,8 +132,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 			-- An empty failure receipt still uses the modern settlement screen.
 			local pending = self.PendingManualSettlement
-			local statusLine = pending ~= nil and pending.runId == view.GetCurrentRunId() and pending.statusLine or ""
-			local failed = pending ~= nil and pending.runId == view.GetCurrentRunId() and pending.failed == true
+			local owned = pending ~= nil and pending.runId == view.GetCurrentRunId()
+			local exitCode = owned and (pending.exitCode or "") or ""
+			local outcomeCode = owned and (pending.outcomeCode or "") or ""
+			local failed = owned and pending.failed == true
 			self.PendingManualSettlement = nil
 			-- League score-only runs (cargo.leagueConversion) show the committed match score instead of meso.
 			local leagueSettlement = result.league ~= nil and result.league.settlement or nil
@@ -141,7 +143,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 				and leagueSettlement.playerSummary or nil
 				_ManualRewardSummaryHandoffLogic:StageFinalSettlement({
 					leagueScore = leagueSummary ~= nil and leagueSummary.scoreBreakdown or nil,
-					cargo = result.cargo or {}, statusLine = statusLine, failed = failed,
+					cargo = result.cargo or {}, exitCode = exitCode, outcomeCode = outcomeCode, failed = failed,
 					previousGold = prevGold,
 					newGold = newGold,
 					energy = result.snapshot and result.snapshot.energy or (previousSnapshot and previousSnapshot.energy or nil),
@@ -345,9 +347,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 		view.SetSettlementShown( false)
 		view.SetLeagueSettlementFlowOwnsResult( false)
 		local summary = report ~= nil and report.summary or nil
+		-- The receipt headline names the ending itself (2026-10-16), replacing the small "성공 · 비상 탈출" line.
 		self.PendingManualSettlement = { runId = runId, failed = summary ~= nil and summary.outcomeCode == "FAILED",
-			statusLine = summary ~= nil and (self:SupportManualReportCodeLabel(summary.outcomeCode)
-				.. " · " .. self:SupportManualReportCodeLabel(summary.exitCode)) or "" }
+			exitCode = summary ~= nil and tostring(summary.exitCode or "") or "",
+			outcomeCode = summary ~= nil and tostring(summary.outcomeCode or "") or "" }
 		view.OnResultClaim()
 		log("DE-PH7 MANUAL_SETTLEMENT_AUTO_CLAIM runId=" .. tostring(runId))
 	end

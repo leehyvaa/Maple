@@ -36,6 +36,8 @@ script ExplorationJournalPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ActionText(string kind)
 		-- A kind without its own copy (a newer or retired step name) reads as a plain node visit, never as its key.
+		-- STANDBY was a camp recorded under its own name for one build; it reads as the camp it was.
+		if kind == "STANDBY" then kind = "WAIT" end
 		local key = "action." .. string.lower(kind or "event")
 		local text = self:Copy(key)
 		if text == "ui.manual.journal." .. key then return self:Copy("action.arrival") end

@@ -9,7 +9,7 @@ from mlua_test_harness import create_harness
 
 class LiveReplayUIRegression(unittest.TestCase):
     def setUp(self):
-        self.h=create_harness(); self.lua=self.h.lua
+        self.h=create_harness(); self.lua=self.h.lua;self.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')
         self.h.load_class('SupportInquiryPolicyLogic')
         self.h.load_class('SupportDiagnosticLogic')
         self.h.load_class('LiveAutoExplorationUILogic')
@@ -92,6 +92,123 @@ class LiveReplayUIRegression(unittest.TestCase):
                 return live:HandleResult('default','ManualCommand',{ok=ok,code=code,
                     clientActionId=view.PendingRequestId,payloadJson=_HttpService:JSONEncode(payload or {schemaVersion=1})})
             end
+        ''')
+
+    def prepare_exit_hold(self):
+        self.lua.execute('''
+            view.ScreenRoot.Enable=true;view.Run.pendingBattleId='';view.RequestPhase='COMMAND:AUTO_STEP'
+            view.RequestDeadline=12;view.PendingRequestId='old-step';view.confirmOpen=false
+            live.PlayingBattleId='';live:GetContext('default').GetAbandonConfirmOpen=function()return view.confirmOpen end
+            _GameRequestBridgeExplorationLogic.RequestCancelAutoExploration=function(_,bridge,squad,job,id)
+                table.insert(requests,{command='AUTO_EXIT',id=id}) end
+        ''')
+
+    def test_exit_after_lost_step_expires_old_owner_and_sends_cancel_once(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            live:RequestExit('default');live:Poll('default');assert(#requests==0)
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(#requests==1 and requests[1].command=='AUTO_EXIT')
+            local exitId=view.PendingRequestId
+            assert(exitId~='old-step' and view.RequestPhase=='COMMAND:AUTO_EXIT')
+            assert(not live:HandleResult('default','ManualCommand',{ok=true,clientActionId='old-step'}))
+            _UtilLogic.ElapsedSeconds=13;live:Poll('default')
+            assert(#requests==1 and view.PendingRequestId==exitId)
+            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',clientActionId=exitId}))
+            live:Poll('default');_UtilLogic.ElapsedSeconds=14;live:Poll('default')
+            assert(not live:IsPresentationHeld() and requests[2].command=='AUTO_LOAD')
+        ''')
+
+    def test_lost_exit_reply_releases_hold_and_reloads_before_any_step(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            view.RequestPhase='IDLE';view.PendingRequestId='';view.RequestDeadline=0
+            live:RequestExit('default');live:Poll('default')
+            local exitId=view.PendingRequestId
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            assert(not live:IsPresentationHeld() and live.StepPaused and view.PendingRequestId=='')
+            assert(not live:HandleResult('default','CancelAuto',{ok=true,clientActionId=exitId}))
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+        ''')
+
+    def test_confirmation_pauses_presentation_but_not_transport_deadline(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            view.confirmOpen=true;live:Poll('default')
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(view.RequestPhase=='IDLE' and live.StepPaused and #requests==0)
+            _UtilLogic.ElapsedSeconds=100;live:Poll('default');assert(#requests==0)
+            view.confirmOpen=false;live:Poll('default')
+            assert(#requests==1 and requests[1].command=='AUTO_LOAD')
+        ''')
+
+    def test_exit_timeout_discards_held_step_until_authority_reload_succeeds(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            view.confirmOpen=true;live:Poll('default')
+            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=4,pendingBattleId=''}}))
+            assert(live._T.heldResult~=nil and view.Run.version==3)
+            view.confirmOpen=false;live:RequestExit('default')
+            local exitId=view.PendingRequestId
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            assert(live.StepPaused and live.RecoveryAt==24 and live._T.heldResult==nil)
+            assert(view.Run.version==3 and #requests==1)
+            assert(not live:HandleResult('default','CancelAuto',{ok=true,clientActionId=exitId}))
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
+            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=5,pendingBattleId=''}}))
+            assert(not live.StepPaused and view.Run.version==5)
+            _UtilLogic.ElapsedSeconds=26;live:Poll('default')
+            assert(#requests==3 and requests[3].command=='AUTO_STEP')
+        ''')
+
+    def test_exit_timeout_discards_deferred_node_result_before_reload(self):
+        self.prepare_exit_hold()
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            view.Run.pendingBattleId=''
+            assert(live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1)))
+            assert(live.DeferredNodeResult~=nil and #shown==1)
+            live:RequestExit('default');live:Poll('default')
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            assert(live.StepPaused and live.DeferredNodeResult==nil and live.PresentationPhase=='')
+            assert(not live:GetContext('default').EventRoot.Enable and #shown==1)
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD' and #shown==1)
+            assert(reply(false,'JOB_NOT_FOUND'))
+            _UtilLogic.ElapsedSeconds=28;live:Poll('default')
+            assert(live.StepPaused and requests[3].command=='AUTO_LOAD')
+        ''')
+
+    def test_rejected_exit_still_applies_the_held_step(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            view.confirmOpen=true;live:Poll('default')
+            assert(reply(true,'OK',{liveAuto=true,run={runId='job',version=4,pendingBattleId=''}}))
+            view.confirmOpen=false;live:RequestExit('default')
+            assert(live:HandleResult('default','CancelAuto',{ok=false,code='REFUSED',
+                clientActionId=view.PendingRequestId}))
+            live:Poll('default')
+            assert(view.Run.version==4 and not live.StepPaused and live._T.heldResult==nil)
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_STEP')
+        ''')
+
+    def test_exit_recovery_blocks_replay_completion_and_direct_command_callbacks(self):
+        self.prepare_exit_hold()
+        self.lua.execute('''
+            view.RequestPhase='IDLE';view.PendingRequestId='';view.RequestDeadline=0
+            live:RequestExit('default');live:Poll('default')
+            _UtilLogic.ElapsedSeconds=22;live:Poll('default')
+            live.PlayingBattleId='job:1';live:Resume('default')
+            live:Send('default','AUTO_STEP','');live:Send('default','AUTO_TAKEOVER','')
+            assert(#requests==1 and view.RequestPhase=='IDLE' and live.StepPaused)
+            assert(live.DeferredAcknowledgement=='job:1' and live.DeferredTakeover)
+            _UtilLogic.ElapsedSeconds=24;live:Poll('default')
+            assert(#requests==2 and requests[2].command=='AUTO_LOAD')
         ''')
 
     def test_request_dispatch_records_real_diagnostic_without_capture_failure(self):
@@ -305,7 +422,8 @@ class LiveReplayUIRegression(unittest.TestCase):
         self.lua.execute('''
             local c=live:GetContext('default')
             assert(live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1)))
-            assert(shown[1]=='prompt' and not c.EventContinueButton.Enable and not c.EventPassButton.Enable)
+            -- 2026-10-16: watched answers look available; their taps are withheld by WatchInput.
+            assert(shown[1]=='prompt' and c.EventContinueButton.Enable and c.EventPassButton.Enable)
             _UtilLogic.ElapsedSeconds=11;live:Poll('default');assert(#shown==1 and #requests==0)
             _UtilLogic.ElapsedSeconds=12;live:Poll('default');assert(shown[2]=='result' and #requests==0)
             _UtilLogic.ElapsedSeconds=14.9;live:Poll('default');assert(#requests==0)
@@ -637,13 +755,13 @@ class LiveReplayUIRegression(unittest.TestCase):
 class LiveAutoSharedInputBoundary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.h=create_harness();cls.lua=cls.h.lua
+        cls.h=create_harness();cls.lua=cls.h.lua;cls.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')
         cls.h.load_class('ManualExplorationUILogic', {'SendCommand','ChooseSquadEncounter','SetEncounterChoiceButtonsVisible'})
         cls.h.load_class('LiveAutoExplorationHandoffLogic', {'HasLiveJob'})
 
     def setUp(self):
         self.lua.execute('''
-            _LiveAutoExplorationUILogic={JobId='job'}
+            _LiveAutoExplorationUILogic={JobId='job', WatchInput=function() end, IsExitRequested=function() return false end}
             _LaunchFeatureGateLogic={IsMakerOnlyVisible=function()return true end}
             manual=_ManualExplorationUILogic
             manual.EncounterAttackButton={Enable=true,Entity={Enable=true}}
@@ -656,7 +774,7 @@ class LiveAutoSharedInputBoundary(unittest.TestCase):
         self.lua.execute('''
             manual:SetEncounterChoiceButtonsVisible(true,true)
             for _,b in ipairs({manual.EncounterAttackButton,manual.EncounterCooperateButton,manual.EncounterRetreatButton})do
-                assert(b.Entity.Enable and not b.Enable)
+                assert(b.Entity.Enable and b.Enable)  -- available look while watched (2026-10-16)
             end
             _LiveAutoExplorationUILogic.JobId=''
             manual:SetEncounterChoiceButtonsVisible(true,false)

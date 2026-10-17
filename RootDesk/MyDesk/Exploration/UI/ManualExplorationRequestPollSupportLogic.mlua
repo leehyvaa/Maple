@@ -392,7 +392,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if isvalid(c.AbandonButton) and isvalid(c.AbandonButton.Entity) then
 			c.AbandonButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_button")
 			handlers.abandon = c.AbandonButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				if c.GetRequestPhase() ~= "IDLE" or c.GetAutoReplayActive() then return end
+				-- A live automatic run may be ended mid-step: its in-flight answer is held under the confirmation.
+				local live = _LiveAutoExplorationHandoffLogic:HasLiveJob()
+				if (c.GetRequestPhase() ~= "IDLE" and not live) or c.GetAutoReplayActive() then return end
+				if live and _LiveAutoExplorationUILogic:IsPresentationHeld() then return end
 				c.GetTemp().BagDiscard = nil
 				if isvalid(c.AbandonConfirmRoot) then
 					if isvalid(c.AbandonConfirmTitle) then
@@ -420,6 +423,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 					c.AbandonConfirmRoot.Enable = false
 					c.SetAbandonConfirmOpen(false)
 					c.SetRunInteractionEnabled(c.GetRequestPhase() == "IDLE")
+				end
+				if _LiveAutoExplorationHandoffLogic:HasLiveJob() then
+					_LiveAutoExplorationUILogic:RequestExit(sessionKey)
+					return
 				end
 				c.SendCommand("ABANDON_RUN", "")
 			end)

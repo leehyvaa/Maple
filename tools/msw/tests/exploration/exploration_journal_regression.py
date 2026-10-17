@@ -97,6 +97,7 @@ def footprint_harness():
             IsRandomNode=function() return false end,
             GetDiscoveryNodeType=function(self,run,id) return self:GetNodeForRun(run,id).nodeType end,
             GetRunNeighbors=function(self,run,id) return {} end,
+            GetBossNodeId=function() return '' end, -- No boss node: adjacent-boss sighting stays idle.
             CountActivePartiesAtNode=function(self,run,id,except)
                 local count=0
                 for key,party in pairs(run.parties) do
@@ -260,8 +261,9 @@ def resume_harness():
         journal,uiPaths=setupPresenter(true)
         observed={header=0,nodes=0,edges=0,inventory=0,hud=0,pending=0,loading=0,warnings={},routes={}}
         function log_warning(message) table.insert(observed.warnings,message) end
-        _LiveAutoExplorationHandoffLogic={HandleResult=function() return false end}
-        _LiveAutoExplorationUILogic={JobId='',HandleResult=function() return false end,Poll=function() return false end}
+        _LiveAutoExplorationHandoffLogic={HandleResult=function() return false end,HasLiveJob=function() return false end}
+        _LiveAutoExplorationUILogic={JobId='',HandleResult=function() return false end,Poll=function() return false end,
+            WatchInput=function() end,IsExitRequested=function() return false end}
         _ManualRewardSummaryHandoffLogic={Reset=function() end}
         _UIPresentationEventBusLogic={
             DecodeObject=function(self,json) return _HttpService:JSONDecode(json) end,
@@ -284,7 +286,7 @@ def resume_harness():
         _ManualExplorationFogPresenterLogic={IsShowing=function() return true end,Sync=function() end}
         _ManualExplorationBrawlPresenterLogic={Sync=function() end,Hide=function() end,Release=function() end,ApplyCamera=function() end}
         _ExplorationResourceDeltaPresenterLogic={Observe=function(self,id,party)
-            assert(id=='resume-run' and party.partyId=='P01') end}
+            assert(id=='resume-run' and party.partyId=='P01') end,ObserveClock=function() end}
         _ManualExplorationProjectionPolicyLogic={SupportRefreshInventory=function(self,view)
             observed.inventory=observed.inventory+1
             observed.cargo=view:GetPlayerParty().recoveredResources.iron_ore

@@ -157,6 +157,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			detectionState = encounter.detectionState or "MUTUAL",
 			presentationMode = encounter.presentationMode or "APPROACH_CHOICE",
 			retreatAvailable = encounter.retreatAvailable == true,
+			-- Encounters prepared before this field existed keep offering cooperation.
+			cooperationAvailable = encounter.cooperationAvailable ~= false,
 			exactPowerVisible = encounter.exactPowerVisible == true,
 			equipmentSummaryVisible = encounter.equipmentSummaryVisible == true
 		}
@@ -581,10 +583,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 					maximum = math.max(1, math.floor(maximum))
 					current = math.floor(maximum * math.max(0, math.min(10000, hpRow.hpBp or 0)) / 10000)
 				end
+				-- The HP bar hatches the part above this ceiling, which an injured member cannot heal back.
 				table.insert(rows, {memberIndex=memberIndex,
 					displayName=type(snapshot)=="table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
 					hpBp=math.floor(hpRow.hpBp or 0), hpPercent=hpRow.hpPercent or 0,
 					currentHp=current, maxHp=maximum,
+					healCapBp=_ExplorationPartyHpDomainLogic:GetInjuryHealCapBp(injurySeverity),
 					injurySeverity=injurySeverity, appearance=appearance, statusRefs=statusRefs})
 			end
 		end

@@ -367,7 +367,7 @@ class GameAudio(unittest.TestCase):
             advance(5)
             f.Mode='';f.TickIntro=function()end
             _IllustratedLoadingLogic.IsCoveredRouteActive=function()return false end
-            _UITransitionStatusLogic={SetBusy=function()end}
+            _UITransitionStatusLogic={SetBusy=function() end,SetCoverSettling=function() end}
             assert(a.BattleIntroSoundEnabled)
             assert(f:BeginIntro('MONSTER',{}))
             assert(lastId()=='b1c44a5a98194b809e33ee7e55bf4135' and #played==3,
@@ -666,7 +666,7 @@ class GameAudio(unittest.TestCase):
             local loading=_IllustratedLoadingLogic
             loading.Root={};loading.StartupBlackout={};loading.StartupBlackoutCanvas={};loading.Canvas={}
             _UIViewportLayoutLogic={StopLoadingLayout=function() end}
-            _UITransitionStatusLogic={SetBusy=function() end}
+            _UITransitionStatusLogic={SetBusy=function() end,SetCoverSettling=function() end}
             _ManualExplorationPresentationCatalogLogic.GetThemeForDungeon=function(_,id) return {themeId=id} end
             for _,theme in ipairs({'FOREST','SNOW','LAVA','RUINS','CANYON'}) do
                 _UIScreenStateLogic.CurrentScreen='DUNGEON_EXPEDITION'

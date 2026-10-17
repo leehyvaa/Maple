@@ -1316,14 +1316,14 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 				if offset.x < 0 then angle += 180 end
 				job.effect.SpriteGUIRendererComponent.FlipX = true
 				job.effect.UITransformComponent.UIRotation = Vector3(0, 0, angle)
-				-- Arrows leave from the bow in front of the archer, not the hand, and read as a thin shaft.
+				-- Arrows leave from the bow in front of the archer, not the hand.
 				local length = math.sqrt(offset.x * offset.x + offset.y * offset.y)
 				if length > 0.001 then
 					local muzzle = math.min(length * 0.5, source.entity.UITransformComponent.RectSize.x * 0.45)
 					job.start = job.start + offset * (muzzle / length)
 					job.effect.UITransformComponent.anchoredPosition = job.start
 				end
-				job.effect.SpriteGUIRendererComponent.LocalScale = Vector2(scale, scale * 0.5)
+				-- The bow arrow item clip is already a thin 44x16 shaft, so it keeps the uniform scale set above.
 			end
 		else
 			-- Span exactly the attacked target, including the equipped sword's extra cells.

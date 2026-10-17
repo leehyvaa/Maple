@@ -93,4 +93,101 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		entity.Enable = true
 	end
 
+	-- Ring entity id -> "cols:rows" of the border raster it currently holds.
+	property table KeepRingSignatures = {}
+
+	@ExecSpace("ClientOnly")
+	method void ApplyKeepSlotRing(Entity entity, boolean shown)
+		-- Gold border on the top-left bag cell: the only cell a failed exit (retire, exhaustion, closure) keeps.
+		if not isvalid(entity) then return end
+		local host = self:KeepRingHost(entity)
+		if not isvalid(host) then return end
+		local ring = host:GetChildByName("KeepRing", false)
+		if not shown then
+			if isvalid(ring) then ring.Enable = false end
+			return
+		end
+		if not isvalid(ring) then
+			ring = self:CreateKeepRing(host)
+			if not isvalid(ring) then return end
+		end
+		local size = host.UITransformComponent.RectSize
+		local transform = ring.UITransformComponent
+		transform.AnchorsMin = Vector2(0.5, 0.5)
+		transform.AnchorsMax = Vector2(0.5, 0.5)
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.RectSize = size
+		transform.anchoredPosition = Vector2(0, 0)
+		self:PaintKeepRing(ring, size.x, size.y)
+		ring.Enable = true
+		-- Above the slot art and grade frame; the stack count stays readable on top.
+		_UILogic:SetSiblingIndex(transform, 1000000)
+		local quantity = host:GetChildByName("Quantity", false)
+		if isvalid(quantity) and isvalid(quantity.UITransformComponent) then
+			_UILogic:SetSiblingIndex(quantity.UITransformComponent, 1000000)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity KeepRingHost(Entity entity)
+		-- The ring sits beside the cell's layers: the cell itself, or its MotionContent wrapper when authored.
+		if isvalid(entity:GetChildByName("GradeFrame", false)) or isvalid(entity:GetChildByName("Inset", false)) then
+			return entity
+		end
+		local content = entity:GetChildByName("MotionContent", false)
+		if isvalid(content) and (isvalid(content:GetChildByName("GradeFrame", false))
+			or isvalid(content:GetChildByName("Inset", false))) then
+			return content
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity CreateKeepRing(Entity host)
+		-- Clones a cell layer (same parent) for a UI transform, then paints into a raster renderer of its own.
+		local source = host:GetChildByName("GradeFrame", false)
+		if not isvalid(source) then source = host:GetChildByName("Inset", false) end
+		local ring = source:Clone("KeepRing")
+		if not isvalid(ring) then return nil end
+		if ring.PixelGUIRendererComponent == nil then
+			if ring.SpriteGUIRendererComponent ~= nil then ring:RemoveComponent("SpriteGUIRendererComponent") end
+			ring:AddComponent("PixelGUIRendererComponent")
+		end
+		if ring.PixelGUIRendererComponent == nil then
+			log_error("DE-BAG KEEP_RING_FAILED cell=" .. tostring(host.Name))
+			ring:Destroy()
+			return nil
+		end
+		ring.PixelGUIRendererComponent.RaycastTarget = false
+		self.KeepRingSignatures[ring.Id] = nil
+		return ring
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintKeepRing(Entity ring, number width, number height)
+		-- 3px rounded gold stroke, one texel per UI pixel, anti-aliased; repainted only when the size changes.
+		local cols = math.min(256, math.max(8, math.ceil(width)))
+		local rows = math.min(256, math.max(8, math.ceil(height)))
+		local signature = tostring(cols) .. ":" .. tostring(rows)
+		if self.KeepRingSignatures[ring.Id] == signature then return end
+		local gold = Color.FromHexCode("#F2C14E")
+		local stroke = 3
+		local radius = 8
+		local halfX = cols / 2; local halfY = rows / 2
+		local pixels = {}
+		for y = 1, rows do
+			for x = 1, cols do
+				-- Signed distance to the rounded rectangle's outer edge (negative inside).
+				local qx = math.abs(x - 0.5 - halfX) - (halfX - radius)
+				local qy = math.abs(y - 0.5 - halfY) - (halfY - radius)
+				local ox = math.max(qx, 0); local oy = math.max(qy, 0)
+				local d = math.sqrt(ox * ox + oy * oy) + math.min(math.max(qx, qy), 0) - radius
+				local coverage = math.max(0, math.min(1, 0.5 - d)) * math.max(0, math.min(1, d + stroke + 0.5))
+				pixels[#pixels + 1] = Color(gold.r, gold.g, gold.b, coverage)
+			end
+		end
+		ring.PixelGUIRendererComponent:ResetWithColors(cols, rows, pixels)
+		self.KeepRingSignatures[ring.Id] = signature
+	end
+
 end

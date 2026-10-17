@@ -24,6 +24,7 @@ def read_rows(name):
 class TutorialNodeGuideRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         self.tables = {"TutorialStepData": read_rows("TutorialStepData.csv"),
                        "FeatureIntroCardData": read_rows("FeatureIntroCardData.csv"),
@@ -40,6 +41,8 @@ class TutorialNodeGuideRegression(unittest.TestCase):
                 table.insert(published, topic .. ":" .. action .. ":" .. payload) end }
             _UIScreenStateLogic = { CurrentScreen = "MANUAL_DUNGEON" }
             _OnboardingPresentationGateLogic = {}
+            fixture_live_job = false
+            _LiveAutoExplorationHandoffLogic = { HasLiveJob = function() return fixture_live_job end }
             local cards = _FeatureIntroCardLogic
             cards.SnapshotReady = true
             cards.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
@@ -287,10 +290,23 @@ class TutorialNodeGuideRegression(unittest.TestCase):
             assert(#published == before + 1, "only the same-run node change above counted")
         """)
 
+    def test_watched_automatic_run_moves_without_raising_films(self):
+        # 2026-10-16: a live automatic run marks its render notice "|live"; nobody would tap a film away.
+        self.lua.execute("""
+            local guide, cards = _ManualNodeGuideLogic, _FeatureIntroCardLogic
+            guide:ObserveRenderedPayload("run-9|N01|START|live")
+            guide:ObserveRenderedPayload("run-9|N02|RANDOM|live")
+            assert(published[#published] == "TUTORIAL:SIGNAL:MANUAL_PARTY_MOVED", "moves still reach the tutorial")
+            assert(#cards.PendingTriggers == 0, "no node or dungeon-time film while watched")
+            guide:ObserveRenderedPayload("run-9|N03|RANDOM")
+            assert(cards.PendingTriggers[1] == "NODE_RANDOM", "manual play keeps its films")
+        """)
+
 
 class TutorialRestRigRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         self.h.load_class("DungeonExplorationRulesSupportLogic", {"PlaceRestNearStart"})
         self.lua.execute("""
@@ -345,6 +361,7 @@ class TutorialRestRigRegression(unittest.TestCase):
 class GuidedFirstRunGateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         with (CATALOGS / "TutorialStepData.csv").open(encoding="utf-8-sig", newline="") as source:
             rows = list(csv.DictReader(source))
@@ -376,6 +393,7 @@ class MapGuidanceRuntimeTargetRegression(unittest.TestCase):
 
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')  # 2026-10-16 clock delta / live auto ports
         self.lua = self.h.lua
         self.lua.execute("""
             Vector2 = function(x, y) return { x = x, y = y } end

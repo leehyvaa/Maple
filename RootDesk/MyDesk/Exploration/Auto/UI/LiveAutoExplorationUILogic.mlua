@@ -84,11 +84,10 @@ script LiveAutoExplorationUILogic extends Logic
 	method void ResetSession()
 		-- Clears all run-owned handoff/recovery state before a new manual/auto session can reuse this UI logic.
 		self:CloseNodePresentation("default")
-		local c = self:GetContext("default")
-		if self.JobId ~= "" and c ~= nil and isvalid(c.AbandonButton) and isvalid(c.AbandonButton.Entity) then
-			c.AbandonButton.Entity.Enable = true
-		end
 		self:RestoreAutomaticChoiceMarks()
+		self._T.holdStartedAt = nil
+		self._T.heldResult = nil
+		self._T.exitRequested = false
 		self:StopGatheringMotion()
 		self._T.approachedBattleId = nil
 		self.PresentedNodeSequence = 0
@@ -144,10 +143,23 @@ script LiveAutoExplorationUILogic extends Logic
 			end
 		end
 		local c = self:GetContext("default")
+		if self.JobId == "" and c ~= nil then
+			-- A finished handoff gives every watched choice its taps back.
+			for _, button in ipairs({ c.EventContinueButton, c.EventPassButton, c.EncounterAttackButton,
+				c.EncounterCooperateButton, c.EncounterRetreatButton }) do self:WatchInput(button) end
+			if c.GetNodeFunctionChoiceYesButton ~= nil then
+				self:WatchInput(c.GetNodeFunctionChoiceYesButton())
+				self:WatchInput(c.GetNodeFunctionChoiceNoButton())
+			end
+		end
 		if self.JobId ~= "" and c ~= nil and isvalid(c.EscapeButton) then c.EscapeButton.Entity.Enable = false end
-		-- 수동으로 전환 takes the header slot of 탐험 포기, which a live automatic run cannot use (2026-10-16).
+		-- 탐험 포기 stays in its header slot during a live run and ends it through CancelAuto (2026-10-16);
+		-- 수동으로 전환 sits in the node map's top-right corner instead.
 		if c ~= nil and isvalid(c.AbandonButton) and isvalid(c.AbandonButton.Entity) then
-			c.AbandonButton.Entity.Enable = self.JobId == ""
+			c.AbandonButton.Entity.Enable = true
+			if self.JobId ~= "" then
+				c.AbandonButton.Enable = not c.GetAbandonConfirmOpen() and self._T.exitRequested ~= true
+			end
 		end
 		-- A failed load may have no transferable runtime. Keep the existing expedition-selection exit usable.
 		if c ~= nil and isvalid(c.CloseButton) and isvalid(c.CloseButton.Entity) then
@@ -171,10 +183,140 @@ script LiveAutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsExitRequested()
+		-- True from 탐험 포기 [예] until the server answers the live run's cancel request.
+		return self.JobId ~= "" and self._T.exitRequested == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WatchInput(ButtonComponent button)
+		-- A choice shown on a watched automatic run keeps its normal look but takes no tap: its artwork stops
+		-- being a raycast target. Every manual render passes through here too and restores the target.
+		if button == nil or not isvalid(button) or not isvalid(button.Entity) then return end
+		local sprite = button.Entity.SpriteGUIRendererComponent
+		local target = self.JobId == ""
+		if isvalid(sprite) and sprite.RaycastTarget ~= target then sprite.RaycastTarget = target end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowWatchedChoice(ButtonComponent button, boolean available)
+		-- Display-only availability for a central choice of a live run (the disabled tint read as broken).
+		if button == nil or not isvalid(button) or not isvalid(button.Entity) then return end
+		button.Enable = available
+		self:WatchInput(button)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPresentationHeld()
+		-- The 탐험 포기 confirmation and the end request it sends freeze the watched run (2026-10-16).
+		if self.JobId == "" then return false end
+		if self._T.exitRequested == true then return true end
+		local c = self:GetContext("default")
+		return c ~= nil and c.GetAbandonConfirmOpen ~= nil and c.GetAbandonConfirmOpen() == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UpdateHold(string sessionKey, number now)
+		-- While held nothing advances: no next step, no presentation clock, no arriving result is applied.
+		-- Release resumes presentation clocks; transport deadlines and recovery backoff keep real time.
+		local c = self:GetContext(sessionKey)
+		if self:IsPresentationHeld() then
+			if self._T.holdStartedAt == nil then
+				self._T.holdStartedAt = now
+				log("[VRF] DE-AUTO HOLD_BEGIN phase=" .. tostring(self.PresentationPhase)
+					.. " request=" .. tostring(c.GetRequestPhase()) .. " exit=" .. tostring(self._T.exitRequested == true))
+			end
+			if self._T.exitRequested == true then
+				if c.GetRequestPhase() == "IDLE" then
+					self:SendExit(sessionKey)
+				end
+			end
+			return true
+		end
+		if self._T.holdStartedAt == nil then return false end
+		local paused = now - self._T.holdStartedAt
+		self._T.holdStartedAt = nil
+		self.NextStepAt += paused
+		if self.DeferredNodeResult ~= nil then
+			self.PresentationStartedAt += paused
+			self.PresentationUntil += paused
+		end
+		if self.EncounterReadyAt > 0 then self.EncounterReadyAt += paused end
+		if self.EncounterWaitStartedAt > 0 then self.EncounterWaitStartedAt += paused end
+		self:RenderControls()
+		local held = self._T.heldResult
+		self._T.heldResult = nil
+		log("[VRF] DE-AUTO HOLD_END paused=" .. string.format("%.2f", paused) .. " heldResult=" .. tostring(held ~= nil))
+		if held == nil then return false end
+		self.NextStepAt = now + held.delay
+		self:ApplyLiveResult(sessionKey, held.command, held.result)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestExit(string sessionKey)
+		-- 탐험 포기 [예] during a live run ends it like the headquarters 탐험 종료: the unsettled job is
+		-- cancelled server-side without rewards. The hold stays on until the server answers.
+		if self.JobId == "" or self._T.exitRequested == true then return end
+		self._T.exitRequested = true
+		self:RenderControls()
+		local c = self:GetContext(sessionKey)
+		if c ~= nil and c.GetRequestPhase() == "IDLE" then self:SendExit(sessionKey) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendExit(string sessionKey)
+		-- One owned CancelAuto request; a request already in flight is answered (and held) first.
+		local c = self:GetContext(sessionKey)
+		local bridge = c ~= nil and c.GetBridge() or nil
+		if bridge == nil or self.JobId == "" then
+			self._T.exitRequested = false
+			self:RenderControls()
+			return
+		end
+		c.SetRequestPhase("COMMAND:AUTO_EXIT")
+		c.SetPendingRequestId("live-auto-exit-" .. _UtilLogic:NewGuid())
+		c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
+		_GameRequestBridgeExplorationLogic:RequestCancelAutoExploration(bridge, self.SquadId, self.JobId,
+			_SupportDiagnosticLogic:BeginRequest("CancelAuto", c.GetPendingRequestId(), "JOB", self.JobId))
+		log("[VRF] DE-AUTO EXIT_REQUESTED job=" .. self.JobId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleExitResult(string sessionKey, table envelope)
+		-- A cancelled job leaves no map to show; a rejected cancel releases the hold and the run continues.
+		local c = self:GetContext(sessionKey)
+		self._T.exitRequested = false
+		if not envelope.ok then
+			c.StatusText.Text = _ManualExplorationRequestViewPolicyLogic:FormatAutoRequestError(envelope.code or "")
+			self:RenderControls()
+			log_warning("[VRF] DE-AUTO EXIT_REJECTED code=" .. tostring(envelope.code))
+			return true
+		end
+		log("[VRF] DE-AUTO EXIT_CLOSED job=" .. self.JobId)
+		c.SetSessionActive(false)
+		c.ClearPollTimer()
+		c.ClearPresentationTimers()
+		self:ResetSession()
+		self:RenderControls()
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Resume(string sessionKey)
 		-- Keeps playback confirmation queued if the takeover request is still in flight.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
+		-- A mining/chest scene stayed behind its loot popup; it ends with the popup, in the same frame, like the
+		-- manual REWARD_SCENE_RELEASED path (2026-10-16). Left open, the bright scene flashed up after the popup
+		-- and stayed until the next move (up to ~10 s when the next steps did not move).
+		local rewardPhase = self.PresentationPhase
+		if rewardPhase == "REWARD" or rewardPhase == "REWARD_OPENING" then
+			self:CloseNodePresentation(sessionKey)
+			c.Render()
+			log("[VRF] DE-AUTO REWARD_SCENE_RELEASED phase=" .. rewardPhase)
+		end
 		c.ScreenRoot.Enable = true
 		if self.DeferredNodeResult ~= nil then return end
 		if self.PlayingBattleId ~= "" then
@@ -194,6 +336,8 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		if command == "AUTO_TAKEOVER" and self.JobId ~= "" then self.DeferredTakeover = true end
+		-- Replay completion and direct callbacks also wait for authority while recovery owns the request lane.
+		if self.StepPaused and command ~= "AUTO_LOAD" then return end
 		if self.DeferredNodeResult ~= nil then return end
 		if self.JobId == "" or c.GetRequestPhase() ~= "IDLE" then return end
 		local bridge = c.GetBridge()
@@ -220,22 +364,49 @@ script LiveAutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ExpireRequestIfOverdue(string sessionKey, number now)
+		-- Transport keeps its deadline even under a confirmation or animation. Invalidate the old owner before
+		-- a queued exit can send; a lost exit reply reloads authority instead of continuing a possibly cancelled run.
+		local c = self:GetContext(sessionKey)
+		if c == nil or c.GetRequestPhase() == "IDLE" or c.GetRequestDeadline() <= 0
+			or now < c.GetRequestDeadline() then return false end
+		local phase = c.GetRequestPhase()
+		c.SetRequestPhase("IDLE")
+		c.SetPendingRequestId("")
+		c.SetRequestDeadline(0)
+		if phase == "COMMAND:AUTO_EXIT" then
+			-- Pre-cancel answers cannot prove that the job still exists. Discard both held and in-progress
+			-- presentation results before releasing HOLD; either could otherwise clear the recovery pause.
+			self._T.exitRequested = false
+			self._T.heldResult = nil
+			self.DeferredNodeResult = nil
+			self.DeferredNodeCommand = ""
+			self.PresentationPhase = ""
+			self.PresentationPausedAt = 0
+			self:RestoreAutomaticChoiceMarks()
+			self:CloseNodePresentation(sessionKey)
+			log("[VRF] DE-AUTO EXIT_RECOVERY resultsDiscarded=true awaitingAuthority=true")
+		end
+		self:ScheduleRecovery(sessionKey, "REQUEST_TIMEOUT")
+		log_warning("[VRF] DE-AUTO REQUEST_EXPIRED phase=" .. phase .. " exitQueued=" .. tostring(self._T.exitRequested == true))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean Poll(string sessionKey)
 		-- Presentation completion drives each next action; disconnected or hidden screens do not advance.
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.JobId == "" then return false end
 		local now = _UtilLogic.ElapsedSeconds
+		local expired = self:ExpireRequestIfOverdue(sessionKey, now)
+		if self:UpdateHold(sessionKey, now) then return true end
+		if expired then return true end
 		if not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then
 			self.EncounterReadyAt = 0
 			self.EncounterWaitStartedAt = 0
 		end
 		if self:PollNodePresentation(sessionKey) then return true end
-		if c.GetRequestPhase() ~= "IDLE" and c.GetRequestDeadline() > 0 and now >= c.GetRequestDeadline() then
-			c.SetRequestPhase("IDLE")
-			c.SetPendingRequestId("")
-			c.SetRequestDeadline(0)
-			self:ScheduleRecovery(sessionKey, "REQUEST_TIMEOUT")
-		elseif c.GetRequestPhase() == "IDLE" and self.StepPaused then
+		if c.GetRequestPhase() == "IDLE" and self.StepPaused then
 			if self.RecoveryAt > 0 and now >= self.RecoveryAt then
 				self.RecoveryAt = 0
 				self:Send(sessionKey, "AUTO_LOAD", "")
@@ -281,11 +452,12 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.JobId == "" or envelope == nil or c.GetPendingRequestId() == ""
 			or envelope.clientActionId ~= c.GetPendingRequestId() then return false end
-		if operation ~= "ManualCommand" and operation ~= "ClaimAuto" then return false end
+		if operation ~= "ManualCommand" and operation ~= "ClaimAuto" and operation ~= "CancelAuto" then return false end
 		local command = c.GetRequestPhase()
 		c.SetRequestPhase("IDLE")
 		c.SetPendingRequestId("")
 		c.SetRequestDeadline(0)
+		if operation == "CancelAuto" then return self:HandleExitResult(sessionKey, envelope) end
 		if not envelope.ok then
 			if envelope.code == "ACTIVE_RUN_EXISTS" then self.DeferredTakeover = false end
 			self:ScheduleRecovery(sessionKey, envelope.code or "")
@@ -307,8 +479,13 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		-- The server paces player actions only. Loads, acknowledgements and NPC-only batches
 		-- preserve the remaining delay instead of starting another 1.25-second wait.
-		local delay = tonumber(result.liveAutoStepDelaySeconds)
-		self.NextStepAt = _UtilLogic.ElapsedSeconds + math.max(0, math.min(1.25, delay or 1.25))
+		local delay = math.max(0, math.min(1.25, tonumber(result.liveAutoStepDelaySeconds) or 1.25))
+		if self:IsPresentationHeld() then
+			-- The confirmation froze the screen; this answer is shown once it closes (2026-10-16).
+			self._T.heldResult = { command = command, result = result, delay = delay }
+			return true
+		end
+		self.NextStepAt = _UtilLogic.ElapsedSeconds + delay
 		return self:ApplyLiveResult(sessionKey, command, result)
 	end
 
@@ -317,6 +494,8 @@ script LiveAutoExplorationUILogic extends Logic
 		-- Applies an accepted live-auto result; split from HandleResult to keep each within budget.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return false end
+		-- A recovery reload may jump several steps; its clock only sets the -N baseline.
+		if command == "COMMAND:AUTO_LOAD" then _ExplorationResourceDeltaPresenterLogic:RebaseClock() end
 		if self:StartEncounterChoicePresentation(sessionKey, command, result) then return true end
 		self.EncounterReadyAt = 0
 		self.EncounterWaitStartedAt = 0
@@ -530,8 +709,14 @@ script LiveAutoExplorationUILogic extends Logic
 		local source = self:BattleIntroSource(result)
 		if source == "MONSTER" and self:StartBattleApproach(sessionKey, result) then return end
 		self.PlayingBattleId = result.run.pendingBattleId
+		local replay = result.replay
+		if type(replay) == "table" and type(replay.victory) == "table" then
+			-- The boss recap closes by itself in a watched run, like the auto reward popups (2026-10-16).
+			replay = _MasterDataValueLogic:CopyValue(replay)
+			replay.victory.autoCloseSeconds = 3
+		end
 		local plan = { action = "REPLAY", ownedClientActionId = result.run.pendingBattleId,
-			payloadJson = _HttpService:JSONEncode({ replay = result.replay }) }
+			payloadJson = _HttpService:JSONEncode({ replay = replay, autoStartHold = true }) }
 		c.StageCombatOutcome(sessionKey, plan, result)
 		if result.nodePresentation ~= nil and result.nodePresentation.rewardSummary ~= nil then
 			self.PresentedRewardActionId = result.nodePresentation.rewardSummary.sourceActionId
@@ -636,8 +821,9 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		c.SetRunInteractionEnabled(false)
-		if isvalid(c.EventContinueButton) then c.EventContinueButton.Enable = false end
-		if isvalid(c.EventPassButton) then c.EventPassButton.Enable = false end
+		-- The event answers keep their normal look; only their taps are withheld (2026-10-16).
+		self:ShowWatchedChoice(c.EventContinueButton, true)
+		self:ShowWatchedChoice(c.EventPassButton, true)
 		c.SetAltarInteractionEnabled(false)
 	end
 
@@ -801,7 +987,7 @@ script LiveAutoExplorationUILogic extends Logic
 		self._T.gatherMotion = motion
 		local tick = function()
 			if self._T.gatherMotion ~= motion or motion.complete then return end
-			if self.PresentationPausedAt > 0 or self.DeferredNodeResult == nil then return end
+			if self.PresentationPausedAt > 0 or self.DeferredNodeResult == nil or self:IsPresentationHeld() then return end
 			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity,
 				_UtilLogic.ElapsedSeconds - self.PresentationStartedAt, self.NodeResultShown)
 			if frame.showTrap then self.NodeResultShown = true end

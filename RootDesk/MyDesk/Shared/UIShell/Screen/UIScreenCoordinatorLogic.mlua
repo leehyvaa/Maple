@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script UIScreenCoordinatorLogic extends Logic
 	property table ActionHandlers = nil
 	property boolean StartupPending = true
@@ -224,6 +224,8 @@ script UIScreenCoordinatorLogic extends Logic
 			-- Completion goes directly to the same modern receipt surface for success and failure.
 			if not _RewardSummaryUILogic:HasValidBindings() then coordinator:RecoverRewardSummaryFailure("SETTLEMENT_BINDINGS") return end
 			_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
+			-- The escape map stays drawn until the black cover is down (2026-10-16); it is retired here, under it.
+			_UIScreenStateLogic:SetEnabled(_UIScreenRegistryLogic:ResolveModalRootPath("MANUAL_DUNGEON"), false)
 			if not _RewardSummaryUILogic:OpenPendingSettlement(payloadJson) then
 				coordinator:RecoverRewardSummaryFailure("SETTLEMENT_PENDING")
 				return

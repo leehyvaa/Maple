@@ -11,6 +11,9 @@ script UIViewportLayoutLogic extends Logic
 	property Entity LoadingBackdrop = "927a266c-a821-4d2e-a433-f689d232374c"
 	property Entity LoadingArtwork = "b71717f2-be97-4835-bcdc-f37033bc8b87"
 	property Entity StartupBlackout = "e59e4b30-87b5-4677-98c4-78f2826dfddc"
+	-- The black cover overshoots the measured screen generously: an early mobile measurement can report only the
+	-- safe area, which left the loading backdrops showing around it (2026-10-16). Off-screen black costs nothing.
+	property number BlackoutBleed = 4000
 	property string ViewportKey = ""
 	property number PollElapsed = 0
 	property integer SettlePasses = 0
@@ -90,7 +93,7 @@ script UIViewportLayoutLogic extends Logic
 		self:CoverScreen(self.Background, 64)
 		self:CoverScreen(self.LoadingBackdrop, 64)
 		self:CoverScreen(self.LoadingArtwork, 0)
-		self:CoverScreen(self.StartupBlackout, 64)
+		self:CoverScreen(self.StartupBlackout, self.BlackoutBleed)
 		self.SettlePasses -= 1
 	end
 
@@ -227,7 +230,7 @@ script UIViewportLayoutLogic extends Logic
 		if isvalid(self.LoadingRoot) then self:FitDesign(self.LoadingRoot) end
 		self.LoadingChromeKey = ""
 		self:FitLoadingChrome()
-		for _, cover in ipairs({{self.Background, 64}, {self.LoadingBackdrop, 64}, {self.LoadingArtwork, 0}, {self.StartupBlackout, 64}}) do
+		for _, cover in ipairs({{self.Background, 64}, {self.LoadingBackdrop, 64}, {self.LoadingArtwork, 0}, {self.StartupBlackout, self.BlackoutBleed}}) do
 			if isvalid(cover[1]) then self:CoverScreen(cover[1], cover[2]) end
 		end
 		self.ViewportRevision += 1

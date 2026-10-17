@@ -62,6 +62,11 @@ script CombatReplayDirectorLogic extends Logic
 		end
 		
 		self.ReplayData = replay
+		-- A watched automatic battle stands still for a beat once its entry cover has lifted (2026-10-16): the
+		-- intro clock used to run under black, so the first blows landed before the board could be seen.
+		self._T.startHold = (payload.autoStartHold == true and replay.streamMode ~= "LIVE")
+			and math.max(0, _ExpeditionPresentationRuleCatalogLogic:GetNumber("AUTO_BATTLE_START_HOLD_SECONDS")) or 0
+		self._T.startHoldLogged = false
 		self:GetCueSequenceIndex()
 		self.LiveServerTick = math.max(0, replay.currentTick or 0)
 		self.ReplayStepSeconds = stepSeconds
@@ -159,6 +164,17 @@ script CombatReplayDirectorLogic extends Logic
 			end
 		else self.LiveIdleSeconds = 0 end
 		if not self.IntroActive or self.IsPaused or self.ReplayData == nil then return end
+		local hold = self._T.startHold or 0
+		if hold > 0 then
+			-- Counts only while the board is actually visible (the entry cover has fully lifted), in real seconds.
+			if _IllustratedLoadingLogic:IsCoveredRouteActive() then return end
+			if not self._T.startHoldLogged then
+				self._T.startHoldLogged = true
+				log("[VRF] DE-PRESENTATION AUTO_START_HOLD seconds=" .. tostring(hold))
+			end
+			self._T.startHold = hold - math.max(0, delta or 0)
+			return
+		end
 		self.IntroRemaining -= delta * math.min(self.IntroMaxRate, math.max(0.01, self.Speed))
 		if self.IntroRemaining <= 0 then self:BeginReplayAfterIntro() end
 	end
@@ -480,6 +496,7 @@ script CombatReplayDirectorLogic extends Logic
 		-- Clears replay timing and transient cursor state.
 		self._T.pendingLiveSpeed = nil
 		self._T.cueSequenceIndex = nil
+		self._T.startHold = 0
 		self.LiveIdleSeconds = 0
 		self.LiveServerTick = 0
 		self.LiveRecoveryNotified = false

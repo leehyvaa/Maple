@@ -33,6 +33,59 @@ script ManualExplorationMapPresenterLogic extends Logic
 	property table BossMarkerStates = {}
 	property table BossMarkerMotions = {}
 	property integer BossMarkerTimerId = 0
+	property number RevealFadeSeconds = 0.35
+	property number RevealFadeArmedUntil = 0
+	property table RevealFades = nil
+
+	@ExecSpace("ClientOnly")
+	method void ArmRevealFade()
+		-- An arrival reveals the destination's new nodes and edges with a short fade instead of popping them in
+		-- (2026-10-16). Only entities switched on during the next second take part.
+		self.RevealFadeArmedUntil = _ClientDisplaySettingsLogic:IsReducedMotion() and 0 or (_UtilLogic.ElapsedSeconds + 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginRevealFade(string key, Entity entity, string kind, number target, boolean revealing)
+		-- Starts (or cancels) one reveal; a rewrite during the fade settles the entity at its new target.
+		self.RevealFades = self.RevealFades or {}
+		if not revealing or (self.RevealFadeArmedUntil or 0) <= 0 or self.RevealFadeArmedUntil <= _UtilLogic.ElapsedSeconds then
+			self.RevealFades[key] = nil
+			return false
+		end
+		self.RevealFades[key] = { entity = entity, kind = kind, target = target, t = 0 }
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetRevealFades()
+		-- Screen reset/pool release drops every pending reveal.
+		self.RevealFades = {}
+		self.RevealFadeArmedUntil = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Eases newly revealed nodes/edges from transparent to their fog-tier alpha.
+		if self.RevealFades == nil or next(self.RevealFades) == nil then return end
+		local seconds = math.max(0.01, self.RevealFadeSeconds)
+		for key, fade in pairs(self.RevealFades) do
+			fade.t += delta
+			local k = math.min(1, fade.t / seconds)
+			local alpha = fade.target * k * (2 - k)
+			if not isvalid(fade.entity) or not fade.entity.Enable then
+				self.RevealFades[key] = nil
+			else
+				if fade.kind == "NODE" then
+					if isvalid(fade.entity.CanvasGroupComponent) then fade.entity.CanvasGroupComponent.GroupAlpha = alpha end
+				else
+					local sprite = fade.entity.SpriteGUIRendererComponent
+					local color = sprite.Color
+					sprite.Color = Color(color.r, color.g, color.b, alpha)
+				end
+				if k >= 1 then self.RevealFades[key] = nil end
+			end
+		end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -97,6 +150,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	method void ReleaseMapPool()
 		-- Destroys runtime clones so a stale graph cannot survive screen reset.
 		self:ResetBossMarkerMotion()
+		self:ResetRevealFades()
 		self:ResetTerrainBackdrop()
 		_ManualExplorationFogPresenterLogic:Release()
 		_ManualExplorationBrawlPresenterLogic:Release()
@@ -154,6 +208,10 @@ script ManualExplorationMapPresenterLogic extends Logic
 		end
 		local index = #(self.NodePoolList or {}) + 1
 		local clone = self.NodeTemplate:Clone("NodePool_" .. tostring(index))
+		-- Clone switches the copy and every child on, template-hidden ones included. Left on, a new node showed the
+		-- prefab's boss marker (an empty white portrait over an HP bar) until RenderNodes reached it (2026-10-17).
+		-- RenderNodes writes every child's state and then enables the node.
+		if isvalid(clone) then clone.Enable = false end
 		self.NodeByKey[key] = clone
 		self.NodePoolList = self.NodePoolList or {}
 		table.insert(self.NodePoolList, clone)
@@ -173,6 +231,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		end
 		local index = #(self.EdgePoolList or {}) + 1
 		local clone = self.EdgeTemplate:Clone("EdgePool_" .. tostring(index))
+		-- Clone switches the copy on; RenderEdges enables it once it is placed (see AcquireNode).
+		if isvalid(clone) then clone.Enable = false end
 		self.EdgeByKey[key] = clone
 		self.EdgePoolList = self.EdgePoolList or {}
 		table.insert(self.EdgePoolList, clone)
@@ -192,6 +252,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		end
 		local index = #(self.RivalPoolList or {}) + 1
 		local clone = self.RivalTemplate:Clone("RivalPool_" .. tostring(index))
+		-- Clone switches the copy on; RenderRivals decides its visibility (see AcquireNode).
+		if isvalid(clone) then clone.Enable = false end
 		self.RivalByPartyId[partyId] = clone
 		self.RivalPoolList = self.RivalPoolList or {}
 		table.insert(self.RivalPoolList, clone)
@@ -730,7 +792,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 	method void ClearMapGraph()
 		-- Callers reset the journal presenter first; it reads this presenter's node pool, never the reverse.
 		self:ResetBossMarkerMotion()
+		self:ResetRevealFades()
 		_ExplorationResourceDeltaPresenterLogic:ResetSession()
+		_ExplorationResourceDeltaPresenterLogic:RebaseClock()
 		-- Blanks the whole runtime map pool so a screen without server data shows loading, never the
 		-- previous run's graph. Empty beats stale for node, edge, and rival layers alike.
 		self:RenderNodes({})
@@ -854,9 +918,11 @@ script ManualExplorationMapPresenterLogic extends Logic
 				self:ApplyBossNodeMarker(node, dto)
 				-- Remembered nodes outside the party's light fade back into the map darkness.
 				local group = node.CanvasGroupComponent
+				local revealing = dto.active and not node.Enable
 				if isvalid(group) then
 					group.GroupAlpha = dto.fogTier == "DIM"
 						and _ManualExplorationPresentationCatalogLogic:GetNumber("MAP_FOG_NODE_DIM_ALPHA") or 1
+					if self:BeginRevealFade("N:" .. key, node, "NODE", group.GroupAlpha, revealing) then group.GroupAlpha = 0 end
 				end
 				node.Enable = dto.active
 				self.NodeVisuals[key] = visualState
@@ -983,7 +1049,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		for _, dto in ipairs(nodeDTOs or {}) do
 			if dto.active == true and dto.bossVisible == true and dto.bossTier == "MAIN" and dto.bossDefeated ~= true then
 				local node = self:GetNodeEntity(tostring(dto.key or ""))
-				if isvalid(node) and node.Enable then
+				-- A watched automatic run raises no film: nobody would tap it away (2026-10-16).
+				if isvalid(node) and node.Enable and not _LiveAutoExplorationHandoffLogic:HasLiveJob() then
 					_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:BOSS_SIGHTED",
 						"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab", node)
 				end
@@ -1090,8 +1157,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 					reused += 1
 					continue
 				end
+				local revealing = dto.active and not segment.Enable
 				segment.Enable = dto.active
 				segment.SpriteGUIRendererComponent.Color = dto.color
+				if self:BeginRevealFade("E:" .. key, segment, "EDGE", dto.color.a, revealing) then
+					segment.SpriteGUIRendererComponent.Color = Color(dto.color.r, dto.color.g, dto.color.b, 0)
+				end
 				segment.UITransformComponent.anchoredPosition = dto.position
 				segment.UITransformComponent.UIRotation = dto.rotation
 				segment.UITransformComponent.RectSize = dto.size
@@ -1137,7 +1208,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 				end
 			end
 		end
-		if firstSeen ~= nil then
+		if firstSeen ~= nil and not _LiveAutoExplorationHandoffLogic:HasLiveJob() then
 			-- The first expedition ever sighted on the map explains rivals once per account (2026-10-10); the film
 			-- frames that marker through the hidden prefab's authored path.
 			_FeatureIntroCardLogic:RaiseTriggerAt("MANUAL_DUNGEON:RIVAL_SPOTTED",

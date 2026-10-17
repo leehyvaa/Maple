@@ -328,6 +328,13 @@ script UIScreenStateLogic extends Logic
 		if keepPath == "" and isvalid(previousUnderlay) and rootPath ~= "" and self:Find(rootPath) == previousUnderlay then
 			keepPath = rootPath
 		end
+		-- Management and its member window share one root. Switching that root off and on staged a fresh entrance
+		-- (alpha 0) until the route finished, so any frame in between showed the home through it, and the first
+		-- open left the dim above the content panel (2026-10-16). Moving between them keeps the root as it is.
+		local sameRoot = self.CurrentLayer == "MODAL" and rootPath ~= ""
+			and (screen == "MEMBER_DETAIL" or self.CurrentScreen == "MEMBER_DETAIL")
+			and _UIScreenRegistryLogic:ResolveModalRootPath(self.CurrentScreen) == rootPath
+		if keepPath == "" and sameRoot then keepPath = rootPath end
 		if keepHome then
 			local home = self:Find(homePath)
 			if not self.ProductHomeUnderlay then
@@ -376,7 +383,7 @@ script UIScreenStateLogic extends Logic
 			local root = self:Find(rootPath)
 			-- A retained underlay is already on screen; staging an entrance would blank it first.
 			if isvalid(root) and root ~= self.TransitionRetainedRoot and root ~= previousUnderlay
-				and not self.ImmediatePresentation then
+				and not self.ImmediatePresentation and not sameRoot then
 				_UIPresentationMotionLogic:PrepareScreenEnter(root)
 			end
 			self:SetEnabled(rootPath, true)

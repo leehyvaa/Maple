@@ -288,7 +288,9 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			else
 				_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
 			end
-			c.ScreenRoot.Enable = false
+			-- A settlement keeps the map on screen until its black cover is down (2026-10-16): hiding it here
+			-- exposed the light common backdrop before the cover, the first of several white flashes.
+			if plan.action ~= "SETTLEMENT" then c.ScreenRoot.Enable = false end
 			c.SetPendingRivalOrigins(nil)
 			log("DE-MANUAL RENDER_SKIPPED reason=STALE_SNAPSHOT action=" .. tostring(plan.action))
 		else
@@ -464,7 +466,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			log("DE-MANUAL SUPPLY_ROUT_BLACKOUT")
 			return
 		end
-		c.ScreenRoot.Enable = false
+		-- SHOW_MANUAL_SETTLEMENT fades to black first and swaps screens under it (UITransitionLogic
+		-- ResolveDungeonCover); its cross-fade retires this map root, so it is not switched off here.
 		if plan.timeoutNotice == true then
 			-- Session-closure (turn-limit TIMEOUT) ends the dungeon silently on the server side;
 			-- show the user a notice popup so the forced retreat is not unexplained.

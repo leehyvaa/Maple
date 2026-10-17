@@ -58,9 +58,11 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildAutomaticMonsterChoice(ambush)
 		self:ApplyChoiceDto(facadeView, dto)
 		self.RestNoticeOpen = false
-		facadeView.GetNodeFunctionChoiceYesButton().Enable = false
-		facadeView.GetNodeFunctionChoiceNoButton().Enable = false
-		log("[VRF] DE-AUTO MONSTER_CHOICE_SHOWN variant=" .. tostring(dto.variant))
+		-- Both answers read as available, like the manual popup; the watched run only withholds their taps.
+		_LiveAutoExplorationHandoffLogic:ShowWatchedChoice(facadeView.GetNodeFunctionChoiceYesButton(), true)
+		_LiveAutoExplorationHandoffLogic:ShowWatchedChoice(facadeView.GetNodeFunctionChoiceNoButton(), not ambush)
+		log("[VRF] DE-AUTO MONSTER_CHOICE_SHOWN variant=" .. tostring(dto.variant)
+			.. " yesEnabled=" .. tostring(facadeView.GetNodeFunctionChoiceYesButton().Enable))
 		return true
 	end
 

@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script UITransitionLogic extends Logic
 
 	property table Routes = nil
@@ -232,7 +232,8 @@ script UITransitionLogic extends Logic
 		local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 		local outgoing = _EntityService:GetEntityByPath(path)
-		local fade = { outgoing = self:CaptureFadeRoot(outgoing),
+		local outgoingScreen = _UIScreenStateLogic.CurrentScreen
+		local fade = { outgoing = self:CaptureFadeRoot(outgoing), outgoingPath = path,
 			homeWasUnderlay = _UIScreenStateLogic.ProductHomeUnderlay,
 			underlayRoot = _UIScreenStateLogic.ModalUnderlayRoot }
 		self.CrossFade = fade
@@ -290,8 +291,18 @@ script UITransitionLogic extends Logic
 		if fade.incoming ~= nil then
 			fade.incoming.root.CanvasGroupComponent.GroupAlpha = 0
 		end
+		-- Two screens fading at once leave a moment where both are see-through, so the retained home
+		-- flashed between them (closing appearance back to a member, 2026-10-16). The lower screen holds
+		-- still and opaque; only the screen drawn above it fades and scales.
+		if fade.incoming ~= nil and fade.outgoing ~= nil and not fade.keepHome then
+			-- An unreadable draw order only costs the hold, never the transition itself.
+			local resolved, side = pcall(function()
+				return self:ResolveLowerFadeSide(fade.outgoingPath, fade.outgoing.root, path, fade.incoming.root)
+			end)
+			if resolved and side ~= "" then fade.holdSide = side end
+		end
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
-		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action)
+		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action .. " hold=" .. tostring(fade.holdSide or "none"))
 		-- A screen still loading its read (dispatch refresh, admin authorization) holds the fade via its gate port.
 		local gate = (self.Ports or {})["fadeGate." .. _UIScreenStateLogic.CurrentScreen]
 		-- Retain the gate before invoking it so a failed begin cannot reveal an unknown authorization state.
@@ -305,8 +316,11 @@ script UITransitionLogic extends Logic
 		fade.gateElapsed = 0
 		if fade.waitGate ~= nil then log("DE-UI FADE_GATE_HOLD screen=" .. _UIScreenStateLogic.CurrentScreen) end
 		-- Sequential swap: the old screen recedes first, the new one settles in once it has started leaving.
-		fade.swapOut = _UIMotionPresetCatalogLogic:Resolve("SCREEN_SWAP_OUT", nil)
-		fade.swapIn = _UIMotionPresetCatalogLogic:Resolve("SCREEN_SWAP_IN", nil)
+		-- League result screens use the slower pair; the quick menu swap read as a flash between results.
+		local result = self:IsLeagueResultScreen(outgoingScreen)
+			or self:IsLeagueResultScreen(_UIScreenStateLogic.CurrentScreen)
+		fade.swapOut = _UIMotionPresetCatalogLogic:Resolve(result and "RESULT_SWAP_OUT" or "SCREEN_SWAP_OUT", nil)
+		fade.swapIn = _UIMotionPresetCatalogLogic:Resolve(result and "RESULT_SWAP_IN" or "SCREEN_SWAP_IN", nil)
 		-- Both presets are boot-validated; a missing one degrades that side to an instant swap.
 		local outDuration = fade.swapOut ~= nil and fade.swapOut.durationSeconds or 0
 		local inEnd = fade.swapIn ~= nil and (fade.swapIn.delaySeconds + fade.swapIn.durationSeconds) or 0
@@ -359,7 +373,10 @@ script UITransitionLogic extends Logic
 		end
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
 		local elapsed = self.StateElapsed
-		if fade.outgoing ~= nil and isvalid(fade.outgoing.root) and not fade.keepHome then
+		if fade.holdSide == "incoming" and fade.incoming ~= nil and isvalid(fade.incoming.root) then
+			fade.incoming.root.CanvasGroupComponent.GroupAlpha = fade.incoming.alpha
+		end
+		if fade.outgoing ~= nil and isvalid(fade.outgoing.root) and not fade.keepHome and fade.holdSide ~= "outgoing" then
 			local canvas = fade.outgoing.root.CanvasGroupComponent
 			local previous = fade.lastOutgoingAlpha or fade.outgoing.startAlpha
 			if canvas.GroupAlpha > previous + 0.01 and not fade.reboundLogged then
@@ -374,12 +391,33 @@ script UITransitionLogic extends Logic
 			fade.lastOutgoingAlpha = alpha
 			self:ApplySwapScale(fade.outgoing, fade.swapOut, weight, false)
 		end
-		if fade.incoming ~= nil and isvalid(fade.incoming.root) then
+		if fade.incoming ~= nil and isvalid(fade.incoming.root) and fade.holdSide ~= "incoming" then
 			local weight = self:SwapWeight(fade.swapIn, elapsed)
 			fade.incoming.root.CanvasGroupComponent.GroupAlpha = fade.incoming.alpha * weight
 			self:ApplySwapScale(fade.incoming, fade.swapIn, weight, true)
 		end
 		if elapsed >= fade.duration then self:Finish() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsLeagueResultScreen(string screen)
+		-- The two league settlement stages shown once after a league match.
+		return screen == "LEAGUE_MATCH_SETTLEMENT" or screen == "LEAGUE_STANDINGS_TRANSITION"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveLowerFadeSide(string outgoingPath, Entity outgoing, string incomingPath, Entity incoming)
+		-- Which swapped screen draws underneath: UI groups render in sibling order, roots inside one group likewise.
+		local outGroup = _EntityService:GetEntityByPath(string.match(outgoingPath or "", "^(/ui/[^/]+)") or "")
+		local inGroup = _EntityService:GetEntityByPath(string.match(incomingPath or "", "^(/ui/[^/]+)") or "")
+		if outGroup == inGroup then
+			outGroup = outgoing
+			inGroup = incoming
+		end
+		if not isvalid(outGroup) or not isvalid(inGroup) then return "" end
+		local outIndex = _UILogic:GetSiblingIndex(outGroup.UITransformComponent)
+		local inIndex = _UILogic:GetSiblingIndex(inGroup.UITransformComponent)
+		return inIndex > outIndex and "outgoing" or "incoming"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -427,7 +465,7 @@ script UITransitionLogic extends Logic
 		local cover = self:ResolveDungeonCover(action)
 		if cover ~= nil then
 			if _BattleTransitionOverlayLogic:AcceptRoute(action, payloadJson or "") then return end
-			if _IllustratedLoadingLogic:BeginCoveredRoute(action, payloadJson or "", cover.out, cover.reveal, nil) then return end
+			if _IllustratedLoadingLogic:BeginCoveredRoute(action, payloadJson or "", cover.out, cover.reveal, cover.hooks) then return end
 		end
 		if immediateReward or immediateHelp or immediateReturn or immediateLeagueHome then
 			self:AbortInFlight(action)
@@ -473,11 +511,30 @@ script UITransitionLogic extends Logic
 			return { out = self:Rule("DUNGEON_BATTLE_EXIT_COVER_SECONDS", 0.6),
 				reveal = self:Rule("DUNGEON_BATTLE_EXIT_REVEAL_SECONDS", 0.6) }
 		end
-		if action == "SHOW_MANUAL_SETTLEMENT" then
+		-- A live automatic run that ends on the map (escape, closure, rout) reaches its receipt through the same
+		-- single black cover as manual play (2026-10-16), not a cross-fade over the light common backdrop.
+		if action == "SHOW_MANUAL_SETTLEMENT" or (action == "SHOW_AUTO_SETTLEMENT" and screen == "MANUAL_DUNGEON") then
 			return { out = self:Rule("DUNGEON_BATTLE_ENTER_COVER_SECONDS", 0.3),
 				reveal = self:Rule("DUNGEON_BATTLE_ENTER_REVEAL_SECONDS", 0.45) }
 		end
+		-- Entering and leaving appearance rebuilds the maintenance + member detail stack. Doing it in view let the
+		-- retained home show through for a moment (2026-10-17), so both ways go through black and the cover stays
+		-- until the destination screen reports its reads and layout ready.
+		if action == "OPEN_APPEARANCE" or (action == "RESTORE_L_HISTORY" and screen == "APPEARANCE") then
+			return { out = self:Rule("APPEARANCE_COVER_SECONDS", 0.3),
+				reveal = self:Rule("APPEARANCE_REVEAL_SECONDS", 0.3),
+				hooks = { ready = function() return self:IsCurrentScreenReady() end } }
+		end
 		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrentScreenReady()
+		-- A screen without a readiness port is ready once its route settled; a failing port never holds the cover.
+		local port = (self.Ports or {})["coverReady." .. _UIScreenStateLogic.CurrentScreen]
+		if port == nil then return true end
+		local ok, ready = pcall(port)
+		return not ok or ready == true
 	end
 
 	@ExecSpace("ClientOnly")

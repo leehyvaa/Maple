@@ -421,7 +421,9 @@ script IllustratedLoadingLogic extends Logic
 		self.RoutedAction = ""
 		self._T.returnOut = math.max(0, outSeconds)
 		self._T.returnIn = math.max(0, inSeconds)
-		self._T.returnHooks = hooks
+		-- hooks.covered replaces the queued Navigate; hooks.ready alone keeps the Navigate and only holds the reveal.
+		self._T.returnHooks = (hooks ~= nil and hooks.covered ~= nil) and hooks or nil
+		self._T.returnReady = hooks ~= nil and hooks.ready or nil
 		self._T.returnFrames = 0
 		self.Root.Enable = false
 		local covered = self._T.returnOut <= 0
@@ -453,9 +455,18 @@ script IllustratedLoadingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsCoveredDestinationReady()
+		-- The route's own readiness (reads loaded, history restored, layout replayed); the RETURN timeout still caps it.
+		local ready = self._T.returnReady
+		if ready == nil then return true end
+		local ok, value = pcall(ready)
+		return not ok or value == true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RaiseReturnCover()
 		-- Cover the physical viewport and stay above screens reordered during destination preparation.
-		_UIViewportLayoutLogic:CoverScreen(self.StartupBlackout, 64)
+		_UIViewportLayoutLogic:CoverScreen(self.StartupBlackout, _UIViewportLayoutLogic.BlackoutBleed)
 		local group = self.StartupBlackout.Parent
 		group.Enable = true
 		_UILogic:SetSiblingIndex(group.UITransformComponent, #group.Parent.Children:ToTable())
@@ -465,7 +476,10 @@ script IllustratedLoadingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void TickCoveredReturn(number delta)
 		-- Render one fully black frame before routing, then let native layout settle before revealing HOME.
-		if self.Elapsed >= 6 then self:Cancel("RETURN_TIMEOUT"); return end
+		-- A held reveal (settlement claim) may outlast the route itself; the destination's own wait limit
+		-- (10 s) surfaces its failure screen before this cap lifts the cover.
+		local held = _UITransitionStatusLogic:IsRevealHeld()
+		if self.Elapsed >= (held and 14 or 6) then self:Cancel("RETURN_TIMEOUT"); return end
 		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
 		local phase = self._T.returnPhase
 		self.FadeElapsed += delta
@@ -496,11 +510,15 @@ script IllustratedLoadingLogic extends Logic
 			self.FadeElapsed = 0
 			self._T.returnFrames = 0
 			self._T.returnPhase = "SETTLE"
+			_UITransitionStatusLogic:SetCoverSettling(true)
 			log("DE-UI BLACK_RETURN_ROUTED alpha=" .. tostring(self.StartupBlackoutCanvas.GroupAlpha))
 			return
 		end
 		if phase == "SETTLE" then
-			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then
+			-- One black → one fade-in (2026-10-16): the escape settlement stays black until its receipt is ready
+			-- instead of revealing the light backdrop behind an empty waiting screen.
+			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") or held
+				or not self:IsCoveredDestinationReady() then
 				self.FadeElapsed = 0
 				self._T.returnFrames = 0
 				return
@@ -617,6 +635,7 @@ script IllustratedLoadingLogic extends Logic
 		self._T.returnFrames = 0
 		self._T.returnOut = nil
 		self._T.returnIn = nil
+		self._T.returnReady = nil
 		self.Ticket = ""
 		_UIViewportLayoutLogic:StopLoadingLayout()
 		self.Root.Enable = false
@@ -625,6 +644,7 @@ script IllustratedLoadingLogic extends Logic
 		self.BlackoutReached = false
 		self.Canvas.BlocksRaycasts = false
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", false)
+		_UITransitionStatusLogic:SetCoverSettling(false)
 		-- A cancelled cover never strands its caller: the handoff it was carrying still runs, uncovered.
 		self:RunCoveredHooks(reason)
 		if recoveryAction ~= "" then _UIScreenStateLogic:Navigate(recoveryAction, recoveryPayload) end

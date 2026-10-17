@@ -283,8 +283,8 @@ script ManualExplorationUILogic extends Logic
 		c.SendCommand = function(command, argument) view:SendCommand(command, argument) end
 		c.SetNodeButtonsEnabled = function(enabled) view:SetNodeButtonsEnabled(enabled) end
 		c.SetActivityActorsEnabled = function(enabled, phase) view:SetActivityActorsEnabled(enabled, phase) end
-		c.SetEncounterChoiceButtonsVisible = function(visible, retreatAvailable)
-			view:SetEncounterChoiceButtonsVisible(visible, retreatAvailable) end
+		c.SetEncounterChoiceButtonsVisible = function(visible, retreatAvailable, cooperationAvailable)
+			view:SetEncounterChoiceButtonsVisible(visible, retreatAvailable, cooperationAvailable) end
 		c.AnimatePartyMarker = function(fromNodeId, toNodeId) view:AnimatePartyMarker(fromNodeId, toNodeId) end
 		c.AnimateRivalMarkers = function(origins) view:AnimateRivalMarkers(origins) end
 		c.ContinueGatheringAfterTrap = function(activity) view:ContinueGatheringAfterTrap(activity) end
@@ -758,11 +758,10 @@ script ManualExplorationUILogic extends Logic
 			local manual = self.Manual
 			local party = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(manual)
 			if manual ~= nil and party ~= nil and (manual.currentNodeType or "") == "PORT" then
+				-- A spent port has no exit left; only an unused, opened port escapes.
 				local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
 				local opened = _ManualExplorationMapViewPolicyLogic:IsPortOpened(manual)
-				if used then
-					self:SendCommand("EMERGENCY_ESCAPE", "")
-				elseif opened then
+				if opened and not used then
 					self:SendCommand("OPEN_REST_PORTS", "")
 				end
 			elseif manual ~= nil and party ~= nil and ((manual.currentNodeType or "") == "BOSS"
@@ -1130,22 +1129,28 @@ script ManualExplorationUILogic extends Logic
 			_ManualExplorationRequestPollSupportLogic:SupportAnimateRivalMarkers("default", origins)
 	end
 	@ExecSpace("ClientOnly")
-	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
-		-- Automatic observation keeps the same choices visible while only its AI owns their selection.
-		local enabled = visible == true and not _LiveAutoExplorationHandoffLogic:HasLiveJob()
-		-- Keeps the unverified cooperation choice available only in Maker.
+	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable, boolean cooperationAvailable)
+		-- Automatic observation keeps the same choices visible while only its AI owns their selection. They keep
+		-- the manual availability look (2026-10-16: all-grey read as broken); WatchInput withholds their taps.
+		local enabled = visible == true
+		-- Keeps the unverified cooperation choice available only in Maker, and drops it when the server says the
+		-- pair cannot ally (nil = older callers, offered as before).
 		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
 			self.EncounterAttackButton.Entity.Enable = visible == true
 			self.EncounterAttackButton.Enable = enabled
+			_LiveAutoExplorationUILogic:WatchInput(self.EncounterAttackButton)
 		end
 		if self.EncounterCooperateButton ~= nil and isvalid(self.EncounterCooperateButton.Entity) then
-			local cooperateVisible = visible == true and _LaunchFeatureGateLogic:IsMakerOnlyVisible()
+			local cooperateVisible = visible == true and cooperationAvailable ~= false
+				and _LaunchFeatureGateLogic:IsMakerOnlyVisible()
 			self.EncounterCooperateButton.Entity.Enable = cooperateVisible
 			self.EncounterCooperateButton.Enable = enabled and cooperateVisible
+			_LiveAutoExplorationUILogic:WatchInput(self.EncounterCooperateButton)
 		end
 		if self.EncounterRetreatButton ~= nil and isvalid(self.EncounterRetreatButton.Entity) then
 			self.EncounterRetreatButton.Entity.Enable = visible == true
 			self.EncounterRetreatButton.Enable = enabled and (retreatAvailable == true)
+			_LiveAutoExplorationUILogic:WatchInput(self.EncounterRetreatButton)
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -1166,7 +1171,7 @@ script ManualExplorationUILogic extends Logic
 			-- 전투 개시 keeps the encounter scene under the battle intro; the intro clears it behind black.
 			self:SendCommand("ENCOUNTER_CHOICE", choice)
 			if self.RequestPhase ~= "IDLE" and self:BeginBattleIntro("RIVAL_ATTACK") then
-				self:SetEncounterChoiceButtonsVisible(false, false)
+				self:SetEncounterChoiceButtonsVisible(false, false, false)
 				return
 			end
 			self:CloseEncounterScene()
@@ -1566,7 +1571,10 @@ script ManualExplorationUILogic extends Logic
 		-- closed, and no node-function choice popup is open. Context actions additionally AND their
 		-- per-action availability mask so a node-function cooldown keeps the button disabled even
 		-- while the run is interactive.
-		enabled = enabled and _LiveAutoExplorationUILogic.JobId == ""
+		local live = _LiveAutoExplorationUILogic.JobId ~= ""
+		-- A live automatic run still owns 탐험 포기 and its confirmation (2026-10-16); only manual input is locked.
+		local exitEnabled = live and not _LiveAutoExplorationUILogic:IsExitRequested()
+		enabled = enabled and not live
 		local party = self:GetPlayerParty()
 		local encounterPending = party ~= nil and party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
 		local recovering = self.SharedBossRecovery ~= nil
@@ -1582,13 +1590,13 @@ script ManualExplorationUILogic extends Logic
 			self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
 		end
 		if isvalid(self.AbandonButton) and isvalid(self.AbandonButton.Entity) then
-			self.AbandonButton.Enable = enabled and not self.AutoReplayActive and not self.AbandonConfirmOpen
+			self.AbandonButton.Enable = (enabled or exitEnabled) and not self.AutoReplayActive and not self.AbandonConfirmOpen
 		end
 		if isvalid(self.AbandonConfirmYesButton) and isvalid(self.AbandonConfirmYesButton.Entity) then
-			self.AbandonConfirmYesButton.Enable = enabled
+			self.AbandonConfirmYesButton.Enable = enabled or exitEnabled
 		end
 		if isvalid(self.AbandonConfirmNoButton) and isvalid(self.AbandonConfirmNoButton.Entity) then
-			self.AbandonConfirmNoButton.Enable = enabled
+			self.AbandonConfirmNoButton.Enable = enabled or exitEnabled
 		end
 		if isvalid(self.EscapeButton) and isvalid(self.EscapeButton.Entity) then
 			if self.AutoReplayActive then
@@ -1605,9 +1613,13 @@ script ManualExplorationUILogic extends Logic
 		-- stale disabled state from a previous choice would otherwise leave the popup visible but
 		-- unclickable on the next MONSTER/FARMING arrival. This central restore turns them back on the
 		-- moment the phase reaches IDLE, while the rest of the map stays locked under the popup.
-		local choiceEnabled = enabled and self.NodeFunctionChoiceOpen and not self.InventoryOpen
+		-- A watched automatic popup draws its answers as available (never the grey disabled tint, 2026-10-16) while
+		-- WatchInput keeps them from taking taps; the AI's choice is marked on top.
+		local choiceEnabled = (enabled or live) and self.NodeFunctionChoiceOpen and not self.InventoryOpen
 		self.NodeFunctionChoiceYesButton.Enable = choiceEnabled
 		self.NodeFunctionChoiceNoButton.Enable = choiceEnabled and (party == nil or party.nodeFunctionAmbush ~= true)
+		_LiveAutoExplorationUILogic:WatchInput(self.NodeFunctionChoiceYesButton)
+		_LiveAutoExplorationUILogic:WatchInput(self.NodeFunctionChoiceNoButton)
 	end
 	@ExecSpace("ClientOnly")
 	method void SetNodeButtonsEnabled(boolean enabled)

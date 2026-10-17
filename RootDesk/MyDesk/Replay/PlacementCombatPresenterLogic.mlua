@@ -256,6 +256,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(record.hpText) then return end
 		self:RenderHealthTrail(record)
 		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
+		self:RenderInjuryCap(record)
 		if record.team == "PARTY" then
 			self:RenderManaBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp)
 		end
@@ -328,6 +329,22 @@ script PlacementCombatPresenterLogic extends Logic
 			self._T.manaRatios[bar.Id] = ratio
 			log("DE-MANA BAR_UPDATED ratio=" .. tostring(ratio) .. " width=" .. tostring(fill.UITransformComponent.RectSize.x))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderInjuryCap(table record)
+		-- Hatches what an injured unit can no longer heal back: above max(current HP, injury ceiling),
+		-- the same ceiling HeadlessCombatVitalEffectLogic.GetHealCeilingHp applies to heals.
+		local bar = record.hpText:GetChildByName("HPBar")
+		local fill = isvalid(bar) and bar:GetChildByName("Fill") or nil
+		if not isvalid(fill) then return end
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		if type(record.healCapBp) ~= "number" or record.healCapBp >= bpFull or record.maxHp <= 0 or record.visualGone == true then
+			_HpBarInjuryCapPresenterLogic:Hide(fill, "InjuryCap")
+			return
+		end
+		local ceilingHp = math.max(record.hp, math.floor(record.maxHp * record.healCapBp / bpFull))
+		_HpBarInjuryCapPresenterLogic:Apply(fill, "InjuryCap", 104, math.min(1, ceilingHp / record.maxHp))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1031,7 +1048,7 @@ script PlacementCombatPresenterLogic extends Logic
 				displayName = cue.displayName or cue.unitId or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback"),
 			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
-			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
+			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, healCapBp = cue.healCapBp, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false, boss = cue.boss == true,
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(barIndex)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(barIndex))}

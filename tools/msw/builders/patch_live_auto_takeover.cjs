@@ -1,10 +1,11 @@
 // Adds live expedition takeover controls through the maintained UI builder.
 const { UIBuilder } = require('./lib/project_ui_builder.cjs');
 const mlua = 'RootDesk/MyDesk/Exploration/Auto/UI/LiveAutoExplorationUILogic.mlua';
-// 2026-10-16: the map button sits in the header slot of 탐험 포기 (hidden during a live run) with its look.
+// 2026-10-16: the map button keeps the 탐험 포기 look but sits inside the top-right corner of the node map
+// (MapPanel centre -228,128, size 1416x776 → corner 480,516; 20 units in). 탐험 포기 stays in its header slot.
 for (const spec of [
   {file:'ui/ManualExplorationUI.ui', path:'ScreenRoot/Window/CommandPanel/TakeoverButton',
-    prop:'MapTakeoverButton', anchor:'center', pos:[-812,464], size:[208,88], fontSize:24,
+    prop:'MapTakeoverButton', anchor:'center', pos:[356,452], size:[208,88], fontSize:24,
     color:'#fff8e8', imageRuid:'9bb8e4d004fb46bb9c1b528b3c1ebf9f'},
   {file:'ui/ExpeditionPresentationUI.ui', path:'SafeArea/NodeScreen/TakeoverButton',
     prop:'CombatTakeoverButton', anchor:'bottom-right', pos:[-190,64], size:[280,88], fontSize:26,

@@ -25,7 +25,8 @@ class LiveAutoParityReview(unittest.TestCase):
             assert(view.Manual.parties.P01.memberHud[1].statuses[1].kind=='POISON')
             assert(view.Manual.parties.P01.cargo.totalItems==0 and view.Run.version==4)
             _UtilLogic.ElapsedSeconds=11;live:Poll('default')
-            assert(label.Text=='✓ Rest' and not c.EventContinueButton.Enable and #requests==0)
+            -- 2026-10-16: the watched answer keeps its available look; only its taps are withheld.
+            assert(label.Text=='✓ Rest' and c.EventContinueButton.Enable and #requests==0)
             _UtilLogic.ElapsedSeconds=12;live:Poll('default')
             assert(shown[2]=='result' and view.Manual.parties.P01.hpPercent==90)
             assert(view.Manual.parties.P01.supply==12 and view.Manual.parties.P01.resourceDeltaSequence==3)
@@ -174,7 +175,7 @@ class LiveAutoParityReview(unittest.TestCase):
 class SharedEncounterInterruption(unittest.TestCase):
     def setUp(self):
         from mlua_test_harness import create_harness
-        self.h=create_harness();self.lua=self.h.lua
+        self.h=create_harness();self.lua=self.h.lua;self.lua.execute('_ExplorationResourceDeltaPresenterLogic = _ExplorationResourceDeltaPresenterLogic or {RebaseClock=function() end, ObserveClock=function() end, Observe=function() end, ResetSession=function() end}; _LiveAutoExplorationHandoffLogic = _LiveAutoExplorationHandoffLogic or {HasLiveJob=function() return false end, WatchInput=function() end, ShowWatchedChoice=function() end, IsPresentationHeld=function() return false end}')
         self.h.load_class('ManualExplorationEncounterScenePresenterLogic',
             {'Install','SupportTickSquadApproach','RenderSquadEncounter','SupportPreloadRivalAppearances'})
         self.lua.execute('''
