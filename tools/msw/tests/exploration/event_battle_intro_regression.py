@@ -21,10 +21,11 @@ class EventBattleIntroRegression(unittest.TestCase):
             function isvalid(e) return type(e)=='table' end
             _HttpService={JSONEncode=function(_,v) return 'json' end}
         ''')
-        self.h.load_class('ManualExplorationRequestViewPolicyLogic', {'PlanCommandPresentation', 'AttachImmediateRewardSummary'})
+        self.h.load_class('ManualExplorationRequestViewPolicyLogic', {'PlanCommandPresentation', 'AttachImmediateRewardSummary',
+                                                                     'ClassifyRetreatOutcome'})
         self.h.load_class('ManualExplorationMapGraphRequestPresenterLogic',
                           {'SupportPresentCommandResult', 'SupportPresentEventAmbush', 'SupportBeginEventAmbushBattle',
-                           'SupportPresentCommandBranch'})
+                           'SupportPresentBattleNotice', 'SupportPresentCommandBranch', 'SupportPresentRetreatSucceeded'})
 
     def plan(self, command, kind, last=None):
         return self.lua.execute('''
@@ -104,6 +105,68 @@ class EventBattleIntroRegression(unittest.TestCase):
             navigated=nil; temp.EventAmbushPending=true; _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'
             p:SupportBeginEventAmbushBattle(ctx,'prep')
             assert(navigated==nil and temp.EventAmbushPending==nil)
+        ''')
+
+    def test_retreat_outcome_classification(self):
+        # 2026-10-18: an outrun retreat ends in a battle; a getaway leaves the encounter; a cornered squad stays.
+        self.lua.execute('''
+            party=nil
+            _ManualExplorationMapViewPolicyLogic={GetPlayerParty=function() return party end}
+            local p=_ManualExplorationRequestViewPolicyLogic
+            party={pendingEncounter={kind='SQUAD'}}
+            assert(p:ClassifyRetreatOutcome({run={combatPreparation={}}},{})=='FAILED')
+            assert(p:ClassifyRetreatOutcome({replay={},run={}},{})=='FAILED')
+            assert(p:ClassifyRetreatOutcome({run={}},{})=='','cornered squad keeps choosing')
+            party={pendingEncounter={kind='NONE'}}
+            assert(p:ClassifyRetreatOutcome({run={}},{})=='SUCCESS')
+        ''')
+
+    def test_outrun_retreat_holds_the_battle_behind_a_notice(self):
+        self.lua.execute('''
+            active=false; begun={}; navigated=nil; notice=nil; released=nil
+            _BattleTransitionOverlayLogic={IsIntroActive=function() return active end,Abort=function() end}
+            _ManualCombatOutcomePresenterLogic={StageCommand=function() end}
+            _ExpeditionPresentationSinkLogic={ReleaseCombatPresentation=function() end}
+            _UIScreenStateLogic={ManualRewardUnderlay=false,CurrentScreen='MANUAL_DUNGEON',
+                Navigate=function(_,a,p) navigated={a,p} end}
+            _PresentationCopyCatalogLogic={Text=function(_,k) return k end}
+            _NoticePopupLogic={ShowNotice=function(_,n) notice=n; return true end}
+            plan=nil
+            _ManualExplorationRequestViewPolicyLogic={GetPendingCommand=function() return 'ENCOUNTER_CHOICE' end,
+                PlanCommandPresentation=function() return plan end}
+            temp={RetreatFailedNotice=true}
+            ctx={ScreenRoot={Enable=true},ActivityRoot={Enable=false},GetRequestPhase=function() return 'COMMAND:ENCOUNTER_CHOICE' end,
+                GetActiveActivity=function() return nil end,GetPlayerParty=function() return nil end,
+                GetRun=function() return {runId='R',version=9} end,GetBridge=function() return nil end,
+                GetTemp=function() return temp end,SetPendingRivalOrigins=function() end,
+                ResetTransientPresentation=function() end,
+                BeginBattleIntro=function(source) table.insert(begun,source); active=true; return true end}
+            local p=_ManualExplorationMapGraphRequestPresenterLogic
+            p.GetContext=function() return ctx end
+            p.SupportStageRewardSummary=function() end
+            p.SupportReleasePendingCommand=function(_,_,_,leaves) released=leaves end
+            p.SupportPresentRivalRetreatNotice=function() end
+            plan={action='REPLAY',payloadJson='prep',battleIntroSource='ENCOUNTER_CHOICE'}
+            p:SupportPresentCommandResult('default',{},'raw')
+            assert(notice~=nil and notice.message=='ui.manual.retreat_failed' and notice.reason=='MANUAL_RETREAT_FAILED')
+            assert(#begun==0 and navigated==nil and released==true and temp.EventAmbushPending==true)
+            notice.onConfirm()
+            assert(#begun==1 and begun[1]=='ENCOUNTER_CHOICE' and navigated[1]=='START_MANUAL_REPLAY')
+            -- An already resolved battle (no intro source) waits for the notice too and opens the encounter intro.
+            begun={}; active=false; notice=nil; navigated=nil; temp.RetreatFailedNotice=true
+            plan={action='REPLAY',payloadJson='done'}
+            p:SupportPresentCommandResult('default',{},'raw')
+            assert(notice~=nil and notice.reason=='MANUAL_RETREAT_FAILED' and #begun==0 and navigated==nil)
+            notice.onConfirm()
+            assert(begun[1]=='ENCOUNTER_CHOICE' and navigated[2]=='done')
+            plan={action='REPLAY',payloadJson='prep',battleIntroSource='ENCOUNTER_CHOICE'}
+            -- A rival attack (not a retreat) still starts the intro at once.
+            begun={}; active=false; notice=nil; temp.RetreatFailedNotice=nil
+            p:SupportPresentCommandResult('default',{},'raw')
+            assert(notice==nil and #begun==1)
+            -- A getaway says so.
+            p:SupportPresentRetreatSucceeded(ctx)
+            assert(notice.message=='ui.manual.retreat_succeeded' and notice.onConfirm==nil)
         ''')
 
     def test_other_response_battles_still_start_the_intro_at_once(self):

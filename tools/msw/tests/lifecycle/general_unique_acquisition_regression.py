@@ -31,7 +31,7 @@ class GeneralUniqueAcquisition(unittest.TestCase):
                 GetLevelCap=function(_,promotion) return 10*(promotion+1) end, GetMaxPromotion=function() return 4 end}
             _CharacterProgressionRepositoryLogic = {GetMaxLevel=function() return 50 end}
             _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end}
-            _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end}
+            _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end, RollPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic = {RollPersonalityTag=function() return 'TEST' end}
             _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1 = function() return 1 end
             _SkillInheritanceCatalogLogic = {EnsureLoaded=function() return true end,

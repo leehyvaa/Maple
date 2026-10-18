@@ -114,17 +114,15 @@ script CombatVisualPresetLogic extends Logic
 				local st = strip.UITransformComponent
 				st.AnchorsMin, st.AnchorsMax, st.Pivot = Vector2(.5,.5), Vector2(.5,.5), Vector2(.5,0)
 				local radians = math.rad(hp.rotation)
-				local dx, dy = head.x+status.x-hp.x, head.y+32+status.y-hp.y
-				if record ~= nil and not record.avatar then
-					-- Monster art heights differ, so the icon row hangs a fixed gap under the HP bar instead of the head.
-					local below = self:HpBarBottom(hpText) * hp.scaleY
-					dx = -below*math.sin(radians) + status.x
-					dy = below*math.cos(radians) - 4 - strip.UITransformComponent.RectSize.y + status.y
-					if not record.hudLayoutLogged then
-						record.hudLayoutLogged = true
-						log("[VRF] monster hud key=" .. key .. " head=" .. tostring(head.y) .. " barBottom=" .. tostring(below)
-							.. " stripDy=" .. tostring(dy))
-					end
+				-- Every unit hangs its icon row a fixed gap under its lowest gauge: the HP bar for monsters and rival
+				-- squads, the mana bar under it for party members. Characters used to wear it over the head (2026-10-18).
+				local below = self:HpBarBottom(hpText) * hp.scaleY
+				local dx = -below*math.sin(radians) + status.x
+				local dy = below*math.cos(radians) - 4 - strip.UITransformComponent.RectSize.y + status.y
+				if record ~= nil and not record.hudLayoutLogged then
+					record.hudLayoutLogged = true
+					log("[VRF] unit hud key=" .. key .. " head=" .. tostring(head.y) .. " barBottom=" .. tostring(below)
+						.. " stripDy=" .. tostring(dy))
 				end
 				st.anchoredPosition = Vector2((dx*math.cos(radians)+dy*math.sin(radians))/hp.scaleX,
 					(-dx*math.sin(radians)+dy*math.cos(radians))/hp.scaleY)
@@ -144,11 +142,18 @@ script CombatVisualPresetLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number HpBarBottom(Entity hpText)
-		-- Bottom edge of the HP gauge in the HP label's local space; the label edge stands in when no gauge exists.
-		local bar = hpText:GetChildByName("HPBar")
-		if not isvalid(bar) then return -hpText.UITransformComponent.RectSize.y / 2 end
-		local t = bar.UITransformComponent
-		return t.anchoredPosition.y - t.RectSize.y * t.Pivot.y
+		-- Bottom edge of the lowest shown gauge (HP, or the party mana bar under it) in the HP label's local space;
+		-- the label edge stands in when no gauge exists.
+		local bottom = nil
+		for _, name in ipairs({ "HPBar", "MPBar" }) do
+			local bar = hpText:GetChildByName(name)
+			if isvalid(bar) and bar.Enable then
+				local t = bar.UITransformComponent
+				local edge = t.anchoredPosition.y - t.RectSize.y * t.Pivot.y
+				if bottom == nil or edge < bottom then bottom = edge end
+			end
+		end
+		return bottom or -hpText.UITransformComponent.RectSize.y / 2
 	end
 
 	@ExecSpace("ClientOnly")

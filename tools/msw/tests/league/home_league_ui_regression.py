@@ -128,6 +128,7 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             function Vector2(x,y) return {x=x,y=y} end
             function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             function DataRef(value) return value end
+            ImageType={Simple=0,Sliced=1}
             paths = {}; cloneCount = 0
             panel = {Name='LeaguePanel', children={}}
             function panel:GetChildByName(name) return self.children[name] end
@@ -181,6 +182,17 @@ console.log(JSON.stringify(entities.map(e => ({name:e.name, pos:e.pos, size:e.si
             assert(panel.children.Row1.SpriteGUIRendererComponent.Enable)
             assert(not panel.children.Row2Emblem.Enable)
             assert(panel.children.Row2Score.TextGUIRendererComponent.Text=='')
+            -- 2026-10-18: the emblem is a plain image, and returning home with the same emblem never
+            -- re-assigns (reloads) it, which used to pop its size for a frame.
+            local emblem=panel.children.Row1Emblem.SpriteGUIRendererComponent
+            assert(emblem.ImageRUID=='emblem' and emblem.Type==ImageType.Simple)
+            -- Route ImageRUID through a proxy so every write is counted.
+            local writes,stored=0,emblem.ImageRUID
+            rawset(emblem,'ImageRUID',nil)
+            setmetatable(emblem,{__index=function(t,k) if k=='ImageRUID' then return stored end end,
+                __newindex=function(t,k,v) if k=='ImageRUID' then writes=writes+1 stored=v else rawset(t,k,v) end end})
+            presenter:RenderRows({standings={{rank=1,displayName='긴 원정대 이름',played=30,points=91,performance=123456,isPlayer=true}}})
+            assert(writes==0,'unchanged emblem was re-assigned on refresh')
         ''')
 
     def test_zone_bands_follow_tier_cutoffs(self):

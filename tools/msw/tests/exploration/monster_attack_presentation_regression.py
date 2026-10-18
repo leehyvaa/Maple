@@ -360,7 +360,9 @@ class MonsterMotionCadence(unittest.TestCase):
         h.lua.execute('''
             _CombatReplayDirectorLogic={IsPaused=false,Speed=1}
             _CombatVisualPresetCatalogLogic={GetMonsterPlayRate=function() return 1 end}
+            base=1
             _UIPresentationRuleCatalogLogic={GetNumber=function(_,key)
+                if key=='COMBAT_MONSTER_CLIP_BASE_RATE' then return base end
                 assert(key=='COMBAT_MONSTER_ATTACK_CLIP_MAX_RATE',key) return 1.5 end}
             local p=_PlacementCombatEffectsPresenterLogic
             p.GetContext=function() return {GetGeneration=function() return 1 end,GetUnits=function() return {} end} end
@@ -376,6 +378,11 @@ class MonsterMotionCadence(unittest.TestCase):
             assert(slow.motionPlayRate==1 and slow.entity.SpriteGUIRendererComponent.PlayRate==1, 'long cooldown played slow')
             assert(swing(250,false).motionPlayRate==1.5)
             assert(math.abs(swing(800,false).motionPlayRate-1.25)<1e-9)
+            -- 2026-10-18: every monster clip plays at the shared base rate (half speed) on top of its cadence.
+            base=.5
+            local halved=swing(2000,false)
+            assert(halved.motionPlayRate==1 and halved.entity.SpriteGUIRendererComponent.PlayRate==.5)
+            assert(swing(250,false).entity.SpriteGUIRendererComponent.PlayRate==.75)
         ''')
 
 

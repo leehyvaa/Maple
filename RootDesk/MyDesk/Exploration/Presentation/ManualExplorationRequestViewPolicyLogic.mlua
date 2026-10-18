@@ -361,6 +361,9 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.pendingRivalOrigins = _ManualExplorationMapViewPolicyLogic:CaptureRivalNodes(state.manual)
 		state.run = result.run
 		state.manual = result.run.manual
+		if pendingCommand == "ENCOUNTER_CHOICE" and state.retreatChoicePending == true then
+			plan.retreatOutcome = self:ClassifyRetreatOutcome(result, state.manual)
+		end
 		if self:PlanCommandMarkerAnimation(state, plan, result, payloadJson, pendingCommand, previousManual) then
 			return plan
 		end
@@ -368,6 +371,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		plan.result = result
 		plan.payloadJson = payloadJson
 		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ClassifyRetreatOutcome(table result, table manual)
+		-- A retreat press ends in a battle when the rival was faster (FAILED) or with the squad free of the
+		-- encounter (SUCCESS); a still-pending chooser (no legal way back) reports nothing (2026-10-18).
+		local run = result.run or {}
+		if result.replay ~= nil or run.pendingBattleReplay ~= nil or run.combatPreparation ~= nil then return "FAILED" end
+		local party = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(manual)
+		if party == nil or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD") then return "" end
+		return "SUCCESS"
 	end
 
 	@ExecSpace("ClientOnly")

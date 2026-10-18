@@ -283,6 +283,65 @@ class AutoClearGateRegression(unittest.TestCase):
             assert(navigated[1] == 'OPEN_AUTO')
         ''')
 
+    def test_dropped_empty_cleared_list_and_command_snapshot_still_lock_auto(self):
+        # 2026-10-18 play: no clears encode clearedDungeonIds={} which the JSON round trip drops, and the
+        # SET_SQUAD response snapshot carries no unlock block; both used to read as "older payload" and let
+        # auto start until the server answered AUTO_CLEAR_REQUIRED.
+        h = create_harness()
+        h.load_class('ExpeditionDispatchUILogic', {
+            'IsAutoAllowed', 'ReadClearedDungeonIds', 'IsAutoToggleAllowed', 'ShowAutoClearRequired',
+            'ToggleAutomaticExploration', 'RefreshAutoExploreToggle', 'StartAuto'})
+        h.lua.execute('''
+            toasts, navigated = {}, {}
+            Color = function() return 'dimmed' end
+            DataRef = function(v) return 'ref:' .. v end
+            TransitionType = {None = 0, ColorTint = 1}
+            _ToastPresenterLogic = {ShowText = function(_, text) table.insert(toasts, text) end}
+            _PresentationCopyCatalogLogic = {Text = function(_, key) return 'T:' .. key end}
+            _PresentationAssetCatalogLogic = {GetRuid = function(_, key) return key end}
+            _ExpeditionDispatchBackgroundSupportLogic = {RestoreDefaultBackground = function() end}
+            _UIScreenStateLogic = {Navigate = function(_, action) table.insert(navigated, action) end}
+            local function text() return {TextGUIRendererComponent = {FontColor = 'authored'}} end
+            local children = {Label = text(), Box = text(), Check = {Enable = false}}
+            local view = _ExpeditionDispatchUILogic
+            view._T = {}
+            view.AutoExploreToggle = {Enable = false, SpriteGUIRendererComponent = {ImageRUID = 'authored-surface'},
+                ButtonComponent = {Transition = 1}, GetChildByName = function(_, name) return children[name] end}
+            view.StatusText, view.ScreenRoot = {Text = ''}, {Enable = true}
+            view.GetSquadJobLockReason = function() return '' end
+            view.CurrentStep, view.RequestPhase, view.DispatchPurpose = 'DUNGEON', 'IDLE', ''
+            view.SelectedGrade, view.AutomaticExploration = 'LOWER', false
+            -- Current payload, nothing cleared: the empty list did not survive the JSON round trip.
+            view.Snapshot = {dungeonUnlocks = {schemaVersion = 1, lockedDungeonIds = {'DUN_LOW_LAVA'}, unlockedCount = 1},
+                squads = {{squadId = 'SQ1', memberIds = {'a', 'b', 'c'}}}, squadRules = {regularMemberRequired = 3}}
+            local forest = {grade = 'LOWER', dungeonId = 'DUN_LOW_FOREST'}
+            assert(not view:IsAutoAllowed(forest), 'dropped empty list must mean nothing cleared')
+            -- Before a pick the toggle already reads locked: gray surface and text, no tint, tap explains.
+            view.SelectedDungeon = nil
+            view:RefreshAutoExploreToggle()
+            assert(view.AutoExploreToggle.SpriteGUIRendererComponent.ImageRUID == 'ref:UI.DISPATCH_CHOICE.DISABLED')
+            assert(view.AutoExploreToggle.ButtonComponent.Transition == 0)
+            assert(children.Label.TextGUIRendererComponent.FontColor == 'dimmed')
+            view:ToggleAutomaticExploration()
+            assert(not view.AutomaticExploration and #toasts == 1)
+            -- Mutation grade stays open before a pick.
+            view.SelectedGrade = 'MUTATION'
+            assert(view:IsAutoToggleAllowed())
+            view.SelectedGrade = 'LOWER'
+            -- The SET_SQUAD response snapshot lacks the unlock block; the last full read still blocks the start.
+            view.Snapshot = {squads = view.Snapshot.squads, squadRules = view.Snapshot.squadRules}
+            view.SelectedDungeon, view.SelectedSquadId, view.AutomaticExploration = forest, 'SQ1', true
+            view:StartAuto()
+            assert(#navigated == 0 and not view.AutomaticExploration, 'auto screen opened for an uncleared dungeon')
+            -- Once cleared the authored surface and tint come back.
+            view.Snapshot.dungeonUnlocks = {schemaVersion = 1, lockedDungeonIds = {}, unlockedCount = 2,
+                clearedDungeonIds = {'DUN_LOW_FOREST'}}
+            view:RefreshAutoExploreToggle()
+            assert(view.AutoExploreToggle.SpriteGUIRendererComponent.ImageRUID == 'authored-surface')
+            assert(view.AutoExploreToggle.ButtonComponent.Transition == 1)
+            assert(children.Label.TextGUIRendererComponent.FontColor == 'authored')
+        ''')
+
 
 class DungeonUnlockRecordRegression(unittest.TestCase):
     def setUp(self):

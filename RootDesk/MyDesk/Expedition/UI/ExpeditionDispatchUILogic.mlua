@@ -678,6 +678,8 @@ script ExpeditionDispatchUILogic extends Logic
 		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self:RefreshDungeonSelection()
+		-- The grade decides the auto toggle before a dungeon is picked (mutation stays open).
+		self:RefreshAutoExploreToggle()
 		log("DE-DISPATCH GRADE_VISUAL grade=" .. tostring(self.SelectedGrade))
 	end
 
@@ -1137,7 +1139,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleAutomaticExploration()
 		if self.CurrentStep ~= "DUNGEON" or self.RequestPhase ~= "IDLE" then return end
-		if not self.AutomaticExploration and not self:IsAutoAllowed(self.SelectedDungeon) then
+		if not self.AutomaticExploration and not self:IsAutoToggleAllowed() then
 			self:ShowAutoClearRequired()
 			return
 		end
@@ -1154,12 +1156,35 @@ script ExpeditionDispatchUILogic extends Logic
 		if dungeon == nil or self.DispatchPurpose == "ALLIANCE_WAR" then return true end
 		local dungeonId = tostring(dungeon.dungeonId or "")
 		if dungeon.grade == "MUTATION" or string.sub(dungeonId, 1, 8) == "DUN_MUT_" then return true end
-		local unlocks = self.Snapshot ~= nil and self.Snapshot.dungeonUnlocks or nil
-		if type(unlocks) ~= "table" or type(unlocks.clearedDungeonIds) ~= "table" then return true end
-		for _, clearedId in ipairs(unlocks.clearedDungeonIds) do
+		local cleared = self:ReadClearedDungeonIds()
+		if cleared == nil then return true end
+		for _, clearedId in ipairs(cleared) do
 			if clearedId == dungeonId then return true end
 		end
 		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ReadClearedDungeonIds()
+		-- Cleared dungeon ids for the auto gate, or nil when this payload cannot tell (older server payload).
+		-- A command response snapshot can omit the unlock block; the last full read still decides (2026-10-18).
+		local unlocks = self.Snapshot ~= nil and self.Snapshot.dungeonUnlocks or nil
+		if type(unlocks) == "table" then self._T.lastDungeonUnlocks = unlocks else unlocks = self._T.lastDungeonUnlocks end
+		if type(unlocks) ~= "table" then return nil end
+		if type(unlocks.clearedDungeonIds) == "table" then return unlocks.clearedDungeonIds end
+		-- The JSON round trip drops an empty cleared list; a current payload (it carries unlockedCount) then
+		-- means "nothing cleared yet", only a truly older payload stays unknown.
+		if unlocks.unlockedCount == nil then return nil end
+		return {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsAutoToggleAllowed()
+		-- The selected dungeon decides; before a pick, an ordinary grade with no cleared dungeon at all is locked.
+		if self.SelectedDungeon ~= nil then return self:IsAutoAllowed(self.SelectedDungeon) end
+		if self.DispatchPurpose == "ALLIANCE_WAR" or self.SelectedGrade == "MUTATION" then return true end
+		local cleared = self:ReadClearedDungeonIds()
+		return cleared == nil or #cleared > 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1175,7 +1200,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if not isvalid(self.AutoExploreToggle) then return end
 		-- Live since 2026-10-18 (was Maker-only). An uncleared ordinary dungeon keeps the toggle visible but dimmed
 		-- and unchecked; tapping it explains the clear requirement.
-		local allowed = self:IsAutoAllowed(self.SelectedDungeon)
+		local allowed = self:IsAutoToggleAllowed()
 		if not allowed then self.AutomaticExploration = false end
 		self.AutoExploreToggle.Enable = self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
 		self._T.autoToggleColors = self._T.autoToggleColors or {}
@@ -1189,8 +1214,23 @@ script ExpeditionDispatchUILogic extends Logic
 					authored = text.FontColor
 					self._T.autoToggleColors[name] = authored
 				end
-				text.FontColor = allowed and authored or Color(0.55, 0.53, 0.48, 1)
+				-- Same gray tone as a locked dungeon row's name.
+				text.FontColor = allowed and authored or Color(0.3, 0.32, 0.36, 1)
 			end
+		end
+		-- Without auto permission the toggle wears the locked dungeon row's gray surface (2026-10-18).
+		local surface = self.AutoExploreToggle.SpriteGUIRendererComponent
+		if surface ~= nil then
+			if self._T.autoToggleSurface == nil then self._T.autoToggleSurface = surface.ImageRUID end
+			surface.ImageRUID = allowed and self._T.autoToggleSurface
+				or DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_CHOICE.DISABLED"))
+		end
+		local button = self.AutoExploreToggle.ButtonComponent
+		if button ~= nil then button.Transition = allowed and TransitionType.ColorTint or TransitionType.None end
+		if self._T.autoToggleAllowedLogged ~= allowed then
+			self._T.autoToggleAllowedLogged = allowed
+			log("[VRF] DE-DISPATCH AUTO_TOGGLE_STYLE allowed=" .. tostring(allowed) .. " dungeon="
+				.. tostring(self.SelectedDungeon ~= nil and self.SelectedDungeon.dungeonId or ""))
 		end
 		local mark = self.AutoExploreToggle:GetChildByName("Check", false)
 		if isvalid(mark) then mark.Enable = self.AutomaticExploration end

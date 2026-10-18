@@ -33,6 +33,7 @@ class BossNodeMarkerRegression(unittest.TestCase):
         Color=setmetatable({white={r=1,g=1,b=1,a=1}},
             {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
         _SystemTextCatalogLogic={Get=function(_,key) return key end}
+        _SupplyBlackoutOverlayLogic={IsScreenBlack=function() return false end}
         _ManualExplorationFogPresenterLogic={BeginWalk=function() end,EndWalk=function() end,
             ApplyCamera=function() end,Hide=function() end,Release=function() end,
             IsShowing=function() return true end,Sync=function() end}

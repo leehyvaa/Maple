@@ -2,13 +2,27 @@
 script SupplyBlackoutOverlayLogic extends Logic
 
 	-- Starvation presentation (2026-10-15). With no supply left the dungeon map blinks faintly black, like
-	-- eyelids drooping; the supply-exhaustion rout then blinks hard while black edges close in until the
-	-- screen sinks into full black, and the shared black cover carries that frame into the settlement.
-	-- Display only: the server has already decided the rout before this plays.
+	-- eyelids drooping; the supply-exhaustion rout dims the whole view, narrows it to the screen centre and
+	-- sinks into full black (2026-10-18), and the shared black cover carries that frame into the settlement.
+	-- The same overlay also covers the server's escape settlement time (2026-10-18): the escape port fades to
+	-- black at once and shows a "leaving the dungeon" caption until the settlement receipt is revealed.
+	-- Display only: the server decides the rout or the escape before any of this plays.
 	property Entity Root = "f1578b7b-6790-4692-bbfb-d8d10350d1ae"
 	property CanvasGroupComponent RootCanvas = "f1578b7b-6790-4692-bbfb-d8d10350d1ae"
 	property Entity Edge = "81d978a8-8079-435f-975a-795bff05fdd8"
+	property Entity Iris = "aae81568-be36-468c-9a79-1b2599f341ff"
 	property Entity Shade = "bab29b37-15ff-48c0-a012-466ca01308cc"
+	property TextGUIRendererComponent Caption = "6b3d6acc-566c-48c6-9425-70025dd1d58e"
+	-- Transparent inner / opaque outer radius of the iris mask art, as shares of its side.
+	property number IrisInnerShare = 0.05
+	property number IrisOuterShare = 0.13
+	-- Fallback covered size before the first layout pass (1920x1080 plus the 64 px bleed on each side).
+	property Vector2 FallbackCoverSize = Vector2(2048, 1208)
+	property number CaptionFadeSeconds = 0.4
+	-- Trailing dots cycle "", ".", "..", "...".
+	property integer CaptionDotCycle = 4
+	-- Frames for the settlement route to raise its cover before an absent cover counts as finished.
+	property number CoverStartGraceSeconds = 0.2
 	property string Mode = ""
 	property boolean Starving = false
 	property integer ExhaustionCount = 0
@@ -20,6 +34,28 @@ script SupplyBlackoutOverlayLogic extends Logic
 	property boolean BlinkDouble = false
 	property string RoutePayload = ""
 	property table Hooks = nil
+	property table EscapeHooks = nil
+	property boolean EscapeRouted = false
+	property number EscapeRoutedAt = 0
+	property number EscapeIdle = 0
+	property number EscapeFadeOut = -1
+	property number EscapeFadeFrom = 0
+	property number ShadeAlpha = 0
+	property number IrisClose = 0
+	-- Predicted rout (2026-10-18): the starving move that will rout starts the blackout at the press, while the
+	-- server is still settling, and waits for the confirming result before handing over.
+	property boolean RoutPredicted = false
+	property boolean RoutConfirmed = false
+	property table RoutHooks = nil
+	property number RoutIdle = 0
+	property number RoutFadeOut = -1
+	property number RoutFadeShade = 0
+	property number RoutFadeIris = 0
+	-- Settlement action the rout blackout hands over to: manual by default, auto/league auto via PresentRunEnd.
+	property string RouteAction = "SHOW_MANUAL_SETTLEMENT"
+	-- A result-started escape (live auto, auto replay, deferred settlement) holds the black caption this long,
+	-- then runs the caller's own settlement route (2026-10-18).
+	property any EscapeDeferredRoute = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -42,7 +78,7 @@ script SupplyBlackoutOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Clear(string reason)
-		-- The HUD session ended; drop the faint blinks but never cut a rout blackout that is already playing.
+		-- The HUD session ended; drop the faint blinks but never cut a rout blackout or an escape wait.
 		self.Reported = false
 		self.Starving = false
 		self.ExhaustionCount = 0
@@ -56,19 +92,157 @@ script SupplyBlackoutOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsEscapeWaitActive()
+		-- True from the escape press until the settlement receipt is revealed or the wait is cancelled.
+		return self.Mode == "ESCAPE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenBlack()
+		-- True while a rout blackout holds the map under full black (a marker walk there would be unseen).
+		return self.Mode == "BLACKOUT" and self.RoutFadeOut < 0 and self.ShadeAlpha >= 0.999
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean BeginBlackout(string payloadJson, table hooks)
 		-- Plays the rout blackout over the map, then routes SHOW_MANUAL_SETTLEMENT under the shared black cover.
 		-- hooks.covered runs once behind full black. False means nothing started and the caller routes itself.
-		if self.Mode == "BLACKOUT" or not isvalid(self.Root) or not isvalid(self.Shade) then return false end
-		self.Mode = "BLACKOUT"
-		self.Elapsed = 0
+		if not isvalid(self.Root) or not isvalid(self.Shade) then return false end
+		if self.Mode == "BLACKOUT" and self.RoutPredicted and not self.RoutConfirmed and self.RoutFadeOut < 0 then
+			-- The blackout started at the press already; the result only confirms it and supplies the receipt.
+			self.RoutConfirmed = true
+			self.RoutePayload = payloadJson or ""
+			self.Hooks = hooks
+			_UITransitionStatusLogic:SetBusy("SUPPLY_BLACKOUT", true)
+			log("[VRF] DE-SUPPLY_FX BLACKOUT_CONFIRMED seconds=" .. string.format("%.2f", self.Elapsed))
+			return true
+		end
+		if self.Mode == "BLACKOUT" and self.RoutFadeOut >= 0 then self:Hide("PREDICTION_FADE_TAKEOVER") end
+		if self.Mode == "BLACKOUT" then return false end
+		if self.Mode ~= "" then self:Hide("BLACKOUT_TAKEOVER") end
+		self:StartBlackout(false)
 		self.RoutePayload = payloadJson or ""
 		self.Hooks = hooks
-		self:Show(true)
 		_UITransitionStatusLogic:SetBusy("SUPPLY_BLACKOUT", true)
 		log("[VRF] DE-SUPPLY_FX BLACKOUT_BEGIN seconds=" .. tostring(self:Rule("SUPPLY_BLACKOUT_SECONDS"))
 			.. " reducedMotion=" .. tostring(_ClientDisplaySettingsLogic:IsReducedMotion()))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginPredictedBlackout(table hooks)
+		-- The press of the starving move that reaches the rout count: the server settles the whole run before it
+		-- answers (several seconds), so the blackout plays now. hooks.pending() is true until the result is
+		-- presented; a result that is not a rout fades the view back.
+		if self.Mode == "BLACKOUT" or self.Mode == "ESCAPE" or not isvalid(self.Root) or not isvalid(self.Shade) then
+			return false
+		end
+		if self.Mode ~= "" then self:Hide("PREDICTED_TAKEOVER") end
+		self:StartBlackout(true)
+		self.RoutHooks = hooks
+		log("[VRF] DE-SUPPLY_FX BLACKOUT_PREDICTED exhaustion=" .. tostring(self.ExhaustionCount))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartBlackout(boolean predicted)
+		-- Shared start of the rout timeline; a predicted one owns no transition until the result confirms it.
+		self.Mode = "BLACKOUT"
+		self.Elapsed = 0
+		self.RoutePayload = ""
+		self.Hooks = nil
+		self.RoutPredicted = predicted
+		self.RoutConfirmed = not predicted
+		self.RoutHooks = nil
+		self.RoutIdle = 0
+		self.RoutFadeOut = -1
+		self:Show(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelPredictedBlackout(string reason)
+		-- The predicted rout did not come (supply found on arrival, battle, other route): open the view back up.
+		if self.Mode ~= "BLACKOUT" or not self.RoutPredicted or self.RoutConfirmed or self.RoutFadeOut >= 0 then return end
+		self.RoutFadeOut = 0
+		self.RoutFadeShade = self.ShadeAlpha
+		self.RoutFadeIris = self.IrisClose
+		if self.RootCanvas ~= nil then self.RootCanvas.BlocksRaycasts = false end
+		self.Shade.SpriteGUIRendererComponent.RaycastTarget = false
+		log("[VRF] DE-SUPPLY_FX BLACKOUT_PREDICTION_CANCEL reason=" .. tostring(reason)
+			.. " seconds=" .. string.format("%.2f", self.Elapsed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginEscapeWait(table hooks)
+		-- Escape port / central gate pressed: fade to black now instead of freezing on the map while the
+		-- server settles. hooks.pending() is true while the escape command is still in flight.
+		if self.Mode == "BLACKOUT" or self.Mode == "ESCAPE" or not isvalid(self.Root) or not isvalid(self.Shade) then
+			return false
+		end
+		if self.Mode ~= "" then self:Hide("ESCAPE_TAKEOVER") end
+		self.Mode = "ESCAPE"
+		self.Elapsed = 0
+		self.EscapeHooks = hooks
+		self.EscapeRouted = false
+		self.EscapeRoutedAt = 0
+		self.EscapeIdle = 0
+		self.EscapeFadeOut = -1
+		self:Show(true)
+		log("[VRF] DE-ESCAPE_FX WAIT_BEGIN fade=" .. tostring(self:Rule("ESCAPE_WAIT_FADE_SECONDS")))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string RunEndKind(string payloadJson)
+		-- "ROUT", "ESCAPE" or "" from a settlement payload's report exit code (manual or auto payload shape).
+		if payloadJson == nil or payloadJson == "" then return "" end
+		local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson) end)
+		if not ok or type(payload) ~= "table" then return "" end
+		local report = payload.report
+		if type(payload.job) == "table" and type(payload.job.result) == "table" then report = payload.job.result.report end
+		local summary = type(report) == "table" and report.summary or nil
+		local code = type(summary) == "table" and tostring(summary.exitCode or "") or ""
+		if code == "SUPPLY_EXHAUSTION" then return "ROUT" end
+		if code == "FORMAL_PORT" or code == "CENTRAL_GATE" then return "ESCAPE" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentRunEnd(string routeAction, string payloadJson, table hooks)
+		-- Uniform run-end presentation for routes that reach settlement without a manual press (live auto incl.
+		-- league auto, auto replay, deferred manual settlement) (2026-10-18). A supply rout plays the blackout and
+		-- hands over to routeAction (hooks.covered runs behind full black); a port/central-gate escape plays the
+		-- black "leaving" caption, then runs hooks.route. False: nothing started, the caller routes now.
+		if self.Mode == "BLACKOUT" or self.Mode == "ESCAPE" then return false end
+		local kind = self:RunEndKind(payloadJson)
+		if kind == "ROUT" then
+			if not self:BeginBlackout(payloadJson, hooks) then return false end
+			self.RouteAction = routeAction
+			log("[VRF] DE-SUPPLY_FX RUN_END kind=ROUT action=" .. tostring(routeAction))
+			return true
+		end
+		if kind == "ESCAPE" and hooks ~= nil and hooks.route ~= nil then
+			if not self:BeginEscapeWait({ pending = function() return self.EscapeDeferredRoute ~= nil end }) then
+				return false
+			end
+			self.EscapeDeferredRoute = hooks.route
+			log("[VRF] DE-ESCAPE_FX RUN_END kind=ESCAPE action=" .. tostring(routeAction)
+				.. " hold=" .. tostring(self:Rule("ESCAPE_RESULT_HOLD_SECONDS")))
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelEscapeWait(string reason)
+		-- The escape did not end in a settlement route (rejected, timed out, other screen): fade back to the map.
+		if self.Mode ~= "ESCAPE" or self.EscapeFadeOut >= 0 then return end
+		self.EscapeFadeOut = 0
+		self.EscapeFadeFrom = self.ShadeAlpha
+		self:SetCaption(false, 0)
+		if self.RootCanvas ~= nil then self.RootCanvas.BlocksRaycasts = false end
+		self.Shade.SpriteGUIRendererComponent.RaycastTarget = false
+		log("[VRF] DE-ESCAPE_FX WAIT_CANCEL reason=" .. tostring(reason))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -95,15 +269,36 @@ script SupplyBlackoutOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RaiseAboveCover()
+		-- The shared black cover re-raises itself among these siblings; the caption must stay on top of it.
+		local group = self.Root.Parent
+		if isvalid(group) then
+			_UILogic:SetSiblingIndex(self.Root.UITransformComponent, #group.Children:ToTable())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Hide(string reason)
 		-- Turns the overlay off and releases transition ownership.
 		local mode = self.Mode
+		local ownedBusy = mode == "BLACKOUT" and self.RoutConfirmed
 		self.Mode = ""
 		self.Hooks = nil
+		self.EscapeHooks = nil
+		self.EscapeRouted = false
+		self.EscapeFadeOut = -1
+		self.RoutPredicted = false
+		self.RoutConfirmed = false
+		self.RoutHooks = nil
+		self.RoutFadeOut = -1
+		self.RouteAction = "SHOW_MANUAL_SETTLEMENT"
+		self.EscapeDeferredRoute = nil
 		self:SetShade(0)
 		self:SetEdge(0, 1)
+		self:SetIris(0)
+		self:SetCaption(false, 0)
 		if isvalid(self.Root) then self.Root.Enable = false end
-		if mode == "BLACKOUT" then _UITransitionStatusLogic:SetBusy("SUPPLY_BLACKOUT", false) end
+		if ownedBusy then _UITransitionStatusLogic:SetBusy("SUPPLY_BLACKOUT", false) end
 		if mode ~= "" and not Environment:IsPublishedPlay() then
 			log("DE-SUPPLY_FX HIDE reason=" .. tostring(reason) .. " mode=" .. mode)
 		end
@@ -112,8 +307,9 @@ script SupplyBlackoutOverlayLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetShade(number alpha)
 		-- The full-screen veil is plain black; only its alpha moves.
+		self.ShadeAlpha = math.max(0, math.min(1, alpha))
 		if isvalid(self.Shade) then
-			self.Shade.SpriteGUIRendererComponent.Color = Color(0, 0, 0, math.max(0, math.min(1, alpha)))
+			self.Shade.SpriteGUIRendererComponent.Color = Color(0, 0, 0, self.ShadeAlpha)
 		end
 	end
 
@@ -123,6 +319,42 @@ script SupplyBlackoutOverlayLogic extends Logic
 		if not isvalid(self.Edge) then return end
 		self.Edge.SpriteGUIRendererComponent.Color = Color(0, 0, 0, math.max(0, math.min(1, alpha)))
 		self.Edge.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetIris(number close)
+		-- Tunnel vision: 0 leaves the whole screen clear, 1 leaves only a small circle at the centre.
+		-- The art is opaque to its border, so its side never drops below the covered screen's diagonal.
+		self.IrisClose = math.max(0, math.min(1, close))
+		if not isvalid(self.Iris) then return end
+		if close <= 0 then
+			self.Iris.Enable = false
+			return
+		end
+		local size = self.Root.UITransformComponent.RectSize
+		local width = size.x > 0 and size.x or self.FallbackCoverSize.x
+		local height = size.y > 0 and size.y or self.FallbackCoverSize.y
+		local halfDiagonal = math.sqrt(width * width + height * height) / 2
+		local startOuter = halfDiagonal * self.IrisOuterShare / self.IrisInnerShare
+		local endOuter = math.max(self:Rule("SUPPLY_BLACKOUT_TUNNEL_RADIUS"), self.IrisOuterShare * 2 * halfDiagonal)
+		local k = math.min(1, close)
+		local eased = k * k * (3 - 2 * k)
+		-- Closing on a log scale keeps the perceived speed even from the screen edge down to the centre.
+		local outer = startOuter * (endOuter / startOuter) ^ eased
+		local side = outer / self.IrisOuterShare
+		self.Iris.Enable = true
+		self.Iris.UITransformComponent.RectSize = Vector2(side, side)
+		self.Iris.SpriteGUIRendererComponent.Color = Color(0, 0, 0, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetCaption(boolean visible, number alpha)
+		-- "Leaving the dungeon" line over the black escape wait; hidden for blinks and the rout.
+		if self.Caption == nil or not isvalid(self.Caption.Entity) then return end
+		self.Caption.Entity.Enable = visible
+		if not visible then return end
+		local color = self.Caption.FontColor
+		self.Caption.FontColor = Color(color.r, color.g, color.b, math.max(0, math.min(1, alpha)))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -181,31 +413,133 @@ script SupplyBlackoutOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void TickBlackout(number delta)
-		-- Three blinks that deepen and slow down while the vision dims and the black rim closes in, then black.
+		-- The whole view dims, then the dark closes in toward the screen centre, then the centre falls to black.
 		self.Elapsed += delta
+		if self.RoutFadeOut >= 0 then
+			-- A missed prediction reopens the tunnel and lifts the veil back to the map.
+			self.RoutFadeOut += delta
+			local k = math.min(1, self.RoutFadeOut / self:Rule("SUPPLY_ROUT_PREDICT_CANCEL_FADE_SECONDS"))
+			self:SetShade(self.RoutFadeShade * (1 - k))
+			self:SetIris(self.RoutFadeIris * (1 - k))
+			self:SetEdge(self.RoutFadeShade * (1 - k), 1)
+			if k >= 1 then self:Hide("PREDICTION_MISSED") end
+			return
+		end
+		if self.RoutPredicted and not self.RoutConfirmed and self:TickRoutPrediction(delta) then return end
 		local seconds = self:Rule("SUPPLY_BLACKOUT_SECONDS")
 		local u = math.min(1, self.Elapsed / seconds)
-		local base = 0
-		local alpha = 0
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then
-			alpha = u
+			self:SetShade(u)
 			self:SetEdge(u, 1)
 		else
-			-- Dimming: a slow slide to 35% during the blinks, then the fall into black.
 			local dim = self:Rule("SUPPLY_BLACKOUT_DIM_ALPHA")
-			if u < 0.62 then base = dim * (u / 0.62) else
-				local k = (u - 0.62) / 0.38
-				base = dim + (1 - dim) * k * k
+			local dimEnd = self:Rule("SUPPLY_BLACKOUT_DIM_SHARE")
+			local closeEnd = 1 - self:Rule("SUPPLY_BLACKOUT_FALL_SHARE")
+			local alpha = dim
+			if u < dimEnd then
+				local k = u / dimEnd
+				alpha = dim * k * k * (3 - 2 * k)
+			elseif u > closeEnd then
+				local k = (u - closeEnd) / math.max(0.001, 1 - closeEnd)
+				alpha = dim + (1 - dim) * k * k
 			end
-			local blink = math.max(self:Bump(u, 0.12, 0.05) * 0.55, self:Bump(u, 0.36, 0.07) * 0.78,
-				self:Bump(u, 0.6, 0.09) * 0.95)
-			alpha = math.max(base, blink)
-			local close = 1 - (1 - math.min(1, u / 0.9)) ^ 2
-			self:SetEdge(math.min(1, u / 0.7), 1.9 - 0.9 * close)
+			self:SetShade(alpha)
+			self:SetIris((u - dimEnd) / math.max(0.001, closeEnd - dimEnd))
 		end
-		self:SetShade(alpha)
 		if self.Elapsed < seconds + self:Rule("SUPPLY_BLACKOUT_HOLD_SECONDS") then return end
+		-- A predicted rout holds full black until the server's answer confirms it.
+		if not self.RoutConfirmed then return end
 		self:HandOver()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TickRoutPrediction(number delta)
+		-- Watches the in-flight starving move; true when the prediction was just given up.
+		if self.Elapsed >= self:Rule("SUPPLY_ROUT_PREDICT_TIMEOUT_SECONDS") then
+			log_warning("DE-SUPPLY_FX BLACKOUT_PREDICTION_TIMEOUT seconds=" .. string.format("%.2f", self.Elapsed))
+			self:CancelPredictedBlackout("TIMEOUT")
+			return true
+		end
+		local hooks = self.RoutHooks
+		local pending = true
+		if hooks ~= nil and hooks.pending ~= nil then
+			local ok, value = pcall(hooks.pending)
+			pending = ok and value == true
+		end
+		if pending then
+			self.RoutIdle = 0
+			return false
+		end
+		-- The result was presented without a rout settlement: allow the plan a moment, then let go.
+		self.RoutIdle += delta
+		if self.RoutIdle < self:Rule("SUPPLY_ROUT_PREDICT_GRACE_SECONDS") then return false end
+		self:CancelPredictedBlackout("NOT_ROUTED")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickEscape(number delta)
+		-- Fade to black with an animated caption, then hold above the settlement cover until it reveals.
+		self.Elapsed += delta
+		if self.EscapeFadeOut >= 0 then
+			self.EscapeFadeOut += delta
+			local k = math.min(1, self.EscapeFadeOut / self:Rule("ESCAPE_WAIT_CANCEL_FADE_SECONDS"))
+			self:SetShade(self.EscapeFadeFrom * (1 - k))
+			if k >= 1 then self:Hide("ESCAPE_CANCELLED") end
+			return
+		end
+		local fade = self:Rule("ESCAPE_WAIT_FADE_SECONDS")
+		local t = _ClientDisplaySettingsLogic:IsReducedMotion() and 1 or math.min(1, self.Elapsed / fade)
+		self:SetShade(t * t * (3 - 2 * t))
+		local captionAt = self:Rule("ESCAPE_WAIT_CAPTION_DELAY_SECONDS")
+		if self.Elapsed >= captionAt then
+			local dots = math.floor((self.Elapsed - captionAt) / self:Rule("ESCAPE_WAIT_DOT_SECONDS")) % self.CaptionDotCycle
+			if self.Caption ~= nil then
+				self.Caption.Text = _PresentationCopyCatalogLogic:Text("ui.manual.escape_wait") .. string.rep(".", dots)
+			end
+			self:SetCaption(true, (self.Elapsed - captionAt) / self.CaptionFadeSeconds)
+		end
+		if self.EscapeDeferredRoute ~= nil and t >= 1 and self.Elapsed >= self:Rule("ESCAPE_RESULT_HOLD_SECONDS") then
+			-- The settlement was already known; its route's navigation marks the wait routed below.
+			local route = self.EscapeDeferredRoute
+			self.EscapeDeferredRoute = nil
+			log("[VRF] DE-ESCAPE_FX RUN_END_ROUTE seconds=" .. string.format("%.2f", self.Elapsed))
+			if not pcall(route) then
+				log_warning("DE-ESCAPE_FX RUN_END_ROUTE_FAILED")
+				self:CancelEscapeWait("ROUTE_FAILED")
+				return
+			end
+		end
+		if self.EscapeRouted then
+			self:RaiseAboveCover()
+			local routedFor = self.Elapsed - self.EscapeRoutedAt
+			local coverDone = routedFor >= self.CoverStartGraceSeconds and not _IllustratedLoadingLogic:IsCoveredRouteActive()
+			if t >= 1 and (_IllustratedLoadingLogic:IsCoveredRevealing() or coverDone) then
+				log("[VRF] DE-ESCAPE_FX WAIT_REVEAL seconds=" .. string.format("%.2f", self.Elapsed))
+				self:Hide("ESCAPE_REVEAL")
+			elseif routedFor >= self:Rule("ESCAPE_WAIT_TIMEOUT_SECONDS") then
+				self:Hide("ESCAPE_REVEAL_TIMEOUT")
+			end
+			return
+		end
+		if self.Elapsed >= self:Rule("ESCAPE_WAIT_TIMEOUT_SECONDS") then
+			log_warning("DE-ESCAPE_FX WAIT_TIMEOUT seconds=" .. string.format("%.2f", self.Elapsed))
+			self:CancelEscapeWait("TIMEOUT")
+			return
+		end
+		local hooks = self.EscapeHooks
+		local pending = true
+		if hooks ~= nil and hooks.pending ~= nil then
+			local ok, value = pcall(hooks.pending)
+			pending = ok and value == true
+		end
+		if pending then
+			self.EscapeIdle = 0
+			return
+		end
+		-- The answer arrived without routing a settlement (rejected command): give the plan a moment, then let go.
+		self.EscapeIdle += delta
+		if self.EscapeIdle >= self:Rule("ESCAPE_WAIT_IDLE_GRACE_SECONDS") then self:CancelEscapeWait("NOT_ROUTED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -213,26 +547,54 @@ script SupplyBlackoutOverlayLogic extends Logic
 		-- The shared cover starts fully black in the same frame, routes the settlement and reveals it.
 		local payload = self.RoutePayload
 		local hooks = self.Hooks
+		local action = self.RouteAction
 		self.RoutePayload = ""
-		local handed = _IllustratedLoadingLogic:BeginCoveredRoute("SHOW_MANUAL_SETTLEMENT", payload, 0,
+		local handed = _IllustratedLoadingLogic:BeginCoveredRoute(action, payload, 0,
 			self:Rule("SUPPLY_BLACKOUT_REVEAL_SECONDS"), nil)
 		if hooks ~= nil and hooks.covered ~= nil then
 			local ok = pcall(function() hooks.covered() end)
 			if not ok then log_warning("DE-SUPPLY_FX COVERED_HOOK_FAILED") end
 		end
 		self:Hide("HANDED")
-		log("[VRF] DE-SUPPLY_FX HANDOVER covered=" .. tostring(handed))
-		if not handed then _UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", payload) end
+		log("[VRF] DE-SUPPLY_FX HANDOVER covered=" .. tostring(handed) .. " action=" .. tostring(action))
+		if not handed then _UIScreenStateLogic:Navigate(action, payload) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- The rout blackout outranks the faint blinks.
+		-- The rout blackout and the escape wait outrank the faint blinks.
 		if self.Mode == "BLACKOUT" then
 			self:TickBlackout(delta)
 			return
 		end
+		if self.Mode == "ESCAPE" then
+			self:TickEscape(delta)
+			return
+		end
 		self:TickBlink(delta)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnNavigation(UIPresentationEvent event)
+		-- Every screen route passes through here while the escape wait may own the screen.
+		if event.Topic ~= "NAVIGATION" then return end
+		self:HandleEscapeNavigation(event.Action)
+		-- An unconfirmed predicted rout never owns a route; any screen change means the rout did not come.
+		self:CancelPredictedBlackout("NAVIGATION_" .. tostring(event.Action))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleEscapeNavigation(string action)
+		-- The escape wait hands its black to the settlement cover; any other route ends the wait.
+		if self.Mode ~= "ESCAPE" or self.EscapeFadeOut >= 0 or self.EscapeRouted then return end
+		if action == "SHOW_MANUAL_SETTLEMENT" or action == "SHOW_AUTO_SETTLEMENT" then
+			self.EscapeRouted = true
+			self.EscapeRoutedAt = self.Elapsed
+			log("[VRF] DE-ESCAPE_FX WAIT_ROUTED action=" .. action .. " seconds=" .. string.format("%.2f", self.Elapsed))
+			return
+		end
+		self:CancelEscapeWait("NAVIGATION_" .. tostring(action))
 	end
 
 	@ExecSpace("ClientOnly")

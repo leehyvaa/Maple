@@ -22,6 +22,10 @@ class LiveReplayUIRegression(unittest.TestCase):
             live.DeferredTakeover=false;live.RecoveryAttempts=0;live.RecoveryAt=0
             live.RenderControls=function()end
             _HiddenBossAltarPresenterLogic={Hide=function()end}
+            -- Run-end presentation port (2026-10-18): plain endings route at once.
+            runEnds={}
+            _SupplyBlackoutOverlayLogic={PresentRunEnd=function(_,action,payload,hooks)
+                table.insert(runEnds,{action=action,payload=payload,hooks=hooks});return false end}
             requests={};routes={};completions={}
             _UtilLogic.ElapsedSeconds=10
             _GameRequestBridgeExplorationLogic={RequestManualCommand=function(_,bridge,job,command,arg,version,id)
@@ -446,6 +450,9 @@ class LiveReplayUIRegression(unittest.TestCase):
             _UtilLogic.ElapsedSeconds=13.2;live:Poll('default');assert(#shown==2 and #routes==0)
             _UtilLogic.ElapsedSeconds=16.3;live:Poll('default')
             assert(#routes==1 and routes[1].action=='SHOW_AUTO_SETTLEMENT')
+            -- The settled ending first offers the shared run-end presentation (escape/rout), same payload.
+            assert(#runEnds==1 and runEnds[1].action=='SHOW_AUTO_SETTLEMENT' and runEnds[1].payload==routes[1].payload)
+            assert(type(runEnds[1].hooks.route)=='function' and type(runEnds[1].hooks.covered)=='function')
         ''')
 
     def test_takeover_during_event_waits_for_presentation(self):

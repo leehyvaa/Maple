@@ -46,8 +46,16 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		local state = self:BuildOwnedResultState(c)
 		local plan = _ManualExplorationRequestViewPolicyLogic:ProcessOwnedResult(operation, resultEnvelope, state)
 		state = plan.state
+		-- A retreat press answers once: a failure holds its battle behind a notice, a success says so (2026-10-18).
+		c.GetTemp().RetreatChoicePending = nil
+		c.GetTemp().RetreatFailedNotice = plan.retreatOutcome == "FAILED" or nil
+		if plan.retreatOutcome ~= nil then
+			log("[VRF] DE-MANUAL RETREAT_OUTCOME result=" .. tostring(plan.retreatOutcome) .. " action=" .. tostring(plan.action))
+		end
 		self:SupportSyncViewFromPlanState(c, state)
 		self:SupportApplyViewPlanActions(c, plan)
+		c.GetTemp().RetreatFailedNotice = nil
+		if plan.retreatOutcome == "SUCCESS" then self:SupportPresentRetreatSucceeded(c) end
 		if c.GetRequestPhase() == "IDLE" and c.GetLoadingTicket() ~= "" then
 			_IllustratedLoadingLogic:Complete("MANUAL", c.GetLoadingTicket(), "", "")
 			c.SetLoadingTicket("")
@@ -89,7 +97,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			pendingMoveTo = c.GetPendingMoveTo(), pendingCommandResult = c.GetPendingCommandResult(),
 			pendingRivalOrigins = c.GetPendingRivalOrigins(), run = c.GetRun(), manual = c.GetManual(),
 			moveTargets = c.GetMoveTargets(), activeActivity = c.GetActiveActivity(),
-			selectedDungeonId = c.GetSelectedDungeonId(), selectedSquadId = c.GetSelectedSquadId()
+			selectedDungeonId = c.GetSelectedDungeonId(), selectedSquadId = c.GetSelectedSquadId(),
+			retreatChoicePending = c.GetTemp().RetreatChoicePending == true
 		}
 	end
 
@@ -258,6 +267,15 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			self:SupportReleasePendingCommand(c, plan, true)
 			return
 		end
+		-- A retreat the rival outran says so first; its confirm opens the battle intro the same way.
+		-- Any battle the retreat press returns waits for it, prepared or already resolved (2026-10-18).
+		if plan.action == "REPLAY" and c.GetTemp().RetreatFailedNotice == true
+			and not _BattleTransitionOverlayLogic:IsIntroActive()
+			and self:SupportPresentBattleNotice(c, plan, _PresentationCopyCatalogLogic:Text("ui.manual.retreat_failed"),
+				"MANUAL_RETREAT_FAILED", "retreat-failed") then
+			self:SupportReleasePendingCommand(c, plan, true)
+			return
+		end
 		-- A battle the press could not foresee opens the same intro now; the route queued below waits behind
 		-- it. Unavailable (reduced motion, cover busy) falls back to the plain black cover.
 		if plan.battleIntroSource ~= nil and not _BattleTransitionOverlayLogic:IsIntroActive() and c.BeginBattleIntro ~= nil then
@@ -334,40 +352,61 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean SupportPresentEventAmbush(table c, table plan)
-		-- Holds the prepared battle behind a one-button ambush notice over the event scene. The battle is already
-		-- committed on the server, so a reload or a dropped notice resumes it through the usual preparation route.
-		local run = c.GetRun()
-		local runId = tostring(run ~= nil and run.runId or "")
-		local payloadJson = plan.payloadJson or ""
+		-- Holds the prepared battle behind a one-button ambush notice over the event scene.
 		local story = _ManualExplorationActivityPresenterLogic:GetEventResultStory(plan.eventAmbush)
-		local temp = c.GetTemp()
-		temp.EventAmbushPending = true
-		local shown = _NoticePopupLogic:ShowNotice({
-			message = _PresentationCopyCatalogLogic:Text("ui.manual.event.ambush_title") .. "\n" .. story,
-			reason = "MANUAL_EVENT_AMBUSH",
-			dedupKey = "event-ambush:" .. runId .. ":" .. tostring(run ~= nil and run.version or ""),
-			priority = 0, resetPolicy = "DROP",
-			onConfirm = function() self:SupportBeginEventAmbushBattle(c, payloadJson) end })
-		if not shown then
-			temp.EventAmbushPending = nil
-			return false
-		end
+		if not self:SupportPresentBattleNotice(c, plan, _PresentationCopyCatalogLogic:Text("ui.manual.event.ambush_title")
+			.. "\n" .. story, "MANUAL_EVENT_AMBUSH", "event-ambush") then return false end
 		log("[VRF] DE-MANUAL EVENT_AMBUSH_NOTICE event=" .. tostring(plan.eventAmbush.eventId or ""))
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportBeginEventAmbushBattle(table c, string payloadJson)
-		-- The ambush confirm: the same intro as a monster node, then the prepared battle under its black.
+	method boolean SupportPresentBattleNotice(table c, table plan, string message, string reason, string dedupPrefix)
+		-- Holds a battle the response prepared behind a one-button notice (event ambush, outrun retreat). The battle is
+		-- already committed on the server, so a reload or a dropped notice resumes it through the usual preparation route.
+		local run = c.GetRun()
+		local runId = tostring(run ~= nil and run.runId or "")
+		local payloadJson = plan.payloadJson or ""
+		-- An already resolved battle carries no intro source; event ambushes always name theirs.
+		local introSource = plan.battleIntroSource or "ENCOUNTER_CHOICE"
+		local temp = c.GetTemp()
+		temp.EventAmbushPending = true
+		local shown = _NoticePopupLogic:ShowNotice({
+			message = message, reason = reason,
+			dedupKey = dedupPrefix .. ":" .. runId .. ":" .. tostring(run ~= nil and run.version or ""),
+			priority = 0, resetPolicy = "DROP",
+			onConfirm = function() self:SupportBeginEventAmbushBattle(c, payloadJson, introSource) end })
+		if not shown then
+			temp.EventAmbushPending = nil
+			return false
+		end
+		log("[VRF] DE-MANUAL BATTLE_NOTICE reason=" .. reason)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportBeginEventAmbushBattle(table c, string payloadJson, string introSource)
+		-- The notice confirm: the same intro as a monster node, then the prepared battle under its black.
 		local temp = c.GetTemp()
 		if temp.EventAmbushPending ~= true then return end
 		temp.EventAmbushPending = nil
 		-- Another route took the screen while the notice was up; resuming the run reopens the preparation.
 		if _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then return end
-		local intro = c.BeginBattleIntro ~= nil and c.BeginBattleIntro("EVENT_CHOICE") == true
+		local intro = c.BeginBattleIntro ~= nil and c.BeginBattleIntro(introSource or "EVENT_CHOICE") == true
 		if not intro then c.ResetTransientPresentation("EVENT_AMBUSH") end
-		log("[VRF] DE-MANUAL EVENT_AMBUSH_CONFIRMED intro=" .. tostring(intro))
+		log("[VRF] DE-MANUAL EVENT_AMBUSH_CONFIRMED intro=" .. tostring(intro) .. " source=" .. tostring(introSource))
 		self:SupportPresentCommandBranch(c, { action = "REPLAY", payloadJson = payloadJson })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentRetreatSucceeded(table c)
+		-- A retreat that got away says so over the walk back (2026-10-18).
+		local run = c.GetRun()
+		_NoticePopupLogic:ShowNotice({ message = _PresentationCopyCatalogLogic:Text("ui.manual.retreat_succeeded"),
+			reason = "MANUAL_RETREAT_SUCCEEDED",
+			dedupKey = "retreat-succeeded:" .. tostring(run ~= nil and run.runId or "") .. ":" .. tostring(run ~= nil and run.version or ""),
+			autoCloseSeconds = 0, priority = 0, resetPolicy = "KEEP_ONCE" })
+		log("[VRF] DE-MANUAL RETREAT_SUCCEEDED_NOTICE")
 	end
 
 	@ExecSpace("ClientOnly")

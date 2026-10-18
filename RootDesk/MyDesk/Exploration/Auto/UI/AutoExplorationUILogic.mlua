@@ -1205,6 +1205,16 @@ script AutoExplorationUILogic extends Logic
 				-- The server decides whether this failure preceded Job creation; a created Job is never refunded.
 				self:CancelReservedLeagueEntry(false)
 			end
+			if operation == "StartAuto" and envelope.code == "AUTO_CLEAR_REQUIRED" and not self.StrategyPickerEnabled
+				and (self._T.leagueEntryActionId or "") == "" then
+				-- No job exists for an uncleared dungeon: the hidden-picker window has nothing to offer, so the
+				-- rejection feedback plays over the dungeon list instead (2026-10-18).
+				log("[VRF] DE-AUTO START_GATE_RETURN code=AUTO_CLEAR_REQUIRED squad=" .. tostring(self.SelectedSquadId))
+				self:ClearTimer()
+				self.ScreenRoot.Enable = false
+				_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+				return
+			end
 			if operation == "StartAuto" then
 				-- Start can persist a retryable job before immediate simulation fails.
 				self:Refresh()

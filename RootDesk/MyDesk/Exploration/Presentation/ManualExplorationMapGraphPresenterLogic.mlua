@@ -233,6 +233,15 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		_UIPresentationEventBusLogic:Publish("MANUAL_MAP", "NODE_RENDERED", tostring(view.GetRun() ~= nil and view.GetRun().runId or "")
 			.. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(header.currentNodeType or "")
 			.. (_LiveAutoExplorationHandoffLogic:HasLiveJob() and "|live" or ""))
+		-- It also hears the party's vitals ("avgHpBp|supply[|live]") for the low-HP and empty-supply films (2026-10-18).
+		local hpRows = party.memberHud ~= nil and party.memberHud.rows or {}
+		local hpTotal = 0
+		for _, row in ipairs(hpRows) do hpTotal += row.hpBp or 0 end
+		if #hpRows > 0 then
+			_UIPresentationEventBusLogic:Publish("MANUAL_MAP", "PARTY_VITALS",
+				tostring(math.floor(hpTotal / #hpRows)) .. "|" .. tostring(math.floor(party.supply or 1))
+				.. (_LiveAutoExplorationHandoffLogic:HasLiveJob() and "|live" or ""))
+		end
 		_GameAudioPresentationLogic:ObserveManual(view.GetManual(),view.GetRun() ~= nil and (view.GetRun().dungeonId or "") or "",
 			(isvalid(view.GetActivityRoot()) and view.GetActivityRoot().Enable) or (isvalid(view.GetEventRoot()) and view.GetEventRoot().Enable))
 		view.SetMoveTargets( header.moves)
@@ -261,6 +270,20 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view.ApplyMapCamera(view.GetNodePosition(cameraNodeId))
 		end
 		self:SupportApplyPartyMarkerAppearance(view, party)
+		-- An ambushing squad hides on its node: the map marker turns half transparent until it moves (2026-10-18).
+		local markerAvatar = view.GetPartyMarkerAvatar()
+		-- A retiring squad's ghost fade owns the marker color until it is released.
+		if isvalid(markerAvatar) and markerAvatar.AvatarGUIRendererComponent ~= nil
+			and _ManualCombatOutcomePresenterLogic.PlayerGhost == nil then
+			local tint = markerAvatar.AvatarGUIRendererComponent.Color
+			-- A missing rule reads 0; the marker then stays opaque rather than vanishing.
+			local rule = party.ambushing == true and _UIPresentationRuleCatalogLogic:GetNumber("MAP_AMBUSH_MARKER_ALPHA") or 0
+			local alpha = rule > 0 and rule or 1
+			if math.abs(tint.a - alpha) > 0.001 then
+				markerAvatar.AvatarGUIRendererComponent.Color = Color(tint.r, tint.g, tint.b, alpha)
+				log("[VRF] DE-MANUAL AMBUSH_MARKER alpha=" .. tostring(alpha))
+			end
+		end
 		local moveSet = {}
 		for _, nodeId in ipairs(view.GetMoveTargets()) do
 			moveSet[nodeId] = true
@@ -712,6 +735,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local lastTickAt = startedAt
 		local standingForHold = false
 		local baseMoveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		if _SupplyBlackoutOverlayLogic:IsScreenBlack() then
+			-- The rout blackout already covers the map: an unseen walk would only delay the settlement.
+			startedAt -= baseMoveSeconds
+		end
 		view.SetMarkerTimerId( _TimerService:SetTimerRepeat(function()
 			-- A live run's 탐험 포기 confirmation freezes the walk where it is (2026-10-16).
 			local tickAt = _UtilLogic.ElapsedSeconds
@@ -967,11 +994,21 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			and not _ManualCombatOutcomePresenterLogic:DeferSettlement() then
 			view.ClearPollTimer()
 			view.SetSessionActive( false)
-			view.GetScreenRoot().Enable = false
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT",
-				_HttpService:JSONEncode({ runId = view.GetRun().runId, version = view.GetRun().version,
-					report = view.GetRun().resultReport or {} }))
+			local payloadJson = _HttpService:JSONEncode({ runId = view.GetRun().runId, version = view.GetRun().version,
+				report = view.GetRun().resultReport or {} })
 			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(view.GetRun().runId))
+			-- A settlement deferred behind a battle replay or reward still gets the run-end presentation (2026-10-18).
+			local screenRoot = view.GetScreenRoot()
+			if _SupplyBlackoutOverlayLogic:PresentRunEnd("SHOW_MANUAL_SETTLEMENT", payloadJson, {
+				covered = function() if isvalid(screenRoot) then screenRoot.Enable = false end end,
+				route = function()
+					if isvalid(screenRoot) then screenRoot.Enable = false end
+					_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", payloadJson)
+				end }) then
+				return
+			end
+			screenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", payloadJson)
 			return
 		end
 		if view.GetManual() ~= nil and view.GetManual().stopReason == "SETTLEMENT" then

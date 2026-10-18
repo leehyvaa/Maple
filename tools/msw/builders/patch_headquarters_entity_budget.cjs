@@ -16,6 +16,8 @@ function apply(builder) {
   }
   builder.patch(`${LEAGUE}/RowTemplate`, { anchor: "top-left", pivot: [0, 1], pos: [26, -122], rect_size: [924, 52] });
   builder.patch(`${LEAGUE}/RowEmblemTemplate`, { anchor: "top-left", pivot: [0, 1], pos: [86, -129], rect_size: [34, 34] });
+  // Emblems are whole images: Simple, not 9-sliced (2026-10-18).
+  builder.patchComponent(`${LEAGUE}/RowEmblemTemplate`, "MOD.Core.SpriteGUIRendererComponent", { Type: 0 });
   const textType = "MOD.Core.TextGUIRendererComponent";
   const columns = [
     ["Rank", 26, 60, 1], ["Name", 128, 280, 1],

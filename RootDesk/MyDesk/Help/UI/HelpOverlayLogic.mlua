@@ -933,6 +933,53 @@ script HelpOverlayLogic extends Logic
 		end
 		for _, other in ipairs(placed) do table.insert(blockers, { rect = grown(other, other.gap or labelGap), weight = 25 }) end
 		local cx, cy = (hole.minX + hole.maxX) / 2, (hole.minY + hole.maxY) / 2
+		-- A NOTE inside a larger cut-out frame writes its copy on the dark film just above (then below) that frame,
+		-- over the target's column, before trying spots around the target itself, which all sit inside the lit
+		-- frame (2026-10-18: the dungeon lock note covered the first dungeon row).
+		local container = nil
+		if callout.kind == "NOTE" then
+			local area = (hole.maxX - hole.minX) * (hole.maxY - hole.minY)
+			for _, other in ipairs(holes) do
+				local otherArea = (other.maxX - other.minX) * (other.maxY - other.minY)
+				if other.minX <= cx and other.maxX >= cx and other.minY <= cy and other.maxY >= cy and otherArea >= area * 1.5
+					and (container == nil or otherArea < (container.maxX - container.minX) * (container.maxY - container.minY)) then
+					container = other
+				end
+			end
+		end
+		if container ~= nil then
+			for _, maxWidth in ipairs({ 420, 330 }) do
+				local label = self:FillLabel(slot, callout, maxWidth)
+				local size = label.UITransformComponent.RectSize
+				local lw, lh = size.x / 2, size.y / 2
+				local column = math.max(container.minX + lw, math.min(container.maxX - lw, cx))
+				for _, side in ipairs({ 1, -1 }) do
+					for _, gap in ipairs({ 30, 80 }) do
+						for _, x in ipairs({ column, container.maxX - lw, container.minX + lw }) do
+							local y = side > 0 and container.maxY + gap + lh or container.minY - gap - lh
+							local bx = math.max(bounds.minX + margin + lw, math.min(bounds.maxX - margin - lw, x))
+							local box = { minX = bx - lw, maxX = bx + lw, minY = y - lh, maxY = y + lh }
+							local fits = box.minY >= bounds.minY + margin and box.maxY <= bounds.maxY - margin
+							if fits then
+								for _, blocker in ipairs(blockers) do
+									if overlap(box, blocker.rect) > 0 then fits = false break end
+								end
+							end
+							if fits then
+								label.UITransformComponent.anchoredPosition = Vector2(bx, y)
+								label:GetChildByName("Title").TextGUIRendererComponent.HorizontalAlignment = CENTER
+								label:GetChildByName("Body").TextGUIRendererComponent.HorizontalAlignment = CENTER
+								if lockKey ~= nil then
+									self._T.pageLocks[lockKey] = { hole = { minX = hole.minX, maxX = hole.maxX, minY = hole.minY, maxY = hole.maxY },
+										x = bx, y = y, width = maxWidth, align = CENTER, inside = false }
+								end
+								return box
+							end
+						end
+					end
+				end
+			end
+		end
 		local best, bestCost, bestAlign, bestWidth, filledWidth = nil, -1, CENTER, 420, 0
 		for widthIndex, maxWidth in ipairs({ 420, 330 }) do
 			local label = self:FillLabel(slot, callout, maxWidth)

@@ -470,7 +470,9 @@ script LiveAutoExplorationUILogic extends Logic
 			self:RenderControls()
 			c.SetSessionActive(false)
 			c.ClearPollTimer()
-			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", envelope.payloadJson)
+			if not self:PresentRunEnd(c, envelope.payloadJson) then
+				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", envelope.payloadJson)
+			end
 			return true
 		end
 		if result.run == nil or result.run.runId ~= self.JobId then
@@ -487,6 +489,15 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		self.NextStepAt = _UtilLogic.ElapsedSeconds + delay
 		return self:ApplyLiveResult(sessionKey, command, result)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentRunEnd(table c, string payloadJson)
+		-- Escape and supply-rout endings (regular and league auto) play the same presentation as a manual run
+		-- before the settlement; the session is already closed, only the route waits (2026-10-18).
+		return _SupplyBlackoutOverlayLogic:PresentRunEnd("SHOW_AUTO_SETTLEMENT", payloadJson, {
+			covered = function() if isvalid(c.ScreenRoot) then c.ScreenRoot.Enable = false end end,
+			route = function() _UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", payloadJson) end })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -548,7 +559,9 @@ script LiveAutoExplorationUILogic extends Logic
 			self:RenderControls()
 			c.SetSessionActive(false)
 			c.ClearPollTimer()
-			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", result.settlementPayloadJson)
+			if not self:PresentRunEnd(c, result.settlementPayloadJson) then
+				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", result.settlementPayloadJson)
+			end
 			return true
 		end
 		if result.liveAuto ~= true then

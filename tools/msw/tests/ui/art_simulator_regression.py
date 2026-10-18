@@ -19,6 +19,12 @@ class ArtSimulator(unittest.TestCase):
             self.h.load_class(name)
         self.h.lua.execute('''
             c=_CombatVisualPresetCatalogLogic;p=_CombatVisualPresetLogic;e=_SkillShowcaseArtEditorLogic
+            -- The shared monster base rate (UIPresentationRuleData) is held at 1 so species presets read directly.
+            MONSTER_BASE=1
+            local priorRules=_UIPresentationRuleCatalogLogic
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,k)
+                if k=='COMBAT_MONSTER_CLIP_BASE_RATE' then return MONSTER_BASE end
+                return priorRules~=nil and priorRules:GetNumber(k) or nil end}
             c.Presets={};c.Scene={};c.Draft={};c.PreviewActive=true
             Environment={IsMakerPlay=function() return true end,IsPublishedPlay=function() return false end}
             function preset(x,y,sx,sy,r) return {x=x,y=y,scaleX=sx,scaleY=sy,rotation=r} end
@@ -222,6 +228,21 @@ class ArtSimulator(unittest.TestCase):
             c.Draft['ACTOR:mon_slime'].scaleX=3
             assert(c.Presets['ACTOR:mon_orange_mushroom'].playRate==.35)
             assert(c.Presets['ACTOR:mon_slime'].scaleX==1.2)
+        ''')
+
+    def test_shared_monster_base_rate_multiplies_every_species_preset(self):
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMotionPlaybackRate','MonsterClipRate'})
+        self.runlua('''
+            local fx=_PlacementCombatEffectsPresenterLogic
+            fx.ApplyMonsterImageOffset=function() end
+            c.PreviewActive=false
+            c.Presets['ACTOR:mon_slime']=preset(0,0,1,1,0);c.Presets['ACTOR:mon_slime'].playRate=.6
+            MONSTER_BASE=.5
+            local slime={entity={SpriteGUIRendererComponent={}},monsterId='mon_slime',hp=10}
+            local other={entity={SpriteGUIRendererComponent={}},monsterId='mon_orange_mushroom',hp=10}
+            fx:ApplyMotionPlaybackRate(slime,1,1);fx:ApplyMotionPlaybackRate(other,2,2)
+            assert(math.abs(slime.entity.SpriteGUIRendererComponent.PlayRate-.3)<1e-9)
+            assert(other.entity.SpriteGUIRendererComponent.PlayRate==1,'replay speed still multiplies the halved clip')
         ''')
 
     def test_stationary_scene_applies_rate_edits_to_same_species_on_next_frame(self):
@@ -712,20 +733,28 @@ class ArtSimulator(unittest.TestCase):
         self.runlua('''
             local actor=entity('hero');actor.AvatarGUIRendererComponent={}
             local hp=entity('hp');hp.InspectionStrip=entity('strip')
+            hp.HPBar=entity('hpbar');hp.HPBar.Enable=true;hp.HPBar.UITransformComponent.anchoredPosition=Vector2(0,-15)
+            hp.HPBar.UITransformComponent.RectSize=Vector2(108,10);hp.HPBar.UITransformComponent.Pivot=Vector2(.5,.5)
+            hp.MPBar=entity('mpbar');hp.MPBar.Enable=true;hp.MPBar.UITransformComponent.anchoredPosition=Vector2(0,-28)
+            hp.MPBar.UITransformComponent.RectSize=Vector2(108,10);hp.MPBar.UITransformComponent.Pivot=Vector2(.5,.5)
             p:Register({entity=actor,avatar=true},Vector2(100,150))
             c.Draft['HUD:CHARACTER:HP']=preset(20,-10,2,2,0)
             c.Draft['HUD:CHARACTER:STATUS']=preset(-5,12,1.5,1.5,0)
             p:LayoutHud(actor,hp,nil,Vector2(100,50))
             assert(hp.UITransformComponent.anchoredPosition.x==120)
             local s=hp.InspectionStrip.UITransformComponent
-            assert(s.UIScale.x==.5 and s.anchoredPosition.x==-12.5)
-            assert(hp.UITransformComponent.anchoredPosition.y+s.anchoredPosition.y*2==50+150+4+12)
+            -- The row follows the HP label (its own STATUS x offset only), like monsters always did.
+            assert(s.UIScale.x==.5 and s.anchoredPosition.x==-2.5)
+            -- 2026-10-18: the row hangs 4px under the scaled mana bar bottom (-33*2), plus the STATUS offset.
+            assert(hp.UITransformComponent.anchoredPosition.y+s.anchoredPosition.y*2==(50-28-10)+(-33*2)-4-100+12)
         ''')
 
     def test_status_icon_axes_and_row_spacing_ignore_hp_scale_and_rotation(self):
         self.runlua('''
             local actor=entity('hero');actor.AvatarGUIRendererComponent={}
             local hp=entity('hp');local strip=entity('strip');hp.InspectionStrip=strip
+            hp.MPBar=entity('mpbar');hp.MPBar.Enable=true;hp.MPBar.UITransformComponent.anchoredPosition=Vector2(0,-28)
+            hp.MPBar.UITransformComponent.RectSize=Vector2(108,10);hp.MPBar.UITransformComponent.Pivot=Vector2(.5,.5)
             for i=1,5 do strip['Slot'..i]=entity('slot'..i) end
             local record={entity=actor,avatar=true};p:Register(record,Vector2(100,150))
             local function vector(t,v)
@@ -751,7 +780,10 @@ class ArtSimulator(unittest.TestCase):
                         end
                         local actual=point(a,point(b,d.anchoredPosition))
                         local offset=vector(expected,Vector2(-(count*38-2)/2,36))
-                        near(actual.x,100-5+offset.x);near(actual.y,50+150+4+12+offset.y)
+                        -- The row origin sits under the mana bar along the rotated HP axis (bottom -33 at scaleY .7).
+                        local below,r=-33*.7,math.rad(hpRotation)
+                        near(actual.x,120-below*math.sin(r)-5+offset.x)
+                        near(actual.y,(50-28-10)+below*math.cos(r)-4-36+12+offset.y)
                         local cached=record.artStatusLayout;p:LayoutHud(actor,hp,nil,Vector2(100,50))
                         assert(record.artStatusLayout==cached,'unchanged status layout was rebuilt')
                     end

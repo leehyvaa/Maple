@@ -46,11 +46,26 @@ script ManualNodeGuideLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ObserveVitalsPayload(string payload)
+		-- Splits the map's "avgHpBp|supply[|live]" vitals notice: the first empty supply and the first party average
+		-- below the rule threshold each explain themselves once per account (2026-10-18).
+		local parts = {}
+		for part in string.gmatch((payload or "") .. "|", "([^|]*)|") do table.insert(parts, part) end
+		local averageBp, supply = tonumber(parts[1]), tonumber(parts[2])
+		if averageBp == nil or supply == nil or parts[3] == "live" then return end
+		if supply <= 0 then _FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:SUPPLY_EMPTY") end
+		if averageBp < _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_LOW_HP_AVERAGE_BP") then
+			_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:LOW_HP")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnManualMapEvent(UIPresentationEvent event)
-		-- Receives the dungeon map's render notice without the map knowing about onboarding.
-		if event.Topic ~= "MANUAL_MAP" or event.Action ~= "NODE_RENDERED" then return end
-		self:ObserveRenderedPayload(event.PayloadJson)
+		-- Receives the dungeon map's render and vitals notices without the map knowing about onboarding.
+		if event.Topic ~= "MANUAL_MAP" then return end
+		if event.Action == "NODE_RENDERED" then self:ObserveRenderedPayload(event.PayloadJson) end
+		if event.Action == "PARTY_VITALS" then self:ObserveVitalsPayload(event.PayloadJson) end
 	end
 
 	@ExecSpace("ClientOnly")

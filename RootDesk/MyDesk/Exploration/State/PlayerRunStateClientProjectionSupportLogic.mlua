@@ -231,6 +231,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			ambushSenseBonus = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
 				or (party.ambushNodeId == nil and party.ambushBuff == true))
 				and _ExplorationRuleCatalogLogic:GetInteger("TACTICAL_AMBUSH_SENSE_FLAT") or 0,
+			-- The stance itself, independent of the sense rule: the map marker fades while it holds (2026-10-18).
+			ambushing = (party.nodeId or "") ~= "" and (party.ambushNodeId == party.nodeId
+				or (party.ambushNodeId == nil and party.ambushBuff == true)),
 			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
 			maxSupply = party.maxSupply or supplyDefault,
 			mobility = party.mobility or 0,
@@ -251,6 +254,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			hpPercent = hpSummary.averageMemberHpPercent, averageMemberHpPercent = hpSummary.averageMemberHpPercent,
 			memberHpSummary = hpSummary.members, memberHud = memberHud,
 			exhaustionCount = party.exhaustionCount or 0,
+			-- Display-only: lets the client start the rout blackout with the press of the routing move (2026-10-18).
+			exhaustionRoutCount = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_FORCE_ROUT_THRESHOLD"),
 			allianceId = party.allianceId or "", visionRadius = party.visionRadius
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity, manual, party),

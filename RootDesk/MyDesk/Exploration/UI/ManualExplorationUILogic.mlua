@@ -831,18 +831,27 @@ script ManualExplorationUILogic extends Logic
 		self.AutoReplayActive = false
 		self.AutoReplayWaitingForBattle = false
 		self.SessionActive = false
-		self.ScreenRoot.Enable = false
 		self.CloseButton.Entity.Enable = false -- Exploration exits use the explicit run actions, not back.
 		log("DE-AUTO REPLAY_FINISHED job=" .. tostring(self.AutoReplayJob ~= nil and self.AutoReplayJob.jobId or ""))
 		if self.AutoReplayJob ~= nil and self.AutoReplayJob.championshipRound == true then
+			self.ScreenRoot.Enable = false
 			log("DE-CHAMPIONS REPLAY_RETURN_TAB")
 			_UIScreenStateLogic:Navigate("OPEN_CHAMPIONS", "")
 			return
 		end
-		_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({
-			job = self.AutoReplayJob,
-			league = self.AutoReplayLeague
-		}))
+		local payloadJson = _HttpService:JSONEncode({ job = self.AutoReplayJob, league = self.AutoReplayLeague })
+		-- Escape and supply-rout endings play the manual run-end presentation over the map first (2026-10-18).
+		local screenRoot = self.ScreenRoot
+		if _SupplyBlackoutOverlayLogic:PresentRunEnd("SHOW_AUTO_SETTLEMENT", payloadJson, {
+			covered = function() if isvalid(screenRoot) then screenRoot.Enable = false end end,
+			route = function()
+				if isvalid(screenRoot) then screenRoot.Enable = false end
+				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", payloadJson)
+			end }) then
+			return
+		end
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", payloadJson)
 	end
 	@ExecSpace("ClientOnly")
 	method void Close()
@@ -1167,6 +1176,9 @@ script ManualExplorationUILogic extends Logic
 		end
 		-- A rejected request must rebuild the still-pending chooser from the authoritative snapshot.
 		self.MapDetailRenderSignature = ""
+		-- The result tells the player whether the retreat got away (ManualExplorationMapGraphRequestPresenterLogic).
+		self._T.RetreatChoicePending = choice == "RETREAT" or nil
+		log("[VRF] DE-MANUAL ENCOUNTER_CHOICE_PRESSED choice=" .. tostring(choice))
 		if choice == "ATTACK" then
 			-- 전투 개시 keeps the encounter scene under the battle intro; the intro clears it behind black.
 			self:SendCommand("ENCOUNTER_CHOICE", choice)

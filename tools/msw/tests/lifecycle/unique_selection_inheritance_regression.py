@@ -132,7 +132,7 @@ class UniqueSelectionInheritance(unittest.TestCase):
             _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {promotionPotentialCap=100} end,
                 GetLevelCap=function(_,promotion) return 10*(promotion+1) end}
             _CharacterProgressionRepositoryLogic={GetMaxLevel=function() return 50 end}
-            _FacilityTrainingPolicyLogic={GetPotentialGain=function() return 0 end}
+            _FacilityTrainingPolicyLogic={GetPotentialGain=function() return 0 end,RollPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic={RollPersonalityTag=function() return 'TEST' end}
             _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1=function() return 1 end
             local ch=character(2) ch.potential=0 ch.overflowExp=0

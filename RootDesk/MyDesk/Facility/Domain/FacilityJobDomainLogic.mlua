@@ -429,8 +429,11 @@ script FacilityJobDomainLogic extends Logic
 				.. tostring(job.jobId or "") .. ":" .. tostring(job.seed or 0) .. ":" .. character.characterId))
 		if not acquired.ok then return { ok = false, code = acquired.code } end
 		character.promotion += 1
+		-- 2026-10-18: the gain is a range roll; the job-keyed seed keeps a replayed claim on the same value.
+		local potentialSeed = _CharacterGenerationCatalogLogic:StableHash("promotion-potential:"
+			.. tostring(job.jobId or "") .. ":" .. tostring(job.seed or 0) .. ":" .. character.characterId)
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
-			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
+			character.potential + _FacilityTrainingPolicyLogic:RollPotentialGain(character.potential, potentialSeed))
 		-- EXP gained at the old cap was never banked.
 		character.exp = 0
 		character.overflowExp = 0
