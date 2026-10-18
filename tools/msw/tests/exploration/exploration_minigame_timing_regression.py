@@ -37,20 +37,27 @@ class MiniGameTimingRegression(unittest.TestCase):
                 GetInteger=function(self,k) return rules[k] end,
                 GetSharedMotionTickSeconds=function() return 1/60 end
             }
-            _PresentationCopyCatalogLogic={Text=function(self,k) return k end}
+            _PresentationCopyCatalogLogic={Text=function(self,k) return k end, Format=function(self,k,args) return k end}
             _AudioCueLogic={Play=function() end}
             _ManualExplorationArrowPresenterLogic={Cancel=function() end}
-            _ManualExplorationMiningArtLogic={Prepare=function() end,DrawArc=function() end}
+            _ManualExplorationMiningArtLogic={Prepare=function() end,DrawBarZone=function() end}
             TextHorizontalAlignmentOption={Left=1,Center=2,Right=4}
             MapleAvatarBodyActionState={Stand='Stand',Walk='Walk'}
-            SpriteAnimClipPlayType={Onetime='Onetime'}
+            SpriteAnimClipPlayType={Onetime='Onetime',Loop='Loop'}
+            Environment=Environment or {}
+            Environment.IsPublishedPlay=Environment.IsPublishedPlay or function() return false end
+            poses={}
+            minerBody={SendEvent=function(_,e) table.insert(poses,e) end}
+            function ActionStateChangedEvent(core,parts,rate,playType,first,last)
+                return {CoreActionName=core,PartsActionName=parts,PlayRate=rate,PlayType=playType,StartFrameIndex=first,EndFrameIndex=last}
+            end
             _AvatarMotionPresenterLogic={PlayCustomAction=function() return true end,
                 PlayBodyActionState=function() return true end}
             local parts={}
             _EntityService={GetEntityByPath=function(self,p)
                 if not parts[p] then parts[p]={Enable=true,TextGUIRendererComponent={Padding=RectOffset(0,0,0,0)},
                     SpriteGUIRendererComponent={},UITransformComponent={RectSize=Vector2(680,12),anchoredPosition=Vector2(0,0)},
-                    AvatarGUIRendererComponent={GetBodyEntity=function() return {} end},CostumeManagerComponent={},
+                    AvatarGUIRendererComponent={GetBodyEntity=function() return minerBody end},CostumeManagerComponent={},
                     LineGUIRendererComponent={Points={Clear=function() end,Add=function() end}}}
                     if p:match('/MiningKeycap$') then parts[p].Enable=false end
                 end
@@ -98,7 +105,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.h.load_class("ManualExplorationMiningArtLogic", {"SetOreProgress"})
         self.lua.execute('''
             _ManualExplorationMiningArtLogic.Prepare=function() end
-            _ManualExplorationMiningArtLogic.DrawArc=function() end
+            _ManualExplorationMiningArtLogic.DrawBarZone=function() end
             _ManualExplorationLockPresenterLogic.Prepare=function() end
             _ManualExplorationLockPresenterLogic.DrawDial=function() end
             function assertOreStage(expected)
@@ -108,42 +115,50 @@ class MiniGameTimingRegression(unittest.TestCase):
                 end
             end
             function assertMiningGaugeCorner()
-                local g=_ManualExplorationMiniGameTimingLogic
-                local gauge=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Arc')
-                local transform=gauge.UITransformComponent
-                local miner=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
-                local side=miner.x>=0 and 1 or -1
-                assert(transform.anchoredPosition.x==miner.x-side*16 and transform.anchoredPosition.y==miner.y-10)
-                assert(transform.UIScale.y==1 and transform.UIScale.z==1, 'do not flip the gauge vertically')
-                local rotation=transform.UIRotation.z*math.pi/180
-                local endpoints={}
-                for _,angle in ipairs({-45,45}) do
-                    local a=angle*math.pi/180
-                    local x,y=math.sin(a)*105*transform.UIScale.x,math.cos(a)*105
-                    table.insert(endpoints,{x=x*math.cos(rotation)-y*math.sin(rotation),
-                        y=x*math.sin(rotation)+y*math.cos(rotation)})
-                end
-                assert(math.abs(endpoints[1].x+side*105)<0.0001 and math.abs(endpoints[1].y)<0.0001,
-                    'lower cut must lie horizontally toward the ore')
-                assert(math.abs(endpoints[2].x)<0.0001 and math.abs(endpoints[2].y-105)<0.0001,
-                    'upper cut must lie vertically above the hand')
+                -- The straight bar is fixed under the ore (variant A) no matter where the miner stands.
+                local gauge=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Bar')
+                local pos=gauge.UITransformComponent.anchoredPosition
+                assert(pos.x==0 and pos.y==-172, 'bar must stay under the ore')
                 assert(gauge.Enable, 'gauge must be visible during input and impact')
             end
             function assertMiningNeedleMatchesPickaxe()
                 local g=_ManualExplorationMiniGameTimingLogic
-                local frame=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Arc').UITransformComponent
-                local needle=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Arc/Needle').UITransformComponent
-                local axe=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
-                local n=needle.UIRotation.z*math.pi/180
-                local a=frame.UIRotation.z*math.pi/180
-                local x,y=-math.sin(n)*frame.UIScale.x,math.cos(n)
-                local nx,ny=x*math.cos(a)-y*math.sin(a),x*math.sin(a)+y*math.cos(a)
-                local p=axe.UIRotation.z*math.pi/180
-                assert(math.abs(nx+math.sin(p))<0.0001 and math.abs(ny-math.cos(p))<0.0001,
-                    'pickaxe must point in the rendered needle direction after mirroring')
+                local r=g._T.round
+                local track=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Bar/Track').UITransformComponent.RectSize.x
+                local needle=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Bar/Needle').UITransformComponent.anchoredPosition
+                assert(math.abs(needle.x-r.angle/r.layout.span*track)<0.0001, 'needle x must map the judged value onto the bar')
+                local miner=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
+                local side=miner.x>=0 and 1 or -1
+                assert(_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner/Avatar').AvatarGUIRendererComponent.FlipX==(side<0), 'miner faces the ore')
+                if r.phase=='ACTIVE' or r.phase=='READY' then assertMinerPose('swingT1','Loop',0,0) end
+            end
+            function assertMinerPose(action,playType,first,last,rate)
+                -- The miner uses MapleStory's own pickaxe swing on the avatar body, never a drawn pickaxe.
+                local e=poses[#poses]
+                assert(e~=nil and e.CoreActionName==action and e.PartsActionName==action, 'pose '..action..' got '..tostring(e and e.CoreActionName))
+                assert(e.PlayType==playType and e.StartFrameIndex==first and e.EndFrameIndex==last)
+                if rate~=nil then assert(math.abs(e.PlayRate-rate)<1e-9) end
             end
         ''')
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
+
+    def test_lock_chrome_uses_shared_popup_lookup_and_restores_its_alpha(self):
+        self.lua.execute('''
+            local popup = _EntityService:GetEntityByPath('/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup')
+            local original = Color(0.2, 0.3, 0.4, 0.45)
+            popup.SpriteGUIRendererComponent.Color = original
+            local view = _ManualExplorationMiniGameMotionLogic
+            assert(view:FindPart('') == popup, 'root lookup must not append a slash')
+            fixture('LOCKPICK')
+            local color = popup.SpriteGUIRendererComponent.Color
+            assert(color.r == 18/255 and color.g == 22/255 and color.b == 51/255)
+            assert(color.a == original.a, 'the backdrop keeps ownership of popup opacity')
+            _ManualExplorationMiniGameTimingLogic:Cancel()
+            _ManualExplorationLockPresenterLogic:RestoreChrome()
+            assert(popup.SpriteGUIRendererComponent.Color == original)
+            view:ClearPartCache()
+            assert(view._T.parts == nil)
+        ''')
 
     def test_session_end_restores_presenters_before_releasing_shared_part_cache(self):
         self.lua.execute('''
@@ -331,57 +346,73 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(#completed==1 and completed[1]==64)
         ''')
 
-    def test_pickaxe_tracks_needle_on_same_tick_and_bounces_in_all_quadrants(self):
+    def test_needle_tracks_bar_while_miner_holds_native_windup_in_all_quadrants(self):
         self.lua.execute('''
             fixture('MINING'); local g=_ManualExplorationMiniGameTimingLogic
             local r=g._T.round; advance(0.651)
-            local axe=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
-            local needle=_ManualExplorationMiniGameMotionLogic:FindPart(r.layout.needle).UITransformComponent
             for _,orbit in ipairs({45,-45,-135,-225}) do
                 r.orbitAngle=orbit; r.angle=-45; r.direction=1
                 r.phaseAt=_UtilLogic.ElapsedSeconds; g:Sample(r)
-                local initialAxe=axe.UIRotation.z
-                local frame=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Arc').UITransformComponent
-                local side=frame.UIScale.x
-                local frameX,frameY,frameAngle=frame.anchoredPosition.x,frame.anchoredPosition.y,frame.UIRotation.z
+                local frame=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Bar').UITransformComponent
+                local frameX,frameY=frame.anchoredPosition.x,frame.anchoredPosition.y
                 assertMiningGaugeCorner(); assertMiningNeedleMatchesPickaxe()
+                local sent=#poses
                 for _,dt in ipairs({0.2,0.3,0.4,0.29}) do
                     advance(dt)
                     assertMiningNeedleMatchesPickaxe()
-                    assert((axe.UIRotation.z-initialAxe)*side<0 and r.hits==0)
-                    assert(frame.anchoredPosition.x==frameX and frame.anchoredPosition.y==frameY)
-                    assert(frame.UIRotation.z==frameAngle, 'gauge must stay still while the needle swings')
+                    assert(r.hits==0 and #poses==sent, 'the held windup is not re-sent every tick')
+                    assert(frame.anchoredPosition.x==frameX and frame.anchoredPosition.y==frameY, 'bar must stay still while the needle swings')
                 end
-                local beforeBounce=axe.UIRotation.z
                 advance(0.11)
-                assert(r.direction==-1 and (axe.UIRotation.z-beforeBounce)*side>0)
+                assert(r.direction==-1)
                 assertMiningNeedleMatchesPickaxe(); assertMiningGaugeCorner()
             end
         ''')
 
-    def test_pickaxe_strike_starts_at_pressed_angle_without_pose_jump(self):
+    def test_hit_plays_one_native_pickaxe_swing_then_walks_and_rewinds(self):
         self.lua.execute('''
             local g=_ManualExplorationMiniGameTimingLogic
-            local axe=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner/Pickaxe').UITransformComponent
             for _,orbit in ipairs({45,-45,-135,-225}) do
                 fixture('MINING'); local r=g._T.round; r.orbitAngle=orbit
                 advance(0.651); advance(0.2)
-                local miner=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
-                local side=miner.x>=0 and 1 or -1
-                local before=axe.UIRotation.z
-                -- Press between render ticks: both visuals consume the same remaining delta.
+                assertMinerPose('swingT1','Loop',0,0)
                 _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.05
                 g:Press(); g:Press()
-                local pressed=axe.UIRotation.z; local angle=r.angle
                 assert(r.phase=='FEEDBACK' and r.hits==1)
-                assert(math.abs(pressed-before+side*75*0.05)<0.0001)
-                assertMiningNeedleMatchesPickaxe()
-                advance(0.15)
-                local strike=side*(miner.y>-40 and 110 or 65)
-                assert(r.angle==angle and math.abs(axe.UIRotation.z-strike)<0.0001)
-                advance(0.15)
-                assert(math.abs(axe.UIRotation.z-pressed)<0.0001)
+                assertMinerPose('swingT1','Onetime',0,2147483647,2.7)
+                local strikes=#poses
+                advance(0.15); assert(#poses==strikes, 'one swing per hit')
+                advance(0.16); assert(r.phase=='MOVING')
+                assertMinerPose('walk2','Loop',0,2147483647)
+                advance(0.49); assert(r.phase=='ACTIVE')
+                assertMinerPose('swingT1','Loop',0,0)
             end
+        ''')
+
+    def test_pickaxe_sound_lands_with_the_strike_and_ore_break_only_at_full_progress(self):
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            local sounds={}
+            _AudioCueLogic={Play=function(_,key) table.insert(sounds,key) end}
+            fixture('MINING'); local r=g._T.round
+            advance(0.651); sounds={}
+            r.angle=r.center+4.5; g:Press()
+            assert(r.phase=='FEEDBACK' and #sounds==0, 'no sound on the button press; mining never plays UI clicks')
+            advance(0.1); assert(#sounds==0, 'the pickaxe has not landed yet')
+            advance(0.1); assert(#sounds==1 and sounds[1]=='MINING_PICKAXE_HIT')
+            advance(0.1); assert(#sounds==1, 'one strike sound per hit')
+            -- Finish with red hits until the progress reaches the goal; only that hit adds the ore break.
+            local guard=0
+            while r.progress<g:GetTuning().goal and guard<300 do
+                guard=guard+1
+                if r.phase=='MOVING' then advance(0.49) end
+                if r.phase=='ACTIVE' then
+                    sounds={}; r.angle=r.center+40; g:Press(); advance(0.2)
+                    if r.progress<g:GetTuning().goal then assert(#sounds==1 and sounds[1]=='MINING_PICKAXE_HIT') end
+                else advance(0.05) end
+            end
+            assert(#sounds==2 and sounds[1]=='MINING_PICKAXE_HIT' and sounds[2]=='MINING_ORE_BREAK')
+            _AudioCueLogic={Play=function() end}
         ''')
 
     def test_miner_circles_clockwise_and_blocks_input_until_arrival(self):
@@ -398,7 +429,7 @@ class MiniGameTimingRegression(unittest.TestCase):
                     advance(0.15)
                     assertMiningGaugeCorner()
                     advance(0.16); assert(r.phase=='MOVING' and not v.MiniGameActionButton.Enable)
-                    assert(not _ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Arc').Enable, 'hide the gauge during relocation')
+                    assert(not _ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Bar').Enable, 'hide the gauge during relocation')
                     g:Press(); advance(0.24); g:Press(); assert(r.hits==hits)
                     local moving=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition
                     assert(math.abs(moving.x)>250 or math.abs(moving.y+40)>65)
@@ -413,20 +444,18 @@ class MiniGameTimingRegression(unittest.TestCase):
             local g=_ManualExplorationMiniGameTimingLogic
             local score=_ManualExplorationMiniGameMotionLogic:FindPart('ScoreText')
             score.UITransformComponent.anchoredPosition=Vector2(-385,-340)
-            local gauge=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Arc')
-            gauge.UITransformComponent.anchoredPosition=Vector2(178,24)
-            gauge.UITransformComponent.UIRotation=Vector3(0,0,45)
-            gauge.UITransformComponent.UIScale=Vector3(1,1,1)
+            local gauge=_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Bar')
+            gauge.UITransformComponent.anchoredPosition=Vector2(5,-90)
+            gauge.Enable=false
             fixture('MINING'); advance(0.651)
             local r=g._T.round; r.orbitAngle=-135; r.angle=-45; g:Sample(r)
-            assert(gauge.UITransformComponent.UIScale.x==-1)
+            assert(gauge.Enable and gauge.UITransformComponent.anchoredPosition.y==-172, 'bar does not follow the miner')
             g:Press(); advance(0.31); advance(0.24)
             g:Cancel()
             assert(next(timers)==nil and not _ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner').Enable)
             assert(score.UITransformComponent.anchoredPosition.x==-385)
-            assert(gauge.Enable and gauge.UITransformComponent.UIRotation.z==45)
-            assert(gauge.UITransformComponent.UIScale.x==1 and gauge.UITransformComponent.UIScale.y==1)
-            assert(gauge.UITransformComponent.anchoredPosition.x==178 and gauge.UITransformComponent.anchoredPosition.y==24)
+            assert(not gauge.Enable, 'authored visibility is restored')
+            assert(gauge.UITransformComponent.anchoredPosition.x==5 and gauge.UITransformComponent.anchoredPosition.y==-90)
             fixture('MINING'); assert(g._T.round.quadrant==1)
             assert(_ManualExplorationMiniGameMotionLogic:FindPart('MiningPanel/Miner').UITransformComponent.anchoredPosition.x>0)
             g:Cancel(); fixture('LOCKPICK')
@@ -493,8 +522,8 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(rasterized==1 and preloads==1)
         ''')
 
-    def test_mining_pixels_preserve_shape_origin_and_exact_blue_band(self):
-        self.lua.execute('_ManualExplorationMiningArtLogic.DrawArc=nil')
+    def test_mining_pixels_preserve_shape_origin_and_exact_bar_bands(self):
+        self.lua.execute('_ManualExplorationMiningArtLogic.DrawBarZone=nil')
         self.h.load_class('ManualExplorationMiningArtLogic')
         self.lua.execute('''
             local art=_ManualExplorationMiningArtLogic
@@ -502,9 +531,6 @@ class MiniGameTimingRegression(unittest.TestCase):
             target.PixelGUIRendererComponent.ResetWithColors=function(self,w,h,pixels)
                 self.Width=w; self.Height=h; self.pixels=pixels
                 assert(#pixels==w*h)
-            end
-            target.PixelGUIRendererComponent.SetPixels=function(self,pixels)
-                assert(#pixels==self.Width*self.Height); self.pixels=pixels
             end
             local shape={UITransformComponent={anchoredPosition=Vector2(22,33)},
                 GetChildByName=function() return target end,
@@ -515,21 +541,21 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(shape.UITransformComponent.anchoredPosition.y==33)
             local r=target.PixelGUIRendererComponent
             assert(r.pixels[1].a==0 and r.pixels[12*r.Width+12].a==1)
+            -- Bar zones: one stretched pixel, x/width in the judge's value units over the track width.
+            local paints=0
+            local zone={UITransformComponent={anchoredPosition=Vector2(0,0),RectSize=Vector2(568,22)},
+                PixelGUIRendererComponent={ResetWithColor=function(self,w,h,c) assert(w==1 and h==1); paints=paints+1; self.color=c end}}
             for _,center in ipairs({-28,0,28}) do
-                art:DrawArc(shape,center,1.35,Color(0,0,1,1),44,105)
-                local visible=0; local pos=target.UITransformComponent.anchoredPosition
-                for row=1,r.Height do for col=1,r.Width do
-                    if r.pixels[(row-1)*r.Width+col].a>0 then
-                        visible=visible+1
-                        local x=pos.x-r.Width/2+col-0.5
-                        local y=pos.y-r.Height/2+row-0.5
-                        local angle=math.atan(x/y)*180/math.pi
-                        assert(math.abs(angle-center)<=1.350001)
-                        assert(x*x+y*y>=83*83 and x*x+y*y<=127*127)
-                    end
-                end end
-                assert(visible>180 and visible<260)
+                art:DrawBarZone(zone,center,1.35,Color(0,0,1,1),90,568)
+                local tr=zone.UITransformComponent
+                assert(math.abs(tr.anchoredPosition.x-center/90*568)<1e-9 and tr.anchoredPosition.y==0)
+                assert(math.abs(tr.RectSize.x-2.7/90*568)<1e-9 and tr.RectSize.y==22)
             end
+            assert(paints==1, 'an unchanged zone color is painted once')
+            art:DrawBarZone(zone,0,45,Color(1,0,0,1),90,568)
+            assert(zone.UITransformComponent.RectSize.x==568 and paints==2, 'red fills the whole track')
+            art:DrawBarZone(zone,0,60,Color(1,0,0,1),90,568)
+            assert(zone.UITransformComponent.RectSize.x==568, 'never wider than the track')
         ''')
 
     def test_shared_screen_teardown_releases_mining_ui_before_timer_handle(self):
@@ -587,7 +613,8 @@ class MiniGameTimingRegression(unittest.TestCase):
                         assert(actual.r==wanted.r and actual.g==wanted.g and actual.b==wanted.b and actual.a==1)
                     else assert(actual.a==0) end
                 end end
-                for _,count in pairs(counts) do assert(count>1500) end
+                -- 2026-10-15: one green band on a red ring; the lock has no blue or yellow.
+                assert(counts.BLUE==0 and counts.YELLOW==0 and counts.GREEN>1500 and counts.RED>1500)
             end
         ''')
 
@@ -611,21 +638,75 @@ class MiniGameTimingRegression(unittest.TestCase):
             end
         ''')
 
-    def test_lock_zone_starts_ahead_and_timeouts_count_red(self):
+    def test_lock_idle_strikes_add_one_percent_and_three_in_a_row_fail(self):
         self.lua.execute('''
             rollValue=0
             fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic
             local r=g._T.round
-            -- roll 0 picks counter-clockwise and the nearest legal band: 30 deg lead + 18.5% of 360.
+            -- roll 0 picks counter-clockwise and the nearest legal band: 30 deg lead + the 8.5% green edge of 360.
             assert(r.direction==-1)
-            assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+66.6))<0.001)
+            assert(math.abs(g:AngleDistance(r, r.angle, r.center) - (30+30.6))<0.001)
             advance(0.651)
-            for i=1,15 do
-                advance(360/210+0.01)
-                assert(r.hits==i and r.phase=='FEEDBACK')
-                advance(0.31)
+            -- 2026-10-16: every two idle turns (0.8 s each) is a strike worth +1% (rounded up to 5 of 420);
+            -- the round stays open, a real press clears the chain, and three strikes in a row fail the lock.
+            local t=g:GetTuning(); local step=math.ceil(t.goal*t.lockIdlePercent/100)
+            local twoTurns=360*t.lockIdleTurns/t.lockSpeed
+            advance(twoTurns/2+0.01)
+            assert(r.hits==0 and r.phase=='ACTIVE' and (r.idleStrikes or 0)==0, 'one turn is not a strike')
+            advance(twoTurns/2)
+            assert(r.idleStrikes==1 and r.phase=='ACTIVE' and r.hits==0 and r.progress==step, 'strike 1 adds 1%')
+            assert(math.floor(r.progress*100/t.goal)==1, 'the gauge reads 1%')
+            advance(twoTurns)
+            assert(r.idleStrikes==2 and r.phase=='ACTIVE' and r.progress==step*2)
+            g:Press()
+            assert(r.hits==1 and r.idleStrikes==0, 'a press resets the idle chain')
+            advance(t.feedbackSeconds+0.01)
+            assert(r.phase=='ACTIVE')
+            advance(twoTurns+0.01); advance(twoTurns+0.01)
+            assert(r.idleStrikes==2 and r.phase=='ACTIVE' and not r.failed)
+            advance(twoTurns+0.01)
+            assert(r.failed and r.phase=='FEEDBACK' and #completed==0, 'three strikes in a row fail')
+            local hits=r.hits; g:Press(); assert(r.hits==hits, 'no input after failing')
+            advance(t.feedbackSeconds+0.01)
+            assert(#completed==1 and completed[1]==-1 and g._T.round==nil, 'a failed lock reports -1')
+        ''')
+
+    def test_lock_sounds_click_open_chest_chime_and_fail_rattle(self):
+        self.lua.execute('''
+            -- 2026-10-16 chosen showcase candidates: 02 click, 09 chest open, 14 success, 19 fail.
+            local sounds={}
+            _AudioCueLogic={Play=function(_,key) table.insert(sounds,key) end}
+            fixture('LOCKPICK'); local g=_ManualExplorationMiniGameTimingLogic; local r=g._T.round
+            local t=g:GetTuning()
+            advance(0.651); sounds={}
+            for hit=1,4 do
+                r.angle=r.center; g:Press()
+                if hit<4 then
+                    assert(#sounds==1 and sounds[1]=='LOCK_CLICK', 'a green hit clicks')
+                    sounds={}; advance(t.feedbackSeconds+0.01)
+                end
             end
-            assert(#completed==1 and completed[1]==0)
+            assert(#sounds==2 and sounds[1]=='LOCK_CLICK' and sounds[2]=='LOCK_CHEST_OPEN', 'the fourth green opens the chest')
+            sounds={}; advance(t.feedbackSeconds+0.01)
+            assert(#sounds==1 and sounds[1]=='LOCK_SUCCESS' and #completed==1, 'the chime follows on finish')
+            g:Cancel(); fixture('LOCKPICK'); r=g._T.round; advance(0.651); sounds={}
+            for strike=1,t.lockIdleFailStrikes do advance(360*t.lockIdleTurns/t.lockSpeed+0.01) end
+            assert(r.failed and sounds[#sounds]=='LOCK_FAIL', 'the failure rattles the latch')
+            sounds={}; advance(t.feedbackSeconds+0.01)
+            assert(#sounds==0 and #completed==2 and completed[2]==-1, 'no success chime after a failure')
+        ''')
+
+    def test_lock_turns_in_point_eight_seconds_and_never_ends_in_one_hit(self):
+        self.lua.execute('''
+            local g=_ManualExplorationMiniGameTimingLogic
+            assert(g:GetTuning().lockSpeed==450, 'one full turn per 0.8 seconds')
+            fixture('LOCKPICK'); local r=g._T.round
+            advance(0.651)
+            r.angle=r.center; g:Press()
+            assert(r.hits==1 and r.progress==g:GetTuning().gains.GREEN and r.progress<g:GetTuning().goal,
+                'a perfect lock hit is one green step, not a finish')
+            local edge=360*g:GetTuning().greenEdge/100
+            assert(g:ClassifyZone(r,(r.center+edge-0.01)%360)=='GREEN' and g:ClassifyZone(r,(r.center+edge+0.01)%360)=='RED')
         ''')
 
     def test_lock_direction_rerolls_after_each_hit(self):
@@ -638,7 +719,7 @@ class MiniGameTimingRegression(unittest.TestCase):
             rollValue=0.1
             r.angle=(r.center+180)%360; g:Press()
             assert(r.hits==1 and r.direction==-1)
-            assert(g:ClassifyZone(r, r.center)=='BLUE')
+            assert(g:ClassifyZone(r, r.center)=='GREEN', 'the lock center is green; no blue one-hit finish')
         ''')
 
     def test_changed_activity_cancels_old_sequence(self):

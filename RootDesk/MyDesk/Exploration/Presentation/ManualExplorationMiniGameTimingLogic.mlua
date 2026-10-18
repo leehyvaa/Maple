@@ -24,6 +24,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			lockSpeed = catalog:GetNumber("LOCK_DEGREES_PER_SECOND"),
 			lockLead = catalog:GetNumber("LOCK_ZONE_LEAD_DEGREES"),
 			lockStroke = catalog:GetNumber("LOCK_ZONE_STROKE_WIDTH"),
+			lockIdleTurns = catalog:GetInteger("LOCK_IDLE_TURNS"),
+			lockIdlePercent = catalog:GetInteger("LOCK_IDLE_PROGRESS_PERCENT"),
+			lockIdleFailStrikes = catalog:GetInteger("LOCK_IDLE_FAIL_STRIKES"),
 			miningStroke = catalog:GetNumber("MINING_ZONE_STROKE_WIDTH")
 		}
 		return self.Tuning
@@ -91,10 +94,6 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Uses the same clockwise angle convention as the input judge: zero points upward.
 		local part = _ManualExplorationMiniGameMotionLogic:FindPart(path)
 		if not isvalid(part) or part.LineGUIRendererComponent == nil then return end
-		if string.sub(path, 1, 12) == "MiningPanel/" then
-			_ManualExplorationMiningArtLogic:DrawArc(part, center, halfWidth, colorValue, width, radius)
-			return
-		end
 		local points = part.LineGUIRendererComponent.Points
 		points:Clear()
 		local segments = math.max(4, math.ceil(halfWidth / 3))
@@ -106,14 +105,15 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table Layout(string kind)
-		-- Authored geometry of the two zone gauges; paths match patch_exploration_minigames_ui.cjs.
+		-- Authored geometry of the two zone gauges; paths match patch_exploration_minigames_ui.cjs / patch_mining_orbit_ui.cjs.
 		if kind == "LOCKPICK" then
 			return { span = 360, radius = 146, width = self:GetTuning().lockStroke, red = "LockPanel/Track/ZoneRed",
 				yellow = "LockPanel/Track/ZoneYellow", green = "LockPanel/Track/TargetArc", blue = "LockPanel/Track/PerfectArc" }
 		end
-		return { span = self:GetTuning().miningSpan, radius = 105, width = self:GetTuning().miningStroke, red = "MiningPanel/Arc/ZoneRed",
-			yellow = "MiningPanel/Arc/ZoneYellow", green = "MiningPanel/Arc/ZoneGreen", blue = "MiningPanel/Arc/ZoneBlue",
-			needle = "MiningPanel/Arc/Needle" }
+		-- Mining is a straight bar: the needle value still runs -span/2..span/2 and maps linearly onto the track width.
+		return { span = self:GetTuning().miningSpan, track = "MiningPanel/Bar/Track", red = "MiningPanel/Bar/Track/ZoneRed",
+			yellow = "MiningPanel/Bar/Track/ZoneYellow", green = "MiningPanel/Bar/Track/ZoneGreen", blue = "MiningPanel/Bar/Track/ZoneBlue",
+			needle = "MiningPanel/Bar/Needle" }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -128,6 +128,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Bands are measured from the zone center as a percentage of the whole gauge span.
 		local tuning = self:GetTuning()
 		local percent = self:AngleDistance(round, angle, round.center) * 100 / round.layout.span
+		-- The lock has a single green band and red everywhere else (2026-10-15): no blue one-hit finish, no yellow.
+		if round.kind == "LOCKPICK" then return percent <= tuning.greenEdge and "GREEN" or "RED" end
 		if percent <= tuning.blueHalf then return "BLUE" end
 		if percent <= tuning.greenEdge then return "GREEN" end
 		if percent <= tuning.yellowEdge then return "YELLOW" end
@@ -147,7 +149,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		-- Re-rolls the color band for every hit; the lock band always starts ahead of the needle.
 		local tuning = self:GetTuning()
 		local span = round.layout.span
-		local bandHalf = span * tuning.yellowEdge / 100
+		-- The widest visible band must fit: yellow on the mining bar, green alone on the lock dial.
+		local bandHalf = span * (round.kind == "LOCKPICK" and tuning.greenEdge or tuning.yellowEdge) / 100
 		local roll = _UtilLogic:RandomDouble()
 		if round.kind == "LOCKPICK" then
 			local minOffset = tuning.lockLead + bandHalf
@@ -169,10 +172,21 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local tuning = self:GetTuning()
 		local layout = round.layout
 		local span = layout.span
-		self:DrawArc(layout.red, 0, span / 2, Color(0.86, 0.3, 0.27, 1), layout.width, layout.radius)
-		self:DrawArc(layout.yellow, round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), layout.width, layout.radius)
-		self:DrawArc(layout.green, round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), layout.width, layout.radius)
-		self:DrawArc(layout.blue, round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), layout.width, layout.radius)
+		local art = _ManualExplorationMiningArtLogic
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.red), 0, span / 2, Color(0.86, 0.3, 0.27, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.yellow), round.center, span * tuning.yellowEdge / 100, Color(0.98, 0.8, 0.27, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.green), round.center, span * tuning.greenEdge / 100, Color(0.33, 0.82, 0.42, 1), span, self:TrackWidth(round))
+		art:DrawBarZone(_ManualExplorationMiniGameMotionLogic:FindPart(layout.blue), round.center, span * tuning.blueHalf / 100, Color(0.3, 0.62, 1, 1), span, self:TrackWidth(round))
+		log("[VRF] MINING_BAR_ZONE center=" .. tostring(round.center) .. " x=" .. tostring(round.center / span * self:TrackWidth(round))
+			.. " track=" .. tostring(self:TrackWidth(round)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number TrackWidth(table round)
+		-- The authored track rect is the bar's length; zones and needle share it so drawing matches judging.
+		local track = _ManualExplorationMiniGameMotionLogic:FindPart(round.layout.track)
+		if not isvalid(track) then return 0 end
+		return track.UITransformComponent.RectSize.x
 	end
 
 	@ExecSpace("ClientOnly")
@@ -278,9 +292,10 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			return
 		end
 		if round.phase == "FEEDBACK" then
+			if round.kind == "MINING" then _ManualExplorationMiningPresenterLogic:PlayStrikeSounds(round, elapsed) end
 			self:AnimateImpact(round, elapsed)
 			if elapsed < tuning.feedbackSeconds then return end
-			if round.progress >= tuning.goal then
+			if round.failed or round.progress >= tuning.goal then
 				self:Finish(round)
 			elseif round.kind == "MINING" then
 				_ManualExplorationMiningPresenterLogic:StartMove(round, now)
@@ -291,7 +306,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			return
 		end
 		self:Advance(round, delta)
-		if self:IsExpired(round, elapsed) then self:Judge(round, "RED", true) end
+		if self:IsExpired(round, elapsed) then self:Expire(round) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -320,8 +335,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsExpired(table round, number elapsed)
-		-- A missed sweep counts as a red hit so inactivity cannot stall a gathering activity forever.
-		if round.kind == "LOCKPICK" then return round.swept >= 360 end
+		-- Mining: a missed window counts as a red hit. Lock (2026-10-16): every LOCK_IDLE_TURNS idle turns is one idle strike.
+		if round.kind == "LOCKPICK" then return round.swept >= 360 * self:GetTuning().lockIdleTurns end
 		return elapsed >= self:GetTuning().miningTimeout
 	end
 
@@ -334,7 +349,11 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			ctx.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle)
 		else
 			local needle = _ManualExplorationMiniGameMotionLogic:FindPart(round.layout.needle)
-			if isvalid(needle) then needle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.angle) end
+			if isvalid(needle) then
+				local transform = needle.UITransformComponent
+				local x = round.angle / round.layout.span * self:TrackWidth(round)
+				if transform.anchoredPosition.x ~= x then transform.anchoredPosition = Vector2(x, transform.anchoredPosition.y) end
+			end
 			_ManualExplorationMiningPresenterLogic:Frame(round, 0)
 		end
 		ctx.SetMiniGameValue(round.angle)
@@ -355,7 +374,11 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local now = _UtilLogic.ElapsedSeconds
 		self:Advance(round, math.max(0, now - round.lastTick))
 		round.lastTick = now
-		if self:IsExpired(round, math.max(0, now - round.phaseAt)) then self:Judge(round, "RED", true) return end
+		if self:IsExpired(round, math.max(0, now - round.phaseAt)) then
+			self:Expire(round)
+			-- A lock idle strike keeps the window open, so the same press is still judged.
+			if round.phase ~= "ACTIVE" then return end
+		end
 		self:Judge(round, self:ClassifyZone(round, round.angle), false)
 	end
 
@@ -378,11 +401,23 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  " .. tostring(percent) .. "%")
 		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.hits") .. " " .. tostring(round.hits)
 		self:SetProgress(round.progress / math.max(1, tuning.goal))
-		_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
+		if round.kind == "MINING" then
+			-- The pickaxe is heard when it lands (MiningPresenter.PlayStrikeSounds), not on the button press.
+			round.strikeSoundPending = true
+			round.oreBreakPending = round.progress >= tuning.goal
+		else
+			-- 2026-10-16: a green hit clicks the lock (showcase candidate 02); the hit that fills the gauge opens the chest (09).
+			_AudioCueLogic:Play((zone == "BLUE" or zone == "GREEN") and "LOCK_CLICK" or "UI_NOTICE_BANNER")
+			if round.progress >= tuning.goal then _AudioCueLogic:Play("LOCK_CHEST_OPEN") end
+		end
 		log("DE-MINIGAME ZONE kind=" .. round.kind .. " zone=" .. zone .. " timeout=" .. tostring(timeout)
 			.. " hits=" .. tostring(round.hits) .. " progress=" .. tostring(round.progress)
 			.. " angle=" .. tostring(round.angle) .. " center=" .. tostring(round.center))
-		if round.kind == "LOCKPICK" then round.direction = self:RandomDirection() end
+		if round.kind == "LOCKPICK" then
+			-- Any real press breaks the consecutive idle chain.
+			round.idleStrikes = 0
+			round.direction = self:RandomDirection()
+		end
 		if round.kind == "MINING" then
 			_ManualExplorationMiningArtLogic:SetOreProgress(round.progress, tuning.goal)
 			_ManualExplorationMiningPresenterLogic:Frame(round, 0)
@@ -390,10 +425,54 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Expire(table round)
+		-- Mining keeps the red-hit timeout. Lock (2026-10-16): each idle strike adds LOCK_IDLE_PROGRESS_PERCENT and keeps
+		-- the round open; LOCK_IDLE_FAIL_STRIKES strikes in a row fail it and the chest stays locked for a retry.
+		if round.kind ~= "LOCKPICK" then self:Judge(round, "RED", true) return end
+		if round.phase ~= "ACTIVE" then return end
+		local tuning = self:GetTuning()
+		local ctx = self:GetContext()
+		if ctx == nil then self:Cancel() return end
+		round.idleStrikes = (round.idleStrikes or 0) + 1
+		round.swept = 0
+		if round.idleStrikes >= tuning.lockIdleFailStrikes then
+			round.failed = true
+			round.phase = "FEEDBACK"
+			round.phaseAt = _UtilLogic.ElapsedSeconds
+			ctx.MiniGameActionButton.Enable = false
+			self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.lock_failed"), false)
+			-- Showcase candidate 19: a short latch rattle as the lock stays shut.
+			_AudioCueLogic:Play("LOCK_FAIL")
+			log("DE-MINIGAME LOCK_FAILED strikes=" .. tostring(round.idleStrikes) .. " hits=" .. tostring(round.hits)
+				.. " progress=" .. tostring(round.progress))
+			return
+		end
+		round.progress = math.min(tuning.goal, round.progress + math.ceil(tuning.goal * tuning.lockIdlePercent / 100))
+		local percent = math.floor(round.progress * 100 / math.max(1, tuning.goal))
+		self:SetLabel("RoundText", _PresentationCopyCatalogLogic:Text("ui.minigame.progress") .. "  " .. tostring(percent) .. "%")
+		self:SetProgress(round.progress / math.max(1, tuning.goal))
+		self:Feedback(_PresentationCopyCatalogLogic:Format("ui.minigame.lock_idle",
+			{ round.idleStrikes, tuning.lockIdleFailStrikes, tuning.lockIdlePercent }), false)
+		_AudioCueLogic:Play("UI_NOTICE_BANNER")
+		log("DE-MINIGAME LOCK_IDLE strike=" .. tostring(round.idleStrikes) .. " progress=" .. tostring(round.progress)
+			.. " percent=" .. tostring(percent))
+		-- A full gauge still finishes normally: the score depends only on the real hits.
+		if round.progress >= tuning.goal then
+			round.phase = "FEEDBACK"
+			round.phaseAt = _UtilLogic.ElapsedSeconds
+			ctx.MiniGameActionButton.Enable = false
+			_AudioCueLogic:Play("LOCK_CHEST_OPEN")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Finish(table round)
-		-- Submits once: the score depends only on how many hits filled the progress.
-		local score = self:ScoreForHits(round.hits, round.scoreMax)
-		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score))
+		-- Submits once: fewer hits score higher; a failed lock reports FAILED_SCORE (-1) so the chest stays locked.
+		local score = round.failed and -1 or self:ScoreForHits(round.hits, round.scoreMax)
+		-- The success chime (showcase candidate 14) follows the chest opening by one feedback beat.
+		if round.kind == "LOCKPICK" and not round.failed then _AudioCueLogic:Play("LOCK_SUCCESS") end
+		log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " hits=" .. tostring(round.hits) .. " score=" .. tostring(score)
+			.. " failed=" .. tostring(round.failed == true))
 		local onCompleted = round.onCompleted
 		self:Cancel()
 		if onCompleted ~= nil then onCompleted(score) end

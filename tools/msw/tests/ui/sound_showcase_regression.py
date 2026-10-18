@@ -154,7 +154,7 @@ class SoundShowcase(unittest.TestCase):
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
                 EnsureLoaded=function() return false end}
             local entries=_SoundShowcaseCatalogLogic:Build()
-            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true,RECRUIT_PREVIEW=true}
+            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true,RECRUIT_PREVIEW=true,MINING_PREVIEW=true}
             local counts={};local n=0;local skills=0;local skillKeys={}
             for _,entry in ipairs(entries) do
                 assert(entry.source~='' and entry.source~=nil)
@@ -168,7 +168,7 @@ class SoundShowcase(unittest.TestCase):
                     skills=skills+1
                 end
             end
-            assert(n==64 and skills==717)
+            assert(n==112 and skills==717)
             for _,filter in ipairs(_SoundShowcaseCatalogLogic:Filters('COMMON')) do
                 assert(filter.key~='AMBIENT')
             end
@@ -188,7 +188,7 @@ class SoundShowcase(unittest.TestCase):
                 EnsureLoaded=function() return false end,GetRuid=function(_,key) return key end}
             s.Entries=_SoundShowcaseCatalogLogic:Build()
             s.Category='COMMON';s.Subcategory='RECRUIT_PREVIEW';s.Query='';s:Filter()
-            assert(#s.FilterOptions==7 and s.FilterOptions[7].label=='영입')
+            assert(#s.FilterOptions==8 and s.FilterOptions[7].label=='영입')
             assert(#s.Filtered==10 and s.Selected==1)
             local seen={}
             for i,entry in ipairs(s.Filtered) do
@@ -205,6 +205,29 @@ class SoundShowcase(unittest.TestCase):
             s.Query='폭죽';s:Filter();assert(#s.Filtered==3 and not playing)
             s.Query='09';s:Filter();assert(#s.Filtered==1 and s.Filtered[1].key=='RECRUIT_PREVIEW_09')
             s.Category='SKILL';s:Filter();assert(s.Subcategory=='ALL')
+        ''')
+
+    def test_minigame_tab_lists_lock_arrow_then_pickaxe_candidates(self):
+        self.h.lua.execute('''
+            _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
+                EnsureLoaded=function() return false end,GetRuid=function(_,key) return key end}
+            s.Entries=_SoundShowcaseCatalogLogic:Build()
+            s.Category='COMMON';s.Subcategory='MINING_PREVIEW';s.Query='';s:Filter()
+            -- 2026-10-16: the tab (곡괭이 -> 미니게임) lists 30 lock/chest/success/fail/arrow candidates, then the 10 pickaxe ones.
+            assert(#s.FilterOptions==8 and s.FilterOptions[8].label=='미니게임')
+            assert(#s.Filtered==40 and s.Selected==1)
+            local seen={}
+            for i,entry in ipairs(s.Filtered) do
+                local number=string.format('%02d',i<=30 and i or i-30)
+                assert(entry.key==(i<=30 and 'MINIGAME_SOUND_PREVIEW_' or 'MINING_PICKAXE_PREVIEW_')..number)
+                assert(string.sub(entry.name,1,2)==number and not string.find(entry.name,'ui.sound.',1,true))
+                assert(not entry.bgm and not seen[entry.ruid] and entry.volume==.55)
+                seen[entry.ruid]=true
+            end
+            s.Query='광석 파괴';s:Filter();assert(#s.Filtered==3)
+            s.Query='01';s:Filter();assert(#s.Filtered==2 and s.Filtered[1].key=='MINIGAME_SOUND_PREVIEW_01')
+            s.Query='화살 발사';s:Filter();assert(#s.Filtered==5)
+            s.Query='자물쇠 찰칵';s:Filter();assert(#s.Filtered==5 and s.Filtered[1].key=='MINIGAME_SOUND_PREVIEW_01')
         ''')
 
     def test_language_refresh_preserves_audio_and_selection_state(self):

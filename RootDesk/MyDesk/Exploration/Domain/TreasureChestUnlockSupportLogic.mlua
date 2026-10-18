@@ -10,6 +10,15 @@ script TreasureChestUnlockSupportLogic extends Logic
 		if not parsed.ok then
 			return parsed
 		end
+		if parsed.failed then
+			-- A failed lock keeps the key and leaves the chest closed; releasing the claim allows a retry.
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party, activity.nodeId,
+				activity.claimToken or activity.activityToken or "", "TREASURE_CHEST_LOCK_FAILED")
+			party.pendingActivity = { kind = "NONE" }
+			log("DE-TREASURE LOCK_FAILED party=" .. tostring(party.partyId) .. " node=" .. tostring(activity.nodeId)
+				.. " keyKept=" .. tostring(_TreasureChestDomainLogic:HasKey(party)))
+			return { ok = true, code = "OK", lockFailed = true }
+		end
 		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(run.seed, run.turn,
 			activity.nodeId or party.nodeId, parsed.miniGameKind, party.snapshots or {},
 			run.dungeonGrade or "LOWER", run.dungeonTheme or "FOREST", parsed.reportedScore)
@@ -61,7 +70,12 @@ script TreasureChestUnlockSupportLogic extends Logic
 			return { ok = false, code = "MINIGAME_ACTIVITY_TOKEN_INVALID" }
 		end
 		local miniGameKind = string.sub(argument, firstSeparator + 1, secondSeparator - 1)
-		local reportedScore = math.floor(tonumber(string.sub(argument, secondSeparator + 1)) or -1)
+		local scoreText = string.sub(argument, secondSeparator + 1)
+		-- 2026-10-16: a failed lock reports FAIL instead of a score.
+		if scoreText == "FAIL" and miniGameKind == "LOCKPICK" and miniGameKind == activity.miniGameKind then
+			return { ok = true, miniGameKind = miniGameKind, reportedScore = 0, failed = true }
+		end
+		local reportedScore = math.floor(tonumber(scoreText) or -1)
 		if miniGameKind ~= activity.miniGameKind or reportedScore < 0 or reportedScore > scoreMax then
 			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
 		end

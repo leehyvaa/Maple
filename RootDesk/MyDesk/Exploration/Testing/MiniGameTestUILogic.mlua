@@ -283,8 +283,9 @@ script MiniGameTestUILogic extends Logic
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, view.MiniGameTitle, view.MiniGameInstruction, view.MiniGameScore)
 		_ManualExplorationMiniGameTimingLogic:SetProgress(1)
 		local result = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/Result")
+		-- A failed lock reports -1; practice shows it as a failure with no score.
 		result.TextGUIRendererComponent.Text = self:Copy(score >= self.Preview.inputThreshold and "passed" or "failed")
-			.. "  " .. tostring(score) .. " / " .. tostring(self.Preview.scoreCeiling)
+			.. "  " .. tostring(math.max(0, score)) .. " / " .. tostring(self.Preview.scoreCeiling)
 			.. "    |    " .. self:Copy("threshold") .. " " .. tostring(self.Preview.inputThreshold)
 		log("DE-MINIGAME_TEST COMPLETE kind=" .. self.Preview.kind .. " score=" .. tostring(score)
 			.. " success=" .. tostring(score >= self.Preview.inputThreshold) .. " submitted=false")

@@ -135,7 +135,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			"ZONE_BLUE_HALF_PERCENT", "ZONE_GREEN_EDGE_PERCENT", "ZONE_YELLOW_EDGE_PERCENT", "ZONE_PROGRESS_GOAL",
 			"ZONE_PROGRESS_BLUE", "ZONE_PROGRESS_GREEN", "ZONE_PROGRESS_YELLOW", "ZONE_PROGRESS_RED", "ZONE_MAX_HITS",
 			"ZONE_FEEDBACK_SECONDS", "MINING_ARC_DEGREES", "MINING_ARC_DEGREES_PER_SECOND", "LOCK_ZONE_LEAD_DEGREES",
-			"LOCK_ZONE_STROKE_WIDTH", "MINING_ZONE_STROKE_WIDTH",
+			"LOCK_ZONE_STROKE_WIDTH", "LOCK_IDLE_TURNS", "LOCK_IDLE_PROGRESS_PERCENT", "LOCK_IDLE_FAIL_STRIKES", "MINING_ZONE_STROKE_WIDTH",
 			"GATHER_TOTAL_SECONDS", "GATHER_TRAP_NOTICE_SECONDS", "GATHER_TRAP_PAUSE_END_SECONDS",
 			"GATHER_TRAP_PAUSE_PROGRESS", "GATHER_TRAP_RESUME_SECONDS",
 			"MINIGAME_REVEAL_MIN_SECONDS", "MINIGAME_REVEAL_MAX_SECONDS", "MINIGAME_REVEAL_BASE_SECONDS",
@@ -352,7 +352,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		end
 		local spikeRoute = patterns.SPIKE_ROUTE
 		local arrows = patterns.ARROW
-		if spikeRoute == nil or arrows == nil or #spikeRoute ~= 6 or #arrows ~= 6 then
+		-- The spike route is always six steps; the arrow count follows its authored rows (7 since 2026-10-16),
+		-- each needing an ArrowPanel/ArrowN and TelegraphN entity in ManualExplorationUI.
+		if spikeRoute == nil or arrows == nil or #spikeRoute ~= 6 or #arrows < 1 then
 			return { ok = false }
 		end
 		table.sort(spikeRoute, function(a, b) return a.itemOrder < b.itemOrder end)
@@ -360,13 +362,16 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		local spikeCells = {}
 		local spikeCellMax = numberRules.SPIKE_COLUMNS * numberRules.SPIKE_ROWS
 		for index = 1, 6 do
-			if spikeRoute[index].itemOrder ~= index or arrows[index].itemOrder ~= index
-				or spikeRoute[index].itemId ~= "STEP" .. tostring(index)
-				or arrows[index].itemId ~= "ARROW" .. tostring(index)
+			if spikeRoute[index].itemOrder ~= index or spikeRoute[index].itemId ~= "STEP" .. tostring(index)
 				or spikeRoute[index].cellIndex > spikeCellMax or spikeCells[spikeRoute[index].cellIndex] then
 				return { ok = false }
 			end
 			spikeCells[spikeRoute[index].cellIndex] = true
+		end
+		for index = 1, #arrows do
+			if arrows[index].itemOrder ~= index or arrows[index].itemId ~= "ARROW" .. tostring(index) then
+				return { ok = false }
+			end
 		end
 		return { ok = true, patterns = patterns, patternItems = patternItems }
 	end

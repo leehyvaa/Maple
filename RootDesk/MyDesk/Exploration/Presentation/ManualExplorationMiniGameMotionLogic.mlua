@@ -275,11 +275,12 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Entity FindPart(string path)
-		-- Caches authored minigame parts for the current client session.
+		-- Caches authored minigame parts, including the popup root, for the current client session.
 		if self._T.parts == nil then self._T.parts = {} end
 		local part = self._T.parts[path]
 		if not isvalid(part) then
-			part = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/" .. path)
+			local root = "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup"
+			part = _EntityService:GetEntityByPath(path == "" and root or (root .. "/" .. path))
 			self._T.parts[path] = part
 		end
 		return part

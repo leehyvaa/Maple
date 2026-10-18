@@ -53,6 +53,10 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		_ManualExplorationMiniGameTimingLogic:Cancel()
+		-- The lock theme and the arrow layout are kept through their result screens; every new minigame
+		-- starts from the authored chrome and layout.
+		_ManualExplorationArrowPresenterLogic:RestoreLayout()
+		_ManualExplorationLockPresenterLogic:RestoreChrome()
 		if c.GetMiniGameTimerId() > 0 then _TimerService:ClearTimer(c.GetMiniGameTimerId()) end
 		c.SetMiniGameTimerId(0)
 		c.SetMiniGameKind(miniGameKind)
@@ -232,8 +236,10 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(resultKind, score)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, c.MiniGameTitle,
 			c.MiniGameInstruction, c.MiniGameScore)
-		_ManualExplorationMiniGameTimingLogic:SetProgress(1)
-		_ManualExplorationMiniGameTimingLogic:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.complete"))
+		if dto.lockFailed ~= true then
+			_ManualExplorationMiniGameTimingLogic:SetProgress(1)
+			_ManualExplorationMiniGameTimingLogic:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.complete"))
+		end
 		self:RunMiniGameResultTimer(sessionKey, resultKind, resultToken, dto, score)
 	end
 
@@ -276,9 +282,10 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 				log("DE-MINIGAME SUBMIT kind=" .. tostring(resultKind)
 					.. " score=" .. tostring(score) .. " site="
 					.. tostring(c.GetActiveActivity().siteKind or ""))
-				c.SendCommand("MINIGAME_COMPLETE",
-					activityToken .. ":" .. resultKind .. ":" .. tostring(math.max(0,
-					math.min(scoreMax, score))))
+				-- A failed lock submits the FAIL marker; the server leaves the key and chest untouched.
+				local scoreToken = (resultKind == "LOCKPICK" and score == -1) and "FAIL"
+					or tostring(math.max(0, math.min(scoreMax, score)))
+				c.SendCommand("MINIGAME_COMPLETE", activityToken .. ":" .. resultKind .. ":" .. scoreToken)
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
 		c.SetActivityTimerId(resultTimerId)
