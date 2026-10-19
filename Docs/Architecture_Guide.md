@@ -2286,6 +2286,8 @@ develop에서 남긴 검증 기록(병합 작업에서 Maker 재실행하지 않
 
 ### 영역별 로드 격리 (2026-10-20)
 
-리그·우편·전투 기록·목표 3영역의 오류는 원문을 유지하고 unavailable 상태로 격리한다. Registry의 LoadIsolation/LoadIsolationState callback은 PersistenceCompositionLogic이 연결하며, component 접근은 composition이 맡는다. 관련 UoW·직접 Store·bootstrap·자동/퇴장 저장과 로그인 훅을 차단한다. 목표 묶음의 shadow fallback과 공유 우편 수신 확인을 금지한다. 핵심 7개 자체 오류는 기존 strict 처리다. [검증 범위와 남은 작업](Operations/Live_Release_Hardening.md)을 따른다.
+리그·우편·전투 기록·목표 3영역과 핵심 7개 영역의 결정적 로드 오류는 원문을 유지하고 unavailable 상태로 격리한다. Registry의 LoadIsolation/LoadIsolationState callback은 PersistenceCompositionLogic이 연결하며, component 접근은 composition이 맡는다. 관련 UoW·직접 Store·bootstrap·자동/퇴장 저장과 로그인 훅을 차단한다. 목표 묶음의 shadow fallback과 공유 우편 수신 확인을 금지한다. 경제 getter에는 가짜 기본값을 제공하지 않으며, 안전한 표시 사본과 실제 변경 권한을 구분한다. [검증 범위와 남은 작업](Operations/Live_Release_Hardening.md)을 따른다.
+
+미확정 계정 쓰기는 최초 문자열·실제 이전 값/부재 증거·참여 영역·요청 ID를 메모리에 동결한다. 전경의 반복 확인 대기를 제거하고 10→30→60→300초 간격으로 한 번씩 확인한다. timeout/exception 후의 이전 값 조회만으로 미저장을 확정하거나 쓰기를 취소하지 않는다. 개인 저장 확정은 `PersistenceWriteConfirmedEvent`, 그 뒤 공유 시장/연맹 정산 확정은 `PersistenceBusinessConfirmedEvent`로 구분한다. 연맹 공유 CAS 오류는 이미 확정한 기부 차감의 환불 근거가 아니며, 기존 DEBITED/GRANTED 영수증과 공유 지문으로 재진입한다. 새 계정·이관 bootstrap도 최초 payload를 다시 계산하지 않고 동일한 원문으로 자동 확인한 뒤 재로드한다. 현 단계는 호스트 검증이며 전체 배포 게이트·Maker 검증 완료를 뜻하지 않는다.
 
 2026-10-20의 핵심7영역·요청 예외·업무별 roll-forward·클라이언트 대기 복구는 위 문서의 **설계 승인안이며 미구현**이다. 요청 직전 메모리와 저장 완료 원문은 구분해야 한다. 저장 전 예외를 처리할 때 앞선 dirty 진행까지 과거 저장본으로 되돌리지 않으며, native 저장·공유 부작용 이후에는 업무 영수증과 참여 물리 키를 확인한다. 이 설계의 정상 추가DB0·2초 최초 화면 반응·구버전 왕복·18개 플래그 교차 및 단일 배포 조건은 [런북](Operations/Release_Runbook.md)의 미실행 게이트로 관리한다. 설계만으로 현재 코드가 이 계약을 충족한다고 보고하지 않는다.

@@ -52,6 +52,14 @@ script ResilienceReportLogic extends Logic
 			WRITE_ROLLBACK_COMPENSATED=true, RETRY_RECOVERED=true, CATALOG_FALLBACK=true,
 			SHADOW_WOULD_REJECT=true, SLOW_RESPONSE=true, TERMINAL=true}
 		if type(event) ~= "table" or allowed[event.eventType] ~= true then return nil end
+		local snapshot, context = {}, {}
+		if isvalid(owner) and owner.GetComponent ~= nil then
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			if manager ~= nil then
+				snapshot = manager._T.persistenceFailureSnapshot or {}
+				context = manager._T.resilienceRequestContext or {}
+			end
+		end
 		local result = {eventId=self:Token(event.eventId or _UtilLogic:NewGuid()), eventType=event.eventType,
 			code=self:Token(event.code or "UNKNOWN"), ruleId=self:Token(event.ruleId or "UNCLASSIFIED"),
 			ruleRevision=math.max(1, math.floor(tonumber(event.ruleRevision) or 1)), domain=self:Token(event.domain or "Account"),
@@ -65,10 +73,21 @@ script ResilienceReportLogic extends Logic
 			local numberValue = tonumber(event[key])
 			if numberValue ~= nil and numberValue == numberValue and numberValue >= 0 and numberValue <= 9007199254740991 then result[key] = math.floor(numberValue) end
 		end
-		for _, key in ipairs({"ruleLocation", "failureLocation", "terminalTransitionLocation"}) do
+		for _, key in ipairs({"evaluatedCount", "isolatedCount"}) do
 			local value = event[key]
-			if type(value) == "string" and #value <= 240 and string.match(value, "^[%w_%.%/%-]+:[%w_]+$") then result[key] = value end
+			if type(value) == "number" and value >= 0 and value <= 1000000 and value == math.floor(value) then result[key] = value end
 		end
+		for _, key in ipairs({"ruleLocation", "failureLocation", "terminalTransitionLocation"}) do
+			local value = event[key] or snapshot[key]
+			if _ResilienceSourceLocationLogic ~= nil then
+				value = _ResilienceSourceLocationLogic:Resolve(value or "", key == "ruleLocation" and result.ruleId or "")
+			end
+			if type(value) == "string" and #value <= 240 and string.match(value, "^[%w_%.%/%-]+:%d+$") then result[key] = value end
+		end
+		result.requestKind = self:Token(event.requestKind or context.requestKind or snapshot.requestKind
+			or (result.eventType == "LOAD_FAILED" and "LOGIN_BOOTSTRAP" or "SYSTEM_BACKGROUND"))
+		result.requestOperation = self:Token(event.requestOperation or context.requestOperation or snapshot.requestOperation or result.ruleId)
+		result.requestPhase = self:Token(event.requestPhase or context.requestPhase or snapshot.requestPhase or result.eventType)
 		if type(event.itemPath) == "string" and #event.itemPath <= 160 then
 			local path = string.gsub(event.itemPath, "%[%*%]", "")
 			if string.match(path, "^[%a_][%w_%.]*$") then result.itemPath = event.itemPath end
@@ -80,7 +99,7 @@ script ResilienceReportLogic extends Logic
 				if type(value) == "string" and #value <= 48 and string.match(value, "^[%w_%+%-]+$") then result.valueShape[key] = value end
 			end
 		end
-		if type(event.preFailure) == "table" then result.preFailure = self:StateShape(event.preFailure) end
+		if type(event.preFailure or snapshot.preFailure) == "table" then result.preFailure = self:StateShape(event.preFailure or snapshot.preFailure) end
 		if type(event.postTransition) == "table" then result.postTransition = self:StateShape(event.postTransition) end
 		if type(event.stackFrames) == "table" then
 			result.stackFrames = {}
@@ -181,7 +200,7 @@ script ResilienceReportLogic extends Logic
 		if outcome == "SUCCESS" or outcome == "NO_CHANGE" then
 			self._T.marketFailureStreak = 0
 			self:Record(nil, {eventType="RETRY_RECOVERED", ruleId="MARKET.PERIODIC_SETTLEMENT", domain="Market",
-				code=outcome, requestOperation="MARKET_PERIODIC_SETTLEMENT"})
+				code=outcome, requestKind="SYSTEM_PERIODIC", requestOperation="MARKET_PERIODIC_SETTLEMENT"})
 			return
 		end
 		if outcome == "CONFLICT_SKIPPED" or outcome == "NO_USERS_SKIPPED" then return end
@@ -195,7 +214,7 @@ script ResilienceReportLogic extends Logic
 		if not transient and not immediate then return end
 		self._T.marketFailureStreak = (self._T.marketFailureStreak or 0) + 1
 		self:Record(nil, {eventType="LOAD_FAILED", ruleId="MARKET.PERIODIC_SETTLEMENT", domain="Market",
-			code=code, detailCode=detail, causeCode=code, requestOperation="MARKET_PERIODIC_SETTLEMENT",
+			code=code, detailCode=detail, causeCode=code, requestKind="SYSTEM_PERIODIC", requestOperation="MARKET_PERIODIC_SETTLEMENT",
 			severity=immediate and "SEV1" or "SEV2", patchHintId="INSPECT_MARKET_STORAGE_OR_CATALOG"})
 	end
 
@@ -242,7 +261,7 @@ script ResilienceReportLogic extends Logic
 		for _, value in pairs(self._T.gauges) do table.insert(counters, {metric=value.metric, operation=value.operation, value=value.value}) end
 		self._T.sequence += 1
 		local active = 0
-		for _, player in pairs(_UserService.UserEntities) do if isvalid(player) then active += 1 end end
+		for _, player in ipairs(_UserService.UserEntities.Values) do if isvalid(player) then active += 1 end end
 		local document = self:Envelope()
 		document.resilienceWindow = {producerId=self._T.producerId, generation=self._T.generation, sequence=self._T.sequence,
 			windowStartedAtUtcMs=self._T.started, windowEndedAtUtcMs=now, counters=counters,

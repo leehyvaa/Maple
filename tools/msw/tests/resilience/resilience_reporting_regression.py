@@ -18,6 +18,7 @@ class ResilienceProducerTests(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         self.report = self.h.load_class('ResilienceReportLogic')
+        self.h.load_class('ResilienceSourceLocationLogic')
         self.budget = self.h.load_class('LiveOpsHttpBudgetLogic')
         self.transport = self.h.load_class('LiveOpsTransportStorageLogic', {'SendCachedRaw'})
         self.lua.execute('''
@@ -29,7 +30,7 @@ class ResilienceProducerTests(unittest.TestCase):
           _SupportInquiryPolicyLogic={BuildId='synthetic-build'}
           Environment={WorldId='synthetic-world',IsPublishedPlay=function() return true end}
           _ResiliencePolicyLogic={IsEnabled=function() return flags end}
-          _UserService={UserEntities={}}
+          _UserService={UserEntities={Values={}}}
           _TimerService={SetTimerOnce=function(_,fn,delay) scheduled=fn return 1 end,ClearTimer=function() end}
           poison=setmetatable({}, {__index=function() error('UNEXPECTED_DB') end})
           _DataStorageService=poison; _SharedStorageLogic=poison
@@ -68,6 +69,27 @@ class ResilienceProducerTests(unittest.TestCase):
         self.assertNotIn('SENTINEL_SECRET', self.lua.globals().sent[1])
         self.assertTrue(doc['resilienceEvents'][0]['preFailure']['LoadComplete'])
 
+    def test_item_isolation_counts_are_bounded_integers_without_raw_fields(self):
+        event = self.event()
+        event.eventType, event.evaluatedCount, event.isolatedCount = 'ITEM_ISOLATED', 1000000, 2
+        shaped = self.report.EventShape(self.report, None, event)
+        self.assertEqual(shaped.evaluatedCount, 1000000)
+        self.assertEqual(shaped.isolatedCount, 2)
+        for value in (-1, 1000001, 1.5, '23', True):
+            event.isolatedCount = value
+            self.assertIsNone(self.report.EventShape(self.report, None, event).isolatedCount)
+
+    def test_heartbeat_counts_native_dictionary_values_without_iterating_opaque_dictionary(self):
+        self.lua.execute('''
+          _UserService.UserEntities=setmetatable({Values={{alive=true},{alive=false},{alive=true}}},
+            {__pairs=function()error('NATIVE_DICTIONARY_IS_NOT_A_LUA_TABLE')end})
+          isvalid=function(value)return type(value)=='table' and value.alive==true end
+          now=1060000
+          _ResilienceReportLogic:CaptureWindow()
+        ''')
+        window = json.loads(self.report._T.windows[1].raw)['resilienceWindow']
+        self.assertEqual(window['activeSessions'], 2)
+
     def test_cold_config_and_queue_overflow_never_read_or_write_db(self):
         for _ in range(400):
             self.report.Record(self.report, None, self.event())
@@ -77,6 +99,35 @@ class ResilienceProducerTests(unittest.TestCase):
         self.report.Flush(self.report)
         self.assertEqual(len(self.lua.globals().sent), 0)
         self.assertEqual(self.report._T.pending.attempts, 0)
+
+    def test_terminal_preserves_pre_reset_state_and_resolves_build_source_lines(self):
+        self.lua.execute('''
+            state={persistenceFailureSnapshot={originEventType='WRITE_UNCERTAIN',
+                preFailure={LoadComplete=true,LoadSucceeded=true,RequestReady=true},
+                requestKind='USER_MUTATION',requestOperation='RequestPickLeagueRewardChest',
+                ruleLocation='Shared/Persistence/PlayerDBManagerComponent.mlua:BlockUnsafeSaves',
+                terminalTransitionLocation='Shared/Persistence/PlayerDBManagerComponent.mlua:HandleTerminalLoadFailure'}}
+            terminal_owner={PlayerComponent={ProfileCode='synthetic-profile'},GetComponent=function()
+                return {_T=state,LoadComplete=false,LoadSucceeded=false,RequestReady=false}end}
+            _ResilienceReportLogic:Record(terminal_owner,{eventType='TERMINAL',code='ATOMIC_COMMIT_UNCERTAIN',
+                ruleId='PERSIST.INCIDENT.TERMINAL'})
+        ''')
+        event = json.loads(self.report._T.events[1])
+        self.assertTrue(event['preFailure']['RequestReady'])
+        self.assertEqual(event['requestKind'], 'USER_MUTATION')
+        self.assertEqual(event['requestOperation'], 'RequestPickLeagueRewardChest')
+        for key in ('ruleLocation', 'terminalTransitionLocation'):
+            name, line = event[key].rsplit(':', 1)
+            self.assertTrue(line.isdecimal())
+            source = (ROOT/'RootDesk/MyDesk'/name).read_text(encoding='utf-8-sig').splitlines()
+            self.assertIn('method ', source[int(line)-1])
+
+    def test_rule_source_map_and_request_kind_are_present_without_account_or_storage(self):
+        self.report.ObserveMarketSettlement(self.report, 'TRANSIENT_FAILURE', '1000001', '')
+        event = json.loads(self.report._T.events[1])
+        self.assertRegex(event['ruleLocation'], r'\.mlua:\d+$')
+        self.assertEqual(event['requestOperation'], 'MARKET_PERIODIC_SETTLEMENT')
+        self.assertEqual(event['requestKind'], 'SYSTEM_PERIODIC')
 
     def test_frozen_retry_is_bounded_and_never_uses_archive_fallback(self):
         self.warm()

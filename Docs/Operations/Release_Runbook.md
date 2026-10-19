@@ -116,7 +116,7 @@ P0~P7과 추가 A(비율 경보)·B(형식 코퍼스/배포 게이트)·C(장애
 | Maker 롤백 리허설 | 후보로 합성 계정 생성→a23a64a6 load/save/reload→후보 reload; 경제·진행·영수증·quarantine·journal 비교 | NOT_RUN |
 | 플레이북 리허설 | 아래1~10 모두 경보 수신→플래그 전환→해소 및8단계 기록 | 전부 NOT_RUN |
 | 현재 비용/응답 | 현재 코드 실제 C11 20분, Get/Set/기타/오류와 분당값; 최초 사용자 응답 p95·2초초과율 및 최종 확정 지연 별도 | NOT_RUN |
-| 선행 기준 측정(신규 P7와 별도) | 현재 main의 실제20분 관측 및 현 후보의 6916 host 회귀 | 1,201.162초 관측 완료: Set226=11.2891/분, Get430=21.4792/분. 이번 조건 Set10 목표 미달. 현 후보 host 2초 계약 FAIL(3분기 모두6초), kick/중복지급0 PASS. 전체 UI p95·퇴장 비용은 미확인 |
+| 선행 기준 측정(신규 P7와 별도) | main의 실제20분 관측 및 후보의 6916 host 회귀 | 1,201.162초 관측: Set226=11.2891/분, Get430=21.4792/분. 당시 조건 Set10 목표 미달. 이후 후보 host 3분기는 전경 확인읽기0·작성 wait0초·kick0·중복지급0 PASS. 실제 UI≤2초·p95·퇴장 비용과 최종 후보 C11은 미확인 |
 | 관측 실제 도착 | Maker→기존 수집기→테스트 Discord의 event/counter/fingerprint, 웹훅 설정 존재·실제 SENT 영수증·환경 교차 누출0, 소표본 비발화·임계 발화, 게시 주입 비활성 | NOT_RUN |
 
 `NOT_RUN`은 PASS도 FAIL도 아니다. RPC 등록 목록과 직접 timer/결제 callback의 각 handler/reason을 C case에 매핑하고, 누락 또는 근거 없는 N/A가 있으면 gate FAIL이다. 대표17업무만 통과한 것으로 전수 검증을 닫지 않는다. 필수 셀 누락·skip·미확인 상태에서는 “배포 준비 완료”라고 보고하지 않는다. B1 형식 지문은 배포 뒤 로그인한 계정에서만 쌓인다. 이번 코퍼스는 기존 fixture와 손상 예시가 중심이며 미접속 유저·희귀 미수집 형식을 모두 포괄한다고 주장하지 않는다. 지문은 허용된 필드 경로/타입/schema/배열 길이 구간/codec만 포함하고 값·동적 ID·계정 식별자를 전송하지 않는다.
@@ -144,7 +144,7 @@ C 주입 장치는 설계상 서버 전용·Maker 코드 gate와 전용 flag gat
 
 대표 C 회귀는 라이브 사건 `6916e16b317f41a1a54e295ac9636c39`의 `LEAGUE_REWARD_CHEST / 1000001 / ATOMIC_COMMIT_UNCERTAIN`(PUBLISHED build `ece44eb58c-68652c6aaf31`)를 포함한다. **`LOAD_FAILED`·`WRITE_UNCERTAIN`·`REQUEST_EXCEPTION`을 경보 제목·eventType에서 구분**한다. `LoadComplete/LoadSucceeded/RequestReady`, 현재 request kind, 업무 stage는 BlockUnsafeSaves/FailLoad가 상태를 초기화하기 **전에** 캡처한다. terminal 전환에는 호출 지점 `file:line`, 요청 종류, stable rule ID가 필수다. 예외는 저장 단계·예외 위치·허용된 스택 요약을 별도로 기록하되 원문 값은 보내지 않는다. 알림의 초기화 이후 `false`나 남아 있는 bootstrap stage만으로 “접속 직후 신규 계정 장애”라고 진단하지 않는다. 이 사건의 실제 commit 여부·플랫폼 원인은 미확정이다.
 
-좁은 범위의 대표 host 회귀를 `fixtures/storage/live_incident_6916_write_uncertain.json`과 기존 `league_ack_persistence_regression.py`에 등록했다. `1000001→1000006`을 최초 commit/미반영/late-commit 세 분기로 실행한 결과, 안전성(무강퇴·지급1회·중복0·원문 확장 필드/receipt 보존·자동 해제)은 세 분기 모두 통과했으나 **첫 업무 응답은 모두6.0초여서2초 test가 실제 FAIL**이다. `wait`가 제품 코드의 대기 시간을 host 시계에 그대로 더하며 expectedFailure/skip으로 숨기지 않는다. 전체 기존파일10개 test는 latency3개 subtest 실패로 exit1(50.905초). 이는 제품7e1의 host 포트 결과이며 실제 Maker/UI 응답·보고 도착·전체 C 리허설은 여전히 NOT_RUN이다. 제품 코드는 설계 승인 전이라 수정하지 않았다.
+대표 host 회귀는 `fixtures/storage/live_incident_6916_write_uncertain.json`과 기존 `league_ack_persistence_regression.py`에 등록돼 있다. 설계 승인 전 후보7e1은 전경 wait6초로 실패했다. 승인 후 구현의 최초 commit/미반영/late-commit 세 분기는 전경 확인읽기0·작성 wait0초, 지급1회·중복0·강퇴0을 확인했다. 미확정 상태의 같은 요청 ID 2회 재진입도 추가 쓰기·지급·확인읽기0이다. 전체10개 host test와 대표3분기 추가 검증이 통과했다. 이 시간은 native IO 포트의 합성 시계이며 실제 Maker/UI 응답≤2초·보고 도착·전체 C 리허설은 여전히 NOT_RUN이다.
 
 ### 공용 프레젠테이션 실행 증거
 

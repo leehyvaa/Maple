@@ -937,6 +937,28 @@ script TransferMarketApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReconcileConfirmedAccountWrite(Entity owner, string family)
+		-- Continue only persisted work after its account write was proven; never invent a new bid or grant.
+		if family == "MARKET_BIDS" then return self:ReconcileBids(owner) end
+		if family == "MARKET_RELEASES" then return self:ReconcileReleaseOutbox(owner) end
+		if family ~= "MARKET_ENTITLEMENTS" then return { ok=false, code="CONTINUATION_UNKNOWN" } end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		local characterData = characters ~= nil and characters:GetData() or nil
+		if resourceData == nil or characterData == nil then return { ok=false, code="PERSISTENCE_DOMAIN_UNAVAILABLE" } end
+		local ids = {}
+		for operationId, receipt in pairs(resourceData.appliedOps or {}) do
+			if type(receipt) == "table" and receipt.marketAckPending == true then ids[operationId] = true end
+		end
+		for id, receipt in pairs(characterData.marketAcquisitionReceipts or {}) do
+			if id ~= "schemaVersion" and type(receipt) == "table" then ids[id] = true end
+		end
+		if next(ids) == nil then return { ok=true, code="OK" } end
+		return self:AcknowledgeEntitlements(owner, ids)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReconcileBids(Entity owner)
 		-- Login and market reads resume persisted work; no client retry payload is needed for recovery.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
