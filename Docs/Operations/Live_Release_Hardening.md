@@ -1,6 +1,6 @@
 # 라이브 출시 보호 작업
 
-기준: feature/ui4, 2026-09-20. 다른 작업의 변경을 보존한다. 게시 환경 검증 결과를 로컬 테스트로 대신하지 않는다.
+현재 코드 기준: `fix/storage-recovery-20261020` · `7e1ce194` (2026-10-20). 문서 앞부분의 날짜별 완료 기록은 당시 검증 범위이며, 신규 작업은 아래 **라이브 복원력 확대 설계 DRAFT**를 따른다. 설계 승인 전이며 이번 확장 코드와 Maker 롤백·플레이북 리허설은 아직 수행하지 않았다. 다른 작업의 변경을 보존하고 게시 환경 검증을 로컬 테스트로 대신하지 않는다.
 
 - [x] 운영 플래그 독립 갱신, 실패 시 차단, 신규 업무 차단과 정산 구분
 - [x] 기존 계정 도메인 누락 및 중첩 미래 스키마 보호
@@ -15,9 +15,9 @@
 
 ## 운영 플래그
 
-`OperationalFlagLogic`는 `DE_OPERATIONAL_FLAGS_V1` 별칭의 실제 저장소에 `operational-flags:state:v1` 문서를 사용한다. 문서에 schemaVersion/revision/values를 함께 저장한다. 기존 개별 키 override는 문서 최초 생성 때 보존한다. 운영 변경 성공 후 `LiveOpsRevisionChangedEvent(PolicyKey=OPERATIONAL_FLAGS)`로 무효화 힌트를 보내고, 모든 서버가 30초마다 독립 재조회한다. 알림은 값을 직접 적용하지 않는다.
+`OperationalFlagLogic`는 `DE_OPERATIONAL_FLAGS_V1` 별칭의 실제 저장소에 `operational-flags:state:v1` 문서를 사용한다. 문서에 schemaVersion/revision/values를 함께 저장한다. 기존 개별 키 override는 문서 최초 생성 때 보존한다. 운영 변경 성공 후 `LiveOpsRevisionChangedEvent(PolicyKey=OPERATIONAL_FLAGS)`로 무효화 힌트를 보내고, 모든 서버가 300초마다 독립 재조회한다(`OperationsPolicyData.FLAG_RECONCILE_SECONDS`). 알림은 값을 직접 적용하지 않는다.
 
-오류·손상·LAST_KNOWN_GOOD 응답은 신규 허용의 근거로 쓰지 않는다. 재조회 실패 시 Values를 비우고 차단하며, 마지막 정상 조회로부터 60초가 지나도 차단한다. 저장소·스케줄러가 정상일 때의 30초 재조회 주기이지 네트워크 장애 중 30초 전파 보장은 아니다. 클라이언트 스냅샷도 같은 판정을 사용한다.
+오류·손상·LAST_KNOWN_GOOD 응답은 신규 허용의 근거로 쓰지 않는다. 재조회 실패 시 Values를 비우고 차단하며, 마지막 정상 조회로부터 660초가 지나도 차단한다(`FLAG_MAX_VERIFIED_AGE_SECONDS`). 저장소·스케줄러가 정상일 때의 300초 재조회 주기이지 네트워크 장애 중 300초 전파 보장은 아니다. 클라이언트 스냅샷도 같은 판정을 사용한다.
 
 | 스위치 | 차단 대상 | 계속 허용하는 경계 |
 |---|---|---|
@@ -34,7 +34,7 @@
 
 현재 출시 기준은 등록된 13개 도메인이 모두 존재하는 계정이다. 표식 없는 완전한 개발 계정은 그대로 읽는다. 기존 계정에서 하나라도 누락됐으면 `ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED`로 저장을 차단한다. 부분 계정에서 Inventory·PendingJobs·우편을 기본값으로 만드는 추정 마이그레이션은 허용하지 않는다. 새 도메인을 도입할 때는 지원할 과거 계정 형식과 필수 키 집합을 명시한 변환을 별도로 작성한다. 전체 계정 저장소가 외부에서 삭제된 상황까지 복구/식별하는 기능은 아니다.
 
-Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersion을 거부한다. audioSettings/displaySettings가 존재하지만 손상된 경우에도 기본 객체로 바꾸지 않는다. 아예 없는 구형 설정에만 기본값을 추가한다. 저장 스키마, codecId, 콘텐츠 규칙 버전은 서로 다른 계약이다.
+Resources는 알려진 중첩 객체의 미래 schemaVersion을 거부한다. 현재 후보의 audioSettings/displaySettings 알려진 비경제 손상은 원문을 같은 원자 저장에 보관한 뒤 보정하며, 미래 버전은 낮추지 않는다(아래 2026-10-20 표시 설정 롤백 검증 참조). 저장 스키마, codecId, 콘텐츠 규칙 버전은 서로 다른 계약이다.
 
 접속·재접속 소유권과 엔티티 수명은 MSW에 맡긴다. 자체 SessionToken/SessionOwned, 소유권 확보·해제, 세션 충돌 재시도는 제거했다. `PersistenceSessionOwnershipLogic`는 실행 코드 없는 호환용 빈 타입이다. 과거 잠금과 계정 seed는 읽기·쓰기·삭제하지 않는다. 같은 컴포넌트의 중복 로드는 기존 IsLoading으로 방지한다.
 
@@ -257,3 +257,575 @@ Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersio
 Maker 현재 작업 트리는 빌드 Error/Warning 0, 최종 13도메인 정상 로드, 실제 6개 component 메모리 장애 주입/보호/원문 복원(`ISO1020 NATIVE_PASS`), Navigate PRODUCT_HOME 진입 후 현지화 안내와 화면 유지(`ISO1020 UI_PASS`)를 검증했다. 주입한 미래 schema 999의 SCHEMA_INVALID 6건은 예상 데이터 거절 로그이며 프로그램 예외와 구분한다. 구버전 전체 Maker 실행, 분리 worktree 자체를 Maker로 다시 여는 검증, 전체 release audit는 수행하지 않았다. 라이브 배포와 운영 DB 직접 접근은 하지 않았다.
 
 최종 composition 연결도 Maker에서 `ISO1020 PORT_PASS wired=true sourceUnchanged=true independentReady=true cleanup=true storageIO=false`로 확인했다. 중간 검증 스크립트의 테이블 참조 복원 오류로 임시 보호 표식이 남아 우편 UoW 거절 로그가 발생했으며, 해당 테스트 표식을 제거하고 복사본 복원으로 재검증했다. 원문 저장 변경은 없었다. Registry의 component/port hub 직접 의존 3개가 없는 것도 선택적 역할 검사로 확인했다. 이는 전체 release audit 통과를 뜻하지 않는다.
+
+
+## 라이브 복원력 확대 설계 DRAFT — 승인 전 (2026-10-20)
+
+**상태: 설계 검토만 완료, 구현 승인 대기.** 기준 후보는 `7e1ce194`, 실제 라이브 롤백 기준은 `a23a64a6`이다. 위 3개 기존 커밋의 완료 기록은 그대로 보존하며 새 P0~P7·A/B/C 완료 증거로 재사용하지 않는다. 기존 6개 선택 영역 격리와 core 7개 추가 작업을 구분한다. 아래 정책은 아직 구현되지 않았다. Maker 새→a23→새 롤백, 새 kill switch 교차, 플레이북1~10 리허설은 모두 **NOT_RUN**이다. 라이브 DB 접근·변경과 배포는 별도 승인 전 금지다.
+
+사용자 추가 지시2에 따라 P0~P7+A/B/C 및 추가 지시3의 플레이 중 예외·미확정 쓰기·클라이언트 대기를 **모두 완성해 한 번 배포**하고 단계별 커밋만 분리한다. 상점 가격·드롭/보상 표 등 무관 변경은 포함하지 않는다. 킬 스위치 이름·기본값·OFF 동작과 플레이북 정본은 기존 [Release_Runbook.md](Release_Runbook.md#기능별-킬-스위치--draft--미구현)의 승인 전 설계 절이다. 신규 런북 파일은 만들지 않는다. 추가 지시3 원문까지 확인했으며 아래 신규 계정·업무·대기 조사와 함께 적용한다.
+
+### P0 정정의 의미와 즉시 위험
+
+77행은 **77개 발생 사건/빈도**가 아니라 여러 leaf 원인을 묶은 코드 분류다. 원표의 A/B/K=49행을 라이브 장애의 49/77 비율로 해석하지 않는다. B는 불변식 위반 관측이며 과거 버그가 원인임을 증명하지 않는다. A/B/C/D/E/K는 결정적 content/형식 문제, T는 원시 코드·단계로 확인한 일시 인프라 문제에만 사용한다. 동일 wrapper 안의 다른 원인을 분리해 `causeCode/domain/item/ruleId`를 보존한다.
+
+- **71행:** 격리 후 다른 bootstrap 쓰기가 있으면 Preserve가 모든 original root를 다시 해독한다. host에서 malformed GeneralMail+표시 설정 보정은 `BOOTSTRAP_EXCEPTION`, unknown codec+보정은 `BACKUP_DECODE_FAILED`, 각각 ready=false·kick stub1·manifest Get1·Set/Transact0으로 재현됐다. 실제 Maker/운영 kick 재현이 아니다. physical raw 복사와 정상 root의 typed reference 탐색을 분리한다. opaque root는 raw 보존과 `dependencyCompleteness=UNKNOWN`을 구분하고 그 root 변환은 금지한다. 미수령 draft 참조까지 보존했다고 거짓 complete를 쓰지 않는다. 기존 backup 검증도 동일하게 고친다.
+- **60·63행:** legacy ACTIVE의 기존 0보상 폐기와 terminal 지급권은 다르다. host에서 validator를 통과한 non-ephemeral FINISHED_UNCLAIMED/CLAIMABLE가 선행 claim0회인 채 NONE/삭제되는 조건부 경로가 확인됐다. 전체 migration·실제 운영 존재는 미확인이다. 관대한 reader가 이 삭제 경로를 새로 열기 전에 terminal의 draft/receipt/권리를 보류·정산하도록 분리한다.
+- **22행:** alias 전용 readiness 검사는 없지만 Manifest 존재/행수/PK 검사는 있다. Manifest 미갱신 행 추가는 전역 gate, 갱신 후 기존 codec 사전 변경은 **그 codec**의 저장 fingerprint 불일치를 만든다. 모든 codec의 fingerprint가 함께 바뀐다는 원표 설명은 정정한다.
+- 31·32의 receipt owner/publicOwner/initialized, 35·40·41의 tutorial·권리·pity, 48·49 대원/시장ID, 54 장착 map, 58 version, 62 회수 보상은 일반 비경제 기본값 수리 대상이 아니다. 66의 timestamp 누락은 현재도 허용/0 보충되며 present-invalid와 구분한다.
+
+### 사용자 흐름·경제 안전 계약
+
+데이터/카탈로그 오류로 kick하지 않고 최소 범위의 unavailable view를 제공한다. 실제 필수 원문을 읽을 수조차 없는 플랫폼 장애만 제한 재시도 소진 후 접속 제한 예외다. 정상 영역 열람·이동·검증된 독립 콘텐츠는 계속되며, **권한·지갑·지급권을 모르는 상태에서 모든 보상 콘텐츠를 계속할 수 있다고 약속하지 않는다.**
+
+입력→첫 화면 응답은 2초 이내 목표로 즉시 `ACCEPTED_PENDING`/지급 처리 중을 표시한다. 이는 지급 확정 ACK가 아니다. `responseLatency`(클라이언트 입력→표시), `serverResponseLatency`, `commitLatency`를 분리하고 최대값·2초 초과 건수·p95를 보고한다. 최초 native AndWait/late completion 자체에 2초 상한을 약속하지 않는다. 미확정 보상을 spendable 잔액에 넣지 않으며 관련 경제 변경은 보류한다. 재확인을 유저 버튼/재접속에 맡기지 않는다.
+
+| 손상 범위 | 계속 가능한 열람/플레이 | 차단할 쓰기·연결 기능 | 해제 증거 |
+|---|---|---|---|
+| PlayerCore identity/유료 원장 | 검증된 독립 자료 열람, 기본 화면/무보상 이동 | 유료 지급·사용, identity 참조 공개 등록·시장, 같은 물리 Resources 쓰기 | 기존 owner/receipt/공유 참조가 일치하는 원본 복구. 새 ID/금액 추정 금지 |
+| Resources wallet/receipt | 정상 대원/장비 열람, 무보상 콘텐츠 | 해당 통화 사용·지급·환불·상점·정산, Core 묶음 전체 물리 write | 원문 ledger/영수증 대조와 정확한 commit |
+| Resources 표시 하위 필드 | 표시 fallback, 경제 원문이 유효하면 정상 콘텐츠 | 알려지지 않은 하위 형식의 재저장; tutorial 지급/권한은 별도 보호 | 명시된 순수 설정 규칙만 원자 사본+멱등 repair |
+| Characters 항목/identity | 고유하고 검증된 나머지 대원 열람, 안전한 편성만 사용 | 문제 대원/충돌군·장비 binding·시장·성장·관련 run/job | ID·스킬 소유/성장·영수증 불변식과 교차참조 복구 |
+| Inventory 항목/장착 map | 정상 항목 열람, 독립 자산 기능(원문 병합 검증 뒤) | 문제 자산 사용·판매·분해·이전 및 참조 대원 전투 snapshot | item+binding+receipt 함께 검증; 빈 equipped map 금지 |
+| Squads | 정상 편성 열람, 문제 없는 별도 콘텐츠 | 해당 편성 출발·변경, 버전/ID 충돌 참조 run/job | frozen 정책/command generation/참조 일치 |
+| ActiveRun | 독립 계정 화면, 문제 run과 무관한 안전 기능 | 해당 run 정산·포기·환급·대원 lock 해제, receipt pruning | draft·journal·수령 영수증이 정합적인 정산 상태 |
+| PendingJobs | 다른 작업/시설 열람, 충돌 없는 신규 작업(공유 자원 검증 뒤) | 문제 job의 비용·보상·취소·재실행/참조 대원 이동 | lifecycle/비용 snapshot/지급·환급 영수증 대조 |
+
+item unavailable projection은 저장 원문과 분리한다. 나머지 항목 저장은 unknown subtree·null·배열/객체·수치 lexeme의 lossless 보존과 교차 참조 gate를 증명한 writer만 허용한다. 증명 전에는 domain/physical closure로 넓힌다. PlayerCore+Resources, Quest+Achievement+Outbox의 물리 묶음을 무시하고 논리 필드만 풀지 않는다.
+
+### 미확정 쓰기·백업·자동 해제
+
+보상/비용/선택 결과·같은 거래 ID·정확한 직렬화 문자열을 한번 확정한다. 업무 계산을 다시 실행하지 않는다. 완전한 native ACK 또는 저널+모든 제출 물리 값 일치만 COMMITTED, 명확한 무쓰기 거부와 증명된 noncommit만 취소 가능, 그 외는 UNKNOWN/CONFLICT로 유지한다. 같은 문자열이라는 사실만으로 늦은 native 쓰기·외부 변경에 안전한 것은 아니다. 영향 physical key의 barrier·세대를 유지하고 unrelated dirty 값은 독립 보존한다.
+
+UNKNOWN 동안 rollback/보상우편은 금지다. 원거래 성공 가능성이 남으면 우편 지급도 중복이 된다. 최종 noncommit/취소가 증명된 뒤 별도 compensationId와 기존 보상 우편 영수증으로만 보상한다. 모호한 journal 부재/실패 읽기를 미지급 증거로 쓰지 않는다. 다음 로그인도 먼저 읽은 권리·영수증을 정산하고 재추첨/재지급하지 않는다.
+
+읽기 전용 격리는 원래 physical key가 원본이므로 추가 사본/IO 없이 가능하다. 실제 수리/변환은 원문 사본과 수정값을 같은 atomic write에 포함한다. 사본은 policy+source key+source digest의 결정적 identity를 쓰고, 같은 key/다른 bytes는 충돌로 중단한다. 기존 GUID 사본은 삭제하지 않는다. 100B key/20개 transact key/300KB value/압축 팽창 상한은 유지한다. 원문 보관이 불가능하면 변환 영역 write만 보류하며 변형된 RAM이 후속 dirty save에 섞이지 않게 한다.
+
+일시 장애의 제안 schedule은 10→30→60→300초, 이후 300초, 회당 bounded batch read1회·동시1개다. 1000005는 최소60초이며 이미 긴 대기를 단축하지 않는다. 데이터 오류는 polling을 반복하지 않고 확인된 catalog/운영 수리 revision 변화에 재검사한다. 접속 중 재로드는 기존 업무 직렬화에서 해당 physical/dependency closure만 읽고, dirty/generation/pending transaction을 대조한 뒤 적용한다. 자체 계정 lease/TTL/서버 인계는 만들지 않는다. UserLeave 이후 자체 저장 재개는 하지 않는다.
+
+**무기한 총 재확인과 사건당 유한 총비용은 양립하지 않는다.** 비용은 회당·시간당·관측 접속시간 H별로 보고한다. 회당 Get은 호출1건이 아니라 `C=Σ max(1,ceil(valueBytes/4000))`; 안정 구간 최대12C Get/시간. replay write를 허용하는 회차는 최대1회이며 Set=`2Σ max(1,ceil(valueBytes/4000))`. 실제 chest frozen bytes/키 수와 instance budget을 측정해 숫자를 채운다. 정상 경로 추가 Get/Set=0은 새 report DB fallback 없음, 설정·flag 캐시 추가 읽기 없음, 정상 문서의 4KB credit 구간 증가 없음까지 포함한다. 운영자가 변경/수리할 때의 감사/CAS 비용은 따로 보고한다.
+
+### P1+A: 구조화 보고·비율 경보
+
+eventType 허용 목록은 `LOAD_FAILED`, `WRITE_UNCERTAIN`, `REQUEST_EXCEPTION`, `REPAIRED`, `ITEM_ISOLATED`, `DOMAIN_ISOLATED`, `ISOLATION_RELEASED`, `WRITE_ROLLFORWARD`, `WRITE_ROLLBACK_COMPENSATED`, `RETRY_RECOVERED`, `CATALOG_FALLBACK`, `SHADOW_WOULD_REJECT`, `SLOW_RESPONSE`, `TERMINAL`이다. `TERMINAL`은 최종 상태 전이이며 최초 원인인 `originEventType`을 유지한다. `WRITE_ROLLBACK_COMPENSATED`는 원거래의 확정된 취소와 보상 영수증이 모두 있을 때만 발생한다.
+
+기존 Oracle `DE_LIVEOPS_HEALTH` v1에 선택 `resilienceVersion/events/coverage`를 추가한다. 이벤트 정본 allowlist는 `eventId,incidentId,eventType,originEventType,code,causeCode,classificationRow,classificationVersion,domain,itemPath,valueShape,ruleId,ruleRevision,ruleLocation,build,env,profileCode,backupKey,userVisible,latencyMs,occurredAtUtcMs,requestKind,requestOperation,storageOperation,preFailure,postTransition,terminalTransitionLocation,failureLocation,nativeWriteCode,confirmationReadCode,requestPhase,errorClass,stackFrames,writeAttempts,rootFingerprint,fingerprint,patchHintId`다. itemPath의 실제 ID는 `[*]`로 정규화하고 경제 값·원문·비밀·예외 원문을 넣지 않는다. preFailure/postTransition은 아래 정의한 boolean·phase 허용 필드만 받으며 account payload가 아니다. requestPhase는 요청 전/메모리 지연 확정/native 제출/키별 부분 ACK/완전 ACK/후처리 단계를 구분한다. writeAttempts는 제한된 callsite·상태·키 분류만 담고 값·경제 원문을 넣지 않는다. stackFrames는 최대8개 module/function/file/line 허용 필드이며 raw exception 문자열을 보내지 않는다. 누락된 과거 상태는 unknown으로 표시하고 false를 합성하지 않는다. terminalTransitionLocation은 TERMINAL 전이에서 필수, 그 외는 null이다. 실제 사본 ACK 전에는 backupKey 완료를 표시하지 않는다. `rootFingerprint`는 안정 ruleId+code+domain+shape class(환경 scope), `fingerprint`는 root+build+ruleRevision으로 분리한다. source map은 build+ruleId→file:line+patchHint를 제공해 줄 이동/빌드 변경을 다른 버그로 오인하지 않는다.
+
+게임측은 메모리 bounded enqueue만 한다(초안: 256개/256KiB, batch32개/32KiB, event2KiB, in-flight1). 기존 transport의 Configuration() miss Get, PersistenceIncident의 `sample:` DB fallback, 일반 관측 DB flush에 새 이벤트를 넣지 않는다. 검증된 캐시만 소비하고 부족하면 지연/누락을 센다. 모든 published HTTP(기존 문의/백업/연결 검사 포함)를 중앙 예산으로 배분한다. 제안 reporter budget은 counter heartbeat1/min+event12/min+shape2/min, 재시도 포함 최대30/min; 전체90/min과120한도의 여유30은 **quota scope·기존 workload 실측 후 확정**한다. [공식 HttpService 문서](https://maplestoryworlds-creators.nexon.com/ko/apiReference?postId=805)에서 분당120회·초과시30초 차단·요청 timeout30초는 확인했으나 world/instance/room 중 적용 scope는 명시되지 않았다. 인스턴스별90회만으로 월드 전체120회 준수를 증명하지 않는다. cold config/collector 장애·큐 상한 때문에 외부 도착은 best effort이며, 모든 사건의 영구 전달 보장을 약속하지 않는다.
+
+운영 플래그는 재배포 없이 기존 typed form(운영 관리→설정·도구→기능 켜기·끄기), `LIVEOPS_FLAG_WRITE` 권한과 감사·CAS로 바꾼다. 현재 ACK는 저장 성공이며 전체 서버 반영 완료가 아니다. 현재 서버 재조회, peer revision hint→다음 frame 재조회, 누락시300초 polling·verified660초를 구분한다. 제안 OFF 이벤트는 committed revision의 알려진 flag만 즉시 차단하며 ON은 검증된 저장 snapshot에서만 허용한다. 뒤늦은 이전 true 응답이 OFF를 지우지 못하도록 설정 세대를 대조한다. 진단용 peer 적용 영수증에 build/revision/effectiveValue를 남기되 미관측 서버를 완료로 표시하지 않는다. 이미 시작한 native write, 필수 reader, 원문/영수증 barrier는 OFF로 취소·제거하지 않는다.
+
+플래그 추가도 정상 요청의 설정 read를 만들지 않아야 한다. 기존 동일 state문서/300초 read를 사용하고, 문서가 없을 때 legacy flag별 Get은 **출시된 legacy ID만** 조회한다(현재 전체 catalog 순회는 신규 flag수만큼 비용을 늘림). 2026-10-20 합성 크기 검사는 실제 저장 형태 `{schemaVersion:1, revision:1, values:{flagId:"false", ...}}`의 UTF-8 compact JSON을 사용했다. 기존20개 모두 문자열 "false"이면761B, 런북의 신규18개를 더한38개 모두 문자열 "false"이면1,548B(+787B), 과금은1→1이다. `OperationalFlagLogic.SetValue:159`는 raw 문자열을 저장하고 `LoadState:81`은 문자열만 허용하므로 JSON boolean false 표본(기존20개721B)은 이 저장 크기 비교에 사용하지 않는다. 신규18개는 기존15개와 추가3개 guard/suppression/client-wait 플래그이며, 기본false인 `RESILIENCE_REPAIR_AUDIO_V1_ENABLED`·`RESILIENCE_REPAIR_DISPLAY_V1_ENABLED`만 자동 수리 규칙으로 포함했다. 경제 자동 수리는 없다. 이는 운영 문서 실측이 아니다. 최종 flag와 대표 state의 ON/OFF4KB 경계를 gate에서 다시 검사한다. 관리 변경의 권한·감사·CAS 비용은 정상 플레이0 계약과 분리한다.
+
+collector에서 immutable eventId dedup·fingerprint 집계·영향 계정 수·durable Discord outbox를 관리한다. 상태는 root 단위 OPEN→PATCHED(수정 build)→VERIFIED→REGRESSED. VERIFIED는 N일0건뿐 아니라 rule 실행 분모/heartbeat/무누락 coverage가 충족되어야 한다. 트래픽0·미실행·누락은 관측 부족이다. old build의 늦은 사건은 새 build 회귀로 세지 않는다. Discord는 신규1회·반복 hourly/daily·경제 위험/terminal/회귀 우선 발송이며 mention 비활성·wait=true message ACK를 유지한다. 알림 실패가 게임 저장 결과를 바꾸지 않는다.
+
+60초 닫힌 delta window는 producer diagnostic ID+generation+sequence+build로 중복/누락/재시작을 구분한다. login 시도/성공/실패(유형별)·degraded, active session gauge, terminal/kick, operation별 요청수/>2s/max, eventType별 자동대처, commit 성공/실패/UNKNOWN/1000005와 기존 storage metric 차분을 보낸다. 내부 retry/HTTP 재전송을 새 login/사건으로 세지 않는다. storage cumulative snapshot을 창마다 합산하지 않는다. client response와 native commit latency를 분리한다.
+
+| 승인 대기 임계값 | 평시 제안 | 신규 build 첫 관측부터2시간 제안 |
+|---|---|---|
+| terminal/비의도 kick,1000005 | 1건 즉시 SEV1 | 동일 |
+| 로그인 실패율, operation별 >2s 비율 | 15분 n≥100·해당건≥2·비율>1% | n≥30·해당건≥2; 표본부족은2시간 누적과 함께 판정 보류 |
+| 이전 build 대비3배 | 양쪽 최소분모100·현재사건≥3·baseline>0, 같은 환경/operation/시간대 | 최소분모30; baseline0은 무한대 비율로 계산하지 않음 |
+| heartbeat 공백 | 60초 window5회=5분 누락 | 동일. 관측 공백이며 MSW 서버 사망/인계 판단 아님 |
+| 수정 검증 기간 | 7일 동안 재발0 + 해당 rule 실행 기회≥100 + 보고 누락0 제안 | 첫2시간 감시와 별개. 주간 경계까지 관찰하며 표본 미달은 PATCHED/관측부족 유지 |
+| rollback 판단 | SEV1에 원인 기능 신규 작업 즉시 차단, 반영 확인 후5분 지속이면 rollback 판단 | 경제 유실/중복 위험은5분을 기다리지 않고 즉시 판단. 자동rollback 아님 |
+
+100표본은1건=1%의 분해능, 강화30+2건은 저동접 단일 실패 오경보를 줄이는 운영상 절충이며 통계적 유의성 증명이 아니다. 값은 사용자 승인 후 확정하고 collector 설정 파일로 관리한다. 감시 모드는15분마다 최대8회 신규/이전 build 비교, 분모/누락/상위3 root/정확한 kill flag/권장조치를 보낸다. 무트래픽을 PASS로 표시하지 않는다. SEV1 자동kill은 별도 명시 승인 전 구현하지 않는다.
+
+### 대표 incident와 제목·상태 캡처
+
+| origin eventType | Discord 제목 본문 | 기본 플레이북 |
+|---|---|---|
+| `LOAD_FAILED` | 계정 데이터 불러오기 실패 | 1 로그인 실패율 급증 |
+| `WRITE_UNCERTAIN` | 플레이 중 저장 결과 확인 중 | 7 결과 불명 쓰기 장기화 |
+| `REQUEST_EXCEPTION` | 플레이 중 요청 처리 오류 | 2 kick·terminal 발생(요청 예외 진단 포함) |
+| `TERMINAL` | 원인별 위 제목 + 접속 제한 전환 | 2 kick·terminal 발생 |
+
+첫 줄에는 실제 severity와 플레이북명을 붙인다. 예외나 미확정 쓰기 자체를 접속 종료 예정으로 표시하지 않으며, 실제 TERMINAL 전환에서만 접속 제한 제목을 사용한다. LOAD_FAILED의 재시도 회복·REQUEST_EXCEPTION의 단일 안전 실패와 SEV1 terminal을 같은 등급으로 고정하지 않는다.
+
+`6916e16b317f41a1a54e295ac9636c39`는 `LEAGUE_REWARD_CHEST`의 쓰기 실패 `1000001`과 확인 읽기 `1000006`을 분리한다. read-only collector 조사에서 WRITE/CHECKING→2,018ms 뒤 WRITE/UNRESOLVED(READ_FAILED,reads1,retries0)→1ms 뒤 TERMINAL이 관측됐다. 첫 두 단계 LoadComplete/RequestReady=true, terminal 단계=false다. 이 관측은 실제 저장 결과가 성공/미저장이라는 증거는 아니다.
+
+live a23 PDB:715-726은 readiness를 false로 바꾼 뒤 :781-792에서 Record한다. 마지막 bootstrap stage는 :358 COLLECT_AND_COMMIT, 성공 :421에는 READY 갱신이 없어 초기화 단계가 남는다. 현7e1은 :456-457 READY 갱신이 있지만 :773-785 reset-before-Record는 여전히 있다. 새 설계는 `LOAD_FAILED`와 `WRITE_UNCERTAIN`의 origin을 분리하고 `requestKind`(LOGIN_BOOTSTRAP/USER_MUTATION/PERIODIC_SAVE/USER_LEAVE/OPERATOR_ACTION/BACKGROUND_RECOVERY/PLATFORM_CONNECTION), canonical requestOperation, storageOperation을 보존한다. `BlockUnsafeSaves`/FailLoad **첫 상태 변경 전** immutable preFailure(LoadComplete/LoadSucceeded/RequestReady/IsLoading/UnsafeSession/phase)를 만들고 postTransition을 따로 기록한다. terminalTransitionLocation/file:line, failureLocation, nativeWriteCode, confirmationReadCode가 필수다. owner teardown 뒤에도 최초 snapshot을 덮지 않는다.
+
+```text
+[SEV1] 플레이 중 저장 결과 미확정 — PB7 결과 불명 쓰기 장기화
+origin=WRITE_UNCERTAIN → TERMINAL / requestKind=USER_MUTATION
+PickLeagueRewardChest / LEAGUE_REWARD_CHEST
+write=1000001 / confirmationRead=1000006
+실패 직전 준비=true / 종료 전환 뒤=false
+rule=PERSIST.ATOMIC.RESULT_UNKNOWN / terminal=<build별 PDB file:line>
+권장: 해당 roll-forward 신규 시작 차단, frozen 거래·저널 확인; 금액 추정/보상 중복 금지
+조회 incident=6916e16b317f41a1a54e295ac9636c39 / fingerprint=<집계키>
+```
+
+`RUNTIME_PUBLISH_FAILED`·`USER_LEAVE_RECOVERY_FAILURE`는 eventType을 추가하는 이름이 아니라 causeCode/업무 단계 분류다. 실제 native 제출 여부·RAM 확정/후처리·퇴장 경계에 따라 `REQUEST_EXCEPTION`, `WRITE_UNCERTAIN`, `DOMAIN_ISOLATED` 등의 허용 이벤트와 연결하며, 퇴장 처리 실패를 새로운 로그인 실패로 기록하지 않는다.
+
+실제 사용자 UI에는 위 내부 코드를 표시하지 않는다. 과거 terminal payload에 preFailure가 없으면 동일 사건의 앞선 관측과 별도로 표시하며, 근거 없는 과거 상태를 생성하지 않는다.
+
+수집 아카이브의 동일 `nativeCode=1000001 / resolution=ATOMIC_COMMIT_UNCERTAIN`은 incidentId 중복 제거 후 **LEAGUE_REWARD_CHEST 1건, TUTORIAL_PROGRESS 1건**이었다. 조회 시각은 2026-10-19 21:10:42.597 UTC, 범위는 PUBLISHED/world `ce68c2b7c6484eaa9b7651ffbf40fccb`다. health67개·단계42개·고유사건38개 가운데 일치2건이며, 성공 업무 분모가 없어 업무별 실패율/빈도 우열을 계산하지 않는다. 최신 health 수신은 조회보다7시간15분51초 전, 관측 사이 최대공백5.819일이다. 따라서 두 업무를 우선 조사 대상으로 삼되 나머지 업무에 장애가 없다고 판정하지 않는다. 누적1000001 counter666(읽기665+쓰기1)을 미확정 사건666건으로 세지 않는다. 수집 로그만 읽었으며 게임 운영 DB·실제 거래 원문은 조회하지 않았다.
+
+### B 배포 게이트·형식 코퍼스와 C 장애 주입
+
+**신규 계정 필수 경로:** 두 owner 주소의 실제 native 부재 표식(nil/Version=`*0`)→첫 계정 생성→로드→저장→재로드→a23 왕복을 별도 필수 케이스로 둔다. 저장된 빈 문자열/잘못된 타입을 신규 계정으로 바꾸는 테스트는 실패해야 한다. 관련 수정은 `c9b71119e38e11d783adce50daa95cbfebfce16b`(10/16 작성, `fix: 신규 계정 로드와 접속 장애 알림 안정화`)이며 `a23a64a6`의 조상임을 Git으로 확인했다. 실제10/18 배포 시각은 사용자 확인 사실이다. 기존 `bootstrap_stored_empty_regression.py`가 부재/손상을 구분하는 회귀를 갖고 있고, 현재 격리 의존 메서드의 fixture 누락을 실제 authored IsolateForLoad 로드로 보완한 뒤2개 PASS했다. 이것은 전체 신규 계정 생성/영속화/Maker 재접속의 통과가 아니며 그 전체 경로는 B3에 추가해 실행해야 한다. 사용자 제공28건/13명/후속기록없는11명은 수집 범위의 관측이며 실제 이탈 여부로 확정하지 않는다.
+
+B1은 로그인 성공의 이미 읽은 메모리 자료에서 field/type/schema/array-length-bucket/codec/bundle **형식만** 수집한다. dynamic map key/ID/문자열/금액/계정 식별자를 제거하는 poison fixture 테스트가 필수다. 계정별 메모리 dedup과 collector build+domain+shape dedup을 사용한다. 외부에서 계정별1회를 증명하려면 가명 식별자가 필요하므로 식별자 금지 조건에서 그 보장을 주장하지 않는다. shape만으로 영수증·교차 참조 유효값을 복원할 수 없어 domain generator는 명세 기반 합성 seed와 참조 규칙을 가진다. 이번 corpus는 기존 fixture+77행 손상+확인된 형식이 중심이며 미접속·희귀·미수집 형식은 미확인이다.
+
+B3 한 명령 gate는 live 기준 commit 인자를 받아 (1) corpus load→보충→save→reload의 정상 kick/격리0·repair 결정성, (2) new-write→live-load/save/reload→new-load, (3) ID삭제/한도축소/alias변경/schema상향 without migrator diff, (4) 정상 host credit 호출·4KB tier 비증가, (5) C 전체 회귀·flag교차를 실행한다. 실패는 nonzero exit와 요약을 남긴다. 새 gate 파일/명령은 아직 미구현이며 작동하는 것처럼 런북에 적지 않는다. host PASS는 Maker 빌드/native/20분 실측을 대신하지 않는다.
+
+C는 서버-only+Maker-only+플래그 이중 제한이며 PUBLISHED는 주입을 무조건 거절한다. 실제 DB를 바꾸지 않고 isolated storage port의 read/response를 주입한다. 주입 대상의 UoW뿐 아니라 archive/journal/공유 mail/운영 inbox 등 종속 producer의 모든 write/delete도 in-memory durable 포트로 고정한다. 주입 세션에서 native writer/delete 접근은 즉시 테스트 FAIL로 만들며, 종료 시 native write/delete0 및 원문 before/after hash 동일을 검증한다. 실제 Maker DB를 변조한 뒤 복원하는 방식은 허용하지 않는다. 77행, 일시코드1000001/4/6,1000005,지연,카탈로그/alias,공유 메일/inbox,reporter불통,진행중UserLeave,OFF전환을 영구 회귀에 등록한다.
+
+| 대표 C 시나리오 | 필수 기대 결과 | 현재 상태 |
+|---|---|---|
+| 6916 경로: 실제 commit 후 실패 ACK/확인 읽기 실패, 나중에 journal 확인 | 빠른 pending 응답·kick0·동일 거래 확정·중복지급0·WRITE_UNCERTAIN→회복 | 현 후보 host 안전성 PASS, 응답6초로 FAIL. 새 구현/Maker/보고 NOT_RUN |
+| 실제 미저장·실패응답, 이후 정확한 이전 상태 확인 | absence만으로 취소/재지급 금지, 같은 frozen 값·증명된 replay 조건만 사용 | 현 후보 host 안전성 PASS, 응답6초로 FAIL. 무응답·새 구현/Maker NOT_RUN |
+| 늦은 ACK+UserLeave/다른 독립 dirty 저장 | 오래된 callback이 다음 상태를 덮지 않음; 퇴장 저장은UserLeave에서 끝, 해당key 보존 | NOT_RUN |
+| 각각의 pending 상태에서 on→off→on | 신규 replay/repair만 중단, reader·원문·receipt barrier 유지, 재추첨/강퇴 없음 | NOT_RUN |
+| 71 raw backup+설정 repair, backup 없음/있음 | 격리 원문+미수령 참조 보존, 정상 ready 유지 | 결함 host 재현만; 수정 검증 NOT_RUN |
+| 60·63 old/new ACTIVE와terminal·draft/receipt | 의도된 ACTIVE 정책 유지, terminal 권리 삭제0 | 조건부 결함 host 재현만; 수정 검증 NOT_RUN |
+| collector/Discord 불통·queue full·재시작·duplicate·429 | 게임 영향0·report 추가Get/Set0·누락 표시·집계중복0 | NOT_RUN |
+
+대표 회귀는 [합성 fixture](../../tools/msw/fixtures/storage/live_incident_6916_write_uncertain.json)와 기존 [league_ack_persistence_regression.py](../../tools/msw/tests/league/league_ack_persistence_regression.py)에 등록했다. 실제 로그의 확인 실패1회와 현 후보의 pending 경계를 재현하려고 연속3회 주입한 합성 조건을 구분한다. 현 후보에서 3분기(ACK 유실/미반영/늦은 commit)의 kick0·실제 잔액/영수증 기준 지급1회·중복0·최종Ready=true는 PASS, 최초 응답은 모두6초로2초 계약 FAIL이다. 전체파일10개 테스트 실행 exit1(신규 시간검사3개 subtest 실패), 파생 지표 보완 뒤 신규2개 재실행도 exit1이었다. 제품 코드는 변경하지 않았고 skip/expectedFailure로 실패를 숨기지 않았다. native I/O·클라이언트 화면 응답·실제 보고 도착은 이 host 검사의 범위 밖이다.
+
+Maker UI는 Navigate 경로, execute_script마다 normal logs 확인, sourceMap/build와 관측 시간을 남긴다. 플레이북1~10과 새→a23→새 실제 Maker 롤백은 기존 런북에 결과별 PASS/FAIL/NOT_RUN을 기록한다. 아직 실행되지 않은 항목은 임의 PASS로 바꾸지 않는다.
+
+### Cold last-good·롤백·검증 매트릭스
+
+catalog 후보는 전체 세트 검증 후 atomic swap하고 실패가 활성 snapshot을 지우지 않는다. 새 인스턴스에는 메모리 last-good가 없으므로 검증된 immutable snapshot을 배포물에 싣는다. alias는 balancing table이 아닌 저장 사전으로 `(codecId,fingerprint)`별 출시 이력을 보존하며 최신 map으로 추측 decode하지 않는다. 신규 writer는 a23가 읽는 wire/ID 의미를 유지한다. reader와 비활성 writer를 같은 단일 배포에 넣더라도 a23가 못 읽는 형식을 쓸 권한이 생기는 것은 아니다.
+
+| 입력/경로 | 요구 | 현재 새 설계 상태 |
+|---|---|---|
+| a23 정상·구형·현재 대표 사본 | new load→보충→save→reload, 미완료 작업/receipt/보유권 동일 | NOT_RUN(기존3커밋의 제한된127건과 별도) |
+| 새 writer ON→OFF | 동일 저장본 읽기와 안전한 저장, 원문/backup/권리 유지 | NOT_RUN |
+| new→a23 load/save/reload→new | 정상 형식·quarantine/저널 선택키 무시해도 안전, 의미 보존 | host 일부 기존 증거만; 확대host/Maker NOT_RUN |
+| 이미 a23가 거부한 손상 | raw 불변·new 격리, old 기존 거절은 별도 표시 | old 정상로드 성공으로 세지 않음 |
+| old/new shared market/mail/flags 동시 writer | unknown 필드·receipt·revision 보존, stale overwrite0 | 확대경로 NOT_RUN |
+| 지원 못 하는 future/schema/opaque codec | default 저장0, source/참조 보존, bounded decode | NOT_RUN |
+
+새 quarantine/복구 sidecar를 old가 무시해도 안전해야 한다. 그 표식만 있어야 중복 지급을 막는 새 형식은 a23 혼재/롤백 중 금지다. 운영자 repair는 게임측 기존 권한·감사·CAS/UoW를 이용하고 collector에 MSW DB 쓰기 자격을 추가하지 않는다. online reload는 대상 closure의 세대·dirty·미확정 write를 확인하며 unrelated state를 덮지 않는다.
+
+### 단계별 커밋·검증 및 단일 배포
+
+| 단위 | 산출물 | 완료에 필요한 증거 |
+|---|---|---|
+| P0 | 아래77행 정정·leaf rule/의존표·안전 정책 | 정적 근거 및71/60/63 결함 재현 범위 표시 |
+| P1+A | noDB report/60초분모·집계·SEV·회귀·sourceMap | synthetic 규칙/저표본·실제Maker→collector→testDiscord |
+| B | privacy shape/generator/corpus/단일gate | 정상/손상·old/current·credit tier·CSVdiff 회귀 |
+| P2+C | raw backup71·공유메일/카탈로그·원인보존·부트대기 | 손상+다른쓰기 조합과부트권리·원문보존 |
+| P3+C | core7 최소항목/physical/dependency 격리 | 정상진행·독립쓰기·lossless원문·old roundtrip |
+| P4+C | 대표17개군과 전수 handler manifest의 저장형태별2초응답·frozen 후속처리·예외단계/기존dirty보존·client51개군 | latecommit/notcommit/lateack/leave·Batch부분ACK·paid/shared권리·on/off·중복지급0; manifest 미매핑은FAIL |
+| P5 | 접속중reload·운영수리/감사 | 권한·expectedrevision·dirty충돌·미지급권 보존 |
+| P6 | 신규검증shadow/enforce·기능별kill | on/off전후 reader·barrier·새writer안전 |
+| P7 | 현재C11 실제20분·p95/max·HTTP·문서·런북리허설 | exact source fingerprint/계정조건·구버전Maker왕복·PB1~10 |
+
+9/28의7.7크레딧/분은 **과거 기록**이다. 현재 baseline 측정과 패치 후 동일조건 재측정이 필요하며 Get/Set별 bytes/과금구간/native 오류·실패charge 미확정을 함께 보고한다. Maker main의 무관 변경이 섞인 측정이면 clean candidate 실측으로 표시하지 않는다. 라이브1000005 집계는 수집 window/coverage/중복incident를 구분한 별도 운영 증거를 붙인다.
+
+현재 기준 재측정 상태(2026-10-20): 기존 계측 경로로 실제20분 관측을 완료했다. elapsed=1,201.162초, Set226/11.2891분당, Get430/21.4792분당이다. 이 측정의 계정·행동 조건이9/28 C11과 같지 않으므로7.7 대비 증감비/퇴행률을 계산하지 않는다. 이는 청구 잔액이 아닌 기존4,000바이트 크레딧 모델에 따른 계측 합계이며, 상세 시나리오·계정 조건·소스 fingerprint와 계측 보완 커밋 `6716ab79`는 [DB_Optimization_Summary.md](DB_Optimization_Summary.md)의 현재 측정 절을 정본으로 따른다. 이 값은 구현 전 현재 작업 트리의 관측으로서 clean 후보 전체P0~P7+A/B/C의성능PASS가아니다. 신규복원력패치후동일조건P7재측정은여전히NOT_RUN이다.
+
+### P0 확정 분류표 초안 — 77행
+
+이 표는 정적 재검증에 따른 **승인 대상 최종 정책안**이며 런타임 동작 완료 선언이 아니다. `Δ`는 입력 표의 유형·전제·권장 조치에 정정이 있는 행이다. 아래 근거는 `7e1ce194`의 file:line이며 terminal=T, 메모리 격리=I로 표기한 부분은 **현 코드**다. 60·63·66·71만 명시된 isolated host probe가 있고 나머지는 정적 근거다.
+
+경로 약어는 모두 `RootDesk/MyDesk/` 기준이다. PDB=`Shared/Persistence/PlayerDBManagerComponent.mlua`, REG=`Shared/Persistence/PersistenceDomainRegistryLogic.mlua`, BWB=`Shared/Persistence/PersistenceBootstrapWriteBatchLogic.mlua`, REC=`Shared/Persistence/PersistenceRecoveryLogic.mlua`, LAY=`Shared/Persistence/PersistenceAccountLayoutLogic.mlua`, SAVE=`Shared/Persistence/PlayerSaveCoordinatorComponent.mlua`, PCD=`Shared/Persistence/PersistencePayloadCodecLogic.mlua`, TKC=`Shared/Persistence/PersistenceTextKeyCodecLogic.mlua`, ALIAS=`Shared/Persistence/PersistenceCodecAliasCatalogLogic.mlua`, SHAPE=`Shared/Persistence/PersistenceRecordShapeCodecLogic.mlua`.
+
+READY=`Shared/Common/ProjectReadinessLogic.mlua`, CONTENT=`Shared/Catalog/ContentValidatorLogic.mlua`, MIG=`Player/Application/AccountMigrationLogic.mlua`, HOOK=`Player/AccountLoginHookRegistryLogic.mlua`, BOOT=`Player/Application/PlayerBootstrapLogic.mlua`, RESET=`Operator/Application/OperatorAccountResetLogic.mlua`, OPS=`Operator/Storage/OperatorOperationStorageLogic.mlua`, GLOBALMAIL=`Mail/Application/GlobalMailCampaignLogic.mlua`, POLICY=`LiveOps/Catalog/OperationsPolicyCatalogLogic.mlua`, PCL=`Season/Domain/PaidCrystalLedgerLogic.mlua`, CORE=`Player/PlayerCoreDataComponent.mlua`, RMS/RSL=`Player/PlayerResourceMigrationSupportLogic.mlua`/`PlayerResourceSupportLogic.mlua`, MARKET=`Player/Domain/PlayerResourceMarketDomainLogic.mlua`, ENT/COM=`Season/Domain/EntitlementStateDomainLogic.mlua`/`CommerceEntitlementDomainLogic.mlua`.
+
+CDC/CPP/CDL=`Character/State/CharacterDataComponent.mlua`/`Character/Policy/CharacterPersistencePolicyLogic.mlua`/`Character/Domain/CharacterDomainLogic.mlua`, USE=`Skill/Catalog/UniqueSkillEvolutionCatalogLogic.mlua`, PIC/PIS/BIND=`Inventory/PlayerInventoryComponent.mlua`/`Inventory/PlayerInventorySupportLogic.mlua`/`Inventory/Policy/InventoryEquipmentBindingPolicyLogic.mlua`, SDC/SFR=`Squad/SquadDataComponent.mlua`/`Squad/Policy/SpecialFormationRulesLogic.mlua`.
+
+PRS/PJC/PJS=`Exploration/State/PlayerRunStateComponent.mlua`/`PendingJobComponent.mlua`/`PendingJobSupportLogic.mlua`, FSP=`Facility/Policy/FacilityStatePolicyLogic.mlua`, SETTLE=`Exploration/Application/ExplorationSettlementServiceLogic.mlua`, RETAIN=`Shared/Storage/AutoSnapshotRetentionLogic.mlua`, DEFEAT/REWARD=`Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua`/`ManualRewardSummaryDomainLogic.mlua`, PLUNDER=`Exploration/Policy/ManualExplorationRivalPlunderPolicyLogic.mlua`, HIST=`Replay/State/RunHistoryComponent.mlua`, OBJ/OUT=`Objectives/Policy/ObjectiveProgressPayloadPolicyLogic.mlua`/`Objectives/State/PlayerGameplayFactOutboxComponent.mlua`, LEAGUE=`League/State/PlayerLeagueComponent.mlua`. MAIL은1~39행에서 `Mail/Application/GeneralMailLogic.mlua`,40~77행에서 `Mail/State/PlayerGeneralMailComponent.mlua`이다.
+
+| 행 | 정정 | 코드 근거·현재 처리 | 재분류 | 최종 대처안 | 보존·경제·롤백 조건 |
+|---|---|---|---|---|---|
+| 1 | Δ | PDB:255–258는 PlayerComponent/ProfileCode 부재를 `PLAYER_ID_MISSING`으로 종료. 재시도 목록(:816–817)에 없으므로 terminal. | T **가능성**, 원인 미확정. 플랫폼 값 지연인지 구성/생명주기 오류인지 증거 없음. | 소유 엔티티가 유효한 동안 메모리 기반 짧은 readiness 재확인; 부재 지속은 계정 읽기 불가로 보고. 엔티티 소멸이면 작업 중단. | 세션 ProfileCode를 임의 생성하거나 UserId와 무조건 대체하지 않는다. 새 계정 판정·저장 금지. 추가 DB 조회 불필요. |
+| 2 | — | READY:61–113의 전역 카탈로그/콘텐츠 gate 실패 → PDB:261–267 `CATALOG_NOT_READY`; :826–847 최대 시도 소진 후 terminal. | K 유지. 단 준비 지연과 결정적 검증 거부를 구분해야 함. | 부팅 시 후보 전체를 검증한 뒤 immutable catalog snapshot을 설치; 검증된 이전 snapshot 또는 배포물에 포함된 호환 사전 사용. 실패한 기능만 unavailable, 핵심 기본 상태는 열람. | 처음 시작한 인스턴스에 “메모리 last-good”가 없을 수 있다. 유효한 이전 사전 없이 경제 계산을 임의 기본값으로 수행하면 안 된다. |
+| 3 | Δ | BWB:144–154의 BatchGet/페이지 실패 → PDB:813–843. 접두사는 BATCH_GET_/LEGACY_BATCH_GET_이고 1000001/4/6만 재시도; 1000005는 즉시 terminal. | T와 영구 오류/잘못된 인자·타이머 장애를 분리. 모든 `<n>`이 T는 아님. | 알려진 일시 읽기 오류만 재확인. 1000005는 즉시 같은 주기로 반복하지 말고 크레딧 회복 주기로 미룬다. 필수 계정 데이터가 끝내 읽히지 않을 때만 제한 접속. | 읽기 오류 ≠ 빈 계정. 전체 읽기 실패를 영역의 빈 데이터로 치환 금지. 쓰기 미확정의 재전송 정책을 이 경로에 섞지 않는다. |
+| 4 | Δ | REC:109/244/284/290/300은 native code를 잃은 BACKUP_* 실패. PDB:116–117→:398–400→FailLoad, 재시도 없음. COPY와 MANIFEST_COMMIT은 실제 Set 이후 실패. VERIFY는 read code 또는 바이트 불일치를 합침. | T 단일분류 부적절: 인프라, 미확정 백업 쓰기, 무결성 불일치 혼합. | 원인 nativeCode/단계/바이트동일성 보존. 읽기 일시 실패만 자동 재확인; 사본과 manifest 쓰기는 같은 사본 key·동일 bytes로 확인 후 완성. 백업 미완료면 그 마이그레이션 쓰기를 보류하고 안전한 기존 reader로 진행. | “원본 계정은 아직 변경 전”은 맞지만 백업 Set은 이미 실행됐다. 현재 GUID prefix(REC:271)를 새로 만들며 반복하면 사본 키·크레딧이 누적된다. VERIFY 바이트 불일치를 T로 재시도해 덮어쓰지 않는다. |
+| 5 | Δ | BWB:208–212는 code≠0뿐 아니라 code=0/불완전 ACK도 BOOTSTRAP_WRITE_*; PDB:802는 이 접두사를 UnsafeSession으로 전환. `BOOTSTRAP_OWNER_GONE`은 PDB:118에서 **owner 쓰기 전** 반환하며 :802의 Unsafe 조건에 없음. | T/쓰기 결과 불명/소유 엔티티 소멸을 분리. | 최초 payload·물리 key·거래 ID·사본 ID를 동결해 확인/roll-forward. owner 소멸이면 해당 세션 작업 중단. 재로드 결과로 실제 커밋 여부를 정산. | “재로드=재시도”만으로 안전하지 않다. 신규 GUID, 첫 지급, 사본, 마이그레이션을 다시 계산하면 중복·identity 변경 위험. 결과 불명에서 무조건 이전 메모리로 롤백 금지. |
+| 6 | Δ | PDB:418–425의 Characters 보정 Save 실패; SAVE:933–945는 이 reason을 chest 예외로 취급하지 않아 먼저 ATOMIC_COMMIT_UNCERTAIN/BlockUnsafeSaves가 가능. | 단순 T 아님. 명시적 거부/일시 IO/결과 불명 분리. | run-lock 보정 자체를 고정된 업무 작업으로 보류하고 해당 대원/run/job 쓰기만 차단; 같은 정답의 커밋 확인 후 접속 중 해제. | 재로드마다 대원 보정 재생성 금지. 기존 run/job 참조가 읽히지 않으면 잠금 해제의 정답도 알 수 없다. 경제 동작을 조기 허용하지 않는다. |
+| 7 | Δ | RESET:444–448는 매 로그인 inbox 읽기 실패를 FailLoad. OPS:50–69는 읽기/stale를 STORAGE_READ_FAILED로 축약하며 RECORD_INVALID와 구분. SharedStorageLogic:121–136 내부 3회 재시도는 이미 존재. | T는 실제 저장소 실패만. 현재 코드는 native cause 손실. | hook의 원인 코드 보존; 정상 inbox 미확인일 때 bounded/background 재확인. 이미 실행/불명인 리셋 작업은 해당 durable job·receipt로 재개하고 경제 쓰기 barrier 유지. | hook 전체를 무조건 다시 실행하지 않는다(선행 hooks 지급/정산 포함). 운영 리셋을 무시하고 쓰기를 열면 기존 진행을 다시 덮어쓸 수 있다. 자체 계정 lease/세션 소유권 구현 금지. |
+| 8 | Δ | GLOBALMAIL:227–234는 state 실패 또는 stale에 throw → HOOK:38–41 false → PDB:451–452 LOGIN_HOOK_FAILED. | T/K/A/E 가능: stale/읽기 실패뿐 아니라 공유 문서 검증 실패도 전달될 수 있음. | GeneralMail claim/변경을 격리하고 나머지 로그인 허용. 전역 캠페인 최신 상태와 개인 claimed/receipt를 함께 확인한 뒤 해당 메일 기능 자동 해제. | stale last-good만으로 폐기된 캠페인을 지급하면 안 된다. “읽을 수 있음”과 “지급 가능한 최신 상태” 분리; 전역 메일을 신규/빈 캠페인으로 저장 금지. |
+| 9 | — | MAIL:13–17 descriptor.warnBytes 부재 throw; POLICY:63–65 OperationsPolicy 불가 throw. HOOK:38–41가 catch하면 최종 LOGIN_HOOK_FAILED. | K 유지; 어느 호출에서 throw하는지에 따라 다른 바깥 wrapper code 가능. | 전역 policy/catalog 오류를 사전 검사하고 해당 기능 정책을 validated fallback에서 제공. 정책 unavailable은 유저 데이터 오류로 분류하지 않는다. | warnBytes=0, 제한=0 같은 임의 fallback 금지. 검증된 정책 snapshot이 없으면 해당 쓰기 기능만 막는다. |
+| 10 | — | PDB:431–435 ReportLoginWriteBudget 실패면 terminal. 이 시점은 bootstrap/reconcile 쓰기를 이미 실행한 뒤다. | K(코드 회귀) 유지. | budget 초과는 경보/측정 사건으로 전환; 이미 성공한 계정 로드를 되돌리지 않는다. 초과를 유발하는 반복/추가 쓰기 경로를 차단. | 비용 gate 해제와 중복 지급 gate 해제는 다르다. 성공 ACK와 receipt는 보존; 단순히 count를 초기화해 숨기지 않는다. |
+| 11 | Δ | BOOT:31/42/56/71/76/82/94 직접 FailLoad. PRS:1068–1077는 draft 읽기 실패와 형식/owner 불일치를 SETTLEMENT_DRAFT_INVALID로 합침; SETTLE:629–635도 동일 문제. | D뿐 아니라 T/A/E/K 및 미확정 지급 혼합. | 최초 원인 보존. run/job/draft별 보류, 관련 정산·환불·대원 lock·receipt pruning 차단. 일시 읽기는 백그라운드 재확인; 형식 손상은 raw 보존/수리 후 재검증. | 미수령 보상을 삭제하거나 “실행 불가→포기”로 바꾸지 않는다. draft가 없다는 사실만으로 지급 미완료/환불 가능을 추정하지 않는다. |
+| 12 | — | RETAIN:213–215는 모든 SaveArchive 실패를 AUTO_ARCHIVE_SAVE_*로 포장. :259–281 codec/chunk 저장 실패 전파. 원표가 지정한 CHECKPOINT/JOURNAL *_LIMIT은 결정적. | C 유지(지정 LIMIT 계열 한정); AUTO_ARCHIVE_SAVE 전체는 T/A/E도 포함. | 제한 초과 archive는 해당 기록 저장/정산만 보류. 과거 읽기 한도와 신규 쓰기 한도를 분리하고, 보상 영수증과 재생 기록의 결합을 풀어도 되는지 검증 후 독립화. | 리플레이 버리기로 정산을 강제 성공시키지 않는다. 이미 존재하는 보상/draft/receipt 참조는 보존. 새로운 archive 형식은 old reader 검증 필요. |
+| 13 | Δ | RESET:447의 INBOX_INVALID, :467–498의 job/receipt 읽기 또는 cleanup 미완료가 :520 ACCOUNT_RESET_INCOMPLETE; 예외도 같은 코드. | D 단일분류 아님: E/A/T/결과 불명/코드 예외 혼합. | 운영 작업 기록·계정 resetEpoch·receipt·공유 cleanup 상태를 기준으로 작업별 자동 정산; 결정적 불일치는 운영자 수리. 경제 변경을 안전하게 열 수 없는 동안 열람/무보상 기능만 허용. | “강퇴는 없애되 리셋 fence도 삭제”하면 안 된다. authorized reset 결과가 불명인 상태의 일반 저장은 원본과 새 상태를 교차 덮어쓸 수 있다. |
+| 14 | — | BWB:117–128은 nil+Version=*0와 저장된 빈값/잘못된 타입을 구분. :159–161는 격리 가능한 key만 격리, 그 외 terminal. | E 유지(저장 값이 잘못됨); native 타입 계약 이상은 별도 진단. | 영역 opaque raw 보존, writer 차단, 검증된 독립 기능만 활성화. null/empty를 신규 기본값으로 치환 금지. | 현재 ValidateLoadedPayloads는 첫 오류만 반환한다. 복수 손상 입력에 대한 재현 필요. 물리 bundle의 원문과 legacy shadow authority를 그대로 유지. |
+| 15 | — | PDB:197–202 반환계정 missing key는 6개 격리/7개 terminal. :300–305는 격리 제외 후 key count 재검증. | D 유지. 다만 구버전에 실제 없던 신규 영역이면 A(명시적 migration 필요). | 기존 버전이 증명된 경우에만 additive migration. 그 외 missing domain은 unknown으로 격리하고 계정 진행을 독립 경로로 제한. | “없음=0개/미수령” 금지. schema/마이그레이션 증거 없이 인벤토리·영수증 생성 금지. 신규·복귀 판정 경계 회귀 필수. |
+| 16 | — | BWB:173–179 stable owner가 비었을 때 legacy owner 읽기, legacy 기본 key set 일부면 LEGACY_USERID_PROFILE_PARTIAL; terminal. | D 유지, 이전 owner 식별/주소 전환 이슈도 포함. | legacy 원문을 authoritative 후보로 보존하고 읽을 수 있는 부분만 열람; 안정 owner로의 부분 복사·신규 계정 생성은 금지. 명확한 source와 완전성 확인 후 이관. | 다른 owner keyset을 합쳐 빈 구간을 채우면 안 된다. 두 주소에 존재하는 데이터의 최신성/receipt 정산을 별도로 증명해야 함. |
+| 17 | Δ | LAY:38–81, :93–94는 Core bundle 오류 거부. :207–213의 예외는 Quest만이라 Core+Resources terminal. | E 중심이나 FORMAT/필드/멤버 수는 A 또는 D/K도 가능. | Core+Resources 물리 bundle 전체 보존·쓰기 차단. 검증되지 않은 wallet/identity 없이 경제 진행 금지, 독립 데이터 열람/무보상 기능은 제공. 알려진 출시 wrapper는 명시 reader로 지원. | 오래된 Resources shadow key로 fallback 금지(:39). 두 영역이 한 물리 key이므로 field 분리 전에 sibling 원문 보존을 증명해야 한다. |
+| 18 | Δ | LAY:211–222는 Quest bundle decode 실패 시 Quest/Achievement/Outbox 제거한 임시 view를 만들고 physicalConfirmed는 원문 유지. REG:377–379는 ActiveRun/PendingJobs도 차단. | E뿐 아니라 A/C/D/K 혼합 가능. | 현재 그룹/경제 종속성 barrier 유지, 원인별 재로드·해제 추가. 그룹의 정상 member만 쓰려면 원문 보존 serializer 검증 선행. | shadow legacy key를 재활성화하면 이전 수령 상태로 되돌아갈 위험. REC 전체 재해독을 고치지 않으면 로그인 쓰기에서 terminal 가능. |
+| 19 | Δ | LAY:41 하드 280000, :76 descriptor.maxBytes를 **읽기에도** 적용. descriptor nil도 MEMBER_LIMIT에 섞임. | C/K(설정) 및 descriptor 구성 오류 K. | 과거 허용 크기는 안정된 reader envelope로 지원; 신규 write budget과 분리. 초과 항목은 읽기 가능한 경우 열람하면서 추가 쓰기/성장만 차단. | 무제한 해독은 금지: CPU/메모리/압축 팽창 상한은 유지. 원문 크기가 플랫폼 저장 한도와 다르면 단순 한도 제거로 해결 불가. |
+| 20 | Δ | PCD:213–220 input/JSON; REG:402–405 pcall 예외를 PERSIST_CODEC_EXCEPTION으로 포장하고 6개만 격리; PDB:334–338 나머지 terminal. | E뿐 아니라 CODEC_EXCEPTION은 K(코드/카탈로그 호출 예외)도 가능. | raw를 opaque로 보존하고 smallest safe domain/physical closure 차단. 오류 context/ruleId를 보존해 parser 손상과 구현 예외를 구분. | 예외를 모두 “깨진 데이터”로 분류하면 정상 유저를 불필요 격리. decoder 실패에서 빈 logical JSON 저장 금지. |
+| 21 | Δ | PCD:264–289/:296–316/:397, TKC:323–331/:832–833은 codec 불일치·future schema·잘못된 wrapper 필드를 같은 계열로 거부. | A만 아님: 잘못된 domain codec/invalid type은 E/K 가능. | 확인된 출시/reader-first 버전만 해독, unknown version은 raw 그대로 보존·write 차단. 변경 없는 known raw의 읽기와 semantic schema 검증을 분리. | future schema 번호를 현재 버전으로 낮추는 “관대한 읽기” 금지. a23a64a6가 새 wire를 읽지 못하면 writer는 off 유지. |
+| 22 | Δ | ALIAS:105 행수, :167–202 codec별 사전/지문, TKC:333–336 저장 지문 일치 필수. READY:61–104에 alias **전용** 검사 없음. 하지만 READY:108→CONTENT:631→:103–117의 Manifest 존재/EXACT 행수/PK 검사는 있음. | K/A 유지하되 “행 하나→Characters·ActiveRun 전부 지문변경”, “준비 검사 없음” 단정 정정. | 출시 `(codecId,fingerprint)` 사전 불변 및 이전 reader 보유. 새 alias는 새 codec ID/reader-first. typed alias 검사와 저장 fixture 호환 검사를 배포 gate에 포함. 검증된 fallback snapshot은 부가 방어. | Manifest 미갱신 행 추가면 전역 CATALOG_NOT_READY. Manifest 갱신+기존 codec 사전 변경이면 **그 codec** 기존 wrapper가 실패. 전역 fingerprint 비교를 단순 제거하면 alias 재매핑으로 재화/진행 의미가 바뀔 수 있다. |
+| 23 | Δ | TKC:343–347 ALIAS_PREFIX는 앞선 punctuation 검증과 내부 escape 불일치; :374–379 token/inner schema 거부. | ALIAS_PREFIX는 K(불변식/구현), ALIAS_TOKEN은 E/K, SCHEMA는 A/E 가능. | 모르는 alias token은 값으로 추정하지 않고 원문 보존; correct frozen dictionary reader 적용 가능 여부 확인. 데이터 손상만 운영 수리, 코드 불변식은 패치. | UNKNOWN alias를 삭제하거나 raw property로 저장하면 의미 유실. 원문 byte 기반 fixture로 old/current reader 결과 일치 필요. |
+| 24 | Δ | TKC:669–747 checksum/stream decode, :821–843 envelope; PCD:268–275/:300–307 envelope limit. | E 중심이나 SCHEMA/CODEC/ENVELOPE_FIELDS는 A/K, 크기 상한은 C. | checksum/stream 손상은 immutable raw 격리 및 검증 가능한 원본 복원; known format 확장은 별도 reader; 과거 크기는 bounded compatibility reader. | checksum 오류에서 부분 decode된 보상을 사용하거나 숫자를 보정하면 안 된다. hard expansion guard 유지. |
+| 25 | Δ | PCD:234–258는 EXPLORATION_RECORD_* envelope reader를 **직접** 분기; SHAPE:166–247 구조/범위 검증. ActiveRun descriptor에 주어지면 reachable. | E/A/C/K 혼합. “도달 가능성 낮음”은 근거 없는 빈도 추정이라 제거. | account ActiveRun로 허용된 wire인지와 archive record wire인지 명시 경계 유지; 알려진 fixture만 통과. 실패 원문/외부 참조 보존하고 해당 run만 보류. | 단순 decoder 통과는 PlayerRunState 의미 검증 성공이 아니다. record.root가 run인지 추정 변환 금지. |
+| 26 | Δ | TKC:123 및 :217–229 rowFormat/shape/size 거부. :48은 **encoder**의 logical size gate; :229는 reader size gate. 현재 RunHistory 격리. | PERSIST_HISTORY_LOGICAL_SIZE는 C, ROWS는 E/A/C 혼합. | 기록 단위 격리가 정확한 경계를 복원할 때만 해당 기록 제한, 그렇지 않으면 RunHistory 전체 read-only; 정산 receipt 종속성 유지. | reader size만 완화할 때도 1MiB 이상의 팽창 안전 검토. 모든 history 삭제/entries={} 저장 금지. |
+| 27 | — | REG:247–256 descriptor schema와 동등 비교; :288–295 validation 실패의 6개는 격리. primary는 MIG:17–27 마이그레이션 후 이 gate에 도달. | A 유지하되 모든 이전 schema가 바로 실패하는 것은 아님(기존 migrator 존재). | 버전별 reader/migrator와 catalog schema 전환을 묶는다. 새 enforcement는 shadow 가능하나 기존 경제 안전 guard는 유지. unknown/future는 writer 차단. | CSV schemaVersion만 올리면 구·신 reader 양쪽이 거부할 수 있음. “shadow에서 schema mismatch도 저장 허용”은 금지. |
+| 28 | Δ | PCL:109–114는 core2 ledger 검증; core1 이외 또는 core1+기존 ledger 거부. | A 중심이나 schema1+ledger 불일치는 B/E도 가능. | 알려진 과거 schema만 lossless migration; future/모순 상태는 PlayerCore 및 유료·관련 wallet 기능 보류, 검증 가능한 비경제 경로 계속. | schema를 낮춰서 ledger를 다시 만들면 과거 결제 합계/첫 구매 이력 중복 또는 손실. |
+| 29 | — | PCL:106–107는 Core **또는 Resources**가 table 아님. PDB:143–148는 publicOwner 보충 입력 부재/비table. 실제 일부 입력은 더 앞선 codec gate에서 거부됨. | E/D/내부 K로 분리 필요. | 원인 domain/단계를 보존, 값이 불명인 경제 영역만 안전 closure로 묶어 보류. 기본 ledger 생성 금지. | 이 코드만 보고 “Core 손상”으로 단정하면 정상 Core까지 잘못 수리. Resources.appliedOps가 legacy ledger 증거라는 의존성 유지. |
+| 30 | — | PCL:57–82 합계·epoch·receipt 검증; :110–111/:139 PAID_LEDGER_INVALID. | B(불변식 위반) 유지, 과거 버그 원인 단정 금지. | 유료 원장/해당 지갑·결제 사용 차단, 읽을 수 있는 무관 데이터 열람 허용. immutable purchase receipt/공유 증거를 대조한 운영 수리만. | total을 receipt 합으로 임의 재계산하거나 coverage를 COMPLETE로 올리면 안 된다(legacy archive는 부분 집합). |
+| 31 | — | PCL:119–136는 old appliedOps를 읽고 :125에서 **coreData.ownerProfileCode를** receipt에 주입; :131 불변식 거부. :148–152는 owner/purchase/product 일치를 authoritative 검사. | B/A 유지. **“세션 owner로 명확히 수리 가능” 권고 삭제.** | missing owner는 stable storage address, core identity, 구매 ID/기존 receipt 등 독립 증거가 일치하는 명시 migration에서만 복원. 증거 없으면 해당 결제 영역 보류·운영 수리. | 현재 접속 계정이라는 사실만으로 과거 receipt의 소유자가 확정되지 않는다. legacy UserId→ProfileCode 이관·운영 복원·공유 문서와 혼동 가능. firstPurchase=true나 금액 추정 금지. |
+| 32 | Δ | CORE:33–39 initialized/owner/publicOwner/ledger 필수. PDB:362 초기 Hydrate가 :370 publicOwner 보충보다 앞섬. EnsurePublicOwnerIdPayload(:150–158)는 publicOwnerId만 생성하고 initialized는 보충하지 않음. | A/D/B 구분. **순서 역전은 확인**, “initialized도 새 GUID로 명확 수리”는 틀림. | publicOwner 미도입임이 증명된 출시 schema migration에서만 보충을 첫 strict validation보다 앞에 이동. 이미 발급된 식별자 손실이면 기존 snapshot/참조로 복원, 불명은 identity 쓰기 차단. initialized는 별도 증거 규칙 필요. | `Shared/Storage/AsyncSnapshotLogic:63`은 snapshot ID를 publicOwnerId에서 만들고 League 등록/roster가 참조한다. 이미 발급된 ID를 새로 만들면 유저가 이중 등록되거나 이전 참조 유실. 최초 생성 ID는 거래별 동결/멱등 필요. |
+| 33 | Δ | RMS:264–271 missing/잘못된 scalar/future를 구분, MIG:47–52 DOMAIN_MIGRATION_FAILED+detail로 반환, terminal. | future/known historical mismatch A; missing/invalid type은 D/E/B도 가능. | wallet을 추정하지 않는 Resources 격리, 지원되는 과거 schema만 migration. 안전한 비경제 읽기는 별도 projection으로 제공. | 원표 “격리 유지(core라 T 유지)”는 서로 모순. 현재는 terminal이고 목표는 unavailable 기능으로 전환. schema 누락을 임의 현재 버전으로 채우지 않는다. |
+| 34 | Δ | RMS:187–210은 present map의 type/schema 검사. wallet/appliedOps/financialOps/energySpendAmounts/energyRefunds 등 포함. unversioned table는 :211–212→:285–287에서 이미 header만 보충. | future=A, 타입/잘못된 header=B/E. header 없는 알려진 table는 현재도 허용. | 유효한 legacy table의 header 추가만 허용; unknown map/future는 해당 경제 기능과 receipt 의존 작업 보류. 도메인 전체 재저장 시 raw subtree를 보존할 수 있는지 별도 증명. | appliedOps/financialOps를 기본 map으로 바꾸면 중복 지급·환불. unknown entries를 canonical serializer가 떨어뜨리지 않도록 검증. |
+| 35 | Δ | RMS:207–238 tutorialState/mutationConfigs/dungeonProgress 등 검사; :240–256 **audio/display의 알려진 손상은 이미 presentationRepairs**, future는 거부. RSL:327–333 tutorial에는 rewardGranted/grantGeneration이 있음. | A/B/E 혼합, **모두 비경제라는 분류 오류**. | audio/display만 명시 기본값 수리+원본 사본. tutorial UI 단계와 reward receipt 분리; dungeon unlock·mutation difficulty는 보상/진입 의존 기능만 차단. known old maps는 무손실 reader. | tutorial rewardGranted 초기화는 재지급 위험. dungeonProgress 기본화는 콘텐츠 접근 손실, mutation 기본화는 보상/난도 변경. 미래 audio/display 원문을 현재 schema로 낮추지 않는다. |
+| 36 | — | RMS:54–56 accelerator 합산의 정수/overflow, :164–166 misfiled gold source+destination 합 검증, :203–204 paid share 검증. | B(불변식) 유지. known valid 과거 값에는 이미 별도 결정적 migration이 존재. | invalid source/destination 값은 지갑 기능 격리 및 증거 기반 운영 수리. 기존 검증된 1:1 이동 규칙은 source/destination과 receipt 보존 검증을 붙여 유지. | 자동 금액 clamp, 음수→0, paid/free 합산 추정 금지. 실패한 migration에서 일부만 변형한 메모리를 저장하면 안 됨. |
+| 37 | — | RMS:76–77 wallet catalog, :276–277 economy catalog; ENT:13–14 COMMERCE_CATALOG_NOT_READY를 RMS:404–406이 code 없이 축약. MIG wrapper로 terminal. | K 유지. missing data(ENT:10–11)는 별도 원인. | 카탈로그 typed readiness/fallback, 원인 code 전파; 관련 wallet/entitlement 동작만 unavailable. 정상 저장값을 재해석/삭제하지 않는다. | catalog 기본 wallet로 기존 wallet을 대체하면 안 된다. fallback의 가격/보상/권한 변경이 기존 금액을 재평가하지 않도록 고정. |
+| 38 | Δ | RSL:307–310 gold/wallet, :347–354 energy 정수·catalog cap/interval 동등성 검사. | 음수/비정수는 B; cap/interval mismatch는 K/A. | amount/current는 추정 수리 금지. catalog 소유 cap/interval은 검증된 정책 migration으로만 갱신하며 current overflow 보존(RMS:114–121). 손상 통화와 사용하는 기능만 보류. | 전체 지갑이 같은 physical bundle이면 독립 쓰기에도 원문 병합 검증 필요. energy=0/full로 치환하면 비용·기존 보유량 변경. |
+| 39 | — | RSL:321–324 MARKET_BID status/ack 검사, MARKET:28–36 owner/listing/amount/debit/fingerprint 검사. | B/D/A 가능(잘못된 값·공유 문서 불일치·과거 형식). | 해당 market operation과 gold/환불/재입찰을 묶어 보류. account financialOps와 shared listing/bid journal 증거로 정산 후 자동 해제; 독립 컨텐츠만 허용. | fingerprint를 현재 값으로 다시 만들거나 receipt를 버려 “통과”시키면 안 된다. debit 완료 여부를 모르는데 환불/재차감 금지. a23a64a6의 status/receipt 의미 유지. |
+| 40 | Δ | convenience 검증 — RSL:361~372 → T. ENT:44는 루트 헤더를 1로 쓰며, :49~80은 만료/일일 지급 기준도 보충한다. | A 유지, B도 포함. **단순 비경제 헤더 아님**. | 누락된 과거 헤더만 명시적 버전 증거로 보충. 미래 헤더·월정액·claims 손상은 해당 권리/지급 기능 격리. | COM:9~20에서 `lastDailyGrantDay`가 매일 크리스탈 중복 지급을 막고 :32~44에서 만료 시각이 구매권을 결정. 0/-1/default 추정 및 미래 schema를 1로 낮추기 금지. |
+| 41 | Δ | tutorial/appearance/pity — RSL:306,315~335,356~359 → T. RMS:313~345,402~403에는 기존 보충/보정도 있음. | B/A 혼합. **전부 비경제라는 분류 취소**. | 순수 화면 필드만 읽기 projection으로 fallback. tutorial ACK 세대·지급 표식, 보존된 pity는 원문 유지하며 그 기능 격리. appearance의 소유권/선택 범위를 확인한 뒤 표시 값만 한정. | 현재 `TutorialProgressSupportLogic:15~20`은 지급을 제거하고 ACK만 기록한다. 그러나 과거 지급 계약/롤백이 안전한지는 별도 검증 필요. pity는 현 코드의 소비 참조를 못 찾았고 보존 필드만 확인: 0으로 초기화할 근거 없음. presentation repair는 음량/화면 전용이라 그대로 확대하면 안 됨. |
+| 42 | — | CHAR schema 계열 — CDC:169~190, CPP:11~13,33~35 → T. | A 유지. | 알고 있는 과거 버전은 정확한 reader/migrator. 미래 영역 헤더는 영역 쓰기 중단; 미래 대원 하위 버전은 그 대원만 격리. | 미래 버전 숫자 강등 금지. 보유권·성장·영수증 해석을 변경하지 않음. |
+| 43 | — | CHAR_META/RECEIPT_STATE — CPP:10,15~19,30~39 → T. | B 유지; 잘못된 타입은 E 성격도 있음. | rosterExtraSlots 등 구매 가능 권리와 appliedOps는 경제 상태. 훼손된 권리/영수증에 의존하는 모집·거래·성장만 차단, 확실한 대원 열람은 허용. | 메타/영수증 빈 맵 생성 금지. 원문 및 중복 지급 방지 이력 유지. |
+| 44 | — | CONTENT_REFERENCE_UNRESOLVED — CDL:64~118, USE:260~281 → T. | A 유지; 원인이 CSV 삭제면 K 병행. | unknown ID 원문을 유지하는 reader. 확인된 alias만 매핑; 해당 스킬을 소비하는 전투/성장 진입 제한. | 슬롯/숙련도/습득 이력을 지우거나 랜덤 대체 금지. old reader가 ID를 못 읽는 경우 writer가 바꾸지 않아도 구버전의 기존 실패는 남음. |
+| 45 | Δ | migration CATALOG_NOT_READY / lifecycle nil — CDL:64~68, CDC:48~50 → T. | K 유지. | 서버 시작 preflight+검증된 내장 last-good snapshot. 해당 콘텐츠만 준비 실패로 분리. | PDB retry 문자열은 정확히 `CATALOG_NOT_READY`만 인식하고 migration은 도메인 코드로 감싸짐. 런타임 캐시만 last-good으로 두면 새 서버의 잘못된 배포를 막지 못함. |
+| 46 | Δ | UNIQUE_SKILL_HISTORY_INVALID — USE:267~289 → T. | B/A/K 혼합. stage 감소뿐 아니라 슬롯 타입/보유 stage/선택 소유 불변식도 포함. | retired ID/과거 stage만 관대한 reader로 유지. 습득 이력이 모순이면 슬롯 또는 대원의 skill 권한을 격리. | 범위 검사 전부 해제하면 미보유 스킬/단계가 활성화됨. history를 맞추기 위한 무료 습득/삭제 금지. |
+| 47 | — | UNIQUE/SKILL slot 오류 — CDL:95~104 → USE:332~386 → T. | B 유지, catalog drift는 A/K. | 해당 슬롯을 unavailable로 projection, 권한 불명인 슬롯의 장착·소비·전투 효과만 차단. | 원문 ID·metadata·숙련도 보존. 그냥 빈 슬롯으로 저장하면 이력 손실. Dedicated selection 오류가 모두 부트에서 호출되는 것은 아님: boot가 직접 호출하는 것은 OWNED_UNIQUE 5번 슬롯 검증. |
+| 48 | Δ | 대원 행 범위/타입 — CDC:52~88,142~145 → T. | B 유지, potentialCap 축소는 K. | 대원 단위 격리; 그 대원을 참조하는 편성/장비/작업/시장 항목만 dependency closure. 숫자/스탯/부상 추정 보충 금지. | 대원은 유료 획득·거래 자산이므로 **비경제 하위 데이터 예시로 쓰면 안 됨**. CDC 검증 전에 CDL:167~176에서 합산 등이 먼저 예외 날 수 있어 선행 분류 필요. |
+| 49 | Δ | 표시용이라고 묶은 선택 필드 — CDC:92~115 → T; CDL:179~180은 personality 타입이 틀리면 먼저 예외. | B 유지하되 **필드군 분리**. | displayName/baseName 등 순수 표현은 읽기 fallback+원문 유지. equippedUniqueSkillId·identityVersion·marketAssetId·성향/appearance의 권리 관련 부분은 별도 격리/판정. | nil 삭제가 유일 수리라는 결론 취소. 장착 스킬·시장 자산 ID·정체성 버전까지 포함되어 있음. 원문 복사 없이 삭제 금지. |
+| 50 | — | characterId/marketAssetId 중복·희소 배열 — CDC:138~157 → T. | B 유지. | 같은 ID의 모든 충돌 후보와 참조를 격리. 키가 고유한 나머지 대원만 읽기/안전한 명령 허용. | 임의 첫 행 선택, 배열 압축 후 중복 제거, 새로운 ID 발급 금지. 공유 시장 소유권 대조 필요. |
+| 51 | — | marketAcquisitionReceipts — CDC:130~135 → T. | B 유지(A future header 포함). | listing 단위 영수증을 격리하고 해당 자산 import/재지급/매각 차단. 범위를 결정 못 하면 시장 수신 영역 차단. | receipt 누락으로 간주하면 재수령 가능. item과 receipt 둘을 함께 검증. |
+| 52 | — | INVENTORY schema 계열 — PIS:973~995 → T. | A 유지. | 상위 미래 형식은 Inventory 쓰기 차단; 알 수 있는 하위 지점만 보존 reader+부분 불가 뷰. | stackable·장비·잠재 선택·appliedOps 모두 포함. unknown branch를 현재 버전으로 저장 금지. |
+| 53 | — | INVENTORY_STATE/DUNGEON_ONLY/SCROLL_BALANCE — PIS:35~60,97~100,988 → T. | B 유지; header 미래는 A. | 잘못된 개별 장비/잔고/원문 backup 충돌을 격리하고 그 자산 이동/사용/변환 차단. | 소모품 수량 추정·negative→0·동일 백업에 중복 가산 금지. 이미 옮긴 값과 원문을 함께 보존. |
+| 54 | Δ | v2 items/equippedByCharacter 누락 — PIC:84~88 → T. PIS:1005~1025의 기본 생성은 v1에만 존재; :1106은 binding repair 호출. | D 유지. | items 누락은 holdings 격리. equipped map 누락도 그대로 보존하고 장착·판매·분해·전투용 snapshot을 차단. 항목의 기존 binding에서 **유일 재구성 가능함을 증명한 경우만** 원자 수리. | BIND:53~58은 equipped map을 권위로 삼아 map에 없는 모든 `boundCharacterId`를 `""`로 바꿈. 따라서 `{}` 보충은 장착 해제/판매 제한 해제를 유발할 수 있어 유일 수리가 아님. |
+| 55 | — | SQUAD_RULE_NOT_READY/ID_POLICY — SDC:144~145,211~214,231~234 → T. | K 유지. | preflight+last-good squad policy; 미준비 편성 기능만 비활성. | 카탈로그 수/ID 정규화 변경은 기존 편성·pending job reference를 함께 비교해야 함. |
+| 56 | Δ | SQUAD_SCHEMA / nil payload — SDC:147~160 → T. | A는 unsupported schema에만, nil/파싱불가는 E/D로 분리. | 알려진 nil/2→1 역사적 형식만 기존 호환 경로 유지. unknown 형식은 편성/그 편성 쓰는 콘텐츠 격리. | schema 누락을 단순 신규 취급 금지. 현재 2→1 예외를 모든 future version에 일반화 금지. |
+| 57 | Δ | SQUAD_ID_CONFLICT / SPECIAL_* — SDC:206~219, SFR:71~97 → T. | ID충돌 B/D, special future header는 A. | 충돌 편성/특수 편성만 보류. alias 충돌 원인 수정 후 자동 reload. | 한쪽 삭제하거나 생성 ID로 바꾸면 run/job 참조가 다른 편성을 가리킬 수 있음. |
+| 58 | Δ | POST_MIGRATION_INVALID / DATA_VERSION — SDC:41~62,98~135,162~191 → T. SDC:448,522 및 `SquadApplicationLogic:64`가 version을 command guard로 사용. | B 유지; count/limit CSV 축소 K. | 순수 저장 프리셋은 원문 유지한 unavailable 뷰. 멤버 중복은 해당 편성 격리. 잘못된 `version/dataVersion`은 초기화하지 말고 권한/명령 세대 보류. | SDC:391~399는 **명시적 대원 퇴장 때** 그 대원 포함 프리셋을 삭제하는 업무 규칙으로, 로드 실패를 임의 삭제하는 근거 아님. SDC:243~249가 squadCount 초과 편성을 자르는 기존 위험도 별도 호환 테스트 필요. |
+| 59 | Δ | LIFECYCLE_* / job squad conflict — FSP:7~65, PJC:118~120,142~145 → T. | future schema A, state B, 충돌 D/B. | 작업·시설권·영수증별 격리. 비용/환급 snapshot을 가진 작업은 보상/환급/재실행을 보류하고 일관된 나머지 기능 허용. | FSP:29~30의 appliedOps/retirementRewardTotals와 :41 비용/환급은 경제 데이터. 빈 lifecycle로 재생성 금지. |
+| 60 | Δ | PendingJobs ephemeral header — PJC:666~670 → PJS:1046~1069 → T. | B/A/K 혼합. **검증하는 ephemeral과 폐기하는 legacy는 다름**. | ephemeral 현재 헤더의 모순은 해당 job 격리. 과거의 추가 필드만 의미가 확정되면 읽기 보존. 멤버 수는 저장 시 frozen policy 기준으로 읽기. | PJS:1183~1187 폐기는 non-ephemeral auto 전용이며 상태를 가리지 않음. legacy CLAIMABLE/SETTLEMENT 지급권을 보존하고 확인하기 전 삭제 불가. 현재 ephemeral SETTLEMENT/draft는 :1176이 보존함. |
+| 61 | Δ | PATCH/DEFEAT/PLUNDER_POLICY/GRADE — PRS:666~677,733~736; DEFEAT:54~139; PLUNDER:14~35 → T. | **전부 K 아님**. 저장된 policy 알고리즘 미래=A, frozen policy 타입/숫자 오류=B/E, grade catalog 부재=K/A. | 카탈로그 자체 오류만 last-good. 이미 저장된 run의 frozen policy는 supported-version reader, unknown/corrupt는 run 단위 보류. | 현재 카탈로그로 frozen 보상/부상 정책을 덮으면 정산 의미가 변함. last-good 교체가 모든 코드를 해결하지 않음. |
+| 62 | Δ | COMBAT/PLUNDER/RECOVERED_RESOURCE — DEFEAT:143~157,261~265; PLUNDER:65~73; REWARD:324~346 → T. | B 유지, `RECOVERED_RESOURCE_SCHEMA_INVALID` future는 A. | run별 정산 보류, 회수 재화/전투중복 ledger/부상 증거 그대로 보존. 단순 trace만 독립 가능한지 분리. | **비경제 예시가 아님**. 지급·재화·영수증과 연결되므로 0 채우기나 임의 승패 확정 불가. |
+| 63 | Δ | ActiveRun state/version/owner/member — PRS:392~463 → T. legacy body cleanup PRS:321~335. | B/A/K 혼합; owner 불일치는 권한 불변식. | 읽을 수 있는 구 terminal은 정확히 정산/영수증 대조 후 완료 처리; invalid이면 run·보상만 보류. ACTIVE 0보상 폐기 정책은 유지하되 terminal과 분리. | **'어차피 폐기'를 완화 근거로 삼지 말 것**. BOOT:34~64 선행 정산은 ephemeral+draft만 처리. legacy FINISHED_UNCLAIMED가 hook에 도달하면 claim 없이 NONE으로 바뀌는 host 흐름 확인(아래). |
+| 64 | Δ | BOOTSTRAP_EXCEPTION — `SkillProjectionDomainLogic:126~128`, PIS:1070, PJS:921~922, FSP:89,155~168, `PaidCrystalLedgerLogic:119`, ENT:44 → PDB:228~231,308~311 → UnsafeSession+T. | B 단정 취소. 원본 타입 B/E 또는 코드/port K 등 **원인별 분류 필요**. | arithmetic/index 전 타입 경계에서 structured failure 반환(domain/item/rule). per-item 처리만 건너뛰고 나머지 검증 계속. 알 수 없는 exception은 안전 writes 중단+운영 보고, 유저 화면을 부트 대기와 분리. | payload/exception 원문을 외부 로그에 노출하지 않음. PDB는 exception 종류/단계만 저장하고 상세는 Maker만 출력. 부트 전체 catch를 무조건 성공으로 바꾸면 부분 migration 상태 저장 위험. |
+| 65 | Δ | RunHistory maxEntries/entries — HIST:45~47 → I. | B 유지. maxEntries≥1 정수만 검사, entries는 nil 여부만 검사. | 손상된 history entry/참조만 비활성. history count policy는 읽기와 미래 추가쓰기 분리. | 현재 검사에서 entries가 table이라는 보장도 없음. '모든 entries 불변식 검사'로 설명하면 안 됨. 정산 receipt/참조와 독립하지 않은 레코드를 삭제해도 되는지 별도 확인. |
+| 66 | Δ | Quest/Achievement reset clocks — OBJ:7~29 → 실패 시 그룹 I. | B/A 유지. **resetAtUtcMs 누락 자체는 거부 안 함**. | present invalid timestamp/header만 분류. claimed/clock 모순은 주기별 지급·리셋 차단; 기존 정상 진행/열람 유지. | Lua table에서 nil 필드는 `pairs(timestamps)`에 안 나타나고 :26~29가 0 보충. 실제 host `{schemaVersion=1}` 통과/reset0, string bad 거부 확인. 무조건 reset 현재시각/0은 보상 재수령 위험. |
+| 67 | Δ | Outbox 중복·희소 배열·receipt — OUT:31~60 → 그룹 I. | B 유지. | 고유 fact만 독립 처리하되 **동일 factId의 모든 충돌 후보**를 보류; receipt 키가 불명확하면 관련 객관식 진행/지급도 보류. | 단순 `filter`/하나 선택/중복 삭제로는 정확히 한 번 반영을 증명 못 함. :54~58 receipt 자체도 검증하므로 'fact만 거르면 영수증 안전' 보장 아님. |
+| 68 | Δ | GeneralMail duplicate/type — MAIL:31~50,95~99 → I. | B 유지, future collection header A. | mailId 충돌군과 그 ID의 delivered/claimed ledger를 같이 격리. 독립 메일은 계속 열람/수령 가능하도록 안전한 projection+동일 원문 병합 writer. | claimed/read/revoked가 경제 지급과 연결. 중복 하나 선택/claimed=false 보충 금지. 공유 우편 전달 재시도를 수령 미처리로 오인하지 않게 해야 함. |
+| 69 | Δ | League chest/member/season — LEAGUE:44~115,163~175 → I. | B/C/D/A 혼합. | chest/pendingSettlement/ticket/season 하위 단위로 분류하되 상호 영수증 의존은 함께 잠금. size 초과라도 원문 보존 읽기, 새 생성만 제한. | '보상 상자 3개 초과'가 아니라 **한 chest의 slots 최대 3** 조건. 보상/수령·seasonOutbox 삭제/정규화로 0 만들지 않음. |
+| 70 | Δ | isolation port/component 없음 — REG:365~382 → false → caller T. | K 유지. | composition/startup smoke 검사로 배포 차단. 런타임은 해당 unavailable view와 write barrier를 설치할 수 있는지 확인해 보호 UI로 전환; 계속 writes 허용 금지. | '현행 유지'는 사용자 강퇴 0 계약과 충돌. missing barrier를 무시하면 기본값 저장. 필수 컴포넌트 자체 부재 시 안전 플레이 가능 범위를 보장할 수 없으므로 제한된 shell을 별도로 검증. |
+| 71 | Δ | backup가 isolation 무력화 — PDB:104~117 → REC:260~269 또는 :245~250→:42~55 → T. host 재현 완료. | **D → K(코드 결합 결함)+원본 A/E/D**. | physical 원문 복사와 의미 해독/참조 발견을 분리. 격리 root는 raw bytes/shape/hash만 보관, 읽을 수 있는 정상 root만 typed reference walk. 부트 원문 변경 전에 보호 사본 보장. | 단순 모든 해독 skip은 미수령 settlement draft 백업 누락을 만들 수 있음. opaque root에 잠재 참조가 있음을 manifest에 기록하고 해당 root 변환은 금지. unknown codec면 BACKUP_DECODE_FAILED, JSON throw면 BOOTSTRAP_EXCEPTION까지 발생. |
+| 72 | Δ | backup missing/bad external refs — REC:100~227 → 이관 쓰기 중 T. | D/E/A 및 native read T로 분리. | replay-only reference는 불가 상태 표시 후 원문 링크 유지하며 이관 가능. 지급 draft/checkpoint/journal은 지급권의 일부이므로 관련 run/job 변환만 보류하고 독립영역 계속. | '끊긴 참조는 기록만 하고 백업 진행'을 지급권 graph에 일괄 적용하면 복구 근거 소실. 실제 read failure와 notfound를 구분해야 함. |
+| 73 | Δ | backup/quarantine limits — REC:103,119,294; BWB:79~87 → T. | C + malformed source E/K. `QUARANTINE_SOURCE_INVALID`는 용량만이 아님. | 읽기는 유지하고 문제가 된 이관/수리만 미룸. 원문 physical key는 그대로 쓰기 차단; 분할/예산 내 복사나 운영 수리 후 재개. | 지금처럼 migration 결과가 메모리에 이미 올라간 상태에서 단순 commit skip→정상 writable로 열면 이후 주기 저장이 원문을 덮을 수 있음. 변경된 영역에 별도 barrier 필요. 20-key atomic 한도와 플랫폼 hard bytes는 완화 불가. |
+| 74 | Δ | existing backup manifest/copy/root invalid — REC:13~49,245~250 → T. | D/E/K, copy read native T 분리. | 새로운 unrelated 작업/로그인을 old backup semantic completeness에 묶지 않음. 구 원본 사본은 보존하고 unusable 표시; 수리/변환이 그 backup에 의존하면 해당 작업만 보류. | **매 로그인 무조건 아님**: PDB:104~105 empty batch면 Preserve를 호출 안 함. 기존 manifest의 unknown codec도 신규 백업과 같은71 결함. backup copy를 생성 계정 authoritative 값으로 자동 복원 금지. |
+| 75 | Δ | BOOTSTRAP_PAYLOAD_LIMIT — PDB:99~101, SAVE:409~433 → T. | C 유지; descriptor 부재 K, CSV 한도축소 K. | 과거 읽기 한도와 신규 쓰기 예산 분리. 이관 결과가 커지면 codec/layout 전환을 보류하고 해당 영역의 원본-compatible writer만 허용. | '쓰기만 생략'으로 user command 성공을 알리면 신규 진행이 저장 안 됨. 기존 raw 그대로 보존+변경권 차단/queue 표시 필요; platform hard cap은 우회 불가. |
+| 76 | Δ | internal invariant umbrella — PDB:96~97,551~559,892~900; LAY:141~171; REG:308~332; TKC:263~288; `Player/Application/AccountMigrationLogic:29~31` → T. | **전부 K 아님**. missing port/descriptor K, PERSIST_PAYLOAD_INVALID B/A, alias collision 유효 데이터 내용(접두사 고갈), codec wrapper 원인 E/A 포함. | wrapper 코드와 원래 leaf code/domain을 분리 보존. K는 preflight/health, 데이터 문제는 최소 범위 격리, 인프라만 backoff. | broad catch→default 금지. writer refusal는 economic protection이므로 shadow로 통과시키면 안 됨. |
+| 77 | Δ | BOOTSTRAP_PAYLOAD_INCOMPLETE — PDB:177~185; `AccountInitializationLogic:7~15` → 신규 계정만 T. | K 유지(카탈로그/초기화 코드). | starter roster/starting gold preflight+last-good. 준비 불가면 아직 저장되지 않은 신규 계정의 안전한 안내 shell, 검증된 시작상태 준비 후 자동 진행. | returning damaged account에 이 경로를 적용하면 초기화 사고. 정상 defaults 전체가 확정되기 전 일부 신규 keys 저장 금지. |
+
+
+## 플레이 중 terminal 호출 전수 조사 — 추가 지시3 승인안
+
+기준은7e1ce194의 authored source이며 정적 조사다. 아래 수정 정책과 추가 회귀의 구현·실행은 승인 전 NOT_RUN이다. 원문의 저장 전 복구를 physicalConfirmed로 일괄 적용하면 기존 지연 저장 진행이 사라져, 요청 직전 before-image를 우선하는 보존 설계로 정정한다.
+
+### 호출 수와 누락 여부
+
+- `BlockUnsafeSaves`: **실제 호출 11곳**, 정의 1곳. 추가 지시의 `PlayerDBManagerComponent:773`은 호출이 아니라 정의다. 제시된 실제 11곳이 모두 일치하며 같은 이름의 추가 authored 호출은 찾지 못했다.
+- `HandleTerminalLoadFailure`: **실제 호출 4곳**, 정의 1곳. BlockUnsafeSaves에서 1곳, FailLoad의 종료 분기에서 3곳이다.
+- `KickUser`: **실제 호출 3곳**. terminal의 타이머/즉시 fallback 2곳, 의도된 운영 리셋 1곳.
+- 합계 문자열 검색 결과 20행 = 호출 18 + 메서드 정의 2. `.codeblock`의 자동 생성 중복은 세지 않았다.
+- 다른 클래스의 `FailLoad`는 카탈로그 자기 상태 실패이며 계정 terminal 호출과 동일하지 않다. PlayerDBManager에 대한 직접 FailLoad 호출은 bootstrap와 로그인 훅에 있어 기존 77행에서 다룬다.
+
+경로 약어는 모두 `RootDesk/MyDesk/` 기준이다: SAVE=`Shared/Persistence/PlayerSaveCoordinatorComponent.mlua`, PDB=`Shared/Persistence/PlayerDBManagerComponent.mlua`, RPC=`Shared/Networking/GameRequestBridgeSupportLogic.mlua`, UOW=`Shared/Persistence/PersistenceUnitOfWorkLogic.mlua`, LAY=`Shared/Persistence/PersistenceAccountLayoutLogic.mlua`, MANUAL=`Exploration/Application/ManualExplorationApplicationLogic.mlua`, AUTO=`Exploration/Application/LiveAutoExplorationApplicationLogic.mlua`, FAC=`Facility/Application/FacilityJobApplicationLogic.mlua`, COM=`Season/Application/CommerceApplicationLogic.mlua`, RESET=`Operator/Application/OperatorAccountResetLogic.mlua`, RESET_PREP=`Operator/Application/OperatorAccountResetPreparationLogic.mlua`, PRS=`Exploration/State/PlayerRunStateComponent.mlua`, PJS=`Exploration/State/PendingJobSupportLogic.mlua`.
+
+### BlockUnsafeSaves 11개 호출
+
+현재 공통 결과는 PDB:773~785가 `UnsafeSession=true`, RequestReady/LoadComplete/LoadSucceeded=false, autosave 중단 후 terminal로 넘기는 것이다. PDB:851~875는 게시 환경에서 5초 뒤 WorldError kick, 타이머 생성 실패 시 즉시 kick한다. 운영 원문을 보호하지만 장애 범위를 계정 전체로 확대한다.
+
+| # / 원인 코드 | 위치 | 발생 상황·현재 처리 | 유형 | 권장 대처 | 안전한 영향 범위/증거 |
+|---|---|---|---|---|---|
+| G1 `RPC_APPLICATION_EXCEPTION` | RPC:471~530, 호출 :528 | RPC queue의 outer pcall 실패. 대부분의 정상 ready 요청은 내부 RunAccountOperation이 먼저 예외를 잡지만, targetOwned 운영 요청·readiness 미완료 요청·주변 orchestration 예외는 outer까지 올라옴. queue cleanup 후 **bridge owner** 전체를 block. | K/script exception wrapper, underlying B/E/T/UNKNOWN 혼합 | 실제 요청의 UOW target/participants/phase를 보존. 저장 전이면 요청 직전 snapshot만 복원하고 실패 응답; UNKNOWN이면 frozen write 확인; 확인된 commit 뒤 표시/응답 실패면 경제 rollback 없이 응답 복구. | RPC actor와 실제 target이 다를 수 있음(:483~487). 운영자 bridge owner를 대상 계정으로 오인해 rollback/격리하면 안 됨. :517~522에서 activeOperation을 먼저 지우므로 failure capture는 cleanup 전. |
+| G2 `ACCOUNT_OPERATION_EXCEPTION` | SAVE:87~119, 호출 :113 | 전체 계정 업무 invoke의 pcall 실패. native I/O 이전/도중/이후 구분 없이 전체 block, 오류 타입만 로그. | K/script wrapper; leaf 원인 별도 | invoke 전 request-local participants/snapshots·dirty/runtime 상태, 각 storage 제출/ACK 증거를 보존. 해당 업무만 실패/격리·자동 확인. 동일 기능 반복 실패는 기능 kill/SEV2. | 여기서 가장 많은 RPC/타이머/구매 예외가 잡히므로 G1만 바꾸면 해결 안 됨. BlockUnsafeSaves가 throw하면 :117의 OperationInProgress 해제를 건너뛸 수 있어 cleanup을 protected-finally로 보장. |
+| G3 `EPHEMERAL_TERMINAL_FENCE_FAILED` | SAVE:230~265, 호출 :263; fence :123~144 | **UserLeave 중** terminal draft/header fence가 실패. failed result이면 전체 block/terminal 호출 후 leave flush 중단. | T/UNKNOWN 또는 draft 데이터 B/E/K | terminal 지급권·원문·draft/receipt 보존. 현재 UserLeave 안에서 가능한 확인/독립 dirty flush만 완료하고 관련 closure만 보류. 다음 load에서 동일 durable 지급권 정산. | 이미 떠나는 유저에게 새 kick/사용자 재접속 안내를 예약할 의미가 없음. `FenceEphemeralTerminalsOnLeave`는 외부 draft 저장과 UoW commit을 포함할 수 있으므로 “아무 저장 전 실패”로 단정하지 않음. UserLeave 이후 background 저장 만들지 않음. |
+| G4 `EPHEMERAL_LEAVE_ABANDON_FAILED` | SAVE:182~227,268~272, 호출 :270 | UserLeave의 남은 ACTIVE 정리 실패. UoW begin/prepare/commit 실패를 한 wrapper로 전체 block. | B/K/불가 상태·잠금 의존성, 업무에 따라 T/UNKNOWN | 의도된 ACTIVE 0보상 폐기는 유지하되 terminal 지급권을 제외. 정리 전 메모리 snapshot과 해당 job/run/character closure를 보존하고 독립 dirty 저장을 분리. | leave abandon 자체는 `deferKeys`(:209~212)라 성공이 native write 성공을 뜻하지 않는다. 앞서 fence/정산이 수행됐을 수 있어 요청 전체를 과거 DB로 되돌리지 않음. |
+| G5 `SAVE_EXCEPTION` | SAVE:484~508, 호출 :504 | RunSerializedSave의 pcall 내 encode/검증/prepare/native write/ACK 적용/후처리 중 어느 예외든 전체 block. WriteInProgress는 :502에서 먼저 해제됨. | wrapper K/B/E/T/UNKNOWN/confirmed-postprocess 분리 필요 | 제출 전 local mutation 복구, 제출 여부 불명은 affected physical keys barrier, 완전 ACK 후 후처리 예외는 COMMITTED 상태 유지하고 cache/response만 복구. | 내부 `ownerAttempted`(:822/896,:999/1015)는 지역 변수이며 exception 결과로 전달되지 않음. `atomicOwnerWriteWitness`는 원자 owner 제출만 표시하고 batch/archive/shared 결과를 모두 설명하지 못함. |
+| G6 `ATOMIC_COMMIT_UNCERTAIN` | SAVE:813~962, 호출 :945 | write code≠0 또는 successKeys 불완전(:933). 기존 chest의 제한된 HoldWriteRecovery 및 명시 quota 무쓰기 예외를 제외하면 전체 block. 동기 confirmation 실패도 이 경로. | 실제 UNKNOWN과 명시 rejection을 섞은 wrapper, T만으로 분류 불가 | 모든 업무에서 **증거가 있는 상태**를 COMMITTED/NOT_COMMITTED/PARTIAL/UNKNOWN/CONFLICT로 구분. 허용 업무의 고정 bytes/같은 journal·paid/operator receipt ID로 자동 확인/roll-forward, confirmation read 실패로 terminal 금지. | 논리 participants + 포함된 buffered exploration + physical sibling + journal/receipt/archive를 기록. paid/market/mail 등은 업무별 멱등성 판정 전 blanket replay 금지. late completion과 다른 writer를 막는 기존 업무 barrier 필요. |
+| G7 `BATCH_COMMIT_UNCERTAIN` | SAVE:975~1041, 호출 :1031 | dirty batch에서 code=0+불완전ACK 또는 모호한 실패. code1000006은 명시 partial ACK 적용(:1025~1029), 1000005/3/2는 이 block 분기 제외. | UNKNOWN/partial/explicit rejection 구분 | 처음 제출된 exact physical values/세대·키별 ACK를 보존하고 각 key의 확정 여부를 확인. 미확정 key만 동결하고 독립 확정 세대는 유지. | Batch는 전체 원자성이 없음. 명시 partial의 성공 키까지 옛 payload로 rollback/재가산하면 안 됨. 현재값을 다시 직렬화해 전체 batch를 replay하지 말고 frozen 제출본/현재 세대 충돌 검증. |
+| G8 `EPHEMERAL_RUNTIME_PUBLISH_FAILED` | MANUAL:121~170, 호출 :167 | manual dispatch UoW Commit 성공 뒤 runtime publish가 false. 현재 전체 block. **Commit은 :151~153 deferKeys라 RAM dirty만 확정했을 수 있음.** | K/runtime publish 불변식, native UNKNOWN로 단정 불가 | same-token prepared RAM draft가 있으면 재생성/재추첨 없이 publish 완성. **해당 dispatch가 native 제출 전임이 증명**되면 UoW 직전 memory+dirty 상태만 복구. 그 밖에는 run/자원/대원 closure 보류. | PRS:201~204는 draft 없음/token 불일치에서 false. tiny header만으로 잃은 full RAM 진행을 임의 복원 불가. 앞선 PreserveClaimedRun 등 별도 확정 업무를 dispatch rollback에 섞지 않음. |
+| G9 `EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED` | FAC:111~137, 호출 :132 | auto start의 FinalizeUnitOfWork 성공 뒤 SupportPublishEphemeralAutoRuntime false. **AUTO_DISPATCH는 PendingJobs/Resources deferKeys**(:125~128). | K/runtime ownership 불변식; local-deferred/confirmed 구분 | 해당 job의 frozen runtime draft publish를 완성하거나, native 미제출이 증명되면 요청 직전 PendingJobs/Resources만 복원. 나머지 작업/시설의 기존 dirty는 보존. | 같은 요청 전후 UoW·equipmentReservation·ephemeralDrafts 상태와 token을 추적. 새 seed/jobId로 재출발하거나 에너지를 추정 환급하지 않음. |
+| G10 `EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED` | AUTO:541~605, 호출 :600 | AUTO→MANUAL transfer의 **즉시 UoW commit**(:596) 성공 뒤 manual runtime publish 실패. old auto runtime 제거는 :603으로 아직 실행 전. | K/post-commit runtime publish; 이미 COMMITTED일 수 있음 | 완전 ACK 증거가 있으면 이전 auto mode로 경제 rollback 금지. 같은 prepared manual draft/transfer ID와 보존된 runtime을 사용해 전환 완성; publish 불가면 run/대원/league 관련 기능 보류 후 정확한 확인/수리. | ActiveRun/PendingJobs/Characters 및 league 참가 시 League가 원자 참여. “저장 후 예외=항상 UNKNOWN”은 부정확; 성공 ACK가 이미 증명됐다면 COMMITTED_POSTPROCESS_FAILED. |
+| G11 `PAID_PURCHASE_EXCEPTION` | COM:316~340, 호출 :336 | 유료 구매 outer pcall 실패. paidPurchaseBusy는 :334에서 해제. 내부 RunAccountOperation invoke 실패는 대개 G2에서 먼저 처리되어 G11까지 exception으로 오지 않음. | K/paid callback wrapper; receipt read T 또는 write UNKNOWN 혼합 | 플랫폼 purchaseId/제품/owner의 immutable receipt를 기준으로 pending 상태 보존, 중복 callback은 같은 지급을 확인. pre-submit이면 request-local 변경만 복구하고 이미 승인된 결제를 취소 완료로 표시하지 않음. | paidReceipt+Resources+Core/physical sibling 포함. 증거 없는 unpaid 판단·재화 재차감·임의 환불 금지. 구매 시스템 승인/환불 자체는 범위 밖이며 전달/지급 멱등성은 보호. |
+
+### HandleTerminalLoadFailure와 KickUser 경계
+
+| 메서드/위치 | 상황·현재 처리 | 분류/최종 정책 |
+|---|---|---|
+| PDB:785 → HandleTerminalLoadFailure | 위 11개 block 요청이 합류. readiness를 false로 만든 뒤 Record 실행. | `WRITE_UNCERTAIN`, `REQUEST_EXCEPTION`, `RUNTIME_PUBLISH_FAILED`, `USER_LEAVE_RECOVERY_FAILURE`의 origin과 preFailure 상태를 **block 첫 변경 전** 보존. 데이터 보호와 강퇴를 분리. |
+| PDB:823 → HandleTerminalLoadFailure | FailLoad의 nonretryable 또는1000005. | 기존 로그인77행 대상. native read 불가/데이터·카탈로그/설정/스크립트를 구분하고 후자는 기능 격리. |
+| PDB:843 → HandleTerminalLoadFailure | load retry timer 생성 실패. | 코드/플랫폼 scheduler 불가. 단순 T/data 오류로 합치지 않음. 로드 상태·재확인 가능성 보고, 초기 계정 쓰기 금지. |
+| PDB:847 → HandleTerminalLoadFailure | 허용 retry 총 횟수 소진 또는 대기 비활성. | 모든 필수 데이터를 읽을 수 없는 검증된 인프라 예외만 접속 제한 허용. 설정0/잘못된 catalog를 인프라 예외로 둔갑시키지 않음. |
+| PDB:871 `_UserService:KickUser(...WorldError)` | published, terminal timer 5초 후 entity 유효·terminal 유지 조건. | 위 허용 infra 예외로 호출 범위를 제한. 경제 안전 barrier가 있다고 자동 kick하지 않음. 실제 API 호출이므로 incident와 kick outcome을 분리 기록. |
+| PDB:875 같은 KickUser | timer 생성 pcall 실패/잘못된 timerId면 즉시 WorldError kick. | 5초 유예조차 없는 fallback. allowed terminal origin 판정 전에는 이 직접 fallback도 도달 불가여야 함. |
+| RESET:369 `_UserService:KickUser(...WorldContent)` | `KickForReset`: published·같은 user entity·Closing=false·resetBackupReady=true. RESET_PREP:208~214의 reset 적용/backup 또는 RESET:508~516의 login reset 후 의도된 disconnect. | **장애 강퇴가 아닌 명시적 운영 리셋 절차**. 보호를 없애지 말고 `intentionalOperatorReset=true`로 accidental terminal/kick 통계와 분리. 실행 권한·대상·operation/backup/receipt 감사 유지. 운영 리셋 disconnect까지 없앨지는 별도 제품 요구이며 이 장애 패치가 임의 변경하지 않음. |
+
+### 세 단계 표식만으로 부족한 지점과 안전한 예외 복구
+
+추가3의 저장 전/중/후는 최소 분류다. 아래 결과 증거가 없으면 “저장 후”를 한꺼번에 UNKNOWN로 만들거나 모든 과거 RAM을 rollback하는 문제가 남는다.
+
+| 관측 상태 | 안전한 복구 기준 | 하면 안 되는 것 |
+|---|---|---|
+| 요청 시작 전 정상 RAM, 이미 dirty/deferred 변경 있음 | request-local before image(해당 UoW의 payload·runtime draft·기존 dirty/generation) 캡처. UOW:40~44의 현재 snapshot은 payload만 저장. | 오래된 `accountLayout.physicalConfirmed`로 되돌리면 같은 도메인의 이전 성공 deferred 비용/보상/성장도 지움. unrelated domain뿐 아니라 **같은 domain의 이전 dirty**도 보존해야 함. |
+| local mutation 후, 어떤 native mutation도 제출 안 함 | 그 요청이 추가한 변경만 before image로 복구. 추가 생성된 draft만 제거. 원래 dirty 세대/미저장 작업은 그대로. | rollback 대상 전체를 clean으로 marking하거나 `SavedGeneration`을 현재값으로 올리지 않음. |
+| deferKeys commit 성공 / native 미제출 | “메모리 확정”과 “영속 확정”을 구분. publish 실패 시 해당 요청의 before image 복구는 다른 커밋이 없었다는 증거 아래에서만. | Commit.ok를 native ACK로 해석하거나 단순 함수 호출 순서가 뒤라는 이유로 UNKNOWN 경제 거래를 만들지 않음. |
+| native 제출됨 / ACK 없거나 예외 | 제출 exact values·key list·operation/journal/receipt·저장 전 version·generation을 동결. 영향 physical/dependency barrier, 자동 확인/roll-forward. | 이전 RAM을 나중 flush하도록 열거나 새 ID로 재실행, 조회 실패/키 없음 하나만으로 noncommit 확정. |
+| Batch 명시 partial | 확정 key/세대만 ACK, 나머지 frozen key의 결과 확인. | 성공한 키까지 이전 상태로 되돌리거나 성공 키 재가산. |
+| 완전 ACK / receipt 일치 후 projection·RAM publish·응답 예외 | **COMMITTED_POSTPROCESS_FAILED**로 보존. 경제 결과는 유지하고 cache/runtime/UI/reply만 같은 업무 결과로 복구. | 이미 지급된 경제 변경을 “예외니까” rollback하거나 무조건 동일 거래를 다시 지급 계산. |
+| 한 요청에 여러 저장/공유 부작용 | phase는 request 단일 문자열뿐 아니라 **write attempt별 ledger**로 기록. 완료된 sub-operation과 미제출 작업을 분리. | 마지막 owner write의 bool만으로 앞선 archive/shared/보상·시장 CAS를 없었던 것으로 취급. |
+
+`physicalConfirmed`는 last confirmed **physical** 원문이라 논리 domain의 직접 Hydrate 입력도 아닐 수 있다(LAY:185~200). 그 snapshot은 비교/복구 증거이며 요청 직전의 수정 가능한 logical RAM을 대체하지 않는다. 복구가 실패하면 해당 closure를 unavailable로 두고 dirty 초안을 별도 보존한 채 재로드하며, DB reload가 이전 deferred 진행을 버리지 않도록 충돌을 판정한다.
+
+현재 `atomicOwnerWriteWitness`(SAVE:556~562,898)는 기존 서버 내부 제출 증거다. 계정 lease나 MSW 세션 소유권 token이 아니다. 이를 과도하게 제거하거나 새로운 자체 lease로 확대하지 않는다. 그러나 다음 한계 때문에 보편적인 예외 phase 증거로 단독 사용하면 안 된다.
+
+- dirty Batch에는 이 witness 갱신이 없다.
+- `PrepareInlineCheckpoints`(:539~547)의 battle replay flush는 owner write 앞에서 storage 부작용을 낼 수 있다.
+- 여러 business sub-commit과 공유 DB CAS는 별도의 결과 증거가 필요하다.
+- 완전 ACK 뒤 Acknowledge/cleanup/projection이 throw할 수 있으므로 submitted/committed를 따로 표시해야 한다.
+
+### 오류 provenance와 busy cleanup
+
+- RPC outer pcall은 `executed`만 받고 exception 값을 버린다(:471). 또 activeOperation을 :519에서 지운 뒤 :528에서 block한다. exception 위치/요청·target·preFailure는 catch 직후 immutable context로 기록해야 한다.
+- SAVE:109는 result exception 값을 받지만 type만 기록한다. :113의 handler가 throw하면 :117의 busy release를 건너뛸 수 있다. request queue, paidPurchaseBusy, OperationInProgress, 화면 잠금은 예외/late callback/owner gone 각각 cleanup 경로를 검증해야 한다.
+- RunSerializedSave는 WriteInProgress를 :502에서 해제하지만 그 뒤 global unsafe가 진행 전체를 막는다. 향후 일반화할 때 미확정 physical barrier를 먼저 설치한 뒤 업무 mutex를 해제해야 독립 플레이를 안전하게 열 수 있다.
+- 공개 보고에는 stable ruleId/build별 file:line·request operation·target 역할(계정 원문 제외)·write attempt stage·sanitized stack frame 요약만 보낸다. raw exception 문구는 금액·payload·private URL을 포함할 수 있으므로 그대로 전송하지 않는다.
+- 반복 예외 비율은 내부 retry를 새 사용자 요청으로 세지 않는다. 동일 기능만 신규 시작 OFF하고 이미 제출된 거래의 증거/receipt/barrier는 유지한다.
+
+
+## 업무별 미확정 저장 자동 정산 — 추가 지시3 승인안
+
+아래17개 업무군은 현재 `7e1ce194` 소스의 실제 reason·참여 키·영수증·저장 방식을 조사한 **설계표**다. 일반화 복구·동일세션 자동 해제는 미구현/NOT_RUN이며 리그 상자의 기존 제한적 복구 완료와 혼동하지 않는다. 플레이 중 예외 호출점과 before-image·write-attempt 단계는 바로 위 전수 조사 절이 정본이다. 순수 prewrite, RAM_COMMITTED_DEFERRED, SHARED_SIDE_EFFECT_STARTED, STORAGE_STARTED/UNKNOWN, PARTIAL_ACK, COMMITTED/POSTPROCESS를 구별하고 동일 도메인에 원래 있던 정상 deferred 진행도 보존한다.
+
+read-only 수집 범위에서 native1000001/ATOMIC_COMMIT_UNCERTAIN의 chest1·tutorial1은 확인됐지만 관측 누락과 표본 범위가 있어 발생 간격·전체 장애율로 외삽하지 않는다. 이 둘은 업무 회귀 입력이며 실제 원래 write 성공/미저장 결과의 증거는 아니다. 일반화 시 모든 업무를 무조건 Transact로 승격하거나 새 intent/journal을 정상 경로에 추가하지 않는다.
+
+### 공통 저장 형태와 실제 물리 키
+
+주요 파일 약어는 `RootDesk/MyDesk/` 아래다.
+
+- UOW=`Shared/Persistence/PersistenceUnitOfWorkLogic.mlua`
+- SAVE=`Shared/Persistence/PlayerSaveCoordinatorComponent.mlua`
+- LAYOUT=`Shared/Persistence/PersistenceAccountLayoutLogic.mlua`
+- JOURNAL=`LiveOps/Storage/LiveOpsJournalStorageLogic.mlua`
+- SETTLE=`Exploration/Application/ExplorationSettlementServiceLogic.mlua`
+- MANUAL=`Exploration/Application/ManualExplorationApplicationLogic.mlua`
+- FACILITY=`Facility/Application/FacilityJobApplicationLogic.mlua`
+- COMMERCE=`Season/Application/CommerceApplicationLogic.mlua`
+- MARKET=`Market/Application/TransferMarketApplicationLogic.mlua`
+- MAIL=`Mail/Application/GeneralMailLogic.mlua`
+- TUTORIAL=`Tutorial/Application/TutorialProgressSupportLogic.mlua`
+
+`L`=업무의 논리 변경 key set, `E(L)`=SAVE:7-29가 추가하는 dirty ActiveRun/PendingJobs 및 관련 fact 3영역, `Φ(E(L))`=현재 account layout의 실제 physical closure. LAYOUT:9-12는 PlayerCore←{PlayerCore,Resources}, QuestProgress←{QuestProgress,AchievementProgress,GameplayFactOutbox}를 묶는다. bundle이 아닌 계정은 개별 physical key다. **잠금은 요청이 실제 제출한 Φ key와 read/write 의존 domain**에 적용한다. 고정된 2개 영역이라 추측하지 않고 제출 descriptor에 정확히 캡처한다. chest만 E 확장에서 제외된다(SAVE:494-496).
+
+| 저장 형태 | 현재 코드 | 복구 판정 |
+|---|---|---|
+| A: 업무 atomic | UOW:158-167→SAVE:813-910→JOURNAL.Write:110-129. 물리 값+opsjournal, 필요 paid/operator receipt/archive를 TransactSetByInfoAndWait | complete ACK 또는 모든 frozen physical 값+동일 journal/receipt 확인. journal 한 개만 같다고 현재 account 모든값이 일치하는 것은 아님. |
+| B: 검토된 single-value Batch | SAVE:512-535,873,899-902. 경제 변화0·receipt 없음인 특정 reason만. journal 추가 없음 | 한 physical 값의 complete ACK 또는 정확한 제출값 비교. 미저장/unknown/다른값을 구분. journal을 새로 더하는 방식으로 정상 비용을 올리지 않음. |
+| C: dirty Batch | SAVE:975-1038. 비재화는 BatchSet; 재화차이 있으면 WriteAtomicKeysAndWait로 가지만 reason이 PERIODIC이면 JOURNAL.WriteBatch로 **non-atomic** | 성공 key별 generation ACK. 실패/unknown key만 보호/재확인. journal ACK를 다른 physical key 성공으로 확대하지 않음. |
+| D: RAM deferred | UOW:135-156, caller deferKeys. 아직 native 호출 없음 | UNKNOWN 저장이 아님. 기존 RAM/dirty가 권위, native flush 시작 시점에 C/A descriptor를 만든다. native 시작 전 예외 복구는 요청 snapshot과 runtime publication을 기준으로 판단. |
+| E: 공유 업무 continuation | 시장/메일의 예약→계정 적용→공유 ACK, 기존 CAS/receipt/outbox | 계정 A/C와 공유 CAS의 성공을 따로 기록. 전체 공유 문서를 frozen 옛 bytes로 무조건 덮어쓰지 않음. 해당 business ID의 재조회/CAS continuation만 재개. |
+
+**Batch PartialFailure는 금지할 상황이 아니다.** SAVE:1023-1029는 명시된 성공 physical key만 AcknowledgeSaved하고, :914-924는 periodic tagged Batch의 1000006 성공 key를 반영한다. 이 처리는 유지한다. 성공 key 안의 모든 논리 sibling과 해당 captured generation만 확정하고 나머지는 dirty/미확정으로 남긴다. unrelated 신규 generation까지 clear하지 않는다. 같은 Batch journal이 먼저 성공한 경우 이를 account atomic 완료 영수증처럼 읽으면 안 된다. `JOURNAL.WriteBatch:87-88` 주석도 full-value batch임을 명시한다.
+
+### 대표17개 업무군의 reason·영수증·잠금·재전송 정책
+
+**17개는 대표 업무군이며 전체 요청 handler의 개수가 아니다. 이 표의17개만 PASS해도 추가 지시3의 각 handler 예외 주입 계약을 충족하지 못한다.** 아래 대표군과 별개로 실제 모든 RPC 등록·직접 timer/native 구매 callback·UserLeave·dirty 저장의 handler/reason→C scenario manifest를 B3의 필수 입력으로 만들고, 미매핑·중복충돌·근거 없는 N/A를 FAIL 처리한다. 51개 UI 가족도 각각의 서버 handler 전체를 대체하지 않는다.
+
+비용 표기: frozen 확인 대상의 `G=Σmax(1,ceil(UTF8(value)/4000))`; atomic replay=`2G` Set, batch replay=`G` Set. 확인1회는 같은 대상의 G Get(없는 key도1). D의 아직 IO 없는 단계는 추가Get/Set0이다. shared continuation은 추가로 실제 읽기/CAS value의 G를 별도 더한다. 숫자 G는 실제 frozen 값 크기를 측정하기 전 임의로 정하지 않는다. 안정 재확인300초라면 최대12G Get/시간이며 총 반복 무제한의 총비용은 유한이라고 주장하지 않는다.
+
+| 업무 / 실제 reason·근거 | 실제 L·형태·영수증/저널 | roll-forward 전제와 충돌 보호 | 잠금·독립 진행·추가 비용 | 세션 종료 후 자동 정산·종결 계약 |
+|---|---|---|---|---|
+| 리그 상자 `LEAGUE_REWARD_CHEST` (LeagueApplicationLogic:541-630) | L={Resources,League}(:553-556), A. JOURNAL:65-73만 `chest.grantOperationId`를 journal ID로 사용; selected slot/action+기존 자원 appliedOps. | 같은 chest/settlement, 지급결과/슬롯/문자열 동결. 완전 ACK/정확한 journal+모든 physical 값. read1000006은 UNKNOWN 유지. next login은 persisted picked/receipt를 먼저 보며 재추첨하지 않음. | `Φ(L)`; Core bundle은 Resources sibling도 보호. 현 baseline은 Resources·League closure이며 실제 participation이 우선. 나머지 도메인 정상 진행. 회당 G Get+허용된 replay2G Set. | 저장된 chest.grantOperationId/pickedSlot/appliedOps와 해당 opsjournal만 대조. post이면 확정, 증명된 pre이면 기존 미개봉 권리를 유지. RAM에만 있던 선택 슬롯의 자동 재현은 보장하지 않으며 임의 슬롯을 골라 지급하지 않음. |
+| 튜토리얼 `TUTORIAL_GRANT`, `TUTORIAL_PROGRESS`, `TUTORIAL_INTRO_CARD` (TUTORIAL:4-35,39-80,84-113) | L={Resources}, A+E 확장. grantGeneration/rewardGranted/seenCards, tutorial progress순서. 직접 previousPayload 캡처·Restore(:8/26,:47/73,:94/109), stable business journal ID는 없음(NewGuid). | state generation/기존 step보다 역행 여부/동일 step 확인. 실패 뒤 새 dataVersion/새 journal로 다시 계산하지 않음. 현재 GRANT는 새 scout 지급이 아닌 ACK지만 과거 reward 의미 보존. | Φ(E(Resources))이므로 대개 Core 묶음+이미dirty run/jobs까지 포함 가능. UI 안내는 계속, 지갑 write는 frozen sibling 보호가 필요. G/2G. 정상 저장에 추가 저널/읽기 없음. | Resources의 저장된 grantGeneration/step/seenCards가 권위. post이면 해당 진행 완료, pre이면 원래 진행·지급권 유지. 유실된 NewGuid journal을 매 로그인 전수 scan하지 않고 과거 grant를 새로 만들지 않음. |
+| 수동 출정 `MANUAL_DISPATCH` (MANUAL:73-79,148-167) | L={ActiveRun,Characters,Resources}, D: 세 키 모두 deferKeys. frozen runId·entry charge·run lock·runtime draft가 같은 RAM 진행. GetOrCreatePublicOwnerId(:70) 선행 경계도 존재. | 아직 IO 없는데 결과불명 recovery를 시작하지 않음. runtime Publish 실패(:165-167)는 RAM committed 상태와 runtime draft를 대조해 동일 run publish 재개/안전 격리. 새 energy차감/run 생성 금지. 이후 flush는 실제 A/C정책. | 해당run·대원lock·entry지갑 + 실제flushΦ. 다른 열람 계속. 출정단계 새복구IO0, nativeflush 후 G/A 또는 C 비용. publicOwner 보충 쓰기가 선행됐다면 별도 write witness 필요. | 저장된 runId/header와 terminal draft/receipt만 정산. RAM-only 출정/비용은 기존 deferred 손실 정책이며 자동 재출정하지 않음. partial 저장의 비용/lock 불일치는 관련 영역 보호·대조. |
+| 자동 출정 `AUTO_DISPATCH` (FACILITY:111-136) | L={PendingJobs,Resources}, D: 두 키 deferKeys(:128). jobId/squad/runtime draft·energy 지출. | 동일job/runtimeToken을 이어서 publish. 실패하면 새job 생성/다시 차감 금지. native 제출 전과 이후 flush를 구분. | pendingjob·편성대원·해당지갑 의존. native전 추가0. 이후Φ(E(L)) 확인 G. | 저장된 jobId/header·draft/receipt를 검사. RAM-only 작업은 자동 재생성/재차감하지 않고 원래 권리를 유지. durable terminal이면 기존 정산, partial 경제 상태는 대조 필요. |
+| 수동 정산 `SETTLEMENT_ACK` (SETTLE:331-340,349-365,496-506) | L 후보={ActiveRun,Resources,Characters,Inventory,RunHistory,Outbox,Quest,Achievement,Core}. draft없는 EPHEMERAL은 전부D, draft-backed/기타 실제변경은 A. run.settlement.settlementId·applied receipt·history summary가 frozen 지급을 증명. | 보상 계산 stage 재실행 금지. 중복은 frozen history/receipt 재생(:355). durable draft는 계정commit 확정 전 삭제 금지. legacy terminal 보존 선행. | 실제변경Φ+run/대원/보상ledger 전체 dependency. independent뷰 허용. D는0, A G/2G, draft read는 실제크기 G 별도. | durable run/settlementId/draft/history/receipt가 있으면 그 frozen 결과로 정산. 저장되지 않은 RAM-only 정산 결과는 정확한 복원 보장 없음; pre의 기존 권리를 유지하고 새 보상을 추정하지 않음. |
+| 자동 정산 `AUTO_SETTLEMENT`/`AUTO_LAZY_READY` (SETTLE:811-843,893-908) | L={PendingJobs,Resources,Inventory,Characters,RunHistory,Outbox,Core}, combined facts면Quest/Achievement. draft없는 ephemeral은 모든참여D, 그외A. job/settlement+draft/history/receipt. | in-session deferred completion과 durable draft commit을 분리. prepared facts 결과/보상/retention을 동결하고 동일run journal증거로 정상화. | Φ(E(L)), 해당job/대원/receipt. D0, A G/2G+draft I/O. lazy ready를 지급미완료와 합쳐 재계산 금지. | durable job/settlementId/draft/history/receipt 기준으로 정산. RAM-only 결과 소실은 기존 deferred 경계, 동일 결과 재전송 보장 아님. partial 지급/참조 불일치는 운영 대조까지 보호. |
+| 진행 명령 `MANUAL_COMMAND`, `AUTO_STEP`, `AUTO_ACK_REPLAY`, `AUTO_TAKEOVER` (UOW:73-84; SAVE:524-533; LiveAutoExplorationApplicationLogic:596) | 단일ActiveRun/PendingJobs이면 D 또는 B(조건부), 실제 takeover는 ActiveRun/Characters 등 참여 시A. command version/RNG/replay receipt/runId를 같은 값에 보관. | 순수 pending intent와 실제 handoff를 구분. 같은본문은 동일version일때만 replay; 뒤의명령version이 진행되면 오래된값 재전송 금지. | 실제 physical key/run 멤버. B에는 journal없음: 정확값/completeACK로 확인. G Get/G Set, A는2G. | 저장된 run/job version·RNG·replay receipt를 권위로 로드. 확인된 command 후상태를 재연산하지 않음. 유실된 RAM 명령의 복원은 보장하지 않으며 terminal 지급권과 ACTIVE 종료 정책을 분리. |
+| 유료 월드샵 `WORLD_SHOP_CRYSTAL` (COMMERCE:344-405) | L={Resources,Core}, A+`PaidCrystalV1:<hash1>:<hash2>:<purchaseId.length>` receipt+opsjournal. owner·purchaseId·productId 모두 검증, firstPurchaseClaims/paid ledger와 지갑 같은원자저장(SAVE:830-838). | platform callback의 purchaseId 권위. receipt raw를읽어 fullidentity 확인(:355-364). 이미receipt있으면 duplicate success; 같은구매를다시grant하지않음. 실패/UNKNOWN 때 callback true 금지. 확정 후엔 응답/로그 실패로 grantrollback 금지. | Core/Resources물리묶음, 해당purchase receipt/journal, E에포함된dirty관계. G/2G, 기존정상purchase receipt lookup는기준비용으로분리. 플랫폼승인/환불을직접재구현하지않음. | 플랫폼 purchaseId+owner/product로 PaidCrystalV1 receipt를 정확히 조회. post이면 duplicate success, 미확정이면 지급 보류. 확정 pre에서만 기존 구매 재처리 계약 사용; 과거 RAM-only 계산 결과 자체의 보존은 별도 증거 필요. |
+| 게임상점 `SHOP_PURCHASE`, `TRUSTED_ENTITLEMENT`, 월정액 `MONTHLY_DAILY` (COMMERCE:56-63,199-241,267-300) | SHOP L=Resources+Characters+조건Inventory/Core. trusted=Resources+Characters+Core. monthly=Resources. A; purchase/entitlement/appliedOps·firstpurchase·lastDailyGrantDay등각업무증거. | frozen 상품/비용/보상 snapshot, 같은clientActionId/entitlement/날짜권리. 재조회시현재가격으로 재계산금지, 일일권리를default로바꾸지않음. | Φ(E(L)) +관련가격/권리읽기의존. G/2G. 외부결제callback과내부상점request를서로대체하지않음. | 기존 entitlement/appliedOps/일일 지급 표식이 post이면 중복 지급 없음. pre이고 durable 주문 의도가 없으면 자동 재구매하지 않고 비용·권리를 유지. NewGuid의 미확정 주문을 새가격으로 추정 복원 금지. |
+| 시설 시작/업그레이드/취소 `LIFECYCLE_START`,`LIFECYCLE_FACILITY_UPGRADE`,`LIFECYCLE_CANCEL`,`PROMOTION_ACCELERATE`,`RETIREMENT_START` (FACILITY:423-468,675-722,819-830) | 시작/취소/은퇴시작=PendingJobs+Resources+Inventory, 업그레이드/가속=PendingJobs+Resources; A. lifecycle.appliedOps[operationId],jobId, 비용/환급 snapshot( FacilityJobDomain:226-229, FacilityStateDomain:72-75). | 동일job+operationId와 frozen 비용/기간/환급. UNKNOWN에서 작업을없다고보고재시작/환급금지. 현재카탈로그deadline 재계산 금지. | Φ(E(L)) +job의대원·장비바인딩. G/2G, 부가archive 없으면추가key없음. | 저장된 jobId/lifecycle.appliedOps/비용·환급 snapshot으로 정산. pre의 미생성 job은 자동 신규 시작하지 않음. 계정/공유 결과가 모순이면 해당 작업을 보류하고 운영 대조. |
+| 시설 수령/은퇴 `LIFECYCLE_CLAIM`,`RETIREMENT_CLAIM` (FACILITY:508-523,584,612) | PendingJobs+Characters+Squads+Inventory+Resources+Outbox, 선택Mail·Quest·Achievement. A; job.claimedAt/status/operation, 은퇴archiveWrites가 같은원자저장에추가. | job상태·보상·대원변경·archive page동결. ClaimJob:525-567의 opaque handler는미수령유지. archive receipt commit전삭제금지. | 실제Φ(E(L))+archivepages+해당job/대원참조. G/2G는archive bytes포함; 키20/값상한필수. | 기존 jobId/claimedAt/결과 seed·archive 참조와 receipt로 수령 확인. durable 결과가 있을 때만 재정산. RAM-only 선택/난수 결과는 동일 결과 보장 불가; 기존 미수령 job 보존·추정 지급 금지. |
+| 시장 방출 `MARKET_RELEASE`,`MARKET_RELEASE_OUTBOX_RECONCILE/ACK` (MARKET:330-390,184-185,451-452) | 계정L={Characters,PendingJobs,Resources,Squads,Inventory,선택GeneralMail}, A; listing reservation은공유E가선행. PendingJobs releaseoutbox, payout IDs/marketAssetId/판매메일key. | 계정commit UNKNOWN 뒤 공유 CANCEL_RELEASE 금지(:388-390). 같은 listing reservation/outbox를읽고계정commit완료확인→publish/ACK continuation. 공유전체snapshot을무조건replay하지않음. | Φ(E(L))+해당listing/character 출입기능. 계정G/2G +공유load/CAS실제G. 다른매물의공유revision상승만으로실패/보상판정금지. | 공유 listing reservation+계정 release outbox·자산 소유·payout receipt로 continuation. 계정 post이면 공유 게시/ACK만, pre면 기존 자산 권리 유지. 서로 모순되면 공유 운영 대조; UNKNOWN을 CANCEL로 자동 확정하지 않음. |
+| 시장 입찰 `MARKET_BID_DEBIT`,`MARKET_BID_RESOLVE`,`MARKET_BID_ACK` (MARKET:748-763,878-915) | 계정L=Resources, A; financialOps operationId/fingerprint/listingVersion와escrow. 공유 BID/ACK는E/CAS. | 계정debit확정전sharedBID계속금지. receipt+listingVersion로shared결과대조, 실패응답만으로환급/재차감금지. 같은fulloldmarketpayloadreplay아님. | Core/Resources물리key +해당bid의금액사용/환급/재입찰. 계정G/2G+shared단계비용. | 계정 financialOps의 operationId/fingerprint/listingVersion 및 공유 bid receipt를 대조. debit post이면 같은 BID/ACK continuation, pre이면 자동 새입찰 안 함. 불일치는 escrow/환급 보호·공유 운영 대조. |
+| 시장 우편 수령 `MARKET_ENTITLEMENTS`,`MARKET_REFUND_ACK` (MARKET:632-645,920-934) | 계정import/refund영역 Resources·Characters·Inventory(실제참여),A; acquisitionReceipts/assetId, appliedOps[refund entitlementId]. 후속sharedACK 후receiptpin해제. | import/credit확정후 shared ACK만재개. 이미imported/receipt면신규지급안함(:603-625). 앞서확정한batch를후속실패때되돌리지않음. | 관련자산/영수증영역Φ. independent환불/권리는검증된batch별처리. 계정G/2G+shared ACK/load 비용. | 공유 entitlementId와 계정 acquisition/refund receipt로 이미 지급된 건은 ACK만. 미지급권은 공유 queue에 유지하고 정확한 해당 권리만 처리. 매물/자산 모순은 운영 대조. |
+| 일반우편 `GENERAL_MAIL_CLAIM/CLAIM_ALL` (MAIL:397-451,477-540) | L={GeneralMail,Resources,선택Inventory/League}, A. claimed[mailId], grant operation; 운영메일이면CLAIMED opsreceipt 동봉. | 메일첨부·claim일시/ID를동결. campaign최신state유효성확인후처음grant; pending후만료/철회는이미확정한계정transaction과구분. receipt있으면shared후속ACK만. | Φ(E(L))+해당mail/첨부대상. G/2G, operatorreceipt bytes포함. sharedcampaignread는기존계약/복구추가분별도. | 저장된 mailId/claimed와 operator receipt를 대조. post이면 지급완료, pre이면 미수령 메일 권리 유지. RAM-only claim 의도는 자동 claim으로 추정하지 않으며 campaign/shared 상태 모순은 운영 대조. |
+| 개인·운영 메일 전달 `PERSONAL_MAIL_INGEST`,`OPERATOR_MAIL_DELIVER` (PersonalMailDeliveryLogic:190,286) | 계정GeneralMail+operator receipt 필요시A, 공유deliveryqueue는E. delivered/deliveryId와실제계정receipt. | 계정수신확정전queue ACK금지. ACK실패때새메일생성하지않고같은deliveryId확인후ACK재개. template삭제후에도이미저장된delivery영수증인정. | GeneralMail및해당queue업무. 계정G/2G+sharedread/CAS. 수령과전달을별도거래로분리. | 공유 deliveryId queue+개인 delivered/opsreceipt로 재발견. 계정 post면 queue ACK만, pre면 같은 deliveryId로 전달. 새 메일 ID 발급/중복 수령 없이 자동 continuation 가능(검증 필요). |
+| 주기/퇴장 저장 `PERIODIC*`,`USER_LEAVE*` (SAVE:230-280,975-1038,886-909) | 실제dirty키만. 재화차이없는C, PERIODIC재화차이는taggedC+opsjournal, USER_LEAVE재화차이는A. partialsuccess perkey/generation. | immutable flush descriptor와before/latest generations 비교. confirmed key를다시roll-back하지않음. unresolved key에old frozen쓰기와newer현재쓰기의경주금지. leave는UserLeave에서끝,shutdown후worker추가금지. | unresolved physical키/관련경제dependency만잠금. C확인G/replayG, A확인G/replay2G. 새normaljournal/강제주기단축금지. | 각 physical key의 실제 저장본/receipt·업무 참조로 로드. tagged Batch journal만으로 모든 key post라고 판단 금지. RAM dirty 소실은 기존 최대10분 정책; cross-key partial 모순은 관련 경제 영역 보호·운영 대조. |
+
+
+**테이블 범위:** 실제 native 제출 key는 변경된 참여자·deferKeys·E(L)·layout·receipt/archive에 따라 달라지므로 위 L을 static all-keys로 바꿔 무조건 저장하지 않는다. 구현은 제출 전 descriptor에 실제 keys/raw/byteCredits/generation/receiptIdentity를 기록해 그 값으로 잠금과 비용을 산정해야 한다. 이 감사에서 운영 계정 payload/실제 fault G를 읽지 않았다.
+
+### 대표군 밖의 독립 UoW와 전수 C manifest
+
+추가 정적 확인된 다음 독립 use case도 별도 행과 scenario가 필요하다. generic 장비/수령/시설 그룹에 이름만 포함시킨 것으로 검증 완료 처리하지 않는다. 참조는 `RootDesk/MyDesk/` 기준이다.
+
+| 독립 reason / 근거 | 대표군과의 관계 | 별도 C 검증에 필요한 계약 |
+|---|---|---|
+| `SKILL_STONE_USE` — `Skill/Application/SkillEquipmentApplicationLogic:167` | 장비·성장 계열 독립 UoW | 사용석·대원스킬·appliedOps·선택결과를 동결, 동일 요청의 소비/재지급 없음; 실제 participants/물리 키를 manifest에 기록 |
+| `CHAOS_ENGRAVING`/`CHAOS_ENGRAVING_PREPARE`/`CHAOS_ENGRAVING_RESOLVE` — 같은 파일:240/360/401 | prepare/선택/확정이 서로 다른 업무 단계 | 이미 생성된 후보·선택 token·재료 소비를 다시 계산하지 않고 각각 before/native/after 예외 검증 |
+| `EQUIPMENT_DISMANTLE`/`OPTIMIZE_EQUIPMENT` — 같은 파일:622/763 | 장비 파괴/가치 이동·최적화 | 원본 장비와 환원 보상·가격·binding을 함께 보존; forceSave 차이와 partial/unknown 이후 중복 환원 방지 |
+| `OBJECTIVE_CLAIM`/`OBJECTIVE_CLAIM_ALL` — `Objectives/Application/ObjectiveProgressLogic:535/581` | objective clock·지급권의 독립 수령 | claimed/주기 clock·보상·Outbox/quest bundle 의존, 일괄 수령의 성공 항목/영수증 분리 |
+| `CHARACTER_CUSTOMIZE`/`PERSONALITY_CHOICE` — `Character/Application/CharacterMetaApplicationLogic:663/841` | 외형/성향 선택의 별도 UoW | 비용·소유권·pending offer/선택세대·이미 선택된 결과 보존; 외형을 전부 비경제로 취급하지 않음 |
+| `SCOUT_INSTANT_COMPLETE_AND_CLAIM` — 같은 파일:981 | 가속 비용+시설 수령 복합 업무 | 완료/수령·신규대원·가속재화·job receipt 전체 동결, 중간 성공/후처리 예외 별도 증거 |
+| `STARTER_WEAPON_CLAIM` — `Season/Application/StarterPackageLogic:33` | 기존 구매/시작 권리 수령의 독립 UoW | 이미 소유한 starter 권리·weapon 생성·수령 표식을 같이 정산; 신규계정/기존권리/중복요청 별도 검증 |
+
+manifest 필수 열은 `entryKind, handlerFile, handlerMethod, requestKind, reason, participants, physicalKeyPolicy, storageMode, receiptPolicy, stageCases, flagCases, rollbackCases, creditCase, sourceEvidence, testIds`다. 동적으로 reason을 조립하는 경로는 가능한 값/분기 및 생성 근거를 함께 등록한다. 요청이 native 쓰기를 전혀 하지 않는 경우도 empty 항목으로 생략하지 않고 코드 근거와 RAM/공유 부작용 여부를 검사한 N/A를 남긴다. published에서 접근 불가한 Testing 전용 경로는 환경 guard 근거를 요구한다.
+
+B3는 실제 등록 목록과 manifest/test catalog를 양방향 대조한다. 새 handler/reason이 생겼는데 testIds가 없거나, 원본 handler가 바뀌었는데 이전 sourceEvidence만 남았거나, 적용 가능한 단계가 N/A면 실패한다. 각 handler에 저장 전·native 중·명시 partial ACK·확정 ACK 후·표시/응답 예외를 적용하고, 불가능한 단계만 검증 가능한 근거로 제외한다. 같은 도메인의 이전 deferred 진행, actor와target이 다른 운영 요청, 직접 timer/paid callback도 포함한다. 이 manifest와 테스트는 아직 **미구현/NOT_RUN**이다.
+
+### 동일 문자열 재전송의 안전 전제
+
+기존 WriteRecovery.CompareSnapshot:4-19는 동일journal+모든값 일치만 COMMITTED, journal충돌은 CONFLICT, baseline과다르면UNKNOWN, 정확한이전상태만UNCHANGED다. :84-95는 **완료된 InternalError+정확한UNCHANGED**의 reviewed reason만replay하고 timeout/exception/receipt없음만으로미저장을확정하지않는다. 확대해도 아래 전제를 제거하지 않는다.
+
+1. 업무 결과/ID/직렬화 값은 최초 한번만 고정. 신규 RNG/시각/가격/배율/보상계산/receipt ID 생성 금지.
+2. native 호출 시작전에 해당physical set과receipt/outbox의후속의존을barrier로보호. 같은키의다음generation 저장은앞거래해결뒤에만시작. 안전한independent키는별도업무직렬화경계에서계속처리.
+3. ACK는실제제출key집합을검증. atomic incompleteACK는전체미확정, batch명시partialACK는해당key만확정. 일부ACK를전체성공/전체미저장으로승격금지.
+4. 확인read1000001/4/6·예외·없는page는재확인실패이며account값0·미수령·noncommit증거가아님. query실패로terminal로넘기지않음.
+5. 타임아웃/예외는late-native completion이남을수있다. 동일값replay도나중세대저장과겹치면old값이덮는다. native종료/일관성보장없이“원문같음”만보고barrier해제금지. 충돌/외부운영변경은자동overwrite대신해당기능보류+운영대조.
+6. sharedCAS는expected현재value/version과businessreceipt로새로확인한continuation. stale공유snapshot의전체재전송은다른유저거래를덮으므로금지.
+7. receipt/paid/nativeworldshop처리성공과clientpresentation성공을분리. 저장성공후UI/analytics예외면원장rollback없이응답재게시/읽기재정합만한다.
+
+### 재접속·프로세스 종료의 한계
+
+**승인 때 결정해야 할 경계:** 정상 추가 I/O0·현재 저장 형식을 유지하면, 기존 durable 업무 ID/영수증으로 증명되는 결과만 다음 load에서 자동 정산할 수 있다. 모든 atomic 요청의 정확한 RAM-only 선택/난수 결과를 프로세스 소멸 후 무조건 roll-forward한다는 보장은 채택하지 않는다. post이면 확정된 결과 유지, 증명된 pre이면 이전 권리 유지, 불명/공유 모순이면 범위 제한과 운영 대조로 종결한다. 사용자가 '모든 미제출 의도까지 동일 결과를 영구 보장'을 요구하면 추가 durable intent 또는 저장 형태 변경과 비용/rollback 계약을 다시 승인받아야 하며, 이 미해결 조건을 단순 businessRef 검토로 완료 처리하지 않는다.
+
+기존 transaction에 businessRef를 선택 필드로 동봉하는 안도 native call 수가 같다는 사실만으로 비용0이 아니다. 대표값의4KB tier·key/byte한도·a23 unknown-field 보존을 통과하기 전에는 정상 추가credit0/rollback안전을 보장하지 않는다.
+
+
+메모리 frozen descriptor는 프로세스 종료시 사라진다. 이미 durable한 run/job/paid purchaseId/mail entitlement/chest권리와영수증으로다음로그인정산은가능하지만, **어느키에도영구반영되지않은신규요청의정확한결과를복원하는것은자동으로보장되지않는다.** chest는사전결정된rewardChest권리가있고유료는플랫폼purchaseId가있지만다른업무는stable참조를개별검증해야한다. session내유지와next-login재정산보장은분리한다.
+
+현재 journal은chest이외NewGuid이고대부분domain에서그ID를참조하지않는다. 다음로그인에서모르는ID의opsjournal전체scan을매번추가하면정상Get0위반이다. 기존필요receipt/도메인결과로판정하거나, 기존동일거래journal의선택businessRef와이미durable한작업ID를연결하는reader-first설계를검토한다. 새참조가a23에무시돼도경제적으로안전하고4KB과금구간이증가하지않음을gate로검증해야한다. 새영구intent를모든request앞에쓰기추가하는설계는채택하지않는다.
+
+
+### 요청 예외 이벤트·추가 플래그
+
+이 문서와 collector/event 명칭은 `REQUEST_EXCEPTION`으로 통일한다. RPC_APPLICATION_EXCEPTION/SAVE_EXCEPTION/PAID_PURCHASE_EXCEPTION 등 원시 code는 causeCode로 보존한다. requestKind, canonical requestOperation, actor/target 역할, write-attempt 단계, failure ruleId와 build별 file:line, 최대 개수·문자 길이를 제한한 stack frame(함수/파일/줄만), preFailure/postTransition, confirmed/unknown key 수를 기록한다. raw exception 문구·locals·arguments·경제값·private URL은 전송하지 않는다. `LOAD_FAILED`, `WRITE_UNCERTAIN`, `REQUEST_EXCEPTION`은 서로 다른 origin이며 terminal로 확대돼도 최초 원인을 유지한다.
+
+기능 중단 스위치 정본은 [Release_Runbook.md](Release_Runbook.md#기능별-킬-스위치--draft--미구현)의 **18개 승인안**이다. 이번 추가3의 `RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED`, `RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED`, `RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED`는 모두 기본true 제안이다. 앞의 두 개는 단계별 요청 복구 및 같은 요청 종류의 반복 실패 억제, 마지막은 UI owner별2초 비차단 전환·hard deadline·late response 재정합의 신규 시작을 제어한다. OFF에서도 보존된 요청 snapshot, 이미 제출된 거래의 receipt/barrier, 필수 호환 reader, in-flight cleanup은 제거하지 않는다. 다른 요청의 정상 진행을 되돌리거나 kick 경로로 복귀하지 않는다.
+
+반복 실패 억제는 같은 operation+rootFingerprint가 연속3회/60초 실패하면 해당 인스턴스의 그 신규 요청만 비활성하고 SEV2를 보내는 **승인 전 수치안**이다. 전역 운영 flag를 오류마다 CAS하거나 lease/TTL을 만들지 않는다. 기존 제출 거래 정산은 계속하며 cooldown 뒤 실제 경제 요청을 자동 실행해 시험하지 않는다. 검증된 patch/config 변경 또는 부작용 없는 probe의 해제 기준을 확정한 뒤 구현한다. addendum2의 SEV1 전역 자동 보호는 별도 승인 사항으로 남긴다.
+
+## 클라이언트 대기 51개 경로 — 추가 지시3 승인안
+
+850개 authored `.mlua`의 대기/owner 패턴 검색에서128개 후보, client outbound 기준63개 파일을 추렸고 아래51개 요청 가족과 별도 overlay/전투 ACK 경계를 정적으로 추적했다. 이는 모든 runtime 분기를 실행한 무누락 증명이 아니다. 표의 시간은 **현 코드/CSV 상수**이며 새2초 계약의 실측값이나 PASS가 아니다. 표의 '없음'은 owner에 timeout/소진 후 해제 경로가 확인되지 않았다는 뜻으로 C 장애 주입 검증 전에는 실제 무한대기 발생률로 표현하지 않는다.
+
+2초에는 화면 응답과 비차단 pending 상태를 제공하고, hard deadline에는 **그 요청이 소유한** spinner/버튼잠금/overlay/RevealHold만 회수한다. 업무 write barrier를 UI timer로 취소하지 않는다. 정상 사용자 선택·도움말/일시정지·확정 보상 연출은 서버 응답 대기와 별도 지표다. alpha0/Visible=false만으로 입력 차단이 사라졌다고 판정하지 않는다. 늦은 응답은 과거 화면을 재개방하지 않고 operation 결과를 기록한 뒤 필요한 범위의 authoritative 조회로 정합시킨다.
+
+로그인은 화면 준비를 위해 우리 코드가 추가하는 blocking sleep/대기0을 목표로 즉시 중립 shell을 제공하고, 늦어도2초에는 비차단 상태를 표시한다. 아래25초는 **백그라운드 읽기 복구를 관측하는 window**이며 유저를25초간 로딩 화면에 묶거나 새 sleep을 넣는 값이 아니다. 초기 native 읽기/권한·리셋 정합성이 확인되지 않은 동안 경제 ready만 제한하고 화면 탐색과 안전한 열람을 분리한다.
+
+**표시 시간 정책도 승인 전 제안이다.** 모든 요청의 최초 비차단 화면 응답은2초, 일반 표시 owner의 hard deadline은10초로 통일한다. 10초에 해당owner의가림/입력잠금만회수하고, 미확정 경제 작업은 서버상태와barrier로유지한다. 로그인은 읽기복구window25초·자동read최대2회(동시1개·동일조회세대)로제안하며, window소진후중립적인비차단안내와안전한화면을유지하고새Load루프를자동생성하지않는다. 서버의설정대기약5.5초+reset대기15초=20.5초에4.5초여유를둔운영안이며 **native I/O를포함한서버완료상한이아니다**. native read/응답이25초를넘어도빈계정/실패확정으로해석하거나경제ready를켜지않는다. 실제timer등록실패/프레임정지/3·10·30초지연/late응답은C에서측정해야하며현재PASS가아니다.
+
+로그인20×500ms 폴링은 LOAD_NOT_READY 응답을 받은 뒤에만 작동하므로 최초 응답 유실도 따로 처리해야 한다. 서버 부팅phase·필수 원문읽기 진행과 client visual deadline을 연결하되 긴 native read를 default계정으로 대체하지 않는다. 자동 UI 조회는 동일세대·동시1개·burst상한으로 묶고 전체13영역Load 반복을 피한다. 장기 경제 UNKNOWN은 서버 업무별 재확인에서 담당하며 새 clientActionId로 재지급을 반복하지 않는다.
+
+### 공통 UI 소유권 경계
+
+모든 경로는 `RootDesk/MyDesk/` 기준. `S`=화면/방문 소유권, `R`=요청 ID, `G`=세대/버전, `W`=서버 업무/경제 barrier. S/R의 timeout이 W를 취소해도 된다는 의미는 아니다.
+
+| 지점·근거 | 소유권 / 현재 상한 | 늦은 응답·busy 해제 | 제안 |
+|---|---|---|---|
+| `Shared/UIShell/Screen/UIScreenRequestSessionLogic:15–90` | 화면별 active+operation+actionId,12초. timeout은 R을 지우고 recovering=true. 자동 read2회 | Accept가 S/R 일치1회 소비; Close는 active=false. recovery read 성공만 ConfirmRecovery. 소진 후 CanRequest=false | 2초 visual deadline과 별도 operation 상태. 화면 자동 해제/낮은빈도 조회/사건보고. W는 보존 |
+| `Shared/Networking/GameRequestBridgeComponent:299–323`; `GameRequestBridgeSupportLogic:268–276` | `LOAD_NOT_READY` **응답을 받았을 때만** 같은R로20×500ms 재조회. retry map은 요청별 | 성공/최종실패→CancelLoadRetry. 응답 자체가 유실되면 이 루프가 시작되지 않음 | 부팅/화면 load transport watchdog 추가. 무한 새R 생성 대신 동일 조회세대+총UI복구상한 |
+| `GameRequestBridgeSupportLogic:256–305` | ResultSequence/LastR, snapshot epoch 적용. 전 기능 공통timeout/try-finally는 없음 | REQUEST_RESULT event로 분배; 전체 이벤트 전파 전에 decode/merge 가능 | shared ingress/dispatch의 transport correlation과 UI owner를 별도 record. decode/consumer 예외에도 owner 종료 이벤트 필요 |
+| `Shared/Presentation/AccountMaintenanceOverlayLogic:48–68/88–117/149–156` | source별 claim+incidentId+priority. **claim 전체 수명 상한 없음** | chest 배경알림은 해당 PERSISTENCE claim만 release. DONE 동일ID만해제/retired64개. legacy retry20초watchdog는 버튼만복원; server RequestWriteRecovery는 no-op | 2초 후 전체blocking에서상태badge로전환. source별 만료/안전한화면해제. RESET 권한/업무fence까지해제하면안됨 |
+| `Shared/UIShell/Screen/UITransitionStatusLogic:9–58` | BusyOwners/RevealHolds map, 자체시계없음 | 각각 owner SetBusy(false)/SetRevealHold(false) 필요 | owner token+최대표시deadline+pcall cleanup. 다른owner일괄삭제금지 |
+| `Shared/UIShell/Screen/UITransitionLogic:568–595/607–688` | 단일route generation,5초 | Tick/Dispatch pcall→Recover,권한gate는중립shell/정상HOME복원,Finish→ReleaseOverlay | 2초에중립shell,5초hardrecovery유지/측정. 권한응답늦다고운영데이터노출금지 |
+| `Shared/UIShell/Screen/UIScreenShellPortsLogic:19–38` | dispatch phase·admin authorization이fade gate,member/appearance read가cover gate | UITransition/IllustratedLoading가가림해제; 각view의read완료는별도 | gate deadline과viewrequest deadline연결. cover해제≠dataready |
+| `Shared/UIShell/Screen/IllustratedLoadingLogic:465–488/547–579/630–652` | STARTUP/진입30초; RETURN6초,RevealHold있으면14초 | RETURN pcall→Cancel; Cancel은ILLUSTRATED busy해제. 일반모드는2개의warmup호출이timeout검사앞 | 일반mode도전체tick pcall/finally.2초후화면shell/처리중,에셋/서버읽기별deadline |
+| `Shared/UIShell/Widgets/UILoadingSpinner:40–49` | 회전위젯만;요청ID/timeout없음 | owner가Entity를끄는것에의존 | 위젯자체로timeout보장주장금지;스피너owner필수등록 |
+
+### 요청 owner별 51개 경로
+
+| # | 기능·발생 지점(file:line) | 현재 상한 / 소유권 / late 처리 | 복구·busy 현재 상태 / 안전한 변경 |
+|---|---|---|---|
+| 1 | 부팅Load·브리지 배선 `GameRequestBridgeComponent:107/149/172/299`; `GameRequestBridgeClientCompositionLogic:5–30` | LocalPlayer/component/port 준비 후Load.응답LOAD_NOT_READY는약10초총poll.최초무응답watchdog는브리지에없음 | Illustrated30초와서버retry최대5.5초+reset15초와불일치. 로그인phase표시/소유deadline일원화;플랫폼필수read중엔경제진입금지 |
+| 2 | 출정화면 initial/refresh/SetSquad/MutationConfig/preset `ExpeditionDispatchUILogic:162–170/810/1316`; LifecycleSupport:365–445; RosterViewSupport:200 | 공통S/R12초+복구read2회. correlated snapshot성공시recovering해제 | 소진후ERROR:REQUEST_TIMEOUT.2초에선택화면유지/처리중표시,commit불명동일편성요청재생성금지 |
+| 3 | 수동출정/기존진행취소 `HeadquartersExplorationEntryLogic:105–114/212–250` | 자체20초SetTimerOnce,R. timer등록실패 fallbackclock없음 | Fail로정리,취소성공추정안함.2초비차단+프레임clock fallback;read-only정산 |
+| 4 | 정비첫load/refresh `ExpeditionMaintenanceUILogic:1493–1549/1735–1739` | S+maintenanceLoadId.0.6초cachedpreview(최대300초관측)있지만전체readtimeout없음 | payload없으면return계속.새2초상태,하드deadline에shell복원;cachedpreview는읽기전용 |
+| 5 | 정비장비/성장정책/스킬/승급/방출/최적화 `ExpeditionMaintenanceUILogic:1678–1696`; `ExpeditionMaintenanceActionControllerLogic:74–377/520–701`; `WarehouseItemDialogLogic:372` | maintenanceRequestIds[operation]+contextstamp. **일반mutationtimeout없음** | Accept에서만ID제거.남은ID가OnUpdate:1506 freshread를막음.지원helper의기능별retry와별도로공통operationregistry/해제필요 |
+| 6 | 교관배치/해임/성향 `ExpeditionMaintenanceLifecycleSupportLogic:332–430` |12초;R+screen+instructor+character.선택변경시R폐기+needsreload | timeout은retryReady로**수동 재확인**.2초잠금해제+서버정산조회로자동대체,다른선택의응답이화면변경금지 |
+| 7 | 본부 champions 등록/큐/편성/조회 `HeadquartersUILogic:895/944–978`; `ChampionsSeasonRefreshLogic:85`; ChampionsPresenter:327–383 |30초;mutation3종/R+screen;refresh5초,min fallback15초 | timeoutmutation재송신안하고GetSeason재조회,late폐기.좋은권위조회패턴이나2초visual없음;소표본긴주기는정책별도 |
+| 8 | **연맹 Create/Join/Leave/ownership/Attend/Mission/Shop/WarClaim/chat/notice/identity** `HeadquartersAlliancePresenterLogic:568–606` | R/screen/revision.같은연맹mutation이남으면모든후속연맹요청거절.**시간상한없음** | OwnsResponse에서만ID해제.HQ30초loop는champions3종만해당.공통owner watchdog+read-onlyGetAlliance/GetSocial.기부외경제요청도W보존 |
+| 9 | 연맹기부 `HeadquartersAlliancePresenterLogic:245–267/621–639` | 동일기부ID,10초SetTimerOnce.재개시같은금액/ID | timer는busy버튼복원+DonateAllianceID제거.타이머실패fallback없음.수동재요청대신권위조회/원거래정산 |
+|10| 리그본부조회/티켓충전 `HeadquartersLeaguePresenterLogic:115/298/369`; EnergyPurchaseUI:307–320 | 충전12초+read2회 예산,원요청고정.본부조회는별도R | 충전은소진후수동retry.2초nonblocking;조회silence도별도deadline.티켓사용/재차감은서버barrier |
+|11| 에너지구매 `HeadquartersEnergyPurchaseUILogic:307–325` |12초;pending immutable request | retryReady후사용자재확인.새ID경제재요청금지,동일업무서버정산과조회 |
+|12| 스카우트시작/즉시완료/수령 `FacilityManagementUILogic:599–657` | 슬롯별pending12초;자동read2회 | 소진후retryReady,사용자누르면원ID재송신.슬롯버튼만제한/2초비차단상태+자동정산조회 |
+|13| 치료배치/완료/일괄작업 `FacilityClinicUILogic:116–174/314/426/804/863` | recoveryRequest R+visit,12초+2read.배치후속슬롯직렬 | 소진후수동RetryRecoveryRequest.확인안된슬롯을완료로넘기면안됨.독립슬롯표시/동일job조회 |
+|14| 수동Run start/command/detail/load/minigame `ManualExplorationRequestViewPolicyLogic:251–301`; MapGraphRequestPresenter:92–110; RequestPollSupport(파사드) | REQUEST_TIMEOUT_SECONDS10,0.1초poll. START/command timeout→Load,detail→Load;Load timeout→IDLE. S/R/phase | authoritative읽기만자동복구,일부복구끝에는사용자action. IDLE이“기존경제명령취소”뜻아님.2초UIrelease+query/권위barrier |
+|15| 일반auto dispatch/GetAuto/claim/takeover `AutoExplorationUILogic:160/455–484/759–765/1093/1192/1270` |15초;operationowner+elapsed;자동복구read2회 | 소진후finalSettlementRetry **수동**.mutatingunknown guard보존.화면잠금과정산barrier분리;늦은결과조회 |
+|16| live-auto STEP/LOAD/ACK/TAKEOVER/encounter `LiveAutoExplorationUILogic:279/347/354–390/437–440/459/583` | contextrequestdeadline;recovery2/4/8초최대3회.도움말/연출중에도transportclock유지 | STEP중지+read,replaygeneration정리.횟수소진후paused상태를영구수동복구로두지않고서버frequency-recovery와연결 |
+|17| live-auto reward route/outcome대기 `LiveAutoExplorationUILogic:1032–1094` | PresentationUntil=requesttimeout.REWARD_OPENING이screen못잡으면RecoverRoute | RULE_CODEX는의도pause;OUTCOME은기한마다RESUME_MANUAL 반복,REWARD후MANUAL복귀안오면:1069에서계속대기.의도사용자대기와route실패를분리해하드generationdeadline |
+|18| 일반/수동ClaimResult `ExpeditionPresentationUILogic:413–432`; PresentationSupport:34–37 |10초;ClaimRequestId,ownedlateguard,waitingui | timeout에pendingfalse+ERROR/ShowSettlementFailure,수동응답표면.빠른pending후serverjob정산/재조회;새claimID연쇄금지 |
+|19| 정산표시 pending/reveal hold `RewardSummaryUILogic:495–522/941–980` | claim10초;transitionwait4초;연출시퀀스합+2초안전deadline | Confirm비활성+SETTLEMENT_CLAIM revealhold.실패표면/해제경로가필요.연출길이자체를2초로압축하지말고응답확정/스킵/다음탐색분리 |
+|20| 리그상자 pick `LeagueMatchSettlementUILogic:577–599/604–696` |5초×최초+2재전송(최대약15초),같은settlement/slot/actionId | 마지막timeoutClearRequest+버튼복원(수동선택가능).pending응답이면flowdefer.늦은success는동일settlement이면업데이트하되opening은owned만.2초visual release와서버동결작업정산이우선 |
+|21| 리그정산 ACK `LeagueSettlementFlowLogic:145–167/184–235` |5초×3,frameclock;동일ACK ID | 소진후AckTimedOut+RestoreAckInput **수동재시도**.이후returnRemaining별watchdog.경제ACK와화면이탈분리;서버정산/조회자동화 |
+|22| 리그입장/프리셋 `LeagueEntryUILogic:79/748–779` |10초×3,start는동일request재송신.프리셋10초뒤freshread | start소진후entryRetry+ERROR수동,늦은id/visit구분.입장권차감불명은새start금지;2초뒤read-only상태 |
+|23| 성장선택큐 load/resolve `PostSettlementGrowthQueueLogic:145–186` |15초+read2회;PendingLoad/Resolve R,offerID | 소진시Active/Waitingfalse→정상route복귀,completion.Cancel pcall.선택권은서버보존.2초비차단후재진입없는자동정산 |
+|24| **원정대level알림ACK** `PostSettlementGrowthQueueLogic:628–658` |PendingAckRequest R,**ACKtimeout없음** | 응답에서만R제거.Load/HUD가다시Send해도R가남으면:631에서return.알림은계속살지만후속ACK정체위험.주기query/동일level재확인추가 |
+|25| SkillChoice/은퇴/선택거절 `SkillChoiceUILogic:1227–1313/1623–1645` |12초;R+visit+screen+character+offer+job | timeoutretryReady,화면재렌더;수동sameIDrecheck.화면을조용히복원하며미확정offer를사용가능으로돌리지않기 |
+|26| SkillLoadout/stone/equip `SkillLoadoutUILogic:97/452–474/588–592` |12초;pendingID/op/character固定 | 수동원요청recheck.자동snapshot결과로해제,표시busy와영수증guard구분 |
+|27| 승급성향결과 `PromotionPersonalityUILogic:64/120/192/291/328–345` |30초,response/resume별.R+ResolveId.닫기후2초지연·dismiss최대3회 | SetBusy(false)/재시도표시,성장handofftimeout은Abandon.2초시각복구,성향선택경제효과의확정은별도 |
+|28| 캐릭터외형snapshot/page/preset `CharacterDetailUILogic:532–576`; `MaintenanceAppearanceLayoutLogic:312–350/472–506` |8초;target/generation/R,preview/cache | stale거절/수동다시확인.2초snapshotplaceholder,previewclosed상태도transport회수.과거target늦은응답은현재target수정금지 |
+|29| 유료외형구매/적용 `CharacterAppearanceSelectionSupportLogic:96–113/667–684` |8초;고정paidoperation,preview/apply ID별 | readtimeout stale무효화,paidtimeoutID보존수동retry.결제재전송/적용과권위snapshot복구분리 |
+|30| 스킬숙련·초기무기·각인상속팝업 `SkillMasteryUILogic:534–538`; `StarterWeaponUILogic:137–138`; `EngravingInheritanceUILogic:174–178` |자체대기아니고요청직후Close.숙련parentmutationport,상속은공통session Track후Close | 부모정비/각인owner가완료를받아야함.팝업닫았다고업무끝아님;부모R전달/실패유지C검증 |
+|31| 각인화면/choice/refine `MagicEngravingUILogic:177–219/382`; ActionController:30–101 |공통12초+2read,screen/operation/actionId | snapshot복구후ConfirmRecovery,소진timeout안내.2초비차단,적용불명각인같은장비후속변경차단 |
+|32| 목표/업적claim/all/choice `QuestAchievementUILogic:115/125–131/444/470/533` |공통12초+read2회 | pendingclaim해제+query,소진후재열기경로.지급receipt불명은새claim으로해결하지않음 |
+|33| 시장query/bid/release/recover `TransferMarketUILogic:354–370/417–432` |12초;LatestQuery/MutationID+visit.자동read2회 | timeoutR폐기+marketReadyfalse,보유cachedrowsreadonly.수동Refresh예산reset.자동낮은빈도조회/해제와2초안내 |
+|34| 일반·시장우편list/read/claim/all `MailboxUILogic:556–579/605–611` |12초;operation별R+visit+source.자동refresh1회 | 이후탭/재open수동.기존목록/선택보존하되claim불명W보호;late동일source만;serverreceipt조회로자동해제 |
+|35| 상점구매 `ShopUILogic:525–557/1064/1118` |12초;shopOrder고정R/상품/수량,자동query2회 | 소진retryReady+ConfirmPopup **수동**.PurchaseInFlightfalse라도W아직미확정.새주문허용조건을serverauthority와연결 |
+|36| **상점일반GetShop** `ShopUILogic:561–575/1400` |PendingGetShopId;OnUpdate:552는shopOrder=nil이면return,**별도querytimeout없음** | 캐시/닫기가능하나미수신UI준비영구미완료가능.공통readdeadline+2초neutralUI |
+|37| 원정대profile GET/SET `ExpeditionProfileUILogic:318–338/388–416` |12초;pendingid+visit/context | retryReady수동,late다른화면은버림/새조회.동일멱등profile설정과UI재시도분리 |
+|38| 대화Start/Next/Choice `DungeonDialogUILogic:81–82/158–189/413–464` |12초;단일PendingRequestId.닫기cancelRPC | timeoutID제거·입력복원,lateID거절.2초대화반응/readonly조회,choice보상재요청주의 |
+|39| Tutorial시작ACK/LOAD/진행Persist `TutorialFlowLogic:1173–1205/1235–1274` |grant15초,send3/read3;persist15초,최대3+2초간격.세대/R | 결정오류SuspendGuidance.maintenanceblocked시persistclock도멈춤(:1238).2초안내/도움말격리,보고·경제grantgeneration보존 |
+|40| Tutorial target준비 `TutorialFlowLogic:797–820` |0.2초재탐색,10초로종료 | 저장진행advance없이guidance중지.비서버target대기이며화면부재/리소스부재도보고대상 |
+|41| IntroCard seen ACK `FeatureIntroCardLogic:272–309/327–337` |8초무응답+2.1초pacing,카드별최대5send;새R | 로컬dismiss를재open하지않음.비차단;최종미확정보고·지문연결.경제grant와다른단조표식 |
+|42| **이벤트보드GetLiveOps** `LiveOpsEventBoardUILogic:55–61/181–196` |LatestRequestId+boardrevision,**timeout없음** | 늦은이전revision/R거절,Close가능.캐시없으면콘텐츠가안옴.공통readdeadline+최소상태표시 |
+|43| 음량·표시설정저장 `ClientAudioSettingsPersistenceLogic:15–41/79–102`; Display대응경로 |0.35초debounce,상관된실패응답에최대2retry;**무응답timer없음** | 즉시로컬설정효과로입력잠금없음.비차단이지만지속실패/무응답보고와최신설정저장상태표시필요 |
+|44| Equipment spec hover조회 `EquipmentSpecPresenterLogic:32–45/65–94` |8초후다음hover에재요청,실패2회상한 | 전체UI잠금없음,template별캐시/R.다음hover를자동재시도의필수조건으로쓰는현재한계기록 |
+|45| badge/전투력/월정액후snapshot `NotificationBadgeLogic:151–206`; PowerChangeFeedback:102–109; CommerceShopPresentation:11/22 |badge는latestR,revision.전투력pendingaction.대부분기한없음 | 모두비차단투영.같은Load가영구pending으로누적되지않도록stale정리·coalescing.재화authority로사용금지 |
+|46| 문의작성/list/read/case pages `SupportInquiryUILogic:370–394/569/606–657` |35초REQUEST_TIMEOUT_SECONDS,RequestId+start | 응답/timeout상태표시.경제아니어도중복제출방지ID유지;2초기본form복원/처리중 |
+|47| 운영권한gate `OperationsAdminUILogic:576–602/713–717` |30초,재확인최대3회.권한ID/visit | timeout중립shell,기존권한추정사용안함.2초neutralUI는허용,보호데이터노출금지 |
+|48| 운영계정/상세/감사/미리보기 `OperatorPlayerManagementUILogic:157/196–221/651`; Workspace:104–139 |reads30초,presence8+2초,export15초.항목별R+view/context | 실패전rows보존,권한거절은cacheclear.화면떠나도transportID답/timeout까지유지.2초표시/비차단공통화 |
+|49| 운영변경·보상/회수/복원 `OperatorAssetActionUILogic:61–78`; Workspace:112–119/1440/2141 |45초;원actionId 보존 | timeout알림/controls복원,변경자동재전송안함.권위status조회→정산;case기반stable보상binding필수 |
+|50| 운영reset진행overlay `OperatorAccountResetUILogic:48/95–113/151–175` |60초응답;RESET claim은BACKUP60초/후속5초메시지 | 실패에표면복원.시각overlay해제와server의authorizedreset업무fence를분리;대상실제W무조건release금지 |
+|51| 운영서버연결/명령콘솔 `OperatorConnectionUILogic:174–186`; CommandConsole:100–111 |연결60초,콘솔45초(authorize/command);콘솔Maker전용 | timeoutID삭제·전송중복방지/collectpause.비밀write재전송금지,2초typedformstate와statusreconcile |
+
+### 연출·전투 ACK의 추가 대기 경계
+
+| 지점 | 현재 경계 | 안전한 대처 |
+|---|---|---|
+| `Replay/CombatReplayDirectorLogic:83–90/142–192/389–413` LIVE boss READY·chunk·speed ACK | LIVE idle recovery 한 번통지; pending speed는1초마다계속재송신(총횟수상한없음).R 대신run/boss/combat/sequence.일시정지동안의사용자대기는별도 | 무응답speed변경이RPC폭주하지않도록frequency/backoff,요청소유/종료정리.실제combat종료를합성END로꾸미지말고owner조회로회복 |
+| `Shared/UIShell/Motion/BattleTransitionOverlayLogic:114/139/226/440` | BATTLE_FX busy,routewait6초후Abort.이미확정된replay를보여주는연출시간과분리 | 2초후새입력피드백/비차단상태,route실패는해당busy만해제.전투ACK자동완료로속이지않기 |
+| `Shared/UIShell/Motion/SupplyBlackoutOverlayLogic:116/301/458–460/520–527` | SUPPLY_BLACKOUT busy,탈출/예상탈진서버응답20초.정산revealhold대기 |2초뒤상태안내+가림완화,20초지나원맵복원/권위read.보상정산은원문유지 |
+| `Shared/UIShell/Motion/RewardAcquireOverlayLogic`와 `LeagueChestOpeningPresenterLogic` | 확정reward의시각sequence/callback;리그상자연출은0.75+stagger0.6+rewardhold2 등 | 연출2초초과자체는서버응답위반아님.확정전reward표시/확정후callback유실을분리해ownerwatchdog/skip/cleanup검증 |
+| `Character/UI/RecruitRevealUILogic:187/291` 및 RecruitArrivalPresentation | avatar/레이다/가시성준비및연출,서버로스터신규생성응답뒤localqueue | 무한자산준비와서버미확정분리;실패시placeholder+원대원보유권유지.서버대기분모에연출사용자선택을섞지않음 |
+| `Shared/UIShell/Screen/UIProgressiveFillLogic`, `MaintenanceDetailLayoutLogic:1246–1289` | 카드/레이아웃프레임준비,서버요청이아님.카드grace/portraitwait CSV0.3/0.35초 |전체spinner아닌placeholder,UIgeneration유실시cleanup;보상데이터를누락/재지급하지않음 |
+| `Shared/UIShell/Screen/UIScreenHistoryLogic`와appearance cover gate | history.Pending가coverReady를막을수있으나외부RETURN6/14초가그림가림상한 | 실패historyrestore가현재screenownership를위조하지않도록owner기반복원.신규서버조회세대를인계해야함 |
+
+### 공통 UI 복구 계약 — 승인 전 제안
+
+1. `presentationOwner = screen + visitGeneration + requestId`와 `businessOperationId`를 별개로 둔다. 2초 뒤 visualState=PENDING_NONBLOCKING, 지정 hard deadline 뒤 소유 spinner/button/reveal claim만 해제한다. W를 취소하지 않는다.
+2. 종료·예외·화면이탈·교체응답 모든 경로에서 owner별 idempotent cleanup을 호출한다. `pcall`은 에러를 삼키는 것으로 끝내지 말고 실패상태/cleanup/report를 실행한다. 하나의 overlay owner가 다른 RESET/confirmation 소유권을 지우지 않는다.
+3. 최초 visual response·request terminal/unknown·business commit·reconcile completion 시각을 각각 측정한다. 3/10/30초 delay/lost reply/malformed response/consumer throw/timer creation failure/OnEndPlay late callback을 가족별 C에 추가한다.
+4. late response는 현재화면을강제로다시열지않고operation상태만소비한다. 필요하면같은authoritative범위read를합친다. correlation불일치무시만하고pending을영구보존하면안된다.
+5. 수동재확인대신 UI 자동조회는최대burst/동시1개/전체페이지재생성상한을둔다. 지속되는경제unknown의확인은server계정업무경계에서낮은빈도로담당한다. 클라이언트가새거래ID로업무를반복하지않는다.
+6. 정상경로 추가DB0을 유지한다. 기존응답/cachedprojection/flagcache를활용하고모든UItimeout마다13도메인fullLoad를보내지않는다. 장애추가비용은operation별query key/시도수/페이지수로보고한다.
+7. client timeout counter는per-kind 분모와coverage를함께보고하며모든timeout을platform/data실패로단정하지않는다. 사용자도움말/정지/선택과화면전환자산대기를별도reason으로남긴다.
+
+
+### A2 추가 지표와 배포 prerequisite
+
+`requestErrorRate`의 분모는 operation별 **같은 집계 window에 처리 결과가 관측된 logical 사용자 요청**이며, 분자는 그 중 REQUEST_EXCEPTION/실패 종료 건이다. 집계 기준 시각은 결과 관측 시각으로 고정하며 그 창의 시작 요청 수를 이 종료 분모와 섞지 않는다. `acceptedCount`, `completedCount`, 창 끝의 `inFlightCount`, `unknownCount/age`, 누락 coverage를 각각 함께 표시한다. clientActionId 재전송·서버 내부 retry는 같은 요청의 별도 시도 지표로 기록한다. 아직 UNKNOWN인 요청은 실패로 단정하지 않으며, 종료가 누락된 요청까지 전체 성공·실패율을 증명했다고 표시하지 않는다.
+
+`clientWaitTimeoutRate`의 분모는 requestKind별 해당 visual/hard deadline의 **판정 기회가 집계 창에 도래한** client logical 대기 등록 수이며, 분자는 그 deadline을 넘긴 **고유 요청 수**다. 아직 판정 시각이 오지 않은 새 요청을 성공처럼 분모에 먼저 넣지 않는다. 2초 초과와 hard timeout은 deadline별 별도 분모/분자로 계산하고 한 요청에서 여러 timer가 울려도 같은 지표에 중복 가산하지 않는다. 애니메이션 재생시간·사용자 선택·의도 pause는 이 분모에서 제외한다. 클라이언트 표본은 transport 손실과 사용자 보고의 범위를 표시하고 서버 장애 원인을 직접 증명하는 것으로 쓰지 않는다. 두 rate의 경보는 1% 초과 또는 이전 빌드 대비3배를 제안한다. 절대율은 정상15분 n≥100·분자≥2, 배포 감시는 n≥30·분자≥2이며2시간 누적 표본부족을 병기한다. 상대율은 양쪽 최소표본·현재사건≥3·baseline>0 조건을 앞 A 승인안과 동일하게 적용한다. baseline0/coverage누락은비율확정이아니다. 값은 아직 운영 확정/실행 PASS가 아니다.
+
+B3 배포 gate의 필수 초기 경로는 **신규 계정 생성→로드→저장→재로드**다. native NotFound 및 nil/Version=*0와 저장된 empty/malformed, 기존계정의 일부domain 누락을 구분한다. 기존 대표 사본의 old→new→old 왕복과 신규 계정 경로를 각각 통과해야 한다. 10/18 신규 계정 버그 수정은 정확한 commit·해당 regression 연결을 조사 근거로 남기고, 이 문서의 새로운 정상/손상 fixture가 과거 수정의 미검증 빈틈을 덮는지 확인한다. 초기 starter/identity/지급이 부분 생성되거나 returning 계정이 NEW로 초기화되는 경로는 허용하지 않는다.
+
+collector Discord는 **사용자가 제공한 운영 사실**에 따르면2026-10-20 private webhook 설정, 과거79건의 행을 삭제하지 않은 SKIPPED_BACKLOG 전환, 테스트 SENT 확인이 완료됐다. 이는 이 설계의 새 이벤트·counter·fingerprint·PUBLISHED 도착 검증 PASS를 뜻하지 않는다. 배포 prerequisite는 (1) 로그채널 webhook과 문의 직접알림 webhook의 분리, (2) MAKER/PUBLISHED별 채널 routing 또는MAKER필터, (3) 비밀 미노출·멘션없음·실제message ID ACK, (4) 전송설정 실패와collector불통/queue drop의coverage경보, (5) 테스트채널에서각새유형및rate알림도착검증이다. 기존 collector는환경필터없이다같은webhook을사용하므로설정형filter/routing을추가한다. SKIPPED_BACKLOG를SENT로재해석하거나행을삭제하지않는다.
+
+C 확대에는 업무17개군×prewrite/native중/확정후예외, 응답유실·3/10/30초지연,1000001write→1000006confirm,lateACK+UserLeave,동일domain이전dirty존재,부분BatchACK+새generation,paidduplicate/marketsharedACK/mailclaim을포함한다. client51개군은 owner cleanup·2초visual·hard deadline·late correlation·timer생성실패·decode/consumer예외·화면이탈/재진입을검증한다. 대표Maker는Navigate→TRANSITION_DONE→상태로그를사용하고execute_script후logs확인필수다. 현재 결과는**NOT_RUN**이며임의PASS로바꾸지않는다.
+
+### 추가 지시 일관성 확인
+
+- 원문1의 경제 보호/77행·원문 보존, 추가1의 A분모/Bgate/C주입, 추가2의 단일배포/기능kill/기존런북/PB리허설, 추가3의 플레이중예외·모든업무UNKNOWN·client대기를 같은release candidate에 포함한다. 단계별커밋을분리배포승인으로해석하지않는다.
+- 요청전정상dirty보존,원자저장과Batch부분ACK,이미확정된지급과후처리실패,공유부작용과accountnative경계를분리한다. 모든경로를samebytes만으로무조건replay하는정책은채택하지않는다.
+- 지속재확인은총비용유한보장이아니며회당/시간당/관측H로보고한다. 정상추가Get/Set0은새영구intent없음·journal없는경로유지·4KBtier비증가까지검사한다.
+- 데이터오류/코드예외는최소기능격리로진행을이어가되필수경제권위가없으면관련보상/소비를열지않는다. 운영자가명시적으로요청한resetkick은장애kick통계와분리한다.
+- 모든새경로on/off,신규계정,old/native왕복,플레이북1~10,실제현재C11·패치후동일조건실측,보고도착의미확인범위는별도표시한다. 설계승인/배포승인/라이브DB승인은여전히별개이며현재구현완료·배포준비완료선언은없다.

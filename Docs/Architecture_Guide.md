@@ -2287,3 +2287,5 @@ develop에서 남긴 검증 기록(병합 작업에서 Maker 재실행하지 않
 ### 영역별 로드 격리 (2026-10-20)
 
 리그·우편·전투 기록·목표 3영역의 오류는 원문을 유지하고 unavailable 상태로 격리한다. Registry의 LoadIsolation/LoadIsolationState callback은 PersistenceCompositionLogic이 연결하며, component 접근은 composition이 맡는다. 관련 UoW·직접 Store·bootstrap·자동/퇴장 저장과 로그인 훅을 차단한다. 목표 묶음의 shadow fallback과 공유 우편 수신 확인을 금지한다. 핵심 7개 자체 오류는 기존 strict 처리다. [검증 범위와 남은 작업](Operations/Live_Release_Hardening.md)을 따른다.
+
+2026-10-20의 핵심7영역·요청 예외·업무별 roll-forward·클라이언트 대기 복구는 위 문서의 **설계 승인안이며 미구현**이다. 요청 직전 메모리와 저장 완료 원문은 구분해야 한다. 저장 전 예외를 처리할 때 앞선 dirty 진행까지 과거 저장본으로 되돌리지 않으며, native 저장·공유 부작용 이후에는 업무 영수증과 참여 물리 키를 확인한다. 이 설계의 정상 추가DB0·2초 최초 화면 반응·구버전 왕복·18개 플래그 교차 및 단일 배포 조건은 [런북](Operations/Release_Runbook.md)의 미실행 게이트로 관리한다. 설계만으로 현재 코드가 이 계약을 충족한다고 보고하지 않는다.
