@@ -68,7 +68,8 @@ def account_case(existing_case: Any = None) -> Any:
     # snapshot methods whose multiline compound assignments are outside the shared
     # host loader grammar. No fake snapshot implementation is installed here.
     _reload(case, 'CharacterDataSupportLogic', {
-        'BuildStarterRoster', 'ResolveStarterHighPotentialIndex', 'ApplyStarterRosterRevision'})
+        'BuildStarterRoster', 'ResolveStarterHighPotentialIndex', 'ApplyStarterRosterRevision',
+        'ApplyStarterStatsRevision'})
     g = case.lua.globals()
     registry = g._PersistenceDomainRegistryLogic
     checked = registry.ValidateRegistry(registry)

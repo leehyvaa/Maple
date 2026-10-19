@@ -2,6 +2,70 @@
 script CharacterDataSupportLogic extends Logic
 
 	property integer StarterRosterRevision = 1
+	property integer StarterStatsRevision = 1
+
+	@ExecSpace("ServerOnly")
+	method table ApplyStarterStatsRevision(table data)
+		-- Rebase only original starters once: new base + earned stats above the frozen pre-revision base.
+		-- Never cap the result: e.g. the mage's old luck 25 becomes 8 + (25 - 7) = 26.
+		if data == nil or type(data.characters) ~= "table" then
+			return { ok = false, code = "STARTER_STATS_DATA_INVALID", changed = false }
+		end
+		local revision = data.starterStatsRevision or 0
+		if type(revision) ~= "number" or revision < 0 or revision >= math.huge or revision % 1 ~= 0 then
+			return { ok = false, code = "STARTER_STATS_REVISION_INVALID", changed = false }
+		end
+		if revision >= self.StarterStatsRevision then return { ok = true, changed = false } end
+		-- Historical migration input must stay independent of the editable current template catalog.
+		local legacy = {
+			["char-guardian"] = { templateId = "starter_guardian", str = 10, agi = 5, int = 4, vit = 10, sense = 7, luck = 6 },
+			["char-scout"] = { templateId = "starter_scout", str = 5, agi = 10, int = 4, vit = 6, sense = 11, luck = 6 },
+			["char-mage"] = { templateId = "starter_mage", str = 4, agi = 5, int = 11, vit = 6, sense = 9, luck = 7 }
+		}
+		local drafts = {}
+		local preservedGrowth = 0
+		for _, character in ipairs(data.characters) do
+			local old = legacy[character.characterId or ""]
+			if old ~= nil and character.templateId == old.templateId then
+				local characterRevision = character.starterStatsRevision or 0
+				if type(characterRevision) ~= "number" or characterRevision < 0
+					or characterRevision >= math.huge or characterRevision % 1 ~= 0 then
+					return { ok = false, code = "STARTER_STATS_REVISION_INVALID", changed = false }
+				end
+				-- Missing starters added by the costume migration already have the new base.
+				if characterRevision < self.StarterStatsRevision then
+					local template = _CharacterTemplateCatalogLogic:Get(old.templateId)
+					if template == nil or type(character.stats) ~= "table" then
+						return { ok = false, code = "STARTER_STATS_DATA_INVALID", changed = false }
+					end
+					local stats, ability = {}, 0
+					for key, value in pairs(character.stats) do stats[key] = value end
+					for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+						local current, base = character.stats[key], template[key]
+						if type(current) ~= "number" or current < 0 or current >= math.huge or current % 1 ~= 0
+							or type(base) ~= "number" or base < 1 or base >= math.huge or base % 1 ~= 0 then
+							return { ok = false, code = "STARTER_STATS_DATA_INVALID", changed = false }
+						end
+						local growth = math.max(0, current - old[key])
+						stats[key] = base + growth
+						ability += stats[key]
+						preservedGrowth += growth
+					end
+					table.insert(drafts, { character = character, stats = stats, ability = ability })
+				end
+			end
+		end
+		-- Validate all candidates before mutating even the detached account draft.
+		for _, draft in ipairs(drafts) do
+			draft.character.stats = draft.stats
+			draft.character.ability = draft.ability
+			draft.character.starterStatsRevision = self.StarterStatsRevision
+		end
+		data.starterStatsRevision = self.StarterStatsRevision
+		log("[VRF] STARTER_STATS_REVISION_APPLIED revision=" .. tostring(self.StarterStatsRevision)
+			.. " updated=" .. tostring(#drafts) .. " preservedGrowth=" .. tostring(preservedGrowth))
+		return { ok = true, changed = true, updated = #drafts, preservedGrowth = preservedGrowth }
+	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyStarterRosterRevision(table data, string ownerProfileCode)
@@ -341,6 +405,7 @@ script CharacterDataSupportLogic extends Logic
 				baseName = baseName, displayName = baseName,
 				nameSource = "GENERATED", identityVersion = 4,
 				appearance = appearance,
+				starterStatsRevision = self.StarterStatsRevision,
 				level = 1, ability = template.ability,
 				potential = starterIndex == highPotentialIndex and highPotential or standardPotential,
 				uniqueSkillId = starter.uniqueSkillId,

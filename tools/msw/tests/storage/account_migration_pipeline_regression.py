@@ -20,7 +20,7 @@ class AccountMigrationPipelineRegression(unittest.TestCase):
             _CharacterDataSupportLogic={ApplyStarterRosterRevision=function(_,data,profile)
                 assert(profile=='fixture-owner')
                 return {ok=true,changed=false}
-            end}
+            end, ApplyStarterStatsRevision=function()return {ok=true,changed=false}end}
             function migrationFixture(failureAt,changed)
                 local calls,hydrated={},{}
                 local keys={'Characters','Resources','Inventory','Squads','PendingJobs','ActiveRun'}
