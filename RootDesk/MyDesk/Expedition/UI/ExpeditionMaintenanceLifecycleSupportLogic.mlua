@@ -1208,16 +1208,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			context.GrowthItemSlot1.Entity, dto, function(index) context.SelectGrowthSlot(index) end,
 			function() return context.GetCurrentTab() == "GROWTH_ITEMS" and context.ScreenRoot.Enable end, context.GetStorageCategory())
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, context.BuildGrowthItemsPresenterView())
-		local fragmentParts = {}
 		local zeroCount = 0
 		local slotParts = {}
 		for _, slot in ipairs(dto.slots or {}) do
 			table.insert(slotParts, tostring(slot.itemId or "") .. "=" .. tostring(slot.count or 0))
 			if (slot.count or 0) <= 0 then
 				zeroCount += 1
-			end
-			if slot.kind == "FRAGMENT" then
-				table.insert(fragmentParts, tostring(slot.itemId or "") .. "=" .. tostring(slot.count or 0))
 			end
 		end
 		log("DE-MAINT GROWTH_ITEM_GRID owned=" .. tostring(#(dto.slots or {}))
@@ -1226,8 +1222,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			.. " inplace=" .. tostring(canUpdateInPlace)
 			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceGridPresenterLogic.GrowthFullRefreshCount)
 			.. " zeroCount=" .. tostring(zeroCount)
-			.. " fragments=" .. tostring(#fragmentParts)
-			.. " fragmentSlots=" .. table.concat(fragmentParts, ",")
 			.. " slots=" .. table.concat(slotParts, ","))
 	end
 

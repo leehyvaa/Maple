@@ -34,6 +34,8 @@ MonsterSkillData의 previewOmitPattern·previewCooldownPattern·previewCooldownF
 
 스킬 파편은 폐지했다. `SkillGradeEconomyData`의 `fragmentId`는 호환 열 이름을 유지하되 `mastery_stone`으로 지정하고 `dismantleYield`는 일반/희귀/영웅/전설/궁극 1/2/4/8/16, `exchangeCost`는 모두 0이다. 스킬 거부·중복 스킬석에 같은 보상을 적용한다. `SkillProjectionDomainLogic.ConvertLegacyFragments`는 구형 파편을 하급/중급/상급당 숙련의 돌 2/4/8개로 변환하고 원본을 `legacySkillFragments`에 보관한다. 기존 교환 RPC는 `SKILL_FRAGMENT_RETIRED`로 거절하며 파편 아이템은 카탈로그에서 숨긴다.
 
+현행 지급 함수는 `SkillProjectionDomainLogic.GetMasteryStoneYield`다. `fragmentId`·`exchangeCost`·`exchangeSkillId`는 호환 열이므로 파편 교환을 되살리는 값으로 편집하지 않는다. 클라이언트의 `fragmentExchangeRules`는 항상 빈 배열이며 교환 UI는 제거했다. 비활성 파편 행과 locale 키는 기존 ID 조회용으로 보존하고, 설명은 폐지 및 숙련의 돌 자동 변환만 안내한다. `tools/msw/translations`의 대응 입력·출력도 같은 문구를 사용한다.
+
 마법각인 부여 주문서는 `engraving_scroll_chaos`(혼돈의 마법각인 주문서) 하나로 통일한다. `MonsterDropData.csv`의 기존 지정형·혼돈 드롭 판정은 확률과 수량을 유지하고 둘 다 혼돈 주문서를 지급한다. `sync_magic_engraving_distribution.cjs`도 같은 규칙을 생성한다. 구형 주문서는 `GrowthItemCatalogData`·`ItemUseData`에서 비활성화하고 `ResourceLedgerData`의 LEGACY 항목으로 남긴다. 기존 보유분과 탐험 가방은 수량 1:1로 합치며, 과거 우편·결산 지급도 혼돈으로 수령한다. 마법각인 정련석과 각인 옵션 풀은 유지한다.
 
 ### 무기 기본 옵션 계약 (2026-09-30)
@@ -347,7 +349,7 @@ BGMTrackData의 20개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 - 승급 정수(보스 전용): `SettlementProgressionGradeData.bossEssenceItemsJson`이 등급별 테마→정수 아이템을 소유하고(TOP은 `{}`), `SettlementRuleData.BOSS_ESSENCE_DROP`이 `BOSS`·`HIDDEN_BOSS` 처치당 수량(현재 1개 확정)을 소유합니다. 필요 수량은 `LifecycleJobData.PROMOTE_1/2/3`의 3/5/7입니다.
 - 승급 취소 금지: `LifecycleJobData.PROMOTE_0`~`PROMOTE_3`의 `refundRate`는 0입니다. 시작한 승급은 완료 수령까지 취소할 수 없으며, 서버 `FacilityJobDomainLogic.CancelJob`이 기존 작업 스냅샷의 환불률과 관계없이 거부합니다. 환불률을 바꿔도 승급 취소를 허용하지 않습니다.
 - 장비 Lv 범위·테마 가중치: `SettlementProgressionGradeData.themeEquipmentLevelWeightsJson`(FOREST/RUINS/SNOW/LAVA/CANYON별, 합 10000). 범위는 하급1~3·중급4~6·상급7~8·최상급9~10이며 `equipmentLevelWeightsJson`은 숲 기준·테마 누락 대체값입니다. 출처별 최상단 Lv 배율은 `SettlementRuleData.EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER`(NORMAL 1/BOSS 2/HIDDEN_BOSS 3/DIMENSIONAL_BOSS 4), 테마 드롭 배율은 `THEME_DROP_RATE_BP`(10000~12000bp, 일반 장비 판정과 모든 스킬석 확률에 적용)입니다.
-  - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
+  - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반·정예 몬스터는 `BASE` 800bp(8%)로 1개, 히든 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 26개 일반·테마 이벤트의 던전별 참조 280개이며 A/B 봉인 이벤트는 포함하지 않습니다.
 - 이벤트 선택지 확률은 `ExplorationNumericRuleData.csv`의 `EVENT_CHECK_BASE_BP=2000`, `EVENT_CHECK_RECOMMENDED_BP=7000`, `EVENT_CHECK_SOFT_CAP_BP=8000`, `EVENT_CHECK_CEILING_BP=9500`으로 조정합니다. 권장 스탯은 던전 등급·선택지 난이도·테마를 반영하며, 80% 이후에는 점근식으로 증가폭이 감소합니다. `EventChoiceData.csv`의 `stat`·`aggregation`은 실제 판정과 UI 안내에 함께 사용합니다(`HIGHEST` 최댓값, `AVERAGE` 및 기존 `SENSE_THREE_MEMBER` 평균, `SUM`/`TOTAL` 총합). 총합은 권장치에도 인원수를 곱합니다. 안내 문구는 `LocaleAdventureData.csv`의 `ui.manual.event.check.*`·`ui.manual.event.aggregate.*`에서 수정합니다.
 - `EventData.csv`: A/B 봉인 행은 폐기했습니다. 제단은 무작위 이벤트 풀이 아닌 ALTAR 노드이며 `HiddenBossAltarDomainLogic`이 제물 선택을 생성합니다. 문구는 `LocaleAdventureData.csv`의 `event.altar.*`를 수정합니다.
@@ -375,7 +377,7 @@ BGMTrackData의 20개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 
 이벤트 장비(`ROLL_EQUIPMENT_DROP`, `ROLL_EQUIPMENT_DROP_KEEP_HIGHEST`)는 횟수만 이벤트 표에서 지정하고, 레벨은 `SettlementProgressionGradeData`의 던전 등급 범위·테마 가중치로 추첨합니다. 변이 던전은 선택한 `mutationDifficulty.monsterTier`를 기준으로 합니다. 봉인된 상자는 2개, 태엽 금고는 후보 3개 중 최고 장비 Lv 1개를 지급합니다.
 
-보물상자 스킬석 당첨 확률은 `TreasureChestRewardData.skillStoneChanceBp`입니다. 당첨 후 등급은 `SettlementRewardPolicyLogic:RollSkillStoneGrade`에서 일반 몬스터 스킬 등급 92% / 바로 다음 등급 8%로 정하며 LEGENDARY가 상한입니다(ULTIMATE 제외). 변이 던전은 선택한 몬스터 티어의 기반 던전을 사용합니다. `SettlementProgressionGradeData.skillStoneWeightsJson` 및 `BOSS_SKILL_GRADE_BOOST_DIVISOR`는 호환 데이터로만 남아 이 추첨에는 사용되지 않습니다.
+보물상자는 `TreasureChestRewardData.skillStoneChanceBp=10000`으로 일반 몬스터 등급의 스킬석 1개를 확정 지급합니다. 별도 `bonusSkillStoneChanceBp`는 하급·중급·상급 800(8%), 최상급 0이며, 당첨 시 다음 등급 스킬석 1개를 **추가** 지급합니다. 기본 등급은 COMMON/RARE/EPIC/LEGENDARY, 추가 등급은 RARE/EPIC/LEGENDARY/없음입니다(ULTIMATE 제외). 해당 등급의 전체 획득 가능 몬스터 스킬 풀에서 고르며, 변이 던전은 선택한 몬스터 티어의 기반 던전을 사용합니다. 광석인 `resourcePrimaryUnits`는 모두 0, 마나석인 `resourceSecondaryUnits`는 48/19/40/10이며 기존 점수 보너스가 적용됩니다. 첫 채광·장애물 페널티 없음 기준 평균 가치의 하급 12회분 / 나머지 8회분을 목표로 반올림한 값입니다(환산 기준 400/2,350/5,000/12,000메소, 기본 지급 가치 4,800/19,000/40,000/100,000메소). `dimensionCrystalFragmentCount=10`은 점수와 무관한 고정 지급입니다. 희귀 자원·보급품·장비 추첨은 유지합니다. `RollSkillStoneGrade`의 92%/8%는 기존 미정산 상자 약속만 처리합니다. `skillStoneWeightsJson` 및 `BOSS_SKILL_GRADE_BOOST_DIVISOR`는 이 추첨에 사용하지 않습니다.
 확률·배율(`rate`)은 `0.12 = 12%`처럼 소수로 적습니다 — 이 표는 basis point가 아니니 유의하세요.
 허용 op 35종과 각각의 필수 열은 부록 14의 이벤트 효과 표에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
 `WEIGHTED_REWARD`는 하위 효과 행이 `parentSeq`로 부모 `seq`를 가리키고 `weight`로 추첨 가중치를 가집니다.

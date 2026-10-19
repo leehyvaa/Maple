@@ -113,7 +113,8 @@ script SettlementRewardPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string RollSkillStoneGrade(table dropRequest)
-		-- Chest stones follow normal monsters, with an 8% one-grade upgrade capped below ULTIMATE.
+		-- Legacy pending chest promises keep their 8% upgrade capped below ULTIMATE. New chest grants
+		-- use the DUNGEON_NORMAL_MONSTER source, bypassing this historical roll.
 		dropRequest = dropRequest or {}
 		local run = dropRequest.run
 		local salt = dropRequest.salt or ""
@@ -367,15 +368,27 @@ script SettlementRewardPolicyLogic extends Logic
 		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
 			return false
 		end
-		local stoneGrade = dropRequest.gradeSource == "DUNGEON_NORMAL_MONSTER"
+		local exactGrade = dropRequest.gradeSource == "DUNGEON_NORMAL_MONSTER"
+			or dropRequest.gradeSource == "DUNGEON_NORMAL_MONSTER_UPGRADE"
+		local stoneGrade = exactGrade
 			and self:ResolveDungeonNormalMonsterSkillGrade(run, salt)
 			or self:RollSkillStoneGrade(dropRequest)
+		if dropRequest.gradeSource == "DUNGEON_NORMAL_MONSTER_UPGRADE" then
+			-- The chest already won its separate 8% roll. No second chance roll or ULTIMATE promotion.
+			local upgrades = { COMMON = "RARE", RARE = "EPIC", EPIC = "LEGENDARY" }
+			stoneGrade = upgrades[stoneGrade] or ""
+		end
 		if stoneGrade == "" then
 			return false
 		end
 		local skillId = self:SelectDroppedSkillId(run, stoneGrade, salt)
 		if skillId == "" then
 			return false
+		end
+		-- Exact-grade promises cannot silently fall back to a lower-grade pool on a catalog fault.
+		if exactGrade then
+			local selected = _MonsterSkillCatalogLogic:Get(skillId)
+			if selected == nil or selected.grade ~= stoneGrade then return false end
 		end
 		table.insert(items, { templateId = "skill_stone." .. skillId,
 			skillId = skillId, kind = "SKILL_STONE", grade = stoneGrade, quantity = 1 })

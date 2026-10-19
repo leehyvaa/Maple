@@ -180,42 +180,9 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExchangeSkillFragments(Entity owner, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
-		-- Executes exchange skill fragments and returns a stable operation result.
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local characterData = characters:CreateWorkingCopy()
-		local character = self:FindCharacterInData(characterData, characterId)
-		if character == nil then
-			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
-		end
-		local result = inventory:ExchangeSkillFragments(character,
-			grade,
-			targetSkillId,
-			expectedInventoryVersion,
-			clientActionId)
-		if result.ok and result.mutated then
-			characterData.dataVersion += 1
-			characters:ReplaceData(characterData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SKILL_FRAGMENT_EXCHANGE", forceSave = false })
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedInventoryVersion
-				log_error("DE-GDD09 FRAGMENT_EXCHANGE_SAVE_FAILED character=" .. characterId)
-			else
-				log("DE-GDD09 FRAGMENT_EXCHANGE character=" .. characterId .. " grade=" .. grade .. " skill=" .. targetSkillId)
-			end
-		end
-		return self:Result(owner, result)
+		-- Compatibility endpoint for released clients: no account reads, spending, or saves.
+		return { ok = false, code = "SKILL_FRAGMENT_RETIRED", mutated = false,
+			version = expectedInventoryVersion, payloadJson = "" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -636,6 +636,8 @@ for (const [graphId, variant] of Object.entries(variants)) {
     strictNumber(row.baseResourceScore, `${row.grade}.baseResourceScore`, { integer: true, min: 1 });
     strictNumber(row.scoreBonusMaxBp, `${row.grade}.scoreBonusMaxBp`, { integer: true, min: 0, max: 10000 });
     strictNumber(row.skillStoneChanceBp, `${row.grade}.skillStoneChanceBp`, { integer: true, min: 0, max: 10000 });
+    strictNumber(row.bonusSkillStoneChanceBp, `${row.grade}.bonusSkillStoneChanceBp`, { integer: true, min: 0, max: 10000 });
+    strictNumber(row.dimensionCrystalFragmentCount, `${row.grade}.dimensionCrystalFragmentCount`, { integer: true, min: 0 });
     strictBoolean(row.enabled, `${row.grade}.enabled`);
     for (const column of ["resourceIdPrimary", "resourceIdSecondary"]) {
       check(catalogSet.has(row[column]), `${row.grade}.${column} names a non-allowed resource ${row[column]}`);

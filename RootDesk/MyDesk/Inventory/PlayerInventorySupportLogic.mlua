@@ -787,18 +787,19 @@ script PlayerInventorySupportLogic extends Logic
 			return { ok = false, code = "SKILL_STONE_LOW", mutated = false, version = data.dataVersion }
 		end
 		if _SkillLoadoutPolicyLogic:HasSkill(character, canonical, "") then
-			local fragment = _SkillProjectionDomainLogic:GetFragmentYield(canonical)
+			local masteryReward = _SkillProjectionDomainLogic:GetMasteryStoneYield(canonical)
 			data.stackables[stoneId] -= 1
-			data.stackables[fragment.id] = (data.stackables[fragment.id] or 0) + fragment.amount
+			data.stackables[masteryReward.id] = (data.stackables[masteryReward.id] or 0) + masteryReward.amount
 			data.appliedOps[operationId] = true
 			data.dataVersion += 1
 			data.lastActionId = operationId
 			return { ok = true,
+				-- Released clients recognize this code and these aliases; the item is mastery_stone.
 				code = "DUPLICATE_TO_FRAGMENT",
 				mutated = true,
 				version = data.dataVersion,
-				fragmentId = fragment.id,
-				fragmentAmount = fragment.amount,
+				rewardItemId = masteryReward.id, masteryStoneAmount = masteryReward.amount,
+				fragmentId = masteryReward.id, fragmentAmount = masteryReward.amount,
 				payloadJson = _HttpService:JSONEncode(data) }
 		end
 		local requirement = _SkillLoadoutPolicyLogic:MeetsRequirements(character, canonical, context)

@@ -32,6 +32,8 @@ Maker 후속 검증(2026-10-13): map01에서 Refresh·Play 후 최종 build Erro
 
 스킬 파편은 폐지했다. `SkillGradeEconomyData`의 `fragmentId`는 호환 열 이름을 유지하되 `mastery_stone`으로 지정하고 `dismantleYield`는 일반/희귀/영웅/전설/궁극 1/2/4/8/16, `exchangeCost`는 모두 0이다. 스킬 거부·중복 스킬석에 같은 보상을 적용한다. `SkillProjectionDomainLogic.ConvertLegacyFragments`는 구형 파편을 하급/중급/상급당 숙련의 돌 2/4/8개로 변환하고 원본을 `legacySkillFragments`에 보관한다. 기존 교환 RPC는 `SKILL_FRAGMENT_RETIRED`로 거절하며 파편 아이템은 카탈로그에서 숨긴다.
 
+2026-10-19 정리: 창고의 스킬 파편 교환 후보·슬롯·액션·진단과 미사용 DTO 필드를 제거했다. `BuildClientRuleSnapshot.fragmentExchangeRules`는 구형 클라이언트용 빈 배열로만 유지한다. 교환 Application은 계정 조회·UoW 없이 폐지 응답을 반환한다. 현재 지급 함수는 `GetMasteryStoneYield`, 스킬 거부 보상은 `rewardItemId`·`masteryStoneAmount`를 우선 사용한다. 저장된 선택 결과의 `fragment*` 별칭, `reject-fragment:` 영수증 접두사, `DUPLICATE_TO_FRAGMENT` 응답 코드와 구형 아이템 ID·코덱 별칭은 기존 저장·재시도·구형 클라이언트 호환을 위해 유지한다. 폐지된 locale 키도 호환용으로 유지하되 폐지 안내로 바꾸며, 현행 화면과 시연 안내는 숙련의 돌 규칙을 따른다. 동결된 과거 밸런스 스냅샷과 이를 재현하는 도구의 교환 지원은 과거 입력 재현용이며 현행 게임 기능이 아니다.
+
 각인 부여 주문서 효과는 혼돈 한 종류이며 재고는 유료/출처 미확인 `engraving_scroll_chaos`와 무료 `engraving_scroll_chaos_free`로 분리한다. 기존 지정·등급별 주문서는 등록 ID를 호환용으로 남기고 표시·사용을 비활성화한다. `PlayerInventorySupportLogic.ConsolidateEngravingScrolls`가 로그인 이관에서 수량을 1:1 합산하고 원본 수량은 `legacyEngravingScrolls`에 보관한다. 과거 우편·정산 지급도 기존 영수증 확인 후 혼돈 ID로 적립한다. 탐험 가방은 `ManualProgressionCargoSupportLogic.EnsureRecoveredItems`에서 수량·순서를 합치며 이전 행과 드롭 영수증을 보존한다. 기존 지정 주문서 API는 `ENGRAVING_SCROLL_RETIRED`로 거절하고 혼돈 prepare/choice 경로만 사용한다. 몬스터 드롭의 기존 두 주문서 판정은 확률·수량을 유지한 채 모두 혼돈 주문서를 지급한다. 정제석·각인 옵션 37종 풀은 유지한다.
 
 각인 직접 적용의 호환 RPC `RequestApplyChaosEngraving`은 완료된 `appliedOps` 요청의 재전송에만 무변경 성공을 반환한다. 신규 요청은 `ENGRAVING_CHOICE_REQUIRED`로 거절하며 주문서·장비·버전을 변경하지 않는다. 신규 혼돈은 `PrepareChaosEngraving` → `ResolveChaosEngraving`에서 후보를 추첨하고 사용자가 유지/적용을 선택한다. 혼돈에 티어 하락 방지를 적용하지 않으며 보호 정제만 기존 티어 이상을 보장한다.
@@ -1660,6 +1662,12 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 현재 `MonsterDropData`는 678행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 등급별 1개씩인 신규 5개 스킬 중 던전 등급 상한까지 지닌 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(역할×던전 등급×스킬 등급)로 각각 판정한다. 궁극 등급 보스 스킬석은 최상급에서만 나온다(테마·기여도 보정 전 히든 7%·차원 10%). CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 스킬 시연 데이터 경계(2026-09-18): 공개 `MonsterSkillData`에 생성된 `dropSummary`만 전달한다. `MonsterSkillCatalogLogic.EnsureLoaded`의 `MonsterFullData` 대조는 서버에서만 실행하여 클라이언트 목록이 비는 문제를 막는다. `SkillShowcaseUILogic.ShowDropInfo`는 기존 상세 영역에서 효과 설명/스킬석 획득 정보를 전환하며 보상 지급이나 전투 실행을 하지 않는다.
+
+## 보물상자 보상 계약 (2026-10-19)
+
+`TreasureChestDomainLogic.ResolveUnlock`은 복사한 party에 자원·스킬석 약속을 적용하고, 아이템 실체화 성공 후에만 원본 party와 런 공유 상자 소모를 게시한다. 광석 추가 지급은 0, 마나석 기본 수량은 48/19/40/10, 차원 결정 파편은 고정 10개다. 마나석은 첫 채광·장애물 페널티 없음 기준 평균 가치의 하급 12회분 / 나머지 8회분을 목표로 반올림했으며, 기존 점수 보너스는 기본 수량에 추가 적용한다. 기본 스킬석은 일반 몬스터 등급 1개 확정이며 하급·중급·상급만 별도 8%로 다음 등급 1개를 더 준다. 최상급은 전설 1개만 지급한다.
+
+기존 `pendingSkillStoneRewards`의 92%/8% 단일 지급 의미는 유지한다. 새 기본 지급은 기존 `pendingEventSkillStoneRewards`의 정확한 일반 몬스터 등급 경로를 사용하며, 추가 지급은 선택 필드 `pendingTreasureBonusSkillStoneRewards`로 구분한다(누락은 0). 현행 탐험은 같은 개방 처리 안에서 두 지급을 기존 `recoveredItems` 형식으로 기록하고 약속을 비운다. 구형 탐험은 추가 필드를 보존해 정산에서 처리한다. 저장 키·코덱 버전·기존 아이템 ID는 변경하지 않으며 기존 보상·광석·영수증은 소급 수정하지 않는다. 저장 코덱 왕복과 기존 약속·새 가방 보존은 호스트 회귀로 확인한다. 이미 실체화된 가방은 기존 reader와 호환되지만, 새 추가 지급 약속이 남은 구형 탐험을 처리하려면 이 reader가 필요하므로 해당 reader 없이 구버전 정산 코드만 롤백해서는 안 된다.
 
 ## 고유스킬 해금·선택·전승 계약 (2026-09-21)
 

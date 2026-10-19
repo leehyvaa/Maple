@@ -346,7 +346,7 @@ PRACTICE = 에너지 미소비
 - **2026-09-28 스킬석 확률 교체:** 위 표의 스킬석 열은 폐지 전 기준입니다. 현재 `MonsterDropData` BASE 스킬석은 일반·정예 2%(역할·등급 무관), 보스 종류 정의 8%(자기 고유 스킬)입니다. 일반 보스는 런마다 정해지는 추가 스킬(하급 희귀·중급 영웅·상급/최상급 전설, 일반·정예·일반 보스 액티브 풀, 2026-10-05)의 스킬석을 5%로 별도 판정합니다(`SettlementRuleData.BOSS_EXTRA_SKILL_STONE_CHANCE_BP`). 모든 스킬석 확률에 던전 테마 배율 `THEME_DROP_RATE_BP`(숲 1.00 ~ 협곡 1.20)를 곱하며, 보스 기여도·행운·재처치 보정은 그 전에 기존대로 적용합니다. 히든·차원 보스는 저작된 SKILL_STONE 행 대신 들고 나온 등급별 스킬(던전 등급별 상한 3/4/4/5단계)마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 따로 판정합니다(하급 히든 20/8/3%, 최상급 히든 5/8/12/20/7%, 차원은 약 1.5배 — 부록 14 §1.3.0.1).
 - 위 스킬석 확률은 `MonsterDropData.csv`의 개별 몬스터 `SKILL_STONE` 행에 직접 기록하는 기본 저작 기준입니다. 실제 스킬 ID도 `skill_stone.<canonical skillId>`로 같은 행이 소유합니다.
 - `SettlementProgressionGradeData.csv`는 몬스터 스킬석 확률을 소유하지 않습니다. `normalSkillStoneChanceBp`/`bossSkillStoneChanceBp`는 호환 스키마상 0으로 유지하며, 장비의 `normalEquipmentChanceBp`/`bossEquipmentChanceBp`, 슬롯·레벨 가중치는 계속 공통 규칙으로 사용합니다.
-- 보물상자 스킬석 당첨 후 등급은 던전 일반 몬스터의 스킬 등급 92% / 바로 다음 등급 8%입니다. 변이 던전은 선택한 몬스터 티어의 기반 던전을 사용하며, LEGENDARY를 상한으로 궁극 스킬석을 제외합니다. `SettlementRewardPolicyLogic:RollSkillStoneGrade`가 결정적 추첨을 담당하고, 기존 `skillStoneWeightsJson`과 `BOSS_SKILL_GRADE_BOOST_DIVISOR`는 이 추첨에 사용하지 않습니다. 이벤트 선택지 스킬석은 승급 없이 일반 몬스터 등급을 따릅니다.
+- 보물상자는 일반 몬스터 스킬 등급의 무작위 스킬석 1개를 확정 지급하고, 하급·중급·상급은 별도 8%로 다음 등급 1개를 추가 지급합니다. 하급 COMMON+RARE / 중급 RARE+EPIC / 상급 EPIC+LEGENDARY이며, 최상급은 LEGENDARY 1개만 지급하고 추가 추첨·ULTIMATE 지급은 없습니다. 변이 던전의 기본 등급은 선택한 몬스터 티어의 기반 던전을 사용합니다. 광석 지급은 0개, 마나석 기본 수량은 등급 순서대로 48/19/40/10개(종류 하급/중급/중급/상급)입니다. 첫 채광·장애물 페널티 없음 기준 평균 마나석 가치의 하급 12회분 / 나머지 8회분을 목표로 반올림한 수량이며, 기본 가치는 4,800/19,000/40,000/100,000메소입니다. 차원 결정 파편은 점수와 무관하게 10개입니다. 기존 점수 보너스·희귀 자원·보급품·장비 규칙은 유지합니다. `RollSkillStoneGrade`의 92%/8% 단일 지급은 기존 미정산 약속의 호환 경로에만 남습니다. 이벤트 선택지 스킬석은 승급 없이 일반 몬스터 등급을 따릅니다.
 
 승급 인장·초월 핵의 드롭과 보호 카운터는 폐지했다. 기존 저장 필드만 호환용으로 남기며 신규 보상은 지급하지 않는다.
 
@@ -541,7 +541,7 @@ PRACTICE = 에너지 미소비
 | 유료 스카우트권 | 1 | `scout_ticket` 1 |
 | 시간가속기 | 2 | `promotion_speed_ticket` 1 |
 | 전승 보조제 (판매 중지) | 4 (보관값) | `inheritance_booster` 1 |
-| 숙련의 돌 묶음 | 20 | `mastery_stone` 5 |
+| 숙련의 돌 묶음 | 3 | `mastery_stone` 10 |
 | 혼돈 마법각인 주문서 | 2 | `engraving_scroll_chaos` 1 (1회 주문 최대 10) |
 | 마법각인 정제석 | 1 | `engraving_refine_stone` 1 (1회 주문 최대 5) |
 | 외형 변경권 | 10 | `appearance_token` 1 |

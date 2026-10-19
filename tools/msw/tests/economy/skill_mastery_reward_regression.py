@@ -1,5 +1,6 @@
 """Retired skill fragments: authored rejection rewards and repeat-safe conversion."""
 import csv
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -10,8 +11,8 @@ from mlua_test_harness import create_harness
 class MasteryRewardRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('GrowthChoiceLogic', {'RejectSkillChoice', 'IsOfferedCandidate', 'FragmentBucketForSkill'})
-        self.h.load_class('SkillProjectionDomainLogic', {'GetFragmentYield', 'ConvertLegacyFragments', 'LegacyFragmentStoneRate'})
+        self.h.load_class('GrowthChoiceLogic', {'RejectSkillChoice', 'IsOfferedCandidate', 'ResolveChoiceRewardBucket'})
+        self.h.load_class('SkillProjectionDomainLogic', {'GetMasteryStoneYield', 'ConvertLegacyFragments', 'LegacyFragmentStoneRate'})
         self.h.load_class('PlayerInventoryComponent', {'ExchangeSkillFragments', 'AddStackableOnce'})
         self.h.load_class('InventoryOperationCatalogLogic', {'CanonicalEngravingScrollId', 'IsRetiredUnusedMaterial',
                                                          'IsDungeonOnlyItem', 'IsDungeonOnlyFlower'})
@@ -39,7 +40,7 @@ class MasteryRewardRegression(unittest.TestCase):
                 assert(c.pendingLevelUps.count==0 and r.offer.result.masteryStoneAmount==n)
                 local again=_GrowthChoiceLogic:RejectSkillChoice(c,"offer",g)
                 assert(again.ok and again.duplicate and again.fragmentAmount==nil)
-                local duplicateBook=_SkillProjectionDomainLogic:GetFragmentYield(g)
+                local duplicateBook=_SkillProjectionDomainLogic:GetMasteryStoneYield(g)
                 assert(duplicateBook.id=="mastery_stone" and duplicateBook.amount==n)
                 assert(rules[g].exchangeCost==0)
             end
@@ -101,5 +102,61 @@ class MasteryRewardRegression(unittest.TestCase):
                 {skill_fragment_low=2,skill_fragment_high=1})
             assert(again.ok and d.stackables.mastery_stone==24)
         ''')
+
+    def test_retired_application_never_reads_or_writes_an_account(self):
+        self.h.load_class('SkillEquipmentApplicationLogic', {'ExchangeSkillFragments'})
+        self.h.lua.execute('''
+            local owner={GetComponent=function() error('retired exchange must not touch account state') end}
+            for _, grade in ipairs({'COMMON','RARE','EPIC','LEGENDARY','ULTIMATE','INVALID'}) do
+                local r=_SkillEquipmentApplicationLogic:ExchangeSkillFragments(owner,'missing',grade,'',7,'old-request')
+                assert(not r.ok and not r.mutated and r.code=='SKILL_FRAGMENT_RETIRED')
+                assert(r.version==7 and r.payloadJson=='')
+            end
+        ''')
+
+    def test_current_catalog_and_stale_snapshot_cannot_offer_fragment_exchange(self):
+        sys.path.insert(0, str(ROOT))
+        from tools.msw.balance.power_host import PowerHost
+        host = PowerHost(ROOT, verify_each_snapshot=False, gates={})
+        host.lua.execute('_PresentationCopyCatalogLogic={Text=function(_,k)return k end, FormatLegacy=function(_,k)return k end}')
+        rules = host.call('SkillProjectionDomainLogic', 'BuildClientRuleSnapshot')
+        self.assertEqual(len(rules.fragmentExchangeRules), 0)
+        for suffix in ('low', 'mid', 'high'):
+            use = host.call('ItemUseCatalogLogic', 'Resolve', 'skill_fragment_' + suffix)
+            self.assertFalse(use.enabled)
+            self.assertEqual(use.useKind, 'NONE')
+        # Even an old cached rule bundle cannot restore the retired exchange UI.
+        rules.fragmentExchangeRules = host.table([dict(grade='RARE',fragmentId='skill_fragment_low',cost=1,targetSkillId='skill_guard')])
+        snapshot = host.table(dict(wallet=dict(dimension_crystal_fragment=100), dimensionFragmentExchangeCost=100,
+            inventory=dict(items={},equippedByCharacter={},stackables=dict(skill_fragment_low=99,mastery_stone=5)),skillRules=rules))
+        for category in ('CONSUMABLE', 'MATERIAL'):
+            view = host.call('ExpeditionMaintenanceGrowthItemPolicyLogic', 'BuildGrowthItemView',
+                             snapshot, None, '', '', category)
+            slots = list(view.slots.values())
+            self.assertFalse(any(row.kind == 'FRAGMENT' or row.itemId == 'skill_fragment_low' for row in slots))
+            if category == 'MATERIAL':
+                fragment = next(row for row in slots if row.itemId == 'dimension_crystal_fragment')
+                self.assertTrue(fragment.usable)
+
+    def test_released_inventory_roundtrip_preserves_receipts_and_conversion_archive(self):
+        sys.path.insert(0, str(ROOT / 'tools/msw/probes'))
+        from credit_full_flow_probe import CodecMeter
+        codec = CodecMeter()
+        before = dict(schemaVersion=2,dataVersion=7,items={'schemaVersion':1},equippedByCharacter={'schemaVersion':1},
+            stackables=dict(schemaVersion=1,skill_fragment_low=3,skill_fragment_mid=2,skill_fragment_high=1,mastery_stone=5),
+            appliedOps={'schemaVersion':1,'old-mail':True,'reject-fragment:old-choice':True})
+        released = codec.encode('Inventory', json.dumps(before))
+        loaded = json.loads(codec.decode('Inventory', released))
+        self.assertEqual(loaded, before)
+        self.h.lua.globals().migrationInput = self.h.lua.table_from(loaded, recursive=True)
+        self.h.lua.execute('assert(_SkillProjectionDomainLogic:ConvertLegacyFragments(migrationInput))')
+        migrated = json.loads(self.h.lua.globals()._HttpService.JSONEncode(None, self.h.lua.globals().migrationInput))
+        reloaded = json.loads(codec.decode('Inventory', codec.encode('Inventory', json.dumps(migrated))))
+        self.assertEqual(reloaded, migrated)
+        self.assertEqual(reloaded['stackables']['mastery_stone'], 27)
+        self.assertEqual(reloaded['legacySkillFragments']['skill_fragment_low'], 3)
+        self.assertEqual(reloaded['appliedOps'], before['appliedOps'])
+        self.h.lua.globals().migrationInput = self.h.lua.table_from(reloaded, recursive=True)
+        self.h.lua.execute('assert(not _SkillProjectionDomainLogic:ConvertLegacyFragments(migrationInput))')
 
 if __name__=='__main__': unittest.main(verbosity=2)

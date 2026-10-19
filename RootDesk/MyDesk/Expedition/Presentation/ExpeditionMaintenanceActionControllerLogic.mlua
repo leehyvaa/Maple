@@ -93,22 +93,6 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		return { handled = true }
 	end
 
-	@ExecSpace("ClientOnly")
-	method table ExchangeAvailableFragments(any bridge, table snapshot, table character, TextGUIRendererComponent statusTextIn)
-		local statusText = statusTextIn
-		-- Performs exchange available fragments within the script's declared authority.
-		local exchange = character ~= nil
-			and _ExpeditionMaintenanceGrowthItemPolicyLogic:FindFragmentExchange(snapshot, character) or nil
-		if bridge == nil or exchange == nil then
-			return { handled = false }
-		end
-		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
-		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-fragment-")
-		self:TrackMaintenanceRequest("ExchangeSkillFragments", actionId)
-		_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, exchange.grade, exchange.skillId,
-			snapshot.inventory.dataVersion, actionId)
-		return { handled = true }
-	end
 
 	@ExecSpace("ClientOnly")
 	method table DispatchEngravingMutation(any bridge, table snapshot, string selectedCharacterId, table payload, TextGUIRendererComponent statusTextIn)
@@ -213,17 +197,6 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, character.characterId, skillId,
 				payload.replaceSlot or _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
 				snapshot.inventory.dataVersion, snapshot.characterDataVersion, actionId)
-			return { handled = true }
-		elseif kind == "FRAGMENT" then
-			local payload = slot.actionPayload or {}
-			if (payload.grade or "") == "" or (payload.skillId or "") == "" then
-				return { handled = false }
-			end
-			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
-			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-fragment-")
-			self:TrackMaintenanceRequest("ExchangeSkillFragments", actionId)
-			_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, payload.grade, payload.skillId,
-				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "ENGRAVING" then
 			local payload = {

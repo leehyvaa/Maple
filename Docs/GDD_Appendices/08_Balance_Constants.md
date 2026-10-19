@@ -128,7 +128,7 @@
 | `숙련도 Lv7 도달 탐험 횟수` | 정상 탈출 약 48회 (Lv1→Lv7 1,910 exp ÷ 40) |
 | `숙련도 Lv10 powerBp / sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
 | 숙련의 돌 원정대 토큰 상점가 | 원정대 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
-| 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
+| 숙련의 돌 캐시 상점가 | 차원 결정 3 / 10개 (`CASH_MASTERY_STONE`) |
 | 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 2 / 1개 (`CASH_ENGRAVING_CHAOS`) |
 | 마법각인 정제석 캐시 상점가 | 차원 결정 1 / 1개 (`CASH_ENGRAVING_REFINE`) |
 | `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 |

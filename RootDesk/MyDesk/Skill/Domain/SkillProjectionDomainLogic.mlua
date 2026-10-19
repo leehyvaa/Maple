@@ -60,8 +60,8 @@ script SkillProjectionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetFragmentYield(string skillId)
-		-- Compatibility method name; rewards are now mastery stones, never skill fragments.
+	method table GetMasteryStoneYield(string skillId)
+		-- Returns the current mastery-stone reward; fragmentId is a frozen catalog column name.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if skill == nil then
 			return { id = "", amount = 0 }
@@ -202,17 +202,9 @@ script SkillProjectionDomainLogic extends Logic
 				activeAllowed = rule.activeAllowed, topAllowed = rule.topAllowed })
 		end
 		local gradeEconomy = _SkillEconomyCatalogLogic:GetAllGradeRules()
-		local fragmentExchangeRules = {}
+		local fragmentExchangeRules = {} -- Empty compatibility field for released clients; never repopulate.
 		local awakeningRules = self:BuildAwakeningRules(gradeEconomy)
 		local skillOptions = self:BuildClientSkillOptions(gradeEconomy)
-		for grade, rule in pairs(gradeEconomy) do
-			if rule.exchangeCost > 0 then
-				table.insert(fragmentExchangeRules, { grade = grade, fragmentId = rule.fragmentId,
-					characterBalanceKey = rule.characterBalanceKey, cost = rule.exchangeCost,
-					targetSkillId = rule.exchangeSkillId, priority = rule.uiPriority })
-			end
-		end
-		table.sort(fragmentExchangeRules, function(a, b) return a.priority < b.priority end)
 		
 		local engravingTiers = {}
 		local engravingTierRules = {}

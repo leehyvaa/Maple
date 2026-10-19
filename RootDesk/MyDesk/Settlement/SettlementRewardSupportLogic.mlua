@@ -608,11 +608,18 @@ script SettlementRewardSupportLogic extends Logic
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = "event-stone:" .. tostring(index), isBossDrop = false })
 		end
-		-- Event-choice stones follow the dungeon's normal-monster grade; the counter above is the chest's.
+		-- Events and newly opened chests use the exact normal-monster grade. The counter above preserves
+		-- outstanding legacy chest promises, including their original one-grade upgrade chance.
 		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = "event-choice-stone:" .. tostring(index), isBossDrop = false,
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+		end
+		-- Only old runs without carried-item materialization can retain this new optional promise.
+		for index = 1, math.max(0, party.pendingTreasureBonusSkillStoneRewards or 0) do
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = retainedBp, salt = "treasure-bonus:" .. tostring(index),
+				gradeSource = "DUNGEON_NORMAL_MONSTER_UPGRADE" })
 		end
 		local themeId = _ManualProgressionCargoSupportLogic:ResolveRunThemeId(run)
 		_ManualProgressionCargoSupportLogic:AppendPendingEventEquipment(

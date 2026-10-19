@@ -44,8 +44,8 @@ class RetiredRemedyRegression(unittest.TestCase):
                 assert(not result.handled and result.code=='ITEM_RETIRED')
             end
             local view=_ExpeditionMaintenanceGrowthItemPolicyLogic
-            for _,method in ipairs({'GetSkillRuleSnapshot','FindFragmentExchange','FindEngravingCandidate',
-                'AppendGrowthFragmentSlots','AppendGrowthAwakeningSlots','AppendGrowthEngravingSlots'}) do
+            for _,method in ipairs({'GetSkillRuleSnapshot','FindEngravingCandidate',
+                'AppendGrowthAwakeningSlots','AppendGrowthEngravingSlots'}) do
                 view[method]=function() return nil end
             end
             view.FindOwnedSkillStone=function() return '' end
