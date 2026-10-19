@@ -17,7 +17,7 @@ class HelpLayoutGuardRelease(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        self.h.load_class('HelpOverlayLogic', {'LayoutCallouts', 'FollowLayout'})
+        self.h.load_class('HelpOverlayLogic', {'LayoutCallouts', 'FollowLayout', 'CoverKey'})
         self.lua.execute('''
             h=_HelpOverlayLogic
             h._T={}; h.OpenKey='K'; h.OpenScreen='SCREEN'; h.OverlayRoot={}; h.Shown={}
@@ -29,7 +29,8 @@ class HelpLayoutGuardRelease(unittest.TestCase):
             h.CoverFilm=function() end
             h.LayoutCalloutsPass=function() passes=passes+1; if failPass then error('label missing') end end
             _UILogic={ScreenWidth=1920,ScreenHeight=1080}
-            h._T.coveredScreen='1920x1080'
+            -- Screen size plus the film parent's size (none here): the cover is current.
+            h._T.coveredScreen='1920x1080|'
             callouts={{targetPath='/ui/A',titleKey='t',bodyKey='b'}}
             h.Shown=callouts
         ''')

@@ -189,7 +189,17 @@ script HelpOverlayLogic extends Logic
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
 			_UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64)
 		end
-		self._T.coveredScreen = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+		self._T.coveredScreen = self:CoverKey()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CoverKey()
+		-- The screen size plus the film's parent size: CoverScreen measures against that parent, whose safe-area
+		-- insets can settle or change without the screen size changing (as TutorialFlowLogic.CoverOverlay keys it).
+		local parent = isvalid(self.OverlayRoot) and self.OverlayRoot.Parent or nil
+		local size = isvalid(parent) and parent.UITransformComponent ~= nil and parent.UITransformComponent.RectSize or nil
+		return tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+			.. "|" .. (size ~= nil and (tostring(size.x) .. "x" .. tostring(size.y)) or "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -200,7 +210,7 @@ script HelpOverlayLogic extends Logic
 		if self.OpenScreen == "" or not isvalid(self.OverlayRoot) then return end
 		-- A pass still running (OpenHelp's own included) finishes first; the next poll re-measures after it.
 		if self._T.layoutBusy == true then return end
-		local key = tostring(_UILogic.ScreenWidth) .. "x" .. tostring(_UILogic.ScreenHeight)
+		local key = self:CoverKey()
 		if self._T.coveredScreen ~= key then
 			self:CoverFilm()
 			self._T.layoutSignature = nil
@@ -381,12 +391,14 @@ script HelpOverlayLogic extends Logic
 	method table ChainCorners(Entity target)
 		-- World corners rebuilt from the authored transform chain up to the UI group. The large-screen chrome
 		-- re-anchors back/home buttons on the first visit; GetWorldCorners kept the pre-move rect there, so the
-		-- help button sat under the header until the screen was opened again (2026-10-03). Returns nil when a
-		-- step depends on a stretch parent's RectSize (Maker can leave it at its 100x100 authoring value).
+		-- help button sat under the header until the screen was opened again (2026-10-03). Stretched sizes come
+		-- from ChainSize, never from engine corners. Returns nil for a grid/scroll cell and when the chain does not
+		-- reach a UI group (LocalRect then reads engine corners).
 		local t = target.UITransformComponent
+		local size = self:ChainSize(target)
 		local points = {}
 		for _, corner in ipairs({Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0)}) do
-			table.insert(points, Vector2((corner.x - t.Pivot.x) * t.RectSize.x, (corner.y - t.Pivot.y) * t.RectSize.y))
+			table.insert(points, Vector2((corner.x - t.Pivot.x) * size.x, (corner.y - t.Pivot.y) * size.y))
 		end
 		local entity = target
 		local depth = 0
@@ -394,23 +406,17 @@ script HelpOverlayLogic extends Logic
 			local parent = entity.Parent
 			if not isvalid(parent) or parent.UITransformComponent == nil then return nil end
 			-- A grid or scroll layout places its cells at runtime, so their authored anchoredPosition is not where
-			-- they render: the tutorial frame sat up-left of the first gallery card (2026-10-09).
+			-- they render: the tutorial frame sat up-left of the first gallery card (2026-10-09). Their engine
+			-- WorldPosition is no better (every gallery card read the same point, 2026-10-18); engine corners are.
 			if parent.GridViewComponent ~= nil or parent.ScrollLayoutGroupComponent ~= nil then return nil end
 			local ct = entity.UITransformComponent
 			local pt = parent.UITransformComponent
 			local ax = ct.AnchorsMin.x + (ct.AnchorsMax.x - ct.AnchorsMin.x) * ct.Pivot.x - pt.Pivot.x
 			local ay = ct.AnchorsMin.y + (ct.AnchorsMax.y - ct.AnchorsMin.y) * ct.Pivot.y - pt.Pivot.y
-			local stretchParent = pt.AnchorsMin.x ~= pt.AnchorsMax.x or pt.AnchorsMin.y ~= pt.AnchorsMax.y
-			local parentW, parentH = pt.RectSize.x, pt.RectSize.y
-			if stretchParent and (math.abs(ax) > 0.0001 or math.abs(ay) > 0.0001) then
-				-- A corner-anchored child of a stretch container (the exploration party HUD's mobility chip) used to
-				-- fall back to the child's engine corners, which still held its pre-reparent rect: "기동력과 행동"
-				-- framed 탐험 포기 (2026-10-10). The static container's own rendered extent replaces its RectSize.
-				local measured = self:RenderedSize(parent)
-				if measured == nil then return nil end
-				parentW, parentH = measured.x, measured.y
-			end
-			local refX, refY = ax * parentW + ct.anchoredPosition.x, ay * parentH + ct.anchoredPosition.y
+			-- A corner-anchored child of a stretch container (the dungeon party rail, the mobility chip) is placed
+			-- against the container's live size: "기동력과 행동" framed 탐험 포기 (2026-10-10).
+			local parentSize = self:ChainSize(parent)
+			local refX, refY = ax * parentSize.x + ct.anchoredPosition.x, ay * parentSize.y + ct.anchoredPosition.y
 			for index, point in ipairs(points) do
 				points[index] = Vector2(refX + point.x * ct.UIScale.x, refY + point.y * ct.UIScale.y)
 			end
@@ -426,19 +432,66 @@ script HelpOverlayLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method Vector2 RenderedSize(Entity container)
-		-- Engine-measured size of a container in its own local units (nil when not measurable).
-		local transform = container.UITransformComponent
-		local corners = transform ~= nil and transform:GetWorldCorners() or nil
-		if corners == nil or #corners < 4 then return nil end
-		local minX, maxX, minY, maxY = 100000, -100000, 100000, -100000
-		for _, corner in ipairs(corners) do
-			local point = transform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
-			minX, maxX = math.min(minX, point.x), math.max(maxX, point.x)
-			minY, maxY = math.min(minY, point.y), math.max(maxY, point.y)
+	method Vector2 ChainSize(Entity entity)
+		-- Size of a UI entity in its own local units, from its layout inputs: a fixed axis is its RectSize, a
+		-- stretched axis spans its anchors of the parent's size plus its own offsets, up to the UI group (sized to
+		-- the screen, or the safe area on mobile). Engine corners lag a resolution change and can even keep a size
+		-- from an earlier session: the dungeon party rail's root read 2085 wide on a 2087 screen and the
+		-- maintenance root 1440 tall on a 1080 one, so the low-HP film missed the portraits (2026-10-18).
+		local t = entity.UITransformComponent
+		local stretchX, stretchY = t.AnchorsMin.x ~= t.AnchorsMax.x, t.AnchorsMin.y ~= t.AnchorsMax.y
+		if entity.UIGroupComponent ~= nil or (not stretchX and not stretchY) then return t.RectSize end
+		local parent = entity.Parent
+		if not isvalid(parent) or parent.UITransformComponent == nil then return t.RectSize end
+		local parentSize = self:ChainSize(parent)
+		local width = t.RectSize.x
+		local height = t.RectSize.y
+		if stretchX then width = parentSize.x * (t.AnchorsMax.x - t.AnchorsMin.x) + t.OffsetMax.x - t.OffsetMin.x end
+		if stretchY then height = parentSize.y * (t.AnchorsMax.y - t.AnchorsMin.y) + t.OffsetMax.y - t.OffsetMin.y end
+		return Vector2(width, height)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table LayoutCellCorners(Entity target)
+		-- Engine corners of a grid/scroll cell, mapped from its layout parent's engine rect onto that parent's chain
+		-- rect. Engine corners keep the pose the engine last computed for the whole screen (the maintenance root
+		-- read 1440 tall on a 1080 session, the gallery cards with it, 2026-10-18); the mapping is the identity
+		-- while the engine is current, and the raw corners stay when the parent has no chain rect.
+		local corners = target.UITransformComponent:GetWorldCorners()
+		if corners == nil or #corners < 4 then return corners end
+		local layout = target.Parent
+		local depth = 0
+		while isvalid(layout) and layout.GridViewComponent == nil and layout.ScrollLayoutGroupComponent == nil
+			and depth < 32 do
+			layout = layout.Parent
+			depth += 1
 		end
-		if maxX - minX < 1 or maxY - minY < 1 then return nil end
-		return Vector2(maxX - minX, maxY - minY)
+		if not isvalid(layout) or layout.UITransformComponent == nil then return corners end
+		local live = self:ChainCorners(layout)
+		local engine = layout.UITransformComponent:GetWorldCorners()
+		if live == nil or engine == nil or #engine < 4 then return corners end
+		local from, to = self:PointBounds(engine), self:PointBounds(live)
+		if from.maxX <= from.minX or from.maxY <= from.minY then return corners end
+		local scaleX = (to.maxX - to.minX) / (from.maxX - from.minX)
+		local scaleY = (to.maxY - to.minY) / (from.maxY - from.minY)
+		local mapped = {}
+		for _, point in ipairs(corners) do
+			table.insert(mapped, Vector3(to.minX + (point.x - from.minX) * scaleX, to.minY + (point.y - from.minY) * scaleY, 0))
+		end
+		return mapped
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PointBounds(table points)
+		-- Axis-aligned bounds of a list of points.
+		local bounds = { minX = 100000000, maxX = -100000000, minY = 100000000, maxY = -100000000 }
+		for _, point in ipairs(points) do
+			bounds.minX = math.min(bounds.minX, point.x)
+			bounds.maxX = math.max(bounds.maxX, point.x)
+			bounds.minY = math.min(bounds.minY, point.y)
+			bounds.maxY = math.max(bounds.maxY, point.y)
+		end
+		return bounds
 	end
 
 	@ExecSpace("ClientOnly")
@@ -447,7 +500,7 @@ script HelpOverlayLogic extends Logic
 		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(space) then return nil end
 		local corners = self:ChainCorners(target)
 		self._T.rectFromChain = corners ~= nil
-		if corners == nil then corners = target.UITransformComponent:GetWorldCorners() end
+		if corners == nil then corners = self:LayoutCellCorners(target) end
 		if corners == nil or #corners < 4 then return nil end
 		local transform = space.UITransformComponent
 		local rect = { minX = 100000, maxX = -100000, minY = 100000, maxY = -100000 }

@@ -10,7 +10,8 @@ from mlua_test_harness import create_harness
 class HelpButtonAnchor(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('HelpOverlayLogic', {'ChainCorners', 'LocalRect', 'SpaceSize', 'ShouldShowButton',
+        self.h.load_class('HelpOverlayLogic', {'ChainCorners', 'ChainSize', 'LayoutCellCorners', 'PointBounds',
+                                               'LocalRect', 'SpaceSize', 'ShouldShowButton',
                                                'ScreenAlpha', 'PositionButton', 'OnUpdate'})
         self.lua = self.h.lua
         self.lua.execute('''
@@ -23,6 +24,8 @@ class HelpButtonAnchor(unittest.TestCase):
                 t.Pivot=t.Pivot or {x=.5,y=.5}
                 t.AnchorsMin=t.AnchorsMin or {x=.5,y=.5}
                 t.AnchorsMax=t.AnchorsMax or t.AnchorsMin
+                t.OffsetMin=t.OffsetMin or {x=0,y=0}
+                t.OffsetMax=t.OffsetMax or {x=0,y=0}
                 -- Stale engine corners: the pre-move authored rect.
                 function t:GetWorldCorners() return {{x=999,y=999},{x=999,y=999},{x=999,y=999},{x=999,y=999}} end
                 function t:ToWorldPoint(p) return {x=p.x,y=p.y,z=0} end
@@ -53,12 +56,62 @@ class HelpButtonAnchor(unittest.TestCase):
             assert(c~=nil,'fixed-size parent: RectSize is trustworthy')
         ''')
 
-    def test_stretch_parent_dependent_offset_falls_back_to_engine_corners(self):
+    def test_corner_child_of_stretch_root_uses_the_chain_size_not_engine_corners(self):
+        # 2026-10-18: the low-HP film missed the dungeon party rail (a top-left child of a stretch root) because
+        # the root's size came from engine corners, which lag a resolution change or keep an earlier session's.
         self.lua.execute('''
             local corner=node(screen,{RectSize={x=88,y=88},AnchorsMin={x=0,y=1},anchoredPosition={x=44,y=-44}})
-            assert(o:ChainCorners(corner)==nil,'would read the stale 100x100 stretch size')
             local r=o:LocalRect(corner,group)
-            assert(r.minX==999,'falls back to GetWorldCorners')
+            assert(o._T.rectFromChain==true,'measured from the chain')
+            assert(r.minX==-960 and r.maxX==-872,'x against the group width, not the stale 100 nor 999')
+            assert(r.minY==452 and r.maxY==540,'y against the group height')
+        ''')
+
+    def test_stretch_size_follows_the_group_and_offsets(self):
+        self.lua.execute('''
+            local inset=node(group,{RectSize={x=100,y=100},AnchorsMin={x=0,y=0},AnchorsMax={x=1,y=1},
+                OffsetMin={x=20,y=10},OffsetMax={x=-20,y=-30}})
+            local half=node(inset,{RectSize={x=100,y=100},AnchorsMin={x=0,y=0},AnchorsMax={x=.5,y=1}})
+            local s=o:ChainSize(half)
+            assert(s.x==(1920-40)/2 and s.y==1080-40,'anchor span of the parent chain size plus offsets')
+            group.UITransformComponent.RectSize={x=2087,y=1080}
+            s=o:ChainSize(half)
+            assert(s.x==(2087-40)/2,'a resolution change is read at once from the group')
+        ''')
+
+    def test_grid_cell_reads_engine_corners(self):
+        # Native GridView cells keep authored transforms and one shared WorldPosition (2026-10-18 Maker probe):
+        # only their engine corners say where each card renders.
+        self.lua.execute('''
+            local grid=node(window,{RectSize={x=800,y=400}})
+            grid.GridViewComponent={}
+            local cell=node(grid,{RectSize={x=100,y=50}})
+            assert(o:ChainCorners(cell)==nil,'no chain through a layout parent')
+            local r=o:LocalRect(cell,group)
+            assert(o._T.rectFromChain==false and r.minX==999,'engine corners')
+        ''')
+
+    def test_grid_cell_follows_its_grid_when_engine_corners_are_stale(self):
+        # 2026-10-18: engine corners kept an earlier session's pose for a whole screen (1440 tall on 1080), so a
+        # gallery card's raw corners were off with it. The cell keeps its place inside the grid's live chain rect.
+        self.lua.execute('''
+            local grid=node(window,{RectSize={x=800,y=400}})
+            grid.GridViewComponent={}
+            -- Live chain rect of the grid (0.8 window at x+10): x [-310..330], y [-160..160]. The stale engine pose
+            -- draws it 1.5x as large and 100 to the right: x [-210..750], y [-240..240].
+            function grid.UITransformComponent:GetWorldCorners()
+                return {{x=-210,y=-240},{x=-210,y=240},{x=750,y=240},{x=750,y=-240}}
+            end
+            local cell=node(grid,{RectSize={x=100,y=50}})
+            -- The engine's top-left card in the same stale pose: 120x60 (0.8 x 1.5) at the grid's top-left.
+            function cell.UITransformComponent:GetWorldCorners()
+                return {{x=-210,y=180},{x=-210,y=240},{x=-90,y=240},{x=-90,y=180}}
+            end
+            local r=o:LocalRect(cell,group)
+            local function near(a,b) return math.abs(a-b)<1e-6 end
+            assert(o._T.rectFromChain==false,'still a layout cell')
+            assert(near(r.minX,-310) and near(r.maxX,-230),'x mapped onto the live grid: its left 80 wide')
+            assert(near(r.maxY,160) and near(r.minY,120),'y mapped onto the live grid: its top 40 tall')
         ''')
 
     def wire_swap(self):
