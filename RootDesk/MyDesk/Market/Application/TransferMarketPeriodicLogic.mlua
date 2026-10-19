@@ -1,0 +1,85 @@
+@Logic
+script TransferMarketPeriodicLogic extends Logic
+
+	property integer TimerId = 0
+	property boolean Running = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- One instance-owned worker uses a random start; this is not account/session ownership.
+		self:OnEndPlay()
+		_TransferMarketApplicationLogic:RegisterMarketSnapshotPort(function()
+			_NotificationBadgeProjectionLogic:PushMarketSnapshot()
+		end)
+		local rules = _OperationsPolicyCatalogLogic:GetRules()
+		local interval = rules.MARKET_SETTLEMENT_INTERVAL_SECONDS
+		self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end,
+			interval, _UtilLogic:RandomDouble() * interval)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Remove the instance timer and observer; no account write is performed during teardown.
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
+		self.Running = false
+		_TransferMarketApplicationLogic:RegisterMarketSnapshotPort(nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClassifyFailure(table result)
+		-- Normalize known native/storage families without inventing per-message hashed alert codes.
+		local detail = tostring(result.code or "MARKET_SETTLEMENT_FAILED")
+		local native = tonumber(result.nativeCode) or tonumber(string.match(detail, "_(100000[1-6])$"))
+		if native == 1000001 or native == 1000004 or native == 1000006 then
+			return { outcome = "TRANSIENT_FAILURE", code = tostring(native), detail = detail }
+		end
+		if native == 1000005 then return { outcome = "IMMEDIATE_FAILURE", code = "1000005", detail = detail } end
+		if detail == "MARKET_STORAGE_CAPACITY" or detail == "MARKET_CATALOG_INVALID" or detail == "MARKET_PART_MISSING" then
+			return { outcome = "IMMEDIATE_FAILURE", code = detail, detail = detail }
+		end
+		local malformed = { MARKET_STORAGE_INVALID=true, MARKET_ARCHIVE_INVALID=true,
+			MARKET_RELEASE_PROOF_INVALID=true, MARKET_PART_CORRUPT=true,
+			MARKET_PART_REFERENCE_INVALID=true, MARKET_STORAGE_STATE_INVALID=true }
+		return { outcome = "IMMEDIATE_FAILURE",
+			code = malformed[detail] and "MARKET_DECODE_FAILED" or "MARKET_SETTLEMENT_FAILED", detail = detail }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Observe(string outcome, string code, string detail)
+		-- Reporting is best effort and cannot change an acknowledged economic transaction.
+		pcall(function() _ResilienceReportLogic:ObserveMarketSettlement(outcome, code, detail) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Tick()
+		-- A single fresh REFRESH advances all due work; CAS conflict is another server's turn, never a retry loop.
+		if self.Running then return { ok = false, skipped = true, code = "MARKET_PERIODIC_BUSY" } end
+		if not _ResiliencePolicyLogic:IsEnabled("RESILIENCE_MARKET_PERIODIC_ENABLED") then
+			return { ok = false, skipped = true, code = "MARKET_PERIODIC_DISABLED" }
+		end
+		local present = false
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) and owner.PlayerComponent ~= nil then present = true; break end
+		end
+		if not present then return { ok = true, skipped = true, code = "MARKET_PERIODIC_NO_USERS" } end
+		self.Running = true
+		local executed, result = pcall(function()
+			return _TransferMarketApplicationLogic:ExecuteMarketCommand("REFRESH", { periodic = true })
+		end)
+		self.Running = false
+		if not executed or type(result) ~= "table" then
+			self:Observe("IMMEDIATE_FAILURE", "MARKET_SETTLEMENT_FAILED", "MARKET_PERIODIC_EXCEPTION")
+			return { ok = false, code = "MARKET_PERIODIC_EXCEPTION" }
+		end
+		if result.conflict then return result end
+		if result.ok and result.periodicFailure == nil then
+			self:Observe(result.mutated and "SUCCESS" or "NO_CHANGE", "OK", result.code or "OK")
+		else
+			local failure = self:ClassifyFailure(result.periodicFailure or result)
+			self:Observe(failure.outcome, failure.code, failure.detail)
+		end
+		return result
+	end
+
+end

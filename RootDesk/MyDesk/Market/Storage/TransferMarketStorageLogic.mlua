@@ -32,7 +32,7 @@ script TransferMarketStorageLogic extends Logic
 		local code, raw = storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
 		if code == self:DataStorageMissingCode() or (code == 0 and (raw == nil or raw == "")) then return { ok = true, missing = true } end
-		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", retryable = true } end
+		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", nativeCode = code, retryable = true } end
 		local decoded, record = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not decoded or type(record) ~= "table" then return { ok = false, code = "MARKET_ARCHIVE_INVALID" } end
 		-- Lookup location is not authority: bind the existing receipt to its listing or full owner operation.
@@ -80,7 +80,7 @@ script TransferMarketStorageLogic extends Logic
 			local code, saved = result.code, result.successKeys
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 			if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
-				return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
+				return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", nativeCode = code, retryable = true }
 			end
 		end
 		return { ok = true }
@@ -468,7 +468,7 @@ script TransferMarketStorageLogic extends Logic
 					if values[key] ~= nil then written[key] = values[key] end
 				end
 			end
-			return { ok = false, code = "MARKET_PART_SAVE_FAILED", retryable = true, durable = true,
+			return { ok = false, code = "MARKET_PART_SAVE_FAILED", nativeCode = result.code, retryable = true, durable = true,
 				writtenValues = written }
 		end
 		return { ok = true }
@@ -487,7 +487,7 @@ script TransferMarketStorageLogic extends Logic
 		local code, raw = storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, raw) end)
 		if code == self:DataStorageMissingCode() then return { ok = true, ids = {} } end
-		if code ~= 0 then return { ok = false, code = "MARKET_RELEASE_PROOF_LOAD_FAILED" } end
+		if code ~= 0 then return { ok = false, code = "MARKET_RELEASE_PROOF_LOAD_FAILED", nativeCode = code } end
 		local parsed, data = pcall(function()
 			local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
 			if not decoded.ok then return nil end
@@ -523,12 +523,12 @@ script TransferMarketStorageLogic extends Logic
 		local loaded = _SharedStorageBatchLogic:ReadGlobal(self.StorageName, keys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, loaded.code, "") end)
 		if loaded.code ~= 0 or loaded.pages == nil then
-			return { ok = false, code = "MARKET_PART_LOAD_FAILED", partFailure = true, retryable = true, durable = true }
+			return { ok = false, code = "MARKET_PART_LOAD_FAILED", nativeCode = loaded.code, partFailure = true, retryable = true, durable = true }
 		end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, loaded.pages) end)
 		-- Keep page byte accounting attached to this native request.
 		local read = _MasterDataValueLogic:ReadStoragePages(loaded.pages, observation)
-		if not read.ok then return { ok = false, code = "MARKET_PART_PAGE_FAILED", partFailure = true, retryable = true, durable = true } end
+		if not read.ok then return { ok = false, code = "MARKET_PART_PAGE_FAILED", nativeCode = read.code, partFailure = true, retryable = true, durable = true } end
 		local values, texts = {}, {}
 		for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
 		for field, ref in pairs(references) do

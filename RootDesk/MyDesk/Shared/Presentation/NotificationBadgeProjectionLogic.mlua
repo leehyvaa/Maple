@@ -21,19 +21,29 @@ script NotificationBadgeProjectionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadCachedMarketState(Entity owner)
+		-- Per-player revisions include local receipt changes even when the shared snapshot version stays equal.
+		local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+		if manager == nil then return { count = 0, revision = 0, ready = false } end
+		local market = _TransferMarketApplicationLogic:ReadCachedMarketActivity(owner)
+		if not market.ready then return { count = manager._T.notificationMarketCount or 0,
+			revision = manager._T.notificationMarketRevision or 0, ready = false } end
+		if manager._T.notificationMarketCount ~= market.count then
+			manager._T.notificationMarketCount = market.count
+			manager._T.notificationMarketRevision = (manager._T.notificationMarketRevision or 0) + 1
+		end
+		return { count = market.count, revision = manager._T.notificationMarketRevision or 0, ready = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildCountsJson(Entity owner)
-		-- Keep existing summary reads; asynchronous mail/board pushes never run the market query.
+		-- All badge summaries use already loaded state; market settlement belongs to the server worker.
 		local counts = { MAIL_UNCLAIMED = 0, QUEST_REWARD = 0,
 			MARKET_ACTIVITY = 0, FACILITY_READY = 0, AUTO_EXPLORATION_DONE = 0 }
 		local mail = self:ReadCachedMailState(owner)
 		counts.MAIL_UNCLAIMED, counts.mailRevision = mail.count, mail.revision
-		local marketResult = _TransferMarketApplicationLogic:QueryMailbox(owner)
-		if marketResult ~= nil and marketResult.ok and marketResult.payloadJson ~= "" then
-			local payload = _HttpService:JSONDecode(marketResult.payloadJson)
-			for _, mail in ipairs(payload ~= nil and payload.mailbox ~= nil and payload.mailbox.mails or {}) do
-				if mail.isRead ~= true then counts.MARKET_ACTIVITY += 1 end
-			end
-		end
+		local market = self:ReadCachedMarketState(owner)
+		counts.MARKET_ACTIVITY, counts.marketRevision = market.count, market.revision
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local pendingData = pending ~= nil and pending:GetData() or nil
 		for _, row in ipairs(_ObjectiveProgressLogic:BuildSnapshot(owner) or {}) do
@@ -77,6 +87,22 @@ script NotificationBadgeProjectionLogic extends Logic
 		if not executed then log_warning("DE-UI BADGE_MAIL_PUSH_FAILED") end
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method void PushMarketSnapshot()
+		-- Recompute only memory projections for connected ready players and send only changed counts.
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			local sent = pcall(function()
+				local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+				if manager == nil or not manager.RequestReady or owner.PlayerComponent == nil then return end
+				local state = self:ReadCachedMarketState(owner)
+				if not state.ready or state.revision == manager._T.notificationMarketPushedRevision then return end
+				self:PublishUpdate("MARKET", tostring(state.count), state.revision, owner.PlayerComponent.UserId)
+				manager._T.notificationMarketPushedRevision = state.revision
+			end)
+			if not sent then log_warning("DE-UI BADGE_MARKET_PUSH_FAILED") end
+		end
+	end
 
 	@ExecSpace("ServerOnly")
 	method void PushBoard(string payloadJson, integer revision)

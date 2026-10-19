@@ -1,6 +1,34 @@
 @Logic
 script ResiliencePolicyLogic extends Logic
 
+	@Sync
+	property boolean ClientWaitRecoveryEnabled = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- New clients receive safe OFF until the server has a fresh verified policy snapshot.
+		self.ClientWaitRecoveryEnabled = false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Native property sync publishes changes only; this frame check performs no storage/catalog load.
+		local enabled = self:IsEnabled("RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED")
+		if self.ClientWaitRecoveryEnabled ~= enabled then self.ClientWaitRecoveryEnabled = enabled end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Do not retain an enabled bit across Maker play sessions.
+		self.ClientWaitRecoveryEnabled = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsClientWaitRecoveryEnabled()
+		-- The server owns this bit; transport is asynchronous and never cancels already-started cleanup.
+		return self.ClientWaitRecoveryEnabled == true
+	end
+
 	method boolean IsKnownFlag(string flagId)
 		-- Only approved new behaviors are switchable; mandatory readers and economic barriers have no flag.
 		local flags = { RESILIENCE_TOLERANT_READ_ENABLED=true, RESILIENCE_ITEM_ISOLATION_ENABLED=true,
@@ -11,7 +39,8 @@ script ResiliencePolicyLogic extends Logic
 			RESILIENCE_REPORTING_ENABLED=true, RESILIENCE_COUNTERS_ENABLED=true,
 			RESILIENCE_SHADOW_ENABLED=true, RESILIENCE_ENFORCE_ENABLED=true,
 			RESILIENCE_REQUEST_EXCEPTION_GUARD_ENABLED=true, RESILIENCE_REQUEST_FAILURE_SUPPRESSION_ENABLED=true,
-			RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED=true, RESILIENCE_FAULT_INJECTION_ENABLED=true }
+			RESILIENCE_CLIENT_WAIT_RECOVERY_ENABLED=true, RESILIENCE_FAULT_INJECTION_ENABLED=true,
+			RESILIENCE_MARKET_PERIODIC_ENABLED=true }
 		return flags[flagId] == true
 	end
 

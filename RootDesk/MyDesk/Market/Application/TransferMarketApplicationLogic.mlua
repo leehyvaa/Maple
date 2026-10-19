@@ -6,6 +6,50 @@ script TransferMarketApplicationLogic extends Logic
 	property integer ReleaseRecoveryRetryMs = 30000
 
 	@ExecSpace("ServerOnly")
+	method void RegisterMarketSnapshotPort(any callback)
+		-- Composition supplies presentation fanout; committing a market never calls a client directly.
+		self._T.marketSnapshotObserver = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AcceptMarketSnapshot(table state)
+		-- Only fresh reads or acknowledged CAS results reach this cache; older yielding reads cannot replace it.
+		if type(state) ~= "table" or type(state.version) ~= "number" then return end
+		local previous = self._T.marketSnapshot
+		if previous ~= nil and state.version < previous.version then return end
+		self._T.marketSnapshot = _MasterDataValueLogic:CopyValue(state)
+		local observer = self._T.marketSnapshotObserver
+		if observer ~= nil then
+			local observed = pcall(function() observer() end)
+			if not observed then log_warning("DE-MARKET BADGE_SNAPSHOT_PUSH_FAILED") end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadCachedMarketActivity(Entity owner)
+		-- Badge-only projection reads server memory and hydrated receipts; it never settles or queries storage.
+		local state = self._T.marketSnapshot
+		if state == nil or not isvalid(owner) or owner.PlayerComponent == nil then return { ready = false, count = 0 } end
+		local profile, count = owner.PlayerComponent.ProfileCode or "", 0
+		local now = DateTime.UtcNow.Elapsed
+		for _, mail in ipairs((state.mails or {})[profile] or {}) do
+			if mail.isRead ~= true and (mail.dueDateUtcMs or 0) > now then count += 1 end
+		end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local data = resources ~= nil and resources:GetData() or nil
+		for _, refund in ipairs((state.refunds or {})[profile] or {}) do
+			if refund.state == "PENDING" and data ~= nil and (data.appliedOps or {})[refund.entitlementId] == nil then count += 1 end
+		end
+		for _, acquisition in ipairs((state.acquisitions or {})[profile] or {}) do
+			if acquisition.state == "PENDING" and characters ~= nil
+				and characters:FindMarketAcquisitionReceipt(acquisition.entitlementId) == nil
+				and characters:FindMarketCharacterByAssetId(acquisition.listingId) == nil then count += 1 end
+		end
+		return { ready = true, count = count, version = state.version }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetMinimumActiveRoster()
 		-- Preserve enough active members to form the required regular expedition squad.
 		if self.MinimumActiveRoster < 1 then
@@ -38,7 +82,10 @@ script TransferMarketApplicationLogic extends Logic
 		-- Application owns domain mutation and retries it against each freshly loaded
 		-- aggregate. The lower storage port only supplies state and an opaque CAS token.
 		local maxAttempts = _TransferMarketStorageLogic:GetMaxCasRetries()
+		local periodic = action == "REFRESH" and args.periodic == true
+		if periodic then maxAttempts = 1 end
 		local committedReleases = nil
+		local releaseFailure = nil
 		for attempt = 1, maxAttempts do
 			local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
 			if not loaded.ok then
@@ -46,7 +93,10 @@ script TransferMarketApplicationLogic extends Logic
 			end
 			local state = _TransferMarketLogic:NormalizeState(_TransferMarketStorageLogic:CloneJsonTable(loaded.state))
 			if action == "REFRESH" then
-				if committedReleases == nil then committedReleases = self:FindCommittedReleases(state) end
+				if committedReleases == nil then
+					local proof = self:FindCommittedReleaseBatch(state)
+					committedReleases, releaseFailure = proof.ids, proof.failure
+				end
 				args.committedReleases = committedReleases
 			end
 			if action == "RESERVE_RELEASE" then
@@ -74,12 +124,15 @@ script TransferMarketApplicationLogic extends Logic
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true
+			if periodic then result.periodicFailure = releaseFailure end
 			if action ~= "BID" and action ~= "RESERVE_RELEASE" then
 				local archived = _TransferMarketStorageLogic:ArchiveRetiredRecords(retired)
 				if not archived.ok then return archived end
 				if _TransferMarketLogic:CompactRetiredState(result.state, retired, nowUtcMs) then result.mutated = true end
 			end
 			if not result.mutated then
+				-- A rejected command may still expose its locally mutated draft; cache only successful reads.
+				if result.ok then self:AcceptMarketSnapshot(result.state) end
 				return result
 			end
 			local saved = nil
@@ -95,6 +148,7 @@ script TransferMarketApplicationLogic extends Logic
 				fence.version = fence.version + 1
 				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, fence)
 				if saved.ok then
+					self:AcceptMarketSnapshot(fence)
 					log("DE-MARKET BID_CAPACITY_FENCED")
 					return { ok = false, code = "MARKET_STORAGE_CAPACITY", bidRecorded = true, durable = saved.durable }
 				end
@@ -102,10 +156,15 @@ script TransferMarketApplicationLogic extends Logic
 			if saved.ok then
 				result.durable = saved.durable == true
 				result.attempts = attempt
+				self:AcceptMarketSnapshot(result.state)
 				return result
 			end
 			if not saved.conflict then
 				return saved
+			end
+			if periodic then
+				return { ok = false, code = saved.code or "MARKET_STORAGE_CONFLICT", conflict = true,
+					periodicSkipped = true, durable = saved.durable }
 			end
 			-- C-6: space the next attempt. The market is one global aggregate, so every bid across
 			-- all players contends on the same record - the worst case for un-spaced retries.
@@ -117,11 +176,18 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindCommittedReleases(table state)
+		-- Preserve the existing map-only interface for callers that do not own periodic failure reporting.
+		return self:FindCommittedReleaseBatch(state).ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindCommittedReleaseBatch(table state)
 		-- Other users can finish publication from saved evidence; absence never cancels another owner's reservation.
 		local now = DateTime.UtcNow.Elapsed
 		local checked = self._T.releaseRecoveryChecked or {}
 		self._T.releaseRecoveryChecked = checked
 		local profiles, due, committed = {}, {}, {}
+		local failure = nil
 		for _, listing in pairs(state.listings or {}) do
 			if type(listing) == "table" and listing.sourceType == "USER_RELEASE" and listing.state == "RELEASE_PENDING"
 				and (listing.sellerProfileCode or "") ~= "" then profiles[listing.sellerProfileCode] = true end
@@ -144,9 +210,10 @@ script TransferMarketApplicationLogic extends Logic
 				for listingId, _ in pairs(proof.ids) do committed[listingId] = profile end
 			else
 				log_warning("DE-MARKET RELEASE_PROOF_DEFERRED code=" .. tostring(proof.code))
+				if failure == nil then failure = { code = proof.code, nativeCode = proof.nativeCode } end
 			end
 		end
-		return committed
+		return { ids = committed, failure = failure }
 	end
 
 	@ExecSpace("ServerOnly")

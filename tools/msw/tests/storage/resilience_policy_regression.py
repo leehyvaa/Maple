@@ -43,9 +43,9 @@ class ResiliencePolicyRegression(unittest.TestCase):
             flag='RESILIENCE_ROLLFORWARD_ENABLED'
         ''')
 
-    def test_approved_18_flags_defaults_and_normal_state_byte_tier(self):
+    def test_approved_19_flags_defaults_and_normal_state_byte_tier(self):
         added = [r for r in self.rows if r['flagId'].startswith('RESILIENCE_')]
-        self.assertEqual(18, len(added))
+        self.assertEqual(19, len(added))
         expected_false = {'RESILIENCE_REPAIR_AUDIO_V1_ENABLED', 'RESILIENCE_REPAIR_DISPLAY_V1_ENABLED',
                           'RESILIENCE_OPERATOR_REPAIR_ENABLED', 'RESILIENCE_ENFORCE_ENABLED',
                           'RESILIENCE_FAULT_INJECTION_ENABLED'}
@@ -53,7 +53,7 @@ class ResiliencePolicyRegression(unittest.TestCase):
         before = dict(schemaVersion=1, revision=1, values={r['flagId']: 'false' for r in self.rows if r not in added})
         after = dict(schemaVersion=1, revision=1, values={r['flagId']: 'false' for r in self.rows})
         sizes = [len(json.dumps(v, separators=(',', ':')).encode('utf-8')) for v in (before, after)]
-        self.assertEqual([761, 1548], sizes)
+        self.assertEqual([761, 1593], sizes)
         self.assertEqual([1, 1], [math.ceil(n / 4000) for n in sizes])
         self.h.lua.execute('''for _,row in ipairs(_HttpService:JSONDecode(flagRowsJson)) do
             assert(_ResiliencePolicyLogic:IsKnownFlag(row.flagId)==(string.sub(row.flagId,1,11)=='RESILIENCE_'))
@@ -89,7 +89,7 @@ class ResiliencePolicyRegression(unittest.TestCase):
             assert(reads==21 and writes==0)
         ''')
 
-    def test_existing_document_refresh_is_one_get_with_all_eighteen_features(self):
+    def test_existing_document_refresh_is_one_get_with_all_nineteen_features(self):
         self.h.lua.execute('''
             _OperationalFlagLogic:RefreshCatalog()
             assert(reads==1 and writes==0)
@@ -229,8 +229,10 @@ class ResiliencePolicyRegression(unittest.TestCase):
     def test_application_evidence_is_bounded_local_copy_and_expiry_is_not_success(self):
         self.h.lua.execute('''
             local f=_OperationalFlagLogic
+			_UtcSchedulePolicyLogic.NowUtcMs=function()return 1792412935837 end
             f:RefreshCatalog()
-            local rows=f:GetApplicationEvidence();assert(#rows==18)
+            local rows=f:GetApplicationEvidence();assert(#rows==19)
+            assert(rows[1].atUtcMs==1792412935837,'collector timestamps use Unix milliseconds, not native epoch')
             rows[1].source='tampered'
             assert(f:GetApplicationEvidence()[1].source~='tampered')
             DateTime.UtcNow.Elapsed=DateTime.UtcNow.Elapsed+661000
