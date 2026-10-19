@@ -70,12 +70,13 @@ class ClientWaitTests(unittest.TestCase):
           assert(not closed.lateResultReceived)
         ''')
 
-    def test_switch_off_keeps_already_armed_cleanup_and_new_requests_legacy(self):
+    def test_switch_off_keeps_all_finite_cleanup_and_disables_new_reads(self):
         self.check('''
           local state=sessions:Begin();sessions:Track(state,'GetShop','armed');enabled=false
           waiters:Advance(10);assert(state.timeoutPending and state.actionId=='')
-          local legacy=sessions:Begin();sessions:Track(legacy,'GetShop','legacy')
-          assert(legacy.remaining==12 and waiters.Entries.legacy==nil)
+          local protected=sessions:Begin();sessions:Track(protected,'GetShop','protected')
+          assert(protected.remaining==10 and waiters.Entries.protected~=nil)
+          assert(not waiters:DeferRead(protected,{read=function()error('OFF_READ')end}))
         ''')
 
     def test_callback_exception_does_not_block_other_owners(self):
@@ -90,8 +91,9 @@ class ClientWaitTests(unittest.TestCase):
         self.check('''
           overlay:SetClaim('PERSISTENCE','a','waiting',100);assert(overlay.Blocker.Enable)
           overlay:OnUpdate(2);assert(not overlay.Blocker.Enable and overlay.Claims.PERSISTENCE~=nil)
+          overlay:OnUpdate(7.9)
           enabled=false;overlay:SetClaim('RESET','b','reset',150)
-          overlay:OnUpdate(8);assert(overlay.Claims.PERSISTENCE==nil and overlay.Claims.RESET~=nil)
+          overlay:OnUpdate(.1);assert(overlay.Claims.PERSISTENCE==nil and overlay.Claims.RESET~=nil)
           assert(overlay.Blocker.Enable)
         ''')
 

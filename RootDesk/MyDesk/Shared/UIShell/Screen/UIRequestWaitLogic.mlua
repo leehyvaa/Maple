@@ -19,11 +19,19 @@ script UIRequestWaitLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean Track(table owner, string operation, string requestId, table ports)
 		-- A presentation owner is independent of the server operation and never grants write authority.
-		if not self:Enabled() or type(owner) ~= "table" or requestId == "" or operation == "" then return false end
+		if type(owner) ~= "table" or requestId == "" or operation == "" then return false end
 		if self.Entries[requestId] ~= nil then return self.Entries[requestId].owner == owner end
 		local count = 0
 		for _, unused in pairs(self.Entries) do count += 1 end
-		if count >= 256 then return false end
+		if count >= 256 then
+			-- Capacity cannot turn a safety limit into an infinite spinner. No result or mutation is synthesized.
+			owner.nonblocking = true
+			local overflow = {owner=owner, operation=operation, requestId=requestId, ports=ports or {}}
+			self:Invoke(overflow, "visual")
+			self:Invoke(overflow, "expired")
+			log_warning("DE-UI WAIT_OBSERVATION_CAPACITY")
+			return true
+		end
 		self.Entries[requestId] = {owner=owner, operation=operation, requestId=requestId, elapsed=0,
 			ports=ports or {}, completed=false, visual=false, hard=false, closed=false}
 		return true

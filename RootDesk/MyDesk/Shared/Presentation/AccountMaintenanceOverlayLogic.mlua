@@ -106,8 +106,8 @@ script AccountMaintenanceOverlayLogic extends Logic
 		local previous = self.Claims[source]
 		if previous ~= nil and previous.id == claimId and previous.priority > priority then return end
 		if previous ~= nil and previous.id ~= claimId then self:Retire(source, previous.id) end
-		local armed = false
-		pcall(function() armed = _ResiliencePolicyLogic:IsClientWaitRecoveryEnabled() end)
+		-- Display expiry is mandatory protection; the kill switch controls new automatic reads, not this cleanup.
+		local armed = true
 		local same = previous ~= nil and previous.id == claimId
 		self.Claims[source] = { id = claimId, message = message, priority = priority,
 			waitRecoveryArmed=same and previous.waitRecoveryArmed or armed,

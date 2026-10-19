@@ -639,7 +639,7 @@ script ShopUILogic extends Logic
 	method void TrackShopOrder()
 		-- The immutable order survives visual timeout and navigation until a real result or account proof arrives.
 		local order, owner = self._T.shopOrder, self._T.waitOwner
-		if order == nil or owner == nil or not _UIRequestWaitLogic:Enabled() then return end
+		if order == nil or owner == nil then return end
 		order.waitToken = "shop-wait:" .. _UtilLogic:NewGuid()
 		local current = function() return self._T.shopOrder == order and self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
 		order.waitArmed = _UIRequestWaitLogic:Track(owner, "PurchaseShop", order.waitToken, {
