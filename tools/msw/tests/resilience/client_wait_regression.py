@@ -15,6 +15,7 @@ class ClientWaitTests(unittest.TestCase):
         cls.lua = cls.h.lua
         for name in ('UIRequestWaitLogic', 'UIScreenRequestSessionLogic', 'AccountMaintenanceOverlayLogic'):
             cls.h.load_class(name)
+        cls.h.load_class('LiveOpsEventBoardUILogic', {'TrackBoardRead', 'Refresh'})
 
     def setUp(self):
         self.lua.execute('''
@@ -117,6 +118,33 @@ class ClientWaitTests(unittest.TestCase):
           overlay:OnUpdate(8)
           assert(overlay.Claims.PERSISTENCE==nil)
           overlay.Render=render
+        ''')
+
+    def test_deferred_read_is_coalesced_bounded_and_closed_visit_does_not_run(self):
+        self.check('''
+          local owner={active=true};local reads=0;local ports={read=function()reads=reads+1 end}
+          assert(waiters:DeferRead(owner,ports));assert(waiters:DeferRead(owner,ports))
+          waiters:Advance(2);assert(reads==1)
+          assert(waiters:DeferRead(owner,ports));waiters:Advance(2);assert(reads==2)
+          assert(not waiters:DeferRead(owner,ports))
+          local closed={active=true};waiters:DeferRead(closed,ports);waiters:Close(closed)
+          waiters:Advance(2);assert(reads==2)
+        ''')
+
+    def test_event_board_missing_reply_finishes_with_finite_background_reads(self):
+        self.check('''
+          local board=_LiveOpsEventBoardUILogic;local reads=0;local serial=0
+          board._T={};board.ScreenRoot={Enable=true};board.StatusText={Text=''};board.EnterButton={Entity={Enable=true}}
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeFeatureLogic={RequestGetLiveOps=function()reads=reads+1 end}
+          board:Refresh();waiters:Advance(2);assert(board.StatusText.Text=='ui.support.loading')
+          waiters:Advance(8);assert(board.LatestRequestId=='')
+          waiters:Advance(2);waiters:Advance(10)
+          waiters:Advance(2);waiters:Advance(10)
+          assert(reads==3 and board.LatestRequestId=='')
+          assert(board.StatusText.Text=='ui.support.domain_unavailable' and not board.EnterButton.Entity.Enable)
+          assert(next(waiters.PendingReads)==nil)
         ''')
 
 

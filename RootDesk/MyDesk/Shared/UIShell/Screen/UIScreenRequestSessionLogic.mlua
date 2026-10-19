@@ -26,6 +26,7 @@ script UIScreenRequestSessionLogic extends Logic
 		if session.recovering and not self:TakeAutomaticRecoveryRead(session) then return false end
 		session.operation = operation
 		session.actionId = actionId
+		session.timeoutPending, session.nonblocking = false, false
 		session.remaining = self:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
 		local registered, armed = pcall(function()
 			return _UIRequestWaitLogic:Track(session, operation, actionId, {
@@ -76,7 +77,9 @@ script UIScreenRequestSessionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean Accept(table session, string operation, string actionId)
 		-- Consumes exactly one response; closed, duplicate, and previous-visit replies are ignored.
-		pcall(function() _UIRequestWaitLogic:Resolve(session, actionId) end)
+		if session ~= nil and (session.operation == operation or (session.timedOutActionId == actionId and session.timedOutOperation == operation)) then
+			pcall(function() _UIRequestWaitLogic:Resolve(session, actionId) end)
+		end
 		if session == nil or not session.active or actionId == nil or actionId == ""
 			or session.operation ~= operation or session.actionId ~= actionId then return false end
 		session.operation = ""

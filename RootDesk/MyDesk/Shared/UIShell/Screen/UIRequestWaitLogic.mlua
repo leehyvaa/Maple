@@ -5,6 +5,7 @@ script UIRequestWaitLogic extends Logic
 	property table Retired = {}
 	property table RetiredOrder = {}
 	property table Counters = {}
+	property table PendingReads = {}
 	property number ReportElapsed = 0
 	property integer ReportSequence = 0
 
@@ -77,13 +78,45 @@ script UIRequestWaitLogic extends Logic
 			end
 		end
 		for _, entry in pairs(self.Retired) do if entry.owner == owner then entry.closed = true entry.ports = {} end end
+		self.PendingReads[owner] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DeferRead(table owner, table ports)
+		-- At most two coalesced read-only recoveries per visit; no mutation closure is accepted by callers.
+		if not self:Enabled() or owner == nil or owner.active == false or ports == nil or ports.read == nil then return false end
+		if self.PendingReads[owner] ~= nil then return true end
+		if (owner.waitReads or 0) >= 2 then return false end
+		self.PendingReads[owner] = {remaining=2, ports=ports}
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Advance(number delta)
 		-- An engine frame clock is the fallback: timer creation/response/callback failures cannot stop expiry.
+		local activeEntries = {}
+		for id, entry in pairs(self.Entries) do table.insert(activeEntries, {id=id, entry=entry}) end
+		local due = {}
+		for owner, pending in pairs(self.PendingReads) do
+			pending.remaining -= math.max(0, delta)
+			if pending.remaining <= 0 then table.insert(due, {owner=owner, pending=pending}) end
+		end
+		for _, item in ipairs(due) do
+			local owner, pending = item.owner, item.pending
+			self.PendingReads[owner] = nil
+			if owner.active ~= false and self:Enabled() then
+				local current, permitted = true, true
+				if pending.ports.current ~= nil then current, permitted = pcall(pending.ports.current) end
+				if current and permitted then
+					owner.waitReads = (owner.waitReads or 0) + 1
+					local ok = pcall(pending.ports.read)
+					if not ok then log_warning("DE-UI WAIT_READ_CALLBACK_FAILED") end
+				end
+			end
+		end
 		local expired = {}
-		for id, entry in pairs(self.Entries) do
+		for _, item in ipairs(activeEntries) do
+			local id, entry = item.id, item.entry
 			entry.elapsed += math.max(0, delta)
 			if entry.elapsed >= 2 and not entry.visual then
 				entry.visual = true
@@ -101,15 +134,17 @@ script UIRequestWaitLogic extends Logic
 					self:Count(entry.operation, "HARD", not entry.completed)
 					if not entry.completed then self:Invoke(entry, "expired") end
 				end
-				table.insert(expired, id)
+				table.insert(expired, {id=id, entry=entry})
 			end
 		end
-		for _, id in ipairs(expired) do
-			local entry = self.Entries[id]
-			self.Entries[id] = nil
-			self.Retired[id] = entry
-			table.insert(self.RetiredOrder, id)
-			if #self.RetiredOrder > 256 then self.Retired[table.remove(self.RetiredOrder, 1)] = nil end
+		for _, item in ipairs(expired) do
+			local id, entry = item.id, item.entry
+			if self.Entries[id] == entry then
+				self.Entries[id] = nil
+				self.Retired[id] = entry
+				table.insert(self.RetiredOrder, id)
+				if #self.RetiredOrder > 256 then self.Retired[table.remove(self.RetiredOrder, 1)] = nil end
+			end
 		end
 	end
 
@@ -154,7 +189,7 @@ script UIRequestWaitLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Discard diagnostics and callback references; never perform a session/DB cleanup here.
-		self.Entries, self.Retired, self.RetiredOrder, self.Counters = {}, {}, {}, {}
+		self.Entries, self.Retired, self.RetiredOrder, self.Counters, self.PendingReads = {}, {}, {}, {}, {}
 		self.ReportElapsed, self.ReportSequence = 0, 0
 	end
 end
