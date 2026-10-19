@@ -15,6 +15,8 @@ script PlayerAchievementProgressComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
+		-- Unavailable view only: original PayloadJson remains intact and every writer rejects this domain.
+		if self._T ~= nil and self._T.loadIsolation then return _HttpService:JSONDecode(self:BuildDefaultPayload()) end
 		-- Returns the decoded achievement payload with memoized parsing.
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("AchievementProgress", payloadJson, self.CachedJson, self.CachedData)
@@ -37,6 +39,8 @@ script PlayerAchievementProgressComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Store(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Commits a validated achievement payload and marks its persistence domain dirty.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = ""
@@ -54,12 +58,16 @@ script PlayerAchievementProgressComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReplaceData(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _ObjectiveProgressPayloadPolicyLogic:Normalize(_HttpService:JSONDecode(self.PayloadJson), "achievements")

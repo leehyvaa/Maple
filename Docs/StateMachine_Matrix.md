@@ -1068,3 +1068,7 @@ BACKUP_PENDING → 대상 계정 업무 직렬화/게임 조작 차단 오버레
 기존 온보딩 진행도는 이 잠금을 해제하지 않는다. 후속 튜토리얼의 자동 시작·완료 상태는 이번 구현에 포함하지 않는다.
 
 던전 지도 사건 표시: 기본 NONE → “특이사항 없음”. 일반 보스 강화 성공 → BOSS_RAMPAGE, 제단 소환 완료 → HIDDEN_BOSS_UNSEALED, 침략 시작 성공 → DIMENSIONAL_INVASION. 최신 성공 사건 하나가 이전 표시를 대체하며 게임 진행 상태·타이머·보상 처리는 바꾸지 않는다.
+
+### 선택 영역 데이터 오류 (2026-10-20)
+
+선택적 6영역 오류: LOAD → DOMAIN_ISOLATED(원문 유지, 재시도 없음) → READY_WITH_UNAVAILABLE_DOMAINS. 해당 UoW/Store/Save 및 관련 로그인 훅은 보류하고 독립 요청/저장은 허용한다. 인프라 읽기 실패는 이 상태로 전환하지 않는다. 리그·기록·목표 격리의 ActiveRun/PendingJobs 보호는 퇴장 정산/포기에도 적용한다. 다음 로드는 원문을 새로 검증한다. 핵심 7개 자체 오류의 terminal 처리는 남는다.

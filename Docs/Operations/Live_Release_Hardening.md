@@ -238,6 +238,22 @@ Resources는 변환 시작 전에 알려진 중첩 객체의 미래 schemaVersio
 
 리그 상자 자동 복구 안내(2026-10-20): ReceiveBackgroundRecovery는 자기 사건의 전역 차단만 해제하고 ui.support.persistence_background 토스트를 한 번 표시한다. 관련 정산은 ACK 없이 보류하고 기존 화면 경로로 복귀한다. 같은 미수령 정산을 자동으로 다시 열지 않으며 후속 정상 snapshot에서 선택 완료가 확인되면 다시 표시할 수 있다. 다른 초기화 안내의 입력 차단은 해제하지 않는다. 기존 Retry UI/메서드는 호환용으로 남지만 자동 복구의 호출 대상이 아니며 RequestWriteRecovery는 추가 IO를 실행하지 않는다.
 
-이 절이 앞의 2026-10-19 수동 확인 정책을 대체한다. 범용 경제 도메인의 로드/검증 오류 격리는 별도 다음 단계이며, 현재 변경만으로 모든 FailLoad/BlockUnsafeSaves 경로가 없어졌다고 해석하지 않는다. 라이브 배포·운영 DB 접근은 하지 않는다.
+이 절이 앞의 2026-10-19 수동 확인 정책을 대체한다. 이 단계 이후 적용한 선택적 로드/검증 격리는 아래 절을 따른다. 모든 FailLoad/BlockUnsafeSaves 경로가 없어졌다고 해석하지 않는다. 라이브 배포·운영 DB 접근은 하지 않는다.
 
 분리된 자동 정산 트리 검증: 자동 복구 12건·기존 복구 30건·리그 토큰 10건·상자 닫기 13건·ACK 저장 8건·롤백 4건·저널 반출 8건, 총 85건 통과. 라이브 a23a64a6 재로드에서 새 안정 저널을 보존하고 중복 상자 선택도 추가 지급/쓰기 없이 끝남을 확인했다. Maker에서는 자동 3회차/9회 조회 뒤 계정 원문 동일, 계정 준비 유지·독립 영역 허용, 비차단 안내와 ACK 없는 정상 Navigate 복귀를 확인했다(BG1020 AUTO_PASS/UI_PASS). ReadOnlyDictionary 사용자 열거에 대한 저널 반출 보호도 native에서 확인했다(BG1020 ARCHIVE_GUARD_PASS). 빌드 Error/Warning 0, 검증 중 런타임 Error 0. 테스트는 Maker 읽기/일시 메모리와 로컬 호스트 포트이며 라이브 배포나 운영 DB 직접 접근은 하지 않았다.
+
+## 선택적 경제 영역 격리 (2026-10-20)
+
+`DecodePayloadsForLoad`와 `HydrateLogical`의 격리 허용 목록은 GeneralMail·League·RunHistory·QuestProgress·AchievementProgress·GameplayFactOutbox다. JSON/코덱/스키마/의미 검증 실패와 반환 계정의 해당 키 누락을 즉시 격리하며, 저장소·페이지 읽기 오류는 별도의 유한 재시도 정책을 유지한다. 목표 3영역은 영수증 의존 관계 때문에 함께 보호하고 손상된 묶음을 이전 개별 shadow 키로 대체하지 않는다.
+
+원문은 기존 물리 키와 component PayloadJson에 남는다. 격리 표시와 unavailable 화면용 값은 메모리에만 있으며 신규 계정 기본값으로 저장하지 않는다. 격리 자체의 추가 영구 키·값 바이트·Get/Set 크레딧은 모두 0이다. 실제 표시 설정 보정 시 생성하는 `quarantine:presentation:*` 사본과는 다르다. UoW·CreateWorkingCopy·Store·ReplaceData·bootstrap/코덱/묶음 변환·자동/퇴장 저장이 보호 영역을 거절하거나 제외한다. 정책 Registry는 composition callback으로 현재 보호 상태를 읽고 설치하며 컴포넌트를 직접 참조하지 않는다.
+
+우편 오류는 우편 기능과 공유 발송 대기열 수신 확인을 보류한다. 리그·전투 기록·목표 오류는 ActiveRun/PendingJobs 변경도 보류해 진행 중 작업의 정산·포기·run lock 해제가 손상된 영수증을 소비하지 않게 한다. 독립 재화/인벤토리 기능은 기존 거래 검증을 통과하는 범위에서 계속 사용할 수 있다. 관련 로그인 훅은 보류하고 나머지 계정 준비를 마친다. 관련 요청은 `PERSISTENCE_DOMAIN_UNAVAILABLE` 및 `ui.support.domain_unavailable` 안내로 종료되며 자동/수동 재확인 루프를 만들지 않는다. 다음 접속은 원문을 새로 검증한다.
+
+**남은 범위:** PlayerCore·Resources·Characters·Inventory·Squads·ActiveRun·PendingJobs 자체의 로드 오류와 미분류 예외에는 기존 저장 차단/terminal 처리가 남아 있다. 정상으로 읽힌 ActiveRun/PendingJobs를 의존 영역으로 보호하는 것과 그 원문 자체가 손상됐을 때 안전하게 계속 실행하는 것은 다르다. 전체 경제 데이터의 무강퇴 격리 완료나 라이브 배포 준비 완료로 판정하지 않는다.
+
+검증 범위: 격리 9건, bootstrap 21건, 쓰기 복구 30건, 상자 자동 복구 12건, 리그 토큰 10건, 상자 닫기 13건, ACK 저장 8건, 표시 설정/저널 롤백 4건, 저널 반출 8건, 튜토리얼 복구 12건(합계 127건). 기존 로컬 게시 계정 사본과 메모리 IO를 사용한다. 신버전이 보존한 손상 원문은 구버전에서도 기존과 같은 오류로 거절된다. 이 검사는 구버전에도 격리 동작을 제공한다는 뜻이 아니다. 정상 보정 계정 및 새 상자 저널의 a23a64a6 왕복 로드는 별도 롤백 4건으로 확인한다.
+
+Maker 현재 작업 트리는 빌드 Error/Warning 0, 최종 13도메인 정상 로드, 실제 6개 component 메모리 장애 주입/보호/원문 복원(`ISO1020 NATIVE_PASS`), Navigate PRODUCT_HOME 진입 후 현지화 안내와 화면 유지(`ISO1020 UI_PASS`)를 검증했다. 주입한 미래 schema 999의 SCHEMA_INVALID 6건은 예상 데이터 거절 로그이며 프로그램 예외와 구분한다. 구버전 전체 Maker 실행, 분리 worktree 자체를 Maker로 다시 여는 검증, 전체 release audit는 수행하지 않았다. 라이브 배포와 운영 DB 직접 접근은 하지 않았다.
+
+최종 composition 연결도 Maker에서 `ISO1020 PORT_PASS wired=true sourceUnchanged=true independentReady=true cleanup=true storageIO=false`로 확인했다. 중간 검증 스크립트의 테이블 참조 복원 오류로 임시 보호 표식이 남아 우편 UoW 거절 로그가 발생했으며, 해당 테스트 표식을 제거하고 복사본 복원으로 재검증했다. 원문 저장 변경은 없었다. Registry의 component/port hub 직접 의존 3개가 없는 것도 선택적 역할 검사로 확인했다. 이는 전체 release audit 통과를 뜻하지 않는다.

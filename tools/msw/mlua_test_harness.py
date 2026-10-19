@@ -446,6 +446,13 @@ def create_harness():
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory', SquadsKey = 'Squads' }
     _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
     ''')
+    # New isolation checks execute the authored pure read policy even in unrelated fixtures.
+    # Keep this as a focused dependency port; a later full registry load still gets the full implementation.
+    isolation_methods = ('IsLoadIsolated', 'IsOperationUnavailable', 'IsLoginHookUnavailable')
+    # Keep authored read helpers and composition-wired callbacks together; a full later load replaces the port.
+    authored_registry = load_class('PersistenceDomainRegistryLogic', only=isolation_methods)
+    lua.globals()._PersistenceDomainRegistryLogic = authored_registry
+    classes.pop('PersistenceDomainRegistryLogic')
     # Native catalog access is a test port; use the authored mapping instead of weakening UoW ownership.
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as rows:
         descriptors = {row['domainKey']: {'componentType': row['componentType'],

@@ -2301,3 +2301,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 
 등급 폴백 데이터 검증: `SkillEconomyCatalogLogic.EnsureLoaded_ParseGradeEconomy`는 `SkillGradeEconomyData.lowerGrade`의 존재 검증 뒤 자기/다중 순환을 거부한다. 정산의 `SettlementRewardPolicyLogic.SelectDroppedSkillId`도 같은 등급을 재방문하지 않으며 순환 진단으로 끝낸다. 정상 등급 하강·스킬 선택·기존 동결 cargo/영수증·저장 스키마는 유지한다.
+
+### 로드 격리 순서 (2026-10-20)
+
+성공한 저장소 페이지 읽기 → DecodePayloadsForLoad → 주 도메인 마이그레이션 → 의미 검증/격리 → 쓰기 가능한 키의 코덱 재작성 → publicOwnerId 보충 → 최종 hydrate → 보호 키를 제외한 Collect/Commit 순서다. 최종 hydrate는 identity 보충값을 component 저장 payload에 반영한다. 격리 시 새 bundle migration을 시작하지 않는다. 로그인 훅은 Registry의 격리 정책을 확인해 관련 업무만 보류한다. 허용 목록은 리그·우편·전투 기록·목표 3영역이며 핵심 7개 오류의 strict 처리는 남아 있다.

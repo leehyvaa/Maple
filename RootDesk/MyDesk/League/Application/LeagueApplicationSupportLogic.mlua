@@ -3,6 +3,8 @@ script LeagueApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReconcileLoadedChest(Entity owner)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "League") then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		-- Fresh account bytes and the stable transaction journal settle the old request; never reroll or regrant.
 		local league = owner:GetComponent("script.PlayerLeagueComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -55,6 +57,8 @@ script LeagueApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDomains(Entity owner)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "League") then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		local league = owner:GetComponent("script.PlayerLeagueComponent")
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")

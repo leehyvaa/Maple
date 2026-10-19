@@ -176,7 +176,7 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 2. 일반 저장도 실제 payload의 스키마와 도메인 검증을 통과해야 한다. 일부 도메인의 `validate=false`라도 schemaVersion 일치는 필수다.
 3. 구매 콜백은 RPC·월정액 타이머와 동일한 `RunAccountOperation` 경계 안에서 실행하고 영구 영수증을 먼저 조회한다. 첫 결제 성공은 Resources·PlayerCore를 담은 묶음, 영수증, opsjournal의 물리 3-key 트랜잭션으로 확정한다. 모든 키가 확인돼야 성공 ACK를 반환한다.
 4. `WriteInProgress`는 실제 저장을, `OperationInProgress`는 외부 대기·UoW 종료까지의 계정 업무를 보호한다. 업무 중 autosave는 건너뛴다. hydrate의 LoadComplete/LoadSucceeded와 외부 요청의 RequestReady를 구분하고, 복구 저장·로그인 훅 이후에만 RequestReady를 연다. `UserLeaveEvent` 안에서 Closing으로 신규 작업을 막고 `FlushOnLeave`가 진행 중 작업을 최대 30초 기다린 뒤 dirty 집합을 재수집해 저장하고 gate를 닫는다. 자체 세션 토큰·소유권 확보/해제·계정 초기화 seed는 사용하지 않는다. MSW의 문서화된 퇴장 저장·재접속 경계를 따르며 플랫폼 내부 서버 관리는 [책임 경계](../Operations/MSW_Responsibility_Boundary.md)에 맡긴다. 게임 저장 실패 처리와 시장·우편 등의 공유 데이터 경합 방어는 유지한다.
-5. 원자 저장의 오류·누락 ACK·예외는 저장 여부가 불확실할 수 있다. `BlockUnsafeSaves`가 LoadComplete/LoadSucceeded를 내리고 자동 저장을 중단한다. 게시 월드에서는 접속을 종료하고, 재접속 로드 후 영구 영수증으로 재처리 여부를 결정한다. 오래된 메모리 rollback 상태를 다시 저장하지 않는다.
+5. 원자 저장의 오류·누락 ACK·예외는 저장 여부가 불확실할 수 있다. 검증된 리그 상자 경로는 영향 물리 영역만 보호하고 자동 확인/다음 로드 저널 대조를 사용한다. 그 밖의 미분류 경로는 `BlockUnsafeSaves`로 전체 저장과 로드를 닫는 terminal 처리를 유지한다. 오래된 메모리 rollback 상태를 다시 저장하지 않는다.
 
 ### 4.6 데이터 추가와 생명주기 분류
 
@@ -722,3 +722,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 
 휴식 도착 호환 필드: Run party의 선택 필드 `restArrival={nodeId,sequence}`는 해당 진입의 회복 적용 여부와 클라이언트 안내 순번이다. 필드가 없는 구형 Run은 다음 휴식 도착 처리에서 생성하고, 실제 노드 변경 때 nodeId만 비워 재진입을 허용한다. 기존 `restNodeCooldowns`·`restSupplyClaimed`는 원형을 유지하되 새 코드에서는 재사용 제한에 쓰지 않는다. 읽기 시 기존 보유량·영수증·진행 상태를 덮어쓰지 않으며 저장 스키마 버전과 키는 바꾸지 않는다.
+
+### 선택적 경제 영역 격리 (2026-10-20)
+
+GeneralMail·League·RunHistory·QuestProgress·AchievementProgress·GameplayFactOutbox의 로드 오류는 원문을 보존하고 해당 기능만 unavailable로 연다. 목표 3영역은 함께 보호하고 우편 외 격리는 ActiveRun/PendingJobs 변경도 보류한다. 격리 자체의 추가 영구 키·저장 바이트·크레딧은 0이다. 표시 설정 보정의 quarantine 사본과는 별개다. 핵심 7개 자체 오류와 미분류 예외의 전체 저장/로드 차단은 남아 있다. [검증 범위](../Operations/Live_Release_Hardening.md)를 따른다.

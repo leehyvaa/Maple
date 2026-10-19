@@ -31,6 +31,10 @@ script AccountLoginHookRegistryLogic extends Logic
 			return a.id < b.id
 		end)
 		for _, hook in ipairs(ordered) do
+			if _PersistenceDomainRegistryLogic:IsLoginHookUnavailable(owner, hook.id) then
+				log("[VRF] ACCOUNT_HOOK_DEFERRED id=" .. hook.id)
+				continue
+			end
 			local executed = pcall(function() hook.callback(owner) end)
 			if not executed then
 				log_error("DE-ACCOUNT LOGIN_HOOK_FAILED id=" .. hook.id)

@@ -15,6 +15,8 @@ script PlayerGameplayFactOutboxComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
+		-- Unavailable view only: original PayloadJson remains intact and every writer rejects this domain.
+		if self._T ~= nil and self._T.loadIsolation then return _HttpService:JSONDecode(self:BuildDefaultPayload()) end
 		-- Returns decoded facts with memoized parsing.
 		local payloadJson = self.PayloadJson
 		local resolved = _PersistencePayloadCacheLogic:Resolve("GameplayFactOutbox", payloadJson, self.CachedJson, self.CachedData)
@@ -77,6 +79,8 @@ script PlayerGameplayFactOutboxComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean Store(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return false end
 		-- Publish only supported, serializable outbox state and report success to the source transaction.
 		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
 		local normalized = self:NormalizeData(data)
@@ -105,12 +109,16 @@ script PlayerGameplayFactOutboxComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReplaceData(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return self:NormalizeData(_HttpService:JSONDecode(self.PayloadJson))

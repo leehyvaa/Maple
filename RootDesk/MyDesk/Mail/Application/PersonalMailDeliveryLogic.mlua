@@ -162,6 +162,8 @@ script PersonalMailDeliveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DeliverFrozen(Entity owner, table delivery)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GeneralMail") then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		-- One frozen operator mail and its delivery receipt commit together. Template mail stays on its own path.
 		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
 		if component == nil then return { ok = false, code = "DOMAIN_MISSING" } end
@@ -198,6 +200,8 @@ script PersonalMailDeliveryLogic extends Logic
 	end
 
 	method table Ingest(Entity owner, string userId)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GeneralMail") then return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 			-- Read authoritative deliveries, commit the mailbox, then acknowledge the durable receipts.
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if not isvalid(owner) or userId == "" then return { ok = false, code = "OWNER_NOT_FOUND" } end

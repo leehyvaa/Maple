@@ -1,6 +1,9 @@
 @Logic
 script PersistenceDomainRegistryLogic extends Logic
 
+	property any LoadIsolationPort = nil
+	property any LoadIsolationStatePort = nil
+
 	property string PlayerCoreKey = "PlayerCore"
 
 	property string CharactersKey = "Characters"
@@ -267,6 +270,11 @@ script PersistenceDomainRegistryLogic extends Logic
 		for _, descriptor in ipairs(self.CachedDescriptors) do
 			local component = owner:GetComponent(descriptor.componentType)
 			local logicalJson = logicalPayloads[descriptor.key]
+			if component ~= nil and self:IsLoadIsolated(owner, descriptor.key) then
+				component:Hydrate(logicalJson or "")
+				component._T.loadIsolation = true
+				continue
+			end
 			if component == nil or logicalJson == nil or logicalJson == "" then
 				log_error("DE-PERSIST HYDRATE_INPUT_MISSING key=" .. descriptor.key
 					.. " component=" .. descriptor.componentType
@@ -277,14 +285,20 @@ script PersistenceDomainRegistryLogic extends Logic
 			-- component's own ValidatePayload already asserts its schemaVersion below, so parsing the
 			-- payload again here would only re-derive a value that call is about to check. Domains
 			-- registered with validate=false have no such gate, so they are checked explicitly.
-			if not descriptor.validate and not self:MatchesSchemaVersion(logicalJson, descriptor) then
-				return false
-			end
 			component:Hydrate(logicalJson)
-			if descriptor.validate and not component:ValidatePayload() then
-				log_error("DE-PERSIST PAYLOAD_INVALID key=" .. descriptor.key
-					.. " component=" .. descriptor.componentType .. " schema=" .. tostring(descriptor.schemaVersion))
-				return false
+			local valid = self:MatchesSchemaVersion(logicalJson, descriptor)
+				and (not descriptor.validate or component:ValidatePayload())
+			if not valid then
+				if not self:IsolateForLoad(owner, descriptor.key, "VALIDATION_FAILED") then
+					log_error("DE-PERSIST PAYLOAD_INVALID key=" .. descriptor.key)
+					return false
+				end
+			end
+		end
+		-- A failed member can isolate an earlier peer in the same objective group.
+		for _, descriptor in ipairs(self.CachedDescriptors) do
+			if self:IsLoadIsolated(owner, descriptor.key) then
+				owner:GetComponent(descriptor.componentType)._T.loadIsolation = true
 			end
 		end
 		return true
@@ -298,6 +312,9 @@ script PersistenceDomainRegistryLogic extends Logic
 			return { ok = false, code = "PERSIST_CODEC_REGISTRY", values = values }
 		end
 		for _, key in ipairs(keys or self.CachedStorageKeys) do
+			if self:IsLoadIsolated(owner, key) then
+				return { ok = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE", key = key, values = values }
+			end
 			local descriptor = self.CachedDescriptorsByKey[key]
 			if descriptor == nil then
 				return { ok = false, code = "PERSIST_CODEC_DESCRIPTOR", key = key, values = values }
@@ -324,6 +341,129 @@ script PersistenceDomainRegistryLogic extends Logic
 		-- Performs collect payloads within the script's declared authority.
 		local result = self:CollectPayloadsResult(owner, self.CachedStorageKeys)
 		return result.ok and result.values or {}
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table LoadIsolationGroup(string key)
+		-- Only reviewed independent aggregates admit an unavailable view; identity and primary holdings stay strict.
+		if key == "GeneralMail" or key == "League" or key == "RunHistory" then return { key } end
+		if key == "QuestProgress" or key == "AchievementProgress" or key == "GameplayFactOutbox" then
+			return { "QuestProgress", "AchievementProgress", "GameplayFactOutbox" }
+		end
+		return {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLoadIsolated(Entity owner, string key)
+		-- This flag denotes an unavailable aggregate, not an empty/new account or session ownership.
+		if owner == nil then return false end
+		return (self:ReadIsolationState(owner).loadIsolatedDomains or {})[key] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsolateForLoad(Entity owner, string key, string reason)
+		-- Preserve the source in its original storage key. No repair, storage call, retry or backup write occurs here.
+		local group = self:LoadIsolationGroup(key)
+		if #group == 0 or owner == nil then return false end
+		for _, domainKey in ipairs(group) do
+			local descriptor = self:GetDescriptor(domainKey)
+			if descriptor == nil or owner:GetComponent(descriptor.componentType) == nil then return false end
+		end
+		local blocked = {}
+		for _, domainKey in ipairs(group) do table.insert(blocked, domainKey) end
+		-- Exploration settlements consume history, league state and objective receipts. Preserve in-flight work
+		-- until all these inputs are readable; never acknowledge a run against an unavailable receipt ledger.
+		if key ~= "GeneralMail" then
+			table.insert(blocked, "ActiveRun")
+			table.insert(blocked, "PendingJobs")
+		end
+		local port = self.LoadIsolationPort
+		if port == nil or port(owner, group, blocked, reason) ~= true then return false end
+		log("[VRF] ACCOUNT_DOMAIN_ISOLATED key=" .. key .. " reason=" .. reason .. " retry=false")
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FilterLoadWritable(Entity owner, table keys)
+		-- Includes physical/dependency barriers installed before the bootstrap transaction, not just faulty fields.
+		local blocked = self:ReadIsolationState(owner).blockedDomains or {}
+		local result = {}
+		for _, key in ipairs(keys or {}) do if blocked[key] == nil then table.insert(result, key) end end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePayloadsForLoad(Entity owner, table payloads, table keys)
+		-- Decode each independent aggregate once. Pure codec rejection never retries storage or changes source bytes.
+		local result = { ok = true, values = {}, rewriteKeys = {}, legacyKeys = {}, unwrappedKeys = {}, cleanCount = 0 }
+		for _, key in ipairs(keys) do
+			if not self:IsLoadIsolated(owner, key) then
+				local decodedOk, decoded = pcall(function() return self:DecodePayloads(payloads, { key }) end)
+				if not decodedOk then decoded = { ok = false, code = "PERSIST_CODEC_EXCEPTION", key = key } end
+				if not decoded.ok then
+					if not self:IsolateForLoad(owner, key, "DECODE_" .. tostring(decoded.code)) then return decoded end
+				else
+					result.values[key] = decoded.values[key]
+					result.cleanCount += decoded.cleanCount
+					for _, field in ipairs({ "rewriteKeys", "legacyKeys", "unwrappedKeys" }) do
+						for _, value in ipairs(decoded[field]) do table.insert(result[field], value) end
+					end
+				end
+			end
+		end
+		-- Keep the exact loaded source for unavailable component payloads; it can never be collected for writing.
+		for _, key in ipairs(keys) do if self:IsLoadIsolated(owner, key) then result.values[key] = payloads[key] end end
+		result.rewriteKeys = self:FilterLoadWritable(owner, result.rewriteKeys)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsOperationUnavailable(Entity owner, string operation)
+		-- Reject feature entry before it can mistake an unavailable view for a fresh season/mailbox/reward ledger.
+		local op = string.lower(operation or "")
+		local key = nil
+		if string.find(op, "league", 1, true) then key = "League"
+		elseif string.find(op, "generalmail", 1, true) then key = "GeneralMail"
+		elseif string.find(op, "objective", 1, true) or string.find(op, "achievement", 1, true)
+			or string.find(op, "quest", 1, true) then key = "QuestProgress"
+		elseif string.find(op, "replay", 1, true) or string.find(op, "history", 1, true) then key = "RunHistory" end
+		return key ~= nil and self:IsLoadIsolated(owner, key)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLoginHookUnavailable(Entity owner, string hookId)
+		-- Defer only the affected business hook. In particular do not acknowledge shared mail delivery queues.
+		local keys = { MAILBOX_MAINTENANCE = "GeneralMail", GLOBAL_MAIL = "GeneralMail", PERSONAL_MAIL = "GeneralMail",
+			LOGIN_FACT = "GameplayFactOutbox", LEAGUE_CHEST_RECOVERY = "League" }
+		local key = keys[hookId]
+		if key ~= nil then return self:IsLoadIsolated(owner, key) end
+		if hookId == "EPHEMERAL_EXPLORATION" then
+			local blocked = self:ReadIsolationState(owner).blockedDomains or {}
+			return blocked.ActiveRun ~= nil or blocked.PendingJobs ~= nil
+		end
+		return false
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void RegisterLoadIsolationPort(any callback)
+		-- Composition supplies memory-only protection without a registry-to-component dependency.
+		self.LoadIsolationPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterLoadIsolationStatePort(any callback)
+		-- Read live flags through the composition root, never keep a second authority cache.
+		self.LoadIsolationStatePort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadIsolationState(Entity owner)
+		-- An unwired mutation port fails closed in IsolateForLoad; ordinary read checks remain nil-safe.
+		local port = self.LoadIsolationStatePort
+		if owner == nil or port == nil then return { blockedDomains = {}, loadIsolatedDomains = {} } end
+		return port(owner)
 	end
 
 end

@@ -96,6 +96,8 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReconcileCampaigns(Entity owner, table data)
+		-- Preserve unavailable input and external receipts before any side effects.
+		if _PersistenceDomainRegistryLogic:IsLoadIsolated(owner, "GeneralMail") then return { ok = false, changed = false, code = "PERSISTENCE_DOMAIN_UNAVAILABLE" } end
 		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		if component == nil then return { complete = false } end
 		local revokedMailIds = {}

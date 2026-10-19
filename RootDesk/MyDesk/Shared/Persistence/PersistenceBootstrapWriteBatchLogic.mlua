@@ -154,10 +154,12 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 			return { ok = false, code = prefix .. "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
 		end
 		local physical = pageRead.values
-		local expanded = _PersistenceAccountLayoutLogic:Expand(physical, keys)
+		local expanded = _PersistenceAccountLayoutLogic:ExpandForBootstrap(storageContext.owner, physical, keys)
 		if not expanded.ok then return expanded end
 		local checked = self:ValidateLoadedPayloads(pageRead, expanded, keys)
-		if not checked.ok then return checked end
+		if not checked.ok then
+			if not _PersistenceDomainRegistryLogic:IsolateForLoad(storageContext.owner, checked.key or "", checked.code) then return checked end
+		end
 		return { ok = true, payloads = expanded.values,
 			foundCount = self:CountPresentPayloads(expanded.values, keys),
 			physicalValues = physical, physicalRoots = expanded.roots, layout = expanded.state }

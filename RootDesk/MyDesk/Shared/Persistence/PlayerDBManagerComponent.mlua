@@ -104,7 +104,8 @@ script PlayerDBManagerComponent extends Component
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
 		else
-			local physical = _PersistenceAccountLayoutLogic:Prepare(storageContext.layout, batch.values, batch.keys, true)
+			local physical = _PersistenceAccountLayoutLogic:Prepare(storageContext.layout, batch.values, batch.keys,
+				self._T.loadIsolatedDomains == nil or next(self._T.loadIsolatedDomains) == nil)
 			if not physical.ok then return { ok = false, code = physical.code, transacts = 0 } end
 			local quarantine = { ok = true, copies = {} }
 			if #(batch.quarantineKeys or {}) > 0 then
@@ -194,7 +195,13 @@ script PlayerDBManagerComponent extends Component
 			-- missing possessions/jobs/mail with defaults. Future domain introductions must use
 			-- an explicit account-format migration with a known required-key set.
 			if foundCount ~= #keys then
-				return { ok = false, code = "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED", migratedKeyCount = 0 }
+				for _, key in ipairs(keys) do
+					if payloads[key] == nil or payloads[key] == "" then
+						if not _PersistenceDomainRegistryLogic:IsolateForLoad(self.Entity, key, "DOMAIN_MISSING") then
+							return { ok = false, code = "ACCOUNT_DOMAIN_MISSING_RECOVERY_REQUIRED", migratedKeyCount = 0 }
+						end
+					end
+				end
 			end
 
 		end
@@ -271,7 +278,7 @@ script PlayerDBManagerComponent extends Component
 		-- so a login costs at most one DataStorage write regardless of how many stages fire.
 		local writeBatch = _PersistenceBootstrapWriteBatchLogic:NewBatch()
 		local storageContext = {
-			player = player, storage = storage, legacyStorage = legacyStorage, batch = writeBatch
+			owner = self.Entity, player = player, storage = storage, legacyStorage = legacyStorage, batch = writeBatch
 		}
 		local loaded = self:LoadBootstrapStoragePayloads(storageContext, keys, legacyKeys)
 		if not loaded.ok then
@@ -290,7 +297,11 @@ script PlayerDBManagerComponent extends Component
 		payloads = migrated.payloads
 		local migratedKeyCount = migrated.migratedKeyCount
 		
-		if self:CountPayloads(payloads, keys) ~= #keys then
+		local requiredKeys = {}
+		for _, key in ipairs(keys) do
+			if not _PersistenceDomainRegistryLogic:IsLoadIsolated(self.Entity, key) then table.insert(requiredKeys, key) end
+		end
+		if self:CountPayloads(payloads, requiredKeys) ~= #requiredKeys then
 			self:FailLoad("PROFILE_KEY_COUNT_INVALID")
 			return
 		end
@@ -320,7 +331,7 @@ script PlayerDBManagerComponent extends Component
 		-- Runs every decode/migrate/rewrite stage against the staged write batch, then commits once.
 		local batch = storageContext.batch
 		self._T.bootstrapMigrationStage = "DECODE"
-		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(payloads, keys)
+		local decoded = _PersistenceDomainRegistryLogic:DecodePayloadsForLoad(self.Entity, payloads, keys)
 		if not decoded.ok then
 			return { ok = false, code = "PAYLOAD_DECODE_" .. tostring(decoded.key)
 				.. "_" .. tostring(decoded.code) }
@@ -346,8 +357,12 @@ script PlayerDBManagerComponent extends Component
 			return schemaMigration
 		end
 		batch.quarantineKeys = schemaMigration.quarantineKeys
+		-- Validate before codec rewriting so a future/invalid optional schema never fails its writer first.
+		self._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
+		if not self:HydrateDomains(decodedPayloads) then return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" } end
 		self._T.bootstrapMigrationStage = "CODEC_REWRITE"
-		local codecRewrite = self:RewriteStorageCodecs(decodedPayloads, batch, decoded.rewriteKeys)
+		local codecRewrite = self:RewriteStorageCodecs(decodedPayloads, batch,
+			_PersistenceDomainRegistryLogic:FilterLoadWritable(self.Entity, decoded.rewriteKeys))
 		if not codecRewrite.ok then
 			return { ok = false, code = codecRewrite.code }
 		end
@@ -356,13 +371,17 @@ script PlayerDBManagerComponent extends Component
 		if not publicOwner.ok then
 			return { ok = false, code = publicOwner.code }
 		end
-		local layoutKeys = _PersistenceAccountLayoutLogic:MigrationKeys(storageContext.layout)
-		self:StageBootstrapWrites(batch, decodedPayloads, layoutKeys, "accountLayout")
-		-- No storage write is allowed until EVERY resulting domain passed its semantic validator.
-		self._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
-		if not self:HydrateDomains(decodedPayloads) then
-			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
+		local layoutKeys = {}
+		if self._T.loadIsolatedDomains == nil or next(self._T.loadIsolatedDomains) == nil then
+			layoutKeys = _PersistenceAccountLayoutLogic:MigrationKeys(storageContext.layout)
 		end
+		self:StageBootstrapWrites(batch, decodedPayloads, layoutKeys, "accountLayout")
+		-- Refresh staged identity changes (for example publicOwnerId) before collecting the commit payload.
+		-- The earlier pass isolated invalid schemas before codec rewriting; both passes preserve unavailable sources.
+		self._T.bootstrapMigrationStage = "HYDRATE_VALIDATE"
+		if not self:HydrateDomains(decodedPayloads) then return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" } end
+		-- Unavailable aggregates and their dependencies must never enter bootstrap/codec/layout rewrites.
+		batch.keys = _PersistenceDomainRegistryLogic:FilterLoadWritable(self.Entity, batch.keys)
 		-- Live-auto exploration is ephemeral: only a small header persists, so PendingJobs bootstrap
 		-- has no inline checkpoint to materialize before the atomic write.
 		batch.ownerWriteAttempted = false
@@ -385,8 +404,12 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void SupportFinalizeBootstrapSuccess(table keys, integer migratedKeyCount, table schemaMigration)
 		-- Activates save services after hydration and persists any run-lock repair before reporting load success.
-		local lockRepair = self.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
-			self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
+		local lockRepair = { changed = false }
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil and save:CanWriteDomains({ "Characters", "ActiveRun", "PendingJobs" }) then
+			lockRepair = self.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
+				self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
+		end
 		_PersistenceHooksLogic:InitializeSaveGenerations(self.Entity)
 		self.LoadSucceeded = true
 		self.LoadComplete = true

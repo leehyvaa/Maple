@@ -78,6 +78,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		self:StartTiming(bridge,clientActionId)
 		local code = bridge:ValidateCaller(userId, clientActionId, true)
 		if code ~= "OK" then return code end
+		if _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, bridge._T.activeOperation or "") then return "PERSISTENCE_DOMAIN_UNAVAILABLE" end
 		if not _OperationalRequestApplicationLogic:IsRequestAllowed(bridge._T.activeOperation or "") then return "FEATURE_DISABLED" end
 		local restriction=_OperatorRestrictionLogic:Check(bridge.Entity.PlayerComponent.ProfileCode,bridge._T.activeOperation or "")
 		if restriction~="OK" then return restriction end
@@ -89,7 +90,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Centralizes read RPC caller validation for domain bridge entry points.
 		bridge._T.authorizedRequestId = requestId
 		self:StartTiming(bridge,requestId)
-		return bridge:ValidateCaller(userId, requestId, true)
+		local code = bridge:ValidateCaller(userId, requestId, true)
+		if code == "OK" and _PersistenceDomainRegistryLogic:IsOperationUnavailable(bridge.Entity, bridge._T.activeOperation or "") then return "PERSISTENCE_DOMAIN_UNAVAILABLE" end
+		return code
 	end
 
 	@ExecSpace("ServerOnly")
@@ -253,6 +256,9 @@ script GameRequestBridgeSupportLogic extends Logic
 	method void ApplyResult(GameRequestBridgeComponent bridgeIn, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		local bridge = bridgeIn
+		if not ok and code == "PERSISTENCE_DOMAIN_UNAVAILABLE" then
+			_ToastPresenterLogic:ShowLocalized("ui.support.domain_unavailable", nil, "WARNING", "persistence-domain-unavailable")
+		end
 		if ok and payloadJson ~= nil and payloadJson ~= "" and operation ~= "GetDispatchData" then
 			payloadJson = _GameRequestBridgeSupportLogic:MergeSnapshotStaticContent(bridge, payloadJson)
 		end

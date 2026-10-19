@@ -116,6 +116,8 @@ script PlayerLeagueComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
+		-- Unavailable view only: original PayloadJson remains intact and every writer rejects this domain.
+		if self._T ~= nil and self._T.loadIsolation then return _HttpService:JSONDecode(self:BuildDefaultPayload()) end
 		-- Returns a validated read cache; rejected bytes remain untouched for recovery and cannot become defaults.
 		local payloadJson = self.PayloadJson
 		local decodeOk, resolved = pcall(function()
@@ -188,6 +190,8 @@ script PlayerLeagueComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Store(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Commits league state and marks only its persistence domain dirty.
 		local safe = _MasterDataValueLogic:CopyJsonSafe(data)
 		if safe == nil then
@@ -315,12 +319,16 @@ script PlayerLeagueComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ReplaceData(table data)
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return  end
 		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
 		self:RestorePayload(_HttpService:JSONEncode(data))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateWorkingCopy()
+		-- An unavailable aggregate cannot publish a new authoritative value.
+		if self._T ~= nil and self._T.loadIsolation then return nil end
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)

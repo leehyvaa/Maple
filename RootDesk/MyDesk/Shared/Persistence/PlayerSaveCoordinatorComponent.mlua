@@ -250,6 +250,14 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		if not isvalid(playerEntity) or not isvalid(self) then return false end
 		if self.RecoveryTimerId > 0 then _TimerService:ClearTimer(self.RecoveryTimerId); self.RecoveryTimerId = 0 end
+		if not self:CanWriteDomains({ "ActiveRun", "PendingJobs" }) and manager ~= nil
+			and next(manager._T.loadIsolatedDomains or {}) ~= nil then
+			-- No settlement/abandonment may interpret an unavailable receipt ledger during leave.
+			local saved = self:SaveDirtyAndWait("USER_LEAVE_ISOLATED")
+			manager.RequestReady, manager.LoadComplete, manager.LoadSucceeded = false, false, false
+			log("[VRF] ACCOUNT_ISOLATED_LEAVE independentSaved=" .. tostring(saved))
+			return saved
+		end
 		local fenced = self:FenceEphemeralTerminalsOnLeave()
 		if not fenced.ok then
 			if manager ~= nil then manager:BlockUnsafeSaves("EPHEMERAL_TERMINAL_FENCE_FAILED") end

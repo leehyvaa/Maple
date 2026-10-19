@@ -1672,3 +1672,7 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 2026-10-14 사운드 시연: `patch_sound_volume_editor.cjs`는 기존 블루스카이 상세 패널 안에 음원별 정수 슬라이더·±1·50% 복원·저장·저장 연결을 배치한다. `SoundVolumeData.csv`는 RUID별 `volumePercent`를 저장하며 누락값은 50이다. 50%는 기존 음량 그대로, 51%는 1.02배, 0%는 음소거이며 같은 RUID는 조절값을 공유한다. 기존 cue/track 기준 음량과 개인 master/bgm/sfx는 유지하고 `volumePercent / 50`을 추가로 곱한 뒤 최종 출력을 0~1로 제한한다. 선택 변경 시 해당 음원의 저장값/초안을 표시하고 하단에서 연결·진행·성공·실패를 안내한다.
 
 리그 상자 자동 복구 안내(2026-10-20): ReceiveBackgroundRecovery는 자기 사건의 전역 차단만 해제하고 ui.support.persistence_background 토스트를 한 번 표시한다. 관련 정산은 ACK 없이 보류하고 기존 화면 경로로 복귀한다. 같은 미수령 정산을 자동으로 다시 열지 않으며 후속 정상 snapshot에서 선택 완료가 확인되면 다시 표시할 수 있다. 다른 초기화 안내의 입력 차단은 해제하지 않는다. 기존 Retry UI/메서드는 호환용으로 남지만 자동 복구의 호출 대상이 아니며 RequestWriteRecovery는 추가 IO를 실행하지 않는다.
+
+### 격리된 기능 안내 (2026-10-20)
+
+`PERSISTENCE_DOMAIN_UNAVAILABLE` 응답은 `ui.support.domain_unavailable` 현지화 토스트를 표시한다. 기존 화면을 유지하며 자동 재확인·전역 입력 차단을 만들지 않는다. 격리된 영역을 정상 빈 보유분이나 새 시즌으로 오인해 진행시키지 않는다. 독립 콘텐츠는 계속 이용할 수 있지만 저장이 확정되지 않은 보상을 사용 가능하다고 표시하지 않는다.

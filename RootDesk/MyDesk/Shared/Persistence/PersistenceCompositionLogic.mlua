@@ -8,6 +8,7 @@ script PersistenceCompositionLogic extends Logic
 		-- the DB manager call only its ports. This root is the one place that knows the components and
 		-- applications behind them, and nothing calls it.
 		self:InstallPersistenceHooksLogicPorts()
+		self:InstallLoadIsolationPorts()
 		self:InstallOperatorAccountResetLogicPorts()
 		log("DE-PERSIST PORTS_WIRED")
 	end
@@ -53,6 +54,7 @@ script PersistenceCompositionLogic extends Logic
 				present = save ~= nil, closing = save ~= nil and save.Closing == true,
 				writeInProgress = save ~= nil and save.WriteInProgress == true,
 				operationInProgress = save ~= nil and save.OperationInProgress == true,
+				loadIsolatedDomains = manager ~= nil and manager._T ~= nil and manager._T.loadIsolatedDomains or {},
 				blockedDomains = save ~= nil and save.GetBlockedDomains ~= nil and save:GetBlockedDomains() or {},
 				recoveryPending = save ~= nil and save._T ~= nil and save._T.pendingWriteRecovery ~= nil,
 				resetBackupPreparing = save ~= nil and save._T ~= nil and save._T.resetBackupPreparing ~= nil,
@@ -114,5 +116,25 @@ script PersistenceCompositionLogic extends Logic
 		end)
 	end
 
+
+
+	@ExecSpace("ServerOnly")
+	method void InstallLoadIsolationPorts()
+		-- The registry owns policy only; composition supplies access to live account protection flags.
+		_PersistenceDomainRegistryLogic:RegisterLoadIsolationStatePort(function(owner)
+			return _PersistenceHooksLogic:SaveCoordinatorState(owner)
+		end)
+		_PersistenceDomainRegistryLogic:RegisterLoadIsolationPort(function(owner, domains, blocked, reason)
+			if not isvalid(owner) then return false end
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if manager == nil or save == nil then return false end
+			manager._T.loadIsolatedDomains = manager._T.loadIsolatedDomains or {}
+			save._T.isolatedDomains = save._T.isolatedDomains or {}
+			for _, key in ipairs(domains) do manager._T.loadIsolatedDomains[key] = reason end
+			for _, key in ipairs(blocked) do save._T.isolatedDomains[key] = reason end
+			return true
+		end)
+	end
 
 end
