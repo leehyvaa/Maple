@@ -1,17 +1,17 @@
 # MSW DataStorage 최적화 시도 총정리
 
-작성 기준: **2026-09-26**. 2026-09-19부터 이어진 구현·검토 보고서, 고정 입력 비교, 후속 시제품과 현재 코드의 저장 플래그를 대조한 통합 문서다. 09-25까지의 J2/B/M/R 기록은 역사적 기준으로 보존하고, 09-26 Stage3 `EPHEMERAL_RUN_V1` 로컬 구현·선택 회귀 결과를 최신 상태로 덧붙인다. native Maker 과금 측정은 여전히 별도다.
+최신화: **2026-10-20**. 09-19~09-26 구현·검토와 고정 입력 비교는 당시 기록으로 보존한다. **09-28 `c29c9abe`의 Maker C11 20분 측정은 153크레딧, 약 7.7/분(Set 5.7 + Get 2.0)이었고 당시 Set 10/분 목표를 달성했다.** 10-20 현재 코드의 별도 1,201.162초 관측은 **Set 226(11.2891/분), Get 430(21.4792/분)**으로, 이번 조건에서는 Set 10/분을 넘었다. 두 측정은 코드·계정·시나리오가 달라 순수 증감률을 계산하지 않는다. 후보별 배포 판정과 플랫폼 실제 청구도 구분한다.
 
-빠른 참조: [주요 전후 수치](#3-주요-구현-단계와-전후-수치) · [적용한 최적화](#4-적용한-최적화의-내용) · [미채택 후보](#5-채택하지-않았거나-보류한-후보) · [검증 범위](#6-검증으로-확인한-것과-남은-것) · [남은 목표](#8-분당-10-set까지-남은-거리)
+빠른 참조: [역사적 전후 수치](#3-주요-구현-단계와-전후-수치) · [과거 적용 내역](#4-적용한-최적화의-내용) · [미채택 후보](#5-채택하지-않았거나-보류한-후보) · [검증 범위](#6-검증으로-확인한-것과-남은-것) · [현재 측정 상태](#8-분당-목표와-현재-재측정)
 
 ## 1. 현재 결론
 
-- **목표:** 월드 기본 제공량에 의존하지 않고, **가장 빠른 정상 플레이의 출정 → 탐험 → 정산 → 확인 → 다음 출정 반복**에서 사용자당 Set 10크레딧/분 이하를 지향한다. 최초 요청의 10 미만 판정도 아직 통과하지 못했다. Get과 다른 비용 그룹은 각각 판정한다.
-- **30초 체크포인트는 legacy/J2 경로에서 유지한다.** 60초 시험의 전체 Set 절감은 같은 반복 빈도에서 약 6~7%였고 Get 절감은 없어 간격 연장은 채택하지 않았다. Stage3 일반 정규 탐험은 별도 정책으로 ACTIVE 진행 자체를 영속화하지 않는다.
-- **이미 적용한 주요 변경:** 서버 메모리 진행과 주기 체크포인트, 불변 입력·기록 분리, 무손실 압축, 정산과 사실 처리의 원자 저장 통합, live 저널, 작은 계정 도메인 두 묶음, 완료 상세의 태그 조회다.
-- **J2 기준 BOSS 연결 표본:** 최종 J2 candidate는 **Set 64 / Get 62 / Delete 4 / ListSorted 3 / List 1**이고 live 진행은 Set 17이었다. Stage3 focused host regression은 초기 checkpoint/archive writer와 일반 `AUTO_STEP/ACK` 저장을 각각 0회로 확인했다. 기존 기준본의 초기 checkpoint 6 SET + live 진행 17 SET을 제거하고 나머지 비용을 모두 그대로 둔 보수적 합성 상한은 **64 - 6 - 17 = 41 SET/사이클**이다. 이는 새 integrated full-flow 실측값이 아니다.
-- **분당 목표 달성은 미입증이다.** 위 합계는 호스트 비용 모델이다. 실제 최속 반복의 전체 시간과 플랫폼 과금 카운터를 함께 측정한 결과가 없다.
-- 최신 Set 집중 연구에서는 계정 저장 교체와 전체 저널 공유를 더 시험했지만 **추가 제품 Set 절감은 0**이었다. 정상 입력에서의 잠재 절감보다 cold 조회 지연·성장·마이그레이션·복구 구현의 부담이 컸다.
+- **목표와 과거 달성:** 정상 출정 → 탐험 → 정산 → 다음 출정 반복에서 사용자당 Set 10크레딧/분 이하를 지향한다. 09-28 C11은 **Set 5.7/분**으로 통과했다. Get 및 다른 비용 그룹은 별도로 판정하며, 총 7.7/분을 Set 제공량과 비교하지 않는다.
+- **현재 탐험 저장:** 09-28에 30초 탐험 체크포인트 타이머와 구형 writer를 제거했다. 리그를 포함한 탐험은 `EPHEMERAL_RUN_V1` 작은 헤더와 같은 접속의 서버 메모리 진행을 사용한다. 09-25의 30초 유지 결정은 역사적 비교이며 현재 운영 정책이 아니다.
+- **현재 지연 저장:** 검토된 `deferKeys` 변경분은 dirty 상태로 두고 **600초** 주기 또는 정상 퇴장에서 저장한다. 유료·운영자 영수증·`forceSave`는 이 지연에서 제외한다. 비정상 종료 시 최대 10분의 미저장 비용·보상이 함께 사라질 수 있는 기존 정책을 유지한다.
+- **현재 관측 결과:** 10-20의 1,201.162초 창은 **Set 11.2891/분, Get 21.4792/분**이다. 현재 조건의 Set 10/분 목표는 **미달**이다. 치료 시작·완료 수령이 122/226 Set을 차지했으며 실제 정상 콘텐츠이므로 목표 판정에서 제외하지 않는다. 첫 20분 표본은 page 관측 누락 때문에 폐기했고, 유효한 최종 창과 퇴장 비용의 미확인 범위는 §8에 명시한다.
+- **배포 후보는 `NOT_READY`:** 이번 Maker는 `feature/live4`의 무관한 dirty 변경까지 포함한다. `7e1ce194` + 계측 보정만의 깨끗한 후보 최종 P7 측정이 아니며, 장애 복구 전 단계·응답 시간·구버전 호환을 통과했다는 근거로 사용하지 않는다.
+- §3~6과 §8 후반의 41~65 Set/사이클 수치는 09-26 이전 입력·호스트 모델이다. 현재 분당 사용량이나 목표 미달 근거로 재사용하지 않는다.
 
 여기서 *cold 조회*는 서버 메모리 캐시 없이 저장소에서 다시 읽는 조회다. *저널*은 저장된 기준본과 후속 변경 기록으로 상태를 복원하는 형식이며, 게임 행동을 다시 시뮬레이션하는 방식이 아니다.
 
@@ -21,7 +21,7 @@
 
 - 서버 권위 검증, 계정 업무 직렬화, 필요한 원자 저장, 영수증·업무 ID 중복 지급 방지.
 - 필수 데이터 로드 실패와 불확실한 저장 결과 이후의 저장 차단.
-- Stage3 일반 정규 탐험은 서버 메모리 소실/접속 종료 후 같은 판을 이어하지 않는다. ACTIVE 판은 미정산 보상 0·입장비 미환불로 종료하고, 이미 terminal인 지급권만 exact settlement draft/완료 상태로 보존한다. legacy/J2 저장본·writer-off·리그는 마지막 성공 checkpoint 복구를 유지한다.
+- 현재 탐험은 서버 메모리 소실/접속 종료 후 같은 판을 이어하지 않는다. ACTIVE 판은 미정산 보상 0·입장비 미환불로 종료하고, 이미 terminal인 지급권은 exact settlement draft/완료 상태로 보존하는 계약이다. 09-28 이후 리그 예외·writer-off checkpoint 복구는 없다. 구형 terminal 저장본의 cleanup 경계는 별도 호환 검증 대상이며, 새 패치가 미수령 지급권을 삭제해서는 안 된다.
 - 정상 퇴장은 `UserLeaveEvent`에서 terminal fence → 정상 정산 시도 → 남은 ACTIVE Ephemeral cleanup → 기존 dirty flush 순으로 처리한다.
 - 구 저장 형식 읽기, 마이그레이션 원본, 감사 기록, 결제 영수증 보관.
 
@@ -50,7 +50,7 @@
 1. **호스트 회귀:** mLua 로직과 저장 포트에서 값·분기·실패 처리를 검사한 결과.
 2. **호스트 비용 모델:** 실제 수집한 저장 값·키·호출에 공식 비용 규칙을 적용한 값.
 3. **Maker 실행:** MSW의 실제 API·저장·게임 경로를 실행하고 로그로 확인한 범위.
-4. **플랫폼 과금 측정:** 게시 환경 등의 실제 크레딧 사용량. 현재 분당 목표를 입증할 측정은 없다.
+4. **플랫폼 과금 측정:** 게시 환경 등의 실제 청구 사용량. 09-28 Maker 기록 및 현재 native I/O 관측에 비용 규칙을 적용한 모델과 구분한다. 현재 계측의 `actualPlatformBalanceKnown=false`는 실제 청구 잔액을 읽은 것이 아님을 뜻한다.
 
 아래 전후 수치는 **각 행 안에서만 동일 조건 비교**다. 단계마다 코드·계정·명령 수·조회 범위가 달라, 서로 다른 행을 이어 누적 절감률을 만들면 안 된다. 특히 다음을 구분한다.
 
@@ -60,6 +60,8 @@
 - 압축 바이트·물리 해시가 달라도 확정 논리 데이터는 같을 수 있다. 비교 대상은 계정·보상·기록·공개 응답·명령과 행동 시각이다.
 
 ## 3. 주요 구현 단계와 전후 수치
+
+**역사적 기록(09-19~09-25):** 아래 수치·채택 여부는 해당 시점의 입력과 코드에 대한 결과다. 현재 정책은 §7, 09-28 달성과 현재 재측정은 §8을 따른다.
 
 | 시점·변경 | 같은 입력에서 확인한 전후 | 측정 범위·주의 |
 |---|---|---|
@@ -77,6 +79,8 @@
 원본: [초기 구현][r01], [체크포인트][r07], [기록 분리][r08], [측정 정정][r09], [코덱][r11], [저널][r13], [계정 묶음][r16], [최신 후속 검토][r18].
 
 ## 4. 적용한 최적화의 내용
+
+**역사적 구현 설명(09-26 이전):** 이 절의 30초 체크포인트, 300초 autosave, live journal writer와 폴링 값은 당시 설명이다. 현재 코드에 남은 기능과 제거된 기능을 §7에서 구분한다.
 
 ### 4.1 관측·불필요한 요청·공유 읽기
 
@@ -167,6 +171,8 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 ## 5. 채택하지 않았거나 보류한 후보
 
+**역사적 후보 판정(09-26 이전):** 당시 채택/보류 사유를 보존한다. 특히 30초 유지와 서버 메모리 소실 정책은 이후 09-28 결정으로 바뀌었으므로 현재 설정으로 적용하지 않는다.
+
 ### 5.1 계정 묶음·변경분·저장 위치 교체
 
 | 후보 | 실제 확인한 범위·수치 | 판정과 재개 조건 |
@@ -255,6 +261,8 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 ## 6. 검증으로 확인한 것과 남은 것
 
+**역사적 검증 범위(09-26 이전):** 아래 PASS/미완료는 당시 결과다. 09-28 C11 및 10-20 재측정·관측 보정의 검증은 §8에 별도로 기록하며, 과거 검사 수를 현재 통과 수에 더하지 않는다.
+
 ### 확인한 근거의 범위
 
 | 단계 | 호스트에서 확인한 대표 범위 | Maker에서 당시 확인한 범위 |
@@ -280,21 +288,64 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 ## 7. 현재 코드에서 확인한 적용 상태
 
-2026-09-25 문서 정리 시 확인한 **소스 기본값**이다. 실행 중 override나 모든 계정의 마이그레이션 완료를 뜻하지 않는다. 이후 코드가 바뀌면 코드가 우선한다.
+**2026-10-20**, `7e1ce194` 후보와 계측 보정 파일에서 확인한 **소스/CSV 기본값**이다. 실행 중 override나 모든 기존 계정의 마이그레이션 완료를 뜻하지 않는다. 현재 Maker 측정 소스의 fingerprint와 dirty 범위는 §8에 별도로 기록한다.
 
 | 소유 코드 | 설정 |
 |---|---|
-| [PlayerSaveCoordinatorComponent](../../RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua) | `BufferExplorationEnabled=true`, `ExplorationCheckpointIntervalSeconds=30` |
+| [PlayerSaveCoordinatorComponent](../../RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua) | `BufferExplorationEnabled=true`. `ExplorationCheckpointIntervalSeconds` 및 30초 탐험 타이머는 제거됨. 남은 `PrepareInlineCheckpoints`는 진행 주기 저장이 아니라 pending battle replay flush 경계 |
 | ~~LiveExplorationCheckpointStorageLogic~~ (제거됨) | 실시간 자동 checkpoint/journal/inline/segment writer는 삭제되었다. 모든 탐험이 `EPHEMERAL_RUN_V1` 작은 헤더만 durable하게 남기고 진행은 Player Entity RAM이 권위. `ExplorationJournalStorageLogic`/codec은 정상 완료 아카이브 압축(AutoSnapshotRetentionLogic)에만 남는다 |
 | [PersistencePayloadCodecLogic](../../RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua) | v4 writer true, **v5 writer false**, ActiveRun/Account Packed8191 및 RecordShape writer true |
 | [PersistenceAccountLayoutLogic](../../RootDesk/MyDesk/Shared/Persistence/PersistenceAccountLayoutLogic.mlua) | `EnableBundleMigrations=true`, `ACCOUNT_BUNDLE_1` |
 | [AutoSnapshotRetentionLogic](../../RootDesk/MyDesk/Shared/Storage/AutoSnapshotRetentionLogic.mlua) | `ArchivePacketWritesEnabled`, `TaggedArchiveWritesEnabled`, `CompressArchiveWritesEnabled` 모두 true |
+| [PersistenceRuntimePolicyData.csv](../../RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv) / `PlayerDBManagerComponent:EnsureAutosaveTimer` | `AUTOSAVE_INTERVAL_SECONDS=600`, dirty-only. 로그 사유 이름 `PERIODIC_5M`이 남아 있어도 실제 주기는 5분이 아닌 600초 |
+| [OperationsPolicyData.csv](../../RootDesk/MyDesk/Data/Catalogs/OperationsPolicyData.csv) / `OperationalFlagLogic` | `FLAG_RECONCILE_SECONDS=300`. 플래그 보완 조회 주기 |
+| 같은 CSV / `LiveOpsCatalogLogic`, `LiveOpsRuntimeCatalogSupportLogic`, `GlobalMailCampaignLogic` | `CATALOG_RECONCILE_SECONDS=300`, `CATALOG_REFRESH_DELAY_SECONDS=0.1`. LiveOps·전역 메일 revision 보완 조회 및 변경 알림 병합 |
+| 같은 CSV / `PersonalMailDeliveryLogic:ShouldRefresh`, `RememberDeliveryRead` | **개인 우편** `MAIL_POLL_SECONDS=5`, 정상 idle `MAIL_RECONCILE_SECONDS=30`. 기한 도래/배송 대기/명시 조회는 5초 read ceiling을 공유. 전역 메일의 300초와 혼동하지 않음 |
+| 같은 CSV | `ACTIVITY_FLUSH_SECONDS=300`, `JOURNAL_ARCHIVE_SECONDS=300`, `TRANSPORT_CONFIG_CACHE_SECONDS=300`. 업무별 flush/cache 값이며 모든 요청의 공통 poll 주기가 아님 |
 
-09-20 문서의 일반 inline writer off·초기 압축 후보 미채택은 당시 상태다. 이후 inline·bounded Packed8191·live 저널의 실제 채택과 구분한다. 반대로 **live 저널 채택이 계정 변경분 체인이나 진행/완료 공유의 채택을 뜻하지 않는다.** 예전 문서에서 `LiveAutoExplorationApplicationLogic`에 있던 저장 설정은 현재 `LiveExplorationCheckpointStorageLogic`에 있다.
+09-20의 inline writer off·초기 압축 후보 미채택, 이후 live journal 채택과 09-28 writer 제거는 서로 다른 시점이다. **`LiveExplorationCheckpointStorageLogic`은 현재 존재하지 않으며 설정을 그 파일에서 찾지 않는다.** 09-28 커밋의 “아카이브·우편 300초” 설명을 현재 모든 우편 경로에 적용하지 않고 위 CSV와 호출자의 실제 범위를 사용한다.
 
-## 8. 분당 10 Set까지 남은 거리
+## 8. 분당 목표와 현재 재측정
 
-### 마지막 고정 BOSS 표본의 Set 구성
+### 2026-09-28에 달성한 기준선
+
+`c29c9abe017bbd32ab45fa95c3d731a99c73c5f4`의 커밋 기록은 **Maker C11 20분 153크레딧 = 약 7.7/분(Set 5.7 + Get 2.0)**, 퇴장·재접속 확인을 명시한다. 153/20은 7.65이므로 7.7은 반올림 수치다. 당시 Set 10/분 목표는 달성했으며, §3~6의 호스트 모델로 이를 부정하지 않는다. 이 결과가 이후 저장·시장·용량·은퇴 기록 변경까지 검증한 것은 아니다.
+
+### 2026-10-20 현재 재측정 — 관측 완료 / 후보 NOT_READY
+
+| 항목 | 현재 상태 |
+|---|---|
+| 측정창 | **2026-10-20 06:11:10~약 06:31:11 KST**, 서버 monotonic snapshot `1180.955→2382.117`의 **1,201.162초**를 분당 환산 분모로 사용. JSON의 예정 UTC 종료 라벨 `21:31:10`보다 실제 snapshot 차이가 우선 |
+| 측정 소스 | Maker가 연 `C:/DungeonExplorers`, HEAD `2e0ddec2e9fbace57709ca64c57a0587cd15202b` + manifest의 dirty **242개 경로** |
+| source fingerprint | `deedfbb9f4d9e08859c5ec8a1b299599eb50a5a48987c405815f5b1295328597` (`corrected-source-manifest.json`) |
+| 시나리오 | 정상 수동 `DUN_LOW_FOREST` **출발 6회·완료 5회·치료 5회·명령 156회**, 레벨업 포함. client driver는 **1,203.462초** 후 `WINDOW_COMPLETE`. 과거 C11과 동일 계정/시나리오의 완전 재현은 아님 |
+| 측정 밖 준비 | Maker 전용 테스트 gold 200000 준비 및 관측 검증. 이전 치료 실패 창도 취소. 측정창 안의 정상 치료 비용은 포함 |
+| Set / Get / 기타 그룹 총계·분당 | **Set 226 / 11.2891**, **Get 430 / 21.4792**, List 22 / 1.0989, Delete 12 / 0.5994. 그룹별 모델이며 전체를 Set 제공량에 합산하지 않음 |
+| native 호출 / 완료 | Get 246/246, Set 26/26, List 22/22, Delete 3/3. 호출 수와 key별 크레딧을 구분 |
+| 오류 코드·관측 누락 | 창 내 기록된 오류 코드 모두0(1000005 포함), droppedPageObservations=0, incompleteReads=0, 종료 시 in-flight=0. 이 관측 범위를 전체 라이브 정상으로 확대하지 않음 |
+| native I/O p95 구간 | Get **10ms 초과~50ms 이하**, Set **100ms 초과~250ms 이하**. histogram 경계값으로 구한 구간이며 정확한 단일 p95 값이나 사용자 입력→화면 응답 p95가 아님 |
+| 09-28과 비교 | 과거 참고선 7.7/분과 나란히 제시하되 코드·계정·시나리오가 달라 순수 전후 절감률을 계산하지 않음 |
+| 후보 판정 | **NOT_READY**. 무관한 main dirty 변경이 포함된 현재 경로의 실측이며, `7e1ce194` + 계측 보정만의 후보 최종 P7 측정이 아님 |
+
+이번 Set 226 중 `LIFECYCLE_START` 42와 `LIFECYCLE_CLAIM` 80이 **122 Set(약 54.0%)**, 기타 경로가 **104 Set**이다. 치료를 뺀 값으로 전체 정상 플레이 목표를 통과했다고 표시하지 않는다. Get의 큰 항목은 `MARKET_READ` **276 Get / 92호출**, `SHARED_GET` **144 Get / 144호출**이며 나머지는 10 Get이다. 이는 같은 측정창에 포착된 업무별 비용 분해이고, 과거 7.7/분과의 증감 원인을 분리해 입증한 결과는 아니다.
+
+사용자 최초 화면 응답은 native I/O p95와 별도로 검증해야 한다. 이번 표의 native 지연과 오류0만으로 **2초 UI 계약 PASS**를 선언하지 않는다. 복원력 구현 후 clean candidate의 동일 조건 측정·장애 주입·플래그 교차·구버전 Maker 왕복은 여전히 별도 필수 검증이다.
+
+현재 측정 전에 page 관측 누락을 수정했다(`6716ab79`, 측정 뒤 설명 주석 추가 포함). native BatchGet이 missing key를 `Value=nil` row로 반환할 때 observer가 그 페이지의 나머지 값까지 세지 않던 문제를 바로잡았고, 11개 생산 `ReadStoragePages` 호출부에 요청 observation을 명시적으로 전달했다. 시장의 기존 head 재조회/fragment 삭제도 관측에 포함했다. **10개 mlua 변경의 native 저장·페이지 호출 추가는 0**, `storage_credit_integration_regression.py` **32개 통과**다.
+
+보정 후 Maker 로그인 관측은 **requested 13 / observed 10 / missing 3 / returned 142875B / modeled Get 44 / incompleteReads 0**이었다. 이는 실제 native 호출에서 관측한 값에 비용 모델을 적용한 것이며 플랫폼 청구 잔액은 아니다. 보정 전 첫 20분 표본은 Get 과소계측 가능성 때문에 **폐기**하며, 완료 시간이 길었다는 이유로 정상 비교값으로 재사용하지 않는다.
+
+측정창 동안 source fingerprint는 바뀌지 않았다. 종료 뒤 별도 검증에서 **05:51의 오래된 build 오류 9개**를 확인했고, 관련 9개 mlua에 설명 주석만 추가해 재컴파일을 유도한 **06:34:37 Maker build는 1,433개 / Error 0**이었다. 이 주석 변경과 build 검증은 측정창 밖이며 앞의 fingerprint에 소급 포함하지 않는다.
+
+**퇴장 비용은 별도 미확인이다.** 06:33:19 Maker Stop 뒤 ACTIVE abandon의 deferred 로그는 확인했지만 `OnEndPlay`의 계측 초기화로 최종 퇴장 저장의 크레딧 delta를 확보하지 못했다. 0으로 기재하지 않으며, 이 퇴장 경계는 위 1,201.162초 총계 밖이다. 완결된 접속 한 회의 비용 또는 정상 퇴장 비용까지 포함한 수치라고 주장하지 않는다.
+
+임시 재현 근거는 `C:/Users/k05n1/AppData/Local/Temp/de-live-credit-9rbhfva3/`의 `corrected-source-manifest.json`, `final-window-baseline.json`, **`final-window-result.json`(원시 baseline/final snapshot), `final-window-summary.json`(차분), `final-driver.json`(게임 진행 수)**이다. `corrected-baseline.json`·`corrected-window-baseline.json`은 취소한 이전 창이므로 최종 차분에 사용하지 않는다. 서버 snapshot 차이와 client driver 시간은 구분한다. 최종 결과만 이 절에 요약했으며 반복 로그·원본 계정 데이터·prototype heap은 저장소에 추가하지 않는다.
+
+모델의 바이트 단위는 **4,000 B**이며 4 KiB(4,096 B)가 아니다. BatchDelete는 native 호출 수와 삭제 대상 키별 비용을 구분한다. 이번 3회 호출의 12개 키가 Delete 12 모델 크레딧을 구성한다.
+
+라이브 수집 서버의 보관 범위에서는 `1000005` 관측이 0이었다. 그러나 health 67개 중 storage snapshot 25개에 대해서만 counters가 있고 **22/25개가 bucket을 잘라 전송**했다. 또한 최근 수신 공백과 전수 거래 로그가 아닌 coverage가 있으므로 “라이브 전체 크레딧 소진 0”이나 “크레딧이 원인일 가능성 0”으로 단정하지 않는다. 이것은 현재 Maker의 20분 재측정을 대체하지 않는다.
+
+### 역사적 자료: 09-25 마지막 고정 BOSS 표본의 Set 구성
 
 | 구간 | Set | 전체 65에서 비중 |
 |---|---:|---:|
@@ -307,24 +358,24 @@ List의 사용자 증가분은 별도 **2/분**이다. Get 절감을 Set 절감�
 
 진행 18은 본문 14와 PendingJobs 확정 4로 구성된다. 가장 큰 세 항목은 **56 Set, 약 86.2%**다. 최초 로그인, 마이그레이션, 실패 재시도, 치료 등 다른 콘텐츠의 비용을 여기에 숨기지 않는다. 정상 퇴장 경로가 호출되어도 이미 clean이면 추가 쓰기 0일 수 있으며, 이는 퇴장 저장을 제거했다는 뜻이 아니다.
 
-### 최속 반복 조사에서 확인한 한계
+### 역사적 자료: 09-25 최속 반복 조사에서 확인한 한계
 
 live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 완료를 거친다. 기록 화면의 4배속 조작은 live 반복에 연결되어 있지 않다. 임의의 내부 메서드로 재생을 건너뛰는 시험은 정상 최속 플레이가 아니다.
 
 전투 cue·도입·종료를 반영한 후속 **탐색용 시간 모델**은 첫 진행 약 114.062초, 진행 21 Set, 연결 68 Set / 62 Get / 6 Delete / 3 ListSorted / 1 List였다. 78초 모형보다 시간이 늘면서 30초 체크포인트 수도 바뀌었다. 이 결과는 최적화 전후 비교가 아니며, `68 ÷ 114.062초` 역시 전체 분당 비용이 아니다.
 
-아직 완성하지 못한 측정은 다음과 같다.
+09-25 조사 당시 완성하지 못한 측정은 다음과 같다. 09-28 C11은 이후 수행됐으나, 아래의 모든 계정·콘텐츠·실제 청구 범위를 포괄한 것은 아니다.
 
 - 실제 정상 UI 경로의 출정부터 다음 출정까지 최속 반복 시간·분당 집중도.
 - 에셋 준비·타격/사망 연출·전환·출정 로딩·성장 선택·RPC/DB/CPU·poll 위상 포함.
 - 성장 계정·여러 분대·누적 이력 교체·수동 탐험·재접속·조회 빈도·만료 정리·재시도.
 - 최초 로그인·마이그레이션·공유 월드 비용의 올바른 귀속과 실제 플랫폼 과금.
 
-따라서 현 상태는 **목표 달성도, 달성 불가능도 입증하지 않은 상태**다. 이미 확인한 정상 표본의 절감은 유효하지만 이를 전체 운영의 사용자당 분당 비용으로 확대하지 않는다.
+이 09-25 모델만으로는 당시 목표 달성 여부를 판정할 수 없었다. **이후 09-28 C11의 목표 달성 기록과 현재 버전 재측정은 별도 사실**이다. 역사적 표본을 전체 운영의 사용자당 분당 비용으로 확대하지 않는다.
 
-### 다음에 검토할 가치가 있는 방향
+### 역사적 자료: 당시 후속 후보
 
-1. 먼저 실제 최속 정상 반복의 전체 시간을 측정하고 같은 구간의 Set/Get/Delete/List를 수집한다. 기존 진행 시각만 늘려 분모를 고치지 말고 체크포인트를 함께 실행한다.
+1. 당시에는 실제 정상 반복 전체 시간과 같은 구간의 비용 수집이 필요했다. 현재 재측정은 현행 정상 저장 경로를 그대로 실행하며, 제거된 30초 체크포인트를 다시 만들지 않는다.
 2. 계정 26 Set에서 더 줄이려면, 완전한 참조+불변 본문 후보의 **성장·다분대 경제성, 최초 원본 보관, cold 의존 조회, 실패 복구·정리**를 포함해 공통 저장 교체의 이득을 입증해야 한다.
 3. 진행·완료 표현은 독립 상세의 decode 속도를 유지하면서 중복 바이트를 줄일 수 있을 때 재검토한다. 전체 저널 공유의 저장량·cold 지연 증가를 먼저 해소해야 한다.
 4. 이미 탈락한 후보를 재개할 때는 이전 실패 원인을 해결한 설계 차이와 전체 비용을 먼저 제시한다. 작은 입력 한 번의 이득이나 나중으로 미룬 재정리 비용으로 채택하지 않는다.
@@ -338,7 +389,7 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 - **A2 audit capsule은 경제성은 통과했으나 미채택**이다. ACK 4→1 SET, 의무 spill 포함 4→2 SET 모델이었지만 안전한 구현이 coordinator만이 아니라 bootstrap/inspection/recovery 및 감사 조회 합집합까지 확장된다.
 - **C2는 30→24처럼 보이는 run 중 절감이 final compaction 포함 30→38로 역전**, **D2는 current 36 대비 하한 37 또는 36에 cold GET·삭제 증가**라 각각 미채택했다.
 - tagged host 포트 차단은 기존 scoped helper 설치로 해소했고 frozen HEAD의 고정 BOSS 표본 `62 GET / 65 SET / 5 Delete / 3 ListSorted / 1 List`를 다시 얻었다. 모든 handle을 전역 장식해 나온 2167 SET 표본은 비교 불가능한 계측 오염으로 폐기했다.
-- 실제 정상 UI와 플랫폼 과금 카운터를 이용한 `<10 SET/user/min` 검증은 아직 수행하지 않았으므로 **UNMEASURED** 상태를 유지한다.
+- **09-25 당시** 실제 정상 UI와 플랫폼 과금 카운터를 이용한 `<10 SET/user/min` 검증은 **UNMEASURED**였다. 현재 결론으로 재사용하지 않는다.
 
 ### 2026-09-26 Stage3 Ephemeral 실행 결과
 
@@ -349,7 +400,7 @@ live 자동 탐험은 응답 후 1.25초와 0.1초 poll, 실제 전투 재생 �
 - Stage3 focused regression **12/12 PASS**, legacy takeover/cancel **4/4 PASS**, settlement evidence **10/10 PASS**, manual archive retry **12/12 PASS**. 기존 일부 대형 회귀는 현재 병행 변경으로 테스트 fixture의 `_PresentationCopyCatalogLogic` / `_LeagueApplicationSupportLogic` 의존이 빠져 `INPUT_DRIFT`로 차단되었다. Stage3 integrated 기존 lifecycle probe는 durable `liveCheckpoint`가 항상 존재한다고 가정해 `HARNESS_CONTRACT`로 중단되어 공용 probe를 소급 변경하지 않았다.
 - 경제성은 유효 J2 BOSS 기준 **64 SET/cycle**에서 Stage3가 직접 제거한 기존 initial checkpoint **6 SET**과 live progress **17 SET**만 차감해 **≤41 SET/cycle**의 보수적 host 상한을 얻는다(최소 23 SET, 약 35.94% 감소 영역). Stage3 dispatch small-header tier·terminal 정산의 추가 절감/증가는 이 숫자에 유리하게 끼워 넣지 않았다.
 - 따라서 Stage3는 “효과 없음” 후보가 아니며 유지 가치가 확인됐다. 다만 잔여 비용은 정산/계정 원자 저장이 지배하므로 RH/BL은 **다음 단계에서 잔여 병목만 대상으로 재검토할 가치가 있음**으로 분류한다. 이번 Stage3에서 바로 구조 확대하지 않는다.
-- 실제 정상 UI 시간과 native billing counter의 `<10 SET/user/min`은 여전히 **UNMEASURED / NOT PROVEN**이다.
+- **09-26 당시** 실제 정상 UI 시간과 native billing counter의 `<10 SET/user/min`은 **UNMEASURED / NOT PROVEN**이었다. 09-28 후속 달성과 현재 재측정 상태는 이 절 앞부분을 따른다.
 
 ## 9. 근거와 재개 위치
 
