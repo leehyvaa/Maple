@@ -170,6 +170,7 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
     def _prepare_load_bridge(self):
         self.harness.load_class("UIPresentationEventBusLogic")
         self.harness.load_class("UIPresentationBridgeSupportLogic")
+        self.harness.load_class("AccountAvailabilityPresentationLogic")
         self.lua.execute(
             """
             -- Exercise Load retry ownership outside the separate Maker startup-smoke path.
@@ -232,7 +233,7 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         bridge = self._prepare_load_bridge()
         self._load_result(bridge, "ui-open-123")
         self._load_result(bridge, "load-bootstrap-123", ok=True)
-        self.lua.globals().fire_timer(1)
+        bridge.AdvanceLoadRecovery(bridge, 12)
         self.assertEqual("ui-open-123", self.lua.globals().requests[1])
 
     def test_concurrent_loads_keep_their_ids_and_cancel_only_completed_retry(self):
@@ -241,18 +242,19 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         self._load_result(bridge, "ui-open-123")
         self.assertIsNone(self.lua.globals().cleared[1])
         self._load_result(bridge, "ui-open-123", ok=True)
-        self.assertTrue(self.lua.globals().cleared[2])
-        self.lua.globals().fire_timer(1)
+        self.assertIsNone(bridge['_T']['loadRetries']['ui-open-123'])
+        bridge.AdvanceLoadRecovery(bridge, 12)
         self.assertEqual("load-bootstrap-123", self.lua.globals().requests[1])
 
     def test_duplicate_pending_failure_does_not_spend_retry_budget_and_exhaustion_replies(self):
         bridge = self._prepare_load_bridge()
         for _ in range(4):
             self._load_result(bridge, "ui-open-123")
-        self.assertEqual(1, self.lua.globals().next_timer)
-        self.lua.globals().fire_timer(1)
+        self.assertEqual(0, self.lua.globals().next_timer)
+        self.assertEqual(0, bridge['_T']['loadRetries']['ui-open-123']['attempts'])
+        bridge.AdvanceLoadRecovery(bridge, 12)
         self._load_result(bridge, "ui-open-123")
-        self.lua.globals().fire_timer(2)
+        bridge.AdvanceLoadRecovery(bridge, 12)
         self._load_result(bridge, "ui-open-123")
         self.assertEqual(2, len(self.lua.globals().requests))
         result = self.lua.globals().results[1]
@@ -260,7 +262,7 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual("ui-open-123", result["clientActionId"])
 
-    def test_destroyed_bridge_does_not_fire_retry_callback(self):
+    def test_destroyed_bridge_has_no_queued_native_retry_callback(self):
         bridge = self._prepare_load_bridge()
         self.lua.globals().bridge_data = bridge
         self.lua.execute(
@@ -285,19 +287,18 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
             {"maxAttempts": 3, "delayMs": 1000, "millisecondsPerSecond": 1000}
         )
         bridge.ScheduleLoadRetry(bridge, "request-456", retry_policy)
+        self.assertEqual(0, self.lua.globals().next_timer)
         self.lua.globals().bridge_destroyed = True
         self.lua.globals().fire_timer(1)
         self.assertEqual(0, len(self.lua.globals().requests))
 
-    def test_bridge_teardown_clears_all_timers_and_invalidates_queued_callbacks(self):
+    def test_bridge_teardown_clears_read_owners_and_stops_frame_retry(self):
         bridge = self._prepare_load_bridge()
         self._load_result(bridge, "load-bootstrap-123")
         self._load_result(bridge, "ui-open-123")
-        queued = self.lua.globals().timers[1]
         bridge.OnEndPlay(bridge)
-        self.assertTrue(self.lua.globals().cleared[1])
-        self.assertTrue(self.lua.globals().cleared[2])
-        queued()
+        bridge.AdvanceLoadRecovery(bridge, 30)
+        self.assertEqual(0, len(bridge['_T']['loadRetries']))
         self.assertEqual(0, len(self.lua.globals().requests))
 
 

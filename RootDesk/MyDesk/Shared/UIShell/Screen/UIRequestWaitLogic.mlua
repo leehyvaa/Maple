@@ -78,8 +78,10 @@ script UIRequestWaitLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close(table owner)
 		-- Navigation cancels presentation ownership only; server settlement and receipts remain intact.
+		owner.active = false
 		for _, entry in pairs(self.Entries) do
 			if entry.owner == owner and not entry.closed then
+				entry.countAfterClose = entry.completed == true
 				entry.closed = true
 				self:Invoke(entry, "close")
 				entry.ports = {}
@@ -128,7 +130,7 @@ script UIRequestWaitLogic extends Logic
 			entry.elapsed += math.max(0, delta)
 			if entry.elapsed >= 2 and not entry.visual then
 				entry.visual = true
-				if not entry.closed then
+				if not entry.closed or entry.countAfterClose then
 					self:Count(entry.operation, "VISUAL", not entry.completed)
 					if not entry.completed then
 						entry.owner.nonblocking = true
@@ -138,7 +140,7 @@ script UIRequestWaitLogic extends Logic
 			end
 			if entry.elapsed >= 10 and not entry.hard then
 				entry.hard = true
-				if not entry.closed then
+				if not entry.closed or entry.countAfterClose then
 					self:Count(entry.operation, "HARD", not entry.completed)
 					if not entry.completed then self:Invoke(entry, "expired") end
 				end

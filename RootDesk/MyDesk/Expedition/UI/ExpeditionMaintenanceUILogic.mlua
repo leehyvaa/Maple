@@ -701,6 +701,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		self._T.waitOwner = {active=true}
+		self._T.maintenanceOutstanding = {}
 		_WarehouseItemDialogLogic:Close()
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
@@ -752,6 +755,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		_WarehouseItemDialogLogic:Close()
 		-- Delegates Close while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportClose("default")
@@ -1484,6 +1488,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportOnEndPlay("default")
 	end
@@ -1509,6 +1514,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self._T.maintenanceNeedsReload = false
 			local requestId = "maintenance-reconcile-" .. _UtilLogic:NewGuid()
 			self._T.maintenanceLoadId = requestId
+			self:TrackMaintenanceWait("Load", requestId, true)
 			self.Bridge:RequestLoadCached(requestId, true)
 		end
 		if self.ActiveSkillTooltipIndex > 0 then
@@ -1534,6 +1540,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 				self._T.maintenanceLoadId = "ui-open-" .. _UtilLogic:NewGuid()
 			end
 			if self.Bridge ~= nil then
+				self:TrackMaintenanceWait("Load", self._T.maintenanceLoadId, true)
 				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, fresh)
 			end
 			return
@@ -1682,18 +1689,92 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self._T.maintenanceMutationContexts = self._T.maintenanceMutationContexts or {}
 		self._T.maintenanceRequestIds[operation] = requestId
 		self._T.maintenanceMutationContexts[operation] = self:MaintenanceMutationContextStamp()
+		self._T.maintenanceOutstanding = self._T.maintenanceOutstanding or {}
+		if next(self._T.maintenanceOutstanding) == nil and self._T.waitOwner ~= nil then self._T.waitOwner.waitReads = 0 end
+		self._T.maintenanceOutstanding[operation] = requestId
+		self:TrackMaintenanceWait(operation, requestId, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackMaintenanceWait(string operation, string requestId, boolean read)
+		local owner = self._T.waitOwner
+		if owner == nil then owner = {active=true} self._T.waitOwner = owner end
+		local current = function() return self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {
+			visual=function()
+				if not current() then return end
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+				-- These are presentation confirmations, never the server operation/receipt barrier.
+				if not read then
+					if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
+					if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
+				end
+			end,
+			expired=function()
+				if not current() then return end
+				if read then
+					if self._T.maintenanceLoadId ~= requestId then return end
+					self._T.maintenanceLoadId = ""
+					self._T.maintenanceLoading = false
+				else
+					if (self._T.maintenanceRequestIds or {})[operation] ~= requestId then return end
+					self._T.maintenanceRequestIds[operation] = nil
+					(self._T.maintenanceMutationContexts or {})[operation] = nil
+				end
+				self:ScheduleMaintenanceRead()
+			end,
+			late=function() if current() then self:ScheduleMaintenanceRead() end end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleMaintenanceRead()
+		local owner = self._T.waitOwner
+		if owner == nil or not owner.active or not self.ScreenRoot.Enable or self.Bridge == nil then return end
+		if (self._T.maintenanceLoadId or "") ~= "" or self._T.maintenanceLoadQueued then return end
+		-- Reserve the last read for actual account confirmation instead of spending both on unknown writes.
+		if next(self._T.maintenanceOutstanding or {}) ~= nil and (owner.waitReads or 0) >= 1 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			return
+		end
+		local current = function() return self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
+		if not _UIRequestWaitLogic:DeferRead(owner, {current=current,read=function()
+			if (self._T.maintenanceLoadId or "") ~= "" then return end
+			local requestId = "maintenance-wait-" .. _UtilLogic:NewGuid()
+			self._T.maintenanceLoadId = requestId
+			self:TrackMaintenanceWait("Load", requestId, true)
+			self.Bridge:RequestLoadCached(requestId, true)
+		end}) then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean AcceptMaintenanceMutation(string operation, string requestId)
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, requestId) end
 		-- Consumes exact request ownership and refuses a changed member, editor or confirmation.
 		local ids = self._T.maintenanceRequestIds or {}
 		if ids[operation] == nil or ids[operation] ~= requestId then return false end
 		ids[operation] = nil
+		local outstanding = self._T.maintenanceOutstanding or {}
+		if outstanding[operation] == requestId then outstanding[operation] = nil end
 		local contexts = self._T.maintenanceMutationContexts or {}
 		local stamp = contexts[operation]
 		contexts[operation] = nil
 		return stamp == self:MaintenanceMutationContextStamp()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveMaintenanceWriteConfirmation(string requestId)
+		local matched = false
+		for operation, pending in pairs(self._T.maintenanceOutstanding or {}) do
+			if pending == requestId then self._T.maintenanceOutstanding[operation] = nil matched = true end
+		end
+		-- This only rereads account state. Shared-market completion and success animation remain authoritative.
+		if matched then self:ScheduleMaintenanceRead() end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMaintenanceWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		self:ObserveMaintenanceWriteConfirmation(event.RequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1729,6 +1810,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		local operation = event.Action
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, tostring(envelope.clientActionId or "")) end
 		if self._T.instructorRequest ~= nil
 			and _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleInstructorResult("default", operation, envelope) then return end
 		if operation == "Load" then
@@ -1831,6 +1913,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
 			self._T.maintenanceLoadId = requestId
+			self:TrackMaintenanceWait("Load", requestId, true)
 			self.Bridge:RequestLoadCached(requestId, false)
 		end
 	end
@@ -1855,6 +1938,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		-- Popup openness belongs to this visit; per-tab browse preferences stay in client memory.
 		_WarehousePresentationLogic.FilterOpen = false
 		_CharacterDetailUILogic:InvalidateMetaVisit()
@@ -1912,6 +1996,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end,
 			refresh = function()
 				self._T.maintenanceLoadId = "ui-load-" .. _UtilLogic:NewGuid()
+				self:TrackMaintenanceWait("Load", self._T.maintenanceLoadId, true)
 				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false)
 			end
 		}

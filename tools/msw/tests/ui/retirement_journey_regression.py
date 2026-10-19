@@ -13,6 +13,7 @@ from ui_request_ownership_regression import load_authored_handler
 class RetirementJourney(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('SkillChoiceUILogic', {'OpenRetirement', 'SubmitRetirementMode',
             'BeginOwnedRequest', 'DispatchOwnedRequest', 'RetryOwnedRequest', 'AdvanceRequestTimeout',
             'OwnsRequestResult', 'InvalidatePendingRequest', 'Close', 'HandleRetirementResult'})
@@ -213,6 +214,7 @@ class RetirementJourney(unittest.TestCase):
 class RetirementEntryLevel(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'Install', 'GetContext', 'SupportOpenRetirement'})
         self.h.load_class('ExpeditionMaintenanceRosterPolicyLogic', {'RetirementRequiredLevel', 'InstructorSeats'})
         self.h.lua.execute('''
@@ -260,6 +262,7 @@ class RetirementEntryLevel(unittest.TestCase):
 class InstructorJourney(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('ExpeditionMaintenanceUILogic', {
             'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'MaintenanceMutationContextStamp'})
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {

@@ -189,6 +189,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Invalidates all queue-owned replies and recovery state across engine sessions.
+		if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.ackWaitOwner) end
 		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
 		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
 		self.PendingAckRequest = ""
@@ -634,7 +635,50 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if bridge == nil then return end
 		self.PendingAckRequest = "expedition-level-ack-" .. _UtilLogic:NewGuid()
 		self._T.ackRequestLevel = self.PendingAckLevel
+		self._T.ackWaitOwner = {active=true}
+		local requestId = self.PendingAckRequest
+		_UIRequestWaitLogic:Track(self._T.ackWaitOwner, "AcknowledgeExpeditionLevel", requestId, {
+			expired=function() if self.PendingAckRequest == requestId then self:ScheduleAcknowledgementRead() end end})
 		_GameRequestBridgeProfileLogic:RequestAcknowledgeExpeditionLevel(bridge, self._T.ackRequestLevel, self.PendingAckRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleAcknowledgementRead()
+		local owner = self._T.ackWaitOwner
+		if owner == nil or not owner.active or self.PendingAckRequest == "" or (self._T.ackReadId or "") ~= "" then return end
+		local current = function() return self._T.ackWaitOwner == owner and owner.active and self.PendingAckRequest ~= "" end
+		_UIRequestWaitLogic:DeferRead(owner, {current=current,read=function()
+			local bridge = self:GetBridge()
+			if bridge == nil then return end
+			local requestId = "expedition-level-read-" .. _UtilLogic:NewGuid()
+			self._T.ackReadId = requestId
+			_UIRequestWaitLogic:Track(owner, "GetResourceHud", requestId, {expired=function()
+				if not current() or self._T.ackReadId ~= requestId then return end
+				self._T.ackReadId = ""
+				self:ScheduleAcknowledgementRead()
+			end})
+			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "RESOURCE_HUD", requestId)
+		end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmAcknowledgement(integer level)
+		if self.PendingAckRequest == "" or level < (self._T.ackRequestLevel or 0) then return end
+		if self._T.ackWaitOwner ~= nil then
+			_UIRequestWaitLogic:Resolve(self._T.ackWaitOwner, self.PendingAckRequest)
+			_UIRequestWaitLogic:Close(self._T.ackWaitOwner)
+		end
+		self.PendingAckRequest, self._T.ackReadId, self._T.ackRequestLevel = "", "", nil
+		if self.PendingAckLevel <= level then self.PendingAckLevel = 0 end
+		self:SendAcknowledgement()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLevelAcknowledgementWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		if event.StorageOperation == "EXPEDITION_LEVEL_ACK" and event.RequestId == self.PendingAckRequest then
+			self:ConfirmAcknowledgement(self._T.ackRequestLevel or 0)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -647,13 +691,21 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if event.Action == "AcknowledgeExpeditionLevel" and self.PendingAckRequest ~= ""
 			and envelope.clientActionId == self.PendingAckRequest then
 			local acknowledgedLevel = self._T.ackRequestLevel or 0
-			self.PendingAckRequest = ""
-			self._T.ackRequestLevel = nil
 			if envelope.ok then
-				if self.PendingAckLevel <= acknowledgedLevel then self.PendingAckLevel = 0 end
-				self:SendAcknowledgement()
+				self:ConfirmAcknowledgement(acknowledgedLevel)
+			else
+				-- Preserve the sent level/identity while a fresh projection or durable receipt settles it.
+				self:ScheduleAcknowledgementRead()
 			end
 		elseif envelope.ok and (event.Action == "Load" or event.Action == "GetResourceHud") then
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", event.Action)
+			local progress = payload ~= nil and payload.expedition ~= nil and payload.expedition.progression or nil
+			if progress ~= nil and type(progress.acknowledgedLevel) == "number" then self:ConfirmAcknowledgement(progress.acknowledgedLevel) end
+			if self._T.ackReadId == envelope.clientActionId then
+				if self._T.ackWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.ackWaitOwner, self._T.ackReadId) end
+				self._T.ackReadId = ""
+				self:ScheduleAcknowledgementRead()
+			end
 			self:SendAcknowledgement()
 		end
 	end

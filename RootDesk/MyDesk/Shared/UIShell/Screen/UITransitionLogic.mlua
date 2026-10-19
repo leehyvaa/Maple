@@ -103,7 +103,7 @@ script UITransitionLogic extends Logic
 	method void ReleaseOverlay(boolean preserveOwnerAlpha)
 		-- Clears the fade timer and returns the overlay to rest without claiming a route finished.
 		if self.TimerId > 0 then
-			_TimerService:ClearTimer(self.TimerId)
+			pcall(function() _TimerService:ClearTimer(self.TimerId) end)
 		end
 		self.TimerId = 0
 		local motionRoot = self.LocalMotionRoot
@@ -567,6 +567,18 @@ script UITransitionLogic extends Logic
 		-- Resolves a positive shared transition tuning rule with a safe fallback.
 		local value = _UIPresentationRuleCatalogLogic:GetNumber(key)
 		return value > 0 and value or fallback
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A dropped native timer callback must not stop the route's existing deadline clock.
+		if self.State == "IDLE" then return end
+		if _UtilLogic.ElapsedSeconds - self.LastTickSeconds >= 0.25 then self:Tick() end
+		local fade = self.CrossFade
+		if self.State ~= "IDLE" and self.TotalElapsed >= 2 and fade ~= nil and fade.waitGate ~= nil then
+			-- Recover invokes the registered neutral-shell/authorization policy. It never treats a wait as permission.
+			self:Recover("WAIT_PENDING_NONBLOCKING")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

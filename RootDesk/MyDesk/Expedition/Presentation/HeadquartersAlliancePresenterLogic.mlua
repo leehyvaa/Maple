@@ -573,8 +573,17 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		view.SetTempHqMutationIds( view.GetTempHqMutationIds() or {})
 		view.SetTempHqMutationScreens( view.GetTempHqMutationScreens() or {})
 		view.SetTempAllianceRequests( view.GetTempAllianceRequests() or {})
-		for op, _ in pairs(view.GetTempHqMutationIds()) do
-			if self:IsAllianceOperation(op) then return "" end
+		if not read then
+			for op, _ in pairs(view.GetTempHqMutationIds()) do
+				if self:IsAllianceOperation(op) then return "" end
+			end
+			for op, pending in pairs(view.GetTempAllianceRequests()) do
+				if self:IsAllianceOperation(op) and pending.unresolved and pending.allianceId == allianceId
+					and pending.epoch == view.GetTempHqMutationIds() then
+					view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.loading"))
+					return ""
+				end
+			end
 		end
 		if not read then
 			view.SetTempAllianceRevision( (view.GetTempAllianceRevision() or 0) + 1)
@@ -588,7 +597,49 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		screens[operation] = view.GetCurrentScreen()
 		view.GetTempAllianceRequests()[operation] = { requestId = requestId, allianceId = allianceId,
 			revision = view.GetTempAllianceRevision() or 0, screen = view.GetCurrentScreen() }
+		self:TrackAllianceWait(facade, operation, requestId, read)
 		return requestId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackAllianceWait(table facade, string operation, string requestId, boolean read)
+		local view = facade
+		local requests = view.GetTempAllianceRequests()
+		local meta = requests[operation]
+		local ids = read and view.GetTempHqReadIds() or view.GetTempHqMutationIds()
+		local epoch = view.GetTempHqMutationIds()
+		local owner = requests.waitOwner
+		if owner == nil or owner.epoch ~= epoch then
+			if owner ~= nil then _UIRequestWaitLogic:Close(owner) end
+			owner = {active=true,epoch=epoch} requests.waitOwner = owner
+		end
+		meta.waitOwner, meta.epoch = owner, epoch
+		local current = function() return view.GetTempHqMutationIds() == epoch and view.GetCurrentScreen() == meta.screen and view.ScreenRoot.Enable end
+		local recover = function()
+			if not current() or (view.GetTempHqReadIds() or {}).GetAlliance ~= nil then return end
+			if not _UIRequestWaitLogic:DeferRead(owner, {current=current,read=function()
+				local bridge = view.GetBridge()
+				if bridge == nil or (view.GetTempHqReadIds() or {}).GetAlliance ~= nil then return end
+				local id = self:BeginRequest(facade, "GetAlliance", meta.allianceId, "")
+				if id ~= "" then _GameRequestBridgeAllianceLogic:RequestGetAlliance(bridge, meta.allianceId, id) end
+			end}) then view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")) end
+		end
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {
+			visual=function()
+				if not current() then return end
+				view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.loading"))
+				local donation = view.GetTempAllianceDonation()
+				if donation ~= nil and donation.requestId == requestId then
+					donation.busy = false
+					if isvalid(view.GetDonateAllianceButton()) then view.GetDonateAllianceButton().Enable = true end
+				end
+			end,
+			expired=function()
+				if view.GetTempHqMutationIds() ~= epoch or requests[operation] ~= meta then return end
+				if ids[operation] == requestId then ids[operation] = nil end
+				meta.unresolved = not read
+				recover()
+			end, late=function() recover() end})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -598,7 +649,11 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		local read = operation == "GetAlliance" or operation == "GetAllianceSocial"
 		local ids = read and (view.GetTempHqReadIds() or {}) or (view.GetTempHqMutationIds() or {})
 		local screens = read and (view.GetTempHqReadScreens() or {}) or (view.GetTempHqMutationScreens() or {})
-		if meta == nil or ids[operation] ~= requestId or meta.requestId ~= requestId then return false end
+		if meta == nil or meta.requestId ~= requestId then return false end
+		if meta.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(meta.waitOwner, requestId) end
+		if ids[operation] ~= requestId and not meta.unresolved then return false end
+		if meta.epoch ~= nil and view.GetTempHqMutationIds() ~= meta.epoch then return false end
+		meta.unresolved = false
 		ids[operation] = nil
 		screens[operation] = nil
 		if meta.screen ~= view.GetCurrentScreen() or meta.revision ~= (view.GetTempAllianceRevision() or 0) then return false end

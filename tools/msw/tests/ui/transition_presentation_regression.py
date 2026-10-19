@@ -10,6 +10,35 @@ from mlua_test_harness import create_harness
 
 
 class TransitionRegression(unittest.TestCase):
+    def test_missing_native_timer_callbacks_recover_from_frame_clock(self):
+        self.lua.execute('''
+            view:Request('OPEN_A','')
+            _UtilLogic.ElapsedSeconds=0.3;view:OnUpdate(.3)
+            _UtilLogic.ElapsedSeconds=0.6;view:OnUpdate(.3)
+            settled('A');assert(calls.OPEN_A==1)
+        ''')
+
+    def test_two_second_admin_wait_uses_neutral_shell_and_keeps_request(self):
+        self.lua.execute('''
+            local shells=0
+            _OperationsAdminUILogic.ShowAuthorizationPending=function()shells=shells+1 roots.OPERATIONS_ADMIN.Enable=true end
+            _OperationsAdminUILogic.AuthorizationRequestId='original'
+            view:Request('OPEN_OPERATIONS_ADMIN','')
+            _UtilLogic.ElapsedSeconds=2;view:OnUpdate(2)
+            settled('OPERATIONS_ADMIN')
+            assert(shells==1 and _OperationsAdminUILogic.AuthorizationRequestId=='original')
+            assert(calls.OPEN_PRODUCT_HOME==nil)
+        ''')
+
+    def test_timer_cancel_exception_does_not_skip_owned_input_cleanup(self):
+        self.lua.execute('''
+            view:Request('OPEN_A','')
+            _TimerService.ClearTimer=function()error('native-cancel-failure')end
+            advance(1)
+            assert(view.State=='IDLE' and not busy and view.TimerId==0)
+            assert(roots.A.Enable and roots.A.CanvasGroupComponent.Interactable and roots.A.CanvasGroupComponent.BlocksRaycasts)
+        ''')
+
     def test_preparation_exception_releases_input_and_allows_next_navigation(self):
         self.lua.execute('''
             local resolve=_UIMotionPresetCatalogLogic.Resolve

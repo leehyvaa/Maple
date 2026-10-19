@@ -18,6 +18,10 @@ class ClientWaitTests(unittest.TestCase):
         cls.h.load_class('LiveOpsEventBoardUILogic', {'TrackBoardRead', 'Refresh'})
         cls.h.load_class('ShopUILogic', {'TrackShopRead', 'TrackShopOrder', 'AcceptShopWriteConfirmation', 'QueryPurchaseRecovery', 'Refresh'})
         cls.h.load_class('IllustratedLoadingLogic', {'OnUpdate', 'CancelSafely', 'ReleaseWaitVisual'})
+        cls.h.load_class('GameRequestBridgeComponent', {'RequestLoadThroughPort', 'ScheduleLoadRetry', 'SendLoadRecovery', 'AdvanceLoadRecovery', 'ResumeBootstrapRead', 'CancelLoadRetry'})
+        cls.h.load_class('ExpeditionMaintenanceUILogic', {'TrackMaintenanceWait', 'ScheduleMaintenanceRead', 'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'ObserveMaintenanceWriteConfirmation'})
+        cls.h.load_class('HeadquartersAlliancePresenterLogic', {'IsAllianceOperation', 'BeginRequest', 'TrackAllianceWait', 'OwnsResponse'})
+        cls.h.load_class('PostSettlementGrowthQueueLogic', {'GetBridge', 'SendAcknowledgement', 'ScheduleAcknowledgementRead', 'ConfirmAcknowledgement'})
 
     def setUp(self):
         self.lua.execute('''
@@ -41,6 +45,144 @@ class ClientWaitTests(unittest.TestCase):
     def check(self, code):
         self.lua.execute(code)
 
+    def bootstrap_fixture(self):
+        self.check('''
+          reads={}; client=setmetatable({_T={bootstrapReadId='boot'},LoadPort=function(id)table.insert(reads,id)end,
+            RunWhenWired=function(_,callback)callback()end},{__index=_GameRequestBridgeComponent})
+          policy={maxAttempts=20,delayMs=500,millisecondsPerSecond=1000}
+          _TimerService={SetTimerOnce=function()error('NO_NATIVE_TIMER_REQUIRED')end}
+        ''')
+
+    def test_maintenance_silent_read_has_finite_queries_and_retains_snapshot(self):
+        self.check('''
+          local view=_ExpeditionMaintenanceUILogic;local reads=0;local serial=0
+          view._T={waitOwner={active=true},maintenanceLoadId='initial',snapshot={gold=17}}
+          view.ScreenRoot={Enable=true};view.StatusText={Text=''}
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          view.Bridge={RequestLoadCached=function()reads=reads+1 end}
+          view:TrackMaintenanceWait('Load','initial',true);waiters:Advance(2)
+          assert(view.StatusText.Text=='ui.support.loading' and view._T.snapshot.gold==17)
+          waiters:Advance(8);waiters:Advance(2);waiters:Advance(10)
+          waiters:Advance(2);waiters:Advance(10)
+          assert(reads==2 and view._T.maintenanceLoadId=='' and view._T.snapshot.gold==17)
+          assert(view.StatusText.Text=='ui.support.domain_unavailable')
+        ''')
+
+    def test_maintenance_timeout_releases_only_own_mutation_and_late_never_applies_payload(self):
+        self.check('''
+          local view=_ExpeditionMaintenanceUILogic;local reads=0
+          view._T={waitOwner={active=true}};view.ScreenRoot={Enable=true};view.StatusText={Text=''}
+          view.ReleaseConfirm={Enable=true};view.PromotionConfirmPopup={Enable=true}
+          view.Bridge={RequestLoadCached=function()reads=reads+1 end}
+          view.MaintenanceMutationContextStamp=function()return 'member-a' end
+          view:TrackMaintenanceMutation('EquipItem','old');waiters:Advance(2)
+          assert(not view.ReleaseConfirm.Enable and not view.PromotionConfirmPopup.Enable)
+          view:TrackMaintenanceMutation('SetGrowthPolicy','new');waiters:Advance(8)
+          assert(view._T.maintenanceRequestIds.EquipItem==nil and view._T.maintenanceRequestIds.SetGrowthPolicy=='new')
+          assert(not view:AcceptMaintenanceMutation('EquipItem','old'))
+          _UIRequestWaitLogic:Close(view._T.waitOwner);waiters:Advance(2);assert(reads==0)
+        ''')
+
+    def test_alliance_silent_mutation_releases_view_and_only_reads_same_alliance(self):
+        self.check('''
+          local data={reads={},readScreens={},mutations={},mutationScreens={},requests={},revision=0,screen='ALLIANCE'}
+          local view={ScreenRoot={Enable=true},GetBridge=function()return {}end,GetCurrentScreen=function()return data.screen end,
+            SetState=function(state,message)data.state=state data.message=message end,
+            GetTempAllianceDonation=function()return nil end}
+          for method,key in pairs({HqReadIds='reads',HqReadScreens='readScreens',HqMutationIds='mutations',
+            HqMutationScreens='mutationScreens',AllianceRequests='requests',AllianceRevision='revision',AllianceAccepted='accepted'}) do
+            view['GetTemp'..method]=function()return data[key]end
+            view['SetTemp'..method]=function(value)data[key]=value end
+          end
+          local queries=0;local serial=0
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _GameRequestBridgeAllianceLogic={RequestGetAlliance=function(_,bridge,alliance,id)assert(alliance=='A') queries=queries+1 end}
+          local presenter=_HeadquartersAlliancePresenterLogic
+          local id=presenter:BeginRequest(view,'AllianceShop','A','');waiters:Advance(2)
+          assert(data.state=='CONTENT');waiters:Advance(8)
+          assert(data.mutations.AllianceShop==nil and data.requests.AllianceShop.unresolved)
+          assert(presenter:BeginRequest(view,'AllianceShop','A','')=='')
+          waiters:Advance(2);assert(queries==1)
+          assert(presenter:OwnsResponse(view,'AllianceShop',id));assert(not data.requests.AllianceShop.unresolved)
+          data.mutations={};data.screen='HOME';waiters:Advance(30);assert(queries==1)
+        ''')
+
+    def test_maintenance_account_proof_uses_reserved_read_without_synthetic_success(self):
+        self.check('''
+          local view=_ExpeditionMaintenanceUILogic;local reads=0;local serial=0
+          view._T={waitOwner={active=true}};view.ScreenRoot={Enable=true};view.StatusText={Text=''}
+          view.ReleaseConfirm={Enable=true};view.PromotionConfirmPopup={Enable=true}
+          view.Bridge={RequestLoadCached=function()reads=reads+1 end}
+          view.MaintenanceMutationContextStamp=function()return 'member-a' end
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          view:TrackMaintenanceMutation('EquipItem','order');waiters:Advance(10)
+          waiters:Advance(2);waiters:Advance(10);assert(reads==1 and next(waiters.PendingReads)==nil)
+          view:ObserveMaintenanceWriteConfirmation('wrong');assert(next(waiters.PendingReads)==nil)
+          view:ObserveMaintenanceWriteConfirmation('order');waiters:Advance(2)
+          assert(reads==2 and view._T.maintenanceRequestIds.EquipItem==nil)
+          assert(not view.ReleaseConfirm.Enable and not view.PromotionConfirmPopup.Enable)
+        ''')
+
+    def test_level_ack_silence_uses_bounded_reads_and_never_repeats_ack(self):
+        self.check('''
+          local queue=_PostSettlementGrowthQueueLogic;queue._T={};queue.PendingAckRequest='';queue.PendingAckLevel=4
+          local serial=0;local writes=0;local reads=0
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeProfileLogic={RequestAcknowledgeExpeditionLevel=function()writes=writes+1 end}
+          _GameRequestBridgeSessionLogic={RequestScreenData=function(_,bridge,scope,id)assert(scope=='RESOURCE_HUD') reads=reads+1 end}
+          queue:SendAcknowledgement();local requestId=queue.PendingAckRequest
+          waiters:Advance(10);waiters:Advance(2);waiters:Advance(10);waiters:Advance(2);waiters:Advance(10)
+          assert(writes==1 and reads==2 and queue.PendingAckRequest==requestId)
+          queue:ConfirmAcknowledgement(3);assert(queue.PendingAckRequest==requestId)
+          queue:ConfirmAcknowledgement(4);assert(queue.PendingAckRequest=='' and queue.PendingAckLevel==0)
+          assert(writes==1)
+        ''')
+
+    def test_level_ack_confirmation_only_advances_newer_explicit_notice(self):
+        self.check('''
+          local queue=_PostSettlementGrowthQueueLogic;queue._T={};queue.PendingAckRequest='';queue.PendingAckLevel=4
+          local writes={};local serial=0
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeProfileLogic={RequestAcknowledgeExpeditionLevel=function(_,bridge,level,id)table.insert(writes,{level=level,id=id})end}
+          queue:SendAcknowledgement();queue.PendingAckLevel=5;queue:ConfirmAcknowledgement(4)
+          assert(#writes==2 and writes[1].level==4 and writes[2].level==5 and writes[1].id~=writes[2].id)
+        ''')
+
+    def test_bootstrap_lost_reply_has_two_same_id_reads_and_absolute_deadline(self):
+        self.bootstrap_fixture()
+        self.check('''
+          enabled=false;client:RequestLoadThroughPort('boot')
+          client:AdvanceLoadRecovery(11.99);assert(#reads==1)
+          client:AdvanceLoadRecovery(.01);assert(#reads==2)
+          client:AdvanceLoadRecovery(12);assert(#reads==3)
+          assert(reads[1]=='boot' and reads[2]=='boot' and reads[3]=='boot')
+          client:AdvanceLoadRecovery(1);assert(next(client._T.loadRetries)==nil)
+          assert(not client:ResumeBootstrapRead());client:AdvanceLoadRecovery(100);assert(#reads==3)
+        ''')
+
+    def test_bootstrap_ready_push_completes_promptly_and_success_removes_fallback(self):
+        self.bootstrap_fixture()
+        self.check('''
+          client:RequestLoadThroughPort('boot');assert(client:ScheduleLoadRetry('boot',policy))
+          client:AdvanceLoadRecovery(.5);assert(client:ResumeBootstrapRead())
+          assert(#reads==2 and reads[2]=='boot')
+          client:ResumeBootstrapRead();assert(#reads==2)
+          client:CancelLoadRetry('boot');client:AdvanceLoadRecovery(30)
+          assert(not client:ResumeBootstrapRead() and #reads==2)
+        ''')
+
+    def test_bootstrap_push_before_not_ready_and_overlapping_read_keep_identity(self):
+        self.bootstrap_fixture()
+        self.check('''
+          client:RequestLoadThroughPort('boot');client:RequestLoadThroughPort('screen')
+          client:ResumeBootstrapRead();assert(#reads==2)
+          client:ScheduleLoadRetry('boot',policy);assert(#reads==3 and reads[3]=='boot')
+          client:CancelLoadRetry('screen');client:CancelLoadRetry('boot')
+          client:AdvanceLoadRecovery(25);assert(#reads==3)
+        ''')
+
     def test_session_two_second_feedback_ten_second_expiry_without_replay(self):
         self.check('''
           local state=sessions:Begin();assert(sessions:Track(state,'PurchaseShop','r1'))
@@ -59,6 +201,17 @@ class ClientWaitTests(unittest.TestCase):
           assert(waiters.Counters['GetShop:VISUAL'].timedOut==0)
           assert(waiters.Counters['GetShop:HARD'].eligible==1)
           assert(waiters.Counters['GetShop:HARD'].timedOut==0)
+        ''')
+
+    def test_completed_then_closed_request_remains_in_denominator_but_censored_wait_does_not(self):
+        self.check('''
+          local done={active=true};waiters:Track(done,'GetShop','done',{})
+          waiters:Resolve(done,'done');waiters:Close(done)
+          local censored={active=true};waiters:Track(censored,'GetShop','censored',{})
+          waiters:Close(censored);waiters:Resolve(censored,'censored');waiters:Advance(10)
+          assert(waiters.Counters['GetShop:HARD'].eligible==1 and waiters.Counters['GetShop:HARD'].timedOut==0)
+          assert(waiters.Counters['GetShop:VISUAL'].eligible==1)
+          assert(not done.active and not censored.active)
         ''')
 
     def test_late_response_only_marks_original_live_visit(self):

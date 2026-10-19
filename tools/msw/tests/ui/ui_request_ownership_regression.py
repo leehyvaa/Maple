@@ -71,6 +71,7 @@ def load_authored_handler(harness, class_name, handler_name):
 class UIRequestOwnershipRegressionTests(unittest.TestCase):
     def setUp(self):
         self.harness = create_harness()
+        self.harness.load_class('UIRequestWaitLogic')
         self.lua = self.harness.lua
         # Keep the authored diagnostic wrapper's request-ID passthrough and
         # failure isolation; diagnostic capture itself is not this fixture's subject.
@@ -862,6 +863,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
 class MaintenanceLifecycleResponseOwnershipRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('ExpeditionMaintenanceUILogic', {
             'TrackMaintenanceMutation', 'AcceptMaintenanceMutation', 'MaintenanceMutationContextStamp',
             'HandleChildSkillMutationResult'})
