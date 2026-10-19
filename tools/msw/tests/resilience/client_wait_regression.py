@@ -99,6 +99,8 @@ class ClientWaitTests(unittest.TestCase):
           _GameRequestBridgeAllianceLogic={RequestGetAlliance=function(_,bridge,alliance,id)assert(alliance=='A') queries=queries+1 end}
           local presenter=_HeadquartersAlliancePresenterLogic
           local id=presenter:BeginRequest(view,'AllianceShop','A','');waiters:Advance(2)
+          assert(data.state=='CONTENT')
+          data.state='SUBMITTING';assert(presenter:BeginRequest(view,'AllianceShop','A','')=='')
           assert(data.state=='CONTENT');waiters:Advance(8)
           assert(data.mutations.AllianceShop==nil and data.requests.AllianceShop.unresolved)
           assert(presenter:BeginRequest(view,'AllianceShop','A','')=='')

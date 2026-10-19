@@ -575,7 +575,10 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		view.SetTempAllianceRequests( view.GetTempAllianceRequests() or {})
 		if not read then
 			for op, _ in pairs(view.GetTempHqMutationIds()) do
-				if self:IsAllianceOperation(op) then return "" end
+				if self:IsAllianceOperation(op) then
+					view.SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.support.loading"))
+					return ""
+				end
 			end
 			for op, pending in pairs(view.GetTempAllianceRequests()) do
 				if self:IsAllianceOperation(op) and pending.unresolved and pending.allianceId == allianceId
