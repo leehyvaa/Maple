@@ -85,6 +85,7 @@ script OperatorConnectionLogic extends Logic
 		-- Existing authenticated read endpoint: checks HTTPS and ingest credentials without sending player data.
 		local document = { worldId = Environment.WorldId, environment = environment,
 			scanId = "connection-check-" .. _UtilLogic:NewGuid(), profileCode = "" }
+		if _LiveOpsHttpBudgetLogic ~= nil and not _LiveOpsHttpBudgetLogic:TryAcquire("EXISTING") then return {ok=false,code="HTTP_BUDGET_DEFERRED"} end
 		local httpOk, reply = pcall(function()
 			return _HttpService:JSONDecode(_HttpService:PostAndWait(self.CollectorOrigin .. "/checkpoint",
 				_HttpService:JSONEncode(document), HttpContentType.ApplicationJson, { Authorization = "Bearer " .. token }))

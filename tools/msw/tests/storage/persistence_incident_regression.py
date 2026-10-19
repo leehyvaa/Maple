@@ -19,7 +19,7 @@ class IncidentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
-        for name in ('PersistenceIncidentLogic', 'AccountMaintenanceOverlayLogic'):
+        for name in ('PersistenceIncidentLogic', 'AccountMaintenanceOverlayLogic', 'ResilienceReportLogic'):
             cls.h.load_class(name)
         cls.h.load_class('PlayerDBManagerComponent', {'HandleTerminalLoadFailure', 'OnEndPlay', 'LoadAndBootstrap'})
         source = (ROOT / 'RootDesk/MyDesk/Shared/Persistence/PersistenceIncidentLogic.mlua').read_text(encoding='utf-8')
@@ -42,6 +42,7 @@ class IncidentTests(unittest.TestCase):
             overlay=_AccountMaintenanceOverlayLogic
             overlay.Claims,overlay.Retired,overlay.RetiredOrder={},{},{}
             overlay.Blocker={Enable=false};overlay.Message={Text=''}
+            overlay.RetryButton=nil
             incident=_PersistenceIncidentLogic
             incident.Pending={};incident.TimerId=0;incident.Flushing=false;incident.LifecycleGeneration=0;incident.ScheduleGeneration=0
             timers={};cleared={};sent={};saved={};kicks=0;deliver=true;storageCode=0
@@ -65,6 +66,22 @@ class IncidentTests(unittest.TestCase):
 
     def check(self, script):
         self.lua.execute(script)
+
+    def test_write_uncertain_keeps_pre_reset_readiness_and_native_codes(self):
+        self.check('''
+            manager._T.persistenceFailureSnapshot={originEventType='WRITE_UNCERTAIN',
+              preFailure={LoadComplete=true,LoadSucceeded=true,RequestReady=true,IsLoading=false,UnsafeSession=false,phase='PLAYING'},
+              requestKind='PickLeagueRewardChest',requestOperation='LEAGUE_REWARD_CHEST',
+              nativeWriteCode=1000001,confirmationReadCode=1000006,
+              ruleLocation='Shared/Persistence/SaveCoordinatorLogic.mlua:100',
+              terminalTransitionLocation='Shared/Persistence/PlayerDBManagerComponent.mlua:851'}
+            incident:Record(owner,'uncertain','LEAGUE_REWARD_CHEST',1000001,'TERMINAL','TERMINAL',{readCode=1000006})
+            local row=incident.Pending[1].document.incidents[1]
+            assert(row.originEventType=='WRITE_UNCERTAIN')
+            assert(row.loadComplete and row.requestReady and row.preFailure.RequestReady)
+            assert(not row.postTransition.RequestReady)
+            assert(row.nativeWriteCode==1000001 and row.confirmationReadCode==1000006)
+        ''')
 
     def test_success_releases_only_matching_barrier(self):
         self.check("overlay:ReceivePersistence('old','CHECKING');overlay:ReceivePersistence('new','CHECKING');overlay:ReceivePersistence('old','DONE');assert(overlay.Blocker.Enable);overlay:ReceivePersistence('new','DONE');assert(not overlay.Blocker.Enable)")

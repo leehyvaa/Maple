@@ -1,0 +1,176 @@
+"""Execute authored producer and transport methods with memory-only external ports."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+sys.path.insert(0, str(ROOT / 'tools/msw/liveops'))
+from mlua_test_harness import create_harness
+from resilience_reporting import validate_document
+from collector import Archive
+
+
+class ResilienceProducerTests(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.report = self.h.load_class('ResilienceReportLogic')
+        self.budget = self.h.load_class('LiveOpsHttpBudgetLogic')
+        self.transport = self.h.load_class('LiveOpsTransportStorageLogic', {'SendCachedRaw'})
+        self.lua.execute('''
+          log=function() end; log_warning=function() end
+          isvalid=function(value) return value ~= nil end
+          now=1000000; clock=0; guid=0; sent={}; acknowledgements=true; flags=true
+          _UtilLogic={ElapsedSeconds=0,NewGuid=function() guid=guid+1 return 'synthetic-'..guid end}
+          _UtcSchedulePolicyLogic={NowUtcMs=function() return now end}
+          _SupportInquiryPolicyLogic={BuildId='synthetic-build'}
+          Environment={WorldId='synthetic-world',IsPublishedPlay=function() return true end}
+          _ResiliencePolicyLogic={IsEnabled=function() return flags end}
+          _UserService={UserEntities={}}
+          _TimerService={SetTimerOnce=function(_,fn,delay) scheduled=fn return 1 end,ClearTimer=function() end}
+          poison=setmetatable({}, {__index=function() error('UNEXPECTED_DB') end})
+          _DataStorageService=poison; _SharedStorageLogic=poison
+          HttpContentType={ApplicationJson=1}
+          _HttpService.PostAndWait=function(_,url,raw)
+            table.insert(sent,raw)
+            local doc=_HttpService:JSONDecode(raw)
+            return _HttpService:JSONEncode({ok=acknowledgements,ackId=doc.sampleId})
+          end
+        ''')
+        self.report.InitializeMemory(self.report)
+
+    def event(self):
+        return self.lua.table_from(dict(eventType='DOMAIN_ISOLATED', ruleId='PERSIST.MAIL.SHAPE',
+            code='INVALID', domain='GeneralMail', itemPath='mails[*]',
+            ruleLocation='Mail/State/PlayerGeneralMailComponent.mlua:31',
+            preFailure=dict(LoadComplete=True, RequestReady=True),
+            postTransition=dict(LoadComplete=False, RequestReady=False)), recursive=True)
+
+    def warm(self):
+        self.lua.execute('''_LiveOpsTransportStorageLogic._T.configStatus='VALID'
+          _LiveOpsTransportStorageLogic._T.nextConfig=10000
+          _LiveOpsTransportStorageLogic._T.config={enabled=true,worldId=Environment.WorldId,url='https://synthetic.invalid',token='synthetic-token-not-a-secret-0123456789'}''')
+
+    def test_record_is_nonblocking_and_strips_raw_payload(self):
+        event = self.event()
+        event.payload = 'SENTINEL_SECRET'
+        event.valueShape = self.lua.table_from({'raw': 'SENTINEL_SECRET', 'valueType': 'object'})
+        self.report.Record(self.report, None, event)
+        event.preFailure.LoadComplete = False
+        self.assertEqual(len(self.lua.globals().sent), 0)
+        self.warm()
+        self.report.Flush(self.report)
+        doc = json.loads(self.lua.globals().sent[1])
+        validate_document(doc)
+        self.assertNotIn('SENTINEL_SECRET', self.lua.globals().sent[1])
+        self.assertTrue(doc['resilienceEvents'][0]['preFailure']['LoadComplete'])
+
+    def test_cold_config_and_queue_overflow_never_read_or_write_db(self):
+        for _ in range(400):
+            self.report.Record(self.report, None, self.event())
+        self.assertLessEqual(len(self.report._T.events), 256)
+        self.assertLessEqual(self.report._T.eventBytes, 131072)
+        self.assertGreater(self.report._T.droppedEvents, 0)
+        self.report.Flush(self.report)
+        self.assertEqual(len(self.lua.globals().sent), 0)
+        self.assertEqual(self.report._T.pending.attempts, 0)
+
+    def test_frozen_retry_is_bounded_and_never_uses_archive_fallback(self):
+        self.warm()
+        self.lua.execute('acknowledgements=false')
+        self.report.Record(self.report, None, self.event())
+        for _ in range(3):
+            self.report.Flush(self.report)
+            self.lua.execute('_UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+30')
+        values = [self.lua.globals().sent[i] for i in range(1, 4)]
+        self.assertEqual(len(set(values)), 1)
+        self.assertIsNone(self.report._T.pending)
+        self.assertEqual(self.report._T.droppedEvents, 1)
+
+    def test_windows_are_delta_and_duplicates_keep_identity(self):
+        self.warm()
+        self.report.ObserveResponse(self.report, 'PickLeagueRewardChest', 2100, True)
+        self.lua.execute('now=1060000')
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        first = json.loads(self.lua.globals().sent[1])
+        validate_document(first)
+        counts = {x['metric']: x['value'] for x in first['resilienceWindow']['counters']}
+        self.assertEqual(counts['request_completed'], 1)
+        self.assertEqual(counts['request_failed'], 1)
+        self.assertEqual(counts['request_slow'], 1)
+        self.lua.execute('now=1120000')
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        second = json.loads(self.lua.globals().sent[2])
+        self.assertFalse(second['resilienceWindow']['counters'])
+        self.assertEqual(second['resilienceWindow']['sequence'], 2)
+
+    def test_kill_switch_drops_unsent_event_without_db_access(self):
+        self.report.Record(self.report, None, self.event())
+        self.lua.execute('flags=false')
+        self.warm()
+        self.report.Flush(self.report)
+        self.assertEqual(len(self.lua.globals().sent), 0)
+        self.assertEqual(len(self.report._T.events), 0)
+
+    def test_shared_http_budget_and_lane_reservation(self):
+        for _ in range(30):
+            self.assertTrue(self.budget.TryAcquire(self.budget, 'REPORTER'))
+        self.assertFalse(self.budget.TryAcquire(self.budget, 'REPORTER'))
+        for _ in range(60):
+            self.assertTrue(self.budget.TryAcquire(self.budget, 'EXISTING'))
+        self.assertFalse(self.budget.TryAcquire(self.budget, 'EXISTING'))
+        self.lua.execute('_UtilLogic.ElapsedSeconds=60')
+        self.assertTrue(self.budget.TryAcquire(self.budget, 'REPORTER'))
+
+    def test_on_end_invalidates_pending_callback(self):
+        self.report.OnUpdate(self.report, 5)
+        self.report.OnEndPlay(self.report)
+        self.lua.execute('scheduled()')
+        self.assertIsNone(self.report._T.events)
+        self.assertEqual(len(self.lua.globals().sent), 0)
+
+    def test_actual_market_projection_reaches_collector_without_skip_counts(self):
+        self.warm()
+        for outcome, code in [('TRANSIENT_FAILURE', '1000001'), ('CONFLICT_SKIPPED', ''),
+                              ('TRANSIENT_FAILURE', '1000004'), ('NO_USERS_SKIPPED', ''),
+                              ('TRANSIENT_FAILURE', '1000006')]:
+            self.report.ObserveMarketSettlement(self.report, outcome, code, 'MARKET_READ_'+code)
+            self.lua.execute('now=now+90000')
+        self.report.Flush(self.report)
+        doc = json.loads(self.lua.globals().sent[1])
+        self.assertEqual(len(doc['resilienceEvents']), 3)
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Archive(Path(temporary)/'synthetic.sqlite')
+            archive.ingest(doc)
+            with archive.connect() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM alerts').fetchone()[0], 1)
+
+    def test_storage_snapshot_is_delta_and_flag_evidence_stays_local_fact(self):
+        self.warm()
+        self.lua.execute('''
+          _DiagnosticLogLogic={StorageMetricsSnapshot=function() return {instanceToken='fixture',generation=1,
+            buckets={bucket={group='WRITE',exhausted=2}}} end}
+          _OperationalFlagLogic={GetApplicationEvidence=function() return {{flagId='RESILIENCE_REPORTING_ENABLED',
+            revision=2,effectiveValue=false,snapshotVerified=true,source='COMMITTED_OFF_HINT',atUtcMs=1000000,
+            buildId='synthetic-build',worldInstanceId='synthetic-instance'}} end}
+          now=1060000
+        ''')
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        first = json.loads(self.lua.globals().sent[1])
+        validate_document(first)
+        self.assertEqual(first['resilienceWindow']['counters'][0]['value'], 2)
+        self.assertFalse(first['resilienceWindow']['flagApplications'][0]['effectiveValue'])
+        self.lua.execute('now=1120000')
+        self.report.CaptureWindow(self.report)
+        self.report.Flush(self.report)
+        self.assertFalse(json.loads(self.lua.globals().sent[2])['resilienceWindow']['counters'])
+
+
+if __name__ == '__main__':
+    unittest.main()

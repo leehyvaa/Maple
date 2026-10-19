@@ -79,16 +79,48 @@ script PersistenceIncidentLogic extends Logic
 				record.loadAttempt = manager.LoadAttempt or 0
 				record.loadComplete = manager.LoadComplete == true
 				record.requestReady = manager.RequestReady == true
+				record.preFailure = {LoadComplete=manager.LoadComplete == true, LoadSucceeded=manager.LoadSucceeded == true,
+					RequestReady=manager.RequestReady == true, IsLoading=manager.IsLoading == true,
+					UnsafeSession=manager.UnsafeSession == true, phase=state.bootstrapMigrationStage or "NOT_STARTED"}
 				record.bootstrapStage = state.bootstrapMigrationStage or "NOT_STARTED"
 				record.accountKind = state.bootstrapAccountKind or "UNKNOWN"
 				record.exceptionType = state.bootstrapExceptionType or ""
 				record.exceptionContext = state.bootstrapExceptionContext or ""
 				record.relatedIncidentId = state.persistenceIncidentId or ""
+				local snapshot = state.persistenceFailureSnapshot
+				if type(snapshot) == "table" then
+					-- Preserve facts captured before BlockUnsafeSaves resets readiness; never relabel them as login failure.
+					record.originEventType = snapshot.originEventType
+					record.preFailure = _ResilienceReportLogic:StateShape(snapshot.preFailure)
+					record.postTransition = _ResilienceReportLogic:StateShape({LoadComplete=manager.LoadComplete == true,
+						LoadSucceeded=manager.LoadSucceeded == true, RequestReady=manager.RequestReady == true,
+						IsLoading=manager.IsLoading == true, UnsafeSession=manager.UnsafeSession == true})
+					record.loadComplete = record.preFailure.LoadComplete
+					record.requestReady = record.preFailure.RequestReady
+					for _, key in ipairs({"requestKind", "requestOperation", "ruleLocation", "failureLocation",
+						"terminalTransitionLocation", "nativeWriteCode", "confirmationReadCode", "requestPhase", "ruleId"}) do
+						record[key] = snapshot[key]
+					end
+				end
 			end)
 			if not enriched then record.bootstrapStage = "DIAGNOSTICS_UNAVAILABLE" end
 		end
 		log_warning("DE-PERSIST INCIDENT id=" .. id .. " operation=" .. record.operation .. " native="
 			.. tostring(nativeCode) .. " stage=" .. stage .. " outcome=" .. outcome .. " resolution=" .. record.resolution)
+		pcall(function()
+			local origin = record.originEventType or (stage == "WRITE" and "WRITE_UNCERTAIN" or "LOAD_FAILED")
+			local eventType = outcome == "TERMINAL" and "TERMINAL" or (outcome == "RECOVERED" and "RETRY_RECOVERED" or origin)
+			_ResilienceReportLogic:Record(owner, {eventId=id .. ":" .. stage .. ":" .. outcome,
+				incidentId=id, eventType=eventType, originEventType=origin,
+				code=record.resolution ~= "" and record.resolution or outcome,
+				ruleId=record.ruleId or "PERSIST.INCIDENT." .. stage, domain="Account",
+				requestKind=record.requestKind, requestOperation=record.requestOperation or record.operation,
+				requestPhase=record.requestPhase or stage, nativeWriteCode=record.nativeWriteCode or nativeCode,
+				confirmationReadCode=detail.readCode or record.confirmationReadCode,
+				preFailure=record.preFailure, postTransition=record.postTransition,
+				ruleLocation=record.ruleLocation, failureLocation=record.failureLocation,
+				terminalTransitionLocation=record.terminalTransitionLocation, patchHintId="INSPECT_ORIGIN_RULE"})
+		end)
 		-- Alert independently of collector capacity/ACK and without delaying the caller on HTTP or storage.
 		local queued = pcall(function() _SupportDiscordStorageLogic:QueueIncident(record) end)
 		if not queued then log_warning("DE-PERSIST DISCONNECT_ALERT_QUEUE_FAILED id=" .. id) end

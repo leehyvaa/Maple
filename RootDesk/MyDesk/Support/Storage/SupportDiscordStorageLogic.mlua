@@ -140,6 +140,14 @@ script SupportDiscordStorageLogic extends Logic
 		-- Keep the alert readable and searchable without attaching saved accounts or full diagnostic logs.
 		local reason = record.outcome == "TERMINAL" and "계정 데이터 확인 실패로 접속 종료 예정"
 			or (record.operation == "WORLD_ERROR_KICK" and "월드 오류로 접속 종료" or "서버에서 네트워크 연결 끊김 감지")
+		local title = "DungeonExplorers 접속 장애 알림"
+		if record.originEventType == "WRITE_UNCERTAIN" then
+			title = "DungeonExplorers 저장 결과 미확정 알림"
+			reason = "이미 진행 중인 플레이의 저장 결과 확인에 실패했습니다. 원시 쓰기와 확인 읽기를 구분해 조사하세요."
+		elseif record.originEventType == "REQUEST_EXCEPTION" then
+			title = "DungeonExplorers 요청 처리 예외 알림"
+			reason = "플레이 요청 처리 중 예외가 발생했습니다. 초기 로그인 실패와 구분해 조사하세요."
+		end
 		local fields = {
 			{name="오류 번호", value=self:IncidentField(record, "incidentId")},
 			{name="프로필 코드", value=self:IncidentField(record, "profileCode")},
@@ -158,7 +166,11 @@ script SupportDiscordStorageLogic extends Logic
 		if record.relatedIncidentId ~= nil and record.relatedIncidentId ~= "" and record.relatedIncidentId ~= record.incidentId then
 			table.insert(fields, {name="관련 오류 번호", value=self:IncidentField(record, "relatedIncidentId")})
 		end
-		local embeds = {{title="DungeonExplorers 접속 장애 알림", description=reason, color=15158332,
+		if record.originEventType ~= nil then
+			table.insert(fields, {name="원인 / 요청 종류", value=self:IncidentField(record, "originEventType") .. " / " .. self:IncidentField(record, "requestKind")})
+			table.insert(fields, {name="확인 읽기 코드 / 종료 전환 위치", value=self:IncidentField(record, "confirmationReadCode") .. " / " .. self:IncidentField(record, "terminalTransitionLocation")})
+		end
+		local embeds = {{title=title, description=reason, color=15158332,
 			fields=fields, footer={text="서버 자동 감지 · NEW는 게임 신규 계정이며 넥슨 가입 시각과 무관합니다. 상세 기록은 오류 번호로 조회하세요."}}}
 		return '{"allowed_mentions":{"parse":[]},"embeds":' .. _HttpService:JSONEncode(embeds) .. '}'
 	end
@@ -320,6 +332,7 @@ script SupportDiscordStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Deliver(table cfg, string payload)
 		-- Native HTTP exposes the response body, not reliable status/headers; never log exceptions.
+		if _LiveOpsHttpBudgetLogic ~= nil and not _LiveOpsHttpBudgetLogic:TryAcquire("EXISTING") then return {ok=false,reason="HTTP_BUDGET_DEFERRED",nativeCode=-1} end
 		local generation=self._T.deliveryGeneration or 0
 		self._T.lastDeliveryAt=_UtilLogic.ElapsedSeconds
 		self._T.nextTick=math.max(self._T.nextTick or 0,_UtilLogic.ElapsedSeconds+self:GetPolicy().DISCORD_PROCESS_SECONDS)

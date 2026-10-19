@@ -1,0 +1,247 @@
+"""Local collector contracts; synthetic SQLite and fake HTTP, never live services."""
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from collector import Archive, DiscordWorker
+from resilience_reporting import ResilienceEngine, DEFAULT_CONFIG
+
+
+class ResilienceCollectorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / 'archive.sqlite'
+        self.config = copy.deepcopy(DEFAULT_CONFIG)
+        self.config['watch_seconds'] = 0
+        self.engine = ResilienceEngine(config=self.config)
+        self.archive = Archive(self.path, resilience=self.engine)
+
+    def event(self, event_id='event1', build='old', event_type='DOMAIN_ISOLATED'):
+        return dict(eventId=event_id, incidentId='incident1', eventType=event_type,
+                    originEventType='LOAD_FAILED', code='INVALID', ruleId='PERSIST.MAIL.SHAPE',
+                    ruleRevision=1, domain='GeneralMail', itemPath='mails[*]',
+                    valueShape=dict(valueType='object', violation='TYPE'),
+                    ruleLocation='Mail/State/PlayerGeneralMailComponent.mlua:31',
+                    patchHintId='PRESERVE_AND_ISOLATE', build=build, env='PUBLISHED',
+                    profileCode='synthetic', occurredAtUtcMs=1000000,
+                    preFailure=dict(LoadComplete=True, RequestReady=True, phase='PLAYING'),
+                    postTransition=dict(LoadComplete=False, RequestReady=False))
+
+    def doc(self, sample='sample1', events=None, window=None, build='old', env='PUBLISHED'):
+        result = dict(kind='DE_LIVEOPS_HEALTH', schemaVersion=1, sampleId=sample,
+                      worldId='world', environment=env, buildId=build, observedAtUtcMs=1000000,
+                      coverage='RESILIENCE_V1', resilienceVersion=1,
+                      resilienceEvents=events or [], groups=[], activeProfiles={})
+        if window is not None:
+            result['resilienceWindow'] = window
+        return result
+
+    def window(self, seq=1, at=1000000, counters=None, active=1):
+        return dict(producerId='producer1', generation=1, sequence=seq,
+                    windowStartedAtUtcMs=at-60000, windowEndedAtUtcMs=at,
+                    counters=counters or [], activeSessions=active, droppedEvents=0,
+                    droppedWindows=0, droppedCounters=0, reportingEnabled=True,
+                    countersEnabled=True)
+
+    def counter(self, metric, value, operation='ALL'):
+        return dict(metric=metric, operation=operation, value=value)
+
+    def rows(self, table):
+        with self.archive.connect() as db:
+            return db.execute('SELECT * FROM ' + table).fetchall()
+
+    def test_event_identity_dedup_and_build_independent_root(self):
+        event = self.event()
+        self.archive.ingest(self.doc(events=[event]))
+        self.archive.ingest(self.doc('second', events=[event]))
+        other = self.event('event2', 'new')
+        self.archive.ingest(self.doc('newdoc', events=[other], build='new'))
+        with self.archive.connect() as db:
+            rows = db.execute('SELECT root_fingerprint,fingerprint FROM resilience_events').fetchall()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0][0], rows[1][0])
+            self.assertNotEqual(rows[0][1], rows[1][1])
+
+    def test_conflicting_event_id_rolls_back_whole_document(self):
+        self.archive.ingest(self.doc(events=[self.event()]))
+        changed = self.event()
+        changed['code'] = 'DIFFERENT'
+        with self.assertRaisesRegex(ValueError, 'RESILIENCE_EVENT_CONFLICT'):
+            self.archive.ingest(self.doc('conflict', events=[self.event('fresh'), changed]))
+        self.assertEqual(len(self.rows('resilience_events')), 1)
+        self.assertEqual(len(self.rows('documents')), 1)
+
+    def test_privacy_allowlist_rejects_payload_before_persistence(self):
+        cases = [dict(payload={'gold': 'SENTINEL_SECRET'}),
+                 dict(valueShape={'raw': 'SENTINEL_SECRET'}),
+                 dict(itemPath='characters[SENTINEL_SECRET]'),
+                 dict(preFailure={'PayloadJson': 'SENTINEL_SECRET'})]
+        for index, values in enumerate(cases):
+            with self.subTest(index=index):
+                event = dict(self.event('privacy'+str(index)), **values)
+                with self.assertRaises(ValueError):
+                    self.archive.ingest(self.doc('private'+str(index), events=[event]))
+        self.assertEqual(len(self.rows('documents')), 0)
+        self.assertNotIn('SENTINEL_SECRET', self.path.read_bytes().decode(errors='ignore'))
+
+    def test_pre_failure_is_preserved_and_distinct_from_transition(self):
+        self.archive.ingest(self.doc(events=[self.event()]))
+        with self.archive.connect() as db:
+            raw = json.loads(db.execute('SELECT body FROM resilience_events').fetchone()[0])
+        self.assertTrue(raw['preFailure']['RequestReady'])
+        self.assertFalse(raw['postTransition']['RequestReady'])
+
+    def test_minimum_sample_and_one_percent_boundary(self):
+        for seq, completed, failed in ((1, 99, 2), (2, 100, 1), (3, 100, 2)):
+            at = 1000000 + seq * 1000000
+            counters = [self.counter('request_completed', completed, 'PickLeagueRewardChest'),
+                        self.counter('request_failed', failed, 'PickLeagueRewardChest')]
+            self.archive.ingest(self.doc('window'+str(seq), window=self.window(seq, at, counters)))
+            self.engine.tick(self.archive, now=at/1000)
+            with self.archive.connect() as db:
+                count = db.execute("SELECT COUNT(*) FROM resilience_notices WHERE kind='RATE:requestErrorRate'").fetchone()[0]
+            self.assertEqual(count, 1 if seq == 3 else 0)
+
+    def test_watch_mode_uses_30_and_finishes_after_two_hours(self):
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        engine = ResilienceEngine(config=cfg)
+        self.archive.resilience = engine
+        counters = [self.counter('request_completed', 30, 'PickLeagueRewardChest'),
+                    self.counter('request_slow', 2, 'PickLeagueRewardChest')]
+        self.archive.ingest(self.doc(window=self.window(1, 1000000, counters)))
+        engine.tick(self.archive, now=1000)
+        with self.archive.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM resilience_notices WHERE kind='RATE:slowResponseRate'").fetchone()[0], 1)
+        engine.tick(self.archive, now=1000+7201)
+        # No traffic is insufficient evidence; it must not become a zero-rate recovery.
+        self.assertEqual(self.engine.status(self.archive)['rules'], [])
+
+    def test_duplicate_counter_window_is_not_counted_twice(self):
+        window = self.window(counters=[self.counter('commit_exhausted', 1, 'WRITE')])
+        self.archive.ingest(self.doc(window=window))
+        self.archive.ingest(self.doc('duplicate-window', window=window))
+        self.assertEqual(len(self.rows('resilience_windows')), 1)
+        self.engine.tick(self.archive, now=1000)
+        with self.archive.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM resilience_notices WHERE kind='CREDIT_EXHAUSTED'").fetchone()[0], 1)
+
+    def test_terminal_is_immediate_without_samples(self):
+        event = self.event(event_type='TERMINAL')
+        event['terminalTransitionLocation'] = 'Shared/Persistence/PlayerDBManagerComponent.mlua:851'
+        self.archive.ingest(self.doc(events=[event]))
+        with self.archive.connect() as db:
+            body = json.loads(db.execute('SELECT body FROM alerts').fetchone()[0])
+        self.assertIn('SEV1', body['content'])
+        self.assertIn('PB2', body['content'])
+        self.assertEqual(body['allowed_mentions'], {'parse': []})
+
+    def test_patch_without_traffic_cannot_verify_and_recurrence_regresses(self):
+        self.archive.ingest(self.doc(events=[self.event()]))
+        root = self.engine.status(self.archive)['rules'][0]['rootFingerprint']
+        self.engine.mark_patched(self.archive, root, 'fixed', 'local-operator', now=1001)
+        verdict = self.engine.verify(self.archive, root, now=1001+4*86400)
+        self.assertFalse(verdict['verified'])
+        self.assertEqual(verdict['reason'], 'INSUFFICIENT_COVERAGE')
+        old = self.event('late-old')
+        self.archive.ingest(self.doc('late-old-doc', events=[old]))
+        self.assertEqual(self.engine.status(self.archive)['rules'][0]['state'], 'PATCHED')
+        recurrence = self.event('fixed-event', 'fixed')
+        recurrence['occurredAtUtcMs'] = 1002000
+        self.archive.ingest(self.doc('fixed-doc', events=[recurrence], build='fixed'))
+        self.assertEqual(self.engine.status(self.archive)['rules'][0]['state'], 'REGRESSED')
+
+    def test_heartbeat_gap_is_observation_loss_not_server_death(self):
+        self.archive.ingest(self.doc(window=self.window()))
+        self.engine.tick(self.archive, now=1299)
+        self.assertEqual(len(self.rows('resilience_notices')), 0)
+        self.engine.tick(self.archive, now=1300)
+        with self.archive.connect() as db:
+            row = db.execute('SELECT body FROM alerts').fetchone()
+        self.assertIn('OBSERVATION_GAP', row[0])
+        self.assertNotIn('SERVER_DEAD', row[0])
+
+    def test_maker_filter_keeps_archive_without_sending_or_deleting(self):
+        doc = self.doc(events=[dict(self.event(), env='MAKER')], env='MAKER')
+        self.archive.ingest(doc)
+        worker = DiscordWorker(self.archive, 'https://discord.com/api/webhooks/123/test',
+                               lambda _: self.fail('Maker was sent to published channel'),
+                               environments={'PUBLISHED'})
+        with self.archive.connect() as db:
+            db.execute('UPDATE alerts SET due=0')
+        self.assertEqual(worker.tick(0), 'FILTERED_ENV')
+        self.assertEqual(len(self.rows('resilience_events')), 1)
+        self.assertEqual(len(self.rows('alerts')), 1)
+
+    def test_invalid_config_reload_preserves_last_good(self):
+        path = Path(self.temp.name) / 'rules.json'
+        path.write_text(json.dumps(DEFAULT_CONFIG), encoding='utf-8')
+        engine = ResilienceEngine(config_path=path)
+        old = copy.deepcopy(engine.config)
+        path.write_text('{"minimum_samples":0}', encoding='utf-8')
+        self.assertFalse(engine.reload_configuration())
+        self.assertEqual(engine.config, old)
+
+    def market(self, serial, code, producer='instance1', at=None, build='old'):
+        event = self.event('market-'+str(serial), build)
+        event.update(ruleId='MARKET.PERIODIC_SETTLEMENT', domain='Market', code=code,
+                     producerId=producer, detailCode='SYNTHETIC_'+code,
+                     occurredAtUtcMs=(1000+serial*90)*1000 if at is None else at*1000)
+        self.archive.ingest(self.doc('marketdoc-'+str(serial), events=[event], build=build))
+
+    def test_market_three_transients_reset_and_neutral_skips(self):
+        self.market(1, '1000001')
+        self.market(2, '1000004')
+        self.assertFalse(self.rows('alerts'))
+        self.market(3, 'NO_CHANGE')
+        self.market(4, '1000006')
+        self.market(5, '1000001')
+        self.assertFalse(self.rows('alerts'))
+        self.market(6, '1000004')
+        self.assertEqual(len(self.rows('alerts')), 1)
+        self.assertEqual(len(self.rows('resilience_market')), 1)
+
+    def test_market_immediate_coalesces_instances_builds_and_edits_one_message(self):
+        self.market(1, '1000005', at=1000)
+        calls = []
+        worker = DiscordWorker(self.archive, 'https://discord.com/api/webhooks/123/test',
+                               lambda body: (calls.append(json.loads(body)) or (200, '{"id":"456"}', {})))
+        self.assertEqual(worker.tick(1000), 'SENT')
+        self.market(2, '1000005', 'instance2', at=1090, build='new')
+        self.assertEqual(len(self.rows('alerts')), 1)
+        self.assertEqual(worker.tick(1090), 'SENT')
+        self.assertEqual(len(calls), 2)
+        self.assertIn('servers=2 occurrences=2', calls[-1]['content'])
+        with self.archive.connect() as db:
+            self.assertEqual(db.execute('SELECT message_id,revision,delivered_revision FROM alerts').fetchone(), ('456', 2, 2))
+
+    def test_market_repeated_ack_never_advances_streak(self):
+        self.market(1, '1000001', at=1000)
+        event = self.event('market-1')
+        event.update(ruleId='MARKET.PERIODIC_SETTLEMENT', domain='Market', code='1000001',
+                     producerId='instance1', detailCode='SYNTHETIC_1000001', occurredAtUtcMs=1000000)
+        self.archive.ingest(self.doc('duplicate-market', events=[event]))
+        with self.archive.connect() as db:
+            self.assertEqual(db.execute('SELECT streak FROM resilience_market_state').fetchone()[0], 1)
+
+    def test_market_late_success_does_not_reset_newer_failure(self):
+        self.market(1, '1000001', at=1000)
+        self.market(2, '1000004', at=1090)
+        self.market(3, 'SUCCESS', at=900)
+        self.market(4, '1000006', at=1180)
+        self.assertEqual(len(self.rows('alerts')), 1)
+
+    def test_market_coalescing_is_thirty_minutes_from_first_alert(self):
+        self.market(1, 'MARKET_CATALOG_INVALID', at=1799)
+        self.market(2, 'MARKET_CATALOG_INVALID', 'instance2', at=1801)
+        self.assertEqual(len(self.rows('alerts')), 1)
+        self.market(3, 'MARKET_CATALOG_INVALID', 'instance3', at=3599)
+        self.assertEqual(len(self.rows('alerts')), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

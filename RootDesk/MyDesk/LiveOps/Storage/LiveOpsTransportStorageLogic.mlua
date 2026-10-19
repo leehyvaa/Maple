@@ -117,6 +117,7 @@ script LiveOpsTransportStorageLogic extends Logic
 		end
 		-- Authorization may also yield; evaluate the deadline after that final check.
 		if caseRequest and _UtcSchedulePolicyLogic:NowUtcMs()>=expiresAt then return {ok=false,code="CASE_EXPIRED"} end
+		if _LiveOpsHttpBudgetLogic ~= nil and not _LiveOpsHttpBudgetLogic:TryAcquire("EXISTING") then return {ok=false,code="HTTP_BUDGET_DEFERRED"} end
 		local ok,result=pcall(function()
 			local response=_HttpService:PostAndWait(config.url.."/"..route,raw,HttpContentType.ApplicationJson,{Authorization="Bearer "..config.token})
 			return _HttpService:JSONDecode(response)
@@ -155,6 +156,30 @@ script LiveOpsTransportStorageLogic extends Logic
 	method boolean Send(table document)
 		-- An acknowledgement must name the exact immutable document before a caller advances.
 		return self:SendWithReceipt(document).ok == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SendCachedRaw(string raw, string sampleId)
+		-- Resilience batches may reuse a verified warm cache only; never read private configuration on this path.
+		if self._T.configStatus ~= "VALID" or self._T.config == nil or self._T.config.enabled ~= true
+			or (self._T.nextConfig or 0) <= _UtilLogic.ElapsedSeconds then
+			return {ok=false, attempted=false, code="TRANSPORT_CACHE_COLD"}
+		end
+		if #raw > 65536 or sampleId == "" then return {ok=false, attempted=false, code="ARCHIVE_TOO_LARGE"} end
+		local config = self._T.config
+		if config.worldId ~= Environment.WorldId or (not Environment:IsPublishedPlay() and config.allowMaker ~= true) then
+			return {ok=false, attempted=false, code="TRANSPORT_ENV_DISABLED"}
+		end
+		if not _LiveOpsHttpBudgetLogic:TryAcquire("REPORTER") then return {ok=false, attempted=false, code="HTTP_BUDGET_DEFERRED"} end
+		local ok, result = pcall(function()
+			local response = _HttpService:PostAndWait(config.url .. "/ingest", raw, HttpContentType.ApplicationJson,
+				{Authorization="Bearer " .. config.token})
+			return _HttpService:JSONDecode(response)
+		end)
+		if not ok or type(result) ~= "table" or result.ok ~= true or result.ackId ~= sampleId then
+			return {ok=false, attempted=true, code="ARCHIVE_ACK_UNCONFIRMED"}
+		end
+		return {ok=true, attempted=true, ackId=sampleId}
 	end
 
 	@ExecSpace("ServerOnly")

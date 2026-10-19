@@ -414,6 +414,20 @@ class DiscordTests(unittest.TestCase):
             assert(not string.find(body.description,'로딩',1,true), 'save failure was mislabeled as login failure')
         ''')
 
+    def test_write_uncertain_title_is_distinct_from_login_failure(self):
+        self.lua.execute('''
+            local row=incidentRecord();row.outcome='TERMINAL';row.originEventType='WRITE_UNCERTAIN'
+            row.requestKind='PickLeagueRewardChest';row.nativeWriteCode=1000001;row.confirmationReadCode=1000006
+            row.terminalTransitionLocation='Shared/Persistence/PlayerDBManagerComponent.mlua:851'
+            local body=_HttpService:JSONDecode(d:IncidentPayload(row)).embeds[1]
+            assert(string.find(body.title,'저장 결과 미확정',1,true))
+            local requestFound=false
+            for _,field in ipairs(body.fields) do
+              if field.name=='원인 / 요청 종류' then requestFound=string.find(field.value,'PickLeagueRewardChest',1,true)~=nil end
+            end
+            assert(requestFound)
+        ''')
+
     def test_late_inquiry_read_cannot_start_delivery_in_next_runtime(self):
         self.lua.execute('''
             local before=saved;local claims=0

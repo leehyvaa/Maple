@@ -1,0 +1,26 @@
+@Logic
+script LiveOpsHttpBudgetLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean TryAcquire(string lane)
+		-- Bound actual HTTP starts across local LiveOps producers; the native quota scope is unspecified.
+		local now = _UtilLogic.ElapsedSeconds
+		local recent, reporter = {}, 0
+		for _, value in ipairs(self._T.starts or {}) do
+			if now - value.at < 60 and now >= value.at then
+				table.insert(recent, value)
+				if value.lane == "REPORTER" then reporter += 1 end
+			end
+		end
+		self._T.starts = recent
+		if #recent >= 90 or (lane == "REPORTER" and reporter >= 30) then return false end
+		table.insert(recent, {at=now, lane=lane == "REPORTER" and "REPORTER" or "EXISTING"})
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- A new engine play session starts a fresh volatile limiter.
+		self._T.starts = nil
+	end
+end
