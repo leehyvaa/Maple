@@ -455,6 +455,8 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		_StarterWeaponUILogic:InstallSnapshot(self.Snapshot)
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
+		self._T.waitOwner = {active=true, waitReads=self._T.shopOrder ~= nil and (self._T.shopOrder.recoveryReads or 0) or 0}
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
 		self.Category = "PACKAGE"
@@ -465,6 +467,7 @@ script ShopUILogic extends Logic
 		self.PendingGetShopId = ""
 		self.PendingPurchaseId = ""
 		self:CloseConfirmPopup()
+		if self._T.shopOrder ~= nil then self:TrackShopOrder() end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.001")
 		self:BringChromeForward()
 		-- The frame, header and tabs render in this call; product cards fill after the menu swap.
@@ -511,6 +514,7 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		_StarterWeaponUILogic:Dispose()
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		if self._T.shopOrder ~= nil then self._T.shopOrder.retryReady = false end
 		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
@@ -524,6 +528,17 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void QueryPurchaseRecovery()
 		-- Reconcile with bounded reads, then expose only an explicit original-order recheck.
+		local heldOrder = self._T.shopOrder
+		if heldOrder ~= nil and heldOrder.waitArmed then
+			self.PurchaseInFlight = false
+			heldOrder.retryReady = false
+			self.PendingPurchaseId = heldOrder.requestId
+			self:CloseConfirmPopup()
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+			self:ScheduleShopRead()
+			self:Render()
+			return
+		end
 		self.PurchaseInFlight = false
 		self.PendingPurchaseId = ""
 		local bridge = self:GetBridge()
@@ -550,6 +565,7 @@ script ShopUILogic extends Logic
 			self._T.shopNeedsRefresh = false; self:Refresh(); return
 		end
 		if order == nil or order.retryReady == true then return end
+		if order.waitArmed then return end
 		order.elapsed = (order.elapsed or 0) + delta
 		if order.elapsed >= _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then
 			order.elapsed = 0
@@ -572,7 +588,97 @@ script ShopUILogic extends Logic
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.003")
 		local requestId = "shop-get-" .. _UtilLogic:NewGuid()
 		self.PendingGetShopId = requestId
+		self:TrackShopRead(requestId)
 		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackShopRead(string requestId)
+		-- Ordinary shop reads have a finite display owner; a purchase keeps its separate receipt contract.
+		local owner = self._T.waitOwner
+		if owner == nil then owner = {active=true} self._T.waitOwner = owner end
+		local capturedOrder = self._T.shopOrder
+		local current = function() return self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable and self._T.shopOrder == capturedOrder end
+		local recover = function()
+			if self.PendingGetShopId ~= "" then return end
+			if capturedOrder ~= nil and capturedOrder.waitArmed and (owner.waitReads or 0) >= 1 then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+				return
+			end
+			if not _UIRequestWaitLogic:DeferRead(owner, {current=current, read=function() self:Refresh() end}) then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			end
+		end
+		_UIRequestWaitLogic:Track(owner, "GetShop", requestId, {
+			visual=function() if current() and self.PendingGetShopId == requestId then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading") end end,
+			expired=function()
+				if not current() or self.PendingGetShopId ~= requestId then return end
+				self.PendingGetShopId = ""
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+				recover()
+			end, late=function() if current() then recover() end end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleShopRead()
+		-- Reconciliation reads are coalesced and finite; neither confirmation nor timeout resubmits a purchase.
+		local owner = self._T.waitOwner
+		if owner == nil or owner.active == false or not self.ScreenRoot.Enable or self.PendingGetShopId ~= "" then return end
+		local order = self._T.shopOrder
+		if order ~= nil and order.waitArmed and (owner.waitReads or 0) >= 1 then return end
+		local current = function() return self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
+		if not _UIRequestWaitLogic:DeferRead(owner, {current=current, read=function()
+			if self._T.shopOrder ~= nil then self._T.shopOrder.recoveryReads = owner.waitReads end
+			self:Refresh()
+		end}) then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackShopOrder()
+		-- The immutable order survives visual timeout and navigation until a real result or account proof arrives.
+		local order, owner = self._T.shopOrder, self._T.waitOwner
+		if order == nil or owner == nil or not _UIRequestWaitLogic:Enabled() then return end
+		order.waitToken = "shop-wait:" .. _UtilLogic:NewGuid()
+		local current = function() return self._T.shopOrder == order and self._T.waitOwner == owner and owner.active and self.ScreenRoot.Enable end
+		order.waitArmed = _UIRequestWaitLogic:Track(owner, "PurchaseShop", order.waitToken, {
+			visual=function()
+				if current() then
+					self.PurchaseInFlight = false
+					self:CloseConfirmPopup()
+					self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+					self:Render()
+				end
+			end,
+			expired=function() if current() then self:QueryPurchaseRecovery() end end})
+		if order.waitArmed then self.PendingPurchaseId = order.requestId end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AcceptShopWriteConfirmation(string requestId, string requestOperation, string storageOperation)
+		-- Only SHOP_PURCHASE is a complete account-local business outcome; shared market stages are excluded.
+		local order = self._T.shopOrder
+		if storageOperation ~= "SHOP_PURCHASE" or order == nil or order.requestId ~= requestId then return end
+		if requestOperation ~= "RequestPurchaseShopProduct" and requestOperation ~= "PurchaseShop" then return end
+		if self._T.waitOwner ~= nil and order.waitToken ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, order.waitToken) end
+		self._T.shopOrder = nil
+		self.PurchaseInFlight, self.PendingPurchaseId = false, ""
+		self.PendingGetShopId = ""
+		self._T.shopNeedsRefresh = true
+		if self.ScreenRoot.Enable then
+			self:CloseConfirmPopup()
+			self._T.shopNeedsRefresh = false
+			self:ScheduleShopRead()
+			self:Render()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPersistenceWriteConfirmed(PersistenceWriteConfirmedEvent event)
+		-- A server account-write proof is distinct from an application success or paid-provider acknowledgement.
+		self:AcceptShopWriteConfirmation(event.RequestId, event.RequestOperation, event.StorageOperation)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1059,6 +1165,7 @@ script ShopUILogic extends Logic
 		-- Updates client presentation state for purchase selected.
 		local order = self._T.shopOrder
 		if order ~= nil then
+			if order.waitArmed then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading") return end
 			local bridge = self:GetBridge()
 			if order.retryReady ~= true or bridge == nil then return end
 			order.retryReady = false; order.elapsed = 0; order.automaticRecoveryReads = 0
@@ -1116,6 +1223,8 @@ script ShopUILogic extends Logic
 		self.PendingGetShopId = ""
 		self.PendingPurchaseId = requestId
 		self._T.shopOrder = {requestId=requestId,productId=product.productId,product=product,quantity=quantity,elapsed=0,retryReady=false}
+		if self._T.waitOwner ~= nil then self._T.waitOwner.waitReads = 0 end
+		self:TrackShopOrder()
 		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, requestId)
 	end
 
@@ -1365,6 +1474,7 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by shop ui logic.
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		_StarterWeaponUILogic:Dispose()
 		if self.Handlers == nil then
 			return
@@ -1414,12 +1524,16 @@ script ShopUILogic extends Logic
 			return
 		end
 		if operation == "GetShop" then
+			if self._T.waitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.waitOwner, envelope.clientActionId or "") end
 			local expectedId = tostring(self.PendingGetShopId or "")
 			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
 			self.PendingGetShopId = ""
 		elseif operation == "PurchaseShop" then
 			local expectedId = tostring(self.PendingPurchaseId or "")
 			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			if self._T.shopOrder ~= nil and self._T.shopOrder.waitToken ~= nil and self._T.waitOwner ~= nil then
+				_UIRequestWaitLogic:Resolve(self._T.waitOwner, self._T.shopOrder.waitToken)
+			end
 			self.PendingPurchaseId = ""
 		end
 		if operation == "ClaimStarterWeapon" then _StarterWeaponUILogic.Waiting = false end
@@ -1457,12 +1571,13 @@ script ShopUILogic extends Logic
 		end
 		if self.Snapshot == nil or (payload.shop.resourceDataVersion or 0) >= (self.Snapshot.resourceDataVersion or 0) then self.Snapshot = payload.shop end
 		if operation == "GetShop" and self._T.shopOrder ~= nil then
-			self.PendingPurchaseId = ""
 			self.PurchaseInFlight = false
-			self._T.shopOrder.retryReady = true
+			self.PendingPurchaseId = self._T.shopOrder.waitArmed and self._T.shopOrder.requestId or ""
+			self._T.shopOrder.retryReady = not self._T.shopOrder.waitArmed
 			self.SelectedProductId = self._T.shopOrder.productId
 			self.SelectedQuantity = self._T.shopOrder.quantity
-			if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = true end
+			if self._T.shopOrder.waitArmed then self:CloseConfirmPopup()
+			elseif isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = true end
 		elseif operation == "PurchaseShop" then self._T.shopOrder = nil end
 		self:RebuildVisibleProducts()
 		if operation == "PurchaseShop" or operation == "WorldShopCrystal" then
@@ -1534,6 +1649,7 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		_StarterWeaponUILogic:ResetSession()
+		if self._T.waitOwner ~= nil then self._T.waitOwner.active = false _UIRequestWaitLogic:Close(self._T.waitOwner) end
 		if self._T.shopOrder ~= nil then self._T.shopOrder.retryReady = false end
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every

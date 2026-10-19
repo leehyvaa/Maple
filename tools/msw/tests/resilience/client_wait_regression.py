@@ -16,6 +16,7 @@ class ClientWaitTests(unittest.TestCase):
         for name in ('UIRequestWaitLogic', 'UIScreenRequestSessionLogic', 'AccountMaintenanceOverlayLogic'):
             cls.h.load_class(name)
         cls.h.load_class('LiveOpsEventBoardUILogic', {'TrackBoardRead', 'Refresh'})
+        cls.h.load_class('ShopUILogic', {'TrackShopRead', 'TrackShopOrder', 'AcceptShopWriteConfirmation', 'QueryPurchaseRecovery', 'Refresh'})
 
     def setUp(self):
         self.lua.execute('''
@@ -144,6 +145,41 @@ class ClientWaitTests(unittest.TestCase):
           waiters:Advance(2);waiters:Advance(10)
           assert(reads==3 and board.LatestRequestId=='')
           assert(board.StatusText.Text=='ui.support.domain_unavailable' and not board.EnterButton.Entity.Enable)
+          assert(next(waiters.PendingReads)==nil)
+        ''')
+
+    def test_shop_unknown_order_never_replays_and_matching_account_proof_refreshes(self):
+        self.check('''
+          local shop=_ShopUILogic;local reads=0;local serial=0
+          shop._T={waitOwner={active=true},shopOrder={requestId='order',productId='item',quantity=1}}
+          shop.ScreenRoot={Enable=true};shop.StatusText={Text=''};shop.ConfirmPopup={Enable=true}
+          shop.PurchaseInFlight=true;shop.PendingGetShopId='';shop.PendingPurchaseId='order'
+          shop.Render=function()end;shop.CloseConfirmPopup=function()shop.ConfirmPopup.Enable=false end
+          _UtilLogic={NewGuid=function()serial=serial+1 return tostring(serial)end}
+          _UserService={LocalPlayer={GetComponent=function()return {}end}}
+          _GameRequestBridgeSeasonLogic={RequestGetShop=function()reads=reads+1 end,
+            RequestPurchaseShopProduct=function()error('MUTATION_REPLAY')end}
+          shop:TrackShopOrder();waiters:Advance(2)
+          assert(not shop.PurchaseInFlight and not shop.ConfirmPopup.Enable)
+          waiters:Advance(8);assert(shop._T.shopOrder~=nil and shop.PendingPurchaseId=='order')
+          waiters:Advance(2);waiters:Advance(10)
+          assert(reads==1 and next(waiters.PendingReads)==nil)
+          shop:AcceptShopWriteConfirmation('order','RequestPurchaseShopProduct','MARKET_BID_DEBIT')
+          assert(shop._T.shopOrder~=nil)
+          shop:AcceptShopWriteConfirmation('different','RequestPurchaseShopProduct','SHOP_PURCHASE')
+          assert(shop._T.shopOrder~=nil)
+          shop:AcceptShopWriteConfirmation('order','RequestPurchaseShopProduct','SHOP_PURCHASE')
+          assert(shop._T.shopOrder==nil and shop.PendingPurchaseId=='')
+          waiters:Advance(2);assert(reads==2 and not shop.PurchaseInFlight)
+        ''')
+
+    def test_shop_confirmation_while_closed_does_not_reopen_or_issue_read(self):
+        self.check('''
+          local shop=_ShopUILogic
+          shop._T={waitOwner={active=false},shopOrder={requestId='closed-order'}}
+          shop.ScreenRoot={Enable=false};shop.PendingGetShopId='old';shop.PendingPurchaseId='closed-order'
+          shop:AcceptShopWriteConfirmation('closed-order','RequestPurchaseShopProduct','SHOP_PURCHASE')
+          assert(shop._T.shopOrder==nil and shop._T.shopNeedsRefresh and not shop.ScreenRoot.Enable)
           assert(next(waiters.PendingReads)==nil)
         ''')
 
