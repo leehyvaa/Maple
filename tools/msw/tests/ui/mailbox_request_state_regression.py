@@ -15,6 +15,7 @@ from mlua_test_harness import create_harness, method_bodies, lower_compound_assi
 class MailboxRequestStateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class("MailboxUILogic")
         self.h.load_class("PresentationCopyCatalogLogic")
         self.lua = self.h.lua
@@ -55,6 +56,7 @@ class MailboxRequestStateRegression(unittest.TestCase):
                 BeginRequest=function(_,operation,id) return id end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function()return {UI_REQUEST_TIMEOUT_SECONDS=10}end}
+            _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)
                 return _HttpService:JSONDecode(raw)
             end,DecodeObject=function(_,raw)
@@ -167,26 +169,30 @@ class MailboxRequestStateRegression(unittest.TestCase):
         self.assertTrue(self.lua.globals().ui.ReadButton.Entity.Enable)
         self.assertEqual(self.lua.globals().sends.read, 0)
 
-    def test_lost_claim_reconciles_once_without_replaying_then_tab_can_retry(self):
+    def test_lost_claim_retains_identity_and_reserves_last_read_for_confirmation(self):
         self.lua.execute('''
-            ui:ClaimAttachment();local old=pendingId('ClaimGeneralMail');ui:OnUpdate(11)
+            ui:ClaimAttachment();local old=pendingId('ClaimGeneralMail')
+            _UIRequestWaitLogic:Advance(2);assert(ui.StatusText.Text=='ui.support.loading')
+            _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
             assert(sends.claim==1 and sends.query==1 and not ui:CanSendMailboxAction())
-            response('ClaimGeneralMail',old,true,'OK')
-            assert(not ui:CanSendMailboxAction(),'old claim bypassed the recovery read')
-            for i=1,100 do ui:OnUpdate(11)end
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(100)
             assert(sends.query==1 and sends.claim==1,'unbounded automatic recovery')
-            assert(ui.StatusText.Text:find('REQUEST_TIMEOUT',1,true))
-            ui:SelectSource('GENERAL');assert(sends.query==2)
+            assert(ui._T.mailPendingIntents.GENERAL.requestId==old)
+            ui:ObserveMailboxConfirmation(old,'MARKET_BID_DEBIT','ACCOUNT')
+            assert(ui._T.mailPendingIntents.GENERAL~=nil)
+            ui:ObserveMailboxConfirmation(old,'GENERAL_MAIL_CLAIM','ACCOUNT')
+            _UIRequestWaitLogic:Advance(2);assert(sends.query==2)
+            ui.Mails[1].claimed=true
             response('GetGeneralMail',pendingId('GetGeneralMail'),true,'OK')
             assert(ui:CanSendMailboxAction())
         ''')
 
     def test_successful_recovery_read_releases_guard_and_resets_budget(self):
         self.lua.execute('''
-            ui:MarkRead();ui:OnUpdate(11)
+            ui:MarkRead();_UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
             response('GetGeneralMail',pendingId('GetGeneralMail'),true,'OK')
             ui:SelectMail(1);assert(ui:CanSendMailboxAction())
-            ui:MarkRead();ui:OnUpdate(11)
+            ui:MarkRead();_UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
             assert(sends.query==2 and sends.read==2)
         ''')
 
@@ -225,6 +231,45 @@ class MailboxRequestStateRegression(unittest.TestCase):
             assert(#entries==1 and entries[1].itemId=='gold' and entries[1].amount==3000)
         ''')
 
+    def test_market_claim_requires_shared_business_proof_and_uses_reserved_read(self):
+        self.prepare_market_refund_mail()
+        self.lua.execute('''
+            ui:ClaimAttachment();local id=pendingId('ClaimMarketAcquisition')
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2);_UIRequestWaitLogic:Advance(10)
+            assert(sends.claim==1 and sends.query==1 and ui._T.mailPendingIntents.MARKET~=nil)
+            ui:ObserveMailboxConfirmation(id,'MARKET_ACQUIRE','ACCOUNT')
+            assert(ui._T.mailPendingIntents.MARKET~=nil)
+            ui:ObserveMailboxConfirmation('other','MARKET_ACQUIRE','MARKET_ENTITLEMENTS')
+            assert(sends.query==1)
+            ui:ObserveMailboxConfirmation(id,'MARKET_ACQUIRE','MARKET_ENTITLEMENTS')
+            _UIRequestWaitLogic:Advance(2);assert(sends.query==2 and sends.claim==1)
+            marketResponse('GetMarketMailbox',pendingId('GetMarketMailbox'),{})
+            assert(ui._T.mailPendingIntents.MARKET==nil and #overlays==0)
+        ''')
+
+    def test_proof_after_source_change_does_not_replace_current_tab_or_query(self):
+        self.prepare_market_refund_mail()
+        self.lua.execute('''
+            ui:ClaimAttachment();local id=pendingId('ClaimMarketAcquisition')
+            ui:SelectSource('GENERAL');local reads=sends.query
+            ui:ObserveMailboxConfirmation(id,'MARKET_ACQUIRE','MARKET_ENTITLEMENTS')
+            assert(ui.CurrentSource=='GENERAL' and sends.query==reads and #ui.Mails==0)
+            assert(ui._T.mailPendingIntents.MARKET==nil and #overlays==0)
+        ''')
+
+    def test_off_keeps_finite_mail_cleanup_and_resumes_confirmed_read_once_on(self):
+        self.lua.execute('''
+            local enabled=false
+            _ResiliencePolicyLogic.IsClientWaitRecoveryEnabled=function()return enabled end
+            ui:ClaimAttachment();local id=pendingId('ClaimGeneralMail')
+            _UIRequestWaitLogic:Advance(2);assert(ui.StatusText.Text=='ui.support.loading')
+            _UIRequestWaitLogic:Advance(8);assert(sends.query==0 and sends.claim==1)
+            ui:ObserveMailboxConfirmation(id,'GENERAL_MAIL_CLAIM','ACCOUNT')
+            assert(sends.query==0)
+            enabled=true;ui:OnUpdate(.1);_UIRequestWaitLogic:Advance(2);ui:OnUpdate(.1)
+            assert(sends.query==1 and sends.claim==1)
+        ''')
+
     def test_mixed_claim_all_does_not_duplicate_member_reveal_in_item_overlay(self):
         self.prepare_market_refund_mail()
         self.lua.execute('''
@@ -240,10 +285,13 @@ class MailboxRequestStateRegression(unittest.TestCase):
     def test_refresh_after_lost_refund_claim_does_not_replay_reward_animation(self):
         self.prepare_market_refund_mail()
         self.lua.execute('''
-            ui:ClaimAttachment();local id=pendingId('ClaimMarketAcquisition');ui:OnUpdate(11)
+            ui:ClaimAttachment();local id=pendingId('ClaimMarketAcquisition')
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
             assert(sends.claim==1 and sends.query==1)
             marketResponse('GetMarketMailbox',pendingId('GetMarketMailbox'),{})
             marketResponse('ClaimMarketAcquisition',id,{})
+            _UIRequestWaitLogic:Advance(2)
+            marketResponse('GetMarketMailbox',pendingId('GetMarketMailbox'),{})
             assert(#ui.Mails==0 and #overlays==0 and ui:CanSendMailboxAction())
         ''')
 

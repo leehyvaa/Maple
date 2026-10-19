@@ -375,6 +375,7 @@ script TransferMarketUILogic extends Logic
 		self.StatusText.Text = self._T.marketNotice or _PresentationCopyCatalogLogic:Text("ui.market.001")
 		self.LatestQueryRequestId = "market-query-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid()
 		self._T.marketRequestElapsed = 0
+		self:TrackMarketWait("QueryTransferMarket", self.LatestQueryRequestId)
 		self:RenderRequestControls()
 		if _GameRequestBridgeMarketLogic.RequestQueryTransferMarketPage ~= nil then
 			_GameRequestBridgeMarketLogic:RequestQueryTransferMarketPage(bridge, self.PageIndex,
@@ -382,6 +383,70 @@ script TransferMarketUILogic extends Logic
 		else
 			_GameRequestBridgeMarketLogic:RequestQueryTransferMarket(bridge, self.LatestQueryRequestId)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackMarketWait(string operation, string requestId)
+		local owner = self._T.marketWaitOwner
+		if owner == nil then owner = {active=true} self._T.marketWaitOwner = owner end
+		local visit = self.VisitGeneration
+		local current = function() return self._T.marketWaitOwner == owner and owner.active and self.VisitActive
+			and self.VisitGeneration == visit and self.ScreenRoot.Enable end
+		_UIRequestWaitLogic:Track(owner, operation, requestId, {
+			visual=function() if current() then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading") end end,
+			expired=function()
+				if not current() then return end
+				local owned = operation == "PlaceTransferBid" and self.LatestMutationRequestId == requestId
+					or operation == "QueryTransferMarket" and self.LatestQueryRequestId == requestId
+				if not owned then return end
+				if operation == "PlaceTransferBid" then self.LatestMutationRequestId = "" else self.LatestQueryRequestId = "" end
+				self._T.marketReady = false
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.loading")
+				pcall(function() self:RenderRequestControls() end)
+				self:ScheduleMarketRead()
+			end,
+			late=function() if current() then self:ScheduleMarketRead() end end})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleMarketRead()
+		local owner = self._T.marketWaitOwner
+		if owner == nil or not owner.active or not self.VisitActive or not self.ScreenRoot.Enable then return end
+		if self.LatestMutationRequestId ~= "" or self.LatestQueryRequestId ~= "" then return end
+		if self._T.marketPendingIntent ~= nil and (owner.waitReads or 0) >= 1 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			return
+		end
+		local visit = self.VisitGeneration
+		local current = function() return self._T.marketWaitOwner == owner and owner.active and self.VisitActive
+			and self.VisitGeneration == visit and self.ScreenRoot.Enable end
+		if _UIRequestWaitLogic:DeferRead(owner, {current=current,read=function() self:RequestMarketRefresh(true) end}) then
+			owner.confirmedRefresh = false
+		else
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.support.domain_unavailable")
+			if (owner.waitReads or 0) >= 2 then owner.confirmedRefresh = false end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveMarketBusinessConfirmation(string requestId, string requestOperation, string family)
+		local intent = self._T.marketPendingIntent
+		if family ~= "MARKET_BIDS" or requestOperation ~= "RequestPlaceTransferBid"
+			or intent == nil or intent.requestId ~= requestId then return end
+		self._T.marketPendingIntent = nil
+		if self.LatestMutationRequestId == requestId then self.LatestMutationRequestId = "" end
+		if not self.VisitActive or not self.ScreenRoot.Enable then return end
+		-- An earlier read cannot certify this newly completed shared transaction.
+		self.LatestQueryRequestId = ""
+		if self._T.marketWaitOwner ~= nil then self._T.marketWaitOwner.confirmedRefresh = true end
+		if self._T.marketWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.marketWaitOwner, requestId) end
+		self:ScheduleMarketRead()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMarketBusinessConfirmed(PersistenceBusinessConfirmedEvent event)
+		self:ObserveMarketBusinessConfirmation(event.RequestId, event.RequestOperation, event.Family)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -394,6 +459,7 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean CanPlaceBid()
 		-- Rendering, selection and RPC dispatch share the same pending/recovery/deadline gate.
+		if self._T.marketPendingIntent ~= nil then return false end
 		if not self.VisitActive or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable
 			or self._T.marketReady ~= true or self.LatestQueryRequestId ~= ""
 			or self.LatestMutationRequestId ~= "" then return false end
@@ -417,7 +483,8 @@ script TransferMarketUILogic extends Logic
 	method void OnUpdate(number delta)
 		-- Timeouts reconcile through bounded reads; local clock labels never poll storage every tick.
 		if not self.VisitActive or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
-		if self.LatestQueryRequestId ~= "" or self.LatestMutationRequestId ~= "" then
+		if self._T.marketWaitOwner ~= nil and self._T.marketWaitOwner.confirmedRefresh and _UIRequestWaitLogic:Enabled() then self:ScheduleMarketRead() end
+		if self._T.marketWaitOwner == nil and (self.LatestQueryRequestId ~= "" or self.LatestMutationRequestId ~= "") then
 			self._T.marketRequestElapsed = (self._T.marketRequestElapsed or 0) + math.max(0, delta)
 			if self._T.marketRequestElapsed >= _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS then
 				self.LatestQueryRequestId = ""
@@ -655,6 +722,9 @@ script TransferMarketUILogic extends Logic
 		self.LatestQueryRequestId = ""
 		self.LatestMutationRequestId = _SupportDiagnosticLogic:BeginRequest("PlaceTransferBid",
 			"market-bid-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid(), "LISTING", listing.listingId)
+		self._T.marketPendingIntent = {requestId=self.LatestMutationRequestId,listingId=listing.listingId,amount=self.BidAmount}
+		if self._T.marketWaitOwner ~= nil then self._T.marketWaitOwner.waitReads = 0 end
+		self:TrackMarketWait("PlaceTransferBid", self.LatestMutationRequestId)
 		self._T.marketRequestElapsed = 0
 		self:RenderRequestControls()
 		_GameRequestBridgeMarketLogic:RequestPlaceTransferBid(bridge, listing.listingId, self.BidAmount, self.LatestMutationRequestId)
@@ -664,6 +734,7 @@ script TransferMarketUILogic extends Logic
 	method void OnEndPlay()
 		-- Releases runtime resources owned by transfer market ui logic.
 		self:ResetMarketRequests(false)
+		self._T.marketPendingIntent = nil
 		if self.Handlers == nil then
 			return
 		end
@@ -749,6 +820,19 @@ script TransferMarketUILogic extends Logic
 			return
 		end
 		local requestId = envelope.clientActionId or ""
+		if self._T.marketWaitOwner ~= nil then _UIRequestWaitLogic:Resolve(self._T.marketWaitOwner, requestId) end
+		local rejected = { BID_STATE_CHANGED=true, BID_AMOUNT_INVALID=true, AUCTION_CLOSED=true,
+			OWN_LISTING_BID_FORBIDDEN=true, LISTING_NOT_AVAILABLE=true, RESOURCE_LOW_gold=true }
+		if operation == "PlaceTransferBid" and self._T.marketPendingIntent ~= nil
+			and self._T.marketPendingIntent.requestId == requestId and (envelope.ok or rejected[envelope.code or ""]) then
+			self._T.marketPendingIntent = nil
+			if self.LatestMutationRequestId ~= requestId then
+				self.LatestQueryRequestId = ""
+				if self._T.marketWaitOwner ~= nil then self._T.marketWaitOwner.confirmedRefresh = true end
+				self:ScheduleMarketRead()
+				return
+			end
+		end
 		if operation == "QueryTransferMarket" then
 			if requestId == "" or requestId ~= self.LatestQueryRequestId
 				or self.LatestMutationRequestId ~= "" then return end
@@ -764,7 +848,9 @@ script TransferMarketUILogic extends Logic
 			self._T.marketNoticeCode = envelope.code or ""
 			self.StatusText.Text = self._T.marketNotice
 			self:RenderRequestControls()
-			if operation == "PlaceTransferBid" then self:RequestMarketRefresh(true) end
+			if operation == "PlaceTransferBid" then
+				if self._T.marketPendingIntent ~= nil then self:ScheduleMarketRead() else self:RequestMarketRefresh(true) end
+			end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
@@ -775,7 +861,9 @@ script TransferMarketUILogic extends Logic
 			self.StatusText.Text = self._T.marketNotice
 			log_warning("DE-MARKET INVALID_PAYLOAD operation=" .. operation)
 			self:RenderRequestControls()
-			if operation == "PlaceTransferBid" then self:RequestMarketRefresh(true) end
+			if operation == "PlaceTransferBid" then
+				if self._T.marketPendingIntent ~= nil then self:ScheduleMarketRead() else self:RequestMarketRefresh(true) end
+			end
 			return
 		end
 		local selected = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
@@ -860,6 +948,8 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetMarketRequests(boolean active)
 		-- Invalidate all request ownership when this market visit enters or leaves.
+		if self._T.marketWaitOwner ~= nil then _UIRequestWaitLogic:Close(self._T.marketWaitOwner) end
+		self._T.marketWaitOwner = {active=active}
 		self.VisitGeneration += 1
 		self.VisitActive = active
 		self.LatestQueryRequestId = ""

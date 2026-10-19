@@ -16,6 +16,7 @@ from ui_request_ownership_regression import load_authored_handler
 class MarketRequestStateRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('UIRequestWaitLogic')
         self.h.load_class('UIScreenRequestSessionLogic')
         self.h.load_class('TransferMarketUILogic')
         load_authored_handler(self.h, 'TransferMarketUILogic', 'OnTransferMarketRequestResult')
@@ -25,6 +26,7 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui = _TransferMarketUILogic
             _UtilLogic.ElapsedSeconds = 100
             _UIScreenRequestSessionLogic.OperationsPolicy = {UI_REQUEST_TIMEOUT_SECONDS=12}
+            _ResiliencePolicyLogic={IsClientWaitRecoveryEnabled=function()return true end}
             _PresentationCopyCatalogLogic = {Text=function(_,key)return 'translated:'..key end,
                 FormatLegacy=function(_,text)return text end}
             _ClientDisplaySettingsLogic = {StatLabel=function(_,key)return key end,
@@ -225,18 +227,49 @@ class MarketRequestStateRegression(unittest.TestCase):
         self.lua.execute('''
             ui:PlaceBid()
             local old=bids[1].id
-            ui:OnUpdate(13)
+            _UIRequestWaitLogic:Advance(2)
+            assert(ui.StatusText.Text=='translated:ui.support.loading')
+            _UIRequestWaitLogic:Advance(8);_UIRequestWaitLogic:Advance(2)
             assert(#queries==2 and #bids==1 and not ui.BidButton.Enable)
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(100)
+            assert(#queries==2 and #bids==1 and ui._T.marketPendingIntent.requestId==old)
+            ui:ObserveMarketBusinessConfirmation(old,'RequestPlaceTransferBid','ALLIANCE_FINANCIAL')
+            ui:PlaceBid();assert(#bids==1)
+            ui:ObserveMarketBusinessConfirmation(old,'RequestPlaceTransferBid','MARKET_BIDS')
+            _UIRequestWaitLogic:Advance(2);assert(#queries==3 and #bids==1)
+            reply('QueryTransferMarket',queries[3],snapshot('A'))
+            ui:SelectRow(1);ui:PlaceBid();assert(#bids==2)
+        ''')
+
+    def test_late_bid_result_refreshes_current_page_without_applying_old_payload(self):
+        self.lua.execute('''
+            ui:PlaceBid();local old=bids[1].id
+            _UIRequestWaitLogic:Advance(10);_UIRequestWaitLogic:Advance(2)
+            local oldRead=queries[2]
             reply('PlaceTransferBid',old,snapshot('LATE'))
             assert(ui.Listings[1].listingId=='A')
-            ui:OnUpdate(13);ui:OnUpdate(13);ui:OnUpdate(100)
-            assert(#queries==3 and #bids==1,'unbounded recovery traffic or bid replay')
-            ui:PlaceBid();assert(#bids==1)
-            ui:Refresh()
-            assert(#queries==4,'explicit retry remained locked')
-            reply('QueryTransferMarket',queries[4],snapshot('A'))
-            assert(ui.StatusText.Text=='translated:ui.market.030','recovery kept an obsolete timeout notice')
-            ui:SelectRow(1);ui:PlaceBid();assert(#bids==2)
+            reply('QueryTransferMarket',oldRead,snapshot('STALE'));assert(ui.Listings[1].listingId=='A')
+            _UIRequestWaitLogic:Advance(2);assert(#queries==3 and #bids==1)
+        ''')
+
+    def test_business_proof_while_closed_does_not_reopen_or_read(self):
+        self.lua.execute('''
+            ui:PlaceBid();local id=bids[1].id;ui:ResetMarketRequests(false);ui.ScreenRoot.Enable=false
+            ui:ObserveMarketBusinessConfirmation(id,'RequestPlaceTransferBid','MARKET_BIDS')
+            _UIRequestWaitLogic:Advance(30)
+            assert(ui._T.marketPendingIntent==nil and #queries==1 and not ui.ScreenRoot.Enable)
+        ''')
+
+    def test_off_keeps_market_deadline_and_pauses_only_new_confirmed_read(self):
+        self.lua.execute('''
+            local enabled=false
+            _ResiliencePolicyLogic.IsClientWaitRecoveryEnabled=function()return enabled end
+            ui:PlaceBid();local id=bids[1].id;_UIRequestWaitLogic:Advance(10)
+            assert(ui.LatestMutationRequestId=='' and #queries==1 and #bids==1)
+            ui:ObserveMarketBusinessConfirmation(id,'RequestPlaceTransferBid','MARKET_BIDS')
+            assert(#queries==1)
+            enabled=true;ui:OnUpdate(.1);_UIRequestWaitLogic:Advance(2);ui:OnUpdate(.1)
+            assert(#queries==2 and #bids==1)
         ''')
 
     def test_refresh_preserves_identity_and_typed_bid_across_reordering(self):
@@ -311,6 +344,7 @@ class MarketRequestStateRegression(unittest.TestCase):
             ui:Refresh()
             reply('PlaceTransferBid',old,snapshot('OLD'))
             assert(ui.Listings[1].listingId=='A')
+            _UIRequestWaitLogic:Advance(2)
             reply('QueryTransferMarket',queries[#queries],snapshot('B'))
             assert(ui.SelectedIndex==0)
         ''')
